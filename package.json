@@ -1,0 +1,24 @@
+{
+  "name": "swenlly",
+  "private": true,
+  "type": "module",
+  "workspaces": ["apps/*"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "db:up": "bash scripts/db-up.sh && npm run db:migrate",
+    "db:down": "bash scripts/db-down.sh",
+    "db:reset": "bash scripts/db-reset.sh",
+    "db:migrate": "tsx scripts/migrate.ts",
+    "db:test-template": "tsx scripts/migrate.ts --database swenlly_test_template",
+    "test:db": "node --test --import tsx apps/api/test/arch/*.test.ts apps/api/test/integration/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/pg": "^8.11.10",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  }
+}

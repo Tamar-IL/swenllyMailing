@@ -1,0 +1,162 @@
+-- =============================================================================================
+-- db/policies/rls.sql — EVERY enable, force, policy and grant, in one reviewable file.
+--
+-- Applied by scripts/migrate.ts AFTER the numbered migrations, on every run, idempotently.
+-- Convention (architecture §8): a new tenant-scoped table is added to the classification below in
+-- the SAME commit as its migration. apps/api/test/arch/rls.test.ts fails the build if it isn't.
+--
+-- THE THREE CLASSES
+--
+--   TENANT      tenant_id NOT NULL. RLS enabled + FORCED. One policy, for swenlly_app only.
+--               swenlly_system holds NO GRANT AT ALL on these tables — the pre-tenant-resolution
+--               code path is structurally incapable of a cross-tenant read, not merely policed
+--               into one (architecture §5).
+--
+--   DUAL        tenant_id nullable/pre-resolution. RLS enabled + FORCED, with TWO policies:
+--               tenant_isolation (swenlly_app) and system_access (swenlly_system). These are the
+--               only tables swenlly_system can touch, and `system_access` is the machine-readable
+--               marker the arch test uses to tell the two classes apart.
+--
+--   GLOBAL      no tenant_id at all (auth, nonces, counters, storage accounts). No RLS to apply;
+--               isolation here is by GRANT and by the fact that they carry no tenant data.
+--
+-- swenlly_owner gets no policy anywhere. FORCE ROW LEVEL SECURITY applies to the owner too, so
+-- the migration role cannot read tenant rows either. That is deliberate: it means the RLS soak
+-- test cannot pass by accident, and a support script has to choose a tenant like everyone else.
+-- =============================================================================================
+
+-- Nothing is granted to PUBLIC, ever.
+REVOKE ALL ON ALL TABLES    IN SCHEMA public FROM PUBLIC;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
+
+-- app_current_tenant() is called from inside every policy, and a policy expression is evaluated
+-- with the INVOKER's privileges — so without this grant every tenant query dies with
+-- "permission denied for function app_current_tenant". The trigger functions are granted for the
+-- same reason (a BEFORE trigger fires as the invoking role).
+GRANT EXECUTE ON FUNCTION app_current_tenant()                  TO swenlly_app, swenlly_system;
+GRANT EXECUTE ON FUNCTION set_updated_at()                      TO swenlly_app, swenlly_system;
+GRANT EXECUTE ON FUNCTION forbid_update_delete()                TO swenlly_app, swenlly_system;
+GRANT EXECUTE ON FUNCTION tenants_guard_consent_mode()          TO swenlly_app, swenlly_system;
+GRANT EXECUTE ON FUNCTION subscribers_guard_status()            TO swenlly_app, swenlly_system;
+GRANT EXECUTE ON FUNCTION broadcast_recipients_guard_insert()   TO swenlly_app, swenlly_system;
+GRANT EXECUTE ON FUNCTION broadcast_recipients_guard_send()     TO swenlly_app, swenlly_system;
+
+DO $rls$
+DECLARE
+  -- ---- TENANT class: app-only, swenlly_system gets nothing -----------------------------------
+  tenant_tables text[] := ARRAY[
+    'subscribers', 'consent_records', 'suppressions',
+    'files', 'file_request_tokens', 'requester_allowlist', 'file_requests',
+    'public_links', 'file_copies', 'file_shares', 'copy_intents',
+    'broadcasts', 'broadcast_recipients', 'delivery_events'
+  ];
+  -- ---- DUAL class: app sees its tenant, system sees everything --------------------------------
+  dual_tables text[] := ARRAY[
+    'inbound_messages', 'inbound_quarantine', 'anomalies', 'audit_log', 'jobs', 'tenant_members'
+  ];
+  t text;
+BEGIN
+  FOREACH t IN ARRAY tenant_tables || dual_tables LOOP
+    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+    EXECUTE format('ALTER TABLE %I FORCE  ROW LEVEL SECURITY', t);
+
+    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON %I', t);
+    EXECUTE format($f$
+      CREATE POLICY tenant_isolation ON %I
+        AS PERMISSIVE FOR ALL TO swenlly_app
+        USING      (tenant_id = app_current_tenant())
+        WITH CHECK (tenant_id = app_current_tenant())
+    $f$, t);
+  END LOOP;
+
+  FOREACH t IN ARRAY dual_tables LOOP
+    -- The marker policy. Its NAME is the contract the arch test reads: a table carrying
+    -- `system_access` is declared dual-scope and may hold swenlly_system grants; every other
+    -- tenant_id-bearing table must hold none.
+    EXECUTE format('DROP POLICY IF EXISTS system_access ON %I', t);
+    EXECUTE format($f$
+      CREATE POLICY system_access ON %I
+        AS PERMISSIVE FOR ALL TO swenlly_system
+        USING (true) WITH CHECK (true)
+    $f$, t);
+  END LOOP;
+
+  -- Defensive, not decorative: assert the critical property rather than relying on never having
+  -- typed a GRANT. If someone granted swenlly_system access to a tenant table, this takes it back.
+  FOREACH t IN ARRAY tenant_tables LOOP
+    EXECUTE format('REVOKE ALL ON TABLE %I FROM swenlly_system', t);
+  END LOOP;
+END
+$rls$;
+
+-- ---------------------------------------------------------------------------------------------
+-- tenants — special case: the scoping column is `id`, not `tenant_id`.
+-- ---------------------------------------------------------------------------------------------
+ALTER TABLE tenants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tenants FORCE  ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_self ON tenants;
+CREATE POLICY tenant_self ON tenants
+  AS PERMISSIVE FOR ALL TO swenlly_app
+  USING      (id = app_current_tenant())
+  WITH CHECK (id = app_current_tenant());
+DROP POLICY IF EXISTS system_access ON tenants;
+CREATE POLICY system_access ON tenants
+  AS PERMISSIVE FOR ALL TO swenlly_system
+  USING (true) WITH CHECK (true);
+
+-- =============================================================================================
+-- GRANTS — written out per table so a reviewer can read the blast radius of each role.
+-- =============================================================================================
+
+-- ---- swenlly_app: the tenant-bound role. Every statement runs inside withTenant(). ------------
+GRANT SELECT, UPDATE                         ON tenants              TO swenlly_app;
+GRANT SELECT                                 ON storage_accounts     TO swenlly_app;
+GRANT SELECT, INSERT, DELETE                 ON tenant_members       TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON subscribers          TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON consent_records      TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON suppressions         TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON files                TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON file_request_tokens  TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON requester_allowlist  TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE                 ON file_requests        TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE                 ON public_links         TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE                 ON file_copies          TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON file_shares          TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE                 ON copy_intents         TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON broadcasts           TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON broadcast_recipients TO swenlly_app;
+GRANT SELECT, INSERT                         ON delivery_events      TO swenlly_app;
+GRANT SELECT                                 ON inbound_messages     TO swenlly_app;
+GRANT SELECT                                 ON inbound_quarantine   TO swenlly_app;
+GRANT SELECT, UPDATE                         ON anomalies            TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE                 ON jobs                 TO swenlly_app;
+-- audit_log is append-only for everyone: no UPDATE, no DELETE, by GRANT and by trigger (AC-F7).
+GRANT SELECT, INSERT                         ON audit_log            TO swenlly_app;
+
+-- Dashboard read paths (AC-D1). security_invoker = true, so RLS still applies underneath.
+GRANT SELECT ON v_subscriber_counts, v_broadcast_stats, v_file_recipients, v_consent_proof
+  TO swenlly_app;
+
+-- ---- swenlly_system: pre-tenant-resolution ingest, the queue, and dashboard auth. -------------
+-- The list below IS the blast radius of a bug in the pre-resolution path. Note what is absent:
+-- subscribers, consent_records, suppressions, files, file_*, broadcasts, delivery_events.
+-- Tenant and storage-account provisioning are PLATFORM operations, not tenant ones: swenlly_app
+-- can never create a tenant (its WITH CHECK would have to already know the new id) and
+-- swenlly_owner has no policy on any table, by design. So the platform role owns provisioning.
+-- ADV4's "surviving a suspension is insert a row and re-provision" is exactly this grant.
+GRANT SELECT, INSERT, UPDATE                 ON tenants              TO swenlly_system;
+GRANT SELECT, INSERT, UPDATE                 ON storage_accounts     TO swenlly_system;
+GRANT SELECT                                 ON tenant_members       TO swenlly_system;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON inbound_messages     TO swenlly_system;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON inbound_quarantine   TO swenlly_system;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON webhook_nonces       TO swenlly_system;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON rate_counters        TO swenlly_system;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON anomalies            TO swenlly_system;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON jobs                 TO swenlly_system;
+GRANT SELECT, INSERT                         ON audit_log            TO swenlly_system;
+-- Auth is pre-tenant by construction: a session cookie is resolved to a user before any tenant
+-- is known. These tables carry no tenant data (§7.1) — the tenant link is tenant_members.
+GRANT SELECT, INSERT, UPDATE, DELETE         ON users                TO swenlly_system;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON sessions             TO swenlly_system;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON password_reset_codes TO swenlly_system;

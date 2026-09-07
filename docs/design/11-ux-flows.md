@@ -1206,3 +1206,293 @@ This mail is the legibility mechanism that still works **when the owner cannot o
 dashboard at all** (Concern 1). The last line is a link and is deliberately the *only*
 non-essential element — the digest is complete without it. The sentence
 `המערכת פעלה כרגיל לאורך כל היום` is the point of the whole message.
+
+---
+
+## 5. Empty states & error states (catalogue)
+
+### 5.1 Empty states — every one names the next action
+
+| Screen | Text (He) | Action |
+|---|---|---|
+| Home, no activity ever | `עוד לא קרה כלום — וזה בסדר. שתפו את כתובת ההרשמה שלכם, או שלחו לעצמכם מייל בדיקה כדי לראות איך זה עובד.` | `[העתקת הקטע להזמנה]` `[שליחת מייל בדיקה]` |
+| Home, quiet ≥24h | `לא הגיע דבר ב-{n} הימים האחרונים. המערכת מאזינה. בדיקה אחרונה: {time}.` | `[שליחת מייל בדיקה]` |
+| Subscribers, none | `עוד אין נרשמים.` | invitation block |
+| Subscribers, pending tab empty | `אין נרשמים שממתינים לאישור.` | — |
+| Broadcasts, none | `עוד לא שלחתם דיוור. הוא יגיע רק ל-{n} הנרשמים שאישרו.` | `[כתיבת דיוור]` |
+| Files, none | `עוד לא העליתם קבצים. כל קובץ יקבל שתי דרכי קבלה — אחת לנמענים עם אינטרנט מסונן ואחת לנמענים עם מייל בלבד.` | `[העלאת קובץ]` |
+| File audit trail, none | `עדיין לא ביקשו את הקובץ הזה.` | `[הוספה לדיוור]` |
+| Inbound, quarantine empty | `לא נחסמה שום הודעה. זה המצב הרצוי.` | — |
+| Approval queue empty | `אין בקשות שממתינות לאישור שלכם.` | — |
+| Search, no results | `לא נמצאה כתובת שמתאימה ל"{q}".` | `[ניקוי החיפוש]` |
+
+**Rule:** an empty state never uses the word "אין נתונים" and never shows a chart frame with
+nothing in it. It states a fact, explains whether the fact is good or bad, and offers one move.
+
+### 5.2 Error states — every one names cause, blast radius, and remedy
+
+| Situation | What the owner sees | Notes |
+|---|---|---|
+| Upload failed | `העלאת הקובץ נכשלה באמצע. לא נשמר כלום. [נסו שוב]` | Never leave a half-file in the list. |
+| Public-link creation failed | `הקובץ נשמר, אבל הקישור לנמענים עם אינטרנט מסונן עדיין לא מוכן. אנחנו מנסים שוב אוטומטית. הבקשה במייל כבר עובדת.` | Partial success stated as partial. **[BE]** retry with backoff; L-05 blocks a broadcast that would ship half a block. |
+| Send failed entirely | `הדיוור לא נשלח. לא יצאה אף הודעה. [נסו שוב]` + reason in plain Hebrew | The words `לא יצאה אף הודעה` are the important ones — ambiguity here is a legal-anxiety event. |
+| Send partially failed | `הדיוור נשלח ל-96 מתוך 128. 32 הודעות לא יצאו ואנחנו מנסים שוב.` | Exact numbers, always. |
+| Sending quota exhausted | `הגעתם למכסת השליחה היומית. הדיוור ימשיך אוטומטית מחר ב-08:00, או [שדרגו עכשיו].` | Never silently truncate a send. |
+| Drive share-cap rotation happening | `הקובץ הגיע למכסת השיתופים של גוגל. יצרנו עותק חדש — הנמענים לא מרגישים בכלום.` | Informational, not an error. (AC-F5.) |
+| Drive share-cap rotation failed | `לא הצלחנו ליצור עותק חדש של הקובץ. בקשות חדשות ממתינות ולא נכשלו. אנחנו מטפלים.` | Requests must queue, not error out at the recipient. |
+| Reply-to address unverified | `כתובת התשובות שלכם עדיין לא אומתה. תשובות של נמענים לא יגיעו אליכם. [שליחת קוד אימות]` | Blocks nothing, warns loudly. |
+| Consent record missing/incomplete | `לא נמצאה תעודת הסכמה מלאה לנרשם הזה.` + `[הסרה מהרשימה]` | If proof is missing, the UI's only suggestion is removal — never "send anyway". |
+| A single recipient hard-bounced | Row shows `לא ניתן להשיג` + `הוסר אוטומטית` | Explained, never silent. |
+| Session expired | `הכניסה פגה. [כניסה מחדש]` | Draft broadcasts autosave every 5s; never lose composed text. |
+| Network offline | Sticky bar `אין חיבור לאינטרנט. השינויים יישמרו כשהחיבור יחזור.` | Composer keeps working locally. |
+
+### 5.3 The "did it work?" moments — the legibility system (top risk, PRD §10.3)
+
+Nine mechanisms, in priority order. **These are the design's actual deliverable**; the screens
+are just where they live.
+
+| # | Mechanism | Where | What it defeats |
+|---|---|---|---|
+| **L1** | **Named events, in Hebrew sentences.** Every automated act becomes one sentence with a timestamp and a subject — never a status code, never a row of raw data. | Home feed, subscriber timeline, audit trail | "Something happened but I don't know what." |
+| **L2** | **The self-test loop.** The owner mails their own address and watches the pipeline narrate itself second by second. Permanent, not onboarding-only. | Home §2.1.A, quiet-state card | "I have to take your word for it." — this converts belief into a five-second experience, and it is the single highest-leverage thing in this document. |
+| **L3** | **Verbatim echo.** Every email we send in the owner's name is stored and viewable exactly as the recipient saw it, with `[שליחת עותק אליי]`. | Feed disclosures, `מה נשלח בשמכם` archive | "What did you send people in my name?" |
+| **L4** | **Two-step ledger made physical.** `ממתינים לאישור` is a first-class counter with its own tab, its own TTL countdown, and the standing sentence `לא יקבלו דיוור`. | Home tiles, Subscribers tabs | The single most expensive misunderstanding in the product (thinking a pending person is a subscriber). |
+| **L5** | **Consent as a printable certificate**, quoting the raw inbound text. | Subscriber detail §2.3 | "Prove it." — to the owner, and to a lawyer. |
+| **L6** | **Outcomes in consequences, not metrics.** `נמסרו / חזרו / סומנו כספאם`, each with a sentence explaining what it means for the owner. Plus an explicit statement that opens and clicks do not exist here and why. | Broadcast report | Metric theatre, and the "where are my open rates?" support ticket. |
+| **L7** | **Heartbeat.** `המערכת מאזינה · בדיקה אחרונה לפני 2 דקות`, on every screen. | Global header | Silence being read as failure. |
+| **L8** | **Explicit quiet.** When nothing happened, we say nothing happened and that this is normal — and offer the self-test. | Home | The blank-screen panic that follows a slow week. |
+| **L9** | **The cancel window.** 60 seconds of visible countdown after `שליחה`. | Broadcast send | Irreversibility anxiety in a ₪1,000/message regime. |
+
+Two supporting mechanisms that carry the same load on the **recipient** side (because the risk
+statement is about recipients too):
+- **L10 — "Reply" as the universal verb.** Every recipient action in the entire product is
+  "reply with one word" (`כן` / `הסר` / `שוב` / `הצטרפות`). One mechanic, four verbs, zero
+  links. A recipient who learns it once knows the whole product.
+- **L11 — Pre-narration of foreign steps.** Before Google's own share mail arrives, we have
+  already described it, in order, including the six-digit code (§4.5). The unexplained third
+  party is where email-only recipients drop out.
+
+---
+
+## 6. Hebrew / RTL specifics the frontend must honour
+
+### 6.1 Direction
+- `<html dir="rtl" lang="he">`. Direction is a document property, not a per-component flag.
+- **CSS logical properties only**: `margin-inline-start`, `padding-inline-end`, `inset-inline`,
+  `border-inline-start`, `text-align: start/end`. No `left`/`right` in layout CSS. A grep for
+  `margin-left|padding-right|left:|right:` in layout rules is a legitimate CI check.
+- **Mirror:** navigation, progress direction, back/forward arrows, chevrons, drawer side,
+  breadcrumb separators, table column order.
+- **Do not mirror:** logos, checkmarks, the clock icon, media controls, external-brand marks,
+  and anything showing an LTR string.
+- Scrollbars, drag handles, and resize affordances follow the inline axis automatically when
+  logical properties are used — do not hand-flip them.
+
+### 6.2 Type & hierarchy (constraints for `ui-visual-designer`)
+- A real Hebrew face is required (Assistant / Rubik / Heebo class). System-font stacks fall
+  back to something ugly for Hebrew on Windows — specify Hebrew faces explicitly.
+- **Hebrew has no uppercase and effectively no italic.** Hierarchy must come from **weight,
+  size, and colour only**. Any design that leans on `text-transform: uppercase` or italic
+  emphasis is not portable here and must be rejected at visual-design review.
+- Slightly taller line-height than a Latin equivalent (~1.6 body) — Hebrew letters are
+  x-height-dominant with no ascender/descender rhythm to carry tight leading.
+- Never letter-space Hebrew.
+
+### 6.3 Numbers, dates, currency
+- Digits are Western (0–9) and **always read LTR even inside RTL text** — the browser's bidi
+  algorithm handles this; do not "fix" it.
+- Dates: `DD/MM/YYYY`, 24-hour `HH:MM`, **always Asia/Jerusalem**, and the timezone is stated
+  explicitly in evidentiary contexts (`(שעון ישראל)` in the consent record and audit trail),
+  because those are the two screens whose timestamps may be read by a third party.
+- Relative time (`לפני 2 דקות`) is allowed in the feed and header; **absolute time is
+  mandatory** in the consent record, audit trail, and broadcast report. Where relative is
+  shown, absolute is available on hover/tap.
+- Currency: `₪1,000` — symbol before the number.
+- Counts in Hebrew need gendered/number-agreement care: `נרשם אחד` vs `2 נרשמים`; the string
+  layer must support a `one`/`two`/`many` plural form, not `n + " נרשמים"`.
+
+### 6.4 Mixed LTR content (the bug factory)
+Email addresses, URLs, file tokens, message-IDs, and file names like `shiur-01.mp3` are LTR
+strings inside RTL sentences. Unisolated, they render with trailing punctuation jumping to the
+wrong side (`.david@gmail.com` instead of `david@gmail.com.`) — which in this product means an
+owner copies a broken address out of the UI.
+
+**Rules:**
+1. Wrap **every** machine string in `<bdi>` (or `dir="ltr" style="unicode-bidi: isolate"`).
+   This applies to: subscriber addresses, tenant addresses, file tokens, URLs, filenames,
+   message IDs, and the OTP code.
+2. User-supplied text of unknown direction (a display name, a raw inbound message body, an
+   owner-written subject) gets `dir="auto"`.
+3. In `<pre>`/quoted raw-message blocks use `unicode-bidi: plaintext` so each line resolves its
+   own direction — a quoted inbound mail may mix an English header block with a Hebrew body.
+4. **Never** build a sentence by concatenating a translated fragment with an LTR value at the
+   string level. Use a placeholder template and let the renderer isolate the value.
+5. **Copy buttons are mandatory** anywhere an address or token appears. Do not make a
+   non-technical RTL user select an LTR substring with a mouse — selection across a bidi
+   boundary is genuinely hard and produces silently wrong results.
+6. In **plain-text email**, `<bdi>` does not exist: prefix any line that begins with an LTR
+   token with U+200F (RLM), and put such tokens on their own line wherever possible. All
+   templates in §4 are already written that way.
+7. Test corpus for QA: an address with a `+` and digits, a Hebrew filename with a `"` (e.g.
+   `תשפ"ז`), a filename with mixed Hebrew/Latin, a subject ending in an LTR token, a
+   right-to-left name inside a `From` display name, and an inbound body that is entirely
+   English.
+
+### 6.5 Input
+- All text inputs default to `dir="auto"`; the email-address input is forced `dir="ltr"` with
+  `inputmode="email"` and `text-align: start` (so an empty field's caret sits on the left,
+  where an address begins).
+- Mobile keyboards: `autocapitalize="off"`, `autocorrect="off"`, `spellcheck="false"` on
+  address and token fields. Hebrew autocorrect mangling an email address is a real support cost.
+
+---
+
+## 7. Deliberately left out of the MVP
+
+| Left out | Why |
+|---|---|
+| **Bulk CSV import of subscribers** | The single fastest route to ₪1,000-per-message liability, and it would let a customer convert a scraped list into "our" sends. Manual add exists, is one-at-a-time, requires stated consent evidence, and still runs the full confirmation loop. Revisit only with a per-address consent-evidence column and a signed attestation. |
+| **Segments, tags, filters beyond consent status** | PRD §3 non-goal. With one list and one audience per tenant at this stage, a segment builder adds a way to send to the wrong people and buys nothing. |
+| **Scheduling a broadcast for later** | Tempting and cheap, but it breaks L9 (the cancel window) and adds a "did it send?" question at exactly the moment the owner isn't watching. Ship after the delivery story is boring. |
+| **Templates / drag-and-drop editor** | Actively harmful here: every template ships images and styled buttons, which are precisely what the filter destroys. The poor editor is the feature. |
+| **Open/click analytics** | PRD §3 non-goal — physically broken under filters. We state the absence rather than hiding it (L6). |
+| **A/B testing, drips, autoresponders beyond the four transactional mails** | PRD §3 non-goal. |
+| **Team seats, roles, permissions** | PRD §3 non-goal. Single owner per tenant. |
+| **Per-file expiry, download limits, custom per-file messages** | These belong to System 2 (`docs/02-prd-file-sharing.md`). Building them here would fork the product surface. |
+| **The Swenlly-branded embed page for files** | Blocked on `swenlly.com` whitelisting (`research/08`, `docs/lessons.md`). Designing screens for it now would bake in an unavailable path. |
+| **In-app notifications / a notification centre** | The owner may not be able to reach the app (Concern 1). Notifications go to email, where this audience actually lives. |
+| **Dark mode** | Nothing about the audience asks for it, and it doubles the visual-design surface at the design gate. Defer. |
+| **A mobile app** | The dashboard is responsive; a native app adds a store-review dependency and, in this market, an app-store the buyer may not have. |
+| **Subscriber-facing preference centre** | It would be a hosted page — the one thing that does not load. The reply keywords *are* the preference centre. |
+| **Owner-visible DMARC/SPF/technical panels** | Deliberately reduced to one collapsed line per broadcast (`אימות שליחה`). Exposing it further would train the owner to worry about things they cannot fix. |
+
+---
+
+## 8. Concerns for the founder
+
+These are places where I believe the PRD, or a document it inherits, is wrong or incomplete. I
+have designed around none of them silently.
+
+**1 — The owner may not be able to open the dashboard at all. (Severity: highest.)**
+`docs/lessons.md` and `research/08` establish that `swenlly.com` is not whitelisted by
+NetFree/Rimon/Netspark, and the PRD treats that as an *embed-page* problem. It is not: it is a
+**product-access** problem. The buyer is a Haredi business owner who plausibly runs the same
+filter as their audience — and the entire owner-facing product, including AC-D1's dashboard,
+lives on that unwhitelisted domain. If this is true for even a third of buyers, the dashboard
+is not the primary interface for them, whatever we design.
+*What I did:* login by 6-digit code rather than a magic link (§1.3), and a daily digest email
+that carries the core legibility payload without the dashboard (§4.11).
+*What I need from you:* (a) whitelisting `swenlly.com` should be a **P0 business task
+alongside the P0 spikes in the kickoff brief**, not a post-MVP embed dependency; (b) a decision
+on whether "email-only owner mode" (manage by replying to the digest) is a real roadmap item.
+This is the one concern I would not ship without an answer to.
+
+**2 — PRD Flow C drops a control that `research/03` and `research/06` mandate, and PRD §9 says
+controls may only get stricter.** `research/03 §2.2–2.3` and the `research/06 §4` control table
+both require **allowlist-or-confirm for unknown requesters** before any auto-share. PRD §5
+Flow C goes DMARC → rate → token → deliver, with no allowlist step, and §9's table omits it
+while `06` lists it. As written that is a relaxation of an invariant §9 says cannot be relaxed.
+*What I did:* designed the confirm-to-receive mail (§4.6) and the approval queue (§2.8) as if
+the control is required, with active subscribers implicitly allowlisted so legitimate
+recipients almost never see it. **Please confirm this is in scope** — it needs an AC (suggest
+**AC-F8**: *a file request from an address that is neither an active subscriber nor allowlisted
+produces a confirmation request and no file; the file is sent only after a confirming reply*).
+
+**3 — `research/03 §2.3` specifies a confirmation *link*; that artefact cannot exist in this
+market.** A "click to receive" link is the exact thing the filter kills. I replaced it with a
+confirmation **reply**, which preserves the security property intact (a spoofer does not
+control the victim's mailbox and so cannot send the reply) and is consistent with the
+double-opt-in reply the PRD already chose. Needs an explicit appsec/trust-safety sign-off so it
+is recorded as an equivalent control, not an erosion.
+
+**4 — Israeli spam law's *labelling* and *sender-identification* duties are missing from the
+PRD and its ACs.** The PRD covers consent thoroughly and stops there. Amendment 40 also
+governs the *content* of a commercial message — marking it as advertising, identifying the
+sender with contact details, and stating the opt-out method. I have designed all three
+(`פרסומת` subject prefix toggle, mandatory identity line, mandatory removal line — §2.9A,
+§4.8, lint L-09/L-10), but they carry no acceptance criterion, so no gate will check them.
+Suggest **AC-B6** covering label + identity + opt-out wording, and a lawyer's read of the exact
+Hebrew before launch. I am a designer citing a legal requirement second-hand; do not treat my
+wording as counsel-approved.
+
+**5 — `Reply-To` is over-subscribed, and AC-B3 collides with the file lane.** Three things want
+to own it: the locked sending model (owner's email), the per-file reply trigger
+(`research/06 §3.2`), and reply-based unsubscribe (AC-B3). A recipient who replies "הסר" to a
+broadcast whose `Reply-To` is a file-token address must still be unsubscribed.
+*Required behaviour:* **[BE]** the unsubscribe keywords are honoured on **every** inbound
+address belonging to the tenant, not only the catch-all. Without that, AC-B3 is false for any
+broadcast that carries a file. I have also added lint L-06 for the two-files-one-reply case.
+
+**6 — AC-S2 as written ("replying 'כן' … any other reply leaves them PENDING") will read as
+broken software.** Real replies are `כן!`, `כן תודה`, `כן, בשמחה`, `אישור`, `מאשר`, `אני מאשר`,
+`ok`, or `כן` buried above a quoted original. Strict equality silently strands consenting
+people in PENDING, the owner sees a stuck counter, and the top design risk fires.
+*Requested:* normalise before matching (trim quoted text and signature, strip punctuation and
+niqqud, case-fold Latin, accept a short allowlist of affirmations), and — when a reply arrives
+on a confirmation address and is **not** recognised — send one plain-Hebrew clarification
+(`לא הצלחנו לקרוא את התשובה. כדי לאשר, השיבו במילה "כן" בלבד.`), once, rate-limited. Both the
+normalisation list and the clarification mail need to be in the AC or QA will certify the
+brittle version.
+
+**7 — The attachment lane is a knowing relaxation of `research/03 §7`.** That control says
+don't ship a permanent, unrevocable attachment; PRD AC-F4 mandates attachments ≤20MB. It is
+almost certainly the right product call (it is what the incumbent sells, and it is the only
+thing that works for a recipient with no Google account at all). It should be recorded as a
+*decision* in the lessons/decisions log rather than left as an undiscussed inconsistency, and
+the file audit trail should state plainly that an attachment cannot be revoked — I have kept
+`ביטול גישה` available only on Drive-share rows for that reason.
+
+**8 — Single opt-in is a self-serve legal footgun.** AC-S6 requires the toggle. I have made it
+as safe as design can (recommended option dominant, ₪1,000 stated, an "I accept legal
+responsibility" checkbox, an audit record of who switched and when, no retroactive activation).
+My recommendation is stronger: **make it a support-assisted change rather than a self-serve
+switch for the MVP.** A one-click path to the largest liability in the product does not need to
+exist in month one. Your call; the toggle is designed either way.
+
+**9 — I added the owner daily digest (§4.11), which is not in the PRD.** Rationale: it is the
+top-risk mitigation that survives Concern 1, it reuses the send infrastructure entirely, and
+email is the one channel this audience is proven to read. It is one template plus a nightly
+job. If you want the MVP held to exactly the PRD's scope, cut it — but then Concern 1 has no
+mitigation at all.
+
+**10 — "Delete a subscriber" and "keep proof of consent" are in direct tension.** Amendment 13
+/ deletion requests pull one way; the consent record that defends a ₪1,000 claim pulls the
+other. The UI currently offers `מחיקת נתונים` without resolving this.
+*Proposed rule for your approval:* deletion removes PII and message bodies but retains a
+**redacted consent stub** (hashed address, timestamps, consent mode, no raw text) for the
+limitation period. This needs the advisor, not me.
+
+**11 — Do not personalise with a name we did not verify.** The only name we ever have comes
+from the `From` display name, which is frequently a nickname, a phone-contact string, or empty,
+and is attacker-controllable. Every template opens with `שלום,` for that reason. If the founder
+wants `שלום ישראל,`, we need a name the subscriber gave us, which means asking for it in the
+confirmation exchange — a real added step. I recommend not doing it in the MVP.
+
+**12 — The onboarding self-test needs a real sandbox path.** L2 is the highest-value mechanism
+in this document, and it depends on the owner's own address being able to run through the live
+pipeline (including DMARC verification) and on the resulting subscriber being cleanly
+identifiable as a test. **[BE]** needs a `is_test` flag on subscribers created from the owner's
+own verified address, excluded from broadcast counts and from the sendable list, and a
+`[ניקוי הבדיקה]` action. Small, but if it is not planned it will be hacked in at the end.
+
+---
+
+## 9. Handoff notes
+
+**To `ui-visual-designer`:** the fixed constraints are §6.2 (Hebrew type: no uppercase, no
+italic, real Hebrew face, taller leading), the status-chip vocabulary in §2.2 (word + shape +
+colour, never colour alone — several statuses are legally meaningful and some owners will print
+these screens in greyscale), the two lint severities and only two, and the print stylesheet for
+the consent record (§2.3). The visual system should feel closer to a **bank statement than a
+marketing SaaS**: this product's job is to be believed.
+
+**To `frontend-engineer`:** every `[BE]` marker above is an API expectation. The load-bearing
+ones: the inbound-heartbeat endpoint (§1.1), the typed event feed with client-side sentence
+rendering (§2.1D), a server-authoritative lint at send time (§2.4), the 60-second cancellable
+send queue (§2.4), unsubscribe keywords honoured on all tenant addresses (Concern 5),
+confirmation-reply normalisation (Concern 6), and the `is_test` subscriber flag (Concern 12).
+
+**To `qa-engineer`:** §6.4's bidi test corpus, the "images stripped + no link resolves"
+rendering pass on all seven transactional templates (view every §4 message as `text/plain` only
+and confirm it is fully actionable), the DMARC-fail case asserting **zero** outbound mail
+(§4.7), and the pending-subscriber exclusion visible in the send-confirmation modal (§2.4).

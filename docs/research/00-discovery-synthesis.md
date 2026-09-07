@@ -48,6 +48,12 @@ The smallest thing that proves the bet:
 2. **The domain constraint.** You asked for "no custom domain." Honest finding: a real production path (deliverability + catch-all addressing + a whitelistable large-file domain) effectively needs **one ~$10 domain**. Hold the hard no-domain rule (caps the product at attachment-only, owner-mailbox sending) **or** accept a single cheap domain that unlocks the rest?
 3. **Go/no-go spike first.** Before building, run **real test sends through an actual NetFree/Rimon filter** — the filters' whitelist SLA is currently *unverified* (their docs were egress-blocked during research). If domain-whitelisting is slow/unreliable, the large-file link path collapses and the product is capped to attachment-only. **This is the #1 risk and should be the first thing we test.**
 
+## 6a. Founder decisions — LOCKED (2026-09-07)
+
+- **Sending model:** send **as the owner's own already-whitelisted mailbox** (Gmail, ~500/day) for the MVP. No shared sending infra yet.
+- **Domain:** **none required for the MVP** — the owner-mailbox model needs no domain to send, detect inbound, or deliver ≤20MB attachments. A single platform-owned domain is deferred to when large-file (>20MB) delivery or scaling past the mailbox limits is actually needed. Users never need their own domain.
+- **Go/no-go spike:** approved. Founder has access to a real filtered device and will run the filter test (see `filter-spike/PROTOCOL.md`) **before** any build.
+
 ## 7. Recommended next steps
 
 1. **Founder answers §6** (volume, domain, and approves the filter spike).

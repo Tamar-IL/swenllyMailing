@@ -1,5 +1,9 @@
 # Swenlly — Product Docs Index
 
+> **This repository = System 1 (the email-marketing platform), `docs/01`.** `docs/02`
+> (standalone file-sharing) is **System 2** and moves to its own repo — do not build it here.
+> See `docs/05-kickoff-brief.md` to start the build.
+
 **Swenlly** is a filter-proof email-marketing and file-distribution platform for the Israeli
 Haredi market, where kosher internet filters (NetFree / Rimon / Netspark) whitelist domains,
 kill public links, and strip images — breaking every link-centric ESP (Mailchimp, Brevo,
@@ -44,8 +48,10 @@ the **higher** rule here wins:
    the platform's central Google Drive + Zoho WorkDrive; **no per-customer OAuth by default**;
    outbound sends from the platform domain via **Brevo** for the MVP; double opt-in (reply
    **"כן"**) is the default consent flow; the founder holds a **paid Zoho plan** (WorkDrive API
-   available). These supersede the earlier "send as owner's own Gmail" and "connect your own
-   Google account" assumptions in `00 §6a` and `04 §Auto-join`.
+   available). These supersede the earlier "connect your own Google account" assumption in
+   `04 §Auto-join`. **Sending model (founder 2026-09-07, final):** send from the platform
+   domain with `From` = owner's name and `Reply-To` = owner's email; **if the customer added
+   their own domain, send from that domain.** Owner's own Gmail is not the default.
 3. **`06-integration-architecture.md` and `07-feasibility-verdict.md` win over `00`–`05`**
    for architecture, delivery lanes, and buildability — they validate the refined model. `06`
    explicitly states it supersedes `04`'s per-customer-OAuth assumption; `07` records the GO.

@@ -1,8 +1,8 @@
 # Swenlly — Product Docs Index
 
-> **This repository = System 1 (the email-marketing platform), `docs/01`.** `docs/02`
-> (standalone file-sharing) is **System 2** and moves to its own repo — do not build it here.
-> See `docs/05-kickoff-brief.md` to start the build.
+> **This repository = System 1 (the email-marketing platform), `docs/01`.** System 2
+> (standalone file-sharing) now lives in its own repo, **`swenllyShare`** — build it there.
+> See `docs/05-kickoff-brief.md` to start the build here.
 
 **Swenlly** is a filter-proof email-marketing and file-distribution platform for the Israeli
 Haredi market, where kosher internet filters (NetFree / Rimon / Netspark) whitelist domains,
@@ -26,11 +26,9 @@ carries ₪1,000-per-message statutory damages.
 2. **`01-prd-email-marketing.md`** — the email-marketing platform PRD: the subscriber list, the
    double-opt-in auto-subscribe automation, filter-safe broadcasts, and the two-button file
    auto-share automation. This is the flagship product.
-3. **`02-prd-file-sharing.md`** — a **standalone** file-sharing product built on the same
-   filter-proof principle: upload a file → get a distribution link + an email-request link +
-   per-file settings → recipient lands on a Swenlly-branded embed page or receives it by the
-   email-request path. Can ship and be sold on its own; shares the delivery engine with #1.
-4. **`docs/research/00`–`07`** — the validated discovery record. `00` (synthesis),
+3. **System 2 (standalone file-sharing)** now lives in the separate **`swenllyShare`** repo
+   (built on the same filter-proof principle; shares this discovery record).
+4. **`docs/research/00`–`08`** — the validated discovery record. `00` (synthesis),
    `04` (refined problem model), `06` (integration architecture), `07` (feasibility verdict)
    are the load-bearing ones; `01`/`02`/`03`/`05` hold the detail.
 

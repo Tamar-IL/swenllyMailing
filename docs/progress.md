@@ -18,3 +18,14 @@ Brevo / Google / Zoho credentials, so provider adapters must be port/adapter wit
 `docs/design/12-advisor-memo.md`. Two findings change the build, not just the docs: a Google
 **service account cannot own Drive storage** (since 2023-06-01), and safety from CASA comes from
 the **`drive.file` scope**, not from owning the account. Five lessons appended to `docs/lessons.md`.
+
+## 2026-09-07 — Design gate passed (architecture + UX)
+`10-architecture.md` (TS/Fastify/Postgres-16-only, five provider ports + fakes, forced RLS,
+9 phases mapped to AC ids) and `11-ux-flows.md` (RTL screens, 11 Hebrew templates, the self-test
+as the answer to the "invisible automation" risk). 18 concerns triaged in `13-orchestrator-decisions.md`.
+
+## 2026-09-07 — Two defects caught before a line of product code was written
+AC-B3/AC-S2 are unimplementable under a literal reading of the locked `Reply-To`=owner model (the
+"כן" reply lands in a mailbox we do not read); and AC-S2's exact-match rule strands anyone who
+answers "כן!" or quotes the original. Both resolved in the decision record; AC-B6 added for the
+Israeli spam-law labelling duties that no requirement covered.

@@ -40,6 +40,28 @@ Three constraints shape every decision:
 
 ---
 
+## 0.1 Alignment with the decision record
+
+`docs/design/13-orchestrator-decisions.md` binds this design. Four of its rulings shape the
+screens and the copy below, and are already reflected in them:
+
+- **A2 — system mail gets a machine `Reply-To`.** The locked "`Reply-To` = owner" rule governs
+  *broadcasts*; confirmation, welcome and file mail reply to `cust-<id>+confirm-<tok>@` /
+  `+file-<tok>@`. Every template in §4 is written to that ruling.
+- **A3 — allowlist-or-confirm for unknown file requesters is IN,** as the stricter reading, with
+  a per-tenant `unknown_requester_policy` defaulting to `confirm`. §4.6 and §2.8 are its UI.
+- **A9 — no HTTP link appears in any email we send.** This design goes one step further and
+  treats a link as an enhancement even where one is technically possible (§4.0 rule 3).
+- **F1 — reply-based unsubscribe is not implementable while `Reply-To` = owner.** The default
+  being built is a link-free `mailto:` to `cust-<id>+unsub-<token>@`, a `List-Unsubscribe`
+  header, and a one-click "mark as removed" in the dashboard. §4.8, §2.9C and §2.2 are designed
+  to that default, **and** to the fact that recipients will hit Reply anyway (Concern 5).
+
+Where this document and the decision record disagree, the decision record wins and this document
+is wrong — tell me and I will fix it.
+
+---
+
 ## 1. Information architecture & navigation
 
 ### 1.1 Shell
@@ -275,7 +297,15 @@ The pending row additionally shows a small inline countdown: `יימחק בעו�
 making AC-S5's TTL a visible promise rather than silent data loss.
 
 5. **Row actions** (kebab): `הצגת פרטים`, `שליחת בקשת אישור שוב` (pending only, rate-limited,
-   **[BE]** max 1/24h), `הסרה מהרשימה`, `מחיקה מוחלטת` (with the retention caveat in Concern 10).
+   **[BE]** max 1/24h), **`סמן כמוסר — ביקש/ה להסיר`**, `מחיקה מוחלטת` (with the retention
+   caveat in Concern 10).
+   `סמן כמוסר` is decision-record **F1**'s third leg and is more important than it looks: when a
+   recipient replies "הסר" to a broadcast, that reply lands in the *owner's* mailbox, and this
+   is the control that turns it into an actual unsubscribe. It must therefore be **one click
+   from the subscribers list, not buried in the detail screen**, and it must be reachable by
+   pasting an address into the search box. Confirmation dialog:
+   `להסיר את ‎david@gmail.com מהרשימה? הוא לא יקבל עוד דיוורים. נשלח אליו אישור הסרה.` — and it
+   does send §4.3, so the recipient sees their request was honoured.
 
 #### Adding people manually
 
@@ -455,6 +485,13 @@ single highest-value safety affordance in the product for a ₪1,000/message reg
 
 Table: `נושא · נשלח ב- · נמענים · נמסרו · חזרו · תלונות · [סטטוס]`.
 Status vocabulary: `טיוטה`, `בשליחה (64 מתוך 128)`, `נשלח`, `בוטל`, `נכשל`.
+
+**Paced sending is a first-class state, not an error** (decision-record **F6**: on Brevo's free
+tier a 1,000-person broadcast is a four-day operation). A broadcast in flight shows, on both the
+list and the report, an honest progress line with an ETA:
+`נשלחו 300 מתוך 1,000. השליחה נמשכת מחר ב-08:00 ותסתיים בערך ב-11/09.` A silent multi-day send
+with a spinner would manufacture exactly the distrust this whole design exists to prevent. **[BE]**
+the report needs `sent`, `total`, `next_window_at`, `estimated_completion_at`.
 `[+ דיוור חדש]` top-left (RTL: top-right of the content area is the title, action sits at the
 inline-start edge — the visual designer owns exact placement; the rule is: primary action is
 reachable without scrolling).
@@ -696,12 +733,17 @@ The same chip appears on Home and Subscribers, satisfying AC-S6's "shown in the 
 
 #### C. `נוסח ההסרה` (unsubscribe wording) — AC-B3
 
-- `מילת ההסרה`: read-only list in the MVP — `הסר`, `הסרה`, `להסיר`, `הסירו`, `unsubscribe`,
-  `stop`. Shown so the owner knows what their recipients can write. Helper:
-  `נזהה כל אחת מהמילים האלה בתשובה של נמען ונסיר אותו מיד.`
-- `נוסח שורת ההסרה בדיוור`: editable text with a locked mandatory core. The owner may add
-  wording around it; they may not remove the instruction itself. Default text in §4.8.
-- Preview of the whole footer.
+- `כתובת ההסרה`: read-only, shown for the owner's understanding —
+  `cust-42+unsub-<אישי לכל נמען>@swenlly.com`, with the helper
+  `לכל נמען יש כתובת הסרה משלו. מייל ריק אליה מסיר אותו מיד, אוטומטית.`
+- `מילות ההסרה שאנחנו מזהים`: read-only list — `הסר`, `הסרה`, `להסיר`, `הסירו`, `unsubscribe`,
+  `stop`. Helper, written honestly per decision-record F1:
+  `אם נמען משיב לדיוור, התשובה מגיעה אליכם ולא אלינו. נזהה את המילים האלה כשהן מגיעות לכתובות
+  שלנו, ובכל מקרה תוכלו להסיר נמען בלחיצה אחת מתוך המערכת.`
+- `נוסח שורת ההסרה בדיוור`: editable text with a **locked mandatory core** (the unsubscribe
+  address and the immediacy sentence). The owner may add wording around it; they may not remove
+  or reword the instruction itself. Default text in §4.8.
+- Preview of the whole rendered footer, plain-text tab included.
 
 #### D. `התראות` (notifications)
 
@@ -888,8 +930,8 @@ message non-threatening; the 7-day sentence renders AC-S5 to the recipient.
 
 {ownerWelcomeText}
 
-להסרה בכל רגע: השיבו לכל הודעה שתקבלו מאיתנו במילה "הסר".
-ההסרה מיידית, ואין צורך בשום קישור.
+להסרה בכל רגע: בתחתית כל הודעה שתקבלו מופיעה כתובת להסרה.
+מייל ריק אליה מסיר אתכם מיד. אין צורך בשום קישור.
 
 --
 {ownerName}
@@ -938,10 +980,11 @@ unlawful send.
 
 ---
 
-### 4.4 File request fulfilled — attachment lane (≤ ~20MB)
+### 4.4 File request fulfilled — attachment lane (at or under the configured attachment limit)
 
-**Trigger:** PRD Flow C step 3a. **Reply-To:** the same `+file-<token>` address, so "שוב"
-(again) works.
+**Trigger:** PRD Flow C step 3a, for a file at or under `ATTACHMENT_MAX_BYTES`
+(decision record A6: config, default 15 MB — the UI must never print a hard-coded "20MB").
+**Reply-To:** the same `+file-<token>` address, so "שוב" (again) works.
 
 **Subject:** `הקובץ שביקשתם: {fileName}`
 
@@ -973,7 +1016,7 @@ recipient-side recovery path for a stripped attachment, and it costs one templat
 
 ---
 
-### 4.5 File request fulfilled — private Drive share lane (> ~20MB)
+### 4.5 File request fulfilled — private Drive share lane (over the attachment limit)
 
 **Trigger:** PRD Flow C step 3b. **This is the one flow with an unavoidable link** — Google's
 own share notification. Our message's job is to make that second, foreign email *expected* and
@@ -1119,26 +1162,50 @@ so a flood cannot turn us into an amplifier.
 
 ### 4.8 Broadcast footer (in every broadcast) — AC-B3
 
+Built to decision-record **F1**: because a broadcast's `Reply-To` is the owner's own mailbox, a
+"הסר" reply lands somewhere we do not read. The footer therefore leads with an address the
+system *does* read, printed as plain text, and treats a reply as a supported second path.
+
 ```
 
 --
 {ownerName} · {ownerContact}
 ההודעה נשלחה אליכם כי אישרתם הצטרפות לרשימת התפוצה ב-{consentDate}.
-להסרה: השיבו להודעה הזו במילה "הסר". ההסרה מיידית.
+
+להסרה מהרשימה, שלחו מייל ריק לכתובת:
+cust-42+unsub-9f2a1c@swenlly.com
+ההסרה מיידית ואוטומטית. אין צורך לכתוב דבר בגוף ההודעה.
+
+אפשר גם פשוט להשיב להודעה הזו במילה "הסר" ו{ownerName} יסיר אתכם.
 ```
 
 **English gloss:** *{owner} · {contact}. This message was sent to you because you confirmed
-joining the mailing list on {consentDate}. To unsubscribe: reply to this message with the word
-"הסר". Removal is immediate.*
+joining the mailing list on {consentDate}. To unsubscribe, send a blank email to
+[per-recipient unsubscribe address] — removal is immediate and automatic, nothing needs to be
+written in the body. You can also simply reply to this message with the word "הסר" and
+{owner} will remove you.*
 
-- The consent date **inside every message** is a deliberate anti-complaint device: a recipient
-  who doesn't remember signing up is told exactly when they did, which converts a spam
-  complaint into a shrug or a clean unsubscribe.
-- `{ownerContact}` and the removal line are mandatory (L-10, and see Concern 4).
-- Under single opt-in the first line changes to
-  `ההודעה נשלחה אליכם כי ביקשתם להצטרף לרשימת התפוצה ב-{requestDate}.`
-
----
+Design notes:
+1. **The token is per-recipient**, so an unsubscribe needs no matching and cannot be
+   ambiguous; **[BE]** it must also be single-purpose (an unsubscribe token can do nothing
+   else) and must work on an empty body.
+2. **"שלחו מייל ריק"** is the same mechanic as the invitation block (§4.10) and Button B — one
+   verb the recipient learns once. `mailto:` is added in the HTML part as an enhancement; the
+   printed address is the real control.
+3. **The reply path is printed anyway, and honestly.** Recipients *will* hit Reply — it is the
+   most obvious act available and no amount of copy prevents it. Rather than pretend otherwise,
+   the footer says truthfully that the owner will handle it, and the dashboard gives the owner a
+   one-click `סמן כמוסר` on any such reply (§2.2 row action, F1's third leg). Silently losing
+   an unsubscribe request is the single worst outcome available to this product.
+4. **`List-Unsubscribe` + `List-Unsubscribe-Post` headers** are set on every broadcast (F1).
+   They cost nothing, are invisible to filtered recipients, and materially help reputation with
+   Gmail — which is where most of this audience is.
+5. The consent date **inside every message** is a deliberate anti-complaint device: a recipient
+   who doesn't remember signing up is told exactly when they did, which converts a spam
+   complaint into a shrug or a clean unsubscribe.
+6. `{ownerContact}` and the removal instruction are mandatory (lint L-10, and Concern 4).
+7. Under single opt-in the first line changes to
+   `ההודעה נשלחה אליכם כי ביקשתם להצטרף לרשימת התפוצה ב-{requestDate}.`
 
 ### 4.9 Owner login code
 
@@ -1382,28 +1449,35 @@ lives on that unwhitelisted domain. If this is true for even a third of buyers, 
 is not the primary interface for them, whatever we design.
 *What I did:* login by 6-digit code rather than a magic link (§1.3), and a daily digest email
 that carries the core legibility payload without the dashboard (§4.11).
-*What I need from you:* (a) whitelisting `swenlly.com` should be a **P0 business task
+*What I need from you:* (a) whitelisting the dashboard domain should be a **P0 business task
 alongside the P0 spikes in the kickoff brief**, not a post-MVP embed dependency; (b) a decision
 on whether "email-only owner mode" (manage by replying to the digest) is a real roadmap item.
 This is the one concern I would not ship without an answer to.
+*Status:* the orchestrator carries the same question as **F5** and rates it the highest-value
+unknown; the architect agrees. Three of us independently landed on it from different directions,
+which is usually the signal that it is the real risk. Design's contribution is that it is
+**cheaply hedgeable today** — code login, and a digest that carries the legibility payload — so
+the answer does not have to block the build, only the launch.
 
-**2 — PRD Flow C drops a control that `research/03` and `research/06` mandate, and PRD §9 says
-controls may only get stricter.** `research/03 §2.2–2.3` and the `research/06 §4` control table
-both require **allowlist-or-confirm for unknown requesters** before any auto-share. PRD §5
-Flow C goes DMARC → rate → token → deliver, with no allowlist step, and §9's table omits it
-while `06` lists it. As written that is a relaxation of an invariant §9 says cannot be relaxed.
-*What I did:* designed the confirm-to-receive mail (§4.6) and the approval queue (§2.8) as if
-the control is required, with active subscribers implicitly allowlisted so legitimate
-recipients almost never see it. **Please confirm this is in scope** — it needs an AC (suggest
-**AC-F8**: *a file request from an address that is neither an active subscriber nor allowlisted
-produces a confirmation request and no file; the file is sent only after a confirming reply*).
+**2 — Allowlist-or-confirm for unknown file requesters: already resolved, and I am building to
+it. (Now an FYI, not a question.)** `research/03 §2.2–2.3` and `research/06 §4` require it; PRD
+§5 Flow C omits it. Decision record **A3** resolved this the strict way — per-tenant
+`unknown_requester_policy`, default `confirm`. My design implements exactly that: the
+confirm-to-receive mail (§4.6), the approval queue (§2.8), and active subscribers implicitly
+allowlisted so legitimate recipients almost never meet the extra step.
+*The one thing still missing is a gate:* no acceptance criterion tests it, so QA has nothing to
+check. Suggest **AC-F8**: *a file request from an address that is neither an active subscriber
+nor allowlisted produces a confirmation request and no file; the file is sent only after a
+confirming reply, and both states appear in the audit trail.*
 
-**3 — `research/03 §2.3` specifies a confirmation *link*; that artefact cannot exist in this
-market.** A "click to receive" link is the exact thing the filter kills. I replaced it with a
-confirmation **reply**, which preserves the security property intact (a spoofer does not
-control the victim's mailbox and so cannot send the reply) and is consistent with the
-double-opt-in reply the PRD already chose. Needs an explicit appsec/trust-safety sign-off so it
-is recorded as an equivalent control, not an erosion.
+**3 — The confirmation *artefact* changes from a link to a reply, everywhere.**
+`research/03 §2.3` specifies a "click to receive" confirmation link. That artefact cannot exist
+in this market, and decision record **A9** already rules that no HTTP link appears in any mail
+we send. I have replaced it with a confirmation **reply** (§4.6), which preserves the security
+property intact — a spoofer does not control the victim's mailbox and therefore cannot send the
+reply — and matches the double-opt-in reply the PRD already chose. It needs an explicit
+trust-safety sign-off so it is recorded as an **equivalent control**, not an erosion, and so a
+later reviewer reading `03 §2.3` does not file it as a regression.
 
 **4 — Israeli spam law's *labelling* and *sender-identification* duties are missing from the
 PRD and its ACs.** The PRD covers consent thoroughly and stops there. Amendment 40 also
@@ -1415,13 +1489,21 @@ Suggest **AC-B6** covering label + identity + opt-out wording, and a lawyer's re
 Hebrew before launch. I am a designer citing a legal requirement second-hand; do not treat my
 wording as counsel-approved.
 
-**5 — `Reply-To` is over-subscribed, and AC-B3 collides with the file lane.** Three things want
-to own it: the locked sending model (owner's email), the per-file reply trigger
-(`research/06 §3.2`), and reply-based unsubscribe (AC-B3). A recipient who replies "הסר" to a
-broadcast whose `Reply-To` is a file-token address must still be unsubscribed.
-*Required behaviour:* **[BE]** the unsubscribe keywords are honoured on **every** inbound
-address belonging to the tenant, not only the catch-all. Without that, AC-B3 is false for any
-broadcast that carries a file. I have also added lint L-06 for the two-files-one-reply case.
+**5 — Unsubscribe: F1's default works, but only if one more rule is added.** Decision record
+**F1** keeps `Reply-To` = owner and compensates with a per-recipient `+unsub-<token>@` address, a
+`List-Unsubscribe` header, and a dashboard one-click. I have designed all three (§4.8, §2.2).
+Two things I want on the record:
+- **[BE] required rule:** unsubscribe keywords must be honoured on **every** inbound address
+  belonging to the tenant, not only the unsub address. A recipient who replies "הסר" to a
+  *confirmation* mail or a *file* mail is replying to an address we own and read — failing to
+  act on it there would be both rude and, plausibly, unlawful. Cheap to add, easy to forget.
+- **A design opinion, not a request:** recipients will hit Reply no matter what the footer says.
+  F1's dashboard one-click is therefore not a nicety, it is the primary path in practice, which
+  is why I put it in the subscribers *list* (one click, no drill-down) rather than the detail
+  screen. If usage shows owners are not using it, the honest fix is to relax the `Reply-To` lock
+  for broadcasts, which F1 already names as the alternative.
+- Lint **L-06** covers the related collision: two file blocks in one broadcast cannot both own
+  the reply.
 
 **6 — AC-S2 as written ("replying 'כן' … any other reply leaves them PENDING") will read as
 broken software.** Real replies are `כן!`, `כן תודה`, `כן, בשמחה`, `אישור`, `מאשר`, `אני מאשר`,
@@ -1434,13 +1516,19 @@ on a confirmation address and is **not** recognised — send one plain-Hebrew cl
 normalisation list and the clarification mail need to be in the AC or QA will certify the
 brittle version.
 
-**7 — The attachment lane is a knowing relaxation of `research/03 §7`.** That control says
-don't ship a permanent, unrevocable attachment; PRD AC-F4 mandates attachments ≤20MB. It is
-almost certainly the right product call (it is what the incumbent sells, and it is the only
-thing that works for a recipient with no Google account at all). It should be recorded as a
-*decision* in the lessons/decisions log rather than left as an undiscussed inconsistency, and
-the file audit trail should state plainly that an attachment cannot be revoked — I have kept
-`ביטול גישה` available only on Drive-share rows for that reason.
+**7 — The attachment lane is a knowing relaxation of `research/03 §7`, and the UI should say so
+where it matters.** `03 §7` says don't ship a permanent, unrevocable attachment; AC-F4 mandates
+attachments under the size threshold (decision record **A6**: `ATTACHMENT_MAX_BYTES`, default
+15 MB). The product call is almost certainly right — it is what the incumbent sells and the only
+thing that works for a recipient with no Google account at all. Two consequences I have designed
+to, which want confirming:
+- The file audit trail offers `ביטול גישה` **only on Drive-share rows**, because an attachment
+  genuinely cannot be recalled. An owner who thinks they revoked a file they in fact emailed as
+  an attachment is a trust failure waiting to happen.
+- Nothing in the UI ever prints "20MB": the threshold is read from config (A6), and the
+  recipient-facing copy in §4.4/§4.5 never states a number at all.
+Please record the attachment lane as a *decision* in the lessons ledger rather than leaving it as
+an undiscussed inconsistency with `03 §7`.
 
 **8 — Single opt-in is a self-serve legal footgun.** AC-S6 requires the toggle. I have made it
 as safe as design can (recommended option dominant, ₪1,000 stated, an "I accept legal
@@ -1455,12 +1543,16 @@ email is the one channel this audience is proven to read. It is one template plu
 job. If you want the MVP held to exactly the PRD's scope, cut it — but then Concern 1 has no
 mitigation at all.
 
-**10 — "Delete a subscriber" and "keep proof of consent" are in direct tension.** Amendment 13
-/ deletion requests pull one way; the consent record that defends a ₪1,000 claim pulls the
-other. The UI currently offers `מחיקת נתונים` without resolving this.
-*Proposed rule for your approval:* deletion removes PII and message bodies but retains a
-**redacted consent stub** (hashed address, timestamps, consent mode, no raw text) for the
-limitation period. This needs the advisor, not me.
+**10 — Deletion vs. proof of consent still has no UI answer.** Decision record **A4/F4** settled
+the *retention* half (consent-bearing messages kept, default 7 years; all other raw inbound on a
+short TTL). It does not settle what happens when a subscriber asks to be **deleted**: the UI
+currently offers `מחיקת נתונים` with no defined result, and the two duties pull against each
+other — deletion one way, the record that defends a ₪1,000 claim the other.
+*Proposed rule for approval:* deletion removes PII and message bodies but retains a **redacted
+consent stub** (hashed address, timestamps, consent mode, no raw text) for the retention period,
+and the UI says exactly that before the owner confirms:
+`הנתונים האישיים יימחקו. תישמר רשומה מצומצמת ללא פרטים מזהים, כהוכחה שההסכמה ניתנה.`
+This needs the advisor and counsel, not a designer.
 
 **11 — Do not personalise with a name we did not verify.** The only name we ever have comes
 from the `From` display name, which is frequently a nickname, a phone-contact string, or empty,

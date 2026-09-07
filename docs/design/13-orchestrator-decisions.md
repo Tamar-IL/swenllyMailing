@@ -48,3 +48,24 @@ the payload-shape halves of `AC-I2`/`AC-I3`. Everything else closes against the 
 Plus the three 30-minute live tests the advisor named as gates on the *live* run, not the build:
 visitor-sharing OTP (personal vs Workspace) · `files.copy` + `permissions.create` under
 `drive.file` alone · an authenticated Zoho `POST /api/v1/links` fetched from a filtered path.
+
+---
+
+## Round 2 — concerns raised by the product-designer (`11-ux-flows.md §8`)
+
+### Resolved by the orchestrator
+
+| # | Concern | Decision |
+|---|---|---|
+| **D6** | **AC-S2 read literally ships broken software.** "Replying **כן**… any other reply leaves them PENDING" means a real person answering `כן!`, `כן תודה`, `מאשר`, or with the quoted original beneath their reply stays PENDING forever and never gets on the list they asked to join. | **Normalize before matching, never widen consent.** Strip the quoted reply block, signatures, punctuation, niqqud and whitespace; match against a **small closed set** of Hebrew affirmatives. Anything that does not match sends **one** "we could not read that" clarification mail and the subscriber **remains PENDING**. Ambiguity never activates anyone — the failure mode stays "not subscribed", which is the legally safe direction. The closed set and the normalization rules are data, unit-tested, and listed in the data model doc. |
+| **D4** | **Israeli spam-law labelling and sender-identification duties appear in no requirement and no AC.** Amendment 40 requires a advertising label, identification of the sender, and opt-out instructions. Nothing would have checked them. | **Add AC-B6** (a *new, stricter* criterion, which §9 permits): every broadcast carries the `פרסומת` label, the sender's identification, and opt-out instructions; the composer cannot send without them. Registered as a gap in the PRD, not a silent addition — **the Hebrew wording needs counsel review** (folded into founder question F4). |
+| **D8** | Single opt-in offered as a **self-serve toggle** is a legal footgun at ₪1,000/message. | **Support-assisted for the MVP.** The mode is still recorded and displayed per customer (AC-S6 satisfied), but a customer cannot flip themselves to the weaker consent mode unattended. Stricter than the PRD; permitted. |
+| **D5** | Unsubscribe keywords honored only on the unsubscribe address. | **Honor unsubscribe intent on *every* tenant address**, including the bare catch-all and the file-request addresses. Never make a person hunt for the right address to stop hearing from us. |
+| **D12** | The self-test needs a real subscriber path without polluting the list. | **`is_test` flag** on subscribers. Excluded from consent counts, from legal reporting, and from broadcast segmentation. |
+
+### Deferred (designed, not built)
+
+| # | Item | Decision |
+|---|---|---|
+| **D9** | Daily email digest of dashboard activity | **Designed, not built in the MVP.** It is the natural hedge for founder question F5 (a filtered buyer who cannot open the dashboard) — but building an email-only management surface before we know whether buyers are filtered is uncosted scope. Kept in the design so it is a build task, not a redesign, the moment F5 is answered. |
+| **D11** | Name personalisation in broadcasts | Not built. The designer argues against it; nothing in the PRD asks for it. |

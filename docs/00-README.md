@@ -1,0 +1,61 @@
+# Swenlly — Product Docs Index
+
+**Swenlly** is a filter-proof email-marketing and file-distribution platform for the Israeli
+Haredi market, where kosher internet filters (NetFree / Rimon / Netspark) whitelist domains,
+kill public links, and strip images — breaking every link-centric ESP (Mailchimp, Brevo,
+MailerLite). Swenlly's bet: **email is the one transport that reliably passes the filter**, so
+the product automates both directions of it — inbound (people email a per-customer address to
+*subscribe* or to *request a file*) and outbound (broadcasts and file delivery that actually
+land inside the filter). It serves two distinct blocked audiences with different delivery
+mechanics — **email-only** users (Google services only → private Google Drive share, no Google
+account needed via email-OTP) and **filtered-internet** users (NetFree etc. → a Zoho WorkDrive
+public link, the one public-link type that passes) — from a single platform-owned domain with
+per-customer inbound addresses, and a *central* platform-owned Google Drive + Zoho WorkDrive
+(no per-customer OAuth by default). Double opt-in is the default because Israel's anti-spam law
+carries ₪1,000-per-message statutory damages.
+
+---
+
+## Reading order
+
+1. **`00-README.md`** (this file) — product summary, reading order, precedence rules.
+2. **`01-prd-email-marketing.md`** — the email-marketing platform PRD: the subscriber list, the
+   double-opt-in auto-subscribe automation, filter-safe broadcasts, and the two-button file
+   auto-share automation. This is the flagship product.
+3. **`02-prd-file-sharing.md`** — a **standalone** file-sharing product built on the same
+   filter-proof principle: upload a file → get a distribution link + an email-request link +
+   per-file settings → recipient lands on a Swenlly-branded embed page or receives it by the
+   email-request path. Can ship and be sold on its own; shares the delivery engine with #1.
+4. **`docs/research/00`–`07`** — the validated discovery record. `00` (synthesis),
+   `04` (refined problem model), `06` (integration architecture), `07` (feasibility verdict)
+   are the load-bearing ones; `01`/`02`/`03`/`05` hold the detail.
+
+---
+
+## Precedence rules (which document wins when they disagree)
+
+Discovery was iterative; later documents corrected earlier ones. When two sources conflict,
+the **higher** rule here wins:
+
+1. **These two PRDs (`01`, `02`) win over all research docs.** They are the committed product
+   definition; research is the evidence base behind them.
+2. **Founder decisions locked on/after 2026-09-07 win over any research doc.** Specifically:
+   the platform owns one domain with per-customer inbound addresses (Mailgun); files live in
+   the platform's central Google Drive + Zoho WorkDrive; **no per-customer OAuth by default**;
+   outbound sends from the platform domain via **Brevo** for the MVP; double opt-in (reply
+   **"כן"**) is the default consent flow; the founder holds a **paid Zoho plan** (WorkDrive API
+   available). These supersede the earlier "send as owner's own Gmail" and "connect your own
+   Google account" assumptions in `00 §6a` and `04 §Auto-join`.
+3. **`06-integration-architecture.md` and `07-feasibility-verdict.md` win over `00`–`05`**
+   for architecture, delivery lanes, and buildability — they validate the refined model. `06`
+   explicitly states it supersedes `04`'s per-customer-OAuth assumption; `07` records the GO.
+4. **`04-refined-problem-model.md` wins over `00`–`03`** on audience and delivery mechanics
+   (the two-audience split and the two-button file-share pattern come from the founder's real
+   filter spike).
+5. **`03-security-privacy-risks.md` is authoritative for the safety/consent controls** (DMARC
+   gate, double opt-in, allowlist-or-confirm, rate limits, audit log). No PRD may relax these;
+   a PRD may only make them stricter.
+
+**Unresolved items are carried as Open Questions inside each PRD, never silently resolved.**
+The quality gates (QA, eval, code-review, critic) check work against the **Acceptance
+Criteria** sections of `01` and `02`.

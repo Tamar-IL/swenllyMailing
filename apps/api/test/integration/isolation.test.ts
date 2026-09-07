@@ -127,15 +127,22 @@ describe('AC-B1 / AC-D2: tenant isolation is enforced by the database', () => {
         return true;
       });
 
-    // Forging the tenant_id in the payload does not help either.
+    // Forging the tenant_id in the payload does not help either: the guard trigger runs first and
+    // resolves the subscriber under A's RLS (so: 23503), and had it not, WITH CHECK would refuse
+    // the row anyway (42501). Either way no row exists.
     await assert.rejects(
       db.withTenant(A.id, (tx) => tx.query(
         `INSERT INTO broadcast_recipients (tenant_id, broadcast_id, subscriber_id, email)
          VALUES ($1,$2,$3,'x@y.example')`, [B.id, B.broadcastId, B.activeSubscriberIds[0]!])),
       (err: Error & { code?: string }) => {
-        assert.equal(err.code, '42501');
+        assert.ok(['23503', '42501'].includes(err.code ?? ''), `unexpected ${err.code}: ${err.message}`);
         return true;
       });
+
+    const leaked = await db.withTenant(B.id, async (tx) => (await tx.query<{ n: string }>(
+      `SELECT count(*) n FROM broadcast_recipients WHERE subscriber_id = ANY($1::uuid[])
+        AND broadcast_id = $2`, [B.activeSubscriberIds, A.broadcastId])).rows[0]!.n);
+    assert.equal(leaked, '0', "a recipient row for B's subscriber was created on A's broadcast");
   });
 
   it('AC-B1: A\'s materialised recipient list contains exactly A\'s addresses', async () => {

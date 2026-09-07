@@ -42,6 +42,14 @@ GRANT EXECUTE ON FUNCTION subscribers_guard_status()            TO swenlly_app, 
 GRANT EXECUTE ON FUNCTION broadcast_recipients_guard_insert()   TO swenlly_app, swenlly_system;
 GRANT EXECUTE ON FUNCTION broadcast_recipients_guard_send()     TO swenlly_app, swenlly_system;
 
+-- Retention (0009). The tenant-scoped purges run inside withTenant(), so RLS bounds each call to
+-- one tenant; the system-scoped ones run on the system pool, which cannot reach a tenant table.
+GRANT EXECUTE ON FUNCTION purge_expired_pending_subscribers()   TO swenlly_app;
+GRANT EXECUTE ON FUNCTION purge_expired_consent_records()       TO swenlly_app;
+GRANT EXECUTE ON FUNCTION purge_expired_raw_inbound()           TO swenlly_system;
+GRANT EXECUTE ON FUNCTION purge_expired_webhook_nonces()        TO swenlly_system;
+GRANT EXECUTE ON FUNCTION purge_old_rate_counters(interval)     TO swenlly_system;
+
 DO $rls$
 DECLARE
   -- ---- TENANT class: app-only, swenlly_system gets nothing -----------------------------------

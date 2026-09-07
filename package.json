@@ -10,6 +10,9 @@
     "db:reset": "bash scripts/db-reset.sh",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:test-template": "tsx scripts/migrate.ts --database swenlly_test_template",
+    "db:status": "tsx scripts/migrate.ts --status",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "npm run test:db",
     "test:db": "node --test --import tsx apps/api/test/arch/*.test.ts apps/api/test/integration/*.test.ts"
   },
   "devDependencies": {

@@ -29,3 +29,9 @@ AC-B3/AC-S2 are unimplementable under a literal reading of the locked `Reply-To`
 "כן" reply lands in a mailbox we do not read); and AC-S2's exact-match rule strands anyone who
 answers "כן!" or quotes the original. Both resolved in the decision record; AC-B6 added for the
 Israeli spam-law labelling duties that no requirement covered.
+
+## 2026-09-07 — Data layer built and proven (28 tables, forced RLS, 41/41 green)
+Migrations 0001–0009, 28 policies, 97 indexes. The AC invariants are enforced **in the schema**,
+not in application code: a partial unique index makes two ACTIVE copies unrepresentable (AC-F6), a
+composite FK to a generated `is_active` column makes a PENDING recipient unrepresentable (AC-S4).
+Verified by destroying the cluster and rebuilding from `scripts/db-reset.sh`: 41 pass, 0 fail.

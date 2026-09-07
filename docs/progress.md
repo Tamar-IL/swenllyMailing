@@ -13,3 +13,8 @@ Opened at the **Design gate** (Step 2) with software-architect + product-designe
 Node 22.22 / npm 10.9 (registry reachable), Python 3.11, Go 1.24, PostgreSQL 16 **server** binaries
 present — a real local cluster starts and accepts queries. **No docker daemon.** No real Mailgun /
 Brevo / Google / Zoho credentials, so provider adapters must be port/adapter with runnable fakes.
+
+## 2026-09-07 — Advisor: memo on the five hard-to-reverse calls
+`docs/design/12-advisor-memo.md`. Two findings change the build, not just the docs: a Google
+**service account cannot own Drive storage** (since 2023-06-01), and safety from CASA comes from
+the **`drive.file` scope**, not from owning the account. Five lessons appended to `docs/lessons.md`.

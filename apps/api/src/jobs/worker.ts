@@ -22,10 +22,22 @@
  * once per `PURGE_INTERVAL_MS` window, keyed by an idempotency key derived from the window index
  * (`window-<floor(now / interval)>`) rather than a fixed string — every worker process computing
  * "now" independently lands on the SAME window index and therefore the SAME idempotency key, so
- * `jobs_idempotency`'s unique `(kind, idempotency_key)` index (held while a row is queued/running)
- * is what makes "enqueue once per kind per window" a property of the database, not of one
- * process's in-memory throttle — the in-memory throttle below only avoids a pointless write on
- * every tick, it is never what MAKES this correct under more than one worker.
+ * the database's unique index over `(kind, idempotency_key)` — not this function, and not the
+ * in-memory throttle below (`lastPurgeCheckAt`, a pure write-avoidance optimization) — is what
+ * makes "enqueue once per kind per window" a property of the database under any number of workers.
+ *
+ * That index is `jobs_idempotency_window_forever` (migration 0100), NOT the older
+ * `jobs_idempotency` (0004). `jobs_idempotency` only holds while a row is `queued`/`running` — it
+ * enforces "not already pending", which is exactly the right rule for a key like
+ * `send_broadcast:<id>:remaining:<n>` that MUST become reusable once its job is `done` (see
+ * `jobs/handlers/sendBroadcast.ts`), but it is the WRONG rule for a `window-*` key: this scheduler
+ * was found (orchestrator-diagnosed, see `docs/lessons.md`) re-enqueueing a window up to ~5x,
+ * because the very first purge job to finish freed its key for the next quarter-window check to
+ * reuse. `jobs_idempotency_window_forever` has no state predicate at all, so a `window-*` key stays
+ * claimed for its `kind` FOREVER, independent of whether the job it named ever completes. Anything
+ * that schedules itself with a `window-<n>`-prefixed key inherits this "once, ever" guarantee for
+ * free; anything that needs "once while pending, reusable once done" must use a differently-shaped
+ * key, exactly as every non-purge call site already does.
  */
 import type { Logger } from '../lib/logger.ts';
 import type { Clock } from '../lib/clock.ts';

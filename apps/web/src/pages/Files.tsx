@@ -1,23 +1,65 @@
 /**
- * apps/web/src/pages/Files.tsx — the file list (UX §2.6).
+ * apps/web/src/pages/Files.tsx — the file list and upload (UX §2.6, visual §4.18).
  *
- * Upload is Phase 5's, so this screen says so rather than showing an `[+ העלאת קובץ]` button that
- * does nothing — §4.1: "never a bare disabled button; the reason must be visible in text next to
- * it". Everything else §2.6 asks for is here, and the file DETAIL screen (the two-button block,
- * the audience explanation, the ledger) is the substantive half.
+ * Upload is a single request (`POST /api/files`, `lib/api.ts`'s `uploadFile`) — the server does
+ * not stream per-step progress — so the three-step narration is rendered honestly rather than
+ * staged: step 1 shows `running` while the request is in flight, and all three steps land at
+ * once, with their REAL final state, the moment the response arrives. No `setTimeout` sequence
+ * pretends steps 2 and 3 happened one after another; that would be exactly the "faked rhythm of a
+ * pipeline the owner is being asked to trust" §4.13/§4.18 rule out for the self-test narration.
+ *
+ * Partial success (`steps.publicLink !== 'ok'`) is rendered as a MIXED list — two checks and one
+ * warning triangle — never collapsed into a single failure or success (§2.6). Two shapes of
+ * "not ok", read from the upload response and never guessed:
+ *   - `skipped_disabled` — the filtered-internet lane is switched off for this tenant. Not a
+ *     transient error, so no promise of a retry.
+ *   - `failed` — a transient error preparing the lane. The file and Button B are unaffected.
+ *
+ * The file DETAIL screen (the two-button block, the audience explanation, the ledger) is the
+ * substantive half of §2.6 and lives in `FileDetail.tsx`.
  */
+import { useRef, useState, type DragEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { UserText } from '../lib/bidi.tsx';
-import { EmptyState, ErrorState, Loading } from '../components/primitives.tsx';
+import { Button, EmptyState, ErrorState, Loading } from '../components/primitives.tsx';
 import { DataTable, type Column } from '../components/data.tsx';
-import { InfoStrip, ScreenHeader } from '../components/status.tsx';
+import { ScreenHeader } from '../components/status.tsx';
+import { StepNarration, type NarrationStep } from '../components/narration.tsx';
+import { IconUpload } from '../components/icons.tsx';
 import * as he from '../i18n/he.ts';
 import { formatBytes, formatDateTime, plural } from '../lib/format.ts';
-import type { FileSummary } from '../lib/api.ts';
+import { uploadFile, type FileSummary, type UploadResult } from '../lib/api.ts';
 import { useQuery } from '../lib/hooks.tsx';
+
+type UploadState =
+  | { phase: 'idle' }
+  | { phase: 'uploading' }
+  | { phase: 'done'; result: UploadResult }
+  | { phase: 'error' };
 
 export function FilesScreen() {
   const list = useQuery<{ files: FileSummary[] }>('/api/files');
+  const [upload, setUpload] = useState<UploadState>({ phase: 'idle' });
+  const [dragOver, setDragOver] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const startUpload = async (file: File) => {
+    setUpload({ phase: 'uploading' });
+    try {
+      const result = await uploadFile(file);
+      setUpload({ phase: 'done', result });
+      list.refetch();
+    } catch {
+      setUpload({ phase: 'error' });
+    }
+  };
+
+  const onDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragOver(false);
+    const file = e.dataTransfer.files[0];
+    if (file) void startUpload(file);
+  };
 
   const columns: Column<FileSummary>[] = [
     {
@@ -47,6 +89,18 @@ export function FilesScreen() {
     },
   ];
 
+  const uploadSteps = (result: UploadResult): NarrationStep[] => [
+    { key: 'stored', label: he.files.uploadStep1, state: 'done' },
+    {
+      key: 'publicLink', label: he.files.uploadStep2,
+      state: result.steps.publicLink === 'ok' ? 'done' : 'failed',
+      ...(result.steps.publicLink === 'ok' ? {} : {
+        note: result.steps.publicLink === 'skipped_disabled' ? he.files.publicLinkOff : he.files.readyEmailOnly,
+      }),
+    },
+    { key: 'requestAddress', label: he.files.uploadStep3, state: 'done' },
+  ];
+
   return (
     <>
       <ScreenHeader
@@ -54,8 +108,62 @@ export function FilesScreen() {
         actions={<Link to="/file-log" className="btn btn--secondary btn--sm">{he.files.globalLogTitle}</Link>}
       />
 
-      {/* The reason, in text, instead of a control that does nothing. */}
-      <InfoStrip>{he.files.uploadNotBuilt}</InfoStrip>
+      {upload.phase === 'idle' ? (
+        <div
+          className={`dropzone${dragOver ? ' is-active' : ''}`}
+          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={onDrop}
+        >
+          <IconUpload size={24} />
+          <p className="dropzone__hint">
+            {he.files.uploadDropHint} <span className="muted">{he.files.uploadOr}</span>
+          </p>
+          <Button variant="secondary" onClick={() => inputRef.current?.click()}>
+            {he.files.uploadPick}
+          </Button>
+          <input
+            ref={inputRef} type="file" className="visually-hidden" aria-label={he.files.upload}
+            onChange={(e) => {
+              const file = e.currentTarget.files?.[0];
+              e.currentTarget.value = '';
+              if (file) void startUpload(file);
+            }}
+          />
+        </div>
+      ) : null}
+
+      {upload.phase === 'uploading' ? (
+        <StepNarration steps={[
+          { key: 'stored', label: he.files.uploadStep1, state: 'running' },
+          { key: 'publicLink', label: he.files.uploadStep2, state: 'pending' },
+          { key: 'requestAddress', label: he.files.uploadStep3, state: 'pending' },
+        ]}
+        />
+      ) : null}
+
+      {upload.phase === 'done' ? (
+        <div className="card">
+          <StepNarration steps={uploadSteps(upload.result)} />
+          <p className="narration__done">{he.files.uploadDone}</p>
+          <div className="row-actions">
+            <Link to={`/files/${upload.result.file.id}`} className="btn btn--primary btn--sm">
+              {he.files.viewFile}
+            </Link>
+            <Button variant="secondary" size="sm" onClick={() => setUpload({ phase: 'idle' })}>
+              {he.files.uploadAnother}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {upload.phase === 'error' ? (
+        <ErrorState
+          title={he.files.uploadFailed}
+          onRetry={() => setUpload({ phase: 'idle' })}
+          retryLabel={he.errors.retry}
+        />
+      ) : null}
 
       {list.loading && !list.data ? <Loading label={he.shell.loading} /> : null}
       {list.error ? (

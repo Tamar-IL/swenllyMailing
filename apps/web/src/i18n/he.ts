@@ -340,6 +340,8 @@ export const broadcasts = {
   unsubscribesHere: 'הסרות בעקבות הדיוור הזה',
   cancelWindow: 'הדיוור יישלח בעוד {n} שניות.',
   cancelSend: 'ביטול שליחה',
+  cancelledToast: 'השליחה בוטלה. שום הודעה לא נשלחה.',
+  cancelFailed: 'לא הצלחנו לבטל את השליחה.',
 } as const;
 
 /** §2.4 — the composer, and the lint that gates it (AC-B4). */
@@ -361,6 +363,8 @@ export const composer = {
   previewEmailOnly: 'כפי שזה ייראה למי שיש לו מייל בלבד',
   previewPlain: 'טקסט בלבד',
   previewCaption: 'כך זה ייראה בתוכנת הדואר של הנמען. התמונות מוסרות והקישורים אינם מעוצבים.',
+  previewEmptyTitle: 'התצוגה המקדימה תופיע כאן',
+  previewEmptyBody: 'התחילו לכתוב נושא או תוכן, וכך זה ייראה בתיבת הדואר של הנמען.',
   lintTitle: 'בדיקת התאמה לסינון',
   lintClean: 'בדיקת התאמה לסינון ✔ עברה',
   lintShow: 'הצגה',
@@ -372,6 +376,8 @@ export const composer = {
   severity: { block: 'חסימה', warn: 'אזהרה' },
   send: 'שליחה',
   sendDisabledReason: 'לא ניתן לשלוח כל עוד יש חסימה.',
+  emptyDisabledReason: 'התחילו לכתוב נושא או תוכן.',
+  lintNotRunYet: 'טרם בוצעה בדיקת סינון.',
   confirmTitle: 'לשלוח את "{subject}"?',
   confirmFields: {
     recipients: 'נמענים', excluded: 'לא ייכללו', sentAs: 'נשלח בשם',
@@ -379,11 +385,30 @@ export const composer = {
   },
   confirmRemoval: 'כל נמען יוכל להשיב "הסר" ויוסר מיד',
   confirmLintPassed: '✔ עברה',
-  // The composer's write path is Phase 4's. Saying so beats a control that silently does nothing.
-  notBuiltTitle: 'עורך הדיוורים עדיין לא זמין',
-  notBuiltBody:
-    'המסך הזה מציג את כל מה שהדיוור יעבור לפני שהוא יוצא — בדיקת ההתאמה לסינון, רשימת הנמענים '
-    + 'והחתימה. השליחה עצמה תיפתח בקרוב.',
+  confirmLintWarned: '✔ עברה עם אזהרות מאושרות',
+  cancel: 'ביטול',
+  // Draft autosave (PATCH), running quietly under the composer.
+  draftSaving: 'שומר…',
+  draftSaved: 'הטיוטה נשמרה',
+  draftSaveFailed: 'לא הצלחנו לשמור את הטיוטה. השינויים האחרונים לא נשמרו.',
+  // The explicit "run lint now" action, on top of the automatic check after every autosave.
+  runLint: 'בדיקת סינון עכשיו',
+  lintChecking: 'בודקים…',
+  // Insert-file (§2.4 item 4).
+  insertFileTitle: 'הוספת קובץ לדיוור',
+  insertFilePick: 'הוספה',
+  insertFileClose: 'סגירה',
+  scheduled: 'הדיוור תוזמן.',
+  scheduleFailed: 'לא הצלחנו לתזמן את הדיוור. נסו שוב.',
+  // AC-B4/AC-B6 refusals: `schedule` returns these as a plain value, not an HTTP error, so the
+  // composer can name exactly what stopped the send (never a generic "something went wrong").
+  scheduleRefusal: {
+    lint_blocking: 'לא ניתן לשלוח — יש חסימה בבדיקת הסינון. תקנו אותה ונסו שוב.',
+    warnings_not_acknowledged: 'יש לאשר את האזהרות למטה לפני השליחה.',
+    labelling_incomplete:
+      'חסרים פרטי הזיהוי הנדרשים על פי חוק (סימון פרסומת, זהות השולח או הוראת הסרה). '
+      + 'השלימו אותם בהגדרות ונסו שוב.',
+  } as Record<string, string>,
 } as const;
 
 // ---------------------------------------------------------------------------------------------
@@ -441,14 +466,30 @@ export const files = {
   copyNote: 'עותק {n}',
   auditFilters: { all: 'הכול', sent: 'נשלחו', pending: 'ממתינים לאישור', denied: 'נדחו' },
   revokeAccess: 'ביטול גישה',
+  // Region 4 (per-file settings, incl. revoking a live Drive share) is out of this phase's scope.
+  revokeNotBuilt: 'ביטול גישה לשיתוף בדרייב עדיין לא זמין מהמסך הזה.',
   // AC-F3's security property, stated as a benefit — which is what turns a defensive control
   // into a selling point (§2.7).
   auditExplainer:
     'כל קובץ נשלח תמיד ורק לכתובת שממנה הגיעה הבקשה. גם אם מישהו ינסה להתחזות למישהו אחר — '
     + 'הקובץ יישלח לכתובת שביקשה, לא לכתובת שהוצגה.',
   globalLogTitle: 'יומן קבצים',
-  // Upload is Phase 5's.
-  uploadNotBuilt: 'העלאת קבצים תיפתח בקרוב. הקבצים שכבר הועלו מוצגים כאן במלואם.',
+
+  // Upload (§2.6, §4.18) — the three-step narration, reported honestly rather than staged.
+  uploadDropHint: 'גררו קובץ לכאן',
+  uploadOr: 'או',
+  uploadPick: 'בחירת קובץ מהמחשב',
+  uploadStep1: 'מעלים את הקובץ…',
+  uploadStep2: 'מכינים קישור לנמענים עם אינטרנט מסונן…',
+  uploadStep3: 'מכינים כתובת לבקשה במייל…',
+  uploadDone: 'הקובץ מוכן.',
+  uploadAnother: 'העלאת קובץ נוסף',
+  viewFile: 'לצפייה בקובץ',
+  uploadFailed: 'לא הצלחנו להעלות את הקובץ. נסו שוב.',
+  // `steps.publicLink === 'skipped_disabled'`: the lane is switched off for this tenant, not a
+  // transient error — so no promise of an automatic retry (contrast `readyEmailOnly` below).
+  publicLinkOff:
+    'הקישור לנמענים עם אינטרנט מסונן כבוי כרגע להגדרה הזו. הבקשה במייל כבר עובדת ותמשיך לעבוד.',
 } as const;
 
 // ---------------------------------------------------------------------------------------------

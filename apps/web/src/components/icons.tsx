@@ -134,6 +134,9 @@ export const IconTrash = (p: IconProps) => (
 export const IconPlus = (p: IconProps) => (
   <Svg {...p}><path d="M12 5v14M5 12h14" /></Svg>
 );
+export const IconUpload = (p: IconProps) => (
+  <Svg {...p}><path d="M12 15.5V4" /><path d="M7 9l5-5 5 5" /><path d="M4.5 15.5v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3" /></Svg>
+);
 
 // ---------------------------------------------------------------------------------------------
 // The five status glyphs (visual §2.4, §10)

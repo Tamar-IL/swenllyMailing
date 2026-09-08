@@ -12,25 +12,59 @@
  *
  * `מי לא קיבל` is the other half of AC-B5's suppression, made visible — otherwise the owner
  * watches their list shrink and concludes we are losing their subscribers.
+ *
+ * THE 60-SECOND CANCEL WINDOW (L9) lives here, per the design doc: "the composer closes and the
+ * broadcast page shows a 60-second cancel window". `sendAt` — the real value `scheduleSend`
+ * computed — arrives as router state from the composer's navigation after a successful schedule;
+ * `GET /api/broadcasts/:id` itself does not carry `scheduledAt` (a gap worth closing on the
+ * backend — see this phase's handoff note), so a full page reload during the window loses the
+ * live countdown. The status chip still reads `מתוזמן` either way; only the ticking number and
+ * the dedicated cancel button need the navigation state.
  */
-import { Link, useParams } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { Machine, UserText } from '../lib/bidi.tsx';
 import { EmptyState, ErrorState, Loading } from '../components/primitives.tsx';
 import { DataTable, Pair, PairGrid, type Column } from '../components/data.tsx';
 import { InfoStrip, ScreenHeader, Section } from '../components/status.tsx';
 import { MailPreview } from '../components/evidence.tsx';
-import { PacedProgress } from '../components/narration.tsx';
+import { CancelWindow, PacedProgress } from '../components/narration.tsx';
 import { IconCheck } from '../components/icons.tsx';
 import * as he from '../i18n/he.ts';
-import { formatDateTime, formatNumber } from '../lib/format.ts';
-import type { BroadcastReport } from '../lib/api.ts';
-import { useQuery } from '../lib/hooks.tsx';
+import { formatDateTime, formatNumber, secondsUntil } from '../lib/format.ts';
+import { api, type BroadcastReport, type CancelOutcome } from '../lib/api.ts';
+import { useNow, useQuery, useToast } from '../lib/hooks.tsx';
 
 type Failure = BroadcastReport['failures'][number];
 
+/** UX §2.4's documented figure — not read from the server, which has no route exposing
+ * `ComposeConfig.cancelWindowSeconds` yet. Only the progress bar's fill uses it; the countdown
+ * NUMBER itself always comes from the real `sendAt` the server returned. */
+const CANCEL_WINDOW_SECONDS = 60;
+
 export function BroadcastReportScreen() {
   const { id } = useParams<{ id: string }>();
-  const report = useQuery<BroadcastReport>(id ? `/api/broadcasts/${id}` : null);
+  const location = useLocation();
+  const toast = useToast();
+  // Present only when this screen was reached by the composer's own navigation right after
+  // scheduling (`ComposerScreen`'s `doSchedule`) — see the file header.
+  const sendAt = (location.state as { sendAt?: string } | null)?.sendAt ?? null;
+  const report = useQuery<BroadcastReport>(
+    id ? `/api/broadcasts/${id}` : null, sendAt ? { pollMs: 5000 } : {});
+  const now = useNow(sendAt ? 1000 : 30_000);
+  const [cancelBusy, setCancelBusy] = useState(false);
+  const [justCancelled, setJustCancelled] = useState(false);
+  const refetchedAfterWindow = useRef(false);
+
+  const secondsLeft = sendAt ? secondsUntil(sendAt, now) : null;
+
+  useEffect(() => {
+    if (secondsLeft === 0 && !refetchedAfterWindow.current) {
+      refetchedAfterWindow.current = true;
+      report.refetch();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [secondsLeft]);
 
   if (report.loading && !report.data) return <Loading label={he.shell.loading} />;
   if (report.error) {
@@ -41,6 +75,19 @@ export function BroadcastReportScreen() {
   if (!report.data) return null;
   const data = report.data;
   const o = data.outcomes;
+
+  const cancel = async () => {
+    if (!id) return;
+    setCancelBusy(true);
+    try {
+      const outcome = await api<CancelOutcome>(`/api/broadcasts/${id}/cancel`, { method: 'POST' });
+      if (outcome.cancelled) { setJustCancelled(true); toast(he.broadcasts.cancelledToast); }
+      report.refetch();
+    } catch { toast(he.broadcasts.cancelFailed); } finally { setCancelBusy(false); }
+  };
+
+  const showCancelWindow =
+    data.status === 'scheduled' && secondsLeft !== null && secondsLeft > 0 && !justCancelled;
 
   const failureColumns: Column<Failure>[] = [
     {
@@ -73,6 +120,16 @@ export function BroadcastReportScreen() {
           </span>
         )}
       />
+
+      {/* L9 — the single highest-value safety affordance in the product for a ₪1,000/message
+          regime, shown immediately after a schedule (see the file header for why it can be
+          absent on a reload). */}
+      {showCancelWindow ? (
+        <CancelWindow
+          secondsLeft={secondsLeft!} totalSeconds={CANCEL_WINDOW_SECONDS}
+          busy={cancelBusy} onCancel={() => void cancel()}
+        />
+      ) : null}
 
       {/* 1. A headline SENTENCE, not a chart. */}
       <p className="report-headline">

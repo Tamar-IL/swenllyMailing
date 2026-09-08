@@ -21,7 +21,7 @@ import * as he from '../i18n/he.ts';
 import {
   formatDateTime, formatDayHeader, formatNumber, formatRelative, formatSeconds, plural,
 } from '../lib/format.ts';
-import type { FeedEvent, SelfTestState } from '../lib/api.ts';
+import type { FeedEvent, LintFinding, SelfTestState } from '../lib/api.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Feed sentences (L1)
@@ -232,6 +232,24 @@ export type LintItem = {
 };
 
 /**
+ * The server's finding (`rule`, `severity`, one Hebrew sentence) into the three-part shape the
+ * bar renders (§4.12: "each item is a 3-line block — what · why · fix"). `filterLint.ts` joins
+ * the three parts with ` · `; some rules (L-09) state only the "what". A finding with fewer than
+ * three parts renders its later lines empty rather than repeating the first — an empty line is
+ * not a misleading one.
+ */
+export function findingToLintItem(finding: LintFinding): LintItem {
+  const parts = finding.message.split(' · ');
+  return {
+    id: finding.rule,
+    severity: finding.severity,
+    what: parts[0] ?? finding.message,
+    why: parts[1] ?? '',
+    fix: parts[2] ?? '',
+  };
+}
+
+/**
  * Two severities, and the component makes a third impossible — `severity` is a union of exactly
  * two values (§4.12).
  *
@@ -358,8 +376,8 @@ export function PacedProgress({
  * have and cannot be read at a glance in a panic (§4.17).
  */
 export function CancelWindow({
-  secondsLeft, totalSeconds, onCancel,
-}: { secondsLeft: number; totalSeconds: number; onCancel: () => void }) {
+  secondsLeft, totalSeconds, onCancel, busy,
+}: { secondsLeft: number; totalSeconds: number; onCancel: () => void; busy?: boolean }) {
   const pct = Math.max(0, Math.min(100, Math.round((secondsLeft / totalSeconds) * 100)));
   return (
     <div className="cancel-window" role="status">
@@ -368,7 +386,7 @@ export function CancelWindow({
         <span>{he.interpolate(he.broadcasts.cancelWindow, { n: formatNumber(secondsLeft) }).join('')}</span>
       </div>
       <div className="cancel-window__track"><div className="cancel-window__fill" style={{ inlineSize: `${pct}%` }} /></div>
-      <Button variant="destructive" onClick={onCancel}>{he.broadcasts.cancelSend}</Button>
+      <Button variant="destructive" loading={busy ?? false} onClick={onCancel}>{he.broadcasts.cancelSend}</Button>
     </div>
   );
 }

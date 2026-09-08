@@ -663,6 +663,17 @@
   gap:var(--sp-3); }
 .address-list__purpose{ display:block; font-size:var(--fs-200); color:var(--text-secondary); }
 
+/* Dashed-border "drop zone": the one deliberate exception to §4.15's no-dashed-border rule
+   (visual §4.15), because this IS the actual file uploader. */
+.dropzone{
+  display:flex; flex-direction:column; align-items:center; gap:var(--sp-3);
+  padding:var(--sp-8) var(--sp-6); text-align:center;
+  border:1.5px dashed var(--border-control); border-radius:var(--radius-md);
+  background:var(--bg-sunken); color:var(--text-secondary);
+}
+.dropzone.is-active{ border-color:var(--c-accent); background:var(--c-info-tint); }
+.dropzone__hint{ font-size:var(--fs-400); margin:0; }
+
 .decision{ font-size:var(--fs-300); }
 .decision--denied_identity, .decision--denied_rate, .decision--denied_expired{ color:var(--c-danger); }
 .decision--confirm_sent{ color:var(--c-warning); }
@@ -692,6 +703,14 @@
 }
 .composer__inserts{ display:flex; gap:var(--sp-2); }
 .composer__footer{ display:flex; flex-direction:column; gap:var(--sp-3); }
+.composer__lint-actions{ display:flex; justify-content:flex-end; }
+
+.file-picker{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column;
+  gap:var(--sp-1); max-block-size:360px; overflow-y:auto; }
+.file-picker__item{ display:flex; align-items:center; gap:var(--sp-3);
+  padding-block:var(--sp-2); border-block-end:1px solid var(--border-subtle); }
+.file-picker__name{ flex:1; font-weight:var(--fw-semibold); min-inline-size:0; }
+.file-picker__size{ color:var(--text-secondary); font-size:var(--fs-200); white-space:nowrap; }
 
 /* ---------- login ------------------------------------------------------------------------ */
 

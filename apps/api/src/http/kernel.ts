@@ -28,6 +28,8 @@ import type { Clock } from '../lib/clock.ts';
 import type { Logger } from '../lib/logger.ts';
 import type { Queue } from '../jobs/queue.ts';
 import type { Ports } from '../ports/types.ts';
+import type { LaneRegistry } from '../domain/delivery/lanes.ts';
+import type { ComposeConfig } from '../domain/broadcast/compose.ts';
 import { AppError } from '../lib/errors.ts';
 import { resolveSession, type AuthPrincipal } from '../domain/auth/identity.ts';
 import { sessionKey as hashSession } from '../lib/secrets.ts';
@@ -54,6 +56,10 @@ export type DashboardDeps = {
   logger: Logger;
   queue: Queue;
   ports: Ports;
+  /** ADV3: the file-upload route needs it to build the two-button block on the way out. */
+  lanes: LaneRegistry;
+  /** Everything the broadcast write path needs that is not on the tenant row (attachment ceiling, link allowlist, the cancel window). */
+  compose: ComposeConfig;
   /**
    * Phase 6's file delivery, injected when it exists. See
    * `domain/dashboard/inbound.ts` → `FileDeliveryHook`: without it, approving a queued request
@@ -90,6 +96,14 @@ export type DashboardRoute = {
    */
   resourceParam?: string;
   resource?: ResourceKind;
+  /**
+   * `'json'` (the default) parses `request.body` as JSON, exactly as every dashboard route has so
+   * far. `'raw'` is the file-upload route's escape hatch: its body is `multipart/form-data`, not
+   * JSON, so `ctx.body` is left `{}` and the handler reads the raw `Buffer` off `ctx.request`
+   * itself (`server.ts` already captures every content type as a Buffer, for the same reason the
+   * inbound webhook does — nothing may parse before the route decides how).
+   */
+  bodyMode?: 'json' | 'raw';
   handler: (ctx: Ctx) => Promise<unknown>;
 };
 
@@ -168,7 +182,9 @@ export function registerRoutes(app: AppServer, deps: DashboardDeps, routes: read
             deps, request, reply, now,
             params: (request.params ?? {}) as Record<string, string>,
             query: (request.query ?? {}) as Record<string, string | string[] | undefined>,
-            body: parseJsonBody(request),
+            // 'raw' routes (the multipart upload) parse their own body off `request.body`
+            // directly; running it through the JSON parser would throw on the first non-JSON byte.
+            body: route.auth === 'session' && route.bodyMode === 'raw' ? {} : parseJsonBody(request),
           };
 
           if (route.auth === 'public') {

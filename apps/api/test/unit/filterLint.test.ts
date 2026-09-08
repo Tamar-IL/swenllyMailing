@@ -27,6 +27,16 @@ const CLEAN_BODY =
 /** Button B as `buttons.ts` writes it: the §11 `+file-<token>@` slot, printed as plain text. */
 const FILE_REQUEST_ADDRESS = `cust-shop+file-${'b'.repeat(26)}@mg.swenlly.test`;
 
+/**
+ * Real UUIDs, because `findLanePlaceholders` (the resolver's own parser, and now this lint's
+ * too — see the note by the `import` above) only recognises one. `file-1` / `f1` / `f2` were the
+ * LOOSE form the old, hand-rolled `PLACEHOLDER` regex accepted; a body containing one of those
+ * is now what L-12 exists to catch, not a well-formed reference — so the tests that mean to
+ * exercise a well-formed placeholder use these instead.
+ */
+const FILE_ID_1 = '9a3f4c2e-1b2c-4d3e-8f9a-0b1c2d3e4f5a';
+const FILE_ID_2 = 'b2e1c3d4-5f6a-4b7c-8d9e-0f1a2b3c4d5e';
+
 const base = (over: Partial<LintInput> = {}): LintInput => ({
   subject: `${ADVERTISING_LABEL} שעות פתיחה חדשות`,
   bodyText: CLEAN_BODY,
@@ -50,9 +60,9 @@ describe('AC-B4: the filter-safety lint', () => {
     assert.equal(result.sendable, true);
   });
 
-  it('implements every rule the UX table names, L-01 to L-11', () => {
+  it('implements every rule the UX table names, L-01 to L-11, plus L-12 (the malformed-placeholder guard)', () => {
     assert.deepEqual([...LINT_RULE_IDS], [
-      'L-01', 'L-02', 'L-03', 'L-04', 'L-05', 'L-06', 'L-07', 'L-08', 'L-09', 'L-10', 'L-11',
+      'L-01', 'L-02', 'L-03', 'L-04', 'L-05', 'L-06', 'L-07', 'L-08', 'L-09', 'L-10', 'L-11', 'L-12',
     ]);
   });
 
@@ -116,7 +126,7 @@ describe('AC-B4: the filter-safety lint', () => {
   });
 
   it('L-05 blocks a public-link lane with no second path for the email-only half of the audience', () => {
-    const orphan = `${CLEAN_BODY}\n{{swenlly:file:file-1:lane:public-link}}`;
+    const orphan = `${CLEAN_BODY}\n{{swenlly:file:${FILE_ID_1}:lane:public-link}}`;
     assert.ok(rules(base({ bodyText: orphan })).includes('L-05'));
     assert.equal(lintBroadcast(base({ bodyText: orphan })).sendable, false);
 
@@ -124,12 +134,12 @@ describe('AC-B4: the filter-safety lint', () => {
     // request address (§3.1 rule 3), not a `:lane:mailto` placeholder. `mailto` was never a lane
     // in the grammar, so the version of this assertion written in Phase 4 was checking a shape no
     // body could ever contain — see `integration/lint-file-block.test.ts` for the re-check.
-    const paired = `${CLEAN_BODY}\n{{swenlly:file:file-1:lane:public-link}}\n${FILE_REQUEST_ADDRESS}`;
+    const paired = `${CLEAN_BODY}\n{{swenlly:file:${FILE_ID_1}:lane:public-link}}\n${FILE_REQUEST_ADDRESS}`;
     assert.ok(!rules(base({ bodyText: paired })).includes('L-05'), 'the two-button block satisfies it');
 
     // The lane placeholders that carry the file to the recipient without a browser also satisfy it.
     for (const lane of ['private-share', 'attachment']) {
-      const viaLane = `${CLEAN_BODY}\n{{swenlly:file:file-1:lane:public-link}}\n{{swenlly:file:file-1:lane:${lane}}}`;
+      const viaLane = `${CLEAN_BODY}\n{{swenlly:file:${FILE_ID_1}:lane:public-link}}\n{{swenlly:file:${FILE_ID_1}:lane:${lane}}}`;
       assert.ok(!rules(base({ bodyText: viaLane })).includes('L-05'), `a ${lane} lane is a second path`);
     }
   });
@@ -154,8 +164,8 @@ describe('AC-B4: the filter-safety lint', () => {
   });
 
   it('L-06 warns about two files in one broadcast — "reply to this message" can only mean one', () => {
-    const two = `${CLEAN_BODY}\n${FILE_REQUEST_ADDRESS}\n{{swenlly:file:f1:lane:public-link}}` +
-      '\n{{swenlly:file:f2:lane:public-link}}';
+    const two = `${CLEAN_BODY}\n${FILE_REQUEST_ADDRESS}\n{{swenlly:file:${FILE_ID_1}:lane:public-link}}` +
+      `\n{{swenlly:file:${FILE_ID_2}:lane:public-link}}`;
     const result = lintBroadcast(base({ bodyText: two }));
     assert.ok(result.findings.some((f) => f.rule === 'L-06' && f.severity === 'warn'));
     assert.equal(result.sendable, true);
@@ -200,6 +210,28 @@ describe('AC-B4: the filter-safety lint', () => {
     ]) {
       assert.ok(rules(base({ bodyHtml: `<p>${CLEAN_BODY}</p>${html}` })).includes('L-11'), html);
     }
+  });
+
+  it('L-12 blocks a MALFORMED placeholder — the resolver would leave it as literal text', () => {
+    const validId = '9a3f4c2e-1b2c-4d3e-8f9a-0b1c2d3e4f5a';
+    for (const malformed of [
+      // wrong lane name — the old, loose lint would have accepted this
+      `{{swenlly:file:${validId}:lane:mailto}}`,
+      // not a UUID — the old lint's `[A-Za-z0-9_-]+` accepted any id at all
+      '{{swenlly:file:not-a-uuid:lane:public-link}}',
+      // truncated / hand-edited
+      `{{swenlly:file:${validId}:lane:}}`,
+    ]) {
+      const result = lintBroadcast(base({ bodyText: `${CLEAN_BODY}\n${malformed}` }));
+      assert.ok(result.findings.some((f) => f.rule === 'L-12'), `L-12 should fire for ${malformed}`);
+      assert.equal(result.sendable, false, `${malformed} must not be sendable`);
+    }
+  });
+
+  it('L-12 stays quiet for a real, well-formed placeholder', () => {
+    const validId = '9a3f4c2e-1b2c-4d3e-8f9a-0b1c2d3e4f5a';
+    const body = `${CLEAN_BODY}\n{{swenlly:file:${validId}:lane:public-link}}`;
+    assert.ok(!rules(base({ bodyText: body })).includes('L-12'));
   });
 
   it('containsOptOutInstruction demands BOTH the wording and a real per-recipient address', () => {

@@ -2,9 +2,11 @@
  * apps/api/src/domain/broadcast/filterLint.ts — AC-B4, the filter-safety lint (UX §2.4 pane C).
  *
  * Eleven rules, L-01 … L-11, implemented as written in the UX table, with the Hebrew "what · why
- * · fix" text verbatim. The rules are DATA (`RULES` below) rather than a chain of `if`s, so a
- * reviewer can read the whole gate in one screen and the frontend can render exactly what the
- * server enforces.
+ * · fix" text verbatim, plus a twelfth the UX table does not name: L-12 blocks a MALFORMED
+ * `{{swenlly:...}}` token — the integration-step fix for the lint/resolver grammar drift (see
+ * the note by `lanePlaceholderPattern` below). The rules are DATA (`RULES` below) rather than a
+ * chain of `if`s, so a reviewer can read the whole gate in one screen and the frontend can render
+ * exactly what the server enforces.
  *
  * TWO SEVERITIES ONLY, and the difference is a product decision, not a style:
  *   - `block` — the send is refused. Not "discouraged": `assertSendable()` throws.
@@ -20,12 +22,15 @@
  * OWNER's own composed body — the owner is authenticated and is not the attacker in this threat
  * model. Untrusted input (an inbound message, a provider payload) never reaches here.
  */
+import {
+  anySwenllyTokenPattern, findLanePlaceholders, isWellFormedPlaceholder, lanePlaceholderPattern,
+} from '../delivery/placeholder.ts';
 
 export type LintSeverity = 'block' | 'warn';
 
 export type LintRuleId =
   | 'L-01' | 'L-02' | 'L-03' | 'L-04' | 'L-05' | 'L-06'
-  | 'L-07' | 'L-08' | 'L-09' | 'L-10' | 'L-11';
+  | 'L-07' | 'L-08' | 'L-09' | 'L-10' | 'L-11' | 'L-12';
 
 export type LintFinding = {
   rule: LintRuleId;
@@ -72,11 +77,16 @@ export const SUBJECT_MAX_CHARS = 70;
 
 /**
  * ADV3 / architecture §3.0: a broadcast body carries a LANE PLACEHOLDER, never a provider URL.
- * `{{swenlly:file:<fileId>:lane:<laneId>}}`. L-05 and L-06 are expressed against this grammar
- * because it is the only file reference a body is allowed to contain.
+ * `{{swenlly:file:<fileId>:lane:<laneId>}}`. L-05, L-06 and L-12 are expressed against this
+ * grammar because it is the only file reference a body is allowed to contain.
+ *
+ * IMPORTED, not re-typed: this file used to keep its own copy — `[A-Za-z0-9_-]+` for the file id
+ * and `[a-z-]+` for the lane — which is looser than `placeholder.ts`'s real grammar (a UUID and
+ * the three named lanes). The drift meant the lint could believe a file was referenced by a
+ * string the RESOLVER would never recognise, so a body could lint clean and still leave literal
+ * `{{swenlly:...}}` text in front of a recipient. One parser, imported, is what makes that
+ * impossible again.
  */
-const PLACEHOLDER = /\{\{swenlly:file:([A-Za-z0-9_-]+):lane:([a-z-]+)\}\}/g;
-
 const HTML_IMG = /<img\b[^>]*>/gi;
 const HTML_ANCHOR = /<a\b[^>]*\bhref\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a>/gi;
 const MARKDOWN_IMAGE = /!\[[^\]]*\]\(([^)]+)\)/g;
@@ -93,7 +103,7 @@ const BARE_URL = /\bhttps?:\/\/[^\s<>"')\]]+/gi;
 const MEANINGFUL_TEXT_CHARS = 40;
 
 const stripTags = (html: string): string => html.replace(/<[^>]*>/g, ' ');
-const stripPlaceholders = (text: string): string => text.replace(PLACEHOLDER, ' ');
+const stripPlaceholders = (text: string): string => text.replace(lanePlaceholderPattern(), ' ');
 
 /** Everything a recipient could actually read, HTML part included, placeholders removed. */
 function readableText(input: LintInput): string {
@@ -173,19 +183,35 @@ const FILE_SHARING_HOSTS = [
 const isFileSharingHost = (host: string): boolean =>
   FILE_SHARING_HOSTS.some((d) => host === d || host.endsWith(`.${d}`) || host.includes('workdrive'));
 
-/** `{{swenlly:file:<id>:lane:<lane>}}` occurrences, grouped by file. */
+/** `{{swenlly:file:<id>:lane:<lane>}}` occurrences, grouped by file — the resolver's own parser. */
 function filePlaceholders(input: LintInput): Map<string, Set<string>> {
   const byFile = new Map<string, Set<string>>();
   for (const source of [input.bodyText, input.bodyHtml ?? '']) {
-    for (const m of source.matchAll(PLACEHOLDER)) {
-      const fileId = m[1]!;
-      const lane = m[2]!;
-      const lanes = byFile.get(fileId) ?? new Set<string>();
-      lanes.add(lane);
-      byFile.set(fileId, lanes);
+    for (const p of findLanePlaceholders(source)) {
+      const lanes = byFile.get(p.fileId) ?? new Set<string>();
+      lanes.add(p.laneId);
+      byFile.set(p.fileId, lanes);
     }
   }
   return byFile;
+}
+
+/**
+ * L-12. Every `{{swenlly:...}}` span that is NOT one `findLanePlaceholders` would recognise: a
+ * mistyped lane, a truncated id, a hand-edited token. The resolver's rule for anything it does
+ * not recognise is "leave it in place" (`resolveLanePlaceholders`'s own docstring: a silently
+ * dropped placeholder is a broadcast that looks fine and delivers nothing) — which means a
+ * malformed token reaches a recipient as the literal braces-and-colons text unless something
+ * upstream refuses the send first. This rule is that refusal.
+ */
+function malformedPlaceholders(input: LintInput): string[] {
+  const bad = new Set<string>();
+  for (const source of [input.subject, input.bodyText, input.bodyHtml ?? '']) {
+    for (const m of source.matchAll(anySwenllyTokenPattern())) {
+      if (!isWellFormedPlaceholder(m[0])) bad.add(m[0]);
+    }
+  }
+  return [...bad];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -381,6 +407,20 @@ const RULES: Rule[] = [
     },
     message: () =>
       'יש בהודעה רכיב מעקב. · הוא לא יעבוד אצל הנמענים ורק יפגע במסירה. · הסירו.',
+  },
+  {
+    id: 'L-12',
+    // Not in the UX table — the integration-step fix for the lint/resolver grammar drift. A
+    // placeholder the resolver cannot parse is left as literal text at send time, so this rule
+    // blocks BEFORE that can ever reach a recipient.
+    severity: 'block',
+    check: (i) => {
+      const tokens = malformedPlaceholders(i);
+      return tokens.length === 0 ? null : { tokens };
+    },
+    message: () =>
+      'יש בהודעה קטע קובץ פגום. · קטע שלא בתבנית הנכונה יישלח כטקסט גולמי לנמענים, בלי קישור ובלי כפתור. · '
+      + 'הסירו את הקטע והוסיפו את הקובץ מחדש דרך "הוספת קובץ".',
   },
 ];
 

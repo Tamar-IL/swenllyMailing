@@ -29,7 +29,7 @@ import type { Queue } from '../queue.ts';
 import type { Db, Tx } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
 import type { Logger } from '../../lib/logger.ts';
-import type { OutboundMailPort } from '../../ports/types.ts';
+import type { BlobStorePort, OutboundMailPort } from '../../ports/types.ts';
 import { isProviderError } from '../../lib/errors.ts';
 import { audit } from '../../domain/audit/log.ts';
 import { raiseAnomaly } from '../../domain/audit/anomalies.ts';
@@ -43,6 +43,9 @@ import { currentWindow, planPace } from '../../domain/broadcast/pace.ts';
 import {
   buildBroadcastMessage, recordPaceState, recordSend, recordSendFailure, sentInWindow,
 } from '../../domain/broadcast/send.ts';
+import { resolveBroadcastPlaceholders } from '../../domain/broadcast/placeholders.ts';
+import { laneSettingsFor } from '../../domain/files/deliver.ts';
+import type { LaneRegistry } from '../../domain/delivery/lanes.ts';
 
 export type SendBroadcastDeps = {
   db: Db;
@@ -51,6 +54,9 @@ export type SendBroadcastDeps = {
   logger: Logger;
   outboundMail: OutboundMailPort;
   compose: ComposeConfig;
+  /** ADV3: resolves `{{swenlly:file:...}}` against the CURRENT lane state, at send time. */
+  lanes: LaneRegistry;
+  blobStore: BlobStorePort;
   pace: {
     windowStartHour: number;
     configDailyCap: number;
@@ -158,6 +164,22 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
     let sent = 0;
     let failed = 0;
 
+    // ADV3, at SEND time rather than at compose time: `buildBroadcastMessage` (send.ts) never
+    // called `resolveLanePlaceholders`, so a stored `{{swenlly:file:...}}` token reached every
+    // recipient as literal text — the bug this resolves. Resolved ONCE per batch, not once per
+    // recipient: the placeholder text does not vary by recipient, only the footer does, and a
+    // multi-day paced send (F6) re-resolves on its NEXT batch, so a kill switch flipped mid-send
+    // is honoured within one window rather than needing the draft to be re-saved.
+    const tenantLanes = laneSettingsFor(tenant, { attachmentMaxBytes: deps.compose.attachmentMaxBytes });
+    const resolved = allowance > 0
+      ? await deps.db.withTenant(tenantId, (tx) => resolveBroadcastPlaceholders(
+          tx, tenantId, tenantLanes, { registry: deps.lanes, blobStore: deps.blobStore },
+          prepared.broadcast.bodyText, prepared.broadcast.bodyHtml))
+      : { bodyText: prepared.broadcast.bodyText, bodyHtml: prepared.broadcast.bodyHtml, attachments: [] };
+    const resolvedBroadcast: BroadcastRow = {
+      ...prepared.broadcast, bodyText: resolved.bodyText, bodyHtml: resolved.bodyHtml,
+    };
+
     for (let i = 0; i < allowance; i++) {
       const recipient = await deps.db.withTenant(tenantId, (tx) =>
         claimNextRecipient(tx, tenantId, prepared.broadcast.id, deps.clock.now(), {
@@ -166,8 +188,9 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
       if (!recipient) break;
 
       const message = buildBroadcastMessage({
-        tenant, broadcast: prepared.broadcast, recipient, config: deps.compose,
+        tenant, broadcast: resolvedBroadcast, recipient, config: deps.compose,
       });
+      if (resolved.attachments.length > 0) message.attachments = resolved.attachments;
 
       try {
         const { providerMessageId } = await deps.outboundMail.send(message);

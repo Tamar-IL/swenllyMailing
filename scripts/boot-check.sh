@@ -25,7 +25,16 @@ fail() { printf '  FAIL  %s\n' "$1"; FAILURES=$((FAILURES + 1)); }
 check() { if [ "$1" = "$2" ]; then pass "$3"; else fail "$3 (expected $2, got $1)"; fi; }
 
 cleanup() {
-  if [ -n "${SERVER_PID:-}" ]; then kill "$SERVER_PID" 2>/dev/null; wait "$SERVER_PID" 2>/dev/null; fi
+  if [ -n "${SERVER_PID:-}" ]; then
+    kill "$SERVER_PID" 2>/dev/null
+    wait "$SERVER_PID" 2>/dev/null
+  fi
+  # `npx` re-parents its actual command onto a process `$SERVER_PID` (npx's own pid) is never the
+  # direct parent of by the time this runs, so killing only `$SERVER_PID` left the real server —
+  # the one holding the listening socket — running after this script exited, the opposite of the
+  # "leaves nothing running" promise above. Matched on THIS run's own absolute main.ts path, so it
+  # can never reach a process another worktree (a different absolute path) started.
+  pkill -f "$ROOT/apps/api/src/main.ts" 2>/dev/null
   rm -f "$COOKIES"
 }
 trap cleanup EXIT
@@ -33,9 +42,9 @@ trap cleanup EXIT
 url() { printf 'postgres://%s@/%s?host=%s&port=%s' "$1" "$DB" "$PGHOST" "$PGPORT"; }
 
 # NODE_ENV=production is the point: the config schema rejects PROVIDER_SCENARIO, refuses a
-# development SESSION_SECRET and refuses the default webhook path secret, so a boot that reaches
-# "listening" has passed every fail-fast rule in §7.2. The providers stay fake — the switches are
-# independent, and nothing here should be able to send mail.
+# development SESSION_SECRET and refuses the default INBOUND and DELIVERY webhook path secrets,
+# so a boot that reaches "listening" has passed every fail-fast rule in §7.2. The providers stay
+# fake — the switches are independent, and nothing here should be able to send mail.
 env -i \
   PATH="$PATH" HOME="$HOME" \
   NODE_ENV=production \
@@ -48,6 +57,7 @@ env -i \
   DATABASE_SYSTEM_URL="$(url swenlly_system)" \
   SESSION_SECRET=boot-check-session-secret-not-a-real-one \
   INBOUND_WEBHOOK_PATH_SECRET=boot-check-inbound-path-secret \
+  DELIVERY_WEBHOOK_PATH_SECRET=boot-check-delivery-path-secret \
   npx tsx "$ROOT/apps/api/src/main.ts" > "$LOG" 2>&1 &
 SERVER_PID=$!
 
@@ -97,6 +107,26 @@ ME="$(curl -s -b "$COOKIES" "$BASE/api/auth/me")"
 case "$ME" in *'cust-shop+subscribe@mg.swenlly.test'*) pass "GET /api/auth/me returns the tenant's subscribe address";; *) fail "auth/me did not carry the subscribe address: $ME";; esac
 HOME_JSON="$(curl -s -b "$COOKIES" "$BASE/api/home")"
 case "$HOME_JSON" in *'"active":2'*) pass 'GET /api/home counts the two seeded ACTIVE subscribers';; *) fail "home counters unexpected: $HOME_JSON";; esac
+
+# 7. C2 — the file-upload write path, with the seeded owner's real session and the real CSRF
+#    token /api/auth/me handed back (not the pre-session "bootstrap" value §5 accepts). Proves the
+#    multipart route is wired end to end against the real process, not just under `node --test`,
+#    and that the response carries the two-button block: a real `+file-<token>@` request address
+#    (Button B, which never depends on any external provider) at minimum.
+CSRF="$(printf '%s' "$ME" | sed -n 's/.*"csrfToken":"\([^"]*\)".*/\1/p')"
+UPLOAD_FILE="$(mktemp --suffix=.pdf)"
+printf 'boot-check upload bytes' > "$UPLOAD_FILE"
+UPLOAD_JSON="$(curl -s -b "$COOKIES" -H "x-swenlly-csrf: $CSRF" \
+  -F "file=@${UPLOAD_FILE};filename=boot-check.pdf;type=application/pdf" "$BASE/api/files")"
+rm -f "$UPLOAD_FILE"
+case "$UPLOAD_JSON" in
+  *'"name":"boot-check.pdf"'*) pass 'POST /api/files (multipart) stores the upload';;
+  *) fail "upload did not return the file: $UPLOAD_JSON";;
+esac
+case "$UPLOAD_JSON" in
+  *'"address":"cust-shop+file-'*) pass 'and returns the two-button block (Button B'"'"'s request address)';;
+  *) fail "upload response carried no request address: $UPLOAD_JSON";;
+esac
 
 printf '\n'
 if [ "$FAILURES" -eq 0 ]; then printf 'boot check: all checks passed\n'; else printf 'boot check: %s FAILED\n' "$FAILURES"; fi

@@ -1,21 +1,29 @@
 /**
- * apps/api/src/http/routes/dashboard.ts — every tenant-scoped endpoint the dashboard reads.
+ * apps/api/src/http/routes/dashboard.ts — every tenant-scoped endpoint the dashboard reads AND
+ * (as of the integration step, decision C2) the two write paths that were still missing: file
+ * upload and the broadcast composer's create/update/lint/schedule/cancel calls.
  *
- * One file rather than seven, because these handlers are uniformly thin: parse a couple of query
- * parameters, open `ctx.tenant()`, call one function in `domain/dashboard/**`, return it. The
- * logic that would justify splitting them lives in the domain modules. Splitting HTTP glue by
- * screen would put a two-line handler in its own file and make the manifest — the thing an
- * AC-D2 reviewer actually needs to read — impossible to see at once.
+ * Most handlers here are uniformly thin: parse a couple of query parameters, open `ctx.tenant()`,
+ * call one function in `domain/dashboard/**` or `domain/broadcast/**`, return it. The logic that
+ * would justify splitting them lives in the domain modules. Splitting HTTP glue by screen would
+ * put a two-line handler in its own file and make the manifest — the thing an AC-D2 reviewer
+ * actually needs to read — impossible to see at once.
  *
- * **Every handler runs inside `ctx.tenant()`.** There is no exception and no escape hatch: the
- * `Ctx` type does not expose `db`, so a handler cannot open an unscoped transaction even by
- * mistake. That, plus the fact that `ctx.tenant()` takes no tenant argument, is the whole of
- * AC-D2's application-layer story — the rest is RLS underneath (architecture §5).
+ * **Every handler reaches tenant data only through `ctx.tenant()`**, which takes no tenant
+ * argument and closes over the id the SESSION resolved to — that, plus RLS underneath, is AC-D2's
+ * whole application-layer story (architecture §5). The ONE exception, and it is deliberate rather
+ * than a crack in that rule: `uploadFile()` (`domain/files/upload.ts`) manages its OWN several
+ * transactions internally (bytes committed before the best-effort public-link step, exactly like
+ * `domain/files/deliver.ts`'s `deliverFileRequest` hook already does), so the upload route calls
+ * it with `ctx.deps.db` directly rather than threading one `ctx.tenant()` transaction through a
+ * function that was never written to take one. Every transaction `uploadFile` opens is still a
+ * `db.withTenant(tenantId, ...)` call keyed on `ctx.principal.tenantId` — the isolation property
+ * is unchanged; only which line of code opens the transaction differs from the rest of this file.
  *
  * The Hebrew lives in the client. Nothing below returns a sentence.
  */
 import type { Ctx, DashboardRoute } from '../kernel.ts';
-import { badRequest, notFound } from '../kernel.ts';
+import { HttpError, badRequest, notFound } from '../kernel.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
 import {
   readActionStrip, readChecklist, readHeartbeat, readHomeCounters, readLastActivityAt,
@@ -40,6 +48,30 @@ import { buildOutbound } from '../../domain/mail/send.ts';
 import type { TemplateId } from '../../domain/mail/templates.ts';
 import { TEMPLATE_IDS } from '../../domain/mail/templates.ts';
 import { csrfTokenFor } from '../cookies.ts';
+import { boundaryOf, parseMultipart } from '../../lib/multipart.ts';
+import { uploadFile } from '../../domain/files/upload.ts';
+import { laneSettingsFor } from '../../domain/files/deliver.ts';
+import {
+  BroadcastGateError, acknowledgeWarnings, cancelBroadcast, createDraft, findBroadcast,
+  runLint, scheduleSend, updateDraft,
+} from '../../domain/broadcast/compose.ts';
+
+/**
+ * `updateDraft`/`scheduleSend`/`cancelBroadcast` throw a `BroadcastGateError` only for a state
+ * problem the caller here has ALREADY ruled out with an explicit `findBroadcast` 404 check first
+ * — "a scheduled broadcast cannot be edited", say. So by the time one of these throws, the row
+ * exists and the conflict is real: a 409, not a 404 and not a 500. A LINT REFUSAL is not this:
+ * `scheduleSend` returns `{ ok: false, ... }` rather than throwing (compose.ts's own docstring,
+ * "a refusal is a return value, not a throw"), so it reaches the client as a plain 200 carrying
+ * the refusal — exactly like the approval-queue and unsubscribe routes already return
+ * `{ kind: 'not_found' }`-shaped results rather than an HTTP error for an ordinary outcome.
+ */
+const broadcastConflict = (err: unknown): never => {
+  if (err instanceof BroadcastGateError) {
+    throw new HttpError(409, 'broadcast_conflict', err.message, err.detail);
+  }
+  throw err;
+};
 
 const one = (v: string | string[] | undefined): string | null =>
   (Array.isArray(v) ? v[0] : v) ?? null;
@@ -244,7 +276,11 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   },
 
   // -------------------------------------------------------------------------------------------
-  // Broadcasts (UX §2.5) — read only; Phase 4 owns every write path
+  // Broadcasts (UX §2.4, §2.5). C2 (integration step): create/update/lint/schedule/cancel are the
+  // write path the composer needs — every one of them wires to the real Phase-4 domain functions
+  // in `domain/broadcast/compose.ts` (`createDraft`, `updateDraft`, `runLint`,
+  // `acknowledgeWarnings`, `scheduleSend`, `cancelBroadcast`); nothing below re-implements the
+  // send gate, the lint, or the 60-second cancel window.
   // -------------------------------------------------------------------------------------------
   {
     method: 'GET', url: '/api/broadcasts', auth: 'session',
@@ -264,14 +300,203 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
     },
   },
 
+  /** UX §2.4: a new draft. No id in the URL — there is nothing yet to isolate a tenant against. */
+  {
+    method: 'POST', url: '/api/broadcasts', auth: 'session',
+    handler: (ctx) => ctx.tenant(async (tx) => {
+      const tenant = await findTenantById(tx, ctx.principal.tenantId);
+      if (!tenant) throw notFound('tenant');
+      const bodyText = str(ctx.body['bodyText']) ?? '';
+      if (bodyText.trim() === '') throw badRequest('bodyText is required');
+      return createDraft(tx, {
+        tenant, subject: str(ctx.body['subject']) ?? '', bodyText,
+        bodyHtml: str(ctx.body['bodyHtml']) ?? null,
+        isSelfTest: bool(ctx.body['isSelfTest']), createdBy: ctx.principal.user.id,
+      });
+    }),
+  },
+
+  /** UX §2.4: editing is a DRAFT-only operation; `updateDraft` itself enforces that. */
+  {
+    method: 'PATCH', url: '/api/broadcasts/:id', auth: 'session',
+    resourceParam: 'id', resource: 'broadcast',
+    handler: async (ctx) => {
+      const id = uuidParam(ctx, 'id', 'broadcast');
+      return ctx.tenant(async (tx) => {
+        const tenant = await findTenantById(tx, ctx.principal.tenantId);
+        if (!tenant) throw notFound('tenant');
+        if (!(await findBroadcast(tx, tenant.id, id))) throw notFound('broadcast');
+        try {
+          return await updateDraft(tx, {
+            tenant, broadcastId: id,
+            ...('subject' in ctx.body ? { subject: str(ctx.body['subject']) ?? '' } : {}),
+            ...('bodyText' in ctx.body ? { bodyText: str(ctx.body['bodyText']) ?? '' } : {}),
+            ...('bodyHtml' in ctx.body ? { bodyHtml: str(ctx.body['bodyHtml']) ?? null } : {}),
+          });
+        } catch (err) {
+          return broadcastConflict(err);
+        }
+      });
+    },
+  },
+
+  /**
+   * UX §2.4 pane C, run on demand (the composer's instant-feedback rail, backed by the SAME
+   * server-authoritative pass `scheduleSend` re-runs at the real send gate). Persists the outcome
+   * on the row, same as the client-side lint's server counterpart always has.
+   */
+  {
+    method: 'POST', url: '/api/broadcasts/:id/lint', auth: 'session',
+    resourceParam: 'id', resource: 'broadcast',
+    handler: async (ctx) => {
+      const id = uuidParam(ctx, 'id', 'broadcast');
+      return ctx.tenant(async (tx) => {
+        const tenant = await findTenantById(tx, ctx.principal.tenantId);
+        if (!tenant) throw notFound('tenant');
+        const broadcast = await findBroadcast(tx, tenant.id, id);
+        if (!broadcast) throw notFound('broadcast');
+        return runLint(tx, tenant, broadcast, ctx.deps.compose);
+      });
+    },
+  },
+
+  /** UX §2.4: the lint-rail acknowledgement checkbox, of a SPECIFIC finding set (compose.ts). */
+  {
+    method: 'POST', url: '/api/broadcasts/:id/acknowledge-warnings', auth: 'session',
+    resourceParam: 'id', resource: 'broadcast',
+    handler: async (ctx) => {
+      const id = uuidParam(ctx, 'id', 'broadcast');
+      return ctx.tenant(async (tx) => {
+        if (!(await findBroadcast(tx, ctx.principal.tenantId, id))) throw notFound('broadcast');
+        await acknowledgeWarnings(tx, ctx.principal.tenantId, id);
+        return { ok: true };
+      });
+    },
+  },
+
+  /**
+   * UX §2.4's `שליחה` — the send gate. `at` defaults to now, so the ordinary composer call reads
+   * `{}` and gets the standard 60-second cancel window; the self-test path (not built at this
+   * route yet) is the only caller that would ever pass `immediate`.
+   *
+   * A LINT/LABELLING REFUSAL comes back as a normal 200 (`{ ok: false, reason, lint }`) — see the
+   * note by `broadcastConflict` above — so the composer can render the rail from it directly. Only
+   * a genuine STATE conflict (already scheduled, broadcast gone) is an HTTP error.
+   */
+  {
+    method: 'POST', url: '/api/broadcasts/:id/schedule', auth: 'session',
+    resourceParam: 'id', resource: 'broadcast',
+    handler: async (ctx) => {
+      const id = uuidParam(ctx, 'id', 'broadcast');
+      return ctx.tenant(async (tx) => {
+        const tenant = await findTenantById(tx, ctx.principal.tenantId);
+        if (!tenant) throw notFound('tenant');
+        if (!(await findBroadcast(tx, tenant.id, id))) throw notFound('broadcast');
+
+        const atRaw = str(ctx.body['at']);
+        const at = atRaw ? new Date(atRaw) : ctx.now;
+        if (Number.isNaN(at.getTime())) throw badRequest('at must be a valid date');
+
+        try {
+          return await scheduleSend(tx, ctx.deps.queue, {
+            tenant, broadcastId: id, at, config: ctx.deps.compose,
+            actorUserId: ctx.principal.user.id, immediate: bool(ctx.body['immediate']),
+          });
+        } catch (err) {
+          return broadcastConflict(err);
+        }
+      });
+    },
+  },
+
+  /** UX §2.4's 60-second `[ביטול שליחה]`, and §2.5's "stop the rest" on a multi-day paced send. */
+  {
+    method: 'POST', url: '/api/broadcasts/:id/cancel', auth: 'session',
+    resourceParam: 'id', resource: 'broadcast',
+    handler: async (ctx) => {
+      const id = uuidParam(ctx, 'id', 'broadcast');
+      return ctx.tenant(async (tx) => {
+        if (!(await findBroadcast(tx, ctx.principal.tenantId, id))) throw notFound('broadcast');
+        return cancelBroadcast(tx, ctx.principal.tenantId, id, ctx.now, ctx.principal.user.id);
+      });
+    },
+  },
+
   // -------------------------------------------------------------------------------------------
-  // Files (UX §2.6, §2.7) — read only; Phases 5-7 own upload and delivery
+  // Files (UX §2.6, §2.7). C2 (integration step): upload is the write path this section was
+  // missing — everything else here was already read-only in Phases 5-7.
   // -------------------------------------------------------------------------------------------
   {
     method: 'GET', url: '/api/files', auth: 'session',
     handler: (ctx) => ctx.tenant(async (tx) => ({
       files: await listFiles(tx, intParam(ctx.query['limit'], 100)),
     })),
+  },
+
+  /**
+   * UX §2.6's upload flow, steps 1-3 of the "three-step progress narration" folded into one call
+   * (the client renders all three as complete once this resolves, or shows step 2 as
+   * `not_built`→`failed` from `steps.publicLink` — the SAME partial-success shape
+   * `GET /api/files/:id` already returns via `readFileDetail`, so the response here IS the block
+   * "exactly as the files screen expects": `file.paths.publicLink` / `file.paths.requestAddress`
+   * are the two buttons, `file.readiness` is the honest partial-success state).
+   *
+   * `multipart/form-data`, so this is the one dashboard route that does NOT go through the JSON
+   * body parser (`bodyMode: 'raw'`) — `server.ts` already captures every content type as a raw
+   * `Buffer`, exactly the way the inbound webhook needs it, and this route reads that Buffer
+   * itself with the SAME hand-rolled parser the webhook uses (`lib/multipart.ts`).
+   */
+  {
+    method: 'POST', url: '/api/files', auth: 'session', bodyMode: 'raw',
+    handler: async (ctx) => {
+      const contentTypeHeader = ctx.request.headers['content-type'];
+      const contentType = Array.isArray(contentTypeHeader) ? contentTypeHeader[0] : contentTypeHeader;
+      const boundary = boundaryOf(contentType ?? null);
+      if (!boundary) throw badRequest('expected multipart/form-data with a boundary');
+
+      const raw = ctx.request.body;
+      if (!Buffer.isBuffer(raw) || raw.length === 0) throw badRequest('no file body received');
+
+      let parsed;
+      try {
+        // One file, a handful of fields at most — the same shape §6.1's bound protects the
+        // webhook with, applied here because an authenticated caller's browser is still a client
+        // that can send a malformed request, not because this caller is untrusted.
+        parsed = parseMultipart(raw, boundary, { maxFields: 20, maxFiles: 1 });
+      } catch (err) {
+        throw badRequest(err instanceof Error ? err.message : 'could not read the upload');
+      }
+      const uploaded = parsed.files[0];
+      if (!uploaded) throw badRequest('the upload carried no file');
+
+      const tenant = await ctx.tenant((tx) => findTenantById(tx, ctx.principal.tenantId));
+      if (!tenant) throw notFound('tenant');
+      const settings = laneSettingsFor(tenant, {
+        attachmentMaxBytes: ctx.deps.config.limits.attachmentMaxBytes,
+      });
+
+      // See the file header: `uploadFile` manages its own transactions (bytes committed before
+      // the best-effort lane-preparation step), so it is handed `ctx.deps.db` rather than a
+      // single `ctx.tenant()` transaction — every one of ITS transactions is still keyed on
+      // `tenant.id`, which came from the session, not from anything in this request.
+      const result = await uploadFile(
+        { db: ctx.deps.db, clock: ctx.deps.clock, blobStore: ctx.deps.ports.blobStore, lanes: ctx.deps.lanes },
+        {
+          tenantId: tenant.id, name: uploaded.filename, bytes: uploaded.content,
+          contentType: uploaded.contentType || null, createdBy: ctx.principal.user.id, tenant: settings,
+        },
+      );
+
+      return ctx.tenant(async (tx) => {
+        const file = await readFileDetail(
+          tx, result.file.id, ctx.principal.tenantSlug, ctx.deps.config.platformMailDomain);
+        if (!file) throw notFound('file');
+        return {
+          file, summary: await readFileLedgerSummary(tx, result.file.id),
+          steps: result.steps, publicLinkError: result.publicLinkError,
+        };
+      });
+    },
   },
 
   {

@@ -26,6 +26,7 @@ export type AuditAction =
   // subscribe / consent
   | 'subscribe.requested'
   | 'subscribe.already_active'
+  | 'subscribe.already_active_ack_sent'   // B4: the reply that makes the decision above visible
   | 'subscribe.suppressed'
   | 'subscribe.confirmation_sent'
   | 'subscribe.confirmed'

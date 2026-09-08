@@ -20,7 +20,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import type {
   Header, InboundMailPort, InboundMessage, RawRequest, RouteHandle, RouteSpec, SignatureResult,
 } from '../../ports/types.ts';
-import { boundaryOf, parseMultipart, parseUrlEncoded, type MultipartBody } from './multipart.ts';
+import { boundaryOf, parseMultipart, parseUrlEncoded, type MultipartBody } from '../../lib/multipart.ts';
 import { readAuthResults } from './authResults.ts';
 import { parseAddress } from '../../lib/emailAddress.ts';
 import { AuthError, PermanentError, TransientError } from '../../lib/errors.ts';

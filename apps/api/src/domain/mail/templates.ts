@@ -25,6 +25,7 @@ import { RLM, formatIsraeliDateTime } from '../../lib/hebrew.ts';
 export type TemplateId =
   | 'subscribe_confirmation'
   | 'welcome'
+  | 'subscribe_already_active'
   | 'unsubscribe_ack'
   | 'confirm_clarification'
   // Phase 6 — file delivery (UX §4.4 to §4.7)
@@ -101,6 +102,35 @@ function welcome(p: TemplateParams): RenderedMail {
     'מייל ריק אליה מסיר אתכם מיד. אין צורך בשום קישור.',
   );
   return render(`ההצטרפות אושרה — ${p.ownerName}`, lines, p);
+}
+
+/**
+ * Decision B4 (`docs/design/13-orchestrator-decisions.md` Round 3) — a short acknowledgement when
+ * an already-ACTIVE address sends another subscribe request. Not in UX §4's original table: the
+ * flow it was written against (§4.1) covers a NEW request only, and a repeat request from a
+ * confirmed subscriber fell through to silence. Silence here is the "invisible automation" risk
+ * PRD §10 risk 3 names in miniature — the person gets no evidence their email was ever read — so
+ * this is a direct reply to that DMARC-verified request, the same class as the confirmation mail
+ * (a service reply, not marketing), and it is rate-gate-bounded exactly like every other reply
+ * because it is sent from inside the same gated inbound pipeline.
+ *
+ * English gloss: *We received another request from this address to join {ownerName}'s mailing
+ * list. This address is already registered and confirmed, so no further action is needed — you
+ * will keep receiving {ownerName}'s messages as usual. Every message you receive carries a
+ * removal address at the bottom; an empty email to it removes you immediately.*
+ */
+function subscribeAlreadyActive(p: TemplateParams): RenderedMail {
+  return render(`כבר רשומים לרשימת התפוצה של ${p.ownerName}`, [
+    'שלום,',
+    '',
+    ...wrap72(`קיבלנו מהכתובת הזו בקשה נוספת להצטרף לרשימת התפוצה של ${p.ownerName}.`),
+    'הכתובת הזו כבר רשומה ומאושרת, ולא נדרשת פעולה נוספת.',
+    '',
+    ...wrap72(`תמשיכו לקבל את ההודעות של ${p.ownerName} כרגיל.`),
+    '',
+    'אם ברצונכם להסיר את עצמכם, בתחתית כל הודעה שתקבלו מופיעה כתובת',
+    'להסרה. מייל ריק אליה מסיר אתכם מיד.',
+  ], p);
 }
 
 /**
@@ -329,6 +359,7 @@ export function rejectionCopy(
 const TEMPLATES: Record<TemplateId, (p: TemplateParams) => RenderedMail> = {
   subscribe_confirmation: subscribeConfirmation,
   welcome,
+  subscribe_already_active: subscribeAlreadyActive,
   unsubscribe_ack: unsubscribeAck,
   confirm_clarification: confirmClarification,
   file_delivery_attachment: fileDeliveryAttachment,

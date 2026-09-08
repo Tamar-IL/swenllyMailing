@@ -154,3 +154,8 @@ Mailgun check in the runbook is done — the unverified assumption is now code. 
 the four purge kinds per window (DB idempotency key). `scripts/create-tenant.ts` + `provisionTenant`
 call `ensureRoute`; the seed uses the same path. `/healthz` is 503 without a database, and the
 boot check proves that first. QA gate: FAIL (3 red tests in tree) → fix round 3.
+
+## 2026-09-08 — Fix round 3b merged: QA-01 (settings key split — one typed accessor, fixture through the API, migration 0090), QA-02, QA-03, env-example generator, seed default
+Acceptance 303/303 incl. QA tests unchanged; unit 279; web 112; boot check 22/22. Engineer flagged a
+conditional failure in `purge-scheduler.test.ts` (window counts "5x"): the idempotency index covers
+only queued/running jobs, so a finished purge frees its window key for re-enqueue. Fix round 4.

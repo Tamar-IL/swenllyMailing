@@ -44,6 +44,8 @@ export type JobKind =
   // is a chain of short jobs rather than one long-running one.
   | 'send_broadcast'
   | 'apply_delivery_event'
+  /** Platform-to-owner mail: the link-free reset and verification codes (Phase 3). */
+  | 'send_dashboard_mail'
   | 'purge_pending_subscribers'
   | 'purge_raw_inbound'
   | 'purge_webhook_nonces'

@@ -103,3 +103,9 @@ could not see the attachment lane, and pacing that never fired — all fixed and
 AC-B1, B3, B4, B5, B6, S4 closed against the fakes; AC-B2 (real DMARC alignment) is Phase 9. Three
 additive conflicts with Phases 5–7 resolved by keeping both sides. Its own gates caught a send-refusal
 that rolled back its own evidence and a paced continuation that could strand a broadcast forever.
+
+## 2026-09-08 — Dashboard (Phases 3+8) and the backend integration pass merged; real boot verified
+Link-free code auth, tenant-scoped read API, the Hebrew/RTL dashboard (React 19 + Vite, self-hosted
+fonts), the stuck-job reaper (lease + fencing token), `wrap72` on every template, `outbound_sends`
+retention, and the L-05 lint rewrite — it had been **blocking the product's own two-button block**.
+Merged tree: 252 unit + 130 db + 254 acceptance = **636 pass, 0 fail**; `boot-check.sh` all 13 checks pass.

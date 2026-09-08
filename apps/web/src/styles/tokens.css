@@ -1,0 +1,253 @@
+/* ============================================================
+   Swenlly System 1 — design tokens
+   docs/design/15-visual-system.md §9, transcribed. Nothing here is negotiable at
+   implementation time: if a value is wrong, it is wrong in the visual system doc first.
+
+   Light is the default. Dark is opt-in via [data-theme="dark"]
+   AND automatic via prefers-color-scheme.
+   ============================================================ */
+:root{
+  color-scheme: light dark;
+
+  /* ---- type ---- */
+  --font-ui:"Assistant","Assistant Fallback","Segoe UI","Arial","Arial Hebrew",
+            "Helvetica Neue","Noto Sans Hebrew","Noto Sans","Tahoma",sans-serif;
+  --font-mono:ui-monospace,"SF Mono","Menlo","Consolas","Liberation Mono",
+              "DejaVu Sans Mono",monospace;
+  /* §6.3: mail typography, used ONLY by the composer previews. Never Assistant — the message
+     the owner is shown must be the message that exists, and mail can reference no webfont. */
+  --font-mail:Arial,"Segoe UI",Tahoma,sans-serif;
+
+  --fs-100:12px; --fs-200:13px; --fs-300:15px; --fs-400:17px;
+  --fs-500:19px; --fs-600:22px; --fs-700:27px; --fs-800:34px; --fs-stat:40px;
+
+  --fw-regular:400; --fw-semibold:600; --fw-bold:700;
+
+  --lh-tight:1.25; --lh-dense:1.5; --lh-body:1.65; --lh-quote:1.7; --lh-micro:1.45;
+
+  --measure-prose:62ch; --measure-notice:52ch; --measure-cert:76ch;
+
+  /* ---- space ---- */
+  --sp-0:0; --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:20px;
+  --sp-6:24px; --sp-8:32px; --sp-10:40px; --sp-12:48px; --sp-16:64px; --sp-20:80px;
+
+  --radius-sm:3px; --radius-md:6px; --radius-lg:10px; --radius-round:50%;
+
+  --layout-max:1280px; --layout-sidebar:264px; --layout-gutter:var(--sp-6);
+  --bp-sm:480px; --bp-md:768px; --bp-lg:1024px; --bp-xl:1280px;
+
+  /* ---- motion ---- */
+  --dur-fast:120ms; --dur-base:160ms; --dur-slow:280ms; --dur-bar:1000ms;
+  --ease-out:cubic-bezier(.2,.8,.3,1);
+  --ease-in-out:cubic-bezier(.4,0,.2,1);
+
+  /* ---- ground (light) ---- */
+  --bg-canvas:#F6F5F2;
+  --bg-surface:#FFFFFF;
+  --bg-sunken:#EDEBE6;
+  --bg-inset:#E4E1DA;
+
+  --border-subtle:#E0DDD6;
+  --border-default:#CFCBC2;
+  --border-control:#8A8579;   /* 3.68:1 on surface — control boundaries */
+  --border-strong:#A9A499;
+
+  --text-primary:#16191C;     /* 17.65:1 */
+  --text-secondary:#4C5257;   /*  7.92:1 */
+  --text-muted:#63686D;       /*  5.63:1 */
+  --text-on-accent:#FFFFFF;
+
+  /* ---- accent (light) ---- */
+  --c-accent:#0F4C81;         /* 8.86:1 */
+  --c-accent-hover:#0B3A63;
+  --c-accent-text:#0F4C81;
+  --c-accent-tint:#E7EEF6;
+  --c-focus:var(--c-accent);
+
+  /* ---- semantic roles (light) ---- */
+  --c-danger:#A3231B;   --c-danger-tint:#F8E7E5;
+  --c-warning:#7A4E00;  --c-warning-tint:#FBF0DC;  --c-warning-border:#A8813A;
+  --c-success:#175E33;  --c-success-tint:#E4F1E9;
+  --c-info:#0F4C81;     --c-info-tint:#E7EEF6;
+
+  /* ---- consent / status vocabulary (light) ----
+     Every one of these is paired with a glyph and a Hebrew word. Colour is never alone. */
+  --st-active-text:#175E33;       --st-active-bg:#E4F1E9;  --st-active-border:#4F8A69;
+  --st-pending-text:#7A4E00;      --st-pending-bg:#FBF0DC; --st-pending-border:#A8813A;
+  --st-removed-text:#4C5257;      --st-removed-bg:#EDEBE6; --st-removed-border:#8C887F;
+  --st-bounced-text:#8C3218;      --st-bounced-bg:#F9E9E4; --st-bounced-border:#B06A55;
+  --st-quarantined-text:#4A3B8C;  --st-quarantined-bg:#EDEAF8; --st-quarantined-border:#7E71B8;
+
+  /* ---- elevation (light) ---- */
+  --shadow-pop:0 2px 8px rgba(20,25,30,.10), 0 0 0 1px rgba(20,25,30,.06);
+  --shadow-modal:0 12px 32px rgba(20,25,30,.22), 0 0 0 1px rgba(20,25,30,.08);
+  --backdrop:rgba(20,24,28,.50);
+}
+
+/* ============ dark ============ */
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg-canvas:#15181B;
+    --bg-surface:#1D2125;
+    --bg-sunken:#24282D;
+    --bg-inset:#2B3036;
+
+    --border-subtle:#2E3338;
+    --border-default:#3D444B;
+    --border-control:#6B737B;   /* 3.37:1 on surface */
+    --border-strong:#5A626A;
+
+    --text-primary:#E7E5E0;     /* 12.87:1 */
+    --text-secondary:#B0B5BA;   /*  7.84:1 */
+    --text-muted:#949A9F;       /*  5.69:1 */
+    --text-on-accent:#FFFFFF;
+
+    --c-accent:#2A6BA8;         /* solid button fill; white on it = 5.57:1 */
+    --c-accent-hover:#3A7CBB;
+    --c-accent-text:#7FB3E8;    /* 7.34:1 — links, focus ring, active tab */
+    --c-accent-tint:#182634;
+    --c-focus:var(--c-accent-text);
+
+    --c-danger:#F08A80;   --c-danger-tint:#2C1A18;
+    --c-warning:#E3B45A;  --c-warning-tint:#2A2113;  --c-warning-border:#96763A;
+    --c-success:#6FD19A;  --c-success-tint:#16281E;
+    --c-info:#7FB3E8;     --c-info-tint:#182634;
+
+    --st-active-text:#6FD19A;       --st-active-bg:#16281E;  --st-active-border:#4E8B66;
+    --st-pending-text:#E3B45A;      --st-pending-bg:#2A2113; --st-pending-border:#96763A;
+    --st-removed-text:#B0B5BA;      --st-removed-bg:#23272B; --st-removed-border:#767D85;
+    --st-bounced-text:#E89078;      --st-bounced-bg:#2C1A15; --st-bounced-border:#B0644B;
+    --st-quarantined-text:#A99BE0;  --st-quarantined-bg:#211D33; --st-quarantined-border:#7A6BC4;
+
+    --shadow-pop:0 2px 8px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.06);
+    --shadow-modal:0 12px 32px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.08);
+    --backdrop:rgba(0,0,0,.62);
+  }
+}
+/* explicit override — same block, duplicated for the manual toggle */
+[data-theme="dark"]{
+  --bg-canvas:#15181B; --bg-surface:#1D2125; --bg-sunken:#24282D; --bg-inset:#2B3036;
+  --border-subtle:#2E3338; --border-default:#3D444B; --border-control:#6B737B; --border-strong:#5A626A;
+  --text-primary:#E7E5E0; --text-secondary:#B0B5BA; --text-muted:#949A9F; --text-on-accent:#FFFFFF;
+  --c-accent:#2A6BA8; --c-accent-hover:#3A7CBB; --c-accent-text:#7FB3E8; --c-accent-tint:#182634;
+  --c-focus:var(--c-accent-text);
+  --c-danger:#F08A80; --c-danger-tint:#2C1A18;
+  --c-warning:#E3B45A; --c-warning-tint:#2A2113; --c-warning-border:#96763A;
+  --c-success:#6FD19A; --c-success-tint:#16281E;
+  --c-info:#7FB3E8; --c-info-tint:#182634;
+  --st-active-text:#6FD19A; --st-active-bg:#16281E; --st-active-border:#4E8B66;
+  --st-pending-text:#E3B45A; --st-pending-bg:#2A2113; --st-pending-border:#96763A;
+  --st-removed-text:#B0B5BA; --st-removed-bg:#23272B; --st-removed-border:#767D85;
+  --st-bounced-text:#E89078; --st-bounced-bg:#2C1A15; --st-bounced-border:#B0644B;
+  --st-quarantined-text:#A99BE0; --st-quarantined-bg:#211D33; --st-quarantined-border:#7A6BC4;
+  --shadow-pop:0 2px 8px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.06);
+  --shadow-modal:0 12px 32px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.08);
+  --backdrop:rgba(0,0,0,.62);
+}
+
+/* ============================================================
+   Fonts — SELF-HOSTED, never a CDN (visual §1.1, §13.5a).
+   `fonts.googleapis.com` in this file would make the dashboard's typography depend on a domain
+   that NetFree/Rimon may not whitelist — the same lesson as the white-label embed page
+   (docs/lessons.md row 4), applied to the typeface. The customer we are selling to would get
+   Times New Roman.
+
+   The woff2 files are a DEPLOYMENT ASSET, not source: drop them in public/fonts/ (see the
+   README there). Until they are present the fallback stack carries the UI, and the metric-matched
+   `Assistant Fallback` face below keeps the swap from reflowing a table by more than a hair.
+   ============================================================ */
+@font-face{
+  font-family:"Assistant"; font-style:normal; font-weight:400; font-display:swap;
+  src:url("/fonts/assistant-hebrew-400.woff2") format("woff2");
+  unicode-range:U+0590-05FF,U+200E-200F,U+20AA,U+25AA,U+2500,U+2713;
+}
+@font-face{
+  font-family:"Assistant"; font-style:normal; font-weight:600; font-display:swap;
+  src:url("/fonts/assistant-hebrew-600.woff2") format("woff2");
+  unicode-range:U+0590-05FF,U+200E-200F,U+20AA,U+25AA,U+2500,U+2713;
+}
+@font-face{
+  font-family:"Assistant"; font-style:normal; font-weight:700; font-display:swap;
+  src:url("/fonts/assistant-hebrew-700.woff2") format("woff2");
+  unicode-range:U+0590-05FF,U+200E-200F,U+20AA,U+25AA,U+2500,U+2713;
+}
+@font-face{
+  font-family:"Assistant"; font-style:normal; font-weight:400; font-display:swap;
+  src:url("/fonts/assistant-latin-400.woff2") format("woff2");
+  unicode-range:U+0020-007E,U+2000-206F,U+2013,U+2014,U+2018,U+2019,U+201C,U+201D,U+2022;
+}
+@font-face{
+  font-family:"Assistant"; font-style:normal; font-weight:600; font-display:swap;
+  src:url("/fonts/assistant-latin-600.woff2") format("woff2");
+  unicode-range:U+0020-007E,U+2000-206F;
+}
+@font-face{
+  font-family:"Assistant"; font-style:normal; font-weight:700; font-display:swap;
+  src:url("/fonts/assistant-latin-700.woff2") format("woff2");
+  unicode-range:U+0020-007E,U+2000-206F;
+}
+/* visual §1.1: give the fallback a size-adjust so the swap does not reflow tables. The doc calls
+   these "a starting point, not a measurement" — measure against the shipped Assistant and tune. */
+@font-face{
+  font-family:"Assistant Fallback"; src:local("Arial");
+  size-adjust:97%; ascent-override:95%; descent-override:26%; line-gap-override:0%;
+}
+
+/* ============ base (visual §9) ============ */
+*,*::before,*::after{ box-sizing:border-box; }
+
+html{ font-size:100%; }
+
+body{
+  margin:0;
+  direction:rtl;                       /* also set dir="rtl" lang="he" on <html> */
+  background:var(--bg-canvas);
+  color:var(--text-primary);
+  font-family:var(--font-ui);
+  font-size:var(--fs-400);
+  font-weight:var(--fw-regular);
+  line-height:var(--lh-body);
+  letter-spacing:0;                    /* never tracked — Hebrew */
+  font-synthesis:none;                 /* no fake bold, no fake italic */
+  hyphens:none;
+  -webkit-font-smoothing:antialiased;
+  text-size-adjust:100%;
+}
+
+h1,h2,h3,h4{ line-height:var(--lh-tight); font-weight:var(--fw-bold); margin:0;
+             text-wrap:pretty; }
+h1{ font-size:var(--fs-800); } h2{ font-size:var(--fs-700); }
+h3{ font-size:var(--fs-600); } h4{ font-size:var(--fs-500); }
+
+p{ margin:0 0 var(--sp-3); max-width:var(--measure-prose); }
+
+/* Hebrew has no italic. <em> is weight, not slant. */
+em,i{ font-style:normal; font-weight:var(--fw-semibold); color:var(--text-primary); }
+strong,b{ font-weight:var(--fw-semibold); }
+
+a{ color:var(--c-accent-text); text-decoration:none; }
+a:hover{ text-decoration:underline; }
+
+:focus-visible{ outline:2px solid var(--c-focus); outline-offset:2px; border-radius:inherit; }
+::selection{ background:var(--c-accent-tint); color:var(--text-primary); }
+
+/* ---- bidi helpers (visual §1.5; the correctness rules are 11-ux-flows §6.4) ---- */
+.ltr-machine{
+  direction:ltr; unicode-bidi:isolate;
+  font-family:var(--font-mono); font-size:0.92em;
+  font-variant-numeric:tabular-nums; letter-spacing:.01em;
+  word-break:normal; overflow-wrap:anywhere;
+}
+.ltr-prominent{ direction:ltr; unicode-bidi:isolate; font-variant-numeric:tabular-nums; }
+.num{ font-variant-numeric:tabular-nums; }
+.quote-verbatim,.paste-block{ unicode-bidi:plaintext; white-space:pre-wrap; }
+
+/* directional icons opt IN to mirroring — never a blanket [dir=rtl] svg rule (visual §3.4) */
+.icon-mirror{ transform:scaleX(-1); }
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{
+    animation-duration:.001ms !important; animation-iteration-count:1 !important;
+    transition-duration:.001ms !important; scroll-behavior:auto !important;
+  }
+}

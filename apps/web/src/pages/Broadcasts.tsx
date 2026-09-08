@@ -1,0 +1,120 @@
+/**
+ * apps/web/src/pages/Broadcasts.tsx — the list (UX §2.5).
+ *
+ * The one non-obvious behaviour: **a paced send is a first-class state, not a spinner.** Decision
+ * F6 — on Brevo's free tier a 1,000-person broadcast is a four-day operation — so a broadcast in
+ * flight shows an honest `נשלחו 300 מתוך 1,000` line right in the list. A silent multi-day send
+ * with a spinner would manufacture exactly the distrust this whole design exists to prevent.
+ */
+import { Link } from 'react-router-dom';
+import { UserText } from '../lib/bidi.tsx';
+import { EmptyState, ErrorState, Loading } from '../components/primitives.tsx';
+import { DataTable, type Column } from '../components/data.tsx';
+import { ScreenHeader } from '../components/status.tsx';
+import { PacedProgress } from '../components/narration.tsx';
+import { IconPlus } from '../components/icons.tsx';
+import * as he from '../i18n/he.ts';
+import { formatDateTime, formatNumber } from '../lib/format.ts';
+import type { BroadcastSummary, HomeData } from '../lib/api.ts';
+import { useQuery } from '../lib/hooks.tsx';
+
+export function BroadcastsScreen() {
+  const list = useQuery<{ rows: BroadcastSummary[]; nextCursor: string | null }>('/api/broadcasts');
+  const home = useQuery<HomeData>('/api/home');
+
+  const columns: Column<BroadcastSummary>[] = [
+    {
+      key: 'subject', header: he.broadcasts.columns.subject, primary: true, stackedAs: 'headline',
+      cell: (row) => (
+        <Link to={`/broadcasts/${row.id}`} className="cell-link">
+          {/* An owner-written subject may be Hebrew or Latin: dir="auto" resolves it (§6.4 r2). */}
+          <UserText value={row.subject} />
+        </Link>
+      ),
+    },
+    {
+      key: 'status', header: he.broadcasts.columns.status, stackedAs: 'beneath',
+      cell: (row) => (
+        <span className={`bstatus bstatus--${row.status}`}>
+          {he.broadcasts.statuses[row.status] ?? row.status}
+        </span>
+      ),
+    },
+    {
+      key: 'sentAt', header: he.broadcasts.columns.sentAt,
+      cell: (row) => (row.completedAt ?? row.startedAt
+        ? <span className="num">{formatDateTime((row.completedAt ?? row.startedAt)!)}</span>
+        : <span className="muted">—</span>),
+    },
+    {
+      key: 'recipients', header: he.broadcasts.columns.recipients,
+      cell: (row) => <span className="num">{formatNumber(row.paced.total)}</span>,
+    },
+    {
+      key: 'delivered', header: he.broadcasts.columns.delivered,
+      cell: (row) => <span className="num">{formatNumber(row.outcomes.delivered)}</span>,
+    },
+    {
+      key: 'bounced', header: he.broadcasts.columns.bounced,
+      cell: (row) => <span className="num">{formatNumber(row.outcomes.bounced)}</span>,
+    },
+    {
+      key: 'complained', header: he.broadcasts.columns.complained,
+      cell: (row) => <span className="num">{formatNumber(row.outcomes.complained)}</span>,
+    },
+  ];
+
+  const active = list.data?.rows.find((r) => r.status === 'sending' || r.status === 'paused');
+
+  return (
+    <>
+      <ScreenHeader
+        title={he.broadcasts.title}
+        actions={(
+          // Primary action reachable without scrolling (§2.5).
+          <Link to="/broadcasts/new" className="btn btn--primary">
+            <IconPlus size={18} />{he.broadcasts.newBroadcast}
+          </Link>
+        )}
+      />
+
+      {/* F6, made visible: a send in flight is narrated, not spun. */}
+      {active ? (
+        <div className="card">
+          <p className="card__title"><UserText value={active.subject} /></p>
+          <PacedProgress
+            sent={active.paced.sent}
+            total={active.paced.total}
+            estimatedCompletionAt={active.paced.estimatedCompletionAt}
+          />
+        </div>
+      ) : null}
+
+      {list.loading && !list.data ? <Loading label={he.shell.loading} /> : null}
+      {list.error ? (
+        <ErrorState title={he.errors.loadFailed} onRetry={list.refetch} retryLabel={he.errors.retry} />
+      ) : null}
+
+      {list.data && list.data.rows.length === 0 ? (
+        <EmptyState
+          title={he.empty.broadcasts.title}
+          body={he.interpolate(he.empty.broadcasts.body, {
+            n: formatNumber(home.data?.counters.active ?? 0),
+          }).join('')}
+          action={<Link to="/broadcasts/new" className="btn btn--primary btn--sm">
+            {he.broadcasts.writeFirst}
+          </Link>}
+        />
+      ) : null}
+
+      {list.data && list.data.rows.length > 0 ? (
+        <DataTable
+          caption={he.broadcasts.title}
+          columns={columns}
+          rows={list.data.rows}
+          rowKey={(row) => row.id}
+        />
+      ) : null}
+    </>
+  );
+}

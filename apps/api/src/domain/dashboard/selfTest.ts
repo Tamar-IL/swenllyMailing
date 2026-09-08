@@ -1,0 +1,214 @@
+/**
+ * apps/api/src/domain/dashboard/selfTest.ts — legibility mechanism **L2**, the highest-leverage
+ * thing in the whole design document (UX §2.1A, §5.3, visual §4.13).
+ *
+ * The owner mails their own address and watches the pipeline narrate itself, second by second.
+ * It converts "you have to take our word for it" into a five-second lived experience, and it is
+ * a PERMANENT feature, not onboarding scaffolding — the quiet-state card re-opens it (§2.1F).
+ *
+ * THE ONE RULE THIS FILE MUST NOT BREAK, from visual §4.13:
+ *
+ *   > Lines appear when the backend actually reports them. **No typewriter effect, no staged
+ *   > pacing.** Faking the rhythm of a pipeline the owner is being asked to trust is the one
+ *   > thing this screen must not do.
+ *
+ * So every line below is derived from a row that exists: a timestamp from `inbound_messages`, a
+ * verdict from its `dmarc` column, a decision from `audit_log`. There is no synthesised step, no
+ * interpolated "processing…", and no line that appears before the thing it describes happened.
+ * If the pipeline stalls, the narration stalls — which is the true and useful behaviour.
+ *
+ * Starting a test does NOT send anything. We cannot send mail *from* the owner's mailbox, and
+ * the point is that they see their own message arrive: §2.1A step 2 is literally
+ * "שלחו עכשיו מייל ריק מהטלפון שלכם לכתובת הזו". `startSelfTest` only records the instant the
+ * owner said "watching now", so the narration can show this run rather than last week's.
+ *
+ * D12/B5: a subscriber created from the owner's own verified address carries `is_test`, is
+ * excluded from every count and from the sendable list, so proving the automation works never
+ * moves a number the owner reads as their real list.
+ */
+import type { Tx } from '../../db/pool.ts';
+import { audit } from '../audit/log.ts';
+
+/** The closed set of narration steps. The client owns the Hebrew sentence for each. */
+export type SelfTestStep =
+  | 'received'          // we got a message from <address>
+  | 'verified'          // sender identity verified (the entire user-facing surface of DMARC)
+  | 'classified'        // we recognised the intent
+  | 'confirmation_sent' // we mailed a confirmation request back
+  | 'confirmed'         // they replied "כן" and joined
+  | 'welcome_sent'
+  | 'blocked'           // quarantined: identity could not be verified
+  | 'rate_limited';
+
+export type SelfTestLine = {
+  at: string;
+  step: SelfTestStep;
+  address: string | null;
+  /** L3: the `[הצגת המייל שנשלח]` disclosure, when this step sent something. */
+  sentMessageAuditId: string | null;
+  detail: Record<string, unknown>;
+};
+
+export type SelfTestState = {
+  /** When the owner last said "I am watching now". Null means the card is in its idle state. */
+  armedAt: string | null;
+  /** The address they should mail. Printed, copyable — never a link. */
+  subscribeAddress: string;
+  /** The owner's own address, which is what makes an arriving message a self-test (B5). */
+  ownerEmail: string;
+  /** `waiting` until the message lands; then the narration. */
+  status: 'idle' | 'waiting' | 'running' | 'complete' | 'blocked';
+  lines: SelfTestLine[];
+};
+
+const SETTINGS_KEY = 'selfTestArmedAt';
+
+export async function readArmedAt(tx: Tx, tenantId: string): Promise<Date | null> {
+  const r = await tx.query<{ v: string | null }>(
+    `SELECT settings->>$2 AS v FROM tenants WHERE id = $1`, [tenantId, SETTINGS_KEY]);
+  const v = r.rows[0]?.v;
+  if (!v) return null;
+  const at = new Date(v);
+  return Number.isNaN(at.getTime()) ? null : at;
+}
+
+export async function startSelfTest(
+  tx: Tx, input: { tenantId: string; actorUserId: string; actorEmail: string; at: Date },
+): Promise<Date> {
+  await tx.query(
+    `UPDATE tenants SET settings = settings || jsonb_build_object($2::text, $3::text) WHERE id = $1`,
+    [input.tenantId, SETTINGS_KEY, input.at.toISOString()]);
+  await audit(tx, {
+    tenantId: input.tenantId, action: 'dashboard.self_test_started', decision: 'accepted',
+    actorType: 'user', actorUserId: input.actorUserId, actorEmail: input.actorEmail, detail: {},
+  });
+  return input.at;
+}
+
+/**
+ * Build the narration for the run that started at `since`.
+ *
+ * `since` is the armed instant minus a small grace window: an owner who mails first and clicks
+ * the button second is doing the natural thing, and losing their message because it beat the
+ * click by four seconds would break the mechanism at exactly the moment it is meant to earn
+ * trust. The grace is generous on purpose and the lines carry real timestamps, so nothing is
+ * ambiguous even when an older message is picked up.
+ */
+export const ARM_GRACE_MS = 120_000;
+
+export async function readSelfTest(
+  tx: Tx,
+  input: {
+    tenantId: string; tenantSlug: string; ownerEmail: string; platformMailDomain: string;
+    armedAt: Date | null; now: Date;
+  },
+): Promise<SelfTestState> {
+  const subscribeAddress = `cust-${input.tenantSlug}+subscribe@${input.platformMailDomain}`;
+  const base: Omit<SelfTestState, 'status' | 'lines'> = {
+    armedAt: input.armedAt?.toISOString() ?? null,
+    subscribeAddress,
+    ownerEmail: input.ownerEmail,
+  };
+  if (!input.armedAt) return { ...base, status: 'idle', lines: [] };
+
+  const since = new Date(input.armedAt.getTime() - ARM_GRACE_MS);
+
+  // Step 1 and 2 come from the message row itself: the instant we received it, and the verdict
+  // the auth gate reached. Both are facts about a row, not an inference.
+  const messages = await tx.query<{
+    id: string; received_at: Date; from_address: string | null; dmarc: string;
+    status: string; intent: string | null;
+  }>(
+    `SELECT id, received_at, from_address::text AS from_address, dmarc::text AS dmarc,
+            status::text AS status, intent
+       FROM inbound_messages
+      WHERE from_address = $1::citext AND received_at >= $2
+      ORDER BY received_at ASC LIMIT 20`,
+    [input.ownerEmail, since]);
+
+  if (messages.rows.length === 0) {
+    return { ...base, status: 'waiting', lines: [] };
+  }
+
+  const lines: SelfTestLine[] = [];
+  let blocked = false;
+
+  for (const m of messages.rows) {
+    lines.push({
+      at: m.received_at.toISOString(), step: 'received', address: m.from_address,
+      sentMessageAuditId: null, detail: {},
+    });
+    if (m.dmarc === 'pass') {
+      lines.push({
+        at: m.received_at.toISOString(), step: 'verified', address: m.from_address,
+        sentMessageAuditId: null, detail: { dmarc: m.dmarc },
+      });
+    } else {
+      blocked = true;
+      lines.push({
+        at: m.received_at.toISOString(), step: 'blocked', address: m.from_address,
+        sentMessageAuditId: null, detail: { dmarc: m.dmarc },
+      });
+      // Nothing follows a quarantine, by design (AC-I2): the message produced no side effect, so
+      // there is no next step to narrate. Saying so is the point of the screen.
+      continue;
+    }
+    if (m.intent) {
+      lines.push({
+        at: m.received_at.toISOString(), step: 'classified', address: m.from_address,
+        sentMessageAuditId: null, detail: { intent: m.intent },
+      });
+    }
+  }
+
+  // Steps 3+ come from the audit trail, which is where every decision this pipeline takes is
+  // already recorded — the narration reads the same evidence the auditor would.
+  const decisions = await tx.query<{
+    id: string; occurred_at: Date; action: string; actor_email: string | null;
+    detail: Record<string, unknown>;
+  }>(
+    `SELECT id::text AS id, occurred_at, action, actor_email::text AS actor_email, detail
+       FROM audit_log
+      WHERE occurred_at >= $1
+        AND actor_email = $2::citext
+        AND action IN ('subscribe.confirmation_sent','subscribe.confirmed','subscribe.welcome_sent',
+                       'inbound.rate_limited','mail.sent')
+      -- audit_log.id is QUALIFIED: a bare "id" would bind to the id::text output column and
+      -- sort the tie-breaker lexically. See the note in domain/dashboard/feed.ts.
+      ORDER BY occurred_at ASC, audit_log.id ASC LIMIT 50`,
+    [since, input.ownerEmail]);
+
+  const STEP_FOR: Record<string, SelfTestStep> = {
+    'subscribe.confirmation_sent': 'confirmation_sent',
+    'subscribe.confirmed': 'confirmed',
+    'subscribe.welcome_sent': 'welcome_sent',
+    'inbound.rate_limited': 'rate_limited',
+  };
+  // `mail.sent` is not a step of its own — it is the EVIDENCE hung on the step that sent it (L3).
+  const sends = decisions.rows.filter((d) => d.action === 'mail.sent');
+
+  for (const d of decisions.rows) {
+    const step = STEP_FOR[d.action];
+    if (!step) continue;
+    // The send that followed this decision, within a minute: the same bounded heuristic the feed
+    // uses, and stated as one there too.
+    const send = sends.find((s) =>
+      s.occurred_at >= d.occurred_at
+      && s.occurred_at.getTime() - d.occurred_at.getTime() < 60_000);
+    lines.push({
+      at: d.occurred_at.toISOString(), step, address: d.actor_email,
+      sentMessageAuditId: send?.id ?? null, detail: d.detail ?? {},
+    });
+    if (step === 'rate_limited') blocked = true;
+  }
+
+  lines.sort((a, b) => a.at.localeCompare(b.at));
+
+  const status: SelfTestState['status'] = blocked
+    ? 'blocked'
+    : lines.some((l) => l.step === 'confirmed' || l.step === 'welcome_sent')
+      ? 'complete'
+      : 'running';
+
+  return { ...base, status, lines };
+}

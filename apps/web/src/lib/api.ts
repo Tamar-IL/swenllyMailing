@@ -1,0 +1,315 @@
+/**
+ * apps/web/src/lib/api.ts — the one way this app talks to the server.
+ *
+ * Three things it centralises, each because doing it per-call is where it gets forgotten:
+ *
+ *  1. **The CSRF header.** Every state-changing request carries `X-Swenlly-CSRF`; the server
+ *     refuses it otherwise. The token comes from `/api/auth/me` and is bound to the session, so
+ *     it is refreshed whenever identity is.
+ *  2. **`credentials: 'same-origin'`.** The dashboard is served by the same Fastify process
+ *     (architecture §1), so the session cookie travels without any cross-site relaxation. It is
+ *     stated explicitly rather than left to the default, because the default has changed before.
+ *  3. **A typed failure.** `ApiError` carries the status and the server's error code, so a
+ *     screen can distinguish "your session ended" (§5.2: `הכניסה פגה`) from "that address is not
+ *     valid" from "something broke" — three different sentences, and §5.2 requires each error to
+ *     name its cause, its blast radius and its remedy.
+ *
+ * `fetch` rejects only on a network failure, so an HTTP 500 arrives as a resolved promise. That
+ * is the classic silent-success bug and it is handled once, here.
+ */
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly detail: Record<string, unknown>;
+  constructor(status: number, code: string, message: string, detail: Record<string, unknown> = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.detail = detail;
+  }
+  /** The session is gone — the caller re-renders the login screen rather than an error card. */
+  get isUnauthorized(): boolean { return this.status === 401; }
+  get isNotFound(): boolean { return this.status === 404; }
+  /** No connection at all, as opposed to a server that answered with a refusal. */
+  get isOffline(): boolean { return this.status === 0; }
+}
+
+let csrfToken: string | null = null;
+
+export const setCsrfToken = (token: string | null): void => { csrfToken = token; };
+export const getCsrfToken = (): string | null => csrfToken;
+
+type Options = {
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  body?: unknown;
+  signal?: AbortSignal;
+};
+
+export async function api<T>(path: string, options: Options = {}): Promise<T> {
+  const method = options.method ?? 'GET';
+  const headers: Record<string, string> = { accept: 'application/json' };
+  if (method !== 'GET') {
+    headers['content-type'] = 'application/json';
+    // Before the first `/api/auth/me` there is no session-bound token; the server accepts any
+    // non-empty value on a pre-session route (login, reset) because the defence there is that a
+    // cross-site form cannot set a custom header at all. See http/kernel.ts.
+    headers['x-swenlly-csrf'] = csrfToken ?? 'bootstrap';
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method,
+      headers,
+      credentials: 'same-origin',
+      ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+  } catch (cause) {
+    // Distinguish "no network" from "the server said no": §5.2 gives them different sentences,
+    // and telling an offline owner that their data is missing would be a lie.
+    throw new ApiError(0, 'offline', 'network request failed', { cause: String(cause) });
+  }
+
+  if (response.status === 204) return undefined as T;
+
+  let payload: unknown = null;
+  const text = await response.text();
+  if (text.length > 0) {
+    try { payload = JSON.parse(text); } catch { payload = null; }
+  }
+
+  if (!response.ok) {
+    const body = (payload ?? {}) as Record<string, unknown>;
+    throw new ApiError(
+      response.status,
+      typeof body['error'] === 'string' ? body['error'] : 'error',
+      typeof body['message'] === 'string' ? body['message'] : response.statusText,
+      body,
+    );
+  }
+  return payload as T;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The response shapes, mirroring apps/api/src/domain/dashboard/**.
+//
+// Hand-written rather than generated, and deliberately: the server's types are the contract, and
+// re-declaring them here is what makes a breaking change to that contract a TYPE ERROR in the
+// screens rather than an `undefined` in production. When these drift, the drift is the bug.
+// ---------------------------------------------------------------------------------------------
+
+export type SubscriberStatus = 'ACTIVE' | 'PENDING' | 'UNSUBSCRIBED' | 'BOUNCED';
+
+export type Me = {
+  user: { id: string; email: string; displayName: string };
+  tenant: {
+    id: string; slug: string; displayName: string; ownerEmail: string;
+    consentMode: 'double_opt_in' | 'single_opt_in';
+  };
+  addresses: { subscribe: string; bare: string };
+  csrfToken: string;
+};
+
+export type Heartbeat = {
+  lastInboundAt: string | null;
+  checkedAt: string;
+  state: 'listening' | 'stale' | 'unknown';
+};
+
+export type ActionStripCard = {
+  kind: 'quarantine' | 'approvals' | 'bounces' | 'broadcast_failed' | 'rate_limited';
+  severity: 'warn' | 'danger';
+  count: number;
+  broadcastId?: string;
+  subject?: string;
+};
+
+export type HomeData = {
+  counters: {
+    active: number; pending: number; unsubscribed: number; bounced: number; total: number;
+    broadcastsSent30d: number; filesSent30d: number;
+  };
+  heartbeat: Heartbeat;
+  actionStrip: ActionStripCard[];
+  checklist: {
+    addressReady: boolean; selfTestPassed: boolean; selfTestAt: string | null;
+    firstBroadcastSent: boolean; complete: boolean;
+  };
+  lastActivityAt: string | null;
+  consentMode: 'double_opt_in' | 'single_opt_in';
+};
+
+export type SentMessageRef = { auditId: string; template: string; to: string | null; at: string };
+
+export type FeedEvent = {
+  id: string;
+  at: string;
+  type: string;
+  category: 'subscribe' | 'broadcast' | 'file' | 'blocked';
+  actorEmail: string | null;
+  subscriberId: string | null;
+  broadcastId: string | null;
+  fileId: string | null;
+  dmarc: string | null;
+  detail: Record<string, unknown>;
+  sentMessages: SentMessageRef[];
+};
+
+export type FeedPage = { events: FeedEvent[]; nextCursor: string | null };
+
+export type SentMessageBody = {
+  available: boolean;
+  template: string;
+  to: string | null;
+  at: string;
+  subject?: string;
+  textBody?: string;
+  fromName?: string;
+  fromAddress?: string;
+  replyTo?: string;
+};
+
+export type SubscriberRow = {
+  id: string;
+  email: string;
+  name: string | null;
+  status: SubscriberStatus;
+  source: string;
+  isTest: boolean;
+  activatedAt: string | null;
+  unsubscribedAt: string | null;
+  pendingExpiresAt: string | null;
+  createdAt: string;
+  lastMessage: { status: string; at: string } | null;
+};
+
+export type SubscriberPage = { rows: SubscriberRow[]; nextCursor: string | null; total: number };
+
+export type ConsentProof = {
+  subscriberId: string;
+  email: string;
+  status: SubscriberStatus;
+  consentRecordId: string | null;
+  mode: 'double_opt_in' | 'single_opt_in' | null;
+  state: 'pending' | 'confirmed' | 'revoked' | null;
+  requestedAt: string | null;
+  requestFromAddress: string | null;
+  requestDmarc: string | null;
+  requestRawText: string | null;
+  confirmedAt: string | null;
+  confirmationFromAddress: string | null;
+  confirmationDmarc: string | null;
+  confirmationRawText: string | null;
+  retainUntil: string | null;
+  complete: boolean;
+};
+
+export type SubscriberDetail = {
+  subscriber: SubscriberRow;
+  proof: ConsentProof | null;
+  timeline: FeedEvent[];
+};
+
+export type ConsentProofPage = {
+  proof: ConsentProof;
+  tenant: { displayName: string; slug: string };
+  producedAt: string;
+};
+
+export type BroadcastSummary = {
+  id: string;
+  subject: string;
+  status: 'draft' | 'scheduled' | 'sending' | 'paused' | 'sent' | 'cancelled' | 'failed';
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  recipientCount: number;
+  lintStatus: 'unchecked' | 'warn' | 'pass';
+  outcomes: {
+    materialized: number; queued: number; sent: number; delivered: number;
+    bounced: number; complained: number; skipped: number; noLongerActive: number;
+  };
+  paced: { sent: number; total: number; nextWindowAt: string | null; estimatedCompletionAt: string | null };
+};
+
+export type BroadcastReport = BroadcastSummary & {
+  bodyText: string;
+  bodyHtml: string | null;
+  hasAdvertisingLabel: boolean;
+  hasSenderIdentification: boolean;
+  hasOptoutInstructions: boolean;
+  lintFindings: unknown[];
+  failures: { email: string; status: string; reason: string | null; at: string | null }[];
+  unsubscribes: { email: string; at: string }[];
+};
+
+export type FileSummary = {
+  id: string; name: string; sizeBytes: number; contentType: string | null;
+  createdAt: string; status: 'active' | 'deleted'; recipientCount: number; hasPublicLink: boolean;
+};
+
+export type FileDetail = FileSummary & {
+  paths: {
+    publicLink: { url: string; audience: 'filtered_internet' } | null;
+    requestAddress: { address: string; audience: 'email_only' } | null;
+  };
+  readiness: 'ready' | 'email_only' | 'link_only' | 'none';
+};
+
+export type FileLedgerRow = {
+  id: string; at: string; fileId: string; fileName: string; requesterEmail: string;
+  dmarc: string; trustBasis: string; decision: string; note: string | null; revocable: boolean;
+};
+
+export type FileLedger = {
+  summary: { recipients: number; denied: number; pending: number };
+  rows: FileLedgerRow[];
+};
+
+export type InboundRow = {
+  id: string; receivedAt: string; fromAddress: string | null; recipient: string;
+  subject: string | null; intent: string | null;
+  status: 'received' | 'processing' | 'processed' | 'quarantined' | 'dropped';
+  dmarc: string; bodyPurged: boolean;
+};
+
+export type InboundData = {
+  all: InboundRow[];
+  quarantine: (InboundRow & { reason: string; quarantinedAt: string })[];
+  approvals: {
+    id: string; requestedAt: string; requesterEmail: string; fileId: string;
+    fileName: string; dmarc: string; trustBasis: string;
+  }[];
+  footnote: { droppedAtEntry: number; windowDays: number };
+};
+
+export type SettingsView = {
+  tenant: {
+    id: string; slug: string; displayName: string; ownerEmail: string;
+    consentMode: 'double_opt_in' | 'single_opt_in';
+    unknownRequesterPolicy: 'confirm' | 'allow';
+  };
+  settings: {
+    senderIdentityLine: string; commercialLabel: boolean;
+    unsubscribeIntro: string; welcomeText: string | null;
+  };
+  consentModeEditable: false;
+  unsubscribeCore: string;
+  addresses: { kind: 'subscribe' | 'bare'; address: string }[];
+  pendingReplyTo: { proposed: string; expiresAt: string } | null;
+  notificationsAvailable: false;
+};
+
+export type SelfTestState = {
+  armedAt: string | null;
+  subscribeAddress: string;
+  ownerEmail: string;
+  status: 'idle' | 'waiting' | 'running' | 'complete' | 'blocked';
+  lines: {
+    at: string; step: string; address: string | null;
+    sentMessageAuditId: string | null; detail: Record<string, unknown>;
+  }[];
+};

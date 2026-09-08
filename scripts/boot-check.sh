@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# scripts/boot-check.sh — start the real process in production mode and prove it serves the app.
+#
+# This is the "verify it actually runs" gate: `vite build` succeeding proves the bundle compiles,
+# not that the API serves it, that the SPA fallback works, that `/api/**` stays JSON, or that a
+# session cookie round-trips. Every one of those has broken silently before in some project.
+#
+#   PGHOST=/tmp/pgsock PGPORT=55432 bash scripts/boot-check.sh swenlly_boot_p38
+#
+# It leaves nothing running: the server is killed on exit, whatever the outcome.
+set -uo pipefail
+
+DB="${1:-swenlly_boot_p38}"
+PGHOST="${PGHOST:-/tmp/pgsock}"
+PGPORT="${PGPORT:-55432}"
+PORT="${PORT:-3999}"
+BASE="http://127.0.0.1:${PORT}"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LOG="$(mktemp)"
+COOKIES="$(mktemp)"
+FAILURES=0
+
+pass() { printf '  ok    %s\n' "$1"; }
+fail() { printf '  FAIL  %s\n' "$1"; FAILURES=$((FAILURES + 1)); }
+check() { if [ "$1" = "$2" ]; then pass "$3"; else fail "$3 (expected $2, got $1)"; fi; }
+
+cleanup() {
+  if [ -n "${SERVER_PID:-}" ]; then kill "$SERVER_PID" 2>/dev/null; wait "$SERVER_PID" 2>/dev/null; fi
+  rm -f "$COOKIES"
+}
+trap cleanup EXIT
+
+url() { printf 'postgres://%s@/%s?host=%s&port=%s' "$1" "$DB" "$PGHOST" "$PGPORT"; }
+
+# NODE_ENV=production is the point: the config schema rejects PROVIDER_SCENARIO, refuses a
+# development SESSION_SECRET and refuses the default webhook path secret, so a boot that reaches
+# "listening" has passed every fail-fast rule in §7.2. The providers stay fake — the switches are
+# independent, and nothing here should be able to send mail.
+env -i \
+  PATH="$PATH" HOME="$HOME" \
+  NODE_ENV=production \
+  ROLE=web \
+  PORT="$PORT" \
+  LOG_LEVEL=info \
+  APP_BASE_URL="$BASE" \
+  PLATFORM_MAIL_DOMAIN=mg.swenlly.test \
+  DATABASE_URL="$(url swenlly_app)" \
+  DATABASE_SYSTEM_URL="$(url swenlly_system)" \
+  SESSION_SECRET=boot-check-session-secret-not-a-real-one \
+  INBOUND_WEBHOOK_PATH_SECRET=boot-check-inbound-path-secret \
+  npx tsx "$ROOT/apps/api/src/main.ts" > "$LOG" 2>&1 &
+SERVER_PID=$!
+
+printf 'waiting for %s …\n' "$BASE"
+for _ in $(seq 1 100); do
+  if curl -fsS "$BASE/healthz" > /dev/null 2>&1; then break; fi
+  if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+    printf 'the process exited before listening:\n'; cat "$LOG"; exit 1
+  fi
+  sleep 0.3
+done
+
+printf '\nboot log:\n'; sed 's/^/  /' "$LOG"
+printf '\nchecks:\n'
+
+check "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/healthz")" 200 "GET /healthz"
+
+# 1. The SPA is served, and it is the RTL Hebrew document, not a directory listing.
+HTML="$(curl -s "$BASE/")"
+check "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/")" 200 "GET / serves the dashboard"
+case "$HTML" in *'dir="rtl"'*) pass 'the document is dir="rtl" lang="he"';; *) fail 'the served HTML is not the RTL document';; esac
+case "$HTML" in *'/assets/index-'*) pass 'the built bundle is referenced';; *) fail 'no built asset in the HTML';; esac
+# Visual §13.5(a) / §12.6: no third-party host may appear in what we serve.
+case "$HTML" in *fonts.googleapis.com*|*fonts.gstatic.com*|*cdn.*) fail 'the served HTML references a CDN';; *) pass 'no CDN or webfont host in the served HTML';; esac
+
+# 2. A client route refreshes to the app, not to a 404 (the SPA fallback).
+check "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/subscribers")" 200 "GET /subscribers falls back to the app"
+
+# 3. …but an unknown API path stays a JSON 404. A catch-all that answered index.html here is how
+#    a frontend typo becomes an afternoon.
+check "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/nope")" 404 "GET /api/nope is a JSON 404"
+case "$(curl -s "$BASE/api/nope")" in *'"not_found"'*) pass 'and its body is JSON';; *) fail 'the API 404 is not JSON';; esac
+
+# 4. The API is live and refuses an anonymous caller.
+check "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/home")" 401 "GET /api/home without a session is 401"
+
+# 5. CSRF is enforced on a state-changing request.
+check "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' \
+  -d '{"email":"a@b.example","password":"x"}' "$BASE/api/auth/login")" 403 "POST without the CSRF header is 403"
+
+# 6. A real sign-in, with the real seeded owner, and the cookie round-trips.
+LOGIN_CODE="$(curl -s -o /dev/null -w '%{http_code}' -c "$COOKIES" -X POST \
+  -H 'content-type: application/json' -H 'x-swenlly-csrf: bootstrap' \
+  -d '{"email":"owner@example.com","password":"swenlly-dev-password"}' "$BASE/api/auth/login")"
+check "$LOGIN_CODE" 200 "POST /api/auth/login with the seeded owner"
+ME="$(curl -s -b "$COOKIES" "$BASE/api/auth/me")"
+case "$ME" in *'cust-shop+subscribe@mg.swenlly.test'*) pass "GET /api/auth/me returns the tenant's subscribe address";; *) fail "auth/me did not carry the subscribe address: $ME";; esac
+HOME_JSON="$(curl -s -b "$COOKIES" "$BASE/api/home")"
+case "$HOME_JSON" in *'"active":2'*) pass 'GET /api/home counts the two seeded ACTIVE subscribers';; *) fail "home counters unexpected: $HOME_JSON";; esac
+
+printf '\n'
+if [ "$FAILURES" -eq 0 ]; then printf 'boot check: all checks passed\n'; else printf 'boot check: %s FAILED\n' "$FAILURES"; fi
+exit "$FAILURES"

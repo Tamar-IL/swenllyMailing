@@ -66,7 +66,26 @@ export type AuditAction =
   // delivery events and suppression (AC-B5, A7)
   | 'delivery.recorded'
   | 'delivery.unmatched'
-  | 'suppression.applied';
+  | 'suppression.applied'
+  // ---- dashboard (Phase 3/8). Added by the frontend engineer; additive to the closed list. ----
+  // Auth events carry `tenant_id = NULL` when they happen before a tenant is resolved (a failed
+  // login has no tenant by definition), so they are deliberately NOT part of the owner-facing
+  // activity feed — they are the operator's trail, read on the system pool.
+  | 'auth.login'
+  | 'auth.login_failed'
+  | 'auth.logout'
+  | 'auth.reset_requested'
+  | 'auth.reset_failed'
+  | 'auth.reset_completed'
+  // Owner actions taken IN the dashboard. UX §2.9: "every change writes to the audit log with
+  // actor + timestamp", which is why each of these carries `actorUserId`.
+  | 'dashboard.subscriber_unsubscribed'   // F1's third leg — the one-click "mark as removed"
+  | 'dashboard.settings_changed'
+  | 'dashboard.reply_to_verification_requested'
+  | 'dashboard.reply_to_verified'
+  | 'dashboard.self_test_started'
+  | 'file_request.approved'               // the §2.8 approval queue
+  | 'file_request.rejected';
 
 export type AuditDecision = 'granted' | 'denied' | 'quarantined' | 'dropped' | 'accepted' | 'noop';
 

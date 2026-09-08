@@ -1,0 +1,105 @@
+/**
+ * apps/web/src/lib/bidi.tsx — the mixed-LTR-in-RTL rules of UX flows §6.4, as components.
+ *
+ * §6.4 opens by calling this "the bug factory", and the consequence it names is concrete rather
+ * than cosmetic:
+ *
+ *   > Unisolated, they render with trailing punctuation jumping to the wrong side
+ *   > (`.david@gmail.com` instead of `david@gmail.com.`) — which in this product means an owner
+ *   > **copies a broken address out of the UI.**
+ *
+ * That is why these are components and not a CSS class a developer must remember to add. There
+ * are exactly three ways a string reaches the screen in this app, and each has one component:
+ *
+ *   <Machine>    a MACHINE string — address, token, URL, id, filename-with-Latin. Isolated LTR,
+ *                mono face at 0.92em (visual §1.5 r1). Rule §6.4 r1.
+ *   <Prominent>  a machine string that is the primary content of its line — the tenant address
+ *                in the header, the URL in the paste block. Isolated LTR, product face, 1em.
+ *   <UserText>   text of UNKNOWN direction that a person wrote: a display name, a subject line,
+ *                a raw inbound body. `dir="auto"` lets the first strong character decide.
+ *                Rule §6.4 r2.
+ *
+ * And two rules that are absences rather than components, stated here so they are not
+ * "corrected" later:
+ *
+ *   - **Numbers get nothing.** §6.3: digits read LTR inside RTL text and the bidi algorithm
+ *     already handles them. Wrapping a number in `<bdi>` is noise (§1.5 r7).
+ *   - **Sentences are never concatenated.** §6.4 r4 forbids building a sentence by gluing a
+ *     translated fragment to an LTR value at the string level, because the isolation has to
+ *     happen at the RENDER boundary. Every Hebrew sentence in this app is a template with slots
+ *     (see `i18n/he.ts` → `interpolate`), and the slot values arrive as elements, already
+ *     isolated by the components below.
+ */
+import type { ReactNode } from 'react';
+
+export type MachineProps = {
+  value: string | null | undefined;
+  /** Rendered when the value is absent. `—` in muted text is the house style (visual §1.6). */
+  fallback?: ReactNode;
+  className?: string;
+  /** In a table cell: truncate with an ellipsis, full value in `title` (visual §1.5 r3). */
+  truncate?: boolean;
+  title?: string;
+};
+
+/**
+ * A machine string. `<bdi>` is the element §6.4 r1 asks for: it isolates the run so the bidi
+ * algorithm cannot let a neighbouring Hebrew character drag its punctuation across.
+ */
+export function Machine({ value, fallback = '—', className, truncate, title }: MachineProps) {
+  if (value === null || value === undefined || value === '') {
+    return <span className="muted">{fallback}</span>;
+  }
+  const classes = ['ltr-machine', truncate ? 'truncate' : null, className].filter(Boolean).join(' ');
+  return <bdi className={classes} title={title ?? (truncate ? value : undefined)}>{value}</bdi>;
+}
+
+/** The same isolation, in the product face at full size: for a line whose content IS the string. */
+export function Prominent({ value, fallback = '—', className }: MachineProps) {
+  if (value === null || value === undefined || value === '') {
+    return <span className="muted">{fallback}</span>;
+  }
+  return <bdi className={['ltr-prominent', className].filter(Boolean).join(' ')}>{value}</bdi>;
+}
+
+/**
+ * Text a person wrote, whose direction we do not know. `dir="auto"` resolves it from the first
+ * strong character — which is the only correct answer for a subject line that might be
+ * `עדכון אלול` or might be `Monthly update`.
+ *
+ * Never `text-transform` or trim it (visual §1.6): a display name is the user's, and §4.0 r10 of
+ * the flows doc forbids USING an inferred name at all, so the only thing left to get wrong is
+ * mangling it on screen.
+ */
+export function UserText({ value, fallback = '—', className }: MachineProps) {
+  if (value === null || value === undefined || value.trim() === '') {
+    return <span className="muted">{fallback}</span>;
+  }
+  return <span dir="auto" className={className}>{value}</span>;
+}
+
+/**
+ * A quoted raw message — an inbound body, a sent message, the certificate's evidence block.
+ *
+ * `unicode-bidi: plaintext` (in the stylesheet) is what actually makes this safe: EACH LINE
+ * resolves its own direction, so a quoted mail that mixes an English header block with a Hebrew
+ * body renders both correctly. Visual §13.1 changed this away from a monospace face on purpose —
+ * no widely-installed monospace has Hebrew glyphs, so mono would silently fall back to a
+ * different face, at a mismatched size, on the one screen that must look authoritative.
+ */
+export function Verbatim({ text, className }: { text: string; className?: string }) {
+  return (
+    <pre className={['quote-verbatim', className].filter(Boolean).join(' ')}>{text}</pre>
+  );
+}
+
+/** U+200F RIGHT-TO-LEFT MARK. Only needed where markup does not exist — i.e. clipboard text. */
+export const RLM = '‏';
+
+/**
+ * Prefix a line that BEGINS with an LTR token, for text that is going to the clipboard or into a
+ * plain-text field, where `<bdi>` does not exist (§6.4 r6). The rendered UI never needs this —
+ * it has elements.
+ */
+export const rlmPrefixLines = (text: string): string =>
+  text.split('\n').map((line) => (/^\s*[A-Za-z0-9@#+\-_.:/]/.test(line) ? RLM + line : line)).join('\n');

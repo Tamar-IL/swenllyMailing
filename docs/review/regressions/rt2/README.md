@@ -1,7 +1,6 @@
-# Red-team pass 2 regression tests (failing by design until fix round 3)
+# Red-team pass 2 regression tests — moved, and green
 
-Canonical copies of the nine `RT2-*` regression files from `docs/review/23-red-team-pass2.md`,
-preserved here — outside every test glob — so they survive the session. Fix round 3 moves each
-into `apps/api/test/acceptance/` unchanged as it makes it pass. 20 of 25 assertions fail at
-commit time; each file also carries the one case the first fixes lacked: **a normal, verified
-message sent after the attack must still work.**
+The nine `RT2-*` regression files this directory used to hold (staged here, outside every test
+glob, so they would survive the session before a fix existed) have moved, unchanged, into
+`apps/api/test/acceptance/` as part of fix round 3 (`docs/design/13-orchestrator-decisions.md`
+Round 10). All nine now pass. See `docs/review/23-red-team-pass2.md` for the original findings.

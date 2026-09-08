@@ -147,3 +147,10 @@ RT2-01: if Mailgun supplies both an A-R field and header (the RFC-normal shape),
 mail quarantines silently**. RT2-03: the pre-auth meter lets forged mail lock a real reader domain
 out. RT2-05: a suspended tenant's slug falls through to another tenant. Nine regression files
 preserved in `docs/review/regressions/rt2/`; fix round 3 follows fix round 2 (same files).
+
+## 2026-09-08 — Fix round 2 merged: auth-results interlock, purge scheduler, tenant provisioning, real /healthz (828 + 3 QA red)
+`INBOUND_AUTHRESULTS_VERIFIED` (default off) means the gate can grant no `pass` until the live
+Mailgun check in the runbook is done — the unverified assumption is now code. The worker schedules
+the four purge kinds per window (DB idempotency key). `scripts/create-tenant.ts` + `provisionTenant`
+call `ensureRoute`; the seed uses the same path. `/healthz` is 503 without a database, and the
+boot check proves that first. QA gate: FAIL (3 red tests in tree) → fix round 3.

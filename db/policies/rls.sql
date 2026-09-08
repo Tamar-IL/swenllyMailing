@@ -46,6 +46,8 @@ GRANT EXECUTE ON FUNCTION broadcast_recipients_guard_send()     TO swenlly_app, 
 -- one tenant; the system-scoped ones run on the system pool, which cannot reach a tenant table.
 GRANT EXECUTE ON FUNCTION purge_expired_pending_subscribers()   TO swenlly_app;
 GRANT EXECUTE ON FUNCTION purge_expired_consent_records()       TO swenlly_app;
+-- 0040 (E4). Tenant-scoped for the same reason the consent purge is: it joins consent_records.
+GRANT EXECUTE ON FUNCTION purge_expired_outbound_sends(interval) TO swenlly_app;
 GRANT EXECUTE ON FUNCTION purge_expired_raw_inbound()           TO swenlly_system;
 GRANT EXECUTE ON FUNCTION purge_expired_webhook_nonces()        TO swenlly_system;
 GRANT EXECUTE ON FUNCTION purge_old_rate_counters(interval)     TO swenlly_system;
@@ -146,8 +148,12 @@ GRANT SELECT, UPDATE                         ON anomalies            TO swenlly_
 GRANT SELECT, INSERT, UPDATE                 ON jobs                 TO swenlly_app;
 -- audit_log is append-only for everyone: no UPDATE, no DELETE, by GRANT and by trigger (AC-F7).
 GRANT SELECT, INSERT                         ON audit_log            TO swenlly_app;
--- The send log is evidence too: append-only by GRANT and by trigger (0010).
-GRANT SELECT, INSERT                         ON outbound_sends       TO swenlly_app;
+-- The send log is evidence too. UPDATE is refused by GRANT and by trigger (0010), so a recorded
+-- send can never be ALTERED. DELETE is granted for exactly one caller — the E4 retention sweep,
+-- which runs as swenlly_app inside withTenant() because it has to join `consent_records`, a
+-- TENANT-class table (0040) — and 0040's `outbound_sends_no_delete` trigger refuses every delete
+-- that has not declared itself that sweep. swenlly_system gets no DELETE at all.
+GRANT SELECT, INSERT, DELETE                 ON outbound_sends       TO swenlly_app;
 
 -- Dashboard read paths (AC-D1). security_invoker = true, so RLS still applies underneath.
 GRANT SELECT ON v_subscriber_counts, v_broadcast_stats, v_file_recipients, v_consent_proof

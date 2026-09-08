@@ -134,6 +134,23 @@ export const envSchema = z.object({
   /** Worker loop: how many jobs one tick claims, and how long it idles between empty ticks. */
   WORKER_BATCH_SIZE: int(10),
   WORKER_IDLE_MS: int(250),
+  /**
+   * E2: the job LEASE. A `running` job whose `locked_at` is older than this is presumed to have
+   * died with its process and is returned to `queued`. 15 minutes, deliberately matching
+   * `BROADCAST_STALE_SENDING_MINUTES`: the two windows describe the same worst case (a worker
+   * stuck on a provider that never answers), and a job lease shorter than the recipient-level
+   * one would reclaim a broadcast whose own recipients are still off-limits, achieving nothing.
+   * Too short costs a duplicate run of an idempotent handler; too long costs a wedged broadcast.
+   */
+  JOB_STALE_AFTER_MS: int(900_000, 1000),
+
+  /**
+   * E4: how long the `outbound_sends` log is kept BEFORE the consent-evidence rule is applied.
+   * 400 days, not the 14 of raw inbound: this is the AC-S4 send log, and a year plus a margin is
+   * the shortest window in which "prove what you sent this person" is still an answerable
+   * question. The consent clock can only make a row live LONGER — see the purge function.
+   */
+  OUTBOUND_SENDS_TTL_DAYS: int(400),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -172,6 +189,7 @@ export type Config = Readonly<{
     sharePacePerMinute: number;
     pendingSubscriberTtlDays: number;
     rawInboundTtlDays: number;
+    outboundSendsTtlDays: number;
     consentRetentionYears: number;
   };
   rate: {
@@ -183,7 +201,7 @@ export type Config = Readonly<{
     platform: number;
   };
   blobFsRoot: string;
-  worker: { batchSize: number; idleMs: number };
+  worker: { batchSize: number; idleMs: number; staleAfterMs: number };
   broadcast: {
     dailyCap: number;
     windowStartHour: number;
@@ -314,6 +332,7 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
       sharePacePerMinute: e.SHARE_PACE_PER_MINUTE,
       pendingSubscriberTtlDays: e.PENDING_SUBSCRIBER_TTL_DAYS,
       rawInboundTtlDays: e.RAW_INBOUND_TTL_DAYS,
+      outboundSendsTtlDays: e.OUTBOUND_SENDS_TTL_DAYS,
       consentRetentionYears: e.CONSENT_EVIDENCE_RETENTION_YEARS,
     },
     rate: {
@@ -325,7 +344,9 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
       platform: e.RATE_LIMIT_PLATFORM,
     },
     blobFsRoot: e.BLOB_FS_ROOT,
-    worker: { batchSize: e.WORKER_BATCH_SIZE, idleMs: e.WORKER_IDLE_MS },
+    worker: {
+      batchSize: e.WORKER_BATCH_SIZE, idleMs: e.WORKER_IDLE_MS, staleAfterMs: e.JOB_STALE_AFTER_MS,
+    },
     broadcast: {
       dailyCap: e.BROADCAST_DAILY_CAP,
       windowStartHour: e.BROADCAST_WINDOW_START_HOUR,

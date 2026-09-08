@@ -24,6 +24,9 @@ const FOOTER = [
 const CLEAN_BODY =
   'שלום,\n\nהשבוע פתחנו את החנות בשעות חדשות: ראשון עד חמישי, 9:00 עד 19:00.\nנשמח לראותכם.';
 
+/** Button B as `buttons.ts` writes it: the §11 `+file-<token>@` slot, printed as plain text. */
+const FILE_REQUEST_ADDRESS = `cust-shop+file-${'b'.repeat(26)}@mg.swenlly.test`;
+
 const base = (over: Partial<LintInput> = {}): LintInput => ({
   subject: `${ADVERTISING_LABEL} שעות פתיחה חדשות`,
   bodyText: CLEAN_BODY,
@@ -117,13 +120,42 @@ describe('AC-B4: the filter-safety lint', () => {
     assert.ok(rules(base({ bodyText: orphan })).includes('L-05'));
     assert.equal(lintBroadcast(base({ bodyText: orphan })).sendable, false);
 
-    const paired = `${CLEAN_BODY}\n{{swenlly:file:file-1:lane:public-link}}\n{{swenlly:file:file-1:lane:mailto}}`;
+    // The second path as the two-button generator ACTUALLY writes it: a real `+file-<token>@`
+    // request address (§3.1 rule 3), not a `:lane:mailto` placeholder. `mailto` was never a lane
+    // in the grammar, so the version of this assertion written in Phase 4 was checking a shape no
+    // body could ever contain — see `integration/lint-file-block.test.ts` for the re-check.
+    const paired = `${CLEAN_BODY}\n{{swenlly:file:file-1:lane:public-link}}\n${FILE_REQUEST_ADDRESS}`;
     assert.ok(!rules(base({ bodyText: paired })).includes('L-05'), 'the two-button block satisfies it');
+
+    // The lane placeholders that carry the file to the recipient without a browser also satisfy it.
+    for (const lane of ['private-share', 'attachment']) {
+      const viaLane = `${CLEAN_BODY}\n{{swenlly:file:file-1:lane:public-link}}\n{{swenlly:file:file-1:lane:${lane}}}`;
+      assert.ok(!rules(base({ bodyText: viaLane })).includes('L-05'), `a ${lane} lane is a second path`);
+    }
+  });
+
+  it('L-05 blocks a hand-pasted share link too — the case it is named for carries no placeholder', () => {
+    for (const url of [
+      'https://workdrive.zohoexternal.com/external/9f2c1a77bd',
+      'https://drive.google.com/file/d/1AbCdEfGhIjK/view',
+    ]) {
+      const pasted = `${CLEAN_BODY}\nהקובץ כאן: ${url}`;
+      assert.ok(rules(base({ bodyText: pasted })).includes('L-05'), url);
+      assert.equal(lintBroadcast(base({ bodyText: pasted })).sendable, false);
+      assert.ok(!rules(base({ bodyText: `${pasted}\n${FILE_REQUEST_ADDRESS}` })).includes('L-05'),
+        'giving the email-only half an address is the fix the rule asks for');
+    }
+  });
+
+  it('L-05 leaves an ordinary web link alone — that is L-03\'s warning, not a block', () => {
+    const body = `${CLEAN_BODY}\nהפרטים באתר: https://shop.example.co.il/hours`;
+    assert.ok(!rules(base({ bodyText: body })).includes('L-05'));
+    assert.ok(rules(base({ bodyText: body })).includes('L-03'));
   });
 
   it('L-06 warns about two files in one broadcast — "reply to this message" can only mean one', () => {
-    const two = `${CLEAN_BODY}\n{{swenlly:file:f1:lane:public-link}}{{swenlly:file:f1:lane:mailto}}` +
-      '\n{{swenlly:file:f2:lane:public-link}}{{swenlly:file:f2:lane:mailto}}';
+    const two = `${CLEAN_BODY}\n${FILE_REQUEST_ADDRESS}\n{{swenlly:file:f1:lane:public-link}}` +
+      '\n{{swenlly:file:f2:lane:public-link}}';
     const result = lintBroadcast(base({ bodyText: two }));
     assert.ok(result.findings.some((f) => f.rule === 'L-06' && f.severity === 'warn'));
     assert.equal(result.sendable, true);

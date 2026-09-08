@@ -136,6 +136,43 @@ function linksIn(input: LintInput): LinkOccurrence[] {
   return links.filter((l) => /^https?:/i.test(l.href.trim()));
 }
 
+/**
+ * L-05's "email-request line". The two-button block's Button B always produces both of these, so
+ * either one is proof that the email-only half of the audience has a way to ask for the file:
+ *   - a `mailto:` anywhere in either part;
+ *   - the `+file-<token>@` request address printed as plain text (§11's address grammar), which is
+ *     the form that survives a filter stripping the anchor — the reason §3.1 rule 3 prints it.
+ *
+ * Deliberately NOT a Hebrew phrase match on "השיבו להודעה הזו": the reply affordance is real but
+ * a lint that greps prose blocks a body the moment someone rewords it.
+ */
+const MAILTO = /\bmailto:/i;
+const FILE_REQUEST_ADDRESS = /\+file-[a-z2-7]{26}@/i;
+
+function hasEmailRequestPath(input: LintInput): boolean {
+  const both = `${input.bodyText}\n${input.bodyHtml ?? ''}`;
+  return MAILTO.test(both) || FILE_REQUEST_ADDRESS.test(both);
+}
+
+/**
+ * Hosts whose links are a FILE HANDED OVER, as opposed to a web page. L-05 is named for Zoho
+ * because that is the lane the product itself uses, but an owner pastes whatever their previous
+ * workflow used. Known limit, stated rather than hidden: this is a list, so a share host nobody
+ * listed is caught by L-03's warning rather than L-05's block. Broadening L-05 to every external
+ * URL was considered and rejected — an owner linking their own shop's page is not the failure
+ * this rule exists for, and a block that fires on ordinary links is a block owners learn to
+ * route around.
+ */
+const FILE_SHARING_HOSTS = [
+  'zoho.com', 'zoho.eu', 'zohoexternal.com', 'zohopublic.com', 'workdrive.com',
+  'drive.google.com', 'docs.google.com', 'dropbox.com', 'dropboxusercontent.com',
+  '1drv.ms', 'onedrive.live.com', 'sharepoint.com', 'wetransfer.com', 'we.tl',
+  'box.com', 'mega.nz', 'mediafire.com', 'icloud.com',
+];
+
+const isFileSharingHost = (host: string): boolean =>
+  FILE_SHARING_HOSTS.some((d) => host === d || host.endsWith(`.${d}`) || host.includes('workdrive'));
+
 /** `{{swenlly:file:<id>:lane:<lane>}}` occurrences, grouped by file. */
 function filePlaceholders(input: LintInput): Map<string, Set<string>> {
   const byFile = new Map<string, Set<string>>();
@@ -229,19 +266,43 @@ const RULES: Rule[] = [
   },
   {
     id: 'L-05',
-    // "Zoho public link present but no email-request line beside it". Expressed against the lane
-    // placeholder grammar (ADV3), because a raw provider URL is never allowed to be the contract:
-    // a public-link lane with no second path for the email-only half of the audience is a dead
-    // end for exactly the people this product exists for.
+    // "Zoho public link present but no email-request line beside it."
+    //
+    // REWRITTEN IN THE INTEGRATION STEP, and the original was wrong in both directions. It was
+    // written in Phase 4 against the ADV3 placeholder grammar alone, before Phase 5's two-button
+    // generator existed, and it asked whether the same file also carried a `:lane:mailto`
+    // placeholder. Two consequences, both found by re-checking it against a real generated block:
+    //
+    //   FALSE POSITIVE — `mailto` is not a lane in the placeholder grammar at all (the lanes are
+    //   public-link | private-share | attachment), so `lanes.has('mailto')` could never be true.
+    //   The generator emits Button B as a REAL `+file-<token>@` address, printed as text and as a
+    //   `mailto:`, never as a placeholder. So the rule BLOCKED the product's own two-button block
+    //   — the one shape that is guaranteed to serve both audiences.
+    //
+    //   FALSE NEGATIVE — the case the rule is actually named for, an owner pasting a raw Zoho or
+    //   Drive URL with no email path beside it, contains no placeholder at all and so was never
+    //   examined. It slipped through as an L-03 warning, which is acknowledgeable; the UX table
+    //   says חסימה.
+    //
+    // So the rule now asks the question it is named for, over BOTH representations: is a file
+    // being offered as a download link, with no way for the email-only half of the audience to
+    // ask for it? The allowlist is deliberately NOT consulted — it says whether a link OPENS for
+    // filtered internet, and this rule is about the people who have no browser in the first place.
     severity: 'block',
     check: (i) => {
-      const orphans: string[] = [];
+      if (hasEmailRequestPath(i)) return null;
+
+      const orphanFiles: string[] = [];
       for (const [fileId, lanes] of filePlaceholders(i)) {
-        if (lanes.has('public-link') && !lanes.has('mailto') && !lanes.has('private-share')) {
-          orphans.push(fileId);
+        if (lanes.has('public-link') && !lanes.has('private-share') && !lanes.has('attachment')) {
+          orphanFiles.push(fileId);
         }
       }
-      return orphans.length === 0 ? null : { files: orphans };
+      const orphanHosts = [...new Set(
+        linksIn(i).map((l) => hostOf(l.href)).filter((h): h is string => h !== null && isFileSharingHost(h)))];
+
+      if (orphanFiles.length === 0 && orphanHosts.length === 0) return null;
+      return { files: orphanFiles, hosts: orphanHosts };
     },
     message: () =>
       'הוספתם קישור להורדה בלי דרך חלופית. · לנמענים עם מייל בלבד הקישור לא יעבוד. · '

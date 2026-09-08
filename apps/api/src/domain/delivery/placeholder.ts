@@ -19,6 +19,22 @@ const LANES = 'public-link|private-share|attachment';
 /** Global so `matchAll` works; rebuilt per call because a global regex carries `lastIndex`. */
 const pattern = (): RegExp => new RegExp(`\\{\\{swenlly:file:(${UUID}):lane:(${LANES})\\}\\}`, 'g');
 
+/**
+ * Exported so a second parser never has to be hand-maintained: `filterLint.ts`'s L-05/L-06 (and
+ * its new L-12 malformed-token guard) import THIS regex rather than keeping their own copy. The
+ * lint drifting looser than this file — any id, any lane — is exactly the bug that let a body
+ * lint clean while the resolver above left `{{swenlly:...}}` as literal text for a recipient.
+ */
+export const lanePlaceholderPattern = pattern;
+
+/** Any `{{swenlly:...}}` span, well-formed or not — the malformed-token guard's first pass. */
+const ANY_SWENLLY_TOKEN = /\{\{swenlly:[^}]*\}\}/g;
+export const anySwenllyTokenPattern = (): RegExp => new RegExp(ANY_SWENLLY_TOKEN.source, 'g');
+
+/** True when `raw` is EXACTLY one well-formed placeholder — no more, no less. */
+export const isWellFormedPlaceholder = (raw: string): boolean =>
+  new RegExp(`^\\{\\{swenlly:file:(${UUID}):lane:(${LANES})\\}\\}$`).test(raw);
+
 export type LanePlaceholder = { fileId: string; laneId: LaneId; raw: string };
 
 export const lanePlaceholder = (fileId: string, laneId: LaneId): string =>

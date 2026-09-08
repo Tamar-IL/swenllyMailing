@@ -11,7 +11,7 @@
  */
 import type { Tx } from '../../db/pool.ts';
 import { mintToken } from '../../lib/ids.ts';
-import { audit } from '../audit/log.ts';
+import { audit, countAudit } from '../audit/log.ts';
 import { recordRequest, findLiveConsent, confirmSingleOptIn } from '../consent/records.ts';
 import { enqueueMail } from '../mail/send.ts';
 import type { Queue } from '../../jobs/queue.ts';
@@ -113,11 +113,43 @@ export async function handleSubscribe(
   let subscriber = await findSubscriberByEmail(tx, tenant.id, email);
 
   if (subscriber?.status === 'ACTIVE') {
-    // Idempotent and silent. They are already on the list; an unsolicited "you are already
-    // subscribed" mail is a marketing send with no consent event behind it.
+    // Idempotent, but NOT silent (decision B4). This is a direct reply to a DMARC-verified
+    // inbound request from the subscriber's OWN address — the same class as the confirmation
+    // mail, not a marketing send — so it carries no new consent event and alters no consent
+    // record; it only tells a real person that their email was read. Rate-gate-bounded like
+    // every other reply because `handleSubscribe` only ever runs downstream of the inbound
+    // pipeline's rate gate (`domain/inbound/rateGate.ts`), which every message here has already
+    // passed before classification even happens.
     await audit(tx, {
       tenantId: tenant.id, action: 'subscribe.already_active', decision: 'noop', actorType: 'inbound',
       actorEmail: email, dmarcResult: input.dmarc, subscriberId: subscriber.id,
+      inboundMessageId: input.inboundMessageId,
+    });
+
+    // SENT ONCE, not once-per-day: the same "count the append-only audit log" rule D6's
+    // `sendClarificationOnce` uses (`domain/subscribe/confirm.ts`), and for the identical reason
+    // — the queue's own idempotency key only dedupes a QUEUED/RUNNING job (`jobs.ts`'s own
+    // comment: "unique among queued/running jobs of this kind"), so it cannot stop a SECOND,
+    // separately-processed request from re-sending once the first job is `done`. The audit log
+    // can, because it never expires the fact that this address already got its one reply.
+    const alreadyAcked = await countAudit(tx, {
+      tenantId: tenant.id, action: 'subscribe.already_active_ack_sent', subscriberId: subscriber.id,
+    });
+    if (alreadyAcked > 0) {
+      // The `subscribe.already_active` row just above already records this event; a second ack
+      // would be the exact silence-replacing-with-nagging failure D6 exists to avoid.
+      return { kind: 'already_active', subscriberId: subscriber.id };
+    }
+
+    await enqueueMail(tx, queue, {
+      templateId: 'subscribe_already_active', to: email, tenantId: tenant.id,
+      // Bare tenant address, same reasoning as B3's unsubscribe ack: this is a service reply, not
+      // marketing, so it does not owe the owner's mailbox a reply and it stays out of it.
+      replyTo: { kind: 'bare' }, at: at.toISOString(), params: {},
+    }, { idempotencyKey: `already-active-ack:${subscriber.id}` });
+    await audit(tx, {
+      tenantId: tenant.id, action: 'subscribe.already_active_ack_sent', decision: 'accepted',
+      actorType: 'system', actorEmail: email, subscriberId: subscriber.id,
       inboundMessageId: input.inboundMessageId,
     });
     return { kind: 'already_active', subscriberId: subscriber.id };

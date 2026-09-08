@@ -130,6 +130,7 @@ export function createApp(options: CreateAppOptions): App {
     }),
     send_broadcast: sendBroadcastHandler({
       db, queue, clock, logger, outboundMail: ports.outboundMail, compose,
+      lanes, blobStore: ports.blobStore,
       pace: {
         windowStartHour: config.broadcast.windowStartHour,
         configDailyCap: config.broadcast.dailyCap,
@@ -180,7 +181,7 @@ export function createApp(options: CreateAppOptions): App {
   // The dashboard API. Every entry comes from the manifest, which is what makes the AC-D2
   // isolation test table-driven and what makes `test/arch/routes.test.ts` able to fail the build
   // on a route registered anywhere else (architecture §5, §8).
-  registerRoutes(http, { config, db, clock, logger, queue, ports }, API_ROUTES);
+  registerRoutes(http, { config, db, clock, logger, queue, ports, lanes, compose }, API_ROUTES);
 
   return {
     config, db, ports, clock, logger, queue, worker, http, pipeline, lanes, compose,

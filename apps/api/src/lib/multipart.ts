@@ -1,16 +1,26 @@
 /**
- * apps/api/src/adapters/mailgun/multipart.ts — a strict, allocation-bounded multipart/form-data
- * reader for the inbound webhook.
+ * apps/api/src/lib/multipart.ts — a strict, allocation-bounded multipart/form-data reader.
  *
- * Why hand-rolled rather than `@fastify/multipart`: architecture §6.1 requires the raw bytes to
- * be captured and capped BEFORE anything parses them, and requires that nothing is trusted or
- * persisted until the signature verifies. A streaming multipart plugin consumes the body as it
- * arrives, which inverts that order. Buffering first and parsing from the buffer keeps the two
- * steps in the documented sequence and makes the whole path a pure function of bytes — which is
- * also what makes `test/contract/mailgun.contract.test.ts` possible without a network.
+ * Originally the inbound webhook's own file (`adapters/mailgun/multipart.ts`) — moved to `lib/`
+ * in the C2 integration step so the dashboard's file-upload route (`http/routes/dashboard.ts`)
+ * could reuse it without violating `test/arch/imports.test.ts`'s "no file imports both
+ * `adapters/**` and `domain|http/**`" rule: `dashboard.ts` already imports deep into `domain/**`,
+ * so importing the parser from an adapter directly would have put both halves in one file. `lib/`
+ * carries no such restriction, and a byte-level multipart reader has no adapter-specific logic in
+ * it at all — it never belonged under `adapters/mailgun/` on its own merits, only on history.
+ *
+ * Why hand-rolled rather than `@fastify/multipart`: architecture §6.1 requires the raw bytes of
+ * the INBOUND webhook to be captured and capped BEFORE anything parses them, and requires that
+ * nothing is trusted or persisted until the signature verifies. A streaming multipart plugin
+ * consumes the body as it arrives, which inverts that order. Buffering first and parsing from the
+ * buffer keeps the two steps in the documented sequence and makes the whole path a pure function
+ * of bytes — which is also what makes `test/contract/mailgun.contract.test.ts` possible without a
+ * network. The dashboard upload route has no signature to verify first, but the same parser
+ * — one already adversarially tested — is the right tool for it regardless.
  *
  * This parser is deliberately narrow. It handles what an RFC 7578 producer emits and refuses
- * everything else; a refusal is a 401-shaped "we could not read this", never a best-effort guess.
+ * everything else; a refusal is a 401-shaped "we could not read this" on the webhook path (a
+ * 400 on the dashboard's session-authenticated one), never a best-effort guess.
  */
 
 export type MultipartField = { name: string; value: string };

@@ -1,15 +1,15 @@
 /**
- * The multipart reader that stands between an unauthenticated POST and everything else.
- *
- * It is hand-rolled (see the header of `adapters/mailgun/multipart.ts`) because §6.1 requires the
- * raw bytes to be captured and capped BEFORE anything parses them, which a streaming plugin
- * inverts. That makes this parser attack surface, so it gets its own adversarial cases: a
- * duplicated field name (how a signature would be smuggled past a first-wins parser), a missing
- * closing boundary, and part counts.
+ * The multipart reader that stands between an unauthenticated POST and everything else — also
+ * the one the dashboard's (session-authenticated) file-upload route reuses. It lives in `lib/`
+ * (moved from `adapters/mailgun/` in the C2 integration step; see the header of
+ * `lib/multipart.ts`) because §6.1 requires the raw bytes to be captured and capped BEFORE
+ * anything parses them, which a streaming plugin inverts. That makes this parser attack surface,
+ * so it gets its own adversarial cases: a duplicated field name (how a signature would be
+ * smuggled past a first-wins parser), a missing closing boundary, and part counts.
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { boundaryOf, parseMultipart } from '../../src/adapters/mailgun/multipart.ts';
+import { boundaryOf, parseMultipart } from '../../src/lib/multipart.ts';
 
 const B = 'xYzBoundary';
 const body = (parts: string[]): Buffer => Buffer.from(parts.join(''), 'utf8');

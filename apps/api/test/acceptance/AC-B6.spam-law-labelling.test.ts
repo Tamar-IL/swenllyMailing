@@ -95,7 +95,7 @@ describe('AC-B6 / D4: a broadcast cannot be sent without the three Amendment 40 
     // deliberate, blocked act rather than a quiet exemption. (D4 flags the non-profit case as a
     // founder/counsel question, not an engineering one.)
     const quiet = await createTenant(t.db, 'quiet');
-    await configureSender(t.db, quiet.id, { advertising_label: false });
+    await configureSender(t.db, quiet.id, { commercialLabel: false });
     await subscribeAndConfirm(t, quiet, 'reader@quiet.example', 'q1');
 
     await assert.rejects(

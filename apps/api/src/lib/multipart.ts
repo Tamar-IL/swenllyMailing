@@ -39,9 +39,49 @@ export function boundaryOf(contentType: string | null | undefined): string | nul
   return b && b.length > 0 && b.length <= 200 ? b : null;
 }
 
+/**
+ * QA-03 (`docs/review/24-qa.md` §3): undo the WHATWG "multipart/form-data encoding algorithm"'s
+ * escaping of the three bytes it guarantees to escape inside a `filename="..."` value — `"`
+ * (0x22), CR (0x0D) and LF (0x0A). Every spec-compliant browser (and Node's own `fetch`/
+ * `FormData`) percent-escapes exactly these three when they occur in a file name, so a Hebrew
+ * גרשיים quote (`תשפ"ז`, `בע"מ` — completely ordinary in Hebrew business names) arrives on the
+ * wire as `%22` and was, before this fix, stored literally.
+ *
+ * Deliberately NOT a full `decodeURIComponent`: the algorithm does not escape a bare `%`, so a
+ * real file name that happens to contain one (`100% off.pdf`) would arrive UNESCAPED, and a
+ * generic percent-decode would either corrupt it (a `%` followed by two hex digits it never
+ * meant as an escape) or throw outright (a `%` not followed by valid hex — `decodeURIComponent`
+ * raises `URIError: malformed URI sequence`, which would turn a harmless file name into a 500).
+ * Decoding only the three sequences the spec actually produces is correct either way.
+ */
+function decodeFilenameEscapes(raw: string): string {
+  return raw.replace(/%22/gi, '"').replace(/%0d/gi, '\r').replace(/%0a/gi, '\n');
+}
+
+/**
+ * RFC 5987 extended parameter (`filename*=UTF-8''...`), the mechanism a producer uses to carry a
+ * file name outside the 5987 "attr-char" set unambiguously rather than relying on the plain
+ * `filename="..."` fallback's narrower escaping. Real percent-decoding is correct here — 5987
+ * requires percent-encoding EVERY byte outside attr-char, so there is no bare, unescaped `%` to
+ * misread — but a malformed or non-UTF-8 value is a malformed request, not a crash: fall back to
+ * the plain `filename` parameter instead of 500ing on it.
+ */
+function decodeFilenameStar(raw: string): string | null {
+  const m = /^([^']*)'([^']*)'(.*)$/.exec(raw.trim());
+  if (!m) return null;
+  const charset = m[1]!.trim().toLowerCase();
+  if (charset !== '' && charset !== 'utf-8') return null;
+  try {
+    return decodeURIComponent(m[3]!);
+  } catch {
+    return null;
+  }
+}
+
 function parsePartHeaders(raw: string): { name: string | null; filename: string | null; contentType: string } {
   let name: string | null = null;
   let filename: string | null = null;
+  let filenameStar: string | null = null;
   let contentType = 'text/plain';
   for (const line of raw.split('\r\n')) {
     const colon = line.indexOf(':');
@@ -50,12 +90,17 @@ function parsePartHeaders(raw: string): { name: string | null; filename: string 
     const value = line.slice(colon + 1).trim();
     if (key === 'content-disposition') {
       name = /;\s*name="([^"]*)"/i.exec(value)?.[1] ?? /;\s*name=([^;]+)/i.exec(value)?.[1]?.trim() ?? null;
-      filename = /;\s*filename="([^"]*)"/i.exec(value)?.[1] ?? null;
+      const rawFilename = /;\s*filename="([^"]*)"/i.exec(value)?.[1] ?? null;
+      filename = rawFilename !== null ? decodeFilenameEscapes(rawFilename) : null;
+      // `filename*`, when present, takes precedence over the plain `filename` fallback (RFC 5987
+      // §3, RFC 6266 §4.3) — it is the producer's unambiguous version of the same name.
+      const rawFilenameStar = /;\s*filename\*\s*=\s*([^;]+)/i.exec(value)?.[1] ?? null;
+      filenameStar = rawFilenameStar !== null ? decodeFilenameStar(rawFilenameStar) : null;
     } else if (key === 'content-type') {
       contentType = value;
     }
   }
-  return { name, filename, contentType };
+  return { name, filename: filenameStar ?? filename, contentType };
 }
 
 /**

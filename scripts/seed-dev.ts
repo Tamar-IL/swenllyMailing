@@ -7,9 +7,14 @@
  * consent record, then ACTIVE — because a seed that inserts an ACTIVE row directly would be
  * refused by `subscribers_guard_status` and, worse, would prove nothing about the screens.
  *
- *   PGHOST=/tmp/pgsock PGPORT=55432 npx tsx scripts/seed-dev.ts --database swenlly_dev
+ *   PGHOST=/tmp/pgsock PGPORT=55432 npx tsx scripts/seed-dev.ts --database swenlly
  *
  * Idempotent: run it twice and it updates rather than duplicating.
+ *
+ * The default below is "swenlly" — the database `scripts/db-up.sh` actually creates. It used to
+ * be "swenlly_dev" (a database `db-up.sh` never creates, so the bare command failed with
+ * "database swenlly_dev does not exist"; see `docs/lessons.md`) — flagged by the technical-writer
+ * pass and fixed here rather than left as a documented workaround.
  */
 import { createHash } from 'node:crypto';
 import { createDb } from '../apps/api/src/db/pool.ts';
@@ -23,7 +28,7 @@ const arg = (name: string, fallback: string): string => {
   return index >= 0 && process.argv[index + 1] ? process.argv[index + 1]! : fallback;
 };
 
-const database = arg('database', 'swenlly_dev');
+const database = arg('database', 'swenlly');
 const host = process.env['PGHOST'] ?? '/tmp/pgsock';
 const port = process.env['PGPORT'] ?? '55432';
 const url = (role: string) =>

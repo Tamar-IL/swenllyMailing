@@ -1,7 +1,7 @@
 /**
  * apps/api/test/helpers/broadcast.ts — Phase 4's test surface.
  *
- * Two rules these helpers obey, and they are the reason the acceptance tests below are worth
+ * Three rules these helpers obey, and they are the reason the acceptance tests below are worth
  * anything:
  *
  *   1. **A subscriber becomes ACTIVE the way a real one does** — an inbound `+subscribe@` message
@@ -10,6 +10,15 @@
  *      and the test would prove nothing.
  *   2. **A delivery event arrives as BYTES on the real webhook**, signed with the real shared
  *      token and parsed by the real Brevo parser. Nothing about the event path is stubbed.
+ *   3. **A tenant's settings are configured through the real `patchSettings` accessor** — never
+ *      raw SQL. QA-01 (`docs/review/24-qa.md` §1) is exactly what happens when this rule is
+ *      broken: the old `configureSender` wrote `sender_identification`/`advertising_label`
+ *      directly over SQL, which meant the entire acceptance suite proved the send gate works
+ *      once those keys are present, while nothing proved the ONE real way to set them — the
+ *      dashboard's `PATCH /api/settings` — ever produced those keys at all. Going through
+ *      `patchSettings` (the same function the route calls) means this fixture cannot drift from
+ *      the product again: if the route's storage keys ever change, this helper changes with it
+ *      automatically, and if it doesn't, `patchSettings` itself fails loudly.
  */
 import assert from 'node:assert/strict';
 import type { Db } from '../../src/db/pool.ts';
@@ -19,22 +28,42 @@ import { findTenantById, type TenantRow } from '../../src/domain/tenant/resolveA
 import {
   createDraft, gateError, scheduleSend, type BroadcastRow, type ComposeConfig,
 } from '../../src/domain/broadcast/compose.ts';
+import { patchSettings, type TenantSettings } from '../../src/domain/dashboard/settings.ts';
 import type { TestApp, TestTenant } from './app.ts';
+import { TEST_MAIL_DOMAIN } from './app.ts';
 import { deliverInbound } from './inbound.ts';
 
-/** Everything AC-B6 requires the owner to have configured before a broadcast may leave draft. */
+/** A fixed, non-FK'd actor id — `audit_log.actor_user_id` carries no foreign key (by design: the
+ * log must outlive its subject), so a fixture is free to use a stand-in rather than requiring
+ * every caller to have already created a real owner user just to configure settings. */
+const FIXTURE_ACTOR_USER_ID = '00000000-0000-0000-0000-000000000000';
+const FIXTURE_ACTOR_EMAIL = 'test-fixture@swenlly.test';
+
+/**
+ * Everything AC-B6 requires the owner to have configured before a broadcast may leave draft —
+ * set through the REAL `patchSettings` accessor (the same one `PATCH /api/settings` calls), so
+ * this fixture is provably exercising the product's own write path rather than a shortcut around
+ * it. `overrides` takes the same camelCase shape the API request body does.
+ */
 export async function configureSender(
-  db: Db, tenantId: string, settings: Record<string, unknown> = {},
+  db: Db, tenantId: string, overrides: Partial<TenantSettings> = {},
 ): Promise<void> {
-  await db.withSystem(async (tx) => {
-    await tx.query(
-      `UPDATE tenants SET settings = settings || $2::jsonb WHERE id = $1`,
-      [tenantId, JSON.stringify({
-        sender_identification: 'חנות אור בע"מ · 03-1234567',
-        advertising_label: true,
-        ...settings,
-      })]);
-  });
+  // `withTenant`, not `withSystem` — exactly the role `ctx.tenant(...)` runs `PATCH /api/settings`
+  // under in the real route. `patchSettings` reads `contact_verifications` (a tenant-scoped
+  // table `swenlly_system` holds no grant on at all, by design — AC-D2), so this fixture has to
+  // use the same session role the product does, not merely the same function.
+  const result = await db.withTenant(tenantId, (tx) => patchSettings(tx, {
+    tenantId,
+    patch: {
+      senderIdentityLine: 'חנות אור בע"מ · 03-1234567',
+      commercialLabel: true,
+      ...overrides,
+    },
+    actorUserId: FIXTURE_ACTOR_USER_ID, actorEmail: FIXTURE_ACTOR_EMAIL,
+  }, TEST_MAIL_DOMAIN, new Date()));
+  assert.ok(result.ok,
+    `configureSender: patchSettings rejected the fixture's own settings: ${
+      result.ok ? '' : JSON.stringify(result.errors)}`);
 }
 
 export const tenantRow = (db: Db, tenantId: string): Promise<TenantRow> =>

@@ -23,6 +23,24 @@
  */
 import type { Tx } from '../../db/pool.ts';
 import type { Verdict } from '../../ports/types.ts';
+import type { MachineReplyTo } from '../tenant/senderIdentity.ts';
+
+/**
+ * QA-02: `detail.replyTo` on a `mail.sent` audit row is the `MachineReplyTo` slot the message was
+ * ACTUALLY built with (`jobs/handlers/sendMail.ts`). Rows written before this fix carry no such
+ * field — `findSentMessage` below treats that absence as "unknown", never as `bare`, so an old
+ * row's echo says it cannot show a Reply-To rather than fabricating a plausible-looking wrong one.
+ */
+function parseMachineReplyTo(value: unknown): MachineReplyTo | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const kind = (value as Record<string, unknown>)['kind'];
+  if (kind === 'bare' || kind === 'owner') return { kind };
+  if (kind === 'confirm' || kind === 'file' || kind === 'unsub') {
+    const token = (value as Record<string, unknown>)['token'];
+    return typeof token === 'string' && token !== '' ? { kind, token } : null;
+  }
+  return null;
+}
 
 /** The closed set. `apps/web/src/i18n/he.ts` must carry a sentence for every one of these. */
 export type FeedEventType =
@@ -265,7 +283,12 @@ export async function readSubscriberTimeline(
 /** Look one `mail.sent` row up so the L3 disclosure can re-render exactly that message. */
 export async function findSentMessage(
   tx: Tx, auditId: string,
-): Promise<{ template: string; to: string | null; at: Date; subscriberId: string | null } | null> {
+): Promise<{
+  template: string; to: string | null; at: Date; subscriberId: string | null;
+  /** QA-02: the real slot the message was sent with, or `null` for a pre-fix row that never
+   *  recorded one — the caller must NOT default that to `bare`, only report unavailability. */
+  replyTo: MachineReplyTo | null;
+} | null> {
   if (!/^\d{1,19}$/.test(auditId)) return null;
   const r = await tx.query<{
     occurred_at: Date; actor_email: string | null; subscriber_id: string | null;
@@ -278,5 +301,8 @@ export async function findSentMessage(
   const row = r.rows[0];
   const template = typeof row?.detail?.['template'] === 'string' ? row.detail['template'] as string : null;
   if (!row || !template) return null;
-  return { template, to: row.actor_email, at: row.occurred_at, subscriberId: row.subscriber_id };
+  return {
+    template, to: row.actor_email, at: row.occurred_at, subscriberId: row.subscriber_id,
+    replyTo: parseMachineReplyTo(row.detail['replyTo']),
+  };
 }

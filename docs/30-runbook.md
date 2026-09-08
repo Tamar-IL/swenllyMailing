@@ -1,0 +1,497 @@
+# Runbook — Swenlly System 1
+
+**Audience:** whoever operates this thing — deploys it, watches it, and gets paged when it
+misbehaves. **Source of truth for every value here:** `apps/api/src/config.ts` — if this document
+and the code ever disagree, the code wins; file it as a doc bug.
+
+Read `docs/design/10-architecture.md` §7 (auth/config/secrets/environments) and §12 (concerns for
+the founder) before operating this in anger. `docs/31-decisions-log.md` explains *why* each control
+below exists, not just what it does.
+
+---
+
+## 1. Every environment variable
+
+Config is read exactly once, in `apps/api/src/config.ts`, into a frozen object — nothing else in
+the codebase touches `process.env`. The process **refuses to start** (`process.exit(78)`, EX_CONFIG)
+on any violation below, including a live provider mode with a missing credential. `.env.example`
+at the repo root lists every variable with a placeholder; **it currently omits a number of
+variables this table documents** — see the note at the end of this section.
+
+### Core
+
+| Variable | Default | Required in prod? | What breaks if wrong |
+|---|---|---|---|
+| `NODE_ENV` | `development` | — | `test` **rejects every live provider outright**; `production` turns on every fail-fast rule below. Getting this wrong either lets a test suite call a real provider, or ships a dev-mode process with weak defaults. |
+| `ROLE` | `both` | — | `web` serves HTTP only (no queue drains — jobs pile up); `worker` drains jobs but serves nothing; `both` is what a single-node deploy needs. |
+| `PORT` | `3000` | — | `0` is legal and means "OS-assigned ephemeral port" (what the test harness uses). |
+| `LOG_LEVEL` | `info` | — | `silent` disables the logger entirely (used by the test harness); do not ship that to production or you lose the audit trail's operational twin. |
+| `APP_BASE_URL` | `http://localhost:3000` | yes (must be the real https origin) | Feeds `isSecureOrigin(config)`, which gates whether the `__Host-` session cookie is set `Secure` and whether `List-Unsubscribe-Post: One-Click` is emitted at all (RFC 8058 requires https for that header — see decision "F1" and the 2026-09-08 lesson on this). Get the scheme wrong and either cookies never set (broken login) or a one-click-unsubscribe claim is emitted over plain http (a lie the RFC forbids). |
+| `PLATFORM_MAIL_DOMAIN` | `mg.swenlly.com` | yes | Every inbound address (`cust-<slug>+subscribe@…`) and every outbound `From`/system `Reply-To` is built from this. Wrong value = every generated address in every UI screen and email is wrong. |
+| `TRUST_PROXY` | `false` | see note | Makes Fastify read `X-Forwarded-For`/`X-Forwarded-Proto` as the client's real address. **Only correct when every hop between the internet and this process is a proxy you control that overwrites (not appends-and-forwards) the header.** Flip it on without that topology and a client can forge `X-Forwarded-For` to mint a fresh per-IP rate-limit bucket on every login/reset attempt, defeating `http/ipGate.ts`'s per-IP throttle (the per-account/per-code DB-resident counters are unaffected either way — this is a breadth defense, not the load-bearing one). The schema cannot verify your deploy topology, so this is deliberately **not** a fail-fast check — verify the topology once, in this runbook, before setting it. |
+
+### Database
+
+| Variable | Default | Required in prod? | What breaks if wrong |
+|---|---|---|---|
+| `DATABASE_URL` | — (required always) | yes | The `swenlly_app` connection — every request and job runs on this, always inside `withTenant()`. |
+| `DATABASE_SYSTEM_URL` | — (required always) | yes | The `swenlly_system` connection — the pre-tenant-resolution path (webhooks, the queue). This role holds **no GRANT at all** on tenant tables; that is the structural half of AC-D2. |
+| `DATABASE_OWNER_URL` | optional | migrations only | Only `scripts/migrate.ts` uses this (falls back to a derived `swenlly_owner` URL from `PGHOST`/`PGPORT` if unset). Never used by the running app. |
+
+### Providers (five independent switches)
+
+| Variable | Default | Required in prod? | What breaks if wrong |
+|---|---|---|---|
+| `PROVIDER_INBOUND` | `fake` | — | `mailgun` requires the four Mailgun vars below, non-empty, or boot refuses. |
+| `PROVIDER_OUTBOUND` | `fake` | — | `brevo` requires `BREVO_API_KEY` + `BREVO_WEBHOOK_TOKEN`. |
+| `PROVIDER_PRIVATE_SHARE` | `fake` | — | `gdrive` requires all four `GOOGLE_OAUTH_*`/`GOOGLE_DRIVE_ROOT_FOLDER_ID` vars. |
+| `PROVIDER_PUBLIC_LINK` | `fake` | — | `zoho` requires all four `ZOHO_*` vars. |
+| `PROVIDER_BLOB` | `memory` | — | `memory` loses every uploaded file on restart — **never use it beyond a demo.** `fs` is durable but single-node; `s3` is the production choice (adapter exists: `adapters/blob-s3/`). |
+| `PROVIDER_SCENARIO` | unset | **rejected outright** | Test/dev-only named scenario injection (e.g. `dmarcFail,shareCap:3`). `NODE_ENV=production` refuses to boot if this is set at all — it would be a remote-controlled failure injector in production. |
+
+The five provider switches are **independent** — you can run a live Mailgun against a fake Drive
+while the Google integration is still being verified.
+
+### Mailgun (inbound)
+
+| Variable | Default | Required in prod? | What breaks if wrong |
+|---|---|---|---|
+| `MAILGUN_WEBHOOK_SIGNING_KEY` | — | yes, if `PROVIDER_INBOUND=mailgun` | Verifies every inbound webhook POST (`HMAC-SHA256(timestamp+token)`, `timingSafeEqual`). Empty = a live Mailgun that verifies nothing and accepts everything — the config schema refuses to boot in this state rather than silently disabling the check. |
+| `MAILGUN_API_KEY` | — | yes, if live | Used for Mailgun Routes provisioning (`ensureRoute`). |
+| `MAILGUN_INBOUND_AUTHSERV_ID` | `mx.mailgun.org` | **yes, if `PROVIDER_INBOUND=mailgun` — and then it must be set in the RAW environment, not inherited from the schema default** | **The single most important variable in this system, whenever Mailgun is live.** This is the authserv-id the DMARC auth-gate (architecture §6.2, hardened after RT-01) accepts a `pass` verdict from. RT-01 (AI Red Team) demonstrated that `Authentication-Results` is *attacker-writable message content* unless this check is applied correctly — and that a silently-inherited schema default means nobody ever actually confirmed the value being trusted is real. `config.ts` therefore checks the **raw, unparsed environment** in production and refuses to boot if this var was never explicitly set by the operator, even though the schema itself carries a default for dev/test convenience. **Before going live: get the exact authserv-id from a captured real Mailgun payload (§10.1 of the architecture doc — this has never been observed in this environment) and set it explicitly.** Get this wrong (wrong id, or silently defaulted) and either every genuine subscribe/file-request is quarantined (id too strict) or the DMARC gate can be bypassed by a sender writing their own `Authentication-Results` header (id too permissive / not actually Mailgun's). |
+| `INBOUND_WEBHOOK_PATH_SECRET` | `dev-inbound-hook` | **yes — a 32-byte random value; the dev default is rejected in production** | The unguessable path segment (`/hooks/inbound/<this>`). This is the sole defense-in-depth beyond signature verification for the inbound webhook's *existence* — a guessable or default path is a public, unauthenticated attack surface (though the signature check still applies behind it). |
+| `INBOUND_SIGNATURE_MAX_SKEW_SECONDS` | `300` | — | Bounds the webhook replay window. Above 900 is refused outright by the config schema. **Must stay strictly less than `WEBHOOK_NONCE_RETENTION_SECONDS`** (enforced) — see RT-08 below. |
+| `INBOUND_MAX_BODY_BYTES` | `30000000` | — | Hard cap on the raw inbound webhook body before any parse. Also shared, somewhat incidentally, with the dashboard's multipart upload route's underlying Fastify body limit (appsec finding L-3). |
+| `WEBHOOK_NONCE_RETENTION_SECONDS` | `1500` | — | **RT-08 fix.** How long a used webhook signature triple's nonce is kept before the sweep purges it. Must be **strictly greater** than `INBOUND_SIGNATURE_MAX_SKEW_SECONDS` (config-enforced cross-field check) — the two windows describe two different clocks (the app's injected clock writes the nonce; the *scheduled* sweep now reads that same clock), and RT-08 showed that sizing them to abut exactly (the old default: 600s = 2×300s, zero margin) let a captured triple be replayed after the nonce expired but before the signature's own freshness window closed. **Residual, disclosed, not fixed by any config value:** an out-of-band caller that invokes the SQL sweep function directly, without threading the application clock through it, is not protected by this fix — only the scheduled job path (`purgeWebhookNoncesHandler`) is. Do not call `purge_expired_webhook_nonces()` from anything but that handler. |
+
+### Brevo (outbound)
+
+| Variable | Default | Required in prod? | What breaks if wrong |
+|---|---|---|---|
+| `BREVO_API_KEY` | — | yes, if `PROVIDER_OUTBOUND=brevo` | Used for every outbound send. |
+| `BREVO_WEBHOOK_TOKEN` | — | yes, if live | Verifies the Brevo delivery-event webhook (shared-secret comparison, not HMAC — see `webhooks.delivery.ts`). |
+| `DELIVERY_WEBHOOK_PATH_SECRET` | `dev-delivery-hook` | **yes — a 32-byte random value; the dev default is rejected in production** | Same shape and same reasoning as `INBOUND_WEBHOOK_PATH_SECRET`, for `/hooks/delivery/<this>`. |
+
+### Google Drive (private-share lane)
+
+| Variable | Default | Required in prod? | What breaks if wrong |
+|---|---|---|---|
+| `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` / `GOOGLE_OAUTH_REFRESH_TOKEN` | — | yes, if `PROVIDER_PRIVATE_SHARE=gdrive` | **Must be a real Google *user* account's OAuth refresh token — never a service account.** Service accounts have had zero Drive storage quota since 2023-06-01; the documented workarounds (shared drives, domain-wide delegation) are Workspace-only. See `docs/design/12-advisor-memo.md` §1 for the full reasoning and the recommendation to use Google Workspace, not personal Gmail, for this account. |
+| `GOOGLE_DRIVE_ROOT_FOLDER_ID` | — | yes, if live | The folder every uploaded file is created under. |
+
+**Scope, not a config value but load-bearing:** the OAuth client behind these credentials must be
+authorized for `https://www.googleapis.com/auth/drive.file` **only** — never `drive` or
+`drive.readonly`. `drive.file` is classified non-sensitive by Google (no verification, no CASA
+review) and is sufficient because the platform only ever needs to act on files it created itself.
+Widening this scope pulls the entire OAuth client into Google's restricted-scope verification
+process (weeks, real money, per `docs/research/03`). This is not enforced by the code — it is
+enforced by whoever configures the OAuth consent screen. Put the screenshot of the granted-scope
+list on file before going live (advisor memo §2).
+
+### Zoho WorkDrive (public-link lane)
+
+| Variable | Default | Required in prod? | What breaks if wrong |
+|---|---|---|---|
+| `ZOHO_CLIENT_ID` / `ZOHO_CLIENT_SECRET` / `ZOHO_REFRESH_TOKEN` / `ZOHO_TEAM_FOLDER_ID` | — | yes, if `PROVIDER_PUBLIC_LINK=zoho` | Requires the founder's **paid** Zoho plan (WorkDrive API access). Unverified in this environment whether the exact `role_id`→permission mapping this codebase assumes (`docs/research/05 §2`) matches the real API. |
+
+### Session / auth
+
+| Variable | Default | Required in prod? | What breaks if wrong |
+|---|---|---|---|
+| `SESSION_SECRET` | `development-session-secret-not-for-production` | **yes — the dev default is rejected in production** | Signs the CSRF token derived from each session. A weak or default secret in production means CSRF protection is defeated by anyone who can guess or has seen the well-known dev value. |
+
+### Delivery lane kill switches (the NetFree de-whitelisting insurance)
+
+| Variable | Default | What it does |
+|---|---|---|
+| `LANE_PUBLIC_LINK_ENABLED` | `true` | The filtered-internet lane (Zoho public link / "Button A"). **This is the kill switch for the #1 external risk in the PRD** (`docs/01-prd-email-marketing.md` §10 risk 1): if NetFree stops whitelisting the Zoho link domain, flip this to `false` and every broadcast/file screen degrades to the attachment lane where the file fits, and to an honest "no link available right now" message where it doesn't — no 500s, no dangling links, verified by a dedicated Phase-5 test. No deploy is needed beyond restarting the process with the new value (or wiring it to a per-tenant override, which the `tenants.filtered_lane_strategy` column already supports). |
+| `LANE_PRIVATE_SHARE_ENABLED` | `true` | The email-only lane (Google Drive private share / "Button B" past the attachment threshold). |
+| `LANE_ATTACHMENT_ENABLED` | `true` | The always-simple fallback: attach the file directly. Turning this off with the other two off means no file lane at all — do not do that. |
+
+### Limits and retention
+
+| Variable | Default | What breaks if wrong |
+|---|---|---|
+| `ATTACHMENT_MAX_BYTES` | `15000000` (15 MB) | **Deliberately not the PRD's "~20 MB"** (decision A6): base64 inflates a payload ~33%, so a 20 MB file is ~27 MB on the wire against ESP APIs that commonly cap the whole request near 10 MB. Set this from `outboundMail.senderCapabilities()`'s *real* number once Brevo credentials exist (Phase 9), not by guessing upward. Set it too high and large attachments start failing at the provider with a payload-too-large error late in the pipeline instead of choosing the private-share lane up front. |
+| `SHARE_SOFT_THRESHOLD` | `500` | **Headroom, never a ceiling** — the reactive `ShareQuotaExceededError` handling is the real mechanism (Sharing Engine, architecture §4). The system is correct with this set to `Infinity`. Setting it too low just means more, smaller Drive copies; too high just means fewer pre-emptive rotations before the reactive path fires. Do not treat this as "the real Google limit" — Google's actual threshold is undocumented and velocity-based (~350 observed, ~600 documented Workspace ceiling), and hard-coding either number was an explicit early mistake this project caught and reversed (`docs/lessons.md`, 2026-09-07). |
+| `SHARE_PACE_PER_MINUTE` | `30` | Paces re-sharing onto a freshly rotated Drive copy. Too high risks re-triggering the same velocity-based quota trigger on the new copy immediately. |
+| `PENDING_SUBSCRIBER_TTL_DAYS` | `7` | AC-S5: how long an unconfirmed double-opt-in row survives before purge. **The purge job that enforces this is not scheduled yet — see §3 below.** |
+| `RAW_INBOUND_TTL_DAYS` | `14` | A4's short clock: raw inbound message bodies (used only for intent-matching) are nulled after this; the row skeleton (ids, verdicts, timestamps) survives so provider-retry idempotency is never lost. |
+| `CONSENT_EVIDENCE_RETENTION_YEARS` | `7` | **F4 — a legal answer, not an engineering one.** This is the ₪1,000/msg statutory-damages defense: `consent_records` holding the raw request+confirmation text is retained this long, and never purged out from under a still-ACTIVE subscriber regardless of the clock. Confirm the number with Israeli counsel before launch; do not change it without a documented reason. |
+| `OUTBOUND_SENDS_TTL_DAYS` | `400` | The AC-S4 send-log evidence. Deliberately longer than the raw-inbound clock — "prove what we sent this person" needs to survive at least a year. A send row is **never** purged while a live consent record for that address still exists, whatever this TTL says (the retention SQL enforces "keep longer, not shorter"). |
+| `BOUNCE_SUPPRESSION_DAYS` | `365` | **Not permanent, by design** (decision E6) — a hard bounce suppresses for this long, then a fresh DMARC-verified re-confirmation can re-add the address. A permanent suppression would mean a mail server's one bad week bars a person forever; only a spam **complaint** is permanent (decision A7). |
+| `RATE_LIMIT_*` (six vars) | see `.env.example` | The AC-I4 rate gate's five scopes plus the RT-05 fix's per-sending-domain scope (`RATE_LIMIT_DOMAIN_TENANT`, default 200 — deliberately more generous than the per-sender limit, because a domain aggregates many *different* legitimate senders sharing common webmail). |
+| `QUARANTINE_AUDIT_CEILING` | `200` | RT-04 fix: caps how many `inbound_quarantine`/`audit_log` rows an unauthenticated flood can write per tenant per window before further hits fold into the existing anomaly's occurrence count instead of new permanent rows. |
+| `BROADCAST_DAILY_CAP` | `300` | The fallback daily send cap when a tenant has no `daily_send_budget` set — i.e. the effective ceiling is `min(this, the real provider budget)`. On Brevo's free tier this **is** the real ceiling (300/day), so a 1,000-subscriber broadcast takes ~4 days paced (founder question F6, still open). |
+| `JOB_STALE_AFTER_MS` | `900000` (15 min) | **The job queue's lease timeout** (decision E2). A `running` job whose `locked_at` is older than this is presumed dead and returned to `queued`. Deliberately equals `BROADCAST_STALE_SENDING_MINUTES` (also 15 min): the two windows describe the same worst case (a worker stuck on a provider call that never answers), and a shorter job lease would reclaim a broadcast whose own recipient-level lock is still held, achieving nothing. **Set too short:** a slow-but-healthy provider call gets retried unnecessarily (bounded by idempotency, so safe, just wasteful). **Set too long:** a genuinely crashed worker's job — and, for `send_broadcast`, the whole broadcast — stays wedged for up to this long with the owner watching a number that has stopped moving and no error shown anywhere. |
+| `BROADCAST_LINK_ALLOWLIST` | empty | Domains a broadcast may link to without the filter-safety lint warning firing. |
+| `WORKER_BATCH_SIZE` / `WORKER_IDLE_MS` | `10` / `250` | How many jobs one worker tick claims, and how long it sleeps between empty ticks. Tune for throughput vs. idle CPU; irrelevant to correctness. |
+
+### What .env.example is missing
+
+`.env.example` at the repo root predates several later additions. Diffing every variable name in
+`config.ts`'s schema against `.env.example` (verified during this pass, not eyeballed) finds
+exactly 15 variables present in the schema and absent from the example file: `TRUST_PROXY`,
+`DELIVERY_WEBHOOK_PATH_SECRET`, `WEBHOOK_NONCE_RETENTION_SECONDS`, `RATE_LIMIT_DOMAIN_TENANT`,
+`QUARANTINE_AUDIT_CEILING`, `JOB_STALE_AFTER_MS`, `OUTBOUND_SENDS_TTL_DAYS`,
+`BROADCAST_DAILY_CAP`, `BROADCAST_WINDOW_START_HOUR`, `BROADCAST_SEND_BATCH`,
+`BROADCAST_CANCEL_WINDOW_SECONDS`, `BROADCAST_STALE_SENDING_MINUTES`,
+`BROADCAST_MAX_SEND_ATTEMPTS`, `BROADCAST_LINK_ALLOWLIST`, `BOUNCE_SUPPRESSION_DAYS`. Every one of
+these has a working config-schema default, so their absence from `.env.example` does not break
+anything — but an operator reading only that file will not know these knobs exist, and in
+particular will not know `DELIVERY_WEBHOOK_PATH_SECRET` (a production-required var, §1 above)
+exists at all. This table (and `config.ts` itself) is the actual source of truth; flagged here as
+a doc-vs-code gap for whoever next edits `.env.example`.
+
+---
+
+## 2. DNS / provider setup checklist (not yet exercised live)
+
+Everything in this section is **as the design docs describe it** — none of it has been run against
+a real DNS zone or a real Mailgun/Brevo account in this environment. Treat every checkbox as
+"believed correct, unverified," not "done."
+
+### Mailgun (inbound routes)
+
+1. Provision `mg.swenlly.com` (or your `PLATFORM_MAIL_DOMAIN`) as a Mailgun-verified receiving
+   domain, with MX records pointed at Mailgun.
+2. Create a Mailgun **Route** matching the platform's inbound address grammar
+   (`docs/design/10-architecture.md` §11): `cust-*@`, and confirm plus-addressing (`+subscribe`,
+   `+confirm-<token>`, `+file-<token>`, `+unsub-<token>`) survives the route's own forwarding —
+   the parser also accepts `-` as a fallback separator specifically because this has never been
+   confirmed live (founder question / decision A13). **Worth 15 minutes in the live run:** send a
+   plus-addressed test message through a real filtered mail client and confirm the `+` survives.
+3. Point the route's action at `https://<APP_BASE_URL>/hooks/inbound/<INBOUND_WEBHOOK_PATH_SECRET>`.
+4. **Before flipping `PROVIDER_INBOUND=mailgun` in production**, capture one real inbound payload
+   and confirm: where Mailgun actually puts the auth-results (structured field vs. header vs.
+   both), and the value of its authserv-id — then set `MAILGUN_INBOUND_AUTHSERV_ID` to that exact
+   value. This is the single most consequential unverified fact in the whole system (see §1
+   above); do not guess it or leave the schema default in place.
+5. Set `MAILGUN_WEBHOOK_SIGNING_KEY` from the Mailgun dashboard (HTTP webhook signing key, not the
+   API key).
+
+### Brevo (outbound domain authentication)
+
+1. Add `PLATFORM_MAIL_DOMAIN` as a sender domain in Brevo and complete their domain-authentication
+   flow: SPF (a `TXT` record authorizing Brevo's sending IPs), DKIM (Brevo-provided `CNAME`/`TXT`
+   records), and DMARC (a `_dmarc` `TXT` record — at minimum `p=none` while establishing
+   reputation, tightened later).
+2. Confirm DKIM/SPF/DMARC show as verified in Brevo's dashboard before sending anything but test
+   mail — an unaligned sender is exactly what makes AC-B2 fail on a real recipient's mail client.
+3. Note the account's real daily send cap and attachment size limit
+   (`outboundMail.senderCapabilities()`) and set `ATTACHMENT_MAX_BYTES` and
+   `BROADCAST_DAILY_CAP`/the per-tenant `daily_send_budget` from the real numbers, not the
+   defaults above.
+4. Point Brevo's webhook (delivered/bounce/complaint events) at
+   `https://<APP_BASE_URL>/hooks/delivery/<DELIVERY_WEBHOOK_PATH_SECRET>` and set
+   `BREVO_WEBHOOK_TOKEN` to match whatever shared-secret mechanism Brevo actually offers — the
+   adapter's `verifyEventSignature` implementation has not been checked against a real Brevo
+   webhook payload.
+
+### Google Drive / Zoho WorkDrive
+
+See `docs/design/12-advisor-memo.md` §1–§2 and §5 for the full reasoning (account type, scope,
+NetFree canary). In short: provision a Google **Workspace** account (not personal Gmail) with an
+OAuth client scoped to `drive.file` only; provision the founder's paid Zoho WorkDrive team folder;
+run the three 30-minute live tests in `README.md` §6 / the advisor memo §6.B before relying on
+either lane for a real customer.
+
+---
+
+## 3. The purge-job schedule that must be added (decision G4 — currently missing)
+
+**Nothing in this codebase enqueues the four retention purge jobs on any schedule.** The job
+handlers exist and are fully wired into `apps/api/src/app.ts`'s handler registry:
+
+```
+purge_pending_subscribers   →  purgePendingSubscribersHandler   (AC-S5)
+purge_raw_inbound           →  purgeRawInboundHandler            (A4 short clock)
+purge_webhook_nonces        →  purgeWebhookNoncesHandler         (RT-08 — must run with the app clock)
+purge_outbound_sends        →  purgeOutboundSendsHandler         (E4)
+```
+
+— but nothing calls `queue.enqueueStandalone({ kind: 'purge_...', ... })` on a repeat schedule.
+`grep -rn "enqueueStandalone" apps/api/src` finds exactly one caller today (the dashboard's
+password-reset-code mail), and `apps/api/src/main.ts` starts the worker loop and nothing else.
+**Until this is wired, AC-S5 and the PRD §9 short-retention invariant are implemented in the
+schema and the job layer, but not actually running** — a PENDING subscriber row past its TTL, a
+raw inbound body past its TTL, and a used webhook nonce past its retention window will all sit in
+the database indefinitely.
+
+Two ways to close this, in order of how well they fit the existing architecture:
+
+**Option A — a fifth `ROLE`, or a flag on `worker`, that also re-enqueues on a timer.** Add a
+small scheduler inside `main.ts` (or a new `ROLE=scheduler`) that, once per hour, calls
+`queue.enqueueStandalone` for each of the four kinds with an `idempotencyKey` like
+`purge_pending_subscribers:<hour-bucket>` so a restart mid-hour cannot double-enqueue. This keeps
+everything inside the existing Postgres-backed queue (no new dependency) and gets you retry/lease
+semantics for free. This is the natural fit given the architecture's explicit "no Redis, no cron
+daemon in the loop" stance (architecture §0.2).
+
+**Option B — an external scheduler** (a real `cron` entry, a platform's managed scheduled-task
+feature, a Kubernetes `CronJob`) that runs a small script once an hour, calling
+`queue.enqueueStandalone` for each of the four kinds directly (a script in the shape of
+`scripts/seed-dev.ts` — connect via `createDb`, call the queue). Simpler to reason about
+operationally, but it is now a second scheduling mechanism alongside the in-process worker.
+
+Either way: **`purge_webhook_nonces` must always run through `purgeWebhookNoncesHandler`**, never
+by calling the SQL function `purge_expired_webhook_nonces()` directly from an ad hoc script or a
+raw `psql` cron entry — the handler is what threads the application's own injected clock through,
+which is the entire RT-08 fix (§1 above). An hourly cadence is more than sufficient for all four
+jobs at MVP volume; do not schedule tighter than the smallest TTL involved (600s/1500s for the
+nonce sweep) divided by a comfortable safety margin.
+
+---
+
+## 4. `storage_accounts` failover procedure (ADV4 / advisor §3)
+
+One Google account and one Zoho account serve every tenant today (the locked MVP model) — a
+suspension of either is a platform-wide outage for that lane. The schema was built from
+migration `0002` specifically so recovering from this is a data operation, not a migration:
+
+```sql
+-- storage_accounts (id, provider, kind, display_name, credential_ref, root_folder_id, status, ...)
+-- status: active | degraded | suspended | retired
+```
+
+`findActiveStorageAccount(tx, provider, kind)` (`apps/api/src/db/repositories/files.ts`) is the
+**only** place a storage account is looked up, and it selects the oldest row with
+`status = 'active'` for the given `(provider, kind)` pair. Nothing in the codebase holds a
+singleton client or reads a credential from a bare global — every credential is resolved by
+looking up `credential_ref` (a secret-manager key name, never the secret itself) on the row this
+function returns.
+
+**The procedure, when the primary account is suspended, throttled account-wide, or its
+credentials are revoked:**
+
+1. **Provision the standby in advance, before you need it** (do this now, not during an
+   incident): a second Google Workspace account and a second Zoho account, credentialed,
+   verified working (upload → share → confirm a real recipient can open it), and otherwise idle.
+   Do **not** share a payment method, recovery phone, or recovery email with the primary account
+   — correlated suspension is a real Google/Zoho failure mode (advisor memo §3).
+2. **Insert the standby's row**, `status = 'active'`, before touching the primary:
+   ```sql
+   INSERT INTO storage_accounts (provider, kind, display_name, credential_ref, root_folder_id, status)
+   VALUES ('gdrive', 'private_share', 'standby drive', 'GOOGLE_OAUTH_REFRESH_TOKEN_STANDBY', '<folder-id>', 'active');
+   ```
+3. **Mark the primary suspended**, in the same maintenance window:
+   ```sql
+   UPDATE storage_accounts SET status = 'suspended' WHERE id = '<primary-id>';
+   ```
+   Because `findActiveStorageAccount` orders by `created_at ASC` and filters on `status='active'`,
+   every **new** `deliver_file` job from this point forward resolves to the standby automatically
+   — no code deploy, no restart. Every reference to a file's location already goes through
+   `(storage_account_id, external_id)`, never a bare provider id, so nothing needs backfilling for
+   new activity to work.
+4. **Re-provision what was live on the primary**, paced. Existing `file_copies` rows pointing at
+   the suspended account are untouched by step 3 — recipients who already have a share keep it
+   (this is the same "retire ≠ revoke" property the Sharing Engine already relies on, decision
+   A5). For files that are still actively being requested, run a background job that
+   `files.copy`s each active copy to the standby account, updates the `file_copies` row's
+   `storage_account_id`/`external_id`, and re-issues grants for recently-active recipients — at
+   the same `SHARE_PACE_PER_MINUTE` the Sharing Engine already uses for a fresh copy, never
+   bulk-blasted (re-sharing 300 recipients in an hour is exactly the velocity pattern that got the
+   primary account suspended in the first place). **This re-provisioning job does not exist yet in
+   this codebase** — it is a straightforward composition of `domain/sharing/engine.ts`'s existing
+   `copy`/`addViewer` primitives against a target `storage_account_id`, but nobody has written the
+   "for every active copy on account X, migrate to account Y" driver. Build it before you need it,
+   not during the outage.
+5. **Degrade loudly while re-provisioning**, not silently: the email-only lane should answer a
+   request mid-migration with an honest "your file is being prepared, you'll receive it shortly"
+   reply rather than a slow or failed grant with no explanation. This is a product-behavior change
+   to `domain/filerequest/`, not yet built.
+6. **Say the real number to the customer.** With one account (even with a warm standby), RTO is
+   realistically hours, not minutes — set that expectation in advance, not during the incident.
+
+**Detection, before any of the above:** none of this fires automatically today. The advisor memo
+(§3) recommends a storage-account heartbeat job every 15 minutes — a real round-trip (create a
+canary file, grant a permission, read it back, delete) per account, alerting on any 401/403, any
+`ShareQuotaExceededError`-class error *on the canary itself* (meaning the whole account, not one
+file, is throttled), quota above 80%, and the heartbeat not running at all (a dead-man's switch).
+**This heartbeat job does not exist in this codebase.** Until it does, the only detection signal
+is a real customer's file-request failing, or account-suspension email from the provider.
+
+---
+
+## 5. Reading the audit log and anomalies
+
+**`audit_log`** (append-only by GRANT *and* trigger — `swenlly_app` has no UPDATE/DELETE on it at
+all) is the record of every decision the system makes: `subscribe.requested`,
+`subscribe.confirmed`, `unsubscribe.applied`, `broadcast.sent`, `file_request.approved`,
+`webhook.rejected`, and more — every action is written with `dmarc_result`, `trust_basis`,
+`actor_type`/`actor_email`, and the relevant `subscriber_id`/`broadcast_id`/`file_id`. Query it
+directly with `psql` for an ad hoc investigation, scoped to one tenant:
+
+```sql
+SELECT occurred_at, action, decision, actor_email, dmarc_result, detail
+  FROM audit_log
+ WHERE tenant_id = '<tenant-uuid>'
+ ORDER BY occurred_at DESC LIMIT 100;
+```
+
+The dashboard's own read path is `GET /api/activity` (`domain/dashboard/feed.ts`'s `ACTION_MAP`),
+which is the single place that turns an `audit_log.action` into a user-facing feed event — **an
+action added to `audit_log` without a matching row in `ACTION_MAP` is invisible to the owner**
+(this is exactly the "invisible automation" risk the PRD names as risk 3; treat a missing map
+entry as a shipping bug, not a cosmetic gap). `GET /api/activity/messages/:id` re-renders the exact
+outbound message text for a given `mail.sent` audit row, from the same template code that sent it
+— nothing is stored as a second, unretained copy of a message body.
+
+**`anomalies`** is the dashboard's "something is wrong" surface (AC-I2/AC-I4/AC-D1) — a
+partial-unique index (`tenant_id, kind, scope_key` where `acknowledged_at IS NULL`) collapses a
+200-message spoofed-request flood into **one row** with `occurrences = 200`, rather than 200 rows
+nobody will read. Kinds: `inbound.quarantined`, `inbound.rate_limited`, `inbound.unresolvable`,
+`webhook.bad_signature`, `webhook.replay`, `mail.send_failed`, `delivery.unattributable`,
+`broadcast.send_failed`. `swenlly_app` holds `SELECT`/`UPDATE` (an owner can acknowledge one) but
+no `INSERT` — an anomaly can only ever be raised from the system pool, never from a tenant request
+path.
+
+```sql
+SELECT kind, severity, scope_key, occurrences, first_seen_at, last_seen_at, detail
+  FROM anomalies
+ WHERE tenant_id = '<tenant-uuid>' AND acknowledged_at IS NULL
+ ORDER BY last_seen_at DESC;
+```
+
+**Redaction, when reading application logs (Pino, JSON) rather than the database:** field names
+`email`, `from`, `fromAddress`, `to`, `recipient`, `recipientEmail`, `address`, `sender`,
+`ownerEmail`, `requesterEmail`, `subject`, `body`, `textBody`, `strippedText`, `rawBody`, `raw`,
+`authRaw`, `password`, `token`, `confirmToken`, `unsubscribeToken`, `signature`, `apiKey`, `secret`
+are redacted wherever they appear in a logged object, at the root and up to two levels of nesting
+(`apps/api/src/lib/logger.ts`); `req.headers.authorization` and `req.headers.cookie` are redacted
+explicitly on top of that list. The database is the durable, non-redacted record — logs are an
+operational aid, not a second audit trail, and are not where PII should ever be recoverable from.
+
+---
+
+## 6. Running the retention purges by hand
+
+Each purge is a plain SQL function in `db/migrations/0009_retention.sql` /
+`0040_job_lease_and_outbound_retention.sql` / `0061_webhook_nonce_retention_clock.sql`. The normal
+path is via the job handlers (`apps/api/src/jobs/handlers/purge.ts`) once §3's scheduler exists;
+until then, or for an ad hoc run, connect as the appropriate role and call the function directly.
+
+```sql
+-- Tenant-scoped: run inside a transaction with app.tenant_id set (i.e. via withTenant), once per
+-- tenant. AC-S5 — unconfirmed sign-ups past their TTL.
+SELECT purge_expired_pending_subscribers();
+
+-- Tenant-scoped, same connection shape. F4 — never removes a record still backing an ACTIVE
+-- subscriber, whatever retain_until says.
+SELECT purge_expired_consent_records();
+
+-- Tenant-scoped. E4 — never removes a send row whose address still has live consent evidence.
+SELECT purge_expired_outbound_sends(make_interval(days => 400));  -- match OUTBOUND_SENDS_TTL_DAYS
+
+-- System-scoped (swenlly_system / withSystem): A4 — nulls the raw body, keeps the row skeleton
+-- (so provider-retry idempotency on provider_message_id survives).
+SELECT purge_expired_raw_inbound();
+
+-- System-scoped. RT-08: ALWAYS call this via purgeWebhookNoncesHandler in production so it is
+-- given the application's own clock — calling it bare, as below, uses SQL now() and is exactly
+-- the out-of-band path the RT-08 fix does not protect. Fine for manual inspection; do not put
+-- this bare call in any cron entry.
+SELECT purge_expired_webhook_nonces();  -- p_now defaults to now(), p_retention_seconds to 1500
+
+-- System-scoped. Fixed-window rate counters older than the window are meaningless.
+SELECT purge_old_rate_counters(interval '1 day');
+```
+
+`purge_expired_pending_subscribers()` and `purge_expired_consent_records()` and
+`purge_expired_outbound_sends()` are `SECURITY INVOKER` and read/write only the tenant-scoped
+tables RLS already bounds them to — running one against the wrong tenant's connection is
+structurally impossible, not merely discouraged.
+
+---
+
+## 7. Backup / restore of PostgreSQL
+
+Nothing beyond the local dev-cluster scripts (`scripts/db-up.sh`/`db-down.sh`/`db-reset.sh`) exists
+in this codebase for backup/restore — this is squarely `platform-engineer`/`devops-engineer`
+territory per the architecture doc's own scoping (§10.3) and was not built in this pass. Minimum
+viable plan, standard for a single-Postgres-16-instance deployment:
+
+- **Managed Postgres with point-in-time recovery (PITR)** is the architecture's own stated target
+  for staging/production (`docs/design/10-architecture.md` §7.4) — use the hosting provider's
+  native PITR rather than hand-rolling WAL archiving, unless self-hosting is a hard requirement.
+- **Logical backups** (`pg_dump --format=custom`) as a second, independent line of defense, on a
+  schedule that respects the retention clocks in §1 — a very old backup restored over a live
+  database would resurrect rows the retention jobs had correctly purged (most importantly,
+  restoring long-expired `webhook_nonces` or `inbound_quarantine` rows is harmless; restoring a
+  stale copy of `subscribers`/`consent_records` over a live one is not — reconcile by primary key,
+  never a blind overwrite, if you ever need to restore into a running system).
+- **Migrations are forward-only and checksummed** (`scripts/migrate.ts`) — a restore must apply to
+  a database whose `schema_migrations` table matches the backup's own snapshot exactly; restoring
+  data from before a migration into a database that has since run further migrations is not a
+  supported path. Restore into a *fresh* database at the matching schema version, or restore
+  before replaying any newer migrations.
+- **Verify the RLS roles survive a restore.** `db/roles/roles.sql` defines `swenlly_owner` /
+  `swenlly_app` / `swenlly_system` at the cluster level, not inside a single database's dump — a
+  `pg_dump`/`pg_restore` of the database alone does not recreate the roles or their `GRANT`s. Run
+  `db/roles/roles.sql` and `db/policies/rls.sql` (both idempotent) against the restored database
+  before pointing the application at it, and re-run the RLS coverage arch test
+  (`apps/api/test/arch/rls.test.ts`) against the restored database before trusting it with traffic.
+
+---
+
+## 8. What to do when a Drive quota/share error fires
+
+Two different things can be meant by this, and they have different responses:
+
+**"A single file hit its per-file share limit."** This is the expected, designed-for case — the
+Sharing Engine (architecture §4, `domain/sharing/engine.ts`) already handles it automatically: the
+`gdrive` adapter maps Google's `sharingRateLimitExceeded`-class error into the closed
+`ShareQuotaExceededError`, the engine takes a transaction-scoped advisory lock per `(tenant, file)`,
+provisions a fresh Drive copy via `files.copy`, retires the old one (existing viewers on it keep
+working — retire is never revoke, decision A5), and grants the waiting requester on the new copy.
+No operator action is needed. Confirm it happened correctly by checking
+`GET /api/files/:id/recipients` for a `note: "copy:2"` (or higher) row, or querying `file_copies`
+directly for more than one row against that `file_id`. **If a requester ever receives an error
+instead of a file** — the one outcome AC-F5 promises never happens — that is a real bug: file it
+against `domain/sharing/engine.ts`, not against the operator runbook.
+
+**"The whole Drive account is throttled, suspended, or over its storage quota."** This is the SPOF
+scenario — go to §4 (`storage_accounts` failover) above. The symptom is usually *every* file
+request failing or timing out, not just one file's copy rotation, and/or a 401/403 from Google on
+calls that used to work. There is currently no automated heartbeat that would catch this before a
+customer does (see the "detection" note at the end of §4) — check the Google Cloud/Workspace
+admin console directly for account-level warnings or suspension notices.
+
+---
+
+## 9. Known limits (accepted for the MVP — do not "fix" silently)
+
+- **Brevo's free tier caps outbound at 300/day** (founder question F6, open). The effective daily
+  cap is `min(BROADCAST_DAILY_CAP, the tenant's daily_send_budget, the real provider budget)` — on
+  the free tier this means a single broadcast to 1,000 subscribers is paced over roughly four
+  days. The dashboard reports this honestly (`PacedSend.nextWindowAt`/`estimatedCompletionAt`)
+  rather than hiding it. Resolve by choosing a paid Brevo tier before any customer with a list
+  larger than ~300 needs same-day delivery.
+- **Per-file rate limiting is keyed on the request token, not the file id** (decision C3). The
+  rate gate runs on `swenlly_system`, which by design holds no grant on `file_request_tokens` (a
+  tenant table), so it cannot resolve a token to a file id before the auth/rate gates run. Since
+  today's grammar mints one token per file, the buckets coincide in practice. If a future feature
+  gives one file multiple live tokens, this stops being equivalent and needs revisiting —
+  widening the system role's grant to fix a rate-limit key was explicitly rejected as the wrong
+  trade (a `swenlly_system` read into tenant data is exactly the boundary RLS + GRANT exists to
+  keep structurally impossible).
+- **RT-08's residual**, restated precisely: the *scheduled* nonce-sweep path is now internally
+  clock-consistent (§1 above) and closes the exploit the AI Red Team demonstrated. What remains
+  unclosed **in principle** is that once a `webhook_nonces` row is genuinely gone — by any path,
+  correctly-clocked or not — a replayed `(timestamp, token, signature)` triple grafted onto a
+  different body is, by construction, indistinguishable from a first-time delivery of that triple.
+  No column-level fix changes this; the actual defense is that only `purgeWebhookNoncesHandler`
+  ever calls the sweep in this codebase, and it is now clock-consistent. Do not add a second
+  caller of `purge_expired_webhook_nonces()` without re-reading
+  `apps/api/test/acceptance/RT-08.webhook-triple-body-binding.test.ts`'s reasoning first.
+- **No per-tenant upload storage quota** (appsec finding L-3). Upload size is bounded only by the
+  global `INBOUND_MAX_BODY_BYTES` per request; there is no cumulative per-tenant cap. Content-
+  addressed storage means this is an availability/cost concern, not a cross-tenant data exposure —
+  flagged to product/platform as a pricing-model decision, not fixed here.
+- **No per-tenant storage-account sharding, by design** (ADV4) — one Google account and one Zoho
+  account serve every tenant. See §4 for the accepted-risk reasoning and the failover procedure.
+- **The `outbound` (Brevo) adapter's CRLF-injection safety for free-text fields** (`ownerName` in
+  the `From` display name) rests on Brevo's own JSON API correctly escaping the value — this
+  codebase never constructs a raw SMTP/MIME header, so classic header injection is not exploitable
+  *here*, but it has not been verified against Brevo's real API (appsec finding I-3). Worth a line
+  in the Phase-9 live contract test.

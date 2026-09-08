@@ -22,6 +22,7 @@ carries ₪1,000-per-message statutory damages.
 
 ## Reading order
 
+**Product & discovery:**
 1. **`00-README.md`** (this file) — product summary, reading order, precedence rules.
 2. **`01-prd-email-marketing.md`** — the email-marketing platform PRD: the subscriber list, the
    double-opt-in auto-subscribe automation, filter-safe broadcasts, and the two-button file
@@ -33,6 +34,24 @@ carries ₪1,000-per-message statutory damages.
 4. **`docs/research/00`–`07`** — the validated discovery record. `00` (synthesis),
    `04` (refined problem model), `06` (integration architecture), `07` (feasibility verdict)
    are the load-bearing ones; `01`/`02`/`03`/`05` hold the detail.
+
+**Design & the build record** — see **`docs/design/README.md`** for the full index (architecture,
+UX flows, advisor memo, orchestrator decision record, data model, visual system).
+
+**Once the build exists** (System 1 is built — read these against the running code, not before):
+5. **`../README.md`** (repo root) — what was built, how to run it from a fresh clone, the
+   acceptance-criteria status table, and what is not proven yet.
+6. **`30-runbook.md`** — every environment variable, the DNS/provider setup checklist, the
+   scheduling gap that must be closed before launch, storage-account failover, and known limits.
+7. **`31-decisions-log.md`** — an ADR-style index of every material decision, including the six
+   open founder questions (F1–F6).
+8. **`32-api.md`** — the dashboard HTTP API as built, derived from the route manifest and the
+   handler code, not from the UX doc.
+9. **`progress.md`** / **`lessons.md`** — the append-only build log and the regression-lesson
+   ledger (`CLAUDE.md` §7's self-improving loop).
+10. **`review/20-appsec.md`, `21-code-review.md`, `22-red-team.md`** — the Step-4 proof-gate
+    reports. Read these as a snapshot of the codebase **at the time each gate ran** — several of
+    their findings were fixed afterward; `31-decisions-log.md` §H/§I tracks which.
 
 ---
 

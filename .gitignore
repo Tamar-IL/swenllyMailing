@@ -5,3 +5,6 @@ dist/
 !.env.example
 .tmp/
 *.log
+
+# Agent worktrees created by the Claude Code harness (never project content)
+.claude/worktrees/

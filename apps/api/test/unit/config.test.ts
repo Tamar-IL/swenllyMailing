@@ -145,4 +145,21 @@ describe('§7.2 config: fail fast', () => {
     const config = parseConfig({ ...base });
     assert.equal(Object.isFrozen(config), true);
   });
+
+  it('C-1: INBOUND_AUTHRESULTS_VERIFIED defaults to false — a fresh deployment starts interlocked', () => {
+    const config = parseConfig({ ...base });
+    assert.equal(config.inbound.authresultsVerified, false);
+  });
+
+  it('C-1: INBOUND_AUTHRESULTS_VERIFIED can be explicitly set true', () => {
+    const config = parseConfig({ ...base, INBOUND_AUTHRESULTS_VERIFIED: 'true' });
+    assert.equal(config.inbound.authresultsVerified, true);
+  });
+
+  it('C-2: PURGE_INTERVAL_MS has a sane default and can be overridden', () => {
+    const config = parseConfig({ ...base });
+    assert.equal(config.worker.purgeIntervalMs, 3_600_000);
+    const overridden = parseConfig({ ...base, PURGE_INTERVAL_MS: '60000' });
+    assert.equal(overridden.worker.purgeIntervalMs, 60_000);
+  });
 });

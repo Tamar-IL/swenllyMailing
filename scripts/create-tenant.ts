@@ -1,0 +1,108 @@
+/**
+ * scripts/create-tenant.ts — C-3 (critic, `docs/review/25-critic.md`): the operator onboarding CLI.
+ *
+ * PRD §6 MVP item 1 is "Platform domain + a per-customer inbound address provisioned via Mailgun
+ * Routes." Before this file, there was no way to onboard a customer outside `scripts/seed-dev.ts`
+ * (dev only) and no way to provision `ensureRoute` at all outside its own contract test. This
+ * script and `scripts/seed-dev.ts` both call the ONE function that does both,
+ * `domain/tenant/provision.ts#provisionTenant` — so there is exactly one code path that creates a
+ * tenant AND its inbound route, never two that can drift apart.
+ *
+ * Self-serve signup was never MVP scope (§6: "one real customer"); an operator running this by
+ * hand IS the honest MVP shape.
+ *
+ *   PGHOST=/tmp/pgsock PGPORT=55432 npx tsx scripts/create-tenant.ts \
+ *     --slug shop --name "בית עסק" --owner-email owner@shop.example --owner-password '...'
+ *
+ * `--owner-password` may be omitted — a random one is generated and printed ONCE, never stored
+ * anywhere this script does not also print it.
+ *
+ * Idempotent: running it twice for the same `--slug` updates the owner's password and does not
+ * create a second tenant, a second user, or a second inbound route (see `provisionTenant`'s own
+ * header for why the route call itself is only made on first creation).
+ *
+ * This talks to the SAME database the running server does. In production, point it at the real
+ * `DATABASE_URL`/`DATABASE_SYSTEM_URL`/`MAILGUN_*` env the server runs with (`loadConfig()`, the
+ * same schema `main.ts` boots from) so `--slug`'s route is provisioned against the REAL Mailgun
+ * account, not a fake. For local dev, `PGHOST`/`PGPORT`/`--database` (matching `seed-dev.ts`) plus
+ * no Mailgun credentials falls back to the fake inbound port, exactly like every other local run.
+ */
+import { randomBytes } from 'node:crypto';
+import { loadConfig, parseConfig } from '../apps/api/src/config.ts';
+import { buildPorts } from '../apps/api/src/composition.ts';
+import { createDb } from '../apps/api/src/db/pool.ts';
+import { systemClock } from '../apps/api/src/lib/clock.ts';
+import { provisionTenant, InvalidSlugError } from '../apps/api/src/domain/tenant/provision.ts';
+
+const arg = (name: string, fallback?: string): string | undefined => {
+  const index = process.argv.indexOf(`--${name}`);
+  return index >= 0 && process.argv[index + 1] ? process.argv[index + 1] : fallback;
+};
+
+const randomPassword = (): string => randomBytes(18).toString('base64url');
+
+async function main(): Promise<void> {
+  const slug = arg('slug');
+  const displayName = arg('name');
+  const ownerEmail = arg('owner-email');
+  if (!slug || !displayName || !ownerEmail) {
+    process.stderr.write(
+      'usage: create-tenant.ts --slug <slug> --name <display name> --owner-email <email> '
+      + '[--owner-password <password>] [--database <name>]\n');
+    process.exit(64); // EX_USAGE
+    return;
+  }
+  const generatedPassword = arg('owner-password') === undefined;
+  const ownerPassword = arg('owner-password') ?? randomPassword();
+
+  // Local-dev convenience, mirroring `seed-dev.ts`: if `--database` is given (or DATABASE_URL is
+  // simply absent), resolve via PGHOST/PGPORT the same way the dev harness does. Otherwise this
+  // reads the real deployment's own env exactly as `main.ts` does.
+  const explicitDatabase = arg('database');
+  const usingLocalConvenience = explicitDatabase !== undefined || !process.env['DATABASE_URL'];
+  const config = usingLocalConvenience
+    ? (() => {
+        const database = explicitDatabase ?? 'swenlly_dev';
+        const host = process.env['PGHOST'] ?? '/tmp/pgsock';
+        const port = process.env['PGPORT'] ?? '55432';
+        const url = (role: string) => `postgres://${role}@/${database}?host=${encodeURIComponent(host)}&port=${port}`;
+        return parseConfig({
+          ...process.env,
+          DATABASE_URL: url('swenlly_app'),
+          DATABASE_SYSTEM_URL: url('swenlly_system'),
+        });
+      })()
+    : loadConfig();
+
+  const db = createDb({ appUrl: config.db.appUrl, systemUrl: config.db.systemUrl });
+  const clock = systemClock;
+  const { inboundMail } = buildPorts({ config, clock });
+
+  try {
+    const result = await provisionTenant(db, inboundMail, {
+      slug, displayName, ownerEmail, ownerPassword,
+      platformMailDomain: config.platformMailDomain,
+      webhookForwardUrl: `${config.appBaseUrl}/hooks/inbound/${config.inbound.webhookPathSecret}`,
+    });
+
+    process.stdout.write(`tenant ${slug} (${result.tenantId}); owner ${ownerEmail}`
+      + (generatedPassword ? ` / ${ownerPassword} (generated — this is the only time it is printed)` : '') + '\n');
+    process.stdout.write(`  catch-all : ${result.addresses.catchAll}\n`);
+    process.stdout.write(`  subscribe : ${result.addresses.subscribe}\n`);
+    process.stdout.write(`  per-token : ${result.addresses.tokenPattern}\n`);
+    process.stdout.write(result.route
+      ? `  inbound route provisioned: ${result.route.id} (${result.route.pattern})\n`
+      : '  inbound route: already provisioned on an earlier run — not re-created\n');
+  } catch (err) {
+    if (err instanceof InvalidSlugError) {
+      process.stderr.write(`refused: ${err.message}\n`);
+      process.exit(65); // EX_DATAERR
+      return;
+    }
+    throw err;
+  } finally {
+    await db.close();
+  }
+}
+
+await main();

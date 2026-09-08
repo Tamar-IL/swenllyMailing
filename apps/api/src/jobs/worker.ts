@@ -15,6 +15,17 @@
  * first sweeps expired leases (E2). It runs here rather than as a `reap_stale_jobs` job on
  * purpose: a reaper that is itself a queued job cannot reclaim itself, and the one job you most
  * need after a crash is the one you would have lost.
+ *
+ * C-2 (critic, `docs/review/25-critic.md`): the four retention purge kinds sit BESIDE the reaper,
+ * for the identical reason — "implemented is not wired" (CLAUDE.md §3): a scheduler that only
+ * exists as a job nobody enqueues is not a scheduler. Every tick enqueues each purge kind at most
+ * once per `PURGE_INTERVAL_MS` window, keyed by an idempotency key derived from the window index
+ * (`window-<floor(now / interval)>`) rather than a fixed string — every worker process computing
+ * "now" independently lands on the SAME window index and therefore the SAME idempotency key, so
+ * `jobs_idempotency`'s unique `(kind, idempotency_key)` index (held while a row is queued/running)
+ * is what makes "enqueue once per kind per window" a property of the database, not of one
+ * process's in-memory throttle — the in-memory throttle below only avoids a pointless write on
+ * every tick, it is never what MAKES this correct under more than one worker.
  */
 import type { Logger } from '../lib/logger.ts';
 import type { Clock } from '../lib/clock.ts';
@@ -31,6 +42,10 @@ export type Worker = {
   drain: (maxPasses?: number) => Promise<number>;
   start: () => void;
   stop: () => Promise<void>;
+  /** S-7: `epochMs` of the last completed `tick()`, or `null` before the first one — `/healthz`
+   *  reports this when `ROLE` includes `worker`, so an operator can see the loop is actually
+   *  turning, not just that the process exists. */
+  lastTickAt: () => number | null;
 };
 
 export function createWorker(options: {
@@ -43,8 +58,14 @@ export function createWorker(options: {
   idleMs: number;
   /** E2: how long a `running` job may hold its lease before another worker may reclaim it. */
   staleAfterMs: number;
+  /** C-2: the four retention purge kinds, enqueued on this interval. Omit/`0` to schedule none —
+   *  every acceptance test that does not care about retention need not pay for it. */
+  purgeIntervalMs?: number;
+  purgeKinds?: readonly JobKind[];
 }): Worker {
   const { queue, handlers, logger, clock, workerId, batchSize, staleAfterMs } = options;
+  const purgeIntervalMs = options.purgeIntervalMs ?? 0;
+  const purgeKinds = options.purgeKinds ?? [];
   let running = false;
   let loop: Promise<void> | null = null;
   // The sweep is a cheap indexed UPDATE, but at `idleMs` = 250 an unthrottled one is four
@@ -52,6 +73,12 @@ export function createWorker(options: {
   // the worst case it adds to a reclaim is a quarter of `staleAfterMs`.
   const sweepEveryMs = Math.max(1000, Math.floor(staleAfterMs / 4));
   let lastSweepAt = Number.NEGATIVE_INFINITY;
+  // C-2: checked at most this often — purely an optimization (see the file header: correctness
+  // comes from the idempotency key, not from this throttle). A quarter of the window is the same
+  // reasoning as the reaper's own sweep cadence above.
+  const purgeCheckEveryMs = purgeIntervalMs > 0 ? Math.max(1000, Math.floor(purgeIntervalMs / 4)) : Infinity;
+  let lastPurgeCheckAt = Number.NEGATIVE_INFINITY;
+  let lastTickAt: number | null = null;
 
   async function runOne(job: JobRecord): Promise<void> {
     const log = logger.child({ jobId: job.id, jobKind: job.kind, tenantId: job.tenantId, attempt: job.attempts });
@@ -86,17 +113,37 @@ export function createWorker(options: {
     if (requeued > 0 || dead > 0) logger.warn({ requeued, dead, staleAfterMs }, 'worker.reaped_stale_jobs');
   }
 
+  /**
+   * C-2: enqueue each purge kind for the CURRENT window, at most once per `purgeCheckEveryMs`.
+   * The window index — not the wall-clock timestamp — is the idempotency key, so every worker
+   * process ticking within the same window computes the identical key and the database's unique
+   * index (not this function) is what collapses N attempts into one row.
+   */
+  async function schedulePurges(): Promise<void> {
+    if (purgeKinds.length === 0 || purgeIntervalMs <= 0) return;
+    if (clock.epochMs() - lastPurgeCheckAt < purgeCheckEveryMs) return;
+    lastPurgeCheckAt = clock.epochMs();
+    const windowIndex = Math.floor(clock.epochMs() / purgeIntervalMs);
+    for (const kind of purgeKinds) {
+      const id = await queue.enqueueStandalone({ kind, idempotencyKey: `window-${windowIndex}` });
+      if (id) logger.debug({ kind, windowIndex }, 'worker.purge_scheduled');
+    }
+  }
+
   async function tick(): Promise<number> {
     await sweep();
+    await schedulePurges();
     const jobs = await queue.claim(batchSize, workerId);
     // Sequential on purpose: at MVP volume the queue is not the bottleneck, and serial execution
     // makes a failing acceptance test reproduce in the order the log shows.
     for (const job of jobs) await runOne(job);
+    lastTickAt = clock.epochMs();
     return jobs.length;
   }
 
   return {
     tick,
+    lastTickAt: () => lastTickAt,
 
     async drain(maxPasses = 100) {
       let total = 0;

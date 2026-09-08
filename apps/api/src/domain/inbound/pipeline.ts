@@ -57,6 +57,8 @@ export type PipelineConfig = {
   quarantineAuditCeiling: number;
   pendingSubscriberTtlDays: number;
   consentRetentionYears: number;
+  /** C-1: see `authGate.ts`'s file header and `config.ts`'s `INBOUND_AUTHRESULTS_VERIFIED`. */
+  authresultsVerified: boolean;
 };
 
 export type PipelineDeps = {
@@ -129,7 +131,7 @@ export async function processInbound(deps: PipelineDeps, inboundMessageId: strin
   }
 
   // ---- ② AUTH GATE ----------------------------------------------------------------------
-  const gate = evaluateAuthGate(message.auth, message.fromDomain);
+  const gate = evaluateAuthGate(message.auth, message.fromDomain, config.authresultsVerified);
   if (!gate.ok) {
     // RT-04: a per-tenant, per-hour ceiling on the quarantine WRITE — independent of how the
     // attacker varies the scope key above. The anomaly still bumps (cheap, already collapsing);

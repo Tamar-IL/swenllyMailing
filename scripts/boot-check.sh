@@ -24,7 +24,7 @@ pass() { printf '  ok    %s\n' "$1"; }
 fail() { printf '  FAIL  %s\n' "$1"; FAILURES=$((FAILURES + 1)); }
 check() { if [ "$1" = "$2" ]; then pass "$3"; else fail "$3 (expected $2, got $1)"; fi; }
 
-cleanup() {
+stop_server() {
   if [ -n "${SERVER_PID:-}" ]; then
     kill "$SERVER_PID" 2>/dev/null
     wait "$SERVER_PID" 2>/dev/null
@@ -35,31 +35,75 @@ cleanup() {
   # "leaves nothing running" promise above. Matched on THIS run's own absolute main.ts path, so it
   # can never reach a process another worktree (a different absolute path) started.
   pkill -f "$ROOT/apps/api/src/main.ts" 2>/dev/null
+  SERVER_PID=""
+}
+
+cleanup() {
+  stop_server
   rm -f "$COOKIES"
 }
 trap cleanup EXIT
 
-url() { printf 'postgres://%s@/%s?host=%s&port=%s' "$1" "$DB" "$PGHOST" "$PGPORT"; }
+# $1 = role, $2 = database name to connect to (may not exist)
+url() { printf 'postgres://%s@/%s?host=%s&port=%s' "$1" "$2" "$PGHOST" "$PGPORT"; }
 
+# $1 = DATABASE_URL, $2 = DATABASE_SYSTEM_URL. Starts the real process in production mode and
+# leaves it running as $SERVER_PID; the caller waits for whatever signal ("listening" vs
+# "/healthz answers") fits its own check.
+#
 # NODE_ENV=production is the point: the config schema rejects PROVIDER_SCENARIO, refuses a
 # development SESSION_SECRET and refuses the default INBOUND and DELIVERY webhook path secrets,
 # so a boot that reaches "listening" has passed every fail-fast rule in §7.2. The providers stay
 # fake — the switches are independent, and nothing here should be able to send mail.
-env -i \
-  PATH="$PATH" HOME="$HOME" \
-  NODE_ENV=production \
-  ROLE=web \
-  PORT="$PORT" \
-  LOG_LEVEL=info \
-  APP_BASE_URL="$BASE" \
-  PLATFORM_MAIL_DOMAIN=mg.swenlly.test \
-  DATABASE_URL="$(url swenlly_app)" \
-  DATABASE_SYSTEM_URL="$(url swenlly_system)" \
-  SESSION_SECRET=boot-check-session-secret-not-a-real-one \
-  INBOUND_WEBHOOK_PATH_SECRET=boot-check-inbound-path-secret \
-  DELIVERY_WEBHOOK_PATH_SECRET=boot-check-delivery-path-secret \
-  npx tsx "$ROOT/apps/api/src/main.ts" > "$LOG" 2>&1 &
-SERVER_PID=$!
+start_server() {
+  env -i \
+    PATH="$PATH" HOME="$HOME" \
+    NODE_ENV=production \
+    ROLE=web \
+    PORT="$PORT" \
+    LOG_LEVEL=info \
+    APP_BASE_URL="$BASE" \
+    PLATFORM_MAIL_DOMAIN=mg.swenlly.test \
+    DATABASE_URL="$1" \
+    DATABASE_SYSTEM_URL="$2" \
+    SESSION_SECRET=boot-check-session-secret-not-a-real-one \
+    INBOUND_WEBHOOK_PATH_SECRET=boot-check-inbound-path-secret \
+    DELIVERY_WEBHOOK_PATH_SECRET=boot-check-delivery-path-secret \
+    npx tsx "$ROOT/apps/api/src/main.ts" > "$LOG" 2>&1 &
+  SERVER_PID=$!
+}
+
+# ------------------------------------------------------------------------------------------------
+# Phase 0 (S-7, critic `docs/review/25-critic.md`) — MAKE THE GATE FAIL FIRST.
+#
+# `/healthz` used to answer from the HTTP layer alone: a process whose database did not exist
+# still booted, listened, and reported healthy — 18 of 23 checks below passed against nothing.
+# CLAUDE.md §3: "a gate that has never been observed to fail has not been tested." So before any
+# real check runs, point the server at a database that DOES NOT EXIST and prove `/healthz` itself
+# answers 503 — not "the process never came up" (a different, weaker fact), but a genuine health
+# check catching a genuinely broken datastore.
+# ------------------------------------------------------------------------------------------------
+printf 'phase 0: /healthz must fail against a missing database\n'
+MISSING_DB="${DB}_missing_$$"
+start_server "$(url swenlly_app "$MISSING_DB")" "$(url swenlly_system "$MISSING_DB")"
+
+# The process must still come up and LISTEN — connecting is lazy (node-postgres), so "the database
+# does not exist" must be a 503 from a live process, not a boot crash. Poll for ANY response code.
+for _ in $(seq 1 100); do
+  CODE="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/healthz" 2>/dev/null)"
+  if [ -n "$CODE" ] && [ "$CODE" != "000" ]; then break; fi
+  if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+    printf 'the process exited before listening (against a missing database):\n'; cat "$LOG"; exit 1
+  fi
+  sleep 0.3
+done
+check "$CODE" 503 "GET /healthz against a nonexistent database is 503 (the gate can be seen to fail)"
+stop_server
+
+# ------------------------------------------------------------------------------------------------
+# Phase 1 — the real checks, against the real, migrated, seeded database.
+# ------------------------------------------------------------------------------------------------
+start_server "$(url swenlly_app "$DB")" "$(url swenlly_system "$DB")"
 
 printf 'waiting for %s …\n' "$BASE"
 for _ in $(seq 1 100); do

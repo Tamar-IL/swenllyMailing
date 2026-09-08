@@ -81,6 +81,22 @@ export const envSchema = z.object({
   MAILGUN_API_KEY: z.string().optional(),
   MAILGUN_INBOUND_AUTHSERV_ID: nonEmpty.default('mx.mailgun.org'),
   /**
+   * C-1 (critic, `docs/review/25-critic.md`), the RT-01 interlock. `readAuthResults`'s only
+   * `pass`-granting path — the provider's structured `authentication-results` FIELD, with its own
+   * embedded authserv-id matching ours — is, by construction, indistinguishable byte-for-byte from
+   * a sender who writes the exact same (public, documented) authserv-id into their own message
+   * (RT-01, `docs/review/22-red-team.md`). Whether Mailgun stamps/strips/ranks a sender-forged
+   * `Authentication-Results` claiming its own id is a fact ONLY a captured LIVE payload can settle
+   * (architecture §10.1) — so this flag, not a code guess, is what the safety story rests on.
+   *
+   * Set to `true` ONLY after the live verification procedure in `docs/30-runbook.md` has been
+   * performed and its evidence filed. Default `false`: while false, `evaluateAuthGate` (§6.2)
+   * refuses EVERY message regardless of its DMARC verdict — CLAUDE.md §3's "an unverified
+   * assumption a security control rests on is a blocker, not a note" made literal as a fail-closed
+   * interlock, not a doc caveat.
+   */
+  INBOUND_AUTHRESULTS_VERIFIED: bool(false),
+  /**
    * The 32-byte random path segment of §6.1 step 7 (`/hooks/inbound/<random>`). Not in the
    * §7.2 table, which lists no name for it; added here because the control is specified and
    * needs a home. Required whenever the inbound provider is live.
@@ -174,6 +190,14 @@ export const envSchema = z.object({
   JOB_STALE_AFTER_MS: int(900_000, 1000),
 
   /**
+   * C-2 (critic): the interval at which the worker's own tick (never a queued job — "a scheduler
+   * that is itself a job cannot recover", `jobs/worker.ts`) enqueues the four retention purge
+   * kinds. 1 hour by default: the retention windows themselves (§9, A4, E4) are measured in DAYS,
+   * so an hourly cadence is far more than enough resolution and cheap even on an idle deployment.
+   */
+  PURGE_INTERVAL_MS: int(3_600_000, 1000),
+
+  /**
    * E4: how long the `outbound_sends` log is kept BEFORE the consent-evidence rule is applied.
    * 400 days, not the 14 of raw inbound: this is the AC-S4 send log, and a year plus a margin is
    * the shortest window in which "prove what you sent this person" is still an answerable
@@ -209,6 +233,8 @@ export type Config = Readonly<{
     maxSkewSeconds: number;
     maxBodyBytes: number;
     webhookNonceRetentionSeconds: number;
+    /** C-1: see `INBOUND_AUTHRESULTS_VERIFIED`'s schema comment above. */
+    authresultsVerified: boolean;
   };
   outbound: { brevoApiKey: string | null; brevoWebhookToken: string | null };
   google: { clientId: string | null; clientSecret: string | null; refreshToken: string | null; rootFolderId: string | null };
@@ -235,7 +261,7 @@ export type Config = Readonly<{
     quarantineAuditCeiling: number;
   };
   blobFsRoot: string;
-  worker: { batchSize: number; idleMs: number; staleAfterMs: number };
+  worker: { batchSize: number; idleMs: number; staleAfterMs: number; purgeIntervalMs: number };
   broadcast: {
     dailyCap: number;
     windowStartHour: number;
@@ -375,6 +401,7 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
       maxSkewSeconds: e.INBOUND_SIGNATURE_MAX_SKEW_SECONDS,
       maxBodyBytes: e.INBOUND_MAX_BODY_BYTES,
       webhookNonceRetentionSeconds: e.WEBHOOK_NONCE_RETENTION_SECONDS,
+      authresultsVerified: e.INBOUND_AUTHRESULTS_VERIFIED,
     },
     outbound: { brevoApiKey: orNull(e.BREVO_API_KEY), brevoWebhookToken: orNull(e.BREVO_WEBHOOK_TOKEN) },
     google: {
@@ -413,6 +440,7 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
     blobFsRoot: e.BLOB_FS_ROOT,
     worker: {
       batchSize: e.WORKER_BATCH_SIZE, idleMs: e.WORKER_IDLE_MS, staleAfterMs: e.JOB_STALE_AFTER_MS,
+      purgeIntervalMs: e.PURGE_INTERVAL_MS,
     },
     broadcast: {
       dailyCap: e.BROADCAST_DAILY_CAP,

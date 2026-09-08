@@ -29,6 +29,13 @@ export type DbConfig = {
 export type Db = {
   withTenant: <T>(tenantId: string, fn: (tx: Tx) => Promise<T>) => Promise<T>;
   withSystem: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>;
+  /**
+   * S-7 (critic, `docs/review/25-critic.md`): a trivial query against the APP pool, with no
+   * tenant context and no transaction — `/healthz` calls this, and only this, to decide 200 vs
+   * 503. Deliberately NOT `withTenant`/`withSystem`: a liveness probe must not need a valid tenant
+   * id or open a transaction to ask "can I reach the database at all".
+   */
+  ping: () => Promise<void>;
   close: () => Promise<void>;
 };
 
@@ -81,6 +88,11 @@ export function createDb(config: DbConfig): Db {
       }, fn);
     },
     withSystem: (fn) => inTransaction(systemPool, null, fn),
+    ping: async () => {
+      const client = await appPool.connect();
+      try { await client.query('SELECT 1'); }
+      finally { client.release(); }
+    },
     close: async () => { await Promise.all([appPool.end(), systemPool.end()]); },
   };
 }

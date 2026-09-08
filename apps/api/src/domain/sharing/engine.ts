@@ -1,0 +1,380 @@
+/**
+ * apps/api/src/domain/sharing/engine.ts — THE SHARING ENGINE (architecture §4, PRD §8,
+ * AC-F5 / AC-F6).
+ *
+ * The one genuinely novel mechanism in the product. Google's per-file direct-share ceiling is an
+ * **undocumented, velocity-based anti-abuse trigger** (`docs/lessons.md`, 2026-09-07, backend
+ * spike: "~350 is not a number"), so the engine does not count to a threshold and stop. It:
+ *
+ *   - reacts to the provider's `ShareQuotaExceededError` **error class**, which the adapter
+ *     raises from reason codes — never from a share count we tallied ourselves;
+ *   - treats `soft_threshold` as HEADROOM, not a ceiling: the engine is correct with it set to
+ *     `Infinity`, and the test suite proves both paths;
+ *   - serialises rotation per `(tenant, file)` with a TRANSACTION-scoped advisory lock, so there
+ *     is no leak path on crash (unlike session-scoped `pg_advisory_lock`);
+ *   - is idempotent in three independent layers, all of them in the DATABASE (`repositories/
+ *     sharing.ts` header). If every line below were wrong, the schema would still refuse a
+ *     second ACTIVE copy.
+ *
+ * TWO STATED TRADEOFFS, both from architecture §4.2:
+ *
+ *   1. **Rotation holds the advisory lock across one provider round-trip** (`copy`). Holding a
+ *      lock across I/O is normally a smell; the alternative — optimistic rotation — permits
+ *      double-provisioning under exactly the burst the mechanism exists to survive. Accepted,
+ *      bounded by `lock_timeout`, blast radius one file for one tenant. The FAST PATH, >99% of
+ *      calls, holds no lock at all.
+ *   2. **Retire is not revoke** (decision A5). A retired copy takes no NEW shares; every viewer
+ *      who already has it keeps working. Revoking would strip access from everyone who already
+ *      received the file and contradict AC-F5's promise.
+ *
+ * WHAT A CALLER SEES: an outcome object, never a provider error. `paced` is not a failure — it
+ * is the engine telling the job layer to come back later (`jobs.run_after`).
+ */
+import type { Db, Tx } from '../../db/pool.ts';
+import type { Clock } from '../../lib/clock.ts';
+import type { PrivateSharePort, BlobStorePort, ExternalRef } from '../../ports/types.ts';
+import {
+  NotFoundError, RateLimitedError, ShareQuotaExceededError, isProviderError,
+} from '../../lib/errors.ts';
+import {
+  bumpShareCount, claimCopyIntent, claimShare, completeCopyIntent, completeShare, countRecentShares,
+  dropShare, failCopyIntent, findActiveCopy, findLiveShareForFile, findShare, insertActiveCopy,
+  retireCopy, type FileCopyRow,
+} from '../../db/repositories/sharing.ts';
+import { findActiveStorageAccount } from '../../db/repositories/files.ts';
+import { audit } from '../audit/log.ts';
+import type { FileRecord } from '../delivery/lane.ts';
+
+/**
+ * Rotation transaction guards (§4.2). A stuck provider call must not wedge a file forever, and
+ * a lock we cannot get in 15 s means someone else is already rotating — which is the case the
+ * caller retries into, not an error.
+ */
+const LOCK_TIMEOUT_MS = 15_000;
+const STATEMENT_TIMEOUT_MS = 30_000;
+
+/** Bounded so a pathological provider cannot spin the fast path forever. */
+const MAX_ATTEMPTS = 8;
+
+export type SharingConfig = {
+  /** HEADROOM, never a ceiling. `Infinity` is a legal and correct value (§4.2). */
+  softThreshold: number;
+  /** Grants per copy per minute. A burst against a FRESH copy is spread, not blasted. */
+  pacePerMinute: number;
+};
+
+export type SharingDeps = {
+  db: Db;
+  clock: Clock;
+  privateShare: PrivateSharePort;
+  blobStore: BlobStorePort;
+  config: SharingConfig;
+};
+
+export type GrantOutcome =
+  | {
+      kind: 'granted' | 'already_granted';
+      copyId: string;
+      externalId: string;
+      permissionId: string;
+      openUrl: string;
+      /** How many rotations this call triggered. 0 on the fast path, which is >99% of calls. */
+      rotations: number;
+    }
+  | { kind: 'paced'; retryAfterMs: number; copyId: string }
+  | { kind: 'no_storage_account' };
+
+/**
+ * Grant `requesterEmail` a viewer seat on `file`'s active copy, rotating the copy if the provider
+ * refuses. Returns a working share or an honest reason — never a raw provider error, which is
+ * exactly what AC-F5 means by "no request fails with a raw quota error".
+ */
+export async function grantShare(
+  deps: SharingDeps,
+  input: { tenantId: string; file: FileRecord; requesterEmail: string; fileRequestId?: string | null },
+): Promise<GrantOutcome> {
+  const { db, clock } = deps;
+  const { tenantId, file } = input;
+  const email = input.requesterEmail.trim().toLowerCase();
+  let rotations = 0;
+
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    // ---- FAST PATH: no advisory lock. Idempotent by unique index, not by serialisation. ------
+    const existing = await db.withTenant(tenantId, (tx) => findLiveShareForFile(tx, tenantId, file.id, email));
+    if (existing?.providerPermissionId && existing.openUrl) {
+      // A5 in action: this may be a share on a RETIRED copy, and it still works. Re-granting on
+      // the new copy would burn a seat on the fresh object for someone who can already open it.
+      const copy = await db.withTenant(tenantId, async (tx) => (await tx.query<{ external_id: string | null }>(
+        `SELECT external_id FROM file_copies WHERE tenant_id=$1 AND id=$2`, [tenantId, existing.copyId])).rows[0]);
+      return {
+        kind: 'already_granted', copyId: existing.copyId, externalId: copy?.external_id ?? '',
+        permissionId: existing.providerPermissionId, openUrl: existing.openUrl, rotations,
+      };
+    }
+
+    let active = await db.withTenant(tenantId, (tx) => findActiveCopy(tx, tenantId, file.id));
+    if (!active) {
+      const provisioned = await rotate(deps, { tenantId, file, fromCopyId: null, reason: 'first_copy' });
+      if (provisioned === 'no_storage_account') return { kind: 'no_storage_account' };
+      continue;
+    }
+
+    // §4.2 pacing. Checked BEFORE the provisional row so a paced request leaves no trace to
+    // clean up, and applied to every copy — a fresh one is simply the case that matters.
+    const paced = await checkPace(deps, tenantId, active.id);
+    if (paced !== null) return { kind: 'paced', retryAfterMs: paced, copyId: active.id };
+
+    const provisional = await db.withTenant(tenantId, (tx) => claimShare(tx, {
+      tenantId, fileId: file.id, copyId: active!.id, recipientEmail: email,
+      fileRequestId: input.fileRequestId ?? null, at: clock.now(),
+    }));
+
+    if (!provisional) {
+      // The unique index says a row already exists for (copy, recipient). Either a concurrent
+      // caller is mid-grant or a previous attempt completed between our two reads; re-read it.
+      const row = await db.withTenant(tenantId, (tx) => findShare(tx, tenantId, active!.id, email));
+      if (row?.providerPermissionId && row.openUrl) {
+        return {
+          kind: 'already_granted', copyId: active.id, externalId: active.externalId ?? '',
+          permissionId: row.providerPermissionId, openUrl: row.openUrl, rotations,
+        };
+      }
+      // A provisional row someone else owns. Yield and re-read rather than racing them.
+      await clock.sleep(20);
+      continue;
+    }
+
+    // Pre-emptive rotation WITH HEADROOM. `Infinity` disables this branch entirely and the
+    // reactive branch below still carries the whole mechanism — that is the point of §4.2.
+    const threshold = active.softThreshold ?? deps.config.softThreshold;
+    if (Number.isFinite(threshold) && active.shareCount >= threshold) {
+      await db.withTenant(tenantId, (tx) => dropShare(tx, tenantId, provisional.id));
+      rotations += (await rotate(deps, { tenantId, file, fromCopyId: active.id, reason: 'quota' })) === 'rotated' ? 1 : 0;
+      continue;
+    }
+
+    const ref: ExternalRef = { storageAccountId: active.storageAccountId, externalId: active.externalId! };
+    try {
+      const grant = await deps.privateShare.addViewer(ref, email);
+      await db.withTenant(tenantId, async (tx) => {
+        await completeShare(tx, { tenantId, shareId: provisional.id, permissionId: grant.permissionId, openUrl: grant.openUrl });
+        await bumpShareCount(tx, tenantId, active!.id);
+      });
+      return {
+        kind: 'granted', copyId: active.id, externalId: active.externalId!,
+        permissionId: grant.permissionId, openUrl: grant.openUrl, rotations,
+      };
+    } catch (err) {
+      // The provisional row must go whatever happened: leaving it would make the unique index
+      // claim this address holds a share it does not have, and the retry would return it.
+      await db.withTenant(tenantId, (tx) => dropShare(tx, tenantId, provisional.id));
+
+      if (err instanceof ShareQuotaExceededError) {
+        // ---- THE REACTIVE BRANCH. This, not the threshold, is the mechanism. ----
+        rotations += (await rotate(deps, { tenantId, file, fromCopyId: active.id, reason: 'quota' })) === 'rotated' ? 1 : 0;
+        continue;
+      }
+      // RateLimited and Transient are the job layer's business: rethrow so the worker applies the
+      // provider's own retryAfter or an exponential backoff (§4.2), rather than burning attempts
+      // in a tight loop here.
+      throw err;
+    }
+  }
+
+  throw new RateLimitedError('swenlly-sharing', 30_000, {
+    reason: 'grant_attempts_exhausted', fileId: file.id,
+  });
+}
+
+type RotateResult = 'rotated' | 'someone_else_rotated' | 'reused_intent' | 'no_storage_account';
+
+/**
+ * ROTATE — serialised and idempotent (§4.2). Everything below runs in ONE transaction holding
+ * `pg_advisory_xact_lock(hashtextextended('swenlly.share:'||file_id, 0))`. `file_id` is a uuid
+ * that is already tenant-scoped, so the key is per-(tenant, file) by construction.
+ */
+async function rotate(
+  deps: SharingDeps,
+  input: { tenantId: string; file: FileRecord; fromCopyId: string | null; reason: 'first_copy' | 'quota' },
+): Promise<RotateResult> {
+  const { db } = deps;
+  const { tenantId, file } = input;
+
+  const account = await db.withTenant(tenantId, (tx) => findActiveStorageAccount(tx, 'gdrive', 'private_share'));
+  if (!account) return 'no_storage_account';
+
+  try {
+    return await rotateLocked(deps, input, account.id, account.rootFolderId);
+  } catch (err) {
+    // The rotation transaction ROLLED BACK, taking the intent row with it — which is correct
+    // (nothing was provisioned, so a retry should start clean). But a rotation that keeps failing
+    // must be VISIBLE, or a file quietly stops delivering and nobody knows why. So the failure is
+    // recorded in its OWN transaction, where the rollback cannot erase it. A later successful
+    // rotation finds this row in state `failed`, which is not `done`, and provisions normally.
+    await recordRotationFailure(deps, input, err).catch(() => { /* never mask the real error */ });
+    throw err;
+  }
+}
+
+async function rotateLocked(
+  deps: SharingDeps,
+  input: { tenantId: string; file: FileRecord; fromCopyId: string | null; reason: 'first_copy' | 'quota' },
+  accountId: string, rootFolderId: string | null,
+): Promise<RotateResult> {
+  const { db } = deps;
+  const { tenantId, file } = input;
+  const account = { id: accountId, rootFolderId };
+
+  return db.withTenant(tenantId, async (tx) => {
+    await tx.query(`SET LOCAL lock_timeout = ${LOCK_TIMEOUT_MS}`);
+    await tx.query(`SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}`);
+    await tx.query(
+      `SELECT pg_advisory_xact_lock(hashtextextended('swenlly.share:' || $1::text, 0))`, [file.id]);
+
+    // (a) Someone else already rotated while we waited for the lock. The fast path retries.
+    const current = await findActiveCopy(tx, tenantId, file.id);
+    if (input.fromCopyId !== null && (!current || current.id !== input.fromCopyId)) {
+      return 'someone_else_rotated';
+    }
+    if (input.fromCopyId === null && current) return 'someone_else_rotated';
+
+    // (b) Claim or re-find the intent. THE idempotency key: a retried job reuses its copy.
+    const intent = await claimCopyIntent(tx, {
+      tenantId, fileId: file.id, fromCopyId: input.fromCopyId, reason: input.reason,
+    });
+    if (intent.state === 'done') return 'reused_intent';
+
+    // (c) Provision. One provider round-trip under the lock — the stated tradeoff.
+    // The whole transaction rolls back if this throws — including the intent row — so a failed
+    // provision leaves no half-state behind. `rotate` records the failure separately.
+    const newRef: ExternalRef = current?.externalId
+      ? await copyOrReupload(deps, current, file, account.id, account.rootFolderId)
+      : await uploadFromBlob(deps, file, account.id, account.rootFolderId);
+
+    // (d) The atomic swap. The partial unique index makes two ACTIVE copies impossible, so this
+    // pair either both happens or the INSERT raises 23505 and the whole transaction rolls back.
+    if (current) await retireCopy(tx, tenantId, current.id);
+    const fresh = await insertActiveCopy(tx, {
+      tenantId, fileId: file.id, storageAccountId: newRef.storageAccountId,
+      externalId: newRef.externalId, softThreshold: current?.softThreshold ?? null,
+    });
+    await completeCopyIntent(tx, tenantId, intent.id, fresh.id);
+
+    // AC-F7: the rotation is itself a decision, and it is what the dashboard's `עותק N` note
+    // (UX §2.7) is read from. Audited inside the rotation transaction, so a row can never
+    // record a swap that rolled back.
+    const ordinal = await copyOrdinal(tx, tenantId, file.id, fresh.id);
+    await audit(tx, {
+      tenantId, action: 'file_copy.rotated', decision: 'accepted', actorType: 'system',
+      fileId: file.id, subjectType: 'file_copy', subjectId: fresh.id,
+      detail: {
+        reason: input.reason, fromCopyId: current?.id ?? null,
+        retiredShareCount: current?.shareCount ?? 0, copyOrdinal: ordinal,
+        // A5, recorded so nobody has to infer it from the absence of a revoke call.
+        retiredIsRevoked: false,
+      },
+    });
+    return 'rotated';
+  });
+}
+
+/**
+ * Record a failed rotation OUTSIDE the transaction that rolled back. `attempts` and `last_error`
+ * are what a dashboard reads to say "this file has failed to rotate four times", which is the
+ * difference between an outage somebody notices and a file that silently stops delivering.
+ */
+async function recordRotationFailure(
+  deps: SharingDeps,
+  input: { tenantId: string; file: FileRecord; fromCopyId: string | null; reason: 'first_copy' | 'quota' },
+  err: unknown,
+): Promise<void> {
+  const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  await deps.db.withTenant(input.tenantId, async (tx) => {
+    const intent = await claimCopyIntent(tx, {
+      tenantId: input.tenantId, fileId: input.file.id,
+      fromCopyId: input.fromCopyId, reason: input.reason,
+    });
+    // Never walk a completed rotation back to `failed`: a late error after a successful swap
+    // would otherwise erase the fact that the copy exists.
+    if (intent.state === 'done') return;
+    await failCopyIntent(tx, input.tenantId, intent.id, message);
+  });
+}
+
+/**
+ * `files.copy` where the provider offers it, our own canonical bytes where it does not. The
+ * fallback is the entire reason `ports/blob-store` exists (architecture §3.1): Google and Zoho
+ * are delivery channels, not the system of record.
+ */
+async function copyOrReupload(
+  deps: SharingDeps, from: FileCopyRow, file: FileRecord, accountId: string, rootFolderId: string | null,
+): Promise<ExternalRef> {
+  const ref: ExternalRef = { storageAccountId: from.storageAccountId, externalId: from.externalId! };
+  try {
+    return await deps.privateShare.copy(ref, file.name);
+  } catch (err) {
+    // A copy that is UNSUPPORTED or whose source is gone is recoverable from our own bytes. A
+    // transient failure is not: retrying the copy is cheaper and keeps one object lineage.
+    if (err instanceof NotFoundError || (isProviderError(err) && err.code === 'permanent')) {
+      return uploadFromBlob(deps, file, accountId, rootFolderId);
+    }
+    throw err;
+  }
+}
+
+async function uploadFromBlob(
+  deps: SharingDeps, file: FileRecord, accountId: string, rootFolderId: string | null,
+): Promise<ExternalRef> {
+  // A HANDLE, not the bytes: the adapter resolves the key through the blob store it was composed
+  // with, so the file never has to sit in this function's memory to be re-provisioned.
+  const sizeBytes = await deps.blobStore.size({ key: file.blobKey });
+  return deps.privateShare.upload({
+    blob: { key: file.blobKey, sizeBytes, sha256: file.sha256 },
+    name: file.name,
+    folder: tenantFolder(file.tenantId),
+    account: { id: accountId, rootFolderId },
+  });
+}
+
+/** Every tenant's objects live under their own folder (PRD §5 Flow C: "under this tenant's folder"). */
+export const tenantFolder = (tenantId: string): string => `swenlly/${tenantId}`;
+
+/**
+ * The pace check. Returns `null` when a grant may proceed, or the milliseconds to wait. A zero or
+ * negative `pacePerMinute` would mean "never grant", so it is treated as "unpaced" — a
+ * misconfiguration must not silently stop the product from delivering.
+ */
+async function checkPace(deps: SharingDeps, tenantId: string, copyId: string): Promise<number | null> {
+  const pace = deps.config.pacePerMinute;
+  if (!Number.isFinite(pace) || pace <= 0) return null;
+  const windowMs = 60_000;
+  const since = new Date(deps.clock.epochMs() - windowMs);
+  const recent = await deps.db.withTenant(tenantId, (tx) => countRecentShares(tx, tenantId, copyId, since));
+  if (recent < pace) return null;
+  // Spread rather than blast: come back one window-slot later.
+  return Math.ceil(windowMs / pace);
+}
+
+/** Which copy of this file this is — 1 for the first, 2 after one rotation. UX §2.7's `עותק N`. */
+async function copyOrdinal(tx: Tx, tenantId: string, fileId: string, copyId: string): Promise<number> {
+  const r = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM file_copies fc
+      WHERE fc.tenant_id=$1 AND fc.file_id=$2
+        AND fc.created_at <= (SELECT created_at FROM file_copies WHERE tenant_id=$1 AND id=$3)`,
+    [tenantId, fileId, copyId]);
+  return Number(r.rows[0]?.n ?? '1');
+}
+
+export async function copiesOf(tx: Tx, tenantId: string, fileId: string): Promise<FileCopyRow[]> {
+  const r = await tx.query<{
+    id: string; file_id: string; storage_account_id: string; external_id: string | null;
+    state: string; share_count: number; soft_threshold: number | null;
+  }>(
+    `SELECT id, file_id, storage_account_id, external_id, state::text AS state, share_count, soft_threshold
+       FROM file_copies WHERE tenant_id=$1 AND file_id=$2 ORDER BY created_at`, [tenantId, fileId]);
+  return r.rows.map((row) => ({
+    id: row.id, fileId: row.file_id, storageAccountId: row.storage_account_id,
+    externalId: row.external_id, state: row.state as FileCopyRow['state'],
+    shareCount: row.share_count, softThreshold: row.soft_threshold,
+  }));
+}

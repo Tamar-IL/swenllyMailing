@@ -107,7 +107,16 @@ export type TenantRow = {
   sendingDomain: string | null;
   consentMode: 'double_opt_in' | 'single_opt_in';
   unknownRequesterPolicy: 'confirm' | 'allow';
+  /** ADV3, the PER-TENANT half of the lane kill switch. The global half lives in config; either
+   *  one being false means the lane is off, and neither can turn the other back on. */
+  lanePublicLinkEnabled: boolean;
+  lanePrivateShareEnabled: boolean;
+  laneAttachmentEnabled: boolean;
   pendingSubscriberTtlDays: number | null;
+  /** A6: the attachment ceiling is CONFIG. NULL here means "use the config default". */
+  attachmentMaxBytes: number | null;
+  shareSoftThreshold: number | null;
+  sharePacePerMinute: number | null;
   consentRetentionYears: number | null;
   settings: Record<string, unknown>;
 };
@@ -115,12 +124,16 @@ export type TenantRow = {
 const TENANT_COLUMNS = `id, slug::text AS slug, display_name, owner_email::text AS owner_email, status::text AS status,
   sending_domain,
   consent_mode::text AS consent_mode, unknown_requester_policy::text AS unknown_requester_policy,
+  lane_public_link_enabled, lane_private_share_enabled, lane_attachment_enabled,
+  attachment_max_bytes, share_soft_threshold, share_pace_per_minute,
   pending_subscriber_ttl_days, consent_retention_years, settings`;
 
 type RawTenant = {
   id: string; slug: string; display_name: string; owner_email: string; status: string;
   sending_domain: string | null;
   consent_mode: string; unknown_requester_policy: string;
+  lane_public_link_enabled: boolean; lane_private_share_enabled: boolean; lane_attachment_enabled: boolean;
+  attachment_max_bytes: string | null; share_soft_threshold: number | null; share_pace_per_minute: number | null;
   pending_subscriber_ttl_days: number | null; consent_retention_years: number | null;
   settings: Record<string, unknown>;
 };
@@ -131,6 +144,12 @@ const toTenant = (r: RawTenant): TenantRow => ({
   sendingDomain: r.sending_domain,
   consentMode: r.consent_mode as TenantRow['consentMode'],
   unknownRequesterPolicy: r.unknown_requester_policy as TenantRow['unknownRequesterPolicy'],
+  lanePublicLinkEnabled: r.lane_public_link_enabled,
+  lanePrivateShareEnabled: r.lane_private_share_enabled,
+  laneAttachmentEnabled: r.lane_attachment_enabled,
+  attachmentMaxBytes: r.attachment_max_bytes === null ? null : Number(r.attachment_max_bytes),
+  shareSoftThreshold: r.share_soft_threshold,
+  sharePacePerMinute: r.share_pace_per_minute,
   pendingSubscriberTtlDays: r.pending_subscriber_ttl_days,
   consentRetentionYears: r.consent_retention_years,
   settings: r.settings ?? {},

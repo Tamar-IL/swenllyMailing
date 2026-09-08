@@ -36,6 +36,21 @@ export type AuditAction =
   | 'consent.recorded'
   | 'unsubscribe.applied'
   | 'unsubscribe.unknown'
+  // files, lanes and the Sharing Engine (Phases 5-7). AC-F7 reads this namespace.
+  | 'file.uploaded'
+  | 'file.lane_prepared'
+  | 'file_request.received'
+  | 'file_request.confirm_sent'          // A3: an unknown requester must confirm first
+  | 'file_request.confirm_pending'
+  | 'file_request.confirmed'
+  | 'file_request.confirm_wrong_sender'  // the token was forwarded; the mailbox was not
+  | 'file_request.confirm_unreadable'
+  | 'file_request.confirm_noop'
+  | 'file_request.rejected'
+  | 'file_request.rejection_suppressed'  // UX §4.7: one refusal per sender per hour
+  | 'file_request.denied'
+  | 'file_share.granted'                 // AC-F7's primary row
+  | 'file_copy.rotated'                  // AC-F5: the copy swap, visible as `עותק N`
   // outbound
   | 'mail.sent'
   | 'mail.failed';

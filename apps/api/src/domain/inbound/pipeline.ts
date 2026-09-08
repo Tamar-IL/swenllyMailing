@@ -35,6 +35,8 @@ import { classify, intentLabel, type Intent } from './classify.ts';
 import { handleSubscribe } from '../subscribe/subscribe.ts';
 import { handleConfirm } from '../subscribe/confirm.ts';
 import { handleUnsubscribe } from '../subscribe/unsubscribe.ts';
+import { handleFileRequest } from '../files/request.ts';
+import { handleFileRequestConfirm } from '../files/confirmRequest.ts';
 
 export type PipelineConfig = {
   platformMailDomain: string;
@@ -120,9 +122,13 @@ export async function processInbound(deps: PipelineDeps, inboundMessageId: strin
   const rate = await db.withSystem((tx) => checkRate(tx, {
     senderEmail: message.fromAddress,
     tenantId: tenant.id,
-    // Phase 1 scopes the per-file limit on the request TOKEN. The token maps 1:1 to a file and
-    // is the only file identity available before `withTenant()`; Phase 6 resolves it to
-    // `file:<fileId>` once the token lookup exists.
+    // The per-file limit is scoped on the request TOKEN, and it STAYS there. Phase 6 could not
+    // resolve it to `file:<fileId>` as Phase 1 hoped: the rate gate runs on the SYSTEM pool,
+    // which holds no GRANT on `file_request_tokens` at all — that absence is the structural
+    // reason the pre-resolution path cannot touch tenant data (§5), and widening it to make a
+    // counter prettier would be a bad trade. The token maps 1:1 to a file, so the scope is
+    // correct today; the residual gap (a file with SEVERAL live tokens gets one bucket per
+    // token) is in the handoff note. Nothing in the MVP mints a second token for a file.
     fileId: resolution.slot.kind === 'file' ? resolution.slot.token : null,
   }, config.rate, at));
 
@@ -188,6 +194,16 @@ async function dispatch(deps: PipelineDeps, input: DispatchInput): Promise<strin
         return r.kind;
       }
       case 'confirm': {
+        // A `+confirm-<token>@` carries EITHER a subscriber's confirmation token or a file
+        // request's (decision A3 / UX §4.6). Both are 128-bit random and globally unique, so the
+        // two namespaces cannot collide; the file lookup runs first only so that a file
+        // confirmation does not first write a "token not found" row on the subscriber path.
+        const fileConfirm = await handleFileRequestConfirm(tx, queue, {
+          tenant, token: intent.token, fromAddress: from, rawText: body,
+          dmarc: message.auth.dmarc, inboundMessageId: message.id, at,
+        });
+        if (fileConfirm.kind !== 'not_a_file_request') return `file_${fileConfirm.kind}`;
+
         const r = await handleConfirm(tx, queue, {
           tenant, token: intent.token, fromAddress: from, rawText: body,
           dmarc: message.auth.dmarc, inboundMessageId: message.id, at,
@@ -202,15 +218,16 @@ async function dispatch(deps: PipelineDeps, input: DispatchInput): Promise<strin
         return r.kind;
       }
       case 'file': {
-        // Phase 6 owns the file-request action. Until it lands, the honest state is "classified,
-        // authenticated, rate-gated, and deliberately not acted on" — recorded, not silently
-        // swallowed and not faked into a success.
-        await audit(tx, {
-          tenantId: tenant.id, action: 'inbound.unhandled', decision: 'noop', actorType: 'inbound',
-          actorEmail: from, dmarcResult: message.auth.dmarc, inboundMessageId: message.id,
-          trustBasis: 'unknown', detail: { intent: 'file', phase: 'Phase 6 — file-request action' },
+        // AC-F2 and AC-F3, at the one call site where they could be broken: the file comes from
+        // `intent.token` (which came from the ADDRESS) and the recipient comes from
+        // `message.fromAddress` (which the auth gate above verified). Neither the body nor any
+        // header is passed as a file or as an address — `body` is handed over only so the
+        // "שוב" recovery path of UX §4.4 can pick the other LANE.
+        const r = await handleFileRequest(tx, queue, {
+          tenant, token: intent.token, verifiedFrom: from, body,
+          dmarc: message.auth.dmarc, inboundMessageId: message.id, at,
         });
-        return 'unhandled_file_request';
+        return r.kind;
       }
       case 'unknown': {
         await audit(tx, {

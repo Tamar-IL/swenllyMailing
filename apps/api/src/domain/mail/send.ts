@@ -33,7 +33,23 @@ export type SendMailPayload = {
   params: {
     ownerWelcomeText?: string | null;
     pendingTtlDays?: number;
+    fileName?: string;
+    fileSize?: string;
+    recipientEmail?: string;
+    reason?: string;
+    remedy?: string;
   };
+  /**
+   * The attachment lane (AC-F4). A BLOB KEY, never the bytes: the same rule that keeps rendered
+   * text out of `jobs` keeps the file out of it too, so the queue never becomes a second,
+   * unretained copy of a customer's document. `sendMailHandler` resolves it at send time.
+   */
+  attachment?: {
+    blobKey: string;
+    filename: string;
+    contentType: string;
+    sizeBytes: number;
+  } | null;
   /**
    * Carried onto the `mail.sent` / `mail.failed` audit row so the dashboard timeline can join a
    * delivery back to the person it was about. The DECISION to send is audited by the domain, in
@@ -65,6 +81,11 @@ export function buildOutbound(
     ownerWelcomeText: payload.params.ownerWelcomeText ?? null,
     at,
     ...(payload.params.pendingTtlDays !== undefined ? { pendingTtlDays: payload.params.pendingTtlDays } : {}),
+    ...(payload.params.fileName !== undefined ? { fileName: payload.params.fileName } : {}),
+    ...(payload.params.fileSize !== undefined ? { fileSize: payload.params.fileSize } : {}),
+    ...(payload.params.recipientEmail !== undefined ? { recipientEmail: payload.params.recipientEmail } : {}),
+    ...(payload.params.reason !== undefined ? { reason: payload.params.reason } : {}),
+    ...(payload.params.remedy !== undefined ? { remedy: payload.params.remedy } : {}),
   };
   const rendered = renderTemplate(payload.templateId, params);
   const identity = systemSender(tenant, platformDomain, payload.replyTo);

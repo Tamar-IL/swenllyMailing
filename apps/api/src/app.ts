@@ -20,6 +20,8 @@ import { sendMailHandler } from './jobs/handlers/sendMail.ts';
 import {
   purgePendingSubscribersHandler, purgeRawInboundHandler, purgeWebhookNoncesHandler,
 } from './jobs/handlers/purge.ts';
+import { deliverFileHandler } from './jobs/handlers/deliverFile.ts';
+import { createLaneRegistry, type LaneRegistry } from './domain/delivery/lanes.ts';
 import { createServer, type AppServer } from './http/server.ts';
 import { registerInboundWebhook } from './http/routes/webhooks.inbound.ts';
 import type { PipelineDeps } from './domain/inbound/pipeline.ts';
@@ -35,6 +37,8 @@ export type App = {
   worker: Worker;
   http: AppServer;
   pipeline: PipelineDeps;
+  /** ADV3: the only object that knows which provider backs which audience. */
+  lanes: LaneRegistry;
   /** The unguessable webhook path this instance answers on (§6.1 step 7). */
   inboundWebhookPath: string;
   listen: () => Promise<void>;
@@ -67,10 +71,32 @@ export function createApp(options: CreateAppOptions): App {
     },
   };
 
+  // The lane registry carries BOTH halves of the ADV3 kill switch: the global switches from
+  // config here, and the per-tenant columns at every call (`laneSettingsFor`).
+  const lanes = createLaneRegistry({
+    db, clock,
+    publicLink: ports.publicLink,
+    privateShare: ports.privateShare,
+    blobStore: ports.blobStore,
+    outboundMail: ports.outboundMail,
+    lanes: config.lanes,
+    sharing: {
+      softThreshold: config.limits.shareSoftThreshold,
+      pacePerMinute: config.limits.sharePacePerMinute,
+    },
+  });
+
   const handlers: JobHandlers = {
     process_inbound: processInboundHandler(pipeline),
     send_mail: sendMailHandler({
       db, clock, outboundMail: ports.outboundMail, platformMailDomain: config.platformMailDomain,
+      blobStore: ports.blobStore,
+    }),
+    deliver_file: deliverFileHandler({
+      db, queue, clock, lanes,
+      attachmentMaxBytes: config.limits.attachmentMaxBytes,
+      softThreshold: config.limits.shareSoftThreshold,
+      pacePerMinute: config.limits.sharePacePerMinute,
     }),
     purge_pending_subscribers: purgePendingSubscribersHandler({ db, logger }),
     purge_raw_inbound: purgeRawInboundHandler({ db, logger }),
@@ -94,7 +120,7 @@ export function createApp(options: CreateAppOptions): App {
   });
 
   return {
-    config, db, ports, clock, logger, queue, worker, http, pipeline,
+    config, db, ports, clock, logger, queue, worker, http, pipeline, lanes,
     inboundWebhookPath: `/hooks/inbound/${config.inbound.webhookPathSecret}`,
 
     async listen() {

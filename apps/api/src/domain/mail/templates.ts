@@ -26,7 +26,12 @@ export type TemplateId =
   | 'subscribe_confirmation'
   | 'welcome'
   | 'unsubscribe_ack'
-  | 'confirm_clarification';
+  | 'confirm_clarification'
+  // Phase 6 — file delivery (UX §4.4 to §4.7)
+  | 'file_delivery_attachment'
+  | 'file_delivery_private_share'
+  | 'file_request_confirm'
+  | 'file_request_rejected';
 
 export type TemplateParams = {
   ownerName: string;
@@ -36,13 +41,19 @@ export type TemplateParams = {
   at: Date;
   /** Days a PENDING row survives — rendered to the recipient in §4.1. */
   pendingTtlDays?: number;
+  /** File-delivery parameters (UX §4.4 to §4.7). */
+  fileName?: string;
+  fileSize?: string;
+  recipientEmail?: string;
+  reason?: string;
+  remedy?: string;
 };
 
 export type RenderedMail = { subject: string; textBody: string };
 
 /** UX §4.0 rule 6: every message ends with the owner's identity block and one quiet Swenlly line. */
 const signature = (p: TemplateParams): string =>
-  ['--', p.ownerName, RLM + p.ownerContact, 'ההודעה נשלחה באמצעות Swenlly'].join('\n');
+  ['--', ...wrap72(p.ownerName), ...wrap72(RLM + p.ownerContact), 'ההודעה נשלחה באמצעות Swenlly'].join('\n');
 
 const render = (subject: string, lines: string[], p: TemplateParams): RenderedMail => ({
   subject,
@@ -125,11 +136,190 @@ function confirmClarification(p: TemplateParams): RenderedMail {
   ], p);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Phase 6 — file delivery (UX §4.4 to §4.7). Same discipline: the copy is the designer's, and it
+// is reproduced rather than rewritten. Every one of these is sent ONLY to a DMARC-verified
+// sender's own address (UX §4.7's hard rule: a message that fails sender verification gets
+// nothing at all, because replying would make us the spoofer's delivery mechanism).
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Wrap one line to the §4.0 rule-2 ceiling of 72 characters, breaking on spaces.
+ *
+ * WHY THIS EXISTS, and it is not cosmetic: every line below interpolates `{ownerName}` and
+ * `{ownerContact}`, which are FREE TEXT a customer types into the settings screen and are not
+ * length-bounded anywhere. `assertTemplateRules` is enforced in `sendMailHandler`, so a long
+ * business name does not produce an ugly email — it produces a message that **throws at send
+ * time and never reaches the recipient**. Caught by the AC-F4 "no lane available" case, where a
+ * refusal mail silently failed to send: exactly the invisible-automation failure this codebase
+ * is built against. See the handoff note — the four templates below are wrapped; the Phase-2
+ * templates carry the same latent risk and are flagged rather than changed under this phase.
+ */
+export function wrap72(line: string, limit = 72): string[] {
+  if (line.length <= limit) return [line];
+  const out: string[] = [];
+  let current = '';
+  for (const word of line.split(' ')) {
+    if (current === '') { current = word; continue; }
+    if (`${current} ${word}`.length <= limit) { current = `${current} ${word}`; continue; }
+    out.push(current);
+    current = word;
+  }
+  if (current !== '') out.push(current);
+  // A single unbreakable token (a very long address) still has to fit: hard-split it.
+  return out.flatMap((l) => (l.length <= limit ? [l] : hardSplit(l, limit)));
+}
+
+const hardSplit = (s: string, limit: number): string[] => {
+  const parts: string[] = [];
+  for (let i = 0; i < s.length; i += limit) parts.push(s.slice(i, i + limit));
+  return parts;
+};
+
+/** §4.0 rule 8: a line that BEGINS with an LTR token gets a RIGHT-TO-LEFT MARK so it does not jump. */
+const ltrLine = (s: string): string => (/^[\x21-\x7e]/.test(s) ? RLM + s : s);
+
+const fileLine = (p: TemplateParams): string =>
+  ltrLine(`${p.fileName ?? ''}${p.fileSize ? ` (${p.fileSize})` : ''}`);
+
+/** UX §4.4 — the attachment lane. Reply-To is the same `+file-<token>@`, so "שוב" works. */
+function fileDeliveryAttachment(p: TemplateParams): RenderedMail {
+  return render(`הקובץ שביקשתם: ${p.fileName ?? ''}`, [
+    'שלום,',
+    '',
+    'מצורף להודעה הזו הקובץ שביקשתם:',
+    fileLine(p),
+    '',
+    'הקובץ נשלח רק לכתובת הזו, שממנה הגיעה הבקשה.',
+    '',
+    'לא רואים את הקובץ המצורף? ייתכן שתוכנת הסינון או שרת',
+    'הדואר הסירו אותו. השיבו להודעה הזו במילה "שוב", ונשלח',
+    'אותו שוב בדרך אחרת.',
+  ], p);
+}
+
+/**
+ * UX §4.5 — the private-share lane. The one flow with an unavoidable link, and we still do not
+ * write one: the link lives inside Google's OWN notification, on a domain this audience can open
+ * by definition. Our message's whole job is to make that second, foreign email *expected*.
+ */
+function fileDeliveryPrivateShare(p: TemplateParams): RenderedMail {
+  return render(`הקובץ שביקשתם: ${p.fileName ?? ''}`, [
+    'שלום,',
+    '',
+    'הקובץ שביקשתם גדול מדי לשליחה כקובץ מצורף, ולכן שיתפנו',
+    'אותו איתכם באופן פרטי בגוגל דרייב:',
+    fileLine(p),
+    '',
+    'מה קורה עכשיו:',
+    '',
+    '1. בדקות הקרובות תגיע לתיבה הזו הודעה מגוגל בנושא שיתוף הקובץ.',
+    '2. פתחו אותה ולחצו על כפתור פתיחת הקובץ שבתוכה.',
+    '3. אם תתבקשו לאמת את הכתובת — גוגל ישלח לכאן קוד בן שש ספרות.',
+    '   הזינו אותו, וזהו.',
+    '',
+    'אין צורך בחשבון גוגל ואין צורך להירשם לשום דבר.',
+    '',
+    ...wrap72(`הקובץ שותף אך ורק עם הכתובת ${p.recipientEmail ?? ''}.`),
+    'מכתובת אחרת לא ניתן לפתוח אותו.',
+    '',
+    'לא הגיעה הודעה מגוגל תוך עשר דקות? בדקו בתיקיית הספאם,',
+    'ואם אינה שם — השיבו להודעה הזו במילה "שוב".',
+  ], p);
+}
+
+/**
+ * UX §4.6 — decision A3's confirm-to-receive. `research/03` specifies a confirmation LINK; a link
+ * cannot be used for this audience, so the confirmation is a REPLY — which preserves the security
+ * property exactly: an attacker who forged the `From` does not control that mailbox and cannot
+ * send the reply.
+ */
+function fileRequestConfirm(p: TemplateParams): RenderedMail {
+  const { date, time } = formatIsraeliDateTime(p.at);
+  return render(`אישור לקבלת הקובץ ${p.fileName ?? ''}`, [
+    'שלום,',
+    '',
+    ...wrap72(`התקבלה מהכתובת הזו בקשה לקבל את הקובץ "${p.fileName ?? ''}" מ${p.ownerName}.`),
+    '',
+    'זו הפעם הראשונה שאנחנו מקבלים בקשה מהכתובת הזו, ולכן לפני',
+    'שאנחנו שולחים את הקובץ אנחנו מבקשים אישור אחד קצר.',
+    '',
+    'כדי לקבל את הקובץ, השיבו להודעה הזו במילה:',
+    '',
+    'כן',
+    '',
+    'אם לא ביקשתם את הקובץ — אל תעשו כלום. בלי אישור לא יישלח דבר,',
+    'והבקשה תימחק מעצמה בתוך 24 שעות.',
+    '',
+    `הבקשה התקבלה ב-${date} בשעה ${time}.`,
+  ], p);
+}
+
+/** UX §4.7 — a refusal, sent ONLY to a verified sender. `reason` and `remedy` are a closed set. */
+function fileRequestRejected(p: TemplateParams): RenderedMail {
+  const { date, time } = formatIsraeliDateTime(p.at);
+  return render('לא הצלחנו לשלוח את הקובץ', [
+    'שלום,',
+    '',
+    `קיבלנו את בקשתכם ב-${date} בשעה ${time}, אבל לא הצלחנו`,
+    'לשלוח את הקובץ.',
+    '',
+    ...wrap72(`הסיבה: ${p.reason ?? ''}`),
+    '',
+    ...wrap72(`מה אפשר לעשות: ${p.remedy ?? ''}`),
+  ], p);
+}
+
+/** §4.7's table, as data. The wording is the designer's; only the substitutions are ours. */
+export type RejectionCase =
+  | 'token_unknown' | 'token_revoked' | 'token_expired' | 'file_deleted'
+  | 'rate_limited' | 'confirmation_expired' | 'lane_unavailable';
+
+export function rejectionCopy(
+  reason: RejectionCase, ownerName: string, ownerContact: string,
+): { reason: string; remedy: string } {
+  switch (reason) {
+    case 'token_unknown':
+    case 'token_revoked':
+    case 'token_expired':
+      return {
+        reason: 'כתובת הבקשה כבר אינה בתוקף.',
+        remedy: `בקשו מ${ownerName} את ההודעה המעודכנת עם הקובץ.`,
+      };
+    case 'file_deleted':
+      return {
+        reason: 'הקובץ כבר אינו זמין.',
+        remedy: `אפשר לפנות ישירות ל${ownerName} בכתובת ${ownerContact}.`,
+      };
+    case 'rate_limited':
+      return {
+        reason: 'התקבלו יותר מדי בקשות מהכתובת הזו בשעה האחרונה.',
+        remedy: `נסו שוב בעוד שעה. אם זו טעות, פנו ל${ownerName}.`,
+      };
+    case 'confirmation_expired':
+      return {
+        reason: 'בקשת האישור פגה אחרי 24 שעות.',
+        remedy: 'שלחו את הבקשה שוב, והפעם השיבו "כן" להודעת האישור.',
+      };
+    case 'lane_unavailable':
+      // Not in the §4.7 table: the case where every lane is disabled or cannot carry the file.
+      // Added rather than reusing "no longer valid", which would be a lie — the token is fine.
+      return {
+        reason: 'לא הצלחנו להכין את הקובץ למשלוח כרגע.',
+        remedy: `נסו שוב מאוחר יותר, או פנו ל${ownerName} בכתובת ${ownerContact}.`,
+      };
+  }
+}
+
 const TEMPLATES: Record<TemplateId, (p: TemplateParams) => RenderedMail> = {
   subscribe_confirmation: subscribeConfirmation,
   welcome,
   unsubscribe_ack: unsubscribeAck,
   confirm_clarification: confirmClarification,
+  file_delivery_attachment: fileDeliveryAttachment,
+  file_delivery_private_share: fileDeliveryPrivateShare,
+  file_request_confirm: fileRequestConfirm,
+  file_request_rejected: fileRequestRejected,
 };
 
 export function renderTemplate(id: TemplateId, params: TemplateParams): RenderedMail {

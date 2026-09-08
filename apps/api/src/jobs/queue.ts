@@ -19,6 +19,7 @@ import type { Clock } from '../lib/clock.ts';
 export type JobKind =
   | 'process_inbound'
   | 'send_mail'
+  | 'deliver_file'
   | 'purge_pending_subscribers'
   | 'purge_raw_inbound'
   | 'purge_webhook_nonces';

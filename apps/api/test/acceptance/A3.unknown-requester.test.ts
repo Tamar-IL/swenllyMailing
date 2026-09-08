@@ -96,7 +96,7 @@ describe('A3: a leaked token from an unknown address gets a CONFIRM, not a file'
     assert.ok(actions.includes('file_request.confirm_pending'));
   });
 
-  it('replying "כן" from the SAME address delivers the file and allowlists them', async () => {
+  it('replying "כן" from the SAME address delivers the file and earns trust scoped to THIS file (RT-06)', async () => {
     const pending = (await fileRequests(t.db, shop.id)).find((r) => r.requester === STRANGER)!;
     const confirmToken = await t.db.withTenant(shop.id, async (tx) => (await tx.query<{ t: string }>(
       `SELECT confirm_token AS t FROM file_requests WHERE tenant_id=$1 AND id=$2`,
@@ -117,17 +117,24 @@ describe('A3: a leaked token from an unknown address gets a CONFIRM, not a file'
     const after = (await fileRequests(t.db, shop.id)).find((r) => r.id === pending.id)!;
     assert.equal(after.state, 'granted');
     assert.equal(after.trustBasis, 'confirmed', 'the basis was UPGRADED before the grant');
-    assert.ok((await allowlist(t.db, shop.id)).includes(STRANGER),
-      'UX §4.6 [BE]: the step never repeats for them');
+    // RT-06 amendment (2026-09-08, `docs/review/22-red-team.md`): this confirmation used to ALSO
+    // add the stranger to the TENANT-WIDE `requester_allowlist` — a standing credential good for
+    // every file the tenant would ever own, not just this one. It no longer does: consenting to
+    // receive ONE named file is not consent for the tenant's whole library. "The step never
+    // repeats for them" (UX §4.6) still holds — scoped to THIS file, proved by the next test.
+    assert.ok(!(await allowlist(t.db, shop.id)).includes(STRANGER),
+      'a per-file confirmation must not become a tenant-wide allowlist entry (RT-06)');
   });
 
-  it('and the next request from that address is served immediately', async () => {
+  it('and the next request for the SAME file from that address is served immediately, without re-asking', async () => {
     t.outbound.reset();
     await request(STRANGER, 'stranger3');
     const mail = t.outbound.to(STRANGER);
     assert.equal(mail.length, 1);
     assert.equal(mail[0]!.subject, 'הקובץ שביקשתם: members-only.pdf');
-    assert.equal((await fileRequests(t.db, shop.id)).at(-1)!.trustBasis, 'allowlist');
+    assert.equal((await fileRequests(t.db, shop.id)).at(-1)!.trustBasis, 'confirmed',
+      'RT-06: recognised as a PER-FILE grant (a prior GRANTED request for this exact file), '
+      + 'never laundered into the tenant-wide `allowlist` basis');
   });
 
   // ---- the adversarial half of the confirm loop ---------------------------------------------

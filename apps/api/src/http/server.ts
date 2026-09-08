@@ -27,10 +27,26 @@
 import Fastify from 'fastify';
 import fastifyHelmet from '@fastify/helmet';
 import type { Logger } from '../lib/logger.ts';
+import type { Db } from '../db/pool.ts';
 
 export type ServerOptions = {
   logger: Logger;
   maxBodyBytes: number;
+  /**
+   * S-7 (critic, `docs/review/25-critic.md`): `/healthz` runs `db.ping()` — a trivial query
+   * against the app pool — and answers 503 when it throws. Before this, `/healthz` answered from
+   * the HTTP layer alone and never touched the pool, so a process pointed at a nonexistent
+   * database booted, listened, and reported healthy: "the process is up" and "the process can
+   * work" were the same green. CLAUDE.md §3: "a gate that has never been observed to fail has not
+   * been tested" — `scripts/boot-check.sh` now proves this endpoint CAN fail before proving
+   * anything else.
+   */
+  db: Db;
+  /** Reported in a healthy `/healthz` body only when `role` includes `worker` — a web-only
+   *  instance has no worker loop to report on, and reporting `null` there would look like a
+   *  stalled worker rather than "there isn't one here". */
+  role: 'web' | 'worker' | 'both';
+  workerStatus?: { lastTickAt: () => number | null };
   /**
    * HSTS is a promise the browser holds us to on every FUTURE visit, including one over plain
    * http — sending it when this instance is not actually reachable over https (dev, most test
@@ -124,7 +140,18 @@ export function createServer(options: ServerOptions) {
   // Anything else on a webhook path is refused rather than guessed at.
   app.addContentTypeParser('*', { parseAs: 'buffer' }, asBuffer);
 
-  app.get('/healthz', async () => ({ ok: true }));
+  app.get('/healthz', async (_req, reply) => {
+    try {
+      await options.db.ping();
+    } catch {
+      reply.code(503);
+      return { ok: false, error: 'database unreachable' };
+    }
+    const worker = options.role !== 'web' && options.workerStatus
+      ? { lastTickAt: options.workerStatus.lastTickAt() }
+      : undefined;
+    return { ok: true, ...(worker ? { worker } : {}) };
+  });
 
   return Object.assign(app, { registeredRoutes });
 }

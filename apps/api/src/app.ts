@@ -93,6 +93,7 @@ export function createApp(options: CreateAppOptions): App {
       quarantineAuditCeiling: config.rate.quarantineAuditCeiling,
       pendingSubscriberTtlDays: config.limits.pendingSubscriberTtlDays,
       consentRetentionYears: config.limits.consentRetentionYears,
+      authresultsVerified: config.inbound.authresultsVerified,
     },
   };
 
@@ -166,11 +167,18 @@ export function createApp(options: CreateAppOptions): App {
     batchSize: config.worker.batchSize,
     idleMs: config.worker.idleMs,
     staleAfterMs: config.worker.staleAfterMs,
+    // C-2: the four retention purge kinds, scheduled beside the reaper — see `jobs/worker.ts`'s
+    // file header for why a scheduler cannot itself be a job.
+    purgeIntervalMs: config.worker.purgeIntervalMs,
+    purgeKinds: [
+      'purge_pending_subscribers', 'purge_raw_inbound', 'purge_webhook_nonces', 'purge_outbound_sends',
+    ],
   });
 
   const http = createServer({
     logger, maxBodyBytes: config.inbound.maxBodyBytes,
     secureOrigin: isSecureOrigin(config), trustProxy: config.trustProxy,
+    db, role: config.role, workerStatus: { lastTickAt: () => worker.lastTickAt() },
   });
   registerInboundWebhook(http, {
     db, queue, clock, logger,

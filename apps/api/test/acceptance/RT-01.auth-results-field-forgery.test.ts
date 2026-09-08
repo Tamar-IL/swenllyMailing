@@ -88,7 +88,10 @@ describe('RT-01: a sender-written `authentication-results` field forges the DMAR
       const auth = readAuthResults(new Map([['authentication-results', forged]]), [], TEST_AUTHSERV_ID);
       assert.notEqual(auth.dmarc, 'pass',
         'a verdict the SENDER wrote must never be read as the provider\'s own');
-      assert.equal(evaluateAuthGate(auth, 'shop.co.il').ok, false,
+      // authresultsVerified: true — these three cases must be refused by the READ layer itself
+      // (a foreign/absent/JSON-shaped authserv-id), independent of the C-1 interlock, which would
+      // trivially refuse everything anyway.
+      assert.equal(evaluateAuthGate(auth, 'shop.co.il', true).ok, false,
         'the gate must quarantine a message whose only evidence is attacker-authored');
     });
   }
@@ -167,6 +170,77 @@ describe('RT-01: a sender-written `authentication-results` field forges the DMAR
       TEST_AUTHSERV_ID);
     assert.notEqual(auth.dmarc, 'pass',
       'a disagreeing header must not be silently outvoted by a same-shaped field');
-    assert.equal(evaluateAuthGate(auth, 'shop.co.il').ok, false);
+    assert.equal(evaluateAuthGate(auth, 'shop.co.il', true).ok, false);
+  });
+
+  // ---------------------------------------------------------------------------------------------
+  // C-1 (critic, `docs/review/25-critic.md`): the missing case. Every forgery above carries a
+  // FOREIGN authserv-id, no id at all, or the JSON shape — none of them is the one case that
+  // actually matters, because it is the one case `readAuthResults` was built to TRUST: an attacker
+  // who writes OUR OWN configured authserv-id into the FIELD, Shape B, with no contradicting
+  // header anywhere on the message. The critic's point, verified here rather than asserted: this
+  // is not a bug in the parser to fix, it is a bare fact about the bytes — this exact string is
+  // what a genuine Mailgun-computed field would ALSO contain, so no parser-level rule can tell
+  // them apart without a live payload. That is exactly why the INBOUND_AUTHRESULTS_VERIFIED
+  // interlock exists: it is the control, not a parsing rule, that must close this.
+  // ---------------------------------------------------------------------------------------------
+  describe('C-1: the field carries OUR OWN authserv-id (Shape B), with no contradicting header', () => {
+    const forgeOwnIdField = (): [string, string] =>
+      ['authentication-results', `${TEST_AUTHSERV_ID}; dmarc=pass header.from=shop.co.il`];
+
+    it('unit: readAuthResults trusts it — this is the residual the interlock exists to cover', () => {
+      const auth = readAuthResults(new Map([forgeOwnIdField()]), [], TEST_AUTHSERV_ID);
+      assert.equal(auth.dmarc, 'pass',
+        'documented residual (see authGate.ts file header): byte-identical to a genuine field, '
+        + 'unverifiable without a live payload — the interlock, not this parser, is the control');
+    });
+
+    it('with the interlock OFF (the shipped default): quarantines end to end, zero side effects', async () => {
+      // `INBOUND_AUTHRESULTS_VERIFIED` defaults to false — this app is built with NO override, so
+      // it is exercising the exact posture a fresh deployment starts in.
+      const unverified = await createTestApp({
+        label: 'rt01-c1', env: { INBOUND_AUTHRESULTS_VERIFIED: 'false' },
+      });
+      try {
+        await seedStorageAccounts(unverified.db);
+        const tenant = await createTenant(unverified.db, 'c1shop');
+        const [name, value] = forgeOwnIdField();
+        const request = withExtraField(
+          unverified.inbound.buildRequest({
+            to: tenant.address('+subscribe'), from: BYSTANDER, body: 'הצטרפות',
+            messageId: '<c1-subscribe@attacker.example>', scenario: scenarios.dmarcAbsent(),
+          }),
+          name, value);
+
+        await postInbound(unverified, request);
+        await unverified.app.worker.drain();
+
+        assert.deepEqual(
+          (await subscribers(unverified.db, tenant.id)).filter((r) => r.email === BYSTANDER), [],
+          'a bare matching-id field must not mint a subscriber while the interlock is off');
+        assert.deepEqual(unverified.outbound.sent, [], 'and must send no mail');
+        const q = await quarantined(unverified.db);
+        assert.ok(q.length > 0, 'the message must be quarantined');
+        assert.ok(q.some((r) => r.reason.startsWith('authresults_unverified')),
+          `expected an interlock refusal, saw ${q.map((r) => r.reason)}`);
+      } finally {
+        await unverified.drop();
+      }
+    });
+
+    it('with the interlock ON: NOT closed by this file — documented, not silently claimed', () => {
+      // This is the honest boundary the critic's report and `authGate.ts`'s file header both name
+      // explicitly: once an operator asserts (via the interlock) that the live verification has
+      // been done, this exact byte pattern is trusted, because nothing achievable without a real
+      // payload distinguishes it from genuine provider evidence. Asserting otherwise here would be
+      // exactly the "closed" claim that outran its evidence C-1 was raised against. What the
+      // runbook's live check is FOR is confirming this path is unreachable in practice before
+      // anyone sets the flag — see docs/30-runbook.md.
+      const auth = readAuthResults(new Map([forgeOwnIdField()]), [], TEST_AUTHSERV_ID);
+      const gate = evaluateAuthGate(auth, 'shop.co.il', true);
+      assert.equal(gate.ok, true,
+        'documented residual: verified-mode trust of a bare matching-id field is the accepted '
+        + 'risk the live runbook procedure exists to retire, not something this parser can close');
+    });
   });
 });

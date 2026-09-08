@@ -13,7 +13,10 @@
  */
 import { createHash } from 'node:crypto';
 import { createDb } from '../apps/api/src/db/pool.ts';
-import { createOwnerUser } from '../apps/api/src/domain/auth/login.ts';
+import { buildPorts } from '../apps/api/src/composition.ts';
+import { parseConfig } from '../apps/api/src/config.ts';
+import { systemClock } from '../apps/api/src/lib/clock.ts';
+import { provisionTenant } from '../apps/api/src/domain/tenant/provision.ts';
 
 const arg = (name: string, fallback: string): string => {
   const index = process.argv.indexOf(`--${name}`);
@@ -42,28 +45,29 @@ const token = (seed: string): string => {
 async function main(): Promise<void> {
   const db = createDb({ appUrl: url('swenlly_app'), systemUrl: url('swenlly_system') });
 
-  // Provisioning is a PLATFORM operation: swenlly_app cannot create a tenant at all (its own
-  // WITH CHECK would have to know the new id first). Data model §8.
-  const tenantId = await db.withSystem(async (tx) => {
-    const existing = await tx.query<{ id: string }>(
-      `SELECT id FROM tenants WHERE slug = $1::citext`, [SLUG]);
-    if (existing.rows[0]) return existing.rows[0].id;
-    const created = await tx.query<{ id: string }>(
-      `INSERT INTO tenants (slug, display_name, owner_email)
-       VALUES ($1::citext, $2, $3::citext) RETURNING id`,
-      [SLUG, 'ישראל כהן', OWNER_EMAIL]);
-    return created.rows[0]!.id;
+  // C-3: the SAME provisioning path the operator CLI (`scripts/create-tenant.ts`) uses, so the
+  // dev tenant also gets its inbound route (`ensureRoute`) rather than a second, drifted-apart
+  // insert. `PROVIDER_INBOUND` defaults to 'fake' here (no Mailgun env in a dev shell), which is
+  // exactly right: the dev seed has never talked to a real provider and must not start now.
+  const config = parseConfig({
+    DATABASE_URL: url('swenlly_app'), DATABASE_SYSTEM_URL: url('swenlly_system'),
+    PLATFORM_MAIL_DOMAIN: 'mg.swenlly.test',
   });
-
-  const userId = await createOwnerUser(db, {
-    tenantId, email: OWNER_EMAIL, displayName: 'ישראל כהן', password: OWNER_PASSWORD,
+  const { inboundMail } = buildPorts({ config, clock: systemClock });
+  const provisioned = await provisionTenant(db, inboundMail, {
+    slug: SLUG, displayName: 'ישראל כהן', ownerEmail: OWNER_EMAIL, ownerPassword: OWNER_PASSWORD,
+    platformMailDomain: config.platformMailDomain,
+    webhookForwardUrl: `${config.appBaseUrl}/hooks/inbound/${config.inbound.webhookPathSecret}`,
   });
+  const tenantId = provisioned.tenantId;
+  const userId = provisioned.userId;
+  if (provisioned.route) {
+    process.stdout.write(`  inbound route provisioned: ${provisioned.route.id} (${provisioned.route.pattern})\n`);
+  }
 
   const storageAccountId = await db.withSystem(async (tx) => (await tx.query<{ id: string }>(
-    `INSERT INTO storage_accounts (provider, kind, display_name, credential_ref, root_folder_id)
-     VALUES ('gdrive','private_share','central drive','GOOGLE_OAUTH_REFRESH_TOKEN','root')
-     ON CONFLICT (provider, credential_ref) DO UPDATE SET display_name = excluded.display_name
-     RETURNING id`)).rows[0]!.id);
+    `SELECT id FROM storage_accounts WHERE provider='gdrive' AND credential_ref='GOOGLE_OAUTH_REFRESH_TOKEN'`))
+    .rows[0]!.id);
 
   await db.withTenant(tenantId, async (tx) => {
     // Two ACTIVE subscribers, created the way the pipeline creates them: born PENDING, given a

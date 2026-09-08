@@ -59,6 +59,16 @@ export function testEnv(database: string, extra: Record<string, string> = {}): R
     MAILGUN_WEBHOOK_SIGNING_KEY: TEST_SIGNING_KEY,
     MAILGUN_INBOUND_AUTHSERV_ID: TEST_AUTHSERV_ID,
     INBOUND_WEBHOOK_PATH_SECRET: TEST_PATH_SECRET,
+    // C-1: the shipped DEFAULT is `false` (every message quarantines) — correct for a fresh
+    // deployment, but it would flip every existing suite's meaning from "does the auth gate work"
+    // to "does the interlock work" if left at its default here. The whole rest of the suite is
+    // written against the fake provider, which only ever fabricates evidence deterministically
+    // (never against a live payload), so asserting `true` here is the harness's own stand-in for
+    // "the live verification in docs/30-runbook.md has been performed" — explicit, not inherited,
+    // per CLAUDE.md §3's "a trust rule applies at every entrance". Tests of the interlock ITSELF
+    // (`RT-01.auth-results-field-forgery.test.ts`'s C-1 cases, `authGate.test.ts`) override this
+    // back to `false` explicitly.
+    INBOUND_AUTHRESULTS_VERIFIED: 'true',
     ...extra,
   };
 }

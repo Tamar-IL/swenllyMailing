@@ -93,3 +93,8 @@ handler enforces; `v_file_recipients` answering AC-F7 for the private-share lane
 nothing for most files (fixed by migration 0020, driving the view from the decision rather than
 from one lane's artifact); and a pace limit that never fired because `granted_at` came from SQL
 `now()` while its window came from the injected clock. 441 tests green (195 + 68 + 178).
+
+## 2026-09-08 — Phases 5–7 merged: delivery lanes, two buttons, file-request action, Sharing Engine (441/441)
+AC-F1..F7 closed against the fakes (F4's no-Google-account half and F1's link-resolves half remain
+live-only). Its gates caught a refusal mail that silently never sent (72-col rule), an AC-F7 view that
+could not see the attachment lane, and pacing that never fired — all fixed and now regression tests.

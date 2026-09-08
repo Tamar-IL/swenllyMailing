@@ -82,3 +82,16 @@ visitor-sharing OTP (personal vs Workspace) · `files.copy` + `permissions.creat
 | **B5** | D12's `is_test` is set when the requester equals `tenants.owner_email`. | **Adopted** as the MVP rule. |
 | **B1** | `v_consent_proof` does not expose the raw request/confirmation texts AC-S3 asks for; the API reads `consent_records` under RLS instead. | **Add the two text columns to the view** in the dashboard phase (a new migration), so the proof screen has one read path and `security_invoker` still applies. |
 | **B6** | `npm test` hung in ~half of runs: `DROP DATABASE … WITH (FORCE)` never settled although the server had finished — a lost socket wake-up. Bounded with an unref'd deadline; root cause not found. | **Accepted as bounded**; the deadline stays (comment in `test/helpers/db.ts` says why). Root cause is an open item for code review, not a build blocker. |
+
+---
+
+## Round 4 — escalations from Phases 5–7 (files, lanes, Sharing Engine)
+
+| # | Escalation | Decision |
+|---|---|---|
+| **C1** | UX §4.6 writes the file-confirm address as `cust-<id>+file-<tok>+confirm-<nonce>@`, a double-plus form the §11 grammar rejects. Built on the existing `+confirm-<nonce>@` slot with the nonce stored on `file_requests`. | **Adopted; the grammar wins.** Identical recipient experience. UX §4.6 is to be reconciled to the grammar, not the reverse — one canonical address form is a security property (AC-I1). |
+| **C2** | No HTTP upload route was registered — session auth is Phase 3, and an unauthenticated upload endpoint would be a hole. | **Correct call.** Wired in the post-merge integration step, behind session auth, along with the broadcast send route. |
+| **C3** | Per-file rate limiting is keyed on the token, not the file id, because the rate gate runs as `swenlly_system`, which by design holds no grant on `file_request_tokens`. | **Accepted for the MVP.** One token per file today, so the buckets coincide. Widening a system-role grant to prettify a counter is the wrong trade. Recorded as a known limit. |
+| **C4** | `file_requests` has no uniqueness on (tenant, file, requester); a person who requests twice appears twice in the AC-F7 ledger. | **Keep as-is.** The ledger records *decisions*, and two requests are two decisions. The dashboard may group by requester; the data must not collapse them. |
+| **C5** | Phase-2 templates carry the same latent risk that bit Phase 5: an unbounded owner name can push a line past the 72-column rule `sendMailHandler` enforces, leaving the job `queued` forever and the recipient hearing nothing. | **Fix in the integration step** — apply `wrap72` to every template, with a test that renders each template with a 60-character Hebrew business name and asserts it sends. A mail that silently never sends is the worst failure this product can have. |
+| **C6** | If Google degrades sharing *silently* (`shareCapSilent`) rather than erroring, the engine does not detect it; the requester is told a file is coming that may not open. Documented as a passing risk-probe test. | **A design gap, carried to the live run.** Phase 9 must measure which failure mode the real API exhibits; if silent, the engine gains a read-back verification after each grant. Added to the live-credential list. |

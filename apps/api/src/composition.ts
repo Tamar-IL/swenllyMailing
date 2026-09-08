@@ -60,7 +60,11 @@ export function buildPorts(options: BuildPortsOptions): Ports {
         maxAttachmentBytes: config.limits.attachmentMaxBytes,
         dailyBudget: scenario.outbound.dailyBudget,
       })
-    : createFakeOutbound({ clock, scenario });
+    : createFakeOutbound({
+        // The fake verifies the delivery webhook's shared token for real, so it needs one — a
+        // fixed test constant in a fake run, never a secret. Same shape as the inbound key above.
+        clock, scenario, webhookToken: config.outbound.brevoWebhookToken ?? 'fake-brevo-webhook-token',
+      });
 
   const blobStore =
     config.providers.blob === 'fs' ? createFsBlobStore(config.blobFsRoot)

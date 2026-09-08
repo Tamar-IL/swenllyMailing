@@ -76,6 +76,8 @@ export const envSchema = z.object({
 
   BREVO_API_KEY: z.string().optional(),
   BREVO_WEBHOOK_TOKEN: z.string().optional(),
+  /** The unguessable path segment of the delivery-event webhook, mirroring the inbound one. */
+  DELIVERY_WEBHOOK_PATH_SECRET: z.string().trim().default('dev-delivery-hook'),
 
   GOOGLE_OAUTH_CLIENT_ID: z.string().optional(),
   GOOGLE_OAUTH_CLIENT_SECRET: z.string().optional(),
@@ -97,6 +99,24 @@ export const envSchema = z.object({
   SHARE_SOFT_THRESHOLD: int(500),             // headroom, never a ceiling (§4.2)
   SHARE_PACE_PER_MINUTE: int(30),
   PENDING_SUBSCRIBER_TTL_DAYS: int(7),        // AC-S5
+  // ---- Broadcast pacing and lint (F6, AC-B4). Not in the §7.2 table; every value below is a
+  // number the design names in prose and that a build has to put somewhere. ----
+  /** Fallback daily marketing cap when `tenants.daily_send_budget` is NULL (F6). */
+  BROADCAST_DAILY_CAP: int(300),
+  /** Israel-local hour at which a new daily send window opens (UX §2.5 'ימשיך מחר ב-08:00'). */
+  BROADCAST_WINDOW_START_HOUR: int(8, 0),
+  /** Recipients one `send_broadcast` job run will attempt before yielding the worker. */
+  BROADCAST_SEND_BATCH: int(50),
+  /** UX §2.4: the visible countdown before the first message leaves. A hard stop, not a hint. */
+  BROADCAST_CANCEL_WINDOW_SECONDS: int(60, 0),
+  /** A recipient stuck in `sending` this long is presumed crashed and may be retried once more. */
+  BROADCAST_STALE_SENDING_MINUTES: int(15),
+  /** Attempts per recipient before the row is marked failed rather than retried forever. */
+  BROADCAST_MAX_SEND_ATTEMPTS: int(3),
+  /** L-03: domains a broadcast may link to without a warning, comma-separated. */
+  BROADCAST_LINK_ALLOWLIST: z.string().trim().default(''),
+  /** AC-B5: how long a hard bounce suppresses an address. NOT permanent — see A7. */
+  BOUNCE_SUPPRESSION_DAYS: int(365),
   RAW_INBOUND_TTL_DAYS: int(14),              // A4 short clock
   CONSENT_EVIDENCE_RETENTION_YEARS: int(7),   // F4 long clock
 
@@ -164,6 +184,17 @@ export type Config = Readonly<{
   };
   blobFsRoot: string;
   worker: { batchSize: number; idleMs: number };
+  broadcast: {
+    dailyCap: number;
+    windowStartHour: number;
+    sendBatch: number;
+    cancelWindowSeconds: number;
+    staleSendingMinutes: number;
+    maxSendAttempts: number;
+    linkAllowlist: readonly string[];
+    bounceSuppressionDays: number;
+  };
+  delivery: { webhookPathSecret: string };
 }>;
 
 /** Which env vars a live provider mode cannot start without. Rule 1, as data. */
@@ -214,6 +245,9 @@ function crossFieldChecks(e: Env): string[] {
     if (e.SESSION_SECRET.startsWith('development-')) problems.push('SESSION_SECRET must be set in production');
     if (e.INBOUND_WEBHOOK_PATH_SECRET === 'dev-inbound-hook') {
       problems.push('INBOUND_WEBHOOK_PATH_SECRET must be set to a 32-byte random value in production (§6.1 step 7)');
+    }
+    if (e.DELIVERY_WEBHOOK_PATH_SECRET === 'dev-delivery-hook') {
+      problems.push('DELIVERY_WEBHOOK_PATH_SECRET must be set to a 32-byte random value in production');
     }
   }
 
@@ -292,6 +326,18 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
     },
     blobFsRoot: e.BLOB_FS_ROOT,
     worker: { batchSize: e.WORKER_BATCH_SIZE, idleMs: e.WORKER_IDLE_MS },
+    broadcast: {
+      dailyCap: e.BROADCAST_DAILY_CAP,
+      windowStartHour: e.BROADCAST_WINDOW_START_HOUR,
+      sendBatch: e.BROADCAST_SEND_BATCH,
+      cancelWindowSeconds: e.BROADCAST_CANCEL_WINDOW_SECONDS,
+      staleSendingMinutes: e.BROADCAST_STALE_SENDING_MINUTES,
+      maxSendAttempts: e.BROADCAST_MAX_SEND_ATTEMPTS,
+      linkAllowlist: Object.freeze(
+        e.BROADCAST_LINK_ALLOWLIST.split(',').map((d) => d.trim().toLowerCase()).filter(Boolean)),
+      bounceSuppressionDays: e.BOUNCE_SUPPRESSION_DAYS,
+    },
+    delivery: { webhookPathSecret: e.DELIVERY_WEBHOOK_PATH_SECRET },
   });
 }
 

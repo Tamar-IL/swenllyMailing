@@ -98,3 +98,8 @@ from one lane's artifact); and a pace limit that never fired because `granted_at
 AC-F1..F7 closed against the fakes (F4's no-Google-account half and F1's link-resolves half remain
 live-only). Its gates caught a refusal mail that silently never sent (72-col rule), an AC-F7 view that
 could not see the attachment lane, and pacing that never fired — all fixed and now regression tests.
+
+## 2026-09-08 — Phase 4 merged: broadcasts, lint, paced send, Brevo webhooks, List-Unsubscribe (543/543)
+AC-B1, B3, B4, B5, B6, S4 closed against the fakes; AC-B2 (real DMARC alignment) is Phase 9. Three
+additive conflicts with Phases 5–7 resolved by keeping both sides. Its own gates caught a send-refusal
+that rolled back its own evidence and a paced continuation that could strand a broadcast forever.

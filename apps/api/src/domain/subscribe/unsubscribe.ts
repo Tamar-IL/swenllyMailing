@@ -35,7 +35,12 @@ export type UnsubscribeInput = {
   dmarc: Verdict;
   inboundMessageId: string | null;
   at: Date;
-  source: 'address' | 'keyword';
+  /**
+   * How the request reached us. `one_click` is Phase 4's RFC 8058 `List-Unsubscribe-Post`
+   * path (F1): the recipient's mail provider POSTed on their behalf, carrying the same
+   * single-purpose token the `+unsub-<token>@` address carries.
+   */
+  source: 'address' | 'keyword' | 'one_click';
 };
 
 export type UnsubscribeOutcome =

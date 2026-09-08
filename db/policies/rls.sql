@@ -61,7 +61,12 @@ DECLARE
   ];
   -- ---- DUAL class: app sees its tenant, system sees everything --------------------------------
   dual_tables text[] := ARRAY[
-    'inbound_messages', 'inbound_quarantine', 'anomalies', 'audit_log', 'jobs', 'tenant_members'
+    'inbound_messages', 'inbound_quarantine', 'anomalies', 'audit_log', 'jobs', 'tenant_members',
+    -- 0010: the outbound send log. DUAL for the same reason as inbound_messages — a Brevo
+    -- delivery event arrives with an address and a provider message id and no tenant, and every
+    -- table that could name the tenant (broadcast_recipients, subscribers, delivery_events) is
+    -- TENANT class. Resolution has to happen somewhere the system role can read.
+    'outbound_sends'
   ];
   t text;
 BEGIN
@@ -141,6 +146,8 @@ GRANT SELECT, UPDATE                         ON anomalies            TO swenlly_
 GRANT SELECT, INSERT, UPDATE                 ON jobs                 TO swenlly_app;
 -- audit_log is append-only for everyone: no UPDATE, no DELETE, by GRANT and by trigger (AC-F7).
 GRANT SELECT, INSERT                         ON audit_log            TO swenlly_app;
+-- The send log is evidence too: append-only by GRANT and by trigger (0010).
+GRANT SELECT, INSERT                         ON outbound_sends       TO swenlly_app;
 
 -- Dashboard read paths (AC-D1). security_invoker = true, so RLS still applies underneath.
 GRANT SELECT ON v_subscriber_counts, v_broadcast_stats, v_file_recipients, v_consent_proof
@@ -163,6 +170,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE         ON rate_counters        TO swenlly_
 GRANT SELECT, INSERT, UPDATE, DELETE         ON anomalies            TO swenlly_system;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON jobs                 TO swenlly_system;
 GRANT SELECT, INSERT                         ON audit_log            TO swenlly_system;
+-- Read: resolve a delivery event to its tenant. Insert: system/transactional mail is sent by
+-- the send_mail handler, which runs pre-tenant on the system pool (0010).
+GRANT SELECT, INSERT                         ON outbound_sends       TO swenlly_system;
 -- Auth is pre-tenant by construction: a session cookie is resolved to a user before any tenant
 -- is known. These tables carry no tenant data (§7.1) — the tenant link is tenant_members.
 GRANT SELECT, INSERT, UPDATE, DELETE         ON users                TO swenlly_system;

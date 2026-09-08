@@ -20,6 +20,10 @@ export type JobKind =
   | 'process_inbound'
   | 'send_mail'
   | 'deliver_file'
+  // Phase 4. `send_broadcast` re-enqueues itself for the next daily window (F6), so one broadcast
+  // is a chain of short jobs rather than one long-running one.
+  | 'send_broadcast'
+  | 'apply_delivery_event'
   | 'purge_pending_subscribers'
   | 'purge_raw_inbound'
   | 'purge_webhook_nonces';

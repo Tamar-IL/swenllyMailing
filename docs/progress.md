@@ -123,3 +123,8 @@ bypassed the DMARC gate end to end — a spoofed From minted a subscriber and **
 RT-02 HIGH: slug/intent ambiguity let an empty mail to tenant B enrol on tenant A. Trust & Safety
 is building the defenses; the acceptance lane is **red until that lands**. AppSec: green. Code review:
 approve-with-fixes (the DROP DATABASE hang explained: a swallowed permission error + a real lost epoll wakeup).
+
+## 2026-09-08 — Composer/Files screens and fix round 1 merged (helmet CSP, trustProxy config, DROP DATABASE error surfaced, double-confirm race closed)
+Unit 260 · DB 139 · web 112 green; acceptance 264 pass with exactly the 21 red-team assertions red
+by design. Boot check 22/22 incl. CSP/header assertions. The swallowed `DROP DATABASE` error is now
+surfaced and `swenlly_owner` holds `pg_signal_backend`; leak count 0 → 0 across a full run.

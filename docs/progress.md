@@ -58,3 +58,38 @@ opt-in, and D5 unsubscribe on every address. 306 tests green from a destroyed-an
 AC-I1..I4 and AC-S1..S6 closed against the fakes; the payload-shape halves of I2/I3 are pinned
 `verified:false` in a fixture manifest with a contract test that fails if anyone flips them without
 a live recording. Verified by the orchestrator on a from-scratch rebuild: 156 + 68 + 82 pass, 0 fail.
+
+## 2026-09-08 — Backend: Phase 5 files, lanes and the two buttons (AC-F1 + the kill-switch test)
+Upload → our own blob store first (content-addressed; Google and Zoho are delivery channels, not
+the system of record) → `files` + `file_request_tokens` in one transaction → the public-link lane
+prepared **best-effort** and reported as partial, never as failure and never as success. The
+`DeliveryLane` interface with all three lanes, a uniform result object, lane placeholders in place
+of URLs, and both halves of the ADV3 kill switch (global config + per-tenant column). The block
+generator emits the UX §3.1 wire text character for character and contains no vendor name at all.
+Flipping `LANE_PUBLIC_LINK_ENABLED=false` degrades Button A to the attachment lane where the file
+fits and to an honest "אין כרגע קישור זמין" where it does not — no 500s, no dangling links, and the
+email-only path untouched.
+
+## 2026-09-08 — Backend: Phase 6 the file-request action (AC-F2, AC-F3, AC-F4 attachment, AC-F7)
+The file comes from the token and only the token: six body-injection attacks (naming the other
+file, handing over its token, its uuid, a forged instruction block) all receive the address's file.
+The file goes to the DMARC-verified `From` and nowhere else: nine redirection channels
+(`Reply-To`, `Return-Path`, `Cc`, `Bcc`, `Sender`, `Delivered-To`, `X-Original-To`, body, subject)
+are each tested on both lanes, asserted against the provider's own viewer map. A3's
+`unknown → confirm` is built as the default, and a leaked token from an unknown address gets a
+confirmation, not a file — with the schema refusing the grant independently.
+
+## 2026-09-08 — Backend: Phase 7 the Sharing Engine (AC-F5, AC-F6, AC-F4 private-share)
+Reactive rotation on the provider's quota ERROR CLASS (never on a share count we tallied), a
+transaction-scoped advisory lock per (tenant, file), idempotent copy intents, and retire-not-revoke.
+20 concurrent grants at a cap of 10 produce exactly 2 copies, 1 intent, **1** provider `copy()`
+call at max concurrency 1 — stable over five runs. `soft_threshold` is proved correct both far
+above and far below the provider cap. The silent-degradation risk (`research/06 §6`) is recorded as
+a failing-honestly probe rather than papered over.
+
+## 2026-09-08 — Three defects the gates caught, now regression cases (`docs/lessons.md`)
+A refusal mail that **never sent** because an unbounded owner name broke the 72-char rule the send
+handler enforces; `v_file_recipients` answering AC-F7 for the private-share lane only, i.e. showing
+nothing for most files (fixed by migration 0020, driving the view from the decision rather than
+from one lane's artifact); and a pace limit that never fired because `granted_at` came from SQL
+`now()` while its window came from the injected clock. 441 tests green (195 + 68 + 178).

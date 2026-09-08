@@ -73,3 +73,37 @@ describe('parsing', () => {
     assert.throws(() => parseMultipart(body([...many, close]), B, { maxFields: 10 }), /too many fields/);
   });
 });
+
+describe('QA-03: filename escaping (`docs/review/24-qa.md` §3)', () => {
+  it('percent-decodes %22, %0D, %0A — the three bytes the WHATWG algorithm actually escapes', () => {
+    // A Hebrew גרשיים quote, exactly as a real browser (and Node's own fetch/FormData) puts it on
+    // the wire for `תשפ"ז.pdf`.
+    const parsed = parseMultipart(body([file('file', 'תשפ%22ז.pdf', 'bytes'), close]), B);
+    assert.equal(parsed.files[0]?.filename, 'תשפ"ז.pdf');
+  });
+
+  it('a literal, UNESCAPED "%" in a real file name is left alone — never corrupted, never throws', () => {
+    // The algorithm does not escape a bare "%", so a name like this arrives on the wire verbatim.
+    // A naive `decodeURIComponent` on the whole value would throw here ("%2" is not valid hex).
+    const parsed = parseMultipart(body([file('file', '100% off.pdf', 'bytes'), close]), B);
+    assert.equal(parsed.files[0]?.filename, '100% off.pdf');
+  });
+
+  it('`filename*` (RFC 5987) takes precedence over the plain `filename` fallback', () => {
+    const part =
+      `--${B}\r\nContent-Disposition: form-data; name="file"; filename="fallback.pdf"; ` +
+      `filename*=UTF-8''%D7%AA%D7%A9%D7%A4%22%D7%96.pdf\r\n` +
+      `Content-Type: application/pdf\r\n\r\nbytes\r\n`;
+    const parsed = parseMultipart(body([part, close]), B);
+    assert.equal(parsed.files[0]?.filename, 'תשפ"ז.pdf');
+  });
+
+  it('a malformed `filename*` falls back to the plain `filename` rather than throwing', () => {
+    const part =
+      `--${B}\r\nContent-Disposition: form-data; name="file"; filename="fallback.pdf"; ` +
+      `filename*=UTF-8''%\r\n` +
+      `Content-Type: application/pdf\r\n\r\nbytes\r\n`;
+    const parsed = parseMultipart(body([part, close]), B);
+    assert.equal(parsed.files[0]?.filename, 'fallback.pdf');
+  });
+});

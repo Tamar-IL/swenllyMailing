@@ -361,6 +361,29 @@ describe('AC-D1: the dashboard shows what the automation did', () => {
     assert.match(echo.body.textBody, /כדי לאשר, השיבו להודעה הזו במילה:/);
     // A9: nothing we send contains a link, and the echo proves it to the owner.
     assert.doesNotMatch(echo.body.textBody, /https?:\/\//);
+    // QA-02: the field the report caught typed-but-never-checked. decision A2 requires the
+    // confirmation's real Reply-To to be the machine `+confirm-<token>@` address, never `bare` —
+    // a bare reply cannot activate anyone, so the echo must show the address that actually can.
+    assert.match(echo.body.replyTo, /^cust-shop\+confirm-[a-z2-7]{26}@mg\.swenlly\.test$/,
+      `QA-02: the L3 echo must show the REAL Reply-To, got "${echo.body.replyTo}"`);
+  });
+
+  it('L3 (QA-02): the welcome mail\'s echo shows the OWNER\'s real email, not the machine confirm address', async () => {
+    const feed = await api<{ events: {
+      type: string; sentMessages: { auditId: string; template: string }[];
+    }[] }>(t, session, 'GET', '/api/activity');
+    const confirmed = feed.body.events.find((e) => e.type === 'subscribe.confirmed');
+    assert.ok(confirmed, 'the confirmation event must be in the feed');
+    const welcomeRef = confirmed.sentMessages.find((m) => m.template === 'welcome');
+    assert.ok(welcomeRef, 'the welcome mail must be offered as an L3 disclosure on subscribe.confirmed');
+
+    const echo = await api<{ available: boolean; replyTo: string }>(
+      t, session, 'GET', `/api/activity/messages/${welcomeRef!.auditId}`);
+    assert.equal(echo.body.available, true);
+    // Decision A2: the welcome's Reply-To is the OWNER's own mailbox (a reply here is a real
+    // conversation, not a command) — the opposite slot from the confirmation above, and exactly
+    // the case QA-02 showed the old hardcoded `bare` got wrong for every non-bare template.
+    assert.equal(echo.body.replyTo, ownerEmail);
   });
 
   it('L7: the heartbeat reports when we last processed something', async () => {

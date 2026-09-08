@@ -15,8 +15,9 @@ below exists, not just what it does.
 Config is read exactly once, in `apps/api/src/config.ts`, into a frozen object — nothing else in
 the codebase touches `process.env`. The process **refuses to start** (`process.exit(78)`, EX_CONFIG)
 on any violation below, including a live provider mode with a missing credential. `.env.example`
-at the repo root lists every variable with a placeholder; **it currently omits a number of
-variables this table documents** — see the note at the end of this section.
+at the repo root lists every variable with its schema default — generated from `config.ts`'s
+schema itself (`scripts/env-example.ts`), so it cannot silently fall out of date; see the note at
+the end of this section.
 
 ### Core
 
@@ -127,21 +128,24 @@ list on file before going live (advisor memo §2).
 | `BROADCAST_LINK_ALLOWLIST` | empty | Domains a broadcast may link to without the filter-safety lint warning firing. |
 | `WORKER_BATCH_SIZE` / `WORKER_IDLE_MS` | `10` / `250` | How many jobs one worker tick claims, and how long it sleeps between empty ticks. Tune for throughput vs. idle CPU; irrelevant to correctness. |
 
-### What .env.example is missing
+### `.env.example` is now generated, not hand-maintained
 
-`.env.example` at the repo root predates several later additions. Diffing every variable name in
-`config.ts`'s schema against `.env.example` (verified during this pass, not eyeballed) finds
-exactly 15 variables present in the schema and absent from the example file: `TRUST_PROXY`,
-`DELIVERY_WEBHOOK_PATH_SECRET`, `WEBHOOK_NONCE_RETENTION_SECONDS`, `RATE_LIMIT_DOMAIN_TENANT`,
-`QUARANTINE_AUDIT_CEILING`, `JOB_STALE_AFTER_MS`, `OUTBOUND_SENDS_TTL_DAYS`,
-`BROADCAST_DAILY_CAP`, `BROADCAST_WINDOW_START_HOUR`, `BROADCAST_SEND_BATCH`,
-`BROADCAST_CANCEL_WINDOW_SECONDS`, `BROADCAST_STALE_SENDING_MINUTES`,
-`BROADCAST_MAX_SEND_ATTEMPTS`, `BROADCAST_LINK_ALLOWLIST`, `BOUNCE_SUPPRESSION_DAYS`. Every one of
-these has a working config-schema default, so their absence from `.env.example` does not break
-anything — but an operator reading only that file will not know these knobs exist, and in
-particular will not know `DELIVERY_WEBHOOK_PATH_SECRET` (a production-required var, §1 above)
-exists at all. This table (and `config.ts` itself) is the actual source of truth; flagged here as
-a doc-vs-code gap for whoever next edits `.env.example`.
+The technical-writer pass found `.env.example` missing 15 variables present in `config.ts`'s
+schema (`TRUST_PROXY`, `DELIVERY_WEBHOOK_PATH_SECRET`, `WEBHOOK_NONCE_RETENTION_SECONDS`,
+`RATE_LIMIT_DOMAIN_TENANT`, `QUARANTINE_AUDIT_CEILING`, `JOB_STALE_AFTER_MS`,
+`OUTBOUND_SENDS_TTL_DAYS`, `BROADCAST_DAILY_CAP`, `BROADCAST_WINDOW_START_HOUR`,
+`BROADCAST_SEND_BATCH`, `BROADCAST_CANCEL_WINDOW_SECONDS`, `BROADCAST_STALE_SENDING_MINUTES`,
+`BROADCAST_MAX_SEND_ATTEMPTS`, `BROADCAST_LINK_ALLOWLIST`, `BOUNCE_SUPPRESSION_DAYS`) — every one
+with a working schema default, so nothing broke, but an operator reading only that file would not
+know `DELIVERY_WEBHOOK_PATH_SECRET` (production-required, §1 above) exists at all.
+
+Rather than hand-fix the list once, `scripts/env-example.ts` now generates `.env.example` directly
+from `envSchema` (`apps/api/src/config.ts`) — every variable, in schema order, with its real
+schema default and a one-line comment. `apps/api/test/unit/env-example.test.ts` fails the build if
+`.env.example` ever drifts from a fresh run of the generator, or if a schema key has no entry in
+the generator's own comment table — so a new `config.ts` variable cannot ship undocumented again.
+Regenerate after touching the schema: `npx tsx scripts/env-example.ts`. `config.ts` itself remains
+the actual source of truth for *behavior*; the generator only keeps the *file* honest.
 
 ---
 

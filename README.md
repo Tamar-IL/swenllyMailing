@@ -117,23 +117,21 @@ npm install
 npm run db:up          # = scripts/db-up.sh (initdb + roles + databases) && npm run db:migrate
 
 # 2. Seed one tenant, one owner login, two active subscribers, one pending, one file.
-#    NOTE: pass --database explicitly. scripts/seed-dev.ts defaults to a database named
-#    "swenlly_dev", which db:up (above) never creates — it creates "swenlly" (and
-#    "swenlly_test_template"). Running the bare `npx tsx scripts/seed-dev.ts` here fails with
-#    "database swenlly_dev does not exist"; verified during this pass — the script's own default
-#    should probably change to "swenlly" rather than every caller needing to override it.
+#    scripts/seed-dev.ts's own default database is "swenlly" (fixed: it used to be "swenlly_dev",
+#    which db:up (above) never creates — see docs/lessons.md), matching what db:up creates, so the
+#    bare command below needs no override; --database is shown anyway for clarity.
 PGHOST=/tmp/pgsock PGPORT=55432 npx tsx scripts/seed-dev.ts --database swenlly
 #  → seeded swenlly: tenant shop (<uuid>), owner owner@example.com / swenlly-dev-password
 
 # 3. Run it (ROLE=both by default: web + worker in one process).
-#    NOTE, verified by running it: nothing in this codebase loads `.env` automatically — there is
-#    no dotenv import and no `--env-file` flag on the `dev`/`start` scripts. `.env.example` is a
-#    reference for what to set, not a file the process reads; export the two required variables
-#    (everything else has a working default — see docs/30-runbook.md §1) or use your own process
-#    manager's env-file support.
+#    `dev`/`start` now pass Node 22's own `--env-file-if-exists=.env` (no dotenv dependency,
+#    verified working through `tsx` in this pass) — a `.env` file at the repo root, if you make
+#    one from `.env.example`, IS loaded; its absence is not an error, and any variable already set
+#    in your shell still takes precedence over the file (Node's own documented rule). The two
+#    required variables below have no schema default, so either put them in `.env` or export them.
 DATABASE_URL="postgres://swenlly_app@/swenlly?host=/tmp/pgsock&port=55432" \
 DATABASE_SYSTEM_URL="postgres://swenlly_system@/swenlly?host=/tmp/pgsock&port=55432" \
-  npm run dev                # tsx watch apps/api/src/main.ts — http://localhost:3000
+  npm run dev                # tsx watch --env-file-if-exists=.env apps/api/src/main.ts — http://localhost:3000
 
 # 4. Prove it actually boots and serves the real dashboard (production-mode config rules,
 #    security headers, login, CSRF, tenant-scoped read, and the multipart upload path).

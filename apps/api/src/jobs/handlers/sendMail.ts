@@ -79,7 +79,12 @@ export function sendMailHandler(deps: {
         await audit(tx, {
           tenantId: tenant.id, action: 'mail.sent', decision: 'accepted', actorType: 'system',
           actorEmail: payload.to, subscriberId: payload.auditSubscriberId ?? null,
-          detail: { template: payload.templateId, providerMessageId },
+          // QA-02 (`docs/review/24-qa.md` §2): the L3 "verbatim echo" (`GET
+          // /api/activity/messages/:id`) re-renders this exact message from its template id, and
+          // used to hardcode `replyTo: { kind: 'bare' }` regardless of what was actually sent.
+          // Persisting the REAL `MachineReplyTo` slot here — the same value `buildOutbound` above
+          // was given — lets the echo reconstruct the true Reply-To instead of assuming one.
+          detail: { template: payload.templateId, providerMessageId, replyTo: payload.replyTo },
         });
       });
     } catch (err) {

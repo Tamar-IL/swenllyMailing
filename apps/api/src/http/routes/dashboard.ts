@@ -184,11 +184,22 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
         // keep the metadata, rather than 500-ing on a message another phase introduced.
         return { available: false, template: sent.template, to: sent.to, at: sent.at.toISOString() };
       }
+      // QA-02 (`docs/review/24-qa.md` §2): this used to hardcode `replyTo: { kind: 'bare' }`,
+      // which is wrong for every template except the one that happens to be bare — a direct
+      // misstatement of what the system actually did, on the one screen built to prove it truthfully.
+      // A row from before this fix carries no recorded slot at all; rather than guess `bare` again
+      // for it, the echo says so honestly instead of reconstructing a value it cannot back.
+      if (!sent.replyTo) {
+        return {
+          available: false, template: sent.template, to: sent.to, at: sent.at.toISOString(),
+          reason: 'reply_to_not_recorded',
+        };
+      }
       const tenant = await findTenantById(tx, ctx.principal.tenantId);
       if (!tenant) throw notFound('tenant');
       const message = buildOutbound(tenant, ctx.deps.config.platformMailDomain, {
         templateId: sent.template as TemplateId,
-        to: sent.to ?? '', tenantId: tenant.id, replyTo: { kind: 'bare' },
+        to: sent.to ?? '', tenantId: tenant.id, replyTo: sent.replyTo,
         at: sent.at.toISOString(),
         params: { pendingTtlDays: ctx.deps.config.limits.pendingSubscriberTtlDays },
       }, ctx.deps.clock);

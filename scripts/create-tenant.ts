@@ -62,7 +62,9 @@ async function main(): Promise<void> {
   const usingLocalConvenience = explicitDatabase !== undefined || !process.env['DATABASE_URL'];
   const config = usingLocalConvenience
     ? (() => {
-        const database = explicitDatabase ?? 'swenlly_dev';
+        // Same default as `seed-dev.ts`, and the same fix: "swenlly" is what `db-up.sh` actually
+        // creates — "swenlly_dev" (the old default here) is not.
+        const database = explicitDatabase ?? 'swenlly';
         const host = process.env['PGHOST'] ?? '/tmp/pgsock';
         const port = process.env['PGPORT'] ?? '55432';
         const url = (role: string) => `postgres://${role}@/${database}?host=${encodeURIComponent(host)}&port=${port}`;

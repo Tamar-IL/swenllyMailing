@@ -20,23 +20,21 @@
  * than storing the owner's full text and validating that they did not delete the mandatory core,
  * only the wording AROUND the core is stored at all. There is nothing to validate because there
  * is nothing to remove — `UNSUBSCRIBE_CORE` is a constant the renderer always emits.
+ *
+ * QA-01 (`docs/review/24-qa.md` §1): the storage keys behind every field below are now named in
+ * exactly one place, `domain/tenant/settings.ts` — this module reads them with `parseTenantSettings`
+ * and writes them with `tenantSettingsPatch`, the SAME two functions the AC-B4/AC-B6 send gate
+ * and the real broadcast footer read through `broadcastSettings()`. This file no longer contains
+ * a second, independent list of jsonb key names.
  */
 import type { Tx } from '../../db/pool.ts';
 import type { Queue } from '../../jobs/queue.ts';
 import { audit } from '../audit/log.ts';
 import { codeHash, digestsMatch, isCodeShaped, mintCode } from '../../lib/secrets.ts';
+import { parseTenantSettings, tenantSettingsPatch, type TenantSettingsFields } from '../tenant/settings.ts';
 
 /** Owner-editable settings, all inside `tenants.settings` (jsonb). Absent keys use the defaults. */
-export type TenantSettings = {
-  /** §2.9A `פרטי הזיהוי שיופיעו בתחתית כל דיוור`. Required before a broadcast may be sent (L-10, AC-B6). */
-  senderIdentityLine: string;
-  /** §2.9A `סימון הודעות פרסומיות`. On by default; AC-B6 / Amendment 40. */
-  commercialLabel: boolean;
-  /** §2.9C — the owner's wording placed BEFORE the locked core. */
-  unsubscribeIntro: string;
-  /** §4.2's `{ownerWelcomeText}`, capped as the designer specified. */
-  welcomeText: string | null;
-};
+export type TenantSettings = TenantSettingsFields;
 
 export const WELCOME_TEXT_MAX = 400;
 export const SENDER_IDENTITY_MAX = 200;
@@ -54,24 +52,10 @@ export const UNSUBSCRIBE_CORE = [
   'ההסרה מיידית ואוטומטית. אין צורך לכתוב דבר בגוף ההודעה.',
 ].join('\n');
 
-const DEFAULTS: TenantSettings = {
-  senderIdentityLine: '',
-  commercialLabel: true,
-  unsubscribeIntro: '',
-  welcomeText: null,
-};
-
-const str = (v: unknown, fallback: string): string => (typeof v === 'string' ? v : fallback);
-
-export function parseSettings(raw: Record<string, unknown> | null | undefined): TenantSettings {
-  const s = raw ?? {};
-  return {
-    senderIdentityLine: str(s['senderIdentityLine'], DEFAULTS.senderIdentityLine),
-    commercialLabel: typeof s['commercialLabel'] === 'boolean' ? s['commercialLabel'] : DEFAULTS.commercialLabel,
-    unsubscribeIntro: str(s['unsubscribeIntro'], DEFAULTS.unsubscribeIntro),
-    welcomeText: typeof s['welcomeText'] === 'string' ? s['welcomeText'] : null,
-  };
-}
+/** Kept as the route's own entry point (rather than importing `parseTenantSettings` directly
+ * everywhere) so this module still reads as the owner of "what the Settings screen shows" —
+ * it just no longer owns the storage keys behind it. */
+export const parseSettings = parseTenantSettings;
 
 export type SettingsView = {
   tenant: {
@@ -190,13 +174,17 @@ export async function patchSettings(
   }
   if (errors.length > 0) return { ok: false, errors };
 
-  const jsonPatch: Record<string, unknown> = {};
-  if (patch.senderIdentityLine !== undefined) jsonPatch['senderIdentityLine'] = patch.senderIdentityLine.trim();
-  if (patch.commercialLabel !== undefined) jsonPatch['commercialLabel'] = patch.commercialLabel;
-  if (patch.unsubscribeIntro !== undefined) jsonPatch['unsubscribeIntro'] = patch.unsubscribeIntro.trim();
+  // QA-01: the fields the API accepts (camelCase, trimmed) are handed to `tenantSettingsPatch` —
+  // the ONE function that knows which jsonb key each one is stored under. This file never spells
+  // out a storage key again.
+  const apiPatch: Partial<TenantSettingsFields> = {};
+  if (patch.senderIdentityLine !== undefined) apiPatch.senderIdentityLine = patch.senderIdentityLine.trim();
+  if (patch.commercialLabel !== undefined) apiPatch.commercialLabel = patch.commercialLabel;
+  if (patch.unsubscribeIntro !== undefined) apiPatch.unsubscribeIntro = patch.unsubscribeIntro.trim();
   if (patch.welcomeText !== undefined) {
-    jsonPatch['welcomeText'] = patch.welcomeText === null ? null : patch.welcomeText.trim();
+    apiPatch.welcomeText = patch.welcomeText === null ? null : patch.welcomeText.trim();
   }
+  const jsonPatch = tenantSettingsPatch(apiPatch);
 
   await tx.query(
     `UPDATE tenants
@@ -207,10 +195,12 @@ export async function patchSettings(
 
   // §2.9: "every change writes to the audit log with actor + timestamp". The VALUES are recorded
   // too — a settings change that cannot be diffed later is not an audit trail, it is a timestamp.
+  // Logged under the API-facing (camelCase) field names, which is what an owner or support agent
+  // reading the trail actually recognises — the storage key spelling is an implementation detail.
   await audit(tx, {
     tenantId: input.tenantId, action: 'dashboard.settings_changed', decision: 'accepted',
     actorType: 'user', actorUserId: input.actorUserId, actorEmail: input.actorEmail,
-    detail: { fields: Object.keys(patch), values: { ...jsonPatch, displayName: patch.displayName } },
+    detail: { fields: Object.keys(patch), values: { ...apiPatch, displayName: patch.displayName } },
   });
 
   const view = await readSettings(tx, input.tenantId, platformMailDomain, now);

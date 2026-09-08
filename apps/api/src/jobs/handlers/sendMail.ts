@@ -13,7 +13,7 @@ import type { JobHandler } from '../worker.ts';
 import type { JobRecord } from '../queue.ts';
 import type { Db } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
-import type { OutboundMailPort } from '../../ports/types.ts';
+import type { BlobStorePort, OutboundMailPort } from '../../ports/types.ts';
 import { audit } from '../../domain/audit/log.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
 import { buildOutbound, type SendMailPayload } from '../../domain/mail/send.ts';
@@ -21,6 +21,12 @@ import { assertTemplateRules } from '../../domain/mail/templates.ts';
 
 export function sendMailHandler(deps: {
   db: Db; clock: Clock; outboundMail: OutboundMailPort; platformMailDomain: string;
+  /**
+   * The attachment lane (AC-F4) resolves its blob key here, at send time. Optional so a
+   * deployment without a blob store still boots; a payload that asks for an attachment then
+   * fails loudly rather than sending a message with the attachment silently missing.
+   */
+  blobStore?: BlobStorePort;
   /** Refuse to send a message that breaks the §4.0 rules. Off only if a template must ship broken. */
   enforceTemplateRules?: boolean;
 }): JobHandler {
@@ -34,6 +40,19 @@ export function sendMailHandler(deps: {
     if (!tenant) throw new Error(`send_mail: tenant ${payload.tenantId} no longer exists`);
 
     const message = buildOutbound(tenant, deps.platformMailDomain, payload, deps.clock);
+
+    if (payload.attachment) {
+      if (!deps.blobStore) {
+        throw new Error('send_mail: this payload carries an attachment but no blob store is composed');
+      }
+      // Fetched here rather than carried through `jobs`: the queue holds a key, not a document.
+      const content = await deps.blobStore.get({ key: payload.attachment.blobKey });
+      message.attachments = [{
+        filename: payload.attachment.filename,
+        contentType: payload.attachment.contentType,
+        content,
+      }];
+    }
 
     if (deps.enforceTemplateRules !== false) {
       const problems = assertTemplateRules({ subject: message.subject, textBody: message.textBody });

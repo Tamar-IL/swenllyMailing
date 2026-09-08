@@ -62,11 +62,26 @@ export function buildPorts(options: BuildPortsOptions): Ports {
       })
     : createFakeOutbound({ clock, scenario });
 
+  const blobStore =
+    config.providers.blob === 'fs' ? createFsBlobStore(config.blobFsRoot)
+    : config.providers.blob === 'memory' ? createFakeBlobStore({ scenario })
+    // S3 is the production choice (§3.1) and is not built in these phases. Refusing to boot is
+    // the honest behaviour: a silent fallback to the filesystem would look like it worked and
+    // lose every blob on the next deploy.
+    : (() => { throw new ConfigError('PROVIDER_BLOB=s3 is not implemented yet (architecture §3.1, Phase 5)'); })();
+
+  // The storage ports take a BlobRef — a handle — and resolve it themselves. Wiring the reader
+  // here rather than passing buffers down keeps a large file out of every intermediate frame,
+  // and keeps `domain/**` from ever holding provider bytes. Built AFTER the blob store for that
+  // reason, which is why this block moved below it.
+  const readBlob = (ref: { key: string }) => blobStore.get(ref);
+
   const privateShare = config.providers.privateShare === 'gdrive'
     ? createGDrivePrivateShare({
         clientId: config.google.clientId,
         clientSecret: config.google.clientSecret,
         refreshToken: config.google.refreshToken,
+        readBlob,
       })
     : createFakePrivateShare({ clock, scenario });
 
@@ -76,16 +91,9 @@ export function buildPorts(options: BuildPortsOptions): Ports {
         clientSecret: config.zoho.clientSecret,
         refreshToken: config.zoho.refreshToken,
         teamFolderId: config.zoho.teamFolderId,
+        readBlob,
       })
     : createFakePublicLink({ scenario });
-
-  const blobStore =
-    config.providers.blob === 'fs' ? createFsBlobStore(config.blobFsRoot)
-    : config.providers.blob === 'memory' ? createFakeBlobStore({ scenario })
-    // S3 is the production choice (§3.1) and is not built in these phases. Refusing to boot is
-    // the honest behaviour: a silent fallback to the filesystem would look like it worked and
-    // lose every blob on the next deploy.
-    : (() => { throw new ConfigError('PROVIDER_BLOB=s3 is not implemented yet (architecture §3.1, Phase 5)'); })();
 
   return { inboundMail, outboundMail, privateShare, publicLink, blobStore };
 }

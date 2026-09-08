@@ -15,6 +15,7 @@
  * codes and a configurable pattern list — never on a share count we counted ourselves
  * (`docs/lessons.md` 2026-09-07: "~350 is not a number").
  */
+import { randomUUID } from 'node:crypto';
 import type { BlobRef, ExternalRef, PrivateSharePort, StorageAccountRef } from '../../ports/types.ts';
 import {
   AuthError, NotFoundError, PermanentError, RateLimitedError, ShareQuotaExceededError, TransientError,
@@ -34,7 +35,15 @@ export type GDriveConfig = {
   clientId: string | null;
   clientSecret: string | null;
   refreshToken: string | null;
+  /**
+   * Resolve a `BlobRef` to its bytes. The port hands adapters a HANDLE, not a buffer
+   * (`ports/types.ts`), so the adapter that actually needs the bytes is the one that reads them
+   * — and nothing upstream has to hold a large file in memory to pass it along. Composed in
+   * `composition.ts`; absent means `upload` refuses rather than inventing an empty file.
+   */
+  readBlob?: (ref: BlobRef) => Promise<Buffer>;
   baseUrl?: string;
+  uploadUrl?: string;
   tokenUrl?: string;
   sharePatterns?: RegExp[];
 };
@@ -43,7 +52,7 @@ type DriveError = { error?: { code?: number; message?: string; errors?: { reason
 
 export function createGDrivePrivateShare(config: GDriveConfig): PrivateSharePort {
   const baseUrl = config.baseUrl ?? 'https://www.googleapis.com/drive/v3';
-  const uploadUrl = 'https://www.googleapis.com/upload/drive/v3';
+  const uploadUrl = config.uploadUrl ?? 'https://www.googleapis.com/upload/drive/v3';
   const tokenUrl = config.tokenUrl ?? 'https://oauth2.googleapis.com/token';
   const patterns = config.sharePatterns ?? SHARE_QUOTA_PATTERNS;
 
@@ -98,13 +107,55 @@ export function createGDrivePrivateShare(config: GDriveConfig): PrivateSharePort
   return {
     provider: 'gdrive',
 
-    async upload(_input: { blob: BlobRef; name: string; folder: string; account: StorageAccountRef }) {
-      // Phase 5 (files & lanes) wires the blob bytes through the documented
-      // `uploadType=multipart` shape. There are no credentials to exercise it here, and an
-      // adapter that returned a plausible ExternalRef without a real API response would be
-      // exactly the "silently wrong success" this codebase is built against.
-      await token();
-      throw new PermanentError('gdrive', 'files.create upload is wired in Phase 5; not implemented here');
+    /**
+     * `files.create` with `uploadType=multipart` — the documented shape for "metadata + bytes in
+     * one request" (`research/05 §1`). UNVERIFIED against a live account: there are no
+     * credentials in this environment, so what is asserted below is that the REQUEST we build
+     * matches the documented shape, never that Google accepted it. Phase 9 re-records it.
+     *
+     * `drive.file` is sufficient for this call precisely because we are CREATING the file
+     * (ADV1): the scope grants access to files the app itself created, which is every file this
+     * adapter will ever copy, share or delete.
+     */
+    async upload(input: { blob: BlobRef; name: string; folder: string; account: StorageAccountRef }) {
+      if (!config.readBlob) {
+        throw new PermanentError('gdrive', 'the gdrive adapter was composed without a blob reader');
+      }
+      const bearer = await token();
+      const bytes = await config.readBlob(input.blob);
+
+      // The parent is the storage ACCOUNT's root folder — resolved per account row (ADV4), never
+      // from a global env var read down here.
+      const metadata = {
+        name: input.name,
+        ...(input.account.rootFolderId ? { parents: [input.account.rootFolderId] } : {}),
+        // Drive has no folder-per-tenant requirement of its own; the path is carried as an app
+        // property so a human auditing the central account can see whose file this is.
+        appProperties: { swenllyFolder: input.folder },
+      };
+
+      const boundary = `swenlly-${randomUUID()}`;
+      const body = Buffer.concat([
+        Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`, 'utf8'),
+        Buffer.from(JSON.stringify(metadata), 'utf8'),
+        Buffer.from(`\r\n--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`, 'utf8'),
+        bytes,
+        Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8'),
+      ]);
+
+      const res = await fetch(`${uploadUrl}/files?uploadType=multipart&supportsAllDrives=true`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${bearer}`,
+          'content-type': `multipart/related; boundary=${boundary}`,
+        },
+        body: new Blob([body as unknown as ArrayBuffer]),
+      }).catch((cause: unknown) => { throw new TransientError('gdrive', `files.create failed: ${String(cause)}`); });
+
+      if (!res.ok) await fail(res, 'files.create');
+      const json = (await res.json()) as { id?: string };
+      if (!json.id) throw new PermanentError('gdrive', 'files.create returned no id');
+      return { storageAccountId: input.account.id, externalId: json.id };
     },
 
     async copy(ref: ExternalRef, name: string) {

@@ -1,0 +1,210 @@
+/**
+ * apps/api/src/http/kernel.ts — how a dashboard request becomes a tenant-scoped transaction.
+ *
+ * Every `/api/**` route in this application is declared as data (a `DashboardRoute`) and
+ * registered by one function. That is not tidiness; it is what makes the AC-D2 gate possible:
+ * `test/acceptance/AC-D2.tenant-isolation.test.ts` walks the manifest and drives EVERY route
+ * carrying a resource id with tenant A's session against tenant B's id. A route that is
+ * registered without appearing in the manifest fails `test/arch/routes.test.ts`, so a new
+ * endpoint cannot quietly escape the isolation test.
+ *
+ * THE PIPELINE, in order, and the order is the security property:
+ *
+ *   1. CSRF        state-changing verbs require `X-Swenlly-CSRF`; with a session it must MATCH.
+ *   2. session     cookie → `sessions` → `users` → `tenant_members` → tenant_id.
+ *   3. withTenant  every handler runs inside it. There is no other way to reach tenant data.
+ *
+ * **A tenant id never comes from the request.** Not from a body, not from a query string, not
+ * from a header. `ctx.tenant()` closes over the id the SESSION resolved to, and handlers are
+ * given no way to name a different one. That is why a cross-tenant probe returns 404 rather than
+ * 403: the row is not hidden by a check the handler performs, it is invisible to the transaction
+ * the handler runs in (architecture §5). A 403 would confirm the id exists.
+ */
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { AppServer } from './server.ts';
+import type { Config } from '../config.ts';
+import type { Db, Tx } from '../db/pool.ts';
+import type { Clock } from '../lib/clock.ts';
+import type { Logger } from '../lib/logger.ts';
+import type { Queue } from '../jobs/queue.ts';
+import type { Ports } from '../ports/types.ts';
+import { AppError } from '../lib/errors.ts';
+import { resolveSession, type AuthPrincipal } from '../domain/auth/identity.ts';
+import { sessionKey as hashSession } from '../lib/secrets.ts';
+import type { FileDeliveryHook } from '../domain/dashboard/inbound.ts';
+import { csrfTokenFor, readCookie, SESSION_COOKIE } from './cookies.ts';
+
+export class HttpError extends AppError {
+  readonly status: number;
+  constructor(status: number, code: string, message: string, detail: Record<string, unknown> = {}) {
+    super(code, message, detail);
+    this.status = status;
+  }
+}
+
+export const notFound = (what = 'resource') => new HttpError(404, 'not_found', `no such ${what}`);
+export const badRequest = (message: string, detail: Record<string, unknown> = {}) =>
+  new HttpError(400, 'bad_request', message, detail);
+export const unauthorized = () => new HttpError(401, 'unauthorized', 'sign in required');
+
+export type DashboardDeps = {
+  config: Config;
+  db: Db;
+  clock: Clock;
+  logger: Logger;
+  queue: Queue;
+  ports: Ports;
+  /**
+   * Phase 6's file delivery, injected when it exists. See
+   * `domain/dashboard/inbound.ts` → `FileDeliveryHook`: without it, approving a queued request
+   * upgrades the trust basis and says so, rather than claiming a send that did not happen.
+   */
+  deliverFileRequest?: FileDeliveryHook;
+};
+
+export type Ctx = {
+  deps: DashboardDeps;
+  principal: AuthPrincipal;
+  request: FastifyRequest;
+  reply: FastifyReply;
+  now: Date;
+  params: Record<string, string>;
+  query: Record<string, string | string[] | undefined>;
+  body: Record<string, unknown>;
+  /** The ONLY door to tenant data. Scoped to the session's tenant; takes no tenant argument. */
+  tenant: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>;
+};
+
+/** A route that does not require a session (login, reset). `principal` is null. */
+export type PublicCtx = Omit<Ctx, 'principal' | 'tenant'> & { principal: AuthPrincipal | null };
+
+export type ResourceKind = 'subscriber' | 'broadcast' | 'file' | 'file_request' | 'audit';
+
+export type DashboardRoute = {
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  url: string;
+  auth: 'session';
+  /**
+   * The path parameter naming a tenant-scoped row, and what kind it is. Both are read by the
+   * AC-D2 test, which uses `resource` to look up an id belonging to the OTHER tenant.
+   */
+  resourceParam?: string;
+  resource?: ResourceKind;
+  handler: (ctx: Ctx) => Promise<unknown>;
+};
+
+export type PublicRoute = {
+  method: 'GET' | 'POST';
+  url: string;
+  auth: 'public';
+  handler: (ctx: PublicCtx) => Promise<unknown>;
+};
+
+export type AnyRoute = DashboardRoute | PublicRoute;
+
+const asRecord = (v: unknown): Record<string, unknown> =>
+  (v !== null && typeof v === 'object' && !Array.isArray(v)) ? v as Record<string, unknown> : {};
+
+/**
+ * Fastify is configured (server.ts) to hand every content type through as a Buffer, because the
+ * inbound webhook must see raw bytes before anything parses them. The dashboard therefore parses
+ * its own JSON — with an explicit size ceiling, since a body this size is already a bug.
+ */
+function parseJsonBody(request: FastifyRequest): Record<string, unknown> {
+  const raw = request.body;
+  if (raw === undefined || raw === null) return {};
+  if (Buffer.isBuffer(raw)) {
+    if (raw.length === 0) return {};
+    if (raw.length > 1_000_000) throw badRequest('request body too large');
+    try {
+      return asRecord(JSON.parse(raw.toString('utf8')));
+    } catch {
+      throw badRequest('request body must be JSON');
+    }
+  }
+  return asRecord(raw);
+}
+
+export const CSRF_HEADER = 'x-swenlly-csrf';
+
+/**
+ * CSRF, architecture §7.1: `SameSite=Lax` plus a header a cross-site form cannot set.
+ *
+ * Two tiers, and the weaker one is deliberate. A request WITH a session must present the token
+ * derived from that session, so a leaked-cookie-plus-forged-form attack fails. Login and reset
+ * have no session yet, so there is no token to match; they require the header to be PRESENT,
+ * which is still enough — an HTML form cannot set a custom header at all, and a cross-origin
+ * `fetch` that tries is stopped by the preflight this server never answers (no CORS plugin is
+ * registered, on purpose). That closes login-CSRF without inventing a pre-session token store.
+ */
+function checkCsrf(request: FastifyRequest, sessionKey: string | null, secret: string): void {
+  if (request.method === 'GET' || request.method === 'HEAD' || request.method === 'OPTIONS') return;
+  const given = request.headers[CSRF_HEADER];
+  const token = Array.isArray(given) ? given[0] : given;
+  if (!token || token.length === 0) {
+    throw new HttpError(403, 'csrf_missing', 'missing CSRF header');
+  }
+  if (sessionKey && token !== csrfTokenFor(sessionKey, secret)) {
+    throw new HttpError(403, 'csrf_invalid', 'invalid CSRF token');
+  }
+}
+
+export function registerRoutes(app: AppServer, deps: DashboardDeps, routes: readonly AnyRoute[]): void {
+  for (const route of routes) {
+    app.route({
+      method: route.method,
+      url: route.url,
+      handler: async (request: FastifyRequest, reply: FastifyReply) => {
+        const now = deps.clock.now();
+        try {
+          const rawSessionId = readCookie(request.headers.cookie, SESSION_COOKIE(deps.config));
+          const principal = rawSessionId
+            ? await resolveSession(deps.db, hashSession(rawSessionId), now)
+            : null;
+
+          checkCsrf(request, principal?.sessionKey ?? null, deps.config.sessionSecret);
+
+          const base = {
+            deps, request, reply, now,
+            params: (request.params ?? {}) as Record<string, string>,
+            query: (request.query ?? {}) as Record<string, string | string[] | undefined>,
+            body: parseJsonBody(request),
+          };
+
+          if (route.auth === 'public') {
+            const result = await route.handler({ ...base, principal });
+            return reply.send(result ?? { ok: true });
+          }
+
+          if (!principal) throw unauthorized();
+
+          const ctx: Ctx = {
+            ...base,
+            principal,
+            tenant: (fn) => deps.db.withTenant(principal.tenantId, fn),
+          };
+          const result = await route.handler(ctx);
+          return reply.send(result ?? { ok: true });
+        } catch (err) {
+          return sendError(deps.logger, reply, err, route.url);
+        }
+      },
+    });
+  }
+}
+
+/**
+ * One error shape for the whole API, and one rule: an unexpected error is a 500 with NO detail.
+ * A stack trace or a Postgres message in a response body is a free map of the schema, and the
+ * error text of a constraint violation names columns. Everything deliberate is an `HttpError`
+ * and says exactly what it means.
+ */
+function sendError(logger: Logger, reply: FastifyReply, err: unknown, route: string) {
+  if (err instanceof HttpError) {
+    return reply.code(err.status).send({ error: err.code, message: err.message, ...err.detail });
+  }
+  logger.error({
+    route, err: err instanceof Error ? `${err.name}: ${err.message}` : String(err),
+  }, 'api.unhandled');
+  return reply.code(500).send({ error: 'internal_error' });
+}

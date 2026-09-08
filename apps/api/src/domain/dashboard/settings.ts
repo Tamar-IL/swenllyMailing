@@ -1,0 +1,319 @@
+/**
+ * apps/api/src/domain/dashboard/settings.ts — UX §2.9, and the two things it is NOT allowed to do.
+ *
+ * **Not allowed #1 — consent mode (decision D8).** §2.9B designs a radio group that switches a
+ * customer to single opt-in. D8 overrules it: for the MVP that change is SUPPORT-ASSISTED, not
+ * self-serve, because a one-click path to the largest liability in the product (₪1,000 per
+ * message) does not need to exist in month one. The mode is still recorded and displayed, which
+ * is all AC-S6 actually requires ("the active mode is recorded per customer and shown in the
+ * dashboard"). This is not enforced by politeness: `tenants_guard_consent_mode` (migration 0002)
+ * raises `42501` for `swenlly_app`, so even a bug in this file cannot weaken a customer's
+ * consent mode. `readSettings` returns `consentModeEditable: false` so the UI can render the
+ * current mode and a support note instead of a dead control.
+ *
+ * **Not allowed #2 — an unverified reply-to.** §2.9A requires an emailed code before
+ * `tenants.owner_email` moves. `requestReplyToChange` stores the PROPOSED address and mails a
+ * code to it; only `confirmReplyToChange` writes the tenant row. A typo can therefore fail to
+ * verify, but it can never silently point every recipient reply at a stranger's mailbox.
+ *
+ * The unsubscribe wording (§2.9C) has the same shape of guarantee, reached differently: rather
+ * than storing the owner's full text and validating that they did not delete the mandatory core,
+ * only the wording AROUND the core is stored at all. There is nothing to validate because there
+ * is nothing to remove — `UNSUBSCRIBE_CORE` is a constant the renderer always emits.
+ */
+import type { Tx } from '../../db/pool.ts';
+import type { Queue } from '../../jobs/queue.ts';
+import { audit } from '../audit/log.ts';
+import { codeHash, digestsMatch, isCodeShaped, mintCode } from '../../lib/secrets.ts';
+
+/** Owner-editable settings, all inside `tenants.settings` (jsonb). Absent keys use the defaults. */
+export type TenantSettings = {
+  /** §2.9A `פרטי הזיהוי שיופיעו בתחתית כל דיוור`. Required before a broadcast may be sent (L-10, AC-B6). */
+  senderIdentityLine: string;
+  /** §2.9A `סימון הודעות פרסומיות`. On by default; AC-B6 / Amendment 40. */
+  commercialLabel: boolean;
+  /** §2.9C — the owner's wording placed BEFORE the locked core. */
+  unsubscribeIntro: string;
+  /** §4.2's `{ownerWelcomeText}`, capped as the designer specified. */
+  welcomeText: string | null;
+};
+
+export const WELCOME_TEXT_MAX = 400;
+export const SENDER_IDENTITY_MAX = 200;
+export const UNSUBSCRIBE_INTRO_MAX = 300;
+
+/**
+ * The mandatory core of the footer's removal instruction (§4.8). It is a constant, not a
+ * default: the owner never receives it as editable text, so it cannot be reworded away.
+ * `{unsubscribeAddress}` is filled per recipient by the broadcast renderer (F1: the token is
+ * per-recipient, so an unsubscribe needs no matching and cannot be ambiguous).
+ */
+export const UNSUBSCRIBE_CORE = [
+  'להסרה מהרשימה, שלחו מייל ריק לכתובת:',
+  '{unsubscribeAddress}',
+  'ההסרה מיידית ואוטומטית. אין צורך לכתוב דבר בגוף ההודעה.',
+].join('\n');
+
+const DEFAULTS: TenantSettings = {
+  senderIdentityLine: '',
+  commercialLabel: true,
+  unsubscribeIntro: '',
+  welcomeText: null,
+};
+
+const str = (v: unknown, fallback: string): string => (typeof v === 'string' ? v : fallback);
+
+export function parseSettings(raw: Record<string, unknown> | null | undefined): TenantSettings {
+  const s = raw ?? {};
+  return {
+    senderIdentityLine: str(s['senderIdentityLine'], DEFAULTS.senderIdentityLine),
+    commercialLabel: typeof s['commercialLabel'] === 'boolean' ? s['commercialLabel'] : DEFAULTS.commercialLabel,
+    unsubscribeIntro: str(s['unsubscribeIntro'], DEFAULTS.unsubscribeIntro),
+    welcomeText: typeof s['welcomeText'] === 'string' ? s['welcomeText'] : null,
+  };
+}
+
+export type SettingsView = {
+  tenant: {
+    id: string; slug: string; displayName: string; ownerEmail: string;
+    consentMode: 'double_opt_in' | 'single_opt_in';
+    unknownRequesterPolicy: 'confirm' | 'allow';
+  };
+  settings: TenantSettings;
+  /** D8. Always false in the MVP; the UI renders the current mode plus the support note. */
+  consentModeEditable: false;
+  /** The unsubscribe core, sent to the client so the preview shows the real footer. */
+  unsubscribeCore: string;
+  /** §2.9E — the tenant's inbound addresses, each with its one-line purpose. */
+  addresses: { kind: 'subscribe' | 'bare'; address: string }[];
+  /** A live §2.9A reply-to challenge, if one is outstanding. Never carries the code. */
+  pendingReplyTo: { proposed: string; expiresAt: string } | null;
+  /**
+   * D9 — the daily digest is DESIGNED, NOT BUILT. Surfaced as a flag rather than omitted so the
+   * settings screen can say so honestly instead of showing a toggle that does nothing (§4.1:
+   * "never a bare disabled button" — the reason must be visible next to it).
+   */
+  notificationsAvailable: false;
+};
+
+type TenantRow = {
+  id: string; slug: string; display_name: string; owner_email: string;
+  consent_mode: string; unknown_requester_policy: string; settings: Record<string, unknown>;
+};
+
+export async function readSettings(
+  tx: Tx, tenantId: string, platformMailDomain: string, now: Date,
+): Promise<SettingsView | null> {
+  const r = await tx.query<TenantRow>(
+    `SELECT id, slug::text AS slug, display_name, owner_email::text AS owner_email,
+            consent_mode::text AS consent_mode,
+            unknown_requester_policy::text AS unknown_requester_policy, settings
+       FROM tenants WHERE id = $1`, [tenantId]);
+  const t = r.rows[0];
+  if (!t) return null;
+
+  const pending = await tx.query<{ proposed_value: string; expires_at: Date }>(
+    `SELECT proposed_value::text AS proposed_value, expires_at FROM contact_verifications
+      WHERE purpose = 'reply_to' AND used_at IS NULL AND expires_at > $1 LIMIT 1`, [now]);
+
+  return {
+    tenant: {
+      id: t.id, slug: t.slug, displayName: t.display_name, ownerEmail: t.owner_email,
+      consentMode: t.consent_mode as SettingsView['tenant']['consentMode'],
+      unknownRequesterPolicy: t.unknown_requester_policy as SettingsView['tenant']['unknownRequesterPolicy'],
+    },
+    settings: parseSettings(t.settings),
+    consentModeEditable: false,
+    unsubscribeCore: UNSUBSCRIBE_CORE,
+    addresses: [
+      { kind: 'subscribe', address: `cust-${t.slug}+subscribe@${platformMailDomain}` },
+      { kind: 'bare', address: `cust-${t.slug}@${platformMailDomain}` },
+    ],
+    pendingReplyTo: pending.rows[0]
+      ? { proposed: pending.rows[0].proposed_value, expiresAt: pending.rows[0].expires_at.toISOString() }
+      : null,
+    notificationsAvailable: false,
+  };
+}
+
+export type SettingsPatch = Partial<{
+  displayName: string;
+  senderIdentityLine: string;
+  commercialLabel: boolean;
+  unsubscribeIntro: string;
+  welcomeText: string | null;
+}>;
+
+export type PatchResult = { ok: true; settings: SettingsView } | { ok: false; errors: string[] };
+
+/**
+ * Apply the permitted edits. Validation is length-and-shape only; the WORDING is the owner's.
+ *
+ * `displayName` is the name every recipient sees in `From`, so it is trimmed and required to be
+ * non-empty — the `tenants.display_name` CHECK would reject a blank one anyway, and a constraint
+ * violation surfacing as a 500 would be a worse experience than a field error.
+ */
+export async function patchSettings(
+  tx: Tx,
+  input: { tenantId: string; patch: SettingsPatch; actorUserId: string; actorEmail: string },
+  platformMailDomain: string, now: Date,
+): Promise<PatchResult> {
+  const errors: string[] = [];
+  const patch = input.patch;
+
+  if (patch.displayName !== undefined && patch.displayName.trim() === '') {
+    errors.push('displayName: must not be empty');
+  }
+  if (patch.displayName !== undefined && patch.displayName.trim().length > 120) {
+    errors.push('displayName: at most 120 characters');
+  }
+  if (patch.senderIdentityLine !== undefined && patch.senderIdentityLine.length > SENDER_IDENTITY_MAX) {
+    errors.push(`senderIdentityLine: at most ${SENDER_IDENTITY_MAX} characters`);
+  }
+  if (patch.unsubscribeIntro !== undefined && patch.unsubscribeIntro.length > UNSUBSCRIBE_INTRO_MAX) {
+    errors.push(`unsubscribeIntro: at most ${UNSUBSCRIBE_INTRO_MAX} characters`);
+  }
+  if (patch.welcomeText != null && patch.welcomeText.length > WELCOME_TEXT_MAX) {
+    errors.push(`welcomeText: at most ${WELCOME_TEXT_MAX} characters`);
+  }
+  // A9: nothing an owner writes may introduce a link into a message we send, because a link on
+  // an unwhitelisted domain does not resolve for this audience — a "click here" in the welcome
+  // text would be a dead end printed in the owner's own name.
+  for (const [field, value] of Object.entries({
+    senderIdentityLine: patch.senderIdentityLine,
+    unsubscribeIntro: patch.unsubscribeIntro,
+    welcomeText: patch.welcomeText,
+  })) {
+    if (typeof value === 'string' && /https?:\/\//i.test(value)) {
+      errors.push(`${field}: must not contain a link (decision A9)`);
+    }
+  }
+  if (errors.length > 0) return { ok: false, errors };
+
+  const jsonPatch: Record<string, unknown> = {};
+  if (patch.senderIdentityLine !== undefined) jsonPatch['senderIdentityLine'] = patch.senderIdentityLine.trim();
+  if (patch.commercialLabel !== undefined) jsonPatch['commercialLabel'] = patch.commercialLabel;
+  if (patch.unsubscribeIntro !== undefined) jsonPatch['unsubscribeIntro'] = patch.unsubscribeIntro.trim();
+  if (patch.welcomeText !== undefined) {
+    jsonPatch['welcomeText'] = patch.welcomeText === null ? null : patch.welcomeText.trim();
+  }
+
+  await tx.query(
+    `UPDATE tenants
+        SET display_name = coalesce($2, display_name),
+            settings = settings || $3::jsonb
+      WHERE id = $1`,
+    [input.tenantId, patch.displayName?.trim() ?? null, JSON.stringify(jsonPatch)]);
+
+  // §2.9: "every change writes to the audit log with actor + timestamp". The VALUES are recorded
+  // too — a settings change that cannot be diffed later is not an audit trail, it is a timestamp.
+  await audit(tx, {
+    tenantId: input.tenantId, action: 'dashboard.settings_changed', decision: 'accepted',
+    actorType: 'user', actorUserId: input.actorUserId, actorEmail: input.actorEmail,
+    detail: { fields: Object.keys(patch), values: { ...jsonPatch, displayName: patch.displayName } },
+  });
+
+  const view = await readSettings(tx, input.tenantId, platformMailDomain, now);
+  return view ? { ok: true, settings: view } : { ok: false, errors: ['tenant vanished mid-update'] };
+}
+
+// ---------------------------------------------------------------------------------------------
+// §2.9A — the reply-to address, behind an emailed code
+// ---------------------------------------------------------------------------------------------
+
+export const REPLY_TO_CODE_TTL_MINUTES = 10;
+export const REPLY_TO_MAX_ATTEMPTS = 5;
+
+export type ReplyToRequestResult =
+  | { ok: true; proposed: string; expiresAt: Date }
+  | { ok: false; reason: 'invalid_address' | 'unchanged' };
+
+/**
+ * Start a reply-to change. Mails the code to the PROPOSED address — that is the whole control.
+ * Replaces any outstanding challenge (the partial unique index makes that structural), so the
+ * guessable space is exactly one code wide.
+ */
+export async function requestReplyToChange(
+  tx: Tx, queue: Queue,
+  input: {
+    tenantId: string; tenantName: string; currentEmail: string; proposed: string;
+    actorUserId: string; actorEmail: string; at: Date;
+  },
+): Promise<ReplyToRequestResult> {
+  const proposed = input.proposed.trim().toLowerCase();
+  // Deliberately loose: the authoritative test of an address is whether a code mailed to it comes
+  // back, and a stricter regex here would reject valid addresses this market actually uses.
+  if (!/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(proposed)) return { ok: false, reason: 'invalid_address' };
+  if (proposed === input.currentEmail.trim().toLowerCase()) return { ok: false, reason: 'unchanged' };
+
+  await tx.query(
+    `UPDATE contact_verifications SET used_at = $2
+      WHERE tenant_id = $1 AND purpose = 'reply_to' AND used_at IS NULL`,
+    [input.tenantId, input.at]);
+
+  const code = mintCode();
+  const expiresAt = new Date(input.at.getTime() + REPLY_TO_CODE_TTL_MINUTES * 60_000);
+  await tx.query(
+    `INSERT INTO contact_verifications (tenant_id, purpose, proposed_value, code_hash, requested_by, expires_at)
+     VALUES ($1,'reply_to',$2::citext,$3,$4,$5)`,
+    [input.tenantId, proposed, codeHash(code), input.actorUserId, expiresAt]);
+
+  await queue.enqueue(tx, {
+    kind: 'send_dashboard_mail',
+    tenantId: input.tenantId,
+    payload: {
+      templateId: 'reply_to_verification_code', to: proposed, at: input.at.toISOString(),
+      code, tenantId: input.tenantId, tenantName: input.tenantName,
+    },
+    // Two attempts, not six: a code that arrives twenty minutes late has already expired, and
+    // retrying it only mails a stranger a second time.
+    maxAttempts: 2,
+  });
+
+  await audit(tx, {
+    tenantId: input.tenantId, action: 'dashboard.reply_to_verification_requested', decision: 'accepted',
+    actorType: 'user', actorUserId: input.actorUserId, actorEmail: input.actorEmail,
+    detail: { proposed },
+  });
+
+  return { ok: true, proposed, expiresAt };
+}
+
+export type ReplyToConfirmResult =
+  | { ok: true; ownerEmail: string }
+  | { ok: false; reason: 'invalid_code' | 'no_pending_change' };
+
+export async function confirmReplyToChange(
+  tx: Tx,
+  input: { tenantId: string; code: string; actorUserId: string; actorEmail: string; at: Date },
+): Promise<ReplyToConfirmResult> {
+  if (!isCodeShaped(input.code)) return { ok: false, reason: 'invalid_code' };
+
+  const r = await tx.query<{ id: string; proposed_value: string; code_hash: string; attempts: number }>(
+    `SELECT id, proposed_value::text AS proposed_value, code_hash, attempts
+       FROM contact_verifications
+      WHERE tenant_id = $1 AND purpose = 'reply_to' AND used_at IS NULL AND expires_at > $2`,
+    [input.tenantId, input.at]);
+  const row = r.rows[0];
+  if (!row) return { ok: false, reason: 'no_pending_change' };
+
+  if (row.attempts >= REPLY_TO_MAX_ATTEMPTS) {
+    await tx.query(`UPDATE contact_verifications SET used_at = $2 WHERE id = $1`, [row.id, input.at]);
+    return { ok: false, reason: 'invalid_code' };
+  }
+  if (!digestsMatch(codeHash(input.code), row.code_hash)) {
+    await tx.query(`UPDATE contact_verifications SET attempts = attempts + 1 WHERE id = $1`, [row.id]);
+    return { ok: false, reason: 'invalid_code' };
+  }
+
+  await tx.query(`UPDATE contact_verifications SET used_at = $2 WHERE id = $1`, [row.id, input.at]);
+  await tx.query(`UPDATE tenants SET owner_email = $2::citext WHERE id = $1`,
+    [input.tenantId, row.proposed_value]);
+  await audit(tx, {
+    tenantId: input.tenantId, action: 'dashboard.reply_to_verified', decision: 'granted',
+    actorType: 'user', actorUserId: input.actorUserId, actorEmail: input.actorEmail,
+    detail: { ownerEmail: row.proposed_value },
+  });
+
+  return { ok: true, ownerEmail: row.proposed_value };
+}

@@ -32,6 +32,21 @@ export function createServer(options: ServerOptions) {
     trustProxy: true,
   });
 
+  /**
+   * Every route the instance ends up serving, collected as it is registered.
+   *
+   * `printRoutes()` renders a radix TREE — a child row prints only the suffix its parent did not
+   * — so reconstructing full paths from it means re-implementing the tree walk in a regex, and
+   * getting that subtly wrong would weaken the AC-D2 gate silently rather than loudly.
+   * `apps/api/test/arch/routes.test.ts` compares this list against the route manifest, so the
+   * accuracy of that comparison is the reason this array exists in production code.
+   */
+  const registeredRoutes: { method: string; url: string }[] = [];
+  app.addHook('onRoute', (route) => {
+    const methods = Array.isArray(route.method) ? route.method : [route.method];
+    for (const method of methods) registeredRoutes.push({ method, url: route.url });
+  });
+
   const asBuffer = (
     _req: unknown, body: Buffer, done: (err: Error | null, result?: unknown) => void,
   ): void => { done(null, body); };
@@ -44,7 +59,7 @@ export function createServer(options: ServerOptions) {
 
   app.get('/healthz', async () => ({ ok: true }));
 
-  return app;
+  return Object.assign(app, { registeredRoutes });
 }
 
 /**

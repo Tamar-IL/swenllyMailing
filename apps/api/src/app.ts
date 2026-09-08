@@ -22,8 +22,13 @@ import {
 } from './jobs/handlers/purge.ts';
 import { createServer, type AppServer } from './http/server.ts';
 import { registerInboundWebhook } from './http/routes/webhooks.inbound.ts';
+import { registerRoutes } from './http/kernel.ts';
+import { API_ROUTES } from './http/routes.manifest.ts';
+import { registerWebapp } from './http/routes/webapp.ts';
+import { sendDashboardMailHandler } from './jobs/handlers/sendDashboardMail.ts';
 import type { PipelineDeps } from './domain/inbound/pipeline.ts';
 import { hostname } from 'node:os';
+import { resolve } from 'node:path';
 
 export type App = {
   config: Config;
@@ -49,6 +54,14 @@ export type CreateAppOptions = {
   logger?: Logger;
 };
 
+/**
+ * `apps/web/dist`, resolved from this file rather than from `process.cwd()`: the process is
+ * started from the repo root in development and from wherever the container's WORKDIR is in
+ * production, and a relative asset root that depends on the working directory is a deploy that
+ * works on one machine.
+ */
+const webRoot = resolve(import.meta.dirname, '../../web/dist');
+
 export function createApp(options: CreateAppOptions): App {
   const { config, db, ports } = options;
   const clock = options.clock ?? systemClock;
@@ -72,6 +85,10 @@ export function createApp(options: CreateAppOptions): App {
     send_mail: sendMailHandler({
       db, clock, outboundMail: ports.outboundMail, platformMailDomain: config.platformMailDomain,
     }),
+    // Platform-to-owner mail: the link-free reset and reply-to verification codes (Phase 3).
+    send_dashboard_mail: sendDashboardMailHandler({
+      db, clock, outboundMail: ports.outboundMail, platformMailDomain: config.platformMailDomain,
+    }),
     purge_pending_subscribers: purgePendingSubscribersHandler({ db, logger }),
     purge_raw_inbound: purgeRawInboundHandler({ db, logger }),
     purge_webhook_nonces: purgeWebhookNoncesHandler({ db, logger }),
@@ -93,12 +110,21 @@ export function createApp(options: CreateAppOptions): App {
     rawInboundTtlDays: config.limits.rawInboundTtlDays,
   });
 
+  // The dashboard API. Every entry comes from the manifest, which is what makes the AC-D2
+  // isolation test table-driven and what makes `test/arch/routes.test.ts` able to fail the build
+  // on a route registered anywhere else (architecture §5, §8).
+  registerRoutes(http, { config, db, clock, logger, queue, ports }, API_ROUTES);
+
   return {
     config, db, ports, clock, logger, queue, worker, http, pipeline,
     inboundWebhookPath: `/hooks/inbound/${config.inbound.webhookPathSecret}`,
 
     async listen() {
       if (config.role === 'web' || config.role === 'both') {
+        // Registered here rather than at build time: `createApp` is called by every test, and a
+        // catch-all route that swallows unmatched paths would change what an API test observes.
+        // A listening process is the only context where serving the SPA is the right behaviour.
+        await registerWebapp(http, { root: webRoot, logger });
         await http.listen({ port: config.port, host: '0.0.0.0' });
         logger.info({ port: config.port, role: config.role }, 'http.listening');
       }

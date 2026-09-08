@@ -19,6 +19,8 @@ import type { Clock } from '../lib/clock.ts';
 export type JobKind =
   | 'process_inbound'
   | 'send_mail'
+  /** Platform-to-owner mail: the link-free reset and verification codes (Phase 3). */
+  | 'send_dashboard_mail'
   | 'purge_pending_subscribers'
   | 'purge_raw_inbound'
   | 'purge_webhook_nonces';

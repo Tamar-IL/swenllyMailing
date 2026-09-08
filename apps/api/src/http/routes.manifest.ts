@@ -1,0 +1,24 @@
+/**
+ * apps/api/src/http/routes.manifest.ts — the single list of every `/api/**` route.
+ *
+ * Architecture §8 names this file and architecture §5 says why it exists:
+ *
+ *   > **AC-D2 specifically.** For every `GET`/`POST` route under `/api/`, drive it with tenant
+ *   > A's session against a resource id owned by tenant B and assert 404. This is a
+ *   > table-driven test over the route manifest, **so a new route without the check fails**.
+ *
+ * Two gates read this file:
+ *   - `test/acceptance/AC-D2.tenant-isolation.test.ts` drives every entry.
+ *   - `test/arch/routes.test.ts` asserts that the set of routes Fastify actually knows about is
+ *     exactly this set, so a route registered anywhere else fails the build rather than escaping
+ *     the isolation test quietly.
+ */
+import type { AnyRoute } from './kernel.ts';
+import { AUTH_ROUTES } from './routes/auth.ts';
+import { DASHBOARD_ROUTES } from './routes/dashboard.ts';
+
+export const API_ROUTES: readonly AnyRoute[] = [...AUTH_ROUTES, ...DASHBOARD_ROUTES];
+
+/** `METHOD /url` for every entry — the form the arch test compares against Fastify's own table. */
+export const routeKeys = (routes: readonly AnyRoute[] = API_ROUTES): string[] =>
+  routes.map((r) => `${r.method} ${r.url}`).sort();

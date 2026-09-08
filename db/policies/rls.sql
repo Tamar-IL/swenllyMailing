@@ -57,7 +57,10 @@ DECLARE
     'subscribers', 'consent_records', 'suppressions',
     'files', 'file_request_tokens', 'requester_allowlist', 'file_requests',
     'public_links', 'file_copies', 'file_shares', 'copy_intents',
-    'broadcasts', 'broadcast_recipients', 'delivery_events'
+    'broadcasts', 'broadcast_recipients', 'delivery_events',
+    -- 0031: the reply-to verification challenge. Tenant class, not dual: it is created by a
+    -- signed-in owner inside withTenant(), never by the pre-resolution ingest path.
+    'contact_verifications'
   ];
   -- ---- DUAL class: app sees its tenant, system sees everything --------------------------------
   dual_tables text[] := ARRAY[
@@ -135,6 +138,7 @@ GRANT SELECT, INSERT, UPDATE                 ON copy_intents         TO swenlly_
 GRANT SELECT, INSERT, UPDATE, DELETE         ON broadcasts           TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON broadcast_recipients TO swenlly_app;
 GRANT SELECT, INSERT                         ON delivery_events      TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON contact_verifications TO swenlly_app;
 GRANT SELECT                                 ON inbound_messages     TO swenlly_app;
 GRANT SELECT                                 ON inbound_quarantine   TO swenlly_app;
 GRANT SELECT, UPDATE                         ON anomalies            TO swenlly_app;

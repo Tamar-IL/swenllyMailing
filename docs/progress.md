@@ -115,3 +115,11 @@ Merged tree: 252 unit + 130 db + 254 acceptance = **636 pass, 0 fail**; `boot-ch
 stored placeholder can no longer reach a recipient as literal text. **Correction to the previous
 entry:** its boot check had been answered by a stray process on the default port — the script's own
 server was crashing on a missing secret. Fixed; re-verified on an explicit port: 15/15 checks pass.
+
+## 2026-09-08 — AI red team gate: FAIL (by design — this is the gate working). 8 findings, 21 failing regression assertions now in tree
+**RT-01 CRITICAL:** the auth-results *field* path never applied the authserv-id rule, so a sender
+writing their own `authentication-results:` header (Mailgun posts every MIME header as a form field)
+bypassed the DMARC gate end to end — a spoofed From minted a subscriber and **delivered a file**.
+RT-02 HIGH: slug/intent ambiguity let an empty mail to tenant B enrol on tenant A. Trust & Safety
+is building the defenses; the acceptance lane is **red until that lands**. AppSec: green. Code review:
+approve-with-fixes (the DROP DATABASE hang explained: a swallowed permission error + a real lost epoll wakeup).

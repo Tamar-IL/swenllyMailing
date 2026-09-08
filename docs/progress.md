@@ -135,3 +135,9 @@ by an operator in production, never defaulted. RT-02: reserved intent words (006
 resolution + ambiguous parses dropped and audited. Pre-auth metering, normalized sender scopes, a
 quarantine ceiling, per-file (not tenant-wide) confirm trust, sender-bound unsubscribe tokens, one
 clock for the nonce window (0061). Unit 262 · DB 139 · acceptance 294 · web 112.
+
+## 2026-09-08 — Critic gate: fix-then-ship. **Correction to the previous entry: RT-01 is NOT closed.**
+The remaining `pass` path — the provider's auth-results *field* — is the channel the red team showed
+a sender can occupy; whether Mailgun's own result is distinguishable from an injected one is a
+live-payload fact. Also fatal: the four purge jobs are scheduled by nothing (AC-S5 / §9 retention do
+not run), and no tenant onboarding exists (`ensureRoute` is called by nothing). Fix round 2 opened.

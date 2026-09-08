@@ -17,6 +17,24 @@
  *     and the schema would enforce the lie.
  *  2. **The acknowledgement is sent once and nothing follows it** (UX §4.3). A second
  *     "are you sure?" would itself be an unlawful send.
+ *
+ * AMENDMENT (2026-09-08, Trust & Safety, RT-07 — LOW-MEDIUM, `docs/review/22-red-team.md`). Two
+ * sibling controls are explicit that a token is not an identity: decision B2 ("a token can be
+ * forwarded or leaked", so a subscriber confirmation must come from the subscriber's own
+ * address) and AC-F3 (a file goes to the verified `From`, never to the token holder). This path
+ * did not apply it: given `+unsub-<token>@`, it acted on whoever the token NAMED, never
+ * comparing `input.fromAddress` — and F1 puts that token in a `mailto:` button in every
+ * broadcast footer, so it sits in the recipient's own mailbox and travels with any forward. A
+ * DMARC-verified stranger who found or was forwarded that token could unsubscribe someone else
+ * and have the platform mail THEM an acknowledgement they never asked for.
+ *
+ * The fix: whenever a token names a row (`input.token !== null`), the row only acts when the
+ * DMARC-verified `From` is the address the token belongs to; a mismatch is audited and IGNORED —
+ * no state change, no reply to the stranger, no mail to the victim. The single exception is the
+ * `one_click` source (RFC 8058, `unsubscribe.oneclick.ts`): that is an unauthenticated HTTP POST
+ * with no `From` to check at all, a DIFFERENT, already-reasoned risk acceptance (decision E3,
+ * blast radius "one person stops receiving mail"). D5 — unsubscribe intent honoured on every
+ * tenant address — is unchanged for the subscriber's OWN verified address, token or no token.
  */
 import type { Tx } from '../../db/pool.ts';
 import { audit } from '../audit/log.ts';
@@ -46,7 +64,8 @@ export type UnsubscribeInput = {
 export type UnsubscribeOutcome =
   | { kind: 'unsubscribed'; subscriberId: string }
   | { kind: 'already_unsubscribed'; subscriberId: string }
-  | { kind: 'unknown' };
+  | { kind: 'unknown' }
+  | { kind: 'token_sender_mismatch'; subscriberId: string };
 
 export async function handleUnsubscribe(
   tx: Tx, queue: Queue, input: UnsubscribeInput,
@@ -67,6 +86,22 @@ export async function handleUnsubscribe(
       detail: { source: input.source, hadToken: input.token !== null },
     });
     return { kind: 'unknown' };
+  }
+
+  // RT-07: a token identifies a ROW, never a person. `one_click` (RFC 8058) is the one path with
+  // no `From` to check at all — a separate, already-accepted risk (E3) — everything else that
+  // arrived with a token must be acted on ONLY by the address it belongs to.
+  if (input.token && input.source !== 'one_click'
+      && subscriber.email.toLowerCase() !== input.fromAddress.trim().toLowerCase()) {
+    await audit(tx, {
+      tenantId: tenant.id, action: 'unsubscribe.token_sender_mismatch', decision: 'denied',
+      actorType: 'inbound', actorEmail: input.fromAddress, dmarcResult: input.dmarc,
+      subscriberId: subscriber.id, inboundMessageId: input.inboundMessageId,
+      detail: { source: input.source, reason: 'a token names a row, not the person acting on it' },
+    });
+    // NO state change, NO reply to the stranger, NO mail to the victim — the token's owner asked
+    // for nothing here; the stranger holding it is not entitled to an answer either way.
+    return { kind: 'token_sender_mismatch', subscriberId: subscriber.id };
   }
 
   if (subscriber.status === 'UNSUBSCRIBED') {

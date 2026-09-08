@@ -84,3 +84,45 @@ describe('RT-04: spoofed mail is unmetered, and floods the owner\'s dashboard', 
       + '`audit_log` has no `purge_after` and no retention sweep');
   });
 });
+
+// Extra negative case, beyond the red team's own suite (trust-safety-engineer, RT-04): the
+// pre-auth METER above is keyed on the claimed sender's DOMAIN, so an attacker who varies the
+// domain per message (not just the local part) defeats it — every domain is fresh, every message
+// passes the meter. The per-tenant-per-hour CEILING on the quarantine write itself is the
+// complementary control that does not care how the attacker varies their claimed identity.
+describe('RT-04 (extra): a domain-varying attacker still hits the per-tenant quarantine ceiling', () => {
+  let t: TestApp; let shop: TestTenant;
+  const CEILING = 6;
+  const FLOOD2 = 20;
+
+  before(async () => {
+    assert.ok(clusterIsUp(), 'the PostgreSQL cluster must be running: bash scripts/db-up.sh');
+    t = await createTestApp({
+      label: 'rt04b',
+      env: {
+        // Generous enough that the domain-keyed pre-auth meter never fires on its own here —
+        // this test isolates the CEILING, not the domain meter already proven above.
+        RATE_LIMIT_TENANT: '500', RATE_LIMIT_SENDER: '500', RATE_LIMIT_SENDER_TENANT: '500',
+        RATE_LIMIT_PLATFORM: '500', RATE_WINDOW_SECONDS: '3600',
+        QUARANTINE_AUDIT_CEILING: String(CEILING),
+      },
+    });
+    shop = await createTenant(t.db, 'shop');
+
+    for (let i = 0; i < FLOOD2; i++) {
+      await deliverInbound(t, {
+        to: shop.address('+subscribe'), from: `victim@evil-${i}.example`, body: 'הצטרפות',
+        messageId: `<rt04b-${i}@attacker.example>`, scenario: scenarios.dmarcFail(),
+      });
+    }
+  });
+  after(async () => { await t?.drop(); });
+
+  it('a fresh claimed domain on every message still cannot buy an unbounded number of quarantine rows', async () => {
+    const quarantines = (await auditRows(t.db, shop.id)).filter((r) => r.action === 'inbound.quarantined');
+    assert.ok(quarantines.length <= CEILING,
+      `${quarantines.length} quarantine audit rows written against a ceiling of ${CEILING} — `
+      + 'varying the claimed domain must not buy an unbounded number of permanent rows');
+    assert.ok(quarantines.length > 0, 'the ceiling must still allow SOME evidence through, not none');
+  });
+});

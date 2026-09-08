@@ -36,7 +36,7 @@ import { enqueueMail } from '../mail/send.ts';
 import { rejectionCopy, type RejectionCase } from '../mail/templates.ts';
 import { formatFileSize } from './buttons.ts';
 import {
-  findFileByRequestToken, isActiveSubscriber, isAllowlisted, type FileRow,
+  findFileByRequestToken, hasGrantedFileRequest, isActiveSubscriber, isAllowlisted, type FileRow,
 } from '../../db/repositories/files.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 
@@ -95,7 +95,7 @@ export async function handleFileRequest(
   if (file.status !== 'active') return reject(tx, queue, input, 'file_deleted', file);
 
   // ---- (2) TRUST (A3) ------------------------------------------------------------------------
-  const trust = await evaluateTrust(tx, tenant, requester);
+  const trust = await evaluateTrust(tx, tenant, requester, file.id);
 
   // UX §4.4: "שוב" re-delivers through the private-share lane instead of the attachment lane.
   // The body decides the LANE. It cannot decide the file (1) or the recipient (2).
@@ -129,11 +129,21 @@ export async function handleFileRequest(
 }
 
 /**
- * A3's ladder, strongest basis first. `policy_allow` exists only when the tenant has explicitly
- * been moved off the default — it is recorded as its own basis rather than being laundered into
+ * A3's ladder, strongest basis first.
+ *
+ * RT-06 (2026-09-08): `confirmed` is checked FIRST and is scoped to `fileId` — a prior GRANTED
+ * request for this exact file, never a tenant-wide credential. Confirming a file-request is
+ * consent about ONE named file (`file_request_confirm` interpolates `fileName`); it must cost
+ * the attacker one round trip per file, same as it costs a genuine reader one round trip per
+ * file, and it must never read as `allowlist` for a file the address was never sent and never
+ * confirmed anything about. `policy_allow` exists only when the tenant has explicitly been moved
+ * off the default — it is recorded as its own basis rather than being laundered into
  * `subscriber`, so the audit trail says exactly why a stranger was served.
  */
-export async function evaluateTrust(tx: Tx, tenant: TenantRow, requester: string): Promise<TrustBasis> {
+export async function evaluateTrust(
+  tx: Tx, tenant: TenantRow, requester: string, fileId: string,
+): Promise<TrustBasis> {
+  if (await hasGrantedFileRequest(tx, tenant.id, fileId, requester)) return 'confirmed';
   if (await isAllowlisted(tx, tenant.id, requester)) return 'allowlist';
   if (await isActiveSubscriber(tx, tenant.id, requester)) return 'subscriber';
   if (tenant.unknownRequesterPolicy === 'allow') return 'policy_allow';

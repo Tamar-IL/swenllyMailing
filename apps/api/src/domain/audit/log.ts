@@ -37,6 +37,7 @@ export type AuditAction =
   | 'consent.recorded'
   | 'unsubscribe.applied'
   | 'unsubscribe.unknown'
+  | 'unsubscribe.token_sender_mismatch'
   // files, lanes and the Sharing Engine (Phases 5-7). AC-F7 reads this namespace.
   | 'file.uploaded'
   | 'file.lane_prepared'

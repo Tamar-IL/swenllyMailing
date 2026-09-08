@@ -84,5 +84,13 @@ describe('RT-03: the owner\'s self-test can be poisoned by unauthenticated spoof
 
     assert.notEqual(view.body.status, 'blocked',
       'a spoofed message the platform correctly refused must not report the OWNER as unverifiable');
+
+    // Extra negative case, beyond the red team's own suite (trust-safety-engineer, RT-03): the
+    // flood must not be swallowed silently either — an owner being impersonated should still be
+    // told, just never by unauthenticated ROWS that can outnumber or displace the real ones.
+    assert.equal(view.body.unverifiedAttempts, FLOOD,
+      'the spoof flood must be visible as a bounded COUNT, not as narration rows');
+    assert.ok(view.body.lines.every((l) => l.step !== 'blocked'),
+      'no unauthenticated row may appear in the narration at all, not even one');
   });
 });

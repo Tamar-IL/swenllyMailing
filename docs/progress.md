@@ -128,3 +128,10 @@ approve-with-fixes (the DROP DATABASE hang explained: a swallowed permission err
 Unit 260 · DB 139 · web 112 green; acceptance 264 pass with exactly the 21 red-team assertions red
 by design. Boot check 22/22 incl. CSP/header assertions. The swallowed `DROP DATABASE` error is now
 surfaced and `swenlly_owner` holds `pg_signal_backend`; leak count 0 → 0 across a full run.
+
+## 2026-09-08 — Trust & Safety defenses merged: all eight red-team findings closed. Full suite green: 807/807
+RT-01: the authserv-id rule now applies on every auth-results path and the accepted id must be typed
+by an operator in production, never defaulted. RT-02: reserved intent words (0060) + exact-slug-first
+resolution + ambiguous parses dropped and audited. Pre-auth metering, normalized sender scopes, a
+quarantine ceiling, per-file (not tenant-wide) confirm trust, sender-bound unsubscribe tokens, one
+clock for the nonce window (0061). Unit 262 · DB 139 · acceptance 294 · web 112.

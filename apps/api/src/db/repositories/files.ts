@@ -131,6 +131,23 @@ export async function addToAllowlist(tx: Tx, tenantId: string, email: string, no
      ON CONFLICT (tenant_id, email) DO NOTHING`, [tenantId, email, note]);
 }
 
+/**
+ * RT-06 amendment (2026-09-08): "the step never repeats for them" (UX §4.6) is true FOR THAT
+ * FILE, not for the tenant's whole library — confirming one file-request is consent about that
+ * one file, not a standing credential. This checks the ONLY evidence that actually says so: a
+ * PRIOR request for this exact (tenant, file, requester) that was actually granted. See
+ * `domain/files/confirmRequest.ts` and `domain/files/request.ts`'s `evaluateTrust`.
+ */
+export async function hasGrantedFileRequest(
+  tx: Tx, tenantId: string, fileId: string, email: string,
+): Promise<boolean> {
+  const r = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM file_requests
+      WHERE tenant_id=$1 AND file_id=$2 AND requester_email=$3::citext AND state='granted'`,
+    [tenantId, fileId, email]);
+  return Number(r.rows[0]?.n ?? '0') > 0;
+}
+
 export async function isActiveSubscriber(tx: Tx, tenantId: string, email: string): Promise<boolean> {
   const r = await tx.query<{ n: string }>(
     `SELECT count(*)::text AS n FROM subscribers

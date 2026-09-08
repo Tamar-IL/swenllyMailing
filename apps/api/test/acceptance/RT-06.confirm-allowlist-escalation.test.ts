@@ -95,8 +95,12 @@ describe('RT-06: one confirmed file request becomes a standing pass to every oth
     assert.notEqual(last.state, 'granted',
       'a leaked token for a file this address never confirmed must not be served on the strength '
       + 'of a confirmation about a different file');
-    assert.deepEqual(t.outbound.to(THIEF).map((m) => m.attachments?.[0]?.filename ?? m.subject), [],
-      'and above all the second file must not be delivered');
+    // The fix's correct behaviour is A3's intended one for an unknown requester: a confirmation
+    // REQUEST goes out (it must name the file, same as test 1's mail does — that is not a leak,
+    // it is the point of the confirmation). What must never happen is the FILE itself going out
+    // unconfirmed, so the assertion is about an attachment specifically, not about mail existing.
+    assert.deepEqual(t.outbound.to(THIEF).flatMap((m) => (m.attachments ?? []).map((a) => a.filename)), [],
+      'and above all the second file must not be delivered as an attachment');
   });
 
   it('the audit trail should not be able to say `allowlist` for an address that only ever confirmed one file', async () => {
@@ -104,5 +108,25 @@ describe('RT-06: one confirmed file request becomes a standing pass to every oth
     assert.notEqual(last.trustBasis, 'allowlist',
       'A3 records WHY a stranger was served; a per-file `confirmed` must not be laundered into a '
       + 'tenant-wide standing basis');
+  });
+
+  // Extra negative case, beyond the red team's own suite (trust-safety-engineer, RT-06): the fix
+  // must not overcorrect into "every re-request re-confirms forever" — UX §4.6's promise ("the
+  // step never repeats for them") must still hold for the SAME file, just not for every OTHER
+  // one. The per-file scoping is the point, not a side effect of removing trust altogether.
+  it('a SECOND request for the SAME already-confirmed file is served without asking again', async () => {
+    t.outbound.reset();
+    await deliverInbound(t, {
+      to: shop.address(`+file-${pricelist.requestToken}`), from: THIEF, body: '',
+      messageId: '<rt06-ask-again@evil.example>',
+    });
+    const last = (await fileRequests(t.db, shop.id)).at(-1)!;
+    assert.equal(last.fileId, pricelist.file.id);
+    assert.equal(last.trustBasis, 'confirmed',
+      'the SAME file, previously confirmed, must be recognised without a fresh round trip');
+    assert.equal(last.state, 'granted');
+    assert.equal(
+      t.outbound.to(THIEF).flatMap((m) => (m.attachments ?? []).map((a) => a.filename)).length, 1,
+      'and the file itself must actually be delivered this time, not merely re-asked for');
   });
 });

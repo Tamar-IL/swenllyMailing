@@ -6,6 +6,7 @@
  */
 import type { JobHandler } from '../worker.ts';
 import type { Db } from '../../db/pool.ts';
+import type { Clock } from '../../lib/clock.ts';
 import type { Logger } from '../../lib/logger.ts';
 import {
   purgeAllTenants, purgeOutboundSendsAllTenants, purgeRawInbound, purgeWebhookNonces,
@@ -40,9 +41,16 @@ export function purgeOutboundSendsHandler(deps: { db: Db; logger: Logger; ttlDay
   };
 }
 
-export function purgeWebhookNoncesHandler(deps: { db: Db; logger: Logger }): JobHandler {
+/**
+ * RT-08: `at` is REQUIRED here — the whole point of this amendment is that the scheduled sweep
+ * measures elapsed time on the SAME clock `claimNonce` wrote `seen_at` from, so the two can never
+ * disagree about "now" for the path that actually runs in production.
+ */
+export function purgeWebhookNoncesHandler(
+  deps: { db: Db; logger: Logger; clock: Clock; retentionSeconds: number },
+): JobHandler {
   return async () => {
-    const n = await deps.db.withSystem((tx) => purgeWebhookNonces(tx));
+    const n = await deps.db.withSystem((tx) => purgeWebhookNonces(tx, deps.clock.now(), deps.retentionSeconds));
     deps.logger.debug({ purged: n }, 'purge.webhook_nonces');
   };
 }

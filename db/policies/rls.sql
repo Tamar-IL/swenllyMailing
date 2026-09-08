@@ -49,7 +49,9 @@ GRANT EXECUTE ON FUNCTION purge_expired_consent_records()       TO swenlly_app;
 -- 0040 (E4). Tenant-scoped for the same reason the consent purge is: it joins consent_records.
 GRANT EXECUTE ON FUNCTION purge_expired_outbound_sends(interval) TO swenlly_app;
 GRANT EXECUTE ON FUNCTION purge_expired_raw_inbound()           TO swenlly_system;
-GRANT EXECUTE ON FUNCTION purge_expired_webhook_nonces()        TO swenlly_system;
+-- RT-08: the function now takes (p_now, p_retention_seconds), both defaulted — grant covers the
+-- real signature; a bare `purge_expired_webhook_nonces()` call still resolves via the defaults.
+GRANT EXECUTE ON FUNCTION purge_expired_webhook_nonces(timestamptz, integer) TO swenlly_system;
 GRANT EXECUTE ON FUNCTION purge_old_rate_counters(interval)     TO swenlly_system;
 
 DO $rls$

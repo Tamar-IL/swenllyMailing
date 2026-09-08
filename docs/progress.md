@@ -141,3 +141,9 @@ The remaining `pass` path — the provider's auth-results *field* — is the cha
 a sender can occupy; whether Mailgun's own result is distinguishable from an injected one is a
 live-payload fact. Also fatal: the four purge jobs are scheduled by nothing (AC-S5 / §9 retention do
 not run), and no tenant onboarding exists (`ensureRoute` is called by nothing). Fix round 2 opened.
+
+## 2026-09-08 — Red team pass 2: FAIL. Five of eight fixes hold; three introduced new defects, two worse than the original
+RT2-01: if Mailgun supplies both an A-R field and header (the RFC-normal shape), **100% of legitimate
+mail quarantines silently**. RT2-03: the pre-auth meter lets forged mail lock a real reader domain
+out. RT2-05: a suspended tenant's slug falls through to another tenant. Nine regression files
+preserved in `docs/review/regressions/rt2/`; fix round 3 follows fix round 2 (same files).

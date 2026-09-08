@@ -1,0 +1,107 @@
+/**
+ * apps/api/src/domain/subscribe/unsubscribe.ts — the INBOUND half of AC-B3, and decision D5.
+ *
+ * SCOPE, stated plainly: this is not AC-B3. AC-B3 also requires the footer, the per-recipient
+ * `+unsub-<token>@` address and the RFC 8058 `List-Unsubscribe` header, all of which belong to
+ * the broadcast phase. What is built here is the half the inbound pipeline owns, because D5
+ * requires unsubscribe intent to be honoured on EVERY tenant address — including the confirm and
+ * file addresses — and leaving a classified "הסר" with no handler would mean silently dropping
+ * the one request this product must never drop.
+ *
+ * Two deliberate choices:
+ *
+ *  1. **The suppression written here is NOT permanent.** `suppressions.permanent` is what the
+ *     `subscribers_guard_status` trigger uses to refuse a later activation (A7, for complaints).
+ *     An unsubscribe must stay reversible, because UX §4.3 tells the recipient in so many words
+ *     that replying "הצטרפות" brings them back. A permanent row here would make that copy a lie
+ *     and the schema would enforce the lie.
+ *  2. **The acknowledgement is sent once and nothing follows it** (UX §4.3). A second
+ *     "are you sure?" would itself be an unlawful send.
+ */
+import type { Tx } from '../../db/pool.ts';
+import { audit } from '../audit/log.ts';
+import { revokeConsent } from '../consent/records.ts';
+import { enqueueMail } from '../mail/send.ts';
+import { findSubscriberByEmail, findSubscriberByUnsubToken } from './subscribe.ts';
+import type { Queue } from '../../jobs/queue.ts';
+import type { TenantRow } from '../tenant/resolveAddress.ts';
+import type { Verdict } from '../../ports/types.ts';
+
+export type UnsubscribeInput = {
+  tenant: TenantRow;
+  /** From `+unsub-<token>@`, when that is how the request arrived. */
+  token: string | null;
+  fromAddress: string;
+  dmarc: Verdict;
+  inboundMessageId: string | null;
+  at: Date;
+  source: 'address' | 'keyword';
+};
+
+export type UnsubscribeOutcome =
+  | { kind: 'unsubscribed'; subscriberId: string }
+  | { kind: 'already_unsubscribed'; subscriberId: string }
+  | { kind: 'unknown' };
+
+export async function handleUnsubscribe(
+  tx: Tx, queue: Queue, input: UnsubscribeInput,
+): Promise<UnsubscribeOutcome> {
+  const { tenant, at } = input;
+
+  // The token identifies the recipient exactly and needs no matching (UX §4.8 note 1); the
+  // keyword path has only the verified From to go on, which is why the auth gate upstream is
+  // load-bearing for this path too.
+  const subscriber = input.token
+    ? await findSubscriberByUnsubToken(tx, tenant.id, input.token)
+    : await findSubscriberByEmail(tx, tenant.id, input.fromAddress);
+
+  if (!subscriber) {
+    await audit(tx, {
+      tenantId: tenant.id, action: 'unsubscribe.unknown', decision: 'dropped', actorType: 'inbound',
+      actorEmail: input.fromAddress, dmarcResult: input.dmarc, inboundMessageId: input.inboundMessageId,
+      detail: { source: input.source, hadToken: input.token !== null },
+    });
+    return { kind: 'unknown' };
+  }
+
+  if (subscriber.status === 'UNSUBSCRIBED') {
+    await audit(tx, {
+      tenantId: tenant.id, action: 'unsubscribe.applied', decision: 'noop', actorType: 'inbound',
+      actorEmail: subscriber.email, dmarcResult: input.dmarc, subscriberId: subscriber.id,
+      inboundMessageId: input.inboundMessageId, detail: { reason: 'already_unsubscribed' },
+    });
+    return { kind: 'already_unsubscribed', subscriberId: subscriber.id };
+  }
+
+  await tx.query(
+    `UPDATE subscribers SET status='UNSUBSCRIBED' WHERE tenant_id=$1 AND id=$2`, [tenant.id, subscriber.id]);
+
+  // Reversible by construction: `permanent = false`, so the A7 activation guard does not fire on
+  // a later genuine re-opt-in, and `confirm.ts` deletes this row when they come back.
+  await tx.query(
+    `INSERT INTO suppressions (tenant_id, email, reason, permanent, source, detail)
+     VALUES ($1,$2::citext,'unsubscribe',false,$3,$4::jsonb)
+     ON CONFLICT (tenant_id, email) DO UPDATE
+       SET reason = CASE WHEN suppressions.permanent THEN suppressions.reason ELSE 'unsubscribe'::suppression_reason END`,
+    [tenant.id, subscriber.email, `inbound:${input.source}`,
+     JSON.stringify({ inboundMessageId: input.inboundMessageId })]);
+
+  await revokeConsent(tx, tenant.id, subscriber.id, at, 'unsubscribe');
+
+  await audit(tx, {
+    tenantId: tenant.id, action: 'unsubscribe.applied', decision: 'granted', actorType: 'inbound',
+    actorEmail: subscriber.email, dmarcResult: input.dmarc, subscriberId: subscriber.id,
+    inboundMessageId: input.inboundMessageId, detail: { source: input.source },
+  });
+
+  // Reply-To is the BARE tenant address, not the owner's mailbox: the ack's own copy invites the
+  // command "הצטרפות", and a command must reach a machine that can act on it (UX §4.0 rule 9).
+  // §4.3's header line says "Reply-To: owner's email"; rule 9 is the more specific instruction
+  // and it is the one that makes the copy true. Flagged in the handoff note.
+  await enqueueMail(tx, queue, {
+    templateId: 'unsubscribe_ack', to: subscriber.email, tenantId: tenant.id,
+    replyTo: { kind: 'bare' }, at: at.toISOString(), params: {},
+  }, { idempotencyKey: `unsub-ack:${subscriber.id}:${at.toISOString().slice(0, 10)}` });
+
+  return { kind: 'unsubscribed', subscriberId: subscriber.id };
+}

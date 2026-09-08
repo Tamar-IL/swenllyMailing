@@ -1,0 +1,61 @@
+/**
+ * apps/api/src/jobs/handlers/sendMail.ts — render and hand one message to the ESP.
+ *
+ * The handler re-renders from the template id and the recorded instant rather than carrying
+ * rendered text through the queue, so `jobs` never becomes a second, unretained copy of a
+ * message body (the same rule the logger obeys).
+ *
+ * A provider failure is re-thrown so the worker can apply the provider's own `retryAfter` or an
+ * exponential backoff. `mail.failed` is audited on the way out, so a message that never reached
+ * anybody is visible in the trail rather than only in a log line.
+ */
+import type { JobHandler } from '../worker.ts';
+import type { JobRecord } from '../queue.ts';
+import type { Db } from '../../db/pool.ts';
+import type { Clock } from '../../lib/clock.ts';
+import type { OutboundMailPort } from '../../ports/types.ts';
+import { audit } from '../../domain/audit/log.ts';
+import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
+import { buildOutbound, type SendMailPayload } from '../../domain/mail/send.ts';
+import { assertTemplateRules } from '../../domain/mail/templates.ts';
+
+export function sendMailHandler(deps: {
+  db: Db; clock: Clock; outboundMail: OutboundMailPort; platformMailDomain: string;
+  /** Refuse to send a message that breaks the §4.0 rules. Off only if a template must ship broken. */
+  enforceTemplateRules?: boolean;
+}): JobHandler {
+  return async (job: JobRecord) => {
+    const payload = job.payload as unknown as SendMailPayload;
+    if (!payload?.templateId || !payload.to || !payload.tenantId) {
+      throw new Error('send_mail: payload must carry templateId, to and tenantId');
+    }
+
+    const tenant = await deps.db.withSystem((tx) => findTenantById(tx, payload.tenantId));
+    if (!tenant) throw new Error(`send_mail: tenant ${payload.tenantId} no longer exists`);
+
+    const message = buildOutbound(tenant, deps.platformMailDomain, payload, deps.clock);
+
+    if (deps.enforceTemplateRules !== false) {
+      const problems = assertTemplateRules({ subject: message.subject, textBody: message.textBody });
+      if (problems.length > 0) {
+        throw new Error(`send_mail: ${payload.templateId} violates the UX §4.0 rules: ${problems.join('; ')}`);
+      }
+    }
+
+    try {
+      const { providerMessageId } = await deps.outboundMail.send(message);
+      await deps.db.withSystem((tx) => audit(tx, {
+        tenantId: tenant.id, action: 'mail.sent', decision: 'accepted', actorType: 'system',
+        actorEmail: payload.to, subscriberId: payload.auditSubscriberId ?? null,
+        detail: { template: payload.templateId, providerMessageId },
+      }));
+    } catch (err) {
+      await deps.db.withSystem((tx) => audit(tx, {
+        tenantId: tenant.id, action: 'mail.failed', decision: 'denied', actorType: 'system',
+        actorEmail: payload.to, subscriberId: payload.auditSubscriberId ?? null,
+        detail: { template: payload.templateId, error: err instanceof Error ? err.message : String(err) },
+      }));
+      throw err;
+    }
+  };
+}

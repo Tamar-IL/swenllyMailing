@@ -1,0 +1,91 @@
+/**
+ * apps/api/src/composition.ts — the ONLY file that decides fake versus real (architecture §2, §7).
+ *
+ * `domain/**` may not import `adapters/**`. This file is the seam where the two meet, and
+ * `test/arch/imports.test.ts` fails the build if any other file crosses it. That is what keeps
+ * the port layer honest: a domain module that reaches for a Mailgun field name cannot compile
+ * past review.
+ *
+ * The five provider switches are INDEPENDENT (§7.2), so a live Mailgun run can still use a fake
+ * Drive. `NODE_ENV=test` cannot select a live provider at all — `config.ts` refuses to build.
+ */
+import type { Config } from './config.ts';
+import type { Clock } from './lib/clock.ts';
+import type { Ports } from './ports/types.ts';
+import { createMailgunInbound } from './adapters/mailgun/inbound.ts';
+import { createBrevoOutbound } from './adapters/brevo/outbound.ts';
+import { createGDrivePrivateShare } from './adapters/gdrive/privateShare.ts';
+import { createZohoPublicLink } from './adapters/zoho/publicLink.ts';
+import { createFsBlobStore } from './adapters/blob-fs/blobStore.ts';
+import { createFakeInbound } from './adapters/fakes/fakeInbound.ts';
+import { createFakeOutbound } from './adapters/fakes/fakeOutbound.ts';
+import { createFakePrivateShare } from './adapters/fakes/fakePrivateShare.ts';
+import { createFakePublicLink } from './adapters/fakes/fakePublicLink.ts';
+import { createFakeBlobStore } from './adapters/fakes/fakeBlob.ts';
+import { baseScenario, parseScenarioSpec, type ProviderScenario } from './adapters/fakes/scenarios.ts';
+import { ConfigError } from './lib/errors.ts';
+
+export type BuildPortsOptions = {
+  config: Config;
+  clock: Clock;
+  /** Tests pass a scenario directly; `PROVIDER_SCENARIO` is the env-driven equivalent. */
+  scenario?: ProviderScenario;
+};
+
+export function buildPorts(options: BuildPortsOptions): Ports {
+  const { config, clock } = options;
+  const scenario = options.scenario
+    ?? (config.providers.scenario ? parseScenarioSpec(config.providers.scenario) : baseScenario('default'));
+
+  const inboundMail = config.providers.inbound === 'mailgun'
+    ? createMailgunInbound({
+        signingKey: config.inbound.signingKey,
+        authservId: config.inbound.authservId,
+        maxSkewSeconds: config.inbound.maxSkewSeconds,
+        apiKey: null,
+      })
+    : createFakeInbound({
+        // The fakes need a signing key so the payloads they build are really signed and really
+        // verified. In a fake run the key is a fixed test constant, never a secret.
+        signingKey: config.inbound.signingKey ?? 'fake-mailgun-signing-key',
+        authservId: config.inbound.authservId,
+        maxSkewSeconds: config.inbound.maxSkewSeconds,
+        clock, scenario,
+      });
+
+  const outboundMail = config.providers.outbound === 'brevo'
+    ? createBrevoOutbound({
+        apiKey: config.outbound.brevoApiKey,
+        webhookToken: config.outbound.brevoWebhookToken,
+        maxAttachmentBytes: config.limits.attachmentMaxBytes,
+        dailyBudget: scenario.outbound.dailyBudget,
+      })
+    : createFakeOutbound({ clock, scenario });
+
+  const privateShare = config.providers.privateShare === 'gdrive'
+    ? createGDrivePrivateShare({
+        clientId: config.google.clientId,
+        clientSecret: config.google.clientSecret,
+        refreshToken: config.google.refreshToken,
+      })
+    : createFakePrivateShare({ clock, scenario });
+
+  const publicLink = config.providers.publicLink === 'zoho'
+    ? createZohoPublicLink({
+        clientId: config.zoho.clientId,
+        clientSecret: config.zoho.clientSecret,
+        refreshToken: config.zoho.refreshToken,
+        teamFolderId: config.zoho.teamFolderId,
+      })
+    : createFakePublicLink({ scenario });
+
+  const blobStore =
+    config.providers.blob === 'fs' ? createFsBlobStore(config.blobFsRoot)
+    : config.providers.blob === 'memory' ? createFakeBlobStore({ scenario })
+    // S3 is the production choice (§3.1) and is not built in these phases. Refusing to boot is
+    // the honest behaviour: a silent fallback to the filesystem would look like it worked and
+    // lose every blob on the next deploy.
+    : (() => { throw new ConfigError('PROVIDER_BLOB=s3 is not implemented yet (architecture §3.1, Phase 5)'); })();
+
+  return { inboundMail, outboundMail, privateShare, publicLink, blobStore };
+}

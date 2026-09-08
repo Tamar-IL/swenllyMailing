@@ -1,0 +1,98 @@
+/**
+ * apps/api/src/domain/audit/log.ts — the append-only decision record (AC-F7, PRD §9).
+ *
+ * `audit_log` is append-only by GRANT and by trigger; this module is the only writer. Two rules
+ * a reviewer should be able to check by reading the call sites:
+ *
+ *   1. **Every gate decision writes a row, including the ones that do nothing.** A dropped
+ *      message, a quarantined message and a rate-limited message each produce a row, because
+ *      "nothing happened" is precisely the outcome the owner needs to be able to see (AC-D1)
+ *      and the auditor needs to be able to prove (AC-I2).
+ *   2. **The action namespace is a closed list.** `<subject>.<verb>` strings drift into
+ *      unqueryable free text the moment they are typed inline at call sites.
+ */
+import type { Tx } from '../../db/pool.ts';
+import type { Verdict } from '../../ports/types.ts';
+
+export type AuditAction =
+  // inbound gates
+  | 'inbound.received'
+  | 'inbound.dropped'          // AC-I1 unresolvable local-part
+  | 'inbound.quarantined'      // AC-I2 auth gate
+  | 'inbound.rate_limited'     // AC-I4
+  | 'inbound.unhandled'        // classified, but this phase has no action for it
+  | 'webhook.rejected'         // AC-I3 signature / freshness
+  | 'webhook.replayed'         // AC-I3 nonce collision
+  // subscribe / consent
+  | 'subscribe.requested'
+  | 'subscribe.already_active'
+  | 'subscribe.suppressed'
+  | 'subscribe.confirmation_sent'
+  | 'subscribe.confirmed'
+  | 'subscribe.clarification_sent'
+  | 'subscribe.clarification_suppressed'
+  | 'subscribe.welcome_sent'
+  | 'subscribe.purged'
+  | 'consent.recorded'
+  | 'unsubscribe.applied'
+  | 'unsubscribe.unknown'
+  // outbound
+  | 'mail.sent'
+  | 'mail.failed';
+
+export type AuditDecision = 'granted' | 'denied' | 'quarantined' | 'dropped' | 'accepted' | 'noop';
+
+export type AuditEntry = {
+  tenantId: string | null;
+  action: AuditAction;
+  decision?: AuditDecision;
+  actorType: 'system' | 'user' | 'inbound';
+  actorUserId?: string | null;
+  actorEmail?: string | null;
+  dmarcResult?: Verdict | null;
+  trustBasis?: string | null;
+  subjectType?: string | null;
+  subjectId?: string | null;
+  fileId?: string | null;
+  subscriberId?: string | null;
+  broadcastId?: string | null;
+  inboundMessageId?: string | null;
+  detail?: Record<string, unknown>;
+};
+
+/**
+ * Write one audit row on the caller's transaction. Deliberately takes a `Tx`: an audit row that
+ * commits separately from the decision it records can outlive a rollback, or fail to exist after
+ * one — and either way the log stops being evidence.
+ */
+export async function audit(tx: Tx, entry: AuditEntry): Promise<void> {
+  await tx.query(
+    `INSERT INTO audit_log (tenant_id, action, decision, actor_type, actor_user_id, actor_email,
+        dmarc_result, trust_basis, subject_type, subject_id, file_id, subscriber_id, broadcast_id,
+        inbound_message_id, detail)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb)`,
+    [
+      entry.tenantId, entry.action, entry.decision ?? null, entry.actorType,
+      entry.actorUserId ?? null, entry.actorEmail ?? null,
+      entry.dmarcResult ?? null, entry.trustBasis ?? null,
+      entry.subjectType ?? null, entry.subjectId ?? null, entry.fileId ?? null,
+      entry.subscriberId ?? null, entry.broadcastId ?? null, entry.inboundMessageId ?? null,
+      JSON.stringify(entry.detail ?? {}),
+    ],
+  );
+}
+
+/** Read the audit trail for one subscriber. Used by the D6 "send the clarification once" rule. */
+export async function countAudit(
+  tx: Tx,
+  where: { tenantId: string; action: AuditAction; subscriberId?: string; actorEmail?: string },
+): Promise<number> {
+  const r = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM audit_log
+      WHERE tenant_id = $1 AND action = $2
+        AND ($3::uuid  IS NULL OR subscriber_id = $3::uuid)
+        AND ($4::citext IS NULL OR actor_email  = $4::citext)`,
+    [where.tenantId, where.action, where.subscriberId ?? null, where.actorEmail ?? null],
+  );
+  return Number(r.rows[0]?.n ?? '0');
+}

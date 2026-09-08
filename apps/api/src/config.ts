@@ -1,0 +1,299 @@
+/**
+ * apps/api/src/config.ts — the ONLY reader of `process.env` in the codebase (architecture §7.2).
+ *
+ * One Zod schema, validated at boot; the process refuses to start on a violation. Three rules
+ * beyond plain shape validation, each of which exists because getting it wrong is silent:
+ *
+ *   1. If a provider is set to a LIVE mode, its credentials must be present and non-empty.
+ *      A live Mailgun with an empty signing key would verify nothing and accept everything.
+ *   2. `NODE_ENV=test` REJECTS every live provider. A test run must pass with no network at all;
+ *      a test that can reach a provider is a test that can charge money and send real mail.
+ *   3. `NODE_ENV=production` rejects `PROVIDER_SCENARIO` outright — scenario injection is a
+ *      test affordance and would be a remote-controlled failure injector in production.
+ *
+ * Config is read once into a frozen object and injected. Nothing below this file reads env.
+ */
+import { z } from 'zod';
+import { ConfigError } from './lib/errors.ts';
+
+const bool = (dflt: boolean) =>
+  z.union([z.boolean(), z.string()]).default(dflt).transform((v, ctx) => {
+    if (typeof v === 'boolean') return v;
+    const s = v.trim().toLowerCase();
+    if (['1', 'true', 'yes', 'on'].includes(s)) return true;
+    if (['0', 'false', 'no', 'off'].includes(s)) return false;
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: `expected a boolean, got ${JSON.stringify(v)}` });
+    return z.NEVER;
+  });
+
+const int = (dflt: number, min = 1) =>
+  z.union([z.number(), z.string()]).default(dflt).transform((v, ctx) => {
+    const n = typeof v === 'number' ? v : Number(v.trim());
+    if (!Number.isInteger(n) || n < min) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `expected an integer >= ${min}, got ${JSON.stringify(v)}` });
+      return z.NEVER;
+    }
+    return n;
+  });
+
+const nonEmpty = z.string().trim().min(1);
+
+export const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  ROLE: z.enum(['web', 'worker', 'both']).default('both'),
+  // 0 is legal and means "an ephemeral port the OS picks" — what a test harness binds.
+  PORT: int(3000, 0),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+
+  APP_BASE_URL: z.string().url().default('http://localhost:3000'),
+  PLATFORM_MAIL_DOMAIN: nonEmpty.default('mg.swenlly.com'),
+
+  DATABASE_URL: nonEmpty,
+  DATABASE_SYSTEM_URL: nonEmpty,
+  DATABASE_OWNER_URL: z.string().trim().optional(),
+
+  PROVIDER_INBOUND: z.enum(['fake', 'mailgun']).default('fake'),
+  PROVIDER_OUTBOUND: z.enum(['fake', 'brevo']).default('fake'),
+  PROVIDER_PRIVATE_SHARE: z.enum(['fake', 'gdrive']).default('fake'),
+  PROVIDER_PUBLIC_LINK: z.enum(['fake', 'zoho']).default('fake'),
+  PROVIDER_BLOB: z.enum(['memory', 'fs', 's3']).default('memory'),
+  /** e.g. "dmarcFail,shareCap:3". Test/dev only — see rule 3 above. */
+  PROVIDER_SCENARIO: z.string().trim().optional(),
+
+  MAILGUN_WEBHOOK_SIGNING_KEY: z.string().optional(),
+  MAILGUN_API_KEY: z.string().optional(),
+  MAILGUN_INBOUND_AUTHSERV_ID: nonEmpty.default('mx.mailgun.org'),
+  /**
+   * The 32-byte random path segment of §6.1 step 7 (`/hooks/inbound/<random>`). Not in the
+   * §7.2 table, which lists no name for it; added here because the control is specified and
+   * needs a home. Required whenever the inbound provider is live.
+   */
+  INBOUND_WEBHOOK_PATH_SECRET: z.string().trim().default('dev-inbound-hook'),
+  /** §6.1 step 4. Bounds the replay window; the nonce store makes each triple single-use. */
+  INBOUND_SIGNATURE_MAX_SKEW_SECONDS: int(300),
+  /** §6.1 step 1. Over-cap => 413, no parse, no job. */
+  INBOUND_MAX_BODY_BYTES: int(30_000_000),
+
+  BREVO_API_KEY: z.string().optional(),
+  BREVO_WEBHOOK_TOKEN: z.string().optional(),
+
+  GOOGLE_OAUTH_CLIENT_ID: z.string().optional(),
+  GOOGLE_OAUTH_CLIENT_SECRET: z.string().optional(),
+  GOOGLE_OAUTH_REFRESH_TOKEN: z.string().optional(),
+  GOOGLE_DRIVE_ROOT_FOLDER_ID: z.string().optional(),
+
+  ZOHO_CLIENT_ID: z.string().optional(),
+  ZOHO_CLIENT_SECRET: z.string().optional(),
+  ZOHO_REFRESH_TOKEN: z.string().optional(),
+  ZOHO_TEAM_FOLDER_ID: z.string().optional(),
+
+  SESSION_SECRET: z.string().min(16).default('development-session-secret-not-for-production'),
+
+  LANE_PUBLIC_LINK_ENABLED: bool(true),
+  LANE_PRIVATE_SHARE_ENABLED: bool(true),
+  LANE_ATTACHMENT_ENABLED: bool(true),
+
+  ATTACHMENT_MAX_BYTES: int(15_000_000),      // A6: config, never a constant. NOT 20 MB.
+  SHARE_SOFT_THRESHOLD: int(500),             // headroom, never a ceiling (§4.2)
+  SHARE_PACE_PER_MINUTE: int(30),
+  PENDING_SUBSCRIBER_TTL_DAYS: int(7),        // AC-S5
+  RAW_INBOUND_TTL_DAYS: int(14),              // A4 short clock
+  CONSENT_EVIDENCE_RETENTION_YEARS: int(7),   // F4 long clock
+
+  BLOB_FS_ROOT: z.string().trim().default('.tmp/blobs'),
+
+  // ---- Rate gate (architecture §6.3). Not enumerated in the §7.2 table; the scopes are named
+  // there and each needs a limit, so they are config with the doc's own scope names. ----
+  RATE_WINDOW_SECONDS: int(60),
+  RATE_LIMIT_SENDER: int(20),
+  RATE_LIMIT_TENANT: int(600),
+  RATE_LIMIT_FILE: int(120),
+  RATE_LIMIT_SENDER_TENANT: int(10),
+  RATE_LIMIT_PLATFORM: int(5_000),
+
+  /** Worker loop: how many jobs one tick claims, and how long it idles between empty ticks. */
+  WORKER_BATCH_SIZE: int(10),
+  WORKER_IDLE_MS: int(250),
+});
+
+export type Env = z.infer<typeof envSchema>;
+
+export type Config = Readonly<{
+  env: Env['NODE_ENV'];
+  role: Env['ROLE'];
+  port: number;
+  logLevel: Env['LOG_LEVEL'];
+  appBaseUrl: string;
+  platformMailDomain: string;
+  db: { appUrl: string; systemUrl: string; ownerUrl: string | null };
+  providers: {
+    inbound: Env['PROVIDER_INBOUND'];
+    outbound: Env['PROVIDER_OUTBOUND'];
+    privateShare: Env['PROVIDER_PRIVATE_SHARE'];
+    publicLink: Env['PROVIDER_PUBLIC_LINK'];
+    blob: Env['PROVIDER_BLOB'];
+    scenario: string | null;
+  };
+  inbound: {
+    authservId: string;
+    signingKey: string | null;
+    webhookPathSecret: string;
+    maxSkewSeconds: number;
+    maxBodyBytes: number;
+  };
+  outbound: { brevoApiKey: string | null; brevoWebhookToken: string | null };
+  google: { clientId: string | null; clientSecret: string | null; refreshToken: string | null; rootFolderId: string | null };
+  zoho: { clientId: string | null; clientSecret: string | null; refreshToken: string | null; teamFolderId: string | null };
+  sessionSecret: string;
+  lanes: { publicLink: boolean; privateShare: boolean; attachment: boolean };
+  limits: {
+    attachmentMaxBytes: number;
+    shareSoftThreshold: number;
+    sharePacePerMinute: number;
+    pendingSubscriberTtlDays: number;
+    rawInboundTtlDays: number;
+    consentRetentionYears: number;
+  };
+  rate: {
+    windowSeconds: number;
+    sender: number;
+    tenant: number;
+    file: number;
+    senderTenant: number;
+    platform: number;
+  };
+  blobFsRoot: string;
+  worker: { batchSize: number; idleMs: number };
+}>;
+
+/** Which env vars a live provider mode cannot start without. Rule 1, as data. */
+const LIVE_CREDENTIALS: Record<string, { when: (e: Env) => boolean; require: (keyof Env)[] }> = {
+  mailgun: {
+    when: (e) => e.PROVIDER_INBOUND === 'mailgun',
+    require: ['MAILGUN_WEBHOOK_SIGNING_KEY', 'MAILGUN_API_KEY', 'MAILGUN_INBOUND_AUTHSERV_ID', 'INBOUND_WEBHOOK_PATH_SECRET'],
+  },
+  brevo: { when: (e) => e.PROVIDER_OUTBOUND === 'brevo', require: ['BREVO_API_KEY', 'BREVO_WEBHOOK_TOKEN'] },
+  gdrive: {
+    when: (e) => e.PROVIDER_PRIVATE_SHARE === 'gdrive',
+    require: ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET', 'GOOGLE_OAUTH_REFRESH_TOKEN', 'GOOGLE_DRIVE_ROOT_FOLDER_ID'],
+  },
+  zoho: {
+    when: (e) => e.PROVIDER_PUBLIC_LINK === 'zoho',
+    require: ['ZOHO_CLIENT_ID', 'ZOHO_CLIENT_SECRET', 'ZOHO_REFRESH_TOKEN', 'ZOHO_TEAM_FOLDER_ID'],
+  },
+};
+
+const LIVE_MODES = ['mailgun', 'brevo', 'gdrive', 'zoho', 's3'];
+
+function crossFieldChecks(e: Env): string[] {
+  const problems: string[] = [];
+
+  for (const [name, rule] of Object.entries(LIVE_CREDENTIALS)) {
+    if (!rule.when(e)) continue;
+    for (const key of rule.require) {
+      const v = e[key];
+      if (typeof v !== 'string' || v.trim() === '') {
+        problems.push(`${String(key)} must be set and non-empty when the ${name} provider is live`);
+      }
+    }
+  }
+
+  if (e.NODE_ENV === 'test') {
+    const live = ([
+      ['PROVIDER_INBOUND', e.PROVIDER_INBOUND], ['PROVIDER_OUTBOUND', e.PROVIDER_OUTBOUND],
+      ['PROVIDER_PRIVATE_SHARE', e.PROVIDER_PRIVATE_SHARE], ['PROVIDER_PUBLIC_LINK', e.PROVIDER_PUBLIC_LINK],
+      ['PROVIDER_BLOB', e.PROVIDER_BLOB],
+    ] as const).filter(([, v]) => LIVE_MODES.includes(v));
+    for (const [k, v] of live) {
+      problems.push(`${k}=${v} is a LIVE provider and NODE_ENV=test: a test run must not be able to reach a provider (§7.4)`);
+    }
+  }
+
+  if (e.NODE_ENV === 'production') {
+    if (e.PROVIDER_SCENARIO) problems.push('PROVIDER_SCENARIO is a test affordance and is rejected in production (§7.2)');
+    if (e.SESSION_SECRET.startsWith('development-')) problems.push('SESSION_SECRET must be set in production');
+    if (e.INBOUND_WEBHOOK_PATH_SECRET === 'dev-inbound-hook') {
+      problems.push('INBOUND_WEBHOOK_PATH_SECRET must be set to a 32-byte random value in production (§6.1 step 7)');
+    }
+  }
+
+  if (e.INBOUND_SIGNATURE_MAX_SKEW_SECONDS > 900) {
+    problems.push('INBOUND_SIGNATURE_MAX_SKEW_SECONDS above 900 widens the replay window beyond what §6.1 accepts');
+  }
+
+  return problems;
+}
+
+const orNull = (v: string | undefined): string | null => (v && v.trim() !== '' ? v.trim() : null);
+
+export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): Config {
+  const parsed = envSchema.safeParse(raw);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`);
+    throw new ConfigError(`invalid configuration:\n  - ${issues.join('\n  - ')}`, { issues });
+  }
+  const e = parsed.data;
+
+  const problems = crossFieldChecks(e);
+  if (problems.length > 0) {
+    throw new ConfigError(`invalid configuration:\n  - ${problems.join('\n  - ')}`, { issues: problems });
+  }
+
+  return Object.freeze({
+    env: e.NODE_ENV,
+    role: e.ROLE,
+    port: e.PORT,
+    logLevel: e.LOG_LEVEL,
+    appBaseUrl: e.APP_BASE_URL,
+    platformMailDomain: e.PLATFORM_MAIL_DOMAIN,
+    db: { appUrl: e.DATABASE_URL, systemUrl: e.DATABASE_SYSTEM_URL, ownerUrl: orNull(e.DATABASE_OWNER_URL) },
+    providers: {
+      inbound: e.PROVIDER_INBOUND, outbound: e.PROVIDER_OUTBOUND,
+      privateShare: e.PROVIDER_PRIVATE_SHARE, publicLink: e.PROVIDER_PUBLIC_LINK,
+      blob: e.PROVIDER_BLOB, scenario: orNull(e.PROVIDER_SCENARIO),
+    },
+    inbound: {
+      authservId: e.MAILGUN_INBOUND_AUTHSERV_ID,
+      signingKey: orNull(e.MAILGUN_WEBHOOK_SIGNING_KEY),
+      webhookPathSecret: e.INBOUND_WEBHOOK_PATH_SECRET,
+      maxSkewSeconds: e.INBOUND_SIGNATURE_MAX_SKEW_SECONDS,
+      maxBodyBytes: e.INBOUND_MAX_BODY_BYTES,
+    },
+    outbound: { brevoApiKey: orNull(e.BREVO_API_KEY), brevoWebhookToken: orNull(e.BREVO_WEBHOOK_TOKEN) },
+    google: {
+      clientId: orNull(e.GOOGLE_OAUTH_CLIENT_ID), clientSecret: orNull(e.GOOGLE_OAUTH_CLIENT_SECRET),
+      refreshToken: orNull(e.GOOGLE_OAUTH_REFRESH_TOKEN), rootFolderId: orNull(e.GOOGLE_DRIVE_ROOT_FOLDER_ID),
+    },
+    zoho: {
+      clientId: orNull(e.ZOHO_CLIENT_ID), clientSecret: orNull(e.ZOHO_CLIENT_SECRET),
+      refreshToken: orNull(e.ZOHO_REFRESH_TOKEN), teamFolderId: orNull(e.ZOHO_TEAM_FOLDER_ID),
+    },
+    sessionSecret: e.SESSION_SECRET,
+    lanes: {
+      publicLink: e.LANE_PUBLIC_LINK_ENABLED,
+      privateShare: e.LANE_PRIVATE_SHARE_ENABLED,
+      attachment: e.LANE_ATTACHMENT_ENABLED,
+    },
+    limits: {
+      attachmentMaxBytes: e.ATTACHMENT_MAX_BYTES,
+      shareSoftThreshold: e.SHARE_SOFT_THRESHOLD,
+      sharePacePerMinute: e.SHARE_PACE_PER_MINUTE,
+      pendingSubscriberTtlDays: e.PENDING_SUBSCRIBER_TTL_DAYS,
+      rawInboundTtlDays: e.RAW_INBOUND_TTL_DAYS,
+      consentRetentionYears: e.CONSENT_EVIDENCE_RETENTION_YEARS,
+    },
+    rate: {
+      windowSeconds: e.RATE_WINDOW_SECONDS,
+      sender: e.RATE_LIMIT_SENDER,
+      tenant: e.RATE_LIMIT_TENANT,
+      file: e.RATE_LIMIT_FILE,
+      senderTenant: e.RATE_LIMIT_SENDER_TENANT,
+      platform: e.RATE_LIMIT_PLATFORM,
+    },
+    blobFsRoot: e.BLOB_FS_ROOT,
+    worker: { batchSize: e.WORKER_BATCH_SIZE, idleMs: e.WORKER_IDLE_MS },
+  });
+}
+
+/** Boot entry point. The only call site is `main.ts`. */
+export const loadConfig = (): Config => parseConfig(process.env);

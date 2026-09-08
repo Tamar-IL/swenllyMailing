@@ -2,8 +2,12 @@
   "name": "swenlly",
   "private": true,
   "type": "module",
-  "workspaces": ["apps/*"],
-  "engines": { "node": ">=22" },
+  "workspaces": [
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "db:up": "bash scripts/db-up.sh && npm run db:migrate",
     "db:down": "bash scripts/db-down.sh",
@@ -12,8 +16,12 @@
     "db:test-template": "tsx scripts/migrate.ts --database swenlly_test_template",
     "db:status": "tsx scripts/migrate.ts --status",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "npm run test:db",
-    "test:db": "node --test --import tsx apps/api/test/arch/*.test.ts apps/api/test/integration/*.test.ts"
+    "test": "npm run test:unit && npm run test:db && npm run test:ac",
+    "test:db": "node --test --test-concurrency=1 --import tsx apps/api/test/arch/*.test.ts apps/api/test/integration/*.test.ts",
+    "dev": "tsx watch apps/api/src/main.ts",
+    "start": "tsx apps/api/src/main.ts",
+    "test:unit": "node --test --import tsx apps/api/test/unit/*.test.ts apps/api/test/contract/*.test.ts",
+    "test:ac": "node --test --test-concurrency=1 --import tsx apps/api/test/acceptance/*.test.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
@@ -22,6 +30,10 @@
     "typescript": "^5.7.2"
   },
   "dependencies": {
-    "pg": "^8.13.1"
+    "@fastify/multipart": "^9.4.0",
+    "fastify": "^5.12.3",
+    "pg": "^8.13.1",
+    "pino": "^9.14.0",
+    "zod": "^3.25.76"
   }
 }

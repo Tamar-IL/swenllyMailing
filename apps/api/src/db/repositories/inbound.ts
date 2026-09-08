@@ -1,0 +1,141 @@
+/**
+ * apps/api/src/db/repositories/inbound.ts — persistence for the ingest path.
+ *
+ * Every function here runs on the SYSTEM pool. `swenlly_system` holds no GRANT at all on
+ * `subscribers`, `files` or any other tenant table (data model §3), so the pre-resolution path is
+ * structurally incapable of a cross-tenant read — not policed into one.
+ */
+import type { Tx } from '../pool.ts';
+import type { AuthResults, InboundMessage } from '../../ports/types.ts';
+
+export type InboundStatus = 'received' | 'processing' | 'processed' | 'quarantined' | 'dropped';
+
+export type StoredInbound = { id: string; alreadySeen: boolean };
+
+/**
+ * §6.1 step 5. Message-level idempotency is a UNIQUE on
+ * `(provider, provider_message_id, recipient)` — separate from the nonce, so a provider's own
+ * delivery retry cannot produce two subscribes even with a fresh signature triple.
+ *
+ * `ON CONFLICT DO NOTHING` + a follow-up SELECT tells the caller which case it is: a duplicate
+ * must be acknowledged with 200 and NOT re-dispatched.
+ */
+export async function insertInboundMessage(
+  tx: Tx,
+  msg: InboundMessage,
+  opts: { provider: string; purgeAfter: Date; rawBlobKey?: string | null },
+): Promise<StoredInbound> {
+  const params = [
+    opts.provider, msg.providerMessageId, msg.recipient, msg.from || null, msg.fromDomain,
+    msg.subject, msg.textBody, msg.strippedText, JSON.stringify(msg.headers),
+    msg.attachments.length, opts.rawBlobKey ?? null, msg.sizeBytes,
+    msg.auth.spf, msg.auth.dkim, msg.auth.dmarc, msg.auth.dmarcFromDomain,
+    msg.auth.source, msg.auth.raw, msg.auth.ambiguous,
+    msg.receivedAt, opts.purgeAfter,
+  ];
+
+  const inserted = await tx.query<{ id: string }>(
+    `INSERT INTO inbound_messages (provider, provider_message_id, recipient, from_address, from_domain,
+        subject, text_body, stripped_text, headers, attachment_count, raw_blob_key, size_bytes,
+        spf, dkim, dmarc, dmarc_from_domain, auth_source, auth_raw, auth_ambiguous,
+        received_at, purge_after)
+     VALUES ($1,$2,$3,$4::citext,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,
+             $13::auth_verdict,$14::auth_verdict,$15::auth_verdict,$16,$17::auth_source,$18,$19,$20,$21)
+     ON CONFLICT (provider, provider_message_id, recipient) DO NOTHING
+     RETURNING id`,
+    params,
+  );
+  const row = inserted.rows[0];
+  if (row) return { id: row.id, alreadySeen: false };
+
+  const existing = await tx.query<{ id: string }>(
+    `SELECT id FROM inbound_messages WHERE provider=$1 AND provider_message_id=$2 AND recipient=$3`,
+    [opts.provider, msg.providerMessageId, msg.recipient]);
+  return { id: existing.rows[0]!.id, alreadySeen: true };
+}
+
+export async function setInboundState(
+  tx: Tx,
+  id: string,
+  patch: { status: InboundStatus; tenantId?: string | null; intent?: string | null },
+): Promise<void> {
+  await tx.query(
+    `UPDATE inbound_messages
+        SET status = $2::inbound_status,
+            tenant_id = COALESCE($3::uuid, tenant_id),
+            intent = COALESCE($4::text, intent)
+      WHERE id = $1`,
+    [id, patch.status, patch.tenantId ?? null, patch.intent ?? null]);
+}
+
+export type InboundRow = {
+  id: string;
+  provider: string;
+  providerMessageId: string;
+  recipient: string;
+  tenantId: string | null;
+  fromAddress: string | null;
+  fromDomain: string | null;
+  subject: string | null;
+  textBody: string | null;
+  strippedText: string | null;
+  auth: AuthResults;
+  receivedAt: Date;
+  status: InboundStatus;
+};
+
+export async function loadInbound(tx: Tx, id: string): Promise<InboundRow | null> {
+  const r = await tx.query<{
+    id: string; provider: string; provider_message_id: string; recipient: string; tenant_id: string | null;
+    from_address: string | null; from_domain: string | null; subject: string | null;
+    text_body: string | null; stripped_text: string | null;
+    spf: AuthResults['spf']; dkim: AuthResults['dkim']; dmarc: AuthResults['dmarc'];
+    dmarc_from_domain: string | null; auth_source: AuthResults['source']; auth_raw: string | null;
+    auth_ambiguous: boolean; received_at: Date; status: InboundStatus;
+  }>(
+    `SELECT id, provider, provider_message_id, recipient, tenant_id, from_address::text AS from_address,
+            from_domain, subject, text_body, stripped_text, spf, dkim, dmarc, dmarc_from_domain,
+            auth_source, auth_raw, auth_ambiguous, received_at, status
+       FROM inbound_messages WHERE id = $1`, [id]);
+  const row = r.rows[0];
+  if (!row) return null;
+  return {
+    id: row.id, provider: row.provider, providerMessageId: row.provider_message_id,
+    recipient: row.recipient, tenantId: row.tenant_id,
+    fromAddress: row.from_address, fromDomain: row.from_domain,
+    subject: row.subject, textBody: row.text_body, strippedText: row.stripped_text,
+    auth: {
+      spf: row.spf, dkim: row.dkim, dmarc: row.dmarc, dmarcFromDomain: row.dmarc_from_domain,
+      source: row.auth_source, raw: row.auth_raw, ambiguous: row.auth_ambiguous,
+    },
+    receivedAt: row.received_at, status: row.status,
+  };
+}
+
+/**
+ * AC-I2. A quarantined message produces zero side effects: this row, one audit row and one
+ * anomaly row are the ONLY things that happen. No mail is sent to the purported sender.
+ */
+export async function quarantine(
+  tx: Tx,
+  input: { inboundMessageId: string; tenantId: string | null; fromAddress: string | null; auth: AuthResults; reason: string },
+): Promise<void> {
+  await tx.query(
+    `INSERT INTO inbound_quarantine (inbound_message_id, tenant_id, from_address, dmarc, auth_source, auth_raw, reason)
+     VALUES ($1,$2,$3::citext,$4::auth_verdict,$5::auth_source,$6,$7)
+     ON CONFLICT (inbound_message_id) DO NOTHING`,
+    [input.inboundMessageId, input.tenantId, input.fromAddress, input.auth.dmarc,
+     input.auth.source, input.auth.raw, input.reason]);
+}
+
+/**
+ * §6.1 step 5 — replay protection. The token is the PRIMARY KEY, so a second delivery of the
+ * same triple is a unique violation, i.e. a replay, i.e. do nothing and answer 200.
+ * Returns `true` when the nonce was fresh.
+ */
+export async function claimNonce(tx: Tx, token: string, at: Date): Promise<boolean> {
+  const r = await tx.query<{ token: string }>(
+    `INSERT INTO webhook_nonces (token, seen_at) VALUES ($1,$2)
+     ON CONFLICT (token) DO NOTHING RETURNING token`, [token, at]);
+  return r.rows.length > 0;
+}

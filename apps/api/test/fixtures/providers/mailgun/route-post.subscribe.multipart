@@ -1,0 +1,50 @@
+------------------------------fixture0001
+Content-Disposition: form-data; name="recipient"
+
+cust-shop+subscribe@mg.swenlly.com
+------------------------------fixture0001
+Content-Disposition: form-data; name="sender"
+
+reader@shop.co.il
+------------------------------fixture0001
+Content-Disposition: form-data; name="from"
+
+"חנות אור" <reader@shop.co.il>
+------------------------------fixture0001
+Content-Disposition: form-data; name="subject"
+
+הצטרפות
+------------------------------fixture0001
+Content-Disposition: form-data; name="body-plain"
+
+הצטרפות
+
+------------------------------fixture0001
+Content-Disposition: form-data; name="stripped-text"
+
+הצטרפות
+------------------------------fixture0001
+Content-Disposition: form-data; name="message-headers"
+
+[["Received", "by mx.mailgun.org with SMTP id abc"], ["Authentication-Results", "mx.mailgun.org; spf=pass smtp.mailfrom=shop.co.il; dkim=pass header.d=shop.co.il; dmarc=pass header.from=shop.co.il"], ["From", "\"חנות אור\" <reader@shop.co.il>"], ["To", "cust-shop+subscribe@mg.swenlly.com"], ["Subject", "הצטרפות"], ["Message-Id", "<fixture-0001@shop.co.il>"]]
+------------------------------fixture0001
+Content-Disposition: form-data; name="Message-Id"
+
+<fixture-0001@shop.co.il>
+------------------------------fixture0001
+Content-Disposition: form-data; name="attachment-count"
+
+0
+------------------------------fixture0001
+Content-Disposition: form-data; name="timestamp"
+
+1789000000
+------------------------------fixture0001
+Content-Disposition: form-data; name="token"
+
+fixture-token-0001
+------------------------------fixture0001
+Content-Disposition: form-data; name="signature"
+
+105d9437ce6fecfc0a107e7dcea1848e39026720188b54fb9191b68540676a51
+------------------------------fixture0001--

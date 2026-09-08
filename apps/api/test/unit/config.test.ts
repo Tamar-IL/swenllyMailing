@@ -1,0 +1,122 @@
+/**
+ * §7.2 — "validated at boot; the process refuses to start on a violation".
+ *
+ * Each case here is a way a deployment could come up half-configured and LOOK fine. A live
+ * Mailgun with an empty signing key is the worst of them: `verifySignature` would return
+ * `not_configured` for every request, and a build that treated that as "skip the check" would
+ * accept every forged POST on the internet.
+ */
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseConfig } from '../../src/config.ts';
+import { ConfigError } from '../../src/lib/errors.ts';
+
+const base = {
+  DATABASE_URL: 'postgres://swenlly_app@localhost/swenlly',
+  DATABASE_SYSTEM_URL: 'postgres://swenlly_system@localhost/swenlly',
+};
+
+describe('§7.2 config: fail fast', () => {
+  it('builds a development config from the two database urls alone', () => {
+    const config = parseConfig({ ...base });
+    assert.equal(config.env, 'development');
+    assert.equal(config.providers.inbound, 'fake');
+    assert.equal(config.limits.attachmentMaxBytes, 15_000_000, 'A6: the default is 15 MB, not 20');
+    assert.equal(config.lanes.publicLink, true);
+  });
+
+  it('refuses to start with a missing database url', () => {
+    assert.throws(() => parseConfig({ DATABASE_URL: base.DATABASE_URL }), ConfigError);
+  });
+
+  it('refuses a LIVE provider whose credentials are missing', () => {
+    assert.throws(
+      () => parseConfig({ ...base, PROVIDER_INBOUND: 'mailgun' }),
+      (err: unknown) => {
+        assert.ok(err instanceof ConfigError);
+        assert.match(err.message, /MAILGUN_WEBHOOK_SIGNING_KEY/);
+        return true;
+      });
+  });
+
+  it('refuses a LIVE provider whose credential is present but EMPTY', () => {
+    assert.throws(() => parseConfig({
+      ...base, PROVIDER_INBOUND: 'mailgun', MAILGUN_WEBHOOK_SIGNING_KEY: '   ',
+      MAILGUN_API_KEY: 'k', INBOUND_WEBHOOK_PATH_SECRET: 's',
+    }), ConfigError);
+  });
+
+  it('names every missing credential at once rather than one per restart', () => {
+    try {
+      parseConfig({ ...base, PROVIDER_OUTBOUND: 'brevo', PROVIDER_PUBLIC_LINK: 'zoho' });
+      assert.fail('expected a ConfigError');
+    } catch (err) {
+      assert.ok(err instanceof ConfigError);
+      assert.match(err.message, /BREVO_API_KEY/);
+      assert.match(err.message, /ZOHO_CLIENT_ID/);
+    }
+  });
+
+  it('§7.4: NODE_ENV=test refuses every live provider — a test run must reach no provider', () => {
+    for (const [key, value] of [
+      ['PROVIDER_INBOUND', 'mailgun'], ['PROVIDER_OUTBOUND', 'brevo'],
+      ['PROVIDER_PRIVATE_SHARE', 'gdrive'], ['PROVIDER_PUBLIC_LINK', 'zoho'], ['PROVIDER_BLOB', 's3'],
+    ] as const) {
+      assert.throws(
+        () => parseConfig({
+          ...base, NODE_ENV: 'test', [key]: value,
+          MAILGUN_WEBHOOK_SIGNING_KEY: 'k', MAILGUN_API_KEY: 'k',
+          BREVO_API_KEY: 'k', BREVO_WEBHOOK_TOKEN: 'k',
+          GOOGLE_OAUTH_CLIENT_ID: 'k', GOOGLE_OAUTH_CLIENT_SECRET: 'k',
+          GOOGLE_OAUTH_REFRESH_TOKEN: 'k', GOOGLE_DRIVE_ROOT_FOLDER_ID: 'k',
+          ZOHO_CLIENT_ID: 'k', ZOHO_CLIENT_SECRET: 'k', ZOHO_REFRESH_TOKEN: 'k', ZOHO_TEAM_FOLDER_ID: 'k',
+        }),
+        (err: unknown) => {
+          assert.ok(err instanceof ConfigError, `${key}=${value} must be refused under NODE_ENV=test`);
+          assert.match(err.message, new RegExp(key));
+          return true;
+        });
+    }
+  });
+
+  it('rejects PROVIDER_SCENARIO in production — a remote-controlled failure injector', () => {
+    assert.throws(() => parseConfig({
+      ...base, NODE_ENV: 'production', PROVIDER_SCENARIO: 'dmarcFail',
+      SESSION_SECRET: 'a-real-production-secret', INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment',
+    }), (err: unknown) => {
+      assert.ok(err instanceof ConfigError);
+      assert.match(err.message, /PROVIDER_SCENARIO/);
+      return true;
+    });
+  });
+
+  it('refuses production defaults for the two secrets that must never be defaults', () => {
+    try {
+      parseConfig({ ...base, NODE_ENV: 'production' });
+      assert.fail('expected a ConfigError');
+    } catch (err) {
+      assert.ok(err instanceof ConfigError);
+      assert.match(err.message, /SESSION_SECRET/);
+      assert.match(err.message, /INBOUND_WEBHOOK_PATH_SECRET/);
+    }
+  });
+
+  it('refuses a replay window wider than §6.1 accepts', () => {
+    assert.throws(() => parseConfig({ ...base, INBOUND_SIGNATURE_MAX_SKEW_SECONDS: '3600' }), ConfigError);
+  });
+
+  it('accepts booleans and integers in their env-string forms', () => {
+    const config = parseConfig({ ...base, LANE_PUBLIC_LINK_ENABLED: 'false', SHARE_SOFT_THRESHOLD: '250' });
+    assert.equal(config.lanes.publicLink, false);
+    assert.equal(config.limits.shareSoftThreshold, 250);
+  });
+
+  it('rejects a non-boolean where a boolean is required, rather than coercing it', () => {
+    assert.throws(() => parseConfig({ ...base, LANE_ATTACHMENT_ENABLED: 'maybe' }), ConfigError);
+  });
+
+  it('returns a frozen object — config is read once and injected, never mutated', () => {
+    const config = parseConfig({ ...base });
+    assert.equal(Object.isFrozen(config), true);
+  });
+});

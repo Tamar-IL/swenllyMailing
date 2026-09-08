@@ -69,3 +69,16 @@ visitor-sharing OTP (personal vs Workspace) · `files.copy` + `permissions.creat
 |---|---|---|
 | **D9** | Daily email digest of dashboard activity | **Designed, not built in the MVP.** It is the natural hedge for founder question F5 (a filtered buyer who cannot open the dashboard) — but building an email-only management surface before we know whether buyers are filtered is uncosted scope. Kept in the design so it is a build task, not a redesign, the moment F5 is answered. |
 | **D11** | Name personalisation in broadcasts | Not built. The designer argues against it; nothing in the PRD asks for it. |
+
+---
+
+## Round 3 — escalations from the backend engineer (Phases 0–2)
+
+| # | Escalation | Decision |
+|---|---|---|
+| **B2** | Invented rule: a confirmation must come from the subscriber's **own** address; a `כן` from a different address confirms nobody. | **Adopted.** The `+confirm-<token>@` address is unguessable but a token can be forwarded, and the confirmation *is* the consent record. Same property as AC-F3, applied to consent. Strictly stricter. |
+| **B3** | The unsubscribe acknowledgement's `Reply-To`: UX §4.3 says the owner's email, but its own copy invites the command "הצטרפות", which must reach a machine. | **Bare tenant address** (UX §4.0 rule 9 wins over §4.3). A command that lands in a mailbox we do not read is the AC-B3 defect again. |
+| **B4** | A subscribe request from an already-ACTIVE address currently sends nothing. | **Send a short "you are already on the list" acknowledgement.** It is a direct reply to a DMARC-verified inbound request from that same address — the same class as the confirmation mail, not marketing — and the rate gate bounds it. Silence here is the "invisible automation" risk (PRD §10 risk 3) in miniature. |
+| **B5** | D12's `is_test` is set when the requester equals `tenants.owner_email`. | **Adopted** as the MVP rule. |
+| **B1** | `v_consent_proof` does not expose the raw request/confirmation texts AC-S3 asks for; the API reads `consent_records` under RLS instead. | **Add the two text columns to the view** in the dashboard phase (a new migration), so the proof screen has one read path and `security_invoker` still applies. |
+| **B6** | `npm test` hung in ~half of runs: `DROP DATABASE … WITH (FORCE)` never settled although the server had finished — a lost socket wake-up. Bounded with an unref'd deadline; root cause not found. | **Accepted as bounded**; the deadline stays (comment in `test/helpers/db.ts` says why). Root cause is an open item for code review, not a build blocker. |

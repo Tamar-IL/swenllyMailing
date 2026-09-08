@@ -35,3 +35,26 @@ Migrations 0001–0009, 28 policies, 97 indexes. The AC invariants are enforced 
 not in application code: a partial unique index makes two ACTIVE copies unrepresentable (AC-F6), a
 composite FK to a generated `is_active` column makes a PENDING recipient unrepresentable (AC-S4).
 Verified by destroying the cluster and rebuilding from `scripts/db-reset.sh`: 41 pass, 0 fail.
+
+## 2026-09-08 — Backend: Phase 0 foundation (config, ports, fakes, queue, boot)
+`config.ts` (Zod, fail-fast: a live provider with an empty credential refuses to boot, exit 78), the
+five ports with real HTTP adapters **and** deterministic fakes covering every §3.3 scenario, the
+Postgres job queue with transactional enqueue, `ROLE=web|worker|both`, error taxonomy, Pino with
+PII redaction, and the arch gate that fails the build on a domain→adapter import.
+
+## 2026-09-08 — Backend: Phase 1 inbound ingest and the gates (AC-I1..I4)
+Webhook with raw-body capture → real HMAC verify → freshness → single-use nonce → store → enqueue,
+then tenant resolve → **fail-closed** DMARC gate → rate gate → address-first classification. The
+§6.2 authserv-id rule is tested against a forged `Authentication-Results` header both with and
+without a genuine verdict to contradict it; a quarantine sends **no mail at all**.
+
+## 2026-09-08 — Backend: Phase 2 subscribe and consent (AC-S1,S2,S3,S5,S6)
+Double opt-in with D6's normalize-then-closed-set matcher (`כן!`, `כן תודה`, `מאשר`, and a reply
+above a quoted original all confirm; anything unreadable gets **one** clarification and stays
+PENDING), consent records carrying both raw texts on the 7-year clock, the TTL purge, single
+opt-in, and D5 unsubscribe on every address. 306 tests green from a destroyed-and-rebuilt cluster.
+
+## 2026-09-08 — Phases 0–2 built and proven: ports + fakes, inbound gates, double opt-in (306/306)
+AC-I1..I4 and AC-S1..S6 closed against the fakes; the payload-shape halves of I2/I3 are pinned
+`verified:false` in a fixture manifest with a contract test that fails if anyone flips them without
+a live recording. Verified by the orchestrator on a from-scratch rebuild: 156 + 68 + 82 pass, 0 fail.

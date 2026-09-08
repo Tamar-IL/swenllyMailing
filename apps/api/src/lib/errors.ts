@@ -1,0 +1,137 @@
+/**
+ * apps/api/src/lib/errors.ts — the closed error vocabulary (architecture §3.2).
+ *
+ * Adapters map every provider-specific failure into ONE of these. The domain never sees an HTTP
+ * status, a provider error code, or a raw `fetch` rejection: it sees a class it can branch on.
+ * That is what makes the Sharing Engine's `ShareQuotaExceededError` branch (§4.2) testable
+ * against a fake, and what stops "retry on 5xx" logic from leaking into business code.
+ *
+ * The rule for adapter authors: if you cannot map a failure confidently, map it to
+ * `PermanentError` — never to a success, and never to `TransientError` (which would retry a
+ * request that can never succeed).
+ */
+
+export type ProviderErrorCode =
+  | 'auth'
+  | 'rate_limited'
+  | 'share_quota_exceeded'
+  | 'not_found'
+  | 'payload_too_large'
+  | 'transient'
+  | 'permanent';
+
+/** Base class for everything this codebase throws deliberately. */
+export class AppError extends Error {
+  readonly code: string;
+  readonly detail: Readonly<Record<string, unknown>>;
+  constructor(code: string, message: string, detail: Record<string, unknown> = {}) {
+    super(message);
+    this.name = new.target.name;
+    this.code = code;
+    this.detail = Object.freeze({ ...detail });
+  }
+}
+
+/** A provider failure, normalized. `retryable` is what the job layer branches on. */
+export class ProviderError extends AppError {
+  readonly provider: string;
+  readonly retryable: boolean;
+  readonly retryAfterMs: number | null;
+  constructor(
+    code: ProviderErrorCode,
+    provider: string,
+    message: string,
+    opts: { retryable?: boolean; retryAfterMs?: number | null; detail?: Record<string, unknown> } = {},
+  ) {
+    super(code, message, opts.detail ?? {});
+    this.provider = provider;
+    this.retryable = opts.retryable ?? false;
+    this.retryAfterMs = opts.retryAfterMs ?? null;
+  }
+}
+
+/** Credentials are missing, wrong, or revoked. Never retried — retrying cannot fix it. */
+export class AuthError extends ProviderError {
+  constructor(provider: string, message = 'provider rejected our credentials', detail?: Record<string, unknown>) {
+    super('auth', provider, message, { retryable: false, ...(detail ? { detail } : {}) });
+  }
+}
+
+/** The provider asked us to slow down. `retryAfterMs` feeds `jobs.run_after` directly. */
+export class RateLimitedError extends ProviderError {
+  constructor(provider: string, retryAfterMs: number, detail?: Record<string, unknown>) {
+    super('rate_limited', provider, `${provider} rate limited us`, {
+      retryable: true, retryAfterMs, ...(detail ? { detail } : {}),
+    });
+  }
+}
+
+/**
+ * The one the Sharing Engine reacts to (§4.2). Raised for the provider's share-velocity
+ * error CLASS — matched on reason codes, never on a share count we counted ourselves
+ * (`docs/lessons.md`, 2026-09-07: "~350 is not a number").
+ */
+export class ShareQuotaExceededError extends ProviderError {
+  constructor(provider: string, detail?: Record<string, unknown>) {
+    super('share_quota_exceeded', provider, `${provider} refused a further share on this object`, {
+      retryable: false, ...(detail ? { detail } : {}),
+    });
+  }
+}
+
+export class NotFoundError extends ProviderError {
+  constructor(provider: string, what: string, detail?: Record<string, unknown>) {
+    super('not_found', provider, `${provider} has no such ${what}`, {
+      retryable: false, ...(detail ? { detail } : {}),
+    });
+  }
+}
+
+export class PayloadTooLargeError extends ProviderError {
+  readonly limitBytes: number;
+  constructor(provider: string, limitBytes: number, detail?: Record<string, unknown>) {
+    super('payload_too_large', provider, `${provider} caps this request at ${limitBytes} bytes`, {
+      retryable: false, ...(detail ? { detail } : {}),
+    });
+    this.limitBytes = limitBytes;
+  }
+}
+
+/** Transport blips, 5xx, timeouts. The job layer retries these with backoff. */
+export class TransientError extends ProviderError {
+  constructor(provider: string, message: string, retryAfterMs: number | null = null, detail?: Record<string, unknown>) {
+    super('transient', provider, message, { retryable: true, retryAfterMs, ...(detail ? { detail } : {}) });
+  }
+}
+
+/** A request that will never succeed as written. Fails the job immediately; no retry storm. */
+export class PermanentError extends ProviderError {
+  constructor(provider: string, message: string, detail?: Record<string, unknown>) {
+    super('permanent', provider, message, { retryable: false, ...(detail ? { detail } : {}) });
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Non-provider errors
+// ---------------------------------------------------------------------------------------------
+
+/** Thrown by `loadConfig()`. The process must not start; §7.2 "fail fast". */
+export class ConfigError extends AppError {
+  constructor(message: string, detail?: Record<string, unknown>) {
+    super('config', message, detail ?? {});
+  }
+}
+
+/**
+ * A phase boundary, made loud on purpose. A classified intent with no handler must fail the job
+ * visibly rather than look like a silent success — §0.3's "silently wrong success" is the
+ * failure mode this whole product is built against.
+ */
+export class NotImplementedYetError extends AppError {
+  constructor(what: string, phase: string) {
+    super('not_implemented_yet', `${what} is not implemented yet (arrives in ${phase})`, { phase });
+  }
+}
+
+export const isProviderError = (e: unknown): e is ProviderError => e instanceof ProviderError;
+export const isRetryable = (e: unknown): boolean => isProviderError(e) && e.retryable;

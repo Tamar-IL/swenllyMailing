@@ -1,0 +1,165 @@
+/**
+ * apps/api/src/ports/types.ts — the shared vocabulary of the port layer (architecture §3.1).
+ *
+ * These types are provider-agnostic on purpose: `domain/**` imports from here and from nowhere
+ * inside `adapters/**`. A Mailgun field name or a Brevo status code that reaches this file is a
+ * design bug.
+ */
+
+export type Verdict = 'pass' | 'fail' | 'softfail' | 'neutral' | 'none' | 'absent' | 'unparseable';
+
+/**
+ * Where the auth verdicts came from. The distinction is security-relevant, not diagnostic:
+ * `field` is the provider's own structured result; `header` is an `Authentication-Results`
+ * header that passed the authserv-id test of §6.2; `none` means we have nothing, which the
+ * gate treats exactly like a fail.
+ */
+export type AuthSource = 'field' | 'header' | 'none';
+
+export type AuthResults = {
+  spf: Verdict;
+  dkim: Verdict;
+  dmarc: Verdict;
+  /** The domain DMARC evaluated (`header.from=`), for the alignment check in §6.2. */
+  dmarcFromDomain: string | null;
+  source: AuthSource;
+  /** The raw text we parsed, kept for the quarantine record. Never re-parsed downstream. */
+  raw: string | null;
+  /** Two headers claiming our authserv-id. Recorded; does not by itself change the verdict. */
+  ambiguous: boolean;
+};
+
+export type Header = { name: string; value: string };
+
+export type AttachmentRef = {
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  /** Present only when the adapter had the bytes in hand; large ones are fetched on demand. */
+  content?: Buffer;
+};
+
+/** Exactly what a webhook handler has before anything is trusted: bytes and headers. */
+export type RawRequest = {
+  headers: Readonly<Record<string, string | string[] | undefined>>;
+  rawBody: Buffer;
+  contentType: string | null;
+};
+
+export type SignatureResult =
+  | { ok: true }
+  | { ok: false; reason: 'missing_fields' | 'malformed' | 'mismatch' | 'stale' | 'not_configured' };
+
+export type InboundMessage = {
+  providerMessageId: string;
+  /**
+   * The provider's single-use delivery value — Mailgun's `token`. It is what
+   * `webhook_nonces` stores for replay protection (§6.1 step 5), so it belongs on the
+   * normalized message rather than being re-extracted from provider-specific fields by the
+   * route. `null` when the provider offers no such value, which the route treats as
+   * "no replay protection available" and refuses.
+   */
+  nonce: string | null;
+  /** The full `cust-<slug>+intent@domain` address as received. Tenant resolution's only input. */
+  recipient: string;
+  from: string;
+  fromDomain: string | null;
+  fromDisplayName: string | null;
+  subject: string;
+  textBody: string;
+  strippedText: string;
+  headers: Header[];
+  attachments: AttachmentRef[];
+  auth: AuthResults;
+  receivedAt: Date;
+  sizeBytes: number;
+};
+
+export type RouteSpec = { pattern: string; forwardUrl: string; description?: string };
+export type RouteHandle = { id: string; pattern: string };
+
+export interface InboundMailPort {
+  readonly provider: string;
+  verifySignature(req: RawRequest, opts?: { nowMs?: number }): SignatureResult;
+  parse(req: RawRequest): InboundMessage;
+  ensureRoute(spec: RouteSpec): Promise<RouteHandle>;
+}
+
+// ---------------------------------------------------------------------------------------------
+
+export type OutboundAttachment = { filename: string; contentType: string; content: Buffer };
+
+export type OutboundMessage = {
+  to: string;
+  fromName: string;
+  fromAddress: string;
+  replyTo: string;
+  subject: string;
+  textBody: string;
+  htmlBody?: string;
+  headers?: Header[];
+  attachments?: OutboundAttachment[];
+  /** Our own idempotency handle, echoed back on delivery events where the provider allows it. */
+  tag?: string;
+};
+
+export type DeliveryEventType =
+  | 'delivered' | 'hard_bounce' | 'soft_bounce' | 'complaint' | 'blocked' | 'deferred' | 'unsubscribed';
+
+export type DeliveryEvent = {
+  providerEventId: string;
+  type: DeliveryEventType;
+  email: string;
+  occurredAt: Date;
+  providerMessageId: string | null;
+  reason: string | null;
+};
+
+export interface OutboundMailPort {
+  readonly provider: string;
+  send(msg: OutboundMessage): Promise<{ providerMessageId: string }>;
+  verifyEventSignature(req: RawRequest): SignatureResult;
+  parseEvent(req: RawRequest): DeliveryEvent[];
+  senderCapabilities(): { maxAttachmentBytes: number; dailyBudget: number };
+}
+
+// ---------------------------------------------------------------------------------------------
+
+export type BlobRef = { key: string; sizeBytes: number; sha256: string };
+
+export type StorageAccountRef = { id: string; rootFolderId: string | null };
+
+/** ADV4: a provider object id is a LOCATION beneath `files.id`, never a durable identity. */
+export type ExternalRef = { storageAccountId: string; externalId: string };
+
+export interface PrivateSharePort {
+  readonly provider: string;
+  upload(input: { blob: BlobRef; name: string; folder: string; account: StorageAccountRef }): Promise<ExternalRef>;
+  copy(ref: ExternalRef, name: string): Promise<ExternalRef>;
+  addViewer(ref: ExternalRef, email: string): Promise<{ permissionId: string; openUrl: string }>;
+  revokeViewer(ref: ExternalRef, permissionId: string): Promise<void>;
+  delete(ref: ExternalRef): Promise<void>;
+}
+
+export interface PublicLinkPort {
+  readonly provider: string;
+  upload(input: { blob: BlobRef; name: string; folder: string; account: StorageAccountRef }): Promise<ExternalRef>;
+  createPublicLink(ref: ExternalRef, opts: { allowDownload: boolean }): Promise<{ linkId: string; url: string }>;
+  revokeLink(linkId: string): Promise<void>;
+}
+
+export interface BlobStorePort {
+  readonly provider: string;
+  put(bytes: Buffer, meta?: { sha256?: string }): Promise<BlobRef>;
+  get(ref: BlobRef | { key: string }): Promise<Buffer>;
+  size(ref: BlobRef | { key: string }): Promise<number>;
+  delete(ref: BlobRef | { key: string }): Promise<void>;
+}
+
+export type Ports = {
+  inboundMail: InboundMailPort;
+  outboundMail: OutboundMailPort;
+  privateShare: PrivateSharePort;
+  publicLink: PublicLinkPort;
+  blobStore: BlobStorePort;
+};

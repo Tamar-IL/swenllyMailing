@@ -80,7 +80,7 @@ export function FileDetailScreen() {
         title={he.files.blockTitle}
         action={(
           <>
-            <Link to="/broadcasts/new" className="btn btn--primary btn--sm">
+            <Link to={`/broadcasts/new?file=${file.id}`} className="btn btn--primary btn--sm">
               {he.files.addToBroadcast}
             </Link>
             <CopyButton value={blockText} label={he.files.copyBlock}
@@ -222,7 +222,7 @@ export function FileLedgerTable({
         // Offered ONLY on a live Drive share. Absent, not disabled, on an attachment row:
         // an attachment cannot be recalled and a control implying otherwise would be a lie.
         row.revocable
-          ? <Button variant="quiet" size="sm" disabled disabledReason={he.files.uploadNotBuilt}>
+          ? <Button variant="quiet" size="sm" disabled disabledReason={he.files.revokeNotBuilt}>
             {he.files.revokeAccess}
           </Button>
           : null

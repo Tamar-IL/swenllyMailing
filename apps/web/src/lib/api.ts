@@ -93,6 +93,45 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
   return payload as T;
 }
 
+/**
+ * `POST /api/files` — the one dashboard write that is NOT JSON. `AC-D2.write-routes.test.ts`
+ * builds the request the same way: `multipart/form-data`, one `file` field, the CSRF header, and
+ * `credentials: 'same-origin'` — everything `api()` above gives a JSON call, given here by hand
+ * because `FormData` needs to set its own `Content-Type` boundary and must not be JSON-stringified.
+ */
+export async function uploadFile(file: File): Promise<UploadResult> {
+  const body = new FormData();
+  body.append('file', file, file.name);
+
+  let response: Response;
+  try {
+    response = await fetch('/api/files', {
+      method: 'POST',
+      headers: { accept: 'application/json', 'x-swenlly-csrf': csrfToken ?? 'bootstrap' },
+      credentials: 'same-origin',
+      body,
+    });
+  } catch (cause) {
+    throw new ApiError(0, 'offline', 'network request failed', { cause: String(cause) });
+  }
+
+  const text = await response.text();
+  let payload: unknown = null;
+  if (text.length > 0) {
+    try { payload = JSON.parse(text); } catch { payload = null; }
+  }
+  if (!response.ok) {
+    const errBody = (payload ?? {}) as Record<string, unknown>;
+    throw new ApiError(
+      response.status,
+      typeof errBody['error'] === 'string' ? errBody['error'] : 'error',
+      typeof errBody['message'] === 'string' ? errBody['message'] : response.statusText,
+      errBody,
+    );
+  }
+  return payload as UploadResult;
+}
+
 // ---------------------------------------------------------------------------------------------
 // The response shapes, mirroring apps/api/src/domain/dashboard/**.
 //
@@ -246,6 +285,68 @@ export type BroadcastReport = BroadcastSummary & {
   unsubscribes: { email: string; at: string }[];
 };
 
+// ---------------------------------------------------------------------------------------------
+// The composer's write path (§2.4, AC-B4, AC-B6) — mirrors apps/api/src/domain/broadcast/**
+// ---------------------------------------------------------------------------------------------
+
+export type LintSeverity = 'block' | 'warn';
+
+/** One finding from the server-authoritative lint (`filterLint.ts`). `message` is the Hebrew
+ * "what · why · fix" sentence, the three parts joined by ` · ` — see `splitLintMessage`. */
+export type LintFinding = {
+  rule: string;
+  severity: LintSeverity;
+  message: string;
+  detail?: Record<string, unknown>;
+};
+
+/** AC-B6's three duties, computed from what the message actually contains (never a settings flag). */
+export type LintLabelling = {
+  advertisingLabel: boolean;
+  senderIdentification: boolean;
+  optoutInstructions: boolean;
+};
+
+export type LintOutcome = {
+  findings: LintFinding[];
+  blocking: LintFinding[];
+  warnings: LintFinding[];
+  status: 'pass' | 'warn';
+  /** False when any blocking finding is present — the composer's disabled `שליחה`. */
+  sendable: boolean;
+  labelling: LintLabelling;
+};
+
+/** The draft row, as `POST /api/broadcasts`, `PATCH /api/broadcasts/:id` and the `broadcast` half
+ * of a schedule outcome all return it — `domain/broadcast/compose.ts`'s `BroadcastRow`. */
+export type DraftBroadcast = {
+  id: string;
+  subject: string;
+  bodyText: string;
+  bodyHtml: string | null;
+  status: BroadcastSummary['status'];
+  lintStatus: 'unchecked' | 'warn' | 'pass';
+  lintFindings: LintFinding[];
+  lintWarningsAcknowledged: boolean;
+  hasAdvertisingLabel: boolean;
+  hasSenderIdentification: boolean;
+  hasOptoutInstructions: boolean;
+  isSelfTest: boolean;
+  scheduledAt: string | null;
+  recipientCount: number;
+};
+
+export type ScheduleRefusalReason = 'lint_blocking' | 'warnings_not_acknowledged' | 'labelling_incomplete';
+
+/** `POST /api/broadcasts/:id/schedule` — a refusal is a 200 carrying `ok: false`, not an HTTP
+ * error (`compose.ts`: "a refusal is a return value, not a throw"). Only a state conflict
+ * (already scheduled, broadcast gone) reaches the client as a 409. */
+export type ScheduleOutcome =
+  | { ok: true; broadcast: DraftBroadcast; sendAt: string; jobId: string | null; lint: LintOutcome }
+  | { ok: false; reason: ScheduleRefusalReason; lint: LintOutcome };
+
+export type CancelOutcome = { cancelled: boolean; alreadySent: number };
+
 export type FileSummary = {
   id: string; name: string; sizeBytes: number; contentType: string | null;
   createdAt: string; status: 'active' | 'deleted'; recipientCount: number; hasPublicLink: boolean;
@@ -257,6 +358,18 @@ export type FileDetail = FileSummary & {
     requestAddress: { address: string; audience: 'email_only' } | null;
   };
   readiness: 'ready' | 'email_only' | 'link_only' | 'none';
+};
+
+/** `POST /api/files` — `domain/files/upload.ts`'s `UploadResult`, plus the file detail and its
+ * ledger summary so the response IS the block "exactly as the files screen expects" (dashboard.ts
+ * route comment). `steps.publicLink` is the one that can read `skipped_disabled` (the filtered-
+ * internet lane is off for this tenant — the "no Button A" case) or `failed` (a transient error;
+ * step 1 and 3 never fail independently — the upload itself would have thrown). */
+export type UploadResult = {
+  file: FileDetail;
+  summary: { recipients: number; denied: number; pending: number };
+  steps: { stored: 'ok'; publicLink: 'ok' | 'skipped_disabled' | 'failed'; requestAddress: 'ok' };
+  publicLinkError: string | null;
 };
 
 export type FileLedgerRow = {

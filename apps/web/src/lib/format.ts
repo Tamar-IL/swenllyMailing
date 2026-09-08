@@ -116,6 +116,19 @@ export function daysUntil(value: Date | string | number, now: Date = new Date())
   return Math.max(0, Math.ceil((asDate(value).getTime() - now.getTime()) / DAY));
 }
 
+/**
+ * Seconds remaining until `value`, rounded UP and floored at zero — the L9 60-second cancel-
+ * window countdown (`components/narration.tsx`'s `<CancelWindow>`).
+ *
+ * Ceil, not round or floor: an owner reading `47` in a panic must never find out the window was
+ * actually 46.4s — the number is a promise about how long they still have, same reasoning as
+ * `daysUntil` above. Floored at zero rather than going negative once `sendAt` has passed, which
+ * is also the exact instant the caller should stop rendering the window at all.
+ */
+export function secondsUntil(value: Date | string | number, now: Date = new Date()): number {
+  return Math.max(0, Math.ceil((asDate(value).getTime() - now.getTime()) / 1000));
+}
+
 export type PluralForms = { one: string; two: string; many: string };
 
 /**

@@ -123,3 +123,13 @@ visitor-sharing OTP (personal vs Workspace) · `files.copy` + `permissions.creat
 | **G5** | Decision B4 (already-on-the-list ack) was recorded but never implemented; `subscribe.ts` returned silently. | **Fixed in the wiring task.** A decision that is recorded but not built is worse than no decision; the wiring task adds the template and the test. |
 | **G6** | Merge interaction: Phase 4 moved the harness origin to https (RFC 8058); the dashboard's session-cookie test asserted the plain-http shape and failed on the merged tree. Code was correct on both sides (`__Host-` requires `Secure`). | **Test updated to the production shape.** Recorded here because a green test was changed after a merge and a reviewer should see why. |
 | **G7** | Reaper design: lease + fencing token rather than heartbeat, because `claim` commits before the handler runs and `SKIP LOCKED` therefore says nothing about process liveness. | **Adopted.** The reasoning is in the queue code; `JOB_STALE_AFTER_MS` deliberately equals the broadcast stale-recipient window so a reclaim can never outrun its own recipients' locks. |
+
+---
+
+## Round 7 — backend contract gaps found by the Composer/Files frontend (not guessed around)
+
+| # | Gap | Decision |
+|---|---|---|
+| **H1** | `GET /api/broadcasts/:id` carries no `scheduledAt`, so a reload during the L9 60-second cancel window loses the live countdown (the status chip stays correct). Worked around via router state. | **Add `scheduledAt` to the read shape** in the post-gate polish; the countdown must survive a reload. |
+| **H2** | No endpoint retries a failed/disabled public-link lane after upload, though UX §2.6 mocks a `[נסו שוב עכשיו]` button. The frontend omitted the dead button rather than fake it. | **Correct call.** A retry endpoint is a post-MVP item; the explanation-only state is honest. Recorded as deferred. |
+| **H3** | The send-confirmation modal's exclusion line shows only the *pending* count; the unsubscribed/bounced/suppressed breakdown is computed at materialisation inside the send job. | **Accepted for the MVP.** Materialisation is the truth and runs inside the job by design (AC-S4); a pre-send estimate that could disagree with it would be the "numbers are not true" failure the visual system forbids. The report screen shows the real breakdown after the fact. |

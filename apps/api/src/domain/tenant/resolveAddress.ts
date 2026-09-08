@@ -22,6 +22,19 @@
  * Nothing here trusts the message. The local part is the ONLY input, which is what makes AC-F2
  * ("the file is chosen only from the address, never from the body") a property of the parser and
  * not of a reviewer's discipline.
+ *
+ * AMENDMENT (2026-09-08, Trust & Safety, RT-02 — HIGH, `docs/review/22-red-team.md`). The `-`
+ * (A13) fallback ranked its DASH reading above the BARE one: for `cust-shop-subscribe@`, a
+ * *different* tenant's `shop`+`subscribe` intent outranked `shop-subscribe`'s own catch-all,
+ * silently hijacking `shop-subscribe`'s inbound mail into `shop`'s tenant the moment `shop` also
+ * existed. The fix is the parser's own stated principle, made literal: **a slug's exact match to
+ * the WHOLE remainder is the most specific reading there is**, more specific than a fallback
+ * split invented because the exact match might not resolve — so `bare` now ranks ABOVE `dash`.
+ * `+` still ranks above both (unambiguous by construction). See `resolveAddress` below for the
+ * second half: a message that parses to more than one EXISTING tenant within the same
+ * confidence tier is dropped and audited rather than guessed at (migration `0060` reserves the
+ * cheaply-enumerable, token-free intent word as a further, defence-in-depth measure — see that
+ * file's header for why it does not reserve the `-subscribe` SUFFIX outright).
  */
 import { TOKEN_PATTERN } from '../../lib/ids.ts';
 import type { Tx } from '../../db/pool.ts';
@@ -82,17 +95,20 @@ export function parseLocalPart(localPart: string): AddressCandidate[] {
     return candidates;
   }
 
-  // 2. `-` separator (A13). Every hyphen is a possible split point; try the rightmost intent
-  //    reading first, since the intent suffix is the more specific match.
+  // 2. The bare catch-all, if the whole remainder is a legal slug. RT-02: ranked ABOVE the dash
+  //    fallback — the address's OWN tenant, matched exactly, is the more specific reading, and
+  //    must never be shadowed by a dash-split reading of a DIFFERENT tenant's intent address.
+  if (SLUG_PATTERN.test(rest)) candidates.push({ slug: rest, slot: { kind: 'bare' }, confidence: 'bare' });
+
+  // 3. `-` separator (A13), the fallback for a client that mangles plus-addressing. Every hyphen
+  //    is a possible split point; try the rightmost intent reading first, since the intent
+  //    suffix is the more specific match among dash readings.
   for (let i = rest.length - 1; i > 0; i--) {
     if (rest[i] !== '-') continue;
     const slug = rest.slice(0, i);
     const slot = slotFor(rest.slice(i + 1));
     if (SLUG_PATTERN.test(slug) && slot) candidates.push({ slug, slot, confidence: 'dash' });
   }
-
-  // 3. The bare catch-all, if the whole remainder is a legal slug.
-  if (SLUG_PATTERN.test(rest)) candidates.push({ slug: rest, slot: { kind: 'bare' }, confidence: 'bare' });
 
   return candidates;
 }
@@ -171,7 +187,14 @@ export async function findTenantById(tx: Tx, id: string): Promise<TenantRow | nu
 
 export type Resolution =
   | { ok: true; tenant: TenantRow; slot: IntentSlot; candidate: AddressCandidate }
-  | { ok: false; reason: 'not_our_domain' | 'unparseable' | 'unknown_tenant' | 'tenant_inactive' };
+  | {
+      ok: false;
+      reason: 'not_our_domain' | 'unparseable' | 'unknown_tenant' | 'tenant_inactive' | 'ambiguous';
+    };
+
+/** Tier order, most specific first — `plus` is unambiguous by construction, `bare` (RT-02) now
+ *  outranks `dash`, the A13 fallback. */
+const TIERS: AddressCandidate['confidence'][] = ['plus', 'bare', 'dash'];
 
 /**
  * Resolve a full recipient address to a tenant and an intent slot.
@@ -190,11 +213,28 @@ export async function resolveAddress(
   if (candidates.length === 0) return { ok: false, reason: 'unparseable' };
 
   let sawTenant = false;
-  for (const candidate of candidates) {
-    const tenant = await findTenantBySlug(tx, candidate.slug);
-    if (!tenant) continue;
+
+  // RT-02: resolve one CONFIDENCE TIER at a time (never across tiers — that preference is
+  // already the fix's first half). Within one tier, more than one candidate naming a REAL
+  // tenant is the residual ambiguity no ranking can break: nothing here trusts the message, so
+  // there is no principled way to prefer one existing tenant's reading over another's. Drop and
+  // audit rather than silently pick whichever happened to resolve first.
+  for (const tier of TIERS) {
+    const inTier = candidates.filter((c) => c.confidence === tier);
+    if (inTier.length === 0) continue;
+
+    const resolved: { candidate: AddressCandidate; tenant: TenantRow }[] = [];
+    for (const candidate of inTier) {
+      const tenant = await findTenantBySlug(tx, candidate.slug);
+      if (tenant) resolved.push({ candidate, tenant });
+    }
+    if (resolved.length === 0) continue;   // nothing in this tier exists — fall to the next one
     sawTenant = true;
-    if (tenant.status !== 'active') continue;
+
+    if (resolved.length > 1) return { ok: false, reason: 'ambiguous' };
+
+    const { candidate, tenant } = resolved[0]!;
+    if (tenant.status !== 'active') continue;   // try a lower-confidence tier below
     return { ok: true, tenant, slot: candidate.slot, candidate };
   }
   return { ok: false, reason: sawTenant ? 'tenant_inactive' : 'unknown_tenant' };

@@ -154,4 +154,19 @@ describe('RT-01: a sender-written `authentication-results` field forges the DMAR
     assert.notEqual(auth.dmarc, 'pass',
       'an A-R header is evidence only when OUR MX is known to have stamped one; a guessable id is not proof');
   });
+
+  // Extra negative case, beyond the red team's own suite (trust-safety-engineer, RT-01 fix #4):
+  // a forged field that AGREES with a foreign/absent header is one attack; a forged field that
+  // manages to also produce a genuinely-matching-id header DISAGREEING with it must not let the
+  // more convenient of the two win — two sources that contradict each other are worse than
+  // either alone, and must quarantine rather than silently pick the field.
+  it('a field and a same-authserv-id header that DISAGREE must quarantine, not silently prefer the field', () => {
+    const auth = readAuthResults(
+      new Map([['authentication-results', `${TEST_AUTHSERV_ID}; dmarc=pass header.from=shop.co.il`]]),
+      [{ name: 'Authentication-Results', value: `${TEST_AUTHSERV_ID}; dmarc=fail header.from=shop.co.il` }],
+      TEST_AUTHSERV_ID);
+    assert.notEqual(auth.dmarc, 'pass',
+      'a disagreeing header must not be silently outvoted by a same-shaped field');
+    assert.equal(evaluateAuthGate(auth, 'shop.co.il').ok, false);
+  });
 });

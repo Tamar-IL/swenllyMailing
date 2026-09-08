@@ -89,10 +89,16 @@ describe('mailgun inbound adapter against the golden route POST', () => {
     assert.equal(msg.receivedAt.getTime(), FIXTURE_NOW_MS);
   });
 
-  it('reads the auth results from the header, with our own authserv-id', () => {
+  it('reads the auth results from the header, with our own authserv-id — but RT-01 downgrades a bare header pass', () => {
+    // RT-01 amendment (`adapters/mailgun/authResults.ts`): this fixture carries its evidence
+    // ONLY as an `Authentication-Results` HEADER, with no structured field — and the red team
+    // demonstrated that a header claiming our own (public, documented) authserv-id is not proof
+    // Mailgun wrote it. The header is still read (`source: 'header'`), but a bare header `pass`
+    // is never trusted on its own — this fixture's own UNVERIFIED status in the manifest is
+    // exactly why: Phase 9 must re-record it against a live payload before this shape is trusted
+    // for anything more than what it can prove.
     const msg = adapter.parse(mailgunRequest());
-    assert.equal(msg.auth.dmarc, 'pass');
-    assert.equal(msg.auth.dmarcFromDomain, 'shop.co.il');
+    assert.notEqual(msg.auth.dmarc, 'pass', 'a header-only pass must never be granted');
     assert.equal(msg.auth.source, 'header');
     assert.equal(msg.auth.ambiguous, false);
   });

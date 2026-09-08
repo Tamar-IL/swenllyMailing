@@ -71,6 +71,10 @@ export const envSchema = z.object({
   INBOUND_WEBHOOK_PATH_SECRET: z.string().trim().default('dev-inbound-hook'),
   /** §6.1 step 4. Bounds the replay window; the nonce store makes each triple single-use. */
   INBOUND_SIGNATURE_MAX_SKEW_SECONDS: int(300),
+  /** RT-08: the nonce's own life, on the SAME clock `seen_at` is written from for the scheduled
+   *  sweep (`jobs/handlers/purge.ts`). Deliberately NOT an exact multiple of the skew window —
+   *  see the cross-field check below — default 1500s = 5x the default 300s skew. */
+  WEBHOOK_NONCE_RETENTION_SECONDS: int(1500),
   /** §6.1 step 1. Over-cap => 413, no parse, no job. */
   INBOUND_MAX_BODY_BYTES: int(30_000_000),
 
@@ -130,6 +134,14 @@ export const envSchema = z.object({
   RATE_LIMIT_FILE: int(120),
   RATE_LIMIT_SENDER_TENANT: int(10),
   RATE_LIMIT_PLATFORM: int(5_000),
+  /** RT-05: separate from RATE_LIMIT_SENDER on purpose — a domain aggregates many DIFFERENT
+   *  legitimate senders, so its default must be generous enough not to throttle a tenant's own
+   *  varied readership sharing a common webmail domain. */
+  RATE_LIMIT_DOMAIN_TENANT: int(200),
+  /** RT-04: a per-tenant, per-window ceiling on how many `inbound_quarantine`/`audit_log` rows
+   *  an unauthenticated (quarantine-path) flood may write before further hits are folded into
+   *  the anomaly's `occurrences` count instead of new permanent rows. */
+  QUARANTINE_AUDIT_CEILING: int(200),
 
   /** Worker loop: how many jobs one tick claims, and how long it idles between empty ticks. */
   WORKER_BATCH_SIZE: int(10),
@@ -177,6 +189,7 @@ export type Config = Readonly<{
     webhookPathSecret: string;
     maxSkewSeconds: number;
     maxBodyBytes: number;
+    webhookNonceRetentionSeconds: number;
   };
   outbound: { brevoApiKey: string | null; brevoWebhookToken: string | null };
   google: { clientId: string | null; clientSecret: string | null; refreshToken: string | null; rootFolderId: string | null };
@@ -199,6 +212,8 @@ export type Config = Readonly<{
     file: number;
     senderTenant: number;
     platform: number;
+    domainTenant: number;
+    quarantineAuditCeiling: number;
   };
   blobFsRoot: string;
   worker: { batchSize: number; idleMs: number; staleAfterMs: number };
@@ -234,7 +249,7 @@ const LIVE_CREDENTIALS: Record<string, { when: (e: Env) => boolean; require: (ke
 
 const LIVE_MODES = ['mailgun', 'brevo', 'gdrive', 'zoho', 's3'];
 
-function crossFieldChecks(e: Env): string[] {
+function crossFieldChecks(e: Env, raw: NodeJS.ProcessEnv | Record<string, unknown>): string[] {
   const problems: string[] = [];
 
   for (const [name, rule] of Object.entries(LIVE_CREDENTIALS)) {
@@ -267,10 +282,31 @@ function crossFieldChecks(e: Env): string[] {
     if (e.DELIVERY_WEBHOOK_PATH_SECRET === 'dev-delivery-hook') {
       problems.push('DELIVERY_WEBHOOK_PATH_SECRET must be set to a 32-byte random value in production');
     }
+    // RT-01 amendment: `MAILGUN_INBOUND_AUTHSERV_ID` carries a schema default ('mx.mailgun.org')
+    // for dev/test convenience, which means the LIVE_CREDENTIALS check above can never observe
+    // it as "missing" — the whole point of §6.2's authserv-id rule is decided by a value nobody
+    // was ever forced to confirm. Require it to be present in the RAW env in production,
+    // regardless of the default: an operator must type it, not inherit it silently.
+    if (e.PROVIDER_INBOUND === 'mailgun') {
+      const rawValue = (raw as Record<string, unknown>).MAILGUN_INBOUND_AUTHSERV_ID;
+      if (rawValue === undefined || rawValue === null || String(rawValue).trim() === '') {
+        problems.push(
+          'MAILGUN_INBOUND_AUTHSERV_ID must be explicitly set in production (§6.2 amendment): '
+          + 'a silently-defaulted authserv-id is a guessable value, not a configured one');
+      }
+    }
   }
 
   if (e.INBOUND_SIGNATURE_MAX_SKEW_SECONDS > 900) {
     problems.push('INBOUND_SIGNATURE_MAX_SKEW_SECONDS above 900 widens the replay window beyond what §6.1 accepts');
+  }
+
+  // RT-08: the two windows must never be sized to ABUT (the old 600s = 2x300s was exact, leaving
+  // zero margin). Require real headroom, not just "not equal".
+  if (e.WEBHOOK_NONCE_RETENTION_SECONDS <= e.INBOUND_SIGNATURE_MAX_SKEW_SECONDS) {
+    problems.push(
+      'WEBHOOK_NONCE_RETENTION_SECONDS must be strictly greater than INBOUND_SIGNATURE_MAX_SKEW_SECONDS (RT-08) — '
+      + 'a nonce that can expire before its own signature does re-opens the replay window');
   }
 
   return problems;
@@ -286,7 +322,7 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
   }
   const e = parsed.data;
 
-  const problems = crossFieldChecks(e);
+  const problems = crossFieldChecks(e, raw);
   if (problems.length > 0) {
     throw new ConfigError(`invalid configuration:\n  - ${problems.join('\n  - ')}`, { issues: problems });
   }
@@ -310,6 +346,7 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
       webhookPathSecret: e.INBOUND_WEBHOOK_PATH_SECRET,
       maxSkewSeconds: e.INBOUND_SIGNATURE_MAX_SKEW_SECONDS,
       maxBodyBytes: e.INBOUND_MAX_BODY_BYTES,
+      webhookNonceRetentionSeconds: e.WEBHOOK_NONCE_RETENTION_SECONDS,
     },
     outbound: { brevoApiKey: orNull(e.BREVO_API_KEY), brevoWebhookToken: orNull(e.BREVO_WEBHOOK_TOKEN) },
     google: {
@@ -342,6 +379,8 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
       file: e.RATE_LIMIT_FILE,
       senderTenant: e.RATE_LIMIT_SENDER_TENANT,
       platform: e.RATE_LIMIT_PLATFORM,
+      domainTenant: e.RATE_LIMIT_DOMAIN_TENANT,
+      quarantineAuditCeiling: e.QUARANTINE_AUDIT_CEILING,
     },
     blobFsRoot: e.BLOB_FS_ROOT,
     worker: {

@@ -715,6 +715,36 @@ and because "absent" is the case a naive implementation gets wrong:
 - Only DKIM/SPF pass with DMARC absent is still a quarantine. `research/03 §2` is explicit that
   either alone can pass for the *attacker's* domain while `From:` is forged.
 
+> **AMENDMENT (2026-09-08, Trust & Safety, RT-01 — CRITICAL).** The pseudocode above and its
+> "PREFER the field, FALL BACK to the header" order both understate what changed. The AI red
+> team (`docs/review/22-red-team.md`) demonstrated that `fields['authentication-results']` is
+> **not** structurally distinguishable from attacker-written message content: for a fully-parsed
+> Mailgun route, the provider posts every MIME header of the incoming message as its own form
+> parameter, so a sender's own `authentication-results:` header becomes this field. The field
+> path applied no authserv-id check at all (the CRITICAL bug), and even fixed, a bare header
+> claiming our own authserv-id is not proof of origin either — `mx.mailgun.org` is Mailgun's own
+> public, documented identifier, not a secret we hold.
+>
+> Since which field name is genuinely provider-computed cannot be settled without a captured
+> live payload (§10.1), the rule is now: **only a `Shape B` (an A-R value string) in the field,
+> whose own embedded authserv-id equals the configured one exactly, may grant a `pass`.**
+> Everything else this function reads — the JSON shape (no authserv-id to check at all),
+> `x-mailgun-authentication-results` (dropped: RT-01 forged it identically, and this codebase
+> has never confirmed Mailgun uniquely owns that name), and the header path (authserv-id
+> matched, but unprovable) — is still read and still reported honestly for a **non-pass**
+> verdict (a downgrade can only make the fail-closed gate stricter, never looser), but a `pass`
+> from any of them is downgraded to `unparseable`. A field and a header that both carry
+> verifiable evidence and **disagree** are treated as worse than either alone: `unparseable`,
+> `ambiguous: true`. `ambiguous` is now consumed by `authGate.ts`, which refuses on it — a
+> signal no control read was "a comment pretending to be a defence" (RT-01 finding, item 4).
+>
+> `config.inbound.authservId` (`MAILGUN_INBOUND_AUTHSERV_ID`) also gained an explicit production
+> requirement: the schema default (`mx.mailgun.org`) is kept for dev/test convenience, but
+> `NODE_ENV=production` with `PROVIDER_INBOUND=mailgun` now fails fast unless the RAW
+> environment sets the variable itself — an operator must type the value they are trusting, not
+> silently inherit a hardcoded default. See `apps/api/src/adapters/mailgun/authResults.ts`'s own
+> header comment for the full reasoning and `apps/api/src/config.ts` for the check.
+
 ### 6.3 The rate gate (AC-I4)
 
 Fixed-window counters in Postgres: `rate_counters (scope_key, window_start, count)` with

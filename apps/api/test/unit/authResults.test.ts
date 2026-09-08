@@ -52,20 +52,25 @@ describe('§6.2 readAuthResults', () => {
     assert.equal(r.dmarc, 'pass');
   });
 
-  it('reads the JSON shape of the structured field too', () => {
+  it('RT-01 amendment: the JSON shape of the structured field is READ but never TRUSTED for a pass', () => {
+    // Shape A carries no authserv-id at all — there is nothing in it to verify against our
+    // configured id, so a claimed `pass` cannot be told apart from RT-01's forged JSON case.
+    // It is still parsed (so a genuine `fail` remains informative), just never elevated.
     const fields = new Map([['authentication-results', JSON.stringify({
       spf: { result: 'pass' }, dkim: 'pass', dmarc: { result: 'pass', 'header.from': 'shop.co.il' },
     })]]);
     const r = readAuthResults(fields, [], OURS);
     assert.equal(r.source, 'field');
-    assert.equal(r.dmarc, 'pass');
-    assert.equal(r.dmarcFromDomain, 'shop.co.il');
+    assert.notEqual(r.dmarc, 'pass', 'a JSON-shaped field can never prove its own origin');
   });
 
-  it('falls back to a header that carries OUR authserv-id', () => {
+  it('RT-01 amendment: a header claiming OUR authserv-id is read, but ALONE is not proof of a pass', () => {
+    // `mx.mailgun.org` is Mailgun's own public, documented identifier — matching it proves
+    // nothing about who WROTE the header if our own MX happened to stamp nothing this time
+    // (RT-01's second half). Only a verified provider FIELD may grant a pass.
     const r = readAuthResults(noFields, [header('Authentication-Results', ar(OURS, PASS))], OURS);
     assert.equal(r.source, 'header');
-    assert.equal(r.dmarc, 'pass');
+    assert.notEqual(r.dmarc, 'pass', 'a bare header must never be sufficient to grant a pass');
   });
 
   // ---- THE ATTACK -------------------------------------------------------------------------

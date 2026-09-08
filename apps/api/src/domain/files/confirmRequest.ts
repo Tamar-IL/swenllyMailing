@@ -29,7 +29,7 @@ import type { Queue } from '../../jobs/queue.ts';
 import type { Verdict } from '../../ports/types.ts';
 import { readReply } from '../../lib/hebrew.ts';
 import { audit } from '../audit/log.ts';
-import { addToAllowlist, findFileById } from '../../db/repositories/files.ts';
+import { findFileById } from '../../db/repositories/files.ts';
 import { AGAIN_WORDS, CONFIRM_TTL_MS, enqueueDelivery } from './request.ts';
 import { normalizeReply } from '../../lib/hebrew.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
@@ -129,8 +129,13 @@ export async function handleFileRequestConfirm(
     `UPDATE file_requests SET trust_basis='confirmed' WHERE tenant_id=$1 AND id=$2`,
     [tenant.id, request.id]);
 
-  // UX §4.6 [BE]: the address joins the tenant allowlist, so the step never repeats for them.
-  await addToAllowlist(tx, tenant.id, from, 'confirmed a file request');
+  // RT-06 amendment (2026-09-08): this used to ALSO call `addToAllowlist(tenant.id, from, ...)`
+  // here — a TENANT-WIDE, non-expiring entry, so "the step never repeats for them" (UX §4.6)
+  // was true for every file the tenant would ever own, not the one just confirmed. The trust
+  // this confirmation earns is recorded on THIS row instead (`trust_basis='confirmed'` above,
+  // `state='granted'` once delivery completes) and `evaluateTrust` reads it back scoped to
+  // `file_id` — so the step still never repeats for THIS file, and costs a fresh confirmation
+  // for every other one. See `domain/files/request.ts`.
 
   const file = await findFileById(tx, tenant.id, request.file_id);
   await audit(tx, {

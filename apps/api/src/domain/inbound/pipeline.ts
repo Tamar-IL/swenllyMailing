@@ -2,6 +2,7 @@
  * apps/api/src/domain/inbound/pipeline.ts — the async half of the inbound path (architecture §2).
  *
  *   ① TENANT RESOLVE   unresolvable ──▶ DROP + audit                       (AC-I1)
+ *   ①.5 PRE-AUTH METER  over limit ──▶ DROP + anomaly, no reply             (RT-04, see below)
  *   ② AUTH GATE        not a verified pass ──▶ QUARANTINE, zero side effects (AC-I2)
  *   ③ RATE GATE        over limit ──▶ DROP + anomaly, no reply              (AC-I4)
  *   ④ INTENT CLASSIFY  address-first; the body is low-trust
@@ -18,6 +19,18 @@
  *
  * Every terminal outcome writes an audit row, including the ones that do nothing: "nothing
  * happened" is the outcome the owner needs to see (AC-D1) and the auditor needs proved (AC-I2).
+ *
+ * AMENDMENT (2026-09-08, Trust & Safety, RT-04 — MEDIUM, `docs/review/22-red-team.md`). ② must
+ * stay before ③ — a spoofed message must never reach tenant data, full stop — but that left the
+ * REFUSAL path with no meter of its own: `checkRate` (③) is only reached by a message that
+ * already passed DMARC, so an attacker with no valid signature and no relationship to the tenant
+ * sent the cheapest, and only unmetered, traffic on the platform, writing an unbounded number of
+ * `inbound_quarantine`/`audit_log` rows and dashboard anomalies along the way. Stage ①.5 is a
+ * cheap, PRE-auth meter (`rateGate.ts`'s `checkPreAuthRate`) keyed on the claimed sender's
+ * domain, tenant-scoped — still before tenant data is touched, still before the auth gate — plus
+ * a per-tenant-per-hour ceiling on the quarantine WRITE itself (`checkQuarantineCeiling`) for an
+ * attacker who varies the domain too. Neither control trusts the message; both cap the platform's
+ * own bookkeeping cost of refusing it.
  */
 import type { Db } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
@@ -30,7 +43,7 @@ import { raiseAnomaly } from '../audit/anomalies.ts';
 import { loadInbound, quarantine, setInboundState } from '../../db/repositories/inbound.ts';
 import { resolveAddress, type TenantRow } from '../tenant/resolveAddress.ts';
 import { evaluateAuthGate } from './authGate.ts';
-import { checkRate, type RateLimits } from './rateGate.ts';
+import { checkPreAuthRate, checkQuarantineCeiling, checkRate, type RateLimits } from './rateGate.ts';
 import { classify, intentLabel, type Intent } from './classify.ts';
 import { handleSubscribe } from '../subscribe/subscribe.ts';
 import { handleConfirm } from '../subscribe/confirm.ts';
@@ -41,6 +54,7 @@ import { handleFileRequestConfirm } from '../files/confirmRequest.ts';
 export type PipelineConfig = {
   platformMailDomain: string;
   rate: RateLimits;
+  quarantineAuditCeiling: number;
   pendingSubscriberTtlDays: number;
   consentRetentionYears: number;
 };
@@ -91,24 +105,57 @@ export async function processInbound(deps: PipelineDeps, inboundMessageId: strin
   const tenant = resolution.tenant;
   const tenantLog = log.child({ tenantId: tenant.id });
 
+  // ---- ①.5 PRE-AUTH METER (RT-04) --------------------------------------------------------
+  // Still before the auth gate, still on the SYSTEM pool — this does not trust the message any
+  // more than the tenant resolve above did. It exists ONLY to give the refusal path a cost.
+  const preAuth = await db.withSystem((tx) => checkPreAuthRate(
+    tx, { senderDomain: message.fromDomain, tenantId: tenant.id }, config.rate, at));
+  if (!preAuth.allowed) {
+    await db.withSystem(async (tx) => {
+      await setInboundState(tx, inboundMessageId, { status: 'dropped', tenantId: tenant.id });
+      await audit(tx, {
+        tenantId: tenant.id, action: 'inbound.rate_limited', decision: 'dropped', actorType: 'inbound',
+        actorEmail: message.fromAddress, dmarcResult: message.auth.dmarc, inboundMessageId,
+        detail: { stage: 'pre_auth', scope: preAuth.breached?.key, count: preAuth.breached?.count },
+      });
+      await raiseAnomaly(tx, {
+        tenantId: tenant.id, kind: 'inbound.rate_limited',
+        scopeKey: preAuth.breached?.key ?? 'unknown', severity: 'warn',
+        detail: { stage: 'pre_auth' },
+      }, at);
+    });
+    tenantLog.warn({ stage: 'pre_auth' }, 'inbound.rate_limited');
+    return { kind: 'rate_limited', scopes: ['pre_auth_domain'] };
+  }
+
   // ---- ② AUTH GATE ----------------------------------------------------------------------
   const gate = evaluateAuthGate(message.auth, message.fromDomain);
   if (!gate.ok) {
+    // RT-04: a per-tenant, per-hour ceiling on the quarantine WRITE — independent of how the
+    // attacker varies the scope key above. The anomaly still bumps (cheap, already collapsing);
+    // once over the ceiling, no further `inbound_quarantine`/`audit_log` row is written for it.
+    const ceiling = await db.withSystem((tx) => checkQuarantineCeiling(tx, tenant.id, config.quarantineAuditCeiling, at));
     await db.withSystem(async (tx) => {
       await setInboundState(tx, inboundMessageId, { status: 'quarantined', tenantId: tenant.id });
-      await quarantine(tx, {
-        inboundMessageId, tenantId: tenant.id, fromAddress: message.fromAddress,
-        auth: message.auth, reason: `${gate.reason}: ${gate.detail}`,
-      });
-      await audit(tx, {
-        tenantId: tenant.id, action: 'inbound.quarantined', decision: 'quarantined', actorType: 'inbound',
-        actorEmail: message.fromAddress, dmarcResult: message.auth.dmarc,
-        inboundMessageId, detail: { reason: gate.reason, detail: gate.detail, authSource: message.auth.source },
-      });
+      if (ceiling.underCeiling) {
+        await quarantine(tx, {
+          inboundMessageId, tenantId: tenant.id, fromAddress: message.fromAddress,
+          auth: message.auth, reason: `${gate.reason}: ${gate.detail}`,
+        });
+        await audit(tx, {
+          tenantId: tenant.id, action: 'inbound.quarantined', decision: 'quarantined', actorType: 'inbound',
+          actorEmail: message.fromAddress, dmarcResult: message.auth.dmarc,
+          inboundMessageId, detail: { reason: gate.reason, detail: gate.detail, authSource: message.auth.source },
+        });
+      }
       await raiseAnomaly(tx, {
         tenantId: tenant.id, kind: 'inbound.quarantined',
         scopeKey: `sender:${message.fromAddress ? hashEmail(message.fromAddress) : 'unknown'}`,
-        severity: 'warn', detail: { reason: gate.reason, dmarc: message.auth.dmarc },
+        severity: 'warn',
+        detail: {
+          reason: gate.reason, dmarc: message.auth.dmarc,
+          ...(ceiling.underCeiling ? {} : { suppressed: true, hourlyCount: ceiling.count }),
+        },
       }, at);
     });
     // NO MAIL IS SENT. The purported sender is the victim of the spoof, not its author.

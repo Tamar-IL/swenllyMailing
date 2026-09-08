@@ -86,4 +86,41 @@ describe('RT-02: a slug ending in a reserved intent word hijacks another tenant\
       'a keyword subscribe to a tenant\'s own catch-all must enroll on THAT tenant');
     assert.equal(mine[0]?.email, READER);
   });
+
+  // Extra negative case, beyond the red team's own suite (trust-safety-engineer, RT-02): the
+  // migration half of the fix. A tenant slug cannot be registered as an exact reserved intent
+  // word at all — the narrowest, unambiguously-bad case, closed independent of the parser.
+  it('a tenant cannot register a slug that IS a reserved intent word', async () => {
+    await assert.rejects(
+      createTenant(t.db, 'subscribe'),
+      /reserved|check|constraint/i,
+      'a bare `subscribe` slug would sit directly in the intent namespace resolveAddress reads');
+  });
+
+  // Extra negative case, beyond the red team's own suite (trust-safety-engineer, RT-02): the fix
+  // must not merely be "whichever tenant registered first wins" — that would just move the
+  // hijack to registration order. Prove it is order-INDEPENDENT: register the SHORT slug first
+  // and the reserved-suffix slug second (the opposite order from the main scenario above, in a
+  // fresh app instance so the two runs cannot interact) and confirm bare still wins.
+  it('bare beats dash regardless of WHICH tenant registered first', async () => {
+    const t2 = await createTestApp({ label: 'rt02-order' });
+    try {
+      const thief2 = await createTenant(t2.db, 'shop');            // registered FIRST this time
+      const victim2 = await createTenant(t2.db, 'shop-subscribe'); // registered SECOND
+
+      await deliverInbound(t2, {
+        to: `cust-shop-subscribe@${TEST_MAIL_DOMAIN}`, from: READER, body: 'הצטרפות',
+        messageId: '<rt02-order@example.com>',
+      });
+
+      assert.deepEqual(await subscribers(t2.db, thief2.id), [],
+        'registration order must not decide who a message belongs to — the address\'s own '
+        + 'tenant always wins');
+      const mine = await subscribers(t2.db, victim2.id);
+      assert.equal(mine.length, 1);
+      assert.equal(mine[0]?.email, READER);
+    } finally {
+      await t2.drop();
+    }
+  });
 });

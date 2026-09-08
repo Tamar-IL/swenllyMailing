@@ -89,6 +89,7 @@ export function createApp(options: CreateAppOptions): App {
     config: {
       platformMailDomain: config.platformMailDomain,
       rate: config.rate,
+      quarantineAuditCeiling: config.rate.quarantineAuditCeiling,
       pendingSubscriberTtlDays: config.limits.pendingSubscriberTtlDays,
       consentRetentionYears: config.limits.consentRetentionYears,
     },
@@ -148,7 +149,9 @@ export function createApp(options: CreateAppOptions): App {
     }),
     purge_pending_subscribers: purgePendingSubscribersHandler({ db, logger }),
     purge_raw_inbound: purgeRawInboundHandler({ db, logger }),
-    purge_webhook_nonces: purgeWebhookNoncesHandler({ db, logger }),
+    purge_webhook_nonces: purgeWebhookNoncesHandler({
+      db, logger, clock, retentionSeconds: config.inbound.webhookNonceRetentionSeconds,
+    }),
     purge_outbound_sends: purgeOutboundSendsHandler({
       db, logger, ttlDays: config.limits.outboundSendsTtlDays,
     }),

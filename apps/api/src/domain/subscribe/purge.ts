@@ -41,8 +41,20 @@ export async function purgeRawInbound(tx: Tx): Promise<number> {
   return r.rows[0]?.n ?? 0;
 }
 
-export async function purgeWebhookNonces(tx: Tx): Promise<number> {
-  const r = await tx.query<{ n: number }>(`SELECT purge_expired_webhook_nonces() AS n`);
+/**
+ * RT-08 amendment (2026-09-08): `at`, when given, is the clock this sweep measures elapsed time
+ * against — pass the SAME injected clock `claimNonce` wrote `seen_at` from, so write and sweep
+ * can never disagree about "now" for this call. Omitted, the SQL default (`now()`) applies,
+ * which is what a caller with no application clock to hand — an ops script, or this function's
+ * own callers before this amendment — gets. See `db/migrations/0061` and the scheduled handler
+ * in `jobs/handlers/purge.ts`, which always supplies one.
+ */
+export async function purgeWebhookNonces(tx: Tx, at?: Date, retentionSeconds?: number): Promise<number> {
+  const r = at
+    ? await tx.query<{ n: number }>(
+        `SELECT purge_expired_webhook_nonces($1, $2) AS n`,
+        [at, retentionSeconds ?? 1500])
+    : await tx.query<{ n: number }>(`SELECT purge_expired_webhook_nonces() AS n`);
   return r.rows[0]?.n ?? 0;
 }
 

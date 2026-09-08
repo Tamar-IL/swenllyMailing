@@ -25,6 +25,24 @@
  * D12/B5: a subscriber created from the owner's own verified address carries `is_test`, is
  * excluded from every count and from the sendable list, so proving the automation works never
  * moves a number the owner reads as their real list.
+ *
+ * AMENDMENT (2026-09-08, Trust & Safety, RT-03 — MEDIUM, `docs/review/22-red-team.md`).
+ * `inbound_messages.from_address` is the CLAIMED `From`, written at webhook time — before the
+ * auth gate has run and regardless of its verdict. RT-03 spoofed the owner's own address 21
+ * times (free: the rate gate sits BEHIND the auth gate at pipeline stage ③, so a DMARC-failing
+ * message is never metered) and showed the OLD query — `ORDER BY received_at ASC LIMIT 20`,
+ * narrated line-by-line, `blocked = ANY row failed the gate` — did two things an unauthenticated
+ * row must never be allowed to do: paint the owner's trust-building screen as "we could not
+ * verify you", and push their one GENUINE message out of the 20-row window entirely.
+ *
+ * The fix: the per-message narration is now driven ONLY by rows that PASSED the auth gate
+ * (`dmarc = 'pass'`) — a claimed address that never authenticated is not evidence about what the
+ * real owner did, so it is not read here at all, at any volume. A spoof flood is still made
+ * visible (an owner who is being impersonated should know), but as a bounded COUNT alongside the
+ * genuine narration, never as rows that can outnumber or displace it. And the query now takes
+ * the NEWEST 20 real messages (`ORDER BY received_at DESC LIMIT 20`, reversed back to
+ * chronological order for display) rather than the oldest — the run the owner is watching RIGHT
+ * NOW is the one that must survive the limit.
  */
 import type { Tx } from '../../db/pool.ts';
 import { audit } from '../audit/log.ts';
@@ -59,6 +77,12 @@ export type SelfTestState = {
   /** `waiting` until the message lands; then the narration. */
   status: 'idle' | 'waiting' | 'running' | 'complete' | 'blocked';
   lines: SelfTestLine[];
+  /**
+   * RT-03: a COUNT of messages claiming the owner's address that could NOT be verified in this
+   * window — never the rows themselves, which is exactly the unauthenticated-row problem this
+   * fix closes. Zero unless someone is actually spoofing the owner.
+   */
+  unverifiedAttempts: number;
 };
 
 const SETTINGS_KEY = 'selfTestArmedAt';
@@ -104,17 +128,20 @@ export async function readSelfTest(
   },
 ): Promise<SelfTestState> {
   const subscribeAddress = `cust-${input.tenantSlug}+subscribe@${input.platformMailDomain}`;
-  const base: Omit<SelfTestState, 'status' | 'lines'> = {
+  const base: Omit<SelfTestState, 'status' | 'lines' | 'unverifiedAttempts'> = {
     armedAt: input.armedAt?.toISOString() ?? null,
     subscribeAddress,
     ownerEmail: input.ownerEmail,
   };
-  if (!input.armedAt) return { ...base, status: 'idle', lines: [] };
+  if (!input.armedAt) return { ...base, status: 'idle', lines: [], unverifiedAttempts: 0 };
 
   const since = new Date(input.armedAt.getTime() - ARM_GRACE_MS);
 
-  // Step 1 and 2 come from the message row itself: the instant we received it, and the verdict
-  // the auth gate reached. Both are facts about a row, not an inference.
+  // RT-03: `from_address` is the CLAIMED From, written before the auth gate runs and regardless
+  // of its verdict — an unauthenticated row is not evidence about what the real owner did, at
+  // any volume, so it is excluded from the query itself rather than filtered after the fact.
+  // Newest-first + reversed (not oldest-first): the run the owner is watching NOW must survive
+  // the 20-row limit even if their own address has a long, genuine history.
   const messages = await tx.query<{
     id: string; received_at: Date; from_address: string | null; dmarc: string;
     status: string; intent: string | null;
@@ -122,37 +149,39 @@ export async function readSelfTest(
     `SELECT id, received_at, from_address::text AS from_address, dmarc::text AS dmarc,
             status::text AS status, intent
        FROM inbound_messages
-      WHERE from_address = $1::citext AND received_at >= $2
-      ORDER BY received_at ASC LIMIT 20`,
+      WHERE from_address = $1::citext AND received_at >= $2 AND dmarc = 'pass'::auth_verdict
+      ORDER BY received_at DESC LIMIT 20`,
     [input.ownerEmail, since]);
+  messages.rows.reverse();
+
+  // The count-only signal (RT-03 fix, second half): how many messages CLAIMED this address in
+  // the window and could not be verified. Never narrated row-by-row, never able to displace or
+  // outnumber the genuine narration above — but not hidden either, because an owner who is
+  // actively being impersonated should know that too.
+  const unverified = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM inbound_messages
+      WHERE from_address = $1::citext AND received_at >= $2 AND dmarc IS DISTINCT FROM 'pass'::auth_verdict`,
+    [input.ownerEmail, since]);
+  const unverifiedAttempts = Number(unverified.rows[0]?.n ?? '0');
 
   if (messages.rows.length === 0) {
-    return { ...base, status: 'waiting', lines: [] };
+    return { ...base, status: 'waiting', lines: [], unverifiedAttempts };
   }
 
   const lines: SelfTestLine[] = [];
   let blocked = false;
 
   for (const m of messages.rows) {
+    // Every row here already passed the auth gate (the query above enforces it) — there is no
+    // "else quarantined" branch left to narrate from an unauthenticated row.
     lines.push({
       at: m.received_at.toISOString(), step: 'received', address: m.from_address,
       sentMessageAuditId: null, detail: {},
     });
-    if (m.dmarc === 'pass') {
-      lines.push({
-        at: m.received_at.toISOString(), step: 'verified', address: m.from_address,
-        sentMessageAuditId: null, detail: { dmarc: m.dmarc },
-      });
-    } else {
-      blocked = true;
-      lines.push({
-        at: m.received_at.toISOString(), step: 'blocked', address: m.from_address,
-        sentMessageAuditId: null, detail: { dmarc: m.dmarc },
-      });
-      // Nothing follows a quarantine, by design (AC-I2): the message produced no side effect, so
-      // there is no next step to narrate. Saying so is the point of the screen.
-      continue;
-    }
+    lines.push({
+      at: m.received_at.toISOString(), step: 'verified', address: m.from_address,
+      sentMessageAuditId: null, detail: { dmarc: m.dmarc },
+    });
     if (m.intent) {
       lines.push({
         at: m.received_at.toISOString(), step: 'classified', address: m.from_address,
@@ -210,5 +239,5 @@ export async function readSelfTest(
       ? 'complete'
       : 'running';
 
-  return { ...base, status, lines };
+  return { ...base, status, lines, unverifiedAttempts };
 }

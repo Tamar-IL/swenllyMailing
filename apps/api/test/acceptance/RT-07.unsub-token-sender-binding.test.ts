@@ -81,4 +81,21 @@ describe('RT-07: a harvested unsubscribe token is honoured from any verified add
     assert.equal(other?.status, 'UNSUBSCRIBED',
       'the fix must not break the flow: the owner of the mailbox still unsubscribes with one blank mail');
   });
+
+  // Extra negative case, beyond the red team's own suite (trust-safety-engineer, RT-07):
+  // `classify.ts` checks the D5 unsubscribe KEYWORD before it checks the address slot, so a
+  // stranger writing "הסר" to the harvested `+unsub-<token>@` address (instead of a blank body)
+  // produces `source: 'keyword'` while `token` is STILL set — a second path into the same hole
+  // a fix scoped only to `source === 'address'` would have missed entirely.
+  it('a stranger cannot route around the fix by adding the unsubscribe KEYWORD to the token address', async () => {
+    t.outbound.reset();
+    await deliverInbound(t, {
+      to: shop.address(`+unsub-${token}`), from: STRANGER, body: 'הסר',
+      messageId: '<rt07-stranger-keyword@evil.example>',
+    });
+    const member = (await subscribers(t.db, shop.id)).find((s) => s.email === MEMBER);
+    assert.equal(member?.status, 'ACTIVE',
+      'a keyword body must not reopen the token-sender-binding hole the blank-body case closed');
+    assert.deepEqual(t.outbound.to(MEMBER).map((m) => m.subject), []);
+  });
 });

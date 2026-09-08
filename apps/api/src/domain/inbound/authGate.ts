@@ -25,6 +25,7 @@ import type { AuthResults } from '../../ports/types.ts';
 
 export type AuthGateReason =
   | 'dmarc_not_pass'
+  | 'dmarc_ambiguous'
   | 'dmarc_domain_unknown'
   | 'dmarc_not_aligned'
   | 'from_unparseable'
@@ -40,6 +41,15 @@ export function evaluateAuthGate(auth: AuthResults, fromDomain: string | null): 
       return {
         ok: false, reason: 'dmarc_not_pass',
         detail: `dmarc=${auth.dmarc} (source=${auth.source})`,
+      };
+    }
+    // RT-01 item 4: `ambiguous` was computed and never consumed, so a message with two headers
+    // both claiming our authserv-id passed regardless of which one "won". A signal no control
+    // reads is a comment pretending to be a defence — refuse on it explicitly.
+    if (auth.ambiguous) {
+      return {
+        ok: false, reason: 'dmarc_ambiguous',
+        detail: 'more than one authentication source claimed a pass and they cannot both be trusted',
       };
     }
     if (!fromDomain) {

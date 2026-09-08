@@ -101,6 +101,32 @@ describe('§7.2 config: fail fast', () => {
     }
   });
 
+  it('RT-01: refuses production with mailgun live but MAILGUN_INBOUND_AUTHSERV_ID left at its default', () => {
+    // The schema silently defaults this field for dev/test convenience, which means a live
+    // production boot could inherit the guessable default without anyone ever typing it.
+    try {
+      parseConfig({
+        ...base, NODE_ENV: 'production', PROVIDER_INBOUND: 'mailgun',
+        MAILGUN_WEBHOOK_SIGNING_KEY: 'k', MAILGUN_API_KEY: 'k',
+        INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment', SESSION_SECRET: 'a-real-production-secret',
+      });
+      assert.fail('expected a ConfigError');
+    } catch (err) {
+      assert.ok(err instanceof ConfigError);
+      assert.match(err.message, /MAILGUN_INBOUND_AUTHSERV_ID/);
+    }
+  });
+
+  it('RT-01: accepts production with mailgun live once MAILGUN_INBOUND_AUTHSERV_ID is explicit', () => {
+    const config = parseConfig({
+      ...base, NODE_ENV: 'production', PROVIDER_INBOUND: 'mailgun',
+      MAILGUN_WEBHOOK_SIGNING_KEY: 'k', MAILGUN_API_KEY: 'k', MAILGUN_INBOUND_AUTHSERV_ID: 'mx.mailgun.org',
+      INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment', SESSION_SECRET: 'a-real-production-secret',
+      DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
+    });
+    assert.equal(config.inbound.authservId, 'mx.mailgun.org');
+  });
+
   it('refuses a replay window wider than §6.1 accepts', () => {
     assert.throws(() => parseConfig({ ...base, INBOUND_SIGNATURE_MAX_SKEW_SECONDS: '3600' }), ConfigError);
   });

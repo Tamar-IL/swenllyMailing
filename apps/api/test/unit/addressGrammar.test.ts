@@ -34,18 +34,25 @@ describe('§11: parsing the inbound local part', () => {
   });
 
   it('A13: accepts `-` as the separator when a client mangles plus-addressing', () => {
+    // RT-02 (2026-09-08): `bare` now outranks `dash` in the candidate order (see below), so a
+    // dash reading is offered as a FALLBACK, not first — but it is still offered, which is the
+    // property A13 actually needs: a client that mangles plus-addressing still routes once the
+    // more specific `bare` reading fails to resolve to a real tenant.
     const c = parseLocalPart('cust-shop-subscribe');
-    assert.equal(c[0]?.confidence, 'dash');
-    assert.deepEqual(c[0]?.slot, { kind: 'subscribe' });
-    assert.equal(c[0]?.slug, 'shop');
+    const dash = c.find((x) => x.confidence === 'dash');
+    assert.deepEqual(dash?.slot, { kind: 'subscribe' });
+    assert.equal(dash?.slug, 'shop');
   });
 
-  it('offers BOTH readings, best first, when a hyphenated slug is ambiguous', () => {
-    // `my-shop` + subscribe, or the bare slug `my-shop-subscribe`. Only the tenant table knows.
+  it('offers BOTH readings, `bare` first — RT-02: the address\'s own tenant is the more specific one', () => {
+    // `my-shop-subscribe` bare, or `my-shop` + subscribe. Only the tenant table knows which
+    // exists, but the ORDER itself is a security property: a tenant whose own slug happens to
+    // end in a reserved intent word must never be shadowed by a dash-split reading of a
+    // DIFFERENT tenant (RT-02, `docs/review/22-red-team.md`).
     const c = parseLocalPart('cust-my-shop-subscribe');
     assert.deepEqual(c.map((x) => [x.slug, x.slot.kind, x.confidence]), [
-      ['my-shop', 'subscribe', 'dash'],
       ['my-shop-subscribe', 'bare', 'bare'],
+      ['my-shop', 'subscribe', 'dash'],
     ]);
   });
 

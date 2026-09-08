@@ -109,3 +109,9 @@ Link-free code auth, tenant-scoped read API, the Hebrew/RTL dashboard (React 19 
 fonts), the stuck-job reaper (lease + fencing token), `wrap72` on every template, `outbound_sends`
 retention, and the L-05 lint rewrite — it had been **blocking the product's own two-button block**.
 Merged tree: 252 unit + 130 db + 254 acceptance = **636 pass, 0 fail**; `boot-check.sh` all 13 checks pass.
+
+## 2026-09-08 — Last build items merged: authenticated upload/send routes, placeholder resolution at send time, lint parser unified, B4 ack (745/745)
+`send_broadcast` now resolves `{{swenlly:file:…}}` per lane at send time (kill-switch aware); a
+stored placeholder can no longer reach a recipient as literal text. **Correction to the previous
+entry:** its boot check had been answered by a stray process on the default port — the script's own
+server was crashing on a missing secret. Fixed; re-verified on an explicit port: 15/15 checks pass.

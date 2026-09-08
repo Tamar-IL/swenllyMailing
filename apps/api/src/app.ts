@@ -20,7 +20,8 @@ import { sendMailHandler } from './jobs/handlers/sendMail.ts';
 import { sendBroadcastHandler } from './jobs/handlers/sendBroadcast.ts';
 import { applyDeliveryEventHandler } from './jobs/handlers/applyDeliveryEvent.ts';
 import {
-  purgePendingSubscribersHandler, purgeRawInboundHandler, purgeWebhookNoncesHandler,
+  purgeOutboundSendsHandler, purgePendingSubscribersHandler, purgeRawInboundHandler,
+  purgeWebhookNoncesHandler,
 } from './jobs/handlers/purge.ts';
 import { deliverFileHandler } from './jobs/handlers/deliverFile.ts';
 import { createLaneRegistry, type LaneRegistry } from './domain/delivery/lanes.ts';
@@ -130,14 +131,19 @@ export function createApp(options: CreateAppOptions): App {
     purge_pending_subscribers: purgePendingSubscribersHandler({ db, logger }),
     purge_raw_inbound: purgeRawInboundHandler({ db, logger }),
     purge_webhook_nonces: purgeWebhookNoncesHandler({ db, logger }),
+    purge_outbound_sends: purgeOutboundSendsHandler({
+      db, logger, ttlDays: config.limits.outboundSendsTtlDays,
+    }),
   };
 
   const worker = createWorker({
-    queue, handlers, logger,
+    queue, handlers, logger, clock,
+    // The lease holder's name (E2). `hostname:pid` is unique per process, which is what makes it
+    // a usable fencing token: a restarted process never inherits the dead one's identity.
     workerId: `${hostname()}:${process.pid}`,
     batchSize: config.worker.batchSize,
     idleMs: config.worker.idleMs,
-    sleep: (ms) => clock.sleep(ms),
+    staleAfterMs: config.worker.staleAfterMs,
   });
 
   const http = createServer({ logger, maxBodyBytes: config.inbound.maxBodyBytes });

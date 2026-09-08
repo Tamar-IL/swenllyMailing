@@ -67,7 +67,7 @@ function subscribeConfirmation(p: TemplateParams): RenderedMail {
   return render(`אישור הצטרפות לרשימת התפוצה של ${p.ownerName}`, [
     'שלום,',
     '',
-    `קיבלנו מהכתובת הזו בקשה להצטרף לרשימת התפוצה של ${p.ownerName}.`,
+    ...wrap72(`קיבלנו מהכתובת הזו בקשה להצטרף לרשימת התפוצה של ${p.ownerName}.`),
     '',
     'כדי לאשר, השיבו להודעה הזו במילה:',
     '',
@@ -89,10 +89,12 @@ function welcome(p: TemplateParams): RenderedMail {
     'שלום,',
     '',
     `ההצטרפות שלכם אושרה ב-${date} בשעה ${time}.`,
-    `מעכשיו תקבלו לכתובת הזו את ההודעות של ${p.ownerName}.`,
+    ...wrap72(`מעכשיו תקבלו לכתובת הזו את ההודעות של ${p.ownerName}.`),
   ];
   const ownerText = (p.ownerWelcomeText ?? '').trim();
-  if (ownerText !== '') lines.push('', ownerText);
+  // The owner's own paragraph is free text capped at ~400 chars by the settings screen — a
+  // paragraph, so its own newlines are kept and each of its lines is wrapped in turn.
+  if (ownerText !== '') lines.push('', ...wrapParagraph(ownerText));
   lines.push(
     '',
     'להסרה בכל רגע: בתחתית כל הודעה שתקבלו מופיעה כתובת להסרה.',
@@ -111,7 +113,7 @@ function unsubscribeAck(p: TemplateParams): RenderedMail {
   return render(`הוסרתם מרשימת התפוצה של ${p.ownerName}`, [
     'שלום,',
     '',
-    `קיבלנו את בקשתכם. הוסרתם מרשימת התפוצה של ${p.ownerName}`,
+    ...wrap72(`קיבלנו את בקשתכם. הוסרתם מרשימת התפוצה של ${p.ownerName}`),
     `ב-${date} בשעה ${time}. לא יישלחו אליכם עוד הודעות.`,
     '',
     'אם זו הייתה טעות ותרצו לחזור, השיבו להודעה הזו במילה "הצטרפות".',
@@ -152,8 +154,12 @@ function confirmClarification(p: TemplateParams): RenderedMail {
  * business name does not produce an ugly email — it produces a message that **throws at send
  * time and never reaches the recipient**. Caught by the AC-F4 "no lane available" case, where a
  * refusal mail silently failed to send: exactly the invisible-automation failure this codebase
- * is built against. See the handoff note — the four templates below are wrapped; the Phase-2
- * templates carry the same latent risk and are flagged rather than changed under this phase.
+ * is built against.
+ *
+ * INTEGRATION STEP (decision C5): the Phase-2 templates above were flagged with the same latent
+ * risk and are now wrapped too. EVERY interpolation of an unbounded value — `{ownerName}`, the
+ * owner's editable welcome paragraph, `{fileName}` — goes through this function. A wrapped line
+ * reads slightly worse than a hand-set one; a message that never leaves reads not at all.
  */
 export function wrap72(line: string, limit = 72): string[] {
   if (line.length <= limit) return [line];
@@ -170,6 +176,14 @@ export function wrap72(line: string, limit = 72): string[] {
   return out.flatMap((l) => (l.length <= limit ? [l] : hardSplit(l, limit)));
 }
 
+/**
+ * Wrap a PARAGRAPH: free text that may already contain its own newlines (the owner's welcome
+ * text, UX §4.2). Each existing line is wrapped in turn, so the owner's own paragraph breaks
+ * survive and only over-long lines are re-flowed.
+ */
+export const wrapParagraph = (text: string, limit = 72): string[] =>
+  text.split('\n').flatMap((line) => wrap72(line, limit));
+
 const hardSplit = (s: string, limit: number): string[] => {
   const parts: string[] = [];
   for (let i = 0; i < s.length; i += limit) parts.push(s.slice(i, i + limit));
@@ -179,8 +193,9 @@ const hardSplit = (s: string, limit: number): string[] => {
 /** §4.0 rule 8: a line that BEGINS with an LTR token gets a RIGHT-TO-LEFT MARK so it does not jump. */
 const ltrLine = (s: string): string => (/^[\x21-\x7e]/.test(s) ? RLM + s : s);
 
-const fileLine = (p: TemplateParams): string =>
-  ltrLine(`${p.fileName ?? ''}${p.fileSize ? ` (${p.fileSize})` : ''}`);
+/** C5: a file name is unbounded free text too, so the line it produces is wrapped like the rest. */
+const fileLine = (p: TemplateParams): string[] =>
+  wrap72(ltrLine(`${p.fileName ?? ''}${p.fileSize ? ` (${p.fileSize})` : ''}`));
 
 /** UX §4.4 — the attachment lane. Reply-To is the same `+file-<token>@`, so "שוב" works. */
 function fileDeliveryAttachment(p: TemplateParams): RenderedMail {
@@ -188,7 +203,7 @@ function fileDeliveryAttachment(p: TemplateParams): RenderedMail {
     'שלום,',
     '',
     'מצורף להודעה הזו הקובץ שביקשתם:',
-    fileLine(p),
+    ...fileLine(p),
     '',
     'הקובץ נשלח רק לכתובת הזו, שממנה הגיעה הבקשה.',
     '',
@@ -209,7 +224,7 @@ function fileDeliveryPrivateShare(p: TemplateParams): RenderedMail {
     '',
     'הקובץ שביקשתם גדול מדי לשליחה כקובץ מצורף, ולכן שיתפנו',
     'אותו איתכם באופן פרטי בגוגל דרייב:',
-    fileLine(p),
+    ...fileLine(p),
     '',
     'מה קורה עכשיו:',
     '',

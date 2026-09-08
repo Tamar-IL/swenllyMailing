@@ -111,10 +111,13 @@ export type TestTenant = {
  * test shortcut, it is the real provisioning path (data model §8).
  */
 export async function createTenant(
-  db: Db, slug: string, overrides: Partial<{ consentMode: string; ownerEmail: string; status: string }> = {},
+  db: Db, slug: string,
+  overrides: Partial<{ consentMode: string; ownerEmail: string; status: string; displayName: string }> = {},
 ): Promise<TestTenant> {
   const ownerEmail = overrides.ownerEmail ?? `owner@${slug}.example`;
-  const displayName = `${slug} publishing`;
+  // C5: `display_name` and `owner_email` are unbounded free text on the settings screen, so a
+  // test has to be able to set a realistic long one — that is the whole shape of the C5 bug.
+  const displayName = overrides.displayName ?? `${slug} publishing`;
   const id = await db.withSystem(async (tx) => {
     const r = await tx.query<{ id: string }>(
       `INSERT INTO tenants (slug, display_name, owner_email, consent_mode, status)

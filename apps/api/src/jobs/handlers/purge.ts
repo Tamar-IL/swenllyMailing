@@ -7,7 +7,9 @@
 import type { JobHandler } from '../worker.ts';
 import type { Db } from '../../db/pool.ts';
 import type { Logger } from '../../lib/logger.ts';
-import { purgeAllTenants, purgeRawInbound, purgeWebhookNonces } from '../../domain/subscribe/purge.ts';
+import {
+  purgeAllTenants, purgeOutboundSendsAllTenants, purgeRawInbound, purgeWebhookNonces,
+} from '../../domain/subscribe/purge.ts';
 
 export function purgePendingSubscribersHandler(deps: { db: Db; logger: Logger }): JobHandler {
   return async () => {
@@ -22,6 +24,19 @@ export function purgeRawInboundHandler(deps: { db: Db; logger: Logger }): JobHan
   return async () => {
     const n = await deps.db.withSystem((tx) => purgeRawInbound(tx));
     deps.logger.info({ purged: n }, 'purge.raw_inbound');
+  };
+}
+
+/**
+ * E4. Same family as `purge_raw_inbound`, one difference that matters: this sweep is TENANT-
+ * scoped, because "is this row still consent evidence" is a question only the tenant's own role
+ * can ask (`consent_records` is TENANT-class). See `0040`.
+ */
+export function purgeOutboundSendsHandler(deps: { db: Db; logger: Logger; ttlDays: number }): JobHandler {
+  return async () => {
+    const results = await purgeOutboundSendsAllTenants(deps.db, deps.ttlDays);
+    const purged = results.reduce((n, r) => n + r.sends, 0);
+    deps.logger.info({ tenants: results.length, purged, ttlDays: deps.ttlDays }, 'purge.outbound_sends');
   };
 }
 

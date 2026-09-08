@@ -23,6 +23,18 @@ export async function purgeConsentRecords(tx: Tx): Promise<number> {
   return r.rows[0]?.n ?? 0;
 }
 
+/**
+ * E4: the send log's retention. TENANT-SCOPED, so it must run inside `withTenant()` — the SQL
+ * joins `consent_records`, which `swenlly_system` holds no grant on, and that is deliberate: the
+ * rule it enforces is "never delete a send row while the consent evidence for that address is
+ * still retained", and the only role that can see both halves is the tenant's own.
+ */
+export async function purgeOutboundSends(tx: Tx, ttlDays: number): Promise<number> {
+  const r = await tx.query<{ n: number }>(
+    `SELECT purge_expired_outbound_sends(make_interval(days => $1)) AS n`, [ttlDays]);
+  return r.rows[0]?.n ?? 0;
+}
+
 /** A4: the raw body goes; the row skeleton stays, so a late provider retry still cannot replay. */
 export async function purgeRawInbound(tx: Tx): Promise<number> {
   const r = await tx.query<{ n: number }>(`SELECT purge_expired_raw_inbound() AS n`);
@@ -46,6 +58,24 @@ export async function purgeAllTenants(db: Db): Promise<{ tenantId: string; subsc
       consent: await purgeConsentRecords(tx),
     }));
     out.push({ tenantId, ...result });
+  }
+  return out;
+}
+
+/**
+ * E4's sweep, over every active tenant. Its own job rather than a fourth line inside
+ * `purgeAllTenants`: the send log is on a different clock from the consent and pending sweeps,
+ * and one failing tenant's send purge must not take the AC-S5 purge down with it.
+ */
+export async function purgeOutboundSendsAllTenants(
+  db: Db, ttlDays: number,
+): Promise<{ tenantId: string; sends: number }[]> {
+  const tenants = await db.withSystem(async (tx) => (await tx.query<{ id: string }>(
+    `SELECT id FROM tenants WHERE status = 'active' ORDER BY created_at`)).rows.map((r) => r.id));
+
+  const out: { tenantId: string; sends: number }[] = [];
+  for (const tenantId of tenants) {
+    out.push({ tenantId, sends: await db.withTenant(tenantId, (tx) => purgeOutboundSends(tx, ttlDays)) });
   }
   return out;
 }

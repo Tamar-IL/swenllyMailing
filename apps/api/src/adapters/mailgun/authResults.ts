@@ -63,6 +63,60 @@
  * included in inbound route URL posts") but no field-level documentation was reachable. Phase 9
  * re-records this against a live payload; until then `test/fixtures/providers/manifest.json`
  * marks it `unverified`.
+ *
+ * ---------------------------------------------------------------------------------------------
+ * AMENDMENT (2026-09-08, Trust & Safety pass 2, RT2-01 + RT2-02, `docs/review/23-red-team-pass2.md`).
+ * The round-1 fix above introduced its own pair of defects, closed together because fixing either
+ * alone reopens the other:
+ *
+ *   RT2-01 — the field/header "disagree" comparison at step 3 compared the FIELD's raw reading
+ *   against the HEADER's reading AFTER `downgradeUnverifiedPass` had already turned the header's
+ *   own `pass` into `unparseable`. So the one shape RFC 8601 calls normal — an MTA both stamps an
+ *   `Authentication-Results` HEADER and Mailgun's structured FIELD carries the identical value —
+ *   read as a "disagreement" (`pass` vs. the header's downgraded `unparseable`) and quarantined
+ *   100% of genuine mail in any deployment where Mailgun supplies both.
+ *
+ *   THE FIX: compare the PRE-DOWNGRADE verdicts. Two sources reporting the identical underlying
+ *   result is corroboration, not tampering — trust is then applied to the ONE channel this file
+ *   can defend (the field's own authserv-id match), exactly as if the header had never been
+ *   present; the header's downgraded reading is never itself promoted to a `pass`. Only a REAL
+ *   pre-downgrade disagreement (the field and a same-id header reporting DIFFERENT verdicts) is
+ *   still `unparseable`, `ambiguous: true` — that remains structural evidence of tampering
+ *   regardless of which side is genuine, and is unaffected by this fix.
+ *
+ *   RT2-02 — the accidental thing standing between an attacker and a `pass` was RT2-01's
+ *   over-strict rule, not a real control: a bare `authentication-results: <our id>; dmarc=pass
+ *   header.from=<victim>` field — three tokens, no SPF or DKIM evidence, no header to "disagree"
+ *   with — sailed through the trusted Shape-B path exactly as RT-01 first reported, the moment
+ *   RT2-01 is fixed the obvious way.
+ *
+ *   THE FIX (what can be implemented honestly without a captured live payload — see the residual
+ *   below): a trusted Shape-B field may grant `pass` only when it carries the FULL provider shape
+ *   a genuine stamp always carries alongside a `dmarc=pass` — an `spf=` clause, a `dkim=` clause,
+ *   and a `header.from=` value. A field missing any of those is not "provider evidence with a
+ *   different chosen mechanism"; it is a person typing the minimum string that reads as a pass.
+ *   Such a field's `dmarc` is downgraded to `unparseable` and marked `incomplete: true`
+ *   (`ports/types.ts`), which `authGate.ts` reports as `authresults_incomplete` rather than the
+ *   generic `dmarc_not_pass`, so the quarantine record names exactly what was missing. SPF/DKIM
+ *   are required to be PRESENT (not `absent`), not required to individually be `pass` — DMARC can
+ *   legitimately pass via alignment on only one of the two mechanisms, so demanding both individual
+ *   passes would refuse mail a real provider verdict would accept.
+ *
+ *   RESIDUAL, stated precisely, after both fixes: a message whose ONLY authoritative evidence is
+ *   a Shape-B field carrying the FULL shape (SPF clause, DKIM clause, `dmarc=pass`, a
+ *   `header.from` matching the message's actual From) and NO corroborating or contradicting
+ *   `Authentication-Results` header at all is — as the critic's C-1 analysis already established —
+ *   byte-for-byte identical to what a genuine Mailgun-computed field and a sender who has read
+ *   this very file and copied the full shape would both produce. Requiring SPF/DKIM/header.from
+ *   presence closes the CHEAP forgery (RT2-02's three-token case); it does not, and cannot without
+ *   a live payload, close a forgery that bothers to fabricate all four fields. That gap is exactly
+ *   what `INBOUND_AUTHRESULTS_VERIFIED` (`authGate.ts`'s C-1 interlock) exists to hold closed in
+ *   the meantime: while it is `false` (the shipped default), this file's `pass` is never trusted by
+ *   the gate at all, full stop, regardless of how complete the shape is. Completeness makes the
+ *   interlock's eventual live-verification procedure meaningful to run (it is now checking a
+ *   shape a real provider stamp would actually have) — it does not substitute for it, and this
+ *   file makes no claim that it does.
+ * ---------------------------------------------------------------------------------------------
  */
 import type { AuthResults, Header, Verdict } from '../../ports/types.ts';
 
@@ -155,7 +209,20 @@ const unparseable = (raw: string | null): AuthResults => ({
   source: 'none', raw, ambiguous: false,
 });
 
-type Reading = { spf: Verdict; dkim: Verdict; dmarc: Verdict; dmarcFromDomain: string | null; raw: string };
+type Reading = {
+  spf: Verdict; dkim: Verdict; dmarc: Verdict; dmarcFromDomain: string | null; raw: string;
+  incomplete?: boolean;
+};
+
+/**
+ * RT2-02: a trusted Shape-B `dmarc=pass` is evidence only when it carries the shape a genuine
+ * provider stamp always carries alongside it. SPF/DKIM must be PRESENT (not `absent`) — not
+ * necessarily individually `pass`, since DMARC can legitimately pass via alignment on only one
+ * mechanism — and `header.from` must be present so the gate has a domain to align against.
+ */
+function isCompleteDmarcPass(p: Pick<ParsedAuthenticationResults, 'spf' | 'dkim' | 'dmarc' | 'dmarcFromDomain'>): boolean {
+  return p.dmarc !== 'pass' || (p.spf !== 'absent' && p.dkim !== 'absent' && p.dmarcFromDomain !== null);
+}
 
 /**
  * The §6.2 reader. `authservId` is `config.inbound.authservId`.
@@ -178,6 +245,9 @@ export function readAuthResults(
     // Only the exact name `authentication-results`. `x-mailgun-authentication-results` is NOT
     // read (RT-01 amendment above: forgeable identically, and never confirmed provider-owned).
     let fieldReading: Reading | null = null;
+    // RT2-01: the field's PRE-downgrade verdicts, kept ONLY for the header-agreement comparison
+    // in step 3 below — never themselves a source of a verdict this function returns.
+    let fieldRawVerdict: { spf: Verdict; dkim: Verdict; dmarc: Verdict } | null = null;
     const rawField = fields.get('authentication-results');
     if (rawField !== undefined && rawField.trim() !== '') {
       const trimmed = rawField.trim();
@@ -199,11 +269,13 @@ export function readAuthResults(
           dmarcObj && typeof dmarcObj === 'object' && typeof (dmarcObj as { 'header.from'?: unknown })['header.from'] === 'string'
             ? ((dmarcObj as { 'header.from': string })['header.from']).toLowerCase()
             : null;
+        const rawSpf = toVerdict(pick('spf'));
+        const rawDkim = toVerdict(pick('dkim'));
+        const rawDmarc = toVerdict(pick('dmarc'));
+        fieldRawVerdict = { spf: rawSpf, dkim: rawDkim, dmarc: rawDmarc };
         fieldReading = {
-          spf: downgradeUnverifiedPass(toVerdict(pick('spf'))),
-          dkim: downgradeUnverifiedPass(toVerdict(pick('dkim'))),
-          dmarc: downgradeUnverifiedPass(toVerdict(pick('dmarc'))),
-          dmarcFromDomain: headerFrom, raw: trimmed,
+          spf: downgradeUnverifiedPass(rawSpf), dkim: downgradeUnverifiedPass(rawDkim),
+          dmarc: downgradeUnverifiedPass(rawDmarc), dmarcFromDomain: headerFrom, raw: trimmed,
         };
       } else {
         // Shape B: an Authentication-Results value string. RT-01 CRITICAL: this branch used to
@@ -211,7 +283,15 @@ export function readAuthResults(
         // the header path always had.
         const p = parseAuthenticationResults(trimmed);
         if (p.authservId === expected) {
-          fieldReading = { spf: p.spf, dkim: p.dkim, dmarc: p.dmarc, dmarcFromDomain: p.dmarcFromDomain, raw: trimmed };
+          fieldRawVerdict = { spf: p.spf, dkim: p.dkim, dmarc: p.dmarc };
+          // RT2-02: a bare `dmarc=pass` with no SPF/DKIM/header.from is a three-token forgery,
+          // not a provider stamp — downgrade it exactly like an unverifiable source, and say so.
+          const complete = isCompleteDmarcPass(p);
+          fieldReading = {
+            spf: p.spf, dkim: p.dkim, dmarc: complete ? p.dmarc : downgradeUnverifiedPass(p.dmarc),
+            dmarcFromDomain: p.dmarcFromDomain, raw: trimmed,
+            incomplete: p.dmarc === 'pass' && !complete,
+          };
         } else {
           rejectedRaw.push(trimmed);
         }
@@ -228,9 +308,13 @@ export function readAuthResults(
     const ambiguousHeader = mine.length > 1;
 
     let headerReading: Reading | null = null;
+    // RT2-01: the header's PRE-downgrade verdicts — the agreement comparison in step 3 must
+    // compare what the two sources actually SAID, not what this file already decided to trust.
+    let headerRawVerdict: { spf: Verdict; dkim: Verdict; dmarc: Verdict } | null = null;
     if (mine.length > 0) {
       const chosen = mine[0]!;
       const p = parseAuthenticationResults(chosen.value);
+      headerRawVerdict = { spf: p.spf, dkim: p.dkim, dmarc: p.dmarc };
       // RT-01 amendment: our authserv-id is Mailgun's own public, documented identifier — a
       // header claiming it is not proof our MX wrote it. A `pass` here is downgraded exactly
       // like the JSON shape; a `fail`/other verdict is kept (harmless — cannot grant anything).
@@ -244,10 +328,19 @@ export function readAuthResults(
     // The field is the preferred source (architecture §6.2 priority order); the header is read
     // for corroboration and as a fallback, but — per the amendment above — never to grant a
     // `pass` on its own. Two sources that disagree are worse than either alone (RT-01 item 4).
+    //
+    // RT2-01 (pass 2): "disagree" is judged on the PRE-downgrade verdicts. Comparing the
+    // ALREADY-downgraded readings (as round 1 did) meant a byte-identical stamp reported in both
+    // the field and the header — the RFC 8601-normal shape — read as a disagreement, because the
+    // header side had already been forced to `unparseable` before the comparison ran. Two
+    // sources reporting the SAME underlying result is corroboration; trust is still applied only
+    // to the field (the one channel with a checkable authserv-id) once agreement is confirmed —
+    // the header's own (downgraded) reading is never itself promoted to a `pass`.
     if (fieldReading && headerReading) {
-      const agree = fieldReading.spf === headerReading.spf
-        && fieldReading.dkim === headerReading.dkim
-        && fieldReading.dmarc === headerReading.dmarc;
+      const agree = fieldRawVerdict && headerRawVerdict
+        && fieldRawVerdict.spf === headerRawVerdict.spf
+        && fieldRawVerdict.dkim === headerRawVerdict.dkim
+        && fieldRawVerdict.dmarc === headerRawVerdict.dmarc;
       if (!agree) {
         return {
           spf: 'unparseable', dkim: 'unparseable', dmarc: 'unparseable', dmarcFromDomain: null,

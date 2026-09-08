@@ -43,6 +43,20 @@
  * the NEWEST 20 real messages (`ORDER BY received_at DESC LIMIT 20`, reversed back to
  * chronological order for display) rather than the oldest — the run the owner is watching RIGHT
  * NOW is the one that must survive the limit.
+ *
+ * AMENDMENT (2026-09-08, Trust & Safety pass 2, RT2-04, `docs/review/23-red-team-pass2.md`). The
+ * fix above closed the MESSAGE query; it did not close the DECISION query five lines below, which
+ * still filters `audit_log` on `actor_email` ALONE. `pipeline.ts` stage ①.5 (the RT-04 pre-auth
+ * meter) writes `inbound.rate_limited` with `actorEmail: message.fromAddress` — the CLAIMED
+ * `From`, before any verification — so a spoofed flood of the owner's own address painted this
+ * screen `blocked` again, through a different table, and (because the pre-auth meter shares a
+ * domain-keyed budget) could ALSO drop the owner's own genuine self-test message at stage ①.5,
+ * before this narration ever saw it. RT2-03's fix (`rateGate.ts`) closes the second half by
+ * exempting a claimed `dmarc=pass` from that meter entirely; this file's own half is the query
+ * below: an `inbound.rate_limited` row is read here ONLY when it did NOT come from the pre-auth
+ * stage (`detail->>'stage' IS DISTINCT FROM 'pre_auth'`) — the post-auth rate gate (stage ③) only
+ * ever runs on a message that already passed the auth gate, so ITS rate-limit rows remain
+ * trustworthy evidence about the real owner exactly as before.
  */
 import type { Tx } from '../../db/pool.ts';
 import { audit } from '../audit/log.ts';
@@ -202,6 +216,11 @@ export async function readSelfTest(
         AND actor_email = $2::citext
         AND action IN ('subscribe.confirmation_sent','subscribe.confirmed','subscribe.welcome_sent',
                        'inbound.rate_limited','mail.sent')
+        -- RT2-04: an inbound.rate_limited row written at the PRE-AUTH stage (1.5) carries the
+        -- CLAIMED From, not a verified one -- it must never decide this screen's verdict. A
+        -- post-auth (stage 3) rate-limit row has no 'stage' key and always ran on an already-
+        -- verified message, so it is unaffected and still narrated exactly as before.
+        AND (action <> 'inbound.rate_limited' OR detail->>'stage' IS DISTINCT FROM 'pre_auth')
       -- audit_log.id is QUALIFIED: a bare "id" would bind to the id::text output column and
       -- sort the tie-breaker lexically. See the note in domain/dashboard/feed.ts.
       ORDER BY occurred_at ASC, audit_log.id ASC LIMIT 50`,

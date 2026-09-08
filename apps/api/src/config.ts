@@ -294,6 +294,23 @@ const LIVE_CREDENTIALS: Record<string, { when: (e: Env) => boolean; require: (ke
 
 const LIVE_MODES = ['mailgun', 'brevo', 'gdrive', 'zoho', 's3'];
 
+/** Every provider field, paired with its configured mode — shared by the `test` check below and
+ *  the new RT2-09 checks, so "which providers are live" is computed in exactly one place. */
+function liveProviderEntries(e: Env): (readonly [string, string])[] {
+  return ([
+    ['PROVIDER_INBOUND', e.PROVIDER_INBOUND], ['PROVIDER_OUTBOUND', e.PROVIDER_OUTBOUND],
+    ['PROVIDER_PRIVATE_SHARE', e.PROVIDER_PRIVATE_SHARE], ['PROVIDER_PUBLIC_LINK', e.PROVIDER_PUBLIC_LINK],
+    ['PROVIDER_BLOB', e.PROVIDER_BLOB],
+  ] as const).filter(([, v]) => LIVE_MODES.includes(v));
+}
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
+/** RT2-09: is this URL's host one this process could only be reached at from the same machine? */
+function isLoopbackUrl(url: string): boolean {
+  try { return LOOPBACK_HOSTS.has(new URL(url).hostname); } catch { return false; }
+}
+
 function crossFieldChecks(e: Env, raw: NodeJS.ProcessEnv | Record<string, unknown>): string[] {
   const problems: string[] = [];
 
@@ -307,15 +324,47 @@ function crossFieldChecks(e: Env, raw: NodeJS.ProcessEnv | Record<string, unknow
     }
   }
 
+  const live = liveProviderEntries(e);
+
   if (e.NODE_ENV === 'test') {
-    const live = ([
-      ['PROVIDER_INBOUND', e.PROVIDER_INBOUND], ['PROVIDER_OUTBOUND', e.PROVIDER_OUTBOUND],
-      ['PROVIDER_PRIVATE_SHARE', e.PROVIDER_PRIVATE_SHARE], ['PROVIDER_PUBLIC_LINK', e.PROVIDER_PUBLIC_LINK],
-      ['PROVIDER_BLOB', e.PROVIDER_BLOB],
-    ] as const).filter(([, v]) => LIVE_MODES.includes(v));
     for (const [k, v] of live) {
       problems.push(`${k}=${v} is a LIVE provider and NODE_ENV=test: a test run must not be able to reach a provider (§7.4)`);
     }
+  }
+
+  // RT2-09 (AI red team, pass 2, `docs/review/23-red-team-pass2.md`): `PROVIDER_SCENARIO` is a
+  // test affordance (§7.2) — round 1 rejected it only under `NODE_ENV=production`, so a live
+  // provider running under an unset or `development` NODE_ENV inherited it untouched.
+  // `composition.ts` explicitly blesses a MIXED topology ("a live Mailgun run can still use a
+  // fake Drive"), so a leftover scenario string alongside ANY live provider means real inbound
+  // mail, real file requests, or real sends running next to a lane that silently does not work.
+  // This check applies regardless of NODE_ENV — a scenario string has no legitimate reason to be
+  // set next to a live provider in ANY environment.
+  if (e.PROVIDER_SCENARIO && live.length > 0) {
+    problems.push(
+      `PROVIDER_SCENARIO=${JSON.stringify(e.PROVIDER_SCENARIO)} is set alongside a LIVE provider `
+      + `(${live.map(([k, v]) => `${k}=${v}`).join(', ')}) — a test affordance must never run `
+      + 'next to a live one, in any NODE_ENV (RT2-09)');
+  }
+
+  // RT2-09: liveness must be inferred from what the process is actually configured to TALK TO,
+  // not from a label the deployer may not have set. `NODE_ENV` defaults to `development`, which
+  // skips every check below gated on `NODE_ENV === 'production'` — including this file's own
+  // RT-01/C-1 authserv-id requirement and the two webhook path-secret checks. A config talking to
+  // a live provider, or serving a non-loopback `APP_BASE_URL`, is unambiguously NOT a laptop dev
+  // loop and must say so explicitly before it may boot.
+  const rawNodeEnv = (raw as Record<string, unknown>).NODE_ENV;
+  const nodeEnvUnset = rawNodeEnv === undefined || rawNodeEnv === null || String(rawNodeEnv).trim() === '';
+  if (nodeEnvUnset && (live.length > 0 || !isLoopbackUrl(e.APP_BASE_URL))) {
+    const why = live.length > 0
+      ? `a LIVE provider (${live.map(([k, v]) => `${k}=${v}`).join(', ')})`
+      : `a non-loopback APP_BASE_URL (${e.APP_BASE_URL})`;
+    problems.push(
+      `NODE_ENV is not set, and this config is configured to talk to something real: ${why}. `
+      + 'NODE_ENV must be set explicitly (development/test/production) before this process may '
+      + 'boot (RT2-09) — every production guard in this file (PROVIDER_SCENARIO, SESSION_SECRET, '
+      + 'the webhook path secrets, MAILGUN_INBOUND_AUTHSERV_ID) is gated on it, and a silent '
+      + 'default skips all of them at once');
   }
 
   if (e.NODE_ENV === 'production') {

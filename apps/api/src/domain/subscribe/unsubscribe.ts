@@ -35,6 +35,26 @@
  * with no `From` to check at all, a DIFFERENT, already-reasoned risk acceptance (decision E3,
  * blast radius "one person stops receiving mail"). D5 — unsubscribe intent honoured on every
  * tenant address — is unchanged for the subscriber's OWN verified address, token or no token.
+ *
+ * AMENDMENT (2026-09-08, Trust & Safety pass 2, RT2-08, `docs/review/23-red-team-pass2.md`). E3's
+ * accepted blast radius — "one person stops receiving mail" — did not name the half RT-07 itself
+ * warned about: the SAME leaked/forwarded token, typed into `POST /u/:slug/:token` instead of a
+ * `+unsub-<token>@` reply, produces the SAME outcome the mail path refuses to amplify — except the
+ * one-click route has no sender to check at all, so E3 lets it through by design, and the
+ * `unsubscribe_ack` mail below then went to the TOKEN'S OWNER regardless of who presented it. That
+ * is the platform sending a third party a message an unauthenticated stranger caused — the exact
+ * amplification the auth gate and the rate gate both refuse to perform, reached through a route
+ * neither of them guards.
+ *
+ * DECISION: the state change stays accepted under E3 (RFC 8058 needs the token to still act, and
+ * the failure direction is "less mail" — fail-safe); making the token single-use was considered
+ * and rejected as NOT cheap here — F1 mints one long-lived unsubscribe token per subscriber and
+ * reuses it in every broadcast footer for the life of the subscription (a design choice several
+ * other paths depend on), so making it single-use is a token-lifecycle change, not a local fix.
+ * The MAIL is not accepted, and IS cheap to close: the one-click path (`source === 'one_click'`)
+ * never enqueues `unsubscribe_ack`. The recipient's own mail provider already told them the
+ * unsubscribe succeeded (that is what RFC 8058 is for); the ack's only OTHER content — the
+ * "הצטרפות" re-join instruction — belongs to the reply path a human actually used.
  */
 import type { Tx } from '../../db/pool.ts';
 import { audit } from '../audit/log.ts';
@@ -149,14 +169,20 @@ export async function handleUnsubscribe(
     inboundMessageId: input.inboundMessageId, detail: { source: input.source },
   });
 
-  // Reply-To is the BARE tenant address, not the owner's mailbox: the ack's own copy invites the
-  // command "הצטרפות", and a command must reach a machine that can act on it (UX §4.0 rule 9).
-  // §4.3's header line says "Reply-To: owner's email"; rule 9 is the more specific instruction
-  // and it is the one that makes the copy true. Flagged in the handoff note.
-  await enqueueMail(tx, queue, {
-    templateId: 'unsubscribe_ack', to: subscriber.email, tenantId: tenant.id,
-    replyTo: { kind: 'bare' }, at: at.toISOString(), params: {},
-  }, { idempotencyKey: `unsub-ack:${subscriber.id}:${at.toISOString().slice(0, 10)}` });
+  // RT2-08: a one-click POST has no sender to verify at all — the SAME leaked/forwarded token an
+  // unauthenticated stranger could type here would otherwise cause an ack mail to a third party,
+  // which is the amplification E3 did not accept (see the file amendment above). Every other
+  // source (`address`, `keyword`) already required a DMARC-verified match to reach this point.
+  if (input.source !== 'one_click') {
+    // Reply-To is the BARE tenant address, not the owner's mailbox: the ack's own copy invites
+    // the command "הצטרפות", and a command must reach a machine that can act on it (UX §4.0 rule
+    // 9). §4.3's header line says "Reply-To: owner's email"; rule 9 is the more specific
+    // instruction and it is the one that makes the copy true. Flagged in the handoff note.
+    await enqueueMail(tx, queue, {
+      templateId: 'unsubscribe_ack', to: subscriber.email, tenantId: tenant.id,
+      replyTo: { kind: 'bare' }, at: at.toISOString(), params: {},
+    }, { idempotencyKey: `unsub-ack:${subscriber.id}:${at.toISOString().slice(0, 10)}` });
+  }
 
   return { kind: 'unsubscribed', subscriberId: subscriber.id };
 }

@@ -94,7 +94,7 @@ export function createFakeInbound(options: {
     // Headers, TOP-FIRST — the order a real MTA hands them over, and the order §6.2's
     // "take the topmost" rule depends on.
     const headers: [string, string][] = [];
-    if (inbound.authMode === 'header') {
+    if (inbound.authMode === 'header' || inbound.authMode === 'both') {
       headers.push(['Authentication-Results',
         `${options.authservId}; ${AUTH_METHODS(inbound.spf, inbound.dkim, inbound.dmarc, fromDomain)}`]);
       if (inbound.duplicateOwnAuthHeader) {
@@ -124,7 +124,7 @@ export function createFakeInbound(options: {
       ['token', token],
     ];
 
-    if (inbound.authMode === 'field') {
+    if (inbound.authMode === 'field' || inbound.authMode === 'both') {
       fields.push(['authentication-results',
         `${options.authservId}; ${AUTH_METHODS(inbound.spf, inbound.dkim, inbound.dmarc, fromDomain)}`]);
     }

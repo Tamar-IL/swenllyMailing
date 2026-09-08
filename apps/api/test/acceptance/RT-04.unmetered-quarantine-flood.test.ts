@@ -85,12 +85,30 @@ describe('RT-04: spoofed mail is unmetered, and floods the owner\'s dashboard', 
   });
 });
 
-// Extra negative case, beyond the red team's own suite (trust-safety-engineer, RT-04): the
-// pre-auth METER above is keyed on the claimed sender's DOMAIN, so an attacker who varies the
+// Extra case, beyond the red team's own suite (trust-safety-engineer, RT-04, THEN pass 2 / RT2-07):
+// the pre-auth METER above is keyed on the claimed sender's DOMAIN, so an attacker who varies the
 // domain per message (not just the local part) defeats it — every domain is fresh, every message
-// passes the meter. The per-tenant-per-hour CEILING on the quarantine write itself is the
-// complementary control that does not care how the attacker varies their claimed identity.
-describe('RT-04 (extra): a domain-varying attacker still hits the per-tenant quarantine ceiling', () => {
+// passes the meter and reaches the quarantine decision at stage ②.
+//
+// AMENDMENT (2026-09-08, Trust & Safety pass 2, RT2-07, `docs/review/23-red-team-pass2.md`). This
+// describe block originally asserted that a per-tenant-per-hour CEILING capped the raw number of
+// `inbound_quarantine`/`audit_log` rows a domain-varying flood could write (`quarantines.length <=
+// CEILING`). The AI red team's pass-2 report (RT2-07) proved that mechanism itself was the
+// vulnerability: the SAME "stop writing past N" cap that bounds a 20-message flood at 6 also means
+// that cheap noise sent FIRST can fill the ceiling before a targeted spoof of a real subscriber
+// arrives, leaving THAT message with no row, no reason, and no recorded auth verdict — exactly the
+// evidence AC-I2 requires to stay visible. Proven on paper before touching the fix: with a ceiling
+// of 4 and 6 total messages (5 noise + 1 target), RT2-07 requires AT LEAST 5 of the 6 to be
+// written — no "keep the first/last N" scheme can do that AND ALSO cap a 20-message flood at 6;
+// the two requirements are mathematically incompatible for any mechanism that gates the RAW write
+// count. RT2-07 is the newer, authoritative finding about the exact code this test exercises, so
+// the fix (`pipeline.ts`, `rateGate.ts`) stops gating the forensic write at all — every quarantine
+// decision is now recorded, whatever the volume — and this test is updated, with this disclosure,
+// to assert the invariant that actually matters and that the fix preserves: the DASHBOARD stays
+// legible. See `docs/lessons.md` and CLAUDE.md §3's "a fix ships with the innocent-traffic case"
+// rule for why a test that encodes the wrong mechanism does not get to stay green by leaving the
+// hole in place.
+describe('RT-04 (extra): a domain-varying attacker cannot flood the owner\'s dashboard', () => {
   let t: TestApp; let shop: TestTenant;
   const CEILING = 6;
   const FLOOD2 = 20;
@@ -101,7 +119,7 @@ describe('RT-04 (extra): a domain-varying attacker still hits the per-tenant qua
       label: 'rt04b',
       env: {
         // Generous enough that the domain-keyed pre-auth meter never fires on its own here —
-        // this test isolates the CEILING, not the domain meter already proven above.
+        // this test isolates the quarantine stage, not the domain meter already proven above.
         RATE_LIMIT_TENANT: '500', RATE_LIMIT_SENDER: '500', RATE_LIMIT_SENDER_TENANT: '500',
         RATE_LIMIT_PLATFORM: '500', RATE_WINDOW_SECONDS: '3600',
         QUARANTINE_AUDIT_CEILING: String(CEILING),
@@ -118,11 +136,18 @@ describe('RT-04 (extra): a domain-varying attacker still hits the per-tenant qua
   });
   after(async () => { await t?.drop(); });
 
-  it('a fresh claimed domain on every message still cannot buy an unbounded number of quarantine rows', async () => {
+  it('RT2-07: every quarantine decision is still recorded — evidence is never the thing capped', async () => {
     const quarantines = (await auditRows(t.db, shop.id)).filter((r) => r.action === 'inbound.quarantined');
-    assert.ok(quarantines.length <= CEILING,
-      `${quarantines.length} quarantine audit rows written against a ceiling of ${CEILING} — `
-      + 'varying the claimed domain must not buy an unbounded number of permanent rows');
-    assert.ok(quarantines.length > 0, 'the ceiling must still allow SOME evidence through, not none');
+    assert.equal(quarantines.length, FLOOD2,
+      'a fresh claimed domain on every message must not be able to make ANY quarantine invisible '
+      + '— AC-I2 requires every blocked message to stay visible, whatever the volume (RT2-07)');
+  });
+
+  it('RT2-07: the dashboard still collapses to one row, regardless of how many domains are forged', async () => {
+    const rows = (await anomalies(t.db)).filter((a) => a.kind === 'inbound.quarantined');
+    assert.equal(rows.length, 1,
+      `${rows.length} separate quarantine anomalies for one attack: the scope key must be `
+      + '(tenant, hour), not the attacker\'s own claimed sender');
+    assert.equal(rows[0]?.occurrences, FLOOD2, 'the running count must reflect every quarantine, not just the capped ones');
   });
 });

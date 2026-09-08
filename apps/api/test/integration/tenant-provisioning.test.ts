@@ -68,6 +68,32 @@ describe('C-3: tenant onboarding + inbound route provisioning', () => {
     assert.equal(row.rowCount, 0, 'nothing was inserted for any reserved slug');
   });
 
+  it('RT2-06: a slug that would capture an existing tenant\'s A13 dash-form address is refused', async () => {
+    // `newco` already exists (created above). `newco-subscribe` would resolve, at
+    // `resolveAddress`'s top-ranked `bare` tier, ahead of `newco`'s own `dash` reading of
+    // `cust-newco-subscribe@` — exactly RT2-06's capture. The registration path must refuse it
+    // before any insert or route call; the OTHER half of RT2-06 (the parser still routing
+    // `newco`'s dash-form mail correctly even when such a slug gets into the table some other
+    // way) is proven by `RT2-06.dash-form-slug-capture.test.ts`, which provisions its own
+    // colliding tenant directly on the system pool on purpose — see that file's header, and
+    // `assertNoSlugCollision`'s own docstring, for why this check is not a migration.
+    const routesBefore = t.inbound.routes.length;
+    for (const suffix of ['subscribe', 'confirm', 'file', 'unsub']) {
+      await assert.rejects(
+        provisionTenant(t.db, t.inbound, {
+          slug: `newco-${suffix}`, displayName: 'x', ownerEmail: `newco-${suffix}@x.example`,
+          ownerPassword: 'a-strong-password-123', platformMailDomain: t.config.platformMailDomain,
+          webhookForwardUrl,
+        }),
+        InvalidSlugError,
+        `newco-${suffix} must be refused — it would capture newco's own dash-form address`);
+    }
+    assert.equal(t.inbound.routes.length, routesBefore, 'a refused slug must never reach ensureRoute');
+    const row = await t.db.withSystem((tx) => tx.query(
+      `SELECT 1 FROM tenants WHERE slug LIKE 'newco-%'`));
+    assert.equal(row.rowCount, 0, 'nothing was inserted for any colliding slug');
+  });
+
   it('a malformed slug is refused with the migration-0002 shape rule named', async () => {
     await assert.rejects(
       provisionTenant(t.db, t.inbound, {

@@ -15,7 +15,7 @@
  * `domain/**` may not import `adapters/**` (architecture §2, enforced by `test/arch/imports.test.ts`)
  * — the inbound provider is injected as an `InboundMailPort`, never imported directly here.
  */
-import type { Db } from '../../db/pool.ts';
+import type { Db, Tx } from '../../db/pool.ts';
 import type { InboundMailPort, RouteHandle } from '../../ports/types.ts';
 import { createOwnerUser } from '../auth/login.ts';
 
@@ -25,11 +25,53 @@ const SLUG_SHAPE = /^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/;
 const RESERVED_WORD = /^(subscribe|confirm|file|unsub)$/;
 /** Migration 0060: defence in depth against a future token-length change. */
 const RESERVED_TOKEN_SUFFIX = /-(confirm|file|unsub)-[a-z2-7]{10,}$/;
+/** `resolveAddress.ts`'s intent words — the exact set a `dash`-tier suffix can name. */
+const INTENT_WORDS = ['subscribe', 'confirm', 'file', 'unsub'] as const;
 
 export class InvalidSlugError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'InvalidSlugError';
+  }
+}
+
+/**
+ * RT2-06 (AI red team, pass 2, `docs/review/23-red-team-pass2.md`) — registering `<victim>-
+ * subscribe` (or `-confirm`/`-file`/`-unsub`) captures the VICTIM's own A13 dash-form address:
+ * `resolveAddress`'s `bare` tier outranks `dash` (RT-02's fix), so mail to
+ * `cust-<victim>-subscribe@` resolves to the NEWCOMER's own bare catch-all instead of the
+ * victim's `subscribe` intent, the moment the newcomer's slug IS `<victim>-subscribe`.
+ *
+ * NOT a migration CHECK, on purpose, for the identical reason migration 0060's own header gives
+ * for not banning the suffix outright — restated here because it is now the tighter case: a
+ * blanket, cross-row constraint would ALSO forbid RT2-06's own regression fixture, which
+ * provisions `shop-subscribe` (AFTER `shop`) directly on the SYSTEM pool, deliberately bypassing
+ * this function, to prove that a slug of this shape getting into the table SOME OTHER way (a
+ * pre-existing row, a future migration, an operator typo, or — as here — a raw insert) is still
+ * made harmless by the PARSER, not by a constraint. Enforcing this in the schema would make the
+ * fixture that proves the parser closes it impossible to set up; see `docs/lessons.md`'s RT-02-fix
+ * entry for the exact same tradeoff made once already. So this check lives at the one path a REAL
+ * registration goes through (this function), and migration 0080 is not added.
+ */
+export async function assertNoSlugCollision(tx: Tx, slug: string): Promise<void> {
+  const collidingPrefixes: string[] = [];
+  for (let i = 1; i < slug.length - 1; i++) {
+    if (slug[i] !== '-') continue;
+    const suffix = slug.slice(i + 1);
+    if ((INTENT_WORDS as readonly string[]).includes(suffix)) collidingPrefixes.push(slug.slice(0, i));
+  }
+  if (collidingPrefixes.length === 0) return;
+
+  const r = await tx.query<{ slug: string }>(
+    `SELECT slug::text AS slug FROM tenants WHERE slug = ANY($1::citext[]) LIMIT 1`,
+    [collidingPrefixes]);
+  const victim = r.rows[0];
+  if (victim) {
+    throw new InvalidSlugError(
+      `slug ${JSON.stringify(slug)} would capture tenant ${JSON.stringify(victim.slug)}'s own `
+      + `A13 dash-form intent address (cust-${victim.slug}-<intent>@...) once resolveAddress's `
+      + `bare tier matches it (RT2-06) — choose a slug that does not equal an existing tenant's `
+      + `slug plus -${INTENT_WORDS.join('/-')}`);
   }
 }
 
@@ -95,6 +137,9 @@ export async function provisionTenant(
     const existing = await tx.query<{ id: string }>(
       `SELECT id FROM tenants WHERE slug = $1::citext`, [input.slug]);
     if (existing.rows[0]) return { tenantId: existing.rows[0].id, created: false };
+    // RT2-06: checked in the SAME transaction as the insert below, against the same slug this
+    // insert is about to commit.
+    await assertNoSlugCollision(tx, input.slug);
     const inserted = await tx.query<{ id: string }>(
       `INSERT INTO tenants (slug, display_name, owner_email) VALUES ($1::citext,$2,$3::citext) RETURNING id`,
       [input.slug, input.displayName, input.ownerEmail]);

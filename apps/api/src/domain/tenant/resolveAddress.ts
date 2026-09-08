@@ -35,6 +35,35 @@
  * confidence tier is dropped and audited rather than guessed at (migration `0060` reserves the
  * cheaply-enumerable, token-free intent word as a further, defence-in-depth measure — see that
  * file's header for why it does not reserve the `-subscribe` SUFFIX outright).
+ *
+ * AMENDMENT (2026-09-08, Trust & Safety pass 2, RT2-05, `docs/review/23-red-team-pass2.md`). The
+ * RT-02 fix above ranked tiers correctly but resolved them with a `continue` on an inactive
+ * tenant: "try a lower-confidence tier below" is sound when the lower tier is a DIFFERENT reading
+ * of the SAME tenant's address — it is not sound when the lower tier names a DIFFERENT tenant,
+ * which is the only thing the `dash` tier ever does. So a SUSPENDED (or closed) tenant's own
+ * `bare` catch-all fell through to a `dash` reading of an unrelated, active tenant's `subscribe`
+ * intent, minting a consent record — the one artifact this product cannot un-write — in the
+ * wrong tenant. `tenant_inactive` was already this function's own answer for the case; it was
+ * simply unreachable whenever a lower tier happened to resolve. Fixed below: a tier that
+ * resolves to exactly one tenant now RETURNS on that tenant's status, never falls through.
+ *
+ * AMENDMENT (2026-09-08, Trust & Safety pass 2, RT2-06, `docs/review/23-red-team-pass2.md`).
+ * "`bare` outranks `dash`, unconditionally" (RT-02's fix) is right when the bare-matching tenant
+ * is the ESTABLISHED one. It is exactly backwards in the mirror case: register `<victim>-
+ * subscribe` and the NEWCOMER's own bare reading now outranks the VICTIM's dash-form A13
+ * address, capturing `cust-<victim>-subscribe@` — RT-02's own attack, reflected. The two
+ * scenarios are structurally IDENTICAL at parse time (one address, two real tenants, one bare
+ * reading and one dash reading); the only fact that tells them apart is which tenant existed
+ * FIRST. `provision.ts`'s `assertNoSlugCollision` prevents the newcomer shape at REGISTRATION
+ * time going forward; this is the runtime backstop for a colliding slug that reached the table
+ * some other way (a pre-existing row, a bypassed insert, a future migration): when a `bare`
+ * candidate and a `dash` candidate both resolve to two DIFFERENT existing tenants, the OLDER
+ * tenant wins, because the newer registration is the one that should not have been allowed to
+ * collide with it. When the older tenant wins via its `dash` reading, the strong ADDRESS-level
+ * intent that reading carries (an unconditional `subscribe`/`confirm`/`file`/`unsub`, "the body
+ * is irrelevant" per A13) is DOWNGRADED to that tenant's own `bare` treatment — the shape is
+ * provably ambiguous, so the address no longer gets to assert a keyword-independent intent; a
+ * reader's message is classified exactly as if they had written to the tenant's plain catch-all.
  */
 import { TOKEN_PATTERN } from '../../lib/ids.ts';
 import type { Tx } from '../../db/pool.ts';
@@ -135,6 +164,9 @@ export type TenantRow = {
   sharePacePerMinute: number | null;
   consentRetentionYears: number | null;
   settings: Record<string, unknown>;
+  /** RT2-06: the age tiebreak below needs SOME ordering between two tenants that both resolve
+   *  for one address; row-creation time is the only one available. Not otherwise used. */
+  createdAt: Date;
 };
 
 const TENANT_COLUMNS = `id, slug::text AS slug, display_name, owner_email::text AS owner_email, status::text AS status,
@@ -142,7 +174,7 @@ const TENANT_COLUMNS = `id, slug::text AS slug, display_name, owner_email::text 
   consent_mode::text AS consent_mode, unknown_requester_policy::text AS unknown_requester_policy,
   lane_public_link_enabled, lane_private_share_enabled, lane_attachment_enabled,
   attachment_max_bytes, share_soft_threshold, share_pace_per_minute,
-  pending_subscriber_ttl_days, consent_retention_years, settings`;
+  pending_subscriber_ttl_days, consent_retention_years, settings, created_at`;
 
 type RawTenant = {
   id: string; slug: string; display_name: string; owner_email: string; status: string;
@@ -152,6 +184,7 @@ type RawTenant = {
   attachment_max_bytes: string | null; share_soft_threshold: number | null; share_pace_per_minute: number | null;
   pending_subscriber_ttl_days: number | null; consent_retention_years: number | null;
   settings: Record<string, unknown>;
+  created_at: Date;
 };
 
 const toTenant = (r: RawTenant): TenantRow => ({
@@ -169,6 +202,7 @@ const toTenant = (r: RawTenant): TenantRow => ({
   pendingSubscriberTtlDays: r.pending_subscriber_ttl_days,
   consentRetentionYears: r.consent_retention_years,
   settings: r.settings ?? {},
+  createdAt: r.created_at,
 });
 
 /** Look a tenant up by slug. Runs on the SYSTEM pool: no tenant is known yet, by definition. */
@@ -192,9 +226,6 @@ export type Resolution =
       reason: 'not_our_domain' | 'unparseable' | 'unknown_tenant' | 'tenant_inactive' | 'ambiguous';
     };
 
-/** Tier order, most specific first — `plus` is unambiguous by construction, `bare` (RT-02) now
- *  outranks `dash`, the A13 fallback. */
-const TIERS: AddressCandidate['confidence'][] = ['plus', 'bare', 'dash'];
 
 /**
  * Resolve a full recipient address to a tenant and an intent slot.
@@ -212,30 +243,54 @@ export async function resolveAddress(
   const candidates = parseLocalPart(recipient.slice(0, at));
   if (candidates.length === 0) return { ok: false, reason: 'unparseable' };
 
-  let sawTenant = false;
-
-  // RT-02: resolve one CONFIDENCE TIER at a time (never across tiers — that preference is
-  // already the fix's first half). Within one tier, more than one candidate naming a REAL
-  // tenant is the residual ambiguity no ranking can break: nothing here trusts the message, so
-  // there is no principled way to prefer one existing tenant's reading over another's. Drop and
-  // audit rather than silently pick whichever happened to resolve first.
-  for (const tier of TIERS) {
-    const inTier = candidates.filter((c) => c.confidence === tier);
-    if (inTier.length === 0) continue;
-
-    const resolved: { candidate: AddressCandidate; tenant: TenantRow }[] = [];
-    for (const candidate of inTier) {
-      const tenant = await findTenantBySlug(tx, candidate.slug);
-      if (tenant) resolved.push({ candidate, tenant });
-    }
-    if (resolved.length === 0) continue;   // nothing in this tier exists — fall to the next one
-    sawTenant = true;
-
-    if (resolved.length > 1) return { ok: false, reason: 'ambiguous' };
-
-    const { candidate, tenant } = resolved[0]!;
-    if (tenant.status !== 'active') continue;   // try a lower-confidence tier below
-    return { ok: true, tenant, slot: candidate.slot, candidate };
+  // `+` is unambiguous by construction (a slug cannot contain `+`) and `parseLocalPart` never
+  // emits it alongside a `bare`/`dash` reading of the same local part — resolved on its own,
+  // exactly as always.
+  const plusCandidate = candidates.find((c) => c.confidence === 'plus');
+  if (plusCandidate) {
+    const tenant = await findTenantBySlug(tx, plusCandidate.slug);
+    if (!tenant) return { ok: false, reason: 'unknown_tenant' };
+    // RT2-05: decided on this tenant's status, whatever it is — there is no lower tier to fall to.
+    if (tenant.status !== 'active') return { ok: false, reason: 'tenant_inactive' };
+    return { ok: true, tenant, slot: plusCandidate.slot, candidate: plusCandidate };
   }
-  return { ok: false, reason: sawTenant ? 'tenant_inactive' : 'unknown_tenant' };
+
+  // ---- bare vs. dash (RT-02, RT2-05, RT2-06) ----------------------------------------------
+  const bareCandidate = candidates.find((c) => c.confidence === 'bare') ?? null;
+  const bareTenant = bareCandidate ? await findTenantBySlug(tx, bareCandidate.slug) : null;
+
+  const dashCandidates = candidates.filter((c) => c.confidence === 'dash');
+  const dashResolved: { candidate: AddressCandidate; tenant: TenantRow }[] = [];
+  for (const candidate of dashCandidates) {
+    const tenant = await findTenantBySlug(tx, candidate.slug);
+    if (tenant) dashResolved.push({ candidate, tenant });
+  }
+
+  if (bareTenant) {
+    // RT2-06: a SINGLE, clean dash resolution is the only signal worth comparing the bare
+    // tenant's age against — two or more distinct dash tenants existing at once (a coincidence
+    // this shape does not need to defend against) leaves bare's own resolution as the answer,
+    // exactly as RT-02's fix already established.
+    const singleDash = dashResolved.length === 1 ? dashResolved[0]! : null;
+    if (singleDash && singleDash.tenant.createdAt < bareTenant.createdAt) {
+      // The OLDER tenant is reached through `dash` here — its address-level intent is
+      // DOWNGRADED to a `bare` reading (see the file amendment): this shape is provably
+      // ambiguous, so it no longer gets to assert an unconditional, body-independent intent.
+      const downgraded: AddressCandidate = { slug: singleDash.candidate.slug, slot: { kind: 'bare' }, confidence: 'dash' };
+      if (singleDash.tenant.status !== 'active') return { ok: false, reason: 'tenant_inactive' };
+      return { ok: true, tenant: singleDash.tenant, slot: downgraded.slot, candidate: downgraded };
+    }
+    // RT2-05: decided on the bare tenant's status, whatever it is — never fall through to dash.
+    if (bareTenant.status !== 'active') return { ok: false, reason: 'tenant_inactive' };
+    return { ok: true, tenant: bareTenant, slot: bareCandidate!.slot, candidate: bareCandidate! };
+  }
+
+  // No bare reading exists at all: resolve `dash` alone, exactly as before RT2-06.
+  if (dashResolved.length > 1) return { ok: false, reason: 'ambiguous' };
+  const dashPick = dashResolved[0];
+  if (dashPick) {
+    if (dashPick.tenant.status !== 'active') return { ok: false, reason: 'tenant_inactive' };
+    return { ok: true, tenant: dashPick.tenant, slot: dashPick.candidate.slot, candidate: dashPick.candidate };
+  }
+  return { ok: false, reason: 'unknown_tenant' };
 }

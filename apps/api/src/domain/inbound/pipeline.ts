@@ -31,19 +31,36 @@
  * a per-tenant-per-hour ceiling on the quarantine WRITE itself (`checkQuarantineCeiling`) for an
  * attacker who varies the domain too. Neither control trusts the message; both cap the platform's
  * own bookkeeping cost of refusing it.
+ *
+ * ---------------------------------------------------------------------------------------------
+ * AMENDMENT (2026-09-08, Trust & Safety pass 2, RT2-03 + RT2-07, `docs/review/23-red-team-pass2.md`).
+ * Two of the RT-04 fix's own mechanisms above needed correcting once measured against traffic
+ * they now governed, not just the attack they answered (`docs/lessons.md`):
+ *
+ *   RT2-03 — stage ①.5 shared ONE bucket between spoofed and genuine traffic (both keyed on the
+ *   CLAIMED domain), so `RATE_LIMIT_TENANT + 1` spoofed messages naming a domain locked that
+ *   domain's real senders out for the rest of the window. `checkPreAuthRate` now exempts any
+ *   message whose OWN claimed `dmarc` verdict is `pass` — see that file's amendment.
+ *
+ *   RT2-07 — the quarantine ceiling used to GATE the forensic write itself, so noise from
+ *   throwaway domains could fill it before a targeted spoof arrived, leaving that one message
+ *   with no record at all. Forensic writes (`quarantine()`, the `audit()` row) are no longer
+ *   gated by the ceiling; the DASHBOARD anomaly is what stays bounded now, via
+ *   `raiseQuarantineAnomaly`'s (tenant, hour) scope key rather than the attacker's own claimed
+ *   sender — see `anomalies.ts` and `rateGate.ts`'s `checkQuarantineCeiling` amendment.
+ * ---------------------------------------------------------------------------------------------
  */
 import type { Db } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
 import type { Logger } from '../../lib/logger.ts';
 import { emailFor } from '../../lib/logger.ts';
-import { hashEmail } from '../../lib/ids.ts';
 import type { Queue } from '../../jobs/queue.ts';
 import { audit } from '../audit/log.ts';
-import { raiseAnomaly } from '../audit/anomalies.ts';
+import { raiseAnomaly, raiseQuarantineAnomaly } from '../audit/anomalies.ts';
 import { loadInbound, quarantine, setInboundState } from '../../db/repositories/inbound.ts';
 import { resolveAddress, type TenantRow } from '../tenant/resolveAddress.ts';
 import { evaluateAuthGate } from './authGate.ts';
-import { checkPreAuthRate, checkQuarantineCeiling, checkRate, type RateLimits } from './rateGate.ts';
+import { checkPreAuthRate, checkQuarantineCeiling, checkRate, windowStart, type RateLimits } from './rateGate.ts';
 import { classify, intentLabel, type Intent } from './classify.ts';
 import { handleSubscribe } from '../subscribe/subscribe.ts';
 import { handleConfirm } from '../subscribe/confirm.ts';
@@ -107,11 +124,15 @@ export async function processInbound(deps: PipelineDeps, inboundMessageId: strin
   const tenant = resolution.tenant;
   const tenantLog = log.child({ tenantId: tenant.id });
 
-  // ---- ①.5 PRE-AUTH METER (RT-04) --------------------------------------------------------
+  // ---- ①.5 PRE-AUTH METER (RT-04, RT2-03) ------------------------------------------------
   // Still before the auth gate, still on the SYSTEM pool — this does not trust the message any
-  // more than the tenant resolve above did. It exists ONLY to give the refusal path a cost.
+  // more than the tenant resolve above did. It exists ONLY to give the refusal path a cost, and
+  // (RT2-03) it must never be able to spend a budget a VERIFIED sender also draws on: passing
+  // the message's own CLAIMED dmarc verdict lets `checkPreAuthRate` exempt a `pass` claim
+  // entirely — see that function's amendment.
   const preAuth = await db.withSystem((tx) => checkPreAuthRate(
-    tx, { senderDomain: message.fromDomain, tenantId: tenant.id }, config.rate, at));
+    tx, { senderDomain: message.fromDomain, tenantId: tenant.id, claimedDmarc: message.auth.dmarc },
+    config.rate, at));
   if (!preAuth.allowed) {
     await db.withSystem(async (tx) => {
       await setInboundState(tx, inboundMessageId, { status: 'dropped', tenantId: tenant.id });
@@ -133,31 +154,32 @@ export async function processInbound(deps: PipelineDeps, inboundMessageId: strin
   // ---- ② AUTH GATE ----------------------------------------------------------------------
   const gate = evaluateAuthGate(message.auth, message.fromDomain, config.authresultsVerified);
   if (!gate.ok) {
-    // RT-04: a per-tenant, per-hour ceiling on the quarantine WRITE — independent of how the
-    // attacker varies the scope key above. The anomaly still bumps (cheap, already collapsing);
-    // once over the ceiling, no further `inbound_quarantine`/`audit_log` row is written for it.
+    // RT2-07: `checkQuarantineCeiling`'s count is now purely INFORMATIONAL (folded into the
+    // anomaly's detail below) — it no longer gates whether the forensic rows get written. See
+    // that function's amendment for why: a ceiling that drops the write is a ceiling an attacker
+    // can flip to blind the owner to the ONE quarantine that mattered.
     const ceiling = await db.withSystem((tx) => checkQuarantineCeiling(tx, tenant.id, config.quarantineAuditCeiling, at));
+    // RT2-07: the anomaly collapses on (tenant, fixed hour) — nothing the attacker chooses —
+    // rather than the claimed sender, so varying the forged `From` can no longer buy a fresh
+    // dashboard row.
+    const anomalyScopeKey = `tenant:${tenant.id}|window:${windowStart(at, 3600).toISOString()}`;
     await db.withSystem(async (tx) => {
       await setInboundState(tx, inboundMessageId, { status: 'quarantined', tenantId: tenant.id });
-      if (ceiling.underCeiling) {
-        await quarantine(tx, {
-          inboundMessageId, tenantId: tenant.id, fromAddress: message.fromAddress,
-          auth: message.auth, reason: `${gate.reason}: ${gate.detail}`,
-        });
-        await audit(tx, {
-          tenantId: tenant.id, action: 'inbound.quarantined', decision: 'quarantined', actorType: 'inbound',
-          actorEmail: message.fromAddress, dmarcResult: message.auth.dmarc,
-          inboundMessageId, detail: { reason: gate.reason, detail: gate.detail, authSource: message.auth.source },
-        });
-      }
-      await raiseAnomaly(tx, {
-        tenantId: tenant.id, kind: 'inbound.quarantined',
-        scopeKey: `sender:${message.fromAddress ? hashEmail(message.fromAddress) : 'unknown'}`,
+      // RT2-07: forensic evidence is NEVER suppressed — AC-I2 requires every quarantined message
+      // to stay visible, whatever volume an attacker sends this hour.
+      await quarantine(tx, {
+        inboundMessageId, tenantId: tenant.id, fromAddress: message.fromAddress,
+        auth: message.auth, reason: `${gate.reason}: ${gate.detail}`,
+      });
+      await audit(tx, {
+        tenantId: tenant.id, action: 'inbound.quarantined', decision: 'quarantined', actorType: 'inbound',
+        actorEmail: message.fromAddress, dmarcResult: message.auth.dmarc,
+        inboundMessageId, detail: { reason: gate.reason, detail: gate.detail, authSource: message.auth.source },
+      });
+      await raiseQuarantineAnomaly(tx, {
+        tenantId: tenant.id, scopeKey: anomalyScopeKey, claimedSender: message.fromAddress,
         severity: 'warn',
-        detail: {
-          reason: gate.reason, dmarc: message.auth.dmarc,
-          ...(ceiling.underCeiling ? {} : { suppressed: true, hourlyCount: ceiling.count }),
-        },
+        extraDetail: { reason: gate.reason, dmarc: message.auth.dmarc, hourlyCount: ceiling.count },
       }, at);
     });
     // NO MAIL IS SENT. The purported sender is the victim of the spoof, not its author.

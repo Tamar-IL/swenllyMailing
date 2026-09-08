@@ -115,33 +115,69 @@ export function createBrevoOutbound(config: BrevoConfig): OutboundMailPort {
     },
 
     parseEvent(req: RawRequest): DeliveryEvent[] {
-      let payload: unknown;
-      try { payload = JSON.parse(req.rawBody.toString('utf8')); } catch { return []; }
-      const items = Array.isArray(payload) ? payload : [payload];
-      const out: DeliveryEvent[] = [];
-      for (const raw of items) {
-        if (!raw || typeof raw !== 'object') continue;
-        const e = raw as Record<string, unknown>;
-        const type = EVENT_MAP[String(e['event'] ?? '').toLowerCase()];
-        const email = typeof e['email'] === 'string' ? e['email'] : null;
-        if (!type || !email) continue;   // unknown shape: dropped, never guessed
-        const tsRaw = e['ts_event'] ?? e['ts'] ?? e['date'];
-        const occurredAt = typeof tsRaw === 'number' ? new Date(tsRaw * 1000)
-          : typeof tsRaw === 'string' ? new Date(tsRaw) : new Date(0);
-        out.push({
-          providerEventId: String(e['id'] ?? `${email}:${type}:${occurredAt.getTime()}`),
-          type, email, occurredAt,
-          providerMessageId: typeof e['message-id'] === 'string' ? e['message-id'] : null,
-          reason: typeof e['reason'] === 'string' ? e['reason'] : null,
-        });
-      }
-      return out;
+      return parseBrevoEvents(req.rawBody);
     },
 
     senderCapabilities() {
       return { maxAttachmentBytes: config.maxAttachmentBytes, dailyBudget: config.dailyBudget };
     },
   };
+}
+
+/**
+ * The webhook wire shape, parsed once and exported.
+ *
+ * `adapters/fakes/fakeOutbound.ts` imports THIS function rather than modelling the payload a
+ * second time. Architecture §3.3's fidelity discipline says the fakes are built to replay the
+ * golden fixtures and the real adapters parse the same fixtures; sharing the parser makes that
+ * structural instead of aspirational — a fake that accepted a shape the adapter cannot read would
+ * be exactly the "wrong model, green tests, broken product" failure §10.1 names as the biggest
+ * risk in the plan.
+ *
+ * UNVERIFIED (Phase 9 retires this): the event names in `EVENT_MAP`, the timestamp field, and
+ * whether `message-id` is echoed back. All three are listed in the fixture manifest.
+ */
+export function parseBrevoEvents(rawBody: Buffer): DeliveryEvent[] {
+  let payload: unknown;
+  try { payload = JSON.parse(rawBody.toString('utf8')); } catch { return []; }
+  const items = Array.isArray(payload) ? payload : [payload];
+  const out: DeliveryEvent[] = [];
+  for (const raw of items) {
+    if (!raw || typeof raw !== 'object') continue;
+    const e = raw as Record<string, unknown>;
+    const type = EVENT_MAP[String(e['event'] ?? '').toLowerCase()];
+    const email = typeof e['email'] === 'string' ? e['email'] : null;
+    if (!type || !email) continue;   // unknown shape: dropped, never guessed
+    const tsRaw = e['ts_event'] ?? e['ts'] ?? e['date'];
+    const occurredAt = typeof tsRaw === 'number' ? new Date(tsRaw * 1000)
+      : typeof tsRaw === 'string' ? new Date(tsRaw) : new Date(0);
+    out.push({
+      providerEventId: String(e['id'] ?? `${email}:${type}:${occurredAt.getTime()}`),
+      type, email, occurredAt,
+      providerMessageId: typeof e['message-id'] === 'string' ? e['message-id'] : null,
+      reason: typeof e['reason'] === 'string' ? e['reason'] : null,
+    });
+  }
+  return out;
+}
+
+/**
+ * Serialize normalized events back into Brevo's wire shape. Exists so the FAKE can emit a payload
+ * the real parser reads — the fake never hands the domain a pre-parsed object, it hands it bytes,
+ * which is what the provider does.
+ */
+export function encodeBrevoEvents(events: readonly DeliveryEvent[]): Buffer {
+  const inverse = Object.fromEntries(
+    Object.entries(EVENT_MAP).map(([name, type]) => [type, name]),
+  ) as Record<DeliveryEventType, string>;
+  return Buffer.from(JSON.stringify(events.map((e) => ({
+    event: inverse[e.type] ?? e.type,
+    email: e.email,
+    id: e.providerEventId,
+    ts_event: Math.floor(e.occurredAt.getTime() / 1000),
+    ...(e.providerMessageId ? { 'message-id': e.providerMessageId } : {}),
+    ...(e.reason ? { reason: e.reason } : {}),
+  }))), 'utf8');
 }
 
 /** Exported for the contract test: how Brevo computes the webhook token comparison material. */

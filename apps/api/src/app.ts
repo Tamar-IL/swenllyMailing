@@ -17,11 +17,16 @@ import { createQueue, type Queue } from './jobs/queue.ts';
 import { createWorker, type JobHandlers, type Worker } from './jobs/worker.ts';
 import { processInboundHandler } from './jobs/handlers/processInbound.ts';
 import { sendMailHandler } from './jobs/handlers/sendMail.ts';
+import { sendBroadcastHandler } from './jobs/handlers/sendBroadcast.ts';
+import { applyDeliveryEventHandler } from './jobs/handlers/applyDeliveryEvent.ts';
 import {
   purgePendingSubscribersHandler, purgeRawInboundHandler, purgeWebhookNoncesHandler,
 } from './jobs/handlers/purge.ts';
 import { createServer, type AppServer } from './http/server.ts';
 import { registerInboundWebhook } from './http/routes/webhooks.inbound.ts';
+import { registerDeliveryWebhook } from './http/routes/webhooks.delivery.ts';
+import { registerOneClickUnsubscribe } from './http/routes/unsubscribe.oneclick.ts';
+import type { ComposeConfig } from './domain/broadcast/compose.ts';
 import type { PipelineDeps } from './domain/inbound/pipeline.ts';
 import { hostname } from 'node:os';
 
@@ -37,6 +42,10 @@ export type App = {
   pipeline: PipelineDeps;
   /** The unguessable webhook path this instance answers on (§6.1 step 7). */
   inboundWebhookPath: string;
+  /** The delivery-event webhook path, same pattern (Phase 4, AC-B5). */
+  deliveryWebhookPath: string;
+  /** Everything the composer and the send path need that is not on the tenant row. */
+  compose: ComposeConfig;
   listen: () => Promise<void>;
   close: () => Promise<void>;
 };
@@ -67,10 +76,31 @@ export function createApp(options: CreateAppOptions): App {
     },
   };
 
+  const compose: ComposeConfig = {
+    platformMailDomain: config.platformMailDomain,
+    appBaseUrl: config.appBaseUrl,
+    attachmentMaxBytes: config.limits.attachmentMaxBytes,
+    linkAllowlist: config.broadcast.linkAllowlist,
+    cancelWindowSeconds: config.broadcast.cancelWindowSeconds,
+  };
+
   const handlers: JobHandlers = {
     process_inbound: processInboundHandler(pipeline),
     send_mail: sendMailHandler({
       db, clock, outboundMail: ports.outboundMail, platformMailDomain: config.platformMailDomain,
+    }),
+    send_broadcast: sendBroadcastHandler({
+      db, queue, clock, logger, outboundMail: ports.outboundMail, compose,
+      pace: {
+        windowStartHour: config.broadcast.windowStartHour,
+        configDailyCap: config.broadcast.dailyCap,
+        sendBatch: config.broadcast.sendBatch,
+        staleSendingMinutes: config.broadcast.staleSendingMinutes,
+        maxSendAttempts: config.broadcast.maxSendAttempts,
+      },
+    }),
+    apply_delivery_event: applyDeliveryEventHandler({
+      db, clock, logger, bounceSuppressionDays: config.broadcast.bounceSuppressionDays,
     }),
     purge_pending_subscribers: purgePendingSubscribersHandler({ db, logger }),
     purge_raw_inbound: purgeRawInboundHandler({ db, logger }),
@@ -92,10 +122,17 @@ export function createApp(options: CreateAppOptions): App {
     pathSecret: config.inbound.webhookPathSecret,
     rawInboundTtlDays: config.limits.rawInboundTtlDays,
   });
+  registerDeliveryWebhook(http, {
+    db, queue, clock, logger,
+    outboundMail: ports.outboundMail,
+    pathSecret: config.delivery.webhookPathSecret,
+  });
+  registerOneClickUnsubscribe(http, { db, queue, clock, logger });
 
   return {
-    config, db, ports, clock, logger, queue, worker, http, pipeline,
+    config, db, ports, clock, logger, queue, worker, http, pipeline, compose,
     inboundWebhookPath: `/hooks/inbound/${config.inbound.webhookPathSecret}`,
+    deliveryWebhookPath: `/hooks/delivery/${config.delivery.webhookPathSecret}`,
 
     async listen() {
       if (config.role === 'web' || config.role === 'both') {

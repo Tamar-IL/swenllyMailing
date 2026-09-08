@@ -1,0 +1,254 @@
+/**
+ * apps/api/src/domain/broadcast/materialize.ts — segmentation (AC-B1, AC-S4, D12).
+ *
+ * PRD §5 Flow B step 2: "Segment = this customer's ACTIVE subscribers only (tenant-scoped; no
+ * cross-tenant read)." UX §2.4 makes the same point from the other side: there is no recipient
+ * picker in the composer, and its absence is the guarantee.
+ *
+ * FOUR CONDITIONS, and each one is enforced twice — once in this query, once in the database:
+ *
+ *   | condition                        | here                    | and again in the database        |
+ *   |----------------------------------|-------------------------|----------------------------------|
+ *   | same tenant                      | `tenant_id = $1` + RLS  | composite FK on (tenant_id, id)  |
+ *   | ACTIVE                           | `status = 'ACTIVE'`     | FK on the generated `is_active`  |
+ *   | a live confirmed consent record  | `EXISTS (...)`          | `broadcast_recipients_guard_insert` |
+ *   | not suppressed                   | `NOT EXISTS (...)`      | the same trigger                 |
+ *
+ * The duplication is deliberate and is not defensive coding for its own sake. The trigger RAISES,
+ * which would abort an entire `INSERT … SELECT` because of one bad row; filtering here means the
+ * normal path never touches it. The trigger is what makes the property TRUE — this query is what
+ * makes it usable. If they ever disagree, the trigger wins and the materialisation fails loudly,
+ * which is the correct direction.
+ *
+ * D12: `is_test` rows are excluded from an ordinary broadcast and are the ONLY rows a self-test
+ * addresses. A broadcast can never contain both, so proving the automation works cannot pollute a
+ * real send and a real send cannot secretly include the owner's test row.
+ */
+import type { Tx } from '../../db/pool.ts';
+import { audit } from '../audit/log.ts';
+
+export type MaterializeInput = {
+  tenantId: string;
+  broadcastId: string;
+  /** D12. `false` = the real list; `true` = the owner's own test addresses, and nothing else. */
+  isSelfTest: boolean;
+  at: Date;
+};
+
+export type MaterializeOutcome = {
+  recipientCount: number;
+  /** The counts UX §2.4's send-confirmation modal shows as "לא ייכללו". */
+  excluded: { pending: number; unsubscribed: number; bounced: number; suppressed: number; test: number };
+};
+
+/**
+ * Insert one recipient row per eligible subscriber. Idempotent: `UNIQUE (broadcast_id,
+ * subscriber_id)` plus `ON CONFLICT DO NOTHING` means a retried job re-materialises to exactly
+ * the same set, and a subscriber who unsubscribed in between is simply no longer selected.
+ *
+ * `email` is deliberately NOT in the column list. The guard trigger copies it from the subscriber
+ * row, so a caller-supplied address is unrepresentable — that is half of AC-B1 (the other half is
+ * the composite foreign key).
+ */
+export async function materializeRecipients(tx: Tx, input: MaterializeInput): Promise<MaterializeOutcome> {
+  const inserted = await tx.query<{ n: string }>(
+    `WITH eligible AS (
+       INSERT INTO broadcast_recipients (tenant_id, broadcast_id, subscriber_id)
+       SELECT $1, $2, s.id
+         FROM subscribers s
+        WHERE s.tenant_id = $1
+          AND s.status = 'ACTIVE'
+          AND s.is_test = $3
+          AND EXISTS (
+                SELECT 1 FROM consent_records c
+                 WHERE c.tenant_id = s.tenant_id AND c.subscriber_id = s.id
+                   AND c.state = 'confirmed' AND c.revoked_at IS NULL)
+          AND NOT EXISTS (
+                SELECT 1 FROM suppressions sup
+                 WHERE sup.tenant_id = s.tenant_id AND sup.email = s.email
+                   AND (sup.permanent OR sup.expires_at > $4))
+        ORDER BY s.created_at, s.id
+       ON CONFLICT (broadcast_id, subscriber_id) DO NOTHING
+       RETURNING 1
+     )
+     SELECT count(*)::text AS n FROM eligible`,
+    [input.tenantId, input.broadcastId, input.isSelfTest, input.at]);
+
+  const total = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM broadcast_recipients WHERE tenant_id=$1 AND broadcast_id=$2`,
+    [input.tenantId, input.broadcastId]);
+  const recipientCount = Number(total.rows[0]?.n ?? '0');
+
+  const excluded = await countExcluded(tx, input.tenantId, input.at);
+
+  await tx.query(
+    `UPDATE broadcasts SET materialized_at = COALESCE(materialized_at, $3), recipient_count = $4
+      WHERE tenant_id = $1 AND id = $2`,
+    [input.tenantId, input.broadcastId, input.at, recipientCount]);
+
+  await audit(tx, {
+    tenantId: input.tenantId, action: 'broadcast.materialized', decision: 'accepted',
+    actorType: 'system', broadcastId: input.broadcastId,
+    detail: { recipientCount, newlyInserted: Number(inserted.rows[0]?.n ?? '0'), isSelfTest: input.isSelfTest, excluded },
+  });
+
+  return { recipientCount, excluded };
+}
+
+/**
+ * Who is on the list and NOT being addressed, by reason. UX §2.4's modal says this out loud
+ * ("6 ממתינים לאישור, 11 שהוסרו, 4 שלא ניתן להשיג") because a list that silently shrinks is the
+ * fastest way to lose an owner's trust.
+ */
+export async function countExcluded(
+  tx: Tx, tenantId: string, at: Date,
+): Promise<MaterializeOutcome['excluded']> {
+  const r = await tx.query<{
+    pending: string; unsubscribed: string; bounced: string; suppressed: string; test: string;
+  }>(
+    `SELECT
+       count(*) FILTER (WHERE s.status = 'PENDING'      AND NOT s.is_test)::text AS pending,
+       count(*) FILTER (WHERE s.status = 'UNSUBSCRIBED' AND NOT s.is_test)::text AS unsubscribed,
+       count(*) FILTER (WHERE s.status = 'BOUNCED'      AND NOT s.is_test)::text AS bounced,
+       count(*) FILTER (WHERE s.status = 'ACTIVE' AND NOT s.is_test AND EXISTS (
+                 SELECT 1 FROM suppressions sup
+                  WHERE sup.tenant_id = s.tenant_id AND sup.email = s.email
+                    AND (sup.permanent OR sup.expires_at > $2)))::text            AS suppressed,
+       count(*) FILTER (WHERE s.is_test)::text                                    AS test
+     FROM subscribers s WHERE s.tenant_id = $1`,
+    [tenantId, at]);
+  const row = r.rows[0];
+  return {
+    pending: Number(row?.pending ?? '0'),
+    unsubscribed: Number(row?.unsubscribed ?? '0'),
+    bounced: Number(row?.bounced ?? '0'),
+    suppressed: Number(row?.suppressed ?? '0'),
+    test: Number(row?.test ?? '0'),
+  };
+}
+
+export type SendableRecipient = {
+  id: string;
+  subscriberId: string;
+  email: string;
+  unsubscribeToken: string;
+  consentAt: Date | null;
+  consentRecordId: string | null;
+  sendAttempts: number;
+};
+
+/**
+ * Claim the next recipient to send to, atomically: `FOR UPDATE SKIP LOCKED` on the `queued` rows
+ * so two workers never take the same person, then a status move to `sending` that the
+ * `broadcast_recipients_guard_send` trigger will REFUSE if the subscriber stopped being ACTIVE
+ * since materialisation. That refusal is AC-S4 at send time, and it is the database's, not ours.
+ *
+ * A row left in `sending` by a crashed process is reclaimed only after `staleAfter`, and its
+ * `send_attempts` is what bounds the duplicate window (see 0010's comment).
+ */
+export async function claimNextRecipient(
+  tx: Tx, tenantId: string, broadcastId: string, at: Date,
+  opts: { staleAfter: Date; maxAttempts: number },
+): Promise<SendableRecipient | null> {
+  const claimed = await tx.query<{ id: string }>(
+    `SELECT id FROM broadcast_recipients
+      WHERE tenant_id = $1 AND broadcast_id = $2
+        AND subscriber_is_active
+        AND send_attempts < $4
+        AND (status = 'queued' OR (status = 'sending' AND sending_at < $3))
+      ORDER BY queued_at, id
+      FOR UPDATE SKIP LOCKED
+      LIMIT 1`,
+    [tenantId, broadcastId, opts.staleAfter, opts.maxAttempts]);
+  const id = claimed.rows[0]?.id;
+  if (!id) return null;
+
+  const r = await tx.query<{
+    id: string; subscriber_id: string; email: string; unsubscribe_token: string;
+    consent_at: Date | null; consent_id: string | null; send_attempts: number;
+  }>(
+    `UPDATE broadcast_recipients r
+        SET status = 'sending', sending_at = $3, send_attempts = r.send_attempts + 1
+       FROM subscribers s
+      WHERE r.tenant_id = $1 AND r.id = $2
+        AND s.tenant_id = r.tenant_id AND s.id = r.subscriber_id
+      RETURNING r.id, r.subscriber_id, r.email::text AS email, s.unsubscribe_token,
+                r.send_attempts,
+                (SELECT c.confirmed_at FROM consent_records c
+                  WHERE c.tenant_id = r.tenant_id AND c.subscriber_id = r.subscriber_id
+                    AND c.state = 'confirmed' AND c.revoked_at IS NULL LIMIT 1) AS consent_at,
+                (SELECT c.id FROM consent_records c
+                  WHERE c.tenant_id = r.tenant_id AND c.subscriber_id = r.subscriber_id
+                    AND c.state = 'confirmed' AND c.revoked_at IS NULL LIMIT 1) AS consent_id`,
+    [tenantId, id, at]);
+  const row = r.rows[0];
+  if (!row) return null;
+
+  return {
+    id: row.id, subscriberId: row.subscriber_id, email: row.email,
+    unsubscribeToken: row.unsubscribe_token, consentAt: row.consent_at,
+    consentRecordId: row.consent_id, sendAttempts: row.send_attempts,
+  };
+}
+
+/** Recipients still to be addressed. Drives the report's "sent X of Y" and the pacing loop. */
+export async function countRemaining(tx: Tx, tenantId: string, broadcastId: string): Promise<number> {
+  const r = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM broadcast_recipients
+      WHERE tenant_id=$1 AND broadcast_id=$2 AND status IN ('queued','sending') AND subscriber_is_active`,
+    [tenantId, broadcastId]);
+  return Number(r.rows[0]?.n ?? '0');
+}
+
+/**
+ * A recipient whose subscriber left ACTIVE between materialisation and their turn. The FK's
+ * `ON UPDATE CASCADE` has already flipped `subscriber_is_active` to false; this records WHY they
+ * were not sent to, so the report can say it in words instead of the row silently vanishing.
+ */
+export async function skipInactiveRecipients(
+  tx: Tx, tenantId: string, broadcastId: string,
+): Promise<number> {
+  const r = await tx.query(
+    `UPDATE broadcast_recipients
+        SET status = 'skipped', skip_reason = 'no_longer_active'
+      WHERE tenant_id = $1 AND broadcast_id = $2 AND status IN ('queued','sending')
+        AND NOT subscriber_is_active`,
+    [tenantId, broadcastId]);
+  return r.rowCount ?? 0;
+}
+
+/**
+ * A recipient that can never be sent to again: stuck in `sending` past the stale window with its
+ * attempt budget spent. Without this the broadcast would never finish — `countRemaining` would
+ * keep counting the row while `claimNextRecipient` refuses to claim it, and the send job would
+ * loop or stall forever on a list of one dead address. The row is marked `failed` with the reason
+ * on it, which is what UX §2.5's "מי לא קיבל" column reads.
+ */
+export async function failExhaustedRecipients(
+  tx: Tx, tenantId: string, broadcastId: string, at: Date,
+  opts: { staleAfter: Date; maxAttempts: number },
+): Promise<number> {
+  const r = await tx.query(
+    `UPDATE broadcast_recipients
+        SET status = 'failed', failed_at = $3, skip_reason = 'send_attempts_exhausted'
+      WHERE tenant_id = $1 AND broadcast_id = $2
+        AND send_attempts >= $5
+        AND (status = 'queued' OR (status = 'sending' AND sending_at < $4))`,
+    [tenantId, broadcastId, at, opts.staleAfter, opts.maxAttempts]);
+  return r.rowCount ?? 0;
+}
+
+/** Likewise for an address a bounce or complaint suppressed after the list was materialised. */
+export async function skipSuppressedRecipients(
+  tx: Tx, tenantId: string, broadcastId: string, at: Date,
+): Promise<number> {
+  const r = await tx.query(
+    `UPDATE broadcast_recipients r
+        SET status = 'skipped', skip_reason = 'suppressed'
+      WHERE r.tenant_id = $1 AND r.broadcast_id = $2 AND r.status IN ('queued','sending')
+        AND EXISTS (SELECT 1 FROM suppressions sup
+                     WHERE sup.tenant_id = r.tenant_id AND sup.email = r.email
+                       AND (sup.permanent OR sup.expires_at > $3))`,
+    [tenantId, broadcastId, at]);
+  return r.rowCount ?? 0;
+}

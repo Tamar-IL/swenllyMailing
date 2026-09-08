@@ -111,10 +111,15 @@ export async function handleConfirm(tx: Tx, queue: Queue, input: ConfirmInput): 
     inboundMessageId: input.inboundMessageId,
   });
 
-  // A previous unsubscribe leaves a NON-permanent suppression row (see unsubscribe.ts). It must
-  // go now, or Phase 4's materialisation would silently skip someone who just re-consented.
+  // A previous unsubscribe leaves a NON-permanent suppression row (see unsubscribe.ts), and so
+  // does a hard bounce (Phase 4, `deliveryevents/suppression.ts`). Either must go now, or the
+  // broadcast materialisation would silently skip someone who just re-consented — and in the
+  // bounce case the DMARC-verified reply we are reading IS the evidence that the mailbox works
+  // again. A PERMANENT row (a complaint, A7) is deliberately not touched.
   await tx.query(
-    `DELETE FROM suppressions WHERE tenant_id=$1 AND email=$2::citext AND NOT permanent AND reason='unsubscribe'`,
+    `DELETE FROM suppressions
+      WHERE tenant_id=$1 AND email=$2::citext AND NOT permanent
+        AND reason IN ('unsubscribe','hard_bounce')`,
     [tenant.id, subscriber.email]);
 
   // The database re-checks everything: a live confirmed consent record, and no permanent

@@ -18,7 +18,10 @@ export type AnomalyKind =
   | 'inbound.unresolvable'      // AC-I1
   | 'webhook.bad_signature'     // AC-I3
   | 'webhook.replay'            // AC-I3
-  | 'mail.send_failed';
+  | 'mail.send_failed'
+  // Phase 4 — a delivery event we could not attribute to the tenant that caused it (AC-B5).
+  | 'delivery.unattributable'
+  | 'broadcast.send_failed';
 
 export type AnomalySeverity = 'info' | 'warn' | 'critical';
 

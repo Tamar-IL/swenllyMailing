@@ -51,6 +51,9 @@ export function testEnv(database: string, extra: Record<string, string> = {}): R
     ROLE: 'both',
     LOG_LEVEL: 'silent',
     PLATFORM_MAIL_DOMAIN: TEST_MAIL_DOMAIN,
+    // https, not the http default: RFC 8058 one-click requires it, so a test run on an http
+    // base URL would silently exercise the degraded header path instead of the shipped one.
+    APP_BASE_URL: 'https://app.swenlly.test',
     DATABASE_URL: url('swenlly_app', database),
     DATABASE_SYSTEM_URL: url('swenlly_system', database),
     MAILGUN_WEBHOOK_SIGNING_KEY: TEST_SIGNING_KEY,

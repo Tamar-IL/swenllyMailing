@@ -44,11 +44,25 @@ export function sendMailHandler(deps: {
 
     try {
       const { providerMessageId } = await deps.outboundMail.send(message);
-      await deps.db.withSystem((tx) => audit(tx, {
-        tenantId: tenant.id, action: 'mail.sent', decision: 'accepted', actorType: 'system',
-        actorEmail: payload.to, subscriberId: payload.auditSubscriberId ?? null,
-        detail: { template: payload.templateId, providerMessageId },
-      }));
+      await deps.db.withSystem(async (tx) => {
+        // Phase 4: system mail lands in the SEND LOG too, and not for symmetry. A hard bounce or
+        // a complaint on a confirmation mail arrives at the delivery webhook carrying nothing but
+        // an address and a provider message id; without a row here it is unattributable, and the
+        // dead mailbox keeps being mailed. AC-B5's "suppresses the address from future sends"
+        // means all sends, not only the marketing ones.
+        await tx.query(
+          `INSERT INTO outbound_sends (tenant_id, provider, provider_message_id, message_class,
+              template_id, subscriber_id, email, sent_at)
+           VALUES ($1,$2,$3,'system',$4,$5,$6::citext,$7)
+           ON CONFLICT (provider, provider_message_id) DO NOTHING`,
+          [tenant.id, deps.outboundMail.provider, providerMessageId, payload.templateId,
+           payload.auditSubscriberId ?? null, payload.to, deps.clock.now()]);
+        await audit(tx, {
+          tenantId: tenant.id, action: 'mail.sent', decision: 'accepted', actorType: 'system',
+          actorEmail: payload.to, subscriberId: payload.auditSubscriberId ?? null,
+          detail: { template: payload.templateId, providerMessageId },
+        });
+      });
     } catch (err) {
       await deps.db.withSystem((tx) => audit(tx, {
         tenantId: tenant.id, action: 'mail.failed', decision: 'denied', actorType: 'system',

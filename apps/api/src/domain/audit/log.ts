@@ -38,7 +38,20 @@ export type AuditAction =
   | 'unsubscribe.unknown'
   // outbound
   | 'mail.sent'
-  | 'mail.failed';
+  | 'mail.failed'
+  // broadcast (Phase 4)
+  | 'broadcast.scheduled'
+  | 'broadcast.send_refused'       // AC-B4 lint / AC-B6 labelling gate
+  | 'broadcast.cancelled'
+  | 'broadcast.materialized'       // AC-B1 / AC-S4 segmentation
+  | 'broadcast.started'
+  | 'broadcast.paced'              // F6: out of daily budget, resuming next window
+  | 'broadcast.completed'
+  | 'broadcast.recipient_failed'
+  // delivery events and suppression (AC-B5, A7)
+  | 'delivery.recorded'
+  | 'delivery.unmatched'
+  | 'suppression.applied';
 
 export type AuditDecision = 'granted' | 'denied' | 'quarantined' | 'dropped' | 'accepted' | 'noop';
 

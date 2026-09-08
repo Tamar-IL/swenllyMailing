@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createMailgunInbound } from '../../src/adapters/mailgun/inbound.ts';
-import { createBrevoOutbound } from '../../src/adapters/brevo/outbound.ts';
+import { createBrevoOutbound, encodeBrevoEvents, parseBrevoEvents } from '../../src/adapters/brevo/outbound.ts';
 import type { RawRequest } from '../../src/ports/types.ts';
 
 const FIXTURES = resolve(import.meta.dirname, '../fixtures/providers');
@@ -145,6 +145,16 @@ describe('brevo outbound adapter against the golden event payload', () => {
   it('returns nothing rather than throwing on a body that is not the expected shape', () => {
     const junk = { ...request(), rawBody: Buffer.from('not json') };
     assert.deepEqual(adapter.parseEvent(junk), []);
+  });
+
+  // Phase 4: the FAKE parses the wire shape with this same function, so a divergence between
+  // "what the live adapter can read" and "what the fake replays" is impossible by construction
+  // rather than by discipline (architecture §3.3 fidelity).
+  it('round-trips our normalized events back through the wire shape the fixture uses', () => {
+    const original = parseBrevoEvents(readFileSync(join(FIXTURES, 'brevo/events.delivered-and-bounce.json')));
+    const reparsed = parseBrevoEvents(encodeBrevoEvents(original));
+    assert.deepEqual(reparsed, original,
+      'the encoder the fakes use must produce bytes the real parser reads identically');
   });
 
   it('send refuses to pretend without an API key', async () => {

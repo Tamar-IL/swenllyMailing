@@ -246,7 +246,22 @@ export async function markUnsubscribed(
     return { kind: 'already_unsubscribed' };
   }
 
-  await tx.query(`UPDATE subscribers SET status = 'UNSUBSCRIBED' WHERE id = $1`, [subscriber.id]);
+  // Code review M3 (same class, applied here): the plain status check above can pass for two
+  // concurrent callers before either commits (e.g. a dashboard double-click racing the inbound
+  // "הסר" path for the same subscriber). The WHERE-guard's rowcount is what actually decides the
+  // race; the loser must take the "already unsubscribed" path, not re-run the suppression insert,
+  // the revoke, and a second acknowledgement enqueue past the day-scoped idempotency key.
+  const applied = await tx.query(
+    `UPDATE subscribers SET status = 'UNSUBSCRIBED' WHERE id = $1 AND status <> 'UNSUBSCRIBED'`,
+    [subscriber.id]);
+  if ((applied.rowCount ?? 0) === 0) {
+    await audit(tx, {
+      tenantId: input.tenantId, action: 'dashboard.subscriber_unsubscribed', decision: 'noop',
+      actorType: 'user', actorUserId: input.actorUserId, actorEmail: input.actorEmail,
+      subscriberId: subscriber.id, detail: { reason: 'lost_unsubscribe_race', subject: subscriber.email },
+    });
+    return { kind: 'already_unsubscribed' };
+  }
 
   await tx.query(
     `INSERT INTO suppressions (tenant_id, email, reason, permanent, source, detail)

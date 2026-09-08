@@ -78,8 +78,23 @@ export async function handleUnsubscribe(
     return { kind: 'already_unsubscribed', subscriberId: subscriber.id };
   }
 
-  await tx.query(
-    `UPDATE subscribers SET status='UNSUBSCRIBED' WHERE tenant_id=$1 AND id=$2`, [tenant.id, subscriber.id]);
+  // Code review M3 (same class, applied here): the WHERE-guard is what actually decides a race
+  // between two concurrent unsubscribe triggers (e.g. a `+unsub-<token>@` reply landing at the
+  // same instant as an RFC 8058 one-click POST) — the plain status check above can pass for both
+  // before either commits. The rowcount tells the loser it lost, so it takes the SAME path as
+  // "already unsubscribed" instead of re-running the suppression insert, the revoke, and — the
+  // part that actually mattered — a second acknowledgement enqueue past the day-scoped key.
+  const applied = await tx.query(
+    `UPDATE subscribers SET status='UNSUBSCRIBED' WHERE tenant_id=$1 AND id=$2 AND status <> 'UNSUBSCRIBED'`,
+    [tenant.id, subscriber.id]);
+  if ((applied.rowCount ?? 0) === 0) {
+    await audit(tx, {
+      tenantId: tenant.id, action: 'unsubscribe.applied', decision: 'noop', actorType: 'inbound',
+      actorEmail: subscriber.email, dmarcResult: input.dmarc, subscriberId: subscriber.id,
+      inboundMessageId: input.inboundMessageId, detail: { reason: 'lost_unsubscribe_race' },
+    });
+    return { kind: 'already_unsubscribed', subscriberId: subscriber.id };
+  }
 
   // Reversible by construction: `permanent = false`, so the A7 activation guard does not fire on
   // a later genuine re-opt-in, and `confirm.ts` deletes this row when they come back.

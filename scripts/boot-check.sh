@@ -75,6 +75,41 @@ printf '\nchecks:\n'
 
 check "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/healthz")" 200 "GET /healthz"
 
+# 0. AppSec M-1 — the security response headers are actually on the wire, not merely configured.
+#    Checked on `/` (the document a browser actually renders) so this is the real risk surface,
+#    not just any JSON endpoint.
+HEADERS="$(curl -s -D - -o /dev/null "$BASE/")"
+header_has() { printf '%s' "$HEADERS" | tr -d '\r' | grep -qi "^$1:.*$2"; }
+if header_has 'content-security-policy' "default-src 'self'"; then pass "CSP: default-src 'self'"; else fail "CSP missing default-src 'self'"; fi
+if header_has 'content-security-policy' "script-src 'self'"; then pass "CSP: script-src 'self' (no unsafe-inline)"; else fail "CSP missing a strict script-src"; fi
+case "$HEADERS" in *[Ss]cript-[Ss]rc*unsafe-inline*) fail "CSP script-src carries unsafe-inline";; esac
+case "$HEADERS" in *[Ss]cript-[Ss]rc*unsafe-eval*) fail "CSP script-src carries unsafe-eval";; esac
+if header_has 'content-security-policy' "frame-ancestors 'none'"; then pass "CSP: frame-ancestors 'none'"; else fail "CSP missing frame-ancestors 'none'"; fi
+if header_has 'x-frame-options' 'DENY'; then pass 'X-Frame-Options: DENY'; else fail 'X-Frame-Options is not DENY'; fi
+if header_has 'x-content-type-options' 'nosniff'; then pass 'X-Content-Type-Options: nosniff'; else fail 'X-Content-Type-Options missing'; fi
+if header_has 'referrer-policy' 'no-referrer'; then pass 'Referrer-Policy: no-referrer'; else fail 'Referrer-Policy missing'; fi
+# This run is over plain http (APP_BASE_URL below is http://…): HSTS must be ABSENT, not just
+# unchecked — sending it here would be the exact lie `isSecureOrigin`-gating exists to prevent.
+if header_has 'strict-transport-security' '.'; then fail 'Strict-Transport-Security sent over a non-https origin'; else pass 'no HSTS over http, as isSecureOrigin(config) requires'; fi
+
+# 0b. The CSP above has no `unsafe-inline` for scripts, which is only safe because the build
+#     carries none — assert that against the ACTUAL BUILT FILE being served, not the source, so a
+#     future change that reintroduces an inline <script> (a new build step, a plugin, a stray
+#     analytics snippet) fails this gate instead of silently breaking under the policy in a real
+#     browser. A tag with a `src=` attribute is a reference, not inline content; anything else
+#     opening a `<script` tag is inline and must not exist.
+WEB_INDEX="$ROOT/apps/web/dist/index.html"
+if [ -f "$WEB_INDEX" ]; then
+  INLINE_SCRIPTS="$(grep -o '<script[^>]*>' "$WEB_INDEX" | grep -v 'src=' || true)"
+  if [ -z "$INLINE_SCRIPTS" ]; then
+    pass 'the built index.html has no inline <script> (CSP script-src has nothing to allow beyond self)'
+  else
+    fail "the built index.html carries an inline <script>, which the CSP above will block: $INLINE_SCRIPTS"
+  fi
+else
+  fail "$WEB_INDEX not found — run npm run web:build before the boot check"
+fi
+
 # 1. The SPA is served, and it is the RTL Hebrew document, not a directory listing.
 HTML="$(curl -s "$BASE/")"
 check "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/")" 200 "GET / serves the dashboard"

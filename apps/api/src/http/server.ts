@@ -10,13 +10,45 @@
  *
  * `bodyLimit` is the 30 MB cap of §6.1 step 1. Over it, Fastify answers 413 before a byte
  * reaches our code — no parse, no job, no allocation we chose.
+ *
+ * AppSec M-1: security response headers. This is a same-origin SPA with zero third-party script
+ * or style hosts (visual §13.5(a): no CDN, no webfont host — the buyer may sit behind the same
+ * filter as their audience) and, per the built `apps/web/dist/index.html`, zero inline `<script>`
+ * content — Vite emits only `<script type="module" src="/assets/...">`. That is what lets the
+ * policy below be strict rather than a compromise: no `unsafe-inline`/`unsafe-eval` anywhere, no
+ * nonce or hash needed because there is nothing inline to allow. (React's `style={{...}}` prop
+ * sets properties through the CSSOM, not an HTML `style=""` attribute or a `<style>` block, so it
+ * is not restricted by `style-src` either — verified against the built CSS, which carries no
+ * inline style and self-hosts every `@font-face` from `/fonts/*`, same origin.)
+ * `scripts/boot-check.sh` asserts these headers AND greps the built `index.html` for an inline
+ * script, so a future change that reintroduces one fails the boot check instead of the CSP
+ * silently blocking the app in a browser.
  */
 import Fastify from 'fastify';
+import fastifyHelmet from '@fastify/helmet';
 import type { Logger } from '../lib/logger.ts';
 
 export type ServerOptions = {
   logger: Logger;
   maxBodyBytes: number;
+  /**
+   * HSTS is a promise the browser holds us to on every FUTURE visit, including one over plain
+   * http — sending it when this instance is not actually reachable over https (dev, most test
+   * runs) would be a lie the browser enforces. Pass `isSecureOrigin(config)` (`http/cookies.ts`,
+   * already the load-bearing check for the `__Host-` cookie prefix) so the same origin rule
+   * governs both.
+   */
+  secureOrigin: boolean;
+  /**
+   * AppSec M-2. See the deployment note at the top of `http/ipGate.ts` for what this does and
+   * does not protect: trusting `X-Forwarded-For` is only correct when EVERY hop between the
+   * client and this process is a proxy we control that overwrites (not appends-and-forwards) that
+   * header — otherwise a client can set it directly and mint itself a fresh per-IP rate-limit
+   * bucket on every request. Config-driven (`TRUST_PROXY`, default off) rather than the previous
+   * unconditional `true`, because "true" was a topology assumption baked in as if it were always
+   * safe.
+   */
+  trustProxy: boolean;
 };
 
 export function createServer(options: ServerOptions) {
@@ -29,7 +61,42 @@ export function createServer(options: ServerOptions) {
     // cosmetic and changing LOGGING SEMANTICS to silence a warning would be the wrong trade.
     // Revisit when the app moves to Fastify 6.
     disableRequestLogging: true,
-    trustProxy: true,
+    trustProxy: options.trustProxy,
+  });
+
+  // Registered without an `await`: Fastify resolves the plugin tree before the first `listen`,
+  // `inject` or `ready()` settles, which is the same reason `registerWebapp`'s own plugin
+  // registration is safe to reason about independently of call order here. Applied globally
+  // (webhooks included) — none of these headers touch the request body, so §6.1's raw-capture
+  // order is untouched.
+  app.register(fastifyHelmet, {
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        baseUri: ["'none'"],
+        objectSrc: ["'none'"],
+        // No inline script anywhere in the build (see the header note) — plain 'self', no
+        // unsafe-inline, no nonce/hash needed because there is nothing inline to allow.
+        scriptSrc: ["'self'"],
+        scriptSrcAttr: ["'none'"],
+        styleSrc: ["'self'"],
+        fontSrc: ["'self'"],
+        imgSrc: ["'self'"],
+        connectSrc: ["'self'"],
+        formAction: ["'self'"],
+        frameAncestors: ["'none'"],
+      },
+    },
+    // Belt and braces alongside `frame-ancestors 'none'` above: browsers that predate CSP
+    // frame-ancestors support still get the clickjacking defence via the legacy header.
+    xFrameOptions: { action: 'deny' },
+    referrerPolicy: { policy: 'no-referrer' },
+    // X-Content-Type-Options: nosniff — helmet's default (`xContentTypeOptions: true`); stated
+    // explicitly so a reviewer sees the decision rather than infers the default.
+    xContentTypeOptions: true,
+    strictTransportSecurity: options.secureOrigin
+      ? { maxAge: 15_552_000, includeSubDomains: true }
+      : false,
   });
 
   /**

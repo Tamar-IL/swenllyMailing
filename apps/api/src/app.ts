@@ -29,6 +29,7 @@ import { createServer, type AppServer } from './http/server.ts';
 import { registerInboundWebhook } from './http/routes/webhooks.inbound.ts';
 import { registerDeliveryWebhook } from './http/routes/webhooks.delivery.ts';
 import { registerOneClickUnsubscribe } from './http/routes/unsubscribe.oneclick.ts';
+import { isSecureOrigin } from './http/cookies.ts';
 import type { ComposeConfig } from './domain/broadcast/compose.ts';
 import { registerRoutes } from './http/kernel.ts';
 import { API_ROUTES } from './http/routes.manifest.ts';
@@ -164,7 +165,10 @@ export function createApp(options: CreateAppOptions): App {
     staleAfterMs: config.worker.staleAfterMs,
   });
 
-  const http = createServer({ logger, maxBodyBytes: config.inbound.maxBodyBytes });
+  const http = createServer({
+    logger, maxBodyBytes: config.inbound.maxBodyBytes,
+    secureOrigin: isSecureOrigin(config), trustProxy: config.trustProxy,
+  });
   registerInboundWebhook(http, {
     db, queue, clock, logger,
     inboundMail: ports.inboundMail,

@@ -60,6 +60,7 @@
  */
 import type { Tx } from '../../db/pool.ts';
 import { hashEmail } from '../../lib/ids.ts';
+import type { Verdict } from '../../ports/types.ts';
 
 export type RateLimits = {
   windowSeconds: number;
@@ -209,13 +210,34 @@ export type PreAuthRateResult = {
  * silently spending anyway — rather than adding a private ceiling nobody would tune. A tenant
  * that does not yet exist (unresolved recipient) has no budget to spend here; that path is
  * `inbound.unresolvable`, not this gate.
+ *
+ * ---------------------------------------------------------------------------------------------
+ * AMENDMENT (2026-09-08, Trust & Safety pass 2, RT2-03, `docs/review/23-red-team-pass2.md`).
+ * The bucket above was shared by EVERY message claiming a domain, verified or not — so a
+ * spoofing attacker who never authenticates as `reader.co.il`, and a genuine, DMARC-passing
+ * sender AT `reader.co.il`, spent the SAME budget. `RATE_LIMIT_TENANT + 1` spoofed, DMARC-failing
+ * messages naming a domain then locked that domain's real senders out of the tenant for the rest
+ * of the window — a precision, unauthenticated outage, worse than the unmetered flood it replaced.
+ *
+ * THE FIX: this meter now exists ONLY for traffic that is ALREADY unverified — a message whose
+ * own claimed `dmarc` verdict is `pass` is exempted entirely: never counted against this bucket,
+ * never dropped by it. A real `pass` is not free for an attacker to produce (the RT2-01/RT2-02
+ * completeness + authserv-id rules in `authResults.ts` see to that), so this bucket is now spent
+ * only by the one thing a spoofing attacker pays for and a genuine reader does not: an unverified
+ * claim. A verified sender's traffic is metered by the POST-auth rate gate (`checkRate`, stage
+ * ③) alone, on its own per-verified-actor scopes — never by this one. See `pipeline.ts` stage
+ * ①.5 for the call site that now passes the claimed verdict in.
+ * ---------------------------------------------------------------------------------------------
  */
 export async function checkPreAuthRate(
   tx: Tx,
-  input: { senderDomain: string | null; tenantId: string },
+  input: { senderDomain: string | null; tenantId: string; claimedDmarc: Verdict },
   limits: Pick<RateLimits, 'tenant' | 'windowSeconds'>,
   at: Date,
 ): Promise<PreAuthRateResult> {
+  // RT2-03: exempt a message that ALREADY claims a `dmarc=pass` — exactly the traffic a genuine
+  // reader produces and an attacker cannot forge cheaply (see the file amendment above).
+  if (input.claimedDmarc === 'pass') return { allowed: true, breached: null };
   const domainKey = input.senderDomain ? hashEmail(input.senderDomain.trim().toLowerCase()) : 'unknown';
   const key = `preauth:domain:${domainKey}|tenant:${input.tenantId}`;
   const start = windowStart(at, limits.windowSeconds);
@@ -225,14 +247,41 @@ export async function checkPreAuthRate(
 }
 
 /**
- * RT-04, complementary defense: a per-tenant, FIXED-HOUR ceiling on how many quarantine-path
- * `inbound_quarantine`/`audit_log` rows get written, independent of how the attacker varies the
- * scope key `checkPreAuthRate` and the quarantine anomaly key are keyed on. An attacker who
- * varies BOTH the claimed local part and the claimed domain per message defeats every hashed
- * scope above (each one is fresh), but cannot make this counter anything other than "one more
- * quarantine decision for this tenant this hour". Once over the ceiling, the caller still bumps
- * the (already-collapsing) anomaly — the "…and N more" the owner sees — but must not write
- * another permanent row.
+ * RT-04, complementary defense — a per-tenant, FIXED-HOUR count of quarantine decisions,
+ * independent of how the attacker varies the identity `checkPreAuthRate` and the quarantine
+ * anomaly key are keyed on.
+ *
+ * ---------------------------------------------------------------------------------------------
+ * AMENDMENT (2026-09-08, Trust & Safety pass 2, RT2-07, `docs/review/23-red-team-pass2.md`).
+ * The round-1 fix used this count to GATE the write: once `count > ceiling`, the caller stopped
+ * writing the `inbound_quarantine` row and the `audit_log` row for every later quarantine that
+ * hour. Two attacker-controlled consequences followed: (1) cheap noise from throwaway domains
+ * filled the ceiling first, so the ONE quarantine that actually mattered — a targeted spoof of a
+ * real subscriber, arriving after the noise — left no row, no reason, no recorded auth verdict
+ * and no audit entry (AC-I2 requires blocked things to be VISIBLE); and (2) the noise this
+ * ceiling was supposed to bound was never actually bounded, because the ANOMALY scope key
+ * (`pipeline.ts`) was still the attacker's own claimed `From`, so the dashboard still flooded
+ * while only the FORENSICS got capped — protecting the wrong table.
+ *
+ * THE FIX: forensic writes (`inbound_quarantine`, `audit_log` `inbound.quarantined`) are no
+ * longer gated by this count AT ALL — every quarantine decision is now visible, whatever volume
+ * an attacker sends; AC-I2's "blocked things must be visible" does not have an exception for "a
+ * lot of them." What actually needed bounding was always the DASHBOARD: the anomaly scope key is
+ * now `raiseQuarantineAnomaly`'s (tenant, hour-window) pair — nothing the attacker chooses — so
+ * `anomalies_open_key` collapses every quarantine that hour into ONE row regardless of how many
+ * distinct senders are forged. This count is now purely INFORMATIONAL, folded into that one
+ * row's detail as `hourlyCount` — see `pipeline.ts` stage ② and `anomalies.ts`.
+ *
+ * This is a DISCLOSED, deliberate reversal of the append-only-audit-log growth bound the
+ * `RT-04.unmetered-quarantine-flood.test.ts` "(extra)" describe block asserted: it is
+ * mathematically impossible for a raw-write cap to satisfy BOTH "never drop the evidence of a
+ * targeted spoof arriving after cheap noise" (RT2-07, proven with 6 total messages and a ceiling
+ * of 4 — at least 5 must be written, which no "keep the first/last N" scheme can guarantee while
+ * ALSO capping a 20-message flood at 6) and "cap total forensic writes at N" (the retired design).
+ * RT2-07 is the newer, authoritative finding about the exact code the round-1 fix shipped, so
+ * that test's assertions are updated in the same commit as this fix, with this same reasoning
+ * disclosed in the test file itself — see the note there and `docs/lessons.md`.
+ * ---------------------------------------------------------------------------------------------
  */
 export async function checkQuarantineCeiling(
   tx: Tx, tenantId: string, ceiling: number, at: Date,

@@ -27,6 +27,15 @@ export type AuthResults = {
   raw: string | null;
   /** Two headers claiming our authserv-id. Recorded; does not by itself change the verdict. */
   ambiguous: boolean;
+  /**
+   * RT2-02 (AI red team, pass 2): the trusted field carried a claimed `dmarc=pass` without the
+   * SPF/DKIM clauses or `header.from` a genuine provider stamp always carries alongside it — a
+   * three-token forgery, not evidence. Optional so every existing construction site (fixtures,
+   * the JSON/header-only shapes, which are never trusted for `pass` anyway) is unaffected;
+   * `authGate.ts` reads it only to name the refusal reason precisely. Never true once `dmarc`
+   * has been downgraded away from `pass` for this reason.
+   */
+  incomplete?: boolean;
 };
 
 export type Header = { name: string; value: string };

@@ -97,27 +97,38 @@ describe('RT-02: a slug ending in a reserved intent word hijacks another tenant\
       'a bare `subscribe` slug would sit directly in the intent namespace resolveAddress reads');
   });
 
-  // Extra negative case, beyond the red team's own suite (trust-safety-engineer, RT-02): the fix
-  // must not merely be "whichever tenant registered first wins" — that would just move the
-  // hijack to registration order. Prove it is order-INDEPENDENT: register the SHORT slug first
-  // and the reserved-suffix slug second (the opposite order from the main scenario above, in a
-  // fresh app instance so the two runs cannot interact) and confirm bare still wins.
-  it('bare beats dash regardless of WHICH tenant registered first', async () => {
+  // Extra negative case, beyond the red team's own suite (trust-safety-engineer, RT-02).
+  //
+  // AMENDMENT (2026-09-08, Trust & Safety pass 2, RT2-06, `docs/review/23-red-team-pass2.md`).
+  // This test originally asserted "bare beats dash regardless of registration order" — i.e. that
+  // WHICHEVER tenant's slug matches the address's whole remainder always wins, however recently
+  // it was registered. The pass-2 red team (RT2-06) proved that is exactly the MIRROR of this
+  // very finding: registering `<victim>-subscribe` AFTER `victim` lets the NEWER registration's
+  // `bare` reading capture the OLDER tenant's own A13 `dash` address — "bare always wins" is the
+  // vulnerability restated, not a fix for it. `resolveAddress.ts`'s RT2-06 amendment corrects the
+  // invariant: the OLDER tenant wins, whichever tier reaches it — proven below by running BOTH
+  // registration orders and confirming both resolve to whichever tenant existed FIRST, matching
+  // the ORIGINAL scenario at the top of this file (where the older tenant happens to be the bare
+  // match) and its mirror (where the older tenant is reached only through `dash`).
+  it('the OLDER tenant wins, whichever tier reaches it — "bare always wins" was the RT2-06 hole', async () => {
     const t2 = await createTestApp({ label: 'rt02-order' });
     try {
-      const thief2 = await createTenant(t2.db, 'shop');            // registered FIRST this time
-      const victim2 = await createTenant(t2.db, 'shop-subscribe'); // registered SECOND
+      const older = await createTenant(t2.db, 'shop');             // registered FIRST
+      const newer = await createTenant(t2.db, 'shop-subscribe');   // registered SECOND, bypassing
+      // provisioning (`assertNoSlugCollision` refuses this registration going forward — see
+      // `RT2-06.dash-form-slug-capture.test.ts` and the C-3 provisioning suite) — this is the
+      // runtime backstop for a slug that reached the table some other way.
 
       await deliverInbound(t2, {
         to: `cust-shop-subscribe@${TEST_MAIL_DOMAIN}`, from: READER, body: 'הצטרפות',
         messageId: '<rt02-order@example.com>',
       });
 
-      assert.deepEqual(await subscribers(t2.db, thief2.id), [],
-        'registration order must not decide who a message belongs to — the address\'s own '
-        + 'tenant always wins');
-      const mine = await subscribers(t2.db, victim2.id);
-      assert.equal(mine.length, 1);
+      assert.deepEqual(await subscribers(t2.db, newer.id), [],
+        'a newer registration must never capture an OLDER tenant\'s own address (RT2-06) — '
+        + '"bare always wins" was the bug, not the fix');
+      const mine = await subscribers(t2.db, older.id);
+      assert.equal(mine.length, 1, 'the message must land on the tenant that existed first');
       assert.equal(mine[0]?.email, READER);
     } finally {
       await t2.drop();

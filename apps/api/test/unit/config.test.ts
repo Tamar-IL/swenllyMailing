@@ -162,4 +162,54 @@ describe('§7.2 config: fail fast', () => {
     const overridden = parseConfig({ ...base, PURGE_INTERVAL_MS: '60000' });
     assert.equal(overridden.worker.purgeIntervalMs, 60_000);
   });
+
+  // RT2-09 (AI red team, pass 2): NODE_ENV must be explicit whenever the process is configured
+  // to talk to something real.
+  it('RT2-09: refuses a live provider with NODE_ENV unset', () => {
+    try {
+      parseConfig({
+        ...base, PROVIDER_INBOUND: 'mailgun',
+        MAILGUN_WEBHOOK_SIGNING_KEY: 'k', MAILGUN_API_KEY: 'k', MAILGUN_INBOUND_AUTHSERV_ID: 'mx.mailgun.org',
+        INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment',
+      });
+      assert.fail('expected a ConfigError');
+    } catch (err) {
+      assert.ok(err instanceof ConfigError);
+      assert.match(err.message, /NODE_ENV/);
+    }
+  });
+
+  it('RT2-09: refuses a non-loopback APP_BASE_URL with NODE_ENV unset, even with every provider fake', () => {
+    try {
+      parseConfig({ ...base, APP_BASE_URL: 'https://app.swenlly.example' });
+      assert.fail('expected a ConfigError');
+    } catch (err) {
+      assert.ok(err instanceof ConfigError);
+      assert.match(err.message, /NODE_ENV/);
+    }
+  });
+
+  it('RT2-09: a loopback APP_BASE_URL with every provider fake and no NODE_ENV is still fine', () => {
+    const config = parseConfig({ ...base, APP_BASE_URL: 'http://127.0.0.1:4000' });
+    assert.equal(config.env, 'development');
+  });
+
+  it('RT2-09: PROVIDER_SCENARIO next to a live provider is refused in ANY NODE_ENV, not just production', () => {
+    try {
+      parseConfig({
+        ...base, NODE_ENV: 'development', PROVIDER_INBOUND: 'mailgun', PROVIDER_SCENARIO: 'dmarcFail',
+        MAILGUN_WEBHOOK_SIGNING_KEY: 'k', MAILGUN_API_KEY: 'k', MAILGUN_INBOUND_AUTHSERV_ID: 'mx.mailgun.org',
+        INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment',
+      });
+      assert.fail('expected a ConfigError');
+    } catch (err) {
+      assert.ok(err instanceof ConfigError);
+      assert.match(err.message, /PROVIDER_SCENARIO/);
+    }
+  });
+
+  it('RT2-09: PROVIDER_SCENARIO with every provider fake is still fine (the ordinary dev/test case)', () => {
+    const config = parseConfig({ ...base, NODE_ENV: 'development', PROVIDER_SCENARIO: 'dmarcFail' });
+    assert.equal(config.providers.scenario, 'dmarcFail');
+  });
 });

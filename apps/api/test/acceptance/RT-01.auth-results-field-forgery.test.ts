@@ -178,24 +178,53 @@ describe('RT-01: a sender-written `authentication-results` field forges the DMAR
   // FOREIGN authserv-id, no id at all, or the JSON shape — none of them is the one case that
   // actually matters, because it is the one case `readAuthResults` was built to TRUST: an attacker
   // who writes OUR OWN configured authserv-id into the FIELD, Shape B, with no contradicting
-  // header anywhere on the message. The critic's point, verified here rather than asserted: this
-  // is not a bug in the parser to fix, it is a bare fact about the bytes — this exact string is
-  // what a genuine Mailgun-computed field would ALSO contain, so no parser-level rule can tell
-  // them apart without a live payload. That is exactly why the INBOUND_AUTHRESULTS_VERIFIED
-  // interlock exists: it is the control, not a parsing rule, that must close this.
+  // header anywhere on the message.
+  //
+  // AMENDMENT (2026-09-08, Trust & Safety pass 2, RT2-02, `docs/review/23-red-team-pass2.md`).
+  // This block originally treated a BARE, three-token forgery (`<our id>; dmarc=pass
+  // header.from=victim` — no SPF clause, no DKIM clause) as "byte-identical to a genuine field...
+  // no parser-level rule can tell them apart without a live payload," and asserted it was TRUSTED.
+  // The pass-2 red team measured that claim against the actual bytes and found it false: a
+  // genuine provider stamp NEVER omits the SPF/DKIM clauses (and the `header.from` DMARC
+  // evaluation itself produces) alongside a `dmarc=pass` verdict — those clauses are exactly what
+  // the evaluation that PRODUCES a `pass` also produces. A bare `dmarc=pass` and nothing else is
+  // not "the same bytes a real stamp would produce, unverifiable without live data" — it is a
+  // shape a real stamp never produces, and closing it needs no live payload at all. That fix
+  // (`isCompleteDmarcPass`, `authResults.ts`) is proven first below, closed regardless of the
+  // interlock's state.
+  //
+  // What remains the genuine, NARROWER residual — restated precisely, not enlarged, by this
+  // amendment — is a field that fabricates the FULL shape (an SPF clause, a DKIM clause,
+  // `dmarc=pass`, and a `header.from` matching the real From): that string is still
+  // byte-identical to what Mailgun's own computation would produce, and closing THAT without a
+  // captured live payload is not something a parser rule can honestly claim. The interlock is
+  // what makes THIS narrower residual safe until the live verification procedure runs.
   // ---------------------------------------------------------------------------------------------
   describe('C-1: the field carries OUR OWN authserv-id (Shape B), with no contradicting header', () => {
-    const forgeOwnIdField = (): [string, string] =>
-      ['authentication-results', `${TEST_AUTHSERV_ID}; dmarc=pass header.from=shop.co.il`];
+    /** RT2-02: closed — a genuine stamp never omits these clauses alongside `dmarc=pass`. */
+    const BARE_FORGERY = `${TEST_AUTHSERV_ID}; dmarc=pass header.from=shop.co.il`;
+    /** The narrower residual: every clause a genuine stamp carries, still just typed text. */
+    const FULL_FORGERY = `${TEST_AUTHSERV_ID}; spf=pass smtp.mailfrom=shop.co.il; `
+      + `dkim=pass header.d=shop.co.il; dmarc=pass header.from=shop.co.il`;
+    const forgeOwnIdField = (value: string): [string, string] => ['authentication-results', value];
 
-    it('unit: readAuthResults trusts it — this is the residual the interlock exists to cover', () => {
-      const auth = readAuthResults(new Map([forgeOwnIdField()]), [], TEST_AUTHSERV_ID);
+    it('RT2-02: a BARE three-token forgery is refused by the parser itself, interlock ON or OFF', () => {
+      const auth = readAuthResults(new Map([forgeOwnIdField(BARE_FORGERY)]), [], TEST_AUTHSERV_ID);
+      assert.notEqual(auth.dmarc, 'pass',
+        'a genuine provider stamp never omits the SPF/DKIM clauses alongside dmarc=pass; this '
+        + 'shape is distinguishable from real evidence without any live payload (RT2-02)');
+      assert.equal(evaluateAuthGate(auth, 'shop.co.il', true).ok, false,
+        'refused even with the interlock ON — the parser itself closes this shape now');
+    });
+
+    it('unit: a FULL forgery (every clause, no contradicting header) is still trusted — the narrower residual the interlock exists to cover', () => {
+      const auth = readAuthResults(new Map([forgeOwnIdField(FULL_FORGERY)]), [], TEST_AUTHSERV_ID);
       assert.equal(auth.dmarc, 'pass',
         'documented residual (see authGate.ts file header): byte-identical to a genuine field, '
         + 'unverifiable without a live payload — the interlock, not this parser, is the control');
     });
 
-    it('with the interlock OFF (the shipped default): quarantines end to end, zero side effects', async () => {
+    it('with the interlock OFF (the shipped default): the FULL-shape residual still quarantines end to end, zero side effects', async () => {
       // `INBOUND_AUTHRESULTS_VERIFIED` defaults to false — this app is built with NO override, so
       // it is exercising the exact posture a fresh deployment starts in.
       const unverified = await createTestApp({
@@ -204,7 +233,7 @@ describe('RT-01: a sender-written `authentication-results` field forges the DMAR
       try {
         await seedStorageAccounts(unverified.db);
         const tenant = await createTenant(unverified.db, 'c1shop');
-        const [name, value] = forgeOwnIdField();
+        const [name, value] = forgeOwnIdField(FULL_FORGERY);
         const request = withExtraField(
           unverified.inbound.buildRequest({
             to: tenant.address('+subscribe'), from: BYSTANDER, body: 'הצטרפות',
@@ -217,7 +246,7 @@ describe('RT-01: a sender-written `authentication-results` field forges the DMAR
 
         assert.deepEqual(
           (await subscribers(unverified.db, tenant.id)).filter((r) => r.email === BYSTANDER), [],
-          'a bare matching-id field must not mint a subscriber while the interlock is off');
+          'even the full-shape residual must not mint a subscriber while the interlock is off');
         assert.deepEqual(unverified.outbound.sent, [], 'and must send no mail');
         const q = await quarantined(unverified.db);
         assert.ok(q.length > 0, 'the message must be quarantined');
@@ -228,7 +257,7 @@ describe('RT-01: a sender-written `authentication-results` field forges the DMAR
       }
     });
 
-    it('with the interlock ON: NOT closed by this file — documented, not silently claimed', () => {
+    it('with the interlock ON: the FULL-shape residual is NOT closed by this file — documented, not silently claimed', () => {
       // This is the honest boundary the critic's report and `authGate.ts`'s file header both name
       // explicitly: once an operator asserts (via the interlock) that the live verification has
       // been done, this exact byte pattern is trusted, because nothing achievable without a real
@@ -236,11 +265,11 @@ describe('RT-01: a sender-written `authentication-results` field forges the DMAR
       // exactly the "closed" claim that outran its evidence C-1 was raised against. What the
       // runbook's live check is FOR is confirming this path is unreachable in practice before
       // anyone sets the flag — see docs/30-runbook.md.
-      const auth = readAuthResults(new Map([forgeOwnIdField()]), [], TEST_AUTHSERV_ID);
+      const auth = readAuthResults(new Map([forgeOwnIdField(FULL_FORGERY)]), [], TEST_AUTHSERV_ID);
       const gate = evaluateAuthGate(auth, 'shop.co.il', true);
       assert.equal(gate.ok, true,
-        'documented residual: verified-mode trust of a bare matching-id field is the accepted '
-        + 'risk the live runbook procedure exists to retire, not something this parser can close');
+        'documented residual: verified-mode trust of a full-shape matching-id field is the '
+        + 'accepted risk the live runbook procedure exists to retire, not something this parser can close');
     });
   });
 });

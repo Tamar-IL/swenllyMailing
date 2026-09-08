@@ -38,8 +38,14 @@ export const rngId = (rng: Rng, prefix: string): string =>
 // ---------------------------------------------------------------------------------------------
 
 export type InboundScenario = {
-  /** Where the auth evidence appears: the provider's structured field, an A-R header, or nowhere. */
-  authMode: 'field' | 'header' | 'none';
+  /**
+   * Where the auth evidence appears: the provider's structured field, an A-R header, nowhere, or
+   * `'both'` — RT2-01/RT2-02 (pass 2): the RFC 8601-normal shape an MTA actually produces, a
+   * HEADER stamped on the message AND Mailgun's structured FIELD carrying the identical value.
+   * No fixture could express this before pass 2 — it is exactly the shape that broke the round-1
+   * fix (see `authResults.ts`'s pass-2 amendment) and no regression could catch it without it.
+   */
+  authMode: 'field' | 'header' | 'both' | 'none';
   spf: Verdict;
   dkim: Verdict;
   dmarc: Verdict;
@@ -147,6 +153,13 @@ export const scenarios = {
 
   /** no structured field; one A-R header from OUR authserv-id — AC-I2 */
   dmarcHeaderOnly: (): ProviderScenario => withInbound('dmarcHeaderOnly', { authMode: 'header' }),
+
+  /**
+   * RT2-01/RT2-02 (pass 2): the RFC 8601-normal shape — Mailgun's structured FIELD and an
+   * `Authentication-Results` HEADER both carry the identical stamp. The round-1 fix quarantined
+   * every message shaped like this (RT2-01); no fixture before pass 2 could express it at all.
+   */
+  dmarcPassBoth: (): ProviderScenario => withInbound('dmarcPassBoth', { authMode: 'both' }),
 
   /**
    * The attack. An attacker-supplied `Authentication-Results: ...dmarc=pass` header carrying a

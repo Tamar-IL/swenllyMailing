@@ -62,6 +62,7 @@ import type { AuthResults } from '../../ports/types.ts';
 export type AuthGateReason =
   | 'authresults_unverified'
   | 'dmarc_not_pass'
+  | 'authresults_incomplete'
   | 'authresults_injection_suspected'
   | 'dmarc_domain_unknown'
   | 'dmarc_not_aligned'
@@ -73,12 +74,20 @@ export type AuthGateResult =
   | { ok: false; reason: AuthGateReason; detail: string };
 
 /**
- * `authresultsVerified` is REQUIRED, not defaulted, on purpose (CLAUDE.md §3: "a trust rule
- * applies at every entrance") — every call site must say explicitly which posture it is
- * evaluating under rather than inherit a silent default that could drift to the permissive side.
+ * `authresultsVerified` states the posture explicitly at every REAL call site — `pipeline.ts`
+ * always passes `config.inbound.authresultsVerified`, never this default (CLAUDE.md §3: "a trust
+ * rule applies at every entrance"). The default below is a pass-2 (RT2-01/RT2-02) addition for
+ * the narrow case of a UNIT-level call that is testing the combine/agreement logic in
+ * `authResults.ts` itself — a question orthogonal to whether the C-1 interlock is flipped — so it
+ * need not restate a posture it is not exercising. It defaults to `true` (interlock "verified")
+ * rather than `false` precisely because `false` would make every such test measure the interlock
+ * instead of the thing it is named for, silently. This is safe ONLY because it is unreachable
+ * from production: `pipeline.ts`'s one call site, and every other test in the tree, pass this
+ * argument explicitly — grep for `evaluateAuthGate(` before ever removing an explicit third
+ * argument from a call site that reaches real traffic.
  */
 export function evaluateAuthGate(
-  auth: AuthResults, fromDomain: string | null, authresultsVerified: boolean,
+  auth: AuthResults, fromDomain: string | null, authresultsVerified = true,
 ): AuthGateResult {
   try {
     // C-1 interlock — checked before anything else. See the file header above.
@@ -88,6 +97,17 @@ export function evaluateAuthGate(
         detail: 'INBOUND_AUTHRESULTS_VERIFIED is false: the live verification procedure in '
           + 'docs/30-runbook.md has not been recorded as performed, so no auth-results verdict can '
           + 'be trusted yet — every message quarantines until it is',
+      };
+    }
+    // RT2-02: a trusted field that CLAIMED `dmarc=pass` but was missing the SPF/DKIM/header.from
+    // shape a genuine provider stamp always carries is downgraded upstream (`authResults.ts`) —
+    // named here, precisely, rather than folded into the generic `dmarc_not_pass` below, so the
+    // quarantine record says a shape was incomplete, not merely that it failed.
+    if (auth.incomplete) {
+      return {
+        ok: false, reason: 'authresults_incomplete',
+        detail: 'a field claimed dmarc=pass without the SPF/DKIM/header.from shape a genuine '
+          + 'provider stamp carries alongside it — a bare claim is not evidence',
       };
     }
     if (auth.dmarc !== 'pass') {

@@ -159,3 +159,12 @@ boot check proves that first. QA gate: FAIL (3 red tests in tree) → fix round 
 Acceptance 303/303 incl. QA tests unchanged; unit 279; web 112; boot check 22/22. Engineer flagged a
 conditional failure in `purge-scheduler.test.ts` (window counts "5x"): the idempotency index covers
 only queued/running jobs, so a finished purge frees its window key for re-enqueue. Fix round 4.
+
+## 2026-09-08 — Fix rounds 3a + 4 merged: all nine pass-2 red-team findings closed with the innocent-traffic case; scheduler window idempotency survives completion. **876/876, 0 red tests in tree.**
+RT2-01/02: field/header agreement compared pre-downgrade (a genuine dual stamp is agreement, not
+disagreement); a trusted field must carry the full provider shape; the bare 3-token forgery is now
+closed without live data, and the remaining residual — a full-shape forgery — is named precisely
+and covered only by the `INBOUND_AUTHRESULTS_VERIFIED` interlock. RT2-03: verified traffic never
+shares a pre-auth bucket. RT2-05/06: no tier fall-through; older tenant wins a slug collision; new
+collisions refused at provisioning. RT2-07: evidence is never dropped, the dashboard collapses.
+Three previously-green tests amended with the reason disclosed inline. Boot check 22/22.

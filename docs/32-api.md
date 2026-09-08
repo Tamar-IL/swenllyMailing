@@ -1,0 +1,186 @@
+# API — Swenlly System 1
+
+The dashboard HTTP API as built, derived from `apps/api/src/http/routes.manifest.ts` and
+`apps/api/src/http/routes/*.ts` — not from `docs/design/11-ux-flows.md`, which describes intent,
+not the wire contract. Where this document and the code disagree, the code wins.
+
+**Base URL:** `APP_BASE_URL` (e.g. `https://app.swenlly.com`). All dashboard routes are under
+`/api/`; the two webhooks and the one-click unsubscribe route are not (they carry their own
+unguessable path secrets instead of a session).
+
+---
+
+## 1. How every request is authenticated and scoped
+
+Every `/api/**` route is declared as data in one manifest (`routes.manifest.ts` =
+`AUTH_ROUTES ++ DASHBOARD_ROUTES`) and registered by one function (`http/kernel.ts`
+`registerRoutes`). This is not tidiness — it is what makes tenant isolation checkable
+mechanically: **every route carrying a `resourceParam` is driven by `test/acceptance/AC-D2.tenant-isolation.test.ts`
+with tenant A's session against a resource id owned by tenant B**, and a route registered outside
+this manifest fails `test/arch/routes.test.ts` — a new endpoint cannot quietly escape the
+isolation test.
+
+**The pipeline, in order — the order is the security property:**
+
+1. **CSRF.** Every state-changing verb (`POST`/`PATCH`/`DELETE`) requires the
+   `X-Swenlly-CSRF` header. With no session yet (login, reset), the header need only be
+   *present* — an HTML form cannot set a custom header, and this server registers no CORS
+   plugin, so a cross-origin `fetch` is stopped by a preflight it never answers. With a session,
+   the header's value must **match** `csrfTokenFor(sessionKey, sessionSecret)` — returned by
+   `/api/auth/login` and `/api/auth/me` as `csrfToken`.
+2. **Session.** The `__Host-swenlly_sid` cookie (`HttpOnly`, `Secure` when `APP_BASE_URL` is
+   https, `SameSite=Lax`) resolves through `sessions → users → tenant_members → tenant_id`.
+   Sliding 14-day / absolute 90-day expiry, enforced in SQL.
+3. **`ctx.tenant(fn)`.** Every session-authenticated handler receives a `tenant()` closure that
+   opens `db.withTenant(principal.tenantId, fn)` — it takes **no tenant argument**. A tenant id
+   never comes from a request body, query string, or header; a handler has no way to name a
+   different tenant even adversarially. This is why a cross-tenant probe returns **404, not
+   403** — the row is not hidden by a check the handler performs, it is invisible to the
+   transaction the handler runs in.
+
+**Error shape**, uniform across the whole API: `{ "error": "<code>", "message": "<text>", ...detail }`.
+An *unexpected* error is always `500 { "error": "internal_error" }` with **no further detail** —
+a stack trace or a Postgres constraint-violation message in a response body is a schema map handed
+to an attacker for free.
+
+---
+
+## 2. Auth (public — no session required)
+
+| Method | Path | Request | Response | Notes |
+|---|---|---|---|---|
+| `POST` | `/api/auth/login` | `{ email, password }` | `200 { ok: true, csrfToken }` + `Set-Cookie` | **No enumeration**: unknown address, wrong password, disabled account, and locked account all answer identically `401 { error: "invalid_credentials" }`. Per-IP gate (20 attempts / 15 min, in-process — see `docs/30-runbook.md` §1 `TRUST_PROXY` note) in front of a DB-resident per-account lockout with exponential backoff. `429 { error: "too_many_attempts" }` on the IP gate. |
+| `POST` | `/api/auth/logout` | — | `200 { ok: true }` | Public on purpose — signing out must succeed even with an already-dead session, so an owner is never stuck holding an unclearable cookie. Revokes the session row (instant, not eventual) and clears the cookie. |
+| `POST` | `/api/auth/reset/request` | `{ email }` | `200 { ok: true, minIntervalSeconds }` | **Always 200**, whether or not the address exists — a differing response would be a lead list. Enqueues a `send_dashboard_mail` job carrying an 8-digit one-time code; the code is **never** in the HTTP response, a log line, or an audit-detail field. |
+| `POST` | `/api/auth/reset/confirm` | `{ email, code, newPassword }` | `200 { ok: true }` + clears the cookie | `400 { error: "invalid_code" }` (wrong/expired/already-used code, or a code that has burned its 5-attempt budget) or `400 { error: "weak_password" }` (safe to distinguish — it's a fact about what the caller typed, not about server state). Every existing session is revoked on success; the owner signs in fresh with the new password. |
+
+---
+
+## 3. Identity + header (session)
+
+| Method | Path | Response | Notes |
+|---|---|---|---|
+| `GET` | `/api/auth/me` | `{ user: {id, email, displayName}, tenant: {id, slug, displayName, ownerEmail, consentMode}, addresses: {subscribe, bare}, csrfToken }` | The two inbound addresses (`cust-<slug>+subscribe@<domain>`, bare `cust-<slug>@<domain>`) ship with identity because the header needs them on every screen. `csrfToken` here is the one every subsequent state-changing call must send. |
+| `GET` | `/api/heartbeat` | `Heartbeat` — see `docs/30-runbook.md` / `domain/dashboard/home.ts` | Polled by the header. Cheap by design: one indexed `max()`. `state: 'listening' \| 'stale' \| 'unknown'`, decided server-side so the header, the "quiet" card, and the self-test can never disagree about what "listening" means. |
+
+---
+
+## 4. Home
+
+| Method | Path | Response shape | Notes |
+|---|---|---|---|
+| `GET` | `/api/home` | `{ counters: HomeCounters, heartbeat, actionStrip: ActionStripCard[], checklist: ChecklistState, lastActivityAt, consentMode }` | `HomeCounters = { active, pending, unsubscribed, bounced, total, broadcastsSent30d, filesSent30d }` — every status key is seeded to zero even with no rows, so an empty tab renders `0`, never `undefined`. `ActionStripCard.kind ∈ {quarantine, approvals, bounces, broadcast_failed, rate_limited}`. |
+| `GET` | `/api/activity` | `{ events: FeedEvent[], nextCursor }` | Query: `category ∈ {subscribe, broadcast, file, blocked}` (optional), `cursor`, `limit` (default 40). `FeedEvent` carries `type` (a closed vocabulary — `subscribe.requested`, `file.shared`, `broadcast.cancelled`, … 20 total), `dmarc`, `detail`, and `sentMessages: SentMessageRef[]` — every message the system sent as a *consequence* of this event, for the verbatim-echo disclosure below. **An `audit_log.action` with no entry in `domain/dashboard/feed.ts`'s `ACTION_MAP` is invisible on this endpoint** — a real, tracked failure mode (PRD §10 risk 3), not a cosmetic gap. |
+| `GET` | `/api/activity/messages/:id` | resource: `audit` | `{ available: true, template, to, at, subject, textBody, fromName, fromAddress, replyTo }` or `{ available: false, template, to, at }` for a template this version of the code can no longer render | `:id` must match `^\d{1,19}$` (an `audit_log.id`) or `404`. **Re-renders** the message from its template id and timestamp using the same code path `send_mail` used — never reads a stored copy — so what the owner sees is provably what was sent, not a paraphrase that could drift. |
+
+---
+
+## 5. Subscribers
+
+| Method | Path | Request | Response | Notes |
+|---|---|---|---|---|
+| `GET` | `/api/subscribers` | query: `status ∈ {ACTIVE,PENDING,UNSUBSCRIBED,BOUNCED}`, `q`, `cursor`, `limit` (default 50) | `{ rows: SubscriberRow[], nextCursor, total }` | `status` outside the closed set is `400`. `SubscriberRow.name` is **always `null`** — deliberately: the only candidate name is an attacker-controllable `From` display name, so the system never invents one. |
+| `GET` | `/api/subscribers/:id` | resource: `subscriber` | `{ subscriber: SubscriberRow, proof: ConsentProof \| null, timeline }` | `:id` must be a UUID or `404`. |
+| `GET` | `/api/subscribers/:id/consent-proof` | resource: `subscriber` | `{ proof: ConsentProof, tenant: {displayName, slug}, producedAt }` | AC-S3's printable evidence, on its own route because the owner may hand it to a third party as proof of consent. `ConsentProof` carries `requestFromAddress`/`requestDmarc`/`requestRawText` and the same for the confirmation, plus `retainUntil` and a computed `complete: boolean` ("if proof is missing, the UI's only suggestion is removal, never send anyway"). |
+| `POST` | `/api/subscribers/:id/unsubscribe` | resource: `subscriber` | `{ kind: 'unsubscribed' \| 'already_unsubscribed' }` or `404` (`kind: 'not_found'`) | Decision F1's dashboard-side one-click "mark unsubscribed" for a reply that landed in the owner's own mailbox. Performs the *same* four writes as the inbound unsubscribe path (status, a **reversible** suppression, consent revocation, one acknowledgement mail) — `permanent = false` on the suppression is deliberate: a permanent row would make the schema itself refuse a genuine later re-opt-in. |
+
+---
+
+## 6. Broadcasts
+
+Every write here calls straight into `domain/broadcast/compose.ts` — nothing in the HTTP layer
+re-implements the send gate, the lint, or the 60-second cancel window.
+
+| Method | Path | Request | Response | Notes |
+|---|---|---|---|---|
+| `GET` | `/api/broadcasts` | query: `cursor`, `limit` (default 50) | `{ rows: BroadcastSummary[], nextCursor }` | `BroadcastSummary` includes `outcomes` (materialized/queued/sent/delivered/bounced/complained/skipped/noLongerActive) and `paced: {sent, total, nextWindowAt, estimatedCompletionAt}` — the ETA fields are honestly `null` until a real pacing scheduler exists; the UI renders the without-ETA form as correct, not degraded. |
+| `GET` | `/api/broadcasts/:id` | resource: `broadcast` | `BroadcastReport` = `BroadcastSummary` + `{bodyText, bodyHtml, hasAdvertisingLabel, hasSenderIdentification, hasOptoutInstructions, lintFindings, failures: FailedRecipient[], unsubscribes}` | `404` if not found (own tenant only). Carries `scheduledAt` (decision H1 — added so a page reload during the cancel window doesn't lose the live countdown). |
+| `POST` | `/api/broadcasts` | `{ subject?, bodyText, bodyHtml?, isSelfTest? }` | `201`-shaped `BroadcastRow` | `400` if `bodyText` is blank. No `:id` in the URL — nothing to isolate a tenant against yet. |
+| `PATCH` | `/api/broadcasts/:id` | any of `{subject, bodyText, bodyHtml}` | updated `BroadcastRow` | resource: `broadcast`. `404` if not found; `409 { error: "broadcast_conflict" }` if the broadcast is not `draft` — editing is draft-only, enforced by `updateDraft` itself. |
+| `POST` | `/api/broadcasts/:id/lint` | — | `LintOutcome` (persisted) | resource: `broadcast`. The composer's on-demand instant-feedback rail, running the **same** server-authoritative pass the real send gate re-runs — never a client-only lint the server disagrees with later. |
+| `POST` | `/api/broadcasts/:id/acknowledge-warnings` | — | `{ ok: true }` | resource: `broadcast`. Acknowledges a *specific* finding set computed by the last lint run, not "dismiss all warnings forever". |
+| `POST` | `/api/broadcasts/:id/schedule` | `{ at?, immediate? }` | `200` either `{ ok: true, broadcast, sendAt, jobId, lint }` **or** `{ ok: false, reason: 'lint_blocking' \| 'warnings_not_acknowledged' \| 'labelling_incomplete', lint }` | resource: `broadcast`. **A lint/labelling refusal is a normal `200`, not an HTTP error** — deliberately: throwing would roll back the transaction that recorded the refusal, destroying the very evidence (`broadcast.send_refused` audit row, the lint findings) the composer needs to show. Only a genuine *state* conflict (already scheduled, broadcast gone) is `409`/`404`. `immediate: true` skips the 60-second cancel window — reserved for the self-test path; a real send always gets the window. |
+| `POST` | `/api/broadcasts/:id/cancel` | — | `{ cancelled: boolean, alreadySent: number }` | resource: `broadcast`. Works both for the 60-second cancel window and for "stop the rest" mid-way through a multi-day paced send. Queued-but-unsent recipients are marked `skipped` with `skip_reason='broadcast_cancelled'` — a cancellation reason the "who didn't receive it" report can show. |
+
+---
+
+## 7. Files
+
+| Method | Path | Request | Response | Notes |
+|---|---|---|---|---|
+| `GET` | `/api/files` | query: `limit` (default 100) | `{ files: FileSummary[] }` | `FileSummary.recipientCount` is **distinct recipients**, not grants — a re-request by the same address counts once. |
+| `POST` | `/api/files` | `multipart/form-data`, one file field | `{ file: FileDetail, summary, steps, publicLinkError }` | The one route with `bodyMode: 'raw'` — parsed by the same hand-rolled multipart parser the inbound webhook uses (`lib/multipart.ts`), never the JSON body parser. Uploads bytes to the platform's own canonical blob store *first* (content-addressed SHA-256); the public-link (Zoho) lane preparation is **best-effort** and reported as a partial-success `steps`/`publicLinkError` shape, never silently swallowed or falsely claimed successful. `FileDetail.readiness ∈ {ready, email_only, link_only, none}` — partial success is rendered as partial, never as a generic failure. |
+| `GET` | `/api/files/:id` | resource: `file` | `{ file: FileDetail, summary }` | `FileDetail.paths = { publicLink: {url, audience:'filtered_internet'} \| null, requestAddress: {address, audience:'email_only'} \| null }` — the UI renders these directly; it never builds a URL or address itself, which would put the address grammar (architecture §11) in two places. |
+| `GET` | `/api/files/:id/recipients` | resource: `file`; query: `decision ∈ {sent,pending,denied}` | `{ summary, rows: FileLedgerRow[] }` | AC-F7 for one file: "who has received this file". `FileLedgerRow.decision` is a closed vocabulary (`sent_attachment`, `shared_drive`, `confirm_sent`, `approved_and_sent`, `denied_identity`, `denied_rate`, `denied_expired`, `revoked`); `revocable: true` **only** for a live Drive share — an attachment genuinely cannot be recalled, so the control is absent, never merely disabled, for that lane. |
+| `GET` | `/api/file-log` | query: `decision`, `limit` (default 200) | `{ summary, rows: FileLedgerRow[] }` | The same ledger, across every file — the dashboard's global file journal. |
+
+---
+
+## 8. Inbound log, quarantine, approval queue
+
+| Method | Path | Request | Response | Notes |
+|---|---|---|---|---|
+| `GET` | `/api/inbound` | query: `limit` (default 100) | `{ all: InboundRow[], quarantine: QuarantineRow[], approvals: ApprovalRow[], footnote }` | All three tabs in one response — the approval-queue badge count has to agree with the rows behind it on every screen. `footnote = { droppedAtEntry, windowDays: 30 }`: an **honest** count — webhook-level rejections (bad signature, replay) are tenant-`null` by construction and never attributed to a tenant, because they never resolved to one; only messages that *did* reach a tenant and were then dropped (rate gate, unhandled intent) are counted per-tenant. |
+| `POST` | `/api/inbound/approvals/:id/approve` | `{ remember?: boolean }` | `{ kind: 'approved', delivered: boolean }` or `404` | resource: `file_request`. `remember: true` writes the requester to the tenant's own `requester_allowlist` (owner-curated, standing) — this is a *separate* mechanism from the per-file `confirmed` trust basis RT-06 (see `docs/31-decisions-log.md`) restricted the automatic confirm-loop to; an owner's explicit "remember this address" tick is the only thing that still grants standing tenant-wide trust. `delivered: false` with `kind: 'approved'` means the request stays `pending_confirmation` because no delivery hook was wired — never claimed as sent when it was not (§2.6's partial-success rule, applied across a phase boundary). |
+| `POST` | `/api/inbound/approvals/:id/reject` | — | `{ kind: 'rejected' }` or `404` | resource: `file_request`. |
+
+**Not reachable from any dashboard route, by design:** a quarantined message (failed sender
+verification) has **no approve action anywhere** — `listQuarantine`'s rows carry no approval
+affordance, and `approveRequest` only ever matches a `file_requests` row in
+`pending_confirmation`, a state whose own database `CHECK` constraint makes `dmarc_result='pass'`
+a precondition of the row existing at all. There is structurally no row for an owner to approve
+their way around AC-I2 with, under social pressure or otherwise.
+
+---
+
+## 9. Settings
+
+| Method | Path | Request | Response | Notes |
+|---|---|---|---|---|
+| `GET` | `/api/settings` | — | `SettingsView` | `{ tenant: {..., consentMode, unknownRequesterPolicy}, settings: TenantSettings, consentModeEditable: false, unsubscribeCore, addresses, pendingReplyTo, notificationsAvailable: false }`. `consentModeEditable` is a **literal `false`** (decision D8 — the app role cannot self-serve-downgrade consent mode) and `notificationsAvailable` is a literal `false` (decision D9 — the digest is designed, not built) — both surfaced as explicit flags rather than omitted, so the UI can say *why* a control is absent instead of showing a disabled toggle with no explanation. |
+| `PATCH` | `/api/settings` | any of `{displayName, senderIdentityLine, commercialLabel, unsubscribeIntro, welcomeText}` | updated `SettingsView` or `400 { error: "invalid_settings", errors: string[] }` | `senderIdentityLine` (max 200 chars) is required before a broadcast may send at all (AC-B6/L-10); `unsubscribeIntro` (max 300) and `welcomeText` (max 400, nullable) are owner-editable wording placed around a **locked, non-editable core** (`unsubscribeCore`) — the mandatory removal instruction can never be reworded away. |
+| `POST` | `/api/settings/reply-to/request` | `{ email }` | `{ ok: true, proposed, expiresAt }` or `400` | The reply-to address moves only after a code mailed to the **new** address comes back confirmed — never on the say-so of someone already logged in, since that would let a compromised session silently redirect the "כן" loop's replies. |
+| `POST` | `/api/settings/reply-to/confirm` | `{ code }` | result of `confirmReplyToChange` or `400` | |
+
+---
+
+## 10. Self-test
+
+| Method | Path | Response | Notes |
+|---|---|---|---|
+| `GET` | `/api/self-test` | `SelfTestState` | `{ armedAt, subscribeAddress, ownerEmail, status: 'idle'\|'waiting'\|'running'\|'complete'\|'blocked', lines: SelfTestLine[], unverifiedAttempts }`. `unverifiedAttempts` is a **count only**, never the underlying rows (RT-04's fix: an owner-facing verdict must never be driven by an unauthenticated row) — zero unless someone is actually spoofing the owner's address. |
+| `POST` | `/api/self-test` | same `SelfTestState`, with `armedAt` now set | Arming sends **nothing** — the platform cannot mail from the owner's own mailbox, and the whole point of the self-test is that the owner watches their own real message arrive. This call only records "I am watching now" so the narration shows this run, not a stale one. |
+
+---
+
+## 11. Webhooks (not sessions — path-secret + provider-signature authenticated)
+
+Registered directly in `apps/api/src/app.ts`, not through the dashboard route manifest — they
+carry no tenant at the point of receipt and are reachable by the public internet.
+
+| Method | Path | Auth | Response | Notes |
+|---|---|---|---|---|
+| `POST` | `/hooks/inbound/:secret` | 32-byte unguessable path segment (constant-time compare) **then** `HMAC-SHA256(timestamp+token)` signature verify, freshness (≤300s), single-use nonce | always `200 { ok: true }` on any resolvable outcome (accepted, duplicate, or replay) | **Zero business logic** — captures the raw body before any parse, verifies, stores, and enqueues a `process_inbound` job in the same transaction, then returns. A bad path secret is `404` (an attacker probing for the endpoint learns nothing); a bad/missing/stale signature is `401` with one audit row and one anomaly, **never a 500** on attacker-controlled input. A replayed nonce is `200` with no action — 200 so the provider stops retrying, and the *absence* of a second action is the correct response to a replay. |
+| `POST` | `/hooks/delivery/:secret` | same path-secret pattern, then the outbound port's own `verifyEventSignature` | `200 { ok: true, received: n }` | Same shape and reasoning as the inbound webhook. **This route cannot read any tenant table at all** — it runs on `swenlly_system`, which holds no GRANT on tenant-class tables; an attacker who defeats this route reaches a job queue, not a subscriber list. |
+
+---
+
+## 12. One-click unsubscribe (RFC 8058)
+
+| Method | Path | Auth | Response | Notes |
+|---|---|---|---|---|
+| `GET` | `/u/:slug/:token` | — | `405 { error: "method not allowed" }`, `Allow: POST` | RFC 8058 §3.1: a `GET` must **never** unsubscribe — link scanners, prefetchers, and antivirus proxies follow GETs. Answering `405` rather than `404` honestly tells a scanner "this exists, wrong method" rather than lying about existence. |
+| `POST` | `/u/:slug/:token` | a 128-bit single-purpose token in the path (the **only** credential — the caller is Gmail's servers, not a browser with a session cookie, so there is no CSRF token and no session check) | always `200 { ok: true }` for any resolvable token, including one already unsubscribed | Calls the **same** `handleUnsubscribe` module the inbound `+unsub-<token>@` path uses — there is one unsubscribe implementation in this system, not two. A malformed or unknown token, or an unknown/inactive tenant slug, is `404`, indistinguishable from each other (the response must never reveal whether a token is live). **Flagged to AppSec** (decision E3) as an unauthenticated, state-changing bearer-token-in-URL route; reviewed and confirmed sound as designed — the blast radius is bounded to "one person stops receiving mail" (the fail-safe direction) and the token is single-purpose by the address grammar. |
+
+---
+
+## 13. Tenant scoping — the concrete guarantee
+
+For every route above that carries a `resourceParam` (subscriber, broadcast, file, file_request,
+audit), the isolation guarantee is not "the handler checks `tenant_id`" — it is that **the
+transaction the handler runs in cannot see another tenant's row at all**, by forced PostgreSQL
+row-level security (`docs/design/10-architecture.md` §5, `docs/design/14-data-model.md` §3). A
+request for tenant B's resource ID, made with tenant A's session, is a `404` because the row is
+invisible to `withTenant(A, ...)`, not because a comparison rejected it. `test/acceptance/AC-D2.tenant-isolation.test.ts`
+drives this mechanically over the full route manifest — a new route with a `resourceParam` and no
+corresponding tenant-B fixture in that test's resource-id map fails the build.

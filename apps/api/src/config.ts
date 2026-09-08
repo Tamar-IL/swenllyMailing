@@ -48,6 +48,23 @@ export const envSchema = z.object({
   APP_BASE_URL: z.string().url().default('http://localhost:3000'),
   PLATFORM_MAIL_DOMAIN: nonEmpty.default('mg.swenlly.com'),
 
+  /**
+   * AppSec M-2. Fastify's `trustProxy` makes it read `X-Forwarded-For`/`X-Forwarded-Proto` as the
+   * client's real address instead of the socket's peer address. That is ONLY correct when every
+   * hop between the internet and this process is a proxy WE control that OVERWRITES the header
+   * rather than appending-and-forwarding whatever the client sent — otherwise a client can set
+   * `X-Forwarded-For` itself and mint a fresh bucket on every request against `http/ipGate.ts`'s
+   * per-IP throttle (the per-account/per-code counters, which are DB-resident, are unaffected
+   * either way — see the deployment note at the top of `ipGate.ts`).
+   *
+   * DEFAULT OFF. The previous code hard-coded `trustProxy: true` unconditionally, which is only
+   * safe behind a specific, verified deploy topology — baking that in as if it were always true
+   * is exactly the assumption this flag now makes explicit and opt-in. Set `TRUST_PROXY=true`
+   * ONLY once the process sits behind an LB/CDN that is known to overwrite the header (most
+   * managed load balancers do; verify before flipping this in production).
+   */
+  TRUST_PROXY: bool(false),
+
   DATABASE_URL: nonEmpty,
   DATABASE_SYSTEM_URL: nonEmpty,
   DATABASE_OWNER_URL: z.string().trim().optional(),
@@ -162,6 +179,8 @@ export type Config = Readonly<{
   logLevel: Env['LOG_LEVEL'];
   appBaseUrl: string;
   platformMailDomain: string;
+  /** AppSec M-2. See `TRUST_PROXY`'s schema comment above and the note atop `http/ipGate.ts`. */
+  trustProxy: boolean;
   db: { appUrl: string; systemUrl: string; ownerUrl: string | null };
   providers: {
     inbound: Env['PROVIDER_INBOUND'];
@@ -267,6 +286,14 @@ function crossFieldChecks(e: Env): string[] {
     if (e.DELIVERY_WEBHOOK_PATH_SECRET === 'dev-delivery-hook') {
       problems.push('DELIVERY_WEBHOOK_PATH_SECRET must be set to a 32-byte random value in production');
     }
+    // AppSec M-2: deliberately NOT a fail-fast `problems.push` here. `TRUST_PROXY=true` is
+    // correct in production behind a header-overwriting LB/CDN and wrong directly exposed —
+    // this process cannot tell those two topologies apart from inside itself, so the honest
+    // fail-fast contract (refuse a state we can PROVE is wrong) does not apply. What IS
+    // documented, here and on `TRUST_PROXY`'s schema entry above: `TRUST_PROXY` defaults to
+    // false, so the unsafe case is "silently vulnerable to a spoofed X-Forwarded-For" only if a
+    // deployer flips it on without actually being behind such a proxy — the platform/devops
+    // runbook, not this schema, is where that topology fact has to be verified once and stated.
   }
 
   if (e.INBOUND_SIGNATURE_MAX_SKEW_SECONDS > 900) {
@@ -298,6 +325,7 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
     logLevel: e.LOG_LEVEL,
     appBaseUrl: e.APP_BASE_URL,
     platformMailDomain: e.PLATFORM_MAIL_DOMAIN,
+    trustProxy: e.TRUST_PROXY,
     db: { appUrl: e.DATABASE_URL, systemUrl: e.DATABASE_SYSTEM_URL, ownerUrl: orNull(e.DATABASE_OWNER_URL) },
     providers: {
       inbound: e.PROVIDER_INBOUND, outbound: e.PROVIDER_OUTBOUND,

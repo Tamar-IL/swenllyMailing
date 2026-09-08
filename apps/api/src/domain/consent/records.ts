@@ -85,9 +85,18 @@ export type ConfirmInput = {
   inboundMessageId: string | null;
 };
 
-/** Complete the record with the confirmation half. AC-S2 / AC-S3. */
-export async function confirmRecord(tx: Tx, input: ConfirmInput): Promise<void> {
-  await tx.query(
+/**
+ * Complete the record with the confirmation half. AC-S2 / AC-S3.
+ *
+ * Returns whether THIS CALL was the one that won the transition. Code review M3: two concurrent
+ * "כן" replies can both pass `findLiveConsent`'s read before either commits; the `WHERE
+ * state='pending'` guard is what actually decides the race, and the loser's UPDATE affects 0
+ * rows. The caller MUST check this and treat a loss exactly like "already confirmed" — proceeding
+ * anyway is what let a losing transaction write a duplicate granted audit pair and enqueue a
+ * second welcome.
+ */
+export async function confirmRecord(tx: Tx, input: ConfirmInput): Promise<boolean> {
+  const r = await tx.query(
     `UPDATE consent_records
         SET state = 'confirmed',
             confirmed_at = $3,
@@ -98,6 +107,7 @@ export async function confirmRecord(tx: Tx, input: ConfirmInput): Promise<void> 
       WHERE tenant_id = $1 AND id = $2 AND state = 'pending'`,
     [input.tenantId, input.consentId, input.confirmedAt, input.fromAddress, input.dmarc,
      input.rawText.trim() === '' ? '(הודעה ריקה)' : input.rawText, input.inboundMessageId]);
+  return (r.rowCount ?? 0) > 0;
 }
 
 /**

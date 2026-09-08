@@ -18,7 +18,7 @@ export const url = (role: string, database: string) =>
 /**
  * Close a client, and refuse to wait forever for it. On a timeout the socket is destroyed, so a
  * connection that will not close politely can never be the handle that keeps the process alive.
- * See the note on `withDeadline` for the failure this whole pair of helpers exists to bound.
+ * See the note above `raceWithDeadline` for the failure this whole pair of helpers exists to bound.
  */
 async function endOrDestroy(client: pg.Client, label: string, ms = 5000): Promise<void> {
   const stream = (client as unknown as { connection?: { stream?: { destroy: () => void } } }).connection?.stream;
@@ -36,8 +36,8 @@ async function endOrDestroy(client: pg.Client, label: string, ms = 5000): Promis
 }
 
 /**
- * Resolve `true` when `work` settles first, `false` when the deadline wins. The timer is
- * unref'd, so it can never be the thing keeping the process alive.
+ * Resolve when `work` settles first, or with `{ kind: 'timeout' }` when the deadline wins. The
+ * timer is unref'd, so it can never be the thing keeping the process alive.
  *
  * WHY (backend, 2026-09-08 — for the database-engineer): `npm test` HUNG, rather than failed, in
  * roughly half of all runs, always in this teardown. Instrumented timings pinned it exactly:
@@ -52,23 +52,56 @@ async function endOrDestroy(client: pg.Client, label: string, ms = 5000): Promis
  *     1-2 s and the deadline is NEVER reached, which is consistent with the lost-wake-up reading:
  *     an armed timer gives epoll a wake-up it otherwise never gets, and the pending response is
  *     read. Removing the timer is likely to bring the hang back.
- *   - the root cause is NOT diagnosed. Repro:
+ *   - the root cause of THIS PART is NOT diagnosed further than "kernel/epoll-layer lost wakeup
+ *     on this socket, server-side work already done" (code review M2, 2026-09-08: reproduced with
+ *     first-hand `/proc` evidence — `epoll_pwait` blocked forever with the client fd correctly
+ *     registered — on this sandboxed kernel; not an application bug). Repro:
  *     `for i in $(seq 6); do npx tsx --test apps/api/test/integration/rotation-concurrency.test.ts; done`
  *     against the helper without this deadline.
  *
  * Either way, the blast radius is what matters: a teardown must never be able to hang a suite.
  * A suite that hangs reports nothing at all; a suite that finishes reports everything but this.
+ *
+ * This is a SEPARATE failure mode from a genuine query error (code review M1): a permission
+ * error on the DROP itself settles immediately and must not be confused with a timeout — see
+ * `dropDatabase` below, which is why the three outcomes are a discriminated union rather than a
+ * boolean.
  */
-const DROP_DEADLINE_MS = 10_000;
+export const DROP_DEADLINE_MS = 10_000;
 
-function withDeadline(work: Promise<unknown>, ms: number): Promise<boolean> {
+export type DropAttempt =
+  | { kind: 'dropped' }
+  | { kind: 'timeout' }
+  | { kind: 'error'; error: Error };
+
+function raceWithDeadline(work: Promise<DropAttempt>, ms: number): Promise<DropAttempt> {
   let timer: NodeJS.Timeout | undefined;
-  const deadline = new Promise<boolean>((resolve) => {
-    timer = setTimeout(() => resolve(false), ms);
+  const deadline = new Promise<DropAttempt>((resolve) => {
+    timer = setTimeout(() => resolve({ kind: 'timeout' }), ms);
     timer.unref();
   });
-  return Promise.race([work.then(() => true, () => true), deadline])
-    .finally(() => { if (timer) clearTimeout(timer); });
+  return Promise.race([work, deadline]).finally(() => { if (timer) clearTimeout(timer); });
+}
+
+/**
+ * Run `DROP DATABASE ... WITH (FORCE)`, bounded by the deadline above, and report which of the
+ * three genuinely different outcomes happened — this is code review M1's fix.
+ *
+ * `WITH (FORCE)` has to terminate every other backend still connected to the target database.
+ * Doing that for a backend under a DIFFERENT role needs the caller to hold `pg_signal_backend`
+ * (granted to `swenlly_owner` in `db/roles/roles.sql`, as of this fix) — without it, a lingering
+ * `swenlly_app`/`swenlly_system` connection makes the DROP raise "permission denied to terminate
+ * process". That error settles fast (it is not the timeout above) and previously was collapsed
+ * into the same "fine, move on" bucket as a real timeout, which is how ~30 throwaway databases
+ * leaked into the shared cluster: the test believed every one of them had been dropped.
+ */
+export async function dropDatabase(client: pg.Client, database: string, ms: number): Promise<DropAttempt> {
+  const work: Promise<DropAttempt> = client
+    .query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`)
+    .then((): DropAttempt => ({ kind: 'dropped' }))
+    .catch((error: unknown): DropAttempt =>
+      ({ kind: 'error', error: error instanceof Error ? error : new Error(String(error)) }));
+  return raceWithDeadline(work, ms);
 }
 
 /** Create a throwaway database from the migrated template. Returns its name + a teardown. */
@@ -92,17 +125,26 @@ export async function createTestDatabase(label: string): Promise<{
       await db.close().catch(() => {});
       const a = new pg.Client({ connectionString: url('swenlly_owner', 'postgres') });
       await a.connect();
-      // The DROP itself is bounded — see the note on `withDeadline`. On a timeout the server has
-      // almost certainly executed it anyway; what matters is that the run continues.
-      const dropped = await withDeadline(
-        a.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`).then(() => true, () => true),
-        DROP_DEADLINE_MS);
-      if (!dropped) {
+      // The DROP itself is bounded — see the note above `dropDatabase`. A timeout means "the
+      // server has almost certainly executed it anyway; move on". A genuine error does NOT mean
+      // that, and must not be treated as if it did (code review M1) — it is surfaced so the test
+      // run fails loudly instead of quietly leaking a database.
+      let attempt: DropAttempt;
+      try {
+        attempt = await dropDatabase(a, database, DROP_DEADLINE_MS);
+      } finally {
+        await endOrDestroy(a, `admin client dropping ${database}`);
+      }
+      if (attempt.kind === 'timeout') {
         process.stderr.write(
           `[test-db] DROP DATABASE ${database} did not settle in ${DROP_DEADLINE_MS}ms; ` +
           `the server has probably executed it. Run \`npm run db:reset\` if swenlly_t_* rows pile up.\n`);
+      } else if (attempt.kind === 'error') {
+        throw new Error(
+          `[test-db] DROP DATABASE ${database} failed: ${attempt.error.message}. ` +
+          `This database was NOT dropped — see code review M1 (apps/api/test/helpers/db.ts).`,
+          { cause: attempt.error });
       }
-      await endOrDestroy(a, `admin client dropping ${database}`);
     },
   };
 }

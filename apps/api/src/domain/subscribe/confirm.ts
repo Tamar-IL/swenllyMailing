@@ -105,11 +105,25 @@ export async function handleConfirm(tx: Tx, queue: Queue, input: ConfirmInput): 
     return { kind: 'unknown_token' };
   }
 
-  await confirmRecord(tx, {
+  const wonTheRace = await confirmRecord(tx, {
     tenantId: tenant.id, consentId: consent.id, confirmedAt: at,
     fromAddress: input.fromAddress, dmarc: input.dmarc, rawText: input.rawText,
     inboundMessageId: input.inboundMessageId,
   });
+
+  if (!wonTheRace) {
+    // Code review M3: two concurrent "כן" replies both read this consent record as `pending`
+    // before either committed. Someone else's confirmation won the race on the row lock; this
+    // one must take the SAME path as `subscriber.status === 'ACTIVE'` above — no second welcome,
+    // no second granted audit pair. The subscriber's own status will already be (or is about to
+    // be, by the winner's still-in-flight transaction) ACTIVE; either way this call did nothing.
+    await audit(tx, {
+      tenantId: tenant.id, action: 'subscribe.confirmed', decision: 'noop', actorType: 'inbound',
+      actorEmail: subscriber.email, dmarcResult: input.dmarc, subscriberId: subscriber.id,
+      inboundMessageId: input.inboundMessageId, detail: { reason: 'lost_confirm_race' },
+    });
+    return { kind: 'already_active', subscriberId: subscriber.id };
+  }
 
   // A previous unsubscribe leaves a NON-permanent suppression row (see unsubscribe.ts), and so
   // does a hard bounce (Phase 4, `deliveryevents/suppression.ts`). Either must go now, or the

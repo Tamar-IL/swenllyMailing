@@ -38,6 +38,20 @@ export function createDb(config: DbConfig): Db {
   const appPool = new pg.Pool({ connectionString: config.appUrl, max: 20 });
   const systemPool = new pg.Pool({ connectionString: config.systemUrl, max: 10 });
 
+  // node-postgres's own contract: a `Pool` re-emits a network-level error from an IDLE client as
+  // an 'error' event on the pool itself (never on the client, which the pool has already reclaimed
+  // — there is nobody else to hand it to). An EventEmitter's 'error' event with no listener THROWS,
+  // which would otherwise crash this process on nothing worse than "a connection the pool already
+  // considers closed got one more byte from the wire" — the pool has already dropped that client
+  // and will open a fresh one on the next checkout, so there is nothing actionable to do with the
+  // error here. Surfaced concretely by code review M1's fix: granting `swenlly_owner`
+  // `pg_signal_backend` means the test harness's `DROP DATABASE ... WITH (FORCE)` now genuinely
+  // terminates a straggler pool connection instead of failing closed on a permission check, and
+  // that termination can race `pool.end()`'s own teardown by a few milliseconds — this is that
+  // race's landing pad, not a defect it papers over.
+  appPool.on('error', () => { /* see the note above: the pool has already reclaimed this client */ });
+  systemPool.on('error', () => { /* see the note above: the pool has already reclaimed this client */ });
+
   async function inTransaction<T>(pool: pg.Pool, setup: ((c: pg.PoolClient) => Promise<void>) | null,
                                   fn: (tx: Tx) => Promise<T>): Promise<T> {
     const client = await pool.connect();

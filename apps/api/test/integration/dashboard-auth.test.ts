@@ -22,10 +22,13 @@ import { assertDashboardMailRules, renderDashboardMail } from '../../src/domain/
 import { LOCK_THRESHOLD } from '../../src/domain/auth/login.ts';
 
 /**
- * One unauthenticated POST. `ip` sets `X-Forwarded-For`, which the server trusts
- * (`trustProxy: true`), so each case can act from its own address — otherwise every request in
- * the file shares 127.0.0.1 and one test's attempts throttle the next one's. The gate itself is
- * exercised deliberately, from a single address, in its own case below.
+ * One unauthenticated POST. `ip` sets `X-Forwarded-For`, which the server trusts here because
+ * this test app is built with `TRUST_PROXY=true` (AppSec M-2 made this opt-in, default off — see
+ * `config.ts`'s schema comment on `TRUST_PROXY` and the deployment note atop `http/ipGate.ts`;
+ * this file is exactly the controlled, single-hop-we-trust shape that flag is safe for), so each
+ * case can act from its own address — otherwise every request in the file shares 127.0.0.1 and
+ * one test's attempts throttle the next one's. The gate itself is exercised deliberately, from a
+ * single address, in its own case below.
  */
 const csrf = (
   t: TestApp, payload: unknown, url: string,
@@ -47,7 +50,7 @@ describe('dashboard auth (§7.1, A9)', () => {
 
   before(async () => {
     assert.ok(clusterIsUp(), 'the PostgreSQL cluster must be running');
-    t = await createTestApp({ label: 'auth' });
+    t = await createTestApp({ label: 'auth', env: { TRUST_PROXY: 'true' } });
     shop = await createTenant(t.db, 'shop', { ownerEmail: email });
     session = await signIn(t, shop, { email });
   });

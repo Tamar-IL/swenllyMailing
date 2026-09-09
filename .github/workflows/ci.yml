@@ -1,0 +1,152 @@
+name: CI
+
+# One job, one Postgres 16 service container, every lane in the order the runbook describes:
+# typecheck -> test:unit -> test:db -> test:ac -> test:web -> web build -> boot-check.
+#
+# This mirrors scripts/ci-local.sh step for step (see that file's header) so a failure here can
+# be reproduced on a laptop with the same commands against the same kind of database — a real
+# TCP Postgres, not the pg_ctl/unix-socket cluster the inner dev loop uses (architecture §7.4
+# only forbids Docker/Redis/etc. from the *inner test loop*; a CI-only service container is fine,
+# and using one here is what actually exercises the PGHOST/PGPORT TCP path the scripts also need
+# to work against a managed Postgres in staging/production).
+
+on:
+  push:
+  pull_request:
+
+env:
+  # Every job step below that touches the database agrees on these. POSTGRES_HOST_AUTH_METHOD on
+  # the service (below) means no password is needed for any role, so the app/system/owner roles
+  # created from db/roles/roles.sql — which carry no password, by design (architecture §5) — can
+  # connect the same way over TCP here as they do over the trust-auth unix socket in dev/test.
+  PGHOST: 127.0.0.1
+  PGPORT: 5432
+  SWENLLY_TEST_TEMPLATE: swenlly_tmpl_ci
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      # The test harness's clusterIsUp() and the roles/template setup below shell out to psql /
+      # pg_isready at a fixed path (apps/api/test/helpers/db.ts, scripts/db-env.sh both assume
+      # /usr/lib/postgresql/16/bin/*, matching the local dev cluster's own binaries). Ubuntu's
+      # postgresql-client-16 package installs to that same path, so no script needs to branch on
+      # "am I in CI" — installing the matching client version is the whole fix.
+      - name: Install PostgreSQL 16 client tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client-16
+
+      - name: npm ci
+        run: npm ci
+
+      - name: Wait for Postgres service
+        run: |
+          for i in $(seq 1 30); do
+            /usr/lib/postgresql/16/bin/pg_isready -h "$PGHOST" -p "$PGPORT" -U postgres -q && break
+            sleep 1
+          done
+          /usr/lib/postgresql/16/bin/pg_isready -h "$PGHOST" -p "$PGPORT" -U postgres
+
+      # db/roles/roles.sql is the same file scripts/db-up.sh applies locally (architecture §5:
+      # swenlly_owner / swenlly_app / swenlly_system, NOBYPASSRLS). Applying it here, against the
+      # service container, is what makes this a real rehearsal of the roles a reviewer can read
+      # in one file rather than a CI-only reimplementation of them.
+      - name: Create database roles (db/roles/roles.sql)
+        run: |
+          /usr/lib/postgresql/16/bin/psql -h "$PGHOST" -p "$PGPORT" -U postgres -d postgres \
+            -v ON_ERROR_STOP=1 -f db/roles/roles.sql
+
+      # Two databases: the migrated template every throwaway test database is cloned from
+      # (apps/api/test/helpers/db.ts's createTestDatabase), and a separate seeded database for
+      # the boot-check gate. Both need the same per-database grants db-up.sh's
+      # create_db_if_missing gives the dev/template databases locally.
+      - name: Create CI databases
+        run: |
+          PSQL="/usr/lib/postgresql/16/bin/psql -h $PGHOST -p $PGPORT -U postgres -v ON_ERROR_STOP=1"
+          for db in swenlly_tmpl_ci swenlly_ci_boot; do
+            $PSQL -d postgres -c "CREATE DATABASE \"$db\" OWNER swenlly_owner ENCODING 'UTF8'"
+            $PSQL -d "$db" \
+              -c "REVOKE ALL ON SCHEMA public FROM PUBLIC;" \
+              -c "GRANT ALL ON SCHEMA public TO swenlly_owner;" \
+              -c "GRANT USAGE ON SCHEMA public TO swenlly_app, swenlly_system;" \
+              -c "GRANT CONNECT ON DATABASE \"$db\" TO swenlly_app, swenlly_system;"
+          done
+
+      - name: Migrate the CI test template
+        run: npm run db:migrate -- --database swenlly_tmpl_ci
+
+      - name: Migrate the boot-check database
+        run: npm run db:migrate -- --database swenlly_ci_boot
+
+      - name: Seed the boot-check database
+        run: npx tsx scripts/seed-dev.ts --database swenlly_ci_boot
+
+      - run: npm run typecheck
+
+      - run: npm run test:unit
+
+      - name: test:db
+        run: npm run test:db
+
+      - name: test:ac
+        run: npm run test:ac
+
+      - name: web build
+        run: npm run web:build
+
+      - run: npm run test:web
+
+      - name: boot-check
+        run: |
+          set -o pipefail
+          PORT=3999 PGHOST="$PGHOST" PGPORT="$PGPORT" \
+            bash scripts/boot-check.sh swenlly_ci_boot 2>&1 | tee boot-check.log
+
+      # Runs even when an earlier step failed: a hang or a failed teardown (see the DROP DATABASE
+      # note in apps/api/test/helpers/db.ts) leaks a throwaway `swenlly_t_*` database instead of
+      # reporting it, so counting them is the only way this workflow can catch that class of bug
+      # rather than just the process exit code.
+      - name: Count leaked swenlly_t_* databases
+        if: always()
+        run: |
+          /usr/lib/postgresql/16/bin/psql -h "$PGHOST" -p "$PGPORT" -U postgres -d postgres -Atc \
+            "SELECT datname FROM pg_database WHERE datname LIKE 'swenlly\\_t\\_%'" > leaked-test-dbs.txt || true
+          echo "leaked swenlly_t_* databases: $(wc -l < leaked-test-dbs.txt)"
+
+      - name: Upload boot-check log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-check-log
+          path: boot-check.log
+          if-no-files-found: warn
+
+      - name: Upload leaked-database report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: leaked-test-databases
+          path: leaked-test-dbs.txt
+          if-no-files-found: warn

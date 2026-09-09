@@ -1,0 +1,15 @@
+node_modules
+apps/*/node_modules
+apps/web/dist
+.git
+.github
+.claude
+.tmp
+*.log
+npm-debug.log*
+.env
+.env.*
+!.env.example
+docs
+db/roles/roles.sql.bak
+coverage

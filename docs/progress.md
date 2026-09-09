@@ -168,3 +168,10 @@ and covered only by the `INBOUND_AUTHRESULTS_VERIFIED` interlock. RT2-03: verifi
 shares a pre-auth bucket. RT2-05/06: no tier fall-through; older tenant wins a slug collision; new
 collisions refused at provisioning. RT2-07: evidence is never dropped, the dashboard collapses.
 Three previously-green tests amended with the reason disclosed inline. Boot check 22/22.
+
+## 2026-09-09 — Devops merged: CI (Postgres 16 service, every lane, boot check in production mode), Dockerfile, `ci-local.sh`, `16-deploy.md`. **Final verification: 876/876, boot check green, 0 leaked databases.**
+Deploy doc corrected for the fix rounds that landed after its base (purge scheduling and tenant
+provisioning are closed; the auth-results interlock is in `config.ts`). Not validated here: a real
+`docker build` (no daemon) and a real Actions run — mirrored step for step by `scripts/ci-local.sh`
+over the socket; the TCP path is proven at the connection layer only. Build complete; founder
+questions F1–F6 and the live-credential list are the go-live gate.

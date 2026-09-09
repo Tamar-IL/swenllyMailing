@@ -138,8 +138,10 @@ configured. Two rules from that file matter operationally:
    These are all enforced today, in this build, and CI's `boot-check.sh` step exercises every one
    of them (`NODE_ENV=production` boot with deliberately-non-default secrets — see §7).
 
-**A fifth production interlock is landing via the parallel backend fix round and is not yet in
-this snapshot's `config.ts`:** `INBOUND_AUTHRESULTS_VERIFIED`. Per
+**A fifth production interlock, `INBOUND_AUTHRESULTS_VERIFIED`, is in `config.ts` (fix round 2) and
+defaults to `false` — under which the auth gate grants no `pass` at all and every inbound message
+quarantines as `authresults_unverified`.** It is flipped only after the live capture in
+`docs/30-runbook.md`. Per
 `docs/design/13-orchestrator-decisions.md` Round 9 (finding C-1) and the RT-01 amendment in
 architecture §6.2, whether Mailgun's inbound payload actually lets the auth gate tell its own
 computed DMARC result apart from a sender-forged one is a fact **only a live payload can
@@ -223,24 +225,20 @@ The four purge jobs (`jobs/handlers/purge.ts`), each a thin wrapper around a SQL
 | `purge_webhook_nonces` | the replay-protection nonce table | `WEBHOOK_NONCE_RETENTION_SECONDS`, default 1500 |
 | `purge_outbound_sends` | the AC-S4 send log, tenant-scoped | `OUTBOUND_SENDS_TTL_DAYS`, default 400 |
 
-**Operational gap, stated plainly rather than silently worked around:** these four handlers are
-correctly *wired* (registered, and each closes its acceptance criterion under test), but nothing
-in this snapshot's production code path **enqueues** them on a recurring schedule — every call
-site that exists today is a test calling the handler directly. This matches
-`docs/design/13-orchestrator-decisions.md` Round 9's own finding ("the retention purge jobs are
-enqueued only by tests... a real fatal") and is a backend/platform work item, not something this
-document can fix by itself. **Until a periodic scheduler (cron-triggered job enqueue, a
-`pg_cron` call, or an external scheduler hitting an admin endpoint) exists, retention in
-production is not actually happening on a clock — it is only proven to happen when a test
-invokes it.** Flag this to whoever owns the go-live checklist; it directly affects the "what are
-we retaining, for how long, and is that actually true" answer the consent-evidence and short-TTL
-raw-inbound stories both depend on (architecture §12.4/§12.10).
+**Scheduling (closed in fix rounds 2 and 4):** the worker's `tick()` enqueues all four purge kinds
+once per `PURGE_INTERVAL_MS` window (default 1 h), beside the stale-job reaper and for the same
+reason — a scheduler that is itself a queued job cannot recover from the crash it exists to
+survive. Once-per-window is a database property: migration `0100` adds a unique index over
+`window-*` idempotency keys with **no state predicate**, so a completed run cannot be re-enqueued
+in the same window and concurrent workers enqueue once. A `ROLE=worker` (or `both`) process must
+therefore be running for retention to happen; a `web`-only deployment does **not** purge.
 
-A second gap in the same family, also out of this document's scope to fix but load-bearing for
-"how does a deploy actually onboard a customer": **there is no way to create a tenant or
-provision its inbound route outside `scripts/seed-dev.ts`**, which is a development fixture
-(fixed tenant, fixed owner credentials), not an admin operation. Production tenant onboarding
-needs its own path before this can serve a second real customer.
+**Tenant onboarding (closed in fix round 2):** `scripts/create-tenant.ts` (operator CLI) and
+`domain/tenant/provision.ts#provisionTenant` create the tenant, its `storage_accounts` linkage and
+owner user, validate the slug against the reserved-word and collision rules (migrations `0060`,
+fix round 3a), and call the inbound port's `ensureRoute` so `cust-<slug>+…@` exists at the
+provider. `seed-dev.ts` uses the same path. Self-serve signup is not built; the CLI is the MVP
+onboarding surface.
 
 ---
 

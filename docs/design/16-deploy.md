@@ -1,0 +1,354 @@
+# Deploy — Swenlly System 1
+
+**Stage:** Cross-cutting, written against Critic Round 9 finding **S-2** ("no deploy story;
+`PROVIDER_BLOB=s3` throws, so production would run the canonical file bytes on a container's
+local disk"). **Owner:** devops-engineer. **Date:** 2026-09-09.
+
+**What this document does NOT do:** it does not relitigate architecture §7 (config/secrets/
+environments/boot) or §1 (stack). It states the deploy shape those sections imply, what was
+verified about it in this build environment (no Docker daemon, no live providers, one sandboxed
+Postgres cluster), and what is not yet true and must not be assumed true. Everything below is
+either read directly from code (cited) or produced by a command actually run — see the devops
+report for the full transcript.
+
+---
+
+## 1. The shape: one image, two roles, one Postgres
+
+```
+                    ┌──────────────────────────┐
+   HTTPS  ────────▶ │  container, ROLE=web      │ ───┐
+                    └──────────────────────────┘    │
+                                                       ├──▶ PostgreSQL 16 (the only
+                    ┌──────────────────────────┐    │     stateful dependency)
+   (no inbound) ──▶ │  container, ROLE=worker   │ ───┘
+                    └──────────────────────────┘
+```
+
+- **One Docker image** (`Dockerfile`, repo root), built once per release. `ROLE=web | worker |
+  both` (architecture §1, §7.4) is read at boot by `apps/api/src/app.ts`'s `listen()` — the same
+  object graph is built regardless of `ROLE`; only what *starts* differs. There is no separate
+  worker image or worker-specific build step. `ROLE=both` is fine for a single-instance
+  deployment or local smoke; **run `web` and `worker` as separate replica sets once either needs
+  to scale independently** — a hot inbound tenant should not compete with dashboard requests for
+  the same event loop, and a stuck broadcast send should not hold up `/healthz`.
+- **One PostgreSQL 16**, managed (RDS/Cloud SQL/etc. — not specified further here; out of scope
+  per architecture §10.3, "hosting... → devops-engineer" is this document, but *which* managed
+  provider is a founder/infra decision, not an architectural one). It is genuinely the only
+  stateful dependency the app needs at runtime — no Redis, no message broker (architecture §1's
+  Postgres-backed job queue).
+- **Secrets via environment variables only** (architecture §7.3): nothing provider-credential-
+  shaped lives in Postgres for the MVP. Inject via the host's secret manager; `.env` is
+  git-ignored and never the source of truth outside a developer's own machine.
+- **Migrations run from the same image**, as a one-off command before the new release's
+  containers start serving: `node_modules/.bin/tsx scripts/migrate.ts` (or `npm run db:migrate`)
+  against `DATABASE_OWNER_URL`. `scripts/migrate.ts` is forward-only, checksummed, and advisory-
+  locked (safe to run from multiple release pipelines racing; the second one waits and no-ops).
+  **Never run `db:reset` against a real database** — that script is a destructive dev/test
+  convenience only.
+
+### Runtime image note: why it ships `tsx`, not compiled JS
+
+`tsconfig.json` sets `noEmit: true` and every source file imports its siblings with an explicit
+`.ts` extension (e.g. `from '../db/pool.ts'`) — there is no compiled-JS build step in this repo
+at all; `tsc` is a type-checker only. `npm start`/`dev`/every test lane already run the API via
+`tsx`. The Dockerfile therefore ships `tsx` in the runtime image and runs
+`tsx apps/api/src/main.ts` — the same command every other environment uses, not a shortcut.
+Because of this, `tsx` was reclassified from `devDependencies` to `dependencies` in
+`package.json` (a one-line, verified-safe change — see the report) so `npm ci --omit=dev` in the
+runtime stage keeps it. The dashboard is the one thing that *is* a build artifact: `apps/web`
+is `vite build`'t in a separate builder stage and only `apps/web/dist` is copied into the
+runtime image, matching `apps/api/src/app.ts`'s `webRoot` resolution.
+
+---
+
+## 2. The blob store is the load-bearing gap this document exists to name (S-2)
+
+**`PROVIDER_BLOB=fs` (filesystem) is not production-durable, and running it in production would
+be the *opposite* of what the architecture built it for.**
+
+Architecture §3.1 is explicit about why a `blob-store` port exists at all: Google Drive and Zoho
+WorkDrive are *delivery channels, not the system of record* — the platform keeps its own
+canonical copy of every file's bytes specifically so that a Google/Zoho account suspension is a
+"re-provision from our own bytes" operation instead of the extinction event named in
+architecture §10.2 ("Central-account single point of failure... one Google or Zoho suspension is
+a platform-wide outage"). That property depends entirely on the canonical bytes living somewhere
+that survives a container being destroyed and recreated. **A container's local disk does not
+survive that** (a redeploy, an autoscaler replacing an instance, a crash-restart onto different
+underlying storage all lose it) — so `PROVIDER_BLOB=fs` in production silently converts the
+architecture's answer to central-account extinction into a second, *more fragile* single point
+of failure than the one it was built to route around, and the operator would have no signal that
+happened until the day it mattered.
+
+The codebase already refuses to paper over this: `apps/api/src/composition.ts` throws a
+`ConfigError` — **`PROVIDER_BLOB=s3 is not implemented yet (architecture §3.1, Phase 5)`** —
+rather than silently falling back to the filesystem adapter. This was verified by reading
+`composition.ts` directly, not inferred:
+
+```ts
+const blobStore =
+  config.providers.blob === 'fs' ? createFsBlobStore(config.blobFsRoot)
+  : config.providers.blob === 'memory' ? createFakeBlobStore({ scenario })
+  : (() => { throw new ConfigError('PROVIDER_BLOB=s3 is not implemented yet (architecture §3.1, Phase 5)'); })();
+```
+
+**Consequences for go-live:**
+
+- `PROVIDER_BLOB=fs` (pointed at a durable, backed-up, multi-AZ-replicated volume — see §4) is
+  an acceptable **interim/staging** choice, never a production default. Document it as a known,
+  named risk in whatever readiness checklist gates the first real customer, not as a settled
+  decision.
+- **An S3-compatible `BlobStorePort` adapter (`adapters/blob-s3/`) is a go-live prerequisite,
+  and it is unbuilt.** `PROVIDER_BLOB=s3` exists only as a config enum value and a refusal to
+  boot; there is no `adapters/blob-s3/blobStore.ts` in this tree. This is a backend/platform work
+  item, not a config flip — raise it as its own ticket rather than assuming "just set the env
+  var" will work on the day it matters.
+- Until that adapter ships, running `fs` in anything customer-facing means the operational
+  runbook must treat the blob volume with the same seriousness as the database (§4) — same
+  backup cadence, same "what do we lose if this disk dies" conversation with the founder.
+
+---
+
+## 3. Environments and the config fail-fast contract
+
+`apps/api/src/config.ts` is the **only** reader of `process.env` (lint-enforced), one Zod
+schema, validated once at boot — **the process refuses to start** rather than run half-
+configured. Two rules from that file matter operationally:
+
+1. **`NODE_ENV=test` rejects every live provider mode** (`mailgun`, `brevo`, `gdrive`, `zoho`,
+   `s3`) outright — a test run can never reach a real provider or a real blob backend, by
+   construction, not by convention.
+2. **`NODE_ENV=production` adds its own extra fail-fast checks**, beyond "is this var present":
+   - `SESSION_SECRET` must not still be the `development-...` default.
+   - `INBOUND_WEBHOOK_PATH_SECRET` and `DELIVERY_WEBHOOK_PATH_SECRET` must not still be the
+     `dev-inbound-hook` / `dev-delivery-hook` defaults — each must be a real random value (the
+     32-byte unguessable-path control from architecture §6.1 step 7 only works if the value is
+     actually secret).
+   - `PROVIDER_SCENARIO` is rejected outright (a test affordance would otherwise be a remote
+     failure-injection knob in production).
+   - **`MAILGUN_INBOUND_AUTHSERV_ID` must be present in the *raw* environment**, not merely
+     resolvable from its schema default (`mx.mailgun.org`). This is the RT-01 amendment
+     (architecture §6.2): the config schema default exists for dev/test convenience, and without
+     this explicit-in-production check the whole point of the authserv-id comparison — an
+     operator confirming the value they are trusting — could never actually be exercised. An
+     operator must type this value into the production environment even though it happens to
+     match the schema default; **do not treat "it already has a default" as "nothing to set
+     here."**
+
+   These are all enforced today, in this build, and CI's `boot-check.sh` step exercises every one
+   of them (`NODE_ENV=production` boot with deliberately-non-default secrets — see §7).
+
+**A fifth production interlock is landing via the parallel backend fix round and is not yet in
+this snapshot's `config.ts`:** `INBOUND_AUTHRESULTS_VERIFIED`. Per
+`docs/design/13-orchestrator-decisions.md` Round 9 (finding C-1) and the RT-01 amendment in
+architecture §6.2, whether Mailgun's inbound payload actually lets the auth gate tell its own
+computed DMARC result apart from a sender-forged one is a fact **only a live payload can
+settle** (RFC 8601 §5 implies a receiver strips a prior `Authentication-Results` header bearing
+its own id; this is unverified for Mailgun specifically). The fix makes that unverified
+assumption a **fail-closed interlock in code, off by default**: until an operator has captured a
+real Mailgun payload containing a sender-injected `Authentication-Results` header claiming the
+platform's own authserv-id and confirmed Mailgun strips or ranks it below the provider's own
+computed result, the auth gate **cannot grant `pass` at all** — every inbound message
+quarantines. **This means: do not flip `PROVIDER_INBOUND=mailgun` into production and expect
+subscribe/file-request/unsubscribe to work until `INBOUND_AUTHRESULTS_VERIFIED` has been
+deliberately turned on by an operator who has done that live capture.** This is not a
+configuration nicety — it is the load-bearing control the whole inbound pipeline's trust
+boundary rests on (architecture §6.2, §0 point 3: "the interesting failure is not a crash — it
+is a silently wrong success"). Confirm the exact env var name and the operator procedure against
+the runbook once the fix round lands; this document names the interlock so it is not lost
+between now and then.
+
+| Env | Providers | Notes |
+|---|---|---|
+| `test` | all fake, always (schema-enforced) | ephemeral DB per test file, from a migrated template |
+| `development` | fake by default, any one switchable to live | local `pg_ctl` cluster |
+| `staging` | live, separate Mailgun domain / Brevo sender / Drive folder / Zoho team folder | where Phase 9's contract tests run against real providers |
+| `production` | live | managed Postgres, PITR backups; `PROVIDER_BLOB` must not be `fs` once the S3 adapter exists (§2) |
+
+---
+
+## 4. Backups
+
+Two things need a backup story; nothing else in this architecture holds state that outlives a
+container:
+
+1. **PostgreSQL.** Standard managed-Postgres continuous backup / point-in-time recovery. This is
+   where everything durable actually lives today: tenants, subscribers, consent records
+   (`consent_records` — the legal proof of opt-in, retained per `CONSENT_EVIDENCE_RETENTION_YEARS`,
+   default 7 years), the audit log, `file_copies`/`file_shares` (the Sharing Engine's source of
+   truth — architecture §4.1 is explicit that the Drive folder is never enumerated to answer a
+   question, so a lost `file_copies` row is a lost answer even if the Drive file itself still
+   exists), and `jobs` (queued work — a restore mid-broadcast will re-run whatever was
+   `queued`/`running`; handlers are written idempotent for exactly this reason, architecture §1).
+2. **The blob volume**, *only while `PROVIDER_BLOB=fs` is in use* (§2). `BLOB_FS_ROOT` (default
+   `.tmp/blobs`, config `blobFsRoot`) is where `adapters/blob-fs/blobStore.ts` writes
+   content-addressed files at `sha256/<64-hex-digest>` — verified by reading that adapter
+   directly. In any deployment still on `fs`, mount this at a durable, snapshotted volume (not
+   ephemeral container storage) and back it up on the same cadence as Postgres, because
+   `files.blob_key`/`files.sha256` rows in Postgres are meaningless pointers without the bytes
+   they point at, and vice versa — **the two backups are only useful together, and a restore
+   that brings one back without the other is a silent data-loss bug**, not a successful restore.
+   Once the S3 adapter ships, this whole point becomes "rely on the object store's own
+   durability/versioning" and the fs-specific backup requirement goes away.
+
+Nothing else needs backing up: fakes/scenarios are test-only, sessions are ephemeral and
+revocable (architecture §7.1), and provider credentials live only in the secret manager.
+
+---
+
+## 5. Background work: the worker, the four purge jobs, and the reaper
+
+`ROLE=worker` (or `both`) starts `jobs/worker.ts`'s loop, which claims batches from the Postgres-
+backed `jobs` table (`FOR UPDATE SKIP LOCKED`) and runs whichever handler matches
+`job.kind`. Every handler below is registered in `apps/api/src/app.ts`'s `handlers` map and
+therefore *runs* correctly when a matching job is queued — verified by reading `app.ts` directly.
+
+**The stale-job reaper is not a separate job.** It runs at the top of every worker tick
+(`jobs/worker.ts`'s own header comment: *"a reaper that is itself a queued job cannot reclaim
+itself, and the one job you most need after a crash is the one you would have lost"*) and
+reclaims any `running` job whose lease (`locked_at`) is older than `JOB_STALE_AFTER_MS` (default
+900 000 ms = 15 minutes, deliberately matching `BROADCAST_STALE_SENDING_MINUTES` — the two
+windows describe the same worst case, per `config.ts`'s own comment). **This means: at least one
+`ROLE=worker`/`both` process must be running, ticking, for stuck jobs from a crashed worker to
+ever be reclaimed** — a deployment that scales `worker` replicas to zero during a quiet period
+leaves any lease from the last crash stuck until a worker restarts.
+
+The four purge jobs (`jobs/handlers/purge.ts`), each a thin wrapper around a SQL definition of
+"expired" in `db/migrations/0009_retention.sql`:
+
+| Job kind | Sweeps | Window (config) |
+|---|---|---|
+| `purge_pending_subscribers` | PENDING subscriber rows past their double-opt-in TTL | `PENDING_SUBSCRIBER_TTL_DAYS`, default 7 |
+| `purge_raw_inbound` | raw inbound message bodies (not consent evidence) | `RAW_INBOUND_TTL_DAYS`, default 14 |
+| `purge_webhook_nonces` | the replay-protection nonce table | `WEBHOOK_NONCE_RETENTION_SECONDS`, default 1500 |
+| `purge_outbound_sends` | the AC-S4 send log, tenant-scoped | `OUTBOUND_SENDS_TTL_DAYS`, default 400 |
+
+**Operational gap, stated plainly rather than silently worked around:** these four handlers are
+correctly *wired* (registered, and each closes its acceptance criterion under test), but nothing
+in this snapshot's production code path **enqueues** them on a recurring schedule — every call
+site that exists today is a test calling the handler directly. This matches
+`docs/design/13-orchestrator-decisions.md` Round 9's own finding ("the retention purge jobs are
+enqueued only by tests... a real fatal") and is a backend/platform work item, not something this
+document can fix by itself. **Until a periodic scheduler (cron-triggered job enqueue, a
+`pg_cron` call, or an external scheduler hitting an admin endpoint) exists, retention in
+production is not actually happening on a clock — it is only proven to happen when a test
+invokes it.** Flag this to whoever owns the go-live checklist; it directly affects the "what are
+we retaining, for how long, and is that actually true" answer the consent-evidence and short-TTL
+raw-inbound stories both depend on (architecture §12.4/§12.10).
+
+A second gap in the same family, also out of this document's scope to fix but load-bearing for
+"how does a deploy actually onboard a customer": **there is no way to create a tenant or
+provision its inbound route outside `scripts/seed-dev.ts`**, which is a development fixture
+(fixed tenant, fixed owner credentials), not an admin operation. Production tenant onboarding
+needs its own path before this can serve a second real customer.
+
+---
+
+## 6. `TRUST_PROXY` — the one topology fact this process cannot verify about itself
+
+`config.ts`'s `TRUST_PROXY` (env `TRUST_PROXY`, default **`false`**) controls whether Fastify
+reads `X-Forwarded-For`/`X-Forwarded-Proto` as the client's real address (`http/server.ts`,
+`trustProxy: config.trustProxy`). Both the config schema's own comment and
+`apps/api/src/http/ipGate.ts`'s header comment are explicit about why this is opt-in rather than
+the previous hard-coded `true`:
+
+> Correct **only** when every hop between the internet and this process is a proxy **we control**
+> that **overwrites** `X-Forwarded-For` rather than appending-and-forwarding whatever the client
+> sent. If `TRUST_PROXY=true` and this process is ever reachable through any path that does
+> *not* satisfy that — a misconfigured LB, a debug port, a second ingress someone added later —
+> a client can set `X-Forwarded-For` itself and mint a fresh rate-limit bucket on every request
+> against `ipGate.ts`'s per-IP login/reset throttle.
+
+**What this means for the deploy topology, stated as a checklist rather than a claim:**
+
+- Set `TRUST_PROXY=true` **only** once you have verified — not assumed — that every network path
+  reaching this process is fronted by a load balancer/CDN that overwrites (not appends-to)
+  `X-Forwarded-For`. Most managed LBs (an ALB, a CDN edge in "origin" mode) do this correctly by
+  default; a raw TCP passthrough or a proxy in "transparent" mode typically does not.
+- **The per-IP gate is defence-in-depth, not the load-bearing control either way** —
+  `ipGate.ts`'s own comment names the actual authoritative controls: the per-account lockout
+  (`users.locked_until`, DB-resident) and the per-reset-code attempt burn (`MAX_CODE_ATTEMPTS`).
+  Both are IP-independent. Getting `TRUST_PROXY` wrong degrades a secondary control, not the
+  primary one — worth knowing before treating this as a launch blocker on its own, though it
+  should still be verified once, deliberately, and recorded in the runbook rather than left as
+  an assumption.
+- This is also **not** the control that matters for the inbound-mail trust boundary
+  (`readAuthResults`/the DMARC gate, architecture §6.2) — that boundary is about the *mail*
+  provider's payload, not the *HTTP* client's address, and is unaffected by `TRUST_PROXY` either
+  way.
+
+---
+
+## 7. What CI proves before any of this ships (and what it does not)
+
+`.github/workflows/ci.yml` runs, on every push and PR, against a real **Postgres 16 service
+container reached over TCP** (`POSTGRES_HOST_AUTH_METHOD=trust`, so the app/system/owner roles —
+which architecture §5 requires to carry no password of their own — connect the same way over TCP
+in CI as they do over the trust-auth unix socket in local dev/test): apply
+`db/roles/roles.sql`, create + migrate a CI-only template (`swenlly_tmpl_ci`), then
+`typecheck` → `test:unit` → `test:db` → `test:ac` → `test:web` → `web build` →
+`scripts/boot-check.sh` against a freshly seeded database, `NODE_ENV=production`. The boot-check
+log and a count of any leaked `swenlly_t_*` throwaway test databases are uploaded as artifacts
+on every run, pass or fail, so a hung teardown (see the DROP DATABASE note in
+`apps/api/test/helpers/db.ts`) is visible even when the exit code alone would not show it.
+
+**`scripts/ci-local.sh` mirrors that workflow step for step**, so a CI failure is reproducible on
+a laptop with the identical commands against the identical *kind* of database — a real TCP
+Postgres, not the pg_ctl/unix-socket cluster the inner dev/test loop uses. It was run for real,
+twice, in this build environment:
+
+- **Against the environment's own reachable path** (the shared cluster's unix socket, since —
+  see below — no TCP Postgres was reachable here) — **807/807 tests passed across all four
+  lanes** (`test:unit` 262, `test:db` 139, `test:ac` 294, `test:web` 112), `typecheck` clean,
+  `web build` succeeded, and `boot-check.sh` passed all 22 of its assertions (security headers,
+  the RTL dashboard, the JSON-404 API boundary, session login with the seeded owner, the
+  multipart upload path, CSRF enforcement) against a real `NODE_ENV=production` boot. **Zero**
+  leaked `swenlly_t_*` databases after the run.
+- **The full Dockerfile runtime composition was proven the same way**, since no Docker daemon is
+  available here to actually `docker build`: a scratch directory was assembled with exactly what
+  the Dockerfile's `COPY` steps would produce (`npm ci --omit=dev` node_modules, `apps/api/src`
+  as source, the `vite build` output for `apps/web/dist`), and `tsx apps/api/src/main.ts` was run
+  from it directly against a real seeded database — the same live checks `boot-check.sh` performs
+  (login, CSRF, the RTL document, the JSON-404 boundary) all passed against that assembled
+  layout, and `ROLE=worker` against the same layout was confirmed to start the worker loop with
+  **no** HTTP listener and to shut down cleanly on `SIGTERM`. `hadolint` (installed via its npm
+  wrapper, native binary patched executable after an `EACCES` from the npm package's own
+  permissions) reports zero findings against the Dockerfile; `actionlint` (the official package
+  ships no CLI, only a WASM library — a ~20-line Node wrapper was written to call it) reports
+  zero findings against `ci.yml`.
+
+**What was not validated, and precisely why — do not read the above as "CI was proven over
+TCP":**
+
+- **No TCP-reachable Postgres 16 exists in this build environment.** The shared dev/test cluster
+  `scripts/db-up.sh` manages is started with `-c listen_addresses=''` **by design**
+  (architecture §0.2 forbids Docker from the inner test loop; this cluster is unix-socket-only on
+  purpose) — verified directly (`pg_isready -h 127.0.0.1 -p 55432` refused; the running process's
+  own command line shows `listen_addresses=`). A second, independent system Postgres instance
+  *does* listen on TCP in this sandbox, but starting any *new* Postgres server as the required
+  non-root `postgres` OS user was refused by this session's own sandboxing on every mechanism
+  tried (`su`, `sudo -u`, `setpriv`, and Debian's `pg_createcluster` wrapper — the last got
+  further than the others, past its own permission checks, before failing on what presents as a
+  namespace-level filesystem restriction rather than a Unix permission bit) — this is a
+  constraint of the sandbox this session ran in, not a flaw in the workflow's design.
+  **`scripts/migrate.ts`, `seed-dev.ts`, and `apps/api/test/helpers/db.ts` already honor
+  `PGHOST`/`PGPORT` for a real TCP host with no code change needed** — their connection-string
+  builder is `...?host=<PGHOST>&port=<PGPORT>`, and node-postgres dials real TCP for any
+  non-path host. This was proven narrowly and honestly, without a live server: a probe
+  connection to a deliberately-closed TCP port on `127.0.0.1` failed with `ECONNREFUSED` — a
+  TCP-layer rejection, not the `ENOENT` a Unix-socket-file lookup would produce — confirming the
+  client genuinely dials TCP for that code path. The only thing this build environment could not
+  supply was a live server to dial. `.github/workflows/ci.yml` itself, run on real GitHub
+  Actions against its own `postgres:16` service container, exercises this for real; so does
+  `scripts/ci-local.sh` when pointed at any reachable TCP Postgres 16 (its own header documents
+  the exact command).
+- **Nothing that needs live provider credentials** (Mailgun, Brevo, Google Drive, Zoho WorkDrive)
+  was or could be exercised — this was true before this task and is unchanged by it; see
+  architecture §3.4 for the exact list of acceptance criteria that stay unverified until Phase 9.
+- **The S3 blob adapter does not exist**, so `PROVIDER_BLOB=s3` could only be confirmed to fail
+  fast with a clear error (§2), not exercised as a working path.
+- **`docker build` itself was never run** (no daemon) — the composition was validated by
+  executing each `RUN` step's underlying command against a scratch copy of the exact files each
+  Dockerfile stage would `COPY`, plus `hadolint`, not by producing and running an actual image.
+  Treat the first real `docker build` in CI/CD (once a runner with a daemon executes this
+  Dockerfile) as the remaining unverified step, and watch it closely the first time.

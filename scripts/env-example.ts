@@ -116,6 +116,7 @@ const ENTRIES: Entry[] = [
   { key: 'RATE_LIMIT_SENDER_TENANT', comment: 'per (sender, tenant) pair requests per window' },
   { key: 'RATE_LIMIT_PLATFORM', comment: 'platform-wide requests per window' },
   { key: 'RATE_LIMIT_DOMAIN_TENANT', comment: 'RT-05 — per (sending domain, tenant); more generous than RATE_LIMIT_SENDER since one domain aggregates many different senders' },
+  { key: 'RATE_PREAUTH_DOMAIN_PER_HOUR', comment: 'code-review-2 must-fix 2 — coarse, fixed-hour ceiling on ALL pre-auth traffic per (claimed domain, tenant); no exemption for a claimed pass' },
   { key: 'QUARANTINE_AUDIT_CEILING', comment: 'RT-04 — caps quarantine/audit rows an unauthenticated flood can write per tenant per window' },
 
   { key: 'WORKER_BATCH_SIZE', section: 'worker', comment: 'how many jobs one tick claims' },

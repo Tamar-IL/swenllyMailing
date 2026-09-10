@@ -17,8 +17,14 @@ import {
 import { parseConfig } from '../../src/config.ts';
 import { lockoutMs, LOCK_THRESHOLD } from '../../src/domain/auth/login.ts';
 
+// NODE_ENV: 'test' — this helper only needs a Config object with a particular `appBaseUrl` to
+// build a cookie against; it is not exercising config hardening at all. `'test'` (rather than the
+// literal default `'development'`) keeps it exempt from must-fix 1's liveness-gated checks (a
+// non-loopback `baseUrl` would otherwise demand real SESSION_SECRET/webhook-secret values that
+// have nothing to do with what this file tests) — see `config.ts`'s `isLiveDeployment` doc
+// comment for why `NODE_ENV==='test'` is the correct exemption, not a loophole.
 const configFor = (baseUrl: string) => parseConfig({
-  NODE_ENV: 'development',
+  NODE_ENV: 'test',
   APP_BASE_URL: baseUrl,
   DATABASE_URL: 'postgres://app@/db',
   DATABASE_SYSTEM_URL: 'postgres://system@/db',

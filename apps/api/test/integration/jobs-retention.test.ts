@@ -2,7 +2,7 @@
  * apps/api/test/integration/jobs-retention.test.ts — the `jobs` table's own retention
  * (`docs/progress.md`, fix-round-4 handoff: "jobs table has no retention").
  *
- * Two things are proven here, deliberately kept apart:
+ * Three things are proven here, deliberately kept apart:
  *
  *   1. `purge_jobs` is SCHEDULED the same way the other four retention kinds are — the worker's
  *      window-keyed scheduler, nothing test-side enqueues it (mirrors
@@ -13,6 +13,11 @@
  *      exists to protect — a `window-*` row survives past its raw TTL when reinterpreted under a
  *      LARGER `purge_interval_ms`, because that is exactly the scenario in which the scheduler's
  *      own arithmetic could otherwise revisit the same window number a second time.
+ *   3. ONE CLOCK (fix round 5, CLAUDE.md §3, `docs/lessons.md` 2026-09-10): the sweep's cutoff is
+ *      the SAME injected clock that stamped `completed_at`, not SQL `now()` — see
+ *      `0140_one_clock_retention_sweeps.sql` and `domain/jobs/retention.ts`'s header for the full
+ *      defect this closes (a just-completed job purged in the same tick because a manual-clock
+ *      test's rows looked months old to the real wall clock).
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -47,6 +52,45 @@ describe('purge_jobs: scheduled the same way as the other retention kinds', () =
     const rows = await t.db.withSystem(async (tx) => (await tx.query<{ n: string }>(
       `SELECT count(*)::text AS n FROM jobs WHERE kind = 'purge_jobs'`)).rows);
     assert.equal(rows[0]?.n, '1');
+  });
+});
+
+describe('purge_jobs measures elapsed time on the INJECTED clock, not SQL now() (One clock, CLAUDE.md §3)', () => {
+  let t: TestApp;
+  let clock: ManualClock;
+  const PURGE_INTERVAL_MS = 60_000;
+
+  before(async () => {
+    assert.ok(clusterIsUp(), 'the PostgreSQL cluster must be running: bash scripts/db-up.sh');
+    // Deliberately far behind the real wall clock SQL now() reads — the exact shape of the
+    // defect this closes (docs/lessons.md, 2026-09-10): under the OLD bug, ANY row completed on
+    // this clock looks years old to a sweep reading SQL now(), regardless of what today's real
+    // date happens to be when this test runs. JOBS_TTL_DAYS defaults to 30; the gap between
+    // 2020-01-01 and "whenever this suite runs" is guaranteed to exceed that by construction.
+    clock = manualClock('2020-01-01T00:00:00.000Z');
+    t = await createTestApp({ label: 'jobsretclock', clock, env: { PURGE_INTERVAL_MS: String(PURGE_INTERVAL_MS) } });
+  });
+  after(async () => { await t?.drop(); });
+
+  it('advancing the manual clock by ONE HOUR purges nothing, even though SQL now() is years ahead', async () => {
+    await t.app.queue.enqueueStandalone({ kind: 'send_dashboard_mail', payload: {} });
+    const [job] = await t.app.queue.claim(1, 'w1');
+    assert.ok(job, 'expected a claimable job');
+    assert.ok(await t.app.queue.complete(job!), 'expected the job to complete on the manual clock');
+
+    // The reaper-alert case's own shape (S-3.operator-alerts.test.ts): a job completes, then the
+    // clock moves forward a SMALL amount, then the worker's very next tick runs the scheduler —
+    // which, on its first call ever, enqueues (and, via drain, runs) every purge kind for the
+    // CURRENT window, `purge_jobs` included.
+    await clock.advance(60 * 60_000); // one hour
+    await t.app.worker.tick();
+    await t.app.worker.drain();
+
+    const rows = await t.db.withSystem(async (tx) => (await tx.query<{ id: string }>(
+      `SELECT id FROM jobs WHERE id = $1`, [job!.id])).rows);
+    assert.equal(rows.length, 1,
+      'a job completed one clock-hour ago must survive a 30-day-TTL sweep — deleting it here is ' +
+      'exactly the SQL now()/injected-clock mismatch this migration fixes');
   });
 });
 

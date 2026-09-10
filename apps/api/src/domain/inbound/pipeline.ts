@@ -39,8 +39,8 @@
  *
  *   RT2-03 — stage ①.5 shared ONE bucket between spoofed and genuine traffic (both keyed on the
  *   CLAIMED domain), so `RATE_LIMIT_TENANT + 1` spoofed messages naming a domain locked that
- *   domain's real senders out for the rest of the window. `checkPreAuthRate` now exempts any
- *   message whose OWN claimed `dmarc` verdict is `pass` — see that file's amendment.
+ *   domain's real senders out for the rest of the window. `checkPreAuthRate` exempted any message
+ *   whose OWN claimed `dmarc` verdict was `pass` — SUPERSEDED by fix round 5, see below.
  *
  *   RT2-07 — the quarantine ceiling used to GATE the forensic write itself, so noise from
  *   throwaway domains could fill it before a targeted spoof arrived, leaving that one message
@@ -48,6 +48,19 @@
  *   gated by the ceiling; the DASHBOARD anomaly is what stays bounded now, via
  *   `raiseQuarantineAnomaly`'s (tenant, hour) scope key rather than the attacker's own claimed
  *   sender — see `anomalies.ts` and `rateGate.ts`'s `checkQuarantineCeiling` amendment.
+ * ---------------------------------------------------------------------------------------------
+ *
+ * ---------------------------------------------------------------------------------------------
+ * AMENDMENT (2026-09-10, fix round 5, code-review-2 must-fix 2, `docs/review/26-code-review-2.md`).
+ * RT2-03's "claimed `dmarc=pass` is exempt" design assumed a real pass costs an attacker
+ * something — `authResults.ts`'s own RT2-02 residual says otherwise under the shipped default
+ * (`INBOUND_AUTHRESULTS_VERIFIED=false`): a forged full-shape `authentication-results` FIELD is
+ * byte-identical to a genuine one, so the exemption was spent by a forgery costing a few dozen
+ * extra characters, reopening RT-04's unmetered flood for exactly that traffic. `checkPreAuthRate`
+ * no longer takes or reads the claimed verdict at all — it is now a coarse, high, FIXED-HOUR
+ * ceiling on ALL pre-auth traffic for a (claimed domain, tenant) pair, verified-looking or not.
+ * See `rateGate.ts`'s `checkPreAuthRate` doc comment for the full reasoning and the accepted
+ * tradeoff (a domain flooded above the ceiling is also degraded — the documented cost).
  * ---------------------------------------------------------------------------------------------
  */
 import type { Db } from '../../db/pool.ts';
@@ -133,14 +146,15 @@ export async function processInbound(deps: PipelineDeps, inboundMessageId: strin
   const tenant = resolution.tenant;
   const tenantLog = log.child({ tenantId: tenant.id });
 
-  // ---- ①.5 PRE-AUTH METER (RT-04, RT2-03) ------------------------------------------------
+  // ---- ①.5 PRE-AUTH METER (RT-04; must-fix 2 superseded RT2-03) --------------------------
   // Still before the auth gate, still on the SYSTEM pool — this does not trust the message any
-  // more than the tenant resolve above did. It exists ONLY to give the refusal path a cost, and
-  // (RT2-03) it must never be able to spend a budget a VERIFIED sender also draws on: passing
-  // the message's own CLAIMED dmarc verdict lets `checkPreAuthRate` exempt a `pass` claim
-  // entirely — see that function's amendment.
+  // more than the tenant resolve above did. It exists ONLY to give the refusal path a cost. Fix
+  // round 5 (code-review-2 must-fix 2): NO exemption on a claimed `dmarc=pass` any more — that
+  // verdict is cheaply forgeable (see `rateGate.ts`'s `checkPreAuthRate` doc comment) and the
+  // exemption let a forged full-shape claim spend this budget for free, at any volume. This is
+  // now a single coarse, high, fixed-hour ceiling on ALL pre-auth traffic for the claimed domain.
   const preAuth = await db.withSystem((tx) => checkPreAuthRate(
-    tx, { senderDomain: message.fromDomain, tenantId: tenant.id, claimedDmarc: message.auth.dmarc },
+    tx, { senderDomain: message.fromDomain, tenantId: tenant.id },
     config.rate, at));
   if (!preAuth.allowed) {
     await db.withSystem(async (tx) => {

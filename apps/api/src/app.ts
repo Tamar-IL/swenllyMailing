@@ -158,19 +158,19 @@ export function createApp(options: CreateAppOptions): App {
     send_dashboard_mail: sendDashboardMailHandler({
       db, clock, outboundMail: ports.outboundMail, platformMailDomain: config.platformMailDomain,
     }),
-    purge_pending_subscribers: purgePendingSubscribersHandler({ db, logger }),
-    purge_raw_inbound: purgeRawInboundHandler({ db, logger }),
+    purge_pending_subscribers: purgePendingSubscribersHandler({ db, logger, clock }),
+    purge_raw_inbound: purgeRawInboundHandler({ db, logger, clock }),
     purge_webhook_nonces: purgeWebhookNoncesHandler({
       db, logger, clock, retentionSeconds: config.inbound.webhookNonceRetentionSeconds,
     }),
     purge_outbound_sends: purgeOutboundSendsHandler({
-      db, logger, ttlDays: config.limits.outboundSendsTtlDays,
+      db, logger, clock, ttlDays: config.limits.outboundSendsTtlDays,
     }),
     // D9: the owner's daily digest — see `jobs/handlers/digest.ts`'s header.
     send_owner_digest: sendOwnerDigestHandler({ db, queue, appBaseUrl: config.appBaseUrl }),
     // Fix-round-4 follow-up: the `jobs` table's own retention (`docs/progress.md`).
     purge_jobs: purgeJobsHandler({
-      db, logger, ttlDays: config.limits.jobsTtlDays, purgeIntervalMs: config.worker.purgeIntervalMs,
+      db, logger, clock, ttlDays: config.limits.jobsTtlDays, purgeIntervalMs: config.worker.purgeIntervalMs,
     }),
     // S-6 (critic) / advisor memo §5: the delivery-lane canary.
     lane_canary: laneCanaryHandler({

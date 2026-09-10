@@ -5,9 +5,12 @@
  * `createTestDatabase().drop()` runs `DROP DATABASE ... WITH (FORCE)` as `swenlly_owner`. FORCE
  * has to terminate every OTHER backend still connected to the target database, and doing that for
  * a backend under a DIFFERENT role needs `swenlly_owner` to hold `pg_signal_backend` — granted in
- * `db/roles/roles.sql` as this fix's other half. Before that grant, a lingering `swenlly_app`
- * connection made the DROP raise "permission denied to terminate process", and `drop()` used to
- * fold that into the same `true` as a real success — which is how ~30 throwaway databases leaked
+ * `db/roles/test-roles.sql` (moved out of `db/roles/roles.sql` by Should-fix 1,
+ * `docs/review/26-code-review-2.md`, so a production restore never grants it; applied by
+ * `scripts/db-up.sh --with-test-roles`/`ci-local.sh`/CI instead). Before that grant, a lingering
+ * `swenlly_app` connection made the DROP raise "permission denied to terminate process", and
+ * `drop()` used to fold that into the same `true` as a real success — which is how ~30 throwaway
+ * databases leaked
  * into the shared cluster.
  *
  * This test reproduces the leak condition DETERMINISTICALLY (the original bug was a race — "half

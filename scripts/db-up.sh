@@ -7,9 +7,23 @@
 #   4. create the dev database and the test-template database, both owned by swenlly_owner
 #
 # Schema is NOT applied here — run `npm run db:migrate` (or `npm run db:up`, which does both).
+#
+# --with-test-roles: also apply db/roles/test-roles.sql (Should-fix 1,
+# `docs/review/26-code-review-2.md`) — the `pg_signal_backend` grant the test harness's
+# `DROP DATABASE ... WITH (FORCE)` teardown needs. NOT applied by default: this flag is for the
+# local dev/test cluster this script manages, never for a production restore (see
+# `db/roles/test-roles.sql`'s own header and `docs/30-runbook.md` §7).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/db-env.sh
+
+WITH_TEST_ROLES=0
+for arg in "$@"; do
+  case "$arg" in
+    --with-test-roles) WITH_TEST_ROLES=1 ;;
+    *) echo "!! unknown argument: $arg" >&2; exit 1 ;;
+  esac
+done
 
 echo "==> cluster: PGDATA=${SWENLLY_PGDATA} port=${SWENLLY_PGPORT} socket=${SWENLLY_PGSOCK}"
 
@@ -42,6 +56,11 @@ cluster_is_up || { echo "!! cluster did not come up; see ${SWENLLY_LOGFILE}"; ex
 
 echo "==> roles (db/roles/roles.sql)"
 psql_super -d postgres -q -f db/roles/roles.sql
+
+if [ "$WITH_TEST_ROLES" -eq 1 ]; then
+  echo "==> test-only roles (db/roles/test-roles.sql)"
+  psql_super -d postgres -q -f db/roles/test-roles.sql
+fi
 
 create_db_if_missing() {
   local name="$1"

@@ -23,6 +23,16 @@
  *     `inbound_messages`, carrying no `purge_after` — as the one that never comes back.
  *
  * The auth gate is right to refuse. The refusal path needs its own meter.
+ *
+ * ---------------------------------------------------------------------------------------------
+ * AMENDMENT (2026-09-10, fix round 5, code-review-2 must-fix 2): the pre-auth meter this test
+ * exercises used to share `RATE_LIMIT_TENANT` (set to `TENANT_LIMIT` below); must-fix 2 gave it
+ * its OWN, separately-configured ceiling (`RATE_PREAUTH_DOMAIN_PER_HOUR`, production default
+ * 200) so a coarse, high, platform-wide ceiling would not double as a tight, per-tenant one. This
+ * describe block now sets that new field explicitly to keep testing the SAME property (a small
+ * flood against one domain trips the meter) — without the override the 24-message flood below
+ * would sit well under the production default and prove nothing.
+ * ---------------------------------------------------------------------------------------------
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -49,6 +59,8 @@ describe('RT-04: spoofed mail is unmetered, and floods the owner\'s dashboard', 
         RATE_LIMIT_SENDER_TENANT: String(TENANT_LIMIT),
         RATE_LIMIT_PLATFORM: String(TENANT_LIMIT),
         RATE_WINDOW_SECONDS: '3600',
+        // Fix round 5 / must-fix 2: this meter has its OWN ceiling now — see the file amendment.
+        RATE_PREAUTH_DOMAIN_PER_HOUR: String(TENANT_LIMIT),
       },
     });
     shop = await createTenant(t.db, 'shop');

@@ -44,18 +44,21 @@ GRANT EXECUTE ON FUNCTION broadcast_recipients_guard_send()     TO swenlly_app, 
 
 -- Retention (0009). The tenant-scoped purges run inside withTenant(), so RLS bounds each call to
 -- one tenant; the system-scoped ones run on the system pool, which cannot reach a tenant table.
-GRANT EXECUTE ON FUNCTION purge_expired_pending_subscribers()   TO swenlly_app;
-GRANT EXECUTE ON FUNCTION purge_expired_consent_records()       TO swenlly_app;
+-- 0140 (One Clock, CLAUDE.md §3): every sweep below now takes a trailing `p_now timestamptz
+-- DEFAULT now()`, exactly like `purge_expired_webhook_nonces` already did for RT-08 — the grant
+-- covers the REAL signature; a bare zero/original-arity call still resolves via the default.
+GRANT EXECUTE ON FUNCTION purge_expired_pending_subscribers(timestamptz)   TO swenlly_app;
+GRANT EXECUTE ON FUNCTION purge_expired_consent_records(timestamptz)       TO swenlly_app;
 -- 0040 (E4). Tenant-scoped for the same reason the consent purge is: it joins consent_records.
-GRANT EXECUTE ON FUNCTION purge_expired_outbound_sends(interval) TO swenlly_app;
-GRANT EXECUTE ON FUNCTION purge_expired_raw_inbound()           TO swenlly_system;
+GRANT EXECUTE ON FUNCTION purge_expired_outbound_sends(interval, timestamptz) TO swenlly_app;
+GRANT EXECUTE ON FUNCTION purge_expired_raw_inbound(timestamptz)           TO swenlly_system;
 -- RT-08: the function now takes (p_now, p_retention_seconds), both defaulted — grant covers the
 -- real signature; a bare `purge_expired_webhook_nonces()` call still resolves via the defaults.
 GRANT EXECUTE ON FUNCTION purge_expired_webhook_nonces(timestamptz, integer) TO swenlly_system;
 GRANT EXECUTE ON FUNCTION purge_old_rate_counters(interval)     TO swenlly_system;
--- 0122: jobs is DUAL-class (tenant_id nullable, swenlly_system sees every tenant's rows), which
--- is exactly what a cross-tenant sweep of the queue table needs.
-GRANT EXECUTE ON FUNCTION purge_expired_jobs(interval, bigint)  TO swenlly_system;
+-- 0122/0140: jobs is DUAL-class (tenant_id nullable, swenlly_system sees every tenant's rows),
+-- which is exactly what a cross-tenant sweep of the queue table needs. `p_now` (0140): see above.
+GRANT EXECUTE ON FUNCTION purge_expired_jobs(interval, bigint, timestamptz)  TO swenlly_system;
 
 DO $rls$
 DECLARE

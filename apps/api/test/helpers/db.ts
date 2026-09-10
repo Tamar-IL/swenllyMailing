@@ -89,10 +89,12 @@ function raceWithDeadline(work: Promise<DropAttempt>, ms: number): Promise<DropA
  *
  * `WITH (FORCE)` has to terminate every other backend still connected to the target database.
  * Doing that for a backend under a DIFFERENT role needs the caller to hold `pg_signal_backend`
- * (granted to `swenlly_owner` in `db/roles/roles.sql`, as of this fix) — without it, a lingering
- * `swenlly_app`/`swenlly_system` connection makes the DROP raise "permission denied to terminate
- * process". That error settles fast (it is not the timeout above) and previously was collapsed
- * into the same "fine, move on" bucket as a real timeout, which is how ~30 throwaway databases
+ * (granted to `swenlly_owner` in `db/roles/test-roles.sql` — a TEST-HARNESS-ONLY grant, moved out
+ * of `db/roles/roles.sql` by Should-fix 1, `docs/review/26-code-review-2.md`, so it is never
+ * applied to a production database) — without it, a lingering `swenlly_app`/`swenlly_system`
+ * connection makes the DROP raise "permission denied to terminate process". That error settles
+ * fast (it is not the timeout above) and previously was collapsed into the same "fine, move on"
+ * bucket as a real timeout, which is how ~30 throwaway databases
  * leaked into the shared cluster: the test believed every one of them had been dropped.
  */
 export async function dropDatabase(client: pg.Client, database: string, ms: number): Promise<DropAttempt> {

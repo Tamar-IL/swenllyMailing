@@ -9,7 +9,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "db:up": "bash scripts/db-up.sh && npm run db:migrate",
+    "db:up": "bash scripts/db-up.sh --with-test-roles && npm run db:migrate",
     "db:down": "bash scripts/db-down.sh",
     "db:reset": "bash scripts/db-reset.sh",
     "db:migrate": "tsx scripts/migrate.ts",

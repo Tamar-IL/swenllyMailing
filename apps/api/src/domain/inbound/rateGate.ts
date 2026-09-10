@@ -60,7 +60,6 @@
  */
 import type { Tx } from '../../db/pool.ts';
 import { hashEmail } from '../../lib/ids.ts';
-import type { Verdict } from '../../ports/types.ts';
 
 export type RateLimits = {
   windowSeconds: number;
@@ -74,6 +73,11 @@ export type RateLimits = {
    *  so it must tolerate more traffic by default than one actor's own limit before it protects
    *  the shared tenant budget from a domain-varying attacker. */
   domainTenant: number;
+  /** Code-review-2 must-fix 2: `checkPreAuthRate`'s own coarse, FIXED-HOUR ceiling — see that
+   *  function's doc comment. Deliberately its own field, not reused from any of the above: it
+   *  governs ALL pre-auth traffic (verified or not) for a claimed domain, not one verified
+   *  actor's post-auth budget. */
+  preauthDomainPerHour: number;
 };
 
 export type RateScope = {
@@ -206,43 +210,67 @@ export type PreAuthRateResult = {
  * so the cheapest traffic on the platform (a spoofed `From`, no valid signature required) is no
  * longer the only unmetered traffic. Keyed on the CLAIMED sender's domain, tenant-scoped: an
  * attacker can vary the local part for free, but a domain is at least a domain they had to
- * register or borrow. Deliberately reuses `limits.tenant` — the budget an unmetered flood was
- * silently spending anyway — rather than adding a private ceiling nobody would tune. A tenant
- * that does not yet exist (unresolved recipient) has no budget to spend here; that path is
- * `inbound.unresolvable`, not this gate.
+ * register or borrow. A tenant that does not yet exist (unresolved recipient) has no budget to
+ * spend here; that path is `inbound.unresolvable`, not this gate.
  *
  * ---------------------------------------------------------------------------------------------
  * AMENDMENT (2026-09-08, Trust & Safety pass 2, RT2-03, `docs/review/23-red-team-pass2.md`).
- * The bucket above was shared by EVERY message claiming a domain, verified or not — so a
- * spoofing attacker who never authenticates as `reader.co.il`, and a genuine, DMARC-passing
- * sender AT `reader.co.il`, spent the SAME budget. `RATE_LIMIT_TENANT + 1` spoofed, DMARC-failing
- * messages naming a domain then locked that domain's real senders out of the tenant for the rest
- * of the window — a precision, unauthenticated outage, worse than the unmetered flood it replaced.
+ * The bucket above was shared by EVERY message claiming a domain, verified or not, and reused
+ * `limits.tenant` — so a spoofing attacker who never authenticates as `reader.co.il`, and a
+ * genuine, DMARC-passing sender AT `reader.co.il`, spent the SAME budget.
+ * `RATE_LIMIT_TENANT + 1` spoofed, DMARC-failing messages naming a domain then locked that
+ * domain's real senders out of the tenant for the rest of the window — a precision,
+ * unauthenticated outage, worse than the unmetered flood it replaced. RT2-03's own fix (exempt a
+ * message whose CLAIMED `dmarc` verdict is `pass`) is SUPERSEDED by the amendment below.
+ * ---------------------------------------------------------------------------------------------
  *
- * THE FIX: this meter now exists ONLY for traffic that is ALREADY unverified — a message whose
- * own claimed `dmarc` verdict is `pass` is exempted entirely: never counted against this bucket,
- * never dropped by it. A real `pass` is not free for an attacker to produce (the RT2-01/RT2-02
- * completeness + authserv-id rules in `authResults.ts` see to that), so this bucket is now spent
- * only by the one thing a spoofing attacker pays for and a genuine reader does not: an unverified
- * claim. A verified sender's traffic is metered by the POST-auth rate gate (`checkRate`, stage
- * ③) alone, on its own per-verified-actor scopes — never by this one. See `pipeline.ts` stage
- * ①.5 for the call site that now passes the claimed verdict in.
+ * ---------------------------------------------------------------------------------------------
+ * AMENDMENT 2 (2026-09-10, fix round 5, code-review-2 must-fix 2, `docs/review/26-code-review-2.md`).
+ * RT2-03's "claimed `dmarc=pass` is exempt" design assumed a real pass "is not free for an
+ * attacker to produce" — contradicted by this file's OWN neighbour, `authResults.ts`'s RT2-02
+ * residual: with the shipped default (`INBOUND_AUTHRESULTS_VERIFIED=false`), a Shape-B
+ * `authentication-results` FIELD carrying the full clause set and our own — PUBLIC, documented —
+ * authserv-id is "byte-for-byte identical to what a genuine Mailgun-computed field... would
+ * produce." `message.auth.dmarc==='pass'` was therefore forgeable for a few dozen extra
+ * characters, and the exemption meant that forgery was NEVER throttled by this meter at ANY
+ * volume — the single unmetered path stage ①.5 exists to close for RT-04, reopened by RT2-03's
+ * own fix.
+ *
+ * THE FIX: no exemption on a claimed pass. This meter is now a COARSE, HIGH ceiling on ALL
+ * pre-auth traffic for a (claimed domain, tenant) pair — verified-looking or not — set, via
+ * `RATE_PREAUTH_DOMAIN_PER_HOUR` (default 200 = 10× `RATE_LIMIT_SENDER`'s default of 20), well
+ * above any one legitimate domain's normal per-hour volume. It is deliberately its OWN fixed
+ * 1-HOUR window (`windowStart(at, 3600)`, matching `checkQuarantineCeiling`'s own fixed-hour
+ * ceiling below), not `limits.windowSeconds`/`limits.tenant` — those govern a much TIGHTER,
+ * per-minute-scale budget meant to bound a verified sender's steady-state traffic; reusing them
+ * here would throttle a busy domain's genuine readers at ordinary volume. The FINE per-sender
+ * gate stays exactly where it was: entirely POST-auth (`checkRate`, stage ③), on its own
+ * per-verified-actor scopes.
+ *
+ * THE ACCEPTED TRADEOFF, stated plainly rather than left implicit: a legitimate domain being
+ * FLOODED (by an attacker, or by its own broken mail loop) at more than 10× a normal sender's
+ * volume in one hour is ALSO degraded by this ceiling once every OTHER pre-auth path
+ * (RT2-01/RT2-02's completeness+authserv-id rules) has already made a cheap forgery of `pass`
+ * itself far harder. That is the documented cost of closing the RT2-03/must-fix-2 gap: a ceiling
+ * high enough to never bother ordinary traffic cannot also be low enough to bother NO flood at
+ * all — see RT2-03's own regression test, kept in this same file, for why "innocent traffic below
+ * the ceiling is never affected" is the property this trades for, not "no domain can ever be
+ * throttled here."
  * ---------------------------------------------------------------------------------------------
  */
 export async function checkPreAuthRate(
   tx: Tx,
-  input: { senderDomain: string | null; tenantId: string; claimedDmarc: Verdict },
-  limits: Pick<RateLimits, 'tenant' | 'windowSeconds'>,
+  input: { senderDomain: string | null; tenantId: string },
+  limits: Pick<RateLimits, 'preauthDomainPerHour'>,
   at: Date,
 ): Promise<PreAuthRateResult> {
-  // RT2-03: exempt a message that ALREADY claims a `dmarc=pass` — exactly the traffic a genuine
-  // reader produces and an attacker cannot forge cheaply (see the file amendment above).
-  if (input.claimedDmarc === 'pass') return { allowed: true, breached: null };
   const domainKey = input.senderDomain ? hashEmail(input.senderDomain.trim().toLowerCase()) : 'unknown';
   const key = `preauth:domain:${domainKey}|tenant:${input.tenantId}`;
-  const start = windowStart(at, limits.windowSeconds);
+  const start = windowStart(at, 3600);
   const count = await bump(tx, key, start);
-  if (count > limits.tenant) return { allowed: false, breached: { key, count, limit: limits.tenant } };
+  if (count > limits.preauthDomainPerHour) {
+    return { allowed: false, breached: { key, count, limit: limits.preauthDomainPerHour } };
+  }
   return { allowed: true, breached: null };
 }
 

@@ -78,6 +78,15 @@ jobs:
           /usr/lib/postgresql/16/bin/psql -h "$PGHOST" -p "$PGPORT" -U postgres -d postgres \
             -v ON_ERROR_STOP=1 -f db/roles/roles.sql
 
+      # Should-fix 1 (`docs/review/26-code-review-2.md`): pg_signal_backend is TEST-HARNESS-ONLY
+      # (the test suite's DROP DATABASE ... WITH (FORCE) teardown needs it) — never applied by the
+      # production restore runbook, which runs db/roles/roles.sql alone. See
+      # db/roles/test-roles.sql's header for the full reasoning.
+      - name: Create test-only database roles (db/roles/test-roles.sql)
+        run: |
+          /usr/lib/postgresql/16/bin/psql -h "$PGHOST" -p "$PGPORT" -U postgres -d postgres \
+            -v ON_ERROR_STOP=1 -f db/roles/test-roles.sql
+
       # Two databases: the migrated template every throwaway test database is cloned from
       # (apps/api/test/helpers/db.ts's createTestDatabase), and a separate seeded database for
       # the boot-check gate. Both need the same per-database grants db-up.sh's

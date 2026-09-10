@@ -67,6 +67,12 @@ echo "  reachable."
 log "roles (db/roles/roles.sql)"
 $PSQL -d postgres -f db/roles/roles.sql
 
+# Should-fix 1 (`docs/review/26-code-review-2.md`): pg_signal_backend is TEST-HARNESS-ONLY —
+# this script's own DROP DATABASE ... WITH (FORCE) teardown needs it; the production restore
+# runbook never applies this file. See db/roles/test-roles.sql's header.
+log "test-only roles (db/roles/test-roles.sql)"
+$PSQL -d postgres -f db/roles/test-roles.sql
+
 log "CI databases ($TEMPLATE, $BOOT_DB)"
 for db in "$TEMPLATE" "$BOOT_DB"; do
   exists="$($PSQL -d postgres -Atc "SELECT 1 FROM pg_database WHERE datname='${db}'")"

@@ -2,7 +2,12 @@
  * apps/api/src/jobs/handlers/purge.ts — the retention sweeps as jobs (AC-S5, A4).
  *
  * The job layer schedules; it does not define "expired". Every definition is a SQL function in
- * `db/migrations/0009_retention.sql`.
+ * `db/migrations/0009_retention.sql`, amended by `0140_one_clock_retention_sweeps.sql`.
+ *
+ * ONE CLOCK (CLAUDE.md §3): every handler below passes `deps.clock.now()` through to its sweep,
+ * so the cutoff a scheduled sweep measures against is the SAME clock that stamped the rows it
+ * reads — see `domain/subscribe/purge.ts`'s and `domain/jobs/retention.ts`'s file headers for the
+ * full reasoning and `docs/lessons.md` (2026-09-10) for the defect this closes.
  */
 import type { JobHandler } from '../worker.ts';
 import type { Db } from '../../db/pool.ts';
@@ -13,18 +18,18 @@ import {
 } from '../../domain/subscribe/purge.ts';
 import { purgeExpiredJobs } from '../../domain/jobs/retention.ts';
 
-export function purgePendingSubscribersHandler(deps: { db: Db; logger: Logger }): JobHandler {
+export function purgePendingSubscribersHandler(deps: { db: Db; logger: Logger; clock: Clock }): JobHandler {
   return async () => {
-    const results = await purgeAllTenants(deps.db);
+    const results = await purgeAllTenants(deps.db, deps.clock.now());
     const subscribers = results.reduce((n, r) => n + r.subscribers, 0);
     const consent = results.reduce((n, r) => n + r.consent, 0);
     deps.logger.info({ tenants: results.length, subscribers, consent }, 'purge.tenant_sweep');
   };
 }
 
-export function purgeRawInboundHandler(deps: { db: Db; logger: Logger }): JobHandler {
+export function purgeRawInboundHandler(deps: { db: Db; logger: Logger; clock: Clock }): JobHandler {
   return async () => {
-    const n = await deps.db.withSystem((tx) => purgeRawInbound(tx));
+    const n = await deps.db.withSystem((tx) => purgeRawInbound(tx, deps.clock.now()));
     deps.logger.info({ purged: n }, 'purge.raw_inbound');
   };
 }
@@ -34,9 +39,11 @@ export function purgeRawInboundHandler(deps: { db: Db; logger: Logger }): JobHan
  * scoped, because "is this row still consent evidence" is a question only the tenant's own role
  * can ask (`consent_records` is TENANT-class). See `0040`.
  */
-export function purgeOutboundSendsHandler(deps: { db: Db; logger: Logger; ttlDays: number }): JobHandler {
+export function purgeOutboundSendsHandler(
+  deps: { db: Db; logger: Logger; ttlDays: number; clock: Clock },
+): JobHandler {
   return async () => {
-    const results = await purgeOutboundSendsAllTenants(deps.db, deps.ttlDays);
+    const results = await purgeOutboundSendsAllTenants(deps.db, deps.ttlDays, deps.clock.now());
     const purged = results.reduce((n, r) => n + r.sends, 0);
     deps.logger.info({ tenants: results.length, purged, ttlDays: deps.ttlDays }, 'purge.outbound_sends');
   };
@@ -61,13 +68,17 @@ export function purgeWebhookNoncesHandler(
  * scoped (`jobs` is DUAL-class, architecture §5) because a sweep of the queue reaches every
  * tenant's rows, exactly like `purge_raw_inbound` above. `purgeIntervalMs` is threaded through
  * from the SAME config value `jobs/worker.ts` schedules windows with — see
- * `domain/jobs/retention.ts`'s header for why this must always be the LIVE value.
+ * `domain/jobs/retention.ts`'s header for why this must always be the LIVE value. `clock` is the
+ * fix round 5 / "One clock" amendment: without it this sweep measured `completed_at` (written
+ * from the injected clock by `queue.ts`) against SQL `now()`, which could delete a job that had
+ * just completed in the SAME tick under a manual-clock test — see `docs/lessons.md` 2026-09-10.
  */
 export function purgeJobsHandler(
-  deps: { db: Db; logger: Logger; ttlDays: number; purgeIntervalMs: number },
+  deps: { db: Db; logger: Logger; ttlDays: number; purgeIntervalMs: number; clock: Clock },
 ): JobHandler {
   return async () => {
-    const n = await deps.db.withSystem((tx) => purgeExpiredJobs(tx, deps.ttlDays, deps.purgeIntervalMs));
+    const n = await deps.db.withSystem(
+      (tx) => purgeExpiredJobs(tx, deps.ttlDays, deps.purgeIntervalMs, deps.clock.now()));
     deps.logger.info({ purged: n, ttlDays: deps.ttlDays }, 'purge.jobs');
   };
 }

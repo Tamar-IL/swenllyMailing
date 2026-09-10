@@ -38,6 +38,11 @@ const STORAGE_KEY = {
   commercialLabel: 'advertising_label',
   unsubscribeIntro: 'unsubscribe_extra_text',
   welcomeText: 'welcome_text',
+  /** D9 — the daily digest (`domain/digest/*`). `digest_hour_local` is a LOCAL Asia/Jerusalem
+   *  hour (0-23), never a UTC one: the whole point of the setting is "what time does the owner
+   *  want this in their own morning", and that is a wall-clock hour, not an offset. */
+  digestEnabled: 'digest_enabled',
+  digestHourLocal: 'digest_hour_local',
 } as const;
 
 const str = (settings: Record<string, unknown>, key: string): string => {
@@ -50,6 +55,14 @@ const bool = (settings: Record<string, unknown>, key: string, dflt: boolean): bo
   return typeof v === 'boolean' ? v : dflt;
 };
 
+/** An integer in `[min, max]`, or `dflt` for anything else — a malformed or out-of-range stored
+ *  value must never become an invalid hour (`new Date` with hour 37 does not throw, it rolls
+ *  over silently), so this is a clamp-to-default, not a clamp-to-range. */
+const intInRange = (settings: Record<string, unknown>, key: string, dflt: number, min: number, max: number): number => {
+  const v = settings[key];
+  return typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : dflt;
+};
+
 /** The owner-editable settings, in the shape the dashboard API speaks (UX §2.9). */
 export type TenantSettingsFields = {
   /** §2.9A `פרטי הזיהוי שיופיעו בתחתית כל דיוור`. Required before a broadcast may be sent (L-10, AC-B6). */
@@ -60,10 +73,20 @@ export type TenantSettingsFields = {
   unsubscribeIntro: string;
   /** §4.2's `{ownerWelcomeText}`, capped by the dashboard route's own validation. */
   welcomeText: string | null;
+  /** D9 — on by default: the digest is the F5 hedge (a filtered owner who cannot open the
+   *  dashboard at all), and the failure of a missing default must be "the owner keeps seeing the
+   *  system work", never "the one legibility channel that survives a filtered owner is silently
+   *  off". Mirrors `commercialLabel`'s "defaults are the strict direction" reasoning above. */
+  digestEnabled: boolean;
+  /** Asia/Jerusalem local hour, 0-23. UX §4.11's own example and PRD default: 08:00. */
+  digestHourLocal: number;
 };
+
+export const DIGEST_HOUR_LOCAL_DEFAULT = 8;
 
 const DEFAULTS: TenantSettingsFields = {
   senderIdentityLine: '', commercialLabel: true, unsubscribeIntro: '', welcomeText: null,
+  digestEnabled: true, digestHourLocal: DIGEST_HOUR_LOCAL_DEFAULT,
 };
 
 /** Read every owner-editable field out of a tenant's raw `settings` jsonb. */
@@ -74,6 +97,8 @@ export function parseTenantSettings(raw: Record<string, unknown> | null | undefi
     commercialLabel: bool(s, STORAGE_KEY.commercialLabel, DEFAULTS.commercialLabel),
     unsubscribeIntro: str(s, STORAGE_KEY.unsubscribeIntro),
     welcomeText: typeof s[STORAGE_KEY.welcomeText] === 'string' ? (s[STORAGE_KEY.welcomeText] as string) : null,
+    digestEnabled: bool(s, STORAGE_KEY.digestEnabled, DEFAULTS.digestEnabled),
+    digestHourLocal: intInRange(s, STORAGE_KEY.digestHourLocal, DEFAULTS.digestHourLocal, 0, 23),
   };
 }
 
@@ -89,6 +114,8 @@ export function tenantSettingsPatch(patch: Partial<TenantSettingsFields>): Recor
   if (patch.commercialLabel !== undefined) out[STORAGE_KEY.commercialLabel] = patch.commercialLabel;
   if (patch.unsubscribeIntro !== undefined) out[STORAGE_KEY.unsubscribeIntro] = patch.unsubscribeIntro;
   if (patch.welcomeText !== undefined) out[STORAGE_KEY.welcomeText] = patch.welcomeText;
+  if (patch.digestEnabled !== undefined) out[STORAGE_KEY.digestEnabled] = patch.digestEnabled;
+  if (patch.digestHourLocal !== undefined) out[STORAGE_KEY.digestHourLocal] = patch.digestHourLocal;
   return out;
 }
 

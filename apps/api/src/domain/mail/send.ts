@@ -20,6 +20,7 @@ import type { Tx } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
 import type { Queue } from '../../jobs/queue.ts';
 import { renderTemplate, type TemplateId, type TemplateParams } from './templates.ts';
+import type { DigestContent } from '../digest/compose.ts';
 import { systemSender, type MachineReplyTo } from '../tenant/senderIdentity.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 import type { OutboundMessage } from '../../ports/types.ts';
@@ -38,6 +39,9 @@ export type SendMailPayload = {
     recipientEmail?: string;
     reason?: string;
     remedy?: string;
+    /** D9 — see `templates.ts`'s `TemplateParams.digest` and `jobs/handlers/digest.ts`'s header
+     *  for why this is the one payload that carries already-rendered content, not raw facts. */
+    digest?: DigestContent;
   };
   /**
    * The attachment lane (AC-F4). A BLOB KEY, never the bytes: the same rule that keeps rendered
@@ -86,6 +90,7 @@ export function buildOutbound(
     ...(payload.params.recipientEmail !== undefined ? { recipientEmail: payload.params.recipientEmail } : {}),
     ...(payload.params.reason !== undefined ? { reason: payload.params.reason } : {}),
     ...(payload.params.remedy !== undefined ? { remedy: payload.params.remedy } : {}),
+    ...(payload.params.digest !== undefined ? { digest: payload.params.digest } : {}),
   };
   const rendered = renderTemplate(payload.templateId, params);
   const identity = systemSender(tenant, platformDomain, payload.replyTo);

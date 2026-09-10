@@ -198,6 +198,15 @@ export const envSchema = z.object({
   PURGE_INTERVAL_MS: int(3_600_000, 1000),
 
   /**
+   * D9: how often the worker's own tick checks "is any tenant due for today's owner digest"
+   * (`domain/digest/schedule.ts`). 1 minute by default — unlike `PURGE_INTERVAL_MS` this is not
+   * itself the scheduling window (that is per-tenant, `digest.hourLocal`), only the polling
+   * granularity, so it can be short without the quarter-window re-enqueue risk migration 0100
+   * fixed for the purge scheduler (see `jobs/worker.ts`'s `runDigestSchedule` comment).
+   */
+  DIGEST_CHECK_INTERVAL_MS: int(60_000, 1000),
+
+  /**
    * E4: how long the `outbound_sends` log is kept BEFORE the consent-evidence rule is applied.
    * 400 days, not the 14 of raw inbound: this is the AC-S4 send log, and a year plus a margin is
    * the shortest window in which "prove what you sent this person" is still an answerable
@@ -261,7 +270,10 @@ export type Config = Readonly<{
     quarantineAuditCeiling: number;
   };
   blobFsRoot: string;
-  worker: { batchSize: number; idleMs: number; staleAfterMs: number; purgeIntervalMs: number };
+  worker: {
+    batchSize: number; idleMs: number; staleAfterMs: number; purgeIntervalMs: number;
+    digestCheckIntervalMs: number;
+  };
   broadcast: {
     dailyCap: number;
     windowStartHour: number;
@@ -489,7 +501,7 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
     blobFsRoot: e.BLOB_FS_ROOT,
     worker: {
       batchSize: e.WORKER_BATCH_SIZE, idleMs: e.WORKER_IDLE_MS, staleAfterMs: e.JOB_STALE_AFTER_MS,
-      purgeIntervalMs: e.PURGE_INTERVAL_MS,
+      purgeIntervalMs: e.PURGE_INTERVAL_MS, digestCheckIntervalMs: e.DIGEST_CHECK_INTERVAL_MS,
     },
     broadcast: {
       dailyCap: e.BROADCAST_DAILY_CAP,

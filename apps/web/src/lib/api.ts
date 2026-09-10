@@ -408,12 +408,13 @@ export type SettingsView = {
   settings: {
     senderIdentityLine: string; commercialLabel: boolean;
     unsubscribeIntro: string; welcomeText: string | null;
+    /** D9 — built. Asia/Jerusalem local hour, 0-23; default true / 8. */
+    digestEnabled: boolean; digestHourLocal: number;
   };
   consentModeEditable: false;
   unsubscribeCore: string;
   addresses: { kind: 'subscribe' | 'bare'; address: string }[];
   pendingReplyTo: { proposed: string; expiresAt: string } | null;
-  notificationsAvailable: false;
 };
 
 export type SelfTestState = {

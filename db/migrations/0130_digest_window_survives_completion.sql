@@ -1,0 +1,34 @@
+-- 0130_digest_window_survives_completion.sql — D9 (the owner daily digest) inherits the exact
+-- defect class migration 0100 fixed for the retention-purge scheduler, and needs the same fix
+-- under a different key shape.
+--
+-- WHY THE DIGEST CANNOT REUSE THE `window-<n>` PREFIX ITSELF. 0100's index
+-- (`jobs_idempotency_window_forever`) covers any key matching `window-%`, and `jobs/worker.ts`'s
+-- purge scheduler derives that key from a single GLOBAL window index (`floor(now / intervalMs)`)
+-- shared by every tenant. The digest is scheduled per TENANT per LOCAL CALENDAR DAY, at a
+-- per-tenant hour (`tenants.settings.digest_hour_local`, decision D9 / `domain/tenant/settings.ts`)
+-- — there is no single global window index two different tenants' digest jobs could share, so the
+-- key is `digest-<tenantId>-<yyyy-mm-dd, Asia/Jerusalem>` (`domain/digest/schedule.ts`). That key
+-- does not match `window-%`, so 0100's index does not cover it at all.
+--
+-- THE SAME BUG, reproduced abstractly rather than empirically (there is no shipped digest
+-- scheduler yet to have caused it): `jobs/worker.ts`'s digest check throttle
+-- (`digestCheckIntervalMs`, default in `config.ts`) re-evaluates "is any tenant due" on a fixed
+-- cadence shorter than a day, so a tenant whose digest job for today has already reached `done`
+-- would be re-enqueued on the very next check — `jobs_idempotency` (0004) is a LIVE-ROW-ONLY
+-- partial index (`WHERE state IN ('queued','running')`), so a key falls out of it the instant its
+-- job completes. Exactly 0100's root cause, on a different key shape.
+--
+-- THE FIX is 0100's fix, generalised the way that migration's own header already anticipates
+-- ("the new index... protects EVERY current and future job kind that schedules itself with a
+-- `window-<n>` key, not just today's four purge kinds") — except the digest's key does not START
+-- with `window-`, so it needs its own partial unique index with the identical shape and the
+-- identical justification: no state predicate at all, so `(kind, idempotency_key)` stays claimed
+-- FOREVER for any `digest-%` key, independent of whether the row it names ever reaches `done`.
+--
+-- NO CLEANUP STEP (unlike 0100): `send_owner_digest` is a new job kind introduced alongside this
+-- migration — no `digest-%` key has ever been written to `jobs`, so there are no duplicates to
+-- collapse first.
+CREATE UNIQUE INDEX jobs_idempotency_digest_forever
+  ON jobs (kind, idempotency_key)
+  WHERE idempotency_key LIKE 'digest-%';

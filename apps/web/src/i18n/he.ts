@@ -544,7 +544,7 @@ export const settings = {
   title: 'הגדרות',
   sections: {
     sender: 'זהות השולח', consent: 'אופן ההרשמה', unsubscribe: 'נוסח ההסרה',
-    notifications: 'התראות', addresses: 'הכתובות שלי', account: 'החשבון',
+    notifications: 'סיכום יומי', addresses: 'הכתובות שלי', account: 'החשבון',
   },
   displayName: 'השם שיוצג לנמענים',
   displayNamePreview: 'מאת: {name}',
@@ -594,9 +594,13 @@ export const settings = {
   unsubscribeIntroHelp: 'ההוראה עצמה קבועה ולא ניתנת לשינוי — בלעדיה אסור לשלוח דיוור.',
   footerPreview: 'כך תיראה תחתית הדיוור',
 
-  // D9: designed, not built. Stated, so the screen shows a reason instead of a dead toggle.
-  notificationsNotBuilt:
-    'הסיכום היומי במייל תוכנן ועדיין לא נבנה. עד שייפתח, כל מה שקרה מוצג במסך הבית.',
+  // D9 — built. A real toggle, same pattern as commercialLabel above.
+  digestEnabledLabel: 'סיכום יומי במייל',
+  digestEnabledHelp:
+    'מייל יומי עם מה שקרה ב-24 השעות האחרונות: הרשמות חדשות, דיוורים שנשלחו, בקשות לקבצים '
+    + 'והודעות שנחסמו. שימושי במיוחד אם אין גישה נוחה למסך הבית.',
+  digestHourLabel: 'שעת השליחה (שעון ישראל)',
+  digestHourHelp: 'שעה עגולה, 0 עד 23. ברירת המחדל: 08:00.',
 
   addressSubscribe: 'לקבלת הרשמות. אפשר לפרסם אותה בכל מקום.',
   addressBare: 'כתובת כללית. גם בקשות הסרה שמגיעות אליה מטופלות.',

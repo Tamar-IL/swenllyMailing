@@ -186,3 +186,15 @@ exemption; `pg_signal_backend` is test-only; role-aware Docker health check; TOC
 advisory lock; five performance migrations — Subscribers ACTIVE tab **>30 s → 41.8 ms** at 10k.
 Orchestrator's own two-line change: `DIGEST_CHECK_INTERVAL_MS` accepts 0 and the test harness sets it,
 closing a wall-clock flake (digests firing in unrelated suites after 08:00 Asia/Jerusalem).
+
+## 2026-09-10 — Critic final pass (`29-critic-final.md`) + red team pass 3 (`28-red-team-pass3.md`): FIX-THEN-SHIP; **the system is not ready**, and the record is corrected here
+**Corrections to earlier entries.** (1) The 2026-09-08 line "RT2-03: verified traffic never shares a
+pre-auth bucket" is **false at HEAD by design** since fix round 5 — every message shared one per-domain
+bucket, which on a `gmail.com` audience is a lockout weapon (RT3-04); Round 11 removes pre-auth
+dropping entirely. (2) The 2026-09-09 line "Build complete" means the *build*; the *system* is not
+ready: nothing has touched a live provider, CI has never run on a runner, the image has never been
+built, no backup has been restored. (3) The interlock's **opening procedure was unsound** — the
+runbook counted a full-shape forgery as evidence it was safe to flip (N-2) and the diagnostic's
+observed-id list was attacker-writable (RT3-01). (4) Quarantine release was recorded closed and was
+**unreachable** (RT3-03) and **laundered a DMARC failure into legal proof** (RT3-02). (5) The perfection
+round has had **no QA gate** (N-3). Fix round 6 + a QA pass over the perfection round follow.

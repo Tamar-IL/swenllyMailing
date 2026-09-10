@@ -29,6 +29,14 @@ function runTenantSettings(args: string[], database: string) {
   });
 }
 
+/** RT4-09: the raw invocation, with no `--database` appended and no env override — the caller
+ *  controls DATABASE_URL/PGHOST/PGPORT/--local entirely. */
+function runTenantSettingsRaw(args: string[], env: NodeJS.ProcessEnv) {
+  return spawnSync('npx', ['tsx', 'scripts/tenant-settings.ts', ...args], {
+    cwd: repoRoot, env, encoding: 'utf8', timeout: 30_000,
+  });
+}
+
 async function readTenantRow(t: TestApp, tenantId: string) {
   return t.db.withSystem(async (tx) => (await tx.query<{
     consent_mode: string; unknown_requester_policy: string;
@@ -142,5 +150,40 @@ describe('S-5 (CLI): tenant-settings.ts — the support-assisted operator proced
         assert.match(String(err), /consent_mode is support-assisted/);
         return true;
       });
+  });
+
+  it('the audit row names the database this run actually landed in (RT4-09)', async () => {
+    const row = await t.db.withSystem(async (tx) => (await tx.query<{ detail: Record<string, unknown> }>(
+      `SELECT detail FROM audit_log
+         WHERE tenant_id = $1 AND action = 'tenant.settings_changed_by_operator'
+         ORDER BY id LIMIT 1`, [shop.id])).rows[0]!);
+    assert.equal(typeof row.detail['resolvedDatabaseTarget'], 'string');
+    assert.match(row.detail['resolvedDatabaseTarget'] as string, new RegExp(`^${t.database}@`));
+  });
+});
+
+describe('RT4-09 (CLI): tenant-settings.ts refuses to guess the database', () => {
+  it('DATABASE_URL unset, no --local, no --database: refused before any connection is attempted', () => {
+    const { DATABASE_URL: _u, DATABASE_SYSTEM_URL: _s, PGHOST: _h, PGPORT: _p, ...rest } = process.env;
+    const result = runTenantSettingsRaw(
+      ['--slug', 'shop', '--operator', 'dina', '--consent-mode', 'single'],
+      { ...rest, NODE_ENV: 'test' });
+
+    assert.equal(result.status, 78, `expected EX_CONFIG (78); stderr:\n${result.stderr}`);
+    assert.match(result.stderr, /refused: DATABASE_URL is not set/);
+    assert.match(result.stderr, /--local/);
+    assert.ok(!/ECONNREFUSED|does not exist|password authentication/.test(result.stderr),
+      'no database connection attempt of any kind — the refusal is pre-connection');
+  });
+
+  it('own case: --database still works with DATABASE_URL unset (unaffected by the new refusal)', () => {
+    const { DATABASE_URL: _u, DATABASE_SYSTEM_URL: _s, ...rest } = process.env;
+    const result = runTenantSettingsRaw(
+      ['--slug', 'shop', '--operator', 'dina', '--consent-mode', 'single',
+       '--database', 'swenlly_local_dev_db_that_does_not_exist'],
+      { ...rest, PGHOST, PGPORT, NODE_ENV: 'test' });
+
+    assert.notEqual(result.status, 78, 'must not be refused for the RT4-09 reason — --database is an explicit opt-in');
+    assert.match(result.stdout, /resolved database target: swenlly_local_dev_db_that_does_not_exist@/);
   });
 });

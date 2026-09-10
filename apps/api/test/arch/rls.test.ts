@@ -68,6 +68,36 @@ describe('arch: row-level security coverage', () => {
     assert.match(p.qual, /app_current_tenant\(\)/);
   });
 
+  it('users has RLS enabled AND forced (RT4-05: it carries no tenant_id, so the generic ' +
+     'tenant_id-driven loop above never sees it)', async () => {
+    const r = (await db.query(`
+      SELECT relrowsecurity AS enabled, relforcerowsecurity AS forced FROM pg_class
+       WHERE oid='users'::regclass`)).rows[0] as { enabled: boolean; forced: boolean };
+    assert.ok(r.enabled && r.forced,
+      'users must have RLS ENABLED and FORCED — round 7A left it un-FORCEd, which is exactly '
+      + 'what let swenlly_owner read the whole table unconditionally (RT4-05)');
+  });
+
+  it('tenant_members: swenlly_app has no INSERT (RT4-05 — no invite route exists yet), and its ' +
+     'tenant_isolation WITH CHECK requires the acting user to already be an owner', async () => {
+    const hasInsert = (await db.query(
+      `SELECT has_table_privilege('swenlly_app','tenant_members','INSERT') AS ok`))
+      .rows[0] as { ok: boolean };
+    assert.equal(hasInsert.ok, false,
+      'swenlly_app must not hold INSERT on tenant_members until an invite route exists (RT4-05)');
+
+    const p = (await db.query(
+      `SELECT with_check AS withcheck FROM pg_policies
+        WHERE tablename='tenant_members' AND policyname='tenant_isolation'`))
+      .rows[0] as { withcheck: string };
+    assert.match(p.withcheck, /app_current_user\(\)/,
+      'tenant_members.tenant_isolation WITH CHECK must consult app_current_user() — a bare '
+      + 'tenant_id check is what RT4-05 found self-authorizing');
+    assert.match(p.withcheck, /role\s*=\s*'owner'/,
+      "tenant_members.tenant_isolation WITH CHECK must require the acting membership's role to "
+      + "be 'owner', not just any existing membership");
+  });
+
   it('swenlly_app and swenlly_system are NOSUPERUSER and NOBYPASSRLS', async () => {
     const roles = (await db.query<{ rolname: string; rolsuper: boolean; rolbypassrls: boolean }>(`
       SELECT rolname, rolsuper, rolbypassrls FROM pg_roles

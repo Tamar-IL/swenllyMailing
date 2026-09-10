@@ -31,6 +31,10 @@
  *     `subscribers.status` and inserts a `suppressions` row; today it writes no `audit_log` row of
  *     its own), so `countHardBounces` was extracted out of `readActionStrip`'s inline query rather
  *     than duplicating it — see that function's own comment in `home.ts`.
+ *   - `releasedByOperator` (RT4-08, fix round 7B) — `count(*)` over `consent_records` where
+ *     `trust_basis = 'operator_release'` and `released_at` falls in the window (migration 0161).
+ *     Own line, deliberately never folded into `newlyActive`: an operator override is never
+ *     counted as an ordinary DMARC-verified confirm — see `compose.ts#releasedByOperatorLine`.
  *
  * THE FIX (RT3-07, `docs/review/28-red-team-pass3.md`; `docs/design/13-orchestrator-decisions.md`
  * Round 11): the PREVIOUS shape paged `readFeed` newest-first with a hard cap (`MAX_FEED_PAGES` ×
@@ -135,6 +139,20 @@ export async function readDigestInput(
 
   const newlyBounced = await countHardBounces(tx, window.start, window.end);
 
+  // RT4-08 (AI Red Team pass 4, fix round 7B; see DigestInput.releasedByOperator's own comment).
+  // The RT3-02 coordination seam this was waiting on landed three migrations before this file's
+  // OWN fix round did (`consent_records.trust_basis`, migration 0161) — CLAUDE.md §3, "implemented
+  // is not wired... applies to values, not just functions": the column existed, nothing read it.
+  // Windowed on `released_at` (NOT NULL whenever trust_basis = 'operator_release' — migration
+  // 0161's own `consent_records_operator_release_has_actor` CHECK), matching every other metric
+  // in this file being scoped to the SAME window rather than a lifetime total.
+  const releasedRow = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM consent_records
+      WHERE trust_basis = 'operator_release'
+        AND released_at >= $1 AND released_at < $2`,
+    [window.start, window.end]);
+  const releasedByOperator = Number(releasedRow.rows[0]?.n ?? 0);
+
   const { date: windowEndDate, time: windowEndTime } = formatIsraeliDateTime(window.end);
 
   return {
@@ -146,9 +164,7 @@ export async function readDigestInput(
     filesRequested: inWindow.length,
     filesPendingConfirmation,
     quarantined, rateLimited,
-    // RT3-02 coordination seam (fix round 6B item 3; see DigestInput.releasedByOperator's own
-    // comment) — 0 until trust-safety's `trust_basis` column exists for this file to count from.
-    releasedByOperator: 0,
+    releasedByOperator,
     homeUrl,
   };
 }

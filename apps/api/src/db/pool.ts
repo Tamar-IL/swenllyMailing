@@ -9,6 +9,14 @@
  *
  * SET LOCAL is transaction-scoped, so the setting cannot leak across a pooled connection.
  * tenantId is bound as a PARAMETER via set_config, never interpolated into SQL.
+ *
+ * RT4-05 (fix round 7B, migration 0200): `withTenant` takes an OPTIONAL third `actingUserId`,
+ * set the identical way as `tenantId` (`SET LOCAL app.user_id`, read back by the new
+ * `app_current_user()`). Additive on purpose — every existing two-argument call site (provisioning,
+ * scheduled sweeps, every test with no session in play) is unchanged and simply leaves
+ * `app_current_user()` NULL for that transaction, exactly like `app_current_tenant()` already
+ * behaves for a transaction that never set it. `http/kernel.ts`'s one request-dispatch call site
+ * is the only caller that passes it, from the resolved session's `principal.user.id`.
  */
 import pg from 'pg';
 
@@ -27,7 +35,9 @@ export type DbConfig = {
 };
 
 export type Db = {
-  withTenant: <T>(tenantId: string, fn: (tx: Tx) => Promise<T>) => Promise<T>;
+  withTenant: <T>(
+    tenantId: string, fn: (tx: Tx) => Promise<T>, actingUserId?: string | null,
+  ) => Promise<T>;
   withSystem: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>;
   /**
    * S-7 (critic, `docs/review/25-critic.md`): a trivial query against the APP pool, with no
@@ -77,11 +87,20 @@ export function createDb(config: DbConfig): Db {
   }
 
   return {
-    withTenant: (tenantId, fn) => {
+    withTenant: (tenantId, fn, actingUserId) => {
       // A malformed tenant id must fail here, loudly, not inside a policy comparison.
       if (!UUID.test(tenantId)) throw new Error('withTenant: tenantId must be a uuid');
+      if (actingUserId != null && !UUID.test(actingUserId)) {
+        throw new Error('withTenant: actingUserId must be a uuid');
+      }
       return inTransaction(appPool, async (c) => {
         await c.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
+        // RT4-05 (0200): set only when the caller has one — omitted, app_current_user() reads
+        // back NULL for this transaction, same as app_current_tenant() would for a caller that
+        // never set the tenant GUC either.
+        if (actingUserId != null) {
+          await c.query('SELECT set_config($1, $2, true)', ['app.user_id', actingUserId]);
+        }
         if (config.statementTimeoutMs) {
           await c.query(`SET LOCAL statement_timeout = ${Number(config.statementTimeoutMs)}`);
         }

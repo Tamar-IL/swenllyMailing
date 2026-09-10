@@ -34,9 +34,10 @@
  * slug, invalid value, or — matching `create-tenant.ts`'s N-6 fix — `--database` alongside a
  * live provider).
  */
-import { loadConfig, parseConfig, isAnyProviderLive } from '../apps/api/src/config.ts';
+import { isAnyProviderLive } from '../apps/api/src/config.ts';
 import { createDb } from '../apps/api/src/db/pool.ts';
 import { audit } from '../apps/api/src/domain/audit/log.ts';
+import { resolveDbTarget, DatabaseTargetRefusedError } from './lib/dbTarget.ts';
 
 const arg = (name: string, fallback?: string): string | undefined => {
   const index = process.argv.indexOf(`--${name}`);
@@ -80,24 +81,31 @@ async function main(): Promise<void> {
   }
   const requesterPolicy = requesterPolicyArg as 'confirm' | 'allow' | undefined;
 
-  // Same local-dev-convenience shape as `create-tenant.ts` (PGHOST/PGPORT/--database), and the
-  // SAME N-6 fix: --database is a local-dev convenience only and must never combine with a live
-  // provider — see that script's header for the exact hazard this refuses.
+  // Same local-dev-convenience shape as `create-tenant.ts` (PGHOST/PGPORT/--database/--local),
+  // and the SAME N-6 fix: --database is a local-dev convenience only and must never combine with
+  // a live provider — see that script's header for the exact hazard this refuses.
+  //
+  // RT4-09 (fix round 7B, `docs/review/31-red-team-pass4.md`): DATABASE_URL being merely UNSET is
+  // no longer read as permission to fall back to the local convenience — reproduced live during
+  // that pass against the SHARED DEV DATABASE (`unknown_requester_policy` flipped from `confirm`
+  // to `allow` by a shell that had simply forgotten to export DATABASE_URL). `--local` is the
+  // explicit opt-in that convenience now requires — see `scripts/lib/dbTarget.ts`.
   const explicitDatabase = arg('database');
-  const usingLocalConvenience = explicitDatabase !== undefined || !process.env['DATABASE_URL'];
-  const config = usingLocalConvenience
-    ? (() => {
-        const database = explicitDatabase ?? 'swenlly';
-        const host = process.env['PGHOST'] ?? '/tmp/pgsock';
-        const port = process.env['PGPORT'] ?? '55432';
-        const url = (role: string) => `postgres://${role}@/${database}?host=${encodeURIComponent(host)}&port=${port}`;
-        return parseConfig({
-          ...process.env,
-          DATABASE_URL: url('swenlly_app'),
-          DATABASE_SYSTEM_URL: url('swenlly_system'),
-        });
-      })()
-    : loadConfig();
+  const local = process.argv.includes('--local');
+  let resolved;
+  try {
+    resolved = resolveDbTarget({ explicitDatabase, local });
+  } catch (err) {
+    if (err instanceof DatabaseTargetRefusedError) {
+      process.stderr.write(`refused: ${err.message}\n`);
+      process.exit(78); // EX_CONFIG
+      return;
+    }
+    throw err;
+  }
+  const { config, description: resolvedDatabaseTarget } = resolved;
+  // Printed BEFORE anything runs (RT4-09: "print the resolved target before acting").
+  process.stdout.write(`resolved database target: ${resolvedDatabaseTarget}\n`);
 
   if (explicitDatabase !== undefined && isAnyProviderLive(config.providers)) {
     process.stderr.write(
@@ -156,7 +164,10 @@ async function main(): Promise<void> {
       await audit(tx, {
         tenantId: row.id, action: 'tenant.settings_changed_by_operator', decision: 'accepted',
         actorType: 'system', actorEmail: null,
-        detail: { operator, changes },
+        // RT4-09: `resolvedDatabaseTarget` is a sibling of `changes`, never merged into it — the
+        // existing "audited with actor = the operator STRING" test asserts `detail['changes']`
+        // by deepEqual, and that assertion is unaffected by an additional sibling key.
+        detail: { operator, changes, resolvedDatabaseTarget },
       });
 
       process.stdout.write(`tenant ${slug}: updated by ${operator}\n`);

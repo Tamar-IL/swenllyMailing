@@ -21,7 +21,7 @@ import { sendBroadcastHandler } from './jobs/handlers/sendBroadcast.ts';
 import { applyDeliveryEventHandler } from './jobs/handlers/applyDeliveryEvent.ts';
 import {
   purgeJobsHandler, purgeOutboundSendsHandler, purgePendingSubscribersHandler,
-  purgeRawInboundHandler, purgeWebhookNoncesHandler,
+  purgeRateCountersHandler, purgeRawInboundHandler, purgeWebhookNoncesHandler,
 } from './jobs/handlers/purge.ts';
 import { deliverFileHandler } from './jobs/handlers/deliverFile.ts';
 import { laneCanaryHandler } from './jobs/handlers/laneCanary.ts';
@@ -172,6 +172,11 @@ export function createApp(options: CreateAppOptions): App {
     purge_jobs: purgeJobsHandler({
       db, logger, clock, ttlDays: config.limits.jobsTtlDays, purgeIntervalMs: config.worker.purgeIntervalMs,
     }),
+    // RT4-07 (fix round 7B): rate_counters retention — migration 0009 defined the sweep,
+    // nothing scheduled it until now.
+    purge_rate_counters: purgeRateCountersHandler({
+      db, logger, clock, ttlHours: config.limits.rateCountersTtlHours,
+    }),
     // S-6 (critic) / advisor memo §5: the delivery-lane canary.
     lane_canary: laneCanaryHandler({
       db, clock, logger,
@@ -212,6 +217,9 @@ export function createApp(options: CreateAppOptions): App {
     purgeKinds: [
       'purge_pending_subscribers', 'purge_raw_inbound', 'purge_webhook_nonces', 'purge_outbound_sends',
       'purge_jobs',
+      // RT4-07 (fix round 7B): the fifth (sixth, with purge_jobs) kind — was defined in SQL
+      // since migration 0009 and scheduled by nothing; see `jobs/handlers/purge.ts`'s own comment.
+      'purge_rate_counters',
     ],
     // D9: same tick-driven-scheduler shape as the purge kinds above, but per-tenant local-hour
     // scheduling needs its own decision function rather than a shared window index — see

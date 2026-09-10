@@ -31,10 +31,10 @@
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { clusterIsUp } from '../../../../../apps/api/test/helpers/db.ts';
-import { createTenant, createTestApp, type TestApp, type TestTenant } from '../../../../../apps/api/test/helpers/app.ts';
-import { deliverInbound } from '../../../../../apps/api/test/helpers/inbound.ts';
-import { scenarios } from '../../../../../apps/api/src/adapters/fakes/scenarios.ts';
+import { clusterIsUp } from '../helpers/db.ts';
+import { createTenant, createTestApp, type TestApp, type TestTenant } from '../helpers/app.ts';
+import { deliverInbound } from '../helpers/inbound.ts';
+import { scenarios } from '../../src/adapters/fakes/scenarios.ts';
 
 const THRESHOLD = 2;          // so 10x is reachable inside one test
 const FLOOD = 40;             // 20x the threshold

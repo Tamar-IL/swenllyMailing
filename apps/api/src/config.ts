@@ -267,6 +267,16 @@ export const envSchema = z.object({
   JOBS_TTL_DAYS: int(30),
 
   /**
+   * RT4-07 (fix round 7B, `docs/review/31-red-team-pass4.md`): `rate_counters` retention.
+   * `checkPreAuthRate`'s fixed HOURLY window (`rateGate.ts`) is the longest-lived window any
+   * scope in this schema uses, so 2h is comfortably past every live window's own close — never
+   * purging a counter still being incremented — while still bounding the unauthenticated,
+   * attacker-chosen-domain growth `purge_old_rate_counters` (migration 0009) was defined for and
+   * nothing scheduled (migration 0140's own header disclosed this explicitly).
+   */
+  RATE_COUNTERS_TTL_HOURS: int(2),
+
+  /**
    * AppSec L-3 (`docs/review/20-appsec.md`): "no explicit per-tenant storage quota on file
    * uploads... an authenticated-but-malicious tenant owner can upload an unbounded number of
    * files and fill the shared blob store". 2 GiB: generous for the Haredi small-business/kehilla
@@ -396,6 +406,7 @@ export type Config = Readonly<{
     outboundSendsTtlDays: number;
     consentRetentionYears: number;
     jobsTtlDays: number;
+    rateCountersTtlHours: number;
     uploadQuotaBytesPerTenant: number;
     uploadMaxFilesPerTenant: number;
   };
@@ -782,6 +793,7 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
       outboundSendsTtlDays: e.OUTBOUND_SENDS_TTL_DAYS,
       consentRetentionYears: e.CONSENT_EVIDENCE_RETENTION_YEARS,
       jobsTtlDays: e.JOBS_TTL_DAYS,
+      rateCountersTtlHours: e.RATE_COUNTERS_TTL_HOURS,
       uploadQuotaBytesPerTenant: e.UPLOAD_QUOTA_BYTES_PER_TENANT,
       uploadMaxFilesPerTenant: e.UPLOAD_MAX_FILES_PER_TENANT,
     },

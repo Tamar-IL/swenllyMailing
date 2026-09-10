@@ -243,27 +243,31 @@ export async function confirmPasswordReset(
 /**
  * Provisioning helper: create the owner account for a tenant. Used by the dev seed and by tests.
  *
- * TWO pools, deliberately, because the grants say so: `users` is a GLOBAL table only
- * `swenlly_system` may write, while `tenant_members` is dual-scope and only `swenlly_app` holds
- * INSERT on it (rls.sql). The membership therefore has to be written inside `withTenant()`. That
- * is not a wart — it is the boundary doing its job: the pre-resolution role can mint an identity
- * but cannot attach it to a tenant, and the tenant-bound role can attach a member but only to
- * the tenant it is already scoped to.
+ * ONE pool, `swenlly_system` (RT4-05, fix round 7B — previously two): `users` is a GLOBAL table
+ * only `swenlly_system` may write, and `tenant_members` used to be written via `withTenant()`
+ * because `swenlly_app` held INSERT on it. `swenlly_app`'s INSERT is now revoked (`rls.sql`)
+ * pending an actual invite route, and `tenant_isolation`'s WITH CHECK for the ones that remain
+ * requires the ACTING USER to already be an owner of the target tenant — which the very first
+ * membership row for a brand-new tenant, by definition, cannot satisfy (there is no owner yet to
+ * satisfy it against). `swenlly_system`'s `system_access` policy (DUAL-class, USING/WITH CHECK
+ * true) has no such requirement, matching how tenant creation itself already runs on this pool —
+ * provisioning is a PLATFORM operation, not a tenant one, same reasoning `rls.sql`'s own comment
+ * gives for `tenants`/`storage_accounts`.
  */
 export async function createOwnerUser(
   db: Db, input: { tenantId: string; email: string; displayName: string; password: string },
 ): Promise<string> {
   const passwordHash = await hashPassword(input.password);
-  const userId = await db.withSystem(async (tx) => {
+  return db.withSystem(async (tx) => {
     const r = await tx.query<{ id: string }>(
       `INSERT INTO users (email, password_hash, display_name) VALUES ($1::citext,$2,$3)
        ON CONFLICT (email) DO UPDATE SET password_hash = excluded.password_hash
        RETURNING id`,
       [input.email, passwordHash, input.displayName]);
-    return r.rows[0]!.id;
+    const userId = r.rows[0]!.id;
+    await tx.query(
+      `INSERT INTO tenant_members (tenant_id, user_id, role) VALUES ($1,$2,'owner')
+       ON CONFLICT DO NOTHING`, [input.tenantId, userId]);
+    return userId;
   });
-  await db.withTenant(input.tenantId, (tx) => tx.query(
-    `INSERT INTO tenant_members (tenant_id, user_id, role) VALUES ($1,$2,'owner')
-     ON CONFLICT DO NOTHING`, [input.tenantId, userId]));
-  return userId;
 }

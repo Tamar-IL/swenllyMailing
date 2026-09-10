@@ -99,16 +99,13 @@ export type DigestInput = {
    *  "inbound anomalies" per the brief, distinct from an auth-failure quarantine. */
   rateLimited: number;
   /**
-   * COORDINATION SEAM (RT3-02, `docs/review/28-red-team-pass3.md`; fix round 6B item 3). Once
-   * trust-safety's `trust_basis` column lands on `consent_records`/`file_requests` and
-   * `operator_release` becomes its own `auth_verdict` (Round 11's RT3-02 decision), this becomes
-   * a real count of subscribers/file-requests activated via an OPERATOR override within this
-   * window — reported on its OWN line, deliberately never folded into `newlyActive`, so a
-   * released message is never silently counted as an ordinary DMARC-verified confirm (the exact
-   * laundering RT3-02 found). Typed and wired end to end (`read.ts` sets it, `composeDigest`
-   * below renders it when non-zero) but genuinely `0` today: no `trust_basis` column exists yet
-   * for `read.ts` to count from. Not a TODO comment standing in for code — real code that
-   * currently has nothing to count. */
+   * RT3-02 (`docs/review/28-red-team-pass3.md`) / RT4-08 (fix round 7B, `docs/review/
+   * 31-red-team-pass4.md`): a real count of subscribers activated via an OPERATOR override
+   * (`trust_basis = 'operator_release'`, migration 0161) within this window — `read.ts`'s own
+   * comment has the exact query. Reported on its OWN line, deliberately never folded into
+   * `newlyActive`, so a released message is never silently counted as an ordinary DMARC-verified
+   * confirm (the exact laundering RT3-02 found). RT4-08 closed the gap between "wired" and
+   * "flowing": the column existed three migrations before this field started reading it. */
   releasedByOperator: number;
   /** `config.appBaseUrl`, scheme stripped (`https://app.swenlly.test` -> `app.swenlly.test`) plus
    *  `/home` — computed by the caller, because a scheme WOULD trip `assertTemplateRules`'s A9 link

@@ -33,12 +33,18 @@ export async function seedTenant(db: Db, slug: string, storageAccountId: string)
     const u = await tx.query<{ id: string }>(
       `INSERT INTO users (email, password_hash, display_name) VALUES ($1,'argon2id$fake',$2) RETURNING id`,
       [`owner@${slug}.example`, `${slug} owner`]);
+    // RT4-05 (fix round 7B): the FIRST membership row for a brand-new tenant, same reasoning as
+    // `domain/auth/login.ts#createOwnerUser` — `swenlly_app`'s INSERT on `tenant_members` is
+    // revoked, and the owner-only WITH CHECK the remaining grant carries has no pre-existing
+    // owner to satisfy for a tenant that was just created in this same transaction. Written on
+    // the system pool, alongside the tenant/user rows it depends on, rather than in the
+    // `withTenant` block below.
+    await tx.query(`INSERT INTO tenant_members (tenant_id, user_id, role) VALUES ($1,$2,'owner')`,
+      [t.rows[0]!.id, u.rows[0]!.id]);
     return { tenantId: t.rows[0]!.id, userId: u.rows[0]!.id };
   });
 
   return db.withTenant(tenantId, async (tx) => {
-    await tx.query(`INSERT INTO tenant_members (tenant_id, user_id, role) VALUES ($1,$2,'owner')`,
-      [tenantId, userId]);
 
     const activeEmails = [`a1@${slug}.example`, `a2@${slug}.example`];
     const activeIds: string[] = [];

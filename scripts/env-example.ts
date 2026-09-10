@@ -122,12 +122,14 @@ const ENTRIES: Entry[] = [
   { key: 'WORKER_BATCH_SIZE', section: 'worker', comment: 'how many jobs one tick claims' },
   { key: 'WORKER_IDLE_MS', comment: 'how long the worker sleeps between empty ticks' },
   { key: 'JOB_STALE_AFTER_MS', comment: 'E2 — the job lease timeout; deliberately equals BROADCAST_STALE_SENDING_MINUTES (the same worst case)' },
-  { key: 'PURGE_INTERVAL_MS', comment: 'C-2 — how often the worker\'s own tick enqueues the four retention purge kinds' },
+  { key: 'PURGE_INTERVAL_MS', comment: 'C-2 — how often the worker\'s own tick enqueues the six retention purge kinds' },
   { key: 'WORKER_LIVENESS_FILE_PATH', comment: 'should-fix 2 — touched on every completed tick; the Dockerfile healthcheck reads this for ROLE=worker, which has no HTTP listener to ask' },
   { key: 'DIGEST_CHECK_INTERVAL_MS', comment: 'D9 — how often the worker\'s own tick checks which tenants are due for today\'s owner digest' },
 
   { key: 'OUTBOUND_SENDS_TTL_DAYS', section: 'send-log retention', comment: 'E4 — the AC-S4 send-log evidence window; a row never purges while a live consent record for that address exists' },
   { key: 'JOBS_TTL_DAYS', section: 'jobs-table retention', comment: 'fix-round-4 follow-up — terminal (done/dead) job rows older than this purge; a window-* row is protected until its window can never be recomputed (migration 0100)' },
+
+  { key: 'RATE_COUNTERS_TTL_HOURS', section: 'rate-counter retention (RT4-07, fix round 7B)', comment: 'longer than checkPreAuthRate\'s fixed-hour window (rateGate.ts), so a live counter never purges mid-window; migration 0009 defined the sweep, this schedules it' },
 
   { key: 'UPLOAD_QUOTA_BYTES_PER_TENANT', section: 'per-tenant upload quota (AppSec L-3)', comment: 'total bytes across a tenant\'s active files before POST /api/files answers 413' },
   { key: 'UPLOAD_MAX_FILES_PER_TENANT', comment: 'file COUNT ceiling, independent of bytes — before POST /api/files answers 409' },

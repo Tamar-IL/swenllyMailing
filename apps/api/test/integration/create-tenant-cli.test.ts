@@ -66,9 +66,10 @@ describe('N-6 (CLI): create-tenant.ts refuses --database alongside a live provid
 
   it('own case: the SAME live provider with NO --database (the ordinary real-deployment shape) is not refused by this check', () => {
     // DATABASE_URL/DATABASE_SYSTEM_URL are deliberately still absent, and no PGHOST/PGPORT either
-    // — so this run WILL fail, but it must fail on missing database config (loadConfig's own
-    // schema requirement), never on the --database/live-provider message. Proves the fix is
-    // specific to the `--database` flag, not a blanket "no live provider may ever run this CLI".
+    // — so this run WILL fail, but on RT4-09's refusal (DATABASE_URL unset, no --local), never on
+    // the --database/live-provider message. Proves the N-6 fix above is specific to the
+    // `--database` flag, not a blanket "no live provider may ever run this CLI" — see the RT4-09
+    // describe block below for that refusal pinned on its own terms.
     const result = runCreateTenant([
       '--slug', 'cishop', '--name', 'CI Shop', '--owner-email', 'owner@ci.example',
       '--owner-password', 'a-strong-password-123',
@@ -91,5 +92,35 @@ describe('N-6 (CLI): create-tenant.ts refuses --database alongside a live provid
     // far enough to attempt a real (failing, since the database does not exist) connection,
     // proving the refusal above is genuinely conditioned on liveness, not on --database alone.
     assert.notEqual(result.status, 65, 'must not be refused for the --database/live-provider reason');
+  });
+});
+
+describe('RT4-09 (CLI): create-tenant.ts refuses to guess the database', () => {
+  it('DATABASE_URL unset, no --local, no --database: refused before any connection is attempted', () => {
+    const { DATABASE_URL: _u, DATABASE_SYSTEM_URL: _s, ...rest } = process.env;
+    const result = runCreateTenant([
+      '--slug', 'cishop', '--name', 'CI Shop', '--owner-email', 'owner@ci.example',
+      '--owner-password', 'a-strong-password-123',
+    ], { ...rest, NODE_ENV: 'test' });
+
+    assert.equal(result.status, 78, `expected EX_CONFIG (78); stderr:\n${result.stderr}`);
+    assert.match(result.stderr, /refused: DATABASE_URL is not set/);
+    assert.match(result.stderr, /--local/);
+    // Same "never touched the database" proof N-6's own test above makes for its refusal.
+    assert.ok(!/ECONNREFUSED|does not exist|password authentication/.test(result.stderr),
+      'no database connection attempt of any kind — the refusal is pre-connection');
+  });
+
+  it('own case: --database still works with DATABASE_URL unset (unaffected by the new refusal)', () => {
+    const { DATABASE_URL: _u, DATABASE_SYSTEM_URL: _s, ...rest } = process.env;
+    const result = runCreateTenant([
+      '--slug', 'cishop', '--name', 'CI Shop', '--owner-email', 'owner@ci.example',
+      '--owner-password', 'a-strong-password-123',
+      '--database', 'swenlly_local_dev_db_that_does_not_exist',
+    ], { ...rest, NODE_ENV: 'test' });
+
+    assert.notEqual(result.status, 78, 'must not be refused for the RT4-09 reason — --database is an explicit opt-in');
+    // Proceeds far enough to print the resolved target and then fail on the nonexistent database.
+    assert.match(result.stdout, /resolved database target: swenlly_local_dev_db_that_does_not_exist@/);
   });
 });

@@ -339,6 +339,22 @@
   font-weight:var(--fw-semibold); }
 .verdict__fail{ display:inline-flex; align-items:center; gap:4px; color:var(--c-danger);
   font-weight:var(--fw-semibold); }
+/* An operator-released record (RT3-02/RT3-03): NEVER green, never the danger red either — the
+   same violet family `נחסם` uses (visual §2.4), because this is a distinct machine state, not a
+   pass and not a failure being flagged for action. */
+.verdict--released{ flex-wrap:wrap; row-gap:2px; }
+.verdict__released{ display:inline-flex; align-items:center; gap:4px;
+  color:var(--st-quarantined-text); font-weight:var(--fw-semibold); }
+.verdict__actual{ font-size:var(--fs-200); color:var(--text-secondary); }
+
+.certificate__release-notice{
+  background:var(--st-quarantined-bg); border:1px solid var(--st-quarantined-border);
+  border-radius:var(--radius-sm); padding:var(--sp-4);
+  display:flex; flex-direction:column; gap:var(--sp-3);
+}
+.certificate__release-notice-title{ margin:0; font-weight:var(--fw-semibold);
+  color:var(--st-quarantined-text); display:flex; align-items:center; gap:var(--sp-2); }
+.certificate__release-notice-body{ margin:0; font-size:var(--fs-300); color:var(--text-secondary); }
 .verdict__help{ background:none; border:none; color:var(--text-muted); cursor:pointer; padding:0; }
 .verdict__tooltip{
   position:absolute; inset-block-start:100%; inset-inline-start:0; z-index:5;
@@ -662,6 +678,56 @@
 .address-list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column;
   gap:var(--sp-3); }
 .address-list__purpose{ display:block; font-size:var(--fs-200); color:var(--text-secondary); }
+
+/* ---------- release / dismiss / bulk release (RT3-03) ----------------------------------- */
+
+.release-explainer{ display:flex; flex-direction:column; gap:var(--sp-4);
+  max-inline-size:var(--measure-notice); }
+.release-explainer__title{ font-size:var(--fs-300); font-weight:var(--fw-semibold); margin:0 0 var(--sp-1); }
+.release-explainer__list{ margin:0; padding-inline-start:var(--sp-5); display:flex;
+  flex-direction:column; gap:4px; font-size:var(--fs-300); color:var(--text-secondary); }
+
+/* The row's own outcome, rendered in the violet family — the same one `נחסם` uses — because this
+   is still a fact about a quarantined row, not a success or a failure being flagged. */
+.quarantine-disposition{ font-size:var(--fs-200); color:var(--st-quarantined-text); margin:0; }
+
+.bulk-result{ display:flex; flex-direction:column; gap:var(--sp-3); }
+.bulk-result__capped{ color:var(--c-warning); font-weight:var(--fw-semibold); }
+.bulk-result__rows{ list-style:none; margin:0; padding:0; max-block-size:220px; overflow-y:auto;
+  display:flex; flex-direction:column; gap:4px; font-size:var(--fs-200); color:var(--text-secondary); }
+
+/* ---------- diagnostics (S-3 item 1 / RT3-01 / N-2) --------------------------------------- */
+
+.diagnostics{ display:flex; flex-direction:column; gap:var(--sp-4);
+  max-inline-size:var(--measure-cert); }
+.diagnostics__configured{ font-size:var(--fs-300); font-weight:var(--fw-semibold); margin:0; }
+.diagnostics__warning{ font-size:var(--fs-300); color:var(--c-warning); margin:0; }
+
+/* The blocking-style alarm (visual §4.12's octagon + danger red) — the same weight as a blocking
+   lint item, because it gates a real decision the same way. */
+.diagnostics-alarm{ display:flex; gap:var(--sp-3); align-items:flex-start;
+  background:var(--c-danger-tint); border-radius:var(--radius-sm); padding:var(--sp-4); }
+.diagnostics-alarm svg{ color:var(--c-danger); flex:0 0 auto; margin-block-start:2px; }
+.diagnostics-alarm__title{ margin:0; font-weight:var(--fw-semibold); color:var(--c-danger); }
+.diagnostics-alarm__body{ margin:var(--sp-1) 0 0; font-size:var(--fs-300); color:var(--text-secondary); }
+
+.diagnostics__section{ display:flex; flex-direction:column; gap:var(--sp-2);
+  padding:var(--sp-4); border-radius:var(--radius-sm); background:var(--bg-surface);
+  border:1px solid var(--border-subtle); }
+.diagnostics__section h4{ margin:0; font-size:var(--fs-400); font-weight:var(--fw-semibold); }
+.diagnostics__section-note{ margin:0; font-size:var(--fs-200); color:var(--text-secondary); }
+/* The untrusted section is ALSO visually distinct — never colour alone, but colour joins the
+   words ("לא מהימנים" in the heading text) rather than replacing them. */
+.diagnostics__section--untrusted{ border-color:var(--c-warning-border); background:var(--bg-sunken); }
+.diagnostics__list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column;
+  gap:var(--sp-2); }
+.diagnostics__row{ display:flex; flex-direction:column; gap:2px; font-size:var(--fs-300);
+  padding-block:var(--sp-1); border-block-end:1px solid var(--border-subtle); }
+.diagnostics__row:last-child{ border-block-end:none; }
+.diagnostics__meta{ font-size:var(--fs-200); color:var(--text-secondary); }
+.diagnostics__counts{ list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap;
+  gap:var(--sp-2) var(--sp-4); font-size:var(--fs-300); }
+.diagnostics__total{ font-size:var(--fs-300); font-weight:var(--fw-semibold); margin:0; }
 
 /* Dashed-border "drop zone": the one deliberate exception to §4.15's no-dashed-border rule
    (visual §4.15), because this IS the actual file uploader. */

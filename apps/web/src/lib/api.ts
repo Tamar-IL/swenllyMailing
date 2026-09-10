@@ -429,6 +429,91 @@ export type InboundData = {
   footnote: { droppedAtEntry: number; windowDays: number };
 };
 
+// ---------------------------------------------------------------------------------------------
+// Quarantine release / dismiss / bulk-release / diagnostics (RT3-03, fix round 6A) —
+// docs/32-api.md §8. Release is an AUDITED OPERATOR OVERRIDE (Round 11 RT3-03 product decision),
+// never a plain "trust this address" toggle — see `docs/design/13-orchestrator-decisions.md`.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The 200-body union `POST /api/inbound/quarantine/:id/release` returns. A purged body, an
+ * already-dismissed row, an address that no longer resolves, or an unknown id all arrive as a
+ * 409/404 `ApiError` instead (`docs/32-api.md` §8) — NOT part of this union.
+ *
+ * `detail` on `released` is one of `dispatch()`'s internal handler-result codes
+ * (`apps/api/src/domain/inbound/pipeline.ts`, e.g. `confirmation_queued`, `file_confirmed`,
+ * `already_active`) — a machine code, not a Hebrew sentence, and NOT documented in `docs/32-api.md`
+ * (a contract gap: its exact enumeration had to be read out of the handler source). The renderer
+ * maps the codes this build found and falls back to the raw string for anything unmapped, rather
+ * than swallowing an unrecognised result silently.
+ */
+export type QuarantineReleaseOutcome =
+  | { kind: 'released'; intent: string; detail: string }
+  | { kind: 'already_released'; releasedAt: string }
+  | { kind: 'rate_limited'; scopes: string[] };
+
+export type QuarantineDismissOutcome =
+  | { kind: 'dismissed' }
+  | { kind: 'already_dismissed' };
+
+/** One row of a bulk release's outcome — the SAME union a single `/release` call can produce,
+ * plus the dispositions that can only happen when a whole window is swept at once (a row already
+ * gone, or disposed of by someone else, between the eligibility scan and this row's turn). */
+export type BulkReleaseRowOutcome =
+  | QuarantineReleaseOutcome
+  | { kind: 'not_found' }
+  | { kind: 'body_purged' }
+  | { kind: 'already_dismissed' }
+  | { kind: 'address_no_longer_resolves' };
+
+/**
+ * `POST /api/inbound/quarantine/release` — RT3-03's bulk form, capped at `BULK_RELEASE_CAP` (200).
+ *
+ * `eligible` is NOT a true count beyond the cap: the server queries `LIMIT 201` to decide
+ * `capped` cheaply, so when `capped` is true `eligible` reads exactly 201 regardless of how many
+ * rows actually matched — never render it as an exact total in that case (§32-api.md §8's own
+ * "may exceed rows.length when the cap was hit" note, read precisely).
+ */
+export type BulkReleaseResult = {
+  eligible: number;
+  rows: { quarantineId: string; outcome: BulkReleaseRowOutcome }[];
+  capped: boolean;
+};
+
+/** `GET /api/inbound/diagnostics` — PROVIDER-sourced ids only; the trusted bucket. */
+export type AuthservIdProvenance = {
+  authservId: string;
+  source: 'provider_field' | 'provider_header';
+  messageCount: number;
+  distinctSenderDomains: number;
+  /**
+   * True only when EVERY `provider_field` message carrying this id was also accompanied by an
+   * agreeing `Authentication-Results` HEADER. `false` is the runbook §2 step (d) alarm — "field-only
+   * passes, no corroborating header ever" — and settles nothing by itself; only the live forged-
+   * header test (runbook §2 step (e)) can.
+   */
+  headerCorroborated: boolean;
+};
+
+/** The untrusted mirror — ids read back out of REJECTED sender text. Never provider evidence;
+ * the runbook says explicitly never to configure the trusted authserv id from this bucket. */
+export type ClaimedAuthservId = {
+  authservId: string;
+  messageCount: number;
+  distinctSenderDomains: number;
+};
+
+export type QuarantineDiagnostics = {
+  windowHours: number;
+  total: number;
+  /** Keyed by `would_have_been` (`pass`/`fail`/`absent`/`unparseable`/`injection_suspected`) or
+   * `'unknown'` for a row predating this diagnostic. */
+  counts: Record<string, number>;
+  observedAuthservIds: AuthservIdProvenance[];
+  claimedBySendersUntrusted: ClaimedAuthservId[];
+  configuredAuthservId: string;
+};
+
 export type SettingsView = {
   tenant: {
     id: string; slug: string; displayName: string; ownerEmail: string;

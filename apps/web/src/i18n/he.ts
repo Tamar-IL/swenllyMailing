@@ -300,6 +300,30 @@ export const subscriberDetail = {
   historyTitle: 'היסטוריה',
   historyEmpty: 'עוד לא קרה כלום עם הנרשם הזה.',
   singleOptInNote: 'ההרשמה בוצעה במצב אישור יחיד, ולכן אין תשובת אישור נפרדת.',
+
+  // RT3-02 (fix round 6A) / Round 11 RT3-03: an operator-released record. NEVER the verified
+  // badge, anywhere on the certificate — even on a leg whose own dmarc happens to read `pass`,
+  // because `trustBasis` is a per-RECORD fact (migration 0161's own comment): once any half of
+  // this record was admitted by an override, the certificate never again looks byte-identical to
+  // an ordinary verified consent — that is exactly the laundering RT3-02 found and closed.
+  releaseNoticeTitle: 'הרשומה הזו שוחררה ידנית מחסימה',
+  releaseNotice:
+    'הרשומה הזו לא אושרה באימות שולח (DMARC) רגיל. היא אושרה בעקבות שחרור ידני מחסימה — '
+    + 'פעולה מתועדת, ולא אימות זהות.',
+  releasedByLabel: 'שוחרר על ידי',
+  releasedAtLabel: 'שוחרר בתאריך',
+  releasedByYou: 'אתם',
+  releasedByOther: 'מפעיל אחר',
+  // The badge that replaces `verified`/`notVerified` on a released record — never green, never
+  // the word "עבר" on its own.
+  notVerifiedReleased: 'לא אומת — שוחרר ידנית',
+  // The REAL dmarc verdict, shown honestly alongside the badge (docs/32-api.md §8: "the real
+  // DMARC verdict (fail/absent)"), in the product's own closed vocabulary — never the raw code.
+  actualVerdictLabel: 'תוצאת אימות השולח בפועל',
+  dmarcResultWords: {
+    fail: 'נכשל', absent: 'לא נמצאה חתימה', pass: 'עבר (על אף זאת, הרשומה שוחררה ידנית)',
+    unparseable: 'לא ניתן לפענוח', injection_suspected: 'חשד להזרקה',
+  } as Record<string, string>,
 } as const;
 
 // ---------------------------------------------------------------------------------------------
@@ -517,11 +541,15 @@ export const inbound = {
     'כל אחד יכול לכתוב במייל שהוא מישהו אחר. לפני כל פעולה אנחנו בודקים מול הדומיין ששלח את '
     + 'ההודעה שהיא באמת נשלחה משם. אם הבדיקה לא עוברת — לא מבצעים כלום: לא מוסיפים לרשימה ולא '
     + 'שולחים קבצים. ההודעה נשמרת כאן בלבד.',
-  // §2.8's security-load-bearing rule, said out loud on the screen it governs.
+  // §2.8's security-load-bearing rule, said out loud on the screen it governs — AMENDED by the
+  // Round 11 RT3-03 product decision (docs/design/13-orchestrator-decisions.md): the cheap,
+  // silent "trust this address" toggle stays forbidden forever; what exists now is a SEPARATE,
+  // individually-audited override, shown as an override everywhere it leaves a trace — never as
+  // an ordinary approval. See docs/design/11-ux-flows.md §2.8's amended paragraph.
   quarantineNoApprove:
-    'אין כאן אפשרות "לאשר בכל זאת". הודעה שלא הצלחנו לאמת לא תופעל בשום מקרה.',
-  quarantineDelete: 'מחיקה',
-  quarantineReport: 'דיווח לתמיכה',
+    'אין כאן אפשרות "לסמוך על הכתובת" בלחיצה אחת שקטה — וזה לא ישתנה. מה שכן קיים הוא שחרור: '
+    + 'עקיפה נפרדת שמופעלת בכל הודעה לחוד, נרשמת בשמכם ובשעה שבה בוצעה, ותמיד מוצגת — כאן ובתעודת '
+    + 'ההסכמה — כעקיפה מתועדת, לא כאישור רגיל.',
   approveTitle: 'אני מכיר את הכתובת הזו — לאשר ולשלוח',
   approveRemember: 'ולזכור אותה לפעמים הבאות',
   approve: 'אישור ושליחה',
@@ -534,6 +562,167 @@ export const inbound = {
   footnoteHelp:
     'הודעות שהגיעו לכתובות שלכם ולא טופלו — למשל בגלל יותר מדי בקשות מאותה כתובת. '
     + 'הודעות שנדחו לפני שזוהתה הכתובת שלכם אינן מופיעות כאן, כי הן מעולם לא הגיעו אליכם.',
+
+  // -------------------------------------------------------------------------------------------
+  // Release / dismiss (RT3-03, fix round 6A; Round 11 RT3-03 product decision) — the two REAL
+  // actions on a quarantined row. Release is an AUDITED OPERATOR OVERRIDE, shown as one
+  // everywhere it leaves a trace (this screen, the certificate). Dismiss is the quiet path.
+  // -------------------------------------------------------------------------------------------
+  releaseAction: 'שחרור',
+  releaseTitle: 'שחרור ההודעה מהחסימה?',
+  releaseWhatTitle: 'מה הפעולה עושה',
+  releaseWhat:
+    'ההודעה תעבור עיבוד מחדש, כאשר בדיקת אימות השולח (מי באמת שלח את ההודעה) עקופה — באופן ידני, '
+    + 'על ידכם. הפעולה תירשם בשמכם ובשעה הנוכחית, ותוצג בתור עקיפה בכל מקום שבו היא משאירה עקבות.',
+  releaseWhatNotTitle: 'מה הפעולה לא עוקפת',
+  // Exactly the four things docs/32-api.md §8 / release.ts name — rendered as a real list so a
+  // test (and a worried owner) can point at each item separately.
+  releaseWhatNotItems: [
+    'מגבלות קצב השליחה — הודעה שחורגת מהמכסה עדיין תיחסם זמנית, גם בשחרור.',
+    'ההתאמה בין כתובת השולח לקובץ המבוקש (sender binding).',
+    'שלב האישור הנדרש לבקשה מכתובת לא מוכרת — מי שצריך להשיב "כן" עדיין יצטרך להשיב.',
+    'תוקף אסימון הקובץ — אסימון שפג או בוטל לא יעבוד בגלל השחרור.',
+  ],
+  releaseActorLine: 'הפעולה תירשם: {actor}, {when}.',
+  releaseConfirm: 'שחרור ההודעה',
+  releaseCancel: 'ביטול',
+  released: 'ההודעה שוחררה.',
+  releaseAlreadyReleased: 'ההודעה כבר שוחררה קודם, ב-{when}.',
+  releaseRateLimited: 'השחרור נחסם זמנית בגלל מגבלת קצב. אפשר לנסות שוב אחרי שהחסימה הזמנית תסתיים.',
+  releaseNotFound: 'לא מצאנו את ההודעה הזו — ייתכן שהיא כבר לא קיימת.',
+  releaseBodyPurged: 'תוכן ההודעה כבר נמחק לפי מדיניות השמירה, ולכן אי אפשר לשחרר אותה.',
+  releaseAlreadyDismissed: 'ההודעה כבר נדחתה קודם, ולא ניתן לשחרר אותה.',
+  releaseAddressNoLongerResolves:
+    'הכתובת שאליה הגיעה ההודעה כבר לא שייכת לחשבון הזה באותו אופן, ולכן אי אפשר לשחרר אותה.',
+  releaseGenericError: 'לא הצלחנו לשחרר את ההודעה. נסו שוב בעוד רגע.',
+  // The row's own "disposition and the resulting event" line, this session (see the frontend
+  // report on why this is LOCAL, session-only state).
+  releaseDisposition: 'שוחרר · {actor}, {when} · תוצאה: {detail}',
+
+  dismissAction: 'דחייה',
+  dismissTitle: 'דחיית ההודעה?',
+  dismissBody:
+    'ההודעה תיסגר בלי שום פעולה — לא תופעל, לא תעודכן שום רשימה. היא תישאר כאן ברישום, מסומנת '
+    + 'כנדחתה.',
+  dismissConfirm: 'דחייה',
+  dismissCancel: 'ביטול',
+  dismissed: 'ההודעה נדחתה. לא בוצעה שום פעולה.',
+  dismissAlreadyDismissed: 'ההודעה כבר נדחתה קודם.',
+  dismissAlreadyReleased: 'ההודעה כבר שוחררה קודם, ולא ניתן לדחות אותה.',
+  dismissNotFound: 'לא מצאנו את ההודעה הזו — ייתכן שהיא כבר לא קיימת.',
+  dismissGenericError: 'לא הצלחנו לדחות את ההודעה. נסו שוב בעוד רגע.',
+  dismissDisposition: 'נדחתה · {actor}, {when} · לא בוצעה שום פעולה',
+
+  // The internal handler-result codes `dispatch()` can return as `released.detail` — see
+  // api.ts's own comment on why this map exists and why an unmapped code still renders (as the
+  // raw code) rather than disappearing silently.
+  releaseDetailWords: {
+    confirmation_queued: 'נשלחה בקשת אישור הצטרפות',
+    activated_single_opt_in: 'הצטרף לרשימה (אישור יחיד)',
+    activated: 'ההצטרפות אושרה',
+    already_active: 'כבר היה ברשימה כפעיל',
+    suppressed: 'לא בוצעה פעולה — הכתובת חסומה משליחה',
+    clarification_queued: 'נשלחה הבהרה — התשובה לא הובנה',
+    clarification_suppressed: 'התשובה לא הובנה, וההבהרה נחסמה משליחה',
+    unknown_token: 'האסימון בכתובת לא נמצא',
+    wrong_sender: 'הכתובת ששלחה לא תואמת את האסימון',
+    unsubscribed: 'הוסר מהרשימה',
+    already_unsubscribed: 'כבר היה מוסר מהרשימה',
+    token_sender_mismatch: 'הכתובת ששלחה לא תואמת את אסימון ההסרה',
+    unknown_intent: 'לא זוהתה בקשה מובנת בהודעה',
+    queued: 'בקשת הקובץ התקבלה ונשלחה',
+    confirmation_pending: 'ממתין לאישור בקשה קודמת מאותה כתובת',
+    rejected: 'בקשת הקובץ נדחתה',
+    rejection_suppressed: 'בקשת הקובץ נדחתה, וההודעה על כך נחסמה משליחה',
+    file_confirmed: 'בקשת הקובץ אושרה ונשלחה',
+    file_already_resolved: 'בקשת הקובץ כבר טופלה קודם',
+    file_expired: 'בקשת הקובץ פגה',
+    file_wrong_sender: 'הכתובת ששלחה לא תואמת את בקשת הקובץ',
+    file_unreadable: 'לא הצלחנו לקרוא את תשובת האישור לבקשת הקובץ',
+  } as Record<string, string>,
+
+  // -------------------------------------------------------------------------------------------
+  // Bulk release — RT3-03 / S-3 gap 3. Behind a SECOND confirmation on top of the single-row one.
+  // -------------------------------------------------------------------------------------------
+  bulkReleaseAction: 'שחרור מרוכז',
+  bulkReleaseTitle: 'שחרור מרוכז של הודעות חסומות',
+  bulkReleaseIntro:
+    'הפעולה משחררת בבת אחת כל הודעה בחלון הזמן שנבחר שהבדיקה שלנו מעריכה שהייתה עוברת את אימות '
+    + 'השולח (would_have_been = pass) — הודעה שבאמת נכשלה באימות לא משוחררת בשום מקרה. כל הודעה '
+    + 'עוברת שוב, בנפרד, את כל שאר הבדיקות (קצב, התאמת קובץ, אישור מבקש לא מוכר), ונרשמת בנפרד '
+    + 'באותו אופן כמו שחרור בודד.',
+  bulkReleaseWindowLabel: 'טווח שעות אחורה',
+  bulkReleaseDomainLabel: 'דומיין השולח (לא חובה)',
+  bulkReleaseDomainHelp: 'משאירים ריק כדי לשחרר מכל הדומיינים בטווח הזמן שנבחר.',
+  bulkReleaseCap: 'עד 200 הודעות בכל הפעלה. אם יש יותר, אפשר להפעיל שוב.',
+  bulkReleaseAck:
+    'אני מבין/ה ששחרור הוא פעולת עקיפה שתירשם בשמי לכל הודעה בנפרד, ושהיא לא משנה את אופן בדיקת '
+    + 'אימות השולח להודעות הבאות.',
+  bulkReleaseContinue: 'המשך לאישור',
+  bulkReleaseBack: 'חזרה',
+  bulkReleaseReviewTitle: 'לאשר את השחרור המרוכז?',
+  bulkReleaseReviewWindow: 'טווח',
+  bulkReleaseReviewWindowValue: 'ב-{n} השעות האחרונות',
+  bulkReleaseReviewDomain: 'דומיין שולח',
+  bulkReleaseReviewDomainAll: 'הכול',
+  bulkReleaseReviewCap: 'תקרה',
+  bulkReleaseConfirm: 'אישור ושחרור',
+  bulkReleaseRunning: 'משחררים…',
+  bulkReleaseResultTitle: 'תוצאת השחרור המרוכז',
+  bulkReleaseSummary: 'שוחררו {released} מתוך {attempted} הודעות שנבדקו.',
+  bulkReleaseMoreEligible:
+    'נמצאו יותר מ-200 הודעות מתאימות בחלון הזמן הזה. הופעל שחרור על 200 הישנות ביותר. '
+    + 'אפשר להפעיל שוב כדי להמשיך בשאר.',
+  bulkReleaseNoneEligible: 'לא נמצאו הודעות שמתאימות לשחרור בחלון הזמן הזה.',
+  bulkReleaseFailed: 'לא הצלחנו להפעיל את השחרור המרוכז. נסו שוב בעוד רגע.',
+  bulkReleaseClose: 'סגירה',
+  bulkOutcomeWords: {
+    released: 'שוחררה', already_released: 'כבר הייתה משוחררת', already_dismissed: 'כבר נדחתה',
+    rate_limited: 'נחסמה זמנית — מגבלת קצב', not_found: 'לא נמצאה', body_purged: 'התוכן כבר נמחק',
+    address_no_longer_resolves: 'הכתובת כבר לא שייכת לחשבון',
+  } as Record<string, string>,
+
+  // -------------------------------------------------------------------------------------------
+  // Diagnostics — S-3 item 1 / RT3-01 / N-2. The bring-up bucket comparison for
+  // MAILGUN_INBOUND_AUTHSERV_ID, per docs/30-runbook.md §2 step 4.
+  // -------------------------------------------------------------------------------------------
+  diagnosticsTitle: 'אבחון זיהוי השולח (טכני)',
+  diagnosticsIntro:
+    'הכלי הזה משווה בין המזהה המוגדר במערכת לבין מה שבאמת הגיע מהספק, לפני שמפעילים אימות שולח '
+    + 'שמבוסס עליו. הוא נועד למי שמגדיר או בודק את החיבור, לא לשימוש יומיומי.',
+  diagnosticsWindowLabel: 'טווח (שעות אחורה)',
+  diagnosticsConfiguredLabel: 'המזהה המוגדר במערכת (MAILGUN_INBOUND_AUTHSERV_ID)',
+  diagnosticsTrustedTitle: 'מזהים שהתקבלו מהספק — מהימנים',
+  diagnosticsTrustedNote: 'אלה מזהים שהספק עצמו סימן על ההודעה, לא מה שהשולח טוען על עצמו.',
+  diagnosticsTrustedEmpty: 'לא התקבל אף מזהה מהספק בחלון הזמן הזה.',
+  diagnosticsUntrustedTitle: 'מזהים שנטענו בתוך הודעות שנדחו — לא מהימנים',
+  diagnosticsUntrustedNote:
+    'הרשימה הזו היא מה ששולחים לא מאומתים טענו על עצמם בתוך ההודעה שלהם. היא אף פעם לא ראיה '
+    + 'למקור האמיתי, ואסור להגדיר לפיה את המזהה במערכת — בכל כמות הודעות, ולו אחת.',
+  diagnosticsUntrustedEmpty: 'לא נרשמו טענות כאלה בחלון הזמן הזה.',
+  diagnosticsSourceWords: { provider_field: 'שדה מובנה מהספק', provider_header: 'כותרת מהספק' } as Record<string, string>,
+  diagnosticsMatches: '(תואם למזהה המוגדר)',
+  diagnosticsDiffers: '(שונה מהמזהה המוגדר)',
+  diagnosticsMessageCount: 'הודעות',
+  diagnosticsDomainCount: 'דומיינים שונים',
+  diagnosticsCorroborated: 'אומת גם בכותרת מלווה',
+  diagnosticsNotCorroborated: 'לא אומת בכותרת מלווה אף פעם',
+  // The N-2 alarm itself — surfaced in the visual system's BLOCKING style (red + octagon), the
+  // same weight as a blocking lint item, because it gates a real decision the same way.
+  diagnosticsAlarmTitle: 'התרעה: אין אף פעם כותרת מאמתת',
+  diagnosticsAlarm:
+    'לכל ההודעות עם המזהה הזה יש רק שדה מובנה, בלי כותרת Authentication-Results מלווה — בדיוק '
+    + 'הצורה שהמערכת לא יכולה להבדיל בין ספק אמיתי לשולח שהעתיק את השדה. לפני שמסתמכים על המזהה '
+    + 'הזה יש לבצע קודם את הבדיקה החיה במדריך התפעול, סעיף 2 שלב (ה) — ספירת הודעות בלבד לא מספיקה '
+    + 'ולא קובעת.',
+  diagnosticsConfiguredMismatch: 'אף אחד מהמזהים שהתקבלו מהספק לא תואם למזהה המוגדר.',
+  diagnosticsConfiguredNone: 'לא התקבל עדיין אף מזהה מהספק בחלון הזמן הזה.',
+  diagnosticsCountsTitle: 'התוצאות שהיו מתקבלות אילו האימות היה פעיל',
+  diagnosticsTotal: 'סה"כ הודעות בחלון',
+  diagnosticsWouldHaveBeen: {
+    pass: 'עוברת', fail: 'נכשלת', absent: 'בלי חתימה', unparseable: 'לא ניתנת לפענוח',
+    injection_suspected: 'חשד להזרקה', unknown: 'לא ידוע (מלפני התכונה)',
+  } as Record<string, string>,
 } as const;
 
 // ---------------------------------------------------------------------------------------------

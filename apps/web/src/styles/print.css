@@ -32,7 +32,7 @@
 
   /* 2. Everything is black on white. No tints, no shadows, no rounded chrome. */
   *{ box-shadow:none !important; background:transparent !important; color:#000 !important; }
-  .card,.certificate{ border:1pt solid #000 !important; border-radius:0 !important; }
+  .card,.certificate,.certificate__release-notice{ border:1pt solid #000 !important; border-radius:0 !important; }
 
   /* 3. Status chips: outline + glyph + word. The glyph is an inline SVG, so it prints; an icon
         font would not embed in the PDF (§7). */
@@ -40,7 +40,7 @@
          padding:1pt 4pt; border-radius:0; }
 
   /* 4. Evidence must not be split across a page break. */
-  .certificate,.quote-verbatim,.pairs__row,.paste-block{ break-inside:avoid; }
+  .certificate,.quote-verbatim,.pairs__row,.paste-block,.certificate__release-notice{ break-inside:avoid; }
   h1,h2,h3{ break-after:avoid; }
   p,li{ orphans:3; widows:3; }
   .quote-verbatim{ border:1pt solid #000 !important; overflow:visible !important;

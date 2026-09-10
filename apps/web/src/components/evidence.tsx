@@ -11,7 +11,7 @@ import { useState } from 'react';
 import { Machine, Prominent, Verbatim } from '../lib/bidi.tsx';
 import { CopyButton, Button, Loading, ErrorState } from './primitives.tsx';
 import { PairGrid, Pair } from './data.tsx';
-import { IconCheck, IconPrinter, IconQuestion, IconX } from './icons.tsx';
+import { IconCheck, IconPrinter, IconQuestion, IconShield, IconX } from './icons.tsx';
 import * as he from '../i18n/he.ts';
 import { formatBytes, formatDate, formatDateTime, formatEvidence } from '../lib/format.ts';
 import { useQuery } from '../lib/hooks.tsx';
@@ -26,6 +26,18 @@ export type ConsentCertificateProps = {
   tenantName: string;
   producedAt: string;
   onPrint?: () => void;
+  /**
+   * The signed-in viewer's own user id, so a released record can say "אתם" rather than a bare
+   * uuid when the viewer is the one who released it. Optional and purely cosmetic: the component
+   * must render correctly (falling back to the raw id) without it, which is also what keeps it
+   * testable with `renderToStaticMarkup` outside an auth provider.
+   *
+   * CONTRACT GAP, disclosed rather than worked around: `ConsentProof.releasedByUserId` is a bare
+   * `users.id` uuid — the API carries no joined email/display name for the releasing actor, on
+   * this endpoint or on `InboundData.approvals`. "אתם" is the only name this component can ever
+   * show with confidence; anyone else's release renders as an unresolvable id.
+   */
+  viewerUserId?: string | null;
 };
 
 /**
@@ -42,10 +54,13 @@ export type ConsentCertificateProps = {
  *    header with a Hebrew body render correctly (visual §13.1).
  */
 export function ConsentCertificate({
-  proof, tenantName, producedAt, onPrint,
+  proof, tenantName, producedAt, onPrint, viewerUserId,
 }: ConsentCertificateProps) {
   const f = he.subscriberDetail.fields;
   const singleOptIn = proof.mode === 'single_opt_in';
+  // RT3-02/RT3-03: a per-RECORD fact. Once true, no identity-check line on this certificate may
+  // render the ordinary `VerificationVerdict` — see `ReleaseVerdict` below and its own comment.
+  const released = proof.trustBasis === 'operator_release';
 
   return (
     <article className="certificate">
@@ -55,6 +70,11 @@ export function ConsentCertificate({
       </div>
 
       <h3 className="certificate__title">{he.subscriberDetail.certificateTitle}</h3>
+
+      {released ? (
+        <ReleaseNotice releasedAt={proof.releasedAt} releasedByUserId={proof.releasedByUserId}
+          viewerUserId={viewerUserId} />
+      ) : null}
 
       <PairGrid className="certificate__pairs">
         <Pair label={f.senderAddress}>
@@ -77,7 +97,9 @@ export function ConsentCertificate({
           </Pair>
           <Pair label={f.requestFrom}><Machine value={proof.requestFromAddress} /></Pair>
           <Pair label={f.identityCheck}>
-            <VerificationVerdict verdict={proof.requestDmarc} />
+            {released
+              ? <ReleaseVerdict verdict={proof.requestDmarc} />
+              : <VerificationVerdict verdict={proof.requestDmarc} />}
           </Pair>
         </PairGrid>
         {proof.requestRawText ? (
@@ -101,7 +123,9 @@ export function ConsentCertificate({
               <Machine value={proof.confirmationFromAddress} />
             </Pair>
             <Pair label={f.identityCheck}>
-              <VerificationVerdict verdict={proof.confirmationDmarc} />
+              {released
+                ? <ReleaseVerdict verdict={proof.confirmationDmarc} />
+                : <VerificationVerdict verdict={proof.confirmationDmarc} />}
             </Pair>
           </PairGrid>
           {proof.confirmationRawText ? (
@@ -168,6 +192,69 @@ export function VerificationVerdict({ verdict }: { verdict: string | null }) {
         <IconQuestion size={16} />
       </button>
       {open ? <span className="verdict__tooltip" role="note">{he.subscriberDetail.identityTooltip}</span> : null}
+    </span>
+  );
+}
+
+/**
+ * The certificate-level notice for an operator-released record (RT3-02/RT3-03). Rendered ONCE,
+ * near the top, in the certificate's own violet — the same family `נחסם` uses (visual §2.4:
+ * violet reads as "a distinct machine state", never as an error and never as success), which is
+ * deliberately neither the danger red (reserved for a destructive control / a blocking finding)
+ * nor the success green a verified record would carry.
+ */
+export function ReleaseNotice({
+  releasedAt, releasedByUserId, viewerUserId,
+}: {
+  releasedAt: string | null; releasedByUserId: string | null;
+  viewerUserId?: string | null | undefined;
+}) {
+  const s = he.subscriberDetail;
+  const actor = releasedByUserId && viewerUserId && releasedByUserId === viewerUserId
+    ? s.releasedByYou
+    : null;
+  return (
+    <div className="certificate__release-notice">
+      <p className="certificate__release-notice-title">
+        <IconShield size={16} />
+        {s.releaseNoticeTitle}
+      </p>
+      <p className="certificate__release-notice-body">{s.releaseNotice}</p>
+      <PairGrid>
+        <Pair label={s.releasedByLabel}>
+          {actor ?? (
+            <span className="with-copy">
+              <span>{s.releasedByOther}</span>
+              {releasedByUserId ? <Machine value={releasedByUserId} /> : null}
+            </span>
+          )}
+        </Pair>
+        <Pair label={s.releasedAtLabel}>
+          {releasedAt ? formatEvidence(releasedAt) : '—'}
+        </Pair>
+      </PairGrid>
+    </div>
+  );
+}
+
+/**
+ * Replaces `VerificationVerdict` on every identity-check line of a released certificate
+ * (RT3-02/RT3-03) — NEVER the green `עבר` badge, even when `verdict` itself happens to read
+ * `'pass'` (the certificate-level notice above already told the reader this record is an
+ * override; a green badge two lines below it is exactly the byte-identical-to-verified rendering
+ * RT3-02 found and closed). The REAL verdict is still shown, honestly, as plain text alongside —
+ * `docs/32-api.md` §8: "render... the real DMARC verdict (fail/absent)".
+ */
+export function ReleaseVerdict({ verdict }: { verdict: string | null }) {
+  const s = he.subscriberDetail;
+  const word = verdict ? (s.dmarcResultWords[verdict] ?? verdict) : '—';
+  return (
+    <span className="verdict verdict--released">
+      <span className="verdict__released">
+        <IconShield size={14} />
+        {s.notVerifiedReleased}
+      </span>
+      <span className="verdict__actual">{s.actualVerdictLabel}: {word}</span>
     </span>
   );
 }

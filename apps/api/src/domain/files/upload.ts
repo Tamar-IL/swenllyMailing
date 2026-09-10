@@ -4,13 +4,17 @@
  *
  * The order matters and is the reason this is not one big transaction:
  *
- *   0. **The per-tenant quota (AppSec L-3) is checked FIRST**, before any byte is written —
- *      a rejected upload should leave nothing behind to clean up.
  *   1. **Bytes into OUR blob store first.** Content-addressed, so a re-upload of the same bytes
- *      is free. This copy is the system of record; Google and Zoho are delivery channels
- *      (architecture §3.1). Everything downstream can be re-provisioned from it.
- *   2. **`files` row + `file_request_tokens` row in ONE transaction.** A file that exists with no
- *      way to request it is a dead row in the dashboard; the token is minted with the file.
+ *      is free — including a request that the next step goes on to reject for quota. This copy
+ *      is the system of record; Google and Zoho are delivery channels (architecture §3.1).
+ *      Everything downstream can be re-provisioned from it.
+ *   0+2. **The per-tenant quota (AppSec L-3) is checked, and the `files` row + the
+ *      `file_request_tokens` row it gates are inserted, in ONE locked transaction** (RT3-05,
+ *      `docs/review/28-red-team-pass3.md`: a per-tenant `pg_advisory_xact_lock` around the
+ *      check-and-insert, the same pattern `tenant/provision.ts` uses — see the fix's comment at
+ *      the call site for why a bare unlocked read let N concurrent uploads all pass one quota).
+ *      A file that exists with no way to request it is a dead row in the dashboard; the token is
+ *      minted with the file.
  *   3. **The public-link lane is prepared BEST-EFFORT, outside that transaction.** Zoho is a
  *      third party that can be down. UX §2.6 is explicit: *"partial success is shown as partial,
  *      never as failure and never as success"* — the file saves, Button B already works, and the
@@ -87,35 +91,53 @@ export async function uploadFile(deps: UploadDeps, input: UploadInput): Promise<
   const name = sanitizeFileName(input.name);
   const sha256 = createHash('sha256').update(input.bytes).digest('hex');
 
-  // 0. AppSec L-3: the per-tenant quota, checked BEFORE a single byte reaches the blob store —
-  // a rejected upload should cost nothing, not a write we then have to explain as orphaned.
-  //
-  // SHORTCUT, NAMED: this is a check-then-act read, not a transactional guarantee. Two uploads
-  // racing the same tenant at the exact boundary could both pass and jointly overshoot by at
-  // most one upload's worth of bytes/one file. That is acceptable for an ABUSE/availability
-  // guard — L-3's own severity rationale is "authenticated-abuse, not a tenant-isolation break" —
-  // and the next upload after the race is refused for real, so the overshoot cannot compound.
-  // Making this exact would mean serializing every tenant's uploads behind a row lock, which is
-  // a real cost for a control whose job is "stop an unbounded flood", not "meter to the byte".
-  const usage = await deps.db.withTenant(input.tenantId, (tx) => getTenantFileUsage(tx, input.tenantId));
-  if (usage.fileCount >= deps.quota.maxFiles) {
-    throw new UploadFileLimitExceededError(
-      `tenant already has ${usage.fileCount} active files, at or above the ${deps.quota.maxFiles} limit`,
-      { fileCount: usage.fileCount, maxFiles: deps.quota.maxFiles });
-  }
-  if (usage.bytesUsed + input.bytes.length > deps.quota.bytesQuota) {
-    throw new UploadQuotaExceededError(
-      `this upload (${input.bytes.length}B) would bring usage to ` +
-      `${usage.bytesUsed + input.bytes.length}B, above the ${deps.quota.bytesQuota}B quota`,
-      { bytesUsed: usage.bytesUsed, bytesQuota: deps.quota.bytesQuota, uploadBytes: input.bytes.length });
-  }
-
-  // 1. Our canonical bytes.
+  // 1. Our canonical bytes first. Content-addressed, so this is cheap and idempotent even for a
+  // request that step 0+2 below goes on to reject — no `files` row is ever created for it, so it
+  // costs nothing beyond the store write itself (unchanged from the original design's step 1).
   const blob = await deps.blobStore.put(input.bytes, { sha256 });
 
-  // 2. The file and its request token, together or not at all.
+  // 0+2. AppSec L-3: the per-tenant quota AND the `files`/`file_request_tokens` rows it gates,
+  // decided ATOMICALLY, inside one locked transaction.
+  //
+  // RT3-05 (docs/review/28-red-team-pass3.md): the PREVIOUS shape ran the quota's usage read as
+  // an unlocked `SELECT sum(...)` in its own short transaction, with nothing held across the
+  // later INSERT — a plain check-then-act race. Every one of N concurrent uploads observed the
+  // SAME pre-race usage and ALL passed; the overshoot was `N × upload size`, not "at most one
+  // upload's worth" as the old comment (wrongly) claimed, and N was chosen by the client, not the
+  // quota.
+  //
+  // THE FIX, the same pattern `tenant/provision.ts` already uses for its own check-then-insert
+  // race: a `pg_advisory_xact_lock` held for the transaction's lifetime (auto-released on
+  // commit/rollback/crash), so every concurrent uploader for ONE tenant queues on the lock and
+  // re-reads usage AFTER the previous holder committed — admission is decided against the real,
+  // current count, never a snapshot every racer read before anyone else wrote.
+  //
+  // The lock key is PER-TENANT (`'swenlly.upload_quota:' || tenantId`), not global like
+  // provisioning's: uploads are a per-request path with real concurrent traffic across tenants,
+  // and tenants never contend with each other for this resource, so serializing only within a
+  // tenant is both correct and cheap. Distinct from every other `hashtextextended` key in this
+  // codebase (`swenlly.tenant_provisioning`, `swenlly.share:<fileId>`) and from `scripts/
+  // migrate.ts`'s literal `pg_advisory_lock(4113007001)` — same single-bigint key space, no
+  // collision (`docs/review/28-red-team-pass3.md`'s "Advisory-lock key collision" audit).
   const requestToken = mintToken();
   const file = await deps.db.withTenant(input.tenantId, async (tx) => {
+    await tx.query(
+      `SELECT pg_advisory_xact_lock(hashtextextended('swenlly.upload_quota:' || $1::text, 0))`,
+      [input.tenantId]);
+
+    const usage = await getTenantFileUsage(tx, input.tenantId);
+    if (usage.fileCount >= deps.quota.maxFiles) {
+      throw new UploadFileLimitExceededError(
+        `tenant already has ${usage.fileCount} active files, at or above the ${deps.quota.maxFiles} limit`,
+        { fileCount: usage.fileCount, maxFiles: deps.quota.maxFiles });
+    }
+    if (usage.bytesUsed + input.bytes.length > deps.quota.bytesQuota) {
+      throw new UploadQuotaExceededError(
+        `this upload (${input.bytes.length}B) would bring usage to ` +
+        `${usage.bytesUsed + input.bytes.length}B, above the ${deps.quota.bytesQuota}B quota`,
+        { bytesUsed: usage.bytesUsed, bytesQuota: deps.quota.bytesQuota, uploadBytes: input.bytes.length });
+    }
+
     const row = await insertFile(tx, {
       tenantId: input.tenantId, name, sizeBytes: blob.sizeBytes, contentType: input.contentType,
       sha256: blob.sha256, blobKey: blob.key, createdBy: input.createdBy ?? null,

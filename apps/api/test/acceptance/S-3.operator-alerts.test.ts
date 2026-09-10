@@ -113,7 +113,10 @@ describe('S-3 item 3: operator alerting — dedupe, audit-always, and delivery',
   describe('a configured OPERATOR_ALERT_WEBHOOK_URL is signed and verifiable', () => {
     let t: TestApp;
     let server: Server;
-    let received: { body: string; signature: string | undefined }[] = [];
+    let received: {
+      body: string; signature: string | undefined;
+      timestamp: string | undefined; nonce: string | undefined;
+    }[] = [];
     let port: number;
 
     before(async () => {
@@ -126,6 +129,8 @@ describe('S-3 item 3: operator alerting — dedupe, audit-always, and delivery',
           received.push({
             body: Buffer.concat(chunks).toString('utf8'),
             signature: req.headers['x-swenlly-signature'] as string | undefined,
+            timestamp: req.headers['x-swenlly-timestamp'] as string | undefined,
+            nonce: req.headers['x-swenlly-nonce'] as string | undefined,
           });
           res.writeHead(200); res.end('ok');
         });
@@ -152,7 +157,9 @@ describe('S-3 item 3: operator alerting — dedupe, audit-always, and delivery',
 
       assert.equal(received.length, 1, 'exactly one webhook POST — no storm, no duplicate');
       const [hit] = received;
-      const expected = signWebhookBody(hit!.body, 'test-webhook-secret');
+      assert.ok(hit!.timestamp, 'RT3-09(c): a signed timestamp header is sent');
+      assert.ok(hit!.nonce, 'RT3-09(c): a nonce header is sent');
+      const expected = signWebhookBody(hit!.body, 'test-webhook-secret', hit!.timestamp!, hit!.nonce!);
       assert.equal(hit!.signature, expected, 'the receiver must be able to verify this itself');
 
       const payload = JSON.parse(hit!.body) as { class: string; detail: Record<string, unknown> };
@@ -166,7 +173,27 @@ describe('S-3 item 3: operator alerting — dedupe, audit-always, and delivery',
         t.app.queue, { class: 'canary.failed', tenantId: null, subject: 'x', detail: {} }, at, 3600);
       await t.app.worker.drain();
       const hit = received.at(-1)!;
-      assert.notEqual(hit.signature, signWebhookBody(hit.body, 'the-wrong-secret'));
+      assert.notEqual(hit.signature, signWebhookBody(hit.body, 'the-wrong-secret', hit.timestamp!, hit.nonce!));
+    });
+
+    // RT3-09(c) FIX CONTRACT (`docs/review/28-red-team-pass3.md`): a captured envelope replayed
+    // with its OWN original signature, timestamp and nonce still verifies (the contract does not
+    // ask the SENDER to refuse to resend — that is the receiver's freshness/nonce-tracking job,
+    // documented in `docs/32-api.md`), but the signature genuinely COVERS timestamp and nonce now
+    // — tampering with either, holding the signature fixed, breaks verification. This is what a
+    // receiver checks to detect a replay it did not itself request.
+    it('RT3-09(c): the signature covers the timestamp and nonce actually sent, not just the body', async () => {
+      const at = new Date('2026-02-05T00:00:00.000Z');
+      await raiseOperatorAlertStandalone(
+        t.app.queue, { class: 'jobs.reaper_reclaimed', tenantId: null, subject: 'x', detail: {} }, at, 3600);
+      await t.app.worker.drain();
+      const hit = received.at(-1)!;
+      const recomputed = signWebhookBody(hit.body, 'test-webhook-secret', hit.timestamp!, hit.nonce!);
+      assert.equal(hit.signature, recomputed, 'verifies with the exact envelope sent');
+      assert.notEqual(
+        hit.signature, signWebhookBody(hit.body, 'test-webhook-secret', String(Number(hit.timestamp) + 1), hit.nonce!),
+        'a replayed body+signature does not verify against a bumped timestamp — the receiver can '
+        + 'tell the timestamp field itself was not part of what was actually signed if tampered');
     });
   });
 

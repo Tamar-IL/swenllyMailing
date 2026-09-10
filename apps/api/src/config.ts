@@ -302,6 +302,12 @@ export const envSchema = z.object({
   /** `research/06 §7.2`'s 100-250 KB/s floor for the filtered lane; conservative default so a
    *  slow-but-fine dev machine does not manufacture a false failure. */
   CANARY_THROUGHPUT_FLOOR_KBPS: int(5, 0),
+  /** RT3-10 residual (`docs/review/28-red-team-pass3.md`): the SSRF hardening for the canary's
+   *  outbound fetch — a comma-separated hostname allowlist, checked against whichever host the
+   *  fetch actually reaches (the proxy's own host when `CANARY_FETCH_PROXY_URL` is set,
+   *  otherwise the public-link URL's own host). Default is the two public-link providers this
+   *  canary has ever been wired to fetch from. */
+  CANARY_FETCH_ALLOWED_HOSTS: z.string().trim().default('workdrive.zoho.com,drive.google.com'),
   // ---- Operator alerting (S-3, `docs/review/25-critic.md`) --------------------------------------
   // "The most likely week-one production failure is silent, has no signal, and has no recovery
   // path." Both vars are OPTIONAL by design: when neither is set, `domain/alerts/alerts.ts` still
@@ -322,6 +328,15 @@ export const envSchema = z.object({
    *  never gate a forensic write; this bounds how many OPERATOR alerts one bad hour can cause,
    *  which is a different question with a different safe default. */
   ALERT_QUARANTINE_RATE_THRESHOLD: int(20),
+  /** Stage ①.5 (RT3-04 / critic final pass S-3 gap 1): how many pre-auth counter hits in one
+   *  tenant-hour trip `inbound.preauth_volume_high`. COORDINATION SEAM, fix round 6B: this var
+   *  and the alert class it feeds exist so trust-safety's pre-auth-ceiling rework (Round 11) has
+   *  a threshold to read the moment it wires the call site — nothing reads it yet. Same default
+   *  order of magnitude as `RATE_PREAUTH_DOMAIN_PER_HOUR`'s own default (200), not
+   *  `ALERT_QUARANTINE_RATE_THRESHOLD`'s: a pre-auth counter increments on EVERY unverified
+   *  message for a claimed domain, not one per genuinely quarantined decision, so the honest
+   *  organic rate is higher. */
+  ALERT_PREAUTH_VOLUME_THRESHOLD: int(200),
   /** The alert dedupe window (S-3's "no alert storms"): one alert per (class, tenant, window) —
    *  see `domain/alerts/alerts.ts`'s reuse of migration 0100's `window-*` idempotency pattern. */
   ALERT_WINDOW_SECONDS: int(3600),
@@ -414,12 +429,17 @@ export type Config = Readonly<{
     recipientEmail: string;
     fetchProxyUrl: string | null;
     throughputFloorKBps: number;
+    /** RT3-10 residual: the canary fetch's SSRF host allowlist. */
+    fetchAllowedHosts: readonly string[];
   };
   alerts: {
     operatorEmail: string | null;
     webhookUrl: string | null;
     webhookSecret: string | null;
     quarantineRateThreshold: number;
+    /** Coordination seam (RT3-04 / S-3 gap 1, fix round 6B) — see `ALERT_PREAUTH_VOLUME_THRESHOLD`'s
+     *  schema comment. Unread by anything until trust-safety wires the stage ①.5 call site. */
+    preauthVolumeThreshold: number;
     windowSeconds: number;
   };
 }>;
@@ -480,6 +500,19 @@ function liveProviderEntries(e: Env): (readonly [string, string])[] {
     ['PROVIDER_PRIVATE_SHARE', e.PROVIDER_PRIVATE_SHARE], ['PROVIDER_PUBLIC_LINK', e.PROVIDER_PUBLIC_LINK],
     ['PROVIDER_BLOB', e.PROVIDER_BLOB],
   ] as const).filter(([, v]) => LIVE_MODES.includes(v));
+}
+
+/**
+ * N-6 (critic final pass, `docs/review/29-critic-final.md`): the SAME "is any provider live"
+ * question `liveProviderEntries` answers pre-parse, asked of an already-built `Config['providers']`
+ * — for a caller (`scripts/create-tenant.ts`) that only has the parsed config, not the raw env,
+ * and needs the exact same definition of "live" the boot-time checks above use, not a
+ * re-derivation of `LIVE_MODES` that could drift from it.
+ */
+export function isAnyProviderLive(providers: Config['providers']): boolean {
+  return LIVE_MODES.includes(providers.inbound) || LIVE_MODES.includes(providers.outbound)
+    || LIVE_MODES.includes(providers.privateShare) || LIVE_MODES.includes(providers.publicLink)
+    || LIVE_MODES.includes(providers.blob);
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
@@ -641,6 +674,29 @@ function crossFieldChecks(e: Env, raw: NodeJS.ProcessEnv | Record<string, unknow
       + 'unsigned operator-alert webhook cannot be verified by its receiver');
   }
 
+  // Critic final pass, S-3 gap 1 (`docs/review/29-critic-final.md`): "the same build turned an
+  // unverified assumption into a fail-closed interlock [C-1] and left the paging path — the
+  // control S-3 exists to create — as a log line." With ANY live provider wired, an anomaly (a
+  // quarantine flood, the C-1 interlock left off, a dead delivery lane, a reaped job, a failed DB
+  // health check) can be real customer impact TODAY, and `productionWarnings`' warning below is
+  // only ever read by a human who is already looking at boot logs — exactly the silent-failure
+  // shape S-3 was raised against. Fail fast instead, same class of check as `LIVE_CREDENTIALS`
+  // above: a live mode without the config it needs to matter is refused, not logged.
+  //
+  // Deliberately narrower than `isLiveDeployment` (which also trips on a non-loopback
+  // `APP_BASE_URL` with every provider still fake): a fakes-only deployment reachable at a public
+  // origin has no live provider that could itself misbehave, so there is nothing yet for an
+  // operator alert to be paged ABOUT beyond the generic dashboard anomalies already visible in
+  // the product — `productionWarnings` keeps warning (not failing) for that case, unchanged.
+  if (live.length > 0 && !e.OPERATOR_ALERT_EMAIL && !e.OPERATOR_ALERT_WEBHOOK_URL) {
+    problems.push(
+      'OPERATOR_ALERT_EMAIL or OPERATOR_ALERT_WEBHOOK_URL must be set: a live provider is '
+      + `configured (${live.map(([k, v]) => `${k}=${v}`).join(', ')}) and an anomaly on it (a `
+      + 'quarantine flood, the C-1 auth interlock left off, a dead delivery lane, a reaped job, a '
+      + 'failed DB health check) must page someone, not only be logged (S-3, '
+      + 'docs/review/29-critic-final.md gap 1)');
+  }
+
   if (e.INBOUND_SIGNATURE_MAX_SKEW_SECONDS > 900) {
     problems.push('INBOUND_SIGNATURE_MAX_SKEW_SECONDS above 900 widens the replay window beyond what §6.1 accepts');
   }
@@ -761,12 +817,15 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
       recipientEmail: e.CANARY_RECIPIENT_EMAIL,
       fetchProxyUrl: orNull(e.CANARY_FETCH_PROXY_URL),
       throughputFloorKBps: e.CANARY_THROUGHPUT_FLOOR_KBPS,
+      fetchAllowedHosts: Object.freeze(
+        e.CANARY_FETCH_ALLOWED_HOSTS.split(',').map((h) => h.trim()).filter((h) => h.length > 0)),
     },
     alerts: {
       operatorEmail: orNull(e.OPERATOR_ALERT_EMAIL),
       webhookUrl: orNull(e.OPERATOR_ALERT_WEBHOOK_URL),
       webhookSecret: orNull(e.OPERATOR_ALERT_WEBHOOK_SECRET),
       quarantineRateThreshold: e.ALERT_QUARANTINE_RATE_THRESHOLD,
+      preauthVolumeThreshold: e.ALERT_PREAUTH_VOLUME_THRESHOLD,
       windowSeconds: e.ALERT_WINDOW_SECONDS,
     },
   });

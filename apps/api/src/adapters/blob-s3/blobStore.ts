@@ -32,6 +32,7 @@
  * API every call site above this file was written against.
  */
 import type { BlobRef, BlobStorePort } from '../../ports/types.ts';
+import type { Clock } from '../../lib/clock.ts';
 import {
   AuthError, NotFoundError, PermanentError, RateLimitedError, TransientError,
 } from '../../lib/errors.ts';
@@ -48,6 +49,9 @@ export type S3BlobConfig = {
    *  `<host>/<bucket>` — most self-hosted S3-compatible stores (MinIO, and the fake server this
    *  adapter is tested against) need this. */
   forcePathStyle?: boolean;
+  /** One clock (CLAUDE.md §3, RT3-10 residual): `amzDateNow` no longer defaults to `new Date()` —
+   *  every signed request's timestamp comes from this injected clock instead. */
+  clock: Clock;
 };
 
 const SERVICE = 's3';
@@ -69,7 +73,7 @@ async function signedFetch(
 ): Promise<Response> {
   const { url, host, canonicalUri } = targetFor(config, key);
   const payloadHash = sha256Hex(body ?? Buffer.alloc(0));
-  const amzDate = amzDateNow();
+  const amzDate = amzDateNow(config.clock.now());
   const credentials: SigV4Credentials = { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey };
 
   const { authorization } = signRequestV4({

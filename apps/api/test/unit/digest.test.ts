@@ -17,7 +17,7 @@ const BASE: DigestInput = {
   activeTotal: 128, pendingTotal: 6,
   newlyActive: 0, newlyUnsubscribed: 0, newlyBounced: 0,
   broadcasts: [], filesRequested: 0, filesPendingConfirmation: 0,
-  quarantined: 0, rateLimited: 0,
+  quarantined: 0, rateLimited: 0, releasedByOperator: 0,
   homeUrl: 'app.swenlly.test/home',
 };
 
@@ -103,6 +103,29 @@ describe('D9 compose: files partially handled', () => {
   it('states the split rather than a false "all handled"', () => {
     const content = composeDigest({ ...BASE, filesRequested: 4, filesPendingConfirmation: 1 });
     assert.match(content.lines.join('\n'), /התקבלו 4 בקשות לקבלת קובץ, מתוכן 3 טופלו ו-1 ממתינות לאישור המבקש/);
+  });
+});
+
+// RT3-02 coordination seam (fix round 6B item 3, `docs/review/28-red-team-pass3.md`): proves the
+// seam is genuinely WIRED (renders when non-zero, breaks the "quiet day" heartcut) even though
+// `read.ts` sets it to `0` today — CLAUDE.md §3's "implemented is not wired" cuts both ways: a
+// seam that is never exercised by a passing test is not proven wired either.
+describe('D9 compose: RT3-02 seam — releasedByOperator', () => {
+  it('is silent at 0 — no line, and still counts as a quiet day', () => {
+    const content = composeDigest(BASE);
+    assert.ok(!content.lines.join('\n').includes('שוחררו'));
+    assert.match(content.lines.join('\n'), /לא היו הרשמות חדשות/, 'a genuinely quiet day, releasedByOperator included');
+  });
+
+  it('renders its OWN line when non-zero, on its own sentence — never folded into "newlyActive"', () => {
+    const singular = composeDigest({ ...BASE, releasedByOperator: 1 });
+    assert.match(singular.lines.join('\n'), /הרשמה אחת שוחררה ידנית על ידי איש צוות Swenlly/);
+
+    const plural = composeDigest({ ...BASE, releasedByOperator: 3 });
+    assert.match(plural.lines.join('\n'), /3 הרשמות שוחררו ידנית על ידי איש צוות Swenlly/);
+    // Not counted as a genuine confirm: newlyActive is untouched at 0 in this fixture, and the
+    // "0 active subscribers joined" framing is nowhere claimed for the 3 released rows.
+    assert.ok(!/לא היו הרשמות חדשות/.test(plural.lines.join('\n')), 'not a quiet day once something released');
   });
 });
 

@@ -170,6 +170,41 @@ carry no tenant at the point of receipt and are reachable by the public internet
 | `POST` | `/hooks/inbound/:secret` | 32-byte unguessable path segment (constant-time compare) **then** `HMAC-SHA256(timestamp+token)` signature verify, freshness (≤300s), single-use nonce | always `200 { ok: true }` on any resolvable outcome (accepted, duplicate, or replay) | **Zero business logic** — captures the raw body before any parse, verifies, stores, and enqueues a `process_inbound` job in the same transaction, then returns. A bad path secret is `404` (an attacker probing for the endpoint learns nothing); a bad/missing/stale signature is `401` with one audit row and one anomaly, **never a 500** on attacker-controlled input. A replayed nonce is `200` with no action — 200 so the provider stops retrying, and the *absence* of a second action is the correct response to a replay. |
 | `POST` | `/hooks/delivery/:secret` | same path-secret pattern, then the outbound port's own `verifyEventSignature` | `200 { ok: true, received: n }` | Same shape and reasoning as the inbound webhook. **This route cannot read any tenant table at all** — it runs on `swenlly_system`, which holds no GRANT on tenant-class tables; an attacker who defeats this route reaches a job queue, not a subscriber list. |
 
+### 11a. Operator alert webhook (outbound — this platform is the SENDER, not a receiver)
+
+`OPERATOR_ALERT_WEBHOOK_URL` (S-3, `docs/review/25-critic.md`): a single `POST` this platform
+makes to the operator's own receiver on every deduped anomaly (`domain/alerts/alerts.ts`). Not a
+route this API serves — documented here because the receiver's own implementation has to agree
+with what `jobs/handlers/postOperatorWebhook.ts` actually sends.
+
+| Header | Value |
+|---|---|
+| `x-swenlly-signature` | `sha256=<hex HMAC-SHA256(OPERATOR_ALERT_WEBHOOK_SECRET, "${timestamp}.${nonce}.${body}")>` |
+| `x-swenlly-timestamp` | Unix seconds, from the platform's injected clock (CLAUDE.md §3, "one clock") |
+| `x-swenlly-nonce` | An opaque, unique-but-not-secret string (`lib/ids.ts#correlationId`) — a new one per POST, including a retry of the same job |
+
+**RT3-09(c) (`docs/review/28-red-team-pass3.md`):** the signature used to bind the body alone,
+so a captured POST verified forever. It now binds `timestamp` and `nonce` too, matching the shape
+of this platform's OWN inbound webhook contract (§6.1: timestamp + token + body). A receiver
+SHOULD:
+
+1. Recompute the signature over `${x-swenlly-timestamp}.${x-swenlly-nonce}.${raw body}` and
+   reject on mismatch, exactly as for any HMAC-signed webhook.
+2. **Reject a request whose `x-swenlly-timestamp` is more than 300 seconds from the receiver's
+   own clock** — the same skew tolerance §6.1 already documents for the inbound webhook
+   (`INBOUND_SIGNATURE_MAX_SKEW_SECONDS`'s default), kept identical here so an operator receiver
+   need remember only one number for both directions.
+3. Optionally track `x-swenlly-nonce` values it has already seen (the retry window is bounded by
+   the queue's own backoff ceiling, 5 minutes — see `jobs/queue.ts#backoffMs`) to reject an exact
+   replay outright, not merely a stale one. This platform does not require step 3 of a receiver —
+   step 2 alone already bounds the replay window to the same 300s this system trusts for its own
+   inbound traffic — but a receiver that wants defense in depth can add it for free: the nonce is
+   already in the signed envelope.
+
+A retried delivery (the job's own backoff on a non-2xx response or a network failure) sends a
+**fresh** `x-swenlly-timestamp`/`x-swenlly-nonce` pair, signed over the same body — it is not a
+replay of the earlier attempt, it is a new, independently-valid request.
+
 ---
 
 ## 12. One-click unsubscribe (RFC 8058)

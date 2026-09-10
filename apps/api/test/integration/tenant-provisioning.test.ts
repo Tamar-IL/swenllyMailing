@@ -12,7 +12,9 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 import { clusterIsUp, url } from '../helpers/db.ts';
 import { createTestApp, type TestApp } from '../helpers/app.ts';
-import { InvalidSlugError, provisionTenant, routePatternFor } from '../../src/domain/tenant/provision.ts';
+import {
+  InvalidSlugError, MailDomainMismatchError, assertMailDomainConsistency, provisionTenant, routePatternFor,
+} from '../../src/domain/tenant/provision.ts';
 
 /** The EXACT lock expression `provisionTenant` holds for its whole check-then-insert critical
  *  section (`domain/tenant/provision.ts`) — a global, namespaced advisory lock, released only on
@@ -195,5 +197,87 @@ describe('C-3: tenant onboarding + inbound route provisioning', () => {
     const count = await t.db.withSystem(async (tx) => (await tx.query<{ n: string }>(
       `SELECT count(*)::text AS n FROM tenants WHERE slug = 'newco'::citext`)).rows[0]!.n);
     assert.equal(count, '1', 'exactly one tenant row for the slug, before and after the re-run');
+  });
+});
+
+/**
+ * N-6 (critic final pass, `docs/review/29-critic-final.md`) — `create-tenant.ts` will provision
+ * a route for the wrong domain and say "done": `provisionTenant` used to build a tenant's whole
+ * address space from whatever `platformMailDomain` the CALLING PROCESS's config resolved to, with
+ * nothing durable recorded about which domain an earlier tenant in the SAME database was
+ * provisioned under. Migration 0170 + `assertMailDomainConsistency` close that: every tenant
+ * already in the database that recorded a domain must agree, or provisioning refuses before
+ * writing anything at all.
+ */
+describe('N-6: mail-domain consistency across tenants in one database', () => {
+  let t: TestApp;
+  const webhookForwardUrl = 'https://app.swenlly.test/hooks/inbound/test-inbound-path-secret';
+
+  before(async () => {
+    assert.ok(clusterIsUp(), 'the PostgreSQL cluster must be running: bash scripts/db-up.sh');
+    t = await createTestApp({ label: 'provision-domain' });
+  });
+  after(async () => { await t?.drop(); });
+
+  it('the first tenant in an empty database provisions under any domain, and records it', async () => {
+    const result = await provisionTenant(t.db, t.inbound, {
+      slug: 'firstco', displayName: 'First Co', ownerEmail: 'owner@firstco.example',
+      ownerPassword: 'a-strong-password-123', platformMailDomain: 'mg.firstco.example',
+      webhookForwardUrl,
+    });
+    assert.ok(result.route, 'the first tenant provisions its route normally — nothing to conflict with yet');
+
+    const row = await t.db.withSystem(async (tx) => (await tx.query<{ mail_domain: string | null }>(
+      `SELECT mail_domain::text AS mail_domain FROM tenants WHERE id = $1`, [result.tenantId])).rows[0]);
+    assert.equal(row?.mail_domain, 'mg.firstco.example', 'the domain actually used is recorded on the row');
+  });
+
+  it('FIX CONTRACT: a second tenant under a DIFFERENT domain is refused before any write', async () => {
+    const routesBefore = t.inbound.routes.length;
+    await assert.rejects(
+      provisionTenant(t.db, t.inbound, {
+        slug: 'wrongdomainco', displayName: 'Wrong Domain Co', ownerEmail: 'owner@wrongdomain.example',
+        ownerPassword: 'a-strong-password-123', platformMailDomain: 'mg.someone-elses-shell.example',
+        webhookForwardUrl,
+      }),
+      (err: unknown) => {
+        assert.ok(err instanceof MailDomainMismatchError);
+        assert.match(err.message, /mg\.someone-elses-shell\.example/);
+        assert.match(err.message, /mg\.firstco\.example/, 'names the EXISTING domain, not just the wrong one');
+        return true;
+      });
+
+    assert.equal(t.inbound.routes.length, routesBefore, 'refused before ensureRoute was ever called');
+    const row = await t.db.withSystem((tx) => tx.query(
+      `SELECT 1 FROM tenants WHERE slug = 'wrongdomainco'::citext`));
+    assert.equal(row.rowCount, 0, 'refused before any row was inserted — nothing to clean up');
+  });
+
+  it('the SAME domain as the existing tenant provisions normally', async () => {
+    const result = await provisionTenant(t.db, t.inbound, {
+      slug: 'secondco', displayName: 'Second Co', ownerEmail: 'owner@secondco.example',
+      ownerPassword: 'a-strong-password-123', platformMailDomain: 'mg.firstco.example',
+      webhookForwardUrl,
+    });
+    assert.ok(result.route, 'agreeing with the existing domain provisions normally');
+  });
+
+  it('a legacy tenant with NO recorded domain (NULL, pre-migration) is treated as unknown, never as a mismatch', async () => {
+    // A FRESH database, containing ONLY a legacy NULL row — the earlier tests' `firstco`/
+    // `secondco` (a real, non-null `mg.firstco.example`) would otherwise be genuine OTHER
+    // evidence in this same check, defeating the point of this specific case.
+    const legacy = await createTestApp({ label: 'provision-domain-legacy' });
+    try {
+      // Simulate a tenant provisioned before migration 0170 existed — NULL, not a stand-in value.
+      await legacy.db.withSystem((tx) => tx.query(
+        `INSERT INTO tenants (slug, display_name, owner_email, mail_domain)
+         VALUES ('legacyco', 'Legacy Co', 'owner@legacy.example', NULL)`));
+
+      // Must not throw for ANY domain — a NULL row carries no evidence either way.
+      await legacy.db.withSystem((tx) => assertMailDomainConsistency(tx, 'mg.firstco.example'));
+      await legacy.db.withSystem((tx) => assertMailDomainConsistency(tx, 'mg.some-other-domain.example'));
+    } finally {
+      await legacy.drop();
+    }
   });
 });

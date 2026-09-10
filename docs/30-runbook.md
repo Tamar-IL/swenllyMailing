@@ -620,3 +620,58 @@ rather than repeating the action. **This capability is not currently wired into 
 UX §2.8's own explicit design) — it exists today as an API an operator (or a future admin surface)
 can call directly. Wiring it into the owner-facing dashboard is a product-designer decision, not
 one this change makes unilaterally.
+
+## 11. Support-assisted tenant settings (S-5, `docs/review/29-critic-final.md`)
+
+Two tenant settings the dashboard deliberately will not let the tenant's own owner change —
+"support-assisted", per decision D8 and AC-S6 — and, before `scripts/tenant-settings.ts` existed,
+had no operator procedure at all. The critic's own words on the gap this closes: *"AC-S6 remains
+half-true, two rounds on... 'support-assisted' still means 'not built and not written down.'"*
+
+**`consent_mode` (`double_opt_in` / `single_opt_in`, decision D8).** Single opt-in is legally
+load-bearing at ₪1,000/message (the PRD's own liability figure), so flipping it is a support
+conversation, not a self-serve dashboard control — `domain/dashboard/settings.ts` returns
+`consentModeEditable: false` for exactly this reason, and migration 0002's
+`tenants_guard_consent_mode` trigger makes it a DATABASE guarantee, not just a UI omission:
+`swenlly_app` (every dashboard/API request, always) gets `42501 insufficient_privilege` on a
+`consent_mode` UPDATE. `swenlly_system` is the one role the trigger lets through, which is exactly
+the role `scripts/tenant-settings.ts` runs as (`db.withSystem`, never `db.withTenant`).
+
+**`unknown_requester_policy` (`confirm` / `allow`, decision A3).** A real column with a real
+`'allow'` value and no trigger of its own — before this script, the only way to set it outside a
+raw `UPDATE` was `A3.unknown-requester.test.ts`'s own fixture, i.e. hand-editing a production
+column.
+
+**Procedure.** From a shell with the real `DATABASE_URL`/`DATABASE_SYSTEM_URL` (production) or
+`--database`/`PGHOST`/`PGPORT` (local dev, mirroring `create-tenant.ts` — and refusing the same
+N-6 hazard: `--database` alongside a live provider is refused outright, never silently combined):
+
+```
+npx tsx scripts/tenant-settings.ts --slug <slug> --operator "<your name / support ticket #>" \
+  --consent-mode single
+```
+
+```
+npx tsx scripts/tenant-settings.ts --slug <slug> --operator "<your name / support ticket #>" \
+  --unknown-requester-policy allow
+```
+
+Both flags may be given in one call; at least one is required. `--operator` is required on every
+call — there is no platform-operator role in this product (the same gap §10's quarantine-release
+section names for that path), so accountability here is a typed, freeform operator string, written
+into the audit row's `detail.operator` rather than a user id that does not exist. Prints the
+before → after value(s) for whatever changed; a value already at the requested setting is a no-op
+(no audit row, no error). Refuses an unknown slug or an invalid value (exit 65 / 64 respectively)
+before touching anything.
+
+**Audit.** Every successful change writes exactly one `tenant.settings_changed_by_operator` audit
+row (`actorType: 'system'`, `actorUserId: null`, `detail: { operator, changes }` — `changes` names
+only the field(s) that actually moved, each as `{ before, after }`). Distinct from
+`dashboard.settings_changed` (which always carries a real `actorUserId`) precisely because there
+is no dashboard user on this path. Read it back the same way as any other anomaly (§5 above):
+`SELECT * FROM audit_log WHERE action = 'tenant.settings_changed_by_operator' ORDER BY id DESC`.
+
+**Before flipping `consent_mode` to `single`:** confirm the request was an explicit, informed
+decision by the tenant's own owner — the script prints a reminder of the ₪1,000/message exposure,
+but it is a reminder, not a second approval gate. This procedure does not, and should not, make
+that decision easier to reach by accident; it only makes it possible to reach at all.

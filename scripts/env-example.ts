@@ -136,11 +136,13 @@ const ENTRIES: Entry[] = [
   { key: 'CANARY_RECIPIENT_EMAIL', comment: 'where the private-share/attachment canaries address their probe — MUST be a real monitored inbox outside development' },
   { key: 'CANARY_FETCH_PROXY_URL', comment: 'unset = fetch the public-link canary URL directly; set = represents a filtered-egress path (docs/30-runbook.md)' },
   { key: 'CANARY_THROUGHPUT_FLOOR_KBPS', comment: 'research/06 §7.2\'s filtered-lane floor; a fetch slower than this fails the canary' },
+  { key: 'CANARY_FETCH_ALLOWED_HOSTS', comment: 'RT3-10 SSRF hardening — comma-separated host allowlist for the canary\'s outbound fetch; default the Zoho/Drive public hosts' },
 
   { key: 'OPERATOR_ALERT_EMAIL', section: 'operator alerting (S-3, docs/review/25-critic.md)', comment: 'optional — plain-text alert destination; unset means anomalies are audit rows only' },
   { key: 'OPERATOR_ALERT_WEBHOOK_URL', comment: 'optional — thin, HMAC-signed JSON POST; requires OPERATOR_ALERT_WEBHOOK_SECRET' },
   { key: 'OPERATOR_ALERT_WEBHOOK_SECRET', comment: 'required when OPERATOR_ALERT_WEBHOOK_URL is set — signs the webhook body' },
   { key: 'ALERT_QUARANTINE_RATE_THRESHOLD', comment: 'quarantine decisions in one tenant-hour before an operator alert fires' },
+  { key: 'ALERT_PREAUTH_VOLUME_THRESHOLD', comment: 'coordination seam (RT3-04/S-3 gap 1) — stage ①.5 pre-auth counter threshold for inbound.preauth_volume_high; not yet raised from anywhere' },
   { key: 'ALERT_WINDOW_SECONDS', comment: 'dedupe window — one alert per (class, tenant, window)' },
 ];
 

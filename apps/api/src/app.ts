@@ -179,7 +179,9 @@ export function createApp(options: CreateAppOptions): App {
       blobStore: ports.blobStore, platformMailDomain: config.platformMailDomain,
       lanes: config.lanes, recipientEmail: config.canary.recipientEmail,
       throughputFloorKBps: config.canary.throughputFloorKBps,
-      fetch: createDefaultCanaryFetch(config.canary.fetchProxyUrl),
+      fetch: createDefaultCanaryFetch(config.canary.fetchProxyUrl, {
+        allowedHosts: config.canary.fetchAllowedHosts,
+      }),
     }),
     // S-3 (`docs/review/25-critic.md`): operator alerting. Both handlers are always registered —
     // `sendOperatorAlertHandler` writes the audit row unconditionally and only SENDS when
@@ -191,7 +193,7 @@ export function createApp(options: CreateAppOptions): App {
     }),
     ...(config.alerts.webhookUrl && config.alerts.webhookSecret ? {
       post_operator_webhook: postOperatorWebhookHandler({
-        webhookUrl: config.alerts.webhookUrl, webhookSecret: config.alerts.webhookSecret,
+        webhookUrl: config.alerts.webhookUrl, webhookSecret: config.alerts.webhookSecret, clock,
       }),
     } : {}),
   };

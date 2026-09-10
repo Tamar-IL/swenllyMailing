@@ -105,6 +105,18 @@ const ACTION_MAP: Record<string, Mapping> = {
 
 export const FEED_ACTIONS = Object.keys(ACTION_MAP);
 
+/**
+ * Reverse of `ACTION_MAP`: every `audit_log.action` string that renders as a given typed event.
+ * `domain/digest/read.ts` uses this to COUNT window events by an indexed `action = ANY(...)`
+ * aggregate rather than paging `readFeed` (RT3-07, `docs/review/28-red-team-pass3.md`) — keeping
+ * the lookup here, not duplicated on the digest side, is the same "one contract" reasoning this
+ * file's own header states for the feed itself: an action added to `ACTION_MAP` needs no
+ * companion change anywhere that counts by type.
+ */
+export function actionsForEventType(type: FeedEventType): string[] {
+  return FEED_ACTIONS.filter((a) => ACTION_MAP[a]!.type === type);
+}
+
 /** A message the system sent on the owner's behalf, offered as the L3 verbatim-echo disclosure. */
 export type SentMessageRef = {
   /** `audit_log.id` of the `mail.sent` row. `GET /api/activity/messages/:id` re-renders it. */

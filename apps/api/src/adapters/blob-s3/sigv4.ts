@@ -25,6 +25,7 @@
  * single source verbatim, and it is exactly what caught the corrupted third-party copy.
  */
 import { createHash, createHmac } from 'node:crypto';
+import { PermanentError } from '../../lib/errors.ts';
 
 export type SigV4Credentials = { accessKeyId: string; secretAccessKey: string };
 
@@ -79,6 +80,20 @@ export function encodeS3Path(key: string): string {
   return `/${key.split('/').map((segment) => awsUriEncode(segment)).join('/')}`;
 }
 
+/**
+ * RT3-10(1) (`docs/review/28-red-team-pass3.md`): `decodeURIComponent` throws a raw `URIError`
+ * on a lone `%`, a truncated escape, or a latin-1 escape sequence — all of which occur in real S3
+ * keys and prefixes. Today `blobStore.ts` passes `rawQuery: ''` at every call site (dead branch —
+ * see `RT3-10.s3-signer-and-canary-fetch.test.ts` case 3's BLOCKED note), but the first caller
+ * that DOES build a `?list-type=2&prefix=…` query must get this adapter's own closed error
+ * vocabulary, not an unhandled exception. Malformed percent-encoding can never succeed by
+ * retrying, so it is a `PermanentError` (`lib/errors.ts`), never a `TransientError`. */
+function decodeQueryComponent(raw: string): string {
+  try { return decodeURIComponent(raw); } catch {
+    throw new PermanentError('s3', `malformed percent-encoding in query component: ${JSON.stringify(raw)}`, { raw });
+  }
+}
+
 /** Sort by encoded key, then encoded value, byte-ordinal (`String.prototype<` on ASCII-only
  *  percent-encoded output is already byte-ordinal, which is what the spec requires). */
 function canonicalQueryString(rawQuery: string): string {
@@ -87,7 +102,7 @@ function canonicalQueryString(rawQuery: string): string {
     const eq = pair.indexOf('=');
     const rawKey = eq === -1 ? pair : pair.slice(0, eq);
     const rawVal = eq === -1 ? '' : pair.slice(eq + 1);
-    return [awsUriEncode(decodeURIComponent(rawKey)), awsUriEncode(decodeURIComponent(rawVal))];
+    return [awsUriEncode(decodeQueryComponent(rawKey)), awsUriEncode(decodeQueryComponent(rawVal))];
   });
   pairs.sort(([ak, av], [bk, bv]) => {
     if (ak !== bk) return ak < bk ? -1 : 1;
@@ -102,9 +117,18 @@ const hmac = (key: Buffer | string, data: string): Buffer =>
 
 export const sha256Hex = (data: Buffer | string): string => createHash('sha256').update(data).digest('hex');
 
-/** `YYYYMMDDTHHMMSSZ`, the SigV4 timestamp format, from a `Date` (UTC always — SigV4 has no
- *  concept of a local offset). */
-export function amzDateNow(now: Date = new Date()): string {
+/**
+ * `YYYYMMDDTHHMMSSZ`, the SigV4 timestamp format, from a `Date` (UTC always — SigV4 has no
+ * concept of a local offset).
+ *
+ * RT3-10 residual (`docs/review/28-red-team-pass3.md`): `now` used to default to `new Date()` —
+ * a second clock in a codebase whose CLAUDE.md §3 rule is "one clock: every timestamp a row
+ * carries and every cutoff that reads it come from the same source." Not attacker-controllable
+ * (SigV4 clock skew is a PROVIDER-side check, not one this codebase evaluates against its own
+ * data), but the same class of defect fix round 5 spent a whole item closing elsewhere, so the
+ * default is gone: every caller must pass the injected clock's own `now()` explicitly.
+ */
+export function amzDateNow(now: Date): string {
   return now.toISOString().replace(/[:-]|\.\d{3}/g, '');
 }
 

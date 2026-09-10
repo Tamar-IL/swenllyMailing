@@ -21,6 +21,7 @@
  * note rather than done silently.
  */
 import { RLM, formatIsraeliDateTime } from '../../lib/hebrew.ts';
+import type { DigestContent } from '../digest/compose.ts';
 
 export type TemplateId =
   | 'subscribe_confirmation'
@@ -32,7 +33,14 @@ export type TemplateId =
   | 'file_delivery_attachment'
   | 'file_delivery_private_share'
   | 'file_request_confirm'
-  | 'file_request_rejected';
+  | 'file_request_rejected'
+  /** D9 — the owner's daily digest (UX §4.11). The one template addressed to the OWNER, not a
+   *  recipient/requester, which is why it opens `שלום {ownerName},` rather than the bare `שלום,`
+   *  every other template uses (§4.0 rule 10 is about never inferring a RECIPIENT'S name from a
+   *  forgeable `From` header — it says nothing about addressing the tenant by their own,
+   *  self-chosen `display_name`, which every other template already interpolates as `{ownerName}`
+   *  in its subject line). */
+  | 'owner_digest';
 
 export type TemplateParams = {
   ownerName: string;
@@ -48,6 +56,12 @@ export type TemplateParams = {
   recipientEmail?: string;
   reason?: string;
   remedy?: string;
+  /** D9 — the already-composed digest content (`domain/digest/compose.ts`'s pure output). Carried
+   *  through the job payload as DATA (subject fragment + Hebrew lines), not as rendered text: see
+   *  `jobs/handlers/digest.ts`'s header for why the digest's numbers cannot be re-derived from
+   *  `tenant + at` the way every other template's params can, and so cannot follow `send.ts`'s
+   *  usual "render at send time from an instant" rule. */
+  digest?: DigestContent;
 };
 
 export type RenderedMail = { subject: string; textBody: string };
@@ -356,6 +370,22 @@ export function rejectionCopy(
   }
 }
 
+/**
+ * D9 — UX §4.11. `p.digest` is required in practice (`jobs/handlers/digest.ts` always supplies
+ * it); a missing one renders a one-line stand-in rather than throwing, because a template that
+ * throws on a malformed payload sends NOTHING (the AC-F4 "invisible automation" failure this
+ * codebase is built against, `templates.ts`'s own file header) — better a visibly broken digest an
+ * owner can complain about than a silently missing one.
+ */
+function ownerDigest(p: TemplateParams): RenderedMail {
+  const content = p.digest ?? { subjectFragment: 'שגיאה בהכנת הסיכום', lines: ['לא הצלחנו להכין את תוכן הסיכום היום.'] };
+  return render(`Swenlly · סיכום יומי: ${content.subjectFragment}`, [
+    `שלום ${p.ownerName},`,
+    '',
+    ...content.lines,
+  ], p);
+}
+
 const TEMPLATES: Record<TemplateId, (p: TemplateParams) => RenderedMail> = {
   subscribe_confirmation: subscribeConfirmation,
   welcome,
@@ -366,6 +396,7 @@ const TEMPLATES: Record<TemplateId, (p: TemplateParams) => RenderedMail> = {
   file_delivery_private_share: fileDeliveryPrivateShare,
   file_request_confirm: fileRequestConfirm,
   file_request_rejected: fileRequestRejected,
+  owner_digest: ownerDigest,
 };
 
 export function renderTemplate(id: TemplateId, params: TemplateParams): RenderedMail {

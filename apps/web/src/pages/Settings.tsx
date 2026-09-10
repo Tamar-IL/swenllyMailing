@@ -13,8 +13,10 @@
  *   (`tenants_guard_consent_mode` raises `42501` for the app role), so this is a stated policy,
  *   not a hidden button.
  *
- *   **Daily digest (D9).** Designed, not built. The section says so instead of showing a toggle
- *   that saves a preference nothing reads.
+ *   **Daily digest (D9).** Built: a plain on/off toggle plus a local send hour, same pattern as
+ *   the commercial-label checkbox above. No reply-based "stop" keyword — see
+ *   `domain/mail/templates.ts`'s `owner_digest` comment on the backend for why (it would need
+ *   `domain/inbound/classify.ts`, out of this change's scope); this toggle is the real off switch.
  *
  * The reply-to address is editable but gated: a code is mailed TO THE PROPOSED ADDRESS and only a
  * correct code moves `tenants.owner_email`. A typo can fail to verify; it cannot silently point
@@ -44,6 +46,8 @@ export function SettingsScreen() {
   const [commercialLabel, setCommercialLabel] = useState(true);
   const [unsubscribeIntro, setUnsubscribeIntro] = useState('');
   const [welcomeText, setWelcomeText] = useState('');
+  const [digestEnabled, setDigestEnabled] = useState(true);
+  const [digestHourLocal, setDigestHourLocal] = useState(8);
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
 
@@ -59,6 +63,8 @@ export function SettingsScreen() {
     setCommercialLabel(view.data.settings.commercialLabel);
     setUnsubscribeIntro(view.data.settings.unsubscribeIntro);
     setWelcomeText(view.data.settings.welcomeText ?? '');
+    setDigestEnabled(view.data.settings.digestEnabled);
+    setDigestHourLocal(view.data.settings.digestHourLocal);
   }, [view.data]);
 
   if (view.loading && !view.data) return <Loading label={he.shell.loading} />;
@@ -76,6 +82,7 @@ export function SettingsScreen() {
         body: {
           displayName, senderIdentityLine: identityLine, commercialLabel,
           unsubscribeIntro, welcomeText: welcomeText.trim() === '' ? null : welcomeText,
+          digestEnabled, digestHourLocal,
         },
       });
       toast(he.settings.saved);
@@ -229,9 +236,23 @@ export function SettingsScreen() {
         <pre className="paste-block paste-block--compact">{footerPreview}</pre>
       </Section>
 
-      {/* D — notifications (D9: designed, not built). */}
+      {/* D — the daily digest (D9, built). */}
       <Section title={he.settings.sections.notifications}>
-        <InfoStrip>{he.settings.notificationsNotBuilt}</InfoStrip>
+        <Checkbox
+          label={<>{he.settings.digestEnabledLabel} — {he.settings.digestEnabledHelp}</>}
+          checked={digestEnabled} onChange={setDigestEnabled}
+        />
+        {digestEnabled ? (
+          <TextField
+            label={he.settings.digestHourLabel} help={he.settings.digestHourHelp}
+            type="number" min={0} max={23} step={1} dir="ltr"
+            value={digestHourLocal}
+            onChange={(e) => {
+              const n = Number(e.currentTarget.value);
+              if (Number.isInteger(n) && n >= 0 && n <= 23) setDigestHourLocal(n);
+            }}
+          />
+        ) : null}
       </Section>
 
       {/* E — the addresses, with a copy button each and a one-line purpose. */}

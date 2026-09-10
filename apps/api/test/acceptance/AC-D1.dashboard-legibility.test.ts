@@ -458,15 +458,17 @@ describe('AC-D1: the dashboard shows what the automation did', () => {
   it('settings show the consent mode as read-only, with the reason (AC-S6 + D8)', async () => {
     const settings = await api<{
       tenant: { consentMode: string }; consentModeEditable: boolean;
-      unsubscribeCore: string; notificationsAvailable: boolean;
+      unsubscribeCore: string;
+      settings: { digestEnabled: boolean; digestHourLocal: number };
       addresses: { kind: string; address: string }[];
     }>(t, session, 'GET', '/api/settings');
     assert.equal(settings.status, 200);
     assert.equal(settings.body.tenant.consentMode, 'double_opt_in');
     // D8: recorded and displayed (AC-S6), but not a self-serve switch to the weaker mode.
     assert.equal(settings.body.consentModeEditable, false);
-    // D9: the digest is designed, not built — stated, so the UI shows a reason, not a dead toggle.
-    assert.equal(settings.body.notificationsAvailable, false);
+    // D9: built (backend, 2026-09-10) — a real toggle, on by default (the F5 hedge).
+    assert.equal(settings.body.settings.digestEnabled, true);
+    assert.equal(settings.body.settings.digestHourLocal, 8);
     assert.match(settings.body.unsubscribeCore, /\{unsubscribeAddress\}/);
     assert.deepEqual(settings.body.addresses.map((a) => a.kind).sort(), ['bare', 'subscribe']);
   });

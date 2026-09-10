@@ -50,7 +50,10 @@ export type JobKind =
   | 'purge_raw_inbound'
   | 'purge_webhook_nonces'
   // E4. The AC-S4 send log has a clock of its own; `purge_outbound_sends` runs it.
-  | 'purge_outbound_sends';
+  | 'purge_outbound_sends'
+  /** D9: the owner's daily digest — scheduled by `domain/digest/schedule.ts`, one per tenant per
+   *  Asia/Jerusalem local calendar day (migration 0130's `digest-%` idempotency index). */
+  | 'send_owner_digest';
 
 export type JobRecord = {
   id: string;

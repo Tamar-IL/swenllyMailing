@@ -65,6 +65,20 @@ export type ChecklistState = {
 const num = (v: string | number | null | undefined): number => Number(v ?? 0);
 
 /**
+ * Hard-bounce suppressions created in `[since, until)`. Extracted so `readActionStrip`'s bounce
+ * card below and the daily digest (D9, `domain/digest/read.ts`) read the identical predicate with
+ * two different windows — the digest's 24h window and the action strip's 7-day one must never be
+ * able to disagree about what counts as "a bounce" for the same reason `v_subscriber_counts`
+ * exists at all (see this file's header).
+ */
+export async function countHardBounces(tx: Tx, since: Date, until: Date): Promise<number> {
+  const r = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM suppressions
+      WHERE reason = 'hard_bounce' AND created_at >= $1 AND created_at < $2`, [since, until]);
+  return num(r.rows[0]?.n);
+}
+
+/**
  * Subscriber counts by consent status, from the view (test rows already excluded).
  *
  * A status with no rows is absent from a `GROUP BY`, so every key is seeded to zero first: an
@@ -151,12 +165,8 @@ export async function readActionStrip(tx: Tx, now: Date): Promise<ActionStripCar
 
   // AC-B5's suppression, surfaced: without this card the owner watches their list shrink with no
   // explanation, which UX §2.5 names as a direct cause of distrust.
-  const bounces = await tx.query<{ n: string }>(
-    `SELECT count(*)::text AS n FROM suppressions
-      WHERE reason = 'hard_bounce' AND created_at >= $1`, [weekAgo]);
-  if (num(bounces.rows[0]?.n) > 0) {
-    cards.push({ kind: 'bounces', severity: 'warn', count: num(bounces.rows[0]?.n) });
-  }
+  const bounceCount = await countHardBounces(tx, weekAgo, now);
+  if (bounceCount > 0) cards.push({ kind: 'bounces', severity: 'warn', count: bounceCount });
 
   const failed = await tx.query<{ broadcast_id: string; subject: string; failed: string }>(
     `SELECT b.id AS broadcast_id, b.subject,

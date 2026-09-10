@@ -26,6 +26,13 @@
  * and writes them with `tenantSettingsPatch`, the SAME two functions the AC-B4/AC-B6 send gate
  * and the real broadcast footer read through `broadcastSettings()`. This file no longer contains
  * a second, independent list of jsonb key names.
+ *
+ * D9 (2026-09-10, backend): the daily digest is now BUILT (`domain/digest/*`, `jobs/handlers/digest.ts`).
+ * `SettingsView` used to carry a literal `notificationsAvailable: false` here so the screen could
+ * say "designed, not built" instead of showing a dead toggle (visual §4.1). That flag is gone —
+ * `settings.digestEnabled` / `settings.digestHourLocal` (both flow through automatically: they
+ * are just two more `TenantSettingsFields`) are now a REAL toggle, read and written exactly like
+ * `commercialLabel` above. A stale `false` literal here would now be an honest-sounding lie.
  */
 import type { Tx } from '../../db/pool.ts';
 import type { Queue } from '../../jobs/queue.ts';
@@ -72,12 +79,6 @@ export type SettingsView = {
   addresses: { kind: 'subscribe' | 'bare'; address: string }[];
   /** A live §2.9A reply-to challenge, if one is outstanding. Never carries the code. */
   pendingReplyTo: { proposed: string; expiresAt: string } | null;
-  /**
-   * D9 — the daily digest is DESIGNED, NOT BUILT. Surfaced as a flag rather than omitted so the
-   * settings screen can say so honestly instead of showing a toggle that does nothing (§4.1:
-   * "never a bare disabled button" — the reason must be visible next to it).
-   */
-  notificationsAvailable: false;
 };
 
 type TenantRow = {
@@ -116,7 +117,6 @@ export async function readSettings(
     pendingReplyTo: pending.rows[0]
       ? { proposed: pending.rows[0].proposed_value, expiresAt: pending.rows[0].expires_at.toISOString() }
       : null,
-    notificationsAvailable: false,
   };
 }
 
@@ -126,6 +126,11 @@ export type SettingsPatch = Partial<{
   commercialLabel: boolean;
   unsubscribeIntro: string;
   welcomeText: string | null;
+  /** D9: on by default (`domain/tenant/settings.ts`'s `DEFAULTS`) — the F5 hedge, off only by an
+   *  explicit owner choice. */
+  digestEnabled: boolean;
+  /** D9: Asia/Jerusalem local hour, 0-23. */
+  digestHourLocal: number;
 }>;
 
 export type PatchResult = { ok: true; settings: SettingsView } | { ok: false; errors: string[] };
@@ -160,6 +165,10 @@ export async function patchSettings(
   if (patch.welcomeText != null && patch.welcomeText.length > WELCOME_TEXT_MAX) {
     errors.push(`welcomeText: at most ${WELCOME_TEXT_MAX} characters`);
   }
+  if (patch.digestHourLocal !== undefined
+    && (!Number.isInteger(patch.digestHourLocal) || patch.digestHourLocal < 0 || patch.digestHourLocal > 23)) {
+    errors.push('digestHourLocal: must be an integer from 0 to 23 (Asia/Jerusalem local hour)');
+  }
   // A9: nothing an owner writes may introduce a link into a message we send, because a link on
   // an unwhitelisted domain does not resolve for this audience — a "click here" in the welcome
   // text would be a dead end printed in the owner's own name.
@@ -184,6 +193,8 @@ export async function patchSettings(
   if (patch.welcomeText !== undefined) {
     apiPatch.welcomeText = patch.welcomeText === null ? null : patch.welcomeText.trim();
   }
+  if (patch.digestEnabled !== undefined) apiPatch.digestEnabled = patch.digestEnabled;
+  if (patch.digestHourLocal !== undefined) apiPatch.digestHourLocal = patch.digestHourLocal;
   const jsonPatch = tenantSettingsPatch(apiPatch);
 
   await tx.query(

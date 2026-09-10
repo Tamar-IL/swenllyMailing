@@ -74,10 +74,20 @@ export function createWorker(options: {
    *  every acceptance test that does not care about retention need not pay for it. */
   purgeIntervalMs?: number;
   purgeKinds?: readonly JobKind[];
+  /**
+   * D9: how often the tick checks "is any tenant due for today's digest" — see
+   * `domain/digest/schedule.ts`'s header for why this cannot be a `window-*`-style single global
+   * interval the way the purge kinds above are (the digest's window is a PER-TENANT local hour,
+   * not one shared platform-wide index). Omit/`0` to schedule none, same convention as
+   * `purgeIntervalMs`.
+   */
+  digestCheckIntervalMs?: number;
+  scheduleDigests?: (now: Date) => Promise<void>;
 }): Worker {
   const { queue, handlers, logger, clock, workerId, batchSize, staleAfterMs } = options;
   const purgeIntervalMs = options.purgeIntervalMs ?? 0;
   const purgeKinds = options.purgeKinds ?? [];
+  const digestCheckIntervalMs = options.digestCheckIntervalMs ?? 0;
   let running = false;
   let loop: Promise<void> | null = null;
   // The sweep is a cheap indexed UPDATE, but at `idleMs` = 250 an unthrottled one is four
@@ -90,6 +100,12 @@ export function createWorker(options: {
   // reasoning as the reaper's own sweep cadence above.
   const purgeCheckEveryMs = purgeIntervalMs > 0 ? Math.max(1000, Math.floor(purgeIntervalMs / 4)) : Infinity;
   let lastPurgeCheckAt = Number.NEGATIVE_INFINITY;
+  // D9: no "/4" here — unlike the purge windows, "due" stays true for the rest of a tenant's local
+  // day once it starts, so there is no analogous quarter-window re-check risk (migration 0100's
+  // bug class) to guard against by checking MORE often than the configured interval; checking
+  // less often just delays a digest by up to this many minutes past its configured hour.
+  const digestCheckEveryMs = digestCheckIntervalMs > 0 ? digestCheckIntervalMs : Infinity;
+  let lastDigestCheckAt = Number.NEGATIVE_INFINITY;
   let lastTickAt: number | null = null;
 
   async function runOne(job: JobRecord): Promise<void> {
@@ -142,9 +158,20 @@ export function createWorker(options: {
     }
   }
 
+  /** D9: `scheduleDigests` (`domain/digest/schedule.ts`'s `scheduleOwnerDigests`) owns the actual
+   *  per-tenant decision and the idempotency-key shape; this function is only the same
+   *  tick-driven throttle `schedulePurges` uses above. */
+  async function runDigestSchedule(): Promise<void> {
+    if (!options.scheduleDigests || digestCheckIntervalMs <= 0) return;
+    if (clock.epochMs() - lastDigestCheckAt < digestCheckEveryMs) return;
+    lastDigestCheckAt = clock.epochMs();
+    await options.scheduleDigests(new Date(clock.epochMs()));
+  }
+
   async function tick(): Promise<number> {
     await sweep();
     await schedulePurges();
+    await runDigestSchedule();
     const jobs = await queue.claim(batchSize, workerId);
     // Sequential on purpose: at MVP volume the queue is not the bottleneck, and serial execution
     // makes a failing acceptance test reproduce in the order the log shows.

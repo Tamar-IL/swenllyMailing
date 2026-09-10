@@ -629,6 +629,10 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
             ? { unsubscribeIntro: str(b['unsubscribeIntro'])! } : {}),
           ...('welcomeText' in b
             ? { welcomeText: str(b['welcomeText']) ?? null } : {}),
+          ...(typeof b['digestEnabled'] === 'boolean'
+            ? { digestEnabled: b['digestEnabled'] } : {}),
+          ...(typeof b['digestHourLocal'] === 'number'
+            ? { digestHourLocal: b['digestHourLocal'] } : {}),
         },
         actorUserId: ctx.principal.user.id, actorEmail: ctx.principal.user.email,
       }, ctx.deps.config.platformMailDomain, ctx.now));

@@ -35,6 +35,8 @@ import { registerRoutes } from './http/kernel.ts';
 import { API_ROUTES } from './http/routes.manifest.ts';
 import { registerWebapp } from './http/routes/webapp.ts';
 import { sendDashboardMailHandler } from './jobs/handlers/sendDashboardMail.ts';
+import { sendOwnerDigestHandler } from './jobs/handlers/digest.ts';
+import { scheduleOwnerDigests } from './domain/digest/schedule.ts';
 import type { PipelineDeps } from './domain/inbound/pipeline.ts';
 import { hostname } from 'node:os';
 import { resolve } from 'node:path';
@@ -157,6 +159,8 @@ export function createApp(options: CreateAppOptions): App {
     purge_outbound_sends: purgeOutboundSendsHandler({
       db, logger, ttlDays: config.limits.outboundSendsTtlDays,
     }),
+    // D9: the owner's daily digest — see `jobs/handlers/digest.ts`'s header.
+    send_owner_digest: sendOwnerDigestHandler({ db, queue, appBaseUrl: config.appBaseUrl }),
   };
 
   const worker = createWorker({
@@ -173,6 +177,11 @@ export function createApp(options: CreateAppOptions): App {
     purgeKinds: [
       'purge_pending_subscribers', 'purge_raw_inbound', 'purge_webhook_nonces', 'purge_outbound_sends',
     ],
+    // D9: same tick-driven-scheduler shape as the purge kinds above, but per-tenant local-hour
+    // scheduling needs its own decision function rather than a shared window index — see
+    // `domain/digest/schedule.ts`'s header.
+    digestCheckIntervalMs: config.worker.digestCheckIntervalMs,
+    scheduleDigests: (now) => scheduleOwnerDigests(db, queue, now),
   });
 
   const http = createServer({

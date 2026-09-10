@@ -77,6 +77,7 @@ export function buildPorts(options: BuildPortsOptions): Ports {
         endpoint: config.blobS3.endpoint!, region: config.blobS3.region!, bucket: config.blobS3.bucket!,
         accessKeyId: config.blobS3.accessKeyId!, secretAccessKey: config.blobS3.secretAccessKey!,
         forcePathStyle: config.blobS3.forcePathStyle,
+        clock,
       });
 
   // The storage ports take a BlobRef — a handle — and resolve it themselves. Wiring the reader

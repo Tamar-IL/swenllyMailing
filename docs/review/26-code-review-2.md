@@ -76,6 +76,26 @@ clarity) for the `SESSION_SECRET`, both webhook-path-secret, and `MAILGUN_INBOUN
 checks. Add a `config.test.ts` case mirroring the existing "unset NODE_ENV + live provider" test,
 but with `NODE_ENV: 'development'` set explicitly.
 
+**Erratum (fix round 6B, backend-engineer, `docs/review/28-red-team-pass3.md` RT3-06):** the
+"`SESSION_SECRET` known ⇒ an attacker can forge a valid session cookie for any user (full auth
+bypass)" sentence above does not hold up against `http/cookies.ts`. Sessions are opaque, randomly
+generated ids resolved against a database row — nothing about the session token is derived from,
+or verifiable against, `SESSION_SECRET`. That secret is used in exactly one place,
+`csrfTokenFor(sessionKey)`, to derive a CSRF token from a session key the caller must already
+possess (i.e. must already be authenticated). Knowing `SESSION_SECRET` alone lets an attacker
+compute the right CSRF token for a session they can already see — it forges nothing on its own and
+grants no session. The fix this review asked for (gate the check on liveness, not the `production`
+label) was correct and shipped; the stated impact of the pre-fix gap was overstated. The values
+that actually matter on this path are `INBOUND_WEBHOOK_PATH_SECRET` and
+`DELIVERY_WEBHOOK_PATH_SECRET` (the webhook's *only* access control, §6.1 step 7) and
+`MAILGUN_INBOUND_AUTHSERV_ID` (§6.2's whole auth-results defense) — both correctly named above,
+and both still true impact statements. See RT3-06's regression file
+(`apps/api/test/unit/RT3-06.liveness-gate-node-env-test.test.ts`) for the corrected record and for
+confirmation that the same-review-found `NODE_ENV=test` note above (*"NODE_ENV=test is separately
+closed (any live provider + NODE_ENV=test is refused unconditionally)"*) still holds at HEAD: a
+live provider under `NODE_ENV=test` refuses to boot regardless of `APP_BASE_URL`'s loopback
+status, verified live in fix round 6B.
+
 ---
 
 ### 2. `rateGate.ts:240` — `checkPreAuthRate`'s "claimed `dmarc=pass`" exemption is spent by a forgery that costs nothing beyond typing four more clauses, reopening RT-04's unmetered flood for exactly that traffic. **VERIFIED** (reproduced).

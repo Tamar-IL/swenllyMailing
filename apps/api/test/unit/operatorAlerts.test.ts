@@ -73,23 +73,42 @@ describe('S-3 item 3: renderOperatorAlert — the plain-text mail body', () => {
 });
 
 describe('S-3 item 3: signWebhookBody — the HMAC signature', () => {
-  it('is deterministic for the same body and secret', () => {
+  it('is deterministic for the same body, secret, timestamp and nonce', () => {
     const body = JSON.stringify({ a: 1 });
-    assert.equal(signWebhookBody(body, 'secret'), signWebhookBody(body, 'secret'));
+    assert.equal(signWebhookBody(body, 'secret', '100', 'n1'), signWebhookBody(body, 'secret', '100', 'n1'));
   });
 
   it('changes if the body changes (tamper-evident)', () => {
-    const a = signWebhookBody(JSON.stringify({ a: 1 }), 'secret');
-    const b = signWebhookBody(JSON.stringify({ a: 2 }), 'secret');
+    const a = signWebhookBody(JSON.stringify({ a: 1 }), 'secret', '100', 'n1');
+    const b = signWebhookBody(JSON.stringify({ a: 2 }), 'secret', '100', 'n1');
     assert.notEqual(a, b);
   });
 
   it('changes if the secret changes', () => {
     const body = JSON.stringify({ a: 1 });
-    assert.notEqual(signWebhookBody(body, 'secret1'), signWebhookBody(body, 'secret2'));
+    assert.notEqual(signWebhookBody(body, 'secret1', '100', 'n1'), signWebhookBody(body, 'secret2', '100', 'n1'));
   });
 
   it('is prefixed "sha256=" so a receiver can tell the algorithm without guessing', () => {
-    assert.match(signWebhookBody('{}', 'secret'), /^sha256=[0-9a-f]{64}$/);
+    assert.match(signWebhookBody('{}', 'secret', '100', 'n1'), /^sha256=[0-9a-f]{64}$/);
+  });
+
+  // RT3-09(c) (`docs/review/28-red-team-pass3.md`) — the fix this file's own describe block is
+  // named after: the signature now binds timestamp and nonce too, not just the body, so a
+  // captured POST cannot be replayed by changing nothing.
+  it('RT3-09(c) FIX CONTRACT: changes if the timestamp changes, body and nonce held fixed', () => {
+    const body = JSON.stringify({ a: 1 });
+    assert.notEqual(
+      signWebhookBody(body, 'secret', '100', 'n1'), signWebhookBody(body, 'secret', '200', 'n1'),
+      'a replay with a different (or absent-become-stale) timestamp no longer verifies against '
+      + 'the original signature');
+  });
+
+  it('RT3-09(c) FIX CONTRACT: changes if the nonce changes, body and timestamp held fixed', () => {
+    const body = JSON.stringify({ a: 1 });
+    assert.notEqual(
+      signWebhookBody(body, 'secret', '100', 'n1'), signWebhookBody(body, 'secret', '100', 'n2'),
+      'an exact byte-for-byte replay (same body, same timestamp) with a different nonce does not '
+      + 'verify — a receiver that tracks nonces can reject the replay outright');
   });
 });

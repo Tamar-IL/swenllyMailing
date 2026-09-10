@@ -29,6 +29,21 @@
  *     signed body is the only freshness signal, and nothing tells a receiver to check it.
  *     LOW severity (the receiver is the operator's own endpoint and the content is not secret),
  *     but it is a weaker contract than this codebase already knows how to write.
+ *
+ * ---
+ * AMENDMENT (fix round 6B, backend-engineer, `docs/review/28-red-team-pass3.md` RT3-09 /
+ * `docs/design/13-orchestrator-decisions.md` Round 11): cases (a) and (c) originally asserted the
+ * VULNERABLE outcomes verbatim — that was the whole point of a red-team PoC. Case (b) needed no
+ * change (it was already BLOCKED) and is preserved byte-for-byte. Cases (a) and (c) below keep
+ * their setup, their `THRESHOLD`/scenario shape, and their spoof-loop shortcut unchanged; only the
+ * assertions the fixes necessarily invert (and the strings attached to them) were updated to the
+ * FIX CONTRACT — the same "amend in place, explain why, keep proving the old claim is exercised"
+ * discipline `RT2-03` used (`docs/review/29-critic-final.md` Part 2: "the amended tests are still
+ * honest"). See `domain/alerts/alerts.ts`'s own header comment for why the (a) fix is a SECOND
+ * alert row at a 10× escalation rather than an UPDATE on the deduped row, and
+ * `jobs/handlers/postOperatorWebhook.ts` for the (c) fix (also covered independently by
+ * `apps/api/test/unit/operatorAlerts.test.ts` and `apps/api/test/acceptance/
+ * S-3.operator-alerts.test.ts`, which this file does not duplicate).
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -59,7 +74,7 @@ describe('RT3-09: operator alerting', () => {
   });
   after(async () => { await t?.drop(); });
 
-  it('(a) VULNERABLE: the attacker chooses the number the operator is paged with', async () => {
+  it('(a) FIXED: 30 more quarantines in the same window escalate to a SECOND, corrected alert', async () => {
     const spoof = (i: number) => deliverInbound(t, {
       to: shop.address('+subscribe'), from: `burner-${i}@throwaway.example`, body: 'הצטרפות',
       messageId: `<rt3-09-${i}@attacker.example>`, scenario: scenarios.dmarcFail(),
@@ -72,21 +87,26 @@ describe('RT3-09: operator alerting', () => {
     const paged = firstAlerts[0]!.textBody;
     assert.match(paged, /hourlyCount: 2/, 'and the page reports 2 quarantines this hour');
 
-    // Step 2: the rest of the hour.
+    // Step 2: the rest of the hour. THRESHOLD(2) × 10 == 20 is crossed partway through this loop
+    // (count goes 2 → 32), which is where the escalation fires.
     for (let i = 10; i < 40; i++) await spoof(i);
 
     const allAlerts = t.outbound.sent.filter((m) => m.to === OPERATOR);
-    assert.equal(allAlerts.length, 1,
-      'VULNERABLE: 30 more quarantines in the same window produce no further signal at all');
+    assert.equal(allAlerts.length, 2,
+      'FIX CONTRACT: crossing 10× the threshold within the same window raises a SECOND, '
+      + 'independently-deduped alert — the operator is not left with only the first, stale page');
     assert.match(allAlerts[0]!.textBody, /hourlyCount: 2/,
-      'FIX CONTRACT: and the one page the operator got still says 2 — the number is never '
-      + 'corrected, escalated, or re-sent. The window\'s alert was spent on the attacker\'s terms.');
+      "the FIRST alert's own number is untouched — it is a correction via a second alert, not a "
+      + 'rewrite of history');
+    assert.match(allAlerts[1]!.textBody, /hourlyCount: 20/,
+      'FIX CONTRACT: and the SECOND alert carries the CURRENT count at the moment of the 10× '
+      + 'crossing (20), not the stale first-crossing number (2) and not the final loop total (32) '
+      + '— it is a running correction, raised as soon as the escalation condition is met');
 
-    // The DATA is there; only the signal is not. An escalating alert (or a `detail` recomputed
-    // at send time) is the fix, not a smaller window.
+    // The DATA is there; every quarantine IS recorded (RT2-07), independent of alert delivery.
     const rows = await t.db.withSystem(async (tx) => (await tx.query<{ n: string }>(
       `SELECT count(*)::text AS n FROM inbound_quarantine WHERE tenant_id = $1`, [shop.id])).rows[0]!);
-    assert.ok(Number(rows.n) >= 32, 'every quarantine IS recorded (RT2-07) — only the page is stale');
+    assert.ok(Number(rows.n) >= 32, 'every quarantine IS recorded (RT2-07) — independent of alerting');
   });
 
   it('(b) BLOCKED: no attacker-controlled string can reach a mail header or break the body', () => {
@@ -107,16 +127,48 @@ describe('RT3-09: operator alerting', () => {
       'an unbounded token is hard-split by wrap72, so the job cannot wedge on the 72-column rule (C5)');
   });
 
-  it('(c) CONTRACT GAP: the webhook signature binds the body and nothing else', () => {
+  it('(c) FIXED: the webhook signature now binds a timestamp and a nonce, not just the body', () => {
     const body = JSON.stringify({
       class: 'inbound.rate_ceiling_reached', tenantId: null, subject: 's', detail: {},
       occurredAt: '2026-09-10T08:00:00.000Z',
     });
-    const first = signWebhookBody(body, 'secret');
-    const replayedAnHourLater = signWebhookBody(body, 'secret');
-    assert.equal(first, replayedAnHourLater,
-      'FIX CONTRACT: the signature has no timestamp and no nonce, so a captured POST verifies '
-      + 'forever — unlike this codebase\'s own inbound webhook contract (§6.1), which binds '
-      + 'timestamp + token + body and claims the nonce once');
+    const first = signWebhookBody(body, 'secret', '1794000000', 'nonce-a');
+    const replayedSameEnvelope = signWebhookBody(body, 'secret', '1794000000', 'nonce-a');
+    assert.equal(first, replayedSameEnvelope, 'the same envelope signs identically (deterministic)');
+
+    const anHourLaterSameNonce = signWebhookBody(body, 'secret', '1794003600', 'nonce-a');
+    assert.notEqual(first, anHourLaterSameNonce,
+      'FIX CONTRACT: replaying the exact original body an hour later, keeping the nonce, no '
+      + 'longer verifies — the signature now covers the timestamp, so a receiver checking '
+      + 'freshness (docs/32-api.md §11a, the same 300s skew §6.1 already documents) rejects it');
+
+    const sameTimestampFreshNonce = signWebhookBody(body, 'secret', '1794000000', 'nonce-b');
+    assert.notEqual(first, sameTimestampFreshNonce,
+      'FIX CONTRACT: and a byte-for-byte replay within the freshness window still fails once the '
+      + 'nonce differs — a receiver that tracks nonces can reject an exact replay outright');
+  });
+
+  // Backend-engineer's own negative case (fix round 6B): the 10× escalation reads
+  // `detail.hourlyCount`/`detail.threshold` by CONVENTION (`domain/alerts/alerts.ts`'s
+  // `readWindowCount`), never by class name. A class that never sets those fields — every raise
+  // of `provider.permanent_error` in this codebase, `canary.failed`, `jobs.reaper_reclaimed`,
+  // `worker.healthz_db_failure` — must never spuriously escalate no matter how many times it is
+  // raised in one window, since "10× a threshold" has no meaning without one. Proven directly
+  // against the module (no HTTP round trip needed): many raises, all deduped to exactly one job,
+  // same as before this fix existed.
+  it("(own case) a class with no hourlyCount/threshold in its detail never escalates, however many times it is raised", async () => {
+    const { raiseOperatorAlertStandalone } = await import('../../src/domain/alerts/alerts.ts');
+    const at = new Date('2026-03-01T00:00:00.000Z');
+    for (let i = 0; i < 50; i++) {
+      await raiseOperatorAlertStandalone(
+        t.app.queue, { class: 'canary.failed', tenantId: null, subject: 'x', detail: { i } }, at, 3600);
+    }
+    const jobs = await t.db.withSystem(async (tx) => (await tx.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM jobs WHERE kind = 'send_operator_alert'
+         AND payload->>'class' = 'canary.failed' AND payload->>'at' = $1`,
+      [at.toISOString()])).rows[0]!);
+    assert.equal(Number(jobs.n), 1,
+      '50 raises of a class with no hourlyCount/threshold convention fields still produce exactly '
+      + 'one job — no spurious escalation row');
   });
 });

@@ -52,6 +52,15 @@ export type AlertClass =
   | 'inbound.quarantine_rate_high'
   | 'inbound.authresults_unverified_volume'
   | 'inbound.rate_ceiling_reached'
+  // Stage ①.5 (RT3-04, `docs/design/13-orchestrator-decisions.md` Round 11): once the pre-auth
+  // ceiling stops DROPPING mail and keeps only counting it (trust-safety's fix, `domain/inbound/
+  // rateGate.ts`), a domain hitting the counting threshold has no other signal at all — this
+  // class is that signal. COORDINATION SEAM (critic final pass S-3 gap 1,
+  // `docs/review/29-critic-final.md`): added here, under this exact name, by the backend engineer
+  // in fix round 6B so that whichever engineer's `raiseOperatorAlert*` call lands second is a
+  // no-op merge, not a rename. Not yet raised from anywhere — `ALERT_PREAUTH_VOLUME_THRESHOLD`
+  // below is the config seam for the caller trust-safety wires into `domain/inbound/pipeline.ts`.
+  | 'inbound.preauth_volume_high'
   | 'provider.permanent_error'
   | 'canary.failed'
   | 'jobs.reaper_reclaimed'
@@ -77,36 +86,99 @@ export function alertWindowKey(
   return `window-alert:${spec.class}:${spec.tenantId ?? 'platform'}:${windowIndex}`;
 }
 
+/**
+ * RT3-09(a) (`docs/review/28-red-team-pass3.md`; `docs/design/13-orchestrator-decisions.md`
+ * Round 11): "the attacker chooses the number the operator is paged with." Dedupe on
+ * `window-alert:<class>:<tenant>:<window>` correctly gives one alert per window — but the FIRST
+ * crossing wins, and its `detail` is a snapshot of that first crossing: 30x more traffic in the
+ * same window produced no further signal and no correction, because `queue.enqueue`'s idempotency
+ * index makes every later call in the window a plain no-op (by design, for every OTHER alert
+ * class — this file's own module header: "one alert per window, never a storm").
+ *
+ * THE FIX. Two designs were on the table:
+ *
+ *   (a) `UPDATE jobs SET payload = … WHERE idempotency_key = … AND state = 'queued'` on the
+ *       deduped row. Rejected: by the time enough traffic exists to justify a correction, the
+ *       FIRST alert's job has very likely already been claimed and sent — this codebase's own job
+ *       model deliberately never re-delivers a completed job (`sendOperatorAlert.ts`'s header: "a
+ *       webhook receiver being down must retry independently and must never re-send the operator
+ *       email" is the closely-related rule for the sibling webhook path). Updating a payload
+ *       nobody will re-read produces no operator-VISIBLE signal, which is exactly what RT3-09
+ *       asked for ("30 more messages … visible to the operator").
+ *   (b) **A SECOND alert row, at an order-of-magnitude escalation** — chosen. A distinct,
+ *       independently-deduped idempotency key (`…:x<N>`, same `window-` prefix, so it is claimed
+ *       FOREVER by migration 0100's own generalised rule, same as the primary key) is raised once
+ *       the running count reaches `ESCALATION_MULTIPLE × threshold` in the SAME window. This
+ *       genuinely re-pages the operator with the CURRENT count at the moment of that crossing —
+ *       not the stale first-crossing number — and needs no new queue-table semantics: it is the
+ *       existing `enqueue`'s own idempotency contract, called a second time with a second key.
+ *
+ * SCOPE, so a caller need not know about escalation to keep working: `detail.hourlyCount` and
+ * `detail.threshold`, read here by CONVENTION (not a schema — `AlertSpec['detail']` stays opaque
+ * `Record<string, unknown>` to every other class), are the two field names every count-based
+ * alert this codebase raises already uses (`pipeline.ts`'s `inbound.quarantine_rate_high` /
+ * `inbound.authresults_unverified_volume` call). A class whose `detail` carries neither field
+ * (`canary.failed`, `provider.permanent_error`, …) is simply never escalated — correct, since
+ * "10× the threshold" has no meaning for a boolean/one-shot condition.
+ */
+const ESCALATION_MULTIPLE = 10;
+
+function readWindowCount(detail: Record<string, unknown>): { count: number; threshold: number } | null {
+  const count = detail['hourlyCount'];
+  const threshold = detail['threshold'];
+  if (typeof count !== 'number' || typeof threshold !== 'number' || threshold <= 0) return null;
+  return { count, threshold };
+}
+
+/** Shared by both entry points below: the primary enqueue, plus the escalation enqueue when the
+ *  convention fields say this call just crossed `ESCALATION_MULTIPLE × threshold`. */
+async function enqueueAlertAndEscalation(
+  doEnqueue: (idempotencyKey: string) => Promise<string | null>,
+  spec: AlertSpec, at: Date, windowSeconds: number,
+): Promise<RaiseResult> {
+  const primaryId = await doEnqueue(alertWindowKey(spec, at, windowSeconds));
+  let raised = primaryId !== null;
+
+  const windowCount = readWindowCount(spec.detail);
+  if (windowCount && windowCount.count >= windowCount.threshold * ESCALATION_MULTIPLE) {
+    const escalatedId = await doEnqueue(`${alertWindowKey(spec, at, windowSeconds)}:x${ESCALATION_MULTIPLE}`);
+    raised = raised || escalatedId !== null;
+  }
+  return { raised };
+}
+
 /** Raise from inside an existing transaction (e.g. `pipeline.ts`'s quarantine stage). */
 export async function raiseOperatorAlert(
   tx: Tx, queue: Queue, spec: AlertSpec, at: Date, windowSeconds: number,
 ): Promise<RaiseResult> {
-  const id = await queue.enqueue(tx, {
-    kind: 'send_operator_alert',
-    tenantId: spec.tenantId,
-    payload: {
-      class: spec.class, tenantId: spec.tenantId, subject: spec.subject,
-      detail: spec.detail, at: at.toISOString(),
-    },
-    idempotencyKey: alertWindowKey(spec, at, windowSeconds),
-  });
-  return { raised: id !== null };
+  return enqueueAlertAndEscalation(
+    (idempotencyKey) => queue.enqueue(tx, {
+      kind: 'send_operator_alert',
+      tenantId: spec.tenantId,
+      payload: {
+        class: spec.class, tenantId: spec.tenantId, subject: spec.subject,
+        detail: spec.detail, at: at.toISOString(),
+      },
+      idempotencyKey,
+    }),
+    spec, at, windowSeconds);
 }
 
 /** Raise with no transaction in hand (`jobs/worker.ts`'s loop; the lane-canary hook below). */
 export async function raiseOperatorAlertStandalone(
   queue: Queue, spec: AlertSpec, at: Date, windowSeconds: number,
 ): Promise<RaiseResult> {
-  const id = await queue.enqueueStandalone({
-    kind: 'send_operator_alert',
-    tenantId: spec.tenantId,
-    payload: {
-      class: spec.class, tenantId: spec.tenantId, subject: spec.subject,
-      detail: spec.detail, at: at.toISOString(),
-    },
-    idempotencyKey: alertWindowKey(spec, at, windowSeconds),
-  });
-  return { raised: id !== null };
+  return enqueueAlertAndEscalation(
+    (idempotencyKey) => queue.enqueueStandalone({
+      kind: 'send_operator_alert',
+      tenantId: spec.tenantId,
+      payload: {
+        class: spec.class, tenantId: spec.tenantId, subject: spec.subject,
+        detail: spec.detail, at: at.toISOString(),
+      },
+      idempotencyKey,
+    }),
+    spec, at, windowSeconds);
 }
 
 /**

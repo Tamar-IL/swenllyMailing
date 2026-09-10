@@ -133,10 +133,43 @@ export function routePatternFor(slug: string, platformMailDomain: string): strin
 const PROVISION_LOCK_TIMEOUT_MS = 15_000;
 const PROVISION_STATEMENT_TIMEOUT_MS = 30_000;
 
+/**
+ * N-6 (critic final pass, `docs/review/29-critic-final.md`): "the one command an operator runs
+ * to onboard a paying customer" must not silently provision a route for the wrong domain. Every
+ * OTHER tenant already in this database that recorded a `mail_domain` (migration 0170 — a
+ * pre-migration row is NULL and is skipped, not treated as a mismatch) must agree with
+ * `platformMailDomain`, or this refuses before writing anything. Called FIRST, before the tenant
+ * row (or anything else) is created — an early refusal leaves nothing to clean up, unlike a
+ * refusal discovered only after the INSERT has already committed.
+ */
+export class MailDomainMismatchError extends Error {
+  constructor(configured: string, existing: string) {
+    super(
+      `refusing to provision against PLATFORM_MAIL_DOMAIN=${JSON.stringify(configured)}: an `
+      + `existing tenant in this database was provisioned under ${JSON.stringify(existing)}. `
+      + 'Every tenant in one database shares one mail domain (architecture §11) — this is very '
+      + 'likely a shell missing PLATFORM_MAIL_DOMAIN (or --database pointed at the wrong '
+      + 'database), not an intentional second domain. If a second domain really is intended, no '
+      + 'CLI flag makes that safe today — stop and confirm with the architect first.');
+    this.name = 'MailDomainMismatchError';
+  }
+}
+
+export async function assertMailDomainConsistency(tx: Tx, platformMailDomain: string): Promise<void> {
+  const r = await tx.query<{ mail_domain: string }>(
+    `SELECT DISTINCT mail_domain::text AS mail_domain FROM tenants
+       WHERE mail_domain IS NOT NULL AND mail_domain <> $1::citext
+       LIMIT 1`,
+    [platformMailDomain]);
+  const mismatch = r.rows[0];
+  if (mismatch) throw new MailDomainMismatchError(platformMailDomain, mismatch.mail_domain);
+}
+
 export async function provisionTenant(
   db: Db, inbound: InboundMailPort, input: ProvisionTenantInput,
 ): Promise<ProvisionedTenant> {
   validateSlug(input.slug);
+  await db.withSystem((tx) => assertMailDomainConsistency(tx, input.platformMailDomain));
 
   const { tenantId, created } = await db.withSystem(async (tx) => {
     await tx.query(`SET LOCAL lock_timeout = ${PROVISION_LOCK_TIMEOUT_MS}`);
@@ -171,9 +204,12 @@ export async function provisionTenant(
     // insert is about to commit, and now also SERIALIZED against every other concurrent
     // provisioning attempt by the advisory lock above.
     await assertNoSlugCollision(tx, input.slug);
+    // N-6 / migration 0170: record the domain THIS tenant was actually provisioned under, so the
+    // next provisioning attempt in this database has something durable to check itself against.
     const inserted = await tx.query<{ id: string }>(
-      `INSERT INTO tenants (slug, display_name, owner_email) VALUES ($1::citext,$2,$3::citext) RETURNING id`,
-      [input.slug, input.displayName, input.ownerEmail]);
+      `INSERT INTO tenants (slug, display_name, owner_email, mail_domain)
+       VALUES ($1::citext,$2,$3::citext,$4::citext) RETURNING id`,
+      [input.slug, input.displayName, input.ownerEmail, input.platformMailDomain]);
     return { tenantId: inserted.rows[0]!.id, created: true };
   });
 

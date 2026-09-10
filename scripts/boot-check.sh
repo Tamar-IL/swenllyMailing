@@ -13,7 +13,7 @@ set -uo pipefail
 DB="${1:-swenlly_boot_p38}"
 PGHOST="${PGHOST:-/tmp/pgsock}"
 PGPORT="${PGPORT:-55432}"
-PORT="${PORT:-3999}"
+PORT="${PORT:-$((20000 + RANDOM % 10000))}"  # N-8 (docs/review/29-critic-final.md): same derivation as ci-local.sh/ci.yml — a fixed default port collided across concurrent engineer worktrees in this shared sandbox (docs/lessons.md row 37's false-green incident)
 BASE="http://127.0.0.1:${PORT}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOG="$(mktemp)"

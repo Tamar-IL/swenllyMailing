@@ -224,7 +224,7 @@ provider call this environment cannot make. Decision references are rows in
 | AC-S3 | closed / fakes | raw request+confirmation text copied into `consent_records`, printable consent-proof screen |
 | AC-S4 | closed / fakes | DB-enforced: composite FK to a generated `is_active` column, not just app logic |
 | AC-S5 | closed / fakes | `PENDING_SUBSCRIBER_TTL_DAYS`; **scheduler not wired** — see §6 |
-| AC-S6 | closed / fakes | consent mode recorded per tenant; D8: cannot self-serve-downgrade |
+| AC-S6 | closed / fakes | consent mode recorded per tenant; D8: cannot self-serve-downgrade; **support-assisted via CLI (D8)** — `scripts/tenant-settings.ts`, `docs/30-runbook.md` §11 |
 | AC-B1 | closed / fakes | composite FK + RLS; forged `tenant_id` in a request body is ignored |
 | AC-B2 | **live-only** | needs real DNS + Brevo domain authentication to observe alignment on a received message |
 | AC-B3 | closed / **amended** (decision F1) | literal "reply-based unsubscribe" is unimplementable under the locked `Reply-To=owner` sending model; built as a `+unsub-<token>@` mailto button + RFC 8058 `List-Unsubscribe`/one-click + a dashboard "mark unsubscribed" |

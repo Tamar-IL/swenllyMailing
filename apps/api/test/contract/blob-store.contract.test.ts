@@ -24,6 +24,7 @@ import { createFsBlobStore } from '../../src/adapters/blob-fs/blobStore.ts';
 import { createFakeBlobStore } from '../../src/adapters/fakes/fakeBlob.ts';
 import { createS3BlobStore } from '../../src/adapters/blob-s3/blobStore.ts';
 import { NotFoundError, PermanentError } from '../../src/lib/errors.ts';
+import { manualClock } from '../../src/lib/clock.ts';
 import { startFakeS3Server, type FakeS3Server } from '../helpers/fakeS3Server.ts';
 
 type Adapter = { name: string; store: BlobStorePort; teardown: () => Promise<void> };
@@ -43,6 +44,7 @@ async function makeS3Adapter(): Promise<Adapter & { server: FakeS3Server }> {
     endpoint: server.url, region: server.region, bucket: server.bucket,
     accessKeyId: server.credentials.accessKeyId, secretAccessKey: server.credentials.secretAccessKey,
     forcePathStyle: true, // see fakeS3Server.ts's header: a loopback server cannot be virtual-hosted
+    clock: manualClock(),
   });
   return { name: 's3 (fake server)', store, server, teardown: () => server.close() };
 }
@@ -154,6 +156,7 @@ describe('adapters/blob-s3: behaviour the shared contract above cannot express',
       endpoint: s3.server.url, region: s3.server.region, bucket: s3.server.bucket,
       accessKeyId: s3.server.credentials.accessKeyId, secretAccessKey: 'the-wrong-secret-entirely',
       forcePathStyle: true,
+      clock: manualClock(),
     });
     const { AuthError } = await import('../../src/lib/errors.ts');
     await assert.rejects(() => wrongCreds.put(Buffer.from('should be refused')), AuthError);

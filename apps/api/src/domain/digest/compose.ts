@@ -98,6 +98,18 @@ export type DigestInput = {
   /** `inbound.rate_limited` + `file.rate_limited` feed events in the window — AC-I4, surfaced as
    *  "inbound anomalies" per the brief, distinct from an auth-failure quarantine. */
   rateLimited: number;
+  /**
+   * COORDINATION SEAM (RT3-02, `docs/review/28-red-team-pass3.md`; fix round 6B item 3). Once
+   * trust-safety's `trust_basis` column lands on `consent_records`/`file_requests` and
+   * `operator_release` becomes its own `auth_verdict` (Round 11's RT3-02 decision), this becomes
+   * a real count of subscribers/file-requests activated via an OPERATOR override within this
+   * window — reported on its OWN line, deliberately never folded into `newlyActive`, so a
+   * released message is never silently counted as an ordinary DMARC-verified confirm (the exact
+   * laundering RT3-02 found). Typed and wired end to end (`read.ts` sets it, `composeDigest`
+   * below renders it when non-zero) but genuinely `0` today: no `trust_basis` column exists yet
+   * for `read.ts` to count from. Not a TODO comment standing in for code — real code that
+   * currently has nothing to count. */
+  releasedByOperator: number;
   /** `config.appBaseUrl`, scheme stripped (`https://app.swenlly.test` -> `app.swenlly.test`) plus
    *  `/home` — computed by the caller, because a scheme WOULD trip `assertTemplateRules`'s A9 link
    *  check (`domain/mail/templates.ts`) and this module has no config to strip it from. This is
@@ -171,6 +183,14 @@ function rateLimitedLine(n: number): string {
     : `${n} כתובות נחסמו זמנית: יותר מדי בקשות בזמן קצר.`;
 }
 
+/** RT3-02 seam (see `DigestInput.releasedByOperator`'s own comment) — a distinct line, never
+ *  merged into `subscribersLine`'s "confirmed" count. */
+function releasedByOperatorLine(n: number): string {
+  return n === 1
+    ? 'הרשמה אחת שוחררה ידנית על ידי איש צוות Swenlly (לא אימות DMARC רגיל).'
+    : `${n} הרשמות שוחררו ידנית על ידי איש צוות Swenlly (לא אימות DMARC רגיל).`;
+}
+
 /**
  * The whole point of the message (§4.11's own words). Always present, independent of whether
  * anything else happened — it is the heartbeat statement, not a conditional summary.
@@ -197,10 +217,11 @@ export function composeDigest(input: DigestInput): DigestContent {
 
   if (input.quarantined > 0) eventLines.push(quarantineLine(input.quarantined));
   if (input.rateLimited > 0) eventLines.push(rateLimitedLine(input.rateLimited));
+  if (input.releasedByOperator > 0) eventLines.push(releasedByOperatorLine(input.releasedByOperator));
 
   const quietDay = input.newlyActive === 0 && input.newlyUnsubscribed === 0 && input.newlyBounced === 0
     && input.broadcasts.length === 0 && input.filesRequested === 0
-    && input.quarantined === 0 && input.rateLimited === 0;
+    && input.quarantined === 0 && input.rateLimited === 0 && input.releasedByOperator === 0;
 
   if (quietDay) {
     // L8: explicit quiet, not a blank space where a line would otherwise be.

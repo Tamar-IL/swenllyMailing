@@ -28,11 +28,13 @@
  * no Mailgun credentials falls back to the fake inbound port, exactly like every other local run.
  */
 import { randomBytes } from 'node:crypto';
-import { loadConfig, parseConfig } from '../apps/api/src/config.ts';
+import { loadConfig, parseConfig, isAnyProviderLive } from '../apps/api/src/config.ts';
 import { buildPorts } from '../apps/api/src/composition.ts';
 import { createDb } from '../apps/api/src/db/pool.ts';
 import { systemClock } from '../apps/api/src/lib/clock.ts';
-import { provisionTenant, InvalidSlugError } from '../apps/api/src/domain/tenant/provision.ts';
+import {
+  provisionTenant, InvalidSlugError, MailDomainMismatchError,
+} from '../apps/api/src/domain/tenant/provision.ts';
 
 const arg = (name: string, fallback?: string): string | undefined => {
   const index = process.argv.indexOf(`--${name}`);
@@ -76,6 +78,24 @@ async function main(): Promise<void> {
       })()
     : loadConfig();
 
+  // N-6 (critic final pass, `docs/review/29-critic-final.md`): "passing --database in a
+  // production shell silently discards the real DATABASE_URL/DATABASE_SYSTEM_URL and rebuilds
+  // them from PGHOST/PGPORT" — reproduced live, provisioning a real Mailgun route against the
+  // wrong database because `--database` was meant as a LOCAL-DEV convenience (mirroring
+  // `seed-dev.ts`) and nothing stopped it being used against a shell that also happens to carry
+  // live provider credentials. `--database`'s only legitimate use is a local/test database with
+  // fake providers; refuse outright rather than let the two combine.
+  if (explicitDatabase !== undefined && isAnyProviderLive(config.providers)) {
+    process.stderr.write(
+      `refused: --database ${JSON.stringify(explicitDatabase)} was given alongside a LIVE `
+      + 'provider (PROVIDER_INBOUND/OUTBOUND/PRIVATE_SHARE/PUBLIC_LINK/BLOB) — --database is a '
+      + 'local-dev convenience only (it silently discards DATABASE_URL/DATABASE_SYSTEM_URL and '
+      + 'rebuilds them from PGHOST/PGPORT). For a real deployment, unset --database and point '
+      + 'DATABASE_URL/DATABASE_SYSTEM_URL at the real database directly.\n');
+    process.exit(65); // EX_DATAERR
+    return;
+  }
+
   const db = createDb({ appUrl: config.db.appUrl, systemUrl: config.db.systemUrl });
   const clock = systemClock;
   const { inboundMail } = buildPorts({ config, clock });
@@ -96,7 +116,7 @@ async function main(): Promise<void> {
       ? `  inbound route provisioned: ${result.route.id} (${result.route.pattern})\n`
       : '  inbound route: already provisioned on an earlier run — not re-created\n');
   } catch (err) {
-    if (err instanceof InvalidSlugError) {
+    if (err instanceof InvalidSlugError || err instanceof MailDomainMismatchError) {
       process.stderr.write(`refused: ${err.message}\n`);
       process.exit(65); // EX_DATAERR
       return;

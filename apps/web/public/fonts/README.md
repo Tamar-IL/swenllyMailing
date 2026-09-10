@@ -40,7 +40,9 @@ Visual system §1.1 and §13.5(a), and it is not a preference:
 
 This is `docs/lessons.md` row 4 (the white-label embed page) applied to the typeface. A CI grep
 for `fonts.googleapis.com|fonts.gstatic.com|cdn\.` over the built assets is a build gate
-(visual §12.6) and lives in `apps/web/test/no-remote-assets.test.ts`.
+(visual §12.6) and lives in `apps/web/test/css-gates.test.ts` (N-8, `docs/review/29-critic-final.md`:
+this pointer named a file that never existed, across two review rounds — corrected to point at
+the gate that actually runs).
 
 ## What happens until the files are here
 

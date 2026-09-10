@@ -77,4 +77,46 @@ describe('RT3-06: the liveness gate\'s NODE_ENV=test carve-out', () => {
     const config = parseConfig({ ...base, NODE_ENV: 'development', APP_BASE_URL: 'http://localhost:3000' } as never);
     assert.equal(config.appBaseUrl, 'http://localhost:3000');
   });
+
+  // Backend-engineer's own negative case (fix round 6B, `docs/design/13-orchestrator-decisions.md`
+  // Round 11): the fix this finding actually asked for — "NODE_ENV=test + non-loopback origin +
+  // any live provider must refuse to boot" — turns out to ALREADY hold at HEAD, and more broadly
+  // than asked: `crossFieldChecks`' `if (e.NODE_ENV === 'test') { for (live) push problem }`
+  // block (config.ts, just above `isLiveDeployment`) rejects ANY live provider under
+  // `NODE_ENV=test` unconditionally, before `APP_BASE_URL`'s loopback status is even consulted.
+  // That is why case 1 above is legitimately unchanged: it configures NO live provider (fakes
+  // only), which is the one combination the harness's non-loopback fixture needs to keep working,
+  // and which this finding never asked to close. These two cases pin the actually-required
+  // boundary directly, across two different live-provider kinds (not just mailgun, so the fix is
+  // confirmed to be provider-generic, not a mailgun-specific check).
+  it('case 5 (backend-engineer, FIX CONTRACT): NODE_ENV=test + non-loopback + a live provider refuses to boot', () => {
+    assert.throws(
+      () => parseConfig({
+        ...base, NODE_ENV: 'test', APP_BASE_URL: 'https://app.swenlly.com',
+        PROVIDER_INBOUND: 'mailgun', MAILGUN_WEBHOOK_SIGNING_KEY: 'k', MAILGUN_API_KEY: 'k',
+        MAILGUN_INBOUND_AUTHSERV_ID: 'mx.mailgun.org',
+      } as never),
+      /LIVE provider and NODE_ENV=test/,
+      'a live inbound provider under NODE_ENV=test refuses to boot even at a real public origin');
+
+    assert.throws(
+      () => parseConfig({
+        ...base, NODE_ENV: 'test', APP_BASE_URL: 'https://app.swenlly.com',
+        PROVIDER_OUTBOUND: 'brevo', BREVO_API_KEY: 'k', BREVO_WEBHOOK_TOKEN: 'k',
+      } as never),
+      /LIVE provider and NODE_ENV=test/,
+      'not mailgun-specific: any of the five live provider modes trips the same refusal');
+  });
+
+  it('case 6 (backend-engineer, defense in depth): the same refusal holds even at a loopback origin', () => {
+    assert.throws(
+      () => parseConfig({
+        ...base, NODE_ENV: 'test', APP_BASE_URL: 'http://localhost:3000',
+        PROVIDER_INBOUND: 'mailgun', MAILGUN_WEBHOOK_SIGNING_KEY: 'k', MAILGUN_API_KEY: 'k',
+        MAILGUN_INBOUND_AUTHSERV_ID: 'mx.mailgun.org',
+      } as never),
+      /LIVE provider and NODE_ENV=test/,
+      'the refusal is not conditioned on the origin at all — a live provider and NODE_ENV=test '
+      + 'never coexist, loopback or not');
+  });
 });

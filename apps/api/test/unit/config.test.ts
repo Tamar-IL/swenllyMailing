@@ -8,7 +8,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseConfig } from '../../src/config.ts';
+import { parseConfig, isAnyProviderLive } from '../../src/config.ts';
 import { ConfigError } from '../../src/lib/errors.ts';
 
 const base = {
@@ -123,6 +123,10 @@ describe('§7.2 config: fail fast', () => {
       MAILGUN_WEBHOOK_SIGNING_KEY: 'k', MAILGUN_API_KEY: 'k', MAILGUN_INBOUND_AUTHSERV_ID: 'mx.mailgun.org',
       INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment', SESSION_SECRET: 'a-real-production-secret',
       DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
+      // Critic final pass S-3 gap 1 (fix round 6B): a live provider with no operator-alert sink
+      // now fails fast (see the "S-3 gap 1" cases below) — set here so this case keeps testing
+      // only what it was written to test, the authserv-id contract.
+      OPERATOR_ALERT_EMAIL: 'ops@swenlly.com',
     });
     assert.equal(config.inbound.authservId, 'mx.mailgun.org');
   });
@@ -315,17 +319,54 @@ describe('§7.2 config: fail fast', () => {
       `expected a warning naming operator alerting, saw: ${JSON.stringify(config.warnings)}`);
   });
 
-  it('must-fix 1: the operator-alerting warning ALSO fires under NODE_ENV=development with a ' +
-     'live provider — the same liveness gate as the hardening checks above', () => {
+  // AMENDMENT (fix round 6B, backend-engineer, `docs/review/29-critic-final.md` S-3 gap 1): this
+  // case originally asserted that a live provider with no alert sink only WARNS under
+  // NODE_ENV=development. The critic's final pass named that gap directly — "the same build
+  // turned an unverified assumption into a fail-closed interlock [C-1] and left the paging path
+  // … as a log line" — so a live provider with no `OPERATOR_ALERT_EMAIL`/`_WEBHOOK_URL` now
+  // FAILS FAST instead (see the new cases just below). The warning-only behavior survives only
+  // for the narrower case the fix deliberately preserves: a non-loopback origin with every
+  // provider still FAKE (no live provider actually capable of a paged-worthy anomaly) — that case
+  // is covered by the untouched "S-3: production with no operator alerting configured" case above.
+  it('S-3 gap 1: a live provider with no alert sink now REFUSES to boot, in any NODE_ENV', () => {
+    for (const nodeEnv of ['development', 'production'] as const) {
+      assert.throws(
+        () => parseConfig({
+          ...base, NODE_ENV: nodeEnv, PROVIDER_INBOUND: 'mailgun',
+          MAILGUN_WEBHOOK_SIGNING_KEY: 'real', MAILGUN_API_KEY: 'real', MAILGUN_INBOUND_AUTHSERV_ID: 'mx.mailgun.org',
+          SESSION_SECRET: 'a-real-32-byte-or-longer-secret-value',
+          INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment',
+          DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
+        }),
+        (err: unknown) => {
+          assert.ok(err instanceof ConfigError, `NODE_ENV=${nodeEnv}`);
+          assert.match(err.message, /OPERATOR_ALERT_EMAIL or OPERATOR_ALERT_WEBHOOK_URL must be set/);
+          return true;
+        });
+    }
+  });
+
+  it('S-3 gap 1: the same live provider boots fine once an alert sink is configured', () => {
     const config = parseConfig({
       ...base, NODE_ENV: 'development', PROVIDER_INBOUND: 'mailgun',
       MAILGUN_WEBHOOK_SIGNING_KEY: 'real', MAILGUN_API_KEY: 'real', MAILGUN_INBOUND_AUTHSERV_ID: 'mx.mailgun.org',
       SESSION_SECRET: 'a-real-32-byte-or-longer-secret-value',
       INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment',
       DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
+      OPERATOR_ALERT_EMAIL: 'ops@swenlly.com',
+    });
+    assert.ok(!config.warnings.some((w) => /operator alerting/.test(w)));
+  });
+
+  it('S-3 gap 1: fakes-only at a non-loopback origin still only WARNS — nothing live to page about', () => {
+    const config = parseConfig({
+      ...base, NODE_ENV: 'development', APP_BASE_URL: 'https://app.swenlly.com',
+      SESSION_SECRET: 'a-real-32-byte-or-longer-secret-value',
+      INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment',
+      DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
     });
     assert.ok(config.warnings.some((w) => /operator alerting/.test(w)),
-      `expected a warning naming operator alerting even outside NODE_ENV=production, saw: ${JSON.stringify(config.warnings)}`);
+      `expected a warning, not a fail-fast, when no provider is actually live: ${JSON.stringify(config.warnings)}`);
   });
 
   it('S-3: production WITH operator alerting configured has no such warning', () => {
@@ -338,4 +379,29 @@ describe('§7.2 config: fail fast', () => {
     });
     assert.ok(!config.warnings.some((w) => /operator alerting/.test(w)));
   });
+});
+
+// N-6 (critic final pass, `docs/review/29-critic-final.md`): `isAnyProviderLive` is the exact
+// "is any provider live" definition `scripts/create-tenant.ts` uses to refuse `--database`
+// alongside a live provider — see `apps/api/test/integration/create-tenant-cli.test.ts` for the
+// real-process end-to-end proof; this pins the helper itself against every one of the five
+// provider fields, in isolation.
+describe('N-6: isAnyProviderLive — the exact "is any provider live" definition create-tenant.ts uses', () => {
+  const allFake = parseConfig({
+    DATABASE_URL: 'postgres://swenlly_app@localhost/swenlly',
+    DATABASE_SYSTEM_URL: 'postgres://swenlly_system@localhost/swenlly',
+  }).providers;
+
+  it('every provider fake (the ordinary default) is not live', () => {
+    assert.equal(isAnyProviderLive(allFake), false);
+  });
+
+  for (const [field, live] of [
+    ['inbound', 'mailgun'], ['outbound', 'brevo'], ['privateShare', 'gdrive'],
+    ['publicLink', 'zoho'], ['blob', 's3'],
+  ] as const) {
+    it(`live via providers.${field} = '${live}' alone`, () => {
+      assert.equal(isAnyProviderLive({ ...allFake, [field]: live }), true);
+    });
+  }
 });

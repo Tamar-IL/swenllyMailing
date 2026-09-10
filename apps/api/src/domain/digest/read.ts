@@ -10,11 +10,15 @@
  *     These are current totals (matching Home's own tiles), not "new in the window" — the §4.11
  *     sample's own "3 הצטרפו... (סה"כ 128 פעילים)" makes exactly this split: a window count next
  *     to a live total.
- *   - `newlyActive` / `newlyUnsubscribed` / `quarantined` / `rateLimited` — counted from
- *     `readFeed` (`dashboard/feed.ts`), the SAME typed-event stream the Home activity feed
- *     renders, restricted to the window. Feed events, not a bespoke query, is the point: any
- *     future audit action `feed.ts`'s `ACTION_MAP` learns to render is automatically visible here
- *     too, with no digest-side change.
+ *   - `newlyActive` / `newlyUnsubscribed` / `quarantined` / `rateLimited` — COUNTED from
+ *     `audit_log` by `action`, using `feed.ts`'s own `ACTION_MAP` (via `actionsForEventType`) so
+ *     the set of actions each metric counts is the SAME typed-event contract the Home activity
+ *     feed renders — never a second, hand-maintained list. Any future audit action `feed.ts`'s
+ *     `ACTION_MAP` learns to render is automatically visible here too, with no digest-side
+ *     change. (RT3-07, `docs/review/28-red-team-pass3.md`: this used to page `readFeed` itself,
+ *     newest-first, with a hard cap — see the fix note below for why that was wrong for a digest
+ *     specifically, even though `readFeed`'s own paging is correct for what the Activity screen
+ *     needs it for.)
  *   - `broadcasts` — `listBroadcasts` (`dashboard/broadcasts.ts`), filtered to `status: 'sent'`
  *     broadcasts whose `completedAt` falls in the window. Same `v_broadcast_stats`-backed summary
  *     the Broadcasts screen's own list renders — `outcomes.delivered/bounced/complained` and
@@ -28,67 +32,84 @@
  *     its own), so `countHardBounces` was extracted out of `readActionStrip`'s inline query rather
  *     than duplicating it — see that function's own comment in `home.ts`.
  *
- * A NAMED LIMIT (CLAUDE.md §3, "knows its edges"): `readWindowFeedEvents` below pages the feed
- * with a hard cap (`MAX_FEED_PAGES` × `FEED_PAGE_SIZE` = 10,000 events). A tenant whose 24h window
- * produces more than 10,000 audit-log rows would undercount `newlyActive`/`newlyUnsubscribed`/
- * `quarantined`/`rateLimited` in this digest. At this product's scale (a single owner's mailing
- * list) that ceiling is not expected to bind; it is a real limit worth widening (a `since`
- * parameter on `readFeed` itself, so this file needs no pagination at all) the day a tenant's
- * volume approaches it, not a silent truncation to leave undocumented today.
+ * THE FIX (RT3-07, `docs/review/28-red-team-pass3.md`; `docs/design/13-orchestrator-decisions.md`
+ * Round 11): the PREVIOUS shape paged `readFeed` newest-first with a hard cap (`MAX_FEED_PAGES` ×
+ * `FEED_PAGE_SIZE` = 10,000 events) and disclosed the limit honestly — but reasoned about ORGANIC
+ * scale ("a single owner's mailing list"). The volume feeding this pager is not organic:
+ * `inbound.quarantined` writes one `audit_log` row per refused message, unbounded since RT2-07
+ * (correctly — AC-I2 needs every quarantine decision recorded, whatever the volume), so the
+ * number of feed rows in a 24h window is chosen by whoever is SENDING the tenant mail, not by
+ * how many real subscribers it has. Because the pager stopped at the first page falling entirely
+ * before the window start, a flood of quarantine rows could push every genuine event (a new
+ * subscriber, an unsubscribe) out of the 10,000-row cap entirely — a quarantine flood silently
+ * blanking the very digest that exists for the owner who cannot open the dashboard (F5).
+ *
+ * `newlyActive`/`newlyUnsubscribed`/`quarantined`/`rateLimited` are now each an independent
+ * `count(*) ... GROUP BY action` aggregate over `audit_log`, bounded only by the window
+ * (`occurred_at >= start AND < end`) — the SAME `audit_log_by_tenant (tenant_id, occurred_at
+ * DESC)` index `dashboard/home.ts#countHardBounces` already uses for its own window count, no
+ * new index required. There is no shared cap across categories to displace: a 10,400-row
+ * quarantine flood and a 3-subscriber day are two independent COUNT(*) results, not two
+ * categories competing for the same 10,000 pager slots.
  */
 import type { Tx } from '../../db/pool.ts';
 import { countHardBounces, readSubscriberCounters } from '../dashboard/home.ts';
 import { listBroadcasts } from '../dashboard/broadcasts.ts';
 import { readFileLedger } from '../dashboard/files.ts';
-import { readFeed, type FeedEvent, type FeedEventType } from '../dashboard/feed.ts';
+import { actionsForEventType, type FeedEventType } from '../dashboard/feed.ts';
 import { formatIsraeliDateTime } from '../../lib/hebrew.ts';
 import type { DigestBroadcastOutcome, DigestInput } from './compose.ts';
 
 export type DigestWindow = { start: Date; end: Date };
 
-const MAX_FEED_PAGES = 50;
-const FEED_PAGE_SIZE = 200;
-
 /**
- * Every feed event whose `at` falls in `[window.start, window.end)`, across ALL categories.
- * `readFeed` pages newest-first by `audit_log.id` — see that file's own comment on why id, not
- * `occurred_at`, is the cursor — so paging stops the moment a page's events fall entirely before
- * `window.start`; nothing here re-sorts or re-queries by time.
+ * One indexed COUNT per requested typed event, in a SINGLE query (`GROUP BY action`) rather than
+ * one round trip per metric. `feed.ts#actionsForEventType` is the one place that knows which raw
+ * `audit_log.action` strings render as which typed event — this function counts, it does not
+ * re-derive that mapping.
  */
-async function readWindowFeedEvents(tx: Tx, window: DigestWindow): Promise<FeedEvent[]> {
-  const collected: FeedEvent[] = [];
-  let cursor: string | null = null;
-  for (let page = 0; page < MAX_FEED_PAGES; page++) {
-    const { events, nextCursor } = await readFeed(tx, { cursor, limit: FEED_PAGE_SIZE });
-    if (events.length === 0) break;
-    let hitOlder = false;
-    for (const ev of events) {
-      const at = new Date(ev.at);
-      // Strictly newer than the window's own end: a job that runs a little late must not pull
-      // tomorrow's events into today's digest.
-      if (at >= window.end) continue;
-      if (at < window.start) { hitOlder = true; break; }
-      collected.push(ev);
-    }
-    if (hitOlder || !nextCursor) break;
-    cursor = nextCursor;
-  }
-  return collected;
-}
+async function countWindowEventsByType(
+  tx: Tx, window: DigestWindow, types: readonly FeedEventType[],
+): Promise<Record<string, number>> {
+  const result: Record<string, number> = Object.fromEntries(types.map((t) => [t, 0]));
+  const actionToType = new Map<string, FeedEventType>();
+  for (const t of types) for (const action of actionsForEventType(t)) actionToType.set(action, t);
+  const actions = [...actionToType.keys()];
+  if (actions.length === 0) return result;
 
-const countTypes = (events: readonly FeedEvent[], types: readonly FeedEventType[]): number =>
-  events.filter((e) => types.includes(e.type)).length;
+  const r = await tx.query<{ action: string; n: string }>(
+    `SELECT action, count(*)::text AS n FROM audit_log
+      WHERE action = ANY($1::text[])
+        -- A "noop" is a decision the system took that changed nothing (a duplicate delivery, an
+        -- already-unsubscribed address) — readFeed's own exclusion, mirrored here so the digest
+        -- counts exactly what the Activity feed would show for the same window.
+        AND (decision IS NULL OR decision <> 'noop')
+        AND occurred_at >= $2 AND occurred_at < $3
+      GROUP BY action`,
+    [actions, window.start, window.end]);
+
+  for (const row of r.rows) {
+    const type = actionToType.get(row.action);
+    if (type) result[type] = (result[type] ?? 0) + Number(row.n);
+  }
+  return result;
+}
 
 export async function readDigestInput(
   tx: Tx, window: DigestWindow, homeUrl: string,
 ): Promise<DigestInput> {
   const counters = await readSubscriberCounters(tx);
-  const events = await readWindowFeedEvents(tx, window);
+  const windowCounts = await countWindowEventsByType(tx, window, [
+    'subscribe.confirmed', 'unsubscribe', 'inbound.quarantined', 'file.quarantined',
+    'inbound.rate_limited', 'file.rate_limited',
+  ]);
 
-  const newlyActive = countTypes(events, ['subscribe.confirmed']);
-  const newlyUnsubscribed = countTypes(events, ['unsubscribe']);
-  const quarantined = countTypes(events, ['inbound.quarantined', 'file.quarantined']);
-  const rateLimited = countTypes(events, ['inbound.rate_limited', 'file.rate_limited']);
+  const newlyActive = windowCounts['subscribe.confirmed'] ?? 0;
+  const newlyUnsubscribed = windowCounts['unsubscribe'] ?? 0;
+  // Quarantine volume is its own line (RT3-07) — summed here from two independent COUNT results,
+  // never sharing a cap with `newlyActive`/`newlyUnsubscribed` above or with each other.
+  const quarantined = (windowCounts['inbound.quarantined'] ?? 0) + (windowCounts['file.quarantined'] ?? 0);
+  const rateLimited = (windowCounts['inbound.rate_limited'] ?? 0) + (windowCounts['file.rate_limited'] ?? 0);
 
   const { rows: allBroadcasts } = await listBroadcasts(tx, { limit: 500 });
   const broadcasts: DigestBroadcastOutcome[] = allBroadcasts
@@ -125,6 +146,9 @@ export async function readDigestInput(
     filesRequested: inWindow.length,
     filesPendingConfirmation,
     quarantined, rateLimited,
+    // RT3-02 coordination seam (fix round 6B item 3; see DigestInput.releasedByOperator's own
+    // comment) — 0 until trust-safety's `trust_basis` column exists for this file to count from.
+    releasedByOperator: 0,
     homeUrl,
   };
 }

@@ -94,7 +94,13 @@ export type AuditAction =
   | 'dashboard.reply_to_verified'
   | 'dashboard.self_test_started'
   | 'file_request.approved'               // the §2.8 approval queue
-  | 'file_request.rejected';
+  | 'file_request.rejected'
+  // S-5 (critic final pass, `docs/review/29-critic-final.md`): a support-assisted change made by
+  // an OPERATOR, not the tenant's own dashboard user — `consent_mode` (D8) and
+  // `unknown_requester_policy` (A3), via `scripts/tenant-settings.ts`. Distinct from
+  // `dashboard.settings_changed` (which always carries `actorUserId`) precisely because there is
+  // no dashboard user here: the operator identity is a typed string in `detail.operator`.
+  | 'tenant.settings_changed_by_operator';
 
 export type AuditDecision = 'granted' | 'denied' | 'quarantined' | 'dropped' | 'accepted' | 'noop';
 

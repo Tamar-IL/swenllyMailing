@@ -33,11 +33,15 @@ const ID = 'mx.mailgun.org';
 const STAMP = `${ID}; spf=pass smtp.mailfrom=shop.co.il; dkim=pass header.d=shop.co.il;`
   + ' dmarc=pass header.from=shop.co.il';
 
+// Fix round 6A (critic C-1 residual (i)): `evaluateAuthGate`'s interlock parameter is now
+// REQUIRED — the implicit `true` default this file relied on is gone. Every call below now
+// passes `true` explicitly; the value is unchanged (this suite tests the field/header agreement
+// logic, which is orthogonal to the C-1 interlock), so no assertion here changes.
 describe('RT2-01: the provider agreeing with itself is read as a contradiction', () => {
   it('field alone is a pass (the baseline the other two cases must not be worse than)', () => {
     const auth = readAuthResults(new Map([['authentication-results', STAMP]]), [], ID);
     assert.equal(auth.dmarc, 'pass');
-    assert.equal(evaluateAuthGate(auth, 'shop.co.il').ok, true);
+    assert.equal(evaluateAuthGate(auth, 'shop.co.il', true).ok, true);
   });
 
   it('the SAME stamp in the field AND in message-headers must still be a pass', () => {
@@ -50,7 +54,7 @@ describe('RT2-01: the provider agreeing with itself is read as a contradiction',
       'one stamp reported twice by the same provider is corroboration, not ambiguity');
     assert.equal(auth.dmarc, 'pass',
       'two byte-identical copies of the provider\'s own verdict must not read as a disagreement');
-    assert.equal(evaluateAuthGate(auth, 'shop.co.il').ok, true,
+    assert.equal(evaluateAuthGate(auth, 'shop.co.il', true).ok, true,
       'every genuine message would otherwise be quarantined, silently, with no bounce (AC-I2)');
   });
 
@@ -63,6 +67,6 @@ describe('RT2-01: the provider agreeing with itself is read as a contradiction',
     // field exists.
     const auth = readAuthResults(new Map(), [{ name: 'Authentication-Results', value: STAMP }], ID);
     assert.equal(auth.dmarc, 'unparseable');
-    assert.equal(evaluateAuthGate(auth, 'shop.co.il').ok, false);
+    assert.equal(evaluateAuthGate(auth, 'shop.co.il', true).ok, false);
   });
 });

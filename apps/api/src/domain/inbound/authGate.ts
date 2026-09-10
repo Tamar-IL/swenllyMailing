@@ -74,20 +74,24 @@ export type AuthGateResult =
   | { ok: false; reason: AuthGateReason; detail: string };
 
 /**
- * `authresultsVerified` states the posture explicitly at every REAL call site — `pipeline.ts`
- * always passes `config.inbound.authresultsVerified`, never this default (CLAUDE.md §3: "a trust
- * rule applies at every entrance"). The default below is a pass-2 (RT2-01/RT2-02) addition for
- * the narrow case of a UNIT-level call that is testing the combine/agreement logic in
- * `authResults.ts` itself — a question orthogonal to whether the C-1 interlock is flipped — so it
- * need not restate a posture it is not exercising. It defaults to `true` (interlock "verified")
- * rather than `false` precisely because `false` would make every such test measure the interlock
- * instead of the thing it is named for, silently. This is safe ONLY because it is unreachable
- * from production: `pipeline.ts`'s one call site, and every other test in the tree, pass this
- * argument explicitly — grep for `evaluateAuthGate(` before ever removing an explicit third
- * argument from a call site that reaches real traffic.
+ * `authresultsVerified` states the posture explicitly at EVERY call site, with no default.
+ *
+ * ---------------------------------------------------------------------------------------------
+ * AMENDMENT (fix round 6A, critic C-1 residual (i), `docs/review/29-critic-final.md`). The
+ * parameter used to default to `true` for the narrow case of a unit-level call testing the
+ * combine/agreement logic in `authResults.ts` itself. The critic named the residual: a default
+ * that happens to be safe today is still a THIRD argument a future call site can silently omit —
+ * and the one call that matters (`pipeline.ts`'s stage ②, the only place a real message's fate is
+ * decided) would then silently start trusting an unverified channel instead of failing loudly.
+ * CLAUDE.md §3: "a trust rule applies at every entrance" — a default is not an entrance, it is a
+ * missing one. The parameter is now REQUIRED; every call site in the tree (production and test)
+ * passes it explicitly, and `test/arch/authGateRequiresInterlock.test.ts` fails the build on any
+ * source file that calls `evaluateAuthGate(` with fewer than three arguments, so a future two-
+ * argument call is a build failure, not a silent trust decision.
+ * ---------------------------------------------------------------------------------------------
  */
 export function evaluateAuthGate(
-  auth: AuthResults, fromDomain: string | null, authresultsVerified = true,
+  auth: AuthResults, fromDomain: string | null, authresultsVerified: boolean,
 ): AuthGateResult {
   try {
     // C-1 interlock — checked before anything else. See the file header above.

@@ -201,31 +201,75 @@ a real DNS zone or a real Mailgun/Brevo account in this environment. Treat every
    c. Call `GET /api/inbound/diagnostics?hours=<window>` (session-authenticated, tenant-scoped —
       `domain/dashboard/inbound.ts`). It returns, over the window: counts by `would_have_been`
       (`pass` / `fail` / `absent` / `unparseable` / `injection_suspected` — what `evaluateAuthGate`
-      would have decided had the interlock been on) and every DISTINCT authserv-id observed on a
-      quarantined message, next to `configuredAuthservId` (what this deployment currently trusts).
-      Also inspectable directly:
+      would have decided had the interlock been on); `observedAuthservIds`, an array of
+      **PROVIDER-sourced** ids only (`{ authservId, source: 'provider_field' | 'provider_header',
+      messageCount, distinctSenderDomains, headerCorroborated }`); and `claimedBySendersUntrusted`,
+      the SAME shape (minus `headerCorroborated`) for ids read back out of text the adapter
+      REJECTED — an unauthenticated sender's own claim, never provider evidence. **Fix round 6A,
+      RT3-01/critic N-2 (`docs/review/28-red-team-pass3.md`, `docs/review/29-critic-final.md`):**
+      before this round the endpoint returned one undifferentiated `string[]`, so a single
+      unauthenticated message could put an attacker-chosen id in front of the operator
+      indistinguishably from a provider stamp — do NOT read any pre-round-6A capture of this
+      endpoint's shape as authoritative. **`claimedBySendersUntrusted` NEVER settles this
+      question, however many messages are in it — do not configure `MAILGUN_INBOUND_AUTHSERV_ID`
+      from a value in that bucket, ever, regardless of count.** Also inspectable directly:
       ```sql
       SELECT would_have_been, count(*) FROM inbound_quarantine
        WHERE created_at >= now() - interval '24 hours' GROUP BY 1;
-      SELECT DISTINCT observed_authserv_id, configured_authserv_id FROM inbound_quarantine
-       WHERE created_at >= now() - interval '24 hours' AND observed_authserv_id IS NOT NULL;
+      SELECT observed_authserv_id, observed_authserv_id_source, count(*),
+             bool_and(observed_authserv_header_corroborated) AS ever_corroborated
+        FROM inbound_quarantine
+       WHERE created_at >= now() - interval '24 hours' AND observed_authserv_id IS NOT NULL
+       GROUP BY 1, 2;
       ```
-   d. Read the result. `observedAuthservIds` should be exactly one value, and it should equal
-      `configuredAuthservId`. If it is NOT — the configured id is wrong; fix
-      `MAILGUN_INBOUND_AUTHSERV_ID` and repeat from (b). If `would_have_been` counts are dominated
-      by `pass` with the id confirmed correct, the interlock is very likely safe to flip. A
-      significant share of genuinely-forged mail (a spoofing campaign already running against this
-      tenant) would show as `fail`/`injection_suspected` even after the id is right — that is the
-      gate doing its job, not a reason to distrust the diagnostic.
-   e. Flip `INBOUND_AUTHRESULTS_VERIFIED=true` and redeploy. File the evidence (the query output,
-      the date, who ran it) somewhere durable — the interlock's own doc comment
-      (`apps/api/src/domain/inbound/authGate.ts`) asks for this explicitly.
-   f. **If step (b) produced 100% quarantines and step (d) shows the wrong authserv-id or an
-      unexpectedly large `unparseable` share**, do NOT flip the interlock — this is exactly S-3's
-      "silent, week-one production failure" the diagnostic exists to catch. Fix the config and
-      repeat. A genuinely stuck message (its raw body still present — check
-      `GET /api/inbound` for `bodyPurged: false`) can be replayed once the fix is confirmed via
-      `POST /api/inbound/quarantine/:id/release` — see the note below.
+   d. **Read `observedAuthservIds` (the trusted bucket) only.** It should be exactly one entry,
+      and its `authservId` should equal `configuredAuthservId`. If it is empty, or shows a
+      different id — the configured id is wrong (or nothing genuine has arrived yet); fix
+      `MAILGUN_INBOUND_AUTHSERV_ID` and repeat from (b). **If the one entry's
+      `headerCorroborated` is `false` — "field-only passes, no corroborating header ever" — that
+      is an EXPLICIT ALARM, not a detail to skim past:** it means every quarantined message
+      carrying this id arrived as a bare structured field with no `Authentication-Results` HEADER
+      alongside it, which is *exactly* the shape this codebase cannot distinguish from a sender
+      who read `adapters/mailgun/authResults.ts` and copied it — see step (e) below, which is the
+      ONLY thing that can settle that question.
+   e. **THE LIVE TEST THAT ACTUALLY SETTLES THE C-1 QUESTION (fix round 6A — this REPLACES the old
+      "read the counts and decide" step; the diagnostic in (c)/(d) narrows candidates, it does not
+      grant permission to flip the interlock on its own).** From a domain you (the operator)
+      control — NOT the tenant's own domain, and not one the recipient owns — hand-craft and send
+      one message whose `Authentication-Results` HEADER (a header you write yourself, not
+      something the sending MTA computes) reads:
+      ```
+      Authentication-Results: <configured MAILGUN_INBOUND_AUTHSERV_ID>; spf=pass smtp.mailfrom=x@<your-domain>;
+        dkim=pass header.d=<your-domain>; dmarc=pass header.from=<a domain you do NOT own>
+      ```
+      Send it to a `+subscribe@` address on a real tenant and inspect what Mailgun's webhook POST
+      actually contains — the raw form fields, not this product's parsed view of them (a temporary
+      logging shim on the webhook route, or Mailgun's own request-inspector tooling, both work).
+      **The interlock may be flipped ONLY IF** your hand-written line does NOT arrive, verbatim,
+      in the `authentication-results` FIELD carrying your own forged id — i.e. Mailgun stripped it,
+      ranked it below its own genuine field, or otherwise made it unreachable through the field
+      this codebase trusts. **If your forged line DOES arrive in that field with your id intact**,
+      the interlock's remaining residual (a `Shape B` field, matching authserv-id, no live payload
+      to disprove it) is LIVE and CONFIRMED, not theoretical — do not flip the interlock; escalate
+      to the founder/architect, because it means the field-based trust channel needs a different
+      control before this product can safely rely on it (`authGate.ts`'s own doc comment on this
+      residual, and `docs/review/29-critic-final.md`'s N-2, have the full reasoning).
+   f. Only once (d) shows one corroborated provider id matching `configuredAuthservId` AND (e) has
+      been run and shows Mailgun does not admit a forged field claiming that id: flip
+      `INBOUND_AUTHRESULTS_VERIFIED=true` and redeploy. File the evidence from BOTH (d) and (e) —
+      the diagnostic query output, the (e) test's raw captured payload, the date, who ran it —
+      somewhere durable; the interlock's own doc comment (`apps/api/src/domain/inbound/
+      authGate.ts`) asks for this explicitly.
+   g. **If step (b) produced 100% quarantines and step (d) shows the wrong authserv-id, an empty
+      trusted bucket, or `headerCorroborated: false`**, do NOT flip the interlock — this is
+      exactly S-3's "silent, week-one production failure" the diagnostic exists to catch. Fix the
+      config and repeat. A genuinely stuck backlog (raw bodies still present — check
+      `GET /api/inbound` for `bodyPurged: false`) can be replayed once the fix is confirmed, either
+      one message at a time (`POST /api/inbound/quarantine/:id/release`, `:id` = the row's
+      `quarantineId` from `GET /api/inbound`, NOT its `id`) or, for a whole backlog,
+      `POST /api/inbound/quarantine/release` (fix round 6A — a filtered bulk form: window +
+      `would_have_been=pass` + optional sender domain, capped at 200 rows per call, each row still
+      individually re-checked and audited) — see §10 and `docs/32-api.md` §8.
 5. Set `MAILGUN_WEBHOOK_SIGNING_KEY` from the Mailgun dashboard (HTTP webhook signing key, not the
    API key).
 
@@ -605,17 +649,32 @@ enqueues, so during a genuine, sustained database outage they cannot be delivere
 external uptime monitor against `GET /healthz` is the correct complementary control for that
 window (`jobs/worker.ts`'s `alerts` option doc comment has the full reasoning).
 
-**The quarantine-release path.** `POST /api/inbound/quarantine/:id/release` re-runs the inbound
-pipeline for one quarantined message with an operator override of the AUTH GATE ONLY — tenant
-resolution, the rate gate, token lookup, sender-binding (B2/RT-07) and the A3 confirm-unknown
-policy all run again, completely unmodified (`domain/inbound/release.ts` has the full reasoning,
-including how this reconciles with UX §2.8's "no approve action" rule for quarantined mail — a
-DIFFERENT, cheaper control this feature does not build). Every row it produces carries
-`trustBasis: 'operator_release'` and the releasing user's id, forever distinguishable from a
-genuine DMARC pass. Requires the raw body to still exist — a 409 `body_purged` names the reason
-when the A4 TTL already ran. `POST /api/inbound/quarantine/:id/dismiss` closes a row with no
-action at all. Both are idempotent: a second call on an already-decided row reports the disposition
-rather than repeating the action. **This capability is not currently wired into the dashboard UI**
+**The quarantine-release path.** `POST /api/inbound/quarantine/:id/release` — `:id` is the row's
+`quarantineId` from `GET /api/inbound`, **not** its `id` (RT3-03, fix round 6A: those are two
+different UUIDs from two different tables; posting `id` is a 404 for every row, always) — re-runs
+the inbound pipeline for one quarantined message with an operator override of the AUTH GATE ONLY —
+tenant resolution, the rate gate, token lookup, sender-binding (B2/RT-07) and the A3
+confirm-unknown policy all run again, completely unmodified (`domain/inbound/release.ts` has the
+full reasoning, including how this reconciles with UX §2.8's "no approve action" rule for
+quarantined mail — a DIFFERENT, cheaper control this feature does not build). **RT3-02 fix (fix
+round 6A, migrations 0161/0162):** the row it produces carries the message's REAL dmarc verdict
+(never rewritten to `pass`) plus `trust_basis`/`auth_trust_basis: 'operator_release'` and the
+releasing user's id and timestamp — forever distinguishable from a genuine DMARC pass, in the data
+itself, not only in `audit_log`. Requires the raw body to still exist — a 409 `body_purged` names
+the reason when the A4 TTL already ran. `POST /api/inbound/quarantine/:id/dismiss` (same id
+contract) closes a row with no action at all. Both are idempotent: a second call on an
+already-decided row reports the disposition rather than repeating the action.
+
+**Bulk release (new in fix round 6A, RT3-03 / S-3 gap 3).**
+`POST /api/inbound/quarantine/release` — no `:id`; a FILTER (`{ windowHours?, senderDomain? }`)
+that releases every eligible row (`would_have_been = 'pass'`, not yet released/dismissed) in the
+caller's own tenant, oldest first, capped at 200 per call. Built for exactly the failure S-3 names:
+a wrong `MAILGUN_INBOUND_AUTHSERV_ID` can quarantine hours or days of traffic, and "log in as the
+customer and curl one id at a time" does not survive that. Each row is still individually loaded,
+re-checked and audited by the SAME single-release code path — bulk changes nothing about what a
+release overrides. See `docs/32-api.md` §8 for the full contract.
+
+**This capability is not currently wired into the dashboard UI**
 (`apps/web/src/pages/Inbound.tsx` still shows no quarantine-row action beyond delete/report, by
 UX §2.8's own explicit design) — it exists today as an API an operator (or a future admin surface)
 can call directly. Wiring it into the owner-facing dashboard is a product-designer decision, not

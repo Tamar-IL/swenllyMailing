@@ -111,7 +111,7 @@ export async function handleConfirm(tx: Tx, queue: Queue, input: ConfirmInput): 
   const wonTheRace = await confirmRecord(tx, {
     tenantId: tenant.id, consentId: consent.id, confirmedAt: at,
     fromAddress: input.fromAddress, dmarc: input.dmarc, rawText: input.rawText,
-    inboundMessageId: input.inboundMessageId,
+    inboundMessageId: input.inboundMessageId, operatorRelease: input.operatorRelease ?? null,
   });
 
   if (!wonTheRace) {

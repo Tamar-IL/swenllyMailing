@@ -38,7 +38,8 @@ rationale in `docs/design/10-architecture.md`.
    before the nonce commits)
         ▼ async, retry-safe
  domain/inbound pipeline
-   ① tenant resolve  ② DMARC auth gate (fail-closed)  ③ rate gate  ④ intent classify  ⑤ dispatch
+   ① tenant resolve  ①.5 pre-auth meter (count+alert, never drops)  ② DMARC auth gate (fail-closed)
+   ③ rate gate  ④ intent classify  ⑤ dispatch
         │                    │                              │
    SUBSCRIBE            FILE-REQUEST                   UNSUBSCRIBE
    pending → "כן" → active   token-only file id → Sharing Engine    status → UNSUBSCRIBED

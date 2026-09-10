@@ -41,7 +41,7 @@ import {
   approveRequest, listApprovals, listInbound, listQuarantine, readInboundFootnote, rejectRequest,
   summarizeQuarantineDiagnostics,
 } from '../../domain/dashboard/inbound.ts';
-import { dismissQuarantine, releaseQuarantine } from '../../domain/inbound/release.ts';
+import { bulkReleaseQuarantine, dismissQuarantine, releaseQuarantine } from '../../domain/inbound/release.ts';
 import {
   confirmReplyToChange, patchSettings, readSettings, requestReplyToChange,
 } from '../../domain/dashboard/settings.ts';
@@ -684,6 +684,27 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
       if (result.kind === 'already_released') {
         throw new HttpError(409, 'already_released', 'this row was already released, not dismissed');
       }
+      return result;
+    },
+  },
+
+  /**
+   * RT3-03 (AI red team, pass 3) / critic §7(a)6, S-3 gap 3: bulk release. Deliberately carries NO
+   * `resourceParam`/`resource` — it names no single row, so the AC-D2 single-id sweep does not
+   * (and could not) drive it; isolation instead comes from the SAME place every other route here
+   * gets it: `ctx.tenant()` scopes every query this call makes to the caller's own tenant via RLS,
+   * and `domain/inbound/release.ts#bulkReleaseQuarantine` never takes a tenant id from the body.
+   * `RT3-08`-style pinning of that property lives in this round's own regression file.
+   */
+  {
+    method: 'POST', url: '/api/inbound/quarantine/release', auth: 'session',
+    handler: async (ctx) => {
+      const windowHours = intParam(ctx.body['windowHours'] as string | undefined, 24);
+      const senderDomain = str(ctx.body['senderDomain']) ?? null;
+      const result = await bulkReleaseQuarantine(ctx.deps.pipeline, {
+        tenantId: ctx.principal.tenantId, windowHours, senderDomain,
+        actorUserId: ctx.principal.user.id, actorEmail: ctx.principal.user.email, at: ctx.now,
+      });
       return result;
     },
   },

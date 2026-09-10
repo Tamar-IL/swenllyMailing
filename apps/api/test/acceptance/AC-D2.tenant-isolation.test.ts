@@ -30,6 +30,7 @@ import { api, signIn, type Session } from '../helpers/dashboard.ts';
 import { API_ROUTES } from '../../src/http/routes.manifest.ts';
 import type { DashboardRoute, ResourceKind } from '../../src/http/kernel.ts';
 import { token } from '../helpers/db.ts';
+import { listQuarantine } from '../../src/domain/dashboard/inbound.ts';
 
 /** Rows of every kind a route can name, all belonging to ONE tenant. */
 type Fixtures = Record<ResourceKind, string>;
@@ -112,20 +113,35 @@ async function seedResources(
  * mutually exclusive dispositions of one row, so the "answers 200 for the caller's own id" smoke
  * test (which drives every route of a kind against ONE shared id) needs its own row per kind —
  * see `kernel.ts`'s `ResourceKind` doc for `quarantine_dismiss`.
+ *
+ * RT3-03 (AI red team, pass 3): the id this fixture hands back to the sweep is obtained the SAME
+ * way an operator's own client would have to — through `listQuarantine` (the function behind
+ * `GET /api/inbound`) — rather than straight off the INSERT's own `RETURNING id`. Before this
+ * change the fixture minted `inbound_quarantine.id` directly and the sweep never noticed that the
+ * list endpoint handed out a DIFFERENT id (`inbound_messages.id`) that the release/dismiss routes
+ * refused with a 404 for every row, always — exactly the "a gate that has never been observed to
+ * fail has not been tested" shape CLAUDE.md §3 names. `listQuarantine` now returns
+ * `quarantineId` (`inbound_quarantine.id`) alongside `id` (`inbound_messages.id`, kept for
+ * backward compatibility) — see `domain/dashboard/inbound.ts`.
  */
 async function seedQuarantine(t: TestApp, tenant: TestTenant, label: string): Promise<string> {
-  return t.db.withSystem(async (tx) => {
+  const inboundMessageId = await t.db.withSystem(async (tx) => {
     const inboundMsg = await tx.query<{ id: string }>(
       `INSERT INTO inbound_messages (provider_message_id, recipient, tenant_id, from_address,
           dmarc, auth_source, received_at, purge_after)
        VALUES ($1,$2,$3,$4::citext,'fail','header', now(), now() + interval '14 days') RETURNING id`,
       [`acd2-${tenant.slug}-${label}`, tenant.address(), tenant.id, `spoof@${tenant.slug}.example`]);
-    const quarantine = await tx.query<{ id: string }>(
+    await tx.query(
       `INSERT INTO inbound_quarantine (inbound_message_id, tenant_id, from_address, dmarc, auth_source, reason)
-       VALUES ($1,$2,$3::citext,'fail','header','dmarc_not_pass: acd2 fixture') RETURNING id`,
+       VALUES ($1,$2,$3::citext,'fail','header','dmarc_not_pass: acd2 fixture')`,
       [inboundMsg.rows[0]!.id, tenant.id, `spoof@${tenant.slug}.example`]);
-    return quarantine.rows[0]!.id;
+    return inboundMsg.rows[0]!.id;
   });
+  // The client's own path: list the tenant's quarantine and pick out THIS row's quarantineId.
+  const listed = await t.db.withTenant(tenant.id, (tx) => listQuarantine(tx, 500));
+  const row = listed.find((r) => r.id === inboundMessageId);
+  if (!row) throw new Error(`seedQuarantine: fixture row for ${tenant.slug}/${label} not in listQuarantine`);
+  return row.quarantineId;
 }
 
 describe('AC-D2: a customer sees only their own tenant', () => {

@@ -6,6 +6,20 @@
  * from an unverifiable channel" from "MAILGUN_INBOUND_AUTHSERV_ID is wrong and 100% of subscribes
  * are silently dying" — both looked identical on the dashboard. This proves the diagnostic tells
  * the two apart, and that `GET /api/inbound/diagnostics` is tenant-scoped.
+ *
+ * ---------------------------------------------------------------------------------------------
+ * AMENDMENT (fix round 6A, trust-safety-engineer, RT3-01 / critic N-2). `GET /api/inbound/
+ * diagnostics`'s response shape changed: `observedAuthservIds` is now an array of PROVENANCE
+ * objects (`{ authservId, source, messageCount, distinctSenderDomains, headerCorroborated }`),
+ * provider-sourced ids ONLY, and a new `claimedBySendersUntrusted` array carries ids read back out
+ * of text the adapter REJECTED — see `domain/dashboard/inbound.ts` and
+ * `RT3-01.diagnostic-authserv-id-poisoning.test.ts` for the full reasoning. The two fixtures this
+ * file already sends both carry the CORRECT (matching) authserv-id on the FIELD channel — a
+ * `dmarc=fail` verdict does not change which channel the id was read from — so both still land in
+ * the TRUSTED bucket; only the last case (a wire id that does NOT match) moves from the old
+ * single-list shape into the NEW untrusted bucket, which is the fix contract this case is
+ * updated to prove instead.
+ * ---------------------------------------------------------------------------------------------
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -62,13 +76,20 @@ describe('S-3 item 1: the observe-only bring-up diagnostic', () => {
   it('GET /api/inbound/diagnostics aggregates counts and distinct authserv-ids, tenant-scoped', async () => {
     const res = await api<{
       windowHours: number; total: number; counts: Record<string, number>;
-      observedAuthservIds: string[]; configuredAuthservId: string;
+      observedAuthservIds: { authservId: string; source: string; messageCount: number; distinctSenderDomains: number }[];
+      claimedBySendersUntrusted: unknown[]; configuredAuthservId: string;
     }>(t, shopSession, 'GET', '/api/inbound/diagnostics?hours=24');
 
     assert.equal(res.status, 200);
     assert.equal(res.body.configuredAuthservId, TEST_AUTHSERV_ID);
+    // Both fixtures carry the SAME, MATCHING authserv-id on the trusted FIELD channel — a
+    // dmarc=fail verdict does not change which channel the id was read from.
     assert.equal(res.body.observedAuthservIds.length, 1, 'both fixtures used the SAME authserv-id');
-    assert.equal(res.body.observedAuthservIds[0], TEST_AUTHSERV_ID);
+    assert.equal(res.body.observedAuthservIds[0]!.authservId, TEST_AUTHSERV_ID);
+    assert.equal(res.body.observedAuthservIds[0]!.source, 'provider_field');
+    assert.equal(res.body.observedAuthservIds[0]!.messageCount, 2);
+    assert.equal(res.body.observedAuthservIds[0]!.distinctSenderDomains, 2, 'shop.co.il and evil.example');
+    assert.deepEqual(res.body.claimedBySendersUntrusted, [], 'neither fixture carries a foreign/rejected id');
     assert.equal(res.body.counts['pass'], 1);
     assert.equal(res.body.counts['fail'], 1);
     assert.equal(res.body.total, 2);
@@ -76,11 +97,12 @@ describe('S-3 item 1: the observe-only bring-up diagnostic', () => {
 
   it('is tenant-scoped: a tenant with no quarantines of its own sees an empty summary', async () => {
     const yeshivaSession = await signIn(t, yeshiva);
-    const res = await api<{ total: number; observedAuthservIds: string[] }>(
+    const res = await api<{ total: number; observedAuthservIds: unknown[]; claimedBySendersUntrusted: unknown[] }>(
       t, yeshivaSession, 'GET', '/api/inbound/diagnostics');
     assert.equal(res.status, 200);
     assert.equal(res.body.total, 0, 'shop\'s quarantines must not leak into yeshiva\'s summary');
     assert.deepEqual(res.body.observedAuthservIds, []);
+    assert.deepEqual(res.body.claimedBySendersUntrusted, []);
   });
 
   it('reports a mismatched wire authserv-id honestly, distinct from what this deployment trusts', async () => {
@@ -101,12 +123,22 @@ describe('S-3 item 1: the observe-only bring-up diagnostic', () => {
     await postInbound(t, { ...request, rawBody: patchedBody });
     await t.app.worker.drain();
 
-    const res = await api<{ observedAuthservIds: string[]; configuredAuthservId: string }>(
-      t, shopSession, 'GET', '/api/inbound/diagnostics');
+    const res = await api<{
+      observedAuthservIds: { authservId: string }[];
+      claimedBySendersUntrusted: { authservId: string }[];
+      configuredAuthservId: string;
+    }>(t, shopSession, 'GET', '/api/inbound/diagnostics');
     assert.equal(res.body.configuredAuthservId, TEST_AUTHSERV_ID);
-    assert.ok(res.body.observedAuthservIds.includes(wrongId),
-      `expected ${JSON.stringify(wrongId)} among observed ids, saw ${JSON.stringify(res.body.observedAuthservIds)}`);
-    assert.ok(!res.body.observedAuthservIds.includes(TEST_AUTHSERV_ID) || res.body.observedAuthservIds.length > 1,
-      'the mismatched id must be visible in its own right, not silently folded into the real one');
+    // FIX (fix round 6A, RT3-01/N-2): a wire id that does not match `configuredAuthservId` is
+    // exactly the REJECTED-claim shape — it must be visible, but ONLY in the untrusted bucket,
+    // never presented as a provider-sourced candidate.
+    assert.ok(res.body.claimedBySendersUntrusted.some((e) => e.authservId === wrongId),
+      `expected ${JSON.stringify(wrongId)} among the untrusted ids, saw `
+      + `${JSON.stringify(res.body.claimedBySendersUntrusted)}`);
+    assert.ok(!res.body.observedAuthservIds.some((e) => e.authservId === wrongId),
+      'the mismatched id must never appear in the TRUSTED bucket');
+    // The genuine, correctly-matching id from the earlier two fixtures is unaffected by this one.
+    assert.ok(res.body.observedAuthservIds.some((e) => e.authservId === TEST_AUTHSERV_ID),
+      'the real configured id, seen on genuine traffic, is still reported as trusted');
   });
 });

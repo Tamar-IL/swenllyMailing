@@ -157,6 +157,15 @@ export type ConsentProof = {
   confirmationRawText: string | null;
   retainUntil: string | null;
   /**
+   * RT3-02 (AI red team, pass 3), migration 0161: `'dmarc_verified'` (the ordinary path) or
+   * `'operator_release'`. The certificate screen must render THIS, and `releasedByUserId`/
+   * `releasedAt` below, INSTEAD OF a verified badge whenever it is `'operator_release'` — a
+   * released record is an audited override, never a DMARC pass, however `requestDmarc` reads.
+   */
+  trustBasis: 'dmarc_verified' | 'operator_release';
+  releasedByUserId: string | null;
+  releasedAt: string | null;
+  /**
    * §5.2: "if proof is missing, the UI's only suggestion is removal — never send anyway".
    * Computed here so every surface agrees on what "complete" means.
    */
@@ -170,19 +179,26 @@ export async function readConsentProof(tx: Tx, subscriberId: string): Promise<Co
     request_from_address: string | null; request_dmarc: string | null; request_raw_text: string | null;
     confirmed_at: Date | null; confirmation_from_address: string | null;
     confirmation_dmarc: string | null; confirmation_raw_text: string | null; retain_until: Date | null;
+    trust_basis: string | null; released_by_user_id: string | null; released_at: Date | null;
   }>(
     `SELECT subscriber_id, email::text AS email, status::text AS status, consent_record_id,
             mode::text AS mode, consent_state::text AS consent_state, requested_at,
             request_from_address::text AS request_from_address, request_dmarc::text AS request_dmarc,
             request_raw_text, confirmed_at,
             confirmation_from_address::text AS confirmation_from_address,
-            confirmation_dmarc::text AS confirmation_dmarc, confirmation_raw_text, retain_until
+            confirmation_dmarc::text AS confirmation_dmarc, confirmation_raw_text, retain_until,
+            trust_basis::text AS trust_basis, released_by_user_id, released_at
        FROM v_consent_proof WHERE subscriber_id = $1`,
     [subscriberId]);
   const row = r.rows[0];
   if (!row) return null;
 
   const singleOptIn = row.mode === 'single_opt_in';
+  // `v_consent_proof` LEFT JOINs consent_records, so a subscriber with NO confirmed record at all
+  // carries `trust_basis: null` — default to the ordinary value rather than a third state the UI
+  // would have to special-case; `complete` is already `false` in that case regardless.
+  const trustBasis = (row.trust_basis as ConsentProof['trustBasis'] | null) ?? 'dmarc_verified';
+  const releasedByOperator = trustBasis === 'operator_release';
   return {
     subscriberId: row.subscriber_id,
     email: row.email,
@@ -199,12 +215,21 @@ export async function readConsentProof(tx: Tx, subscriberId: string): Promise<Co
     confirmationDmarc: row.confirmation_dmarc,
     confirmationRawText: row.confirmation_raw_text,
     retainUntil: row.retain_until?.toISOString() ?? null,
-    // Under single opt-in there IS no confirmation half and its absence is not a gap; under
-    // double opt-in a missing confirmation text means the evidence AC-S3 names is incomplete.
+    trustBasis,
+    releasedByUserId: row.released_by_user_id,
+    releasedAt: row.released_at?.toISOString() ?? null,
+    // RT3-02 fix: an `operator_release` row satisfies the evidence requirement through the
+    // OVERRIDE, never by a forged `pass` — `requestDmarc`/`confirmationDmarc` keep reporting the
+    // REAL verdict (e.g. `fail`) and `complete` is true only because the release itself is
+    // recorded (`releasedByOperator`), which is exactly the fact the certificate must show
+    // instead of a verified badge. Under single opt-in there IS no confirmation half and its
+    // absence is not a gap; under double opt-in a missing confirmation text means the evidence
+    // AC-S3 names is incomplete.
     complete: row.consent_state === 'confirmed'
       && row.request_raw_text !== null
-      && row.request_dmarc === 'pass'
-      && (singleOptIn || (row.confirmation_raw_text !== null && row.confirmation_dmarc === 'pass')),
+      && (row.request_dmarc === 'pass' || releasedByOperator)
+      && (singleOptIn
+        || (row.confirmation_raw_text !== null && (row.confirmation_dmarc === 'pass' || releasedByOperator))),
   };
 }
 

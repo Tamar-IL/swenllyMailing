@@ -200,6 +200,7 @@ export async function handleSubscribe(
         tenantId: tenant.id, subscriberId: subscriber.id, email, mode: tenant.consentMode,
         requestedAt: at, fromAddress: email, dmarc: input.dmarc, rawText: input.rawText,
         inboundMessageId: input.inboundMessageId, retentionYears: input.consentRetentionYears,
+        operatorRelease: input.operatorRelease ?? null,
       });
 
   await audit(tx, {

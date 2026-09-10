@@ -50,7 +50,12 @@ export type JobKind =
   | 'purge_raw_inbound'
   | 'purge_webhook_nonces'
   // E4. The AC-S4 send log has a clock of its own; `purge_outbound_sends` runs it.
-  | 'purge_outbound_sends';
+  | 'purge_outbound_sends'
+  // S-3 (`docs/review/25-critic.md`): operator alerting. `send_operator_alert` writes the audit
+  // row and sends the optional email; `post_operator_webhook` is its own job (never called
+  // inline) so a webhook failure retries independently and never re-sends the operator mail.
+  | 'send_operator_alert'
+  | 'post_operator_webhook';
 
 export type JobRecord = {
   id: string;

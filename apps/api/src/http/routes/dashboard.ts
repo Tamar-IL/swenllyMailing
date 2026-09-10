@@ -39,7 +39,9 @@ import {
 } from '../../domain/dashboard/files.ts';
 import {
   approveRequest, listApprovals, listInbound, listQuarantine, readInboundFootnote, rejectRequest,
+  summarizeQuarantineDiagnostics,
 } from '../../domain/dashboard/inbound.ts';
+import { dismissQuarantine, releaseQuarantine } from '../../domain/inbound/release.ts';
 import {
   confirmReplyToChange, patchSettings, readSettings, requestReplyToChange,
 } from '../../domain/dashboard/settings.ts';
@@ -596,6 +598,67 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
         actorUserId: ctx.principal.user.id, actorEmail: ctx.principal.user.email, at: ctx.now,
       }));
       if (result.kind === 'not_found') throw notFound('request');
+      return result;
+    },
+  },
+
+  /**
+   * S-3, item 1 (`docs/review/25-critic.md`): the observe-only bring-up diagnostic. Tenant-scoped
+   * only — see `domain/dashboard/inbound.ts`'s module comment on why no platform-level variant
+   * exists in this codebase's current auth model.
+   */
+  {
+    method: 'GET', url: '/api/inbound/diagnostics', auth: 'session',
+    handler: (ctx) => ctx.tenant((tx) => summarizeQuarantineDiagnostics(
+      tx, intParam(ctx.query['hours'], 24), ctx.now, ctx.deps.config.inbound.authservId)),
+  },
+
+  /**
+   * S-3, item 2: the quarantine-release path. See `domain/inbound/release.ts`'s module header for
+   * the full reasoning (what this overrides, what it never touches, and how it reconciles with
+   * UX §2.8's "no approve action" rule for the DIFFERENT, cheaper control that rule is about).
+   * `resourceParam`/`resource: 'quarantine'` puts this under the AC-D2 sweep like every other
+   * resource route.
+   */
+  {
+    method: 'POST', url: '/api/inbound/quarantine/:id/release', auth: 'session',
+    resourceParam: 'id', resource: 'quarantine',
+    handler: async (ctx) => {
+      const id = uuidParam(ctx, 'id', 'quarantine');
+      const result = await releaseQuarantine(ctx.deps.pipeline, {
+        tenantId: ctx.principal.tenantId, quarantineId: id,
+        actorUserId: ctx.principal.user.id, actorEmail: ctx.principal.user.email, at: ctx.now,
+      });
+      if (result.kind === 'not_found') throw notFound('quarantine');
+      if (result.kind === 'body_purged') {
+        throw new HttpError(409, 'body_purged',
+          'the raw message body has already been purged (A4\'s short TTL) — this message cannot be replayed');
+      }
+      if (result.kind === 'already_dismissed') {
+        throw new HttpError(409, 'already_dismissed', 'this row was already dismissed, not released');
+      }
+      if (result.kind === 'address_no_longer_resolves') {
+        throw new HttpError(409, 'address_no_longer_resolves',
+          'the recipient address no longer resolves to this tenant the same way it did on arrival');
+      }
+      return result;
+    },
+  },
+
+  {
+    method: 'POST', url: '/api/inbound/quarantine/:id/dismiss', auth: 'session',
+    // A DIFFERENT resource kind than /release, on purpose — see kernel.ts's `ResourceKind` doc.
+    resourceParam: 'id', resource: 'quarantine_dismiss',
+    handler: async (ctx) => {
+      const id = uuidParam(ctx, 'id', 'quarantine');
+      const result = await dismissQuarantine(ctx.deps.db, {
+        tenantId: ctx.principal.tenantId, quarantineId: id,
+        actorUserId: ctx.principal.user.id, actorEmail: ctx.principal.user.email, at: ctx.now,
+      });
+      if (result.kind === 'not_found') throw notFound('quarantine');
+      if (result.kind === 'already_released') {
+        throw new HttpError(409, 'already_released', 'this row was already released, not dismissed');
+      }
       return result;
     },
   },

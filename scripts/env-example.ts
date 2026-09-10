@@ -117,6 +117,12 @@ const ENTRIES: Entry[] = [
   { key: 'PURGE_INTERVAL_MS', comment: 'C-2 — how often the worker\'s own tick enqueues the four retention purge kinds' },
 
   { key: 'OUTBOUND_SENDS_TTL_DAYS', section: 'send-log retention', comment: 'E4 — the AC-S4 send-log evidence window; a row never purges while a live consent record for that address exists' },
+
+  { key: 'OPERATOR_ALERT_EMAIL', section: 'operator alerting (S-3, docs/review/25-critic.md)', comment: 'optional — plain-text alert destination; unset means anomalies are audit rows only' },
+  { key: 'OPERATOR_ALERT_WEBHOOK_URL', comment: 'optional — thin, HMAC-signed JSON POST; requires OPERATOR_ALERT_WEBHOOK_SECRET' },
+  { key: 'OPERATOR_ALERT_WEBHOOK_SECRET', comment: 'required when OPERATOR_ALERT_WEBHOOK_URL is set — signs the webhook body' },
+  { key: 'ALERT_QUARANTINE_RATE_THRESHOLD', comment: 'quarantine decisions in one tenant-hour before an operator alert fires' },
+  { key: 'ALERT_WINDOW_SECONDS', comment: 'dedupe window — one alert per (class, tenant, window)' },
 ];
 
 // A key present in the schema but missing here throws (undocumented var); a stale entry with no

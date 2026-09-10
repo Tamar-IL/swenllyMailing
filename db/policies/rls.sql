@@ -149,7 +149,10 @@ GRANT SELECT, INSERT, UPDATE, DELETE         ON broadcast_recipients TO swenlly_
 GRANT SELECT, INSERT                         ON delivery_events      TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON contact_verifications TO swenlly_app;
 GRANT SELECT                                 ON inbound_messages     TO swenlly_app;
-GRANT SELECT                                 ON inbound_quarantine   TO swenlly_app;
+-- 0110 (S-3): UPDATE lets the dashboard's quarantine-release/-dismiss actions mark a disposition
+-- on the tenant's own row (`released_at`/`dismissed_at` + actor) inside withTenant() — the
+-- tenant_isolation policy above is what still keeps that scoped to the caller's own tenant.
+GRANT SELECT, UPDATE                         ON inbound_quarantine   TO swenlly_app;
 GRANT SELECT, UPDATE                         ON anomalies            TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE                 ON jobs                 TO swenlly_app;
 -- audit_log is append-only for everyone: no UPDATE, no DELETE, by GRANT and by trigger (AC-F7).

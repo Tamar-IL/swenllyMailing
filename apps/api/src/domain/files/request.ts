@@ -68,6 +68,11 @@ export type FileRequestInput = {
   dmarc: Verdict;
   inboundMessageId: string | null;
   at: Date;
+  /** S-3, item 2: see `subscribe.ts`'s `SubscribeInput.operatorRelease`. Overrides only the auth
+   *  gate that got this message here — the A3 trust ladder (`evaluateTrust` below) still runs
+   *  completely unmodified, so an unknown requester still confirms first, exactly as it does for
+   *  ordinary traffic. */
+  operatorRelease?: { actorUserId: string } | null;
 };
 
 export type FileRequestOutcome =
@@ -116,9 +121,16 @@ export async function handleFileRequest(
 
   await audit(tx, {
     tenantId: tenant.id, action: 'file_request.received', decision: 'accepted', actorType: 'inbound',
-    actorEmail: requester, dmarcResult: input.dmarc, trustBasis: trust, fileId: file.id,
+    actorEmail: requester, dmarcResult: input.dmarc,
+    // `trust` (the A3 ladder's own answer) is preserved as the audit's `trustBasis` — it is not
+    // overwritten by the auth-gate override, which is a SEPARATE fact recorded in `detail` below.
+    trustBasis: trust, fileId: file.id,
     subjectType: 'file_request', subjectId: fileRequestId, inboundMessageId: input.inboundMessageId,
-    detail: { tokenId: token.id, again },
+    ...(input.operatorRelease ? { actorUserId: input.operatorRelease.actorUserId } : {}),
+    detail: {
+      tokenId: token.id, again,
+      ...(input.operatorRelease ? { authBasis: 'operator_release' } : {}),
+    },
   });
 
   await enqueueDelivery(queue, tx, {
@@ -217,7 +229,11 @@ async function requestConfirmation(
     tenantId: tenant.id, action: 'file_request.confirm_sent', decision: 'denied', actorType: 'inbound',
     actorEmail: requester, dmarcResult: input.dmarc, trustBasis: 'unknown', fileId: file.id,
     subjectType: 'file_request', subjectId: fileRequestId, inboundMessageId: input.inboundMessageId,
-    detail: { policy: tenant.unknownRequesterPolicy },
+    ...(input.operatorRelease ? { actorUserId: input.operatorRelease.actorUserId } : {}),
+    detail: {
+      policy: tenant.unknownRequesterPolicy,
+      ...(input.operatorRelease ? { authBasis: 'operator_release' } : {}),
+    },
   });
 
   return { kind: 'confirmation_queued', fileRequestId };
@@ -250,7 +266,8 @@ async function reject(
     action: suppressed ? 'file_request.rejection_suppressed' : 'file_request.rejected',
     decision: 'denied', actorType: 'inbound', actorEmail: requester, dmarcResult: input.dmarc,
     fileId: file?.id ?? null, inboundMessageId: input.inboundMessageId,
-    detail: { reason },
+    ...(input.operatorRelease ? { actorUserId: input.operatorRelease.actorUserId } : {}),
+    detail: { reason, ...(input.operatorRelease ? { authBasis: 'operator_release' } : {}) },
   });
 
   if (suppressed) return { kind: 'rejection_suppressed', reason };

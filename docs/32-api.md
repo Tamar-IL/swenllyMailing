@@ -123,13 +123,20 @@ re-implements the send gate, the lint, or the 60-second cancel window.
 | `GET` | `/api/inbound` | query: `limit` (default 100) | `{ all: InboundRow[], quarantine: QuarantineRow[], approvals: ApprovalRow[], footnote }` | All three tabs in one response — the approval-queue badge count has to agree with the rows behind it on every screen. `footnote = { droppedAtEntry, windowDays: 30 }`: an **honest** count — webhook-level rejections (bad signature, replay) are tenant-`null` by construction and never attributed to a tenant, because they never resolved to one; only messages that *did* reach a tenant and were then dropped (rate gate, unhandled intent) are counted per-tenant. |
 | `POST` | `/api/inbound/approvals/:id/approve` | `{ remember?: boolean }` | `{ kind: 'approved', delivered: boolean }` or `404` | resource: `file_request`. `remember: true` writes the requester to the tenant's own `requester_allowlist` (owner-curated, standing) — this is a *separate* mechanism from the per-file `confirmed` trust basis RT-06 (see `docs/31-decisions-log.md`) restricted the automatic confirm-loop to; an owner's explicit "remember this address" tick is the only thing that still grants standing tenant-wide trust. `delivered: false` with `kind: 'approved'` means the request stays `pending_confirmation` because no delivery hook was wired — never claimed as sent when it was not (§2.6's partial-success rule, applied across a phase boundary). |
 | `POST` | `/api/inbound/approvals/:id/reject` | — | `{ kind: 'rejected' }` or `404` | resource: `file_request`. |
+| `GET` | `/api/inbound/diagnostics` | query: `hours` (default 24) | `{ windowHours, total, counts: Record<WouldHaveBeen \| 'unknown', number>, observedAuthservIds: string[], configuredAuthservId }` | S-3, item 1 (`docs/review/25-critic.md`). The observe-only bring-up diagnostic — see `docs/30-runbook.md` §1 step 4 for the full procedure. Tenant-scoped only; no platform-level variant exists (see `domain/dashboard/inbound.ts`'s module comment — this codebase's auth model has no operator/system dashboard role). |
+| `POST` | `/api/inbound/quarantine/:id/release` | — | `{ kind: 'released', intent, detail }` \| `{ kind: 'already_released', releasedAt }` \| `{ kind: 'rate_limited', scopes }` \| `404` \| `409 body_purged` \| `409 already_dismissed` \| `409 address_no_longer_resolves` | resource: `quarantine`. S-3, item 2. Re-runs the pipeline for this one message with the AUTH GATE ONLY overridden — see `domain/inbound/release.ts` for what is and is not bypassed. Idempotent: a second call reports `already_released` rather than re-dispatching. |
+| `POST` | `/api/inbound/quarantine/:id/dismiss` | — | `{ kind: 'dismissed' }` \| `{ kind: 'already_dismissed' }` \| `404` \| `409 already_released` | resource: `quarantine_dismiss` — a SEPARATE kind from `/release`'s `quarantine` on purpose: the two are mutually exclusive dispositions of one row (migration 0110's own CHECK), so AC-D2's "one shared id per kind" smoke test needs its own row per kind (see `http/kernel.ts`'s `ResourceKind` doc). Closes the row with no action taken. |
 
-**Not reachable from any dashboard route, by design:** a quarantined message (failed sender
-verification) has **no approve action anywhere** — `listQuarantine`'s rows carry no approval
-affordance, and `approveRequest` only ever matches a `file_requests` row in
-`pending_confirmation`, a state whose own database `CHECK` constraint makes `dmarc_result='pass'`
-a precondition of the row existing at all. There is structurally no row for an owner to approve
-their way around AC-I2 with, under social pressure or otherwise.
+**The plain "approve" affordance stays exactly as strict as it always was.** A quarantined message
+(failed sender verification) still has **no plain approve action anywhere** —
+`listQuarantine`'s rows still carry no approval affordance, and `approveRequest` still only ever
+matches a `file_requests` row in `pending_confirmation`, a state whose own database `CHECK`
+constraint makes `dmarc_result='pass'` a precondition of the row existing at all. What IS new is
+the release path above: a SEPARATE, individually-audited, operator-level override that re-runs
+every other control (tenant resolution, the rate gate, sender-binding, A3) rather than skipping
+them — see `domain/inbound/release.ts` for why this is not the same thing UX §2.8's rule refuses,
+and note that it is **not currently wired into the dashboard UI**
+(`apps/web/src/pages/Inbound.tsx`); it exists today as an API only.
 
 ---
 

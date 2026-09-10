@@ -34,7 +34,9 @@ import { token } from '../helpers/db.ts';
 /** Rows of every kind a route can name, all belonging to ONE tenant. */
 type Fixtures = Record<ResourceKind, string>;
 
-async function seedResources(t: TestApp, tenant: TestTenant): Promise<Fixtures> {
+async function seedResources(
+  t: TestApp, tenant: TestTenant,
+): Promise<Omit<Fixtures, 'quarantine' | 'quarantine_dismiss'>> {
   const storageAccountId = await t.db.withSystem(async (tx) => (await tx.query<{ id: string }>(
     `INSERT INTO storage_accounts (provider, kind, display_name, credential_ref, root_folder_id)
      VALUES ('gdrive','private_share','central','GOOGLE_OAUTH_REFRESH_TOKEN','root')
@@ -101,6 +103,31 @@ async function seedResources(t: TestApp, tenant: TestTenant): Promise<Fixtures> 
   });
 }
 
+/**
+ * `inbound_messages`/`inbound_quarantine` are DUAL-class tables: `swenlly_app` holds only
+ * SELECT(+UPDATE on quarantine, for the release/dismiss actions) — never INSERT, by design (the
+ * real pipeline writes these on the SYSTEM pool, before any tenant is trusted). So, unlike every
+ * other fixture row above, these are written on the system pool, exactly as the pipeline itself
+ * would — not a test shortcut. Two SEPARATE rows, one per `label`: release and dismiss are
+ * mutually exclusive dispositions of one row, so the "answers 200 for the caller's own id" smoke
+ * test (which drives every route of a kind against ONE shared id) needs its own row per kind —
+ * see `kernel.ts`'s `ResourceKind` doc for `quarantine_dismiss`.
+ */
+async function seedQuarantine(t: TestApp, tenant: TestTenant, label: string): Promise<string> {
+  return t.db.withSystem(async (tx) => {
+    const inboundMsg = await tx.query<{ id: string }>(
+      `INSERT INTO inbound_messages (provider_message_id, recipient, tenant_id, from_address,
+          dmarc, auth_source, received_at, purge_after)
+       VALUES ($1,$2,$3,$4::citext,'fail','header', now(), now() + interval '14 days') RETURNING id`,
+      [`acd2-${tenant.slug}-${label}`, tenant.address(), tenant.id, `spoof@${tenant.slug}.example`]);
+    const quarantine = await tx.query<{ id: string }>(
+      `INSERT INTO inbound_quarantine (inbound_message_id, tenant_id, from_address, dmarc, auth_source, reason)
+       VALUES ($1,$2,$3::citext,'fail','header','dmarc_not_pass: acd2 fixture') RETURNING id`,
+      [inboundMsg.rows[0]!.id, tenant.id, `spoof@${tenant.slug}.example`]);
+    return quarantine.rows[0]!.id;
+  });
+}
+
 describe('AC-D2: a customer sees only their own tenant', () => {
   let t: TestApp;
   let shop: TestTenant; let yeshiva: TestTenant;
@@ -115,8 +142,16 @@ describe('AC-D2: a customer sees only their own tenant', () => {
     t = await createTestApp({ label: 'acd2' });
     shop = await createTenant(t.db, 'shop');
     yeshiva = await createTenant(t.db, 'yeshiva');
-    shopRows = await seedResources(t, shop);
-    yeshivaRows = await seedResources(t, yeshiva);
+    shopRows = {
+      ...await seedResources(t, shop),
+      quarantine: await seedQuarantine(t, shop, 'release'),
+      quarantine_dismiss: await seedQuarantine(t, shop, 'dismiss'),
+    };
+    yeshivaRows = {
+      ...await seedResources(t, yeshiva),
+      quarantine: await seedQuarantine(t, yeshiva, 'release'),
+      quarantine_dismiss: await seedQuarantine(t, yeshiva, 'dismiss'),
+    };
     shopSession = await signIn(t, shop);
     // A second owner exists on the other tenant; its rows must stay invisible to shop.
     await signIn(t, yeshiva);

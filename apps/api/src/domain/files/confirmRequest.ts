@@ -42,6 +42,9 @@ export type FileConfirmInput = {
   dmarc: Verdict;
   inboundMessageId: string | null;
   at: Date;
+  /** S-3, item 2: see `request.ts`'s `FileRequestInput.operatorRelease` — same contract, applied
+   *  to the confirmation reply rather than the original request. */
+  operatorRelease?: { actorUserId: string } | null;
 };
 
 export type FileConfirmOutcome =
@@ -142,7 +145,11 @@ export async function handleFileRequestConfirm(
     tenantId: tenant.id, action: 'file_request.confirmed', decision: 'granted', actorType: 'inbound',
     actorEmail: from, dmarcResult: input.dmarc, trustBasis: 'confirmed', fileId: request.file_id,
     subjectType: 'file_request', subjectId: request.id, inboundMessageId: input.inboundMessageId,
-    detail: { fileName: file?.name ?? null },
+    ...(input.operatorRelease ? { actorUserId: input.operatorRelease.actorUserId } : {}),
+    detail: {
+      fileName: file?.name ?? null,
+      ...(input.operatorRelease ? { authBasis: 'operator_release' } : {}),
+    },
   });
 
   await enqueueDelivery(queue, tx, {

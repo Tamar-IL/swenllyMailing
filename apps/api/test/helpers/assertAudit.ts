@@ -13,6 +13,8 @@ export type AuditRow = {
   action: string;
   decision: string | null;
   actorEmail: string | null;
+  actorUserId: string | null;
+  trustBasis: string | null;
   dmarcResult: string | null;
   subscriberId: string | null;
   inboundMessageId: string | null;
@@ -23,18 +25,22 @@ export type AuditRow = {
 export async function auditRows(db: Db, tenantId?: string | null): Promise<AuditRow[]> {
   return db.withSystem(async (tx) => {
     const r = await tx.query<{
-      action: string; decision: string | null; actor_email: string | null; dmarc_result: string | null;
+      action: string; decision: string | null; actor_email: string | null; actor_user_id: string | null;
+      trust_basis: string | null; dmarc_result: string | null;
       subscriber_id: string | null; inbound_message_id: string | null; detail: Record<string, unknown>;
     }>(
       tenantId === undefined
-        ? `SELECT action, decision, actor_email::text AS actor_email, dmarc_result::text AS dmarc_result,
+        ? `SELECT action, decision, actor_email::text AS actor_email, actor_user_id, trust_basis,
+                  dmarc_result::text AS dmarc_result,
                   subscriber_id, inbound_message_id, detail FROM audit_log ORDER BY id`
-        : `SELECT action, decision, actor_email::text AS actor_email, dmarc_result::text AS dmarc_result,
+        : `SELECT action, decision, actor_email::text AS actor_email, actor_user_id, trust_basis,
+                  dmarc_result::text AS dmarc_result,
                   subscriber_id, inbound_message_id, detail FROM audit_log
              WHERE tenant_id IS NOT DISTINCT FROM $1 ORDER BY id`,
       tenantId === undefined ? [] : [tenantId]);
     return r.rows.map((row) => ({
       action: row.action, decision: row.decision, actorEmail: row.actor_email,
+      actorUserId: row.actor_user_id, trustBasis: row.trust_basis,
       dmarcResult: row.dmarc_result, subscriberId: row.subscriber_id,
       inboundMessageId: row.inbound_message_id, detail: row.detail ?? {},
     }));
@@ -107,12 +113,36 @@ export async function consentRecords(db: Db, tenantId: string): Promise<
   });
 }
 
-export async function quarantined(db: Db): Promise<{ reason: string; dmarc: string; authSource: string }[]> {
+export type QuarantinedRow = {
+  id: string; tenantId: string | null; inboundMessageId: string;
+  reason: string; dmarc: string; authSource: string;
+  // S-3, item 1/2 (`docs/review/25-critic.md`) — the diagnostic and release/dismiss columns
+  // added by migration 0110. Optional in shape only for callers that predate this feature; every
+  // row written after it carries them.
+  wouldHaveBeen: string | null; observedAuthservId: string | null; configuredAuthservId: string | null;
+  releasedAt: Date | null; releasedBy: string | null; dismissedAt: Date | null; dismissedBy: string | null;
+};
+
+export async function quarantined(db: Db): Promise<QuarantinedRow[]> {
   return db.withSystem(async (tx) => {
-    const r = await tx.query<{ reason: string; dmarc: string; auth_source: string }>(
-      `SELECT reason, dmarc::text AS dmarc, auth_source::text AS auth_source
+    const r = await tx.query<{
+      id: string; tenant_id: string | null; inbound_message_id: string;
+      reason: string; dmarc: string; auth_source: string;
+      would_have_been: string | null; observed_authserv_id: string | null; configured_authserv_id: string | null;
+      released_at: Date | null; released_by: string | null; dismissed_at: Date | null; dismissed_by: string | null;
+    }>(
+      `SELECT id, tenant_id, inbound_message_id, reason, dmarc::text AS dmarc, auth_source::text AS auth_source,
+              would_have_been, observed_authserv_id, configured_authserv_id,
+              released_at, released_by, dismissed_at, dismissed_by
          FROM inbound_quarantine ORDER BY created_at`);
-    return r.rows.map((row) => ({ reason: row.reason, dmarc: row.dmarc, authSource: row.auth_source }));
+    return r.rows.map((row) => ({
+      id: row.id, tenantId: row.tenant_id, inboundMessageId: row.inbound_message_id,
+      reason: row.reason, dmarc: row.dmarc, authSource: row.auth_source,
+      wouldHaveBeen: row.would_have_been, observedAuthservId: row.observed_authserv_id,
+      configuredAuthservId: row.configured_authserv_id,
+      releasedAt: row.released_at, releasedBy: row.released_by,
+      dismissedAt: row.dismissed_at, dismissedBy: row.dismissed_by,
+    }));
   });
 }
 

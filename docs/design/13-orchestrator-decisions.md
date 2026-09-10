@@ -67,7 +67,7 @@ visitor-sharing OTP (personal vs Workspace) · `files.copy` + `permissions.creat
 
 | # | Item | Decision |
 |---|---|---|
-| **D9** | Daily email digest of dashboard activity | **Designed, not built in the MVP.** It is the natural hedge for founder question F5 (a filtered buyer who cannot open the dashboard) — but building an email-only management surface before we know whether buyers are filtered is uncosted scope. Kept in the design so it is a build task, not a redesign, the moment F5 is answered. |
+| **D9** | Daily email digest of dashboard activity | **Built (perfection round, 2026-09-10)** — the critic (S-1) was right that building past F5 without its hedge was wrong. Default on, per-tenant hour, numbers from the dashboard's own read functions. Originally: **Designed, not built in the MVP.** It is the natural hedge for founder question F5 (a filtered buyer who cannot open the dashboard) — but building an email-only management surface before we know whether buyers are filtered is uncosted scope. Kept in the design so it is a build task, not a redesign, the moment F5 is answered. |
 | **D11** | Name personalisation in broadcasts | Not built. The designer argues against it; nothing in the PRD asks for it. |
 
 ---

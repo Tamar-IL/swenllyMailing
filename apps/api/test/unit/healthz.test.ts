@@ -25,6 +25,16 @@ const fakeDb = (pingResult: 'ok' | 'unreachable'): Db => ({
   close: async () => {},
 });
 
+/** S-6: a `withSystem` that answers `lane_health`'s query shape, for the additive field below. */
+const fakeDbWithLaneHealth = (rows: { lane_id: string; status: string; checked_at: Date; latency_ms: number | null; throughput_kbps: number | null }[]): Db => ({
+  withTenant: <T>(_tenantId: string, _fn: (tx: Tx) => Promise<T>): Promise<T> => notReachedTx() as Promise<T>,
+  withSystem: (async (fn: (tx: Tx) => Promise<unknown>) => fn({
+    query: (async () => ({ rows, rowCount: rows.length })) as unknown as Tx['query'],
+  })) as Db['withSystem'],
+  ping: async () => {},
+  close: async () => {},
+});
+
 describe('S-7: /healthz reflects the database, not just the HTTP layer', () => {
   it('returns 200 with ok:true when the app pool answers', async () => {
     const app = createServer({
@@ -67,5 +77,40 @@ describe('S-7: /healthz reflects the database, not just the HTTP layer', () => {
     });
     const workerBody = JSON.parse((await beforeFirstTick.inject({ method: 'GET', url: '/healthz' })).body);
     assert.deepEqual(workerBody.worker, { lastTickAt: null }, 'a worker that has not ticked yet reports null, not absence');
+  });
+
+  it('S-6: worker.laneHealth is additive — present with real rows, absent when the query fails, never present for web-only', async () => {
+    const checkedAt = new Date('2026-09-10T00:00:00.000Z');
+    const withRows = createServer({
+      logger: silentLogger(), maxBodyBytes: 1_000_000, secureOrigin: false, trustProxy: false,
+      db: fakeDbWithLaneHealth([
+        { lane_id: 'public-link', status: 'healthy', checked_at: checkedAt, latency_ms: 120, throughput_kbps: 800 },
+        { lane_id: 'attachment', status: 'skipped', checked_at: checkedAt, latency_ms: null, throughput_kbps: null },
+      ]),
+      role: 'both', workerStatus: { lastTickAt: () => 1 },
+    });
+    const body = JSON.parse((await withRows.inject({ method: 'GET', url: '/healthz' })).body);
+    assert.deepEqual(body.worker.laneHealth, [
+      { laneId: 'public-link', status: 'healthy', checkedAt: checkedAt.toISOString(), latencyMs: 120, throughputKBps: 800 },
+      { laneId: 'attachment', status: 'skipped', checkedAt: checkedAt.toISOString(), latencyMs: null, throughputKBps: null },
+    ]);
+
+    // A query failure must never turn a healthy /healthz into an error — this is a monitoring
+    // surface, not the liveness check (db.ping() alone decides 200 vs 503).
+    const withFailingQuery = createServer({
+      logger: silentLogger(), maxBodyBytes: 1_000_000, secureOrigin: false, trustProxy: false,
+      db: fakeDb('ok'), role: 'both', workerStatus: { lastTickAt: () => 1 },
+    });
+    const failBody = JSON.parse((await withFailingQuery.inject({ method: 'GET', url: '/healthz' })).body);
+    assert.equal(failBody.ok, true, 'a lane_health read failure must not fail the liveness check itself');
+    assert.equal(failBody.worker.laneHealth, undefined);
+
+    const webOnlyWithRows = createServer({
+      logger: silentLogger(), maxBodyBytes: 1_000_000, secureOrigin: false, trustProxy: false,
+      db: fakeDbWithLaneHealth([{ lane_id: 'public-link', status: 'healthy', checked_at: checkedAt, latency_ms: 1, throughput_kbps: 1 }]),
+      role: 'web',
+    });
+    const webBody = JSON.parse((await webOnlyWithRows.inject({ method: 'GET', url: '/healthz' })).body);
+    assert.equal(webBody.worker, undefined, 'a web-only instance must never report lane health either');
   });
 });

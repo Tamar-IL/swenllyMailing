@@ -62,10 +62,41 @@ runtime image, matching `apps/api/src/app.ts`'s `webRoot` resolution.
 
 ---
 
-## 2. The blob store is the load-bearing gap this document exists to name (S-2)
+## 2. The blob store gap this document was written to name — CLOSED (S-2)
 
-**`PROVIDER_BLOB=fs` (filesystem) is not production-durable, and running it in production would
-be the *opposite* of what the architecture built it for.**
+**Update (deploy-readiness pass, 2026-09-10): `adapters/blob-s3/` now exists.
+`PROVIDER_BLOB=s3` is a real, working adapter, not a refusal-to-boot placeholder.** The rest of
+this section is left intact below because the REASONING for why `fs` is unsafe in production is
+unchanged and still worth reading before choosing a `PROVIDER_BLOB` value — only the "it is
+unbuilt" conclusion at the end has changed. What is new:
+
+- **In-house SigV4 signing** (`adapters/blob-s3/sigv4.ts`) — no AWS SDK dependency, by design
+  (architecture §1's "keep the dependency surface small"): the SDK's client pulls a large tree
+  (credential providers, retry middleware, its own HTTP stack) to sign four HTTP verbs against
+  one static credential set. The signer is independently tested against published SigV4 test
+  vectors — see that file's header for how those vectors were verified (a third-party mirror of
+  the classic fixture turned out to be corrupted; the vectors actually used were cross-derived by
+  hand AND against the established `aws4` reference implementation, and only agreeing values kept).
+- **Any S3-compatible endpoint**, not just AWS — `BLOB_S3_ENDPOINT` is a full origin;
+  `BLOB_S3_FORCE_PATH_STYLE` switches virtual-hosted vs. path-style addressing for self-hosted
+  stores (MinIO, etc.).
+- **Same key layout as `fs`**: `sha256/<64-hex-digest>`, content-addressed, no tenant segment —
+  `BlobRef`/`BlobStorePort` carry no tenant concept at all (`ports/types.ts`), so there is nothing
+  to prefix; tenant access is gated by RLS on `files`/`file_copies`, never by the blob key.
+- **Fails fast exactly like every other live provider mode**: `PROVIDER_BLOB=s3` without all five
+  `BLOB_S3_*` vars refuses to boot with a clear message (`config.ts`'s `LIVE_CREDENTIALS.s3`) —
+  never a silent fallback to `fs`, which is the failure this whole section exists to prevent.
+- **Tested against a fake S3 server**, not only mocked — `test/helpers/fakeS3Server.ts`
+  speaks enough of the S3 REST API to verify a real SigV4 signature and serve PUT/GET/HEAD/DELETE,
+  and `test/contract/blob-store.contract.test.ts` runs the SAME port-level behavioral suite
+  against `fs`, the in-memory fake, and this fake S3 server — one shared contract, three adapters.
+- **Not yet exercised against a real S3 bucket or a real MinIO instance** — no network egress to
+  either exists in this build environment. Treat the first real deploy against a live bucket as
+  the remaining unverified step, the same caveat §7 already applies to the Dockerfile/CI story.
+
+**`PROVIDER_BLOB=fs` (filesystem) is still not production-durable, and running it in production
+would still be the *opposite* of what the architecture built it for** — the reasoning below is
+unchanged; only "there is no alternative yet" is no longer true.
 
 Architecture §3.1 is explicit about why a `blob-store` port exists at all: Google Drive and Zoho
 WorkDrive are *delivery channels, not the system of record* — the platform keeps its own
@@ -80,32 +111,41 @@ architecture's answer to central-account extinction into a second, *more fragile
 of failure than the one it was built to route around, and the operator would have no signal that
 happened until the day it mattered.
 
-The codebase already refuses to paper over this: `apps/api/src/composition.ts` throws a
-`ConfigError` — **`PROVIDER_BLOB=s3 is not implemented yet (architecture §3.1, Phase 5)`** —
-rather than silently falling back to the filesystem adapter. This was verified by reading
-`composition.ts` directly, not inferred:
+**Before this pass**, `apps/api/src/composition.ts` threw a `ConfigError` —
+`PROVIDER_BLOB=s3 is not implemented yet (architecture §3.1, Phase 5)` — rather than silently
+falling back to the filesystem adapter, which was the right interim behavior but left production
+with only `fs`. It now builds the real adapter instead:
 
 ```ts
 const blobStore =
   config.providers.blob === 'fs' ? createFsBlobStore(config.blobFsRoot)
   : config.providers.blob === 'memory' ? createFakeBlobStore({ scenario })
-  : (() => { throw new ConfigError('PROVIDER_BLOB=s3 is not implemented yet (architecture §3.1, Phase 5)'); })();
+  : createS3BlobStore({
+      endpoint: config.blobS3.endpoint!, region: config.blobS3.region!, bucket: config.blobS3.bucket!,
+      accessKeyId: config.blobS3.accessKeyId!, secretAccessKey: config.blobS3.secretAccessKey!,
+      forcePathStyle: config.blobS3.forcePathStyle,
+    });
 ```
 
-**Consequences for go-live:**
+(The `!`s are the `LIVE_CREDENTIALS.s3` fail-fast guarantee made visible, not an unchecked
+assumption — `parseConfig` has already refused to boot if any of the five is missing.)
 
+**Consequences for go-live, updated:**
+
+- **`PROVIDER_BLOB=s3` is now the production default this document recommends.** Set the five
+  `BLOB_S3_*` vars (`docs/30-runbook.md` §1's new "S3-class blob store" section) against a real
+  bucket (AWS or any S3-compatible store) before the first non-founder customer's file is
+  uploaded.
 - `PROVIDER_BLOB=fs` (pointed at a durable, backed-up, multi-AZ-replicated volume — see §4) is
-  an acceptable **interim/staging** choice, never a production default. Document it as a known,
-  named risk in whatever readiness checklist gates the first real customer, not as a settled
-  decision.
-- **An S3-compatible `BlobStorePort` adapter (`adapters/blob-s3/`) is a go-live prerequisite,
-  and it is unbuilt.** `PROVIDER_BLOB=s3` exists only as a config enum value and a refusal to
-  boot; there is no `adapters/blob-s3/blobStore.ts` in this tree. This is a backend/platform work
-  item, not a config flip — raise it as its own ticket rather than assuming "just set the env
-  var" will work on the day it matters.
-- Until that adapter ships, running `fs` in anything customer-facing means the operational
-  runbook must treat the blob volume with the same seriousness as the database (§4) — same
-  backup cadence, same "what do we lose if this disk dies" conversation with the founder.
+  still an acceptable **interim/staging** choice, never a production default, for exactly the
+  reasoning above.
+- **What is still not verified: a real S3 bucket, or a real self-hosted S3-compatible instance.**
+  No network egress to either exists in this build environment — the adapter's request-building
+  is proven against a fake S3 server that verifies the SigV4 signature and the port CONTRACT is
+  proven identically across `fs`/memory/S3 (`test/contract/blob-store.contract.test.ts`), but "a
+  real bucket accepts these exact requests" is, like the Phase-9 provider list in architecture
+  §3.4, a live-credential-only fact. Treat the first real deploy against a live bucket as the
+  remaining unverified step, the same caveat §7 already applies to the Dockerfile/CI story.
 
 ---
 
@@ -165,7 +205,7 @@ between now and then.
 | `test` | all fake, always (schema-enforced) | ephemeral DB per test file, from a migrated template |
 | `development` | fake by default, any one switchable to live | local `pg_ctl` cluster |
 | `staging` | live, separate Mailgun domain / Brevo sender / Drive folder / Zoho team folder | where Phase 9's contract tests run against real providers |
-| `production` | live | managed Postgres, PITR backups; `PROVIDER_BLOB` must not be `fs` once the S3 adapter exists (§2) |
+| `production` | live | managed Postgres, PITR backups; `PROVIDER_BLOB=s3` (§2 — the adapter now exists; `fs` is interim/staging only) |
 
 ---
 
@@ -215,8 +255,8 @@ windows describe the same worst case, per `config.ts`'s own comment). **This mea
 ever be reclaimed** — a deployment that scales `worker` replicas to zero during a quiet period
 leaves any lease from the last crash stuck until a worker restarts.
 
-The four purge jobs (`jobs/handlers/purge.ts`), each a thin wrapper around a SQL definition of
-"expired" in `db/migrations/0009_retention.sql`:
+The purge jobs (`jobs/handlers/purge.ts`), each a thin wrapper around a SQL definition of
+"expired" in `db/migrations/0009_retention.sql` (or, for the fifth, `0122_jobs_retention.sql`):
 
 | Job kind | Sweeps | Window (config) |
 |---|---|---|
@@ -224,14 +264,26 @@ The four purge jobs (`jobs/handlers/purge.ts`), each a thin wrapper around a SQL
 | `purge_raw_inbound` | raw inbound message bodies (not consent evidence) | `RAW_INBOUND_TTL_DAYS`, default 14 |
 | `purge_webhook_nonces` | the replay-protection nonce table | `WEBHOOK_NONCE_RETENTION_SECONDS`, default 1500 |
 | `purge_outbound_sends` | the AC-S4 send log, tenant-scoped | `OUTBOUND_SENDS_TTL_DAYS`, default 400 |
+| `purge_jobs` | terminal (`done`/`dead`) rows in `jobs` itself — the fix-round-4 gap (`docs/progress.md`) | `JOBS_TTL_DAYS`, default 30 |
 
-**Scheduling (closed in fix rounds 2 and 4):** the worker's `tick()` enqueues all four purge kinds
+**Scheduling (closed in fix rounds 2 and 4):** the worker's `tick()` enqueues all five purge kinds
 once per `PURGE_INTERVAL_MS` window (default 1 h), beside the stale-job reaper and for the same
 reason — a scheduler that is itself a queued job cannot recover from the crash it exists to
 survive. Once-per-window is a database property: migration `0100` adds a unique index over
 `window-*` idempotency keys with **no state predicate**, so a completed run cannot be re-enqueued
 in the same window and concurrent workers enqueue once. A `ROLE=worker` (or `both`) process must
 therefore be running for retention to happen; a `web`-only deployment does **not** purge.
+
+**`purge_jobs` and the `window-*` guarantee, together (migration 0122):** `purge_jobs` is itself
+one of the five kinds whose OWN scheduling row is `window-*`-keyed, and it deletes rows from the
+very table that carries every OTHER kind's `window-*` rows too — including its own. Deleting the
+wrong one would silently re-open a window migration 0100 closed. The SQL function reinterprets
+each `window-<n>` row's implied time using the CURRENT `PURGE_INTERVAL_MS` rather than trusting
+`completed_at` alone: if an operator later RAISES `PURGE_INTERVAL_MS`, the same `n` reinterpreted
+under the larger interval reads as more recent, which is exactly the direction that keeps the row
+alive until the point the scheduler could have recomputed `n` again has safely passed. Lowering
+the interval needs no such protection — a finer window index only ever races forward past old
+values, never back into them. See the migration's header for the full argument.
 
 **Tenant onboarding (closed in fix round 2):** `scripts/create-tenant.ts` (operator CLI) and
 `domain/tenant/provision.ts#provisionTenant` create the tenant, its `storage_accounts` linkage and
@@ -343,8 +395,11 @@ TCP":**
 - **Nothing that needs live provider credentials** (Mailgun, Brevo, Google Drive, Zoho WorkDrive)
   was or could be exercised — this was true before this task and is unchanged by it; see
   architecture §3.4 for the exact list of acceptance criteria that stay unverified until Phase 9.
-- **The S3 blob adapter does not exist**, so `PROVIDER_BLOB=s3` could only be confirmed to fail
-  fast with a clear error (§2), not exercised as a working path.
+- **Update (deploy-readiness pass): the S3 blob adapter now exists** (§2) and is exercised end to
+  end against a fake S3 server in `test/contract/blob-store.contract.test.ts` (part of the same
+  `test:unit`/`test:db` lanes CI already runs). What is still not exercised — no network egress in
+  this build environment — is a REAL S3 bucket or a real self-hosted S3-compatible instance;
+  `PROVIDER_BLOB=s3` without live credentials is only confirmed to fail fast with a clear error.
 - **`docker build` itself was never run** (no daemon) — the composition was validated by
   executing each `RUN` step's underlying command against a scratch copy of the exact files each
   Dockerfile stage would `COPY`, plus `hadolint`, not by producing and running an actual image.

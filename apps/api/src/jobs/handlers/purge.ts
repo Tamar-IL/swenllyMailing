@@ -11,6 +11,7 @@ import type { Logger } from '../../lib/logger.ts';
 import {
   purgeAllTenants, purgeOutboundSendsAllTenants, purgeRawInbound, purgeWebhookNonces,
 } from '../../domain/subscribe/purge.ts';
+import { purgeExpiredJobs } from '../../domain/jobs/retention.ts';
 
 export function purgePendingSubscribersHandler(deps: { db: Db; logger: Logger }): JobHandler {
   return async () => {
@@ -52,5 +53,21 @@ export function purgeWebhookNoncesHandler(
   return async () => {
     const n = await deps.db.withSystem((tx) => purgeWebhookNonces(tx, deps.clock.now(), deps.retentionSeconds));
     deps.logger.debug({ purged: n }, 'purge.webhook_nonces');
+  };
+}
+
+/**
+ * Fix-round-4 follow-up (`docs/progress.md`): the `jobs` table itself has no retention. SYSTEM-
+ * scoped (`jobs` is DUAL-class, architecture §5) because a sweep of the queue reaches every
+ * tenant's rows, exactly like `purge_raw_inbound` above. `purgeIntervalMs` is threaded through
+ * from the SAME config value `jobs/worker.ts` schedules windows with — see
+ * `domain/jobs/retention.ts`'s header for why this must always be the LIVE value.
+ */
+export function purgeJobsHandler(
+  deps: { db: Db; logger: Logger; ttlDays: number; purgeIntervalMs: number },
+): JobHandler {
+  return async () => {
+    const n = await deps.db.withSystem((tx) => purgeExpiredJobs(tx, deps.ttlDays, deps.purgeIntervalMs));
+    deps.logger.info({ purged: n, ttlDays: deps.ttlDays }, 'purge.jobs');
   };
 }

@@ -17,6 +17,7 @@
  * `file_shares` and losing every denial.
  */
 import type { Tx } from '../../db/pool.ts';
+import { getTenantFileUsage } from '../../db/repositories/files.ts';
 
 export type FileSummary = {
   id: string;
@@ -61,6 +62,21 @@ export async function listFiles(tx: Tx, limit = 100): Promise<FileSummary[]> {
       WHERE f.status = 'active'
       ORDER BY f.created_at DESC LIMIT $1`, [Math.min(Math.max(limit, 1), 500)]);
   return r.rows.map(toSummary);
+}
+
+/**
+ * AppSec L-3's quota, surfaced so the Files screen can show "1.2 GB of 2 GB used" instead of a
+ * limit the owner only discovers by hitting it. Additive to `GET /api/files` — see
+ * `db/repositories/files.ts`'s `getTenantFileUsage`, the SAME query `uploadFile` checks against,
+ * so the number on screen can never disagree with the number the upload gate enforced.
+ */
+export type FileUsage = { bytesUsed: number; bytesQuota: number; fileCount: number; fileCountLimit: number };
+
+export async function readFileUsage(
+  tx: Tx, tenantId: string, limits: { bytesQuota: number; fileCountLimit: number },
+): Promise<FileUsage> {
+  const usage = await getTenantFileUsage(tx, tenantId);
+  return { ...usage, bytesQuota: limits.bytesQuota, fileCountLimit: limits.fileCountLimit };
 }
 
 /**

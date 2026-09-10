@@ -20,10 +20,12 @@ import { sendMailHandler } from './jobs/handlers/sendMail.ts';
 import { sendBroadcastHandler } from './jobs/handlers/sendBroadcast.ts';
 import { applyDeliveryEventHandler } from './jobs/handlers/applyDeliveryEvent.ts';
 import {
-  purgeOutboundSendsHandler, purgePendingSubscribersHandler, purgeRawInboundHandler,
-  purgeWebhookNoncesHandler,
+  purgeJobsHandler, purgeOutboundSendsHandler, purgePendingSubscribersHandler,
+  purgeRawInboundHandler, purgeWebhookNoncesHandler,
 } from './jobs/handlers/purge.ts';
 import { deliverFileHandler } from './jobs/handlers/deliverFile.ts';
+import { laneCanaryHandler } from './jobs/handlers/laneCanary.ts';
+import { createDefaultCanaryFetch } from './domain/delivery/canary.ts';
 import { createLaneRegistry, type LaneRegistry } from './domain/delivery/lanes.ts';
 import { createServer, type AppServer } from './http/server.ts';
 import { registerInboundWebhook } from './http/routes/webhooks.inbound.ts';
@@ -157,6 +159,19 @@ export function createApp(options: CreateAppOptions): App {
     purge_outbound_sends: purgeOutboundSendsHandler({
       db, logger, ttlDays: config.limits.outboundSendsTtlDays,
     }),
+    // Fix-round-4 follow-up: the `jobs` table's own retention (`docs/progress.md`).
+    purge_jobs: purgeJobsHandler({
+      db, logger, ttlDays: config.limits.jobsTtlDays, purgeIntervalMs: config.worker.purgeIntervalMs,
+    }),
+    // S-6 (critic) / advisor memo §5: the delivery-lane canary.
+    lane_canary: laneCanaryHandler({
+      db, clock, logger,
+      publicLink: ports.publicLink, privateShare: ports.privateShare, outboundMail: ports.outboundMail,
+      blobStore: ports.blobStore, platformMailDomain: config.platformMailDomain,
+      lanes: config.lanes, recipientEmail: config.canary.recipientEmail,
+      throughputFloorKBps: config.canary.throughputFloorKBps,
+      fetch: createDefaultCanaryFetch(config.canary.fetchProxyUrl),
+    }),
   };
 
   const worker = createWorker({
@@ -172,7 +187,15 @@ export function createApp(options: CreateAppOptions): App {
     purgeIntervalMs: config.worker.purgeIntervalMs,
     purgeKinds: [
       'purge_pending_subscribers', 'purge_raw_inbound', 'purge_webhook_nonces', 'purge_outbound_sends',
+      'purge_jobs',
     ],
+    // S-6 (critic): the delivery-lane canary — SEPARATE interval/switch from the purges above,
+    // default OFF (`config.canary.intervalMs` is 0 unless an operator sets `CANARY_INTERVAL_MS`).
+    // See `jobs/worker.ts`'s `canaryIntervalMs` option comment for why this is not just another
+    // `purgeKinds` entry: a canary has real, observable provider side effects a silent purge
+    // sweep does not.
+    canaryIntervalMs: config.canary.intervalMs,
+    canaryKinds: ['lane_canary'],
   });
 
   const http = createServer({

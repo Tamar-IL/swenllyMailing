@@ -102,6 +102,13 @@ const ENTRIES: Entry[] = [
   { key: 'CONSENT_EVIDENCE_RETENTION_YEARS', comment: 'F4 — a legal answer, not an engineering one; confirm with counsel before launch' },
   { key: 'BLOB_FS_ROOT', comment: 'PROVIDER_BLOB=fs storage root' },
 
+  { key: 'BLOB_S3_ENDPOINT', section: 'S3-class blob store (PROVIDER_BLOB=s3, S-2 critic) — any S3-compatible endpoint', comment: 'full origin, e.g. https://s3.us-east-1.amazonaws.com or a self-hosted S3-compatible URL', placeholder: 'replace-me' },
+  { key: 'BLOB_S3_REGION', comment: 'the SigV4 signing region' },
+  { key: 'BLOB_S3_BUCKET', comment: 'the bucket every blob key lives under' },
+  { key: 'BLOB_S3_ACCESS_KEY_ID', comment: 'static credentials, scoped to this bucket only (least-privilege: no bucket-list, no other bucket)', placeholder: 'replace-me' },
+  { key: 'BLOB_S3_SECRET_ACCESS_KEY', comment: 'signs every request via the in-house SigV4 signer (adapters/blob-s3/sigv4.ts)', placeholder: 'replace-me' },
+  { key: 'BLOB_S3_FORCE_PATH_STYLE', comment: 'true for most self-hosted S3-compatible stores (MinIO etc.); real AWS S3 works either way' },
+
   { key: 'RATE_WINDOW_SECONDS', section: 'rate gate (AC-I4): fixed windows, one limit per scope', comment: 'the fixed window every RATE_LIMIT_* below counts against' },
   { key: 'RATE_LIMIT_SENDER', comment: 'per-sender-address requests per window' },
   { key: 'RATE_LIMIT_TENANT', comment: 'per-tenant requests per window' },
@@ -117,6 +124,15 @@ const ENTRIES: Entry[] = [
   { key: 'PURGE_INTERVAL_MS', comment: 'C-2 — how often the worker\'s own tick enqueues the four retention purge kinds' },
 
   { key: 'OUTBOUND_SENDS_TTL_DAYS', section: 'send-log retention', comment: 'E4 — the AC-S4 send-log evidence window; a row never purges while a live consent record for that address exists' },
+  { key: 'JOBS_TTL_DAYS', section: 'jobs-table retention', comment: 'fix-round-4 follow-up — terminal (done/dead) job rows older than this purge; a window-* row is protected until its window can never be recomputed (migration 0100)' },
+
+  { key: 'UPLOAD_QUOTA_BYTES_PER_TENANT', section: 'per-tenant upload quota (AppSec L-3)', comment: 'total bytes across a tenant\'s active files before POST /api/files answers 413' },
+  { key: 'UPLOAD_MAX_FILES_PER_TENANT', comment: 'file COUNT ceiling, independent of bytes — before POST /api/files answers 409' },
+
+  { key: 'CANARY_INTERVAL_MS', section: 'delivery-lane canary (S-6 critic / advisor memo §5)', comment: 'default 0 = DISABLED, deliberately — unlike the purges, a canary has real side effects; an operator must opt in' },
+  { key: 'CANARY_RECIPIENT_EMAIL', comment: 'where the private-share/attachment canaries address their probe — MUST be a real monitored inbox outside development' },
+  { key: 'CANARY_FETCH_PROXY_URL', comment: 'unset = fetch the public-link canary URL directly; set = represents a filtered-egress path (docs/30-runbook.md)' },
+  { key: 'CANARY_THROUGHPUT_FLOOR_KBPS', comment: 'research/06 §7.2\'s filtered-lane floor; a fetch slower than this fails the canary' },
 ];
 
 // A key present in the schema but missing here throws (undocumented var); a stale entry with no

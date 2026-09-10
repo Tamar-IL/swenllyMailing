@@ -70,14 +70,31 @@ export function createWorker(options: {
   idleMs: number;
   /** E2: how long a `running` job may hold its lease before another worker may reclaim it. */
   staleAfterMs: number;
-  /** C-2: the four retention purge kinds, enqueued on this interval. Omit/`0` to schedule none —
-   *  every acceptance test that does not care about retention need not pay for it. */
+  /** C-2: the four (five, with `purge_jobs`) retention purge kinds, enqueued on this interval.
+   *  Omit/`0` to schedule none — every acceptance test that does not care about retention need
+   *  not pay for it. */
   purgeIntervalMs?: number;
   purgeKinds?: readonly JobKind[];
+  /**
+   * S-6 (critic): the delivery-lane canary rides the IDENTICAL window-keyed mechanism as the
+   * purges above (migration 0100's "claimed forever" index is what makes "once per window" a
+   * database property here too — see `schedulePurges`'s own comment) but on a SEPARATE interval
+   * and a SEPARATE default-off switch, deliberately not folded into `purgeKinds`/
+   * `purgeIntervalMs`. A purge sweep is silent (it only deletes expired rows); a canary performs
+   * REAL provider calls with observable side effects — mail sent, a share granted, a link
+   * minted — so it must never fire unless deliberately configured, the same "default off, an
+   * operator turns it on" contract `INBOUND_AUTHRESULTS_VERIFIED`/`TRUST_PROXY` already use in
+   * this codebase. Omit/`0` (the default) schedules none, which is what keeps every existing
+   * test's fake-provider call counts (`outbound.sent.length` and friends) undisturbed.
+   */
+  canaryIntervalMs?: number;
+  canaryKinds?: readonly JobKind[];
 }): Worker {
   const { queue, handlers, logger, clock, workerId, batchSize, staleAfterMs } = options;
   const purgeIntervalMs = options.purgeIntervalMs ?? 0;
   const purgeKinds = options.purgeKinds ?? [];
+  const canaryIntervalMs = options.canaryIntervalMs ?? 0;
+  const canaryKinds = options.canaryKinds ?? [];
   let running = false;
   let loop: Promise<void> | null = null;
   // The sweep is a cheap indexed UPDATE, but at `idleMs` = 250 an unthrottled one is four
@@ -90,6 +107,9 @@ export function createWorker(options: {
   // reasoning as the reaper's own sweep cadence above.
   const purgeCheckEveryMs = purgeIntervalMs > 0 ? Math.max(1000, Math.floor(purgeIntervalMs / 4)) : Infinity;
   let lastPurgeCheckAt = Number.NEGATIVE_INFINITY;
+  // S-6: same reasoning, independent clock — see the `canaryIntervalMs` option comment above.
+  const canaryCheckEveryMs = canaryIntervalMs > 0 ? Math.max(1000, Math.floor(canaryIntervalMs / 4)) : Infinity;
+  let lastCanaryCheckAt = Number.NEGATIVE_INFINITY;
   let lastTickAt: number | null = null;
 
   async function runOne(job: JobRecord): Promise<void> {
@@ -142,9 +162,24 @@ export function createWorker(options: {
     }
   }
 
+  /** S-6: identical mechanism to `schedulePurges`, own interval, own default-off switch — see
+   *  the `canaryIntervalMs` option comment above for why this is not just `purgeKinds` with an
+   *  extra entry. */
+  async function scheduleCanaries(): Promise<void> {
+    if (canaryKinds.length === 0 || canaryIntervalMs <= 0) return;
+    if (clock.epochMs() - lastCanaryCheckAt < canaryCheckEveryMs) return;
+    lastCanaryCheckAt = clock.epochMs();
+    const windowIndex = Math.floor(clock.epochMs() / canaryIntervalMs);
+    for (const kind of canaryKinds) {
+      const id = await queue.enqueueStandalone({ kind, idempotencyKey: `window-${windowIndex}` });
+      if (id) logger.debug({ kind, windowIndex }, 'worker.canary_scheduled');
+    }
+  }
+
   async function tick(): Promise<number> {
     await sweep();
     await schedulePurges();
+    await scheduleCanaries();
     const jobs = await queue.claim(batchSize, workerId);
     // Sequential on purpose: at MVP volume the queue is not the bottleneck, and serial execution
     // makes a failing acceptance test reproduce in the order the log shows.

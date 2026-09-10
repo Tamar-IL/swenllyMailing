@@ -15,11 +15,12 @@
  *
  * THE 60-SECOND CANCEL WINDOW (L9) lives here, per the design doc: "the composer closes and the
  * broadcast page shows a 60-second cancel window". `sendAt` — the real value `scheduleSend`
- * computed — arrives as router state from the composer's navigation after a successful schedule;
- * `GET /api/broadcasts/:id` itself does not carry `scheduledAt` (a gap worth closing on the
- * backend — see this phase's handoff note), so a full page reload during the window loses the
- * live countdown. The status chip still reads `מתוזמן` either way; only the ticking number and
- * the dedicated cancel button need the navigation state.
+ * computed — arrives as router state from the composer's navigation right after scheduling, for
+ * the zero-latency case (no round trip needed to show the countdown the instant the composer
+ * hands off). H1 (`docs/design/13-orchestrator-decisions.md` Round 7): `GET /api/broadcasts/:id`
+ * now ALSO carries the persisted `scheduledAt`, so `sendAt` below prefers that server value once
+ * it has loaded — a full page reload during the window (no router state at all) still renders the
+ * live countdown and the cancel button, sourced from the same field a fresh navigation uses.
  */
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
@@ -48,13 +49,26 @@ export function BroadcastReportScreen() {
   const toast = useToast();
   // Present only when this screen was reached by the composer's own navigation right after
   // scheduling (`ComposerScreen`'s `doSchedule`) — see the file header.
-  const sendAt = (location.state as { sendAt?: string } | null)?.sendAt ?? null;
+  const routerSendAt = (location.state as { sendAt?: string } | null)?.sendAt ?? null;
+  // H1: a reload carries no router state, so start polling anyway once the FIRST fetch shows a
+  // still-`scheduled` broadcast with a persisted `scheduledAt` — otherwise a reload would freeze
+  // on one snapshot instead of live-ticking the same way a fresh navigation does.
+  const [pollForCountdown, setPollForCountdown] = useState(Boolean(routerSendAt));
   const report = useQuery<BroadcastReport>(
-    id ? `/api/broadcasts/${id}` : null, sendAt ? { pollMs: 5000 } : {});
+    id ? `/api/broadcasts/${id}` : null, pollForCountdown ? { pollMs: 5000 } : {});
+  // Prefer the server's own value once it has loaded — see the file header.
+  const sendAt = report.data?.scheduledAt ?? routerSendAt;
   const now = useNow(sendAt ? 1000 : 30_000);
   const [cancelBusy, setCancelBusy] = useState(false);
   const [justCancelled, setJustCancelled] = useState(false);
   const refetchedAfterWindow = useRef(false);
+
+  useEffect(() => {
+    if (!pollForCountdown && report.data?.status === 'scheduled' && report.data.scheduledAt) {
+      setPollForCountdown(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pollForCountdown, report.data?.status, report.data?.scheduledAt]);
 
   const secondsLeft = sendAt ? secondsUntil(sendAt, now) : null;
 

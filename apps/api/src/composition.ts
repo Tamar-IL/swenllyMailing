@@ -17,13 +17,13 @@ import { createBrevoOutbound } from './adapters/brevo/outbound.ts';
 import { createGDrivePrivateShare } from './adapters/gdrive/privateShare.ts';
 import { createZohoPublicLink } from './adapters/zoho/publicLink.ts';
 import { createFsBlobStore } from './adapters/blob-fs/blobStore.ts';
+import { createS3BlobStore } from './adapters/blob-s3/blobStore.ts';
 import { createFakeInbound } from './adapters/fakes/fakeInbound.ts';
 import { createFakeOutbound } from './adapters/fakes/fakeOutbound.ts';
 import { createFakePrivateShare } from './adapters/fakes/fakePrivateShare.ts';
 import { createFakePublicLink } from './adapters/fakes/fakePublicLink.ts';
 import { createFakeBlobStore } from './adapters/fakes/fakeBlob.ts';
 import { baseScenario, parseScenarioSpec, type ProviderScenario } from './adapters/fakes/scenarios.ts';
-import { ConfigError } from './lib/errors.ts';
 
 export type BuildPortsOptions = {
   config: Config;
@@ -66,13 +66,18 @@ export function buildPorts(options: BuildPortsOptions): Ports {
         clock, scenario, webhookToken: config.outbound.brevoWebhookToken ?? 'fake-brevo-webhook-token',
       });
 
+  // S-2 (critic, `docs/review/25-critic.md`): S3 is the production choice (architecture §3.1) —
+  // `config.ts`'s `LIVE_CREDENTIALS.s3` already refuses to boot without every BLOB_S3_* var
+  // present, so by the time this line runs they are guaranteed non-null; the `!` below is that
+  // guarantee made visible rather than a silent assumption.
   const blobStore =
     config.providers.blob === 'fs' ? createFsBlobStore(config.blobFsRoot)
     : config.providers.blob === 'memory' ? createFakeBlobStore({ scenario })
-    // S3 is the production choice (§3.1) and is not built in these phases. Refusing to boot is
-    // the honest behaviour: a silent fallback to the filesystem would look like it worked and
-    // lose every blob on the next deploy.
-    : (() => { throw new ConfigError('PROVIDER_BLOB=s3 is not implemented yet (architecture §3.1, Phase 5)'); })();
+    : createS3BlobStore({
+        endpoint: config.blobS3.endpoint!, region: config.blobS3.region!, bucket: config.blobS3.bucket!,
+        accessKeyId: config.blobS3.accessKeyId!, secretAccessKey: config.blobS3.secretAccessKey!,
+        forcePathStyle: config.blobS3.forcePathStyle,
+      });
 
   // The storage ports take a BlobRef — a handle — and resolve it themselves. Wiring the reader
   // here rather than passing buffers down keeps a large file out of every intermediate frame,

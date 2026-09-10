@@ -159,6 +159,18 @@ export const envSchema = z.object({
 
   BLOB_FS_ROOT: z.string().trim().default('.tmp/blobs'),
 
+  // ---- S3-class blob store (S-2, critic; `docs/design/16-deploy.md` §2) — the production
+  // choice. Any S3-compatible endpoint, not just AWS: `BLOB_S3_ENDPOINT` is a full origin. ----
+  BLOB_S3_ENDPOINT: z.string().trim().optional(),
+  BLOB_S3_REGION: z.string().trim().optional(),
+  BLOB_S3_BUCKET: z.string().trim().optional(),
+  BLOB_S3_ACCESS_KEY_ID: z.string().optional(),
+  BLOB_S3_SECRET_ACCESS_KEY: z.string().optional(),
+  /** Path-style (`<host>/<bucket>`) vs virtual-hosted (`<bucket>.<host>`, AWS's modern default).
+   *  Most self-hosted S3-compatible stores (MinIO, and this build's own fake S3 server) need
+   *  path-style; real AWS S3 works with either but prefers virtual-hosted for new buckets. */
+  BLOB_S3_FORCE_PATH_STYLE: bool(false),
+
   // ---- Rate gate (architecture §6.3). Not enumerated in the §7.2 table; the scopes are named
   // there and each needs a limit, so they are config with the doc's own scope names. ----
   RATE_WINDOW_SECONDS: int(60),
@@ -204,6 +216,61 @@ export const envSchema = z.object({
    * question. The consent clock can only make a row live LONGER — see the purge function.
    */
   OUTBOUND_SENDS_TTL_DAYS: int(400),
+
+  /**
+   * Fix-round-4 follow-up (`docs/progress.md` 2026-09-08): the `jobs` table itself has no
+   * retention — every completed/dead row (including the four purge kinds' own `window-*`
+   * bookkeeping rows) accumulates forever. 30 days: long enough to debug "what did the worker do
+   * last week" from the table itself, short enough that an idle deployment does not grow `jobs`
+   * without bound. See `jobs/handlers/purgeJobs.ts` for the `window-*` safety horizon this value
+   * also feeds (migration 0100's "claimed forever" index means a `window-*` row must never be
+   * deleted while its window could still be recomputed).
+   */
+  JOBS_TTL_DAYS: int(30),
+
+  /**
+   * AppSec L-3 (`docs/review/20-appsec.md`): "no explicit per-tenant storage quota on file
+   * uploads... an authenticated-but-malicious tenant owner can upload an unbounded number of
+   * files and fill the shared blob store". 2 GiB: generous for the Haredi small-business/kehilla
+   * sender this product targets (PRD §1), cheap insurance against one compromised or malicious
+   * account exhausting shared storage. A product decision, not a technical ceiling — raise it
+   * per the founder's pricing model without a code change.
+   */
+  UPLOAD_QUOTA_BYTES_PER_TENANT: int(2 * 1024 ** 3),
+  /** Same L-3 finding, the other axis: a flood of tiny files costs nothing in bytes but still
+   *  costs a `files` row, a blob-store key and a dashboard list entry each. */
+  UPLOAD_MAX_FILES_PER_TENANT: int(2_000),
+
+  // ---- Delivery-lane canary (S-6 critic / advisor memo §5): "the delivery lane is pluggable"
+  // is architectural readiness, not a fallback, until something exercises each lane end to end
+  // on a schedule and says so. See `domain/delivery/canary.ts`. ----
+  /** Where the private-share and attachment canaries address their probe message. MUST be a real,
+   *  monitored inbox in staging/production — a canary nobody reads is a canary that cannot page
+   *  anyone (`docs/30-runbook.md`). The default is deliberately not a real address. */
+  /**
+   * DEFAULT `0` (DISABLED) — deliberately, unlike `PURGE_INTERVAL_MS`. A purge sweep is silent
+   * (it only deletes expired rows, so running it unconfigured in a test or a fresh deploy is
+   * harmless); a canary performs REAL provider calls with observable side effects — mail sent, a
+   * share granted, a link minted — every time it runs. An operator must deliberately turn this
+   * on, the same "default off, explicitly enabled" contract `INBOUND_AUTHRESULTS_VERIFIED` and
+   * `TRUST_PROXY` already use in this file. See `jobs/worker.ts`'s `canaryIntervalMs` for the
+   * scheduling mechanism (identical window-key scheme to the purges, independent clock/switch).
+   */
+  CANARY_INTERVAL_MS: int(0, 0),
+  CANARY_RECIPIENT_EMAIL: z.string().trim().email().default('canary@swenlly.invalid'),
+  /**
+   * Advisor memo §5: "the canary catches [a silent host change] only if it uses a freshly
+   * generated link every run — never a cached one," fetched "from an egress path actually
+   * behind the filter." A proxy that represents that path. `null` (unset) means fetch the
+   * public link directly — the honest degraded mode when no filtered-egress agent exists yet
+   * (memo §5's "weakest-form fallback"), which is what every environment gets until one is wired.
+   * When set, the canary requests `<CANARY_FETCH_PROXY_URL>?url=<encoded target>` instead of the
+   * target directly — a thin, swappable contract rather than a specific proxy implementation.
+   */
+  CANARY_FETCH_PROXY_URL: z.string().trim().url().optional(),
+  /** `research/06 §7.2`'s 100-250 KB/s floor for the filtered lane; conservative default so a
+   *  slow-but-fine dev machine does not manufacture a false failure. */
+  CANARY_THROUGHPUT_FLOOR_KBPS: int(5, 0),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -249,6 +316,9 @@ export type Config = Readonly<{
     rawInboundTtlDays: number;
     outboundSendsTtlDays: number;
     consentRetentionYears: number;
+    jobsTtlDays: number;
+    uploadQuotaBytesPerTenant: number;
+    uploadMaxFilesPerTenant: number;
   };
   rate: {
     windowSeconds: number;
@@ -261,6 +331,10 @@ export type Config = Readonly<{
     quarantineAuditCeiling: number;
   };
   blobFsRoot: string;
+  blobS3: {
+    endpoint: string | null; region: string | null; bucket: string | null;
+    accessKeyId: string | null; secretAccessKey: string | null; forcePathStyle: boolean;
+  };
   worker: { batchSize: number; idleMs: number; staleAfterMs: number; purgeIntervalMs: number };
   broadcast: {
     dailyCap: number;
@@ -273,6 +347,13 @@ export type Config = Readonly<{
     bounceSuppressionDays: number;
   };
   delivery: { webhookPathSecret: string };
+  canary: {
+    /** `0` = disabled; see `CANARY_INTERVAL_MS`'s schema comment for why the default is off. */
+    intervalMs: number;
+    recipientEmail: string;
+    fetchProxyUrl: string | null;
+    throughputFloorKBps: number;
+  };
 }>;
 
 /** Which env vars a live provider mode cannot start without. Rule 1, as data. */
@@ -289,6 +370,12 @@ const LIVE_CREDENTIALS: Record<string, { when: (e: Env) => boolean; require: (ke
   zoho: {
     when: (e) => e.PROVIDER_PUBLIC_LINK === 'zoho',
     require: ['ZOHO_CLIENT_ID', 'ZOHO_CLIENT_SECRET', 'ZOHO_REFRESH_TOKEN', 'ZOHO_TEAM_FOLDER_ID'],
+  },
+  // S-2 (critic): `PROVIDER_BLOB=s3` must fail fast with a clear message without these, exactly
+  // like every other live provider mode — never silently fall back to `fs`.
+  s3: {
+    when: (e) => e.PROVIDER_BLOB === 's3',
+    require: ['BLOB_S3_ENDPOINT', 'BLOB_S3_REGION', 'BLOB_S3_BUCKET', 'BLOB_S3_ACCESS_KEY_ID', 'BLOB_S3_SECRET_ACCESS_KEY'],
   },
 };
 
@@ -475,6 +562,9 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
       rawInboundTtlDays: e.RAW_INBOUND_TTL_DAYS,
       outboundSendsTtlDays: e.OUTBOUND_SENDS_TTL_DAYS,
       consentRetentionYears: e.CONSENT_EVIDENCE_RETENTION_YEARS,
+      jobsTtlDays: e.JOBS_TTL_DAYS,
+      uploadQuotaBytesPerTenant: e.UPLOAD_QUOTA_BYTES_PER_TENANT,
+      uploadMaxFilesPerTenant: e.UPLOAD_MAX_FILES_PER_TENANT,
     },
     rate: {
       windowSeconds: e.RATE_WINDOW_SECONDS,
@@ -487,6 +577,11 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
       quarantineAuditCeiling: e.QUARANTINE_AUDIT_CEILING,
     },
     blobFsRoot: e.BLOB_FS_ROOT,
+    blobS3: {
+      endpoint: orNull(e.BLOB_S3_ENDPOINT), region: orNull(e.BLOB_S3_REGION), bucket: orNull(e.BLOB_S3_BUCKET),
+      accessKeyId: orNull(e.BLOB_S3_ACCESS_KEY_ID), secretAccessKey: orNull(e.BLOB_S3_SECRET_ACCESS_KEY),
+      forcePathStyle: e.BLOB_S3_FORCE_PATH_STYLE,
+    },
     worker: {
       batchSize: e.WORKER_BATCH_SIZE, idleMs: e.WORKER_IDLE_MS, staleAfterMs: e.JOB_STALE_AFTER_MS,
       purgeIntervalMs: e.PURGE_INTERVAL_MS,
@@ -503,6 +598,12 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
       bounceSuppressionDays: e.BOUNCE_SUPPRESSION_DAYS,
     },
     delivery: { webhookPathSecret: e.DELIVERY_WEBHOOK_PATH_SECRET },
+    canary: {
+      intervalMs: e.CANARY_INTERVAL_MS,
+      recipientEmail: e.CANARY_RECIPIENT_EMAIL,
+      fetchProxyUrl: orNull(e.CANARY_FETCH_PROXY_URL),
+      throughputFloorKBps: e.CANARY_THROUGHPUT_FLOOR_KBPS,
+    },
   });
 }
 

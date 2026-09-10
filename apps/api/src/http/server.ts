@@ -28,6 +28,7 @@ import Fastify from 'fastify';
 import fastifyHelmet from '@fastify/helmet';
 import type { Logger } from '../lib/logger.ts';
 import type { Db } from '../db/pool.ts';
+import { readLatestLaneHealth } from '../domain/delivery/canary.ts';
 
 export type ServerOptions = {
   logger: Logger;
@@ -44,7 +45,8 @@ export type ServerOptions = {
   db: Db;
   /** Reported in a healthy `/healthz` body only when `role` includes `worker` — a web-only
    *  instance has no worker loop to report on, and reporting `null` there would look like a
-   *  stalled worker rather than "there isn't one here". */
+   *  stalled worker rather than "there isn't one here". Also gates the additive
+   *  `worker.laneHealth` field (S-6, delivery-lane canary) for the same reason. */
   role: 'web' | 'worker' | 'both';
   workerStatus?: { lastTickAt: () => number | null };
   /**
@@ -147,8 +149,20 @@ export function createServer(options: ServerOptions) {
       reply.code(503);
       return { ok: false, error: 'database unreachable' };
     }
+    // S-6 (critic) / advisor memo §5: additive — the latest delivery-lane canary result per
+    // lane, so an operator sees "the filtered-internet lane has been failing for 3 hours"
+    // without opening the dashboard. Best-effort: a query failure here must never turn a
+    // healthy process's `/healthz` into a 503 — this is a monitoring SURFACE, not the liveness
+    // check itself (`db.ping()` above is still the only thing that can fail this endpoint).
+    let laneHealth: Awaited<ReturnType<typeof readLatestLaneHealth>> | undefined;
+    if (options.role !== 'web') {
+      laneHealth = await readLatestLaneHealth(options.db).catch(() => undefined);
+    }
     const worker = options.role !== 'web' && options.workerStatus
-      ? { lastTickAt: options.workerStatus.lastTickAt() }
+      ? {
+          lastTickAt: options.workerStatus.lastTickAt(),
+          ...(laneHealth ? { laneHealth } : {}),
+        }
       : undefined;
     return { ok: true, ...(worker ? { worker } : {}) };
   });

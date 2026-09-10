@@ -50,7 +50,11 @@ export type JobKind =
   | 'purge_raw_inbound'
   | 'purge_webhook_nonces'
   // E4. The AC-S4 send log has a clock of its own; `purge_outbound_sends` runs it.
-  | 'purge_outbound_sends';
+  | 'purge_outbound_sends'
+  // Fix-round-4 follow-up: the `jobs` table's own retention (`docs/progress.md`).
+  | 'purge_jobs'
+  // S-6 (critic)/§5 advisor memo: the delivery-lane canary — see `domain/delivery/canary.ts`.
+  | 'lane_canary';
 
 export type JobRecord = {
   id: string;

@@ -340,7 +340,7 @@ describe('ConsentCertificate (AC-S3)', () => {
     confirmationDmarc: 'pass', confirmationRawText: 'כן',
     retainUntil: '2033-09-03T11:32:07.000Z', complete: true,
     // RT3-02 (fix round 6A): the ordinary, non-released path.
-    trustBasis: 'dmarc_verified', releasedByUserId: null, releasedAt: null,
+    trustBasis: 'dmarc_verified', releasedByUserId: null, releasedAt: null, releasedBy: null,
   };
 
   it('carries every AC-S3 field, with the raw texts quoted verbatim', () => {

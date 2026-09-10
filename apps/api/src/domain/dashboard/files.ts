@@ -156,6 +156,18 @@ export type FileLedgerRow = {
   /** AC-F7's "DMARC result", in the owner's language on the client: `עבר ✔` / `נכשל ✖`. */
   dmarc: string;
   trustBasis: string;
+  /**
+   * Release-UI gap list item 3: `file_requests.auth_trust_basis` (migration 0162) — distinct from
+   * `trustBasis` above (the REQUESTER's trust class: allowlist/confirmed/etc), this is whether the
+   * row's evidence is a genuine DMARC pass or an operator override. Never rendered before this:
+   * the ledger's identity column showed `dmarc` alone via `VerificationVerdict`, which for an
+   * `operator_release` row whose REAL verdict happens to read `pass` (the fail-closed interlock
+   * quarantines regardless of the actual verdict — see migration 0110) renders exactly the
+   * laundered-verified badge RT3-02 closed on the certificate but left open here. The client MUST
+   * render this — never `dmarc` alone — as the identity column's verified/override badge, the same
+   * rule `docs/32-api.md` §8 already states for `ApprovalRow.authTrustBasis`.
+   */
+  authTrustBasis: 'dmarc_verified' | 'operator_release';
   decision: FileDecision;
   /** §2.7's `הערה` column — e.g. which copy a rotated Drive share came from. */
   note: string | null;
@@ -194,13 +206,15 @@ export async function readFileLedger(
 ): Promise<FileLedgerRow[]> {
   const r = await tx.query<{
     id: string; created_at: Date; resolved_at: Date | null; file_id: string; file_name: string;
-    requester_email: string; dmarc_result: string; trust_basis: string; state: string;
+    requester_email: string; dmarc_result: string; trust_basis: string; auth_trust_basis: string;
+    state: string;
     lane_id: string | null; denial_reason: string | null; share_revoked_at: Date | null;
     share_id: string | null; copy_ordinal: string | null;
   }>(
     `SELECT r.id, r.created_at, r.resolved_at, r.file_id, f.name AS file_name,
             r.requester_email::text AS requester_email, r.dmarc_result::text AS dmarc_result,
-            r.trust_basis::text AS trust_basis, r.state::text AS state,
+            r.trust_basis::text AS trust_basis, r.auth_trust_basis::text AS auth_trust_basis,
+            r.state::text AS state,
             r.lane_id::text AS lane_id, r.denial_reason,
             sh.id AS share_id, sh.revoked_at AS share_revoked_at,
             (SELECT count(*)::text FROM file_copies c
@@ -232,6 +246,7 @@ export async function readFileLedger(
       requesterEmail: row.requester_email,
       dmarc: row.dmarc_result,
       trustBasis: row.trust_basis,
+      authTrustBasis: row.auth_trust_basis as FileLedgerRow['authTrustBasis'],
       decision,
       // AC-F5's rotation, surfaced as the `עותק 2` note §2.7 asks for — and only when it is
       // actually a later copy, so the common case carries no noise.

@@ -25,7 +25,7 @@ import {
 } from '../components/primitives.tsx';
 import { DataTable, FilterChips, type Column } from '../components/data.tsx';
 import { InfoStrip, ScreenHeader, Section } from '../components/status.tsx';
-import { buildPasteBlock, PasteBlock, VerificationVerdict } from '../components/evidence.tsx';
+import { buildPasteBlock, PasteBlock, ReleaseVerdict, VerificationVerdict } from '../components/evidence.tsx';
 import * as he from '../i18n/he.ts';
 import { formatBytes, formatDateTime, formatNumber } from '../lib/format.ts';
 import type { FileDetail, FileLedger, FileLedgerRow } from '../lib/api.ts';
@@ -184,7 +184,13 @@ export function FileLedgerTable({
     },
     {
       key: 'identity', header: he.files.auditColumns.identity,
-      cell: (row) => <VerificationVerdict verdict={row.dmarc} />,
+      // Release-UI gap list item 3: `dmarc` alone is not enough — the fail-closed interlock
+      // quarantines a message regardless of its real verdict, so an `operator_release` row's REAL
+      // `dmarc` can legitimately read `pass`. `authTrustBasis` is what tells the two apart; an
+      // `operator_release` row NEVER gets the green verified badge, same rule as the certificate.
+      cell: (row) => (row.authTrustBasis === 'operator_release'
+        ? <ReleaseVerdict verdict={row.dmarc} />
+        : <VerificationVerdict verdict={row.dmarc} />),
     },
     {
       key: 'decision', header: he.files.auditColumns.decision, stackedAs: 'beneath',

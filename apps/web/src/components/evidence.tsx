@@ -8,7 +8,7 @@
  * verbatim, addresses printed in full, nothing summarised, nothing styled into a button.
  */
 import { useState } from 'react';
-import { Machine, Prominent, Verbatim } from '../lib/bidi.tsx';
+import { Machine, Prominent, UserText, Verbatim } from '../lib/bidi.tsx';
 import { CopyButton, Button, Loading, ErrorState } from './primitives.tsx';
 import { PairGrid, Pair } from './data.tsx';
 import { IconCheck, IconPrinter, IconQuestion, IconShield, IconX } from './icons.tsx';
@@ -27,15 +27,15 @@ export type ConsentCertificateProps = {
   producedAt: string;
   onPrint?: () => void;
   /**
-   * The signed-in viewer's own user id, so a released record can say "אתם" rather than a bare
-   * uuid when the viewer is the one who released it. Optional and purely cosmetic: the component
-   * must render correctly (falling back to the raw id) without it, which is also what keeps it
-   * testable with `renderToStaticMarkup` outside an auth provider.
+   * The signed-in viewer's own user id, so a released record can say "אתם" rather than the
+   * releasing operator's own name when the viewer is the one who released it. Optional and purely
+   * cosmetic: the component must render correctly (falling back to `proof.releasedBy`, then to
+   * the raw id) without it, which is also what keeps it testable with `renderToStaticMarkup`
+   * outside an auth provider.
    *
-   * CONTRACT GAP, disclosed rather than worked around: `ConsentProof.releasedByUserId` is a bare
-   * `users.id` uuid — the API carries no joined email/display name for the releasing actor, on
-   * this endpoint or on `InboundData.approvals`. "אתם" is the only name this component can ever
-   * show with confidence; anyone else's release renders as an unresolvable id.
+   * Release-UI gap list item 2 closed the contract gap this comment used to disclose:
+   * `ConsentProof.releasedBy` now carries `{ userId, displayName, email }`, resolved server-side —
+   * `releasedByUserId` alone is kept only as the last-resort fallback below.
    */
   viewerUserId?: string | null;
 };
@@ -73,7 +73,7 @@ export function ConsentCertificate({
 
       {released ? (
         <ReleaseNotice releasedAt={proof.releasedAt} releasedByUserId={proof.releasedByUserId}
-          viewerUserId={viewerUserId} />
+          releasedBy={proof.releasedBy} viewerUserId={viewerUserId} />
       ) : null}
 
       <PairGrid className="certificate__pairs">
@@ -204,15 +204,17 @@ export function VerificationVerdict({ verdict }: { verdict: string | null }) {
  * nor the success green a verified record would carry.
  */
 export function ReleaseNotice({
-  releasedAt, releasedByUserId, viewerUserId,
+  releasedAt, releasedByUserId, releasedBy, viewerUserId,
 }: {
   releasedAt: string | null; releasedByUserId: string | null;
+  /** Gap list item 2: the resolved name, when the API's `users` join found one. `null` for a
+   *  record the API could not (or, pre-fix, did not) resolve — falls back to the bare id. */
+  releasedBy?: { userId: string; displayName: string; email: string } | null;
   viewerUserId?: string | null | undefined;
 }) {
   const s = he.subscriberDetail;
-  const actor = releasedByUserId && viewerUserId && releasedByUserId === viewerUserId
-    ? s.releasedByYou
-    : null;
+  const isViewer = releasedByUserId && viewerUserId && releasedByUserId === viewerUserId;
+  const name = releasedBy?.displayName || releasedBy?.email || null;
   return (
     <div className="certificate__release-notice">
       <p className="certificate__release-notice-title">
@@ -222,7 +224,9 @@ export function ReleaseNotice({
       <p className="certificate__release-notice-body">{s.releaseNotice}</p>
       <PairGrid>
         <Pair label={s.releasedByLabel}>
-          {actor ?? (
+          {isViewer ? s.releasedByYou : name ? (
+            <UserText value={name} />
+          ) : (
             <span className="with-copy">
               <span>{s.releasedByOther}</span>
               {releasedByUserId ? <Machine value={releasedByUserId} /> : null}

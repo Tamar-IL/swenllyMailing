@@ -165,6 +165,10 @@ export type ConsentProof = {
   trustBasis: 'dmarc_verified' | 'operator_release';
   releasedByUserId: string | null;
   releasedAt: string | null;
+  /** Gap list item 2: `releasedByUserId` resolved to a name — `null` until a release ever touches
+   *  this record. The certificate (`components/evidence.tsx`'s `ReleaseNotice`) renders this
+   *  instead of the bare uuid it used to be limited to. */
+  releasedBy: { userId: string; displayName: string; email: string } | null;
   /**
    * §5.2: "if proof is missing, the UI's only suggestion is removal — never send anyway".
    * Computed here so every surface agrees on what "complete" means.
@@ -180,23 +184,30 @@ export async function readConsentProof(tx: Tx, subscriberId: string): Promise<Co
     confirmed_at: Date | null; confirmation_from_address: string | null;
     confirmation_dmarc: string | null; confirmation_raw_text: string | null; retain_until: Date | null;
     trust_basis: string | null; released_by_user_id: string | null; released_at: Date | null;
+    released_by_display_name: string | null; released_by_email: string | null;
   }>(
-    `SELECT subscriber_id, email::text AS email, status::text AS status, consent_record_id,
-            mode::text AS mode, consent_state::text AS consent_state, requested_at,
-            request_from_address::text AS request_from_address, request_dmarc::text AS request_dmarc,
-            request_raw_text, confirmed_at,
-            confirmation_from_address::text AS confirmation_from_address,
-            confirmation_dmarc::text AS confirmation_dmarc, confirmation_raw_text, retain_until,
-            trust_basis::text AS trust_basis, released_by_user_id, released_at
-       FROM v_consent_proof WHERE subscriber_id = $1`,
+    `SELECT v.subscriber_id, v.email::text AS email, v.status::text AS status, v.consent_record_id,
+            v.mode::text AS mode, v.consent_state::text AS consent_state, v.requested_at,
+            v.request_from_address::text AS request_from_address, v.request_dmarc::text AS request_dmarc,
+            v.request_raw_text, v.confirmed_at,
+            v.confirmation_from_address::text AS confirmation_from_address,
+            v.confirmation_dmarc::text AS confirmation_dmarc, v.confirmation_raw_text, v.retain_until,
+            v.trust_basis::text AS trust_basis, v.released_by_user_id, v.released_at,
+            ub.display_name AS released_by_display_name, ub.email::text AS released_by_email
+       FROM v_consent_proof v
+       LEFT JOIN users ub ON ub.id = v.released_by_user_id
+      WHERE v.subscriber_id = $1`,
     [subscriberId]);
   const row = r.rows[0];
   if (!row) return null;
 
   const singleOptIn = row.mode === 'single_opt_in';
-  // `v_consent_proof` LEFT JOINs consent_records, so a subscriber with NO confirmed record at all
-  // carries `trust_basis: null` — default to the ordinary value rather than a third state the UI
-  // would have to special-case; `complete` is already `false` in that case regardless.
+  // `v_consent_proof` LEFT JOINs consent_records (migration 0181, QA2-01: a LATERAL pick of the
+  // live confirmed row, or else the most recent non-revoked one — a pending, possibly released,
+  // request is visible too, not gated on `state = 'confirmed'` alone) — so a subscriber with NO
+  // consent_records row at ALL (never requested, or its one row was revoked) carries
+  // `trust_basis: null`. Default to the ordinary value rather than a third state the UI would
+  // have to special-case; `complete` is already `false` in that case regardless.
   const trustBasis = (row.trust_basis as ConsentProof['trustBasis'] | null) ?? 'dmarc_verified';
   const releasedByOperator = trustBasis === 'operator_release';
   return {
@@ -218,6 +229,13 @@ export async function readConsentProof(tx: Tx, subscriberId: string): Promise<Co
     trustBasis,
     releasedByUserId: row.released_by_user_id,
     releasedAt: row.released_at?.toISOString() ?? null,
+    releasedBy: row.released_by_user_id
+      ? {
+        userId: row.released_by_user_id,
+        displayName: row.released_by_display_name ?? '',
+        email: row.released_by_email ?? '',
+      }
+      : null,
     // RT3-02 fix: an `operator_release` row satisfies the evidence requirement through the
     // OVERRIDE, never by a forged `pass` — `requestDmarc`/`confirmationDmarc` keep reporting the
     // REAL verdict (e.g. `fail`) and `complete` is true only because the release itself is

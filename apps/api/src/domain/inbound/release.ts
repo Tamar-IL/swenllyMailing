@@ -81,9 +81,10 @@ import { audit } from '../audit/log.ts';
 import { resolveAddress } from '../tenant/resolveAddress.ts';
 import { checkRate, type RateLimits } from './rateGate.ts';
 import { classify, intentLabel } from './classify.ts';
-import { dispatch, type PipelineDeps } from './pipeline.ts';
+import { dispatch, type DispatchDetail, type PipelineDeps } from './pipeline.ts';
 import {
   findQuarantineById, isRawBodyPurged, loadInbound, markQuarantineDismissed, markQuarantineReleased,
+  recordReleaseOutcome,
 } from '../../db/repositories/inbound.ts';
 
 export type ReleaseOutcome =
@@ -93,7 +94,9 @@ export type ReleaseOutcome =
   | { kind: 'body_purged' }
   | { kind: 'address_no_longer_resolves' }
   | { kind: 'rate_limited'; scopes: string[] }
-  | { kind: 'released'; intent: string; detail: string };
+  // Gap list item 4: `detail` is the typed union `dispatch()` actually returns, not a bare
+  // `string` a client had to reverse-engineer out of the handler source — see `pipeline.ts`.
+  | { kind: 'released'; intent: string; detail: DispatchDetail };
 
 export type DismissOutcome =
   | { kind: 'not_found' }
@@ -189,8 +192,16 @@ export async function releaseQuarantine(
     { db, queue, clock, logger: pipeline.logger, config },
     { tenant, intent, message, body, at, operatorRelease: { actorUserId } },
   );
+  const intentWord = intentLabel(intent);
 
-  return { kind: 'released', intent: intentLabel(intent), detail };
+  // Gap list item 1 (migration 0180): persist the outcome dispatch just produced, so a later
+  // `GET /api/inbound` reload shows the SAME disposition this response is about to return — a
+  // separate statement from the compare-and-set above by necessity: dispatch had not run yet
+  // when that one claimed the row. If this throws (or the process dies before it runs), the row
+  // is left `released_at IS NOT NULL` with no outcome recorded — the documented residual above.
+  await db.withTenant(tenantId, (tx) => recordReleaseOutcome(tx, quarantineId, intentWord, detail));
+
+  return { kind: 'released', intent: intentWord, detail };
 }
 
 /** The other disposition: close the row with no action at all. */

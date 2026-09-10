@@ -104,11 +104,37 @@ import { evaluateAuthGate } from './authGate.ts';
 import { diagnoseQuarantine } from './diagnostics.ts';
 import { checkPreAuthRate, checkQuarantineCeiling, checkRate, windowStart, type RateLimits } from './rateGate.ts';
 import { classify, intentLabel, type Intent } from './classify.ts';
-import { handleSubscribe } from '../subscribe/subscribe.ts';
-import { handleConfirm } from '../subscribe/confirm.ts';
-import { handleUnsubscribe } from '../subscribe/unsubscribe.ts';
-import { handleFileRequest } from '../files/request.ts';
-import { handleFileRequestConfirm } from '../files/confirmRequest.ts';
+import { handleSubscribe, type SubscribeOutcome } from '../subscribe/subscribe.ts';
+import { handleConfirm, type ConfirmOutcome } from '../subscribe/confirm.ts';
+import { handleUnsubscribe, type UnsubscribeOutcome } from '../subscribe/unsubscribe.ts';
+import { handleFileRequest, type FileRequestOutcome } from '../files/request.ts';
+import { handleFileRequestConfirm, type FileConfirmOutcome } from '../files/confirmRequest.ts';
+
+/**
+ * Release-UI gap list, item 4: the exact enumeration `dispatch()` can return — and therefore what
+ * `ReleaseOutcome.released.detail` (`domain/inbound/release.ts`) can hold — DERIVED from each
+ * handler's own `*Outcome` union rather than hand-copied into a second list here. A handler that
+ * grows a new `kind` cannot silently drift out of this type: TypeScript refuses to compile the
+ * `return r.kind` (or `` `file_${fileConfirm.kind}` ``) below the moment it stops being assignable
+ * to `DispatchDetail`, which is exactly the "doc and code cannot drift" property the frontend
+ * engineer's gap report asked for — before this, the enumeration existed only as prose the
+ * frontend had to reverse-engineer out of `pipeline.ts`/`domain/{subscribe,files}/*` by hand (see
+ * `docs/32-api.md` §8). `apps/api/test/unit/dispatchDetail.test.ts` is the runtime half: an
+ * exhaustive `Record<DispatchDetail, ...>` there fails to typecheck on ANY mismatch in either
+ * direction, and a value from that same map must appear verbatim in the doc, or the test fails.
+ *
+ * The `file_` prefix mirrors the `case 'confirm'` branch below verbatim: a file-request
+ * confirmation's outcome is distinguished from a subscriber confirmation's by that prefix, and
+ * `not_a_file_request` never reaches a caller — it falls through to `ConfirmOutcome` instead,
+ * unprefixed — so it is excluded here too.
+ */
+export type DispatchDetail =
+  | SubscribeOutcome['kind']
+  | ConfirmOutcome['kind']
+  | UnsubscribeOutcome['kind']
+  | FileRequestOutcome['kind']
+  | `file_${Exclude<FileConfirmOutcome['kind'], 'not_a_file_request'>}`
+  | 'unknown_intent';
 
 export type PipelineConfig = {
   platformMailDomain: string;
@@ -328,7 +354,7 @@ export type DispatchInput = {
 };
 
 /** Exported for `domain/inbound/release.ts`, which reuses stages ③④⑤ verbatim for a release. */
-export async function dispatch(deps: PipelineDeps, input: DispatchInput): Promise<string> {
+export async function dispatch(deps: PipelineDeps, input: DispatchInput): Promise<DispatchDetail> {
   const { db, queue, config } = deps;
   const { tenant, intent, message, body, at } = input;
   // Normalized to `null` (never `undefined`) once here: `exactOptionalPropertyTypes` treats an
@@ -342,7 +368,7 @@ export async function dispatch(deps: PipelineDeps, input: DispatchInput): Promis
   const ttlDays = tenant.pendingSubscriberTtlDays ?? config.pendingSubscriberTtlDays;
   const retentionYears = tenant.consentRetentionYears ?? config.consentRetentionYears;
 
-  return db.withTenant(tenant.id, async (tx) => {
+  return db.withTenant(tenant.id, async (tx): Promise<DispatchDetail> => {
     switch (intent.kind) {
       case 'subscribe': {
         const r = await handleSubscribe(tx, queue, {

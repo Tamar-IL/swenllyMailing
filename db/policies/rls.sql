@@ -18,7 +18,12 @@
 --               marker the arch test uses to tell the two classes apart.
 --
 --   GLOBAL      no tenant_id at all (auth, nonces, counters, storage accounts). No RLS to apply;
---               isolation here is by GRANT and by the fact that they carry no tenant data.
+--               isolation here is by GRANT and by the fact that they carry no tenant data. `users`
+--               is the one exception (fix round 7A): it stays GLOBAL for the tenant_id-driven loop
+--               below (it has no such column), but carries its OWN read-only, NOT FORCED policy
+--               for swenlly_app — scoped by `tenant_members` membership rather than `tenant_id` —
+--               so the dashboard can resolve a releasing operator's name without granting a
+--               cross-tenant read of the whole table. See that policy's own comment.
 --
 -- swenlly_owner gets no policy anywhere. FORCE ROW LEVEL SECURITY applies to the owner too, so
 -- the migration role cannot read tenant rows either. That is deliberate: it means the RLS soak
@@ -134,6 +139,40 @@ CREATE POLICY system_access ON tenants
   AS PERMISSIVE FOR ALL TO swenlly_system
   USING (true) WITH CHECK (true);
 
+-- ---------------------------------------------------------------------------------------------
+-- users — special case, added for the release-UI gap list item 2 (fix round 7A): a `released_by`/
+-- `released_by_user_id` handed to the dashboard as a bare uuid is not a name a client can render,
+-- but `users` carries no `tenant_id` (§7.1 — the tenant link is `tenant_members`), so it never
+-- entered the tenant_id-driven loop above and `swenlly_app` held NO GRANT on it at all — every
+-- dashboard join that would resolve a releasing operator's name was, until this, a hard "permission
+-- denied", which is exactly why `ConsentProof`/`QuarantineRow`/`ApprovalRow` carried only the bare
+-- id. Letting swenlly_app read `users` UNCONDITIONALLY would resolve ANY account platform-wide —
+-- including one that belongs to a tenant the caller has never heard of — so this is scoped by
+-- CURRENT TENANT MEMBERSHIP instead of by `tenant_id` (there is none): a row is visible only when
+-- its `id` is a member of `app_current_tenant()`, via `tenant_members` (itself DUAL-scope,
+-- RLS'd, and already granted to swenlly_app above) — the same AC-D2 "a foreign tenant's row is
+-- simply not found" property every other join in this file relies on, applied to an id that could
+-- otherwise reach across the whole users table.
+--
+-- Deliberately NOT forced. `FORCE ROW LEVEL SECURITY` would also gate `swenlly_owner`, and
+-- `scripts/perf-seed.ts` inserts users directly as the table owner for local seeding — a script
+-- with no production analogue and no reason to route through a tenant. `ENABLE` alone already
+-- closes the gap that matters here (a NON-owner role, swenlly_app, resolving a cross-tenant
+-- account); the owner's existing blanket access — unconditional before this table had any RLS at
+-- all — is unchanged. `swenlly_system` needs its own explicit policy for the same reason every
+-- other DUAL table does: once RLS is enabled, a role with no matching policy sees nothing, and
+-- auth (`domain/auth/identity.ts`) runs on swenlly_system before a tenant is ever known.
+-- ---------------------------------------------------------------------------------------------
+ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS system_access ON users;
+CREATE POLICY system_access ON users
+  AS PERMISSIVE FOR ALL TO swenlly_system
+  USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS tenant_member_read ON users;
+CREATE POLICY tenant_member_read ON users
+  AS PERMISSIVE FOR SELECT TO swenlly_app
+  USING (id IN (SELECT user_id FROM tenant_members WHERE tenant_id = app_current_tenant()));
+
 -- =============================================================================================
 -- GRANTS — written out per table so a reviewer can read the blast radius of each role.
 -- =============================================================================================
@@ -179,6 +218,10 @@ GRANT SELECT, INSERT, DELETE                 ON outbound_sends       TO swenlly_
 -- Dashboard read paths (AC-D1). security_invoker = true, so RLS still applies underneath.
 GRANT SELECT ON v_subscriber_counts, v_broadcast_stats, v_file_recipients, v_consent_proof
   TO swenlly_app;
+-- users — COLUMN-level, and read-only: never the hash, the lockout counters or the session-
+-- adjacent timestamps, which are not this feature's business (`tenant_member_read` above is what
+-- scopes WHICH rows; this is what limits WHICH columns of the rows it does allow).
+GRANT SELECT (id, display_name, email) ON users TO swenlly_app;
 
 -- ---- swenlly_system: pre-tenant-resolution ingest, the queue, and dashboard auth. -------------
 -- The list below IS the blast radius of a bug in the pre-resolution path. Note what is absent:

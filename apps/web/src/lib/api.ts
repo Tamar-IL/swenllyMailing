@@ -247,15 +247,17 @@ export type ConsentProof = {
   /**
    * RT3-02 (fix round 6A): `requestDmarc`/`confirmationDmarc` above now ALWAYS report the real
    * verdict — an operator-released record can legitimately show `'fail'` here. `trustBasis`
-   * distinguishes that case; a future rendering of this card SHOULD show `trustBasis`/
-   * `releasedByUserId`/`releasedAt` INSTEAD OF a verified badge when it is not `'dmarc_verified'`
-   * — not yet wired here (a separate task; `VerificationVerdict`'s current `requestDmarc`-only
-   * badge already shows "not verified" honestly for a released record, since it no longer reads a
-   * forged `pass`, which is the property that matters even before this field is rendered).
+   * distinguishes that case, and `components/evidence.tsx`'s `ConsentCertificate`/`ReleaseNotice`
+   * render it, plus `releasedByUserId`/`releasedAt`, INSTEAD OF a verified badge whenever it is
+   * not `'dmarc_verified'`.
    */
   trustBasis: 'dmarc_verified' | 'operator_release';
   releasedByUserId: string | null;
   releasedAt: string | null;
+  /** Release-UI gap list item 2: `releasedByUserId` resolved to a name — `null` until a release
+   *  ever touches this record. `ReleaseNotice` renders this instead of the bare uuid it used to
+   *  be limited to (see its own doc comment, which named this exact contract gap). */
+  releasedBy: { userId: string; displayName: string; email: string } | null;
 };
 
 export type SubscriberDetail = {
@@ -395,6 +397,12 @@ export type UploadResult = {
 export type FileLedgerRow = {
   id: string; at: string; fileId: string; fileName: string; requesterEmail: string;
   dmarc: string; trustBasis: string; decision: string; note: string | null; revocable: boolean;
+  /** Release-UI gap list item 3: distinct from `trustBasis` (the requester's trust class) — this
+   *  is whether the row's evidence is a genuine DMARC pass or an operator override. MUST be
+   *  rendered instead of `dmarc` alone for the identity badge: the fail-closed interlock
+   *  quarantines regardless of the real verdict, so an `operator_release` row's `dmarc` can
+   *  legitimately read `'pass'` — see `docs/32-api.md` §7. */
+  authTrustBasis: 'dmarc_verified' | 'operator_release';
 };
 
 export type FileLedger = {
@@ -409,6 +417,10 @@ export type InboundRow = {
   dmarc: string; bodyPurged: boolean;
 };
 
+/** Gap list item 2 — `{ userId, displayName, email }`, resolved off a bare `released_by`/
+ *  `released_by_user_id` uuid via a tenant-scoped `users` join (`docs/32-api.md` §5/§8). */
+export type ReleasedByUser = { userId: string; displayName: string; email: string };
+
 export type InboundData = {
   all: InboundRow[];
   /**
@@ -416,15 +428,29 @@ export type InboundData = {
    * `/api/inbound/quarantine/:id/release|dismiss` and the bulk-release filter accept — `id` stays
    * `inbound_messages.id` for backward compatibility with `InboundRow`. A future release/dismiss
    * affordance on this screen MUST read `quarantineId`, never `id` — see `docs/32-api.md` §8.
+   *
+   * Gap list item 1 (migration 0180): `releasedAt`/`dismissedAt`/`releaseOutcome` are the row's
+   * OWN persisted disposition, additive to the `id`/`quarantineId` contract above — a reload now
+   * shows the same thing the session that performed the action already showed, instead of only
+   * `pages/Inbound.tsx`'s own session-local `disposition` map (which stays, as a same-session
+   * fallback for the instant between a release/dismiss response and this list's next refetch).
    */
-  quarantine: (InboundRow & { quarantineId: string; reason: string; quarantinedAt: string })[];
+  quarantine: (InboundRow & {
+    quarantineId: string; reason: string; quarantinedAt: string;
+    releasedAt: string | null;
+    dismissedAt: string | null;
+    releasedBy: ReleasedByUser | null;
+    releaseOutcome: { intent: string; detail: string } | null;
+  })[];
   approvals: {
     id: string; requestedAt: string; requesterEmail: string; fileId: string;
     fileName: string; dmarc: string; trustBasis: string;
     /** RT3-02 (fix round 6A): distinguishes a released row from a real DMARC-verified one — see
-     *  `docs/32-api.md` §8. Not yet rendered anywhere in this screen. */
+     *  `docs/32-api.md` §8. MUST be rendered instead of `dmarc` alone (gap list item 3). */
     authTrustBasis: 'dmarc_verified' | 'operator_release';
     releasedByUserId: string | null; releasedAt: string | null;
+    /** Gap list item 2: `releasedByUserId` resolved to a name. */
+    releasedBy: ReleasedByUser | null;
   }[];
   footnote: { droppedAtEntry: number; windowDays: number };
 };

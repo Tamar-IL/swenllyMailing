@@ -84,7 +84,10 @@ describe('ConsentCertificate: an operator-released record never renders the veri
     confirmationDmarc: 'fail', confirmationRawText: 'כן',
     retainUntil: '2033-09-03T11:32:07.000Z', complete: true,
     trustBasis: 'operator_release',
-    releasedByUserId: 'user-42', releasedAt: '2026-09-08T09:00:00.000Z',
+    // `releasedBy: null` deliberately: this fixture covers the bare-uuid FALLBACK (the API could
+    // not, or pre-gap-fix-item-2 did not, resolve a name) — see the dedicated describe block below
+    // for the resolved-name rendering.
+    releasedByUserId: 'user-42', releasedAt: '2026-09-08T09:00:00.000Z', releasedBy: null,
   };
 
   it('never prints the ordinary "עבר" verified word for either identity check', () => {
@@ -121,6 +124,24 @@ describe('ConsentCertificate: an operator-released record never renders the veri
       producedAt="2026-09-08T12:00:00.000Z" viewerUserId="someone-else" />);
     assert.ok(!textOf(asOther).includes(he.subscriberDetail.releasedByYou));
     assert.ok(asOther.includes('user-42'), 'the raw actor id must still be shown, not hidden');
+  });
+
+  it('release-UI gap list item 2: shows the RESOLVED NAME, not a bare id, when the API resolved one', () => {
+    const withName: ConsentProof = {
+      ...releasedProof,
+      releasedBy: { userId: 'user-42', displayName: 'מפעיל התמיכה', email: 'ops@shop.example' },
+    };
+    const asOther = render(<ConsentCertificate proof={withName} tenantName="ת"
+      producedAt="2026-09-08T12:00:00.000Z" viewerUserId="someone-else" />);
+    assert.ok(textOf(asOther).includes('מפעיל התמיכה'), 'the resolved display name must render');
+    assert.ok(!asOther.includes('user-42'), 'the bare uuid must not leak once a name is resolved');
+
+    // The viewer-is-the-releaser case still wins over the resolved name — "אתם" is always the
+    // more specific, more human answer when it is true.
+    const asReleaser = textOf(render(<ConsentCertificate proof={withName} tenantName="ת"
+      producedAt="2026-09-08T12:00:00.000Z" viewerUserId="user-42" />));
+    assert.ok(asReleaser.includes(he.subscriberDetail.releasedByYou));
+    assert.ok(!asReleaser.includes('מפעיל התמיכה'));
   });
 
   it('a genuinely verified record is UNAFFECTED — still shows עבר, in green', () => {
@@ -405,7 +426,7 @@ describe('bidi on the quarantine surfaces — machine strings isolated inside RT
       confirmationFromAddress: null, confirmationDmarc: null, confirmationRawText: null,
       retainUntil: null, complete: true,
       trustBasis: 'operator_release', releasedByUserId: '11111111-2222-3333-4444-555555555555',
-      releasedAt: '2026-09-08T09:00:00.000Z',
+      releasedAt: '2026-09-08T09:00:00.000Z', releasedBy: null, // the bare-uuid fallback path
     };
     const html = render(<ConsentCertificate proof={proof} tenantName="ת" producedAt="2026-09-08T12:00:00.000Z" />);
     assert.match(html, /<bdi[^>]*>11111111-2222-3333-4444-555555555555<\/bdi>/);

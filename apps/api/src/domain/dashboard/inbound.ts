@@ -65,6 +65,12 @@ export async function listInbound(tx: Tx, limit = 100): Promise<InboundRow[]> {
   return r.rows.map(toInbound);
 }
 
+/** Who released a row, resolved (not a bare uuid) — release-UI gap list item 2. Joined via
+ *  `db/policies/rls.sql`'s `tenant_member_read` policy on `users`, which refuses to resolve a
+ *  foreign tenant's account even if `released_by` somehow named one (defense in depth: an
+ *  ordinary release can only ever write an id from the caller's own tenant in the first place). */
+export type ReleasedByUser = { userId: string; displayName: string; email: string };
+
 /**
  * RT3-03 (AI red team, pass 3): `id` stays `inbound_messages.id` for backward compatibility with
  * every other consumer of `InboundRow` (the "all" tab reuses the same shape) — `quarantineId` is
@@ -73,20 +79,55 @@ export async function listInbound(tx: Tx, limit = 100): Promise<InboundRow[]> {
  * only id a client could read off this row (`id`) was the WRONG one for those two routes — every
  * such call was a 404, for every row, always (RT3-03). See `docs/32-api.md` §8 for the documented
  * contract: release/dismiss take `quarantineId`, never `id`.
+ *
+ * Gap list item 1: `releasedAt`/`dismissedAt`/`releasedBy`/`releaseOutcome` are additive — before
+ * this, `listQuarantine` never filtered a disposed row out of the list, but the disposition
+ * itself was nowhere in the response, so `apps/web/src/pages/Inbound.tsx` could only show it for
+ * the rest of the session that just performed the action, never on a reload. `releaseOutcome` is
+ * `null` until a release records one (migration 0180) — including the documented residual where
+ * dispatch throws after the row is already marked released.
  */
-export type QuarantineRow = InboundRow & { quarantineId: string; reason: string; quarantinedAt: string };
+export type QuarantineRow = InboundRow & {
+  quarantineId: string; reason: string; quarantinedAt: string;
+  releasedAt: string | null;
+  dismissedAt: string | null;
+  releasedBy: ReleasedByUser | null;
+  releaseOutcome: { intent: string; detail: string } | null;
+};
 
 export async function listQuarantine(tx: Tx, limit = 100): Promise<QuarantineRow[]> {
-  const r = await tx.query<RawInbound & { quarantine_id: string; reason: string; created_at: Date }>(
+  const r = await tx.query<RawInbound & {
+    quarantine_id: string; reason: string; created_at: Date;
+    released_at: Date | null; dismissed_at: Date | null;
+    release_intent: string | null; release_detail: string | null;
+    released_by_user_id: string | null; released_by_display_name: string | null;
+    released_by_email: string | null;
+  }>(
     `SELECT m.id, m.received_at, m.from_address::text AS from_address, m.recipient, m.subject,
             m.intent, m.status::text AS status, m.dmarc::text AS dmarc, m.purged_at,
-            q.id AS quarantine_id, q.reason, q.created_at
+            q.id AS quarantine_id, q.reason, q.created_at,
+            q.released_at, q.dismissed_at, q.release_intent, q.release_detail,
+            ub.id AS released_by_user_id, ub.display_name AS released_by_display_name,
+            ub.email::text AS released_by_email
        FROM inbound_quarantine q
        JOIN inbound_messages m ON m.id = q.inbound_message_id
+       LEFT JOIN users ub ON ub.id = q.released_by
       ORDER BY q.created_at DESC LIMIT $1`, [Math.min(Math.max(limit, 1), 500)]);
   return r.rows.map((row) => ({
     ...toInbound(row), quarantineId: row.quarantine_id, reason: row.reason,
     quarantinedAt: row.created_at.toISOString(),
+    releasedAt: row.released_at?.toISOString() ?? null,
+    dismissedAt: row.dismissed_at?.toISOString() ?? null,
+    releasedBy: row.released_by_user_id
+      ? {
+        userId: row.released_by_user_id,
+        displayName: row.released_by_display_name ?? '',
+        email: row.released_by_email ?? '',
+      }
+      : null,
+    releaseOutcome: row.release_intent !== null && row.release_detail !== null
+      ? { intent: row.release_intent, detail: row.release_detail }
+      : null,
   }));
 }
 
@@ -254,6 +295,9 @@ export type ApprovalRow = {
   authTrustBasis: 'dmarc_verified' | 'operator_release';
   releasedByUserId: string | null;
   releasedAt: string | null;
+  /** Gap list item 2: `releasedByUserId` resolved to a name, via the same tenant-scoped `users`
+   *  join `listQuarantine`/`readConsentProof` use — `null` until a release ever touches this row. */
+  releasedBy: ReleasedByUser | null;
 };
 
 export async function listApprovals(tx: Tx, limit = 100): Promise<ApprovalRow[]> {
@@ -261,13 +305,16 @@ export async function listApprovals(tx: Tx, limit = 100): Promise<ApprovalRow[]>
     id: string; created_at: Date; requester_email: string; file_id: string; file_name: string;
     dmarc_result: string; trust_basis: string; auth_trust_basis: string;
     released_by_user_id: string | null; released_at: Date | null;
+    released_by_display_name: string | null; released_by_email: string | null;
   }>(
     `SELECT r.id, r.created_at, r.requester_email::text AS requester_email, r.file_id,
             f.name AS file_name, r.dmarc_result::text AS dmarc_result,
             r.trust_basis::text AS trust_basis, r.auth_trust_basis::text AS auth_trust_basis,
-            r.released_by_user_id, r.released_at
+            r.released_by_user_id, r.released_at,
+            ub.display_name AS released_by_display_name, ub.email::text AS released_by_email
        FROM file_requests r
        JOIN files f ON f.tenant_id = r.tenant_id AND f.id = r.file_id
+       LEFT JOIN users ub ON ub.id = r.released_by_user_id
       WHERE r.state = 'pending_confirmation' AND r.trust_basis = 'unknown'
       ORDER BY r.created_at DESC LIMIT $1`, [Math.min(Math.max(limit, 1), 500)]);
   return r.rows.map((row) => ({
@@ -281,6 +328,13 @@ export async function listApprovals(tx: Tx, limit = 100): Promise<ApprovalRow[]>
     authTrustBasis: row.auth_trust_basis as ApprovalRow['authTrustBasis'],
     releasedByUserId: row.released_by_user_id,
     releasedAt: row.released_at?.toISOString() ?? null,
+    releasedBy: row.released_by_user_id
+      ? {
+        userId: row.released_by_user_id,
+        displayName: row.released_by_display_name ?? '',
+        email: row.released_by_email ?? '',
+      }
+      : null,
   }));
 }
 

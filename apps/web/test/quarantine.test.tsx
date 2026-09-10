@@ -54,19 +54,20 @@ describe('ReleaseExplainer — the release confirmation content (docs/32-api.md 
     assert.ok(text.includes('אימות השולח'), 'must say the auth check is what gets overridden');
   });
 
-  it('lists all four things release does NOT override, as a real list — not a summary', () => {
+  it('lists everything release does NOT override, as a real list — not a summary', () => {
     const html = render(<ReleaseExplainer />);
     const text = textOf(html);
     assert.ok(text.includes(he.inbound.releaseWhatNotTitle));
-    // The four items docs/32-api.md §8 / release.ts name: rate limits, sender binding, the
-    // confirm step for unknown requesters, the file token.
-    assert.equal(he.inbound.releaseWhatNotItems.length, 4);
+    // docs/32-api.md §8 / release.ts name: rate limits, sender binding, the confirm step for
+    // unknown requesters, the file token — plus, since fix round 7A (RT4-01 rule 1), activation:
+    // release never adds anyone to the list by itself.
+    assert.equal(he.inbound.releaseWhatNotItems.length, 5);
     for (const item of he.inbound.releaseWhatNotItems) {
       assert.ok(text.includes(item), `must state "${item}" is NOT overridden`);
     }
     // A real <ul><li> list, not prose — testable and screen-reader navigable.
     assert.match(html, /<ul class="release-explainer__list">/);
-    assert.equal((html.match(/<li>/g) ?? []).length, 4);
+    assert.equal((html.match(/<li>/g) ?? []).length, 5);
   });
 });
 
@@ -213,6 +214,14 @@ describe('release/dismiss/bulk errors: every non-2xx gets a real sentence, never
     assert.equal(describeBulkReleaseError(new ApiError(0, 'offline', 'x')), he.errors.offline);
   });
 
+  // RT4-01 rule 3 (fix round 7A): the 409 an unverified deployment's bulk release now returns
+  // must name the precondition, not the generic "try again in a moment" sentence.
+  it('409 bulk_requires_verified_authresults is named precisely, not the generic bulk failure', () => {
+    assert.equal(
+      describeBulkReleaseError(new ApiError(409, 'bulk_requires_verified_authresults', 'x')),
+      he.inbound.bulkReleaseRequiresVerified);
+  });
+
   it('an unrecognised error still returns a real, non-empty sentence — never undefined/silent', () => {
     const unknown = new ApiError(500, 'internal_error', 'x');
     for (const text of [
@@ -234,7 +243,7 @@ describe('Bulk release', () => {
     const text = textOf(render(
       <BulkReleaseForm windowHours={24} onWindowHoursChange={() => {}}
         senderDomain="" onSenderDomainChange={() => {}}
-        acknowledged={false} onAcknowledge={() => {}} />));
+        acknowledged={false} onAcknowledge={() => {}} authresultsVerified={true} />));
     assert.ok(text.includes('200'), 'the 200-message cap must be visible before the owner commits');
   });
 
@@ -242,8 +251,29 @@ describe('Bulk release', () => {
     const html = render(
       <BulkReleaseForm windowHours={24} onWindowHoursChange={() => {}}
         senderDomain="" onSenderDomainChange={() => {}}
-        acknowledged={false} onAcknowledge={() => {}} />);
+        acknowledged={false} onAcknowledge={() => {}} authresultsVerified={true} />);
     assert.match(html, /release-explainer__list/);
+  });
+
+  // RT4-01 rule 3 (fix round 7A, `docs/review/31-red-team-pass4.md`): the button an operator would
+  // otherwise reach for is not the only place the precondition must show — the form itself states
+  // it, so it is visible before the operator has even opened the confirmation step.
+  it('states the verified-authresults precondition when it is not yet met', () => {
+    const text = textOf(render(
+      <BulkReleaseForm windowHours={24} onWindowHoursChange={() => {}}
+        senderDomain="" onSenderDomainChange={() => {}}
+        acknowledged={false} onAcknowledge={() => {}} authresultsVerified={false} />));
+    assert.ok(text.includes(he.inbound.bulkReleaseRequiresVerified),
+      'an operator staring at this form while INBOUND_AUTHRESULTS_VERIFIED=false must see WHY '
+      + 'bulk release is about to refuse, not only discover it after a 409');
+  });
+
+  it('does NOT show the precondition notice once verified', () => {
+    const text = textOf(render(
+      <BulkReleaseForm windowHours={24} onWindowHoursChange={() => {}}
+        senderDomain="" onSenderDomainChange={() => {}}
+        acknowledged={false} onAcknowledge={() => {}} authresultsVerified={true} />));
+    assert.ok(!text.includes(he.inbound.bulkReleaseRequiresVerified));
   });
 
   it('the review step restates the window and cap, and shows "all domains" when none was given', () => {
@@ -287,6 +317,7 @@ describe('DiagnosticsPanel', () => {
       { authservId: 'attacker.example.com', messageCount: 8, distinctSenderDomains: 1 },
     ],
     configuredAuthservId: 'mx.mailgun.org',
+    authresultsVerified: true,
   };
 
   it('keeps the untrusted list separate SEMANTICALLY: distinct sections with distinct headings', () => {
@@ -369,7 +400,7 @@ describe('DiagnosticsPanel', () => {
   it('empty trusted/untrusted buckets each state their own empty fact, not "no data"', () => {
     const empty: QuarantineDiagnostics = {
       windowHours: 24, total: 0, counts: {}, observedAuthservIds: [], claimedBySendersUntrusted: [],
-      configuredAuthservId: 'mx.mailgun.org',
+      configuredAuthservId: 'mx.mailgun.org', authresultsVerified: true,
     };
     const text = textOf(render(<DiagnosticsPanel data={empty} />));
     assert.ok(text.includes(he.inbound.diagnosticsTrustedEmpty));
@@ -395,6 +426,7 @@ describe('bidi on the quarantine surfaces — machine strings isolated inside RT
         { authservId: 'attacker+injected@spoof.example.com', messageCount: 1, distinctSenderDomains: 1 },
       ],
       configuredAuthservId: 'mx1.suspicious-mx.example.co.il',
+      authresultsVerified: true,
     };
     const html = render(<DiagnosticsPanel data={data} />);
     assert.match(html, /<bdi[^>]*>mx1\.suspicious-mx\.example\.co\.il<\/bdi>/);

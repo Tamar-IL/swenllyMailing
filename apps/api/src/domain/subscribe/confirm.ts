@@ -15,11 +15,20 @@
  * "Send the clarification once" is transactional: the audit row that records the decision is
  * written in the SAME transaction as the job that sends the mail, so two replies processed back
  * to back cannot both slip past the check.
+ *
+ * RT4-01 rules 1/2 (AI red team, pass 4, CRITICAL; Round 12, binding,
+ * `docs/design/13-orchestrator-decisions.md`): a GENUINE (non-`operatorRelease`) "כן" reply to a
+ * subscribe request that was only unblocked by an OPERATOR RELEASE does not upgrade that tainted
+ * row — it writes its own, independent, fully `dmarc_verified` record via `recordVerifiedConfirmation`. See that function's own doc comment for why a fresh row, not an in-place
+ * update, is the only way to make a genuine confirmation actually sendable without ever storing a
+ * laundered pass. This is the "the confirmation leg writes its own dmarc_verified record" half of
+ * the decision; `subscribe.ts`'s `!input.operatorRelease` guard is the "release never activates"
+ * half.
  */
 import type { Tx } from '../../db/pool.ts';
 import { readReply } from '../../lib/hebrew.ts';
 import { audit } from '../audit/log.ts';
-import { confirmRecord, findLiveConsent } from '../consent/records.ts';
+import { confirmRecord, findLiveConsent, recordVerifiedConfirmation } from '../consent/records.ts';
 import { enqueueMail } from '../mail/send.ts';
 import { findSubscriberByConfirmToken, hasPermanentSuppression, ownerWelcomeText } from './subscribe.ts';
 import type { Queue } from '../../jobs/queue.ts';
@@ -34,6 +43,9 @@ export type ConfirmInput = {
   dmarc: Verdict;
   inboundMessageId: string | null;
   at: Date;
+  /** RT4-01: needed only for the `recordVerifiedConfirmation` branch above — same value
+   *  `dispatch()` (`pipeline.ts`) already computes for `handleSubscribe`'s own retention. */
+  consentRetentionYears: number;
   /** S-3, item 2: see `subscribe.ts`'s `SubscribeInput.operatorRelease` — same contract, applied
    *  to the confirmation half of the consent record. */
   operatorRelease?: { actorUserId: string } | null;
@@ -108,13 +120,35 @@ export async function handleConfirm(tx: Tx, queue: Queue, input: ConfirmInput): 
     return { kind: 'unknown_token' };
   }
 
-  const wonTheRace = await confirmRecord(tx, {
-    tenantId: tenant.id, consentId: consent.id, confirmedAt: at,
-    fromAddress: input.fromAddress, dmarc: input.dmarc, rawText: input.rawText,
-    inboundMessageId: input.inboundMessageId, operatorRelease: input.operatorRelease ?? null,
-  });
+  // RT4-01 rules 1/2: a GENUINE (non-release) "כן" reply to a request whose only live consent
+  // record is itself an operator override writes its OWN, independent `dmarc_verified` record —
+  // see `recordVerifiedConfirmation`'s own doc comment for why an in-place update of the tainted
+  // row can never be made honestly sendable. `input.dmarc === 'pass'` is defensive, not load-
+  // bearing: the caller guarantees it (only a message that genuinely passed the REAL auth gate
+  // reaches this function without `operatorRelease` set), but a fresh, fully-verified record is
+  // written ONLY when that guarantee actually held for THIS message — otherwise this falls through
+  // to the ordinary `confirmRecord` path below, whose CASE logic leaves `trust_basis` exactly as
+  // tainted as it already was, which is the safe direction.
+  const supersedesRelease = consent.trustBasis === 'operator_release'
+    && !input.operatorRelease && input.dmarc === 'pass';
 
-  if (!wonTheRace) {
+  // `confirmedConsentId` is the row the audit trail below names — `consent.id` (the row this call
+  // read) for the ordinary path, but the FRESH row `recordVerifiedConfirmation` just inserted when
+  // this confirmation superseded a release, since that (and not the still-`pending`, still-tainted
+  // original) is the record that now actually carries the evidence.
+  const confirmedConsentId = supersedesRelease
+    ? await recordVerifiedConfirmation(tx, {
+        tenantId: tenant.id, subscriberId: subscriber.id, email: subscriber.email, confirmedAt: at,
+        fromAddress: input.fromAddress, rawText: input.rawText,
+        inboundMessageId: input.inboundMessageId, retentionYears: input.consentRetentionYears,
+      })
+    : (await confirmRecord(tx, {
+        tenantId: tenant.id, consentId: consent.id, confirmedAt: at,
+        fromAddress: input.fromAddress, dmarc: input.dmarc, rawText: input.rawText,
+        inboundMessageId: input.inboundMessageId, operatorRelease: input.operatorRelease ?? null,
+      })) ? consent.id : null;
+
+  if (confirmedConsentId === null) {
     // Code review M3: two concurrent "כן" replies both read this consent record as `pending`
     // before either committed. Someone else's confirmation won the race on the row lock; this
     // one must take the SAME path as `subscriber.status === 'ACTIVE'` above — no second welcome,
@@ -155,7 +189,7 @@ export async function handleConfirm(tx: Tx, queue: Queue, input: ConfirmInput): 
   await audit(tx, {
     tenantId: tenant.id, action: 'consent.recorded', decision: 'granted', actorType: 'system',
     actorEmail: subscriber.email, subscriberId: subscriber.id, subjectType: 'consent_record',
-    subjectId: consent.id, ...releaseAnnotation,
+    subjectId: confirmedConsentId, ...releaseAnnotation,
   });
 
   await enqueueMail(tx, queue, {

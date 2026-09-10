@@ -11,7 +11,7 @@
  *   |----------------------------------|-------------------------|----------------------------------|
  *   | same tenant                      | `tenant_id = $1` + RLS  | composite FK on (tenant_id, id)  |
  *   | ACTIVE                           | `status = 'ACTIVE'`     | FK on the generated `is_active`  |
- *   | a live confirmed consent record  | `EXISTS (...)`          | `broadcast_recipients_guard_insert` |
+ *   | a live, SENDABLE consent record  | `EXISTS (...)`          | `broadcast_recipients_guard_insert` |
  *   | not suppressed                   | `NOT EXISTS (...)`      | the same trigger                 |
  *
  * The duplication is deliberate and is not defensive coding for its own sake. The trigger RAISES,
@@ -23,6 +23,23 @@
  * D12: `is_test` rows are excluded from an ordinary broadcast and are the ONLY rows a self-test
  * addresses. A broadcast can never contain both, so proving the automation works cannot pollute a
  * real send and a real send cannot secretly include the owner's test row.
+ *
+ * ---------------------------------------------------------------------------------------------
+ * AMENDMENT (RT4-01, AI red team, pass 4, CRITICAL, `docs/review/31-red-team-pass4.md`; Round 12,
+ * binding, `docs/design/13-orchestrator-decisions.md`). "A live confirmed consent record" used to
+ * mean exactly `state = 'confirmed' AND revoked_at IS NULL` — no `trust_basis` predicate at all.
+ * `domain/inbound/release.ts`'s operator override writes precisely such a record
+ * (`trust_basis = 'operator_release'`) for a message the auth gate never verified; a forged
+ * quarantine backlog, released in bulk on a single-opt-in tenant, materialised straight onto the
+ * next `פרסומת`-labelled broadcast — nobody who wrote that consent record ever heard from this
+ * tenant. **SENDABLE now additionally requires `trust_basis = 'dmarc_verified'`** — kept
+ * byte-identical to the trigger's own copy of this predicate in migration `0192` (see that
+ * migration's header for why the predicate is inline in both places rather than one shared
+ * function: `db/policies/rls.sql`, the file every new grant lives in, is on a parallel worktree
+ * this round does not touch). An `operator_release` leg unblocks a MESSAGE; it never manufactures
+ * consent — the "כן" reply a released subscribe now always requires (`domain/subscribe/
+ * confirm.ts`'s `recordVerifiedConfirmation`) is what actually earns a `dmarc_verified` row.
+ * ---------------------------------------------------------------------------------------------
  */
 import type { Tx } from '../../db/pool.ts';
 import { audit } from '../audit/log.ts';
@@ -59,10 +76,13 @@ export async function materializeRecipients(tx: Tx, input: MaterializeInput): Pr
         WHERE s.tenant_id = $1
           AND s.status = 'ACTIVE'
           AND s.is_test = $3
+          -- RT4-01: SENDABLE consent only — kept identical to migration 0192's copy of this
+          -- predicate in broadcast_recipients_guard_insert (see that migration's header).
           AND EXISTS (
                 SELECT 1 FROM consent_records c
                  WHERE c.tenant_id = s.tenant_id AND c.subscriber_id = s.id
-                   AND c.state = 'confirmed' AND c.revoked_at IS NULL)
+                   AND c.state = 'confirmed' AND c.revoked_at IS NULL
+                   AND c.trust_basis = 'dmarc_verified')
           AND NOT EXISTS (
                 SELECT 1 FROM suppressions sup
                  WHERE sup.tenant_id = s.tenant_id AND sup.email = s.email

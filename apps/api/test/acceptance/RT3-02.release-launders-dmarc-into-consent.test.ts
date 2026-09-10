@@ -44,6 +44,21 @@
  * test files are unaffected (not touched here) and stay green, because the ORDINARY path
  * (`trust_basis = 'dmarc_verified'` by default) is byte-for-byte unchanged by this fix.
  * ---------------------------------------------------------------------------------------------
+ *
+ * ---------------------------------------------------------------------------------------------
+ * AMENDMENT (fix round 7A, RT4-01 rule 1, AI red team pass 4 CRITICAL,
+ * `docs/review/31-red-team-pass4.md`; Round 12, binding). The `single opt-in` describe block below
+ * asserted the EXACT shape RT4-01 broke: "one release produces a CONFIRMED certificate" and "the
+ * released subscriber is ACTIVE ... mailable" — true at `ef86039` precisely because a release
+ * bypassed the auth gate AND the single-opt-in consent mode's own immediate-activation rule
+ * together, on an operator override, for a message the gate never verified. Round 12: "an operator
+ * override may unblock a message; it may never manufacture consent." Both cases are REWRITTEN, not
+ * weakened, to prove the corrected contract: a release ALWAYS falls through to the confirmation-
+ * required path now, regardless of consent mode — the certificate stays `pending`/incomplete and
+ * the subscriber stays `PENDING` until a genuine "כן" reply DMARC-verifies for real. See
+ * `apps/api/test/acceptance/RT4-01.forged-backlog-becomes-a-mailing-list.test.ts` for the full
+ * chain (including the innocent-traffic case: a genuine confirmation DOES still activate and mail).
+ * ---------------------------------------------------------------------------------------------
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -152,12 +167,15 @@ describe('RT3-02: release records the REAL dmarc verdict, and marks itself as th
     });
     after(async () => { await t?.drop(); });
 
-    it('one release produces a `confirmed`, `complete: true`, `requestDmarc: fail`, ' +
-      '`trustBasis: operator_release` consent certificate for a spoofed request', async () => {
+    it('RULE 1 (fix round 7A): a release NEVER produces a confirmed certificate, on ANY consent ' +
+      'mode — it queues a confirmation, exactly like double opt-in would', async () => {
       const quarantineId = await spoofAndFindQuarantineId(t, session, shop, '<rt3-02-b@attacker.example>');
-      const released = await api<{ kind: string }>(
+      const released = await api<{ kind: string; detail?: string }>(
         t, session, 'POST', `/api/inbound/quarantine/${quarantineId}/release`);
       assert.equal(released.body.kind, 'released');
+      assert.equal(released.body.detail, 'confirmation_queued',
+        'RULE 1: never activated_single_opt_in — a release always falls through to the '
+        + 'confirmation-required path regardless of the tenant\'s consent mode');
       await t.app.worker.drain();
 
       const subscriberId = await t.db.withTenant(shop.id, async (tx) => (await tx.query<{ id: string }>(
@@ -173,43 +191,43 @@ describe('RT3-02: release records the REAL dmarc verdict, and marks itself as th
       assert.equal(res.status, 200);
       const proof = res.body.proof;
 
-      assert.equal(proof.state, 'confirmed');
+      assert.equal(proof.state, 'pending',
+        'RULE 1: an operator override may unblock a message; it may never manufacture consent — '
+        + 'the certificate stays incomplete until a genuine "כן" reply DMARC-verifies for real');
       assert.equal(proof.requestDmarc, 'fail',
-        'FIX: the certificate screen prints the REAL verdict for a DMARC failure, never `pass`');
+        'RULE 2: the request leg still records the message\'s real, HONEST verdict — a genuine '
+        + 'fail stays fail; `honestReleasedVerdict` only ever downgrades a claimed pass');
       assert.equal(proof.trustBasis, 'operator_release',
-        'FIX: the certificate renders the OVERRIDE, which is what the reader must see instead of '
-        + 'a verified badge');
+        'the row still carries the override marker — release did unblock the MESSAGE');
       assert.ok(proof.releasedByUserId, 'the actor is on the certificate');
       assert.ok(proof.releasedAt, 'and the timestamp is on the certificate');
-      assert.equal(proof.complete, true,
-        'the `complete` flag UX §5.2 says gates "never send anyway" is true — but ONLY because '
-        + 'the release itself is recorded (trustBasis), never because of a forged pass');
+      assert.equal(proof.complete, false,
+        'RULE 1: `complete` is never true off a release alone — see `apps/api/test/acceptance/'
+        + 'RT4-01.forged-backlog-becomes-a-mailing-list.test.ts` for the full chain, including the '
+        + 'innocent-traffic case where a genuine confirmation DOES complete it');
     });
 
-    it('the released subscriber is ACTIVE, counted, and mailable — AC-S4\'s consent join treats ' +
-      'it as a distinct, operator-released class, not an indistinguishable verified one', async () => {
+    it('RULE 1/2 (fix round 7A): the released subscriber stays PENDING and is NEVER mailable — ' +
+      'AC-S4\'s consent join finds nothing to send to until a genuine confirmation arrives', async () => {
       const row = await t.db.withTenant(shop.id, async (tx) => (await tx.query<{
         status: string; is_test: boolean;
       }>(`SELECT status::text AS status, is_test FROM subscribers WHERE email = $1::citext`,
         [VICTIM])).rows[0]!);
-      assert.equal(row.status, 'ACTIVE');
+      assert.equal(row.status, 'PENDING', 'RULE 1: never ACTIVE off a release alone');
       assert.equal(row.is_test, false);
 
-      // AC-S4's guard is "a live confirmed consent record exists" — and one does; the join still
-      // finds it (release does not break sends), but the row is now LABELLED, not laundered.
-      const joinable = await t.db.withTenant(shop.id, async (tx) => (await tx.query<{
-        n: string; trust_basis: string;
-      }>(`SELECT count(*)::text AS n, min(c.trust_basis::text) AS trust_basis
+      // AC-S4's guard is "a live, SENDABLE (dmarc_verified) confirmed consent record exists" —
+      // and none does yet: the row is still `pending`, so the join finds nothing at all.
+      const joinable = await t.db.withTenant(shop.id, async (tx) => (await tx.query<{ n: string }>(
+        `SELECT count(*)::text AS n
            FROM subscribers s
            JOIN consent_records c ON c.subscriber_id = s.id
           WHERE s.status = 'ACTIVE' AND c.state = 'confirmed' AND c.revoked_at IS NULL
-            AND s.email = $1::citext
-          GROUP BY s.id`, [VICTIM])).rows[0]!);
-      assert.equal(joinable.n, '1',
-        'the spoofed address still satisfies the send-time consent join — release is an audited '
-        + 'override, not a block, exactly as designed');
-      assert.equal(joinable.trust_basis, 'operator_release',
-        'and the join can now tell WHICH class of evidence backs the send, distinct from a real pass');
+            AND c.trust_basis = 'dmarc_verified' AND s.email = $1::citext
+          GROUP BY s.id`, [VICTIM])).rows[0]);
+      assert.ok(!joinable,
+        'RULE 1/2: an operator_release alone must never satisfy the send-time consent join — '
+        + 'the row is not even ACTIVE yet, let alone sendable');
     });
   });
 });

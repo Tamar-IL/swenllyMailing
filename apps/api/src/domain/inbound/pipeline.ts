@@ -399,6 +399,9 @@ export async function dispatch(deps: PipelineDeps, input: DispatchInput): Promis
         const r = await handleConfirm(tx, queue, {
           tenant, token: intent.token, fromAddress: from, rawText: body,
           dmarc: message.auth.dmarc, inboundMessageId: message.id, at, operatorRelease,
+          // RT4-01: `recordVerifiedConfirmation`'s retention, same value `handleSubscribe` above
+          // already computes from the identical per-tenant-override-or-config rule.
+          consentRetentionYears: retentionYears,
         });
         return r.kind;
       }

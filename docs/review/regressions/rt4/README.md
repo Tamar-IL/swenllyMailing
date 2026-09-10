@@ -27,6 +27,17 @@ way the `RT2-*` and `RT3-*` files did.
 | ~~`RT4-07.rate-counters-grow-forever.test.ts`~~ | unauthenticated, unswept counter growth | Medium — **moved, fix round 7B, green (amended in-file, disclosed)** |
 | ~~`RT4-08.digest-hides-the-operator-release.test.ts`~~ | `releasedByOperator: 0`, hard-coded | Medium — **moved, fix round 7B, green** |
 | `RT4-10.bulk-eligible-saturates.test.ts` | `eligible` is a sentinel, not a count | Low |
+| File | Finding | Severity | Status |
+|---|---|---|---|
+| `RT4-01.forged-backlog-becomes-a-mailing-list.test.ts` | forged auth-results ⇒ bulk release ⇒ broadcast list | Critical | **Fixed, fix round 7A — moved to `apps/api/test/acceptance/`** |
+| `RT4-02.release-stores-a-claimed-pass.test.ts` | `operator_release` + `request_dmarc='pass'` on one row | High | **Fixed, fix round 7A — moved to `apps/api/test/acceptance/`** |
+| `RT4-03.header-corroboration-never-persists.test.ts` | the N-2 alarm can never clear | High | **Fixed, fix round 7A — moved to `apps/api/test/acceptance/`** |
+| `RT4-04.sender-header-in-the-trusted-bucket.test.ts` | sender-written A-R header filed as provider evidence | High | **Fixed, fix round 7A — moved to `apps/api/test/acceptance/`** |
+| `RT4-05.users-policy-is-self-authorizing.test.ts` | `tenant_member_read` is writable by its own reader | Medium | still staged here (backend-engineer scope) |
+| `RT4-06.preauth-alert-never-escalates.test.ts` | `detail.count` vs `detail.hourlyCount` | Medium | still staged here (backend-engineer scope) |
+| `RT4-07.rate-counters-grow-forever.test.ts` | unauthenticated, unswept counter growth | Medium | still staged here (backend-engineer scope) |
+| `RT4-08.digest-hides-the-operator-release.test.ts` | `releasedByOperator: 0`, hard-coded | Medium | still staged here (backend-engineer scope) |
+| `RT4-10.bulk-eligible-saturates.test.ts` | `eligible` is a sentinel, not a count | Low | still staged here (backend-engineer scope) |
 
 RT4-05/06/07/08 moved, unchanged except RT4-07 (amended in-file with a disclosed reason — see
 that file's own header), into `apps/api/test/acceptance/` as part of fix round 7B (backend).

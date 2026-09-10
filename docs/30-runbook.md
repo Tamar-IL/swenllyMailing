@@ -264,12 +264,32 @@ a real DNS zone or a real Mailgun/Brevo account in this environment. Treat every
       trusted bucket, or `headerCorroborated: false`**, do NOT flip the interlock — this is
       exactly S-3's "silent, week-one production failure" the diagnostic exists to catch. Fix the
       config and repeat. A genuinely stuck backlog (raw bodies still present — check
-      `GET /api/inbound` for `bodyPurged: false`) can be replayed once the fix is confirmed, either
-      one message at a time (`POST /api/inbound/quarantine/:id/release`, `:id` = the row's
-      `quarantineId` from `GET /api/inbound`, NOT its `id`) or, for a whole backlog,
-      `POST /api/inbound/quarantine/release` (fix round 6A — a filtered bulk form: window +
-      `would_have_been=pass` + optional sender domain, capped at 200 rows per call, each row still
-      individually re-checked and audited) — see §10 and `docs/32-api.md` §8.
+      `GET /api/inbound` for `bodyPurged: false`) can be replayed once the fix is confirmed, one
+      message at a time: `POST /api/inbound/quarantine/:id/release`, `:id` = the row's
+      `quarantineId` from `GET /api/inbound`, NOT its `id`. **`POST /api/inbound/quarantine/release`
+      (bulk release) returns `409 bulk_requires_verified_authresults` while
+      `INBOUND_AUTHRESULTS_VERIFIED=false` — fix round 7A, RT4-01 rule 3 (AI red team, pass 4,
+      CRITICAL, `docs/review/31-red-team-pass4.md`).** Before this round's fix, bulk release's
+      eligibility predicate (`would_have_been = 'pass'`) was 100% attacker-writable text — a
+      forged quarantine backlog, drained in one call, on a single-opt-in tenant, materialised
+      straight onto a broadcast. There is now no bulk-drain path before this interlock is flipped,
+      by design: **release rows one at a time until (f) above has been completed.**
+   h. **Once verified (`INBOUND_AUTHRESULTS_VERIFIED=true`), bulk release becomes available** and
+      selects on the PROVIDER'S OWN channel AND a genuine pass on it
+      (`observed_authserv_id_source = 'provider_field' AND dmarc = 'pass'` — never
+      `would_have_been`, which is provably unreachable on any row that still quarantines once
+      verified; a provider-sourced field that honestly reports a `fail` stays excluded, not
+      released), optionally narrowed to one provider-verified sender domain
+      (`dmarc_from_domain`, never the claimed `From:` header) — see `docs/32-api.md` §8 and
+      `domain/inbound/release.ts`'s own module-level amendment for the full reasoning.
+   i. **Release never activates, at any point, in either form (fix round 7A, RT4-01 rule 1).** A
+      released subscribe is unblocked, not consented-for: it always ends up in the SAME
+      confirmation-required state a double-opt-in request would, regardless of the tenant's
+      configured consent mode, and the subscriber only reaches `ACTIVE` once their own "כן" reply
+      DMARC-verifies for real. **Do not read "released" as "this person is now on the list" —
+      read it as "this message can now reach the ordinary confirmation flow."** An operator who
+      needs a subscriber active immediately should tell them to reply "כן" to the confirmation
+      mail the release itself queues, not treat the release as the final step.
 5. Set `MAILGUN_WEBHOOK_SIGNING_KEY` from the Mailgun dashboard (HTTP webhook signing key, not the
    API key).
 

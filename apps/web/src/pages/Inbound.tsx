@@ -121,6 +121,12 @@ export function InboundScreen() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [bulkResult, setBulkResult] = useState<BulkReleaseResult | null>(null);
+  // RT4-01 rule 3 (fix round 7A): the precondition the "continue" button below gates on — fetched
+  // only while the bulk dialog is open, and only for the one field this needs
+  // (`authresultsVerified`); `?? false` is the fail-safe default while it is still loading.
+  const bulkPrecondition = useQuery<QuarantineDiagnostics>(
+    bulkOpen ? '/api/inbound/diagnostics?hours=1' : null);
+  const bulkAuthresultsVerified = bulkPrecondition.data?.authresultsVerified ?? false;
 
   const setTab = (next: Tab) => {
     const updated = new URLSearchParams(params);
@@ -357,7 +363,14 @@ export function InboundScreen() {
         footer={bulkStep === 'form' ? (
           <>
             <Button variant="secondary" onClick={closeBulk}>{he.inbound.releaseCancel}</Button>
-            {bulkAck ? (
+            {/* RT4-01 rule 3: the precondition gates "continue" exactly like the acknowledgement
+                already did — checked first, since a checked box cannot make an unverified
+                deployment's bulk release safe. */}
+            {!bulkAuthresultsVerified ? (
+              <Button variant="primary" disabled disabledReason={he.inbound.bulkReleaseRequiresVerified}>
+                {he.inbound.bulkReleaseContinue}
+              </Button>
+            ) : bulkAck ? (
               <Button variant="primary" data-autofocus onClick={() => setBulkStep('confirm')}>
                 {he.inbound.bulkReleaseContinue}
               </Button>
@@ -383,6 +396,7 @@ export function InboundScreen() {
             windowHours={bulkWindowHours} onWindowHoursChange={setBulkWindowHours}
             senderDomain={bulkSenderDomain} onSenderDomainChange={setBulkSenderDomain}
             acknowledged={bulkAck} onAcknowledge={setBulkAck}
+            authresultsVerified={bulkAuthresultsVerified}
           />
         ) : bulkStep === 'confirm' ? (
           <>

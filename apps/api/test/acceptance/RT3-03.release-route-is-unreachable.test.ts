@@ -49,16 +49,65 @@
  * Inbound dashboard`), so this case is REWRITTEN to prove the id contract survived the wiring
  * (`quarantineId`, never `id`), rather than asserting no client exists.
  * ---------------------------------------------------------------------------------------------
+ *
+ * ---------------------------------------------------------------------------------------------
+ * AMENDMENT (fix round 7A, RT4-01 rule 3, AI red team pass 4 CRITICAL,
+ * `docs/review/31-red-team-pass4.md`; Round 12, binding). The `RT3-03 fix: bulk release` describe
+ * block below tested bulk release exactly where it exercised RT4-01's own hole: interlock OFF
+ * (the shipped default), predicate `would_have_been = 'pass'` — attacker-writable text. Bulk
+ * release now REFUSES outright while `INBOUND_AUTHRESULTS_VERIFIED=false` (`409
+ * bulk_requires_verified_authresults`), so neither original case can run as written; both are
+ * REWRITTEN, not weakened, to prove the corrected contract: case 1 (tenant isolation) now proves
+ * the REFUSAL itself is tenant-blind (touches nobody, whichever tenant asks) — the deeper
+ * tenant-isolation property (RLS via `ctx.tenant()`) is unaffected and stays proven by AC-D2's own
+ * sweep, untouched here. Case 2 moves to a VERIFIED deployment and proves the REBUILT predicate
+ * (`observed_authserv_id_source = 'provider_field'`, never `would_have_been`, which is provably
+ * unreachable on any row that still quarantines once verified — see `release.ts`'s own
+ * module-level amendment) — a genuinely provider-stamped-but-misaligned message is eligible; a
+ * real DMARC failure sitting in the same window is not.
+ * ---------------------------------------------------------------------------------------------
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { clusterIsUp } from '../helpers/db.ts';
-import { createTenant, createTestApp, type TestApp, type TestTenant } from '../helpers/app.ts';
+import { createTenant, createTestApp, TEST_AUTHSERV_ID, type TestApp, type TestTenant } from '../helpers/app.ts';
 import { api, signIn, type Session } from '../helpers/dashboard.ts';
 import { deliverInbound } from '../helpers/inbound.ts';
 import { subscribers } from '../helpers/assertAudit.ts';
 import { scenarios } from '../../src/adapters/fakes/scenarios.ts';
+import type { RawRequest } from '../../src/ports/types.ts';
+
+/** Append one extra multipart field to an already-built payload (RT2-03's own helper shape,
+ *  reused by every RT4 fixture that needs to control the raw `authentication-results` FIELD). */
+function appendField(request: RawRequest, name: string, value: string): RawRequest {
+  const boundary = /boundary=(.+)$/.exec(request.contentType ?? '')![1]!;
+  const closing = Buffer.from(`--${boundary}--\r\n`, 'utf8');
+  const body = request.rawBody.subarray(0, request.rawBody.length - closing.length);
+  const part = Buffer.from(
+    `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`, 'utf8');
+  return { ...request, rawBody: Buffer.concat([body, part, closing]) };
+}
+
+/** RT4-01 rule 3's amendment (this file, this round): a PROVIDER-sourced field whose own
+ *  `header.from` MISALIGNS with the real `From:` domain — genuinely `source: 'field'`, matched
+ *  authserv-id, but refused by the gate (`dmarc_not_aligned`) even once verified. This is the
+ *  shape bulk release's rebuilt predicate (`observed_authserv_id_source = 'provider_field'`) is
+ *  actually FOR, once `INBOUND_AUTHRESULTS_VERIFIED=true`. */
+async function deliverMisaligned(
+  t: TestApp, spec: { to: string; from: string; body: string; messageId: string },
+  realDomain: string, claimedDomain: string,
+): Promise<void> {
+  const built = t.inbound.buildRequest({ ...spec, scenario: scenarios.dmarcAbsent() });
+  const forgedField = `${TEST_AUTHSERV_ID}; spf=pass smtp.mailfrom=x@${realDomain}; `
+    + `dkim=pass header.d=${realDomain}; dmarc=pass header.from=${claimedDomain}`;
+  const poisoned = appendField(built, 'authentication-results', forgedField);
+  await t.app.http.inject({
+    method: 'POST', url: t.app.inboundWebhookPath,
+    headers: { 'content-type': poisoned.contentType! }, payload: poisoned.rawBody,
+  });
+  await t.app.worker.drain();
+}
 
 type InboundScreen = {
   quarantine: { id: string; quarantineId: string; reason: string; fromAddress: string | null }[];
@@ -147,20 +196,19 @@ describe('RT3-03: the release/dismiss routes are reachable through the id the sc
 // RT3-03 fix, item 4's bulk form: `POST /api/inbound/quarantine/release` (no `:id` — a filter).
 // Trust-safety's own negative case + innocent-traffic case for the NEW surface this round adds.
 // ---------------------------------------------------------------------------------------------
-describe('RT3-03 fix: bulk release (window + would_have_been=pass + optional sender domain)', () => {
+describe('RT3-03 fix: bulk release refuses pre-verification (REWRITTEN in fix round 7A, ' +
+  'RT4-01 rule 3 — superseding this describe block\'s original "eligible: 0" shape)', () => {
   let t: TestApp; let shop: TestTenant; let other: TestTenant;
   let session: Session; let otherSession: Session;
 
   before(async () => {
     assert.ok(clusterIsUp(), 'the PostgreSQL cluster must be running');
-    // Bulk release exists for the S-3/N-2 "bring-up mistake" shape: the interlock is OFF (the
-    // shipped default), so even a message with a genuine, complete auth shape quarantines as
-    // `authresults_unverified` — the diagnostic still classifies it `would_have_been: 'pass'`
-    // (computed with the interlock forced on for the classification alone), and that classifier
-    // is exactly what bulk release's filter reads. `helpers/app.ts`'s own test default
-    // (`INBOUND_AUTHRESULTS_VERIFIED: 'true'`) would make a genuine message never quarantine at
-    // all, so this describe block overrides it back to the production default.
-    t = await createTestApp({ label: 'rt3-03-bulk', env: { INBOUND_AUTHRESULTS_VERIFIED: 'false' } });
+    // RT4-01 rule 3: bulk release now refuses OUTRIGHT while the interlock is off — the shape
+    // this block used to test (the interlock-off "bring-up mistake" recovery via
+    // would_have_been=pass) is exactly the hole that predicate was. Explicit, not the harness's
+    // own default (`INBOUND_AUTHRESULTS_VERIFIED: 'true'`), because THIS block's whole point is
+    // the pre-verification refusal.
+    t = await createTestApp({ label: 'rt3-03-bulk-blocked', env: { INBOUND_AUTHRESULTS_VERIFIED: 'false' } });
     shop = await createTenant(t.db, 'shop');
     other = await createTenant(t.db, 'yeshiva');
     session = await signIn(t, shop);
@@ -168,69 +216,102 @@ describe('RT3-03 fix: bulk release (window + would_have_been=pass + optional sen
   });
   after(async () => { await t?.drop(); });
 
-  it('negative case: bulk release only ever touches the CALLER\'s own tenant, never the other one', async () => {
-    // A quarantined, would-have-passed message for the OTHER tenant.
+  it('the pre-verification REFUSAL is tenant-blind: a caller with no rows of its own still gets ' +
+     '409, and the other tenant\'s row is untouched either way — there is no longer an ' +
+     'eligible-but-empty response for this route to return at all', async () => {
+    // A quarantined message for the OTHER tenant — irrelevant to whether THIS call is blocked.
     await deliverInbound(t, {
       to: other.address('+subscribe'), from: 'reader@other-domain.example', body: 'הצטרפות',
-      messageId: '<rt3-03-bulk-other@other-domain.example>', scenario: scenarios.dmarcAbsent(),
+      messageId: '<rt3-03-bulk-other@other-domain.example>', scenario: scenarios.dmarcFail(),
     });
-    const res = await api<{ eligible: number; rows: unknown[]; capped: boolean }>(
+    const res = await api<{ error?: string }>(
       t, session, 'POST', '/api/inbound/quarantine/release', { windowHours: 24 });
-    assert.equal(res.status, 200);
-    assert.equal(res.body.eligible, 0,
-      'the caller\'s own tenant has no eligible rows yet — the other tenant\'s row must not be '
-      + 'visible to this call at all (RLS via ctx.tenant(), not a filter this route could get wrong)');
+    assert.equal(res.status, 409);
+    assert.equal(res.body.error, 'bulk_requires_verified_authresults');
 
     // Confirm from the OTHER tenant's own session that its row is still there, untouched.
     const otherScreen = await api<InboundScreen>(t, otherSession, 'GET', '/api/inbound');
     assert.equal(otherScreen.body.quarantine.length, 1,
-      'the other tenant\'s quarantined message must be untouched by a bulk call it never made');
+      'the other tenant\'s quarantined message must be untouched by a bulk call it never made — '
+      + 'RLS via ctx.tenant() decides this, never a filter the blocked route could get wrong');
   });
 
-  it('innocent-traffic case: a bulk release only touches would_have_been=pass rows — a genuine ' +
-     'DMARC failure sitting in the SAME window is never swept up by mistake', async () => {
-    // A message that would NOT have passed even with the interlock on (a real DMARC failure) —
-    // must never be released by a call whose whole point is "the interlock was wrong, not the gate".
-    await deliverInbound(t, {
-      to: shop.address('+subscribe'), from: 'spoof@bank.co.il', body: 'הצטרפות',
-      messageId: '<rt3-03-bulk-realfail@attacker.example>', scenario: scenarios.dmarcFail(),
-    });
-    // A message that WOULD have passed: the default scenario (a genuine, complete auth shape) —
-    // with the interlock off (this describe block's own `before()`), it quarantines as
-    // `authresults_unverified` but the diagnostic classifies it `would_have_been: 'pass'`.
-    await deliverInbound(t, {
-      to: shop.address('+subscribe'), from: 'chaya@gmail.com', body: 'הצטרפות',
-      messageId: '<rt3-03-bulk-wouldpass@gmail.com>',
-    });
-
-    const res = await api<{ eligible: number; rows: { quarantineId: string; outcome: { kind: string } }[] }>(
-      t, session, 'POST', '/api/inbound/quarantine/release', { windowHours: 24 });
-    assert.equal(res.status, 200);
-    assert.equal(res.body.eligible, 1, 'only the would_have_been=pass row is eligible');
-    assert.equal(res.body.rows.length, 1);
-    assert.equal(res.body.rows[0]!.outcome.kind, 'released');
-
-    // The genuine DMARC failure is still sitting in quarantine, exactly as it should be. (The
-    // list shows every quarantine row regardless of disposition, so the released row is still in
-    // this array too — the assertion is about the SPECIFIC unreleased row, not the array length.)
-    const screen = await api<InboundScreen>(t, session, 'GET', '/api/inbound');
-    // Note: with the interlock OFF, EVERY message quarantines as `authresults_unverified` first
-    // (the interlock check runs before the dmarc check) — `reason` cannot distinguish the two
-    // messages here; the identity of the untouched sender is what proves it.
-    assert.ok(screen.body.quarantine.some((r) => r.fromAddress === 'spoof@bank.co.il'),
-      'the real dmarc=fail message must still be quarantined — bulk release never touches it');
-
-    const subs = (await subscribers(t.db, shop.id)).map((s) => s.email);
-    assert.ok(subs.includes('chaya@gmail.com'), 'the eligible message was actually released');
-    assert.ok(!subs.includes('spoof@bank.co.il'), 'the real forgery was never released');
-  });
-
-  it('CSRF-protected like every other state-changing POST', async () => {
+  it('CSRF-protected like every other state-changing POST (checked before the 409 body, ' +
+     'so a missing header never even reaches the domain layer)', async () => {
     const res = await t.app.http.inject({
       method: 'POST', url: '/api/inbound/quarantine/release',
       headers: { cookie: session.cookie, 'content-type': 'application/json' },
       payload: '{}',
     });
     assert.equal(res.statusCode, 403, 'no CSRF header, no bulk release');
+  });
+});
+
+describe('RT3-03 fix: bulk release once VERIFIED, re-predicated in fix round 7A for RT4-01 rule 3', () => {
+  let t: TestApp; let shop: TestTenant;
+  let session: Session;
+
+  before(async () => {
+    assert.ok(clusterIsUp(), 'the PostgreSQL cluster must be running');
+    // The harness's own default (`INBOUND_AUTHRESULTS_VERIFIED: 'true'`) is exactly the
+    // deployment state this block is about.
+    t = await createTestApp({ label: 'rt3-03-bulk-verified' });
+    shop = await createTenant(t.db, 'shop');
+    session = await signIn(t, shop);
+  });
+  after(async () => { await t?.drop(); });
+
+  it('only touches rows that are BOTH provider-sourced AND a genuine pass — a real DMARC ' +
+     'failure (even one the provider itself, honestly, flagged) is never swept up by mistake ' +
+     '(RT4-01 rule 3\'s rebuilt predicate)', async () => {
+    // A REAL DMARC failure. The fake's default authMode is still 'field' here (the provider DID
+    // stamp this message — it just honestly reported a fail), which is exactly why the
+    // predicate needs BOTH conditions: `observed_authserv_id_source='provider_field'` alone is
+    // NOT enough — a provider-sourced field can honestly report a fail too.
+    await deliverInbound(t, {
+      to: shop.address('+subscribe'), from: 'spoof@bank.co.il', body: 'הצטרפות',
+      messageId: '<rt3-03-bulk-realfail@attacker.example>', scenario: scenarios.dmarcFail(),
+    });
+    // A message that WOULD have satisfied the OLD would_have_been=pass predicate (the default
+    // scenario, a complete matching-id field) — under `authresultsVerified=true` this simply
+    // PASSES for real and is never quarantined at all, which is itself part of the point: the
+    // old predicate's "eligible" set is provably empty once verified (`release.ts`'s own
+    // module-level amendment). It is delivered here only to prove it never reaches quarantine.
+    await deliverInbound(t, {
+      to: shop.address('+subscribe'), from: 'chaya@gmail.com', body: 'הצטרפות',
+      messageId: '<rt3-03-bulk-wouldpass@gmail.com>',
+    });
+    // A genuinely PROVIDER-sourced field (matched authserv-id) that still quarantines for a REAL
+    // structural reason (domain misalignment, so the stored `dmarc` genuinely reads `pass`) —
+    // the shape bulk release now exists to recover.
+    await deliverMisaligned(t, {
+      to: shop.address('+subscribe'), from: 'devora@bank.co.il', body: 'הצטרפות',
+      messageId: '<rt3-03-bulk-misaligned@bank.co.il>',
+    }, 'bank.co.il', 'evil.example');
+
+    const preScreen = await api<InboundScreen>(t, session, 'GET', '/api/inbound');
+    assert.ok(!preScreen.body.quarantine.some((r) => r.fromAddress === 'chaya@gmail.com'),
+      'setup check: the genuinely-verifiable message never quarantined at all once verified');
+
+    const res = await api<{ eligible: number; rows: { quarantineId: string; outcome: { kind: string } }[] }>(
+      t, session, 'POST', '/api/inbound/quarantine/release', { windowHours: 24 });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.eligible, 1,
+      'only the provider-sourced, GENUINELY-PASSING-but-misaligned row is eligible — not the '
+      + 'provider-sourced FAIL, which is real evidence of a real problem');
+    assert.equal(res.body.rows.length, 1);
+    assert.equal(res.body.rows[0]!.outcome.kind, 'released');
+
+    const screen = await api<InboundScreen>(t, session, 'GET', '/api/inbound');
+    assert.ok(screen.body.quarantine.some((r) => r.fromAddress === 'spoof@bank.co.il'),
+      'the real dmarc=fail message must still be quarantined — bulk release never touches it');
+
+    // RT4-01 rule 1: even the ONE row that WAS eligible and released does not activate — it is
+    // PENDING, confirmation-required, exactly like a single release of the same row would be.
+    const subs = await subscribers(t.db, shop.id);
+    const released = subs.find((s) => s.email === 'devora@bank.co.il');
+    assert.ok(released, 'the eligible message was actually released');
+    assert.equal(released!.status, 'PENDING', 'rule 1: bulk release does not activate either');
+    assert.ok(!subs.some((s) => s.email === 'spoof@bank.co.il'), 'the real forgery was never released');
   });
 });

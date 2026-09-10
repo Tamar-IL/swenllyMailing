@@ -220,3 +220,16 @@ quarantine row (0180), `releasedBy` resolved through a tenant-membership-scoped 
 `trustBasis` rendered in the file ledger and approvals (a released row's stored DMARC can read `pass`,
 so the old code would have shown a green badge for an audited override). Open, by design: the
 same-domain bulk-release vs per-domain tenant rate-scope tension QA noted (runbook note pending).
+
+## 2026-09-10 — Fix round 7 merged. Closing verification: **1,213/1,213 · 42 migrations · boot check web+worker green · 0 leaks · every agent branch merged.**
+An operator override unblocks a message and never manufactures consent: a released subscribe always
+goes through the DMARC-verified "כן"; `operator_release` consent is never sendable (materialize query
+and the recipients trigger both require `dmarc_verified`); the request leg stores the gate's verdict
+with a CHECK forbidding a released `pass`; bulk release is 409 until `INBOUND_AUTHRESULTS_VERIFIED`
+and then selects on the provider field only. The diagnostic shares the gate's trust function and
+`headerCorroborated` flows end to end (the alarm can clear). `users` forced RLS with owner-only
+membership writes; digest release count real; alert escalation key unified; `rate_counters`
+retention scheduled; CLIs refuse to guess the database. Disclosed shortcut: the sendable-consent
+predicate is duplicated in the query and the trigger (a shared object needs an RLS entry) — named follow-up.
+**Not proven here, unchanged:** no live provider, no runner-executed CI, no `docker build`, and the
+Mailgun field question still gates the interlock. Founder questions F1–F6 open.

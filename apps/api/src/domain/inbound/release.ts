@@ -237,11 +237,59 @@ export async function dismissQuarantine(
 //
 // "Log in as the customer and curl one id at a time" does not survive the failure it was built
 // for (a wrong `MAILGUN_INBOUND_AUTHSERV_ID` quarantining EVERY message for hours or days). This
-// is the bulk form: release every row in a window that the diagnostic already says WOULD have
-// passed the auth gate (`would_have_been = 'pass'`), optionally narrowed to one claimed sender
-// domain, capped, and — same as a single release — EACH ROW is individually loaded, re-checked
-// and audited by `releaseQuarantine` itself. Bulk changes nothing about what a release overrides:
-// it is the single-release path called in a loop, never a second code path with its own rules.
+// is the bulk form: release every eligible row in a window, optionally narrowed to one PROVIDER-
+// VERIFIED sender domain, capped, and — same as a single release — EACH ROW is individually
+// loaded, re-checked and audited by `releaseQuarantine` itself. Bulk changes nothing about what a
+// release overrides: it is the single-release path called in a loop, never a second code path
+// with its own rules.
+//
+// ---------------------------------------------------------------------------------------------
+// AMENDMENT (RT4-01 rule 3, AI red team, pass 4, CRITICAL, `docs/review/31-red-team-pass4.md`;
+// Round 12, binding, `docs/design/13-orchestrator-decisions.md`).
+//
+// THE DEFECT THIS CLOSES. The eligibility predicate used to be `would_have_been = 'pass'` — the
+// bring-up diagnostic's classification, computed by ASKING THE GATE THE HYPOTHETICAL "if the
+// interlock were on" QUESTION (`diagnostics.ts#diagnoseQuarantine`, always evaluated with
+// `authresultsVerified: true` regardless of the deployment's real setting). Under the SHIPPED
+// DEFAULT (`INBOUND_AUTHRESULTS_VERIFIED=false`), that hypothetical reads `pass` for the one
+// forgery `authResults.ts` names as its own residual: a full-shape `authentication-results` FIELD
+// carrying our own public, documented authserv-id — about eighty characters, and the ONLY
+// predicate this endpoint selected on. `senderDomain`'s narrowing was `inbound_messages.
+// from_domain`, the CLAIMED domain, never verified either. An operator draining a backlog with
+// this call drained exactly whatever an attacker had forged, sender-domain filter included.
+//
+// THE FIX, two parts. (1) Bulk release now REFUSES outright (`{ kind: 'blocked', reason:
+// 'bulk_requires_verified_authresults' }`, mapped to `409` by the route) while
+// `INBOUND_AUTHRESULTS_VERIFIED` is false — the one window `would_have_been = 'pass'` could ever
+// mean "the attacker's own forged text", closed at the door rather than filtered around. Before
+// verification, an operator has only the single-release path: one row, individually reviewed, one
+// confirmation still required downstream (rule 1). (2) Once verified, `would_have_been = 'pass'`
+// is provably UNREACHABLE on any row that is actually sitting in `inbound_quarantine`: the
+// diagnostic's hypothetical and the REAL gate call `evaluateAuthGate` with the IDENTICAL three
+// arguments when `authresultsVerified` is true, so a row that got quarantined (`!gate.ok`) can
+// never also read `hypothetical.ok`. The eligibility predicate is therefore rebuilt on TWO
+// conditions together, both read off the REAL, stored evidence, never a hypothetical:
+//
+//   observed_authserv_id_source = 'provider_field' (migration 0160; RT4-04's shared
+//   `isProviderTrustedAuthSource`) — the PROVIDER'S OWN channel, never a value derived from
+//   sender-claimed text; AND
+//   q.dmarc = 'pass' — the message's REAL, provider-attested verdict genuinely read a pass. A
+//   provider-sourced field can HONESTLY report `fail` (a genuine DMARC failure the provider
+//   itself evaluated) — that is real evidence of an actual problem, not a near-miss, and must
+//   stay excluded exactly like RT3-03's own original "innocent-traffic" case demanded. Without
+//   this second condition, `observed_authserv_id_source = 'provider_field'` alone would have bulk-
+//   released a genuine forgery/failure the provider correctly flagged, on the sole basis that the
+//   CHANNEL was trustworthy — trustworthy evidence of a real failure is still a failure.
+//
+// Together these recover exactly the genuinely-recoverable case once verified: a message the
+// provider itself stamped a PASS on, that still quarantined for some OTHER structural reason —
+// `dmarc_not_aligned` (a domain misalignment) or `dmarc_domain_unknown` (no `header.from` to
+// align against) are the only two `authGate.ts` reasons that leave `auth.dmarc = 'pass'` on the
+// stored row; `authresults_incomplete`/`authresults_injection_suspected` already downgrade the
+// stored verdict away from `pass` at the adapter, so they are excluded by the SAME condition
+// without a third clause. `senderDomain` is rebound from the claimed `from_domain` to
+// `dmarc_from_domain` — the domain the PROVIDER's own field evaluated (`header.from=`), never the
+// attacker-chosen `From:` header.
 // ---------------------------------------------------------------------------------------------
 
 /** Hard cap on one bulk-release call — a deliberate ceiling, not a pagination default: the whole
@@ -255,8 +303,9 @@ export type BulkReleaseInput = {
   /** How far back to look, in hours — same unit as the diagnostic endpoint's own `hours` query
    *  param, so an operator reads one number off `GET /api/inbound/diagnostics` and reuses it. */
   windowHours: number;
-  /** Optional: narrow to one claimed sender domain (case-insensitive). `null`/omitted releases
-   *  every eligible row in the window regardless of domain. */
+  /** Optional: narrow to one PROVIDER-VERIFIED sender domain (`dmarc_from_domain`, case-
+   *  insensitive) — never the claimed `From:` header. `null`/omitted releases every eligible row
+   *  in the window regardless of domain. */
   senderDomain?: string | null;
 };
 
@@ -270,11 +319,16 @@ export type BulkReleaseResult = {
   capped: boolean;
 };
 
+/** RT4-01 rule 3: the pre-verification refusal, and the ordinary result, in one closed union so
+ *  the route (and every caller) is forced to handle both. */
+export type BulkReleaseOutcome =
+  | { kind: 'blocked'; reason: 'bulk_requires_verified_authresults' }
+  | ({ kind: 'ok' } & BulkReleaseResult);
+
 /**
- * Find every quarantine row in `tenantId`'s window whose bring-up diagnostic says
- * `would_have_been = 'pass'` (RT3-01/N-2: this is the diagnostic's classification, computed at
- * quarantine time with the interlock forced ON — it is not itself a trust decision; the release
- * this function drives still re-runs every other gate exactly like a single release does), that
+ * Find every quarantine row in `tenantId`'s window whose authserv-id evidence is PROVIDER-SOURCED
+ * (`observed_authserv_id_source = 'provider_field'` — RT4-01 rule 3's rebuilt predicate; see this
+ * file's module-level amendment above for why `would_have_been = 'pass'` no longer applies), that
  * is not yet released or dismissed, oldest first — so a genuinely stuck backlog drains in arrival
  * order, not newest-first.
  */
@@ -285,9 +339,10 @@ async function findBulkReleaseCandidates(
     const r = await tx.query<{ id: string }>(
       `SELECT q.id FROM inbound_quarantine q
          JOIN inbound_messages m ON m.id = q.inbound_message_id
-        WHERE q.tenant_id = $1 AND q.would_have_been = 'pass'
+        WHERE q.tenant_id = $1 AND q.observed_authserv_id_source = 'provider_field'
+          AND q.dmarc = 'pass'
           AND q.created_at >= $2 AND q.released_at IS NULL AND q.dismissed_at IS NULL
-          AND ($3::text IS NULL OR m.from_domain = $3::citext)
+          AND ($3::text IS NULL OR m.dmarc_from_domain = $3)
         ORDER BY q.created_at ASC
         LIMIT $4`,
       [input.tenantId, input.since, input.senderDomain, input.limit]);
@@ -297,8 +352,13 @@ async function findBulkReleaseCandidates(
 
 export async function bulkReleaseQuarantine(
   pipeline: PipelineDeps, input: BulkReleaseInput,
-): Promise<BulkReleaseResult> {
-  const { db } = pipeline;
+): Promise<BulkReleaseOutcome> {
+  const { db, config } = pipeline;
+  // RT4-01 rule 3: the one check that matters most, first, before anything else runs — a bulk
+  // drain of an attacker-forged backlog is exactly the shape this closes at the door.
+  if (!config.authresultsVerified) {
+    return { kind: 'blocked', reason: 'bulk_requires_verified_authresults' };
+  }
   const since = new Date(input.at.getTime() - Math.min(Math.max(input.windowHours, 1), 24 * 30) * 3_600_000);
   const senderDomain = input.senderDomain?.trim().toLowerCase() || null;
 
@@ -319,5 +379,5 @@ export async function bulkReleaseQuarantine(
     rows.push({ quarantineId, outcome });
   }
 
-  return { eligible: candidates.length, rows, capped };
+  return { kind: 'ok', eligible: candidates.length, rows, capped };
 }

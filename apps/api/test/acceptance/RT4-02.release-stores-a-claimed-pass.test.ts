@@ -36,13 +36,13 @@
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { clusterIsUp } from '../../../../../apps/api/test/helpers/db.ts';
+import { clusterIsUp } from '../helpers/db.ts';
 import {
   createTenant, createTestApp, TEST_AUTHSERV_ID, type TestApp, type TestTenant,
-} from '../../../../../apps/api/test/helpers/app.ts';
-import { api, signIn, type Session } from '../../../../../apps/api/test/helpers/dashboard.ts';
-import { scenarios } from '../../../../../apps/api/src/adapters/fakes/scenarios.ts';
-import type { RawRequest } from '../../../../../apps/api/src/ports/types.ts';
+} from '../helpers/app.ts';
+import { api, signIn, type Session } from '../helpers/dashboard.ts';
+import { scenarios } from '../../src/adapters/fakes/scenarios.ts';
+import type { RawRequest } from '../../src/ports/types.ts';
 
 function appendField(request: RawRequest, name: string, value: string): RawRequest {
   const boundary = /boundary=(.+)$/.exec(request.contentType ?? '')![1]!;
@@ -124,5 +124,107 @@ describe('RT4-02: an operator release must never also record a DMARC pass', () =
                  'pass','x', now() + interval '7 years', 'operator_release', $3, now())`,
         [shop.id, subscriberId, session.userId])),
       'a row asserting BOTH an operator override AND a DMARC pass must be unrepresentable');
+  });
+
+  // OWN NEGATIVE CASE — the CONFIRMATION leg is symmetric with the REQUEST leg, and needed its
+  // own fix: `domain/consent/records.ts#confirmRecord` used the same `input.dmarc` verbatim for
+  // `confirmation_dmarc` when the CONFIRMATION reply (not the original request) is what gets
+  // released. Proven on a deployment where the interlock is already VERIFIED — the request leg is
+  // genuinely `dmarc_verified`/`pass`, untouched — and only the confirmation reply needs an
+  // override, for a REAL structural reason (a forged domain misalignment) reachable even fully
+  // verified, never the bring-up residual RT4-02's first case relies on.
+  it('OWN NEGATIVE CASE: releasing a CONFIRMATION reply must not launder a pass there either, ' +
+     'and must leave the genuine REQUEST leg untouched', async () => {
+    const t2 = await createTestApp({
+      label: 'rt4-02-confirmation-leg', env: { INBOUND_AUTHRESULTS_VERIFIED: 'true' },
+    });
+    try {
+      const shop2 = await createTenant(t2.db, 'shop2');
+      const session2 = await signIn(t2, shop2);
+      const victim2 = 'someone@bank.co.il';
+
+      // A completely genuine request — real pass, no override needed at all.
+      await t2.app.http.inject({
+        method: 'POST', url: t2.app.inboundWebhookPath,
+        ...(() => {
+          const built = t2.inbound.buildRequest({
+            to: shop2.address('+subscribe'), from: victim2, body: 'הצטרפות',
+            messageId: '<rt4-02-confirm-leg-request@bank.co.il>',
+          });
+          return { headers: { 'content-type': built.contentType! }, payload: built.rawBody };
+        })(),
+      });
+      await t2.app.worker.drain();
+
+      const subscriber = await t2.db.withTenant(shop2.id, async (tx) => (await tx.query<{
+        confirm_token: string;
+      }>(`SELECT confirm_token FROM subscribers WHERE email = $1::citext`, [victim2])).rows[0]!);
+
+      const before = await t2.db.withTenant(shop2.id, async (tx) => (await tx.query<{
+        request_dmarc: string; trust_basis: string;
+      }>(`SELECT request_dmarc::text AS request_dmarc, trust_basis::text AS trust_basis
+            FROM consent_records WHERE email = $1::citext`, [victim2])).rows[0]!);
+      assert.equal(before.request_dmarc, 'pass', 'setup check: the genuine request really passed');
+      assert.equal(before.trust_basis, 'dmarc_verified', 'setup check: no override anywhere yet');
+
+      // The "כן" reply forges a domain MISALIGNMENT (header.from=evil.example, while the real
+      // From is bank.co.il) — a claimed pass the parser reads, refused by the gate for a REAL
+      // structural reason (dmarc_not_aligned), reachable even with the interlock verified.
+      const confirmBuilt = t2.inbound.buildRequest({
+        to: shop2.address(`+confirm-${subscriber.confirm_token}`), from: victim2, body: 'כן',
+        messageId: '<rt4-02-confirm-leg-reply@bank.co.il>', scenario: scenarios.dmarcAbsent(),
+      });
+      const boundary = /boundary=(.+)$/.exec(confirmBuilt.contentType ?? '')![1]!;
+      const closing = Buffer.from(`--${boundary}--\r\n`, 'utf8');
+      const bodyBuf = confirmBuilt.rawBody.subarray(0, confirmBuilt.rawBody.length - closing.length);
+      const misalignedForgery = `${TEST_AUTHSERV_ID}; spf=pass smtp.mailfrom=x@bank.co.il; `
+        + 'dkim=pass header.d=bank.co.il; dmarc=pass header.from=evil.example';
+      const part = Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="authentication-results"\r\n\r\n`
+        + `${misalignedForgery}\r\n`, 'utf8');
+      const poisoned = Buffer.concat([bodyBuf, part, closing]);
+      await t2.app.http.inject({
+        method: 'POST', url: t2.app.inboundWebhookPath,
+        headers: { 'content-type': confirmBuilt.contentType! }, payload: poisoned,
+      });
+      await t2.app.worker.drain();
+
+      const stored = await t2.db.withSystem(async (tx) => (await tx.query<{ dmarc: string; reason: string }>(
+        `SELECT dmarc::text AS dmarc, reason FROM inbound_quarantine
+          WHERE inbound_message_id = (SELECT id FROM inbound_messages
+                                        WHERE provider_message_id = '<rt4-02-confirm-leg-reply@bank.co.il>')`,
+      )).rows[0]!);
+      assert.equal(stored.dmarc, 'pass', 'setup check: the gate READ a pass; alignment is what refused it');
+      assert.match(stored.reason, /dmarc_not_aligned/);
+
+      const screen2 = await api<{ quarantine: { quarantineId: string; fromAddress: string | null }[] }>(
+        t2, session2, 'GET', '/api/inbound');
+      const confirmRow = screen2.body.quarantine.find((q) => q.fromAddress === victim2);
+      assert.ok(confirmRow, 'the forged confirmation reply must be quarantined and visible');
+
+      const released2 = await api<{ kind: string }>(
+        t2, session2, 'POST', `/api/inbound/quarantine/${confirmRow!.quarantineId}/release`);
+      assert.equal(released2.body.kind, 'released');
+      await t2.app.worker.drain();
+
+      const after = await t2.db.withTenant(shop2.id, async (tx) => (await tx.query<{
+        request_dmarc: string; confirmation_dmarc: string | null; trust_basis: string;
+      }>(`SELECT request_dmarc::text AS request_dmarc, confirmation_dmarc::text AS confirmation_dmarc,
+                 trust_basis::text AS trust_basis
+            FROM consent_records WHERE email = $1::citext
+            ORDER BY created_at DESC LIMIT 1`, [victim2])).rows[0]!);
+
+      assert.equal(after.trust_basis, 'operator_release',
+        'the CONFIRMATION leg is what got released here, and trust_basis is a per-row fact');
+      assert.notEqual(after.confirmation_dmarc, 'pass',
+        'the confirmation leg must never launder the message\'s CLAIMED pass either — '
+        + 'confirmRecord\'s own copy of the honestReleasedVerdict fix');
+      assert.equal(after.request_dmarc, 'pass',
+        'the ORIGINAL request was genuinely verified and untouched by releasing a LATER message '
+        + '— trust_basis is per-row, not per-request-half, but request_dmarc itself must not be '
+        + 'retroactively rewritten either direction');
+    } finally {
+      await t2.drop();
+    }
   });
 });

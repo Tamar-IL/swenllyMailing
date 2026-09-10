@@ -538,6 +538,10 @@ export type QuarantineDiagnostics = {
   observedAuthservIds: AuthservIdProvenance[];
   claimedBySendersUntrusted: ClaimedAuthservId[];
   configuredAuthservId: string;
+  /** RT4-01 rule 3 (fix round 7A): the deployment's real `INBOUND_AUTHRESULTS_VERIFIED` —
+   *  bulk release (`POST /api/inbound/quarantine/release`) refuses with `409
+   *  bulk_requires_verified_authresults` while this is `false`. */
+  authresultsVerified: boolean;
 };
 
 export type SettingsView = {

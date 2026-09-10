@@ -31,6 +31,9 @@ export async function insertInboundMessage(
     msg.attachments.length, opts.rawBlobKey ?? null, msg.sizeBytes,
     msg.auth.spf, msg.auth.dkim, msg.auth.dmarc, msg.auth.dmarcFromDomain,
     msg.auth.source, msg.auth.raw, msg.auth.ambiguous,
+    // RT4-03 (migration 0190): the ONE place the real parsed value still exists — write it, or it
+    // is gone for good the moment stage 2 of the pipeline reloads this row from the database.
+    msg.auth.headerCorroborated ?? false,
     msg.receivedAt, opts.purgeAfter,
   ];
 
@@ -38,9 +41,10 @@ export async function insertInboundMessage(
     `INSERT INTO inbound_messages (provider, provider_message_id, recipient, from_address, from_domain,
         subject, text_body, stripped_text, headers, attachment_count, raw_blob_key, size_bytes,
         spf, dkim, dmarc, dmarc_from_domain, auth_source, auth_raw, auth_ambiguous,
-        received_at, purge_after)
+        auth_header_corroborated, received_at, purge_after)
      VALUES ($1,$2,$3,$4::citext,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,
-             $13::auth_verdict,$14::auth_verdict,$15::auth_verdict,$16,$17::auth_source,$18,$19,$20,$21)
+             $13::auth_verdict,$14::auth_verdict,$15::auth_verdict,$16,$17::auth_source,$18,$19,
+             $20,$21,$22)
      ON CONFLICT (provider, provider_message_id, recipient) DO NOTHING
      RETURNING id`,
     params,
@@ -91,11 +95,12 @@ export async function loadInbound(tx: Tx, id: string): Promise<InboundRow | null
     text_body: string | null; stripped_text: string | null;
     spf: AuthResults['spf']; dkim: AuthResults['dkim']; dmarc: AuthResults['dmarc'];
     dmarc_from_domain: string | null; auth_source: AuthResults['source']; auth_raw: string | null;
-    auth_ambiguous: boolean; received_at: Date; status: InboundStatus;
+    auth_ambiguous: boolean; auth_header_corroborated: boolean;
+    received_at: Date; status: InboundStatus;
   }>(
     `SELECT id, provider, provider_message_id, recipient, tenant_id, from_address::text AS from_address,
             from_domain, subject, text_body, stripped_text, spf, dkim, dmarc, dmarc_from_domain,
-            auth_source, auth_raw, auth_ambiguous, received_at, status
+            auth_source, auth_raw, auth_ambiguous, auth_header_corroborated, received_at, status
        FROM inbound_messages WHERE id = $1`, [id]);
   const row = r.rows[0];
   if (!row) return null;
@@ -107,6 +112,10 @@ export async function loadInbound(tx: Tx, id: string): Promise<InboundRow | null
     auth: {
       spf: row.spf, dkim: row.dkim, dmarc: row.dmarc, dmarcFromDomain: row.dmarc_from_domain,
       source: row.auth_source, raw: row.auth_raw, ambiguous: row.auth_ambiguous,
+      // RT4-03: the round trip `insertInboundMessage`/`loadInbound` never made — see migration
+      // 0190's header. Every other reader of `AuthResults` treats an absent key as `undefined`
+      // (falsy via `?? false`), which is exactly what this column's own fail-closed default is.
+      headerCorroborated: row.auth_header_corroborated,
     },
     receivedAt: row.received_at, status: row.status,
   };

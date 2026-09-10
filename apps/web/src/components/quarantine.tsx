@@ -16,6 +16,7 @@
 import { Machine } from '../lib/bidi.tsx';
 import { LintBlockGlyph } from './icons.tsx';
 import { Checkbox, TextField } from './primitives.tsx';
+import { InfoStrip } from './status.tsx';
 import * as he from '../i18n/he.ts';
 import { formatNumber } from '../lib/format.ts';
 import { ApiError, type QuarantineDiagnostics } from '../lib/api.ts';
@@ -71,7 +72,12 @@ export function describeDismissError(err: unknown): string {
 }
 
 export function describeBulkReleaseError(err: unknown): string {
-  if (err instanceof ApiError && err.isOffline) return he.errors.offline;
+  if (err instanceof ApiError) {
+    if (err.isOffline) return he.errors.offline;
+    // RT4-01 rule 3 (fix round 7A): the precondition, in the operator's own words — not the
+    // generic "try again" the un-mapped 409 would otherwise fall through to.
+    if (err.code === 'bulk_requires_verified_authresults') return he.inbound.bulkReleaseRequiresVerified;
+  }
   return he.inbound.bulkReleaseFailed;
 }
 
@@ -109,17 +115,26 @@ export function QuarantineDispositionNote({
 // ---------------------------------------------------------------------------------------------
 
 /** Step one: the filter (window + optional domain), the same what/what-not explainer as a
- * single release, the 200-row cap stated plainly, and the acknowledgement that gates step two. */
+ * single release, the 200-row cap stated plainly, and the acknowledgement that gates step two.
+ *
+ * RT4-01 rule 3 (fix round 7A): `authresultsVerified` states the server-side precondition up
+ * front — the button that would otherwise "continue" past this step is what actually gates on
+ * it (`pages/Inbound.tsx`) — so an operator sees WHY before trying, not only after a 409. */
 export function BulkReleaseForm({
   windowHours, onWindowHoursChange, senderDomain, onSenderDomainChange, acknowledged, onAcknowledge,
+  authresultsVerified,
 }: {
   windowHours: number; onWindowHoursChange: (n: number) => void;
   senderDomain: string; onSenderDomainChange: (v: string) => void;
   acknowledged: boolean; onAcknowledge: (next: boolean) => void;
+  authresultsVerified: boolean;
 }) {
   const d = he.inbound;
   return (
     <div className="bulk-form">
+      {authresultsVerified ? null : (
+        <InfoStrip tone="warn">{d.bulkReleaseRequiresVerified}</InfoStrip>
+      )}
       <p>{d.bulkReleaseIntro}</p>
       <ReleaseExplainer />
       <TextField

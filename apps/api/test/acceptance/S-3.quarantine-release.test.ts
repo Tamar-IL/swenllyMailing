@@ -5,6 +5,16 @@
  * ONLY overridden. Every other control — tenant resolution, the rate gate, token lookup,
  * sender-binding (B2/RT-07), the A3 confirm-unknown policy, and AC-D2 tenant isolation — must
  * still run in full. This file proves each one, plus idempotency and the purged-body 409.
+ *
+ * AMENDMENT (fix round 7A, RT4-02, AI red team pass 4 HIGH, `docs/review/31-red-team-pass4.md`).
+ * The first case used to assert `requestDmarc === 'pass'` for this "genuine-but-quarantined"
+ * message — under the shipped default (`INBOUND_AUTHRESULTS_VERIFIED=false`) the test harness's
+ * own default scenario (a complete, matching-id field) reads as a genuine provider stamp, but
+ * `authGate.ts`'s own C-1 doc comment is explicit that THIS is exactly the residual: byte-for-byte
+ * identical to what a sender who copied the shape would also produce, with no live payload to
+ * settle which. RT4-02: a request leg released while the interlock is off must never claim
+ * `'pass'` — genuine-looking or not, that is precisely the fact this codebase cannot verify yet.
+ * REWRITTEN, not weakened: the assertion now reads the honest non-verdict this fix produces.
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -62,7 +72,10 @@ describe('S-3 item 2: the quarantine-release path', () => {
     const consents = (await consentRecords(t.db, shop.id)).filter((c) => c.email === reader);
     assert.equal(consents.length, 1);
     assert.equal(consents[0]!.state, 'pending');
-    assert.equal(consents[0]!.requestDmarc, 'pass', 'the override — the message never really verified');
+    assert.notEqual(consents[0]!.requestDmarc, 'pass',
+      'RT4-02: the request leg never claims the message\'s CLAIMED pass while the interlock is '
+      + 'off — this is exactly the residual authGate.ts\'s own C-1 doc comment names as '
+      + 'unverifiable without a live payload, "genuine-looking" or not');
 
     // The permanent marker: the audit row this call produced carries the override, forever.
     const rows = await auditRows(t.db, shop.id);

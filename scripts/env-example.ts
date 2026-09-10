@@ -116,12 +116,14 @@ const ENTRIES: Entry[] = [
   { key: 'RATE_LIMIT_SENDER_TENANT', comment: 'per (sender, tenant) pair requests per window' },
   { key: 'RATE_LIMIT_PLATFORM', comment: 'platform-wide requests per window' },
   { key: 'RATE_LIMIT_DOMAIN_TENANT', comment: 'RT-05 — per (sending domain, tenant); more generous than RATE_LIMIT_SENDER since one domain aggregates many different senders' },
+  { key: 'RATE_PREAUTH_DOMAIN_PER_HOUR', comment: 'code-review-2 must-fix 2 — coarse, fixed-hour ceiling on ALL pre-auth traffic per (claimed domain, tenant); no exemption for a claimed pass' },
   { key: 'QUARANTINE_AUDIT_CEILING', comment: 'RT-04 — caps quarantine/audit rows an unauthenticated flood can write per tenant per window' },
 
   { key: 'WORKER_BATCH_SIZE', section: 'worker', comment: 'how many jobs one tick claims' },
   { key: 'WORKER_IDLE_MS', comment: 'how long the worker sleeps between empty ticks' },
   { key: 'JOB_STALE_AFTER_MS', comment: 'E2 — the job lease timeout; deliberately equals BROADCAST_STALE_SENDING_MINUTES (the same worst case)' },
   { key: 'PURGE_INTERVAL_MS', comment: 'C-2 — how often the worker\'s own tick enqueues the four retention purge kinds' },
+  { key: 'WORKER_LIVENESS_FILE_PATH', comment: 'should-fix 2 — touched on every completed tick; the Dockerfile healthcheck reads this for ROLE=worker, which has no HTTP listener to ask' },
   { key: 'DIGEST_CHECK_INTERVAL_MS', comment: 'D9 — how often the worker\'s own tick checks which tenants are due for today\'s owner digest' },
 
   { key: 'OUTBOUND_SENDS_TTL_DAYS', section: 'send-log retention', comment: 'E4 — the AC-S4 send-log evidence window; a row never purges while a live consent record for that address exists' },

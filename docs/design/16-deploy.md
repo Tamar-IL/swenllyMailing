@@ -405,3 +405,62 @@ TCP":**
   Dockerfile stage would `COPY`, plus `hadolint`, not by producing and running an actual image.
   Treat the first real `docker build` in CI/CD (once a runner with a daemon executes this
   Dockerfile) as the remaining unverified step, and watch it closely the first time.
+
+---
+
+## 8. Container healthchecks — role-aware (Should-fix 2, fix round 5)
+
+**The gap this section closes.** `Dockerfile`'s `HEALTHCHECK` used to be one hardcoded command
+for both roles — an HTTP GET against `/healthz`. §1's `listen()` reference above already says
+`ROLE=worker` starts no HTTP server; the consequence that fact has for the healthcheck was never
+written down, and the healthcheck itself was never exercised against a real `ROLE=worker`
+container (this document's own §7 already discloses `docker build` was never run at all in this
+environment). Reading `apps/api/src/app.ts`'s `listen()` directly confirms the failure mode is
+not a boot race: `http.listen()` is called only when `config.role === 'web' || config.role ===
+'both'`, so a `ROLE=worker` container never binds a port, ever, for its entire life — the old
+healthcheck would report it `unhealthy` permanently. Any orchestrator that acts on container
+health (a restart-on-unhealthy policy, a load-balancer/service-mesh readiness gate, or simply
+`docker ps`'s health column) would either loop-restart every worker replica or, worse, teach an
+operator to ignore worker health entirely — burying a REAL problem under permanent, expected-red
+noise the moment one actually occurs.
+
+**The fix, `scripts/docker-healthcheck.mjs`, branches on `$ROLE`:**
+
+- **`ROLE=web` or `ROLE=both`** — unchanged behaviour: an HTTP GET against
+  `http://127.0.0.1:$PORT/healthz`, which itself checks the database (`http/server.ts`'s
+  `db.ping()`) — a real liveness+readiness signal, not merely "the process exists".
+- **`ROLE=worker`** — there is no port to ask, so the script instead checks the freshness of a
+  **worker liveness file** (`WORKER_LIVENESS_FILE_PATH`, default `/tmp/swenlly-worker-alive`):
+  `jobs/worker.ts`'s `tick()` writes it, awaited, on every completed pass (claim + run every
+  claimed job + the reaper/purge/digest/canary scheduling checks) — a hung or crashed worker
+  stops updating it, and the healthcheck script reports `unhealthy` once the file is missing or
+  older than 60 s (generous relative to the worker's own idle loop, `WORKER_IDLE_MS`, which
+  defaults to a few hundred ms — this threshold exists to catch a genuinely dead loop, not to
+  police ordinary tick latency under load).
+
+**Why the liveness file's clock is real wall-clock time, not the injected clock this codebase
+uses everywhere else (CLAUDE.md's "One clock" rule):** that rule governs a comparison between a
+row's own timestamp and the cutoff that reads it, both INSIDE the same process, where an injected
+test clock can and must be shared. This is a different shape of problem — the READER is Docker's
+own health-check subprocess, spawned fresh on every `--interval` tick, entirely outside the Node
+process and with no way to be handed a test clock at all. The same reasoning already justifies
+`domain/delivery/canary.ts`'s own `Date.now()` elapsed-time measurement (a real provider round
+trip, timed against real time, on purpose) — an external, real-OS consumer needs real time; there
+is no "manual clock" for Docker itself to advance.
+
+**Verified, without a Docker daemon, by running the script directly as a real subprocess** (the
+same "make the gate fail once on purpose" standard as everything else in this build — see §7):
+`ROLE=worker` with no liveness file exits `1`; with a freshly-touched file exits `0`; with a
+file whose mtime was forced to the Unix epoch (deliberately far stale) exits `1` again; `ROLE=web`
+with nothing listening on the target port exits `1`; and `ROLE=web`/`both` against a real HTTP
+server answering `200` on `/healthz` exits `0`. All five cases matched the intended behaviour on
+the first run. `hadolint` reports zero findings against the updated `Dockerfile`.
+
+**What remains unverified, disclosed rather than hidden, matching §7's own standard:** the
+`HEALTHCHECK` directive's own timing (`--interval`/`--timeout`/`--start-period`/`--retries`) and
+Docker's own health-status state machine (`starting` → `healthy`/`unhealthy`, and what an
+orchestrator does with each) were not exercised end to end, because no Docker daemon is
+available in this build environment (§7) — only the underlying command the directive runs was
+proven directly. Treat the first real `docker run` with this image (worker AND web roles) as the
+remaining step, and watch `docker inspect --format '{{json .State.Health}}'` on a real worker
+container the first time it is deployed.

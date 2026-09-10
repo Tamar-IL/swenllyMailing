@@ -78,6 +78,15 @@ jobs:
           /usr/lib/postgresql/16/bin/psql -h "$PGHOST" -p "$PGPORT" -U postgres -d postgres \
             -v ON_ERROR_STOP=1 -f db/roles/roles.sql
 
+      # Should-fix 1 (`docs/review/26-code-review-2.md`): pg_signal_backend is TEST-HARNESS-ONLY
+      # (the test suite's DROP DATABASE ... WITH (FORCE) teardown needs it) — never applied by the
+      # production restore runbook, which runs db/roles/roles.sql alone. See
+      # db/roles/test-roles.sql's header for the full reasoning.
+      - name: Create test-only database roles (db/roles/test-roles.sql)
+        run: |
+          /usr/lib/postgresql/16/bin/psql -h "$PGHOST" -p "$PGPORT" -U postgres -d postgres \
+            -v ON_ERROR_STOP=1 -f db/roles/test-roles.sql
+
       # Two databases: the migrated template every throwaway test database is cloned from
       # (apps/api/test/helpers/db.ts's createTestDatabase), and a separate seeded database for
       # the boot-check gate. Both need the same per-database grants db-up.sh's
@@ -121,7 +130,11 @@ jobs:
       - name: boot-check
         run: |
           set -o pipefail
-          PORT=3999 PGHOST="$PGHOST" PGPORT="$PGPORT" \
+          # Nice-to-have 4c (`docs/review/26-code-review-2.md`): matches ci-local.sh's own fix —
+          # never the same fixed 3999 every runner uses (harmless on an isolated GitHub Actions
+          # VM, but this keeps the one source of truth for "how boot-check gets its port" in one
+          # place rather than two divergent conventions).
+          PORT="$((20000 + RANDOM % 10000))" PGHOST="$PGHOST" PGPORT="$PGPORT" \
             bash scripts/boot-check.sh swenlly_ci_boot 2>&1 | tee boot-check.log
 
       # Runs even when an earlier step failed: a hang or a failed teardown (see the DROP DATABASE

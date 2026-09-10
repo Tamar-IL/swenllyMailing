@@ -123,10 +123,27 @@ export async function listBroadcasts(
   tx: Tx, opts: { limit?: number; cursor?: string | null } = {},
 ): Promise<{ rows: BroadcastSummary[]; nextCursor: string | null }> {
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
+  // Performance review, Fix 1 (`docs/review/27-performance.md`): `v_broadcast_stats` carries no
+  // WHERE of its own, so the ORIGINAL shape here — filter/sort/limit on `broadcasts`' own
+  // `created_at`/`id`, joined straight to the view — never got pushed into the view's
+  // `GROUP BY`: the planner aggregated EVERY `broadcast_recipients` row for the whole tenant
+  // before the LIMIT ever applied (measured: 252.0ms at 227k rows for a 50-row page). THE FIX:
+  // pick the keyset PAGE of broadcast ids first (cheap — `broadcasts_by_tenant (tenant_id,
+  // created_at DESC)` serves it, and `broadcasts` itself is tiny regardless), then join
+  // `v_broadcast_stats` to only that page — the aggregate now only ever runs over the ≤`limit+1`
+  // rows this call actually returns. Keyset semantics (the cursor, the tie-break, the off-by-one
+  // `limit+1` "is there a next page" probe) are UNCHANGED — only the JOIN order moved.
   const r = await tx.query<StatsRow>(
-    `SELECT ${SUMMARY_COLUMNS} ${SUMMARY_FROM}
-      WHERE ($1::timestamptz IS NULL OR b.created_at < $1::timestamptz)
-      ORDER BY b.created_at DESC, b.id DESC LIMIT $2`,
+    `WITH page AS (
+       SELECT id, created_at FROM broadcasts
+        WHERE ($1::timestamptz IS NULL OR created_at < $1::timestamptz)
+        ORDER BY created_at DESC, id DESC LIMIT $2
+     )
+     SELECT ${SUMMARY_COLUMNS}
+       FROM page p
+       JOIN broadcasts b ON b.id = p.id
+       JOIN v_broadcast_stats v ON v.tenant_id = b.tenant_id AND v.broadcast_id = b.id
+      ORDER BY p.created_at DESC, p.id DESC`,
     [opts.cursor ?? null, limit + 1]);
   const rows = r.rows.slice(0, limit).map(toSummary);
   return {

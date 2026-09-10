@@ -214,6 +214,67 @@ describe('§7.2 config: fail fast', () => {
   });
 
   // -----------------------------------------------------------------------------------------
+  // Code-review-2 must-fix 1 (`docs/review/26-code-review-2.md`): production hardening gated on
+  // the `NODE_ENV` LITERAL, not liveness — `NODE_ENV=development` set EXPLICITLY (not merely
+  // left unset, which RT2-09 already refuses) with a live provider sailed straight past the
+  // session-secret / webhook-path-secret / authserv-id checks below.
+  // -----------------------------------------------------------------------------------------
+
+  it('must-fix 1: NODE_ENV=development + live Mailgun + default session secret refuses to boot', () => {
+    try {
+      parseConfig({
+        ...base, NODE_ENV: 'development', PROVIDER_INBOUND: 'mailgun', PROVIDER_OUTBOUND: 'brevo',
+        APP_BASE_URL: 'https://app.swenlly.com',
+        MAILGUN_WEBHOOK_SIGNING_KEY: 'real', MAILGUN_API_KEY: 'real',
+        BREVO_API_KEY: 'real', BREVO_WEBHOOK_TOKEN: 'real',
+        // SESSION_SECRET, INBOUND_WEBHOOK_PATH_SECRET, DELIVERY_WEBHOOK_PATH_SECRET,
+        // MAILGUN_INBOUND_AUTHSERV_ID: every one left at its schema default, on purpose — this is
+        // the exact reproduction from the code review.
+      });
+      assert.fail('expected a ConfigError — a live, internet-facing deploy must not boot with default secrets');
+    } catch (err) {
+      assert.ok(err instanceof ConfigError);
+      assert.match(err.message, /SESSION_SECRET/);
+      assert.match(err.message, /INBOUND_WEBHOOK_PATH_SECRET/);
+      assert.match(err.message, /DELIVERY_WEBHOOK_PATH_SECRET/);
+      assert.match(err.message, /MAILGUN_INBOUND_AUTHSERV_ID/);
+    }
+  });
+
+  it('must-fix 1: a loopback APP_BASE_URL with every provider fake still boots in ANY NODE_ENV', () => {
+    for (const nodeEnv of ['development', 'production'] as const) {
+      const extra = nodeEnv === 'production'
+        ? { SESSION_SECRET: 'a-real-32-byte-or-longer-secret-value',
+            INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment',
+            DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment' }
+        : {};
+      const config = parseConfig({ ...base, NODE_ENV: nodeEnv, APP_BASE_URL: 'http://127.0.0.1:4000', ...extra });
+      assert.equal(config.env, nodeEnv);
+    }
+  });
+
+  it('must-fix 1: NODE_ENV=production with every provider fake and a loopback URL still requires ' +
+     'real secrets — the explicit trigger stays live alongside the new liveness one', () => {
+    assert.throws(
+      () => parseConfig({ ...base, NODE_ENV: 'production', APP_BASE_URL: 'http://127.0.0.1:4000' }),
+      (err: unknown) => {
+        assert.ok(err instanceof ConfigError);
+        assert.match(err.message, /SESSION_SECRET/);
+        return true;
+      });
+  });
+
+  it('must-fix 1: a non-loopback APP_BASE_URL alone (no live provider) also triggers the hardening checks', () => {
+    assert.throws(
+      () => parseConfig({ ...base, NODE_ENV: 'development', APP_BASE_URL: 'https://app.swenlly.com' }),
+      (err: unknown) => {
+        assert.ok(err instanceof ConfigError);
+        assert.match(err.message, /SESSION_SECRET/);
+        return true;
+      });
+  });
+
+  // -----------------------------------------------------------------------------------------
   // S-3 (`docs/review/25-critic.md`): operator alerting config.
   // -----------------------------------------------------------------------------------------
 
@@ -252,6 +313,19 @@ describe('§7.2 config: fail fast', () => {
     });
     assert.ok(config.warnings.some((w) => /operator alerting/.test(w)),
       `expected a warning naming operator alerting, saw: ${JSON.stringify(config.warnings)}`);
+  });
+
+  it('must-fix 1: the operator-alerting warning ALSO fires under NODE_ENV=development with a ' +
+     'live provider — the same liveness gate as the hardening checks above', () => {
+    const config = parseConfig({
+      ...base, NODE_ENV: 'development', PROVIDER_INBOUND: 'mailgun',
+      MAILGUN_WEBHOOK_SIGNING_KEY: 'real', MAILGUN_API_KEY: 'real', MAILGUN_INBOUND_AUTHSERV_ID: 'mx.mailgun.org',
+      SESSION_SECRET: 'a-real-32-byte-or-longer-secret-value',
+      INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment',
+      DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
+    });
+    assert.ok(config.warnings.some((w) => /operator alerting/.test(w)),
+      `expected a warning naming operator alerting even outside NODE_ENV=production, saw: ${JSON.stringify(config.warnings)}`);
   });
 
   it('S-3: production WITH operator alerting configured has no such warning', () => {

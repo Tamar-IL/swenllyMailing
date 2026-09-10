@@ -183,6 +183,13 @@ export const envSchema = z.object({
    *  legitimate senders, so its default must be generous enough not to throttle a tenant's own
    *  varied readership sharing a common webmail domain. */
   RATE_LIMIT_DOMAIN_TENANT: int(200),
+  /** Code-review-2 must-fix 2 (`docs/review/26-code-review-2.md`): `checkPreAuthRate`'s coarse,
+   *  FIXED-HOUR ceiling on ALL pre-auth traffic for a (claimed domain, tenant) pair — no
+   *  exemption for a claimed `dmarc=pass` any more (cheaply forgeable, see that function's doc
+   *  comment). Default 200 = 10× `RATE_LIMIT_SENDER`'s default (20): well above any one
+   *  legitimate domain's normal per-hour volume, so ordinary traffic never feels it; the accepted
+   *  tradeoff is that a domain flooded above 10× a normal sender's volume is also degraded. */
+  RATE_PREAUTH_DOMAIN_PER_HOUR: int(200),
   /** RT-04: a per-tenant, per-window ceiling on how many `inbound_quarantine`/`audit_log` rows
    *  an unauthenticated (quarantine-path) flood may write before further hits are folded into
    *  the anomaly's `occurrences` count instead of new permanent rows. */
@@ -208,6 +215,17 @@ export const envSchema = z.object({
    * so an hourly cadence is far more than enough resolution and cheap even on an idle deployment.
    */
   PURGE_INTERVAL_MS: int(3_600_000, 1000),
+
+  /**
+   * Should-fix 2 (`docs/review/26-code-review-2.md`): a `ROLE=worker` container has no HTTP
+   * listener at all (`app.ts`'s `listen()`), so the Dockerfile's `HEALTHCHECK` cannot use the
+   * `/healthz` HTTP path there. The worker touches this file on every completed tick;
+   * `scripts/docker-healthcheck.mjs` reads its mtime for `ROLE=worker` instead of making an HTTP
+   * request. Irrelevant for `ROLE=web` (never written; the healthcheck script never reads it
+   * there) and harmless for `ROLE=both` (written, but the healthcheck script still prefers the
+   * HTTP path when a port is bound).
+   */
+  WORKER_LIVENESS_FILE_PATH: nonEmpty.default('/tmp/swenlly-worker-alive'),
 
   /**
    * D9: how often the worker's own tick checks "is any tenant due for today's owner digest"
@@ -364,11 +382,12 @@ export type Config = Readonly<{
     platform: number;
     domainTenant: number;
     quarantineAuditCeiling: number;
+    preauthDomainPerHour: number;
   };
   blobFsRoot: string;
   worker: {
     batchSize: number; idleMs: number; staleAfterMs: number; purgeIntervalMs: number;
-    digestCheckIntervalMs: number;
+    digestCheckIntervalMs: number; livenessFilePath: string;
   };
   blobS3: {
     endpoint: string | null; region: string | null; bucket: string | null;
@@ -410,7 +429,11 @@ export type Config = Readonly<{
  */
 function productionWarnings(e: Env): string[] {
   const warnings: string[] = [];
-  if (e.NODE_ENV === 'production' && !e.OPERATOR_ALERT_EMAIL && !e.OPERATOR_ALERT_WEBHOOK_URL) {
+  // Code-review-2 must-fix 1: gated on LIVENESS (`isLiveDeployment`), not the `NODE_ENV` literal
+  // — see that function's doc comment (including why `NODE_ENV==='test'` is excluded) and
+  // `crossFieldChecks`' identical widening below.
+  const alertingIsLive = e.NODE_ENV === 'production' || (isLiveDeployment(e) && e.NODE_ENV !== 'test');
+  if (alertingIsLive && !e.OPERATOR_ALERT_EMAIL && !e.OPERATOR_ALERT_WEBHOOK_URL) {
     warnings.push(
       'no operator alerting is configured (OPERATOR_ALERT_EMAIL / OPERATOR_ALERT_WEBHOOK_URL are '
       + 'both unset): anomalies (quarantine floods, an unconfigured auth interlock, a dead lane, a '
@@ -462,6 +485,40 @@ function isLoopbackUrl(url: string): boolean {
   try { return LOOPBACK_HOSTS.has(new URL(url).hostname); } catch { return false; }
 }
 
+/**
+ * Code-review-2 must-fix 1 (`docs/review/26-code-review-2.md`): is this config actually
+ * configured to talk to something real? True when ANY provider is LIVE, or when `APP_BASE_URL`
+ * is not a loopback address. This is the SAME predicate the `nodeEnvUnset` check below already
+ * computed inline for RT2-09 — hoisted here so every hardening check (session secret, both
+ * webhook path secrets, `MAILGUN_INBOUND_AUTHSERV_ID`, the operator-alerting warning) can gate on
+ * it too, not just the "NODE_ENV left unset" case.
+ *
+ * WHY THIS MATTERS (the gap RT2-09's own fix left open): `NODE_ENV` defaults to `'development'`,
+ * a value a deployer can set EXPLICITLY (not merely leave unset) — copy-pasted from a framework's
+ * own default, or simply never changed — while wiring in a live Mailgun/Brevo/S3 and a real
+ * `APP_BASE_URL`. `nodeEnvUnset` only catches the raw env var being ABSENT; an explicit
+ * `NODE_ENV=development` sailed straight through every `e.NODE_ENV === 'production'` check,
+ * handing out the default `SESSION_SECRET` and both default webhook path secrets to anyone who
+ * read this file. Liveness must be inferred from what the process is actually configured to talk
+ * to, not from a label the deployer may not have set correctly — the file's own RT2-09 principle,
+ * now applied everywhere it was supposed to already reach. `NODE_ENV === 'production'` remains an
+ * ADDITIONAL trigger at every call site below (an operator who deliberately sets it gets the same
+ * protection even on an otherwise-loopback, all-fake config), not the only one.
+ *
+ * EVERY CALL SITE ALSO EXCLUDES `NODE_ENV === 'test'` explicitly (`isLive && e.NODE_ENV !== 'test'`,
+ * never bare `isLive`) — not a carve-out, a non-issue: `NODE_ENV=test` already, unconditionally,
+ * refuses EVERY live provider a few lines above in `crossFieldChecks` (line ~514), so by the time
+ * either widened check below runs, `NODE_ENV==='test'` implies `liveProviderEntries(e).length===0`
+ * — `isLiveDeployment` can only still read `true` there via the non-loopback-`APP_BASE_URL` half,
+ * which is this codebase's own test harness's real, load-bearing fixture value
+ * (`https://app.swenlly.test`, needed for RFC 8058's one-click https requirement) and exposes
+ * nothing: no live provider can ever be reached under `NODE_ENV=test`, so there is no secret here
+ * worth protecting with a fail-fast in test runs.
+ */
+function isLiveDeployment(e: Env): boolean {
+  return liveProviderEntries(e).length > 0 || !isLoopbackUrl(e.APP_BASE_URL);
+}
+
 function crossFieldChecks(e: Env, raw: NodeJS.ProcessEnv | Record<string, unknown>): string[] {
   const problems: string[] = [];
 
@@ -506,7 +563,10 @@ function crossFieldChecks(e: Env, raw: NodeJS.ProcessEnv | Record<string, unknow
   // loop and must say so explicitly before it may boot.
   const rawNodeEnv = (raw as Record<string, unknown>).NODE_ENV;
   const nodeEnvUnset = rawNodeEnv === undefined || rawNodeEnv === null || String(rawNodeEnv).trim() === '';
-  if (nodeEnvUnset && (live.length > 0 || !isLoopbackUrl(e.APP_BASE_URL))) {
+  // Code-review-2 must-fix 1: the SAME predicate `isLiveDeployment` names, reused below to widen
+  // every `NODE_ENV === 'production'`-gated hardening check to fire on liveness too.
+  const isLive = live.length > 0 || !isLoopbackUrl(e.APP_BASE_URL);
+  if (nodeEnvUnset && isLive) {
     const why = live.length > 0
       ? `a LIVE provider (${live.map(([k, v]) => `${k}=${v}`).join(', ')})`
       : `a non-loopback APP_BASE_URL (${e.APP_BASE_URL})`;
@@ -520,12 +580,30 @@ function crossFieldChecks(e: Env, raw: NodeJS.ProcessEnv | Record<string, unknow
 
   if (e.NODE_ENV === 'production') {
     if (e.PROVIDER_SCENARIO) problems.push('PROVIDER_SCENARIO is a test affordance and is rejected in production (§7.2)');
-    if (e.SESSION_SECRET.startsWith('development-')) problems.push('SESSION_SECRET must be set in production');
+  }
+
+  // Code-review-2 must-fix 1 (`docs/review/26-code-review-2.md`): every check below USED to be
+  // gated on `e.NODE_ENV === 'production'` alone, which a deployer can sail straight past by
+  // setting NODE_ENV=development EXPLICITLY (not merely leaving it unset — `nodeEnvUnset` above
+  // already covers that case) while wiring in a live provider and a real APP_BASE_URL. Gated on
+  // `isLive` (OR'd with the explicit `production` check, so an operator who does set it keeps the
+  // same protection even on an otherwise-loopback/all-fake config), EXCLUDING `NODE_ENV==='test'`
+  // — see `isLiveDeployment`'s doc comment for why that exclusion costs nothing (a live provider
+  // and `NODE_ENV=test` cannot coexist by the time this line runs) and is required (this
+  // codebase's own test harness uses a non-loopback `APP_BASE_URL` fixture under `NODE_ENV=test`
+  // in every acceptance test).
+  if (e.NODE_ENV === 'production' || (isLive && e.NODE_ENV !== 'test')) {
+    if (e.SESSION_SECRET.startsWith('development-')) {
+      problems.push('SESSION_SECRET must be set: this config is live (NODE_ENV=production, a live '
+        + 'provider, or a non-loopback APP_BASE_URL) and must not boot with the default signing secret');
+    }
     if (e.INBOUND_WEBHOOK_PATH_SECRET === 'dev-inbound-hook') {
-      problems.push('INBOUND_WEBHOOK_PATH_SECRET must be set to a 32-byte random value in production (§6.1 step 7)');
+      problems.push('INBOUND_WEBHOOK_PATH_SECRET must be set to a 32-byte random value: this config '
+        + 'is live (§6.1 step 7) and must not boot with the default webhook path secret');
     }
     if (e.DELIVERY_WEBHOOK_PATH_SECRET === 'dev-delivery-hook') {
-      problems.push('DELIVERY_WEBHOOK_PATH_SECRET must be set to a 32-byte random value in production');
+      problems.push('DELIVERY_WEBHOOK_PATH_SECRET must be set to a 32-byte random value: this config '
+        + 'is live and must not boot with the default webhook path secret');
     }
     // AppSec M-2: deliberately NOT a fail-fast `problems.push` here. `TRUST_PROXY=true` is
     // correct in production behind a header-overwriting LB/CDN and wrong directly exposed —
@@ -538,14 +616,14 @@ function crossFieldChecks(e: Env, raw: NodeJS.ProcessEnv | Record<string, unknow
     // RT-01 amendment: `MAILGUN_INBOUND_AUTHSERV_ID` carries a schema default ('mx.mailgun.org')
     // for dev/test convenience, which means the LIVE_CREDENTIALS check above can never observe
     // it as "missing" — the whole point of §6.2's authserv-id rule is decided by a value nobody
-    // was ever forced to confirm. Require it to be present in the RAW env in production,
-    // regardless of the default: an operator must type it, not inherit it silently.
+    // was ever forced to confirm. Require it to be present in the RAW env whenever this config is
+    // live, regardless of the default: an operator must type it, not inherit it silently.
     if (e.PROVIDER_INBOUND === 'mailgun') {
       const rawValue = (raw as Record<string, unknown>).MAILGUN_INBOUND_AUTHSERV_ID;
       if (rawValue === undefined || rawValue === null || String(rawValue).trim() === '') {
         problems.push(
-          'MAILGUN_INBOUND_AUTHSERV_ID must be explicitly set in production (§6.2 amendment): '
-          + 'a silently-defaulted authserv-id is a guessable value, not a configured one');
+          'MAILGUN_INBOUND_AUTHSERV_ID must be explicitly set: this config is live (§6.2 amendment) '
+          + 'and a silently-defaulted authserv-id is a guessable value, not a configured one');
       }
     }
   }
@@ -649,6 +727,7 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
       platform: e.RATE_LIMIT_PLATFORM,
       domainTenant: e.RATE_LIMIT_DOMAIN_TENANT,
       quarantineAuditCeiling: e.QUARANTINE_AUDIT_CEILING,
+      preauthDomainPerHour: e.RATE_PREAUTH_DOMAIN_PER_HOUR,
     },
     blobFsRoot: e.BLOB_FS_ROOT,
     blobS3: {
@@ -659,6 +738,7 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
     worker: {
       batchSize: e.WORKER_BATCH_SIZE, idleMs: e.WORKER_IDLE_MS, staleAfterMs: e.JOB_STALE_AFTER_MS,
       purgeIntervalMs: e.PURGE_INTERVAL_MS, digestCheckIntervalMs: e.DIGEST_CHECK_INTERVAL_MS,
+      livenessFilePath: e.WORKER_LIVENESS_FILE_PATH,
     },
     broadcast: {
       dailyCap: e.BROADCAST_DAILY_CAP,

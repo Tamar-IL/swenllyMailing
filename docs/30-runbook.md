@@ -514,6 +514,12 @@ viable plan, standard for a single-Postgres-16-instance deployment:
   `db/roles/roles.sql` and `db/policies/rls.sql` (both idempotent) against the restored database
   before pointing the application at it, and re-run the RLS coverage arch test
   (`apps/api/test/arch/rls.test.ts`) against the restored database before trusting it with traffic.
+  **Do not also run `db/roles/test-roles.sql`.** That file grants `swenlly_owner` the
+  cluster-wide `pg_signal_backend` role (the test harness's own `DROP DATABASE ... WITH (FORCE)`
+  teardown needs it; nothing in production does) — Should-fix 1 (`docs/review/26-code-review-2.md`)
+  moved it out of `roles.sql` for exactly this reason, so this restore procedure never grants it.
+  It is applied only by `scripts/db-up.sh --with-test-roles`, `scripts/ci-local.sh`, and
+  `.github/workflows/ci.yml` — the test harness and CI, never a production restore.
 
 ---
 

@@ -9,9 +9,16 @@
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { clusterIsUp } from '../helpers/db.ts';
+import pg from 'pg';
+import { clusterIsUp, url } from '../helpers/db.ts';
 import { createTestApp, type TestApp } from '../helpers/app.ts';
 import { InvalidSlugError, provisionTenant, routePatternFor } from '../../src/domain/tenant/provision.ts';
+
+/** The EXACT lock expression `provisionTenant` holds for its whole check-then-insert critical
+ *  section (`domain/tenant/provision.ts`) — a global, namespaced advisory lock, released only on
+ *  commit/rollback (`pg_advisory_xact_lock`, never the session-scoped `pg_advisory_lock`). */
+const PROVISIONING_LOCK_SQL =
+  `SELECT pg_advisory_xact_lock(hashtextextended('swenlly.tenant_provisioning', 0))`;
 
 describe('C-3: tenant onboarding + inbound route provisioning', () => {
   let t: TestApp;
@@ -102,6 +109,76 @@ describe('C-3: tenant onboarding + inbound route provisioning', () => {
         platformMailDomain: t.config.platformMailDomain, webhookForwardUrl,
       }),
       /migration 0002/);
+  });
+
+  it('nice-to-have 4a: provisionTenant\'s lock genuinely serializes — a second holder blocks ' +
+     'until the first commits, then proceeds', async () => {
+    // A pure lock-mechanics proof, deterministic (no dependence on how fast two SQL round trips
+    // happen to interleave through the pool — the flaw the OTHER 4a test below cannot rule out on
+    // its own): two REAL connections, each running the EXACT statement `provisionTenant` holds
+    // for its whole check-then-insert critical section. `A` acquires it inside an open
+    // transaction; `B`'s SAME acquisition must not resolve while `A` still holds it, and must
+    // resolve (fast) the instant `A` commits — proving the lock is (a) the one this fix actually
+    // added, (b) genuinely mutually exclusive, and (c) released on commit, not leaked.
+    const a = new pg.Client({ connectionString: url('swenlly_system', t.database) });
+    const b = new pg.Client({ connectionString: url('swenlly_system', t.database) });
+    await a.connect();
+    await b.connect();
+    try {
+      await a.query('BEGIN');
+      await a.query(PROVISIONING_LOCK_SQL);
+
+      let bResolved = false;
+      const bAttempt = b.query(PROVISIONING_LOCK_SQL).then(() => { bResolved = true; });
+
+      // Give B every chance to resolve if the lock were NOT actually exclusive.
+      await new Promise((r) => setTimeout(r, 200));
+      assert.equal(bResolved, false, 'B must still be blocked while A holds the lock — it is not exclusive otherwise');
+
+      await a.query('COMMIT'); // releases A's advisory lock (xact-scoped)
+      await bAttempt; // must now resolve promptly
+      assert.equal(bResolved, true, 'B must acquire the lock the instant A releases it by committing');
+    } finally {
+      await a.query('ROLLBACK').catch(() => {});
+      await b.query('ROLLBACK').catch(() => {});
+      await a.end();
+      await b.end();
+    }
+  });
+
+  it('nice-to-have 4a (`docs/review/26-code-review-2.md`): two CONCURRENT provisionings of the ' +
+     'SAME new slug are serialized, not racy — both resolve to the SAME tenant, one route', async () => {
+    // Before the `pg_advisory_xact_lock` fix: under plain READ COMMITTED, two concurrent calls
+    // for a brand-new slug can both pass the `existing.rows[0]` check (neither sees the other's
+    // in-flight, uncommitted insert), so both attempt the INSERT — the migration-0002 UNIQUE
+    // constraint on `slug` then throws a raw duplicate-key error at whichever call loses the
+    // race, instead of the graceful "idempotent, reuses the existing tenant" behavior this
+    // function's own docstring promises. The fix serializes the whole check-then-insert critical
+    // section behind one advisory lock (`hashtextextended('swenlly.tenant_provisioning', 0)`),
+    // held for the transaction's lifetime — so the SECOND caller to acquire it is guaranteed to
+    // see the FIRST's fully committed row, and returns the SAME tenant instead of racing it.
+    const input = {
+      slug: 'raceco', displayName: 'Race Co', ownerEmail: 'owner@raceco.example',
+      ownerPassword: 'a-strong-password-123', platformMailDomain: t.config.platformMailDomain,
+      webhookForwardUrl,
+    };
+    const routesBefore = t.inbound.routes.length;
+
+    const [a, b] = await Promise.all([
+      provisionTenant(t.db, t.inbound, input),
+      provisionTenant(t.db, t.inbound, input),
+    ]);
+
+    assert.equal(a.tenantId, b.tenantId, 'both concurrent calls must resolve to the SAME tenant id');
+    // Exactly one of the two created it (route !== null); the other found it already there.
+    const createdCount = [a.route, b.route].filter((r) => r !== null).length;
+    assert.equal(createdCount, 1, 'exactly one of the two concurrent calls must have created the tenant');
+    assert.equal(t.inbound.routes.length, routesBefore + 1,
+      'exactly one route must be provisioned, never two, however the race resolves');
+
+    const count = await t.db.withSystem(async (tx) => (await tx.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM tenants WHERE slug = 'raceco'::citext`)).rows[0]!.n);
+    assert.equal(count, '1', 'exactly one tenant row, never a duplicate-key error or a duplicate row');
   });
 
   it('re-running for the same slug is idempotent: no duplicate tenant, no duplicate route', async () => {

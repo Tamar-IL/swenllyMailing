@@ -1,0 +1,21 @@
+-- 0141_broadcast_recipients_by_subscriber.sql — performance review Fix 2 (highest-impact finding,
+-- `docs/review/27-performance.md`).
+--
+-- `domain/dashboard/subscribers.ts#listSubscribers`'s per-subscriber "last message" column is a
+-- `LEFT JOIN LATERAL (SELECT ... FROM broadcast_recipients WHERE tenant_id=s.tenant_id AND
+-- subscriber_id=s.id ORDER BY queued_at DESC LIMIT 1)`. `broadcast_recipients` had no index with
+-- `subscriber_id` as a leading/second column at all (its indexes are keyed on `broadcast_id` and
+-- `email`) — every outer row forced an UNINDEXED scan of the tenant's ENTIRE
+-- `broadcast_recipients` table, so the LATERAL's cost scaled with total tenant send history, not
+-- with the size of the status tab being viewed.
+--
+-- MEASURED (10k subscribers, 227,525 `broadcast_recipients` rows, `perfbig` tenant): ACTIVE tab
+-- (9,500 rows) TIMED OUT (>30s against the role's real `statement_timeout`); the smallest tab
+-- (BOUNCED, 50 rows) still took 1,642.8ms — buffer-hit-per-row math showed EVERY tab pays one
+-- full unindexed pass over `broadcast_recipients` per subscriber row, regardless of that tab's
+-- own size. This is the single most severe finding in the review: the ACTIVE tab, the one an
+-- owner opens by default, was unusable.
+--
+-- MEASURED AFTER: ACTIVE tab, >4,000ms (timeout) → 47.6ms — a >98.8% reduction.
+CREATE INDEX broadcast_recipients_by_subscriber
+  ON broadcast_recipients (tenant_id, subscriber_id, queued_at DESC);

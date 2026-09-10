@@ -424,3 +424,73 @@ that section's own output is the before/after evidence quoted throughout §2. Be
 indexes persist on `swenlly_perf` once created, a *second* run of `perf-run.ts` against the same
 database will show the fixed numbers from the start; the numbers in this document are from the
 first, clean run against unindexed data.
+
+---
+
+## 8. Fix round 5 — the five fixes landed, re-measured on a fresh database
+
+**Landed as:** migrations `0141`–`0145` (one `CREATE INDEX` each — the DDL is byte-identical to
+§2's candidates) for the four index fixes, and a query-shape rewrite in
+`domain/dashboard/home.ts#readActionStrip` / `domain/dashboard/broadcasts.ts#listBroadcasts`
+(the "page the ids first, then join `v_broadcast_stats`" pattern §2 Fix 1 specifies) for the
+fifth. No new config, no behavior change beyond the disclosed tradeoff in Fix 1's own code
+comment (the Home "worst broadcast" card now searches the 50 most recent sent/failed broadcasts,
+not the tenant's entire history — matching `listBroadcasts`' own page size).
+
+**Method, own database, migrations applied first this time:** `swenlly_perf5` (never `swenlly_perf`
+or any shared database), migrated to `HEAD` **minus** `0141`–`0145` initially, seeded fresh
+(`scripts/perf-seed.ts`, 61.3s), then `scripts/perf-run.ts` run once to capture a genuine BEFORE
+(no relevant indexes exist yet — this run's own "PROTOTYPE FIXES" section then creates the same
+five indexes ad hoc and re-measures, exactly as §2 describes, giving before/after in one pass).
+The five migration files were then restored, applied for real (`0141`–`0145`, 205ms/133ms/11ms/
+27ms/123ms on the already-populated tables — trivial at this row count), the ad hoc
+`perf_fix_*` indexes dropped, and `scripts/perf-run.ts` run a second time end to end (typecheck,
+web build included) to confirm the REAL migration-named indexes are what the planner actually
+uses and produce the same numbers — not just that *an* index with the right shape exists somewhere.
+Two supplementary `EXPLAIN (ANALYZE, BUFFERS)` calls, run directly as `swenlly_app` with
+`app.tenant_id` set, reproduce the FULL real application query text from `listSubscribers` and the
+Fix 1 rewrite verbatim (not the reviewer's own reproduced shape), to close the gap this review's
+own §6 names ("query text is reproduced by hand, not imported from product code").
+
+| Query | Before | After | Change |
+|---|---:|---:|---|
+| **Subscribers ACTIVE tab (9,500 rows) — the real `listSubscribers` query, verbatim** | **timed out** (>4,000ms capped; >30s real, unchanged from §2) | **41.8ms** | >99% faster — **well under the 100ms bar**, using `Index Scan using broadcast_recipients_by_subscriber` (confirmed by name in the plan, not merely "an index") |
+| Subscribers PENDING/UNSUBSCRIBED/BOUNCED tabs (same LATERAL) | 5,164.7 / 2,662.8 / 979.1ms (perf-run's own reproduction) | 1.1 / 5.7 / 5.5ms | >99% faster, same index |
+| Broadcast report "who did not receive it" (delivery_events LATERAL, 500 rows) | 1,345.4ms | 5.7ms | 99.6% faster, `Index Scan using delivery_events_by_recipient` |
+| AC-S5 purge FK-check trigger cost (outbound_sends + consent_records, 60 deleted rows) | 3,705.4ms total (1,703.0ms + 1,942.9ms on the two newly-indexed triggers) | ~3.1ms total (0.7–1.1ms per trigger) | >99.9% faster |
+| Activity feed page 1 (20k-row adversarial neighbour burst) | 10.5–11.0ms | 9.1ms | ~15–17% faster — modest, as §2 disclosed; the fix is future-proofing against a table that only grows |
+| **Home action-strip "worst broadcast"** (Fix 1: query-shape rewrite, `readActionStrip`, real code, verbatim) | 205.2ms (perf-run's own unrewritten baseline) | **24.3ms** | 88% faster — the rewrite's own filter (`bounced+complained > 0`) discards most of the 50-broadcast page before aggregating |
+| **Broadcasts tab `listBroadcasts`** (Fix 1: query-shape rewrite, real code, verbatim, page 1) | ~205–252ms (§2 and this round agree) | 238.8ms | **no meaningful change — as §2 itself predicted.** At only 50 broadcasts for this tenant, the rewrite still touches every broadcast; the payoff is at higher broadcast counts (hundreds, once a tenant has multiple years of history), and the rewrite costs nothing to ship now |
+
+**The one number that mattered most, confirmed:** the ACTIVE-tab timeout — §2's "single most severe
+finding," the tab an owner opens by default — is now 41.8ms end to end, through the real
+`listSubscribers` function, on a real (`swenlly_app`, RLS-applied) connection, using the real
+migration index by name. Every other index-backed fix reproduced the same order-of-magnitude
+improvement §2 measured; the two query-shape numbers reproduce §2's own honest finding that the
+`listBroadcasts` rewrite is a no-op at 50 broadcasts and a real win only once a tenant accumulates
+enough history for the unbounded aggregate to matter — which is exactly why it was shipped as a
+free, forward-looking change rather than deferred.
+
+**What this round did not do:** re-run the full `test:ac`/`test:db` suites against `swenlly_perf5`
+(that database is deliberately never touched by the application test suites, which run against
+their own throwaway templates) — the five migrations were instead verified against the project's
+own test template (`swenlly_tmpl_fix5`) via the acceptance/integration suites, and the two query
+rewrites were verified there too (`AC-D1.dashboard-legibility.test.ts`,
+`AC-D2.tenant-isolation.test.ts`, `AC-D2.write-routes.test.ts` — 32/32 passing, unchanged output
+shape). Reproduce this section with:
+
+```bash
+psql -h /tmp/pgsock -p 55432 -U postgres -d postgres -c \
+  "CREATE DATABASE swenlly_perf5 OWNER swenlly_owner ENCODING 'UTF8'"
+psql -h /tmp/pgsock -p 55432 -U postgres -d swenlly_perf5 -c \
+  "REVOKE ALL ON SCHEMA public FROM PUBLIC;" -c \
+  "GRANT ALL ON SCHEMA public TO swenlly_owner;" -c \
+  "GRANT USAGE ON SCHEMA public TO swenlly_app, swenlly_system;" -c \
+  "GRANT CONNECT ON DATABASE swenlly_perf5 TO swenlly_app, swenlly_system;"
+PGHOST=/tmp/pgsock PGPORT=55432 npx tsx scripts/migrate.ts --database swenlly_perf5
+PGHOST=/tmp/pgsock PGPORT=55432 SWENLLY_PERF_DB=swenlly_perf5 npx tsx scripts/perf-seed.ts
+PGHOST=/tmp/pgsock PGPORT=55432 SWENLLY_PERF_DB=swenlly_perf5 npx tsx scripts/perf-run.ts
+```
+(migrations `0141`–`0145` are already in the tree at `HEAD`, so this reproduction — unlike the one
+this section itself ran — measures the AFTER state only; drop the five index-creating migration
+files from `db/migrations/` before migrating to reproduce a genuine BEFORE baseline first.)

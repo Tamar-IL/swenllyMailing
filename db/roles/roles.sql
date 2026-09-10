@@ -32,15 +32,18 @@ ALTER ROLE swenlly_owner  NOSUPERUSER NOBYPASSRLS NOCREATEROLE CREATEDB;
 ALTER ROLE swenlly_app    NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB;
 ALTER ROLE swenlly_system NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB;
 
--- Code review M1 (2026-09-08): `DROP DATABASE ... WITH (FORCE)` has to terminate every other
--- backend still connected to the target database, and doing that for a backend under a
--- DIFFERENT role requires the caller to hold pg_signal_backend (or be superuser). The test
--- harness runs the teardown DROP as swenlly_owner while the connections it must force out belong
--- to swenlly_app/swenlly_system — without this grant, a lingering connection makes the DROP raise
--- "permission denied to terminate process", which the harness must not (and, after this fix, does
--- not) treat as a successful drop. GRANT, not membership-by-side-effect, so this line is the
--- single source of truth and re-asserting it is a no-op once already granted.
-GRANT pg_signal_backend TO swenlly_owner;
+-- Code review M1's `pg_signal_backend` grant (test-harness teardown needs to terminate another
+-- role's backend before `DROP DATABASE ... WITH (FORCE)`) used to live HERE, applied to every
+-- database this file ever touches — including a restored PRODUCTION database, per
+-- `docs/30-runbook.md`'s own restore procedure, which runs this file unconditionally. Should-fix
+-- 1 (`docs/review/26-code-review-2.md`): `pg_signal_backend` lets its holder terminate ANY
+-- non-superuser backend in the WHOLE CLUSTER, not just this database's own connections — a
+-- capability with no production runtime use (this file's own header: "swenlly_owner ... runs
+-- migrations. Nothing else uses it") has no business being permanent on a cluster that might ever
+-- be shared with another tenant/app (e.g. a managed multi-database RDS instance). MOVED to
+-- `db/roles/test-roles.sql` — applied by the test harness / CI / `db-up.sh --with-test-roles`,
+-- never by the production restore runbook. See that file for the grant itself and the full
+-- reasoning.
 
 -- Belt and braces: a statement that forgets SET LOCAL should fail fast, not hang.
 ALTER ROLE swenlly_app    SET statement_timeout = '30s';

@@ -25,6 +25,17 @@ import type { AuthResults } from '../../ports/types.ts';
 /** The closed set `inbound_quarantine.would_have_been` accepts (migration 0110's CHECK). */
 export type WouldHaveBeen = 'pass' | 'fail' | 'absent' | 'unparseable' | 'injection_suspected';
 
+/**
+ * RT3-01 (AI red team, pass 3) / critic N-2: WHERE the observed authserv-id string came from —
+ * migration 0160's `observed_authserv_id_source`. `'provider_field'`/`'provider_header'` mean
+ * `readAuthResults` matched this id against our configured one on a TRUSTED channel (`auth.source`
+ * was `'field'`/`'header'`) — the only shape corroborated by a checkable claim of origin.
+ * `'sender_claimed'` means the text was read back out of a REJECTED claim (a foreign or unmatched
+ * authserv-id) — this is exactly the attacker-writable case RT3-01 exploited, and it must never be
+ * presented to an operator as if it were provider evidence.
+ */
+export type AuthservIdSource = 'provider_field' | 'provider_header' | 'sender_claimed';
+
 export type QuarantineDiagnostic = {
   wouldHaveBeen: WouldHaveBeen;
   /** Machine-readable detail for the operator summary endpoint — never free text a reviewer has
@@ -33,6 +44,11 @@ export type QuarantineDiagnostic = {
   /** The authserv-id embedded in whatever this message carried, if any could be read at all — for
    *  Shape A (JSON) there is none to read, which is `null`, not an error. */
   observedAuthservId: string | null;
+  /** `null` exactly when `observedAuthservId` is `null` — see `AuthservIdSource` above. */
+  observedAuthservIdSource: AuthservIdSource | null;
+  /** RT3-01/N-2: true only for a `provider_field` reading that was ALSO corroborated by an
+   *  agreeing header on the same message. Always `false` for `provider_header`/`sender_claimed`. */
+  observedAuthservHeaderCorroborated: boolean;
   configuredAuthservId: string;
 };
 
@@ -53,6 +69,21 @@ function observedAuthservId(raw: string | null): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * RT3-01/N-2: classify WHERE `auth.raw` came from. `readAuthResults` (`adapters/mailgun/
+ * authResults.ts`) sets `source: 'field'`/`'header'` ONLY for a reading it matched against our
+ * configured authserv-id on a trusted channel — that is precisely the corroborating fact this
+ * diagnostic must preserve. `source: 'none'` with a non-null `raw` is the OTHER case: text the
+ * adapter saw and REJECTED (`rejectedRaw` — a foreign or unmatched claim, or a field/header
+ * disagreement), which is the sender's own, unauthenticated text and nothing else. `raw === null`
+ * (already filtered by the caller) means there is no id here to attribute at all.
+ */
+function classifyAuthservIdSource(auth: AuthResults): AuthservIdSource {
+  if (auth.source === 'field') return 'provider_field';
+  if (auth.source === 'header') return 'provider_header';
+  return 'sender_claimed';
 }
 
 function classify(hypothetical: ReturnType<typeof evaluateAuthGate>, auth: AuthResults): WouldHaveBeen {
@@ -85,13 +116,18 @@ export function diagnoseQuarantine(
   auth: AuthResults, fromDomain: string | null, configuredAuthservId: string,
 ): QuarantineDiagnostic {
   const hypothetical = evaluateAuthGate(auth, fromDomain, true);
+  const id = observedAuthservId(auth.raw);
   return {
     wouldHaveBeen: classify(hypothetical, auth),
     detail: {
       reason: hypothetical.ok ? 'pass' : hypothetical.reason,
       dmarc: auth.dmarc, source: auth.source,
     },
-    observedAuthservId: observedAuthservId(auth.raw),
+    observedAuthservId: id,
+    // RT3-01/N-2: no id, no attribution — kept null/false together (migration 0160's own CHECK).
+    observedAuthservIdSource: id === null ? null : classifyAuthservIdSource(auth),
+    observedAuthservHeaderCorroborated: id !== null && auth.source === 'field'
+      ? (auth.headerCorroborated ?? false) : false,
     configuredAuthservId,
   };
 }

@@ -244,6 +244,18 @@ export type ConsentProof = {
   confirmationRawText: string | null;
   retainUntil: string | null;
   complete: boolean;
+  /**
+   * RT3-02 (fix round 6A): `requestDmarc`/`confirmationDmarc` above now ALWAYS report the real
+   * verdict — an operator-released record can legitimately show `'fail'` here. `trustBasis`
+   * distinguishes that case; a future rendering of this card SHOULD show `trustBasis`/
+   * `releasedByUserId`/`releasedAt` INSTEAD OF a verified badge when it is not `'dmarc_verified'`
+   * — not yet wired here (a separate task; `VerificationVerdict`'s current `requestDmarc`-only
+   * badge already shows "not verified" honestly for a released record, since it no longer reads a
+   * forged `pass`, which is the property that matters even before this field is rendered).
+   */
+  trustBasis: 'dmarc_verified' | 'operator_release';
+  releasedByUserId: string | null;
+  releasedAt: string | null;
 };
 
 export type SubscriberDetail = {
@@ -399,10 +411,20 @@ export type InboundRow = {
 
 export type InboundData = {
   all: InboundRow[];
-  quarantine: (InboundRow & { reason: string; quarantinedAt: string })[];
+  /**
+   * RT3-03 (fix round 6A): `quarantineId` (`inbound_quarantine.id`) is the ONLY id
+   * `/api/inbound/quarantine/:id/release|dismiss` and the bulk-release filter accept — `id` stays
+   * `inbound_messages.id` for backward compatibility with `InboundRow`. A future release/dismiss
+   * affordance on this screen MUST read `quarantineId`, never `id` — see `docs/32-api.md` §8.
+   */
+  quarantine: (InboundRow & { quarantineId: string; reason: string; quarantinedAt: string })[];
   approvals: {
     id: string; requestedAt: string; requesterEmail: string; fileId: string;
     fileName: string; dmarc: string; trustBasis: string;
+    /** RT3-02 (fix round 6A): distinguishes a released row from a real DMARC-verified one — see
+     *  `docs/32-api.md` §8. Not yet rendered anywhere in this screen. */
+    authTrustBasis: 'dmarc_verified' | 'operator_release';
+    releasedByUserId: string | null; releasedAt: string | null;
   }[];
   footnote: { droppedAtEntry: number; windowDays: number };
 };

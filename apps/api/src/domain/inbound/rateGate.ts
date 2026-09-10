@@ -201,8 +201,19 @@ export async function checkRate(
 }
 
 export type PreAuthRateResult = {
-  allowed: boolean;
-  breached: { key: string; count: number; limit: number } | null;
+  /**
+   * RT3-04 (AI red team, pass 3, `docs/review/28-red-team-pass3.md`): ALWAYS `true` — this gate no
+   * longer drops anything. Kept as a field (rather than removing it and every caller's branch) so
+   * the shape stays a familiar `*RateResult`, but see the amendment below for why the value is now
+   * fixed. `checkPreAuthRate`'s caller (`pipeline.ts` stage ①.5) does not branch on it.
+   */
+  allowed: true;
+  /** `true` once `count` crosses `limits.preauthDomainPerHour` — the ALERT threshold now, not a
+   *  drop ceiling. `pipeline.ts` uses this to raise `inbound.preauth_volume_high`, never to drop. */
+  thresholdBreached: boolean;
+  key: string;
+  count: number;
+  limit: number;
 };
 
 /**
@@ -257,6 +268,34 @@ export type PreAuthRateResult = {
  * the ceiling is never affected" is the property this trades for, not "no domain can ever be
  * throttled here."
  * ---------------------------------------------------------------------------------------------
+ *
+ * ---------------------------------------------------------------------------------------------
+ * AMENDMENT 3 (fix round 6A, RT3-04, `docs/review/28-red-team-pass3.md`, Round 11 decision
+ * `docs/design/13-orchestrator-decisions.md`). AMENDMENT 2's accepted tradeoff turned out to be a
+ * WEAPON, not a cost: the bucket is keyed on the CLAIMED domain, which the attacker chooses and
+ * does not own, and this product's entire audience concentrates on a handful of consumer webmail
+ * domains (PRD §2). 201 forged messages naming `gmail.com` bought a one-hour, unauthenticated,
+ * TOTAL inbound outage for a tenant's whole list — no subscribes, no confirmations, no
+ * unsubscribes (D5), no file requests — because the ceiling DROPPED the 201st message regardless
+ * of who sent it. And the drop was invisible on the one screen built to show it: every drop wrote
+ * an `inbound.rate_limited` row with `stage: 'pre_auth'`, exactly the rows RT2-04 taught the
+ * owner's self-test to EXCLUDE so a spoof could not paint the screen "blocked" — so a REAL outage
+ * of genuine traffic also went unmentioned there.
+ *
+ * THE FIX: this gate no longer drops ANYTHING. `RATE_PREAUTH_DOMAIN_PER_HOUR` is repurposed,
+ * in-place, from a drop ceiling into an ALERT threshold — the config var and its default (200)
+ * are unchanged, only its meaning is (see `config.ts`'s own comment on the var). Every pre-auth
+ * message is still COUNTED, on the identical (claimed domain, tenant) key, for the identical
+ * reason RT-04 introduced this meter: an attacker who forges no valid signature at all is still
+ * the cheapest traffic on the platform and must not go unrecorded. But crossing the threshold now
+ * only raises `inbound.preauth_volume_high` (`domain/alerts/alerts.ts`, one new class, additive) —
+ * a page, not a wall. The forensic-growth concern this gate ALSO used to answer (RT-04's
+ * unmetered-flood-of-noise worry) is closed by controls that do not require dropping mail:
+ * RT2-07's quarantine ceiling already bounds the DASHBOARD anomaly (not the forensic write, which
+ * stays complete by design — AC-I2), and `purge_after` bounds how long any of it is retained.
+ * "1,000 forged messages cannot lock out a real reader at the same domain" is the property this
+ * trades for; `pipeline.ts` stage ①.5 documents the innocent-traffic case this now guarantees.
+ * ---------------------------------------------------------------------------------------------
  */
 export async function checkPreAuthRate(
   tx: Tx,
@@ -268,10 +307,8 @@ export async function checkPreAuthRate(
   const key = `preauth:domain:${domainKey}|tenant:${input.tenantId}`;
   const start = windowStart(at, 3600);
   const count = await bump(tx, key, start);
-  if (count > limits.preauthDomainPerHour) {
-    return { allowed: false, breached: { key, count, limit: limits.preauthDomainPerHour } };
-  }
-  return { allowed: true, breached: null };
+  // RT3-04: NEVER drops. `thresholdBreached` only decides whether the caller pages an operator.
+  return { allowed: true, thresholdBreached: count > limits.preauthDomainPerHour, key, count, limit: limits.preauthDomainPerHour };
 }
 
 /**

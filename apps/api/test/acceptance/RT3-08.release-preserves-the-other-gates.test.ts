@@ -11,6 +11,17 @@
  * `dispatch`'s `operatorRelease` threading cannot quietly widen the override.
  *
  * VERDICT for this file: BLOCKED. Kept green-as-blocked, in the style of RT-07/A3.
+ *
+ * ---------------------------------------------------------------------------------------------
+ * AMENDMENT (fix round 6A, trust-safety-engineer, migration 0162). The one VULNERABLE case this
+ * file pinned (the file-path echo of RT3-02, `dmarc_result = 'pass'` on a released row with no
+ * operator-release marker) is FIXED in this round the same way `consent_records` was: release no
+ * longer forces `auth.dmarc`, so `dmarc_result` now carries the REAL verdict (`fail`), and a new
+ * `auth_trust_basis` column (named differently from this table's existing `trust_basis` — see
+ * migration 0162's own comment for why) records `'operator_release'` instead. Only that one
+ * assertion changes; every BLOCKED case in this file is untouched, because release still overrides
+ * nothing but the auth gate.
+ * ---------------------------------------------------------------------------------------------
  */
 import { after, before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -105,25 +116,32 @@ describe('RT3-08: what quarantine release does NOT override', () => {
     await t.app.worker.drain();
 
     const request = await t.db.withTenant(shop.id, async (tx) => (await tx.query<{
-      state: string; trust_basis: string; dmarc_result: string;
+      state: string; trust_basis: string; dmarc_result: string; auth_trust_basis: string;
+      released_by_user_id: string | null; released_at: Date | null;
     }>(`SELECT state::text AS state, trust_basis::text AS trust_basis,
-               dmarc_result::text AS dmarc_result
+               dmarc_result::text AS dmarc_result, auth_trust_basis::text AS auth_trust_basis,
+               released_by_user_id, released_at
           FROM file_requests ORDER BY created_at DESC LIMIT 1`)).rows[0]!);
     assert.equal(request.state, 'pending_confirmation',
       'BLOCKED: A3\'s unknown-requester policy is not overridden — no file is shared on a release');
     assert.equal(request.trust_basis, 'unknown',
       'and the schema\'s `file_requests_unknown_never_granted` still has something to bite on');
 
-    // ...but the SAME laundering RT3-02 found in `consent_records` is here too, in the AC-F7
-    // ledger. `file_requests.dmarc_result` carries a CHECK (dmarc_result = 'pass') whose migration
-    // comment reads "a file request that was not DMARC-verified cannot be recorded at all... A
-    // quarantined message never reaches this table", and `dashboard/inbound.ts`'s `ApprovalRow`
-    // repeats it: "Always `pass`: the table's CHECK makes a non-verified request unrepresentable".
-    // A released row is a quarantined message in that table, recorded as `pass`, with no
-    // operator-release column beside it.
-    assert.equal(request.dmarc_result, 'pass',
-      'VULNERABLE (RT3-02, second table): the AC-F7 ledger records `pass` for a message the auth '
-      + 'gate refused, and the row carries no operator-release marker of its own');
+    // FIX (fix round 6A, migration 0162): the SAME laundering RT3-02 found in `consent_records`
+    // was here too, in the AC-F7 ledger — `file_requests.dmarc_result` used to be forced to
+    // `pass` on a release, against a column whose migration comment says "a file request that was
+    // not DMARC-verified cannot be recorded at all... a quarantined message never reaches this
+    // table". It no longer is: `dmarc_result` now carries the REAL verdict, and the SEPARATE
+    // `auth_trust_basis` column (named differently from this table's own `trust_basis`, which
+    // already means something else — see migration 0162) is what makes an `operator_release` row
+    // representable, with the actor and timestamp recorded alongside it.
+    assert.equal(request.dmarc_result, 'fail',
+      'FIX: the AC-F7 ledger records the REAL verdict for a message the auth gate refused, never '
+      + 'a forged pass');
+    assert.equal(request.auth_trust_basis, 'operator_release',
+      'FIX: the row carries its own trust-basis marker, distinct from `dmarc_result`');
+    assert.ok(request.released_by_user_id && request.released_at,
+      'FIX: the releasing operator and timestamp are recorded on the row itself');
   });
 
   it('BLOCKED: a second release of the same row is an idempotent no-op, not a second dispatch', async () => {

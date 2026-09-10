@@ -183,12 +183,19 @@ export const envSchema = z.object({
    *  legitimate senders, so its default must be generous enough not to throttle a tenant's own
    *  varied readership sharing a common webmail domain. */
   RATE_LIMIT_DOMAIN_TENANT: int(200),
-  /** Code-review-2 must-fix 2 (`docs/review/26-code-review-2.md`): `checkPreAuthRate`'s coarse,
-   *  FIXED-HOUR ceiling on ALL pre-auth traffic for a (claimed domain, tenant) pair — no
-   *  exemption for a claimed `dmarc=pass` any more (cheaply forgeable, see that function's doc
-   *  comment). Default 200 = 10× `RATE_LIMIT_SENDER`'s default (20): well above any one
-   *  legitimate domain's normal per-hour volume, so ordinary traffic never feels it; the accepted
-   *  tradeoff is that a domain flooded above 10× a normal sender's volume is also degraded. */
+  /**
+   * `checkPreAuthRate`'s coarse, FIXED-HOUR counter on ALL pre-auth traffic for a (claimed
+   * domain, tenant) pair — no exemption for a claimed `dmarc=pass` (cheaply forgeable, see that
+   * function's doc comment). Default 200 = 10× `RATE_LIMIT_SENDER`'s default (20).
+   *
+   * RT3-04 (fix round 6A, `docs/review/28-red-team-pass3.md`): this is now an ALERT THRESHOLD,
+   * not a drop ceiling — crossing it raises `inbound.preauth_volume_high` (paging an operator);
+   * nothing at this stage is dropped any more. The variable name and default are kept unchanged
+   * (a rename was the other option the finding named; this repo chose to keep the name and
+   * document the meaning change here, in the one place `docs/30-runbook.md` says is the source of
+   * truth for every value) — see `rateGate.ts`'s `checkPreAuthRate` and `pipeline.ts` stage ①.5
+   * for the full reasoning.
+   */
   RATE_PREAUTH_DOMAIN_PER_HOUR: int(200),
   /** RT-04: a per-tenant, per-window ceiling on how many `inbound_quarantine`/`audit_log` rows
    *  an unauthenticated (quarantine-path) flood may write before further hits are folded into

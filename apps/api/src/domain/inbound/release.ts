@@ -14,8 +14,16 @@
  *
  *   - It is not silent. Every release writes its own audit row (`inbound.quarantine_released`)
  *     AND permanently marks every subscriber/consent/file-request row it produces
- *     (`trustBasis: 'operator_release'`, `actorUserId`) — distinguishable from a genuine
- *     DMARC-verified pass forever, exactly as the brief requires.
+ *     (`trustBasis`/`authTrustBasis: 'operator_release'`, `actorUserId`, `releasedAt`) —
+ *     distinguishable from a genuine DMARC-verified pass forever, exactly as the brief requires.
+ *     RT3-02 (AI red team, pass 3, `docs/review/28-red-team-pass3.md`) FOUND THIS CLAIM FALSE: an
+ *     earlier version of this file forced `auth.dmarc = 'pass'` before dispatch, and that forced
+ *     value — not a marker — was what reached `consent_records.request_dmarc` and
+ *     `file_requests.dmarc_result`, both of which had no trust-basis column at all. The fix
+ *     (migrations 0161/0162): this file no longer touches `auth.dmarc` — the message's REAL
+ *     verdict reaches every handler unmodified — and `trust_basis`/`auth_trust_basis` on those two
+ *     tables is the ONLY thing that makes a released row's evidence CHECK pass. See
+ *     `domain/consent/records.ts` and `domain/files/request.ts` for where it is set.
  *   - It overrides ONE gate, never the others. Tenant resolution, the rate gate, token lookup,
  *     the B2/RT-07 sender-binding check, and A3's confirm-unknown policy all run AGAIN, in full,
  *     completely unmodified — see the numbered steps below. An unknown file requester released
@@ -46,9 +54,14 @@
  *      with `operatorRelease` set. Every handler's OWN token lookup, sender-binding and A3 logic
  *      runs unmodified — this file never calls `handleSubscribe`/`handleFileRequest`/etc. itself.
  *
- * THE ONLY OVERRIDE is stage ② (the auth gate), and it is not even re-evaluated: the message's
- * `auth.dmarc` is forced to `'pass'` on an IN-MEMORY COPY before dispatch. `inbound_messages.dmarc`
- * itself is never mutated — the historical record of what the gate actually saw is untouched.
+ * THE ONLY OVERRIDE is stage ② (the auth gate), and it is not even re-evaluated: the message is
+ * dispatched with its auth verdict UNCHANGED — `evaluateAuthGate` is simply never called again for
+ * it. RT3-02's fix (see above): this file used to also force `auth.dmarc = 'pass'` on an in-memory
+ * copy, which is what leaked the override into `consent_records`/`file_requests` as if it were a
+ * real pass. It does not any more — the real (possibly `fail`) verdict is what every downstream
+ * handler sees and records; `trust_basis`/`auth_trust_basis = 'operator_release'` is what makes
+ * that representable. `inbound_messages.dmarc` itself was never mutated either way — the
+ * historical record of what the gate actually saw has always been untouched.
  *
  * CONCURRENCY AND FAILURE, stated plainly. The release marker is claimed with a compare-and-set
  * (`markQuarantineReleased`'s `WHERE released_at IS NULL AND dismissed_at IS NULL`) AFTER the rate
@@ -125,19 +138,19 @@ export async function releaseQuarantine(
   if (!resolution.ok || resolution.tenant.id !== tenantId) return { kind: 'address_no_longer_resolves' };
   const tenant = resolution.tenant;
 
-  // The ONLY override: an in-memory copy with `dmarc` forced to `pass`. `inbound_messages.dmarc`
-  // is never written to — see the module header.
-  const overriddenMessage = { ...message, auth: { ...message.auth, dmarc: 'pass' as const } };
+  // RT3-02 fix: NO override of `auth` at all any more — the message's REAL verdict (whatever
+  // quarantined it) is what reaches the rate gate and dispatch below. `inbound_messages.dmarc` was
+  // never written to either way — see the module header.
 
   // ---- 4. Rate gate, RE-RUN on the SAME scopes ordinary traffic uses -------------------------
   const rate = await db.withSystem((tx) => checkRate(tx, {
-    senderEmail: overriddenMessage.fromAddress, tenantId: tenant.id,
+    senderEmail: message.fromAddress, tenantId: tenant.id,
     fileId: resolution.slot.kind === 'file' ? resolution.slot.token : null,
   }, config.rate, at));
   if (!rate.allowed) {
     await db.withSystem((tx) => audit(tx, {
       tenantId: tenant.id, action: 'inbound.rate_limited', decision: 'dropped', actorType: 'user',
-      actorUserId, actorEmail, dmarcResult: 'pass', inboundMessageId: message.id,
+      actorUserId, actorEmail, dmarcResult: message.auth.dmarc, inboundMessageId: message.id,
       detail: {
         breached: rate.breached.map((b) => ({ scope: b.name, count: b.count, limit: b.limit })),
         releaseAttempt: true, quarantineId,
@@ -153,7 +166,7 @@ export async function releaseQuarantine(
     if (claimed) {
       await audit(tx, {
         tenantId: tenant.id, action: 'inbound.quarantine_released', decision: 'accepted',
-        actorType: 'user', actorUserId, actorEmail, dmarcResult: 'pass',
+        actorType: 'user', actorUserId, actorEmail, dmarcResult: message.auth.dmarc,
         inboundMessageId: message.id, trustBasis: 'operator_release',
         detail: { quarantineId, originalReason: quarantine.reason },
       });
@@ -170,11 +183,11 @@ export async function releaseQuarantine(
 
   // ---- 5. Classify + dispatch. Token lookup, sender-binding and A3 are entirely inside these
   // handlers, untouched — this file never calls them directly. ---------------------------------
-  const body = overriddenMessage.strippedText ?? overriddenMessage.textBody ?? '';
+  const body = message.strippedText ?? message.textBody ?? '';
   const intent = classify(resolution.slot, body);
   const detail = await dispatch(
     { db, queue, clock, logger: pipeline.logger, config },
-    { tenant, intent, message: overriddenMessage, body, at, operatorRelease: { actorUserId } },
+    { tenant, intent, message, body, at, operatorRelease: { actorUserId } },
   );
 
   return { kind: 'released', intent: intentLabel(intent), detail };
@@ -206,4 +219,94 @@ export async function dismissQuarantine(
     return now?.releasedAt ? { kind: 'already_released' } : { kind: 'already_dismissed' };
   }
   return { kind: 'dismissed' };
+}
+
+// ---------------------------------------------------------------------------------------------
+// RT3-03 (AI red team, pass 3) / critic §7(a)6, S-3 gap 3: bulk release.
+//
+// "Log in as the customer and curl one id at a time" does not survive the failure it was built
+// for (a wrong `MAILGUN_INBOUND_AUTHSERV_ID` quarantining EVERY message for hours or days). This
+// is the bulk form: release every row in a window that the diagnostic already says WOULD have
+// passed the auth gate (`would_have_been = 'pass'`), optionally narrowed to one claimed sender
+// domain, capped, and — same as a single release — EACH ROW is individually loaded, re-checked
+// and audited by `releaseQuarantine` itself. Bulk changes nothing about what a release overrides:
+// it is the single-release path called in a loop, never a second code path with its own rules.
+// ---------------------------------------------------------------------------------------------
+
+/** Hard cap on one bulk-release call — a deliberate ceiling, not a pagination default: the whole
+ *  point of S-3 gap 3 is a bring-up mistake affecting up to a day's traffic, and an operator who
+ *  needs more than this many releases in one call almost certainly has a bigger problem than the
+ *  UI should paper over silently. */
+export const BULK_RELEASE_CAP = 200;
+
+export type BulkReleaseInput = {
+  tenantId: string; actorUserId: string; actorEmail: string; at: Date;
+  /** How far back to look, in hours — same unit as the diagnostic endpoint's own `hours` query
+   *  param, so an operator reads one number off `GET /api/inbound/diagnostics` and reuses it. */
+  windowHours: number;
+  /** Optional: narrow to one claimed sender domain (case-insensitive). `null`/omitted releases
+   *  every eligible row in the window regardless of domain. */
+  senderDomain?: string | null;
+};
+
+export type BulkReleaseRow = { quarantineId: string; outcome: ReleaseOutcome };
+
+export type BulkReleaseResult = {
+  /** How many eligible rows were found — may exceed `rows.length` when the cap was hit. */
+  eligible: number;
+  /** Capped by `BULK_RELEASE_CAP`. One entry per row actually attempted, in the order attempted. */
+  rows: BulkReleaseRow[];
+  capped: boolean;
+};
+
+/**
+ * Find every quarantine row in `tenantId`'s window whose bring-up diagnostic says
+ * `would_have_been = 'pass'` (RT3-01/N-2: this is the diagnostic's classification, computed at
+ * quarantine time with the interlock forced ON — it is not itself a trust decision; the release
+ * this function drives still re-runs every other gate exactly like a single release does), that
+ * is not yet released or dismissed, oldest first — so a genuinely stuck backlog drains in arrival
+ * order, not newest-first.
+ */
+async function findBulkReleaseCandidates(
+  db: Db, input: { tenantId: string; since: Date; senderDomain: string | null; limit: number },
+): Promise<string[]> {
+  return db.withTenant(input.tenantId, async (tx) => {
+    const r = await tx.query<{ id: string }>(
+      `SELECT q.id FROM inbound_quarantine q
+         JOIN inbound_messages m ON m.id = q.inbound_message_id
+        WHERE q.tenant_id = $1 AND q.would_have_been = 'pass'
+          AND q.created_at >= $2 AND q.released_at IS NULL AND q.dismissed_at IS NULL
+          AND ($3::text IS NULL OR m.from_domain = $3::citext)
+        ORDER BY q.created_at ASC
+        LIMIT $4`,
+      [input.tenantId, input.since, input.senderDomain, input.limit]);
+    return r.rows.map((row) => row.id);
+  });
+}
+
+export async function bulkReleaseQuarantine(
+  pipeline: PipelineDeps, input: BulkReleaseInput,
+): Promise<BulkReleaseResult> {
+  const { db } = pipeline;
+  const since = new Date(input.at.getTime() - Math.min(Math.max(input.windowHours, 1), 24 * 30) * 3_600_000);
+  const senderDomain = input.senderDomain?.trim().toLowerCase() || null;
+
+  // Ask for one MORE than the cap so `capped` can be computed without a second COUNT query.
+  const candidates = await findBulkReleaseCandidates(
+    db, { tenantId: input.tenantId, since, senderDomain, limit: BULK_RELEASE_CAP + 1 });
+  const capped = candidates.length > BULK_RELEASE_CAP;
+  const attempted = capped ? candidates.slice(0, BULK_RELEASE_CAP) : candidates;
+
+  // Sequential, deliberately: each release re-runs the rate gate on shared scopes (tenant,
+  // sender), and a bulk operator action is not the place to race itself against its own budget.
+  const rows: BulkReleaseRow[] = [];
+  for (const quarantineId of attempted) {
+    const outcome = await releaseQuarantine(pipeline, {
+      tenantId: input.tenantId, quarantineId,
+      actorUserId: input.actorUserId, actorEmail: input.actorEmail, at: input.at,
+    });
+    rows.push({ quarantineId, outcome });
+  }
+
+  return { eligible: candidates.length, rows, capped };
 }

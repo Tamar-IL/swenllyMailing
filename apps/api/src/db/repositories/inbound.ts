@@ -126,19 +126,26 @@ export async function quarantine(
     auth: AuthResults; reason: string;
     diagnostic?: {
       wouldHaveBeen: string; detail: Record<string, unknown>;
-      observedAuthservId: string | null; configuredAuthservId: string;
+      observedAuthservId: string | null;
+      /** RT3-01/N-2 (migration 0160): `null`/`false` together with a null `observedAuthservId`. */
+      observedAuthservIdSource: string | null;
+      observedAuthservHeaderCorroborated: boolean;
+      configuredAuthservId: string;
     } | null;
   },
 ): Promise<void> {
   await tx.query(
     `INSERT INTO inbound_quarantine (inbound_message_id, tenant_id, from_address, dmarc, auth_source,
-        auth_raw, reason, would_have_been, would_have_detail, observed_authserv_id, configured_authserv_id)
-     VALUES ($1,$2,$3::citext,$4::auth_verdict,$5::auth_source,$6,$7,$8,$9::jsonb,$10,$11)
+        auth_raw, reason, would_have_been, would_have_detail, observed_authserv_id,
+        observed_authserv_id_source, observed_authserv_header_corroborated, configured_authserv_id)
+     VALUES ($1,$2,$3::citext,$4::auth_verdict,$5::auth_source,$6,$7,$8,$9::jsonb,$10,$11,$12,$13)
      ON CONFLICT (inbound_message_id) DO NOTHING`,
     [input.inboundMessageId, input.tenantId, input.fromAddress, input.auth.dmarc,
      input.auth.source, input.auth.raw, input.reason,
      input.diagnostic?.wouldHaveBeen ?? null, JSON.stringify(input.diagnostic?.detail ?? {}),
-     input.diagnostic?.observedAuthservId ?? null, input.diagnostic?.configuredAuthservId ?? null]);
+     input.diagnostic?.observedAuthservId ?? null, input.diagnostic?.observedAuthservIdSource ?? null,
+     input.diagnostic?.observedAuthservHeaderCorroborated ?? false,
+     input.diagnostic?.configuredAuthservId ?? null]);
 }
 
 // ---------------------------------------------------------------------------------------------

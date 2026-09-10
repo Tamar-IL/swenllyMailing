@@ -128,9 +128,21 @@ export async function handleFileRequestConfirm(
 
   // The trust basis is UPGRADED before anything is granted. `file_requests_unknown_never_granted`
   // in the schema means a missed upgrade cannot become a silent delivery — it becomes a 23514.
+  //
+  // RT3-02 symmetry (`domain/consent/records.ts#confirmRecord`): a request whose ORIGINAL message
+  // was genuine but whose CONFIRMATION reply is what gets released is upgraded to
+  // `operator_release` here too — `auth_trust_basis` is a per-row fact about the row's evidence,
+  // not about which half arrived first, and it must never regress from an already-released row.
   await tx.query(
-    `UPDATE file_requests SET trust_basis='confirmed' WHERE tenant_id=$1 AND id=$2`,
-    [tenant.id, request.id]);
+    `UPDATE file_requests
+        SET trust_basis = 'confirmed',
+            auth_trust_basis = CASE WHEN $3::boolean THEN 'operator_release'::file_auth_trust_basis
+                                     ELSE auth_trust_basis END,
+            released_by_user_id = COALESCE(released_by_user_id, CASE WHEN $3::boolean THEN $4::uuid END),
+            released_at = COALESCE(released_at, CASE WHEN $3::boolean THEN $5::timestamptz END)
+      WHERE tenant_id=$1 AND id=$2`,
+    [tenant.id, request.id, input.operatorRelease !== null && input.operatorRelease !== undefined,
+     input.operatorRelease?.actorUserId ?? null, at]);
 
   // RT-06 amendment (2026-09-08): this used to ALSO call `addToAllowlist(tenant.id, from, ...)`
   // here — a TENANT-WIDE, non-expiring entry, so "the step never repeats for them" (UX §4.6)

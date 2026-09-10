@@ -52,6 +52,9 @@ function withExtraField(request: RawRequest, name: string, value: string): RawRe
   return { ...request, rawBody: Buffer.concat([body, part, closing]) };
 }
 
+// Fix round 6A (critic C-1 residual (i)): `evaluateAuthGate`'s interlock parameter is now
+// REQUIRED — `true` is passed explicitly below, unchanged from the implicit default this file
+// relied on (this suite tests the RT2-02 completeness rule, orthogonal to the C-1 interlock).
 describe('RT2-02: a field claiming OUR authserv-id is still a sender-written string', () => {
   let t: TestApp; let shop: TestTenant;
 
@@ -68,7 +71,7 @@ describe('RT2-02: a field claiming OUR authserv-id is still a sender-written str
     const auth = readAuthResults(new Map([['authentication-results', forged]]), [], TEST_AUTHSERV_ID);
     assert.notEqual(auth.dmarc, 'pass',
       'the accepted authserv-id is the provider\'s PUBLIC identifier, not a shared secret');
-    assert.equal(evaluateAuthGate(auth, 'shop.co.il').ok, false);
+    assert.equal(evaluateAuthGate(auth, 'shop.co.il', true).ok, false);
   });
 
   it('unit: a pass asserted with no SPF and no DKIM evidence at all is not evidence', () => {

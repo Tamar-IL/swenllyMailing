@@ -60,7 +60,34 @@
  * no longer takes or reads the claimed verdict at all — it is now a coarse, high, FIXED-HOUR
  * ceiling on ALL pre-auth traffic for a (claimed domain, tenant) pair, verified-looking or not.
  * See `rateGate.ts`'s `checkPreAuthRate` doc comment for the full reasoning and the accepted
- * tradeoff (a domain flooded above the ceiling is also degraded — the documented cost).
+ * tradeoff (a domain flooded above the ceiling is also degraded — the documented cost). SUPERSEDED
+ * by the amendment directly below — that tradeoff turned out to be a weapon in THIS market.
+ * ---------------------------------------------------------------------------------------------
+ *
+ * ---------------------------------------------------------------------------------------------
+ * AMENDMENT (fix round 6A, RT3-04, `docs/review/28-red-team-pass3.md`; critic N-1, `docs/review/
+ * 29-critic-final.md`). Stage ①.5 no longer DROPS anything. The previous ceiling was keyed on the
+ * CLAIMED `From` domain — unverified here, and not owned by the attacker — and this product's
+ * whole audience concentrates on a handful of consumer webmail domains (PRD §2), so 201 forged
+ * messages naming `gmail.com` bought every genuine reader at that domain a one-hour, silent,
+ * total inbound outage: no subscribes, no confirmations, no unsubscribes (D5), no file requests.
+ * It was also invisible on the owner's own self-test screen (RT2-04 excludes `stage: 'pre_auth'`
+ * rows from that narration, correctly, to stop a spoof painting "blocked" — but the same exclusion
+ * hid a REAL outage once this stage started dropping genuine traffic too).
+ *
+ * `checkPreAuthRate` still counts every pre-auth message on the identical key — an attacker with
+ * no valid signature is still the cheapest traffic on the platform and must not go unmetered — but
+ * crossing `RATE_PREAUTH_DOMAIN_PER_HOUR` now only raises the `inbound.preauth_volume_high` alert
+ * (one new class, additive) with the SAME window-dedupe every other alert uses. The message
+ * proceeds to stage ② exactly like any other: a forged message still quarantines there (or is
+ * refused earlier at stage ① if unresolvable) — nothing about the AUTH outcome changes, only
+ * whether an over-threshold DOMAIN gets to silence real mail. RT-04's original forensic-growth
+ * concern (an unmetered flood of noise) is closed elsewhere and does not need a drop here either:
+ * RT2-07's quarantine ceiling already bounds the DASHBOARD anomaly (never the forensic write —
+ * AC-I2 requires it complete), and `purge_after` bounds retention. Innocent-traffic guarantee this
+ * now holds: 1,000 forged messages naming a domain cannot lock a genuine reader at that domain out
+ * of subscribing, confirming, or unsubscribing even once — see `RT3-04.preauth-ceiling-domain-
+ * lockout.test.ts`'s amended cases.
  * ---------------------------------------------------------------------------------------------
  */
 import type { Db } from '../../db/pool.ts';
@@ -146,32 +173,21 @@ export async function processInbound(deps: PipelineDeps, inboundMessageId: strin
   const tenant = resolution.tenant;
   const tenantLog = log.child({ tenantId: tenant.id });
 
-  // ---- ①.5 PRE-AUTH METER (RT-04; must-fix 2 superseded RT2-03) --------------------------
+  // ---- ①.5 PRE-AUTH METER (RT-04; must-fix 2 superseded RT2-03; RT3-04 removed the drop) ---
   // Still before the auth gate, still on the SYSTEM pool — this does not trust the message any
-  // more than the tenant resolve above did. It exists ONLY to give the refusal path a cost. Fix
-  // round 5 (code-review-2 must-fix 2): NO exemption on a claimed `dmarc=pass` any more — that
-  // verdict is cheaply forgeable (see `rateGate.ts`'s `checkPreAuthRate` doc comment) and the
-  // exemption let a forged full-shape claim spend this budget for free, at any volume. This is
-  // now a single coarse, high, fixed-hour ceiling on ALL pre-auth traffic for the claimed domain.
+  // more than the tenant resolve above did. RT3-04 (fix round 6A): this stage COUNTS only, never
+  // drops — see the file header's amendment for the full reasoning. Crossing the threshold pages
+  // an operator; the message still proceeds to the real auth gate below either way.
   const preAuth = await db.withSystem((tx) => checkPreAuthRate(
     tx, { senderDomain: message.fromDomain, tenantId: tenant.id },
     config.rate, at));
-  if (!preAuth.allowed) {
-    await db.withSystem(async (tx) => {
-      await setInboundState(tx, inboundMessageId, { status: 'dropped', tenantId: tenant.id });
-      await audit(tx, {
-        tenantId: tenant.id, action: 'inbound.rate_limited', decision: 'dropped', actorType: 'inbound',
-        actorEmail: message.fromAddress, dmarcResult: message.auth.dmarc, inboundMessageId,
-        detail: { stage: 'pre_auth', scope: preAuth.breached?.key, count: preAuth.breached?.count },
-      });
-      await raiseAnomaly(tx, {
-        tenantId: tenant.id, kind: 'inbound.rate_limited',
-        scopeKey: preAuth.breached?.key ?? 'unknown', severity: 'warn',
-        detail: { stage: 'pre_auth' },
-      }, at);
-    });
-    tenantLog.warn({ stage: 'pre_auth' }, 'inbound.rate_limited');
-    return { kind: 'rate_limited', scopes: ['pre_auth_domain'] };
+  if (preAuth.thresholdBreached) {
+    await db.withSystem((tx) => raiseOperatorAlert(tx, deps.queue, {
+      class: 'inbound.preauth_volume_high', tenantId: tenant.id,
+      subject: `pre-auth inbound volume for one claimed domain crossed ${preAuth.limit}/hour`,
+      detail: { key: preAuth.key, count: preAuth.count, threshold: preAuth.limit },
+    }, at, config.alertWindowSeconds));
+    tenantLog.warn({ stage: 'pre_auth', count: preAuth.count }, 'inbound.preauth_volume_high');
   }
 
   // ---- ② AUTH GATE ----------------------------------------------------------------------

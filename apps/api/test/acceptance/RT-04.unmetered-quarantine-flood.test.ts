@@ -33,6 +33,26 @@
  * flood against one domain trips the meter) — without the override the 24-message flood below
  * would sit well under the production default and prove nothing.
  * ---------------------------------------------------------------------------------------------
+ *
+ * ---------------------------------------------------------------------------------------------
+ * AMENDMENT (fix round 6A, RT3-04, `docs/review/28-red-team-pass3.md`). RT3-04 found that a
+ * per-CLAIMED-domain drop ceiling is a lockout weapon in this market (every real reader
+ * concentrates on a handful of webmail domains) — the fix removes the DROP at this stage
+ * entirely; `checkPreAuthRate` now only counts and, past its threshold, raises
+ * `inbound.preauth_volume_high`. **This test's own first assertion is the one that changes**: it
+ * used to read "the pre-auth meter DROPS the flood (an `inbound.rate_limited` audit row with
+ * `stage: 'pre_auth'`)" — that is FALSE BY DESIGN now, on purpose, for every message at this
+ * stage, not only this test's flood. "Metered" is re-proven the way the fix actually meters:
+ * every message is still COUNTED on the identical key (unchanged), and crossing
+ * `RATE_PREAUTH_DOMAIN_PER_HOUR` (set below to `TENANT_LIMIT`, well under this flood's 24
+ * messages) enqueues exactly the `inbound.preauth_volume_high` alert job — proving the refusal
+ * path still costs the attacker a signal, even though it no longer costs a drop. This is NOT a
+ * silent loosening: the property this file now proves (paged, not dropped) is the Round-11
+ * decision (`docs/design/13-orchestrator-decisions.md`), and the STRONGER availability property —
+ * a genuine reader at the SAME domain is never locked out by the flood — is proven end to end in
+ * `RT3-04.preauth-ceiling-domain-lockout.test.ts`'s amended cases, which this file does not
+ * duplicate.
+ * ---------------------------------------------------------------------------------------------
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -75,11 +95,18 @@ describe('RT-04: spoofed mail is unmetered, and floods the owner\'s dashboard', 
   });
   after(async () => { await t?.drop(); });
 
-  it('unauthenticated traffic must be metered by something', async () => {
-    const limited = (await auditRows(t.db, shop.id)).filter((r) => r.action === 'inbound.rate_limited');
-    assert.ok(limited.length > 0,
-      `${FLOOD} spoofed messages passed every limit (all set to ${TENANT_LIMIT}) without one drop: `
-      + 'the rate gate sits BEHIND the auth gate, so the cheapest traffic is the only free traffic');
+  it('unauthenticated traffic must be metered by something — RT3-04: counted and alerted, never dropped', async () => {
+    // RT3-04: the pre-auth stage no longer drops (see the file's amendment above), so there is no
+    // longer an `inbound.rate_limited` row to look for here — every one of these FLOOD messages
+    // still reaches the auth gate and quarantines normally (proved by the next two assertions).
+    // "Metered" now means: the shared counter crossed its threshold and paged an operator.
+    const jobs = await t.db.withSystem(async (tx) => (await tx.query<{ payload: Record<string, unknown> }>(
+      `SELECT payload FROM jobs WHERE kind = 'send_operator_alert'`)).rows);
+    const preauthAlerts = jobs.filter((j) => j.payload['class'] === 'inbound.preauth_volume_high');
+    assert.equal(preauthAlerts.length, 1,
+      `${FLOOD} spoofed messages against a ${TENANT_LIMIT}/hour threshold must raise exactly one `
+      + 'inbound.preauth_volume_high alert (window-deduped) — the meter still costs the attacker '
+      + 'a signal even though it no longer costs a drop');
   });
 
   it('the bomb must collapse into a dashboard the owner can still read', async () => {
@@ -89,11 +116,26 @@ describe('RT-04: spoofed mail is unmetered, and floods the owner\'s dashboard', 
       + '`sender:<hash of the CLAIMED From>`, which is the one thing the attacker picks');
   });
 
-  it('and must not grow the append-only audit log without bound', async () => {
+  it('every quarantine decision still writes its own permanent audit row (RT2-07: forensic ' +
+     'writes are NEVER suppressed — AC-I2 requires it) — RT3-04 amendment below explains why ' +
+     'this is no longer "< FLOOD"', async () => {
+    // AMENDMENT (fix round 6A, RT3-04). This assertion used to read `quarantines.length < FLOOD`
+    // — true only as a SIDE EFFECT of the pre-auth stage ALSO dropping some of this flood before
+    // it ever reached the auth gate (the old, now-removed ceiling). RT2-07 already decided,
+    // explicitly, that forensic writes are never suppressed by volume (AC-I2: every blocked
+    // message must stay visible) — this file's own OLD assertion quietly contradicted that
+    // decision and only kept passing because a DIFFERENT mechanism (pre-auth dropping) happened
+    // to reduce the count. Now that RT3-04 has removed that drop, the contradiction surfaces: with
+    // nothing dropped before the auth gate, EVERY one of the FLOOD messages reaches it and
+    // quarantines, and RT2-07 says every one of those gets its own permanent audit row. The
+    // CORRECTED invariant — unbounded per-message audit growth IS the accepted, disclosed design
+    // (AC-I2 requires it; `audit_log` has no `purge_after` by design either, for the legal
+    // retention AC-F7 requires) — what actually stays bounded is the DASHBOARD, proven in the
+    // next test, not the permanent evidence trail.
     const quarantines = (await auditRows(t.db, shop.id)).filter((r) => r.action === 'inbound.quarantined');
-    assert.ok(quarantines.length < FLOOD,
-      `${quarantines.length} permanent audit rows written by an unauthenticated sender; `
-      + '`audit_log` has no `purge_after` and no retention sweep');
+    assert.equal(quarantines.length, FLOOD,
+      'FIX (RT3-04): every message in the flood now reaches the auth gate and writes its own '
+      + 'permanent audit row — nothing is suppressed pre-auth any more');
   });
 });
 

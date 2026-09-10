@@ -65,18 +65,28 @@ export async function listInbound(tx: Tx, limit = 100): Promise<InboundRow[]> {
   return r.rows.map(toInbound);
 }
 
-export type QuarantineRow = InboundRow & { reason: string; quarantinedAt: string };
+/**
+ * RT3-03 (AI red team, pass 3): `id` stays `inbound_messages.id` for backward compatibility with
+ * every other consumer of `InboundRow` (the "all" tab reuses the same shape) — `quarantineId` is
+ * the NEW, additive field, and it is `inbound_quarantine.id`, the id `POST
+ * /api/inbound/quarantine/:id/release|dismiss` actually resolves. Before this field existed, the
+ * only id a client could read off this row (`id`) was the WRONG one for those two routes — every
+ * such call was a 404, for every row, always (RT3-03). See `docs/32-api.md` §8 for the documented
+ * contract: release/dismiss take `quarantineId`, never `id`.
+ */
+export type QuarantineRow = InboundRow & { quarantineId: string; reason: string; quarantinedAt: string };
 
 export async function listQuarantine(tx: Tx, limit = 100): Promise<QuarantineRow[]> {
-  const r = await tx.query<RawInbound & { reason: string; created_at: Date }>(
+  const r = await tx.query<RawInbound & { quarantine_id: string; reason: string; created_at: Date }>(
     `SELECT m.id, m.received_at, m.from_address::text AS from_address, m.recipient, m.subject,
             m.intent, m.status::text AS status, m.dmarc::text AS dmarc, m.purged_at,
-            q.reason, q.created_at
+            q.id AS quarantine_id, q.reason, q.created_at
        FROM inbound_quarantine q
        JOIN inbound_messages m ON m.id = q.inbound_message_id
       ORDER BY q.created_at DESC LIMIT $1`, [Math.min(Math.max(limit, 1), 500)]);
   return r.rows.map((row) => ({
-    ...toInbound(row), reason: row.reason, quarantinedAt: row.created_at.toISOString(),
+    ...toInbound(row), quarantineId: row.quarantine_id, reason: row.reason,
+    quarantinedAt: row.created_at.toISOString(),
   }));
 }
 
@@ -113,15 +123,53 @@ export async function readInboundFootnote(
 // authenticate) this backend task is not the place to make silently. Flagged for the founder.
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * RT3-01 (AI red team, pass 3) / critic N-2: per-id provenance, never a bare string list an
+ * operator could mistake for a recommendation. `source` names the channel
+ * (`domain/inbound/diagnostics.ts#AuthservIdSource`); `messageCount` and `distinctSenderDomains`
+ * let an operator tell "one message from one domain" from "a campaign"; `headerCorroborated` is
+ * true only when EVERY `provider_field` message carrying this id was also accompanied by an
+ * agreeing header — false (the common case while it has never happened even once) is the N-2
+ * alarm: a field-only pass with no corroborating header ever is exactly the shape this codebase
+ * cannot otherwise tell apart from a sender who copied the field verbatim.
+ */
+export type AuthservIdProvenance = {
+  authservId: string;
+  source: 'provider_field' | 'provider_header';
+  messageCount: number;
+  distinctSenderDomains: number;
+  headerCorroborated: boolean;
+};
+
+/** The untrusted mirror of `AuthservIdProvenance`, for ids read back out of REJECTED sender text —
+ *  never a `headerCorroborated` field, because "corroboration" is meaningless for a claim this
+ *  codebase never trusted in the first place. */
+export type ClaimedAuthservId = {
+  authservId: string;
+  messageCount: number;
+  distinctSenderDomains: number;
+};
+
 export type QuarantineDiagnosticSummary = {
   windowHours: number;
   total: number;
   /** Keyed by `WouldHaveBeen | 'unknown'` — `'unknown'` covers rows from before this feature
    *  shipped, which carry no diagnostic at all. */
   counts: Record<string, number>;
-  /** Distinct authserv-ids observed on quarantined messages in the window — compare against
-   *  `configuredAuthservId` before trusting `MAILGUN_INBOUND_AUTHSERV_ID` in production. */
-  observedAuthservIds: string[];
+  /**
+   * RT3-01/N-2 fix: PROVIDER-SOURCED ids only (`observed_authserv_id_source` in
+   * `('provider_field','provider_header')`) — the only channel corroborated by a checkable claim
+   * of origin. Compare against `configuredAuthservId` before trusting
+   * `MAILGUN_INBOUND_AUTHSERV_ID` in production; even then, see `docs/30-runbook.md` §2 step 4 for
+   * the live verification this list cannot substitute for.
+   */
+  observedAuthservIds: AuthservIdProvenance[];
+  /**
+   * RT3-01/N-2: ids read back out of a REJECTED, sender-authored claim — an unauthenticated
+   * stranger's own header text, verbatim. Never provider evidence. The runbook says explicitly
+   * never to configure `MAILGUN_INBOUND_AUTHSERV_ID` from a value in this bucket.
+   */
+  claimedBySendersUntrusted: ClaimedAuthservId[];
   configuredAuthservId: string;
 };
 
@@ -133,10 +181,23 @@ export async function summarizeQuarantineDiagnostics(
   const counted = await tx.query<{ would_have_been: string | null; n: string }>(
     `SELECT would_have_been, count(*)::text AS n FROM inbound_quarantine
       WHERE created_at >= $1 GROUP BY would_have_been`, [since]);
-  const authservIds = await tx.query<{ observed_authserv_id: string }>(
-    `SELECT DISTINCT observed_authserv_id FROM inbound_quarantine
-      WHERE created_at >= $1 AND observed_authserv_id IS NOT NULL
-      ORDER BY observed_authserv_id`, [since]);
+
+  // RT3-01/N-2: grouped by (id, source) — the DISTINCT sender-domain count and the "was a header
+  // EVER seen alongside this id" alarm both need the underlying messages, not just the id string.
+  const provenance = await tx.query<{
+    observed_authserv_id: string; observed_authserv_id_source: string;
+    n: string; domains: string; corroborated: boolean;
+  }>(
+    `SELECT q.observed_authserv_id, q.observed_authserv_id_source,
+            count(*)::text AS n,
+            count(DISTINCT m.from_domain)::text AS domains,
+            bool_and(q.observed_authserv_header_corroborated
+                     OR q.observed_authserv_id_source <> 'provider_field') AS corroborated
+       FROM inbound_quarantine q
+       JOIN inbound_messages m ON m.id = q.inbound_message_id
+      WHERE q.created_at >= $1 AND q.observed_authserv_id IS NOT NULL
+      GROUP BY q.observed_authserv_id, q.observed_authserv_id_source
+      ORDER BY q.observed_authserv_id_source, q.observed_authserv_id`, [since]);
 
   const counts: Record<string, number> = {};
   let total = 0;
@@ -146,11 +207,27 @@ export async function summarizeQuarantineDiagnostics(
     total += n;
   }
 
-  return {
-    windowHours, total, counts,
-    observedAuthservIds: authservIds.rows.map((r) => r.observed_authserv_id),
-    configuredAuthservId,
-  };
+  const observedAuthservIds: AuthservIdProvenance[] = [];
+  const claimedBySendersUntrusted: ClaimedAuthservId[] = [];
+  for (const row of provenance.rows) {
+    if (row.observed_authserv_id_source === 'sender_claimed') {
+      claimedBySendersUntrusted.push({
+        authservId: row.observed_authserv_id,
+        messageCount: Number(row.n), distinctSenderDomains: Number(row.domains),
+      });
+    } else {
+      observedAuthservIds.push({
+        authservId: row.observed_authserv_id,
+        source: row.observed_authserv_id_source as 'provider_field' | 'provider_header',
+        messageCount: Number(row.n), distinctSenderDomains: Number(row.domains),
+        // `bool_and` above is vacuously true for `provider_header` rows (the OR short-circuits) —
+        // corroboration by a header is only a meaningful question for a `provider_field` reading.
+        headerCorroborated: row.observed_authserv_id_source === 'provider_field' && row.corroborated,
+      });
+    }
+  }
+
+  return { windowHours, total, counts, observedAuthservIds, claimedBySendersUntrusted, configuredAuthservId };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -163,19 +240,32 @@ export type ApprovalRow = {
   requesterEmail: string;
   fileId: string;
   fileName: string;
-  /** Always `pass`: the table's CHECK makes a non-verified request unrepresentable (AC-I2/AC-F3). */
+  /**
+   * RT3-02 (AI red team, pass 3): NOT always `pass` any more. The table's CHECK
+   * (`file_requests_dmarc_result_check`, migration 0162) still makes a non-verified request
+   * unrepresentable UNLESS `authTrustBasis === 'operator_release'` — an operator-released row
+   * carries its REAL dmarc result (e.g. `fail`) here, never a laundered `pass`.
+   */
   dmarc: string;
   trustBasis: string;
+  /** RT3-02: `'dmarc_verified'` (the ordinary path) or `'operator_release'` — migration 0162's
+   *  `auth_trust_basis`. Render this, not the `dmarc` column alone, as the AC-F7 ledger's
+   *  verification badge: an `operator_release` row is an audited override, never a DMARC pass. */
+  authTrustBasis: 'dmarc_verified' | 'operator_release';
+  releasedByUserId: string | null;
+  releasedAt: string | null;
 };
 
 export async function listApprovals(tx: Tx, limit = 100): Promise<ApprovalRow[]> {
   const r = await tx.query<{
     id: string; created_at: Date; requester_email: string; file_id: string; file_name: string;
-    dmarc_result: string; trust_basis: string;
+    dmarc_result: string; trust_basis: string; auth_trust_basis: string;
+    released_by_user_id: string | null; released_at: Date | null;
   }>(
     `SELECT r.id, r.created_at, r.requester_email::text AS requester_email, r.file_id,
             f.name AS file_name, r.dmarc_result::text AS dmarc_result,
-            r.trust_basis::text AS trust_basis
+            r.trust_basis::text AS trust_basis, r.auth_trust_basis::text AS auth_trust_basis,
+            r.released_by_user_id, r.released_at
        FROM file_requests r
        JOIN files f ON f.tenant_id = r.tenant_id AND f.id = r.file_id
       WHERE r.state = 'pending_confirmation' AND r.trust_basis = 'unknown'
@@ -188,6 +278,9 @@ export async function listApprovals(tx: Tx, limit = 100): Promise<ApprovalRow[]>
     fileName: row.file_name,
     dmarc: row.dmarc_result,
     trustBasis: row.trust_basis,
+    authTrustBasis: row.auth_trust_basis as ApprovalRow['authTrustBasis'],
+    releasedByUserId: row.released_by_user_id,
+    releasedAt: row.released_at?.toISOString() ?? null,
   }));
 }
 

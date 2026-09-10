@@ -283,7 +283,9 @@ export function readAuthResults(
           source: 'none', raw: `${fieldReading.raw}\n${headerReading.raw}`, ambiguous: true,
         };
       }
-      return { ...fieldReading, source: 'field', ambiguous: ambiguousHeader };
+      // RT3-01/N-2: the field and a same-id header agreeing is exactly the corroboration the
+      // bring-up diagnostic needs to distinguish from a field-only reading — see `ports/types.ts`.
+      return { ...fieldReading, source: 'field', ambiguous: ambiguousHeader, headerCorroborated: true };
     }
     if (fieldReading) return { ...fieldReading, source: 'field', ambiguous: false };
     if (headerReading) return { ...headerReading, source: 'header', ambiguous: ambiguousHeader };

@@ -198,3 +198,14 @@ runbook counted a full-shape forgery as evidence it was safe to flip (N-2) and t
 observed-id list was attacker-writable (RT3-01). (4) Quarantine release was recorded closed and was
 **unreachable** (RT3-03) and **laundered a DMARC failure into legal proof** (RT3-02). (5) The perfection
 round has had **no QA gate** (N-3). Fix round 6 + a QA pass over the perfection round follow.
+
+## 2026-09-10 — Fix round 6 merged (6A trust-safety · 6B backend · 6C devops). All RT3 regressions green.
+Interlock opening criterion replaced by the forged-message experiment; the diagnostic separates
+provider-sourced ids (with counts, sender-domain spread, header corroboration) from sender-claimed
+text; `evaluateAuthGate`'s interlock argument is required and arch-tested. Release stores the *real*
+DMARC verdict with `trust_basis='operator_release'` (0161/0162) and is reachable — ids come from the
+list endpoint, bulk release capped at 200. **Pre-auth dropping removed** (count + alert only).
+Quota under an advisory lock; alert sink required when any provider is live; two operator CLIs
+(`tenant-settings.ts`); restore drill (found two real restore bugs) + restored-DB isolation test;
+`ROLE=worker` boot phase; CI run end to end over a real TCP Postgres. Remaining before QA: the
+release UI.

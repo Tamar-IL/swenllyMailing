@@ -3,7 +3,7 @@
  * week-one production failure is silent, has no signal, and has no recovery path."
  *
  * This module answers the SIGNAL half (`domain/inbound/release.ts` and
- * `domain/inbound/diagnostics.ts` answer the RECOVERY half). Seven anomaly classes, every one
+ * `domain/inbound/diagnostics.ts` answer the RECOVERY half). Eight anomaly classes, every one
  * raised through this one chokepoint, so "one alert per (class, tenant, window), never a storm"
  * is a property this module guarantees rather than something every call site has to reimplement:
  *
@@ -12,6 +12,13 @@
  *   - inbound.authresults_unverified_volume — quarantines are piling up BECAUSE the C-1 interlock
  *                                              is off — the exact silent failure S-3 names, not a
  *                                              generic flood (`pipeline.ts` stage ②)
+ *   - inbound.preauth_volume_high           — fix round 6A, RT3-04: a (claimed domain, tenant)
+ *                                              pair's PRE-AUTH message volume crossed
+ *                                              `RATE_PREAUTH_DOMAIN_PER_HOUR` this hour
+ *                                              (`pipeline.ts` stage ①.5, via `checkPreAuthRate`'s
+ *                                              count). This stage no longer DROPS anything — this
+ *                                              alert is now the only signal a flood at this stage
+ *                                              produces, so it must not be optional in practice.
  *   - inbound.rate_ceiling_reached          — the platform-wide rate-gate circuit breaker tripped
  *                                              (`pipeline.ts` stage ③)
  *   - provider.permanent_error              — an adapter gave up on a lane for good (`jobs/worker.ts`)
@@ -51,6 +58,9 @@ import type { Queue } from '../../jobs/queue.ts';
 export type AlertClass =
   | 'inbound.quarantine_rate_high'
   | 'inbound.authresults_unverified_volume'
+  /** RT3-04 (fix round 6A): added additively, per `CLAUDE.md`'s ownership split — trust-safety
+   *  may add this one member; every other change to this file/enum is backend-owned. */
+  | 'inbound.preauth_volume_high'
   | 'inbound.rate_ceiling_reached'
   // Stage ①.5 (RT3-04, `docs/design/13-orchestrator-decisions.md` Round 11): once the pre-auth
   // ceiling stops DROPPING mail and keeps only counting it (trust-safety's fix, `domain/inbound/
@@ -60,7 +70,6 @@ export type AlertClass =
   // in fix round 6B so that whichever engineer's `raiseOperatorAlert*` call lands second is a
   // no-op merge, not a rename. Not yet raised from anywhere — `ALERT_PREAUTH_VOLUME_THRESHOLD`
   // below is the config seam for the caller trust-safety wires into `domain/inbound/pipeline.ts`.
-  | 'inbound.preauth_volume_high'
   | 'provider.permanent_error'
   | 'canary.failed'
   | 'jobs.reaper_reclaimed'

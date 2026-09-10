@@ -40,6 +40,26 @@
  * must-fix-2 gap; (3) the cap applies platform-wide to any (domain, tenant) pair, not only to
  * `dmarc=fail` traffic as the original attack shape assumed.
  * ---------------------------------------------------------------------------------------------
+ *
+ * ---------------------------------------------------------------------------------------------
+ * AMENDMENT 3 (fix round 6A, RT3-04, `docs/review/28-red-team-pass3.md`). AMENDMENT 2's own
+ * "accepted tradeoff" — a flooded domain is degraded for everyone at it, including genuine
+ * readers, until the window rolls over — turned out to be exactly what RT3-04 exploited: 201
+ * forged `gmail.com` messages bought a one-hour, unauthenticated, TOTAL outage for a tenant's
+ * whole list in this market's actual audience shape. **Stage ①.5 no longer drops ANYTHING.**
+ * `checkPreAuthRate` still counts every message on the identical key with the identical "no
+ * exemption on a claimed pass" rule THIS file exists to pin — that half of both amendments above
+ * is UNCHANGED and still true — but crossing `RATE_PREAUTH_DOMAIN_PER_HOUR` now raises
+ * `inbound.preauth_volume_high` (an operator page) instead of dropping the message. The
+ * `must-fix 2` block below is REWRITTEN, not loosened: it used to prove the ceiling drops a
+ * flood (reading `inbound.rate_limited` rows, which no longer exist at this stage at all); it now
+ * proves the SAME no-exemption counting property directly off `rate_counters` (the mechanism
+ * RT3-04's own regression test also reads), plus the alert. The "below the ceiling" block's own
+ * property — genuine traffic is never affected — is STRENGTHENED by this round, not weakened: it
+ * is now true regardless of volume, not only below the ceiling; see
+ * `RT3-04.preauth-ceiling-domain-lockout.test.ts` for the innocent-traffic case at full,
+ * above-ceiling scale.
+ * ---------------------------------------------------------------------------------------------
  */
 import { after, before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -50,6 +70,7 @@ import {
 import { deliverInbound, postInbound } from '../helpers/inbound.ts';
 import { subscribers, auditRows } from '../helpers/assertAudit.ts';
 import { scenarios } from '../../src/adapters/fakes/scenarios.ts';
+import { hashEmail } from '../../src/lib/ids.ts';
 import type { RawRequest } from '../../src/ports/types.ts';
 
 /** The domain under test. Nobody in these tests owns it, and the flood never authenticates as it. */
@@ -142,14 +163,20 @@ describe('RT2-03 / must-fix 2: the pre-auth meter is a coarse ceiling on ALL cla
       assert.ok(clusterIsUp(), 'the PostgreSQL cluster must be running');
       t = await createTestApp({
         label: 'rt2-03-forged-flood',
-        env: { RATE_PREAUTH_DOMAIN_PER_HOUR: String(CEILING) },
+        // The interlock is left OFF (the shipped default) so these forged-full-shape messages
+        // are actually refused at the REAL auth gate downstream, matching production — with the
+        // test harness's own default (`INBOUND_AUTHRESULTS_VERIFIED: 'true'`), a full-shape
+        // forgery is the documented, accepted RT2-02 residual and would be ACCEPTED as an
+        // unverifiable pass instead, which is a different property than this block tests.
+        env: { RATE_PREAUTH_DOMAIN_PER_HOUR: String(CEILING), INBOUND_AUTHRESULTS_VERIFIED: 'false' },
       });
       shop = await createTenant(t.db, 'shop');
     });
     after(async () => { await t?.drop(); });
 
     it('every message in the flood claims a pass via the forged field, and the meter counts ' +
-       'ALL of them — the ceiling trips regardless of the claimed verdict', async () => {
+       'ALL of them — RT3-04: it no longer drops, but the count still has NO exemption for the ' +
+       'claimed verdict, and crossing it still pages an operator', async () => {
       for (let i = 0; i <= CEILING; i++) {
         const request = withExtraField(
           t.inbound.buildRequest({
@@ -161,14 +188,77 @@ describe('RT2-03 / must-fix 2: the pre-auth meter is a coarse ceiling on ALL cla
       }
       await t.app.worker.drain();
 
+      // The property must-fix 2 fixed: NO exemption for a claimed pass, proved directly off the
+      // shared counter (the same mechanism RT3-04's own regression test reads) rather than off a
+      // drop that no longer happens. Every one of the CEILING+1 forged-full-shape messages above
+      // bumped this one counter — under the OLD (superseded) exemption this count would be 0 no
+      // matter how large the flood, because every message here claims dmarc=pass.
+      const counterKey = `preauth:domain:${hashEmail(TARGET_DOMAIN)}|tenant:${shop.id}`;
+      const count = await t.db.withSystem(async (tx) => (await tx.query<{ count: number }>(
+        `SELECT count FROM rate_counters WHERE scope_key = $1`, [counterKey])).rows[0]?.count);
+      assert.equal(count, CEILING + 1,
+        'every forged-full-shape message must be counted, with no exemption for its claimed pass');
+
+      // RT3-04: crossing the threshold now pages an operator instead of dropping the message —
+      // the refusal path still costs the attacker a signal.
+      const jobs = await t.db.withSystem(async (tx) => (await tx.query<{ payload: Record<string, unknown> }>(
+        `SELECT payload FROM jobs WHERE kind = 'send_operator_alert'`)).rows);
+      assert.ok(jobs.some((j) => j.payload['class'] === 'inbound.preauth_volume_high'
+        && (j.payload['detail'] as Record<string, unknown> | undefined)?.['count'] === CEILING + 1),
+        'crossing RATE_PREAUTH_DOMAIN_PER_HOUR must raise inbound.preauth_volume_high');
+
+      // And — the property that did NOT exist before RT3-04 — none of this dropped a single
+      // message: every forged-full-shape message in the flood still reached the AUTH GATE and
+      // quarantined normally (it claims dmarc=pass but was never DMARC-verified — the interlock
+      // and/or the header-corroboration rule refuse it downstream), never `inbound.rate_limited`.
       const rateLimited = (await auditRows(t.db, shop.id))
         .filter((r) => r.action === 'inbound.rate_limited');
-      assert.ok(rateLimited.length >= 1,
-        'expected at least one message in the (CEILING+1)-message flood to be rate-limited at pre-auth — ' +
-        'under the old exemption this list would be EMPTY no matter how large the flood, because every ' +
-        'message here claims dmarc=pass');
-      assert.ok(rateLimited.some((r) => r.detail?.['stage'] === 'pre_auth'),
-        'and it must be the PRE-AUTH stage that caught it, not the auth gate downstream');
+      assert.deepEqual(rateLimited, [],
+        'RT3-04: stage ①.5 no longer writes inbound.rate_limited at all — nothing here is dropped');
+      const quarantined = (await auditRows(t.db, shop.id))
+        .filter((r) => r.action === 'inbound.quarantined');
+      assert.equal(quarantined.length, CEILING + 1,
+        'every message in the flood reached and was refused by the auth gate, none was dropped pre-auth');
+    });
+  });
+
+  // RT3-04's own innocent-traffic case (Round 11 decision): a flood past the ceiling at a domain
+  // must never lock out a genuine reader at that SAME domain — the property AMENDMENT 3 above
+  // trades the old "flooded domain is also degraded" tradeoff away for. Full end-to-end coverage
+  // (subscribe, unsubscribe, file request, the forensic-growth bound) lives in
+  // `RT3-04.preauth-ceiling-domain-lockout.test.ts`; this is the narrow case scoped to THIS file's
+  // own forged-full-shape flood shape, so a reader of must-fix 2's own test file sees the
+  // guarantee stated next to the mechanism it depends on.
+  describe('RT3-04: past the ceiling, a genuine reader at the SAME domain is still served', () => {
+    let t: TestApp; let shop: TestTenant;
+    const CEILING = 5;
+
+    before(async () => {
+      assert.ok(clusterIsUp(), 'the PostgreSQL cluster must be running');
+      t = await createTestApp({
+        label: 'rt2-03-rt3-04-innocent-past-ceiling',
+        env: { RATE_PREAUTH_DOMAIN_PER_HOUR: String(CEILING) },
+      });
+      shop = await createTenant(t.db, 'shop');
+    });
+    after(async () => { await t?.drop(); });
+
+    it('a genuine, DMARC-verified reader is subscribed even after the ceiling was crossed by a flood', async () => {
+      for (let i = 0; i <= CEILING + 3; i++) {
+        await deliverInbound(t, {
+          to: shop.address('+subscribe'), from: `burner-${i}@${TARGET_DOMAIN}`, body: 'הצטרפות',
+          messageId: `<rt2-03-lockout-${i}@attacker.example>`, scenario: scenarios.dmarcFail(),
+        });
+      }
+      t.outbound.reset();
+      await deliverInbound(t, {
+        to: shop.address('+subscribe'), from: REAL_READER, body: 'הצטרפות',
+        messageId: '<rt2-03-genuine-past-ceiling@reader.co.il>',
+      });
+      const rows = (await subscribers(t.db, shop.id)).filter((r) => r.email === REAL_READER);
+      assert.equal(rows.length, 1,
+        'RT3-04: a genuine reader at a flooded domain is no longer sacrificed to the ceiling');
+      assert.equal(t.outbound.sent.length, 1, 'and still receives the double-opt-in confirmation');
     });
   });
 });

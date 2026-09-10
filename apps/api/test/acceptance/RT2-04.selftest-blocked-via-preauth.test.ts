@@ -25,6 +25,20 @@
  * The rule this asserts: no unauthenticated row may decide what the self-test says, whatever
  * table it lives in. `dmarc = 'pass'` is a filter the message query has and the decision query
  * does not.
+ *
+ * ---------------------------------------------------------------------------------------------
+ * AMENDMENT (fix round 6A, RT3-04, `docs/review/28-red-team-pass3.md`). Stage ①.5 no longer
+ * writes an `inbound.rate_limited` audit row AT ALL — it counts and, past a threshold, alerts,
+ * but it never drops (see `pipeline.ts` stage ①.5 and `rateGate.ts`'s `checkPreAuthRate`). So the
+ * SPECIFIC exploit this file names — a claimed-From row poisoning the self-test's `actor_email`
+ * filter, and the same flood dropping the owner's genuine message — is now closed at the SOURCE:
+ * there is no pre-auth-stage `inbound.rate_limited` row for any query to read, and the owner's
+ * genuine message is never at risk of being dropped by this stage regardless of flood size. Both
+ * assertions below still hold, and are KEPT as a regression pin (not weakened, not removed):
+ * `selfTest.ts`'s own `stage: 'pre_auth'` exclusion is now belt-and-suspenders rather than the
+ * only thing standing between an attacker and a poisoned screen, and this file is what would
+ * catch a future regression that reintroduces pre-auth drops without restoring that filter.
+ * ---------------------------------------------------------------------------------------------
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';

@@ -36,6 +36,18 @@ export type AuthResults = {
    * has been downgraded away from `pass` for this reason.
    */
   incomplete?: boolean;
+  /**
+   * RT3-01 (AI red team, pass 3) / critic N-2: true only when the TRUSTED field reading (`source
+   * === 'field'`, our own authserv-id matched) was corroborated by an agreeing
+   * `Authentication-Results` HEADER also present on the same message — RFC 8601's normal shape.
+   * Optional so every existing construction site is unaffected; never true when `source` is not
+   * `'field'`. `domain/inbound/diagnostics.ts` reads it to flag "field-only, no corroborating
+   * header ever" as an explicit alarm rather than a silent, unqualified `pass` count — the one
+   * channel this codebase cannot otherwise tell a genuine provider stamp from a sender who
+   * copied the shape (see `authGate.ts`'s C-1 interlock doc comment for why that gap cannot be
+   * closed by this flag alone).
+   */
+  headerCorroborated?: boolean;
 };
 
 export type Header = { name: string; value: string };

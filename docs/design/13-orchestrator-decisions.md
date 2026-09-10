@@ -177,6 +177,29 @@ reader, sent AFTER the attack, still works.
 | **RT2-08** | RT-07's sender-binding fix exempted `source: 'one_click'` (no `From` to check) — correct for the STATE CHANGE, but the same forwarded token, presented at `POST /u/:slug/:token` instead of a mail reply, still caused the platform to MAIL the ack to the token's owner: a third-party message an unauthenticated stranger caused. | `handleUnsubscribe` no longer enqueues `unsubscribe_ack` when `source === 'one_click'`. The state change stays accepted under E3 (RFC 8058 needs it; the failure direction is "less mail"); a single-use token was considered and rejected as not cheap (the token is long-lived by design across every broadcast footer, a token-lifecycle change, not a local one). | The recipient's own mail provider already reports the unsubscribe succeeded (that is what RFC 8058 is for); the ack's only other content — the "הצטרפות" re-join instruction — belongs to the path a human actually used. No mail is sent to anyone as a result of an unauthenticated POST. | `RT2-08.unsub-token-oneclick-bypass.test.ts`: the mail path (a genuine `+unsub-` reply) is untouched — still refuses a sender mismatch exactly as RT-07 left it. |
 | **RT2-09** | Every production guard (`PROVIDER_SCENARIO`, the two webhook path secrets, `SESSION_SECRET`, RT-01's own `MAILGUN_INBOUND_AUTHSERV_ID` requirement) was gated on `NODE_ENV === 'production'`, which defaults to `'development'` — a live Mailgun deployment that never set `NODE_ENV` booted with the guessable default authserv-id, dev path secrets, and an active `PROVIDER_SCENARIO` feeding whichever port `composition.ts`'s mixed fake/live topology left fake. | `config.ts`: (1) refuses to boot when `NODE_ENV` is unset (checked against the RAW env, not the schema default) AND any provider is live OR `APP_BASE_URL` is non-loopback, naming exactly what made the config "real" in the error; (2) `PROVIDER_SCENARIO` next to any live provider is now refused regardless of `NODE_ENV`, not just in production. | Liveness is now inferred from what the process is actually configured to talk to (`LIVE_MODES`, already used elsewhere in this file), not from a label a deployer can forget to set — the exact rule the file already stated for itself. | New config tests (`config.test.ts`): a loopback `APP_BASE_URL` with every provider fake and no `NODE_ENV` set still boots fine (the ordinary local dev loop is unaffected); `PROVIDER_SCENARIO` alongside every-provider-fake still works in any `NODE_ENV`. |
 
+> **AMENDMENT (fix round 5, then fix round 6A — critic N-1, `docs/review/29-critic-final.md`; RT3-04,
+> `docs/review/28-red-team-pass3.md`).** The **RT2-03** row above is stale on two counts, both now
+> corrected on the record rather than left to outlive their evidence (the exact failure this note
+> exists to avoid repeating):
+>
+> 1. **Fix round 5 (code-review-2 must-fix 2) removed the "claimed `dmarc=pass` is exempt" design
+>    this row describes.** `authResults.ts`'s own RT2-02 residual made that exemption forgeable for
+>    a few dozen extra characters under the shipped default, so `checkPreAuthRate` became a single
+>    coarse, high, fixed-hour ceiling on ALL pre-auth traffic for a (claimed domain, tenant) pair,
+>    with no exemption — see `rateGate.ts`'s own amendment history. `progress.md` never recorded
+>    this correction at the time (critic N-1's finding).
+> 2. **Fix round 6A (RT3-04) removed the DROP that fix round 5's ceiling still performed.** A
+>    per-claimed-domain drop ceiling is a lockout weapon in a market whose whole audience
+>    concentrates on a handful of consumer webmail domains: 201 forged `gmail.com` messages bought
+>    a one-hour, unauthenticated, total inbound outage for a tenant's real readers. Stage ①.5 now
+>    only COUNTS (still with no exemption — that half of fix round 5 stands) and, past
+>    `RATE_PREAUTH_DOMAIN_PER_HOUR`, raises the `inbound.preauth_volume_high` alert; it never drops
+>    a message. **RT2-04's row above is unaffected in its own right** — its fix (excluding
+>    `stage: 'pre_auth'` rows from the self-test narration) is now belt-and-suspenders rather than
+>    load-bearing, since stage ①.5 no longer writes an `inbound.rate_limited` row at all — but the
+>    exclusion is kept as the regression pin for a future reversion. See `pipeline.ts` stage ①.5,
+>    `rateGate.ts`'s `checkPreAuthRate`, and Round 11's RT3-04 row below for the full reasoning.
+
 **Also corrected in this pass, with full disclosure in the test file itself (CLAUDE.md §3's
 self-improving loop, the same resolution `docs/lessons.md`'s RT-08 row already established once):**
 `RT-02.slug-suffix-hijack.test.ts`'s "bare beats dash regardless of registration order" case

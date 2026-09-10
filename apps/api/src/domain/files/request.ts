@@ -111,12 +111,18 @@ export async function handleFileRequest(
   }
 
   // ---- (3) RECORD THE DECISION AND HAND OFF TO THE DELIVERY JOB ------------------------------
+  // RT3-02 (AI red team, pass 3), migration 0162: `dmarc_result` is now the message's REAL verdict
+  // even on a release (`release.ts` no longer forces `pass`) — `auth_trust_basis` is what makes a
+  // non-`pass` value representable, never a rewritten `dmarc_result`.
   const request = await tx.query<{ id: string }>(
     `INSERT INTO file_requests (tenant_id, file_id, token_id, requester_email, inbound_message_id,
-        dmarc_result, trust_basis, state)
-     VALUES ($1,$2,$3,$4::citext,$5,$6::auth_verdict,$7::requester_trust,'pending_confirmation')
+        dmarc_result, trust_basis, state, auth_trust_basis, released_by_user_id, released_at)
+     VALUES ($1,$2,$3,$4::citext,$5,$6::auth_verdict,$7::requester_trust,'pending_confirmation',
+             $8::file_auth_trust_basis,$9,$10)
      RETURNING id`,
-    [tenant.id, file.id, token.id, requester, input.inboundMessageId, input.dmarc, trust]);
+    [tenant.id, file.id, token.id, requester, input.inboundMessageId, input.dmarc, trust,
+     input.operatorRelease ? 'operator_release' : 'dmarc_verified',
+     input.operatorRelease?.actorUserId ?? null, input.operatorRelease ? at : null]);
   const fileRequestId = request.rows[0]!.id;
 
   await audit(tx, {
@@ -209,10 +215,14 @@ async function requestConfirmation(
   const confirmToken = mintToken();
   const created = await tx.query<{ id: string }>(
     `INSERT INTO file_requests (tenant_id, file_id, token_id, requester_email, inbound_message_id,
-        dmarc_result, trust_basis, state, confirm_token)
-     VALUES ($1,$2,$3,$4::citext,$5,$6::auth_verdict,'unknown','pending_confirmation',$7)
+        dmarc_result, trust_basis, state, confirm_token, auth_trust_basis, released_by_user_id,
+        released_at)
+     VALUES ($1,$2,$3,$4::citext,$5,$6::auth_verdict,'unknown','pending_confirmation',$7,
+             $8::file_auth_trust_basis,$9,$10)
      RETURNING id`,
-    [tenant.id, file.id, tokenId, requester, input.inboundMessageId, input.dmarc, confirmToken]);
+    [tenant.id, file.id, tokenId, requester, input.inboundMessageId, input.dmarc, confirmToken,
+     input.operatorRelease ? 'operator_release' : 'dmarc_verified',
+     input.operatorRelease?.actorUserId ?? null, input.operatorRelease ? at : null]);
   const fileRequestId = created.rows[0]!.id;
 
   await enqueueMail(tx, queue, {

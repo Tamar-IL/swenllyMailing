@@ -209,3 +209,14 @@ Quota under an advisory lock; alert sink required when any provider is live; two
 (`tenant-settings.ts`); restore drill (found two real restore bugs) + restored-DB isolation test;
 `ROLE=worker` boot phase; CI run end to end over a real TCP Postgres. Remaining before QA: the
 release UI.
+
+## 2026-09-10 — Release UI, QA gate 2 (PASS, 2 defects), and polish merged. **1,182/1,182 · 37 migrations · boot check web+worker green · 0 leaks.**
+QA-2 drove every perfection-round surface over real HTTP (HMAC re-derived independently; alert dedupe
+across a real restart; S3 bytes round-tripped upload→attachment with Hebrew names; runbook §2 step 4
+followed as an operator and found executable). Its two defects — a zombie tenant on a failed
+provisioning (High) and a certificate blind to a release while PENDING (Medium) — are closed
+(0181/0182, resumable provisioning under the advisory lock). Polish: disposition persisted on the
+quarantine row (0180), `releasedBy` resolved through a tenant-membership-scoped `users` read policy,
+`trustBasis` rendered in the file ledger and approvals (a released row's stored DMARC can read `pass`,
+so the old code would have shown a green badge for an audited override). Open, by design: the
+same-domain bulk-release vs per-domain tenant rate-scope tension QA noted (runbook note pending).

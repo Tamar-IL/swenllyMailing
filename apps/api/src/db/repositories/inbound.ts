@@ -115,17 +115,92 @@ export async function loadInbound(tx: Tx, id: string): Promise<InboundRow | null
 /**
  * AC-I2. A quarantined message produces zero side effects: this row, one audit row and one
  * anomaly row are the ONLY things that happen. No mail is sent to the purported sender.
+ *
+ * S-3, item 1: `diagnostic` is optional only so every existing call site (and every fixture that
+ * calls this directly) is unaffected — `pipeline.ts`'s one real call site always passes it.
  */
 export async function quarantine(
   tx: Tx,
-  input: { inboundMessageId: string; tenantId: string | null; fromAddress: string | null; auth: AuthResults; reason: string },
+  input: {
+    inboundMessageId: string; tenantId: string | null; fromAddress: string | null;
+    auth: AuthResults; reason: string;
+    diagnostic?: {
+      wouldHaveBeen: string; detail: Record<string, unknown>;
+      observedAuthservId: string | null; configuredAuthservId: string;
+    } | null;
+  },
 ): Promise<void> {
   await tx.query(
-    `INSERT INTO inbound_quarantine (inbound_message_id, tenant_id, from_address, dmarc, auth_source, auth_raw, reason)
-     VALUES ($1,$2,$3::citext,$4::auth_verdict,$5::auth_source,$6,$7)
+    `INSERT INTO inbound_quarantine (inbound_message_id, tenant_id, from_address, dmarc, auth_source,
+        auth_raw, reason, would_have_been, would_have_detail, observed_authserv_id, configured_authserv_id)
+     VALUES ($1,$2,$3::citext,$4::auth_verdict,$5::auth_source,$6,$7,$8,$9::jsonb,$10,$11)
      ON CONFLICT (inbound_message_id) DO NOTHING`,
     [input.inboundMessageId, input.tenantId, input.fromAddress, input.auth.dmarc,
-     input.auth.source, input.auth.raw, input.reason]);
+     input.auth.source, input.auth.raw, input.reason,
+     input.diagnostic?.wouldHaveBeen ?? null, JSON.stringify(input.diagnostic?.detail ?? {}),
+     input.diagnostic?.observedAuthservId ?? null, input.diagnostic?.configuredAuthservId ?? null]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// S-3, item 2: quarantine release/dismiss (`domain/inbound/release.ts`). Both run on whichever
+// pool the caller passes — the HTTP route always uses `ctx.tenant()`, so the `tenant_isolation`
+// policy on `inbound_quarantine` is what makes a cross-tenant id simply not found, the same
+// AC-D2 property every other resource route relies on.
+// ---------------------------------------------------------------------------------------------
+
+export type QuarantineDisposition = {
+  id: string;
+  inboundMessageId: string;
+  tenantId: string | null;
+  reason: string;
+  releasedAt: Date | null;
+  dismissedAt: Date | null;
+};
+
+export async function findQuarantineById(tx: Tx, quarantineId: string): Promise<QuarantineDisposition | null> {
+  const r = await tx.query<{
+    id: string; inbound_message_id: string; tenant_id: string | null; reason: string;
+    released_at: Date | null; dismissed_at: Date | null;
+  }>(
+    `SELECT id, inbound_message_id, tenant_id, reason, released_at, dismissed_at
+       FROM inbound_quarantine WHERE id = $1`, [quarantineId]);
+  const row = r.rows[0];
+  if (!row) return null;
+  return {
+    id: row.id, inboundMessageId: row.inbound_message_id, tenantId: row.tenant_id,
+    reason: row.reason, releasedAt: row.released_at, dismissedAt: row.dismissed_at,
+  };
+}
+
+/** `true` only when THIS call won the compare-and-set — the same race discipline `confirmRecord`
+ *  (M3) and `handleUnsubscribe`'s status UPDATE already apply: the WHERE clause decides a race
+ *  between two concurrent release/dismiss calls, not a read beforehand. */
+export async function markQuarantineReleased(
+  tx: Tx, quarantineId: string, actorUserId: string, at: Date,
+): Promise<boolean> {
+  const r = await tx.query(
+    `UPDATE inbound_quarantine SET released_at = $2, released_by = $3
+      WHERE id = $1 AND released_at IS NULL AND dismissed_at IS NULL`,
+    [quarantineId, at, actorUserId]);
+  return (r.rowCount ?? 0) > 0;
+}
+
+export async function markQuarantineDismissed(
+  tx: Tx, quarantineId: string, actorUserId: string, at: Date,
+): Promise<boolean> {
+  const r = await tx.query(
+    `UPDATE inbound_quarantine SET dismissed_at = $2, dismissed_by = $3
+      WHERE id = $1 AND released_at IS NULL AND dismissed_at IS NULL`,
+    [quarantineId, at, actorUserId]);
+  return (r.rowCount ?? 0) > 0;
+}
+
+/** `true` when the raw body has been nulled by the A4 TTL purge (`purge_expired_raw_inbound`) —
+ *  the release path's 409 gate ("requires the raw body to still exist"). */
+export async function isRawBodyPurged(tx: Tx, inboundMessageId: string): Promise<boolean> {
+  const r = await tx.query<{ purged_at: Date | null }>(
+    `SELECT purged_at FROM inbound_messages WHERE id = $1`, [inboundMessageId]);
+  return r.rows[0]?.purged_at != null;
 }
 
 /**

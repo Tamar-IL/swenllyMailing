@@ -80,6 +80,14 @@ export type SubscribeInput = {
   consentRetentionYears: number;
   /** 'address' means `+subscribe@`; 'keyword' means the bare catch-all read a keyword. */
   source: 'address' | 'keyword';
+  /**
+   * S-3, item 2 (`domain/inbound/release.ts`): set only when this call is an operator's
+   * quarantine release, never by the ordinary pipeline. Recorded on the consent/audit rows this
+   * call produces (`trustBasis: 'operator_release'`, `actorUserId`) so a released subscribe is
+   * distinguishable from a genuine DMARC-verified one forever — never on the ones that merely
+   * observe an already-decided state (`already_active`, `suppressed`), which create nothing new.
+   */
+  operatorRelease?: { actorUserId: string } | null;
 };
 
 export type SubscribeOutcome =
@@ -198,6 +206,8 @@ export async function handleSubscribe(
     tenantId: tenant.id, action: 'subscribe.requested', decision: 'accepted', actorType: 'inbound',
     actorEmail: email, dmarcResult: input.dmarc, subscriberId: subscriber.id,
     inboundMessageId: input.inboundMessageId,
+    ...(input.operatorRelease
+      ? { trustBasis: 'operator_release', actorUserId: input.operatorRelease.actorUserId } : {}),
     detail: { source: input.source, consentMode: tenant.consentMode, isTest },
   });
 
@@ -209,7 +219,10 @@ export async function handleSubscribe(
     await audit(tx, {
       tenantId: tenant.id, action: 'subscribe.confirmed', decision: 'granted', actorType: 'inbound',
       actorEmail: email, dmarcResult: input.dmarc, subscriberId: subscriber.id,
-      inboundMessageId: input.inboundMessageId, detail: { mode: 'single_opt_in' },
+      inboundMessageId: input.inboundMessageId,
+      ...(input.operatorRelease
+        ? { trustBasis: 'operator_release', actorUserId: input.operatorRelease.actorUserId } : {}),
+      detail: { mode: 'single_opt_in' },
     });
     await enqueueMail(tx, queue, {
       templateId: 'welcome', to: email, tenantId: tenant.id, replyTo: { kind: 'owner' },

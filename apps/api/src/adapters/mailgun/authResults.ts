@@ -119,86 +119,22 @@
  * ---------------------------------------------------------------------------------------------
  */
 import type { AuthResults, Header, Verdict } from '../../ports/types.ts';
+import {
+  parseAuthenticationResults, toVerdict, type ParsedAuthenticationResults,
+} from '../../lib/authResultsGrammar.ts';
 
-/** RFC 8601 result keywords we recognise. Anything else parses to `unparseable`. */
-const VERDICTS: ReadonlySet<string> = new Set(['pass', 'fail', 'softfail', 'neutral', 'none', 'temperror', 'permerror', 'policy']);
-
-const toVerdict = (raw: string | undefined): Verdict => {
-  if (raw === undefined) return 'absent';
-  const v = raw.trim().toLowerCase();
-  if (v === 'pass') return 'pass';
-  if (v === 'fail') return 'fail';
-  if (v === 'softfail') return 'softfail';
-  if (v === 'neutral') return 'neutral';
-  if (v === 'none') return 'none';
-  // temperror / permerror / policy / anything unknown: NOT a pass, and not silently a fail
-  // either — `unparseable` is its own verdict so the quarantine record says what we saw.
-  return VERDICTS.has(v) ? 'unparseable' : 'unparseable';
-};
+// Re-exported for every existing import site (`domain/inbound/diagnostics.ts` imports the grammar
+// directly from `lib/` instead — see that file's header — but nothing here changed for THIS
+// module's own callers): the grammar moved to `lib/authResultsGrammar.ts` (S-3, pure relocation,
+// no behavior change) so a `domain/**` module could reuse it without crossing the adapters
+// boundary (architecture §2). This file keeps every TRUST decision — the authserv-id check, which
+// verdicts get downgraded, what counts as a complete shape — unchanged and in place.
+export { parseAuthenticationResults, type ParsedAuthenticationResults };
 
 /** RT-01: a verdict this file cannot tie to a checkable authserv-id may never read as a `pass` —
  *  that is exactly the shape of the attack. A non-pass verdict is kept as-is: downgrading can
  *  only make the fail-closed gate MORE restrictive, never less. */
 const downgradeUnverifiedPass = (v: Verdict): Verdict => (v === 'pass' ? 'unparseable' : v);
-
-export type ParsedAuthenticationResults = {
-  authservId: string | null;
-  spf: Verdict;
-  dkim: Verdict;
-  dmarc: Verdict;
-  dmarcFromDomain: string | null;
-};
-
-/** Strip RFC 5322 comments — `dmarc=pass (p=none) header.from=x` — without touching quotes. */
-function stripComments(s: string): string {
-  let depth = 0;
-  let out = '';
-  for (const ch of s) {
-    if (ch === '(') depth++;
-    else if (ch === ')') { if (depth > 0) depth--; }
-    else if (depth === 0) out += ch;
-  }
-  return out;
-}
-
-/**
- * Parse one `Authentication-Results` VALUE (the part after the header name).
- * Shape: `authserv-id [version] ; method=result [ptype.property=value ...] ; ...`
- */
-export function parseAuthenticationResults(value: string): ParsedAuthenticationResults {
-  const clauses = stripComments(value).split(';').map((c) => c.trim()).filter((c) => c.length > 0);
-  const idClause = clauses.shift() ?? '';
-  // `mx.mailgun.org 1` -> `mx.mailgun.org`. An empty or whitespace-only id is not an id.
-  const authservId = idClause.split(/\s+/)[0]?.toLowerCase() || null;
-
-  const result: ParsedAuthenticationResults = {
-    authservId, spf: 'absent', dkim: 'absent', dmarc: 'absent', dmarcFromDomain: null,
-  };
-
-  for (const clause of clauses) {
-    const tokens = clause.split(/\s+/).filter((t) => t.length > 0);
-    const first = tokens[0];
-    if (!first) continue;
-    const eq = first.indexOf('=');
-    if (eq <= 0) continue;
-    const method = first.slice(0, eq).toLowerCase();
-    const verdict = toVerdict(first.slice(eq + 1));
-
-    if (method === 'spf') result.spf = verdict;
-    else if (method === 'dkim') result.dkim = verdict;
-    else if (method === 'dmarc') {
-      result.dmarc = verdict;
-      for (const token of tokens.slice(1)) {
-        const [k, ...rest] = token.split('=');
-        if (k?.toLowerCase() === 'header.from' && rest.length > 0) {
-          result.dmarcFromDomain = rest.join('=').replace(/^"|"$/g, '').trim().toLowerCase() || null;
-        }
-      }
-    }
-  }
-
-  return result;
-}
 
 const absent = (raw: string | null = null): AuthResults => ({
   spf: 'absent', dkim: 'absent', dmarc: 'absent', dmarcFromDomain: null, source: 'none', raw, ambiguous: false,

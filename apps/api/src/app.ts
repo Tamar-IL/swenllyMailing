@@ -39,6 +39,8 @@ import { registerWebapp } from './http/routes/webapp.ts';
 import { sendDashboardMailHandler } from './jobs/handlers/sendDashboardMail.ts';
 import { sendOwnerDigestHandler } from './jobs/handlers/digest.ts';
 import { scheduleOwnerDigests } from './domain/digest/schedule.ts';
+import { sendOperatorAlertHandler } from './jobs/handlers/sendOperatorAlert.ts';
+import { postOperatorWebhookHandler } from './jobs/handlers/postOperatorWebhook.ts';
 import type { PipelineDeps } from './domain/inbound/pipeline.ts';
 import { hostname } from 'node:os';
 import { resolve } from 'node:path';
@@ -98,6 +100,9 @@ export function createApp(options: CreateAppOptions): App {
       pendingSubscriberTtlDays: config.limits.pendingSubscriberTtlDays,
       consentRetentionYears: config.limits.consentRetentionYears,
       authresultsVerified: config.inbound.authresultsVerified,
+      authservId: config.inbound.authservId,
+      alertQuarantineRateThreshold: config.alerts.quarantineRateThreshold,
+      alertWindowSeconds: config.alerts.windowSeconds,
     },
   };
 
@@ -176,6 +181,19 @@ export function createApp(options: CreateAppOptions): App {
       throughputFloorKBps: config.canary.throughputFloorKBps,
       fetch: createDefaultCanaryFetch(config.canary.fetchProxyUrl),
     }),
+    // S-3 (`docs/review/25-critic.md`): operator alerting. Both handlers are always registered —
+    // `sendOperatorAlertHandler` writes the audit row unconditionally and only SENDS when
+    // `operatorEmail`/`webhookConfigured` says so, and `post_operator_webhook` simply never gets
+    // enqueued when no webhook URL is configured (see that handler for why it is its own job).
+    send_operator_alert: sendOperatorAlertHandler({
+      db, queue, outboundMail: ports.outboundMail, platformMailDomain: config.platformMailDomain,
+      operatorEmail: config.alerts.operatorEmail, webhookConfigured: config.alerts.webhookUrl !== null,
+    }),
+    ...(config.alerts.webhookUrl && config.alerts.webhookSecret ? {
+      post_operator_webhook: postOperatorWebhookHandler({
+        webhookUrl: config.alerts.webhookUrl, webhookSecret: config.alerts.webhookSecret,
+      }),
+    } : {}),
   };
 
   const worker = createWorker({
@@ -205,6 +223,8 @@ export function createApp(options: CreateAppOptions): App {
     // sweep does not.
     canaryIntervalMs: config.canary.intervalMs,
     canaryKinds: ['lane_canary'],
+    // S-3: reaper/tick-failure alerting — see `jobs/worker.ts`'s `alerts` option doc comment.
+    alerts: { windowSeconds: config.alerts.windowSeconds },
   });
 
   const http = createServer({
@@ -228,7 +248,7 @@ export function createApp(options: CreateAppOptions): App {
   // The dashboard API. Every entry comes from the manifest, which is what makes the AC-D2
   // isolation test table-driven and what makes `test/arch/routes.test.ts` able to fail the build
   // on a route registered anywhere else (architecture §5, §8).
-  registerRoutes(http, { config, db, clock, logger, queue, ports, lanes, compose }, API_ROUTES);
+  registerRoutes(http, { config, db, clock, logger, queue, ports, lanes, compose, pipeline }, API_ROUTES);
 
   return {
     config, db, ports, clock, logger, queue, worker, http, pipeline, lanes, compose,

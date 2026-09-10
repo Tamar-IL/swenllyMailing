@@ -28,6 +28,9 @@ async function main(): Promise<void> {
   }
 
   const logger = createLogger({ level: config.logLevel, base: { role: config.role, env: config.env } });
+  // S-3: non-fatal boot-time observations (e.g. no operator alerting configured in production) —
+  // logged loudly, never a reason to refuse to start. See config.ts's `productionWarnings`.
+  for (const warning of config.warnings) logger.warn({ warning }, 'config.warning');
   const clock = systemClock;
   const db = createDb({ appUrl: config.db.appUrl, systemUrl: config.db.systemUrl });
   const ports = buildPorts({ config, clock });

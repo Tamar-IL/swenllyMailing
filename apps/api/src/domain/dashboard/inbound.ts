@@ -101,6 +101,59 @@ export async function readInboundFootnote(
 }
 
 // ---------------------------------------------------------------------------------------------
+// S-3, item 1: the observe-only bring-up diagnostic (`domain/inbound/diagnostics.ts` computes it
+// at quarantine time; this reads it back, aggregated, so an operator can validate
+// MAILGUN_INBOUND_AUTHSERV_ID against real traffic BEFORE flipping INBOUND_AUTHRESULTS_VERIFIED).
+//
+// TENANT-SCOPED ONLY. The brief asks for "a platform-level variant on the system role if one
+// exists — otherwise tenant-scoped only": this codebase's auth model has exactly two roles,
+// `owner` and `member` (`domain/auth/identity.ts`), both scoped to one tenant — there is no
+// platform-operator session anywhere in the dashboard auth path. Building a system-role variant
+// would mean inventing that role from nothing, which is a product decision (who gets it, how they
+// authenticate) this backend task is not the place to make silently. Flagged for the founder.
+// ---------------------------------------------------------------------------------------------
+
+export type QuarantineDiagnosticSummary = {
+  windowHours: number;
+  total: number;
+  /** Keyed by `WouldHaveBeen | 'unknown'` — `'unknown'` covers rows from before this feature
+   *  shipped, which carry no diagnostic at all. */
+  counts: Record<string, number>;
+  /** Distinct authserv-ids observed on quarantined messages in the window — compare against
+   *  `configuredAuthservId` before trusting `MAILGUN_INBOUND_AUTHSERV_ID` in production. */
+  observedAuthservIds: string[];
+  configuredAuthservId: string;
+};
+
+export async function summarizeQuarantineDiagnostics(
+  tx: Tx, windowHours: number, now: Date, configuredAuthservId: string,
+): Promise<QuarantineDiagnosticSummary> {
+  const since = new Date(now.getTime() - Math.min(Math.max(windowHours, 1), 24 * 30) * 3_600_000);
+
+  const counted = await tx.query<{ would_have_been: string | null; n: string }>(
+    `SELECT would_have_been, count(*)::text AS n FROM inbound_quarantine
+      WHERE created_at >= $1 GROUP BY would_have_been`, [since]);
+  const authservIds = await tx.query<{ observed_authserv_id: string }>(
+    `SELECT DISTINCT observed_authserv_id FROM inbound_quarantine
+      WHERE created_at >= $1 AND observed_authserv_id IS NOT NULL
+      ORDER BY observed_authserv_id`, [since]);
+
+  const counts: Record<string, number> = {};
+  let total = 0;
+  for (const row of counted.rows) {
+    const n = Number(row.n);
+    counts[row.would_have_been ?? 'unknown'] = n;
+    total += n;
+  }
+
+  return {
+    windowHours, total, counts,
+    observedAuthservIds: authservIds.rows.map((r) => r.observed_authserv_id),
+    configuredAuthservId,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
 // The approval queue (tab 2) — A3's allowlist-or-confirm, with a human in the loop
 // ---------------------------------------------------------------------------------------------
 

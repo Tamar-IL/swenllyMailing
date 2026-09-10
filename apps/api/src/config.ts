@@ -280,11 +280,37 @@ export const envSchema = z.object({
   /** `research/06 §7.2`'s 100-250 KB/s floor for the filtered lane; conservative default so a
    *  slow-but-fine dev machine does not manufacture a false failure. */
   CANARY_THROUGHPUT_FLOOR_KBPS: int(5, 0),
+  // ---- Operator alerting (S-3, `docs/review/25-critic.md`) --------------------------------------
+  // "The most likely week-one production failure is silent, has no signal, and has no recovery
+  // path." Both vars are OPTIONAL by design: when neither is set, `domain/alerts/alerts.ts` still
+  // writes an audit row for every anomaly class below — nothing is lost — but nobody is PAGED,
+  // which is precisely the gap this closes. See the production-warning check below.
+  /** Plain-text alert destination. Sent through the existing outbound-mail port, never a second
+   *  transport — see `jobs/handlers/sendOperatorAlert.ts`. */
+  OPERATOR_ALERT_EMAIL: z.string().trim().optional(),
+  /** Optional webhook sink. Thin (a JSON envelope), HMAC-signed, retried through the job queue —
+   *  never fired inline from the code that detected the anomaly. */
+  OPERATOR_ALERT_WEBHOOK_URL: z.string().trim().optional(),
+  /** Required whenever the webhook URL is set (cross-field check below): a receiver cannot verify
+   *  a signature this process never had a secret to make. */
+  OPERATOR_ALERT_WEBHOOK_SECRET: z.string().trim().optional(),
+  /** How many quarantine decisions in one tenant-hour trip the `inbound.quarantine_rate_high` /
+   *  `inbound.authresults_unverified_volume` alert classes. Deliberately separate from
+   *  `QUARANTINE_AUDIT_CEILING` (RT2-07): that ceiling bounds DASHBOARD anomaly rows and must
+   *  never gate a forensic write; this bounds how many OPERATOR alerts one bad hour can cause,
+   *  which is a different question with a different safe default. */
+  ALERT_QUARANTINE_RATE_THRESHOLD: int(20),
+  /** The alert dedupe window (S-3's "no alert storms"): one alert per (class, tenant, window) —
+   *  see `domain/alerts/alerts.ts`'s reuse of migration 0100's `window-*` idempotency pattern. */
+  ALERT_WINDOW_SECONDS: int(3600),
 });
 
 export type Env = z.infer<typeof envSchema>;
 
 export type Config = Readonly<{
+  /** S-3: non-fatal boot-time observations (`productionWarnings` below) — never a reason to
+   *  refuse to start, always worth `main.ts` logging once at boot. */
+  warnings: readonly string[];
   env: Env['NODE_ENV'];
   role: Env['ROLE'];
   port: number;
@@ -366,7 +392,33 @@ export type Config = Readonly<{
     fetchProxyUrl: string | null;
     throughputFloorKBps: number;
   };
+  alerts: {
+    operatorEmail: string | null;
+    webhookUrl: string | null;
+    webhookSecret: string | null;
+    quarantineRateThreshold: number;
+    windowSeconds: number;
+  };
 }>;
+
+/**
+ * Non-fatal configuration observations (S-3): unlike `crossFieldChecks`, a warning never refuses
+ * to boot — it is CLAUDE.md §3's "warn loudly, not fail" for a condition that is legal but worth a
+ * human's attention. `main.ts` logs these once, after the logger exists (there is none yet at
+ * `parseConfig` time). Kept as plain strings, same shape as `problems`, so a future warning needs
+ * no new plumbing.
+ */
+function productionWarnings(e: Env): string[] {
+  const warnings: string[] = [];
+  if (e.NODE_ENV === 'production' && !e.OPERATOR_ALERT_EMAIL && !e.OPERATOR_ALERT_WEBHOOK_URL) {
+    warnings.push(
+      'no operator alerting is configured (OPERATOR_ALERT_EMAIL / OPERATOR_ALERT_WEBHOOK_URL are '
+      + 'both unset): anomalies (quarantine floods, an unconfigured auth interlock, a dead lane, a '
+      + 'reaped job, a failed DB health check) will still be written to audit_log, but nobody will '
+      + 'be paged (S-3, docs/review/25-critic.md)');
+  }
+  return warnings;
+}
 
 /** Which env vars a live provider mode cannot start without. Rule 1, as data. */
 const LIVE_CREDENTIALS: Record<string, { when: (e: Env) => boolean; require: (keyof Env)[] }> = {
@@ -498,6 +550,15 @@ function crossFieldChecks(e: Env, raw: NodeJS.ProcessEnv | Record<string, unknow
     }
   }
 
+  // S-3: a webhook a receiver cannot verify the signature of is not a signed webhook — the same
+  // "a live mode without its credential is a silent no-op" rule as LIVE_CREDENTIALS above, applied
+  // to an optional feature rather than a provider mode.
+  if (e.OPERATOR_ALERT_WEBHOOK_URL && !e.OPERATOR_ALERT_WEBHOOK_SECRET) {
+    problems.push(
+      'OPERATOR_ALERT_WEBHOOK_SECRET must be set when OPERATOR_ALERT_WEBHOOK_URL is set — an '
+      + 'unsigned operator-alert webhook cannot be verified by its receiver');
+  }
+
   if (e.INBOUND_SIGNATURE_MAX_SKEW_SECONDS > 900) {
     problems.push('INBOUND_SIGNATURE_MAX_SKEW_SECONDS above 900 widens the replay window beyond what §6.1 accepts');
   }
@@ -529,6 +590,7 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
   }
 
   return Object.freeze({
+    warnings: Object.freeze(productionWarnings(e)),
     env: e.NODE_ENV,
     role: e.ROLE,
     port: e.PORT,
@@ -615,6 +677,13 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
       recipientEmail: e.CANARY_RECIPIENT_EMAIL,
       fetchProxyUrl: orNull(e.CANARY_FETCH_PROXY_URL),
       throughputFloorKBps: e.CANARY_THROUGHPUT_FLOOR_KBPS,
+    },
+    alerts: {
+      operatorEmail: orNull(e.OPERATOR_ALERT_EMAIL),
+      webhookUrl: orNull(e.OPERATOR_ALERT_WEBHOOK_URL),
+      webhookSecret: orNull(e.OPERATOR_ALERT_WEBHOOK_SECRET),
+      quarantineRateThreshold: e.ALERT_QUARANTINE_RATE_THRESHOLD,
+      windowSeconds: e.ALERT_WINDOW_SECONDS,
     },
   });
 }

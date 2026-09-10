@@ -175,3 +175,6 @@ provisioning are closed; the auth-results interlock is in `config.ts`). Not vali
 `docker build` (no daemon) and a real Actions run — mirrored step for step by `scripts/ci-local.sh`
 over the socket; the TCP path is proven at the connection layer only. Build complete; founder
 questions F1–F6 and the live-credential list are the go-live gate.
+
+## 2026-09-10 — Perfection round merged: S-3 (quarantine release, observe-only diagnostics, operator alerting), S3 adapter + lane canary + jobs retention + upload quota + scheduledAt, D9 digest. Code review 2 + performance review in.
+Merged tree: unit 387 · db 180 · web 112 green; acceptance 354/355 — **one red, by a real merge-semantic bug**: the new `purge_jobs` sweep mixes the injected clock with SQL-stamped rows and deleted a just-raised alert. Fix round 5 takes it with code-review-2's two must-fixes and the five performance migrations. 23 migrations; boot check 23/23.

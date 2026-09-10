@@ -72,6 +72,10 @@ Every agent inherits these. They are not roles — they are how everyone works:
   binding, a tenant resolution) guards one path, it guards every path that reaches the same
   decision. And an **unverified assumption that a control rests on is a blocker, not a note** —
   it goes in code as a fail-closed interlock, not in a doc as a caveat.
+- **One clock.** Every timestamp a row carries and every cutoff that reads it come from the same
+  source. The codebase injects a clock; SQL `now()` is a second clock. Mixing them passed three
+  times in review and failed three times in tests — share pacing, scheduler windows, and a
+  retention sweep that deleted a just-raised alert because the rows looked seven months old.
 - **Implemented is not wired.** A function with a passing contract test that nothing in the
   product calls does not exist. Before claiming a phase closed, grep for the call site.
 

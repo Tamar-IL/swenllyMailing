@@ -30,6 +30,7 @@ import type { Queue } from '../jobs/queue.ts';
 import type { Ports } from '../ports/types.ts';
 import type { LaneRegistry } from '../domain/delivery/lanes.ts';
 import type { ComposeConfig } from '../domain/broadcast/compose.ts';
+import type { PipelineDeps } from '../domain/inbound/pipeline.ts';
 import { AppError } from '../lib/errors.ts';
 import { resolveSession, type AuthPrincipal } from '../domain/auth/identity.ts';
 import { sessionKey as hashSession } from '../lib/secrets.ts';
@@ -60,6 +61,9 @@ export type DashboardDeps = {
   lanes: LaneRegistry;
   /** Everything the broadcast write path needs that is not on the tenant row (attachment ceiling, link allowlist, the cancel window). */
   compose: ComposeConfig;
+  /** S-3, item 2: the quarantine-release route reuses `pipeline.ts`'s `dispatch` verbatim (stage
+   *  ⑤) — this is the SAME object `processInbound` runs on, not a second copy of its config. */
+  pipeline: PipelineDeps;
   /**
    * Phase 6's file delivery, injected when it exists. See
    * `domain/dashboard/inbound.ts` → `FileDeliveryHook`: without it, approving a queued request
@@ -84,7 +88,15 @@ export type Ctx = {
 /** A route that does not require a session (login, reset). `principal` is null. */
 export type PublicCtx = Omit<Ctx, 'principal' | 'tenant'> & { principal: AuthPrincipal | null };
 
-export type ResourceKind = 'subscriber' | 'broadcast' | 'file' | 'file_request' | 'audit';
+/**
+ * `quarantine_dismiss` is a SEPARATE kind from `quarantine`, not a naming quirk: release and
+ * dismiss are mutually exclusive dispositions of the SAME row (migration 0110's own CHECK), so
+ * AC-D2's "answers 200 for the caller's own id" smoke test — one shared id per kind, every route
+ * of that kind exercised against it — cannot satisfy both from one fixture row. Two kinds, two
+ * rows, exactly as `test/acceptance/AC-D2.tenant-isolation.test.ts`'s fixture seeds them.
+ */
+export type ResourceKind =
+  | 'subscriber' | 'broadcast' | 'file' | 'file_request' | 'audit' | 'quarantine' | 'quarantine_dismiss';
 
 export type DashboardRoute = {
   method: 'GET' | 'POST' | 'PATCH' | 'DELETE';

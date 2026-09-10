@@ -34,6 +34,9 @@ export type ConfirmInput = {
   dmarc: Verdict;
   inboundMessageId: string | null;
   at: Date;
+  /** S-3, item 2: see `subscribe.ts`'s `SubscribeInput.operatorRelease` — same contract, applied
+   *  to the confirmation half of the consent record. */
+  operatorRelease?: { actorUserId: string } | null;
 };
 
 export type ConfirmOutcome =
@@ -141,15 +144,18 @@ export async function handleConfirm(tx: Tx, queue: Queue, input: ConfirmInput): 
   // audit and welcome job — rolls back together.
   await tx.query(`UPDATE subscribers SET status='ACTIVE' WHERE tenant_id=$1 AND id=$2`, [tenant.id, subscriber.id]);
 
+  const releaseAnnotation = input.operatorRelease
+    ? { trustBasis: 'operator_release' as const, actorUserId: input.operatorRelease.actorUserId }
+    : {};
   await audit(tx, {
     tenantId: tenant.id, action: 'subscribe.confirmed', decision: 'granted', actorType: 'inbound',
     actorEmail: subscriber.email, dmarcResult: input.dmarc, subscriberId: subscriber.id,
-    inboundMessageId: input.inboundMessageId, detail: { mode: 'double_opt_in' },
+    inboundMessageId: input.inboundMessageId, ...releaseAnnotation, detail: { mode: 'double_opt_in' },
   });
   await audit(tx, {
     tenantId: tenant.id, action: 'consent.recorded', decision: 'granted', actorType: 'system',
     actorEmail: subscriber.email, subscriberId: subscriber.id, subjectType: 'consent_record',
-    subjectId: consent.id,
+    subjectId: consent.id, ...releaseAnnotation,
   });
 
   await enqueueMail(tx, queue, {

@@ -57,7 +57,12 @@ export type JobKind =
   // Fix-round-4 follow-up: the `jobs` table's own retention (`docs/progress.md`).
   | 'purge_jobs'
   // S-6 (critic)/§5 advisor memo: the delivery-lane canary — see `domain/delivery/canary.ts`.
-  | 'lane_canary';
+  | 'lane_canary'
+  // S-3 (`docs/review/25-critic.md`): operator alerting. `send_operator_alert` writes the audit
+  // row and sends the optional email; `post_operator_webhook` is its own job (never called
+  // inline) so a webhook failure retries independently and never re-sends the operator mail.
+  | 'send_operator_alert'
+  | 'post_operator_webhook';
 
 export type JobRecord = {
   id: string;

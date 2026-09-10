@@ -41,8 +41,9 @@
  */
 import type { Logger } from '../lib/logger.ts';
 import type { Clock } from '../lib/clock.ts';
-import { isProviderError } from '../lib/errors.ts';
+import { isProviderError, PermanentError } from '../lib/errors.ts';
 import type { JobKind, JobRecord, Queue } from './queue.ts';
+import { raiseOperatorAlertStandalone } from '../domain/alerts/alerts.ts';
 
 export type JobHandler = (job: JobRecord) => Promise<void>;
 export type JobHandlers = Partial<Record<JobKind, JobHandler>>;
@@ -98,6 +99,19 @@ export function createWorker(options: {
    */
   canaryIntervalMs?: number;
   canaryKinds?: readonly JobKind[];
+  /**
+   * S-3 (`docs/review/25-critic.md`): alert an operator when the reaper reclaims a job (a worker
+   * died mid-handler) or when a tick itself fails (almost always the database — `queue.claim`,
+   * `reapStale` and `schedulePurges` are the only things a tick does before running handlers).
+   * Omit to alert on neither, exactly like every existing test in this file that does not
+   * exercise alerting. KNOWN RESIDUAL, stated plainly: this alert is ITSELF a DB-backed job
+   * enqueue, so during a genuine, sustained database outage it cannot be delivered either — an
+   * out-of-band health check (an external uptime monitor against `/healthz`) is the correct
+   * complementary control for that window, and is out of this file's scope. What this DOES catch:
+   * a transient blip whose very next tick succeeds enqueuing the alert, and any reaper activity
+   * at all, which needs no live DB beyond the one `reapStale` already required to observe it.
+   */
+  alerts?: { windowSeconds: number };
 }): Worker {
   const { queue, handlers, logger, clock, workerId, batchSize, staleAfterMs } = options;
   const purgeIntervalMs = options.purgeIntervalMs ?? 0;
@@ -105,6 +119,7 @@ export function createWorker(options: {
   const digestCheckIntervalMs = options.digestCheckIntervalMs ?? 0;
   const canaryIntervalMs = options.canaryIntervalMs ?? 0;
   const canaryKinds = options.canaryKinds ?? [];
+  const alertWindowSeconds = options.alerts?.windowSeconds;
   let running = false;
   let loop: Promise<void> | null = null;
   // The sweep is a cheap indexed UPDATE, but at `idleMs` = 250 an unthrottled one is four
@@ -150,6 +165,19 @@ export function createWorker(options: {
       const retryAfterMs = isProviderError(err) && err.retryable ? err.retryAfterMs : null;
       if (!(await queue.fail(job, err, retryAfterMs))) log.warn('job.lease_lost');
       log.warn({ err: err instanceof Error ? err.message : String(err) }, 'job.failed');
+      // S-3: a PermanentError means an adapter has given up on this lane for good — a config or
+      // account-level problem no retry will fix (§3.2's own vocabulary: "never to TransientError,
+      // which would retry a request that can never succeed"). Worth an operator's attention the
+      // first time it happens, not just once buried in `dead` jobs nobody is watching.
+      if (err instanceof PermanentError && alertWindowSeconds !== undefined) {
+        await raiseOperatorAlertStandalone(queue, {
+          class: 'provider.permanent_error', tenantId: job.tenantId,
+          subject: `${err.provider} returned a permanent error on job kind ${job.kind}`,
+          detail: { provider: err.provider, jobKind: job.kind, code: err.code, message: err.message },
+        }, new Date(clock.epochMs()), alertWindowSeconds).catch((alertErr) => {
+          log.warn({ err: alertErr instanceof Error ? alertErr.message : String(alertErr) }, 'worker.alert_failed');
+        });
+      }
     }
   }
 
@@ -158,7 +186,18 @@ export function createWorker(options: {
     if (clock.epochMs() - lastSweepAt < sweepEveryMs) return;
     lastSweepAt = clock.epochMs();
     const { requeued, dead } = await queue.reapStale(staleAfterMs);
-    if (requeued > 0 || dead > 0) logger.warn({ requeued, dead, staleAfterMs }, 'worker.reaped_stale_jobs');
+    if (requeued > 0 || dead > 0) {
+      logger.warn({ requeued, dead, staleAfterMs }, 'worker.reaped_stale_jobs');
+      if (alertWindowSeconds !== undefined) {
+        await raiseOperatorAlertStandalone(queue, {
+          class: 'jobs.reaper_reclaimed', tenantId: null,
+          subject: `the lease reaper reclaimed ${requeued} job(s) and retired ${dead} to dead`,
+          detail: { requeued, dead, staleAfterMs },
+        }, new Date(clock.epochMs()), alertWindowSeconds).catch((err) => {
+          logger.warn({ err: err instanceof Error ? err.message : String(err) }, 'worker.alert_failed');
+        });
+      }
+    }
   }
 
   /**
@@ -238,7 +277,18 @@ export function createWorker(options: {
             const n = await tick();
             if (n === 0) await clock.sleep(options.idleMs);
           } catch (err) {
-            logger.error({ err: err instanceof Error ? err.message : String(err) }, 'worker.tick_failed');
+            const message = err instanceof Error ? err.message : String(err);
+            logger.error({ err: message }, 'worker.tick_failed');
+            // A tick does nothing but talk to the database before it reaches a handler (claim,
+            // reapStale, schedulePurges) — see the `alerts` option's doc comment for the known
+            // residual (this alert is itself DB-backed) and what it does and does not catch.
+            if (alertWindowSeconds !== undefined) {
+              await raiseOperatorAlertStandalone(queue, {
+                class: 'worker.healthz_db_failure', tenantId: null,
+                subject: 'the worker tick failed — almost always a database connectivity problem',
+                detail: { error: message },
+              }, new Date(clock.epochMs()), alertWindowSeconds).catch(() => {});
+            }
             await clock.sleep(options.idleMs);
           }
         }

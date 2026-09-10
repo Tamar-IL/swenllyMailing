@@ -79,6 +79,10 @@ export type UnsubscribeInput = {
    * single-purpose token the `+unsub-<token>@` address carries.
    */
   source: 'address' | 'keyword' | 'one_click';
+  /** S-3, item 2: see `subscribe.ts`'s `SubscribeInput.operatorRelease`. An unsubscribe only
+   *  REVOKES, so there is no consent row to mark — this reaches the `unsubscribe.applied` audit
+   *  row alone. */
+  operatorRelease?: { actorUserId: string } | null;
 };
 
 export type UnsubscribeOutcome =
@@ -166,7 +170,10 @@ export async function handleUnsubscribe(
   await audit(tx, {
     tenantId: tenant.id, action: 'unsubscribe.applied', decision: 'granted', actorType: 'inbound',
     actorEmail: subscriber.email, dmarcResult: input.dmarc, subscriberId: subscriber.id,
-    inboundMessageId: input.inboundMessageId, detail: { source: input.source },
+    inboundMessageId: input.inboundMessageId,
+    ...(input.operatorRelease
+      ? { trustBasis: 'operator_release', actorUserId: input.operatorRelease.actorUserId } : {}),
+    detail: { source: input.source },
   });
 
   // RT2-08: a one-click POST has no sender to verify at all — the SAME leaked/forwarded token an

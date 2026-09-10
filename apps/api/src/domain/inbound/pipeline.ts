@@ -57,9 +57,11 @@ import { emailFor } from '../../lib/logger.ts';
 import type { Queue } from '../../jobs/queue.ts';
 import { audit } from '../audit/log.ts';
 import { raiseAnomaly, raiseQuarantineAnomaly } from '../audit/anomalies.ts';
+import { raiseOperatorAlert } from '../alerts/alerts.ts';
 import { loadInbound, quarantine, setInboundState } from '../../db/repositories/inbound.ts';
 import { resolveAddress, type TenantRow } from '../tenant/resolveAddress.ts';
 import { evaluateAuthGate } from './authGate.ts';
+import { diagnoseQuarantine } from './diagnostics.ts';
 import { checkPreAuthRate, checkQuarantineCeiling, checkRate, windowStart, type RateLimits } from './rateGate.ts';
 import { classify, intentLabel, type Intent } from './classify.ts';
 import { handleSubscribe } from '../subscribe/subscribe.ts';
@@ -76,6 +78,13 @@ export type PipelineConfig = {
   consentRetentionYears: number;
   /** C-1: see `authGate.ts`'s file header and `config.ts`'s `INBOUND_AUTHRESULTS_VERIFIED`. */
   authresultsVerified: boolean;
+  /** S-3, item 1: recorded on every quarantine row's diagnostic so an operator can compare what a
+   *  message actually carried against what this deployment trusts — see `diagnostics.ts`. */
+  authservId: string;
+  /** S-3 (`docs/review/25-critic.md`): operator alerting thresholds for stages ② and ③ below —
+   *  see `domain/alerts/alerts.ts`. */
+  alertQuarantineRateThreshold: number;
+  alertWindowSeconds: number;
 };
 
 export type PipelineDeps = {
@@ -163,13 +172,16 @@ export async function processInbound(deps: PipelineDeps, inboundMessageId: strin
     // rather than the claimed sender, so varying the forged `From` can no longer buy a fresh
     // dashboard row.
     const anomalyScopeKey = `tenant:${tenant.id}|window:${windowStart(at, 3600).toISOString()}`;
+    // S-3, item 1: computed once per quarantined message, regardless of the REAL interlock value
+    // (`diagnoseQuarantine` always asks the hypothetical "if the interlock were on" question).
+    const diagnostic = diagnoseQuarantine(message.auth, message.fromDomain, config.authservId);
     await db.withSystem(async (tx) => {
       await setInboundState(tx, inboundMessageId, { status: 'quarantined', tenantId: tenant.id });
       // RT2-07: forensic evidence is NEVER suppressed — AC-I2 requires every quarantined message
       // to stay visible, whatever volume an attacker sends this hour.
       await quarantine(tx, {
         inboundMessageId, tenantId: tenant.id, fromAddress: message.fromAddress,
-        auth: message.auth, reason: `${gate.reason}: ${gate.detail}`,
+        auth: message.auth, reason: `${gate.reason}: ${gate.detail}`, diagnostic,
       });
       await audit(tx, {
         tenantId: tenant.id, action: 'inbound.quarantined', decision: 'quarantined', actorType: 'inbound',
@@ -181,6 +193,26 @@ export async function processInbound(deps: PipelineDeps, inboundMessageId: strin
         severity: 'warn',
         extraDetail: { reason: gate.reason, dmarc: message.auth.dmarc, hourlyCount: ceiling.count },
       }, at);
+
+      // S-3, item 3: two related but distinct alert classes over the SAME hourly count.
+      // `authresults_unverified` while the interlock is off is the exact silent failure S-3
+      // names — every message quarantining this way is not evidence of an attack, it is evidence
+      // the interlock has not been flipped yet (or was flipped with a wrong authserv-id) — so it
+      // gets its OWN class rather than being folded into ordinary flood noise. Anything else
+      // (a genuine DMARC failure, ambiguity, an incomplete shape) is the ordinary flood signal.
+      const alertClass = gate.reason === 'authresults_unverified' && !config.authresultsVerified
+        ? 'inbound.authresults_unverified_volume' as const
+        : 'inbound.quarantine_rate_high' as const;
+      if (ceiling.count >= config.alertQuarantineRateThreshold) {
+        await raiseOperatorAlert(tx, deps.queue, {
+          class: alertClass, tenantId: tenant.id,
+          subject: alertClass === 'inbound.authresults_unverified_volume'
+            ? 'quarantines are piling up because INBOUND_AUTHRESULTS_VERIFIED is false — see the '
+              + 'bring-up diagnostic before assuming this is an attack'
+            : `tenant quarantine rate crossed ${config.alertQuarantineRateThreshold}/hour`,
+          detail: { hourlyCount: ceiling.count, threshold: config.alertQuarantineRateThreshold, reason: gate.reason },
+        }, at, config.alertWindowSeconds);
+      }
     });
     // NO MAIL IS SENT. The purported sender is the victim of the spoof, not its author.
     tenantLog.warn({ reason: gate.reason, dmarc: message.auth.dmarc }, 'inbound.quarantined');
@@ -216,6 +248,18 @@ export async function processInbound(deps: PipelineDeps, inboundMessageId: strin
         scopeKey: rate.breached[0]?.key ?? 'unknown', severity: 'warn',
         detail: { scopes: rate.breached.map((b) => b.name) },
       }, at);
+
+      // S-3, item 3: the PLATFORM-wide circuit breaker, not an ordinary per-tenant rate limit —
+      // a `platform:` breach means the whole deployment's rate gate is under pressure, which is a
+      // platform-level condition (tenantId: null) even though this particular message belonged
+      // to one tenant.
+      if (rate.breached.some((b) => b.name === 'platform')) {
+        await raiseOperatorAlert(tx, deps.queue, {
+          class: 'inbound.rate_ceiling_reached', tenantId: null,
+          subject: 'the platform-wide inbound rate ceiling was reached',
+          detail: { breached: rate.breached.map((b) => ({ scope: b.name, count: b.count, limit: b.limit })) },
+        }, at, config.alertWindowSeconds);
+      }
     });
     // No bounce and no auto-reply: the address on a bombing run is usually forged.
     tenantLog.warn({ scopes: rate.breached.map((b) => b.name) }, 'inbound.rate_limited');
@@ -236,17 +280,31 @@ export async function processInbound(deps: PipelineDeps, inboundMessageId: strin
   return { kind: 'processed', intent: intentLabel(intent), detail };
 }
 
-type DispatchInput = {
+export type DispatchInput = {
   tenant: TenantRow;
   intent: Intent;
   message: NonNullable<Awaited<ReturnType<typeof loadInbound>>>;
   body: string;
   at: Date;
+  /**
+   * S-3, item 2 (`domain/inbound/release.ts`): set only when this dispatch is an OPERATOR-RELEASED
+   * quarantined message, never by the ordinary pipeline call site above. Threaded to every handler
+   * below so the resulting subscribe/confirm/file-request row can be marked distinguishable from a
+   * genuine DMARC-verified one forever — see each handler's own `operatorRelease` doc comment. This
+   * overrides the AUTH GATE ONLY: every handler below still runs its OWN sender-binding (B2/RT-07),
+   * token-lookup, and A3 confirm-unknown checks completely unmodified.
+   */
+  operatorRelease?: { actorUserId: string } | null;
 };
 
-async function dispatch(deps: PipelineDeps, input: DispatchInput): Promise<string> {
+/** Exported for `domain/inbound/release.ts`, which reuses stages ③④⑤ verbatim for a release. */
+export async function dispatch(deps: PipelineDeps, input: DispatchInput): Promise<string> {
   const { db, queue, config } = deps;
   const { tenant, intent, message, body, at } = input;
+  // Normalized to `null` (never `undefined`) once here: `exactOptionalPropertyTypes` treats an
+  // explicit `undefined` differently from an absent key, and every handler below declares this
+  // field as `{ actorUserId: string } | null` — never `| undefined` — for exactly that reason.
+  const operatorRelease = input.operatorRelease ?? null;
   const from = message.fromAddress ?? '';
 
   // Per-tenant overrides fall back to the config default; NULL in the column means "use the
@@ -260,7 +318,7 @@ async function dispatch(deps: PipelineDeps, input: DispatchInput): Promise<strin
         const r = await handleSubscribe(tx, queue, {
           tenant, email: from, rawText: body, dmarc: message.auth.dmarc,
           inboundMessageId: message.id, at, pendingTtlDays: ttlDays,
-          consentRetentionYears: retentionYears, source: intent.source,
+          consentRetentionYears: retentionYears, source: intent.source, operatorRelease,
         });
         return r.kind;
       }
@@ -271,20 +329,20 @@ async function dispatch(deps: PipelineDeps, input: DispatchInput): Promise<strin
         // confirmation does not first write a "token not found" row on the subscriber path.
         const fileConfirm = await handleFileRequestConfirm(tx, queue, {
           tenant, token: intent.token, fromAddress: from, rawText: body,
-          dmarc: message.auth.dmarc, inboundMessageId: message.id, at,
+          dmarc: message.auth.dmarc, inboundMessageId: message.id, at, operatorRelease,
         });
         if (fileConfirm.kind !== 'not_a_file_request') return `file_${fileConfirm.kind}`;
 
         const r = await handleConfirm(tx, queue, {
           tenant, token: intent.token, fromAddress: from, rawText: body,
-          dmarc: message.auth.dmarc, inboundMessageId: message.id, at,
+          dmarc: message.auth.dmarc, inboundMessageId: message.id, at, operatorRelease,
         });
         return r.kind;
       }
       case 'unsubscribe': {
         const r = await handleUnsubscribe(tx, queue, {
           tenant, token: intent.token, fromAddress: from, dmarc: message.auth.dmarc,
-          inboundMessageId: message.id, at, source: intent.source,
+          inboundMessageId: message.id, at, source: intent.source, operatorRelease,
         });
         return r.kind;
       }
@@ -296,7 +354,7 @@ async function dispatch(deps: PipelineDeps, input: DispatchInput): Promise<strin
         // "שוב" recovery path of UX §4.4 can pick the other LANE.
         const r = await handleFileRequest(tx, queue, {
           tenant, token: intent.token, verifiedFrom: from, body,
-          dmarc: message.auth.dmarc, inboundMessageId: message.id, at,
+          dmarc: message.auth.dmarc, inboundMessageId: message.id, at, operatorRelease,
         });
         return r.kind;
       }
@@ -304,6 +362,7 @@ async function dispatch(deps: PipelineDeps, input: DispatchInput): Promise<strin
         await audit(tx, {
           tenantId: tenant.id, action: 'inbound.unhandled', decision: 'noop', actorType: 'inbound',
           actorEmail: from, dmarcResult: message.auth.dmarc, inboundMessageId: message.id,
+          ...(operatorRelease ? { trustBasis: 'operator_release', actorUserId: operatorRelease.actorUserId } : {}),
           detail: { reason: 'no readable intent on the bare address' },
         });
         return 'unknown_intent';

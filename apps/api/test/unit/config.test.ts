@@ -212,4 +212,56 @@ describe('§7.2 config: fail fast', () => {
     const config = parseConfig({ ...base, NODE_ENV: 'development', PROVIDER_SCENARIO: 'dmarcFail' });
     assert.equal(config.providers.scenario, 'dmarcFail');
   });
+
+  // -----------------------------------------------------------------------------------------
+  // S-3 (`docs/review/25-critic.md`): operator alerting config.
+  // -----------------------------------------------------------------------------------------
+
+  it('S-3: refuses an OPERATOR_ALERT_WEBHOOK_URL with no signing secret', () => {
+    try {
+      parseConfig({ ...base, OPERATOR_ALERT_WEBHOOK_URL: 'https://ops.example/hook' });
+      assert.fail('expected a ConfigError');
+    } catch (err) {
+      assert.ok(err instanceof ConfigError);
+      assert.match(err.message, /OPERATOR_ALERT_WEBHOOK_SECRET/);
+    }
+  });
+
+  it('S-3: an OPERATOR_ALERT_WEBHOOK_URL with a secret boots fine', () => {
+    const config = parseConfig({
+      ...base, OPERATOR_ALERT_WEBHOOK_URL: 'https://ops.example/hook',
+      OPERATOR_ALERT_WEBHOOK_SECRET: 's3cr3t',
+    });
+    assert.equal(config.alerts.webhookUrl, 'https://ops.example/hook');
+    assert.equal(config.alerts.webhookSecret, 's3cr3t');
+  });
+
+  it('S-3: both alert vars are optional — no warning, no error, outside production', () => {
+    const config = parseConfig({ ...base });
+    assert.equal(config.alerts.operatorEmail, null);
+    assert.equal(config.alerts.webhookUrl, null);
+    assert.deepEqual(config.warnings, [], 'a dev/test boot with nothing configured is not a warning-worthy state');
+  });
+
+  it('S-3: production with no operator alerting configured WARNS LOUDLY but still boots', () => {
+    const config = parseConfig({
+      ...base, NODE_ENV: 'production', APP_BASE_URL: 'https://app.swenlly.example',
+      SESSION_SECRET: 'a-real-32-byte-or-longer-secret-value',
+      INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment',
+      DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
+    });
+    assert.ok(config.warnings.some((w) => /operator alerting/.test(w)),
+      `expected a warning naming operator alerting, saw: ${JSON.stringify(config.warnings)}`);
+  });
+
+  it('S-3: production WITH operator alerting configured has no such warning', () => {
+    const config = parseConfig({
+      ...base, NODE_ENV: 'production', APP_BASE_URL: 'https://app.swenlly.example',
+      SESSION_SECRET: 'a-real-32-byte-or-longer-secret-value',
+      INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment',
+      DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
+      OPERATOR_ALERT_EMAIL: 'ops@swenlly.com',
+    });
+    assert.ok(!config.warnings.some((w) => /operator alerting/.test(w)));
+  });
 });

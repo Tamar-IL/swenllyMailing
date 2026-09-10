@@ -23,6 +23,11 @@ export type AuditAction =
   | 'inbound.unhandled'        // classified, but this phase has no action for it
   | 'webhook.rejected'         // AC-I3 signature / freshness
   | 'webhook.replayed'         // AC-I3 nonce collision
+  // S-3 (`docs/review/25-critic.md`): the quarantine-release path and operator alerting.
+  | 'inbound.quarantine_released'   // an operator override re-ran the pipeline for one message
+  | 'inbound.quarantine_dismissed'  // an operator closed a quarantine row with no action
+  | 'alert.raised'                  // `domain/alerts/alerts.ts` — always written, even with no
+                                     // OPERATOR_ALERT_EMAIL/WEBHOOK_URL configured
   // subscribe / consent
   | 'subscribe.requested'
   | 'subscribe.already_active'

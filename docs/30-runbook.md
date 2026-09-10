@@ -184,11 +184,48 @@ a real DNS zone or a real Mailgun/Brevo account in this environment. Treat every
    confirmed live (founder question / decision A13). **Worth 15 minutes in the live run:** send a
    plus-addressed test message through a real filtered mail client and confirm the `+` survives.
 3. Point the route's action at `https://<APP_BASE_URL>/hooks/inbound/<INBOUND_WEBHOOK_PATH_SECRET>`.
-4. **Before flipping `PROVIDER_INBOUND=mailgun` in production**, capture one real inbound payload
-   and confirm: where Mailgun actually puts the auth-results (structured field vs. header vs.
-   both), and the value of its authserv-id — then set `MAILGUN_INBOUND_AUTHSERV_ID` to that exact
-   value. This is the single most consequential unverified fact in the whole system (see §1
-   above); do not guess it or leave the schema default in place.
+4. **Before flipping `INBOUND_AUTHRESULTS_VERIFIED=true` (equivalently: before trusting anything
+   the auth gate decides) in production**, capture real inbound traffic and confirm: where Mailgun
+   actually puts the auth-results (structured field vs. header vs. both), and the value of its
+   authserv-id — then set `MAILGUN_INBOUND_AUTHSERV_ID` to that exact value. This is the single
+   most consequential unverified fact in the whole system (see §1 above); do not guess it or leave
+   the schema default in place. **The procedure, made concrete (S-3, `docs/review/25-critic.md`):**
+
+   a. Deploy with `PROVIDER_INBOUND=mailgun`, `MAILGUN_INBOUND_AUTHSERV_ID` set to your best guess
+      (or the schema default while confirming), and `INBOUND_AUTHRESULTS_VERIFIED` **left at its
+      default `false`**. Every message quarantines — this is correct, not a bug to work around.
+      It is the bring-up state: nothing is trusted yet, so nothing acts on an unverified claim.
+   b. Let real mail arrive for a while (a day of normal traffic is enough; longer if volume is
+      low). Do **not** flip the interlock yet, however tempting a pile of quarantined subscribes
+      looks — flipping it before this step is exactly the C-1 hole RT-01 found.
+   c. Call `GET /api/inbound/diagnostics?hours=<window>` (session-authenticated, tenant-scoped —
+      `domain/dashboard/inbound.ts`). It returns, over the window: counts by `would_have_been`
+      (`pass` / `fail` / `absent` / `unparseable` / `injection_suspected` — what `evaluateAuthGate`
+      would have decided had the interlock been on) and every DISTINCT authserv-id observed on a
+      quarantined message, next to `configuredAuthservId` (what this deployment currently trusts).
+      Also inspectable directly:
+      ```sql
+      SELECT would_have_been, count(*) FROM inbound_quarantine
+       WHERE created_at >= now() - interval '24 hours' GROUP BY 1;
+      SELECT DISTINCT observed_authserv_id, configured_authserv_id FROM inbound_quarantine
+       WHERE created_at >= now() - interval '24 hours' AND observed_authserv_id IS NOT NULL;
+      ```
+   d. Read the result. `observedAuthservIds` should be exactly one value, and it should equal
+      `configuredAuthservId`. If it is NOT — the configured id is wrong; fix
+      `MAILGUN_INBOUND_AUTHSERV_ID` and repeat from (b). If `would_have_been` counts are dominated
+      by `pass` with the id confirmed correct, the interlock is very likely safe to flip. A
+      significant share of genuinely-forged mail (a spoofing campaign already running against this
+      tenant) would show as `fail`/`injection_suspected` even after the id is right — that is the
+      gate doing its job, not a reason to distrust the diagnostic.
+   e. Flip `INBOUND_AUTHRESULTS_VERIFIED=true` and redeploy. File the evidence (the query output,
+      the date, who ran it) somewhere durable — the interlock's own doc comment
+      (`apps/api/src/domain/inbound/authGate.ts`) asks for this explicitly.
+   f. **If step (b) produced 100% quarantines and step (d) shows the wrong authserv-id or an
+      unexpectedly large `unparseable` share**, do NOT flip the interlock — this is exactly S-3's
+      "silent, week-one production failure" the diagnostic exists to catch. Fix the config and
+      repeat. A genuinely stuck message (its raw body still present — check
+      `GET /api/inbound` for `bodyPurged: false`) can be replayed once the fix is confirmed via
+      `POST /api/inbound/quarantine/:id/release` — see the note below.
 5. Set `MAILGUN_WEBHOOK_SIGNING_KEY` from the Mailgun dashboard (HTTP webhook signing key, not the
    API key).
 
@@ -541,3 +578,39 @@ admin console directly for account-level warnings or suspension notices.
   codebase never constructs a raw SMTP/MIME header, so classic header injection is not exploitable
   *here*, but it has not been verified against Brevo's real API (appsec finding I-3). Worth a line
   in the Phase-9 live contract test.
+
+---
+
+## 10. Operator alerting and the quarantine-release path (S-3, `docs/review/25-critic.md`)
+
+**Alerting.** Set `OPERATOR_ALERT_EMAIL` and/or `OPERATOR_ALERT_WEBHOOK_URL` (with
+`OPERATOR_ALERT_WEBHOOK_SECRET`) to be paged on: a tenant's quarantine rate crossing
+`ALERT_QUARANTINE_RATE_THRESHOLD` in an hour; quarantines piling up specifically *because*
+`INBOUND_AUTHRESULTS_VERIFIED` is false (a distinct, louder class from ordinary flood noise — see
+§1 above, this is the exact silent failure S-3 names); the platform-wide rate-gate circuit breaker
+tripping; an adapter returning a `PermanentError` on any lane; the lease reaper reclaiming a job
+from a dead worker; and the worker's own tick failing (almost always a database problem). **Both
+vars are optional** — leaving them unset does not lose the anomaly, it only loses the page:
+`domain/alerts/alerts.ts` always writes an `alert.raised` audit row; `config.ts` warns loudly (not
+fails) at boot in production when neither is configured. Alerts dedupe to one per (class, tenant,
+hour) — see `ALERT_WINDOW_SECONDS` — so a sustained problem pages once per window, not once per
+occurrence. **Known residual:** the reaper/tick-failure alerts are themselves DB-backed job
+enqueues, so during a genuine, sustained database outage they cannot be delivered either — an
+external uptime monitor against `GET /healthz` is the correct complementary control for that
+window (`jobs/worker.ts`'s `alerts` option doc comment has the full reasoning).
+
+**The quarantine-release path.** `POST /api/inbound/quarantine/:id/release` re-runs the inbound
+pipeline for one quarantined message with an operator override of the AUTH GATE ONLY — tenant
+resolution, the rate gate, token lookup, sender-binding (B2/RT-07) and the A3 confirm-unknown
+policy all run again, completely unmodified (`domain/inbound/release.ts` has the full reasoning,
+including how this reconciles with UX §2.8's "no approve action" rule for quarantined mail — a
+DIFFERENT, cheaper control this feature does not build). Every row it produces carries
+`trustBasis: 'operator_release'` and the releasing user's id, forever distinguishable from a
+genuine DMARC pass. Requires the raw body to still exist — a 409 `body_purged` names the reason
+when the A4 TTL already ran. `POST /api/inbound/quarantine/:id/dismiss` closes a row with no
+action at all. Both are idempotent: a second call on an already-decided row reports the disposition
+rather than repeating the action. **This capability is not currently wired into the dashboard UI**
+(`apps/web/src/pages/Inbound.tsx` still shows no quarantine-row action beyond delete/report, by
+UX §2.8's own explicit design) — it exists today as an API an operator (or a future admin surface)
+can call directly. Wiring it into the owner-facing dashboard is a product-designer decision, not
+one this change makes unilaterally.

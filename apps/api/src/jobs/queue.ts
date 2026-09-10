@@ -53,7 +53,11 @@ export type JobKind =
   | 'purge_outbound_sends'
   /** D9: the owner's daily digest — scheduled by `domain/digest/schedule.ts`, one per tenant per
    *  Asia/Jerusalem local calendar day (migration 0130's `digest-%` idempotency index). */
-  | 'send_owner_digest';
+  | 'send_owner_digest'
+  // Fix-round-4 follow-up: the `jobs` table's own retention (`docs/progress.md`).
+  | 'purge_jobs'
+  // S-6 (critic)/§5 advisor memo: the delivery-lane canary — see `domain/delivery/canary.ts`.
+  | 'lane_canary';
 
 export type JobRecord = {
   id: string;

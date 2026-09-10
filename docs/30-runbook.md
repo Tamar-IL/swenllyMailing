@@ -95,6 +95,20 @@ list on file before going live (advisor memo §2).
 |---|---|---|---|
 | `ZOHO_CLIENT_ID` / `ZOHO_CLIENT_SECRET` / `ZOHO_REFRESH_TOKEN` / `ZOHO_TEAM_FOLDER_ID` | — | yes, if `PROVIDER_PUBLIC_LINK=zoho` | Requires the founder's **paid** Zoho plan (WorkDrive API access). Unverified in this environment whether the exact `role_id`→permission mapping this codebase assumes (`docs/research/05 §2`) matches the real API. |
 
+### S3-class blob store (`PROVIDER_BLOB=s3` — the production choice, S-2 critic)
+
+| Variable | Default | Required in prod? | What breaks if wrong |
+|---|---|---|---|
+| `BLOB_S3_ENDPOINT` | — | yes, if `PROVIDER_BLOB=s3` | A full origin — real AWS (`https://s3.<region>.amazonaws.com`) or any S3-compatible store (MinIO, Ceph, R2, …). The SigV4 signer (`adapters/blob-s3/sigv4.ts`, in-house — see §2 below for why) is protocol-generic; nothing here is AWS-specific except this default choice of host. |
+| `BLOB_S3_REGION` | — | yes, if live | The SigV4 signing region. Must match the bucket's real region for a real AWS account, or whatever region string the self-hosted store expects (MinIO accepts anything consistent). |
+| `BLOB_S3_BUCKET` | — | yes, if live | Every blob key (`sha256/<64-hex>`, identical layout to `PROVIDER_BLOB=fs`) lives under this one bucket. |
+| `BLOB_S3_ACCESS_KEY_ID` / `BLOB_S3_SECRET_ACCESS_KEY` | — | yes, if live | Static credentials for a single principal scoped to this bucket (least-privilege: grant only `s3:PutObject`/`GetObject`/`HeadObject`/`DeleteObject` on this bucket's objects — no bucket-list, no other bucket). |
+| `BLOB_S3_FORCE_PATH_STYLE` | `false` | — | `true` for most self-hosted S3-compatible stores (MinIO and this build's own fake S3 test server both need it); real AWS S3 accepts either. Getting this wrong is a 4xx on every call, not a silent misroute — the bucket name would be part of the wrong host or the wrong path. |
+
+Like every other live provider mode, `PROVIDER_BLOB=s3` refuses to boot without all five vars
+above present and non-empty (`config.ts`'s `LIVE_CREDENTIALS.s3`) — never a silent fallback to
+`fs`, which is the exact failure this adapter exists to close (`docs/design/16-deploy.md` §2).
+
 ### Session / auth
 
 | Variable | Default | Required in prod? | What breaks if wrong |
@@ -127,6 +141,10 @@ list on file before going live (advisor memo §2).
 | `JOB_STALE_AFTER_MS` | `900000` (15 min) | **The job queue's lease timeout** (decision E2). A `running` job whose `locked_at` is older than this is presumed dead and returned to `queued`. Deliberately equals `BROADCAST_STALE_SENDING_MINUTES` (also 15 min): the two windows describe the same worst case (a worker stuck on a provider call that never answers), and a shorter job lease would reclaim a broadcast whose own recipient-level lock is still held, achieving nothing. **Set too short:** a slow-but-healthy provider call gets retried unnecessarily (bounded by idempotency, so safe, just wasteful). **Set too long:** a genuinely crashed worker's job — and, for `send_broadcast`, the whole broadcast — stays wedged for up to this long with the owner watching a number that has stopped moving and no error shown anywhere. |
 | `BROADCAST_LINK_ALLOWLIST` | empty | Domains a broadcast may link to without the filter-safety lint warning firing. |
 | `WORKER_BATCH_SIZE` / `WORKER_IDLE_MS` | `10` / `250` | How many jobs one worker tick claims, and how long it sleeps between empty ticks. Tune for throughput vs. idle CPU; irrelevant to correctness. |
+| `JOBS_TTL_DAYS` | `30` | The `jobs` table's own retention (§3's `purge_jobs`). A `window-*` scheduling row (migration 0100) is protected past this if reinterpreting it under the CURRENT `PURGE_INTERVAL_MS` still looks recent — see `0122_jobs_retention.sql`. |
+| `UPLOAD_QUOTA_BYTES_PER_TENANT` / `UPLOAD_MAX_FILES_PER_TENANT` | `2147483648` (2 GiB) / `2000` | AppSec L-3: the per-tenant upload ceiling, on bytes and file count independently. `POST /api/files` answers `413 upload_quota_exceeded` / `409 upload_file_limit_exceeded`; `GET /api/files` reports current usage against both (additive `usage` field). A product/pricing knob, not a technical ceiling — raise per the founder's plan without a code change. |
+| `CANARY_INTERVAL_MS` | `0` (**disabled**) | S-6 / advisor memo §5's delivery-lane canary schedule. Deliberately off by default, unlike `PURGE_INTERVAL_MS` — a canary has real provider side effects, so an operator must opt in (§3). |
+| `CANARY_RECIPIENT_EMAIL` / `CANARY_FETCH_PROXY_URL` / `CANARY_THROUGHPUT_FLOOR_KBPS` | `canary@swenlly.invalid` (deliberately undeliverable) / unset / `5` | Where the canary sends its probe, how it fetches the public-link result, and the throughput floor. **Set `CANARY_RECIPIENT_EMAIL` to a real monitored inbox before turning on `CANARY_INTERVAL_MS`** — see §3's canary paragraph for what a green result does and does not prove. |
 
 ### `.env.example` is now generated, not hand-maintained
 
@@ -202,48 +220,70 @@ either lane for a real customer.
 
 ---
 
-## 3. The purge-job schedule that must be added (decision G4 — currently missing)
+## 3. The purge-job / canary schedule (decision G4, closed in fix round 2; extended by the
+## deploy-readiness pass with `purge_jobs` and `lane_canary`)
 
-**Nothing in this codebase enqueues the four retention purge jobs on any schedule.** The job
-handlers exist and are fully wired into `apps/api/src/app.ts`'s handler registry:
+**Corrected from an earlier revision of this section, which said this was still missing — it is
+not.** `jobs/worker.ts`'s own tick enqueues every kind below once per `PURGE_INTERVAL_MS` window
+(default 1 h), keyed by the window index (`window-<floor(now/interval)>`); migration `0100`'s
+`jobs_idempotency_window_forever` index — not this process, and not any in-memory throttle — is
+what makes "enqueue at most once per window" a database property under any number of workers.
+**A `ROLE=worker` (or `both`) process must be running for any of this to happen; a `web`-only
+deployment schedules none of it.**
 
 ```
 purge_pending_subscribers   →  purgePendingSubscribersHandler   (AC-S5)
 purge_raw_inbound           →  purgeRawInboundHandler            (A4 short clock)
-purge_webhook_nonces        →  purgeWebhookNoncesHandler         (RT-08 — must run with the app clock)
+purge_webhook_nonces        →  purgeWebhookNoncesHandler         (RT-08 — runs with the app clock)
 purge_outbound_sends        →  purgeOutboundSendsHandler         (E4)
+purge_jobs                  →  purgeJobsHandler                  (the `jobs` table's own retention — `JOBS_TTL_DAYS`)
 ```
 
-— but nothing calls `queue.enqueueStandalone({ kind: 'purge_...', ... })` on a repeat schedule.
-`grep -rn "enqueueStandalone" apps/api/src` finds exactly one caller today (the dashboard's
-password-reset-code mail), and `apps/api/src/main.ts` starts the worker loop and nothing else.
-**Until this is wired, AC-S5 and the PRD §9 short-retention invariant are implemented in the
-schema and the job layer, but not actually running** — a PENDING subscriber row past its TTL, a
-raw inbound body past its TTL, and a used webhook nonce past its retention window will all sit in
-the database indefinitely.
+**`lane_canary` (S-6 / advisor memo §5) is scheduled the SAME WAY — the identical window-key
+mechanism, migration 0100's index doing the same "once per window" work — but on its OWN
+interval (`CANARY_INTERVAL_MS`) and its OWN default: `0`, DISABLED, unlike the five kinds above.**
+A purge sweep is silent (it only deletes expired rows, so scheduling it unconfigured is harmless);
+a canary makes REAL provider calls with observable side effects every time it runs (mail sent, a
+share granted, a link minted) — so, like `INBOUND_AUTHRESULTS_VERIFIED` and `TRUST_PROXY`, an
+operator must deliberately set `CANARY_INTERVAL_MS` before it runs at all. See below.
 
-Two ways to close this, in order of how well they fit the existing architecture:
+`purge_webhook_nonces` must always run through `purgeWebhookNoncesHandler`, never by calling the
+SQL function `purge_expired_webhook_nonces()` directly from an ad hoc script or a raw `psql` cron
+entry — the handler is what threads the application's own injected clock through, which is the
+entire RT-08 fix (§1 above). An hourly cadence is more than sufficient for every kind above at MVP
+volume; do not schedule tighter than the smallest TTL involved (600s/1500s for the nonce sweep)
+divided by a comfortable safety margin.
 
-**Option A — a fifth `ROLE`, or a flag on `worker`, that also re-enqueues on a timer.** Add a
-small scheduler inside `main.ts` (or a new `ROLE=scheduler`) that, once per hour, calls
-`queue.enqueueStandalone` for each of the four kinds with an `idempotencyKey` like
-`purge_pending_subscribers:<hour-bucket>` so a restart mid-hour cannot double-enqueue. This keeps
-everything inside the existing Postgres-backed queue (no new dependency) and gets you retry/lease
-semantics for free. This is the natural fit given the architecture's explicit "no Redis, no cron
-daemon in the loop" stance (architecture §0.2).
+**`purge_jobs` and migration 0100, read together before touching either:** every kind above
+schedules itself with a `window-*` idempotency key, which migration `0100` makes claimed FOREVER
+for its `kind` — `purge_jobs` (migration `0122`) is the one job that deletes rows from the very
+table carrying those keys, including its own. It reinterprets a `window-<n>` row's implied time
+using the CURRENT `PURGE_INTERVAL_MS`, so raising that value later cannot cause the scheduler to
+silently re-open an already-purged window. See `db/migrations/0122_jobs_retention.sql`'s header
+for the full argument; do not "simplify" this to a plain age check.
 
-**Option B — an external scheduler** (a real `cron` entry, a platform's managed scheduled-task
-feature, a Kubernetes `CronJob`) that runs a small script once an hour, calling
-`queue.enqueueStandalone` for each of the four kinds directly (a script in the shape of
-`scripts/seed-dev.ts` — connect via `createDb`, call the queue). Simpler to reason about
-operationally, but it is now a second scheduling mechanism alongside the in-process worker.
+**The delivery-lane canary (`lane_canary`, S-6 / advisor memo §5):** once `CANARY_INTERVAL_MS` is
+set to a real value (it does nothing at the `0` default), each ENABLED lane (`LANE_*_ENABLED`) mints a fresh
+canary artifact and verifies what can be checked in-process — see
+`apps/api/src/domain/delivery/canary.ts`'s header for exactly what each lane's canary does and
+does not prove. Two operator responsibilities this creates:
 
-Either way: **`purge_webhook_nonces` must always run through `purgeWebhookNoncesHandler`**, never
-by calling the SQL function `purge_expired_webhook_nonces()` directly from an ad hoc script or a
-raw `psql` cron entry — the handler is what threads the application's own injected clock through,
-which is the entire RT-08 fix (§1 above). An hourly cadence is more than sufficient for all four
-jobs at MVP volume; do not schedule tighter than the smallest TTL involved (600s/1500s for the
-nonce sweep) divided by a comfortable safety margin.
+- **`CANARY_RECIPIENT_EMAIL` must be a real, monitored inbox** in staging/production — the
+  default (`canary@swenlly.invalid`) is deliberately not deliverable, so an operator who never
+  set this will see every private-share/attachment canary fail loudly rather than "pass" against
+  a mailbox nobody reads.
+- **`CANARY_FETCH_PROXY_URL` is unset by default**, which means the public-link canary fetches
+  the Zoho link directly from wherever this process runs — almost certainly NOT behind NetFree.
+  A pass under the default config proves the link resolves at all; it does **not** prove a
+  filtered-internet recipient can open it. Advisor memo §5 names the real fix (a filtered-egress
+  agent reporting back by email) as a separate, not-yet-built piece of work — until it exists,
+  read a green `lane_canary` for `public-link` as "the link is live", not "NetFree still whitelists
+  it".
+- A failed canary today writes a `critical` anomaly (`delivery.lane_canary_failed`) and a
+  `lane_health` row — visible via §5 below and `GET /healthz`'s additive `worker.laneHealth`
+  field — but **pages nobody**. `reportCanaryFailure` in `canary.ts` is the documented seam a
+  parallel `alerts` workstream wires a real notification onto; until that lands, someone has to
+  be looking at `/healthz` or the anomalies table for this to mean anything operationally.
 
 ---
 
@@ -346,7 +386,8 @@ partial-unique index (`tenant_id, kind, scope_key` where `acknowledged_at IS NUL
 200-message spoofed-request flood into **one row** with `occurrences = 200`, rather than 200 rows
 nobody will read. Kinds: `inbound.quarantined`, `inbound.rate_limited`, `inbound.unresolvable`,
 `webhook.bad_signature`, `webhook.replay`, `mail.send_failed`, `delivery.unattributable`,
-`broadcast.send_failed`. `swenlly_app` holds `SELECT`/`UPDATE` (an owner can acknowledge one) but
+`broadcast.send_failed`, `delivery.lane_canary_failed` (S-6 — `tenant_id IS NULL`, a platform-wide
+fact, not a tenant's). `swenlly_app` holds `SELECT`/`UPDATE` (an owner can acknowledge one) but
 no `INSERT` — an anomaly can only ever be raised from the system pool, never from a tenant request
 path.
 
@@ -371,9 +412,10 @@ operational aid, not a second audit trail, and are not where PII should ever be 
 ## 6. Running the retention purges by hand
 
 Each purge is a plain SQL function in `db/migrations/0009_retention.sql` /
-`0040_job_lease_and_outbound_retention.sql` / `0061_webhook_nonce_retention_clock.sql`. The normal
-path is via the job handlers (`apps/api/src/jobs/handlers/purge.ts`) once §3's scheduler exists;
-until then, or for an ad hoc run, connect as the appropriate role and call the function directly.
+`0040_job_lease_and_outbound_retention.sql` / `0061_webhook_nonce_retention_clock.sql` /
+`0122_jobs_retention.sql`. The normal path is via the job handlers
+(`apps/api/src/jobs/handlers/purge.ts`), scheduled automatically per §3; for an ad hoc run outside
+that schedule, connect as the appropriate role and call the function directly.
 
 ```sql
 -- Tenant-scoped: run inside a transaction with app.tenant_id set (i.e. via withTenant), once per

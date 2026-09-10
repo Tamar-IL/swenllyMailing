@@ -57,6 +57,14 @@ export type BroadcastSummary = {
   createdAt: string;
   startedAt: string | null;
   completedAt: string | null;
+  /**
+   * H1 (`docs/design/13-orchestrator-decisions.md` Round 7): the persisted schedule time, so the
+   * L9 60-second cancel countdown survives a page reload instead of depending on router state
+   * the composer's own navigation happened to carry. `null` for a draft that was never scheduled,
+   * or once the broadcast has left `scheduled` (the column itself is not cleared — see
+   * `domain/broadcast/compose.ts` — but the client only reads this while `status==='scheduled'`).
+   */
+  scheduledAt: string | null;
   recipientCount: number;
   lintStatus: 'unchecked' | 'warn' | 'pass';
   outcomes: BroadcastOutcomes;
@@ -65,7 +73,8 @@ export type BroadcastSummary = {
 
 type StatsRow = {
   broadcast_id: string; subject: string; status: string; started_at: Date | null;
-  completed_at: Date | null; recipient_count: number; created_at: Date; lint_status: string;
+  completed_at: Date | null; scheduled_at: Date | null; recipient_count: number; created_at: Date;
+  lint_status: string;
   materialized: string; queued: string; sent: string; delivered: string; bounced: string;
   complained: string; skipped: string; no_longer_active: string;
 };
@@ -75,6 +84,7 @@ const n = (v: string | number | null | undefined): number => Number(v ?? 0);
 /** The summary columns, shared by the list and the report so the two can never disagree. */
 const SUMMARY_COLUMNS = `
   v.broadcast_id, v.subject, v.status::text AS status, v.started_at, v.completed_at,
+  b.scheduled_at,
   v.recipient_count, b.created_at, b.lint_status::text AS lint_status,
   v.materialized::text AS materialized, v.queued::text AS queued, v.sent::text AS sent,
   v.delivered::text AS delivered, v.bounced::text AS bounced, v.complained::text AS complained,
@@ -91,6 +101,7 @@ const toSummary = (r: StatsRow): BroadcastSummary => ({
   createdAt: r.created_at.toISOString(),
   startedAt: r.started_at?.toISOString() ?? null,
   completedAt: r.completed_at?.toISOString() ?? null,
+  scheduledAt: r.scheduled_at?.toISOString() ?? null,
   recipientCount: r.recipient_count,
   lintStatus: r.lint_status as BroadcastSummary['lintStatus'],
   outcomes: {

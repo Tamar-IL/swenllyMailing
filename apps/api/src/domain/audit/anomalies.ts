@@ -21,7 +21,11 @@ export type AnomalyKind =
   | 'mail.send_failed'
   // Phase 4 — a delivery event we could not attribute to the tenant that caused it (AC-B5).
   | 'delivery.unattributable'
-  | 'broadcast.send_failed';
+  | 'broadcast.send_failed'
+  // S-6 (critic) / advisor memo §5: a delivery-lane canary run failed. See `domain/delivery/
+  // canary.ts`'s `reportCanaryFailure` — this is the seam the `alerts` engineer wires a real
+  // page/notification onto; today it only writes this row.
+  | 'delivery.lane_canary_failed';
 
 export type AnomalySeverity = 'info' | 'warn' | 'critical';
 

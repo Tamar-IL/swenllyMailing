@@ -69,6 +69,8 @@ export type AuditAction =
   | 'delivery.recorded'
   | 'delivery.unmatched'
   | 'suppression.applied'
+  // S-6 (critic) / advisor memo §5: the delivery-lane canary. One row per lane per scheduled run.
+  | 'delivery.lane_canary_checked'
   // ---- dashboard (Phase 3/8). Added by the frontend engineer; additive to the closed list. ----
   // Auth events carry `tenant_id = NULL` when they happen before a tenant is resolved (a failed
   // login has no tenant by definition), so they are deliberately NOT part of the owner-facing

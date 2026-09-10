@@ -50,6 +50,20 @@ export async function findFileById(tx: Tx, tenantId: string, fileId: string): Pr
   return r.rows[0] ? toFile(r.rows[0]) : null;
 }
 
+/** AppSec L-3 (`docs/review/20-appsec.md`) / migration 0121: the per-tenant upload quota's usage
+ *  query. `active` files only — a deleted file's bytes are no longer "using" the tenant's
+ *  allowance, mirroring how `files_by_tenant`/`v_...` reads already scope to `status='active'`. */
+export type TenantFileUsage = { bytesUsed: number; fileCount: number };
+
+export async function getTenantFileUsage(tx: Tx, tenantId: string): Promise<TenantFileUsage> {
+  const r = await tx.query<{ bytes_used: string; file_count: string }>(
+    `SELECT coalesce(sum(size_bytes), 0)::text AS bytes_used, count(*)::text AS file_count
+       FROM files WHERE tenant_id = $1 AND status = 'active'`,
+    [tenantId]);
+  const row = r.rows[0];
+  return { bytesUsed: Number(row?.bytes_used ?? 0), fileCount: Number(row?.file_count ?? 0) };
+}
+
 // ---------------------------------------------------------------------------------------------
 // request tokens — AC-F1 / AC-F2. The token IS the file identity on the wire; the body never is.
 // ---------------------------------------------------------------------------------------------

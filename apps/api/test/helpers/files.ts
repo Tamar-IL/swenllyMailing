@@ -71,7 +71,13 @@ export async function uploadTestFile(
   const settings = await laneSettings(t, tenant.id);
 
   const result = await uploadFile(
-    { db: t.db, clock: t.clock, blobStore: t.app.ports.blobStore, lanes: t.app.lanes },
+    {
+      db: t.db, clock: t.clock, blobStore: t.app.ports.blobStore, lanes: t.app.lanes,
+      quota: {
+        bytesQuota: t.config.limits.uploadQuotaBytesPerTenant,
+        maxFiles: t.config.limits.uploadMaxFilesPerTenant,
+      },
+    },
     {
       tenantId: tenant.id, name: opts.name, bytes,
       contentType: opts.contentType ?? 'application/pdf', tenant: settings,

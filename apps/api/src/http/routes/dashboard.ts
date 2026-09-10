@@ -35,7 +35,7 @@ import {
 } from '../../domain/dashboard/subscribers.ts';
 import { listBroadcasts, readBroadcastReport } from '../../domain/dashboard/broadcasts.ts';
 import {
-  listFiles, readFileDetail, readFileLedger, readFileLedgerSummary,
+  listFiles, readFileDetail, readFileLedger, readFileLedgerSummary, readFileUsage,
 } from '../../domain/dashboard/files.ts';
 import {
   approveRequest, listApprovals, listInbound, listQuarantine, readInboundFootnote, rejectRequest,
@@ -49,7 +49,7 @@ import type { TemplateId } from '../../domain/mail/templates.ts';
 import { TEMPLATE_IDS } from '../../domain/mail/templates.ts';
 import { csrfTokenFor } from '../cookies.ts';
 import { boundaryOf, parseMultipart } from '../../lib/multipart.ts';
-import { uploadFile } from '../../domain/files/upload.ts';
+import { UploadFileLimitExceededError, UploadQuotaExceededError, uploadFile } from '../../domain/files/upload.ts';
 import { laneSettingsFor } from '../../domain/files/deliver.ts';
 import {
   BroadcastGateError, acknowledgeWarnings, cancelBroadcast, createDraft, findBroadcast,
@@ -70,6 +70,19 @@ const broadcastConflict = (err: unknown): never => {
   if (err instanceof BroadcastGateError) {
     throw new HttpError(409, 'broadcast_conflict', err.message, err.detail);
   }
+  throw err;
+};
+
+/**
+ * AppSec L-3. `uploadFile` throws BEFORE writing a single byte (see its file header), so mapping
+ * the error here loses nothing — there is no partial write to explain away. `413` (Payload Too
+ * Large — the byte quota) and `409` (Conflict — the file-count ceiling, a state fact about the
+ * tenant rather than about this one request's size) match the two ways an upload can be refused
+ * for a reason that is not this request's own fault.
+ */
+const uploadQuotaConflict = (err: unknown): never => {
+  if (err instanceof UploadQuotaExceededError) throw new HttpError(413, err.code, err.message, err.detail);
+  if (err instanceof UploadFileLimitExceededError) throw new HttpError(409, err.code, err.message, err.detail);
   throw err;
 };
 
@@ -441,6 +454,12 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
     method: 'GET', url: '/api/files', auth: 'session',
     handler: (ctx) => ctx.tenant(async (tx) => ({
       files: await listFiles(tx, intParam(ctx.query['limit'], 100)),
+      // AppSec L-3: additive — so the Files screen can show usage against the quota the upload
+      // route enforces, rather than an owner discovering the ceiling only by hitting a 413.
+      usage: await readFileUsage(tx, ctx.principal.tenantId, {
+        bytesQuota: ctx.deps.config.limits.uploadQuotaBytesPerTenant,
+        fileCountLimit: ctx.deps.config.limits.uploadMaxFilesPerTenant,
+      }),
     })),
   },
 
@@ -491,12 +510,18 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
       // single `ctx.tenant()` transaction — every one of ITS transactions is still keyed on
       // `tenant.id`, which came from the session, not from anything in this request.
       const result = await uploadFile(
-        { db: ctx.deps.db, clock: ctx.deps.clock, blobStore: ctx.deps.ports.blobStore, lanes: ctx.deps.lanes },
+        {
+          db: ctx.deps.db, clock: ctx.deps.clock, blobStore: ctx.deps.ports.blobStore, lanes: ctx.deps.lanes,
+          quota: {
+            bytesQuota: ctx.deps.config.limits.uploadQuotaBytesPerTenant,
+            maxFiles: ctx.deps.config.limits.uploadMaxFilesPerTenant,
+          },
+        },
         {
           tenantId: tenant.id, name: uploaded.filename, bytes: uploaded.content,
           contentType: uploaded.contentType || null, createdBy: ctx.principal.user.id, tenant: settings,
         },
-      );
+      ).catch(uploadQuotaConflict);
 
       return ctx.tenant(async (tx) => {
         const file = await readFileDetail(

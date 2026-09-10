@@ -265,6 +265,8 @@ export type BroadcastSummary = {
   createdAt: string;
   startedAt: string | null;
   completedAt: string | null;
+  /** H1: the persisted schedule time, so the L9 cancel countdown survives a reload. */
+  scheduledAt: string | null;
   recipientCount: number;
   lintStatus: 'unchecked' | 'warn' | 'pass';
   outcomes: {
@@ -351,6 +353,12 @@ export type FileSummary = {
   id: string; name: string; sizeBytes: number; contentType: string | null;
   createdAt: string; status: 'active' | 'deleted'; recipientCount: number; hasPublicLink: boolean;
 };
+
+/** AppSec L-3: `GET /api/files`'s additive usage-against-quota field — see `domain/dashboard/files.ts`. */
+export type FileUsage = { bytesUsed: number; bytesQuota: number; fileCount: number; fileCountLimit: number };
+
+/** `GET /api/files` — the list plus the tenant's current usage against the upload quota. */
+export type FilesListResponse = { files: FileSummary[]; usage: FileUsage };
 
 export type FileDetail = FileSummary & {
   paths: {

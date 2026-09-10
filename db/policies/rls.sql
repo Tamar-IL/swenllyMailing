@@ -53,6 +53,9 @@ GRANT EXECUTE ON FUNCTION purge_expired_raw_inbound()           TO swenlly_syste
 -- real signature; a bare `purge_expired_webhook_nonces()` call still resolves via the defaults.
 GRANT EXECUTE ON FUNCTION purge_expired_webhook_nonces(timestamptz, integer) TO swenlly_system;
 GRANT EXECUTE ON FUNCTION purge_old_rate_counters(interval)     TO swenlly_system;
+-- 0122: jobs is DUAL-class (tenant_id nullable, swenlly_system sees every tenant's rows), which
+-- is exactly what a cross-tenant sweep of the queue table needs.
+GRANT EXECUTE ON FUNCTION purge_expired_jobs(interval, bigint)  TO swenlly_system;
 
 DO $rls$
 DECLARE

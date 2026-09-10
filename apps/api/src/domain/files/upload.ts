@@ -4,6 +4,8 @@
  *
  * The order matters and is the reason this is not one big transaction:
  *
+ *   0. **The per-tenant quota (AppSec L-3) is checked FIRST**, before any byte is written —
+ *      a rejected upload should leave nothing behind to clean up.
  *   1. **Bytes into OUR blob store first.** Content-addressed, so a re-upload of the same bytes
  *      is free. This copy is the system of record; Google and Zoho are delivery channels
  *      (architecture §3.1). Everything downstream can be re-provisioned from it.
@@ -21,10 +23,29 @@ import type { Db } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
 import type { BlobStorePort } from '../../ports/types.ts';
 import { mintToken } from '../../lib/ids.ts';
+import { AppError } from '../../lib/errors.ts';
 import { audit } from '../audit/log.ts';
-import { insertFile, insertFileToken, type FileRow } from '../../db/repositories/files.ts';
+import {
+  getTenantFileUsage, insertFile, insertFileToken, type FileRow,
+} from '../../db/repositories/files.ts';
 import type { LaneRegistry } from '../delivery/lanes.ts';
 import type { TenantLaneSettings } from '../delivery/lane.ts';
+
+/**
+ * AppSec L-3: the per-tenant upload quota. Both carry a machine-readable `code` a client can map
+ * to a Hebrew string (`upload_quota_exceeded` / `upload_file_limit_exceeded`) rather than
+ * rendering the English `message`, which is for logs and support, not the dashboard.
+ */
+export class UploadQuotaExceededError extends AppError {
+  constructor(message: string, detail: Record<string, unknown> = {}) {
+    super('upload_quota_exceeded', message, detail);
+  }
+}
+export class UploadFileLimitExceededError extends AppError {
+  constructor(message: string, detail: Record<string, unknown> = {}) {
+    super('upload_file_limit_exceeded', message, detail);
+  }
+}
 
 export type UploadInput = {
   tenantId: string;
@@ -52,6 +73,8 @@ export type UploadDeps = {
   clock: Clock;
   blobStore: BlobStorePort;
   lanes: LaneRegistry;
+  /** AppSec L-3. Config, not per-tenant (no override column exists — see `config.ts`). */
+  quota: { bytesQuota: number; maxFiles: number };
 };
 
 /** File names reach a provider and a `Content-Disposition` header; neither tolerates a newline. */
@@ -63,6 +86,29 @@ export function sanitizeFileName(name: string): string {
 export async function uploadFile(deps: UploadDeps, input: UploadInput): Promise<UploadResult> {
   const name = sanitizeFileName(input.name);
   const sha256 = createHash('sha256').update(input.bytes).digest('hex');
+
+  // 0. AppSec L-3: the per-tenant quota, checked BEFORE a single byte reaches the blob store —
+  // a rejected upload should cost nothing, not a write we then have to explain as orphaned.
+  //
+  // SHORTCUT, NAMED: this is a check-then-act read, not a transactional guarantee. Two uploads
+  // racing the same tenant at the exact boundary could both pass and jointly overshoot by at
+  // most one upload's worth of bytes/one file. That is acceptable for an ABUSE/availability
+  // guard — L-3's own severity rationale is "authenticated-abuse, not a tenant-isolation break" —
+  // and the next upload after the race is refused for real, so the overshoot cannot compound.
+  // Making this exact would mean serializing every tenant's uploads behind a row lock, which is
+  // a real cost for a control whose job is "stop an unbounded flood", not "meter to the byte".
+  const usage = await deps.db.withTenant(input.tenantId, (tx) => getTenantFileUsage(tx, input.tenantId));
+  if (usage.fileCount >= deps.quota.maxFiles) {
+    throw new UploadFileLimitExceededError(
+      `tenant already has ${usage.fileCount} active files, at or above the ${deps.quota.maxFiles} limit`,
+      { fileCount: usage.fileCount, maxFiles: deps.quota.maxFiles });
+  }
+  if (usage.bytesUsed + input.bytes.length > deps.quota.bytesQuota) {
+    throw new UploadQuotaExceededError(
+      `this upload (${input.bytes.length}B) would bring usage to ` +
+      `${usage.bytesUsed + input.bytes.length}B, above the ${deps.quota.bytesQuota}B quota`,
+      { bytesUsed: usage.bytesUsed, bytesQuota: deps.quota.bytesQuota, uploadBytes: input.bytes.length });
+  }
 
   // 1. Our canonical bytes.
   const blob = await deps.blobStore.put(input.bytes, { sha256 });

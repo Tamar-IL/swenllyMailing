@@ -168,13 +168,33 @@ export async function readActionStrip(tx: Tx, now: Date): Promise<ActionStripCar
   const bounceCount = await countHardBounces(tx, weekAgo, now);
   if (bounceCount > 0) cards.push({ kind: 'bounces', severity: 'warn', count: bounceCount });
 
+  // Performance review, Fix 1 (`docs/review/27-performance.md`): `v_broadcast_stats` has no
+  // WHERE of its own, so a filter/sort/limit on `broadcasts`' own columns (here: `b.status`,
+  // `b.completed_at`) never gets pushed into the view's `GROUP BY` — the planner has no choice
+  // but to aggregate EVERY `broadcast_recipients` row for the whole tenant before it can even
+  // look at the LIMIT. Measured: 52.3ms at 227k rows for a `LIMIT 1` card, most of it wasted on
+  // broadcasts this query throws away. THE FIX: pick the PAGE of candidate broadcast ids first —
+  // `broadcasts` itself is tiny (tens per tenant even at MVP scale, never the aggregated table),
+  // so this inner query is cheap regardless of index support — then join `v_broadcast_stats` to
+  // only that page, so the aggregate only ever runs over rows that already passed the ORDER
+  // BY/LIMIT selection. TRADEOFF, disclosed: this card now searches the tenant's 50 MOST RECENT
+  // sent/failed broadcasts for a failure, not its entire history — a failure that has scrolled
+  // off the Broadcasts tab's own first page (same 50, `listBroadcasts` below) no longer surfaces
+  // here either, which matches what an owner would expect from a "recent activity" card.
   const failed = await tx.query<{ broadcast_id: string; subject: string; failed: string }>(
-    `SELECT b.id AS broadcast_id, b.subject,
+    `WITH page AS (
+       SELECT id, completed_at FROM broadcasts
+        WHERE status IN ('sent', 'failed')
+        ORDER BY completed_at DESC NULLS LAST
+        LIMIT 50
+     )
+     SELECT p.id AS broadcast_id, b.subject,
             (v.bounced + v.complained)::text AS failed
-       FROM v_broadcast_stats v
-       JOIN broadcasts b ON b.tenant_id = v.tenant_id AND b.id = v.broadcast_id
-      WHERE b.status IN ('sent', 'failed') AND (v.bounced + v.complained) > 0
-      ORDER BY b.completed_at DESC NULLS LAST LIMIT 1`);
+       FROM page p
+       JOIN broadcasts b ON b.id = p.id
+       JOIN v_broadcast_stats v ON v.tenant_id = b.tenant_id AND v.broadcast_id = b.id
+      WHERE (v.bounced + v.complained) > 0
+      ORDER BY p.completed_at DESC NULLS LAST LIMIT 1`);
   const worst = failed.rows[0];
   if (worst) {
     cards.push({

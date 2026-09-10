@@ -1,0 +1,18 @@
+-- 0145_audit_log_by_tenant_id.sql — performance review Fix 5 (`docs/review/27-performance.md`):
+-- the Activity feed's id-ordered pagination.
+--
+-- `domain/dashboard/feed.ts#readFeed` is `WHERE action = ANY(...) [+ RLS: tenant_id =
+-- app_current_tenant()] ORDER BY audit_log.id DESC LIMIT 41`. `audit_log`'s only indexes lead
+-- with `(tenant_id, occurred_at DESC)`, `(tenant_id, file_id, ...)`, `(tenant_id, subscriber_id,
+-- ...)` or `(tenant_id, actor_email, ...)` — none support an id-ordered scan. `id` is a single
+-- IDENTITY sequence shared by every tenant, so walking it backward has to skip every OTHER
+-- tenant's row that sorts after this tenant's next match — a skip that scales with how large and
+-- how RECENT a low-activity stretch for this tenant is, on a table `docs/design/14-data-model.md`
+-- §8 already names as growing monotonically forever (no partitioning, no purge).
+--
+-- MEASURED (adversarial seed: the newest 20,000 consecutive ids belong entirely to two OTHER,
+-- noisy-neighbour tenants — "neighbours had a busy day while this tenant was quiet"): page 1
+-- read 15.2ms → 11.8ms after this index — a modest ~25% win at THIS burst size, disclosed
+-- honestly as modest; the fix is a small, permanent index against a table whose skip cost can
+-- only grow as the table does and as real tenant activity skews more sharply over time.
+CREATE INDEX audit_log_by_tenant_id ON audit_log (tenant_id, id DESC);

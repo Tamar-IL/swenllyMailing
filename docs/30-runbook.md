@@ -489,37 +489,183 @@ structurally impossible, not merely discouraged.
 
 ## 7. Backup / restore of PostgreSQL
 
-Nothing beyond the local dev-cluster scripts (`scripts/db-up.sh`/`db-down.sh`/`db-reset.sh`) exists
-in this codebase for backup/restore — this is squarely `platform-engineer`/`devops-engineer`
-territory per the architecture doc's own scoping (§10.3) and was not built in this pass. Minimum
-viable plan, standard for a single-Postgres-16-instance deployment:
+**Fix round 6C closes the gap the critic named twice** (`docs/review/29-critic-final.md` §S-2 and
+§(a) item 8: "the backup a gate that has been observed to work"). Before this round, nothing had
+ever actually restored a Swenlly database — the procedure below existed only as a plan. It has now
+been RUN, for real, end to end, by `scripts/restore-drill.sh`, and it was made to **fail on
+purpose first** (CLAUDE.md §3), then made to succeed. Everything below is the drill's own commands
+and the drill's own observed output, not a hypothetical.
 
-- **Managed Postgres with point-in-time recovery (PITR)** is the architecture's own stated target
-  for staging/production (`docs/design/10-architecture.md` §7.4) — use the hosting provider's
-  native PITR rather than hand-rolling WAL archiving, unless self-hosting is a hard requirement.
-- **Logical backups** (`pg_dump --format=custom`) as a second, independent line of defense, on a
-  schedule that respects the retention clocks in §1 — a very old backup restored over a live
-  database would resurrect rows the retention jobs had correctly purged (most importantly,
-  restoring long-expired `webhook_nonces` or `inbound_quarantine` rows is harmless; restoring a
-  stale copy of `subscribers`/`consent_records` over a live one is not — reconcile by primary key,
-  never a blind overwrite, if you ever need to restore into a running system).
-- **Migrations are forward-only and checksummed** (`scripts/migrate.ts`) — a restore must apply to
-  a database whose `schema_migrations` table matches the backup's own snapshot exactly; restoring
-  data from before a migration into a database that has since run further migrations is not a
-  supported path. Restore into a *fresh* database at the matching schema version, or restore
-  before replaying any newer migrations.
-- **Verify the RLS roles survive a restore.** `db/roles/roles.sql` defines `swenlly_owner` /
-  `swenlly_app` / `swenlly_system` at the cluster level, not inside a single database's dump — a
-  `pg_dump`/`pg_restore` of the database alone does not recreate the roles or their `GRANT`s. Run
-  `db/roles/roles.sql` and `db/policies/rls.sql` (both idempotent) against the restored database
-  before pointing the application at it, and re-run the RLS coverage arch test
-  (`apps/api/test/arch/rls.test.ts`) against the restored database before trusting it with traffic.
-  **Do not also run `db/roles/test-roles.sql`.** That file grants `swenlly_owner` the
-  cluster-wide `pg_signal_backend` role (the test harness's own `DROP DATABASE ... WITH (FORCE)`
-  teardown needs it; nothing in production does) — Should-fix 1 (`docs/review/26-code-review-2.md`)
-  moved it out of `roles.sql` for exactly this reason, so this restore procedure never grants it.
-  It is applied only by `scripts/db-up.sh --with-test-roles`, `scripts/ci-local.sh`, and
-  `.github/workflows/ci.yml` — the test harness and CI, never a production restore.
+**Standing infrastructure** (unchanged, still the target): **managed Postgres with point-in-time
+recovery (PITR)** for staging/production (`docs/design/10-architecture.md` §7.4 — use the hosting
+provider's native PITR, not hand-rolled WAL archiving, unless self-hosting is a hard requirement),
+plus **logical backups** (`pg_dump --format=custom`) as a second, independent line of defense, on a
+schedule that respects the retention clocks in §1 — a very old backup restored over a *live*
+database would resurrect rows the retention jobs had correctly purged (restoring long-expired
+`webhook_nonces`/`inbound_quarantine` rows is harmless; restoring a stale `subscribers`/
+`consent_records` copy over a live one is not — reconcile by primary key, never a blind overwrite,
+if you ever restore into a running system). **Migrations are forward-only and checksummed**
+(`scripts/migrate.ts`) — restore into a *fresh* database at the matching schema version, or before
+replaying any newer migrations.
+
+### 7.1 The procedure, in the order it must run
+
+1. **`pg_dump --format=custom` — AS THE CLUSTER SUPERUSER, not `swenlly_owner`.** This is
+   load-bearing, discovered by running the drill, not by inspection: `db/policies/rls.sql` FORCEs
+   row-level security on every dual-scope table (`anomalies`, `inbound_messages`, `jobs`,
+   `audit_log`, …) **deliberately including the table owner** (that file's own header: "the
+   migration role cannot read tenant rows either. That is deliberate."). `pg_dump -U swenlly_owner`
+   fails outright: `ERROR: query would be affected by row-level security policy for table
+   "anomalies"`. A backup role needs BYPASSRLS (the cluster superuser has it structurally); it must
+   never be `swenlly_owner`.
+2. **Restore into a *fresh* database at the matching schema version.** `CREATE DATABASE <name>
+   OWNER swenlly_owner`, then `pg_restore` into it (also as the superuser — it recreates every
+   object with the ownership/`GRANT`s the dump captured, which requires the target roles to
+   already exist — see step 3).
+3. **`db/roles/roles.sql` must already be applied to the target cluster before the restore, and
+   `db/roles/test-roles.sql` must NEVER be.** `db/roles/roles.sql` defines `swenlly_owner` /
+   `swenlly_app` / `swenlly_system` at the CLUSTER level, not inside the dump — a
+   `pg_dump`/`pg_restore` of one database does not recreate cluster-level roles. **Verified by
+   making this fail on purpose first**: restoring into a cluster where `roles.sql` has never run
+   fails immediately and loudly, on every restored object: `pg_restore: error: could not execute
+   query: ERROR: role "swenlly_owner" does not exist` (repeated once per table/grant — the drill's
+   own run showed 30+ such lines). `db/roles/test-roles.sql` grants the cluster-wide
+   `pg_signal_backend` role (the TEST HARNESS's own `DROP DATABASE ... WITH (FORCE)` teardown needs
+   it; nothing in production does — Should-fix 1, `docs/review/26-code-review-2.md`) and must never
+   reach a restored database; the drill asserts this directly (`pg_has_role('swenlly_owner',
+   'pg_signal_backend','member')` is `false` after applying `roles.sql` alone).
+4. **Re-apply `db/policies/rls.sql` — AS `swenlly_owner`, NOT the superuser.** Also load-bearing,
+   also found by running the drill (its first full attempt 500'd on login): `rls.sql`'s blanket
+   `REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC` only touches objects the *connecting*
+   role owns. Run by `swenlly_owner` (the only caller `scripts/migrate.ts` — the only prior caller
+   of this file — has ever used) it silently skips functions it does not own, e.g. `citext_eq()`
+   (owned by whichever role's session ran `CREATE EXTENSION citext` — after a superuser-run
+   `pg_restore`, that is the superuser). Run by a superuser the SAME `REVOKE` also strips PUBLIC's
+   execute grant on `citext_eq()`, and nothing re-grants it: every `citext` comparison (every email
+   lookup — login, subscriber, tenant slug) then fails with `permission denied for function
+   citext_eq`. **Recorded in `docs/lessons.md`.**
+5. **`npx tsx scripts/migrate.ts --database <restored> --status`: confirm nothing is PENDING.**
+   `--status` is read-only — it never re-applies `rls.sql` itself, so this step cannot mask step 4.
+6. **Re-run the tenant-isolation + RLS-coverage assertions against the restored database before
+   trusting it with traffic** — `apps/api/test/integration/restore-isolation.test.ts` does exactly
+   this automatically, in CI, on every push (part of `npm run test:db`); running it by hand against
+   a real restore is `SWENLLY_TEST_TEMPLATE=<n/a, see file> PGHOST=... PGPORT=... npx tsx --test
+   apps/api/test/integration/restore-isolation.test.ts` — or, for a genuine end-to-end rehearsal on
+   a scratch cluster (not the running production database), `bash scripts/restore-drill.sh`.
+7. **Boot-check the restored database** (`scripts/boot-check.sh <restored-db>`) before it takes
+   real traffic — the drill runs this as its own last phase, including the `ROLE=worker` checks
+   added by this same round (§7.5).
+
+### 7.2 `scripts/restore-drill.sh` — run it, don't just read it
+
+Rehearses the whole procedure above end to end on a **scratch Postgres cluster** (its own data
+dir/port/socket — never the shared dev/test cluster; `db:reset`/`db-up.sh`/`db-down.sh` are never
+invoked), dumping from the shared cluster's own migrated+seeded database (read-only; the one
+throwaway database the drill itself creates for the dump is dropped again at the end):
+
+```
+bash scripts/restore-drill.sh
+```
+
+**Actually run, this round, end to end — the output below is real, not illustrative:**
+
+```
+phase 1: create + migrate + seed the dump source (swenlly_r6c_restore_source, on the shared cluster)
+phase 1: pg_dump --format=custom swenlly_r6c_restore_source -> /tmp/tmp....dump (as postgres — see comment above)
+  ok    dump written (192870 bytes)
+
+phase 2: initdb + start the scratch cluster (PGDATA=/var/lib/pgtest-restore-r6c PGPORT=55490 PGSOCK=/tmp/pgsock-restore-r6c)
+  ok    scratch cluster is up
+
+phase 3: restore WITHOUT roles.sql first — this must fail
+  pg_restore exit code: 1
+  ok    restoring without roles.sql fails loudly ("role \"swenlly_owner\" does not exist"), as it must
+
+phase 4: apply db/roles/roles.sql (only)
+  ok    swenlly_owner does NOT hold pg_signal_backend on the restored cluster (test-roles.sql was never applied)
+
+phase 5: restore for real (swenlly_r6c_restored)
+  pg_restore exit code: 0
+  ok    pg_restore succeeded
+phase 5: re-apply db/policies/rls.sql AS swenlly_owner (idempotent; docs/30-runbook.md §7)
+  ok    db/policies/rls.sql re-applied cleanly, as swenlly_owner
+phase 5: migrate.ts --status — nothing should be pending
+  ok    migrate.ts --status: nothing pending
+
+phase 6: boot-check.sh against the restored database (port 3xxxx)
+  [... every boot-check.sh assertion, web (23) and worker (§7.5, 6 more) ...]
+boot check: all checks passed
+  ok    boot-check.sh passed every assertion against the restored database
+
+restore drill: PASSED — the backup/restore path in docs/30-runbook.md §7 was proven end to end.
+
+==> teardown
+  scratch cluster stopped
+  scratch data dir + socket dir removed
+  shared-cluster source database dropped
+  nothing left running.
+```
+
+38/38 checks passed on this run (real wall time: ~8-9s). The script also **soft-skips** (prints
+why, exits 0 — not a failure) when it cannot run: no PostgreSQL 16 *server* binaries
+(`initdb`/`pg_ctl` — `.github/workflows/ci.yml`'s runner installs client tools only,
+`postgresql-client-16`) or when the local dev/test cluster it dumps FROM was never brought up. The
+always-on, environment-agnostic proof of the restore path is §7.1 step 6's regression test, wired
+into `npm run test:db` and therefore into CI on every push; this drill is the deeper local/operator
+tool, and it, too, is wired into `scripts/ci-local.sh` and `.github/workflows/ci.yml` (soft-skipping
+there, since neither brings up the local unix-socket cluster it needs as a source).
+
+### 7.5 `ROLE=worker` boot-check (critic item 9, `docs/review/29-critic-final.md` §(a))
+
+**The gap:** `scripts/boot-check.sh` — the "actually run the real process" gate, distinct from a
+passing unit test — had only ever booted `ROLE=web`. The critic, verbatim: *"there is no
+`ROLE=worker` boot check... `boot-check.sh` runs `ROLE=web` only, so the worker container's start
+path, its liveness file and the new role-aware Docker healthcheck have never been exercised as a
+process. I did it by hand today; nothing in the repo does."* `Dockerfile`'s own header: "One image,
+two roles" — every deploy ships `ROLE=worker` containers, and until this round nothing automated
+had ever booted one.
+
+**The fix:** `scripts/boot-check.sh` now has a **phase 2** that boots a real `ROLE=worker` process,
+in production mode, against the same seeded database as phase 1 (the web checks), on an explicit
+non-default port (`$PORT + 1` — unused, no HTTP listener, but set anyway per every other phase's
+own convention), and proves four things by RUNNING them:
+
+1. `scripts/docker-healthcheck.mjs` — the literal command `Dockerfile`'s `HEALTHCHECK` runs —
+   reports **unhealthy** before the worker has ever touched its liveness file (the gate observed to
+   fail, per CLAUDE.md §3, before it is trusted), and **healthy** against the real file the worker
+   then writes;
+2. the worker's own liveness file goes fresh (< 10s old) once it is running — `jobs/worker.ts`'s
+   `tick()` touches it on every completed pass;
+3. a purge-window job the worker's own tick schedules (`PURGE_INTERVAL_MS` set to its allowed
+   minimum, 1000ms, for this phase only) actually reaches `state='done'` **in the `jobs` table
+   itself** — queried directly, not inferred from a handler's unit test (CLAUDE.md §3: "implemented
+   is not wired");
+4. the process shuts down cleanly on `SIGTERM` — the exact signal a rolling deploy sends.
+
+**Actually run, this round** (`bash scripts/boot-check.sh <db>`, full output including the 23
+existing web-phase checks — every one still passes, unchanged):
+
+```
+phase 2: ROLE=worker boot check
+  ok    docker-healthcheck.mjs: ROLE=worker with no liveness file yet reports unhealthy (the gate can be seen to fail)
+  ok    ROLE=worker: process started (pid 26084)
+waiting for the worker liveness file (/tmp/tmp....) to go fresh …
+  ok    ROLE=worker: the liveness file exists and is fresh (< 10s old) — the tick loop is turning
+  ok    docker-healthcheck.mjs: ROLE=worker against the real, freshly-written liveness file reports healthy
+waiting for a purge-window job to reach done in the jobs table …
+  ok    ROLE=worker: a purge-window job (kind, idempotency_key='window-*') reached state=done in jobs — the scheduler is wired, not just implemented
+sending SIGTERM to the worker (pid 26084) and waiting for a clean exit …
+  ok    ROLE=worker: shut down cleanly on SIGTERM
+
+boot check: all checks passed
+```
+
+Both the induced failure (step 1's negative case) and the five positive assertions passed on the
+first run after the fix landed. Wired automatically into every existing `boot-check.sh` call —
+`scripts/ci-local.sh` and `.github/workflows/ci.yml` needed no separate step; see `docs/design/
+16-deploy.md` §8 for what remains unverified (Docker's own `HEALTHCHECK` timing/state machine —
+still no daemon in this build environment) versus what this section closes (the command the
+directive runs, and the process it inspects, both now genuinely exercised).
 
 ---
 

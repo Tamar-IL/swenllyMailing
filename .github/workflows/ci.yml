@@ -117,6 +117,11 @@ jobs:
       - run: npm run test:unit
 
       - name: test:db
+        # Includes apps/api/test/integration/restore-isolation.test.ts (critic item 10,
+        # docs/review/29-critic-final.md §(a)): dumps a migrated+seeded database, restores it
+        # into a fresh one on this same service container, and re-runs the RLS-coverage +
+        # tenant-isolation assertions against the restored database. ~2s locally — it lives in
+        # this lane rather than a separate one.
         run: npm run test:db
 
       - name: test:ac
@@ -136,6 +141,23 @@ jobs:
           # place rather than two divergent conventions).
           PORT="$((20000 + RANDOM % 10000))" PGHOST="$PGHOST" PGPORT="$PGPORT" \
             bash scripts/boot-check.sh swenlly_ci_boot 2>&1 | tee boot-check.log
+      # boot-check.sh's own phase 2 (fix round 6C, critic item 9, docs/review/29-critic-final.md
+      # §(a)) already boots a real ROLE=worker process above and proves the liveness file, a
+      # purge job reaching `done`, and a clean SIGTERM — no separate step needed here.
+
+      - name: restore drill (scripts/restore-drill.sh — critic item 8, docs/review/29-critic-final.md §(a))
+        run: |
+          set -o pipefail
+          bash scripts/restore-drill.sh 2>&1 | tee restore-drill.log
+        # Deeper than the restore-isolation test above: stands up its OWN scratch Postgres SERVER
+        # and proves the restore gate can FAIL (attempted before db/roles/roles.sql is applied)
+        # before proving it succeeds. It needs a local unix-socket dev/test cluster
+        # (scripts/db-env.sh's own default) as its dump source, which this workflow never brings
+        # up (it uses the `postgres:` service container over TCP instead) — the script's own
+        # header explains this, and it SOFT-SKIPS (exit 0, clearly logged, not a failure) rather
+        # than failing the build when that cluster (or the server binaries it needs to build its
+        # own scratch cluster) is absent. Kept here so a runner image that DOES carry them runs
+        # the full drill for real; see restore-drill.log either way.
 
       # Runs even when an earlier step failed: a hang or a failed teardown (see the DROP DATABASE
       # note in apps/api/test/helpers/db.ts) leaks a throwaway `swenlly_t_*` database instead of

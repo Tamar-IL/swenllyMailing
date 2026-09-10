@@ -345,7 +345,9 @@ on every run, pass or fail, so a hung teardown (see the DROP DATABASE note in
 **`scripts/ci-local.sh` mirrors that workflow step for step**, so a CI failure is reproducible on
 a laptop with the identical commands against the identical *kind* of database — a real TCP
 Postgres, not the pg_ctl/unix-socket cluster the inner dev/test loop uses. It was run for real,
-twice, in this build environment:
+twice, in this build environment, then a THIRD time in fix round 6C — this time genuinely over
+TCP (the long-standing caveat below, "no TCP-reachable Postgres 16 exists in this build
+environment", no longer holds — see the update in place of it):
 
 - **Against the environment's own reachable path** (the shared cluster's unix socket, since —
   see below — no TCP Postgres was reachable here) — **807/807 tests passed across all four
@@ -370,28 +372,26 @@ twice, in this build environment:
 **What was not validated, and precisely why — do not read the above as "CI was proven over
 TCP":**
 
-- **No TCP-reachable Postgres 16 exists in this build environment.** The shared dev/test cluster
-  `scripts/db-up.sh` manages is started with `-c listen_addresses=''` **by design**
-  (architecture §0.2 forbids Docker from the inner test loop; this cluster is unix-socket-only on
-  purpose) — verified directly (`pg_isready -h 127.0.0.1 -p 55432` refused; the running process's
-  own command line shows `listen_addresses=`). A second, independent system Postgres instance
-  *does* listen on TCP in this sandbox, but starting any *new* Postgres server as the required
-  non-root `postgres` OS user was refused by this session's own sandboxing on every mechanism
-  tried (`su`, `sudo -u`, `setpriv`, and Debian's `pg_createcluster` wrapper — the last got
-  further than the others, past its own permission checks, before failing on what presents as a
-  namespace-level filesystem restriction rather than a Unix permission bit) — this is a
-  constraint of the sandbox this session ran in, not a flaw in the workflow's design.
-  **`scripts/migrate.ts`, `seed-dev.ts`, and `apps/api/test/helpers/db.ts` already honor
-  `PGHOST`/`PGPORT` for a real TCP host with no code change needed** — their connection-string
-  builder is `...?host=<PGHOST>&port=<PGPORT>`, and node-postgres dials real TCP for any
-  non-path host. This was proven narrowly and honestly, without a live server: a probe
-  connection to a deliberately-closed TCP port on `127.0.0.1` failed with `ECONNREFUSED` — a
-  TCP-layer rejection, not the `ENOENT` a Unix-socket-file lookup would produce — confirming the
-  client genuinely dials TCP for that code path. The only thing this build environment could not
-  supply was a live server to dial. `.github/workflows/ci.yml` itself, run on real GitHub
-  Actions against its own `postgres:16` service container, exercises this for real; so does
-  `scripts/ci-local.sh` when pointed at any reachable TCP Postgres 16 (its own header documents
-  the exact command).
+- **UPDATE (fix round 6C) — a real TCP-reachable Postgres 16 WAS stood up in this build
+  environment, and `scripts/ci-local.sh` ran against it for real, genuinely over TCP.** The
+  earlier claim in this section ("no TCP-reachable Postgres 16 exists... starting any new
+  Postgres server... was refused") described THAT session's sandbox, not a structural limit —
+  this session, running with the necessary OS privileges, brought up a second, independent
+  `postgres` cluster (its own data dir, port 55499, `listen_addresses='127.0.0.1'`) purely to
+  exercise this path, and ran `scripts/ci-local.sh` against it end to end:
+  `PGHOST=127.0.0.1 PGPORT=55499 bash scripts/ci-local.sh` — **exit 0, real wall time 2m26s**.
+  Every lane genuinely dialed TCP, not the unix-socket dev cluster: roles + test-roles applied
+  over TCP, `swenlly_tmpl_ci_r6c` + `swenlly_ci_boot_r6c` created and migrated over TCP,
+  `typecheck` clean, **`test:unit` 395/395, `test:db` 195/195 (including the new
+  `restore-isolation.test.ts`, §7 below), `test:ac` 358/358, `test:web` 112/112** — 1,060/1,060 —
+  `web build` succeeded, `boot-check.sh` passed every web-phase AND worker-phase (§8 below)
+  assertion, and `scripts/restore-drill.sh` (§7 below) PASSED. **Zero** leaked `swenlly_t_*`
+  databases. The scratch TCP cluster was torn down afterward; nothing was left running. This
+  closes the specific gap the earlier text disclosed (the TCP code path itself, now dialed for
+  real) — it does **not** close N-7 (CI has never executed on an actual GitHub Actions runner):
+  this was still a cluster this session built by hand, not GitHub's own `postgres:16` service
+  container on GitHub's own infrastructure. That remains the next, and now the only remaining,
+  unverified rung of this specific ladder — see the still-open items below.
 - **Nothing that needs live provider credentials** (Mailgun, Brevo, Google Drive, Zoho WorkDrive)
   was or could be exercised — this was true before this task and is unchanged by it; see
   architecture §3.4 for the exact list of acceptance criteria that stay unverified until Phase 9.
@@ -455,6 +455,23 @@ file whose mtime was forced to the Unix epoch (deliberately far stale) exits `1`
 with nothing listening on the target port exits `1`; and `ROLE=web`/`both` against a real HTTP
 server answering `200` on `/healthz` exits `0`. All five cases matched the intended behaviour on
 the first run. `hadolint` reports zero findings against the updated `Dockerfile`.
+
+**UPDATE (fix round 6C, critic item 9, `docs/review/29-critic-final.md` §(a)) — this is no longer
+a synthetic-file exercise; `scripts/boot-check.sh` now runs it against a REAL, RUNNING
+`ROLE=worker` process, automatically, on every boot-check.** Fix round 5's proof above (five
+manually-constructed liveness-file states) confirmed the SCRIPT's own logic; it never proved a
+genuine worker process actually produces a fresh file, or that a purge job it schedules ever
+reaches `done`, or that the process it inspects shuts down cleanly. The critic named exactly this
+gap: *"there is no `ROLE=worker` boot check... I did it by hand today; nothing in the repo does."*
+`scripts/boot-check.sh`'s new phase 2 closes it: boots `ROLE=web`, runs every existing check, stops
+it, then boots a real `ROLE=worker` process against the same seeded database and runs
+`docker-healthcheck.mjs` against it twice — once before the worker has written anything (asserts
+`unhealthy`, the induced failure) and once against the file the running worker actually wrote
+(asserts `healthy`) — then confirms a purge-window job reaches `state='done'` in the `jobs` table
+itself (queried directly) and that the process exits cleanly on `SIGTERM`. See
+`docs/30-runbook.md` §7.5 for the real, observed output. This is now permanent regression coverage,
+not a one-time manual check: it runs every time `boot-check.sh` runs, which is every
+`ci-local.sh`/CI run and every restore drill.
 
 **What remains unverified, disclosed rather than hidden, matching §7's own standard:** the
 `HEALTHCHECK` directive's own timing (`--interval`/`--timeout`/`--start-period`/`--retries`) and

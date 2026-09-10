@@ -100,6 +100,10 @@ log "test:unit"
 npm run test:unit
 
 log "test:db (TCP, template=$TEMPLATE)"
+# Includes apps/api/test/integration/restore-isolation.test.ts (critic item 10,
+# docs/review/29-critic-final.md §(a)) — dumps a migrated+seeded database, restores it into a
+# fresh one, and re-runs the RLS-coverage + tenant-isolation assertions against the restored
+# database. Runs in ~2s, so it lives in this lane rather than a separate one.
 npm run test:db
 
 log "test:ac (TCP, template=$TEMPLATE)"
@@ -122,10 +126,21 @@ log "boot-check ($BOOT_DB)"
 # overrides explicitly when a caller wants a fixed one.
 PORT="${CI_LOCAL_BOOT_PORT:-$((20000 + RANDOM % 10000))}" PGHOST="$PGHOST" PGPORT="$PGPORT" \
   bash scripts/boot-check.sh "$BOOT_DB" 2>&1 | tee ci-local-boot-check.log
+# boot-check.sh's own phase 2 (fix round 6C, critic item 9) already boots a real ROLE=worker
+# process against $BOOT_DB above and proves the liveness file, a purge job reaching `done`, and a
+# clean SIGTERM — no separate step needed here.
+
+log "restore drill (scripts/restore-drill.sh — critic item 8, docs/review/29-critic-final.md §(a))"
+# Deeper than the restore-isolation test above: stands up its OWN scratch Postgres SERVER and
+# proves the gate can FAIL (a restore attempted before db/roles/roles.sql is applied) before
+# proving it succeeds. Needs real server binaries (initdb/pg_ctl), which a bare CI runner may not
+# have — it soft-skips (exit 0, clearly logged) rather than failing this script when they're
+# absent; see its own header for exactly what is and is not covered when it skips.
+bash scripts/restore-drill.sh 2>&1 | tee ci-local-restore-drill.log
 
 log "leaked swenlly_t_* databases"
 $PSQL -d postgres -Atc "SELECT datname FROM pg_database WHERE datname LIKE 'swenlly\\_t\\_%'" \
   | tee ci-local-leaked-test-dbs.txt | wc -l
 
 echo
-echo "ci-local: all steps completed. Logs: ci-local-boot-check.log, ci-local-leaked-test-dbs.txt"
+echo "ci-local: all steps completed. Logs: ci-local-boot-check.log, ci-local-restore-drill.log, ci-local-leaked-test-dbs.txt"

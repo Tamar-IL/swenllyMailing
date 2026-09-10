@@ -19,6 +19,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOG="$(mktemp)"
 COOKIES="$(mktemp)"
 FAILURES=0
+# Additive (fix round 6C, the ROLE=worker phase below): matches scripts/db-env.sh's own default,
+# the same PostgreSQL 16 client tools every other script in this repo already assumes are here.
+PGBIN="${PGBIN:-/usr/lib/postgresql/16/bin}"
 
 pass() { printf '  ok    %s\n' "$1"; }
 fail() { printf '  FAIL  %s\n' "$1"; FAILURES=$((FAILURES + 1)); }
@@ -206,6 +209,139 @@ case "$UPLOAD_JSON" in
   *'"address":"cust-shop+file-'*) pass 'and returns the two-button block (Button B'"'"'s request address)';;
   *) fail "upload response carried no request address: $UPLOAD_JSON";;
 esac
+
+# ------------------------------------------------------------------------------------------------
+# Phase 2 (critic `docs/review/29-critic-final.md` §(a) item 9 / fix round 6C) — "Nobody has named
+# this one: there is no ROLE=worker boot check." `apps/api/src/app.ts`'s `listen()` only calls
+# `http.listen()` for web/both — ROLE=worker starts NO HTTP server, so everything above (every
+# check this file has ever run) has exercised only one of the two roles the same image ships as
+# (`Dockerfile`'s own header: "One image, two roles"). Stop the ROLE=web process above and boot a
+# real ROLE=worker process, in production mode, against the SAME seeded database, on an explicit
+# non-default port (unused — no HTTP listener — but set anyway, matching the rule every other
+# phase in this file follows), and prove four things by RUNNING them, not by reading
+# `jobs/worker.ts`'s tests:
+#   1. `scripts/docker-healthcheck.mjs` — the literal command Dockerfile's HEALTHCHECK runs —
+#      reports unhealthy before the worker has ever touched its liveness file, and healthy
+#      against the real file the worker below actually writes;
+#   2. that liveness file goes FRESH once the worker is running;
+#   3. a purge-window job the worker's own tick schedules (C-2 — "a scheduler that is itself a
+#      job cannot recover") actually reaches `done` in the `jobs` table itself — CLAUDE.md §3:
+#      "implemented is not wired," proven here by querying the row, not by a handler unit test;
+#   4. the process shuts down cleanly on SIGTERM (the exact signal `docs/design/16-deploy.md`'s
+#      deploy story and every container orchestrator send on a rolling update).
+# ------------------------------------------------------------------------------------------------
+printf '\nphase 2: ROLE=worker boot check\n'
+stop_server   # the ROLE=web process above must be gone before the worker process starts
+
+WORKER_PORT=$((PORT + 1))
+LIVENESS_FILE="$(mktemp -u)"   # deliberately does not exist yet — "no file" is part of what freshness proves
+WORKER_LOG="$(mktemp)"
+
+# CLAUDE.md §3: make THIS gate fail on purpose too, before trusting it — scripts/docker-
+# healthcheck.mjs is the literal command Dockerfile's HEALTHCHECK runs; prove it reports
+# unhealthy against a liveness file that does not exist yet, before the worker below ever makes
+# one exist. (16-deploy.md §8 already proved the script's five cases by hand in fix round 5 —
+# this is that same proof, now run automatically on every boot-check, against a real worker.)
+NOFILE_RC=0
+ROLE=worker WORKER_LIVENESS_FILE_PATH="$LIVENESS_FILE" node "$ROOT/scripts/docker-healthcheck.mjs" || NOFILE_RC=$?
+if [ "$NOFILE_RC" -ne 0 ]; then
+  pass 'docker-healthcheck.mjs: ROLE=worker with no liveness file yet reports unhealthy (the gate can be seen to fail)'
+else
+  fail 'docker-healthcheck.mjs: reported healthy with no liveness file at all'
+fi
+
+env -i \
+  PATH="$PATH" HOME="$HOME" \
+  NODE_ENV=production \
+  ROLE=worker \
+  PORT="$WORKER_PORT" \
+  LOG_LEVEL=info \
+  APP_BASE_URL="http://127.0.0.1:${WORKER_PORT}" \
+  PLATFORM_MAIL_DOMAIN=mg.swenlly.test \
+  DATABASE_URL="$(url swenlly_app "$DB")" \
+  DATABASE_SYSTEM_URL="$(url swenlly_system "$DB")" \
+  SESSION_SECRET=boot-check-session-secret-not-a-real-one \
+  INBOUND_WEBHOOK_PATH_SECRET=boot-check-inbound-path-secret \
+  DELIVERY_WEBHOOK_PATH_SECRET=boot-check-delivery-path-secret \
+  WORKER_LIVENESS_FILE_PATH="$LIVENESS_FILE" \
+  PURGE_INTERVAL_MS=1000 \
+  npx tsx "$ROOT/apps/api/src/main.ts" > "$WORKER_LOG" 2>&1 &
+SERVER_PID=$!   # so the script's own EXIT trap (stop_server) is still a fallback net
+
+WORKER_REAL_PID=""
+for _ in $(seq 1 30); do
+  WORKER_REAL_PID="$(pgrep -f "$ROOT/apps/api/src/main.ts" | head -1)"
+  [ -n "$WORKER_REAL_PID" ] && break
+  if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+    printf 'the worker process exited before it could even be found:\n'; cat "$WORKER_LOG"; exit 1
+  fi
+  sleep 0.3
+done
+if [ -z "$WORKER_REAL_PID" ]; then
+  fail 'ROLE=worker: process never appeared'
+else
+  pass "ROLE=worker: process started (pid $WORKER_REAL_PID)"
+fi
+
+printf 'waiting for the worker liveness file (%s) to go fresh …\n' "$LIVENESS_FILE"
+LIVE_OK=0
+for _ in $(seq 1 50); do
+  if [ -f "$LIVENESS_FILE" ]; then
+    AGE_MS=$(( $(date +%s%3N) - $(stat -c '%Y' "$LIVENESS_FILE") * 1000 ))
+    if [ "$AGE_MS" -ge 0 ] && [ "$AGE_MS" -lt 10000 ]; then LIVE_OK=1; break; fi
+  fi
+  if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+    printf 'the worker process died waiting for the liveness file:\n'; cat "$WORKER_LOG"; break
+  fi
+  sleep 0.3
+done
+if [ "$LIVE_OK" -eq 1 ]; then
+  pass 'ROLE=worker: the liveness file exists and is fresh (< 10s old) — the tick loop is turning'
+  FRESH_RC=0
+  ROLE=worker WORKER_LIVENESS_FILE_PATH="$LIVENESS_FILE" node "$ROOT/scripts/docker-healthcheck.mjs" || FRESH_RC=$?
+  check "$FRESH_RC" 0 'docker-healthcheck.mjs: ROLE=worker against the real, freshly-written liveness file reports healthy'
+else
+  fail 'ROLE=worker: the liveness file never appeared / was never fresh'
+fi
+
+printf 'waiting for a purge-window job to reach done in the jobs table …\n'
+purge_done_count() {
+  "$PGBIN/psql" -h "$PGHOST" -p "$PGPORT" -U postgres -d "$DB" -Atc \
+    "SELECT count(*) FROM jobs WHERE idempotency_key LIKE 'window-%' AND state='done' AND kind IN
+       ('purge_pending_subscribers','purge_raw_inbound','purge_webhook_nonces','purge_outbound_sends','purge_jobs')" \
+    2>/dev/null
+}
+PURGE_OK=0
+for _ in $(seq 1 50); do
+  N="$(purge_done_count)"
+  if [ -n "$N" ] && [ "$N" -gt 0 ]; then PURGE_OK=1; break; fi
+  sleep 0.3
+done
+if [ "$PURGE_OK" -eq 1 ]; then
+  pass "ROLE=worker: a purge-window job (kind, idempotency_key='window-*') reached state=done in jobs — the scheduler is wired, not just implemented"
+else
+  fail 'ROLE=worker: no purge-window job reached done within the bounded wait'
+fi
+
+printf 'sending SIGTERM to the worker (pid %s) and waiting for a clean exit …\n' "$WORKER_REAL_PID"
+if [ -n "$WORKER_REAL_PID" ]; then
+  kill -TERM "$WORKER_REAL_PID" 2>/dev/null
+  TERM_OK=0
+  for _ in $(seq 1 40); do
+    if ! kill -0 "$WORKER_REAL_PID" 2>/dev/null; then TERM_OK=1; break; fi
+    sleep 0.25
+  done
+  if [ "$TERM_OK" -eq 1 ]; then
+    pass 'ROLE=worker: shut down cleanly on SIGTERM'
+  else
+    fail 'ROLE=worker: still running 10s after SIGTERM'
+  fi
+else
+  fail 'ROLE=worker: no pid to send SIGTERM to'
+fi
+printf '\nworker boot log:\n'; sed 's/^/  /' "$WORKER_LOG"
+rm -f "$WORKER_LOG"
+SERVER_PID=""   # already handled above; stop_server in the EXIT trap becomes a harmless no-op
 
 printf '\n'
 if [ "$FAILURES" -eq 0 ]; then printf 'boot check: all checks passed\n'; else printf 'boot check: %s FAILED\n' "$FAILURES"; fi

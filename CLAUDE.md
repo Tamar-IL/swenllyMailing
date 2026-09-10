@@ -76,8 +76,11 @@ Every agent inherits these. They are not roles — they are how everyone works:
   source. The codebase injects a clock; SQL `now()` is a second clock. Mixing them passed three
   times in review and failed three times in tests — share pacing, scheduler windows, and a
   retention sweep that deleted a just-raised alert because the rows looked seven months old.
-- **Implemented is not wired.** A function with a passing contract test that nothing in the
-  product calls does not exist. Before claiming a phase closed, grep for the call site.
+- **Implemented is not wired — and this applies to values, not just functions.** A function
+  with a passing contract test that nothing in the product calls does not exist. A column nobody
+  writes, a count hard-coded to zero "until the column lands", a flag the loader drops on read —
+  these pass every grep for a call site and still mean the control never executes. Before claiming
+  a control closed, trace the *value* from where it is produced to where the decision reads it.
 
 ---
 

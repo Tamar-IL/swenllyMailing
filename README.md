@@ -269,10 +269,29 @@ exact Mailgun multipart field names, Brevo's real attachment-size limit, Google'
 lands inside a real kosher filter, and that the Zoho public link passes NetFree.
 
 **Operational gaps still open at the end of this build** (see `docs/30-runbook.md` for detail):
-- **The four retention purge jobs are implemented but nothing schedules them** (decision G4) —
-  `purge_pending_subscribers`, `purge_raw_inbound`, `purge_webhook_nonces`, `purge_outbound_sends`
-  exist as job handlers with no cron/repeat trigger enqueuing them. AC-S5 and the PRD §9 short-
-  retention invariant are *implemented*, not *running*, until this is wired.
+- ~~The four retention purge jobs are implemented but nothing schedules them (decision G4)~~ —
+  **stale, corrected here (fix round 6C):** C-2 (critic, `docs/review/25-critic.md`) wired this —
+  `jobs/worker.ts`'s own tick schedules `purge_pending_subscribers`, `purge_raw_inbound`,
+  `purge_webhook_nonces`, `purge_outbound_sends` (and `purge_jobs`) every `PURGE_INTERVAL_MS`
+  (1 hour in production), keyed so concurrent workers enqueue each window once. Directly verified
+  this round, not just read from the code: `scripts/boot-check.sh`'s new `ROLE=worker` phase boots
+  a real worker and queries the `jobs` table for a `window-*` row that reached `state='done'` —
+  see `docs/30-runbook.md` §7.5. AC-S5 and the PRD §9 short-retention invariant are *running*, not
+  merely implemented.
+- **CI has never executed on an actual GitHub Actions runner, and `docker build` has never run**
+  (no daemon in any build environment used so far). Fix round 6C ran `scripts/ci-local.sh` for
+  real over a genuine TCP Postgres 16 it stood up itself in this build environment — 1,060/1,060
+  tests, `boot-check.sh` (web AND worker phases) green, `scripts/restore-drill.sh` PASSED,
+  `actionlint`/`hadolint` clean — which closes the "does the TCP code path even work" question but
+  is still not GitHub's own runner or a real `docker build`. Treat the first real Actions run and
+  the first real `docker build` as the remaining unverified steps (`docs/design/16-deploy.md` §7).
+- **Backup/restore was never exercised end to end — closed this round.** No backup had ever been
+  restored before fix round 6C; the critic named it twice (`docs/review/29-critic-final.md` §S-2,
+  §(a) item 8). `scripts/restore-drill.sh` now dumps a migrated+seeded database, restores it into
+  a scratch Postgres cluster, and proves the gate fails without `db/roles/roles.sql` before it
+  succeeds with it — see `docs/30-runbook.md` §7 for the real, observed output, and
+  `apps/api/test/integration/restore-isolation.test.ts` (wired into `npm run test:db`, so it runs
+  in CI on every push) for the always-on regression proof that the restore path preserves RLS.
 - **Six founder questions (F1–F6) are carried as OPEN**, built under a stated default — see
   `docs/31-decisions-log.md`. F5 ("can the buyer even reach the dashboard from behind the same
   filter?") is rated the single highest-value unknown by both the architect and the advisor.

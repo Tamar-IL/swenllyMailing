@@ -7,40 +7,87 @@
  *   > actions are `מחיקה` and `דיווח לתמיכה`. Offering "I know this address, let it through"
  *   > would hand the owner a one-click way to defeat AC-I2 under social pressure.
  *
- * So the quarantine tab has no approval affordance at all — not a disabled one, not one behind a
- * confirmation. It says so in words, too, because an owner under pressure from a customer needs
- * to be able to point at a sentence. The allowlist IS offered, but only on tab 2, where identity
- * is verified and only the INTENT was low-confidence.
+ * **Round 11 RT3-03 amended this** (`docs/design/13-orchestrator-decisions.md`,
+ * `docs/design/11-ux-flows.md` §2.8's updated paragraph): the cheap, silent "trust this address"
+ * toggle the rule above forbids is still nowhere on this screen. What exists now is a SEPARATE,
+ * individually-audited operator override — release — shown as an override everywhere it leaves a
+ * trace (this screen's row, the consent certificate), never as an ordinary approval. The allowlist
+ * offered on tab 2 (identity verified, intent low-confidence) is unaffected and unchanged.
  *
- * The server enforces the same thing from underneath: `file_requests` has
- * `CHECK (dmarc_result = 'pass')`, so a message that failed verification has no row to approve.
+ * The server enforces the plain-approve prohibition from underneath, unchanged: `file_requests`
+ * has `CHECK (dmarc_result = 'pass')`, so a message that failed verification still has no row for
+ * the ordinary approve path to act on. Release is a different code path entirely
+ * (`domain/inbound/release.ts`) that re-runs every OTHER control and overrides only the auth gate,
+ * individually, per message, with a permanent audit trail.
+ *
+ * A CONTRACT GAP THIS SCREEN WORKS AROUND, not silently: `GET /api/inbound`'s `QuarantineRow`
+ * carries no `releasedAt`/`dismissedAt`/`releasedByUserId` fields, even though
+ * `inbound_quarantine` plainly has them and `listQuarantine` never filters a disposed row out of
+ * the list. So "the row shows the disposition" can only be sourced from THIS session's own
+ * actions (the `disposition` map below) — a page reload loses it, and the row then looks exactly
+ * like an unactioned one again. See the frontend report for the full note.
  */
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Link } from 'react-router-dom';
 import { Machine, UserText } from '../lib/bidi.tsx';
 import {
-  Button, Checkbox, EmptyState, ErrorState, Loading,
+  Button, Checkbox, EmptyState, ErrorState, Loading, Modal, TextField,
 } from '../components/primitives.tsx';
 import { DataTable, Tabs, type Column } from '../components/data.tsx';
 import { InfoStrip, ScreenHeader, StatusChip } from '../components/status.tsx';
 import { VerificationVerdict } from '../components/evidence.tsx';
+import {
+  BulkReleaseForm, BulkReleaseResultView, BulkReleaseReview, DiagnosticsPanel,
+  QuarantineDispositionNote, ReleaseExplainer,
+  describeBulkReleaseError, describeDismissError, describeReleaseError,
+} from '../components/quarantine.tsx';
 import * as he from '../i18n/he.ts';
 import { formatDateTime, formatNumber } from '../lib/format.ts';
-import { api, type InboundData, type InboundRow } from '../lib/api.ts';
-import { useQuery, useToast } from '../lib/hooks.tsx';
+import {
+  api, type BulkReleaseResult, type InboundData, type InboundRow,
+  type QuarantineDiagnostics, type QuarantineDismissOutcome, type QuarantineReleaseOutcome,
+} from '../lib/api.ts';
+import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
 
 type Tab = 'all' | 'approvals' | 'quarantine';
 type Approval = InboundData['approvals'][number];
 type QuarantineRow = InboundData['quarantine'][number];
 
+/** This session's own record of what happened to a row (see the module header's contract-gap
+ * note) — `null`/absent means "no action taken here yet", not "never actioned at all". */
+type Disposition =
+  | { kind: 'released'; when: string; detailWord: string }
+  | { kind: 'dismissed'; when: string };
+
 export function InboundScreen() {
   const [params, setParams] = useSearchParams();
+  const me = useMe();
   const toast = useToast();
   const tab = (params.get('tab') as Tab | null) ?? 'all';
   const data = useQuery<InboundData>('/api/inbound');
   const [remember, setRemember] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState<string | null>(null);
+
+  // ---- release / dismiss / bulk release, session-local disposition ---------------------------
+  const [disposition, setDisposition] = useState<Record<string, Disposition>>({});
+
+  const [releaseTarget, setReleaseTarget] = useState<QuarantineRow | null>(null);
+  const [releaseBusy, setReleaseBusy] = useState(false);
+  const [releaseError, setReleaseError] = useState<string | null>(null);
+
+  const [dismissTarget, setDismissTarget] = useState<QuarantineRow | null>(null);
+  const [dismissBusy, setDismissBusy] = useState(false);
+  const [dismissError, setDismissError] = useState<string | null>(null);
+
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkStep, setBulkStep] = useState<'form' | 'confirm' | 'result'>('form');
+  const [bulkWindowHours, setBulkWindowHours] = useState(24);
+  const [bulkSenderDomain, setBulkSenderDomain] = useState('');
+  const [bulkAck, setBulkAck] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkError, setBulkError] = useState<string | null>(null);
+  const [bulkResult, setBulkResult] = useState<BulkReleaseResult | null>(null);
 
   const setTab = (next: Tab) => {
     const updated = new URLSearchParams(params);
@@ -61,6 +108,99 @@ export function InboundScreen() {
         : result.delivered ? he.inbound.approved : he.inbound.approvedNotDelivered);
       data.refetch();
     } catch { toast(he.errors.saveFailed); } finally { setBusy(null); }
+  };
+
+  const runRelease = async () => {
+    if (!releaseTarget) return;
+    setReleaseBusy(true);
+    setReleaseError(null);
+    try {
+      const result = await api<QuarantineReleaseOutcome>(
+        `/api/inbound/quarantine/${releaseTarget.quarantineId}/release`, { method: 'POST' });
+      const when = formatDateTime(new Date());
+      if (result.kind === 'released') {
+        const detailWord = he.inbound.releaseDetailWords[result.detail] ?? result.detail;
+        setDisposition((prev) => ({
+          ...prev, [releaseTarget.quarantineId]: { kind: 'released', when, detailWord },
+        }));
+        toast(he.inbound.released);
+      } else if (result.kind === 'already_released') {
+        toast(he.interpolate(he.inbound.releaseAlreadyReleased, {
+          when: formatDateTime(result.releasedAt),
+        }).join(''));
+      } else {
+        // rate_limited: the row is left UNRELEASED server-side, so it stays actionable — no
+        // disposition is recorded, only a plain explanation.
+        toast(he.inbound.releaseRateLimited);
+      }
+      setReleaseTarget(null);
+      data.refetch();
+    } catch (err) {
+      setReleaseError(describeReleaseError(err));
+    } finally {
+      setReleaseBusy(false);
+    }
+  };
+
+  const runDismiss = async () => {
+    if (!dismissTarget) return;
+    setDismissBusy(true);
+    setDismissError(null);
+    try {
+      const result = await api<QuarantineDismissOutcome>(
+        `/api/inbound/quarantine/${dismissTarget.quarantineId}/dismiss`, { method: 'POST' });
+      const when = formatDateTime(new Date());
+      if (result.kind === 'dismissed') {
+        setDisposition((prev) => ({ ...prev, [dismissTarget.quarantineId]: { kind: 'dismissed', when } }));
+      }
+      toast(he.inbound.dismissed);
+      setDismissTarget(null);
+      data.refetch();
+    } catch (err) {
+      setDismissError(describeDismissError(err));
+    } finally {
+      setDismissBusy(false);
+    }
+  };
+
+  const runBulkRelease = async () => {
+    setBulkBusy(true);
+    setBulkError(null);
+    try {
+      const result = await api<BulkReleaseResult>('/api/inbound/quarantine/release', {
+        method: 'POST',
+        body: {
+          windowHours: bulkWindowHours,
+          ...(bulkSenderDomain.trim() !== '' ? { senderDomain: bulkSenderDomain.trim() } : {}),
+        },
+      });
+      const when = formatDateTime(new Date());
+      setDisposition((prev) => {
+        const next = { ...prev };
+        for (const row of result.rows) {
+          if (row.outcome.kind === 'released') {
+            const detailWord = he.inbound.releaseDetailWords[row.outcome.detail] ?? row.outcome.detail;
+            next[row.quarantineId] = { kind: 'released', when, detailWord };
+          }
+        }
+        return next;
+      });
+      setBulkResult(result);
+      setBulkStep('result');
+      data.refetch();
+    } catch (err) {
+      setBulkError(describeBulkReleaseError(err));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const closeBulk = () => {
+    setBulkOpen(false);
+    setBulkStep('form');
+    setBulkAck(false);
+    setBulkError(null);
+    setBulkResult(null);
   };
 
   if (data.loading && !data.data) return <Loading label={he.shell.loading} />;
@@ -105,7 +245,15 @@ export function InboundScreen() {
           )
       ) : null}
 
-      {tab === 'quarantine' ? <QuarantineTab rows={data.data.quarantine} /> : null}
+      {tab === 'quarantine' ? (
+        <QuarantineTab
+          rows={data.data.quarantine}
+          disposition={disposition}
+          onOpenRelease={(row) => { setReleaseError(null); setReleaseTarget(row); }}
+          onOpenDismiss={(row) => { setDismissError(null); setDismissTarget(row); }}
+          onOpenBulk={() => setBulkOpen(true)}
+        />
+      ) : null}
 
       {/* The footnote counter, and an honest caption for what it does and does not include. */}
       <p className="footnote">
@@ -115,6 +263,102 @@ export function InboundScreen() {
         }).join('')}
         <span className="footnote__help">{he.inbound.footnoteHelp}</span>
       </p>
+
+      {/* The single-row release confirmation (§2.8 amended rule): what it does, what it does not
+          override, and who/when it will record. */}
+      <Modal
+        open={releaseTarget !== null}
+        title={he.inbound.releaseTitle}
+        onClose={() => { setReleaseTarget(null); setReleaseError(null); }}
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => { setReleaseTarget(null); setReleaseError(null); }}>
+              {he.inbound.releaseCancel}
+            </Button>
+            <Button variant="primary" loading={releaseBusy} data-autofocus onClick={() => void runRelease()}>
+              {he.inbound.releaseConfirm}
+            </Button>
+          </>
+        )}
+      >
+        <ReleaseExplainer />
+        {releaseTarget ? (
+          <p className="release-explainer__actor">
+            {he.interpolate(he.inbound.releaseActorLine, {
+              actor: <UserText key="actor" value={me.user.displayName || me.user.email} />,
+              when: formatDateTime(new Date()),
+            }).map((part, i) => <span key={i}>{part as React.ReactNode}</span>)}
+          </p>
+        ) : null}
+        {releaseError ? <InfoStrip tone="warn">{releaseError}</InfoStrip> : null}
+      </Modal>
+
+      {/* Dismiss — the quiet path: no action taken, a lighter confirmation. */}
+      <Modal
+        open={dismissTarget !== null}
+        title={he.inbound.dismissTitle}
+        onClose={() => { setDismissTarget(null); setDismissError(null); }}
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => { setDismissTarget(null); setDismissError(null); }}>
+              {he.inbound.dismissCancel}
+            </Button>
+            <Button variant="destructive" loading={dismissBusy} data-autofocus onClick={() => void runDismiss()}>
+              {he.inbound.dismissConfirm}
+            </Button>
+          </>
+        )}
+      >
+        <p>{he.inbound.dismissBody}</p>
+        {dismissError ? <InfoStrip tone="warn">{dismissError}</InfoStrip> : null}
+      </Modal>
+
+      {/* Bulk release — behind a SECOND confirmation (form → review) on top of the single-row one. */}
+      <Modal
+        open={bulkOpen}
+        title={bulkStep === 'result' ? he.inbound.bulkReleaseResultTitle
+          : bulkStep === 'confirm' ? he.inbound.bulkReleaseReviewTitle : he.inbound.bulkReleaseTitle}
+        onClose={closeBulk}
+        width={640}
+        footer={bulkStep === 'form' ? (
+          <>
+            <Button variant="secondary" onClick={closeBulk}>{he.inbound.releaseCancel}</Button>
+            {bulkAck ? (
+              <Button variant="primary" data-autofocus onClick={() => setBulkStep('confirm')}>
+                {he.inbound.bulkReleaseContinue}
+              </Button>
+            ) : (
+              <Button variant="primary" disabled disabledReason={he.inbound.bulkReleaseAck}>
+                {he.inbound.bulkReleaseContinue}
+              </Button>
+            )}
+          </>
+        ) : bulkStep === 'confirm' ? (
+          <>
+            <Button variant="secondary" onClick={() => setBulkStep('form')}>{he.inbound.bulkReleaseBack}</Button>
+            <Button variant="primary" loading={bulkBusy} data-autofocus onClick={() => void runBulkRelease()}>
+              {he.inbound.bulkReleaseConfirm}
+            </Button>
+          </>
+        ) : (
+          <Button variant="secondary" data-autofocus onClick={closeBulk}>{he.inbound.bulkReleaseClose}</Button>
+        )}
+      >
+        {bulkStep === 'form' ? (
+          <BulkReleaseForm
+            windowHours={bulkWindowHours} onWindowHoursChange={setBulkWindowHours}
+            senderDomain={bulkSenderDomain} onSenderDomainChange={setBulkSenderDomain}
+            acknowledged={bulkAck} onAcknowledge={setBulkAck}
+          />
+        ) : bulkStep === 'confirm' ? (
+          <>
+            <BulkReleaseReview windowHours={bulkWindowHours} senderDomain={bulkSenderDomain} />
+            {bulkError ? <InfoStrip tone="warn">{bulkError}</InfoStrip> : null}
+          </>
+        ) : (
+          bulkResult ? <BulkReleaseResultView result={bulkResult} /> : null
+        )}
+      </Modal>
     </>
   );
 }
@@ -154,7 +398,20 @@ function AllTab({ rows }: { rows: InboundRow[] }) {
   );
 }
 
-function QuarantineTab({ rows }: { rows: QuarantineRow[] }) {
+function QuarantineTab({
+  rows, disposition, onOpenRelease, onOpenDismiss, onOpenBulk,
+}: {
+  rows: QuarantineRow[];
+  disposition: Record<string, Disposition>;
+  onOpenRelease: (row: QuarantineRow) => void;
+  onOpenDismiss: (row: QuarantineRow) => void;
+  onOpenBulk: () => void;
+}) {
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const [diagnosticsHours, setDiagnosticsHours] = useState(24);
+  const diagnostics = useQuery<QuarantineDiagnostics>(
+    diagnosticsOpen ? `/api/inbound/diagnostics?hours=${diagnosticsHours}` : null);
+
   const columns: Column<QuarantineRow>[] = [
     {
       key: 'at', header: he.inbound.columns.at,
@@ -170,7 +427,20 @@ function QuarantineTab({ rows }: { rows: QuarantineRow[] }) {
     },
     {
       key: 'did', header: he.inbound.columns.did, stackedAs: 'beneath',
-      cell: () => <StatusChip status="QUARANTINED" />,
+      cell: (row) => {
+        const disp = disposition[row.quarantineId];
+        return (
+          <div className="cell-status">
+            <StatusChip status="QUARANTINED" />
+            {disp ? (
+              <QuarantineDispositionNote
+                kind={disp.kind} when={disp.when}
+                detailWord={disp.kind === 'released' ? disp.detailWord : undefined}
+              />
+            ) : null}
+          </div>
+        );
+      },
     },
   ];
 
@@ -180,9 +450,16 @@ function QuarantineTab({ rows }: { rows: QuarantineRow[] }) {
       <details className="explainer" open>
         <summary>{he.inbound.quarantineExplainerTitle}</summary>
         <p>{he.inbound.quarantineExplainer}</p>
-        {/* The sentence an owner can point at when a customer pushes back. */}
+        {/* The sentence an owner can point at when a customer pushes back — Round 11's amended
+            version: still no cheap "trust this address" toggle, ever. */}
         <p><strong>{he.inbound.quarantineNoApprove}</strong></p>
       </details>
+
+      {rows.length > 0 ? (
+        <div className="row-actions">
+          <Button variant="secondary" size="sm" onClick={onOpenBulk}>{he.inbound.bulkReleaseAction}</Button>
+        </div>
+      ) : null}
 
       {rows.length === 0 ? (
         <EmptyState title={he.empty.quarantine.title} body={he.empty.quarantine.body} positive />
@@ -191,18 +468,44 @@ function QuarantineTab({ rows }: { rows: QuarantineRow[] }) {
           caption={he.inbound.tabs.quarantine}
           columns={columns}
           rows={rows}
-          rowKey={(row) => row.id}
-          // Note what is NOT here: no approve action, at all. Only these two.
-          actions={() => (
-            <div className="row-actions">
-              <Button variant="quiet" size="sm" disabled
-                disabledReason={he.inbound.quarantineNoApprove}>
-                {he.inbound.quarantineDelete}
-              </Button>
-            </div>
-          )}
+          rowKey={(row) => row.quarantineId}
+          actions={(row) => {
+            // Once this session knows the disposition, it is already shown in the "did" cell —
+            // no further action is offered on the same row.
+            if (disposition[row.quarantineId]) return null;
+            return (
+              <div className="row-actions">
+                <Button variant="secondary" size="sm" onClick={() => onOpenRelease(row)}>
+                  {he.inbound.releaseAction}
+                </Button>
+                <Button variant="quiet" size="sm" onClick={() => onOpenDismiss(row)}>
+                  {he.inbound.dismissAction}
+                </Button>
+              </div>
+            );
+          }}
         />
       )}
+
+      {/* The bring-up diagnostic (S-3 item 1 / RT3-01 / N-2) — a collapsed technical strip, same
+          pattern as the broadcast report's "אימות שליחה" (BroadcastReport.tsx). */}
+      <details className="tech-strip" onToggle={(e) => setDiagnosticsOpen(e.currentTarget.open)}>
+        <summary>{he.inbound.diagnosticsTitle}</summary>
+        <p className="preview-caption">{he.inbound.diagnosticsIntro}</p>
+        <TextField
+          label={he.inbound.diagnosticsWindowLabel} type="number" min={1} max={720} dir="ltr"
+          value={diagnosticsHours}
+          onChange={(e) => {
+            const n = Number(e.currentTarget.value);
+            if (Number.isInteger(n) && n >= 1 && n <= 720) setDiagnosticsHours(n);
+          }}
+        />
+        {diagnostics.loading && !diagnostics.data ? <Loading label={he.shell.loading} /> : null}
+        {diagnostics.error ? (
+          <ErrorState title={he.errors.loadFailed} onRetry={diagnostics.refetch} retryLabel={he.errors.retry} />
+        ) : null}
+        {diagnostics.data ? <DiagnosticsPanel data={diagnostics.data} /> : null}
+      </details>
     </>
   );
 }

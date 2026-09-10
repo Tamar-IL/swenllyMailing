@@ -663,6 +663,23 @@ visit):
 > actions are `מחיקה` and `דיווח לתמיכה`. Offering "I know this address, let it through"
 > would hand the owner a one-click way to defeat AC-I2 under social pressure.
 
+**Amended, Round 11, RT3-03** (`docs/design/13-orchestrator-decisions.md`): the rule above stays
+true of the cheap, silent control it was written about — there is still no one-click "trust this
+address" toggle on this screen, and there never will be. What it forbids is a *different thing*
+from what shipped in fix round 6A: **release**, a separate, individually-audited *operator
+override* (`domain/inbound/release.ts`), reachable per row (and, for a bring-up backlog, in a
+capped bulk form) behind a confirmation that states in words what it overrides (the sender-
+verification check, for this one message) and what it does not (rate limits, sender binding, the
+confirm step for an unknown file requester, the file token). Every release is recorded — actor,
+timestamp — and shown as an override everywhere it leaves a trace: this row, and, when the release
+produced or touched a consent record, the certificate itself (§2.3) renders the override *instead
+of* the verified badge, never byte-identical to a genuine DMARC pass. `דחייה` (dismiss) replaces
+the never-built `מחיקה`/`דיווח לתמיכה` pair as the quiet, no-action disposition. The distinction
+that makes this consistent with the original rule, not a quiet retreat from it: a toggle is cheap,
+reusable, and invisible once flipped; a release is expensive (one deliberate click per message, or
+a capped, explicitly-reviewed batch), individually audited, and permanently visible as an
+exception — it could never be mistaken by a future reader for "this address is now trusted."
+
 An allowlist *is* offered, but only on **tab 2** (identity verified, intent low-confidence):
 `אני מכיר את הכתובת הזו — לאשר ולשלוח [ ]` plus the optional
 `ולזכור אותה לפעמים הבאות`. **[BE]** the allowlist is per-tenant; active subscribers are

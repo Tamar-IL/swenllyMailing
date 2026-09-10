@@ -26,10 +26,11 @@ import { ScreenHeader, Section, StatusChip } from '../components/status.tsx';
 import * as he from '../i18n/he.ts';
 import { formatDate } from '../lib/format.ts';
 import { api, type ConsentProofPage, type SubscriberDetail } from '../lib/api.ts';
-import { useNow, useQuery, useToast } from '../lib/hooks.tsx';
+import { useMe, useNow, useQuery, useToast } from '../lib/hooks.tsx';
 
 export function SubscriberDetailScreen() {
   const { id } = useParams<{ id: string }>();
+  const me = useMe();
   const now = useNow();
   const toast = useToast();
   const [confirming, setConfirming] = useState(false);
@@ -97,6 +98,7 @@ export function SubscriberDetailScreen() {
             tenantName={proofPage.data.tenant.displayName}
             producedAt={proofPage.data.producedAt}
             onPrint={() => window.print()}
+            viewerUserId={me.user.id}
           />
         ) : (
           // §5.2: no half-certificate, and no "send anyway".

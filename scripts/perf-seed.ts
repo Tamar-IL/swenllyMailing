@@ -159,16 +159,14 @@ async function seedTenantShell(slug: string): Promise<TenantIds> {
       `INSERT INTO users (email, password_hash, display_name) VALUES ($1,'argon2id$fake',$2) RETURNING id`,
       [`owner@${slug}.example`, `${slug} owner`]);
     const userId = u.rows[0]!.id;
+    // RT4-05 (fix round 7B): the FIRST membership row for a brand-new tenant now has to be
+    // written on the SYSTEM pool, not swenlly_app's — `swenlly_app`'s INSERT on `tenant_members`
+    // is revoked, and the owner-only WITH CHECK the remaining grant carries has no pre-existing
+    // owner to satisfy for a tenant just created in this same transaction. Matches
+    // `apps/api/test/helpers/seed.ts` and `domain/auth/login.ts#createOwnerUser`'s own fix.
+    await c.query(`INSERT INTO tenant_members (tenant_id, user_id, role) VALUES ($1,$2,'owner')`,
+      [tenantId, userId]);
     return { id: tenantId, userId };
-  }).then(async (ids) => {
-    // tenant_members is TENANT class (swenlly_app only, per db/policies/rls.sql) even though the
-    // tenant and user rows themselves are platform-provisioned on the system pool — matches
-    // apps/api/test/helpers/seed.ts's own split.
-    await withTenantTx(ids.id, async (c) => {
-      await c.query(`INSERT INTO tenant_members (tenant_id, user_id, role) VALUES ($1,$2,'owner')`,
-        [ids.id, ids.userId]);
-    });
-    return ids;
   });
 }
 

@@ -209,7 +209,10 @@ export function registerRoutes(app: AppServer, deps: DashboardDeps, routes: read
           const ctx: Ctx = {
             ...base,
             principal,
-            tenant: (fn) => deps.db.withTenant(principal.tenantId, fn),
+            // RT4-05 (fix round 7B): the acting user rides along, additively (`db/pool.ts`'s
+            // optional third `withTenant` parameter) — sets `app.user_id` for
+            // `tenant_members`' owner-only WITH CHECK to read via `app_current_user()`.
+            tenant: (fn) => deps.db.withTenant(principal.tenantId, fn, principal.user.id),
           };
           const result = await route.handler(ctx);
           return reply.send(result ?? { ok: true });

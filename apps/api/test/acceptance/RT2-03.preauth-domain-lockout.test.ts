@@ -201,10 +201,17 @@ describe('RT2-03 / must-fix 2: the pre-auth meter is a coarse ceiling on ALL cla
 
       // RT3-04: crossing the threshold now pages an operator instead of dropping the message —
       // the refusal path still costs the attacker a signal.
+      //
+      // AMENDED (disclosed), fix round 7B / RT4-06: the field this asserts on is `hourlyCount`,
+      // not `count` — RT4-06 (`docs/review/31-red-team-pass4.md`) found stage ①.5 writing
+      // `detail.count` while `alerts.ts#readWindowCount` reads `detail.hourlyCount` "by
+      // convention" (its own comment), which silently disabled the 10x escalation this same class
+      // needs (`RT4-06.preauth-alert-never-escalates.test.ts`). The call site now writes
+      // `hourlyCount`, matching every sibling count-based alert class; this assertion follows.
       const jobs = await t.db.withSystem(async (tx) => (await tx.query<{ payload: Record<string, unknown> }>(
         `SELECT payload FROM jobs WHERE kind = 'send_operator_alert'`)).rows);
       assert.ok(jobs.some((j) => j.payload['class'] === 'inbound.preauth_volume_high'
-        && (j.payload['detail'] as Record<string, unknown> | undefined)?.['count'] === CEILING + 1),
+        && (j.payload['detail'] as Record<string, unknown> | undefined)?.['hourlyCount'] === CEILING + 1),
         'crossing RATE_PREAUTH_DOMAIN_PER_HOUR must raise inbound.preauth_volume_high');
 
       // And — the property that did NOT exist before RT3-04 — none of this dropped a single

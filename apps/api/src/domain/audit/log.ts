@@ -100,7 +100,12 @@ export type AuditAction =
   // `unknown_requester_policy` (A3), via `scripts/tenant-settings.ts`. Distinct from
   // `dashboard.settings_changed` (which always carries `actorUserId`) precisely because there is
   // no dashboard user here: the operator identity is a typed string in `detail.operator`.
-  | 'tenant.settings_changed_by_operator';
+  | 'tenant.settings_changed_by_operator'
+  // RT4-09 (fix round 7B): the same accountability shape as the action above, for
+  // `scripts/create-tenant.ts` — records which database the provisioning run actually landed in
+  // (`detail.resolvedDatabaseTarget`), so an operator shell that reaches the wrong one leaves a
+  // row that says so, wherever it lands.
+  | 'tenant.provisioned_by_operator';
 
 export type AuditDecision = 'granted' | 'denied' | 'quarantined' | 'dropped' | 'accepted' | 'noop';
 

@@ -39,9 +39,9 @@
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { clusterIsUp } from '../../../../../apps/api/test/helpers/db.ts';
-import { createTenant, createTestApp, type TestApp, type TestTenant } from '../../../../../apps/api/test/helpers/app.ts';
-import { signIn, type Session } from '../../../../../apps/api/test/helpers/dashboard.ts';
+import { clusterIsUp } from '../helpers/db.ts';
+import { createTenant, createTestApp, type TestApp, type TestTenant } from '../helpers/app.ts';
+import { signIn, type Session } from '../helpers/dashboard.ts';
 
 describe('RT4-05: the users read policy must not be writable by the reader', () => {
   let t: TestApp; let shop: TestTenant; let rival: TestTenant;

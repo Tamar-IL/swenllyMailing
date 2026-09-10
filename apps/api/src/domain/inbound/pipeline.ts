@@ -211,7 +211,14 @@ export async function processInbound(deps: PipelineDeps, inboundMessageId: strin
     await db.withSystem((tx) => raiseOperatorAlert(tx, deps.queue, {
       class: 'inbound.preauth_volume_high', tenantId: tenant.id,
       subject: `pre-auth inbound volume for one claimed domain crossed ${preAuth.limit}/hour`,
-      detail: { key: preAuth.key, count: preAuth.count, threshold: preAuth.limit },
+      // RT4-06 (fix round 7B): `hourlyCount`, not `count` — `alerts.ts#readWindowCount` reads
+      // `detail.hourlyCount`/`detail.threshold` by convention for every count-based alert (see
+      // its own comment); this call site wrote `count` and the escalation silently never fired.
+      // Smaller diff than renaming the reader, and `hourlyCount` is the name the sibling classes
+      // twelve lines below (`inbound.quarantine_rate_high` / `inbound.authresults_unverified_volume`)
+      // already use for the identical value, so this now matches the convention instead of being
+      // the one call site that drifted from it.
+      detail: { key: preAuth.key, hourlyCount: preAuth.count, threshold: preAuth.limit },
     }, at, config.alertWindowSeconds));
     tenantLog.warn({ stage: 'pre_auth', count: preAuth.count }, 'inbound.preauth_volume_high');
   }

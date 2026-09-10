@@ -318,6 +318,7 @@ purge_raw_inbound           →  purgeRawInboundHandler            (A4 short clo
 purge_webhook_nonces        →  purgeWebhookNoncesHandler         (RT-08 — runs with the app clock)
 purge_outbound_sends        →  purgeOutboundSendsHandler         (E4)
 purge_jobs                  →  purgeJobsHandler                  (the `jobs` table's own retention — `JOBS_TTL_DAYS`)
+purge_rate_counters         →  purgeRateCountersHandler          (RT4-07, fix round 7B — `RATE_COUNTERS_TTL_HOURS`, default 2h)
 ```
 
 **`lane_canary` (S-6 / advisor memo §5) is scheduled the SAME WAY — the identical window-key
@@ -848,8 +849,9 @@ raw `UPDATE` was `A3.unknown-requester.test.ts`'s own fixture, i.e. hand-editing
 column.
 
 **Procedure.** From a shell with the real `DATABASE_URL`/`DATABASE_SYSTEM_URL` (production) or
-`--database`/`PGHOST`/`PGPORT` (local dev, mirroring `create-tenant.ts` — and refusing the same
-N-6 hazard: `--database` alongside a live provider is refused outright, never silently combined):
+`--database <name>`/`--local` plus `PGHOST`/`PGPORT` (local dev, mirroring `create-tenant.ts` —
+and refusing the same N-6 hazard: `--database` alongside a live provider is refused outright,
+never silently combined):
 
 ```
 npx tsx scripts/tenant-settings.ts --slug <slug> --operator "<your name / support ticket #>" \
@@ -869,12 +871,39 @@ before → after value(s) for whatever changed; a value already at the requested
 (no audit row, no error). Refuses an unknown slug or an invalid value (exit 65 / 64 respectively)
 before touching anything.
 
+**RT4-09 (fix round 7B, `docs/review/31-red-team-pass4.md`): this CLI, and `create-tenant.ts`,
+refuse to guess a database.** `DATABASE_URL` being simply UNSET is no longer read as permission to
+fall back to the local dev socket — reproduced live during that pass: a shell that had forgotten
+to export `DATABASE_URL` ran `tenant-settings.ts` with no `--database` and silently flipped the
+**shared dev database's** `unknown_requester_policy` from `confirm` to `allow`, printing a success
+message. Both scripts now require an EXPLICIT opt-in for the local-dev convenience — either
+`--database <name>` (as before) or the new bare `--local` flag, which defaults to the dev socket
+(`PGHOST`/`PGPORT`, default `/tmp/pgsock:55432`) and database `swenlly`. Neither given, and
+`DATABASE_URL` unset, is a refusal — exit 78 (EX_CONFIG), before any connection is attempted:
+
+```
+refused: DATABASE_URL is not set, and neither --local nor --database was passed. Refusing to
+guess a database (RT4-09: this silently retargeted the shared dev database at HEAD). Pass --local
+to target the dev socket explicitly (PGHOST/PGPORT, default /tmp/pgsock:55432, database
+"swenlly"), or set DATABASE_URL (and DATABASE_SYSTEM_URL) to point at the real deployment.
+```
+
+Both scripts print the resolved target — credential-free, e.g. `swenlly@/tmp/pgsock:55432
+(--local)` or `swenlly_prod@db.internal:5432 (DATABASE_URL)` — as the FIRST line of output, before
+anything runs, and fold that same string into the audit row the action writes
+(`detail.resolvedDatabaseTarget`): the accountability record names the database it landed in
+regardless of which one that turned out to be (`scripts/lib/dbTarget.ts` is the shared
+implementation both CLIs use).
+
 **Audit.** Every successful change writes exactly one `tenant.settings_changed_by_operator` audit
-row (`actorType: 'system'`, `actorUserId: null`, `detail: { operator, changes }` — `changes` names
-only the field(s) that actually moved, each as `{ before, after }`). Distinct from
-`dashboard.settings_changed` (which always carries a real `actorUserId`) precisely because there
-is no dashboard user on this path. Read it back the same way as any other anomaly (§5 above):
+row (`actorType: 'system'`, `actorUserId: null`, `detail: { operator, changes,
+resolvedDatabaseTarget }` — `changes` names only the field(s) that actually moved, each as
+`{ before, after }`). Distinct from `dashboard.settings_changed` (which always carries a real
+`actorUserId`) precisely because there is no dashboard user on this path. Read it back the same
+way as any other anomaly (§5 above):
 `SELECT * FROM audit_log WHERE action = 'tenant.settings_changed_by_operator' ORDER BY id DESC`.
+`create-tenant.ts` writes the analogous `tenant.provisioned_by_operator` row on a successful
+provision, same `resolvedDatabaseTarget` field.
 
 **Before flipping `consent_mode` to `single`:** confirm the request was an explicit, informed
 decision by the tenant's own owner — the script prints a reminder of the ₪1,000/message exposure,

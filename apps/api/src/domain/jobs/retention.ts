@@ -1,6 +1,8 @@
 /**
  * apps/api/src/domain/jobs/retention.ts — the `jobs` table's own retention (fix-round-4 follow-
- * up, `docs/progress.md`: "jobs table has no retention").
+ * up, `docs/progress.md`: "jobs table has no retention"), plus `rate_counters`' (RT4-07, fix
+ * round 7B — same "schedules it, never deletes directly" shape, added here rather than a new
+ * file because it is the SAME "a purge exists in SQL and nothing schedules it" defect class).
  *
  * The definition of "expired" is the SQL function in `db/migrations/0122_jobs_retention.sql`,
  * amended by `0140_one_clock_retention_sweeps.sql` — this module schedules it, exactly like
@@ -36,5 +38,31 @@ export async function purgeExpiredJobs(
     : await tx.query<{ n: number }>(
         `SELECT purge_expired_jobs(make_interval(days => $1), $2) AS n`,
         [ttlDays, purgeIntervalMs]);
+  return r.rows[0]?.n ?? 0;
+}
+
+/**
+ * RT4-07 (fix round 7B, migration 0201): `rate_counters` retention — see that migration's header
+ * for the full "One clock" reasoning (`window_start` is written from the SAME injected clock this
+ * threads through, never SQL `now()`).
+ *
+ * `ttlHours`, not `ttlDays`: migration 0009's SQL default (`interval '1 day'`) is a generous
+ * fallback for a bare ad-hoc call with no application clock in play (an ops query, a test's own
+ * direct SQL) — the SCHEDULED path here always passes an EXPLICIT, much shorter value
+ * (`config.limits.rateCountersTtlHours`, default 2h). Why shorter matters: `rate_counters` rows
+ * are FIXED-WINDOW counters, not forensic evidence — the longest window any scope in this schema
+ * uses is `checkPreAuthRate`'s fixed HOUR (`rateGate.ts`), so 2h is comfortably past every live
+ * window's own close (never deletes a counter still being incremented) while not letting
+ * unauthenticated, attacker-chosen-domain rows accumulate for the days `purge_expired_raw_inbound`
+ * grants actual evidence (A4) — this table carries no such evidence, only an abuse counter.
+ */
+export async function purgeOldRateCounters(tx: Tx, ttlHours: number, at?: Date): Promise<number> {
+  const r = at
+    ? await tx.query<{ n: number }>(
+        `SELECT purge_old_rate_counters(make_interval(hours => $1), $2) AS n`,
+        [ttlHours, at])
+    : await tx.query<{ n: number }>(
+        `SELECT purge_old_rate_counters(make_interval(hours => $1)) AS n`,
+        [ttlHours]);
   return r.rows[0]?.n ?? 0;
 }

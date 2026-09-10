@@ -22,11 +22,16 @@ way the `RT2-*` and `RT3-*` files did.
 | `RT4-02.release-stores-a-claimed-pass.test.ts` | `operator_release` + `request_dmarc='pass'` on one row | High |
 | `RT4-03.header-corroboration-never-persists.test.ts` | the N-2 alarm can never clear | High |
 | `RT4-04.sender-header-in-the-trusted-bucket.test.ts` | sender-written A-R header filed as provider evidence | High |
-| `RT4-05.users-policy-is-self-authorizing.test.ts` | `tenant_member_read` is writable by its own reader | Medium |
-| `RT4-06.preauth-alert-never-escalates.test.ts` | `detail.count` vs `detail.hourlyCount` | Medium |
-| `RT4-07.rate-counters-grow-forever.test.ts` | unauthenticated, unswept counter growth | Medium |
-| `RT4-08.digest-hides-the-operator-release.test.ts` | `releasedByOperator: 0`, hard-coded | Medium |
+| ~~`RT4-05.users-policy-is-self-authorizing.test.ts`~~ | `tenant_member_read` is writable by its own reader | Medium — **moved, fix round 7B, green** |
+| ~~`RT4-06.preauth-alert-never-escalates.test.ts`~~ | `detail.count` vs `detail.hourlyCount` | Medium — **moved, fix round 7B, green** |
+| ~~`RT4-07.rate-counters-grow-forever.test.ts`~~ | unauthenticated, unswept counter growth | Medium — **moved, fix round 7B, green (amended in-file, disclosed)** |
+| ~~`RT4-08.digest-hides-the-operator-release.test.ts`~~ | `releasedByOperator: 0`, hard-coded | Medium — **moved, fix round 7B, green** |
 | `RT4-10.bulk-eligible-saturates.test.ts` | `eligible` is a sentinel, not a count | Low |
+
+RT4-05/06/07/08 moved, unchanged except RT4-07 (amended in-file with a disclosed reason — see
+that file's own header), into `apps/api/test/acceptance/` as part of fix round 7B (backend).
+`RT4-01..04` remain staged here for trust-safety's own fix round; `RT4-10` remains staged here
+too (not part of either agent's fix round 7B scope).
 
 RT4-09 (the operator CLIs' silent local-database fallback) has no regression file: it is a
 process/shell-environment defect with no in-process seam to assert against. Its reproduction is

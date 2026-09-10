@@ -51,6 +51,9 @@ export type JobKind =
   | 'purge_webhook_nonces'
   // E4. The AC-S4 send log has a clock of its own; `purge_outbound_sends` runs it.
   | 'purge_outbound_sends'
+  // RT4-07 (fix round 7B): `rate_counters` retention — migration 0009 defined the SQL function,
+  // nothing scheduled it until now (`jobs/handlers/purge.ts#purgeRateCountersHandler`).
+  | 'purge_rate_counters'
   /** D9: the owner's daily digest — scheduled by `domain/digest/schedule.ts`, one per tenant per
    *  Asia/Jerusalem local calendar day (migration 0130's `digest-%` idempotency index). */
   | 'send_owner_digest'

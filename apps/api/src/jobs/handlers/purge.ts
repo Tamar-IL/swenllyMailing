@@ -16,7 +16,7 @@ import type { Logger } from '../../lib/logger.ts';
 import {
   purgeAllTenants, purgeOutboundSendsAllTenants, purgeRawInbound, purgeWebhookNonces,
 } from '../../domain/subscribe/purge.ts';
-import { purgeExpiredJobs } from '../../domain/jobs/retention.ts';
+import { purgeExpiredJobs, purgeOldRateCounters } from '../../domain/jobs/retention.ts';
 
 export function purgePendingSubscribersHandler(deps: { db: Db; logger: Logger; clock: Clock }): JobHandler {
   return async () => {
@@ -80,5 +80,22 @@ export function purgeJobsHandler(
     const n = await deps.db.withSystem(
       (tx) => purgeExpiredJobs(tx, deps.ttlDays, deps.purgeIntervalMs, deps.clock.now()));
     deps.logger.info({ purged: n, ttlDays: deps.ttlDays }, 'purge.jobs');
+  };
+}
+
+/**
+ * RT4-07 (fix round 7B): `rate_counters` retention — see `domain/jobs/retention.ts#purgeOldRateCounters`
+ * for why `ttlHours` (not days) and `db/migrations/0201_purge_old_rate_counters_one_clock.sql`
+ * for the One-clock reasoning. SYSTEM-scoped: `rate_counters` carries no `tenant_id` at all
+ * (migration 0004 — the rate gate runs BEFORE tenant resolution is trusted) and is granted only
+ * to `swenlly_system`, same as `purge_raw_inbound` above.
+ */
+export function purgeRateCountersHandler(
+  deps: { db: Db; logger: Logger; ttlHours: number; clock: Clock },
+): JobHandler {
+  return async () => {
+    const n = await deps.db.withSystem(
+      (tx) => purgeOldRateCounters(tx, deps.ttlHours, deps.clock.now()));
+    deps.logger.debug({ purged: n, ttlHours: deps.ttlHours }, 'purge.rate_counters');
   };
 }

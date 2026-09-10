@@ -40,6 +40,9 @@ REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
 -- "permission denied for function app_current_tenant". The trigger functions are granted for the
 -- same reason (a BEFORE trigger fires as the invoking role).
 GRANT EXECUTE ON FUNCTION app_current_tenant()                  TO swenlly_app, swenlly_system;
+-- RT4-05 (fix round 7B, migration 0200): the acting-user companion to app_current_tenant() —
+-- `tenant_members`' owner-only WITH CHECK below is the one policy that reads it today.
+GRANT EXECUTE ON FUNCTION app_current_user()                    TO swenlly_app, swenlly_system;
 GRANT EXECUTE ON FUNCTION set_updated_at()                      TO swenlly_app, swenlly_system;
 GRANT EXECUTE ON FUNCTION forbid_update_delete()                TO swenlly_app, swenlly_system;
 GRANT EXECUTE ON FUNCTION tenants_guard_consent_mode()          TO swenlly_app, swenlly_system;
@@ -60,7 +63,10 @@ GRANT EXECUTE ON FUNCTION purge_expired_raw_inbound(timestamptz)           TO sw
 -- RT-08: the function now takes (p_now, p_retention_seconds), both defaulted — grant covers the
 -- real signature; a bare `purge_expired_webhook_nonces()` call still resolves via the defaults.
 GRANT EXECUTE ON FUNCTION purge_expired_webhook_nonces(timestamptz, integer) TO swenlly_system;
-GRANT EXECUTE ON FUNCTION purge_old_rate_counters(interval)     TO swenlly_system;
+-- RT4-07 (fix round 7B, migration 0201): now takes a trailing p_now, same shape as every other
+-- sweep above — grant covers the real signature; a bare one-arg call still resolves via the
+-- default.
+GRANT EXECUTE ON FUNCTION purge_old_rate_counters(interval, timestamptz) TO swenlly_system;
 -- 0122/0140: jobs is DUAL-class (tenant_id nullable, swenlly_system sees every tenant's rows),
 -- which is exactly what a cross-tenant sweep of the queue table needs. `p_now` (0140): see above.
 GRANT EXECUTE ON FUNCTION purge_expired_jobs(interval, bigint, timestamptz)  TO swenlly_system;
@@ -154,16 +160,20 @@ CREATE POLICY system_access ON tenants
 -- simply not found" property every other join in this file relies on, applied to an id that could
 -- otherwise reach across the whole users table.
 --
--- Deliberately NOT forced. `FORCE ROW LEVEL SECURITY` would also gate `swenlly_owner`, and
--- `scripts/perf-seed.ts` inserts users directly as the table owner for local seeding — a script
--- with no production analogue and no reason to route through a tenant. `ENABLE` alone already
--- closes the gap that matters here (a NON-owner role, swenlly_app, resolving a cross-tenant
--- account); the owner's existing blanket access — unconditional before this table had any RLS at
--- all — is unchanged. `swenlly_system` needs its own explicit policy for the same reason every
--- other DUAL table does: once RLS is enabled, a role with no matching policy sees nothing, and
--- auth (`domain/auth/identity.ts`) runs on swenlly_system before a tenant is ever known.
+-- RT4-05 (fix round 7B): NOW FORCEd. Round 7A's stated reason for leaving it un-FORCEd was
+-- `scripts/perf-seed.ts` inserting as the table owner for local seeding — checked against the
+-- actual script rather than taken on the comment's word (CLAUDE.md §3): `seedTenantShell`'s
+-- `users` INSERT runs on `withSystemTx` (`swenlly_system`, `perf-lib.ts`), which already holds
+-- its OWN `system_access` policy above and is therefore untouched by FORCE — FORCE only removes
+-- the TABLE OWNER's (`swenlly_owner`) automatic bypass, and nothing in this codebase writes
+-- `users` as `swenlly_owner`. The restore drill (`scripts/restore-drill.sh`) already documents
+-- and tests this exact FORCE-blocks-the-owner shape for every other table in this file — `users`
+-- was the one exception with no defence left once `tenant_member_read` below is the only thing
+-- standing between a tenant-scoped reader and a foreign account, and closing it costs nothing a
+-- real caller relies on.
 -- ---------------------------------------------------------------------------------------------
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE users FORCE  ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS system_access ON users;
 CREATE POLICY system_access ON users
   AS PERMISSIVE FOR ALL TO swenlly_system
@@ -173,6 +183,51 @@ CREATE POLICY tenant_member_read ON users
   AS PERMISSIVE FOR SELECT TO swenlly_app
   USING (id IN (SELECT user_id FROM tenant_members WHERE tenant_id = app_current_tenant()));
 
+-- ---------------------------------------------------------------------------------------------
+-- tenant_members — RT4-05's OTHER half: the policy above is only as good as the membership row
+-- it trusts. The generic DUAL-class loop above already gave `tenant_members` a `tenant_isolation`
+-- policy whose `WITH CHECK (tenant_id = app_current_tenant())` constrains the TENANT column and
+-- says NOTHING about `user_id` — a tenant-scoped `swenlly_app` connection could insert
+-- `(my_tenant, <any uuid on the platform>, 'member')` and immediately read that account through
+-- `tenant_member_read` above. OVERRIDDEN here with a stricter version, same pattern as `users`'
+-- own special case: the generic loop's policy is dropped and replaced, not skipped, so a future
+-- reviewer diffing `tenant_tables`/`dual_tables` still sees every table pass through it once.
+--
+-- WITH CHECK now ALSO requires the acting user (`app_current_user()`, migration 0200) to already
+-- be an OWNER of the target tenant — the row it is allowed to invent must itself point at a real
+-- membership the actor holds, closing the self-authorizing loop RT4-05 found. The self-referential
+-- EXISTS subquery is the standard RLS idiom for "a row in this same table proves the actor may
+-- write": the subquery is a SELECT and is bounded by THIS SAME policy's own USING clause
+-- (`tenant_id = app_current_tenant()`), not by WITH CHECK, so there is no recursion — only ever
+-- one extra indexed lookup.
+--
+-- USING (read/update/delete) is left at plain tenant scoping, unchanged from the generic loop —
+-- RT4-05 is specifically about INSERT (minting a new, self-serving membership row), and DELETE
+-- stays grabbable by the tenant's own owner-gated dashboard flows this fix round does not touch.
+--
+-- swenlly_app's INSERT grant is REVOKED below (RT4-05's other stated remedy): no HTTP route
+-- inserts `tenant_members` today, and the round's decision record is explicit that it stays that
+-- way "until an invite route exists" — so this WITH CHECK is defence-in-depth for a grant that,
+-- as of this migration, nothing can even reach. `createOwnerUser` (the one existing writer, at
+-- provisioning) is re-routed to `swenlly_system` (which already holds SELECT here, DUAL-class,
+-- and gains INSERT below) rather than `swenlly_app`, because provisioning the FIRST owner of a
+-- brand-new tenant has no pre-existing owner to satisfy this WITH CHECK against — see
+-- `domain/auth/login.ts#createOwnerUser`'s own updated comment.
+-- ---------------------------------------------------------------------------------------------
+DROP POLICY IF EXISTS tenant_isolation ON tenant_members;
+CREATE POLICY tenant_isolation ON tenant_members
+  AS PERMISSIVE FOR ALL TO swenlly_app
+  USING (tenant_id = app_current_tenant())
+  WITH CHECK (
+    tenant_id = app_current_tenant()
+    AND EXISTS (
+      SELECT 1 FROM tenant_members m
+       WHERE m.tenant_id = app_current_tenant()
+         AND m.user_id = app_current_user()
+         AND m.role = 'owner'
+    )
+  );
+
 -- =============================================================================================
 -- GRANTS — written out per table so a reviewer can read the blast radius of each role.
 -- =============================================================================================
@@ -180,7 +235,15 @@ CREATE POLICY tenant_member_read ON users
 -- ---- swenlly_app: the tenant-bound role. Every statement runs inside withTenant(). ------------
 GRANT SELECT, UPDATE                         ON tenants              TO swenlly_app;
 GRANT SELECT                                 ON storage_accounts     TO swenlly_app;
-GRANT SELECT, INSERT, DELETE                 ON tenant_members       TO swenlly_app;
+-- RT4-05 (fix round 7B): INSERT revoked — no HTTP route inserts this table today, and the round's
+-- decision record keeps it that way "until an invite route exists" (see the WITH CHECK override
+-- above for the full reasoning). DELETE is kept: it is not the RT4-05 finding, and the tenant's
+-- own owner-gated dashboard flows this fix round does not touch may still rely on it. The explicit
+-- REVOKE (not just a narrower GRANT line below) matters because this file is applied idempotently
+-- on EVERY run (this file's own header) — a GRANT never un-grants a PRIOR run's wider privilege,
+-- so a database migrated forward from before this fix would otherwise keep INSERT forever.
+REVOKE INSERT                                ON tenant_members  FROM swenlly_app;
+GRANT SELECT, DELETE                         ON tenant_members       TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON subscribers          TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON consent_records      TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON suppressions         TO swenlly_app;
@@ -232,7 +295,13 @@ GRANT SELECT (id, display_name, email) ON users TO swenlly_app;
 -- ADV4's "surviving a suspension is insert a row and re-provision" is exactly this grant.
 GRANT SELECT, INSERT, UPDATE                 ON tenants              TO swenlly_system;
 GRANT SELECT, INSERT, UPDATE                 ON storage_accounts     TO swenlly_system;
-GRANT SELECT                                 ON tenant_members       TO swenlly_system;
+-- RT4-05 (fix round 7B): INSERT added — `createOwnerUser` (`domain/auth/login.ts`) now writes the
+-- FIRST membership row through this role instead of swenlly_app's (now-revoked, see above)
+-- INSERT: provisioning a brand-new tenant's first owner has no pre-existing owner to satisfy
+-- `tenant_isolation`'s owner-only WITH CHECK against, and swenlly_system's own `system_access`
+-- policy (USING/WITH CHECK true, DUAL-class) has no such requirement — it is the platform role,
+-- exactly like tenant creation itself two lines above.
+GRANT SELECT, INSERT                         ON tenant_members       TO swenlly_system;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON inbound_messages     TO swenlly_system;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON inbound_quarantine   TO swenlly_system;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON webhook_nonces       TO swenlly_system;

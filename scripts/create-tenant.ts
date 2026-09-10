@@ -28,13 +28,15 @@
  * no Mailgun credentials falls back to the fake inbound port, exactly like every other local run.
  */
 import { randomBytes } from 'node:crypto';
-import { loadConfig, parseConfig, isAnyProviderLive } from '../apps/api/src/config.ts';
+import { isAnyProviderLive } from '../apps/api/src/config.ts';
 import { buildPorts } from '../apps/api/src/composition.ts';
 import { createDb } from '../apps/api/src/db/pool.ts';
 import { systemClock } from '../apps/api/src/lib/clock.ts';
 import {
   provisionTenant, InvalidSlugError, MailDomainMismatchError,
 } from '../apps/api/src/domain/tenant/provision.ts';
+import { audit } from '../apps/api/src/domain/audit/log.ts';
+import { resolveDbTarget, DatabaseTargetRefusedError } from './lib/dbTarget.ts';
 
 const arg = (name: string, fallback?: string): string | undefined => {
   const index = process.argv.indexOf(`--${name}`);
@@ -57,26 +59,31 @@ async function main(): Promise<void> {
   const generatedPassword = arg('owner-password') === undefined;
   const ownerPassword = arg('owner-password') ?? randomPassword();
 
-  // Local-dev convenience, mirroring `seed-dev.ts`: if `--database` is given (or DATABASE_URL is
-  // simply absent), resolve via PGHOST/PGPORT the same way the dev harness does. Otherwise this
+  // Local-dev convenience, mirroring `seed-dev.ts`: `--database <name>` or the bare `--local`
+  // flag resolve via PGHOST/PGPORT the same way the dev harness does ("swenlly" is what
+  // `db-up.sh` actually creates — "swenlly_dev" was the old, wrong default here). Otherwise this
   // reads the real deployment's own env exactly as `main.ts` does.
+  //
+  // RT4-09 (fix round 7B, `docs/review/31-red-team-pass4.md`): DATABASE_URL being merely UNSET is
+  // no longer read as permission to fall back to the local convenience — see
+  // `scripts/lib/dbTarget.ts`'s header for the live reproduction this closes. `--local` is the
+  // explicit opt-in that convenience now requires.
   const explicitDatabase = arg('database');
-  const usingLocalConvenience = explicitDatabase !== undefined || !process.env['DATABASE_URL'];
-  const config = usingLocalConvenience
-    ? (() => {
-        // Same default as `seed-dev.ts`, and the same fix: "swenlly" is what `db-up.sh` actually
-        // creates — "swenlly_dev" (the old default here) is not.
-        const database = explicitDatabase ?? 'swenlly';
-        const host = process.env['PGHOST'] ?? '/tmp/pgsock';
-        const port = process.env['PGPORT'] ?? '55432';
-        const url = (role: string) => `postgres://${role}@/${database}?host=${encodeURIComponent(host)}&port=${port}`;
-        return parseConfig({
-          ...process.env,
-          DATABASE_URL: url('swenlly_app'),
-          DATABASE_SYSTEM_URL: url('swenlly_system'),
-        });
-      })()
-    : loadConfig();
+  const local = process.argv.includes('--local');
+  let resolved;
+  try {
+    resolved = resolveDbTarget({ explicitDatabase, local });
+  } catch (err) {
+    if (err instanceof DatabaseTargetRefusedError) {
+      process.stderr.write(`refused: ${err.message}\n`);
+      process.exit(78); // EX_CONFIG
+      return;
+    }
+    throw err;
+  }
+  const { config, description: resolvedDatabaseTarget } = resolved;
+  // Printed BEFORE anything runs (RT4-09: "print the resolved target before acting").
+  process.stdout.write(`resolved database target: ${resolvedDatabaseTarget}\n`);
 
   // N-6 (critic final pass, `docs/review/29-critic-final.md`): "passing --database in a
   // production shell silently discards the real DATABASE_URL/DATABASE_SYSTEM_URL and rebuilds
@@ -115,6 +122,15 @@ async function main(): Promise<void> {
     process.stdout.write(result.route
       ? `  inbound route provisioned: ${result.route.id} (${result.route.pattern})\n`
       : '  inbound route: already provisioned on an earlier run — not re-created\n');
+
+    // RT4-09: the resolved database target is part of the accountability record, not just the
+    // terminal's scrollback — "the audit row lands in the wrong database too" is exactly the
+    // finding's own point, so the row itself names where it landed.
+    await db.withSystem((tx) => audit(tx, {
+      tenantId: result.tenantId, action: 'tenant.provisioned_by_operator', decision: 'accepted',
+      actorType: 'system', actorEmail: null,
+      detail: { slug, ownerEmail, resolvedDatabaseTarget },
+    }));
   } catch (err) {
     if (err instanceof InvalidSlugError || err instanceof MailDomainMismatchError) {
       process.stderr.write(`refused: ${err.message}\n`);

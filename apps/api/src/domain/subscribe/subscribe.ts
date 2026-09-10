@@ -6,6 +6,11 @@
  * `UPDATE subscribers SET status='ACTIVE'`. Activating first raises `23514`. This module never
  * activates anyone under double opt-in; that is `confirm.ts`.
  *
+ * RT4-01 rule 1 (AI red team, pass 4, CRITICAL; Round 12, binding,
+ * `docs/design/13-orchestrator-decisions.md`): nor does it activate anyone whose request was an
+ * OPERATOR RELEASE, even under single opt-in — see `handleSubscribe`'s own amendment below. An
+ * operator override may unblock a message; it may never manufacture consent.
+ *
  * Everything here runs inside ONE `withTenant` transaction supplied by the pipeline, so the row,
  * its consent record, the audit entry and the confirmation job all commit together or not at all.
  */
@@ -212,18 +217,25 @@ export async function handleSubscribe(
     detail: { source: input.source, consentMode: tenant.consentMode, isTest },
   });
 
-  if (tenant.consentMode === 'single_opt_in') {
+  // RT4-01 rule 1 (AI red team, pass 4, CRITICAL; Round 12, binding): an operator release NEVER
+  // takes the immediate-activation branch, regardless of the tenant's consent mode. AC-S6's
+  // "the request IS the consent" is a property of a genuine, DMARC-verified request — an
+  // operator's override unblocks the MESSAGE, never manufactures the evidence a single-opt-in
+  // activation is supposed to rest on. A released subscribe always falls through to the
+  // confirmation-required path below: the "כן" reply, DMARC-verified from the subscriber's own
+  // address, IS the consent (see `domain/subscribe/confirm.ts`'s own RT4-01 amendment).
+  if (tenant.consentMode === 'single_opt_in' && !input.operatorRelease) {
     // AC-S6. The request IS the consent; the schema's evidence CHECK permits a confirmed record
     // with no confirmation text only in this mode. D8 keeps the mode itself support-assisted.
     await confirmSingleOptIn(tx, tenant.id, consentId, at);
     await tx.query(`UPDATE subscribers SET status='ACTIVE' WHERE tenant_id=$1 AND id=$2`, [tenant.id, subscriber.id]);
+    // RT4-01 rule 1: this branch is unreachable for a release (guarded above), so it can no
+    // longer produce a `trustBasis: 'operator_release'` audit row — that annotation moved to the
+    // confirmation-required path below, where a release actually lands now.
     await audit(tx, {
       tenantId: tenant.id, action: 'subscribe.confirmed', decision: 'granted', actorType: 'inbound',
       actorEmail: email, dmarcResult: input.dmarc, subscriberId: subscriber.id,
-      inboundMessageId: input.inboundMessageId,
-      ...(input.operatorRelease
-        ? { trustBasis: 'operator_release', actorUserId: input.operatorRelease.actorUserId } : {}),
-      detail: { mode: 'single_opt_in' },
+      inboundMessageId: input.inboundMessageId, detail: { mode: 'single_opt_in' },
     });
     await enqueueMail(tx, queue, {
       templateId: 'welcome', to: email, tenantId: tenant.id, replyTo: { kind: 'owner' },

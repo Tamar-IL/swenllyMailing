@@ -194,6 +194,11 @@ export type ClaimedAuthservId = {
 export type QuarantineDiagnosticSummary = {
   windowHours: number;
   total: number;
+  /** RT4-01 rule 3 (fix round 7A): the deployment's REAL `INBOUND_AUTHRESULTS_VERIFIED` — so the
+   *  dashboard can state the bulk-release button's precondition instead of only failing after the
+   *  operator tries it. `POST /api/inbound/quarantine/release` refuses (`409`) while this is
+   *  `false`, independent of anything computed below. */
+  authresultsVerified: boolean;
   /** Keyed by `WouldHaveBeen | 'unknown'` — `'unknown'` covers rows from before this feature
    *  shipped, which carry no diagnostic at all. */
   counts: Record<string, number>;
@@ -215,7 +220,7 @@ export type QuarantineDiagnosticSummary = {
 };
 
 export async function summarizeQuarantineDiagnostics(
-  tx: Tx, windowHours: number, now: Date, configuredAuthservId: string,
+  tx: Tx, windowHours: number, now: Date, configuredAuthservId: string, authresultsVerified: boolean,
 ): Promise<QuarantineDiagnosticSummary> {
   const since = new Date(now.getTime() - Math.min(Math.max(windowHours, 1), 24 * 30) * 3_600_000);
 
@@ -268,7 +273,10 @@ export async function summarizeQuarantineDiagnostics(
     }
   }
 
-  return { windowHours, total, counts, observedAuthservIds, claimedBySendersUntrusted, configuredAuthservId };
+  return {
+    windowHours, total, counts, observedAuthservIds, claimedBySendersUntrusted, configuredAuthservId,
+    authresultsVerified,
+  };
 }
 
 // ---------------------------------------------------------------------------------------------

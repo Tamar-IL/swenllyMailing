@@ -58,7 +58,7 @@ describe('AC-S2 / M3: two concurrent "כן" confirmations for the same subscribe
     // resend), which is the exact scenario the review names as an ordinary user action.
     const runConfirm = (msgId: string) => t.db.withTenant(shop.id, (tx) => handleConfirm(tx, t.app.queue, {
       tenant, token, fromAddress: email, rawText: 'כן', dmarc: 'pass',
-      inboundMessageId: null, at: t.clock.now(),
+      inboundMessageId: null, at: t.clock.now(), consentRetentionYears: 7,
     }));
 
     const outcomes = await Promise.all([runConfirm('<race-1>'), runConfirm('<race-2>')]);

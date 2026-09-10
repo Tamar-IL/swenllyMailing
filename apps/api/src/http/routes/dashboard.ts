@@ -635,7 +635,8 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'GET', url: '/api/inbound/diagnostics', auth: 'session',
     handler: (ctx) => ctx.tenant((tx) => summarizeQuarantineDiagnostics(
-      tx, intParam(ctx.query['hours'], 24), ctx.now, ctx.deps.config.inbound.authservId)),
+      tx, intParam(ctx.query['hours'], 24), ctx.now, ctx.deps.config.inbound.authservId,
+      ctx.deps.config.inbound.authresultsVerified)),
   },
 
   /**
@@ -705,7 +706,15 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
         tenantId: ctx.principal.tenantId, windowHours, senderDomain,
         actorUserId: ctx.principal.user.id, actorEmail: ctx.principal.user.email, at: ctx.now,
       });
-      return result;
+      // RT4-01 rule 3: bulk release refuses outright before the live-verification procedure has
+      // been recorded (`docs/30-runbook.md` §2) — see `release.ts`'s own amendment for why.
+      if (result.kind === 'blocked') {
+        throw new HttpError(409, 'bulk_requires_verified_authresults',
+          'bulk release requires INBOUND_AUTHRESULTS_VERIFIED=true — release rows one at a time '
+          + 'until the live verification procedure (docs/30-runbook.md §2) has been completed');
+      }
+      const { kind: _kind, ...body } = result;
+      return body;
     },
   },
 

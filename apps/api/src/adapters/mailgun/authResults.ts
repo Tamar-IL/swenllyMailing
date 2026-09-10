@@ -122,6 +122,7 @@ import type { AuthResults, Header, Verdict } from '../../ports/types.ts';
 import {
   parseAuthenticationResults, toVerdict, type ParsedAuthenticationResults,
 } from '../../lib/authResultsGrammar.ts';
+import { isProviderTrustedAuthSource } from '../../lib/authSourceTrust.ts';
 
 // Re-exported for every existing import site (`domain/inbound/diagnostics.ts` imports the grammar
 // directly from `lib/` instead — see that file's header — but nothing here changed for THIS
@@ -130,6 +131,11 @@ import {
 // boundary (architecture §2). This file keeps every TRUST decision — the authserv-id check, which
 // verdicts get downgraded, what counts as a complete shape — unchanged and in place.
 export { parseAuthenticationResults, type ParsedAuthenticationResults };
+
+// RT4-04: likewise re-exported (`lib/authSourceTrust.ts` — see that file's header for why the
+// predicate itself lives in `lib/` rather than here). `diagnostics.ts` imports the implementation
+// from `lib/` directly, the same pattern as `parseAuthenticationResults` above.
+export { isProviderTrustedAuthSource };
 
 /** RT-01: a verdict this file cannot tie to a checkable authserv-id may never read as a `pass` —
  *  that is exactly the shape of the attack. A non-pass verdict is kept as-is: downgrading can

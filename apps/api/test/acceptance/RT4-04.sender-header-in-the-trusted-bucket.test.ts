@@ -40,13 +40,13 @@
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { clusterIsUp } from '../../../../../apps/api/test/helpers/db.ts';
+import { clusterIsUp } from '../helpers/db.ts';
 import {
   createTenant, createTestApp, TEST_AUTHSERV_ID, type TestApp, type TestTenant,
-} from '../../../../../apps/api/test/helpers/app.ts';
-import { api, signIn, type Session } from '../../../../../apps/api/test/helpers/dashboard.ts';
-import { deliverInbound } from '../../../../../apps/api/test/helpers/inbound.ts';
-import { scenarios } from '../../../../../apps/api/src/adapters/fakes/scenarios.ts';
+} from '../helpers/app.ts';
+import { api, signIn, type Session } from '../helpers/dashboard.ts';
+import { deliverInbound } from '../helpers/inbound.ts';
+import { scenarios } from '../../src/adapters/fakes/scenarios.ts';
 
 type Diag = {
   observedAuthservIds: {

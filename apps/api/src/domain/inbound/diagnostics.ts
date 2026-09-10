@@ -17,8 +17,17 @@
  * to read the authserv-id a message carried. It does not re-implement or second-guess that
  * parser, and it never imports the adapter itself (architecture §2's import boundary): the
  * grammar was extracted to `lib/` for exactly this reuse — see that file's own header.
+ *
+ * RT4-04 (AI red team, pass 4, HIGH): "provider-sourced" is decided by ONE shared predicate,
+ * `lib/authSourceTrust.ts#isProviderTrustedAuthSource` — imported, not reimplemented — so this
+ * module's trusted/untrusted split can never again drift from what `adapters/mailgun/
+ * authResults.ts` (which re-exports the same function) is actually willing to trust. It lives in
+ * `lib/`, not in the adapter, for the identical reason `parseAuthenticationResults` does: `domain/
+ * **` may never import `adapters/**` (architecture §2's import boundary, `test/arch/imports.test
+ * .ts`) — see that file's own header for why a trust decision could not simply join the grammar.
  */
 import { evaluateAuthGate } from './authGate.ts';
+import { isProviderTrustedAuthSource } from '../../lib/authSourceTrust.ts';
 import { parseAuthenticationResults } from '../../lib/authResultsGrammar.ts';
 import type { AuthResults } from '../../ports/types.ts';
 
@@ -27,12 +36,18 @@ export type WouldHaveBeen = 'pass' | 'fail' | 'absent' | 'unparseable' | 'inject
 
 /**
  * RT3-01 (AI red team, pass 3) / critic N-2: WHERE the observed authserv-id string came from —
- * migration 0160's `observed_authserv_id_source`. `'provider_field'`/`'provider_header'` mean
- * `readAuthResults` matched this id against our configured one on a TRUSTED channel (`auth.source`
- * was `'field'`/`'header'`) — the only shape corroborated by a checkable claim of origin.
- * `'sender_claimed'` means the text was read back out of a REJECTED claim (a foreign or unmatched
- * authserv-id) — this is exactly the attacker-writable case RT3-01 exploited, and it must never be
- * presented to an operator as if it were provider evidence.
+ * migration 0160's `observed_authserv_id_source`. `'provider_field'` means `readAuthResults`
+ * matched this id against our configured one on the ONE channel this codebase is willing to grant
+ * trust on (`isProviderTrustedAuthSource`, `lib/authSourceTrust.ts`) — a checkable claim of origin.
+ * `'sender_claimed'` means the text was read back out of EITHER a REJECTED claim (a foreign or
+ * unmatched authserv-id) OR a bare `Authentication-Results` HEADER claiming our own id with no
+ * corroborating field — this is exactly the attacker-writable case RT3-01/RT4-04 exploited, and it
+ * must never be presented to an operator as if it were provider evidence.
+ *
+ * `'provider_header'` stays in the closed set (migration 0160's CHECK still permits it) for
+ * historical/schema compatibility only — RT4-04 (Round 12, binding): `classifyAuthservIdSource`
+ * below never produces it any more. A row carrying it predates this fix; nothing in this codebase
+ * writes a new one.
  */
 export type AuthservIdSource = 'provider_field' | 'provider_header' | 'sender_claimed';
 
@@ -72,18 +87,20 @@ function observedAuthservId(raw: string | null): string | null {
 }
 
 /**
- * RT3-01/N-2: classify WHERE `auth.raw` came from. `readAuthResults` (`adapters/mailgun/
- * authResults.ts`) sets `source: 'field'`/`'header'` ONLY for a reading it matched against our
- * configured authserv-id on a trusted channel — that is precisely the corroborating fact this
- * diagnostic must preserve. `source: 'none'` with a non-null `raw` is the OTHER case: text the
- * adapter saw and REJECTED (`rejectedRaw` — a foreign or unmatched claim, or a field/header
- * disagreement), which is the sender's own, unauthenticated text and nothing else. `raw === null`
- * (already filtered by the caller) means there is no id here to attribute at all.
+ * RT3-01/N-2, RT4-04: classify WHERE `auth.raw` came from — using the SAME predicate
+ * `authResults.ts` itself trusts (`isProviderTrustedAuthSource`), not a second, independently
+ * maintained mapping. `'field'` is the only source that predicate admits: the provider's own
+ * structured reading, with its OWN embedded authserv-id matched against the configured one.
+ * Everything else — including `source: 'header'`, a bare `Authentication-Results` HEADER claiming
+ * our id with no corroborating field — is `'sender_claimed'`: read and reported, never presented
+ * as provider evidence. RT4-04 found the OLD mapping (`'header'` → `'provider_header'`, a second
+ * "trusted" bucket) let an unauthenticated sender's own MIME header manufacture the runbook's own
+ * step 4(d) pass criterion, in a deployment where the provider stamped nothing at all — a bare
+ * header proves nothing about who wrote it (`authResults.ts`'s own RT-01 amendment), which is
+ * exactly why that file never grants a `pass` on one either.
  */
 function classifyAuthservIdSource(auth: AuthResults): AuthservIdSource {
-  if (auth.source === 'field') return 'provider_field';
-  if (auth.source === 'header') return 'provider_header';
-  return 'sender_claimed';
+  return isProviderTrustedAuthSource(auth.source) ? 'provider_field' : 'sender_claimed';
 }
 
 function classify(hypothetical: ReturnType<typeof evaluateAuthGate>, auth: AuthResults): WouldHaveBeen {
@@ -126,7 +143,9 @@ export function diagnoseQuarantine(
     observedAuthservId: id,
     // RT3-01/N-2: no id, no attribution — kept null/false together (migration 0160's own CHECK).
     observedAuthservIdSource: id === null ? null : classifyAuthservIdSource(auth),
-    observedAuthservHeaderCorroborated: id !== null && auth.source === 'field'
+    // RT4-04: the SAME predicate as `classifyAuthservIdSource` above — corroboration is only ever
+    // a meaningful question for the one channel this codebase trusts at all.
+    observedAuthservHeaderCorroborated: id !== null && isProviderTrustedAuthSource(auth.source)
       ? (auth.headerCorroborated ?? false) : false,
     configuredAuthservId,
   };

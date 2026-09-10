@@ -56,7 +56,7 @@ describe('AC-S2 / D6 / nice-to-have 4b: two concurrent unreadable replies race s
     // together), the exact scenario the review names.
     const runConfirm = () => t.db.withTenant(shop.id, (tx) => handleConfirm(tx, t.app.queue, {
       tenant, token, fromAddress: email, rawText: 'מה זה?', dmarc: 'pass',
-      inboundMessageId: null, at: t.clock.now(),
+      inboundMessageId: null, at: t.clock.now(), consentRetentionYears: 7,
     }));
 
     const outcomes = await Promise.all([runConfirm(), runConfirm()]);

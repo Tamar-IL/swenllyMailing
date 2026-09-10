@@ -112,7 +112,15 @@ log "test:web"
 npm run test:web
 
 log "boot-check ($BOOT_DB)"
-PORT="${CI_LOCAL_BOOT_PORT:-3999}" PGHOST="$PGHOST" PGPORT="$PGPORT" \
+# Nice-to-have 4c (`docs/review/26-code-review-2.md`): the fixed 3999 default was the SAME shared
+# default `boot-check.sh` itself falls back to, and the exact port the `docs/lessons.md` row-37
+# false-green incident was about — `boot-check.sh` fixed the OTHER half of that lesson (matching
+# a stray process on this run's own absolute path), but two people running `ci-local.sh` at the
+# same moment in THIS shared sandbox still collide on the port itself, and whichever server ends
+# up bound to it answers both curl checks. `$RANDOM` (bash builtin, reseeded per shell) derives a
+# per-run port in the ephemeral-safe 20000-29999 range instead; `CI_LOCAL_BOOT_PORT` still
+# overrides explicitly when a caller wants a fixed one.
+PORT="${CI_LOCAL_BOOT_PORT:-$((20000 + RANDOM % 10000))}" PGHOST="$PGHOST" PGPORT="$PGPORT" \
   bash scripts/boot-check.sh "$BOOT_DB" 2>&1 | tee ci-local-boot-check.log
 
 log "leaked swenlly_t_* databases"

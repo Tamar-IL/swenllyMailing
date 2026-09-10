@@ -225,6 +225,9 @@ export function createApp(options: CreateAppOptions): App {
     canaryKinds: ['lane_canary'],
     // S-3: reaper/tick-failure alerting — see `jobs/worker.ts`'s `alerts` option doc comment.
     alerts: { windowSeconds: config.alerts.windowSeconds },
+    // Should-fix 2: only meaningful when `tick()` actually runs (ROLE=worker|both, via
+    // `listen()`'s `worker.start()` below) — see `jobs/worker.ts`'s option doc comment.
+    livenessFilePath: config.worker.livenessFilePath,
   });
 
   const http = createServer({

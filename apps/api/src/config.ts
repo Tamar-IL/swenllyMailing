@@ -217,6 +217,17 @@ export const envSchema = z.object({
   PURGE_INTERVAL_MS: int(3_600_000, 1000),
 
   /**
+   * Should-fix 2 (`docs/review/26-code-review-2.md`): a `ROLE=worker` container has no HTTP
+   * listener at all (`app.ts`'s `listen()`), so the Dockerfile's `HEALTHCHECK` cannot use the
+   * `/healthz` HTTP path there. The worker touches this file on every completed tick;
+   * `scripts/docker-healthcheck.mjs` reads its mtime for `ROLE=worker` instead of making an HTTP
+   * request. Irrelevant for `ROLE=web` (never written; the healthcheck script never reads it
+   * there) and harmless for `ROLE=both` (written, but the healthcheck script still prefers the
+   * HTTP path when a port is bound).
+   */
+  WORKER_LIVENESS_FILE_PATH: nonEmpty.default('/tmp/swenlly-worker-alive'),
+
+  /**
    * D9: how often the worker's own tick checks "is any tenant due for today's owner digest"
    * (`domain/digest/schedule.ts`). 1 minute by default — unlike `PURGE_INTERVAL_MS` this is not
    * itself the scheduling window (that is per-tenant, `digest.hourLocal`), only the polling
@@ -376,7 +387,7 @@ export type Config = Readonly<{
   blobFsRoot: string;
   worker: {
     batchSize: number; idleMs: number; staleAfterMs: number; purgeIntervalMs: number;
-    digestCheckIntervalMs: number;
+    digestCheckIntervalMs: number; livenessFilePath: string;
   };
   blobS3: {
     endpoint: string | null; region: string | null; bucket: string | null;
@@ -727,6 +738,7 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
     worker: {
       batchSize: e.WORKER_BATCH_SIZE, idleMs: e.WORKER_IDLE_MS, staleAfterMs: e.JOB_STALE_AFTER_MS,
       purgeIntervalMs: e.PURGE_INTERVAL_MS, digestCheckIntervalMs: e.DIGEST_CHECK_INTERVAL_MS,
+      livenessFilePath: e.WORKER_LIVENESS_FILE_PATH,
     },
     broadcast: {
       dailyCap: e.BROADCAST_DAILY_CAP,

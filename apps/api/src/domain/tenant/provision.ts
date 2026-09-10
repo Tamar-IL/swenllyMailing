@@ -128,17 +128,48 @@ export function routePatternFor(slug: string, platformMailDomain: string): strin
  * port carries no "does a route already exist" lookup to de-duplicate against — so the ONE thing
  * this function can safely make idempotent is "provision once, on the tenant's first creation".
  */
+/** Provisioning's own lock/statement timeouts — generous (an operator CLI, not a request path),
+ *  but bounded: a wedged concurrent provisioning attempt must fail loudly, not hang forever. */
+const PROVISION_LOCK_TIMEOUT_MS = 15_000;
+const PROVISION_STATEMENT_TIMEOUT_MS = 30_000;
+
 export async function provisionTenant(
   db: Db, inbound: InboundMailPort, input: ProvisionTenantInput,
 ): Promise<ProvisionedTenant> {
   validateSlug(input.slug);
 
   const { tenantId, created } = await db.withSystem(async (tx) => {
+    await tx.query(`SET LOCAL lock_timeout = ${PROVISION_LOCK_TIMEOUT_MS}`);
+    await tx.query(`SET LOCAL statement_timeout = ${PROVISION_STATEMENT_TIMEOUT_MS}`);
+    // Nice-to-have 4a (`docs/review/26-code-review-2.md`): `assertNoSlugCollision` below is a
+    // CROSS-ROW check ("does any OTHER row's slug, plus an intent suffix, equal this slug") —
+    // under plain READ COMMITTED, two concurrent `provisionTenant` calls for two colliding slugs
+    // (e.g. `victim` and `victim-subscribe`) can each run their own SELECT before the other's
+    // INSERT commits, so NEITHER sees the other, and both succeed — reproducing the exact RT2-06
+    // collision this function exists to prevent at registration time (the runtime backstop in
+    // `resolveAddress.ts` still applies if this ever happens, so the address-hijack itself stays
+    // closed; this is a defence-in-depth gap being closed, not a live vulnerability — tenant
+    // creation is operator-CLI-only, there is no HTTP path here).
+    //
+    // THE FIX: one GLOBAL advisory lock around the WHOLE check-then-insert, held for this
+    // transaction's lifetime (`pg_advisory_xact_lock`, auto-released on commit/rollback — never
+    // leaked on a crash, unlike the session-scoped `pg_advisory_lock` `sharing/engine.ts`'s own
+    // header warns against). GLOBAL, not per-slug like `sharing/engine.ts`'s per-(tenant, file)
+    // lock: a "colliding slug family" is discovered by SPLITTING the slug being registered at
+    // every hyphen (`assertNoSlugCollision`'s own loop), so there is no single per-slug key two
+    // colliding registrations would both compute the same way in advance — `victim` and
+    // `victim-subscribe` share no substring either one could hash on its own that the other would
+    // also hash. Tenant provisioning is a rare, operator-driven CLI operation (this file's own
+    // header), never a request path, so serializing every provisioning attempt against every
+    // other one costs nothing a real deployment would notice.
+    await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('swenlly.tenant_provisioning', 0))`);
+
     const existing = await tx.query<{ id: string }>(
       `SELECT id FROM tenants WHERE slug = $1::citext`, [input.slug]);
     if (existing.rows[0]) return { tenantId: existing.rows[0].id, created: false };
     // RT2-06: checked in the SAME transaction as the insert below, against the same slug this
-    // insert is about to commit.
+    // insert is about to commit, and now also SERIALIZED against every other concurrent
+    // provisioning attempt by the advisory lock above.
     await assertNoSlugCollision(tx, input.slug);
     const inserted = await tx.query<{ id: string }>(
       `INSERT INTO tenants (slug, display_name, owner_email) VALUES ($1::citext,$2,$3::citext) RETURNING id`,

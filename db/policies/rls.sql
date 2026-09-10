@@ -70,7 +70,10 @@ DECLARE
     'broadcasts', 'broadcast_recipients', 'delivery_events',
     -- 0031: the reply-to verification challenge. Tenant class, not dual: it is created by a
     -- signed-in owner inside withTenant(), never by the pre-resolution ingest path.
-    'contact_verifications'
+    'contact_verifications',
+    -- 0150 (nice-to-have 4b): sendClarificationOnce's rowcount-guarded "once, ever" marker.
+    -- Tenant class: written only from the dispatch stage, inside withTenant().
+    'subscribe_clarification_sent'
   ];
   -- ---- DUAL class: app sees its tenant, system sees everything --------------------------------
   dual_tables text[] := ARRAY[
@@ -154,6 +157,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE         ON broadcasts           TO swenlly_
 GRANT SELECT, INSERT, UPDATE, DELETE         ON broadcast_recipients TO swenlly_app;
 GRANT SELECT, INSERT                         ON delivery_events      TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON contact_verifications TO swenlly_app;
+-- 0150 (nice-to-have 4b): the rowcount-guarded "once, ever" marker, written from the dispatch
+-- stage inside withTenant() — no UPDATE/DELETE needed, it is never revised once inserted.
+GRANT SELECT, INSERT                         ON subscribe_clarification_sent TO swenlly_app;
 GRANT SELECT                                 ON inbound_messages     TO swenlly_app;
 -- 0110 (S-3): UPDATE lets the dashboard's quarantine-release/-dismiss actions mark a disposition
 -- on the tenant's own row (`released_at`/`dismissed_at` + actor) inside withTenant() — the

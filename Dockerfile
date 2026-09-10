@@ -75,11 +75,14 @@ USER node
 
 EXPOSE 3000
 
-# Node 22 ships a global `fetch`; no curl/wget dependency for the healthcheck. Exits non-zero on
-# any non-2xx or a connection failure (server not listening, or ROLE=worker with no HTTP server
-# at all — see the compose note in docs/design/16-deploy.md on healthchecking a worker-only
-# container).
+# ROLE-AWARE (Should-fix 2, `docs/review/26-code-review-2.md`): ROLE=worker binds no HTTP port at
+# all (apps/api/src/app.ts's listen()), so a bare HTTP fetch here would report every worker
+# container permanently unhealthy — not a boot race, a false negative for its whole life.
+# scripts/docker-healthcheck.mjs branches on $ROLE: an HTTP GET against /healthz for web/both, or
+# the worker's own liveness-file freshness for worker — see that script's header for the full
+# reasoning and docs/design/16-deploy.md's "container healthchecks" section for the deploy-level
+# summary. No curl/wget dependency either way — Node 22 ships a global `fetch`.
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \
-  CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+  CMD ["node", "scripts/docker-healthcheck.mjs"]
 
 CMD ["node_modules/.bin/tsx", "apps/api/src/main.ts"]

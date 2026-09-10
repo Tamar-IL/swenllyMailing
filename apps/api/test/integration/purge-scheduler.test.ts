@@ -66,10 +66,14 @@ describe('C-2: the worker schedules the retention purges — nothing else does',
     await deliverInbound(t, { to: shop.address('+subscribe'), from: 'stale@example.com', body: 'הצטרפות', messageId: '<w0>' });
     assert.deepEqual((await subscribers(t.db, shop.id)).map((r) => r.email), ['stale@example.com']);
 
-    // Backdate the deadline, exactly as AC-S5 does — this is the ONLY hand-written SQL in this
-    // file; enqueueing the purge job itself is never done here.
+    // Backdate the deadline — this is the ONLY hand-written SQL in this file; enqueueing the
+    // purge job itself is never done here. One clock (CLAUDE.md §3, fix round 5): backdated
+    // against the SAME injected clock the scheduled sweep now reads (`0140_one_clock_retention_
+    // sweeps.sql`), not SQL now() — this manual clock starts well behind the real wall clock, so
+    // a `now() - interval` backdate here would not actually be expired relative to `clock.now()`.
     await t.db.withTenant(shop.id, (tx) => tx.query(
-      `UPDATE subscribers SET pending_expires_at = now() - interval '1 day' WHERE email = 'stale@example.com'::citext`));
+      `UPDATE subscribers SET pending_expires_at = $1 WHERE email = 'stale@example.com'::citext`,
+      [new Date(clock.epochMs() - 86_400_000)]));
 
     const rows = await purgeJobRows(t);
     assert.equal(rows.length, PURGE_KINDS.length, 'the first tick schedules exactly one of each kind');

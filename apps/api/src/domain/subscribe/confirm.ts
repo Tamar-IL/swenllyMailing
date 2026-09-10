@@ -18,7 +18,7 @@
  */
 import type { Tx } from '../../db/pool.ts';
 import { readReply } from '../../lib/hebrew.ts';
-import { audit, countAudit } from '../audit/log.ts';
+import { audit } from '../audit/log.ts';
 import { confirmRecord, findLiveConsent } from '../consent/records.ts';
 import { enqueueMail } from '../mail/send.ts';
 import { findSubscriberByConfirmToken, hasPermanentSuppression, ownerWelcomeText } from './subscribe.ts';
@@ -173,17 +173,27 @@ export async function handleConfirm(tx: Tx, queue: Queue, input: ConfirmInput): 
 
 /**
  * D6: "send ONE 'we could not read that' clarification mail and the subscriber remains PENDING".
- * The count is over the audit log, which is append-only and already indexed by subscriber — no
- * new column, and the "once" survives a restart.
+ *
+ * Nice-to-have 4b (`docs/review/26-code-review-2.md`): "once" is decided by the ROWCOUNT of an
+ * `INSERT ... ON CONFLICT DO NOTHING` into `subscribe_clarification_sent` (migration 0150), not
+ * by counting `audit_log` rows first and writing second — the same two-step shape as the RACY
+ * version of every OTHER "once" guarantee in this codebase (`docs/lessons.md`'s C-2 follow-up
+ * row: a partial index scoped to live rows only enforces "not already pending", never "once,
+ * ever"). A genuine race between two near-simultaneous ambiguous replies for the SAME subscriber
+ * now has exactly one winner — the loser's `rowCount === 0` branch below — mirroring the
+ * `WHERE state='pending'`/`WHERE status <> 'UNSUBSCRIBED'` rowcount guards already used elsewhere
+ * in this file's neighbours (`consent/records.ts#confirmRecord`, `unsubscribe.ts`).
  */
 async function sendClarificationOnce(
   tx: Tx, queue: Queue, input: ConfirmInput, subscriberId: string,
 ): Promise<ConfirmOutcome> {
-  const already = await countAudit(tx, {
-    tenantId: input.tenant.id, action: 'subscribe.clarification_sent', subscriberId,
-  });
+  const won = await tx.query(
+    `INSERT INTO subscribe_clarification_sent (tenant_id, subscriber_id, sent_at)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (tenant_id, subscriber_id) DO NOTHING`,
+    [input.tenant.id, subscriberId, input.at]);
 
-  if (already > 0) {
+  if ((won.rowCount ?? 0) === 0) {
     await audit(tx, {
       tenantId: input.tenant.id, action: 'subscribe.clarification_suppressed', decision: 'noop',
       actorType: 'system', actorEmail: input.fromAddress, subscriberId,

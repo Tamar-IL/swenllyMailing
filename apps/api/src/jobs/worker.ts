@@ -39,6 +39,7 @@
  * free; anything that needs "once while pending, reusable once done" must use a differently-shaped
  * key, exactly as every non-purge call site already does.
  */
+import { writeFile } from 'node:fs/promises';
 import type { Logger } from '../lib/logger.ts';
 import type { Clock } from '../lib/clock.ts';
 import { isProviderError, PermanentError } from '../lib/errors.ts';
@@ -112,6 +113,18 @@ export function createWorker(options: {
    * at all, which needs no live DB beyond the one `reapStale` already required to observe it.
    */
   alerts?: { windowSeconds: number };
+  /**
+   * Should-fix 2 (`docs/review/26-code-review-2.md`): a `ROLE=worker` container has NO HTTP
+   * listener at all (`app.ts`'s `listen()` only calls `http.listen()` for `web`/`both`), so the
+   * Dockerfile's HTTP-based `HEALTHCHECK` reports every worker container permanently unhealthy.
+   * When set, every completed `tick()` touches this file (`scripts/docker-healthcheck.mjs` reads
+   * its mtime) — see that script's header for why this is REAL wall-clock time, deliberately not
+   * the injected clock: the reader is an external OS process (Docker's health-check subprocess)
+   * with no concept of one, the same reasoning `domain/delivery/canary.ts` already uses for its
+   * own `Date.now()` elapsed-time measurement. Omit (every existing test) to skip the write
+   * entirely — this is a deploy-time concern, not a correctness one.
+   */
+  livenessFilePath?: string;
 }): Worker {
   const { queue, handlers, logger, clock, workerId, batchSize, staleAfterMs } = options;
   const purgeIntervalMs = options.purgeIntervalMs ?? 0;
@@ -120,6 +133,22 @@ export function createWorker(options: {
   const canaryIntervalMs = options.canaryIntervalMs ?? 0;
   const canaryKinds = options.canaryKinds ?? [];
   const alertWindowSeconds = options.alerts?.windowSeconds;
+  const livenessFilePath = options.livenessFilePath;
+  // AWAITED (not fire-and-forget): a single small write to what is normally a tmpfs-backed path
+  // is cheap enough to pay for every tick, and awaiting it is what makes "tick() returned" mean
+  // "the liveness signal for this tick is durably visible" — load-bearing for the Docker
+  // healthcheck reading it from an entirely separate process. Best-effort in the failure sense
+  // only: caught and logged, never thrown, so a read-only /tmp in some exotic runtime degrades
+  // the healthcheck signal, not the worker loop itself.
+  const touchLiveness = async (): Promise<void> => {
+    if (!livenessFilePath) return;
+    try {
+      await writeFile(livenessFilePath, String(Date.now()));
+    } catch (err) {
+      logger.warn({ err: err instanceof Error ? err.message : String(err), livenessFilePath },
+        'worker.liveness_write_failed');
+    }
+  };
   let running = false;
   let loop: Promise<void> | null = null;
   // The sweep is a cheap indexed UPDATE, but at `idleMs` = 250 an unthrottled one is four
@@ -251,6 +280,7 @@ export function createWorker(options: {
     // makes a failing acceptance test reproduce in the order the log shows.
     for (const job of jobs) await runOne(job);
     lastTickAt = clock.epochMs();
+    await touchLiveness();
     return jobs.length;
   }
 

@@ -123,6 +123,7 @@ const ENTRIES: Entry[] = [
   { key: 'WORKER_IDLE_MS', comment: 'how long the worker sleeps between empty ticks' },
   { key: 'JOB_STALE_AFTER_MS', comment: 'E2 — the job lease timeout; deliberately equals BROADCAST_STALE_SENDING_MINUTES (the same worst case)' },
   { key: 'PURGE_INTERVAL_MS', comment: 'C-2 — how often the worker\'s own tick enqueues the four retention purge kinds' },
+  { key: 'WORKER_LIVENESS_FILE_PATH', comment: 'should-fix 2 — touched on every completed tick; the Dockerfile healthcheck reads this for ROLE=worker, which has no HTTP listener to ask' },
   { key: 'DIGEST_CHECK_INTERVAL_MS', comment: 'D9 — how often the worker\'s own tick checks which tenants are due for today\'s owner digest' },
 
   { key: 'OUTBOUND_SENDS_TTL_DAYS', section: 'send-log retention', comment: 'E4 — the AC-S4 send-log evidence window; a row never purges while a live consent record for that address exists' },

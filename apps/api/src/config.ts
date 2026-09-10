@@ -234,7 +234,11 @@ export const envSchema = z.object({
    * granularity, so it can be short without the quarter-window re-enqueue risk migration 0100
    * fixed for the purge scheduler (see `jobs/worker.ts`'s `runDigestSchedule` comment).
    */
-  DIGEST_CHECK_INTERVAL_MS: int(60_000, 1000),
+  /** `0` = disabled. The TEST HARNESS sets 0 by default (`test/helpers/app.ts`) for the same reason
+   *  `CANARY_INTERVAL_MS` defaults off: a scheduler with real side effects (a digest mail) firing
+   *  under a wall-clock-dependent condition (past the tenant's local 08:00) made ten unrelated
+   *  suites flake after 08:00 Asia/Jerusalem. Production keeps the 60 s default. */
+  DIGEST_CHECK_INTERVAL_MS: int(60_000, 0),
 
   /**
    * E4: how long the `outbound_sends` log is kept BEFORE the consent-evidence rule is applied.

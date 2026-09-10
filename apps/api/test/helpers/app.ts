@@ -69,6 +69,9 @@ export function testEnv(database: string, extra: Record<string, string> = {}): R
     // (`RT-01.auth-results-field-forgery.test.ts`'s C-1 cases, `authGate.test.ts`) override this
     // back to `false` explicitly.
     INBOUND_AUTHRESULTS_VERIFIED: 'true',
+    // D9's digest scheduler is default-ON in production; OFF here so no suite sees a surprise
+    // owner_digest mail after the tenant's local 08:00. `digest-scheduler.test.ts` opts in.
+    DIGEST_CHECK_INTERVAL_MS: '0',
     ...extra,
   };
 }

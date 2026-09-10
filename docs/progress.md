@@ -178,3 +178,11 @@ questions F1–F6 and the live-credential list are the go-live gate.
 
 ## 2026-09-10 — Perfection round merged: S-3 (quarantine release, observe-only diagnostics, operator alerting), S3 adapter + lane canary + jobs retention + upload quota + scheduledAt, D9 digest. Code review 2 + performance review in.
 Merged tree: unit 387 · db 180 · web 112 green; acceptance 354/355 — **one red, by a real merge-semantic bug**: the new `purge_jobs` sweep mixes the injected clock with SQL-stamped rows and deleted a just-raised alert. Fix round 5 takes it with code-review-2's two must-fixes and the five performance migrations. 23 migrations; boot check 23/23.
+
+## 2026-09-10 — Fix round 5 merged. **1,053/1,053 across four lanes; boot check 23/23; 30 migrations; 0 leaks.**
+One clock applied to every retention sweep (0140; every SQL sweep takes `p_now`); production hardening
+gated on liveness, not the `NODE_ENV` label; the pre-auth meter is a coarse ceiling with no forgeable
+exemption; `pg_signal_backend` is test-only; role-aware Docker health check; TOCTOU closed with an
+advisory lock; five performance migrations — Subscribers ACTIVE tab **>30 s → 41.8 ms** at 10k.
+Orchestrator's own two-line change: `DIGEST_CHECK_INTERVAL_MS` accepts 0 and the test harness sets it,
+closing a wall-clock flake (digests firing in unrelated suites after 08:00 Asia/Jerusalem).

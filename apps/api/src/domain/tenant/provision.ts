@@ -105,7 +105,15 @@ export type ProvisionTenantInput = {
 export type ProvisionedTenant = {
   tenantId: string;
   userId: string;
-  /** `null` on a re-run against an already-provisioned tenant — see the file header on idempotency. */
+  /**
+   * `null` only when a route was ALREADY durably provisioned for this tenant — decided from the
+   * `route_provisioned_at` column (migration 0182), never from whether THIS call inserted the
+   * tenant row. QA2-02 (second QA gate, `docs/review/30-qa-2.md` §9): the old `created`-based
+   * decision made a retry after any partial failure (a weak owner password, a transient Mailgun
+   * error) skip the route forever, reporting success — `route_provisioned_at IS NULL` is a
+   * durable fact a later call can check and complete, unlike `created`, which is only ever true
+   * for the one call that happened to run the `INSERT`.
+   */
   route: RouteHandle | null;
   /** The two addresses fixed at provisioning time; `confirm`/`file`/`unsub` are per-token. */
   addresses: { catchAll: string; subscribe: string; tokenPattern: string };
@@ -122,11 +130,21 @@ export function routePatternFor(slug: string, platformMailDomain: string): strin
 
 /**
  * Create the tenant + its owner user (idempotent — a re-run for the same slug updates the owner's
- * password and adds nothing new), and provision its inbound route via the injected port. The
- * route is provisioned ONLY on first creation: `ensureRoute` is Mailgun's real POST /routes call,
- * which is not itself idempotent (a real re-run would create a second, duplicate route), and this
- * port carries no "does a route already exist" lookup to de-duplicate against — so the ONE thing
- * this function can safely make idempotent is "provision once, on the tenant's first creation".
+ * password and adds nothing new), and provision its inbound route via the injected port.
+ *
+ * QA2-02 fix (second QA gate, `docs/review/30-qa-2.md` §9, migration 0182): the route is
+ * provisioned whenever `route_provisioned_at IS NULL` on the tenant row — NOT merely "on first
+ * creation" (`created`). `ensureRoute` is Mailgun's real `POST /routes` call, which is not itself
+ * idempotent (a naive re-run would create a second, duplicate route) and this port carries no
+ * "does a route already exist" lookup to de-duplicate against — so the durable fact this function
+ * checks against has to be ONE THIS PROCESS WROTE ITSELF, immediately after `ensureRoute`
+ * returned successfully, never a proxy fact like "did this call insert the row" that is true for
+ * exactly one call and never again, regardless of whether that call actually finished the job. A
+ * tenant row that exists with `route_provisioned_at` still NULL — because `createOwnerUser` threw
+ * (a weak password, the cheapest repro) or `ensureRoute` itself failed transiently — is therefore
+ * a RESUMABLE state: the next call for the same slug, corrected or merely retried, completes the
+ * route it never got the first time, rather than reading the existing row as "already done" and
+ * silently skipping it while reporting success.
  */
 /** Provisioning's own lock/statement timeouts — generous (an operator CLI, not a request path),
  *  but bounded: a wedged concurrent provisioning attempt must fail loudly, not hang forever. */
@@ -171,7 +189,7 @@ export async function provisionTenant(
   validateSlug(input.slug);
   await db.withSystem((tx) => assertMailDomainConsistency(tx, input.platformMailDomain));
 
-  const { tenantId, created } = await db.withSystem(async (tx) => {
+  const { tenantId } = await db.withSystem(async (tx) => {
     await tx.query(`SET LOCAL lock_timeout = ${PROVISION_LOCK_TIMEOUT_MS}`);
     await tx.query(`SET LOCAL statement_timeout = ${PROVISION_STATEMENT_TIMEOUT_MS}`);
     // Nice-to-have 4a (`docs/review/26-code-review-2.md`): `assertNoSlugCollision` below is a
@@ -199,7 +217,7 @@ export async function provisionTenant(
 
     const existing = await tx.query<{ id: string }>(
       `SELECT id FROM tenants WHERE slug = $1::citext`, [input.slug]);
-    if (existing.rows[0]) return { tenantId: existing.rows[0].id, created: false };
+    if (existing.rows[0]) return { tenantId: existing.rows[0].id };
     // RT2-06: checked in the SAME transaction as the insert below, against the same slug this
     // insert is about to commit, and now also SERIALIZED against every other concurrent
     // provisioning attempt by the advisory lock above.
@@ -210,7 +228,7 @@ export async function provisionTenant(
       `INSERT INTO tenants (slug, display_name, owner_email, mail_domain)
        VALUES ($1::citext,$2,$3::citext,$4::citext) RETURNING id`,
       [input.slug, input.displayName, input.ownerEmail, input.platformMailDomain]);
-    return { tenantId: inserted.rows[0]!.id, created: true };
+    return { tenantId: inserted.rows[0]!.id };
   });
 
   // Provisioning is a PLATFORM operation, same reasoning as `seed-dev.ts`: `swenlly_app` cannot
@@ -224,13 +242,46 @@ export async function provisionTenant(
     tenantId, email: input.ownerEmail, displayName: input.displayName, password: input.ownerPassword,
   });
 
-  const route = created
-    ? await inbound.ensureRoute({
-        pattern: routePatternFor(input.slug, input.platformMailDomain),
-        forwardUrl: input.webhookForwardUrl,
-        description: `swenlly inbound: cust-${input.slug}`,
-      })
-    : null;
+  /**
+   * QA2-02 fix, phase 2: decide-and-provision the route under the SAME global advisory lock
+   * phase 1 uses (`hashtextextended('swenlly.tenant_provisioning', 0)`) — held for the DURATION
+   * of the `ensureRoute` call itself, not just the decision. This is why `route_provisioned_at`
+   * cannot simply be checked once, outside a lock, before calling `ensureRoute` (as an earlier,
+   * simpler version of this fix did — see `docs/lessons.md` for why that regressed nice-to-have
+   * 4a's own concurrent-provisioning test): checked-then-acted races if a SECOND concurrent call
+   * for the same brand-new slug reads `route_provisioned_at IS NULL` before the first call has
+   * finished persisting it, since the tenant-row insert (phase 1) and the route call are
+   * necessarily SEPARATE, independently-committing transactions — QA2-02's own first case
+   * requires the tenant row to survive a LATER step's failure, so phase 1 cannot stay open across
+   * `createOwnerUser`/`ensureRoute`. Re-acquiring the identical lock here closes that window: the
+   * SECOND caller (concurrent or a later retry) blocks until the first's phase-2 transaction
+   * commits or rolls back, then re-reads `route_provisioned_at` itself, fresh, under the lock.
+   *
+   * Holding a transaction (and a DB-level lock) open across an external network call is not
+   * something to do lightly — disclosed as a deliberate choice, not an oversight: tenant
+   * provisioning is a rare, operator-driven CLI action (this file's own established reasoning for
+   * the identical tradeoff in phase 1), never a request path, so a slow or hung provider call
+   * serializing every OTHER provisioning attempt behind it costs nothing a real deployment would
+   * notice, and correctness (never issuing two routes for one tenant) matters more here than
+   * throughput ever could.
+   */
+  const route = await db.withSystem(async (tx) => {
+    await tx.query(`SET LOCAL lock_timeout = ${PROVISION_LOCK_TIMEOUT_MS}`);
+    await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('swenlly.tenant_provisioning', 0))`);
+    const cur = await tx.query<{ route_provisioned_at: Date | null }>(
+      `SELECT route_provisioned_at FROM tenants WHERE id = $1`, [tenantId]);
+    if (cur.rows[0]?.route_provisioned_at) return null; // already durably provisioned — nothing to do
+    const handle = await inbound.ensureRoute({
+      pattern: routePatternFor(input.slug, input.platformMailDomain),
+      forwardUrl: input.webhookForwardUrl,
+      description: `swenlly inbound: cust-${input.slug}`,
+    });
+    // Persisted in the SAME transaction, before the lock releases — if `ensureRoute` above had
+    // thrown instead, this UPDATE and the transaction never run, `route_provisioned_at` stays
+    // NULL, and the NEXT call for this slug retries the route exactly like this one just did.
+    await tx.query(`UPDATE tenants SET route_provisioned_at = now() WHERE id = $1`, [tenantId]);
+    return handle;
+  });
 
   return {
     tenantId, userId, route,

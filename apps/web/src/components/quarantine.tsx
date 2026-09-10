@@ -76,22 +76,29 @@ export function describeBulkReleaseError(err: unknown): string {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The row's own disposition — "the resulting event" (frontend brief item 1), rendered from LOCAL
-// session state. See the frontend report for why: `GET /api/inbound`'s `QuarantineRow` carries no
-// `releasedAt`/`dismissedAt`/`releasedByUserId` fields (a documented contract gap), so this is the
-// only place that knowledge can live once a release/dismiss response has come back.
+// The row's own disposition — "the resulting event" (frontend brief item 1). `pages/Inbound.tsx`'s
+// `resolveDisposition` sources this from the SERVER row (`releasedAt`/`dismissedAt`/`releasedBy`/
+// `releaseOutcome`, release-UI gap list item 1) once it has an answer, falling back to this
+// session's own local record only for the instant before a refetch lands.
 // ---------------------------------------------------------------------------------------------
 
 export function QuarantineDispositionNote({
-  kind, when, detailWord,
-}: { kind: 'released' | 'dismissed'; when: string; detailWord?: string | undefined }) {
+  kind, when, detailWord, actor,
+}: {
+  kind: 'released' | 'dismissed'; when: string; detailWord?: string | undefined;
+  /** The resolved actor label (gap list item 2) — "אתם", a real name, or omitted entirely when
+   *  neither is known yet, in which case "אתם" is still the safest default for a LOCAL-only
+   *  disposition (this session is the only one that could have produced it). */
+  actor?: string | undefined;
+}) {
   const d = he.inbound;
+  const actorLabel = actor ?? he.subscriberDetail.releasedByYou;
   const text = kind === 'released'
     ? he.interpolate(d.releaseDisposition, {
-      actor: he.subscriberDetail.releasedByYou, when, detail: detailWord ?? '—',
+      actor: actorLabel, when, detail: detailWord ?? '—',
     }).join('')
     : he.interpolate(d.dismissDisposition, {
-      actor: he.subscriberDetail.releasedByYou, when,
+      actor: actorLabel, when,
     }).join('');
   return <p className={`quarantine-disposition quarantine-disposition--${kind}`}>{text}</p>;
 }

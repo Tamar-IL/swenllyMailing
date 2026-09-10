@@ -202,6 +202,28 @@ export async function markQuarantineDismissed(
   return (r.rowCount ?? 0) > 0;
 }
 
+/**
+ * Release-UI gap list, item 1 (migration 0180): persists the `{ intent, detail }` a release
+ * actually produced, so a reload of `GET /api/inbound` shows the SAME disposition the session
+ * that performed the release already showed — before this, the outcome only ever lived in the
+ * HTTP response body, never in the row `listQuarantine` reads back.
+ *
+ * Called from `domain/inbound/release.ts` AFTER `dispatch()` resolves, in its own statement —
+ * deliberately not folded into `markQuarantineReleased`'s compare-and-set, which runs BEFORE
+ * dispatch and therefore cannot know the outcome yet. If `dispatch` itself throws, this is simply
+ * never reached and the row stays `released_at IS NOT NULL` with no outcome recorded — the same
+ * documented residual `release.ts`'s module header already names for that failure mode; the
+ * columns' own CHECK (paired, not a NOT NULL) is what makes that representable rather than
+ * a constraint violation on top of a failure.
+ */
+export async function recordReleaseOutcome(
+  tx: Tx, quarantineId: string, intent: string, detail: string,
+): Promise<void> {
+  await tx.query(
+    `UPDATE inbound_quarantine SET release_intent = $2, release_detail = $3 WHERE id = $1`,
+    [quarantineId, intent, detail]);
+}
+
 /** `true` when the raw body has been nulled by the A4 TTL purge (`purge_expired_raw_inbound`) —
  *  the release path's 409 gate ("requires the raw body to still exist"). */
 export async function isRawBodyPurged(tx: Tx, inboundMessageId: string): Promise<boolean> {

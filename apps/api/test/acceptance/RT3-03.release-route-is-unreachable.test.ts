@@ -44,7 +44,10 @@
  * field the screen hands out for release/dismiss works), and they KEEP a case proving the OLD,
  * wrong field (`id`) still does not work as a release/dismiss argument — so a client that
  * regresses to reading the wrong field fails loudly (404) rather than silently succeeding on the
- * wrong row. Case 5 (no frontend client) is UNCHANGED: frontend wiring is a separate task.
+ * wrong row. Case 5 was originally "no frontend client yet — a separate task"; frontend wiring
+ * landed afterward (`Wire quarantine release/dismiss/bulk-release and diagnostics into the
+ * Inbound dashboard`), so this case is REWRITTEN to prove the id contract survived the wiring
+ * (`quarantineId`, never `id`), rather than asserting no client exists.
  * ---------------------------------------------------------------------------------------------
  */
 import { after, before, describe, it } from 'node:test';
@@ -121,15 +124,22 @@ describe('RT3-03: the release/dismiss routes are reachable through the id the sc
     assert.equal(again.body.kind, 'already_released');
   });
 
-  it('and no client exists yet: the quarantine screen still renders "no approve action. None." ' +
-     '— frontend wiring is a separate task after this lands (Round 11 decision)', () => {
+  it('and the wired client uses `quarantineId`, never `id`, to call release/dismiss — and the ' +
+     'plain-approve prohibition is still stated in words (Round 11: frontend wiring landed, ' +
+     '"Wire quarantine release/dismiss/bulk-release and diagnostics into the Inbound dashboard")', () => {
     const page = readFileSync(
       new URL('../../../web/src/pages/Inbound.tsx', import.meta.url), 'utf8');
-    assert.ok(!/quarantine\/[^'"`]*\/(release|dismiss)/.test(page),
-      'no call to either route exists in the Inbound screen yet — see docs/32-api.md §8 for the '
-      + 'contract the future screen will consume');
+    // The screen now DOES call both routes (this is the point of wiring them) — but the id
+    // contract this whole file is about must still hold: `quarantineId`, never the bare `id`.
+    assert.ok(/quarantine\/\$\{[^}]*quarantineId\}\/release/.test(page),
+      'the release call must read `quarantineId` off the row, never `id`');
+    assert.ok(/quarantine\/\$\{[^}]*quarantineId\}\/dismiss/.test(page),
+      'the dismiss call must read `quarantineId` off the row, never `id`');
+    // §2.8's own rule survives the wiring: quarantine still carries no PLAIN approve affordance —
+    // release is a separate, individually-audited override, never a one-click "trust this
+    // address" toggle. The explainer text still says so.
     assert.ok(page.includes('quarantineNoApprove'),
-      'and the screen still tells the owner there is no such action');
+      'the screen still states the no-plain-approve rule');
   });
 });
 

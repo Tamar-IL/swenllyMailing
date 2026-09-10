@@ -20,12 +20,15 @@
  * (`domain/inbound/release.ts`) that re-runs every OTHER control and overrides only the auth gate,
  * individually, per message, with a permanent audit trail.
  *
- * A CONTRACT GAP THIS SCREEN WORKS AROUND, not silently: `GET /api/inbound`'s `QuarantineRow`
- * carries no `releasedAt`/`dismissedAt`/`releasedByUserId` fields, even though
- * `inbound_quarantine` plainly has them and `listQuarantine` never filters a disposed row out of
- * the list. So "the row shows the disposition" can only be sourced from THIS session's own
- * actions (the `disposition` map below) — a page reload loses it, and the row then looks exactly
- * like an unactioned one again. See the frontend report for the full note.
+ * THE CONTRACT GAP THIS SCREEN USED TO WORK AROUND IS CLOSED (release-UI gap list item 1,
+ * migration 0180): `GET /api/inbound`'s `QuarantineRow` now carries `releasedAt`/`dismissedAt`/
+ * `releasedBy`/`releaseOutcome`, persisted server-side at release/dismiss time — a reload shows
+ * the SAME disposition the session that performed the action already showed. The session-local
+ * `disposition` map below is KEPT, deliberately: it is what the "did" cell and the action gating
+ * fall back to for the instant between a release/dismiss response and this screen's next
+ * `refetch()` landing, before the server row itself carries the disposition yet. `resolveDisposition`
+ * below is the one place that reconciles the two, and it always prefers the SERVER's row over the
+ * local map once the server has an answer.
  */
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -36,7 +39,7 @@ import {
 } from '../components/primitives.tsx';
 import { DataTable, Tabs, type Column } from '../components/data.tsx';
 import { InfoStrip, ScreenHeader, StatusChip } from '../components/status.tsx';
-import { VerificationVerdict } from '../components/evidence.tsx';
+import { ReleaseVerdict, VerificationVerdict } from '../components/evidence.tsx';
 import {
   BulkReleaseForm, BulkReleaseResultView, BulkReleaseReview, DiagnosticsPanel,
   QuarantineDispositionNote, ReleaseExplainer,
@@ -54,11 +57,41 @@ type Tab = 'all' | 'approvals' | 'quarantine';
 type Approval = InboundData['approvals'][number];
 type QuarantineRow = InboundData['quarantine'][number];
 
-/** This session's own record of what happened to a row (see the module header's contract-gap
- * note) — `null`/absent means "no action taken here yet", not "never actioned at all". */
+/** This session's own record of what happened to a row (see the module header's note) — used as
+ * the fallback until the server row itself carries the disposition; `null`/absent means "no
+ * action taken here THIS SESSION yet", not "never actioned at all" (`resolveDisposition` below is
+ * what tells those apart, by checking the server row first). */
 type Disposition =
-  | { kind: 'released'; when: string; detailWord: string }
-  | { kind: 'dismissed'; when: string };
+  | { kind: 'released'; when: string; detailWord: string; actor?: string | undefined }
+  | { kind: 'dismissed'; when: string; actor?: string | undefined };
+
+/**
+ * The single place that reconciles the SERVER's own disposition (`row.releasedAt`/`dismissedAt`,
+ * gap list item 1) with this session's local `disposition` map — server wins once it has an
+ * answer, since it is the durable truth a reload can reproduce; the local map only covers the gap
+ * before a `refetch()` has landed. `actor` prefers the resolved name gap list item 2 added
+ * (`row.releasedBy`), falling back to "you" for a same-session local action whose server row has
+ * not caught up yet.
+ */
+function resolveDisposition(
+  row: QuarantineRow, disposition: Record<string, Disposition>, viewerUserId: string | null,
+): Disposition | null {
+  if (row.releasedAt) {
+    const isViewer = row.releasedBy && viewerUserId && row.releasedBy.userId === viewerUserId;
+    const local = disposition[row.quarantineId];
+    return {
+      kind: 'released', when: row.releasedAt,
+      detailWord: row.releaseOutcome
+        ? (he.inbound.releaseDetailWords[row.releaseOutcome.detail] ?? row.releaseOutcome.detail)
+        : (local?.kind === 'released' ? local.detailWord : ''),
+      actor: isViewer
+        ? he.subscriberDetail.releasedByYou
+        : (row.releasedBy?.displayName || row.releasedBy?.email || undefined),
+    };
+  }
+  if (row.dismissedAt) return { kind: 'dismissed', when: row.dismissedAt };
+  return disposition[row.quarantineId] ?? null;
+}
 
 export function InboundScreen() {
   const [params, setParams] = useSearchParams();
@@ -249,6 +282,7 @@ export function InboundScreen() {
         <QuarantineTab
           rows={data.data.quarantine}
           disposition={disposition}
+          viewerUserId={me.user.id}
           onOpenRelease={(row) => { setReleaseError(null); setReleaseTarget(row); }}
           onOpenDismiss={(row) => { setDismissError(null); setDismissTarget(row); }}
           onOpenBulk={() => setBulkOpen(true)}
@@ -399,10 +433,11 @@ function AllTab({ rows }: { rows: InboundRow[] }) {
 }
 
 function QuarantineTab({
-  rows, disposition, onOpenRelease, onOpenDismiss, onOpenBulk,
+  rows, disposition, viewerUserId, onOpenRelease, onOpenDismiss, onOpenBulk,
 }: {
   rows: QuarantineRow[];
   disposition: Record<string, Disposition>;
+  viewerUserId: string | null;
   onOpenRelease: (row: QuarantineRow) => void;
   onOpenDismiss: (row: QuarantineRow) => void;
   onOpenBulk: () => void;
@@ -428,13 +463,13 @@ function QuarantineTab({
     {
       key: 'did', header: he.inbound.columns.did, stackedAs: 'beneath',
       cell: (row) => {
-        const disp = disposition[row.quarantineId];
+        const disp = resolveDisposition(row, disposition, viewerUserId);
         return (
           <div className="cell-status">
             <StatusChip status="QUARANTINED" />
             {disp ? (
               <QuarantineDispositionNote
-                kind={disp.kind} when={disp.when}
+                kind={disp.kind} when={disp.when} actor={disp.actor}
                 detailWord={disp.kind === 'released' ? disp.detailWord : undefined}
               />
             ) : null}
@@ -470,9 +505,9 @@ function QuarantineTab({
           rows={rows}
           rowKey={(row) => row.quarantineId}
           actions={(row) => {
-            // Once this session knows the disposition, it is already shown in the "did" cell —
-            // no further action is offered on the same row.
-            if (disposition[row.quarantineId]) return null;
+            // Once a disposition is known — from the SERVER row (a reload) or this session's own
+            // local map — it is already shown in the "did" cell, so no further action is offered.
+            if (resolveDisposition(row, disposition, viewerUserId)) return null;
             return (
               <div className="row-actions">
                 <Button variant="secondary" size="sm" onClick={() => onOpenRelease(row)}>
@@ -525,10 +560,14 @@ function ApprovalCard({
       <p className="approval-card__file">
         <Link to={`/files/${row.fileId}`} className="cell-link"><UserText value={row.fileName} /></Link>
       </p>
-      {/* Always `pass` — the schema makes anything else unrepresentable — and shown, so the owner
-          can see that the identity check is what is NOT in question here. */}
+      {/* Ordinarily `pass` — the schema makes anything else unrepresentable UNLESS this row is an
+          operator-released override (`authTrustBasis`), in which case `dmarc` can legitimately be
+          `fail` and the green verified badge must never render (release-UI gap list item 3, same
+          rule as the file ledger and the consent certificate). */}
       <p className="approval-card__identity">
-        {he.files.auditColumns.identity}: <VerificationVerdict verdict={row.dmarc} />
+        {he.files.auditColumns.identity}: {row.authTrustBasis === 'operator_release'
+          ? <ReleaseVerdict verdict={row.dmarc} />
+          : <VerificationVerdict verdict={row.dmarc} />}
       </p>
       <div className="approval-card__actions">
         <Checkbox label={he.inbound.approveRemember} checked={remember} onChange={onRemember} />

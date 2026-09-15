@@ -27,12 +27,12 @@
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { clusterIsUp } from '../../../../../apps/api/test/helpers/db.ts';
-import { createTenant, createTestApp, type TestApp } from '../../../../../apps/api/test/helpers/app.ts';
-import { deliverInbound } from '../../../../../apps/api/test/helpers/inbound.ts';
-import { makeSubscriber, seedStorageAccounts, uploadTestFile } from '../../../../../apps/api/test/helpers/files.ts';
-import { auditRows } from '../../../../../apps/api/test/helpers/assertAudit.ts';
-import type { Db } from '../../../../../apps/api/src/db/pool.ts';
+import { clusterIsUp } from '../helpers/db.ts';
+import { createTenant, createTestApp, type TestApp } from '../helpers/app.ts';
+import { deliverInbound } from '../helpers/inbound.ts';
+import { makeSubscriber, seedStorageAccounts, uploadTestFile } from '../helpers/files.ts';
+import { auditRows } from '../helpers/assertAudit.ts';
+import type { Db } from '../../src/db/pool.ts';
 
 const BIG = 20_000_000;
 

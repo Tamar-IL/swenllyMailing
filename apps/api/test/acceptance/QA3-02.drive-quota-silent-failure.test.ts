@@ -105,7 +105,19 @@ describe('QA3-02: a full customer Drive (storageQuotaExceeded) silently strands 
 
     const jobRow = await t.db.withSystem((tx) => tx.query<{ state: string; attempts: number }>(
       `SELECT state, attempts FROM jobs WHERE kind='deliver_file' ORDER BY id DESC LIMIT 1`));
-    assert.equal(jobRow.rows[0]?.state, 'dead', 'the delivery job burns its whole retry budget and dies');
+    // AMENDED (disclosed, per the backend fix round): this originally asserted the job burns its
+    // whole retry budget and dies (`'dead'`) — correct against the pre-fix code, where nothing
+    // ever excluded the degraded account so every attempt failed identically. The fix inverts
+    // this: attempt 1 degrades the account (BUG 1, below) and rethrows so the job layer's own
+    // backoff applies; attempt 2 (a FEW seconds of backoff later, well inside this test's
+    // clock-advance loop) resolves the SAME job via the central fallback and completes it — the
+    // SAME job row, so a job that succeeds via §3.4's fallback can no longer also be the one that
+    // dies, and "the requester received a real file" (BUG 2, below) requires exactly that. `'dead'`
+    // would only be reachable again by choosing a WORSE fix (one where the fallback never runs),
+    // which is what this whole test exists to rule out — `'done'` is the stronger, correct outcome.
+    assert.equal(jobRow.rows[0]?.state, 'done',
+      'the delivery job never resolves — it should succeed via the §3.4 central fallback once the '
+      + 'account is correctly excluded, not merely stop retrying');
 
     // BUG 1: the account is never marked degraded.
     const acct = await t.db.withTenant(shop.id, (tx) => tx.query<{ status: string; last_error_code: string | null }>(

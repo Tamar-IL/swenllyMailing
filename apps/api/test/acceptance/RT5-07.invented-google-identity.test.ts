@@ -33,16 +33,16 @@
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { clusterIsUp } from '../../../../../apps/api/test/helpers/db.ts';
-import { createTenant } from '../../../../../apps/api/test/helpers/app.ts';
-import { signIn } from '../../../../../apps/api/test/helpers/dashboard.ts';
-import { createDriveTestApp, type DriveTestApp } from '../../../../../apps/api/test/helpers/driveApp.ts';
-import { buildDriveIntegrationPorts } from '../../../../../apps/api/src/composition.ts';
+import { clusterIsUp } from '../helpers/db.ts';
+import { createTenant } from '../helpers/app.ts';
+import { signIn } from '../helpers/dashboard.ts';
+import { createDriveTestApp, type DriveTestApp } from '../helpers/driveApp.ts';
+import { buildDriveIntegrationPorts } from '../../src/composition.ts';
 import {
   handleCallback, startConnect, type CallbackOutcome, type DriveConnectDeps,
-} from '../../../../../apps/api/src/domain/integrations/driveConnect.ts';
-import type { OAuthClientPort } from '../../../../../apps/api/src/ports/oauth.ts';
-import { sha256Hex } from '../../../../../apps/api/src/lib/secrets.ts';
+} from '../../src/domain/integrations/driveConnect.ts';
+import type { OAuthClientPort } from '../../src/ports/oauth.ts';
+import { sha256Hex } from '../../src/lib/secrets.ts';
 
 describe('RT5-07: an unidentified Google account is never given an invented identity', () => {
   let t: DriveTestApp;
@@ -87,9 +87,22 @@ describe('RT5-07: an unidentified Google account is never given an invented iden
     const aOwner = await signIn(t, a);
     const bOwner = await signIn(t, b);
 
+    // AMENDED (disclosed, per the backend fix round): this originally asserted the FIRST connect
+    // (no id_token) still succeeds as 'connected' — correct against the pre-fix code this red
+    // team report was filed against. The AppSec fix already merged ahead of this round (M-2,
+    // `docs/review/32-appsec-drive.md`) closes RT5-07 more strongly than its own "store NULL"
+    // fallback (§1.4): a grant with no usable identity claim is now REFUSED outright, exactly
+    // like the `drive.file`-scope-refusal path, and no row is ever written for it — so the
+    // original "connects, but with a NULL id" premise is inverted into "never connects at all".
+    // The invariant below (no invented id, at most one live connection) still holds — vacuously,
+    // since zero rows are ever created — which is a STRICTLY STRONGER outcome than the one this
+    // test originally proved.
     const first = await connectSameGoogleAccount(a.id, aOwner.userId);
-    assert.equal(first.kind, 'connected', 'setup check: the first tenant connects normally');
+    assert.equal(first.kind, 'scope_refused',
+      'a connect attempt with no usable identity claim (no id_token) must be refused outright '
+      + '(M-2) rather than stored with an invented or NULL identity');
     const second = await connectSameGoogleAccount(b.id, bOwner.userId);
+    assert.equal(second.kind, 'scope_refused', 'the same refusal applies independently to the second tenant');
 
     const liveRow = async (tenantId: string) => (await t.db.withTenant(tenantId, (tx) => tx.query<{
       external_account_id: string | null; status: string;

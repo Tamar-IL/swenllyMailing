@@ -364,13 +364,35 @@ non-https `APP_BASE_URL` once `NODE_ENV==='production'`, which is exactly what t
 with `GOOGLE_CONNECT_ENABLED=true` against `test/helpers/fakeGoogleServer.ts`, and drives a full
 browser-shaped cycle through the real HTTP boundary: connect → Google's authorize/consent →
 callback → upload a file too large for the attachment lane → a real, Mailgun-signed subscriber
-request (`adapters/fakes/fakeInbound.ts`) → the worker's own tick grants a REAL `gdrive` copy
-through the connected account (asserted against `file_shares`/`file_copies` under the exact
-`SET LOCAL app.tenant_id` scoping `db/pool.ts`'s `withTenant()` uses, never `swenlly_system` —
-`file_shares`/`file_copies` are TENANT-class, per `db/policies/rls.sql`) → disconnect → the
-`revoke_storage_credential` job reaches the fake server's `/revoke`. Run it against a database
-already migrated + seeded by `scripts/seed-dev.ts` (never created by this script itself, same
-rule `boot-check.sh` follows):
+request (`adapters/fakes/fakeInbound.ts`) → the worker's own tick grants a copy through the
+connected account, recorded as provider `'gdrive'` (asserted against `file_shares`/`file_copies`
+under the exact `SET LOCAL app.tenant_id` scoping `db/pool.ts`'s `withTenant()` uses, never
+`swenlly_system` — `file_shares`/`file_copies` are TENANT-class, per `db/policies/rls.sql`) →
+disconnect → the `revoke_storage_credential` job reaches the fake server's `/revoke`.
+
+**What this actually proves, corrected (`docs/review/34-qa-drive.md` §4 — a prior revision of this
+section overclaimed here, and the claim went uncorrected until this fix round):** the OAuth
+connect/callback/disconnect/revoke traffic in this cycle is REAL HTTP against
+`test/helpers/fakeGoogleServer.ts`'s authorize/token/revoke endpoints — that part is exactly what
+it says. The DELIVERY step is not: this script spawns `main.ts` as a separate OS process wired
+purely through environment variables, and `config.ts`'s own liveness interlocks (correctly,
+deliberately) make it impossible to select `PROVIDER_PRIVATE_SHARE=gdrive` (a "live" provider mode)
+together with the `GDRIVE_*_URL`/`GOOGLE_OAUTH_*_URL` test overrides under ANY `NODE_ENV` — `test`
+refuses every live provider outright, and every OTHER `NODE_ENV` refuses those overrides on a live
+deployment (AppSec H-1's own fix, `docs/review/32-appsec-drive.md`). So the delivery step runs
+through `adapters/fakes/fakePrivateShare.ts` (the in-memory fake), which writes `provider='gdrive'`
+as its own bookkeeping label — a real fact about which LANE ran, not evidence of a Drive v3 HTTP
+round-trip. The apparatus that proves the REAL `adapters/gdrive/privateShare.ts` adapter against
+this SAME fake server end to end is `test/helpers/driveApp.ts#createDriveTestApp` (in-process port
+substitution after `buildPorts()` returns — not available to a spawned subprocess), exercised by
+every `RT5-*`/`QA3-02` acceptance test and `test/contract/gdrive-oauth.contract.test.ts`. Treat this
+script as proof of the OAuth lifecycle plus the ROUTE/worker/job wiring around it, not as evidence
+that a Drive upload/copy/share HTTP call ever left the process.
+
+**Seed prerequisite:** the database passed to this script must be migrated (`npm run db:migrate`)
+**and seeded** by `scripts/seed-dev.ts` — the script signs in as `owner@example.com` /
+`swenlly-dev-password`, which only exists after seeding. Neither step runs inside this script
+itself, same rule `boot-check.sh` follows.
 
 ```
 PGHOST=/tmp/pgsock PGPORT=55432 npx tsx scripts/boot-check-drive.ts <database>

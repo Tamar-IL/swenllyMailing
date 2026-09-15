@@ -29,13 +29,13 @@
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { clusterIsUp, url } from '../../../../../apps/api/test/helpers/db.ts';
-import { createTenant } from '../../../../../apps/api/test/helpers/app.ts';
-import { signIn, api, type Session } from '../../../../../apps/api/test/helpers/dashboard.ts';
-import { createDriveTestApp, type DriveTestApp } from '../../../../../apps/api/test/helpers/driveApp.ts';
-import { seedStorageAccounts } from '../../../../../apps/api/test/helpers/files.ts';
-import { buildDriveIntegrationPorts } from '../../../../../apps/api/src/composition.ts';
-import { createDriveTokenProvider } from '../../../../../apps/api/src/domain/integrations/driveCredentials.ts';
+import { clusterIsUp, url } from '../helpers/db.ts';
+import { createTenant } from '../helpers/app.ts';
+import { signIn, api, type Session } from '../helpers/dashboard.ts';
+import { createDriveTestApp, type DriveTestApp } from '../helpers/driveApp.ts';
+import { seedStorageAccounts } from '../helpers/files.ts';
+import { buildDriveIntegrationPorts } from '../../src/composition.ts';
+import { createDriveTokenProvider } from '../../src/domain/integrations/driveCredentials.ts';
 
 async function callbackQuery(authorizeUrl: string): Promise<string> {
   const res = await fetch(authorizeUrl, { redirect: 'manual' });

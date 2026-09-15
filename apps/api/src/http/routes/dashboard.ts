@@ -61,6 +61,7 @@ import {
   disconnect as disconnectDrive, handleCallback, readStatus as readDriveStatus, startConnect,
 } from '../../domain/integrations/driveConnect.ts';
 import { hasEverConnectedDrive } from '../../db/repositories/storageAccounts.ts';
+import { createIpGate, type IpGate } from '../ipGate.ts';
 
 /**
  * `updateDraft`/`scheduleSend`/`cancelBroadcast` throw a `BroadcastGateError` only for a state
@@ -110,6 +111,26 @@ const uuidParam = (ctx: Ctx, name: string, what: string): string => {
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 const bool = (v: unknown): boolean => v === true;
+
+/**
+ * L5 (`docs/review/33-red-team-drive.md`): a per-tenant connect-attempt gate, same shape as
+ * `http/routes/auth.ts`'s per-IP login/reset gates — `http/ipGate.ts`'s counter is generic over
+ * its key, so this reuses it verbatim with `tenantId` in place of an IP address. Scoped to the
+ * `config` object (one per `createApp`, per that file's own comment) rather than module-level, so
+ * one test app's connect storm cannot throttle another's in the same process.
+ */
+const DRIVE_CONNECT_GATE_WINDOW_MS = 60 * 60_000;
+const DRIVE_CONNECT_ATTEMPTS_PER_TENANT = 10;
+const driveConnectGatesByConfig = new WeakMap<object, IpGate>();
+function driveConnectGateFor(ctx: Ctx): IpGate {
+  const key = ctx.deps.config as unknown as object;
+  let gate = driveConnectGatesByConfig.get(key);
+  if (!gate) {
+    gate = createIpGate({ limit: DRIVE_CONNECT_ATTEMPTS_PER_TENANT, windowMs: DRIVE_CONNECT_GATE_WINDOW_MS });
+    driveConnectGatesByConfig.set(key, gate);
+  }
+  return gate;
+}
 
 export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   // -------------------------------------------------------------------------------------------
@@ -844,6 +865,13 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   // reconciliation: a disabled feature must look, to a client, exactly like a route that does not
   // exist, not like one that exists and reports itself off.
   // -------------------------------------------------------------------------------------------
+  //
+  // L5 (`docs/review/33-red-team-drive.md`): before this, nothing bounded `/connect` at all, and
+  // every completed connect leaves a permanent `storage_accounts` row (plus a live vault secret,
+  // per RT5-03's fix) — a connect/disconnect/swap storm was bounded only by the owner's patience.
+  // Reuses `http/ipGate.ts`'s fixed-window counter (`http/routes/auth.ts`'s own pattern for the
+  // login/reset routes) keyed on TENANT rather than IP: this route only fires for an already
+  // signed-in session, so the tenant id is the meaningful "who" here, not the caller's address.
   {
     method: 'GET', url: '/api/integrations/drive', auth: 'session',
     handler: async (ctx) => {
@@ -856,6 +884,9 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
     method: 'POST', url: '/api/integrations/drive/connect', auth: 'session',
     handler: async (ctx) => {
       if (!ctx.deps.config.driveConnect.enabled || !ctx.deps.driveConnect) throw notFound('route');
+      if (!driveConnectGateFor(ctx).allow(ctx.principal.tenantId, ctx.now)) {
+        throw new HttpError(429, 'too_many_attempts', 'too many connect attempts — try again later');
+      }
       const result = await startConnect(ctx.deps.driveConnect, {
         tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id,
         sessionKey: ctx.principal.sessionKey,

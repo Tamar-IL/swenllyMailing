@@ -62,7 +62,24 @@ export function createDriveTokenProvider(deps: DriveTokenProviderDeps): (storage
    */
   async function refreshCustomer(storageAccountId: string, tenantId: string): Promise<string> {
     let secretRow = await deps.db.withSecrets((tx) => getSecret(tx, storageAccountId));
-    if (!secretRow) throw new AuthError('gdrive', `no vault entry for storage account ${storageAccountId}`);
+    if (!secretRow) {
+      // RT5-02 (`docs/review/33-red-team-drive.md`): a vault entry that has vanished for an
+      // account the identity check just found `active`/`degraded` is functionally identical to
+      // Google's own revocation signal — there is no path back to a working credential either
+      // way. Treat it the SAME way (mark `revoked`, audit, throw `CredentialRevokedError`) rather
+      // than a bare `AuthError`, so the engine's fallback fires instead of the request retrying
+      // an account that can never succeed again.
+      const at = deps.clock.now();
+      await deps.db.withTenant(tenantId, async (tx) => {
+        await markAccountRevoked(tx, tenantId, storageAccountId, at);
+        await audit(tx, {
+          tenantId, action: 'integration.revoked_by_provider', decision: 'accepted', actorType: 'system',
+          subjectType: 'storage_account', subjectId: storageAccountId,
+          detail: { storageAccountId, reason: 'vault_entry_missing' },
+        });
+      });
+      throw new CredentialRevokedError('gdrive', `no vault entry for storage account ${storageAccountId}`);
+    }
 
     const refreshToken = await openSecret(
       deps.kms, { tenantId, storageAccountId, purpose: REFRESH_TOKEN_PURPOSE }, secretRow);
@@ -117,11 +134,32 @@ export function createDriveTokenProvider(deps: DriveTokenProviderDeps): (storage
   }
 
   return async function resolveAccessToken(storageAccountId: string): Promise<string> {
-    const cached = cache.get(storageAccountId);
-    if (cached && cached.expiresAt > deps.clock.epochMs() + EARLY_EXPIRY_MARGIN_MS) return cached.value;
-
+    // RT5-01/03 (shared root, `docs/review/33-red-team-drive.md`): the identity/status check runs
+    // on EVERY call, even one the 45-minute cache would otherwise answer — a trust rule applies
+    // at every entrance (`CLAUDE.md` §3), and "retired"/"revoked" is a fact about the credential,
+    // not only about which lane selects the account. This is deliberately RE-VALIDATION-ON-READ
+    // rather than an evict-on-write hook: an evict hook would need every writer of
+    // `storage_accounts.status` (disconnect, the swap branch, the revocation-detection job, a
+    // future operator tool) to remember to call it, in every process that holds this closure's
+    // cache — exactly the kind of "a control that depends on every caller remembering" this
+    // codebase's own culture rule warns against. A single indexed point-select per call, paid
+    // even on a cache hit, buys "impossible to forget" instead. `getAccountIdentity` is on the
+    // `swenlly_secrets` pool already, so this costs one more query on a role already dedicated to
+    // exactly this kind of lookup.
     const identity = await deps.db.withSecrets((tx) => getAccountIdentity(tx, storageAccountId));
     if (!identity) throw new NotFoundError('gdrive', `storage account ${storageAccountId}`);
+
+    if (identity.kind === 'customer_drive' && identity.status !== 'active' && identity.status !== 'degraded') {
+      // A retired/revoked account never mints a token, however fresh the cache still is for it —
+      // drop the stale entry so a later call (this account can never come back to life without a
+      // brand-new connect, which mints a brand-new id) does not even pay for this check forever.
+      cache.delete(storageAccountId);
+      throw new CredentialRevokedError(
+        'gdrive', `storage account ${storageAccountId} is ${identity.status}, not active`);
+    }
+
+    const cached = cache.get(storageAccountId);
+    if (cached && cached.expiresAt > deps.clock.epochMs() + EARLY_EXPIRY_MARGIN_MS) return cached.value;
 
     const accessToken = identity.kind === 'customer_drive'
       ? await refreshCustomer(storageAccountId, identity.tenantId)

@@ -13,7 +13,9 @@ import { createGoogleOAuthClient } from '../../src/adapters/gdrive/oauthClient.t
 import { createGDrivePrivateShare } from '../../src/adapters/gdrive/privateShare.ts';
 import { derivePkceVerifier, pkceChallengeFor } from '../../src/lib/pkce.ts';
 import { startFakeGoogleServer, type FakeGoogleServer } from '../helpers/fakeGoogleServer.ts';
-import { CredentialRevokedError, NotFoundError, ShareQuotaExceededError } from '../../src/lib/errors.ts';
+import {
+  CredentialRevokedError, NotFoundError, ShareQuotaExceededError, StorageExhaustedError,
+} from '../../src/lib/errors.ts';
 
 const REDIRECT_URI = 'https://app.swenlly.test/api/integrations/drive/callback';
 const PKCE_SECRET = 'test-pkce-secret';
@@ -236,6 +238,12 @@ describe('adapters/gdrive/privateShare.ts (the REAL adapter) against the fake Dr
   });
 
   it('storageQuotaExceeded on upload is a distinct, mapped failure (§2.5\'s quota row)', async () => {
+    // QA3-02 (`docs/review/34-qa-drive.md`): this used to assert only `assert.rejects(...)` with
+    // no class check — "a gate that cannot observe the property it is named for" (`CLAUDE.md`
+    // §3). Before this fix, `storageQuotaExceeded` was misclassified as a `RateLimitedError`
+    // (the same class this test's own `shareCap` case above legitimately produces), so the old,
+    // classless assertion passed on the WRONG class just as happily as the right one — the exact
+    // way this shipped green. Asserting the specific class is what makes this gate able to fail.
     server.resetScenario();
     server.setScenario({ storageQuotaExceeded: true });
     const seeded = server.seedAccount('quota-1');
@@ -243,7 +251,7 @@ describe('adapters/gdrive/privateShare.ts (the REAL adapter) against the fake Dr
     await assert.rejects(() => drive.upload({
       blob: { key: 'k', sizeBytes: 10, sha256: 'x' }, name: 'f.pdf', folder: 't/1',
       account: { id: 'acct-quota', rootFolderId: null },
-    }));
+    }), StorageExhaustedError);
     server.resetScenario();
   });
 });

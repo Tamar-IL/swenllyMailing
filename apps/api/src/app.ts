@@ -123,6 +123,10 @@ export function createApp(options: CreateAppOptions): App {
       softThreshold: config.limits.shareSoftThreshold,
       pacePerMinute: config.limits.sharePacePerMinute,
     },
+    // RT5-06 (`docs/review/33-red-team-drive.md`): the Sharing Engine raises
+    // `integration.drive_unavailable` through the SAME operator-alert chokepoint as everything
+    // else, which needs the queue built above and the same dedupe window every other alert uses.
+    queue, alertWindowSeconds: config.alerts.windowSeconds,
   });
   const compose: ComposeConfig = {
     platformMailDomain: config.platformMailDomain,

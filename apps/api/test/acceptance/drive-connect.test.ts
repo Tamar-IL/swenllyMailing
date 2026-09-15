@@ -86,6 +86,29 @@ describe('architecture §1: the Drive connect/callback/disconnect routes', () =>
     t.server.resetScenario();
   });
 
+  it('Workspace admin block: the redirect names outcome=admin_blocked (§1: the fake now models admin_policy_enforced, QA gate §5)', async () => {
+    // A fresh tenant, never connected before — `owner`'s own tenant is reused by other tests in
+    // this suite and would already be `connected` by this point, which is not what this test means
+    // to check (whether an admin block on THIS attempt stores anything).
+    const adminBlockedShop = await createTenant(t.db, 'adminblockedshop');
+    const adminBlockedOwner = await signIn(t, adminBlockedShop);
+
+    t.server.setScenario({ adminPolicyEnforced: true });
+    const start = await api<{ authorizeUrl: string }>(t, adminBlockedOwner, 'POST', '/api/integrations/drive/connect');
+    const res = await fetch(start.body.authorizeUrl, { redirect: 'manual' });
+    const location = new URL(res.headers.get('location')!);
+
+    const injected = await t.app.http.inject({
+      method: 'GET', url: `/api/integrations/drive/callback${location.search}`, headers: { cookie: adminBlockedOwner.cookie },
+    });
+    assert.equal(injected.statusCode, 303);
+    assert.equal(injected.headers['location'], '/settings?drive=admin_blocked',
+      'a Workspace admin block must land on its own outcome, not the generic error redirect');
+    const status = await api<{ connected: boolean }>(t, adminBlockedOwner, 'GET', '/api/integrations/drive');
+    assert.equal(status.body.connected, false, 'an admin-blocked callback must store nothing');
+    t.server.resetScenario();
+  });
+
   it('scope refused: drive.file unticked refuses the connection and revokes what was received', async () => {
     t.server.setScenario({ partialGrant: true });
     const start = await api<{ authorizeUrl: string }>(t, owner, 'POST', '/api/integrations/drive/connect');

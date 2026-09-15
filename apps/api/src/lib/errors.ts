@@ -16,6 +16,7 @@ export type ProviderErrorCode =
   | 'credential_revoked'
   | 'rate_limited'
   | 'share_quota_exceeded'
+  | 'storage_quota_exceeded'
   | 'not_found'
   | 'payload_too_large'
   | 'transient'
@@ -90,6 +91,27 @@ export class RateLimitedError extends ProviderError {
 export class ShareQuotaExceededError extends ProviderError {
   constructor(provider: string, detail?: Record<string, unknown>) {
     super('share_quota_exceeded', provider, `${provider} refused a further share on this object`, {
+      retryable: false, ...(detail ? { detail } : {}),
+    });
+  }
+}
+
+/**
+ * RT5-05 / QA3-02 (`docs/design/17-drive-connection-architecture.md` §2.5's quota row): the
+ * account's OWN storage is full (Google's `storageQuotaExceeded` reason on an upload) — this is
+ * NOT an auth failure and NOT the share-velocity condition `ShareQuotaExceededError` names.
+ * Retrying the identical upload can never succeed until the customer frees space, so the account
+ * moves to `degraded` (never `revoked` — the credential itself is fine) and the caller must fall
+ * back to a real delivery rather than retry the same account forever.
+ *
+ * The code is `storage_quota_exceeded`, not a shorter synonym: it is written verbatim to
+ * `storage_accounts.last_error_code` (architecture §2.1), and the dashboard's own error-copy
+ * lookup (`apps/web`) matches any code containing "quota" (case-insensitive) to render UX §6.5's
+ * "הדרייב שלכם מלא" card — the string is part of that contract, not free text.
+ */
+export class StorageExhaustedError extends ProviderError {
+  constructor(provider: string, detail?: Record<string, unknown>) {
+    super('storage_quota_exceeded', provider, `${provider} reports no storage space left on this account`, {
       retryable: false, ...(detail ? { detail } : {}),
     });
   }

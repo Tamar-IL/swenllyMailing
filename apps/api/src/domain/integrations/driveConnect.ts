@@ -21,8 +21,8 @@ import { sha256Hex } from '../../lib/secrets.ts';
 import { sealSecret } from '../../lib/envelope.ts';
 import { insertSecret, REFRESH_TOKEN_PURPOSE } from '../../db/repositories/secrets.ts';
 import {
-  countDegradedDeliveries, countFilesStillCentral, findAnyCustomerDriveAccount,
-  insertCustomerDriveAccount, retireCustomerDriveAccount,
+  countDegradedDeliveries, countFilesStillCentral, findAllCustomerDriveAccounts,
+  findAnyCustomerDriveAccount, insertCustomerDriveAccount, retireCustomerDriveAccount,
   type AccountType, type CustomerDriveAccountRow,
 } from '../../db/repositories/storageAccounts.ts';
 import type { Tx } from '../../db/pool.ts';
@@ -201,6 +201,23 @@ export async function handleCallback(
     return { kind: 'scope_refused' };
   }
 
+  // Low finding (`docs/review/33-red-team-drive.md`): `account_email` used to be stored as the
+  // empty string when the claim was absent (`accountEmail ?? ''`), producing "Customer Drive ()"
+  // and a settings screen with no honest hint of which account is connected. Applies the SAME
+  // rule as the id-token check above it: an incomplete identity claim is a refused connection,
+  // never a value we papered over.
+  if (!tokenResp.idToken.email) {
+    await revokeBestEffort(deps.oauth, tokenResp.accessToken);
+    await revokeBestEffort(deps.oauth, tokenResp.refreshToken);
+    await finish('scope_refused');
+    await deps.db.withTenant(input.tenantId, (tx) => audit(tx, {
+      tenantId: input.tenantId, action: 'integration.connect_scope_refused', decision: 'denied',
+      actorType: 'user', actorUserId: input.userId,
+      detail: { grantedScopes, reason: 'no_email_claim' },
+    }));
+    return { kind: 'scope_refused' };
+  }
+
   // §1.6: superset grant — accept the Drive part, record it, raise an anomaly (not built as a
   // separate table here; the audit row IS the record an operator reviews, per that section's
   // "we want to know before a reviewer tells us").
@@ -226,10 +243,24 @@ export async function handleCallback(
         actorType: 'user', actorUserId: input.userId,
         detail: { storageAccountId: previous.id, reason: 'reconnected_different_account' },
       });
+      // RT5-03 (`docs/review/33-red-team-drive.md`): architecture §1.6's own last row says a swap
+      // is "disconnect-then-connect... revoked and destroyed by the SAME path as §2.5" — this
+      // used to do only the retire+audit half. Without this, the old account's refresh token
+      // stayed sealed in the vault and live at Google forever, with no product surface that could
+      // ever reach it again (`#disconnect` resolves only the newest row). Same job, same
+      // idempotency key shape as `#disconnect` below.
+      await deps.queue.enqueue(tx, {
+        kind: 'revoke_storage_credential',
+        tenantId: input.tenantId,
+        payload: { storageAccountId: previous.id },
+        idempotencyKey: `revoke_storage_credential:${previous.id}`,
+      });
     }
 
+    // Every idToken.email is present by this point (refused above otherwise) — never the empty
+    // string this column used to fall back to.
     await insertCustomerDriveAccount(tx, {
-      id: newAccountId, tenantId: input.tenantId, externalAccountId, accountEmail: accountEmail ?? '',
+      id: newAccountId, tenantId: input.tenantId, externalAccountId, accountEmail,
       grantedScopes, accountType, connectedBy: input.userId, connectedAt: at,
     });
 
@@ -251,8 +282,10 @@ export async function handleCallback(
   // The vault write is a SEPARATE transaction on a SEPARATE pool (§2.3) — see this module's own
   // header on why a network-crossing secrets write is never nested inside the tenant transaction
   // above. A failure here leaves a storage_accounts row with no vault entry; the resolver's own
-  // `AuthError` on a missing secret is the honest, immediate symptom (documented residual, not a
-  // silent success — see the backend report for this build).
+  // `CredentialRevokedError` on a missing secret (`driveCredentials.ts#refreshCustomer`) is the
+  // honest, immediate symptom, and it now marks the row `revoked` itself rather than leaving a
+  // silently-broken `active` row behind (documented residual, not a silent success — see the
+  // backend report for this build).
   await deps.db.withSecrets((tx) => insertSecret(tx, {
     storageAccountId: newAccountId, tenantId: input.tenantId, kekId: sealed.kekId,
     wrappedDek: sealed.wrappedDek, dekWrapNonce: sealed.dekWrapNonce, ciphertext: sealed.ciphertext,
@@ -265,28 +298,42 @@ export async function handleCallback(
 
 export type DisconnectResult = { ok: true } | { ok: false; reason: 'not_connected' };
 
-/** §2.5 step 1 + §1.2 `POST /disconnect`. Row `retired` immediately; the job does the network part. */
+/**
+ * §2.5 step 1 + §1.2 `POST /disconnect`. Row `retired` immediately; the job does the network part.
+ *
+ * RT5-03 (`docs/review/33-red-team-drive.md`): resolves EVERY `customer_drive` row for this
+ * tenant, not only the newest — a disconnect is the moment a customer explicitly asks us to make
+ * sure nothing of theirs is still held, so it is also the natural place to sweep up any
+ * SUPERSEDED row a prior swap or a double-submitted connect might have left behind with a live
+ * vault secret and no other surface that could ever reach it again.
+ */
 export async function disconnect(
   deps: DriveConnectDeps, input: { tenantId: string; actorUserId: string },
 ): Promise<DisconnectResult> {
   const at = deps.clock.now();
-  const account = await deps.db.withTenant(input.tenantId, (tx) => findAnyCustomerDriveAccount(tx, input.tenantId));
-  if (!account || account.status === 'retired') return { ok: false, reason: 'not_connected' };
+  const accounts = await deps.db.withTenant(input.tenantId, (tx) => findAllCustomerDriveAccounts(tx, input.tenantId));
+  const live = accounts.find((a) => a.status !== 'retired');
+  if (!live) return { ok: false, reason: 'not_connected' };
 
   await deps.db.withTenant(input.tenantId, async (tx) => {
-    await retireCustomerDriveAccount(tx, input.tenantId, account.id, at);
+    await retireCustomerDriveAccount(tx, input.tenantId, live.id, at);
     await tx.query(`UPDATE tenants SET file_storage = 'central' WHERE id = $1`, [input.tenantId]);
     await audit(tx, {
       tenantId: input.tenantId, action: 'integration.disconnected', decision: 'accepted',
       actorType: 'user', actorUserId: input.actorUserId,
-      detail: { storageAccountId: account.id, reason: 'owner_requested' },
+      detail: { storageAccountId: live.id, reason: 'owner_requested' },
     });
-    await deps.queue.enqueue(tx, {
-      kind: 'revoke_storage_credential',
-      tenantId: input.tenantId,
-      payload: { storageAccountId: account.id },
-      idempotencyKey: `revoke_storage_credential:${account.id}`,
-    });
+    // Every row, not only `live`: `revokeStorageCredentialHandler` is already idempotent (a
+    // missing vault row is a silent no-op — see its own header), so re-enqueuing for an
+    // already-clean superseded row costs nothing and closes the gap RT5-03 found.
+    for (const acct of accounts) {
+      await deps.queue.enqueue(tx, {
+        kind: 'revoke_storage_credential',
+        tenantId: input.tenantId,
+        payload: { storageAccountId: acct.id },
+        idempotencyKey: `revoke_storage_credential:${acct.id}`,
+      });
+    }
   });
   return { ok: true };
 }
@@ -308,7 +355,12 @@ export async function readStatus(tx: Tx, tenantId: string, now: Date): Promise<D
   const account = await findAnyCustomerDriveAccount(tx, tenantId);
   const since = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
   return {
-    connected: account !== null && account.status !== 'retired',
+    // L1 (`docs/review/33-red-team-drive.md`): `connected: true` used to mean "anything but
+    // retired" — including `revoked`, which is a lie by omission this field's own consumers
+    // cannot see through without also reading `status`. `active` is the only status a NEW share
+    // can actually be granted on (`findCustomerDriveAccount`'s own predicate); `status` (below)
+    // still carries the nuance for `degraded` so the UI can render that state distinctly.
+    connected: account !== null && account.status === 'active',
     accountEmail: account?.accountEmail ?? null,
     accountType: account?.accountType ?? null,
     status: account?.status ?? null,

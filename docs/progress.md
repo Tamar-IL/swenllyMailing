@@ -233,3 +233,17 @@ retention scheduled; CLIs refuse to guess the database. Disclosed shortcut: the 
 predicate is duplicated in the query and the trigger (a shared object needs an RLS entry) — named follow-up.
 **Not proven here, unchanged:** no live provider, no runner-executed CI, no `docker build`, and the
 Mailgun field question still gates the interlock. Founder questions F1–F6 open.
+
+## 2026-09-15 — Drive tier, fix round 2 (part 1 of 2) merged: QA3-01 recipient undercount + the degraded-Drive Home banner. **unit 457 · db 227 · ac 443/444 (QA3-02 still red, lifecycle round in flight) · web 205 · 51 migrations · typecheck clean.**
+`recipient_count` and the file-ledger summary counted `DISTINCT recipient_email FROM file_shares`, a
+table the attachment lane never writes, so the default lane for every small file reported zero
+recipients. Both queries now read `v_file_recipients` (0020/0217), driven by granted `file_requests`,
+so all four lanes count through one source; QA3-01b drives attachment, central, customer-Drive and
+fallback in one tenant and asserts each counts one and the tenant sum is four. The view that had been
+"fixed twice and read by nothing" is now wired (two call sites, four routes). 0230 adds the
+`file_shares(tenant_id, file_request_id)` index that join always lacked. Home renders the §6.5
+"Drive is full" card for `degraded` (quota-shaped `lastErrorCode` → the §6.5 copy; any other code → an
+honest generic sentence, never a raw code); Settings shows the same mapped error. The gate was made to
+fail on purpose: with the query fix stashed, QA3-01 and QA3-01b both went red. **Open in this round:**
+QA3-02 and RT5-01..07 (lifecycle, error→outcome table, degraded/alert/audit wiring), `admin_policy_enforced`
+scenario, `supersetGrant` test, `boot-check-drive.ts` honesty — all on the parallel lifecycle branch.

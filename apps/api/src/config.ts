@@ -527,8 +527,13 @@ function productionWarnings(e: Env): string[] {
       + 'be paged (S-3, docs/review/25-critic.md)');
   }
   // architecture §2.2: "local key-wrapping is legitimate for a single-host MVP, and silently
-  // legitimate is what we are avoiding" — a loud, non-fatal boot warning, not a refusal.
-  if (e.GOOGLE_CONNECT_ENABLED && e.PROVIDER_KMS === 'local' && e.NODE_ENV === 'production') {
+  // legitimate is what we are avoiding" — a loud, non-fatal boot warning, not a refusal. Widened
+  // past the bare `NODE_ENV === 'production'` literal to the same `isLiveDeployment` liveness
+  // idiom as `alertingIsLive` just above (AppSec H-1's class of gap, applied here too per
+  // CLAUDE.md §3's "a trust rule applies at every entrance" — this was another production-only
+  // literal gate added with the Drive tier): an explicit NODE_ENV=development on a live,
+  // publicly-reachable deploy deserves the same loud confirmation prompt as NODE_ENV=production.
+  if (e.GOOGLE_CONNECT_ENABLED && e.PROVIDER_KMS === 'local' && alertingIsLive) {
     warnings.push(
       'GOOGLE_CONNECT_ENABLED=true with PROVIDER_KMS=local: the customer Drive token vault is '
       + 'wrapped by a key held on THIS process (TOKEN_KEK), not a cloud KMS — a legitimate choice '
@@ -698,23 +703,57 @@ function crossFieldChecks(e: Env, raw: NodeJS.ProcessEnv | Record<string, unknow
 
   if (e.NODE_ENV === 'production') {
     if (e.PROVIDER_SCENARIO) problems.push('PROVIDER_SCENARIO is a test affordance and is rejected in production (§7.2)');
-    // security review #9: the SAME rule, same reason, for the Drive-connect test/dev endpoint
-    // overrides — a production process must never be pointable at an attacker-controlled host.
+  }
+
+  // AppSec H-1 (`docs/review/32-appsec-drive.md`), security review #9: the Drive-connect
+  // test/dev endpoint overrides used to be rejected only under `e.NODE_ENV === 'production'` —
+  // the SAME class of gap Code-review-2 must-fix 1 / RT2-09 already fixed for SESSION_SECRET and
+  // both webhook path secrets a few lines below, left un-widened here even though this block's
+  // own original comment claimed parity with those. Verified exploit: NODE_ENV=development (set
+  // explicitly, not left unset — `nodeEnvUnset` above doesn't catch this), a real public
+  // APP_BASE_URL, GOOGLE_CONNECT_ENABLED=true, and all five override keys pointed at an
+  // attacker's host — the process booted, and every connected customer's live Drive Bearer token
+  // plus the OAuth client secret/authorization code/PKCE verifier would have gone straight to
+  // that host. Widened to the SAME `isLive` idiom as every sibling hardening check in this file:
+  // fires whenever the deployment is live (any live provider, or a non-loopback APP_BASE_URL),
+  // in addition to the explicit `NODE_ENV==='production'` case, excluding `NODE_ENV==='test'`
+  // for the same reason `isLiveDeployment`'s doc comment gives for every other call site (this
+  // codebase's own test harness/`boot-check-drive.ts` legitimately point these overrides at the
+  // fake Google server under NODE_ENV=test, and no live provider can coexist with NODE_ENV=test
+  // by the time this line runs).
+  if (e.NODE_ENV === 'production' || (isLive && e.NODE_ENV !== 'test')) {
     for (const key of [
       'GOOGLE_OAUTH_AUTHORIZE_URL', 'GOOGLE_OAUTH_TOKEN_URL', 'GOOGLE_OAUTH_REVOKE_URL',
       'GDRIVE_BASE_URL', 'GDRIVE_UPLOAD_URL',
     ] as const) {
-      if (e[key]) problems.push(`${key} is a test/dev affordance and is rejected in production (architecture §6.1)`);
+      if (e[key]) {
+        problems.push(`${key} is a test/dev affordance and is rejected on a live deployment `
+          + '(architecture §6.1, AppSec H-1: NODE_ENV=production, a live provider, or a '
+          + 'non-loopback APP_BASE_URL, excluding NODE_ENV=test)');
+      }
     }
   }
 
-  // architecture §1.5: production/staging must use a real https redirect_uri — Google's own OAuth
-  // rules permit plain http ONLY for the loopback form, and a customer's browser round-tripping an
-  // authorization code over plain http in production is a live credential leaking in the clear.
-  if (e.GOOGLE_CONNECT_ENABLED && e.NODE_ENV === 'production' && !e.APP_BASE_URL.startsWith('https://')) {
+  // architecture §1.5: a real https redirect_uri is required whenever the Google OAuth round trip
+  // actually crosses the public internet — Google's own OAuth rules permit plain http ONLY for the
+  // loopback form, and a customer's browser round-tripping an authorization code over plain http
+  // on a publicly reachable origin is a live credential leaking in the clear. Widened past the bare
+  // `NODE_ENV === 'production'` literal (same H-1 class of gap: an explicit NODE_ENV=development
+  // sailed straight past it) to also fire on a non-loopback APP_BASE_URL. Deliberately narrower
+  // than the bare `isLive` idiom used elsewhere in this file: `isLive` also trips when some OTHER
+  // provider (e.g. Mailgun) is live while APP_BASE_URL is still loopback — a blessed mixed
+  // topology (`composition.ts`: "a live Mailgun run can still use a fake Drive") for a developer
+  // doing a real loopback OAuth round trip locally, where Google's own rules require plain http,
+  // not https. Gating on "is this redirect_uri actually public" rather than "is anything at all
+  // live" avoids failing that legitimate loopback case while still closing the same clear-text
+  // leak on any real public origin, in any NODE_ENV except test.
+  if (e.GOOGLE_CONNECT_ENABLED
+    && (e.NODE_ENV === 'production' || (!isLoopbackUrl(e.APP_BASE_URL) && e.NODE_ENV !== 'test'))
+    && !e.APP_BASE_URL.startsWith('https://')) {
     problems.push(
-      'APP_BASE_URL must be https:// when GOOGLE_CONNECT_ENABLED=true in production (architecture §1.5) '
-      + `— got ${JSON.stringify(e.APP_BASE_URL)}`);
+      'APP_BASE_URL must be https:// when GOOGLE_CONNECT_ENABLED=true on a live deployment '
+      + '(architecture §1.5: NODE_ENV=production or a non-loopback APP_BASE_URL, excluding '
+      + `NODE_ENV=test) — got ${JSON.stringify(e.APP_BASE_URL)}`);
   }
 
   // architecture §2.2: TOKEN_KEK, when set, must decode to exactly 32 bytes — checked regardless

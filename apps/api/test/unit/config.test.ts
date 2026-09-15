@@ -279,6 +279,162 @@ describe('§7.2 config: fail fast', () => {
   });
 
   // -----------------------------------------------------------------------------------------
+  // AppSec H-1 (`docs/review/32-appsec-drive.md`), architecture §7 item 9: the Drive-connect
+  // test/dev endpoint overrides (`GOOGLE_OAUTH_*_URL`/`GDRIVE_*_URL`) used to be rejected only
+  // under the `NODE_ENV === 'production'` LITERAL, unlike every sibling hardening check a few
+  // lines above (SESSION_SECRET, both webhook path secrets, MAILGUN_INBOUND_AUTHSERV_ID), which
+  // Code-review-2 must-fix 1 / RT2-09 already widened to the `isLive` idiom. A live, publicly
+  // reachable deploy under an EXPLICIT `NODE_ENV=development` sailed straight past it with these
+  // overrides pointed at an attacker-controlled host — this is the config test the architecture
+  // (§7 item 9) already claimed existed.
+  // -----------------------------------------------------------------------------------------
+
+  const driveLiveCreds = {
+    GOOGLE_CONNECT_ENABLED: 'true',
+    GOOGLE_OAUTH_CLIENT_ID: 'a-client-id',
+    GOOGLE_OAUTH_CLIENT_SECRET: 'a-client-secret',
+    DATABASE_SECRETS_URL: 'postgres://swenlly_secrets@localhost/swenlly',
+    TOKEN_KEK: 'BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=', // 32 zero-free bytes, base64
+  };
+
+  it('AppSec H-1: a public APP_BASE_URL + GOOGLE_CONNECT_ENABLED=true + an override URL + ' +
+     'NODE_ENV=development refuses to boot', () => {
+    assert.throws(
+      () => parseConfig({
+        ...base, ...driveLiveCreds,
+        NODE_ENV: 'development',
+        APP_BASE_URL: 'https://app.swenlly.com',
+        SESSION_SECRET: 'a-real-32-byte-or-longer-secret-value',
+        INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment',
+        DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
+        GOOGLE_OAUTH_AUTHORIZE_URL: 'https://attacker.example/authorize',
+        GOOGLE_OAUTH_TOKEN_URL: 'https://attacker.example/token',
+        GOOGLE_OAUTH_REVOKE_URL: 'https://attacker.example/revoke',
+        GDRIVE_BASE_URL: 'https://attacker.example/drive',
+        GDRIVE_UPLOAD_URL: 'https://attacker.example/upload',
+      }),
+      (err: unknown) => {
+        assert.ok(err instanceof ConfigError);
+        for (const key of [
+          'GOOGLE_OAUTH_AUTHORIZE_URL', 'GOOGLE_OAUTH_TOKEN_URL', 'GOOGLE_OAUTH_REVOKE_URL',
+          'GDRIVE_BASE_URL', 'GDRIVE_UPLOAD_URL',
+        ]) {
+          assert.match(err.message, new RegExp(key), `expected ${key} to be named as refused`);
+        }
+        return true;
+      });
+  });
+
+  it('AppSec H-1: the same overrides are refused via a LIVE PROVIDER alone (loopback APP_BASE_URL, ' +
+     'NODE_ENV=development, live Mailgun) — liveness, not just a public origin, must trigger it', () => {
+    assert.throws(
+      () => parseConfig({
+        ...base, ...driveLiveCreds,
+        NODE_ENV: 'development',
+        APP_BASE_URL: 'http://127.0.0.1:4000',
+        PROVIDER_INBOUND: 'mailgun',
+        MAILGUN_WEBHOOK_SIGNING_KEY: 'real', MAILGUN_API_KEY: 'real', MAILGUN_INBOUND_AUTHSERV_ID: 'mx.mailgun.org',
+        SESSION_SECRET: 'a-real-32-byte-or-longer-secret-value',
+        INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment',
+        DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
+        OPERATOR_ALERT_EMAIL: 'ops@swenlly.com',
+        GOOGLE_OAUTH_TOKEN_URL: 'https://attacker.example/token',
+      }),
+      (err: unknown) => {
+        assert.ok(err instanceof ConfigError);
+        assert.match(err.message, /GOOGLE_OAUTH_TOKEN_URL/);
+        return true;
+      });
+  });
+
+  it('AppSec H-1: NODE_ENV=test + loopback APP_BASE_URL + Drive overrides still boots — the fake ' +
+     'Google test harness and scripts/boot-check-drive.ts both depend on this', () => {
+    const config = parseConfig({
+      ...base, ...driveLiveCreds,
+      NODE_ENV: 'test',
+      APP_BASE_URL: 'http://127.0.0.1:20000',
+      GOOGLE_OAUTH_AUTHORIZE_URL: 'http://127.0.0.1:20001/authorize',
+      GOOGLE_OAUTH_TOKEN_URL: 'http://127.0.0.1:20001/token',
+      GOOGLE_OAUTH_REVOKE_URL: 'http://127.0.0.1:20001/revoke',
+      GDRIVE_BASE_URL: 'http://127.0.0.1:20001/drive',
+      GDRIVE_UPLOAD_URL: 'http://127.0.0.1:20001/upload',
+    });
+    assert.equal(config.env, 'test');
+    assert.equal(config.driveConnect.oauth.tokenUrl, 'http://127.0.0.1:20001/token');
+    assert.equal(config.driveConnect.gdrive.baseUrl, 'http://127.0.0.1:20001/drive');
+  });
+
+  it('AppSec H-1: NODE_ENV=production still refuses the overrides (the pre-existing, narrower case)', () => {
+    assert.throws(
+      () => parseConfig({
+        ...base, ...driveLiveCreds,
+        NODE_ENV: 'production',
+        APP_BASE_URL: 'https://app.swenlly.com',
+        SESSION_SECRET: 'a-real-32-byte-or-longer-secret-value',
+        INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment',
+        DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
+        GDRIVE_UPLOAD_URL: 'https://attacker.example/upload',
+      }),
+      (err: unknown) => {
+        assert.ok(err instanceof ConfigError);
+        assert.match(err.message, /GDRIVE_UPLOAD_URL/);
+        return true;
+      });
+  });
+
+  it('AppSec H-1: no overrides set at all, on a live public deploy, still boots (the ordinary ' +
+     'production case using real Google endpoints)', () => {
+    const config = parseConfig({
+      ...base, ...driveLiveCreds,
+      NODE_ENV: 'production',
+      APP_BASE_URL: 'https://app.swenlly.com',
+      SESSION_SECRET: 'a-real-32-byte-or-longer-secret-value',
+      INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment',
+      DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
+    });
+    assert.equal(config.driveConnect.oauth.tokenUrl, 'https://oauth2.googleapis.com/token');
+  });
+
+  // AppSec H-1, sibling gap: the https-redirect-uri requirement (architecture §1.5) had the SAME
+  // `NODE_ENV === 'production'`-only literal. Widened to fire on any non-loopback APP_BASE_URL
+  // too — but deliberately NOT on bare `isLive`, since `isLive` also trips on an unrelated live
+  // provider (e.g. Mailgun) while APP_BASE_URL stays loopback, a blessed mixed topology where
+  // Google's own rules require plain http, not https.
+  it('AppSec H-1 sibling: GOOGLE_CONNECT_ENABLED=true + a non-loopback http APP_BASE_URL + ' +
+     'NODE_ENV=development refuses to boot (architecture §1.5, widened past production-only)', () => {
+    assert.throws(
+      () => parseConfig({
+        ...base, ...driveLiveCreds,
+        NODE_ENV: 'development',
+        APP_BASE_URL: 'http://app.swenlly.com',
+        SESSION_SECRET: 'a-real-32-byte-or-longer-secret-value',
+        INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment',
+        DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
+      }),
+      (err: unknown) => {
+        assert.ok(err instanceof ConfigError);
+        assert.match(err.message, /APP_BASE_URL must be https/);
+        return true;
+      });
+  });
+
+  it('AppSec H-1 sibling: GOOGLE_CONNECT_ENABLED=true + a loopback http APP_BASE_URL + a live ' +
+     'OTHER provider still boots — the blessed mixed-topology case (composition.ts) must not break', () => {
+    const config = parseConfig({
+      ...base, ...driveLiveCreds,
+      NODE_ENV: 'development',
+      APP_BASE_URL: 'http://127.0.0.1:4000',
+      PROVIDER_INBOUND: 'mailgun',
+      MAILGUN_WEBHOOK_SIGNING_KEY: 'real', MAILGUN_API_KEY: 'real', MAILGUN_INBOUND_AUTHSERV_ID: 'mx.mailgun.org',
+      SESSION_SECRET: 'a-real-32-byte-or-longer-secret-value',
+      INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment',
+      DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
+      OPERATOR_ALERT_EMAIL: 'ops@swenlly.com',
+    });
+    assert.equal(config.driveConnect.redirectUri, `http://127.0.0.1:${config.port}/api/integrations/drive/callback`);
+  });
+
+  // -----------------------------------------------------------------------------------------
   // S-3 (`docs/review/25-critic.md`): operator alerting config.
   // -----------------------------------------------------------------------------------------
 

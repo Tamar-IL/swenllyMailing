@@ -170,19 +170,23 @@ export async function publicLinks(db: Db, tenantId: string, fileId: string): Pro
 
 /** AC-F7's read path, exercised as the dashboard would: through the view, under RLS. */
 export async function fileRecipients(db: Db, tenantId: string, fileId: string): Promise<
-  { recipient: string; trustBasis: string | null; laneId: string | null; copyState: string }[]
+  {
+    recipient: string; trustBasis: string | null; laneId: string | null; copyState: string;
+    storageKind: string | null;
+  }[]
 > {
   return db.withTenant(tenantId, async (tx) => {
     const r = await tx.query<{
       recipient_email: string; trust_basis: string | null; lane_id: string | null; copy_state: string;
+      storage_kind: string | null;
     }>(
       `SELECT recipient_email::text AS recipient_email, trust_basis::text AS trust_basis,
-              lane_id::text AS lane_id, copy_state::text AS copy_state
+              lane_id::text AS lane_id, copy_state::text AS copy_state, storage_kind
          FROM v_file_recipients WHERE tenant_id=$1 AND file_id=$2 ORDER BY granted_at`,
       [tenantId, fileId]);
     return r.rows.map((row) => ({
       recipient: row.recipient_email, trustBasis: row.trust_basis,
-      laneId: row.lane_id, copyState: row.copy_state,
+      laneId: row.lane_id, copyState: row.copy_state, storageKind: row.storage_kind,
     }));
   });
 }

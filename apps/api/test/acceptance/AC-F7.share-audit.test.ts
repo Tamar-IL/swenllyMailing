@@ -24,9 +24,32 @@ import {
 import { auditRows } from '../helpers/assertAudit.ts';
 import { manualClock } from '../../src/lib/clock.ts';
 import { scenarios } from '../../src/adapters/fakes/scenarios.ts';
+import type { Db } from '../../src/db/pool.ts';
 
 const MB = 1_000_000;
 const BIG = 50 * MB;
+
+/**
+ * A `customer_drive` `storage_accounts` row, seeded directly exactly as a real OAuth connect
+ * callback leaves one (same pattern as `drive-lane-resolution.test.ts`, kept local to this file
+ * since this AC only needs it once, to prove `storage_kind` threads the account kind through).
+ */
+async function seedCustomerDrive(db: Db, tenantId: string): Promise<void> {
+  await db.withTenant(tenantId, async (tx) => {
+    await tx.query(
+      `INSERT INTO storage_accounts (
+         provider, kind, display_name, credential_ref, status, tenant_id, external_account_id,
+         account_email, granted_scopes, connected_at
+       ) VALUES (
+         'gdrive', 'customer_drive', 'test customer drive', $1, 'active', $2, $3,
+         'owner@customer-drive.example'::citext,
+         ARRAY['openid','email','https://www.googleapis.com/auth/drive.file'], now()
+       )`,
+      [`db:storage_account_secrets/${tenantId}`, tenantId, `sub-${tenantId}`]);
+  });
+  await db.withSystem((tx) => tx.query(
+    `UPDATE tenants SET file_storage='customer_drive' WHERE id=$1`, [tenantId]));
+}
 
 describe('AC-F7: every share decision is logged, with all six fields', () => {
   let t: TestApp; let shop: TestTenant;
@@ -120,10 +143,31 @@ describe('AC-F7: every share decision is logged, with all six fields', () => {
     assert.deepEqual(forSmall.map((r) => r.recipient), ['member@example.com']);
     assert.equal(forSmall[0]!.laneId, 'attachment');
     assert.equal(forSmall[0]!.trustBasis, 'subscriber');
+    // Regression guard (migration 0217): the attachment lane writes no `file_shares` row, so it
+    // has no storage account either — NULL is the truthful answer, same as copy_id/copy_state.
+    assert.equal(forSmall[0]!.storageKind, null, 'the attachment lane has no provider object');
 
     const forBig = await fileRecipients(t.db, shop.id, big.file.id);
     assert.deepEqual(forBig.map((r) => r.recipient), ['member@example.com']);
     assert.equal(forBig[0]!.laneId, 'private_share');
+    assert.equal(forBig[0]!.storageKind, 'private_share', 'delivered from the platform account');
+  });
+
+  it('a customer-Drive delivery reports its OWN account kind as storage_kind', async () => {
+    const driveShop = await createTenant(t.db, 'drivekind');
+    await makeSubscriber(t.db, driveShop.id, 'member@example.com');
+    await seedCustomerDrive(t.db, driveShop.id);
+    const file = await uploadTestFile(t, driveShop, { name: 'onDrive.pdf', sizeBytes: BIG });
+    await deliverInbound(t, {
+      to: driveShop.address(`+file-${file.requestToken}`), from: 'member@example.com', body: '',
+      messageId: '<f7-customer-drive>',
+    });
+
+    const recipients = await fileRecipients(t.db, driveShop.id, file.file.id);
+    assert.deepEqual(recipients.map((r) => r.recipient), ['member@example.com']);
+    assert.equal(recipients[0]!.laneId, 'private_share');
+    assert.equal(recipients[0]!.storageKind, 'customer_drive',
+      'this tenant delivers from its OWN connected Drive, not the platform account');
   });
 
   it('the stranger appears as a PENDING request, not as a recipient', async () => {

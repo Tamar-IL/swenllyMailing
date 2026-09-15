@@ -171,12 +171,42 @@ export async function handleCallback(
     return { kind: 'scope_refused' };
   }
 
+  // AppSec M-2 (`docs/review/32-appsec-drive.md`): a missing (or invalid — `decodeIdToken`
+  // returns null on a malformed payload or a payload with no `sub`; it THROWS, aborting the
+  // exchange earlier via the `catch` above, on an aud/iss mismatch) `id_token` used to fall back
+  // to `externalAccountId = randomUUID()`. `storage_accounts_one_tenant_per_google_account`
+  // (migration 0211) is keyed on `(provider, external_account_id)`, so a FABRICATED random id can
+  // never collide — the exact "one Google account may not back two tenants" control (and the
+  // R13-2 Workspace signal) silently never fires, with no audit row, warning, or anomaly. Treat a
+  // grant with no usable identity claim as INCOMPLETE and refuse it, mirroring the drive.file
+  // scope-refusal path exactly (same revoke-what-we-received, same audit action, same
+  // `?drive=scope_refused` redirect) — never invent an account id. This also settles the
+  // `sub`/`email`/`hd` "taken unverified" question the report asks about: they are read from
+  // `tokenResp.idToken` ONLY here, i.e. only once `oauthClient.ts`'s own `decodeIdToken` has
+  // already thrown on a foreign `aud`/`iss` (security review #7) — a token that fails that gate
+  // never reaches this line at all, so nothing below is ever "unverified" data. (Its `exp` is not
+  // checked and its signature is deliberately not verified — `oauthClient.ts`'s own file header
+  // and AppSec finding L-1 document that as an accepted, standard trust-boundary choice for a
+  // direct TLS server-to-server call to the token endpoint, not something this fix changes; a
+  // future change to that stance belongs in `oauthClient.ts`, outside this fix's file scope.)
+  if (!tokenResp.idToken) {
+    await revokeBestEffort(deps.oauth, tokenResp.accessToken);
+    await revokeBestEffort(deps.oauth, tokenResp.refreshToken);
+    await finish('scope_refused');
+    await deps.db.withTenant(input.tenantId, (tx) => audit(tx, {
+      tenantId: input.tenantId, action: 'integration.connect_scope_refused', decision: 'denied',
+      actorType: 'user', actorUserId: input.userId,
+      detail: { grantedScopes, reason: 'no_id_token' },
+    }));
+    return { kind: 'scope_refused' };
+  }
+
   // §1.6: superset grant — accept the Drive part, record it, raise an anomaly (not built as a
   // separate table here; the audit row IS the record an operator reviews, per that section's
   // "we want to know before a reviewer tells us").
-  const accountEmail = tokenResp.idToken?.email ?? null;
-  const externalAccountId = tokenResp.idToken?.sub ?? randomUUID();
-  const accountType: AccountType | null = tokenResp.idToken ? (tokenResp.idToken.hd ? 'workspace' : 'personal') : null;
+  const accountEmail = tokenResp.idToken.email;
+  const externalAccountId = tokenResp.idToken.sub;
+  const accountType: AccountType = tokenResp.idToken.hd ? 'workspace' : 'personal';
 
   const newAccountId = randomUUID();
   const sealed = await sealSecret(

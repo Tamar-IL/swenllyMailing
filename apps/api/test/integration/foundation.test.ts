@@ -53,18 +53,31 @@ describe('Phase 0: the job queue', () => {
 
   it('retries a failing handler with backoff and finally marks it dead', async () => {
     // A job kind with no registered handler is the cheapest deterministic failure.
+    //
+    // One-clock (CLAUDE.md §3), caught a second time (this time in a TEST body, not product
+    // code — see docs/lessons.md): `run_after` used to be inserted with SQL `now()` while
+    // `worker.tick()` first enqueues its OWN scheduled kinds (the purge kinds, and the Drive
+    // tier's daily credential check) with `run_after` from the app's INJECTED clock, then claims
+    // its batch ordered by `(run_after, id)`. SQL `now()` and the injected clock read "now"
+    // microseconds apart; when that skew put a scheduled kind's `run_after` ahead of this job's,
+    // this job missed the first batch (`attempts` stayed 0) — intermittent, about 1 run in 8.
+    // Inserted from the SAME clock `worker.tick()` uses, a full second in the past, so this job
+    // sorts strictly first regardless of clock skew or which scheduled kinds exist.
+    const insertedAt = new Date(t.clock.now().getTime() - 1000);
     await t.db.withSystem((tx) => tx.query(
-      `INSERT INTO jobs (kind, payload, max_attempts, run_after) VALUES ('no_such_handler','{}'::jsonb,2, now())`));
+      `INSERT INTO jobs (kind, payload, max_attempts, run_after) VALUES ('no_such_handler','{}'::jsonb,2, $1)`,
+      [insertedAt]));
 
     await t.app.worker.tick();
     const afterFirst = await t.db.withSystem(async (tx) => (await tx.query<{ state: string; attempts: number; run_after: Date }>(
       `SELECT state::text AS state, attempts, run_after FROM jobs WHERE kind='no_such_handler'`)).rows[0]);
     assert.equal(afterFirst?.state, 'queued', 'attempt 1 of 2 goes back on the queue');
     assert.equal(afterFirst?.attempts, 1);
-    assert.ok(afterFirst!.run_after.getTime() > Date.now(), 'and is delayed by the backoff');
+    assert.ok(afterFirst!.run_after.getTime() > t.clock.now().getTime(), 'and is delayed by the backoff');
 
-    // Bring it forward and burn the last attempt.
-    await t.db.withSystem((tx) => tx.query(`UPDATE jobs SET run_after = now() WHERE kind='no_such_handler'`));
+    // Bring it forward and burn the last attempt — same clock, never SQL `now()`.
+    await t.db.withSystem((tx) => tx.query(
+      `UPDATE jobs SET run_after = $1 WHERE kind='no_such_handler'`, [t.clock.now()]));
     await t.app.worker.tick();
     const afterSecond = await t.db.withSystem(async (tx) => (await tx.query<{ state: string; last_error: string }>(
       `SELECT state::text AS state, last_error FROM jobs WHERE kind='no_such_handler'`)).rows[0]);

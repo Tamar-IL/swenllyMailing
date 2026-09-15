@@ -366,13 +366,26 @@ export type CancelOutcome = { cancelled: boolean; alreadySent: number };
 export type FileSummary = {
   id: string; name: string; sizeBytes: number; contentType: string | null;
   createdAt: string; status: 'active' | 'deleted'; recipientCount: number; hasPublicLink: boolean;
+  /**
+   * Drive connection tier, UX §4.1 — additive. Which store the file's live copy actually lives in:
+   * `'customer_drive'` / `'central'` for a private-share file, `null` for one that has only ever
+   * gone out as an attachment (§4.1: "a file that only ever goes out as an attachment has no Drive
+   * home to badge" — the closed two-value badge set never renders for this case).
+   */
+  driveSource: 'customer_drive' | 'central' | null;
 };
 
 /** AppSec L-3: `GET /api/files`'s additive usage-against-quota field — see `domain/dashboard/files.ts`. */
 export type FileUsage = { bytesUsed: number; bytesQuota: number; fileCount: number; fileCountLimit: number };
 
-/** `GET /api/files` — the list plus the tenant's current usage against the upload quota. */
-export type FilesListResponse = { files: FileSummary[]; usage: FileUsage };
+/**
+ * `GET /api/files` — the list plus the tenant's current usage against the upload quota.
+ *
+ * `driveEverConnected` is UX §4.1's whole gating rule made a field: the badge column renders only
+ * for a tenant that has connected a Drive account at least once, ever (including one currently
+ * disconnected) — a tenant who never opens the feature sees nothing new here, additive field.
+ */
+export type FilesListResponse = { files: FileSummary[]; usage: FileUsage; driveEverConnected: boolean };
 
 export type FileDetail = FileSummary & {
   paths: {
@@ -396,7 +409,17 @@ export type UploadResult = {
 
 export type FileLedgerRow = {
   id: string; at: string; fileId: string; fileName: string; requesterEmail: string;
-  dmarc: string; trustBasis: string; decision: string; note: string | null; revocable: boolean;
+  dmarc: string; trustBasis: string; decision: string;
+  /**
+   * `note?.startsWith('copy:')` is the existing rotation convention (§2.7's `עותק 2`). Drive
+   * connection tier UX §4.3 adds a SECOND value to this same free-form column for the fallback-
+   * delivery ledger row: `'drive_fallback'` exactly (no suffix data needed, unlike `copy:{n}`) —
+   * chosen to extend the established prefix convention rather than invent a second field, since
+   * architecture §3.1 names the underlying signal (`degradedFrom: 'customer_drive'` on the audit
+   * detail) but not the ledger `note` string itself. Confirm the literal value with
+   * backend-engineer; `FileLedgerTable`'s renderer is the one place this constant lives.
+   */
+  note: string | null; revocable: boolean;
   /** Release-UI gap list item 3: distinct from `trustBasis` (the requester's trust class) — this
    *  is whether the row's evidence is a genuine DMARC pass or an operator override. MUST be
    *  rendered instead of `dmarc` alone for the identity badge: the fail-closed interlock
@@ -561,6 +584,71 @@ export type SettingsView = {
   addresses: { kind: 'subscribe' | 'bare'; address: string }[];
   pendingReplyTo: { proposed: string; expiresAt: string } | null;
 };
+
+// ---------------------------------------------------------------------------------------------
+// Customer-connected Google Drive (docs/design/17-drive-connection-architecture.md,
+// docs/design/18-drive-connection-ux.md) — the opt-in tier from Round 13 / FD-1.
+//
+// `apps/api` has no `domain/integrations/**` yet (backend-engineer builds it in parallel): the
+// types below are written from the ARCHITECTURE DOC's contract, not from server code, per this
+// change's own brief ("build against that contract, not against their in-progress code"). Two
+// deliberate departures from the doc's own prose, both flagged in the handoff report rather than
+// silently assumed:
+//
+//  1. **camelCase, not the doc's `account_email`/`files_still_central` spelling.** Every other
+//     type in this file mirrors `domain/dashboard/**` in camelCase (`FileUsage.bytesUsed`, not
+//     `bytes_used`) even where the architecture prose for THAT feature used snake_case for
+//     readability — the JSON wire format across this whole app is camelCase. Applying the doc's
+//     literal spelling here would be the one endpoint in the product that breaks the pattern.
+//  2. **`accountType` is additive to architecture §1.2's GET row** (which lists only
+//     `connected`/`account_email`/`status`/`connected_at`/`last_error_code`/
+//     `files_still_central`). It is required by `13-orchestrator-decisions.md` Round 13's BINDING
+//     R13-2 reconciliation (derive personal/workspace from the OAuth `hd` claim; UX §3.1 places
+//     three sentences on it) — R13-2 is where this field's existence comes from, §1.2's row simply
+//     predates it. Confirm the exact key name with backend-engineer; this is the one point in this
+//     file that is inferred from a binding decision rather than read off an enumerated response.
+// ---------------------------------------------------------------------------------------------
+
+export type DriveAccountStatus = 'active' | 'degraded' | 'revoked' | 'retired';
+export type DriveAccountType = 'personal' | 'workspace';
+
+export type DriveConnection = {
+  connected: boolean;
+  /** `null` only when never connected. */
+  status: DriveAccountStatus | null;
+  accountEmail: string | null;
+  /**
+   * R13-2: derived server-side from the OAuth `hd` claim (present only for a Workspace-hosted
+   * account). `null` when not connected, OR when the partial-consent path (UX §6.2 — the owner
+   * declined the `openid`/`email` scope) left identity undetermined: §6.2's own copy says "we
+   * cannot show which address this is connected to", which the honest reading extends to account
+   * type too, rather than guessing personal by default.
+   */
+  accountType: DriveAccountType | null;
+  connectedAt: string | null;
+  lastErrorCode: string | null;
+  /** Architecture §4: convergence count, not a migration — UX §3's `files_still_central` line. */
+  filesStillCentral: number;
+};
+
+export type DriveConnectResponse = { authorizeUrl: string; expiresAt: string };
+
+/**
+ * The OAuth-return outcome the settings screen must render immediately (UX §6.1, §6.2, §6.7).
+ *
+ * CONTRACT GAP, flagged in the handoff report: architecture §1.2/§7 control 2 says the callback
+ * replies `303` to "a fixed internal path" with **no `returnTo` parameter** (that is the
+ * open-redirect control), but the doc never names how the OUTCOME itself reaches that page. Since
+ * UX §6 requires seven distinct renderings on return and most of them (denied, scope-refused,
+ * admin-blocked) leave no persisted row to distinguish from "never connected", SOME signal must
+ * travel with the redirect. Assumed here: a `drive` query parameter on `/settings`, mirroring this
+ * app's existing convention of encoding screen state in the query string
+ * (`/subscribers?status=BOUNCED`) rather than a new mechanism. `parseDriveConnectOutcome` in
+ * `components/drive.tsx` is the ONE place this assumption lives, so re-pointing it at whatever
+ * backend-engineer actually sends is a one-function change, not a rewrite.
+ */
+export type DriveConnectOutcome =
+  | 'connected' | 'denied' | 'scope_refused' | 'partial_consent' | 'admin_blocked' | 'error';
 
 export type SelfTestState = {
   armedAt: string | null;

@@ -26,6 +26,7 @@ import {
 import { DataTable, FilterChips, type Column } from '../components/data.tsx';
 import { InfoStrip, ScreenHeader, Section } from '../components/status.tsx';
 import { buildPasteBlock, PasteBlock, ReleaseVerdict, VerificationVerdict } from '../components/evidence.tsx';
+import { DriveSourceBadge, shouldShowDriveSourceBadge } from '../components/drive.tsx';
 import * as he from '../i18n/he.ts';
 import { formatBytes, formatDateTime, formatNumber } from '../lib/format.ts';
 import type { FileDetail, FileLedger, FileLedgerRow } from '../lib/api.ts';
@@ -37,7 +38,10 @@ export function FileDetailScreen() {
   const { id } = useParams<{ id: string }>();
   const [filter, setFilter] = useState<LedgerFilter>('all');
 
-  const detail = useQuery<{ file: FileDetail; summary: FileLedger['summary'] }>(
+  // `driveEverConnected` mirrors `FilesListResponse`'s own additive field (UX §4.1's gating rule
+  // applied to this screen too, per §4.2 "the badge from §4.1 repeats") — a sibling field on the
+  // detail wrapper rather than duplicated per-row on `FileDetail`, same reasoning as the list.
+  const detail = useQuery<{ file: FileDetail; summary: FileLedger['summary']; driveEverConnected: boolean }>(
     id ? `/api/files/${id}` : null);
   const ledger = useQuery<FileLedger>(
     id ? `/api/files/${id}/recipients${filter === 'all' ? '' : `?decision=${filter}`}` : null);
@@ -67,7 +71,11 @@ export function FileDetailScreen() {
 
   return (
     <>
-      <ScreenHeader title={file.name} />
+      <ScreenHeader
+        title={file.name}
+        chip={shouldShowDriveSourceBadge(detail.data.driveEverConnected) && file.driveSource
+          ? <DriveSourceBadge source={file.driveSource} /> : undefined}
+      />
       <p className="detail-line num">
         {formatBytes(file.sizeBytes)} · {formatDateTime(file.createdAt)}
       </p>
@@ -208,7 +216,12 @@ export function FileLedgerTable({
       cell: (row) => (row.note?.startsWith('copy:')
         // AC-F5's rotation, surfaced as the `עותק 2` note §2.7 asks for.
         ? he.interpolate(he.files.copyNote, { n: row.note.slice(5) }).join('')
-        : <span className="muted">—</span>),
+        // Drive connection tier, UX §4.3: the fallback-delivery note — a request that was
+        // fulfilled from Swenlly's Drive because the tenant's own connection was dead/paused at
+        // that moment. FD-1's "never a silent failure" clause, made into a ledger row.
+        : row.note === 'drive_fallback'
+          ? he.drive.fallbackNote
+          : <span className="muted">—</span>),
     },
   ];
 

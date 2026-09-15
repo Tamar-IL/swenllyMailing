@@ -210,6 +210,13 @@ export const feed: Record<string, string> = {
   'broadcast.failed': 'הדיוור "{subject}" נכשל. {n} הודעות לא יצאו.',
   'file.attached': '{who} ביקש את "{fileName}". שלחנו אליו כקובץ מצורף.',
   'file.shared': '{who} ביקש את "{fileName}". שיתפנו איתו בגוגל דרייב.',
+  // Drive connection tier, UX §4.3: the SAME event, when the private-share lane fell back to
+  // Swenlly's Drive because the tenant's own connection was dead/paused at that moment — a
+  // distinct feed `type` (not a `detail` branch) because `feedSentence()` maps one type to one
+  // sentence, never a type plus a condition (`components/narration.tsx`'s own docstring).
+  'file.shared_fallback':
+    '{who} ביקש את "{fileName}". שיתפנו איתו בגוגל דרייב — מהדרייב של Swenlly, כי החיבור שלכם '
+    + 'היה מושהה באותו הרגע.',
   'file.confirm_sent': 'כתובת שאיננו מכירים ביקשה את "{fileName}". שלחנו בקשת אישור לפני שליחה.',
   'file.quarantined': 'בקשה לקובץ נחסמה: לא הצלחנו לאמת שהמייל נשלח באמת מהכתובת שהוצגה.',
   'file.rate_limited': 'בקשה לקובץ נחסמה: יותר מדי בקשות מאותה כתובת בשעה האחרונה.',
@@ -442,7 +449,11 @@ export const composer = {
 export const files = {
   title: 'קבצים',
   upload: 'העלאת קובץ',
-  columns: { name: 'שם הקובץ', size: 'גודל', uploadedAt: 'הועלה ב-', recipients: 'נשלח ל-' },
+  columns: {
+    name: 'שם הקובץ', size: 'גודל', uploadedAt: 'הועלה ב-', recipients: 'נשלח ל-',
+    // Drive connection tier, UX §4.1 — a column gated on `driveEverConnected` (see Files.tsx).
+    driveSource: 'מקור',
+  },
   recipientsCount: { one: 'אדם אחד', two: 'שני אנשים', many: '{n} אנשים' },
   blockTitle: 'הקטע להוספה לדיוור',
   blockCaption: 'זה בדיוק מה שהנמענים יראו — גם אם תוכנת הסינון תסיר הכול חוץ מהטקסט.',
@@ -514,6 +525,175 @@ export const files = {
   // transient error — so no promise of an automatic retry (contrast `readyEmailOnly` below).
   publicLinkOff:
     'הקישור לנמענים עם אינטרנט מסונן כבוי כרגע להגדרה הזו. הבקשה במייל כבר עובדת ותמשיך לעבוד.',
+} as const;
+
+// ---------------------------------------------------------------------------------------------
+// Customer-connected Google Drive (docs/design/18-drive-connection-ux.md) — every sentence below
+// is transcribed VERBATIM from the UX doc, which itself flags the consent-screen quote (§2 note 1)
+// as an unverified approximation pending a live-credential capture — see that doc's §8 concern 1.
+// ---------------------------------------------------------------------------------------------
+
+export const drive = {
+  sectionTitle: 'חיבור Google Drive',
+  statusConnected: 'מחובר',
+  statusReconnectNeeded: 'החיבור הופסק',
+
+  // §2 — before connecting
+  notConnectedIntro:
+    'כרגע כל הקבצים שלכם נשלחים מהדרייב של Swenlly. אפשר לחבר את חשבון ה-Google Drive האישי '
+    + 'שלכם, וכל קובץ שתעלו מרגע החיבור יישותף ישירות מהחשבון שלכם.',
+  notConnectedBenefitsTitle: 'מה זה נותן לכם:',
+  notConnectedBenefit1: 'הקבצים נשארים בבעלותכם, בדרייב שלכם — לא רק אצל Swenlly.',
+  notConnectedBenefit2: 'מכסת השיתופים של גוגל היא שלכם, ולא משותפת עם לקוחות אחרים של Swenlly.',
+  notConnectedScopeIntro:
+    'מה Swenlly תוכל לגעת בו, במילים של גוגל עצמה (המסך הבא, ולא אנחנו, יציג את הניסוח המדויק — '
+    + 'זו הצגה מקורבת שלו):',
+  notConnectedScopeQuote: 'צפייה, עריכה, יצירה ומחיקה רק בקבצים הספציפיים שתעלו דרך Swenlly.',
+  // §2 note 1 — the caveat that MUST render alongside the quote above, never the polished
+  // sentence alone, until an operator pastes the real, live consent-screen wording.
+  notConnectedScopeCaveat: '(ניסוח מקורב שלנו — טרם אומת מול מסך ההסכמה החי של גוגל)',
+  notConnectedScopeExplain:
+    'זה אומר ש-Swenlly לא רואה, לא נוגעת ולא ניגשת לשום קובץ אחר בדרייב שלכם — לא התמונות שלכם, '
+    + 'לא המסמכים שלכם, שום דבר חוץ ממה שאתם מעלים כאן.',
+  notConnectedUnchanged:
+    'מה שלא משתנה: הנמענים לא רואים שום הבדל — אותה הודעה, אותם שני כפתורים. שום דבר לא נמחק '
+    + 'מהדרייב של Swenlly; קבצים שכבר שותפו ממשיכים לעבוד בדיוק כמו היום.',
+  notConnectedRedirectNote:
+    'לחיצה על הכפתור תעביר אתכם למסך ההתחברות של Google. ייתכן שתתבקשו להזין את הסיסמה שלכם, '
+    + 'בדיוק כמו בכל כניסה לחשבון Google. אם החשבון שלכם בעברית, גם המסך של גוגל יופיע בעברית.',
+
+  // Google's own required Hebrew localization of "Sign in with Google" (§2 note 3) — house style
+  // never touches this string, and it never renders without the official branded asset beside it.
+  connectButtonLabel: 'התחברות עם Google',
+  connectFailed: 'לא הצלחנו להתחיל את ההתחברות ל-Google. נסו שוב בעוד רגע.',
+  // The UX doc's master list names this state (§2.3, "OAuth return — success toast/banner") but
+  // drafts no exact sentence for it, unlike every denial/error state below — a tasteful default.
+  connectedSuccess: 'התחברתם בהצלחה. קבצים חדשים יישלחו מעכשיו מהחשבון שלכם.',
+
+  accountTypeDisclosureLabel: 'עוד פרטים לחשבון עסקי',
+  accountTypeDisclosureClose: 'סגירה',
+  // §3.1 — the exact sentence, verbatim, in both its framings (workspace / personal).
+  accountTypeWorkspace:
+    'חשבון עסקי של Google (Workspace): ייתכן שמנהל המערכת אצלכם צריך לאשר מראש שיתוף עם אנשים '
+    + 'שאין להם חשבון Google. אם זה לא מאושר, נשלח את הקובץ במקום זאת מהדרייב של Swenlly, כדי שאף '
+    + 'אחד לא יישאר בלי קובץ.',
+  accountTypePersonal:
+    'חשבון אישי (Gmail): נמענים בלי חשבון Google יוכלו לפתוח קובץ ששותף אליהם אחרי הזנת קוד בן '
+    + 'שש ספרות שגוגל שולחת אליהם.',
+
+  // §3 — connected
+  connectedTo: 'מחוברים לחשבון:',
+  connectedAtLabel: 'חובר ב-{when}',
+  connectedBody:
+    'מעכשיו כל קובץ שתעלו נשלח ומשותף מהחשבון הזה, לא מהדרייב של Swenlly. קבצים שהעליתם לפני '
+    + 'החיבור נשארים בדיוק איפה שהם — לא הועברו לשום מקום.',
+  quotaExplain:
+    'מכסת השיתופים: המכסה של גוגל היא שלכם, לא משותפת עם אף לקוח אחר של Swenlly. אם קובץ יגיע '
+    + 'למכסה, ניצור עותק חדש אוטומטית באותו האופן שקורה היום — הנמענים לא ירגישו בכלום.',
+  // Architecture §4 / UX §8 concern 3: convergence, never a migration claim.
+  filesStillCentral: {
+    one: 'קובץ אחד עדיין נשלח מהדרייב של Swenlly — הוא יעבור לחשבון שלכם בפעם הבאה שהוא יישלח מחדש.',
+    two: 'שני קבצים עדיין נשלחים מהדרייב של Swenlly — הם יעברו לחשבון שלכם בפעם הבאה שהם יישלחו מחדש.',
+    many: '{n} קבצים עדיין נשלחים מהדרייב של Swenlly — הם יעברו לחשבון שלכם בפעם הבאה שהם יישלחו מחדש.',
+  },
+  filesStillCentralNone: 'כל הקבצים הפעילים שלכם כבר נשלחים מהחשבון שלכם.',
+
+  disconnectAction: 'ניתוק החיבור',
+  swapAction: 'חיבור לחשבון Google אחר',
+
+  // §3.2 — disconnect confirmation
+  disconnectTitle: 'ניתוק החיבור לגוגל דרייב?',
+  disconnectBody1: 'קבצים שכבר שותפו מהחשבון הזה ימשיכו לעבוד בדיוק כמו היום — שום גישה לא תיחסם.',
+  disconnectBody2: 'קבצים חדשים שתעלו מעכשיו יישלחו וישותפו מהדרייב של Swenlly, כמו לפני החיבור.',
+  disconnectConfirm: 'ניתוק החיבור',
+  disconnectCancel: 'ביטול',
+  disconnected: 'החיבור נותק. קבצים חדשים יישלחו מהדרייב של Swenlly.',
+  disconnectFailed: 'לא הצלחנו לנתק את החיבור. נסו שוב בעוד רגע.',
+
+  // §3.3 point 3 — the dead-token variant: same shape, past-continuing tense per the doc's note.
+  finalDisconnectTitle: 'ניתוק סופי?',
+  finalDisconnectBody1: 'קבצים שכבר שותפו מהחשבון הזה ממשיכים לעבוד בדיוק כמו היום — שום גישה לא נחסמת.',
+  finalDisconnectBody2: 'קבצים חדשים שתעלו יישלחו וישותפו מהדרייב של Swenlly, כמו לפני החיבור.',
+  finalDisconnectConfirm: 'ניתוק סופי',
+  finalDisconnectAction: 'ניתוק סופי',
+
+  // §6.6 — second-account swap confirmation
+  swapTitle: 'לחבר חשבון Google אחר?',
+  swapBody:
+    'זה יחליף את החשבון המחובר כרגע ({email}). קבצים שכבר שותפו מהחשבון הקודם ימשיכו לעבוד. '
+    + 'קבצים חדשים יישותפו מהחשבון החדש.',
+  swapConfirm: 'המשך להתחברות',
+  swapCancel: 'ביטול',
+
+  // §3.3 — reconnect needed (Settings)
+  reconnectBody:
+    'Google הפסיקה את החיבור לחשבון {email}. הקבצים שלכם עדיין מגיעים — מהדרייב של Swenlly — '
+    + 'עד שתתחברו מחדש. שום קובץ לא הפסיק להישלח.',
+  reconnectAction: 'חיבור מחדש',
+
+  // §3.3 point 4 — Home action-strip card (one row added to 11-ux-flows §2.1B's table)
+  homeReconnectText:
+    'Google הפסיקה את החיבור לדרייב שלכם. הקבצים ממשיכים להישלח — מהדרייב של Swenlly.',
+  homeReconnectAction: 'חיבור מחדש',
+
+  // §6.1 — consent denied
+  oauthDenied:
+    'לא התחברתם ל-Google. שום דבר לא השתנה — קבצים ימשיכו להישלח מהדרייב של Swenlly, בדיוק כמו '
+    + 'היום.',
+  oauthRetry: 'ניסיון נוסף',
+
+  // §6.2 — partial consent (email scope declined)
+  oauthPartialConsent:
+    'התחברתם ל-Google, אבל לא אישרתם לנו לראות את כתובת המייל שלכם. זה בסדר — הקבצים כן יישלחו '
+    + 'מהחשבון הזה. פשוט לא נוכל להציג כאן לאיזו כתובת הם מחוברים.',
+  oauthPartialConsentConnected: 'מחוברים לחשבון Google (כתובת לא ידועה לנו)',
+
+  // §6.3 — popup/redirect blocked
+  oauthBlocked: 'ההתחברות ל-Google נחסמה על ידי הדפדפן.',
+  oauthBlockedRetry: 'פתיחה שוב',
+  oauthBlockedHelp:
+    'אם זה חוזר על עצמו: בדקו שהדפדפן לא חוסם חלונות קופצים לאתר הזה, או נסו מדפדפן אחר.',
+
+  // Table §1.6 — scope refused / generic error
+  oauthScopeRefused: 'צריך את ההרשאה ליצירת קבצים בדרייב כדי להפעיל את התכונה.',
+  oauthError: 'החיבור נכשל.',
+
+  // §6.7 — Workspace admin blocked third-party apps, incl. the IT-admin paste block
+  adminBlockedTitle:
+    'מנהל ה-Google Workspace של הארגון שלכם חסם חיבור של אפליקציות חיצוניות כמו Swenlly. הקבצים '
+    + 'ימשיכו להישלח מהדרייב של Swenlly, בדיוק כמו היום — אין כאן שום דבר שדורש טיפול דחוף.',
+  adminBlockedAsk:
+    'אם תרצו לחבר את הדרייב העסקי שלכם, יש לבקש מהמנהל אצלכם לאשר את Swenlly. אפשר להעביר לו את '
+    + 'הפרטים הבאים:',
+  adminBlockCopy: 'העתקת הפרטים',
+  adminBlockCardTitle: 'בקשה לאישור אפליקציה ב-Google Workspace',
+  adminBlockAppNameLabel: 'שם האפליקציה:',
+  adminBlockAppName: 'Swenlly',
+  adminBlockScopeLabel: 'ההרשאה המבוקשת:',
+  adminBlockScope: 'גישה רק לקבצים שהמשתמש מעלה דרך Swenlly (Google Drive — drive.file)',
+  adminBlockPathLabel: 'לאישור:',
+  // §7 note 3: the exact console path must be verified against Google's LIVE console before
+  // launch — same "verify before it ships" caveat class as the consent-screen quote above.
+  adminBlockPath:
+    'מסוף הניהול של Google Workspace ← אבטחה ← בקרת גישה של API ← אפליקציות מורשות של צד שלישי',
+
+  // §4.1 — Files list drive-source badge (closed two-value set, never a third)
+  badgeCustomer: 'מהדרייב שלכם',
+  badgeCentral: 'מדרייב Swenlly',
+
+  // §4.3 — the fallback-delivery ledger note (the Home feed's own variant sentence lives in the
+  // `feed` table above, as `'file.shared_fallback'`, per `feedSentence()`'s one-type-one-sentence
+  // rule).
+  fallbackNote: 'נשלח מדרייב Swenlly (החיבור היה מושהה)',
+
+  // §6.5 — storage quota exhausted (distinct from the copy-rotation share-cap trigger — UX §8
+  // concern 4: the two must never share one copy path, or the owner gets the wrong remedy)
+  quotaExhaustedBody:
+    'הקובץ לא הועלה לדרייב שלכם — אין שם מקום פנוי. הקובץ הועלה לדרייב של Swenlly במקום, וההעלאה '
+    + 'הצליחה כרגיל. הנמענים לא מרגישים בכלום.',
+  quotaExhaustedHelp:
+    'לפינוי מקום: היכנסו לחשבון ה-Google Drive שלכם ומחקו קבצים ישנים, או שדרגו את האחסון אצל '
+    + 'גוגל.',
 } as const;
 
 // ---------------------------------------------------------------------------------------------

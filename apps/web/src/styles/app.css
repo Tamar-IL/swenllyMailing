@@ -754,6 +754,104 @@
 .tech-strip summary{ cursor:pointer; font-size:var(--fs-300); color:var(--text-secondary); }
 .tech-strip[open] summary{ margin-block-end:var(--sp-3); }
 
+/* ============================================================
+   Drive connection tier (docs/design/18-drive-connection-ux.md)
+   ============================================================ */
+
+.drive-card{ display:flex; flex-direction:column; gap:var(--sp-4); max-inline-size:var(--measure-prose); }
+.drive-card__label{ font-size:var(--fs-200); font-weight:var(--fw-semibold); color:var(--text-secondary);
+  margin:0 0 var(--sp-2); }
+.drive-card__fact{ font-weight:var(--fw-semibold); }
+.drive-benefit-list{ margin:0; padding:0; list-style:none; display:flex; flex-direction:column;
+  gap:var(--sp-1); font-size:var(--fs-300); }
+
+/* The consent-screen paraphrase (§2 note 1) — the caveat is part of the SAME element, never a
+   dismissible aside, so it cannot be "cleaned up" away from the quote it qualifies. */
+.drive-scope-quote{
+  margin:var(--sp-2) 0; padding-inline-start:var(--sp-4);
+  border-inline-start:3px solid var(--border-strong);
+  font-size:var(--fs-300); color:var(--text-secondary); display:flex; flex-direction:column; gap:4px;
+}
+.drive-scope-quote__caveat{ font-size:var(--fs-200); color:var(--text-muted); }
+
+.drive-connect-action{ display:flex; }
+.drive-account-note{ font-size:var(--fs-300); color:var(--text-secondary);
+  max-inline-size:var(--measure-prose); margin:0; }
+
+/* A settings-screen tag, next to the section title — its own class family, deliberately NOT
+   `.chip`/`.chip--*` (that vocabulary is the closed, legally-meaningful consent set). */
+.drive-status-tag{
+  display:inline-flex; align-items:center; gap:6px;
+  font-size:var(--fs-200); font-weight:var(--fw-semibold);
+}
+.drive-status-tag--connected{ color:var(--c-success); }
+.drive-status-tag--reconnect{ color:var(--c-warning); }
+
+.drive-connected-head{ display:flex; flex-direction:column; gap:var(--sp-1); }
+.drive-connected-head__row{ display:flex; align-items:center; gap:var(--sp-2); flex-wrap:wrap; }
+.drive-connected-head__date{ font-size:var(--fs-200); color:var(--text-secondary); }
+.drive-connected-actions{ display:flex; align-items:center; gap:var(--sp-3); flex-wrap:wrap; }
+
+/* The reconnect-needed card (§3.3) — `--c-warning` family, its OWN glyph (never BOUNCED's
+   triangle or QUARANTINED's shield — UX §3.3 note 2: "reusing them would visually claim this is
+   the same KIND of event, which it is not"). */
+.drive-card--reconnect{
+  background:var(--c-warning-tint); border:1px solid var(--c-warning-border);
+  border-radius:var(--radius-md); padding:var(--sp-5);
+}
+
+/* The Home action-strip card reuses `.action-card`'s shape with its own accent colour — a
+   graceful degradation, not a failure, so it is neither `--danger` (bounces, broadcast failures)
+   nor the bare default warning used for the generic cards; it shares the warning FAMILY the
+   reconnect card above uses, for the same state read in two places. */
+.action-card--drive{ border-inline-start-color:var(--c-warning-border); }
+
+.drive-oauth-notice{ display:flex; align-items:center; gap:var(--sp-3); flex-wrap:wrap; }
+
+/* The IT-admin paste block (§6.7) — same `.paste-block` family as the two-button block, with
+   `unicode-bidi: plaintext` (inherited from `.paste-block` itself) so an admin can copy-paste it
+   into an English console without a stray RLM character riding along (§7 note 3). */
+.drive-admin-block-wrap{ display:flex; flex-direction:column; gap:var(--sp-2);
+  max-inline-size:var(--measure-prose); }
+.drive-admin-block{ font-size:var(--fs-300); }
+
+/* The drive-source badge (§4.1) — a small NEUTRAL chip, deliberately not `.chip`/`.chip--*`: it
+   carries no legal or consent weight and must not borrow that vocabulary's visual authority. */
+.drive-badge{
+  display:inline-flex; align-items:center; gap:4px;
+  block-size:18px; padding-inline:6px; border-radius:var(--radius-sm);
+  background:var(--bg-sunken); border:1px solid var(--border-subtle);
+  color:var(--text-secondary); font-size:var(--fs-100); font-weight:var(--fw-semibold);
+  white-space:nowrap;
+}
+
+/* ---------- Google sign-in button ---------------------------------------------------------
+   Google's own branded-button spec, not this product's `--btn`/`--radius-*` system: the shape,
+   ground and border are governed by Google's brand terms for this ONE control, carved out on
+   purpose (this file's `.google-signin-btn*` rules are the only place a literal colour or a
+   literal radius outside the token file is intentional). Light-theme values are Google's
+   documented "light" button; the dark-theme override below is Google's documented "dark" button,
+   not this app's own dark palette — both are best-effort reproductions pending the live-asset
+   verification named in `components/drive.tsx`'s own header. ------------------------------- */
+
+.google-signin-btn{
+  display:inline-flex; align-items:center; gap:10px;
+  block-size:40px; padding-inline:12px;
+  background:#FFFFFF; color:#1F1F1F;
+  border:1px solid #747775; border-radius:4px;
+  font-family:var(--font-ui); font-size:14px; font-weight:var(--fw-semibold);
+  cursor:pointer;
+}
+.google-signin-btn:hover{ background:#F8F9FA; }
+.google-signin-btn:disabled{ opacity:.6; cursor:not-allowed; }
+.google-signin-btn__icon{ display:inline-flex; flex:0 0 auto; }
+:root:not([data-theme="light"]) .google-signin-btn,
+[data-theme="dark"] .google-signin-btn{
+  background:#131314; color:#E3E3E3; border-color:#8E918F;
+}
+:root:not([data-theme="light"]) .google-signin-btn:hover,
+[data-theme="dark"] .google-signin-btn:hover{ background:#1E1F20; }
+
 /* ---------- composer --------------------------------------------------------------------- */
 
 .composer{ display:grid; grid-template-columns:1fr 1fr; gap:var(--sp-6); align-items:start; }

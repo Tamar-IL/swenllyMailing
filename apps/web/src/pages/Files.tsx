@@ -25,10 +25,11 @@ import { Button, EmptyState, ErrorState, Loading } from '../components/primitive
 import { DataTable, type Column } from '../components/data.tsx';
 import { ScreenHeader } from '../components/status.tsx';
 import { StepNarration, type NarrationStep } from '../components/narration.tsx';
+import { DriveSourceBadge, shouldShowDriveSourceBadge } from '../components/drive.tsx';
 import { IconUpload } from '../components/icons.tsx';
 import * as he from '../i18n/he.ts';
 import { formatBytes, formatDateTime, plural } from '../lib/format.ts';
-import { uploadFile, type FileSummary, type UploadResult } from '../lib/api.ts';
+import { uploadFile, type FilesListResponse, type FileSummary, type UploadResult } from '../lib/api.ts';
 import { useQuery } from '../lib/hooks.tsx';
 
 type UploadState =
@@ -38,7 +39,7 @@ type UploadState =
   | { phase: 'error' };
 
 export function FilesScreen() {
-  const list = useQuery<{ files: FileSummary[] }>('/api/files');
+  const list = useQuery<FilesListResponse>('/api/files');
   const [upload, setUpload] = useState<UploadState>({ phase: 'idle' });
   const [dragOver, setDragOver] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -61,6 +62,10 @@ export function FilesScreen() {
     if (file) void startUpload(file);
   };
 
+  // UX §4.1's whole gating rule: the badge column exists at all only for a tenant that has ever
+  // connected a Drive account — a tenant who has never touched the feature sees no new column.
+  const showDriveBadge = shouldShowDriveSourceBadge(list.data?.driveEverConnected);
+
   const columns: Column<FileSummary>[] = [
     {
       key: 'name', header: he.files.columns.name, primary: true, stackedAs: 'headline',
@@ -73,6 +78,13 @@ export function FilesScreen() {
         </Link>
       ),
     },
+    ...(showDriveBadge ? [{
+      // Same shape as `Subscribers.tsx`'s status column: a real header on desktop, `beneath` the
+      // filename headline on the phone stacked list (UX §7 note 2) — never a truncated column,
+      // per the badge's own closed-set rule ("the word is never omitted").
+      key: 'driveSource', header: he.files.columns.driveSource, stackedAs: 'beneath' as const,
+      cell: (row: FileSummary) => (row.driveSource ? <DriveSourceBadge source={row.driveSource} /> : null),
+    }] : []),
     {
       key: 'size', header: he.files.columns.size,
       cell: (row) => <span className="num">{formatBytes(row.sizeBytes)}</span>,

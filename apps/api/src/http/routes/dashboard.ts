@@ -57,6 +57,10 @@ import {
   BroadcastGateError, acknowledgeWarnings, cancelBroadcast, createDraft, findBroadcast,
   runLint, scheduleSend, updateDraft,
 } from '../../domain/broadcast/compose.ts';
+import {
+  disconnect as disconnectDrive, handleCallback, readStatus as readDriveStatus, startConnect,
+} from '../../domain/integrations/driveConnect.ts';
+import { hasEverConnectedDrive } from '../../db/repositories/storageAccounts.ts';
 
 /**
  * `updateDraft`/`scheduleSend`/`cancelBroadcast` throw a `BroadcastGateError` only for a state
@@ -462,6 +466,9 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
         bytesQuota: ctx.deps.config.limits.uploadQuotaBytesPerTenant,
         fileCountLimit: ctx.deps.config.limits.uploadMaxFilesPerTenant,
       }),
+      // Drive connection tier / UX §4.1: gates the drive-source badge — a tenant that has never
+      // connected sees no new UI anywhere in Files.
+      driveEverConnected: await hasEverConnectedDrive(tx, ctx.principal.tenantId),
     })),
   },
 
@@ -546,7 +553,10 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
         const file = await readFileDetail(
           tx, id, ctx.principal.tenantSlug, ctx.deps.config.platformMailDomain);
         if (!file) throw notFound('file');
-        return { file, summary: await readFileLedgerSummary(tx, id) };
+        return {
+          file, summary: await readFileLedgerSummary(tx, id),
+          driveEverConnected: await hasEverConnectedDrive(tx, ctx.principal.tenantId),
+        };
       });
     },
   },
@@ -825,5 +835,72 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
         platformMailDomain: ctx.deps.config.platformMailDomain, armedAt, now: ctx.now,
       });
     }),
+  },
+
+  // -------------------------------------------------------------------------------------------
+  // Customer-connected Google Drive (`docs/design/17-…md` §1.2, UX §2/§3).
+  // GOOGLE_CONNECT_ENABLED=false (the default) 404s all four — security review #11 — rather than
+  // returning a 200 body that says the feature is off, per the orchestrator's contract
+  // reconciliation: a disabled feature must look, to a client, exactly like a route that does not
+  // exist, not like one that exists and reports itself off.
+  // -------------------------------------------------------------------------------------------
+  {
+    method: 'GET', url: '/api/integrations/drive', auth: 'session',
+    handler: async (ctx) => {
+      if (!ctx.deps.config.driveConnect.enabled) throw notFound('route');
+      return ctx.tenant((tx) => readDriveStatus(tx, ctx.principal.tenantId, ctx.now));
+    },
+  },
+
+  {
+    method: 'POST', url: '/api/integrations/drive/connect', auth: 'session',
+    handler: async (ctx) => {
+      if (!ctx.deps.config.driveConnect.enabled || !ctx.deps.driveConnect) throw notFound('route');
+      const result = await startConnect(ctx.deps.driveConnect, {
+        tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id,
+        sessionKey: ctx.principal.sessionKey,
+      });
+      return { authorizeUrl: result.authorizeUrl, expiresAt: result.expiresAt.toISOString() };
+    },
+  },
+
+  /**
+   * Google's own redirect target — a top-level cross-site GET navigation (`SameSite=Lax` still
+   * carries the session cookie; `state` alone carries the CSRF burden here, per the kernel's own
+   * `checkCsrf` comment). Always replies 303 to a FIXED internal path with no data from the
+   * request threaded into it beyond the closed `outcome` enum (security review #2: no open
+   * redirect, ever) — orchestrator contract: `/settings?drive=<outcome>`.
+   */
+  {
+    method: 'GET', url: '/api/integrations/drive/callback', auth: 'session',
+    handler: async (ctx) => {
+      const target = (outcome: string) => {
+        ctx.reply.code(303).header('location', `/settings?drive=${outcome}`);
+        return { ok: true };
+      };
+      if (!ctx.deps.config.driveConnect.enabled || !ctx.deps.driveConnect) return target('error');
+      const result = await handleCallback(ctx.deps.driveConnect, {
+        tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id,
+        sessionKey: ctx.principal.sessionKey,
+        code: one(ctx.query['code']), state: one(ctx.query['state']), error: one(ctx.query['error']),
+      });
+      if (result.kind === 'connected') return target('connected');
+      if (result.kind === 'access_denied') return target('access_denied');
+      if (result.kind === 'scope_refused') return target('scope_refused');
+      if (result.kind === 'admin_blocked') return target('admin_blocked');
+      return target('error');
+    },
+  },
+
+  {
+    method: 'POST', url: '/api/integrations/drive/disconnect', auth: 'session',
+    handler: async (ctx) => {
+      if (!ctx.deps.config.driveConnect.enabled || !ctx.deps.driveConnect) throw notFound('route');
+      const result = await disconnectDrive(ctx.deps.driveConnect, {
+        tenantId: ctx.principal.tenantId, actorUserId: ctx.principal.user.id,
+      });
+      if (!result.ok) throw new HttpError(409, 'not_connected', 'no Drive account is connected');
+      return { ok: true };
+    },
   },
 ];

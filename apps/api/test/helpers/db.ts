@@ -116,7 +116,13 @@ export async function createTestDatabase(label: string): Promise<{
   await admin.query(`CREATE DATABASE "${database}" TEMPLATE "${TEMPLATE}"`);
   await endOrDestroy(admin, `admin client creating ${database}`);
 
-  const db = createDb({ appUrl: url('swenlly_app', database), systemUrl: url('swenlly_system', database) });
+  const db = createDb({
+    appUrl: url('swenlly_app', database), systemUrl: url('swenlly_system', database),
+    // Present unconditionally: this codebase's own template db carries the swenlly_secrets role
+    // (§2.3) whenever the drive-connect migrations have been applied, and a Db handed to a test
+    // that never calls withSecrets() pays nothing for a pool that is never checked out from.
+    secretsUrl: url('swenlly_secrets', database),
+  });
   const owner = new pg.Client({ connectionString: url('swenlly_owner', database) });
   await owner.connect();
 

@@ -73,7 +73,10 @@ export type AlertClass =
   | 'provider.permanent_error'
   | 'canary.failed'
   | 'jobs.reaper_reclaimed'
-  | 'worker.healthz_db_failure';
+  | 'worker.healthz_db_failure'
+  // Drive connection tier (architecture §2.5/§3.4).
+  | 'integration.drive_unavailable'   // a delivery fell back off a customer's dead/absent Drive
+  | 'integration.revoke_failed';      // disconnect's revoke-at-Google retry budget exhausted
 
 export type AlertSpec = {
   class: AlertClass;

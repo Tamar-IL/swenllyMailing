@@ -1,4 +1,5 @@
--- db/roles/roles.sql — the three database roles of architecture §5.
+-- db/roles/roles.sql — the FOUR database roles of architecture §5 (amended by
+-- `docs/design/17-drive-connection-architecture.md` §2.3 from three to four).
 -- Run as the cluster superuser by scripts/db-up.sh. Idempotent: the CREATEs are guarded and the
 -- ALTERs re-assert the security-relevant attributes on every run, so a role that was tampered
 -- with is repaired rather than silently trusted.
@@ -8,9 +9,16 @@
 --   swenlly_system  the PRE-TENANT-RESOLUTION stage and the queue. Holds GRANTs only on the
 --                   system tables (db/policies/rls.sql). It cannot read subscribers, files,
 --                   consent_records, broadcasts… — not by policy, by GRANT.
+--   swenlly_secrets the token VAULT only (`storage_account_secrets`, plus identity-column reads
+--                   on `storage_accounts` — db/policies/rls.sql). Neither `swenlly_app` nor
+--                   `swenlly_system` holds any grant on the vault at all: the blast radius of a
+--                   bug on the tenant path or the pre-auth ingest path does not include a
+--                   customer's Google refresh token. `db/pool.ts`'s `withSecrets` is its only
+--                   caller — a plain read/write on a global table, not a tenant transaction.
 --
--- NOBYPASSRLS on app and system is the load-bearing attribute: a role with BYPASSRLS would make
--- every policy in db/policies/rls.sql decorative. apps/api/test/arch/rls.test.ts asserts it.
+-- NOBYPASSRLS on app, system and secrets is the load-bearing attribute: a role with BYPASSRLS
+-- would make every policy in db/policies/rls.sql decorative. apps/api/test/arch/rls.test.ts
+-- asserts it for all four.
 
 DO $$
 BEGIN
@@ -23,14 +31,18 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'swenlly_system') THEN
     CREATE ROLE swenlly_system LOGIN;
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'swenlly_secrets') THEN
+    CREATE ROLE swenlly_secrets LOGIN;
+  END IF;
 END
 $$;
 
 -- CREATEDB on the owner is what lets the test harness do
 -- `CREATE DATABASE swenlly_test_<n> TEMPLATE swenlly_test_template` without a superuser.
-ALTER ROLE swenlly_owner  NOSUPERUSER NOBYPASSRLS NOCREATEROLE CREATEDB;
-ALTER ROLE swenlly_app    NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB;
-ALTER ROLE swenlly_system NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB;
+ALTER ROLE swenlly_owner   NOSUPERUSER NOBYPASSRLS NOCREATEROLE CREATEDB;
+ALTER ROLE swenlly_app     NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB;
+ALTER ROLE swenlly_system  NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB;
+ALTER ROLE swenlly_secrets NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB;
 
 -- Code review M1's `pg_signal_backend` grant (test-harness teardown needs to terminate another
 -- role's backend before `DROP DATABASE ... WITH (FORCE)`) used to live HERE, applied to every
@@ -46,5 +58,6 @@ ALTER ROLE swenlly_system NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB;
 -- reasoning.
 
 -- Belt and braces: a statement that forgets SET LOCAL should fail fast, not hang.
-ALTER ROLE swenlly_app    SET statement_timeout = '30s';
-ALTER ROLE swenlly_system SET statement_timeout = '30s';
+ALTER ROLE swenlly_app     SET statement_timeout = '30s';
+ALTER ROLE swenlly_system  SET statement_timeout = '30s';
+ALTER ROLE swenlly_secrets SET statement_timeout = '30s';

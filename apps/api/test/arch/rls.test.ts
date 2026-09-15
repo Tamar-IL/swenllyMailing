@@ -39,7 +39,11 @@ describe('arch: row-level security coverage', () => {
         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname='tenant_id' AND NOT a.attisdropped
        WHERE n.nspname='public' AND c.relkind IN ('r','p')`)).rows;
-    assert.ok(rows.length >= 14, `expected the tenant-scoped tables to exist, found ${rows.length}`);
+    // Drive connection tier (docs/design/17-…md §2.1/§2.3): the floor rises from 14 to 17 —
+    // oauth_authorizations, storage_account_secrets (both tenant_id NOT NULL) and storage_accounts
+    // itself (tenant_id NULLABLE, but the column now exists, so pg_attribute picks it up too).
+    // Raised DELIBERATELY, per CLAUDE.md §3 / the build's own D0 phase note — not absorbed quietly.
+    assert.ok(rows.length >= 17, `expected the tenant-scoped tables to exist, found ${rows.length}`);
     const bad = rows.filter((r) => !r.enabled || !r.forced);
     assert.deepEqual(bad, [], `tables with tenant_id but without ENABLE+FORCE ROW LEVEL SECURITY: ` +
       bad.map((b) => b.table_name).join(', '));
@@ -98,14 +102,78 @@ describe('arch: row-level security coverage', () => {
       + "be 'owner', not just any existing membership");
   });
 
-  it('swenlly_app and swenlly_system are NOSUPERUSER and NOBYPASSRLS', async () => {
+  it('all FOUR roles exist and are NOSUPERUSER and NOBYPASSRLS (architecture §5, amended by ' +
+     'docs/design/17-…md §2.3 from three roles to four)', async () => {
     const roles = (await db.query<{ rolname: string; rolsuper: boolean; rolbypassrls: boolean }>(`
       SELECT rolname, rolsuper, rolbypassrls FROM pg_roles
-       WHERE rolname IN ('swenlly_app','swenlly_system','swenlly_owner')`)).rows;
-    assert.equal(roles.length, 3, 'the three roles of §5 must exist');
+       WHERE rolname IN ('swenlly_app','swenlly_system','swenlly_owner','swenlly_secrets')`)).rows;
+    assert.equal(roles.length, 4, 'the FOUR roles of §5/§2.3 must exist');
     for (const r of roles) {
       assert.equal(r.rolsuper, false, `${r.rolname} must not be a superuser`);
       assert.equal(r.rolbypassrls, false, `${r.rolname} must not have BYPASSRLS — it would make every policy decorative`);
+    }
+  });
+
+  it('the token vault (storage_account_secrets): swenlly_app and swenlly_system hold NO ' +
+     'privilege at all; swenlly_secrets holds exactly what it needs (architecture §2.3)', async () => {
+    for (const role of ['swenlly_app', 'swenlly_system']) {
+      for (const priv of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) {
+        const r = (await db.query(
+          `SELECT has_table_privilege($1,'storage_account_secrets',$2) AS ok`, [role, priv]))
+          .rows[0] as { ok: boolean };
+        assert.equal(r.ok, false, `${role} must hold no ${priv} on storage_account_secrets — the vault's second lock`);
+      }
+    }
+    for (const priv of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) {
+      const r = (await db.query(
+        `SELECT has_table_privilege('swenlly_secrets','storage_account_secrets',$1) AS ok`, [priv]))
+        .rows[0] as { ok: boolean };
+      assert.equal(r.ok, true, `swenlly_secrets must hold ${priv} on storage_account_secrets`);
+    }
+    // swenlly_secrets gets only the IDENTITY columns of storage_accounts, never credential_ref,
+    // granted_scopes, account_email or the error/timestamp columns.
+    const forbidden = ['credential_ref', 'granted_scopes', 'account_email', 'last_error_code', 'notes'];
+    for (const col of forbidden) {
+      const r = (await db.query(
+        `SELECT has_column_privilege('swenlly_secrets','storage_accounts',$1,'SELECT') AS ok`, [col]))
+        .rows[0] as { ok: boolean };
+      assert.equal(r.ok, false, `swenlly_secrets must not be able to read storage_accounts.${col}`);
+    }
+    const r = (await db.query(
+      `SELECT has_column_privilege('swenlly_secrets','storage_accounts','tenant_id','SELECT') AS ok`))
+      .rows[0] as { ok: boolean };
+    assert.equal(r.ok, true, 'swenlly_secrets must be able to read storage_accounts.tenant_id (an identity column)');
+  });
+
+  it('storage_accounts: swenlly_app gets column-level UPDATE only — never kind/provider/' +
+     'credential_ref/tenant_id (security review #10)', async () => {
+    for (const col of ['kind', 'provider', 'credential_ref', 'tenant_id']) {
+      const r = (await db.query(
+        `SELECT has_column_privilege('swenlly_app','storage_accounts',$1,'UPDATE') AS ok`, [col]))
+        .rows[0] as { ok: boolean };
+      assert.equal(r.ok, false, `swenlly_app must not be able to UPDATE storage_accounts.${col}`);
+    }
+    const r = (await db.query(
+      `SELECT has_column_privilege('swenlly_app','storage_accounts','status','UPDATE') AS ok`))
+      .rows[0] as { ok: boolean };
+    assert.equal(r.ok, true, 'swenlly_app must be able to UPDATE storage_accounts.status (a lifecycle column)');
+  });
+
+  it('storage_accounts: swenlly_system sees only PLATFORM rows (tenant_id IS NULL) — a ' +
+     'customer_drive row is invisible to the pre-auth ingest path', async () => {
+    const p = (await db.query(
+      `SELECT qual FROM pg_policies WHERE tablename='storage_accounts' AND policyname='system_access'`))
+      .rows[0] as { qual: string } | undefined;
+    assert.ok(p, 'storage_accounts must carry a system_access policy');
+    assert.match(p!.qual, /tenant_id IS NULL/, 'system_access must be scoped to tenant_id IS NULL, not USING(true)');
+  });
+
+  it('oauth_authorizations carries no swenlly_system grant at all', async () => {
+    for (const priv of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) {
+      const r = (await db.query(
+        `SELECT has_table_privilege('swenlly_system','oauth_authorizations',$1) AS ok`, [priv]))
+        .rows[0] as { ok: boolean };
+      assert.equal(r.ok, false, `swenlly_system must hold no ${priv} on oauth_authorizations`);
     }
   });
 

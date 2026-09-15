@@ -66,6 +66,7 @@ export function laneSettingsFor(tenant: TenantRow, defaults: {
     privateShareEnabled: tenant.lanePrivateShareEnabled,
     attachmentEnabled: tenant.laneAttachmentEnabled,
     attachmentMaxBytes: tenant.attachmentMaxBytes ?? defaults.attachmentMaxBytes,
+    fileStorage: tenant.fileStorage,
   };
 }
 
@@ -181,11 +182,18 @@ async function complete(
         },
       }, { idempotencyKey: `file_deliver:${request.id}` });
     } else {
+      // UX §5.2's connected-owner variant: `ownerDriveEmail`, a THIRD field alongside the
+      // existing label/url shape (`11-ux-flows.md §3.3`'s own note to backend-engineer) — unset
+      // for the central/degraded-fallback case, and the template branch simply does not render.
+      const ownerDriveEmail = result.detail?.['ownerDriveEmail'];
       await enqueueMail(tx, deps.queue, {
         templateId: 'file_delivery_private_share', to: recipient, tenantId: tenant.id,
         replyTo: { kind: 'file', token: await requestTokenFor(tx, tenant.id, request.id) },
         at: at.toISOString(),
-        params: { fileName: file.name, fileSize: formatFileSize(file.sizeBytes), recipientEmail: recipient },
+        params: {
+          fileName: file.name, fileSize: formatFileSize(file.sizeBytes), recipientEmail: recipient,
+          ...(typeof ownerDriveEmail === 'string' ? { ownerDriveEmail } : {}),
+        },
       }, { idempotencyKey: `file_deliver:${request.id}` });
     }
   });

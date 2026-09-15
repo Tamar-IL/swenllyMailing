@@ -31,6 +31,7 @@ import type { Ports } from '../ports/types.ts';
 import type { LaneRegistry } from '../domain/delivery/lanes.ts';
 import type { ComposeConfig } from '../domain/broadcast/compose.ts';
 import type { PipelineDeps } from '../domain/inbound/pipeline.ts';
+import type { DriveConnectDeps } from '../domain/integrations/driveConnect.ts';
 import { AppError } from '../lib/errors.ts';
 import { resolveSession, type AuthPrincipal } from '../domain/auth/identity.ts';
 import { sessionKey as hashSession } from '../lib/secrets.ts';
@@ -70,6 +71,13 @@ export type DashboardDeps = {
    * upgrades the trust basis and says so, rather than claiming a send that did not happen.
    */
   deliverFileRequest?: FileDeliveryHook;
+  /**
+   * Drive connection tier (architecture §1). Always present so a route need not null-check it —
+   * `app.ts` composes it whenever `GOOGLE_CONNECT_ENABLED` is configured at all (the routes
+   * themselves 404 on `config.driveConnect.enabled === false`, security review #11); `undefined`
+   * only in a hand-built test `DashboardDeps` that never touches these routes.
+   */
+  driveConnect?: DriveConnectDeps;
 };
 
 export type Ctx = {

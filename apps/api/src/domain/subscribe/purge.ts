@@ -53,6 +53,16 @@ export async function purgeOutboundSends(tx: Tx, ttlDays: number, at?: Date): Pr
   return r.rows[0]?.n ?? 0;
 }
 
+/** Drive connection tier (architecture §1.3): expired OAuth `state` rows. TENANT-scoped, same
+ *  reasoning as `purgePendingSubscribers` above — `oauth_authorizations` carries no swenlly_system
+ *  grant at all. */
+export async function purgeOauthAuthorizations(tx: Tx, at?: Date): Promise<number> {
+  const r = at
+    ? await tx.query<{ n: number }>(`SELECT purge_expired_oauth_authorizations($1) AS n`, [at])
+    : await tx.query<{ n: number }>(`SELECT purge_expired_oauth_authorizations() AS n`);
+  return r.rows[0]?.n ?? 0;
+}
+
 /** A4: the raw body goes; the row skeleton stays, so a late provider retry still cannot replay. */
 export async function purgeRawInbound(tx: Tx, at?: Date): Promise<number> {
   const r = at
@@ -92,6 +102,21 @@ export async function purgeAllTenants(
       consent: await purgeConsentRecords(tx, at),
     }));
     out.push({ tenantId, ...result });
+  }
+  return out;
+}
+
+/** Drive connection tier's own sweep, over every active tenant — same shape as
+ *  `purgeOutboundSendsAllTenants` (its own job, its own failure isolation per tenant). */
+export async function purgeOauthAuthorizationsAllTenants(
+  db: Db, at?: Date,
+): Promise<{ tenantId: string; purged: number }[]> {
+  const tenants = await db.withSystem(async (tx) => (await tx.query<{ id: string }>(
+    `SELECT id FROM tenants WHERE status = 'active' ORDER BY created_at`)).rows.map((r) => r.id));
+
+  const out: { tenantId: string; purged: number }[] = [];
+  for (const tenantId of tenants) {
+    out.push({ tenantId, purged: await db.withTenant(tenantId, (tx) => purgeOauthAuthorizations(tx, at)) });
   }
   return out;
 }

@@ -17,7 +17,7 @@ const BASE: DigestInput = {
   activeTotal: 128, pendingTotal: 6,
   newlyActive: 0, newlyUnsubscribed: 0, newlyBounced: 0,
   broadcasts: [], filesRequested: 0, filesPendingConfirmation: 0,
-  quarantined: 0, rateLimited: 0, releasedByOperator: 0,
+  quarantined: 0, rateLimited: 0, releasedByOperator: 0, driveDegraded: 0,
   homeUrl: 'app.swenlly.test/home',
 };
 
@@ -126,6 +126,22 @@ describe('D9 compose: RT3-02 seam — releasedByOperator', () => {
     // Not counted as a genuine confirm: newlyActive is untouched at 0 in this fixture, and the
     // "0 active subscribers joined" framing is nowhere claimed for the 3 released rows.
     assert.ok(!/לא היו הרשמות חדשות/.test(plural.lines.join('\n')), 'not a quiet day once something released');
+  });
+});
+
+describe('D9 compose: Drive connection tier — driveDegraded (architecture §3.4)', () => {
+  it('is silent at 0 — no line, and still counts as a quiet day', () => {
+    const content = composeDigest(BASE);
+    assert.ok(!content.lines.join('\n').includes('מהדרייב של Swenlly במקום'));
+  });
+
+  it('renders its own line when non-zero, singular and plural, and breaks the quiet-day heuristic', () => {
+    const singular = composeDigest({ ...BASE, driveDegraded: 1 });
+    assert.match(singular.lines.join('\n'), /קובץ אחד נשלח מהדרייב של Swenlly במקום מהדרייב שלכם/);
+    assert.ok(!/לא היו הרשמות חדשות/.test(singular.lines.join('\n')));
+
+    const plural = composeDigest({ ...BASE, driveDegraded: 4 });
+    assert.match(plural.lines.join('\n'), /4 קבצים נשלחו מהדרייב של Swenlly במקום מהדרייב שלכם/);
   });
 });
 

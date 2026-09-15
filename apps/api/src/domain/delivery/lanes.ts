@@ -143,7 +143,10 @@ function privateShareLane(deps: LaneDeps): DeliveryLane {
 
       const outcome = await grantShare(
         { db: deps.db, clock: deps.clock, privateShare: deps.privateShare, blobStore: deps.blobStore, config: deps.sharing },
-        { tenantId: file.tenantId, file, requesterEmail: to, fileRequestId: ctx?.fileRequestId ?? null },
+        {
+          tenantId: file.tenantId, file, requesterEmail: to, fileRequestId: ctx?.fileRequestId ?? null,
+          fileStorage: tenant.fileStorage,
+        },
       );
 
       if (outcome.kind === 'no_storage_account') return { ok: false, reason: 'not_provisioned' };
@@ -158,7 +161,14 @@ function privateShareLane(deps: LaneDeps): DeliveryLane {
         // print it: the link the recipient follows lives inside Google's own notification, on a
         // domain this audience can open by definition. It is carried here for the audit trail.
         href: outcome.openUrl,
-        detail: { copyId: outcome.copyId, permissionId: outcome.permissionId, rotations: outcome.rotations },
+        detail: {
+          copyId: outcome.copyId, permissionId: outcome.permissionId, rotations: outcome.rotations,
+          // Drive connection tier (architecture §3.3/§3.4): which store actually served this
+          // grant, and whether the tenant's own preference was degraded this time.
+          storageKind: outcome.storageKind,
+          ...(outcome.degradedFrom ? { degradedFrom: outcome.degradedFrom } : {}),
+          ...(outcome.ownerDriveEmail ? { ownerDriveEmail: outcome.ownerDriveEmail } : {}),
+        },
       } };
     },
   };

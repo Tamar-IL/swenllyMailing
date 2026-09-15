@@ -65,7 +65,11 @@ export type JobKind =
   // row and sends the optional email; `post_operator_webhook` is its own job (never called
   // inline) so a webhook failure retries independently and never re-sends the operator mail.
   | 'send_operator_alert'
-  | 'post_operator_webhook';
+  | 'post_operator_webhook'
+  // Drive connection tier (architecture §2.5/§5.3).
+  | 'revoke_storage_credential'
+  | 'customer_credential_check'
+  | 'purge_oauth_authorizations';
 
 export type JobRecord = {
   id: string;

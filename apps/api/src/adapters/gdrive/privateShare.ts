@@ -46,6 +46,18 @@ export type GDriveConfig = {
   uploadUrl?: string;
   tokenUrl?: string;
   sharePatterns?: RegExp[];
+  /**
+   * ADV4 / architecture §2's credential resolver seam: when set, every call resolves its access
+   * token PER STORAGE ACCOUNT ROW through this function instead of the single static
+   * clientId/clientSecret/refreshToken flow below — `domain/integrations/driveCredentials.ts`'s
+   * resolver is the real implementation, composed in `composition.ts`. Its own in-memory cache
+   * and expiry live entirely on the OTHER side of this seam; this adapter caches nothing about a
+   * token it did not mint itself. Omitted (every deployment before this tier, and the CENTRAL
+   * account's own canary/lane-provisioning call sites that pass no per-call account), the
+   * original single-account static flow is unchanged byte-for-byte — this is a strictly additive
+   * change to an already-shipped adapter.
+   */
+  getAccessToken?: (storageAccountId: string) => Promise<string>;
 };
 
 type DriveError = { error?: { code?: number; message?: string; errors?: { reason?: string; message?: string }[] } };
@@ -58,7 +70,11 @@ export function createGDrivePrivateShare(config: GDriveConfig): PrivateSharePort
 
   let accessToken: { value: string; expiresAt: number } | null = null;
 
-  async function token(): Promise<string> {
+  async function token(storageAccountId: string): Promise<string> {
+    // The multi-account seam: per-account resolution, its own cache and expiry (see the
+    // `getAccessToken` doc comment on `GDriveConfig` above).
+    if (config.getAccessToken) return config.getAccessToken(storageAccountId);
+
     if (!config.clientId || !config.clientSecret || !config.refreshToken) {
       throw new AuthError('gdrive', 'Google OAuth credentials are not configured (a USER account refresh token, scope drive.file)');
     }
@@ -121,7 +137,7 @@ export function createGDrivePrivateShare(config: GDriveConfig): PrivateSharePort
       if (!config.readBlob) {
         throw new PermanentError('gdrive', 'the gdrive adapter was composed without a blob reader');
       }
-      const bearer = await token();
+      const bearer = await token(input.account.id);
       const bytes = await config.readBlob(input.blob);
 
       // The parent is the storage ACCOUNT's root folder — resolved per account row (ADV4), never
@@ -159,7 +175,7 @@ export function createGDrivePrivateShare(config: GDriveConfig): PrivateSharePort
     },
 
     async copy(ref: ExternalRef, name: string) {
-      const bearer = await token();
+      const bearer = await token(ref.storageAccountId);
       const res = await fetch(`${baseUrl}/files/${encodeURIComponent(ref.externalId)}/copy?supportsAllDrives=true`, {
         method: 'POST',
         headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
@@ -172,7 +188,7 @@ export function createGDrivePrivateShare(config: GDriveConfig): PrivateSharePort
     },
 
     async addViewer(ref: ExternalRef, email: string) {
-      const bearer = await token();
+      const bearer = await token(ref.storageAccountId);
       const res = await fetch(
         `${baseUrl}/files/${encodeURIComponent(ref.externalId)}/permissions?sendNotificationEmail=true&supportsAllDrives=true`,
         {
@@ -188,7 +204,7 @@ export function createGDrivePrivateShare(config: GDriveConfig): PrivateSharePort
     },
 
     async revokeViewer(ref: ExternalRef, permissionId: string) {
-      const bearer = await token();
+      const bearer = await token(ref.storageAccountId);
       const res = await fetch(
         `${baseUrl}/files/${encodeURIComponent(ref.externalId)}/permissions/${encodeURIComponent(permissionId)}`,
         { method: 'DELETE', headers: { authorization: `Bearer ${bearer}` } },
@@ -197,7 +213,7 @@ export function createGDrivePrivateShare(config: GDriveConfig): PrivateSharePort
     },
 
     async delete(ref: ExternalRef) {
-      const bearer = await token();
+      const bearer = await token(ref.storageAccountId);
       const res = await fetch(`${baseUrl}/files/${encodeURIComponent(ref.externalId)}`, {
         method: 'DELETE', headers: { authorization: `Bearer ${bearer}` },
       }).catch((cause: unknown) => { throw new TransientError('gdrive', `files.delete failed: ${String(cause)}`); });

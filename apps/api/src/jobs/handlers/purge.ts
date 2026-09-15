@@ -14,7 +14,8 @@ import type { Db } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
 import type { Logger } from '../../lib/logger.ts';
 import {
-  purgeAllTenants, purgeOutboundSendsAllTenants, purgeRawInbound, purgeWebhookNonces,
+  purgeAllTenants, purgeOauthAuthorizationsAllTenants, purgeOutboundSendsAllTenants,
+  purgeRawInbound, purgeWebhookNonces,
 } from '../../domain/subscribe/purge.ts';
 import { purgeExpiredJobs, purgeOldRateCounters } from '../../domain/jobs/retention.ts';
 
@@ -90,6 +91,16 @@ export function purgeJobsHandler(
  * (migration 0004 — the rate gate runs BEFORE tenant resolution is trusted) and is granted only
  * to `swenlly_system`, same as `purge_raw_inbound` above.
  */
+/** Drive connection tier (architecture §1.3). Same shape and same reasoning as
+ *  `purgePendingSubscribersHandler` above — TENANT-scoped, one failing tenant isolated per row. */
+export function purgeOauthAuthorizationsHandler(deps: { db: Db; logger: Logger; clock: Clock }): JobHandler {
+  return async () => {
+    const results = await purgeOauthAuthorizationsAllTenants(deps.db, deps.clock.now());
+    const purged = results.reduce((n, r) => n + r.purged, 0);
+    deps.logger.debug({ tenants: results.length, purged }, 'purge.oauth_authorizations');
+  };
+}
+
 export function purgeRateCountersHandler(
   deps: { db: Db; logger: Logger; ttlHours: number; clock: Clock },
 ): JobHandler {

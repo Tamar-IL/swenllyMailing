@@ -157,6 +157,8 @@ export type TenantRow = {
   lanePublicLinkEnabled: boolean;
   lanePrivateShareEnabled: boolean;
   laneAttachmentEnabled: boolean;
+  /** Drive connection tier (architecture §3.1): the tenant's storage PREFERENCE. Default 'central'. */
+  fileStorage: 'central' | 'customer_drive';
   pendingSubscriberTtlDays: number | null;
   /** A6: the attachment ceiling is CONFIG. NULL here means "use the config default". */
   attachmentMaxBytes: number | null;
@@ -172,7 +174,7 @@ export type TenantRow = {
 const TENANT_COLUMNS = `id, slug::text AS slug, display_name, owner_email::text AS owner_email, status::text AS status,
   sending_domain,
   consent_mode::text AS consent_mode, unknown_requester_policy::text AS unknown_requester_policy,
-  lane_public_link_enabled, lane_private_share_enabled, lane_attachment_enabled,
+  lane_public_link_enabled, lane_private_share_enabled, lane_attachment_enabled, file_storage::text AS file_storage,
   attachment_max_bytes, share_soft_threshold, share_pace_per_minute,
   pending_subscriber_ttl_days, consent_retention_years, settings, created_at`;
 
@@ -181,6 +183,7 @@ type RawTenant = {
   sending_domain: string | null;
   consent_mode: string; unknown_requester_policy: string;
   lane_public_link_enabled: boolean; lane_private_share_enabled: boolean; lane_attachment_enabled: boolean;
+  file_storage: string;
   attachment_max_bytes: string | null; share_soft_threshold: number | null; share_pace_per_minute: number | null;
   pending_subscriber_ttl_days: number | null; consent_retention_years: number | null;
   settings: Record<string, unknown>;
@@ -196,6 +199,7 @@ const toTenant = (r: RawTenant): TenantRow => ({
   lanePublicLinkEnabled: r.lane_public_link_enabled,
   lanePrivateShareEnabled: r.lane_private_share_enabled,
   laneAttachmentEnabled: r.lane_attachment_enabled,
+  fileStorage: r.file_storage === 'customer_drive' ? 'customer_drive' : 'central',
   attachmentMaxBytes: r.attachment_max_bytes === null ? null : Number(r.attachment_max_bytes),
   shareSoftThreshold: r.share_soft_threshold,
   sharePacePerMinute: r.share_pace_per_minute,

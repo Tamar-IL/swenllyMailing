@@ -54,6 +54,8 @@ export type TemplateParams = {
   fileName?: string;
   fileSize?: string;
   recipientEmail?: string;
+  /** Drive connection tier, UX §5.2 — the connected-owner variant's `{ownerDriveEmail}`. */
+  ownerDriveEmail?: string;
   reason?: string;
   remedy?: string;
   /** D9 — the already-composed digest content (`domain/digest/compose.ts`'s pure output). Carried
@@ -263,16 +265,32 @@ function fileDeliveryAttachment(p: TemplateParams): RenderedMail {
  * by definition. Our message's whole job is to make that second, foreign email *expected*.
  */
 function fileDeliveryPrivateShare(p: TemplateParams): RenderedMail {
+  // UX §5.2's connected-owner variant, selected at SEND time by which lane actually served the
+  // request — never guessed at render time. The unconnected/default lines below are UX §4.5,
+  // unchanged.
+  const connected = typeof p.ownerDriveEmail === 'string' && p.ownerDriveEmail.length > 0;
   return render(`הקובץ שביקשתם: ${p.fileName ?? ''}`, [
     'שלום,',
     '',
-    'הקובץ שביקשתם גדול מדי לשליחה כקובץ מצורף, ולכן שיתפנו',
-    'אותו איתכם באופן פרטי בגוגל דרייב:',
+    ...(connected
+      ? [
+          ...wrap72(`הקובץ שביקשתם גדול מדי לשליחה כקובץ מצורף, ולכן ${p.ownerName} שיתפ/ה`),
+          'אותו איתכם באופן פרטי, ישירות מחשבון ה-Google Drive שלו/שלה:',
+        ]
+      : [
+          'הקובץ שביקשתם גדול מדי לשליחה כקובץ מצורף, ולכן שיתפנו',
+          'אותו איתכם באופן פרטי בגוגל דרייב:',
+        ]),
     ...fileLine(p),
     '',
     'מה קורה עכשיו:',
     '',
-    '1. בדקות הקרובות תגיע לתיבה הזו הודעה מגוגל בנושא שיתוף הקובץ.',
+    ...(connected
+      ? [
+          ...wrap72(`1. בדקות הקרובות תגיע לתיבה הזו הודעה מגוגל, בשם ${ltrLine(p.ownerDriveEmail ?? '')},`),
+          '   בנושא שיתוף הקובץ.',
+        ]
+      : ['1. בדקות הקרובות תגיע לתיבה הזו הודעה מגוגל בנושא שיתוף הקובץ.']),
     '2. פתחו אותה ולחצו על כפתור פתיחת הקובץ שבתוכה.',
     '3. אם תתבקשו לאמת את הכתובת — גוגל ישלח לכאן קוד בן שש ספרות.',
     '   הזינו אותו, וזהו.',

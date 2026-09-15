@@ -137,6 +137,26 @@ export const IconPlus = (p: IconProps) => (
 export const IconUpload = (p: IconProps) => (
   <Svg {...p}><path d="M12 15.5V4" /><path d="M7 9l5-5 5 5" /><path d="M4.5 15.5v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3" /></Svg>
 );
+/** A generic drive/folder mark — the drive-source badge's glyph (UX §4.1). A symbol, not an
+ * arrow: never mirrored (§3.4). Deliberately plain (no brand triangle) — it must read as "a
+ * storage location", never as Google's own Drive logo, which would be a lookalike-brand problem
+ * the same family as the sign-in button's own rule. */
+export const IconDrive = (p: IconProps) => (
+  <Svg {...p}><path d="M4 4.5h11l5 8-5 8H4l5-8-5-8Z" /><path d="M9 4.5l5 8" /></Svg>
+);
+
+// ---------------------------------------------------------------------------------------------
+// Drive connection tier — one new machine-state glyph (visual §4.1's chip glyph reused the
+// existing 12px silhouette family; this one is a full 20px icon, distinct on purpose)
+//
+// `IconDriveDisconnected` (UX §3.3 note 2): "a distinct glyph, `⊘`, not `△` or `✖` — reusing
+// BOUNCED's triangle or QUARANTINED's shield would visually claim this is the same KIND of event,
+// which it is not (a graceful degradation, not a failure)." A circle-with-slash reads as "off /
+// paused" in every icon language without borrowing either existing silhouette.
+// ---------------------------------------------------------------------------------------------
+export const IconDriveDisconnected = (p: IconProps) => (
+  <Svg {...p}><circle cx="12" cy="12" r="8.5" /><path d="M6.5 17.5 17.5 6.5" /></Svg>
+);
 
 // ---------------------------------------------------------------------------------------------
 // The five status glyphs (visual §2.4, §10)

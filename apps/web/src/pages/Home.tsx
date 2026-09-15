@@ -22,12 +22,13 @@ import {
   ActionStripCard, ConsentModeChip, ScreenHeader, Section, StatTile,
 } from '../components/status.tsx';
 import { FeedList, SelfTestNarration } from '../components/narration.tsx';
+import { DriveHomeReconnectCard } from '../components/drive.tsx';
 import { IconCheck, IconMail, IconPlus } from '../components/icons.tsx';
 import * as he from '../i18n/he.ts';
 import { daysUntil, formatDateTime, formatNumber, formatTime } from '../lib/format.ts';
 import { api } from '../lib/api.ts';
 import { useMe, useNow, useQuery } from '../lib/hooks.tsx';
-import type { FeedPage, HomeData, SelfTestState } from '../lib/api.ts';
+import type { DriveConnection, FeedPage, HomeData, SelfTestState } from '../lib/api.ts';
 
 type Category = 'all' | 'subscribe' | 'broadcast' | 'file' | 'blocked';
 
@@ -39,6 +40,12 @@ export function HomeScreen() {
   const home = useQuery<HomeData>('/api/home');
   const feed = useQuery<FeedPage>(
     category === 'all' ? '/api/activity' : `/api/activity?category=${category}`);
+  // Drive connection tier — CONTRACT GAP (see components/drive.tsx's own header): `/api/home`
+  // does not carry a drive field, so this fetches the already-contracted status route directly
+  // rather than inventing an additive `HomeData` field the architecture doc never named. A 404
+  // (feature off) is silently absorbed — `driveStatus.data` simply stays `null`, same as any
+  // tenant that has never connected, which is the correct rendering either way (nothing).
+  const driveStatus = useQuery<DriveConnection>('/api/integrations/drive');
 
   const invitation = useMemo(() => [
     `רוצים לקבל את העדכונים של ${me.tenant.displayName} למייל?`,
@@ -56,6 +63,8 @@ export function HomeScreen() {
   const { counters, actionStrip, checklist, lastActivityAt } = home.data;
   const quietDays = lastActivityAt ? daysUntil(new Date(), new Date(lastActivityAt)) : null;
   const hasEvents = (feed.data?.events.length ?? 0) > 0;
+  const driveNeedsReconnect = driveStatus.data?.connected === true
+    && (driveStatus.data.status === 'revoked' || driveStatus.data.status === 'retired');
 
   return (
     <>
@@ -65,9 +74,13 @@ export function HomeScreen() {
       {!checklist.complete ? <Checklist data={home.data} /> : null}
 
       {/* Region 2 — conditional cards, only when true. */}
-      {actionStrip.length > 0 ? (
+      {actionStrip.length > 0 || driveNeedsReconnect ? (
         <div className="action-strip">
           {actionStrip.map((card) => <ActionStripCard key={card.kind} card={card} />)}
+          {/* Drive connection tier, UX §3.3 point 4 / §6.4: a dead or paused connection is
+              exactly what L7/L8's "say it loudly" reasoning exists for — rendered from the
+              `/api/integrations/drive` fetch above, not from `/api/home`'s own action strip. */}
+          {driveNeedsReconnect ? <DriveHomeReconnectCard /> : null}
         </div>
       ) : null}
 

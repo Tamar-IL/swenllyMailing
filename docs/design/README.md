@@ -12,6 +12,9 @@ and defers to them on product scope (see `00-README.md`'s precedence rules).
 | **`13-orchestrator-decisions.md`** | orchestrator | Binding answers to every concern raised by the advisor and by architecture §12, across eight rounds as the build progressed — resolved-without-founder-input decisions, questions carried to the founder (F1–F6) under a stated default, and the live-credential item list. | The **primary source** for `docs/31-decisions-log.md`'s ADR-style index — read the decisions log first for a summary, come here for the full reasoning behind any one row. |
 | **`14-data-model.md`** | database-engineer | The 28 tables, the two RLS traps (foreign keys bypass row security; views run with owner rights) and how they're closed, the subscriber/file-copy/broadcast state machines, and a table mapping every acceptance criterion to the schema mechanism that enforces it. | How the invariants are enforced *in the database* rather than trusted to application code — the "silently wrong success" failure mode this product is built to avoid. |
 | **`15-visual-system.md`** | ui-visual-designer | The RTL-aware design tokens, typography, and component visual rules. | Pixel/token-level detail behind the UX flows. |
+| `16-deploy.md` | Deploy shape: one image, two roles, blob durability, backups, health checks, restore drill. |
+| `17-drive-connection-architecture.md` | Customer-connected Google Drive tier: OAuth/PKCE, token custody (envelope encryption, `swenlly_secrets` role), lane resolution, fallback, fake Google server. |
+| `18-drive-connection-ux.md` | The same tier's experience: Settings states, honest account-type note, failure states, Hebrew copy. |
 
 ## Reading this alongside the build
 

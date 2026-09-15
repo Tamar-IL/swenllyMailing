@@ -289,3 +289,19 @@ The OAuth flow held against everything. The **connection lifecycle** did not; ev
 | **Helper gap** | `createDriveTestApp()` hard-codes `central: null`, so no committed test can exercise a successful central fallback — the reason QA3-02 was invisible to the engineer's own suite. | **Fix:** the helper takes a real central fake account by default; a fallback test exists. |
 | **Overclaim in the record** | `scripts/boot-check-drive.ts` says it proves "a REAL gdrive copy" through delivery; it runs with `PROVIDER_PRIVATE_SHARE=fake`, so only the OAuth calls leave the process. The runbook §2a points operators at it as that evidence. | **Correct the script's claim and the runbook**, and make the drive boot check use the real gdrive adapter against the fake Google server's Drive surface (that is what the surface was built for). Recorded as a lesson: a script's comments are claims and get the same scrutiny as `progress.md`. |
 | **Smaller** | Home banner ignores `degraded`; `lastErrorCode` fetched, never displayed; no `admin_policy_enforced` scenario in the fake. | Fixed in the same round (frontend edits minimal; scenario added). |
+
+### Round 14 — closure (fix round 2 merged at `4d7c382`)
+
+Every row above is closed in code with a test that was observed failing first. What the fixes decided:
+
+| Decision | Rationale |
+|---|---|
+| **R14-1 Re-validate status on every token read, not evict-on-write.** `resolveAccessToken` checks kind+status before the cache on every call. | An evict hook has to be remembered by every future writer of `status`; a read-side check cannot be forgotten. One indexed point-select per call is the price. |
+| **R14-2 One error, one outcome, keyed on Google's exact `errors[].reason`.** `storageQuotaExceeded` → `StorageExhaustedError` (code `storage_quota_exceeded`) → account `degraded` → fallback → alert `integration.drive_unavailable`; `sharingRateLimitExceeded`/`userRateLimitExceeded` → rotation; only bare `rateLimitExceeded` stays retryable. | The substring regex was the QA3-02 root cause. Exact-reason classification is the only form that cannot silently reclassify a new Google code. |
+| **R14-3 QA3-02's red test amended: the job ends `done`, not `dead`.** | A request served through the fallback cannot also leave its job dead. The red test encoded the bug's symptom on that one line; every other assertion (degraded, mail delivered, alert raised, request resolved) stands unchanged. Recorded in `docs/lessons.md`. |
+| **R14-4 `boot-check-drive.ts` stays on the in-memory adapter and says so.** | Running the real `gdrive` adapter against local overrides would require weakening AppSec H-1's liveness interlock. The script and runbook §2a now state exactly what is real (OAuth HTTP traffic) and what is fake (the copy/share call). |
+| **R14-5 Recipient counts come from `v_file_recipients` only.** Both dashboard queries read the granted-`file_requests` view; index `file_shares(tenant_id, file_request_id)` added (0230). | Third rebuild of the same logic refused; the twice-fixed view is now wired to two call sites and four routes. |
+| **R14-6 Central-account failures of the same classes are out of this round.** A central `StorageExhaustedError`/`AuthError` still rethrows into generic backoff with no degrade/alert. | Pre-existing platform gap, not worsened; the central account has no "fall back to what" story in this design. Named for the founder as **F10** below. |
+| **Disclosed, not closed:** a person typing `/settings?drive=connected` directly sees a stale toast while the card correctly says "not connected". | Client-side rendering choice, cosmetic; server never produces that redirect without a consumed `state`. |
+
+**F10 (new founder question):** should the central Swenlly Drive account get the same degrade → alert treatment as a customer Drive when *its* quota or credential fails? Today that failure is retried into `dead` with no operator alert beyond the job-level one.

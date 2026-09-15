@@ -247,3 +247,17 @@ honest generic sentence, never a raw code); Settings shows the same mapped error
 fail on purpose: with the query fix stashed, QA3-01 and QA3-01b both went red. **Open in this round:**
 QA3-02 and RT5-01..07 (lifecycle, error→outcome table, degraded/alert/audit wiring), `admin_policy_enforced`
 scenario, `supersetGrant` test, `boot-check-drive.ts` honesty — all on the parallel lifecycle branch.
+
+## 2026-09-15 — Drive tier, fix round 2 (part 2 of 2) merged: the connection lifecycle. **unit 457 · db 227 · ac 452/452 · web 205 · 51 migrations · typecheck clean · boot-check web+worker green · boot-check-drive 17/17 · 0 leaks.**
+RT5-01..07 and QA3-02 closed, every one with the red-team's or QA's own test now green in the
+acceptance suite (promoted out of `docs/review/regressions/rt5/`). Token resolution re-validates
+kind+status on every read; a swap or disconnect enqueues revocation for every superseded row; a
+vault-missing row revokes rather than looping; Google errors classify by exact `reason`
+(`storageQuotaExceeded` → `StorageExhaustedError` → `degraded` → central fallback → operator alert
+`integration.drive_unavailable` + audit `integration.drive_degraded`); `lastErrorCode` and
+`degradedDeliveries7d` now carry real values because the write side exists; `connected` is true only
+for `active`. Lows: form-encoded revoke, tenant-bound revoke job, 10/hour per-tenant `/connect` gate,
+missing email claim refuses. Helper seeds a real central fallback by default; `admin_policy_enforced`
+scenario added; `boot-check-drive.ts` and runbook §2a no longer overclaim (R14-4). QA3-02 amended on
+one line (`done`, not `dead`) — R14-3. **Named follow-up F10:** central-account failures of the same
+classes still fall to generic backoff. **Next:** red-team re-attack on the lifecycle and QA follow-up.

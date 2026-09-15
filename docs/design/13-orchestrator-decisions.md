@@ -242,3 +242,11 @@ before.
 | **Wired, not flowing (×4)** | `materialize.ts` predicate (RT4-01), `digest.releasedByOperator` hard-coded 0, `headerCorroborated` dropped on read, alert escalation reading `hourlyCount` while the writer writes `count`. | Each fixed with a test that **reads the value at the decision point**. `CLAUDE.md` §3 "Implemented is not wired" extended to values. |
 | **RT4-07 (Medium)** | `rate_counters` grows per attacker-chosen claimed domain; `purge_old_rate_counters` scheduled by nothing (0140's header said so). | Scheduled with the other purges; test that a window of invented domains is gone after TTL. |
 | **RT4-09 (Med-Low)** | Both operator CLIs silently retarget the local socket + `swenlly` when `DATABASE_URL` is unset; the N-6 refusal never fires. | CLIs **refuse** without `DATABASE_URL` unless `--local` is passed explicitly; audit row records the target. |
+
+---
+
+## Round 13 — Founder decision (2026-09-15): "Connect your Google Drive" — an opt-in tier
+
+| # | Decision | Detail |
+|---|---|---|
+| **FD-1** | **Build customer-connected Google Drive as an opt-in tier; the central account stays the default.** (Founder, 2026-09-15: "yes add drive connection.") | Resolves the "own account power tier" deferred in PRD §3 / `research/06 §2`. Constraints carried from the record: **`drive.file` scope only** (non-sensitive → no CASA, no sensitive-scope review; lesson row on file); **`storage_accounts` gains a `customer_drive` kind** and credentials are resolved per account row (ADV4); tokens are **crown jewels** (envelope-encrypted at rest, revoke path, never logged); **graceful fallback** to the central lane or attachment when a token is revoked or expired — never a silent failure; the connect flow is Google's own "Sign in with Google" consent — no configuration for the customer beyond one click. Default stays central to keep zero-setup onboarding. The customer's account type (personal vs Workspace) governs *their* visitor-sharing behaviour — surfaced honestly in the UI, not hidden. Design gate first (architect + product-designer), then build, then appsec + red team on the OAuth callback and token custody. |

@@ -22,7 +22,7 @@ import {
   ActionStripCard, ConsentModeChip, ScreenHeader, Section, StatTile,
 } from '../components/status.tsx';
 import { FeedList, SelfTestNarration } from '../components/narration.tsx';
-import { DriveHomeReconnectCard } from '../components/drive.tsx';
+import { DriveHomeDegradedCard, DriveHomeReconnectCard, driveHomeCardKind } from '../components/drive.tsx';
 import { IconCheck, IconMail, IconPlus } from '../components/icons.tsx';
 import * as he from '../i18n/he.ts';
 import { daysUntil, formatDateTime, formatNumber, formatTime } from '../lib/format.ts';
@@ -63,8 +63,12 @@ export function HomeScreen() {
   const { counters, actionStrip, checklist, lastActivityAt } = home.data;
   const quietDays = lastActivityAt ? daysUntil(new Date(), new Date(lastActivityAt)) : null;
   const hasEvents = (feed.data?.events.length ?? 0) > 0;
-  const driveNeedsReconnect = driveStatus.data?.connected === true
-    && (driveStatus.data.status === 'revoked' || driveStatus.data.status === 'retired');
+  // QA3-01 gate ("smaller findings"): this used to check only `revoked`/`retired` (`retired` was
+  // provably unreachable — see `driveHomeCardKind`'s own doc comment) and never rendered anything
+  // for `degraded` at all, so UX §6.5's "Drive is full" card never appeared however long the
+  // condition persisted. `driveHomeCardKind` is the one place this predicate lives now.
+  const driveCardKind = driveHomeCardKind(
+    driveStatus.data?.status ?? null, driveStatus.data?.connected ?? false);
 
   return (
     <>
@@ -74,13 +78,16 @@ export function HomeScreen() {
       {!checklist.complete ? <Checklist data={home.data} /> : null}
 
       {/* Region 2 — conditional cards, only when true. */}
-      {actionStrip.length > 0 || driveNeedsReconnect ? (
+      {actionStrip.length > 0 || driveCardKind !== null ? (
         <div className="action-strip">
           {actionStrip.map((card) => <ActionStripCard key={card.kind} card={card} />)}
-          {/* Drive connection tier, UX §3.3 point 4 / §6.4: a dead or paused connection is
-              exactly what L7/L8's "say it loudly" reasoning exists for — rendered from the
-              `/api/integrations/drive` fetch above, not from `/api/home`'s own action strip. */}
-          {driveNeedsReconnect ? <DriveHomeReconnectCard /> : null}
+          {/* Drive connection tier, UX §3.3 point 4 (dead) / §6.5 (degraded — QA3-01 gate): both
+              rendered from the `/api/integrations/drive` fetch above, not from `/api/home`'s own
+              action strip — see this file's own header comment for why. */}
+          {driveCardKind === 'reconnect' ? <DriveHomeReconnectCard /> : null}
+          {driveCardKind === 'degraded'
+            ? <DriveHomeDegradedCard lastErrorCode={driveStatus.data?.lastErrorCode ?? null} />
+            : null}
         </div>
       ) : null}
 

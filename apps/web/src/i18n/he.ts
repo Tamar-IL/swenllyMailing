@@ -694,6 +694,15 @@ export const drive = {
   quotaExhaustedHelp:
     'לפינוי מקום: היכנסו לחשבון ה-Google Drive שלכם ומחקו קבצים ישנים, או שדרגו את האחסון אצל '
     + 'גוגל.',
+
+  // QA3-01 gate, "smaller findings" — a `degraded` account whose `lastErrorCode` is NOT the
+  // storage-quota case above (a transient Drive 401/5xx, architecture §2.5's "not definitive"
+  // row) still needs an honest, non-alarming sentence — never the raw code, and never borrowing
+  // the quota-specific "אין שם מקום פנוי" claim for a cause that isn't storage. `explainDriveError`
+  // in `components/drive.tsx` is the one place that decides which of these two renders.
+  errorCodeGeneric:
+    'החיבור לגוגל דרייב שלכם מושהה זמנית. הקבצים ממשיכים להישלח מהדרייב של Swenlly, בלי שהנמענים '
+    + 'ירגישו בכלום.',
 } as const;
 
 // ---------------------------------------------------------------------------------------------

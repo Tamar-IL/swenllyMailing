@@ -22,10 +22,10 @@ import { MemoryRouter } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import {
   DriveAccountTypeNote, DriveAdminPasteBlock, DriveBlockedNotice, DriveConnectedCard,
-  DriveDisconnectDialogBody, DriveHomeReconnectCard, DriveNotConnectedCard, DriveOAuthReturnNotice,
-  DriveReconnectCard, DriveSourceBadge, DriveStatusTag, DriveSwapDialogBody, GoogleSignInButton,
-  buildAdminPasteText, describeDriveConnectError, describeDriveDisconnectError,
-  parseDriveConnectOutcome, shouldShowDriveSourceBadge,
+  DriveDisconnectDialogBody, DriveHomeDegradedCard, DriveHomeReconnectCard, DriveNotConnectedCard,
+  DriveOAuthReturnNotice, DriveReconnectCard, DriveSourceBadge, DriveStatusTag, DriveSwapDialogBody,
+  GoogleSignInButton, buildAdminPasteText, describeDriveConnectError, describeDriveDisconnectError,
+  driveHomeCardKind, explainDriveError, parseDriveConnectOutcome, shouldShowDriveSourceBadge,
 } from '../src/components/drive.tsx';
 import { FileLedgerTable } from '../src/pages/FileDetail.tsx';
 import { feedSentence } from '../src/components/narration.tsx';
@@ -94,7 +94,7 @@ describe('DriveAccountTypeNote — the exact §3.1 sentence, by variant', () => 
 describe('DriveConnectedCard — placement 2: the workspace note is permanent, personal gets none extra', () => {
   const base = {
     accountEmail: 'israel.cohen@gmail.com', connectedAt: '2026-09-12T10:14:00.000Z',
-    filesStillCentral: 0, onDisconnect: () => {}, onSwap: () => {},
+    filesStillCentral: 0, lastErrorCode: null, onDisconnect: () => {}, onSwap: () => {},
   };
 
   it('shows the workspace account-type note when accountType is workspace', () => {
@@ -129,6 +129,27 @@ describe('DriveConnectedCard — placement 2: the workspace note is permanent, p
     const text = textOf(render(<DriveConnectedCard {...base} accountEmail={null} accountType={null} />));
     assert.ok(text.includes('לא אישרתם לנו לראות את כתובת המייל שלכם'));
     assert.ok(text.includes('מחוברים לחשבון Google (כתובת לא ידועה לנו)'));
+  });
+
+  // QA3-01 gate ("smaller findings"): `lastErrorCode` was fetched and never rendered anywhere.
+  it('a null lastErrorCode (the ordinary healthy case) renders no error note at all', () => {
+    const html = render(<DriveConnectedCard {...base} accountType="personal" />);
+    assert.ok(!html.includes('info-strip--warn'), 'no warning strip when there is nothing to warn about');
+  });
+
+  it('a quota-shaped lastErrorCode renders the §6.5 "Drive is full" sentence, mapped, not raw', () => {
+    const html = render(<DriveConnectedCard {...base} accountType="personal" lastErrorCode="storage_quota_exceeded" />);
+    const text = textOf(html);
+    assert.ok(text.includes('אין שם מקום פנוי'));
+    assert.ok(!text.includes('storage_quota_exceeded'), 'the raw code string must never reach the screen');
+  });
+
+  it('any other lastErrorCode renders the honest generic sentence, not the quota-specific claim', () => {
+    const html = render(<DriveConnectedCard {...base} accountType="personal" lastErrorCode="transient" />);
+    const text = textOf(html);
+    assert.ok(text.includes('מושהה זמנית'));
+    assert.ok(!text.includes('אין שם מקום פנוי'), 'a non-storage cause must not claim the Drive is full');
+    assert.ok(!text.includes('transient'), 'the raw code string must never reach the screen');
   });
 });
 
@@ -193,6 +214,73 @@ describe('every Settings-screen state renders a real sentence, never a blank are
     // shield path. Assert the triangle/shield path commands used elsewhere are absent here.
     assert.ok(!html.includes('M6 1.2'), 'must not reuse the QUARANTINED shield path');
     assert.match(html, /<circle/, 'the ⊘ glyph is circle-based');
+  });
+
+  // QA3-01 gate ("smaller findings"): the Home banner never fired for `status='degraded'`. §6.5's
+  // card is informational only — a full Drive is fixed at Google's own site — so, unlike the
+  // reconnect card, it carries no action button.
+  it('the degraded-quota Home card states the fact and the remedy, with no action button', () => {
+    const html = render(<DriveHomeDegradedCard lastErrorCode="storageQuotaExceeded" />);
+    const text = textOf(html);
+    assert.ok(text.includes('אין שם מקום פנוי'));
+    assert.ok(text.includes('לפינוי מקום'));
+    assert.ok(!/<a[ >]|<button/.test(html), 'no in-product action — the fix happens at google.com');
+  });
+
+  it('the degraded Home card falls back to the generic sentence for a non-quota cause', () => {
+    const text = textOf(render(<DriveHomeDegradedCard lastErrorCode="auth" />));
+    assert.ok(text.includes('מושהה זמנית'));
+    assert.ok(!text.includes('אין שם מקום פנוי'));
+  });
+
+  it('the degraded Home card still renders a real sentence when no code is set yet (L8: never blank)', () => {
+    const text = textOf(render(<DriveHomeDegradedCard lastErrorCode={null} />));
+    assert.ok(text.trim().length > 0);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// QA3-01 gate — `driveHomeCardKind` (extracted from `Home.tsx`'s own inline predicate, the exact
+// thing the gate found broken) and `explainDriveError` (the `lastErrorCode` -> sentence map)
+// ---------------------------------------------------------------------------------------------
+
+describe('driveHomeCardKind — which Home action-strip card, if any', () => {
+  it('never connected: no card', () => {
+    assert.equal(driveHomeCardKind(null, false), null);
+  });
+  it('connected and active: no card', () => {
+    assert.equal(driveHomeCardKind('active', true), null);
+  });
+  it('connected and revoked: the reconnect card', () => {
+    assert.equal(driveHomeCardKind('revoked', true), 'reconnect');
+  });
+  it('connected and degraded: the degraded card — the exact case the gate found missing', () => {
+    assert.equal(driveHomeCardKind('degraded', true), 'degraded');
+  });
+  it('retired is defined as never connected, so it can never reach this predicate as true — ' +
+     'documented, not asserted as reachable, since `connected` itself rules it out upstream', () => {
+    assert.equal(driveHomeCardKind('retired', false), null);
+  });
+});
+
+describe('explainDriveError — the lastErrorCode -> sentence map, never a raw code', () => {
+  it('null: the generic sentence, not the quota one (no cause is on record)', () => {
+    const explain = explainDriveError(null);
+    assert.equal(explain.body, he.drive.errorCodeGeneric);
+    assert.equal(explain.help, null);
+  });
+  it('a storage-quota-shaped code: the §6.5 sentence pair', () => {
+    const explain = explainDriveError('storage_quota_exceeded');
+    assert.equal(explain.body, he.drive.quotaExhaustedBody);
+    assert.equal(explain.help, he.drive.quotaExhaustedHelp);
+  });
+  it('Google\'s own raw reason string also matches (case-insensitive, no separators assumed)', () => {
+    assert.equal(explainDriveError('storageQuotaExceeded').body, he.drive.quotaExhaustedBody);
+  });
+  it('any other code: the generic sentence, with no help line', () => {
+    const explain = explainDriveError('auth');
+    assert.equal(explain.body, he.drive.errorCodeGeneric);
+    assert.equal(explain.help, null);
   });
 });
 

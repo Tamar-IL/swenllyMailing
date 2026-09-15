@@ -153,6 +153,19 @@ export async function readDigestInput(
     [window.start, window.end]);
   const releasedByOperator = Number(releasedRow.rows[0]?.n ?? 0);
 
+  // Drive connection tier (architecture §3.4): "a one-per-tenant-per-day mail on the first
+  // occurrence" plus a digest line — this is that line's count, windowed like every other metric
+  // here, read from the SAME `file_share.granted` audit detail the fallback wrote
+  // (`db/repositories/storageAccounts.ts#countDegradedDeliveries` reads the SAME field for the
+  // status route's 7-day count; this is the digest's OWN 24h window, not a re-derivation of that
+  // one — CLAUDE.md §3, one clock/one value, traced to two different windows on purpose).
+  const driveDegradedRow = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM audit_log
+      WHERE action = 'file_share.granted' AND detail->>'degradedFrom' = 'customer_drive'
+        AND occurred_at >= $1 AND occurred_at < $2`,
+    [window.start, window.end]);
+  const driveDegraded = Number(driveDegradedRow.rows[0]?.n ?? 0);
+
   const { date: windowEndDate, time: windowEndTime } = formatIsraeliDateTime(window.end);
 
   return {
@@ -165,6 +178,7 @@ export async function readDigestInput(
     filesPendingConfirmation,
     quarantined, rateLimited,
     releasedByOperator,
+    driveDegraded,
     homeUrl,
   };
 }

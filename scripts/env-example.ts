@@ -49,6 +49,7 @@ const ENTRIES: Entry[] = [
   { key: 'DATABASE_URL', section: 'database (scripts/db-up.sh creates these roles)', comment: 'the swenlly_app connection — every request and job runs on this, inside withTenant()', placeholder: 'postgres://swenlly_app@/swenlly?host=/tmp/pgsock&port=55432' },
   { key: 'DATABASE_SYSTEM_URL', comment: 'the swenlly_system connection — pre-tenant-resolution (webhooks, the queue); no GRANT on any tenant table (AC-D2)', placeholder: 'postgres://swenlly_system@/swenlly?host=/tmp/pgsock&port=55432' },
   { key: 'DATABASE_OWNER_URL', comment: 'optional — only scripts/migrate.ts uses this; falls back to a derived swenlly_owner URL from PGHOST/PGPORT', placeholder: 'postgres://swenlly_owner@/swenlly?host=/tmp/pgsock&port=55432' },
+  { key: 'DATABASE_SECRETS_URL', comment: 'the swenlly_secrets connection — the customer-Drive token vault ONLY (architecture §2.3); required when GOOGLE_CONNECT_ENABLED=true', placeholder: 'postgres://swenlly_secrets@/swenlly?host=/tmp/pgsock&port=55432' },
 
   { key: 'PROVIDER_INBOUND', section: 'providers: the five switches are INDEPENDENT (a live Mailgun can use a fake Drive)', comment: 'fake | mailgun' },
   { key: 'PROVIDER_OUTBOUND', comment: 'fake | brevo' },
@@ -74,6 +75,17 @@ const ENTRIES: Entry[] = [
   { key: 'GOOGLE_OAUTH_CLIENT_SECRET', comment: 'OAuth client secret', placeholder: 'replace-me' },
   { key: 'GOOGLE_OAUTH_REFRESH_TOKEN', comment: 'OAuth refresh token for the user account above', placeholder: 'replace-me' },
   { key: 'GOOGLE_DRIVE_ROOT_FOLDER_ID', comment: 'the folder every uploaded file is created under', placeholder: 'replace-me' },
+
+  { key: 'GOOGLE_CONNECT_ENABLED', section: 'Customer-connected Google Drive (opt-in tier, docs/design/17-drive-connection-architecture.md) — DEFAULT FALSE; see docs/30-runbook.md §2 go-live checklist G1-G6 before flipping this on', comment: 'the connect/callback/disconnect/status routes 404 while false (security review #11)' },
+  { key: 'TOKEN_KEK', comment: 'REQUIRED when the tier is on — base64, must decode to exactly 32 bytes; the local KMS adapter\'s AES-256-GCM key-encryption key', placeholder: 'replace-me' },
+  { key: 'PROVIDER_KMS', comment: 'local | awskms — local is a legitimate single-host MVP choice; awskms is a documented, not-yet-built seam' },
+  { key: 'OAUTH_STATE_TTL_SECONDS', comment: 'how long a connect-flow `state` may be redeemed before the callback refuses it' },
+  { key: 'OAUTH_PKCE_SECRET', comment: 'optional — derives the PKCE code_verifier; falls back to SESSION_SECRET when unset' },
+  { key: 'GOOGLE_OAUTH_AUTHORIZE_URL', comment: 'test/dev only — points the OAuth client at test/helpers/fakeGoogleServer.ts; REJECTED in production' },
+  { key: 'GOOGLE_OAUTH_TOKEN_URL', comment: 'test/dev only; REJECTED in production' },
+  { key: 'GOOGLE_OAUTH_REVOKE_URL', comment: 'test/dev only; REJECTED in production' },
+  { key: 'GDRIVE_BASE_URL', comment: 'test/dev only — points the gdrive adapter\'s Drive v3 calls at the fake server; REJECTED in production' },
+  { key: 'GDRIVE_UPLOAD_URL', comment: 'test/dev only; REJECTED in production' },
 
   { key: 'ZOHO_CLIENT_ID', section: 'Zoho WorkDrive (public-link lane) — requires the founder\'s paid Zoho plan (WorkDrive API access)', comment: 'OAuth client id', placeholder: 'replace-me' },
   { key: 'ZOHO_CLIENT_SECRET', comment: 'OAuth client secret', placeholder: 'replace-me' },

@@ -68,6 +68,10 @@ export const envSchema = z.object({
   DATABASE_URL: nonEmpty,
   DATABASE_SYSTEM_URL: nonEmpty,
   DATABASE_OWNER_URL: z.string().trim().optional(),
+  /** architecture §2.3: the fourth role, the token vault only. Required whenever
+   *  GOOGLE_CONNECT_ENABLED=true (cross-field check below); optional otherwise so a deployment
+   *  that never turns the tier on need not provision a fourth connection string at all. */
+  DATABASE_SECRETS_URL: z.string().trim().optional(),
 
   PROVIDER_INBOUND: z.enum(['fake', 'mailgun']).default('fake'),
   PROVIDER_OUTBOUND: z.enum(['fake', 'brevo']).default('fake'),
@@ -120,6 +124,34 @@ export const envSchema = z.object({
   GOOGLE_OAUTH_CLIENT_SECRET: z.string().optional(),
   GOOGLE_OAUTH_REFRESH_TOKEN: z.string().optional(),
   GOOGLE_DRIVE_ROOT_FOLDER_ID: z.string().optional(),
+
+  // ---- Customer-connected Google Drive (Round 13 FD-1; docs/design/17-…md, 13-…md R13-5) -------
+  /** The connect/callback/disconnect/status routes 404 and the flag itself gates every piece of
+   *  this tier (security review #11) while false — the default, so no customer can reach a
+   *  Google consent screen the go-live checklist (G1-G6, docs/30-runbook.md §2) has not cleared. */
+  GOOGLE_CONNECT_ENABLED: bool(false),
+  /** §2.2: base64, must decode to exactly 32 bytes. Required whenever the tier is on (cross-field
+   *  check below) — the local KMS adapter's AES-256-GCM key-encryption key. */
+  TOKEN_KEK: z.string().optional(),
+  /** §2.2: 'local' is a legitimate single-host MVP choice (a boot warning fires in production,
+   *  productionWarnings below); 'awskms' is the documented, not-yet-built seam (§2.2's "later"). */
+  PROVIDER_KMS: z.enum(['local', 'awskms']).default('local'),
+  /** §1.3: how long an authorize-URL `state` may be redeemed before the callback refuses it. */
+  OAUTH_STATE_TTL_SECONDS: int(600, 1),
+  /** §1.5: derives the PKCE code_verifier as HMAC(secret, 'pkce:v1:'+state). Falls back to
+   *  SESSION_SECRET — no second secret to provision for a deployment that does not want one. */
+  OAUTH_PKCE_SECRET: z.string().optional(),
+  /**
+   * Test/dev-only endpoint overrides so the real OAuth client and the real gdrive adapter can be
+   * pointed at `test/helpers/fakeGoogleServer.ts` end to end. Same rule, same reason, as
+   * `PROVIDER_SCENARIO` (§7.2 rule 3 / architecture §6.1's SSRF control, security review #9): the
+   * config schema below refuses to boot a production process with ANY of these five set.
+   */
+  GOOGLE_OAUTH_AUTHORIZE_URL: z.string().trim().optional(),
+  GOOGLE_OAUTH_TOKEN_URL: z.string().trim().optional(),
+  GOOGLE_OAUTH_REVOKE_URL: z.string().trim().optional(),
+  GDRIVE_BASE_URL: z.string().trim().optional(),
+  GDRIVE_UPLOAD_URL: z.string().trim().optional(),
 
   ZOHO_CLIENT_ID: z.string().optional(),
   ZOHO_CLIENT_SECRET: z.string().optional(),
@@ -373,7 +405,7 @@ export type Config = Readonly<{
   platformMailDomain: string;
   /** AppSec M-2. See `TRUST_PROXY`'s schema comment above and the note atop `http/ipGate.ts`. */
   trustProxy: boolean;
-  db: { appUrl: string; systemUrl: string; ownerUrl: string | null };
+  db: { appUrl: string; systemUrl: string; ownerUrl: string | null; secretsUrl: string | null };
   providers: {
     inbound: Env['PROVIDER_INBOUND'];
     outbound: Env['PROVIDER_OUTBOUND'];
@@ -394,6 +426,18 @@ export type Config = Readonly<{
   };
   outbound: { brevoApiKey: string | null; brevoWebhookToken: string | null };
   google: { clientId: string | null; clientSecret: string | null; refreshToken: string | null; rootFolderId: string | null };
+  driveConnect: {
+    enabled: boolean;
+    tokenKek: string | null;
+    kmsProvider: Env['PROVIDER_KMS'];
+    stateTtlSeconds: number;
+    pkceSecret: string;
+    /** Computed once, per environment (architecture §1.5) — never assembled at the call site. */
+    redirectUri: string;
+    /** Test/dev-only; refused outright in production (cross-field check below). */
+    oauth: { authorizeUrl: string; tokenUrl: string; revokeUrl: string };
+    gdrive: { baseUrl: string | null; uploadUrl: string | null };
+  };
   zoho: { clientId: string | null; clientSecret: string | null; refreshToken: string | null; teamFolderId: string | null };
   sessionSecret: string;
   lanes: { publicLink: boolean; privateShare: boolean; attachment: boolean };
@@ -482,6 +526,15 @@ function productionWarnings(e: Env): string[] {
       + 'reaped job, a failed DB health check) will still be written to audit_log, but nobody will '
       + 'be paged (S-3, docs/review/25-critic.md)');
   }
+  // architecture §2.2: "local key-wrapping is legitimate for a single-host MVP, and silently
+  // legitimate is what we are avoiding" — a loud, non-fatal boot warning, not a refusal.
+  if (e.GOOGLE_CONNECT_ENABLED && e.PROVIDER_KMS === 'local' && e.NODE_ENV === 'production') {
+    warnings.push(
+      'GOOGLE_CONNECT_ENABLED=true with PROVIDER_KMS=local: the customer Drive token vault is '
+      + 'wrapped by a key held on THIS process (TOKEN_KEK), not a cloud KMS — a legitimate choice '
+      + 'for a single-host MVP, but confirm that is a deliberate decision, not an oversight '
+      + '(architecture §2.2)');
+  }
   return warnings;
 }
 
@@ -505,6 +558,16 @@ const LIVE_CREDENTIALS: Record<string, { when: (e: Env) => boolean; require: (ke
   s3: {
     when: (e) => e.PROVIDER_BLOB === 's3',
     require: ['BLOB_S3_ENDPOINT', 'BLOB_S3_REGION', 'BLOB_S3_BUCKET', 'BLOB_S3_ACCESS_KEY_ID', 'BLOB_S3_SECRET_ACCESS_KEY'],
+  },
+  // Drive connection tier (R13-5): the OAuth client id/secret are needed for EVERY customer
+  // connect flow regardless of which provider mode backs the central private-share lane, and the
+  // vault needs its own connection string and key — GOOGLE_OAUTH_REFRESH_TOKEN is deliberately
+  // NOT required here: that credential is the CENTRAL account's, gated by the separate `gdrive`
+  // entry above, and a deployment may enable customer connections while the central fallback lane
+  // is a fake/uninitialized account in a pre-production environment.
+  google_connect: {
+    when: (e) => e.GOOGLE_CONNECT_ENABLED,
+    require: ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET', 'DATABASE_SECRETS_URL', 'TOKEN_KEK'],
   },
 };
 
@@ -635,6 +698,34 @@ function crossFieldChecks(e: Env, raw: NodeJS.ProcessEnv | Record<string, unknow
 
   if (e.NODE_ENV === 'production') {
     if (e.PROVIDER_SCENARIO) problems.push('PROVIDER_SCENARIO is a test affordance and is rejected in production (§7.2)');
+    // security review #9: the SAME rule, same reason, for the Drive-connect test/dev endpoint
+    // overrides — a production process must never be pointable at an attacker-controlled host.
+    for (const key of [
+      'GOOGLE_OAUTH_AUTHORIZE_URL', 'GOOGLE_OAUTH_TOKEN_URL', 'GOOGLE_OAUTH_REVOKE_URL',
+      'GDRIVE_BASE_URL', 'GDRIVE_UPLOAD_URL',
+    ] as const) {
+      if (e[key]) problems.push(`${key} is a test/dev affordance and is rejected in production (architecture §6.1)`);
+    }
+  }
+
+  // architecture §1.5: production/staging must use a real https redirect_uri — Google's own OAuth
+  // rules permit plain http ONLY for the loopback form, and a customer's browser round-tripping an
+  // authorization code over plain http in production is a live credential leaking in the clear.
+  if (e.GOOGLE_CONNECT_ENABLED && e.NODE_ENV === 'production' && !e.APP_BASE_URL.startsWith('https://')) {
+    problems.push(
+      'APP_BASE_URL must be https:// when GOOGLE_CONNECT_ENABLED=true in production (architecture §1.5) '
+      + `— got ${JSON.stringify(e.APP_BASE_URL)}`);
+  }
+
+  // architecture §2.2: TOKEN_KEK, when set, must decode to exactly 32 bytes — checked regardless
+  // of GOOGLE_CONNECT_ENABLED so a malformed key is caught the moment it is typed, not only once
+  // the flag is flipped on.
+  if (e.TOKEN_KEK !== undefined) {
+    let decodedLength = -1;
+    try { decodedLength = Buffer.from(e.TOKEN_KEK, 'base64').length; } catch { /* falls through */ }
+    if (decodedLength !== 32) {
+      problems.push(`TOKEN_KEK must be base64 for exactly 32 bytes (got ${decodedLength} byte(s) decoded)`);
+    }
   }
 
   // Code-review-2 must-fix 1 (`docs/review/26-code-review-2.md`): every check below USED to be
@@ -754,7 +845,10 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
     appBaseUrl: e.APP_BASE_URL,
     platformMailDomain: e.PLATFORM_MAIL_DOMAIN,
     trustProxy: e.TRUST_PROXY,
-    db: { appUrl: e.DATABASE_URL, systemUrl: e.DATABASE_SYSTEM_URL, ownerUrl: orNull(e.DATABASE_OWNER_URL) },
+    db: {
+      appUrl: e.DATABASE_URL, systemUrl: e.DATABASE_SYSTEM_URL, ownerUrl: orNull(e.DATABASE_OWNER_URL),
+      secretsUrl: orNull(e.DATABASE_SECRETS_URL),
+    },
     providers: {
       inbound: e.PROVIDER_INBOUND, outbound: e.PROVIDER_OUTBOUND,
       privateShare: e.PROVIDER_PRIVATE_SHARE, publicLink: e.PROVIDER_PUBLIC_LINK,
@@ -777,6 +871,25 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
     zoho: {
       clientId: orNull(e.ZOHO_CLIENT_ID), clientSecret: orNull(e.ZOHO_CLIENT_SECRET),
       refreshToken: orNull(e.ZOHO_REFRESH_TOKEN), teamFolderId: orNull(e.ZOHO_TEAM_FOLDER_ID),
+    },
+    driveConnect: {
+      enabled: e.GOOGLE_CONNECT_ENABLED,
+      tokenKek: orNull(e.TOKEN_KEK),
+      kmsProvider: e.PROVIDER_KMS,
+      stateTtlSeconds: e.OAUTH_STATE_TTL_SECONDS,
+      pkceSecret: e.OAUTH_PKCE_SECRET && e.OAUTH_PKCE_SECRET.trim() !== '' ? e.OAUTH_PKCE_SECRET : e.SESSION_SECRET,
+      // architecture §1.5: computed ONCE, here — never assembled at the call site. https base URL
+      // (production/staging/test, per that section's table) gets the ordinary form; a plain-http
+      // base URL (local development only) gets Google's required LITERAL 127.0.0.1 loopback form.
+      redirectUri: e.APP_BASE_URL.startsWith('https://')
+        ? `${e.APP_BASE_URL}/api/integrations/drive/callback`
+        : `http://127.0.0.1:${e.PORT}/api/integrations/drive/callback`,
+      oauth: {
+        authorizeUrl: orNull(e.GOOGLE_OAUTH_AUTHORIZE_URL) ?? 'https://accounts.google.com/o/oauth2/v2/auth',
+        tokenUrl: orNull(e.GOOGLE_OAUTH_TOKEN_URL) ?? 'https://oauth2.googleapis.com/token',
+        revokeUrl: orNull(e.GOOGLE_OAUTH_REVOKE_URL) ?? 'https://oauth2.googleapis.com/revoke',
+      },
+      gdrive: { baseUrl: orNull(e.GDRIVE_BASE_URL), uploadUrl: orNull(e.GDRIVE_UPLOAD_URL) },
     },
     sessionSecret: e.SESSION_SECRET,
     lanes: {

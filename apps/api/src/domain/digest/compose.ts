@@ -107,6 +107,10 @@ export type DigestInput = {
    * confirm (the exact laundering RT3-02 found). RT4-08 closed the gap between "wired" and
    * "flowing": the column existed three migrations before this field started reading it. */
   releasedByOperator: number;
+  /** Drive connection tier (architecture §3.4): deliveries this window that fell back off the
+   *  tenant's own connected Drive to the central account — read from the SAME `file_share.granted`
+   *  audit `detail.degradedFrom` the fallback itself wrote (`domain/digest/read.ts`). */
+  driveDegraded: number;
   /** `config.appBaseUrl`, scheme stripped (`https://app.swenlly.test` -> `app.swenlly.test`) plus
    *  `/home` — computed by the caller, because a scheme WOULD trip `assertTemplateRules`'s A9 link
    *  check (`domain/mail/templates.ts`) and this module has no config to strip it from. This is
@@ -188,6 +192,15 @@ function releasedByOperatorLine(n: number): string {
     : `${n} הרשמות שוחררו ידנית על ידי איש צוות Swenlly (לא אימות DMARC רגיל).`;
 }
 
+/** Drive connection tier (architecture §3.4): "never a silent failure" made into a digest line —
+ *  the same honesty rule `file.copy_rotated` already applies to the invisible Google-side
+ *  rotation mechanic, extended to an invisible ACCOUNT swap. */
+function driveDegradedLine(n: number): string {
+  return n === 1
+    ? 'קובץ אחד נשלח מהדרייב של Swenlly במקום מהדרייב שלכם, כי החיבור היה מושהה באותו הרגע.'
+    : `${n} קבצים נשלחו מהדרייב של Swenlly במקום מהדרייב שלכם, כי החיבור היה מושהה באותם הרגעים.`;
+}
+
 /**
  * The whole point of the message (§4.11's own words). Always present, independent of whether
  * anything else happened — it is the heartbeat statement, not a conditional summary.
@@ -215,10 +228,12 @@ export function composeDigest(input: DigestInput): DigestContent {
   if (input.quarantined > 0) eventLines.push(quarantineLine(input.quarantined));
   if (input.rateLimited > 0) eventLines.push(rateLimitedLine(input.rateLimited));
   if (input.releasedByOperator > 0) eventLines.push(releasedByOperatorLine(input.releasedByOperator));
+  if (input.driveDegraded > 0) eventLines.push(driveDegradedLine(input.driveDegraded));
 
   const quietDay = input.newlyActive === 0 && input.newlyUnsubscribed === 0 && input.newlyBounced === 0
     && input.broadcasts.length === 0 && input.filesRequested === 0
-    && input.quarantined === 0 && input.rateLimited === 0 && input.releasedByOperator === 0;
+    && input.quarantined === 0 && input.rateLimited === 0 && input.releasedByOperator === 0
+    && input.driveDegraded === 0;
 
   if (quietDay) {
     // L8: explicit quiet, not a blank space where a line would otherwise be.

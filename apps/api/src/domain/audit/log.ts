@@ -105,7 +105,18 @@ export type AuditAction =
   // `scripts/create-tenant.ts` — records which database the provisioning run actually landed in
   // (`detail.resolvedDatabaseTarget`), so an operator shell that reaches the wrong one leaves a
   // row that says so, wherever it lands.
-  | 'tenant.provisioned_by_operator';
+  | 'tenant.provisioned_by_operator'
+  // Drive connection tier (architecture §2.4/§2.5). `detail` carries storageAccountId,
+  // accountEmail, grantedScopes, outcome — NEVER a token (the sentinel-scan gate,
+  // `DR-SEC.no-token-in-output.test.ts`, is what proves that in practice).
+  | 'integration.connected'
+  | 'integration.connect_denied'
+  | 'integration.connect_scope_refused'
+  | 'integration.disconnected'
+  | 'integration.token_rotated'
+  | 'integration.revoked_by_provider'
+  | 'integration.revoke_failed'
+  | 'integration.drive_degraded';
 
 export type AuditDecision = 'granted' | 'denied' | 'quarantined' | 'dropped' | 'accepted' | 'noop';
 

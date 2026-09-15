@@ -12,7 +12,10 @@ import type { Db } from './db/pool.ts';
 import type { Clock } from './lib/clock.ts';
 import { systemClock } from './lib/clock.ts';
 import { createLogger, silentLogger, type Logger } from './lib/logger.ts';
-import type { Ports } from './ports/types.ts';
+import type { BuiltPorts } from './composition.ts';
+import type { DriveConnectDeps } from './domain/integrations/driveConnect.ts';
+import { revokeStorageCredentialHandler } from './jobs/handlers/revokeStorageCredential.ts';
+import { customerCredentialCheckHandler } from './jobs/handlers/customerCredentialCheck.ts';
 import { createQueue, type Queue } from './jobs/queue.ts';
 import { createWorker, type JobHandlers, type Worker } from './jobs/worker.ts';
 import { processInboundHandler } from './jobs/handlers/processInbound.ts';
@@ -20,8 +23,9 @@ import { sendMailHandler } from './jobs/handlers/sendMail.ts';
 import { sendBroadcastHandler } from './jobs/handlers/sendBroadcast.ts';
 import { applyDeliveryEventHandler } from './jobs/handlers/applyDeliveryEvent.ts';
 import {
-  purgeJobsHandler, purgeOutboundSendsHandler, purgePendingSubscribersHandler,
-  purgeRateCountersHandler, purgeRawInboundHandler, purgeWebhookNoncesHandler,
+  purgeJobsHandler, purgeOauthAuthorizationsHandler, purgeOutboundSendsHandler,
+  purgePendingSubscribersHandler, purgeRateCountersHandler, purgeRawInboundHandler,
+  purgeWebhookNoncesHandler,
 } from './jobs/handlers/purge.ts';
 import { deliverFileHandler } from './jobs/handlers/deliverFile.ts';
 import { laneCanaryHandler } from './jobs/handlers/laneCanary.ts';
@@ -48,7 +52,7 @@ import { resolve } from 'node:path';
 export type App = {
   config: Config;
   db: Db;
-  ports: Ports;
+  ports: BuiltPorts;
   clock: Clock;
   logger: Logger;
   queue: Queue;
@@ -70,7 +74,7 @@ export type App = {
 export type CreateAppOptions = {
   config: Config;
   db: Db;
-  ports: Ports;
+  ports: BuiltPorts;
   clock?: Clock;
   logger?: Logger;
 };
@@ -201,6 +205,17 @@ export function createApp(options: CreateAppOptions): App {
         webhookUrl: config.alerts.webhookUrl, webhookSecret: config.alerts.webhookSecret, clock,
       }),
     } : {}),
+    // Drive connection tier — always registered (cheap: no-ops the moment there is nothing to
+    // revoke/check) so a deployment that flips GOOGLE_CONNECT_ENABLED on later needs no worker
+    // redeploy; the routes that ENQUEUE these jobs are themselves gated on the flag.
+    revoke_storage_credential: revokeStorageCredentialHandler({
+      db, clock, logger, queue, kms: ports.kms, oauth: ports.driveOAuth,
+      alertWindowSeconds: config.alerts.windowSeconds,
+    }),
+    customer_credential_check: customerCredentialCheckHandler({
+      db, clock, logger, queue, kms: ports.kms, oauth: ports.driveOAuth,
+    }),
+    purge_oauth_authorizations: purgeOauthAuthorizationsHandler({ db, logger, clock }),
   };
 
   const worker = createWorker({
@@ -220,6 +235,9 @@ export function createApp(options: CreateAppOptions): App {
       // RT4-07 (fix round 7B): the fifth (sixth, with purge_jobs) kind — was defined in SQL
       // since migration 0009 and scheduled by nothing; see `jobs/handlers/purge.ts`'s own comment.
       'purge_rate_counters',
+      // Drive connection tier: harmless (a no-op DELETE) even when the flag is off, exactly like
+      // the four original purges above — no reason to condition a silent sweep on the feature flag.
+      'purge_oauth_authorizations',
     ],
     // D9: same tick-driven-scheduler shape as the purge kinds above, but per-tenant local-hour
     // scheduling needs its own decision function rather than a shared window index — see
@@ -232,7 +250,13 @@ export function createApp(options: CreateAppOptions): App {
     // `purgeKinds` entry: a canary has real, observable provider side effects a silent purge
     // sweep does not.
     canaryIntervalMs: config.canary.intervalMs,
-    canaryKinds: ['lane_canary'],
+    // §5.3: the per-customer credential check rides the SAME window-keyed mechanism and the SAME
+    // default-off switch as the lane canary — a real provider call (Google's token endpoint), so
+    // it inherits `lane_canary`'s "an operator deliberately enables this" contract rather than
+    // getting its own always-on interval. Gated additionally on the feature flag: scheduling it
+    // while GOOGLE_CONNECT_ENABLED=false would just enumerate zero rows forever, harmlessly, but
+    // there is no reason to pay even that when the tier is off.
+    canaryKinds: config.driveConnect.enabled ? ['lane_canary', 'customer_credential_check'] : ['lane_canary'],
     // S-3: reaper/tick-failure alerting — see `jobs/worker.ts`'s `alerts` option doc comment.
     alerts: { windowSeconds: config.alerts.windowSeconds },
     // Should-fix 2: only meaningful when `tick()` actually runs (ROLE=worker|both, via
@@ -261,7 +285,16 @@ export function createApp(options: CreateAppOptions): App {
   // The dashboard API. Every entry comes from the manifest, which is what makes the AC-D2
   // isolation test table-driven and what makes `test/arch/routes.test.ts` able to fail the build
   // on a route registered anywhere else (architecture §5, §8).
-  registerRoutes(http, { config, db, clock, logger, queue, ports, lanes, compose, pipeline }, API_ROUTES);
+  // Drive connection tier's route deps — always built (cheap, no I/O) so `handleCallback`'s own
+  // state-machine work is identical whether or not the flag is on; the ROUTES themselves 404 on
+  // `config.driveConnect.enabled === false` (security review #11), never this object's absence.
+  const driveConnect: DriveConnectDeps = {
+    db, clock, queue, oauth: ports.driveOAuth, kms: ports.kms,
+    pkceSecret: config.driveConnect.pkceSecret, stateTtlSeconds: config.driveConnect.stateTtlSeconds,
+  };
+
+  registerRoutes(
+    http, { config, db, clock, logger, queue, ports, lanes, compose, pipeline, driveConnect }, API_ROUTES);
 
   return {
     config, db, ports, clock, logger, queue, worker, http, pipeline, lanes, compose,

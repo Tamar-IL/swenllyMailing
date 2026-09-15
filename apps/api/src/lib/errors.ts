@@ -13,6 +13,7 @@
 
 export type ProviderErrorCode =
   | 'auth'
+  | 'credential_revoked'
   | 'rate_limited'
   | 'share_quota_exceeded'
   | 'not_found'
@@ -54,6 +55,21 @@ export class ProviderError extends AppError {
 export class AuthError extends ProviderError {
   constructor(provider: string, message = 'provider rejected our credentials', detail?: Record<string, unknown>) {
     super('auth', provider, message, { retryable: false, ...(detail ? { detail } : {}) });
+  }
+}
+
+/**
+ * architecture §2.5: raised by the OAuth client for `invalid_grant` on a REFRESH attempt, and by
+ * nothing else — this is Google's definitive signal that a customer revoked/expired the grant, an
+ * admin removed it, or the account itself was deleted. Deliberately NOT a subtype of `AuthError`:
+ * "an `AuthError` must never be silently upgraded to a revocation" (the architecture's own words)
+ * is a rule about two DIFFERENT classes, not two severities of the same one — an ordinary Drive
+ * 401/403 (a transient auth blip, a single-object permission issue) stays `AuthError` and moves
+ * the account to `degraded`, never `revoked`.
+ */
+export class CredentialRevokedError extends ProviderError {
+  constructor(provider: string, message = 'the stored credential has been revoked', detail?: Record<string, unknown>) {
+    super('credential_revoked', provider, message, { retryable: false, ...(detail ? { detail } : {}) });
   }
 }
 

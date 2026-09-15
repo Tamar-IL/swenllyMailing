@@ -184,3 +184,13 @@ export type Ports = {
   publicLink: PublicLinkPort;
   blobStore: BlobStorePort;
 };
+
+/**
+ * The Drive connection tier's two seams, kept SEPARATE from `Ports` above rather than added to it
+ * (architecture §2.2's own words: KMS is "the first [port] that is not a provider of PRODUCT
+ * function" — nothing in `config.providers.*` selects it, every deployment gets the local adapter
+ * today). `composition.ts` builds both unconditionally (cheap, no I/O at construction time); only
+ * `app.ts`'s route wiring gates on `config.driveConnect.enabled`.
+ */
+export type { KeyManagementPort, SealedDek } from './kms.ts';
+export type { OAuthClientPort, GoogleTokenResponse, IdTokenClaims } from './oauth.ts';

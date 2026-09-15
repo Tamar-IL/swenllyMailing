@@ -84,7 +84,14 @@ DECLARE
     'contact_verifications',
     -- 0150 (nice-to-have 4b): sendClarificationOnce's rowcount-guarded "once, ever" marker.
     -- Tenant class: written only from the dispatch stage, inside withTenant().
-    'subscribe_clarification_sent'
+    'subscribe_clarification_sent',
+    -- Drive connection tier (`docs/design/17-…md` §1.3/§5.1). Both created only inside a
+    -- signed-in owner's session (withTenant()) — swenlly_system gets no grant on either.
+    'oauth_authorizations',
+    -- The token vault. This generic loop gives it a STANDARD tenant_isolation policy, which is
+    -- deliberately a SECOND LOCK with NO grant behind it (§2.3) — see the explicit REVOKE and the
+    -- swenlly_secrets-only `secret_access` policy added for this table below.
+    'storage_account_secrets'
   ];
   -- ---- DUAL class: app sees its tenant, system sees everything --------------------------------
   dual_tables text[] := ARRAY[
@@ -129,6 +136,56 @@ BEGIN
   END LOOP;
 END
 $rls$;
+
+-- ---------------------------------------------------------------------------------------------
+-- storage_account_secrets — the token vault's SECOND lock (architecture §2.3/§5.1). The generic
+-- loop above already gave it a `tenant_isolation` policy bound to `swenlly_app`; that role holds
+-- NO GRANT on this table (explicit REVOKE below, because this file is applied idempotently on
+-- EVERY run — an earlier database state's wider grant would otherwise survive forever, same
+-- reasoning as `tenant_members`'s own explicit REVOKE INSERT above). Only `swenlly_secrets` may
+-- read or write it, through its OWN permissive policy (mirroring `system_access`'s
+-- USING(true)/WITH CHECK(true) DUAL shape) — a role with no grant on the tenant path or the
+-- pre-auth ingest path cannot dump the vault even if a future bug reached for it.
+-- ---------------------------------------------------------------------------------------------
+REVOKE ALL ON TABLE storage_account_secrets FROM swenlly_app;
+REVOKE ALL ON TABLE storage_account_secrets FROM swenlly_system;
+DROP POLICY IF EXISTS secret_access ON storage_account_secrets;
+CREATE POLICY secret_access ON storage_account_secrets
+  AS PERMISSIVE FOR ALL TO swenlly_secrets
+  USING (true) WITH CHECK (true);
+
+-- ---------------------------------------------------------------------------------------------
+-- storage_accounts — DUAL, but with NON-STANDARD policies (architecture §5.1), so it is handled
+-- entirely here rather than through the generic dual_tables loop above:
+--   * tenant_isolation's USING carries a `tenant_id IS NULL` arm — every tenant may still read the
+--     shared platform accounts — but its WITH CHECK does NOT, so a tenant can create only its own
+--     customer_drive row and can never mint (or repoint onto itself) a platform-wide account.
+--   * system_access is scoped to `tenant_id IS NULL`, not USING(true): the pre-authentication
+--     ingest path and the provisioning CLI keep exactly the access they have today (platform rows)
+--     and gain NO visibility into which customer connected which Google address — `account_email`
+--     is personal data and the flood-exposed path has no business reading it.
+--   * secrets_access lets swenlly_secrets read the identity columns (GRANT below is column-
+--     limited) across every tenant — the vault role has no live tenant session to scope by, and
+--     the credential-rotation job and the revoke job both need to resolve an account by bare id.
+-- ---------------------------------------------------------------------------------------------
+ALTER TABLE storage_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE storage_accounts FORCE  ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation ON storage_accounts;
+CREATE POLICY tenant_isolation ON storage_accounts
+  AS PERMISSIVE FOR ALL TO swenlly_app
+  USING      (tenant_id IS NULL OR tenant_id = app_current_tenant())
+  WITH CHECK (tenant_id = app_current_tenant());
+
+DROP POLICY IF EXISTS system_access ON storage_accounts;
+CREATE POLICY system_access ON storage_accounts
+  AS PERMISSIVE FOR ALL TO swenlly_system
+  USING (tenant_id IS NULL) WITH CHECK (tenant_id IS NULL);
+
+DROP POLICY IF EXISTS secrets_access ON storage_accounts;
+CREATE POLICY secrets_access ON storage_accounts
+  AS PERMISSIVE FOR SELECT TO swenlly_secrets
+  USING (true);
 
 -- ---------------------------------------------------------------------------------------------
 -- tenants — special case: the scoping column is `id`, not `tenant_id`.
@@ -234,7 +291,19 @@ CREATE POLICY tenant_isolation ON tenant_members
 
 -- ---- swenlly_app: the tenant-bound role. Every statement runs inside withTenant(). ------------
 GRANT SELECT, UPDATE                         ON tenants              TO swenlly_app;
-GRANT SELECT                                 ON storage_accounts     TO swenlly_app;
+GRANT SELECT, INSERT                         ON storage_accounts     TO swenlly_app;
+-- Drive connection tier, architecture §5.1: swenlly_app may connect its OWN tenant's Drive (a
+-- full INSERT of a new customer_drive row, WITH CHECK-bound to app_current_tenant() above) and
+-- may update ONLY the connection-lifecycle columns of an EXISTING row — never `kind`, `provider`,
+-- `credential_ref` or `tenant_id`, so a tenant can manage its own connection but can never
+-- re-point a row at a different provider identity or a different tenant (security review #10).
+GRANT UPDATE (
+  status, disconnected_at, connected_at, connected_by, account_email, external_account_id,
+  granted_scopes, root_folder_id, last_verified_at, last_error_code, last_error_at
+) ON storage_accounts TO swenlly_app;
+-- DELETE is for the purge sweep alone (purge_expired_oauth_authorizations, SECURITY INVOKER,
+-- runs as swenlly_app inside withTenant()) — no route ever deletes a row itself.
+GRANT SELECT, INSERT, UPDATE, DELETE         ON oauth_authorizations TO swenlly_app;
 -- RT4-05 (fix round 7B): INSERT revoked — no HTTP route inserts this table today, and the round's
 -- decision record keeps it that way "until an invite route exists" (see the WITH CHECK override
 -- above for the full reasoning). DELETE is kept: it is not the RT4-05 finding, and the tenant's
@@ -317,3 +386,18 @@ GRANT SELECT, INSERT                         ON outbound_sends       TO swenlly_
 GRANT SELECT, INSERT, UPDATE, DELETE         ON users                TO swenlly_system;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON sessions             TO swenlly_system;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON password_reset_codes TO swenlly_system;
+
+-- ---- swenlly_secrets: the token vault, and NOTHING else (architecture §2.3). -------------------
+-- Full access to the vault table itself, plus a column-limited, cross-tenant read of
+-- storage_accounts' IDENTITY columns only — never `credential_ref` (meaningless without the
+-- vault row anyway), and this role never sees a customer's granted_scopes or last_error text.
+-- The revoke job and the credential resolver are this role's only two callers, and both already
+-- know the (tenant_id, storage_account_id) pair before they ever open `withSecrets` — this grant
+-- exists for the cases where only a bare account id is in hand (a job payload).
+GRANT SELECT, INSERT, UPDATE, DELETE         ON storage_account_secrets TO swenlly_secrets;
+GRANT SELECT (id, tenant_id, provider, kind, status, root_folder_id, external_account_id)
+                                              ON storage_accounts     TO swenlly_secrets;
+
+-- Drive connection tier: the oauth_authorizations purge sweep is TENANT-scoped (same reasoning as
+-- purge_expired_pending_subscribers above) — it runs inside withTenant(), once per active tenant.
+GRANT EXECUTE ON FUNCTION purge_expired_oauth_authorizations(timestamptz) TO swenlly_app;

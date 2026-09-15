@@ -89,6 +89,23 @@ process (weeks, real money, per `docs/research/03`). This is not enforced by the
 enforced by whoever configures the OAuth consent screen. Put the screenshot of the granted-scope
 list on file before going live (advisor memo §2).
 
+### Customer-connected Google Drive (opt-in tier, `docs/design/17-drive-connection-architecture.md`)
+
+| Variable | Default | Required in prod? | What breaks if wrong |
+|---|---|---|---|
+| `GOOGLE_CONNECT_ENABLED` | `false` | — | **Do not flip to `true` until every item in §2a below is done.** While `false`, all four `/api/integrations/drive*` routes 404 and the Settings tile must stay hidden. |
+| `TOKEN_KEK` | — | yes, if the tier is on | Base64, must decode to exactly 32 bytes — the local KMS adapter's AES-256-GCM key-encryption key for the customer refresh-token vault. **Treat this like a payments-vault master key**: loss makes every connected customer's stored token permanently unrecoverable (they must reconnect); a leak, combined with a copy of `storage_account_secrets`, unwraps every customer's Drive refresh token. |
+| `DATABASE_SECRETS_URL` | — | yes, if the tier is on | The `swenlly_secrets` connection — the vault ONLY (architecture §2.3). `swenlly_app`/`swenlly_system` hold no grant on it at all; this is the fourth role and the fourth connection string, not a reuse of an existing one. |
+| `PROVIDER_KMS` | `local` | — | `local` is a legitimate single-host MVP choice (a boot warning fires in production so this is a deliberate choice, not an oversight); `awskms` is a documented, not-yet-built seam. |
+| `OAUTH_STATE_TTL_SECONDS` | `600` | — | How long a connect-flow `state` may be redeemed. Longer widens the window an intercepted authorize-URL redirect could be replayed in (mitigated further by the session-binding and single-use checks regardless). |
+| `OAUTH_PKCE_SECRET` | falls back to `SESSION_SECRET` | — | Rotating whichever secret is in effect invalidates any IN-FLIGHT (≤10 minute) connect flow — acceptable, and the same tradeoff `SESSION_SECRET` rotation already carries for live sessions. |
+| `GOOGLE_OAUTH_AUTHORIZE_URL` / `_TOKEN_URL` / `_REVOKE_URL`, `GDRIVE_BASE_URL` / `GDRIVE_UPLOAD_URL` | Google's real endpoints | **must be unset in production** | Test/dev-only overrides pointing the OAuth client and the Drive adapter at `test/helpers/fakeGoogleServer.ts`. The config schema refuses to boot a production process with any of these set — the same rule, same reason, as `PROVIDER_SCENARIO`. |
+
+**Scope, not a config value but load-bearing:** identical to the central account's own rule two
+rows up — `drive.file` only, plus `openid email` for the account-identity/Workspace-detection
+signal (R13-2). The scope string is a frozen constant (`ports/oauth.ts#DRIVE_OAUTH_SCOPE`); a
+unit test and the fake server both assert the authorize URL's `scope` parameter equals it exactly.
+
 ### Zoho WorkDrive (public-link lane)
 
 | Variable | Default | Required in prod? | What breaks if wrong |
@@ -319,6 +336,46 @@ OAuth client scoped to `drive.file` only; provision the founder's paid Zoho Work
 run the three 30-minute live tests in `README.md` §6 / the advisor memo §6.B before relying on
 either lane for a real customer.
 
+### 2a. Drive connect go-live checklist (architecture §1.1, R13-5 — binding)
+
+**Do not set `GOOGLE_CONNECT_ENABLED=true` in production until every row here is checked.** This
+is the FIRST time this product has had external (customer-facing) OAuth users, and Google's
+publishing rules for that are materially stricter than the central account's own first-party
+setup above.
+
+| # | Item | Why it blocks go-live | Owner |
+|---|---|---|---|
+| G1 | Publishing status = **In production**, not *Testing* | A *Testing* app caps at 100 test users **and expires refresh tokens after 7 days** — a weekly, platform-wide, silent disconnection of every connected customer. UNVERIFIED for non-sensitive-only scopes (advisor memo §2) — do not find out in production. | founder |
+| G2 | Brand verification complete: app name, 120×120 logo, support email, developer contact | Otherwise Google shows an "unverified app" interstitial — a conversion-killer and a support-call generator for a filter-cautious audience. **Lead time: days to weeks — start now.** | founder |
+| G3 | Privacy policy + Terms URLs, live, on a verified authorized domain (`swenlly.com`) | A Google consent-screen requirement AND an Israeli-privacy-law duty (advisor memo §4) — must disclose that we hold a token to the customer's Drive and what we do with it (Google's Limited Use terms). | founder + counsel |
+| G4 | Authorized redirect URI registered **exactly** as `${APP_BASE_URL}/api/integrations/drive/callback`, plus the loopback form for dev | Google matches byte-for-byte. Get this right before the first customer sees it, not after. | platform-engineer |
+| G5 | A screenshot of the LIVE consent screen showing the granted scope list, filed in `docs/` | Proves to a future reviewer that only `drive.file` (+ `openid email`) was ever requested. | founder |
+| G6 | The advisor memo §2 UNVERIFIED citations on file, plus a citation that `openid`/`userinfo.email` are non-sensitive for EXTERNAL users specifically | A stronger claim than the first-party central-account setup has been living on — verify before depending on it. | founder |
+
+Recorded as a `docs/lessons.md` row, with the date each item actually closed, exactly like the
+advisor's own live-verification items (§9 "Drive disconnected" procedure below is the runtime
+half of this checklist).
+
+**Before any of the above:** `scripts/boot-check-drive.ts` is the Drive tier's own boot-check —
+additive to `scripts/boot-check.sh`, never a replacement for it. It boots a REAL `main.ts`
+subprocess (`ROLE=both`, `NODE_ENV=test` — never `production`, since architecture §1.5/§6.1's
+fail-closed rules correctly REFUSE the `GOOGLE_OAUTH_*_URL`/`GDRIVE_*_URL` overrides and a
+non-https `APP_BASE_URL` once `NODE_ENV==='production'`, which is exactly what this phase needs)
+with `GOOGLE_CONNECT_ENABLED=true` against `test/helpers/fakeGoogleServer.ts`, and drives a full
+browser-shaped cycle through the real HTTP boundary: connect → Google's authorize/consent →
+callback → upload a file too large for the attachment lane → a real, Mailgun-signed subscriber
+request (`adapters/fakes/fakeInbound.ts`) → the worker's own tick grants a REAL `gdrive` copy
+through the connected account (asserted against `file_shares`/`file_copies` under the exact
+`SET LOCAL app.tenant_id` scoping `db/pool.ts`'s `withTenant()` uses, never `swenlly_system` —
+`file_shares`/`file_copies` are TENANT-class, per `db/policies/rls.sql`) → disconnect → the
+`revoke_storage_credential` job reaches the fake server's `/revoke`. Run it against a database
+already migrated + seeded by `scripts/seed-dev.ts` (never created by this script itself, same
+rule `boot-check.sh` follows):
+
+```
+PGHOST=/tmp/pgsock PGPORT=55432 npx tsx scripts/boot-check-drive.ts <database>
+```
+
 ---
 
 ## 3. The purge-job / canary schedule (decision G4, closed in fix round 2; extended by the
@@ -339,15 +396,24 @@ purge_webhook_nonces        →  purgeWebhookNoncesHandler         (RT-08 — ru
 purge_outbound_sends        →  purgeOutboundSendsHandler         (E4)
 purge_jobs                  →  purgeJobsHandler                  (the `jobs` table's own retention — `JOBS_TTL_DAYS`)
 purge_rate_counters         →  purgeRateCountersHandler          (RT4-07, fix round 7B — `RATE_COUNTERS_TTL_HOURS`, default 2h)
+purge_oauth_authorizations  →  purgeOauthAuthorizationsHandler   (Drive connection tier, architecture §1.3 — a no-op DELETE regardless of GOOGLE_CONNECT_ENABLED, scheduled unconditionally like the sweeps above)
 ```
 
 **`lane_canary` (S-6 / advisor memo §5) is scheduled the SAME WAY — the identical window-key
 mechanism, migration 0100's index doing the same "once per window" work — but on its OWN
-interval (`CANARY_INTERVAL_MS`) and its OWN default: `0`, DISABLED, unlike the five kinds above.**
+interval (`CANARY_INTERVAL_MS`) and its OWN default: `0`, DISABLED, unlike the six kinds above.**
 A purge sweep is silent (it only deletes expired rows, so scheduling it unconfigured is harmless);
 a canary makes REAL provider calls with observable side effects every time it runs (mail sent, a
 share granted, a link minted) — so, like `INBOUND_AUTHRESULTS_VERIFIED` and `TRUST_PROXY`, an
 operator must deliberately set `CANARY_INTERVAL_MS` before it runs at all. See below.
+
+**`customer_credential_check` (architecture §5.3) rides the identical `CANARY_INTERVAL_MS`
+window** — its own real provider call (one token-endpoint round trip per connected customer
+account, no Drive write) — and is added to the schedule only when `GOOGLE_CONNECT_ENABLED=true`
+(nothing to check otherwise). **Known residual, stated plainly:** this shares `lane_canary`'s
+interval rather than its own daily cadence; a dedicated dead-man's-switch alert for this specific
+check (the advisor's "the heartbeat not running at all" class) is not built in this pass — see the
+backend engineering report for the Drive connection tier.
 
 `purge_webhook_nonces` must always run through `purgeWebhookNoncesHandler`, never by calling the
 SQL function `purge_expired_webhook_nonces()` directly from an ad hoc script or a raw `psql` cron
@@ -929,3 +995,69 @@ provision, same `resolvedDatabaseTarget` field.
 decision by the tenant's own owner — the script prints a reminder of the ₪1,000/message exposure,
 but it is a reminder, not a second approval gate. This procedure does not, and should not, make
 that decision easier to reach by accident; it only makes it possible to reach at all.
+
+## 12. "Drive disconnected" — diagnosing a customer's dead Google Drive connection
+
+A customer reports files are "not coming from my Drive anymore", or the daily digest carried the
+line *"החיבור לגוגל דרייב שלכם נותק"* (architecture §3.4). The product has already carried every
+delivery through the fallback (§3.4's whole point is "never a silent failure") — this procedure is
+about DIAGNOSING and RESTORING the customer's own preference, not about anything being broken for
+their recipients.
+
+**1. Confirm the product's own view of the account**, via `GET /api/integrations/drive` as the
+tenant (or, for an operator, the equivalent `storage_accounts` row):
+
+```
+SELECT id, status, account_email, external_account_id, connected_at, disconnected_at,
+       last_verified_at, last_error_code, last_error_at
+  FROM storage_accounts WHERE tenant_id = '<tenant-id>' AND kind = 'customer_drive';
+```
+
+`status` tells you which of §2.5's three cases you are in:
+
+| `status` | Meaning | What the customer should do |
+|---|---|---|
+| `revoked` | Definitive: Google returned `invalid_grant` on a refresh — the customer (or their Workspace admin) revoked access, changed their password, or deleted the account. **Cannot be un-revoked**; there is no "retry" for a dead refresh token. | Reconnect (the Settings "חיבור מחדש" button) — a fresh OAuth consent, a fresh token. |
+| `degraded` | Not definitive — a transient Drive 401/403 or `storageQuotaExceeded`. The NEXT delivery attempt (or the daily `customer_credential_check`, §5.3) re-evaluates it automatically. | If `last_error_code` names a quota problem: free space in their own Drive, or wait for the automatic re-check. Otherwise: usually resolves on its own within a day. |
+| `retired` | The customer (or an operator, via `POST /disconnect`) disconnected on purpose. | Reconnect if this was not intentional. |
+| `active` | The product believes the connection is healthy. If the customer disagrees, the daily token-only check (§3) has not yet run, or the report is about something else (check the file's own audit trail, §4 below, for `degradedFrom`). | — |
+
+**2. Check whether a specific delivery actually degraded**, and why, from the file's own audit
+trail (`GET /api/files/:id/recipients`, or directly):
+
+```
+SELECT occurred_at, detail->>'degradedFrom' AS degraded_from, detail->>'storageKind' AS storage_kind
+  FROM audit_log
+ WHERE tenant_id = '<tenant-id>' AND action = 'file_share.granted'
+ ORDER BY occurred_at DESC LIMIT 20;
+```
+
+A row with `degraded_from = 'customer_drive'` is a delivery that fell back to the central account
+— exactly what `FileLedgerRow.note = 'drive_fallback'` and the Home feed's `file.shared_fallback`
+event render on the dashboard. **This is expected, correct behaviour, not a bug** — the alternative
+(§3.4) would have been an honest refusal, which is strictly worse for the recipient.
+
+**3. Force the daily liveness check to run now**, rather than waiting for its schedule, if you
+need a fresh read on a `degraded` account (the check itself never writes to a customer's Drive —
+one call to Google's token endpoint only, §5.3). It checks EVERY connected tenant in one pass (it
+has no per-tenant filter), so enqueue it once, as `swenlly_system` (the queue's own role):
+
+```sql
+INSERT INTO jobs (kind, run_after) VALUES ('customer_credential_check', now());
+```
+
+The worker's next tick picks it up; `jobs.last_error`/`state` on that row shows whether it ran.
+This is the identical job `CANARY_INTERVAL_MS` + `GOOGLE_CONNECT_ENABLED=true` already schedules
+on its own window-keyed cadence (§3) — this is only for forcing an OFF-schedule run.
+
+**4. If the customer wants to give up on the tier entirely**, `POST /api/integrations/drive/disconnect`
+(as them) is the clean path — it retires the row immediately and best-effort revokes at Google.
+There is no operator-side "force disconnect" script in this build; if the tenant's own owner
+cannot reach the dashboard, this is a genuine gap — file it as a founder question (parallel to
+§9's existing "known limits" list) rather than working around it with a raw `UPDATE`, which would
+skip the revoke job entirely and leave a live grant at Google nobody is tracking.
+
+**Never:** hand-edit `storage_accounts.status` to `'active'` to "fix" a customer's complaint. A
+`revoked` row means Google itself has already ended the grant — flipping the status column does
+not restore a token that no longer exists, and the very next delivery attempt will re-discover
+`invalid_grant` and flip it back, this time with a fresh, unexplained-to-the-customer failure.

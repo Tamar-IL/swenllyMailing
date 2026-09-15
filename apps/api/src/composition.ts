@@ -12,9 +12,12 @@
 import type { Config } from './config.ts';
 import type { Clock } from './lib/clock.ts';
 import type { Ports } from './ports/types.ts';
+import type { KeyManagementPort } from './ports/kms.ts';
+import type { OAuthClientPort } from './ports/oauth.ts';
 import { createMailgunInbound } from './adapters/mailgun/inbound.ts';
 import { createBrevoOutbound } from './adapters/brevo/outbound.ts';
 import { createGDrivePrivateShare } from './adapters/gdrive/privateShare.ts';
+import { createGoogleOAuthClient } from './adapters/gdrive/oauthClient.ts';
 import { createZohoPublicLink } from './adapters/zoho/publicLink.ts';
 import { createFsBlobStore } from './adapters/blob-fs/blobStore.ts';
 import { createS3BlobStore } from './adapters/blob-s3/blobStore.ts';
@@ -23,17 +26,59 @@ import { createFakeOutbound } from './adapters/fakes/fakeOutbound.ts';
 import { createFakePrivateShare } from './adapters/fakes/fakePrivateShare.ts';
 import { createFakePublicLink } from './adapters/fakes/fakePublicLink.ts';
 import { createFakeBlobStore } from './adapters/fakes/fakeBlob.ts';
+import { createLocalKms } from './adapters/kms-local/keyWrap.ts';
 import { baseScenario, parseScenarioSpec, type ProviderScenario } from './adapters/fakes/scenarios.ts';
+
+/**
+ * The Drive connection tier's two seams (architecture §2.2), built from ADAPTERS ONLY — no
+ * `domain/**` import here, which is what `test/arch/imports.test.ts`'s "no file imports both
+ * adapters/** and domain|http/**" rule requires of every file, composition.ts included (that
+ * test's own comment: "no file at all holds both halves"). `main.ts` is the caller that also
+ * needs `domain/integrations/driveCredentials.ts`'s resolver — it imports BOTH this function's
+ * *output* (plain port objects, not adapter code) and the domain module, which is fine: main.ts
+ * itself never imports anything from `adapters/**` directly.
+ */
+export function buildDriveIntegrationPorts(config: Config): { kms: KeyManagementPort; driveOAuth: OAuthClientPort } {
+  // A 32-byte zero key when unset (GOOGLE_CONNECT_ENABLED=false, so nothing ever wraps/unwraps
+  // through it) keeps this constructor unconditional and cheap — see the call site's own comment.
+  const kms = createLocalKms(config.driveConnect.tokenKek ?? Buffer.alloc(32).toString('base64'));
+  const driveOAuth = createGoogleOAuthClient({
+    clientId: config.google.clientId,
+    clientSecret: config.google.clientSecret,
+    redirectUri: config.driveConnect.redirectUri,
+    authorizeUrl: config.driveConnect.oauth.authorizeUrl,
+    tokenUrl: config.driveConnect.oauth.tokenUrl,
+    revokeUrl: config.driveConnect.oauth.revokeUrl,
+  });
+  return { kms, driveOAuth };
+}
 
 export type BuildPortsOptions = {
   config: Config;
   clock: Clock;
   /** Tests pass a scenario directly; `PROVIDER_SCENARIO` is the env-driven equivalent. */
   scenario?: ProviderScenario;
+  /** Reuse an already-built pair (`main.ts`'s two-step wiring) rather than constructing a fresh,
+   *  functionally-identical one — omitted, `buildPorts` builds its own via the function above. */
+  kms?: KeyManagementPort;
+  driveOAuth?: OAuthClientPort;
+  /**
+   * ADV4 / architecture §2.1's credential resolver seam: a PLAIN FUNCTION VALUE (never an import
+   * from `domain/**`, which this file may not touch) — `main.ts` builds it from
+   * `domain/integrations/driveCredentials.ts`'s `createDriveTokenProvider` and hands it in.
+   * Omitted (every deployment before this tier, and every test that does not exercise it), the
+   * gdrive adapter keeps its pre-existing single-account static flow unchanged.
+   */
+  driveAccessTokenProvider?: (storageAccountId: string) => Promise<string>;
 };
 
-export function buildPorts(options: BuildPortsOptions): Ports {
+export type BuiltPorts = Ports & { kms: KeyManagementPort; driveOAuth: OAuthClientPort };
+
+export function buildPorts(options: BuildPortsOptions): BuiltPorts {
   const { config, clock } = options;
+  const { kms, driveOAuth } = options.kms && options.driveOAuth
+    ? { kms: options.kms, driveOAuth: options.driveOAuth }
+    : buildDriveIntegrationPorts(config);
   const scenario = options.scenario
     ?? (config.providers.scenario ? parseScenarioSpec(config.providers.scenario) : baseScenario('default'));
 
@@ -92,6 +137,9 @@ export function buildPorts(options: BuildPortsOptions): Ports {
         clientSecret: config.google.clientSecret,
         refreshToken: config.google.refreshToken,
         readBlob,
+        ...(config.driveConnect.gdrive.baseUrl ? { baseUrl: config.driveConnect.gdrive.baseUrl } : {}),
+        ...(config.driveConnect.gdrive.uploadUrl ? { uploadUrl: config.driveConnect.gdrive.uploadUrl } : {}),
+        ...(options.driveAccessTokenProvider ? { getAccessToken: options.driveAccessTokenProvider } : {}),
       })
     : createFakePrivateShare({ clock, scenario });
 
@@ -105,5 +153,5 @@ export function buildPorts(options: BuildPortsOptions): Ports {
       })
     : createFakePublicLink({ scenario });
 
-  return { inboundMail, outboundMail, privateShare, publicLink, blobStore };
+  return { inboundMail, outboundMail, privateShare, publicLink, blobStore, kms, driveOAuth };
 }

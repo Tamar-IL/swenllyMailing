@@ -37,6 +37,9 @@ export type SendMailPayload = {
     fileName?: string;
     fileSize?: string;
     recipientEmail?: string;
+    /** UX §5.2 — set only for a private-share delivery that actually landed on the customer's
+     *  own connected Drive; unset for the central account (default) and the degraded-fallback case. */
+    ownerDriveEmail?: string;
     reason?: string;
     remedy?: string;
     /** D9 — see `templates.ts`'s `TemplateParams.digest` and `jobs/handlers/digest.ts`'s header
@@ -88,6 +91,7 @@ export function buildOutbound(
     ...(payload.params.fileName !== undefined ? { fileName: payload.params.fileName } : {}),
     ...(payload.params.fileSize !== undefined ? { fileSize: payload.params.fileSize } : {}),
     ...(payload.params.recipientEmail !== undefined ? { recipientEmail: payload.params.recipientEmail } : {}),
+    ...(payload.params.ownerDriveEmail !== undefined ? { ownerDriveEmail: payload.params.ownerDriveEmail } : {}),
     ...(payload.params.reason !== undefined ? { reason: payload.params.reason } : {}),
     ...(payload.params.remedy !== undefined ? { remedy: payload.params.remedy } : {}),
     ...(payload.params.digest !== undefined ? { digest: payload.params.digest } : {}),

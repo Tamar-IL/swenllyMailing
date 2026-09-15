@@ -62,6 +62,9 @@ export type TenantLaneSettings = {
   attachmentEnabled: boolean;
   /** Effective attachment ceiling in bytes: tenant override, else config, else provider cap. */
   attachmentMaxBytes: number;
+  /** Drive connection tier (architecture §3.1) — the tenant's PREFERENCE, read once here like
+   *  every other override. `central` (the default) is the pre-tier behaviour, unchanged. */
+  fileStorage: 'central' | 'customer_drive';
 };
 
 /** What `prepare()` left behind: a provider-side artifact that `deliver()` can hand out. */

@@ -209,7 +209,7 @@ export async function readFileLedger(
     requester_email: string; dmarc_result: string; trust_basis: string; auth_trust_basis: string;
     state: string;
     lane_id: string | null; denial_reason: string | null; share_revoked_at: Date | null;
-    share_id: string | null; copy_ordinal: string | null;
+    share_id: string | null; copy_ordinal: string | null; degraded_from: string | null;
   }>(
     `SELECT r.id, r.created_at, r.resolved_at, r.file_id, f.name AS file_name,
             r.requester_email::text AS requester_email, r.dmarc_result::text AS dmarc_result,
@@ -219,10 +219,17 @@ export async function readFileLedger(
             sh.id AS share_id, sh.revoked_at AS share_revoked_at,
             (SELECT count(*)::text FROM file_copies c
               WHERE c.tenant_id = r.tenant_id AND c.file_id = r.file_id
-                AND c.created_at <= coalesce(sh.granted_at, r.created_at)) AS copy_ordinal
+                AND c.created_at <= coalesce(sh.granted_at, r.created_at)) AS copy_ordinal,
+            -- Drive connection tier, architecture §3.4/UX §4.3: the audit row deliver.ts wrote
+            -- for THIS decision already carries detail.degradedFrom when the fallback fired --
+            -- read it here rather than re-deriving it (CLAUDE.md §3: trace the value that was
+            -- written to the place that reads it).
+            al.detail->>'degradedFrom' AS degraded_from
        FROM file_requests r
        JOIN files f ON f.tenant_id = r.tenant_id AND f.id = r.file_id
        LEFT JOIN file_shares sh ON sh.tenant_id = r.tenant_id AND sh.file_request_id = r.id
+       LEFT JOIN audit_log al ON al.tenant_id = r.tenant_id AND al.subject_type = 'file_request'
+                              AND al.subject_id = r.id AND al.action = 'file_share.granted'
       WHERE ($1::uuid IS NULL OR r.file_id = $1::uuid)
         AND ($2::text IS NULL
              OR ($2 = 'sent'    AND r.state = 'granted')
@@ -249,8 +256,12 @@ export async function readFileLedger(
       authTrustBasis: row.auth_trust_basis as FileLedgerRow['authTrustBasis'],
       decision,
       // AC-F5's rotation, surfaced as the `עותק 2` note §2.7 asks for — and only when it is
-      // actually a later copy, so the common case carries no noise.
-      note: row.lane_id === 'private_share' && ordinal > 1 ? `copy:${ordinal}` : null,
+      // actually a later copy, so the common case carries no noise. The Drive-fallback note
+      // (architecture §3.4/UX §4.3) takes priority: a request that fell back to the central
+      // account is a more important fact than which copy ordinal served it.
+      note: row.degraded_from === 'customer_drive'
+        ? 'drive_fallback'
+        : (row.lane_id === 'private_share' && ordinal > 1 ? `copy:${ordinal}` : null),
       revocable: row.state === 'granted' && row.lane_id === 'private_share' && !revoked,
     };
   });

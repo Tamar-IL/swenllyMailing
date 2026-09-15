@@ -41,7 +41,8 @@ import {
   dropShare, failCopyIntent, findActiveCopy, findLiveShareForFile, findShare, insertActiveCopy,
   retireCopy, type FileCopyRow,
 } from '../../db/repositories/sharing.ts';
-import { findActiveStorageAccount } from '../../db/repositories/files.ts';
+import { classifyStorageAccount } from '../../db/repositories/storageAccounts.ts';
+import { resolvePrivateShareAccount, type AccountChoice } from '../delivery/storageAccount.ts';
 import { audit } from '../audit/log.ts';
 import type { FileRecord } from '../delivery/lane.ts';
 
@@ -80,9 +81,31 @@ export type GrantOutcome =
       openUrl: string;
       /** How many rotations this call triggered. 0 on the fast path, which is >99% of calls. */
       rotations: number;
+      /** Drive connection tier (architecture §3.3): which STORE actually served this grant —
+       *  read from the copy's own account row, never re-derived from the tenant's preference
+       *  (a preference and where a pre-existing copy actually lives can differ, A5/§4). */
+      storageKind: 'customer_drive' | 'central';
+      /** Set only when the tenant PREFERS customer_drive but this grant landed centrally (§3.4). */
+      degradedFrom?: 'customer_drive';
+      /** UX §5.2's `{ownerDriveEmail}` — set only when `storageKind === 'customer_drive'`. */
+      ownerDriveEmail?: string;
     }
   | { kind: 'paced'; retryAfterMs: number; copyId: string }
   | { kind: 'no_storage_account' };
+
+/** Classify an already-resolved copy's account for the outcome (§3.3) — used on every return
+ *  path (fast and slow) so "which store" is always read from the copy that actually served the
+ *  grant, never assumed from the tenant's preference alone. */
+async function outcomeStorageInfo(
+  deps: SharingDeps, tenantId: string, storageAccountId: string, fileStorage: 'central' | 'customer_drive',
+): Promise<{ storageKind: 'customer_drive' | 'central'; degradedFrom?: 'customer_drive'; ownerDriveEmail?: string }> {
+  const classified = await deps.db.withTenant(tenantId, (tx) => classifyStorageAccount(tx, storageAccountId));
+  return {
+    storageKind: classified.kind,
+    ...(fileStorage === 'customer_drive' && classified.kind === 'central' ? { degradedFrom: 'customer_drive' as const } : {}),
+    ...(classified.kind === 'customer_drive' && classified.accountEmail ? { ownerDriveEmail: classified.accountEmail } : {}),
+  };
+}
 
 /**
  * Grant `requesterEmail` a viewer seat on `file`'s active copy, rotating the copy if the provider
@@ -91,10 +114,16 @@ export type GrantOutcome =
  */
 export async function grantShare(
   deps: SharingDeps,
-  input: { tenantId: string; file: FileRecord; requesterEmail: string; fileRequestId?: string | null },
+  input: {
+    tenantId: string; file: FileRecord; requesterEmail: string; fileRequestId?: string | null;
+    /** Drive connection tier (architecture §3.1). Absent (every pre-tier call site — the canary,
+     *  and any test that does not care) defaults to 'central', the pre-existing behaviour. */
+    fileStorage?: 'central' | 'customer_drive';
+  },
 ): Promise<GrantOutcome> {
   const { db, clock } = deps;
   const { tenantId, file } = input;
+  const fileStorage = input.fileStorage ?? 'central';
   const email = input.requesterEmail.trim().toLowerCase();
   let rotations = 0;
 
@@ -104,19 +133,35 @@ export async function grantShare(
     if (existing?.providerPermissionId && existing.openUrl) {
       // A5 in action: this may be a share on a RETIRED copy, and it still works. Re-granting on
       // the new copy would burn a seat on the fresh object for someone who can already open it.
-      const copy = await db.withTenant(tenantId, async (tx) => (await tx.query<{ external_id: string | null }>(
-        `SELECT external_id FROM file_copies WHERE tenant_id=$1 AND id=$2`, [tenantId, existing.copyId])).rows[0]);
+      const copy = await db.withTenant(tenantId, async (tx) => (await tx.query<{ external_id: string | null; storage_account_id: string }>(
+        `SELECT external_id, storage_account_id FROM file_copies WHERE tenant_id=$1 AND id=$2`, [tenantId, existing.copyId])).rows[0]);
+      const info = copy ? await outcomeStorageInfo(deps, tenantId, copy.storage_account_id, fileStorage) : { storageKind: 'central' as const };
       return {
         kind: 'already_granted', copyId: existing.copyId, externalId: copy?.external_id ?? '',
-        permissionId: existing.providerPermissionId, openUrl: existing.openUrl, rotations,
+        permissionId: existing.providerPermissionId, openUrl: existing.openUrl, rotations, ...info,
       };
     }
 
     let active = await db.withTenant(tenantId, (tx) => findActiveCopy(tx, tenantId, file.id));
     if (!active) {
-      const provisioned = await rotate(deps, { tenantId, file, fromCopyId: null, reason: 'first_copy' });
+      const provisioned = await rotate(deps, { tenantId, file, fromCopyId: null, reason: 'first_copy', fileStorage });
       if (provisioned === 'no_storage_account') return { kind: 'no_storage_account' };
       continue;
+    }
+
+    // architecture §3.4, and §4's "lazy re-homing" (never force-migrate a WORKING copy just
+    // because a more-preferred account exists — only when the account it actually lives on has
+    // stopped being usable). Checked only for the customer_drive preference: a 'central' copy's
+    // account is by construction the only one central resolution could ever choose, so there is
+    // nothing to re-validate and no new I/O for every tenant that has never touched this tier.
+    if (fileStorage === 'customer_drive') {
+      const currentAccount = await db.withTenant(tenantId, (tx) => classifyStorageAccount(tx, active!.storageAccountId));
+      if (currentAccount.status !== 'active' && currentAccount.status !== 'degraded') {
+        rotations += (await rotate(deps, {
+          tenantId, file, fromCopyId: active.id, reason: 'account_migration', fileStorage,
+        })) === 'rotated' ? 1 : 0;
+        continue;
+      }
     }
 
     // §4.2 pacing. Checked BEFORE the provisional row so a paced request leaves no trace to
@@ -134,9 +179,10 @@ export async function grantShare(
       // caller is mid-grant or a previous attempt completed between our two reads; re-read it.
       const row = await db.withTenant(tenantId, (tx) => findShare(tx, tenantId, active!.id, email));
       if (row?.providerPermissionId && row.openUrl) {
+        const info = await outcomeStorageInfo(deps, tenantId, active.storageAccountId, fileStorage);
         return {
           kind: 'already_granted', copyId: active.id, externalId: active.externalId ?? '',
-          permissionId: row.providerPermissionId, openUrl: row.openUrl, rotations,
+          permissionId: row.providerPermissionId, openUrl: row.openUrl, rotations, ...info,
         };
       }
       // A provisional row someone else owns. Yield and re-read rather than racing them.
@@ -149,7 +195,7 @@ export async function grantShare(
     const threshold = active.softThreshold ?? deps.config.softThreshold;
     if (Number.isFinite(threshold) && active.shareCount >= threshold) {
       await db.withTenant(tenantId, (tx) => dropShare(tx, tenantId, provisional.id));
-      rotations += (await rotate(deps, { tenantId, file, fromCopyId: active.id, reason: 'quota' })) === 'rotated' ? 1 : 0;
+      rotations += (await rotate(deps, { tenantId, file, fromCopyId: active.id, reason: 'quota', fileStorage })) === 'rotated' ? 1 : 0;
       continue;
     }
 
@@ -160,9 +206,10 @@ export async function grantShare(
         await completeShare(tx, { tenantId, shareId: provisional.id, permissionId: grant.permissionId, openUrl: grant.openUrl });
         await bumpShareCount(tx, tenantId, active!.id);
       });
+      const info = await outcomeStorageInfo(deps, tenantId, active.storageAccountId, fileStorage);
       return {
         kind: 'granted', copyId: active.id, externalId: active.externalId!,
-        permissionId: grant.permissionId, openUrl: grant.openUrl, rotations,
+        permissionId: grant.permissionId, openUrl: grant.openUrl, rotations, ...info,
       };
     } catch (err) {
       // The provisional row must go whatever happened: leaving it would make the unique index
@@ -171,7 +218,7 @@ export async function grantShare(
 
       if (err instanceof ShareQuotaExceededError) {
         // ---- THE REACTIVE BRANCH. This, not the threshold, is the mechanism. ----
-        rotations += (await rotate(deps, { tenantId, file, fromCopyId: active.id, reason: 'quota' })) === 'rotated' ? 1 : 0;
+        rotations += (await rotate(deps, { tenantId, file, fromCopyId: active.id, reason: 'quota', fileStorage })) === 'rotated' ? 1 : 0;
         continue;
       }
       // RateLimited and Transient are the job layer's business: rethrow so the worker applies the
@@ -195,16 +242,20 @@ type RotateResult = 'rotated' | 'someone_else_rotated' | 'reused_intent' | 'no_s
  */
 async function rotate(
   deps: SharingDeps,
-  input: { tenantId: string; file: FileRecord; fromCopyId: string | null; reason: 'first_copy' | 'quota' },
+  input: {
+    tenantId: string; file: FileRecord; fromCopyId: string | null; reason: 'first_copy' | 'quota' | 'account_migration';
+    fileStorage: 'central' | 'customer_drive';
+  },
 ): Promise<RotateResult> {
   const { db } = deps;
   const { tenantId, file } = input;
 
-  const account = await db.withTenant(tenantId, (tx) => findActiveStorageAccount(tx, 'gdrive', 'private_share'));
-  if (!account) return 'no_storage_account';
+  // architecture §3.1: the ONLY place that provisions calls the ONLY new decision.
+  const choice = await db.withTenant(tenantId, (tx) => resolvePrivateShareAccount(tx, tenantId, input.fileStorage));
+  if (!choice) return 'no_storage_account';
 
   try {
-    return await rotateLocked(deps, input, account.id, account.rootFolderId);
+    return await rotateLocked(deps, input, choice);
   } catch (err) {
     // The rotation transaction ROLLED BACK, taking the intent row with it — which is correct
     // (nothing was provisioned, so a retry should start clean). But a rotation that keeps failing
@@ -218,12 +269,15 @@ async function rotate(
 
 async function rotateLocked(
   deps: SharingDeps,
-  input: { tenantId: string; file: FileRecord; fromCopyId: string | null; reason: 'first_copy' | 'quota' },
-  accountId: string, rootFolderId: string | null,
+  input: {
+    tenantId: string; file: FileRecord; fromCopyId: string | null; reason: 'first_copy' | 'quota' | 'account_migration';
+    fileStorage: 'central' | 'customer_drive';
+  },
+  choice: AccountChoice,
 ): Promise<RotateResult> {
   const { db } = deps;
   const { tenantId, file } = input;
-  const account = { id: accountId, rootFolderId };
+  const account = choice.account;
 
   return db.withTenant(tenantId, async (tx) => {
     await tx.query(`SET LOCAL lock_timeout = ${LOCK_TIMEOUT_MS}`);
@@ -272,6 +326,10 @@ async function rotateLocked(
         retiredShareCount: current?.shareCount ?? 0, copyOrdinal: ordinal,
         // A5, recorded so nobody has to infer it from the absence of a revoke call.
         retiredIsRevoked: false,
+        // Drive connection tier (§3.3): the rotation is itself a decision about WHICH store —
+        // recorded here even though the per-grant audit (`file_share.granted`) is the primary
+        // AC-F7 row, because a rotation can happen with no grant pending (the pre-emptive branch).
+        storageKind: choice.kind, ...(choice.degradedFrom ? { degradedFrom: choice.degradedFrom } : {}),
       },
     });
     return 'rotated';
@@ -285,7 +343,7 @@ async function rotateLocked(
  */
 async function recordRotationFailure(
   deps: SharingDeps,
-  input: { tenantId: string; file: FileRecord; fromCopyId: string | null; reason: 'first_copy' | 'quota' },
+  input: { tenantId: string; file: FileRecord; fromCopyId: string | null; reason: 'first_copy' | 'quota' | 'account_migration' },
   err: unknown,
 ): Promise<void> {
   const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
@@ -305,10 +363,19 @@ async function recordRotationFailure(
  * `files.copy` where the provider offers it, our own canonical bytes where it does not. The
  * fallback is the entire reason `ports/blob-store` exists (architecture §3.1): Google and Zoho
  * are delivery channels, not the system of record.
+ *
+ * R13-4 (binding, `docs/design/13-…md`): a rotation whose TARGET account differs from the
+ * current copy's account re-uploads from the blob store; it NEVER calls `files.copy`. A
+ * cross-account copy is impossible under `drive.file` — the customer's grant cannot see an
+ * object the platform account created, and vice versa — so the mismatch branch precedes the
+ * try/catch entirely, exactly as the architecture doc specifies.
  */
 async function copyOrReupload(
   deps: SharingDeps, from: FileCopyRow, file: FileRecord, accountId: string, rootFolderId: string | null,
 ): Promise<ExternalRef> {
+  if (from.storageAccountId !== accountId) {
+    return uploadFromBlob(deps, file, accountId, rootFolderId);
+  }
   const ref: ExternalRef = { storageAccountId: from.storageAccountId, externalId: from.externalId! };
   try {
     return await deps.privateShare.copy(ref, file.name);

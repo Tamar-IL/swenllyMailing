@@ -214,6 +214,19 @@ export async function insertPublicLink(tx: Tx, input: {
 
 export type StorageAccountRow = { id: string; provider: string; rootFolderId: string | null };
 
+/**
+ * R13-3 (`docs/design/13-orchestrator-decisions.md`, binding): `AND tenant_id IS NULL` is
+ * defence-in-depth, not a functional necessity — migration 0211's CHECK constraints already make
+ * a `customer_drive`-kind row (the only kind that ever carries `tenant_id`) unable to share a
+ * `kind` value with `private_share`/`public_link`/`blob`, so this predicate cannot currently
+ * change which row is returned. It is written anyway, per CLAUDE.md §3's "an unverified
+ * assumption a control rests on is a blocker, not a note": if that CHECK were ever weakened or a
+ * future migration widened `storage_account_kind`'s meaning, this is the query every existing
+ * central-lookup call site (`domain/sharing/engine.ts`, `domain/delivery/lanes.ts`,
+ * `domain/delivery/canary.ts`) already goes through, so the fix is one line here, not N call
+ * sites. `test/integration/drive-lane-resolution.test.ts` seeds exactly the scenario this
+ * predicate is insurance against and asserts delivery still lands centrally.
+ */
 export async function findActiveStorageAccount(
   tx: Tx, provider: 'gdrive' | 'zoho_workdrive' | 's3' | 'fs', kind: 'private_share' | 'public_link' | 'blob',
 ): Promise<StorageAccountRow | null> {
@@ -221,6 +234,7 @@ export async function findActiveStorageAccount(
     `SELECT id, provider::text AS provider, root_folder_id
        FROM storage_accounts
       WHERE provider=$1::storage_provider AND kind=$2::storage_account_kind AND status='active'
+        AND tenant_id IS NULL
       ORDER BY created_at LIMIT 1`,
     [provider, kind]);
   const row = r.rows[0];

@@ -58,6 +58,11 @@ export type FeedEventType =
   | 'broadcast.failed'
   | 'file.attached'
   | 'file.shared'
+  /** Drive connection tier (architecture §3.4, orchestrator contract reconciliation): the SAME
+   *  `file_share.granted` action, distinguished by `detail.degradedFrom` at read time — one event,
+   *  one sentence, never folded into the ordinary `file.shared` line (UX's own "never silent"
+   *  rule for a fallback). */
+  | 'file.shared_fallback'
   | 'file.confirm_sent'
   | 'file.quarantined'
   | 'file.rate_limited'
@@ -198,10 +203,15 @@ export async function readFeed(
 
   const events: FeedEvent[] = rows.map((row) => {
     const mapping = ACTION_MAP[row.action]!;
+    // Drive connection tier: the one place a single audit ACTION renders as two DIFFERENT feed
+    // types, decided by `detail` rather than by the action string alone — see `FeedEventType`'s
+    // own doc comment on `file.shared_fallback`.
+    const type: FeedEventType = row.action === 'file_share.granted' && row.detail?.['degradedFrom'] === 'customer_drive'
+      ? 'file.shared_fallback' : mapping.type;
     return {
       id: row.id,
       at: row.occurred_at.toISOString(),
-      type: mapping.type,
+      type,
       category: mapping.category,
       actorEmail: row.actor_email,
       subscriberId: row.subscriber_id,

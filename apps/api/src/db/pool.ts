@@ -6,6 +6,12 @@
  *
  *   withTenant(id, fn)  -> swenlly_app,    BEGIN; SET LOCAL app.tenant_id = $1; fn; COMMIT
  *   withSystem(fn)      -> swenlly_system, no tenant, and no GRANT on any tenant-scoped table
+ *   withSecrets(fn)     -> swenlly_secrets, the token vault ONLY (architecture §2.3) — a plain
+ *                          read/write on a GLOBAL table, not a tenant-transaction-scoped context.
+ *                          `storage_account_secrets` carries `tenant_id`, but the AAD binding
+ *                          (`lib/envelope.ts`) is what enforces the tenant boundary here, not RLS
+ *                          session state this pool never sets — callers pass the tenant id as an
+ *                          ordinary query parameter and as the envelope's authenticated context.
  *
  * SET LOCAL is transaction-scoped, so the setting cannot leak across a pooled connection.
  * tenantId is bound as a PARAMETER via set_config, never interpolated into SQL.
@@ -30,6 +36,12 @@ export type Tx = {
 export type DbConfig = {
   appUrl: string;
   systemUrl: string;
+  /** Architecture §2.3. Optional: a deployment that never enables the Drive connection tier
+   *  (`GOOGLE_CONNECT_ENABLED=false`, the default) need not configure it at all — `withSecrets`
+   *  throws a clear, immediate error rather than lazily failing on first use if it is called
+   *  without one, which cannot happen while the feature flag is off (config.ts's cross-field
+   *  check requires this URL whenever the flag is on). */
+  secretsUrl?: string;
   /** Statement timeout for a tenant transaction, ms. */
   statementTimeoutMs?: number;
 };
@@ -39,6 +51,8 @@ export type Db = {
     tenantId: string, fn: (tx: Tx) => Promise<T>, actingUserId?: string | null,
   ) => Promise<T>;
   withSystem: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>;
+  /** The token vault only — see the file header. */
+  withSecrets: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>;
   /**
    * S-7 (critic, `docs/review/25-critic.md`): a trivial query against the APP pool, with no
    * tenant context and no transaction — `/healthz` calls this, and only this, to decide 200 vs
@@ -54,6 +68,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function createDb(config: DbConfig): Db {
   const appPool = new pg.Pool({ connectionString: config.appUrl, max: 20 });
   const systemPool = new pg.Pool({ connectionString: config.systemUrl, max: 10 });
+  // Small and lazily-idle on purpose: the vault is touched by a connect/refresh/disconnect/revoke
+  // call and by the daily per-customer credential check (§5.3) — nowhere near app-pool volume.
+  const secretsPool = config.secretsUrl
+    ? new pg.Pool({ connectionString: config.secretsUrl, max: 5 })
+    : null;
 
   // node-postgres's own contract: a `Pool` re-emits a network-level error from an IDLE client as
   // an 'error' event on the pool itself (never on the client, which the pool has already reclaimed
@@ -68,6 +87,7 @@ export function createDb(config: DbConfig): Db {
   // race's landing pad, not a defect it papers over.
   appPool.on('error', () => { /* see the note above: the pool has already reclaimed this client */ });
   systemPool.on('error', () => { /* see the note above: the pool has already reclaimed this client */ });
+  secretsPool?.on('error', () => { /* see the note above: the pool has already reclaimed this client */ });
 
   async function inTransaction<T>(pool: pg.Pool, setup: ((c: pg.PoolClient) => Promise<void>) | null,
                                   fn: (tx: Tx) => Promise<T>): Promise<T> {
@@ -107,11 +127,19 @@ export function createDb(config: DbConfig): Db {
       }, fn);
     },
     withSystem: (fn) => inTransaction(systemPool, null, fn),
+    withSecrets: (fn) => {
+      if (!secretsPool) {
+        throw new Error(
+          'withSecrets: DATABASE_SECRETS_URL is not configured — this deployment cannot touch '
+          + 'the token vault (config.ts requires it whenever GOOGLE_CONNECT_ENABLED=true)');
+      }
+      return inTransaction(secretsPool, null, fn);
+    },
     ping: async () => {
       const client = await appPool.connect();
       try { await client.query('SELECT 1'); }
       finally { client.release(); }
     },
-    close: async () => { await Promise.all([appPool.end(), systemPool.end()]); },
+    close: async () => { await Promise.all([appPool.end(), systemPool.end(), secretsPool?.end() ?? Promise.resolve()]); },
   };
 }

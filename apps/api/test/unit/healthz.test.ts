@@ -19,6 +19,7 @@ const notReachedTx = (): Promise<never> => Promise.reject(new Error('not exercis
 const fakeDb = (pingResult: 'ok' | 'unreachable'): Db => ({
   withTenant: <T>(_tenantId: string, _fn: (tx: Tx) => Promise<T>): Promise<T> => notReachedTx() as Promise<T>,
   withSystem: <T>(_fn: (tx: Tx) => Promise<T>): Promise<T> => notReachedTx() as Promise<T>,
+  withSecrets: <T>(_fn: (tx: Tx) => Promise<T>): Promise<T> => notReachedTx() as Promise<T>,
   ping: async () => {
     if (pingResult === 'unreachable') throw new Error('connection refused');
   },
@@ -31,6 +32,7 @@ const fakeDbWithLaneHealth = (rows: { lane_id: string; status: string; checked_a
   withSystem: (async (fn: (tx: Tx) => Promise<unknown>) => fn({
     query: (async () => ({ rows, rowCount: rows.length })) as unknown as Tx['query'],
   })) as Db['withSystem'],
+  withSecrets: <T>(_fn: (tx: Tx) => Promise<T>): Promise<T> => notReachedTx() as Promise<T>,
   ping: async () => {},
   close: async () => {},
 });

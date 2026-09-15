@@ -24,7 +24,7 @@ import { Disclosure } from './data.tsx';
 import { IconDrive, IconDriveDisconnected } from './icons.tsx';
 import * as he from '../i18n/he.ts';
 import { formatDateTime, plural } from '../lib/format.ts';
-import { ApiError, type DriveAccountType, type DriveConnectOutcome } from '../lib/api.ts';
+import { ApiError, type DriveAccountStatus, type DriveAccountType, type DriveConnectOutcome } from '../lib/api.ts';
 
 // ---------------------------------------------------------------------------------------------
 // The Google sign-in button — Google's own required Hebrew label on a self-hosted, locally
@@ -162,12 +162,20 @@ export function DriveNotConnectedCard({ onConnect, busy }: { onConnect: () => vo
 // ---------------------------------------------------------------------------------------------
 
 export function DriveConnectedCard({
-  accountEmail, accountType, connectedAt, filesStillCentral, onDisconnect, onSwap,
+  accountEmail, accountType, connectedAt, filesStillCentral, lastErrorCode, onDisconnect, onSwap,
 }: {
   accountEmail: string | null;
   accountType: DriveAccountType | null;
   connectedAt: string | null;
   filesStillCentral: number;
+  /**
+   * QA3-01 gate, "smaller findings": `lastErrorCode` was fetched (architecture §1.2) but rendered
+   * nowhere. `null` means no error on record (the ordinary `active` case, or a `degraded` row
+   * whose code has not yet been set — see `db/repositories/storageAccounts.ts#markAccountDegraded`
+   * for why the two are always written together in practice). Never rendered as the raw string —
+   * `explainDriveError` below is the one place that maps it to a sentence.
+   */
+  lastErrorCode: string | null;
   onDisconnect: () => void;
   onSwap: () => void;
 }) {
@@ -193,6 +201,15 @@ export function DriveConnectedCard({
 
       {/* §6.2's cosmetic-only degradation: functionally identical, missing only the email line. */}
       {!accountEmail ? <InfoStrip tone="info">{he.drive.oauthPartialConsent}</InfoStrip> : null}
+
+      {/* QA3-01 gate: the account-level error, mapped to a sentence, never the raw code. Rendered
+          here (not just the Home banner) so an owner who never sees Home still finds out from the
+          one screen that owns this connection. */}
+      {lastErrorCode ? (
+        <InfoStrip tone="warn">
+          <DriveErrorExplanation lastErrorCode={lastErrorCode} />
+        </InfoStrip>
+      ) : null}
 
       <p>{he.drive.connectedBody}</p>
       <p>{he.drive.quotaExplain}</p>
@@ -257,6 +274,79 @@ export function DriveHomeReconnectCard() {
       <Link to="/settings" className="btn btn--secondary btn--sm">{he.drive.homeReconnectAction}</Link>
     </div>
   );
+}
+
+// ---------------------------------------------------------------------------------------------
+// QA3-01 gate ("smaller findings"): `status='degraded'` had NO Home card at all — `Home.tsx`'s
+// `driveNeedsReconnect` checked only `revoked`/`retired`. A degraded connection is a DIFFERENT
+// kind of state from a dead one (UX §3.3 vs §6.5): the account is still connected and Google may
+// resume it on its own; the owner cannot fix it by clicking a `[חיבור מחדש]` button in this
+// product at all — a full Drive is fixed at Google's own site, not here. So this card, unlike
+// `DriveHomeReconnectCard` above, carries no action button — see `docs/design/18-…md` §6.5's own
+// mockup, which is prose-only, "until Drive quota-checking reports space again".
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The one place `lastErrorCode` (architecture §1.2, never rendered before this gate) becomes a
+ * sentence. `share_quota_exceeded`/`storage_quota_exceeded`-shaped codes get UX §6.5's specific
+ * "your Drive is full" copy; anything else (a transient 401/5xx, architecture §2.5's "not
+ * definitive" row) gets an honest, cause-agnostic sentence — reusing the quota copy for a
+ * non-quota cause would tell the owner to go delete files in a Drive that has plenty of room.
+ * Exported so `Home.tsx`'s test can assert a raw code never reaches the screen.
+ */
+export type DriveErrorExplain = { body: string; help: string | null };
+
+export function explainDriveError(lastErrorCode: string | null): DriveErrorExplain {
+  if (lastErrorCode && /quota/i.test(lastErrorCode)) {
+    return { body: he.drive.quotaExhaustedBody, help: he.drive.quotaExhaustedHelp };
+  }
+  return { body: he.drive.errorCodeGeneric, help: null };
+}
+
+function DriveErrorExplanation({ lastErrorCode }: { lastErrorCode: string | null }) {
+  const explain = explainDriveError(lastErrorCode);
+  return (
+    <>
+      <p className="action-card__text">{explain.body}</p>
+      {explain.help ? <p className="action-card__text">{explain.help}</p> : null}
+    </>
+  );
+}
+
+/**
+ * §6.5's persistent Home card for a `degraded` connection. `lastErrorCode` decides the copy
+ * (`explainDriveError` above); a `degraded` row with no code yet set still renders the honest
+ * generic sentence rather than nothing (L8: never a blank area for a real, ongoing condition).
+ */
+export function DriveHomeDegradedCard({ lastErrorCode }: { lastErrorCode: string | null }) {
+  return (
+    <div className="action-card action-card--drive">
+      <div>
+        <DriveErrorExplanation lastErrorCode={lastErrorCode} />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The pure predicate `Home.tsx` renders its action-strip card from — extracted (same reasoning as
+ * `shouldShowDriveSourceBadge` above) because this EXACT condition was the QA gate's own finding:
+ * the previous inline check tested `status === 'revoked' || status === 'retired'`, and `retired`
+ * is provably unreachable (`GET /api/integrations/drive`'s `readStatus` defines
+ * `connected: account !== null && account.status !== 'retired'`, so `connected && status ===
+ * 'retired'` can never both hold) — dropped here rather than carried forward a second time.
+ * `degraded` is a THIRD, distinct outcome (§6.5, not §3.3): still connected, no reconnect action
+ * to offer, a different card entirely.
+ */
+export type DriveHomeCardKind = 'reconnect' | 'degraded' | null;
+
+export function driveHomeCardKind(
+  status: DriveAccountStatus | null, connected: boolean,
+): DriveHomeCardKind {
+  if (!connected) return null;
+  if (status === 'revoked') return 'reconnect';
+  if (status === 'degraded') return 'degraded';
+  return null;
 }
 
 // ---------------------------------------------------------------------------------------------

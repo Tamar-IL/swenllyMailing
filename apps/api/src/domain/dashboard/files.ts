@@ -48,11 +48,25 @@ const toSummary = (r: FileRow): FileSummary => ({
   hasPublicLink: r.has_public_link,
 });
 
+/**
+ * QA3-01 fix: `recipient_count` used to be `count(DISTINCT recipient_email FROM file_shares)`,
+ * which the attachment lane — the default lane for every file at or under `ATTACHMENT_MAX_BYTES`,
+ * i.e. most files a real tenant ever sends — never writes a row into, so it silently reported 0
+ * recipients for a genuinely successful `sent_attachment` delivery (`docs/review/34-qa-drive.md`
+ * §3, red test `QA3-01.file-ledger-attachment-undercount.test.ts`).
+ *
+ * The fix is the SAME ONE SOURCE `readFileLedgerSummary` below now uses: `v_file_recipients`
+ * (migrations `0020`/`0217`), which is driven by granted `file_requests` — every lane produces
+ * one — and LEFT JOINs `file_shares`/`file_copies`/`storage_accounts` only for lane/storage
+ * detail. That view existed and was fixed twice already but was read by no route in this
+ * codebase (`docs/lessons.md`); this is the wiring, not a third rebuild of its logic.
+ * `revoked_at IS NULL` keeps the "still has access" meaning the old subquery already had.
+ */
 const FILE_COLUMNS = `
   f.id, f.name, f.size_bytes::text AS size_bytes, f.content_type, f.created_at,
   f.status::text AS status,
-  (SELECT count(DISTINCT s.recipient_email)::text FROM file_shares s
-    WHERE s.tenant_id = f.tenant_id AND s.file_id = f.id AND s.revoked_at IS NULL) AS recipient_count,
+  (SELECT count(DISTINCT v.recipient_email)::text FROM v_file_recipients v
+    WHERE v.tenant_id = f.tenant_id AND v.file_id = f.id AND v.revoked_at IS NULL) AS recipient_count,
   EXISTS (SELECT 1 FROM public_links p
            WHERE p.tenant_id = f.tenant_id AND p.file_id = f.id AND p.state = 'active') AS has_public_link`;
 
@@ -267,14 +281,23 @@ export async function readFileLedger(
   });
 }
 
-/** §2.7's header line: `נשלח ל-31 כתובות. 2 בקשות נדחו.` — the numbers behind that sentence. */
+/**
+ * §2.7's header line: `נשלח ל-31 כתובות. 2 בקשות נדחו.` — the numbers behind that sentence.
+ *
+ * QA3-01 fix (`docs/review/34-qa-drive.md` §3): `recipients` used to be
+ * `count(DISTINCT recipient_email FROM file_shares)`, the same attachment-lane blind spot
+ * `FILE_COLUMNS.recipient_count` had — see that constant's comment for the full root cause. Now
+ * driven by `v_file_recipients`, the one already-fixed-twice view (`0020`/`0217`) this platform
+ * has for exactly this question, so the global file-log (`fileId: null`), the per-file ledger and
+ * the Files-list badge all agree with each other and with the row-level ledger below.
+ */
 export async function readFileLedgerSummary(
   tx: Tx, fileId: string | null,
 ): Promise<{ recipients: number; denied: number; pending: number }> {
   const r = await tx.query<{ recipients: string; denied: string; pending: string }>(
     `SELECT
-       (SELECT count(DISTINCT s.recipient_email)::text FROM file_shares s
-         WHERE s.revoked_at IS NULL AND ($1::uuid IS NULL OR s.file_id = $1::uuid)) AS recipients,
+       (SELECT count(DISTINCT v.recipient_email)::text FROM v_file_recipients v
+         WHERE v.revoked_at IS NULL AND ($1::uuid IS NULL OR v.file_id = $1::uuid)) AS recipients,
        (SELECT count(*)::text FROM file_requests q
          WHERE q.state IN ('denied','dropped') AND ($1::uuid IS NULL OR q.file_id = $1::uuid)) AS denied,
        (SELECT count(*)::text FROM file_requests q

@@ -378,6 +378,7 @@ export function SettingsScreen() {
               accountType={drive.data.accountType}
               connectedAt={drive.data.connectedAt}
               filesStillCentral={drive.data.filesStillCentral}
+              lastErrorCode={drive.data.lastErrorCode}
               onDisconnect={() => setDriveDialog('disconnect')}
               onSwap={() => setDriveDialog('swap')}
             />

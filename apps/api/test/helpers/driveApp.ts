@@ -29,6 +29,18 @@ export type DriveTestApp = TestApp & { server: FakeGoogleServer; driveConfig: Co
 
 export async function createDriveTestApp(options: {
   label: string; clock?: Clock; env?: Record<string, string>;
+  /**
+   * QA gate finding (`docs/review/34-qa-drive.md` §4, "Coverage gap in the test infrastructure
+   * itself"): this helper used to hard-code `central: null`, so no committed acceptance test —
+   * including the engineer's own A5 test — could ever exercise a SUCCESSFUL delivery through the
+   * central account with the real gdrive adapter; any such attempt threw `AuthError: no central
+   * Google account is configured` before it reached the network. A real central fake account is
+   * now seeded by default (via `fakeGoogleServer.ts`'s own `seedAccount`, the exact mechanism the
+   * QA report's own patched harness used to produce its "resolver is correct" finding), so the
+   * §3.4 fallback is finally testable end to end. Pass `central: false` for the rare test that
+   * deliberately wants "no central Google account configured" as its own fixture.
+   */
+  central?: false | { accountKey?: string; email?: string };
 }): Promise<DriveTestApp> {
   const ctx = await createTestDatabase(options.label);
   const server = await startFakeGoogleServer({ redirectUri: DRIVE_REDIRECT_URI });
@@ -51,8 +63,20 @@ export async function createDriveTestApp(options: {
 
     const scenario = baseScenario('default');
     const driveIntegration = buildDriveIntegrationPorts(config);
+    const central = options.central === false ? null : server.seedAccount(
+      options.central?.accountKey ?? 'central-platform-account',
+      {
+        email: options.central?.email ?? 'platform@central.example',
+        // The platform's own central account is a DIFFERENT Google account from whichever
+        // customer a test connects — a scenario modelling "this customer's Drive is full"
+        // (`storageQuotaExceeded: true`) must not also break the platform's own fallback, or the
+        // §3.4 fallback this default exists to make testable would be untestable in the one case
+        // it matters most (see `fakeGoogleServer.ts`'s own doc comment on this option).
+        exemptFromAccountScenarios: true,
+      },
+    );
     const driveAccessTokenProvider = createDriveTokenProvider({
-      db: ctx.db, clock, kms: driveIntegration.kms, oauth: driveIntegration.driveOAuth, central: null,
+      db: ctx.db, clock, kms: driveIntegration.kms, oauth: driveIntegration.driveOAuth, central,
     });
     const ports = buildPorts({
       config, clock, scenario, kms: driveIntegration.kms, driveOAuth: driveIntegration.driveOAuth,

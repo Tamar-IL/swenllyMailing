@@ -11,9 +11,33 @@
  * `adapters/fakes/fakeInbound.ts`'s real Mailgun-shaped signing.
  *
  * Run: PGHOST=/tmp/pgsock PGPORT=55432 npx tsx scripts/boot-check-drive.ts <database>
- * The database must already be migrated by `npm run db:migrate` (never created here — same rule
- * `boot-check.sh` follows). ROLE=both, so the one subprocess serves HTTP AND runs the worker
- * loop that a real subscriber-triggered delivery needs.
+ * The database must already be migrated by `npm run db:migrate` AND SEEDED by
+ * `npm run seed:dev` (never done here — same rule `boot-check.sh` follows): this script signs in
+ * as `owner@example.com` / `swenlly-dev-password`, which only exists after seeding. ROLE=both, so
+ * the one subprocess serves HTTP AND runs the worker loop that a real subscriber-triggered
+ * delivery needs.
+ *
+ * WHAT THIS DOES AND DOES NOT PROVE (`docs/review/34-qa-drive.md` §4 — a prior revision of this
+ * file's own comments overclaimed the delivery half, and the claim went uncorrected until this
+ * fix round; `docs/30-runbook.md` §2a carries the same correction for operators):
+ *
+ *   REAL: every OAuth call in this cycle — the authorize redirect, the token exchange, `/revoke`
+ *   — is genuine HTTP against `test/helpers/fakeGoogleServer.ts`'s endpoints, through the REAL
+ *   `adapters/gdrive/oauthClient.ts`, driven through the real HTTP boundary of a real `main.ts`
+ *   subprocess. The route/session/CSRF/worker/job wiring around all of it is equally real.
+ *
+ *   NOT REAL: the delivery step (upload/copy/share). This script wires `main.ts` purely through
+ *   environment variables, and `config.ts`'s own liveness interlocks correctly, deliberately make
+ *   it IMPOSSIBLE to select `PROVIDER_PRIVATE_SHARE=gdrive` (a live provider) together with the
+ *   `GDRIVE_*_URL` test overrides under any `NODE_ENV`: `test` refuses every live provider
+ *   outright (architecture §7.4), and every other `NODE_ENV` refuses those overrides on a live
+ *   deployment (AppSec H-1, `docs/review/32-appsec-drive.md`). So delivery here runs through
+ *   `adapters/fakes/fakePrivateShare.ts` — the in-memory fake — which writes `provider='gdrive'`
+ *   as its OWN bookkeeping label (a real fact about which LANE ran; not evidence of a Drive v3
+ *   HTTP round-trip). The real adapter against this same fake server, end to end, is proven by
+ *   `test/helpers/driveApp.ts#createDriveTestApp` (in-process port substitution after
+ *   `buildPorts()` returns — not available to a spawned subprocess) via every `RT5-*`/`QA3-02`
+ *   acceptance test and `test/contract/gdrive-oauth.contract.test.ts`.
  */
 import { randomBytes } from 'node:crypto';
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
@@ -26,7 +50,11 @@ import { systemClock } from '../apps/api/src/lib/clock.ts';
 const DB = process.argv[2] ?? 'swenlly_boot_drv';
 const PGHOST = process.env.PGHOST ?? '/tmp/pgsock';
 const PGPORT = process.env.PGPORT ?? '55432';
-const PORT = 20000 + Math.floor(Math.random() * 10000);
+// Explicit `PORT` honoured (same convention as `scripts/boot-check.sh`), falling back to a
+// random one in a concurrent-worktree-safe range — N-8's own reasoning (`docs/review/
+// 29-critic-final.md`, cited in `boot-check.sh`): a fixed default collided across concurrent
+// engineer worktrees sharing one sandbox (`docs/lessons.md` row 37's false-green incident).
+const PORT = Number(process.env['PORT']) || 20000 + Math.floor(Math.random() * 10000);
 const BASE = `http://127.0.0.1:${PORT}`;
 const dbUrl = (role: string, db: string) =>
   `postgres://${role}@/${db}?host=${encodeURIComponent(PGHOST)}&port=${PGPORT}`;
@@ -217,12 +245,13 @@ async function main(): Promise<void> {
       });
       check(inboundRes.status, 200, 'POST /hooks/inbound/<secret> (real Mailgun-shaped, real-signed subscriber request)');
 
-      // Checked against the database, not `server.filesOf(accountKey)`: the real gdrive adapter
-      // fetches its access token through `driveAccessTokenProvider` (a REFRESH round-trip), and
-      // the fake server ties that fresh access token to whatever accountKey the refresh token
-      // itself carries — asking the DB which storage_account_id the resulting file_copies row
-      // actually used is the unambiguous check, and doubles as proof the row is wired to a real
-      // 'gdrive' provider row, not a central one. `file_shares`/`file_copies` are TENANT-class
+      // Checked against the database, not `server.filesOf(accountKey)`: `provider='gdrive'` here
+      // is the in-memory fake private-share port's OWN bookkeeping label for "this lane ran, and
+      // it ran against the customer's connected account row" — it is NOT evidence of a Drive v3
+      // HTTP round-trip (see this file's own header). Asking the DB which storage_account_id the
+      // resulting file_copies row actually used is still the right, unambiguous check for what
+      // THIS script can prove: that the customer's connection, not a central one, backed the
+      // delivery. `file_shares`/`file_copies` are TENANT-class
       // (db/policies/rls.sql: "swenlly_system gets nothing" on these), so this reads as
       // `swenlly_app` under the SAME `SET LOCAL app.tenant_id` scoping `db/pool.ts`'s own
       // `withTenant()` uses — never as `swenlly_system` or the table owner (FORCE ROW LEVEL
@@ -248,7 +277,7 @@ async function main(): Promise<void> {
         await appClient.end();
       }
       if (delivered) {
-        pass('the private-share lane granted a REAL gdrive copy through the connected customer_drive account (file_shares.state=granted, file_copies.provider=gdrive)');
+        pass('the private-share lane granted a copy through the CONNECTED customer_drive account, not the central one (file_shares.state=granted, file_copies.provider=gdrive) — the OAuth lifecycle around this is real HTTP; the upload/share call itself is the in-memory fake, per this file\'s header');
       } else {
         fail('no granted gdrive file_share ever appeared — the delivery never reached the customer_drive account');
       }

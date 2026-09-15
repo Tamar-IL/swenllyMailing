@@ -16,6 +16,9 @@ import type { AddressInfo } from 'node:net';
 
 export type GoogleScenario = {
   accessDenied?: boolean;
+  /** Google's documented error code for a Workspace admin blocking third-party app access
+   *  (architecture §1.6's `admin_policy_enforced` row) — modelled the same way as `accessDenied`. */
+  adminPolicyEnforced?: boolean;
   /** Omits drive.file from the granted scope on the authorize redirect. */
   partialGrant?: boolean;
   /** Adds an extra, unrequested scope to the granted set. */
@@ -31,8 +34,16 @@ export type GoogleScenario = {
   revokeFails?: number;
   /** permissions.create on ANY one file succeeds this many times, then 403 sharingRateLimitExceeded. */
   shareCap?: number;
-  /** files.create (upload) always fails with storageQuotaExceeded. */
-  storageQuotaExceeded?: boolean;
+  /**
+   * files.create (upload) fails with `storageQuotaExceeded`. `true` affects every account on this
+   * server; an array of account KEYS (the same key passed to `nextAccount`/`seedAccount`) scopes
+   * it to those accounts only — needed once a test seeds a WORKING central fallback account
+   * (`createDriveTestApp`'s own default since the QA gate fix, `docs/review/34-qa-drive.md` §4)
+   * alongside a customer account whose Drive is full: without scoping, "the customer's Drive is
+   * full" would also make the fake CENTRAL account's own uploads fail, which is not what any test
+   * of the §3.4 fallback means to model.
+   */
+  storageQuotaExceeded?: boolean | string[];
   /** A foreign aud/iss id_token — security review #7. */
   foreignIdToken?: boolean;
 };
@@ -53,9 +64,21 @@ export type FakeGoogleServer = {
    *  a test names one (to simulate re-connecting the SAME Google account, or to keep two
    *  connects deterministically distinct). */
   nextAccount: (key: string, opts?: { email?: string; hd?: string | null }) => void;
-  /** Mint a refresh token for `accountKey` directly, bypassing the browser-redirect dance — for
-   *  tests that only need a PRE-CONNECTED account (lane-resolution, rotation, fallback tests). */
-  seedAccount: (accountKey: string, opts?: { email?: string; hd?: string | null }) => { refreshToken: string };
+  /**
+   * Mint a refresh token for `accountKey` directly, bypassing the browser-redirect dance — for
+   * tests that only need a PRE-CONNECTED account (lane-resolution, rotation, fallback tests).
+   *
+   * `exemptFromAccountScenarios`: this account's Drive surface never fails a boolean-`true`
+   * scenario that models ONE customer's account behaving badly (currently `storageQuotaExceeded`)
+   * — only an explicit `[accountKey, ...]` targets it. `createDriveTestApp`'s own default central
+   * fallback account (QA gate fix, `docs/review/34-qa-drive.md` §4) is seeded with this set, so
+   * "the CUSTOMER's Drive is full" (`storageQuotaExceeded: true`) does not also mean "the
+   * PLATFORM's own central Drive is full" — the two are different Google accounts in reality, and
+   * a test asserting the §3.4 fallback works needs the fallback account to still be healthy.
+   */
+  seedAccount: (
+    accountKey: string, opts?: { email?: string; hd?: string | null; exemptFromAccountScenarios?: boolean },
+  ) => { refreshToken: string };
   /** Every file id minted, by account — for a test that wants to assert cross-account 404s
    *  directly rather than only through the adapter. */
   filesOf: (accountKey: string) => string[];
@@ -102,6 +125,7 @@ export async function startFakeGoogleServer(opts: {
 
   let scenario: GoogleScenario = {};
   const requests: FakeGoogleServer['requests'] = [];
+  const scenarioExemptAccounts = new Set<string>();
 
   const authCodes = new Map<string, AuthCode>();
   const refreshTokens = new Map<string, RefreshTokenRow>();
@@ -164,6 +188,11 @@ export async function startFakeGoogleServer(opts: {
 
     if (scenario.accessDenied) {
       res.writeHead(302, { location: `${redirectUri}?error=access_denied&state=${encodeURIComponent(state!)}` });
+      res.end();
+      return 302;
+    }
+    if (scenario.adminPolicyEnforced) {
+      res.writeHead(302, { location: `${redirectUri}?error=admin_policy_enforced&state=${encodeURIComponent(state!)}` });
       res.end();
       return 302;
     }
@@ -241,9 +270,13 @@ export async function startFakeGoogleServer(opts: {
     return jsonBody(res, 400, { error: 'unsupported_grant_type' });
   }
 
-  function handleRevoke(url: URL, res: ServerResponse): number {
+  function handleRevoke(url: URL, body: Buffer, res: ServerResponse): number {
     if (revokeFailuresLeft > 0) { revokeFailuresLeft -= 1; return reply(res, 503, 'temporarily unavailable'); }
-    const token = url.searchParams.get('token') ?? '';
+    // L3 (`docs/review/33-red-team-drive.md`): the real client now sends the token in a
+    // form-encoded BODY, never the URL query string — read the body first and fall back to the
+    // query string only for a caller that has not made that change (there should be none left).
+    const bodyParams = new URLSearchParams(body.toString('utf8'));
+    const token = bodyParams.get('token') ?? url.searchParams.get('token') ?? '';
     const known = refreshTokens.delete(token) || [...accessTokens.keys()].some((k) => k === token);
     if (known) return reply(res, 200);
     return jsonBody(res, 400, { error: 'invalid_token' });
@@ -282,7 +315,10 @@ export async function startFakeGoogleServer(opts: {
     const accountKey = bearer.accountKey;
 
     if (req.method === 'POST' && url.pathname === '/upload/drive/v3/files') {
-      if (scenario.storageQuotaExceeded) {
+      const quotaScenario = scenario.storageQuotaExceeded;
+      const quotaExceeded = (quotaScenario === true && !scenarioExemptAccounts.has(accountKey))
+        || (Array.isArray(quotaScenario) && quotaScenario.includes(accountKey));
+      if (quotaExceeded) {
         return jsonBody(res, 403, { error: { code: 403, errors: [{ reason: 'storageQuotaExceeded', message: 'The user has exceeded their Drive storage quota.' }] } });
       }
       const contentType = req.headers['content-type'] ?? '';
@@ -357,7 +393,7 @@ export async function startFakeGoogleServer(opts: {
           requests.push({ method: req.method ?? '', url: req.url ?? '', status: s });
         }).catch(() => { reply(res, 500, 'internal'); requests.push({ method: req.method ?? '', url: req.url ?? '', status: 500 }); });
         return;
-      } else if (req.method === 'POST' && url.pathname === '/revoke') status = handleRevoke(url, res);
+      } else if (req.method === 'POST' && url.pathname === '/revoke') status = handleRevoke(url, body, res);
       else status = handleDrive(req, url, body, res);
       requests.push({ method: req.method ?? '', url: req.url ?? '', status });
     });
@@ -384,6 +420,7 @@ export async function startFakeGoogleServer(opts: {
     },
     seedAccount: (accountKey, accOpts) => {
       if (accOpts) accountEmails.set(accountKey, { email: accOpts.email ?? `${accountKey}@gmail.com`, hd: accOpts.hd ?? null });
+      if (accOpts?.exemptFromAccountScenarios) scenarioExemptAccounts.add(accountKey);
       const { refreshToken } = mintTokensFor(accountKey, [...REQUESTED_SCOPES].join(' '));
       return { refreshToken };
     },

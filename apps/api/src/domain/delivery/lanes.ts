@@ -21,6 +21,7 @@
  */
 import type { Clock } from '../../lib/clock.ts';
 import type { Db } from '../../db/pool.ts';
+import type { Queue } from '../../jobs/queue.ts';
 import type { BlobStorePort, OutboundMailPort, PrivateSharePort, PublicLinkPort } from '../../ports/types.ts';
 import {
   findActivePublicLink, findActiveStorageAccount, insertPublicLink,
@@ -43,6 +44,10 @@ export type LaneDeps = {
   /** The GLOBAL half of the kill switch (`LANE_*_ENABLED`). The tenant half arrives per call. */
   lanes: GlobalLaneSwitches;
   sharing: SharingConfig;
+  /** RT5-06: threaded straight through to `grantShare`'s own `SharingDeps.queue` — see that
+   *  type's doc comment for why the Sharing Engine now needs a queue at all. */
+  queue: Queue;
+  alertWindowSeconds: number;
 };
 
 /** UX §3.1 rule 4: labels name the person's situation, never the vendor or the technology. */
@@ -142,7 +147,10 @@ function privateShareLane(deps: LaneDeps): DeliveryLane {
       if (!tenant.privateShareEnabled) return disabled('tenant');
 
       const outcome = await grantShare(
-        { db: deps.db, clock: deps.clock, privateShare: deps.privateShare, blobStore: deps.blobStore, config: deps.sharing },
+        {
+          db: deps.db, clock: deps.clock, privateShare: deps.privateShare, blobStore: deps.blobStore,
+          config: deps.sharing, queue: deps.queue, alertWindowSeconds: deps.alertWindowSeconds,
+        },
         {
           tenantId: file.tenantId, file, requesterEmail: to, fileRequestId: ctx?.fileRequestId ?? null,
           fileStorage: tenant.fileStorage,

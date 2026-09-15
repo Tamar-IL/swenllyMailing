@@ -18,7 +18,8 @@
 import { randomUUID } from 'node:crypto';
 import type { BlobRef, ExternalRef, PrivateSharePort, StorageAccountRef } from '../../ports/types.ts';
 import {
-  AuthError, NotFoundError, PermanentError, RateLimitedError, ShareQuotaExceededError, TransientError,
+  AuthError, NotFoundError, PermanentError, RateLimitedError, ShareQuotaExceededError,
+  StorageExhaustedError, TransientError,
 } from '../../lib/errors.ts';
 
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
@@ -30,6 +31,16 @@ export const SHARE_QUOTA_PATTERNS: RegExp[] = [
   /you have reached the (sharing|share) limit/i,
   /too many (people|users) have been given access/i,
 ];
+
+/**
+ * RT5-05 / QA3-02: Google's OWN `reason` codes for "this specific object has taken too many
+ * shares" — the share-VELOCITY condition the Sharing Engine reacts to by rotating to a fresh
+ * copy. `userRateLimitExceeded` is grouped here deliberately (architecture's fix-round decision,
+ * `docs/design/13-orchestrator-decisions.md` Round 14): both are per-object/per-call throttles a
+ * rotation resolves, neither is "this account has no space left" — which is why `reason` is
+ * checked EXACTLY, never by substring, against Google's own error `errors[].reason` field.
+ */
+const SHARE_QUOTA_REASONS = new Set(['sharingRateLimitExceeded', 'shareRateLimitExceeded', 'userRateLimitExceeded']);
 
 export type GDriveConfig = {
   clientId: string | null;
@@ -99,22 +110,44 @@ export function createGDrivePrivateShare(config: GDriveConfig): PrivateSharePort
     return accessToken.value;
   }
 
-  /** Map one Drive failure into the closed vocabulary. Never maps to a success. */
+  /**
+   * Map one Drive failure into the closed vocabulary. Never maps to a success.
+   *
+   * RT5-05 / QA3-02 (`docs/design/17-…md` §2.5, `docs/review/34-qa-drive.md` QA3-02): classify by
+   * Google's OWN `reason` string, matched EXACTLY against `errors[].reason` — never by a
+   * substring regex run over the whole error text. The regex this replaced,
+   * `/rateLimitExceeded|userRateLimitExceeded|quotaExceeded/i`, matched `storageQuotaExceeded` as
+   * a bare substring ("...quotaExceeded" inside "storage-Quota-Exceeded"), so a permanently full
+   * Drive was reported as a retryable `RateLimitedError` — the SAME class as an ordinary
+   * throttle. `storageQuotaExceeded` is checked FIRST and unconditionally, before either the
+   * share-quota patterns or the rate-limit reasons, so it can never fall into either bucket
+   * regardless of what other text Google's response happens to also contain.
+   */
   async function fail(res: Response, what: string): Promise<never> {
     let body: DriveError = {};
     try { body = (await res.json()) as DriveError; } catch { /* body may be empty */ }
-    const reasons = (body.error?.errors ?? []).map((e) => `${e.reason ?? ''} ${e.message ?? ''}`).join(' ');
+    const errorEntries = body.error?.errors ?? [];
+    const reasonList = errorEntries.map((e) => e.reason ?? '').filter(Boolean);
+    const reasons = errorEntries.map((e) => `${e.reason ?? ''} ${e.message ?? ''}`).join(' ');
     const text = `${body.error?.message ?? ''} ${reasons}`.trim();
 
-    if (patterns.some((p) => p.test(text))) throw new ShareQuotaExceededError('gdrive', { what, text });
+    // The full-Drive condition — never an auth problem, never retryable-as-is (§2.5's own row).
+    if (reasonList.includes('storageQuotaExceeded')) throw new StorageExhaustedError('gdrive', { what, text });
+
+    // The share-velocity condition the Sharing Engine rotates on (unchanged pattern list, plus
+    // Google's own reason codes checked exactly).
+    if (patterns.some((p) => p.test(text)) || reasonList.some((r) => SHARE_QUOTA_REASONS.has(r))) {
+      throw new ShareQuotaExceededError('gdrive', { what, text });
+    }
+
+    if (res.status === 404 || reasonList.includes('notFound')) throw new NotFoundError('gdrive', what);
+
     if (res.status === 401 || res.status === 403) {
-      // 403 is overloaded on Drive: it carries both auth failures and rate limits.
-      if (/rateLimitExceeded|userRateLimitExceeded|quotaExceeded/i.test(text)) {
-        throw new RateLimitedError('gdrive', 60_000, { what, text });
-      }
+      // 403 is overloaded on Drive: it also carries plain API throttling (never storage quota —
+      // that reason was already claimed above, so nothing below can re-catch it as this).
+      if (reasonList.includes('rateLimitExceeded')) throw new RateLimitedError('gdrive', 60_000, { what, text });
       throw new AuthError('gdrive', `${what}: ${text || res.status}`);
     }
-    if (res.status === 404) throw new NotFoundError('gdrive', what);
     if (res.status === 429) throw new RateLimitedError('gdrive', Number(res.headers.get('retry-after') ?? 60) * 1000);
     if (res.status >= 500) throw new TransientError('gdrive', `${what} returned ${res.status}`);
     throw new PermanentError('gdrive', `${what} returned ${res.status}: ${text}`);

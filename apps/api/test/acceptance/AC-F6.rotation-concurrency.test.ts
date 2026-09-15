@@ -49,6 +49,7 @@ describe('AC-F6: rotation is serialised and idempotent per (tenant, file)', () =
       // The pace must not throttle this test — pacing is AC-F5's mechanism, not AC-F6's, and a
       // paced grant would return `paced` instead of racing, hiding the very race under test.
       config: { softThreshold: Number.POSITIVE_INFINITY, pacePerMinute: Number.POSITIVE_INFINITY },
+      queue: t.app.queue, alertWindowSeconds: t.config.alerts.windowSeconds,
     };
 
     const emails = Array.from({ length: REQUESTERS }, (_, i) => `u${i}@requester.example`);
@@ -132,6 +133,7 @@ describe('AC-F6: rotation is serialised and idempotent per (tenant, file)', () =
         db: t2.db, clock: t2.clock,
         privateShare: t2.app.ports.privateShare, blobStore: t2.app.ports.blobStore,
         config: { softThreshold: Number.POSITIVE_INFINITY, pacePerMinute: Number.POSITIVE_INFINITY },
+        queue: t2.app.queue, alertWindowSeconds: t2.config.alerts.windowSeconds,
       };
 
       await grantShare(engine, { tenantId: shop2.id, file: up.file, requesterEmail: 'r1@x.example' });
@@ -170,6 +172,7 @@ describe('AC-F6: rotation is serialised and idempotent per (tenant, file)', () =
       db: t.db, clock: t.clock,
       privateShare: t.app.ports.privateShare, blobStore: t.app.ports.blobStore,
       config: { softThreshold: Number.POSITIVE_INFINITY, pacePerMinute: Number.POSITIVE_INFINITY },
+      queue: t.app.queue, alertWindowSeconds: t.config.alerts.windowSeconds,
     };
     const outcome = await grantShare(engine, {
       tenantId: other.id, file: up.file, requesterEmail: 'x@other.example',

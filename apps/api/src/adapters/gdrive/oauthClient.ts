@@ -164,7 +164,15 @@ export function createGoogleOAuthClient(config: GoogleOAuthConfig): OAuthClientP
     async revoke(token) {
       let res: Response;
       try {
-        res = await fetch(`${revokeUrl}?token=${encodeURIComponent(token)}`, { method: 'POST' });
+        // L3 (`docs/review/33-red-team-drive.md`): the refresh token travels in the form-encoded
+        // BODY, never the URL query string — a URL is the most log-prone place a secret can
+        // travel (proxies, access logs, error strings that echo a request line). Google documents
+        // both forms; this is the one every other token-bearing call in this adapter already uses.
+        res = await fetch(revokeUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ token }),
+        });
       } catch (cause) {
         throw new TransientError('google-oauth', `revoke request failed: ${String(cause)}`);
       }

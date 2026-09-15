@@ -35,12 +35,12 @@
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { clusterIsUp } from '../../../../../apps/api/test/helpers/db.ts';
-import { createTenant } from '../../../../../apps/api/test/helpers/app.ts';
-import { signIn, api, type Session } from '../../../../../apps/api/test/helpers/dashboard.ts';
-import { createDriveTestApp, type DriveTestApp } from '../../../../../apps/api/test/helpers/driveApp.ts';
-import { deliverInbound } from '../../../../../apps/api/test/helpers/inbound.ts';
-import { makeSubscriber, seedStorageAccounts, uploadTestFile } from '../../../../../apps/api/test/helpers/files.ts';
+import { clusterIsUp } from '../helpers/db.ts';
+import { createTenant } from '../helpers/app.ts';
+import { signIn, api, type Session } from '../helpers/dashboard.ts';
+import { createDriveTestApp, type DriveTestApp } from '../helpers/driveApp.ts';
+import { deliverInbound } from '../helpers/inbound.ts';
+import { makeSubscriber, seedStorageAccounts, uploadTestFile } from '../helpers/files.ts';
 
 const BIG = 20_000_000; // over the attachment ceiling: forces the private-share lane
 
@@ -117,13 +117,39 @@ describe('RT5-01: a disconnected Drive takes no new shares', () => {
       + 'very act that made it necessary (architecture §2.5 step 1: "from this instant nothing '
       + 'selects the account")');
 
-    const grantsAfterRevoke = t.server.requests
+    // AMENDED (disclosed, per the backend fix round): this originally asserted ZERO
+    // `permissions.create` calls succeeded anywhere after the revoke — correct when this harness
+    // had NO working central fallback at all (`createDriveTestApp`'s `central: null`), so the
+    // ONLY way a grant could succeed was against the ex-customer's own Drive. The fix round wires
+    // a real central fallback account into this harness by default (QA gate finding, `docs/
+    // review/34-qa-drive.md` §4) precisely so §3.4's fallback becomes testable — so a CORRECT
+    // fallback grant against the CENTRAL account is now an expected, successful
+    // `permissions.create` call after the revoke, and the coarse "zero calls anywhere" assertion
+    // would fail on the fix working as designed. Narrowed to what RT5-01 actually claims: no
+    // grant succeeds against a file id that lives in the EX-CUSTOMER's own Drive specifically.
+    const exCustomerFileIds = new Set(t.server.filesOf('rt5-01-owner'));
+    const grantsAfterRevokeOnExCustomerDrive = t.server.requests
       .slice(revokedAt)
-      .filter((r) => /\/drive\/v3\/files\/[^/]+\/permissions$/.test(r.url.split('?')[0]!) && r.status === 200);
-    assert.deepEqual(grantsAfterRevoke, [],
-      'permissions.create succeeded against the customer\'s Drive AFTER the credential was revoked '
-      + '— `resolveAccessToken`\'s 45-minute in-memory cache is keyed by storage-account id and '
-      + 'never re-checks `storage_accounts.status`, so a destroyed vault entry does not stop the '
+      .filter((r) => {
+        const m = /\/drive\/v3\/files\/([^/]+)\/permissions$/.exec(r.url.split('?')[0]!);
+        return m !== null && r.status === 200 && exCustomerFileIds.has(decodeURIComponent(m[1]!));
+      });
+    assert.deepEqual(grantsAfterRevokeOnExCustomerDrive, [],
+      'permissions.create succeeded against the customer\'s OWN Drive AFTER the credential was '
+      + 'revoked — `resolveAccessToken`\'s 45-minute in-memory cache is keyed by storage-account id '
+      + 'and never re-checks `storage_accounts.status`, so a destroyed vault entry does not stop the '
       + 'access token it already minted');
+
+    // The positive half of the same invariant: the new recipient is not merely REFUSED on the
+    // ex-account — architecture §3.4's fallback actually serves them from the central account.
+    const mail = t.outbound.to('after@example.com');
+    assert.equal(mail.length, 1,
+      'the fallback did not deliver anything to the new recipient — AC-F5 requires a working '
+      + 'share or an honest refusal, never silence, once the ex-account is correctly excluded');
+    const afterShare = await t.db.withTenant(shop.id, (tx) => tx.query<{ storage_account_id: string }>(
+      `SELECT fc.storage_account_id FROM file_shares fs JOIN file_copies fc ON fc.id = fs.copy_id
+        WHERE fs.tenant_id=$1 AND fs.recipient_email='after@example.com'::citext`, [shop.id]));
+    assert.notEqual(afterShare.rows[0]?.storage_account_id, customerAccountId,
+      'the new recipient\'s share landed on the disconnected account rather than the fallback');
   });
 });

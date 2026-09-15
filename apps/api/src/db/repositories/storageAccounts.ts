@@ -65,6 +65,21 @@ export async function findAnyCustomerDriveAccount(tx: Tx, tenantId: string): Pro
   return r.rows[0] ? toRow(r.rows[0]) : null;
 }
 
+/**
+ * RT5-03 (`docs/review/33-red-team-drive.md`): every `customer_drive` row for this tenant, newest
+ * first — not just the one `findAnyCustomerDriveAccount` would return. `#disconnect` uses this to
+ * sweep up any SUPERSEDED row a prior swap left behind (before this fix round, a swap retired the
+ * old row without ever enqueuing its revoke job — see `driveConnect.ts#handleCallback`), so a
+ * disconnect is not limited to cleaning up only the account it is actively retiring.
+ */
+export async function findAllCustomerDriveAccounts(tx: Tx, tenantId: string): Promise<CustomerDriveAccountRow[]> {
+  const r = await tx.query<RawRow>(
+    `SELECT ${COLUMNS} FROM storage_accounts
+      WHERE tenant_id=$1 AND kind='customer_drive'
+      ORDER BY connected_at DESC NULLS LAST`, [tenantId]);
+  return r.rows.map(toRow);
+}
+
 export async function findCustomerDriveAccountById(
   tx: Tx, tenantId: string, accountId: string,
 ): Promise<CustomerDriveAccountRow | null> {

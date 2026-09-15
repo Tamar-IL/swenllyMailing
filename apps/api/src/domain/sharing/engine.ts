@@ -32,18 +32,21 @@
  */
 import type { Db, Tx } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
+import type { Queue } from '../../jobs/queue.ts';
 import type { PrivateSharePort, BlobStorePort, ExternalRef } from '../../ports/types.ts';
 import {
-  NotFoundError, RateLimitedError, ShareQuotaExceededError, isProviderError,
+  AuthError, CredentialRevokedError, NotFoundError, ProviderError, RateLimitedError,
+  ShareQuotaExceededError, StorageExhaustedError, isProviderError,
 } from '../../lib/errors.ts';
 import {
   bumpShareCount, claimCopyIntent, claimShare, completeCopyIntent, completeShare, countRecentShares,
   dropShare, failCopyIntent, findActiveCopy, findLiveShareForFile, findShare, insertActiveCopy,
   retireCopy, type FileCopyRow,
 } from '../../db/repositories/sharing.ts';
-import { classifyStorageAccount } from '../../db/repositories/storageAccounts.ts';
+import { classifyStorageAccount, markAccountDegraded } from '../../db/repositories/storageAccounts.ts';
 import { resolvePrivateShareAccount, type AccountChoice } from '../delivery/storageAccount.ts';
 import { audit } from '../audit/log.ts';
+import { raiseOperatorAlert } from '../alerts/alerts.ts';
 import type { FileRecord } from '../delivery/lane.ts';
 
 /**
@@ -70,6 +73,14 @@ export type SharingDeps = {
   privateShare: PrivateSharePort;
   blobStore: BlobStorePort;
   config: SharingConfig;
+  /**
+   * RT5-06 (`docs/review/33-red-team-drive.md`): §3.4's operator-alert signal
+   * (`integration.drive_unavailable`) is raised from inside the rotation transaction, through the
+   * SAME chokepoint every other alert in this codebase uses — which needs a `Queue` and a dedupe
+   * window the engine did not previously carry.
+   */
+  queue: Queue;
+  alertWindowSeconds: number;
 };
 
 export type GrantOutcome =
@@ -151,17 +162,27 @@ export async function grantShare(
 
     // architecture §3.4, and §4's "lazy re-homing" (never force-migrate a WORKING copy just
     // because a more-preferred account exists — only when the account it actually lives on has
-    // stopped being usable). Checked only for the customer_drive preference: a 'central' copy's
-    // account is by construction the only one central resolution could ever choose, so there is
-    // nothing to re-validate and no new I/O for every tenant that has never touched this tier.
-    if (fileStorage === 'customer_drive') {
-      const currentAccount = await db.withTenant(tenantId, (tx) => classifyStorageAccount(tx, active!.storageAccountId));
-      if (currentAccount.status !== 'active' && currentAccount.status !== 'degraded') {
-        rotations += (await rotate(deps, {
-          tenantId, file, fromCopyId: active.id, reason: 'account_migration', fileStorage,
-        })) === 'rotated' ? 1 : 0;
-        continue;
-      }
+    // stopped being usable).
+    //
+    // RT5-01 (`docs/review/33-red-team-drive.md`, the shared root of RT5-01/03): this used to run
+    // ONLY when `fileStorage === 'customer_drive'` — but `disconnect` is the one event that flips
+    // the tenant's preference to `central` in the SAME breath as retiring the account, so from the
+    // instant of a disconnect every copy already living in the ex-customer's Drive was permanently
+    // EXEMPT from the one check that exists to move it off an unusable account. The check now
+    // reads the copy's OWN account — its `kind`, not the tenant's current preference — so a
+    // disconnect (or a revoke) closes this the moment the very next grant is attempted, matching
+    // architecture §2.5 step 1's "from this instant nothing selects the account" for every copy,
+    // not only ones the tenant still prefers. A `central`-kind copy's account is unaffected by
+    // this tier's status machine at all (it never becomes `retired`/`revoked` through this path),
+    // so the extra classify+branch is a no-op there — cheap (a single indexed point lookup), and
+    // paid by every tenant so the check cannot be silently bypassed by a preference change again.
+    const currentAccount = await db.withTenant(tenantId, (tx) => classifyStorageAccount(tx, active!.storageAccountId));
+    if (currentAccount.kind === 'customer_drive'
+        && currentAccount.status !== 'active' && currentAccount.status !== 'degraded') {
+      rotations += (await rotate(deps, {
+        tenantId, file, fromCopyId: active.id, reason: 'account_migration', fileStorage,
+      })) === 'rotated' ? 1 : 0;
+      continue;
     }
 
     // §4.2 pacing. Checked BEFORE the provisional row so a paced request leaves no trace to
@@ -221,6 +242,30 @@ export async function grantShare(
         rotations += (await rotate(deps, { tenantId, file, fromCopyId: active.id, reason: 'quota', fileStorage })) === 'rotated' ? 1 : 0;
         continue;
       }
+
+      // RT5-02/04/05 (`docs/review/33-red-team-drive.md`), architecture §2.5's "one error, one
+      // outcome" table — scoped to a `customer_drive` account (`currentAccount`, read a few lines
+      // above this try): the object vanished (`NotFoundError`), the credential died
+      // (`CredentialRevokedError` — already marked `revoked` and stripped of its secret by
+      // `driveCredentials.ts` before this line ever runs), the Drive is full
+      // (`StorageExhaustedError`), or an ordinary auth blip that is not the definitive
+      // `invalid_grant` signal (`AuthError`) — every one of these is recoverable from OUR OWN
+      // canonical bytes in the blob store, which `rotate`'s `account_migration` reason already
+      // knows how to reach: `copyOrReupload` re-uploads to the SAME account when it is still the
+      // right one (the `NotFoundError` case) and `resolvePrivateShareAccount` excludes an account
+      // this call (or `rotate`'s own catch, below) just marked unusable, landing on the central
+      // fallback automatically. A central-kind account keeps its pre-existing behaviour (rethrow)
+      // — wiring a central degrade/alert path is out of this fix's scope (see the backend report).
+      if (currentAccount.kind === 'customer_drive' && (
+        err instanceof NotFoundError || err instanceof CredentialRevokedError
+        || err instanceof StorageExhaustedError || err instanceof AuthError
+      )) {
+        rotations += (await rotate(deps, {
+          tenantId, file, fromCopyId: active.id, reason: 'account_migration', fileStorage,
+        })) === 'rotated' ? 1 : 0;
+        continue;
+      }
+
       // RateLimited and Transient are the job layer's business: rethrow so the worker applies the
       // provider's own retryAfter or an exponential backoff (§4.2), rather than burning attempts
       // in a tight loop here.
@@ -263,8 +308,46 @@ async function rotate(
     // recorded in its OWN transaction, where the rollback cannot erase it. A later successful
     // rotation finds this row in state `failed`, which is not `done`, and provisions normally.
     await recordRotationFailure(deps, input, err).catch(() => { /* never mask the real error */ });
+
+    // RT5-05/QA3-02, RT5-06 (`docs/review/33-red-team-drive.md`, `docs/review/34-qa-drive.md`):
+    // §2.5's detection table, for the account this attempt actually targeted (`choice`, still in
+    // scope from the resolve above) — scoped to `customer_drive`, same reasoning as the grant-path
+    // catch above. `markAccountDegraded` (implemented since architecture §2.1, never called
+    // before this fix — RT5-06/QA3-02's "implemented, not wired") is what makes the NEXT call to
+    // `resolvePrivateShareAccount` exclude this account and land on the fallback: `degraded` is
+    // just as invisible to `findCustomerDriveAccount`'s `status='active'` predicate as `revoked`
+    // is. `CredentialRevokedError` is deliberately excluded here — it already marked the account
+    // `revoked` (`driveCredentials.ts`), and an `AuthError` must never be silently upgraded to a
+    // revocation the OTHER way either (never re-degrade what is already correctly revoked).
+    if (choice.kind === 'customer_drive'
+        && (err instanceof StorageExhaustedError || err instanceof AuthError)) {
+      await recordAccountDegradation(deps, input.tenantId, choice.account.id, err)
+        .catch(() => { /* never mask the real error the caller/job layer needs to see */ });
+    }
     throw err;
   }
+}
+
+/**
+ * RT5-05/QA3-02, RT5-06: mark a `customer_drive` account `degraded` with the error's own typed
+ * code (never a raw provider body — architecture §2.1's `last_error_code` rule) and write the
+ * `integration.drive_degraded` audit row architecture §2.4 mechanism 4 names — the STATE-CHANGE
+ * signal ("we just detected this account went bad"), distinct from the DELIVERY signal
+ * (`integration.drive_unavailable`, raised in `rotateLocked` below whenever a delivery actually
+ * falls back, whether or not this function is what caused it).
+ */
+async function recordAccountDegradation(
+  deps: SharingDeps, tenantId: string, storageAccountId: string, err: ProviderError,
+): Promise<void> {
+  const at = deps.clock.now();
+  await deps.db.withTenant(tenantId, async (tx) => {
+    await markAccountDegraded(tx, tenantId, storageAccountId, err.code, at);
+    await audit(tx, {
+      tenantId, action: 'integration.drive_degraded', decision: 'accepted', actorType: 'system',
+      subjectType: 'storage_account', subjectId: storageAccountId,
+      detail: { storageAccountId, errorCode: err.code, message: err.message },
+    });
+  });
 }
 
 async function rotateLocked(
@@ -332,6 +415,24 @@ async function rotateLocked(
         storageKind: choice.kind, ...(choice.degradedFrom ? { degradedFrom: choice.degradedFrom } : {}),
       },
     });
+
+    // RT5-06 (`docs/review/33-red-team-drive.md`, `docs/review/34-qa-drive.md` QA3-02):
+    // architecture §3.4's operator-alert signal, raised for EVERY step-2/3 fallback delivery —
+    // not only ones an exception in THIS process just caused (a customer account could already
+    // be `revoked`/`retired` before this call ever runs, e.g. the daily `customer_credential_check`
+    // found `invalid_grant` overnight), which is why this lives here, keyed on `choice.degradedFrom`
+    // rather than on `recordAccountDegradation` having just fired. Raised through the SAME
+    // `raiseOperatorAlert` chokepoint every other alert in this codebase uses, INSIDE this same
+    // transaction, so the one-alert-per-(class, tenant, window) dedupe is inherited rather than
+    // reimplemented (this module's own file header cites the identical reasoning for the canary).
+    if (choice.degradedFrom) {
+      await raiseOperatorAlert(tx, deps.queue, {
+        class: 'integration.drive_unavailable', tenantId,
+        subject: `a delivery fell back off tenant ${tenantId}'s customer Drive`,
+        detail: { fileId: file.id, copyId: fresh.id, reason: input.reason },
+      }, deps.clock.now(), deps.alertWindowSeconds);
+    }
+
     return 'rotated';
   });
 }

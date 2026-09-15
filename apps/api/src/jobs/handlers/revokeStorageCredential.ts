@@ -42,6 +42,16 @@ export function revokeStorageCredentialHandler(deps: {
       return;
     }
     if (!identity) throw new Error(`revoke_storage_credential: no storage_accounts row for ${storageAccountId}`);
+    // L4 (`docs/review/33-red-team-drive.md`): a trust rule applies at every entrance
+    // (`CLAUDE.md` §3) — `job.tenantId` is the tenant the ENQUEUER claimed, `identity.tenantId`
+    // is what the row itself is scoped to under `withSecrets`' cross-tenant grant. No path
+    // reaches this handler with a mismatched pair today (every enqueue site resolves the account
+    // from the SAME tenant it is acting as), but the vault pool has no RLS to catch a future one
+    // that does, so this is a fail-closed interlock, not a caveat left in a doc.
+    if (job.tenantId !== null && job.tenantId !== identity.tenantId) {
+      throw new Error(
+        `revoke_storage_credential: job tenant ${job.tenantId} does not match account ${storageAccountId}'s tenant ${identity.tenantId}`);
+    }
 
     const refreshToken = await openSecret(
       deps.kms, { tenantId: identity.tenantId, storageAccountId, purpose: REFRESH_TOKEN_PURPOSE }, secretRow);

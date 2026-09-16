@@ -384,7 +384,8 @@ export function DriveSwapDialogBody({ accountEmail }: { accountEmail: string | n
 export function parseDriveConnectOutcome(search: URLSearchParams): DriveConnectOutcome | null {
   const raw = search.get('drive');
   const known: DriveConnectOutcome[] = [
-    'connected', 'denied', 'scope_refused', 'partial_consent', 'admin_blocked', 'error',
+    'connected', 'denied', 'scope_refused', 'partial_consent', 'admin_blocked',
+    'already_connected', 'error',
   ];
   return known.includes(raw as DriveConnectOutcome) ? (raw as DriveConnectOutcome) : null;
 }
@@ -403,7 +404,8 @@ export function DriveOAuthReturnNotice({
   }
   const text = outcome === 'denied' ? he.drive.oauthDenied
     : outcome === 'scope_refused' ? he.drive.oauthScopeRefused
-      : he.drive.oauthError;
+      : outcome === 'already_connected' ? he.drive.oauthAlreadyConnectedElsewhere
+        : he.drive.oauthError;
   return (
     <InfoStrip tone={outcome === 'denied' ? 'info' : 'warn'}>
       <span className="drive-oauth-notice">

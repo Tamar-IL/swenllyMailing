@@ -658,6 +658,10 @@ export const drive = {
   oauthScopeRefused: 'צריך את ההרשאה ליצירת קבצים בדרייב כדי להפעיל את התכונה.',
   oauthError: 'החיבור נכשל.',
 
+  // Table §1.6 — this Google account already backs another Swenlly tenant (RT6-03/R15-3,
+  // `docs/review/35-red-team-drive-pass2.md`). Support-assisted override exists.
+  oauthAlreadyConnectedElsewhere: 'החשבון הזה כבר מחובר לחשבון סוונלי אחר.',
+
   // §6.7 — Workspace admin blocked third-party apps, incl. the IT-admin paste block
   adminBlockedTitle:
     'מנהל ה-Google Workspace של הארגון שלכם חסם חיבור של אפליקציות חיצוניות כמו Swenlly. הקבצים '

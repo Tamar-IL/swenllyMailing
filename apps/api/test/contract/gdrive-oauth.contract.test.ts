@@ -245,12 +245,30 @@ describe('adapters/gdrive/privateShare.ts (the REAL adapter) against the fake Dr
     // classless assertion passed on the WRONG class just as happily as the right one — the exact
     // way this shipped green. Asserting the specific class is what makes this gate able to fail.
     server.resetScenario();
-    server.setScenario({ storageQuotaExceeded: true });
+    server.setScenario({ storageQuotaExceeded: true, storageQuotaEnvelope: 'legacy' });
     const seeded = server.seedAccount('quota-1');
     const drive = driveFor('acct-quota', await freshAccessToken(server, seeded.refreshToken));
     await assert.rejects(() => drive.upload({
       blob: { key: 'k', sizeBytes: 10, sha256: 'x' }, name: 'f.pdf', folder: 't/1',
       account: { id: 'acct-quota', rootFolderId: null },
+    }), StorageExhaustedError);
+    server.resetScenario();
+  });
+
+  it('storageQuotaExceeded in Google\'s CURRENT unified envelope (RT6-02) is the same mapped failure', async () => {
+    // RT6-02 (`docs/review/35-red-team-drive-pass2.md`): Google's current error model carries no
+    // `errors[]` at all — `{ error: { status: 'RESOURCE_EXHAUSTED', message: "...storage quota
+    // has been exceeded..." } }`. The fix round's `errors[].reason`-only detector missed this
+    // shape entirely and threw `AuthError` instead — the exact regression this test is filed
+    // against, driven through the SAME fake-server/real-adapter path as the legacy case above
+    // rather than only the throwaway local stub `RT6-02....test.ts` uses.
+    server.resetScenario();
+    server.setScenario({ storageQuotaExceeded: true, storageQuotaEnvelope: 'modern' });
+    const seeded = server.seedAccount('quota-2');
+    const drive = driveFor('acct-quota-2', await freshAccessToken(server, seeded.refreshToken));
+    await assert.rejects(() => drive.upload({
+      blob: { key: 'k', sizeBytes: 10, sha256: 'x' }, name: 'f.pdf', folder: 't/1',
+      account: { id: 'acct-quota-2', rootFolderId: null },
     }), StorageExhaustedError);
     server.resetScenario();
   });

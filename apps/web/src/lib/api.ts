@@ -648,7 +648,10 @@ export type DriveConnectResponse = { authorizeUrl: string; expiresAt: string };
  * backend-engineer actually sends is a one-function change, not a rewrite.
  */
 export type DriveConnectOutcome =
-  | 'connected' | 'denied' | 'scope_refused' | 'partial_consent' | 'admin_blocked' | 'error';
+  | 'connected' | 'denied' | 'scope_refused' | 'partial_consent' | 'admin_blocked'
+  // RT6-03/R15-3 (`docs/review/35-red-team-drive-pass2.md`): architecture §1.6's "this Google
+  // account already backs another tenant" refusal.
+  | 'already_connected' | 'error';
 
 export type SelfTestState = {
   armedAt: string | null;

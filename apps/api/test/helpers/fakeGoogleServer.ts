@@ -44,6 +44,17 @@ export type GoogleScenario = {
    * of the §3.4 fallback means to model.
    */
   storageQuotaExceeded?: boolean | string[];
+  /**
+   * RT6-02 (`docs/review/35-red-team-drive-pass2.md`): which JSON envelope the storage-quota
+   * failure above is emitted in. `'legacy'` (the default, unchanged) is Google's `errors[].reason`
+   * array shape; `'modern'` is Google's CURRENT unified envelope — `error.status ===
+   * 'RESOURCE_EXHAUSTED'`, no `errors[]` at all — the shape that revealed
+   * `privateShare.ts#fail`'s classifier only ever read the legacy field for THIS condition while
+   * its sibling share-quota branch already read the message text too. A selectable variant so a
+   * committed acceptance test can drive the modern shape through the real HTTP boundary, not only
+   * through `gdrive-oauth.contract.test.ts`'s throwaway local stub.
+   */
+  storageQuotaEnvelope?: 'legacy' | 'modern';
   /** A foreign aud/iss id_token — security review #7. */
   foreignIdToken?: boolean;
 };
@@ -309,6 +320,15 @@ export async function startFakeGoogleServer(opts: {
     return { metadata, bytes };
   }
 
+  /** RT6-02's selectable envelope: the legacy `errors[].reason` array, or Google's current
+   *  unified `error.status` shape (no `errors[]` at all). See `GoogleScenario.storageQuotaEnvelope`. */
+  function storageQuotaExceededBody(): unknown {
+    if (scenario.storageQuotaEnvelope === 'modern') {
+      return { error: { code: 403, message: "The user's Drive storage quota has been exceeded.", status: 'RESOURCE_EXHAUSTED' } };
+    }
+    return { error: { code: 403, errors: [{ reason: 'storageQuotaExceeded', message: 'The user has exceeded their Drive storage quota.' }] } };
+  }
+
   function handleDrive(req: IncomingMessage, url: URL, body: Buffer, res: ServerResponse): number {
     const bearer = requireBearer(req);
     if (!bearer) return jsonBody(res, 401, { error: { code: 401, message: 'no valid bearer token' } });
@@ -319,7 +339,7 @@ export async function startFakeGoogleServer(opts: {
       const quotaExceeded = (quotaScenario === true && !scenarioExemptAccounts.has(accountKey))
         || (Array.isArray(quotaScenario) && quotaScenario.includes(accountKey));
       if (quotaExceeded) {
-        return jsonBody(res, 403, { error: { code: 403, errors: [{ reason: 'storageQuotaExceeded', message: 'The user has exceeded their Drive storage quota.' }] } });
+        return jsonBody(res, 403, storageQuotaExceededBody());
       }
       const contentType = req.headers['content-type'] ?? '';
       const parsed = parseMultipartRelated(String(contentType), body);
@@ -333,6 +353,14 @@ export async function startFakeGoogleServer(opts: {
 
     const copyMatch = /^\/drive\/v3\/files\/([^/]+)\/copy$/.exec(url.pathname);
     if (req.method === 'POST' && copyMatch) {
+      // RT6-02: the rotation path (`files.copy`) hits the identical quota condition an upload
+      // does — modelled here too so a test can drive "the account was already degraded and a
+      // ROTATION also hits a full Drive", not only the first-upload case.
+      const copyQuotaScenario = scenario.storageQuotaExceeded;
+      const copyQuotaExceeded = (copyQuotaScenario === true && !scenarioExemptAccounts.has(accountKey))
+        || (Array.isArray(copyQuotaScenario) && copyQuotaScenario.includes(accountKey));
+      if (copyQuotaExceeded) return jsonBody(res, 403, storageQuotaExceededBody());
+
       const sourceId = decodeURIComponent(copyMatch[1]!);
       const source = accountFilesOf(accountKey).get(sourceId);
       if (!source) return jsonBody(res, 404, { error: { code: 404, message: 'File not found' } });

@@ -76,7 +76,13 @@ export type AlertClass =
   | 'worker.healthz_db_failure'
   // Drive connection tier (architecture §2.5/§3.4).
   | 'integration.drive_unavailable'   // a delivery fell back off a customer's dead/absent Drive
-  | 'integration.revoke_failed';      // disconnect's revoke-at-Google retry budget exhausted
+  | 'integration.revoke_failed'       // disconnect's revoke-at-Google retry budget exhausted
+  // RT6-04/R15-4 (`docs/review/35-red-team-drive-pass2.md`, `docs/design/13-…md` Round 15): the
+  // PLATFORM's own central Drive account — the fallback for every tenant, including every tenant
+  // that never connected a Drive at all — had no signal of its own when it failed. Raised from
+  // `domain/sharing/engine.ts`'s `rotate`/`grantShare` catches, scoped to the REQUESTING tenant
+  // (see `raiseCentralDriveAlert`'s own doc comment for why this cannot be `tenantId: null`).
+  | 'integration.central_drive_unavailable';
 
 export type AlertSpec = {
   class: AlertClass;

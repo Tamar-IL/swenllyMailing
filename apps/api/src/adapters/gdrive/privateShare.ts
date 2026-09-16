@@ -42,6 +42,22 @@ export const SHARE_QUOTA_PATTERNS: RegExp[] = [
  */
 const SHARE_QUOTA_REASONS = new Set(['sharingRateLimitExceeded', 'shareRateLimitExceeded', 'userRateLimitExceeded']);
 
+/**
+ * RT6-02 (`docs/review/35-red-team-drive-pass2.md`, R15-2 `docs/design/13-…md` Round 15): Google's
+ * CURRENT unified error envelope for "this account's own storage is full" carries no `errors[]`
+ * array at all — `{ error: { code: 403, message: "...storage quota has been exceeded...",
+ * status: 'RESOURCE_EXHAUSTED' } }` — so a classifier that reads `errors[].reason` ONLY never
+ * fires for it. The sibling share-quota branch below already matches Google's message TEXT as
+ * well as its reason codes; the storage-quota branch must have the SAME breadth, or the condition
+ * with the narrower detector is the one that silently regresses the next time Google changes its
+ * error shape (which is exactly what happened here).
+ */
+const STORAGE_QUOTA_MESSAGE_PATTERNS: RegExp[] = [
+  /storage quota/i,
+  /no storage space left/i,
+];
+const STORAGE_QUOTA_STATUS = 'RESOURCE_EXHAUSTED';
+
 export type GDriveConfig = {
   clientId: string | null;
   clientSecret: string | null;
@@ -71,7 +87,12 @@ export type GDriveConfig = {
   getAccessToken?: (storageAccountId: string) => Promise<string>;
 };
 
-type DriveError = { error?: { code?: number; message?: string; errors?: { reason?: string; message?: string }[] } };
+type DriveError = {
+  error?: {
+    code?: number; message?: string; status?: string;
+    errors?: { reason?: string; message?: string }[];
+  };
+};
 
 export function createGDrivePrivateShare(config: GDriveConfig): PrivateSharePort {
   const baseUrl = config.baseUrl ?? 'https://www.googleapis.com/drive/v3';
@@ -119,9 +140,12 @@ export function createGDrivePrivateShare(config: GDriveConfig): PrivateSharePort
    * `/rateLimitExceeded|userRateLimitExceeded|quotaExceeded/i`, matched `storageQuotaExceeded` as
    * a bare substring ("...quotaExceeded" inside "storage-Quota-Exceeded"), so a permanently full
    * Drive was reported as a retryable `RateLimitedError` — the SAME class as an ordinary
-   * throttle. `storageQuotaExceeded` is checked FIRST and unconditionally, before either the
-   * share-quota patterns or the rate-limit reasons, so it can never fall into either bucket
-   * regardless of what other text Google's response happens to also contain.
+   * throttle. `storageQuotaExceeded` is checked FIRST, before either the share-quota patterns or
+   * the rate-limit reasons, so it can never fall into either bucket regardless of what other text
+   * Google's response happens to also contain — and (RT6-02) with the SAME THREE-WAY breadth as
+   * the share-quota branch immediately below it: the legacy `errors[].reason`, the current
+   * unified envelope's `error.status`, and the message text. A classifier for a condition must
+   * never be satisfiable only by one optional field of one of the provider's two error encodings.
    */
   async function fail(res: Response, what: string): Promise<never> {
     let body: DriveError = {};
@@ -130,14 +154,23 @@ export function createGDrivePrivateShare(config: GDriveConfig): PrivateSharePort
     const reasonList = errorEntries.map((e) => e.reason ?? '').filter(Boolean);
     const reasons = errorEntries.map((e) => `${e.reason ?? ''} ${e.message ?? ''}`).join(' ');
     const text = `${body.error?.message ?? ''} ${reasons}`.trim();
+    const status = body.error?.status;
 
     // The full-Drive condition — never an auth problem, never retryable-as-is (§2.5's own row).
-    if (reasonList.includes('storageQuotaExceeded')) throw new StorageExhaustedError('gdrive', { what, text });
+    // RT6-02: checked against the legacy `errors[].reason` field, Google's CURRENT unified
+    // envelope's `error.status === 'RESOURCE_EXHAUSTED'` (which carries no `errors[]` at all), and
+    // the message text — never only the legacy field, which is what let a full Drive reported in
+    // Google's current shape fall through to the generic `AuthError` branch below.
+    if (reasonList.includes('storageQuotaExceeded')
+        || status === STORAGE_QUOTA_STATUS
+        || STORAGE_QUOTA_MESSAGE_PATTERNS.some((p) => p.test(text))) {
+      throw new StorageExhaustedError('gdrive', { what, text, status: res.status });
+    }
 
     // The share-velocity condition the Sharing Engine rotates on (unchanged pattern list, plus
     // Google's own reason codes checked exactly).
     if (patterns.some((p) => p.test(text)) || reasonList.some((r) => SHARE_QUOTA_REASONS.has(r))) {
-      throw new ShareQuotaExceededError('gdrive', { what, text });
+      throw new ShareQuotaExceededError('gdrive', { what, text, status: res.status });
     }
 
     if (res.status === 404 || reasonList.includes('notFound')) throw new NotFoundError('gdrive', what);
@@ -146,7 +179,12 @@ export function createGDrivePrivateShare(config: GDriveConfig): PrivateSharePort
       // 403 is overloaded on Drive: it also carries plain API throttling (never storage quota —
       // that reason was already claimed above, so nothing below can re-catch it as this).
       if (reasonList.includes('rateLimitExceeded')) throw new RateLimitedError('gdrive', 60_000, { what, text });
-      throw new AuthError('gdrive', `${what}: ${text || res.status}`);
+      // RT6-05 (`docs/review/35-red-team-drive-pass2.md`): `status` (an HTTP status code, never
+      // provider prose) travels in `detail` so `engine.ts#recordAccountDegradation` can write it
+      // to the audit trail WITHOUT re-serialising `text` — the provider's own, possibly
+      // attacker-influenced, error body — into `audit_log.detail`. `text` stays in the thrown
+      // ERROR's message (an in-process value, never persisted verbatim) for logs/debugging only.
+      throw new AuthError('gdrive', `${what}: ${text || res.status}`, { what, status: res.status });
     }
     if (res.status === 429) throw new RateLimitedError('gdrive', Number(res.headers.get('retry-after') ?? 60) * 1000);
     if (res.status >= 500) throw new TransientError('gdrive', `${what} returned ${res.status}`);

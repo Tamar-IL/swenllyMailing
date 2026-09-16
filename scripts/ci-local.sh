@@ -79,11 +79,13 @@ for db in "$TEMPLATE" "$BOOT_DB"; do
   if [ "$exists" != "1" ]; then
     $PSQL -d postgres -c "CREATE DATABASE \"${db}\" OWNER swenlly_owner ENCODING 'UTF8'"
   fi
+  # O-1 (`docs/review/35-red-team-drive-pass2.md`): swenlly_secrets needs the same schema USAGE
+  # the other two roles get here — see scripts/db-up.sh's identical block for the full reasoning.
   $PSQL -d "$db" \
     -c "REVOKE ALL ON SCHEMA public FROM PUBLIC;" \
     -c "GRANT ALL ON SCHEMA public TO swenlly_owner;" \
-    -c "GRANT USAGE ON SCHEMA public TO swenlly_app, swenlly_system;" \
-    -c "GRANT CONNECT ON DATABASE \"${db}\" TO swenlly_app, swenlly_system;"
+    -c "GRANT USAGE ON SCHEMA public TO swenlly_app, swenlly_system, swenlly_secrets;" \
+    -c "GRANT CONNECT ON DATABASE \"${db}\" TO swenlly_app, swenlly_system, swenlly_secrets;"
 done
 
 log "migrate the CI template ($TEMPLATE)"

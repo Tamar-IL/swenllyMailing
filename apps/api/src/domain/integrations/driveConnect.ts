@@ -26,7 +26,18 @@ import {
   type AccountType, type CustomerDriveAccountRow,
 } from '../../db/repositories/storageAccounts.ts';
 import type { Tx } from '../../db/pool.ts';
+import { isUniqueViolation } from '../../db/pgErrors.ts';
 import { audit } from '../audit/log.ts';
+
+/**
+ * RT6-03 (`docs/review/35-red-team-drive-pass2.md`, R15-3 `docs/design/13-…md` Round 15): migration
+ * 0211's own name for `storage_accounts_one_tenant_per_google_account` — the ONLY constraint name
+ * `handleCallback`'s insert is ever allowed to turn into the "already connected elsewhere" refusal.
+ * Never caught on a bare `23505` (CLAUDE.md §3): a different unique-index violation at this same
+ * INSERT must keep propagating as the loud, unhandled failure it is, not be silently reinterpreted
+ * as "this Google account is already connected".
+ */
+const ONE_TENANT_PER_GOOGLE_ACCOUNT_CONSTRAINT = 'storage_accounts_one_tenant_per_google_account';
 
 export type DriveConnectDeps = {
   db: Db;
@@ -64,6 +75,9 @@ export type CallbackOutcome =
   | { kind: 'access_denied' }
   | { kind: 'scope_refused' }
   | { kind: 'admin_blocked' }
+  // RT6-03/R15-3: architecture §1.6's "an account already connected to another tenant" row —
+  // previously an unhandled `23505` (a 500), never this outcome.
+  | { kind: 'already_connected' }
   | { kind: 'error'; reason: string };
 
 /** Google's documented error code when a Workspace admin has blocked third-party app access. */
@@ -232,52 +246,80 @@ export async function handleCallback(
 
   const previous = await deps.db.withTenant(input.tenantId, (tx) => findAnyCustomerDriveAccount(tx, input.tenantId));
 
-  await deps.db.withTenant(input.tenantId, async (tx) => {
-    // §1.6 last row / UX §6.6: connecting a different account is disconnect-then-connect. A5:
-    // existing shares from the old account are untouched — only its OWN row is retired, never
-    // any file_copies/file_shares row.
-    if (previous && previous.status !== 'retired') {
-      await retireCustomerDriveAccount(tx, input.tenantId, previous.id, at);
+  // RT6-03/R15-3 (`docs/review/35-red-team-drive-pass2.md`, `docs/design/13-…md` Round 15):
+  // `insertCustomerDriveAccount` can lose the race against
+  // `storage_accounts_one_tenant_per_google_account` (migration 0211) — another tenant already
+  // holds a live connection to this exact Google account. Caught HERE, on the specific constraint
+  // name only (`isUniqueViolation`, never a bare `23505` — a different unique-index violation at
+  // this same INSERT must keep propagating as the loud failure it is), so the whole tenant
+  // transaction (including the `previous`-account retirement above, if any) rolls back cleanly —
+  // nothing is half-applied — and the refusal is handled the ordinary way, outside it.
+  let alreadyConnectedElsewhere = false;
+  try {
+    await deps.db.withTenant(input.tenantId, async (tx) => {
+      // §1.6 last row / UX §6.6: connecting a different account is disconnect-then-connect. A5:
+      // existing shares from the old account are untouched — only its OWN row is retired, never
+      // any file_copies/file_shares row.
+      if (previous && previous.status !== 'retired') {
+        await retireCustomerDriveAccount(tx, input.tenantId, previous.id, at);
+        await audit(tx, {
+          tenantId: input.tenantId, action: 'integration.disconnected', decision: 'accepted',
+          actorType: 'user', actorUserId: input.userId,
+          detail: { storageAccountId: previous.id, reason: 'reconnected_different_account' },
+        });
+        // RT5-03 (`docs/review/33-red-team-drive.md`): architecture §1.6's own last row says a swap
+        // is "disconnect-then-connect... revoked and destroyed by the SAME path as §2.5" — this
+        // used to do only the retire+audit half. Without this, the old account's refresh token
+        // stayed sealed in the vault and live at Google forever, with no product surface that could
+        // ever reach it again (`#disconnect` resolves only the newest row). Same job, same
+        // idempotency key shape as `#disconnect` below.
+        await deps.queue.enqueue(tx, {
+          kind: 'revoke_storage_credential',
+          tenantId: input.tenantId,
+          payload: { storageAccountId: previous.id },
+          idempotencyKey: `revoke_storage_credential:${previous.id}`,
+        });
+      }
+
+      // Every idToken.email is present by this point (refused above otherwise) — never the empty
+      // string this column used to fall back to.
+      await insertCustomerDriveAccount(tx, {
+        id: newAccountId, tenantId: input.tenantId, externalAccountId, accountEmail,
+        grantedScopes, accountType, connectedBy: input.userId, connectedAt: at,
+      });
+
+      // R13-1/§3.1: connecting sets the tenant's PREFERENCE — the fallback rule (§3.4) still
+      // carries a dead/absent connection to the central lane, this column only says which account
+      // the lane resolver PREFERS when the customer's own connection is healthy.
+      await tx.query(`UPDATE tenants SET file_storage = 'customer_drive' WHERE id = $1`, [input.tenantId]);
+
       await audit(tx, {
-        tenantId: input.tenantId, action: 'integration.disconnected', decision: 'accepted',
+        tenantId: input.tenantId, action: 'integration.connected', decision: 'accepted',
         actorType: 'user', actorUserId: input.userId,
-        detail: { storageAccountId: previous.id, reason: 'reconnected_different_account' },
+        detail: {
+          storageAccountId: newAccountId, accountEmail, grantedScopes,
+          ...(supersetExtra.length > 0 ? { supersetScopes: supersetExtra } : {}),
+        },
       });
-      // RT5-03 (`docs/review/33-red-team-drive.md`): architecture §1.6's own last row says a swap
-      // is "disconnect-then-connect... revoked and destroyed by the SAME path as §2.5" — this
-      // used to do only the retire+audit half. Without this, the old account's refresh token
-      // stayed sealed in the vault and live at Google forever, with no product surface that could
-      // ever reach it again (`#disconnect` resolves only the newest row). Same job, same
-      // idempotency key shape as `#disconnect` below.
-      await deps.queue.enqueue(tx, {
-        kind: 'revoke_storage_credential',
-        tenantId: input.tenantId,
-        payload: { storageAccountId: previous.id },
-        idempotencyKey: `revoke_storage_credential:${previous.id}`,
-      });
-    }
-
-    // Every idToken.email is present by this point (refused above otherwise) — never the empty
-    // string this column used to fall back to.
-    await insertCustomerDriveAccount(tx, {
-      id: newAccountId, tenantId: input.tenantId, externalAccountId, accountEmail,
-      grantedScopes, accountType, connectedBy: input.userId, connectedAt: at,
     });
+  } catch (err) {
+    if (!isUniqueViolation(err, ONE_TENANT_PER_GOOGLE_ACCOUNT_CONSTRAINT)) throw err;
+    alreadyConnectedElsewhere = true;
+  }
 
-    // R13-1/§3.1: connecting sets the tenant's PREFERENCE — the fallback rule (§3.4) still
-    // carries a dead/absent connection to the central lane, this column only says which account
-    // the lane resolver PREFERS when the customer's own connection is healthy.
-    await tx.query(`UPDATE tenants SET file_storage = 'customer_drive' WHERE id = $1`, [input.tenantId]);
-
-    await audit(tx, {
-      tenantId: input.tenantId, action: 'integration.connected', decision: 'accepted',
-      actorType: 'user', actorUserId: input.userId,
-      detail: {
-        storageAccountId: newAccountId, accountEmail, grantedScopes,
-        ...(supersetExtra.length > 0 ? { supersetScopes: supersetExtra } : {}),
-      },
-    });
-  });
+  if (alreadyConnectedElsewhere) {
+    // Same shape as the OTHER refusal paths above: best-effort revoke the grant Google just
+    // issued (RT6-03's own "secondary consequence" — without this, Swenlly is left holding a
+    // consented grant on the customer's Google account that lives on neither side of the
+    // product), finish the state row, and audit — WITH NO OTHER TENANT'S ID IN THE ROW: this
+    // tenant was refused because SOME other tenant already holds the account, not which one, and
+    // the row belongs to the refused tenant's own audit trail only.
+    await revokeBestEffort(deps.oauth, tokenResp.accessToken);
+    await revokeBestEffort(deps.oauth, tokenResp.refreshToken);
+    await finish('already_connected');
+    await auditDenied('already_connected_elsewhere');
+    return { kind: 'already_connected' };
+  }
 
   // The vault write is a SEPARATE transaction on a SEPARATE pool (§2.3) — see this module's own
   // header on why a network-crossing secrets write is never nested inside the tenant transaction

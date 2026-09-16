@@ -33,6 +33,11 @@ export function customerCredentialCheckHandler(deps: {
   db: Db; clock: Clock; logger: Logger; queue: Queue; kms: KeyManagementPort; oauth: OAuthClientPort;
 }): JobHandler {
   return async () => {
+    // `swenlly_secrets`'s own column-level grant on `storage_accounts` (`db/policies/rls.sql`)
+    // deliberately stops at `status` — never `last_error_code` ("this role never sees a
+    // customer's ... last_error text"). Whether a `degraded` account actually clears is decided
+    // entirely SERVER-SIDE, inside `markAccountVerified`'s own UPDATE (which runs on `withTenant`
+    // — `swenlly_app`, which DOES hold that column) — never by reading the reason here first.
     const accounts = await deps.db.withSecrets((tx) => tx.query<{ id: string; tenant_id: string; status: string }>(
       `SELECT id, tenant_id, status::text AS status FROM storage_accounts
         WHERE kind = 'customer_drive' AND status IN ('active', 'degraded')`));
@@ -47,8 +52,13 @@ export function customerCredentialCheckHandler(deps: {
         const refreshToken = await openSecret(
           deps.kms, { tenantId: row.tenant_id, storageAccountId: row.id, purpose: REFRESH_TOKEN_PURPOSE }, secretRow);
         await deps.oauth.refresh(refreshToken);
-        if (row.status === 'degraded') recovered += 1;
-        await deps.db.withTenant(row.tenant_id, (tx) => markAccountVerified(tx, row.tenant_id, row.id, at));
+        const verified = await deps.db.withTenant(row.tenant_id, (tx) => markAccountVerified(tx, row.tenant_id, row.id, at));
+        // RT6-01/R15-1: a `storage_quota_exceeded` degradation is NOT cleared by this call — a
+        // full Drive with a perfectly valid refresh token stays `degraded`. `verified.status` is
+        // the row's OWN post-update value (read back via the same `swenlly_app` connection that
+        // just wrote it), so this counter reflects what actually happened, not what was assumed.
+        if (row.status === 'degraded' && verified?.status === 'active') recovered += 1;
+        else if (row.status === 'degraded') stillDegraded += 1;
       } catch (err) {
         if (err instanceof CredentialRevokedError) {
           revoked += 1;

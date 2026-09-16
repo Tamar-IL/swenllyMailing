@@ -261,3 +261,20 @@ missing email claim refuses. Helper seeds a real central fallback by default; `a
 scenario added; `boot-check-drive.ts` and runbook §2a no longer overclaim (R14-4). QA3-02 amended on
 one line (`done`, not `dead`) — R14-3. **Named follow-up F10:** central-account failures of the same
 classes still fall to generic backoff. **Next:** red-team re-attack on the lifecycle and QA follow-up.
+
+## 2026-09-16 — Red-team pass 6 (FAIL, RT6-01..05 + O-1) and fix round 3 merged. **unit 458 · db 229 · ac 458/458 · web 206 · 52 migrations · typecheck clean · boot-check web+worker green · boot-check-drive green · 0 leaks.**
+Pass 6 re-opened three closed properties by a second entrance: the daily credential check resurrected
+a full Drive (a refresh cannot disprove a quota); Google's current error envelope fell into the auth
+bucket; a same-account connect was an unhandled unique violation (HTTP 500, grant unrevoked, no audit).
+Plus: the central fallback was unmonitored and its fake could never fail; Google prose reached the
+audit trail; a from-scratch cluster never granted the secrets role schema usage. Fixed: the clearers
+of `degraded` are enumerated and closed (a quota degradation clears only on a successful write to that
+account); storage exhaustion classifies by reason, `RESOURCE_EXHAUSTED` status, or text; the unique
+violation becomes `already_connected` with revoke + audit + Hebrew copy (0240); a central-account
+failure raises `integration.central_drive_unavailable` and fails permanently rather than retrying into
+silence (requester-facing half stays F10); audit detail carries the typed code and HTTP status only;
+`db-up.sh`/`ci-local.sh`/`restore-drill.sh` grant `swenlly_secrets` schema usage with an arch test that
+fails without it. Process: the spend-limit restart destroyed the QA follow-up's worktree (no report
+produced) and the harness provisioned one fix-round worktree from the docs-only default branch; both
+reviewer worktrees are now created by the orchestrator from the build branch. **Next:** QA follow-up
+(fresh) and a targeted red-team re-check of "every clearer of degraded".

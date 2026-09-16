@@ -319,3 +319,14 @@ The pass-5 fixes held at the entrance each test walked through. Three of five fi
 | **RT6-05 (Medium)** | `recordAccountDegradation` writes `err.message` (Google's prose, possibly echoing the requester address) into `audit_log.detail`. | **R15-5 The audit row carries the typed code and the HTTP status only.** Provider prose stays in `ProviderError.detail` for logs. |
 | **O-1 (environment)** | `swenlly_secrets` never receives `USAGE ON SCHEMA public`; a cluster built from scratch by the documented procedure yields a Drive tier that cannot read `storage_account_secrets`. The shared template was grandfathered. | **R15-6 Grant it in `roles.sql` next to the other roles' schema grants, and add a test that connects as `swenlly_secrets` on a fresh database.** The restore drill (runbook §7) is re-run against it. |
 | **Amended tests** | RT5-01 and QA3-02 amendments judged sound by the red team; RT5-07 judged weakened (see RT6-03). | RT5-07 restored to a non-vacuous gate per R15-3. |
+
+### Round 15 — closure (fix round 3 merged at `654b6c6`)
+
+All six items closed with the red team's own regressions green in `apps/api/test/acceptance/` and each control observed failing once. Two decisions the engineer made that I ratify:
+
+| Decision | Rationale |
+|---|---|
+| **R15-4a The central-Drive alert is tenant-scoped, never `tenant_id NULL`.** | The engine runs under `withTenant`; the `jobs` RLS `WITH CHECK` makes a NULL-tenant insert impossible from `swenlly_app`. The requesting tenant plus the account id in the payload is what the operator needs; a platform-scoped row would require a `swenlly_system` hop inside a tenant transaction. Verified against `rls.sql`, not assumed. |
+| **R15-6a The secrets schema grant lives in the scripts, not `roles.sql`.** | `roles.sql` runs against the `postgres` database; a schema grant there reaches no other database. `db-up.sh`, `ci-local.sh` and `restore-drill.sh` all carry the REVOKE/GRANT dance per database and now name `swenlly_secrets`. `pg_restore` carries ACLs, so a restored database needs no extra step. |
+
+Also: migration **0240** widens `oauth_authorizations.outcome`'s CHECK to admit `already_connected` (the outcome column is a closed enum, not free text). A false green was self-caught: a draft read `last_error_code` under the `swenlly_secrets` column grant, the job errored silently and RT6-01 passed because the row was never touched; caught only by the "make it fail once" pass. **Not re-run:** `restore-drill.sh` end to end (needs a scratch cluster); flagged for the next restore rehearsal.

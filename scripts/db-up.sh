@@ -68,11 +68,23 @@ create_db_if_missing() {
     echo "==> createdb ${name}"
     psql_super -d postgres -q -c "CREATE DATABASE \"${name}\" OWNER swenlly_owner ENCODING 'UTF8'"
   fi
-  # The app/system roles must never be able to create objects in `public`.
+  # The app/system/secrets roles must never be able to create objects in `public`.
+  #
+  # O-1 (`docs/review/35-red-team-drive-pass2.md`, R15-6 `docs/design/13-…md` Round 15): this
+  # REVOKE-then-GRANT is what strips PUBLIC's default schema access on every database this
+  # function creates or re-touches — a cluster built from scratch by this exact procedure produced
+  # a Drive tier that could not read `storage_account_secrets` (`error: relation
+  # "storage_accounts" does not exist` from `swenlly_secrets`'s own connection, because it lacked
+  # USAGE on the schema `storage_accounts` lives in) until `swenlly_secrets` was added to the
+  # USAGE line below, next to the other two roles it has always granted. `db/roles/roles.sql`
+  # CANNOT be where this lives: it runs against the `postgres` database
+  # (`psql_super -d postgres -f db/roles/roles.sql`, a few lines above), and `GRANT ... ON SCHEMA
+  # public` is PER-DATABASE — a grant issued there would land on `postgres`'s own `public` schema,
+  # not on `${name}`'s. This function is the one place that already runs `-d "${name}"`.
   psql_super -d "${name}" -q -c "REVOKE ALL ON SCHEMA public FROM PUBLIC;" \
                              -c "GRANT ALL ON SCHEMA public TO swenlly_owner;" \
-                             -c "GRANT USAGE ON SCHEMA public TO swenlly_app, swenlly_system;" \
-                             -c "GRANT CONNECT ON DATABASE \"${name}\" TO swenlly_app, swenlly_system;"
+                             -c "GRANT USAGE ON SCHEMA public TO swenlly_app, swenlly_system, swenlly_secrets;" \
+                             -c "GRANT CONNECT ON DATABASE \"${name}\" TO swenlly_app, swenlly_system, swenlly_secrets;"
 }
 
 create_db_if_missing "${SWENLLY_DB}"

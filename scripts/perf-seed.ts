@@ -10,8 +10,8 @@
  *   psql -h /tmp/pgsock -p 55432 -U postgres -d swenlly_perf -c \
  *     "REVOKE ALL ON SCHEMA public FROM PUBLIC;" -c \
  *     "GRANT ALL ON SCHEMA public TO swenlly_owner;" -c \
- *     "GRANT USAGE ON SCHEMA public TO swenlly_app, swenlly_system;" -c \
- *     "GRANT CONNECT ON DATABASE swenlly_perf TO swenlly_app, swenlly_system;"
+ *     "GRANT USAGE ON SCHEMA public TO swenlly_app, swenlly_system, swenlly_secrets;" -c \
+ *     "GRANT CONNECT ON DATABASE swenlly_perf TO swenlly_app, swenlly_system, swenlly_secrets;"
  *   PGHOST=/tmp/pgsock PGPORT=55432 npx tsx scripts/migrate.ts --database swenlly_perf
  *
  * (The three GRANT/REVOKE lines are exactly what scripts/db-up.sh does for the dev and test-

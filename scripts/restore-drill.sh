@@ -116,11 +116,16 @@ trap cleanup EXIT
 printf 'phase 1: create + migrate + seed the dump source (%s, on the shared cluster)\n' "$SOURCE_DB"
 shared_psql -d postgres -q -c "DROP DATABASE IF EXISTS \"$SOURCE_DB\""
 shared_psql -d postgres -q -c "CREATE DATABASE \"$SOURCE_DB\" OWNER swenlly_owner ENCODING 'UTF8'"
+# O-1 (`docs/review/35-red-team-drive-pass2.md`): swenlly_secrets needs the same schema USAGE the
+# other two roles get here — see scripts/db-up.sh's identical block for the full reasoning. This
+# is also what makes the RESTORED database (phase 5 below) correct without any change there:
+# pg_dump/pg_restore carry a schema's ACL as part of the dump, so whatever this GRANT list says
+# for the SOURCE propagates to the restore for free.
 shared_psql -d "$SOURCE_DB" -q \
   -c "REVOKE ALL ON SCHEMA public FROM PUBLIC;" \
   -c "GRANT ALL ON SCHEMA public TO swenlly_owner;" \
-  -c "GRANT USAGE ON SCHEMA public TO swenlly_app, swenlly_system;" \
-  -c "GRANT CONNECT ON DATABASE \"$SOURCE_DB\" TO swenlly_app, swenlly_system;"
+  -c "GRANT USAGE ON SCHEMA public TO swenlly_app, swenlly_system, swenlly_secrets;" \
+  -c "GRANT CONNECT ON DATABASE \"$SOURCE_DB\" TO swenlly_app, swenlly_system, swenlly_secrets;"
 ( cd "$ROOT" && PGHOST="$SHARED_SOCK" PGPORT="$SHARED_PORT" npx tsx scripts/migrate.ts --database "$SOURCE_DB" )
 ( cd "$ROOT" && PGHOST="$SHARED_SOCK" PGPORT="$SHARED_PORT" npx tsx scripts/seed-dev.ts --database "$SOURCE_DB" )
 

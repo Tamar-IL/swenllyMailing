@@ -291,7 +291,8 @@ describe('explainDriveError — the lastErrorCode -> sentence map, never a raw c
 describe('parseDriveConnectOutcome — the query-parameter contract-gap helper', () => {
   it('recognises every documented outcome', () => {
     const outcomes: DriveConnectOutcome[] = [
-      'connected', 'denied', 'scope_refused', 'partial_consent', 'admin_blocked', 'error',
+      'connected', 'denied', 'scope_refused', 'partial_consent', 'admin_blocked',
+      'already_connected', 'error',
     ];
     for (const outcome of outcomes) {
       assert.equal(parseDriveConnectOutcome(new URLSearchParams(`drive=${outcome}`)), outcome);
@@ -331,10 +332,15 @@ describe('DriveOAuthReturnNotice — a distinct sentence per callback outcome', 
     assert.match(html, /class="paste-block/, 'must embed the admin paste block, not just describe it');
   });
 
-  it('the four outcomes read as four DIFFERENT sentences', () => {
-    const texts = (['denied', 'scope_refused', 'error', 'admin_blocked'] as const).map((outcome) =>
+  it('already_connected: RT6-03/R15-3\'s §1.6 refusal copy, verbatim', () => {
+    const text = textOf(render(<DriveOAuthReturnNotice outcome="already_connected" onRetry={() => {}} />));
+    assert.ok(text.includes('החשבון הזה כבר מחובר לחשבון סוונלי אחר'));
+  });
+
+  it('the five outcomes read as five DIFFERENT sentences', () => {
+    const texts = (['denied', 'scope_refused', 'error', 'admin_blocked', 'already_connected'] as const).map((outcome) =>
       textOf(render(<DriveOAuthReturnNotice outcome={outcome} onRetry={() => {}} />)));
-    assert.equal(new Set(texts).size, 4);
+    assert.equal(new Set(texts).size, 5);
   });
 });
 

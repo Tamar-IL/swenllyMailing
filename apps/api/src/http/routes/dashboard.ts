@@ -919,6 +919,9 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
       if (result.kind === 'access_denied') return target('access_denied');
       if (result.kind === 'scope_refused') return target('scope_refused');
       if (result.kind === 'admin_blocked') return target('admin_blocked');
+      // RT6-03/R15-3 (`docs/review/35-red-team-drive-pass2.md`): architecture §1.6's "already
+      // connected to another tenant" refusal — closed `?drive=` enum, one new member.
+      if (result.kind === 'already_connected') return target('already_connected');
       return target('error');
     },
   },

@@ -149,9 +149,67 @@ export async function markAccountDegraded(
     [tenantId, accountId, errorCode, at]);
 }
 
-/** §5.3's token-only liveness check succeeded — clears a `degraded` status back to `active` too:
- *  a transient blip that resolved itself must not leave the account stuck looking unhealthy. */
-export async function markAccountVerified(tx: Tx, tenantId: string, accountId: string, at: Date): Promise<void> {
+/**
+ * §5.3's token-only liveness check succeeded — clears a `degraded` status back to `active`, BUT
+ * ONLY for a degradation a token refresh can actually disprove.
+ *
+ * RT6-01 (`docs/review/35-red-team-drive-pass2.md`, R15-1 `docs/design/13-…md` Round 15): this
+ * used to clear ANY `degraded` row unconditionally — correct for the only degradation reason that
+ * existed when it was written (a 401/403 auth blip, where a successful refresh really is evidence
+ * the blip passed), and wrong the moment `storage_quota_exceeded` became a second reason a
+ * `customer_drive` account degrades. Architecture §5.3 is explicit that this check is "token-ONLY
+ * ... no Drive write, no quota, no velocity" — it can prove the credential is alive, and it can
+ * prove NOTHING about how much room is left in the Drive. Clearing a full Drive back to `active`
+ * on a successful token refresh resurrected the exact green-card lie RT5-05/QA3-02 were filed to
+ * eliminate, on a 24-hour timer.
+ *
+ * THIS IS THE FIRST HALF OF THE CLOSED LIST OF `degraded` CLEARERS (the second is
+ * `markAccountWriteSucceeded` below — see its own comment for why a write is the only other
+ * thing that may clear a quota degradation). Any THIRD clearer added to this codebase must state,
+ * in its own doc comment, which degradation reasons it is entitled to erase and why — CLAUDE.md
+ * §3's "a trust rule applies at every entrance" applies to what UNSETS a state exactly as much as
+ * to what sets it.
+ */
+export async function markAccountVerified(
+  tx: Tx, tenantId: string, accountId: string, at: Date,
+): Promise<{ status: StorageAccountStatus } | null> {
+  // The status/last_error_code read this decides on is the row's OWN current value, read
+  // server-side inside the UPDATE — never a value the caller passed in. `swenlly_secrets`'
+  // column-level grant on `storage_accounts` (`db/policies/rls.sql`) deliberately excludes
+  // `last_error_code` ("this role never sees a customer's ... last_error text"); the caller here
+  // (`jobs/handlers/customerCredentialCheck.ts`, running on `withSecrets`) must never be asked to
+  // supply it, or that boundary is the next thing a fix quietly reaches around.
+  const r = await tx.query<{ status: StorageAccountStatus }>(
+    `UPDATE storage_accounts
+        SET last_verified_at=$3,
+            last_error_code = CASE WHEN last_error_code = 'storage_quota_exceeded' THEN last_error_code ELSE NULL END,
+            last_error_at   = CASE WHEN last_error_code = 'storage_quota_exceeded' THEN last_error_at   ELSE NULL END,
+            status = CASE WHEN status = 'degraded' AND last_error_code = 'storage_quota_exceeded' THEN status
+                          WHEN status = 'degraded' THEN 'active'
+                          ELSE status END
+      WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive'
+      RETURNING status::text AS status`,
+    [tenantId, accountId, at]);
+  return r.rows[0] ?? null;
+}
+
+/**
+ * The SECOND (and, per the comment above `markAccountVerified`, currently LAST) clearer of
+ * `degraded`. A `storage_quota_exceeded` degradation is not a credential problem — the token is
+ * fine, the Drive is full — so nothing about it can be disproved by a token check; it can only be
+ * disproved by the ONE thing the degradation is actually about: successfully writing bytes to
+ * that Drive again (RT6-01, R15-1). Wired at the real call site in
+ * `domain/sharing/engine.ts` — a successful `addViewer`/`copy`/`upload` against a `customer_drive`
+ * account that was `degraded` — never guessed at from a timer or a token.
+ *
+ * Deliberately as permissive as the OLD (pre-RT6-01) `markAccountVerified` — a genuine successful
+ * write is exactly the stronger evidence architecture §5.3's token-only check was never allowed to
+ * manufacture, so clearing every degradation reason here (not only `storage_quota_exceeded`) is
+ * correct, not a regression: if the account can serve a real request, it is not `degraded`.
+ */
+export async function markAccountWriteSucceeded(
+  tx: Tx, tenantId: string, accountId: string, at: Date,
+): Promise<void> {
   await tx.query(
     `UPDATE storage_accounts
         SET last_verified_at=$3, last_error_code=NULL, last_error_at=NULL,

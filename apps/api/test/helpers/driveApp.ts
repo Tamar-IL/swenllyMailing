@@ -40,7 +40,22 @@ export async function createDriveTestApp(options: {
    * §3.4 fallback is finally testable end to end. Pass `central: false` for the rare test that
    * deliberately wants "no central Google account configured" as its own fixture.
    */
-  central?: false | { accountKey?: string; email?: string };
+  central?: false | {
+    accountKey?: string; email?: string;
+    /**
+     * RT6-04 (`docs/review/35-red-team-drive-pass2.md`, R15-4 `docs/design/13-…md` Round 15): the
+     * default seed above is deliberately `exemptFromAccountScenarios: true` — a blanket
+     * `storageQuotaExceeded: true` scenario models "the CUSTOMER's Drive is full" and must not
+     * ALSO break the platform's own central fallback account. The consequence, unaddressed until
+     * this option existed: the one account every committed Drive test falls back to was
+     * STRUCTURALLY UNABLE TO FAIL — "a gate that has never been observed to fail has not been
+     * tested" (CLAUDE.md §3). Set this to make the seeded central account itself fail with the
+     * named condition, targeted at its OWN key (`fakeGoogleServer.ts`'s scoped-array form honours
+     * this regardless of the exemption above — that mechanism already existed; this is the
+     * supported, named way to reach it without a test having to know the internal default key).
+     */
+    failWith?: 'storageQuotaExceeded';
+  };
 }): Promise<DriveTestApp> {
   const ctx = await createTestDatabase(options.label);
   const server = await startFakeGoogleServer({ redirectUri: DRIVE_REDIRECT_URI });
@@ -63,8 +78,9 @@ export async function createDriveTestApp(options: {
 
     const scenario = baseScenario('default');
     const driveIntegration = buildDriveIntegrationPorts(config);
+    const centralAccountKey = options.central !== false ? (options.central?.accountKey ?? 'central-platform-account') : null;
     const central = options.central === false ? null : server.seedAccount(
-      options.central?.accountKey ?? 'central-platform-account',
+      centralAccountKey!,
       {
         email: options.central?.email ?? 'platform@central.example',
         // The platform's own central account is a DIFFERENT Google account from whichever
@@ -75,6 +91,12 @@ export async function createDriveTestApp(options: {
         exemptFromAccountScenarios: true,
       },
     );
+    // RT6-04: the named escape hatch — see the `failWith` doc comment above. Applied AFTER the
+    // seed above so it targets this exact account's key, not the blanket scenario the exemption
+    // guards against.
+    if (central && options.central !== false && options.central?.failWith === 'storageQuotaExceeded') {
+      server.setScenario({ storageQuotaExceeded: [centralAccountKey!] });
+    }
     const driveAccessTokenProvider = createDriveTokenProvider({
       db: ctx.db, clock, kms: driveIntegration.kms, oauth: driveIntegration.driveOAuth, central,
     });

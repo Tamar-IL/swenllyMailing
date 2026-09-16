@@ -709,6 +709,21 @@ replaying any newer migrations.
    real traffic — the drill runs this as its own last phase, including the `ROLE=worker` checks
    added by this same round (§7.5).
 
+**O-1 (`docs/review/35-red-team-drive-pass2.md`, R15-6): the schema-level GRANT list is per-database
+and lives in `scripts/db-up.sh`'s `create_db_if_missing`, never in `db/roles/roles.sql`** —
+`GRANT ... ON SCHEMA public` cannot be issued against `postgres` (where `roles.sql` runs) and take
+effect on a different database. `swenlly_secrets` used to be MISSING from that function's
+`REVOKE ALL ON SCHEMA public FROM PUBLIC` / `GRANT USAGE ON SCHEMA public TO ...` pair, so a
+cluster built (or a database restored, via `scripts/restore-drill.sh`'s identical SOURCE_DB block)
+by the exact documented procedure produced a Drive tier that could not read
+`storage_account_secrets` — every table-level `GRANT` in `db/policies/rls.sql` for that role was
+correct and unreachable. Fixed in `scripts/db-up.sh`, `scripts/ci-local.sh` and
+`scripts/restore-drill.sh` (all three run this same REVOKE/GRANT pair); the restored database needs
+no separate fix because `pg_dump`/`pg_restore` carry a schema's ACL as part of the dump.
+`apps/api/test/arch/secretsSchemaGrant.test.ts` is the standing gate: it connects as
+`swenlly_secrets` and fails loudly (`permission denied for schema public`) the moment this
+regresses.
+
 ### 7.2 `scripts/restore-drill.sh` — run it, don't just read it
 
 Rehearses the whole procedure above end to end on a **scratch Postgres cluster** (its own data

@@ -75,7 +75,7 @@ explain to a non-technical owner and avoids locking safety features behind a pay
 
 | Plan | Price / month (₪, **incl. VAT**) | Active subscribers | Broadcast sends / month | File storage |
 |---|---|---|---|---|
-| **ניסיון — Trial** (14 days, no card) | 0 | 100 | 500 (total for the trial) | 1 GB |
+| **ניסיון — Trial** (30 days, no card) | 0 | 500 | 2,500 (total for the trial) | 2 GB |
 | **בסיסי — Basic** | 89 | 500 | 5,000 | 2 GB |
 | **עסקי — Business** | 179 | 2,500 | 25,000 | 10 GB |
 | **מקצועי — Pro** | 349 | 10,000 | 100,000 | 50 GB |
@@ -86,6 +86,13 @@ explain to a non-technical owner and avoids locking safety features behind a pay
 - Prices and limits live in a `billing_plans` table, versioned — changing a price creates a new
   plan version; existing customers keep their version until explicitly migrated with notice.
 - A **non-profit (עמותה) discount** is likely (`research/01 §6`) — see §11 Q3.
+- **Trial = Basic's list size** (founder 2026-10-25: 500 subscribers for a 30-day trial), so a
+  trial customer can grow the same list they'd keep on Basic and upgrade without losing anyone.
+- **Own Google Drive connection** (the opt-in tier already built on the build branch, decision
+  FD-1) is **included on every plan** — consistent with "tiers differ only by limits." Files
+  stored on the customer's own Drive do **not** count toward Swenlly storage. When a full or
+  revoked customer Drive falls back to the central account (founder question F8), the fallback
+  copies **do** count toward the plan's storage limit — proposed answer to F8, see §11 Q8.
 
 ### What counts against a limit
 - **Active subscribers** = subscribers in `ACTIVE` state. PENDING, UNSUBSCRIBED, and bounced
@@ -172,14 +179,21 @@ feature.
   keep working.
 - The monthly send counter resets on the customer's **billing anniversary**, not the calendar
   month.
+- **Monthly quota and daily pacing are separate.** The build already paces large broadcasts over
+  several days under a per-tenant daily send budget (decisions F6/E1). The monthly reservation is
+  taken **once, for the full recipient count, when the broadcast is created**, even if delivery
+  is paced across days or crosses the billing anniversary. Pacing never causes a broadcast to be
+  cut off partway for quota reasons.
 
 ### 5.4 Trial
-- 14 days, no card required, Trial limits (§4). Every safety control in `01-prd §9` applies
+- **30 days, no card required**, Trial limits (§4): up to **500 active subscribers**, 2,500
+  broadcast sends in total, 2 GB storage. Every safety control in `01-prd §9` applies
   unchanged — the trial is the most likely abuse vector (throwaway accounts blasting from our
-  shared domain), so trial sends are additionally capped at **100 per day** and the first
-  broadcast of every trial account is **held for operator review** before sending (sending-
-  reputation protection for all tenants).
-- One trial per verified owner email / phone. Reminder emails at day 10 and day 13.
+  shared domain), so trial sends are additionally capped at **500 per day** (one full-list
+  broadcast a day at most) and the first broadcast of every trial account is **held for
+  operator review** before sending (sending-reputation protection for all tenants).
+- One trial per verified owner email / phone. Reminder emails on **day 23 and day 27** (7 and 3
+  days before the trial ends), plus a line in the daily digest during the last week.
 
 ---
 
@@ -193,14 +207,18 @@ connection. Required design:
    load on NetFree and Rimon** on a real filtered device (the founder ran the same kind of test
    in `research/filter-spike/PROTOCOL.md`). A provider that fails this test is disqualified
    regardless of price.
-2. **Every billing communication works without a link.** Receipts and tax invoices are sent as
+2. **Billing state rides the daily digest.** The build already sends a daily email digest as
+   the hedge for founder question F5 (a filtered buyer who can't open the dashboard; decision
+   D9). The digest gains billing lines: plan, usage vs limits, next charge, and any payment
+   problem — so an owner who never opens the dashboard still sees it.
+3. **Every billing communication works without a link.** Receipts and tax invoices are sent as
    **PDF attachments** (attachments are filter-proof — `research/00`), not "view your invoice"
    links. Dunning emails state plainly what failed, what to do, and include the support phone.
-3. **Phone fallback.** A customer who cannot reach any payment page can pay by phone: the
+4. **Phone fallback.** A customer who cannot reach any payment page can pay by phone: the
    operator enters the card into the provider's **virtual terminal**, which returns a token;
    Swenlly stores only the token. Card numbers never touch Swenlly systems, email, or logs.
-4. **Bank standing order (הוראת קבע) — fast-follow** for customers who prefer it (§11 Q4).
-5. **Cancel by email.** Consistent with the email-first product and with consumer-law
+5. **Bank standing order (הוראת קבע) — fast-follow** for customers who prefer it (§11 Q4).
+6. **Cancel by email.** Consistent with the email-first product and with consumer-law
    requirements that cancellation be as easy as sign-up: the owner can cancel from the dashboard
    **or** by emailing `billing@<platform-domain>` with "ביטול". The request passes the same
    **DMARC gate** as every inbound trigger, must come from the **account owner's verified
@@ -350,12 +368,14 @@ reuse that word in code, tables, or UI copy:
   or partial refund or credit; each produces the matching credit tax document emailed as a PDF.
 
 ### AC-TRIAL
-- **AC-T1** Trial accounts cannot send more than 100 broadcast messages per day, nor more than
-  500 in total.
+- **AC-T1** A trial lasts 30 days and allows up to 500 active subscribers (with the same 10%
+  soft overage as §5.3); trial accounts cannot send more than 500 broadcast messages per day,
+  nor more than 2,500 in total.
 - **AC-T2** A trial account's first broadcast is held until an operator approves it; nothing is
   sent before approval.
 - **AC-T3** A second trial is refused for an owner email or phone that has already had one.
-- **AC-T4** Trial-ending reminder emails go out on day 10 and day 13.
+- **AC-T4** Trial-ending reminder emails go out on day 23 and day 27, and the daily digest
+  shows the days left during the trial's last 7 days.
 
 ### AC-AUDIT
 - **AC-A1** Every plan change, cancel, reactivation, refund, and operator billing action writes
@@ -397,8 +417,8 @@ reuse that word in code, tables, or UI copy:
 
 1. **Price points and limits.** §4 is a proposal anchored on SMB norms; validate against what the
    beachhead buyer pays Shlach Meser / פרוג-listed systems today (`01-prd §11 Q5`).
-2. **Trial shape.** 14-day no-card trial (proposed) vs a permanent small free plan vs paid from
-   day one. A free plan grows faster but is the main spam-abuse vector on a shared domain.
+2. ~~Trial shape~~ — **resolved (founder 2026-10-25):** 30-day no-card trial with 500
+   subscribers. Still open: the trial's send total (proposed 2,500) and daily cap (proposed 500).
 3. **Non-profit (עמותה) pricing.** Discount percentage, and what proof of status is required.
 4. **Bank standing order (הוראת קבע) at launch or fast-follow?** Some buyers in this market prefer
    it to cards.
@@ -413,3 +433,25 @@ reuse that word in code, tables, or UI copy:
    distance-sale cancellation right? Which channels must be accepted (phone, email)? Is the
    "כן" confirmation allowed? The design supports both outcomes (§5.1). Legal input decides
    which one is configured.
+8. **Own-Drive fallback cost (build-branch F8).** Proposed: the own-Drive tier is included on
+   every plan, and central-account fallback copies count against plan storage (§4). Confirm, or
+   choose a cap / surcharge instead.
+
+---
+
+## 12. Alignment with the build branch (`claude/swenlly-system-1-build-p27xzp`)
+
+The build branch already contains working limits and surfaces this PRD must reuse, not duplicate:
+
+| Already built | How billing uses it |
+|---|---|
+| `UPLOAD_QUOTA_BYTES_PER_TENANT` (2 GiB) and `UPLOAD_MAX_FILES_PER_TENANT` (2,000) — global config, flagged as "raise per the founder's pricing model" | Becomes **per-plan** values read from `billing_plans`; the config values stay as the platform-wide ceiling. The 2 GiB default equals Trial/Basic storage. |
+| Per-tenant `daily_send_budget` + paced multi-day broadcasts (F6/E1) | Kept as the daily throttle; the monthly reservation sits on top of it (§5.3). |
+| Daily email digest (D9) | Carries billing lines (§6.2). |
+| Customer-connected Google Drive tier (FD-1), F8 open | Included on every plan; fallback storage counted (§4, §11 Q8). |
+| `audit_log` | Billing actions logged there (AC-A1). |
+| Founder question F5 (filtered buyer can't reach `app.swenlly.com`) | Same root problem as filter-proof billing; the PSP filter spike (§10) should run together with the `app.swenlly.com` whitelisting check. |
+
+**Merge note (checked with `git merge-tree`, 2026-10-25).** This branch merges into the build
+branch cleanly except `docs/lessons.md`, where both branches append rows to the same table —
+keep both sets of rows.

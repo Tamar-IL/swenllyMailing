@@ -26,9 +26,11 @@ carries ₪1,000-per-message statutory damages.
 2. **`01-prd-email-marketing.md`** — the email-marketing platform PRD: the subscriber list, the
    double-opt-in auto-subscribe automation, filter-safe broadcasts, and the two-button file
    auto-share automation. This is the flagship product.
-3. **System 2 (standalone file-sharing)** now lives in the separate **`swenllyShare`** repo
+3. **`06-prd-subscription-billing.md`** — the monthly subscription model: plans, recurring
+   payment, quotas, dunning, filter-proof billing, and the billing safety invariants.
+4. **System 2 (standalone file-sharing)** now lives in the separate **`swenllyShare`** repo
    (built on the same filter-proof principle; shares this discovery record).
-4. **`docs/research/00`–`08`** — the validated discovery record. `00` (synthesis),
+5. **`docs/research/00`–`08`** — the validated discovery record. `00` (synthesis),
    `04` (refined problem model), `06` (integration architecture), `07` (feasibility verdict)
    are the load-bearing ones; `01`/`02`/`03`/`05` hold the detail.
 
@@ -39,8 +41,10 @@ carries ₪1,000-per-message statutory damages.
 Discovery was iterative; later documents corrected earlier ones. When two sources conflict,
 the **higher** rule here wins:
 
-1. **These two PRDs (`01`, `02`) win over all research docs.** They are the committed product
-   definition; research is the evidence base behind them.
+1. **The PRDs (`01-prd-email-marketing.md`, `06-prd-subscription-billing.md`) win over all
+   research docs.** They are the committed product definition; research is the evidence base
+   behind them. Where the billing PRD and `01-prd` touch the same behavior, `01-prd §9`'s safety
+   & consent invariants win — billing never weakens them.
 2. **Founder decisions locked on/after 2026-09-07 win over any research doc.** Specifically:
    the platform owns one domain with per-customer inbound addresses (Mailgun); files live in
    the platform's central Google Drive + Zoho WorkDrive; **no per-customer OAuth by default**;
@@ -50,6 +54,8 @@ the **higher** rule here wins:
    `04 §Auto-join`. **Sending model (founder 2026-09-07, final):** send from the platform
    domain with `From` = owner's name and `Reply-To` = owner's email; **if the customer added
    their own domain, send from that domain.** Owner's own Gmail is not the default.
+   **Business model (founder 2026-10-25):** subscription model with **monthly payment** — flat
+   monthly plans per customer, tiered by limits (`06-prd-subscription-billing.md`).
 3. **`06-integration-architecture.md` and `07-feasibility-verdict.md` win over `00`–`05`**
    for architecture, delivery lanes, and buildability — they validate the refined model. `06`
    explicitly states it supersedes `04`'s per-customer-OAuth assumption; `07` records the GO.
@@ -62,4 +68,4 @@ the **higher** rule here wins:
 
 **Unresolved items are carried as Open Questions inside each PRD, never silently resolved.**
 The quality gates (QA, eval, code-review, critic) check work against the **Acceptance
-Criteria** sections of `01` and `02`.
+Criteria** sections of `01-prd-email-marketing.md` and `06-prd-subscription-billing.md`.

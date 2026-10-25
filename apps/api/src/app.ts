@@ -1,0 +1,329 @@
+/**
+ * apps/api/src/app.ts — `createApp({ config, ports, db, clock })` (architecture §7.4).
+ *
+ * Everything the process needs is assembled here from injected pieces, so a test can call
+ * `createApp` directly with fake ports and a controllable clock: no HTTP server, no network and
+ * no wall clock in a unit or acceptance test. `ROLE` decides only what is STARTED, never what is
+ * BUILT — the same object graph exists in `web`, `worker` and `both`, which is what stops a
+ * worker-only bug from being invisible in a web-only test.
+ */
+import type { Config } from './config.ts';
+import type { Db } from './db/pool.ts';
+import type { Clock } from './lib/clock.ts';
+import { systemClock } from './lib/clock.ts';
+import { createLogger, silentLogger, type Logger } from './lib/logger.ts';
+import type { BuiltPorts } from './composition.ts';
+import type { DriveConnectDeps } from './domain/integrations/driveConnect.ts';
+import { revokeStorageCredentialHandler } from './jobs/handlers/revokeStorageCredential.ts';
+import { customerCredentialCheckHandler } from './jobs/handlers/customerCredentialCheck.ts';
+import { createQueue, type Queue } from './jobs/queue.ts';
+import { createWorker, type JobHandlers, type Worker } from './jobs/worker.ts';
+import { processInboundHandler } from './jobs/handlers/processInbound.ts';
+import { sendMailHandler } from './jobs/handlers/sendMail.ts';
+import { sendBroadcastHandler } from './jobs/handlers/sendBroadcast.ts';
+import { applyDeliveryEventHandler } from './jobs/handlers/applyDeliveryEvent.ts';
+import {
+  purgeJobsHandler, purgeOauthAuthorizationsHandler, purgeOutboundSendsHandler,
+  purgePendingSubscribersHandler, purgeRateCountersHandler, purgeRawInboundHandler,
+  purgeWebhookNoncesHandler,
+} from './jobs/handlers/purge.ts';
+import { deliverFileHandler } from './jobs/handlers/deliverFile.ts';
+import { laneCanaryHandler } from './jobs/handlers/laneCanary.ts';
+import { createDefaultCanaryFetch } from './domain/delivery/canary.ts';
+import { createLaneRegistry, type LaneRegistry } from './domain/delivery/lanes.ts';
+import { createServer, type AppServer } from './http/server.ts';
+import { registerInboundWebhook } from './http/routes/webhooks.inbound.ts';
+import { registerDeliveryWebhook } from './http/routes/webhooks.delivery.ts';
+import { registerOneClickUnsubscribe } from './http/routes/unsubscribe.oneclick.ts';
+import { isSecureOrigin } from './http/cookies.ts';
+import type { ComposeConfig } from './domain/broadcast/compose.ts';
+import { registerRoutes } from './http/kernel.ts';
+import { API_ROUTES } from './http/routes.manifest.ts';
+import { registerWebapp } from './http/routes/webapp.ts';
+import { sendDashboardMailHandler } from './jobs/handlers/sendDashboardMail.ts';
+import { sendOwnerDigestHandler } from './jobs/handlers/digest.ts';
+import { scheduleOwnerDigests } from './domain/digest/schedule.ts';
+import { sendOperatorAlertHandler } from './jobs/handlers/sendOperatorAlert.ts';
+import { postOperatorWebhookHandler } from './jobs/handlers/postOperatorWebhook.ts';
+import type { PipelineDeps } from './domain/inbound/pipeline.ts';
+import { hostname } from 'node:os';
+import { resolve } from 'node:path';
+
+export type App = {
+  config: Config;
+  db: Db;
+  ports: BuiltPorts;
+  clock: Clock;
+  logger: Logger;
+  queue: Queue;
+  worker: Worker;
+  http: AppServer;
+  pipeline: PipelineDeps;
+  /** ADV3: the only object that knows which provider backs which audience. */
+  lanes: LaneRegistry;
+  /** The unguessable webhook path this instance answers on (§6.1 step 7). */
+  inboundWebhookPath: string;
+  /** The delivery-event webhook path, same pattern (Phase 4, AC-B5). */
+  deliveryWebhookPath: string;
+  /** Everything the composer and the send path need that is not on the tenant row. */
+  compose: ComposeConfig;
+  listen: () => Promise<void>;
+  close: () => Promise<void>;
+};
+
+export type CreateAppOptions = {
+  config: Config;
+  db: Db;
+  ports: BuiltPorts;
+  clock?: Clock;
+  logger?: Logger;
+};
+
+/**
+ * `apps/web/dist`, resolved from this file rather than from `process.cwd()`: the process is
+ * started from the repo root in development and from wherever the container's WORKDIR is in
+ * production, and a relative asset root that depends on the working directory is a deploy that
+ * works on one machine.
+ */
+const webRoot = resolve(import.meta.dirname, '../../web/dist');
+
+export function createApp(options: CreateAppOptions): App {
+  const { config, db, ports } = options;
+  const clock = options.clock ?? systemClock;
+  const logger = options.logger
+    ?? (config.logLevel === 'silent' ? silentLogger() : createLogger({ level: config.logLevel }));
+
+  const queue = createQueue(db, clock);
+
+  const pipeline: PipelineDeps = {
+    db, queue, clock, logger,
+    config: {
+      platformMailDomain: config.platformMailDomain,
+      rate: config.rate,
+      quarantineAuditCeiling: config.rate.quarantineAuditCeiling,
+      pendingSubscriberTtlDays: config.limits.pendingSubscriberTtlDays,
+      consentRetentionYears: config.limits.consentRetentionYears,
+      authresultsVerified: config.inbound.authresultsVerified,
+      authservId: config.inbound.authservId,
+      alertQuarantineRateThreshold: config.alerts.quarantineRateThreshold,
+      alertWindowSeconds: config.alerts.windowSeconds,
+    },
+  };
+
+  // The lane registry carries BOTH halves of the ADV3 kill switch: the global switches from
+  // config here, and the per-tenant columns at every call (`laneSettingsFor`).
+  const lanes = createLaneRegistry({
+    db, clock,
+    publicLink: ports.publicLink,
+    privateShare: ports.privateShare,
+    blobStore: ports.blobStore,
+    outboundMail: ports.outboundMail,
+    lanes: config.lanes,
+    sharing: {
+      softThreshold: config.limits.shareSoftThreshold,
+      pacePerMinute: config.limits.sharePacePerMinute,
+    },
+    // RT5-06 (`docs/review/33-red-team-drive.md`): the Sharing Engine raises
+    // `integration.drive_unavailable` through the SAME operator-alert chokepoint as everything
+    // else, which needs the queue built above and the same dedupe window every other alert uses.
+    queue, alertWindowSeconds: config.alerts.windowSeconds,
+  });
+  const compose: ComposeConfig = {
+    platformMailDomain: config.platformMailDomain,
+    appBaseUrl: config.appBaseUrl,
+    attachmentMaxBytes: config.limits.attachmentMaxBytes,
+    linkAllowlist: config.broadcast.linkAllowlist,
+    cancelWindowSeconds: config.broadcast.cancelWindowSeconds,
+  };
+
+  const handlers: JobHandlers = {
+    process_inbound: processInboundHandler(pipeline),
+    send_mail: sendMailHandler({
+      db, clock, outboundMail: ports.outboundMail, platformMailDomain: config.platformMailDomain,
+      blobStore: ports.blobStore,
+    }),
+    deliver_file: deliverFileHandler({
+      db, queue, clock, lanes,
+      attachmentMaxBytes: config.limits.attachmentMaxBytes,
+      softThreshold: config.limits.shareSoftThreshold,
+      pacePerMinute: config.limits.sharePacePerMinute,
+    }),
+    send_broadcast: sendBroadcastHandler({
+      db, queue, clock, logger, outboundMail: ports.outboundMail, compose,
+      lanes, blobStore: ports.blobStore,
+      pace: {
+        windowStartHour: config.broadcast.windowStartHour,
+        configDailyCap: config.broadcast.dailyCap,
+        sendBatch: config.broadcast.sendBatch,
+        staleSendingMinutes: config.broadcast.staleSendingMinutes,
+        maxSendAttempts: config.broadcast.maxSendAttempts,
+      },
+    }),
+    apply_delivery_event: applyDeliveryEventHandler({
+      db, clock, logger, bounceSuppressionDays: config.broadcast.bounceSuppressionDays,
+    }),
+    // Platform-to-owner mail: the link-free reset and reply-to verification codes (Phase 3).
+    send_dashboard_mail: sendDashboardMailHandler({
+      db, clock, outboundMail: ports.outboundMail, platformMailDomain: config.platformMailDomain,
+    }),
+    purge_pending_subscribers: purgePendingSubscribersHandler({ db, logger, clock }),
+    purge_raw_inbound: purgeRawInboundHandler({ db, logger, clock }),
+    purge_webhook_nonces: purgeWebhookNoncesHandler({
+      db, logger, clock, retentionSeconds: config.inbound.webhookNonceRetentionSeconds,
+    }),
+    purge_outbound_sends: purgeOutboundSendsHandler({
+      db, logger, clock, ttlDays: config.limits.outboundSendsTtlDays,
+    }),
+    // D9: the owner's daily digest — see `jobs/handlers/digest.ts`'s header.
+    send_owner_digest: sendOwnerDigestHandler({ db, queue, appBaseUrl: config.appBaseUrl }),
+    // Fix-round-4 follow-up: the `jobs` table's own retention (`docs/progress.md`).
+    purge_jobs: purgeJobsHandler({
+      db, logger, clock, ttlDays: config.limits.jobsTtlDays, purgeIntervalMs: config.worker.purgeIntervalMs,
+    }),
+    // RT4-07 (fix round 7B): rate_counters retention — migration 0009 defined the sweep,
+    // nothing scheduled it until now.
+    purge_rate_counters: purgeRateCountersHandler({
+      db, logger, clock, ttlHours: config.limits.rateCountersTtlHours,
+    }),
+    // S-6 (critic) / advisor memo §5: the delivery-lane canary.
+    lane_canary: laneCanaryHandler({
+      db, clock, logger,
+      publicLink: ports.publicLink, privateShare: ports.privateShare, outboundMail: ports.outboundMail,
+      blobStore: ports.blobStore, platformMailDomain: config.platformMailDomain,
+      lanes: config.lanes, recipientEmail: config.canary.recipientEmail,
+      throughputFloorKBps: config.canary.throughputFloorKBps,
+      fetch: createDefaultCanaryFetch(config.canary.fetchProxyUrl, {
+        allowedHosts: config.canary.fetchAllowedHosts,
+      }),
+    }),
+    // S-3 (`docs/review/25-critic.md`): operator alerting. Both handlers are always registered —
+    // `sendOperatorAlertHandler` writes the audit row unconditionally and only SENDS when
+    // `operatorEmail`/`webhookConfigured` says so, and `post_operator_webhook` simply never gets
+    // enqueued when no webhook URL is configured (see that handler for why it is its own job).
+    send_operator_alert: sendOperatorAlertHandler({
+      db, queue, outboundMail: ports.outboundMail, platformMailDomain: config.platformMailDomain,
+      operatorEmail: config.alerts.operatorEmail, webhookConfigured: config.alerts.webhookUrl !== null,
+    }),
+    ...(config.alerts.webhookUrl && config.alerts.webhookSecret ? {
+      post_operator_webhook: postOperatorWebhookHandler({
+        webhookUrl: config.alerts.webhookUrl, webhookSecret: config.alerts.webhookSecret, clock,
+      }),
+    } : {}),
+    // Drive connection tier — always registered (cheap: no-ops the moment there is nothing to
+    // revoke/check) so a deployment that flips GOOGLE_CONNECT_ENABLED on later needs no worker
+    // redeploy; the routes that ENQUEUE these jobs are themselves gated on the flag.
+    revoke_storage_credential: revokeStorageCredentialHandler({
+      db, clock, logger, queue, kms: ports.kms, oauth: ports.driveOAuth,
+      alertWindowSeconds: config.alerts.windowSeconds,
+    }),
+    customer_credential_check: customerCredentialCheckHandler({
+      db, clock, logger, queue, kms: ports.kms, oauth: ports.driveOAuth,
+    }),
+    purge_oauth_authorizations: purgeOauthAuthorizationsHandler({ db, logger, clock }),
+  };
+
+  const worker = createWorker({
+    queue, handlers, logger, clock,
+    // The lease holder's name (E2). `hostname:pid` is unique per process, which is what makes it
+    // a usable fencing token: a restarted process never inherits the dead one's identity.
+    workerId: `${hostname()}:${process.pid}`,
+    batchSize: config.worker.batchSize,
+    idleMs: config.worker.idleMs,
+    staleAfterMs: config.worker.staleAfterMs,
+    // C-2: the four retention purge kinds, scheduled beside the reaper — see `jobs/worker.ts`'s
+    // file header for why a scheduler cannot itself be a job.
+    purgeIntervalMs: config.worker.purgeIntervalMs,
+    purgeKinds: [
+      'purge_pending_subscribers', 'purge_raw_inbound', 'purge_webhook_nonces', 'purge_outbound_sends',
+      'purge_jobs',
+      // RT4-07 (fix round 7B): the fifth (sixth, with purge_jobs) kind — was defined in SQL
+      // since migration 0009 and scheduled by nothing; see `jobs/handlers/purge.ts`'s own comment.
+      'purge_rate_counters',
+      // Drive connection tier: harmless (a no-op DELETE) even when the flag is off, exactly like
+      // the four original purges above — no reason to condition a silent sweep on the feature flag.
+      'purge_oauth_authorizations',
+    ],
+    // D9: same tick-driven-scheduler shape as the purge kinds above, but per-tenant local-hour
+    // scheduling needs its own decision function rather than a shared window index — see
+    // `domain/digest/schedule.ts`'s header.
+    digestCheckIntervalMs: config.worker.digestCheckIntervalMs,
+    scheduleDigests: (now) => scheduleOwnerDigests(db, queue, now),
+    // S-6 (critic): the delivery-lane canary — SEPARATE interval/switch from the purges above,
+    // default OFF (`config.canary.intervalMs` is 0 unless an operator sets `CANARY_INTERVAL_MS`).
+    // See `jobs/worker.ts`'s `canaryIntervalMs` option comment for why this is not just another
+    // `purgeKinds` entry: a canary has real, observable provider side effects a silent purge
+    // sweep does not.
+    canaryIntervalMs: config.canary.intervalMs,
+    // §5.3: the per-customer credential check rides the SAME window-keyed mechanism and the SAME
+    // default-off switch as the lane canary — a real provider call (Google's token endpoint), so
+    // it inherits `lane_canary`'s "an operator deliberately enables this" contract rather than
+    // getting its own always-on interval. Gated additionally on the feature flag: scheduling it
+    // while GOOGLE_CONNECT_ENABLED=false would just enumerate zero rows forever, harmlessly, but
+    // there is no reason to pay even that when the tier is off.
+    canaryKinds: config.driveConnect.enabled ? ['lane_canary', 'customer_credential_check'] : ['lane_canary'],
+    // S-3: reaper/tick-failure alerting — see `jobs/worker.ts`'s `alerts` option doc comment.
+    alerts: { windowSeconds: config.alerts.windowSeconds },
+    // Should-fix 2: only meaningful when `tick()` actually runs (ROLE=worker|both, via
+    // `listen()`'s `worker.start()` below) — see `jobs/worker.ts`'s option doc comment.
+    livenessFilePath: config.worker.livenessFilePath,
+  });
+
+  const http = createServer({
+    logger, maxBodyBytes: config.inbound.maxBodyBytes,
+    secureOrigin: isSecureOrigin(config), trustProxy: config.trustProxy,
+    db, role: config.role, workerStatus: { lastTickAt: () => worker.lastTickAt() },
+  });
+  registerInboundWebhook(http, {
+    db, queue, clock, logger,
+    inboundMail: ports.inboundMail,
+    pathSecret: config.inbound.webhookPathSecret,
+    rawInboundTtlDays: config.limits.rawInboundTtlDays,
+  });
+  registerDeliveryWebhook(http, {
+    db, queue, clock, logger,
+    outboundMail: ports.outboundMail,
+    pathSecret: config.delivery.webhookPathSecret,
+  });
+  registerOneClickUnsubscribe(http, { db, queue, clock, logger });
+
+  // The dashboard API. Every entry comes from the manifest, which is what makes the AC-D2
+  // isolation test table-driven and what makes `test/arch/routes.test.ts` able to fail the build
+  // on a route registered anywhere else (architecture §5, §8).
+  // Drive connection tier's route deps — always built (cheap, no I/O) so `handleCallback`'s own
+  // state-machine work is identical whether or not the flag is on; the ROUTES themselves 404 on
+  // `config.driveConnect.enabled === false` (security review #11), never this object's absence.
+  const driveConnect: DriveConnectDeps = {
+    db, clock, queue, oauth: ports.driveOAuth, kms: ports.kms,
+    pkceSecret: config.driveConnect.pkceSecret, stateTtlSeconds: config.driveConnect.stateTtlSeconds,
+  };
+
+  registerRoutes(
+    http, { config, db, clock, logger, queue, ports, lanes, compose, pipeline, driveConnect }, API_ROUTES);
+
+  return {
+    config, db, ports, clock, logger, queue, worker, http, pipeline, lanes, compose,
+    inboundWebhookPath: `/hooks/inbound/${config.inbound.webhookPathSecret}`,
+    deliveryWebhookPath: `/hooks/delivery/${config.delivery.webhookPathSecret}`,
+
+    async listen() {
+      if (config.role === 'web' || config.role === 'both') {
+        // Registered here rather than at build time: `createApp` is called by every test, and a
+        // catch-all route that swallows unmatched paths would change what an API test observes.
+        // A listening process is the only context where serving the SPA is the right behaviour.
+        await registerWebapp(http, { root: webRoot, logger });
+        await http.listen({ port: config.port, host: '0.0.0.0' });
+        logger.info({ port: config.port, role: config.role }, 'http.listening');
+      }
+      if (config.role === 'worker' || config.role === 'both') {
+        worker.start();
+        logger.info({ role: config.role }, 'worker.started');
+      }
+    },
+
+    async close() {
+      await worker.stop();
+      await http.close().catch(() => {});
+      await db.close();
+    },
+  };
+}

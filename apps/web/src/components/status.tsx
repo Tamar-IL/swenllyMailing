@@ -1,0 +1,199 @@
+/**
+ * apps/web/src/components/status.tsx — the consent vocabulary, the stat tiles, the heartbeat and
+ * the action strip. Visual §4.3, §4.4, §4.14, §4.16.
+ *
+ * THE RULE THIS FILE EXISTS FOR (visual §0 consequence 2, §2.4):
+ *
+ *   > **Nothing means anything by colour alone.** Every status is **word + shape + colour**, in
+ *   > that order of importance. Remove the colour and the screen still works. That is the test.
+ *
+ * `StatusChip` therefore takes a status KEY and renders all three from a closed table. There is
+ * no `color` prop, no icon-only variant, no abbreviation and no tooltip-only state, at any
+ * breakpoint — flows §2.2 says "the frontend must not invent variants", and the reason is that
+ * several of these statuses are legally meaningful and some owners will print the screen in
+ * greyscale.
+ */
+import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import { HeartbeatDisc, IconChevron, StatusGlyph, type StatusGlyphKind } from './icons.tsx';
+import { Button } from './primitives.tsx';
+import * as he from '../i18n/he.ts';
+import { formatDateTime, formatNumber, formatRelative, plural } from '../lib/format.ts';
+import type { ActionStripCard as Card, Heartbeat as HeartbeatData } from '../lib/api.ts';
+
+// ---------------------------------------------------------------------------------------------
+// Status chip (§4.3)
+// ---------------------------------------------------------------------------------------------
+
+export function StatusChip({ status, title }: { status: StatusGlyphKind; title?: string }) {
+  const entry = he.status[status];
+  return (
+    <span className={`chip chip--${status.toLowerCase()}`} title={title ?? entry.meaning}>
+      <StatusGlyph kind={status} />
+      {/* The Hebrew word is NEVER omitted. If the column is too narrow, the column is wrong. */}
+      <span className="chip__word">{entry.word}</span>
+    </span>
+  );
+}
+
+/**
+ * A different component from `StatusChip`, deliberately (§4.3): the consent-mode chip is a
+ * SETTING, not a STATE, so it is neutral, it carries a trailing chevron, and it links. Making it
+ * look like a status chip would put a setting into the legal-status vocabulary.
+ */
+export function ConsentModeChip({ mode }: { mode: 'double_opt_in' | 'single_opt_in' }) {
+  const label = mode === 'double_opt_in'
+    ? `${he.consentMode.double} ${he.consentMode.recommended}`
+    : he.consentMode.single;
+  return (
+    <Link to="/settings" className="chip-setting">
+      {he.interpolate(he.consentMode.chip, { mode: label }).join('')}
+      <IconChevron size={14} className="icon-mirror" />
+    </Link>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Stat tile (§4.4)
+// ---------------------------------------------------------------------------------------------
+
+export type StatTileProps = {
+  value: number;
+  label: string;
+  /**
+   * REQUIRED, and enforced at runtime below. §4.4: "A tile without one must fail to render in
+   * dev (throw)", because the `ממתינים לאישור` subtitle is doing legal work (AC-S4) and a future
+   * contributor will otherwise tidy the tiles into bare metrics.
+   */
+  meaning: string;
+  to: string;
+};
+
+export function StatTile({ value, label, meaning, to }: StatTileProps) {
+  if (!meaning || meaning.trim() === '') {
+    throw new Error(
+      `StatTile "${label}" has no meaning line. A bare metric is not permitted (visual §4.4): `
+      + 'the sub-line is what makes the number mean something to a non-technical owner.');
+  }
+  return (
+    <Link to={to} className="tile">
+      {/* Numbers NEVER animate from zero (§8): a count-up displays values that are false. */}
+      <span className="tile__value num">{formatNumber(value)}</span>
+      <span className="tile__label">{label}</span>
+      <span className="tile__meaning">{meaning}</span>
+    </Link>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Heartbeat (L7 — §4.14)
+// ---------------------------------------------------------------------------------------------
+
+export function Heartbeat({ data, now }: { data: HeartbeatData | null; now: Date }) {
+  if (!data) return null;
+  const sentence = data.state === 'listening'
+    ? he.heartbeat.listening
+    : data.state === 'stale' ? he.heartbeat.stale : he.heartbeat.unknown;
+
+  const when = data.lastInboundAt ? formatRelative(data.lastInboundAt, now) : null;
+
+  return (
+    <span className={`heartbeat heartbeat--${data.state}`}>
+      <HeartbeatDisc state={data.state} />
+      <span className="heartbeat__text">
+        {sentence}
+        {when ? (
+          <>
+            {' · '}
+            {/* Relative in the header, absolute always available (§6.3). */}
+            <span title={formatDateTime(data.lastInboundAt!)}>
+              {he.interpolate(he.heartbeat.lastCheck, { when }).join('')}
+            </span>
+          </>
+        ) : data.state === 'unknown' ? null : ` · ${he.heartbeat.neverYet}`}
+      </span>
+    </span>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Action strip (§2.1B, visual §4.16)
+// ---------------------------------------------------------------------------------------------
+
+const CARD_TARGETS: Record<Card['kind'], string> = {
+  quarantine: '/inbound?tab=quarantine',
+  approvals: '/inbound?tab=approvals',
+  bounces: '/subscribers?status=BOUNCED',
+  broadcast_failed: '/broadcasts',
+  rate_limited: '/inbound?tab=all',
+};
+
+export function ActionStripCard({ card }: { card: Card }) {
+  const copy = he.actionStrip[card.kind];
+  const template = card.count === 1 ? copy.textOne : copy.text;
+  const text = he.interpolate(template, {
+    n: formatNumber(card.count),
+    subject: card.subject ?? '',
+  }).join('');
+  const to = card.kind === 'broadcast_failed' && card.broadcastId
+    ? `/broadcasts/${card.broadcastId}`
+    : CARD_TARGETS[card.kind];
+
+  return (
+    // One sentence, one action. A second action means it should have been two cards (§4.16).
+    <div className={`action-card action-card--${card.severity}`}>
+      <p className="action-card__text">{text}</p>
+      <Link to={to} className="btn btn--secondary btn--sm">{copy.action}</Link>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Section scaffolding — used by every screen, so the spacing rhythm is in one place (§3.1)
+// ---------------------------------------------------------------------------------------------
+
+export function Section({
+  title, action, description, children, id,
+}: { title?: string; action?: ReactNode; description?: ReactNode; children: ReactNode; id?: string }) {
+  return (
+    <section className="section" id={id}>
+      {title || action ? (
+        <div className="section__head">
+          {title ? <h3 className="section__title">{title}</h3> : <span />}
+          {action ? <div className="section__action">{action}</div> : null}
+        </div>
+      ) : null}
+      {description ? <p className="section__description">{description}</p> : null}
+      {children}
+    </section>
+  );
+}
+
+export function ScreenHeader({
+  title, chip, actions,
+}: { title: string; chip?: ReactNode; actions?: ReactNode }) {
+  return (
+    <div className="screen-head">
+      <div className="screen-head__titles">
+        <h2 className="screen-head__title">{title}</h2>
+        {chip}
+      </div>
+      {actions ? <div className="screen-head__actions">{actions}</div> : null}
+    </div>
+  );
+}
+
+/**
+ * An informational strip: the quarantine explainer, the "no opens/clicks" note, the ADV3 file
+ * explainer. `--c-info`, never a warning colour — these say "here is how it works", not
+ * "something is wrong".
+ */
+export function InfoStrip({ children, tone = 'info' }: { children: ReactNode; tone?: 'info' | 'warn' }) {
+  return <div className={`info-strip info-strip--${tone}`}>{children}</div>;
+}
+
+/** A count for a tab label, using Hebrew number agreement rather than `n + " נרשמים"` (§6.3). */
+export const countLabel = (n: number, forms: { one: string; two: string; many: string }): string =>
+  plural(n, forms);
+
+export { Button };

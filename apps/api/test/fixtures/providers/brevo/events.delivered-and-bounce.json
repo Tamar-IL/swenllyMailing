@@ -1,0 +1,29 @@
+[
+  {
+    "event": "delivered",
+    "email": "reader@shop.co.il",
+    "id": 1001,
+    "ts_event": 1789000100,
+    "message-id": "<brevo-1@smtp>"
+  },
+  {
+    "event": "hard_bounce",
+    "email": "gone@shop.co.il",
+    "id": 1002,
+    "ts_event": 1789000200,
+    "message-id": "<brevo-2@smtp>",
+    "reason": "mailbox does not exist"
+  },
+  {
+    "event": "spam",
+    "email": "angry@shop.co.il",
+    "id": 1003,
+    "ts_event": 1789000300
+  },
+  {
+    "event": "some_future_event",
+    "email": "x@shop.co.il",
+    "id": 1004,
+    "ts_event": 1789000400
+  }
+]

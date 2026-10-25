@@ -1,0 +1,470 @@
+/**
+ * apps/api/src/domain/broadcast/filterLint.ts — AC-B4, the filter-safety lint (UX §2.4 pane C).
+ *
+ * Eleven rules, L-01 … L-11, implemented as written in the UX table, with the Hebrew "what · why
+ * · fix" text verbatim, plus a twelfth the UX table does not name: L-12 blocks a MALFORMED
+ * `{{swenlly:...}}` token — the integration-step fix for the lint/resolver grammar drift (see
+ * the note by `lanePlaceholderPattern` below). The rules are DATA (`RULES` below) rather than a
+ * chain of `if`s, so a reviewer can read the whole gate in one screen and the frontend can render
+ * exactly what the server enforces.
+ *
+ * TWO SEVERITIES ONLY, and the difference is a product decision, not a style:
+ *   - `block` — the send is refused. Not "discouraged": `assertSendable()` throws.
+ *   - `warn`  — the send is allowed, but only after the owner has explicitly acknowledged it
+ *               (`lint_warnings_acknowledged`, which 0010 makes a CHECK constraint).
+ *
+ * "[BE] the lint runs client-side for instant feedback AND server-side at send time; **the
+ * server is authoritative** and refuses a send that fails a blocking rule." That sentence is why
+ * this module is pure and has no database in it: the same function runs on the composer's draft
+ * and on the row about to be sent, and neither can drift from the other.
+ *
+ * WHAT THIS LINT IS NOT. It is a filter-safety check, not a security control. It reads the
+ * OWNER's own composed body — the owner is authenticated and is not the attacker in this threat
+ * model. Untrusted input (an inbound message, a provider payload) never reaches here.
+ */
+import {
+  anySwenllyTokenPattern, findLanePlaceholders, isWellFormedPlaceholder, lanePlaceholderPattern,
+} from '../delivery/placeholder.ts';
+
+export type LintSeverity = 'block' | 'warn';
+
+export type LintRuleId =
+  | 'L-01' | 'L-02' | 'L-03' | 'L-04' | 'L-05' | 'L-06'
+  | 'L-07' | 'L-08' | 'L-09' | 'L-10' | 'L-11' | 'L-12';
+
+export type LintFinding = {
+  rule: LintRuleId;
+  severity: LintSeverity;
+  /** The Hebrew "what · why · fix" sentence the composer shows, UX §2.4 verbatim. */
+  message: string;
+  /** Machine-readable context for the UI (the offending domain, size, count). */
+  detail?: Record<string, unknown>;
+};
+
+export type LintInput = {
+  subject: string;
+  bodyText: string;
+  bodyHtml?: string | null;
+  /** Byte sizes of anything physically attached to the broadcast (L-07). */
+  attachmentBytes?: readonly number[];
+  /** AC-B6: is the `[פרסומת]` subject prefix required for this tenant (Settings §2.9 A)? */
+  advertisingLabelRequired: boolean;
+  /** AC-B6: the owner's identification line. Empty means the footer cannot be built (L-10). */
+  senderIdentification: string;
+  /** The rendered footer that will actually be appended (L-10 checks it, never assumes it). */
+  footerText: string;
+  /** L-03: domains that may be linked without a warning. Lowercase, no scheme. */
+  linkAllowlist: readonly string[];
+  /** L-07: A6 — the threshold is config, never a constant. */
+  attachmentMaxBytes: number;
+};
+
+export type LintResult = {
+  findings: LintFinding[];
+  blocking: LintFinding[];
+  warnings: LintFinding[];
+  /** The `broadcast_lint_status` value this result implies. */
+  status: 'pass' | 'warn';
+  /** False when any blocking finding is present — the composer's disabled `שליחה` button. */
+  sendable: boolean;
+};
+
+/** UX §2.4 item 2: the locked, non-editable subject chip. AC-B6's advertising label. */
+export const ADVERTISING_LABEL = '[פרסומת]';
+
+/** L-08's threshold, from the rule text ("Subject empty, or > 70 chars"). */
+export const SUBJECT_MAX_CHARS = 70;
+
+/**
+ * ADV3 / architecture §3.0: a broadcast body carries a LANE PLACEHOLDER, never a provider URL.
+ * `{{swenlly:file:<fileId>:lane:<laneId>}}`. L-05, L-06 and L-12 are expressed against this
+ * grammar because it is the only file reference a body is allowed to contain.
+ *
+ * IMPORTED, not re-typed: this file used to keep its own copy — `[A-Za-z0-9_-]+` for the file id
+ * and `[a-z-]+` for the lane — which is looser than `placeholder.ts`'s real grammar (a UUID and
+ * the three named lanes). The drift meant the lint could believe a file was referenced by a
+ * string the RESOLVER would never recognise, so a body could lint clean and still leave literal
+ * `{{swenlly:...}}` text in front of a recipient. One parser, imported, is what makes that
+ * impossible again.
+ */
+const HTML_IMG = /<img\b[^>]*>/gi;
+const HTML_ANCHOR = /<a\b[^>]*\bhref\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a>/gi;
+const MARKDOWN_IMAGE = /!\[[^\]]*\]\(([^)]+)\)/g;
+const MARKDOWN_LINK = /(?<!!)\[([^\]]*)\]\(([^)]+)\)/g;
+const CSS_BACKGROUND_IMAGE = /background(?:-image)?\s*:\s*url\s*\(/i;
+const CID_REFERENCE = /\bcid:[A-Za-z0-9._%-]+/i;
+const BARE_URL = /\bhttps?:\/\/[^\s<>"')\]]+/gi;
+
+/**
+ * L-02's threshold: below this many readable characters, a message with an image in it is
+ * carrying its content in the image. Deliberately generous — the failure this blocks is "the
+ * whole flyer is a JPEG", not "the note is short".
+ */
+const MEANINGFUL_TEXT_CHARS = 40;
+
+const stripTags = (html: string): string => html.replace(/<[^>]*>/g, ' ');
+const stripPlaceholders = (text: string): string => text.replace(lanePlaceholderPattern(), ' ');
+
+/** Everything a recipient could actually read, HTML part included, placeholders removed. */
+function readableText(input: LintInput): string {
+  const fromHtml = input.bodyHtml ? stripTags(input.bodyHtml) : '';
+  return stripPlaceholders(`${input.bodyText}\n${fromHtml}`)
+    .replace(BARE_URL, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function hostOf(url: string): string | null {
+  try { return new URL(url.trim()).hostname.toLowerCase(); } catch { return null; }
+}
+
+/** `mail.example.co.il` matches an allowlist entry of `example.co.il`. */
+const isAllowlisted = (host: string, allowlist: readonly string[]): boolean =>
+  allowlist.some((d) => host === d || host.endsWith(`.${d}`));
+
+type LinkOccurrence = { href: string; visibleText: string };
+
+/** Every link in the message, in both parts, with the text a recipient would actually see. */
+function linksIn(input: LintInput): LinkOccurrence[] {
+  const links: LinkOccurrence[] = [];
+  const html = input.bodyHtml ?? '';
+  for (const m of html.matchAll(HTML_ANCHOR)) {
+    links.push({ href: m[2] ?? '', visibleText: stripTags(m[3] ?? '').trim() });
+  }
+  for (const m of input.bodyText.matchAll(MARKDOWN_LINK)) {
+    links.push({ href: m[2] ?? '', visibleText: (m[1] ?? '').trim() });
+  }
+  // A bare URL printed as text is the SHAPE WE WANT (L-04's fix), so it is still recorded — L-03
+  // cares about the destination whatever the shape — but its visible text equals its href.
+  const alreadySeen = new Set(links.map((l) => l.href));
+  for (const source of [stripPlaceholders(input.bodyText), stripTags(html)]) {
+    for (const m of source.matchAll(BARE_URL)) {
+      const href = m[0];
+      if (!alreadySeen.has(href)) links.push({ href, visibleText: href });
+    }
+  }
+  return links.filter((l) => /^https?:/i.test(l.href.trim()));
+}
+
+/**
+ * L-05's "email-request line". The two-button block's Button B always produces both of these, so
+ * either one is proof that the email-only half of the audience has a way to ask for the file:
+ *   - a `mailto:` anywhere in either part;
+ *   - the `+file-<token>@` request address printed as plain text (§11's address grammar), which is
+ *     the form that survives a filter stripping the anchor — the reason §3.1 rule 3 prints it.
+ *
+ * Deliberately NOT a Hebrew phrase match on "השיבו להודעה הזו": the reply affordance is real but
+ * a lint that greps prose blocks a body the moment someone rewords it.
+ */
+const MAILTO = /\bmailto:/i;
+const FILE_REQUEST_ADDRESS = /\+file-[a-z2-7]{26}@/i;
+
+function hasEmailRequestPath(input: LintInput): boolean {
+  const both = `${input.bodyText}\n${input.bodyHtml ?? ''}`;
+  return MAILTO.test(both) || FILE_REQUEST_ADDRESS.test(both);
+}
+
+/**
+ * Hosts whose links are a FILE HANDED OVER, as opposed to a web page. L-05 is named for Zoho
+ * because that is the lane the product itself uses, but an owner pastes whatever their previous
+ * workflow used. Known limit, stated rather than hidden: this is a list, so a share host nobody
+ * listed is caught by L-03's warning rather than L-05's block. Broadening L-05 to every external
+ * URL was considered and rejected — an owner linking their own shop's page is not the failure
+ * this rule exists for, and a block that fires on ordinary links is a block owners learn to
+ * route around.
+ */
+const FILE_SHARING_HOSTS = [
+  'zoho.com', 'zoho.eu', 'zohoexternal.com', 'zohopublic.com', 'workdrive.com',
+  'drive.google.com', 'docs.google.com', 'dropbox.com', 'dropboxusercontent.com',
+  '1drv.ms', 'onedrive.live.com', 'sharepoint.com', 'wetransfer.com', 'we.tl',
+  'box.com', 'mega.nz', 'mediafire.com', 'icloud.com',
+];
+
+const isFileSharingHost = (host: string): boolean =>
+  FILE_SHARING_HOSTS.some((d) => host === d || host.endsWith(`.${d}`) || host.includes('workdrive'));
+
+/** `{{swenlly:file:<id>:lane:<lane>}}` occurrences, grouped by file — the resolver's own parser. */
+function filePlaceholders(input: LintInput): Map<string, Set<string>> {
+  const byFile = new Map<string, Set<string>>();
+  for (const source of [input.bodyText, input.bodyHtml ?? '']) {
+    for (const p of findLanePlaceholders(source)) {
+      const lanes = byFile.get(p.fileId) ?? new Set<string>();
+      lanes.add(p.laneId);
+      byFile.set(p.fileId, lanes);
+    }
+  }
+  return byFile;
+}
+
+/**
+ * L-12. Every `{{swenlly:...}}` span that is NOT one `findLanePlaceholders` would recognise: a
+ * mistyped lane, a truncated id, a hand-edited token. The resolver's rule for anything it does
+ * not recognise is "leave it in place" (`resolveLanePlaceholders`'s own docstring: a silently
+ * dropped placeholder is a broadcast that looks fine and delivers nothing) — which means a
+ * malformed token reaches a recipient as the literal braces-and-colons text unless something
+ * upstream refuses the send first. This rule is that refusal.
+ */
+function malformedPlaceholders(input: LintInput): string[] {
+  const bad = new Set<string>();
+  for (const source of [input.subject, input.bodyText, input.bodyHtml ?? '']) {
+    for (const m of source.matchAll(anySwenllyTokenPattern())) {
+      if (!isWellFormedPlaceholder(m[0])) bad.add(m[0]);
+    }
+  }
+  return [...bad];
+}
+
+// ---------------------------------------------------------------------------------------------
+// The rules. One entry per row of the UX §2.4 table, in order, with its text verbatim.
+// ---------------------------------------------------------------------------------------------
+
+type Rule = {
+  id: LintRuleId;
+  severity: LintSeverity;
+  /** Return `null` for "clean", or the finding's detail object. */
+  check: (input: LintInput) => Record<string, unknown> | null;
+  /** The Hebrew message. A function where the rule interpolates a value the owner needs. */
+  message: (detail: Record<string, unknown>) => string;
+};
+
+const RULES: Rule[] = [
+  {
+    id: 'L-01',
+    severity: 'block',
+    check: (i) => {
+      const html = i.bodyHtml ?? '';
+      const images = [...html.matchAll(HTML_IMG)].length
+        + [...i.bodyText.matchAll(MARKDOWN_IMAGE)].length
+        + [...html.matchAll(MARKDOWN_IMAGE)].length;
+      const embedded = CSS_BACKGROUND_IMAGE.test(html) || CID_REFERENCE.test(html) || CID_REFERENCE.test(i.bodyText);
+      if (images === 0 && !embedded) return null;
+      return { images, embedded };
+    },
+    message: () =>
+      'יש בהודעה תמונה. · תוכנות הסינון מסירות תמונות — חלק מהנמענים יראו מלבן ריק. · '
+      + 'הסירו את התמונה, או תארו את תוכנה במילים.',
+  },
+  {
+    id: 'L-02',
+    // "Message is >60% image area / has no meaningful text". We cannot measure rendered area
+    // without a layout engine, so the implementable half of the rule is the half that matters:
+    // is there enough TEXT to stand on its own once every image is stripped? UX §2.4 pane B says
+    // both previews render "images stripped", and §4.0 rule 1 says the plain part must be the
+    // real message. The threshold is a judgement call, stated here rather than buried.
+    severity: 'block',
+    check: (i) => {
+      const text = readableText(i);
+      const hasImages = ((i.bodyHtml ?? '').match(HTML_IMG)?.length ?? 0) > 0;
+      if (text.length >= MEANINGFUL_TEXT_CHARS) return null;
+      if (!hasImages && text.length > 0) return null;   // a short text-only note is fine
+      return { textChars: text.length, minimum: MEANINGFUL_TEXT_CHARS, hasImages };
+    },
+    message: () =>
+      'ההודעה כמעט כולה תמונה. · בלי התמונה לא יישאר כלום לקרוא. · כתבו את התוכן כטקסט.',
+  },
+  {
+    id: 'L-03',
+    severity: 'warn',
+    check: (i) => {
+      const hosts = new Set<string>();
+      for (const link of linksIn(i)) {
+        const host = hostOf(link.href);
+        if (host && !isAllowlisted(host, i.linkAllowlist)) hosts.add(host);
+      }
+      return hosts.size === 0 ? null : { hosts: [...hosts] };
+    },
+    message: (d) =>
+      `יש קישור לאתר ‎${(d['hosts'] as string[])[0]}. · אצל נמענים עם אינטרנט מסונן הקישור פשוט לא ייפתח. · `
+      + 'אם זה קובץ — העלו אותו לכאן והוסיפו אותו כקובץ; כך הוא יגיע לכולם.',
+  },
+  {
+    id: 'L-04',
+    severity: 'block',
+    check: (i) => {
+      const hidden = linksIn(i)
+        .filter((l) => l.visibleText !== '' && l.visibleText.trim() !== l.href.trim())
+        .map((l) => l.visibleText);
+      return hidden.length === 0 ? null : { texts: hidden };
+    },
+    message: (d) =>
+      `הקישור מוסתר מאחורי המילים "${(d['texts'] as string[])[0]}". · `
+      + 'אם הקישור לא נפתח, הנמען לא יידע לאן היה אמור להגיע. · הדביקו את הכתובת המלאה כטקסט גלוי.',
+  },
+  {
+    id: 'L-05',
+    // "Zoho public link present but no email-request line beside it."
+    //
+    // REWRITTEN IN THE INTEGRATION STEP, and the original was wrong in both directions. It was
+    // written in Phase 4 against the ADV3 placeholder grammar alone, before Phase 5's two-button
+    // generator existed, and it asked whether the same file also carried a `:lane:mailto`
+    // placeholder. Two consequences, both found by re-checking it against a real generated block:
+    //
+    //   FALSE POSITIVE — `mailto` is not a lane in the placeholder grammar at all (the lanes are
+    //   public-link | private-share | attachment), so `lanes.has('mailto')` could never be true.
+    //   The generator emits Button B as a REAL `+file-<token>@` address, printed as text and as a
+    //   `mailto:`, never as a placeholder. So the rule BLOCKED the product's own two-button block
+    //   — the one shape that is guaranteed to serve both audiences.
+    //
+    //   FALSE NEGATIVE — the case the rule is actually named for, an owner pasting a raw Zoho or
+    //   Drive URL with no email path beside it, contains no placeholder at all and so was never
+    //   examined. It slipped through as an L-03 warning, which is acknowledgeable; the UX table
+    //   says חסימה.
+    //
+    // So the rule now asks the question it is named for, over BOTH representations: is a file
+    // being offered as a download link, with no way for the email-only half of the audience to
+    // ask for it? The allowlist is deliberately NOT consulted — it says whether a link OPENS for
+    // filtered internet, and this rule is about the people who have no browser in the first place.
+    severity: 'block',
+    check: (i) => {
+      if (hasEmailRequestPath(i)) return null;
+
+      const orphanFiles: string[] = [];
+      for (const [fileId, lanes] of filePlaceholders(i)) {
+        if (lanes.has('public-link') && !lanes.has('private-share') && !lanes.has('attachment')) {
+          orphanFiles.push(fileId);
+        }
+      }
+      const orphanHosts = [...new Set(
+        linksIn(i).map((l) => hostOf(l.href)).filter((h): h is string => h !== null && isFileSharingHost(h)))];
+
+      if (orphanFiles.length === 0 && orphanHosts.length === 0) return null;
+      return { files: orphanFiles, hosts: orphanHosts };
+    },
+    message: () =>
+      'הוספתם קישור להורדה בלי דרך חלופית. · לנמענים עם מייל בלבד הקישור לא יעבוד. · '
+      + 'השתמשו בכפתור "הוספת קובץ" — הוא מוסיף אוטומטית את שתי הדרכים.',
+  },
+  {
+    id: 'L-06',
+    severity: 'warn',
+    check: (i) => {
+      const files = [...filePlaceholders(i).keys()];
+      return files.length >= 2 ? { files } : null;
+    },
+    message: () =>
+      'יש שני קבצים באותו דיוור. · "השיבו להודעה" יכול להוביל רק לקובץ אחד. · '
+      + 'השאירו קובץ אחד לדיוור, או הסבירו בטקסט לאיזו כתובת לפנות לכל קובץ.',
+  },
+  {
+    id: 'L-07',
+    severity: 'block',
+    check: (i) => {
+      const over = (i.attachmentBytes ?? []).filter((n) => n > i.attachmentMaxBytes);
+      return over.length === 0 ? null : { sizeBytes: Math.max(...over), limitBytes: i.attachmentMaxBytes };
+    },
+    // A6: the UX text says "20MB" but the threshold is CONFIG, so the message renders the real
+    // size against the real limit rather than quoting a number the system does not use.
+    message: (d) =>
+      `הקובץ המצורף גדול מדי (${megabytes(d['sizeBytes'] as number)}MB). · `
+      + 'הרבה שרתי דואר ותוכנות סינון יחסמו אותו. · העלו אותו כקובץ במערכת — נשלח אותו בדרך שעוברת.',
+  },
+  {
+    id: 'L-08',
+    severity: 'warn',
+    check: (i) => {
+      const subject = i.subject.trim();
+      // "Empty" means the OWNER typed nothing. The `[פרסומת]` chip is prepended by the composer
+      // and satisfies the database's `btrim(subject) <> ''` on its own, so measuring the raw
+      // string would let a subject that reads only "[פרסומת]" through unremarked.
+      const typed = subject.startsWith(ADVERTISING_LABEL)
+        ? subject.slice(ADVERTISING_LABEL.length).trim() : subject;
+      if (typed === '') return { reason: 'empty' };
+      // Length, though, is measured on the WHOLE subject as sent: the rule is about what fits on
+      // a phone, and the chip occupies that space too.
+      if (subject.length > SUBJECT_MAX_CHARS) return { reason: 'too_long', chars: subject.length };
+      return null;
+    },
+    message: () => 'הנושא ארוך מדי / חסר. · בטלפון רואים רק את ההתחלה. · קצרו ל-6–8 מילים.',
+  },
+  {
+    id: 'L-09',
+    severity: 'block',
+    check: (i) =>
+      i.advertisingLabelRequired && !i.subject.trimStart().startsWith(ADVERTISING_LABEL)
+        ? { subject: i.subject } : null,
+    message: () => 'חסר הסימון "פרסומת" בנושא.',
+  },
+  {
+    id: 'L-10',
+    severity: 'block',
+    check: (i) => {
+      const problems: string[] = [];
+      if (i.senderIdentification.trim() === '') problems.push('sender_identification');
+      if (!containsOptOutInstruction(i.footerText)) problems.push('optout_instructions');
+      return problems.length === 0 ? null : { missing: problems };
+    },
+    message: () =>
+      'חסרה הוראת הסרה בתחתית ההודעה. · אסור לשלוח דיוור בלי דרך להסיר. · השלימו בהגדרות.',
+  },
+  {
+    id: 'L-11',
+    // Defensive: we never add a tracking pixel. The rule exists so a PASTED one is caught.
+    severity: 'block',
+    check: (i) => {
+      const html = i.bodyHtml ?? '';
+      const pixels = [...html.matchAll(HTML_IMG)].filter((m) => isTrackingPixel(m[0]));
+      return pixels.length === 0 ? null : { count: pixels.length };
+    },
+    message: () =>
+      'יש בהודעה רכיב מעקב. · הוא לא יעבוד אצל הנמענים ורק יפגע במסירה. · הסירו.',
+  },
+  {
+    id: 'L-12',
+    // Not in the UX table — the integration-step fix for the lint/resolver grammar drift. A
+    // placeholder the resolver cannot parse is left as literal text at send time, so this rule
+    // blocks BEFORE that can ever reach a recipient.
+    severity: 'block',
+    check: (i) => {
+      const tokens = malformedPlaceholders(i);
+      return tokens.length === 0 ? null : { tokens };
+    },
+    message: () =>
+      'יש בהודעה קטע קובץ פגום. · קטע שלא בתבנית הנכונה יישלח כטקסט גולמי לנמענים, בלי קישור ובלי כפתור. · '
+      + 'הסירו את הקטע והוסיפו את הקובץ מחדש דרך "הוספת קובץ".',
+  },
+];
+
+const megabytes = (bytes: number): string => (bytes / 1_000_000).toFixed(bytes >= 10_000_000 ? 0 : 1);
+
+/** A 1×1, a zero-size, or a hidden image: the three shapes an open-tracker takes. */
+function isTrackingPixel(tag: string): boolean {
+  const dimension = (name: string): number | null => {
+    const m = tag.match(new RegExp(`\\b${name}\\s*[=:]\\s*["']?\\s*(\\d+)`, 'i'));
+    return m ? Number(m[1]) : null;
+  };
+  const w = dimension('width');
+  const h = dimension('height');
+  if (w !== null && w <= 1) return true;
+  if (h !== null && h <= 1) return true;
+  return /display\s*:\s*none|visibility\s*:\s*hidden/i.test(tag);
+}
+
+/**
+ * AC-B6's third duty, checked against the RENDERED footer rather than against a settings flag:
+ * the question is whether the recipient is actually told how to get off the list.
+ */
+export function containsOptOutInstruction(footerText: string): boolean {
+  return /להסרה/.test(footerText) && /\+unsub-[a-z2-7]{26}@/.test(footerText);
+}
+
+/** Run every rule. Pure; the same call serves the composer's preview and the send gate. */
+export function lintBroadcast(input: LintInput): LintResult {
+  const findings: LintFinding[] = [];
+  for (const rule of RULES) {
+    const detail = rule.check(input);
+    if (detail === null) continue;
+    findings.push({ rule: rule.id, severity: rule.severity, message: rule.message(detail), detail });
+  }
+  const blocking = findings.filter((f) => f.severity === 'block');
+  const warnings = findings.filter((f) => f.severity === 'warn');
+  return {
+    findings,
+    blocking,
+    warnings,
+    status: warnings.length > 0 ? 'warn' : 'pass',
+    sendable: blocking.length === 0,
+  };
+}
+
+/** Every rule id, for the frontend's rail and for the test that proves none was dropped. */
+export const LINT_RULE_IDS: readonly LintRuleId[] = RULES.map((r) => r.id);

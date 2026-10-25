@@ -1,0 +1,29 @@
+-- db/roles/test-roles.sql — TEST-HARNESS-ONLY grants. Never applied by the production restore
+-- runbook (`docs/30-runbook.md` §7 runs `db/roles/roles.sql` alone against a restored database).
+--
+-- Should-fix 1 (`docs/review/26-code-review-2.md`, code review pass 2): `pg_signal_backend` used
+-- to live in `db/roles/roles.sql` itself, applied unconditionally by every caller of that file —
+-- including a restored PRODUCTION database, per the runbook's own restore procedure, and
+-- `db-up.sh`/`ci-local.sh`, which applied it to every dev/test cluster too. The grant's ONLY
+-- purpose (its own original comment, kept below) is the test harness's teardown:
+-- `DROP DATABASE ... WITH (FORCE)` has to terminate every other backend still connected to the
+-- target database, and doing that for a backend under a DIFFERENT role (the teardown runs as
+-- `swenlly_owner`; the connections it must force out belong to `swenlly_app`/`swenlly_system`)
+-- requires the caller to hold `pg_signal_backend` (or be superuser).
+--
+-- WHY THIS IS ITS OWN FILE, NOT A FLAG INSIDE `roles.sql`: `pg_signal_backend` lets its holder
+-- call `pg_terminate_backend()`/`pg_cancel_backend()` on ANY non-superuser backend in the WHOLE
+-- CLUSTER, not just backends connected to this one database — a capability with genuinely no
+-- production runtime use (`roles.sql`'s own header: "swenlly_owner ... runs migrations. Nothing
+-- else uses it") should never be permanent on a cluster that might ever be shared with another
+-- tenant/app (e.g. a managed multi-database RDS instance). Splitting the file means "does this
+-- deployment need the test harness's teardown power" is answered by WHICH FILE an operator runs,
+-- not by a runtime condition inside one file that is easy to apply by habit.
+--
+-- APPLIED BY: `scripts/db-up.sh --with-test-roles` (the local dev/test cluster),
+-- `scripts/ci-local.sh`, and `.github/workflows/ci.yml` — every caller that actually needs the
+-- test harness's `DROP DATABASE ... WITH (FORCE)` teardown. NEVER by `docs/30-runbook.md`'s
+-- production restore procedure, which runs `db/roles/roles.sql` alone.
+--
+-- Idempotent, like `roles.sql`: a GRANT is a no-op once already held.
+GRANT pg_signal_backend TO swenlly_owner;

@@ -1,0 +1,172 @@
+/**
+ * apps/api/src/domain/broadcast/send.ts — building and recording ONE broadcast message.
+ *
+ * The orchestration (claim → send → record, paced by the F6 window) lives in
+ * `jobs/handlers/sendBroadcast.ts`, because that is where the provider port belongs. What lives
+ * here is everything that can be reasoned about without a network: what the recipient actually
+ * receives, and what we write down about it.
+ *
+ * THE SEND LOG. Every accepted message writes an `outbound_sends` row in the SAME transaction
+ * that marks the recipient sent. PRD §5 Flow B step 3 asks for it by name ("per-tenant send log
+ * written"), and AC-S4 is worded against it: "provable from the SEND LOG against the consent
+ * log". So the row carries the consent record id that permitted the send — the evidence is
+ * recorded with the act, not reconstructed afterwards from what happens to still be true.
+ *
+ * SENDER IDENTITY is architecture §11's broadcast row, unchanged: `From` = the owner's name at
+ * `broadcast@<platform domain>` (or the tenant's own verified domain — A12's seam, read, never
+ * provisioned), and `Reply-To` = the owner's own mailbox, which is the locked decision. The
+ * unsubscribe path a recipient can actually use is the `+unsub-<token>@` address in the footer
+ * (F1), never this header.
+ */
+import type { Tx } from '../../db/pool.ts';
+import type { OutboundMessage } from '../../ports/types.ts';
+import type { TenantRow } from '../tenant/resolveAddress.ts';
+import { broadcastSender } from '../tenant/senderIdentity.ts';
+import { audit } from '../audit/log.ts';
+import { broadcastSettings } from '../tenant/settings.ts';
+import { renderBroadcastBody, renderFooter, unsubscribeHeaders } from './footer.ts';
+import type { BroadcastRow, ComposeConfig } from './compose.ts';
+import type { SendableRecipient } from './materialize.ts';
+
+export type BuildInput = {
+  tenant: TenantRow;
+  broadcast: BroadcastRow;
+  recipient: SendableRecipient;
+  config: ComposeConfig;
+};
+
+/**
+ * The message one recipient receives. Pure, so every property AC-B3 and AC-B6 assert — the
+ * per-recipient address, the consent date, both RFC 8058 headers, the identification line — is
+ * testable without a provider, a database or a clock.
+ */
+export function buildBroadcastMessage(input: BuildInput): OutboundMessage {
+  const { tenant, broadcast, recipient, config } = input;
+  const settings = broadcastSettings(tenant);
+  const identity = broadcastSender(tenant, config.platformMailDomain);
+
+  const footerInput = {
+    ownerName: tenant.displayName,
+    ownerContact: settings.senderIdentification,
+    tenantSlug: tenant.slug,
+    platformMailDomain: config.platformMailDomain,
+    unsubscribeToken: recipient.unsubscribeToken,
+    consentAt: recipient.consentAt,
+    consentMode: tenant.consentMode,
+    extraText: settings.unsubscribeExtraText,
+  };
+
+  return {
+    to: recipient.email,
+    fromName: identity.fromName,
+    fromAddress: identity.fromAddress,
+    replyTo: identity.replyTo,
+    subject: broadcast.subject,
+    textBody: renderBroadcastBody(broadcast.bodyText, renderFooter(footerInput)),
+    ...(broadcast.bodyHtml
+      ? { htmlBody: renderBroadcastBody(broadcast.bodyHtml, renderFooter(footerInput)) }
+      : {}),
+    headers: unsubscribeHeaders({ ...footerInput, appBaseUrl: config.appBaseUrl }),
+    // Our own handle. Brevo echoes tags on delivery events where it can; the send log is what we
+    // actually resolve against, so this is a debugging aid and never an authority.
+    tag: `broadcast:${tenant.slug}:${broadcast.id}`,
+  };
+}
+
+export type RecordSendInput = {
+  tenantId: string;
+  broadcastId: string;
+  recipient: SendableRecipient;
+  provider: string;
+  providerMessageId: string;
+  at: Date;
+};
+
+/**
+ * Mark one recipient sent and write the send-log row, atomically.
+ *
+ * The `broadcast_recipients_guard_send` trigger re-checks `subscriber_is_active` on the way to
+ * `sent`, so a person who unsubscribed while the provider call was in flight makes this
+ * transaction RAISE rather than record a send that should not have happened. The caller treats
+ * that as the send having been wasted, not as the record being optional.
+ */
+export async function recordSend(tx: Tx, input: RecordSendInput): Promise<void> {
+  await tx.query(
+    `UPDATE broadcast_recipients
+        SET status = 'sent', sent_at = $3, provider_message_id = $4
+      WHERE tenant_id = $1 AND id = $2`,
+    [input.tenantId, input.recipient.id, input.at, input.providerMessageId]);
+
+  await tx.query(
+    `INSERT INTO outbound_sends (tenant_id, provider, provider_message_id, message_class,
+        broadcast_id, broadcast_recipient_id, subscriber_id, email, consent_record_id, sent_at)
+     VALUES ($1,$2,$3,'broadcast',$4,$5,$6,$7::citext,$8,$9)
+     ON CONFLICT (provider, provider_message_id) DO NOTHING`,
+    [input.tenantId, input.provider, input.providerMessageId, input.broadcastId,
+     input.recipient.id, input.recipient.subscriberId, input.recipient.email,
+     input.recipient.consentRecordId, input.at]);
+
+  await tx.query(
+    `UPDATE subscribers SET last_sent_at = $3 WHERE tenant_id = $1 AND id = $2`,
+    [input.tenantId, input.recipient.subscriberId, input.at]);
+}
+
+export type RecordFailureInput = {
+  tenantId: string;
+  broadcastId: string;
+  recipient: SendableRecipient;
+  reason: string;
+  /** Retryable failures go back on the queue; permanent ones stop at this recipient. */
+  retryable: boolean;
+  at: Date;
+  maxAttempts: number;
+};
+
+/**
+ * One recipient the provider refused. A retryable refusal returns the row to `queued` so the
+ * paced loop picks it up again; a permanent one marks it `failed` with the reason, which is what
+ * UX §2.5's "מי לא קיבל" column reads. Either way the broadcast keeps going: one dead address
+ * must not stop a thousand good ones.
+ */
+export async function recordSendFailure(tx: Tx, input: RecordFailureInput): Promise<void> {
+  const exhausted = input.recipient.sendAttempts >= input.maxAttempts;
+  if (input.retryable && !exhausted) {
+    await tx.query(
+      `UPDATE broadcast_recipients SET status = 'queued', sending_at = NULL, skip_reason = $3
+        WHERE tenant_id = $1 AND id = $2`,
+      [input.tenantId, input.recipient.id, input.reason.slice(0, 500)]);
+    return;
+  }
+  await tx.query(
+    `UPDATE broadcast_recipients
+        SET status = 'failed', failed_at = $3, skip_reason = $4
+      WHERE tenant_id = $1 AND id = $2`,
+    [input.tenantId, input.recipient.id, input.at, input.reason.slice(0, 500)]);
+
+  await audit(tx, {
+    tenantId: input.tenantId, action: 'broadcast.recipient_failed', decision: 'denied',
+    actorType: 'system', actorEmail: input.recipient.email, broadcastId: input.broadcastId,
+    subscriberId: input.recipient.subscriberId,
+    detail: { reason: input.reason.slice(0, 500), attempts: input.recipient.sendAttempts, retryable: input.retryable },
+  });
+}
+
+/** Broadcast messages this tenant has sent inside the F6 window. The pacing counter. */
+export async function sentInWindow(tx: Tx, tenantId: string, windowStart: Date): Promise<number> {
+  const r = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM outbound_sends
+      WHERE tenant_id = $1 AND message_class = 'broadcast' AND sent_at >= $2`,
+    [tenantId, windowStart]);
+  return Number(r.rows[0]?.n ?? '0');
+}
+
+/** Persist the pacing state UX §2.5's list and report render. */
+export async function recordPaceState(
+  tx: Tx, tenantId: string, broadcastId: string,
+  state: { cap: number; nextWindowAt: Date | null; estimatedCompletionAt: Date | null },
+): Promise<void> {
+  await tx.query(
+    `UPDATE broadcasts SET daily_cap = $3, next_window_at = $4, estimated_completion_at = $5
+      WHERE tenant_id = $1 AND id = $2`,
+    [tenantId, broadcastId, state.cap > 0 ? state.cap : null, state.nextWindowAt, state.estimatedCompletionAt]);
+}

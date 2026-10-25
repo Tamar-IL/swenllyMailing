@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+.tmp/
+*.log
+/ci-local-leaked-test-dbs.txt
+
+# Agent worktrees created by the Claude Code harness (never project content)
+.claude/worktrees/

@@ -1,0 +1,188 @@
+/**
+ * scripts/tenant-settings.ts — S-5 (critic final pass, `docs/review/29-critic-final.md`): the
+ * operator procedure for the two tenant settings the dashboard deliberately will not let the
+ * tenant's own owner touch — "support-assisted", not self-serve, and until this file existed
+ * that meant "not built and not written down."
+ *
+ *   1. **`consent_mode` (decision D8).** §2.9B designs a self-serve radio group; D8 overrules it
+ *      for the MVP: single opt-in is legally load-bearing at ₪1,000/message (PRD's own
+ *      liability figure), so flipping it is a support conversation, not a dashboard click.
+ *      `domain/dashboard/settings.ts` returns `consentModeEditable: false` for exactly this
+ *      reason, and migration 0002's `tenants_guard_consent_mode` trigger makes it a DATABASE
+ *      guarantee, not just a UI omission: `swenlly_app` (every dashboard/API request) gets
+ *      `42501 insufficient_privilege` on a `consent_mode` UPDATE. `swenlly_system` — this
+ *      script's role, via `db.withSystem` — is the one role the trigger lets through.
+ *
+ *   2. **`unknown_requester_policy` (A3).** A real column, `'allow'` a real value, and until this
+ *      file existed the critic found the ONLY way to set it was `A3.unknown-requester.test.ts`'s
+ *      raw `UPDATE` — "settable only by hand-editing a production column."
+ *
+ * WHO RUNS THIS: an operator, from a shell with the real `DATABASE_URL`/`DATABASE_SYSTEM_URL`
+ * (or `--database`/`PGHOST`/`PGPORT` for local dev, mirroring `create-tenant.ts`). There is no
+ * platform-operator ROLE in this product (S-3's own recovery-path finding named the same gap for
+ * quarantine release) — accountability here is a typed operator STRING in the audit row's
+ * `detail.operator`, required on every call, never optional.
+ *
+ *   npx tsx scripts/tenant-settings.ts --slug shop --operator "dina (support ticket #4821)" \
+ *     --consent-mode single
+ *
+ *   npx tsx scripts/tenant-settings.ts --slug shop --operator "dina (support ticket #4821)" \
+ *     --unknown-requester-policy allow
+ *
+ * At least one of `--consent-mode`/`--unknown-requester-policy` must be given; both may be given
+ * in one call. Prints the before → after value(s) and exits non-zero on any refusal (unknown
+ * slug, invalid value, or — matching `create-tenant.ts`'s N-6 fix — `--database` alongside a
+ * live provider).
+ */
+import { isAnyProviderLive } from '../apps/api/src/config.ts';
+import { createDb } from '../apps/api/src/db/pool.ts';
+import { audit } from '../apps/api/src/domain/audit/log.ts';
+import { resolveDbTarget, DatabaseTargetRefusedError } from './lib/dbTarget.ts';
+
+const arg = (name: string, fallback?: string): string | undefined => {
+  const index = process.argv.indexOf(`--${name}`);
+  return index >= 0 && process.argv[index + 1] ? process.argv[index + 1] : fallback;
+};
+
+const CONSENT_MODE_MAP: Record<string, 'double_opt_in' | 'single_opt_in'> = {
+  double: 'double_opt_in', double_opt_in: 'double_opt_in',
+  single: 'single_opt_in', single_opt_in: 'single_opt_in',
+};
+const REQUESTER_POLICY_VALUES = new Set(['confirm', 'allow']);
+
+function usageAndExit(message?: string): never {
+  if (message) process.stderr.write(`refused: ${message}\n`);
+  process.stderr.write(
+    'usage: tenant-settings.ts --slug <slug> --operator <name/ticket, for the audit row> '
+    + '[--consent-mode double|single] [--unknown-requester-policy confirm|allow] '
+    + '[--database <name>]\n'
+    + '  at least one of --consent-mode / --unknown-requester-policy is required.\n');
+  process.exit(64); // EX_USAGE
+}
+
+async function main(): Promise<void> {
+  const slug = arg('slug');
+  const operator = arg('operator');
+  const consentModeArg = arg('consent-mode');
+  const requesterPolicyArg = arg('unknown-requester-policy');
+
+  if (!slug || !operator) usageAndExit();
+  if (!consentModeArg && !requesterPolicyArg) {
+    usageAndExit('nothing to change — pass --consent-mode and/or --unknown-requester-policy');
+  }
+
+  let consentMode: 'double_opt_in' | 'single_opt_in' | undefined;
+  if (consentModeArg !== undefined) {
+    consentMode = CONSENT_MODE_MAP[consentModeArg];
+    if (!consentMode) usageAndExit(`--consent-mode must be "double" or "single", not ${JSON.stringify(consentModeArg)}`);
+  }
+  if (requesterPolicyArg !== undefined && !REQUESTER_POLICY_VALUES.has(requesterPolicyArg)) {
+    usageAndExit(`--unknown-requester-policy must be "confirm" or "allow", not ${JSON.stringify(requesterPolicyArg)}`);
+  }
+  const requesterPolicy = requesterPolicyArg as 'confirm' | 'allow' | undefined;
+
+  // Same local-dev-convenience shape as `create-tenant.ts` (PGHOST/PGPORT/--database/--local),
+  // and the SAME N-6 fix: --database is a local-dev convenience only and must never combine with
+  // a live provider — see that script's header for the exact hazard this refuses.
+  //
+  // RT4-09 (fix round 7B, `docs/review/31-red-team-pass4.md`): DATABASE_URL being merely UNSET is
+  // no longer read as permission to fall back to the local convenience — reproduced live during
+  // that pass against the SHARED DEV DATABASE (`unknown_requester_policy` flipped from `confirm`
+  // to `allow` by a shell that had simply forgotten to export DATABASE_URL). `--local` is the
+  // explicit opt-in that convenience now requires — see `scripts/lib/dbTarget.ts`.
+  const explicitDatabase = arg('database');
+  const local = process.argv.includes('--local');
+  let resolved;
+  try {
+    resolved = resolveDbTarget({ explicitDatabase, local });
+  } catch (err) {
+    if (err instanceof DatabaseTargetRefusedError) {
+      process.stderr.write(`refused: ${err.message}\n`);
+      process.exit(78); // EX_CONFIG
+      return;
+    }
+    throw err;
+  }
+  const { config, description: resolvedDatabaseTarget } = resolved;
+  // Printed BEFORE anything runs (RT4-09: "print the resolved target before acting").
+  process.stdout.write(`resolved database target: ${resolvedDatabaseTarget}\n`);
+
+  if (explicitDatabase !== undefined && isAnyProviderLive(config.providers)) {
+    process.stderr.write(
+      `refused: --database ${JSON.stringify(explicitDatabase)} was given alongside a LIVE `
+      + 'provider — --database is a local-dev convenience only (N-6, same as create-tenant.ts). '
+      + 'For a real deployment, unset --database and point DATABASE_URL/DATABASE_SYSTEM_URL at '
+      + 'the real database directly.\n');
+    process.exit(65); // EX_DATAERR
+    return;
+  }
+
+  const db = createDb({ appUrl: config.db.appUrl, systemUrl: config.db.systemUrl });
+
+  try {
+    await db.withSystem(async (tx) => {
+      const before = await tx.query<{
+        id: string; consent_mode: string; unknown_requester_policy: string;
+      }>(
+        `SELECT id, consent_mode::text AS consent_mode,
+                unknown_requester_policy::text AS unknown_requester_policy
+           FROM tenants WHERE slug = $1::citext`,
+        [slug]);
+      const row = before.rows[0];
+      if (!row) {
+        process.stderr.write(`refused: no tenant with slug ${JSON.stringify(slug)}\n`);
+        process.exitCode = 65; // EX_DATAERR
+        return;
+      }
+
+      const changes: Record<string, { before: string; after: string }> = {};
+      if (consentMode && consentMode !== row.consent_mode) {
+        changes['consentMode'] = { before: row.consent_mode, after: consentMode };
+      }
+      if (requesterPolicy && requesterPolicy !== row.unknown_requester_policy) {
+        changes['unknownRequesterPolicy'] = { before: row.unknown_requester_policy, after: requesterPolicy };
+      }
+
+      if (Object.keys(changes).length === 0) {
+        process.stdout.write(`tenant ${slug}: already at the requested value(s) — no change made\n`);
+        return;
+      }
+
+      // swenlly_system is the one role migration 0002's tenants_guard_consent_mode trigger lets
+      // update consent_mode; unknown_requester_policy carries no such trigger, updated here for
+      // the same reason: one operator procedure for both support-assisted settings, not two.
+      await tx.query(
+        `UPDATE tenants SET
+           consent_mode = COALESCE($2::consent_mode, consent_mode),
+           unknown_requester_policy = COALESCE($3::unknown_requester_policy, unknown_requester_policy)
+         WHERE id = $1`,
+        [row.id, consentMode ?? null, requesterPolicy ?? null]);
+
+      // S-5: audited with actor = the operator string, not a dashboard user (there is no
+      // platform-operator role in this product) — `tenant.settings_changed_by_operator` is a
+      // distinct action from `dashboard.settings_changed` for exactly that reason.
+      await audit(tx, {
+        tenantId: row.id, action: 'tenant.settings_changed_by_operator', decision: 'accepted',
+        actorType: 'system', actorEmail: null,
+        // RT4-09: `resolvedDatabaseTarget` is a sibling of `changes`, never merged into it — the
+        // existing "audited with actor = the operator STRING" test asserts `detail['changes']`
+        // by deepEqual, and that assertion is unaffected by an additional sibling key.
+        detail: { operator, changes, resolvedDatabaseTarget },
+      });
+
+      process.stdout.write(`tenant ${slug}: updated by ${operator}\n`);
+      for (const [field, change] of Object.entries(changes)) {
+        process.stdout.write(`  ${field}: ${change.before} -> ${change.after}\n`);
+      }
+      if (changes['consentMode']?.after === 'single_opt_in') {
+        process.stdout.write(
+          '  NOTE (D8): single opt-in is legally load-bearing at ₪1,000/message — confirm '
+          + 'this was an explicit, informed customer request before closing the ticket.\n');
+      }
+    });
+  } finally {
+    await db.close();
+  }
+}
+
+await main();

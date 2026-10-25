@@ -1,0 +1,280 @@
+# Build Progress — Swenlly System 1
+
+Append-only build log (3 lines per chunk), per `docs/05-kickoff-brief.md` §How to work.
+
+---
+
+## 2026-09-07 — Orchestrator: intake of a completed Discovery
+Read `CLAUDE.md` → `docs/00-README.md` → `docs/05-kickoff-brief.md` → `docs/01-prd-email-marketing.md`
+→ `docs/research/03,04,05,06,07` + `docs/lessons.md`. Skipped protocol Steps 0–1 as instructed.
+Opened at the **Design gate** (Step 2) with software-architect + product-designer in parallel.
+
+## 2026-09-07 — Orchestrator: build-environment facts (verified, not assumed)
+Node 22.22 / npm 10.9 (registry reachable), Python 3.11, Go 1.24, PostgreSQL 16 **server** binaries
+present — a real local cluster starts and accepts queries. **No docker daemon.** No real Mailgun /
+Brevo / Google / Zoho credentials, so provider adapters must be port/adapter with runnable fakes.
+
+## 2026-09-07 — Advisor: memo on the five hard-to-reverse calls
+`docs/design/12-advisor-memo.md`. Two findings change the build, not just the docs: a Google
+**service account cannot own Drive storage** (since 2023-06-01), and safety from CASA comes from
+the **`drive.file` scope**, not from owning the account. Five lessons appended to `docs/lessons.md`.
+
+## 2026-09-07 — Design gate passed (architecture + UX)
+`10-architecture.md` (TS/Fastify/Postgres-16-only, five provider ports + fakes, forced RLS,
+9 phases mapped to AC ids) and `11-ux-flows.md` (RTL screens, 11 Hebrew templates, the self-test
+as the answer to the "invisible automation" risk). 18 concerns triaged in `13-orchestrator-decisions.md`.
+
+## 2026-09-07 — Two defects caught before a line of product code was written
+AC-B3/AC-S2 are unimplementable under a literal reading of the locked `Reply-To`=owner model (the
+"כן" reply lands in a mailbox we do not read); and AC-S2's exact-match rule strands anyone who
+answers "כן!" or quotes the original. Both resolved in the decision record; AC-B6 added for the
+Israeli spam-law labelling duties that no requirement covered.
+
+## 2026-09-07 — Data layer built and proven (28 tables, forced RLS, 41/41 green)
+Migrations 0001–0009, 28 policies, 97 indexes. The AC invariants are enforced **in the schema**,
+not in application code: a partial unique index makes two ACTIVE copies unrepresentable (AC-F6), a
+composite FK to a generated `is_active` column makes a PENDING recipient unrepresentable (AC-S4).
+Verified by destroying the cluster and rebuilding from `scripts/db-reset.sh`: 41 pass, 0 fail.
+
+## 2026-09-08 — Backend: Phase 0 foundation (config, ports, fakes, queue, boot)
+`config.ts` (Zod, fail-fast: a live provider with an empty credential refuses to boot, exit 78), the
+five ports with real HTTP adapters **and** deterministic fakes covering every §3.3 scenario, the
+Postgres job queue with transactional enqueue, `ROLE=web|worker|both`, error taxonomy, Pino with
+PII redaction, and the arch gate that fails the build on a domain→adapter import.
+
+## 2026-09-08 — Backend: Phase 1 inbound ingest and the gates (AC-I1..I4)
+Webhook with raw-body capture → real HMAC verify → freshness → single-use nonce → store → enqueue,
+then tenant resolve → **fail-closed** DMARC gate → rate gate → address-first classification. The
+§6.2 authserv-id rule is tested against a forged `Authentication-Results` header both with and
+without a genuine verdict to contradict it; a quarantine sends **no mail at all**.
+
+## 2026-09-08 — Backend: Phase 2 subscribe and consent (AC-S1,S2,S3,S5,S6)
+Double opt-in with D6's normalize-then-closed-set matcher (`כן!`, `כן תודה`, `מאשר`, and a reply
+above a quoted original all confirm; anything unreadable gets **one** clarification and stays
+PENDING), consent records carrying both raw texts on the 7-year clock, the TTL purge, single
+opt-in, and D5 unsubscribe on every address. 306 tests green from a destroyed-and-rebuilt cluster.
+
+## 2026-09-08 — Phases 0–2 built and proven: ports + fakes, inbound gates, double opt-in (306/306)
+AC-I1..I4 and AC-S1..S6 closed against the fakes; the payload-shape halves of I2/I3 are pinned
+`verified:false` in a fixture manifest with a contract test that fails if anyone flips them without
+a live recording. Verified by the orchestrator on a from-scratch rebuild: 156 + 68 + 82 pass, 0 fail.
+
+## 2026-09-08 — Backend: Phase 5 files, lanes and the two buttons (AC-F1 + the kill-switch test)
+Upload → our own blob store first (content-addressed; Google and Zoho are delivery channels, not
+the system of record) → `files` + `file_request_tokens` in one transaction → the public-link lane
+prepared **best-effort** and reported as partial, never as failure and never as success. The
+`DeliveryLane` interface with all three lanes, a uniform result object, lane placeholders in place
+of URLs, and both halves of the ADV3 kill switch (global config + per-tenant column). The block
+generator emits the UX §3.1 wire text character for character and contains no vendor name at all.
+Flipping `LANE_PUBLIC_LINK_ENABLED=false` degrades Button A to the attachment lane where the file
+fits and to an honest "אין כרגע קישור זמין" where it does not — no 500s, no dangling links, and the
+email-only path untouched.
+
+## 2026-09-08 — Backend: Phase 6 the file-request action (AC-F2, AC-F3, AC-F4 attachment, AC-F7)
+The file comes from the token and only the token: six body-injection attacks (naming the other
+file, handing over its token, its uuid, a forged instruction block) all receive the address's file.
+The file goes to the DMARC-verified `From` and nowhere else: nine redirection channels
+(`Reply-To`, `Return-Path`, `Cc`, `Bcc`, `Sender`, `Delivered-To`, `X-Original-To`, body, subject)
+are each tested on both lanes, asserted against the provider's own viewer map. A3's
+`unknown → confirm` is built as the default, and a leaked token from an unknown address gets a
+confirmation, not a file — with the schema refusing the grant independently.
+
+## 2026-09-08 — Backend: Phase 7 the Sharing Engine (AC-F5, AC-F6, AC-F4 private-share)
+Reactive rotation on the provider's quota ERROR CLASS (never on a share count we tallied), a
+transaction-scoped advisory lock per (tenant, file), idempotent copy intents, and retire-not-revoke.
+20 concurrent grants at a cap of 10 produce exactly 2 copies, 1 intent, **1** provider `copy()`
+call at max concurrency 1 — stable over five runs. `soft_threshold` is proved correct both far
+above and far below the provider cap. The silent-degradation risk (`research/06 §6`) is recorded as
+a failing-honestly probe rather than papered over.
+
+## 2026-09-08 — Three defects the gates caught, now regression cases (`docs/lessons.md`)
+A refusal mail that **never sent** because an unbounded owner name broke the 72-char rule the send
+handler enforces; `v_file_recipients` answering AC-F7 for the private-share lane only, i.e. showing
+nothing for most files (fixed by migration 0020, driving the view from the decision rather than
+from one lane's artifact); and a pace limit that never fired because `granted_at` came from SQL
+`now()` while its window came from the injected clock. 441 tests green (195 + 68 + 178).
+
+## 2026-09-08 — Phases 5–7 merged: delivery lanes, two buttons, file-request action, Sharing Engine (441/441)
+AC-F1..F7 closed against the fakes (F4's no-Google-account half and F1's link-resolves half remain
+live-only). Its gates caught a refusal mail that silently never sent (72-col rule), an AC-F7 view that
+could not see the attachment lane, and pacing that never fired — all fixed and now regression tests.
+
+## 2026-09-08 — Phase 4 merged: broadcasts, lint, paced send, Brevo webhooks, List-Unsubscribe (543/543)
+AC-B1, B3, B4, B5, B6, S4 closed against the fakes; AC-B2 (real DMARC alignment) is Phase 9. Three
+additive conflicts with Phases 5–7 resolved by keeping both sides. Its own gates caught a send-refusal
+that rolled back its own evidence and a paced continuation that could strand a broadcast forever.
+
+## 2026-09-08 — Dashboard (Phases 3+8) and the backend integration pass merged; real boot verified
+Link-free code auth, tenant-scoped read API, the Hebrew/RTL dashboard (React 19 + Vite, self-hosted
+fonts), the stuck-job reaper (lease + fencing token), `wrap72` on every template, `outbound_sends`
+retention, and the L-05 lint rewrite — it had been **blocking the product's own two-button block**.
+Merged tree: 252 unit + 130 db + 254 acceptance = **636 pass, 0 fail**; `boot-check.sh` all 13 checks pass.
+
+## 2026-09-08 — Last build items merged: authenticated upload/send routes, placeholder resolution at send time, lint parser unified, B4 ack (745/745)
+`send_broadcast` now resolves `{{swenlly:file:…}}` per lane at send time (kill-switch aware); a
+stored placeholder can no longer reach a recipient as literal text. **Correction to the previous
+entry:** its boot check had been answered by a stray process on the default port — the script's own
+server was crashing on a missing secret. Fixed; re-verified on an explicit port: 15/15 checks pass.
+
+## 2026-09-08 — AI red team gate: FAIL (by design — this is the gate working). 8 findings, 21 failing regression assertions now in tree
+**RT-01 CRITICAL:** the auth-results *field* path never applied the authserv-id rule, so a sender
+writing their own `authentication-results:` header (Mailgun posts every MIME header as a form field)
+bypassed the DMARC gate end to end — a spoofed From minted a subscriber and **delivered a file**.
+RT-02 HIGH: slug/intent ambiguity let an empty mail to tenant B enrol on tenant A. Trust & Safety
+is building the defenses; the acceptance lane is **red until that lands**. AppSec: green. Code review:
+approve-with-fixes (the DROP DATABASE hang explained: a swallowed permission error + a real lost epoll wakeup).
+
+## 2026-09-08 — Composer/Files screens and fix round 1 merged (helmet CSP, trustProxy config, DROP DATABASE error surfaced, double-confirm race closed)
+Unit 260 · DB 139 · web 112 green; acceptance 264 pass with exactly the 21 red-team assertions red
+by design. Boot check 22/22 incl. CSP/header assertions. The swallowed `DROP DATABASE` error is now
+surfaced and `swenlly_owner` holds `pg_signal_backend`; leak count 0 → 0 across a full run.
+
+## 2026-09-08 — Trust & Safety defenses merged: all eight red-team findings closed. Full suite green: 807/807
+RT-01: the authserv-id rule now applies on every auth-results path and the accepted id must be typed
+by an operator in production, never defaulted. RT-02: reserved intent words (0060) + exact-slug-first
+resolution + ambiguous parses dropped and audited. Pre-auth metering, normalized sender scopes, a
+quarantine ceiling, per-file (not tenant-wide) confirm trust, sender-bound unsubscribe tokens, one
+clock for the nonce window (0061). Unit 262 · DB 139 · acceptance 294 · web 112.
+
+## 2026-09-08 — Critic gate: fix-then-ship. **Correction to the previous entry: RT-01 is NOT closed.**
+The remaining `pass` path — the provider's auth-results *field* — is the channel the red team showed
+a sender can occupy; whether Mailgun's own result is distinguishable from an injected one is a
+live-payload fact. Also fatal: the four purge jobs are scheduled by nothing (AC-S5 / §9 retention do
+not run), and no tenant onboarding exists (`ensureRoute` is called by nothing). Fix round 2 opened.
+
+## 2026-09-08 — Red team pass 2: FAIL. Five of eight fixes hold; three introduced new defects, two worse than the original
+RT2-01: if Mailgun supplies both an A-R field and header (the RFC-normal shape), **100% of legitimate
+mail quarantines silently**. RT2-03: the pre-auth meter lets forged mail lock a real reader domain
+out. RT2-05: a suspended tenant's slug falls through to another tenant. Nine regression files
+preserved in `docs/review/regressions/rt2/`; fix round 3 follows fix round 2 (same files).
+
+## 2026-09-08 — Fix round 2 merged: auth-results interlock, purge scheduler, tenant provisioning, real /healthz (828 + 3 QA red)
+`INBOUND_AUTHRESULTS_VERIFIED` (default off) means the gate can grant no `pass` until the live
+Mailgun check in the runbook is done — the unverified assumption is now code. The worker schedules
+the four purge kinds per window (DB idempotency key). `scripts/create-tenant.ts` + `provisionTenant`
+call `ensureRoute`; the seed uses the same path. `/healthz` is 503 without a database, and the
+boot check proves that first. QA gate: FAIL (3 red tests in tree) → fix round 3.
+
+## 2026-09-08 — Fix round 3b merged: QA-01 (settings key split — one typed accessor, fixture through the API, migration 0090), QA-02, QA-03, env-example generator, seed default
+Acceptance 303/303 incl. QA tests unchanged; unit 279; web 112; boot check 22/22. Engineer flagged a
+conditional failure in `purge-scheduler.test.ts` (window counts "5x"): the idempotency index covers
+only queued/running jobs, so a finished purge frees its window key for re-enqueue. Fix round 4.
+
+## 2026-09-08 — Fix rounds 3a + 4 merged: all nine pass-2 red-team findings closed with the innocent-traffic case; scheduler window idempotency survives completion. **876/876, 0 red tests in tree.**
+RT2-01/02: field/header agreement compared pre-downgrade (a genuine dual stamp is agreement, not
+disagreement); a trusted field must carry the full provider shape; the bare 3-token forgery is now
+closed without live data, and the remaining residual — a full-shape forgery — is named precisely
+and covered only by the `INBOUND_AUTHRESULTS_VERIFIED` interlock. RT2-03: verified traffic never
+shares a pre-auth bucket. RT2-05/06: no tier fall-through; older tenant wins a slug collision; new
+collisions refused at provisioning. RT2-07: evidence is never dropped, the dashboard collapses.
+Three previously-green tests amended with the reason disclosed inline. Boot check 22/22.
+
+## 2026-09-09 — Devops merged: CI (Postgres 16 service, every lane, boot check in production mode), Dockerfile, `ci-local.sh`, `16-deploy.md`. **Final verification: 876/876, boot check green, 0 leaked databases.**
+Deploy doc corrected for the fix rounds that landed after its base (purge scheduling and tenant
+provisioning are closed; the auth-results interlock is in `config.ts`). Not validated here: a real
+`docker build` (no daemon) and a real Actions run — mirrored step for step by `scripts/ci-local.sh`
+over the socket; the TCP path is proven at the connection layer only. Build complete; founder
+questions F1–F6 and the live-credential list are the go-live gate.
+
+## 2026-09-10 — Perfection round merged: S-3 (quarantine release, observe-only diagnostics, operator alerting), S3 adapter + lane canary + jobs retention + upload quota + scheduledAt, D9 digest. Code review 2 + performance review in.
+Merged tree: unit 387 · db 180 · web 112 green; acceptance 354/355 — **one red, by a real merge-semantic bug**: the new `purge_jobs` sweep mixes the injected clock with SQL-stamped rows and deleted a just-raised alert. Fix round 5 takes it with code-review-2's two must-fixes and the five performance migrations. 23 migrations; boot check 23/23.
+
+## 2026-09-10 — Fix round 5 merged. **1,053/1,053 across four lanes; boot check 23/23; 30 migrations; 0 leaks.**
+One clock applied to every retention sweep (0140; every SQL sweep takes `p_now`); production hardening
+gated on liveness, not the `NODE_ENV` label; the pre-auth meter is a coarse ceiling with no forgeable
+exemption; `pg_signal_backend` is test-only; role-aware Docker health check; TOCTOU closed with an
+advisory lock; five performance migrations — Subscribers ACTIVE tab **>30 s → 41.8 ms** at 10k.
+Orchestrator's own two-line change: `DIGEST_CHECK_INTERVAL_MS` accepts 0 and the test harness sets it,
+closing a wall-clock flake (digests firing in unrelated suites after 08:00 Asia/Jerusalem).
+
+## 2026-09-10 — Critic final pass (`29-critic-final.md`) + red team pass 3 (`28-red-team-pass3.md`): FIX-THEN-SHIP; **the system is not ready**, and the record is corrected here
+**Corrections to earlier entries.** (1) The 2026-09-08 line "RT2-03: verified traffic never shares a
+pre-auth bucket" is **false at HEAD by design** since fix round 5 — every message shared one per-domain
+bucket, which on a `gmail.com` audience is a lockout weapon (RT3-04); Round 11 removes pre-auth
+dropping entirely. (2) The 2026-09-09 line "Build complete" means the *build*; the *system* is not
+ready: nothing has touched a live provider, CI has never run on a runner, the image has never been
+built, no backup has been restored. (3) The interlock's **opening procedure was unsound** — the
+runbook counted a full-shape forgery as evidence it was safe to flip (N-2) and the diagnostic's
+observed-id list was attacker-writable (RT3-01). (4) Quarantine release was recorded closed and was
+**unreachable** (RT3-03) and **laundered a DMARC failure into legal proof** (RT3-02). (5) The perfection
+round has had **no QA gate** (N-3). Fix round 6 + a QA pass over the perfection round follow.
+
+## 2026-09-10 — Fix round 6 merged (6A trust-safety · 6B backend · 6C devops). All RT3 regressions green.
+Interlock opening criterion replaced by the forged-message experiment; the diagnostic separates
+provider-sourced ids (with counts, sender-domain spread, header corroboration) from sender-claimed
+text; `evaluateAuthGate`'s interlock argument is required and arch-tested. Release stores the *real*
+DMARC verdict with `trust_basis='operator_release'` (0161/0162) and is reachable — ids come from the
+list endpoint, bulk release capped at 200. **Pre-auth dropping removed** (count + alert only).
+Quota under an advisory lock; alert sink required when any provider is live; two operator CLIs
+(`tenant-settings.ts`); restore drill (found two real restore bugs) + restored-DB isolation test;
+`ROLE=worker` boot phase; CI run end to end over a real TCP Postgres. Remaining before QA: the
+release UI.
+
+## 2026-09-10 — Release UI, QA gate 2 (PASS, 2 defects), and polish merged. **1,182/1,182 · 37 migrations · boot check web+worker green · 0 leaks.**
+QA-2 drove every perfection-round surface over real HTTP (HMAC re-derived independently; alert dedupe
+across a real restart; S3 bytes round-tripped upload→attachment with Hebrew names; runbook §2 step 4
+followed as an operator and found executable). Its two defects — a zombie tenant on a failed
+provisioning (High) and a certificate blind to a release while PENDING (Medium) — are closed
+(0181/0182, resumable provisioning under the advisory lock). Polish: disposition persisted on the
+quarantine row (0180), `releasedBy` resolved through a tenant-membership-scoped `users` read policy,
+`trustBasis` rendered in the file ledger and approvals (a released row's stored DMARC can read `pass`,
+so the old code would have shown a green badge for an audited override). Open, by design: the
+same-domain bulk-release vs per-domain tenant rate-scope tension QA noted (runbook note pending).
+
+## 2026-09-10 — Fix round 7 merged. Closing verification: **1,213/1,213 · 42 migrations · boot check web+worker green · 0 leaks · every agent branch merged.**
+An operator override unblocks a message and never manufactures consent: a released subscribe always
+goes through the DMARC-verified "כן"; `operator_release` consent is never sendable (materialize query
+and the recipients trigger both require `dmarc_verified`); the request leg stores the gate's verdict
+with a CHECK forbidding a released `pass`; bulk release is 409 until `INBOUND_AUTHRESULTS_VERIFIED`
+and then selects on the provider field only. The diagnostic shares the gate's trust function and
+`headerCorroborated` flows end to end (the alarm can clear). `users` forced RLS with owner-only
+membership writes; digest release count real; alert escalation key unified; `rate_counters`
+retention scheduled; CLIs refuse to guess the database. Disclosed shortcut: the sendable-consent
+predicate is duplicated in the query and the trigger (a shared object needs an RLS entry) — named follow-up.
+**Not proven here, unchanged:** no live provider, no runner-executed CI, no `docker build`, and the
+Mailgun field question still gates the interlock. Founder questions F1–F6 open.
+
+## 2026-09-15 — Drive tier, fix round 2 (part 1 of 2) merged: QA3-01 recipient undercount + the degraded-Drive Home banner. **unit 457 · db 227 · ac 443/444 (QA3-02 still red, lifecycle round in flight) · web 205 · 51 migrations · typecheck clean.**
+`recipient_count` and the file-ledger summary counted `DISTINCT recipient_email FROM file_shares`, a
+table the attachment lane never writes, so the default lane for every small file reported zero
+recipients. Both queries now read `v_file_recipients` (0020/0217), driven by granted `file_requests`,
+so all four lanes count through one source; QA3-01b drives attachment, central, customer-Drive and
+fallback in one tenant and asserts each counts one and the tenant sum is four. The view that had been
+"fixed twice and read by nothing" is now wired (two call sites, four routes). 0230 adds the
+`file_shares(tenant_id, file_request_id)` index that join always lacked. Home renders the §6.5
+"Drive is full" card for `degraded` (quota-shaped `lastErrorCode` → the §6.5 copy; any other code → an
+honest generic sentence, never a raw code); Settings shows the same mapped error. The gate was made to
+fail on purpose: with the query fix stashed, QA3-01 and QA3-01b both went red. **Open in this round:**
+QA3-02 and RT5-01..07 (lifecycle, error→outcome table, degraded/alert/audit wiring), `admin_policy_enforced`
+scenario, `supersetGrant` test, `boot-check-drive.ts` honesty — all on the parallel lifecycle branch.
+
+## 2026-09-15 — Drive tier, fix round 2 (part 2 of 2) merged: the connection lifecycle. **unit 457 · db 227 · ac 452/452 · web 205 · 51 migrations · typecheck clean · boot-check web+worker green · boot-check-drive 17/17 · 0 leaks.**
+RT5-01..07 and QA3-02 closed, every one with the red-team's or QA's own test now green in the
+acceptance suite (promoted out of `docs/review/regressions/rt5/`). Token resolution re-validates
+kind+status on every read; a swap or disconnect enqueues revocation for every superseded row; a
+vault-missing row revokes rather than looping; Google errors classify by exact `reason`
+(`storageQuotaExceeded` → `StorageExhaustedError` → `degraded` → central fallback → operator alert
+`integration.drive_unavailable` + audit `integration.drive_degraded`); `lastErrorCode` and
+`degradedDeliveries7d` now carry real values because the write side exists; `connected` is true only
+for `active`. Lows: form-encoded revoke, tenant-bound revoke job, 10/hour per-tenant `/connect` gate,
+missing email claim refuses. Helper seeds a real central fallback by default; `admin_policy_enforced`
+scenario added; `boot-check-drive.ts` and runbook §2a no longer overclaim (R14-4). QA3-02 amended on
+one line (`done`, not `dead`) — R14-3. **Named follow-up F10:** central-account failures of the same
+classes still fall to generic backoff. **Next:** red-team re-attack on the lifecycle and QA follow-up.
+
+## 2026-09-16 — Red-team pass 6 (FAIL, RT6-01..05 + O-1) and fix round 3 merged. **unit 458 · db 229 · ac 458/458 · web 206 · 52 migrations · typecheck clean · boot-check web+worker green · boot-check-drive green · 0 leaks.**
+Pass 6 re-opened three closed properties by a second entrance: the daily credential check resurrected
+a full Drive (a refresh cannot disprove a quota); Google's current error envelope fell into the auth
+bucket; a same-account connect was an unhandled unique violation (HTTP 500, grant unrevoked, no audit).
+Plus: the central fallback was unmonitored and its fake could never fail; Google prose reached the
+audit trail; a from-scratch cluster never granted the secrets role schema usage. Fixed: the clearers
+of `degraded` are enumerated and closed (a quota degradation clears only on a successful write to that
+account); storage exhaustion classifies by reason, `RESOURCE_EXHAUSTED` status, or text; the unique
+violation becomes `already_connected` with revoke + audit + Hebrew copy (0240); a central-account
+failure raises `integration.central_drive_unavailable` and fails permanently rather than retrying into
+silence (requester-facing half stays F10); audit detail carries the typed code and HTTP status only;
+`db-up.sh`/`ci-local.sh`/`restore-drill.sh` grant `swenlly_secrets` schema usage with an arch test that
+fails without it. Process: the spend-limit restart destroyed the QA follow-up's worktree (no report
+produced) and the harness provisioned one fix-round worktree from the docs-only default branch; both
+reviewer worktrees are now created by the orchestrator from the build branch. **Next:** QA follow-up
+(fresh) and a targeted red-team re-check of "every clearer of degraded".

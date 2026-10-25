@@ -1,0 +1,145 @@
+/**
+ * apps/api/test/helpers/app.ts — one running application, wired to fakes and a real database.
+ *
+ * `createTestApp` is the whole test harness of architecture §7.4: `createApp` is called directly
+ * with fake ports, so there is no network anywhere, and the HTTP layer is exercised through
+ * Fastify's `inject` rather than a listening socket. The database is real, because the
+ * invariants under test are enforced by the schema and a fake database would prove nothing.
+ */
+import { parseConfig, type Config } from '../../src/config.ts';
+import { createApp, type App } from '../../src/app.ts';
+import { buildPorts } from '../../src/composition.ts';
+import { systemClock, type Clock } from '../../src/lib/clock.ts';
+import { silentLogger, createLogger } from '../../src/lib/logger.ts';
+import { baseScenario, type ProviderScenario } from '../../src/adapters/fakes/scenarios.ts';
+import type { FakeOutboundMail } from '../../src/adapters/fakes/fakeOutbound.ts';
+import type { FakeInboundMail } from '../../src/adapters/fakes/fakeInbound.ts';
+import type { FakePrivateShare } from '../../src/adapters/fakes/fakePrivateShare.ts';
+import { createTestDatabase, url } from './db.ts';
+import type { Db } from '../../src/db/pool.ts';
+
+export const TEST_SIGNING_KEY = 'test-mailgun-signing-key';
+export const TEST_PATH_SECRET = 'test-inbound-path-secret';
+export const TEST_MAIL_DOMAIN = 'mg.swenlly.test';
+export const TEST_AUTHSERV_ID = 'mx.mailgun.org';
+
+export type TestApp = {
+  app: App;
+  db: Db;
+  database: string;
+  config: Config;
+  clock: Clock;
+  inbound: FakeInboundMail;
+  outbound: FakeOutboundMail;
+  privateShare: FakePrivateShare;
+  /** Captured log lines, for the tests that assert on redaction. */
+  logs: Record<string, unknown>[];
+  drop: () => Promise<void>;
+};
+
+export type TestAppOptions = {
+  label: string;
+  scenario?: ProviderScenario;
+  clock?: Clock;
+  env?: Record<string, string>;
+  captureLogs?: boolean;
+};
+
+export function testEnv(database: string, extra: Record<string, string> = {}): Record<string, string> {
+  return {
+    NODE_ENV: 'test',
+    ROLE: 'both',
+    LOG_LEVEL: 'silent',
+    PLATFORM_MAIL_DOMAIN: TEST_MAIL_DOMAIN,
+    // https, not the http default: RFC 8058 one-click requires it, so a test run on an http
+    // base URL would silently exercise the degraded header path instead of the shipped one.
+    APP_BASE_URL: 'https://app.swenlly.test',
+    DATABASE_URL: url('swenlly_app', database),
+    DATABASE_SYSTEM_URL: url('swenlly_system', database),
+    MAILGUN_WEBHOOK_SIGNING_KEY: TEST_SIGNING_KEY,
+    MAILGUN_INBOUND_AUTHSERV_ID: TEST_AUTHSERV_ID,
+    INBOUND_WEBHOOK_PATH_SECRET: TEST_PATH_SECRET,
+    // C-1: the shipped DEFAULT is `false` (every message quarantines) — correct for a fresh
+    // deployment, but it would flip every existing suite's meaning from "does the auth gate work"
+    // to "does the interlock work" if left at its default here. The whole rest of the suite is
+    // written against the fake provider, which only ever fabricates evidence deterministically
+    // (never against a live payload), so asserting `true` here is the harness's own stand-in for
+    // "the live verification in docs/30-runbook.md has been performed" — explicit, not inherited,
+    // per CLAUDE.md §3's "a trust rule applies at every entrance". Tests of the interlock ITSELF
+    // (`RT-01.auth-results-field-forgery.test.ts`'s C-1 cases, `authGate.test.ts`) override this
+    // back to `false` explicitly.
+    INBOUND_AUTHRESULTS_VERIFIED: 'true',
+    // D9's digest scheduler is default-ON in production; OFF here so no suite sees a surprise
+    // owner_digest mail after the tenant's local 08:00. `digest-scheduler.test.ts` opts in.
+    DIGEST_CHECK_INTERVAL_MS: '0',
+    ...extra,
+  };
+}
+
+export async function createTestApp(options: TestAppOptions): Promise<TestApp> {
+  const ctx = await createTestDatabase(options.label);
+  try {
+    const clock = options.clock ?? systemClock;
+    const scenario = options.scenario ?? baseScenario('default');
+    const config = parseConfig(testEnv(ctx.database, options.env ?? {}));
+
+    const logs: Record<string, unknown>[] = [];
+    const logger = options.captureLogs
+      ? createLogger({ level: 'debug', sink: (line) => logs.push(line) })
+      : silentLogger();
+
+    const ports = buildPorts({ config, clock, scenario });
+    const app = createApp({ config, db: ctx.db, ports, clock, logger });
+
+    return {
+      app, db: ctx.db, database: ctx.database, config, clock, logs,
+      inbound: ports.inboundMail as FakeInboundMail,
+      outbound: ports.outboundMail as FakeOutboundMail,
+      privateShare: ports.privateShare as FakePrivateShare,
+      drop: async () => {
+        await app.worker.stop();
+        await app.http.close().catch(() => {});
+        await ctx.drop();
+      },
+    };
+  } catch (err) {
+    // A throw after the database exists (a bad config, say) would otherwise leak a live pool and
+    // hang the whole test run on an open handle rather than failing the one case.
+    await ctx.drop().catch(() => {});
+    throw err;
+  }
+}
+
+export type TestTenant = {
+  id: string;
+  slug: string;
+  displayName: string;
+  ownerEmail: string;
+  address: (suffix?: string) => string;
+};
+
+/**
+ * Provision a tenant the way the platform does: on the SYSTEM pool. `swenlly_app` cannot create
+ * a tenant at all — its own `WITH CHECK` would have to know the new id first — so this is not a
+ * test shortcut, it is the real provisioning path (data model §8).
+ */
+export async function createTenant(
+  db: Db, slug: string,
+  overrides: Partial<{ consentMode: string; ownerEmail: string; status: string; displayName: string }> = {},
+): Promise<TestTenant> {
+  const ownerEmail = overrides.ownerEmail ?? `owner@${slug}.example`;
+  // C5: `display_name` and `owner_email` are unbounded free text on the settings screen, so a
+  // test has to be able to set a realistic long one — that is the whole shape of the C5 bug.
+  const displayName = overrides.displayName ?? `${slug} publishing`;
+  const id = await db.withSystem(async (tx) => {
+    const r = await tx.query<{ id: string }>(
+      `INSERT INTO tenants (slug, display_name, owner_email, consent_mode, status)
+       VALUES ($1,$2,$3::citext,$4::consent_mode,$5::tenant_status) RETURNING id`,
+      [slug, displayName, ownerEmail, overrides.consentMode ?? 'double_opt_in', overrides.status ?? 'active']);
+    return r.rows[0]!.id;
+  });
+  return {
+    id, slug, displayName, ownerEmail,
+    address: (suffix = '') => `cust-${slug}${suffix}@${TEST_MAIL_DOMAIN}`,
+  };
+}

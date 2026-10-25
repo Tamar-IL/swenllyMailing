@@ -1,0 +1,176 @@
+/**
+ * apps/api/src/domain/audit/log.ts — the append-only decision record (AC-F7, PRD §9).
+ *
+ * `audit_log` is append-only by GRANT and by trigger; this module is the only writer. Two rules
+ * a reviewer should be able to check by reading the call sites:
+ *
+ *   1. **Every gate decision writes a row, including the ones that do nothing.** A dropped
+ *      message, a quarantined message and a rate-limited message each produce a row, because
+ *      "nothing happened" is precisely the outcome the owner needs to be able to see (AC-D1)
+ *      and the auditor needs to be able to prove (AC-I2).
+ *   2. **The action namespace is a closed list.** `<subject>.<verb>` strings drift into
+ *      unqueryable free text the moment they are typed inline at call sites.
+ */
+import type { Tx } from '../../db/pool.ts';
+import type { Verdict } from '../../ports/types.ts';
+
+export type AuditAction =
+  // inbound gates
+  | 'inbound.received'
+  | 'inbound.dropped'          // AC-I1 unresolvable local-part
+  | 'inbound.quarantined'      // AC-I2 auth gate
+  | 'inbound.rate_limited'     // AC-I4
+  | 'inbound.unhandled'        // classified, but this phase has no action for it
+  | 'webhook.rejected'         // AC-I3 signature / freshness
+  | 'webhook.replayed'         // AC-I3 nonce collision
+  // S-3 (`docs/review/25-critic.md`): the quarantine-release path and operator alerting.
+  | 'inbound.quarantine_released'   // an operator override re-ran the pipeline for one message
+  | 'inbound.quarantine_dismissed'  // an operator closed a quarantine row with no action
+  | 'alert.raised'                  // `domain/alerts/alerts.ts` — always written, even with no
+                                     // OPERATOR_ALERT_EMAIL/WEBHOOK_URL configured
+  // subscribe / consent
+  | 'subscribe.requested'
+  | 'subscribe.already_active'
+  | 'subscribe.already_active_ack_sent'   // B4: the reply that makes the decision above visible
+  | 'subscribe.suppressed'
+  | 'subscribe.confirmation_sent'
+  | 'subscribe.confirmed'
+  | 'subscribe.clarification_sent'
+  | 'subscribe.clarification_suppressed'
+  | 'subscribe.welcome_sent'
+  | 'subscribe.purged'
+  | 'consent.recorded'
+  | 'unsubscribe.applied'
+  | 'unsubscribe.unknown'
+  | 'unsubscribe.token_sender_mismatch'
+  // files, lanes and the Sharing Engine (Phases 5-7). AC-F7 reads this namespace.
+  | 'file.uploaded'
+  | 'file.lane_prepared'
+  | 'file_request.received'
+  | 'file_request.confirm_sent'          // A3: an unknown requester must confirm first
+  | 'file_request.confirm_pending'
+  | 'file_request.confirmed'
+  | 'file_request.confirm_wrong_sender'  // the token was forwarded; the mailbox was not
+  | 'file_request.confirm_unreadable'
+  | 'file_request.confirm_noop'
+  | 'file_request.rejected'
+  | 'file_request.rejection_suppressed'  // UX §4.7: one refusal per sender per hour
+  | 'file_request.denied'
+  | 'file_share.granted'                 // AC-F7's primary row
+  | 'file_copy.rotated'                  // AC-F5: the copy swap, visible as `עותק N`
+  // outbound
+  | 'mail.sent'
+  | 'mail.failed'
+  // broadcast (Phase 4)
+  | 'broadcast.scheduled'
+  | 'broadcast.send_refused'       // AC-B4 lint / AC-B6 labelling gate
+  | 'broadcast.cancelled'
+  | 'broadcast.materialized'       // AC-B1 / AC-S4 segmentation
+  | 'broadcast.started'
+  | 'broadcast.paced'              // F6: out of daily budget, resuming next window
+  | 'broadcast.completed'
+  | 'broadcast.recipient_failed'
+  // delivery events and suppression (AC-B5, A7)
+  | 'delivery.recorded'
+  | 'delivery.unmatched'
+  | 'suppression.applied'
+  // S-6 (critic) / advisor memo §5: the delivery-lane canary. One row per lane per scheduled run.
+  | 'delivery.lane_canary_checked'
+  // ---- dashboard (Phase 3/8). Added by the frontend engineer; additive to the closed list. ----
+  // Auth events carry `tenant_id = NULL` when they happen before a tenant is resolved (a failed
+  // login has no tenant by definition), so they are deliberately NOT part of the owner-facing
+  // activity feed — they are the operator's trail, read on the system pool.
+  | 'auth.login'
+  | 'auth.login_failed'
+  | 'auth.logout'
+  | 'auth.reset_requested'
+  | 'auth.reset_failed'
+  | 'auth.reset_completed'
+  // Owner actions taken IN the dashboard. UX §2.9: "every change writes to the audit log with
+  // actor + timestamp", which is why each of these carries `actorUserId`.
+  | 'dashboard.subscriber_unsubscribed'   // F1's third leg — the one-click "mark as removed"
+  | 'dashboard.settings_changed'
+  | 'dashboard.reply_to_verification_requested'
+  | 'dashboard.reply_to_verified'
+  | 'dashboard.self_test_started'
+  | 'file_request.approved'               // the §2.8 approval queue
+  | 'file_request.rejected'
+  // S-5 (critic final pass, `docs/review/29-critic-final.md`): a support-assisted change made by
+  // an OPERATOR, not the tenant's own dashboard user — `consent_mode` (D8) and
+  // `unknown_requester_policy` (A3), via `scripts/tenant-settings.ts`. Distinct from
+  // `dashboard.settings_changed` (which always carries `actorUserId`) precisely because there is
+  // no dashboard user here: the operator identity is a typed string in `detail.operator`.
+  | 'tenant.settings_changed_by_operator'
+  // RT4-09 (fix round 7B): the same accountability shape as the action above, for
+  // `scripts/create-tenant.ts` — records which database the provisioning run actually landed in
+  // (`detail.resolvedDatabaseTarget`), so an operator shell that reaches the wrong one leaves a
+  // row that says so, wherever it lands.
+  | 'tenant.provisioned_by_operator'
+  // Drive connection tier (architecture §2.4/§2.5). `detail` carries storageAccountId,
+  // accountEmail, grantedScopes, outcome — NEVER a token (the sentinel-scan gate,
+  // `DR-SEC.no-token-in-output.test.ts`, is what proves that in practice).
+  | 'integration.connected'
+  | 'integration.connect_denied'
+  | 'integration.connect_scope_refused'
+  | 'integration.disconnected'
+  | 'integration.token_rotated'
+  | 'integration.revoked_by_provider'
+  | 'integration.revoke_failed'
+  | 'integration.drive_degraded';
+
+export type AuditDecision = 'granted' | 'denied' | 'quarantined' | 'dropped' | 'accepted' | 'noop';
+
+export type AuditEntry = {
+  tenantId: string | null;
+  action: AuditAction;
+  decision?: AuditDecision;
+  actorType: 'system' | 'user' | 'inbound';
+  actorUserId?: string | null;
+  actorEmail?: string | null;
+  dmarcResult?: Verdict | null;
+  trustBasis?: string | null;
+  subjectType?: string | null;
+  subjectId?: string | null;
+  fileId?: string | null;
+  subscriberId?: string | null;
+  broadcastId?: string | null;
+  inboundMessageId?: string | null;
+  detail?: Record<string, unknown>;
+};
+
+/**
+ * Write one audit row on the caller's transaction. Deliberately takes a `Tx`: an audit row that
+ * commits separately from the decision it records can outlive a rollback, or fail to exist after
+ * one — and either way the log stops being evidence.
+ */
+export async function audit(tx: Tx, entry: AuditEntry): Promise<void> {
+  await tx.query(
+    `INSERT INTO audit_log (tenant_id, action, decision, actor_type, actor_user_id, actor_email,
+        dmarc_result, trust_basis, subject_type, subject_id, file_id, subscriber_id, broadcast_id,
+        inbound_message_id, detail)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb)`,
+    [
+      entry.tenantId, entry.action, entry.decision ?? null, entry.actorType,
+      entry.actorUserId ?? null, entry.actorEmail ?? null,
+      entry.dmarcResult ?? null, entry.trustBasis ?? null,
+      entry.subjectType ?? null, entry.subjectId ?? null, entry.fileId ?? null,
+      entry.subscriberId ?? null, entry.broadcastId ?? null, entry.inboundMessageId ?? null,
+      JSON.stringify(entry.detail ?? {}),
+    ],
+  );
+}
+
+/** Read the audit trail for one subscriber. Used by the D6 "send the clarification once" rule. */
+export async function countAudit(
+  tx: Tx,
+  where: { tenantId: string; action: AuditAction; subscriberId?: string; actorEmail?: string },
+): Promise<number> {
+  const r = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM audit_log
+      WHERE tenant_id = $1 AND action = $2
+        AND ($3::uuid  IS NULL OR subscriber_id = $3::uuid)
+        AND ($4::citext IS NULL OR actor_email  = $4::citext)`,
+    [where.tenantId, where.action, where.subscriberId ?? null, where.actorEmail ?? null],
+  );
+  return Number(r.rows[0]?.n ?? '0');
+}

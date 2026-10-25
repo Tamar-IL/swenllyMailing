@@ -1,0 +1,1006 @@
+/**
+ * apps/api/src/config.ts — the ONLY reader of `process.env` in the codebase (architecture §7.2).
+ *
+ * One Zod schema, validated at boot; the process refuses to start on a violation. Three rules
+ * beyond plain shape validation, each of which exists because getting it wrong is silent:
+ *
+ *   1. If a provider is set to a LIVE mode, its credentials must be present and non-empty.
+ *      A live Mailgun with an empty signing key would verify nothing and accept everything.
+ *   2. `NODE_ENV=test` REJECTS every live provider. A test run must pass with no network at all;
+ *      a test that can reach a provider is a test that can charge money and send real mail.
+ *   3. `NODE_ENV=production` rejects `PROVIDER_SCENARIO` outright — scenario injection is a
+ *      test affordance and would be a remote-controlled failure injector in production.
+ *
+ * Config is read once into a frozen object and injected. Nothing below this file reads env.
+ */
+import { z } from 'zod';
+import { ConfigError } from './lib/errors.ts';
+
+const bool = (dflt: boolean) =>
+  z.union([z.boolean(), z.string()]).default(dflt).transform((v, ctx) => {
+    if (typeof v === 'boolean') return v;
+    const s = v.trim().toLowerCase();
+    if (['1', 'true', 'yes', 'on'].includes(s)) return true;
+    if (['0', 'false', 'no', 'off'].includes(s)) return false;
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: `expected a boolean, got ${JSON.stringify(v)}` });
+    return z.NEVER;
+  });
+
+const int = (dflt: number, min = 1) =>
+  z.union([z.number(), z.string()]).default(dflt).transform((v, ctx) => {
+    const n = typeof v === 'number' ? v : Number(v.trim());
+    if (!Number.isInteger(n) || n < min) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `expected an integer >= ${min}, got ${JSON.stringify(v)}` });
+      return z.NEVER;
+    }
+    return n;
+  });
+
+const nonEmpty = z.string().trim().min(1);
+
+export const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  ROLE: z.enum(['web', 'worker', 'both']).default('both'),
+  // 0 is legal and means "an ephemeral port the OS picks" — what a test harness binds.
+  PORT: int(3000, 0),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+
+  APP_BASE_URL: z.string().url().default('http://localhost:3000'),
+  PLATFORM_MAIL_DOMAIN: nonEmpty.default('mg.swenlly.com'),
+
+  /**
+   * AppSec M-2. Fastify's `trustProxy` makes it read `X-Forwarded-For`/`X-Forwarded-Proto` as the
+   * client's real address instead of the socket's peer address. That is ONLY correct when every
+   * hop between the internet and this process is a proxy WE control that OVERWRITES the header
+   * rather than appending-and-forwarding whatever the client sent — otherwise a client can set
+   * `X-Forwarded-For` itself and mint a fresh bucket on every request against `http/ipGate.ts`'s
+   * per-IP throttle (the per-account/per-code counters, which are DB-resident, are unaffected
+   * either way — see the deployment note at the top of `ipGate.ts`).
+   *
+   * DEFAULT OFF. The previous code hard-coded `trustProxy: true` unconditionally, which is only
+   * safe behind a specific, verified deploy topology — baking that in as if it were always true
+   * is exactly the assumption this flag now makes explicit and opt-in. Set `TRUST_PROXY=true`
+   * ONLY once the process sits behind an LB/CDN that is known to overwrite the header (most
+   * managed load balancers do; verify before flipping this in production).
+   */
+  TRUST_PROXY: bool(false),
+
+  DATABASE_URL: nonEmpty,
+  DATABASE_SYSTEM_URL: nonEmpty,
+  DATABASE_OWNER_URL: z.string().trim().optional(),
+  /** architecture §2.3: the fourth role, the token vault only. Required whenever
+   *  GOOGLE_CONNECT_ENABLED=true (cross-field check below); optional otherwise so a deployment
+   *  that never turns the tier on need not provision a fourth connection string at all. */
+  DATABASE_SECRETS_URL: z.string().trim().optional(),
+
+  PROVIDER_INBOUND: z.enum(['fake', 'mailgun']).default('fake'),
+  PROVIDER_OUTBOUND: z.enum(['fake', 'brevo']).default('fake'),
+  PROVIDER_PRIVATE_SHARE: z.enum(['fake', 'gdrive']).default('fake'),
+  PROVIDER_PUBLIC_LINK: z.enum(['fake', 'zoho']).default('fake'),
+  PROVIDER_BLOB: z.enum(['memory', 'fs', 's3']).default('memory'),
+  /** e.g. "dmarcFail,shareCap:3". Test/dev only — see rule 3 above. */
+  PROVIDER_SCENARIO: z.string().trim().optional(),
+
+  MAILGUN_WEBHOOK_SIGNING_KEY: z.string().optional(),
+  MAILGUN_API_KEY: z.string().optional(),
+  MAILGUN_INBOUND_AUTHSERV_ID: nonEmpty.default('mx.mailgun.org'),
+  /**
+   * C-1 (critic, `docs/review/25-critic.md`), the RT-01 interlock. `readAuthResults`'s only
+   * `pass`-granting path — the provider's structured `authentication-results` FIELD, with its own
+   * embedded authserv-id matching ours — is, by construction, indistinguishable byte-for-byte from
+   * a sender who writes the exact same (public, documented) authserv-id into their own message
+   * (RT-01, `docs/review/22-red-team.md`). Whether Mailgun stamps/strips/ranks a sender-forged
+   * `Authentication-Results` claiming its own id is a fact ONLY a captured LIVE payload can settle
+   * (architecture §10.1) — so this flag, not a code guess, is what the safety story rests on.
+   *
+   * Set to `true` ONLY after the live verification procedure in `docs/30-runbook.md` has been
+   * performed and its evidence filed. Default `false`: while false, `evaluateAuthGate` (§6.2)
+   * refuses EVERY message regardless of its DMARC verdict — CLAUDE.md §3's "an unverified
+   * assumption a security control rests on is a blocker, not a note" made literal as a fail-closed
+   * interlock, not a doc caveat.
+   */
+  INBOUND_AUTHRESULTS_VERIFIED: bool(false),
+  /**
+   * The 32-byte random path segment of §6.1 step 7 (`/hooks/inbound/<random>`). Not in the
+   * §7.2 table, which lists no name for it; added here because the control is specified and
+   * needs a home. Required whenever the inbound provider is live.
+   */
+  INBOUND_WEBHOOK_PATH_SECRET: z.string().trim().default('dev-inbound-hook'),
+  /** §6.1 step 4. Bounds the replay window; the nonce store makes each triple single-use. */
+  INBOUND_SIGNATURE_MAX_SKEW_SECONDS: int(300),
+  /** RT-08: the nonce's own life, on the SAME clock `seen_at` is written from for the scheduled
+   *  sweep (`jobs/handlers/purge.ts`). Deliberately NOT an exact multiple of the skew window —
+   *  see the cross-field check below — default 1500s = 5x the default 300s skew. */
+  WEBHOOK_NONCE_RETENTION_SECONDS: int(1500),
+  /** §6.1 step 1. Over-cap => 413, no parse, no job. */
+  INBOUND_MAX_BODY_BYTES: int(30_000_000),
+
+  BREVO_API_KEY: z.string().optional(),
+  BREVO_WEBHOOK_TOKEN: z.string().optional(),
+  /** The unguessable path segment of the delivery-event webhook, mirroring the inbound one. */
+  DELIVERY_WEBHOOK_PATH_SECRET: z.string().trim().default('dev-delivery-hook'),
+
+  GOOGLE_OAUTH_CLIENT_ID: z.string().optional(),
+  GOOGLE_OAUTH_CLIENT_SECRET: z.string().optional(),
+  GOOGLE_OAUTH_REFRESH_TOKEN: z.string().optional(),
+  GOOGLE_DRIVE_ROOT_FOLDER_ID: z.string().optional(),
+
+  // ---- Customer-connected Google Drive (Round 13 FD-1; docs/design/17-…md, 13-…md R13-5) -------
+  /** The connect/callback/disconnect/status routes 404 and the flag itself gates every piece of
+   *  this tier (security review #11) while false — the default, so no customer can reach a
+   *  Google consent screen the go-live checklist (G1-G6, docs/30-runbook.md §2) has not cleared. */
+  GOOGLE_CONNECT_ENABLED: bool(false),
+  /** §2.2: base64, must decode to exactly 32 bytes. Required whenever the tier is on (cross-field
+   *  check below) — the local KMS adapter's AES-256-GCM key-encryption key. */
+  TOKEN_KEK: z.string().optional(),
+  /** §2.2: 'local' is a legitimate single-host MVP choice (a boot warning fires in production,
+   *  productionWarnings below); 'awskms' is the documented, not-yet-built seam (§2.2's "later"). */
+  PROVIDER_KMS: z.enum(['local', 'awskms']).default('local'),
+  /** §1.3: how long an authorize-URL `state` may be redeemed before the callback refuses it. */
+  OAUTH_STATE_TTL_SECONDS: int(600, 1),
+  /** §1.5: derives the PKCE code_verifier as HMAC(secret, 'pkce:v1:'+state). Falls back to
+   *  SESSION_SECRET — no second secret to provision for a deployment that does not want one. */
+  OAUTH_PKCE_SECRET: z.string().optional(),
+  /**
+   * Test/dev-only endpoint overrides so the real OAuth client and the real gdrive adapter can be
+   * pointed at `test/helpers/fakeGoogleServer.ts` end to end. Same rule, same reason, as
+   * `PROVIDER_SCENARIO` (§7.2 rule 3 / architecture §6.1's SSRF control, security review #9): the
+   * config schema below refuses to boot a production process with ANY of these five set.
+   */
+  GOOGLE_OAUTH_AUTHORIZE_URL: z.string().trim().optional(),
+  GOOGLE_OAUTH_TOKEN_URL: z.string().trim().optional(),
+  GOOGLE_OAUTH_REVOKE_URL: z.string().trim().optional(),
+  GDRIVE_BASE_URL: z.string().trim().optional(),
+  GDRIVE_UPLOAD_URL: z.string().trim().optional(),
+
+  ZOHO_CLIENT_ID: z.string().optional(),
+  ZOHO_CLIENT_SECRET: z.string().optional(),
+  ZOHO_REFRESH_TOKEN: z.string().optional(),
+  ZOHO_TEAM_FOLDER_ID: z.string().optional(),
+
+  SESSION_SECRET: z.string().min(16).default('development-session-secret-not-for-production'),
+
+  LANE_PUBLIC_LINK_ENABLED: bool(true),
+  LANE_PRIVATE_SHARE_ENABLED: bool(true),
+  LANE_ATTACHMENT_ENABLED: bool(true),
+
+  ATTACHMENT_MAX_BYTES: int(15_000_000),      // A6: config, never a constant. NOT 20 MB.
+  SHARE_SOFT_THRESHOLD: int(500),             // headroom, never a ceiling (§4.2)
+  SHARE_PACE_PER_MINUTE: int(30),
+  PENDING_SUBSCRIBER_TTL_DAYS: int(7),        // AC-S5
+  // ---- Broadcast pacing and lint (F6, AC-B4). Not in the §7.2 table; every value below is a
+  // number the design names in prose and that a build has to put somewhere. ----
+  /** Fallback daily marketing cap when `tenants.daily_send_budget` is NULL (F6). */
+  BROADCAST_DAILY_CAP: int(300),
+  /** Israel-local hour at which a new daily send window opens (UX §2.5 'ימשיך מחר ב-08:00'). */
+  BROADCAST_WINDOW_START_HOUR: int(8, 0),
+  /** Recipients one `send_broadcast` job run will attempt before yielding the worker. */
+  BROADCAST_SEND_BATCH: int(50),
+  /** UX §2.4: the visible countdown before the first message leaves. A hard stop, not a hint. */
+  BROADCAST_CANCEL_WINDOW_SECONDS: int(60, 0),
+  /** A recipient stuck in `sending` this long is presumed crashed and may be retried once more. */
+  BROADCAST_STALE_SENDING_MINUTES: int(15),
+  /** Attempts per recipient before the row is marked failed rather than retried forever. */
+  BROADCAST_MAX_SEND_ATTEMPTS: int(3),
+  /** L-03: domains a broadcast may link to without a warning, comma-separated. */
+  BROADCAST_LINK_ALLOWLIST: z.string().trim().default(''),
+  /** AC-B5: how long a hard bounce suppresses an address. NOT permanent — see A7. */
+  BOUNCE_SUPPRESSION_DAYS: int(365),
+  RAW_INBOUND_TTL_DAYS: int(14),              // A4 short clock
+  CONSENT_EVIDENCE_RETENTION_YEARS: int(7),   // F4 long clock
+
+  BLOB_FS_ROOT: z.string().trim().default('.tmp/blobs'),
+
+  // ---- S3-class blob store (S-2, critic; `docs/design/16-deploy.md` §2) — the production
+  // choice. Any S3-compatible endpoint, not just AWS: `BLOB_S3_ENDPOINT` is a full origin. ----
+  BLOB_S3_ENDPOINT: z.string().trim().optional(),
+  BLOB_S3_REGION: z.string().trim().optional(),
+  BLOB_S3_BUCKET: z.string().trim().optional(),
+  BLOB_S3_ACCESS_KEY_ID: z.string().optional(),
+  BLOB_S3_SECRET_ACCESS_KEY: z.string().optional(),
+  /** Path-style (`<host>/<bucket>`) vs virtual-hosted (`<bucket>.<host>`, AWS's modern default).
+   *  Most self-hosted S3-compatible stores (MinIO, and this build's own fake S3 server) need
+   *  path-style; real AWS S3 works with either but prefers virtual-hosted for new buckets. */
+  BLOB_S3_FORCE_PATH_STYLE: bool(false),
+
+  // ---- Rate gate (architecture §6.3). Not enumerated in the §7.2 table; the scopes are named
+  // there and each needs a limit, so they are config with the doc's own scope names. ----
+  RATE_WINDOW_SECONDS: int(60),
+  RATE_LIMIT_SENDER: int(20),
+  RATE_LIMIT_TENANT: int(600),
+  RATE_LIMIT_FILE: int(120),
+  RATE_LIMIT_SENDER_TENANT: int(10),
+  RATE_LIMIT_PLATFORM: int(5_000),
+  /** RT-05: separate from RATE_LIMIT_SENDER on purpose — a domain aggregates many DIFFERENT
+   *  legitimate senders, so its default must be generous enough not to throttle a tenant's own
+   *  varied readership sharing a common webmail domain. */
+  RATE_LIMIT_DOMAIN_TENANT: int(200),
+  /**
+   * `checkPreAuthRate`'s coarse, FIXED-HOUR counter on ALL pre-auth traffic for a (claimed
+   * domain, tenant) pair — no exemption for a claimed `dmarc=pass` (cheaply forgeable, see that
+   * function's doc comment). Default 200 = 10× `RATE_LIMIT_SENDER`'s default (20).
+   *
+   * RT3-04 (fix round 6A, `docs/review/28-red-team-pass3.md`): this is now an ALERT THRESHOLD,
+   * not a drop ceiling — crossing it raises `inbound.preauth_volume_high` (paging an operator);
+   * nothing at this stage is dropped any more. The variable name and default are kept unchanged
+   * (a rename was the other option the finding named; this repo chose to keep the name and
+   * document the meaning change here, in the one place `docs/30-runbook.md` says is the source of
+   * truth for every value) — see `rateGate.ts`'s `checkPreAuthRate` and `pipeline.ts` stage ①.5
+   * for the full reasoning.
+   */
+  RATE_PREAUTH_DOMAIN_PER_HOUR: int(200),
+  /** RT-04: a per-tenant, per-window ceiling on how many `inbound_quarantine`/`audit_log` rows
+   *  an unauthenticated (quarantine-path) flood may write before further hits are folded into
+   *  the anomaly's `occurrences` count instead of new permanent rows. */
+  QUARANTINE_AUDIT_CEILING: int(200),
+
+  /** Worker loop: how many jobs one tick claims, and how long it idles between empty ticks. */
+  WORKER_BATCH_SIZE: int(10),
+  WORKER_IDLE_MS: int(250),
+  /**
+   * E2: the job LEASE. A `running` job whose `locked_at` is older than this is presumed to have
+   * died with its process and is returned to `queued`. 15 minutes, deliberately matching
+   * `BROADCAST_STALE_SENDING_MINUTES`: the two windows describe the same worst case (a worker
+   * stuck on a provider that never answers), and a job lease shorter than the recipient-level
+   * one would reclaim a broadcast whose own recipients are still off-limits, achieving nothing.
+   * Too short costs a duplicate run of an idempotent handler; too long costs a wedged broadcast.
+   */
+  JOB_STALE_AFTER_MS: int(900_000, 1000),
+
+  /**
+   * C-2 (critic): the interval at which the worker's own tick (never a queued job — "a scheduler
+   * that is itself a job cannot recover", `jobs/worker.ts`) enqueues the four retention purge
+   * kinds. 1 hour by default: the retention windows themselves (§9, A4, E4) are measured in DAYS,
+   * so an hourly cadence is far more than enough resolution and cheap even on an idle deployment.
+   */
+  PURGE_INTERVAL_MS: int(3_600_000, 1000),
+
+  /**
+   * Should-fix 2 (`docs/review/26-code-review-2.md`): a `ROLE=worker` container has no HTTP
+   * listener at all (`app.ts`'s `listen()`), so the Dockerfile's `HEALTHCHECK` cannot use the
+   * `/healthz` HTTP path there. The worker touches this file on every completed tick;
+   * `scripts/docker-healthcheck.mjs` reads its mtime for `ROLE=worker` instead of making an HTTP
+   * request. Irrelevant for `ROLE=web` (never written; the healthcheck script never reads it
+   * there) and harmless for `ROLE=both` (written, but the healthcheck script still prefers the
+   * HTTP path when a port is bound).
+   */
+  WORKER_LIVENESS_FILE_PATH: nonEmpty.default('/tmp/swenlly-worker-alive'),
+
+  /**
+   * D9: how often the worker's own tick checks "is any tenant due for today's owner digest"
+   * (`domain/digest/schedule.ts`). 1 minute by default — unlike `PURGE_INTERVAL_MS` this is not
+   * itself the scheduling window (that is per-tenant, `digest.hourLocal`), only the polling
+   * granularity, so it can be short without the quarter-window re-enqueue risk migration 0100
+   * fixed for the purge scheduler (see `jobs/worker.ts`'s `runDigestSchedule` comment).
+   */
+  /** `0` = disabled. The TEST HARNESS sets 0 by default (`test/helpers/app.ts`) for the same reason
+   *  `CANARY_INTERVAL_MS` defaults off: a scheduler with real side effects (a digest mail) firing
+   *  under a wall-clock-dependent condition (past the tenant's local 08:00) made ten unrelated
+   *  suites flake after 08:00 Asia/Jerusalem. Production keeps the 60 s default. */
+  DIGEST_CHECK_INTERVAL_MS: int(60_000, 0),
+
+  /**
+   * E4: how long the `outbound_sends` log is kept BEFORE the consent-evidence rule is applied.
+   * 400 days, not the 14 of raw inbound: this is the AC-S4 send log, and a year plus a margin is
+   * the shortest window in which "prove what you sent this person" is still an answerable
+   * question. The consent clock can only make a row live LONGER — see the purge function.
+   */
+  OUTBOUND_SENDS_TTL_DAYS: int(400),
+
+  /**
+   * Fix-round-4 follow-up (`docs/progress.md` 2026-09-08): the `jobs` table itself has no
+   * retention — every completed/dead row (including the four purge kinds' own `window-*`
+   * bookkeeping rows) accumulates forever. 30 days: long enough to debug "what did the worker do
+   * last week" from the table itself, short enough that an idle deployment does not grow `jobs`
+   * without bound. See `jobs/handlers/purgeJobs.ts` for the `window-*` safety horizon this value
+   * also feeds (migration 0100's "claimed forever" index means a `window-*` row must never be
+   * deleted while its window could still be recomputed).
+   */
+  JOBS_TTL_DAYS: int(30),
+
+  /**
+   * RT4-07 (fix round 7B, `docs/review/31-red-team-pass4.md`): `rate_counters` retention.
+   * `checkPreAuthRate`'s fixed HOURLY window (`rateGate.ts`) is the longest-lived window any
+   * scope in this schema uses, so 2h is comfortably past every live window's own close — never
+   * purging a counter still being incremented — while still bounding the unauthenticated,
+   * attacker-chosen-domain growth `purge_old_rate_counters` (migration 0009) was defined for and
+   * nothing scheduled (migration 0140's own header disclosed this explicitly).
+   */
+  RATE_COUNTERS_TTL_HOURS: int(2),
+
+  /**
+   * AppSec L-3 (`docs/review/20-appsec.md`): "no explicit per-tenant storage quota on file
+   * uploads... an authenticated-but-malicious tenant owner can upload an unbounded number of
+   * files and fill the shared blob store". 2 GiB: generous for the Haredi small-business/kehilla
+   * sender this product targets (PRD §1), cheap insurance against one compromised or malicious
+   * account exhausting shared storage. A product decision, not a technical ceiling — raise it
+   * per the founder's pricing model without a code change.
+   */
+  UPLOAD_QUOTA_BYTES_PER_TENANT: int(2 * 1024 ** 3),
+  /** Same L-3 finding, the other axis: a flood of tiny files costs nothing in bytes but still
+   *  costs a `files` row, a blob-store key and a dashboard list entry each. */
+  UPLOAD_MAX_FILES_PER_TENANT: int(2_000),
+
+  // ---- Delivery-lane canary (S-6 critic / advisor memo §5): "the delivery lane is pluggable"
+  // is architectural readiness, not a fallback, until something exercises each lane end to end
+  // on a schedule and says so. See `domain/delivery/canary.ts`. ----
+  /** Where the private-share and attachment canaries address their probe message. MUST be a real,
+   *  monitored inbox in staging/production — a canary nobody reads is a canary that cannot page
+   *  anyone (`docs/30-runbook.md`). The default is deliberately not a real address. */
+  /**
+   * DEFAULT `0` (DISABLED) — deliberately, unlike `PURGE_INTERVAL_MS`. A purge sweep is silent
+   * (it only deletes expired rows, so running it unconfigured in a test or a fresh deploy is
+   * harmless); a canary performs REAL provider calls with observable side effects — mail sent, a
+   * share granted, a link minted — every time it runs. An operator must deliberately turn this
+   * on, the same "default off, explicitly enabled" contract `INBOUND_AUTHRESULTS_VERIFIED` and
+   * `TRUST_PROXY` already use in this file. See `jobs/worker.ts`'s `canaryIntervalMs` for the
+   * scheduling mechanism (identical window-key scheme to the purges, independent clock/switch).
+   */
+  CANARY_INTERVAL_MS: int(0, 0),
+  CANARY_RECIPIENT_EMAIL: z.string().trim().email().default('canary@swenlly.invalid'),
+  /**
+   * Advisor memo §5: "the canary catches [a silent host change] only if it uses a freshly
+   * generated link every run — never a cached one," fetched "from an egress path actually
+   * behind the filter." A proxy that represents that path. `null` (unset) means fetch the
+   * public link directly — the honest degraded mode when no filtered-egress agent exists yet
+   * (memo §5's "weakest-form fallback"), which is what every environment gets until one is wired.
+   * When set, the canary requests `<CANARY_FETCH_PROXY_URL>?url=<encoded target>` instead of the
+   * target directly — a thin, swappable contract rather than a specific proxy implementation.
+   */
+  CANARY_FETCH_PROXY_URL: z.string().trim().url().optional(),
+  /** `research/06 §7.2`'s 100-250 KB/s floor for the filtered lane; conservative default so a
+   *  slow-but-fine dev machine does not manufacture a false failure. */
+  CANARY_THROUGHPUT_FLOOR_KBPS: int(5, 0),
+  /** RT3-10 residual (`docs/review/28-red-team-pass3.md`): the SSRF hardening for the canary's
+   *  outbound fetch — a comma-separated hostname allowlist, checked against whichever host the
+   *  fetch actually reaches (the proxy's own host when `CANARY_FETCH_PROXY_URL` is set,
+   *  otherwise the public-link URL's own host). Default is the two public-link providers this
+   *  canary has ever been wired to fetch from. */
+  CANARY_FETCH_ALLOWED_HOSTS: z.string().trim().default('workdrive.zoho.com,drive.google.com'),
+  // ---- Operator alerting (S-3, `docs/review/25-critic.md`) --------------------------------------
+  // "The most likely week-one production failure is silent, has no signal, and has no recovery
+  // path." Both vars are OPTIONAL by design: when neither is set, `domain/alerts/alerts.ts` still
+  // writes an audit row for every anomaly class below — nothing is lost — but nobody is PAGED,
+  // which is precisely the gap this closes. See the production-warning check below.
+  /** Plain-text alert destination. Sent through the existing outbound-mail port, never a second
+   *  transport — see `jobs/handlers/sendOperatorAlert.ts`. */
+  OPERATOR_ALERT_EMAIL: z.string().trim().optional(),
+  /** Optional webhook sink. Thin (a JSON envelope), HMAC-signed, retried through the job queue —
+   *  never fired inline from the code that detected the anomaly. */
+  OPERATOR_ALERT_WEBHOOK_URL: z.string().trim().optional(),
+  /** Required whenever the webhook URL is set (cross-field check below): a receiver cannot verify
+   *  a signature this process never had a secret to make. */
+  OPERATOR_ALERT_WEBHOOK_SECRET: z.string().trim().optional(),
+  /** How many quarantine decisions in one tenant-hour trip the `inbound.quarantine_rate_high` /
+   *  `inbound.authresults_unverified_volume` alert classes. Deliberately separate from
+   *  `QUARANTINE_AUDIT_CEILING` (RT2-07): that ceiling bounds DASHBOARD anomaly rows and must
+   *  never gate a forensic write; this bounds how many OPERATOR alerts one bad hour can cause,
+   *  which is a different question with a different safe default. */
+  ALERT_QUARANTINE_RATE_THRESHOLD: int(20),
+  /** Stage ①.5 (RT3-04 / critic final pass S-3 gap 1): how many pre-auth counter hits in one
+   *  tenant-hour trip `inbound.preauth_volume_high`. COORDINATION SEAM, fix round 6B: this var
+   *  and the alert class it feeds exist so trust-safety's pre-auth-ceiling rework (Round 11) has
+   *  a threshold to read the moment it wires the call site — nothing reads it yet. Same default
+   *  order of magnitude as `RATE_PREAUTH_DOMAIN_PER_HOUR`'s own default (200), not
+   *  `ALERT_QUARANTINE_RATE_THRESHOLD`'s: a pre-auth counter increments on EVERY unverified
+   *  message for a claimed domain, not one per genuinely quarantined decision, so the honest
+   *  organic rate is higher. */
+  ALERT_PREAUTH_VOLUME_THRESHOLD: int(200),
+  /** The alert dedupe window (S-3's "no alert storms"): one alert per (class, tenant, window) —
+   *  see `domain/alerts/alerts.ts`'s reuse of migration 0100's `window-*` idempotency pattern. */
+  ALERT_WINDOW_SECONDS: int(3600),
+});
+
+export type Env = z.infer<typeof envSchema>;
+
+export type Config = Readonly<{
+  /** S-3: non-fatal boot-time observations (`productionWarnings` below) — never a reason to
+   *  refuse to start, always worth `main.ts` logging once at boot. */
+  warnings: readonly string[];
+  env: Env['NODE_ENV'];
+  role: Env['ROLE'];
+  port: number;
+  logLevel: Env['LOG_LEVEL'];
+  appBaseUrl: string;
+  platformMailDomain: string;
+  /** AppSec M-2. See `TRUST_PROXY`'s schema comment above and the note atop `http/ipGate.ts`. */
+  trustProxy: boolean;
+  db: { appUrl: string; systemUrl: string; ownerUrl: string | null; secretsUrl: string | null };
+  providers: {
+    inbound: Env['PROVIDER_INBOUND'];
+    outbound: Env['PROVIDER_OUTBOUND'];
+    privateShare: Env['PROVIDER_PRIVATE_SHARE'];
+    publicLink: Env['PROVIDER_PUBLIC_LINK'];
+    blob: Env['PROVIDER_BLOB'];
+    scenario: string | null;
+  };
+  inbound: {
+    authservId: string;
+    signingKey: string | null;
+    webhookPathSecret: string;
+    maxSkewSeconds: number;
+    maxBodyBytes: number;
+    webhookNonceRetentionSeconds: number;
+    /** C-1: see `INBOUND_AUTHRESULTS_VERIFIED`'s schema comment above. */
+    authresultsVerified: boolean;
+  };
+  outbound: { brevoApiKey: string | null; brevoWebhookToken: string | null };
+  google: { clientId: string | null; clientSecret: string | null; refreshToken: string | null; rootFolderId: string | null };
+  driveConnect: {
+    enabled: boolean;
+    tokenKek: string | null;
+    kmsProvider: Env['PROVIDER_KMS'];
+    stateTtlSeconds: number;
+    pkceSecret: string;
+    /** Computed once, per environment (architecture §1.5) — never assembled at the call site. */
+    redirectUri: string;
+    /** Test/dev-only; refused outright in production (cross-field check below). */
+    oauth: { authorizeUrl: string; tokenUrl: string; revokeUrl: string };
+    gdrive: { baseUrl: string | null; uploadUrl: string | null };
+  };
+  zoho: { clientId: string | null; clientSecret: string | null; refreshToken: string | null; teamFolderId: string | null };
+  sessionSecret: string;
+  lanes: { publicLink: boolean; privateShare: boolean; attachment: boolean };
+  limits: {
+    attachmentMaxBytes: number;
+    shareSoftThreshold: number;
+    sharePacePerMinute: number;
+    pendingSubscriberTtlDays: number;
+    rawInboundTtlDays: number;
+    outboundSendsTtlDays: number;
+    consentRetentionYears: number;
+    jobsTtlDays: number;
+    rateCountersTtlHours: number;
+    uploadQuotaBytesPerTenant: number;
+    uploadMaxFilesPerTenant: number;
+  };
+  rate: {
+    windowSeconds: number;
+    sender: number;
+    tenant: number;
+    file: number;
+    senderTenant: number;
+    platform: number;
+    domainTenant: number;
+    quarantineAuditCeiling: number;
+    preauthDomainPerHour: number;
+  };
+  blobFsRoot: string;
+  worker: {
+    batchSize: number; idleMs: number; staleAfterMs: number; purgeIntervalMs: number;
+    digestCheckIntervalMs: number; livenessFilePath: string;
+  };
+  blobS3: {
+    endpoint: string | null; region: string | null; bucket: string | null;
+    accessKeyId: string | null; secretAccessKey: string | null; forcePathStyle: boolean;
+  };
+  broadcast: {
+    dailyCap: number;
+    windowStartHour: number;
+    sendBatch: number;
+    cancelWindowSeconds: number;
+    staleSendingMinutes: number;
+    maxSendAttempts: number;
+    linkAllowlist: readonly string[];
+    bounceSuppressionDays: number;
+  };
+  delivery: { webhookPathSecret: string };
+  canary: {
+    /** `0` = disabled; see `CANARY_INTERVAL_MS`'s schema comment for why the default is off. */
+    intervalMs: number;
+    recipientEmail: string;
+    fetchProxyUrl: string | null;
+    throughputFloorKBps: number;
+    /** RT3-10 residual: the canary fetch's SSRF host allowlist. */
+    fetchAllowedHosts: readonly string[];
+  };
+  alerts: {
+    operatorEmail: string | null;
+    webhookUrl: string | null;
+    webhookSecret: string | null;
+    quarantineRateThreshold: number;
+    /** Coordination seam (RT3-04 / S-3 gap 1, fix round 6B) — see `ALERT_PREAUTH_VOLUME_THRESHOLD`'s
+     *  schema comment. Unread by anything until trust-safety wires the stage ①.5 call site. */
+    preauthVolumeThreshold: number;
+    windowSeconds: number;
+  };
+}>;
+
+/**
+ * Non-fatal configuration observations (S-3): unlike `crossFieldChecks`, a warning never refuses
+ * to boot — it is CLAUDE.md §3's "warn loudly, not fail" for a condition that is legal but worth a
+ * human's attention. `main.ts` logs these once, after the logger exists (there is none yet at
+ * `parseConfig` time). Kept as plain strings, same shape as `problems`, so a future warning needs
+ * no new plumbing.
+ */
+function productionWarnings(e: Env): string[] {
+  const warnings: string[] = [];
+  // Code-review-2 must-fix 1: gated on LIVENESS (`isLiveDeployment`), not the `NODE_ENV` literal
+  // — see that function's doc comment (including why `NODE_ENV==='test'` is excluded) and
+  // `crossFieldChecks`' identical widening below.
+  const alertingIsLive = e.NODE_ENV === 'production' || (isLiveDeployment(e) && e.NODE_ENV !== 'test');
+  if (alertingIsLive && !e.OPERATOR_ALERT_EMAIL && !e.OPERATOR_ALERT_WEBHOOK_URL) {
+    warnings.push(
+      'no operator alerting is configured (OPERATOR_ALERT_EMAIL / OPERATOR_ALERT_WEBHOOK_URL are '
+      + 'both unset): anomalies (quarantine floods, an unconfigured auth interlock, a dead lane, a '
+      + 'reaped job, a failed DB health check) will still be written to audit_log, but nobody will '
+      + 'be paged (S-3, docs/review/25-critic.md)');
+  }
+  // architecture §2.2: "local key-wrapping is legitimate for a single-host MVP, and silently
+  // legitimate is what we are avoiding" — a loud, non-fatal boot warning, not a refusal. Widened
+  // past the bare `NODE_ENV === 'production'` literal to the same `isLiveDeployment` liveness
+  // idiom as `alertingIsLive` just above (AppSec H-1's class of gap, applied here too per
+  // CLAUDE.md §3's "a trust rule applies at every entrance" — this was another production-only
+  // literal gate added with the Drive tier): an explicit NODE_ENV=development on a live,
+  // publicly-reachable deploy deserves the same loud confirmation prompt as NODE_ENV=production.
+  if (e.GOOGLE_CONNECT_ENABLED && e.PROVIDER_KMS === 'local' && alertingIsLive) {
+    warnings.push(
+      'GOOGLE_CONNECT_ENABLED=true with PROVIDER_KMS=local: the customer Drive token vault is '
+      + 'wrapped by a key held on THIS process (TOKEN_KEK), not a cloud KMS — a legitimate choice '
+      + 'for a single-host MVP, but confirm that is a deliberate decision, not an oversight '
+      + '(architecture §2.2)');
+  }
+  return warnings;
+}
+
+/** Which env vars a live provider mode cannot start without. Rule 1, as data. */
+const LIVE_CREDENTIALS: Record<string, { when: (e: Env) => boolean; require: (keyof Env)[] }> = {
+  mailgun: {
+    when: (e) => e.PROVIDER_INBOUND === 'mailgun',
+    require: ['MAILGUN_WEBHOOK_SIGNING_KEY', 'MAILGUN_API_KEY', 'MAILGUN_INBOUND_AUTHSERV_ID', 'INBOUND_WEBHOOK_PATH_SECRET'],
+  },
+  brevo: { when: (e) => e.PROVIDER_OUTBOUND === 'brevo', require: ['BREVO_API_KEY', 'BREVO_WEBHOOK_TOKEN'] },
+  gdrive: {
+    when: (e) => e.PROVIDER_PRIVATE_SHARE === 'gdrive',
+    require: ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET', 'GOOGLE_OAUTH_REFRESH_TOKEN', 'GOOGLE_DRIVE_ROOT_FOLDER_ID'],
+  },
+  zoho: {
+    when: (e) => e.PROVIDER_PUBLIC_LINK === 'zoho',
+    require: ['ZOHO_CLIENT_ID', 'ZOHO_CLIENT_SECRET', 'ZOHO_REFRESH_TOKEN', 'ZOHO_TEAM_FOLDER_ID'],
+  },
+  // S-2 (critic): `PROVIDER_BLOB=s3` must fail fast with a clear message without these, exactly
+  // like every other live provider mode — never silently fall back to `fs`.
+  s3: {
+    when: (e) => e.PROVIDER_BLOB === 's3',
+    require: ['BLOB_S3_ENDPOINT', 'BLOB_S3_REGION', 'BLOB_S3_BUCKET', 'BLOB_S3_ACCESS_KEY_ID', 'BLOB_S3_SECRET_ACCESS_KEY'],
+  },
+  // Drive connection tier (R13-5): the OAuth client id/secret are needed for EVERY customer
+  // connect flow regardless of which provider mode backs the central private-share lane, and the
+  // vault needs its own connection string and key — GOOGLE_OAUTH_REFRESH_TOKEN is deliberately
+  // NOT required here: that credential is the CENTRAL account's, gated by the separate `gdrive`
+  // entry above, and a deployment may enable customer connections while the central fallback lane
+  // is a fake/uninitialized account in a pre-production environment.
+  google_connect: {
+    when: (e) => e.GOOGLE_CONNECT_ENABLED,
+    require: ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET', 'DATABASE_SECRETS_URL', 'TOKEN_KEK'],
+  },
+};
+
+const LIVE_MODES = ['mailgun', 'brevo', 'gdrive', 'zoho', 's3'];
+
+/** Every provider field, paired with its configured mode — shared by the `test` check below and
+ *  the new RT2-09 checks, so "which providers are live" is computed in exactly one place. */
+function liveProviderEntries(e: Env): (readonly [string, string])[] {
+  return ([
+    ['PROVIDER_INBOUND', e.PROVIDER_INBOUND], ['PROVIDER_OUTBOUND', e.PROVIDER_OUTBOUND],
+    ['PROVIDER_PRIVATE_SHARE', e.PROVIDER_PRIVATE_SHARE], ['PROVIDER_PUBLIC_LINK', e.PROVIDER_PUBLIC_LINK],
+    ['PROVIDER_BLOB', e.PROVIDER_BLOB],
+  ] as const).filter(([, v]) => LIVE_MODES.includes(v));
+}
+
+/**
+ * N-6 (critic final pass, `docs/review/29-critic-final.md`): the SAME "is any provider live"
+ * question `liveProviderEntries` answers pre-parse, asked of an already-built `Config['providers']`
+ * — for a caller (`scripts/create-tenant.ts`) that only has the parsed config, not the raw env,
+ * and needs the exact same definition of "live" the boot-time checks above use, not a
+ * re-derivation of `LIVE_MODES` that could drift from it.
+ */
+export function isAnyProviderLive(providers: Config['providers']): boolean {
+  return LIVE_MODES.includes(providers.inbound) || LIVE_MODES.includes(providers.outbound)
+    || LIVE_MODES.includes(providers.privateShare) || LIVE_MODES.includes(providers.publicLink)
+    || LIVE_MODES.includes(providers.blob);
+}
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
+/** RT2-09: is this URL's host one this process could only be reached at from the same machine? */
+function isLoopbackUrl(url: string): boolean {
+  try { return LOOPBACK_HOSTS.has(new URL(url).hostname); } catch { return false; }
+}
+
+/**
+ * Code-review-2 must-fix 1 (`docs/review/26-code-review-2.md`): is this config actually
+ * configured to talk to something real? True when ANY provider is LIVE, or when `APP_BASE_URL`
+ * is not a loopback address. This is the SAME predicate the `nodeEnvUnset` check below already
+ * computed inline for RT2-09 — hoisted here so every hardening check (session secret, both
+ * webhook path secrets, `MAILGUN_INBOUND_AUTHSERV_ID`, the operator-alerting warning) can gate on
+ * it too, not just the "NODE_ENV left unset" case.
+ *
+ * WHY THIS MATTERS (the gap RT2-09's own fix left open): `NODE_ENV` defaults to `'development'`,
+ * a value a deployer can set EXPLICITLY (not merely leave unset) — copy-pasted from a framework's
+ * own default, or simply never changed — while wiring in a live Mailgun/Brevo/S3 and a real
+ * `APP_BASE_URL`. `nodeEnvUnset` only catches the raw env var being ABSENT; an explicit
+ * `NODE_ENV=development` sailed straight through every `e.NODE_ENV === 'production'` check,
+ * handing out the default `SESSION_SECRET` and both default webhook path secrets to anyone who
+ * read this file. Liveness must be inferred from what the process is actually configured to talk
+ * to, not from a label the deployer may not have set correctly — the file's own RT2-09 principle,
+ * now applied everywhere it was supposed to already reach. `NODE_ENV === 'production'` remains an
+ * ADDITIONAL trigger at every call site below (an operator who deliberately sets it gets the same
+ * protection even on an otherwise-loopback, all-fake config), not the only one.
+ *
+ * EVERY CALL SITE ALSO EXCLUDES `NODE_ENV === 'test'` explicitly (`isLive && e.NODE_ENV !== 'test'`,
+ * never bare `isLive`) — not a carve-out, a non-issue: `NODE_ENV=test` already, unconditionally,
+ * refuses EVERY live provider a few lines above in `crossFieldChecks` (line ~514), so by the time
+ * either widened check below runs, `NODE_ENV==='test'` implies `liveProviderEntries(e).length===0`
+ * — `isLiveDeployment` can only still read `true` there via the non-loopback-`APP_BASE_URL` half,
+ * which is this codebase's own test harness's real, load-bearing fixture value
+ * (`https://app.swenlly.test`, needed for RFC 8058's one-click https requirement) and exposes
+ * nothing: no live provider can ever be reached under `NODE_ENV=test`, so there is no secret here
+ * worth protecting with a fail-fast in test runs.
+ */
+function isLiveDeployment(e: Env): boolean {
+  return liveProviderEntries(e).length > 0 || !isLoopbackUrl(e.APP_BASE_URL);
+}
+
+function crossFieldChecks(e: Env, raw: NodeJS.ProcessEnv | Record<string, unknown>): string[] {
+  const problems: string[] = [];
+
+  for (const [name, rule] of Object.entries(LIVE_CREDENTIALS)) {
+    if (!rule.when(e)) continue;
+    for (const key of rule.require) {
+      const v = e[key];
+      if (typeof v !== 'string' || v.trim() === '') {
+        problems.push(`${String(key)} must be set and non-empty when the ${name} provider is live`);
+      }
+    }
+  }
+
+  const live = liveProviderEntries(e);
+
+  if (e.NODE_ENV === 'test') {
+    for (const [k, v] of live) {
+      problems.push(`${k}=${v} is a LIVE provider and NODE_ENV=test: a test run must not be able to reach a provider (§7.4)`);
+    }
+  }
+
+  // RT2-09 (AI red team, pass 2, `docs/review/23-red-team-pass2.md`): `PROVIDER_SCENARIO` is a
+  // test affordance (§7.2) — round 1 rejected it only under `NODE_ENV=production`, so a live
+  // provider running under an unset or `development` NODE_ENV inherited it untouched.
+  // `composition.ts` explicitly blesses a MIXED topology ("a live Mailgun run can still use a
+  // fake Drive"), so a leftover scenario string alongside ANY live provider means real inbound
+  // mail, real file requests, or real sends running next to a lane that silently does not work.
+  // This check applies regardless of NODE_ENV — a scenario string has no legitimate reason to be
+  // set next to a live provider in ANY environment.
+  if (e.PROVIDER_SCENARIO && live.length > 0) {
+    problems.push(
+      `PROVIDER_SCENARIO=${JSON.stringify(e.PROVIDER_SCENARIO)} is set alongside a LIVE provider `
+      + `(${live.map(([k, v]) => `${k}=${v}`).join(', ')}) — a test affordance must never run `
+      + 'next to a live one, in any NODE_ENV (RT2-09)');
+  }
+
+  // RT2-09: liveness must be inferred from what the process is actually configured to TALK TO,
+  // not from a label the deployer may not have set. `NODE_ENV` defaults to `development`, which
+  // skips every check below gated on `NODE_ENV === 'production'` — including this file's own
+  // RT-01/C-1 authserv-id requirement and the two webhook path-secret checks. A config talking to
+  // a live provider, or serving a non-loopback `APP_BASE_URL`, is unambiguously NOT a laptop dev
+  // loop and must say so explicitly before it may boot.
+  const rawNodeEnv = (raw as Record<string, unknown>).NODE_ENV;
+  const nodeEnvUnset = rawNodeEnv === undefined || rawNodeEnv === null || String(rawNodeEnv).trim() === '';
+  // Code-review-2 must-fix 1: the SAME predicate `isLiveDeployment` names, reused below to widen
+  // every `NODE_ENV === 'production'`-gated hardening check to fire on liveness too.
+  const isLive = live.length > 0 || !isLoopbackUrl(e.APP_BASE_URL);
+  if (nodeEnvUnset && isLive) {
+    const why = live.length > 0
+      ? `a LIVE provider (${live.map(([k, v]) => `${k}=${v}`).join(', ')})`
+      : `a non-loopback APP_BASE_URL (${e.APP_BASE_URL})`;
+    problems.push(
+      `NODE_ENV is not set, and this config is configured to talk to something real: ${why}. `
+      + 'NODE_ENV must be set explicitly (development/test/production) before this process may '
+      + 'boot (RT2-09) — every production guard in this file (PROVIDER_SCENARIO, SESSION_SECRET, '
+      + 'the webhook path secrets, MAILGUN_INBOUND_AUTHSERV_ID) is gated on it, and a silent '
+      + 'default skips all of them at once');
+  }
+
+  if (e.NODE_ENV === 'production') {
+    if (e.PROVIDER_SCENARIO) problems.push('PROVIDER_SCENARIO is a test affordance and is rejected in production (§7.2)');
+  }
+
+  // AppSec H-1 (`docs/review/32-appsec-drive.md`), security review #9: the Drive-connect
+  // test/dev endpoint overrides used to be rejected only under `e.NODE_ENV === 'production'` —
+  // the SAME class of gap Code-review-2 must-fix 1 / RT2-09 already fixed for SESSION_SECRET and
+  // both webhook path secrets a few lines below, left un-widened here even though this block's
+  // own original comment claimed parity with those. Verified exploit: NODE_ENV=development (set
+  // explicitly, not left unset — `nodeEnvUnset` above doesn't catch this), a real public
+  // APP_BASE_URL, GOOGLE_CONNECT_ENABLED=true, and all five override keys pointed at an
+  // attacker's host — the process booted, and every connected customer's live Drive Bearer token
+  // plus the OAuth client secret/authorization code/PKCE verifier would have gone straight to
+  // that host. Widened to the SAME `isLive` idiom as every sibling hardening check in this file:
+  // fires whenever the deployment is live (any live provider, or a non-loopback APP_BASE_URL),
+  // in addition to the explicit `NODE_ENV==='production'` case, excluding `NODE_ENV==='test'`
+  // for the same reason `isLiveDeployment`'s doc comment gives for every other call site (this
+  // codebase's own test harness/`boot-check-drive.ts` legitimately point these overrides at the
+  // fake Google server under NODE_ENV=test, and no live provider can coexist with NODE_ENV=test
+  // by the time this line runs).
+  if (e.NODE_ENV === 'production' || (isLive && e.NODE_ENV !== 'test')) {
+    for (const key of [
+      'GOOGLE_OAUTH_AUTHORIZE_URL', 'GOOGLE_OAUTH_TOKEN_URL', 'GOOGLE_OAUTH_REVOKE_URL',
+      'GDRIVE_BASE_URL', 'GDRIVE_UPLOAD_URL',
+    ] as const) {
+      if (e[key]) {
+        problems.push(`${key} is a test/dev affordance and is rejected on a live deployment `
+          + '(architecture §6.1, AppSec H-1: NODE_ENV=production, a live provider, or a '
+          + 'non-loopback APP_BASE_URL, excluding NODE_ENV=test)');
+      }
+    }
+  }
+
+  // architecture §1.5: a real https redirect_uri is required whenever the Google OAuth round trip
+  // actually crosses the public internet — Google's own OAuth rules permit plain http ONLY for the
+  // loopback form, and a customer's browser round-tripping an authorization code over plain http
+  // on a publicly reachable origin is a live credential leaking in the clear. Widened past the bare
+  // `NODE_ENV === 'production'` literal (same H-1 class of gap: an explicit NODE_ENV=development
+  // sailed straight past it) to also fire on a non-loopback APP_BASE_URL. Deliberately narrower
+  // than the bare `isLive` idiom used elsewhere in this file: `isLive` also trips when some OTHER
+  // provider (e.g. Mailgun) is live while APP_BASE_URL is still loopback — a blessed mixed
+  // topology (`composition.ts`: "a live Mailgun run can still use a fake Drive") for a developer
+  // doing a real loopback OAuth round trip locally, where Google's own rules require plain http,
+  // not https. Gating on "is this redirect_uri actually public" rather than "is anything at all
+  // live" avoids failing that legitimate loopback case while still closing the same clear-text
+  // leak on any real public origin, in any NODE_ENV except test.
+  if (e.GOOGLE_CONNECT_ENABLED
+    && (e.NODE_ENV === 'production' || (!isLoopbackUrl(e.APP_BASE_URL) && e.NODE_ENV !== 'test'))
+    && !e.APP_BASE_URL.startsWith('https://')) {
+    problems.push(
+      'APP_BASE_URL must be https:// when GOOGLE_CONNECT_ENABLED=true on a live deployment '
+      + '(architecture §1.5: NODE_ENV=production or a non-loopback APP_BASE_URL, excluding '
+      + `NODE_ENV=test) — got ${JSON.stringify(e.APP_BASE_URL)}`);
+  }
+
+  // architecture §2.2: TOKEN_KEK, when set, must decode to exactly 32 bytes — checked regardless
+  // of GOOGLE_CONNECT_ENABLED so a malformed key is caught the moment it is typed, not only once
+  // the flag is flipped on.
+  if (e.TOKEN_KEK !== undefined) {
+    let decodedLength = -1;
+    try { decodedLength = Buffer.from(e.TOKEN_KEK, 'base64').length; } catch { /* falls through */ }
+    if (decodedLength !== 32) {
+      problems.push(`TOKEN_KEK must be base64 for exactly 32 bytes (got ${decodedLength} byte(s) decoded)`);
+    }
+  }
+
+  // Code-review-2 must-fix 1 (`docs/review/26-code-review-2.md`): every check below USED to be
+  // gated on `e.NODE_ENV === 'production'` alone, which a deployer can sail straight past by
+  // setting NODE_ENV=development EXPLICITLY (not merely leaving it unset — `nodeEnvUnset` above
+  // already covers that case) while wiring in a live provider and a real APP_BASE_URL. Gated on
+  // `isLive` (OR'd with the explicit `production` check, so an operator who does set it keeps the
+  // same protection even on an otherwise-loopback/all-fake config), EXCLUDING `NODE_ENV==='test'`
+  // — see `isLiveDeployment`'s doc comment for why that exclusion costs nothing (a live provider
+  // and `NODE_ENV=test` cannot coexist by the time this line runs) and is required (this
+  // codebase's own test harness uses a non-loopback `APP_BASE_URL` fixture under `NODE_ENV=test`
+  // in every acceptance test).
+  if (e.NODE_ENV === 'production' || (isLive && e.NODE_ENV !== 'test')) {
+    if (e.SESSION_SECRET.startsWith('development-')) {
+      problems.push('SESSION_SECRET must be set: this config is live (NODE_ENV=production, a live '
+        + 'provider, or a non-loopback APP_BASE_URL) and must not boot with the default signing secret');
+    }
+    if (e.INBOUND_WEBHOOK_PATH_SECRET === 'dev-inbound-hook') {
+      problems.push('INBOUND_WEBHOOK_PATH_SECRET must be set to a 32-byte random value: this config '
+        + 'is live (§6.1 step 7) and must not boot with the default webhook path secret');
+    }
+    if (e.DELIVERY_WEBHOOK_PATH_SECRET === 'dev-delivery-hook') {
+      problems.push('DELIVERY_WEBHOOK_PATH_SECRET must be set to a 32-byte random value: this config '
+        + 'is live and must not boot with the default webhook path secret');
+    }
+    // AppSec M-2: deliberately NOT a fail-fast `problems.push` here. `TRUST_PROXY=true` is
+    // correct in production behind a header-overwriting LB/CDN and wrong directly exposed —
+    // this process cannot tell those two topologies apart from inside itself, so the honest
+    // fail-fast contract (refuse a state we can PROVE is wrong) does not apply. What IS
+    // documented, here and on `TRUST_PROXY`'s schema entry above: `TRUST_PROXY` defaults to
+    // false, so the unsafe case is "silently vulnerable to a spoofed X-Forwarded-For" only if a
+    // deployer flips it on without actually being behind such a proxy — the platform/devops
+    // runbook, not this schema, is where that topology fact has to be verified once and stated.
+    // RT-01 amendment: `MAILGUN_INBOUND_AUTHSERV_ID` carries a schema default ('mx.mailgun.org')
+    // for dev/test convenience, which means the LIVE_CREDENTIALS check above can never observe
+    // it as "missing" — the whole point of §6.2's authserv-id rule is decided by a value nobody
+    // was ever forced to confirm. Require it to be present in the RAW env whenever this config is
+    // live, regardless of the default: an operator must type it, not inherit it silently.
+    if (e.PROVIDER_INBOUND === 'mailgun') {
+      const rawValue = (raw as Record<string, unknown>).MAILGUN_INBOUND_AUTHSERV_ID;
+      if (rawValue === undefined || rawValue === null || String(rawValue).trim() === '') {
+        problems.push(
+          'MAILGUN_INBOUND_AUTHSERV_ID must be explicitly set: this config is live (§6.2 amendment) '
+          + 'and a silently-defaulted authserv-id is a guessable value, not a configured one');
+      }
+    }
+  }
+
+  // S-3: a webhook a receiver cannot verify the signature of is not a signed webhook — the same
+  // "a live mode without its credential is a silent no-op" rule as LIVE_CREDENTIALS above, applied
+  // to an optional feature rather than a provider mode.
+  if (e.OPERATOR_ALERT_WEBHOOK_URL && !e.OPERATOR_ALERT_WEBHOOK_SECRET) {
+    problems.push(
+      'OPERATOR_ALERT_WEBHOOK_SECRET must be set when OPERATOR_ALERT_WEBHOOK_URL is set — an '
+      + 'unsigned operator-alert webhook cannot be verified by its receiver');
+  }
+
+  // Critic final pass, S-3 gap 1 (`docs/review/29-critic-final.md`): "the same build turned an
+  // unverified assumption into a fail-closed interlock [C-1] and left the paging path — the
+  // control S-3 exists to create — as a log line." With ANY live provider wired, an anomaly (a
+  // quarantine flood, the C-1 interlock left off, a dead delivery lane, a reaped job, a failed DB
+  // health check) can be real customer impact TODAY, and `productionWarnings`' warning below is
+  // only ever read by a human who is already looking at boot logs — exactly the silent-failure
+  // shape S-3 was raised against. Fail fast instead, same class of check as `LIVE_CREDENTIALS`
+  // above: a live mode without the config it needs to matter is refused, not logged.
+  //
+  // Deliberately narrower than `isLiveDeployment` (which also trips on a non-loopback
+  // `APP_BASE_URL` with every provider still fake): a fakes-only deployment reachable at a public
+  // origin has no live provider that could itself misbehave, so there is nothing yet for an
+  // operator alert to be paged ABOUT beyond the generic dashboard anomalies already visible in
+  // the product — `productionWarnings` keeps warning (not failing) for that case, unchanged.
+  if (live.length > 0 && !e.OPERATOR_ALERT_EMAIL && !e.OPERATOR_ALERT_WEBHOOK_URL) {
+    problems.push(
+      'OPERATOR_ALERT_EMAIL or OPERATOR_ALERT_WEBHOOK_URL must be set: a live provider is '
+      + `configured (${live.map(([k, v]) => `${k}=${v}`).join(', ')}) and an anomaly on it (a `
+      + 'quarantine flood, the C-1 auth interlock left off, a dead delivery lane, a reaped job, a '
+      + 'failed DB health check) must page someone, not only be logged (S-3, '
+      + 'docs/review/29-critic-final.md gap 1)');
+  }
+
+  if (e.INBOUND_SIGNATURE_MAX_SKEW_SECONDS > 900) {
+    problems.push('INBOUND_SIGNATURE_MAX_SKEW_SECONDS above 900 widens the replay window beyond what §6.1 accepts');
+  }
+
+  // RT-08: the two windows must never be sized to ABUT (the old 600s = 2x300s was exact, leaving
+  // zero margin). Require real headroom, not just "not equal".
+  if (e.WEBHOOK_NONCE_RETENTION_SECONDS <= e.INBOUND_SIGNATURE_MAX_SKEW_SECONDS) {
+    problems.push(
+      'WEBHOOK_NONCE_RETENTION_SECONDS must be strictly greater than INBOUND_SIGNATURE_MAX_SKEW_SECONDS (RT-08) — '
+      + 'a nonce that can expire before its own signature does re-opens the replay window');
+  }
+
+  return problems;
+}
+
+const orNull = (v: string | undefined): string | null => (v && v.trim() !== '' ? v.trim() : null);
+
+export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): Config {
+  const parsed = envSchema.safeParse(raw);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`);
+    throw new ConfigError(`invalid configuration:\n  - ${issues.join('\n  - ')}`, { issues });
+  }
+  const e = parsed.data;
+
+  const problems = crossFieldChecks(e, raw);
+  if (problems.length > 0) {
+    throw new ConfigError(`invalid configuration:\n  - ${problems.join('\n  - ')}`, { issues: problems });
+  }
+
+  return Object.freeze({
+    warnings: Object.freeze(productionWarnings(e)),
+    env: e.NODE_ENV,
+    role: e.ROLE,
+    port: e.PORT,
+    logLevel: e.LOG_LEVEL,
+    appBaseUrl: e.APP_BASE_URL,
+    platformMailDomain: e.PLATFORM_MAIL_DOMAIN,
+    trustProxy: e.TRUST_PROXY,
+    db: {
+      appUrl: e.DATABASE_URL, systemUrl: e.DATABASE_SYSTEM_URL, ownerUrl: orNull(e.DATABASE_OWNER_URL),
+      secretsUrl: orNull(e.DATABASE_SECRETS_URL),
+    },
+    providers: {
+      inbound: e.PROVIDER_INBOUND, outbound: e.PROVIDER_OUTBOUND,
+      privateShare: e.PROVIDER_PRIVATE_SHARE, publicLink: e.PROVIDER_PUBLIC_LINK,
+      blob: e.PROVIDER_BLOB, scenario: orNull(e.PROVIDER_SCENARIO),
+    },
+    inbound: {
+      authservId: e.MAILGUN_INBOUND_AUTHSERV_ID,
+      signingKey: orNull(e.MAILGUN_WEBHOOK_SIGNING_KEY),
+      webhookPathSecret: e.INBOUND_WEBHOOK_PATH_SECRET,
+      maxSkewSeconds: e.INBOUND_SIGNATURE_MAX_SKEW_SECONDS,
+      maxBodyBytes: e.INBOUND_MAX_BODY_BYTES,
+      webhookNonceRetentionSeconds: e.WEBHOOK_NONCE_RETENTION_SECONDS,
+      authresultsVerified: e.INBOUND_AUTHRESULTS_VERIFIED,
+    },
+    outbound: { brevoApiKey: orNull(e.BREVO_API_KEY), brevoWebhookToken: orNull(e.BREVO_WEBHOOK_TOKEN) },
+    google: {
+      clientId: orNull(e.GOOGLE_OAUTH_CLIENT_ID), clientSecret: orNull(e.GOOGLE_OAUTH_CLIENT_SECRET),
+      refreshToken: orNull(e.GOOGLE_OAUTH_REFRESH_TOKEN), rootFolderId: orNull(e.GOOGLE_DRIVE_ROOT_FOLDER_ID),
+    },
+    zoho: {
+      clientId: orNull(e.ZOHO_CLIENT_ID), clientSecret: orNull(e.ZOHO_CLIENT_SECRET),
+      refreshToken: orNull(e.ZOHO_REFRESH_TOKEN), teamFolderId: orNull(e.ZOHO_TEAM_FOLDER_ID),
+    },
+    driveConnect: {
+      enabled: e.GOOGLE_CONNECT_ENABLED,
+      tokenKek: orNull(e.TOKEN_KEK),
+      kmsProvider: e.PROVIDER_KMS,
+      stateTtlSeconds: e.OAUTH_STATE_TTL_SECONDS,
+      pkceSecret: e.OAUTH_PKCE_SECRET && e.OAUTH_PKCE_SECRET.trim() !== '' ? e.OAUTH_PKCE_SECRET : e.SESSION_SECRET,
+      // architecture §1.5: computed ONCE, here — never assembled at the call site. https base URL
+      // (production/staging/test, per that section's table) gets the ordinary form; a plain-http
+      // base URL (local development only) gets Google's required LITERAL 127.0.0.1 loopback form.
+      redirectUri: e.APP_BASE_URL.startsWith('https://')
+        ? `${e.APP_BASE_URL}/api/integrations/drive/callback`
+        : `http://127.0.0.1:${e.PORT}/api/integrations/drive/callback`,
+      oauth: {
+        authorizeUrl: orNull(e.GOOGLE_OAUTH_AUTHORIZE_URL) ?? 'https://accounts.google.com/o/oauth2/v2/auth',
+        tokenUrl: orNull(e.GOOGLE_OAUTH_TOKEN_URL) ?? 'https://oauth2.googleapis.com/token',
+        revokeUrl: orNull(e.GOOGLE_OAUTH_REVOKE_URL) ?? 'https://oauth2.googleapis.com/revoke',
+      },
+      gdrive: { baseUrl: orNull(e.GDRIVE_BASE_URL), uploadUrl: orNull(e.GDRIVE_UPLOAD_URL) },
+    },
+    sessionSecret: e.SESSION_SECRET,
+    lanes: {
+      publicLink: e.LANE_PUBLIC_LINK_ENABLED,
+      privateShare: e.LANE_PRIVATE_SHARE_ENABLED,
+      attachment: e.LANE_ATTACHMENT_ENABLED,
+    },
+    limits: {
+      attachmentMaxBytes: e.ATTACHMENT_MAX_BYTES,
+      shareSoftThreshold: e.SHARE_SOFT_THRESHOLD,
+      sharePacePerMinute: e.SHARE_PACE_PER_MINUTE,
+      pendingSubscriberTtlDays: e.PENDING_SUBSCRIBER_TTL_DAYS,
+      rawInboundTtlDays: e.RAW_INBOUND_TTL_DAYS,
+      outboundSendsTtlDays: e.OUTBOUND_SENDS_TTL_DAYS,
+      consentRetentionYears: e.CONSENT_EVIDENCE_RETENTION_YEARS,
+      jobsTtlDays: e.JOBS_TTL_DAYS,
+      rateCountersTtlHours: e.RATE_COUNTERS_TTL_HOURS,
+      uploadQuotaBytesPerTenant: e.UPLOAD_QUOTA_BYTES_PER_TENANT,
+      uploadMaxFilesPerTenant: e.UPLOAD_MAX_FILES_PER_TENANT,
+    },
+    rate: {
+      windowSeconds: e.RATE_WINDOW_SECONDS,
+      sender: e.RATE_LIMIT_SENDER,
+      tenant: e.RATE_LIMIT_TENANT,
+      file: e.RATE_LIMIT_FILE,
+      senderTenant: e.RATE_LIMIT_SENDER_TENANT,
+      platform: e.RATE_LIMIT_PLATFORM,
+      domainTenant: e.RATE_LIMIT_DOMAIN_TENANT,
+      quarantineAuditCeiling: e.QUARANTINE_AUDIT_CEILING,
+      preauthDomainPerHour: e.RATE_PREAUTH_DOMAIN_PER_HOUR,
+    },
+    blobFsRoot: e.BLOB_FS_ROOT,
+    blobS3: {
+      endpoint: orNull(e.BLOB_S3_ENDPOINT), region: orNull(e.BLOB_S3_REGION), bucket: orNull(e.BLOB_S3_BUCKET),
+      accessKeyId: orNull(e.BLOB_S3_ACCESS_KEY_ID), secretAccessKey: orNull(e.BLOB_S3_SECRET_ACCESS_KEY),
+      forcePathStyle: e.BLOB_S3_FORCE_PATH_STYLE,
+    },
+    worker: {
+      batchSize: e.WORKER_BATCH_SIZE, idleMs: e.WORKER_IDLE_MS, staleAfterMs: e.JOB_STALE_AFTER_MS,
+      purgeIntervalMs: e.PURGE_INTERVAL_MS, digestCheckIntervalMs: e.DIGEST_CHECK_INTERVAL_MS,
+      livenessFilePath: e.WORKER_LIVENESS_FILE_PATH,
+    },
+    broadcast: {
+      dailyCap: e.BROADCAST_DAILY_CAP,
+      windowStartHour: e.BROADCAST_WINDOW_START_HOUR,
+      sendBatch: e.BROADCAST_SEND_BATCH,
+      cancelWindowSeconds: e.BROADCAST_CANCEL_WINDOW_SECONDS,
+      staleSendingMinutes: e.BROADCAST_STALE_SENDING_MINUTES,
+      maxSendAttempts: e.BROADCAST_MAX_SEND_ATTEMPTS,
+      linkAllowlist: Object.freeze(
+        e.BROADCAST_LINK_ALLOWLIST.split(',').map((d) => d.trim().toLowerCase()).filter(Boolean)),
+      bounceSuppressionDays: e.BOUNCE_SUPPRESSION_DAYS,
+    },
+    delivery: { webhookPathSecret: e.DELIVERY_WEBHOOK_PATH_SECRET },
+    canary: {
+      intervalMs: e.CANARY_INTERVAL_MS,
+      recipientEmail: e.CANARY_RECIPIENT_EMAIL,
+      fetchProxyUrl: orNull(e.CANARY_FETCH_PROXY_URL),
+      throughputFloorKBps: e.CANARY_THROUGHPUT_FLOOR_KBPS,
+      fetchAllowedHosts: Object.freeze(
+        e.CANARY_FETCH_ALLOWED_HOSTS.split(',').map((h) => h.trim()).filter((h) => h.length > 0)),
+    },
+    alerts: {
+      operatorEmail: orNull(e.OPERATOR_ALERT_EMAIL),
+      webhookUrl: orNull(e.OPERATOR_ALERT_WEBHOOK_URL),
+      webhookSecret: orNull(e.OPERATOR_ALERT_WEBHOOK_SECRET),
+      quarantineRateThreshold: e.ALERT_QUARANTINE_RATE_THRESHOLD,
+      preauthVolumeThreshold: e.ALERT_PREAUTH_VOLUME_THRESHOLD,
+      windowSeconds: e.ALERT_WINDOW_SECONDS,
+    },
+  });
+}
+
+/** Boot entry point. The only call site is `main.ts`. */
+export const loadConfig = (): Config => parseConfig(process.env);

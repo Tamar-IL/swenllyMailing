@@ -89,7 +89,8 @@ explain to a non-technical owner and avoids locking safety features behind a pay
 - **Trial = Basic's list size** (founder 2026-10-25: 500 subscribers for a 30-day trial), so a
   trial customer can grow the same list they'd keep on Basic and upgrade without losing anyone.
 - **Own Google Drive connection** (the opt-in tier already built on the build branch, decision
-  FD-1) is **included on every plan** — consistent with "tiers differ only by limits." Files
+  FD-1) is **included on every plan, including the trial** — **founder decision 2026-10-25** —
+  consistent with "tiers differ only by limits." Files
   stored on the customer's own Drive do **not** count toward Swenlly storage. When a full or
   revoked customer Drive falls back to the central account (founder question F8), the fallback
   copies **do** count toward the plan's storage limit — proposed answer to F8, see §11 Q8.
@@ -234,11 +235,16 @@ connection. Required design:
 
 ### 7.1 Provider boundary
 - A `PaymentProvider` interface (create customer, tokenize via hosted page, charge token,
-  refund, issue tax document, parse + verify webhook). The concrete adapter is chosen by the §10
-  spike; candidates to evaluate are Israeli PSPs with **recurring-charge tokenization and
-  built-in tax-invoice issuance** (e.g. Cardcom, Tranzila, Grow/Meshulam, PayPlus). Do not
-  assume Stripe — verify whether it onboards Israeli-registered businesses before considering
-  it. No provider-specific types leak past the adapter.
+  refund, issue tax document, parse + verify webhook). No provider-specific types leak past the
+  adapter.
+- **Provider: upay** — **founder decision 2026-10-25.** API reference:
+  `https://upay-api-en.readme.io/llms.txt`. The first concrete adapter is `UpayPaymentProvider`.
+  Before it is built, the §10 checks still apply to upay: its hosted payment page must pass the
+  NetFree/Rimon filter test (AC-FP1), and the docs must confirm token-based recurring charges,
+  tax-invoice issuance, webhook/callback authenticity, a sandbox, and a phone/virtual-terminal
+  path. Any capability upay lacks is recorded here and filled on our side (e.g. a separate
+  invoicing service), not by changing the safety rules. The interface stays, so a second
+  provider can be added without touching billing logic.
 - **We own the subscription logic** (state machine, proration, quotas, dunning schedule) in our
   database; the provider only charges tokens and issues documents. Rationale: Israeli PSPs'
   native "recurring" features vary widely, and quota enforcement must sit next to the send path
@@ -401,9 +407,10 @@ reuse that word in code, tables, or UI copy:
 
 ## 10. P0 spikes (before building the billing adapter)
 
-1. **Filter spike for payment providers** — test 2–3 Israeli PSPs' hosted payment pages on the
-   founder's real NetFree and Rimon devices. Output: pass/fail table in `docs/research/`.
-2. **Provider capability check** for the finalists: token-based recurring charges via API,
+1. **Filter spike for upay** — test upay's hosted payment page on the founder's real NetFree and
+   Rimon devices. Output: pass/fail evidence in `docs/research/`. If it fails, raise it to the
+   founder before building (fallback: phone payment only, §6).
+2. **upay capability check** against its API docs: token-based recurring charges via API,
    automatic tax-invoice/receipt issuance (incl. Israel Invoices allocation-number support for
    B2B invoices above the legal threshold), signed webhooks, sandbox, virtual terminal, fees.
 3. **Sending-cost check** — the Brevo free tier (300/day platform-wide, `research/05 §4`) cannot
@@ -433,9 +440,9 @@ reuse that word in code, tables, or UI copy:
    distance-sale cancellation right? Which channels must be accepted (phone, email)? Is the
    "כן" confirmation allowed? The design supports both outcomes (§5.1). Legal input decides
    which one is configured.
-8. **Own-Drive fallback cost (build-branch F8).** Proposed: the own-Drive tier is included on
-   every plan, and central-account fallback copies count against plan storage (§4). Confirm, or
-   choose a cap / surcharge instead.
+8. **Own-Drive fallback cost (build-branch F8).** *Resolved in part (founder 2026-10-25):* the
+   own-Drive tier is included on every plan. Still open: whether central-account fallback copies
+   count against plan storage (proposed, §4), or are capped / surcharged instead.
 
 ---
 
@@ -448,7 +455,7 @@ The build branch already contains working limits and surfaces this PRD must reus
 | `UPLOAD_QUOTA_BYTES_PER_TENANT` (2 GiB) and `UPLOAD_MAX_FILES_PER_TENANT` (2,000) — global config, flagged as "raise per the founder's pricing model" | Becomes **per-plan** values read from `billing_plans`; the config values stay as the platform-wide ceiling. The 2 GiB default equals Trial/Basic storage. |
 | Per-tenant `daily_send_budget` + paced multi-day broadcasts (F6/E1) | Kept as the daily throttle; the monthly reservation sits on top of it (§5.3). |
 | Daily email digest (D9) | Carries billing lines (§6.2). |
-| Customer-connected Google Drive tier (FD-1), F8 open | Included on every plan; fallback storage counted (§4, §11 Q8). |
+| Customer-connected Google Drive tier (FD-1), F8 open | Included on every plan (founder decision); fallback storage counted, proposed (§4, §11 Q8). |
 | `audit_log` | Billing actions logged there (AC-A1). |
 | Founder question F5 (filtered buyer can't reach `app.swenlly.com`) | Same root problem as filter-proof billing; the PSP filter spike (§10) should run together with the `app.swenlly.com` whitelisting check. |
 

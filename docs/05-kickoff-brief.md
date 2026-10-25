@@ -37,7 +37,8 @@ inbound-email attack surface, critic).
 - **Business model (founder, 2026-10-25):** **subscription with monthly payment** — one flat
   monthly plan per customer, tiered by active subscribers / broadcast sends / storage, billed in
   ₪ (VAT-inclusive) through an Israeli payment provider with tokenized recurring charges and
-  emailed tax invoices. Spec + acceptance criteria: `docs/06-prd-subscription-billing.md`.
+  emailed tax invoices. **Payment provider: upay** (founder, 2026-10-25). Own Google Drive
+  connection is included on every plan. Spec + acceptance criteria: `docs/06-prd-subscription-billing.md`.
   Billing may never weaken a consent invariant (unsubscribe works in every billing state).
 
 ## Right-size the team
@@ -53,10 +54,10 @@ technical-writer. Deploy the ones each stage needs; state which and why.
 2. Confirm the Zoho WorkDrive API creates a public link on the founder's paid plan.
 3. Verify Google Drive visitor-sharing (no-Google-account open via email-OTP) on the chosen
    central account type; build reactive auto-duplication on the quota error.
-4. **Payment-provider filter spike:** confirm the chosen Israeli PSP's hosted payment page loads
-   and completes a test charge on a real NetFree and Rimon device (`docs/06-prd-subscription-billing.md §10`) — a provider
-   that fails is disqualified. Also budget the paid Brevo tier / SES: paid plans outgrow the
-   free 300/day on day one.
+4. **upay filter spike:** confirm upay's hosted payment page loads and completes a test charge
+   on a real NetFree and Rimon device (`docs/06-prd-subscription-billing.md §10`). If it fails,
+   raise it to the founder before building. Also budget the paid Brevo tier / SES: paid plans
+   outgrow the free 300/day on day one.
 
 ## How to work
 Plan your own sprints. Build one phase at a time; a phase is not "done" until you have actually

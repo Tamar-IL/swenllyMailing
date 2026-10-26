@@ -279,7 +279,7 @@ produced) and the harness provisioned one fix-round worktree from the docs-only 
 reviewer worktrees are now created by the orchestrator from the build branch. **Next:** QA follow-up
 (fresh) and a targeted red-team re-check of "every clearer of degraded".
 
-## 2026-10-25 — Subscription billing (monthly plans), phase 1. **unit 485 · db 229 · ac 520/520 · web 206 · 53 migrations · typecheck clean · boot-check web+worker green.**
+## 2026-10-25 — Subscription billing (monthly plans), phase 1. **unit 487 · db 229 · ac 492/492 · web 206 · 53 migrations · typecheck clean · boot-check web+worker green.**
 Founder: "a subscription model with monthly payment"; 30-day / 500-subscriber trial; own Drive on
 every plan; UPAY (upay.co.il) as the provider. Built per `docs/06-prd-subscription-billing.md` §13:
 plans + per-tenant account (trigger), the send-gate reservation, plan storage, renewal/dunning

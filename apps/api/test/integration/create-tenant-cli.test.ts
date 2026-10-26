@@ -36,6 +36,9 @@ function liveProviderEnv(overrides: Record<string, string> = {}): NodeJS.Process
     DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
     OPERATOR_ALERT_EMAIL: 'ops@swenlly.example',
     PLATFORM_MAIL_DOMAIN: 'mg.swenlly.com',
+    // A live production config must state its billing decision (config.ts refuses billing ON with
+    // the fake payment provider); this suite is about --database, not billing.
+    BILLING_ENABLED: 'false',
     ...overrides,
   };
 }

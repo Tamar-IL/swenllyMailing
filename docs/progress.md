@@ -278,3 +278,14 @@ fails without it. Process: the spend-limit restart destroyed the QA follow-up's 
 produced) and the harness provisioned one fix-round worktree from the docs-only default branch; both
 reviewer worktrees are now created by the orchestrator from the build branch. **Next:** QA follow-up
 (fresh) and a targeted red-team re-check of "every clearer of degraded".
+
+## 2026-10-25 — Subscription billing (monthly plans), phase 1. **unit 485 · db 229 · ac 520/520 · web 206 · 53 migrations · typecheck clean · boot-check web+worker green.**
+Founder: "a subscription model with monthly payment"; 30-day / 500-subscriber trial; own Drive on
+every plan; UPAY (upay.co.il) as the provider. Built per `docs/06-prd-subscription-billing.md` §13:
+plans + per-tenant account (trigger), the send-gate reservation, plan storage, renewal/dunning
+scheduler, pay-now, cancel, `GET /api/billing`, operator CLI. Gates: critic on the PRD; code review
+(M1 lost-payment key, M2 PAST_DUE cancel, M3 stale result) and AppSec (H1 tenant role could rewrite
+its own billing, M1 card guard) — all fixed with regressions in `BILL-R`. **Blocked:** the UPAY
+adapter needs UPAY's developer docs (the readme.io link was a different, crypto company). **Next:**
+UPAY docs → adapter + filter spike; design gate for the billing screen; billing emails.
+

@@ -439,6 +439,12 @@ export const composer = {
     labelling_incomplete:
       'חסרים פרטי הזיהוי הנדרשים על פי חוק (סימון פרסומת, זהות השולח או הוראת הסרה). '
       + 'השלימו אותם בהגדרות ונסו שוב.',
+    // Subscription billing (§5.2–§5.4). Plain words, no vendor names; never "מנוי" for the plan —
+    // "מנויים" already means list subscribers on this dashboard (§7.2).
+    billing_inactive: 'השליחה מושהית עד להסדרת התשלום על המסלול. לאחר התשלום אפשר לשלוח מיד.',
+    trial_review_pending: 'הדיוור הראשון בתקופת הניסיון ממתין לאישור צוות Swenlly. נעדכן אתכם במייל.',
+    subscriber_limit_exceeded: 'מספר המנויים ברשימה עבר את מגבלת המסלול. שדרגו מסלול כדי להמשיך לשלוח.',
+    send_quota_exceeded: 'לדיוור הזה אין מספיק שליחות שנותרו החודש במסלול. שדרגו מסלול או המתינו לחידוש החודשי.',
   } as Record<string, string>,
 } as const;
 

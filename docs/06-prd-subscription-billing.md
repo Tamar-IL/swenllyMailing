@@ -123,13 +123,16 @@ Every state has an entry edge, an exit edge, and a data-retention end.
    │                                                           ├─(pay / card updated)──▶ ACTIVE
    │                                                           └─(30 days suspended)───▶ CANCELED
    └─(owner cancels; also from PAST_DUE)──▶ ACTIVE/PAST_DUE + cancel_at_period_end flag
-                                              └─(period end)──────────────────────────▶ CANCELED
+                                              └─(period end / PAST_DUE: grace end)────▶ CANCELED
 
  CANCELED ──(reactivate + pay within 90 days)──▶ ACTIVE (data restored)
      └─(90 days)──▶ PURGED (only the minimal compliance record of §8 remains)
 ```
 - **PAST_DUE grace:** 7 days. Retries run on days 1, 3, 5, and 7 after the failed renewal
-  (day 0 = the renewal date), each followed by a dunning email. A failed retry on day 7 moves the
+  (day 0 = the moment the renewal was declined — not the period start, so a renewal that ran late
+  after an outage still gets the full grace), each followed by a dunning email. Canceling while
+  PAST_DUE stops the retries and keeps access until the day-7 point, then CANCELED. A "pay now"
+  while PAST_DUE is itself a dunning attempt (a decline counts). A failed retry on day 7 moves the
   account to SUSPENDED.
 - **Paying is always possible when payment is owed.** In PAST_DUE, SUSPENDED, and TRIAL_EXPIRED
   the owner can enter a new card on the provider's hosted page (self-serve), or the operator can
@@ -192,7 +195,9 @@ feature.
   unchanged — the trial is the most likely abuse vector (throwaway accounts blasting from our
   shared domain), so trial sends are additionally capped at **500 per day** (one full-list
   broadcast a day at most) and the first broadcast of every trial account is **held for
-  operator review** before sending (sending-reputation protection for all tenants).
+  operator review** before sending (sending-reputation protection for all tenants). *As built:*
+  the review is per ACCOUNT — a trial account's broadcasts are refused (`trial_review_pending`)
+  until an operator approves it (`scripts/billing.ts approve-trial`); self-tests are exempt.
 - One trial per verified owner email / phone. Reminder emails on **day 23 and day 27** (7 and 3
   days before the trial ends), plus a line in the daily digest during the last week.
 
@@ -237,8 +242,15 @@ connection. Required design:
 - A `PaymentProvider` interface (create customer, tokenize via hosted page, charge token,
   refund, issue tax document, parse + verify webhook). No provider-specific types leak past the
   adapter.
-- **Provider: upay** — **founder decision 2026-10-25.** API reference:
-  `https://upay-api-en.readme.io/llms.txt`. The first concrete adapter is `UpayPaymentProvider`.
+- **Provider: UPAY (upay.co.il), the Israeli card-clearing company** — **founder decision
+  2026-10-25**. **Correction (2026-10-25):** the link first given,
+  `https://upay-api-en.readme.io/llms.txt`, documents a *different* company's API — a crypto (USDT)
+  acquiring, wallet and card-issuing platform with no ₪ card charging, no saved-card recurring
+  charge and no Israeli tax invoices. It is not usable here. UPAY (upay.co.il) does not publish its
+  developer API; its marketing pages describe saved-card recurring charges (הוראת קבע / tokenization)
+  and an API connection. **Its developer documentation and a test account must be obtained from
+  UPAY directly** before the adapter (`UpayPaymentProvider`) can be built; until then
+  `PAYMENT_PROVIDER=upay` refuses to boot rather than pretend to charge.
   Before it is built, the §10 checks still apply to upay: its hosted payment page must pass the
   NetFree/Rimon filter test (AC-FP1), and the docs must confirm token-based recurring charges,
   tax-invoice issuance, webhook/callback authenticity, a sandbox, and a phone/virtual-terminal
@@ -462,3 +474,40 @@ The build branch already contains working limits and surfaces this PRD must reus
 **Merge note (checked with `git merge-tree`, 2026-10-25).** This branch merges into the build
 branch cleanly except `docs/lessons.md`, where both branches append rows to the same table —
 keep both sets of rows.
+
+---
+
+## 13. Implementation status (build branch, 2026-10-25)
+
+**Built and tested** (`db/migrations/0300_billing.sql`, `apps/api/src/domain/billing/`, tests
+`test/unit/billing.test.ts`, `test/acceptance/BILL-{Q,C,D,R}*.test.ts`):
+- Plans as a versioned, append-only catalog (trial / basic / business / pro, §4 numbers);
+  one billing account per tenant opened by a DB trigger (AC-P1, AC-P2); VAT split in integer
+  agorot (AC-P3).
+- Send gate: billing state, trial review, subscriber cap + 10% soft overage, and an all-or-nothing
+  period-quota **reservation** under a per-tenant lock (AC-Q1, Q2, Q4, Q6, Q8, L2, T2); consent and
+  transactional mail can never be metered or blocked (AC-Q3); trial 500/day feeds pacing (AC-T1).
+- Uploads: plan storage limit; no new uploads in SUSPENDED / TRIAL_EXPIRED / CANCELED (AC-Q7).
+- Renewal scheduler + `billing_renew` job: idempotent charges keyed on intent + card (AC-C2),
+  dunning d1/d3/d5/d7 → SUSPENDED → 30 d → CANCELED, trial expiry → 30 d → CANCELED (AC-L1, L5),
+  pay-now / reactivation (AC-L6), cancel at period end from the dashboard and operator (AC-X3, X5
+  cancel half), audit of every step (AC-A1).
+- `GET /api/billing` (AC-BD1/BD2) and `POST /api/billing/cancel`; Hebrew refusal copy in the
+  composer.
+- Operator CLI `scripts/billing.ts` (status, approve-trial, attach-payment for phone payments,
+  start-plan, cancel). Card data is refused in the domain (Luhn guard) and by a DB CHECK (§8).
+- Security: the tenant role can only READ billing; every entitlement and money write runs on the
+  system role; a settled charge is immutable. `BILLING_ENABLED` is one switch (default on);
+  production refuses billing-on with the fake provider, and `PAYMENT_PROVIDER=upay` refuses to
+  boot until the adapter exists.
+
+**Not built yet** (each needs an outside input or a design pass):
+- The **UPAY adapter**, hosted card page, webhooks, tax-invoice PDFs and the reconciliation job
+  (AC-C1, C3, C4, C5, FP1, FP3 live half) — blocked on UPAY's developer docs and test account.
+- Upgrade/downgrade with proration (AC-X1, X2), refunds/credits (AC-X5 refund half), plan-version
+  migration with notice (AC-P4), one-trial-per-owner (AC-T3).
+- Billing emails: dunning, trial reminders (AC-T4), 80/100% usage warnings (AC-Q5), digest lines
+  (§6.2), cancel by email (AC-X4).
+- The 90-day purge keeping the compliance record (AC-L4), "list closed" replies (AC-L3, L7).
+- The **billing screen** in the dashboard and the operator MRR view (AC-BD1 UI, BD2 operator) —
+  to go through the design gate first, per the kickoff brief's design bar.

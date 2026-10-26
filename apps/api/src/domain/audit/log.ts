@@ -116,7 +116,26 @@ export type AuditAction =
   | 'integration.token_rotated'
   | 'integration.revoked_by_provider'
   | 'integration.revoke_failed'
-  | 'integration.drive_degraded';
+  | 'integration.drive_degraded'
+  // Subscription billing (`docs/06-prd-subscription-billing.md`, AC-A1). Every state change, every
+  // charge attempt and every operator action on an account writes one of these. `detail` carries
+  // states, plan codes, agorot amounts and the provider's charge REFERENCE — never card data (§8).
+  | 'billing.trial_expired'
+  | 'billing.charge_succeeded'
+  | 'billing.charge_declined'
+  // A provider charge SUCCEEDED but the account moved before it could be applied (renewal.ts step 3).
+  // Money moved with no state change: reconciliation and support must act on this row.
+  | 'billing.charge_unapplied'
+  | 'billing.suspended'
+  | 'billing.canceled'
+  | 'billing.cancel_requested'
+  | 'billing.plan_started'
+  | 'billing.payment_method_attached'
+  | 'billing.sends_approved'
+  // The send gate refused a broadcast for a billing reason (§5.2/§5.3) — written even though
+  // nothing was sent, per this file's rule 1, under the same `broadcast.send_refused` decision
+  // shape as the lint refusals.
+  | 'billing.send_refused';
 
 export type AuditDecision = 'granted' | 'denied' | 'quarantined' | 'dropped' | 'accepted' | 'noop';
 

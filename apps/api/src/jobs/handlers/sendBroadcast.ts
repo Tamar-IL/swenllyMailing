@@ -45,6 +45,7 @@ import {
 } from '../../domain/broadcast/send.ts';
 import { resolveBroadcastPlaceholders } from '../../domain/broadcast/placeholders.ts';
 import { laneSettingsFor } from '../../domain/files/deliver.ts';
+import { planDailySendCap } from '../../domain/billing/entitlements.ts';
 import type { LaneRegistry } from '../../domain/delivery/lanes.ts';
 
 export type SendBroadcastDeps = {
@@ -131,7 +132,7 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
     const window = currentWindow(at, deps.pace.windowStartHour);
     const plan = await deps.db.withTenant(tenantId, async (tx) => planPace({
       at, startHour: deps.pace.windowStartHour,
-      tenantDailyBudget: await tenantDailyBudget(tx, tenantId),
+      tenantDailyBudget: await effectiveDailyBudget(tx, tenantId, deps),
       configDailyCap: deps.pace.configDailyCap,
       providerDailyBudget: capabilities.dailyBudget,
       // Counted across ALL of this tenant's broadcasts: the cap is the tenant's reputation
@@ -260,6 +261,17 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
     await reEnqueue(deps, tenantId, prepared.broadcast.id, deps.clock.now(),
       `send_broadcast:${prepared.broadcast.id}:remaining:${remainingNow}`);
   };
+}
+
+/**
+ * F6 + billing §5.4: the per-tenant daily cap planPace starts from. The plan's daily cap (the
+ * trial's 500/day) can only LOWER what support or the config default allows — never raise it.
+ */
+async function effectiveDailyBudget(tx: Tx, tenantId: string, deps: SendBroadcastDeps): Promise<number | null> {
+  const own = await tenantDailyBudget(tx, tenantId);
+  if (!deps.compose.billingEnabled) return own;
+  const planCap = await planDailySendCap(tx, tenantId);
+  return planCap === null ? own : Math.min(own ?? deps.pace.configDailyCap, planCap);
 }
 
 /** F6: the tenant's own cap, when support has set one. NULL means "use the config default". */

@@ -14,6 +14,11 @@ import { ConfigError } from '../../src/lib/errors.ts';
 const base = {
   DATABASE_URL: 'postgres://swenlly_app@localhost/swenlly',
   DATABASE_SYSTEM_URL: 'postgres://swenlly_system@localhost/swenlly',
+  // Subscription billing: a live deployment with BILLING_ENABLED=true (the default) and the fake
+  // payment provider is refused at boot (`config.ts`). The suites below test OTHER guards on live
+  // configs, so `base` states the billing decision explicitly; the billing guards themselves are
+  // tested in their own describe block at the bottom, from configs that do NOT inherit this.
+  BILLING_ENABLED: 'false',
 };
 
 describe('§7.2 config: fail fast', () => {
@@ -560,4 +565,51 @@ describe('N-6: isAnyProviderLive — the exact "is any provider live" definition
       assert.equal(isAnyProviderLive({ ...allFake, [field]: live }), true);
     });
   }
+});
+
+describe('subscription billing config (docs/06-prd-subscription-billing.md §7.1)', () => {
+  const dbOnly = {
+    DATABASE_URL: 'postgres://swenlly_app@localhost/swenlly',
+    DATABASE_SYSTEM_URL: 'postgres://swenlly_system@localhost/swenlly',
+  };
+
+  it('defaults to billing ON with the fake provider and an 18% VAT rate in development', () => {
+    const config = parseConfig({ ...dbOnly });
+    assert.equal(config.billing.enabled, true);
+    assert.equal(config.billing.paymentProvider, 'fake');
+    assert.equal(config.billing.vatRateBp, 1800);
+  });
+
+  it('refuses production with billing on and the FAKE provider — it would suspend accounts and charge nobody', () => {
+    assert.throws(
+      () => parseConfig({ ...dbOnly, NODE_ENV: 'production', APP_BASE_URL: 'https://app.swenlly.example' }),
+      (err: unknown) => {
+        assert.ok(err instanceof ConfigError);
+        assert.match(err.message, /BILLING_ENABLED=true with PAYMENT_PROVIDER=fake/);
+        return true;
+      });
+  });
+
+  it('refuses PAYMENT_PROVIDER=upay in every environment until the adapter exists — never a pretend charge', () => {
+    for (const NODE_ENV of ['development', 'test', 'production']) {
+      assert.throws(
+        () => parseConfig({ ...dbOnly, NODE_ENV, PAYMENT_PROVIDER: 'upay' }),
+        (err: unknown) => {
+          assert.ok(err instanceof ConfigError);
+          assert.match(err.message, /UPAY adapter is not built yet/);
+          return true;
+        }, `NODE_ENV=${NODE_ENV}`);
+    }
+  });
+
+  it('boots production with BILLING_ENABLED=false — the explicit "not billing yet" decision', () => {
+    const config = parseConfig({
+      ...dbOnly, NODE_ENV: 'production', APP_BASE_URL: 'https://app.swenlly.example',
+      SESSION_SECRET: 'a-real-32-byte-or-longer-secret-value',
+      INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment',
+      DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
+      BILLING_ENABLED: 'false',
+    });
+    assert.equal(config.billing.enabled, false);
+  });
 });

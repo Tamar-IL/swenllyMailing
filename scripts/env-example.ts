@@ -138,6 +138,11 @@ const ENTRIES: Entry[] = [
   { key: 'WORKER_LIVENESS_FILE_PATH', comment: 'should-fix 2 — touched on every completed tick; the Dockerfile healthcheck reads this for ROLE=worker, which has no HTTP listener to ask' },
   { key: 'DIGEST_CHECK_INTERVAL_MS', comment: 'D9 — how often the worker\'s own tick checks which tenants are due for today\'s owner digest' },
 
+  { key: 'BILLING_ENABLED', section: 'subscription billing (docs/06-prd-subscription-billing.md)', comment: 'the one billing switch: plan enforcement + quota + renewal charges. A live deployment with this on and PAYMENT_PROVIDER=fake refuses to boot' },
+  { key: 'PAYMENT_PROVIDER', comment: '§7.1 — `upay` is the chosen provider; its adapter is not built yet (refuses to boot) — use BILLING_ENABLED=false until it ships' },
+  { key: 'BILLING_VAT_RATE_BP', comment: '§4 — VAT in basis points (1800 = 18%); plan prices are VAT-inclusive and each charge stores its own split' },
+  { key: 'BILLING_CHECK_INTERVAL_MS', comment: 'how often the worker tick looks for accounts due a renewal, retry or state step; 0 = off' },
+
   { key: 'OUTBOUND_SENDS_TTL_DAYS', section: 'send-log retention', comment: 'E4 — the AC-S4 send-log evidence window; a row never purges while a live consent record for that address exists' },
   { key: 'JOBS_TTL_DAYS', section: 'jobs-table retention', comment: 'fix-round-4 follow-up — terminal (done/dead) job rows older than this purge; a window-* row is protected until its window can never be recomputed (migration 0100)' },
 

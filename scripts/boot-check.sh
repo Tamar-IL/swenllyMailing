@@ -58,6 +58,8 @@ url() { printf 'postgres://%s@/%s?host=%s&port=%s' "$1" "$2" "$PGHOST" "$PGPORT"
 # development SESSION_SECRET and refuses the default INBOUND and DELIVERY webhook path secrets,
 # so a boot that reaches "listening" has passed every fail-fast rule in §7.2. The providers stay
 # fake — the switches are independent, and nothing here should be able to send mail.
+# BILLING_ENABLED=false for the same reason: production refuses billing ON with the fake payment
+# provider (docs/06-prd-subscription-billing.md §7.1), and nothing here should be able to charge.
 start_server() {
   env -i \
     PATH="$PATH" HOME="$HOME" \
@@ -72,6 +74,7 @@ start_server() {
     SESSION_SECRET=boot-check-session-secret-not-a-real-one \
     INBOUND_WEBHOOK_PATH_SECRET=boot-check-inbound-path-secret \
     DELIVERY_WEBHOOK_PATH_SECRET=boot-check-delivery-path-secret \
+    BILLING_ENABLED=false \
     npx tsx "$ROOT/apps/api/src/main.ts" > "$LOG" 2>&1 &
   SERVER_PID=$!
 }
@@ -265,6 +268,7 @@ env -i \
   DELIVERY_WEBHOOK_PATH_SECRET=boot-check-delivery-path-secret \
   WORKER_LIVENESS_FILE_PATH="$LIVENESS_FILE" \
   PURGE_INTERVAL_MS=1000 \
+  BILLING_ENABLED=false \
   npx tsx "$ROOT/apps/api/src/main.ts" > "$WORKER_LOG" 2>&1 &
 SERVER_PID=$!   # so the script's own EXIT trap (stop_server) is still a fallback net
 

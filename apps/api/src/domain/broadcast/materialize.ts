@@ -116,6 +116,33 @@ export async function materializeRecipients(tx: Tx, input: MaterializeInput): Pr
 }
 
 /**
+ * How many recipients `materializeRecipients` WOULD insert for a real (non-self-test) broadcast
+ * right now — the number the billing send gate reserves against the monthly quota
+ * (`domain/billing/entitlements.ts`, §5.3). The WHERE clause is kept byte-identical to the one
+ * above (and so to migration 0192's trigger copy): a count that disagreed with the set actually
+ * materialized would reserve the wrong amount.
+ */
+export async function countSendable(tx: Tx, tenantId: string, at: Date): Promise<number> {
+  const r = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n
+       FROM subscribers s
+      WHERE s.tenant_id = $1
+        AND s.status = 'ACTIVE'
+        AND s.is_test = false
+        AND EXISTS (
+              SELECT 1 FROM consent_records c
+               WHERE c.tenant_id = s.tenant_id AND c.subscriber_id = s.id
+                 AND c.state = 'confirmed' AND c.revoked_at IS NULL
+                 AND c.trust_basis = 'dmarc_verified')
+        AND NOT EXISTS (
+              SELECT 1 FROM suppressions sup
+               WHERE sup.tenant_id = s.tenant_id AND sup.email = s.email
+                 AND (sup.permanent OR sup.expires_at > $2))`,
+    [tenantId, at]);
+  return Number(r.rows[0]?.n ?? '0');
+}
+
+/**
  * Who is on the list and NOT being addressed, by reason. UX §2.4's modal says this out loud
  * ("6 ממתינים לאישור, 11 שהוסרו, 4 שלא ניתן להשיג") because a list that silently shrinks is the
  * fastest way to lose an owner's trust.

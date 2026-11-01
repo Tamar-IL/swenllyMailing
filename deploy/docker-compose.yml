@@ -1,0 +1,92 @@
+# Swenlly Mailing (System 1) — production stack for ONE shared host whose ports 80/443 belong to
+# another project's Caddy (deploy/README.md). Run from this directory:
+#
+#   docker compose build
+#   docker compose up -d mailing-db
+#   docker compose --profile ops run --rm mailing-migrate
+#   docker compose up -d swenlly-mailing
+#
+# Shape (why, in one line each):
+# - NO host port is published. The app joins the existing Caddy's Docker network
+#   (`whatsapp-web-client_default`) and Caddy reaches it by name at swenlly-mailing:3000. Nothing
+#   here is reachable from the internet except through that Caddy, and ufw needs no new rule.
+# - Postgres lives ONLY on `mailing-internal` (internal: no egress, no other project's containers),
+#   never on the shared network.
+# - Service names are unique on the shared network on purpose: Docker registers every service name
+#   as a DNS alias there, and that network already answers to `app`, `db`, `caddy`, `swenlly-web`.
+#   A service here called `app` would start receiving the WhatsApp site's traffic.
+# - Memory/CPU caps + oom_score_adj: the host is shared, has ~2 GB free and no swap. If memory runs
+#   out, the kernel kills these containers first, not the other live sites.
+# - Migrations run as a separate one-off service with the OWNER credentials, so the long-running
+#   app never holds the role that can ALTER the schema.
+
+name: swenlly-mailing
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  mailing-db:
+    image: postgres:16
+    container_name: swenlly-mailing-db
+    restart: unless-stopped
+    env_file: db.env
+    command: ["postgres", "-c", "shared_buffers=48MB", "-c", "max_connections=40"]
+    volumes:
+      - mailing-pgdata:/var/lib/postgresql/data
+      - ../db/roles/roles.sql:/swenlly/roles.sql:ro
+      - ./db-init:/docker-entrypoint-initdb.d:ro
+    networks: [mailing-internal]
+    mem_limit: 192m
+    oom_score_adj: 500
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d swenlly"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    logging: *logging
+
+  swenlly-mailing:
+    build: { context: .., dockerfile: Dockerfile }
+    image: swenlly-mailing:local
+    container_name: swenlly-mailing
+    restart: unless-stopped
+    env_file: app.env
+    environment:
+      ROLE: both
+      PORT: "3000"
+      BLOB_FS_ROOT: /data/blobs
+    volumes:
+      - mailing-blobs:/data/blobs
+    depends_on:
+      mailing-db: { condition: service_healthy }
+    networks: [mailing-internal, edge]
+    mem_limit: 640m
+    cpus: 1.0
+    oom_score_adj: 500
+    logging: *logging
+
+  # One-off: `docker compose --profile ops run --rm mailing-migrate`. Forward-only, checksummed,
+  # advisory-locked (scripts/migrate.ts) — safe to re-run; a second run is a no-op.
+  mailing-migrate:
+    profiles: [ops]
+    image: swenlly-mailing:local
+    env_file: migrate.env
+    command: ["node_modules/.bin/tsx", "scripts/migrate.ts"]
+    depends_on:
+      mailing-db: { condition: service_healthy }
+    networks: [mailing-internal]
+    mem_limit: 384m
+    logging: *logging
+
+volumes:
+  mailing-pgdata:
+  mailing-blobs:
+
+networks:
+  mailing-internal:
+    internal: true
+  edge:
+    external: true
+    name: whatsapp-web-client_default

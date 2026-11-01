@@ -435,6 +435,8 @@ export type Config = Readonly<{
   inbound: {
     authservId: string;
     signingKey: string | null;
+    /** MAILGUN_API_KEY — the Routes API credential `ensureRoute` (tenant onboarding) uses. */
+    apiKey: string | null;
     webhookPathSecret: string;
     maxSkewSeconds: number;
     maxBodyBytes: number;
@@ -936,6 +938,7 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
     inbound: {
       authservId: e.MAILGUN_INBOUND_AUTHSERV_ID,
       signingKey: orNull(e.MAILGUN_WEBHOOK_SIGNING_KEY),
+      apiKey: orNull(e.MAILGUN_API_KEY),
       webhookPathSecret: e.INBOUND_WEBHOOK_PATH_SECRET,
       maxSkewSeconds: e.INBOUND_SIGNATURE_MAX_SKEW_SECONDS,
       maxBodyBytes: e.INBOUND_MAX_BODY_BYTES,

@@ -111,6 +111,7 @@ async function main(): Promise<void> {
     const result = await provisionTenant(db, inboundMail, {
       slug, displayName, ownerEmail, ownerPassword,
       platformMailDomain: config.platformMailDomain,
+      rootFolderId: config.google.rootFolderId,
       webhookForwardUrl: `${config.appBaseUrl}/hooks/inbound/${config.inbound.webhookPathSecret}`,
     });
 

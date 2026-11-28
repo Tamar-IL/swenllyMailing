@@ -100,6 +100,12 @@ export type ProvisionTenantInput = {
   platformMailDomain: string;
   /** Where Mailgun should forward the route's mail — `${appBaseUrl}${inboundWebhookPath}`. */
   webhookForwardUrl: string;
+  /**
+   * `config.google.rootFolderId` (GOOGLE_DRIVE_ROOT_FOLDER_ID): the folder the CENTRAL Drive
+   * account's copies are created under. Null/omitted (fake provider, dev) keeps Drive's own
+   * 'root' alias. Written on every provisioning, so a changed env value takes effect on the next.
+   */
+  rootFolderId?: string | null;
 };
 
 export type ProvisionedTenant = {
@@ -235,8 +241,10 @@ export async function provisionTenant(
   // create a tenant at all (its own `WITH CHECK` would have to know the new id first, data model §8).
   await db.withSystem((tx) => tx.query(
     `INSERT INTO storage_accounts (provider, kind, display_name, credential_ref, root_folder_id)
-     VALUES ('gdrive','private_share','central drive','GOOGLE_OAUTH_REFRESH_TOKEN','root')
-     ON CONFLICT (provider, credential_ref) DO UPDATE SET display_name = excluded.display_name`));
+     VALUES ('gdrive','private_share','central drive','GOOGLE_OAUTH_REFRESH_TOKEN',$1)
+     ON CONFLICT (provider, credential_ref) DO UPDATE
+       SET display_name = excluded.display_name, root_folder_id = excluded.root_folder_id`,
+    [input.rootFolderId?.trim() || 'root']));
 
   const userId = await createOwnerUser(db, {
     tenantId, email: input.ownerEmail, displayName: input.displayName, password: input.ownerPassword,

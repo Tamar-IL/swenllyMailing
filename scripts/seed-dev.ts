@@ -62,6 +62,7 @@ async function main(): Promise<void> {
   const provisioned = await provisionTenant(db, inboundMail, {
     slug: SLUG, displayName: 'ישראל כהן', ownerEmail: OWNER_EMAIL, ownerPassword: OWNER_PASSWORD,
     platformMailDomain: config.platformMailDomain,
+    rootFolderId: config.google.rootFolderId,
     webhookForwardUrl: `${config.appBaseUrl}/hooks/inbound/${config.inbound.webhookPathSecret}`,
   });
   const tenantId = provisioned.tenantId;

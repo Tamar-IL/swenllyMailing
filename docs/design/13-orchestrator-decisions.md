@@ -438,3 +438,12 @@ Pass 8's two Mediums are confirmed closed; fifteen attacks on the per-recipient 
 | **O2** | `--operator --clear-drive-degradation` takes the next flag as the operator identity. | **R19-5** Flag parsing rejects a value that starts with `--`. |
 
 **Live-only assumptions the operator closes at go-live (runbook §2a):** L1 publishing status; L2 `about.get` under `drive.file` (if refused, the alert must fire); L3 real 403 bodies for the three refusal cases; L4 brand/consent-screen items G2–G6; L5 grant-wide revocation; L6 share-limit vocabulary.
+
+### Round 19 — closure (fix round 7 merged at `00e5a85`; Drive tier closing verification green)
+
+| Decision | Rationale |
+|---|---|
+| **R19-2a `ACCOUNT_LEVEL_SHARING_REASONS` is `insufficientFilePermissions` only.** `teamDrivesSharingRestrictionNotAllowed` joins the per-recipient class. | A domain-restricted shared drive refuses only outside recipients, and the requester chooses the recipient. `insufficientFilePermissions` is about the caller's rights on the owner's own file; the recipient is not an input. Any account-wide refusal expressed through a recipient-dependent reason is caught by the R19-1 threshold (≥3 distinct recipients / 24 h) and surfaces as an alert without degrading. |
+| **R19-1a Refusals are counted per account** via `file_requests.recipient_refused_account_id` (0252), stamped with the refusal. | The signal is about one Drive, not the tenant; a tenant can hold a retired and a live account in the same window. |
+
+**Drive connection tier: closed.** Nine red-team passes (5–9 on this tier), two QA gates, one AppSec review; every finding closed with a regression observed failing first; pass 9 verdict PASS. What only a live Google can settle is listed as L1–L6 in runbook §2a and is the operator's go-live checklist; every one of those assumptions fails safe today (a refused probe pages and never clears; a shared grant is never revoked; an unclassified refusal is per-recipient and counted).

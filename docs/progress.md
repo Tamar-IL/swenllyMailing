@@ -342,3 +342,16 @@ only the probe, a byte write, or an audited operator clearer remove it, and the 
 `alerted` reflects the raise result. OAuth token keys redacted in logs. A probe refused for scope
 pages once and leaves the operator clearer. **Next:** one narrow red-team re-check of R18-1 and the
 trigger, then the founder summary and staging hand-off.
+
+## 2026-11-28 — Fix round 7 merged (R19-1..5, R19-2a). **Drive connection tier closed.** Closing verification: **unit 559 · db 284 · ac 564/564 · web 212 · 55 migrations · typecheck clean · boot-check web+worker green · boot-check-drive green · 0 leaks.**
+Three distinct refused recipients in 24 h is an account signal (`integration.drive_sharing_refusals`,
+owner digest "your Drive is refusing shares (N)") without degrading; only `insufficientFilePermissions`
+degrades immediately, because it is the one reason the recipient cannot influence. Both Google error
+envelopes feed both detectors through one extractor; an unclassified 403 on the quota probe pages as
+`probe_forbidden_unclassified` rather than staying silent. The trigger (0252) refuses leaving
+`degraded` while the quota code is set unless the probe, a byte write or the audited operator path
+says so. Flag values starting with `--` are usage errors. Red-team pass 9 verdict: PASS; go-live
+assumptions L1–L6 in runbook §2a. **System state:** core platform + Drive tier built, gated and
+documented; Hetzner deployment definitions for staging and production merged; the founder's next step
+is the staging first boot (`deploy/hetzner/README.md`, 12-step checklist). Open founder questions
+F1–F10; SES-vs-Brevo is a scheduled adapter round if the founder confirms cost as the motive.

@@ -1,0 +1,211 @@
+# deploy/hetzner/docker-compose.yml — one Hetzner VPS = one environment (FD-2).
+#
+# NEVER run this file bare. Always layer an overlay and the two env files, which is exactly what
+# scripts/deploy/lib.sh's dc() does:
+#
+#   docker compose -p swenlly-staging --project-directory deploy/hetzner \
+#     --env-file deploy/hetzner/env/staging.compose.env \
+#     -f deploy/hetzner/docker-compose.yml -f deploy/hetzner/docker-compose.staging.yml <cmd>
+#
+# The overlay adds, per environment: the APP env file (env_file) for web/worker, and the CPU /
+# memory limits sized for that VPS. Everything else is identical across staging and production
+# on purpose: staging is only worth looking at if it is the same stack.
+#
+# Two env files, deliberately (see scripts/env-example.ts):
+#   <env>.compose.env  interpolated here; reaches postgres/backup/migrate/caddy only
+#   <env>.env          config.ts's variables; reaches web/worker only (via the overlay)
+# so a compromised web container cannot read the Postgres superuser password, the schema-owner
+# password or the backup-bucket key.
+#
+# Networks: `db` is `internal` (no route to the internet), and only postgres lives on it alone.
+# `default` has egress, for the providers (Mailgun, Brevo, Google, Zoho, Object Storage).
+# Only caddy publishes ports (80/443). web publishes nothing, which is what makes TRUST_PROXY=true
+# correct: there is no path to web that does not pass through Caddy.
+
+name: swenlly
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-hardening: &hardening
+  init: true
+  restart: unless-stopped
+  logging: *logging
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+x-app-healthcheck: &app-healthcheck
+  # scripts/docker-healthcheck.mjs branches on $ROLE: HTTP /healthz (which pings the database)
+  # for web, worker-liveness-file freshness for worker (docs/design/16-deploy.md §8).
+  test: ["CMD", "node", "scripts/docker-healthcheck.mjs"]
+  interval: 15s
+  timeout: 5s
+  retries: 4
+  start_period: 40s
+
+services:
+  caddy:
+    <<: *hardening
+    image: caddy:2.10-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      APP_HOST: ${APP_HOST:?APP_HOST is required (compose env file)}
+      ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL is required (compose env file)}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    cap_add:
+      - NET_BIND_SERVICE
+    networks: [default]
+
+  postgres:
+    # Not <<: *hardening: the official image's entrypoint needs its default capabilities (it
+    # chowns the data dir and drops to the postgres user), so cap_drop ALL would stop it booting.
+    init: true
+    restart: unless-stopped
+    logging: *logging
+    image: postgres:16
+    # `--locale=C` + UTF8 matches the dev/test cluster scripts/db-up.sh builds, so collation behaves
+    # in production the way the suites assumed. The image trusts only its own loopback/socket and
+    # requires scram-sha-256 from every other container; the four roles' passwords are set by
+    # scripts/deploy/first-boot.sh (roles.sql creates them password-less).
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required (compose env file)}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    command:
+      - postgres
+      - -c
+      - max_connections=${PG_MAX_CONNECTIONS:-120}
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-384MB}
+      - -c
+      - effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-1GB}
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - log_min_duration_statement=1000
+    shm_size: 256mb
+    stop_grace_period: 60s
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 15s
+    networks: [db]
+
+  # One-shot: applies db/migrations + re-applies db/policies/rls.sql as swenlly_owner
+  # (scripts/migrate.ts: forward-only, checksummed, advisory-locked). web and worker wait for it
+  # to COMPLETE, so a failed migration leaves the previous release serving and the new one down.
+  migrate:
+    image: ${IMAGE:?IMAGE is required (compose env file)}:${IMAGE_TAG:?IMAGE_TAG is required (compose env file)}
+    command: ["node_modules/.bin/tsx", "scripts/migrate.ts", "--database", "${MIGRATE_DB_NAME:-${DB_NAME:?DB_NAME is required}}"]
+    environment:
+      DATABASE_OWNER_URL: postgres://swenlly_owner:${DB_OWNER_PASSWORD:?DB_OWNER_PASSWORD is required (compose env file)}@postgres:5432/${MIGRATE_DB_NAME:-${DB_NAME}}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    logging: *logging
+    healthcheck:
+      disable: true
+    networks: [db]
+
+  web:
+    <<: *hardening
+    image: ${IMAGE}:${IMAGE_TAG}
+    environment:
+      ROLE: web
+    expose:
+      - "3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck: *app-healthcheck
+    stop_grace_period: 30s
+    networks: [default, db]
+
+  worker:
+    <<: *hardening
+    image: ${IMAGE}:${IMAGE_TAG}
+    environment:
+      ROLE: worker
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck: *app-healthcheck
+    # A broadcast send in flight gets time to yield; whatever is left is reclaimed by the stale-job
+    # reaper (JOB_STALE_AFTER_MS) after restart, and handlers are idempotent (architecture §1).
+    stop_grace_period: 45s
+    networks: [default, db]
+
+  # Nightly pg_dump --format=custom -> client-side encrypted -> Object Storage, 14 kept.
+  # scripts/deploy/backup-loop.sh sleeps to BACKUP_HOUR_UTC and calls backup.sh.
+  # Needs egress (S3) AND the db network.
+  backup:
+    <<: *hardening
+    build:
+      context: ./backup
+    image: swenlly-backup:local
+    entrypoint: ["/deploy/backup-loop.sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required (compose env file)}
+      DB_NAME: ${DB_NAME}
+      BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:?BACKUP_S3_ENDPOINT is required}
+      BACKUP_S3_REGION: ${BACKUP_S3_REGION:?BACKUP_S3_REGION is required}
+      BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:?BACKUP_S3_BUCKET is required}
+      BACKUP_S3_PREFIX: ${BACKUP_S3_PREFIX:?BACKUP_S3_PREFIX is required}
+      BACKUP_RETENTION_COUNT: ${BACKUP_RETENTION_COUNT:-14}
+      BACKUP_HOUR_UTC: ${BACKUP_HOUR_UTC:-1}
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:?BACKUP_PASSPHRASE is required}
+      AWS_ACCESS_KEY_ID: ${BACKUP_S3_ACCESS_KEY_ID:?BACKUP_S3_ACCESS_KEY_ID is required}
+      AWS_SECRET_ACCESS_KEY: ${BACKUP_S3_SECRET_ACCESS_KEY:?BACKUP_S3_SECRET_ACCESS_KEY is required}
+      # aws-cli >= 2.23 adds CRC checksums by default, which S3-compatible stores may reject.
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+    volumes:
+      - ../../scripts/deploy:/deploy:ro
+    user: "10001:10001"
+    tmpfs:
+      - /state:uid=10001,gid=10001,mode=0700
+      - /tmp:uid=10001,gid=10001,mode=0700
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/deploy/backup-health.sh"]
+      interval: 5m
+      timeout: 10s
+      retries: 1
+      start_period: 1m
+    networks: [default, db]
+
+networks:
+  default: {}
+  db:
+    internal: true
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

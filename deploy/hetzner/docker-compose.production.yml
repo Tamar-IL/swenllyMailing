@@ -1,0 +1,30 @@
+# Production overlay. Target VPS: 4 vCPU / 8 GB RAM (CX32-class), one size up from staging.
+# Memory limits sum to ~6.5 GB of the 8 GB. PG_SHARED_BUFFERS / PG_EFFECTIVE_CACHE_SIZE in
+# production.compose.env are sized to the postgres limit below (25% / ~65%).
+services:
+  postgres:
+    deploy:
+      resources:
+        limits: { cpus: "2.5", memory: 3G }
+  web:
+    env_file: [env/production.env]
+    deploy:
+      resources:
+        limits: { cpus: "1.5", memory: 1G }
+  worker:
+    env_file: [env/production.env]
+    deploy:
+      resources:
+        limits: { cpus: "1.5", memory: 1G }
+  caddy:
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 192M }
+  backup:
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 384M }
+  migrate:
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 768M }

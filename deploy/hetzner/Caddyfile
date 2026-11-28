@@ -1,0 +1,62 @@
+# deploy/hetzner/Caddyfile — the only ingress. Same file for staging and production; the
+# hostname and the ACME contact come from the compose env file (APP_HOST, ACME_EMAIL).
+#
+# HTTP -> HTTPS and Let's Encrypt certificates are Caddy's defaults for a named site: there is
+# nothing to configure beyond the hostname. Ports 80 and 443 must be reachable from the internet
+# for issuance (HTTP-01 / TLS-ALPN-01), and APP_HOST must already resolve to this server.
+#
+# SECURITY HEADERS: deliberately NOT repeated here. apps/api/src/http/server.ts registers
+# @fastify/helmet for every response (CSP default-src 'self', frame-ancestors 'none',
+# X-Frame-Options DENY, Referrer-Policy no-referrer, nosniff, and HSTS when APP_BASE_URL is https).
+# Two sources for one header is how a stricter app policy gets silently overridden. This file adds
+# only what the app does not set: Permissions-Policy, and removing the Server banner.
+#
+# X-FORWARDED-FOR: Caddy's reverse_proxy, with no `trusted_proxies` configured (and none is), does
+# NOT trust an inbound X-Forwarded-For: it discards it and sets the header to the connecting
+# peer. That overwrite-not-append behaviour is what TRUST_PROXY=true in the app env file relies on
+# (docs/design/16-deploy.md §6). Do not add `trusted_proxies` here without revisiting that.
+{
+	email {$ACME_EMAIL}
+	servers {
+		# Metrics/timeouts left at defaults; listed so a reviewer sees nothing is trusted upstream.
+		protocols h1 h2 h3
+	}
+}
+
+{$APP_HOST} {
+	encode zstd gzip
+
+	# Largest legitimate body: the inbound webhook (INBOUND_MAX_BODY_BYTES, default 30 MB) plus
+	# multipart framing. The app enforces its own caps and answers 413; this is a backstop so a
+	# huge upload cannot be spooled before reaching it.
+	request_body {
+		max_size 32MB
+	}
+
+	header {
+		-Server
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+	}
+
+	# The webhook URLs carry a secret path segment (/hooks/inbound/<secret>, /hooks/delivery/
+	# <secret>): the access log must never contain it. Cookie/Authorization headers are redacted
+	# by Caddy's logger by default; the URI is not, hence this filter.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			request>uri regexp ^/hooks/[^/?]+/[^/?]+ /hooks/REDACTED
+		}
+	}
+
+	reverse_proxy web:3000 {
+		# A `release.sh` restart of web takes a few seconds; hold requests that long instead of
+		# returning 502 to a Mailgun webhook delivery (which would otherwise rely on its retry).
+		lb_try_duration 15s
+		lb_try_interval 500ms
+		health_uri /healthz
+		health_interval 10s
+		health_timeout 3s
+		health_status 2xx
+	}
+}

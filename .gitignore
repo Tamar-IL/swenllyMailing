@@ -9,3 +9,7 @@ dist/
 
 # Agent worktrees created by the Claude Code harness (never project content)
 .claude/worktrees/
+
+# Deploy (deploy/hetzner): the real per-environment env files hold live secrets; only *.example is tracked.
+deploy/hetzner/env/*.env
+deploy/hetzner/.state/

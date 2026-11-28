@@ -99,8 +99,8 @@ jobs:
             $PSQL -d "$db" \
               -c "REVOKE ALL ON SCHEMA public FROM PUBLIC;" \
               -c "GRANT ALL ON SCHEMA public TO swenlly_owner;" \
-              -c "GRANT USAGE ON SCHEMA public TO swenlly_app, swenlly_system;" \
-              -c "GRANT CONNECT ON DATABASE \"$db\" TO swenlly_app, swenlly_system;"
+              -c "GRANT USAGE ON SCHEMA public TO swenlly_app, swenlly_system, swenlly_secrets;" \
+              -c "GRANT CONNECT ON DATABASE \"$db\" TO swenlly_app, swenlly_system, swenlly_secrets;"
           done
 
       - name: Migrate the CI test template

@@ -413,3 +413,14 @@ Fifteen attacks on the shared-grant guard and the quota probe survived (tenant B
 | **H5** | Log redaction list lacks `accessToken`/`refreshToken`. | **R18-5** Added, with a test that a logged object containing either key is redacted. |
 
 **Scope note.** None of these re-opens a High. RT8-02 is the one with a live adversary and a platform cost; it ships in fix round 6 before staging.
+
+### Round 18 — closure (fix round 6 merged at `5f8bf80`; closing verification green)
+
+| Decision | Rationale |
+|---|---|
+| **R18-1a A refused recipient falls through to the next lane, not to a central copy.** `file_copies_one_active` allows one active copy per file; a per-recipient central copy would re-home the file for every requester — the very cost shift RT8-02 named. The refusal is stamped `file_requests.recipient_refused_at` (0250, injected clock), the account is untouched, nobody is paged, and the lane layer ends in the ordinary `lane_unavailable` refusal mail if no lane remains. | Ratified over the literal R18-1 wording. A true per-recipient central copy is a schema decision, recorded as a follow-up, not taken silently. |
+| **R18-2a `markAccountRevoked` is sticky too.** A revoke must not erase quota evidence; `credential_revoked` goes to `last_error_detail`. | Follows from RT8-01(b); the Settings copy for a revoked-and-full account shows "full", which is the truer of the two. |
+| **R18-4a The trigger also guards NULL clears and admits a `write` path** alongside `probe` and `operator`. | Byte-write success is a legitimate clearer; a NULL clear outside the three paths is the same bug as a replacement. |
+| **Known risk, accepted:** an account-level Google reason outside the four-item allowlist is treated as per-recipient; the symptom is a rising digest count with no degraded account. Runbook names how to extend `ACCOUNT_LEVEL_SHARING_REASONS`. | Safer than the inverse (a requester degrading an owner's Drive). |
+
+Two pins worth noting: RT8-04 and RT8-03(2) now pass through R18-1 alone, so stickiness and dedupe-by-code are pinned by dedicated db-lane and R18 tests, not by the red team's files. `about.get` under `drive.file` remains the one unverified live assumption; a scope refusal pages once and the operator clearer exists.

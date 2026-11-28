@@ -331,3 +331,14 @@ quota probe survived fifteen attacks; five findings next to them (a requester-co
 the owner's whole Drive; a later error overwrites the sticky quota code so the token check clears it;
 dedupe key without the code; grep-evadable writer enumeration; redaction list). Decisions R18-1..5.
 **Next:** fix round 6, then a last narrow re-check, then the founder's staging first boot.
+
+## 2026-11-28 — Fix round 6 merged (R18-1..5). Closing verification: **unit 544 · db 276 · ac 526/526 · web 212 · 54 migrations · typecheck clean · boot-check web+worker green · boot-check-drive green · 0 leaks.**
+A requester-controlled sharing 403 is now a per-recipient outcome (stamped on the request, next lane
+or honest refusal; the owner's Drive is never degraded by it); `sharing_forbidden` only for Google's
+account/domain-level reasons. `storage_quota_exceeded` is sticky across later errors and revocation;
+only the probe, a byte write, or an audited operator clearer remove it, and the database trigger
+(0251) enforces both the legal status transitions and the sticky rule under a declared path GUC.
+`swenlly_app`'s UPDATE grant narrowed to the columns code writes. Central alert dedupes by error code;
+`alerted` reflects the raise result. OAuth token keys redacted in logs. A probe refused for scope
+pages once and leaves the operator clearer. **Next:** one narrow red-team re-check of R18-1 and the
+trigger, then the founder summary and staging hand-off.

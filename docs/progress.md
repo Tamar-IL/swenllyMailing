@@ -278,3 +278,27 @@ fails without it. Process: the spend-limit restart destroyed the QA follow-up's 
 produced) and the harness provisioned one fix-round worktree from the docs-only default branch; both
 reviewer worktrees are now created by the orchestrator from the build branch. **Next:** QA follow-up
 (fresh) and a targeted red-team re-check of "every clearer of degraded".
+
+## 2026-11-28 — Container rebuilt; red-team pass 7 (FAIL) + QA follow-up (FAIL) merged; founder decisions FD-2 (Hetzner); deployment definitions merged. **unit 480 · typecheck clean (other lanes re-run when fix round 4 lands).**
+The spend-limit rebuild wiped worktrees, local branches, dependencies and the cluster; the pushed branch
+was intact. Reviewer worktrees are now created by the orchestrator from the build branch and reviewers
+commit per section. Pass 7 answered its own question: the "closed list" of `degraded` clearers was not
+closed — the one added clearer fired on a zero-byte `permissions.create`, reconnect laundered a full
+Drive, `RESOURCE_EXHAUSTED` alone was read as "Drive full" (every throttle became permanent), the
+central-failure path carried Google prose into the generic alert, the refusal path revoked a grant
+another tenant's live row still used, and `ci.yml` never got the secrets grant. QA added the
+value-flow break (UI keyed on `connected`, which is false for degraded/revoked — the cards never
+render; web tests passed on fixtures the API cannot produce), a persistent sharing 403 re-uploading
+96 copies into the owner's Drive, status writers without source-state predicates, and a fifth
+two-clock occurrence. Decisions R16-1..13 recorded; fix round 4 running over all fourteen items.
+**FD-2:** hosting is Hetzner, two environments (`staging` = the founder's "test", `production`), one
+VPS each under docker compose. `deploy/hetzner/` merged: compose + overlays, Caddy, env examples
+generated from `config.ts` with a unit test that fails on drift, first-boot/release/backup/restore
+scripts (restore reuses the drill), CI `deploy-config` + `publish-image` to GHCR, deploy design §9,
+runbook §7.6, a 12-step founder checklist for staging. **Verified here:** compose model assertions,
+env completeness (made to fail), backup round trip against the shared Postgres, first-boot SQL
+ordering through a docker shim. **Not verified here:** `docker build`, `caddy validate`, shellcheck
+(CI runs them), Hetzner Object Storage endpoint style, anything on a real server — all named in the
+README's first-boot table. **Backend follow-ups from devops:** blank `CANARY_FETCH_PROXY_URL` must
+read as unset; Mailgun base URL is US-only (EU knob if residency matters); `OPERATOR_ALERT_EMAIL` is
+mandatory for any live deployment.

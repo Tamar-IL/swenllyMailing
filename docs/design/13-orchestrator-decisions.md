@@ -365,3 +365,14 @@ QA confirmed the engineer's clearer list is complete (no third clearer exists) a
 | **QA4-08 (Low)** | §7a undefined `connected`; runbook §7 says a degraded account "resolves on its own" (false for quota); no runbook entries for the new alert classes and audit actions. | **R16-12** Docs fixed in the same round; the runbook's alert table gains `integration.central_drive_unavailable`, `integration.drive_unavailable`, `integration.drive_degraded`, `integration.revoke_failed`, `integration.grant_discarded_not_revoked`. |
 | **Observations** | Swap with identical `connected_at` can pick the retired row (intermittent 500); `share_quota_exceeded` would render the "Drive full" copy. | **R16-13** `findAnyCustomerDriveAccount` orders by `(connected_at DESC, id DESC)` and filters `status <> 'retired'` first; `explainDriveError` maps `share_quota_exceeded` to its own copy, and the quota match is exact on `storage_quota_exceeded`, not `/quota/i`. |
 | **Pins** | `QA4-PIN-A/B` are green on the tree and red under the named mutations. | Promoted into `apps/api/test/acceptance/` as permanent pins. |
+
+### Round 16 — deployment decisions ratified from the DevOps hand-back (FD-2 build-out)
+
+| Decision | Rationale |
+|---|---|
+| **R16-14 Two env files per environment.** `web`/`worker` receive only what `config.ts` reads; the Postgres superuser, schema-owner and backup secrets go only to `migrate`, `postgres`, `backup`. | A compromised web container must not hold the owner role that can disable RLS. |
+| **R16-15 Postgres roles get passwords at first boot** from the URLs; `roles.sql` stays password-less for local use. | Trust auth over a docker network would let any container be any role. |
+| **R16-16 Backups are encrypted client-side; `BACKUP_PASSPHRASE` and `TOKEN_KEK` are kept off-host.** | Losing either makes backups or stored customer tokens unreadable; the README says so in the founder checklist. |
+| **R16-17 No AAAA record.** | Docker's IPv6 port publishing loses the client address, which would break the per-IP login throttle. Revisit if IPv6 reachability becomes a requirement. |
+| **R16-18 Releases are not zero-downtime** (one host per environment); Caddy holds requests up to 15 s during `web` recreation. | Accepted for MVP scale; the design names the upgrade path (separate hosts or a second web replica). |
+| **Backend follow-ups (next fix round):** `config.ts` treats `''` as unset for optional URLs (blank `CANARY_FETCH_PROXY_URL` rejected a verbatim `.env.example`); `MAILGUN_BASE_URL` knob for the EU region; `OPERATOR_ALERT_EMAIL` or webhook required when any provider is live. | All three surfaced only by building a real environment file; none blocks staging. |

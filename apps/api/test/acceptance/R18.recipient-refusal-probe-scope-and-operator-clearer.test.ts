@@ -135,13 +135,18 @@ describe('R18: per-recipient refusal, probe scope refusal, operator clearer', ()
       assert.equal((await alerts('integration.quota_probe_unavailable')).length, 1, 'once per window, not per reconnect');
     });
 
-    it('the daily check also leaves it degraded and does not page a second time in the window', async () => {
+    it('the daily check also leaves it degraded and pages once per account per window', async () => {
+      const before = (await alerts('integration.quota_probe_unavailable')).length;
+      await clock.advance((t.config.alerts.windowSeconds + 60) * 1000); // a NEW window: only the check can raise now
       await check();
       const a = await live();
       assert.deepEqual({ s: a.status, c: a.last_error_code }, { s: 'degraded', c: 'storage_quota_exceeded' });
-      const al = await alerts('integration.quota_probe_unavailable');
-      assert.ok(al.length >= 1 && al.length <= 2, `alerts: ${al.length}`);
-      assert.ok(al.every((x) => !JSON.stringify(x.detail).includes('@')), 'no address in the alert');
+      const first = await alerts('integration.quota_probe_unavailable');
+      assert.equal(first.length, before + 1, 'the daily check raised the scope-refusal alert');
+      await check();
+      const second = await alerts('integration.quota_probe_unavailable');
+      assert.equal(second.length, before + 1, 'a second check in the same window does not page again');
+      assert.ok(second.every((x) => !JSON.stringify(x.detail).includes('@')), 'no address in the alert');
     });
 
     it('the operator clearer refuses without --reason, then clears with an audit row', async () => {
@@ -182,5 +187,35 @@ describe('R18: per-recipient refusal, probe scope refusal, operator clearer', ()
     } finally { queue.enqueue = realEnqueue; t.server.resetScenario(); }
     assert.equal((await alerts('provider.permanent_error')).length, genericBefore + 1,
       '`alerted: true` was claimed although the central alert was never raised, so the worker\'s generic alert was suppressed and nobody was told');
+  });
+
+  it('R18-3: two DIFFERENT central failures in one window both page (the dedupe key carries the error code)', async () => {
+    await clock.advance((t.config.alerts.windowSeconds + 60) * 1000); // a fresh window
+    const realFetch = globalThis.fetch;
+    const codes = async () => (await alerts('integration.central_drive_unavailable')).map((a) => a.detail['errorCode']);
+    const before = (await codes()).length;
+    // (1) the central credential is rejected (401): errorCode 'auth'
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      const url = String(typeof input === 'string' ? input : (input as Request).url ?? input);
+      if (/\/files\/[^/]+\/permissions/.test(url) && (init?.method ?? 'GET') === 'POST') {
+        return new Response(JSON.stringify({ error: { code: 401, message: 'Invalid Credentials' } }), { status: 401, headers: { 'content-type': 'application/json' } });
+      }
+      return realFetch(input as Parameters<typeof fetch>[0], init);
+    }) as typeof fetch;
+    try {
+      const f = await uploadTestFile(t, plain, { name: 'f.pdf', sizeBytes: 20_000_005, fill: 13 });
+      await deliverInbound(t, { to: plain.address(`+file-${f.requestToken}`), from: REFUSED, body: '', messageId: '<r18-f>' });
+      await t.app.worker.drain();
+    } finally { globalThis.fetch = realFetch; }
+    // (2) the central Drive fills up, same window: errorCode 'storage_quota_exceeded'
+    t.server.setScenario({ storageQuotaExceeded: ['central-platform-account'] });
+    try {
+      const g = await uploadTestFile(t, plain, { name: 'g.pdf', sizeBytes: 20_000_006, fill: 15 });
+      await deliverInbound(t, { to: plain.address(`+file-${g.requestToken}`), from: REFUSED, body: '', messageId: '<r18-g>' });
+      await t.app.worker.drain();
+    } finally { t.server.resetScenario(); }
+    const got = (await codes()).slice(before);
+    assert.ok(got.includes('auth') && got.includes('storage_quota_exceeded'),
+      `central alerts this window carry ${JSON.stringify(got)}: the second failure kind was deduped away`);
   });
 });

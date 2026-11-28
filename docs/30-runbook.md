@@ -373,6 +373,43 @@ failure raises ONE `integration.central_drive_unavailable` per account per alert
 tenant) and the affected jobs retry with backoff, ending in `jobs.state='dead'` if the Drive is not
 fixed in time; there is no automatic re-queue of dead jobs.
 
+**Go-live step: verify `about.get` under `drive.file` (R18-2, binding before the flag flips).** With a
+real customer-style account on `drive.file`, fill it (or use a test account at its cap), connect it,
+let the daily check run, and confirm one of: (a) `customer_credential_check.quota_probe_failed` does
+NOT appear and the quota code clears once space is freed -- the probe works; or (b) `about.get`
+answers 403 `insufficientPermissions` and an `integration.quota_probe_unavailable` alert fires -- the
+probe is refused for scope, so **no full Drive will ever clear on its own** and the manual clearer
+below is the only way out. Record which, with the date, in `docs/lessons.md`. A scope refusal never
+clears anything (the row stays `degraded`, the safe direction); it raises
+`integration.quota_probe_unavailable` once per account per alert window (reconnect: once per tenant
+per window).
+
+**Manual clearer for a quota degradation (R18-2).** `storage_quota_exceeded` is sticky: a later
+`auth`/`sharing_forbidden`/revoke never replaces it (the newer code is kept in
+`storage_accounts.last_error_detail`), and a reconnect of the same Google account re-probes whenever
+that account's most recent row, in ANY status, carried it. Only the quota probe, a successful byte
+write, or this operator command remove it (migration 0251's trigger refuses every other writer).
+First confirm in the customer's own Drive that space was actually freed (a wrong clear costs one
+failed upload, then it re-degrades), then:
+
+    npx tsx scripts/tenant-settings.ts --operator "<name / ticket>" \
+      --clear-drive-degradation <tenant-slug> --reason "<why it is safe to clear>"
+
+It refuses without `--reason` and without `--operator`, returns the tenant's one `degraded` row to
+`active`, and writes an `integration.degradation_cleared_by_operator` audit row with the reason and
+the operator string.
+
+**A recipient Google refuses (R18-1).** A 403 on the share call whose reason is not account-level
+(`domainPolicy`, `teamDrivesSharingRestrictionNotAllowed`, `cannotShareTeamDriveWithNonGoogleAccounts`,
+`insufficientFilePermissions`) is about that ONE recipient: it is stamped on the request
+(`file_requests.recipient_refused_at`), the owner's daily digest says "N recipients could not be shared
+from your Drive" (a count, never an address), the account is NOT degraded and nobody is paged. That
+request is not served from the Drive; the delivery falls through to the next lane (e.g. the attachment
+lane) or ends in the ordinary "lane unavailable" refusal mail. Unknown 403 reasons are deliberately
+treated as per-recipient: if Google starts answering an account-level condition with a reason not in
+the list, the symptom is a rising digest count with no degraded account -- add the reason to
+`ACCOUNT_LEVEL_SHARING_REASONS` in `domain/sharing/engine.ts`.
+
 **Before any of the above:** `scripts/boot-check-drive.ts` is the Drive tier's own boot-check —
 additive to `scripts/boot-check.sh`, never a replacement for it. It boots a REAL `main.ts`
 subprocess (`ROLE=both`, `NODE_ENV=test` — never `production`, since architecture §1.5/§6.1's
@@ -955,8 +992,9 @@ fails) at boot in production when neither is configured. Alerts dedupe to one pe
 hour) — see `ALERT_WINDOW_SECONDS` — so a sustained problem pages once per window, not once per
 occurrence. **Drive tier alert classes and audit actions (R16).** `integration.central_drive_unavailable` --
 the PLATFORM's own Drive account failed (full, or rejecting our credential); raised once per
-account per window (not per tenant), affected jobs retry with backoff and end `dead` if it is not
-fixed; act at once, it blocks every tenant on the central lane. `integration.drive_unavailable` --
+(account, error code, window) (not per tenant), affected jobs retry with backoff and end `dead` if it is not
+fixed; act at once, it blocks every tenant on the central lane. `integration.quota_probe_unavailable` -- the quota probe was refused for
+scope; a full Drive cannot clear itself, use the manual clearer (§2a). `integration.drive_unavailable` --
 a delivery fell back off one tenant's customer Drive (informational per tenant, once per window).
 `integration.drive_degraded` (audit action) -- a customer account just moved to `degraded`, with
 `errorCode` and HTTP `status` only. `integration.revoke_failed` -- the revoke-at-Google retry budget

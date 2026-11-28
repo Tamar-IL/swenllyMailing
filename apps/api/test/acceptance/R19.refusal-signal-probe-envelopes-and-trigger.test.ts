@@ -105,7 +105,7 @@ describe('R19: refusal tripwire, per-recipient reasons, probe refusal in both en
   });
 
   describe('R19-2: recipient-dependent reasons are per-recipient on the wire', () => {
-    for (const reason of ['domainPolicy', 'cannotShareTeamDriveWithNonGoogleAccounts']) {
+    for (const reason of ['domainPolicy', 'cannotShareTeamDriveWithNonGoogleAccounts', 'teamDrivesSharingRestrictionNotAllowed']) {
       it(`${reason} for every recipient never degrades the account`, async () => {
         t.server.setScenario({ shareForbiddenReason: reason });
         await request(PEOPLE[1]!);
@@ -113,7 +113,7 @@ describe('R19: refusal tripwire, per-recipient reasons, probe refusal in both en
         assert.deepEqual({ s: (await live()).status, c: (await live()).last_error_code }, { s: 'active', c: null });
       });
     }
-    for (const reason of ['teamDrivesSharingRestrictionNotAllowed', 'insufficientFilePermissions']) {
+    for (const reason of ['insufficientFilePermissions']) {
       it(`${reason} still degrades with sharing_forbidden`, async () => {
         const cur = await live();
         t.server.setScenario({ shareForbiddenReason: reason });

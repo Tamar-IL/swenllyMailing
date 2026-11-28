@@ -400,9 +400,9 @@ It refuses without `--reason` and without `--operator`, returns the tenant's one
 the operator string.
 
 **A recipient Google refuses (R18-1, narrowed by R19-2).** A 403 on the share call whose reason is not
-account-level (`teamDrivesSharingRestrictionNotAllowed`, `insufficientFilePermissions`: the only two
-that cannot depend on who the recipient is; `domainPolicy` and
-`cannotShareTeamDriveWithNonGoogleAccounts` are per-recipient since R19-2) is about that ONE recipient: it is stamped on the request
+account-level (`insufficientFilePermissions`: the only one that cannot depend on who the recipient is;
+`domainPolicy`, `cannotShareTeamDriveWithNonGoogleAccounts` and
+`teamDrivesSharingRestrictionNotAllowed` are per-recipient since R19-2/R19-2a) is about that ONE recipient: it is stamped on the request
 (`file_requests.recipient_refused_at`), the owner's daily digest says "N recipients could not be shared
 from your Drive" (a count, never an address), the account is NOT degraded and nobody is paged. That
 request is not served from the Drive; the delivery falls through to the next lane (e.g. the attachment
@@ -432,8 +432,8 @@ external sharing off, sharing to an outside address; (c) a shared-drive item sha
 address. For each, record the HTTP status, which envelope (`errors[]` or `status` + `details[]`) and the
 exact `reason` token(s), file the three bodies (addresses redacted) in `docs/`, and confirm the
 classification: (a) and (c) must be per-recipient, (b) must count toward the R19-1 threshold, and
-`teamDrivesSharingRestrictionNotAllowed` must be re-judged against the real body (R19-2's comment in
-`engine.ts` states the residual).
+`insufficientFilePermissions` must be re-judged against the real body (R19-2a's comment in
+`engine.ts` states the reasoning).
 
 **Before any of the above:** `scripts/boot-check-drive.ts` is the Drive tier's own boot-check —
 additive to `scripts/boot-check.sh`, never a replacement for it. It boots a REAL `main.ts`

@@ -75,7 +75,7 @@ export type GoogleScenario = {
    *  recipient (the owner's Workspace admin forbids external sharing -- QA4-02's real case). */
   domainPolicyForbidden?: boolean;
   /** R19-2: `permissions.create` answers 403 with exactly this Google reason for EVERY recipient (e.g. an
-   *  account-level reason such as `teamDrivesSharingRestrictionNotAllowed`). */
+   *  account-level reason such as `insufficientFilePermissions`). */
   shareForbiddenReason?: string;
   /** R18-2: `about.get` answers 403 `insufficientPermissions` (refused for SCOPE under `drive.file`). */
   aboutScopeRefused?: boolean;

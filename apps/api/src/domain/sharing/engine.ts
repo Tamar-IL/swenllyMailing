@@ -114,27 +114,25 @@ export type GrantOutcome =
   | { kind: 'recipient_refused' };
 
 /**
- * R18-1 / RT8-02, narrowed by R19-2 / RT9-02: the ONLY 403 reasons on `permissions.create` that are
- * account- or file-level and CANNOT depend on who the recipient is (Drive API v3 error reasons,
- * https://developers.google.com/drive/api/guides/handle-errors). Each was re-checked against that
- * question:
- *   - `insufficientFilePermissions`  the CALLER (the owner's own account) may not share this file; the
- *       recipient is not an input to that decision.
- *   - `teamDrivesSharingRestrictionNotAllowed`  the shared drive's own sharing restriction. Account/
- *       drive-level by Google's definition. Residual, stated plainly: a drive restricted to its own
- *       domain refuses only recipients outside it, so on that configuration the reason is recipient-
- *       dependent in effect; it is kept because it is the one unambiguous "this drive cannot share"
- *       token, the damage is bounded (the daily check clears `sharing_forbidden`), and the R19-1
- *       tripwire covers the rest. Revisit with the L3 captures (runbook §2a).
+ * R18-1 / RT8-02, narrowed by R19-2 and R19-2a / RT9-02: the ONLY 403 reason on `permissions.create`
+ * allowed to degrade an account, because it cannot depend on who the recipient is (Drive API v3 error
+ * reasons, https://developers.google.com/drive/api/guides/handle-errors):
+ *   - `insufficientFilePermissions`  the CALLER (the owner's own account) may not share this file. It
+ *       is a property of the caller's permission on the object; the recipient address is not an input
+ *       to that decision, so a requester cannot choose to trigger it.
  * REMOVED (R19-2): `domainPolicy` (under a Workspace allowlist it fires for a recipient OUTSIDE the
  * allowed domains while allowed recipients are served) and `cannotShareTeamDriveWithNonGoogleAccounts`
- * (fires for a non-Google recipient of a shared-drive item). Both depend on a property the requester
- * chooses; they are per-recipient and count toward the R19-1 threshold like any other refusal.
- * Anything else -- generic `forbidden`, `shareInNotPermitted`, an empty reason -- is per-recipient and
- * NEVER changes account state. Do NOT add generic `forbidden` here.
+ * (fires for a non-Google recipient of a shared-drive item).
+ * REMOVED (R19-2a): `teamDrivesSharingRestrictionNotAllowed`. A shared drive restricted to its own
+ * domain refuses only recipients outside it, and the requester chooses the recipient, so it can depend
+ * on the recipient.
+ * All removed reasons are per-recipient and count toward the R19-1 threshold like any other refusal;
+ * that threshold is the account signal for them. Anything else -- generic `forbidden`,
+ * `shareInNotPermitted`, an empty reason -- is per-recipient and NEVER changes account state. Do NOT
+ * add generic `forbidden` here. Revisit with the L3 captures (runbook §2a).
  */
 export const ACCOUNT_LEVEL_SHARING_REASONS: ReadonlySet<string> = new Set([
-  'teamDrivesSharingRestrictionNotAllowed', 'insufficientFilePermissions',
+  'insufficientFilePermissions',
 ]);
 
 function sharingReasons(err: ProviderError): string[] {

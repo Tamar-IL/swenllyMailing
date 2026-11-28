@@ -354,8 +354,8 @@ export function SettingsScreen() {
       {!(drive.error?.isNotFound) ? (
         <Section
           title={he.drive.sectionTitle}
-          action={drive.data && (drive.data.connected || drive.data.status === 'revoked')
-            ? <DriveStatusTag state={drive.data.status === 'active' || drive.data.status === 'degraded' ? 'connected' : 'reconnect'} />
+          action={drive.data?.status === 'active' || drive.data?.status === 'degraded' || drive.data?.status === 'revoked'
+            ? <DriveStatusTag state={drive.data.status === 'revoked' ? 'reconnect' : 'connected'} />
             : null}
         >
           {drive.loading && !drive.data ? <Loading label={he.shell.loading} /> : null}
@@ -368,11 +368,13 @@ export function SettingsScreen() {
           ) : null}
           {driveBlocked ? <DriveBlockedNotice onRetry={() => void startDriveConnect()} /> : null}
 
-          {drive.data && !drive.data.connected ? (
+          {/* R16-8 / QA4-01: every card below is chosen by `status`, never by `connected` -- the API
+              sends `connected:false` for `degraded` and `revoked` (it means "status is active"). */}
+          {drive.data && (drive.data.status === null || drive.data.status === 'retired') ? (
             <DriveNotConnectedCard onConnect={() => void startDriveConnect()} busy={driveConnectBusy} />
           ) : null}
 
-          {drive.data && drive.data.connected && (drive.data.status === 'active' || drive.data.status === 'degraded') ? (
+          {drive.data && (drive.data.status === 'active' || drive.data.status === 'degraded') ? (
             <DriveConnectedCard
               accountEmail={drive.data.accountEmail}
               accountType={drive.data.accountType}
@@ -384,8 +386,7 @@ export function SettingsScreen() {
             />
           ) : null}
 
-          {drive.data && drive.data.connected
-            && (drive.data.status === 'revoked' || drive.data.status === 'retired') ? (
+          {drive.data && drive.data.status === 'revoked' ? (
               <DriveReconnectCard
                 accountEmail={drive.data.accountEmail}
                 onReconnect={() => void startDriveConnect()}

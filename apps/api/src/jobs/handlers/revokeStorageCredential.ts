@@ -23,7 +23,11 @@ import type { Logger } from '../../lib/logger.ts';
 import type { KeyManagementPort } from '../../ports/kms.ts';
 import type { OAuthClientPort } from '../../ports/oauth.ts';
 import { openSecret } from '../../lib/envelope.ts';
-import { deleteSecret, getAccountIdentity, getSecret, REFRESH_TOKEN_PURPOSE } from '../../db/repositories/secrets.ts';
+import {
+  deleteSecret, getAccountIdentity, getExternalAccountId, getSecret, REFRESH_TOKEN_PURPOSE,
+} from '../../db/repositories/secrets.ts';
+import { audit } from '../../domain/audit/log.ts';
+import { GRANT_SHARED_REASON, grantIsShared } from '../../domain/integrations/grantRevocation.ts';
 import { raiseOperatorAlertStandalone } from '../../domain/alerts/alerts.ts';
 
 export function revokeStorageCredentialHandler(deps: {
@@ -51,6 +55,23 @@ export function revokeStorageCredentialHandler(deps: {
     if (job.tenantId !== null && job.tenantId !== identity.tenantId) {
       throw new Error(
         `revoke_storage_credential: job tenant ${job.tenantId} does not match account ${storageAccountId}'s tenant ${identity.tenantId}`);
+    }
+
+    // R16-6 / RT7-04: a superseded or disconnected row's token belongs to the SAME Google grant a
+    // live row (this tenant's fresh same-account reconnect, or another tenant) may still use.
+    // Checked HERE, at run time, not when the job was enqueued: the swap enqueues this job before
+    // its new row exists, and a disconnect can be followed by another tenant connecting the account.
+    // Shared: destroy the secret locally, send no `/revoke`, say so in the audit trail.
+    const externalAccountId = await deps.db.withSecrets((tx) => getExternalAccountId(tx, storageAccountId));
+    if (await grantIsShared(deps.db, externalAccountId, storageAccountId)) {
+      await deps.db.withSecrets((tx) => deleteSecret(tx, storageAccountId));
+      await deps.db.withTenant(identity.tenantId, (tx) => audit(tx, {
+        tenantId: identity.tenantId, action: 'integration.grant_discarded_not_revoked', decision: 'accepted',
+        actorType: 'system', subjectType: 'storage_account', subjectId: storageAccountId,
+        detail: { storageAccountId, reason: GRANT_SHARED_REASON },
+      }));
+      deps.logger.info({ storageAccountId }, 'revoke_storage_credential.discarded_grant_shared');
+      return;
     }
 
     const refreshToken = await openSecret(

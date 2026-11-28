@@ -130,6 +130,27 @@ rendered in a disabled state.
 | `GET` | `/api/integrations/drive/callback` | Google's own redirect target — `?code&state` or `?error&state` | **Always `303`** to a FIXED internal path `/settings?drive=<outcome>`, `outcome ∈ {connected, access_denied, scope_refused, admin_blocked, already_connected, error}` | **No open redirect (security review #2):** the `Location` is built from the closed outcome enum alone — no request parameter, including `state`, ever reaches it. `state` is single-use (a rowcount-guarded consume, never read-then-write) and session-bound (`sha256(session cookie)`, recomputed and compared) — a replay, an expired/unknown state, or a state presented under a different session all produce the identical `error` outcome, never a distinguishing signal. `admin_blocked` is Google's `admin_policy_enforced` error specifically (UX §6.7's Workspace-admin-blocked screen). `already_connected` (RT6-03/R15-3, `docs/review/35-red-team-drive-pass2.md`) is architecture §1.6's "this Google account already backs another tenant" refusal — `storage_accounts_one_tenant_per_google_account` (migration 0211) caught and turned into a redirect, the just-issued grant best-effort revoked, `integration.connect_denied` audited with `reason: 'already_connected_elsewhere'` and no other tenant's id in the row. Every other Google `error` value, plus a missing refresh token, an unparseable id_token, or a token-exchange failure, is the generic `error` outcome. |
 | `POST` | `/api/integrations/drive/disconnect` | — (CSRF-protected) | `{ ok: true }` **or** `409 { error: "not_connected" }` | The row goes `retired` **immediately**, inside this request — before any network call to Google. A `revoke_storage_credential` job then revokes the refresh token at Google and destroys the vault secret; on sustained failure (the job's retry budget exhausted) the secret is destroyed locally anyway and an operator is alerted (`integration.revoke_failed`) — a stated tradeoff: local destruction is guaranteed, remote revocation is best-effort. **Existing Drive shares are never touched** (A5) — `files_still_central`-style delivery continues to resolve exactly as before disconnect. |
 
+**`connected` and `status` (R16-8).** `connected` is `true` **only** when `status === 'active'`
+(Round 14 L1: "a new share can actually be granted on this account"). It is `false` for `degraded`,
+`revoked` and `retired`, so a client must choose what to render from `status`, never from
+`connected`. `status ∈ {'active','degraded','revoked','retired',null}` (`null`: never connected).
+`lastErrorCode` is `null` or exactly one of: `storage_quota_exceeded` (`degraded`; the Drive is
+full), `sharing_forbidden` (`degraded`; Google refuses to share from this Drive), `auth`
+(`degraded`; a Drive 401/403 that is not a revoked grant), `share_quota_exceeded` (reserved; a
+per-object sharing limit, normally handled by rotating the copy and not written), `credential_revoked`
+(`revoked`). Clients map codes to copy by exact match and show generic copy for anything else.
+
+**Fix round 4 behaviours behind these routes (R16, `docs/design/13-orchestrator-decisions.md` Round 16).**
+`lastErrorCode = 'storage_quota_exceeded'` clears only by (a) a byte-writing success on that account
+or (b) the daily check's Drive `about.get?fields=storageQuota` probe showing `limit - usage >=
+DRIVE_QUOTA_HEADROOM_BYTES` (default 50 MB; unlimited quota clears) -- never by a permission grant
+or a token refresh. A callback that replaces a quota-degraded row for the **same** Google account
+runs the same probe with the fresh token: pass starts the new row `active`, otherwise `degraded`
+with the same code and the original `last_error_at`. The callback's refusal paths and the revoke
+job send no `/revoke` while any live row (any tenant) holds the same Google account; they audit
+`integration.grant_discarded_not_revoked { reason }` instead. No response or alert carries provider
+prose: alerts and audit rows hold typed `code`/`status` only.
+
 ---
 
 ## 8. Inbound log, quarantine, approval queue

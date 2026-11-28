@@ -15,6 +15,8 @@ import type { Clock } from '../../lib/clock.ts';
 import type { Queue } from '../../jobs/queue.ts';
 import type { KeyManagementPort } from '../../ports/kms.ts';
 import type { OAuthClientPort } from '../../ports/oauth.ts';
+import type { DriveQuotaPort } from '../../ports/types.ts';
+import { hasQuotaHeadroom } from './driveQuota.ts';
 import { DRIVE_FILE_SCOPE, DRIVE_OAUTH_SCOPE } from '../../ports/oauth.ts';
 import { derivePkceVerifier, pkceChallengeFor } from '../../lib/pkce.ts';
 import { sha256Hex } from '../../lib/secrets.ts';
@@ -22,12 +24,13 @@ import { sealSecret } from '../../lib/envelope.ts';
 import { insertSecret, REFRESH_TOKEN_PURPOSE } from '../../db/repositories/secrets.ts';
 import {
   countDegradedDeliveries, countFilesStillCentral, findAllCustomerDriveAccounts,
-  findAnyCustomerDriveAccount, insertCustomerDriveAccount, retireCustomerDriveAccount,
+  findAnyCustomerDriveAccount, insertCustomerDriveAccount, markAccountDegraded, retireCustomerDriveAccount,
   type AccountType, type CustomerDriveAccountRow,
 } from '../../db/repositories/storageAccounts.ts';
 import type { Tx } from '../../db/pool.ts';
 import { isUniqueViolation } from '../../db/pgErrors.ts';
 import { audit } from '../audit/log.ts';
+import { GRANT_SHARED_REASON, revokeTokensUnlessShared } from './grantRevocation.ts';
 
 /**
  * RT6-03 (`docs/review/35-red-team-drive-pass2.md`, R15-3 `docs/design/13-…md` Round 15): migration
@@ -47,6 +50,9 @@ export type DriveConnectDeps = {
   kms: KeyManagementPort;
   pkceSecret: string;
   stateTtlSeconds: number;
+  /** R16-2: the quota probe a same-account reconnect runs when the row it replaces was full. */
+  quota: DriveQuotaPort;
+  quotaHeadroomBytes: number;
 };
 
 export type StartConnectResult = { authorizeUrl: string; expiresAt: Date };
@@ -83,9 +89,26 @@ export type CallbackOutcome =
 /** Google's documented error code when a Workspace admin has blocked third-party app access. */
 const ADMIN_BLOCKED_ERROR = 'admin_policy_enforced';
 
-async function revokeBestEffort(oauth: OAuthClientPort, token: string | null): Promise<void> {
-  if (!token) return;
-  await oauth.revoke(token).catch(() => { /* best-effort — §1.6's refusal paths never hold a token we cannot use anyway */ });
+/**
+ * §1.6's refusal paths: destroy what Google just issued, unless a live connection (any tenant)
+ * depends on the same Google grant (R16-6 / RT7-04 -- see `grantRevocation.ts`). The tokens were
+ * never stored, so "discard" costs nothing; only the `/revoke` is withheld, and the refused
+ * tenant's own audit trail says so. `externalAccountId` is `null` when the refusal happened before
+ * an identity claim existed -- nothing to compare, so the revoke goes ahead as before.
+ */
+async function revokeRefusedGrant(
+  deps: DriveConnectDeps,
+  input: { tenantId: string; externalAccountId: string | null; tokens: (string | null)[] },
+): Promise<void> {
+  const outcome = await revokeTokensUnlessShared(deps, {
+    externalAccountId: input.externalAccountId, excludeStorageAccountId: null, tokens: input.tokens,
+  });
+  if (outcome === 'discarded') {
+    await deps.db.withTenant(input.tenantId, (tx) => audit(tx, {
+      tenantId: input.tenantId, action: 'integration.grant_discarded_not_revoked', decision: 'accepted',
+      actorType: 'system', detail: { reason: GRANT_SHARED_REASON },
+    }));
+  }
 }
 
 /** §1.2 `GET /callback`. */
@@ -167,7 +190,9 @@ export async function handleCallback(
 
   // §1.6: missing refresh_token — refuse, revoke what we received, store nothing.
   if (!tokenResp.refreshToken) {
-    await revokeBestEffort(deps.oauth, tokenResp.accessToken);
+    await revokeRefusedGrant(deps, {
+      tenantId: input.tenantId, externalAccountId: tokenResp.idToken?.sub ?? null, tokens: [tokenResp.accessToken],
+    });
     await finish('error');
     await auditDenied('no_refresh_token');
     return { kind: 'error', reason: 'no_refresh_token' };
@@ -175,8 +200,10 @@ export async function handleCallback(
 
   // §1.6: granular consent unticked drive.file — refuse, revoke, store nothing.
   if (!hasDriveFile) {
-    await revokeBestEffort(deps.oauth, tokenResp.accessToken);
-    await revokeBestEffort(deps.oauth, tokenResp.refreshToken);
+    await revokeRefusedGrant(deps, {
+      tenantId: input.tenantId, externalAccountId: tokenResp.idToken?.sub ?? null,
+      tokens: [tokenResp.accessToken, tokenResp.refreshToken],
+    });
     await finish('scope_refused');
     await deps.db.withTenant(input.tenantId, (tx) => audit(tx, {
       tenantId: input.tenantId, action: 'integration.connect_scope_refused', decision: 'denied',
@@ -204,8 +231,9 @@ export async function handleCallback(
   // direct TLS server-to-server call to the token endpoint, not something this fix changes; a
   // future change to that stance belongs in `oauthClient.ts`, outside this fix's file scope.)
   if (!tokenResp.idToken) {
-    await revokeBestEffort(deps.oauth, tokenResp.accessToken);
-    await revokeBestEffort(deps.oauth, tokenResp.refreshToken);
+    await revokeRefusedGrant(deps, {
+      tenantId: input.tenantId, externalAccountId: null, tokens: [tokenResp.accessToken, tokenResp.refreshToken],
+    });
     await finish('scope_refused');
     await deps.db.withTenant(input.tenantId, (tx) => audit(tx, {
       tenantId: input.tenantId, action: 'integration.connect_scope_refused', decision: 'denied',
@@ -221,8 +249,10 @@ export async function handleCallback(
   // rule as the id-token check above it: an incomplete identity claim is a refused connection,
   // never a value we papered over.
   if (!tokenResp.idToken.email) {
-    await revokeBestEffort(deps.oauth, tokenResp.accessToken);
-    await revokeBestEffort(deps.oauth, tokenResp.refreshToken);
+    await revokeRefusedGrant(deps, {
+      tenantId: input.tenantId, externalAccountId: tokenResp.idToken.sub,
+      tokens: [tokenResp.accessToken, tokenResp.refreshToken],
+    });
     await finish('scope_refused');
     await deps.db.withTenant(input.tenantId, (tx) => audit(tx, {
       tenantId: input.tenantId, action: 'integration.connect_scope_refused', decision: 'denied',
@@ -245,6 +275,21 @@ export async function handleCallback(
     tokenResp.refreshToken);
 
   const previous = await deps.db.withTenant(input.tenantId, (tx) => findAnyCustomerDriveAccount(tx, input.tenantId));
+
+  // R16-2 / RT7-06: a reconnect of the SAME Google account is a swap that would otherwise insert a
+  // fresh `active` row with no error -- a third, unlisted clearer of a full-Drive degradation that
+  // proved nothing about free space. If the row being replaced carried `storage_quota_exceeded`
+  // for this same account, ask Drive with the fresh token: room -> the new row starts `active`;
+  // no room, or the probe cannot answer -> it starts `degraded` with the same code and the
+  // ORIGINAL `last_error_at` (an unresolved condition keeps its age).
+  let inheritedDegradation: { errorAt: Date } | null = null;
+  if (previous && previous.status !== 'retired'
+      && previous.lastErrorCode === 'storage_quota_exceeded'
+      && previous.externalAccountId === externalAccountId) {
+    const hasRoom = await deps.quota.getStorageQuota(tokenResp.accessToken)
+      .then((q) => hasQuotaHeadroom(q, deps.quotaHeadroomBytes), () => false);
+    if (!hasRoom) inheritedDegradation = { errorAt: previous.lastErrorAt ?? at };
+  }
 
   // RT6-03/R15-3 (`docs/review/35-red-team-drive-pass2.md`, `docs/design/13-…md` Round 15):
   // `insertCustomerDriveAccount` can lose the race against
@@ -287,6 +332,9 @@ export async function handleCallback(
         id: newAccountId, tenantId: input.tenantId, externalAccountId, accountEmail,
         grantedScopes, accountType, connectedBy: input.userId, connectedAt: at,
       });
+      if (inheritedDegradation) {
+        await markAccountDegraded(tx, input.tenantId, newAccountId, 'storage_quota_exceeded', inheritedDegradation.errorAt);
+      }
 
       // R13-1/§3.1: connecting sets the tenant's PREFERENCE — the fallback rule (§3.4) still
       // carries a dead/absent connection to the central lane, this column only says which account
@@ -314,8 +362,11 @@ export async function handleCallback(
     // product), finish the state row, and audit — WITH NO OTHER TENANT'S ID IN THE ROW: this
     // tenant was refused because SOME other tenant already holds the account, not which one, and
     // the row belongs to the refused tenant's own audit trail only.
-    await revokeBestEffort(deps.oauth, tokenResp.accessToken);
-    await revokeBestEffort(deps.oauth, tokenResp.refreshToken);
+    // R16-6: ALWAYS the discard branch in practice -- the constraint that fired IS "a live row
+    // holds this Google account" -- but it goes through the same check so the rule has one path.
+    await revokeRefusedGrant(deps, {
+      tenantId: input.tenantId, externalAccountId, tokens: [tokenResp.accessToken, tokenResp.refreshToken],
+    });
     await finish('already_connected');
     await auditDenied('already_connected_elsewhere');
     return { kind: 'already_connected' };

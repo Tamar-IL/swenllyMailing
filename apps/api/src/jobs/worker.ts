@@ -198,11 +198,16 @@ export function createWorker(options: {
       // account-level problem no retry will fix (§3.2's own vocabulary: "never to TransientError,
       // which would retry a request that can never succeed"). Worth an operator's attention the
       // first time it happens, not just once buried in `dead` jobs nobody is watching.
-      if (err instanceof PermanentError && alertWindowSeconds !== undefined) {
+      //
+      // R16-4 / RT7-03: the alert carries the TYPED code and HTTP status only. `err.message` is
+      // never serialised here -- this alert reaches `audit_log`, the operator mail and the webhook,
+      // and a provider's own text can echo untrusted input. R16-5: skipped when a class-specific
+      // alert already covered the same failure (`alerted`), so one failure pages once.
+      if (err instanceof PermanentError && !err.alerted && alertWindowSeconds !== undefined) {
         await raiseOperatorAlertStandalone(queue, {
           class: 'provider.permanent_error', tenantId: job.tenantId,
           subject: `${err.provider} returned a permanent error on job kind ${job.kind}`,
-          detail: { provider: err.provider, jobKind: job.kind, code: err.code, message: err.message },
+          detail: { code: err.code, status: err.status, jobKind: job.kind },
         }, new Date(clock.epochMs()), alertWindowSeconds).catch((alertErr) => {
           log.warn({ err: alertErr instanceof Error ? alertErr.message : String(alertErr) }, 'worker.alert_failed');
         });

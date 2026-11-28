@@ -23,14 +23,20 @@ import type { Logger } from '../../lib/logger.ts';
 import type { Queue } from '../queue.ts';
 import type { KeyManagementPort } from '../../ports/kms.ts';
 import type { OAuthClientPort } from '../../ports/oauth.ts';
+import type { DriveQuotaPort } from '../../ports/types.ts';
 import { CredentialRevokedError } from '../../lib/errors.ts';
 import { openSecret } from '../../lib/envelope.ts';
 import { deleteSecret, getSecret, REFRESH_TOKEN_PURPOSE } from '../../db/repositories/secrets.ts';
-import { markAccountRevoked, markAccountVerified } from '../../db/repositories/storageAccounts.ts';
+import {
+  markAccountQuotaVerified, markAccountRevoked, markAccountVerified,
+} from '../../db/repositories/storageAccounts.ts';
+import { hasQuotaHeadroom } from '../../domain/integrations/driveQuota.ts';
 import { audit } from '../../domain/audit/log.ts';
 
 export function customerCredentialCheckHandler(deps: {
   db: Db; clock: Clock; logger: Logger; queue: Queue; kms: KeyManagementPort; oauth: OAuthClientPort;
+  /** R16-1: the free-space probe for `storage_quota_exceeded` accounts. */
+  quota: DriveQuotaPort; quotaHeadroomBytes: number;
 }): JobHandler {
   return async () => {
     // `swenlly_secrets`'s own column-level grant on `storage_accounts` (`db/policies/rls.sql`)
@@ -51,8 +57,24 @@ export function customerCredentialCheckHandler(deps: {
       try {
         const refreshToken = await openSecret(
           deps.kms, { tenantId: row.tenant_id, storageAccountId: row.id, purpose: REFRESH_TOKEN_PURPOSE }, secretRow);
-        await deps.oauth.refresh(refreshToken);
-        const verified = await deps.db.withTenant(row.tenant_id, (tx) => markAccountVerified(tx, row.tenant_id, row.id, at));
+        const tokens = await deps.oauth.refresh(refreshToken);
+        let verified = await deps.db.withTenant(row.tenant_id, (tx) => markAccountVerified(tx, row.tenant_id, row.id, at));
+        if (!verified) {
+          // R16-10: the row left `active`/`degraded` (disconnect/revoke) between the enumeration
+          // and this write; the legal-source predicate changed nothing. Logged, never retried.
+          deps.logger.warn({ storageAccountId: row.id }, 'storage_account.verify_skipped_illegal_source_state');
+          continue;
+        }
+        // R16-1 / RT7-01: the token check above can never clear a quota degradation, and nothing
+        // else reaches a degraded account, so THIS is the clearer for it: ask Drive how much room
+        // is left (the row's own `last_error_code` came back from the UPDATE, read by the one
+        // role that holds that column) and clear only on `limit - usage >= headroom`. A probe
+        // failure of any kind leaves the account degraded -- the safe direction.
+        if (verified?.status === 'degraded' && verified.lastErrorCode === 'storage_quota_exceeded') {
+          if (await probeAndClearQuota(deps, row, tokens.accessToken, at)) {
+            verified = { status: 'active', lastErrorCode: null };
+          }
+        }
         // RT6-01/R15-1: a `storage_quota_exceeded` degradation is NOT cleared by this call — a
         // full Drive with a perfectly valid refresh token stays `degraded`. `verified.status` is
         // the row's OWN post-update value (read back via the same `swenlly_app` connection that
@@ -63,7 +85,9 @@ export function customerCredentialCheckHandler(deps: {
         if (err instanceof CredentialRevokedError) {
           revoked += 1;
           await deps.db.withTenant(row.tenant_id, async (tx) => {
-            await markAccountRevoked(tx, row.tenant_id, row.id, at);
+            if (!(await markAccountRevoked(tx, row.tenant_id, row.id, at))) {
+              deps.logger.warn({ storageAccountId: row.id }, 'storage_account.revoke_skipped_illegal_source_state');
+            }
             await audit(tx, {
               tenantId: row.tenant_id, action: 'integration.revoked_by_provider', decision: 'accepted',
               actorType: 'system', subjectType: 'storage_account', subjectId: row.id,
@@ -81,4 +105,37 @@ export function customerCredentialCheckHandler(deps: {
     }
     deps.logger.info({ checked, revoked, recovered, stillDegraded }, 'customer_credential_check.done');
   };
+}
+
+/**
+ * R16-1: run the quota probe for one `storage_quota_exceeded` account and clear it when the Drive
+ * reports at least `quotaHeadroomBytes` free (an unlimited quota always does). Returns whether it
+ * cleared. Never throws: a probe that cannot answer (auth, throttle, 5xx, malformed body) means
+ * "no evidence of room", so the account stays `degraded`.
+ */
+async function probeAndClearQuota(
+  deps: { db: Db; logger: Logger; quota: DriveQuotaPort; quotaHeadroomBytes: number },
+  row: { id: string; tenant_id: string }, accessToken: string, at: Date,
+): Promise<boolean> {
+  let quota;
+  try {
+    quota = await deps.quota.getStorageQuota(accessToken);
+  } catch (err) {
+    deps.logger.debug(
+      { storageAccountId: row.id, code: (err as { code?: string }).code ?? 'unknown' },
+      'customer_credential_check.quota_probe_failed');
+    return false;
+  }
+  if (!hasQuotaHeadroom(quota, deps.quotaHeadroomBytes)) return false;
+  return deps.db.withTenant(row.tenant_id, async (tx) => {
+    const cleared = await markAccountQuotaVerified(tx, row.tenant_id, row.id, at);
+    if (cleared) {
+      await audit(tx, {
+        tenantId: row.tenant_id, action: 'integration.drive_quota_recovered', decision: 'accepted',
+        actorType: 'system', subjectType: 'storage_account', subjectId: row.id,
+        detail: { storageAccountId: row.id, unlimited: quota.limitBytes === null },
+      });
+    }
+    return cleared;
+  });
 }

@@ -31,6 +31,14 @@ export type Tx = {
     text: string,
     values?: readonly unknown[],
   ) => Promise<pg.QueryResult<R>>;
+  /**
+   * R16-11 / QA4-07 (One clock): the process's INJECTED clock, when `createDb` was given one.
+   * `domain/audit/log.ts#audit` -- the single chokepoint every audit row goes through -- stamps
+   * `occurred_at` from it, so a timestamp a row carries and the cutoff that later reads it come
+   * from the same source. Absent (the operator CLIs, which have no clock to inject), the column's
+   * `DEFAULT now()` applies exactly as before.
+   */
+  now?: () => Date;
 };
 
 export type DbConfig = {
@@ -44,6 +52,8 @@ export type DbConfig = {
   secretsUrl?: string;
   /** Statement timeout for a tenant transaction, ms. */
   statementTimeoutMs?: number;
+  /** R16-11: the injected clock `Tx.now` exposes; see `Tx`. */
+  clock?: { now: () => Date };
 };
 
 export type Db = {
@@ -95,7 +105,12 @@ export function createDb(config: DbConfig): Db {
     try {
       await client.query('BEGIN');
       if (setup) await setup(client);
-      const result = await fn(client as unknown as Tx);
+      const tx: Tx = {
+        query: ((text: string, values?: readonly unknown[]) =>
+          client.query(text, values as unknown[] | undefined)) as Tx['query'],
+        ...(config.clock ? { now: () => config.clock!.now() } : {}),
+      };
+      const result = await fn(tx);
       await client.query('COMMIT');
       return result;
     } catch (err) {

@@ -48,6 +48,7 @@ export type LaneDeps = {
    *  type's doc comment for why the Sharing Engine now needs a queue at all. */
   queue: Queue;
   alertWindowSeconds: number;
+  logger?: import('../../lib/logger.ts').Logger;
 };
 
 /** UX §3.1 rule 4: labels name the person's situation, never the vendor or the technology. */
@@ -150,6 +151,7 @@ function privateShareLane(deps: LaneDeps): DeliveryLane {
         {
           db: deps.db, clock: deps.clock, privateShare: deps.privateShare, blobStore: deps.blobStore,
           config: deps.sharing, queue: deps.queue, alertWindowSeconds: deps.alertWindowSeconds,
+          ...(deps.logger ? { logger: deps.logger } : {}),
         },
         {
           tenantId: file.tenantId, file, requesterEmail: to, fileRequestId: ctx?.fileRequestId ?? null,

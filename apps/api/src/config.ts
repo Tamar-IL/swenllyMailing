@@ -142,6 +142,13 @@ export const envSchema = z.object({
    *  SESSION_SECRET — no second secret to provision for a deployment that does not want one. */
   OAUTH_PKCE_SECRET: z.string().optional(),
   /**
+   * R16-1 / RT7-01: free space a customer Drive must report (`about.get` `storageQuota`: `limit -
+   * usage`) before the daily check clears a `storage_quota_exceeded` degradation. 50 MB: roughly
+   * one maximum-size attachment of slack, so a Drive that is "full minus a few bytes" does not flip
+   * back to active and fail on the very next upload. An unlimited quota (no `limit`) always clears.
+   */
+  DRIVE_QUOTA_HEADROOM_BYTES: int(52_428_800, 0),
+  /**
    * Test/dev-only endpoint overrides so the real OAuth client and the real gdrive adapter can be
    * pointed at `test/helpers/fakeGoogleServer.ts` end to end. Same rule, same reason, as
    * `PROVIDER_SCENARIO` (§7.2 rule 3 / architecture §6.1's SSRF control, security review #9): the
@@ -431,6 +438,8 @@ export type Config = Readonly<{
     tokenKek: string | null;
     kmsProvider: Env['PROVIDER_KMS'];
     stateTtlSeconds: number;
+    /** R16-1: see `DRIVE_QUOTA_HEADROOM_BYTES` in the schema. */
+    quotaHeadroomBytes: number;
     pkceSecret: string;
     /** Computed once, per environment (architecture §1.5) — never assembled at the call site. */
     redirectUri: string;
@@ -916,6 +925,7 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
       tokenKek: orNull(e.TOKEN_KEK),
       kmsProvider: e.PROVIDER_KMS,
       stateTtlSeconds: e.OAUTH_STATE_TTL_SECONDS,
+      quotaHeadroomBytes: e.DRIVE_QUOTA_HEADROOM_BYTES,
       pkceSecret: e.OAUTH_PKCE_SECRET && e.OAUTH_PKCE_SECRET.trim() !== '' ? e.OAUTH_PKCE_SECRET : e.SESSION_SECRET,
       // architecture §1.5: computed ONCE, here — never assembled at the call site. https base URL
       // (production/staging/test, per that section's table) gets the ordinary form; a plain-http

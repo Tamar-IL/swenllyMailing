@@ -11,13 +11,14 @@
  */
 import type { Config } from './config.ts';
 import type { Clock } from './lib/clock.ts';
-import type { Ports } from './ports/types.ts';
+import type { DriveQuotaPort, Ports } from './ports/types.ts';
 import type { KeyManagementPort } from './ports/kms.ts';
 import type { OAuthClientPort } from './ports/oauth.ts';
 import { createMailgunInbound } from './adapters/mailgun/inbound.ts';
 import { createBrevoOutbound } from './adapters/brevo/outbound.ts';
 import { createGDrivePrivateShare } from './adapters/gdrive/privateShare.ts';
 import { createGoogleOAuthClient } from './adapters/gdrive/oauthClient.ts';
+import { createGDriveQuotaProbe } from './adapters/gdrive/quota.ts';
 import { createZohoPublicLink } from './adapters/zoho/publicLink.ts';
 import { createFsBlobStore } from './adapters/blob-fs/blobStore.ts';
 import { createS3BlobStore } from './adapters/blob-s3/blobStore.ts';
@@ -72,7 +73,7 @@ export type BuildPortsOptions = {
   driveAccessTokenProvider?: (storageAccountId: string) => Promise<string>;
 };
 
-export type BuiltPorts = Ports & { kms: KeyManagementPort; driveOAuth: OAuthClientPort };
+export type BuiltPorts = Ports & { kms: KeyManagementPort; driveOAuth: OAuthClientPort; driveQuota: DriveQuotaPort };
 
 export function buildPorts(options: BuildPortsOptions): BuiltPorts {
   const { config, clock } = options;
@@ -153,5 +154,9 @@ export function buildPorts(options: BuildPortsOptions): BuiltPorts {
       })
     : createFakePublicLink({ scenario });
 
-  return { inboundMail, outboundMail, privateShare, publicLink, blobStore, kms, driveOAuth };
+  // R16-1: the read-only quota probe -- same Drive base URL (and test override) as the adapter above.
+  const driveQuota = createGDriveQuotaProbe(
+    config.driveConnect.gdrive.baseUrl ? { baseUrl: config.driveConnect.gdrive.baseUrl } : {});
+
+  return { inboundMail, outboundMail, privateShare, publicLink, blobStore, kms, driveOAuth, driveQuota };
 }

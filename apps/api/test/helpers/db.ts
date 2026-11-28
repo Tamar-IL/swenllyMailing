@@ -107,7 +107,7 @@ export async function dropDatabase(client: pg.Client, database: string, ms: numb
 }
 
 /** Create a throwaway database from the migrated template. Returns its name + a teardown. */
-export async function createTestDatabase(label: string): Promise<{
+export async function createTestDatabase(label: string, clock?: { now: () => Date }): Promise<{
   database: string; db: Db; owner: pg.Client; drop: () => Promise<void>;
 }> {
   const database = `swenlly_t_${label}_${process.pid}_${Date.now().toString(36)}`.toLowerCase();
@@ -122,6 +122,8 @@ export async function createTestDatabase(label: string): Promise<{
     // (§2.3) whenever the drive-connect migrations have been applied, and a Db handed to a test
     // that never calls withSecrets() pays nothing for a pool that is never checked out from.
     secretsUrl: url('swenlly_secrets', database),
+    // R16-11: the app's injected clock, so audit rows are stamped on the same clock the tests drive.
+    ...(clock ? { clock } : {}),
   });
   const owner = new pg.Client({ connectionString: url('swenlly_owner', database) });
   await owner.connect();

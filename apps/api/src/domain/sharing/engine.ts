@@ -34,9 +34,10 @@ import type { Db, Tx } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
 import type { Queue } from '../../jobs/queue.ts';
 import type { PrivateSharePort, BlobStorePort, ExternalRef } from '../../ports/types.ts';
+import type { Logger } from '../../lib/logger.ts';
 import {
   AuthError, CredentialRevokedError, NotFoundError, PermanentError, ProviderError, RateLimitedError,
-  ShareQuotaExceededError, StorageExhaustedError, isProviderError,
+  ShareQuotaExceededError, StorageExhaustedError, isProviderError, type ProviderErrorCode,
 } from '../../lib/errors.ts';
 import {
   bumpShareCount, claimCopyIntent, claimShare, completeCopyIntent, completeShare, countRecentShares,
@@ -83,6 +84,8 @@ export type SharingDeps = {
    */
   queue: Queue;
   alertWindowSeconds: number;
+  /** R16-10: where a zero-row (illegal-source-state) status write is reported. */
+  logger?: Logger;
 };
 
 export type GrantOutcome =
@@ -139,6 +142,8 @@ export async function grantShare(
   const fileStorage = input.fileStorage ?? 'central';
   const email = input.requesterEmail.trim().toLowerCase();
   let rotations = 0;
+  // R16-9: customer-account recovery rotations done in THIS call (see the grant-path catch below).
+  let customerRecoveries = 0;
 
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     // ---- FAST PATH: no advisory lock. Idempotent by unique index, not by serialisation. ------
@@ -228,16 +233,11 @@ export async function grantShare(
       await db.withTenant(tenantId, async (tx) => {
         await completeShare(tx, { tenantId, shareId: provisional.id, permissionId: grant.permissionId, openUrl: grant.openUrl });
         await bumpShareCount(tx, tenantId, active!.id);
-        // RT6-01/R15-1: this IS the real call site markAccountVerified's own doc comment points
-        // to — a `customer_drive` account can be `degraded` (quota) and still be the account an
-        // EXISTING active copy lives on (the pre-check above only reroutes away from `revoked`/
-        // `retired`, never from `degraded` — degraded still gets one more real attempt here). A
-        // successful grant against it is genuine evidence the condition that degraded it no
-        // longer holds; clearing it here, and ONLY here (plus `rotateLocked`'s own provisioning
-        // success below), is what keeps this the CLOSED list `markAccountWriteSucceeded` promises.
-        if (currentAccount.kind === 'customer_drive') {
-          await markAccountWriteSucceeded(tx, tenantId, active!.storageAccountId, deps.clock.now());
-        }
+        // R16-1 / RT7-01: deliberately NO `markAccountWriteSucceeded` here. `addViewer` is
+        // `permissions.create`: it adds a reader to an object that already exists, writes zero
+        // bytes, and a FULL Drive accepts it -- treating it as proof of free space let the first
+        // new requester of an old file clear a `storage_quota_exceeded` degradation. Only a call
+        // that consumed storage (`rotateLocked`'s upload/copy) or the quota probe may clear it.
       });
       const info = await outcomeStorageInfo(deps, tenantId, active.storageAccountId, fileStorage);
       return {
@@ -272,6 +272,23 @@ export async function grantShare(
         err instanceof NotFoundError || err instanceof CredentialRevokedError
         || err instanceof StorageExhaustedError || err instanceof AuthError
       )) {
+        // R16-9 / QA4-02: the decision is made HERE, at the `addViewer` call, not only inside
+        // `rotate`'s catch (which only sees upload/copy failures). Before this, a persistent 403
+        // on `permissions.create` re-routed to `rotate`, which resolved the SAME still-`active`
+        // account, re-uploaded the bytes (which succeeded), failed the grant again, and looped:
+        // 96 x 20 MB observed. A non-retryable `AuthError`/`StorageExhaustedError` now degrades the
+        // account first (so `resolvePrivateShareAccount` falls back to the central account in the
+        // same request); a 403 that is neither a rate limit nor a share-velocity limit is the
+        // `sharing_forbidden` code. `NotFoundError` (the owner deleted the object) is the one
+        // case that re-uploads to the SAME account, and at most ONCE per call: a second failure
+        // of any kind degrades it too. `copy_intents` still guards the upload itself
+        // (`rotateLocked` reuses a `done` intent), so a retried job never provisions twice.
+        const degradeCode = err instanceof AuthError && err.detail['status'] === 403 ? 'sharing_forbidden' : null;
+        if (err instanceof AuthError || err instanceof StorageExhaustedError || customerRecoveries >= 1) {
+          await recordAccountDegradation(deps, tenantId, active.storageAccountId, err as ProviderError, degradeCode)
+            .catch(() => { /* never mask the real flow */ });
+        }
+        customerRecoveries += 1;
         rotations += (await rotate(deps, {
           tenantId, file, fromCopyId: active.id, reason: 'account_migration', fileStorage,
         })) === 'rotated' ? 1 : 0;
@@ -282,11 +299,13 @@ export async function grantShare(
       // the platform's OWN account has no "fall back to what" story (F10 is still open on whether
       // the requester ALSO gets an honest refusal) — but silence in every direction is the one
       // outcome this codebase says it will never produce. Someone is told: an operator alert, then
-      // a PERMANENT failure so `jobs/worker.ts` stops treating "the platform's Drive is full" as a
-      // blip worth waiting out.
+      // a `PermanentError` carrying only the typed code and status. R16-5: the job layer still
+      // RETRIES it with backoff (`queue.fail` ignores the class) -- deliberately, a central Drive
+      // failure usually clears and the held deliveries then go out -- and the operator is told
+      // ONCE, by the alert above (`alerted: true` suppresses the worker's generic alert).
       if (currentAccount.kind === 'central' && (err instanceof StorageExhaustedError || err instanceof AuthError)) {
         await raiseCentralDriveAlert(deps, tenantId, active.storageAccountId, err);
-        throw new PermanentError(err.provider, err.message, { ...err.detail, originalCode: err.code });
+        throw centralFailure(err);
       }
 
       // RateLimited and Transient are the job layer's business: rethrow so the worker applies the
@@ -359,30 +378,40 @@ async function rotate(
     // in either direction.
     if (choice.kind === 'central' && (err instanceof StorageExhaustedError || err instanceof AuthError)) {
       await raiseCentralDriveAlert(deps, input.tenantId, choice.account.id, err);
-      throw new PermanentError(err.provider, err.message, { ...err.detail, originalCode: err.code });
+      throw centralFailure(err);
     }
     throw err;
   }
 }
 
 /**
- * R15-4: the platform's central Drive account is the fallback for EVERY tenant, including every
- * tenant that never connected a Drive at all — there is nowhere further to fall back TO, so a
- * failure here must produce a SIGNAL, never a silent retry loop. Raised through the same
- * `raiseOperatorAlert` chokepoint (and therefore the same window dedupe) every other alert in this
- * codebase uses.
+ * R16-4 / RT7-03: the ONLY way a central provider failure leaves this module. The message and
+ * detail are built from typed fields (`code`, HTTP `status`, the call name) -- never from
+ * `err.message` or `err.detail.text`, which is Google's own response body and can echo an
+ * untrusted requester address. `alerted: true`: `raiseCentralDriveAlert` just ran for it.
+ */
+function centralFailure(err: ProviderError): PermanentError {
+  const status = typeof err.detail['status'] === 'number' ? err.detail['status'] : null;
+  const what = typeof err.detail['what'] === 'string' ? err.detail['what'] : null;
+  return new PermanentError(
+    err.provider, `${err.provider} central account unavailable (${err.code}${status ? `, HTTP ${status}` : ''})`,
+    { originalCode: err.code, ...(what ? { what } : {}), ...(status ? { status } : {}) },
+    { code: err.code as ProviderErrorCode, status, alerted: true });
+}
+
+/**
+ * R15-4 / R16-5: the platform's central Drive account is the fallback for EVERY tenant, including
+ * every tenant that never connected a Drive at all -- there is nowhere further to fall back TO, so
+ * a failure here must produce a SIGNAL, never a silent retry loop. Raised through the same
+ * `raiseOperatorAlert` chokepoint every other alert uses.
  *
- * `tenantId` here is the REQUESTING tenant, not the platform — `spec.tenantId: null` (the
- * platform-wide shape `canary.failed` uses) is not reachable from this call site:
- * `db/policies/rls.sql`'s DUAL-class `tenant_isolation` policy's `WITH CHECK (tenant_id =
- * app_current_tenant())` on `jobs` means `swenlly_app`, inside this tenant transaction, can never
- * insert a job row with `tenant_id IS NULL` — only `swenlly_system` (a role this call site does
- * not hold) can raise a genuinely platform-scoped alert. The account id travels in `detail`, which
- * is what makes the alert legible as a PLATFORM condition (the SAME account, whichever tenant
- * happens to be the first one to trip it) despite carrying one tenant's id; the window-keyed
- * dedupe still keys on that tenant id, so a storm against the central account from many tenants at
- * once pages the operator once per tenant per window, not once per request — bounded, not zero,
- * and a documented residual rather than a new mechanism (`alerts.ts`'s own module header).
+ * ONE ALERT PER (ACCOUNT, WINDOW), NOT PER TENANT (R16-5, red-team observation O-2: three tenants
+ * on one failed account raised six alerts in one window). `tenantId` is still the REQUESTING
+ * tenant, because `jobs`'s `WITH CHECK (tenant_id = app_current_tenant())` means `swenlly_app`
+ * cannot insert a platform-scoped row (R15-4a, unchanged); what changed is the DEDUPE KEY:
+ * `dedupeScope: account:<id>` replaces the tenant slot in `alertWindowKey`, so the second tenant to
+ * trip the same account in the same window is a no-op. The account id in `detail` keeps the alert
+ * legible as a platform condition.
  */
 async function raiseCentralDriveAlert(
   deps: SharingDeps, tenantId: string, storageAccountId: string, err: ProviderError,
@@ -390,6 +419,7 @@ async function raiseCentralDriveAlert(
   await deps.db.withTenant(tenantId, (tx) => raiseOperatorAlert(tx, deps.queue, {
     class: 'integration.central_drive_unavailable',
     tenantId,
+    dedupeScope: `account:${storageAccountId}`,
     subject: `the platform's central Drive account (${storageAccountId}) is unavailable`,
     detail: { storageAccountId, errorCode: err.code },
   }, deps.clock.now(), deps.alertWindowSeconds))
@@ -417,16 +447,25 @@ async function raiseCentralDriveAlert(
  */
 async function recordAccountDegradation(
   deps: SharingDeps, tenantId: string, storageAccountId: string, err: ProviderError,
+  codeOverride: string | null = null,
 ): Promise<void> {
   const at = deps.clock.now();
+  const errorCode = codeOverride ?? err.code;
   const providerStatus = err.detail['status'];
   await deps.db.withTenant(tenantId, async (tx) => {
-    await markAccountDegraded(tx, tenantId, storageAccountId, err.code, at);
+    const changed = await markAccountDegraded(tx, tenantId, storageAccountId, errorCode, at);
+    // R16-10 / QA4-06: the account was no longer `active`/`degraded` (a disconnect or revocation
+    // landed while this call was in flight). The write changed nothing; say so and record nothing
+    // that would claim a degradation that did not happen.
+    if (!changed) {
+      deps.logger?.warn({ storageAccountId, errorCode: err.code }, 'storage_account.degrade_skipped_illegal_source_state');
+      return;
+    }
     await audit(tx, {
       tenantId, action: 'integration.drive_degraded', decision: 'accepted', actorType: 'system',
       subjectType: 'storage_account', subjectId: storageAccountId,
       detail: {
-        storageAccountId, errorCode: err.code,
+        storageAccountId, errorCode,
         ...(typeof providerStatus === 'number' || typeof providerStatus === 'string'
           ? { status: providerStatus } : {}),
       },
@@ -472,14 +511,14 @@ async function rotateLocked(
       ? await copyOrReupload(deps, current, file, account.id, account.rootFolderId)
       : await uploadFromBlob(deps, file, account.id, account.rootFolderId);
 
-    // RT6-01/R15-1's OTHER clearer call site: `resolvePrivateShareAccount` only ever hands
-    // `rotate` an `active` `customer_drive` account (never `degraded`), so this is a no-op today
-    // — but a successful upload/copy against this account IS exactly the "next successful write"
-    // `markAccountWriteSucceeded`'s own doc comment names, so it is wired here too rather than
-    // relying solely on the grant-path's addViewer call to be the only entrance a future change
-    // to account selection could bypass.
+    // The ONE byte-writing clearer call site (R16-1): `files.create`/`files.copy` just succeeded
+    // against this account. `resolvePrivateShareAccount` only hands `rotate` an `active` account,
+    // so for a `degraded` one the quota probe (`customerCredentialCheck`) is the reachable clearer;
+    // see the closed list in `db/repositories/storageAccounts.ts`.
     if (choice.kind === 'customer_drive') {
-      await markAccountWriteSucceeded(tx, tenantId, account.id, deps.clock.now());
+      if (!(await markAccountWriteSucceeded(tx, tenantId, account.id, deps.clock.now()))) {
+        deps.logger?.warn({ storageAccountId: account.id }, 'storage_account.write_succeeded_skipped_illegal_source_state');
+      }
     }
 
     // (d) The atomic swap. The partial unique index makes two ACTIVE copies impossible, so this
@@ -541,7 +580,11 @@ async function recordRotationFailure(
   input: { tenantId: string; file: FileRecord; fromCopyId: string | null; reason: 'first_copy' | 'quota' | 'account_migration' },
   err: unknown,
 ): Promise<void> {
-  const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  // R16-4: a provider failure is recorded by its typed code and HTTP status only -- `err.message`
+  // can carry the provider's own response body.
+  const message = isProviderError(err)
+    ? `${err.name}: ${err.code}${typeof err.detail['status'] === 'number' ? ` (HTTP ${err.detail['status']})` : ''}`
+    : err instanceof Error ? `${err.name}: ${err.message}` : String(err);
   await deps.db.withTenant(input.tenantId, async (tx) => {
     const intent = await claimCopyIntent(tx, {
       tenantId: input.tenantId, fileId: input.file.id,

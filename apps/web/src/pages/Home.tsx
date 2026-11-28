@@ -67,8 +67,7 @@ export function HomeScreen() {
   // provably unreachable — see `driveHomeCardKind`'s own doc comment) and never rendered anything
   // for `degraded` at all, so UX §6.5's "Drive is full" card never appeared however long the
   // condition persisted. `driveHomeCardKind` is the one place this predicate lives now.
-  const driveCardKind = driveHomeCardKind(
-    driveStatus.data?.status ?? null, driveStatus.data?.connected ?? false);
+  const driveCardKind = driveHomeCardKind(driveStatus.data?.status ?? null);
 
   return (
     <>

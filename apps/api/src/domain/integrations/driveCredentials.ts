@@ -37,6 +37,8 @@ export type DriveTokenProviderDeps = {
   /** The platform's own central account — unset means "no central Google account configured",
    *  which is a legitimate all-fake/all-test topology; a request against it fails loudly. */
   central: { refreshToken: string } | null;
+  /** R16-10: where a zero-row (illegal-source-state) status write is reported. */
+  logger?: import('../../lib/logger.ts').Logger;
 };
 
 type CachedToken = { value: string; expiresAt: number };
@@ -71,7 +73,9 @@ export function createDriveTokenProvider(deps: DriveTokenProviderDeps): (storage
       // an account that can never succeed again.
       const at = deps.clock.now();
       await deps.db.withTenant(tenantId, async (tx) => {
-        await markAccountRevoked(tx, tenantId, storageAccountId, at);
+        if (!(await markAccountRevoked(tx, tenantId, storageAccountId, at))) {
+          deps.logger?.warn({ storageAccountId }, 'storage_account.revoke_skipped_illegal_source_state');
+        }
         await audit(tx, {
           tenantId, action: 'integration.revoked_by_provider', decision: 'accepted', actorType: 'system',
           subjectType: 'storage_account', subjectId: storageAccountId,
@@ -91,7 +95,9 @@ export function createDriveTokenProvider(deps: DriveTokenProviderDeps): (storage
       if (err instanceof CredentialRevokedError) {
         const at = deps.clock.now();
         await deps.db.withTenant(tenantId, async (tx) => {
-          await markAccountRevoked(tx, tenantId, storageAccountId, at);
+          if (!(await markAccountRevoked(tx, tenantId, storageAccountId, at))) {
+          deps.logger?.warn({ storageAccountId }, 'storage_account.revoke_skipped_illegal_source_state');
+        }
           await audit(tx, {
             tenantId, action: 'integration.revoked_by_provider', decision: 'accepted', actorType: 'system',
             subjectType: 'storage_account', subjectId: storageAccountId,

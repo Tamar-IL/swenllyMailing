@@ -297,10 +297,19 @@ export function DriveHomeReconnectCard() {
 export type DriveErrorExplain = { body: string; help: string | null };
 
 export function explainDriveError(lastErrorCode: string | null): DriveErrorExplain {
-  if (lastErrorCode && /quota/i.test(lastErrorCode)) {
-    return { body: he.drive.quotaExhaustedBody, help: he.drive.quotaExhaustedHelp };
+  // R16-13: EXACT matches, never `/quota/i` -- a substring match put every code containing
+  // "quota" (e.g. `share_quota_exceeded`, a per-object sharing limit) behind the "your Drive is
+  // full" copy, whose remedy (delete files) is wrong for it.
+  switch (lastErrorCode) {
+    case 'storage_quota_exceeded':
+      return { body: he.drive.quotaExhaustedBody, help: he.drive.quotaExhaustedHelp };
+    case 'share_quota_exceeded':
+      return { body: he.drive.shareQuotaBody, help: null };
+    case 'sharing_forbidden':
+      return { body: he.drive.sharingForbiddenBody, help: he.drive.sharingForbiddenHelp };
+    default:
+      return { body: he.drive.errorCodeGeneric, help: null };
   }
-  return { body: he.drive.errorCodeGeneric, help: null };
 }
 
 function DriveErrorExplanation({ lastErrorCode }: { lastErrorCode: string | null }) {
@@ -337,13 +346,15 @@ export function DriveHomeDegradedCard({ lastErrorCode }: { lastErrorCode: string
  * 'retired'` can never both hold) — dropped here rather than carried forward a second time.
  * `degraded` is a THIRD, distinct outcome (§6.5, not §3.3): still connected, no reconnect action
  * to offer, a different card entirely.
+ *
+ * R16-8 / QA4-01: keyed on `status` ALONE. The API's `connected` means "status is active" (Round 14
+ * L1, `docs/32-api.md` §7a) and is `false` for both `degraded` and `revoked`, so a predicate that
+ * also required `connected` could never render either card (the old tests passed on the
+ * impossible pair `('degraded', true)`).
  */
 export type DriveHomeCardKind = 'reconnect' | 'degraded' | null;
 
-export function driveHomeCardKind(
-  status: DriveAccountStatus | null, connected: boolean,
-): DriveHomeCardKind {
-  if (!connected) return null;
+export function driveHomeCardKind(status: DriveAccountStatus | null): DriveHomeCardKind {
   if (status === 'revoked') return 'reconnect';
   if (status === 'degraded') return 'degraded';
   return null;

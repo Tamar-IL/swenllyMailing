@@ -192,5 +192,17 @@ export type Ports = {
  * today). `composition.ts` builds both unconditionally (cheap, no I/O at construction time); only
  * `app.ts`'s route wiring gates on `config.driveConnect.enabled`.
  */
+/**
+ * R16-1: a Drive's own storage numbers, from `about.get?fields=storageQuota`. `limitBytes` is
+ * `null` for an UNLIMITED quota (Google omits `limit`); `usageBytes` is always present.
+ */
+export type StorageQuota = { usageBytes: number; limitBytes: number | null };
+
+/** The read-only quota probe the daily check uses to prove a full Drive has room again. */
+export interface DriveQuotaPort {
+  readonly provider: 'gdrive';
+  getStorageQuota(accessToken: string): Promise<StorageQuota>;
+}
+
 export type { KeyManagementPort, SealedDek } from './kms.ts';
 export type { OAuthClientPort, GoogleTokenResponse, IdTokenClaims } from './oauth.ts';

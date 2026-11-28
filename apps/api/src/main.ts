@@ -36,6 +36,7 @@ async function main(): Promise<void> {
   const db = createDb({
     appUrl: config.db.appUrl, systemUrl: config.db.systemUrl,
     ...(config.db.secretsUrl ? { secretsUrl: config.db.secretsUrl } : {}),
+    clock,
   });
 
   // architecture §2.1's credential resolver seam, built HERE (not inside composition.ts, which
@@ -44,7 +45,7 @@ async function main(): Promise<void> {
   const driveIntegration = buildDriveIntegrationPorts(config);
   const driveAccessTokenProvider = config.driveConnect.enabled
     ? createDriveTokenProvider({
-        db, clock, kms: driveIntegration.kms, oauth: driveIntegration.driveOAuth,
+        db, clock, logger, kms: driveIntegration.kms, oauth: driveIntegration.driveOAuth,
         central: config.google.refreshToken ? { refreshToken: config.google.refreshToken } : null,
       })
     : undefined;

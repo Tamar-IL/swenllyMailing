@@ -116,7 +116,12 @@ export type AuditAction =
   | 'integration.token_rotated'
   | 'integration.revoked_by_provider'
   | 'integration.revoke_failed'
-  | 'integration.drive_degraded';
+  | 'integration.drive_degraded'
+  // R16-1: the quota probe showed free space and cleared a `storage_quota_exceeded` degradation.
+  | 'integration.drive_quota_recovered'
+  // R16-6: a token was discarded locally WITHOUT a /revoke because a live row (any tenant) still
+  // depends on the same Google grant. `detail` carries `{ reason }` only.
+  | 'integration.grant_discarded_not_revoked';
 
 export type AuditDecision = 'granted' | 'denied' | 'quarantined' | 'dropped' | 'accepted' | 'noop';
 
@@ -136,6 +141,8 @@ export type AuditEntry = {
   broadcastId?: string | null;
   inboundMessageId?: string | null;
   detail?: Record<string, unknown>;
+  /** Explicit override of `occurred_at`; normally omitted (the injected clock, else `now()`). */
+  at?: Date;
 };
 
 /**
@@ -147,8 +154,8 @@ export async function audit(tx: Tx, entry: AuditEntry): Promise<void> {
   await tx.query(
     `INSERT INTO audit_log (tenant_id, action, decision, actor_type, actor_user_id, actor_email,
         dmarc_result, trust_basis, subject_type, subject_id, file_id, subscriber_id, broadcast_id,
-        inbound_message_id, detail)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb)`,
+        inbound_message_id, detail, occurred_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb, COALESCE($16::timestamptz, now()))`,
     [
       entry.tenantId, entry.action, entry.decision ?? null, entry.actorType,
       entry.actorUserId ?? null, entry.actorEmail ?? null,
@@ -156,6 +163,8 @@ export async function audit(tx: Tx, entry: AuditEntry): Promise<void> {
       entry.subjectType ?? null, entry.subjectId ?? null, entry.fileId ?? null,
       entry.subscriberId ?? null, entry.broadcastId ?? null, entry.inboundMessageId ?? null,
       JSON.stringify(entry.detail ?? {}),
+      // R16-11 / QA4-07: the injected clock, at the one chokepoint; `now()` only without one.
+      entry.at ?? tx.now?.() ?? null,
     ],
   );
 }

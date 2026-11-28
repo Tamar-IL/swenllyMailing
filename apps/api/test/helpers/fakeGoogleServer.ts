@@ -55,6 +55,16 @@ export type GoogleScenario = {
    * through `gdrive-oauth.contract.test.ts`'s throwaway local stub.
    */
   storageQuotaEnvelope?: 'legacy' | 'modern';
+  /**
+   * R16-1: what `about.get?fields=storageQuota` reports for an account with no explicit
+   * `setStorageQuota` state. Unset (the default) DERIVES it from `storageQuotaExceeded` -- an
+   * account that fails uploads with "full" also reports a full Drive, and any other reports free
+   * space -- so a test that fills a Drive needs no second switch. `'full'`/`'free'`/`'unlimited'`
+   * force it for every account regardless.
+   */
+  aboutQuota?: 'full' | 'free' | 'unlimited';
+  /** R16-1/R16-2: `about.get` answers this HTTP status with an error body instead of the quota (probe failure). */
+  aboutStatus?: number;
   /** A foreign aud/iss id_token — security review #7. */
   foreignIdToken?: boolean;
 };
@@ -90,6 +100,12 @@ export type FakeGoogleServer = {
   seedAccount: (
     accountKey: string, opts?: { email?: string; hd?: string | null; exemptFromAccountScenarios?: boolean },
   ) => { refreshToken: string };
+  /**
+   * R16-1: an explicit, per-account `storageQuota` as `about.get` reports it (decimal strings on
+   * the wire). `limitBytes: null` models an UNLIMITED quota (Google omits `limit`). `null` clears
+   * the explicit state, falling back to the scenario-derived default.
+   */
+  setStorageQuota: (accountKey: string, quota: { usageBytes: number; limitBytes: number | null } | null) => void;
   /** Every file id minted, by account — for a test that wants to assert cross-account 404s
    *  directly rather than only through the adapter. */
   filesOf: (accountKey: string) => string[];
@@ -144,6 +160,7 @@ export async function startFakeGoogleServer(opts: {
   const files = new Map<string, Map<string, DriveFile>>();
   const shareCounts = new Map<string, number>();
   const accountEmails = new Map<string, { email: string; hd: string | null }>();
+  const storageQuotas = new Map<string, { usageBytes: number; limitBytes: number | null }>();
   let revokeFailuresLeft = 0;
   let pendingAccountKey: string | null = null;
 
@@ -288,8 +305,19 @@ export async function startFakeGoogleServer(opts: {
     // query string only for a caller that has not made that change (there should be none left).
     const bodyParams = new URLSearchParams(body.toString('utf8'));
     const token = bodyParams.get('token') ?? url.searchParams.get('token') ?? '';
-    const known = refreshTokens.delete(token) || [...accessTokens.keys()].some((k) => k === token);
-    if (known) return reply(res, 200);
+    // R16-6 / RT7-04: Google revokes per GRANT (user x client), not per token -- "If the token is
+    // an access token and it has a corresponding refresh token, the refresh token will also be
+    // revoked" (https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke),
+    // and every refresh token issued to this client for this user hangs off the same grant. Model
+    // it: revoking ANY known token of an account invalidates every token this fake ever minted
+    // for that account. A fake that kills one token is kinder than the provider, and is why the
+    // suite could not see RT7-04.
+    const owner = refreshTokens.get(token)?.accountKey ?? accessTokens.get(token)?.accountKey ?? null;
+    if (owner !== null) {
+      for (const [k, v] of [...refreshTokens]) if (v.accountKey === owner) refreshTokens.delete(k);
+      for (const [k, v] of [...accessTokens]) if (v.accountKey === owner) accessTokens.delete(k);
+      return reply(res, 200);
+    }
     return jsonBody(res, 400, { error: 'invalid_token' });
   }
 
@@ -329,6 +357,22 @@ export async function startFakeGoogleServer(opts: {
     return { error: { code: 403, errors: [{ reason: 'storageQuotaExceeded', message: 'The user has exceeded their Drive storage quota.' }] } };
   }
 
+  const GIB = 1024 ** 3;
+  function isQuotaScenarioFor(accountKey: string): boolean {
+    const q = scenario.storageQuotaExceeded;
+    return (q === true && !scenarioExemptAccounts.has(accountKey)) || (Array.isArray(q) && q.includes(accountKey));
+  }
+  /** What `about.get` reports: explicit state, else the `aboutQuota` scenario, else derived from
+   *  whether this account is one the `storageQuotaExceeded` scenario fails uploads for. */
+  function storageQuotaOf(accountKey: string): { usageBytes: number; limitBytes: number | null } {
+    const explicit = storageQuotas.get(accountKey);
+    if (explicit) return explicit;
+    const mode = scenario.aboutQuota ?? (isQuotaScenarioFor(accountKey) ? 'full' : 'free');
+    if (mode === 'unlimited') return { usageBytes: 3 * GIB, limitBytes: null };
+    if (mode === 'full') return { usageBytes: 15 * GIB, limitBytes: 15 * GIB };
+    return { usageBytes: 1 * GIB, limitBytes: 15 * GIB };
+  }
+
   function handleDrive(req: IncomingMessage, url: URL, body: Buffer, res: ServerResponse): number {
     const bearer = requireBearer(req);
     if (!bearer) return jsonBody(res, 401, { error: { code: 401, message: 'no valid bearer token' } });
@@ -349,6 +393,15 @@ export async function startFakeGoogleServer(opts: {
         accountKey, name: String(parsed.metadata['name'] ?? 'unnamed'), bytes: parsed.bytes, permissions: new Map(),
       });
       return jsonBody(res, 200, { id });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/drive/v3/about') {
+      if (scenario.aboutStatus) return jsonBody(res, scenario.aboutStatus, { error: { code: scenario.aboutStatus, message: 'about.get is down' } });
+      const quota = storageQuotaOf(accountKey);
+      return jsonBody(res, 200, { storageQuota: {
+        ...(quota.limitBytes === null ? {} : { limit: String(quota.limitBytes) }),
+        usage: String(quota.usageBytes), usageInDrive: String(quota.usageBytes), usageInDriveTrash: '0',
+      } });
     }
 
     const copyMatch = /^\/drive\/v3\/files\/([^/]+)\/copy$/.exec(url.pathname);
@@ -452,6 +505,7 @@ export async function startFakeGoogleServer(opts: {
       const { refreshToken } = mintTokensFor(accountKey, [...REQUESTED_SCOPES].join(' '));
       return { refreshToken };
     },
+    setStorageQuota: (accountKey, quota) => { if (quota) storageQuotas.set(accountKey, quota); else storageQuotas.delete(accountKey); },
     filesOf: (accountKey) => [...accountFilesOf(accountKey).keys()],
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };

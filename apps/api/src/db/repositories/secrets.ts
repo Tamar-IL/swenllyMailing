@@ -100,3 +100,32 @@ export async function getAccountIdentity(tx: Tx, storageAccountId: string): Prom
   if (!row) return null;
   return { id: row.id, tenantId: row.tenant_id ?? '', kind: row.kind, status: row.status };
 }
+
+/**
+ * R16-6 / RT7-04: how many OTHER rows, in ANY tenant, still hold a live connection to the same
+ * Google account. Reads through `swenlly_secrets`' cross-tenant identity-column grant (`id`,
+ * `status`, `external_account_id`, `provider`, `kind` -- the same visibility
+ * `storage_accounts_one_tenant_per_google_account` is enforced with); a tenant-scoped query could
+ * never see another tenant's row, which is exactly the case this exists for.
+ *
+ * "Live" = `active`, `degraded` or `suspended`: a row whose credential Google has not told us is
+ * dead. `retired` (disconnected) and `revoked` (Google said `invalid_grant`) depend on nothing.
+ */
+export async function countLiveRowsForGoogleAccount(
+  tx: Tx, externalAccountId: string, excludeStorageAccountId: string | null,
+): Promise<number> {
+  const r = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM storage_accounts
+      WHERE provider = 'gdrive' AND kind = 'customer_drive' AND external_account_id = $1
+        AND status IN ('active', 'degraded', 'suspended')
+        AND ($2::uuid IS NULL OR id <> $2::uuid)`,
+    [externalAccountId, excludeStorageAccountId]);
+  return Number(r.rows[0]?.n ?? '0');
+}
+
+/** The Google account id a row is connected to (identity column; cross-tenant for `swenlly_secrets`). */
+export async function getExternalAccountId(tx: Tx, storageAccountId: string): Promise<string | null> {
+  const r = await tx.query<{ external_account_id: string | null }>(
+    `SELECT external_account_id FROM storage_accounts WHERE id = $1`, [storageAccountId]);
+  return r.rows[0]?.external_account_id ?? null;
+}

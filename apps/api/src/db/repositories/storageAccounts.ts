@@ -56,12 +56,18 @@ export async function findCustomerDriveAccount(tx: Tx, tenantId: string): Promis
   return r.rows[0] ? toRow(r.rows[0]) : null;
 }
 
-/** Any status — the Settings screen and the disconnect/reconnect routes need to see a dead one too. */
+/**
+ * Any status — the Settings screen and the disconnect/reconnect routes need to see a dead one too.
+ * R16-13: a LIVE (non-retired) row always wins over a retired one, and ties on `connected_at`
+ * (a swap inside one millisecond, or a manual test clock) break on `id`, so the swap can never pick
+ * the retired row, skip the retire of the live one and collide with `one_live_customer_drive` (an
+ * intermittent 500 the QA gate reproduced 2 runs in 6).
+ */
 export async function findAnyCustomerDriveAccount(tx: Tx, tenantId: string): Promise<CustomerDriveAccountRow | null> {
   const r = await tx.query<RawRow>(
     `SELECT ${COLUMNS} FROM storage_accounts
       WHERE tenant_id=$1 AND kind='customer_drive'
-      ORDER BY connected_at DESC NULLS LAST LIMIT 1`, [tenantId]);
+      ORDER BY (status <> 'retired') DESC, connected_at DESC NULLS LAST, id DESC LIMIT 1`, [tenantId]);
   return r.rows[0] ? toRow(r.rows[0]) : null;
 }
 
@@ -122,64 +128,97 @@ export async function insertCustomerDriveAccount(tx: Tx, input: {
  *  (the `active`-only predicate above), so the customer's "disconnect" is true immediately. */
 export async function retireCustomerDriveAccount(
   tx: Tx, tenantId: string, accountId: string, at: Date,
-): Promise<void> {
-  await tx.query(
+): Promise<boolean> {
+  const r = await tx.query(
     `UPDATE storage_accounts SET status='retired', disconnected_at=$3
-      WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive'`,
+      WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive' AND status <> 'retired'`,
     [tenantId, accountId, at]);
+  return (r.rowCount ?? 0) === 1;
 }
 
 /** §2.5's Google-initiated revoke: `invalid_grant` on a refresh — definitive, never guessed at. */
 export async function markAccountRevoked(
   tx: Tx, tenantId: string, accountId: string, at: Date,
-): Promise<void> {
-  await tx.query(
+): Promise<boolean> {
+  const r = await tx.query(
     `UPDATE storage_accounts SET status='revoked', last_error_code='credential_revoked', last_error_at=$3
-      WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive'`,
+      WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive' AND status IN ('active', 'degraded', 'suspended')`,
     [tenantId, accountId, at]);
+  return (r.rowCount ?? 0) === 1;
 }
 
 /** A Drive 401/403 that is not the definitive `invalid_grant` signal — degrade, don't revoke. */
 export async function markAccountDegraded(
   tx: Tx, tenantId: string, accountId: string, errorCode: string, at: Date,
-): Promise<void> {
-  await tx.query(
+): Promise<boolean> {
+  const r = await tx.query(
     `UPDATE storage_accounts SET status='degraded', last_error_code=$3, last_error_at=$4
-      WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive'`,
+      WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive' AND status IN ('active', 'degraded')`,
     [tenantId, accountId, errorCode, at]);
+  return (r.rowCount ?? 0) === 1;
 }
 
 /**
- * §5.3's token-only liveness check succeeded — clears a `degraded` status back to `active`, BUT
- * ONLY for a degradation a token refresh can actually disprove.
+ * LEGAL SOURCE STATES (R16-10 / QA4-06): every writer below carries its source states IN SQL
+ * (`WHERE status IN (...)`) and returns whether it changed a row; a caller that gets `false` LOGS
+ * it and does nothing else (never retries into another state). `retired` and `revoked` are
+ * TERMINAL for every writer except a new connect (`insertCustomerDriveAccount`): a disconnect that
+ * lands while an upload is in flight is not undone by that upload's later failure, and a refresh
+ * check cannot null the code on a `revoked` row.
+ *   degrade / verify / write-succeeded / quota-verified : from `active`, `degraded`
+ *   revoke                                              : from `active`, `degraded`, `suspended`
+ *   retire                                              : from anything but `retired`
  *
- * RT6-01 (`docs/review/35-red-team-drive-pass2.md`, R15-1 `docs/design/13-…md` Round 15): this
- * used to clear ANY `degraded` row unconditionally — correct for the only degradation reason that
- * existed when it was written (a 401/403 auth blip, where a successful refresh really is evidence
- * the blip passed), and wrong the moment `storage_quota_exceeded` became a second reason a
- * `customer_drive` account degrades. Architecture §5.3 is explicit that this check is "token-ONLY
- * ... no Drive write, no quota, no velocity" — it can prove the credential is alive, and it can
- * prove NOTHING about how much room is left in the Drive. Clearing a full Drive back to `active`
- * on a successful token refresh resurrected the exact green-card lie RT5-05/QA3-02 were filed to
- * eliminate, on a 24-hour timer.
+ * THE CLOSED LIST OF WRITES THAT MOVE A `customer_drive` ROW OFF `degraded` OR NULL ITS
+ * `last_error_code`  (R16-1 / RT7-01, RT7-06; `docs/design/13-orchestrator-decisions.md` Round 16).
+ * Exactly these three, each entitled to erase exactly the reasons named here:
  *
- * THIS IS THE FIRST HALF OF THE CLOSED LIST OF `degraded` CLEARERS (the second is
- * `markAccountWriteSucceeded` below — see its own comment for why a write is the only other
- * thing that may clear a quota degradation). Any THIRD clearer added to this codebase must state,
- * in its own doc comment, which degradation reasons it is entitled to erase and why — CLAUDE.md
- * §3's "a trust rule applies at every entrance" applies to what UNSETS a state exactly as much as
- * to what sets it.
+ *   1. `markAccountVerified`      -- a token refresh succeeded. Evidence about the CREDENTIAL only:
+ *                                    clears credential reasons (`auth`...), NEVER
+ *                                    `storage_quota_exceeded`.
+ *   2. `markAccountWriteSucceeded` -- a call that WROTE BYTES into the Drive succeeded
+ *                                    (`files.create` / `files.copy`). A `permissions.create` is
+ *                                    NOT a write: it adds a reader to an object that already
+ *                                    exists, costs no storage, and a full Drive accepts it.
+ *   3. `markAccountQuotaVerified`  -- the quota probe (`about.get`) showed free space of at least
+ *                                    `DRIVE_QUOTA_HEADROOM_BYTES`. The only clearer a degraded
+ *                                    account can actually reach, because the resolver never hands
+ *                                    a degraded account to an upload.
+ *
+ * Writers that do NOT clear: `retireCustomerDriveAccount`, `markAccountRevoked`,
+ * `markAccountDegraded`, and `insertCustomerDriveAccount` (a NEW row: a same-account reconnect that
+ * would inherit a quota degradation is handled in `handleCallback` by following the insert with
+ * `markAccountDegraded`, R16-2). `test/arch/storageAccountStateWriters.test.ts` greps the source
+ * for every write to these columns and fails if the set differs from `STATE_WRITERS` below, so
+ * this list cannot drift silently. Any new writer must be added there, with the reasons it may
+ * erase and why -- CLAUDE.md §3: a trust rule applies at every entrance, UNSETTING a state included.
+ */
+export const STATE_WRITERS = {
+  clearers: ['markAccountVerified', 'markAccountWriteSucceeded', 'markAccountQuotaVerified'],
+  nonClearers: ['insertCustomerDriveAccount', 'markAccountDegraded', 'markAccountRevoked', 'retireCustomerDriveAccount'],
+} as const;
+
+/**
+ * §5.3's token-only liveness check succeeded -- clears a `degraded` status back to `active`, BUT
+ * ONLY for a degradation a token refresh can actually disprove (clearer 1 of the closed list above).
+ *
+ * RT6-01: this used to clear ANY `degraded` row unconditionally -- correct for a 401/403 auth blip,
+ * wrong the moment `storage_quota_exceeded` became a second reason. Architecture §5.3 is explicit
+ * that this check is "token-ONLY ... no Drive write, no quota" -- it proves the credential is
+ * alive and NOTHING about how much room is left.
+ *
+ * Returns the row's post-update `status` AND `lastErrorCode`, so the daily check can tell (from a
+ * role that holds the column) that a still-degraded row is a quota one and needs the probe.
  */
 export async function markAccountVerified(
   tx: Tx, tenantId: string, accountId: string, at: Date,
-): Promise<{ status: StorageAccountStatus } | null> {
+): Promise<{ status: StorageAccountStatus; lastErrorCode: string | null } | null> {
   // The status/last_error_code read this decides on is the row's OWN current value, read
-  // server-side inside the UPDATE — never a value the caller passed in. `swenlly_secrets`'
+  // server-side inside the UPDATE -- never a value the caller passed in. `swenlly_secrets`'
   // column-level grant on `storage_accounts` (`db/policies/rls.sql`) deliberately excludes
-  // `last_error_code` ("this role never sees a customer's ... last_error text"); the caller here
-  // (`jobs/handlers/customerCredentialCheck.ts`, running on `withSecrets`) must never be asked to
-  // supply it, or that boundary is the next thing a fix quietly reaches around.
-  const r = await tx.query<{ status: StorageAccountStatus }>(
+  // `last_error_code`; the caller (`jobs/handlers/customerCredentialCheck.ts`) runs this on
+  // `withTenant` (`swenlly_app`, which holds the column) and must never be asked to supply it.
+  const r = await tx.query<{ status: StorageAccountStatus; last_error_code: string | null }>(
     `UPDATE storage_accounts
         SET last_verified_at=$3,
             last_error_code = CASE WHEN last_error_code = 'storage_quota_exceeded' THEN last_error_code ELSE NULL END,
@@ -187,35 +226,54 @@ export async function markAccountVerified(
             status = CASE WHEN status = 'degraded' AND last_error_code = 'storage_quota_exceeded' THEN status
                           WHEN status = 'degraded' THEN 'active'
                           ELSE status END
-      WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive'
-      RETURNING status::text AS status`,
+      WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive' AND status IN ('active', 'degraded')
+      RETURNING status::text AS status, last_error_code`,
     [tenantId, accountId, at]);
-  return r.rows[0] ?? null;
+  const row = r.rows[0];
+  return row ? { status: row.status, lastErrorCode: row.last_error_code } : null;
 }
 
 /**
- * The SECOND (and, per the comment above `markAccountVerified`, currently LAST) clearer of
- * `degraded`. A `storage_quota_exceeded` degradation is not a credential problem — the token is
- * fine, the Drive is full — so nothing about it can be disproved by a token check; it can only be
- * disproved by the ONE thing the degradation is actually about: successfully writing bytes to
- * that Drive again (RT6-01, R15-1). Wired at the real call site in
- * `domain/sharing/engine.ts` — a successful `addViewer`/`copy`/`upload` against a `customer_drive`
- * account that was `degraded` — never guessed at from a timer or a token.
+ * Clearer 2 of the closed list: a call that WROTE BYTES into this account's Drive succeeded.
+ * Wired ONLY at `rotateLocked`'s `files.create`/`files.copy` success in `domain/sharing/engine.ts`
+ * -- NOT at `addViewer` (R16-1: `permissions.create` writes nothing, and RT7-01 showed the first
+ * new requester of an old file clearing a full Drive's degradation through it).
  *
- * Deliberately as permissive as the OLD (pre-RT6-01) `markAccountVerified` — a genuine successful
- * write is exactly the stronger evidence architecture §5.3's token-only check was never allowed to
- * manufacture, so clearing every degradation reason here (not only `storage_quota_exceeded`) is
- * correct, not a regression: if the account can serve a real request, it is not `degraded`.
+ * Note for the next reader: `resolvePrivateShareAccount` hands `rotate` only `active` accounts, so
+ * for a `degraded` one this is currently unreachable -- which is exactly why clearer 3 exists.
+ *
+ * As permissive as the pre-RT6-01 `markAccountVerified`: genuine proof the account can store bytes
+ * is the stronger evidence the token check was never allowed to manufacture, so it clears every
+ * degradation reason, not only the quota one.
  */
 export async function markAccountWriteSucceeded(
   tx: Tx, tenantId: string, accountId: string, at: Date,
-): Promise<void> {
-  await tx.query(
+): Promise<boolean> {
+  const r = await tx.query(
     `UPDATE storage_accounts
         SET last_verified_at=$3, last_error_code=NULL, last_error_at=NULL,
             status = CASE WHEN status = 'degraded' THEN 'active' ELSE status END
-      WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive'`,
+      WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive' AND status IN ('active', 'degraded')`,
     [tenantId, accountId, at]);
+  return (r.rowCount ?? 0) === 1;
+}
+
+/**
+ * Clearer 3 of the closed list: the quota probe showed enough free space. Clears ONLY a
+ * `degraded` row whose code is `storage_quota_exceeded`, decided server-side on the row's own
+ * current values (a row that re-degraded for a different reason between the probe and this write
+ * is left alone). Returns whether it cleared.
+ */
+export async function markAccountQuotaVerified(
+  tx: Tx, tenantId: string, accountId: string, at: Date,
+): Promise<boolean> {
+  const r = await tx.query(
+    `UPDATE storage_accounts
+        SET status='active', last_error_code=NULL, last_error_at=NULL, last_verified_at=$3
+      WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive'
+        AND status='degraded' AND last_error_code='storage_quota_exceeded'`,
+    [tenantId, accountId, at]);
+  return (r.rowCount ?? 0) === 1;
 }
 
 export type StorageAccountClass = {

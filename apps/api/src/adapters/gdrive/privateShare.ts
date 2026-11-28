@@ -56,7 +56,10 @@ const STORAGE_QUOTA_MESSAGE_PATTERNS: RegExp[] = [
   /storage quota/i,
   /no storage space left/i,
 ];
+/** Corroborates (never decides) a classification — see `fail` (R16-3 / RT7-02). */
 const STORAGE_QUOTA_STATUS = 'RESOURCE_EXHAUSTED';
+/** Sharing-limit prose in the modern envelope, where there is no `errors[].reason` to match. */
+const SHARING_TEXT = /sharing (rate )?(limit|quota)|user rate limit|too many (people|users)/i;
 
 export type GDriveConfig = {
   clientId: string | null;
@@ -134,18 +137,14 @@ export function createGDrivePrivateShare(config: GDriveConfig): PrivateSharePort
   /**
    * Map one Drive failure into the closed vocabulary. Never maps to a success.
    *
-   * RT5-05 / QA3-02 (`docs/design/17-…md` §2.5, `docs/review/34-qa-drive.md` QA3-02): classify by
-   * Google's OWN `reason` string, matched EXACTLY against `errors[].reason` — never by a
-   * substring regex run over the whole error text. The regex this replaced,
-   * `/rateLimitExceeded|userRateLimitExceeded|quotaExceeded/i`, matched `storageQuotaExceeded` as
-   * a bare substring ("...quotaExceeded" inside "storage-Quota-Exceeded"), so a permanently full
-   * Drive was reported as a retryable `RateLimitedError` — the SAME class as an ordinary
-   * throttle. `storageQuotaExceeded` is checked FIRST, before either the share-quota patterns or
-   * the rate-limit reasons, so it can never fall into either bucket regardless of what other text
-   * Google's response happens to also contain — and (RT6-02) with the SAME THREE-WAY breadth as
-   * the share-quota branch immediately below it: the legacy `errors[].reason`, the current
-   * unified envelope's `error.status`, and the message text. A classifier for a condition must
-   * never be satisfiable only by one optional field of one of the provider's two error encodings.
+   * Order (R16-3 / RT7-02, `docs/review/37-red-team-drive-pass3.md`; builds on RT5-05/QA3-02 and
+   * RT6-02): (1) HTTP 429 is `RateLimitedError`, always, first; (2) Google's OWN exact
+   * `errors[].reason` (never a substring regex: the regex RT5-05 replaced matched
+   * `storageQuotaExceeded` as a throttle) -- sharing/user-rate reasons rotate, `storageQuotaExceeded`
+   * is a full Drive; (3) the modern unified envelope, where a storage signal needs storage-quota
+   * TEXT (a bare `RESOURCE_EXHAUSTED` is the status for EVERY exhausted quota and is only
+   * corroboration); then auth. Every condition has a specific detector in BOTH envelopes
+   * (`gdrive-oauth.contract.test.ts` carries the four-conditions-by-two-envelopes table).
    */
   async function fail(res: Response, what: string): Promise<never> {
     let body: DriveError = {};
@@ -156,21 +155,34 @@ export function createGDrivePrivateShare(config: GDriveConfig): PrivateSharePort
     const text = `${body.error?.message ?? ''} ${reasons}`.trim();
     const status = body.error?.status;
 
-    // The full-Drive condition — never an auth problem, never retryable-as-is (§2.5's own row).
-    // RT6-02: checked against the legacy `errors[].reason` field, Google's CURRENT unified
-    // envelope's `error.status === 'RESOURCE_EXHAUSTED'` (which carries no `errors[]` at all), and
-    // the message text — never only the legacy field, which is what let a full Drive reported in
-    // Google's current shape fall through to the generic `AuthError` branch below.
-    if (reasonList.includes('storageQuotaExceeded')
-        || status === STORAGE_QUOTA_STATUS
-        || STORAGE_QUOTA_MESSAGE_PATTERNS.some((p) => p.test(text))) {
+    // R16-3 / RT7-02: the classification order is the contract. A generic, shared status
+    // (`RESOURCE_EXHAUSTED`, which Google pairs with EVERY exhausted quota) may corroborate a
+    // classification; it never overrides a specific reason and never turns a 429 into "full".
+    //
+    // 1. HTTP 429 is a throttle, always, first.
+    if (res.status === 429) {
+      throw new RateLimitedError('gdrive', Number(res.headers.get('retry-after') ?? 60) * 1000, { what, status: res.status });
+    }
+    // 2. Google's own EXACT reasons: the share-velocity ones rotate the copy (the Sharing Engine's
+    //    mechanism); `storageQuotaExceeded` is a full Drive.
+    if (reasonList.some((r) => SHARE_QUOTA_REASONS.has(r))) {
+      throw new ShareQuotaExceededError('gdrive', { what, text, status: res.status });
+    }
+    if (reasonList.includes('storageQuotaExceeded')) {
       throw new StorageExhaustedError('gdrive', { what, text, status: res.status });
     }
-
-    // The share-velocity condition the Sharing Engine rotates on (unchanged pattern list, plus
-    // Google's own reason codes checked exactly).
-    if (patterns.some((p) => p.test(text)) || reasonList.some((r) => SHARE_QUOTA_REASONS.has(r))) {
+    // 3. The modern envelope (no `errors[]`): a storage signal needs storage-quota TEXT; the bare
+    //    status alone is never one. `RESOURCE_EXHAUSTED` with sharing text is a share limit;
+    //    with neither it is a retryable throttle, never storage.
+    const exhausted = status === STORAGE_QUOTA_STATUS;
+    if ((exhausted || res.status === 403) && STORAGE_QUOTA_MESSAGE_PATTERNS.some((p) => p.test(text))) {
+      throw new StorageExhaustedError('gdrive', { what, text, status: res.status });
+    }
+    if (patterns.some((p) => p.test(text)) || (exhausted && SHARING_TEXT.test(text))) {
       throw new ShareQuotaExceededError('gdrive', { what, text, status: res.status });
+    }
+    if (exhausted) {
+      throw new RateLimitedError('gdrive', Number(res.headers.get('retry-after') ?? 60) * 1000, { what, status: res.status });
     }
 
     if (res.status === 404 || reasonList.includes('notFound')) throw new NotFoundError('gdrive', what);
@@ -182,13 +194,13 @@ export function createGDrivePrivateShare(config: GDriveConfig): PrivateSharePort
       // RT6-05 (`docs/review/35-red-team-drive-pass2.md`): `status` (an HTTP status code, never
       // provider prose) travels in `detail` so `engine.ts#recordAccountDegradation` can write it
       // to the audit trail WITHOUT re-serialising `text` — the provider's own, possibly
-      // attacker-influenced, error body — into `audit_log.detail`. `text` stays in the thrown
-      // ERROR's message (an in-process value, never persisted verbatim) for logs/debugging only.
-      throw new AuthError('gdrive', `${what}: ${text || res.status}`, { what, status: res.status });
+      // attacker-influenced, error body — into `audit_log.detail`. `text` stays in the
+      // thrown error's `detail` (R16-4: NOT in its `message`, which `queue.fail` persists to
+      // `jobs.last_error`) for debugging only; no sink renders `detail.text`.
+      throw new AuthError('gdrive', `${what} rejected (HTTP ${res.status})`, { what, status: res.status, text });
     }
-    if (res.status === 429) throw new RateLimitedError('gdrive', Number(res.headers.get('retry-after') ?? 60) * 1000);
     if (res.status >= 500) throw new TransientError('gdrive', `${what} returned ${res.status}`);
-    throw new PermanentError('gdrive', `${what} returned ${res.status}: ${text}`);
+    throw new PermanentError('gdrive', `${what} returned HTTP ${res.status}`, { what, status: res.status, text }, { status: res.status });
   }
 
   return {

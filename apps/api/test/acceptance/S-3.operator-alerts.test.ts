@@ -226,7 +226,13 @@ describe('S-3 item 3: operator alerting — dedupe, audit-always, and delivery',
       const jobs = await jobsOf(t, 'send_operator_alert');
       const hit = jobs.find((j) => j.payload['class'] === 'provider.permanent_error');
       assert.ok(hit, 'expected a provider.permanent_error alert job');
-      assert.equal((hit!.payload['detail'] as { provider: string }).provider, 'test-provider');
+      // AMENDED 2026-11-28 (R16-4, backend fix round 4): this asserted `detail.provider`. R16-4
+      // narrows the alert detail to the typed fields `{ code, status, jobKind }` only (nothing
+      // provider-authored reaches the audit row, mail or webhook); the provider is still named in
+      // the alert SUBJECT, which is built from our own `err.provider` string. Same requirement
+      // (the alert identifies the failing provider and job), asserted at the field that now carries it.
+      assert.deepEqual(hit!.payload['detail'], { code: 'permanent', status: null, jobKind: 'send_mail' });
+      assert.match(String(hit!.payload['subject']), /test-provider returned a permanent error on job kind send_mail/);
     });
   });
 

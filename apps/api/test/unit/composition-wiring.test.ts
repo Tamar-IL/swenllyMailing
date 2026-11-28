@@ -12,7 +12,12 @@ import { LIVE_CREDENTIALS, parseConfig } from '../../src/config.ts';
 import { buildPorts } from '../../src/composition.ts';
 import { systemClock } from '../../src/lib/clock.ts';
 
-const srcRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../src');
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
+const srcRoot = join(repoRoot, 'apps/api/src');
+const scriptsRoot = join(repoRoot, 'scripts');
+
+/** Comments never count as a consumer (a doc comment naming the field once satisfied this sweep). */
+const stripComments = (code: string) => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 
 const productionMailgun = (extra: Record<string, string> = {}) => parseConfig({
   DATABASE_URL: 'postgres://swenlly_app@localhost/swenlly',
@@ -62,14 +67,7 @@ const FIELD_OF: Record<string, string> = {
 };
 
 /** Variables required when live that NO code reads from `config.*`, each with its reason. */
-const KNOWN_UNCONSUMED: Record<string, string> = {
-  // FOUND by this test, NOT fixed here (it sits in the Drive/storage-account area under red-team
-  // read): the central Drive account's root folder comes from the `storage_accounts.root_folder_id`
-  // row the sharing engine reads, never from this variable, so booting requires a value nothing
-  // uses. Either wire it (seed/upsert the central account's root folder from config) or stop
-  // requiring it. Open question for the orchestrator; remove this entry when resolved.
-  GOOGLE_DRIVE_ROOT_FOLDER_ID: 'required at boot, never read from config: the root folder is the storage_accounts row',
-};
+const KNOWN_UNCONSUMED: Record<string, string> = {};
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((n) => {
@@ -79,7 +77,9 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe('every variable a live mode requires is exposed on config and read outside config.ts', () => {
-  const sources = sourceFiles(srcRoot).filter((f) => !f.endsWith('/config.ts')).map((f) => readFileSync(f, 'utf8'));
+  // The operator CLIs (scripts/) are real consumers: they build the config the provisioning path reads.
+  const sources = [...sourceFiles(srcRoot), ...sourceFiles(scriptsRoot)]
+    .filter((f) => !f.endsWith('/config.ts')).map((f) => stripComments(readFileSync(f, 'utf8')));
   const required = [...new Set(Object.values(LIVE_CREDENTIALS).flatMap((c) => c.require as string[]))];
 
   it('the mapping covers every required-when-live variable (a new requirement must be mapped here)', () => {
@@ -92,7 +92,7 @@ describe('every variable a live mode requires is exposed on config and read outs
       const re = new RegExp(`\\b${field.replace('.', '\\.')}\\b`);
       const consumed = sources.some((s) => re.test(s));
       if (KNOWN_UNCONSUMED[key]) assert.ok(!consumed, `${key} is consumed now: remove it from KNOWN_UNCONSUMED`);
-      else assert.ok(consumed, `${key} is required at boot but no code outside config.ts reads config.${field}`);
+      else assert.ok(consumed, `${key} is required at boot but no code (apps/api/src or scripts/) outside config.ts reads config.${field}`);
     });
   }
 });

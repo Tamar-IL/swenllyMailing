@@ -121,7 +121,8 @@ export type AuditAction =
   | 'integration.drive_quota_recovered'
   // R16-6: a token was discarded locally WITHOUT a /revoke because a live row (any tenant) still
   // depends on the same Google grant. `detail` carries `{ reason }` only.
-  | 'integration.grant_discarded_not_revoked';
+  | 'integration.grant_discarded_not_revoked'
+  | 'integration.degradation_cleared_by_operator';
 
 export type AuditDecision = 'granted' | 'denied' | 'quarantined' | 'dropped' | 'accepted' | 'noop';
 

@@ -28,7 +28,11 @@ export function createGDriveQuotaProbe(config: { baseUrl?: string } = {}): Drive
       }).catch((cause: unknown) => { throw new TransientError('gdrive', `about.get failed: ${String(cause)}`); });
 
       if (res.status === 401 || res.status === 403) {
-        throw new AuthError('gdrive', `about.get rejected (HTTP ${res.status})`, { what: 'about.get', status: res.status });
+        // R18-2: Google's own `errors[].reason` tokens (machine vocabulary, never prose) travel in
+        // `detail.reasons` so the caller can tell "refused for scope" from "could not answer".
+        const body = (await res.json().catch(() => ({}))) as { error?: { errors?: { reason?: unknown }[] } };
+        const reasons = (body.error?.errors ?? []).map((e) => e.reason).filter((r): r is string => typeof r === 'string' && /^[A-Za-z_]{1,64}$/.test(r));
+        throw new AuthError('gdrive', `about.get rejected (HTTP ${res.status})`, { what: 'about.get', status: res.status, reasons });
       }
       if (res.status === 429) {
         throw new RateLimitedError('gdrive', Number(res.headers.get('retry-after') ?? 60) * 1000, { what: 'about.get', status: 429 });

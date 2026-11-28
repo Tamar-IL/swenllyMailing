@@ -166,6 +166,14 @@ export async function readDigestInput(
     [window.start, window.end]);
   const driveDegraded = Number(driveDegradedRow.rows[0]?.n ?? 0);
 
+  // R18-1 / RT8-02: requests Google refused to share from the owner's Drive, read from the value the
+  // sharing engine WROTE (`file_requests.recipient_refused`), same window as every metric here.
+  const refusedRow = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM file_requests
+      WHERE recipient_refused AND created_at >= $1 AND created_at < $2`,
+    [window.start, window.end]);
+  const driveRecipientsRefused = Number(refusedRow.rows[0]?.n ?? 0);
+
   const { date: windowEndDate, time: windowEndTime } = formatIsraeliDateTime(window.end);
 
   return {
@@ -178,7 +186,7 @@ export async function readDigestInput(
     filesPendingConfirmation,
     quarantined, rateLimited,
     releasedByOperator,
-    driveDegraded,
+    driveDegraded, driveRecipientsRefused,
     homeUrl,
   };
 }

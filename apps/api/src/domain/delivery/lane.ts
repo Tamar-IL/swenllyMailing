@@ -86,7 +86,9 @@ export type DeliveryResult =
 export type LaneRefusal =
   | { ok: false; reason: 'disabled'; by: 'global' | 'tenant' }
   | { ok: false; reason: 'too_large'; limitBytes: number }
-  | { ok: false; reason: 'not_provisioned' };
+  | { ok: false; reason: 'not_provisioned' }
+  /** R18-1: the provider refused to share with this one recipient (not an account condition). */
+  | { ok: false; reason: 'recipient_refused' };
 
 export type LaneOutcome<T> = { ok: true; value: T } | LaneRefusal;
 

@@ -65,6 +65,17 @@ export type GoogleScenario = {
   aboutQuota?: 'full' | 'free' | 'unlimited';
   /** R16-1/R16-2: `about.get` answers this HTTP status with an error body instead of the quota (probe failure). */
   aboutStatus?: number;
+  /**
+   * R18-1 / RT8-02: `permissions.create` answers 403 (reason `forbidden`, the generic one) for these
+   * RECIPIENT addresses only -- a per-recipient refusal (the recipient's own domain refusing shares
+   * from outside, etc.). Every other recipient is served normally.
+   */
+  forbiddenRecipients?: string[];
+  /** R18-1: `permissions.create` answers 403 with the ACCOUNT-level reason `domainPolicy` for EVERY
+   *  recipient (the owner's Workspace admin forbids external sharing -- QA4-02's real case). */
+  domainPolicyForbidden?: boolean;
+  /** R18-2: `about.get` answers 403 `insufficientPermissions` (refused for SCOPE under `drive.file`). */
+  aboutScopeRefused?: boolean;
   /** A foreign aud/iss id_token — security review #7. */
   foreignIdToken?: boolean;
 };
@@ -396,6 +407,7 @@ export async function startFakeGoogleServer(opts: {
     }
 
     if (req.method === 'GET' && url.pathname === '/drive/v3/about') {
+      if (scenario.aboutScopeRefused) return jsonBody(res, 403, { error: { code: 403, message: 'Insufficient Permission', errors: [{ reason: 'insufficientPermissions', domain: 'global' }] } });
       if (scenario.aboutStatus) return jsonBody(res, scenario.aboutStatus, { error: { code: scenario.aboutStatus, message: 'about.get is down' } });
       const quota = storageQuotaOf(accountKey);
       return jsonBody(res, 200, { storageQuota: {
@@ -434,9 +446,15 @@ export async function startFakeGoogleServer(opts: {
       if (cap !== undefined && count >= cap) {
         return jsonBody(res, 403, { error: { code: 403, errors: [{ reason: 'sharingRateLimitExceeded', message: 'Too many users have been granted access to this file.' }] } });
       }
-      shareCounts.set(fileId, count + 1);
       let email = 'recipient@example.com';
       try { email = String((JSON.parse(body.toString('utf8') || '{}') as { emailAddress?: string }).emailAddress ?? email); } catch { /* keep default */ }
+      if (scenario.domainPolicyForbidden) {
+        return jsonBody(res, 403, { error: { code: 403, message: 'The domain administrator forbids sharing outside the domain.', errors: [{ reason: 'domainPolicy', domain: 'global', message: 'The domain administrator forbids sharing outside the domain.' }] } });
+      }
+      if (scenario.forbiddenRecipients?.includes(email.toLowerCase())) {
+        return jsonBody(res, 403, { error: { code: 403, message: 'The recipient does not accept shares.', errors: [{ reason: 'forbidden', domain: 'global' }] } });
+      }
+      shareCounts.set(fileId, count + 1);
       const permId = randomUUID();
       file.permissions.set(permId, email);
       return jsonBody(res, 200, { id: permId });

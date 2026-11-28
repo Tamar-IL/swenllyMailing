@@ -16,7 +16,7 @@ import type { Queue } from '../../jobs/queue.ts';
 import type { KeyManagementPort } from '../../ports/kms.ts';
 import type { OAuthClientPort } from '../../ports/oauth.ts';
 import type { DriveQuotaPort } from '../../ports/types.ts';
-import { hasQuotaHeadroom } from './driveQuota.ts';
+import { hasQuotaHeadroom, isQuotaProbeScopeRefusal } from './driveQuota.ts';
 import { DRIVE_FILE_SCOPE, DRIVE_OAUTH_SCOPE } from '../../ports/oauth.ts';
 import { derivePkceVerifier, pkceChallengeFor } from '../../lib/pkce.ts';
 import { sha256Hex } from '../../lib/secrets.ts';
@@ -24,12 +24,13 @@ import { sealSecret } from '../../lib/envelope.ts';
 import { insertSecret, REFRESH_TOKEN_PURPOSE } from '../../db/repositories/secrets.ts';
 import {
   countDegradedDeliveries, countFilesStillCentral, findAllCustomerDriveAccounts,
-  findAnyCustomerDriveAccount, insertCustomerDriveAccount, markAccountDegraded, retireCustomerDriveAccount,
+  findAnyCustomerDriveAccount, findLatestRowForExternalAccount, insertCustomerDriveAccount, markAccountDegraded, retireCustomerDriveAccount,
   type AccountType, type CustomerDriveAccountRow,
 } from '../../db/repositories/storageAccounts.ts';
 import type { Tx } from '../../db/pool.ts';
 import { isUniqueViolation } from '../../db/pgErrors.ts';
 import { audit } from '../audit/log.ts';
+import { raiseOperatorAlert } from '../alerts/alerts.ts';
 import { GRANT_SHARED_REASON, revokeTokensUnlessShared } from './grantRevocation.ts';
 
 /**
@@ -53,6 +54,8 @@ export type DriveConnectDeps = {
   /** R16-2: the quota probe a same-account reconnect runs when the row it replaces was full. */
   quota: DriveQuotaPort;
   quotaHeadroomBytes: number;
+  /** R18-2: window for the `integration.quota_probe_unavailable` alert. */
+  alertWindowSeconds: number;
 };
 
 export type StartConnectResult = { authorizeUrl: string; expiresAt: Date };
@@ -282,13 +285,26 @@ export async function handleCallback(
   // for this same account, ask Drive with the fresh token: room -> the new row starts `active`;
   // no room, or the probe cannot answer -> it starts `degraded` with the same code and the
   // ORIGINAL `last_error_at` (an unresolved condition keeps its age).
+  //
+  // R18-2 / RT8-01: the gate is keyed on the GOOGLE ACCOUNT's last known quota state, not on the
+  // single newest row: the most recent row this tenant held for this `external_account_id`, in ANY
+  // status (retired by a disconnect, revoked by Google, degraded), that carried
+  // `storage_quota_exceeded`. (`markAccountRevoked` and `markAccountDegraded` keep that code, so a
+  // revoke or a later degradation cannot erase the evidence.) A probe REFUSED FOR SCOPE also leaves
+  // the new row degraded -- the safe direction -- and tells the operator once per window, who has the
+  // audited manual clearer (`scripts/tenant-settings.ts --clear-drive-degradation`).
   let inheritedDegradation: { errorAt: Date } | null = null;
-  if (previous && previous.status !== 'retired'
-      && previous.lastErrorCode === 'storage_quota_exceeded'
-      && previous.externalAccountId === externalAccountId) {
+  let quotaProbeRefusedForScope = false;
+  const lastForAccount = await deps.db.withTenant(
+    input.tenantId, (tx) => findLatestRowForExternalAccount(tx, input.tenantId, externalAccountId));
+  if (lastForAccount && lastForAccount.lastErrorCode === 'storage_quota_exceeded') {
+    let probeError: unknown = null;
     const hasRoom = await deps.quota.getStorageQuota(tokenResp.accessToken)
-      .then((q) => hasQuotaHeadroom(q, deps.quotaHeadroomBytes), () => false);
-    if (!hasRoom) inheritedDegradation = { errorAt: previous.lastErrorAt ?? at };
+      .then((q) => hasQuotaHeadroom(q, deps.quotaHeadroomBytes), (err: unknown) => { probeError = err; return false; });
+    if (!hasRoom) {
+      inheritedDegradation = { errorAt: lastForAccount.lastErrorAt ?? at };
+      if (probeError !== null && isQuotaProbeScopeRefusal(probeError)) quotaProbeRefusedForScope = true;
+    }
   }
 
   // RT6-03/R15-3 (`docs/review/35-red-team-drive-pass2.md`, `docs/design/13-…md` Round 15):
@@ -334,6 +350,14 @@ export async function handleCallback(
       });
       if (inheritedDegradation) {
         await markAccountDegraded(tx, input.tenantId, newAccountId, 'storage_quota_exceeded', inheritedDegradation.errorAt);
+        if (quotaProbeRefusedForScope) {
+          await raiseOperatorAlert(tx, deps.queue, {
+            class: 'integration.quota_probe_unavailable', tenantId: input.tenantId,
+            dedupeScope: `account:${newAccountId}`,
+            subject: `the Drive quota probe was refused for scope (account ${newAccountId}); use the manual clearer after checking the Drive`,
+            detail: { storageAccountId: newAccountId, source: 'reconnect' },
+          }, at, deps.alertWindowSeconds);
+        }
       }
 
       // R13-1/§3.1: connecting sets the tenant's PREFERENCE — the fallback rule (§3.4) still

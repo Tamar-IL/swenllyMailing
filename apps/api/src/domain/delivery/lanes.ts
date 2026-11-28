@@ -160,6 +160,7 @@ function privateShareLane(deps: LaneDeps): DeliveryLane {
       );
 
       if (outcome.kind === 'no_storage_account') return { ok: false, reason: 'not_provisioned' };
+      if (outcome.kind === 'recipient_refused') return { ok: false, reason: 'recipient_refused' };
       if (outcome.kind === 'paced') {
         // Not a refusal: the job layer must come back, not tell the recipient anything.
         throw new PacedShare(outcome.retryAfterMs);

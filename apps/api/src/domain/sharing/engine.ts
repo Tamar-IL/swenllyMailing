@@ -107,7 +107,38 @@ export type GrantOutcome =
       ownerDriveEmail?: string;
     }
   | { kind: 'paced'; retryAfterMs: number; copyId: string }
-  | { kind: 'no_storage_account' };
+  | { kind: 'no_storage_account' }
+  /** R18-1 / RT8-02: Google refused to share with THIS recipient (a per-recipient 403). The
+   *  account is untouched; the request row carries `recipient_refused`. */
+  | { kind: 'recipient_refused' };
+
+/**
+ * R18-1 / RT8-02: the ONLY 403 reasons on `permissions.create` that are account- or domain-level by
+ * Google's own vocabulary (Drive API v3 error reasons, https://developers.google.com/drive/api/guides/handle-errors):
+ *   - `domainPolicy`                               the owner's Workspace admin forbids this share
+ *   - `teamDrivesSharingRestrictionNotAllowed`     the shared drive's sharing restriction
+ *   - `cannotShareTeamDriveWithNonGoogleAccounts`  shared drive vs a non-Google address
+ *   - `insufficientFilePermissions`                the owner's own file: the account may not share it
+ * Anything else -- a generic `forbidden`, `shareInNotPermitted`, `invalidSharingRequest`, an empty
+ * reason -- can be a property of the RECIPIENT (the recipient is untrusted inbound email) and is a
+ * per-recipient outcome that NEVER changes account state. Do NOT add generic `forbidden` here.
+ */
+export const ACCOUNT_LEVEL_SHARING_REASONS: ReadonlySet<string> = new Set([
+  'domainPolicy', 'teamDrivesSharingRestrictionNotAllowed',
+  'cannotShareTeamDriveWithNonGoogleAccounts', 'insufficientFilePermissions',
+]);
+
+function sharingReasons(err: ProviderError): string[] {
+  const r = err.detail['reasons'];
+  return Array.isArray(r) ? r.filter((x): x is string => typeof x === 'string') : [];
+}
+
+/** A 403 on the share call that is not a rate limit (those are `RateLimitedError`/
+ *  `ShareQuotaExceededError`, classified earlier) and carries no account-level reason. */
+function isPerRecipientRefusal(err: unknown): err is AuthError {
+  return err instanceof AuthError && err.detail['status'] === 403
+    && !sharingReasons(err).some((r) => ACCOUNT_LEVEL_SHARING_REASONS.has(r));
+}
 
 /** Classify an already-resolved copy's account for the outcome (§3.3) — used on every return
  *  path (fast and slow) so "which store" is always read from the copy that actually served the
@@ -268,6 +299,12 @@ export async function grantShare(
       // this call (or `rotate`'s own catch, below) just marked unusable, landing on the central
       // fallback automatically. A central-kind account keeps its pre-existing behaviour (rethrow)
       // — wiring a central degrade/alert path is out of this fix's scope (see the backend report).
+      // R18-1 / RT8-02: a per-recipient refusal is a per-recipient outcome, on EVERY account kind.
+      // It is recorded on the request, never degrades the account and never pages the operator.
+      if (isPerRecipientRefusal(err)) {
+        await recordRecipientRefused(deps, tenantId, input.fileRequestId ?? null);
+        return { kind: 'recipient_refused' };
+      }
       if (currentAccount.kind === 'customer_drive' && (
         err instanceof NotFoundError || err instanceof CredentialRevokedError
         || err instanceof StorageExhaustedError || err instanceof AuthError
@@ -283,6 +320,7 @@ export async function grantShare(
         // case that re-uploads to the SAME account, and at most ONCE per call: a second failure
         // of any kind degrades it too. `copy_intents` still guards the upload itself
         // (`rotateLocked` reuses a `done` intent), so a retried job never provisions twice.
+        // Only an account-level reason reaches here (per-recipient 403s returned above).
         const degradeCode = err instanceof AuthError && err.detail['status'] === 403 ? 'sharing_forbidden' : null;
         if (err instanceof AuthError || err instanceof StorageExhaustedError || customerRecoveries >= 1) {
           await recordAccountDegradation(deps, tenantId, active.storageAccountId, err as ProviderError, degradeCode)
@@ -304,8 +342,7 @@ export async function grantShare(
       // failure usually clears and the held deliveries then go out -- and the operator is told
       // ONCE, by the alert above (`alerted: true` suppresses the worker's generic alert).
       if (currentAccount.kind === 'central' && (err instanceof StorageExhaustedError || err instanceof AuthError)) {
-        await raiseCentralDriveAlert(deps, tenantId, active.storageAccountId, err);
-        throw centralFailure(err);
+        throw centralFailure(err, await raiseCentralDriveAlert(deps, tenantId, active.storageAccountId, err));
       }
 
       // RateLimited and Transient are the job layer's business: rethrow so the worker applies the
@@ -377,8 +414,7 @@ async function rotate(
     // `jobs/worker.ts`'s own `provider.permanent_error` alert never fired either. Nobody was told,
     // in either direction.
     if (choice.kind === 'central' && (err instanceof StorageExhaustedError || err instanceof AuthError)) {
-      await raiseCentralDriveAlert(deps, input.tenantId, choice.account.id, err);
-      throw centralFailure(err);
+      throw centralFailure(err, await raiseCentralDriveAlert(deps, input.tenantId, choice.account.id, err));
     }
     throw err;
   }
@@ -388,15 +424,17 @@ async function rotate(
  * R16-4 / RT7-03: the ONLY way a central provider failure leaves this module. The message and
  * detail are built from typed fields (`code`, HTTP `status`, the call name) -- never from
  * `err.message` or `err.detail.text`, which is Google's own response body and can echo an
- * untrusted requester address. `alerted: true`: `raiseCentralDriveAlert` just ran for it.
+ * untrusted requester address. `alerted` (R18-3 / H13) is the RAISE RESULT: true only when the
+ * alert was raised or already stood for this (account, code, window); false when the raise itself
+ * failed, so the worker's generic `provider.permanent_error` alert still fires.
  */
-function centralFailure(err: ProviderError): PermanentError {
+function centralFailure(err: ProviderError, alerted: boolean): PermanentError {
   const status = typeof err.detail['status'] === 'number' ? err.detail['status'] : null;
   const what = typeof err.detail['what'] === 'string' ? err.detail['what'] : null;
   return new PermanentError(
     err.provider, `${err.provider} central account unavailable (${err.code}${status ? `, HTTP ${status}` : ''})`,
     { originalCode: err.code, ...(what ? { what } : {}), ...(status ? { status } : {}) },
-    { code: err.code as ProviderErrorCode, status, alerted: true });
+    { code: err.code as ProviderErrorCode, status, alerted });
 }
 
 /**
@@ -409,21 +447,42 @@ function centralFailure(err: ProviderError): PermanentError {
  * on one failed account raised six alerts in one window). `tenantId` is still the REQUESTING
  * tenant, because `jobs`'s `WITH CHECK (tenant_id = app_current_tenant())` means `swenlly_app`
  * cannot insert a platform-scoped row (R15-4a, unchanged); what changed is the DEDUPE KEY:
- * `dedupeScope: account:<id>` replaces the tenant slot in `alertWindowKey`, so the second tenant to
+ * `dedupeScope: account:<id>:<code>` replaces the tenant slot in `alertWindowKey`, so the second tenant to
  * trip the same account in the same window is a no-op. The account id in `detail` keeps the alert
  * legible as a platform condition.
  */
 async function raiseCentralDriveAlert(
   deps: SharingDeps, tenantId: string, storageAccountId: string, err: ProviderError,
+): Promise<boolean> {
+  // R18-3 / RT8-03: the dedupe key is (class, account, ERROR CODE, window). Without the code, one
+  // failure kind's page took the window's slot and a different, real failure of the same account
+  // (a full central Drive vs an auth failure: different operator actions) raised nothing.
+  try {
+    await deps.db.withTenant(tenantId, (tx) => raiseOperatorAlert(tx, deps.queue, {
+      class: 'integration.central_drive_unavailable',
+      tenantId,
+      dedupeScope: `account:${storageAccountId}:${err.code}`,
+      subject: `the platform's central Drive account (${storageAccountId}) is unavailable`,
+      detail: { storageAccountId, errorCode: err.code },
+    }, deps.clock.now(), deps.alertWindowSeconds));
+    // `raised: false` is "deduped": the window's alert for this (account, code) already stands,
+    // which is still "somebody was told".
+    return true;
+  } catch {
+    // Never mask the real error the caller/job layer needs to see; but nobody was told, so say so.
+    return false;
+  }
+}
+
+/** R18-1: stamp the request row. Best-effort: the refusal outcome stands even if this write fails. */
+async function recordRecipientRefused(
+  deps: SharingDeps, tenantId: string, fileRequestId: string | null,
 ): Promise<void> {
-  await deps.db.withTenant(tenantId, (tx) => raiseOperatorAlert(tx, deps.queue, {
-    class: 'integration.central_drive_unavailable',
-    tenantId,
-    dedupeScope: `account:${storageAccountId}`,
-    subject: `the platform's central Drive account (${storageAccountId}) is unavailable`,
-    detail: { storageAccountId, errorCode: err.code },
-  }, deps.clock.now(), deps.alertWindowSeconds))
-    .catch(() => { /* never mask the real error the caller/job layer needs to see */ });
+  deps.logger?.warn({ fileRequestId }, 'sharing.recipient_refused');
+  if (!fileRequestId) return;
+  await deps.db.withTenant(tenantId, (tx) => tx.query(
+    `UPDATE file_requests SET recipient_refused = true WHERE tenant_id=$1 AND id=$2`,
+    [tenantId, fileRequestId])).catch(() => { /* never mask the outcome */ });
 }
 
 /**

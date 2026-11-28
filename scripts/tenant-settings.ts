@@ -29,6 +29,18 @@
  *   npx tsx scripts/tenant-settings.ts --slug shop --operator "dina (support ticket #4821)" \
  *     --unknown-requester-policy allow
  *
+ * 3. **`--clear-drive-degradation <tenant-slug> --reason "<text>"` (R18-2).** Returns a tenant's
+ *    `degraded` Drive connection to `active` WITHOUT the quota probe, for the case the probe cannot
+ *    run: `about.get` refused for scope under `drive.file` (`integration.quota_probe_unavailable`,
+ *    `docs/30-runbook.md` §2a). It refuses without `--reason` and `--operator`, audits
+ *    `integration.degradation_cleared_by_operator` with both, and is the ONLY writer other than the
+ *    probe and a byte write that may remove a sticky `storage_quota_exceeded` (migration 0251).
+ *    Check the customer's Drive actually has room BEFORE running it: a wrong clear costs one failed
+ *    upload, after which the account re-degrades.
+ *
+ *      npx tsx scripts/tenant-settings.ts --operator "dina (ticket #4821)" \
+ *        --clear-drive-degradation shop --reason "owner freed 3 GB; about.get is refused for scope"
+ *
  * At least one of `--consent-mode`/`--unknown-requester-policy` must be given; both may be given
  * in one call. Prints the before → after value(s) and exits non-zero on any refusal (unknown
  * slug, invalid value, or — matching `create-tenant.ts`'s N-6 fix — `--database` alongside a
@@ -37,6 +49,7 @@
 import { isAnyProviderLive } from '../apps/api/src/config.ts';
 import { createDb } from '../apps/api/src/db/pool.ts';
 import { audit } from '../apps/api/src/domain/audit/log.ts';
+import { markAccountClearedByOperator } from '../apps/api/src/db/repositories/storageAccounts.ts';
 import { resolveDbTarget, DatabaseTargetRefusedError } from './lib/dbTarget.ts';
 
 const arg = (name: string, fallback?: string): string | undefined => {
@@ -66,8 +79,16 @@ async function main(): Promise<void> {
   const consentModeArg = arg('consent-mode');
   const requesterPolicyArg = arg('unknown-requester-policy');
 
-  if (!slug || !operator) usageAndExit();
-  if (!consentModeArg && !requesterPolicyArg) {
+  const clearSlug = arg('clear-drive-degradation');
+  const clearReason = arg('reason');
+  if (clearSlug !== undefined) {
+    if (!operator) usageAndExit('--clear-drive-degradation requires --operator');
+    if (!clearReason || clearReason.trim() === '') usageAndExit('--clear-drive-degradation requires --reason "<text>"');
+    if (consentModeArg || requesterPolicyArg) usageAndExit('--clear-drive-degradation cannot be combined with other changes');
+  } else {
+    if (!slug || !operator) usageAndExit();
+  }
+  if (clearSlug === undefined && !consentModeArg && !requesterPolicyArg) {
     usageAndExit('nothing to change — pass --consent-mode and/or --unknown-requester-policy');
   }
 
@@ -118,6 +139,39 @@ async function main(): Promise<void> {
   }
 
   const db = createDb({ appUrl: config.db.appUrl, systemUrl: config.db.systemUrl });
+
+  if (clearSlug !== undefined) {
+    try {
+      const tenant = await db.withSystem(async (tx) => (await tx.query<{ id: string }>(
+        `SELECT id FROM tenants WHERE slug = $1::citext`, [clearSlug])).rows[0]);
+      if (!tenant) {
+        process.stderr.write(`refused: no tenant with slug ${JSON.stringify(clearSlug)}\n`);
+        process.exitCode = 65; // EX_DATAERR
+        return;
+      }
+      // `storage_accounts` rows are tenant-scoped under RLS, so this runs as the tenant-bound role
+      // (`withTenant`), never `withSystem`, which sees only platform rows.
+      const cleared = await db.withTenant(tenant.id, async (tx) => {
+        const row = await markAccountClearedByOperator(tx, tenant.id, new Date());
+        if (!row) return null;
+        await audit(tx, {
+          tenantId: tenant.id, action: 'integration.degradation_cleared_by_operator', decision: 'accepted',
+          actorType: 'system', actorEmail: null, subjectType: 'storage_account', subjectId: row.id,
+          detail: { storageAccountId: row.id, previousCode: row.previousCode, operator, reason: clearReason, resolvedDatabaseTarget },
+        });
+        return row;
+      });
+      if (!cleared) {
+        process.stderr.write(`refused: tenant ${clearSlug} has no degraded Drive connection to clear\n`);
+        process.exitCode = 65;
+        return;
+      }
+      process.stdout.write(`tenant ${clearSlug}: Drive connection ${cleared.id} cleared by ${operator} (was ${cleared.previousCode ?? 'no code'})\n`);
+    } finally {
+      await db.close();
+    }
+    return;
+  }
 
   try {
     await db.withSystem(async (tx) => {

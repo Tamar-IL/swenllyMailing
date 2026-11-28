@@ -197,7 +197,10 @@ export function createGDrivePrivateShare(config: GDriveConfig): PrivateSharePort
       // attacker-influenced, error body — into `audit_log.detail`. `text` stays in the
       // thrown error's `detail` (R16-4: NOT in its `message`, which `queue.fail` persists to
       // `jobs.last_error`) for debugging only; no sink renders `detail.text`.
-      throw new AuthError('gdrive', `${what} rejected (HTTP ${res.status})`, { what, status: res.status, text });
+      // R18-1: `reasons` is Google's own `errors[].reason` vocabulary (a short machine token, never
+      // prose), so `engine.ts` can tell an account/domain-level 403 from a per-recipient one
+      // WITHOUT reading `text`.
+      throw new AuthError('gdrive', `${what} rejected (HTTP ${res.status})`, { what, status: res.status, text, reasons: reasonList });
     }
     if (res.status >= 500) throw new TransientError('gdrive', `${what} returned ${res.status}`);
     throw new PermanentError('gdrive', `${what} returned HTTP ${res.status}`, { what, status: res.status, text }, { status: res.status });

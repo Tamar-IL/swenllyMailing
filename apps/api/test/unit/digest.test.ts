@@ -17,7 +17,7 @@ const BASE: DigestInput = {
   activeTotal: 128, pendingTotal: 6,
   newlyActive: 0, newlyUnsubscribed: 0, newlyBounced: 0,
   broadcasts: [], filesRequested: 0, filesPendingConfirmation: 0,
-  quarantined: 0, rateLimited: 0, releasedByOperator: 0, driveDegraded: 0,
+  quarantined: 0, rateLimited: 0, releasedByOperator: 0, driveDegraded: 0, driveRecipientsRefused: 0,
   homeUrl: 'app.swenlly.test/home',
 };
 
@@ -142,6 +142,17 @@ describe('D9 compose: Drive connection tier — driveDegraded (architecture §3.
 
     const plural = composeDigest({ ...BASE, driveDegraded: 4 });
     assert.match(plural.lines.join('\n'), /4 קבצים נשלחו מהדרייב של Swenlly במקום מהדרייב שלכם/);
+  });
+});
+
+describe('D9 compose: R18-1 — driveRecipientsRefused', () => {
+  it('is silent at 0, and renders a count line (never an address) when non-zero', () => {
+    assert.ok(!composeDigest(BASE).lines.join('\n').includes('שיתוף מהדרייב שלכם'));
+    const one = composeDigest({ ...BASE, driveRecipientsRefused: 1 });
+    assert.match(one.lines.join('\n'), /נמען אחד לא יכול היה לקבל שיתוף מהדרייב שלכם/);
+    assert.ok(!/לא היו הרשמות חדשות/.test(one.lines.join('\n')), 'not a quiet day');
+    const many = composeDigest({ ...BASE, driveRecipientsRefused: 3 });
+    assert.match(many.lines.join('\n'), /3 נמענים לא יכלו לקבל שיתוף מהדרייב שלכם/);
   });
 });
 

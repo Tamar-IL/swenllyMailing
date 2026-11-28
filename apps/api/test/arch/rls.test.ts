@@ -147,7 +147,11 @@ describe('arch: row-level security coverage', () => {
 
   it('storage_accounts: swenlly_app gets column-level UPDATE only — never kind/provider/' +
      'credential_ref/tenant_id (security review #10)', async () => {
-    for (const col of ['kind', 'provider', 'credential_ref', 'tenant_id']) {
+    for (const col of [
+      'kind', 'provider', 'credential_ref', 'tenant_id',
+      // R18-4 / H2: set once at INSERT, never UPDATEd by any code path.
+      'connected_at', 'connected_by', 'account_email', 'external_account_id', 'granted_scopes', 'root_folder_id',
+    ]) {
       const r = (await db.query(
         `SELECT has_column_privilege('swenlly_app','storage_accounts',$1,'UPDATE') AS ok`, [col]))
         .rows[0] as { ok: boolean };
@@ -157,6 +161,11 @@ describe('arch: row-level security coverage', () => {
       `SELECT has_column_privilege('swenlly_app','storage_accounts','status','UPDATE') AS ok`))
       .rows[0] as { ok: boolean };
     assert.equal(r.ok, true, 'swenlly_app must be able to UPDATE storage_accounts.status (a lifecycle column)');
+    for (const col of ['disconnected_at', 'last_verified_at', 'last_error_code', 'last_error_at', 'last_error_detail']) {
+      const w = (await db.query(
+        `SELECT has_column_privilege('swenlly_app','storage_accounts',$1,'UPDATE') AS ok`, [col])).rows[0] as { ok: boolean };
+      assert.equal(w.ok, true, `swenlly_app must be able to UPDATE storage_accounts.${col} (a column the repository writes)`);
+    }
   });
 
   it('storage_accounts: swenlly_system sees only PLATFORM rows (tenant_id IS NULL) — a ' +

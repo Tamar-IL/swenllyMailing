@@ -297,9 +297,15 @@ GRANT SELECT, INSERT                         ON storage_accounts     TO swenlly_
 -- may update ONLY the connection-lifecycle columns of an EXISTING row — never `kind`, `provider`,
 -- `credential_ref` or `tenant_id`, so a tenant can manage its own connection but can never
 -- re-point a row at a different provider identity or a different tenant (security review #10).
+-- R18-4 / H2 (`docs/review/38-red-team-drive-pass4.md`): narrowed to the columns the repository
+-- (`db/repositories/storageAccounts.ts`) actually writes. `connected_at`, `connected_by`,
+-- `account_email`, `external_account_id`, `granted_scopes` and `root_folder_id` are set once, at
+-- INSERT; nothing UPDATEs them, so a tenant-bound role has no business being able to (the
+-- cross-tenant "one tenant per Google account" index keys on `external_account_id`). The REVOKE
+-- makes the narrowing real on a database that already carries the wider grant.
+REVOKE UPDATE ON storage_accounts FROM swenlly_app;
 GRANT UPDATE (
-  status, disconnected_at, connected_at, connected_by, account_email, external_account_id,
-  granted_scopes, root_folder_id, last_verified_at, last_error_code, last_error_at
+  status, disconnected_at, last_verified_at, last_error_code, last_error_at, last_error_detail
 ) ON storage_accounts TO swenlly_app;
 -- DELETE is for the purge sweep alone (purge_expired_oauth_authorizations, SECURITY INVOKER,
 -- runs as swenlly_app inside withTenant()) — no route ever deletes a row itself.

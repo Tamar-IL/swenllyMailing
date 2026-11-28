@@ -111,6 +111,9 @@ export type DigestInput = {
    *  tenant's own connected Drive to the central account — read from the SAME `file_share.granted`
    *  audit `detail.degradedFrom` the fallback itself wrote (`domain/digest/read.ts`). */
   driveDegraded: number;
+  /** R18-1: requesters in this window whom Google refused to share with from the owner's Drive
+   *  (`file_requests.recipient_refused`). A count only: never an address. */
+  driveRecipientsRefused: number;
   /** `config.appBaseUrl`, scheme stripped (`https://app.swenlly.test` -> `app.swenlly.test`) plus
    *  `/home` — computed by the caller, because a scheme WOULD trip `assertTemplateRules`'s A9 link
    *  check (`domain/mail/templates.ts`) and this module has no config to strip it from. This is
@@ -201,6 +204,14 @@ function driveDegradedLine(n: number): string {
     : `${n} קבצים נשלחו מהדרייב של Swenlly במקום מהדרייב שלכם, כי החיבור היה מושהה באותם הרגעים.`;
 }
 
+/** R18-1 / RT8-02: "N recipients could not be shared from your Drive" -- a per-recipient refusal is
+ *  surfaced to the owner as a count; the owner's Drive itself is untouched. */
+function driveRecipientsRefusedLine(n: number): string {
+  return n === 1
+    ? 'נמען אחד לא יכול היה לקבל שיתוף מהדרייב שלכם (גוגל סירבה לשתף איתו).'
+    : `${n} נמענים לא יכלו לקבל שיתוף מהדרייב שלכם (גוגל סירבה לשתף איתם).`;
+}
+
 /**
  * The whole point of the message (§4.11's own words). Always present, independent of whether
  * anything else happened — it is the heartbeat statement, not a conditional summary.
@@ -229,11 +240,12 @@ export function composeDigest(input: DigestInput): DigestContent {
   if (input.rateLimited > 0) eventLines.push(rateLimitedLine(input.rateLimited));
   if (input.releasedByOperator > 0) eventLines.push(releasedByOperatorLine(input.releasedByOperator));
   if (input.driveDegraded > 0) eventLines.push(driveDegradedLine(input.driveDegraded));
+  if (input.driveRecipientsRefused > 0) eventLines.push(driveRecipientsRefusedLine(input.driveRecipientsRefused));
 
   const quietDay = input.newlyActive === 0 && input.newlyUnsubscribed === 0 && input.newlyBounced === 0
     && input.broadcasts.length === 0 && input.filesRequested === 0
     && input.quarantined === 0 && input.rateLimited === 0 && input.releasedByOperator === 0
-    && input.driveDegraded === 0;
+    && input.driveDegraded === 0 && input.driveRecipientsRefused === 0;
 
   if (quietDay) {
     // L8: explicit quiet, not a blank space where a line would otherwise be.

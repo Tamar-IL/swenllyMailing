@@ -18,8 +18,8 @@
 {
 	email {$ACME_EMAIL}
 	servers {
-		# Metrics/timeouts left at defaults; listed so a reviewer sees nothing is trusted upstream.
-		protocols h1 h2 h3
+		# HTTP/3 (QUIC) is off: it needs UDP/443 and the firewall opens only TCP 22/80/443.
+		protocols h1 h2
 	}
 }
 

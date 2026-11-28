@@ -16,7 +16,7 @@ const published = (s) => (s?.ports ?? []).map((p) => `${p.published}/${p.protoco
 for (const [name, s] of Object.entries(svc)) {
   if (name !== 'caddy') need((s.ports ?? []).length === 0, `${name} publishes ports ${published(s)}: only caddy may`);
 }
-need(JSON.stringify(published(svc.caddy).sort()) === JSON.stringify(['443/tcp', '443/udp', '80/tcp']), `caddy must publish exactly 80/tcp, 443/tcp, 443/udp (got ${published(svc.caddy)})`);
+need(JSON.stringify(published(svc.caddy).sort()) === JSON.stringify(['443/tcp', '80/tcp']), `caddy must publish exactly 80/tcp and 443/tcp (got ${published(svc.caddy)})`);
 
 // Secret segregation. App containers must not receive anything that is not config.ts's.
 const FORBIDDEN_IN_APP = [/^POSTGRES_/, /^DB_OWNER_PASSWORD$/, /^BACKUP_/, /^AWS_/, /^PG(PASSWORD|USER|HOST)$/];

@@ -168,6 +168,15 @@ cluster other people are using; if you need a from-scratch rebuild, override
 `NODE_ENV=test` makes `config.ts` **reject every live provider outright** — a test run cannot
 reach a real Mailgun/Brevo/Google/Zoho even by misconfiguration.
 
+## Deploy
+
+Hosting is Hetzner (founder decision FD-2): one VPS per environment (`staging`, the founder's "test", and `production`), each running the single
+image as separate `web` and `worker` containers behind Caddy under docker compose, with PostgreSQL 16 in a container, nightly encrypted
+`pg_dump`s and the blob store on Hetzner Object Storage. Start at [`deploy/hetzner/README.md`](deploy/hetzner/README.md): server setup,
+DNS, secrets, first boot and the founder's staging checklist. The design and its tradeoffs (single host, RPO 24 h, no HA) are
+[`docs/design/16-deploy.md`](docs/design/16-deploy.md) §9; `bash scripts/deploy/check.sh` validates the deploy files without a server.
+A `v*` tag publishes `ghcr.io/<owner>/swenlly:<tag>` through CI.
+
 ## 4. How the provider fakes work
 
 There are no provider credentials in this environment, and outbound HTTPS is proxied — Mailgun,

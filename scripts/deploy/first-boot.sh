@@ -47,6 +47,11 @@ preflight_env
 [ "$(env_get "$APP_ENV_FILE" INBOUND_AUTHRESULTS_VERIFIED)" = "false" ] \
   || warn "INBOUND_AUTHRESULTS_VERIFIED is not false: first boot is meant to start in the quarantine-everything state (runbook §2)"
 APP_HOST="$(env_get "$COMPOSE_ENV_FILE" APP_HOST)"
+if git -C "$REPO_ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+  at="$(git -C "$REPO_ROOT" describe --tags --exact-match HEAD 2>/dev/null || true)"
+  [ "$at" = "$(env_get "$COMPOSE_ENV_FILE" IMAGE_TAG)" ] \
+    || warn "this checkout is at '${at:-no tag}' but IMAGE_TAG is $(env_get "$COMPOSE_ENV_FILE" IMAGE_TAG): compose files and image should be the same release"
+fi
 DB_NAME="$(env_get "$COMPOSE_ENV_FILE" DB_NAME)"
 [[ "$DB_NAME" =~ ^[a-z][a-z0-9_]*$ ]] || die "DB_NAME must be lowercase letters, digits, underscore"
 

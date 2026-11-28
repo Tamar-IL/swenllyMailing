@@ -302,3 +302,18 @@ ordering through a docker shim. **Not verified here:** `docker build`, `caddy va
 README's first-boot table. **Backend follow-ups from devops:** blank `CANARY_FETCH_PROXY_URL` must
 read as unset; Mailgun base URL is US-only (EU knob if residency matters); `OPERATOR_ALERT_EMAIL` is
 mandatory for any live deployment.
+
+## 2026-11-28 — Fix round 4 merged (R16-1..13). Closing verification: **unit 491 · db 244 · ac 502/502 · web 212 · 52 migrations · typecheck clean · boot-check web+worker green · boot-check-drive green · 0 leaks.**
+A full Drive now clears only on evidence of room: a byte-writing success or Google's `about.get`
+quota probe with 50 MB headroom (also run on reconnect, so a reconnect inherits the degradation);
+`permissions.create` clears nothing. Storage exhaustion needs a storage signal; 429 is always a
+retry; sharing-limit reasons come first. `PermanentError` and every operator-visible sink carry typed
+code + HTTP status, and the gdrive adapter no longer puts Google's body in any message. Central
+failures retry to `dead` deliberately and raise one platform-deduped alert, with the generic alert
+suppressed. A Google grant is never revoked while a live row in any tenant shares the account; the
+token is discarded and audited. CI grants the secrets role; the arch test builds a probe database per
+script's own grant block. The UI keys on `status` with fixtures the API can produce; a sharing 403
+degrades at the `addViewer` call with at most one re-upload; every status writer has source-state
+predicates; `audit_log.occurred_at` comes from the injected clock. Deploy env examples regenerated.
+**Next:** red-team pass 8 on the two trust-boundary changes; a small backend round for the devops
+follow-ups; then the founder's staging first boot.

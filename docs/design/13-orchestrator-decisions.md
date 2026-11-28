@@ -376,3 +376,15 @@ QA confirmed the engineer's clearer list is complete (no third clearer exists) a
 | **R16-17 No AAAA record.** | Docker's IPv6 port publishing loses the client address, which would break the per-IP login throttle. Revisit if IPv6 reachability becomes a requirement. |
 | **R16-18 Releases are not zero-downtime** (one host per environment); Caddy holds requests up to 15 s during `web` recreation. | Accepted for MVP scale; the design names the upgrade path (separate hosts or a second web replica). |
 | **Backend follow-ups (next fix round):** `config.ts` treats `''` as unset for optional URLs (blank `CANARY_FETCH_PROXY_URL` rejected a verbatim `.env.example`); `MAILGUN_BASE_URL` knob for the EU region; `OPERATOR_ALERT_EMAIL` or webhook required when any provider is live. | All three surfaced only by building a real environment file; none blocks staging. |
+
+### Round 16 — closure (fix round 4 merged at `92a980a`; closing verification green)
+
+All thirteen decisions implemented, every control observed failing once, fourteen regressions and two pin files promoted. Ratified from the engineer's hand-back:
+
+| Decision | Rationale |
+|---|---|
+| **R16-6a "Live" for the shared-grant guard is `status IN ('active','degraded','suspended')`, not `<> 'retired'`.** | A `revoked` row records that Google already killed the grant; it must not protect a fresh grant from revocation. |
+| **R16-1a The writer enumeration lives in a test** (`arch/storageAccountStateWriters`) that greps every `UPDATE`/`INSERT` touching `status`/`last_error_code` and compares it to `STATE_WRITERS` in code. | The "closed list" comment was false twice; a comment cannot fail, a test can. |
+| **R16-4a The producer is closed too:** gdrive `AuthError`/`PermanentError` messages carry no Google body (it stays in `detail.text`). | Closing sinks one by one lost the race three times; closing the producer ends the class. |
+
+**Residuals, named:** `about.get` under the `drive.file` scope and grant-wide revocation are unverified against real Google (both fail safe: a probe 403 never clears; a shared grant is never revoked) — runbook §2a verifies both at go-live. The pre-revoke check is not atomic against a connect committing in the same Google round trip (documented in `grantRevocation.ts`). `QA4-PIN-B`'s M7b pin is green but no longer mutation-reachable after R16-13; no replacement. `sharing_forbidden` clears like `auth` on the next daily token check (one failed attempt per day, then fallback). The deployment env examples had to be regenerated after this round added `DRIVE_QUOTA_HEADROOM_BYTES` — the drift test exists for exactly this.

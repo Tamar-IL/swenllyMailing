@@ -477,6 +477,8 @@ export type Config = Readonly<{
     authresultsVerified: boolean;
     /** Mailgun API base (region), allowlisted at parse time; used by `ensureRoute` only. */
     mailgunApiBaseUrl: string;
+    /** `MAILGUN_API_KEY`, for route provisioning; null when absent (the adapter then fails closed). */
+    mailgunApiKey: string | null;
   };
   outbound: { brevoApiKey: string | null; brevoWebhookToken: string | null };
   google: { clientId: string | null; clientSecret: string | null; refreshToken: string | null; rootFolderId: string | null };
@@ -600,7 +602,7 @@ function productionWarnings(e: Env): string[] {
 }
 
 /** Which env vars a live provider mode cannot start without. Rule 1, as data. */
-const LIVE_CREDENTIALS: Record<string, { when: (e: Env) => boolean; require: (keyof Env)[] }> = {
+export const LIVE_CREDENTIALS: Record<string, { when: (e: Env) => boolean; require: (keyof Env)[] }> = {
   mailgun: {
     when: (e) => e.PROVIDER_INBOUND === 'mailgun',
     require: ['MAILGUN_WEBHOOK_SIGNING_KEY', 'MAILGUN_API_KEY', 'MAILGUN_INBOUND_AUTHSERV_ID', 'INBOUND_WEBHOOK_PATH_SECRET'],
@@ -958,6 +960,7 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
       webhookNonceRetentionSeconds: e.WEBHOOK_NONCE_RETENTION_SECONDS,
       authresultsVerified: e.INBOUND_AUTHRESULTS_VERIFIED,
       mailgunApiBaseUrl: e.MAILGUN_BASE_URL,
+      mailgunApiKey: orNull(e.MAILGUN_API_KEY),
     },
     outbound: { brevoApiKey: orNull(e.BREVO_API_KEY), brevoWebhookToken: orNull(e.BREVO_WEBHOOK_TOKEN) },
     google: {

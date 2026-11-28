@@ -30,6 +30,7 @@ export type MailgunInboundConfig = {
   authservId: string;
   maxSkewSeconds: number;
   apiKey?: string | null;
+  /** Region base URL; `config.ts` is the only place it is validated (host allowlist). */
   apiBaseUrl?: string;
 };
 

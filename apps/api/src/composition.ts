@@ -88,7 +88,8 @@ export function buildPorts(options: BuildPortsOptions): BuiltPorts {
         signingKey: config.inbound.signingKey,
         authservId: config.inbound.authservId,
         maxSkewSeconds: config.inbound.maxSkewSeconds,
-        apiKey: null,
+        apiKey: config.inbound.mailgunApiKey,
+        apiBaseUrl: config.inbound.mailgunApiBaseUrl,
       })
     : createFakeInbound({
         // The fakes need a signing key so the payloads they build are really signed and really

@@ -38,6 +38,49 @@ const int = (dflt: number, min = 1) =>
 
 const nonEmpty = z.string().trim().min(1);
 
+/**
+ * An optional URL-shaped variable. A blank value (`KEY=` in an env file, which the process
+ * environment delivers as the empty string) is ABSENT, not an invalid URL: an example file that
+ * does not boot verbatim is a false promise (docs/lessons.md). Anything non-blank must still be a
+ * well-formed URL, and the liveness interlocks below still refuse a non-empty override.
+ */
+const optionalUrl = z.preprocess(
+  (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+  z.string().trim().url().optional(),
+);
+
+/** The only Mailgun API origins we will send the account API key to (US and EU regions). */
+export const MAILGUN_US_BASE_URL = 'https://api.mailgun.net/v3';
+export const MAILGUN_API_HOSTS: readonly string[] = ['api.mailgun.net', 'api.eu.mailgun.net'];
+
+/**
+ * `MAILGUN_BASE_URL`: blank reads as the US default. Host-allowlisted, https only, path exactly
+ * `/v3`, no credentials/port/query/fragment: the routes client sends `Authorization: Basic
+ * api:<MAILGUN_API_KEY>` to this origin, so an arbitrary host here would be a credential
+ * exfiltration / SSRF knob (the same class as AppSec H-1). Refused at config time.
+ */
+const mailgunBaseUrl = z.preprocess(
+  (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+  z.string().trim().default(MAILGUN_US_BASE_URL),
+).transform((v, ctx) => {
+  let u: URL;
+  try { u = new URL(v); } catch {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'MAILGUN_BASE_URL must be a valid URL' });
+    return z.NEVER;
+  }
+  const path = u.pathname.replace(/\/+$/, '');
+  if (u.protocol !== 'https:' || !MAILGUN_API_HOSTS.includes(u.hostname) || u.port !== ''
+    || u.username !== '' || u.password !== '' || u.search !== '' || u.hash !== '' || path !== '/v3') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `MAILGUN_BASE_URL must be https://${MAILGUN_API_HOSTS.join('/v3 or https://')}/v3 `
+        + '(an arbitrary host would receive the Mailgun API key)',
+    });
+    return z.NEVER;
+  }
+  return `https://${u.hostname}/v3`;
+});
+
 export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   ROLE: z.enum(['web', 'worker', 'both']).default('both'),
@@ -83,6 +126,8 @@ export const envSchema = z.object({
 
   MAILGUN_WEBHOOK_SIGNING_KEY: z.string().optional(),
   MAILGUN_API_KEY: z.string().optional(),
+  /** Mailgun API region: US default, EU is `https://api.eu.mailgun.net/v3`. Allowlisted (see above). */
+  MAILGUN_BASE_URL: mailgunBaseUrl,
   MAILGUN_INBOUND_AUTHSERV_ID: nonEmpty.default('mx.mailgun.org'),
   /**
    * C-1 (critic, `docs/review/25-critic.md`), the RT-01 interlock. `readAuthResults`'s only
@@ -154,11 +199,11 @@ export const envSchema = z.object({
    * `PROVIDER_SCENARIO` (§7.2 rule 3 / architecture §6.1's SSRF control, security review #9): the
    * config schema below refuses to boot a production process with ANY of these five set.
    */
-  GOOGLE_OAUTH_AUTHORIZE_URL: z.string().trim().optional(),
-  GOOGLE_OAUTH_TOKEN_URL: z.string().trim().optional(),
-  GOOGLE_OAUTH_REVOKE_URL: z.string().trim().optional(),
-  GDRIVE_BASE_URL: z.string().trim().optional(),
-  GDRIVE_UPLOAD_URL: z.string().trim().optional(),
+  GOOGLE_OAUTH_AUTHORIZE_URL: optionalUrl,
+  GOOGLE_OAUTH_TOKEN_URL: optionalUrl,
+  GOOGLE_OAUTH_REVOKE_URL: optionalUrl,
+  GDRIVE_BASE_URL: optionalUrl,
+  GDRIVE_UPLOAD_URL: optionalUrl,
 
   ZOHO_CLIENT_ID: z.string().optional(),
   ZOHO_CLIENT_SECRET: z.string().optional(),
@@ -354,7 +399,7 @@ export const envSchema = z.object({
    * When set, the canary requests `<CANARY_FETCH_PROXY_URL>?url=<encoded target>` instead of the
    * target directly — a thin, swappable contract rather than a specific proxy implementation.
    */
-  CANARY_FETCH_PROXY_URL: z.string().trim().url().optional(),
+  CANARY_FETCH_PROXY_URL: optionalUrl,
   /** `research/06 §7.2`'s 100-250 KB/s floor for the filtered lane; conservative default so a
    *  slow-but-fine dev machine does not manufacture a false failure. */
   CANARY_THROUGHPUT_FLOOR_KBPS: int(5, 0),
@@ -374,7 +419,7 @@ export const envSchema = z.object({
   OPERATOR_ALERT_EMAIL: z.string().trim().optional(),
   /** Optional webhook sink. Thin (a JSON envelope), HMAC-signed, retried through the job queue —
    *  never fired inline from the code that detected the anomaly. */
-  OPERATOR_ALERT_WEBHOOK_URL: z.string().trim().optional(),
+  OPERATOR_ALERT_WEBHOOK_URL: optionalUrl,
   /** Required whenever the webhook URL is set (cross-field check below): a receiver cannot verify
    *  a signature this process never had a secret to make. */
   OPERATOR_ALERT_WEBHOOK_SECRET: z.string().trim().optional(),
@@ -430,6 +475,10 @@ export type Config = Readonly<{
     webhookNonceRetentionSeconds: number;
     /** C-1: see `INBOUND_AUTHRESULTS_VERIFIED`'s schema comment above. */
     authresultsVerified: boolean;
+    /** Mailgun API base (region), allowlisted at parse time; used by `ensureRoute` only. */
+    mailgunApiBaseUrl: string;
+    /** `MAILGUN_API_KEY`, for route provisioning; null when absent (the adapter then fails closed). */
+    mailgunApiKey: string | null;
   };
   outbound: { brevoApiKey: string | null; brevoWebhookToken: string | null };
   google: { clientId: string | null; clientSecret: string | null; refreshToken: string | null; rootFolderId: string | null };
@@ -553,7 +602,7 @@ function productionWarnings(e: Env): string[] {
 }
 
 /** Which env vars a live provider mode cannot start without. Rule 1, as data. */
-const LIVE_CREDENTIALS: Record<string, { when: (e: Env) => boolean; require: (keyof Env)[] }> = {
+export const LIVE_CREDENTIALS: Record<string, { when: (e: Env) => boolean; require: (keyof Env)[] }> = {
   mailgun: {
     when: (e) => e.PROVIDER_INBOUND === 'mailgun',
     require: ['MAILGUN_WEBHOOK_SIGNING_KEY', 'MAILGUN_API_KEY', 'MAILGUN_INBOUND_AUTHSERV_ID', 'INBOUND_WEBHOOK_PATH_SECRET'],
@@ -910,6 +959,8 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
       maxBodyBytes: e.INBOUND_MAX_BODY_BYTES,
       webhookNonceRetentionSeconds: e.WEBHOOK_NONCE_RETENTION_SECONDS,
       authresultsVerified: e.INBOUND_AUTHRESULTS_VERIFIED,
+      mailgunApiBaseUrl: e.MAILGUN_BASE_URL,
+      mailgunApiKey: orNull(e.MAILGUN_API_KEY),
     },
     outbound: { brevoApiKey: orNull(e.BREVO_API_KEY), brevoWebhookToken: orNull(e.BREVO_WEBHOOK_TOKEN) },
     google: {

@@ -317,3 +317,17 @@ degrades at the `addViewer` call with at most one re-upload; every status writer
 predicates; `audit_log.occurred_at` comes from the injected clock. Deploy env examples regenerated.
 **Next:** red-team pass 8 on the two trust-boundary changes; a small backend round for the devops
 follow-ups; then the founder's staging first boot.
+
+## 2026-11-28 — Fix round 5 merged and verified; red-team pass 8 merged (FAIL, boundaries held). **unit 538 · db 247 · ac 502/502 · web 212 · typecheck clean · boot-check web+worker green · boot-check-drive green · 0 leaks.**
+Fix round 5: blank optional URLs read as unset (a verbatim env example boots), `MAILGUN_BASE_URL`
+allowlisted to the US/EU API hosts, the live-alert-destination rule tested (email or webhook). Its
+sweep exposed a class every gate had missed because the spine runs on fakes: `MAILGUN_API_KEY` was
+required at boot and passed as `null` to the adapter (route provisioning would have failed on the
+first real server), and `GOOGLE_DRIVE_ROOT_FOLDER_ID` was required, then replaced by a hard-coded
+`'root'` in provisioning. Both wired; a composition-wiring test drives the live adapter against a
+stubbed fetch, and a sweep test maps every required-when-live variable to a reader outside `config.ts`
+(comments stripped after it matched its own doc comment). Pass 8: the shared-grant guard and the
+quota probe survived fifteen attacks; five findings next to them (a requester-controlled 403 degrades
+the owner's whole Drive; a later error overwrites the sticky quota code so the token check clears it;
+dedupe key without the code; grep-evadable writer enumeration; redaction list). Decisions R18-1..5.
+**Next:** fix round 6, then a last narrow re-check, then the founder's staging first boot.

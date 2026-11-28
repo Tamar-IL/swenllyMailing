@@ -50,11 +50,15 @@ import { isAnyProviderLive } from '../apps/api/src/config.ts';
 import { createDb } from '../apps/api/src/db/pool.ts';
 import { audit } from '../apps/api/src/domain/audit/log.ts';
 import { markAccountClearedByOperator } from '../apps/api/src/db/repositories/storageAccounts.ts';
+import { flagValue, FlagValueError } from './lib/flags.ts';
 import { resolveDbTarget, DatabaseTargetRefusedError } from './lib/dbTarget.ts';
 
+// R19-5: a value that starts with `--` is the next flag, never a value (exit 64 below).
 const arg = (name: string, fallback?: string): string | undefined => {
-  const index = process.argv.indexOf(`--${name}`);
-  return index >= 0 && process.argv[index + 1] ? process.argv[index + 1] : fallback;
+  try { return flagValue(process.argv, name, fallback); } catch (err) {
+    if (err instanceof FlagValueError) usageAndExit(err.message);
+    throw err;
+  }
 };
 
 const CONSENT_MODE_MAP: Record<string, 'double_opt_in' | 'single_opt_in'> = {

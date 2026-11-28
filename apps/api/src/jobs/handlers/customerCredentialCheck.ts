@@ -30,7 +30,7 @@ import { deleteSecret, getSecret, REFRESH_TOKEN_PURPOSE } from '../../db/reposit
 import {
   markAccountQuotaVerified, markAccountRevoked, markAccountVerified,
 } from '../../db/repositories/storageAccounts.ts';
-import { hasQuotaHeadroom, isQuotaProbeScopeRefusal } from '../../domain/integrations/driveQuota.ts';
+import { classifyQuotaProbeRefusal, hasQuotaHeadroom } from '../../domain/integrations/driveQuota.ts';
 import { audit } from '../../domain/audit/log.ts';
 import { raiseOperatorAlert } from '../../domain/alerts/alerts.ts';
 
@@ -129,12 +129,13 @@ async function probeAndClearQuota(
       'customer_credential_check.quota_probe_failed');
     // R18-2: refused for SCOPE means no probe will ever clear this Drive: tell the operator once per
     // (account, window); the audited manual clearer is the way out (runbook §2a).
-    if (isQuotaProbeScopeRefusal(err)) {
+    const refusal = classifyQuotaProbeRefusal(err);
+    if (refusal !== null) {
       await deps.db.withTenant(row.tenant_id, (tx) => raiseOperatorAlert(tx, deps.queue, {
         class: 'integration.quota_probe_unavailable', tenantId: row.tenant_id,
         dedupeScope: `account:${row.id}`,
-        subject: `the Drive quota probe was refused for scope (account ${row.id}); use the manual clearer after checking the Drive`,
-        detail: { storageAccountId: row.id, source: 'customer_credential_check' },
+        subject: `the Drive quota probe was refused (${refusal}, account ${row.id}); use the manual clearer after checking the Drive`,
+        detail: { storageAccountId: row.id, source: 'customer_credential_check', code: refusal },
       }, at, deps.alertWindowSeconds)).catch(() => { /* the account stays degraded either way */ });
     }
     return false;

@@ -49,11 +49,16 @@ describe('QA4-02: a persistent 403 on the customer Drive share is not an upload 
     await seedStorageAccounts(t.db);
     shop = await createTenant(t.db, 'qa4twoshop');
     owner = await signIn(t, shop);
-    await makeSubscriber(t.db, shop.id, 'reader@example.com');
+    for (const r of ['reader@example.com', 'reader2@example.com', 'reader3@example.com']) await makeSubscriber(t.db, shop.id, r);
   });
   after(async () => { globalThis.fetch = realFetch; await t?.drop(); });
 
-  it('degrades the account and delivers through the fallback instead of re-uploading forever', async () => {
+  it('three distinct refused recipients alert the operator, leave the account active, and never re-upload', async () => {
+    // AMENDED 2026-11-28 (R19-1/R19-2): `domainPolicy` is recipient-dependent under a Workspace allowlist, so
+    // it is a per-recipient refusal and never degrades the account (R18-1 stands). What QA4-02 guards is
+    // unchanged -- no upload loop -- and the owner/operator signal is now R19-1's: the account refused
+    // three DISTINCT recipients inside 24 h, so `integration.drive_sharing_refusals` is raised once, with a
+    // count and no address, while the account stays `active`.
     t.server.nextAccount(OWNER, { email: 'owner@workspace.example', hd: 'workspace.example' });
     const start = await api<{ authorizeUrl: string }>(t, owner, 'POST', '/api/integrations/drive/connect');
     await api(t, owner, 'GET', `/api/integrations/drive/callback${await callbackQuery(start.body.authorizeUrl)}`);
@@ -64,10 +69,6 @@ describe('QA4-02: a persistent 403 on the customer Drive share is not an upload 
       if (/\/files\/[^/]+\/permissions/.test(url) && (init?.method ?? 'GET') === 'POST'
           && t.server.filesOf(OWNER).some((id) => url.includes(id))) {
         return new Response(JSON.stringify({
-          // AMENDED 2026-11-28 (R18-1): this fixture modelled the owner's domain policy with the generic reason
-          // `forbidden`. By R18-1 a generic 403 is a PER-RECIPIENT refusal and never degrades the account;
-          // Google's own account-level reason for "sharing outside the domain is not allowed" is
-          // `domainPolicy`, which is what a real Workspace answers and what `sharing_forbidden` is for.
           error: { code: 403, message: 'Sharing outside the domain is not allowed', errors: [{ reason: 'domainPolicy' }] },
         }), { status: 403, headers: { 'content-type': 'application/json' } });
       }
@@ -75,31 +76,31 @@ describe('QA4-02: a persistent 403 on the customer Drive share is not an upload 
     }) as typeof fetch;
 
     const file = await uploadTestFile(t, shop, { name: 'big.pdf', sizeBytes: 20_000_000 });
-    await deliverInbound(t, {
-      to: shop.address(`+file-${file.requestToken}`), from: 'reader@example.com', body: '',
-      messageId: '<qa4-02>',
-    });
+    const readers = ['reader@example.com', 'reader2@example.com', 'reader3@example.com'];
+    for (const [i, r] of readers.entries()) {
+      await deliverInbound(t, {
+        to: shop.address(`+file-${file.requestToken}`), from: r, body: '', messageId: `<qa4-02-${i}>`,
+      });
+    }
     for (let i = 0; i < 14; i++) { await t.app.worker.drain(); await clock.advance(70_000); }
     await t.app.worker.drain();
 
     const uploads = t.server.filesOf(OWNER).length;
     const acct = await t.db.withTenant(shop.id, (tx) => tx.query<{ status: string; last_error_code: string | null }>(
       `SELECT status::text AS status, last_error_code FROM storage_accounts WHERE tenant_id=$1 AND kind='customer_drive'`, [shop.id]));
-    const mail = t.outbound.to('reader@example.com').length;
 
     assert.ok(uploads <= 3,
-      `${uploads} copies of a 20 MB file were uploaded into the owner's Drive for ONE request. `
-      + '`grantShare` re-routes an `addViewer` AuthError to `rotate(account_migration)`, which resolves '
-      + 'the same still-`active` account and re-uploads, and nothing in the grant path ever degrades it.');
-    assert.equal(acct.rows[0]?.status, 'degraded',
-      'the account stayed `active`: the R14-2 table promises AuthError => degraded + fallback');
-    assert.equal(mail, 1,
-      'AC-F5: the requester received no file and no refusal (the job ended dead on a generic RateLimitedError)');
-
-    // ADDED 2026-11-28 (R16-9): the typed code and the single operator alert the decision names.
-    assert.equal(acct.rows[0]?.last_error_code, 'sharing_forbidden');
-    const alerts = await t.db.withSystem((tx) => tx.query<{ c: string }>(
-      `SELECT payload->>'class' AS c FROM jobs WHERE kind='send_operator_alert' AND tenant_id=$1`, [shop.id]));
-    assert.equal(alerts.rows.filter((r) => r.c === 'integration.drive_unavailable').length, 1, 'alerted exactly once');
+      `${uploads} copies of a 20 MB file were uploaded into the owner's Drive for three requests. `
+      + 'A refused share must never route to a re-upload (QA4-02: 96 x 20 MB observed).');
+    assert.deepEqual({ s: acct.rows[0]?.status, c: acct.rows[0]?.last_error_code }, { s: 'active', c: null },
+      'R18-1/R19-2: a recipient-dependent refusal never degrades the owner\'s Drive');
+    for (const r of readers) {
+      assert.equal(t.outbound.to(r).length, 1, `AC-F5: ${r} got exactly one honest outcome, not silence`);
+    }
+    const refusalAlerts = await t.db.withSystem((tx) => tx.query<{ detail: Record<string, unknown> }>(
+      `SELECT payload->'detail' AS detail FROM jobs WHERE kind='send_operator_alert' AND tenant_id=$1
+          AND payload->>'class'='integration.drive_sharing_refusals'`, [shop.id]));
+    assert.equal(refusalAlerts.rows.length, 1, 'R19-1: alerted exactly once for three distinct refused recipients');
+    assert.deepEqual(refusalAlerts.rows[0]!.detail, { count: 3 }, 'the payload is a count, never an address');
   });
 });

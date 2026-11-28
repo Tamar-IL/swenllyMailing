@@ -7,9 +7,9 @@ import { before, after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { clusterIsUp, connectSuperuser, createTestDatabase, url } from '../../../../../apps/api/test/helpers/db.ts';
-import { createTenant } from '../../../../../apps/api/test/helpers/app.ts';
-import { markAccountQuotaVerified, retireCustomerDriveAccount } from '../../../../../apps/api/src/db/repositories/storageAccounts.ts';
+import { clusterIsUp, connectSuperuser, createTestDatabase, url } from '../helpers/db.ts';
+import { createTenant } from '../helpers/app.ts';
+import { markAccountQuotaVerified, retireCustomerDriveAccount } from '../../src/db/repositories/storageAccounts.ts';
 
 const AT = new Date('2026-11-28T06:00:00.000Z');
 

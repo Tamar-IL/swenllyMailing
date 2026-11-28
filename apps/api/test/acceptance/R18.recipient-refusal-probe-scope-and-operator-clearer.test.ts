@@ -1,7 +1,7 @@
 /**
  * R18-1 / R18-2 / R18-3 (fix round 6): the controls the RT8 regressions do not drive directly.
  *   - a per-recipient 403 is recorded on the request, counted in the owner's digest as a count, and
- *     never degrades the account; an ACCOUNT-level reason (`domainPolicy`) still does;
+ *     never degrades the account; an ACCOUNT-level reason (`insufficientFilePermissions`) still does;
  *   - a per-recipient 403 against the CENTRAL account raises no operator alert at all;
  *   - a quota probe refused for SCOPE leaves the row degraded, raises `integration.quota_probe_unavailable`
  *     once per window, and the audited operator clearer is the way out (refuses without --reason).
@@ -69,9 +69,12 @@ describe('R18: per-recipient refusal, probe scope refusal, operator clearer', ()
   });
   after(async () => { await t?.drop(); });
 
-  it('the account-level allowlist is exactly the four Drive reasons, and has no generic `forbidden`', () => {
-    assert.deepEqual([...ACCOUNT_LEVEL_SHARING_REASONS].sort(), [
-      'cannotShareTeamDriveWithNonGoogleAccounts', 'domainPolicy', 'insufficientFilePermissions', 'teamDrivesSharingRestrictionNotAllowed']);
+  it('the account-level allowlist is exactly the one recipient-independent Drive reason, and has no generic `forbidden`', () => {
+    // AMENDED 2026-11-28 (R19-2): `domainPolicy` and `cannotShareTeamDriveWithNonGoogleAccounts` depend on
+    // the recipient and moved to the per-recipient class; the R18 list of four is logically impossible now.
+    // AMENDED again 2026-11-28 (R19-2a): `teamDrivesSharingRestrictionNotAllowed` moved too (a domain-restricted
+    // shared drive refuses only outside recipients), leaving one reason.
+    assert.deepEqual([...ACCOUNT_LEVEL_SHARING_REASONS].sort(), ['insufficientFilePermissions']);
   });
 
   it('a per-recipient 403 is recorded on the request and counted in the digest; the account stays active', async () => {
@@ -97,8 +100,10 @@ describe('R18: per-recipient refusal, probe scope refusal, operator clearer', ()
     assert.ok(!text.includes(REFUSED), 'the digest carries a count, never the address');
   });
 
-  it('an ACCOUNT-level reason (domainPolicy) still degrades with sharing_forbidden', async () => {
-    t.server.setScenario({ domainPolicyForbidden: true });
+  it('an ACCOUNT-level reason (insufficientFilePermissions) still degrades with sharing_forbidden', async () => {
+    // AMENDED 2026-11-28 (R19-2): this used `domainPolicy`, now per-recipient; the account-level reason that
+    // remains is `insufficientFilePermissions` (R19-2a).
+    t.server.setScenario({ shareForbiddenReason: 'insufficientFilePermissions' });
     const f = await uploadTestFile(t, shop, { name: 'c.pdf', sizeBytes: 20_000_002, fill: 5 });
     await deliverInbound(t, { to: shop.address(`+file-${f.requestToken}`), from: READER, body: '', messageId: '<r18-c>' });
     await t.app.worker.drain();

@@ -399,16 +399,41 @@ It refuses without `--reason` and without `--operator`, returns the tenant's one
 `active`, and writes an `integration.degradation_cleared_by_operator` audit row with the reason and
 the operator string.
 
-**A recipient Google refuses (R18-1).** A 403 on the share call whose reason is not account-level
-(`domainPolicy`, `teamDrivesSharingRestrictionNotAllowed`, `cannotShareTeamDriveWithNonGoogleAccounts`,
-`insufficientFilePermissions`) is about that ONE recipient: it is stamped on the request
+**A recipient Google refuses (R18-1, narrowed by R19-2).** A 403 on the share call whose reason is not
+account-level (`insufficientFilePermissions`: the only one that cannot depend on who the recipient is;
+`domainPolicy`, `cannotShareTeamDriveWithNonGoogleAccounts` and
+`teamDrivesSharingRestrictionNotAllowed` are per-recipient since R19-2/R19-2a) is about that ONE recipient: it is stamped on the request
 (`file_requests.recipient_refused_at`), the owner's daily digest says "N recipients could not be shared
 from your Drive" (a count, never an address), the account is NOT degraded and nobody is paged. That
 request is not served from the Drive; the delivery falls through to the next lane (e.g. the attachment
 lane) or ends in the ordinary "lane unavailable" refusal mail. Unknown 403 reasons are deliberately
 treated as per-recipient: if Google starts answering an account-level condition with a reason not in
 the list, the symptom is a rising digest count with no degraded account -- add the reason to
-`ACCOUNT_LEVEL_SHARING_REASONS` in `domain/sharing/engine.ts`.
+`ACCOUNT_LEVEL_SHARING_REASONS` in `domain/sharing/engine.ts` only if it cannot depend on the recipient.
+
+**Repeated refusal is an account signal (R19-1).** When one customer Drive refuses **3 or more distinct
+recipients within 24 hours**, `integration.drive_sharing_refusals` is raised once per (account, alert
+window) with `{ count }` only (never an address), and that tenant's digest line changes to "your Drive
+is refusing shares (N)" instead of blaming recipients. The account is **not** degraded (R18-1 stands:
+one requester can never degrade a Drive). What to do: look at the owner's Drive sharing settings (an
+external-sharing policy, a shared-drive restriction, the Workspace allowlist) with the owner; if the
+reason is one nobody has listed, capture the 403 body (L3 below) and decide whether it belongs in
+`ACCOUNT_LEVEL_SHARING_REASONS`. Files above the attachment limit have no other lane while this lasts.
+
+**Probe refused: two codes (R19-3).** `integration.quota_probe_unavailable` carries `detail.code`:
+`probe_scope_refused` (403 matched a scope/permission token in either error envelope) or
+`probe_forbidden_unclassified` (a 403 that matched none: fail loud, not silent; capture the body and
+extend `SCOPE_REFUSAL_REASONS` in `domain/integrations/driveQuota.ts` if it is a scope refusal). Both
+leave the row `degraded`; the manual clearer applies to both.
+
+**L3 -- capture real 403 bodies (R19-1, live-only, before the flag flips).** With real accounts, trigger
+each of: (a) a recipient Google refuses on an ordinary My Drive file; (b) a Workspace whose admin has
+external sharing off, sharing to an outside address; (c) a shared-drive item shared to a non-Google
+address. For each, record the HTTP status, which envelope (`errors[]` or `status` + `details[]`) and the
+exact `reason` token(s), file the three bodies (addresses redacted) in `docs/`, and confirm the
+classification: (a) and (c) must be per-recipient, (b) must count toward the R19-1 threshold, and
+`insufficientFilePermissions` must be re-judged against the real body (R19-2a's comment in
+`engine.ts` states the reasoning).
 
 **Before any of the above:** `scripts/boot-check-drive.ts` is the Drive tier's own boot-check —
 additive to `scripts/boot-check.sh`, never a replacement for it. It boots a REAL `main.ts`
@@ -994,7 +1019,7 @@ occurrence. **Drive tier alert classes and audit actions (R16).** `integration.c
 the PLATFORM's own Drive account failed (full, or rejecting our credential); raised once per
 (account, error code, window) (not per tenant), affected jobs retry with backoff and end `dead` if it is not
 fixed; act at once, it blocks every tenant on the central lane. `integration.quota_probe_unavailable` -- the quota probe was refused for
-scope; a full Drive cannot clear itself, use the manual clearer (§2a). `integration.drive_unavailable` --
+scope (`probe_scope_refused`) or answered a 403 nobody has classified (`probe_forbidden_unclassified`); a full Drive cannot clear itself, use the manual clearer (§2a). `integration.drive_sharing_refusals` -- one customer Drive refused 3+ distinct recipients in 24 h (count only); the account is not degraded; check the owner's sharing settings (§2a). `integration.drive_unavailable` --
 a delivery fell back off one tenant's customer Drive (informational per tenant, once per window).
 `integration.drive_degraded` (audit action) -- a customer account just moved to `degraded`, with
 `errorCode` and HTTP `status` only. `integration.revoke_failed` -- the revoke-at-Google retry budget

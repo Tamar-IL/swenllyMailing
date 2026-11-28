@@ -50,6 +50,7 @@ import {
 import { resolvePrivateShareAccount, type AccountChoice } from '../delivery/storageAccount.ts';
 import { audit } from '../audit/log.ts';
 import { raiseOperatorAlert } from '../alerts/alerts.ts';
+import { DRIVE_REFUSAL_THRESHOLD, DRIVE_REFUSAL_WINDOW_MS } from './refusalSignal.ts';
 import type { FileRecord } from '../delivery/lane.ts';
 
 /**
@@ -113,19 +114,25 @@ export type GrantOutcome =
   | { kind: 'recipient_refused' };
 
 /**
- * R18-1 / RT8-02: the ONLY 403 reasons on `permissions.create` that are account- or domain-level by
- * Google's own vocabulary (Drive API v3 error reasons, https://developers.google.com/drive/api/guides/handle-errors):
- *   - `domainPolicy`                               the owner's Workspace admin forbids this share
- *   - `teamDrivesSharingRestrictionNotAllowed`     the shared drive's sharing restriction
- *   - `cannotShareTeamDriveWithNonGoogleAccounts`  shared drive vs a non-Google address
- *   - `insufficientFilePermissions`                the owner's own file: the account may not share it
- * Anything else -- a generic `forbidden`, `shareInNotPermitted`, `invalidSharingRequest`, an empty
- * reason -- can be a property of the RECIPIENT (the recipient is untrusted inbound email) and is a
- * per-recipient outcome that NEVER changes account state. Do NOT add generic `forbidden` here.
+ * R18-1 / RT8-02, narrowed by R19-2 and R19-2a / RT9-02: the ONLY 403 reason on `permissions.create`
+ * allowed to degrade an account, because it cannot depend on who the recipient is (Drive API v3 error
+ * reasons, https://developers.google.com/drive/api/guides/handle-errors):
+ *   - `insufficientFilePermissions`  the CALLER (the owner's own account) may not share this file. It
+ *       is a property of the caller's permission on the object; the recipient address is not an input
+ *       to that decision, so a requester cannot choose to trigger it.
+ * REMOVED (R19-2): `domainPolicy` (under a Workspace allowlist it fires for a recipient OUTSIDE the
+ * allowed domains while allowed recipients are served) and `cannotShareTeamDriveWithNonGoogleAccounts`
+ * (fires for a non-Google recipient of a shared-drive item).
+ * REMOVED (R19-2a): `teamDrivesSharingRestrictionNotAllowed`. A shared drive restricted to its own
+ * domain refuses only recipients outside it, and the requester chooses the recipient, so it can depend
+ * on the recipient.
+ * All removed reasons are per-recipient and count toward the R19-1 threshold like any other refusal;
+ * that threshold is the account signal for them. Anything else -- generic `forbidden`,
+ * `shareInNotPermitted`, an empty reason -- is per-recipient and NEVER changes account state. Do NOT
+ * add generic `forbidden` here. Revisit with the L3 captures (runbook §2a).
  */
 export const ACCOUNT_LEVEL_SHARING_REASONS: ReadonlySet<string> = new Set([
-  'domainPolicy', 'teamDrivesSharingRestrictionNotAllowed',
-  'cannotShareTeamDriveWithNonGoogleAccounts', 'insufficientFilePermissions',
+  'insufficientFilePermissions',
 ]);
 
 function sharingReasons(err: ProviderError): string[] {
@@ -302,7 +309,9 @@ export async function grantShare(
       // R18-1 / RT8-02: a per-recipient refusal is a per-recipient outcome, on EVERY account kind.
       // It is recorded on the request, never degrades the account and never pages the operator.
       if (isPerRecipientRefusal(err)) {
-        await recordRecipientRefused(deps, tenantId, input.fileRequestId ?? null);
+        await recordRecipientRefused(deps, tenantId, input.fileRequestId ?? null, active.storageAccountId);
+        // R19-1: refusals of several unrelated recipients are an account signal (never a degradation).
+        if (currentAccount.kind === 'customer_drive') await raiseRepeatedRefusalSignal(deps, tenantId, active.storageAccountId);
         return { kind: 'recipient_refused' };
       }
       if (currentAccount.kind === 'customer_drive' && (
@@ -474,15 +483,47 @@ async function raiseCentralDriveAlert(
   }
 }
 
-/** R18-1: stamp the request row (injected clock, never SQL `now()`). Best-effort: the refusal outcome stands even if this write fails. */
+/** R18-1: stamp the request row (injected clock, never SQL `now()`). Best-effort: the refusal outcome stands even if this write fails.
+ *  R19-1: also the account that refused, so the tripwire counts per account. */
 async function recordRecipientRefused(
-  deps: SharingDeps, tenantId: string, fileRequestId: string | null,
+  deps: SharingDeps, tenantId: string, fileRequestId: string | null, storageAccountId: string,
 ): Promise<void> {
   deps.logger?.warn({ fileRequestId }, 'sharing.recipient_refused');
   if (!fileRequestId) return;
   await deps.db.withTenant(tenantId, (tx) => tx.query(
-    `UPDATE file_requests SET recipient_refused_at = $3 WHERE tenant_id=$1 AND id=$2`,
-    [tenantId, fileRequestId, deps.clock.now()])).catch(() => { /* never mask the outcome */ });
+    `UPDATE file_requests SET recipient_refused_at = $3, recipient_refused_account_id = $4 WHERE tenant_id=$1 AND id=$2`,
+    [tenantId, fileRequestId, deps.clock.now(), storageAccountId])).catch(() => { /* never mask the outcome */ });
+}
+
+/**
+ * R19-1 / RT9-01: when this customer account has refused >= DRIVE_REFUSAL_THRESHOLD DISTINCT
+ * recipients inside DRIVE_REFUSAL_WINDOW_MS (the injected clock, the same one `recipient_refused_at`
+ * was stamped from: One clock), raise `integration.drive_sharing_refusals` once per (account, alert
+ * window). The payload is `{ count }` only: never an address. Best-effort; the refusal outcome stands.
+ */
+async function raiseRepeatedRefusalSignal(deps: SharingDeps, tenantId: string, storageAccountId: string): Promise<void> {
+  try {
+    const now = deps.clock.now();
+    const since = new Date(now.getTime() - DRIVE_REFUSAL_WINDOW_MS);
+    await deps.db.withTenant(tenantId, async (tx) => {
+      const r = await tx.query<{ n: string }>(
+        `SELECT count(DISTINCT requester_email)::text AS n FROM file_requests
+          WHERE tenant_id=$1 AND recipient_refused_account_id=$2
+            AND recipient_refused_at >= $3 AND recipient_refused_at <= $4`,
+        [tenantId, storageAccountId, since, now]);
+      const count = Number(r.rows[0]?.n ?? 0);
+      if (count < DRIVE_REFUSAL_THRESHOLD) return;
+      await raiseOperatorAlert(tx, deps.queue, {
+        class: 'integration.drive_sharing_refusals',
+        tenantId,
+        dedupeScope: `account:${storageAccountId}`,
+        subject: `a customer Drive (${storageAccountId}) refused ${count} distinct recipients in 24 h`,
+        detail: { count },
+      }, now, deps.alertWindowSeconds);
+    });
+  } catch (err) {
+    deps.logger?.warn({ code: (err as { code?: string }).code ?? 'unknown' }, 'sharing.refusal_signal_failed');
+  }
 }
 
 /**

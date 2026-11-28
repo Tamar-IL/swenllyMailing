@@ -1,0 +1,31 @@
+# Staging overlay — the founder's "test" environment. Target VPS: 2 vCPU / 4 GB RAM (CX22-class).
+# Memory limits sum to ~3.3 GB of the 4 GB, leaving room for the kernel, Docker and page cache.
+# PG_SHARED_BUFFERS / PG_EFFECTIVE_CACHE_SIZE in staging.compose.env are sized to the postgres
+# limit below (25% / 65%).
+services:
+  postgres:
+    deploy:
+      resources:
+        limits: { cpus: "1.5", memory: 1536M }
+  web:
+    env_file: [env/staging.env]
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 768M }
+  worker:
+    env_file: [env/staging.env]
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 768M }
+  caddy:
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 128M }
+  backup:
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M }
+  migrate:
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M }

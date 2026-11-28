@@ -837,6 +837,28 @@ directive runs, and the process it inspects, both now genuinely exercised).
 
 ---
 
+### 7.6 The compose topology on Hetzner (FD-2): `scripts/deploy/{backup,restore}.sh`
+
+For the Hetzner deployment (`deploy/hetzner/README.md`, `docs/design/16-deploy.md` §9) the standing infrastructure above
+("managed Postgres with PITR") is replaced by: Postgres 16 in a container, a **nightly** `pg_dump --format=custom` taken by the `backup`
+sidecar **as the cluster superuser** (§7.1 step 1), **encrypted client-side** (`BACKUP_PASSPHRASE`) and pushed to Hetzner Object Storage,
+the newest 14 kept. **There is no PITR: RPO is 24 hours.** The procedure is §7.1's, in the same order, run against the container by
+`scripts/deploy/restore.sh <staging|production>`:
+
+1. fetch the newest (or a named, or a local) dump and decrypt it into a private temp directory;
+2. apply `db/roles/roles.sql` **only** (the script refuses to continue if `swenlly_owner` holds `pg_signal_backend`, i.e. `test-roles.sql` was ever applied);
+3. `CREATE DATABASE <DB_NAME>_restored_<stamp> OWNER swenlly_owner` (never an existing name);
+4. `pg_restore` as the superuser;
+5. re-apply `db/policies/rls.sql` **as `swenlly_owner`** (§7.1 step 4: a superuser-run `REVOKE` strips `citext_eq()` and every email lookup then fails);
+6. `migrate.ts --status`: nothing may be PENDING (a dump older than the running image will show PENDING; `--promote` applies them);
+7. two catalog checks (no application role has BYPASSRLS/superuser; RLS-enabled tables are forced).
+
+Without `--promote` the live database is untouched: this is the **monthly restore drill on the server**. With `--promote` (disaster recovery)
+it stops `web` and `worker`, renames the live database to `<DB_NAME>_pre_restore_<stamp>` and the restored one to `<DB_NAME>`, runs `migrate`,
+and starts the app again. Anything written after the dump is in the `_pre_restore_` database for you to reconcile by key (§7, opening paragraph: never a
+blind overwrite). `scripts/restore-drill.sh` remains the full scratch-cluster rehearsal for a dev machine and is unchanged. A fresh server is
+rebuilt as: same env files and passphrase → `first-boot.sh` (creates the roles, database and the `swenlly_secrets` grant, migrates) → `restore.sh --promote`.
+
 ## 8. What to do when a Drive quota/share error fires
 
 Two different things can be meant by this, and they have different responses:

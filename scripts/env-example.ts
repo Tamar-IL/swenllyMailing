@@ -8,14 +8,15 @@
  * throws here rather than silently shipping undocumented — the schema is the source of truth for
  * behavior, this script is what keeps the file from lying about it.
  *
- *   npx tsx scripts/env-example.ts             # rewrite .env.example
+ *   npx tsx scripts/env-example.ts             # rewrite .env.example AND the four
+ *                                              # deploy/hetzner/env/*.example files (see below)
  *
  * `render()` and `ENTRIES` are also exported so `apps/api/test/unit/env-example.test.ts` can
  * import this file as a pure module and compare its output against the checked-in file WITHOUT
  * triggering a write — the write below only runs when this file is executed directly, never on
  * import (guarded by the `import.meta.url` check at the bottom).
  */
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { envSchema } from '../apps/api/src/config.ts';
@@ -220,12 +221,224 @@ function render(): string {
   return lines.join('\n');
 }
 
+// ================================================================================================
+// Hetzner deploy env files (FD-2, docs/design/16-deploy.md §9, deploy/hetzner/README.md).
+//
+// The two files `deploy/hetzner/env/{staging,production}.env.example` are DERIVED from the same
+// ENTRIES table as `.env.example`, so a variable added to `config.ts` reaches all three or the
+// generator (and `apps/api/test/unit/deploy-env.test.ts`) throws. Values below are the ONLY
+// deployment-specific decisions; everything not overridden keeps the schema's own default.
+//
+// Two files per environment, on purpose (least privilege): the APP file holds exactly what
+// config.ts reads and is handed to the web/worker containers; the COMPOSE file holds the host,
+// image, Postgres superuser/owner passwords and backup credentials and is handed to NO app
+// container. A remote-code-execution bug in `web` therefore cannot read the backup bucket key or
+// the schema-owner password (the owner could disable RLS; architecture §5's four-role design
+// would be decorative if the web container carried it).
+// ================================================================================================
+
+export const DEPLOY_ENVS = ['staging', 'production'] as const;
+export type DeployEnvName = (typeof DEPLOY_ENVS)[number];
+
+/** Secrets that `scripts/deploy/gen-secrets.sh` generates; everything else `replace-me` is a
+ *  provider credential only the operator can supply. Exported so the test can assert the two
+ *  lists (this one and the shell script's) agree. */
+export const GENERATED_SECRET_KEYS = [
+  'SESSION_SECRET', 'INBOUND_WEBHOOK_PATH_SECRET', 'DELIVERY_WEBHOOK_PATH_SECRET', 'TOKEN_KEK',
+] as const;
+
+const PLACEHOLDER = 'replace-me';
+
+const DEPLOY_COMMON: Record<string, string> = {
+  NODE_ENV: 'production',
+  // Compose overrides ROLE per service (web / worker); this line only has to exist and be valid.
+  ROLE: 'web',
+  PORT: '3000',
+  LOG_LEVEL: 'info',
+  // Caddy (same host, the only published ports) overwrites X-Forwarded-For — see README §TRUST_PROXY.
+  TRUST_PROXY: 'true',
+  DATABASE_URL: `postgres://swenlly_app:${PLACEHOLDER}@postgres:5432/swenlly`,
+  DATABASE_SYSTEM_URL: `postgres://swenlly_system:${PLACEHOLDER}@postgres:5432/swenlly`,
+  // Deliberately blank: the schema-owner URL is given ONLY to the one-shot `migrate` container
+  // (docker-compose.yml builds it from the compose file's DB_OWNER_PASSWORD). The web and worker
+  // containers must not be able to alter schema or RLS.
+  DATABASE_OWNER_URL: '',
+  DATABASE_SECRETS_URL: `postgres://swenlly_secrets:${PLACEHOLDER}@postgres:5432/swenlly`,
+  PROVIDER_INBOUND: 'mailgun',
+  PROVIDER_OUTBOUND: 'brevo',
+  PROVIDER_PRIVATE_SHARE: 'gdrive',
+  PROVIDER_PUBLIC_LINK: 'zoho',
+  PROVIDER_BLOB: 's3',
+  PROVIDER_SCENARIO: '',
+  MAILGUN_INBOUND_AUTHSERV_ID: 'mx.mailgun.org',
+  INBOUND_AUTHRESULTS_VERIFIED: 'false',
+  GOOGLE_CONNECT_ENABLED: 'false',
+  // config.ts refuses to boot a live deployment with neither an alert e-mail nor an alert webhook
+  // (S-3): an anomaly on a live provider must page someone. Operator-supplied, never generated.
+  OPERATOR_ALERT_EMAIL: PLACEHOLDER,
+  SESSION_SECRET: PLACEHOLDER,
+  INBOUND_WEBHOOK_PATH_SECRET: PLACEHOLDER,
+  DELIVERY_WEBHOOK_PATH_SECRET: PLACEHOLDER,
+  TOKEN_KEK: PLACEHOLDER,
+  // Hetzner Object Storage (S3-compatible). ASSUMED endpoint shape: https://<location>.your-objectstorage.com
+  // with the location code (fsn1 | nbg1 | hel1) as the SigV4 region, path-style addressing.
+  // Verified on first boot by scripts/deploy/blob-probe.ts, not here.
+  BLOB_S3_ENDPOINT: 'https://fsn1.your-objectstorage.com',
+  BLOB_S3_REGION: 'fsn1',
+  BLOB_S3_FORCE_PATH_STYLE: 'true',
+  BLOB_S3_ACCESS_KEY_ID: PLACEHOLDER,
+  BLOB_S3_SECRET_ACCESS_KEY: PLACEHOLDER,
+};
+
+const DEPLOY_PER_ENV: Record<DeployEnvName, Record<string, string>> = {
+  staging: {
+    APP_BASE_URL: 'https://staging.swenlly.com',
+    PLATFORM_MAIL_DOMAIN: 'mg-staging.swenlly.com',
+    BLOB_S3_BUCKET: 'swenlly-staging-blobs',
+  },
+  production: {
+    APP_BASE_URL: 'https://app.swenlly.com',
+    PLATFORM_MAIL_DOMAIN: 'mg.swenlly.com',
+    BLOB_S3_BUCKET: 'swenlly-prod-blobs',
+  },
+};
+
+/** Keys written COMMENTED OUT in the deploy files: a blank `KEY=` is read as the empty string, and
+ *  config.ts's `z.string().url().optional()` rejects '' as "Invalid url" (found by
+ *  apps/api/test/unit/deploy-env.test.ts booting the example). The key is still documented and
+ *  still present for the completeness check; the operator uncomments it to use it. */
+export const DEPLOY_COMMENTED = new Set(['CANARY_FETCH_PROXY_URL']);
+
+/** Extra one-line operator notes printed under a key's own comment in the deploy files. */
+const DEPLOY_NOTES: Record<string, string> = {
+  NODE_ENV: 'Staging is a production-mode deployment (every fail-fast interlock on) with different providers/domains.',
+  ROLE: 'Overridden per service by docker-compose.yml (web | worker). Do not change here.',
+  TRUST_PROXY: 'true is correct ONLY because web publishes no port and Caddy is the sole ingress (README, "TRUST_PROXY").',
+  DATABASE_URL: 'Host `postgres` is the compose service. The password here is read by first-boot.sh to set the role password: change both by re-running it.',
+  DATABASE_OWNER_URL: 'Leave blank. Only the one-shot migrate container receives the owner URL (see docker-compose.yml).',
+  OPERATOR_ALERT_EMAIL: 'REQUIRED by config.ts whenever a provider is live (S-3): a monitored inbox that pages you, not a mailbox nobody reads.',
+  MAILGUN_INBOUND_AUTHSERV_ID: 'Must be explicit in production (RT-01). The Mailgun value is UNVERIFIED until the runbook §2 capture confirms it.',
+  INBOUND_AUTHRESULTS_VERIFIED: 'Keep false until docs/30-runbook.md §2 step 4 (a-f, including the forged-header experiment) is done and filed. Every inbound quarantines while false: that is correct.',
+  GOOGLE_CONNECT_ENABLED: 'Keep false until docs/30-runbook.md §2a G1-G6 is cleared; then also set TOKEN_KEK/DATABASE_SECRETS_URL (already generated).',
+  TOKEN_KEK: 'Generated by gen-secrets.sh (base64, 32 bytes). Losing it makes stored customer Drive tokens unreadable: it is in the backup passphrase class of secret, store it off-host.',
+  BLOB_S3_ENDPOINT: 'Hetzner Object Storage, pick the location that matches the bucket: fsn1 | nbg1 | hel1.',
+  BLOB_S3_REGION: 'Hetzner uses the location code as the region string.',
+  BLOB_S3_FORCE_PATH_STYLE: 'ASSUMPTION: path-style works on Hetzner Object Storage; virtual-hosted needs wildcard DNS for the bucket. scripts/deploy/blob-probe.ts checks this on first boot.',
+  BLOB_S3_BUCKET: 'Globally unique within the location: rename if taken. Keep this bucket SEPARATE from the backup bucket.',
+};
+
+/** Compose-level variables (docker compose interpolation + the backup/postgres containers). NOT
+ *  read by config.ts, and kept out of the app file so no app container receives them. */
+type ComposeEntry = { key: string; comment: string; section?: string; value: (env: DeployEnvName) => string };
+const COMPOSE_ENTRIES: ComposeEntry[] = [
+  { key: 'APP_HOST', section: 'edge (Caddy)', comment: 'public hostname Caddy serves and gets a Let\'s Encrypt certificate for; must equal the host of APP_BASE_URL in the app env file',
+    value: (e) => (e === 'staging' ? 'staging.swenlly.com' : 'app.swenlly.com') },
+  { key: 'ACME_EMAIL', comment: 'Let\'s Encrypt account/expiry-notice address', value: () => 'ops@example.com' },
+  { key: 'IMAGE', section: 'image', comment: 'the image the CI `publish-image` job pushes on a v* tag (ghcr.io/<github-owner>/swenlly, lowercase)', value: () => 'ghcr.io/tamar-il/swenlly' },
+  { key: 'IMAGE_TAG', comment: 'the release tag to run; scripts/deploy/release.sh sets this and records the previous one for rollback', value: () => 'v0.0.0' },
+  { key: 'DB_NAME', section: 'postgres (container on this host)', comment: 'database name; must match the database in the three role URLs in the app env file', value: () => 'swenlly' },
+  { key: 'POSTGRES_PASSWORD', comment: 'cluster superuser password; used by first-boot/backup/restore only, never by an app container', value: () => PLACEHOLDER },
+  { key: 'DB_OWNER_PASSWORD', comment: 'swenlly_owner password; only the one-shot migrate container receives it (as DATABASE_OWNER_URL)', value: () => PLACEHOLDER },
+  { key: 'PG_MAX_CONNECTIONS', comment: 'web and worker each open up to 20 app + 10 system + 5 secrets pooled connections (db/pool.ts) = 70 worst case, plus migrate/backup/CLI headroom', value: () => '120' },
+  { key: 'PG_SHARED_BUFFERS', comment: '~25% of the postgres container memory limit in the overlay', value: (e) => (e === 'staging' ? '384MB' : '1GB') },
+  { key: 'PG_EFFECTIVE_CACHE_SIZE', comment: '~65% of the postgres container memory limit', value: (e) => (e === 'staging' ? '1GB' : '3GB') },
+  { key: 'BACKUP_S3_ENDPOINT', section: 'backups (Hetzner Object Storage, a DIFFERENT bucket from BLOB_S3_BUCKET)', comment: 'S3 endpoint for the backup bucket', value: () => 'https://fsn1.your-objectstorage.com' },
+  { key: 'BACKUP_S3_REGION', comment: 'location code of the backup bucket', value: () => 'fsn1' },
+  { key: 'BACKUP_S3_BUCKET', comment: 'backup bucket (never public)', value: (e) => (e === 'staging' ? 'swenlly-staging-backups' : 'swenlly-prod-backups') },
+  { key: 'BACKUP_S3_PREFIX', comment: 'key prefix inside the bucket', value: (e) => `${e}/postgres` },
+  { key: 'BACKUP_S3_ACCESS_KEY_ID', comment: 'Object Storage access key (Hetzner keys are project-wide, not bucket-scoped: use a separate Hetzner project for production if that matters to you)', value: () => PLACEHOLDER },
+  { key: 'BACKUP_S3_SECRET_ACCESS_KEY', comment: 'Object Storage secret key', value: () => PLACEHOLDER },
+  { key: 'BACKUP_RETENTION_COUNT', comment: 'how many daily dumps to keep; older ones are deleted after each successful upload', value: () => '14' },
+  { key: 'BACKUP_HOUR_UTC', comment: 'hour (UTC, 0-23) the nightly dump runs; 01 UTC is the small hours in Israel', value: () => '1' },
+  { key: 'BACKUP_PASSPHRASE', comment: 'dumps hold consent records and subscriber addresses: they are encrypted client-side (openssl AES-256, pbkdf2) with this before upload. LOSE IT AND THE BACKUPS ARE UNREADABLE: keep a copy off this host', value: () => PLACEHOLDER },
+];
+
+function renderLines(header: string[], lines: string[]): string { return [...header, ...lines, ''].join('\n'); }
+
+/** The APP env file: every key config.ts reads, nothing else. */
+function renderDeployApp(env: DeployEnvName): string {
+  const overrides = { ...DEPLOY_COMMON, ...DEPLOY_PER_ENV[env] };
+  const unknown = Object.keys(overrides).filter((k) => !schemaKeys.includes(k));
+  if (unknown.length > 0) throw new Error(`scripts/env-example.ts: deploy override(s) for key(s) not in envSchema: ${unknown.join(', ')}`);
+  const notesUnknown = Object.keys(DEPLOY_NOTES).filter((k) => !schemaKeys.includes(k));
+  if (notesUnknown.length > 0) throw new Error(`scripts/env-example.ts: DEPLOY_NOTES for key(s) not in envSchema: ${notesUnknown.join(', ')}`);
+
+  const out: string[] = [];
+  let lastSection: string | undefined;
+  for (const entry of ENTRIES) {
+    if (entry.section && entry.section !== lastSection) {
+      const dashes = '-'.repeat(Math.max(3, 91 - entry.section.length));
+      out.push(`# --- ${entry.section} ${dashes}`.trimEnd());
+      lastSection = entry.section;
+    }
+    // A deploy file never inherits a dev-only default for a secret or a provider credential: a
+    // key that is a placeholder in .env.example stays a placeholder, a dev default is overridden.
+    const value = overrides[entry.key] ?? entry.placeholder ?? schemaDefault(entry.key);
+    out.push(`# ${entry.comment}`);
+    const note = DEPLOY_NOTES[entry.key];
+    if (note) out.push(`# DEPLOY: ${note}`);
+    if (DEPLOY_COMMENTED.has(entry.key)) {
+      if (value !== '') throw new Error(`scripts/env-example.ts: ${entry.key} is DEPLOY_COMMENTED but has a value`);
+      out.push('# DEPLOY: left unset on purpose: a blank value is rejected as an invalid URL. Uncomment and fill to use it.');
+      out.push(`# ${entry.key}=`);
+    } else {
+      out.push(`${entry.key}=${value}`);
+    }
+  }
+  return renderLines([
+    `# deploy/hetzner/env/${env}.env.example — APP configuration for the ${env} environment.`,
+    '# GENERATED by scripts/env-example.ts from apps/api/src/config.ts — do not hand-edit; run',
+    '# `npx tsx scripts/env-example.ts`. Copy to deploy/hetzner/env/' + env + '.env, run',
+    '# `scripts/deploy/gen-secrets.sh ' + env + '` to fill the generated secrets, then replace every',
+    '# remaining `replace-me` with a real provider credential. The real file is git-ignored.',
+    '# Handed to the web and worker containers ONLY. Host/image/Postgres-superuser/backup values',
+    '# live in ' + env + '.compose.env (a different file, on purpose).',
+    '',
+  ], out);
+}
+
+/** The COMPOSE env file: values compose interpolates and the postgres/backup/caddy containers need. */
+function renderDeployCompose(env: DeployEnvName): string {
+  const out: string[] = [];
+  let lastSection: string | undefined;
+  for (const entry of COMPOSE_ENTRIES) {
+    if (entry.section && entry.section !== lastSection) {
+      const dashes = '-'.repeat(Math.max(3, 91 - entry.section.length));
+      out.push(`# --- ${entry.section} ${dashes}`.trimEnd());
+      lastSection = entry.section;
+    }
+    out.push(`# ${entry.comment}`);
+    out.push(`${entry.key}=${entry.value(env)}`);
+  }
+  return renderLines([
+    `# deploy/hetzner/env/${env}.compose.env.example — COMPOSE-level configuration for ${env}.`,
+    '# GENERATED by scripts/env-example.ts — do not hand-edit. NOT read by config.ts and NOT passed',
+    '# to the web/worker containers (see the note in scripts/env-example.ts). Copy to',
+    '# deploy/hetzner/env/' + env + '.compose.env (git-ignored) and run scripts/deploy/gen-secrets.sh.',
+    '',
+  ], out);
+}
+
+export const deployFileNames = (env: DeployEnvName) => ({
+  app: join(repoRoot, 'deploy', 'hetzner', 'env', `${env}.env.example`),
+  compose: join(repoRoot, 'deploy', 'hetzner', 'env', `${env}.compose.env.example`),
+});
+
+export { renderDeployApp, renderDeployCompose, COMPOSE_ENTRIES };
+
 // Only write when this file is the process entry point — importing it for `render`/`ENTRIES`
 // (the drift test does exactly that) must never have the side effect of rewriting the file.
 const isMain = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
   writeFileSync(outFile, render(), 'utf8');
   process.stdout.write(`wrote ${outFile}\n`);
+  mkdirSync(join(repoRoot, 'deploy', 'hetzner', 'env'), { recursive: true });
+  for (const env of DEPLOY_ENVS) {
+    const f = deployFileNames(env);
+    writeFileSync(f.app, renderDeployApp(env), 'utf8');
+    writeFileSync(f.compose, renderDeployCompose(env), 'utf8');
+    process.stdout.write(`wrote ${f.app}\nwrote ${f.compose}\n`);
+  }
 }
 
 export { render, ENTRIES };

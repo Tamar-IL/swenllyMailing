@@ -542,7 +542,7 @@ CI (`.github/workflows/ci.yml`): `deploy-config` (everything about these files p
   credentials; production should be its own Hetzner project. This weakens the runbook §1 least-privilege ask for the blob credential and is
   recorded as an accepted risk, not a finding closed.
 * **IPv6 stays off** (no `AAAA`) until Docker preserves the source address for it, otherwise the per-IP throttle (§6) sees one client.
-* **Mailgun must be a US-region account**: `adapters/mailgun/inbound.ts` hard-codes `https://api.mailgun.net/v3`.
+* **Mailgun region** is `MAILGUN_BASE_URL` (US default; EU `https://api.eu.mailgun.net/v3`; any other host is refused at boot).
 
 ### What is and is not verified (same standard as §7)
 

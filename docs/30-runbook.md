@@ -59,6 +59,7 @@ while the Google integration is still being verified.
 |---|---|---|---|
 | `MAILGUN_WEBHOOK_SIGNING_KEY` | — | yes, if `PROVIDER_INBOUND=mailgun` | Verifies every inbound webhook POST (`HMAC-SHA256(timestamp+token)`, `timingSafeEqual`). Empty = a live Mailgun that verifies nothing and accepts everything — the config schema refuses to boot in this state rather than silently disabling the check. |
 | `MAILGUN_API_KEY` | — | yes, if live | Used for Mailgun Routes provisioning (`ensureRoute`). |
+| `MAILGUN_BASE_URL` | `https://api.mailgun.net/v3` (US) | no, unless your Mailgun account is in the EU region | The Mailgun API region the routes client calls. EU accounts set `https://api.eu.mailgun.net/v3`; the wrong region answers 401 on route provisioning. Allowlisted to exactly those two hosts (https, path `/v3`): the API key is sent to this origin, so `config.ts` refuses to boot on any other value. Blank reads as the US default. |
 | `MAILGUN_INBOUND_AUTHSERV_ID` | `mx.mailgun.org` | **yes, if `PROVIDER_INBOUND=mailgun` — and then it must be set in the RAW environment, not inherited from the schema default** | **The single most important variable in this system, whenever Mailgun is live.** This is the authserv-id the DMARC auth-gate (architecture §6.2, hardened after RT-01) accepts a `pass` verdict from. RT-01 (AI Red Team) demonstrated that `Authentication-Results` is *attacker-writable message content* unless this check is applied correctly — and that a silently-inherited schema default means nobody ever actually confirmed the value being trusted is real. `config.ts` therefore checks the **raw, unparsed environment** in production and refuses to boot if this var was never explicitly set by the operator, even though the schema itself carries a default for dev/test convenience. **Before going live: get the exact authserv-id from a captured real Mailgun payload (§10.1 of the architecture doc — this has never been observed in this environment) and set it explicitly.** Get this wrong (wrong id, or silently defaulted) and either every genuine subscribe/file-request is quarantined (id too strict) or the DMARC gate can be bypassed by a sender writing their own `Authentication-Results` header (id too permissive / not actually Mailgun's). |
 | `INBOUND_WEBHOOK_PATH_SECRET` | `dev-inbound-hook` | **yes — a 32-byte random value; the dev default is rejected in production** | The unguessable path segment (`/hooks/inbound/<this>`). This is the sole defense-in-depth beyond signature verification for the inbound webhook's *existence* — a guessable or default path is a public, unauthenticated attack surface (though the signature check still applies behind it). |
 | `INBOUND_SIGNATURE_MAX_SKEW_SECONDS` | `300` | — | Bounds the webhook replay window. Above 900 is refused outright by the config schema. **Must stay strictly less than `WEBHOOK_NONCE_RETENTION_SECONDS`** (enforced) — see RT-08 below. |
@@ -194,7 +195,9 @@ a real DNS zone or a real Mailgun/Brevo account in this environment. Treat every
 ### Mailgun (inbound routes)
 
 1. Provision `mg.swenlly.com` (or your `PLATFORM_MAIL_DOMAIN`) as a Mailgun-verified receiving
-   domain, with MX records pointed at Mailgun.
+   domain, with MX records pointed at Mailgun. **Choose the region here:** a US-region domain uses the
+   default `MAILGUN_BASE_URL`; an EU-region domain needs `MAILGUN_BASE_URL=https://api.eu.mailgun.net/v3`
+   (and the EU MX hosts from the dashboard).
 2. Create a Mailgun **Route** matching the platform's inbound address grammar
    (`docs/design/10-architecture.md` §11): `cust-*@`, and confirm plus-addressing (`+subscribe`,
    `+confirm-<token>`, `+file-<token>`, `+unsub-<token>`) survives the route's own forwarding —

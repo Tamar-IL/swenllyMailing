@@ -10,6 +10,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseConfig, isAnyProviderLive } from '../../src/config.ts';
 import { ConfigError } from '../../src/lib/errors.ts';
+import { createMailgunInbound } from '../../src/adapters/mailgun/inbound.ts';
 
 const base = {
   DATABASE_URL: 'postgres://swenlly_app@localhost/swenlly',
@@ -435,6 +436,93 @@ describe('§7.2 config: fail fast', () => {
   });
 
   // -----------------------------------------------------------------------------------------
+  // Blank optional URLs read as unset (a verbatim .env.example must boot); the Mailgun region knob.
+  // -----------------------------------------------------------------------------------------
+
+  const OPTIONAL_URL_KEYS = [
+    'CANARY_FETCH_PROXY_URL', 'GOOGLE_OAUTH_AUTHORIZE_URL', 'GOOGLE_OAUTH_TOKEN_URL',
+    'GOOGLE_OAUTH_REVOKE_URL', 'GDRIVE_BASE_URL', 'GDRIVE_UPLOAD_URL', 'OPERATOR_ALERT_WEBHOOK_URL',
+  ] as const;
+
+  it('every optional URL set to the empty string is accepted and reads as unset', () => {
+    const blank = Object.fromEntries(OPTIONAL_URL_KEYS.map((k) => [k, '']));
+    const config = parseConfig({ ...base, ...blank, MAILGUN_BASE_URL: '' });
+    assert.equal(config.canary.fetchProxyUrl, null);
+    assert.equal(config.alerts.webhookUrl, null);
+    assert.equal(config.driveConnect.gdrive.baseUrl, null);
+    assert.equal(config.driveConnect.gdrive.uploadUrl, null);
+    assert.equal(config.inbound.mailgunApiBaseUrl, 'https://api.mailgun.net/v3', 'blank = the US default');
+  });
+
+  for (const key of OPTIONAL_URL_KEYS) {
+    it(`${key}: a non-blank value that is not a URL is rejected`, () => {
+      assert.throws(() => parseConfig({ ...base, [key]: 'not-a-url' }), (err: unknown) => {
+        assert.ok(err instanceof ConfigError);
+        assert.match(err.message, new RegExp(key));
+        return true;
+      });
+    });
+  }
+
+  it('a non-empty Drive override is STILL refused on a live deployment (blank handling did not loosen the interlock)', () => {
+    assert.throws(() => parseConfig({
+      ...base, NODE_ENV: 'production', APP_BASE_URL: 'https://app.swenlly.example',
+      SESSION_SECRET: 'a-real-32-byte-or-longer-secret-value',
+      INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment', DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
+      OPERATOR_ALERT_EMAIL: 'ops@swenlly.com', GDRIVE_BASE_URL: 'https://evil.example/drive/v3',
+    }), /GDRIVE_BASE_URL is a test\/dev affordance/);
+  });
+
+  it('MAILGUN_BASE_URL: defaults to US, accepts the EU region, normalizes a trailing slash', () => {
+    assert.equal(parseConfig({ ...base }).inbound.mailgunApiBaseUrl, 'https://api.mailgun.net/v3');
+    assert.equal(parseConfig({ ...base, MAILGUN_BASE_URL: 'https://api.eu.mailgun.net/v3' }).inbound.mailgunApiBaseUrl,
+      'https://api.eu.mailgun.net/v3');
+    assert.equal(parseConfig({ ...base, MAILGUN_BASE_URL: ' https://api.eu.mailgun.net/v3/ ' }).inbound.mailgunApiBaseUrl,
+      'https://api.eu.mailgun.net/v3');
+  });
+
+  for (const bad of [
+    'http://api.mailgun.net/v3',                    // not https
+    'https://evil.example/v3',                      // arbitrary host
+    'https://api.mailgun.net.evil.example/v3',      // allowlisted name as a prefix of another host
+    'https://evil.example/@api.mailgun.net/v3',     // allowlisted name hidden in the path
+    'https://api.mailgun.net@evil.example/v3',      // allowlisted name as userinfo
+    'https://user:pw@api.mailgun.net/v3',           // credentials in the URL
+    'https://api.mailgun.net:8443/v3',              // non-default port
+    'https://api.mailgun.net/v3?x=1',               // query
+    'https://api.mailgun.net/v4',                   // wrong path
+    'https://api.mailgun.net',                      // no path
+    'api.mailgun.net/v3',                           // not a URL
+    'https://localhost/v3',
+  ]) {
+    it(`MAILGUN_BASE_URL: refuses ${bad}`, () => {
+      assert.throws(() => parseConfig({ ...base, MAILGUN_BASE_URL: bad }), (err: unknown) => {
+        assert.ok(err instanceof ConfigError);
+        assert.match(err.message, /MAILGUN_BASE_URL/);
+        return true;
+      });
+    });
+  }
+
+  it('MAILGUN_BASE_URL reaches the Mailgun routes client: ensureRoute posts to the configured region', async () => {
+    const calls: string[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: string | URL | Request) => {
+      calls.push(String(url));
+      return new Response(JSON.stringify({ route: { id: 'r1', expression: 'p' } }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const config = parseConfig({ ...base, MAILGUN_BASE_URL: 'https://api.eu.mailgun.net/v3' });
+      const adapter = createMailgunInbound({
+        signingKey: 'k', authservId: 'mx.mailgun.org', maxSkewSeconds: 300, apiKey: 'key',
+        apiBaseUrl: config.inbound.mailgunApiBaseUrl,
+      });
+      await adapter.ensureRoute({ pattern: 'p', forwardUrl: 'https://app.example/hooks/inbound/x' });
+      assert.deepEqual(calls, ['https://api.eu.mailgun.net/v3/routes']);
+    } finally { globalThis.fetch = realFetch; }
+  });
+
+  // -----------------------------------------------------------------------------------------
   // S-3 (`docs/review/25-critic.md`): operator alerting config.
   // -----------------------------------------------------------------------------------------
 
@@ -500,6 +588,25 @@ describe('§7.2 config: fail fast', () => {
           return true;
         });
     }
+  });
+
+  it('S-3 gap 1: blank alert variables (a verbatim example file) count as NOT configured; a webhook alone satisfies the rule', () => {
+    const live = {
+      ...base, NODE_ENV: 'production', APP_BASE_URL: 'https://app.swenlly.example', PROVIDER_INBOUND: 'mailgun',
+      MAILGUN_WEBHOOK_SIGNING_KEY: 'real', MAILGUN_API_KEY: 'real', MAILGUN_INBOUND_AUTHSERV_ID: 'mx.mailgun.org',
+      SESSION_SECRET: 'a-real-32-byte-or-longer-secret-value',
+      INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment',
+      DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
+    };
+    assert.throws(
+      () => parseConfig({ ...live, OPERATOR_ALERT_EMAIL: '', OPERATOR_ALERT_WEBHOOK_URL: '', OPERATOR_ALERT_WEBHOOK_SECRET: '' }),
+      /OPERATOR_ALERT_EMAIL or OPERATOR_ALERT_WEBHOOK_URL must be set/);
+    assert.throws(() => parseConfig({ ...live, OPERATOR_ALERT_EMAIL: '   ' }), /OPERATOR_ALERT_EMAIL or OPERATOR_ALERT_WEBHOOK_URL must be set/);
+    const ok = parseConfig({
+      ...live, OPERATOR_ALERT_EMAIL: '', OPERATOR_ALERT_WEBHOOK_URL: 'https://ops.example/hook', OPERATOR_ALERT_WEBHOOK_SECRET: 's3cr3t',
+    });
+    assert.equal(ok.alerts.operatorEmail, null);
+    assert.equal(ok.alerts.webhookUrl, 'https://ops.example/hook');
   });
 
   it('S-3 gap 1: the same live provider boots fine once an alert sink is configured', () => {

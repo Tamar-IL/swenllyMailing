@@ -61,6 +61,7 @@ const ENTRIES: Entry[] = [
 
   { key: 'MAILGUN_WEBHOOK_SIGNING_KEY', section: 'Mailgun (inbound)', comment: 'verifies every inbound webhook POST — empty + live Mailgun verifies nothing and accepts everything', placeholder: 'replace-me' },
   { key: 'MAILGUN_API_KEY', comment: 'used for Mailgun Routes provisioning (ensureRoute)', placeholder: 'replace-me' },
+  { key: 'MAILGUN_BASE_URL', comment: 'Mailgun API region: US https://api.mailgun.net/v3 (default) | EU https://api.eu.mailgun.net/v3 — any other host is refused at boot (the API key is sent there); blank = US' },
   { key: 'MAILGUN_INBOUND_AUTHSERV_ID', comment: 'the single most important var when Mailgun is live (RT-01) — must be set explicitly in production, never inherited from this default' },
   { key: 'INBOUND_AUTHRESULTS_VERIFIED', comment: 'C-1 interlock — set true ONLY after the live verification procedure in docs/30-runbook.md has been performed' },
   { key: 'INBOUND_WEBHOOK_PATH_SECRET', comment: 'the unguessable path segment of /hooks/inbound/<this> — REQUIRED: a real 32-byte random value in production, this dev default is rejected there' },
@@ -150,12 +151,12 @@ const ENTRIES: Entry[] = [
 
   { key: 'CANARY_INTERVAL_MS', section: 'delivery-lane canary (S-6 critic / advisor memo §5)', comment: 'default 0 = DISABLED, deliberately — unlike the purges, a canary has real side effects; an operator must opt in' },
   { key: 'CANARY_RECIPIENT_EMAIL', comment: 'where the private-share/attachment canaries address their probe — MUST be a real monitored inbox outside development' },
-  { key: 'CANARY_FETCH_PROXY_URL', comment: 'unset = fetch the public-link canary URL directly; set = represents a filtered-egress path (docs/30-runbook.md)' },
+  { key: 'CANARY_FETCH_PROXY_URL', comment: 'blank/unset = fetch the public-link canary URL directly; set = represents a filtered-egress path (docs/30-runbook.md)' },
   { key: 'CANARY_THROUGHPUT_FLOOR_KBPS', comment: 'research/06 §7.2\'s filtered-lane floor; a fetch slower than this fails the canary' },
   { key: 'CANARY_FETCH_ALLOWED_HOSTS', comment: 'RT3-10 SSRF hardening — comma-separated host allowlist for the canary\'s outbound fetch; default the Zoho/Drive public hosts' },
 
-  { key: 'OPERATOR_ALERT_EMAIL', section: 'operator alerting (S-3, docs/review/25-critic.md)', comment: 'optional — plain-text alert destination; unset means anomalies are audit rows only' },
-  { key: 'OPERATOR_ALERT_WEBHOOK_URL', comment: 'optional — thin, HMAC-signed JSON POST; requires OPERATOR_ALERT_WEBHOOK_SECRET' },
+  { key: 'OPERATOR_ALERT_EMAIL', section: 'operator alerting (S-3, docs/review/25-critic.md)', comment: 'plain-text alert destination — REQUIRED (this or OPERATOR_ALERT_WEBHOOK_URL) whenever any provider is live, boot refuses otherwise; fakes-only may leave it blank (anomalies are then audit rows only)' },
+  { key: 'OPERATOR_ALERT_WEBHOOK_URL', comment: 'alternative to OPERATOR_ALERT_EMAIL (either satisfies the live-provider rule) — thin, HMAC-signed JSON POST; requires OPERATOR_ALERT_WEBHOOK_SECRET' },
   { key: 'OPERATOR_ALERT_WEBHOOK_SECRET', comment: 'required when OPERATOR_ALERT_WEBHOOK_URL is set — signs the webhook body' },
   { key: 'ALERT_QUARANTINE_RATE_THRESHOLD', comment: 'quarantine decisions in one tenant-hour before an operator alert fires' },
   { key: 'ALERT_PREAUTH_VOLUME_THRESHOLD', comment: 'coordination seam (RT3-04/S-3 gap 1) — stage ①.5 pre-auth counter threshold for inbound.preauth_volume_high; not yet raised from anywhere' },
@@ -304,12 +305,6 @@ const DEPLOY_PER_ENV: Record<DeployEnvName, Record<string, string>> = {
   },
 };
 
-/** Keys written COMMENTED OUT in the deploy files: a blank `KEY=` is read as the empty string, and
- *  config.ts's `z.string().url().optional()` rejects '' as "Invalid url" (found by
- *  apps/api/test/unit/deploy-env.test.ts booting the example). The key is still documented and
- *  still present for the completeness check; the operator uncomments it to use it. */
-export const DEPLOY_COMMENTED = new Set(['CANARY_FETCH_PROXY_URL']);
-
 /** Extra one-line operator notes printed under a key's own comment in the deploy files. */
 const DEPLOY_NOTES: Record<string, string> = {
   NODE_ENV: 'Staging is a production-mode deployment (every fail-fast interlock on) with different providers/domains.',
@@ -317,7 +312,8 @@ const DEPLOY_NOTES: Record<string, string> = {
   TRUST_PROXY: 'true is correct ONLY because web publishes no port and Caddy is the sole ingress (README, "TRUST_PROXY").',
   DATABASE_URL: 'Host `postgres` is the compose service. The password here is read by first-boot.sh to set the role password: change both by re-running it.',
   DATABASE_OWNER_URL: 'Leave blank. Only the one-shot migrate container receives the owner URL (see docker-compose.yml).',
-  OPERATOR_ALERT_EMAIL: 'REQUIRED by config.ts whenever a provider is live (S-3): a monitored inbox that pages you, not a mailbox nobody reads.',
+  OPERATOR_ALERT_EMAIL: 'config.ts refuses to boot with any live provider unless this OR OPERATOR_ALERT_WEBHOOK_URL is set (S-3): a monitored inbox that pages you, not a mailbox nobody reads.',
+  MAILGUN_BASE_URL: 'US region by default. For an EU-region Mailgun account set https://api.eu.mailgun.net/v3 (the only other value accepted).',
   MAILGUN_INBOUND_AUTHSERV_ID: 'Must be explicit in production (RT-01). The Mailgun value is UNVERIFIED until the runbook §2 capture confirms it.',
   INBOUND_AUTHRESULTS_VERIFIED: 'Keep false until docs/30-runbook.md §2 step 4 (a-f, including the forged-header experiment) is done and filed. Every inbound quarantines while false: that is correct.',
   GOOGLE_CONNECT_ENABLED: 'Keep false until docs/30-runbook.md §2a G1-G6 is cleared; then also set TOKEN_KEK/DATABASE_SECRETS_URL (already generated).',
@@ -378,13 +374,7 @@ function renderDeployApp(env: DeployEnvName): string {
     out.push(`# ${entry.comment}`);
     const note = DEPLOY_NOTES[entry.key];
     if (note) out.push(`# DEPLOY: ${note}`);
-    if (DEPLOY_COMMENTED.has(entry.key)) {
-      if (value !== '') throw new Error(`scripts/env-example.ts: ${entry.key} is DEPLOY_COMMENTED but has a value`);
-      out.push('# DEPLOY: left unset on purpose: a blank value is rejected as an invalid URL. Uncomment and fill to use it.');
-      out.push(`# ${entry.key}=`);
-    } else {
-      out.push(`${entry.key}=${value}`);
-    }
+    out.push(`${entry.key}=${value}`);
   }
   return renderLines([
     `# deploy/hetzner/env/${env}.env.example — APP configuration for the ${env} environment.`,

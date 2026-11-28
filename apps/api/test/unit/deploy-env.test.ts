@@ -14,7 +14,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { envSchema, parseConfig } from '../../src/config.ts';
 import {
-  DEPLOY_ENVS, DEPLOY_COMMENTED, GENERATED_SECRET_KEYS, COMPOSE_ENTRIES, deployFileNames, renderDeployApp, renderDeployCompose,
+  DEPLOY_ENVS, GENERATED_SECRET_KEYS, COMPOSE_ENTRIES, deployFileNames, renderDeployApp, renderDeployCompose,
 } from '../../../../scripts/env-example.ts';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -48,11 +48,7 @@ describe('deploy env examples vs config.ts', () => {
     it(`${env}: EVERY variable config.ts reads is present in the checked-in file (and nothing else is)`, () => {
       // Reads the file on disk, not the generator, so a hand-edit that deletes a line fails too.
       const text = read(files.app);
-      const keys = [
-        ...Object.keys(parseEnv(text)),
-        // A key in DEPLOY_COMMENTED is documented as `# KEY=` (a blank value would not boot).
-        ...[...DEPLOY_COMMENTED].filter((k) => new RegExp(`^# ${k}=$`, 'm').test(text)),
-      ];
+      const keys = Object.keys(parseEnv(text));
       const missing = schemaKeys.filter((k) => !keys.includes(k));
       assert.deepEqual(missing, [], `${files.app} is missing config.ts variable(s): ${missing.join(', ')}`);
       const extra = keys.filter((k) => !schemaKeys.includes(k));

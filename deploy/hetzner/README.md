@@ -38,7 +38,7 @@ Contents: [Decisions and assumptions](#decisions-and-assumptions) · [Sizing](#s
 | Backups: nightly `pg_dump --format=custom`, **encrypted client-side** with `BACKUP_PASSPHRASE`, 14 kept | The dump holds consent records and subscriber addresses and leaves the host. Dumps run as the cluster superuser because RLS is FORCED (runbook §7.1 step 1). WAL archiving / PITR is out of scope. |
 | **ASSUMPTION** Hetzner Object Storage endpoint `https://<location>.your-objectstorage.com` (`fsn1`, `nbg1`, `hel1`), region string = location code, **path-style** (`BLOB_S3_FORCE_PATH_STYLE=true`) | From Hetzner's S3-compatibility documentation as I know it; not verified against a live bucket. Path-style avoids depending on wildcard DNS for bucket names. `first-boot.sh` runs `scripts/deploy/blob-probe.ts` (the **real adapter**, PUT/GET/HEAD/DELETE) and the backup probe, so a wrong guess fails at first boot, not on the first customer upload. If it fails, try `BLOB_S3_FORCE_PATH_STYLE=false` and the exact endpoint shown in the Hetzner console. |
 | **ASSUMPTION** Hetzner Object Storage keys are project-wide (not bucket-scoped) | So the blob bucket and the backup bucket are separate *buckets* but share a key's blast radius within a Hetzner project. Production should live in its **own Hetzner project** (own keys) if that matters to you. `docs/30-runbook.md` asks for least-privilege bucket-scoped credentials; Hetzner may not offer that. |
-| Mailgun account must be the **US region** | `adapters/mailgun/inbound.ts` calls `https://api.mailgun.net/v3` and has no config knob for the EU base URL. An EU-region Mailgun account would 401 on route provisioning. (Found while writing this; a follow-up for backend if EU data residency matters.) |
+| Mailgun **region** is a config knob: `MAILGUN_BASE_URL` | Defaults to the US API (`https://api.mailgun.net/v3`). For an EU-region Mailgun account set `MAILGUN_BASE_URL=https://api.eu.mailgun.net/v3` (the only other value `config.ts` accepts: it is host-allowlisted because the Mailgun API key is sent there). A wrong region 401s on route provisioning. The MX hosts differ by region too: copy them from the dashboard. |
 | Caddy for TLS; one hostname per environment (`APP_HOST`), the same Caddyfile for both | Automatic Let's Encrypt, HTTP→HTTPS by default. No app headers are duplicated in Caddy: `@fastify/helmet` already sets CSP, `X-Frame-Options`, `Referrer-Policy`, `nosniff` and HSTS (`http/server.ts`). Caddy only adds `Permissions-Policy`, strips `Server`, and redacts the webhook secret path from its access log. |
 | TCP 22/80/443 only; HTTP/3 off | Matches the firewall below. |
 | Single host ⇒ a release is **not zero-downtime** | `web` is recreated; Caddy holds requests up to 15 s while it comes back. Acceptable for one customer and a staging box; revisit if that changes. |
@@ -64,10 +64,10 @@ whole-server snapshots as a second line: they do **not** replace the logical dum
 ## Before you start
 
 You need accounts and values for: a Hetzner Cloud project (and Object Storage), a GitHub token that can read
-the image (below), Mailgun (US region, a receiving subdomain per environment), Brevo (sender domain per environment),
+the image (below), Mailgun (US or EU region, see `MAILGUN_BASE_URL`; a receiving subdomain per environment), Brevo (sender domain per environment),
 the Google Workspace OAuth client + refresh token and root folder id, Zoho WorkDrive client/refresh token/team
 folder id (`docs/30-runbook.md` §1, §2), an inbox that will actually be read for operator alerts
-(`OPERATOR_ALERT_EMAIL`: `config.ts` refuses to boot a live deployment without one), and two hostnames:
+(`OPERATOR_ALERT_EMAIL`, or alternatively `OPERATOR_ALERT_WEBHOOK_URL` plus `OPERATOR_ALERT_WEBHOOK_SECRET`: `config.ts` refuses to boot with any live provider unless at least one of the two destinations is set), and two hostnames:
 
 | | app host | mail subdomain (`PLATFORM_MAIL_DOMAIN`) |
 |---|---|---|
@@ -90,7 +90,7 @@ IPv6 by default, so every IPv6 client would look like one address to the per-IP 
 
 | Record | For | Source |
 |---|---|---|
-| `MX` → Mailgun, priority 10 (two hosts) | inbound mail to `cust-<slug>+…@<mail subdomain>` reaches Mailgun | runbook §2 "Mailgun (inbound routes)" step 1. Copy the exact MX hosts from the Mailgun dashboard for the domain (historically `mxa.mailgun.org` and `mxb.mailgun.org`; **US region** only, see Decisions). |
+| `MX` → Mailgun, priority 10 (two hosts) | inbound mail to `cust-<slug>+…@<mail subdomain>` reaches Mailgun | runbook §2 "Mailgun (inbound routes)" step 1. Copy the exact MX hosts from the Mailgun dashboard for the domain (historically `mxa.mailgun.org` and `mxb.mailgun.org`; US-region hosts shown; the EU region has its own, see Decisions). |
 | SPF `TXT`, DKIM (`CNAME`/`TXT`), `_dmarc` `TXT` | outbound mail from the same subdomain through **Brevo** must authenticate | runbook §2 "Brevo" steps 1-2. Copy the values from Brevo's domain-authentication page; start `_dmarc` at `p=none`. |
 
 Not specified by the repo, therefore **verify in the dashboards**: Mailgun may also ask for its own SPF/DKIM `TXT`

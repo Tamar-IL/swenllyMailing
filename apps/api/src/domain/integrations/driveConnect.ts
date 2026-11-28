@@ -15,6 +15,8 @@ import type { Clock } from '../../lib/clock.ts';
 import type { Queue } from '../../jobs/queue.ts';
 import type { KeyManagementPort } from '../../ports/kms.ts';
 import type { OAuthClientPort } from '../../ports/oauth.ts';
+import type { DriveQuotaPort } from '../../ports/types.ts';
+import { hasQuotaHeadroom } from './driveQuota.ts';
 import { DRIVE_FILE_SCOPE, DRIVE_OAUTH_SCOPE } from '../../ports/oauth.ts';
 import { derivePkceVerifier, pkceChallengeFor } from '../../lib/pkce.ts';
 import { sha256Hex } from '../../lib/secrets.ts';
@@ -22,7 +24,7 @@ import { sealSecret } from '../../lib/envelope.ts';
 import { insertSecret, REFRESH_TOKEN_PURPOSE } from '../../db/repositories/secrets.ts';
 import {
   countDegradedDeliveries, countFilesStillCentral, findAllCustomerDriveAccounts,
-  findAnyCustomerDriveAccount, insertCustomerDriveAccount, retireCustomerDriveAccount,
+  findAnyCustomerDriveAccount, insertCustomerDriveAccount, markAccountDegraded, retireCustomerDriveAccount,
   type AccountType, type CustomerDriveAccountRow,
 } from '../../db/repositories/storageAccounts.ts';
 import type { Tx } from '../../db/pool.ts';
@@ -48,6 +50,9 @@ export type DriveConnectDeps = {
   kms: KeyManagementPort;
   pkceSecret: string;
   stateTtlSeconds: number;
+  /** R16-2: the quota probe a same-account reconnect runs when the row it replaces was full. */
+  quota: DriveQuotaPort;
+  quotaHeadroomBytes: number;
 };
 
 export type StartConnectResult = { authorizeUrl: string; expiresAt: Date };
@@ -271,6 +276,21 @@ export async function handleCallback(
 
   const previous = await deps.db.withTenant(input.tenantId, (tx) => findAnyCustomerDriveAccount(tx, input.tenantId));
 
+  // R16-2 / RT7-06: a reconnect of the SAME Google account is a swap that would otherwise insert a
+  // fresh `active` row with no error -- a third, unlisted clearer of a full-Drive degradation that
+  // proved nothing about free space. If the row being replaced carried `storage_quota_exceeded`
+  // for this same account, ask Drive with the fresh token: room -> the new row starts `active`;
+  // no room, or the probe cannot answer -> it starts `degraded` with the same code and the
+  // ORIGINAL `last_error_at` (an unresolved condition keeps its age).
+  let inheritedDegradation: { errorAt: Date } | null = null;
+  if (previous && previous.status !== 'retired'
+      && previous.lastErrorCode === 'storage_quota_exceeded'
+      && previous.externalAccountId === externalAccountId) {
+    const hasRoom = await deps.quota.getStorageQuota(tokenResp.accessToken)
+      .then((q) => hasQuotaHeadroom(q, deps.quotaHeadroomBytes), () => false);
+    if (!hasRoom) inheritedDegradation = { errorAt: previous.lastErrorAt ?? at };
+  }
+
   // RT6-03/R15-3 (`docs/review/35-red-team-drive-pass2.md`, `docs/design/13-…md` Round 15):
   // `insertCustomerDriveAccount` can lose the race against
   // `storage_accounts_one_tenant_per_google_account` (migration 0211) — another tenant already
@@ -312,6 +332,9 @@ export async function handleCallback(
         id: newAccountId, tenantId: input.tenantId, externalAccountId, accountEmail,
         grantedScopes, accountType, connectedBy: input.userId, connectedAt: at,
       });
+      if (inheritedDegradation) {
+        await markAccountDegraded(tx, input.tenantId, newAccountId, 'storage_quota_exceeded', inheritedDegradation.errorAt);
+      }
 
       // R13-1/§3.1: connecting sets the tenant's PREFERENCE — the fallback rule (§3.4) still
       // carries a dead/absent connection to the central lane, this column only says which account

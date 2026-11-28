@@ -59,6 +59,7 @@ describe('AppSec M-2: no fabricated external_account_id when the id_token is mis
       db: t.db, clock: t.clock, queue: t.app.queue, oauth, kms: t.app.ports.kms,
       pkceSecret: t.driveConfig.driveConnect.pkceSecret,
       stateTtlSeconds: t.driveConfig.driveConnect.stateTtlSeconds,
+      quota: t.app.ports.driveQuota, quotaHeadroomBytes: t.driveConfig.driveConnect.quotaHeadroomBytes,
     };
   }
 

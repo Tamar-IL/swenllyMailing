@@ -63,6 +63,8 @@ export type GoogleScenario = {
    * force it for every account regardless.
    */
   aboutQuota?: 'full' | 'free' | 'unlimited';
+  /** R16-1/R16-2: `about.get` answers this HTTP status with an error body instead of the quota (probe failure). */
+  aboutStatus?: number;
   /** A foreign aud/iss id_token — security review #7. */
   foreignIdToken?: boolean;
 };
@@ -394,6 +396,7 @@ export async function startFakeGoogleServer(opts: {
     }
 
     if (req.method === 'GET' && url.pathname === '/drive/v3/about') {
+      if (scenario.aboutStatus) return jsonBody(res, scenario.aboutStatus, { error: { code: scenario.aboutStatus, message: 'about.get is down' } });
       const quota = storageQuotaOf(accountKey);
       return jsonBody(res, 200, { storageQuota: {
         ...(quota.limitBytes === null ? {} : { limit: String(quota.limitBytes) }),

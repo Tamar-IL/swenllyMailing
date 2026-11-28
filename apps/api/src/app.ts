@@ -296,6 +296,7 @@ export function createApp(options: CreateAppOptions): App {
   const driveConnect: DriveConnectDeps = {
     db, clock, queue, oauth: ports.driveOAuth, kms: ports.kms,
     pkceSecret: config.driveConnect.pkceSecret, stateTtlSeconds: config.driveConnect.stateTtlSeconds,
+    quota: ports.driveQuota, quotaHeadroomBytes: config.driveConnect.quotaHeadroomBytes,
   };
 
   registerRoutes(

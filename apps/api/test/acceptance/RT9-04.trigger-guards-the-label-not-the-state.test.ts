@@ -16,8 +16,8 @@
 import { before, after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { clusterIsUp, connectSuperuser, createTestDatabase } from '../../../../../apps/api/test/helpers/db.ts';
-import { createTenant } from '../../../../../apps/api/test/helpers/app.ts';
+import { clusterIsUp, connectSuperuser, createTestDatabase } from '../helpers/db.ts';
+import { createTenant } from '../helpers/app.ts';
 
 const AT = new Date('2026-11-28T06:00:00.000Z');
 

@@ -17,8 +17,8 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createGDriveQuotaProbe } from '../../../../../apps/api/src/adapters/gdrive/quota.ts';
-import { isQuotaProbeScopeRefusal } from '../../../../../apps/api/src/domain/integrations/driveQuota.ts';
+import { createGDriveQuotaProbe } from '../../src/adapters/gdrive/quota.ts';
+import { isQuotaProbeScopeRefusal } from '../../src/domain/integrations/driveQuota.ts';
 
 const MODERN_SCOPE_REFUSAL = {
   error: {

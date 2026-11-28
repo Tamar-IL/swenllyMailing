@@ -17,7 +17,7 @@ const BASE: DigestInput = {
   activeTotal: 128, pendingTotal: 6,
   newlyActive: 0, newlyUnsubscribed: 0, newlyBounced: 0,
   broadcasts: [], filesRequested: 0, filesPendingConfirmation: 0,
-  quarantined: 0, rateLimited: 0, releasedByOperator: 0, driveDegraded: 0, driveRecipientsRefused: 0,
+  quarantined: 0, rateLimited: 0, releasedByOperator: 0, driveDegraded: 0, driveRecipientsRefused: 0, driveAccountRefusals: 0,
   homeUrl: 'app.swenlly.test/home',
 };
 
@@ -153,6 +153,15 @@ describe('D9 compose: R18-1 — driveRecipientsRefused', () => {
     assert.ok(!/לא היו הרשמות חדשות/.test(one.lines.join('\n')), 'not a quiet day');
     const many = composeDigest({ ...BASE, driveRecipientsRefused: 3 });
     assert.match(many.lines.join('\n'), /3 נמענים לא יכלו לקבל שיתוף מהדרייב שלכם/);
+  });
+});
+
+describe('D9 compose: R19-1 — driveAccountRefusals', () => {
+  it('says the Drive is refusing shares (N) and replaces the per-recipient line; never blames recipients', () => {
+    const c = composeDigest({ ...BASE, driveRecipientsRefused: 3, driveAccountRefusals: 3 }).lines.join('\n');
+    assert.match(c, /הדרייב שלכם מסרב לשתף קבצים \(3\)/);
+    assert.ok(!/נמענים לא יכלו/.test(c), 'the account is the subject, not the recipients');
+    assert.ok(!/לא היו הרשמות חדשות/.test(c), 'not a quiet day');
   });
 });
 

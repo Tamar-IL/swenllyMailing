@@ -114,6 +114,9 @@ export type DigestInput = {
   /** R18-1: requesters in this window whom Google refused to share with from the owner's Drive
    *  (`file_requests.recipient_refused_at`). A count only: never an address. */
   driveRecipientsRefused: number;
+  /** R19-1: when one customer Drive refused >= 3 distinct requesters in this window, that count (else 0).
+   *  Replaces the per-recipient line: the account, not the recipients, is the subject. */
+  driveAccountRefusals: number;
   /** `config.appBaseUrl`, scheme stripped (`https://app.swenlly.test` -> `app.swenlly.test`) plus
    *  `/home` — computed by the caller, because a scheme WOULD trip `assertTemplateRules`'s A9 link
    *  check (`domain/mail/templates.ts`) and this module has no config to strip it from. This is
@@ -204,6 +207,11 @@ function driveDegradedLine(n: number): string {
     : `${n} קבצים נשלחו מהדרייב של Swenlly במקום מהדרייב שלכם, כי החיבור היה מושהה באותם הרגעים.`;
 }
 
+/** R19-1 / RT9-01: "your Drive is refusing shares (N)" -- the owner is told the account is the problem. */
+function driveAccountRefusalsLine(n: number): string {
+  return `הדרייב שלכם מסרב לשתף קבצים (${n}). כדאי לבדוק את הגדרות השיתוף בחשבון גוגל שלכם.`;
+}
+
 /** R18-1 / RT8-02: "N recipients could not be shared from your Drive" -- a per-recipient refusal is
  *  surfaced to the owner as a count; the owner's Drive itself is untouched. */
 function driveRecipientsRefusedLine(n: number): string {
@@ -240,12 +248,13 @@ export function composeDigest(input: DigestInput): DigestContent {
   if (input.rateLimited > 0) eventLines.push(rateLimitedLine(input.rateLimited));
   if (input.releasedByOperator > 0) eventLines.push(releasedByOperatorLine(input.releasedByOperator));
   if (input.driveDegraded > 0) eventLines.push(driveDegradedLine(input.driveDegraded));
-  if (input.driveRecipientsRefused > 0) eventLines.push(driveRecipientsRefusedLine(input.driveRecipientsRefused));
+  if (input.driveAccountRefusals > 0) eventLines.push(driveAccountRefusalsLine(input.driveAccountRefusals));
+  else if (input.driveRecipientsRefused > 0) eventLines.push(driveRecipientsRefusedLine(input.driveRecipientsRefused));
 
   const quietDay = input.newlyActive === 0 && input.newlyUnsubscribed === 0 && input.newlyBounced === 0
     && input.broadcasts.length === 0 && input.filesRequested === 0
     && input.quarantined === 0 && input.rateLimited === 0 && input.releasedByOperator === 0
-    && input.driveDegraded === 0 && input.driveRecipientsRefused === 0;
+    && input.driveDegraded === 0 && input.driveRecipientsRefused === 0 && input.driveAccountRefusals === 0;
 
   if (quietDay) {
     // L8: explicit quiet, not a blank space where a line would otherwise be.

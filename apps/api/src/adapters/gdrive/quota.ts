@@ -16,6 +16,7 @@
  * Provider prose never leaves this file: every failure is a typed error carrying the HTTP status.
  */
 import type { DriveQuotaPort, StorageQuota } from '../../ports/types.ts';
+import { googleErrorTokens, type GoogleErrorBody } from './errorReasons.ts';
 import { AuthError, PermanentError, RateLimitedError, TransientError } from '../../lib/errors.ts';
 
 export function createGDriveQuotaProbe(config: { baseUrl?: string } = {}): DriveQuotaPort {
@@ -28,10 +29,11 @@ export function createGDriveQuotaProbe(config: { baseUrl?: string } = {}): Drive
       }).catch((cause: unknown) => { throw new TransientError('gdrive', `about.get failed: ${String(cause)}`); });
 
       if (res.status === 401 || res.status === 403) {
-        // R18-2: Google's own `errors[].reason` tokens (machine vocabulary, never prose) travel in
-        // `detail.reasons` so the caller can tell "refused for scope" from "could not answer".
-        const body = (await res.json().catch(() => ({}))) as { error?: { errors?: { reason?: unknown }[] } };
-        const reasons = (body.error?.errors ?? []).map((e) => e.reason).filter((r): r is string => typeof r === 'string' && /^[A-Za-z_]{1,64}$/.test(r));
+        // R18-2 / R19-3: Google's own machine tokens (never prose) travel in `detail.reasons` so the
+        // caller can tell "refused for scope" from "could not answer". Read from BOTH envelopes:
+        // `errors[].reason`, `error.status` and `error.details[].reason` (RT9-03).
+        const body = (await res.json().catch(() => ({}))) as GoogleErrorBody;
+        const reasons = googleErrorTokens(body);
         throw new AuthError('gdrive', `about.get rejected (HTTP ${res.status})`, { what: 'about.get', status: res.status, reasons });
       }
       if (res.status === 429) {

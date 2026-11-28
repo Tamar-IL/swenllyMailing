@@ -16,7 +16,7 @@ import type { Queue } from '../../jobs/queue.ts';
 import type { KeyManagementPort } from '../../ports/kms.ts';
 import type { OAuthClientPort } from '../../ports/oauth.ts';
 import type { DriveQuotaPort } from '../../ports/types.ts';
-import { hasQuotaHeadroom, isQuotaProbeScopeRefusal } from './driveQuota.ts';
+import { classifyQuotaProbeRefusal, hasQuotaHeadroom, type QuotaProbeRefusalCode } from './driveQuota.ts';
 import { DRIVE_FILE_SCOPE, DRIVE_OAUTH_SCOPE } from '../../ports/oauth.ts';
 import { derivePkceVerifier, pkceChallengeFor } from '../../lib/pkce.ts';
 import { sha256Hex } from '../../lib/secrets.ts';
@@ -294,7 +294,7 @@ export async function handleCallback(
   // the new row degraded -- the safe direction -- and tells the operator once per window, who has the
   // audited manual clearer (`scripts/tenant-settings.ts --clear-drive-degradation`).
   let inheritedDegradation: { errorAt: Date } | null = null;
-  let quotaProbeRefusedForScope = false;
+  let quotaProbeRefusal: QuotaProbeRefusalCode | null = null;
   const lastForAccount = await deps.db.withTenant(
     input.tenantId, (tx) => findLatestRowForExternalAccount(tx, input.tenantId, externalAccountId));
   if (lastForAccount && lastForAccount.lastErrorCode === 'storage_quota_exceeded') {
@@ -303,7 +303,7 @@ export async function handleCallback(
       .then((q) => hasQuotaHeadroom(q, deps.quotaHeadroomBytes), (err: unknown) => { probeError = err; return false; });
     if (!hasRoom) {
       inheritedDegradation = { errorAt: lastForAccount.lastErrorAt ?? at };
-      if (probeError !== null && isQuotaProbeScopeRefusal(probeError)) quotaProbeRefusedForScope = true;
+      quotaProbeRefusal = classifyQuotaProbeRefusal(probeError);
     }
   }
 
@@ -350,12 +350,12 @@ export async function handleCallback(
       });
       if (inheritedDegradation) {
         await markAccountDegraded(tx, input.tenantId, newAccountId, 'storage_quota_exceeded', inheritedDegradation.errorAt);
-        if (quotaProbeRefusedForScope) {
+        if (quotaProbeRefusal !== null) {
           await raiseOperatorAlert(tx, deps.queue, {
             // No `dedupeScope`: per (class, tenant, window), so repeated reconnect clicks cannot page twice.
             class: 'integration.quota_probe_unavailable', tenantId: input.tenantId,
-            subject: `the Drive quota probe was refused for scope (account ${newAccountId}); use the manual clearer after checking the Drive`,
-            detail: { storageAccountId: newAccountId, source: 'reconnect' },
+            subject: `the Drive quota probe was refused (${quotaProbeRefusal}, account ${newAccountId}); use the manual clearer after checking the Drive`,
+            detail: { storageAccountId: newAccountId, source: 'reconnect', code: quotaProbeRefusal },
           }, at, deps.alertWindowSeconds);
         }
       }

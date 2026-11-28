@@ -86,7 +86,10 @@ export type AlertClass =
   // R18-2: `about.get` was refused for scope under `drive.file`, so the quota probe cannot clear a
   // full customer Drive; the operator has the audited manual clearer (runbook §2a). Once per
   // (account, window).
-  | 'integration.quota_probe_unavailable';
+  | 'integration.quota_probe_unavailable'
+  // R19-1: one customer account refused >=3 distinct recipients inside 24 h (injected clock). Detail
+  // carries `{ count }` only, never an address. Once per (account, window); the account is NOT degraded.
+  | 'integration.drive_sharing_refusals';
 
 export type AlertSpec = {
   class: AlertClass;

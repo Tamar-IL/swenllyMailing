@@ -62,6 +62,7 @@ import { listBroadcasts } from '../dashboard/broadcasts.ts';
 import { readFileLedger } from '../dashboard/files.ts';
 import { actionsForEventType, type FeedEventType } from '../dashboard/feed.ts';
 import { formatIsraeliDateTime } from '../../lib/hebrew.ts';
+import { DRIVE_REFUSAL_THRESHOLD } from '../sharing/refusalSignal.ts';
 import type { DigestBroadcastOutcome, DigestInput } from './compose.ts';
 
 export type DigestWindow = { start: Date; end: Date };
@@ -174,6 +175,19 @@ export async function readDigestInput(
     [window.start, window.end]);
   const driveRecipientsRefused = Number(refusedRow.rows[0]?.n ?? 0);
 
+  // R19-1 / RT9-01: when ONE customer account refused >= DRIVE_REFUSAL_THRESHOLD distinct requesters in
+  // the window, the line stops blaming recipients ("your Drive is refusing shares (N)"). Same stamped
+  // values as the operator alert, same clock; 0 below the threshold.
+  const accountRefusalRow = await tx.query<{ n: string }>(
+    `SELECT count(DISTINCT r.requester_email)::text AS n
+       FROM file_requests r
+       JOIN storage_accounts a ON a.id = r.recipient_refused_account_id AND a.kind = 'customer_drive'
+      WHERE r.recipient_refused_at >= $1 AND r.recipient_refused_at < $2
+      GROUP BY a.id ORDER BY 1::int DESC LIMIT 1`,
+    [window.start, window.end]);
+  const topAccountRefusals = Number(accountRefusalRow.rows[0]?.n ?? 0);
+  const driveAccountRefusals = topAccountRefusals >= DRIVE_REFUSAL_THRESHOLD ? topAccountRefusals : 0;
+
   const { date: windowEndDate, time: windowEndTime } = formatIsraeliDateTime(window.end);
 
   return {
@@ -186,7 +200,7 @@ export async function readDigestInput(
     filesPendingConfirmation,
     quarantined, rateLimited,
     releasedByOperator,
-    driveDegraded, driveRecipientsRefused,
+    driveDegraded, driveRecipientsRefused, driveAccountRefusals,
     homeUrl,
   };
 }

@@ -74,8 +74,15 @@ export type GoogleScenario = {
   /** R18-1: `permissions.create` answers 403 with the ACCOUNT-level reason `domainPolicy` for EVERY
    *  recipient (the owner's Workspace admin forbids external sharing -- QA4-02's real case). */
   domainPolicyForbidden?: boolean;
+  /** R19-2: `permissions.create` answers 403 with exactly this Google reason for EVERY recipient (e.g. an
+   *  account-level reason such as `teamDrivesSharingRestrictionNotAllowed`). */
+  shareForbiddenReason?: string;
   /** R18-2: `about.get` answers 403 `insufficientPermissions` (refused for SCOPE under `drive.file`). */
   aboutScopeRefused?: boolean;
+  /** R19-3: which error envelope the `aboutScopeRefused` 403 uses. `legacy` (default) is
+   *  `errors[].reason`; `modern` is `status: PERMISSION_DENIED` + `details[].reason` with NO `errors[]`;
+   *  `unclassified` is a 403 whose tokens match nothing the detector knows. */
+  aboutScopeRefusedEnvelope?: 'legacy' | 'modern' | 'unclassified';
   /** A foreign aud/iss id_token — security review #7. */
   foreignIdToken?: boolean;
 };
@@ -407,7 +414,12 @@ export async function startFakeGoogleServer(opts: {
     }
 
     if (req.method === 'GET' && url.pathname === '/drive/v3/about') {
-      if (scenario.aboutScopeRefused) return jsonBody(res, 403, { error: { code: 403, message: 'Insufficient Permission', errors: [{ reason: 'insufficientPermissions', domain: 'global' }] } });
+      if (scenario.aboutScopeRefused) {
+        const env = scenario.aboutScopeRefusedEnvelope ?? 'legacy';
+        if (env === 'modern') return jsonBody(res, 403, { error: { code: 403, message: 'Request had insufficient authentication scopes.', status: 'PERMISSION_DENIED', details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT', domain: 'googleapis.com' }] } });
+        if (env === 'unclassified') return jsonBody(res, 403, { error: { code: 403, message: 'Forbidden', errors: [{ reason: 'somethingNew', domain: 'global' }] } });
+        return jsonBody(res, 403, { error: { code: 403, message: 'Insufficient Permission', errors: [{ reason: 'insufficientPermissions', domain: 'global' }] } });
+      }
       if (scenario.aboutStatus) return jsonBody(res, scenario.aboutStatus, { error: { code: scenario.aboutStatus, message: 'about.get is down' } });
       const quota = storageQuotaOf(accountKey);
       return jsonBody(res, 200, { storageQuota: {
@@ -450,6 +462,9 @@ export async function startFakeGoogleServer(opts: {
       try { email = String((JSON.parse(body.toString('utf8') || '{}') as { emailAddress?: string }).emailAddress ?? email); } catch { /* keep default */ }
       if (scenario.domainPolicyForbidden) {
         return jsonBody(res, 403, { error: { code: 403, message: 'The domain administrator forbids sharing outside the domain.', errors: [{ reason: 'domainPolicy', domain: 'global', message: 'The domain administrator forbids sharing outside the domain.' }] } });
+      }
+      if (scenario.shareForbiddenReason) {
+        return jsonBody(res, 403, { error: { code: 403, message: 'Sharing is not permitted.', errors: [{ reason: scenario.shareForbiddenReason, domain: 'global', message: 'Sharing is not permitted.' }] } });
       }
       if (scenario.forbiddenRecipients?.includes(email.toLowerCase())) {
         return jsonBody(res, 403, { error: { code: 403, message: 'The recipient does not accept shares.', errors: [{ reason: 'forbidden', domain: 'global' }] } });

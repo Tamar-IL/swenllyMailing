@@ -63,14 +63,14 @@ Each row: the control, how it was broken (one-line patch, restored with `git che
 | M9 | audit hygiene | add `message: err.message` back | red: `RT6-05` |
 | M10 | tenant interlock on the revoke job | `if (false)` | **SURVIVED** (659 tests) -> pin B red |
 | M11 | `/connect` rate gate | `if (false)` | **SURVIVED** -> pin B red |
-| M12 | `connected` only for `active` | `!== 'retired'` | **SURVIVED** (and see QA4-01: the UI cannot tolerate the fix as shipped) |
+| M12 | `connected` only for `active` | `!== 'retired'` | **SURVIVED** (QA4-01's test pins the web side; and see QA4-01: the UI cannot tolerate the fix as shipped) |
 | M13a/b | recipient counts from `v_file_recipients` (list and summary) | read `file_shares` again | red: `QA3-01`, `QA3-01b` (both) |
 | M15 | revoke token in body not URL (L3) | token back in the query | **SURVIVED** -> pin B red |
 | M20 | vault-missing marks `revoked` + audit (RT5-02) | skip the mark | **SURVIVED** (test asserts only `granted\|denied`) -> pin B red |
 | M21 | 7-day boundary `>=` | `>` | **SURVIVED** (QA4-07: two clocks) |
 | M14 | secrets schema grant | reverted `db-up.sh` line is **not** observable by any test; the arch test reads one pre-built template | no test can see a script regression (QA4-05); built a template exactly as `ci.yml` does: arch test 0/2 |
 
-Counts: 22 controls/branches broken; red where claimed: M2, M4, M5a, M5b, M7, M9, M13a, M13b (8 clean "turns red"); survivors: 13 (M1, M18, M3a, M3b, M3c, M6, M7b, M8a, M8b, M8c, M10, M11, M12, M15, M20, M21 minus the ones that go red in combination).
+Counts: 24 breakages applied. Clean red on a named test: 8 (M2, M4, M5a, M5b, M7, M9, M13a, M13b); red only in combination: M1+M18; survived the whole committed suite: 16 (M1, M18, M3a, M3b, M3c, M6, M7b, M8a, M8b, M8c, M10, M11, M12, M15, M20, M21); M14 not observable by any test. Pins turn 10 of the survivors red (M3a-c, M7b, M10, M11, M15, M20, plus QA4-04/-03/-07 cover M8b/c, M6, M21 once fixed).
 
 ## 3. Independent enumeration of every writer of `storage_accounts.status` / `last_error_code`
 

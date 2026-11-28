@@ -50,6 +50,14 @@ deploy_tag() {
   wait_healthy worker 180 || return 1
 }
 
+# The compose files, Caddyfile and scripts come from this checkout; the application comes from the
+# image. They must be the same release, or a new image can run under old orchestration (or the
+# reverse). A rollback deliberately runs the CURRENT checkout against the previous image.
+if [ "$ROLLBACK" -eq 0 ] && git -C "$REPO_ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+  at="$(git -C "$REPO_ROOT" describe --tags --exact-match HEAD 2>/dev/null || true)"
+  [ "$at" = "$TAG" ] || die "this checkout is at '${at:-no tag}', not $TAG: run \`git fetch --tags && git checkout $TAG\` first"
+fi
+
 info "1/7 preflight"
 env_set "$COMPOSE_ENV_FILE" IMAGE_TAG "$TAG"   # so preflight and compose see the target tag
 preflight_env

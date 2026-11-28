@@ -68,7 +68,7 @@ url_dbname() { local rest="${1##*/}"; printf '%s' "${rest%%\?*}"; }
 assert_no_placeholders() {
   local file left
   for file in "$@"; do
-    left="$(grep -n '=replace-me' "$file" | sed 's/=replace-me.*//' | tr '\n' ' ' || true)"
+    left="$( { grep '=replace-me' "$file" || true; } | sed 's/=replace-me.*//' | tr '\n' ' ')"
     [ -z "$left" ] || die "$file still has placeholder values for: ${left}(replace each 'replace-me' with a real value)"
   done
 }

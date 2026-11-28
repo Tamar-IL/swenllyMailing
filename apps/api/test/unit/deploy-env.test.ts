@@ -79,7 +79,7 @@ describe('deploy env examples vs config.ts', () => {
         filled[k] = filled[k]!.replace(':replace-me@', ':abcdef0123456789abcdef0123456789@');
       }
       const config = parseConfig(filled);
-      assert.equal(config.nodeEnv ?? 'production', 'production');
+      assert.equal(config.env, 'production');
       assert.deepEqual(
         [config.providers.inbound, config.providers.outbound, config.providers.privateShare, config.providers.publicLink, config.providers.blob],
         ['mailgun', 'brevo', 'gdrive', 'zoho', 's3']);

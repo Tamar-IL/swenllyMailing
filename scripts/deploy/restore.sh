@@ -78,7 +78,7 @@ dc exec -T postgres pg_restore -U postgres -d "$TARGET" --exit-on-error < "$DUMP
   || die "pg_restore failed; $TARGET left in place for inspection"
 
 info "5/7 re-applying db/policies/rls.sql AS swenlly_owner"
-dc exec -T postgres psql -U swenlly_owner -d "$TARGET" -v ON_ERROR_STOP=1 -q -f - < "$REPO_ROOT/db/policies/rls.sql"
+dc exec -T -e PGOPTIONS='-c client_min_messages=error' postgres psql -U swenlly_owner -d "$TARGET" -v ON_ERROR_STOP=1 -q -f - < "$REPO_ROOT/db/policies/rls.sql"
 
 info "6/7 migrate --status (nothing may be PENDING)"
 STATUS="$(MIGRATE_DB_NAME="$TARGET" dc run --rm -T migrate node_modules/.bin/tsx scripts/migrate.ts --database "$TARGET" --status)"

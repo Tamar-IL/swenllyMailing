@@ -334,7 +334,7 @@ const COMPOSE_ENTRIES: ComposeEntry[] = [
   { key: 'APP_HOST', section: 'edge (Caddy)', comment: 'public hostname Caddy serves and gets a Let\'s Encrypt certificate for; must equal the host of APP_BASE_URL in the app env file',
     value: (e) => (e === 'staging' ? 'staging.swenlly.com' : 'app.swenlly.com') },
   { key: 'ACME_EMAIL', comment: 'Let\'s Encrypt account/expiry-notice address', value: () => 'ops@example.com' },
-  { key: 'IMAGE', section: 'image', comment: 'the image `release.yml` publishes on a tag (ghcr.io/<github-owner>/swenlly, lowercase)', value: () => 'ghcr.io/tamar-il/swenlly' },
+  { key: 'IMAGE', section: 'image', comment: 'the image the CI `publish-image` job pushes on a v* tag (ghcr.io/<github-owner>/swenlly, lowercase)', value: () => 'ghcr.io/tamar-il/swenlly' },
   { key: 'IMAGE_TAG', comment: 'the release tag to run; scripts/deploy/release.sh sets this and records the previous one for rollback', value: () => 'v0.0.0' },
   { key: 'DB_NAME', section: 'postgres (container on this host)', comment: 'database name; must match the database in the three role URLs in the app env file', value: () => 'swenlly' },
   { key: 'POSTGRES_PASSWORD', comment: 'cluster superuser password; used by first-boot/backup/restore only, never by an app container', value: () => PLACEHOLDER },

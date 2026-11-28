@@ -142,10 +142,33 @@ export class TransientError extends ProviderError {
   }
 }
 
-/** A request that will never succeed as written. Fails the job immediately; no retry storm. */
+/**
+ * A request that will never succeed as written (or a platform account that cannot serve it).
+ *
+ * WHAT THE JOB LAYER DOES WITH IT (R16-5, `docs/design/13-orchestrator-decisions.md` Round 16):
+ * `queue.fail` does not special-case this class, so the job is RETRIED WITH BACKOFF until it
+ * reaches `dead` -- deliberately, because a central Drive failure usually clears (space freed, a
+ * credential fixed) and the evidence (RT7 pass) is that the held deliveries are then delivered.
+ * What makes it *permanent* is the OPERATOR SIGNAL, not the retry: `jobs/worker.ts` raises
+ * `provider.permanent_error` for it, unless a more specific alert already covered the same failure
+ * (`alerted: true`).
+ *
+ * R16-4 / RT7-03: the typed `code` and HTTP `status` are what every sink (alert payload, audit
+ * row, operator mail, webhook) may render. `message` is for in-process logs and must never carry
+ * provider-authored text; adapters and the engine build it from typed fields only.
+ */
 export class PermanentError extends ProviderError {
-  constructor(provider: string, message: string, detail?: Record<string, unknown>) {
-    super('permanent', provider, message, { retryable: false, ...(detail ? { detail } : {}) });
+  readonly status: number | null;
+  /** True when a class-specific operator alert was already raised for this failure, so the
+   *  worker's generic `provider.permanent_error` would only page the operator a second time. */
+  readonly alerted: boolean;
+  constructor(
+    provider: string, message: string, detail?: Record<string, unknown>,
+    typed: { code?: ProviderErrorCode; status?: number | null; alerted?: boolean } = {},
+  ) {
+    super(typed.code ?? 'permanent', provider, message, { retryable: false, ...(detail ? { detail } : {}) });
+    this.status = typed.status ?? null;
+    this.alerted = typed.alerted ?? false;
   }
 }
 

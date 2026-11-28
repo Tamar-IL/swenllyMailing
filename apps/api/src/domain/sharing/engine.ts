@@ -36,7 +36,7 @@ import type { Queue } from '../../jobs/queue.ts';
 import type { PrivateSharePort, BlobStorePort, ExternalRef } from '../../ports/types.ts';
 import {
   AuthError, CredentialRevokedError, NotFoundError, PermanentError, ProviderError, RateLimitedError,
-  ShareQuotaExceededError, StorageExhaustedError, isProviderError,
+  ShareQuotaExceededError, StorageExhaustedError, isProviderError, type ProviderErrorCode,
 } from '../../lib/errors.ts';
 import {
   bumpShareCount, claimCopyIntent, claimShare, completeCopyIntent, completeShare, countRecentShares,
@@ -282,11 +282,13 @@ export async function grantShare(
       // the platform's OWN account has no "fall back to what" story (F10 is still open on whether
       // the requester ALSO gets an honest refusal) — but silence in every direction is the one
       // outcome this codebase says it will never produce. Someone is told: an operator alert, then
-      // a PERMANENT failure so `jobs/worker.ts` stops treating "the platform's Drive is full" as a
-      // blip worth waiting out.
+      // a `PermanentError` carrying only the typed code and status. R16-5: the job layer still
+      // RETRIES it with backoff (`queue.fail` ignores the class) -- deliberately, a central Drive
+      // failure usually clears and the held deliveries then go out -- and the operator is told
+      // ONCE, by the alert above (`alerted: true` suppresses the worker's generic alert).
       if (currentAccount.kind === 'central' && (err instanceof StorageExhaustedError || err instanceof AuthError)) {
         await raiseCentralDriveAlert(deps, tenantId, active.storageAccountId, err);
-        throw new PermanentError(err.provider, err.message, { ...err.detail, originalCode: err.code });
+        throw centralFailure(err);
       }
 
       // RateLimited and Transient are the job layer's business: rethrow so the worker applies the
@@ -359,30 +361,40 @@ async function rotate(
     // in either direction.
     if (choice.kind === 'central' && (err instanceof StorageExhaustedError || err instanceof AuthError)) {
       await raiseCentralDriveAlert(deps, input.tenantId, choice.account.id, err);
-      throw new PermanentError(err.provider, err.message, { ...err.detail, originalCode: err.code });
+      throw centralFailure(err);
     }
     throw err;
   }
 }
 
 /**
- * R15-4: the platform's central Drive account is the fallback for EVERY tenant, including every
- * tenant that never connected a Drive at all — there is nowhere further to fall back TO, so a
- * failure here must produce a SIGNAL, never a silent retry loop. Raised through the same
- * `raiseOperatorAlert` chokepoint (and therefore the same window dedupe) every other alert in this
- * codebase uses.
+ * R16-4 / RT7-03: the ONLY way a central provider failure leaves this module. The message and
+ * detail are built from typed fields (`code`, HTTP `status`, the call name) -- never from
+ * `err.message` or `err.detail.text`, which is Google's own response body and can echo an
+ * untrusted requester address. `alerted: true`: `raiseCentralDriveAlert` just ran for it.
+ */
+function centralFailure(err: ProviderError): PermanentError {
+  const status = typeof err.detail['status'] === 'number' ? err.detail['status'] : null;
+  const what = typeof err.detail['what'] === 'string' ? err.detail['what'] : null;
+  return new PermanentError(
+    err.provider, `${err.provider} central account unavailable (${err.code}${status ? `, HTTP ${status}` : ''})`,
+    { originalCode: err.code, ...(what ? { what } : {}), ...(status ? { status } : {}) },
+    { code: err.code as ProviderErrorCode, status, alerted: true });
+}
+
+/**
+ * R15-4 / R16-5: the platform's central Drive account is the fallback for EVERY tenant, including
+ * every tenant that never connected a Drive at all -- there is nowhere further to fall back TO, so
+ * a failure here must produce a SIGNAL, never a silent retry loop. Raised through the same
+ * `raiseOperatorAlert` chokepoint every other alert uses.
  *
- * `tenantId` here is the REQUESTING tenant, not the platform — `spec.tenantId: null` (the
- * platform-wide shape `canary.failed` uses) is not reachable from this call site:
- * `db/policies/rls.sql`'s DUAL-class `tenant_isolation` policy's `WITH CHECK (tenant_id =
- * app_current_tenant())` on `jobs` means `swenlly_app`, inside this tenant transaction, can never
- * insert a job row with `tenant_id IS NULL` — only `swenlly_system` (a role this call site does
- * not hold) can raise a genuinely platform-scoped alert. The account id travels in `detail`, which
- * is what makes the alert legible as a PLATFORM condition (the SAME account, whichever tenant
- * happens to be the first one to trip it) despite carrying one tenant's id; the window-keyed
- * dedupe still keys on that tenant id, so a storm against the central account from many tenants at
- * once pages the operator once per tenant per window, not once per request — bounded, not zero,
- * and a documented residual rather than a new mechanism (`alerts.ts`'s own module header).
+ * ONE ALERT PER (ACCOUNT, WINDOW), NOT PER TENANT (R16-5, red-team observation O-2: three tenants
+ * on one failed account raised six alerts in one window). `tenantId` is still the REQUESTING
+ * tenant, because `jobs`'s `WITH CHECK (tenant_id = app_current_tenant())` means `swenlly_app`
+ * cannot insert a platform-scoped row (R15-4a, unchanged); what changed is the DEDUPE KEY:
+ * `dedupeScope: account:<id>` replaces the tenant slot in `alertWindowKey`, so the second tenant to
+ * trip the same account in the same window is a no-op. The account id in `detail` keeps the alert
+ * legible as a platform condition.
  */
 async function raiseCentralDriveAlert(
   deps: SharingDeps, tenantId: string, storageAccountId: string, err: ProviderError,
@@ -390,6 +402,7 @@ async function raiseCentralDriveAlert(
   await deps.db.withTenant(tenantId, (tx) => raiseOperatorAlert(tx, deps.queue, {
     class: 'integration.central_drive_unavailable',
     tenantId,
+    dedupeScope: `account:${storageAccountId}`,
     subject: `the platform's central Drive account (${storageAccountId}) is unavailable`,
     detail: { storageAccountId, errorCode: err.code },
   }, deps.clock.now(), deps.alertWindowSeconds))
@@ -541,7 +554,11 @@ async function recordRotationFailure(
   input: { tenantId: string; file: FileRecord; fromCopyId: string | null; reason: 'first_copy' | 'quota' | 'account_migration' },
   err: unknown,
 ): Promise<void> {
-  const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  // R16-4: a provider failure is recorded by its typed code and HTTP status only -- `err.message`
+  // can carry the provider's own response body.
+  const message = isProviderError(err)
+    ? `${err.name}: ${err.code}${typeof err.detail['status'] === 'number' ? ` (HTTP ${err.detail['status']})` : ''}`
+    : err instanceof Error ? `${err.name}: ${err.message}` : String(err);
   await deps.db.withTenant(input.tenantId, async (tx) => {
     const intent = await claimCopyIntent(tx, {
       tenantId: input.tenantId, fileId: input.file.id,

@@ -92,16 +92,23 @@ export type AlertSpec = {
    *  reach a log line applies here too) — a tenant id, a lane name, a job kind, a hashed sender. */
   subject: string;
   detail: Record<string, unknown>;
+  /**
+   * R16-5 (red-team O-2): overrides the tenant slot of the dedupe key, for a condition that is
+   * about a PLATFORM resource but must be raised from inside a tenant transaction (the row stays
+   * tenant-scoped; only the key changes), e.g. `account:<storage account id>`. Omitted, the key is
+   * per (class, tenant, window) exactly as before.
+   */
+  dedupeScope?: string;
 };
 
 export type RaiseResult = { raised: boolean };
 
-/** `window-alert:<class>:<tenantId|platform>:<floor(at/windowSeconds)>` — see the module header. */
+/** `window-alert:<class>:<dedupeScope|tenantId|platform>:<floor(at/windowSeconds)>` — see the module header. */
 export function alertWindowKey(
-  spec: Pick<AlertSpec, 'class' | 'tenantId'>, at: Date, windowSeconds: number,
+  spec: Pick<AlertSpec, 'class' | 'tenantId' | 'dedupeScope'>, at: Date, windowSeconds: number,
 ): string {
   const windowIndex = Math.floor(at.getTime() / (windowSeconds * 1000));
-  return `window-alert:${spec.class}:${spec.tenantId ?? 'platform'}:${windowIndex}`;
+  return `window-alert:${spec.class}:${spec.dedupeScope ?? spec.tenantId ?? 'platform'}:${windowIndex}`;
 }
 
 /**

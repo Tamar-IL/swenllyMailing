@@ -194,12 +194,13 @@ export function createGDrivePrivateShare(config: GDriveConfig): PrivateSharePort
       // RT6-05 (`docs/review/35-red-team-drive-pass2.md`): `status` (an HTTP status code, never
       // provider prose) travels in `detail` so `engine.ts#recordAccountDegradation` can write it
       // to the audit trail WITHOUT re-serialising `text` — the provider's own, possibly
-      // attacker-influenced, error body — into `audit_log.detail`. `text` stays in the thrown
-      // ERROR's message (an in-process value, never persisted verbatim) for logs/debugging only.
-      throw new AuthError('gdrive', `${what}: ${text || res.status}`, { what, status: res.status });
+      // attacker-influenced, error body — into `audit_log.detail`. `text` stays in the
+      // thrown error's `detail` (R16-4: NOT in its `message`, which `queue.fail` persists to
+      // `jobs.last_error`) for debugging only; no sink renders `detail.text`.
+      throw new AuthError('gdrive', `${what} rejected (HTTP ${res.status})`, { what, status: res.status, text });
     }
     if (res.status >= 500) throw new TransientError('gdrive', `${what} returned ${res.status}`);
-    throw new PermanentError('gdrive', `${what} returned ${res.status}: ${text}`);
+    throw new PermanentError('gdrive', `${what} returned HTTP ${res.status}`, { what, status: res.status, text }, { status: res.status });
   }
 
   return {

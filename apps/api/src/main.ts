@@ -45,7 +45,7 @@ async function main(): Promise<void> {
   const driveIntegration = buildDriveIntegrationPorts(config);
   const driveAccessTokenProvider = config.driveConnect.enabled
     ? createDriveTokenProvider({
-        db, clock, kms: driveIntegration.kms, oauth: driveIntegration.driveOAuth,
+        db, clock, logger, kms: driveIntegration.kms, oauth: driveIntegration.driveOAuth,
         central: config.google.refreshToken ? { refreshToken: config.google.refreshToken } : null,
       })
     : undefined;

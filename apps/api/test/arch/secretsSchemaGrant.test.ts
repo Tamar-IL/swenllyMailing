@@ -123,3 +123,56 @@ describe('arch: the swenlly_secrets schema-grant check is not vacuous (PUBLIC re
     await assert.doesNotReject(() => secrets.query('SELECT count(*) FROM public.probe_vault'));
   });
 });
+
+/**
+ * R16-7 / QA4-05: the grant block of EVERY script that builds a database is read out of the file
+ * and applied to its own throwaway database, then `swenlly_secrets` must be able to read a table.
+ * The check above reads one pre-built template, so a regression in `db-up.sh`, `ci-local.sh`,
+ * `restore-drill.sh` or `.github/workflows/ci.yml` was invisible to it; here a drift in any of the
+ * four turns exactly that file's subtest red (shown by removing `swenlly_secrets` from `ci.yml`).
+ */
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
+const BUILDERS = ['scripts/db-up.sh', 'scripts/ci-local.sh', 'scripts/restore-drill.sh', '.github/workflows/ci.yml'];
+
+/** The `... ON SCHEMA public ...` statements of a builder, in file order, exactly as written. */
+export function schemaStatements(text: string): string[] {
+  return [...text.matchAll(/"((?:REVOKE|GRANT)[^";]*ON SCHEMA public[^";]*);?"/g)].map((m) => m[1]!);
+}
+
+describe('arch: every database builder\'s own schema grant block lets swenlly_secrets read', () => {
+  for (const rel of BUILDERS) {
+    it(rel, async () => {
+      const statements = schemaStatements(readFileSync(resolve(repoRoot, rel), 'utf8'));
+      assert.ok(statements.some((s) => /^REVOKE ALL ON SCHEMA public FROM PUBLIC/.test(s)),
+        `${rel}: no REVOKE ... FROM PUBLIC found -- update this gate if the builder changed shape`);
+      assert.ok(statements.some((s) => /^GRANT USAGE/.test(s)), `${rel}: no GRANT USAGE found`);
+      const probe = `swenlly_o1_${rel.replace(/\W+/g, '_').slice(-14)}_${process.pid}`.toLowerCase();
+      const admin = new pg.Client({ connectionString: url('swenlly_owner', 'postgres') });
+      await admin.connect();
+      try {
+        await admin.query(`CREATE DATABASE "${probe}"`);
+        const owner = new pg.Client({ connectionString: url('swenlly_owner', probe) });
+        await owner.connect();
+        try {
+          for (const stmt of statements) await owner.query(stmt);
+          await owner.query(`GRANT CONNECT ON DATABASE "${probe}" TO swenlly_secrets`);
+          await owner.query('CREATE TABLE probe_vault (x int)');
+          await owner.query('GRANT SELECT ON probe_vault TO swenlly_secrets');
+          const secrets = new pg.Client({ connectionString: url('swenlly_secrets', probe) });
+          await secrets.connect();
+          try {
+            await assert.doesNotReject(() => secrets.query('SELECT count(*) FROM public.probe_vault'),
+              `a database built with ${rel}'s own grant block cannot be read by swenlly_secrets (O-1)`);
+          } finally { await secrets.end().catch(() => {}); }
+        } finally { await owner.end().catch(() => {}); }
+      } finally {
+        await admin.query(`DROP DATABASE IF EXISTS "${probe}" WITH (FORCE)`).catch(() => {});
+        await admin.end().catch(() => {});
+      }
+    });
+  }
+});

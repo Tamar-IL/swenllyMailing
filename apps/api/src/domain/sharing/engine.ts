@@ -34,6 +34,7 @@ import type { Db, Tx } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
 import type { Queue } from '../../jobs/queue.ts';
 import type { PrivateSharePort, BlobStorePort, ExternalRef } from '../../ports/types.ts';
+import type { Logger } from '../../lib/logger.ts';
 import {
   AuthError, CredentialRevokedError, NotFoundError, PermanentError, ProviderError, RateLimitedError,
   ShareQuotaExceededError, StorageExhaustedError, isProviderError, type ProviderErrorCode,
@@ -83,6 +84,8 @@ export type SharingDeps = {
    */
   queue: Queue;
   alertWindowSeconds: number;
+  /** R16-10: where a zero-row (illegal-source-state) status write is reported. */
+  logger?: Logger;
 };
 
 export type GrantOutcome =
@@ -139,6 +142,8 @@ export async function grantShare(
   const fileStorage = input.fileStorage ?? 'central';
   const email = input.requesterEmail.trim().toLowerCase();
   let rotations = 0;
+  // R16-9: customer-account recovery rotations done in THIS call (see the grant-path catch below).
+  let customerRecoveries = 0;
 
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     // ---- FAST PATH: no advisory lock. Idempotent by unique index, not by serialisation. ------
@@ -267,6 +272,23 @@ export async function grantShare(
         err instanceof NotFoundError || err instanceof CredentialRevokedError
         || err instanceof StorageExhaustedError || err instanceof AuthError
       )) {
+        // R16-9 / QA4-02: the decision is made HERE, at the `addViewer` call, not only inside
+        // `rotate`'s catch (which only sees upload/copy failures). Before this, a persistent 403
+        // on `permissions.create` re-routed to `rotate`, which resolved the SAME still-`active`
+        // account, re-uploaded the bytes (which succeeded), failed the grant again, and looped:
+        // 96 x 20 MB observed. A non-retryable `AuthError`/`StorageExhaustedError` now degrades the
+        // account first (so `resolvePrivateShareAccount` falls back to the central account in the
+        // same request); a 403 that is neither a rate limit nor a share-velocity limit is the
+        // `sharing_forbidden` code. `NotFoundError` (the owner deleted the object) is the one
+        // case that re-uploads to the SAME account, and at most ONCE per call: a second failure
+        // of any kind degrades it too. `copy_intents` still guards the upload itself
+        // (`rotateLocked` reuses a `done` intent), so a retried job never provisions twice.
+        const degradeCode = err instanceof AuthError && err.detail['status'] === 403 ? 'sharing_forbidden' : null;
+        if (err instanceof AuthError || err instanceof StorageExhaustedError || customerRecoveries >= 1) {
+          await recordAccountDegradation(deps, tenantId, active.storageAccountId, err as ProviderError, degradeCode)
+            .catch(() => { /* never mask the real flow */ });
+        }
+        customerRecoveries += 1;
         rotations += (await rotate(deps, {
           tenantId, file, fromCopyId: active.id, reason: 'account_migration', fileStorage,
         })) === 'rotated' ? 1 : 0;
@@ -425,16 +447,25 @@ async function raiseCentralDriveAlert(
  */
 async function recordAccountDegradation(
   deps: SharingDeps, tenantId: string, storageAccountId: string, err: ProviderError,
+  codeOverride: string | null = null,
 ): Promise<void> {
   const at = deps.clock.now();
+  const errorCode = codeOverride ?? err.code;
   const providerStatus = err.detail['status'];
   await deps.db.withTenant(tenantId, async (tx) => {
-    await markAccountDegraded(tx, tenantId, storageAccountId, err.code, at);
+    const changed = await markAccountDegraded(tx, tenantId, storageAccountId, errorCode, at);
+    // R16-10 / QA4-06: the account was no longer `active`/`degraded` (a disconnect or revocation
+    // landed while this call was in flight). The write changed nothing; say so and record nothing
+    // that would claim a degradation that did not happen.
+    if (!changed) {
+      deps.logger?.warn({ storageAccountId, errorCode: err.code }, 'storage_account.degrade_skipped_illegal_source_state');
+      return;
+    }
     await audit(tx, {
       tenantId, action: 'integration.drive_degraded', decision: 'accepted', actorType: 'system',
       subjectType: 'storage_account', subjectId: storageAccountId,
       detail: {
-        storageAccountId, errorCode: err.code,
+        storageAccountId, errorCode,
         ...(typeof providerStatus === 'number' || typeof providerStatus === 'string'
           ? { status: providerStatus } : {}),
       },
@@ -485,7 +516,9 @@ async function rotateLocked(
     // so for a `degraded` one the quota probe (`customerCredentialCheck`) is the reachable clearer;
     // see the closed list in `db/repositories/storageAccounts.ts`.
     if (choice.kind === 'customer_drive') {
-      await markAccountWriteSucceeded(tx, tenantId, account.id, deps.clock.now());
+      if (!(await markAccountWriteSucceeded(tx, tenantId, account.id, deps.clock.now()))) {
+        deps.logger?.warn({ storageAccountId: account.id }, 'storage_account.write_succeeded_skipped_illegal_source_state');
+      }
     }
 
     // (d) The atomic swap. The partial unique index makes two ACTIVE copies impossible, so this

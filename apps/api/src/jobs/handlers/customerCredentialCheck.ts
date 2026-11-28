@@ -59,6 +59,12 @@ export function customerCredentialCheckHandler(deps: {
           deps.kms, { tenantId: row.tenant_id, storageAccountId: row.id, purpose: REFRESH_TOKEN_PURPOSE }, secretRow);
         const tokens = await deps.oauth.refresh(refreshToken);
         let verified = await deps.db.withTenant(row.tenant_id, (tx) => markAccountVerified(tx, row.tenant_id, row.id, at));
+        if (!verified) {
+          // R16-10: the row left `active`/`degraded` (disconnect/revoke) between the enumeration
+          // and this write; the legal-source predicate changed nothing. Logged, never retried.
+          deps.logger.warn({ storageAccountId: row.id }, 'storage_account.verify_skipped_illegal_source_state');
+          continue;
+        }
         // R16-1 / RT7-01: the token check above can never clear a quota degradation, and nothing
         // else reaches a degraded account, so THIS is the clearer for it: ask Drive how much room
         // is left (the row's own `last_error_code` came back from the UPDATE, read by the one
@@ -79,7 +85,9 @@ export function customerCredentialCheckHandler(deps: {
         if (err instanceof CredentialRevokedError) {
           revoked += 1;
           await deps.db.withTenant(row.tenant_id, async (tx) => {
-            await markAccountRevoked(tx, row.tenant_id, row.id, at);
+            if (!(await markAccountRevoked(tx, row.tenant_id, row.id, at))) {
+              deps.logger.warn({ storageAccountId: row.id }, 'storage_account.revoke_skipped_illegal_source_state');
+            }
             await audit(tx, {
               tenantId: row.tenant_id, action: 'integration.revoked_by_provider', decision: 'accepted',
               actorType: 'system', subjectType: 'storage_account', subjectId: row.id,

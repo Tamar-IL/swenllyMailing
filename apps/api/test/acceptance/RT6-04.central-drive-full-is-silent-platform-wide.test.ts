@@ -91,9 +91,10 @@ describe('RT6-04: a full CENTRAL Drive is not a silent failure', () => {
       to: shop.address(`+file-${file.requestToken}`), from: 'reader@example.com', body: '',
       messageId: '<rt6-04-1>',
     });
-    for (let i = 0; i < 14; i++) {
+    // R16-5: long enough (backoff caps at 300 s) for the whole attempt budget to be spent.
+    for (let i = 0; i < 60; i++) {
       await t.app.worker.drain();
-      await clock.advance(70_000);
+      await clock.advance(300_000);
     }
     await t.app.worker.drain();
 
@@ -104,6 +105,20 @@ describe('RT6-04: a full CENTRAL Drive is not a silent failure', () => {
     const alerts = await t.db.withSystem((tx) => tx.query<{ n: string }>(
       `SELECT count(*)::text AS n FROM jobs WHERE kind='send_operator_alert'`));
     const mail = t.outbound.to('reader@example.com');
+
+    // TIGHTENED 2026-11-28 (R16-5 / QA4-04): this accepted "mail OR any alert", so removing the
+    // named alert class, the call that raises it, or the retry-to-dead behaviour left it green
+    // (QA gate mutations M8a/M8b/M8c). It now asserts the NAMED class exactly once, no generic
+    // `provider.permanent_error` for the same failure, and the retry-to-`dead` shape R16-5 decided
+    // (every attempt spent -- the queue retries a central failure with backoff -- then `dead`).
+    const classes = (await t.db.withSystem((tx) => tx.query<{ c: string }>(
+      `SELECT payload->>'class' AS c FROM jobs WHERE kind='send_operator_alert'`))).rows.map((r) => r.c);
+    assert.deepEqual(classes, ['integration.central_drive_unavailable'],
+      `expected exactly one named alert and no generic permanent_error; got ${JSON.stringify(classes)}`);
+    const maxAttempts = (await t.db.withSystem((tx) => tx.query<{ m: number }>(
+      `SELECT max_attempts AS m FROM jobs WHERE kind='deliver_file' ORDER BY id DESC LIMIT 1`))).rows[0]!.m;
+    assert.deepEqual({ state: job.rows[0]?.state, attempts: job.rows[0]?.attempts }, { state: 'dead', attempts: maxAttempts },
+      'a central failure retries with backoff until the attempt budget is spent, then ends `dead`');
 
     assert.ok(
       mail.length > 0 || alerts.rows[0]!.n !== '0',

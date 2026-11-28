@@ -56,12 +56,18 @@ export async function findCustomerDriveAccount(tx: Tx, tenantId: string): Promis
   return r.rows[0] ? toRow(r.rows[0]) : null;
 }
 
-/** Any status — the Settings screen and the disconnect/reconnect routes need to see a dead one too. */
+/**
+ * Any status — the Settings screen and the disconnect/reconnect routes need to see a dead one too.
+ * R16-13: a LIVE (non-retired) row always wins over a retired one, and ties on `connected_at`
+ * (a swap inside one millisecond, or a manual test clock) break on `id`, so the swap can never pick
+ * the retired row, skip the retire of the live one and collide with `one_live_customer_drive` (an
+ * intermittent 500 the QA gate reproduced 2 runs in 6).
+ */
 export async function findAnyCustomerDriveAccount(tx: Tx, tenantId: string): Promise<CustomerDriveAccountRow | null> {
   const r = await tx.query<RawRow>(
     `SELECT ${COLUMNS} FROM storage_accounts
       WHERE tenant_id=$1 AND kind='customer_drive'
-      ORDER BY connected_at DESC NULLS LAST LIMIT 1`, [tenantId]);
+      ORDER BY (status <> 'retired') DESC, connected_at DESC NULLS LAST, id DESC LIMIT 1`, [tenantId]);
   return r.rows[0] ? toRow(r.rows[0]) : null;
 }
 
@@ -122,34 +128,47 @@ export async function insertCustomerDriveAccount(tx: Tx, input: {
  *  (the `active`-only predicate above), so the customer's "disconnect" is true immediately. */
 export async function retireCustomerDriveAccount(
   tx: Tx, tenantId: string, accountId: string, at: Date,
-): Promise<void> {
-  await tx.query(
+): Promise<boolean> {
+  const r = await tx.query(
     `UPDATE storage_accounts SET status='retired', disconnected_at=$3
-      WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive'`,
+      WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive' AND status <> 'retired'`,
     [tenantId, accountId, at]);
+  return (r.rowCount ?? 0) === 1;
 }
 
 /** §2.5's Google-initiated revoke: `invalid_grant` on a refresh — definitive, never guessed at. */
 export async function markAccountRevoked(
   tx: Tx, tenantId: string, accountId: string, at: Date,
-): Promise<void> {
-  await tx.query(
+): Promise<boolean> {
+  const r = await tx.query(
     `UPDATE storage_accounts SET status='revoked', last_error_code='credential_revoked', last_error_at=$3
-      WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive'`,
+      WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive' AND status IN ('active', 'degraded', 'suspended')`,
     [tenantId, accountId, at]);
+  return (r.rowCount ?? 0) === 1;
 }
 
 /** A Drive 401/403 that is not the definitive `invalid_grant` signal — degrade, don't revoke. */
 export async function markAccountDegraded(
   tx: Tx, tenantId: string, accountId: string, errorCode: string, at: Date,
-): Promise<void> {
-  await tx.query(
+): Promise<boolean> {
+  const r = await tx.query(
     `UPDATE storage_accounts SET status='degraded', last_error_code=$3, last_error_at=$4
-      WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive'`,
+      WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive' AND status IN ('active', 'degraded')`,
     [tenantId, accountId, errorCode, at]);
+  return (r.rowCount ?? 0) === 1;
 }
 
 /**
+ * LEGAL SOURCE STATES (R16-10 / QA4-06): every writer below carries its source states IN SQL
+ * (`WHERE status IN (...)`) and returns whether it changed a row; a caller that gets `false` LOGS
+ * it and does nothing else (never retries into another state). `retired` and `revoked` are
+ * TERMINAL for every writer except a new connect (`insertCustomerDriveAccount`): a disconnect that
+ * lands while an upload is in flight is not undone by that upload's later failure, and a refresh
+ * check cannot null the code on a `revoked` row.
+ *   degrade / verify / write-succeeded / quota-verified : from `active`, `degraded`
+ *   revoke                                              : from `active`, `degraded`, `suspended`
+ *   retire                                              : from anything but `retired`
+ *
  * THE CLOSED LIST OF WRITES THAT MOVE A `customer_drive` ROW OFF `degraded` OR NULL ITS
  * `last_error_code`  (R16-1 / RT7-01, RT7-06; `docs/design/13-orchestrator-decisions.md` Round 16).
  * Exactly these three, each entitled to erase exactly the reasons named here:
@@ -207,7 +226,7 @@ export async function markAccountVerified(
             status = CASE WHEN status = 'degraded' AND last_error_code = 'storage_quota_exceeded' THEN status
                           WHEN status = 'degraded' THEN 'active'
                           ELSE status END
-      WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive'
+      WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive' AND status IN ('active', 'degraded')
       RETURNING status::text AS status, last_error_code`,
     [tenantId, accountId, at]);
   const row = r.rows[0];
@@ -229,13 +248,14 @@ export async function markAccountVerified(
  */
 export async function markAccountWriteSucceeded(
   tx: Tx, tenantId: string, accountId: string, at: Date,
-): Promise<void> {
-  await tx.query(
+): Promise<boolean> {
+  const r = await tx.query(
     `UPDATE storage_accounts
         SET last_verified_at=$3, last_error_code=NULL, last_error_at=NULL,
             status = CASE WHEN status = 'degraded' THEN 'active' ELSE status END
-      WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive'`,
+      WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive' AND status IN ('active', 'degraded')`,
     [tenantId, accountId, at]);
+  return (r.rowCount ?? 0) === 1;
 }
 
 /**

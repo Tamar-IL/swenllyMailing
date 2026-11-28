@@ -109,7 +109,7 @@ export type GrantOutcome =
   | { kind: 'paced'; retryAfterMs: number; copyId: string }
   | { kind: 'no_storage_account' }
   /** R18-1 / RT8-02: Google refused to share with THIS recipient (a per-recipient 403). The
-   *  account is untouched; the request row carries `recipient_refused`. */
+   *  account is untouched; the request row carries `recipient_refused_at`. */
   | { kind: 'recipient_refused' };
 
 /**
@@ -474,15 +474,15 @@ async function raiseCentralDriveAlert(
   }
 }
 
-/** R18-1: stamp the request row. Best-effort: the refusal outcome stands even if this write fails. */
+/** R18-1: stamp the request row (injected clock, never SQL `now()`). Best-effort: the refusal outcome stands even if this write fails. */
 async function recordRecipientRefused(
   deps: SharingDeps, tenantId: string, fileRequestId: string | null,
 ): Promise<void> {
   deps.logger?.warn({ fileRequestId }, 'sharing.recipient_refused');
   if (!fileRequestId) return;
   await deps.db.withTenant(tenantId, (tx) => tx.query(
-    `UPDATE file_requests SET recipient_refused = true WHERE tenant_id=$1 AND id=$2`,
-    [tenantId, fileRequestId])).catch(() => { /* never mask the outcome */ });
+    `UPDATE file_requests SET recipient_refused_at = $3 WHERE tenant_id=$1 AND id=$2`,
+    [tenantId, fileRequestId, deps.clock.now()])).catch(() => { /* never mask the outcome */ });
 }
 
 /**

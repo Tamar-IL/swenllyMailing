@@ -6,7 +6,7 @@
  */
 import { before, after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { clusterIsUp, createTestDatabase } from '../helpers/db.ts';
+import { clusterIsUp, connectSuperuser, createTestDatabase } from '../helpers/db.ts';
 import { createTenant } from '../helpers/app.ts';
 import {
   findAnyCustomerDriveAccount, markAccountDegraded, markAccountQuotaVerified, markAccountRevoked,
@@ -99,10 +99,13 @@ describe('storage_accounts status writers carry their legal source states in SQL
     const retired = await rowIn('retired', null);
     const live = await rowIn('degraded', 'auth');
     // make the retired row strictly newer, and give both the same connected_at on the next check
-    await ctx.db.withTenant(tenantId, (tx) => tx.query(`UPDATE storage_accounts SET connected_at = $2 WHERE id=$1`, [retired, new Date(AT.getTime() + 86_400_000)]));
+    // R18-4: fixture back-dating as a superuser -- `swenlly_app` no longer holds UPDATE(connected_at).
+    const su = await connectSuperuser(ctx.database);
+    try { await su.query(`UPDATE storage_accounts SET connected_at = $2 WHERE id=$1`, [retired, new Date(AT.getTime() + 86_400_000)]); } finally { await su.end(); }
     const picked = await ctx.db.withTenant(tenantId, (tx) => findAnyCustomerDriveAccount(tx, tenantId));
     assert.equal(picked?.id, live, 'a retired row must not be chosen while a live one exists');
-    await ctx.db.withTenant(tenantId, (tx) => tx.query(`UPDATE storage_accounts SET connected_at = $1 WHERE tenant_id=$2 AND kind='customer_drive'`, [AT, tenantId]));
+    const su2 = await connectSuperuser(ctx.database);
+    try { await su2.query(`UPDATE storage_accounts SET connected_at = $1 WHERE tenant_id=$2 AND kind='customer_drive'`, [AT, tenantId]); } finally { await su2.end(); }
     const again = await ctx.db.withTenant(tenantId, (tx) => findAnyCustomerDriveAccount(tx, tenantId));
     assert.equal(again?.id, live, 'equal connected_at: the live row still wins (ties never pick the retired one)');
   });

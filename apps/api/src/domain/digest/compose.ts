@@ -112,7 +112,7 @@ export type DigestInput = {
    *  audit `detail.degradedFrom` the fallback itself wrote (`domain/digest/read.ts`). */
   driveDegraded: number;
   /** R18-1: requesters in this window whom Google refused to share with from the owner's Drive
-   *  (`file_requests.recipient_refused`). A count only: never an address. */
+   *  (`file_requests.recipient_refused_at`). A count only: never an address. */
   driveRecipientsRefused: number;
   /** `config.appBaseUrl`, scheme stripped (`https://app.swenlly.test` -> `app.swenlly.test`) plus
    *  `/home` — computed by the caller, because a scheme WOULD trip `assertTemplateRules`'s A9 link

@@ -352,8 +352,8 @@ export async function handleCallback(
         await markAccountDegraded(tx, input.tenantId, newAccountId, 'storage_quota_exceeded', inheritedDegradation.errorAt);
         if (quotaProbeRefusedForScope) {
           await raiseOperatorAlert(tx, deps.queue, {
+            // No `dedupeScope`: per (class, tenant, window), so repeated reconnect clicks cannot page twice.
             class: 'integration.quota_probe_unavailable', tenantId: input.tenantId,
-            dedupeScope: `account:${newAccountId}`,
             subject: `the Drive quota probe was refused for scope (account ${newAccountId}); use the manual clearer after checking the Drive`,
             detail: { storageAccountId: newAccountId, source: 'reconnect' },
           }, at, deps.alertWindowSeconds);

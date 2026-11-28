@@ -356,6 +356,19 @@ Recorded as a `docs/lessons.md` row, with the date each item actually closed, ex
 advisor's own live-verification items (§9 "Drive disconnected" procedure below is the runtime
 half of this checklist).
 
+**Quota probe and shared grants (R16, verify during the live go-live check).** (1) `about.get` under
+the `drive.file` scope is listed by Drive's reference as permitted but UNVERIFIED live: if the daily
+check's probe gets 403 on a real account, a full Drive simply never clears itself (the safe
+direction) -- confirm once with a real account that `customer_credential_check.quota_probe_failed`
+does not appear in the logs. `DRIVE_QUOTA_HEADROOM_BYTES` (default 50 MB) is the free space a
+degraded Drive must report before it clears. (2) A `/revoke` is never sent for a Google account a
+live connection (any tenant) still holds; the secret is destroyed locally and
+`integration.grant_discarded_not_revoked` is audited. If a customer asks you to remove Swenlly's
+access in that situation, they remove it at myaccount.google.com/permissions. (3) A central-Drive
+failure raises ONE `integration.central_drive_unavailable` per account per alert window (not per
+tenant) and the affected jobs retry with backoff, ending in `jobs.state='dead'` if the Drive is not
+fixed in time; there is no automatic re-queue of dead jobs.
+
 **Before any of the above:** `scripts/boot-check-drive.ts` is the Drive tier's own boot-check —
 additive to `scripts/boot-check.sh`, never a replacement for it. It boots a REAL `main.ts`
 subprocess (`ROLE=both`, `NODE_ENV=test` — never `production`, since architecture §1.5/§6.1's

@@ -228,16 +228,11 @@ export async function grantShare(
       await db.withTenant(tenantId, async (tx) => {
         await completeShare(tx, { tenantId, shareId: provisional.id, permissionId: grant.permissionId, openUrl: grant.openUrl });
         await bumpShareCount(tx, tenantId, active!.id);
-        // RT6-01/R15-1: this IS the real call site markAccountVerified's own doc comment points
-        // to — a `customer_drive` account can be `degraded` (quota) and still be the account an
-        // EXISTING active copy lives on (the pre-check above only reroutes away from `revoked`/
-        // `retired`, never from `degraded` — degraded still gets one more real attempt here). A
-        // successful grant against it is genuine evidence the condition that degraded it no
-        // longer holds; clearing it here, and ONLY here (plus `rotateLocked`'s own provisioning
-        // success below), is what keeps this the CLOSED list `markAccountWriteSucceeded` promises.
-        if (currentAccount.kind === 'customer_drive') {
-          await markAccountWriteSucceeded(tx, tenantId, active!.storageAccountId, deps.clock.now());
-        }
+        // R16-1 / RT7-01: deliberately NO `markAccountWriteSucceeded` here. `addViewer` is
+        // `permissions.create`: it adds a reader to an object that already exists, writes zero
+        // bytes, and a FULL Drive accepts it -- treating it as proof of free space let the first
+        // new requester of an old file clear a `storage_quota_exceeded` degradation. Only a call
+        // that consumed storage (`rotateLocked`'s upload/copy) or the quota probe may clear it.
       });
       const info = await outcomeStorageInfo(deps, tenantId, active.storageAccountId, fileStorage);
       return {
@@ -485,12 +480,10 @@ async function rotateLocked(
       ? await copyOrReupload(deps, current, file, account.id, account.rootFolderId)
       : await uploadFromBlob(deps, file, account.id, account.rootFolderId);
 
-    // RT6-01/R15-1's OTHER clearer call site: `resolvePrivateShareAccount` only ever hands
-    // `rotate` an `active` `customer_drive` account (never `degraded`), so this is a no-op today
-    // — but a successful upload/copy against this account IS exactly the "next successful write"
-    // `markAccountWriteSucceeded`'s own doc comment names, so it is wired here too rather than
-    // relying solely on the grant-path's addViewer call to be the only entrance a future change
-    // to account selection could bypass.
+    // The ONE byte-writing clearer call site (R16-1): `files.create`/`files.copy` just succeeded
+    // against this account. `resolvePrivateShareAccount` only hands `rotate` an `active` account,
+    // so for a `degraded` one the quota probe (`customerCredentialCheck`) is the reachable clearer;
+    // see the closed list in `db/repositories/storageAccounts.ts`.
     if (choice.kind === 'customer_drive') {
       await markAccountWriteSucceeded(tx, tenantId, account.id, deps.clock.now());
     }

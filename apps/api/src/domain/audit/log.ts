@@ -116,7 +116,12 @@ export type AuditAction =
   | 'integration.token_rotated'
   | 'integration.revoked_by_provider'
   | 'integration.revoke_failed'
-  | 'integration.drive_degraded';
+  | 'integration.drive_degraded'
+  // R16-1: the quota probe showed free space and cleared a `storage_quota_exceeded` degradation.
+  | 'integration.drive_quota_recovered'
+  // R16-6: a token was discarded locally WITHOUT a /revoke because a live row (any tenant) still
+  // depends on the same Google grant. `detail` carries `{ reason }` only.
+  | 'integration.grant_discarded_not_revoked';
 
 export type AuditDecision = 'granted' | 'denied' | 'quarantined' | 'dropped' | 'accepted' | 'noop';
 

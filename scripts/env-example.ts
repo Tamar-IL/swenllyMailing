@@ -81,6 +81,7 @@ const ENTRIES: Entry[] = [
   { key: 'PROVIDER_KMS', comment: 'local | awskms — local is a legitimate single-host MVP choice; awskms is a documented, not-yet-built seam' },
   { key: 'OAUTH_STATE_TTL_SECONDS', comment: 'how long a connect-flow `state` may be redeemed before the callback refuses it' },
   { key: 'OAUTH_PKCE_SECRET', comment: 'optional — derives the PKCE code_verifier; falls back to SESSION_SECRET when unset' },
+  { key: 'DRIVE_QUOTA_HEADROOM_BYTES', comment: 'R16-1 — free bytes (Drive about.get limit - usage) a customer Drive must report before a storage_quota_exceeded degradation clears; unlimited quota always clears' },
   { key: 'GOOGLE_OAUTH_AUTHORIZE_URL', comment: 'test/dev only — points the OAuth client at test/helpers/fakeGoogleServer.ts; REJECTED in production' },
   { key: 'GOOGLE_OAUTH_TOKEN_URL', comment: 'test/dev only; REJECTED in production' },
   { key: 'GOOGLE_OAUTH_REVOKE_URL', comment: 'test/dev only; REJECTED in production' },

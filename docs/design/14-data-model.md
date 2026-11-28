@@ -47,7 +47,7 @@ and the one that proves the scripts are real.
 | `files` | canonical file identity + our own blob key | no provider URL, ever (ADV3) |
 | `file_request_tokens` | the opaque token in `+file-<token>@` | revocable without touching the file |
 | `requester_allowlist` | A3's allowlist | |
-| `file_requests` | one row per inbound request; the A3 confirm loop; `recipient_refused_at` (0250, R18-1) stamps a per-recipient provider refusal | DMARC-pass-only by CHECK |
+| `file_requests` | one row per inbound request; the A3 confirm loop; `recipient_refused_at` (0250, R18-1) stamps a per-recipient provider refusal and `recipient_refused_account_id` (0252, R19-1) names the refusing account, counted distinct per account for the repeated-refusal signal | DMARC-pass-only by CHECK |
 | `public_links` | the filtered-internet lane's link | one active per file |
 | `file_copies` | **the `share_map`** (PRD §8) | one ACTIVE per file, by index |
 | `file_shares` | one grant per (copy, recipient) | AC-F7 read path |

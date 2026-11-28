@@ -270,8 +270,9 @@ Driven on this branch against `swenlly_tmpl_rt7` unless marked *(reasoned)*.
 | Prose in `last_error_code`, the `drive_unavailable` alert, the digest | held | `last_error_code` = `err.code` (typed); `drive_unavailable` detail = `{fileId, copyId, reason}`; the central alert detail = `{storageAccountId, errorCode}`; the digest reads counts only *(reasoned for the digest)* |
 | `restore-drill.sh` vs `db-up.sh` grant block | identical | restore-drill.sh:125-128 = db-up.sh:84-87 |
 
-**Shipped suite on this branch** (regressions live only under `docs/`): see the counts in the
-hand-back. `npm run test:ac` was run in full against `swenlly_tmpl_rt7`.
+**Shipped suite on this branch** (regressions live only under `docs/`): `npm run test:ac` against
+`swenlly_tmpl_rt7` gives **458 pass / 0 fail** (113 suites). The six RT7 regression files fail
+**10 of 10 subtests** when copied into `apps/api/test/acceptance/`.
 
 ---
 

@@ -41,6 +41,9 @@ const REDACTED_FIELDS = [
   'ownerEmail', 'requesterEmail', 'subject', 'body', 'textBody', 'strippedText', 'rawBody',
   'raw', 'authRaw', 'password', 'token', 'confirmToken', 'unsubscribeToken', 'signature',
   'apiKey', 'secret',
+  // R18-5 / H5: OAuth credentials. Neither the Drive connect path nor the adapters log these today;
+  // the entry is the guard for the day one does.
+  'accessToken', 'refreshToken', 'access_token', 'refresh_token', 'id_token',
 ];
 
 const redactPaths = [

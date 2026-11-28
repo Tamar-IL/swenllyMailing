@@ -10,7 +10,7 @@
  */
 import { before, after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { clusterIsUp } from '../helpers/db.ts';
+import { clusterIsUp, connectSuperuser } from '../helpers/db.ts';
 import { createTenant } from '../helpers/app.ts';
 import { createDriveTestApp, type DriveTestApp } from '../helpers/driveApp.ts';
 import { signIn, api, type Session } from '../helpers/dashboard.ts';
@@ -59,7 +59,9 @@ describe('QA4-PIN-B: lifecycle controls that must be able to fail', () => {
     const retired = rows.find((r) => r.status === 'retired')!;
     // Make the RETIRED row look newest, so `previous` is a retired row, the live row is not retired,
     // and the next INSERT collides with storage_accounts_one_live_customer_drive (NOT the Google-account index).
-    await t.db.withTenant(a.id, (tx) => tx.query(`UPDATE storage_accounts SET connected_at = connected_at + interval '1 day' WHERE tenant_id=$1 AND id = $2`, [a.id, retired.id]));
+    // R18-4: fixture back-dating as a superuser -- `swenlly_app` no longer holds UPDATE(connected_at).
+    const su = await connectSuperuser(t.database);
+    try { await su.query(`UPDATE storage_accounts SET connected_at = connected_at + interval '1 day' WHERE tenant_id=$1 AND id = $2`, [a.id, retired.id]); } finally { await su.end(); }
     const third = await connect(ao, 'pin-b-3');
     assert.notEqual(third.location, '/settings?drive=already_connected',
       'a collision with the one-live-connection-per-tenant index was reported as another tenant owning the Google account');

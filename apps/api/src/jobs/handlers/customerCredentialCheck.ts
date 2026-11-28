@@ -30,13 +30,16 @@ import { deleteSecret, getSecret, REFRESH_TOKEN_PURPOSE } from '../../db/reposit
 import {
   markAccountQuotaVerified, markAccountRevoked, markAccountVerified,
 } from '../../db/repositories/storageAccounts.ts';
-import { hasQuotaHeadroom } from '../../domain/integrations/driveQuota.ts';
+import { hasQuotaHeadroom, isQuotaProbeScopeRefusal } from '../../domain/integrations/driveQuota.ts';
 import { audit } from '../../domain/audit/log.ts';
+import { raiseOperatorAlert } from '../../domain/alerts/alerts.ts';
 
 export function customerCredentialCheckHandler(deps: {
   db: Db; clock: Clock; logger: Logger; queue: Queue; kms: KeyManagementPort; oauth: OAuthClientPort;
   /** R16-1: the free-space probe for `storage_quota_exceeded` accounts. */
   quota: DriveQuotaPort; quotaHeadroomBytes: number;
+  /** R18-2: window for the `integration.quota_probe_unavailable` alert. */
+  alertWindowSeconds: number;
 }): JobHandler {
   return async () => {
     // `swenlly_secrets`'s own column-level grant on `storage_accounts` (`db/policies/rls.sql`)
@@ -114,7 +117,7 @@ export function customerCredentialCheckHandler(deps: {
  * "no evidence of room", so the account stays `degraded`.
  */
 async function probeAndClearQuota(
-  deps: { db: Db; logger: Logger; quota: DriveQuotaPort; quotaHeadroomBytes: number },
+  deps: { db: Db; logger: Logger; queue: Queue; quota: DriveQuotaPort; quotaHeadroomBytes: number; alertWindowSeconds: number },
   row: { id: string; tenant_id: string }, accessToken: string, at: Date,
 ): Promise<boolean> {
   let quota;
@@ -124,6 +127,16 @@ async function probeAndClearQuota(
     deps.logger.debug(
       { storageAccountId: row.id, code: (err as { code?: string }).code ?? 'unknown' },
       'customer_credential_check.quota_probe_failed');
+    // R18-2: refused for SCOPE means no probe will ever clear this Drive: tell the operator once per
+    // (account, window); the audited manual clearer is the way out (runbook §2a).
+    if (isQuotaProbeScopeRefusal(err)) {
+      await deps.db.withTenant(row.tenant_id, (tx) => raiseOperatorAlert(tx, deps.queue, {
+        class: 'integration.quota_probe_unavailable', tenantId: row.tenant_id,
+        dedupeScope: `account:${row.id}`,
+        subject: `the Drive quota probe was refused for scope (account ${row.id}); use the manual clearer after checking the Drive`,
+        detail: { storageAccountId: row.id, source: 'customer_credential_check' },
+      }, at, deps.alertWindowSeconds)).catch(() => { /* the account stays degraded either way */ });
+    }
     return false;
   }
   if (!hasQuotaHeadroom(quota, deps.quotaHeadroomBytes)) return false;

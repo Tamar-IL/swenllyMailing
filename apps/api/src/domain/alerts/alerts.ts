@@ -82,7 +82,11 @@ export type AlertClass =
   // that never connected a Drive at all — had no signal of its own when it failed. Raised from
   // `domain/sharing/engine.ts`'s `rotate`/`grantShare` catches, scoped to the REQUESTING tenant
   // (see `raiseCentralDriveAlert`'s own doc comment for why this cannot be `tenantId: null`).
-  | 'integration.central_drive_unavailable';
+  | 'integration.central_drive_unavailable'
+  // R18-2: `about.get` was refused for scope under `drive.file`, so the quota probe cannot clear a
+  // full customer Drive; the operator has the audited manual clearer (runbook §2a). Once per
+  // (account, window).
+  | 'integration.quota_probe_unavailable';
 
 export type AlertSpec = {
   class: AlertClass;

@@ -64,7 +64,11 @@ describe('QA4-02: a persistent 403 on the customer Drive share is not an upload 
       if (/\/files\/[^/]+\/permissions/.test(url) && (init?.method ?? 'GET') === 'POST'
           && t.server.filesOf(OWNER).some((id) => url.includes(id))) {
         return new Response(JSON.stringify({
-          error: { code: 403, message: 'Sharing outside the domain is not allowed', errors: [{ reason: 'forbidden' }] },
+          // AMENDED 2026-11-28 (R18-1): this fixture modelled the owner's domain policy with the generic reason
+          // `forbidden`. By R18-1 a generic 403 is a PER-RECIPIENT refusal and never degrades the account;
+          // Google's own account-level reason for "sharing outside the domain is not allowed" is
+          // `domainPolicy`, which is what a real Workspace answers and what `sharing_forbidden` is for.
+          error: { code: 403, message: 'Sharing outside the domain is not allowed', errors: [{ reason: 'domainPolicy' }] },
         }), { status: 403, headers: { 'content-type': 'application/json' } });
       }
       return realFetch(input as Parameters<typeof fetch>[0], init);

@@ -66,6 +66,7 @@ describe('RT5-07: an unidentified Google account is never given an invented iden
     const deps: DriveConnectDeps = {
       db: t.db, clock: t.clock, queue: t.app.queue, oauth, kms: ports.kms,
       pkceSecret: t.config.driveConnect.pkceSecret,
+      alertWindowSeconds: t.config.alerts.windowSeconds,
       stateTtlSeconds: t.config.driveConnect.stateTtlSeconds,
       quota: t.app.ports.driveQuota, quotaHeadroomBytes: t.config.driveConnect.quotaHeadroomBytes,
     };

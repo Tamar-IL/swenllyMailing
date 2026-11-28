@@ -47,7 +47,7 @@ and the one that proves the scripts are real.
 | `files` | canonical file identity + our own blob key | no provider URL, ever (ADV3) |
 | `file_request_tokens` | the opaque token in `+file-<token>@` | revocable without touching the file |
 | `requester_allowlist` | A3's allowlist | |
-| `file_requests` | one row per inbound request; the A3 confirm loop | DMARC-pass-only by CHECK |
+| `file_requests` | one row per inbound request; the A3 confirm loop; `recipient_refused_at` (0250, R18-1) stamps a per-recipient provider refusal | DMARC-pass-only by CHECK |
 | `public_links` | the filtered-internet lane's link | one active per file |
 | `file_copies` | **the `share_map`** (PRD §8) | one ACTIVE per file, by index |
 | `file_shares` | one grant per (copy, recipient) | AC-F7 read path |
@@ -306,3 +306,14 @@ still a UX question rather than a settled query.
   plaintext columns behind disk encryption and RLS. Flagged to **appsec-engineer**: Amendment 13's
   security duty is live (registration is not — `lessons.md`, Advisor), and column-level encryption
   of `consent_records.*_raw_text` is the obvious candidate if they want one. It is additive.
+
+## Addendum (R18-4, migration 0251): `storage_accounts` transitions are enforced by a trigger
+
+`storage_accounts_guard_transition` (BEFORE UPDATE, every role) rejects an illegal `status` change and
+the replacement of a sticky `last_error_code = 'storage_quota_exceeded'` outside the three entitled
+paths (`swenlly.quota_clear` = `probe` | `write` | `operator`). Legal transitions:
+`active -> degraded|revoked|retired|suspended`; `degraded -> active|revoked|retired|suspended`;
+`suspended -> active|retired|revoked`; `revoked -> retired`; `retired ->` nothing. `last_error_detail`
+(text) keeps the newer code a sticky writer would have stored. `swenlly_app`'s column UPDATE grant is
+`status, disconnected_at, last_verified_at, last_error_code, last_error_at, last_error_detail`.
+

@@ -219,6 +219,7 @@ export function createApp(options: CreateAppOptions): App {
     customer_credential_check: customerCredentialCheckHandler({
       db, clock, logger, queue, kms: ports.kms, oauth: ports.driveOAuth,
       quota: ports.driveQuota, quotaHeadroomBytes: config.driveConnect.quotaHeadroomBytes,
+      alertWindowSeconds: config.alerts.windowSeconds,
     }),
     purge_oauth_authorizations: purgeOauthAuthorizationsHandler({ db, logger, clock }),
   };
@@ -297,6 +298,7 @@ export function createApp(options: CreateAppOptions): App {
     db, clock, queue, oauth: ports.driveOAuth, kms: ports.kms,
     pkceSecret: config.driveConnect.pkceSecret, stateTtlSeconds: config.driveConnect.stateTtlSeconds,
     quota: ports.driveQuota, quotaHeadroomBytes: config.driveConnect.quotaHeadroomBytes,
+    alertWindowSeconds: config.alerts.windowSeconds,
   };
 
   registerRoutes(

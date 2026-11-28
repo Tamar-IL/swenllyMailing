@@ -24,6 +24,8 @@ export type CustomerDriveAccountRow = {
   lastVerifiedAt: Date | null;
   lastErrorCode: string | null;
   lastErrorAt: Date | null;
+  /** R18-2: the newer error code that did NOT replace a sticky `storage_quota_exceeded`. */
+  lastErrorDetail: string | null;
 };
 
 type RawRow = {
@@ -31,12 +33,12 @@ type RawRow = {
   external_account_id: string | null; account_email: string | null; granted_scopes: string[] | null;
   account_type: string | null;
   connected_at: Date | null; disconnected_at: Date | null; last_verified_at: Date | null;
-  last_error_code: string | null; last_error_at: Date | null;
+  last_error_code: string | null; last_error_at: Date | null; last_error_detail: string | null;
 };
 
 const COLUMNS = `id, tenant_id, status::text AS status, root_folder_id, external_account_id,
   account_email::text AS account_email, granted_scopes, account_type, connected_at, disconnected_at,
-  last_verified_at, last_error_code, last_error_at`;
+  last_verified_at, last_error_code, last_error_at, last_error_detail`;
 
 const toRow = (r: RawRow): CustomerDriveAccountRow => ({
   id: r.id, tenantId: r.tenant_id, status: r.status as StorageAccountStatus,
@@ -45,6 +47,7 @@ const toRow = (r: RawRow): CustomerDriveAccountRow => ({
   accountType: r.account_type as AccountType | null,
   connectedAt: r.connected_at, disconnectedAt: r.disconnected_at,
   lastVerifiedAt: r.last_verified_at, lastErrorCode: r.last_error_code, lastErrorAt: r.last_error_at,
+  lastErrorDetail: r.last_error_detail,
 });
 
 /** architecture §3.1's `resolvePrivateShareAccount`: `status='active'` ONLY — a degraded/revoked/
@@ -124,6 +127,34 @@ export async function insertCustomerDriveAccount(tx: Tx, input: {
   return toRow(r.rows[0]!);
 }
 
+
+/**
+ * R18-2 / R18-4: declare, for THIS transaction only, which entitled path is about to change a sticky
+ * `storage_quota_exceeded` code (`'probe' | 'write' | 'operator'`) -- the trigger in migration 0251
+ * refuses every other writer. Transaction-local (`set_config(..., true)`), and reset right after the
+ * statement it wraps so a later statement in the same transaction is not silently entitled too.
+ */
+export type QuotaClearPath = 'probe' | 'write' | 'operator';
+async function withQuotaClear<T>(tx: Tx, path: QuotaClearPath, fn: () => Promise<T>): Promise<T> {
+  await tx.query(`SELECT set_config('swenlly.quota_clear', $1, true)`, [path]);
+  try { return await fn(); } finally { await tx.query(`SELECT set_config('swenlly.quota_clear', '', true)`); }
+}
+
+/**
+ * R18-2 / RT8-01: the MOST RECENT row this tenant ever held for one Google account, in ANY status
+ * (retired and revoked included). A reconnect decides whether the full-Drive evidence carries over
+ * from it -- keyed on the Google account, not on whichever row happens to be newest overall.
+ */
+export async function findLatestRowForExternalAccount(
+  tx: Tx, tenantId: string, externalAccountId: string,
+): Promise<CustomerDriveAccountRow | null> {
+  const r = await tx.query<RawRow>(
+    `SELECT ${COLUMNS} FROM storage_accounts
+      WHERE tenant_id=$1 AND kind='customer_drive' AND external_account_id=$2
+      ORDER BY connected_at DESC NULLS LAST, id DESC LIMIT 1`, [tenantId, externalAccountId]);
+  return r.rows[0] ? toRow(r.rows[0]) : null;
+}
+
 /** §2.5 step 1: the customer-initiated disconnect. From this instant nothing selects the account
  *  (the `active`-only predicate above), so the customer's "disconnect" is true immediately. */
 export async function retireCustomerDriveAccount(
@@ -136,23 +167,36 @@ export async function retireCustomerDriveAccount(
   return (r.rowCount ?? 0) === 1;
 }
 
-/** §2.5's Google-initiated revoke: `invalid_grant` on a refresh — definitive, never guessed at. */
+/** §2.5's Google-initiated revoke: `invalid_grant` on a refresh — definitive, never guessed at.
+ *  R18-2: a sticky `storage_quota_exceeded` survives it (the newer code goes to `last_error_detail`), so a
+ *  reconnect of the same Google account can still see that the Drive was full (RT8-01 b). */
 export async function markAccountRevoked(
   tx: Tx, tenantId: string, accountId: string, at: Date,
 ): Promise<boolean> {
   const r = await tx.query(
-    `UPDATE storage_accounts SET status='revoked', last_error_code='credential_revoked', last_error_at=$3
+    `UPDATE storage_accounts
+        SET status='revoked',
+            last_error_code   = CASE WHEN last_error_code = 'storage_quota_exceeded' THEN last_error_code ELSE 'credential_revoked' END,
+            last_error_detail = CASE WHEN last_error_code = 'storage_quota_exceeded' THEN 'credential_revoked' ELSE last_error_detail END,
+            last_error_at     = CASE WHEN last_error_code = 'storage_quota_exceeded' THEN last_error_at ELSE $3 END
       WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive' AND status IN ('active', 'degraded', 'suspended')`,
     [tenantId, accountId, at]);
   return (r.rowCount ?? 0) === 1;
 }
 
-/** A Drive 401/403 that is not the definitive `invalid_grant` signal — degrade, don't revoke. */
+/** A Drive 401/403 that is not the definitive `invalid_grant` signal — degrade, don't revoke.
+ *  R18-2 / RT8-04: `storage_quota_exceeded` is STICKY -- a newer code never replaces it (it is kept in
+ *  `last_error_detail`), so a second degradation cannot launder a full Drive into a code the token
+ *  check may clear. Only the probe, a byte write or the operator remove it (and the trigger enforces it). */
 export async function markAccountDegraded(
   tx: Tx, tenantId: string, accountId: string, errorCode: string, at: Date,
 ): Promise<boolean> {
   const r = await tx.query(
-    `UPDATE storage_accounts SET status='degraded', last_error_code=$3, last_error_at=$4
+    `UPDATE storage_accounts
+        SET status='degraded',
+            last_error_code   = CASE WHEN last_error_code = 'storage_quota_exceeded' THEN last_error_code ELSE $3 END,
+            last_error_detail = CASE WHEN last_error_code = 'storage_quota_exceeded' THEN $3 ELSE last_error_detail END,
+            last_error_at     = CASE WHEN last_error_code = 'storage_quota_exceeded' THEN last_error_at ELSE $4 END
       WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive' AND status IN ('active', 'degraded')`,
     [tenantId, accountId, errorCode, at]);
   return (r.rowCount ?? 0) === 1;
@@ -171,7 +215,9 @@ export async function markAccountDegraded(
  *
  * THE CLOSED LIST OF WRITES THAT MOVE A `customer_drive` ROW OFF `degraded` OR NULL ITS
  * `last_error_code`  (R16-1 / RT7-01, RT7-06; `docs/design/13-orchestrator-decisions.md` Round 16).
- * Exactly these three, each entitled to erase exactly the reasons named here:
+ * R18-4: migration 0251's trigger now ENFORCES this list in the database (legal status transitions,
+ * and a sticky `storage_quota_exceeded` that only 'probe' | 'write' | 'operator' may remove).
+ * Exactly these four, each entitled to erase exactly the reasons named here:
  *
  *   1. `markAccountVerified`      -- a token refresh succeeded. Evidence about the CREDENTIAL only:
  *                                    clears credential reasons (`auth`...), NEVER
@@ -185,6 +231,9 @@ export async function markAccountDegraded(
  *                                    account can actually reach, because the resolver never hands
  *                                    a degraded account to an upload.
  *
+ *   4. `markAccountClearedByOperator` -- R18-2: the audited manual clearer for when the probe is
+ *                                    refused for scope (`scripts/tenant-settings.ts`).
+ *
  * Writers that do NOT clear: `retireCustomerDriveAccount`, `markAccountRevoked`,
  * `markAccountDegraded`, and `insertCustomerDriveAccount` (a NEW row: a same-account reconnect that
  * would inherit a quota degradation is handled in `handleCallback` by following the insert with
@@ -194,7 +243,7 @@ export async function markAccountDegraded(
  * erase and why -- CLAUDE.md §3: a trust rule applies at every entrance, UNSETTING a state included.
  */
 export const STATE_WRITERS = {
-  clearers: ['markAccountVerified', 'markAccountWriteSucceeded', 'markAccountQuotaVerified'],
+  clearers: ['markAccountVerified', 'markAccountWriteSucceeded', 'markAccountQuotaVerified', 'markAccountClearedByOperator'],
   nonClearers: ['insertCustomerDriveAccount', 'markAccountDegraded', 'markAccountRevoked', 'retireCustomerDriveAccount'],
 } as const;
 
@@ -223,6 +272,7 @@ export async function markAccountVerified(
         SET last_verified_at=$3,
             last_error_code = CASE WHEN last_error_code = 'storage_quota_exceeded' THEN last_error_code ELSE NULL END,
             last_error_at   = CASE WHEN last_error_code = 'storage_quota_exceeded' THEN last_error_at   ELSE NULL END,
+            last_error_detail = CASE WHEN last_error_code = 'storage_quota_exceeded' THEN last_error_detail ELSE NULL END,
             status = CASE WHEN status = 'degraded' AND last_error_code = 'storage_quota_exceeded' THEN status
                           WHEN status = 'degraded' THEN 'active'
                           ELSE status END
@@ -249,12 +299,12 @@ export async function markAccountVerified(
 export async function markAccountWriteSucceeded(
   tx: Tx, tenantId: string, accountId: string, at: Date,
 ): Promise<boolean> {
-  const r = await tx.query(
+  const r = await withQuotaClear(tx, 'write', () => tx.query(
     `UPDATE storage_accounts
-        SET last_verified_at=$3, last_error_code=NULL, last_error_at=NULL,
+        SET last_verified_at=$3, last_error_code=NULL, last_error_at=NULL, last_error_detail=NULL,
             status = CASE WHEN status = 'degraded' THEN 'active' ELSE status END
       WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive' AND status IN ('active', 'degraded')`,
-    [tenantId, accountId, at]);
+    [tenantId, accountId, at]));
   return (r.rowCount ?? 0) === 1;
 }
 
@@ -267,13 +317,35 @@ export async function markAccountWriteSucceeded(
 export async function markAccountQuotaVerified(
   tx: Tx, tenantId: string, accountId: string, at: Date,
 ): Promise<boolean> {
-  const r = await tx.query(
+  const r = await withQuotaClear(tx, 'probe', () => tx.query(
     `UPDATE storage_accounts
-        SET status='active', last_error_code=NULL, last_error_at=NULL, last_verified_at=$3
+        SET status='active', last_error_code=NULL, last_error_at=NULL, last_error_detail=NULL, last_verified_at=$3
       WHERE tenant_id=$1 AND id=$2 AND kind='customer_drive'
         AND status='degraded' AND last_error_code='storage_quota_exceeded'`,
-    [tenantId, accountId, at]);
+    [tenantId, accountId, at]));
   return (r.rowCount ?? 0) === 1;
+}
+
+/**
+ * Clearer 4 of the closed list (R18-2): the audited MANUAL clearer. `about.get` under `drive.file` is
+ * unverified live; if Google refuses the probe for scope, a full-Drive degradation would otherwise be
+ * permanent. An operator (`scripts/tenant-settings.ts --clear-drive-degradation`, which also audits it
+ * with the reason and the operator identity) can return the tenant's live degraded row to `active`.
+ * Returns the cleared account id, or null when the tenant has no degraded row.
+ */
+export async function markAccountClearedByOperator(
+  tx: Tx, tenantId: string, at: Date,
+): Promise<{ id: string; previousCode: string | null } | null> {
+  const r = await withQuotaClear(tx, 'operator', () => tx.query<{ id: string; previous_code: string | null }>(
+    `UPDATE storage_accounts t
+        SET status='active', last_error_code=NULL, last_error_at=NULL, last_error_detail=NULL, last_verified_at=$2
+       FROM (SELECT id, last_error_code FROM storage_accounts
+              WHERE tenant_id=$1 AND kind='customer_drive' AND status='degraded' FOR UPDATE) old
+      WHERE t.id = old.id
+      RETURNING t.id, old.last_error_code AS previous_code`,
+    [tenantId, at]));
+  const row = r.rows[0];
+  return row ? { id: row.id, previousCode: row.previous_code } : null;
 }
 
 export type StorageAccountClass = {

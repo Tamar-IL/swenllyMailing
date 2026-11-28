@@ -175,3 +175,15 @@ export const token = (seed: string): string => {
   for (let i = 0; i < 26; i++) out += B32[h[i]! % 32];
   return out;
 };
+
+/**
+ * A SUPERUSER connection to a test database, for fixtures that must write what no application role
+ * may (R18-4: `swenlly_app`'s column UPDATE grant on `storage_accounts` is now narrowed to the
+ * columns code writes, so a test that back-dates `connected_at` cannot do it as the app role).
+ * Never use it to exercise production code paths.
+ */
+export async function connectSuperuser(database: string): Promise<pg.Client> {
+  const client = new pg.Client({ connectionString: url('postgres', database) });
+  await client.connect();
+  return client;
+}

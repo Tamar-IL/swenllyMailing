@@ -928,7 +928,19 @@ vars are optional** — leaving them unset does not lose the anomaly, it only lo
 `domain/alerts/alerts.ts` always writes an `alert.raised` audit row; `config.ts` warns loudly (not
 fails) at boot in production when neither is configured. Alerts dedupe to one per (class, tenant,
 hour) — see `ALERT_WINDOW_SECONDS` — so a sustained problem pages once per window, not once per
-occurrence. **Known residual:** the reaper/tick-failure alerts are themselves DB-backed job
+occurrence. **Drive tier alert classes and audit actions (R16).** `integration.central_drive_unavailable` --
+the PLATFORM's own Drive account failed (full, or rejecting our credential); raised once per
+account per window (not per tenant), affected jobs retry with backoff and end `dead` if it is not
+fixed; act at once, it blocks every tenant on the central lane. `integration.drive_unavailable` --
+a delivery fell back off one tenant's customer Drive (informational per tenant, once per window).
+`integration.drive_degraded` (audit action) -- a customer account just moved to `degraded`, with
+`errorCode` and HTTP `status` only. `integration.revoke_failed` -- the revoke-at-Google retry budget
+ran out; the secret was destroyed locally anyway; ask the customer to remove Swenlly at
+myaccount.google.com/permissions. `integration.grant_discarded_not_revoked` (audit action) -- a
+token was discarded locally with no `/revoke` because another live connection holds the same Google
+account; no action needed. `provider.permanent_error` carries `{ code, status, jobKind }` only.
+
+**Known residual:** the reaper/tick-failure alerts are themselves DB-backed job
 enqueues, so during a genuine, sustained database outage they cannot be delivered either — an
 external uptime monitor against `GET /healthz` is the correct complementary control for that
 window (`jobs/worker.ts`'s `alerts` option doc comment has the full reasoning).
@@ -1069,7 +1081,7 @@ SELECT id, status, account_email, external_account_id, connected_at, disconnecte
 | `status` | Meaning | What the customer should do |
 |---|---|---|
 | `revoked` | Definitive: Google returned `invalid_grant` on a refresh — the customer (or their Workspace admin) revoked access, changed their password, or deleted the account. **Cannot be un-revoked**; there is no "retry" for a dead refresh token. | Reconnect (the Settings "חיבור מחדש" button) — a fresh OAuth consent, a fresh token. |
-| `degraded` | Not definitive — a transient Drive 401/403 or `storageQuotaExceeded`. The NEXT delivery attempt (or the daily `customer_credential_check`, §5.3) re-evaluates it automatically. | If `last_error_code` names a quota problem: free space in their own Drive, or wait for the automatic re-check. Otherwise: usually resolves on its own within a day. |
+| `degraded` | Not definitive — the credential is fine but Drive refused something. `last_error_code` says why: `storage_quota_exceeded` (the Drive is full), `sharing_forbidden` (Google refuses to share from this Drive, usually a Workspace sharing policy), `auth` (a Drive 401/403 that is not a revoked grant). Deliveries fall back to the central account meanwhile; the customer is not blocked. | **`storage_quota_exceeded` does NOT resolve on its own.** It clears only when the daily check's quota probe (Drive `about.get`) shows at least `DRIVE_QUOTA_HEADROOM_BYTES` free, so the customer must free space (or upgrade storage) in their own Drive and then wait for the next daily check (or reconnect the same account, which runs the same probe at once). `sharing_forbidden`: the customer allows external sharing in their Drive/Workspace settings or connects another account; the next daily check re-tries the account. `auth`: usually clears by itself at the next daily token check. |
 | `retired` | The customer (or an operator, via `POST /disconnect`) disconnected on purpose. | Reconnect if this was not intentional. |
 | `active` | The product believes the connection is healthy. If the customer disagrees, the daily token-only check (§3) has not yet run, or the report is about something else (check the file's own audit trail, §4 below, for `degradedFrom`). | — |
 

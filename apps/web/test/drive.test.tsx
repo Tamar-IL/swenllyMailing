@@ -31,6 +31,7 @@ import { FileLedgerTable } from '../src/pages/FileDetail.tsx';
 import { feedSentence } from '../src/components/narration.tsx';
 import { ApiError } from '../src/lib/api.ts';
 import * as he from '../src/i18n/he.ts';
+import { driveStatusPayload, API_LAST_ERROR_CODES } from './fixtures/driveStatus.ts';
 import type { DriveConnectOutcome, FeedEvent, FileLedger } from '../src/lib/api.ts';
 
 const render = (node: ReactElement): string =>
@@ -220,7 +221,7 @@ describe('every Settings-screen state renders a real sentence, never a blank are
   // card is informational only — a full Drive is fixed at Google's own site — so, unlike the
   // reconnect card, it carries no action button.
   it('the degraded-quota Home card states the fact and the remedy, with no action button', () => {
-    const html = render(<DriveHomeDegradedCard lastErrorCode="storageQuotaExceeded" />);
+    const html = render(<DriveHomeDegradedCard lastErrorCode={driveStatusPayload("degraded").lastErrorCode} />);
     const text = textOf(html);
     assert.ok(text.includes('אין שם מקום פנוי'));
     assert.ok(text.includes('לפינוי מקום'));
@@ -244,22 +245,23 @@ describe('every Settings-screen state renders a real sentence, never a blank are
 // thing the gate found broken) and `explainDriveError` (the `lastErrorCode` -> sentence map)
 // ---------------------------------------------------------------------------------------------
 
-describe('driveHomeCardKind — which Home action-strip card, if any', () => {
-  it('never connected: no card', () => {
-    assert.equal(driveHomeCardKind(null, false), null);
+describe('driveHomeCardKind — which Home action-strip card, if any (payloads the API can actually send)', () => {
+  const kindFor = (status: Parameters<typeof driveStatusPayload>[0]) => driveHomeCardKind(driveStatusPayload(status).status);
+  it('never connected: no card', () => { assert.equal(kindFor(null), null); });
+  it('active: no card', () => { assert.equal(kindFor('active'), null); });
+  it('revoked (the API sends connected:false): the reconnect card', () => {
+    assert.equal(driveStatusPayload('revoked').connected, false, 'fixture check: the API never sends connected:true here');
+    assert.equal(kindFor('revoked'), 'reconnect');
   });
-  it('connected and active: no card', () => {
-    assert.equal(driveHomeCardKind('active', true), null);
+  it('degraded (the API sends connected:false): the degraded card — the case QA4-01 found unreachable', () => {
+    assert.equal(driveStatusPayload('degraded').connected, false, 'fixture check');
+    assert.equal(kindFor('degraded'), 'degraded');
   });
-  it('connected and revoked: the reconnect card', () => {
-    assert.equal(driveHomeCardKind('revoked', true), 'reconnect');
-  });
-  it('connected and degraded: the degraded card — the exact case the gate found missing', () => {
-    assert.equal(driveHomeCardKind('degraded', true), 'degraded');
-  });
-  it('retired is defined as never connected, so it can never reach this predicate as true — ' +
-     'documented, not asserted as reachable, since `connected` itself rules it out upstream', () => {
-    assert.equal(driveHomeCardKind('retired', false), null);
+  it('retired: no card', () => { assert.equal(kindFor('retired'), null); });
+  it('the fixture builder cannot produce an impossible pair', () => {
+    for (const status of ['active', 'degraded', 'revoked', 'retired', null] as const) {
+      assert.equal(driveStatusPayload(status).connected, status === 'active');
+    }
   });
 });
 
@@ -274,8 +276,20 @@ describe('explainDriveError — the lastErrorCode -> sentence map, never a raw c
     assert.equal(explain.body, he.drive.quotaExhaustedBody);
     assert.equal(explain.help, he.drive.quotaExhaustedHelp);
   });
-  it('Google\'s own raw reason string also matches (case-insensitive, no separators assumed)', () => {
-    assert.equal(explainDriveError('storageQuotaExceeded').body, he.drive.quotaExhaustedBody);
+  it('R16-13: the match is EXACT — a raw Google reason or any other "quota" code is not the full-Drive copy', () => {
+    assert.equal(explainDriveError('storageQuotaExceeded').body, he.drive.errorCodeGeneric);
+    assert.notEqual(explainDriveError('share_quota_exceeded').body, he.drive.quotaExhaustedBody);
+  });
+  it('R16-13: share_quota_exceeded and sharing_forbidden each get their own copy', () => {
+    assert.equal(explainDriveError('share_quota_exceeded').body, he.drive.shareQuotaBody);
+    assert.equal(explainDriveError('sharing_forbidden').body, he.drive.sharingForbiddenBody);
+    assert.equal(explainDriveError('sharing_forbidden').help, he.drive.sharingForbiddenHelp);
+  });
+  it('every code the API can send renders a sentence, never the raw code', () => {
+    for (const code of API_LAST_ERROR_CODES) {
+      const e = explainDriveError(code);
+      assert.ok(!e.body.includes(code) && !(e.help ?? '').includes(code));
+    }
   });
   it('any other code: the generic sentence, with no help line', () => {
     const explain = explainDriveError('auth');

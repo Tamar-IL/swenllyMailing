@@ -704,6 +704,16 @@ export const drive = {
   // row) still needs an honest, non-alarming sentence — never the raw code, and never borrowing
   // the quota-specific "אין שם מקום פנוי" claim for a cause that isn't storage. `explainDriveError`
   // in `components/drive.tsx` is the one place that decides which of these two renders.
+  // R16-13: `share_quota_exceeded` (a per-object sharing limit) and `sharing_forbidden` (Google
+  // refuses to share from this Drive, e.g. a Workspace policy) each get their own honest cause,
+  // never the "Drive is full" copy.
+  shareQuotaBody:
+    'גוגל הגבילה את מספר השיתופים של הקובץ. הקבצים ממשיכים להישלח, והנמענים לא מרגישים בכלום.',
+  sharingForbiddenBody:
+    'גוגל לא מאפשרת לשתף קבצים מהדרייב שלכם (לרוב בגלל מדיניות שיתוף של הארגון). הקבצים ממשיכים '
+    + 'להישלח מהדרייב של Swenlly, והנמענים לא מרגישים בכלום.',
+  sharingForbiddenHelp:
+    'כדי לשלוח שוב מהדרייב שלכם, יש לאפשר שיתוף חיצוני בהגדרות הדרייב או לחבר חשבון גוגל אחר.',
   errorCodeGeneric:
     'החיבור לגוגל דרייב שלכם מושהה זמנית. הקבצים ממשיכים להישלח מהדרייב של Swenlly, בלי שהנמענים '
     + 'ירגישו בכלום.',

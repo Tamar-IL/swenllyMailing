@@ -77,7 +77,7 @@ export function testEnv(database: string, extra: Record<string, string> = {}): R
 }
 
 export async function createTestApp(options: TestAppOptions): Promise<TestApp> {
-  const ctx = await createTestDatabase(options.label);
+  const ctx = await createTestDatabase(options.label, options.clock);
   try {
     const clock = options.clock ?? systemClock;
     const scenario = options.scenario ?? baseScenario('default');

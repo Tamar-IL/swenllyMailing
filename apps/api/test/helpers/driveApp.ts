@@ -57,7 +57,7 @@ export async function createDriveTestApp(options: {
     failWith?: 'storageQuotaExceeded';
   };
 }): Promise<DriveTestApp> {
-  const ctx = await createTestDatabase(options.label);
+  const ctx = await createTestDatabase(options.label, options.clock);
   const server = await startFakeGoogleServer({ redirectUri: DRIVE_REDIRECT_URI });
   try {
     const clock = options.clock ?? systemClock;

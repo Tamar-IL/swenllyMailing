@@ -192,7 +192,7 @@ export const envSchema = z.object({
   /** SES's daily ceiling for the F6 pacer. Default 200 is the SANDBOX figure: safe until production access is granted. */
   SES_DAILY_QUOTA: int(200),
   /** Least-privilege IAM keys (ses:SendEmail on the identity + ses:GetConfigurationSet*). Read HERE and passed
-   *  to the SDK explicitly, so the SDK's own environment/profile chain is never consulted. */
+   *  to the SDK explicitly, so the SDK's credential chain is never consulted. The ENDPOINT is pinned too (`lib/aws.ts#sesEndpoint`, R21-3): the SDK would otherwise read `AWS_ENDPOINT_URL*` itself. */
   AWS_ACCESS_KEY_ID: blankAsUndefined(z.string().trim().optional()),
   AWS_SECRET_ACCESS_KEY: blankAsUndefined(z.string().trim().optional()),
   /** The unguessable path segment of the delivery-event webhook, mirroring the inbound one. */

@@ -30,6 +30,7 @@ import {
   AuthError, ConfigError, PayloadTooLargeError, PermanentError, ProviderError, ProviderSuspendedError,
   RateLimitedError, TransientError,
 } from '../../lib/errors.ts';
+import { sesEndpoint } from '../../lib/aws.ts';
 import { createSnsVerifier, parseSesNotification, type SnsVerifier } from './sns.ts';
 
 /** The shape of an SDK client we need: `send(command)`. A fake implements exactly this. */
@@ -66,10 +67,19 @@ export const SES_DAILY_QUOTA_RETRY_MS = 60 * 60_000;
 const SES_THROTTLE_RETRY_MS = 2_000;
 const DEFAULT_CONFIG_RECHECK_MS = 15 * 60_000;
 
-/** Real client. Credentials are passed EXPLICITLY (config.ts is the only reader of the environment; the SDK never consults it for these). */
+/**
+ * Real client. Credentials, region AND endpoint are passed EXPLICITLY. `config.ts` is the only
+ * reader of the environment for our own settings, but the SDK has its own readers: it would still
+ * honour `AWS_ENDPOINT_URL` / `AWS_ENDPOINT_URL_SESV2` and a shared config file's `endpoint_url`
+ * unless an endpoint is given (AS-03), so the endpoint is pinned to the regional SES host and FIPS /
+ * dual-stack variants are switched off rather than left to ambient flags.
+ */
 export function createSesClient(opts: { region: string; accessKeyId: string; secretAccessKey: string }): SesClientLike {
   return new SESv2Client({
     region: opts.region,
+    endpoint: sesEndpoint(opts.region),
+    useFipsEndpoint: false,
+    useDualstackEndpoint: false,
     credentials: { accessKeyId: opts.accessKeyId, secretAccessKey: opts.secretAccessKey },
     maxAttempts: 1,   // retries are the job queue's decision (it knows about pacing), not the SDK's
   });

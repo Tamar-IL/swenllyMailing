@@ -316,3 +316,23 @@ describe('R21-1 / AS-01: sender identity is whole-element equality, never substr
     }
   });
 });
+
+describe('R21-3 / AS-03: the SES endpoint is pinned', () => {
+  it('the client resolves to the regional SES host, with FIPS and dual-stack off, even with AWS_ENDPOINT_URL* set', async () => {
+    const { createSesClient } = await import('../../src/adapters/ses/outbound.ts');
+    const prior = { a: process.env['AWS_ENDPOINT_URL'], b: process.env['AWS_ENDPOINT_URL_SESV2'], c: process.env['AWS_USE_FIPS_ENDPOINT'] };
+    process.env['AWS_ENDPOINT_URL'] = 'http://127.0.0.1:1'; process.env['AWS_ENDPOINT_URL_SESV2'] = 'http://127.0.0.1:2';
+    process.env['AWS_USE_FIPS_ENDPOINT'] = 'true';
+    try {
+      const c = createSesClient({ region: 'eu-central-1', accessKeyId: 'AKIAEXAMPLEEXAMPLE00', secretAccessKey: 'x' }) as unknown as {
+        config: { endpoint: () => Promise<{ protocol: string; hostname: string; port?: number }>; useFipsEndpoint: () => Promise<boolean> } };
+      const ep = await c.config.endpoint();
+      assert.equal(`${ep.protocol}//${ep.hostname}`, 'https://email.eu-central-1.amazonaws.com');
+      assert.equal(await c.config.useFipsEndpoint(), false);
+    } finally {
+      for (const [k, v] of [['AWS_ENDPOINT_URL', prior.a], ['AWS_ENDPOINT_URL_SESV2', prior.b], ['AWS_USE_FIPS_ENDPOINT', prior.c]] as const) {
+        if (v === undefined) delete process.env[k]; else process.env[k] = v;
+      }
+    }
+  });
+});

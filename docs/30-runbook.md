@@ -85,7 +85,7 @@ while the Google integration is still being verified.
 | `SES_SNS_TOPIC_ARN` | — | yes, if ses | The one topic whose messages we accept (pinned). Must be an SNS ARN **in `SES_REGION`** (checked at boot). |
 | `SES_MAX_SEND_RATE` | — | yes, if ses | Messages per second AWS allows (sandbox 1, production default 14). Honoured as a minimum spacing between sends in the adapter; the F6 daily pacer has no per-second dimension. |
 | `SES_DAILY_QUOTA` | `200` | no | AWS's daily quota, the provider ceiling for the F6 pacer. **200 is the sandbox figure, deliberately small**: raise it after production access is granted, to the quota AWS actually reports. |
-| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | — | yes, if ses | A least-privilege IAM user (§2b). Read by `config.ts` and handed to the SDK explicitly: the SDK's own environment/profile credential chain is never consulted. |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | — | yes, if ses | A least-privilege IAM user (§2b). Read by `config.ts` and handed to the SDK explicitly: the SDK's own credential chain is never consulted, and the endpoint is pinned to `https://email.<SES_REGION>.amazonaws.com` (R21-3: ambient `AWS_ENDPOINT_URL*` variables do not redirect SES calls). |
 
 ### Google Drive (private-share lane)
 

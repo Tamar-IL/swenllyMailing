@@ -30,7 +30,12 @@ import type { Db, Tx } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
 import type { Logger } from '../../lib/logger.ts';
 import type { BlobStorePort, OutboundMailPort } from '../../ports/types.ts';
-import { isProviderError } from '../../lib/errors.ts';
+import { isProviderError, ProviderSuspendedError } from '../../lib/errors.ts';
+import { raiseOperatorAlertStandalone } from '../../domain/alerts/alerts.ts';
+import {
+  BREAKER, evaluateBreaker, measureTenant, pauseTenantOutbound, readProviderHalt, recordProviderHalt,
+  releaseRecipient,
+} from '../../domain/broadcast/outboundGate.ts';
 import { audit } from '../../domain/audit/log.ts';
 import { raiseAnomaly } from '../../domain/audit/anomalies.ts';
 import { findTenantById, type TenantRow } from '../../domain/tenant/resolveAddress.ts';
@@ -57,6 +62,8 @@ export type SendBroadcastDeps = {
   /** ADV3: resolves `{{swenlly:file:...}}` against the CURRENT lane state, at send time. */
   lanes: LaneRegistry;
   blobStore: BlobStorePort;
+  /** R20-5/R20-6: the operator-alert dedupe window (`ALERT_WINDOW_SECONDS`) — one page per window. */
+  alertWindowSeconds: number;
   pace: {
     windowStartHour: number;
     configDailyCap: number;
@@ -67,6 +74,11 @@ export type SendBroadcastDeps = {
 };
 
 export type SendBroadcastPayload = { broadcastId: string };
+
+/** How long a broadcast waits before re-reading a stop switch. A halt is urgent to clear; a tenant
+ *  pause needs an operator's review first, so it is re-read less often. */
+const HALT_RECHECK_MS = 15 * 60_000;
+const TENANT_PAUSE_RECHECK_MS = 60 * 60_000;
 
 export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
   return async (job: JobRecord) => {
@@ -94,6 +106,10 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
       log.info({ status: start.broadcast.status }, 'broadcast.not_sendable');
       return;
     }
+
+    // ---- 0b. the stop switches (R20-5, R20-6) --------------------------------------------------
+    // Before ANY side effect: a broadcast held here has not claimed, materialised or sent anything.
+    if (await holdIfStopped(deps, tenant, payload.broadcastId, at, log)) return;
 
     // ---- 1-2. materialise, then prune ------------------------------------------------------
     const prepared = await deps.db.withTenant(tenantId, async (tx) => {
@@ -200,6 +216,15 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
         }));
         sent++;
       } catch (err) {
+        // R20-5: the provider paused the WHOLE ACCOUNT. This recipient did nothing wrong and neither
+        // will the next one: put it back untouched (no attempt spent), record the halt, page once,
+        // and stop. Falling through to `recordSendFailure` would burn the queue into `failed`.
+        if (err instanceof ProviderSuspendedError) {
+          await deps.db.withTenant(tenantId, (tx) => releaseRecipient(tx, tenantId, recipient.id));
+          await haltForSuspension(deps, tenant, prepared.broadcast.id, err, at);
+          log.error({ sent, reason: err.detail['reason'] ?? null }, 'broadcast.provider_suspended');
+          return;
+        }
         const retryable = isProviderError(err) && err.retryable;
         const reason = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
         await deps.db.withTenant(tenantId, (tx) => recordSendFailure(tx, {
@@ -260,6 +285,90 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
     await reEnqueue(deps, tenantId, prepared.broadcast.id, deps.clock.now(),
       `send_broadcast:${prepared.broadcast.id}:remaining:${remainingNow}`);
   };
+}
+
+/**
+ * R20-5 / R20-6: is a stop switch set — or does the breaker trip now? If so the broadcast WAITS
+ * (re-enqueued, nothing claimed or sent) and the caller returns. The tenant row was read at the top
+ * of the job, so a pause set by an earlier run is seen here without another query; the provider
+ * halt is read fresh because it is written by whichever job hit the suspension first.
+ */
+async function holdIfStopped(
+  deps: SendBroadcastDeps, tenant: TenantRow, broadcastId: string, at: Date, log: Logger,
+): Promise<boolean> {
+  const halt = await deps.db.withSystem((tx) => readProviderHalt(tx, deps.outboundMail.provider));
+  if (halt) {
+    log.warn({ provider: halt.provider, haltedAt: halt.haltedAt.toISOString() }, 'broadcast.held_provider_halt');
+    await holdUntil(deps, tenant.id, broadcastId, at, HALT_RECHECK_MS);
+    return true;
+  }
+  if (tenant.outboundPausedAt) {
+    log.warn({ pausedAt: tenant.outboundPausedAt.toISOString() }, 'broadcast.held_tenant_paused');
+    await holdUntil(deps, tenant.id, broadcastId, at, TENANT_PAUSE_RECHECK_MS);
+    return true;
+  }
+
+  const verdict = evaluateBreaker(await deps.db.withTenant(tenant.id,
+    (tx) => measureTenant(tx, tenant.id, at, tenant.outboundResumedAt)));
+  if (!verdict.tripped) return false;
+
+  const newlyPaused = await deps.db.withSystem(async (tx) => {
+    const set = await pauseTenantOutbound(tx, tenant.id, verdict.reason, at);
+    if (set) {
+      await audit(tx, {
+        tenantId: tenant.id, action: 'outbound.tenant_breaker_tripped', decision: 'denied', actorType: 'system',
+        detail: { metric: verdict.metric, rate: verdict.rate, threshold: verdict.threshold, reason: verdict.reason,
+          minSample: BREAKER.minSample },
+      });
+    }
+    return set;
+  });
+  if (newlyPaused) {
+    await raiseOperatorAlertStandalone(deps.queue, {
+      class: 'outbound.tenant_breaker', tenantId: tenant.id,
+      subject: `outbound breaker tripped for tenant ${tenant.slug}: ${verdict.reason}`,
+      detail: { slug: tenant.slug, metric: verdict.metric, rate: verdict.rate, threshold: verdict.threshold },
+    }, at, deps.alertWindowSeconds);
+  }
+  log.warn({ metric: verdict.metric, rate: verdict.rate }, 'broadcast.breaker_tripped');
+  await holdUntil(deps, tenant.id, broadcastId, at, TENANT_PAUSE_RECHECK_MS);
+  return true;
+}
+
+/**
+ * R20-5: record the platform halt and page the operator. The alert is deduped per window by the
+ * alert chokepoint itself, so a second broadcast (or a second worker) hitting the same suspension
+ * does not page twice; the halt row is `ON CONFLICT DO NOTHING` for the same reason.
+ */
+async function haltForSuspension(
+  deps: SendBroadcastDeps, tenant: TenantRow, broadcastId: string, err: ProviderSuspendedError, at: Date,
+): Promise<void> {
+  const provider = deps.outboundMail.provider;
+  const reason = typeof err.detail['reason'] === 'string' ? err.detail['reason'] : 'sending_paused';
+  await deps.db.withSystem(async (tx) => {
+    const created = await recordProviderHalt(tx, { provider, reason, detail: { ...err.detail, broadcastId }, at });
+    if (created) {
+      await audit(tx, {
+        tenantId: null, action: 'outbound.provider_suspended', decision: 'denied', actorType: 'system',
+        detail: { provider, reason, firstSeenOn: tenant.slug },
+      });
+    }
+  });
+  await raiseOperatorAlertStandalone(deps.queue, {
+    class: 'outbound.provider_suspended', tenantId: null,
+    subject: `${provider} paused sending for the whole account; all broadcasts are halted`,
+    detail: { provider, reason },
+  }, at, deps.alertWindowSeconds);
+  await holdUntil(deps, tenant.id, broadcastId, at, HALT_RECHECK_MS);
+}
+
+/** Wait, then look again. The key is the RUN-AT instant, never the clock window: a window key could
+ *  equal the running job's own key and silently drop the continuation (see `reEnqueue`). */
+async function holdUntil(
+  deps: SendBroadcastDeps, tenantId: string, broadcastId: string, at: Date, ms: number,
+): Promise<void> {
+  const runAt = new Date(at.getTime() + ms);
+  await reEnqueue(deps, tenantId, broadcastId, runAt, `send_broadcast:${broadcastId}:hold:${runAt.toISOString()}`);
 }
 
 /** F6: the tenant's own cap, when support has set one. NULL means "use the config default". */

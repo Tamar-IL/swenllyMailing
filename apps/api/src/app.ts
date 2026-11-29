@@ -150,7 +150,7 @@ export function createApp(options: CreateAppOptions): App {
     }),
     send_broadcast: sendBroadcastHandler({
       db, queue, clock, logger, outboundMail: ports.outboundMail, compose,
-      lanes, blobStore: ports.blobStore,
+      lanes, blobStore: ports.blobStore, alertWindowSeconds: config.alerts.windowSeconds,
       pace: {
         windowStartHour: config.broadcast.windowStartHour,
         configDailyCap: config.broadcast.dailyCap,

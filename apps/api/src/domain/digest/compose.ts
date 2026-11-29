@@ -63,6 +63,12 @@ export type DigestBroadcastOutcome = {
   complained: number;
 };
 
+/** R20-6: said in the owner's own digest, in plain Hebrew and without internals — their sending is
+ *  paused until we have looked at the list; nothing is lost and nothing needs their action tonight. */
+const OUTBOUND_PAUSED_LINE =
+  'הדיוורים שלכם הושהו זמנית: שיעור הכתובות שחזרו או התלוננו עלה מעל הסף המותר, '
+  + 'ואנחנו בודקים את הרשימה. נחזור אליכם.';
+
 /** Everything `composeDigest` needs, already computed — see `domain/digest/read.ts`. */
 export type DigestInput = {
   /** ISO instants. Rendered by the caller (`templates.ts`), not reparsed here — this module reads
@@ -123,6 +129,9 @@ export type DigestInput = {
    *  the sample's one deliberate non-essential link-shaped line (§4.11: "the last line is a link
    *  and is deliberately the only non-essential element — the digest is complete without it"). */
   homeUrl: string;
+  /** R20-6: the outbound breaker paused this tenant's broadcasts (`tenants.outbound_paused_at`).
+   *  Optional so every existing construction site is unaffected; `read.ts` always sets it. */
+  outboundPaused?: boolean;
 };
 
 export type DigestContent = {
@@ -247,6 +256,7 @@ export function composeDigest(input: DigestInput): DigestContent {
   if (input.quarantined > 0) eventLines.push(quarantineLine(input.quarantined));
   if (input.rateLimited > 0) eventLines.push(rateLimitedLine(input.rateLimited));
   if (input.releasedByOperator > 0) eventLines.push(releasedByOperatorLine(input.releasedByOperator));
+  if (input.outboundPaused) eventLines.push(OUTBOUND_PAUSED_LINE);
   if (input.driveDegraded > 0) eventLines.push(driveDegradedLine(input.driveDegraded));
   if (input.driveAccountRefusals > 0) eventLines.push(driveAccountRefusalsLine(input.driveAccountRefusals));
   else if (input.driveRecipientsRefused > 0) eventLines.push(driveRecipientsRefusedLine(input.driveRecipientsRefused));
@@ -254,7 +264,8 @@ export function composeDigest(input: DigestInput): DigestContent {
   const quietDay = input.newlyActive === 0 && input.newlyUnsubscribed === 0 && input.newlyBounced === 0
     && input.broadcasts.length === 0 && input.filesRequested === 0
     && input.quarantined === 0 && input.rateLimited === 0 && input.releasedByOperator === 0
-    && input.driveDegraded === 0 && input.driveRecipientsRefused === 0 && input.driveAccountRefusals === 0;
+    && input.driveDegraded === 0 && input.driveRecipientsRefused === 0 && input.driveAccountRefusals === 0
+    && !input.outboundPaused;
 
   if (quietDay) {
     // L8: explicit quiet, not a blank space where a line would otherwise be.

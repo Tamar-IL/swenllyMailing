@@ -166,6 +166,11 @@ export type TenantRow = {
   sharePacePerMinute: number | null;
   consentRetentionYears: number | null;
   settings: Record<string, unknown>;
+  /** R20-6: set by the outbound breaker, cleared only by an operator. While set, this tenant's
+   *  broadcasts wait; nobody else's do. */
+  outboundPausedAt: Date | null;
+  /** When an operator last cleared the pause; the breaker never measures from before it. */
+  outboundResumedAt: Date | null;
   /** RT2-06: the age tiebreak below needs SOME ordering between two tenants that both resolve
    *  for one address; row-creation time is the only one available. Not otherwise used. */
   createdAt: Date;
@@ -176,7 +181,8 @@ const TENANT_COLUMNS = `id, slug::text AS slug, display_name, owner_email::text 
   consent_mode::text AS consent_mode, unknown_requester_policy::text AS unknown_requester_policy,
   lane_public_link_enabled, lane_private_share_enabled, lane_attachment_enabled, file_storage::text AS file_storage,
   attachment_max_bytes, share_soft_threshold, share_pace_per_minute,
-  pending_subscriber_ttl_days, consent_retention_years, settings, created_at`;
+  pending_subscriber_ttl_days, consent_retention_years, settings, created_at,
+  outbound_paused_at, outbound_resumed_at`;
 
 type RawTenant = {
   id: string; slug: string; display_name: string; owner_email: string; status: string;
@@ -188,6 +194,7 @@ type RawTenant = {
   pending_subscriber_ttl_days: number | null; consent_retention_years: number | null;
   settings: Record<string, unknown>;
   created_at: Date;
+  outbound_paused_at: Date | null; outbound_resumed_at: Date | null;
 };
 
 const toTenant = (r: RawTenant): TenantRow => ({
@@ -206,6 +213,7 @@ const toTenant = (r: RawTenant): TenantRow => ({
   pendingSubscriberTtlDays: r.pending_subscriber_ttl_days,
   consentRetentionYears: r.consent_retention_years,
   settings: r.settings ?? {},
+  outboundPausedAt: r.outbound_paused_at, outboundResumedAt: r.outbound_resumed_at,
   createdAt: r.created_at,
 });
 

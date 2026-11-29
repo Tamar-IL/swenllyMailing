@@ -46,6 +46,7 @@ GRANT EXECUTE ON FUNCTION app_current_user()                    TO swenlly_app, 
 GRANT EXECUTE ON FUNCTION set_updated_at()                      TO swenlly_app, swenlly_system;
 GRANT EXECUTE ON FUNCTION forbid_update_delete()                TO swenlly_app, swenlly_system;
 GRANT EXECUTE ON FUNCTION tenants_guard_consent_mode()          TO swenlly_app, swenlly_system;
+GRANT EXECUTE ON FUNCTION tenants_guard_outbound_pause()        TO swenlly_app, swenlly_system;
 GRANT EXECUTE ON FUNCTION subscribers_guard_status()            TO swenlly_app, swenlly_system;
 GRANT EXECUTE ON FUNCTION broadcast_recipients_guard_insert()   TO swenlly_app, swenlly_system;
 GRANT EXECUTE ON FUNCTION broadcast_recipients_guard_send()     TO swenlly_app, swenlly_system;

@@ -188,6 +188,11 @@ export async function readDigestInput(
   const topAccountRefusals = Number(accountRefusalRow.rows[0]?.n ?? 0);
   const driveAccountRefusals = topAccountRefusals >= DRIVE_REFUSAL_THRESHOLD ? topAccountRefusals : 0;
 
+  // R20-6: the breaker's own column, read on the tenant transaction (RLS scopes it to this tenant).
+  const pausedRow = await tx.query<{ paused: boolean }>(
+    `SELECT (outbound_paused_at IS NOT NULL) AS paused FROM tenants LIMIT 1`);
+  const outboundPaused = pausedRow.rows[0]?.paused === true;
+
   const { date: windowEndDate, time: windowEndTime } = formatIsraeliDateTime(window.end);
 
   return {
@@ -201,6 +206,6 @@ export async function readDigestInput(
     quarantined, rateLimited,
     releasedByOperator,
     driveDegraded, driveRecipientsRefused, driveAccountRefusals,
-    homeUrl,
+    homeUrl, outboundPaused,
   };
 }

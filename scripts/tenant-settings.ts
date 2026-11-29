@@ -41,6 +41,18 @@
  *      npx tsx scripts/tenant-settings.ts --operator "dina (ticket #4821)" \
  *        --clear-drive-degradation shop --reason "owner freed 3 GB; about.get is refused for scope"
  *
+ *  * 4. **`--resume-outbound <tenant-slug> --reason "<text>"` (R20-6).** Clears the per-tenant
+ *    outbound breaker (`tenants.outbound_paused_at`) that paused a tenant's broadcasts after its
+ *    rolling 24 h hard-bounce rate crossed 3% or its complaint rate 0.08%. Stamps
+ *    `outbound_resumed_at`, which is where the breaker's measurement window restarts (the same 24
+ *    hours of history will not re-trip it), and audits `outbound.tenant_resumed` with the operator
+ *    and reason. Review the tenant's list BEFORE running it (`docs/30-runbook.md` §2b).
+ *
+ * 5. **`--clear-provider-halt <provider> --reason "<text>"` (R20-5).** Clears the platform-wide
+ *    halt a provider's account suspension set (`outbound_provider_halts`); held broadcasts pick up
+ *    on their next re-check (within 15 minutes). Audits `outbound.provider_halt_cleared`. Clear it
+ *    only after the provider (AWS) has lifted the pause.
+ *
  * At least one of `--consent-mode`/`--unknown-requester-policy` must be given; both may be given
  * in one call. Prints the before → after value(s) and exits non-zero on any refusal (unknown
  * slug, invalid value, or — matching `create-tenant.ts`'s N-6 fix — `--database` alongside a
@@ -50,6 +62,7 @@ import { isAnyProviderLive } from '../apps/api/src/config.ts';
 import { createDb } from '../apps/api/src/db/pool.ts';
 import { audit } from '../apps/api/src/domain/audit/log.ts';
 import { markAccountClearedByOperator } from '../apps/api/src/db/repositories/storageAccounts.ts';
+import { clearProviderHalt, resumeTenantOutbound } from '../apps/api/src/domain/broadcast/outboundGate.ts';
 import { flagValue, FlagValueError } from './lib/flags.ts';
 import { resolveDbTarget, DatabaseTargetRefusedError } from './lib/dbTarget.ts';
 
@@ -84,15 +97,22 @@ async function main(): Promise<void> {
   const requesterPolicyArg = arg('unknown-requester-policy');
 
   const clearSlug = arg('clear-drive-degradation');
+  const resumeSlug = arg('resume-outbound');
+  const haltProvider = arg('clear-provider-halt');
   const clearReason = arg('reason');
-  if (clearSlug !== undefined) {
-    if (!operator) usageAndExit('--clear-drive-degradation requires --operator');
-    if (!clearReason || clearReason.trim() === '') usageAndExit('--clear-drive-degradation requires --reason "<text>"');
-    if (consentModeArg || requesterPolicyArg) usageAndExit('--clear-drive-degradation cannot be combined with other changes');
+  const operations = [['--clear-drive-degradation', clearSlug], ['--resume-outbound', resumeSlug],
+    ['--clear-provider-halt', haltProvider]].filter(([, v]) => v !== undefined) as [string, string][];
+  if (operations.length > 1) usageAndExit(`${operations.map(([f]) => f).join(' and ')} cannot be combined`);
+  const operation = operations[0];
+  if (operation) {
+    // The audited operator procedures: each requires who and why, and nothing else may ride along.
+    if (!operator) usageAndExit(`${operation[0]} requires --operator`);
+    if (!clearReason || clearReason.trim() === '') usageAndExit(`${operation[0]} requires --reason "<text>"`);
+    if (consentModeArg || requesterPolicyArg) usageAndExit(`${operation[0]} cannot be combined with other changes`);
   } else {
     if (!slug || !operator) usageAndExit();
   }
-  if (clearSlug === undefined && !consentModeArg && !requesterPolicyArg) {
+  if (!operation && !consentModeArg && !requesterPolicyArg) {
     usageAndExit('nothing to change — pass --consent-mode and/or --unknown-requester-policy');
   }
 
@@ -143,6 +163,51 @@ async function main(): Promise<void> {
   }
 
   const db = createDb({ appUrl: config.db.appUrl, systemUrl: config.db.systemUrl });
+
+  if (resumeSlug !== undefined || haltProvider !== undefined) {
+    try {
+      const at = new Date();
+      if (resumeSlug !== undefined) {
+        const outcome = await db.withSystem(async (tx) => {
+          const tenant = (await tx.query<{ id: string }>(
+            `SELECT id FROM tenants WHERE slug = $1::citext`, [resumeSlug])).rows[0];
+          if (!tenant) return 'no_tenant' as const;
+          if (!(await resumeTenantOutbound(tx, tenant.id, at))) return 'not_paused' as const;
+          await audit(tx, {
+            tenantId: tenant.id, action: 'outbound.tenant_resumed', decision: 'accepted', actorType: 'system',
+            detail: { operator, reason: clearReason, resolvedDatabaseTarget },
+          });
+          return 'resumed' as const;
+        });
+        if (outcome !== 'resumed') {
+          process.stderr.write(outcome === 'no_tenant'
+            ? `refused: no tenant with slug ${JSON.stringify(resumeSlug)}\n`
+            : `refused: tenant ${resumeSlug} outbound is not paused\n`);
+          process.exitCode = 65;
+          return;
+        }
+        process.stdout.write(`tenant ${resumeSlug}: outbound resumed by ${operator}; the breaker measures from now\n`);
+      } else {
+        const cleared = await db.withSystem(async (tx) => {
+          if (!(await clearProviderHalt(tx, haltProvider!))) return false;
+          await audit(tx, {
+            tenantId: null, action: 'outbound.provider_halt_cleared', decision: 'accepted', actorType: 'system',
+            detail: { provider: haltProvider, operator, reason: clearReason, resolvedDatabaseTarget },
+          });
+          return true;
+        });
+        if (!cleared) {
+          process.stderr.write(`refused: provider ${JSON.stringify(haltProvider)} has no halt to clear\n`);
+          process.exitCode = 65;
+          return;
+        }
+        process.stdout.write(`provider ${haltProvider}: halt cleared by ${operator}; held broadcasts resume on their next re-check\n`);
+      }
+    } finally {
+      await db.close();
+    }
+    return;
+  }
 
   if (clearSlug !== undefined) {
     try {

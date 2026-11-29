@@ -283,7 +283,7 @@ export function createApp(options: CreateAppOptions): App {
   });
   registerDeliveryWebhook(http, {
     db, queue, clock, logger,
-    outboundMail: ports.outboundMail,
+    providers: ports.outboundProviders,
     pathSecret: config.delivery.webhookPathSecret,
   });
   registerOneClickUnsubscribe(http, { db, queue, clock, logger });
@@ -310,6 +310,11 @@ export function createApp(options: CreateAppOptions): App {
     deliveryWebhookPath: `/hooks/delivery/${config.delivery.webhookPathSecret}`,
 
     async listen() {
+      // R20-3: the provider account's own configuration is checked BEFORE anything starts. For SES
+      // this refuses to start if the configuration set would add tracking, or has no bounce/
+      // complaint path to us; it throws `ConfigError`, which `main.ts` turns into exit 78. Every
+      // adapter that can verify its account implements `preflight`, so the entrance is generic.
+      await ports.outboundMail.preflight?.();
       if (config.role === 'web' || config.role === 'both') {
         // Registered here rather than at build time: `createApp` is called by every test, and a
         // catch-all route that swallows unmatched paths would change what an API test observes.

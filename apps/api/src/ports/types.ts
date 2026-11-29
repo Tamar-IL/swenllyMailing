@@ -69,7 +69,15 @@ export type RawRequest = {
 
 export type SignatureResult =
   | { ok: true }
-  | { ok: false; reason: 'missing_fields' | 'malformed' | 'mismatch' | 'stale' | 'not_configured' };
+  | {
+      ok: false;
+      reason: 'missing_fields' | 'malformed' | 'mismatch' | 'stale' | 'not_configured'
+        /** The message names a topic or a certificate host that is not the one we configured (R20-7). */
+        | 'untrusted_origin'
+        /** Verification could not complete for a reason that is not the sender's fault (a certificate
+         *  fetch failed). The route answers 503 so the provider retries, rather than 401 and lose it. */
+        | 'unavailable';
+    };
 
 export type InboundMessage = {
   providerMessageId: string;
@@ -139,9 +147,23 @@ export type DeliveryEvent = {
 export interface OutboundMailPort {
   readonly provider: string;
   send(msg: OutboundMessage): Promise<{ providerMessageId: string }>;
-  verifyEventSignature(req: RawRequest): SignatureResult;
+  /** Async since R20-4: SNS verification fetches a certificate. Brevo's shared-token check is
+   *  synchronous underneath and simply resolves. */
+  verifyEventSignature(req: RawRequest): Promise<SignatureResult>;
   parseEvent(req: RawRequest): DeliveryEvent[];
   senderCapabilities(): { maxAttachmentBytes: number; dailyBudget: number };
+  /**
+   * OPTIONAL, called by the delivery route AFTER `verifyEventSignature` succeeded: a provider
+   * control message that is not an event (SNS `SubscriptionConfirmation`). `handled: true` means
+   * "this was a control message, do not parse it for events".
+   */
+  handleControlMessage?(req: RawRequest): Promise<{ handled: boolean }>;
+  /**
+   * OPTIONAL, called once at boot (`app.listen()`) and before sends it cannot vouch for: verify
+   * that the provider account is configured the way our consent/filter story requires, and THROW
+   * `ConfigError` if it is not (R20-3: SES tracking must be off).
+   */
+  preflight?(): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -139,6 +139,10 @@ export function createServer(options: ServerOptions) {
   app.addContentTypeParser('multipart/form-data', { parseAs: 'buffer' }, asBuffer);
   app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'buffer' }, asBuffer);
   app.addContentTypeParser('application/json', { parseAs: 'buffer' }, asBuffer);
+  // R20-4: Amazon SNS posts its JSON envelope as `text/plain`. Fastify's built-in text parser hands
+  // the route a decoded STRING, which the delivery route would read as an empty body; the SNS
+  // signature is computed over fields of the parsed envelope, so the raw bytes are what is kept.
+  app.addContentTypeParser('text/plain', { parseAs: 'buffer' }, asBuffer);
   // Anything else on a webhook path is refused rather than guessed at.
   app.addContentTypeParser('*', { parseAs: 'buffer' }, asBuffer);
 

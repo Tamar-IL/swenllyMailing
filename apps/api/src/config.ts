@@ -15,6 +15,7 @@
  */
 import { z } from 'zod';
 import { ConfigError } from './lib/errors.ts';
+import { SES_REGIONS, parseSnsTopicArn } from './lib/aws.ts';
 
 const bool = (dflt: boolean) =>
   z.union([z.boolean(), z.string()]).default(dflt).transform((v, ctx) => {
@@ -37,6 +38,10 @@ const int = (dflt: number, min = 1) =>
   });
 
 const nonEmpty = z.string().trim().min(1);
+
+/** `KEY=` in an env file is the empty string; for an optional variable that means ABSENT. */
+const blankAsUndefined = <T extends z.ZodTypeAny>(inner: T) =>
+  z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), inner);
 
 /**
  * An optional URL-shaped variable. A blank value (`KEY=` in an env file, which the process
@@ -117,7 +122,7 @@ export const envSchema = z.object({
   DATABASE_SECRETS_URL: z.string().trim().optional(),
 
   PROVIDER_INBOUND: z.enum(['fake', 'mailgun']).default('fake'),
-  PROVIDER_OUTBOUND: z.enum(['fake', 'brevo']).default('fake'),
+  PROVIDER_OUTBOUND: z.enum(['fake', 'brevo', 'ses']).default('fake'),
   PROVIDER_PRIVATE_SHARE: z.enum(['fake', 'gdrive']).default('fake'),
   PROVIDER_PUBLIC_LINK: z.enum(['fake', 'zoho']).default('fake'),
   PROVIDER_BLOB: z.enum(['memory', 'fs', 's3']).default('memory'),
@@ -162,6 +167,32 @@ export const envSchema = z.object({
 
   BREVO_API_KEY: z.string().optional(),
   BREVO_WEBHOOK_TOKEN: z.string().optional(),
+  // ---- Amazon SES (outbound; FD-3, R20-1..R20-7, docs/design/19-advisor-ses.md) ------------------
+  /** Required when PROVIDER_OUTBOUND=ses. Allowlisted to real SES regions: the region fixes the
+   *  DKIM records, the production-access grant and the quota, and the SNS host we trust. */
+  SES_REGION: blankAsUndefined(z.string().trim().refine((v) => SES_REGIONS.includes(v), {
+    message: `must be one of ${SES_REGIONS.join(', ')}`,
+  }).optional()),
+  /** The configuration set every send names. Checked at boot (R20-3): OPEN/CLICK or tracking => refuse. */
+  SES_CONFIGURATION_SET: blankAsUndefined(z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/, 'a configuration set name').optional()),
+  /** The ONE topic whose messages we accept (pinned); must be an ARN in SES_REGION (cross-field check). */
+  SES_SNS_TOPIC_ARN: blankAsUndefined(z.string().trim().optional()),
+  /** SES's per-second send rate for this account (sandbox 1, production default 14): the minimum spacing between sends. */
+  SES_MAX_SEND_RATE: blankAsUndefined(z.union([z.number(), z.string()]).optional()).transform((v, ctx) => {
+    if (v === undefined) return undefined;
+    const n = typeof v === 'number' ? v : Number(v.trim());
+    if (!Number.isInteger(n) || n < 1 || n > 1000) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `expected an integer in 1..1000, got ${JSON.stringify(v)}` });
+      return z.NEVER;
+    }
+    return n;
+  }),
+  /** SES's daily ceiling for the F6 pacer. Default 200 is the SANDBOX figure: safe until production access is granted. */
+  SES_DAILY_QUOTA: int(200),
+  /** Least-privilege IAM keys (ses:SendEmail on the identity + ses:GetConfigurationSet*). Read HERE and passed
+   *  to the SDK explicitly, so the SDK's own environment/profile chain is never consulted. */
+  AWS_ACCESS_KEY_ID: blankAsUndefined(z.string().trim().optional()),
+  AWS_SECRET_ACCESS_KEY: blankAsUndefined(z.string().trim().optional()),
   /** The unguessable path segment of the delivery-event webhook, mirroring the inbound one. */
   DELIVERY_WEBHOOK_PATH_SECRET: z.string().trim().default('dev-delivery-hook'),
 
@@ -480,7 +511,21 @@ export type Config = Readonly<{
     /** `MAILGUN_API_KEY`, for route provisioning; null when absent (the adapter then fails closed). */
     mailgunApiKey: string | null;
   };
-  outbound: { brevoApiKey: string | null; brevoWebhookToken: string | null };
+  outbound: {
+    brevoApiKey: string | null; brevoWebhookToken: string | null;
+    sesRegion: string | null; sesConfigurationSet: string | null; sesSnsTopicArn: string | null;
+    sesMaxSendRate: number | null; sesDailyQuota: number;
+    awsAccessKeyId: string | null; awsSecretAccessKey: string | null;
+    /**
+     * R20-4: the providers OTHER than the active one whose delivery events this process still
+     * accepts. DERIVED from credentials, not a flag: a Brevo token (or an SES region + topic) that
+     * is present is exactly the ability to verify that provider's events, and a flag that could
+     * disagree with it would either drop a consent event (flag off, token set) or promise a
+     * provider it cannot verify (flag on, no token). Removing the credential is how an operator
+     * retires a provider.
+     */
+    fallbackProviders: readonly ('brevo' | 'ses')[];
+  };
   google: { clientId: string | null; clientSecret: string | null; refreshToken: string | null; rootFolderId: string | null };
   driveConnect: {
     enabled: boolean;
@@ -608,6 +653,11 @@ export const LIVE_CREDENTIALS: Record<string, { when: (e: Env) => boolean; requi
     require: ['MAILGUN_WEBHOOK_SIGNING_KEY', 'MAILGUN_API_KEY', 'MAILGUN_INBOUND_AUTHSERV_ID', 'INBOUND_WEBHOOK_PATH_SECRET'],
   },
   brevo: { when: (e) => e.PROVIDER_OUTBOUND === 'brevo', require: ['BREVO_API_KEY', 'BREVO_WEBHOOK_TOKEN'] },
+  ses: {
+    when: (e) => e.PROVIDER_OUTBOUND === 'ses',
+    require: ['SES_REGION', 'SES_CONFIGURATION_SET', 'SES_SNS_TOPIC_ARN', 'SES_MAX_SEND_RATE',
+      'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'],
+  },
   gdrive: {
     when: (e) => e.PROVIDER_PRIVATE_SHARE === 'gdrive',
     require: ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET', 'GOOGLE_OAUTH_REFRESH_TOKEN', 'GOOGLE_DRIVE_ROOT_FOLDER_ID'],
@@ -634,7 +684,7 @@ export const LIVE_CREDENTIALS: Record<string, { when: (e: Env) => boolean; requi
   },
 };
 
-const LIVE_MODES = ['mailgun', 'brevo', 'gdrive', 'zoho', 's3'];
+const LIVE_MODES = ['mailgun', 'brevo', 'ses', 'gdrive', 'zoho', 's3'];
 
 /** Every provider field, paired with its configured mode — shared by the `test` check below and
  *  the new RT2-09 checks, so "which providers are live" is computed in exactly one place. */
@@ -706,10 +756,22 @@ function crossFieldChecks(e: Env, raw: NodeJS.ProcessEnv | Record<string, unknow
   for (const [name, rule] of Object.entries(LIVE_CREDENTIALS)) {
     if (!rule.when(e)) continue;
     for (const key of rule.require) {
-      const v = e[key];
-      if (typeof v !== 'string' || v.trim() === '') {
+      const v = e[key] as unknown;
+      if (v === undefined || v === null || (typeof v === 'string' && v.trim() === '')) {
         problems.push(`${String(key)} must be set and non-empty when the ${name} provider is live`);
       }
+    }
+  }
+
+  // SES: whenever ANY of region / topic is given (the active provider, or a fallback that only
+  // RECEIVES events) the topic must be an SNS ARN in that region — the verifier pins the topic and
+  // derives the one trusted SNS host from the region, so a mismatch would silently reject everything.
+  if (e.SES_SNS_TOPIC_ARN !== undefined) {
+    const arn = parseSnsTopicArn(e.SES_SNS_TOPIC_ARN);
+    if (!arn) problems.push('SES_SNS_TOPIC_ARN must be an SNS topic ARN (arn:aws:sns:<region>:<12-digit account>:<name>)');
+    else if (e.SES_REGION === undefined) problems.push('SES_SNS_TOPIC_ARN is set but SES_REGION is not');
+    else if (arn.region !== e.SES_REGION) {
+      problems.push(`SES_SNS_TOPIC_ARN is in ${arn.region} but SES_REGION is ${e.SES_REGION}: the topic must be in the SES region`);
     }
   }
 
@@ -962,7 +1024,18 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
       mailgunApiBaseUrl: e.MAILGUN_BASE_URL,
       mailgunApiKey: orNull(e.MAILGUN_API_KEY),
     },
-    outbound: { brevoApiKey: orNull(e.BREVO_API_KEY), brevoWebhookToken: orNull(e.BREVO_WEBHOOK_TOKEN) },
+    outbound: {
+      brevoApiKey: orNull(e.BREVO_API_KEY), brevoWebhookToken: orNull(e.BREVO_WEBHOOK_TOKEN),
+      sesRegion: e.SES_REGION ?? null, sesConfigurationSet: e.SES_CONFIGURATION_SET ?? null,
+      sesSnsTopicArn: e.SES_SNS_TOPIC_ARN ?? null, sesMaxSendRate: e.SES_MAX_SEND_RATE ?? null,
+      sesDailyQuota: e.SES_DAILY_QUOTA,
+      awsAccessKeyId: e.AWS_ACCESS_KEY_ID ?? null, awsSecretAccessKey: e.AWS_SECRET_ACCESS_KEY ?? null,
+      fallbackProviders: Object.freeze([
+        // `fake` models Brevo's wire, so a non-brevo, non-ses active provider still lists neither twice.
+        ...(e.PROVIDER_OUTBOUND !== 'brevo' && e.PROVIDER_OUTBOUND !== 'fake' && orNull(e.BREVO_WEBHOOK_TOKEN) ? ['brevo' as const] : []),
+        ...(e.PROVIDER_OUTBOUND !== 'ses' && e.SES_REGION && e.SES_SNS_TOPIC_ARN ? ['ses' as const] : []),
+      ]),
+    },
     google: {
       clientId: orNull(e.GOOGLE_OAUTH_CLIENT_ID), clientSecret: orNull(e.GOOGLE_OAUTH_CLIENT_SECRET),
       refreshToken: orNull(e.GOOGLE_OAUTH_REFRESH_TOKEN), rootFolderId: orNull(e.GOOGLE_DRIVE_ROOT_FOLDER_ID),

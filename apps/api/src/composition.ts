@@ -11,11 +11,12 @@
  */
 import type { Config } from './config.ts';
 import type { Clock } from './lib/clock.ts';
-import type { DriveQuotaPort, Ports } from './ports/types.ts';
+import type { DriveQuotaPort, OutboundMailPort, Ports } from './ports/types.ts';
 import type { KeyManagementPort } from './ports/kms.ts';
 import type { OAuthClientPort } from './ports/oauth.ts';
 import { createMailgunInbound } from './adapters/mailgun/inbound.ts';
 import { createBrevoOutbound } from './adapters/brevo/outbound.ts';
+import { createSesClient, createSesOutbound } from './adapters/ses/outbound.ts';
 import { createGDrivePrivateShare } from './adapters/gdrive/privateShare.ts';
 import { createGoogleOAuthClient } from './adapters/gdrive/oauthClient.ts';
 import { createGDriveQuotaProbe } from './adapters/gdrive/quota.ts';
@@ -73,7 +74,16 @@ export type BuildPortsOptions = {
   driveAccessTokenProvider?: (storageAccountId: string) => Promise<string>;
 };
 
-export type BuiltPorts = Ports & { kms: KeyManagementPort; driveOAuth: OAuthClientPort; driveQuota: DriveQuotaPort };
+export type BuiltPorts = Ports & {
+  kms: KeyManagementPort; driveOAuth: OAuthClientPort; driveQuota: DriveQuotaPort;
+  /**
+   * R20-4: every CONFIGURED outbound adapter, keyed by its delivery-webhook URL segment — the active
+   * one plus any fallback whose credentials are present (`config.outbound.fallbackProviders`). The
+   * delivery route dispatches on this; `outboundMail` stays the one adapter that SENDS. The fake
+   * models Brevo's wire shape, so it registers as `brevo`.
+   */
+  outboundProviders: Readonly<Record<string, OutboundMailPort>>;
+};
 
 export function buildPorts(options: BuildPortsOptions): BuiltPorts {
   const { config, clock } = options;
@@ -100,18 +110,42 @@ export function buildPorts(options: BuildPortsOptions): BuiltPorts {
         clock, scenario,
       });
 
-  const outboundMail = config.providers.outbound === 'brevo'
-    ? createBrevoOutbound({
-        apiKey: config.outbound.brevoApiKey,
-        webhookToken: config.outbound.brevoWebhookToken,
-        maxAttachmentBytes: config.limits.attachmentMaxBytes,
-        dailyBudget: scenario.outbound.dailyBudget,
-      })
+  const makeBrevo = () => createBrevoOutbound({
+    apiKey: config.outbound.brevoApiKey,
+    webhookToken: config.outbound.brevoWebhookToken,
+    maxAttachmentBytes: config.limits.attachmentMaxBytes,
+    dailyBudget: scenario.outbound.dailyBudget,
+  });
+  // `sesRegion`/`sesConfigurationSet`/`sesSnsTopicArn`/`sesMaxSendRate` are required-when-live
+  // (config.ts's `LIVE_CREDENTIALS.ses`), so the `!`s below are that guarantee made visible. The
+  // RECEIVE-ONLY form (Brevo active, SES a fallback) has a region and topic but no keys and sends
+  // nothing: `client: null` makes `send` fail with `AuthError` instead of reaching for ambient AWS
+  // credentials.
+  const makeSes = (opts: { sends: boolean }) => createSesOutbound({
+    region: config.outbound.sesRegion!, configurationSet: config.outbound.sesConfigurationSet ?? '', snsTopicArn: config.outbound.sesSnsTopicArn!,
+    maxSendRate: config.outbound.sesMaxSendRate ?? 1, dailyBudget: config.outbound.sesDailyQuota,
+    maxAttachmentBytes: config.limits.attachmentMaxBytes, platformMailDomain: config.platformMailDomain,
+    client: opts.sends && config.outbound.awsAccessKeyId && config.outbound.awsSecretAccessKey
+      ? createSesClient({ region: config.outbound.sesRegion!, accessKeyId: config.outbound.awsAccessKeyId, secretAccessKey: config.outbound.awsSecretAccessKey })
+      : null,
+    nowMs: () => clock.epochMs(), sleep: (ms) => clock.sleep(ms),
+  });
+
+  const outboundMail: OutboundMailPort =
+    config.providers.outbound === 'brevo' ? makeBrevo()
+    : config.providers.outbound === 'ses' ? makeSes({ sends: true })
     : createFakeOutbound({
         // The fake verifies the delivery webhook's shared token for real, so it needs one — a
         // fixed test constant in a fake run, never a secret. Same shape as the inbound key above.
         clock, scenario, webhookToken: config.outbound.brevoWebhookToken ?? 'fake-brevo-webhook-token',
       });
+
+  const outboundProviders: Record<string, OutboundMailPort> = {
+    [config.providers.outbound === 'ses' ? 'ses' : 'brevo']: outboundMail,
+  };
+  for (const fallback of config.outbound.fallbackProviders) {
+    outboundProviders[fallback] = fallback === 'brevo' ? makeBrevo() : makeSes({ sends: false });
+  }
 
   // S-2 (critic, `docs/review/25-critic.md`): S3 is the production choice (architecture §3.1) —
   // `config.ts`'s `LIVE_CREDENTIALS.s3` already refuses to boot without every BLOB_S3_* var
@@ -159,5 +193,5 @@ export function buildPorts(options: BuildPortsOptions): BuiltPorts {
   const driveQuota = createGDriveQuotaProbe(
     config.driveConnect.gdrive.baseUrl ? { baseUrl: config.driveConnect.gdrive.baseUrl } : {});
 
-  return { inboundMail, outboundMail, privateShare, publicLink, blobStore, kms, driveOAuth, driveQuota };
+  return { inboundMail, outboundMail, privateShare, publicLink, blobStore, kms, driveOAuth, driveQuota, outboundProviders };
 }

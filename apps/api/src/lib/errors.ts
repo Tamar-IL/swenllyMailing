@@ -15,6 +15,7 @@ export type ProviderErrorCode =
   | 'auth'
   | 'credential_revoked'
   | 'rate_limited'
+  | 'provider_suspended'
   | 'share_quota_exceeded'
   | 'storage_quota_exceeded'
   | 'not_found'
@@ -78,6 +79,22 @@ export class CredentialRevokedError extends ProviderError {
 export class RateLimitedError extends ProviderError {
   constructor(provider: string, retryAfterMs: number, detail?: Record<string, unknown>) {
     super('rate_limited', provider, `${provider} rate limited us`, {
+      retryable: true, retryAfterMs, ...(detail ? { detail } : {}),
+    });
+  }
+}
+
+/**
+ * R20-5: the provider paused sending for the WHOLE ACCOUNT (SES `SendingPausedException` /
+ * `AccountSuspendedException`). This is not a recipient's failure and not a retry-with-backoff
+ * condition: every later send will be refused the same way, so the broadcast dispatcher treats it
+ * as a platform halt (release the claimed recipient, record the halt, page the operator once) and
+ * never burns recipients into `failed`/`dead` one at a time. Retryable in the QUEUE sense — a job
+ * that is not a broadcast backs off and tries again — because the operator may clear the pause.
+ */
+export class ProviderSuspendedError extends ProviderError {
+  constructor(provider: string, detail?: Record<string, unknown>, retryAfterMs = 15 * 60_000) {
+    super('provider_suspended', provider, `${provider} has paused sending for this account`, {
       retryable: true, retryAfterMs, ...(detail ? { detail } : {}),
     });
   }

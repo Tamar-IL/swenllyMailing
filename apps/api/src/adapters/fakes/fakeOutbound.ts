@@ -87,7 +87,7 @@ export function createFakeOutbound(options: {
       return { providerMessageId };
     },
 
-    verifyEventSignature(req: RawRequest): SignatureResult {
+    async verifyEventSignature(req: RawRequest): Promise<SignatureResult> {
       const header = req.headers['x-brevo-token'] ?? req.headers['x-sib-token'];
       const given = Array.isArray(header) ? header[0] : header;
       if (!given) return { ok: false, reason: 'missing_fields' };

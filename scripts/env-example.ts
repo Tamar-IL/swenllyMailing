@@ -53,7 +53,7 @@ const ENTRIES: Entry[] = [
   { key: 'DATABASE_SECRETS_URL', comment: 'the swenlly_secrets connection — the customer-Drive token vault ONLY (architecture §2.3); required when GOOGLE_CONNECT_ENABLED=true', placeholder: 'postgres://swenlly_secrets@/swenlly?host=/tmp/pgsock&port=55432' },
 
   { key: 'PROVIDER_INBOUND', section: 'providers: the five switches are INDEPENDENT (a live Mailgun can use a fake Drive)', comment: 'fake | mailgun' },
-  { key: 'PROVIDER_OUTBOUND', comment: 'fake | brevo' },
+  { key: 'PROVIDER_OUTBOUND', comment: 'fake | brevo | ses — switch ONLY between broadcasts with the queue drained (env change + restart; R20-8); docs/30-runbook.md §2b' },
   { key: 'PROVIDER_PRIVATE_SHARE', comment: 'fake | gdrive' },
   { key: 'PROVIDER_PUBLIC_LINK', comment: 'fake | zoho' },
   { key: 'PROVIDER_BLOB', comment: 'memory | fs | s3 — memory loses every file on restart, never use it beyond a demo' },
@@ -71,6 +71,13 @@ const ENTRIES: Entry[] = [
 
   { key: 'BREVO_API_KEY', section: 'Brevo (outbound)', comment: 'used for every outbound send', placeholder: 'replace-me' },
   { key: 'BREVO_WEBHOOK_TOKEN', comment: 'verifies the Brevo delivery-event webhook (shared-secret comparison)', placeholder: 'replace-me' },
+  { key: 'SES_REGION', section: 'Amazon SES (outbound; set the whole group to use PROVIDER_OUTBOUND=ses, or just SES_REGION + SES_SNS_TOPIC_ARN to keep RECEIVING SES events while another provider is active)', comment: 'blank until SES is set up; the plan is eu-central-1 (Frankfurt) — the region fixes DKIM, production access and quota, and the SNS host we trust; must be a real SES region', placeholder: '' },
+  { key: 'SES_CONFIGURATION_SET', comment: 'the configuration set every send names; boot REFUSES if it enables OPEN/CLICK, a tracking domain, or has no bounce/complaint path to our topic', placeholder: '' },
+  { key: 'SES_SNS_TOPIC_ARN', comment: 'the ONE SNS topic whose events we accept (pinned); an ARN in SES_REGION', placeholder: '' },
+  { key: 'SES_MAX_SEND_RATE', comment: 'messages per second AWS allows this account (sandbox 1; production default 14) — the minimum spacing between sends', placeholder: '' },
+  { key: 'SES_DAILY_QUOTA', comment: 'AWS daily sending quota for the F6 pacer — 200 is the SANDBOX figure; raise it only after production access is granted' },
+  { key: 'AWS_ACCESS_KEY_ID', comment: 'least-privilege IAM user for SES only (send + read the configuration set); passed to the SDK explicitly, the SDK never reads the environment itself', placeholder: '' },
+  { key: 'AWS_SECRET_ACCESS_KEY', comment: 'secret for the key above', placeholder: '' },
   { key: 'DELIVERY_WEBHOOK_PATH_SECRET', comment: 'the unguessable path segment of /hooks/delivery/<this> — REQUIRED: a real 32-byte random value in production, this dev default is rejected there' },
 
   { key: 'GOOGLE_OAUTH_CLIENT_ID', section: 'Google Drive (private-share lane) — a real Google USER account, never a service account (zero Drive quota since 2023-06-01); scope drive.file ONLY', comment: 'OAuth client id', placeholder: 'replace-me' },

@@ -1,0 +1,13 @@
+{
+  "Type": "SubscriptionConfirmation",
+  "MessageId": "fixture-sns-0000-4000-8000-000000000008",
+  "TopicArn": "arn:aws:sns:eu-central-1:123456789012:swenlly-ses-events",
+  "Message": "You have chosen to subscribe to the topic. To confirm the subscription, visit the SubscribeURL included in this message.",
+  "Timestamp": "2026-11-29T10:00:00.000Z",
+  "SignatureVersion": "2",
+  "Signature": "FIXTURE-SIGNATURE-NOT-VERIFIABLE",
+  "SigningCertURL": "https://sns.eu-central-1.amazonaws.com/SimpleNotificationService-fixture.pem",
+  "UnsubscribeURL": "https://sns.eu-central-1.amazonaws.com/?Action=Unsubscribe&SubscriptionArn=arn:aws:sns:eu-central-1:123456789012:swenlly-ses-events:fixture",
+  "Token": "fixture-token",
+  "SubscribeURL": "https://sns.eu-central-1.amazonaws.com/?Action=ConfirmSubscription&TopicArn=arn%3Aaws%3Asns%3Aeu-central-1%3A123456789012%3Aswenlly-ses-events&Token=fixture-token"
+}

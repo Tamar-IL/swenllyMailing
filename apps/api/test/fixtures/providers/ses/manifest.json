@@ -1,0 +1,86 @@
+{
+  "note": "UNVERIFIED. Every SES/SNS fixture here is hand-built from the documented SNS envelope and SES event-publishing / identity-notification JSON shapes (docs/design/19-advisor-ses.md). None was observed from a live SNS topic. A live capture REPLACES each file (docs/30-runbook.md §2b go-live list) and only then may `unverified` be flipped. The `Signature` is a placeholder: these fixtures exercise the PARSER; signature verification is proven with the signer in adapters/fakes/fakeSns.ts.",
+  "unverified": true,
+  "fixtures": [
+    {
+      "file": "sns.bounce-permanent.json",
+      "provider": "ses",
+      "unverified": true,
+      "unverifiedAspects": [
+        "the exact field set of the live SNS envelope",
+        "the SES event JSON for this event kind (field names, nesting, timestamp format)",
+        "SignatureVersion and the real SigningCertURL path"
+      ]
+    },
+    {
+      "file": "sns.bounce-transient.json",
+      "provider": "ses",
+      "unverified": true,
+      "unverifiedAspects": [
+        "the exact field set of the live SNS envelope",
+        "the SES event JSON for this event kind (field names, nesting, timestamp format)",
+        "SignatureVersion and the real SigningCertURL path"
+      ]
+    },
+    {
+      "file": "sns.complaint.json",
+      "provider": "ses",
+      "unverified": true,
+      "unverifiedAspects": [
+        "the exact field set of the live SNS envelope",
+        "the SES event JSON for this event kind (field names, nesting, timestamp format)",
+        "SignatureVersion and the real SigningCertURL path"
+      ]
+    },
+    {
+      "file": "sns.delivery.json",
+      "provider": "ses",
+      "unverified": true,
+      "unverifiedAspects": [
+        "the exact field set of the live SNS envelope",
+        "the SES event JSON for this event kind (field names, nesting, timestamp format)",
+        "SignatureVersion and the real SigningCertURL path"
+      ]
+    },
+    {
+      "file": "sns.reject.json",
+      "provider": "ses",
+      "unverified": true,
+      "unverifiedAspects": [
+        "the exact field set of the live SNS envelope",
+        "the SES event JSON for this event kind (field names, nesting, timestamp format)",
+        "SignatureVersion and the real SigningCertURL path"
+      ]
+    },
+    {
+      "file": "sns.delivery-delay.json",
+      "provider": "ses",
+      "unverified": true,
+      "unverifiedAspects": [
+        "the exact field set of the live SNS envelope",
+        "the SES event JSON for this event kind (field names, nesting, timestamp format)",
+        "SignatureVersion and the real SigningCertURL path"
+      ]
+    },
+    {
+      "file": "sns.legacy-bounce-notification.json",
+      "provider": "ses",
+      "unverified": true,
+      "unverifiedAspects": [
+        "the exact field set of the live SNS envelope",
+        "the SES event JSON for this event kind (field names, nesting, timestamp format)",
+        "SignatureVersion and the real SigningCertURL path"
+      ]
+    },
+    {
+      "file": "sns.subscription-confirmation.json",
+      "provider": "ses",
+      "unverified": true,
+      "unverifiedAspects": [
+        "the exact field set of the live SNS envelope",
+        "the SES event JSON for this event kind (field names, nesting, timestamp format)",
+        "SignatureVersion and the real SigningCertURL path"
+      ]
+    }
+  ]
+}

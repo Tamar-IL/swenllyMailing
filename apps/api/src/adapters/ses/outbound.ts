@@ -66,7 +66,7 @@ export const SES_DAILY_QUOTA_RETRY_MS = 60 * 60_000;
 const SES_THROTTLE_RETRY_MS = 2_000;
 const DEFAULT_CONFIG_RECHECK_MS = 15 * 60_000;
 
-/** Real client. Credentials are passed EXPLICITLY (config.ts is the only `process.env` reader). */
+/** Real client. Credentials are passed EXPLICITLY (config.ts is the only reader of the environment; the SDK never consults it for these). */
 export function createSesClient(opts: { region: string; accessKeyId: string; secretAccessKey: string }): SesClientLike {
   return new SESv2Client({
     region: opts.region,
@@ -95,7 +95,7 @@ const RESERVED_HEADERS = new Set([
  * Header NAMES are validated here (the composer sanitises values, not names), and a name the
  * composer owns is refused rather than silently dropped.
  */
-export async function buildRawMime(msg: OutboundMessage): Promise<Buffer> {
+export async function buildRawMime(msg: OutboundMessage, at?: Date): Promise<Buffer> {
   const headers: { key: string; value: string }[] = [];
   for (const h of msg.headers ?? []) {
     if (!HEADER_NAME.test(h.name) || RESERVED_HEADERS.has(h.name.toLowerCase())) {
@@ -111,6 +111,8 @@ export async function buildRawMime(msg: OutboundMessage): Promise<Buffer> {
     text: msg.textBody,
     ...(msg.htmlBody ? { html: msg.htmlBody } : {}),
     textEncoding: 'quoted-printable',
+    // One clock: the Date header is the injected clock's, not the composer's own `new Date()`.
+    ...(at ? { date: at } : {}),
     headers,
     attachments: (msg.attachments ?? []).map((a) => ({
       filename: a.filename, content: a.content, contentType: a.contentType, contentDisposition: 'attachment',
@@ -304,7 +306,7 @@ export function createSesOutbound(config: SesConfig): OutboundMailPort & { verif
       }
 
       let raw: Buffer;
-      try { raw = await buildRawMime(msg); } catch (err) {
+      try { raw = await buildRawMime(msg, new Date(config.nowMs())); } catch (err) {
         if (err instanceof PermanentError) throw err;
         throw new PermanentError('ses', 'could not build the MIME message', { cause: String(err) });
       }

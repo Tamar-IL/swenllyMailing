@@ -30,3 +30,4 @@ and defers to them on product scope (see `00-README.md`'s precedence rules).
   should be flagged — `docs/31-decisions-log.md` is where that reconciliation is tracked.
 - For what was actually built, how to run it, and its acceptance-criteria status, start at the
   repository root `README.md` instead of here.
+- `19-advisor-ses.md` — Advisor memo on Amazon SES as outbound provider (FD-3): GO with conditions, cost table, integration shape, build scope, founder steps.

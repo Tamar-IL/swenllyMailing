@@ -455,3 +455,18 @@ Pass 8's two Mediums are confirmed closed; fifteen attacks on the per-recipient 
 **Future tracks requested (framing only now, PM brief first; not in the current build):**
 - **FT-1 Domains for every customer.** Every tenant gets its own sending/receiving domain: a domain-purchase adapter (registrar API) and automatic DNS/Mailgun/Brevo-or-SES connection, so a customer never edits DNS by hand. Changes the one-mail-domain-per-database assumption (architecture §11, `assertMailDomainConsistency`) — architect review required before build.
 - **FT-2 AI assistant that drafts, never sends.** A chat assistant that prepares everything except the final action: broadcast drafts, subscriber replies, automations; the customer clicks the last step (send, activate, add). This is an AI product by CLAUDE.md §4/§5: it brings in `ai-llm-platform-engineer`, `prompt-engineer`, `eval-engineer`, `trust-safety-engineer` and `ai-red-team`, and the "human click for the last step" is a safety invariant, not a UX choice — it may only be made stricter.
+
+### Round 20 — SES decisions from the Advisor memo (`docs/design/19-advisor-ses.md`): GO with conditions
+
+| Decision | Rationale |
+|---|---|
+| **R20-1 Build SES as a second outbound adapter; Brevo stays configured as the fallback.** Region `eu-central-1`. | 85–90% cheaper at every volume; deliverability rides on domain reputation. The region is the one hard-to-reverse choice (DKIM, production access, quota are per region). |
+| **R20-2 Raw MIME via the SES v2 API, composed by a mature library; never SMTP, never Simple content.** | Full control of `List-Unsubscribe`, Hebrew subjects, attachments. |
+| **R20-3 Tracking is forbidden in code, not in a doc.** Boot refuses to send if the configuration set enables Open/Click or tracking options; SES subscription management is never used. | The filtered audience blocks AWS-hosted redirect and unsubscribe links; a doc cannot enforce it. |
+| **R20-4 The delivery webhook routes by provider and accepts every *configured* provider's events, not only the active one.** | A Brevo complaint arriving after the switch to SES is a consent event; dropping it with a 401 is a consent failure. |
+| **R20-5 An account-wide sending pause is a platform halt, not per-recipient failures.** New `ProviderSuspendedError` halts all broadcasts and raises a critical alert. | SES pauses the whole account at 10% bounces / 0.5% complaints; failing recipients one by one would burn the queue into `dead`. |
+| **R20-6 A per-tenant outbound breaker** pauses a tenant's broadcasts at 3% rolling hard bounces or 0.08% complaints. | Both sit under AWS's review lines (5% / 0.1%); one tenant's stale list must not stop sending for every tenant. |
+| **R20-7 SNS verification is host-allowlisted (`sns.<region>.amazonaws.com`, https only), TopicArn pinned, certificate cached.** | The same class as AppSec H-1: a signing-cert URL fetched from the request body is an SSRF knob. |
+| **R20-8 Switch providers only between broadcasts with the queue drained; the switch is an env change plus restart.** | Attribution is per row and safe; in-flight sends are not. |
+
+**Founder-run steps for staging** are in the memo (AWS account, identity + DKIM + custom MAIL FROM subdomain, configuration set with the five event types only, SNS subscription, account-level suppression, production-access request as Marketing). **Live-only verifications** listed there become runbook §2b's go-live list.

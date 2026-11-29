@@ -21,6 +21,8 @@ const START = '2026-11-29T09:00:00.000Z';
 const alertsOfClass = (t: TestApp, cls: string) => t.db.withSystem(async (tx) => (await tx.query<{ n: string }>(
   `SELECT count(*)::text AS n FROM jobs WHERE kind = 'send_operator_alert' AND payload->>'class' = $1`, [cls])).rows[0]!.n)
   .then(Number);
+/** SendEmail ATTEMPTS that reached the (fake) SES client, including the ones it refused. */
+const attempts = (t: TestApp) => t.ses!.client.commands.filter((c) => c === 'SendEmail').length;
 const deadJobs = (t: TestApp) => t.db.withSystem(async (tx) => (await tx.query<{ n: string }>(
   `SELECT count(*)::text AS n FROM jobs WHERE state = 'dead'`)).rows[0]!.n).then(Number);
 
@@ -74,25 +76,26 @@ describe('R20-5: SendingPaused mid-broadcast halts every broadcast platform-wide
   });
 
   it('a DIFFERENT tenant\'s broadcast is held too: nothing is sent, and it is not marked failed', async () => {
-    const before = t.ses!.client.sends.length;
+    const before = attempts(t);
     const { broadcast } = await composeBroadcast(t, cafe.id, { subject: 'דיוור הקפה' });
     await t.app.worker.drain();
-    assert.equal(t.ses!.client.sends.length, before, 'not a single send reaches SES during a halt');
+    assert.equal(attempts(t), before, 'not a single send is even ATTEMPTED against SES during a halt');
     const rows = await broadcastRecipients(t.db, cafe.id, broadcast.id);
     assert.ok(rows.every((r) => r.status !== 'sent' && r.status !== 'failed'), JSON.stringify(rows));
     assert.equal(await alertsOfClass(t, 'outbound.provider_suspended'), 1, 'still one alert');
   });
 
   it('time passing does NOT lift a halt; only an operator does', async () => {
-    const before = t.ses!.client.sends.length;
+    // Even if AWS has quietly lifted the pause, a recorded halt holds until an operator clears it.
+    t.ses!.pauseAfter(1_000_000);
+    const before = attempts(t);
     await clock.advance(6 * 3_600_000);
     await t.app.worker.drain();
-    assert.equal(t.ses!.client.sends.length, before);
+    assert.equal(attempts(t), before);
     assert.ok(await t.db.withSystem((tx) => readProviderHalt(tx, 'ses')));
   });
 
-  it('after the operator clears the halt (and AWS lifts the pause) every held broadcast completes', async () => {
-    t.ses!.pauseAfter(1_000_000);
+  it('after the operator clears the halt every held broadcast completes', async () => {
     const cleared = await t.db.withSystem((tx) => clearProviderHalt(tx, 'ses'));
     assert.equal(cleared, true);
     await clock.advance(16 * 60_000);          // the next re-check

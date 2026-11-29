@@ -53,6 +53,12 @@ UX flows, advisor memo, orchestrator decision record, data model, visual system)
     reports. Read these as a snapshot of the codebase **at the time each gate ran** — several of
     their findings were fixed afterward; `31-decisions-log.md` §H/§I tracks which.
 
+**Future tracks** (briefs only — not in the current build; see **`docs/product/README.md`**):
+11. **`product/40-ft1-domains-per-customer.md`** — FT-1, a domain for every customer.
+12. **`product/41-ft2-drafting-assistant.md`** — FT-2, an AI assistant that drafts and never sends.
+    These are PM briefs for a later design gate. They rank below the PRDs and may only make the
+    safety/consent invariants stricter (precedence rule 5).
+
 ---
 
 ## Precedence rules (which document wins when they disagree)

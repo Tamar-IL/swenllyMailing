@@ -253,3 +253,33 @@ describe('AWS facts shared with config', () => {
     assert.ok(!SES_REGIONS.includes('eu-central-9'));
   });
 });
+
+describe('R21-5 / AS-05: the certificate URL is normalised, bare, and cached once', () => {
+  const REGION = 'eu-central-1';
+  const base = `https://sns.${REGION}.amazonaws.com/SimpleNotificationService-abc.pem`;
+  it('a bare trailing ? or #, a query and a fragment are all refused for a certificate URL', () => {
+    for (const bad of [`${base}?`, `${base}#`, `${base}?a=1`, `${base}#f`]) {
+      assert.equal(isAllowedSnsUrl(bad, REGION, { pemPath: true }), false, bad);
+    }
+  });
+  it('a SubscribeURL keeps its query (that is what SNS sends) but never a fragment', () => {
+    const sub = `https://sns.${REGION}.amazonaws.com/?Action=ConfirmSubscription&TopicArn=x&Token=y`;
+    assert.equal(isAllowedSnsUrl(sub, REGION), true);
+    assert.equal(isAllowedSnsUrl(`${sub}#f`, REGION), false);
+  });
+  it('the fetched URL and the cache key are the normalised href: two spellings, ONE fetch', async () => {
+    const sns = createFakeSns({ region: REGION, topicArn: TOPIC });
+    const fetched: string[] = [];
+    const v = createSnsVerifier({
+      region: REGION, topicArn: TOPIC, nowMs: () => 1_800_000_000_000,
+      fetchPem: async (u) => { fetched.push(u); return sns.pem; }, confirmSubscription: async () => {},
+    });
+    const good = JSON.parse(sns.notification(sesEventJson('Bounce', { messageId: 'm', recipients: ['a@b.example'] })).toString()) as SnsMessage;
+    const url = new URL(good.SigningCertURL);
+    const spellings = [good.SigningCertURL, `https://SNS.${REGION}.AMAZONAWS.COM:443${url.pathname}`];
+    for (const s of spellings) {
+      assert.deepEqual(await v.verify(Buffer.from(JSON.stringify({ ...good, SigningCertURL: s }))), { ok: true });
+    }
+    assert.deepEqual(fetched, [url.href], 'one fetch, by the normalised href');
+  });
+});

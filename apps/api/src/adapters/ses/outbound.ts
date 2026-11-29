@@ -334,7 +334,7 @@ export function createSesOutbound(config: SesConfig): OutboundMailPort & { verif
         if (!out.MessageId) throw new PermanentError('ses', 'send returned no MessageId');
         return { providerMessageId: out.MessageId };
       } catch (err) {
-        throw mapSesError(err, { fromAddress: msg.fromAddress, senderIdentities: [config.platformMailDomain] });
+        throw mapSesError(err, { fromAddress: msg.fromAddress, senderIdentities: [config.platformMailDomain, `bounce.${config.platformMailDomain}`] /* custom MAIL FROM, runbook §2b */ });
       }
     },
 

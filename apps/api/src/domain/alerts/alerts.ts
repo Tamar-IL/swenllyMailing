@@ -96,7 +96,13 @@ export type AlertClass =
   // leg even when the email leg fails.
   | 'outbound.provider_suspended'
   // R20-6 (SES): one tenant's rolling hard-bounce or complaint rate crossed the breaker.
-  | 'outbound.tenant_breaker';
+  | 'outbound.tenant_breaker'
+  // R21-2 (AS-02): delivery events naming a provider message id we never issued, at a rate that is
+  // not a webhook-races-send blip. Once per window; carries counts only, never an address or an id.
+  | 'delivery.unmatched_event'
+  // R21-6: the SNS signing-certificate host has been failing; complaints/bounces are being 503'd
+  // and SNS's retry budget is finite. Once per window.
+  | 'outbound.sns_cert_unavailable';
 
 export type AlertSpec = {
   class: AlertClass;

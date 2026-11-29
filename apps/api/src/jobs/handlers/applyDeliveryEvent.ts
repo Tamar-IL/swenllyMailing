@@ -10,6 +10,8 @@
 import type { JobHandler } from '../worker.ts';
 import type { JobRecord } from '../queue.ts';
 import type { Db } from '../../db/pool.ts';
+import type { Queue } from '../queue.ts';
+import { raiseOperatorAlert } from '../../domain/alerts/alerts.ts';
 import type { Clock } from '../../lib/clock.ts';
 import type { Logger } from '../../lib/logger.ts';
 import { emailFor } from '../../lib/logger.ts';
@@ -30,8 +32,16 @@ export type ApplyDeliveryEventPayload = {
   };
 };
 
+/**
+ * R21-2: unknown-message-id events in one alert window before the operator is paged. A genuine SES
+ * event always names an id we issued; the only benign source is a webhook racing `recordSend`, so a
+ * handful per window is noise and more is a forgery attempt or a broken send log.
+ */
+export const UNKNOWN_ID_ALERT_THRESHOLD = 5;
+
 export function applyDeliveryEventHandler(deps: {
   db: Db; clock: Clock; logger: Logger; bounceSuppressionDays: number;
+  queue: Queue; alertWindowSeconds: number;
 }): JobHandler {
   return async (job: JobRecord) => {
     const payload = job.payload as unknown as ApplyDeliveryEventPayload;
@@ -60,18 +70,37 @@ export function applyDeliveryEventHandler(deps: {
         await audit(tx, {
           tenantId: null, action: 'delivery.unmatched', decision: 'dropped', actorType: 'system',
           detail: {
-            provider: payload.provider, type: event.type, reason: resolution.kind,
+            provider: payload.provider, type: event.type,
+            reason: resolution.kind === 'unmatched' && resolution.reason ? resolution.reason : resolution.kind,
             ...(resolution.kind === 'ambiguous' ? { tenantCount: resolution.tenantCount } : {}),
           },
         });
+        const reason = resolution.kind === 'unmatched' && resolution.reason ? resolution.reason : resolution.kind;
         await raiseAnomaly(tx, {
           tenantId: null, kind: 'delivery.unattributable',
-          scopeKey: `reason:${resolution.kind}:${event.type}`,
+          scopeKey: `reason:${reason}:${event.type}`,
           severity: event.type === 'complaint' || event.type === 'hard_bounce' ? 'warn' : 'info',
           detail: { provider: payload.provider, type: event.type },
         }, at);
+        if (resolution.kind === 'unmatched' && resolution.reason === 'unknown_message_id') {
+          // The count includes the row just written; the window is the alert window, on the
+          // injected clock (`at`), the same one `audit` stamped the rows with.
+          const since = new Date(at.getTime() - deps.alertWindowSeconds * 1000);
+          const n = await tx.query<{ n: string }>(
+            `SELECT count(*)::text AS n FROM audit_log
+              WHERE action = 'delivery.unmatched' AND detail->>'reason' = 'unknown_message_id'
+                AND occurred_at >= $1::timestamptz`, [since]);
+          const hourlyCount = Number(n.rows[0]?.n ?? '0');
+          if (hourlyCount >= UNKNOWN_ID_ALERT_THRESHOLD) {
+            await raiseOperatorAlert(tx, deps.queue, {
+              class: 'delivery.unmatched_event', tenantId: null,
+              subject: `${payload.provider} delivery events naming unknown message ids: ${hourlyCount} in the window`,
+              detail: { provider: payload.provider, hourlyCount, threshold: UNKNOWN_ID_ALERT_THRESHOLD },
+            }, at, deps.alertWindowSeconds);
+          }
+        }
       });
-      log.warn({ type: event.type, reason: resolution.kind }, 'delivery.unmatched');
+      log.warn({ type: event.type, reason: resolution.kind === 'unmatched' ? (resolution.reason ?? 'unmatched') : resolution.kind }, 'delivery.unmatched');
       return;
     }
 

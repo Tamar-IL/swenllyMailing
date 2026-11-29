@@ -371,6 +371,36 @@ Decided in `docs/design/13-orchestrator-decisions.md` Round 20 on the Advisor me
 5. Submit the production-access request as Marketing, using the wording above. Allow up to 96 hours or more.
 6. While still in the sandbox, test with verified seed addresses and the SES mailbox simulator.
 
+**Required founder step 3a (R21-2, AS-02): lock the SNS topic's publish policy.** SNS signature verification proves "AWS SNS signed this for our topic", not "SES sent it". Anyone who may `sns:Publish` to the topic can mint a validly signed Notification, so the topic's access policy must allow `SNS:Publish` **only** to `ses.amazonaws.com`, **only** for our own account. Never use the console's "Everybody" template. Replace `<REGION>`, `<ACCOUNT_ID>` and `<TOPIC>`, then set it as the topic's access policy (SNS console > the topic > Edit > Access policy, or `aws sns set-topic-attributes --attribute-name Policy`). Keep the owner statement so you can still manage the topic:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AllowSesPublishFromOurAccountOnly",
+      "Effect": "Allow",
+      "Principal": { "Service": "ses.amazonaws.com" },
+      "Action": "SNS:Publish",
+      "Resource": "arn:aws:sns:<REGION>:<ACCOUNT_ID>:<TOPIC>",
+      "Condition": {
+        "StringEquals": { "aws:SourceAccount": "<ACCOUNT_ID>" },
+        "StringLike": { "aws:SourceArn": "arn:aws:ses:<REGION>:<ACCOUNT_ID>:*" }
+      }
+    },
+    {
+      "Sid": "OwnerManagesTopic",
+      "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::<ACCOUNT_ID>:root" },
+      "Action": ["SNS:GetTopicAttributes", "SNS:SetTopicAttributes", "SNS:AddPermission", "SNS:RemovePermission", "SNS:DeleteTopic", "SNS:Subscribe", "SNS:ListSubscriptionsByTopic"],
+      "Resource": "arn:aws:sns:<REGION>:<ACCOUNT_ID>:<TOPIC>"
+    }
+  ]
+}
+```
+
+The code backs this up (events naming a message id we never issued are `unmatched`, counted, and alert as `delivery.unmatched_event`) but cannot replace it: this policy is the control that keeps a foreign publisher out. It cannot be checked from the app (the IAM policy below deliberately has no `sns:GetTopicAttributes`), so it is a go-live checklist item: re-read the policy in the console after saving it.
+
 Notes the build adds to those steps: set the SNS topic's `SignatureVersion` attribute to `2`; the IAM policy needs `ses:SendEmail` on the identity **and** the configuration set, plus `ses:GetConfigurationSet` and `ses:GetConfigurationSetEventDestinations` on the configuration set (the boot check reads both); step 3 is enforced — the process will not start if the set has no enabled SNS destination to `SES_SNS_TOPIC_ARN` carrying BOUNCE and COMPLAINT, or if any destination carries OPEN or CLICK; never enable VDM engagement metrics or a custom tracking domain on this set. Subscribing the URL in step 3 needs the app running with `SES_REGION` and `SES_SNS_TOPIC_ARN` set (the route confirms the subscription itself, only for that topic and only by fetching a `https://sns.<region>.amazonaws.com/` URL).
 
 **DNS** (also in `deploy/hetzner/README.md`): three `CNAME` records `<token>._domainkey.<mail domain>` -> `<token>.dkim.amazonses.com` (the three tokens are shown in the SES console), `MX 10 feedback-smtp.eu-central-1.amazonses.com` on `bounce.<mail domain>`, and `TXT "v=spf1 include:amazonses.com ~all"` on `bounce.<mail domain>`. The MAIL FROM domain **must** be a subdomain: `<mail domain>`'s own MX belongs to Mailgun (inbound).

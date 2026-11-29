@@ -95,6 +95,7 @@ IPv6 by default, so every IPv6 client would look like one address to the per-IP 
 | 3 × `CNAME` `<token>._domainkey.<mail subdomain>` → `<token>.dkim.amazonses.com` | **Amazon SES** Easy DKIM (coexists with Brevo's selector) | runbook §2b. The three tokens are shown in the SES console for the domain identity. |
 | `MX` 10 `feedback-smtp.eu-central-1.amazonses.com` on `bounce.<mail subdomain>` | SES custom MAIL FROM (bounce handling aligned with the From domain) | runbook §2b. **Must be a subdomain**: `<mail subdomain>`'s own MX is Mailgun's (inbound). |
 | `TXT` `"v=spf1 include:amazonses.com ~all"` on `bounce.<mail subdomain>` | SPF for the MAIL FROM subdomain | runbook §2b. Keep `_dmarc` at `p=none`. |
+| SNS topic access policy: `SNS:Publish` only for `ses.amazonaws.com`, `aws:SourceAccount` = our account | a foreign AWS account must not be able to publish a validly signed delivery event into our topic (AS-02) | **required founder step**, runbook §2b step 3a, with the JSON. Not a DNS record; listed here so the go-live checklist has one place to look. |
 
 Not specified by the repo, therefore **verify in the dashboards**: Mailgun may also ask for its own SPF/DKIM `TXT`
 before it reports the domain as verified even for receive-only use. A name can carry only **one** SPF record, so if

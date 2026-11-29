@@ -27,7 +27,8 @@ describe('R21-6: sustained certificate-fetch failure raises one alert per window
   before(async () => {
     assert.ok(clusterIsUp(), 'the PostgreSQL cluster must be running');
     clock = manualClock('2026-11-29T09:00:00.000Z');
-    t = await createTestApp({ label: 'r21cert', outbound: 'ses', clock });
+    // A 24 h alert window, longer than the 1 h certificate cache TTL, so rounds that must outlive the cache still sit inside one window.
+    t = await createTestApp({ label: 'r21cert', outbound: 'ses', clock, env: { ALERT_WINDOW_SECONDS: '86400' } });
     const good = createFakeSesOutbound({ clock: t.clock, platformMailDomain: TEST_MAIL_DOMAIN });
     body = good.sns.notification(sesEventJson('Delivery', { messageId: 'm1', recipients: ['reader@shop.example'] }));
     const flaky = createSesOutbound({

@@ -39,11 +39,12 @@ describe('AS-02: an unknown provider message id never resolves by address', () =
       && a.scopeKey === 'reason:unknown_message_id:complaint'));
   });
 
-  it(`${UNKNOWN_ID_ALERT_THRESHOLD} in a window page the operator exactly once (delivery.unmatched_event)`, async () => {
+  it('5 in a window page the operator exactly once (delivery.unmatched_event)', async () => {
+    assert.equal(UNKNOWN_ID_ALERT_THRESHOLD, 5, 'the documented threshold; change it here and in the runbook together');
     const alerts = async () => (await auditRows(t.db, null)).filter((r) => r.action === 'alert.raised'
       && r.detail.class === 'delivery.unmatched_event');
     assert.equal((await alerts()).length, 0, 'one event is below the threshold');
-    for (let i = 1; i < UNKNOWN_ID_ALERT_THRESHOLD + 3; i++) {
+    for (let i = 1; i < 8; i++) {
       await postDeliveryEvents(t, [event(i)]);
       await t.app.worker.drain();
     }

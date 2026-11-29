@@ -39,6 +39,7 @@ import type { Queue } from '../../jobs/queue.ts';
 import type { OutboundMailPort, RawRequest } from '../../ports/types.ts';
 import { audit } from '../../domain/audit/log.ts';
 import { raiseAnomaly } from '../../domain/audit/anomalies.ts';
+import { raiseOperatorAlertStandalone } from '../../domain/alerts/alerts.ts';
 
 export type DeliveryWebhookDeps = {
   db: Db;
@@ -48,7 +49,12 @@ export type DeliveryWebhookDeps = {
   /** Every configured adapter, keyed by its URL segment (`brevo`, `ses`). */
   providers: Readonly<Record<string, OutboundMailPort>>;
   pathSecret: string;
+  /** The operator-alert dedupe window; R21-6's certificate-outage alert is once per window. */
+  alertWindowSeconds: number;
 };
+
+/** R21-6: consecutive `unavailable` verdicts (a failed certificate fetch) before the operator is paged. */
+export const CERT_UNAVAILABLE_ALERT_COUNT = 3;
 
 function secretMatches(given: string, expected: string): boolean {
   const a = Buffer.from(given);
@@ -57,6 +63,28 @@ function secretMatches(given: string, expected: string): boolean {
 }
 
 export function registerDeliveryWebhook(app: AppServer, deps: DeliveryWebhookDeps): void {
+  // R21-6: a failed certificate fetch is a quiet 503, and SNS's retry budget is finite, so a
+  // sustained outage silently drops complaints. Count CONSECUTIVE `unavailable` verdicts per
+  // provider on the injected clock; a run older than the window starts again. In-process state is
+  // enough: the alert is deduped per window by the queue's idempotency key, and each process that
+  // sees the outage may raise it (the key makes the second a no-op).
+  const unavailableRun = new Map<string, { count: number; firstAtMs: number }>();
+  const noteVerification = async (provider: string, unavailable: boolean, at: Date): Promise<void> => {
+    if (!unavailable) { unavailableRun.delete(provider); return; }
+    const windowMs = deps.alertWindowSeconds * 1000;
+    const prior = unavailableRun.get(provider);
+    const run = prior && at.getTime() - prior.firstAtMs < windowMs
+      ? { count: prior.count + 1, firstAtMs: prior.firstAtMs }
+      : { count: 1, firstAtMs: at.getTime() };
+    unavailableRun.set(provider, run);
+    if (run.count >= CERT_UNAVAILABLE_ALERT_COUNT) {
+      await raiseOperatorAlertStandalone(deps.queue, {
+        class: 'outbound.sns_cert_unavailable', tenantId: null,
+        subject: `${provider}: the SNS signing certificate could not be fetched ${run.count} times in a row; delivery events are being refused with 503`,
+        detail: { provider, consecutive: run.count },
+      }, at, deps.alertWindowSeconds);
+    }
+  };
   const handler = (alias: boolean) => async (request: FastifyRequest, reply: FastifyReply) => {
     const requestId = correlationId();
     const log = deps.logger.child({ requestId, route: 'webhooks.delivery' });
@@ -82,11 +110,14 @@ export function registerDeliveryWebhook(app: AppServer, deps: DeliveryWebhookDep
     };
 
     const signature = await adapter.verifyEventSignature(raw);
+    // `mismatch` and `ok` both prove a certificate was obtained; anything else says nothing about it.
+    if (signature.ok || signature.reason === 'mismatch') await noteVerification(adapter.provider, false, at);
     if (!signature.ok) {
       // Not the sender's fault (a certificate fetch failed): say so, so the provider retries.
       // Nothing was believed, so there is nothing to audit as an attack.
       if (signature.reason === 'unavailable') {
         log.warn({ provider: adapter.provider }, 'delivery_webhook.verification_unavailable');
+        await noteVerification(adapter.provider, true, at);
         return reply.code(503).send({ error: 'try again' });
       }
       await deps.db.withSystem(async (tx) => {

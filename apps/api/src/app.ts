@@ -286,6 +286,7 @@ export function createApp(options: CreateAppOptions): App {
     db, queue, clock, logger,
     providers: ports.outboundProviders,
     pathSecret: config.delivery.webhookPathSecret,
+    alertWindowSeconds: config.alerts.windowSeconds,
   });
   registerOneClickUnsubscribe(http, { db, queue, clock, logger });
 

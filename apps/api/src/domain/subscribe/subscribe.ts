@@ -93,18 +93,46 @@ export type SubscribeInput = {
    * observe an already-decided state (`already_active`, `suppressed`), which create nothing new.
    */
   operatorRelease?: { actorUserId: string } | null;
+  /** `PLATFORM_MAIL_DOMAIN`: an address on it is refused as a subscriber (R21-1). */
+  platformMailDomain: string;
 };
 
 export type SubscribeOutcome =
   | { kind: 'confirmation_queued'; subscriberId: string }
   | { kind: 'activated_single_opt_in'; subscriberId: string }
   | { kind: 'already_active'; subscriberId: string }
-  | { kind: 'suppressed' };
+  | { kind: 'suppressed' }
+  /** R21-1 (AS-01): the address is on the platform mail domain, so it can only be ours. */
+  | { kind: 'refused_platform_domain' };
+
+/**
+ * An address on the platform mail domain (or a subdomain of it) can only be one of OUR sender
+ * identities: no reader has a mailbox there. Such an address is never a subscriber, because SES
+ * names recipients and our own identities in the same error text (R21-1 / AS-01). Whole-domain
+ * comparison on the part after the LAST `@`; `mg.swenlly.com@example.org` is NOT on the domain.
+ */
+export function isPlatformDomainAddress(email: string, platformMailDomain: string): boolean {
+  const domain = email.slice(email.lastIndexOf('@') + 1).trim().toLowerCase().replace(/\.$/, '');
+  const platform = platformMailDomain.trim().toLowerCase();
+  return email.includes('@') && platform !== '' && (domain === platform || domain.endsWith(`.${platform}`));
+}
 
 export async function handleSubscribe(
   tx: Tx, queue: Queue, input: SubscribeInput,
 ): Promise<SubscribeOutcome> {
   const { tenant, email, at } = input;
+
+  // R21-1 (AS-01): refuse our own domain before anything is written for the address — no
+  // subscriber, no consent record, no mail. Audited so the refusal is visible, not silent.
+  if (isPlatformDomainAddress(email, input.platformMailDomain)) {
+    await audit(tx, {
+      tenantId: tenant.id, action: 'subscribe.refused_platform_domain', decision: 'denied',
+      actorType: 'inbound', actorEmail: email, dmarcResult: input.dmarc,
+      inboundMessageId: input.inboundMessageId,
+      detail: { reason: 'platform_mail_domain', source: input.source },
+    });
+    return { kind: 'refused_platform_domain' };
+  }
 
   // A7 first. Never start a consent flow with an address a complaint has permanently suppressed,
   // and above all never mail it — that is the address most likely to complain again.

@@ -133,7 +133,9 @@ type AwsErrorLike = { name?: string; message?: string; $metadata?: { httpStatusC
  * Every SES failure becomes one of the closed error classes. Unknown means `PermanentError` — never
  * a success, never a retry of something that can never work (`lib/errors.ts`'s rule for adapters).
  */
-export function mapSesError(err: unknown, ctx: { fromAddress: string }): Error {
+export function mapSesError(
+  err: unknown, ctx: { fromAddress: string; /** Our other sender identities: the platform domain, a custom MAIL FROM domain. */ senderIdentities?: string[] },
+): Error {
   if (err instanceof ProviderError) return err;
   const e = (err ?? {}) as AwsErrorLike;
   const name = e.name ?? '';
@@ -157,12 +159,19 @@ export function mapSesError(err: unknown, ctx: { fromAddress: string }): Error {
     return new ProviderSuspendedError('ses', { sesError: name, reason: 'sender_identity_not_verified' });
   }
   if (name === 'MessageRejected') {
-    const fromDomain = ctx.fromAddress.split('@')[1]?.toLowerCase() ?? '';
-    // "Email address is not verified. The following identities failed the check: <list>": when the
-    // SENDER (or its domain) is on that list nothing will ever send, so it is a halt, not a
-    // recipient failure. When only the recipient is (the sandbox), it is that recipient's refusal.
-    const failed = /identities failed the check[^:]*:\s*(.*)$/is.exec(message)?.[1]?.toLowerCase() ?? '';
-    if (failed && (failed.includes(ctx.fromAddress.toLowerCase()) || (fromDomain && failed.includes(fromDomain)))) {
+    // "Email address is not verified. The following identities failed the check: <list>". R21-1
+    // (AS-01): the list names the RECIPIENT whenever the recipient must be verified (the sandbox),
+    // and a recipient is tenant-chosen text. So an identity is OURS only by WHOLE-ELEMENT equality
+    // with one of our sender identities, never by substring: `mg.swenlly.com@example.org` contains
+    // the platform domain and is still somebody's recipient address. Only OUR identity on the list
+    // means nothing will ever send (a halt); anything else is that recipient's refusal.
+    const ours = new Set<string>([ctx.fromAddress.toLowerCase(),
+      ...(ctx.senderIdentities ?? []).map((i) => i.toLowerCase())]);
+    const fromDomain = ctx.fromAddress.split('@')[1]?.toLowerCase();
+    if (fromDomain) ours.add(fromDomain);
+    const listText = /identities failed the check[^:]*:\s*(.*)$/is.exec(message)?.[1] ?? '';
+    const failed = listText.split(/[\s,;]+/).map((t) => t.replace(/^["'<(]+|["'>).]+$/g, '').toLowerCase()).filter(Boolean);
+    if (failed.some((id) => ours.has(id))) {
       return new ProviderSuspendedError('ses', { sesError: name, reason: 'sender_identity_not_verified' });
     }
     return new PermanentError('ses', 'ses rejected the message', { sesError: name }, { code: 'permanent', status });
@@ -325,7 +334,7 @@ export function createSesOutbound(config: SesConfig): OutboundMailPort & { verif
         if (!out.MessageId) throw new PermanentError('ses', 'send returned no MessageId');
         return { providerMessageId: out.MessageId };
       } catch (err) {
-        throw mapSesError(err, { fromAddress: msg.fromAddress });
+        throw mapSesError(err, { fromAddress: msg.fromAddress, senderIdentities: [config.platformMailDomain] });
       }
     },
 

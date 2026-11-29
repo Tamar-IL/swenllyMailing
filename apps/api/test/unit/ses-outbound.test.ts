@@ -293,3 +293,26 @@ describe('configuration-set check: no tracking, ever (R20-3)', () => {
     assert.ok(problems.length >= 5, problems.join(' | '));
   });
 });
+
+describe('R21-1 / AS-01: sender identity is whole-element equality, never substring', () => {
+  const rejected = (list: string) => Object.assign(
+    new Error(`Email address is not verified. The following identities failed the check in region EU-CENTRAL-1: ${list}`),
+    { name: 'MessageRejected' });
+  const ctx = { fromAddress: `broadcast@${DOMAIN}`, senderIdentities: [DOMAIN, `bounce.${DOMAIN}`] };
+
+  it('the platform domain identity, a custom MAIL FROM identity, or the From itself on the list is a halt', () => {
+    for (const id of [DOMAIN, `bounce.${DOMAIN}`, `broadcast@${DOMAIN}`, `Broadcast@${DOMAIN.toUpperCase()}.`]) {
+      assert.ok(mapSesError(rejected(`reader@shop.example, ${id}`), ctx) instanceof ProviderSuspendedError, id);
+    }
+  });
+  it('a recipient that merely contains our domain text, in any position, is that recipient\'s refusal', () => {
+    for (const r of [`${DOMAIN}@example.org`, `x@${DOMAIN}.evil.example`, `x@evil${DOMAIN}`, `bounce.${DOMAIN}@example.org`]) {
+      assert.ok(mapSesError(rejected(r), ctx) instanceof PermanentError, r);
+    }
+  });
+  it('the account-level exception names stay halts', () => {
+    for (const name of ['SendingPausedException', 'AccountSuspendedException', 'MailFromDomainNotVerifiedException']) {
+      assert.ok(mapSesError(Object.assign(new Error('x'), { name }), ctx) instanceof ProviderSuspendedError, name);
+    }
+  });
+});

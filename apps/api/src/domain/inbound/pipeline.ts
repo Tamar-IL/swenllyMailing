@@ -382,6 +382,7 @@ export async function dispatch(deps: PipelineDeps, input: DispatchInput): Promis
           tenant, email: from, rawText: body, dmarc: message.auth.dmarc,
           inboundMessageId: message.id, at, pendingTtlDays: ttlDays,
           consentRetentionYears: retentionYears, source: intent.source, operatorRelease,
+          platformMailDomain: config.platformMailDomain,
         });
         return r.kind;
       }

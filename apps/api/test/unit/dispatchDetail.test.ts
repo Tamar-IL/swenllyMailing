@@ -37,6 +37,7 @@ const ALL_DISPATCH_DETAILS: Record<DispatchDetail, true> = {
   activated_single_opt_in: true,
   already_active: true,
   suppressed: true,
+  refused_platform_domain: true,   // R21-1
   // subscribe/confirm.ts (ConfirmOutcome) — 'already_active' and 'suppressed' already listed above
   activated: true,
   clarification_queued: true,
@@ -74,9 +75,9 @@ describe('DispatchDetail (release-UI gap list item 4)', () => {
       `docs/32-api.md §8 is missing these dispatch detail codes (each must appear as \`code\`): ${missing.join(', ')}`);
   });
 
-  it('is a genuinely closed set — exactly 23 distinct codes today, not an open-ended string', () => {
+  it('is a genuinely closed set — exactly 24 distinct codes today, not an open-ended string', () => {
     // Not load-bearing on its own (the Record above is what actually enforces the union), but a
     // guard against someone widening the type back to `string` without touching this file at all.
-    assert.equal(Object.keys(ALL_DISPATCH_DETAILS).length, 23);
+    assert.equal(Object.keys(ALL_DISPATCH_DETAILS).length, 24);
   });
 });

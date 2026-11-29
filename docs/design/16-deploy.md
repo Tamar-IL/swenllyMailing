@@ -543,6 +543,12 @@ CI (`.github/workflows/ci.yml`): `deploy-config` (everything about these files p
   recorded as an accepted risk, not a finding closed.
 * **IPv6 stays off** (no `AAAA`) until Docker preserves the source address for it, otherwise the per-IP throttle (§6) sees one client.
 * **Mailgun region** is `MAILGUN_BASE_URL` (US default; EU `https://api.eu.mailgun.net/v3`; any other host is refused at boot).
+* **Outbound provider is `PROVIDER_OUTBOUND=brevo|ses` (FD-3, R20).** The example env files keep `brevo` and leave every `SES_*` /
+  `AWS_*` value blank; the founder-run steps, the three DKIM `CNAME`s and the `bounce.<mail subdomain>` MX + SPF rows are in
+  `docs/30-runbook.md` §2b and the DNS table above. Switching is an env change plus a restart, only between broadcasts with the queue
+  drained (R20-8); `BREVO_WEBHOOK_TOKEN` stays set so late Brevo events are still accepted, and `SES_REGION` + `SES_SNS_TOPIC_ARN` stay set
+  so SES events still arrive after a fallback. The SES boot check (`GetConfigurationSet` + event destinations) needs outbound HTTPS to
+  `email.<region>.amazonaws.com` from the `web`/`worker` containers; that is the only new egress.
 
 ### What is and is not verified (same standard as §7)
 

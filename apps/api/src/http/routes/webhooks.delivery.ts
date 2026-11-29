@@ -17,6 +17,16 @@
  *
  * A 404 rather than a 401 on a bad path, for the same reason as the inbound route: an attacker
  * probing for the endpoint learns nothing about whether it exists.
+ *
+ * ROUTED BY PROVIDER (R20-4). `/hooks/delivery/:provider/:secret` dispatches to a registry of every
+ * CONFIGURED outbound adapter, not only the active one: a Brevo complaint that arrives hours after
+ * the switch to SES must still be verified (by Brevo's own check), attributed (the send log is
+ * keyed by provider) and applied. Refusing it with a 401 because Brevo is no longer "the" provider
+ * would drop a consent event. The registry is built in `composition.ts`; this route has no opinion
+ * about which providers exist. `/hooks/delivery/:secret` stays as an alias for `brevo` so the URL
+ * already pasted into Brevo's dashboard keeps working. Each adapter verifies with ITS OWN scheme —
+ * the trust rule applies at every entrance — and a provider with no registered adapter is the same
+ * 404 as a wrong secret.
  */
 import { timingSafeEqual } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -35,7 +45,8 @@ export type DeliveryWebhookDeps = {
   queue: Queue;
   clock: Clock;
   logger: Logger;
-  outboundMail: OutboundMailPort;
+  /** Every configured adapter, keyed by its URL segment (`brevo`, `ses`). */
+  providers: Readonly<Record<string, OutboundMailPort>>;
   pathSecret: string;
 };
 
@@ -46,14 +57,20 @@ function secretMatches(given: string, expected: string): boolean {
 }
 
 export function registerDeliveryWebhook(app: AppServer, deps: DeliveryWebhookDeps): void {
-  app.post('/hooks/delivery/:secret', async (request: FastifyRequest, reply: FastifyReply) => {
+  const handler = (alias: boolean) => async (request: FastifyRequest, reply: FastifyReply) => {
     const requestId = correlationId();
     const log = deps.logger.child({ requestId, route: 'webhooks.delivery' });
     const at = deps.clock.now();
 
-    const { secret } = request.params as { secret: string };
-    if (!secretMatches(secret ?? '', deps.pathSecret)) {
+    const params = request.params as { secret: string; provider?: string };
+    if (!secretMatches(params.secret ?? '', deps.pathSecret)) {
       log.warn('delivery_webhook.path_secret_mismatch');
+      return reply.code(404).send({ error: 'not found' });
+    }
+    const key = alias ? 'brevo' : (params.provider ?? '');
+    const adapter = Object.hasOwn(deps.providers, key) ? deps.providers[key] : undefined;
+    if (!adapter) {
+      log.warn({ provider: key.slice(0, 32) }, 'delivery_webhook.unknown_provider');
       return reply.code(404).send({ error: 'not found' });
     }
 
@@ -64,31 +81,53 @@ export function registerDeliveryWebhook(app: AppServer, deps: DeliveryWebhookDep
       contentType: request.headers['content-type'] ?? null,
     };
 
-    const signature = deps.outboundMail.verifyEventSignature(raw);
+    const signature = await adapter.verifyEventSignature(raw);
     if (!signature.ok) {
+      // Not the sender's fault (a certificate fetch failed): say so, so the provider retries.
+      // Nothing was believed, so there is nothing to audit as an attack.
+      if (signature.reason === 'unavailable') {
+        log.warn({ provider: adapter.provider }, 'delivery_webhook.verification_unavailable');
+        return reply.code(503).send({ error: 'try again' });
+      }
       await deps.db.withSystem(async (tx) => {
         await audit(tx, {
           tenantId: null, action: 'webhook.rejected', decision: 'denied', actorType: 'system',
-          detail: { hook: 'delivery', reason: signature.reason, bytes: rawBody.length },
+          detail: { hook: 'delivery', provider: adapter.provider, reason: signature.reason, bytes: rawBody.length },
         });
         await raiseAnomaly(tx, {
-          tenantId: null, kind: 'webhook.bad_signature', scopeKey: `delivery:${signature.reason}`,
+          tenantId: null, kind: 'webhook.bad_signature', scopeKey: `delivery:${adapter.provider}:${signature.reason}`,
           severity: signature.reason === 'not_configured' ? 'critical' : 'warn',
-          detail: { hook: 'delivery', reason: signature.reason },
+          detail: { hook: 'delivery', provider: adapter.provider, reason: signature.reason },
         }, at);
       });
-      log.warn({ reason: signature.reason }, 'delivery_webhook.rejected');
+      log.warn({ provider: adapter.provider, reason: signature.reason }, 'delivery_webhook.rejected');
       return reply.code(401).send({ error: 'unauthorized' });
+    }
+
+    // A verified control message (SNS SubscriptionConfirmation) is acted on by the adapter, which
+    // owns the host allowlist for the URL it fetches; it carries no delivery events.
+    if (adapter.handleControlMessage) {
+      try {
+        const control = await adapter.handleControlMessage(raw);
+        if (control.handled) {
+          log.info({ provider: adapter.provider }, 'delivery_webhook.control_message');
+          return reply.code(200).send({ ok: true, control: true });
+        }
+      } catch (err) {
+        log.warn({ provider: adapter.provider, err: err instanceof Error ? err.message : String(err) },
+          'delivery_webhook.control_failed');
+        return reply.code(503).send({ error: 'try again' });
+      }
     }
 
     // The adapter drops events it cannot map rather than guessing at them, so an empty result is
     // a legitimate outcome (a batch of `opened` events, say) and not an error.
     let events;
     try {
-      events = deps.outboundMail.parseEvent(raw);
+      events = adapter.parseEvent(raw);
     } catch (err) {
       await deps.db.withSystem((tx) => raiseAnomaly(tx, {
-        tenantId: null, kind: 'webhook.bad_signature', scopeKey: 'delivery:unparseable',
+        tenantId: null, kind: 'webhook.bad_signature', scopeKey: `delivery:${adapter.provider}:unparseable`,
         severity: 'critical', detail: { error: err instanceof Error ? err.message : String(err) },
       }, at));
       log.error({ err: err instanceof Error ? err.message : String(err) }, 'delivery_webhook.unparseable');
@@ -100,11 +139,13 @@ export function registerDeliveryWebhook(app: AppServer, deps: DeliveryWebhookDep
       for (const event of events) {
         // Idempotent on the provider's OWN event id: webhooks retry, and a retried complaint must
         // not become a second complaint. `delivery_events` has the same unique key underneath, so
-        // a duplicate that beats the job-level key still cannot apply twice.
+        // a duplicate that beats the job-level key still cannot apply twice. The provider is part
+        // of the key AND of the payload: the send log and `delivery_events` are keyed by it, so an
+        // event is always resolved against the provider that sent the message.
         const jobId = await deps.queue.enqueue(tx, {
           kind: 'apply_delivery_event',
           payload: {
-            provider: deps.outboundMail.provider,
+            provider: adapter.provider,
             event: {
               providerEventId: event.providerEventId,
               type: event.type,
@@ -114,13 +155,16 @@ export function registerDeliveryWebhook(app: AppServer, deps: DeliveryWebhookDep
               reason: event.reason,
             },
           },
-          idempotencyKey: `delivery_event:${deps.outboundMail.provider}:${event.providerEventId}`,
+          idempotencyKey: `delivery_event:${adapter.provider}:${event.providerEventId}`,
         });
         if (jobId) enqueued++;
       }
     });
 
-    log.info({ received: events.length, enqueued }, 'delivery_webhook.received');
+    log.info({ provider: adapter.provider, received: events.length, enqueued }, 'delivery_webhook.received');
     return reply.code(200).send({ ok: true, received: events.length });
-  });
+  };
+
+  app.post('/hooks/delivery/:secret', handler(true));
+  app.post('/hooks/delivery/:provider/:secret', handler(false));
 }

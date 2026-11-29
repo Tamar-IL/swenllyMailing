@@ -13,6 +13,7 @@ import { systemClock, type Clock } from '../../src/lib/clock.ts';
 import { silentLogger, createLogger } from '../../src/lib/logger.ts';
 import { baseScenario, type ProviderScenario } from '../../src/adapters/fakes/scenarios.ts';
 import type { FakeOutboundMail } from '../../src/adapters/fakes/fakeOutbound.ts';
+import { createFakeSesOutbound, type FakeSesOutbound } from '../../src/adapters/fakes/fakeSesOutbound.ts';
 import type { FakeInboundMail } from '../../src/adapters/fakes/fakeInbound.ts';
 import type { FakePrivateShare } from '../../src/adapters/fakes/fakePrivateShare.ts';
 import { createTestDatabase, url } from './db.ts';
@@ -30,7 +31,10 @@ export type TestApp = {
   config: Config;
   clock: Clock;
   inbound: FakeInboundMail;
+  /** The fake BREVO-shaped provider. Active unless `ses` was requested, then it is the registered fallback. */
   outbound: FakeOutboundMail;
+  /** R20: present when the app was built with `outbound: 'ses'` — then THIS is the active, sending provider. */
+  ses?: FakeSesOutbound;
   privateShare: FakePrivateShare;
   /** Captured log lines, for the tests that assert on redaction. */
   logs: Record<string, unknown>[];
@@ -43,6 +47,14 @@ export type TestAppOptions = {
   clock?: Clock;
   env?: Record<string, string>;
   captureLogs?: boolean;
+  /**
+   * R20: `'ses'` makes the REAL SES adapter (over a fake SES client) the active sender, with the
+   * fake Brevo-shaped provider registered as the fallback — the topology of "PROVIDER_OUTBOUND=ses
+   * with a Brevo token still configured". `PROVIDER_OUTBOUND=ses` itself cannot be set under
+   * NODE_ENV=test (every live mode is refused), so this swaps the built ports instead; everything
+   * downstream of `buildPorts` is the production code path.
+   */
+  outbound?: 'brevo' | 'ses';
 };
 
 export function testEnv(database: string, extra: Record<string, string> = {}): Record<string, string> {
@@ -88,13 +100,20 @@ export async function createTestApp(options: TestAppOptions): Promise<TestApp> {
       ? createLogger({ level: 'debug', sink: (line) => logs.push(line) })
       : silentLogger();
 
-    const ports = buildPorts({ config, clock, scenario });
+    const built = buildPorts({ config, clock, scenario });
+    const fakeBrevo = built.outboundMail as FakeOutboundMail;
+    const ses = options.outbound === 'ses'
+      ? createFakeSesOutbound({ clock, scenario, platformMailDomain: TEST_MAIL_DOMAIN })
+      : null;
+    const ports = ses
+      ? { ...built, outboundMail: ses, outboundProviders: { ses, brevo: fakeBrevo } }
+      : built;
     const app = createApp({ config, db: ctx.db, ports, clock, logger });
 
     return {
       app, db: ctx.db, database: ctx.database, config, clock, logs,
       inbound: ports.inboundMail as FakeInboundMail,
-      outbound: ports.outboundMail as FakeOutboundMail,
+      outbound: fakeBrevo, ...(ses ? { ses } : {}),
       privateShare: ports.privateShare as FakePrivateShare,
       drop: async () => {
         await app.worker.stop();

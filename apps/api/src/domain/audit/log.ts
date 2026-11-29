@@ -122,7 +122,14 @@ export type AuditAction =
   // R16-6: a token was discarded locally WITHOUT a /revoke because a live row (any tenant) still
   // depends on the same Google grant. `detail` carries `{ reason }` only.
   | 'integration.grant_discarded_not_revoked'
-  | 'integration.degradation_cleared_by_operator';
+  | 'integration.degradation_cleared_by_operator'
+  // R20-5 / R20-6 (SES): the provider paused the whole account (a platform halt), and a tenant's own
+  // rolling bounce/complaint rate tripped the breaker. Both are cleared only by an operator, which
+  // leaves the matching `*_cleared` / `*_resumed` row with the operator's typed reason.
+  | 'outbound.provider_suspended'
+  | 'outbound.provider_halt_cleared'
+  | 'outbound.tenant_breaker_tripped'
+  | 'outbound.tenant_resumed';
 
 export type AuditDecision = 'granted' | 'denied' | 'quarantined' | 'dropped' | 'accepted' | 'noop';
 

@@ -72,16 +72,23 @@ export function sendOperatorAlertHandler(deps: {
       detail: { class: payload.class, subject: payload.subject, ...payload.detail },
     }));
 
+    // The email leg runs over the active outbound provider, which is exactly what a provider-wide
+    // pause (R20-5) has disabled: an email failure must not stop the webhook leg from being
+    // enqueued. The failure is re-thrown AFTER the webhook is queued, so the job still retries the
+    // email; the webhook's own idempotency key makes that retry a no-op for the webhook.
+    let emailError: unknown = null;
     if (deps.operatorEmail) {
-      await deps.outboundMail.send({
-        to: deps.operatorEmail,
-        fromName: 'Swenlly Alerts',
-        fromAddress: `no-reply@${deps.platformMailDomain}`,
-        replyTo: `alerts@${deps.platformMailDomain}`,
-        subject: rendered.subject,
-        textBody: rendered.textBody,
-        tag: `alert:${payload.class}`,
-      });
+      try {
+        await deps.outboundMail.send({
+          to: deps.operatorEmail,
+          fromName: 'Swenlly Alerts',
+          fromAddress: `no-reply@${deps.platformMailDomain}`,
+          replyTo: `alerts@${deps.platformMailDomain}`,
+          subject: rendered.subject,
+          textBody: rendered.textBody,
+          tag: `alert:${payload.class}`,
+        });
+      } catch (err) { emailError = err; }
     }
 
     if (deps.webhookConfigured) {
@@ -99,5 +106,6 @@ export function sendOperatorAlertHandler(deps: {
         maxAttempts: 8,
       });
     }
+    if (emailError !== null) throw emailError;
   };
 }

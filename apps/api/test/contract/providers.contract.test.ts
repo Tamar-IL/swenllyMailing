@@ -128,15 +128,15 @@ describe('brevo outbound adapter against the golden event payload', () => {
     contentType: 'application/json',
   });
 
-  it('verifies the shared webhook token', () => {
-    assert.deepEqual(adapter.verifyEventSignature(request()), { ok: true });
+  it('verifies the shared webhook token', async () => {
+    assert.deepEqual(await adapter.verifyEventSignature(request()), { ok: true });
   });
 
-  it('rejects a wrong or missing token', () => {
+  it('rejects a wrong or missing token', async () => {
     const wrong = { ...request(), headers: { 'x-brevo-token': 'nope' } };
-    assert.equal(adapter.verifyEventSignature(wrong).ok, false);
+    assert.equal((await adapter.verifyEventSignature(wrong)).ok, false);
     const missing = { ...request(), headers: {} };
-    assert.deepEqual(adapter.verifyEventSignature(missing), { ok: false, reason: 'missing_fields' });
+    assert.deepEqual(await adapter.verifyEventSignature(missing), { ok: false, reason: 'missing_fields' });
   });
 
   it('maps the documented event names into our closed set', () => {

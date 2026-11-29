@@ -89,7 +89,14 @@ export type AlertClass =
   | 'integration.quota_probe_unavailable'
   // R19-1: one customer account refused >=3 distinct recipients inside 24 h (injected clock). Detail
   // carries `{ count }` only, never an address. Once per (account, window); the account is NOT degraded.
-  | 'integration.drive_sharing_refusals';
+  | 'integration.drive_sharing_refusals'
+  // R20-5 (SES): the provider paused sending for the whole account; every broadcast is halted.
+  // CRITICAL — it needs a human today. Once per window; the operator-alert EMAIL travels over the
+  // very provider that is paused, so `jobs/handlers/sendOperatorAlert.ts` enqueues the webhook
+  // leg even when the email leg fails.
+  | 'outbound.provider_suspended'
+  // R20-6 (SES): one tenant's rolling hard-bounce or complaint rate crossed the breaker.
+  | 'outbound.tenant_breaker';
 
 export type AlertSpec = {
   class: AlertClass;

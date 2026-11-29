@@ -74,6 +74,19 @@ while the Google integration is still being verified.
 | `BREVO_WEBHOOK_TOKEN` | — | yes, if live | Verifies the Brevo delivery-event webhook (shared-secret comparison, not HMAC — see `webhooks.delivery.ts`). |
 | `DELIVERY_WEBHOOK_PATH_SECRET` | `dev-delivery-hook` | **yes — a 32-byte random value; the dev default is rejected in production** | Same shape and same reasoning as `INBOUND_WEBHOOK_PATH_SECRET`, for `/hooks/delivery/<this>`. |
 
+### Amazon SES (outbound, FD-3) — see §2b
+
+`PROVIDER_OUTBOUND=ses` makes SES the sender. The whole group below is required then; with another provider active, `SES_REGION` + `SES_SNS_TOPIC_ARN` alone keep SES delivery events *accepted* (the fallback procedure in §2b).
+
+| Variable | Default | Required in prod? | What breaks if wrong |
+|---|---|---|---|
+| `SES_REGION` | — | yes, if `PROVIDER_OUTBOUND=ses` | Allowlist of real SES regions (`lib/aws.ts`); anything else is refused at boot. The plan is `eu-central-1`. **The one hard-to-reverse choice**: DKIM records, production access and the quota are all per region, and the SNS host we trust (`sns.<region>.amazonaws.com`) is derived from it. |
+| `SES_CONFIGURATION_SET` | — | yes, if ses | Named on every send. **Checked at boot and again every 15 minutes before sends**: OPEN/CLICK on any event destination, a tracking (redirect) domain, VDM engagement metrics, or no enabled SNS destination to our topic carrying BOUNCE and COMPLAINT => the process refuses to start / sends halt (R20-3). |
+| `SES_SNS_TOPIC_ARN` | — | yes, if ses | The one topic whose messages we accept (pinned). Must be an SNS ARN **in `SES_REGION`** (checked at boot). |
+| `SES_MAX_SEND_RATE` | — | yes, if ses | Messages per second AWS allows (sandbox 1, production default 14). Honoured as a minimum spacing between sends in the adapter; the F6 daily pacer has no per-second dimension. |
+| `SES_DAILY_QUOTA` | `200` | no | AWS's daily quota, the provider ceiling for the F6 pacer. **200 is the sandbox figure, deliberately small**: raise it after production access is granted, to the quota AWS actually reports. |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | — | yes, if ses | A least-privilege IAM user (§2b). Read by `config.ts` and handed to the SDK explicitly: the SDK's own environment/profile credential chain is never consulted. |
+
 ### Google Drive (private-share lane)
 
 | Variable | Default | Required in prod? | What breaks if wrong |
@@ -331,6 +344,66 @@ a real DNS zone or a real Mailgun/Brevo account in this environment. Treat every
    `BREVO_WEBHOOK_TOKEN` to match whatever shared-secret mechanism Brevo actually offers — the
    adapter's `verifyEventSignature` implementation has not been checked against a real Brevo
    webhook payload.
+
+### 2b. Amazon SES (outbound; FD-3, R20-1..R20-8)
+
+Decided in `docs/design/13-orchestrator-decisions.md` Round 20 on the Advisor memo `docs/design/19-advisor-ses.md` (read it: cost table, risks, the reasoning behind every choice here). Brevo stays configured as the fallback; nothing was removed.
+
+**Verified here vs live-only.** There is no network to AWS from where this was built. Everything below the line "verified here" was proven against a fake SES client and hand-built SNS payloads; nothing on the right-hand side has been observed from AWS.
+
+| Verified here (against the fake) | Only a live run can verify |
+|---|---|
+| Raw MIME shape: RFC 2047 Hebrew subject and display name, `List-Unsubscribe` (mailto + https) and `List-Unsubscribe-Post`, quoted-printable bodies, base64 attachments, CR/LF header injection refused, 7-bit-clean output | That Gmail/Outlook accept it with `dmarc=pass` and DKIM and SPF **aligned** (inbox placement) |
+| `SendEmail` is called with `Content.Raw`, the configuration set, `FromEmailAddress` on the platform domain, and nothing else (no tags, no list management, no tracking) | That SES honours our `List-Unsubscribe` headers as written in Raw content (the memo's "custom headers" point is from memory) |
+| SNS verification: SignatureVersion 1 and 2, tampered body / signature / timestamp, foreign `TopicArn`, every foreign `SigningCertURL` shape refused **before** any fetch, certificate cached with TTL, an X.509 validity window, SubscriptionConfirmation only for our topic and only to the allowlisted host | The **real SNS payload shapes and signatures** (every fixture is `unverified: true`), the real cert URL path, which SignatureVersion the topic actually signs with |
+| Event parsing for Bounce (Permanent / Transient), Complaint, Delivery, Reject, DeliveryDelay, and the older `notificationType` shape; one event per recipient, id `SNS MessageId:recipient` | That simulator bounce and complaint events arrive and **suppress the address** end to end |
+| Error mapping: throttling, daily quota, SendingPaused / AccountSuspended => platform halt, MessageRejected, auth, 5xx | The real exception names and messages AWS returns (the mapper matches on names and on `/daily|quota/`; both are from the documentation) |
+| Boot refusal (OPEN, CLICK, tracking domain, VDM engagement, no bounce/complaint destination) and the 15-minute re-check before sends | That `GetConfigurationSet` + `GetConfigurationSetEventDestinations` return the fields we read (`TrackingOptions.CustomRedirectDomain`, `VdmOptions.DashboardOptions.EngagementMetrics`, `EventDestinations[].MatchingEventTypes/SnsDestination.TopicArn/Enabled`) |
+| A mid-broadcast pause halts every broadcast, nothing goes `failed` or `dead`, one alert; the per-tenant breaker thresholds, isolation and operator resume | The **actual starting quota** and sending rate; that a real pause arrives as `SendingPausedException`; the feedback-forwarding behaviour (risk 3 in the memo) |
+| A Brevo event is accepted and applied while SES is active; provider routing, secrets and 404s | A real NetFree/Rimon recipient receiving a broadcast and a 15 MB attachment |
+
+**Founder steps for staging** (verbatim from the memo):
+
+1. Create the AWS account with MFA on root. Create an IAM user or role limited to SES.
+2. In `eu-central-1`, create a domain identity for `mg.swenlly.com`, publish the 3 DKIM CNAMEs, set custom MAIL FROM `bounce.mg.swenlly.com` (MX plus SPF). Keep `_dmarc` at `p=none`.
+3. Create the configuration set with **only** Bounce, Complaint, Delivery, Reject and DeliveryDelay events to an SNS topic. Subscribe `https://<APP_HOST>/hooks/delivery/ses/<secret>` and confirm the subscription is "Confirmed".
+4. Enable account-level suppression for BOUNCE and COMPLAINT.
+5. Submit the production-access request as Marketing, using the wording above. Allow up to 96 hours or more.
+6. While still in the sandbox, test with verified seed addresses and the SES mailbox simulator.
+
+Notes the build adds to those steps: set the SNS topic's `SignatureVersion` attribute to `2`; the IAM policy needs `ses:SendEmail` on the identity **and** the configuration set, plus `ses:GetConfigurationSet` and `ses:GetConfigurationSetEventDestinations` on the configuration set (the boot check reads both); step 3 is enforced — the process will not start if the set has no enabled SNS destination to `SES_SNS_TOPIC_ARN` carrying BOUNCE and COMPLAINT, or if any destination carries OPEN or CLICK; never enable VDM engagement metrics or a custom tracking domain on this set. Subscribing the URL in step 3 needs the app running with `SES_REGION` and `SES_SNS_TOPIC_ARN` set (the route confirms the subscription itself, only for that topic and only by fetching a `https://sns.<region>.amazonaws.com/` URL).
+
+**DNS** (also in `deploy/hetzner/README.md`): three `CNAME` records `<token>._domainkey.<mail domain>` -> `<token>.dkim.amazonses.com` (the three tokens are shown in the SES console), `MX 10 feedback-smtp.eu-central-1.amazonses.com` on `bounce.<mail domain>`, and `TXT "v=spf1 include:amazonses.com ~all"` on `bounce.<mail domain>`. The MAIL FROM domain **must** be a subdomain: `<mail domain>`'s own MX belongs to Mailgun (inbound).
+
+**Go-live list (live-only checks; each needs evidence filed before real customers send through SES).**
+
+| # | Check | Evidence |
+|---|---|---|
+| S1 | Gmail and Outlook inbox placement for a broadcast, `dmarc=pass`, DKIM and SPF aligned | headers of two received messages |
+| S2 | A real NetFree/Rimon recipient receives a broadcast **and** a 15 MB attachment | screenshot / filter log |
+| S3 | A real SNS payload for each of Bounce, Complaint, Delivery, Reject, DeliveryDelay (simulator addresses `bounce@`, `complaint@`, `success@`, `suppressionlist@simulator.amazonses.com`), captured and diffed against `apps/api/test/fixtures/providers/ses/`; replace the fixtures, flip `unverified` | the diff |
+| S4 | The simulator bounce and complaint **suppress** the address end to end; the digest / suppression list shows them | suppressions rows |
+| S5 | Which `SignatureVersion` the topic signs with, and the real `SigningCertURL` path (our check requires `https`, host `sns.<region>.amazonaws.com`, path ending `.pem`) | one captured message |
+| S6 | Feedback forwarding: with it still on, do bounce notices go to the Return-Path / Source and reach the Mailgun route as inbound mail? Turn it off once SNS works (risk 3) | inbound quarantine empty of AWS notices |
+| S7 | The actual starting quota and rate; set `SES_DAILY_QUOTA` and `SES_MAX_SEND_RATE` from them | console screenshot |
+| S8 | A paused-account response has the name we map (`SendingPausedException` / `AccountSuspendedException`); if AWS uses another name for a pause, add it to `mapSesError` | the error from a support-assisted test, or AWS docs citation |
+| S9 | The canary: with `CANARY_INTERVAL_MS` > 0 and `PROVIDER_OUTBOUND=ses` the attachment-lane canary mails `success@simulator.amazonses.com` (the default when `CANARY_RECIPIENT_EMAIL` is not set); confirm a `healthy` row and that the simulator mail raised no bounce | `lane_health` row |
+
+**Switching to SES (R20-8).** Only between broadcasts with the queue drained: (1) no broadcast is `sending`/`scheduled`, and `SELECT count(*) FROM jobs WHERE state IN ('queued','running') AND kind='send_broadcast'` is 0; (2) deploy the SES variables with `PROVIDER_OUTBOUND=ses`, **keeping `BREVO_WEBHOOK_TOKEN`** so late Brevo events are still accepted (R20-4); (3) restart; the boot check runs — a refusal prints why and exits 78; (4) confirm `GET /healthz`, send yourself a broadcast. Attribution is per row (the send log is keyed by provider), so old Brevo events and new SES events each resolve against the right provider.
+
+**Falling back to Brevo.** Same preconditions. Set `PROVIDER_OUTBOUND=brevo`, keep `SES_REGION` and `SES_SNS_TOPIC_ARN` (and leave the SNS subscription in place) so SES events for what was already sent keep arriving, restart. An SES halt (below) is keyed by provider, so it does not stop Brevo; clear it before switching back.
+
+**A provider-wide pause (R20-5).** If AWS pauses sending for the account the first broadcast to hit it records a durable halt (`outbound_provider_halts`), puts the unsent recipient back untouched, and raises one critical `outbound.provider_suspended` alert (once per `ALERT_WINDOW_SECONDS`). Every broadcast, every tenant, then waits (re-checking every 15 minutes) and **nothing is failed or dead**. The alert's email leg travels over the paused provider, so **configure `OPERATOR_ALERT_WEBHOOK_URL`** (the webhook leg is queued even when the email fails). Clear it only after AWS has lifted the pause:
+
+    npx tsx scripts/tenant-settings.ts --operator "<you> (<ticket>)" --clear-provider-halt ses --reason "<what AWS said>"
+
+**The per-tenant breaker (R20-6).** A tenant whose rolling 24 h hard-bounce rate exceeds 3% or complaint rate exceeds 0.08% (at least 200 broadcast sends in the window; one complaint trips it below 1,250 sends) is paused: its broadcasts wait, other tenants send, the owner's next digest says so, and one `outbound.tenant_breaker` alert goes to the operator. The tenant cannot clear it (database trigger). Review the list with the owner (stale import? purchased list?), then:
+
+    npx tsx scripts/tenant-settings.ts --operator "<you> (<ticket>)" --resume-outbound <slug> --reason "<what was fixed>"
+
+The breaker measures only from the resume instant on, so the same 24 hours do not re-trip it; held broadcasts continue on their next hourly re-check.
+
+**Known limits.** Daily quota refusals re-probe hourly (SES's window is rolling, not a fixed reset); a `RateLimitedError` still spends the claimed recipient's send attempt (pre-existing behaviour for every provider), so keep `SES_DAILY_QUOTA` at AWS's real number and the F6 cap will stop sends before AWS does. `EmailTags` are not sent: the `tag` on a message is a debugging aid only.
 
 ### Google Drive / Zoho WorkDrive
 

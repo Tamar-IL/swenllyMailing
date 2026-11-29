@@ -59,7 +59,18 @@ async function main(): Promise<void> {
     providers: config.providers, lanes: config.lanes,
   }, 'boot');
 
-  await app.listen();
+  try {
+    await app.listen();
+  } catch (err) {
+    // A failed provider preflight (R20-3) is a configuration refusal, like loadConfig's: say why, exit 78.
+    if (err instanceof ConfigError) {
+      process.stderr.write(`${err.message}\n`);
+      await app.close().catch(() => {});
+      process.exit(78);   // EX_CONFIG
+      return;
+    }
+    throw err;
+  }
 
   const shutdown = (signal: string) => {
     logger.info({ signal }, 'shutdown');

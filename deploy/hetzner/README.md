@@ -92,6 +92,9 @@ IPv6 by default, so every IPv6 client would look like one address to the per-IP 
 |---|---|---|
 | `MX` → Mailgun, priority 10 (two hosts) | inbound mail to `cust-<slug>+…@<mail subdomain>` reaches Mailgun | runbook §2 "Mailgun (inbound routes)" step 1. Copy the exact MX hosts from the Mailgun dashboard for the domain (historically `mxa.mailgun.org` and `mxb.mailgun.org`; US-region hosts shown; the EU region has its own, see Decisions). |
 | SPF `TXT`, DKIM (`CNAME`/`TXT`), `_dmarc` `TXT` | outbound mail from the same subdomain through **Brevo** must authenticate | runbook §2 "Brevo" steps 1-2. Copy the values from Brevo's domain-authentication page; start `_dmarc` at `p=none`. |
+| 3 × `CNAME` `<token>._domainkey.<mail subdomain>` → `<token>.dkim.amazonses.com` | **Amazon SES** Easy DKIM (coexists with Brevo's selector) | runbook §2b. The three tokens are shown in the SES console for the domain identity. |
+| `MX` 10 `feedback-smtp.eu-central-1.amazonses.com` on `bounce.<mail subdomain>` | SES custom MAIL FROM (bounce handling aligned with the From domain) | runbook §2b. **Must be a subdomain**: `<mail subdomain>`'s own MX is Mailgun's (inbound). |
+| `TXT` `"v=spf1 include:amazonses.com ~all"` on `bounce.<mail subdomain>` | SPF for the MAIL FROM subdomain | runbook §2b. Keep `_dmarc` at `p=none`. |
 
 Not specified by the repo, therefore **verify in the dashboards**: Mailgun may also ask for its own SPF/DKIM `TXT`
 before it reports the domain as verified even for receive-only use. A name can carry only **one** SPF record, so if

@@ -103,7 +103,7 @@ export function createBrevoOutbound(config: BrevoConfig): OutboundMailPort {
      * Brevo signs webhooks with a shared token. Compared with `timingSafeEqual` on equal-length
      * buffers, same as the inbound path — a shared secret compared with `===` is a timing oracle.
      */
-    verifyEventSignature(req: RawRequest): SignatureResult {
+    async verifyEventSignature(req: RawRequest): Promise<SignatureResult> {
       if (!config.webhookToken) return { ok: false, reason: 'not_configured' };
       const header = req.headers['x-brevo-token'] ?? req.headers['x-sib-token'];
       const given = Array.isArray(header) ? header[0] : header;

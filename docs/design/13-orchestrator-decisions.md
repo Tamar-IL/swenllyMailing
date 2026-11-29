@@ -479,3 +479,18 @@ Both briefs are framing only; neither is in the build. What the PM settled and w
 - **FT-2** — new invariant **INV-AI-1: the assistant prepares, only the owner commits** (send, activate, add), enforced server-side by permissions, never by the prompt; no auto-approve setting may ever exist; a "send it" typed in chat is never a click. MVP: "draft this broadcast from my bullet points" inside the composer as a labelled diff, no tools, existing lint and send modal are the only way out, global and per-tenant kill switches; no subscriber PII in the MVP. Jobs with nothing to work on yet (replies, segments, automations) are excluded so the assistant is not a back door past PRD non-goals. **Next gate:** advisor (model class, data processing), then eval-engineer's golden set and pass bar before any build.
 
 **New founder questions F11–F21** (full text in the briefs): F11 goal of FT-1 (brand / isolation / inbound address); F12 apex vs subdomain for purchased domains; F13 registrant of record, who pays, renewal failure; F14 `.co.il`/IDN at launch; **F15 domain mandatory or offered** (mandatory reverses the zero-setup lock); F16 assistant pricing; F17 acceptable AI cost per tenant; **F18 may tenant content go to a third-party model provider, and must subscriber data stay out permanently**; F19 language register and who judges; F20 propose vs arm automations; F21 dashboard only or over email (tied to F5).
+
+### Round 20 — SES build merged (`13a8e2b`); closing verification green
+
+Ratified from the engineer's hand-back:
+
+| Decision | Rationale |
+|---|---|
+| **R20-9 Fallback providers are derived from configured credentials, never from a flag.** A Brevo token keeps Brevo's webhook registered while SES is active, and vice versa. | A flag can disagree with the token and either drop a consent event or promise a provider we cannot verify. |
+| **R20-10 The configuration-set preflight reads both `GetConfigurationSet` and `GetConfigurationSetEventDestinations`, refuses VDM engagement metrics and tracking domains, and refuses when no enabled SNS destination to our topic carries BOUNCE and COMPLAINT.** It runs at boot and before sends (15-minute trust); a set that turns unsafe at runtime is a halt, not per-recipient failures. | The memo's single call could not see event destinations; a missing bounce path is a consent failure. IAM needs the two read actions. |
+| **R20-11 A suspension releases the claimed recipient with no attempt spent and writes a durable halt row (`outbound_provider_halts`); only an operator clears it.** | Time must not lift a halt the provider imposed. |
+| **R20-12 The per-tenant breaker's window restarts at the operator's resume**, so the same history does not re-trip it. | Otherwise a resume is a no-op. |
+| **R20-13 The operator alert's webhook leg is queued before the email leg.** | The email travels over the paused provider; previously the throw starved the webhook and the critical alert reached nobody. Runbook: configure `OPERATOR_ALERT_WEBHOOK_URL`. |
+| **R20-14 `SES_DAILY_QUOTA` (default 200, the sandbox figure) feeds the sender's daily budget;** daily quota exhaustion is `RateLimitedError` with an hourly re-probe. | SES's window is rolling; there is no fixed reset to wait for. |
+
+**Flagged, not fixed:** a non-retryable `AuthError` still burns recipients one by one in `sendBroadcast` (pre-existing); `AC-S2.confirm-concurrency` failed once under a four-way concurrent run and passed clean (watch). **Next gate:** AppSec on the SNS verification, the SubscribeURL fetch and the provider-routed webhook. Live-only verifications are runbook §2b S1–S9.

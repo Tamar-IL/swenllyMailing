@@ -355,3 +355,18 @@ assumptions L1–L6 in runbook §2a. **System state:** core platform + Drive tie
 documented; Hetzner deployment definitions for staging and production merged; the founder's next step
 is the staging first boot (`deploy/hetzner/README.md`, 12-step checklist). Open founder questions
 F1–F10; SES-vs-Brevo is a scheduled adapter round if the founder confirms cost as the motive.
+
+## 2026-11-29 — Amazon SES outbound provider (FD-3) merged. **unit 635 · db 290 · ac 597/597 · web 212 · 56 migrations · typecheck clean · boot-check web+worker green · boot-check-drive green · 0 leaks.**
+Advisor: GO with conditions (85–90% cheaper than Brevo at every volume; deliverability rides on
+domain reputation; the risk is the account-wide pause). Built: raw-MIME adapter over SES v2 with
+Hebrew subjects, `List-Unsubscribe`, attachments, no tracking; SNS webhook with SignatureVersion 1/2,
+certificate host allowlisted to `sns.<region>.amazonaws.com`, TopicArn pinned, SubscribeURL fetched
+only on the allowlisted host; delivery hooks routed by provider so Brevo's late consent events are
+still accepted after the switch; `ProviderSuspendedError` halts all broadcasts via a durable halt row
+and a critical alert, cleared only by an operator; per-tenant breaker at 3% hard bounces / 0.08%
+complaints over 24 h with a 200-send floor, trigger-guarded pause column, operator resume CLI;
+fail-closed configuration-set preflight at boot and before sends; six required-when-live variables in
+the composition sweep; canary defaults to the SES simulator address. 21 controls made to fail once.
+Future tracks FT-1/FT-2 framed (`docs/product/`), founder questions F11–F21. **Process:** the shared
+cluster was found down by the SES engineer (not a container rebuild); it built on a private cluster and
+cleaned up. **Next:** AppSec gate on the SNS webhook; founder's staging switch (runbook §2b).

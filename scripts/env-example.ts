@@ -157,7 +157,7 @@ const ENTRIES: Entry[] = [
   { key: 'UPLOAD_MAX_FILES_PER_TENANT', comment: 'file COUNT ceiling, independent of bytes — before POST /api/files answers 409' },
 
   { key: 'CANARY_INTERVAL_MS', section: 'delivery-lane canary (S-6 critic / advisor memo §5)', comment: 'default 0 = DISABLED, deliberately — unlike the purges, a canary has real side effects; an operator must opt in' },
-  { key: 'CANARY_RECIPIENT_EMAIL', comment: 'where the private-share/attachment canaries address their probe — MUST be a real monitored inbox outside development' },
+  { key: 'CANARY_RECIPIENT_EMAIL', comment: 'where the private-share/attachment canaries address their probe — MUST be a real monitored inbox outside development; with PROVIDER_OUTBOUND=ses and this left at its default the canary mails the SES mailbox simulator (success@simulator.amazonses.com), which counts toward no bounce/complaint metric' },
   { key: 'CANARY_FETCH_PROXY_URL', comment: 'blank/unset = fetch the public-link canary URL directly; set = represents a filtered-egress path (docs/30-runbook.md)' },
   { key: 'CANARY_THROUGHPUT_FLOOR_KBPS', comment: 'research/06 §7.2\'s filtered-lane floor; a fetch slower than this fails the canary' },
   { key: 'CANARY_FETCH_ALLOWED_HOSTS', comment: 'RT3-10 SSRF hardening — comma-separated host allowlist for the canary\'s outbound fetch; default the Zoho/Drive public hosts' },

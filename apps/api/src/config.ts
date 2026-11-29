@@ -39,6 +39,8 @@ const int = (dflt: number, min = 1) =>
 
 const nonEmpty = z.string().trim().min(1);
 
+const CANARY_DEFAULT_RECIPIENT = 'canary@swenlly.invalid';
+
 /** `KEY=` in an env file is the empty string; for an optional variable that means ABSENT. */
 const blankAsUndefined = <T extends z.ZodTypeAny>(inner: T) =>
   z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), inner);
@@ -420,7 +422,7 @@ export const envSchema = z.object({
    * scheduling mechanism (identical window-key scheme to the purges, independent clock/switch).
    */
   CANARY_INTERVAL_MS: int(0, 0),
-  CANARY_RECIPIENT_EMAIL: z.string().trim().email().default('canary@swenlly.invalid'),
+  CANARY_RECIPIENT_EMAIL: z.string().trim().email().default(CANARY_DEFAULT_RECIPIENT),
   /**
    * Advisor memo §5: "the canary catches [a silent host change] only if it uses a freshly
    * generated link every run — never a cached one," fetched "from an egress path actually
@@ -645,6 +647,16 @@ function productionWarnings(e: Env): string[] {
   }
   return warnings;
 }
+
+/**
+ * The attachment-lane canary sends a real message through the ACTIVE outbound provider. To a
+ * `.invalid` address that is a hard bounce on every run, and on SES a bounce counts against the
+ * account's 5% / 10% review lines. The SES mailbox simulator accepts the message, counts toward
+ * neither bounce nor complaint metrics, and exercises the same send path (Raw MIME, configuration
+ * set, attachment). So when SES is active and the operator did not name a recipient, the canary
+ * goes to the simulator. An explicit `CANARY_RECIPIENT_EMAIL` always wins.
+ */
+export const SES_SIMULATOR_SUCCESS = 'success@simulator.amazonses.com';
 
 /** Which env vars a live provider mode cannot start without. Rule 1, as data. */
 export const LIVE_CREDENTIALS: Record<string, { when: (e: Env) => boolean; require: (keyof Env)[] }> = {
@@ -1119,7 +1131,8 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
     delivery: { webhookPathSecret: e.DELIVERY_WEBHOOK_PATH_SECRET },
     canary: {
       intervalMs: e.CANARY_INTERVAL_MS,
-      recipientEmail: e.CANARY_RECIPIENT_EMAIL,
+      recipientEmail: e.PROVIDER_OUTBOUND === 'ses' && e.CANARY_RECIPIENT_EMAIL === CANARY_DEFAULT_RECIPIENT
+        ? SES_SIMULATOR_SUCCESS : e.CANARY_RECIPIENT_EMAIL,
       fetchProxyUrl: orNull(e.CANARY_FETCH_PROXY_URL),
       throughputFloorKBps: e.CANARY_THROUGHPUT_FLOOR_KBPS,
       fetchAllowedHosts: Object.freeze(

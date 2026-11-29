@@ -161,6 +161,7 @@ export function createApp(options: CreateAppOptions): App {
     }),
     apply_delivery_event: applyDeliveryEventHandler({
       db, clock, logger, bounceSuppressionDays: config.broadcast.bounceSuppressionDays,
+      queue, alertWindowSeconds: config.alerts.windowSeconds,
     }),
     // Platform-to-owner mail: the link-free reset and reply-to verification codes (Phase 3).
     send_dashboard_mail: sendDashboardMailHandler({
@@ -285,6 +286,7 @@ export function createApp(options: CreateAppOptions): App {
     db, queue, clock, logger,
     providers: ports.outboundProviders,
     pathSecret: config.delivery.webhookPathSecret,
+    alertWindowSeconds: config.alerts.windowSeconds,
   });
   registerOneClickUnsubscribe(http, { db, queue, clock, logger });
 

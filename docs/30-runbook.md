@@ -85,7 +85,7 @@ while the Google integration is still being verified.
 | `SES_SNS_TOPIC_ARN` | — | yes, if ses | The one topic whose messages we accept (pinned). Must be an SNS ARN **in `SES_REGION`** (checked at boot). |
 | `SES_MAX_SEND_RATE` | — | yes, if ses | Messages per second AWS allows (sandbox 1, production default 14). Honoured as a minimum spacing between sends in the adapter; the F6 daily pacer has no per-second dimension. |
 | `SES_DAILY_QUOTA` | `200` | no | AWS's daily quota, the provider ceiling for the F6 pacer. **200 is the sandbox figure, deliberately small**: raise it after production access is granted, to the quota AWS actually reports. |
-| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | — | yes, if ses | A least-privilege IAM user (§2b). Read by `config.ts` and handed to the SDK explicitly: the SDK's own environment/profile credential chain is never consulted. |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | — | yes, if ses | A least-privilege IAM user (§2b). Read by `config.ts` and handed to the SDK explicitly: the SDK's own credential chain is never consulted, and the endpoint is pinned to `https://email.<SES_REGION>.amazonaws.com` (R21-3: ambient `AWS_ENDPOINT_URL*` variables do not redirect SES calls). |
 
 ### Google Drive (private-share lane)
 
@@ -370,6 +370,36 @@ Decided in `docs/design/13-orchestrator-decisions.md` Round 20 on the Advisor me
 4. Enable account-level suppression for BOUNCE and COMPLAINT.
 5. Submit the production-access request as Marketing, using the wording above. Allow up to 96 hours or more.
 6. While still in the sandbox, test with verified seed addresses and the SES mailbox simulator.
+
+**Required founder step 3a (R21-2, AS-02): lock the SNS topic's publish policy.** SNS signature verification proves "AWS SNS signed this for our topic", not "SES sent it". Anyone who may `sns:Publish` to the topic can mint a validly signed Notification, so the topic's access policy must allow `SNS:Publish` **only** to `ses.amazonaws.com`, **only** for our own account. Never use the console's "Everybody" template. Replace `<REGION>`, `<ACCOUNT_ID>` and `<TOPIC>`, then set it as the topic's access policy (SNS console > the topic > Edit > Access policy, or `aws sns set-topic-attributes --attribute-name Policy`). Keep the owner statement so you can still manage the topic:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AllowSesPublishFromOurAccountOnly",
+      "Effect": "Allow",
+      "Principal": { "Service": "ses.amazonaws.com" },
+      "Action": "SNS:Publish",
+      "Resource": "arn:aws:sns:<REGION>:<ACCOUNT_ID>:<TOPIC>",
+      "Condition": {
+        "StringEquals": { "aws:SourceAccount": "<ACCOUNT_ID>" },
+        "StringLike": { "aws:SourceArn": "arn:aws:ses:<REGION>:<ACCOUNT_ID>:*" }
+      }
+    },
+    {
+      "Sid": "OwnerManagesTopic",
+      "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::<ACCOUNT_ID>:root" },
+      "Action": ["SNS:GetTopicAttributes", "SNS:SetTopicAttributes", "SNS:AddPermission", "SNS:RemovePermission", "SNS:DeleteTopic", "SNS:Subscribe", "SNS:ListSubscriptionsByTopic"],
+      "Resource": "arn:aws:sns:<REGION>:<ACCOUNT_ID>:<TOPIC>"
+    }
+  ]
+}
+```
+
+The code backs this up (events naming a message id we never issued are `unmatched`, counted, and alert as `delivery.unmatched_event`) but cannot replace it: this policy is the control that keeps a foreign publisher out. It cannot be checked from the app (the IAM policy below deliberately has no `sns:GetTopicAttributes`), so it is a go-live checklist item: re-read the policy in the console after saving it.
 
 Notes the build adds to those steps: set the SNS topic's `SignatureVersion` attribute to `2`; the IAM policy needs `ses:SendEmail` on the identity **and** the configuration set, plus `ses:GetConfigurationSet` and `ses:GetConfigurationSetEventDestinations` on the configuration set (the boot check reads both); step 3 is enforced — the process will not start if the set has no enabled SNS destination to `SES_SNS_TOPIC_ARN` carrying BOUNCE and COMPLAINT, or if any destination carries OPEN or CLICK; never enable VDM engagement metrics or a custom tracking domain on this set. Subscribing the URL in step 3 needs the app running with `SES_REGION` and `SES_SNS_TOPIC_ARN` set (the route confirms the subscription itself, only for that topic and only by fetching a `https://sns.<region>.amazonaws.com/` URL).
 

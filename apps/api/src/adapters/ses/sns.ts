@@ -49,9 +49,20 @@ export function isAllowedSnsUrl(raw: unknown, region: string, opts: { pemPath?: 
   if (u.username !== '' || u.password !== '') return false;
   if (u.port !== '' && u.port !== '443') return false;
   if (u.hostname !== snsHost(region)) return false;
+  // R21-5 (AS-05): a real SNS certificate URL is a bare path. A query or fragment would make one
+  // certificate many cache keys (one unauthenticated AWS fetch per request, and the genuine entry
+  // evicted). `?` / `#` are checked on the raw string too because `new URL` normalises a lone
+  // trailing `?` or `#` to an empty `search` / `hash`. A SubscribeURL, by contrast, legitimately
+  // carries `?Action=ConfirmSubscription&...`, so only the certificate form forbids a query; a
+  // fragment is never meaningful to either.
+  if (u.hash !== '' || raw.includes('#')) return false;
+  if (opts.pemPath && (u.search !== '' || raw.includes('?'))) return false;
   if (opts.pemPath && !u.pathname.endsWith('.pem')) return false;
   return true;
 }
+
+/** The normalised form of an ALREADY-ALLOWLISTED URL: what is fetched and what the cache is keyed by. */
+export const normalizedSnsUrl = (raw: string): string => new URL(raw).href;
 
 export type SnsMessage = {
   Type: 'Notification' | 'SubscriptionConfirmation' | 'UnsubscribeConfirmation';
@@ -160,7 +171,7 @@ export function createSnsVerifier(opts: SnsVerifierOptions): SnsVerifier {
       }
 
       let key: KeyObject | null;
-      try { key = await certKey(m.SigningCertURL); } catch { return { ok: false, reason: 'unavailable' }; }
+      try { key = await certKey(normalizedSnsUrl(m.SigningCertURL)); } catch { return { ok: false, reason: 'unavailable' }; }
       if (!key) return { ok: false, reason: 'malformed' };
 
       let sig: Buffer;
@@ -182,7 +193,7 @@ export function createSnsVerifier(opts: SnsVerifierOptions): SnsVerifier {
       if (m.TopicArn !== opts.topicArn || !isAllowedSnsUrl(m.SubscribeURL, opts.region)) {
         return { handled: true, action: 'ignored' };
       }
-      await opts.confirmSubscription(m.SubscribeURL!);
+      await opts.confirmSubscription(normalizedSnsUrl(m.SubscribeURL!));
       return { handled: true, action: 'confirmed' };
     },
   };

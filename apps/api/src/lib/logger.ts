@@ -44,6 +44,12 @@ const REDACTED_FIELDS = [
   // R18-5 / H5: OAuth credentials. Neither the Drive connect path nor the adapters log these today;
   // the entry is the guard for the day one does.
   'accessToken', 'refreshToken', 'access_token', 'refresh_token', 'id_token',
+  // R21-4 / AS-04: AWS credentials, in the env-var spelling (a logged slice of the environment) and the
+  // SDK's own field names (a logged client config or credentials object).
+  'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN',
+  'accessKeyId', 'secretAccessKey', 'sessionToken',
+  // The names `config.outbound` carries them under (`awsAccessKeyId` / `awsSecretAccessKey`).
+  'awsAccessKeyId', 'awsSecretAccessKey',
 ];
 
 const redactPaths = [

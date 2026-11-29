@@ -21,3 +21,23 @@ describe('R18-5: OAuth credential keys are redacted', () => {
     });
   }
 });
+
+/** R21-4 / AS-04: AWS credentials, in every spelling the codebase and the SDK use. */
+const AWS_KEYS = [
+  'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN',
+  'accessKeyId', 'secretAccessKey', 'sessionToken', 'awsAccessKeyId', 'awsSecretAccessKey',
+] as const;
+
+describe('R21-4: AWS credential keys are redacted and the marker is present', () => {
+  for (const key of AWS_KEYS) {
+    it(`${key}: root, nested and doubly nested`, () => {
+      const lines: Record<string, unknown>[] = [];
+      const log = createLogger({ level: 'info', sink: (l) => lines.push(l) });
+      const secret = `SECRET-VALUE-FOR-${key}`;
+      log.info({ [key]: secret, config: { [key]: secret }, a: { b: { [key]: secret } } }, 'aws.test');
+      const line = JSON.stringify(lines[0]);
+      assert.ok(!line.includes(secret), `${key} reached the log sink: ${line}`);
+      assert.match(line, /\[redacted\]/);
+    });
+  }
+});

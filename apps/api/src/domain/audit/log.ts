@@ -33,6 +33,7 @@ export type AuditAction =
   | 'subscribe.already_active'
   | 'subscribe.already_active_ack_sent'   // B4: the reply that makes the decision above visible
   | 'subscribe.suppressed'
+  | 'subscribe.refused_platform_domain'   // R21-1: an address on our own mail domain is never a subscriber
   | 'subscribe.confirmation_sent'
   | 'subscribe.confirmed'
   | 'subscribe.clarification_sent'

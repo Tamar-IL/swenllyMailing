@@ -293,3 +293,46 @@ describe('configuration-set check: no tracking, ever (R20-3)', () => {
     assert.ok(problems.length >= 5, problems.join(' | '));
   });
 });
+
+describe('R21-1 / AS-01: sender identity is whole-element equality, never substring', () => {
+  const rejected = (list: string) => Object.assign(
+    new Error(`Email address is not verified. The following identities failed the check in region EU-CENTRAL-1: ${list}`),
+    { name: 'MessageRejected' });
+  const ctx = { fromAddress: `broadcast@${DOMAIN}`, senderIdentities: [DOMAIN, `bounce.${DOMAIN}`] };
+
+  it('the platform domain identity, a custom MAIL FROM identity, or the From itself on the list is a halt', () => {
+    for (const id of [DOMAIN, `bounce.${DOMAIN}`, `broadcast@${DOMAIN}`, `Broadcast@${DOMAIN.toUpperCase()}.`]) {
+      assert.ok(mapSesError(rejected(`reader@shop.example, ${id}`), ctx) instanceof ProviderSuspendedError, id);
+    }
+  });
+  it('a recipient that merely contains our domain text, in any position, is that recipient\'s refusal', () => {
+    for (const r of [`${DOMAIN}@example.org`, `x@${DOMAIN}.evil.example`, `x@evil${DOMAIN}`, `bounce.${DOMAIN}@example.org`]) {
+      assert.ok(mapSesError(rejected(r), ctx) instanceof PermanentError, r);
+    }
+  });
+  it('the account-level exception names stay halts', () => {
+    for (const name of ['SendingPausedException', 'AccountSuspendedException', 'MailFromDomainNotVerifiedException']) {
+      assert.ok(mapSesError(Object.assign(new Error('x'), { name }), ctx) instanceof ProviderSuspendedError, name);
+    }
+  });
+});
+
+describe('R21-3 / AS-03: the SES endpoint is pinned', () => {
+  it('the client resolves to the regional SES host, with FIPS and dual-stack off, even with AWS_ENDPOINT_URL* set', async () => {
+    const { createSesClient } = await import('../../src/adapters/ses/outbound.ts');
+    const prior = { a: process.env['AWS_ENDPOINT_URL'], b: process.env['AWS_ENDPOINT_URL_SESV2'], c: process.env['AWS_USE_FIPS_ENDPOINT'] };
+    process.env['AWS_ENDPOINT_URL'] = 'http://127.0.0.1:1'; process.env['AWS_ENDPOINT_URL_SESV2'] = 'http://127.0.0.1:2';
+    process.env['AWS_USE_FIPS_ENDPOINT'] = 'true';
+    try {
+      const c = createSesClient({ region: 'eu-central-1', accessKeyId: 'AKIAEXAMPLEEXAMPLE00', secretAccessKey: 'x' }) as unknown as {
+        config: { endpoint: () => Promise<{ protocol: string; hostname: string; port?: number }>; useFipsEndpoint: () => Promise<boolean> } };
+      const ep = await c.config.endpoint();
+      assert.equal(`${ep.protocol}//${ep.hostname}`, 'https://email.eu-central-1.amazonaws.com');
+      assert.equal(await c.config.useFipsEndpoint(), false);
+    } finally {
+      for (const [k, v] of [['AWS_ENDPOINT_URL', prior.a], ['AWS_ENDPOINT_URL_SESV2', prior.b], ['AWS_USE_FIPS_ENDPOINT', prior.c]] as const) {
+        if (v === undefined) delete process.env[k]; else process.env[k] = v;
+      }
+    }
+  });
+});

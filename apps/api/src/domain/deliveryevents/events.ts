@@ -16,10 +16,16 @@
  *
  * THE ONE FALLBACK, and why it is bounded. Not every provider event carries a message id — the
  * golden Brevo fixture's `spam` event does not, and a complaint is the event we least want to
- * drop (A7: shared sending reputation). So an event with no message id is resolved by ADDRESS,
+ * drop (A7: shared sending reputation). So an event with NO message id AT ALL is resolved by ADDRESS,
  * and only when every send we have ever made to that address belongs to ONE tenant. Two tenants
  * ⇒ we cannot attribute it, and we raise an anomaly instead of guessing. The failure direction of
  * the fallback is "stop sending to someone", which is the safe one.
+ *
+ * R21-2 (AS-02): an event that NAMES a message id we never issued is NOT that case. It is `unmatched`
+ * (reason `unknown_message_id`) and never falls through to the address: SNS signing proves AWS signed
+ * the message, not that SES sent it, so a foreign or invented id is exactly what a forged event
+ * looks like. The only legitimate source of an unknown id is a webhook racing `recordSend`, which a
+ * retry resolves; the handler counts these and alerts when they pile up.
  */
 import type { Tx } from '../../db/pool.ts';
 import type { DeliveryEvent } from '../../ports/types.ts';
@@ -39,7 +45,7 @@ export type SendAttribution = {
 
 export type ResolutionOutcome =
   | { kind: 'resolved'; attribution: SendAttribution }
-  | { kind: 'unmatched' }
+  | { kind: 'unmatched'; /** `unknown_message_id`: the event named an id we never issued (R21-2). */ reason?: 'unknown_message_id' }
   | { kind: 'ambiguous'; tenantCount: number };
 
 /**
@@ -68,6 +74,8 @@ export async function resolveAttribution(
         },
       };
     }
+    // R21-2: a named-but-unknown id never reaches the address fallback.
+    return { kind: 'unmatched', reason: 'unknown_message_id' };
   }
 
   if (!event.email) return { kind: 'unmatched' };

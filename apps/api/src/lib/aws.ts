@@ -21,3 +21,10 @@ export function parseSnsTopicArn(arn: string): { region: string; accountId: stri
 
 /** The one host SNS certificates and confirmation URLs may come from, for a region. */
 export const snsHost = (region: string): string => `sns.${region}.amazonaws.com`;
+
+/**
+ * The one SES API endpoint for a region (R21-3 / AS-03). Passed to the SDK EXPLICITLY: the SDK
+ * otherwise reads `AWS_ENDPOINT_URL` / `AWS_ENDPOINT_URL_SESV2` and the shared config file's
+ * `endpoint_url`, which would send raw MIME and the SigV4 header to a host the environment chose.
+ */
+export const sesEndpoint = (region: string): string => `https://email.${region}.amazonaws.com`;

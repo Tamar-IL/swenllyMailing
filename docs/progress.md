@@ -370,3 +370,15 @@ the composition sweep; canary defaults to the SES simulator address. 21 controls
 Future tracks FT-1/FT-2 framed (`docs/product/`), founder questions F11–F21. **Process:** the shared
 cluster was found down by the SES engineer (not a container rebuild); it built on a private cluster and
 cleaned up. **Next:** AppSec gate on the SNS webhook; founder's staging switch (runbook §2b).
+
+## 2026-11-29 — AppSec gate on SES (two Mediums beside the three held surfaces) and fix round 8 merged. **SES track closed on the engineering side.** Closing verification: **unit 664 · db 290 · ac 607/607 · web 212 · 56 migrations · typecheck clean · boot-check web+worker green · boot-check-drive green · 0 leaks.**
+AS-01: a recipient address containing the platform domain could trip the "sender identity unverified"
+halt for every tenant — identity match is now whole-element equality, and platform-domain subscribers
+are refused and audited. AS-02: a signed SNS event naming a message we never issued fell back to
+address resolution, so any AWS account could suppress an address we mailed — now `unmatched`, counted,
+alerted at five per window; the runbook gains the required SNS topic policy restricting `Publish` to
+SES. AS-03: `AWS_ENDPOINT_URL*` could redirect SES calls — endpoint pinned. AS-04 redaction of AWS
+credential names. AS-05 cert URL query/fragment refused and cache keyed by normalised href. R21-6:
+sustained cert-fetch failure pages. **Next for the founder:** AWS account, identity + DKIM + bounce
+subdomain, configuration set with five event types, SNS topic + policy, suppression, production
+access; then the staging switch per runbook §2b.

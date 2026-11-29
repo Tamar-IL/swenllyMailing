@@ -505,3 +505,13 @@ Ratified from the engineer's hand-back:
 | **AS-04 (Low)** | No AWS credential field names in the redaction list. | **R21-4** Added, with the existing redaction test extended. |
 | **AS-05 (Low)** | `SigningCertURL` with `?query`/`#fragment` passes the host check; the cache keys on the raw string, so a secret-holder can force one AWS fetch per request and evict the real cert. | **R21-5** Require empty `search` and `hash`; fetch and cache by the normalised `href`. |
 | **Observations** | SignatureVersion 1 accepted; cert-fetch failure is a silent 503; the memo names `ses:SendRawEmail` where the correct action is `ses:SendEmail`. | **R21-6** Alert once per window on sustained cert-fetch failure (`outbound.sns_cert_unavailable`) so complaints are not dropped silently; **erratum** recorded here against the memo: IAM action is `ses:SendEmail` (the runbook is right). SignatureVersion 1 stays accepted until the live capture (S5) shows the topic signs with 2, then it is refused. |
+
+### Round 21 — closure (fix round 8 merged at `90bf754`; SES track closed on the engineering side)
+
+| Decision | Rationale |
+|---|---|
+| **R21-5a `SubscribeURL` keeps its query string; only a fragment is refused.** The empty-query rule applies to `SigningCertURL` only. | Real confirmation URLs carry `?Action=ConfirmSubscription&…`; the cert URL never needs one. Both fetch and cache by the normalised `href`. |
+| **R21-2a Unknown-id events alert at a fixed threshold of 5 per window** (exported constant, not config). | A knob here is a way to silence a forgery signal; the number is small enough to page on a real campaign of forged events and large enough to ignore a stray one. |
+| **R21-1a Subscribers on the platform mail domain or any subdomain of it are refused at subscribe time** (`refused_platform_domain`, audited). | Such addresses can only be ours; accepting them is the path by which a recipient could be mistaken for a sender identity. |
+
+**SES track, engineering side: closed.** Advisor GO with conditions → build (21 controls made to fail) → AppSec gate (three target surfaces held; five findings) → fix round 8 (all closed, each made to fail once). What only AWS can settle is runbook §2b S1–S9 plus the new required topic policy step. The switch itself is the founder's, between broadcasts with the queue drained.

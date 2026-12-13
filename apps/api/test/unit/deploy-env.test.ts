@@ -67,7 +67,9 @@ describe('deploy env examples vs config.ts', () => {
       for (const [k, v] of Object.entries(app)) {
         if (v !== 'replace-me') { filled[k] = v; continue; }
         filled[k] = (GENERATED_SECRET_KEYS as readonly string[]).includes(k)
-          ? (k === 'TOKEN_KEK' ? randomBytes(32).toString('base64') : randomBytes(32).toString('hex'))
+          ? (k === 'TOKEN_KEK' ? randomBytes(32).toString('base64')
+            : k === 'CONTACT_HMAC_KEYS' ? JSON.stringify({ k1: randomBytes(32).toString('base64') })
+            : randomBytes(32).toString('hex'))
           : `real-${k.toLowerCase()}`;
       }
       // URLs carry the placeholder password; give them a real-shaped one.

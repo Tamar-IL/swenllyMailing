@@ -34,6 +34,9 @@ fill "$APP_ENV_FILE" SESSION_SECRET                 "$(hex 32)"
 fill "$APP_ENV_FILE" INBOUND_WEBHOOK_PATH_SECRET    "$(hex 32)"
 fill "$APP_ENV_FILE" DELIVERY_WEBHOOK_PATH_SECRET   "$(hex 32)"
 fill "$APP_ENV_FILE" TOKEN_KEK                      "$(openssl rand -base64 32)"
+# FT-2: the contact HMAC key set (re-invite tombstones, platform block list). Generated ONCE; rotating
+# it is a deliberate operator act (config.ts refuses a key set that drops a key id still in use).
+fill "$APP_ENV_FILE" CONTACT_HMAC_KEYS              "{\"k1\":\"$(openssl rand -base64 32)\"}"
 
 # Database passwords: hex => alphanumeric => safe in a URL and in the SQL first-boot.sh builds.
 fill "$COMPOSE_ENV_FILE" POSTGRES_PASSWORD   "$(hex 24)"

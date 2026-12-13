@@ -37,7 +37,38 @@ const int = (dflt: number, min = 1) =>
     return n;
   });
 
+/** A decimal percentage (`0.3`), which `int` cannot carry (the import objection threshold). */
+const pct = (dflt: number) =>
+  z.union([z.number(), z.string()]).default(dflt).transform((v, ctx) => {
+    const n = typeof v === 'number' ? v : Number(v.trim());
+    if (!Number.isFinite(n) || n <= 0 || n > 100) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `expected a percentage in (0, 100], got ${JSON.stringify(v)}` });
+      return z.NEVER;
+    }
+    return n;
+  });
+
+/** Optional boolean: blank/absent stays `undefined` so the caller can apply an env-dependent default. */
+const optionalBool = z.preprocess(
+  (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+  z.union([z.boolean(), z.string()]).optional().transform((v, ctx) => {
+    if (v === undefined || typeof v === 'boolean') return v;
+    const s = v.trim().toLowerCase();
+    if (['1', 'true', 'yes', 'on'].includes(s)) return true;
+    if (['0', 'false', 'no', 'off'].includes(s)) return false;
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: `expected a boolean, got ${JSON.stringify(v)}` });
+    return z.NEVER;
+  }),
+);
+
 const nonEmpty = z.string().trim().min(1);
+
+/**
+ * FT-2 Phase 1a: the development/test default HMAC key set (`lib/contactHmac.ts`). Never a secret,
+ * and REFUSED on a live deployment (`crossFieldChecks`): a tombstone keyed by a published key proves
+ * nothing, and re-invite suppression must not silently rest on it.
+ */
+export const DEV_CONTACT_HMAC_KEYS = '{"dev1":"ZGV2ZWxvcG1lbnQtY29udGFjdC1obWFjLWtleS0wMDE="}';
 
 const CANARY_DEFAULT_RECIPIENT = 'canary@swenlly.invalid';
 
@@ -492,6 +523,39 @@ export const envSchema = z.object({
   /** The alert dedupe window (S-3's "no alert storms"): one alert per (class, tenant, window) —
    *  see `domain/alerts/alerts.ts`'s reuse of migration 0100's `window-*` idempotency pattern. */
   ALERT_WINDOW_SECONDS: int(3600),
+
+  // ---- FT-2 Phase 1a: the import pipeline (docs/design/20-ft2-architecture.md §2.2, §2.7, §8). ----
+  /** Blank = the safe default for the environment: OFF in production until counsel answers the
+   *  first-contact question (decision O15 / founder F-D), ON in development and test. */
+  IMPORT_COMMIT_ENABLED: optionalBool,
+  /** XLSX is Phase 1b and AppSec-gated separately; nothing reads this until it ships. */
+  IMPORT_XLSX_ENABLED: bool(false),
+  IMPORT_MAX_BYTES_CSV: int(5_000_000),
+  IMPORT_MAX_BYTES_XLSX: int(10_000_000),
+  IMPORT_MAX_ROWS: int(50_000),
+  IMPORT_MAX_COLUMNS: int(50),
+  IMPORT_MAX_CELL_CHARS: int(1_000),
+  IMPORT_PARSE_TIMEOUT_MS: int(20_000),
+  IMPORT_MAX_STAGED_PER_TENANT: int(3),
+  /** Staged rows not yet reviewed (M12: the stricter 72 h). */
+  IMPORT_STAGED_TTL_HOURS: int(72),
+  /** A reviewed-and-held (`ready`) list: deleted this many days after the owner's save, with notice. */
+  IMPORT_READY_TTL_DAYS: int(30),
+  IMPORT_INVITES_PER_TENANT_PER_DAY: int(200),
+  IMPORT_FIRST_WAVE_MAX: int(100),
+  IMPORT_FIRST_WAVE_PCT: int(10),
+  IMPORT_WAVE_HOLD_HOURS: int(24),
+  IMPORT_BREAKER_BOUNCE_PCT: pct(3),
+  IMPORT_BREAKER_BOUNCE_MIN_SENT: int(30),
+  IMPORT_BREAKER_OBJECTION_PCT: pct(0.3),
+  IMPORT_BREAKER_OBJECTION_MIN_EVENTS: int(3),
+  IMPORT_LOW_CONFIRM_FLAG_PCT: int(20),
+  IMPORT_ROLE_LOCALPARTS: z.string().default(
+    'info,admin,noreply,no-reply,postmaster,abuse,webmaster,hostmaster,sales,support,office,billing,mailer-daemon'),
+  GROUP_RESERVED_WORDS: z.string().default('כל,כולם,הכל,all,everyone,כל הנרשמים'),
+  /** JSON `{keyId: base64key}` for the contact HMAC (tombstones, platform block list). */
+  CONTACT_HMAC_KEYS: z.string().default(DEV_CONTACT_HMAC_KEYS),
+  CONTACT_HMAC_CURRENT_KEY_ID: z.string().default('dev1'),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -632,6 +696,22 @@ export type Config = Readonly<{
      *  schema comment. Unread by anything until trust-safety wires the stage ①.5 call site. */
     preauthVolumeThreshold: number;
     windowSeconds: number;
+  };
+  /** FT-2 Phase 1a — see the schema comments above. */
+  imports: {
+    commitEnabled: boolean;
+    xlsxEnabled: boolean;
+    maxBytesCsv: number; maxBytesXlsx: number; maxRows: number; maxColumns: number; maxCellChars: number;
+    parseTimeoutMs: number; maxStagedPerTenant: number;
+    stagedTtlHours: number; readyTtlDays: number;
+    invitesPerTenantPerDay: number; firstWaveMax: number; firstWavePct: number; waveHoldHours: number;
+    breaker: {
+      bouncePct: number; bounceMinSent: number; objectionPct: number; objectionMinEvents: number;
+    };
+    lowConfirmFlagPct: number;
+    roleLocalParts: readonly string[];
+    groupReservedWords: readonly string[];
+    contactHmac: { keys: Readonly<Record<string, string>>; currentKeyId: string };
   };
 }>;
 
@@ -788,6 +868,16 @@ function isLiveDeployment(e: Env): boolean {
 
 function crossFieldChecks(e: Env, raw: NodeJS.ProcessEnv | Record<string, unknown>): string[] {
   const problems: string[] = [];
+
+  // FT-2 Phase 1a: the contact HMAC keys must parse and name the current key. The "not the
+  // published development key on a live deployment" half is `assertContactHmacKeysNotDev`, called
+  // from the boot entry point `loadConfig` (it needs the whole parsed config's liveness).
+  const hmacKeys = parseHmacKeys(e.CONTACT_HMAC_KEYS);
+  if (hmacKeys === null) {
+    problems.push('CONTACT_HMAC_KEYS must be a JSON object {"<keyId>":"<base64, at least 32 bytes>"}');
+  } else if (!(e.CONTACT_HMAC_CURRENT_KEY_ID in hmacKeys)) {
+    problems.push('CONTACT_HMAC_CURRENT_KEY_ID must name a key present in CONTACT_HMAC_KEYS');
+  }
 
   for (const [name, rule] of Object.entries(LIVE_CREDENTIALS)) {
     if (!rule.when(e)) continue;
@@ -1192,8 +1282,71 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
       preauthVolumeThreshold: e.ALERT_PREAUTH_VOLUME_THRESHOLD,
       windowSeconds: e.ALERT_WINDOW_SECONDS,
     },
+    imports: {
+      // O15: the first-contact mail to imported addresses stays OFF in production until counsel
+      // answers. An explicit value always wins, so a deployment can still opt in deliberately.
+      commitEnabled: e.IMPORT_COMMIT_ENABLED ?? e.NODE_ENV !== 'production',
+      xlsxEnabled: e.IMPORT_XLSX_ENABLED,
+      maxBytesCsv: e.IMPORT_MAX_BYTES_CSV, maxBytesXlsx: e.IMPORT_MAX_BYTES_XLSX,
+      maxRows: e.IMPORT_MAX_ROWS, maxColumns: e.IMPORT_MAX_COLUMNS, maxCellChars: e.IMPORT_MAX_CELL_CHARS,
+      parseTimeoutMs: e.IMPORT_PARSE_TIMEOUT_MS, maxStagedPerTenant: e.IMPORT_MAX_STAGED_PER_TENANT,
+      stagedTtlHours: e.IMPORT_STAGED_TTL_HOURS, readyTtlDays: e.IMPORT_READY_TTL_DAYS,
+      invitesPerTenantPerDay: e.IMPORT_INVITES_PER_TENANT_PER_DAY,
+      firstWaveMax: e.IMPORT_FIRST_WAVE_MAX, firstWavePct: e.IMPORT_FIRST_WAVE_PCT,
+      waveHoldHours: e.IMPORT_WAVE_HOLD_HOURS,
+      breaker: {
+        bouncePct: e.IMPORT_BREAKER_BOUNCE_PCT, bounceMinSent: e.IMPORT_BREAKER_BOUNCE_MIN_SENT,
+        objectionPct: e.IMPORT_BREAKER_OBJECTION_PCT, objectionMinEvents: e.IMPORT_BREAKER_OBJECTION_MIN_EVENTS,
+      },
+      lowConfirmFlagPct: e.IMPORT_LOW_CONFIRM_FLAG_PCT,
+      roleLocalParts: Object.freeze(splitList(e.IMPORT_ROLE_LOCALPARTS)),
+      groupReservedWords: Object.freeze(splitList(e.GROUP_RESERVED_WORDS)),
+      contactHmac: {
+        keys: Object.freeze(parseHmacKeys(e.CONTACT_HMAC_KEYS) ?? {}),
+        currentKeyId: e.CONTACT_HMAC_CURRENT_KEY_ID,
+      },
+    },
   });
 }
 
+const splitList = (v: string): string[] => v.split(',').map((x) => x.trim()).filter((x) => x.length > 0);
+
+/** `{keyId: base64}` with every key at least 32 bytes; `null` when the JSON is not of that shape. */
+export function parseHmacKeys(json: string): Record<string, string> | null {
+  try {
+    const v = JSON.parse(json) as unknown;
+    if (v === null || typeof v !== 'object' || Array.isArray(v)) return null;
+    const out: Record<string, string> = {};
+    for (const [id, key] of Object.entries(v as Record<string, unknown>)) {
+      if (id.trim() === '' || typeof key !== 'string' || Buffer.from(key, 'base64').length < 32) return null;
+      out[id] = key;
+    }
+    return Object.keys(out).length > 0 ? out : null;
+  } catch { return null; }
+}
+
+/**
+ * FT-2 Phase 1a: import re-invite suppression rests on the contact HMAC. A tombstone keyed by the
+ * PUBLISHED development key proves nothing, so a live deployment (production, or any non-test
+ * environment with a live provider or a public origin) is refused at boot rather than at the first
+ * import. Kept out of `parseConfig` on purpose: the many fixtures that assemble a "good production
+ * env" would each need the key, and the one process that must enforce it is the boot entry point.
+ */
+export function assertContactHmacKeysNotDev(env: NodeJS.ProcessEnv | Record<string, unknown>): void {
+  const parsed = envSchema.safeParse(env);
+  if (!parsed.success) return;            // parseConfig reports the real problem
+  const e = parsed.data;
+  const live = e.NODE_ENV === 'production' || (isLiveDeployment(e) && e.NODE_ENV !== 'test');
+  if (live && e.CONTACT_HMAC_KEYS === DEV_CONTACT_HMAC_KEYS) {
+    throw new ConfigError(
+      'invalid configuration:\n  - CONTACT_HMAC_KEYS is the published development key: set a real key '
+      + 'set on a live deployment (import re-invite suppression rests on it)', { issues: ['CONTACT_HMAC_KEYS'] });
+  }
+}
+
 /** Boot entry point. The only call site is `main.ts`. */
-export const loadConfig = (): Config => parseConfig(process.env);
+export const loadConfig = (): Config => {
+  const config = parseConfig(process.env);
+  assertContactHmacKeysNotDev(process.env);
+  return config;
+};

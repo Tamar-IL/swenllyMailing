@@ -48,6 +48,9 @@ GRANT EXECUTE ON FUNCTION forbid_update_delete()                TO swenlly_app, 
 GRANT EXECUTE ON FUNCTION tenants_guard_consent_mode()          TO swenlly_app, swenlly_system;
 GRANT EXECUTE ON FUNCTION tenants_guard_outbound_pause()        TO swenlly_app, swenlly_system;
 GRANT EXECUTE ON FUNCTION subscribers_guard_status()            TO swenlly_app, swenlly_system;
+-- 0313 / 0310 (FT-2 Phase 1a): BEFORE-trigger functions fire as the invoking role.
+GRANT EXECUTE ON FUNCTION subscribers_freeze_source()           TO swenlly_app, swenlly_system;
+GRANT EXECUTE ON FUNCTION import_batches_freeze_attestation()   TO swenlly_app, swenlly_system;
 GRANT EXECUTE ON FUNCTION broadcast_recipients_guard_insert()   TO swenlly_app, swenlly_system;
 GRANT EXECUTE ON FUNCTION broadcast_recipients_guard_send()     TO swenlly_app, swenlly_system;
 
@@ -58,6 +61,14 @@ GRANT EXECUTE ON FUNCTION broadcast_recipients_guard_send()     TO swenlly_app, 
 -- covers the REAL signature; a bare zero/original-arity call still resolves via the default.
 GRANT EXECUTE ON FUNCTION purge_expired_pending_subscribers(timestamptz)   TO swenlly_app;
 GRANT EXECUTE ON FUNCTION purge_expired_consent_records(timestamptz)       TO swenlly_app;
+-- 0312 (FT-2 Phase 1a): the HMAC tombstone sweep is tenant-scoped (contact_attempts is TENANT class).
+GRANT EXECUTE ON FUNCTION purge_expired_contact_attempts(timestamptz)      TO swenlly_app;
+-- 0312: the platform "לא ביקשתי" block list is GLOBAL with NO table grant to any runtime role; these
+-- SECURITY DEFINER functions are its only door, and only the tenant-bound role may call them. The
+-- key-id probe is also needed on the system pool at boot (lib/contactHmac.ts).
+GRANT EXECUTE ON FUNCTION record_import_objection(bytea, text, timestamptz) TO swenlly_app;
+GRANT EXECUTE ON FUNCTION is_import_blocked(bytea[])                        TO swenlly_app;
+GRANT EXECUTE ON FUNCTION import_hmac_key_ids_in_use(timestamptz)           TO swenlly_app, swenlly_system;
 -- 0040 (E4). Tenant-scoped for the same reason the consent purge is: it joins consent_records.
 GRANT EXECUTE ON FUNCTION purge_expired_outbound_sends(interval, timestamptz) TO swenlly_app;
 GRANT EXECUTE ON FUNCTION purge_expired_raw_inbound(timestamptz)           TO swenlly_system;
@@ -95,7 +106,10 @@ DECLARE
     'storage_account_secrets',
     -- 0300 (`docs/06-prd-subscription-billing.md` §5.3): the monthly-quota ledger. Written only by
     -- `scheduleSend`, inside the owner's withTenant() transaction — swenlly_system gets nothing.
-    'billing_send_reservations'
+    'billing_send_reservations',
+    -- 0310-0314 (FT-2 Phase 1a, docs/design/20-ft2-architecture.md §2.6/§2.7/§3.1). All written
+    -- only from the owner's session or a tenant-scoped job; swenlly_system gets nothing.
+    'import_batches', 'import_rows', 'contact_attempts', 'groups', 'group_members'
   ];
   -- ---- DUAL class: app sees its tenant, system sees everything --------------------------------
   dual_tables text[] := ARRAY[
@@ -330,6 +344,14 @@ GRANT SELECT, DELETE                         ON tenant_members       TO swenlly_
 GRANT SELECT, INSERT, UPDATE, DELETE         ON subscribers          TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON consent_records      TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON suppressions         TO swenlly_app;
+-- FT-2 Phase 1a. DELETE on the batch and its rows is for the retention sweep (staged 72 h, held 30
+-- days) and an owner's own cancel; the tombstone is insert-and-expire only; the block list has NO
+-- grant here by design (see the function grants above).
+GRANT SELECT, INSERT, UPDATE, DELETE         ON import_batches       TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON import_rows          TO swenlly_app;
+GRANT SELECT, INSERT, DELETE                 ON contact_attempts     TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON groups               TO swenlly_app;
+GRANT SELECT, INSERT, DELETE                 ON group_members        TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON files                TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON file_request_tokens  TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON requester_allowlist  TO swenlly_app;

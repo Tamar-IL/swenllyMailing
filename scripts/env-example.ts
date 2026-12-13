@@ -173,6 +173,31 @@ const ENTRIES: Entry[] = [
   { key: 'ALERT_QUARANTINE_RATE_THRESHOLD', comment: 'quarantine decisions in one tenant-hour before an operator alert fires' },
   { key: 'ALERT_PREAUTH_VOLUME_THRESHOLD', comment: 'coordination seam (RT3-04/S-3 gap 1) — stage ①.5 pre-auth counter threshold for inbound.preauth_volume_high; not yet raised from anywhere' },
   { key: 'ALERT_WINDOW_SECONDS', comment: 'dedupe window — one alert per (class, tenant, window)' },
+
+  { key: 'IMPORT_COMMIT_ENABLED', section: 'contact import (FT-2 Phase 1a, docs/design/20-ft2-architecture.md §2)', comment: 'blank = ON in development/test, OFF in production (decision O15: first contact to imported addresses waits for counsel). Staging and review always work; only "send invitations" and manual add are gated' },
+  { key: 'IMPORT_XLSX_ENABLED', comment: 'XLSX upload is Phase 1b and AppSec-gated separately; leave false' },
+  { key: 'IMPORT_MAX_BYTES_CSV', comment: 'CSV / pasted-table size cap in bytes' },
+  { key: 'IMPORT_MAX_BYTES_XLSX', comment: 'XLSX size cap in bytes (Phase 1b)' },
+  { key: 'IMPORT_MAX_ROWS', comment: 'data rows per import' },
+  { key: 'IMPORT_MAX_COLUMNS', comment: 'columns per import' },
+  { key: 'IMPORT_MAX_CELL_CHARS', comment: 'characters per cell' },
+  { key: 'IMPORT_PARSE_TIMEOUT_MS', comment: 'parse wall-clock bound (hang / ReDoS bound)' },
+  { key: 'IMPORT_MAX_STAGED_PER_TENANT', comment: 'concurrent un-committed imports per tenant' },
+  { key: 'IMPORT_STAGED_TTL_HOURS', comment: 'staged rows not yet reviewed are deleted this many hours after upload (M12)' },
+  { key: 'IMPORT_READY_TTL_DAYS', comment: 'a reviewed-and-held list is deleted this many days after the owner saved it, with an owner notice' },
+  { key: 'IMPORT_INVITES_PER_TENANT_PER_DAY', comment: 'daily pacing cap on import invitations per tenant (never above the tenant\'s own daily budget)' },
+  { key: 'IMPORT_FIRST_WAVE_MAX', comment: 'a tenant\'s first committed import: first wave is min(this, IMPORT_FIRST_WAVE_PCT %)' },
+  { key: 'IMPORT_FIRST_WAVE_PCT', comment: 'percent of the new rows in the first wave of a first import' },
+  { key: 'IMPORT_WAVE_HOLD_HOURS', comment: 'hold between the first wave and the rest' },
+  { key: 'IMPORT_BREAKER_BOUNCE_PCT', comment: 'halt an import when hard bounces exceed this percent of its sent invitations' },
+  { key: 'IMPORT_BREAKER_BOUNCE_MIN_SENT', comment: 'the bounce rule is evaluated only once this many invitations were sent' },
+  { key: 'IMPORT_BREAKER_OBJECTION_PCT', comment: 'halt when objections (לא ביקשתי + unsubscribes + complaints) exceed this percent of sent invitations (and reach IMPORT_BREAKER_OBJECTION_MIN_EVENTS)' },
+  { key: 'IMPORT_BREAKER_OBJECTION_MIN_EVENTS', comment: 'minimum objection count before the percentage rule can halt (one reply never halts an import)' },
+  { key: 'IMPORT_LOW_CONFIRM_FLAG_PCT', comment: 'flag a tenant for support review when fewer than this percent of an import\'s invitations confirmed 7 days after its last wave' },
+  { key: 'IMPORT_ROLE_LOCALPARTS', comment: 'comma list: role-address local parts that are never imported (a `list-*` prefix is always refused)' },
+  { key: 'GROUP_RESERVED_WORDS', comment: 'comma list: a group name may not begin with one of these as a whole word (audience look-alikes)' },
+  { key: 'CONTACT_HMAC_KEYS', comment: 'JSON {"<keyId>":"<base64 key, >= 32 bytes>"} for the re-invite tombstones and the platform block list. Removing a key id that still has live rows is refused at boot. The default is a PUBLISHED development key and is refused on a live deployment', placeholder: '{"dev1":"ZGV2ZWxvcG1lbnQtY29udGFjdC1obWFjLWtleS0wMDE="}' },
+  { key: 'CONTACT_HMAC_CURRENT_KEY_ID', comment: 'which key in CONTACT_HMAC_KEYS new tombstones are written under' },
 ];
 
 // A key present in the schema but missing here throws (undocumented var); a stale entry with no
@@ -259,6 +284,7 @@ export type DeployEnvName = (typeof DEPLOY_ENVS)[number];
  *  lists (this one and the shell script's) agree. */
 export const GENERATED_SECRET_KEYS = [
   'SESSION_SECRET', 'INBOUND_WEBHOOK_PATH_SECRET', 'DELIVERY_WEBHOOK_PATH_SECRET', 'TOKEN_KEK',
+  'CONTACT_HMAC_KEYS',
 ] as const;
 
 const PLACEHOLDER = 'replace-me';
@@ -287,6 +313,13 @@ const DEPLOY_COMMON: Record<string, string> = {
   MAILGUN_INBOUND_AUTHSERV_ID: 'mx.mailgun.org',
   INBOUND_AUTHRESULTS_VERIFIED: 'false',
   GOOGLE_CONNECT_ENABLED: 'false',
+  // FT-2: first contact to imported addresses stays OFF in production until counsel answers (O15).
+  // Pinned explicitly (not left to the NODE_ENV default) so the file says what the deployment does.
+  IMPORT_COMMIT_ENABLED: 'false',
+  // Operator-supplied: a real key set, `{"k1":"<base64 of 32 random bytes>"}`; config.ts refuses the
+  // published development key on a live deployment.
+  CONTACT_HMAC_KEYS: PLACEHOLDER,
+  CONTACT_HMAC_CURRENT_KEY_ID: 'k1',
   // Billing stays off until the upay adapter ships: config.ts refuses to boot a live deployment with
   // BILLING_ENABLED=true and PAYMENT_PROVIDER=fake (docs/06-prd-subscription-billing.md §7.1).
   BILLING_ENABLED: 'false',

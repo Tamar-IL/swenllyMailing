@@ -1515,6 +1515,9 @@ export const groups = {
   deleteConfirm: 'למחוק את הקבוצה "{name}"? הנרשמים נשארים ברשימה — רק הקבוצה נמחקת.',
   deleteAction: 'מחיקה',
   deleted: 'הקבוצה נמחקה. הנרשמים נשארו ברשימה.', // [new copy]
+  deletedWithDrafts: 'הקבוצה נמחקה. {n} טיוטות היו מכוונות אליה ועכשיו צריך לבחור בהן למי לשלוח. הנרשמים נשארו ברשימה.', // [new copy]
+  deleteDrafts: '{n} טיוטות מכוונות לקבוצה הזאת. אחרי המחיקה הן לא יישלחו לאף אחד עד שתבחרו בהן למי לשלוח. הן לא יעברו לכל הנרשמים.', // [new copy]
+  deleteDraftsGeneric: 'טיוטות שמכוונות לקבוצה הזאת לא יעברו לכל הנרשמים. הן יחכו עד שתבחרו בהן למי לשלוח.', // [new copy]
   // 409 group_in_use: a broadcast that left draft names this group, so the history keeps it.
   inUseTitle: 'אי אפשר למחוק את הקבוצה הזו', // [new copy]
   inUseBody: 'דיוור שכבר תוזמן או נשלח נשלח אל הקבוצה "{name}", ולכן היא נשמרת בהיסטוריה. אפשר להעביר אותה לארכיון: היא תוסתר מבחירת הנמענים, והנרשמים יישארו ברשימה.', // [new copy]
@@ -1742,26 +1745,34 @@ export const testSend = {
 } as const;
 
 export const pausedBroadcast = {
-  // The API does not expose WHY a broadcast was paused at send time (audit only), so the copy is
-  // true for every reason: the audience or the account was checked again and nothing went out.
-  title: 'דיוור הושהה ולא נשלח', // [new copy]
-  body: 'בדקנו שוב את הנמענים והחשבון ברגע השליחה, ומשהו לא היה תקין: למשל לא נבחרו נמענים, הקבוצה נמחקה או הועברה לארכיון, אין בה נרשמים פעילים, או שהחשבון אינו פעיל, או שחברי הקבוצה השתנו אחרי התזמון ולכן צריך לבדוק את הדיוור מחדש. לא נשלח כלום. אפשר לבדוק את הדיוור שוב ולשלוח אותו, בלי לכתוב אותו מחדש.', // [new copy]
+  title: 'דיוור הושהה', // [new copy]
+  // The generic body never claims "nothing was sent": a pause can come mid-send (S-2).
+  body: 'ברגע השליחה בדקנו שוב את הנמענים והחשבון, ומשהו לא היה תקין, ולכן הדיוור עצר. כשאפשר, אפשר לבדוק אותו שוב ולשלוח אותו בלי לכתוב אותו מחדש.', // [new copy]
   reviewAgain: 'בדיקה ושליחה מחדש', // [new copy]
-  reopenedNotice: 'הדיוור הזה הושהה ולא נשלח.', // [new copy]
+  reopenedNotice: 'הדיוור הזה הושהה.', // [new copy]
   resumeSteps: 'בחרו למי לשלוח אם צריך, בדקו שוב ואז שלחו. את הטקסט כבר בדקתם, והוא לא משתנה.', // [new copy]
-  notResumable: 'אי אפשר לשלוח אותו כל עוד החשבון אינו פעיל. אחרי שהחשבון יופעל אפשר לכתוב אותו מחדש.', // [new copy]
-  // Per-reason sentences, for when the API exposes the reason (today it is audit-only: an API gap).
+  notResumable: 'אי אפשר להמשיך את הדיוור הזה מכאן. אם החשבון אינו פעיל, אחרי שיופעל אפשר לכתוב דיוור חדש. אם לא ברור למה, פנו אלינו.', // [new copy]
+  /** The count is always stated; "nothing went out" only when it is truly zero. */
+  sentLine: (n: number): string => (n === 0
+    ? 'עוד לא נשלח כלום.'
+    : n === 1 ? 'אדם אחד כבר קיבל אותו.' : `${n} אנשים כבר קיבלו אותו.`), // [new copy]
+  // Per-reason sentences. None of them says "nothing was sent": the count line says that.
   reasons: {
-    owner_inactive: 'החשבון אינו פעיל ברגע השליחה, ולכן לא נשלח כלום.', // [new copy]
-    audience_unchosen: 'לא נבחר למי לשלוח ברגע השליחה, ולכן לא נשלח כלום.', // [new copy]
-    audience_group_unusable: 'הקבוצה נמחקה, הועברה לארכיון או שלא נשמרה, ולכן לא נשלח כלום.', // [new copy]
-    audience_empty: 'אין בקבוצה נרשמים פעילים, ולכן לא נשלח כלום.', // [new copy]
-    unknown: 'נבדק שוב ברגע השליחה ומשהו לא היה תקין, ולכן לא נשלח כלום.', // [new copy]
-    audience_changed: 'חברי הקבוצה השתנו אחרי שתזמנתם, ולכן לא נשלח כלום. בדקו את הדיוור ושלחו אותו מחדש.', // [new copy]
+    owner_inactive: 'החשבון אינו פעיל ברגע השליחה.', // [new copy]
+    operator: 'הדיוור הופסק על ידי צוות Swenlly.', // [new copy]
+    audience_unchosen: 'לא נבחר למי לשלוח ברגע השליחה.', // [new copy]
+    audience_group_unusable: 'הקבוצה נמחקה, הועברה לארכיון או שלא נשמרה.', // [new copy]
+    audience_empty: 'אין בקבוצה נרשמים פעילים.', // [new copy]
+    unknown: 'ברגע השליחה משהו לא היה תקין.', // [new copy]
+    audience_changed: 'חברי הקבוצה השתנו אחרי שתזמנתם.', // [new copy]
   } as Record<string, string>,
 } as const;
 
 export const composerFt2 = {
   openDraftFailed: 'לא הצלחנו לפתוח את הטיוטה.', // [new copy]
   saveBeforeTest: 'הטיוטה עוד לא נשמרה. כתבו נושא ותוכן ואז אפשר לשלוח בדיקה.', // [new copy]
+  groupGone: 'הקבוצה שבחרתם נמחקה. בחרו שוב למי לשלוח: הדיוור לא עובר אוטומטית לכל הנרשמים.', // [new copy]
+  locked: 'הטיוטה נעולה כי מסך השליחה פתוח או נשאר פתוח. אי אפשר לערוך אותה עד שתבטלו את הנעילה.', // [new copy]
+  unlock: 'ביטול נעילה', // [new copy]
+  unlocked: 'הנעילה בוטלה.', // [new copy]
 } as const;

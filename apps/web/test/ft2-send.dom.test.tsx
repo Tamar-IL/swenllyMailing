@@ -370,12 +370,13 @@ describe('composer: audience and the review-bound send', () => {
 });
 
 describe('composer: a paused broadcast is reviewed again and sent', () => {
-  const pausedFetch = (reason: string) => installFetch({
+  const pausedFetch = (reason: string | null, sent = 0) => installFetch({
     '/api/home': () => ({ json: { counters: { active: 128, pending: 6 } } }),
     '/api/settings': () => ({ json: { settings: { commercialLabel: true, senderIdentityLine: 'חנות · o@example.com', unsubscribeIntro: '' }, unsubscribeCore: '' } }),
     '/api/files': () => ({ json: { files: [] } }),
     '/api/groups': () => ({ json: { groups: [group()] } }),
-    [`/api/broadcasts/${B}/review`]: () => ({ json: review({ status: 'paused', pausedReason: reason }) }),
+    [`/api/broadcasts/${B}/review`]: () => ({ json: review({ status: 'paused', pausedReason: reason as never }) }),
+    [`/api/broadcasts/${B}`]: () => ({ json: { id: B, status: 'paused', paced: { sent: sent, total: 120, nextWindowAt: null, estimatedCompletionAt: null } } }),
     [`PATCH /api/broadcasts/${B}`]: () => ({ json: { id: B, status: 'paused' } }),
     [`POST /api/broadcasts/${B}/lint`]: () => ({ json: { findings: [], blocking: [], warnings: [], status: 'pass', sendable: true, labelling: {} } }),
   });
@@ -403,5 +404,101 @@ describe('composer: a paused broadcast is reviewed again and sent', () => {
     await ui.findByText(he.pausedBroadcast.reasons['owner_inactive']!);
     ui.getAllByText(he.pausedBroadcast.notResumable);
     assert.equal(ui.getByRole('button', { name: he.composer.send }).hasAttribute('disabled'), true);
+  });
+
+  it('S-2: a mid-send pause states how many already received it, and never says nothing was sent', async () => {
+    pausedFetch('audience_changed', 40);
+    const ui = mount();
+    await ui.findByText(he.pausedBroadcast.sentLine(40));
+    assert.equal(ui.queryByText(/לא נשלח כלום/) === null, true);
+  });
+
+  it('a pause before any send says so, with the count 0', async () => {
+    pausedFetch('audience_empty', 0);
+    const ui = mount();
+    await ui.findByText(he.pausedBroadcast.sentLine(0));
+  });
+
+  it('S-1: operator, no reason at all, and an unknown reason are not resumable and send stays disabled', async () => {
+    for (const reason of ['operator', null, 'brand_new_reason']) {
+      pausedFetch(reason, 5);
+      const ui = mount();
+      await ui.findByText(he.pausedBroadcast.sentLine(5));
+      ui.getAllByText(he.pausedBroadcast.notResumable);
+      assert.equal(ui.getByRole('button', { name: he.composer.send }).hasAttribute('disabled'), true, String(reason));
+      cleanup();
+    }
+  });
+});
+
+describe('composer: save is single-flight, the lock is visible, a deleted group needs a new choice', () => {
+  const base = (extra: Record<string, unknown>, groups: GroupView[] = []) => installFetch({
+    '/api/home': () => ({ json: { counters: { active: 128, pending: 6 } } }),
+    '/api/settings': () => ({ json: { settings: { commercialLabel: true, senderIdentityLine: 'חנות · o@example.com', unsubscribeIntro: '' }, unsubscribeCore: '' } }),
+    '/api/files': () => ({ json: { files: [] } }),
+    '/api/groups': () => ({ json: { groups } }),
+    [`POST /api/broadcasts/${B}/lint`]: () => ({ json: { findings: [], blocking: [], warnings: [], status: 'pass', sendable: true, labelling: {} } }),
+    ...extra,
+  } as never);
+  function SignedIn({ children }: { children: React.ReactNode }) {
+    const { state } = hooks.useAuth();
+    return state.status === 'signedIn' ? <>{children}</> : null;
+  }
+  const mount = (path = '/broadcasts/new') => render(
+    <hooks.ToastProvider><hooks.AuthProvider><SignedIn>
+      <MemoryRouter initialEntries={[path]}><Routes><Route path="broadcasts/new" element={<ComposerScreen />} /></Routes></MemoryRouter>
+    </SignedIn></hooks.AuthProvider></hooks.ToastProvider>,
+  );
+
+  it('CR-4: two quick edits while the first POST is still in flight create ONE draft, then PATCH', async () => {
+    const log = base({
+      'POST /api/broadcasts': async () => { await wait(1200); return { json: { id: B, subject: 'x', bodyText: 'y', status: 'draft' } }; },
+      [`PATCH /api/broadcasts/${B}`]: () => ({ json: { id: B, subject: 'x', bodyText: 'y', status: 'draft' } }),
+    });
+    const ui = mount();
+    fireEvent.change(await ui.findByLabelText(he.composer.subject), { target: { value: 'נושא' } });
+    fireEvent.change(ui.getByLabelText(he.composer.body), { target: { value: 'תוכן' } });
+    await wait(1100); // the first save has started and is waiting on the server
+    fireEvent.change(ui.getByLabelText(he.composer.body), { target: { value: 'תוכן ארוך יותר' } });
+    await waitFor(() => assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).length, 1), { timeout: 6000 });
+    assert.equal(calls(log, 'POST', '/api/broadcasts').length, 1, 'never a second draft');
+    assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`)[0]!.body!['bodyText'], 'תוכן ארוך יותר');
+  });
+
+  it('CR-4: choosing an audience saves it once, and a repeat of the same state sends nothing', async () => {
+    const log = base({
+      'POST /api/broadcasts': () => ({ json: { id: B, subject: 'x', bodyText: 'y', status: 'draft' } }),
+      [`PATCH /api/broadcasts/${B}`]: () => ({ json: { id: B, subject: 'x', bodyText: 'y', status: 'draft' } }),
+    }, [group()]);
+    const ui = mount();
+    await ui.findByRole('group', { name: he.audience.legend });
+    fireEvent.change(ui.getByLabelText(he.composer.body), { target: { value: 'תוכן' } });
+    fireEvent.change(ui.getByLabelText(he.composer.subject), { target: { value: 'נושא' } });
+    await waitFor(() => assert.equal(calls(log, 'POST', '/api/broadcasts').length, 1), { timeout: 3000 });
+    fireEvent.change(ui.getByLabelText(he.audience.selectLabel), { target: { value: G1 } });
+    await wait(2200);
+    assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).length, 1);
+  });
+
+  it('a locked draft says so, and "ביטול נעילה" calls DELETE send-lock once and clears the notice', async () => {
+    const log = base({
+      [`/api/broadcasts/${B}/review`]: () => ({ json: review({ sendLockedAt: '2026-12-13T10:00:00Z' }, { kind: null, groupId: null, groupName: null, choiceRequired: false }) }),
+      [`DELETE /api/broadcasts/${B}/send-lock`]: () => ({ json: { ok: true } }),
+    });
+    const ui = mount(`/broadcasts/new?draft=${B}`);
+    await ui.findByText(he.composerFt2.locked);
+    fireEvent.click(ui.getByRole('button', { name: he.composerFt2.unlock }));
+    await waitFor(() => assert.equal(ui.queryByText(he.composerFt2.locked) === null, true));
+    assert.equal(calls(log, 'DELETE', `/api/broadcasts/${B}/send-lock`).length, 1);
+  });
+
+  it('S-3: a draft whose group was deleted shows groupGone, needs a choice even with no groups left, and send is disabled', async () => {
+    base({
+      [`/api/broadcasts/${B}/review`]: () => ({ json: review({}, { kind: null, groupId: null, groupName: null, groupGone: true, choiceRequired: true, sendable: 128 }) }),
+    });
+    const ui = mount(`/broadcasts/new?draft=${B}`);
+    await ui.findByText(he.composerFt2.groupGone);
+    ui.getByRole('group', { name: he.audience.legend });
+    await waitFor(() => assert.equal(ui.getByRole('button', { name: he.composer.send }).hasAttribute('disabled'), true));
   });
 });

@@ -14,6 +14,7 @@ import { InfoStrip, ScreenHeader } from '../components/status.tsx';
 import { BroadcastsSubnav } from '../components/subnav.tsx';
 import { PacedProgress } from '../components/narration.tsx';
 import { IconPlus } from '../components/icons.tsx';
+import { isResumablePause } from '../lib/ft2.ts';
 import * as he from '../i18n/he.ts';
 import { formatDateTime, formatNumber } from '../lib/format.ts';
 import type { BroadcastSummary, HomeData } from '../lib/api.ts';
@@ -102,7 +103,8 @@ export function BroadcastsScreen() {
               <li key={r.id}>
                 <UserText value={r.subject} />{' — '}
                 {(r.pausedReason && he.pausedBroadcast.reasons[r.pausedReason]) || he.pausedBroadcast.reasons['unknown']}{' '}
-                {r.pausedReason !== 'owner_inactive'
+                {he.pausedBroadcast.sentLine(r.paced.sent)}{' '}
+                {isResumablePause(r.pausedReason)
                   ? <Link to={`/broadcasts/new?draft=${r.id}`} className="btn btn--sm">{he.pausedBroadcast.reviewAgain}</Link>
                   : null}
               </li>

@@ -807,6 +807,8 @@ export async function uploadImportFile(file: File): Promise<ImportBatch> {
 // ---------------------------------------------------------------------------------------------
 
 export type GroupView = {
+  /** Drafts aimed at this group: they lose their audience if it is deleted (S-3). Absent until the API sends it. */
+  draftsTargeting?: number;
   id: string;
   name: string;
   nameOrigin: 'owner_typed' | 'assistant' | 'import_value';
@@ -882,6 +884,8 @@ export type BroadcastReview = {
   fromTemplateId: string | null;
   audience: {
     kind: AudienceKind | null; groupId: string | null; groupName: string | null; groupArchived: boolean;
+    /** The chosen group was deleted: the draft has NO audience and the owner must choose (S-3). */
+    groupGone?: boolean;
     choiceRequired: boolean; sendable: number;
     /** Counts of people left out, by reason (an object, not a number). */
     excluded: { pending: number; unsubscribed: number; bounced: number; suppressed: number; test: number };

@@ -4,7 +4,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  audienceComplete, describeRemoved, hasFileBlock, removeFileBlocks, stripSubjectLabel, waitText,
+  audienceComplete, describeRemoved, hasFileBlock, isResumablePause, removeFileBlocks, stripSubjectLabel, waitText,
 } from '../src/lib/ft2.ts';
 import { buildComposerFileBlock } from '../src/pages/Composer.tsx';
 import * as he from '../src/i18n/he.ts';
@@ -93,5 +93,25 @@ describe('copy: each refusal has its own sentence', () => {
   it('the test-send caps are never stated as 20 per day', () => {
     const all = JSON.stringify(he.testSend);
     assert.ok(!all.includes('20'));
+  });
+});
+
+describe('isResumablePause: an allow-list of the four audience reasons (S-1)', () => {
+  it('the four audience reasons resume', () => {
+    for (const r of ['audience_changed', 'audience_empty', 'audience_group_unusable', 'audience_unchosen']) assert.equal(isResumablePause(r), true, r);
+  });
+  it('owner_inactive, operator, unknown strings and a missing reason never resume', () => {
+    for (const r of ['owner_inactive', 'operator', 'something_new', '', null, undefined]) assert.equal(isResumablePause(r as never), false, String(r));
+  });
+});
+
+describe('pausedBroadcast.sentLine (S-2)', () => {
+  it('says nothing went out only when the count is 0', () => {
+    assert.match(he.pausedBroadcast.sentLine(0), /לא נשלח כלום/);
+    for (const n of [1, 2, 40]) assert.doesNotMatch(he.pausedBroadcast.sentLine(n), /לא נשלח כלום/);
+    assert.match(he.pausedBroadcast.sentLine(40), /40 אנשים כבר קיבלו/);
+  });
+  it('no per-reason sentence claims that nothing was sent', () => {
+    for (const t of Object.values(he.pausedBroadcast.reasons)) assert.doesNotMatch(t, /לא נשלח כלום/);
   });
 });

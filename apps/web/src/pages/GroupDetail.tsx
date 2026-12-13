@@ -77,14 +77,16 @@ export function GroupDetailScreen() {
   });
 
   const remove = () => run(async () => {
+    let cleared = 0;
     try {
-      await api(`/api/groups/${id}`, { method: 'DELETE' });
+      const out = await api<{ deleted: true; draftsCleared?: number }>(`/api/groups/${id}`, { method: 'DELETE' });
+      cleared = out?.draftsCleared ?? 0;
     } catch (err) {
       if (codeOf(err) === 'group_in_use') { setDeleting('in_use'); return; }
       setDeleting(null);
       throw err;
     }
-    toast(he.groups.deleted);
+    toast(cleared > 0 ? he.interpolate(he.groups.deletedWithDrafts, { n: cleared }).join('') : he.groups.deleted);
     navigate('/subscribers/groups');
   });
 
@@ -220,7 +222,16 @@ export function GroupDetailScreen() {
       >
         {deleting === 'in_use'
           ? <InfoStrip tone="warn"><p role="alert">{he.interpolate(he.groups.inUseBody, { name: g.name }).join('')}</p></InfoStrip>
-          : <p>{he.interpolate(he.groups.deleteConfirm, { name: g.name }).join('')}</p>}
+          : (
+            <>
+              <p>{he.interpolate(he.groups.deleteConfirm, { name: g.name }).join('')}</p>
+              <p>
+                {g.draftsTargeting !== undefined && g.draftsTargeting > 0
+                  ? he.interpolate(he.groups.deleteDrafts, { n: g.draftsTargeting }).join('')
+                  : he.groups.deleteDraftsGeneric}
+              </p>
+            </>
+          )}
       </Modal>
 
       <MembershipDialog

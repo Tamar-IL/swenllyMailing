@@ -107,3 +107,9 @@ export const codeOf = (err: unknown): string | null => (err instanceof ApiError 
 /** The sentence for a network failure vs anything else the screen has no specific copy for. */
 export const fallbackMessage = (err: unknown, generic: string): string =>
   (err instanceof ApiError && err.isOffline ? he.errors.offline : generic);
+
+/** The four pauses the owner can lift by choosing an audience, reviewing again and sending (S-1). */
+export const RESUMABLE_PAUSES = ['audience_changed', 'audience_empty', 'audience_group_unusable', 'audience_unchosen'] as const;
+export const isResumablePause = (reason: string | null | undefined): boolean =>
+  reason !== null && reason !== undefined && (RESUMABLE_PAUSES as readonly string[]).includes(reason);
+

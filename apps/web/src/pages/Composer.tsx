@@ -52,7 +52,7 @@ import {
   type AudienceChoice, type BroadcastReview, type DraftBroadcast, type FileDetail, type FileSummary,
   type GroupView, type HomeData, type LintOutcome, type ScheduleOutcome, type SettingsView,
 } from '../lib/api.ts';
-import { audienceComplete, codeOf, stripSubjectLabel } from '../lib/ft2.ts';
+import { audienceComplete, codeOf, isResumablePause, stripSubjectLabel } from '../lib/ft2.ts';
 import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
 
 type PreviewTab = 'filtered' | 'emailOnly' | 'plain';
@@ -156,6 +156,14 @@ export function buildComposerFileBlock(file: {
 /** Refusal reasons the SEND GATE can hand back — `compose.ts`'s closed set, restated for the UI. */
 const REFUSAL_TEXT: Record<string, string> = he.composer.scheduleRefusal;
 
+/** How many people already received a paused broadcast (the report's paced counter); null if unknown. */
+async function pausedSentCount(id: string): Promise<number | null> {
+  try {
+    const r = await api<{ paced: { sent: number } }>(`/api/broadcasts/${id}`);
+    return typeof r.paced?.sent === 'number' ? r.paced.sent : null;
+  } catch { return null; }
+}
+
 export function ComposerScreen() {
   const me = useMe();
   const navigate = useNavigate();
@@ -178,7 +186,13 @@ export function ComposerScreen() {
   const idRef = useRef<string | null>(null);
   const [pausedReason, setPausedReason] = useState<string | null>(null);
   const reopenedPaused = pausedReason !== null;
-  const resumable = pausedReason !== 'owner_inactive';
+  // An allow-list (S-1 / CR-3): only the four audience reasons can be reviewed and sent again.
+  // owner_inactive, operator and anything unknown (or no reason at all) is a pause the owner cannot lift.
+  const resumable = pausedReason === null || isResumablePause(pausedReason);
+  const [sentCount, setSentCount] = useState<number | null>(null);
+  const [serverGroupGone, setServerGroupGone] = useState(false);
+  const [lockedAt, setLockedAt] = useState<string | null>(null);
+  const [unlocking, setUnlocking] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [serverLint, setServerLint] = useState<LintOutcome | null>(null);
   const [lintBusy, setLintBusy] = useState(false);
@@ -209,17 +223,27 @@ export function ComposerScreen() {
   // Draft autosave (PATCH) + the server lint that follows every successful save
   // ---------------------------------------------------------------------------------------------
 
-  const persist = async (audienceOverride?: AudienceChoice): Promise<DraftBroadcast | null> => {
+  // Single-flight (CR-4): every save is queued behind the one before it, and reads the draft id
+  // WHEN IT RUNS, so two quick edits can never both POST and create two drafts. A save whose
+  // content is already what the server holds is skipped: no PATCH, and the lint result stays.
+  const chainRef = useRef<Promise<unknown>>(Promise.resolve());
+  const lastSavedRef = useRef<string | null>(null);
+  const keyOf = (choice: AudienceChoice, paused: boolean) => JSON.stringify(
+    paused ? [choice.kind, choice.groupId] : [subject, body, choice.kind, choice.groupId]);
+
+  const persistNow = async (audienceOverride?: AudienceChoice): Promise<DraftBroadcast | 'unchanged' | null> => {
+    // The audience travels only when it is complete: a half-made choice is not sent, so the
+    // server keeps the last complete one (and refuses to send until a choice exists).
+    const choice = audienceOverride ?? audienceRef.current;
+    const audiencePart = audienceComplete(choice)
+      ? { audienceKind: choice.kind, audienceGroupId: choice.kind === 'group' ? choice.groupId : null }
+      : {};
+    const key = keyOf(choice, reopenedPaused);
+    if (idRef.current && key === lastSavedRef.current) { setSaveState('saved'); return 'unchanged'; }
+    // A paused broadcast accepts only its audience (the text was reviewed and stays as it was).
+    if (reopenedPaused && idRef.current && Object.keys(audiencePart).length === 0) { setSaveState('saved'); return null; }
     setSaveState('saving');
     try {
-      // The audience travels only when it is complete: a half-made choice is not sent, so the
-      // server keeps the last complete one (and refuses to send until a choice exists).
-      const choice = audienceOverride ?? audienceRef.current;
-      const audiencePart = audienceComplete(choice)
-        ? { audienceKind: choice.kind, audienceGroupId: choice.kind === 'group' ? choice.groupId : null }
-        : {};
-      // A paused broadcast accepts only its audience (the text was reviewed and stays as it was).
-      if (reopenedPaused && idRef.current && Object.keys(audiencePart).length === 0) { setSaveState('saved'); return null; }
       const draft = idRef.current
         ? await api<DraftBroadcast>(`/api/broadcasts/${idRef.current}`, {
           method: 'PATCH', body: reopenedPaused ? audiencePart : { subject, bodyText: body, ...audiencePart },
@@ -228,6 +252,7 @@ export function ComposerScreen() {
           method: 'POST', body: { subject, bodyText: body, ...audiencePart },
         });
       idRef.current = draft.id;
+      lastSavedRef.current = key;
       setBroadcastId(draft.id);
       setSaveState('saved');
       return draft;
@@ -236,6 +261,12 @@ export function ComposerScreen() {
       if (codeOf(err) === 'owner_only') toast(he.sendModal.ownerOnly);
       return null;
     }
+  };
+
+  const persist = (audienceOverride?: AudienceChoice): Promise<DraftBroadcast | 'unchanged' | null> => {
+    const run = chainRef.current.then(() => persistNow(audienceOverride));
+    chainRef.current = run.catch(() => undefined);
+    return run;
   };
 
   const runServerLint = async (id: string) => {
@@ -247,9 +278,13 @@ export function ComposerScreen() {
     finally { setLintBusy(false); }
   };
 
-  const saveAndLint = async (audienceOverride?: AudienceChoice) => {
+  const saveAndLint = async (audienceOverride?: AudienceChoice, force = false) => {
     setEditPending(false);
     const draft = await persist(audienceOverride);
+    if (draft === 'unchanged') {
+      if (force && idRef.current) void runServerLint(idRef.current);
+      return;
+    }
     if (draft) {
       // `updateDraft` itself clears the acknowledgement on every edit; mirror that here so the
       // checkbox never shows a stale "acknowledged" for findings the owner has not actually seen.
@@ -270,7 +305,7 @@ export function ComposerScreen() {
 
   const runLintNow = () => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    void saveAndLint();
+    void saveAndLint(undefined, true);
   };
 
   // ---------------------------------------------------------------------------------------------
@@ -286,12 +321,20 @@ export function ComposerScreen() {
         const review = await api<BroadcastReview>(`/api/broadcasts/${draftParam}/review`);
         if (review.status !== 'draft' && review.status !== 'paused') { setOpenFailed(true); return; }
         setPausedReason(review.status === 'paused' ? (review.pausedReason ?? 'unknown') : null);
+        setLockedAt(review.sendLockedAt);
         idRef.current = review.id;
         setBroadcastId(review.id);
-        setSubject(commercialLabel ? stripSubjectLabel(review.subject) : review.subject);
+        const openSubject = commercialLabel ? stripSubjectLabel(review.subject) : review.subject;
+        const openAudience = { kind: review.audience.kind, groupId: review.audience.groupId };
+        lastSavedRef.current = JSON.stringify(review.status === 'paused'
+          ? [openAudience.kind, openAudience.groupId]
+          : [openSubject, review.bodyText, openAudience.kind, openAudience.groupId]);
+        setSubject(openSubject);
         setBody(review.bodyText);
-        setAudience({ kind: review.audience.kind, groupId: review.audience.groupId });
-        if (review.status === 'paused') void runServerLint(review.id);
+        setAudience(openAudience);
+        setServerGroupGone(review.audience.groupGone === true);
+        setSentCount(review.status === 'paused' ? await pausedSentCount(review.id) : null);
+        void runServerLint(review.id);
       } catch { setOpenFailed(true); }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -313,9 +356,20 @@ export function ComposerScreen() {
     && !groups.some((g) => g.id === audience.groupId);
   const groupUnusable = audience.kind === 'group' && audience.groupId !== null
     && groups.some((g) => g.id === audience.groupId && (g.archivedAt !== null || !g.ownerSaved));
+  const [groupGoneSeen, setGroupGoneSeen] = useState(false);
   useEffect(() => {
-    if (groupGone) setAudience({ kind: null, groupId: null });
+    if (groupGone) { setAudience({ kind: null, groupId: null }); setGroupGoneSeen(true); }
   }, [groupGone]);
+  // The group was deleted: nothing is chosen for the owner, and they are told why (S-3).
+  const showGroupGone = (serverGroupGone || groupGoneSeen) && !audienceComplete(audience);
+
+  const unlock = async () => {
+    if (!broadcastId || unlocking) return;
+    setUnlocking(true);
+    try { await api(`/api/broadcasts/${broadcastId}/send-lock`, { method: 'DELETE' }); setLockedAt(null); toast(he.composerFt2.unlocked); }
+    catch (err) { toast(codeOf(err) === 'owner_only' ? he.sendModal.ownerOnly : he.errors.generic); }
+    finally { setUnlocking(false); }
+  };
 
   const changeAudience = (next: AudienceChoice) => setAudience(next);
 
@@ -374,7 +428,8 @@ export function ComposerScreen() {
 
   // §2.4/AC-B4: the SEND gate trusts only the server's authoritative result — never the instant
   // local subset, which cannot see most of the rule set at all.
-  const audienceOk = !hasGroups || (audienceComplete(audience) && !groupUnusable);
+  const showPicker = hasGroups || serverGroupGone || groupGoneSeen;
+  const audienceOk = !showPicker || (audienceComplete(audience) && !groupUnusable);
   const canSend = broadcastId !== null && serverLint !== null && serverLint.sendable
     && (serverLint.warnings.length === 0 || acknowledged)
     && saveState !== 'saving' && !lintBusy && !editPending && audienceOk && resumable;
@@ -430,8 +485,16 @@ export function ComposerScreen() {
       {reopenedPaused ? (
         <InfoStrip tone="warn">
           <p><strong>{he.pausedBroadcast.reopenedNotice}</strong></p>
-          <p role="status">{he.pausedBroadcast.reasons[pausedReason!] ?? he.pausedBroadcast.body}</p>
+          <p role="status">{he.pausedBroadcast.reasons[pausedReason!] ?? he.pausedBroadcast.reasons['unknown']}</p>
+          {sentCount !== null ? <p>{he.pausedBroadcast.sentLine(sentCount)}</p> : null}
           {resumable ? <p>{he.pausedBroadcast.resumeSteps}</p> : <p>{he.pausedBroadcast.notResumable}</p>}
+        </InfoStrip>
+      ) : null}
+      {showGroupGone ? <InfoStrip tone="warn"><p role="status">{he.composerFt2.groupGone}</p></InfoStrip> : null}
+      {lockedAt ? (
+        <InfoStrip tone="warn">
+          <p>{he.composerFt2.locked}</p>
+          <p><Button variant="secondary" size="sm" loading={unlocking} onClick={() => void unlock()}>{he.composerFt2.unlock}</Button></p>
         </InfoStrip>
       ) : null}
       {openFailed ? <InfoStrip tone="warn"><p role="alert">{he.composerFt2.openDraftFailed}</p></InfoStrip> : null}
@@ -440,7 +503,7 @@ export function ComposerScreen() {
         <div className="composer__pane">
           {/* AC-S4 / AC-B1 as UI: read-only, first thing on the screen, no control at all. */}
           <Section title={he.composer.recipients}>
-            {hasGroups ? (
+            {showPicker ? (
               <AudiencePicker
                 groups={groups} value={audience} onChange={changeAudience} activeTotal={active}
                 groupProblem={groupUnusable ? 'unusable' : null}

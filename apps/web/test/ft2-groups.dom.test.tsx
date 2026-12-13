@@ -132,6 +132,20 @@ describe('group detail: delete, archive', () => {
     await ui.findByText(he.groups.emptyTitle);
     assert.equal(calls(log, 'DELETE', `/api/groups/${G1}`).length, 1);
   });
+
+  it('S-3: the confirmation says drafts lose their audience (with the count when known) and the toast reports draftsCleared', async () => {
+    base({
+      [`/api/groups/${G1}`]: () => ({ json: { group: group({ draftsTargeting: 3 }) } }),
+      [`DELETE /api/groups/${G1}`]: () => ({ json: { deleted: true, draftsCleared: 3 } }),
+      '/api/groups': () => ({ json: { groups: [] } }),
+    } as never);
+    const ui = mount(`/subscribers/groups/${G1}`);
+    await ui.findAllByText('a@example.com');
+    fireEvent.click(ui.getByRole('button', { name: he.groups.delete }));
+    ui.getByText(he.interpolate(he.groups.deleteDrafts, { n: 3 }).join(''));
+    fireEvent.click(ui.getByRole('button', { name: he.groups.deleteAction }));
+    await ui.findByText(he.interpolate(he.groups.deletedWithDrafts, { n: 3 }).join(''));
+  });
 });
 
 describe('group detail: members, preview -> commit', () => {

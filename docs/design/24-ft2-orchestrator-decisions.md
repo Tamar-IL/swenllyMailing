@@ -41,3 +41,26 @@ Rule used: a senior team decides what is stricter or purely technical; anything 
 | F-D | Lawyer for the import first-contact email | **Later** | `IMPORT_COMMIT_ENABLED` stays **off in production** until counsel answers (O15). Build and test proceed |
 
 Also from the visual spec (`23`, §13): existing dark-mode contrast defect D1/D2 on the primary button. Fixed in Phase 5.
+
+## Design-gate fix round 1: decisions on the critic's findings (`docs/review/60`)
+
+Every row lists the doc sections it changes (lesson: decisions must propagate, not just be appended).
+
+| Finding | Decision | Changes |
+|---|---|---|
+| **B1** first-contact email | New template `import_invite`, **purely transactional**: who asked (the owner's display name), "reply **כן** to join; if you did not ask, reply **לא ביקשתי** or ignore it and you will hear nothing more". It never reuses `subscribe_confirm`. Sent **once ever** per address per tenant. No clarification mail to imported people. A reply of "לא ביקשתי" suppresses the address for the tenant, counts as a **false-attestation signal** per import, and above 2% of an import's invites it halts that import, notifies the owner and alerts the operator. Pacing and breaker use the **advisor's numbers** (stricter): first wave 100, halt at >3% hard bounces or >0.3% complaints. The text is final only after counsel | arch §import/§consent, UX §import/§emails, `confirm.ts` design |
+| **B2** consent basis | One enum, the founder's: `paper_form`, `existing_customers`, `event_signup`, `other` (note required). **No `verbal`** (30A requires writing). **No per-row column.** One basis + note per import, copied to each consent record | arch, UX, visual §6 |
+| **B3** assistant role | Grants are derived **bottom-up from the tool catalogue**: a per-tool table of exact columns and functions. Read through allow-listed **views** (settings label/footer/lint, group counts, setup-state). An arch test forbids the assistant module from importing other DB pools. A **privilege snapshot test** on the role's real DB grants (also covers M5) | arch §5, tests |
+| **B4** draft changed after review | Opening the send modal **locks** the draft version. `/schedule` and every owner commit after a review **must carry the digest of what was rendered**; a mismatch is refused. The assistant **never edits owner-saved templates** (it makes a new draft copy) | arch, UX §composer, routes |
+| **M1** cost cap | AI allowance per plan in the plan config. When it is reached: a higher plan exists → **upgrade prompt** (founder); top plan or the platform-wide cap → "the assistant will be back tomorrow"; trial → upgrade prompt. Reset at **00:00 Asia/Jerusalem from the injected clock** | arch, UX states, billing plan config |
+| **M2** production with commit off | Import and manual add **stage** and show "saved; invitations go out after approval". Onboarding step ① completes on **"list ready"** (staged + reviewed). The trial-review refusal applies to **commit** only, not to staging. *Founder note: adding contacts in production waits for counsel* | arch, UX onboarding, `entitlements.ts` |
+| **M3** | Detected PII is replaced with placeholders **before** anything is persisted | arch gateway/store |
+| **M4** | Tool errors map to fixed codes. Raw DB/driver error text never reaches the model, the audit detail or the logs | arch |
+| **M6** | The server requires an explicit audience when groups exist; empty ≠ all | arch, routes |
+| **M7** | The groups schema moves into the Phase 1a migration | plan, arch |
+| **M8** | **One** setup-state definition, derived from records. "הגיע" is a stored owner event (owner-only route). Step ③ needs the owner's save click. Step ① = the "list ready" rule (M2) | arch, UX |
+| **M9** | Architect redesigns the turn lifecycle: no transaction across LLM calls, a single running turn per conversation, a cancel endpoint, and the watchdog never fails a live turn. Copy states only what is true | arch, UX copy |
+| **M10** | `owner_attestation` is **an addition, not a relaxation**. Pinned: always double opt-in, confirmed only by a DMARC-verified reply from the subscriber's own address, never sendable before that. A test pins each item | arch, migration |
+| **M11** | Adopt all of advisor Q2: an owner off-switch, a disclosure naming Anthropic/USA, **90-day** retention, Israeli ID + card-number detectors | arch, UX |
+| **M12** | Upload deleted after **72 h** (the stricter value); copy aligned | UX |
+| Minors | Designer/architect apply the critic's Minors unless they disagree, in which case they say why | — |

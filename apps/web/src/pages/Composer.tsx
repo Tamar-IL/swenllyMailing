@@ -52,7 +52,7 @@ import {
   type AudienceChoice, type BroadcastReview, type DraftBroadcast, type FileDetail, type FileSummary,
   type GroupView, type HomeData, type LintOutcome, type ScheduleOutcome, type SettingsView,
 } from '../lib/api.ts';
-import { audienceComplete, stripSubjectLabel } from '../lib/ft2.ts';
+import { audienceComplete, codeOf, stripSubjectLabel } from '../lib/ft2.ts';
 import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
 
 type PreviewTab = 'filtered' | 'emailOnly' | 'plain';
@@ -176,6 +176,7 @@ export function ComposerScreen() {
 
   const [broadcastId, setBroadcastId] = useState<string | null>(null);
   const idRef = useRef<string | null>(null);
+  const [reopenedPaused, setReopenedPaused] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [serverLint, setServerLint] = useState<LintOutcome | null>(null);
   const [lintBusy, setLintBusy] = useState(false);
@@ -226,8 +227,9 @@ export function ComposerScreen() {
       setBroadcastId(draft.id);
       setSaveState('saved');
       return draft;
-    } catch {
+    } catch (err) {
       setSaveState('error');
+      if (codeOf(err) === 'owner_only') toast(he.sendModal.ownerOnly);
       return null;
     }
   };
@@ -278,7 +280,8 @@ export function ComposerScreen() {
     void (async () => {
       try {
         const review = await api<BroadcastReview>(`/api/broadcasts/${draftParam}/review`);
-        if (review.status !== 'draft') { setOpenFailed(true); return; }
+        if (review.status !== 'draft' && review.status !== 'paused') { setOpenFailed(true); return; }
+        setReopenedPaused(review.status === 'paused');
         idRef.current = review.id;
         setBroadcastId(review.id);
         setSubject(commercialLabel ? stripSubjectLabel(review.subject) : review.subject);
@@ -418,6 +421,7 @@ export function ComposerScreen() {
           </>
         )}
       />
+      {reopenedPaused ? <InfoStrip tone="warn"><p>{he.pausedBroadcast.reopenedNotice}</p></InfoStrip> : null}
       {openFailed ? <InfoStrip tone="warn"><p role="alert">{he.composerFt2.openDraftFailed}</p></InfoStrip> : null}
 
       <div className="composer">

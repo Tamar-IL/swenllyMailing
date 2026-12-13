@@ -80,7 +80,7 @@ export function SendModal(p: SendModalProps) {
       for (let attempt = 0; attempt < MAX_RELOADS; attempt += 1) {
         const review = await api<BroadcastReview>(`/api/broadcasts/${p.broadcastId}/review`);
         if (mine !== generation.current) return;
-        if (review.status !== 'draft') { setView({ kind: 'error', text: he.sendModal.notDraft }); return; }
+        if (review.status !== 'draft' && review.status !== 'paused') { setView({ kind: 'error', text: he.sendModal.notDraft }); return; }
         try {
           await api(`/api/broadcasts/${p.broadcastId}/send-lock`, { method: 'POST', body: { contentDigest: review.contentDigest } });
         } catch (err) {
@@ -97,6 +97,7 @@ export function SendModal(p: SendModalProps) {
     } catch (err) {
       if (mine !== generation.current) return;
       const text = codeOf(err) === 'broadcast_conflict' ? he.sendModal.notDraft
+        : codeOf(err) === 'owner_only' ? he.sendModal.ownerOnly
         : err instanceof ApiError && err.isOffline ? he.errors.offline
           : he.sendModal.loadFailed;
       setView({ kind: 'error', text });
@@ -139,7 +140,7 @@ export function SendModal(p: SendModalProps) {
       p.onRefused(outcome);
     } catch (err) {
       if (codeOf(err) === 'content_changed') { inFlight.current = false; setBusy(false); await load(true); return; }
-      setRefusal(codeOf(err) === 'broadcast_conflict' ? he.sendModal.notDraft : fallbackMessage(err, he.composer.scheduleFailed));
+      setRefusal(codeOf(err) === 'broadcast_conflict' ? he.sendModal.notDraft : codeOf(err) === 'owner_only' ? he.sendModal.ownerOnly : fallbackMessage(err, he.composer.scheduleFailed));
     } finally { inFlight.current = false; setBusy(false); }
   };
 
@@ -160,7 +161,7 @@ export function SendModal(p: SendModalProps) {
       await p.onAudienceChange(next);
       setBusy(false);
       await load(false);
-    } catch { setRefusal(he.audience.saveFailed); setBusy(false); }
+    } catch (err) { setRefusal(codeOf(err) === 'owner_only' ? he.sendModal.ownerOnly : he.audience.saveFailed); setBusy(false); }
   };
 
   const close = () => { generation.current += 1; unlock(); p.onClose(); };

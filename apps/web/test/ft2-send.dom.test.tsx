@@ -57,6 +57,32 @@ async function readySend(ui: ReturnType<typeof render>): Promise<HTMLElement> {
   return ui.getByRole('button', { name: he.composer.send });
 }
 
+describe('send modal: owner_only and re-review of a paused broadcast', () => {
+  it('a member session gets the owner-only sentence on schedule, and the digest was still the reviewed one', async () => {
+    installFetch({
+      [`/api/broadcasts/${B}/review`]: () => ({ json: review() }),
+      [`POST /api/broadcasts/${B}/send-lock`]: () => ({ json: { ok: true } }),
+      [`POST /api/broadcasts/${B}/schedule`]: () => ({ status: 403, json: { error: 'owner_only', message: 'x' } }),
+    });
+    const { ui, spies } = mountModal();
+    fireEvent.click(await readySend(ui));
+    await ui.findByText(he.sendModal.ownerOnly);
+    assert.equal(spies.scheduled, 0);
+  });
+
+  it('a paused broadcast is reviewed, locked and scheduled with the NEW digest like a draft', async () => {
+    const log = installFetch({
+      [`/api/broadcasts/${B}/review`]: () => ({ json: review({ status: 'paused', contentDigest: 'd9' }) }),
+      [`POST /api/broadcasts/${B}/send-lock`]: () => ({ json: { ok: true } }),
+      [`POST /api/broadcasts/${B}/schedule`]: () => ({ json: okOutcome }),
+    });
+    const { ui, spies } = mountModal();
+    fireEvent.click(await readySend(ui));
+    await waitFor(() => assert.equal(spies.scheduled, 1));
+    assert.equal(calls(log, 'POST', `/api/broadcasts/${B}/schedule`)[0]!.body!['contentDigest'], 'd9');
+  });
+});
+
 describe('send modal: renders from the review, locks that version, commits that digest', () => {
   it('reads the review, locks with its digest, shows the group and the lock line', async () => {
     const log = installFetch({

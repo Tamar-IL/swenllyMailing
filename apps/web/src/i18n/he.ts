@@ -1589,6 +1589,7 @@ export const sendModal = {
   recipientsAll: 'כל הנרשמים הפעילים — {n} נרשמים פעילים',
   recipientsGroup: 'קבוצת "{name}" — {n} נרשמים פעילים',
   recipientsNone: 'עוד לא נבחר', // [new copy]
+  ownerOnly: 'רק בעל החשבון יכול לתזמן ולשלוח דיוור.', // [new copy]
   excludedGroup: '{k} בקבוצה שעדיין ממתינים לאישור',
   subject: 'נושא', // [new copy]
   body: 'תוכן', // [new copy]
@@ -1741,7 +1742,9 @@ export const pausedBroadcast = {
   // The API does not expose WHY a broadcast was paused at send time (audit only), so the copy is
   // true for every reason: the audience or the account was checked again and nothing went out.
   title: 'דיוור הושהה ולא נשלח', // [new copy]
-  body: 'בדקנו שוב את הנמענים והחשבון ברגע השליחה, ומשהו לא היה תקין: למשל לא נבחרו נמענים, הקבוצה נמחקה או הועברה לארכיון, אין בה נרשמים פעילים, או שהחשבון אינו פעיל, או שחברי הקבוצה השתנו אחרי התזמון ולכן צריך לבדוק את הדיוור מחדש. לא נשלח כלום. אפשר לבטל את הדיוור ולכתוב אותו מחדש.', // [new copy]
+  body: 'בדקנו שוב את הנמענים והחשבון ברגע השליחה, ומשהו לא היה תקין: למשל לא נבחרו נמענים, הקבוצה נמחקה או הועברה לארכיון, אין בה נרשמים פעילים, או שהחשבון אינו פעיל, או שחברי הקבוצה השתנו אחרי התזמון ולכן צריך לבדוק את הדיוור מחדש. לא נשלח כלום. אפשר לבדוק את הדיוור שוב ולשלוח אותו, בלי לכתוב אותו מחדש.', // [new copy]
+  reviewAgain: 'בדיקה ושליחה מחדש', // [new copy]
+  reopenedNotice: 'הדיוור הזה הושהה ולא נשלח. בדקו אותו שוב ואז שלחו.', // [new copy]
   // Per-reason sentences, for when the API exposes the reason (today it is audit-only: an API gap).
   reasons: {
     owner_inactive: 'החשבון אינו פעיל ברגע השליחה, ולכן לא נשלח כלום.', // [new copy]

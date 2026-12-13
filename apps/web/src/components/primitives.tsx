@@ -333,12 +333,12 @@ export function EmptyState({
 }: { title: string; body?: ReactNode; action?: ReactNode; positive?: boolean }) {
   return (
     <div className="empty">
-      <h4 className="empty__title">
+      <h2 className="empty__title">
         {/* A POSITIVE empty state (`לא נחסמה שום הודעה. זה המצב הרצוי.`) gets a success check;
             a neutral one gets nothing. There is no negative empty state in this product. */}
         {positive ? <span className="empty__check"><IconCheck size={16} /></span> : null}
         {title}
-      </h4>
+      </h2>
       {body ? <p className="empty__body">{body}</p> : null}
       {action ? <div className="empty__action">{action}</div> : null}
     </div>
@@ -379,7 +379,7 @@ export function ErrorState({
 }: { title: string; body?: ReactNode; onRetry?: () => void; retryLabel?: string }) {
   return (
     <div className="error-state" role="alert">
-      <h4 className="error-state__title">{title}</h4>
+      <h2 className="error-state__title">{title}</h2>
       {body ? <p className="error-state__body">{body}</p> : null}
       {onRetry && retryLabel
         ? <Button variant="secondary" size="sm" onClick={onRetry}>{retryLabel}</Button>

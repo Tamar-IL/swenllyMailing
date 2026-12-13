@@ -13,12 +13,12 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { Button, EmptyState, ErrorState, Loading, Modal } from '../components/primitives.tsx';
 import { InfoStrip } from '../components/status.tsx';
 import {
-  CancelledView, ExpiredView, FailedBatch, HeldView, JumpBar, LoadError, MappingTable, Pager,
-  PermissionBlock, ProcessingView, ProgressView, ReviewSummary, RowsTable, RowsTabs, type RowsTabKey,
+  CancelledView, ExpiredView, FailedBatch, GroupsPanel, HeldView, JumpBar, LoadError, MappingTable, Pager,
+  PermissionBlock, ProcessingView, ProgressView, ReviewSummary, RowsSearch, RowsTable, RowsTabs, type RowsTabKey,
 } from '../components/import.tsx';
-import { api, ApiError, type ImportBatch, type ImportConfig, type ImportRowsPage } from '../lib/api.ts';
+import { api, ApiError, type GroupEntry, type ImportBatch, type ImportConfig, type ImportRow, type ImportRowsPage } from '../lib/api.ts';
 import {
-  DEFAULT_PENDING_TTL_DAYS, EMPTY_ATTESTATION, commitReady, defaultPost, describeFailureCode,
+  ALL_NOT_IMPORTED, DEFAULT_PENDING_TTL_DAYS, EMPTY_ATTESTATION, commitReady, defaultPost, describeFailureCode,
   describeImportError, fill, heldText, importedCount, inviteGraceMinutes,
   mappingFromRoles, notImportedChips, notImportedCount, phaseOf, pollMsFor, rolesFromMapping,
   submitReview, type Attestation, type HeldCause, type MappingError, type Role, type SubmitOutcome,
@@ -37,7 +37,10 @@ export function ImportBatchScreen() {
   const [held, setHeld] = useState<{ cause: HeldCause; detail: Record<string, unknown> } | null>(null);
 
   // The query is the baseline; an action's response replaces it at once, and the next fetch wins.
-  useEffect(() => { if (query.data) setLocal(query.data); }, [query.data]);
+  const [sample, setSample] = useState<string[][] | undefined>(undefined);
+  useEffect(() => {
+    if (query.data) { setLocal(query.data); if (query.data.sample) setSample(query.data.sample); }
+  }, [query.data]);
   const batch = local ?? query.data;
   const phase = batch ? phaseOf(batch) : null;
   useEffect(() => { setPhaseForPoll(phase ? pollMsFor(phase) : undefined); }, [phase]);
@@ -55,8 +58,8 @@ export function ImportBatchScreen() {
   switch (phaseOf(batch)) {
     case 'processing': return <ProcessingView />;
     case 'failed': return <FailedAgain code={batch.errorCode} ctx={ctx} />;
-    case 'mapping': return <MappingStep batch={batch} onBatch={setLocal} />;
-    case 'review': return <ReviewStep batch={batch} config={cfg ?? null} onBatch={setLocal} onReload={query.refetch} onHeld={(cause, detail) => setHeld({ cause, detail })} />;
+    case 'mapping': return <MappingStep key={`${batch.id}:${batch.encodingOverride}`} batch={batch} sample={sample} onBatch={setLocal} />;
+    case 'review': return <ReviewStep batch={batch} config={cfg ?? null} sample={sample} onBatch={setLocal} onReload={query.refetch} onHeld={(cause, detail) => setHeld({ cause, detail })} />;
     case 'ready': return <ReadyStep batch={batch} held={held} onHeld={(cause, detail) => setHeld({ cause, detail })} onBatch={setLocal} onReload={query.refetch} />;
     case 'progress': case 'halted':
       return (
@@ -79,7 +82,10 @@ function FailedAgain({ code, ctx }: { code: string | null; ctx: { maxRows: numbe
 // Step 2: mapping
 // ---------------------------------------------------------------------------------------------
 
-function MappingStep({ batch, onBatch }: { batch: ImportBatch; onBatch: (b: ImportBatch) => void }) {
+function MappingStep({ batch, sample, onBatch }: { batch: ImportBatch; sample: string[][] | undefined; onBatch: (b: ImportBatch) => void }) {
+  const toast = useToast();
+  const [encBusy, setEncBusy] = useState(false);
+  const [encError, setEncError] = useState<string | null>(null);
   const headers = useMemo(() => batch.headers ?? [], [batch.headers]);
   const initial = batch.mapping ?? batch.suggestedMapping;
   const [roles, setRoles] = useState<Role[]>(() => rolesFromMapping(headers.length, initial));
@@ -122,6 +128,17 @@ function MappingStep({ batch, onBatch }: { batch: ImportBatch; onBatch: (b: Impo
       groupName={groupName} onGroupName={(v) => { setGroupName(v); setError(null); }}
       hasGroupColumn={roles.includes('group')}
       busy={busy} serverError={serverError} onContinue={() => void submit()}
+      sample={sample} sheetCount={batch.sheetCount}
+      encoding={batch.source === 'file_csv' && (batch.detectedEncoding === 'utf-8' || batch.detectedEncoding === 'windows-1255') ? {
+        value: batch.encodingOverride ?? batch.detectedEncoding, busy: encBusy, error: encError,
+        onChange: (value) => {
+          setEncBusy(true); setEncError(null);
+          api<ImportBatch>(`/api/imports/${batch.id}/encoding`, { method: 'POST', body: { encoding: value } })
+            .then((b) => { toast(he.imports.encodingChanged); onBatch(b); })
+            .catch((err) => setEncError(describeImportError(err)))
+            .finally(() => setEncBusy(false));
+        },
+      } : undefined}
     />
   );
 }
@@ -131,9 +148,9 @@ function MappingStep({ batch, onBatch }: { batch: ImportBatch; onBatch: (b: Impo
 // ---------------------------------------------------------------------------------------------
 
 function ReviewStep({
-  batch, config, onBatch, onReload, onHeld,
+  batch, config, sample, onBatch, onReload, onHeld,
 }: {
-  batch: ImportBatch; config: ImportConfig | null; onBatch: (b: ImportBatch) => void; onReload: () => void;
+  batch: ImportBatch; config: ImportConfig | null; sample: string[][] | undefined; onBatch: (b: ImportBatch) => void; onReload: () => void;
   onHeld: (cause: HeldCause, detail: Record<string, unknown>) => void;
 }) {
   const me = useMe();
@@ -142,8 +159,14 @@ function ReviewStep({
   const imported = importedCount(batch.counts);
   const chips = notImportedChips(batch.counts);
   const [tab, setTab] = useState<RowsTabKey>(imported === 0 && chips.length > 0 ? 'notImported' : 'imported');
-  const [cls, setCls] = useState<string>(chips[0]?.key ?? '');
+  const [cls, setCls] = useState<string>(chips[0]?.key ?? ALL_NOT_IMPORTED);
   const [page, setPage] = useState(1);
+  const [searchText, setSearchText] = useState('');
+  const [q, setQ] = useState('');
+  const [busyRow, setBusyRow] = useState<number | null>(null);
+  const [rowError, setRowError] = useState<string | null>(null);
+  const [groupBusy, setGroupBusy] = useState(false);
+  const [groupError, setGroupError] = useState<string | null>(null);
   const [attestation, setAttestation] = useState<Attestation>(EMPTY_ATTESTATION);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -154,11 +177,39 @@ function ReviewStep({
   const blockRef = useRef<HTMLDivElement | null>(null);
 
   const activeClass = tab === 'imported' ? 'new' : (cls || chips[0]?.key || '');
-  const total = tab === 'imported' ? imported : (batch.counts[activeClass] ?? 0);
-  const rowsPath = activeClass ? `/api/imports/${batch.id}/rows?class=${encodeURIComponent(activeClass)}&page=${page}` : null;
+  const rowsPath = activeClass
+    ? `/api/imports/${batch.id}/rows?class=${encodeURIComponent(activeClass)}&page=${page}${q ? `&q=${encodeURIComponent(q)}` : ''}`
+    : null;
   const rows = useQuery<ImportRowsPage>(rowsPath);
+  // The digest moves with every exclusion and group change, so the groups are read per digest.
+  const hasGroupColumn = batch.mapping?.group !== null && batch.mapping?.group !== undefined;
+  const groups = useQuery<{ groups: GroupEntry[] }>(hasGroupColumn ? `/api/imports/${batch.id}/groups?d=${batch.reviewDigest ?? ''}` : null);
 
-  if (remap) return <MappingStep batch={{ ...batch, status: 'staged' }} onBatch={(b) => { setRemap(false); onBatch(b); }} />;
+  if (remap) return <MappingStep batch={{ ...batch, status: 'staged' }} sample={sample} onBatch={(b) => { setRemap(false); onBatch(b); }} />;
+
+  const toggleRow = async (row: ImportRow) => {
+    setBusyRow(row.rowNo); setRowError(null);
+    try {
+      onBatch(await api<ImportBatch>(`/api/imports/${batch.id}/exclude`, { method: 'POST', body: { rowNo: row.rowNo, excluded: !row.excluded } }));
+      rows.refetch();
+    } catch (err) {
+      const stale = err instanceof ApiError && err.status === 409;
+      setRowError(stale ? he.imports.excludeStale : he.imports.excludeFailed);
+      if (stale) onReload();
+    } finally { setBusyRow(null); }
+  };
+
+  const toggleGroup = async (value: string, include: boolean) => {
+    setGroupBusy(true); setGroupError(null);
+    const skip = (groups.data?.groups ?? []).filter((g) => (g.value === value ? !include : g.skipped)).map((g) => g.value);
+    try {
+      onBatch(await api<ImportBatch>(`/api/imports/${batch.id}/groups`, { method: 'POST', body: { skip } }));
+      groups.refetch();
+    } catch { setGroupError(he.imports.groupsFailed); }
+    finally { setGroupBusy(false); }
+  };
+
+  const applySearch = () => { setQ(searchText.trim()); setPage(1); };
 
   const held = !batch.commitEnabled;
   const submit = async () => {
@@ -197,22 +248,35 @@ function ReviewStep({
           <Button variant="destructive" size="md" onClick={() => setConfirmDelete(true)}>{he.imports.deleteFile}</Button>
         </div>
       </div>
-      <p className="footnote">{fill(he.imports.uploadedAt, { when: formatDateTime(batch.createdAt) })}</p>
+      <p className="footnote">
+        {batch.filename ? <><bdi className="fname">{batch.filename}</bdi>{' · '}</> : null}
+        {fill(he.imports.uploadedAt, { when: formatDateTime(batch.createdAt) })}
+      </p>
 
       <ReviewSummary batch={batch} />
       {imported === 0 ? <InfoStrip tone="warn"><p role="status">{he.imports.everythingExcluded}</p></InfoStrip> : null}
 
       <RowsTabs
         counts={batch.counts} rowCount={batch.rowCount} tab={tab} cls={activeClass}
-        onTab={(t) => { setTab(t); setPage(1); }} onCls={(c) => { setCls(c); setPage(1); }}
+        onTab={(t) => { setTab(t); setPage(1); if (t === 'notImported' && !cls) setCls(ALL_NOT_IMPORTED); }} onCls={(c) => { setCls(c); setPage(1); }}
       />
+      <RowsSearch value={searchText} onChange={setSearchText} onSubmit={applySearch} active={q !== ''}
+        onClear={() => { setSearchText(''); setQ(''); setPage(1); }} />
+      {rowError ? <p className="field__error" role="alert">{rowError}</p> : null}
       {tab === 'notImported' && notImportedCount(batch) === 0 ? (
         <EmptyState positive title={he.imports.allNotImportedOk} />
       ) : rows.loading && !rows.data ? <Loading label={he.imports.rowsLoading} />
-        : rows.error ? <ErrorState title={he.imports.rowsFailed} onRetry={rows.refetch} retryLabel={he.errors.retry} />
-          : rows.data ? <RowsTable rows={rows.data.rows} mode={tab} /> : null}
-      <Pager page={page} total={total} onPage={setPage} />
+        : rows.error ? (
+          <ErrorState
+            title={rows.error.code === 'invalid_query' ? he.imports.searchTooLong : he.imports.rowsFailed}
+            onRetry={rows.refetch} retryLabel={he.errors.retry} />
+        )
+          : rows.data && rows.data.rows.length === 0 && q ? <EmptyState title={he.imports.searchNone} />
+            : rows.data ? <RowsTable rows={rows.data.rows} mode={tab} onToggle={(r) => void toggleRow(r)} busyRow={busyRow} /> : null}
+      <Pager page={page} total={rows.data?.total ?? 0} onPage={setPage} />
       {tab === 'notImported' && activeClass === 'not_invitable' ? <p className="footnote">{he.imports.notInvitableFootnote}</p> : null}
+
+      {hasGroupColumn && groups.data ? <GroupsPanel groups={groups.data.groups} busy={groupBusy} error={groupError} onToggle={(v, on) => void toggleGroup(v, on)} /> : null}
 
       {changed ? (
         <InfoStrip tone="warn">

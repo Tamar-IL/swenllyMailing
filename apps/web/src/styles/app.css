@@ -1016,3 +1016,15 @@
   .permission__how{ max-inline-size:none; }
   .permission__foot .btn{ flex:1; }
 }
+
+.import-mapping__sample{ font-size:var(--fs-200); color:var(--text-secondary); max-inline-size:28ch; }
+.import-mapping__cell{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.import-encoding{ display:flex; align-items:center; flex-wrap:wrap; gap:var(--sp-3); font-size:var(--fs-300); }
+.import-encoding .input{ inline-size:200px; block-size:44px; }
+.import-search{ display:flex; align-items:flex-end; flex-wrap:wrap; gap:var(--sp-3); }
+.import-search .input{ inline-size:260px; block-size:44px; }
+.import-row--out{ color:var(--text-muted); }
+.import-groups__list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--sp-2); }
+.import-groups__item{ min-block-size:44px; }
+.import-banners{ display:flex; flex-direction:column; gap:var(--sp-3); }
+.import-banners .import-actions{ justify-content:flex-start; margin-block-start:var(--sp-2); }

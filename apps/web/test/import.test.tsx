@@ -16,13 +16,13 @@ import { MemoryRouter } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import {
   ExpiredView, FailedBatch, HaltedStrip, HeldView, MappingTable, PermissionBlock, ProgressView,
-  PasteForm, RowsTable, RowsTabs, UploadPanel, limitsSentence,
+  GroupsPanel, ImportBanners, PasteForm, ReviewSummary, RowsSearch, RowsTable, RowsTabs, UploadPanel, limitsSentence,
 } from '../src/components/import.tsx';
 import { ManualAddView, manualNotice } from '../src/components/manualAdd.tsx';
 import {
   EMPTY_ATTESTATION, addManual, attestationBlocker, attestationBody, attestationReason, commitReady,
   describeFailureCode, describeImportError, describeUploadError, heldText, importButtonLabel,
-  mappingFromRoles, notImportedChips, phaseOf, pollMsFor, previewManual, progressNumbers, reasonText,
+  mappingFromRoles, importedCount, notImportedChips, notImportedCount, phaseOf, pollMsFor, previewManual, progressNumbers, reasonText,
   rolesFromMapping, submitReview, type Attestation, type Post,
 } from '../src/lib/importFlow.ts';
 import { ApiError, type ImportBatch, type ImportRow } from '../src/lib/api.ts';
@@ -39,7 +39,8 @@ const batch = (over: Partial<ImportBatch> = {}): ImportBatch => ({
   mapping: { email: 0, name: 1, group: null }, counts: { new: 197, invalid_syntax: 5, not_invitable: 31 },
   suggestedMapping: null, reviewDigest: 'digest-1', consentBasis: null, readyAt: null, readyExpiresAt: null,
   stagedExpiresAt: '2026-12-16T12:00:00Z', committedAt: null, haltedAt: null, haltReason: null,
-  progress: { invitesScheduled: 0, invitesSent: 0, confirmed: 0, objections: 0 }, commitEnabled: true,
+  progress: { invitesScheduled: 0, invitesSent: 0, confirmed: 0, objections: 0, bounces: 0, estimatedFinishAt: null }, commitEnabled: true,
+  filename: 'list.csv', sheetCount: null, encodingOverride: null,
   createdAt: '2026-12-13T12:30:00Z', ...over,
 });
 
@@ -415,7 +416,7 @@ describe('submitReview', () => {
 // Review rows: R1 and bidi
 // ---------------------------------------------------------------------------------------------
 
-const row = (over: Partial<ImportRow>): ImportRow => ({ rowNo: 1, email: 'david@example.com', name: 'דוד כהן', group: null, class: 'new', ...over });
+const row = (over: Partial<ImportRow>): ImportRow => ({ rowNo: 1, email: 'david@example.com', name: 'דוד כהן', group: null, class: 'new', excluded: false, duplicateOfRow: null, ...over });
 
 describe('review table', () => {
   it('R1: every merged-class row shows the identical neutral sentence, and no class name leaks', () => {
@@ -433,7 +434,8 @@ describe('review table', () => {
 
   it('chips come from the counts, in order, and a zero chip is not rendered', () => {
     const chips = notImportedChips({ new: 5, invalid_syntax: 5, role_address: 0, duplicate_in_file: 12, not_invitable: 7 });
-    assert.deepEqual(chips.map((c) => c.key), ['invalid_syntax', 'duplicate_in_file', 'not_invitable']);
+    assert.deepEqual(chips.map((c) => c.key), ['not_imported', 'invalid_syntax', 'duplicate_in_file', 'not_invitable']);
+    assert.equal(chips[0]!.count, 24, 'the first chip is all of them');
     const html = render(<RowsTabs counts={{ new: 5, invalid_syntax: 2, role_address: 0 }} rowCount={7} tab="notImported" onTab={() => {}} cls="invalid_syntax" onCls={() => {}} />);
     assert.ok(textOf(html).includes('כתובת לא תקינה (2)'));
     assert.ok(!textOf(html).includes(he.imports.reasons['role_address']!.chip));
@@ -461,7 +463,7 @@ describe('review table', () => {
 describe('progress view', () => {
   const sending = batch({
     status: 'committed', committedAt: '2026-12-13T12:32:07Z', counts: { new: 197, invalid_syntax: 5, not_invitable: 31 },
-    progress: { invitesScheduled: 197, invitesSent: 40, confirmed: 31, objections: 0 },
+    progress: { invitesScheduled: 197, invitesSent: 40, confirmed: 31, objections: 0, bounces: 2, estimatedFinishAt: '2026-12-14T09:00:00Z' },
   });
 
   it('derives the numbers the owner reads, and "still waiting" never goes negative', () => {
@@ -470,8 +472,8 @@ describe('progress view', () => {
     assert.equal(n.notAdded, 36);
     assert.equal(n.waiting, 9);
     assert.equal(n.percent, 20);
-    assert.equal(progressNumbers({ ...sending, progress: { invitesScheduled: 0, invitesSent: 0, confirmed: 3, objections: 0 } }).waiting, 0);
-    assert.equal(progressNumbers({ ...sending, progress: { invitesScheduled: 0, invitesSent: 0, confirmed: 0, objections: 0 } }).percent, 0);
+    assert.equal(progressNumbers({ ...sending, progress: { invitesScheduled: 0, invitesSent: 0, confirmed: 3, objections: 0, bounces: 0, estimatedFinishAt: null } }).waiting, 0);
+    assert.equal(progressNumbers({ ...sending, progress: { invitesScheduled: 0, invitesSent: 0, confirmed: 0, objections: 0, bounces: 0, estimatedFinishAt: null } }).percent, 0);
   });
 
   it('shows sent-of-total, confirmations, a labelled progress bar and the honest "what now"', () => {
@@ -507,7 +509,7 @@ describe('halted', () => {
 
   it('a halted batch shows the strip with its counts, and drops the "what now" promise', () => {
     const html = render(<ProgressView
-      batch={batch({ status: 'halted', haltReason: 'objection', progress: { invitesScheduled: 197, invitesSent: 60, confirmed: 4, objections: 5 } })}
+      batch={batch({ status: 'halted', haltReason: 'objection', progress: { invitesScheduled: 197, invitesSent: 60, confirmed: 4, objections: 5, bounces: 0, estimatedFinishAt: null } })}
       stagedTtlDays={7} lastLoadFailed={false} />);
     const text = textOf(html);
     assert.ok(text.includes(he.imports.haltedObjectionTitle));
@@ -660,5 +662,106 @@ describe('paste import', () => {
     const text = textOf(render(<ProgressView batch={one} stagedTtlDays={7} lastLoadFailed={false} />));
     assert.ok(text.includes('הוספנו כתובת אחת כממתינה לאישור.'));
     assert.ok(text.includes('כתובת אחת לא נוספה.'));
+  });
+});
+
+describe('review controls wired to the server', () => {
+  it('an owner-excluded row shows its word, a restore button labelled by row number, and the others a visible exclude button', () => {
+    const html = render(<RowsTable mode="imported" onToggle={() => {}} rows={[row({ rowNo: 14 }), row({ rowNo: 15, excluded: true, email: 'x@example.com' })]} />);
+    assert.match(html, /aria-label="הוצאה מהייבוא — שורה 14"/);
+    assert.match(html, /aria-label="החזרה לייבוא — שורה 15"/);
+    assert.ok(!/aria-label="[^"]*david@/.test(html), 'the address is never the accessible name');
+    assert.ok(textOf(html).includes('הוצא מהייבוא'));
+    assert.match(html, /import-row--out/);
+  });
+
+  it('refused rows have no action, and a duplicate names the row it repeats', () => {
+    const html = render(<RowsTable mode="notImported" onToggle={() => {}} rows={[row({ rowNo: 9, class: 'duplicate_in_file', duplicateOfRow: 2 }), row({ rowNo: 10, class: 'duplicate_in_file' })]} />);
+    assert.ok(textOf(html).includes('מופיעה כבר בשורה 2 של הקובץ.'));
+    assert.ok(textOf(html).includes(he.imports.reasons['duplicate_in_file']!.text));
+    assert.ok(!html.includes('הוצאה מהייבוא'));
+  });
+
+  it('the excluded count has its own line and does not inflate "not imported"', () => {
+    const b = batch({ rowCount: 10, counts: { new: 6, excluded: 2, invalid_syntax: 2 } });
+    assert.equal(notImportedCount(b), 2);
+    assert.equal(importedCount(b.counts), 6);
+    assert.ok(textOf(render(<ReviewSummary batch={b} />)).includes('הוצאו על ידכם: 2'));
+    assert.ok(!textOf(render(<ReviewSummary batch={batch()} />)).includes('הוצאו על ידכם'));
+  });
+
+  it('search is a labelled LTR field capped at 100 characters, with a clear control only while active', () => {
+    const idle = render(<RowsSearch value="" onChange={() => {}} onSubmit={() => {}} onClear={() => {}} active={false} />);
+    assert.match(idle, /<label[^>]*for="import-search"[^>]*>חיפוש<\/label>/);
+    assert.match(idle, /maxLength="100"|maxlength="100"/i);
+    assert.match(idle, /dir="ltr"/);
+    assert.ok(!idle.includes(he.imports.searchClear));
+    assert.ok(render(<RowsSearch value="a" onChange={() => {}} onSubmit={() => {}} onClear={() => {}} active />).includes(he.imports.searchClear));
+  });
+
+  it('group ticks: ticked unless skipped, existing and reserved names get their sentence, nothing renders without groups', () => {
+    const html = render(<GroupsPanel busy={false} error={null} onToggle={() => {}} groups={[
+      { value: 'לקוחות', count: 120, reserved: false, existing: true, skipped: false },
+      { value: 'כולם', count: 3, reserved: true, existing: false, skipped: true }]} />);
+    assert.equal((html.match(/type="checkbox"/g) ?? []).length, 2);
+    assert.equal((html.match(/checked=""/g) ?? []).length, 1);
+    assert.ok(textOf(html).includes(he.imports.groupsExisting));
+    assert.ok(textOf(html).includes('(מהקובץ)'));
+    assert.equal(render(<GroupsPanel busy={false} error={null} onToggle={() => {}} groups={[]} />), '');
+    assert.match(render(<GroupsPanel busy={false} error={he.imports.groupsFailed} onToggle={() => {}} groups={[{ value: 'a', count: 1, reserved: false, existing: false, skipped: false }]} />), /role="alert"/);
+  });
+
+  it('mapping shows sample cells, the sheet note and the encoding choice (CSV only), email samples isolated', () => {
+    const base = { headers: ['אימייל', 'שם'], roles: ['email', 'name'] as const, autoDetected: false, error: null, onRole: () => {}, groupName: '', onGroupName: () => {}, hasGroupColumn: false, busy: false, serverError: null, onContinue: () => {} };
+    const html = render(<MappingTable {...base} roles={['email', 'name']} sample={[['david@example.com', 'דוד'], ['', 'שרה']]} sheetCount={3}
+      encoding={{ value: 'windows-1255', onChange: () => {}, busy: false, error: null }} />);
+    assert.match(html, /<bdi class="ltr-machine[^"]*"[^>]*>david@example\.com<\/bdi>/);
+    assert.ok(textOf(html).includes(he.imports.sampleHeader));
+    assert.ok(textOf(html).includes('בקובץ יש 3 גיליונות'));
+    assert.match(html, /<label[^>]*for="import-encoding"/);
+    assert.match(html, /<option value="windows-1255" selected="">עברית \(Windows\)/);
+    const bare = render(<MappingTable {...base} roles={['email', 'name']} />);
+    assert.ok(!bare.includes('import-encoding') && !bare.includes(he.imports.sampleHeader));
+    assert.match(render(<MappingTable {...base} roles={['email', 'name']} encoding={{ value: 'utf-8', onChange: () => {}, busy: false, error: he.imports.encodingFailed }} />), /role="alert"/);
+  });
+
+  it('server refusals for the new routes are real sentences', () => {
+    assert.equal(describeImportError(refusal(409, 'encoding_fixed')), he.imports.encodingFixed);
+    assert.equal(describeImportError(refusal(409, 'encoding_inexact')), he.imports.encodingInexact);
+    assert.equal(describeImportError(refusal(409, 'encoding_invalid')), he.imports.encodingFailed);
+    assert.equal(describeImportError(refusal(400, 'invalid_query')), he.imports.searchTooLong);
+    assert.equal(describeImportError(refusal(400, 'invalid_groups')), he.imports.groupsFailed);
+    const ctx = { maxRows: 10000, maxBytes: 5 * 1024 * 1024, xlsxEnabled: true };
+    assert.equal(describeUploadError(refusal(429, 'rate_limited', { perHour: 30 }), ctx), he.imports.uploadBrake);
+    assert.equal(describeFailureCode('xlsx_limit', ctx), he.imports.xlsxLimit);
+  });
+
+  it('progress shows bounces always, and the finish estimate only when the server gave one', () => {
+    const sending = batch({ status: 'committed', counts: { new: 197 }, progress: { invitesScheduled: 197, invitesSent: 40, confirmed: 31, objections: 0, bounces: 2, estimatedFinishAt: '2026-12-14T09:00:00Z' } });
+    const text = textOf(render(<ProgressView batch={sending} stagedTtlDays={7} lastLoadFailed={false} />));
+    assert.ok(text.includes(he.imports.bouncesLabel));
+    assert.ok(text.includes('צפי סיום השליחה'));
+    const none = textOf(render(<ProgressView batch={{ ...sending, progress: { ...sending.progress, estimatedFinishAt: null } }} stagedTtlDays={7} lastLoadFailed={false} />));
+    assert.ok(!none.includes('צפי סיום'));
+    const halted = textOf(render(<ProgressView batch={{ ...sending, status: 'halted', haltReason: 'bounce' }} stagedTtlDays={7} lastLoadFailed={false} />));
+    assert.ok(!halted.includes('צפי סיום'));
+  });
+
+  it('Subscribers banners: waiting, saved (held or live), sending; delete only while it can still be deleted', () => {
+    const imports = [
+      batch({ id: 'a', status: 'mapped', counts: { new: 12 } }),
+      batch({ id: 'b', status: 'ready', counts: { new: 5 }, readyExpiresAt: '2027-01-12T10:00:00Z' }),
+      batch({ id: 'c', status: 'committing', counts: { new: 7 } }),
+    ];
+    const held = render(<ImportBanners imports={imports} liveCommit={false} onDelete={() => {}} />);
+    const text = textOf(held);
+    assert.ok(text.includes('יש ייבוא שמחכה לאישור שלכם: 12 כתובות.'));
+    assert.ok(text.includes('יש רשימה שמורה של 5 כתובות עד'));
+    assert.ok(text.includes('ההזמנות יישלחו אחרי אישור'));
+    assert.ok(text.includes('ייבוא של 7 כתובות בתהליך.'));
+    assert.match(held, /href="\/subscribers\/import\/a"/);
+    assert.equal((held.match(/>מחיקה</g) ?? []).length, 2, 'no delete while committing');
+    assert.ok(textOf(render(<ImportBanners imports={[imports[1]!]} liveCommit onDelete={() => {}} />)).includes('אפשר להמשיך ולייבא'));
+    assert.equal(render(<ImportBanners imports={[]} liveCommit onDelete={() => {}} />), '');
   });
 });

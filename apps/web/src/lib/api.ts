@@ -696,6 +696,11 @@ export type ImportMapping = {
 
 export type ImportBatch = {
   id: string;
+  filename: string | null;
+  sheetCount: number | null;
+  encodingOverride: 'utf-8' | 'windows-1255' | null;
+  /** First rows of the file (cells cut at 80 characters); only while staged or mapped, and only from GET /:id. */
+  sample?: string[][];
   source: string;
   status: ImportStatus;
   errorCode: string | null;
@@ -714,7 +719,10 @@ export type ImportBatch = {
   committedAt: string | null;
   haltedAt: string | null;
   haltReason: 'bounce' | 'objection' | 'operator' | null;
-  progress: { invitesScheduled: number; invitesSent: number; confirmed: number; objections: number };
+  progress: {
+    invitesScheduled: number; invitesSent: number; confirmed: number; objections: number;
+    bounces: number; estimatedFinishAt: string | null;
+  };
   commitEnabled: boolean;
   createdAt: string;
 };
@@ -726,21 +734,23 @@ export type ImportConfig = {
   readyTtlDays: number;
   maxRows: number;
   maxBytes: number;
-  /** Served once XLSX lands (parallel backend work); absent before. */
   maxBytesXlsx?: number;
   consentBasisOptions: ConsentBasis[];
   attestationVersion: number;
   attestationText: string;
-  /** Not served yet (API gap): the screen falls back to the documented default of 15. */
   inviteGraceMinutes?: number;
-  /** Not served yet (API gap): the screen falls back to the AC-S5 default of 7 days. */
   pendingTtlDays?: number;
 };
 
 export type ImportRow = {
   rowNo: number; email: string | null; name: string | null; group: string | null; class: string;
+  /** An owner-excluded row stays in the `new` list so it can be put back. */
+  excluded: boolean;
+  duplicateOfRow: number | null;
 };
-export type ImportRowsPage = { rows: ImportRow[]; page: number; pageSize: number };
+export type ImportRowsPage = { rows: ImportRow[]; page: number; pageSize: number; total: number };
+
+export type GroupEntry = { value: string; count: number; reserved: boolean; existing: boolean; skipped: boolean };
 
 export type ManualPreview = { email: string; name: string | null; class: string; reviewDigest: string };
 
@@ -751,10 +761,12 @@ export type ManualPreview = { email: string; name: string | null; class: string;
 export async function uploadImportFile(file: File): Promise<ImportBatch> {
   const body = new FormData();
   body.append('file', file, file.name);
+  // The client's declaration of what it sends: the server refuses a CSV at the CSV cap before buffering.
+  const kind = file.name.toLowerCase().endsWith('.xlsx') ? 'xlsx' : 'csv';
 
   let response: Response;
   try {
-    response = await fetch('/api/imports', {
+    response = await fetch(`/api/imports?kind=${kind}`, {
       method: 'POST',
       headers: { accept: 'application/json', 'x-swenlly-csrf': csrfToken ?? 'bootstrap' },
       credentials: 'same-origin',

@@ -1165,6 +1165,8 @@ export const imports = {
   parseTimeout: 'קריאת הקובץ לקחה יותר מדי זמן ונעצרה. אפשר לפצל אותו לכמה קבצים.', // [new copy]
   tooManyStaged: 'יש כבר כמה רשימות שממתינות לבדיקה. מחקו או סיימו אחת מהן ואז נסו שוב.', // [new copy]
   uploadAgain: 'העלאת קובץ אחר',
+  uploadBrake: 'העלית הרבה קבצים בשעה האחרונה. אפשר לנסות שוב בעוד שעה.', // [new copy]
+  xlsxLimit: 'הקובץ מכיל יותר מדי תוכן. השאירו רק את העמודות והשורות הנחוצות והעלו שוב.', // [new copy]
   modeTabs: 'דרך להוספת רשימה', // [new copy]
   tabFile: 'העלאת קובץ', // [new copy] (the three tab names come from visual 23 card A)
   tabPaste: 'הדבקת רשימה',
@@ -1183,7 +1185,15 @@ export const imports = {
   roleLabel: 'מה העמודה {name}?', // [new copy] (a11y label for each select)
   roles: { email: 'כתובת מייל', name: 'שם', group: 'קבוצה', skip: 'לא לייבא' },
   autoDetected: 'זוהה אוטומטית',
-  noSamples: 'הדוגמאות מהקובץ מוצגות רק בשלב הבדיקה.', // [new copy]
+  sampleHeader: 'דוגמה (מהקובץ)',
+  sheetNote: 'בקובץ יש {n} גיליונות. נקרא הגיליון הגלוי הראשון.', // [new copy]
+  encodingQuestion: 'הטקסט נראה משובש?',
+  encodingLabel: 'קידוד',
+  encodingOptions: { 'utf-8': 'UTF-8', 'windows-1255': 'עברית (Windows)' },
+  encodingChanged: 'הקובץ נקרא מחדש. בדקו שוב את המיפוי.', // [new copy]
+  encodingFailed: 'אי אפשר לקרוא את הקובץ בקידוד הזה. נשאר הקידוד הקודם.', // [new copy]
+  encodingFixed: 'לסוג הקובץ הזה אין בחירת קידוד.', // [new copy]
+  encodingInexact: 'אי אפשר להמיר את הקובץ הזה לקידוד אחר בלי לאבד תווים. שמרו אותו מחדש בקידוד הנכון והעלו אותו שוב.', // [new copy]
   discardedNote: 'עמודות שסימנתם "לא לייבא" לא נשמרות.',
   noEmail: 'בחרו איזו עמודה היא כתובת המייל.',
   twoEmail: 'יש שתי עמודות של כתובות. בחרו אחת.',
@@ -1223,13 +1233,41 @@ export const imports = {
   reasons: {
     invalid_syntax: { chip: 'כתובת לא תקינה', text: 'הכתובת לא תקינה — חסרה @ או סיומת.' },
     role_address: { chip: 'כתובת תפקיד', text: 'כתובת של תפקיד (כמו info@) ולא של אדם. לא שולחים אליה.' },
-    duplicate_in_file: { chip: 'כפולה בקובץ', text: 'מופיעה כבר בקובץ.' }, // [new copy] (the API gives no first-row number)
+    duplicate_in_file: { chip: 'כפולה בקובץ', text: 'מופיעה כבר בקובץ.' }, // fallback when the row number is not known
     already_on_list: { chip: 'כבר ברשימה', text: 'כבר ברשימה שלכם (פעיל או ממתין לאישור).' },
     // R1 (doc 24): ONE neutral sentence for unsubscribed, declined and platform-blocked.
     not_invitable: { chip: 'הוסרו בעבר', text: 'ביקש להסיר את עצמו בעבר. לא פונים אליו שוב.' },
     platform_domain: { chip: 'כתובת של השירות', text: 'כתובת של השירות עצמו. לא שולחים אליה.' }, // [new copy]
     owner_address: { chip: 'הכתובת שלכם', text: 'זו הכתובת שלכם. לא שולחים אליה.' }, // [new copy]
   } as Record<string, { chip: string; text: string }>,
+  duplicateOf: 'מופיעה כבר בשורה {k} של הקובץ.',
+  allChip: 'הכול',
+  searchLabel: 'חיפוש',
+  searchPlaceholder: 'הדביקו כתובת',
+  searchClear: 'ניקוי החיפוש',
+  searchNone: 'לא נמצאו שורות שמתאימות לחיפוש.', // [new copy]
+  searchTooLong: 'החיפוש ארוך מדי. עד 100 תווים.', // [new copy]
+  excludeRow: 'הוצאה מהייבוא',
+  excludeRowAria: 'הוצאה מהייבוא — שורה {n}',
+  restoreRow: 'החזרה',
+  restoreRowAria: 'החזרה לייבוא — שורה {n}',
+  excludedPrefix: 'הוצא מהייבוא',
+  remaining: 'נותרו {n} לייבוא',
+  excludedByYou: 'הוצאו על ידכם: {n}', // [new copy]
+  excludeFailed: 'לא הצלחנו לעדכן את השורה. לא השתנה כלום.', // [new copy]
+  excludeStale: 'הרשימה כבר לא במצב בדיקה. נטען מחדש.', // [new copy]
+  groupsTitle: 'קבוצות',
+  groupsIntro: 'נמצאו {n} קבוצות בקובץ. מי שבקבוצה שלא סומנה יצטרף בלי קבוצה:',
+  groupsExisting: 'קבוצה בשם הזה כבר קיימת — הנרשמים יתווספו אליה.',
+  groupsReserved: 'השם הזה שמור למערכת. הקבוצה תיווצר עם התוספת "(מהקובץ)".', // [new copy]
+  groupsFailed: 'לא הצלחנו לעדכן את הקבוצות. לא השתנה כלום.', // [new copy]
+  bannerWaiting: 'יש ייבוא שמחכה לאישור שלכם: {n} כתובות.',
+  bannerSaved: 'יש רשימה שמורה של {n} כתובות עד {when}. ההזמנות יישלחו אחרי אישור.',
+  bannerSavedLive: 'יש רשימה שמורה של {n} כתובות עד {when}. אפשר להמשיך ולייבא אותה.', // [new copy]
+  bannerSending: 'ייבוא של {n} כתובות בתהליך.', // [new copy]
+  bannerContinue: 'המשך',
+  bannerView: 'צפייה', // [new copy]
+  bannerDelete: 'מחיקה',
   notInvitableFootnote: 'כתובות שהוסרו בעבר או שחזרו אף פעם לא מוזמנות מחדש — גם אם הן בקובץ. זה מגן עליכם.',
 
   // permission block (F-A, B2)
@@ -1320,6 +1358,8 @@ export const imports = {
   confirmedLabel: 'אישרו (השיבו "כן")',
   waitingLabel: 'עדיין ממתינים',
   objectionsLabel: 'ביקשו לא להיות ברשימה',
+  bouncesLabel: 'לא ניתן להשיג',
+  eta: 'צפי סיום השליחה: {when}',
   progressBar: 'התקדמות שליחת ההזמנות',
   nowWhat: 'מה קורה עכשיו:',
   nowWhatBody: 'כל מי שישיב "כן" מצטרף לרשימה — ותראו אותו ביומן בבית. מי שלא ישיב עד {ttl} ימים יימחק מהממתינים ולא יקבל כלום. מי שישיב "לא ביקשתי" לא ייפנו אליו שוב.',

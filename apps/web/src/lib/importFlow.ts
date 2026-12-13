@@ -148,6 +148,7 @@ export function describeFailureCode(code: string | null, ctx: CopyContext): stri
     case 'cell_too_long': return he.imports.cellTooLong;
     case 'parse_timeout': return he.imports.parseTimeout;
     case 'no_header': return he.imports.noHeader;
+    case 'xlsx_limit': return he.imports.xlsxLimit;
     case 'too_many_staged': return he.imports.tooManyStaged;
     case 'parse_failed': case 'blob_missing': return he.imports.unreadable;
     default: return he.imports.unreadable;
@@ -159,6 +160,7 @@ export function describeUploadError(err: unknown, ctx: CopyContext): string {
   if (!(err instanceof ApiError)) return he.errors.generic;
   if (err.isOffline) return he.imports.uploadFailed;
   if (err.status === 413) return describeFailureCode('file_too_large', ctx);
+  if (err.status === 429) return he.imports.uploadBrake;
   if (err.status === 409 && err.code === 'too_many_staged') return he.imports.tooManyStaged;
   if (err.status === 400) return describeFailureCode('unsupported_type', ctx);
   return he.imports.uploadFailed;
@@ -173,6 +175,11 @@ export function describeImportError(err: unknown): string {
   if (err.status === 400 && (err.code === 'attestation_required' || err.code === 'invalid_consent_basis'
     || err.code === 'consent_note_required' || err.code === 'invalid_consent_note')) return he.imports.attestRequired;
   if (err.status === 400 && err.code === 'invalid_mapping') return he.imports.mappingFailed;
+  if (err.code === 'encoding_fixed') return he.imports.encodingFixed;
+  if (err.code === 'encoding_inexact') return he.imports.encodingInexact;
+  if (err.code === 'encoding_invalid' || err.code === 'encoding_unavailable' || err.code === 'invalid_encoding') return he.imports.encodingFailed;
+  if (err.status === 400 && err.code === 'invalid_query') return he.imports.searchTooLong;
+  if (err.status === 400 && err.code === 'invalid_groups') return he.imports.groupsFailed;
   return he.errors.generic;
 }
 
@@ -267,18 +274,28 @@ export const NOT_IMPORTED_CLASSES = [
   'platform_domain', 'owner_address',
 ] as const;
 
+/** The first chip is "all" (server filter `not_imported`); the rest follow the counts. */
+export const ALL_NOT_IMPORTED = 'not_imported';
+
 export function notImportedChips(counts: Record<string, number>): Array<{ key: string; label: string; count: number }> {
-  return NOT_IMPORTED_CLASSES
+  const chips = NOT_IMPORTED_CLASSES
     .filter((k) => (counts[k] ?? 0) > 0)
     .map((k) => ({ key: k, label: he.imports.reasons[k]!.chip, count: counts[k]! }));
+  if (chips.length === 0) return [];
+  return [{ key: ALL_NOT_IMPORTED, label: he.imports.allChip, count: chips.reduce((n, c) => n + c.count, 0) }, ...chips];
 }
 
 export const importedCount = (counts: Record<string, number>): number => counts['new'] ?? 0;
+export const excludedCount = (counts: Record<string, number>): number => counts['excluded'] ?? 0;
+/** Rows the owner took out are neither imported nor in the refused list: they have their own line. */
 export const notImportedCount = (batch: Pick<ImportBatch, 'rowCount' | 'counts'>): number =>
-  Math.max(0, batch.rowCount - importedCount(batch.counts));
+  Math.max(0, batch.rowCount - importedCount(batch.counts) - excludedCount(batch.counts));
 
 /** R1: the reason sentence is a function of the class alone; a merged class has exactly one. */
-export const reasonText = (cls: string): string => he.imports.reasons[cls]?.text ?? he.imports.reasons['not_invitable']!.text;
+export const reasonText = (cls: string, duplicateOfRow: number | null = null): string =>
+  (cls === 'duplicate_in_file' && duplicateOfRow !== null
+    ? fill(he.imports.duplicateOf, { k: duplicateOfRow })
+    : (he.imports.reasons[cls]?.text ?? he.imports.reasons['not_invitable']!.text));
 
 export const PAGE_SIZE = 50;
 export const pageCount = (total: number): number => Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -289,7 +306,7 @@ export const pageCount = (total: number): number => Math.max(1, Math.ceil(total 
 
 export type ProgressNumbers = {
   added: number; notAdded: number; scheduled: number; sent: number; confirmed: number;
-  objections: number; waiting: number; percent: number;
+  objections: number; bounces: number; waiting: number; percent: number;
 };
 
 export function progressNumbers(batch: Pick<ImportBatch, 'rowCount' | 'counts' | 'progress'>): ProgressNumbers {
@@ -298,6 +315,7 @@ export function progressNumbers(batch: Pick<ImportBatch, 'rowCount' | 'counts' |
   const total = Math.max(scheduled, added);
   return {
     added, notAdded: Math.max(0, batch.rowCount - added), scheduled, sent, confirmed, objections,
+    bounces: batch.progress.bounces ?? 0,
     waiting: Math.max(0, sent - confirmed - objections),
     percent: total === 0 ? 0 : Math.min(100, Math.floor((sent / total) * 100)),
   };

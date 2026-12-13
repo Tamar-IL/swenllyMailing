@@ -24,9 +24,9 @@ import { StepNarration, type NarrationStep } from './narration.tsx';
 import * as he from '../i18n/he.ts';
 import { formatDateTime, formatNumber, formatTime, plural } from '../lib/format.ts';
 import { useOnline } from '../lib/hooks.tsx';
-import type { ConsentBasis, ImportBatch, ImportConfig, ImportRow } from '../lib/api.ts';
+import type { ConsentBasis, GroupEntry, ImportBatch, ImportConfig, ImportRow } from '../lib/api.ts';
 import {
-  attestationReason, fill, haltCopy, importButtonLabel, importedCount, mappingErrorText,
+  attestationReason, excludedCount, fill, haltCopy, importButtonLabel, importedCount, mappingErrorText,
   notImportedChips, notImportedCount, pageCount, progressNumbers, reasonText, ttlLabel,
   type Attestation, type MappingError, type Role,
 } from '../lib/importFlow.ts';
@@ -201,7 +201,7 @@ const ROLE_ORDER: Role[] = ['email', 'name', 'group', 'skip'];
 
 export function MappingTable({
   headers, roles, autoDetected, error, onRole, groupName, onGroupName, hasGroupColumn,
-  busy, serverError, onContinue,
+  busy, serverError, onContinue, sample, sheetCount, encoding,
 }: {
   headers: readonly string[];
   roles: readonly Role[];
@@ -215,6 +215,11 @@ export function MappingTable({
   busy: boolean;
   serverError: string | null;
   onContinue: () => void;
+  /** First rows of the file, from the server; absent after a remap round-trip. */
+  sample?: string[][] | undefined;
+  sheetCount?: number | null | undefined;
+  /** CSV only: the owner's way out of a mangled Hebrew file (Windows-1255 is common). */
+  encoding?: { value: 'utf-8' | 'windows-1255'; onChange: (v: 'utf-8' | 'windows-1255') => void; busy: boolean; error: string | null } | undefined;
 }) {
   const roleError = error && error !== 'group_name_too_long' ? mappingErrorText(error) : null;
   return (
@@ -229,6 +234,7 @@ export function MappingTable({
         <thead>
           <tr>
             <th scope="col">{he.imports.columnHeader}</th>
+            {sample && sample.length > 0 ? <th scope="col">{he.imports.sampleHeader}</th> : null}
             <th scope="col">{he.imports.roleHeader}</th>
           </tr>
         </thead>
@@ -236,6 +242,15 @@ export function MappingTable({
           {headers.map((header, i) => (
             <tr key={i}>
               <td><bdi dir="auto" className="import-mapping__name"><UserText value={header} /></bdi></td>
+              {sample && sample.length > 0 ? (
+                <td className="import-mapping__sample">
+                  {sample.map((cells, r) => (
+                    <div key={r} className="import-mapping__cell">
+                      {(cells[i] ?? '').includes('@') ? <Machine value={cells[i]} truncate /> : <UserText value={cells[i] ?? ''} />}
+                    </div>
+                  ))}
+                </td>
+              ) : null}
               <td>
                 <select
                   className="input import-mapping__select"
@@ -256,7 +271,19 @@ export function MappingTable({
       </table>
 
       {/* Stacked below 768px by CSS; the same selects, no second copy. */}
-      <p className="footnote">{he.imports.noSamples}</p>
+      {sheetCount && sheetCount > 1 ? <p className="footnote">{fill(he.imports.sheetNote, { n: sheetCount })}</p> : null}
+      {encoding ? (
+        <div className="import-encoding">
+          <label className="field__label" htmlFor="import-encoding">{he.imports.encodingQuestion} {he.imports.encodingLabel}:</label>
+          <select
+            id="import-encoding" className="input" value={encoding.value} disabled={encoding.busy}
+            onChange={(e) => encoding.onChange(e.currentTarget.value as 'utf-8' | 'windows-1255')}
+          >
+            {(['utf-8', 'windows-1255'] as const).map((k) => <option key={k} value={k}>{he.imports.encodingOptions[k]}</option>)}
+          </select>
+          {encoding.error ? <p className="field__error" role="alert">{encoding.error}</p> : null}
+        </div>
+      ) : null}
       <p className="footnote">{he.imports.discardedNote}</p>
 
       {!hasGroupColumn ? (
@@ -293,6 +320,7 @@ export function MappingTable({
 export function ReviewSummary({ batch }: { batch: Pick<ImportBatch, 'rowCount' | 'counts'> }) {
   const yes = importedCount(batch.counts);
   const no = notImportedCount(batch);
+  const out = excludedCount(batch.counts);
   return (
     <div>
       <p className="import-fromrows">{fill(he.imports.fromRows, { n: formatNumber(batch.rowCount) })}</p>
@@ -308,6 +336,9 @@ export function ReviewSummary({ batch }: { batch: Pick<ImportBatch, 'rowCount' |
           <span className="tile__meaning">{he.imports.willNotReceive}</span>
         </div>
       </div>
+      {out > 0 ? <p className="footnote">{fill(he.imports.excludedByYou, { n: formatNumber(out) })}</p> : null}
+      {/* Announced when an exclusion changes the number the primary button carries. */}
+      <p className="visually-hidden" role="status" aria-live="polite">{fill(he.imports.remaining, { n: formatNumber(yes) })}</p>
     </div>
   );
 }
@@ -341,30 +372,124 @@ export function RowsTabs({
   );
 }
 
-export function RowsTable({ rows, mode }: { rows: ImportRow[]; mode: RowsTabKey }) {
+export function RowsTable({
+  rows, mode, onToggle, busyRow,
+}: { rows: ImportRow[]; mode: RowsTabKey; onToggle?: ((row: ImportRow) => void) | undefined; busyRow?: number | null | undefined }) {
   const base: Column<ImportRow>[] = [
     { key: 'row', header: he.imports.columns.row, stackedAs: 'pair', cell: (r) => <span className="num muted">{r.rowNo}</span> },
     {
       key: 'email', header: he.imports.columns.address, primary: true, stackedAs: 'headline',
-      cell: (r) => <Machine value={r.email} truncate />,
+      cell: (r) => <span className={r.excluded ? 'import-row--out' : undefined}><Machine value={r.email} truncate /></span>,
     },
   ];
   const columns: Column<ImportRow>[] = mode === 'imported'
     ? [
       ...base,
-      { key: 'name', header: he.imports.columns.name, cell: (r) => <UserText value={r.name} /> },
-      { key: 'group', header: he.imports.columns.group, cell: (r) => <UserText value={r.group} /> },
+      {
+        key: 'name', header: he.imports.columns.name,
+        cell: (r) => (r.excluded
+          ? <span className="import-row--out"><strong>{he.imports.excludedPrefix}</strong> <UserText value={r.name} /></span>
+          : <UserText value={r.name} />),
+      },
+      { key: 'group', header: he.imports.columns.group, cell: (r) => <span className={r.excluded ? 'import-row--out' : undefined}><UserText value={r.group} /></span> },
     ]
     : [
       ...base,
       { key: 'reason', header: he.imports.columns.reason, stackedAs: 'beneath',
-        cell: (r) => <span className="import-reason">{reasonText(r.class)}</span> },
+        cell: (r) => <span className="import-reason">{reasonText(r.class, r.duplicateOfRow)}</span> },
     ];
   return (
     <DataTable
       columns={columns} rows={rows} rowKey={(r) => String(r.rowNo)}
       caption={he.imports.rowsCaption}
+      {...(mode === 'imported' && onToggle ? {
+        // Visible text, labelled with the ROW NUMBER (never the address) for a screen reader (doc 21 §12).
+        actions: (r: ImportRow) => (
+          <button
+            type="button" className="btn btn--quiet btn--sm" disabled={busyRow === r.rowNo}
+            aria-label={fill(r.excluded ? he.imports.restoreRowAria : he.imports.excludeRowAria, { n: r.rowNo })}
+            onClick={() => onToggle(r)}
+          >
+            {r.excluded ? he.imports.restoreRow : he.imports.excludeRow}
+          </button>
+        ),
+      } : {})}
     />
+  );
+}
+
+/** Search by address or name; the server limits the term to 100 characters. */
+export function RowsSearch({
+  value, onChange, onSubmit, onClear, active,
+}: { value: string; onChange: (v: string) => void; onSubmit: () => void; onClear: () => void; active: boolean }) {
+  return (
+    <form className="search import-search" role="search" onSubmit={(e) => { e.preventDefault(); onSubmit(); }}>
+      <div className="field">
+        <label className="field__label" htmlFor="import-search">{he.imports.searchLabel}</label>
+        <input
+          id="import-search" className="input input--ltr" dir="ltr" maxLength={100} value={value}
+          placeholder={he.imports.searchPlaceholder} autoComplete="off" spellCheck={false}
+          onChange={(e) => onChange(e.currentTarget.value)}
+        />
+      </div>
+      <Button type="submit" variant="secondary">{he.imports.searchLabel}</Button>
+      {active ? <Button variant="quiet" onClick={onClear}>{he.imports.searchClear}</Button> : null}
+    </form>
+  );
+}
+
+/** The file's own groups: ticked = those people join that group (visual 23 §6.3). */
+export function GroupsPanel({
+  groups, busy, error, onToggle,
+}: { groups: GroupEntry[]; busy: boolean; error: string | null; onToggle: (value: string, include: boolean) => void }) {
+  if (groups.length === 0) return null;
+  return (
+    <div className="card import-groups">
+      <h2 className="card__title">{he.imports.groupsTitle}</h2>
+      <p className="section__description">{fill(he.imports.groupsIntro, { n: formatNumber(groups.length) })}</p>
+      <ul className="import-groups__list">
+        {groups.map((g) => (
+          <li key={g.value} className="import-groups__item">
+            <Checkbox
+              label={<><bdi dir="auto">{g.value}</bdi> <span className="num muted">({formatNumber(g.count)})</span></>}
+              checked={!g.skipped} onChange={(on) => { if (!busy) onToggle(g.value, on); }}
+            />
+            {g.existing ? <p className="field__help">{he.imports.groupsExisting}</p> : null}
+            {g.reserved ? <p className="field__help">{he.imports.groupsReserved}</p> : null}
+          </li>
+        ))}
+      </ul>
+      {error ? <p className="field__error" role="alert">{error}</p> : null}
+    </div>
+  );
+}
+
+/** Subscribers screen: lists that are waiting, with the two moves that matter (doc 21 §7.6/§7.7). */
+export function ImportBanners({
+  imports, liveCommit, onDelete,
+}: { imports: ImportBatch[]; liveCommit: boolean; onDelete: (b: ImportBatch) => void }) {
+  if (imports.length === 0) return null;
+  return (
+    <div className="import-banners">
+      {imports.map((b) => {
+        const n = formatNumber(b.counts['new'] ?? b.rowCount);
+        const text = b.status === 'committing' ? fill(he.imports.bannerSending, { n })
+          : b.status === 'ready'
+            ? fill(liveCommit ? he.imports.bannerSavedLive : he.imports.bannerSaved, { n, when: b.readyExpiresAt ? formatDateTime(b.readyExpiresAt) : '' })
+            : fill(he.imports.bannerWaiting, { n });
+        return (
+          <InfoStrip key={b.id}>
+            <p>{text}</p>
+            <div className="import-actions">
+              <Link to={`/subscribers/import/${b.id}`} className="btn btn--secondary btn--sm">
+                {b.status === 'committing' ? he.imports.bannerView : he.imports.bannerContinue}
+              </Link>
+              {b.status !== 'committing' ? <Button variant="destructive" size="sm" onClick={() => onDelete(b)}>{he.imports.bannerDelete}</Button> : null}
+            </div>
+          </InfoStrip>
+        );
+      })}
+    </div>
   );
 }
 
@@ -632,6 +757,7 @@ export function ProgressView({
         <Pair label={he.imports.confirmedLabel}><span className="num">{formatNumber(n.confirmed)}</span></Pair>
         <Pair label={he.imports.waitingLabel}><span className="num">{formatNumber(n.waiting)}</span></Pair>
         <Pair label={he.imports.objectionsLabel}><span className="num">{formatNumber(n.objections)}</span></Pair>
+        <Pair label={he.imports.bouncesLabel}><span className="num">{formatNumber(n.bounces)}</span></Pair>
       </PairGrid>
       <div
         className="import-bar" role="progressbar" aria-label={he.imports.progressBar}
@@ -639,6 +765,7 @@ export function ProgressView({
       >
         <div className="import-bar__fill" style={{ inlineSize: `${n.percent}%` }} />
       </div>
+      {batch.progress.estimatedFinishAt && !halted ? <p className="footnote">{fill(he.imports.eta, { when: formatDateTime(batch.progress.estimatedFinishAt) })}</p> : null}
       {lastLoadFailed ? <p className="footnote" role="status">{he.imports.lastLoadFailed}</p> : null}
 
       {!halted ? (

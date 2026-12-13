@@ -175,7 +175,7 @@ export function ScreenHeader({
   return (
     <div className="screen-head">
       <div className="screen-head__titles">
-        <h2 className="screen-head__title">{title}</h2>
+        <h1 className="screen-head__title">{title}</h1>
         {chip}
       </div>
       {actions ? <div className="screen-head__actions">{actions}</div> : null}

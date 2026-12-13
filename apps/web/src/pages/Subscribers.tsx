@@ -26,8 +26,9 @@ import { ConsentModeChip, ScreenHeader, StatusChip } from '../components/status.
 import { IconSearch } from '../components/icons.tsx';
 import * as he from '../i18n/he.ts';
 import { daysUntil, formatDateTime, plural } from '../lib/format.ts';
-import { api, type ImportConfig, type SubscriberPage, type SubscriberRow, type SubscriberStatus } from '../lib/api.ts';
+import { api, type ImportBatch, type ImportConfig, type SubscriberPage, type SubscriberRow, type SubscriberStatus } from '../lib/api.ts';
 import { ManualAddDialog } from '../components/manualAdd.tsx';
+import { ImportBanners } from '../components/import.tsx';
 import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
 
 type TabKey = SubscriberStatus | 'ALL';
@@ -42,6 +43,8 @@ export function SubscribersScreen() {
   const [busy, setBusy] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const importConfig = useQuery<ImportConfig>('/api/imports/config');
+  const openImports = useQuery<{ imports: ImportBatch[] }>('/api/imports');
+  const [deleting, setDeleting] = useState<ImportBatch | null>(null);
 
   const tab = (params.get('status') as TabKey | null) ?? 'ALL';
   const query = params.get('q') ?? '';
@@ -156,6 +159,29 @@ export function SubscribersScreen() {
           </>
         )}
       />
+      <ImportBanners imports={openImports.data?.imports ?? []} liveCommit={importConfig.data?.commitEnabled ?? false} onDelete={setDeleting} />
+      <Modal
+        open={deleting !== null} title={he.imports.deleteConfirmTitle} onClose={() => setDeleting(null)}
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => setDeleting(null)}>{he.imports.cancel}</Button>
+            <Button
+              variant="destructive"
+              onClick={async () => {
+                const target = deleting;
+                setDeleting(null);
+                if (!target) return;
+                try { await api(`/api/imports/${target.id}`, { method: 'DELETE' }); openImports.refetch(); }
+                catch { toast(he.imports.deleteFailed); }
+              }}
+            >
+              {he.imports.bannerDelete}
+            </Button>
+          </>
+        )}
+      >
+        <p>{he.imports.deleteConfirmBody}</p>
+      </Modal>
       <ManualAddDialog
         open={manualOpen} onClose={() => setManualOpen(false)} config={importConfig.data}
         onAdded={() => { page.refetch(); counts.refetch(); }}

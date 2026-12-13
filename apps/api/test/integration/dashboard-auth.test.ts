@@ -254,6 +254,10 @@ describe('dashboard auth (§7.1, A9)', () => {
 
   it('every dashboard mail template obeys the §4.0 rules a machine can check', () => {
     const at = new Date('2026-09-08T09:00:00Z');
+    // The pause notice (S-2) has no code: it must obey the same rules, with and without a long subject and a link in it.
+    const notice = renderDashboardMail('broadcast_paused_notice', { code: '', at, broadcastSubject: `http://x.example ${'ארוך '.repeat(30)}`, sentCount: 7, reason: 'audience_changed' });
+    assert.deepEqual(assertDashboardMailRules(notice), []);
+    assert.ok(notice.textBody.includes('7'), 'how many were already sent');
     for (const id of ['password_reset_code', 'reply_to_verification_code'] as const) {
       const mail = renderDashboardMail(id, { code: '481203', at, tenantName: 'ישראל כהן' });
       assert.deepEqual(assertDashboardMailRules(mail), [], `${id} broke a §4.0 rule`);

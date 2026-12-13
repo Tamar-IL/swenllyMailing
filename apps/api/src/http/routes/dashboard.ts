@@ -548,6 +548,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
           audience: {
             kind: b.audienceKind, groupId: b.audienceGroupId, groupName: group?.name ?? null,
             groupArchived: group?.archived_at != null,
+            groupGone: b.audienceGroupGone,
             // Doc 21 8.5: once a choosable group exists the audience must be picked explicitly.
             choiceRequired: !b.isSelfTest && await hasChoosableGroups(tx, b.tenantId),
             sendable: await countSendable(tx, b.tenantId, ctx.now, groupId),
@@ -586,7 +587,6 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
       const id = uuidParam(ctx, 'id', 'broadcast');
       const outcome = await ctx.tenant((tx) => unlockSend(tx, ctx.principal.tenantId, id, ctx.now, ctx.principal.user.id));
       if (outcome === 'not_found') throw notFound('broadcast');
-      if (outcome === 'not_draft') throw new HttpError(409, 'broadcast_conflict', 'only a draft has a send lock');
       return { ok: true };
     },
   },

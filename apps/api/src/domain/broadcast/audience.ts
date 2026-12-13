@@ -41,8 +41,9 @@ export async function resolveAudience(
   }
   if (kind !== 'group') throw new AudienceError('audience_invalid', 'audienceKind must be "all" or "group"');
   if (typeof groupId !== 'string' || !UUID.test(groupId)) throw new AudienceError('audience_invalid', 'audienceGroupId must be a group id');
+  // CR-7: FOR SHARE, so a concurrent delete either finishes first (not found) or waits for this transaction.
   const g = await tx.query<{ archived_at: Date | null; owner_saved_at: Date | null }>(
-    `SELECT archived_at, owner_saved_at FROM groups WHERE tenant_id = $1 AND id = $2`, [tenantId, groupId]);
+    `SELECT archived_at, owner_saved_at FROM groups WHERE tenant_id = $1 AND id = $2 FOR SHARE`, [tenantId, groupId]);
   const row = g.rows[0];
   if (!row) throw new AudienceError('audience_group_not_found', 'no such group');
   if (row.archived_at !== null || row.owner_saved_at === null) {
@@ -58,6 +59,11 @@ export async function hasChoosableGroups(tx: Tx, tenantId: string): Promise<bool
     [tenantId]);
   return (r.rowCount ?? 0) > 0;
 }
+
+/** Every pause carries one of these (migration 0328). Only the first four are resumable by re-reviewing. */
+export const RESUMABLE_PAUSE_REASONS = ['audience_changed', 'audience_empty', 'audience_group_unusable', 'audience_unchosen'] as const;
+export type PauseReason = typeof RESUMABLE_PAUSE_REASONS[number] | 'owner_inactive' | 'operator';
+export const isResumablePause = (r: string | null): boolean => r !== null && (RESUMABLE_PAUSE_REASONS as readonly string[]).includes(r);
 
 export type SendTimeRefusal = 'owner_inactive' | 'audience_changed' | 'audience_unchosen' | 'audience_group_unusable' | 'audience_empty';
 
@@ -79,8 +85,11 @@ export async function sendTimeRefusal(
       WHERE m.tenant_id = $1 AND m.role = 'owner' AND u.status = 'active' LIMIT 1`, [input.tenantId]);
   if ((owner.rowCount ?? 0) === 0) return 'owner_inactive';
   if (input.isSelfTest) return null;
+  // F-1 / CR-1: every audience check applies only BEFORE the first materialisation. Once the recipients are
+  // materialised the send continues to that fixed list, whatever groups are created or changed later.
+  if (input.materialized) return null;
   if (input.audienceKind === null && await hasChoosableGroups(tx, input.tenantId)) return 'audience_unchosen';
-  if (input.audienceKind === 'group' && !input.materialized) {
+  if (input.audienceKind === 'group') {
     try { await resolveAudience(tx, input.tenantId, 'group', input.audienceGroupId); }
     catch { return 'audience_group_unusable'; }
     // M-1: the group changed after the owner scheduled this send. Group edits stay allowed; the send stops.

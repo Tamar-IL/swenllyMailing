@@ -34,7 +34,7 @@ import {
 import { renderFooter, renderBroadcastBody } from './footer.ts';
 import { broadcastSendDigest, digestMatches } from '../../lib/reviewDigest.ts';
 import { countSendable } from './materialize.ts';
-import { hasChoosableGroups, resolveAudience, type AudienceInput } from './audience.ts';
+import { AudienceError, hasChoosableGroups, isResumablePause, resolveAudience, RESUMABLE_PAUSE_REASONS, type AudienceInput } from './audience.ts';
 
 export type BroadcastStatus =
   'draft' | 'scheduled' | 'sending' | 'paused' | 'sent' | 'cancelled' | 'failed';
@@ -72,20 +72,24 @@ export type BroadcastRow = {
   fromTemplateId: string | null;
   /** Set by the send job when it paused this broadcast for a cause the owner can clear by reviewing again. */
   pausedReason: string | null;
+  /** The group this draft pointed at was deleted: choosing an audience is mandatory even with no group left (S-3). */
+  audienceGroupGone: boolean;
+  /** The group's membership version as this read saw it (null without a group); the digest binds it. */
+  audienceMembershipVersion: number | null;
   /** The digest of what the send modal renders (doc 20 section 4.1), always computed from this row. */
   contentDigest: string;
 };
 
 /** A draft, or a broadcast the send job paused for a cause the owner clears by reviewing again (migration 0327). */
 export const isReviewable = (b: Pick<BroadcastRow, 'status' | 'pausedReason'>): boolean =>
-  b.status === 'draft' || (b.status === 'paused' && b.pausedReason !== null);
+  b.status === 'draft' || (b.status === 'paused' && isResumablePause(b.pausedReason));
 
 const COLUMNS = `id, tenant_id, subject, body_text, body_html, status::text AS status,
   lint_status::text AS lint_status, lint_findings, lint_warnings_acknowledged,
   has_advertising_label, has_sender_identification, has_optout_instructions,
   is_self_test, materialized_at, scheduled_at, started_at, completed_at, recipient_count,
   daily_cap, next_window_at, estimated_completion_at, cancelled_at, failure_reason,
-  audience_kind::text AS audience_kind, audience_group_id, content_version, send_locked_at, from_template_id, paused_reason,
+  audience_kind::text AS audience_kind, audience_group_id, content_version, send_locked_at, from_template_id, paused_reason, audience_group_gone,
   (SELECT g.membership_version::text FROM groups g
     WHERE g.tenant_id = broadcasts.tenant_id AND g.id = broadcasts.audience_group_id) AS audience_membership_version`;
 
@@ -99,7 +103,7 @@ type RawBroadcast = {
   cancelled_at: Date | null; failure_reason: string | null;
   audience_kind: string | null; audience_group_id: string | null; content_version: number;
   send_locked_at: Date | null; from_template_id: string | null;
-  audience_membership_version: string | null; paused_reason: string | null;
+  audience_membership_version: string | null; paused_reason: string | null; audience_group_gone: boolean;
 };
 
 const toBroadcast = (r: RawBroadcast): BroadcastRow => ({
@@ -119,7 +123,8 @@ const toBroadcast = (r: RawBroadcast): BroadcastRow => ({
   cancelledAt: r.cancelled_at, failureReason: r.failure_reason,
   audienceKind: r.audience_kind as BroadcastRow['audienceKind'], audienceGroupId: r.audience_group_id,
   contentVersion: r.content_version, sendLockedAt: r.send_locked_at, fromTemplateId: r.from_template_id,
-  pausedReason: r.paused_reason,
+  pausedReason: r.paused_reason, audienceGroupGone: r.audience_group_gone,
+  audienceMembershipVersion: r.audience_membership_version === null ? null : Number(r.audience_membership_version),
   contentDigest: broadcastSendDigest({
     id: r.id, contentVersion: r.content_version, subject: r.subject, bodyText: r.body_text,
     bodyHtml: r.body_html, audienceKind: r.audience_kind as BroadcastRow['audienceKind'],
@@ -237,27 +242,41 @@ export async function updateDraft(tx: Tx, input: UpdateDraftInput): Promise<Broa
   const subject = input.subject === undefined
     ? current.subject
     : applyAdvertisingLabel(input.subject, settings.advertisingLabel);
+  const bodyText = input.bodyText ?? current.bodyText;
+  const bodyHtml = input.bodyHtml === undefined ? current.bodyHtml : input.bodyHtml;
+
+  // CR-5: a PATCH that changes nothing is a no-op. It must not reset the lint or the acknowledgement while
+  // the digest (and `content_version`) stay put: that would leave a digest the owner cannot act on.
+  if (subject === current.subject && bodyText === current.bodyText && bodyHtml === current.bodyHtml
+      && audience.kind === current.audienceKind && audience.groupId === current.audienceGroupId) {
+    return current;
+  }
 
   // A job-paused broadcast keeps its lint (text unchanged; the table's CHECKs require it for every non-draft
   // status). Only a draft's edit invalidates the previous lint: the thing that goes out is the thing checked.
   const resetLint = current.status === 'draft';
-  const r = await tx.query<RawBroadcast>(
-    `UPDATE broadcasts
-        SET subject = $3, body_text = $4, body_html = $5,
-            lint_status = CASE WHEN $8 THEN 'unchecked' ELSE lint_status END,
-            lint_findings = CASE WHEN $8 THEN '[]'::jsonb ELSE lint_findings END,
-            lint_warnings_acknowledged = CASE WHEN $8 THEN false ELSE lint_warnings_acknowledged END,
-            lint_checked_at = CASE WHEN $8 THEN NULL ELSE lint_checked_at END,
-            has_advertising_label = CASE WHEN $8 THEN false ELSE has_advertising_label END,
-            has_sender_identification = CASE WHEN $8 THEN false ELSE has_sender_identification END,
-            has_optout_instructions = CASE WHEN $8 THEN false ELSE has_optout_instructions END,
-            audience_kind = $6::broadcast_audience_kind, audience_group_id = $7
-      WHERE tenant_id = $1 AND id = $2
-      RETURNING ${COLUMNS}`,
-    [input.tenant.id, input.broadcastId, subject,
-     input.bodyText ?? current.bodyText,
-     input.bodyHtml === undefined ? current.bodyHtml : input.bodyHtml,
-     audience.kind, audience.groupId, resetLint]);
+  let r;
+  try {
+    r = await tx.query<RawBroadcast>(
+      `UPDATE broadcasts
+          SET subject = $3, body_text = $4, body_html = $5,
+              lint_status = CASE WHEN $8 THEN 'unchecked' ELSE lint_status END,
+              lint_findings = CASE WHEN $8 THEN '[]'::jsonb ELSE lint_findings END,
+              lint_warnings_acknowledged = CASE WHEN $8 THEN false ELSE lint_warnings_acknowledged END,
+              lint_checked_at = CASE WHEN $8 THEN NULL ELSE lint_checked_at END,
+              has_advertising_label = CASE WHEN $8 THEN false ELSE has_advertising_label END,
+              has_sender_identification = CASE WHEN $8 THEN false ELSE has_sender_identification END,
+              has_optout_instructions = CASE WHEN $8 THEN false ELSE has_optout_instructions END,
+              audience_kind = $6::broadcast_audience_kind, audience_group_id = $7,
+              audience_group_gone = CASE WHEN $6::text IS NOT NULL THEN false ELSE audience_group_gone END
+        WHERE tenant_id = $1 AND id = $2
+        RETURNING ${COLUMNS}`,
+      [input.tenant.id, input.broadcastId, subject, bodyText, bodyHtml, audience.kind, audience.groupId, resetLint]);
+  } catch (err) {
+    // CR-7: the group vanished between the lookup and the write: a refusal, never a 500.
+    if ((err as { code?: string }).code === '23503') throw new AudienceError('audience_group_unusable', 'the group is gone');
+    throw err;
+  }
   return toBroadcast(r.rows[0]!);
 }
 
@@ -357,7 +376,7 @@ export async function acknowledgeWarnings(
   }
   await tx.query(
     `UPDATE broadcasts SET lint_warnings_acknowledged = true
-      WHERE tenant_id = $1 AND id = $2 AND (status = 'draft' OR (status = 'paused' AND paused_reason IS NOT NULL))`, [tenantId, broadcastId]);
+      WHERE tenant_id = $1 AND id = $2 AND (status = 'draft' OR (status = 'paused' AND paused_reason IN ('audience_changed', 'audience_empty', 'audience_group_unusable', 'audience_unchosen')))`, [tenantId, broadcastId]);
   await audit(tx, {
     tenantId, action: 'broadcast.acknowledged', decision: 'accepted', actorType: 'user',
     actorUserId: actorUserId ?? null, broadcastId, at, detail: { contentVersion: b.contentVersion },
@@ -393,7 +412,8 @@ export async function unlockSend(
 ): Promise<'ok' | 'not_draft' | 'not_found'> {
   const b = await findBroadcast(tx, tenantId, broadcastId, { forUpdate: true });
   if (!b) return 'not_found';
-  if (!isReviewable(b)) return 'not_draft';
+  // CR-8: closing the modal after the broadcast left draft is a no-op, not a conflict.
+  if (!isReviewable(b)) return 'ok';
   if (b.sendLockedAt !== null) {
     await tx.query(`UPDATE broadcasts SET send_locked_at = NULL WHERE tenant_id = $1 AND id = $2`, [tenantId, broadcastId]);
     await audit(tx, {
@@ -454,8 +474,15 @@ export async function scheduleSend(
   // The row lock is what makes the digest check meaningful: a concurrent writer either committed
   // first (the recomputed digest differs: refused below) or blocks until this commit and then
   // finds a broadcast that is no longer a draft.
-  const broadcast = await findBroadcast(tx, tenant.id, input.broadcastId, { forUpdate: true });
+  let broadcast = await findBroadcast(tx, tenant.id, input.broadcastId, { forUpdate: true });
   if (!broadcast) throw new BroadcastGateError('broadcast not found', { broadcastId: input.broadcastId });
+  if (broadcast.audienceKind === 'group' && broadcast.audienceGroupId !== null) {
+    // CR-2: take the group FOR SHARE BEFORE the digest check, then re-read, so the membership version the
+    // digest saw, the one stored below, the sendable count and the reservation are one consistent snapshot:
+    // a member change needs the group row (a trigger bumps its version), so it waits for this transaction.
+    await tx.query(`SELECT 1 FROM groups WHERE tenant_id = $1 AND id = $2 FOR SHARE`, [tenant.id, broadcast.audienceGroupId]);
+    broadcast = (await findBroadcast(tx, tenant.id, input.broadcastId, { forUpdate: true }))!;
+  }
   if (!isReviewable(broadcast)) {
     throw new BroadcastGateError(`a ${broadcast.status} broadcast cannot be sent again`, { status: broadcast.status });
   }
@@ -475,7 +502,7 @@ export async function scheduleSend(
   // owner's own test rows, so it has no audience to choose.
   let audienceGroupId: string | null = null;
   if (!broadcast.isSelfTest) {
-    if (broadcast.audienceKind === null && await hasChoosableGroups(tx, tenant.id)) return refuse('audience_unchosen');
+    if (broadcast.audienceKind === null && (broadcast.audienceGroupGone || await hasChoosableGroups(tx, tenant.id))) return refuse('audience_unchosen');
     if (broadcast.audienceKind === 'group') {
       try {
         await resolveAudience(tx, tenant.id, 'group', broadcast.audienceGroupId);
@@ -542,11 +569,10 @@ export async function scheduleSend(
   const updated = await tx.query<RawBroadcast>(
     `UPDATE broadcasts SET status = 'scheduled', scheduled_at = $3, send_locked_at = NULL, paused_reason = NULL,
             -- M-1: the membership version the owner scheduled against; the send job compares it before materialising.
-            scheduled_membership_version = (SELECT g.membership_version FROM groups g
-                                             WHERE g.tenant_id = broadcasts.tenant_id AND g.id = broadcasts.audience_group_id)
-      WHERE tenant_id = $1 AND id = $2 AND (status = 'draft' OR (status = 'paused' AND paused_reason IS NOT NULL))
+            scheduled_membership_version = $4
+      WHERE tenant_id = $1 AND id = $2 AND (status = 'draft' OR (status = 'paused' AND paused_reason IN ('audience_changed', 'audience_empty', 'audience_group_unusable', 'audience_unchosen')))
       RETURNING ${COLUMNS}`,
-    [tenant.id, broadcast.id, sendAt]);
+    [tenant.id, broadcast.id, sendAt, broadcast.audienceMembershipVersion]);
   const row = updated.rows[0];
   if (!row) throw new BroadcastGateError('broadcast changed state while being scheduled');
 

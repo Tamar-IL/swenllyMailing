@@ -19,10 +19,17 @@
  */
 import { formatIsraeliDateTime } from '../../lib/hebrew.ts';
 
-export type DashboardTemplateId = 'password_reset_code' | 'reply_to_verification_code';
+export type DashboardTemplateId = 'password_reset_code' | 'reply_to_verification_code' | 'broadcast_paused_notice';
+
+/** Templates whose job payload carries a live code (and so must scrub it). */
+export const CODE_TEMPLATE_IDS: readonly DashboardTemplateId[] = ['password_reset_code', 'reply_to_verification_code'];
 
 export type DashboardTemplateParams = {
   code: string;
+  /** broadcast_paused_notice only. */
+  broadcastSubject?: string | undefined;
+  sentCount?: number | undefined;
+  reason?: string | undefined;
   at: Date;
   /** The tenant's business name, when there is one. Absent for a pre-tenant password reset. */
   tenantName?: string | null;
@@ -83,9 +90,40 @@ function replyToVerificationCode(p: DashboardTemplateParams): RenderedMail {
   };
 }
 
+/** Why a broadcast stopped, in the owner's words (no internal codes). */
+const PAUSE_REASON_COPY: Record<string, string> = {
+  audience_changed: 'חברי הקבוצה השתנו אחרי התזמון',
+  audience_empty: 'בקבוצה אין נמענים שאפשר לשלוח אליהם',
+  audience_group_unusable: 'הקבוצה נמחקה או הועברה לארכיון',
+  audience_unchosen: 'צריך לבחור קהל לשליחה',
+  owner_inactive: 'החשבון אינו פעיל',
+  operator: 'השליחה הושהתה על ידי הצוות שלנו',
+};
+
+/** S-2: a send-time pause must reach the owner, with how much already went out. No link: act in the dashboard. */
+function broadcastPausedNotice(p: DashboardTemplateParams): RenderedMail {
+  const sent = p.sentCount ?? 0;
+  const reason = PAUSE_REASON_COPY[p.reason ?? ''] ?? 'נדרשת בדיקה שלכם';
+  const subject = (p.broadcastSubject ?? '').replace(/https?:\/\/\S*/gi, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  return {
+    subject: 'השליחה שלכם הושהתה',
+    textBody: [
+      'שלום,',
+      '',
+      subject ? `השליחה "${subject}" הושהתה.` : 'אחת השליחות שלכם הושהתה.',
+      `הסיבה: ${reason}.`,
+      sent > 0 ? `עד כה נשלחו ${sent} הודעות.` : 'עדיין לא נשלחו הודעות.',
+      '',
+      'כדי להמשיך, היכנסו ללוח הבקרה ובדקו את השליחה.',
+      '',
+    ].join('\n'),
+  };
+}
+
 const TEMPLATES: Record<DashboardTemplateId, (p: DashboardTemplateParams) => RenderedMail> = {
   password_reset_code: passwordResetCode,
   reply_to_verification_code: replyToVerificationCode,
+  broadcast_paused_notice: broadcastPausedNotice,
 };
 
 export const DASHBOARD_TEMPLATE_IDS = Object.keys(TEMPLATES) as DashboardTemplateId[];
@@ -125,7 +163,11 @@ export type SendDashboardMailPayload = {
   to: string;
   /** ISO instant of the event, so a retry renders the time the owner would originally have seen. */
   at: string;
-  code: string;
+  /** Required for the code templates only. */
+  code?: string;
+  broadcastSubject?: string | undefined;
+  sentCount?: number | undefined;
+  reason?: string | undefined;
   tenantId?: string | null;
   tenantName?: string | null;
 };

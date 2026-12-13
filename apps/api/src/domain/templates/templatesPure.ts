@@ -20,7 +20,13 @@ export type TemplateRefusal =
 const FILE_BLOCK = /\{\{\s*swenlly\s*:/i;
 const UNSUB_ADDRESS = /\+unsub-[a-z2-7]{26}@/i;
 /** "להסרה / להסיר / הסרה מהרשימה" style instructions, beyond the exact footer grammar. */
-const OPTOUT_PHRASE = /(?:להסרה|להסיר|הסרה)\s+מ(?:ה)?(?:רשימ|דיוור|תפוצ)/;
+const OPTOUT_PHRASES: readonly RegExp[] = [
+  /(?:להסרה|להסיר|הסרה)\s+מ(?:ה)?(?:רשימ|דיוור|תפוצ)/,
+  // "להסרה שלחו מייל ריק", "לביטול הרישום לחצו כאן": a removal word, up to four words, then an instruction verb.
+  /(?:להסרה|להסיר|הסרה|לביטול)(?:[\s,.:\-\u2013]+\S+){0,4}?[\s,.:\-\u2013]+(?:שלחו|שלח|השיבו|השב|כתבו|כתוב|הגיבו|לחצו|הקלידו|reply|send|write|click)/i,
+  /\b(?:unsubscribe|opt[\s-]?out|remove me|stop mailing)\b/i,
+];
+const hasOptOutPhrase = (text: string): boolean => { const t = normaliseForLint(text).replace(HEBREW_POINTS, ''); return OPTOUT_PHRASES.some((re) => re.test(t)); };
 
 export function templateSurroundsConflict(
   input: { subject: string; bodyText: string },
@@ -28,7 +34,7 @@ export function templateSurroundsConflict(
 ): TemplateRefusal | null {
   const all = `${input.subject}\n${input.bodyText}`;
   if (FILE_BLOCK.test(all)) return 'template_has_file_block';
-  if (containsOptOutInstruction(input.bodyText) || UNSUB_ADDRESS.test(all) || OPTOUT_PHRASE.test(input.bodyText)) {
+  if (containsOptOutInstruction(input.bodyText) || UNSUB_ADDRESS.test(all) || hasOptOutPhrase(input.bodyText)) {
     return 'template_has_optout';
   }
   if (input.bodyText.includes(ADVERTISING_LABEL)) return 'template_has_label';
@@ -59,4 +65,9 @@ export function countFileBlocks(text: string): number {
  * own; only the checks see this form.
  */
 const INVISIBLE = /[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0]/g;
+/**
+ * Hebrew points and cantillation (niqqud) are decoration for the opt-out CHECK only: `לְהַסָּרָה` must read as
+ * `להסרה`. They are never stripped from stored text (pointed Hebrew is real content for this audience).
+ */
+const HEBREW_POINTS = /[\u0591-\u05C7]/g;
 export const normaliseForLint = (s: string): string => s.replace(INVISIBLE, '').normalize('NFKC');

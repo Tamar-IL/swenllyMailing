@@ -43,11 +43,13 @@ export type GroupView = {
   members: number;
   active: number;
   pending: number;
+  /** Drafts aimed at this group: deleting the group clears their audience (the delete confirmation shows it). */
+  draftsTargeting: number;
 };
 
 type GroupRow = {
   id: string; name: string; name_origin: string; owner_saved_at: Date | null; created_at: Date;
-  archived_at: Date | null; members: string; active: string; pending: string;
+  archived_at: Date | null; members: string; active: string; pending: string; drafts: string;
 };
 
 const toView = (r: GroupRow): GroupView => ({
@@ -55,13 +57,15 @@ const toView = (r: GroupRow): GroupView => ({
   createdByAssistant: r.name_origin === 'assistant', ownerSaved: r.owner_saved_at !== null,
   createdAt: r.created_at.toISOString(), archivedAt: r.archived_at?.toISOString() ?? null,
   members: Number(r.members), active: Number(r.active), pending: Number(r.pending),
+  draftsTargeting: Number(r.drafts),
 });
 
 const SELECT_VIEW = `
   SELECT g.id, g.name::text AS name, g.name_origin::text AS name_origin, g.owner_saved_at, g.created_at, g.archived_at,
          count(m.subscriber_id)::text AS members,
          count(*) FILTER (WHERE s.status = 'ACTIVE' AND NOT s.is_test)::text AS active,
-         count(*) FILTER (WHERE s.status = 'PENDING' AND NOT s.is_test)::text AS pending
+         count(*) FILTER (WHERE s.status = 'PENDING' AND NOT s.is_test)::text AS pending,
+         (SELECT count(*) FROM broadcasts b WHERE b.tenant_id = g.tenant_id AND b.audience_group_id = g.id AND b.status = 'draft')::text AS drafts
     FROM groups g
     LEFT JOIN group_members m ON m.tenant_id = g.tenant_id AND m.group_id = g.id
     LEFT JOIN subscribers s ON s.tenant_id = m.tenant_id AND s.id = m.subscriber_id`;
@@ -192,7 +196,7 @@ export async function deleteGroup(
     `SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND audience_group_id = $2 AND status <> 'draft' LIMIT 1`, [input.tenantId, input.id]);
   if ((used.rowCount ?? 0) > 0) throw new GroupError(409, 'group_in_use', { remedy: 'archive' });
   const cleared = await tx.query(
-    `UPDATE broadcasts SET audience_kind = NULL, audience_group_id = NULL
+    `UPDATE broadcasts SET audience_kind = NULL, audience_group_id = NULL, audience_group_gone = true
       WHERE tenant_id = $1 AND audience_group_id = $2 AND status = 'draft'`, [input.tenantId, input.id]);
   await tx.query(`DELETE FROM groups WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.id]);
   await audit(tx, { tenantId: input.tenantId, action: 'group.deleted', decision: 'accepted', actorType: 'user',

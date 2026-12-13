@@ -40,7 +40,7 @@ export type SendOwnerTestDeps = {
 
 type Row = {
   id: string; source_kind: string; source_id: string | null; verified_address_id: string | null;
-  requested_by_user_id: string | null; sent_at: Date | null; failed_at: Date | null;
+  requested_by_user_id: string | null; sent_at: Date | null; failed_at: Date | null; dispatched_at: Date | null;
 };
 
 export function sendOwnerTestHandler(deps: SendOwnerTestDeps): JobHandler {
@@ -71,7 +71,7 @@ function sendOnce(deps: SendOwnerTestDeps): JobHandler {
 
     const plan = await deps.db.withTenant(tenantId, async (tx) => {
       const r = await tx.query<Row>(
-        `SELECT id, source_kind::text AS source_kind, source_id, verified_address_id, requested_by_user_id, sent_at, failed_at
+        `SELECT id, source_kind::text AS source_kind, source_id, verified_address_id, requested_by_user_id, sent_at, failed_at, dispatched_at
            FROM test_sends WHERE tenant_id = $1 AND id = $2`, [tenantId, testSendId]);
       const row = r.rows[0];
       if (!row || row.sent_at !== null || row.failed_at !== null) return null;       // gone, or already settled: at-least-once safe
@@ -81,6 +81,9 @@ function sendOnce(deps: SendOwnerTestDeps): JobHandler {
       return { row, to, content: await loadContent(tx, tenant, row) };
     });
     if (!plan) return;
+    // CR-6: a previous attempt handed this message to the provider and never recorded the outcome. We cannot know
+    // whether it arrived, and a second copy is the one thing a retry must not do: settle it, never resend.
+    if (plan.row.dispatched_at !== null) { await settleFailed(deps, tenantId, testSendId, 'send_unconfirmed'); return; }
     if (plan.to === null || plan.content === null) {
       await settleFailed(deps, tenantId, testSendId, plan.to === null ? 'address_not_verified' : 'source_gone');
       return;
@@ -106,24 +109,40 @@ function sendOnce(deps: SendOwnerTestDeps): JobHandler {
     message.tag = `test:${tenant.slug}`;
     if (attachments.length > 0) message.attachments = attachments;
 
+    // CR-6: the provider send and the database write are separate steps. `dispatched_at` is committed BEFORE the
+    // provider is called, so a failure after the send (the write below) can never lead to a second send.
+    const claimed = await deps.db.withTenant(tenantId, async (tx) => (await tx.query(
+      `UPDATE test_sends SET dispatched_at = $3
+        WHERE tenant_id = $1 AND id = $2 AND sent_at IS NULL AND failed_at IS NULL AND dispatched_at IS NULL`,
+      [tenantId, testSendId, deps.clock.now()])).rowCount ?? 0);
+    if (claimed === 0) return;
+
+    let providerMessageId: string;
     try {
-      const { providerMessageId } = await deps.outboundMail.send(message);
-      await deps.db.withTenant(tenantId, async (tx) => {
-        const at = deps.clock.now();
-        // Class `system` on purpose: the broadcast pacing counter reads class `broadcast` only, so a
-        // test never spends the tenant's daily sending budget, and a delivery event on it resolves.
-        await tx.query(
-          `INSERT INTO outbound_sends (tenant_id, provider, provider_message_id, message_class, template_id, email, sent_at)
-           VALUES ($1,$2,$3,'system','test_send',$4::citext,$5) ON CONFLICT (provider, provider_message_id) DO NOTHING`,
-          [tenantId, deps.outboundMail.provider, providerMessageId, plan.to, at]);
-        await tx.query(`UPDATE test_sends SET sent_at = $3 WHERE tenant_id = $1 AND id = $2 AND sent_at IS NULL`, [tenantId, testSendId, at]);
-        await audit(tx, { tenantId, action: 'testsend.sent', decision: 'accepted', actorType: 'system',
-          subjectType: 'test_send', subjectId: testSendId, at, detail: { sourceKind: plan.row.source_kind } });
-      });
+      ({ providerMessageId } = await deps.outboundMail.send(message));
     } catch (err) {
-      if (isProviderError(err) && err.retryable) throw err;
+      // Nothing was handed over: a retryable refusal re-opens the claim and lets the queue back off.
+      if (isProviderError(err) && err.retryable) {
+        await deps.db.withTenant(tenantId, (tx) => tx.query(
+          `UPDATE test_sends SET dispatched_at = NULL WHERE tenant_id = $1 AND id = $2 AND sent_at IS NULL`, [tenantId, testSendId]));
+        throw err;
+      }
       await settleFailed(deps, tenantId, testSendId, 'send_failed');
+      return;
     }
+    // A failure here propagates: the retry finds `dispatched_at` set and settles `send_unconfirmed`.
+    await deps.db.withTenant(tenantId, async (tx) => {
+      const at = deps.clock.now();
+      // Class `system` on purpose: the broadcast pacing counter reads class `broadcast` only, so a
+      // test never spends the tenant's daily sending budget, and a delivery event on it resolves.
+      await tx.query(
+        `INSERT INTO outbound_sends (tenant_id, provider, provider_message_id, message_class, template_id, email, sent_at)
+         VALUES ($1,$2,$3,'system','test_send',$4::citext,$5) ON CONFLICT (provider, provider_message_id) DO NOTHING`,
+        [tenantId, deps.outboundMail.provider, providerMessageId, plan.to, at]);
+      await tx.query(`UPDATE test_sends SET sent_at = $3 WHERE tenant_id = $1 AND id = $2 AND sent_at IS NULL`, [tenantId, testSendId, at]);
+      await audit(tx, { tenantId, action: 'testsend.sent', decision: 'accepted', actorType: 'system',
+        subjectType: 'test_send', subjectId: testSendId, at, detail: { sourceKind: plan.row.source_kind } });
+    });
   };
 }
 

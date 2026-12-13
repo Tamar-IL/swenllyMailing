@@ -46,6 +46,14 @@ describe('template surrounds', () => {
     assert.equal(templateSurroundsConflict({ subject: 'x', bodyText: 'להסרה מהרשימה השיבו' }, tenant), 'template_has_optout');
     assert.equal(templateSurroundsConflict({ subject: 'x', bodyText: 'Shop Ltd, 1 Main St' }, tenant), 'template_has_sender_identity');
   });
+  it('QA Low: other wordings of an opt-out instruction are refused, pointed text and look-alikes included; plain talk of removal is not', () => {
+    const refused = (bodyText: string) => templateSurroundsConflict({ subject: 'x', bodyText }, tenant);
+    for (const text of ['להסרה שלחו מייל ריק', 'להסרה, שלחו לנו מייל ריק', 'לביטול הרישום לחצו כאן', 'לְהַסָּרָה שִׁלְחוּ מייל', 'To unsubscribe reply STOP',
+      'opt-out any time', 'להסר\u200Bה שלחו מייל']) {
+      assert.equal(refused(text), 'template_has_optout', text);
+    }
+    assert.equal(refused('הסרנו את המחירים הישנים מהחנות, שלחו לנו הזמנה'), null, 'a removal word without an instruction to the reader is content');
+  });
   it('accepts plain text and strips a leading advertising label', () => {
     assert.equal(templateSurroundsConflict({ subject: 'x', bodyText: 'שלום, מבצע השבוע' }, tenant), null);
     assert.equal(stripAdvertisingLabel('  נושא ').length > 0, true);

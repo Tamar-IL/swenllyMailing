@@ -86,6 +86,8 @@ describe('FT-2 P2-4: send-time re-check, membership digest, exhausted test sends
   });
 
   describe('(a) the send job re-checks at send time', () => {
+    // The owner's own pause notice (S-2) is platform mail, not a send to the list: count list mail only.
+    const nonOwnerMail = () => t.outbound.sent.filter((m) => !String(m.tag ?? '').startsWith('dashboard:')).length;
     const scheduleThen = async (d: Draft, mutate: () => Promise<unknown>) => {
       assert.equal((await schedule(d)).body.ok, true);
       await mutate();
@@ -94,11 +96,11 @@ describe('FT-2 P2-4: send-time re-check, membership digest, exhausted test sends
     it('a group archived between the click and the send: paused, nobody mailed, audited', async () => {
       const g = await mkGroup('לארכיון', [a]);
       const d = await mkDraft({ audienceKind: 'group', audienceGroupId: g.id });
-      const before = t.outbound.sent.length;
+      const before = nonOwnerMail();
       await scheduleThen(d, () => api(t, s, 'POST', `/api/groups/${g.id}/archive`));
       assert.equal(await status(d.id), 'paused');
       assert.equal(await refusal(d.id), 'audience_group_unusable');
-      assert.equal(t.outbound.sent.length, before);
+      assert.equal(nonOwnerMail(), before);
       assert.deepEqual(await broadcastRecipients(t.db, shop.id, d.id), []);
     });
     it('a group emptied between the click and the send is a change (audience_changed); audience_empty still holds without a bound version', async () => {
@@ -119,7 +121,7 @@ describe('FT-2 P2-4: send-time re-check, membership digest, exhausted test sends
     it('M-1: a member added to the group AFTER scheduling pauses the send (audience_changed); group edits stay allowed', async () => {
       const g = await mkGroup('משתנה', [a]);
       const d = await mkDraft({ audienceKind: 'group', audienceGroupId: g.id });
-      const before = t.outbound.sent.length;
+      const before = nonOwnerMail();
       await scheduleThen(d, async () => {
         const p = await api<Preview>(t, s, 'POST', `/api/groups/${g.id}/members/preview`, { add: [b], remove: [] });
         const r = await api(t, s, 'POST', `/api/groups/${g.id}/members`, { add: [b], remove: [], reviewDigest: p.body.reviewDigest });
@@ -127,16 +129,16 @@ describe('FT-2 P2-4: send-time re-check, membership digest, exhausted test sends
       });
       assert.equal(await status(d.id), 'paused');
       assert.equal(await refusal(d.id), 'audience_changed');
-      assert.equal(t.outbound.sent.length, before);
+      assert.equal(nonOwnerMail(), before);
       assert.deepEqual(await broadcastRecipients(t.db, shop.id, d.id), []);
     });
     it('a disabled owner: paused with owner_inactive, nobody mailed; an active owner sends', async () => {
       const d = await mkDraft({ audienceKind: 'all' });
-      const before = t.outbound.sent.length;
+      const before = nonOwnerMail();
       await scheduleThen(d, () => admin(`UPDATE users SET status='disabled' WHERE id IN (SELECT user_id FROM tenant_members WHERE tenant_id=$1)`, [shop.id]));
       assert.equal(await status(d.id), 'paused');
       assert.equal(await refusal(d.id), 'owner_inactive');
-      assert.equal(t.outbound.sent.length, before);
+      assert.equal(nonOwnerMail(), before);
       await admin(`UPDATE users SET status='active' WHERE id IN (SELECT user_id FROM tenant_members WHERE tenant_id=$1)`, [shop.id]);
       const d2 = await mkDraft({ audienceKind: 'all' });
       await scheduleThen(d2, async () => {});
@@ -229,12 +231,12 @@ describe('FT-2 P2-4: send-time re-check, membership digest, exhausted test sends
       assert.equal(st, 'sent');
     });
 
-    it('owner_inactive stays a plain pause: no reason, not schedulable; cancel still works', async () => {
+    it('owner_inactive is a labelled, non-resumable pause: not schedulable; cancel still works', async () => {
       const d = await mkDraft({ audienceKind: 'all' });
       await pausedBy(d, () => admin(`UPDATE users SET status='disabled' WHERE id IN (SELECT user_id FROM tenant_members WHERE tenant_id=$1)`, [shop.id]));
       await admin(`UPDATE users SET status='active' WHERE id IN (SELECT user_id FROM tenant_members WHERE tenant_id=$1)`, [shop.id]);
       const rv = await review(d.id);
-      assert.equal(rv.body.pausedReason, null);
+      assert.equal(rv.body.pausedReason, 'owner_inactive');
       assert.equal((await reschedule(d.id, rv.body.contentDigest)).status, 409);
       assert.equal(await status(d.id), 'paused');
       assert.equal((await api(t, s, 'POST', `/api/broadcasts/${d.id}/cancel`)).status, 200);
@@ -247,7 +249,8 @@ describe('FT-2 P2-4: send-time re-check, membership digest, exhausted test sends
       assert.equal((await schedule(d)).body.ok, true);
       await admin(`UPDATE broadcasts SET status='paused', paused_reason='audience_changed' WHERE id=$1`, [d.id]);
       await assert.rejects(admin(`UPDATE broadcasts SET body_text = body_text || '!' WHERE id=$1`, [d.id]), /frozen/);
-      await admin(`UPDATE broadcasts SET status='paused', paused_reason=NULL WHERE id=$1`, [d.id]);
+      await assert.rejects(admin(`UPDATE broadcasts SET status='paused', paused_reason=NULL WHERE id=$1`, [d.id]), /broadcasts_paused_reason_shape/, 'a pause with no reason is not representable');
+      await admin(`UPDATE broadcasts SET status='paused', paused_reason='owner_inactive' WHERE id=$1`, [d.id]);
       await assert.rejects(admin(`UPDATE broadcasts SET audience_kind=NULL WHERE id=$1`, [d.id]), /frozen/);
     });
   });

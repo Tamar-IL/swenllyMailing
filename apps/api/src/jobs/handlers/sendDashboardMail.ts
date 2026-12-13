@@ -27,7 +27,7 @@ import type { Clock } from '../../lib/clock.ts';
 import type { OutboundMailPort } from '../../ports/types.ts';
 import { audit } from '../../domain/audit/log.ts';
 import {
-  assertDashboardMailRules, renderDashboardMail, type SendDashboardMailPayload,
+  assertDashboardMailRules, CODE_TEMPLATE_IDS, renderDashboardMail, type SendDashboardMailPayload,
 } from '../../domain/mail/dashboardMail.ts';
 
 export function sendDashboardMailHandler(deps: {
@@ -35,13 +35,14 @@ export function sendDashboardMailHandler(deps: {
 }): JobHandler {
   return async (job: JobRecord) => {
     const payload = job.payload as unknown as SendDashboardMailPayload;
-    if (!payload?.templateId || !payload.to || !payload.code) {
-      throw new Error('send_dashboard_mail: payload must carry templateId, to and code');
+    if (!payload?.templateId || !payload.to || (CODE_TEMPLATE_IDS.includes(payload.templateId) && !payload.code)) {
+      throw new Error('send_dashboard_mail: payload must carry templateId and to, and a code for the code templates');
     }
 
     const at = Number.isNaN(Date.parse(payload.at)) ? deps.clock.now() : new Date(payload.at);
     const rendered = renderDashboardMail(payload.templateId, {
-      code: payload.code, at, tenantName: payload.tenantName ?? null,
+      code: payload.code ?? '', at, tenantName: payload.tenantName ?? null,
+      broadcastSubject: payload.broadcastSubject, sentCount: payload.sentCount, reason: payload.reason,
     });
 
     const problems = assertDashboardMailRules(rendered);

@@ -57,7 +57,8 @@ describe('QA73 reproductions', () => {
     await t.db.withTenant(shop.id, (tx) => tx.query(`DELETE FROM groups WHERE tenant_id=$1 AND id NOT IN (SELECT audience_group_id FROM broadcasts WHERE audience_group_id IS NOT NULL)`, [shop.id]));
     const rv = (await call('GET', `/api/broadcasts/${d['id']}/review`)).body as R;
     const r = await call('POST', `/api/broadcasts/${d['id']}/schedule`, { contentDigest: rv['contentDigest'], immediate: true });
-    assert.notEqual(r.status, 200, 'a draft addressed to one group, whose group was deleted, was scheduled to the WHOLE list');
+    // A schedule refusal is a 200 with `{ok:false, reason}` (the contract every other refusal uses, so the audit row commits).
+    assert.deepEqual([r.body['ok'], r.body['reason']], [false, 'audience_unchosen'], 'a draft addressed to one group, whose group was deleted, was scheduled to the WHOLE list');
   });
 
   it('review 74 #8: DELETE /send-lock is idempotent (200) after the broadcast left draft', async () => {

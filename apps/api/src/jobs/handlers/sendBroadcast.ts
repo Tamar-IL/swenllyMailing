@@ -39,7 +39,7 @@ import {
 import { audit } from '../../domain/audit/log.ts';
 import { raiseAnomaly } from '../../domain/audit/anomalies.ts';
 import { findTenantById, type TenantRow } from '../../domain/tenant/resolveAddress.ts';
-import { sendTimeRefusal } from '../../domain/broadcast/audience.ts';
+import { sendTimeRefusal, type SendTimeRefusal } from '../../domain/broadcast/audience.ts';
 import { findBroadcast, type BroadcastRow, type ComposeConfig } from '../../domain/broadcast/compose.ts';
 import {
   claimNextRecipient, countRemaining, countSendable, failExhaustedRecipients, materializeRecipients,
@@ -101,25 +101,6 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
       const broadcast = await findBroadcast(tx, tenantId, payload.broadcastId);
       if (!broadcast) return null;
       if (['cancelled', 'sent', 'paused', 'failed'].includes(broadcast.status)) return { broadcast, go: false };
-      // P2-4a: the gate's audience and owner checks, again, at send time. A refusal PAUSES the
-      // broadcast (nothing is sent, the owner can cancel it) and is audited; it never guesses.
-      const refusal = await sendTimeRefusal(tx, {
-        tenantId, broadcastId: broadcast.id, audienceKind: broadcast.audienceKind, audienceGroupId: broadcast.audienceGroupId,
-        isSelfTest: broadcast.isSelfTest, materialized: broadcast.materializedAt !== null, at,
-      }, countSendable);
-      if (refusal) {
-        await tx.query(
-          // A cause the owner clears by reviewing again leaves the broadcast resumable (migration 0327), but only
-          // before the list is materialised; `owner_inactive` stays a plain pause.
-          `UPDATE broadcasts SET status = 'paused', next_window_at = NULL, paused_reason = $3
-            WHERE tenant_id = $1 AND id = $2`,
-          [tenantId, broadcast.id, refusal !== 'owner_inactive' && broadcast.materializedAt === null ? refusal : null]);
-        await audit(tx, {
-          tenantId, action: 'broadcast.send_refused', decision: 'denied', actorType: 'system', broadcastId: broadcast.id,
-          at, detail: { reason: refusal, step: 'send_time' },
-        });
-        return { broadcast, go: false, refusal };
-      }
       return { broadcast, go: true };
     });
     if (!start) throw new Error(`send_broadcast: broadcast ${payload.broadcastId} no longer exists`);
@@ -134,7 +115,25 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
 
     // ---- 1-2. materialise, then prune ------------------------------------------------------
     const prepared = await deps.db.withTenant(tenantId, async (tx) => {
-      const broadcast = (await findBroadcast(tx, tenantId, payload.broadcastId))!;
+      let broadcast = (await findBroadcast(tx, tenantId, payload.broadcastId))!;
+      if (['cancelled', 'sent', 'paused', 'failed'].includes(broadcast.status)) return { stopped: true as const, broadcast };
+      // CR-2: the group's membership is locked FOR SHARE for the rest of THIS transaction, so the check below
+      // and the materialisation read one snapshot: a member change waits for it (its trigger needs the group row).
+      if (broadcast.materializedAt === null && broadcast.audienceKind === 'group' && broadcast.audienceGroupId !== null) {
+        await tx.query(`SELECT 1 FROM groups WHERE tenant_id = $1 AND id = $2 FOR SHARE`, [tenantId, broadcast.audienceGroupId]);
+        broadcast = (await findBroadcast(tx, tenantId, payload.broadcastId))!;
+      }
+      // P2-4a: the gate's owner and audience checks, again, at send time, in the transaction that materialises.
+      // A refusal PAUSES the broadcast (nothing is sent, the owner can cancel it), is audited and told to the
+      // owner; it never guesses. The owner check runs on every run; the audience checks only before the list exists.
+      const refusal = await sendTimeRefusal(tx, {
+        tenantId, broadcastId: broadcast.id, audienceKind: broadcast.audienceKind, audienceGroupId: broadcast.audienceGroupId,
+        isSelfTest: broadcast.isSelfTest, materialized: broadcast.materializedAt !== null, at,
+      }, countSendable);
+      if (refusal) {
+        await pauseForRefusal(deps, tx, tenant, broadcast, refusal, at);
+        return { stopped: true as const, broadcast };
+      }
       if (broadcast.materializedAt === null) {
         await materializeRecipients(tx, {
           tenantId, broadcastId: broadcast.id, isSelfTest: broadcast.isSelfTest, at,
@@ -164,6 +163,11 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
       const remaining = await countRemaining(tx, tenantId, broadcast.id);
       return { broadcast: (await findBroadcast(tx, tenantId, broadcast.id))!, remaining, skippedInactive, skippedSuppressed };
     });
+
+    if ('stopped' in prepared) {
+      log.info({ status: 'paused' }, 'broadcast.send_refused');
+      return;
+    }
 
     // ---- 3. this window's budget (F6) -------------------------------------------------------
     const capabilities = deps.outboundMail.senderCapabilities();
@@ -459,6 +463,40 @@ async function pauseUntilNextWindow(
   await reEnqueue(deps, tenantId, broadcast.id, nextWindowAt,
     // One continuation per window, whichever job schedules it.
     `send_broadcast:${broadcast.id}:window:${nextWindowAt.toISOString()}`);
+}
+
+/**
+ * A send-time refusal: pause with a reason code (always one, migration 0328), release the billing reservation while
+ * nothing is materialised (S-2: a paused send must not hold quota), audit, and tell the owner by mail and in-app
+ * (`pausedReason`, `outcomes.sent`). All in the caller's transaction, so the pause and the notice commit together.
+ */
+async function pauseForRefusal(
+  deps: SendBroadcastDeps, tx: Tx, tenant: TenantRow, broadcast: BroadcastRow, refusal: SendTimeRefusal, at: Date,
+): Promise<void> {
+  await tx.query(
+    `UPDATE broadcasts SET status = 'paused', next_window_at = NULL, paused_reason = $3
+      WHERE tenant_id = $1 AND id = $2`, [tenant.id, broadcast.id, refusal]);
+  if (broadcast.materializedAt === null) {
+    await tx.query(`UPDATE billing_send_reservations SET reserved = 0 WHERE tenant_id = $1 AND broadcast_id = $2`, [tenant.id, broadcast.id]);
+  }
+  await audit(tx, {
+    tenantId: tenant.id, action: 'broadcast.send_refused', decision: 'denied', actorType: 'system', broadcastId: broadcast.id,
+    at, detail: { reason: refusal, step: 'send_time' },
+  });
+  // A disabled owner is not mailed; the in-app state and the audit row carry it.
+  if (refusal === 'owner_inactive') return;
+  const sent = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM broadcast_recipients
+      WHERE tenant_id = $1 AND broadcast_id = $2 AND status IN ('sent','delivered','bounced','complained')`, [tenant.id, broadcast.id]);
+  await deps.queue.enqueue(tx, {
+    kind: 'send_dashboard_mail', tenantId: tenant.id,
+    payload: {
+      templateId: 'broadcast_paused_notice', to: tenant.ownerEmail, at: at.toISOString(), tenantId: tenant.id,
+      tenantName: tenant.displayName, broadcastSubject: broadcast.subject, sentCount: Number(sent.rows[0]!.n), reason: refusal,
+    },
+    idempotencyKey: `paused_notice:${broadcast.id}:${at.toISOString()}`,
+    maxAttempts: 3,
+  });
 }
 
 /**

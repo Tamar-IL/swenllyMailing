@@ -113,7 +113,9 @@ DECLARE
     'import_batches', 'import_rows', 'contact_attempts', 'groups', 'group_members',
     -- 0322-0324 (FT-2 Phase 2, docs/design/20-ft2-architecture.md §4): text-only templates and the
     -- test-send record. Owner-session writes only; swenlly_system gets nothing.
-    'templates', 'test_sends'
+    'templates', 'test_sends',
+    -- 0330 (FT-2 Phase 3, docs/design/20-ft2-architecture.md section 5): the owner's per-step skip choice.
+    'setup_step_skips'
   ];
   -- ---- DUAL class: app sees its tenant, system sees everything --------------------------------
   dual_tables text[] := ARRAY[
@@ -359,6 +361,8 @@ GRANT SELECT, INSERT, DELETE                 ON group_members        TO swenlly_
 -- FT-2 Phase 2. A test send is never deleted by the app (its rows are the rate-limit ledger).
 GRANT SELECT, INSERT, UPDATE, DELETE         ON templates            TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE                 ON test_sends           TO swenlly_app;
+-- FT-2 Phase 3. A skip is inserted by the owner and deleted by an un-skip; it is never updated.
+GRANT SELECT, INSERT, DELETE                 ON setup_step_skips     TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON files                TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON file_request_tokens  TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON requester_allowlist  TO swenlly_app;
@@ -406,7 +410,7 @@ GRANT UPDATE (period_start, reserved)        ON billing_send_reservations TO swe
 GRANT SELECT                                 ON billing_charges      TO swenlly_app;
 
 -- Dashboard read paths (AC-D1). security_invoker = true, so RLS still applies underneath.
-GRANT SELECT ON v_subscriber_counts, v_broadcast_stats, v_file_recipients, v_consent_proof
+GRANT SELECT ON v_subscriber_counts, v_broadcast_stats, v_file_recipients, v_consent_proof, v_setup_state
   TO swenlly_app;
 -- users — COLUMN-level, and read-only: never the hash, the lockout counters or the session-
 -- adjacent timestamps, which are not this feature's business (`tenant_member_read` above is what

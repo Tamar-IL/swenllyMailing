@@ -26,7 +26,7 @@ const group = (over: Partial<GroupView> = {}): GroupView => ({
 const review = (over: Partial<BroadcastReview> = {}, aud: Partial<BroadcastReview['audience']> = {}): BroadcastReview => ({
   id: B, status: 'draft', contentVersion: 3, contentDigest: 'd1', subject: '[פרסומת] מבצע', bodyText: 'גוף ההודעה', bodyHtml: null,
   sendLockedAt: null, fromTemplateId: null,
-  audience: { kind: 'group', groupId: G1, groupName: 'לקוחות', groupArchived: false, choiceRequired: true, sendable: 80, excluded: 4, ...aud },
+  audience: { kind: 'group', groupId: G1, groupName: 'לקוחות', groupArchived: false, choiceRequired: true, sendable: 80, excluded: { pending: 4, unsubscribed: 0, bounced: 0, suppressed: 0, test: 0 }, ...aud },
   ...over,
 });
 const okOutcome = { ok: true, broadcast: {}, sendAt: '2026-12-13T12:01:00Z', jobId: null, lint: {} };
@@ -240,7 +240,7 @@ describe('send modal: the audience', () => {
 
   it('a group with no active subscribers cannot be sent to, and says why', async () => {
     installFetch({
-      [`/api/broadcasts/${B}/review`]: () => ({ json: review({}, { sendable: 0, excluded: 3, groupId: G2, groupName: 'ריקה' }) }),
+      [`/api/broadcasts/${B}/review`]: () => ({ json: review({}, { sendable: 0, excluded: { pending: 3, unsubscribed: 0, bounced: 0, suppressed: 0, test: 0 }, groupId: G2, groupName: 'ריקה' }) }),
       [`POST /api/broadcasts/${B}/send-lock`]: () => ({ json: { ok: true } }),
     });
     const { ui } = mountModal();

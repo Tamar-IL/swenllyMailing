@@ -882,7 +882,9 @@ export type BroadcastReview = {
   fromTemplateId: string | null;
   audience: {
     kind: AudienceKind | null; groupId: string | null; groupName: string | null; groupArchived: boolean;
-    choiceRequired: boolean; sendable: number; excluded: number;
+    choiceRequired: boolean; sendable: number;
+    /** Counts of people left out, by reason (an object, not a number). */
+    excluded: { pending: number; unsubscribed: number; bounced: number; suppressed: number; test: number };
   };
 };
 

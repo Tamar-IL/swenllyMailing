@@ -213,8 +213,8 @@ export function SendModal(p: SendModalProps) {
               <RecipientsFact kind={review.audience.kind} groupName={review.audience.groupName} sendable={review.audience.sendable} />
               <div className="footnote">
                 {review.audience.kind === 'group'
-                  ? he.interpolate(he.sendModal.excludedGroup, { k: formatNumber(review.audience.excluded) }).join('')
-                  : he.interpolate(he.composer.recipientsExcluded, { n: formatNumber(review.audience.excluded) }).join('')}
+                  ? he.interpolate(he.sendModal.excludedGroup, { k: formatNumber(review.audience.excluded.pending) }).join('')
+                  : he.interpolate(he.composer.recipientsExcluded, { n: formatNumber(review.audience.excluded.pending) }).join('')}
               </div>
             </Pair>
             <Pair label={he.sendModal.subject}><UserText value={review.subject} /></Pair>

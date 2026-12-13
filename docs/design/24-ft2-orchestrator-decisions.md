@@ -120,3 +120,8 @@ These follow CLAUDE.md §9: consent and safety rules may only get stricter.
 - **CR-3:** polls carry a per-run sequence number. A poll response older than the last applied action or poll is dropped.
 - **CR-5:** the upload brake and the staged-limit check take the tenant advisory lock. The blob is written after the row is created, or deleted when the transaction rolls back.
 - **Nits:** fix all of them. For row numbers, show the spreadsheet's own row number (count blank lines) wherever a row is referenced to the owner.
+
+## Founder decisions, 2026-12-13
+
+- **F-E: the LLM provider is OpenAI, not Anthropic.** Every Anthropic-specific choice in `20`, `21`, `22`, `42` and `43` is superseded and gets re-specified for OpenAI. That covers the SDK and client construction, the tool loop, model and effort, retention and ZDR, the disclosure copy, the price table, the env vars and the canary tests. Nothing that matters is provider-specific: INV-AI-1, INV-AI-2, the PII gate, allow-list tool results, the turn lifecycle and the cost cap all hold unchanged. Phase 4 is not built, so the change is to docs only.
+- **F-F: the `CLAUDE.md` propagation rule is declined.** I stop asking. The practice still applies within this project: when a decision changes, I update every doc it touches in the same commit, as `docs/lessons.md` records.

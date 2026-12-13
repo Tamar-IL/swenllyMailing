@@ -5,7 +5,8 @@
  * Two steps because the server's preview is metered (20 per hour per tenant, AppSec M-3): the
  * owner types an address, we ask the server whether it can be added (it never says WHY an
  * address is blocked beyond the merged R1 sentence), and only then does the permission part
- * appear. A 429 at either step is a stated limit, never a silent failure, and the typed values
+ * appear. When adding is not possible at all (commit off, billing, trial review, no room) the
+ * dialog says so up front and never shows the permission part (Critic 71 M-1). A 429 at either step is a stated limit, never a silent failure, and the typed values
  * stay where they are.
  */
 import { useRef, useState } from 'react';
@@ -15,8 +16,8 @@ import { InfoStrip } from './status.tsx';
 import { Machine } from '../lib/bidi.tsx';
 import * as he from '../i18n/he.ts';
 import {
-  EMPTY_ATTESTATION, addManual, attestationReason, defaultPost, fill, heldText, inviteGraceMinutes,
-  previewManual, type Attestation, type HeldCause, type ManualAddOutcome, type ManualPreviewOutcome, type Post,
+  EMPTY_ATTESTATION, addManual, attestationReason, defaultPost, fill, inviteGraceMinutes,
+  previewManual, type Attestation, type ManualCause, type ManualAddOutcome, type ManualPreviewOutcome, type Post,
 } from '../lib/importFlow.ts';
 import type { ImportConfig } from '../lib/api.ts';
 import { formatNumber } from '../lib/format.ts';
@@ -24,6 +25,8 @@ import { formatNumber } from '../lib/format.ts';
 type Step =
   | { kind: 'enter' }
   | { kind: 'confirm'; email: string; name: string | null; digest: string }
+  /** Refused up front (or by the commit's 409 backstop): no attestation, no save step, only the reason. */
+  | { kind: 'unavailable'; text: string }
   | { kind: 'done'; message: string };
 
 export type ManualAddViewProps = {
@@ -34,7 +37,6 @@ export type ManualAddViewProps = {
   busy: boolean;
   /** An inline sentence: invalid address, not addable, stale digest, rate limit, network. */
   notice: { tone: 'error' | 'warn'; text: string } | null;
-  held: boolean;
   limited: boolean;
   onCheck: () => void;
   onAdd: () => void;
@@ -50,6 +52,16 @@ export function ManualAddView(p: ManualAddViewProps) {
     return (
       <>
         <div role="status"><p>{step.message}</p></div>
+        <div className="import-manual__footer"><Button variant="primary" onClick={p.onClose}>{he.imports.manualClose}</Button></div>
+      </>
+    );
+  }
+  if (step.kind === 'unavailable') {
+    return (
+      <>
+        <div className="import-manual">
+          <InfoStrip tone="warn"><p role="alert">{step.text}</p></InfoStrip>
+        </div>
         <div className="import-manual__footer"><Button variant="primary" onClick={p.onClose}>{he.imports.manualClose}</Button></div>
       </>
     );
@@ -87,10 +99,10 @@ export function ManualAddView(p: ManualAddViewProps) {
             ? <Button variant="primary" disabled disabledReason={p.limited ? he.imports.manualLimitedShort : he.imports.manualEmail}>{he.imports.manualCheck}</Button>
             : <Button variant="primary" loading={p.busy} onClick={p.onCheck}>{p.busy ? he.imports.manualChecking : he.imports.manualCheck}</Button>
         ) : reason ? (
-          <Button variant="primary" disabled disabledReason={reason}>{p.held ? he.imports.manualSave : he.imports.manualAdd}</Button>
+          <Button variant="primary" disabled disabledReason={reason}>{he.imports.manualAdd}</Button>
         ) : (
           <Button variant="primary" loading={p.busy} onClick={p.onAdd}>
-            {p.busy ? he.imports.manualAdding : (p.held ? he.imports.manualSave : he.imports.manualAdd)}
+            {p.busy ? he.imports.manualAdding : he.imports.manualAdd}
           </Button>
         )}
       </div>
@@ -98,13 +110,17 @@ export function ManualAddView(p: ManualAddViewProps) {
   );
 }
 
-/** The reason a manual add was refused. One address is never \"a file of 1\", so capacity has its own wording. */
-const manualReason = (cause: HeldCause, detail: Record<string, unknown>): string => {
-  if (cause !== 'capacity') return heldText(cause, detail, 1);
-  const cap = detail['planLimit'] ?? detail['ceiling'];
-  return typeof cap === 'number'
-    ? fill(he.imports.manualOverCapacity, { cap: formatNumber(cap) })
-    : he.imports.manualOverCapacityNoNumbers;
+/**
+ * The whole sentence for a refused manual add, preview or 409 alike. Nothing is kept when it is refused, so it says the
+ * address was not added and what unblocks it, and never that anything was saved or that invitations will go out.
+ */
+export const manualRefusalText = (cause: ManualCause, detail: Record<string, unknown>): string => {
+  if (cause === 'capacity') {
+    const cap = detail['planLimit'] ?? detail['ceiling'];
+    const room = typeof cap === 'number' ? fill(he.imports.manualOverCapacity, { cap: formatNumber(cap) }) : he.imports.manualOverCapacityNoNumbers;
+    return `${he.imports.manualNotAdded} ${room} ${he.imports.manualOverCapacityUpgrade}`;
+  }
+  return `${he.imports.manualNotAdded} ${he.imports.manualUnavailable[cause] ?? he.imports.manualUnavailable['other']!}`;
 };
 
 export const manualNotice = (o: ManualPreviewOutcome | ManualAddOutcome): { tone: 'error' | 'warn'; text: string } | null => {
@@ -113,7 +129,7 @@ export const manualNotice = (o: ManualPreviewOutcome | ManualAddOutcome): { tone
     case 'not_addable': return { tone: 'warn', text: o.text || he.imports.manualNotAddable };
     case 'rate_limited': return { tone: 'warn', text: fill(he.imports.manualRateLimited, { n: o.perHour ?? 20 }) };
     case 'review_changed': return { tone: 'warn', text: he.imports.manualReviewChanged };
-    case 'saved_held': return { tone: 'warn', text: `${he.imports.manualNotAdded} ${manualReason(o.cause, o.detail)}` };
+    case 'refused': return { tone: 'warn', text: manualRefusalText(o.cause, o.detail) };
     case 'failed': return { tone: 'warn', text: o.message };
     default: return null;
   }
@@ -129,7 +145,8 @@ export function ManualAddDialog({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ tone: 'error' | 'warn'; text: string } | null>(null);
   const [limited, setLimited] = useState(false);
-  const held = config ? !config.commitEnabled : false;
+  // The flag is known from the config, so with commit off the dialog opens on the refusal itself: no preview call is spent.
+  const flagOff = config ? !config.commitEnabled : false;
   const inFlight = useRef(false);
 
   const close = () => {
@@ -145,6 +162,7 @@ export function ManualAddDialog({
     inFlight.current = false;
     setBusy(false);
     if (out.kind === 'ok') { setStep({ kind: 'confirm', email: out.email, name: out.name, digest: out.digest }); return; }
+    if (out.kind === 'refused') { setStep({ kind: 'unavailable', text: manualRefusalText(out.cause, out.detail) }); return; }
     if (out.kind === 'rate_limited') setLimited(true);
     setNotice(manualNotice(out));
   };
@@ -159,22 +177,24 @@ export function ManualAddDialog({
     if (out.kind === 'added') {
       setStep({ kind: 'done', message: `${he.imports.manualAdded} ${fill(he.imports.manualAddedGrace, { n: inviteGraceMinutes(config) })}` });
       onAdded?.();
-    } else if (out.kind === 'saved_held') {
-      // The server rolls a refused manual add back: nothing was saved. Say so, with the reason,
-      // and stay on this step so the owner can retry.
-      setNotice(manualNotice(out));
+    } else if (out.kind === 'refused') {
+      // The server rolls a refused manual add back: nothing was kept. Leave the attestation behind and say why.
+      setStep({ kind: 'unavailable', text: manualRefusalText(out.cause, out.detail) });
     } else {
       if (out.kind === 'rate_limited') setLimited(true);
       setNotice(manualNotice(out));
     }
   };
 
+  const shown: Step = flagOff && step.kind === 'enter'
+    ? { kind: 'unavailable', text: manualRefusalText('flag_off', {}) }
+    : step;
   return (
     <Modal open={open} title={he.imports.manualTitle} onClose={close} footer={null}>
       <ManualAddView
-        step={step} email={email} onEmail={(v) => { setEmail(v); setNotice(null); }} name={name} onName={setName}
+        step={shown} email={email} onEmail={(v) => { setEmail(v); setNotice(null); }} name={name} onName={setName}
         attestation={attestation} onAttestation={setAttestation} busy={busy} notice={notice}
-        held={held} limited={limited} onCheck={() => void check()} onAdd={() => void add()}
+        limited={limited} onCheck={() => void check()} onAdd={() => void add()}
         onBack={() => { setStep({ kind: 'enter' }); setNotice(null); }} onClose={close}
         fullDeclaration={config?.attestationText ?? ''}
       />

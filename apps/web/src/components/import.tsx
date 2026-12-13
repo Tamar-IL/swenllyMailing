@@ -373,8 +373,8 @@ export function RowsTabs({
 }
 
 export function RowsTable({
-  rows, mode, onToggle, busyRows,
-}: { rows: ImportRow[]; mode: RowsTabKey; onToggle?: ((row: ImportRow) => void) | undefined; busyRows?: ReadonlySet<number> | undefined }) {
+  rows, mode, onToggle, busyRows, pasted = false,
+}: { rows: ImportRow[]; mode: RowsTabKey; onToggle?: ((row: ImportRow) => void) | undefined; busyRows?: ReadonlySet<number> | undefined; pasted?: boolean }) {
   const base: Column<ImportRow>[] = [
     { key: 'row', header: he.imports.columns.row, stackedAs: 'pair', cell: (r) => <span className="num muted">{r.rowNo}</span> },
     {
@@ -396,7 +396,7 @@ export function RowsTable({
     : [
       ...base,
       { key: 'reason', header: he.imports.columns.reason, stackedAs: 'beneath',
-        cell: (r) => <span className="import-reason">{reasonText(r.class, r.duplicateOfRow)}</span> },
+        cell: (r) => <span className="import-reason">{reasonText(r.class, r.duplicateOfRow, pasted)}</span> },
     ];
   return (
     <DataTable

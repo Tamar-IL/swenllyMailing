@@ -19,7 +19,7 @@ import {
   ExpiredView, FailedBatch, HaltedStrip, HeldView, MappingTable, PermissionBlock, ProgressView,
   GroupsPanel, ImportBanners, PasteForm, ReviewSummary, RowsSearch, RowsTable, RowsTabs, UploadPanel, limitsSentence,
 } from '../src/components/import.tsx';
-import { ManualAddView, manualNotice } from '../src/components/manualAdd.tsx';
+import { ManualAddView, manualNotice, manualRefusalText } from '../src/components/manualAdd.tsx';
 import {
   EMPTY_ATTESTATION, addManual, attestationBlocker, attestationBody, attestationReason, commitReady,
   describeFailureCode, describeImportError, describeUploadError, heldText, importButtonLabel,
@@ -580,9 +580,10 @@ describe('manual add', () => {
     assert.deepEqual(ok.calls[0]!.body, { email: 'a@example.com', name: 'אבי', attest: true, consentBasis: 'paper_form', reviewDigest: 'd' });
 
     const run = async (err: ApiError) => addManual(fakePost({ '/api/subscribers/manual': [err] }).post, input);
-    assert.equal((await run(refusal(409, 'commit_unavailable', { cause: 'flag_off' }))).kind, 'saved_held');
-    assert.equal((await run(refusal(409, 'trial_review_pending'))).kind, 'saved_held');
-    assert.equal((await run(refusal(409, 'over_capacity'))).kind, 'saved_held');
+    const off = await run(refusal(409, 'commit_unavailable', { cause: 'flag_off' }));
+    assert.ok(off.kind === 'refused' && off.cause === 'flag_off');
+    assert.equal((await run(refusal(409, 'trial_review_pending'))).kind, 'refused');
+    assert.equal((await run(refusal(409, 'over_capacity'))).kind, 'refused');
     assert.equal((await run(refusal(409, 'review_changed'))).kind, 'review_changed');
     assert.deepEqual(await run(refusal(429, 'rate_limited', { perHour: 20 })), { kind: 'rate_limited', perHour: 20 });
     const na = await run(refusal(409, 'not_addable', { class: 'not_invitable' }));
@@ -593,7 +594,7 @@ describe('manual add', () => {
   const view = (over: Partial<Parameters<typeof ManualAddView>[0]> = {}) => render(
     <ManualAddView
       step={{ kind: 'enter' }} email="" onEmail={() => {}} name="" onName={() => {}}
-      attestation={EMPTY_ATTESTATION} onAttestation={() => {}} busy={false} notice={null} held={false} limited={false}
+      attestation={EMPTY_ATTESTATION} onAttestation={() => {}} busy={false} notice={null} limited={false}
       onCheck={() => {}} onAdd={() => {}} onBack={() => {}} onClose={() => {}} fullDeclaration="" {...over} />);
 
   it('enter step: an LTR email field, a check button that waits for an address, and a rate limit that disables it with a reason', () => {
@@ -606,14 +607,23 @@ describe('manual add', () => {
     assert.match(limited, /role="alert"/);
   });
 
-  it('confirm step: the same tick, four bases and note; the button says save when commit is off', () => {
+  it('confirm step: the same tick, four bases and note, and the button says add (never save)', () => {
     const step = { kind: 'confirm' as const, email: 'a@example.com', name: null, digest: 'd' };
-    const html = view({ step, attestation: complete, held: true });
-    assert.ok(textOf(html).includes(he.imports.manualSave));
+    const html = view({ step, attestation: complete });
+    assert.ok(textOf(html).includes(he.imports.manualAdd));
+    assert.ok(!textOf(html).includes('שמירת'));
     assert.equal([...html.matchAll(/<option value="[^"]+"[^>]*>/g)].length, 4);
-    assert.ok(!/<button[^>]*disabled=""[^>]*>\s*<span class="btn__label">שמירת הכתובת/.test(html));
-    const blocked = view({ step, held: false });
+    const blocked = view({ step });
     assert.ok(textOf(blocked).includes(he.imports.disabledReason));
+  });
+
+  it('unavailable step: the reason only, no attestation, no add button, a close button', () => {
+    const html = view({ step: { kind: 'unavailable', text: manualRefusalText('flag_off', {}) } });
+    assert.ok(textOf(html).includes(he.imports.manualUnavailable['flag_off']!));
+    assert.match(html, /role="alert"/);
+    assert.ok(!html.includes('type="checkbox"'), 'no attestation tick');
+    assert.ok(!textOf(html).includes(he.imports.manualAdd) && !textOf(html).includes(he.imports.manualCheck));
+    assert.ok(textOf(html).includes(he.imports.manualClose));
   });
 
   it('done step is announced as a status', () => {
@@ -622,15 +632,57 @@ describe('manual add', () => {
     assert.ok(textOf(html).includes('הכתובת נוספה'));
   });
 
-  it('a refused manual add says nothing was added, tries-again wording, plus the reason', () => {
-    const n = manualNotice({ kind: 'saved_held', cause: 'capacity', detail: { planLimit: 500 } });
-    assert.equal(n?.tone, 'warn');
-    assert.ok(n?.text.startsWith('לא נוסף — אפשר לנסות שוב מאוחר יותר'));
-    assert.ok(n?.text.includes('עד 500 נרשמים'));
-    assert.ok(!n?.text.includes('בקובץ'), 'one address is not a file');
-    assert.ok(manualNotice({ kind: 'saved_held', cause: 'capacity', detail: {} })?.text.includes(he.imports.manualOverCapacityNoNumbers));
-    const billing = manualNotice({ kind: 'saved_held', cause: 'billing', detail: {} });
-    assert.ok(billing?.text.includes(he.imports.billingInactive));
+  // Critic 71 M-1: render the FINAL composed text for every cause, on the preview path and the 409 path, and pin what it must not say.
+  const FORBIDDEN = [/נשמר/, /תישמר/, /נשמרה/, /שמירת/, /שמורה/, /תישלח/, /יישלחו/, /יצאו/, /הזמנה תצא/, /בקובץ/];
+  const causes: Array<{ name: string; preview: unknown; conflict: ApiError; cause: string; must: string[] }> = [
+    { name: 'flag_off', cause: 'flag_off', must: [he.imports.manualUnavailable['flag_off']!],
+      preview: { commitAvailable: false, unavailable: { reason: 'commit_unavailable', detail: { cause: 'flag_off' } } },
+      conflict: refusal(409, 'commit_unavailable', { cause: 'flag_off' }) },
+    { name: 'no_account', cause: 'no_account', must: [he.imports.manualUnavailable['no_account']!],
+      preview: { commitAvailable: false, unavailable: { reason: 'commit_unavailable', detail: { cause: 'no_account' } } },
+      conflict: refusal(409, 'commit_unavailable', { cause: 'no_account' }) },
+    { name: 'billing_inactive', cause: 'billing_inactive', must: [he.imports.manualUnavailable['billing_inactive']!],
+      preview: { commitAvailable: false, unavailable: { reason: 'commit_unavailable', detail: { cause: 'billing_inactive', state: 'past_due' } } },
+      conflict: refusal(409, 'commit_unavailable', { cause: 'billing_inactive', state: 'past_due' }) },
+    { name: 'trial_review_pending', cause: 'trial', must: [he.imports.manualUnavailable['trial']!],
+      preview: { commitAvailable: false, unavailable: { reason: 'trial_review_pending' } },
+      conflict: refusal(409, 'trial_review_pending') },
+    { name: 'over_capacity', cause: 'capacity', must: ['עד 500 נרשמים', he.imports.manualOverCapacityUpgrade],
+      preview: { commitAvailable: false, unavailable: { reason: 'over_capacity', detail: { current: 500, ceiling: 550, planLimit: 500 } } },
+      conflict: refusal(409, 'over_capacity', { current: 500, ceiling: 550, planLimit: 500 }) },
+  ];
+  for (const c of causes) {
+    it(`a refused manual add (${c.name}) says the address was not added, what unblocks it, and never that anything was saved`, async () => {
+      const input = { email: 'a@example.com', name: null, digest: 'd', attestation: complete };
+      const fromPreview = await previewManual(fakePost({ '/api/subscribers/manual/preview': [c.preview] }).post, { email: 'a@example.com', name: '' });
+      const fromConflict = await addManual(fakePost({ '/api/subscribers/manual': [c.conflict] }).post, input);
+      for (const out of [fromPreview, fromConflict]) {
+        assert.equal(out.kind, 'refused', c.name);
+        assert.equal(out.kind === 'refused' && out.cause, c.cause);
+        const n = manualNotice(out)!;
+        assert.equal(n.tone, 'warn');
+        assert.ok(n.text.startsWith(he.imports.manualNotAdded), n.text);
+        for (const m of c.must) assert.ok(n.text.includes(m), `${c.name}: ${n.text}`);
+        for (const bad of FORBIDDEN) assert.ok(!bad.test(n.text), `${c.name}: ${bad} in "${n.text}"`);
+      }
+    });
+  }
+
+  it('a refusal with a cause we do not know still says not added, and nothing was saved', () => {
+    const t = manualRefusalText('other', {});
+    assert.ok(t.startsWith(he.imports.manualNotAdded));
+    for (const bad of FORBIDDEN) assert.ok(!bad.test(t));
+    assert.ok(!/שמירה/.test(he.imports.manualFailedNetwork) && he.imports.manualFailedNetwork.startsWith('הכתובת לא נוספה'));
+  });
+
+  it('capacity without numbers still names no file and offers the plans', () => {
+    const t = manualRefusalText('capacity', {});
+    assert.ok(t.includes(he.imports.manualOverCapacityNoNumbers) && !t.includes('בקובץ'));
+  });
+
+  it('no manual-add string in he.ts promises a save or an invitation', () => {
+    const strings = Object.entries(he.imports).filter(([k]) => k.startsWith('manual')).flatMap(([, v]) => (typeof v === 'string' ? [v] : Object.values(v as Record<string, string>)));
+    for (const t of strings) for (const bad of [/שמירת/, /תישמר/, /נשמרה/, /יישלחו/]) assert.ok(!bad.test(t), t);
   });
 });
 
@@ -709,6 +761,9 @@ describe('review controls wired to the server', () => {
 
   it('refused rows have no action, and a duplicate names the row it repeats', () => {
     const html = render(<RowsTable mode="notImported" onToggle={() => {}} rows={[row({ rowNo: 9, class: 'duplicate_in_file', duplicateOfRow: 2 }), row({ rowNo: 10, class: 'duplicate_in_file' })]} />);
+    const pasted = render(<RowsTable mode="notImported" pasted rows={[row({ rowNo: 9, class: 'duplicate_in_file', duplicateOfRow: 2 })]} />);
+    assert.ok(textOf(pasted).includes('מופיעה כבר בשורה 2 של מה שהדבקתם'), 'a paste has no file');
+    assert.ok(!textOf(pasted).includes('של הקובץ'));
     assert.ok(textOf(html).includes('מופיעה כבר בשורה 2 של הקובץ.'));
     assert.ok(textOf(html).includes(he.imports.reasons['duplicate_in_file']!.text));
     assert.ok(!html.includes('הוצאה מהייבוא'));

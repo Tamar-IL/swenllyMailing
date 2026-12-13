@@ -19,7 +19,7 @@ import {
 import { api, ApiError, type GroupEntry, type ImportBatch, type ImportConfig, type ImportRow, type ImportRowsPage } from '../lib/api.ts';
 import {
   ALL_NOT_IMPORTED, DEFAULT_PENDING_TTL_DAYS, EMPTY_ATTESTATION, commitReady, defaultPost, describeFailureCode,
-  describeImportError, fill, heldText, importedCount, inviteGraceMinutes,
+  describeImportError, fill, heldText, importedCount, isPasted, inviteGraceMinutes,
   mappingFromRoles, notImportedChips, notImportedCount, phaseOf, pollMsFor, rolesFromMapping,
   submitReview, type Attestation, type HeldCause, type MappingError, type Role, type SubmitOutcome,
 } from '../lib/importFlow.ts';
@@ -184,6 +184,9 @@ function ReviewStep({
   const [q, setQ] = useState('');
   const [busyRows, setBusyRows] = useState<ReadonlySet<number>>(new Set());
   const inFlight = useRef(new Set<string>());
+  // Row toggles run one after another (Critic 71 m-4): each answer carries the digest after ITS change, so two in flight
+  // could land out of order and leave a stale digest (and an attestation reset the owner cannot explain).
+  const rowQueue = useRef<Promise<void>>(Promise.resolve());
   const [rowError, setRowError] = useState<string | null>(null);
   const [groupBusy, setGroupBusy] = useState(false);
   const [groupError, setGroupError] = useState<string | null>(null);
@@ -207,22 +210,27 @@ function ReviewStep({
 
   if (remap) return <MappingStep batch={{ ...batch, status: 'staged' }} sample={sample} onBatch={(b) => { setRemap(false); onBatch(b); }} />;
 
-  const toggleRow = async (row: ImportRow) => {
+  const toggleRow = (row: ImportRow): Promise<void> => {
     const key = `row:${row.rowNo}`;
-    if (inFlight.current.has(key)) return;
+    if (inFlight.current.has(key)) return Promise.resolve();
     inFlight.current.add(key);
     setBusyRows((prev) => new Set(prev).add(row.rowNo)); setRowError(null);
-    try {
-      onBatch(await api<ImportBatch>(`/api/imports/${batch.id}/exclude`, { method: 'POST', body: { rowNo: row.rowNo, excluded: !row.excluded } }));
-      rows.refetch();
-    } catch (err) {
-      const stale = err instanceof ApiError && err.status === 409;
-      setRowError(stale ? he.imports.excludeStale : he.imports.excludeFailed);
-      if (stale) onReload();
-    } finally {
-      inFlight.current.delete(key);
-      setBusyRows((prev) => { const next = new Set(prev); next.delete(row.rowNo); return next; });
-    }
+    const run = async () => {
+      try {
+        onBatch(await api<ImportBatch>(`/api/imports/${batch.id}/exclude`, { method: 'POST', body: { rowNo: row.rowNo, excluded: !row.excluded } }));
+        rows.refetch();
+      } catch (err) {
+        const stale = err instanceof ApiError && err.status === 409;
+        setRowError(stale ? he.imports.excludeStale : he.imports.excludeFailed);
+        if (stale) onReload();
+      } finally {
+        inFlight.current.delete(key);
+        setBusyRows((prev) => { const next = new Set(prev); next.delete(row.rowNo); return next; });
+      }
+    };
+    const next = rowQueue.current.then(run);
+    rowQueue.current = next;
+    return next;
   };
 
   const toggleGroup = async (value: string, include: boolean) => {
@@ -303,7 +311,7 @@ function ReviewStep({
             onRetry={rows.refetch} retryLabel={he.errors.retry} />
         )
           : rows.data && rows.data.rows.length === 0 && q ? <EmptyState title={he.imports.searchNone} />
-            : rows.data ? <RowsTable rows={rows.data.rows} mode={tab} onToggle={(r) => void toggleRow(r)} busyRows={busyRows} /> : null}
+            : rows.data ? <RowsTable rows={rows.data.rows} mode={tab} onToggle={(r) => void toggleRow(r)} busyRows={busyRows} pasted={isPasted(batch.source)} /> : null}
       <Pager page={page} total={rows.data?.total ?? 0} onPage={setPage} />
       {tab === 'notImported' && activeClass === 'not_invitable' ? <p className="footnote">{he.imports.notInvitableFootnote}</p> : null}
 

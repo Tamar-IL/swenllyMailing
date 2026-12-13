@@ -292,10 +292,13 @@ export const notImportedCount = (batch: Pick<ImportBatch, 'rowCount' | 'counts'>
   Math.max(0, batch.rowCount - importedCount(batch.counts) - excludedCount(batch.counts));
 
 /** R1: the reason sentence is a function of the class alone; a merged class has exactly one. */
-export const reasonText = (cls: string, duplicateOfRow: number | null = null): string =>
+export const reasonText = (cls: string, duplicateOfRow: number | null = null, pasted = false): string =>
   (cls === 'duplicate_in_file' && duplicateOfRow !== null
-    ? fill(he.imports.duplicateOf, { k: duplicateOfRow })
+    ? fill(pasted ? he.imports.duplicateOfPaste : he.imports.duplicateOf, { k: duplicateOfRow })
     : (he.imports.reasons[cls]?.text ?? he.imports.reasons['not_invitable']!.text));
+
+/** Pasted text is numbered as pasted (blank lines count), and it is not "the file". */
+export const isPasted = (source: string): boolean => source === 'paste_card' || source === 'chat_paste';
 
 export const PAGE_SIZE = 50;
 export const pageCount = (total: number): number => Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -334,8 +337,29 @@ export const ttlLabel = (hours: number): string =>
 // Manual one-row add (decision O1): preview, then the same attestation and digest as a file
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * Why a manual add cannot happen (Critic 71 M-1). A refused one-address add is rolled back whole: nothing is
+ * kept, so its copy never borrows the file-import "held" sentences, which promise a saved list.
+ */
+export type ManualCause = 'flag_off' | 'no_account' | 'billing_inactive' | 'trial' | 'capacity' | 'other';
+
+/** Maps the server's `{reason, detail.cause}` (preview body or 409 on the commit) to the one cause the copy keys on. */
+export function manualCauseOf(reason: string, detail: Record<string, unknown> | undefined): ManualCause {
+  if (reason === 'trial_review_pending') return 'trial';
+  if (reason === 'over_capacity') return 'capacity';
+  if (reason === 'commit_unavailable') {
+    const cause = detail?.['cause'];
+    if (cause === 'flag_off' || cause === undefined) return 'flag_off';
+    if (cause === 'no_account') return 'no_account';
+    if (cause === 'billing_inactive') return 'billing_inactive';
+  }
+  return 'other';
+}
+
 export type ManualPreviewOutcome =
   | { kind: 'ok'; email: string; name: string | null; digest: string }
+  /** `commitAvailable: false`: refused up front, no attestation and no save step. */
+  | { kind: 'refused'; cause: ManualCause; detail: Record<string, unknown> }
   /** Any class but `new`: a plain sentence, the merged class stays merged (R1). */
   | { kind: 'not_addable'; email: string; text: string }
   | { kind: 'invalid' }
@@ -349,8 +373,14 @@ const perHourOf = (err: ApiError): number | null => {
 
 export async function previewManual(post: Post, input: { email: string; name: string }): Promise<ManualPreviewOutcome> {
   try {
-    const p = await post<{ email: string; name: string | null; class: string; reviewDigest: string }>(
-      '/api/subscribers/manual/preview', { email: input.email.trim(), ...(input.name.trim() ? { name: input.name.trim() } : {}) });
+    const p = await post<
+      | { commitAvailable?: true; email: string; name: string | null; class: string; reviewDigest: string }
+      | { commitAvailable: false; unavailable: { reason: string; detail?: Record<string, unknown> } }
+    >('/api/subscribers/manual/preview', { email: input.email.trim(), ...(input.name.trim() ? { name: input.name.trim() } : {}) });
+    if (p.commitAvailable === false) {
+      const detail = p.unavailable?.detail ?? {};
+      return { kind: 'refused', cause: manualCauseOf(p.unavailable?.reason ?? '', detail), detail };
+    }
     if (p.class !== 'new') return { kind: 'not_addable', email: p.email, text: reasonText(p.class) };
     return { kind: 'ok', email: p.email, name: p.name, digest: p.reviewDigest };
   } catch (err) {
@@ -364,7 +394,8 @@ export async function previewManual(post: Post, input: { email: string; name: st
 
 export type ManualAddOutcome =
   | { kind: 'added' }
-  | { kind: 'saved_held'; cause: HeldCause; detail: Record<string, unknown> }
+  /** The 409 backstop: the state changed between preview and commit. Nothing was kept. */
+  | { kind: 'refused'; cause: ManualCause; detail: Record<string, unknown> }
   | { kind: 'review_changed' }
   | { kind: 'not_addable'; text: string }
   | { kind: 'rate_limited'; perHour: number | null }
@@ -388,10 +419,11 @@ export async function addManual(
           const cls = err.detail['class'];
           return { kind: 'not_addable', text: reasonText(typeof cls === 'string' ? cls : 'not_invitable') };
         }
-        const cause = heldCauseOf(err);
-        if (cause) return { kind: 'saved_held', cause, detail: err.detail };
+        if (err.code === 'commit_unavailable' || err.code === 'trial_review_pending' || err.code === 'over_capacity') {
+          return { kind: 'refused', cause: manualCauseOf(err.code, err.detail), detail: err.detail };
+        }
       }
     }
-    return { kind: 'failed', message: err instanceof ApiError && err.isOffline ? he.imports.saveFailedNetwork : describeImportError(err) };
+    return { kind: 'failed', message: err instanceof ApiError && err.isOffline ? he.imports.manualFailedNetwork : describeImportError(err) };
   }
 }

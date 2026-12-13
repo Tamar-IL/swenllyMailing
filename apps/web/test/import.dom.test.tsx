@@ -23,6 +23,7 @@ const { MemoryRouter, Route, Routes } = await import('react-router-dom');
 const { ImportBatchScreen } = await import('../src/pages/ImportBatch.tsx');
 const { useQuery, AuthProvider } = await import('../src/lib/hooks.tsx');
 const he = await import('../src/i18n/he.ts');
+const { ManualAddDialog } = await import('../src/components/manualAdd.tsx');
 const { importButtonLabel } = await import('../src/lib/importFlow.ts');
 import type { ImportBatch } from '../src/lib/api.ts';
 
@@ -141,5 +142,59 @@ describe('useQuery ordering (real hook)', () => {
     act(() => supersede());
     await act(async () => { for (let i = before; i < gates.length; i += 1) gates[i]!({ n: 99 }); });
     assert.ok(ui.queryByText('n=3'), 'a poll in flight when an action answered must be dropped');
+  });
+
+  it('Critic 71 m-4: two row toggles answer in the order they were sent, even when the first is slower', async () => {
+    const rowsOf = (excluded: number[]) => [2, 3].map((n) => ({ rowNo: n, email: `p${n}@example.com`, name: null, group: null, class: 'new', excluded: excluded.includes(n), duplicateOfRow: null }));
+    let inFlight = 0; let maxInFlight = 0;
+    const order: number[] = [];
+    const log = installFetch({
+      '/api/imports/config': () => ({ json: config }),
+      [`/api/imports/${ID}`]: () => ({ json: batch() }),
+      [`/api/imports/${ID}/rows`]: () => ({ json: { rows: rowsOf([]), total: 2, page: 1 } }),
+      [`POST /api/imports/${ID}/exclude`]: async ({ body }) => {
+        const n = (body as { rowNo: number }).rowNo;
+        inFlight += 1; maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((r) => setTimeout(r, n === 2 ? 60 : 5));      // the first request is the slow one
+        inFlight -= 1; order.push(n);
+        return { json: batch({ reviewDigest: `after-${n}` }) };
+      },
+    });
+    const ui = mountScreen();
+    await ui.findAllByLabelText(he.imports.excludeRowAria.replace('{n}', '2'));
+    const a = ui.getAllByLabelText(he.imports.excludeRowAria.replace('{n}', '2'))[0]!;
+    const b = ui.getAllByLabelText(he.imports.excludeRowAria.replace('{n}', '3'))[0]!;
+    fireEvent.click(a); fireEvent.click(b);
+    await waitFor(() => assert.equal(log.filter((l) => l.path.endsWith('/exclude')).length, 2));
+    await waitFor(() => assert.deepEqual(order, [2, 3]));
+    assert.equal(maxInFlight, 1, 'never two exclude requests at once');
+  });
+});
+
+describe('ManualAddDialog (real DOM)', () => {
+  const open = (commitEnabled: boolean) => render(<ManualAddDialog open onClose={() => {}} config={{ ...config, commitEnabled } as never} />);
+
+  it('commit off: the dialog opens on the refusal, with no address field, no attestation and no save button, and spends no preview call', async () => {
+    const log = installFetch({});
+    const ui = open(false);
+    await ui.findByText(he.imports.manualNotAdded, { exact: false });
+    const text = document.body.textContent ?? '';
+    assert.ok(text.includes(he.imports.manualUnavailable['flag_off']!));
+    assert.ok(!/שמירת|נשמר|תישמר|יישלחו/.test(text));
+    assert.equal(ui.queryByLabelText(he.imports.manualEmail), null);
+    assert.equal(document.body.querySelector('input[type="checkbox"]'), null);
+    assert.equal(log.filter((l) => l.path.includes('/manual')).length, 0);
+  });
+
+  it('commit on but the preview says unavailable: the refusal replaces the form and the attestation never shows', async () => {
+    installFetch({
+      '/api/subscribers/manual/preview': () => ({ json: { commitAvailable: false, unavailable: { reason: 'trial_review_pending' } } }),
+    });
+    const ui = open(true);
+    fireEvent.change(await ui.findByLabelText(he.imports.manualEmail), { target: { value: 'a@example.com' } });
+    fireEvent.click(ui.getByRole('button', { name: he.imports.manualCheck }));
+    await ui.findByText(he.imports.manualUnavailable['trial']!, { exact: false });
+    assert.equal(document.body.querySelector('input[type="checkbox"]'), null);
+    assert.equal(ui.queryByText(he.imports.manualAdd), null);
   });
 });

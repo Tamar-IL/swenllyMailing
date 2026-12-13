@@ -343,7 +343,7 @@ Kinds and counts only, never names. The claim `לנרשמים לא נשלח דב
 ```
 - **File-type copy follows the flag.** `{fileKinds}` is `קובץ CSV` while `IMPORT_XLSX_ENABLED=false` (Phase 1a) and `קובץ אקסל או CSV` once on; the same slot in §7.1 and §7.6 (`אפשר להעלות רק קבצי {fileKindsPlural}`). While off, an `.xlsx` upload gets: `קבצי אקסל עדיין לא נתמכים. שמרו אותו מאקסל כ-CSV והעלו שוב.`
 - `הדבקת רשימה` tab: a large textarea (`dir="ltr"`, `aria-label` `הדביקו כאן כתובות, אחת בכל שורה`) + `[המשך]`. **This text goes to the import pipeline only — never to the chat endpoint.** Rationale in §13 F2: pasting is what these owners will do; making it a first-class, safe path is better than treating it as an error.
-- `כתובת אחת` opens the **one-row import dialog** (superseded 11 §2.2): one address field, the same single tick, and the same required basis select with exactly the four founder options (`טופס הרשמה בכתב` · `לקוחות קיימים שקנו ממני` · `נרשמו באירוע, בדוכן או בטופס` · `אחר` + note), the same helper texts and the line `הסכמה בעל פה, בלי תיעוד בכתב, לא מספיקה.` There is no free-text evidence field and no verbal option. The result is a reviewed `ready` list; invitations follow §7.7. Test: an e2e asserts the dialog offers exactly those four labels.
+- `כתובת אחת` opens the **one-row import dialog** (superseded 11 §2.2): one address field, the same single tick, and the same required basis select with exactly the four founder options (`טופס הרשמה בכתב` · `לקוחות קיימים שקנו ממני` · `נרשמו באירוע, בדוכן או בטופס` · `אחר` + note), the same helper texts and the line `הסכמה בעל פה, בלי תיעוד בכתב, לא מספיקה.` There is no free-text evidence field and no verbal option. The result, when adding is available, is a one-row batch that is committed at once; when it is not (commit off, billing, trial review, no room) the add is refused and nothing is kept (§7.7). Test: an e2e asserts the dialog offers exactly those four labels.
 
 **B. Upload narration card** (live, 15 §4.18 pattern, three steps):
 ```
@@ -508,7 +508,7 @@ The placeholder renders as an inline chip (`--bg-sunken`, 1px border) with text 
 **Edge cases**
 | Case | Behaviour |
 |---|---|
-| **One** address | Card offers the existing single-add dialog: `זיהינו כתובת אחת. [הוספה עם אישור הסכמה]` (the same one-row import dialog, §5.2A; behind the same hold, §7.7). |
+| **One** address | Card offers the existing single-add dialog: `זיהינו כתובת אחת. [הוספה עם אישור הסכמה]` (the same one-row import dialog, §5.2A; while adding is unavailable it is refused up front and nothing is saved, §7.7). |
 | The address equals the owner's own verified address | No import card; system line: `זו הכתובת שלכם. מייל בדיקה נשלח אוטומטית לכתובות המאומתות שלכם — אין צורך להדביק אותה.` |
 | Phone numbers only | Chip `[התקבל מספר טלפון]` + system line: `אנחנו שולחים רק במייל. מספרי טלפון לא נשמרים.` No card. |
 | Addresses embedded inside a long free-text paragraph | Text is kept, each address replaced by the placeholder; one paste card covering all. |
@@ -734,7 +734,7 @@ A **new, purely transactional template**, `import_invite`. It never reuses `subs
 
 ### 7.7 Invitations held — production state with commit off, or a trial under review (decisions M2, O15)
 
-While `IMPORT_COMMIT_ENABLED` is off in production (waiting for counsel), or while a trial tenant's first broadcast is not yet approved, **staging works, sending invitations does not.** This applies equally to manual single-address add (it is the same one-row import and the same first contact). The owner is never told a legal reason; the state is plain:
+While `IMPORT_COMMIT_ENABLED` is off in production (waiting for counsel), or while a trial tenant's first broadcast is not yet approved, **staging works, sending invitations does not.** **Manual single-address add is the exception: it is refused, not held** (Critic `71` M-1, `24` CR-1). A held file list is kept and attested; a held single address would be a consent record for a send that may never happen, so the server rolls a refused manual add back whole and nothing is kept. The owner is never told a legal reason; the state is plain:
 
 | Surface | Copy / behaviour |
 |---|---|
@@ -742,7 +742,7 @@ While `IMPORT_COMMIT_ENABLED` is off in production (waiting for counsel), or whi
 | After the click (progress route, card D variant 2) | Title `הרשימה נשמרה`. Body: `{n} כתובות מוכנות · {m} לא נוספו. ההזמנות יישלחו אחרי אישור. עד אז אף אחד מהם לא יקבל מייל. הסטטוס יוצג כאן ובבית.` Actions `מעבר לנרשמים`, and `לכתיבת דיוור` disabled with the reason `ייפתח כשמישהו יאשר`. |
 | Checklist step ① | **Done** (list ready). Subtext `{n} נשמרו · הזמנות יישלחו אחרי אישור`. |
 | Subscribers screen | Banner: `יש רשימה שמורה של {n} כתובות. ההזמנות יישלחו אחרי אישור.` No `ממתין לאישור` countdown starts before an invitation is actually sent (the TTL runs from the paced send time). |
-| Manual add dialog (§5.5 / 11 §2.2) | Same basis fields; final button `שמירת הכתובת`; result `הכתובת נשמרה. ההזמנה תישלח אחרי אישור.` |
+| Manual add dialog (§5.5 / 11 §2.2) | **Refused up front, nothing saved.** The preview answers `commitAvailable:false` with the reason, and the dialog shows only `הכתובת לא נוספה.` plus what unblocks it, with no tick, no basis and no save button: flag off `הוספת כתובת בודדת עדיין לא זמינה. אפשר להעלות קובץ או להדביק רשימה במקום.`; no billing account `עדיין אין חשבון חיוב פעיל. הוספה תתאפשר אחרי שהחשבון יוגדר.`; billing inactive `החשבון לא פעיל כרגע. הוספה תתאפשר אחרי שמצב החשבון יוסדר.`; trial under review `החשבון עדיין בבדיקה. הוספה תתאפשר לאחר אישור החשבון.`; over capacity `התוכנית שלכם מאפשרת עד {cap} נרשמים, ואין בה מקום לכתובת נוספת. אפשר לעבור לתוכנית גדולה יותר.` With commit off the dialog opens on this message and spends no preview. A 409 on the add itself (state changed in between) shows the same sentences. The button is `הוספת הכתובת` and never says save; no copy says `נשמרה` or that an invitation will be sent. **Product consequence:** in production, until counsel answers, an owner cannot add a single address at all; step ① is completed by a file or paste, or skipped. |
 | Assistant | May say (past tense, no dates): `הרשימה נשמרה. ההזמנות יישלחו אחרי אישור. בינתיים אפשר להמשיך לקבוצות ולתבנית.` It must not promise a date or a reason. Hand-off card variant Import is unchanged. |
 | Escape hatch | Step ① stays skippable via `דלגו — אתחיל בלי רשימה` / sharing the signup address (§2.5), so onboarding is never blocked on this state. |
 | Plan capacity (decision O4) | If the list exceeds the plan's capacity (trial: 500), the review button is disabled with `התוכנית שלכם מאפשרת עד {cap} נרשמים. בקובץ יש {n}. אפשר להוציא שורות מהייבוא או לעבור לתוכנית גדולה יותר.  [לצפייה בתוכניות]`. |
@@ -1107,3 +1107,4 @@ All fixed UI copy in this document and the 7 `[new copy]` strings in `23` need a
 - Every disclosure that named Anthropic and "ארה״ב" now names OpenAI and says the processing is outside Israel (§2.4 opening turn, §4.4 notice, §4.6 settings, M11 traceability). The three required elements remain: software not human, provider and where, retention plus the off-switch. New: the provider may keep the text "up to 30 days" (abuse prevention) until ZDR/MAM is approved and recorded; our own retention stays 90 days; recipient details are never sent.
 - All new Hebrew is marked `[new copy]` for the Haredi-register review (§13.4). The marker is a review note, not UI text.
 - **After ZDR/MAM approval** the 30-day clause is dropped, and only when `ASSISTANT_PROVIDER_ZDR=true` is set with a decisions-log entry (advisor B.3). Never claim "not retained" before then. The copy must be config-selected, not hard-coded.
+- **Critic `71` fix round (changelog).** Manual add is refused up front when commit is unavailable (flag off, no billing account, billing inactive, trial under review, over capacity): no attestation step, no save button, copy says the address was not added and what unblocks it (§7.7, §5.2A, §5.5 one-address card). Pasted rows are numbered as pasted, blank lines counted, and a duplicate says `בשורה {k} של מה שהדבקתם`. All new Hebrew is `[new copy]`.

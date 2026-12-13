@@ -1241,6 +1241,7 @@ export const imports = {
     owner_address: { chip: 'הכתובת שלכם', text: 'זו הכתובת שלכם. לא שולחים אליה.' }, // [new copy]
   } as Record<string, { chip: string; text: string }>,
   duplicateOf: 'מופיעה כבר בשורה {k} של הקובץ.',
+  duplicateOfPaste: 'מופיעה כבר בשורה {k} של מה שהדבקתם.', // [new copy] (pasted rows are numbered as pasted, blank lines counted)
   allChip: 'הכול',
   searchLabel: 'חיפוש',
   searchPlaceholder: 'הדביקו כתובת',
@@ -1396,7 +1397,6 @@ export const imports = {
   manualChecking: 'בודקים…', // [new copy]
   manualConfirmEmail: 'הכתובת לבדיקה:', // [new copy]
   manualAdd: 'הוספת הכתובת', // [new copy]
-  manualSave: 'שמירת הכתובת',
   manualAdding: 'מוסיפים…', // [new copy]
   manualInvalid: 'הכתובת לא תקינה — חסרה @ או סיומת.',
   manualNotAddable: 'אי אפשר להוסיף את הכתובת הזו.', // [new copy] (neutral; never says why, R1)
@@ -1406,7 +1406,17 @@ export const imports = {
   manualAddedGrace: 'ההזמנה תצא כ-{n} דקות אחרי האישור.', // [new copy]
   manualOverCapacity: 'התוכנית שלכם מאפשרת עד {cap} נרשמים, ואין בה מקום לכתובת נוספת.', // [new copy]
   manualOverCapacityNoNumbers: 'אין בתוכנית שלכם מקום לכתובת נוספת.', // [new copy]
-  manualNotAdded: 'לא נוסף — אפשר לנסות שוב מאוחר יותר.', // [new copy]
+  // Critic 71 M-1: a refused one-address add keeps nothing, so none of these says "saved" or "invitations will go out".
+  manualNotAdded: 'הכתובת לא נוספה.', // [new copy]
+  manualUnavailable: {
+    flag_off: 'הוספת כתובת בודדת עדיין לא זמינה. אפשר להעלות קובץ או להדביק רשימה במקום.', // [new copy]
+    no_account: 'עדיין אין חשבון חיוב פעיל. הוספה תתאפשר אחרי שהחשבון יוגדר.', // [new copy]
+    billing_inactive: 'החשבון לא פעיל כרגע. הוספה תתאפשר אחרי שמצב החשבון יוסדר.', // [new copy]
+    trial: 'החשבון עדיין בבדיקה. הוספה תתאפשר לאחר אישור החשבון.', // [new copy]
+    other: 'כרגע אי אפשר להוסיף כתובת. אפשר לנסות שוב מאוחר יותר.', // [new copy]
+  } as Record<string, string>,
+  manualOverCapacityUpgrade: 'אפשר לעבור לתוכנית גדולה יותר.', // [new copy]
+  manualFailedNetwork: 'הכתובת לא נוספה, ולא נשלח אף מייל. בדקו את החיבור ונסו שוב.', // [new copy]
   manualReviewChanged: 'הכתובת השתנתה מאז הבדיקה. בדקו שוב.', // [new copy]
   manualClose: 'סגירה', // [new copy]
   manualBack: 'חזרה לעריכה', // [new copy]

@@ -66,3 +66,16 @@ Every row lists the doc sections it changes (lesson: decisions must propagate, n
 | Minors | Designer/architect apply the critic's Minors unless they disagree, in which case they say why | — |
 | Designer follow-ups | A reviewed but **held** list is kept **at most 30 days**, then purged with an owner notice; the 72 h TTL applies only to staged rows not yet reviewed (data minimisation for people who have not consented). The attestation (tick + basis + note) is recorded **at save**; invitations go out only on commit. Group name ≤ 40 characters, chat input ≤ 2,000 characters, templates contain no file blocks. The manual-add dialog in doc 11 §2.2 loses the "ביקש בעל פה" option | docs 20, 21, 11 §2.2 |
 | Architect follow-ups | **Import halt thresholds need a minimum count:** the false-attestation halt needs **≥ 3 "לא ביקשתי" replies AND > 2%** of the import's invites. The complaint halt (> 0.3%) applies from the existing breaker's **200-send floor**, and during the first wave of 100 a halt needs ≥ 3 complaints. One reply never halts an import. 200 invites/day (architect, stricter) accepted. Security-invoker views + column grants instead of SECURITY DEFINER accepted (the snapshot test sees real reach). **Backlog (Phase 2):** `runLint` stamps `lint_checked_at` with `new Date()`, which violates one clock; it must use the injected clock, with a test | doc 20 §2.7, §6.4; Phase 2 |
+
+## Design-gate fix round 2: decisions on the re-check (`docs/review/61`)
+
+| Finding | Decision | Changes |
+|---|---|---|
+| **N1** | Any reply from an imported, not-yet-confirmed person, unsubscribe words included, routes **at the pipeline entry** (before `classify` dispatches) to the import-reply branch: suppress permanently for the tenant, count it as a decline, **send no mail**. The acceptance test drives the full inbound pipeline and asserts zero mail jobs | doc 20 §2.9, `classify.ts`/`unsubscribe.ts` design |
+| **N2** | **Supersedes the "Architect follow-ups" thresholds:** one combined halt rule. An import halts when declines ("לא ביקשתי"/unsubscribe) + complaints reach **≥ 3 events AND > 0.3% of its sent invites**; hard bounces stay at > 3%. The single rule is written into doc 20 §2.7/§8 and doc 21 §7.8 | docs 20, 21 |
+| **N3** | Remove "ביקש ממני בעל פה" from doc 11 §2.2. Doc 21 §5.2A uses the one-row import dialog with the founder's basis enum | docs 11, 21 |
+| **N4** | Asymmetric evidence: a quarantined reply from an imported person **may stop mail** (suppress) on release, but **never** confirms | doc 20 release design |
+| **N5** | Product designer and architect agree on one setup-state table; doc 20 is the source and doc 21 quotes it | docs 20, 21 |
+| **N6** | The 30-day held-list purge notifies the owner (UX copy). Step ① reverts to "not done" after a purge | docs 20, 21 |
+| **N7–N9** | Architect: split `groups`/`templates`/`testsend` into pure modules like `composePure` (Phase 4). Route-review rule: cancel/delete are owner actions with `review: none` explicitly allowed (Phase 2). Orphaned turns are reclaimed lazily on the next request after deadline + grace (Phase 4) | doc 20 |
+| N10–N20 | Apply unless there is a reason not to | docs 20, 21 |

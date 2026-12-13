@@ -141,7 +141,12 @@ export function sendMailHandler(deps: {
            VALUES ($1,$2,$3,'system',$4,$5,$6::citext,$7,$8)
            ON CONFLICT (provider, provider_message_id) DO NOTHING`,
           [tenant.id, deps.outboundMail.provider, providerMessageId, payload.templateId,
-           payload.auditSubscriberId ?? null, payload.to, deps.clock.now(), payload.importBatchId ?? null]);
+           // An invite's send-log row carries NO subscriber id: that column is a foreign key with
+           // ON DELETE SET NULL, and `outbound_sends` is append-only, so a reference would make the
+           // AC-S5 purge of an unconfirmed imported person fail on its own UPDATE. The batch id (R2)
+           // plus the address is how its events are attributed; the subscriber is found by address.
+           payload.importBatchId ? null : (payload.auditSubscriberId ?? null),
+           payload.to, deps.clock.now(), payload.importBatchId ?? null]);
         await audit(tx, {
           tenantId: tenant.id, action: 'mail.sent', decision: 'accepted', actorType: 'system',
           actorEmail: payload.to, subscriberId: payload.auditSubscriberId ?? null,

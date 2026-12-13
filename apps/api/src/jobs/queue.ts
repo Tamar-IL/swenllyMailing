@@ -48,6 +48,8 @@ export type JobKind =
   // Phase 4. `send_broadcast` re-enqueues itself for the next daily window (F6), so one broadcast
   // is a chain of short jobs rather than one long-running one.
   | 'send_broadcast'
+  /** FT-2 Phase 2: one test message to the owner's own verified address (`domain/testsend`). */
+  | 'send_owner_test'
   | 'apply_delivery_event'
   /** Platform-to-owner mail: the link-free reset and verification codes (Phase 3). */
   | 'send_dashboard_mail'

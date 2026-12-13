@@ -1,0 +1,140 @@
+/**
+ * apps/api/src/jobs/handlers/sendOwnerTest.ts — render and send ONE test message to the owner.
+ *
+ * The payload is `{ testSendId }` and nothing else: no address, no content. The recipient is
+ * resolved HERE, at send time, by `resolveTestRecipient` (the owner's login address, or the
+ * verified address the row names if it is still verified), so the only mailbox this handler can
+ * ever address is the owner's own. It reads no recipient list, no subscriber and no consent record.
+ *
+ * It renders exactly as a real broadcast would (the same `buildBroadcastMessage`: locked footer,
+ * advertising label on a template's subject, lane placeholders resolved at send time), with
+ * `בדיקה: ` in front of the subject and a one-line notice at the top of the body. It is NOT
+ * metered: no `broadcast_recipients` row, no billing reservation, and the send log row is
+ * message class `system`, which the broadcast pacing counter does not read.
+ *
+ * Failure: a retryable provider error is re-thrown (the queue backs off, bounded by the job's
+ * attempts); anything else ends the test as `failed`, audited, with a fixed code and no provider text.
+ */
+import type { JobHandler } from '../worker.ts';
+import type { JobRecord } from '../queue.ts';
+import type { Db, Tx } from '../../db/pool.ts';
+import type { Clock } from '../../lib/clock.ts';
+import type { BlobStorePort, OutboundMailPort } from '../../ports/types.ts';
+import { isProviderError } from '../../lib/errors.ts';
+import { audit } from '../../domain/audit/log.ts';
+import { findTenantById, type TenantRow } from '../../domain/tenant/resolveAddress.ts';
+import { broadcastSettings } from '../../domain/tenant/settings.ts';
+import { applyAdvertisingLabel, findBroadcast, type ComposeConfig } from '../../domain/broadcast/compose.ts';
+import { buildBroadcastMessage } from '../../domain/broadcast/send.ts';
+import { resolveBroadcastPlaceholders } from '../../domain/broadcast/placeholders.ts';
+import { laneSettingsFor } from '../../domain/files/deliver.ts';
+import type { LaneRegistry } from '../../domain/delivery/lanes.ts';
+import { resolveTestRecipient } from '../../domain/testsend/service.ts';
+import {
+  NEUTRAL_TEST_BODY, NEUTRAL_TEST_SUBJECT, TEST_NOTICE_HE, TEST_SUBJECT_PREFIX, TEST_UNSUBSCRIBE_TOKEN,
+} from '../../domain/testsend/testsendPure.ts';
+
+export type SendOwnerTestDeps = {
+  db: Db; clock: Clock; outboundMail: OutboundMailPort; compose: ComposeConfig; lanes: LaneRegistry; blobStore: BlobStorePort;
+};
+
+type Row = {
+  id: string; source_kind: string; source_id: string | null; verified_address_id: string | null;
+  requested_by_user_id: string | null; sent_at: Date | null; failed_at: Date | null;
+};
+
+export function sendOwnerTestHandler(deps: SendOwnerTestDeps): JobHandler {
+  return async (job: JobRecord) => {
+    const testSendId = (job.payload as { testSendId?: unknown })?.testSendId;
+    if (typeof testSendId !== 'string' || !job.tenantId) throw new Error('send_owner_test: payload must carry testSendId, and the job a tenantId');
+    const tenantId = job.tenantId;
+
+    const tenant = await deps.db.withSystem((tx) => findTenantById(tx, tenantId));
+    if (!tenant) throw new Error(`send_owner_test: tenant ${tenantId} no longer exists`);
+
+    const plan = await deps.db.withTenant(tenantId, async (tx) => {
+      const r = await tx.query<Row>(
+        `SELECT id, source_kind::text AS source_kind, source_id, verified_address_id, requested_by_user_id, sent_at, failed_at
+           FROM test_sends WHERE tenant_id = $1 AND id = $2`, [tenantId, testSendId]);
+      const row = r.rows[0];
+      if (!row || row.sent_at !== null || row.failed_at !== null) return null;       // gone, or already settled: at-least-once safe
+      // The single recipient, decided now.
+      const to = await resolveTestRecipient(tx, tenantId, row.requested_by_user_id, row.verified_address_id);
+      if (to === null) return { row, to: null, content: null };
+      return { row, to, content: await loadContent(tx, tenant, row) };
+    });
+    if (!plan) return;
+    if (plan.to === null || plan.content === null) {
+      await settleFailed(deps, tenantId, testSendId, plan.to === null ? 'address_not_verified' : 'source_gone');
+      return;
+    }
+
+    let { bodyText, bodyHtml } = plan.content;
+    let attachments: Awaited<ReturnType<typeof resolveBroadcastPlaceholders>>['attachments'] = [];
+    if (plan.row.source_kind === 'draft') {
+      // ADV3 at send time, exactly as the broadcast sender does for each batch.
+      const lanes = laneSettingsFor(tenant, { attachmentMaxBytes: deps.compose.attachmentMaxBytes });
+      const resolved = await deps.db.withTenant(tenantId, (tx) => resolveBroadcastPlaceholders(
+        tx, tenantId, lanes, { registry: deps.lanes, blobStore: deps.blobStore }, bodyText, bodyHtml));
+      bodyText = resolved.bodyText; bodyHtml = resolved.bodyHtml; attachments = resolved.attachments;
+    }
+
+    const message = buildBroadcastMessage({
+      tenant, config: deps.compose,
+      broadcast: { id: testSendId, subject: `${TEST_SUBJECT_PREFIX}${plan.content.subject}`, bodyText: `${TEST_NOTICE_HE}\n\n${bodyText}`,
+        bodyHtml: bodyHtml === null ? null : `<p dir="rtl">${TEST_NOTICE_HE}</p>\n${bodyHtml}` },
+      recipient: { id: testSendId, subscriberId: '', email: plan.to, unsubscribeToken: TEST_UNSUBSCRIBE_TOKEN,
+        consentAt: null, consentRecordId: null, sendAttempts: 0 },
+    });
+    message.tag = `test:${tenant.slug}`;
+    if (attachments.length > 0) message.attachments = attachments;
+
+    try {
+      const { providerMessageId } = await deps.outboundMail.send(message);
+      await deps.db.withTenant(tenantId, async (tx) => {
+        const at = deps.clock.now();
+        // Class `system` on purpose: the broadcast pacing counter reads class `broadcast` only, so a
+        // test never spends the tenant's daily sending budget, and a delivery event on it resolves.
+        await tx.query(
+          `INSERT INTO outbound_sends (tenant_id, provider, provider_message_id, message_class, template_id, email, sent_at)
+           VALUES ($1,$2,$3,'system','test_send',$4::citext,$5) ON CONFLICT (provider, provider_message_id) DO NOTHING`,
+          [tenantId, deps.outboundMail.provider, providerMessageId, plan.to, at]);
+        await tx.query(`UPDATE test_sends SET sent_at = $3 WHERE tenant_id = $1 AND id = $2 AND sent_at IS NULL`, [tenantId, testSendId, at]);
+        await audit(tx, { tenantId, action: 'testsend.sent', decision: 'accepted', actorType: 'system',
+          subjectType: 'test_send', subjectId: testSendId, at, detail: { sourceKind: plan.row.source_kind } });
+      });
+    } catch (err) {
+      if (isProviderError(err) && err.retryable) throw err;
+      await settleFailed(deps, tenantId, testSendId, 'send_failed');
+    }
+  };
+}
+
+type Content = { subject: string; bodyText: string; bodyHtml: string | null };
+
+async function loadContent(tx: Tx, tenant: TenantRow, row: Row): Promise<Content | null> {
+  if (row.source_kind === 'neutral') {
+    return { subject: applyAdvertisingLabel(NEUTRAL_TEST_SUBJECT, broadcastSettings(tenant).advertisingLabel), bodyText: NEUTRAL_TEST_BODY, bodyHtml: null };
+  }
+  if (row.source_id === null) return null;
+  if (row.source_kind === 'draft') {
+    const b = await findBroadcast(tx, tenant.id, row.source_id);
+    return b ? { subject: b.subject, bodyText: b.bodyText, bodyHtml: b.bodyHtml } : null;
+  }
+  const t = await tx.query<{ subject: string; body_text: string }>(
+    `SELECT subject, body_text FROM templates WHERE tenant_id = $1 AND id = $2`, [tenant.id, row.source_id]);
+  const r = t.rows[0];
+  return r ? { subject: applyAdvertisingLabel(r.subject, broadcastSettings(tenant).advertisingLabel), bodyText: r.body_text, bodyHtml: null } : null;
+}
+
+/** A fixed code, never the provider's words: a raw error string is not something we store or show. */
+async function settleFailed(deps: SendOwnerTestDeps, tenantId: string, id: string, code: string): Promise<void> {
+  await deps.db.withTenant(tenantId, async (tx) => {
+    const at = deps.clock.now();
+    await tx.query(
+      `UPDATE test_sends SET failed_at = $3, failure_code = $4 WHERE tenant_id = $1 AND id = $2 AND sent_at IS NULL AND failed_at IS NULL`,
+      [tenantId, id, at, code]);
+    await audit(tx, { tenantId, action: 'testsend.failed', decision: 'denied', actorType: 'system',
+      subjectType: 'test_send', subjectId: id, at, detail: { code } });
+  });
+}

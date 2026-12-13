@@ -22,6 +22,7 @@ import { createWorker, type JobHandlers, type Worker } from './jobs/worker.ts';
 import { processInboundHandler } from './jobs/handlers/processInbound.ts';
 import { sendMailHandler } from './jobs/handlers/sendMail.ts';
 import { sendBroadcastHandler } from './jobs/handlers/sendBroadcast.ts';
+import { sendOwnerTestHandler } from './jobs/handlers/sendOwnerTest.ts';
 import { applyDeliveryEventHandler } from './jobs/handlers/applyDeliveryEvent.ts';
 import {
   purgeJobsHandler, purgeOauthAuthorizationsHandler, purgeOutboundSendsHandler,
@@ -170,6 +171,9 @@ export function createApp(options: CreateAppOptions): App {
       attachmentMaxBytes: config.limits.attachmentMaxBytes,
       softThreshold: config.limits.shareSoftThreshold,
       pacePerMinute: config.limits.sharePacePerMinute,
+    }),
+    send_owner_test: sendOwnerTestHandler({
+      db, clock, outboundMail: ports.outboundMail, compose, lanes, blobStore: ports.blobStore,
     }),
     send_broadcast: sendBroadcastHandler({
       db, queue, clock, logger, outboundMail: ports.outboundMail, compose,

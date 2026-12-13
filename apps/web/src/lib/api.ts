@@ -354,6 +354,10 @@ export type DraftBroadcast = {
   isSelfTest: boolean;
   scheduledAt: string | null;
   recipientCount: number;
+  /** FT-2: `null` = not chosen, never "everyone". */
+  audienceKind?: 'all' | 'group' | null;
+  audienceGroupId?: string | null;
+  contentDigest?: string;
 };
 
 export type ScheduleRefusalReason =
@@ -373,7 +377,9 @@ export type BillingRefusal =
  * (already scheduled, broadcast gone) reaches the client as a 409. */
 export type ScheduleOutcome =
   | { ok: true; broadcast: DraftBroadcast; sendAt: string; jobId: string | null; lint: LintOutcome }
-  | { ok: false; reason: ScheduleRefusalReason; lint: LintOutcome; billing?: BillingRefusal };
+  | { ok: false; reason: ScheduleRefusalReason; lint: LintOutcome; billing?: BillingRefusal }
+  /** Refused before the lint ran (the audience, or a stale digest): there is no lint to show. */
+  | { ok: false; reason: 'audience_unchosen' | 'audience_group_unusable' | 'audience_empty' | 'content_changed'; lint?: undefined; billing?: undefined };
 
 export type CancelOutcome = { cancelled: boolean; alreadySent: number };
 
@@ -792,3 +798,89 @@ export async function uploadImportFile(file: File): Promise<ImportBatch> {
   }
   return payload as ImportBatch;
 }
+
+// ---------------------------------------------------------------------------------------------
+// FT-2 Phase 2: groups, templates, test sends, the review-bound send.
+// Mirrors apps/api/src/domain/{groups,templates,testsend}/service.ts and the dashboard review route.
+// ---------------------------------------------------------------------------------------------
+
+export type GroupView = {
+  id: string;
+  name: string;
+  nameOrigin: 'owner_typed' | 'assistant' | 'import_value';
+  createdByAssistant: boolean;
+  /** `false` = an assistant proposal the owner has not saved: it cannot be chosen as an audience. */
+  ownerSaved: boolean;
+  createdAt: string;
+  archivedAt: string | null;
+  members: number;
+  active: number;
+  pending: number;
+  /** Only on `GET /api/groups/:id`: who would really receive, and the digest to save an assistant group. */
+  sendable?: number;
+  contentDigest?: string;
+};
+
+export type GroupMemberRow = {
+  subscriberId: string; email: string; status: string; addedAt: string; source: 'import' | 'manual';
+};
+export type GroupMembersPage = { rows: GroupMemberRow[]; total: number; page: number };
+
+export type MembershipEffect = {
+  added: number; alreadyIn: number; removed: number; notIn: number; addActive: number; addPending: number;
+};
+export type MembershipPreview = { groupId: string; effect: MembershipEffect; reviewDigest: string };
+
+export type TemplateView = {
+  id: string;
+  name: string;
+  subject: string;
+  bodyText: string;
+  contentVersion: number;
+  lintStatus: 'unchecked' | 'warn' | 'pass';
+  lintFindings: LintFinding[];
+  assistantDraft: boolean;
+  createdByAssistant: boolean;
+  derivedFromTemplateId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lastUsedAt: string | null;
+  contentDigest: string;
+};
+
+export type TemplateSaved = { template: TemplateView; warnings: LintFinding[] };
+
+export type TestSendStatus = 'queued' | 'sent' | 'failed';
+export type TestSource = 'draft' | 'template' | 'neutral';
+export type TestSendView = {
+  id: string; sourceKind: TestSource; status: TestSendStatus; requestedAt: string;
+  sentAt: string | null; failedAt: string | null; failureCode: string | null; confirmedAt: string | null;
+};
+export type TestAddress = { id: string | null; email: string; kind: 'login' | 'verified' };
+export type TestAddresses = {
+  addresses: TestAddress[];
+  limits: { perHour: number; perDay: number; hourRemaining: number; dayRemaining: number };
+};
+
+export type AudienceKind = 'all' | 'group';
+export type AudienceChoice = { kind: AudienceKind | null; groupId: string | null };
+
+/** `GET /api/broadcasts/:id/review`: the one payload the send modal renders from. */
+export type BroadcastReview = {
+  id: string;
+  status: BroadcastSummary['status'];
+  contentVersion: number;
+  contentDigest: string;
+  subject: string;
+  bodyText: string;
+  bodyHtml: string | null;
+  sendLockedAt: string | null;
+  fromTemplateId: string | null;
+  audience: {
+    kind: AudienceKind | null; groupId: string | null; groupName: string | null; groupArchived: boolean;
+    choiceRequired: boolean; sendable: number; excluded: number;
+  };
+};
+
+/** The pre-lint refusals `schedule` returns as `{ ok: false, reason }` with no lint attached. */
+export type AudienceRefusalReason = 'audience_unchosen' | 'audience_group_unusable' | 'audience_empty';

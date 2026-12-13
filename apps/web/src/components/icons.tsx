@@ -127,6 +127,13 @@ export const IconQuestion = (p: IconProps) => (
     <path d="M9.6 9.4a2.4 2.4 0 0 1 4.7.6c0 1.6-2.3 1.9-2.3 3.4" />
     <circle cx="12" cy="16.6" r=".9" fill="currentColor" stroke="none" /></Svg>
 );
+export const IconLock = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="5" y="11" width="14" height="9" rx="2" />
+    <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+  </Svg>
+);
+
 export const IconTrash = (p: IconProps) => (
   <Svg {...p}><path d="M4 6.5h16" /><path d="M9.5 6.5V4.5h5v2" />
     <path d="M6.5 6.5 7.4 20a1 1 0 0 0 1 .9h7.2a1 1 0 0 0 1-.9l.9-13.5" /></Svg>

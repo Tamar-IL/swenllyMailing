@@ -1464,3 +1464,279 @@ export const importsPaste = {
   cellTooLong: 'יש ברשימה שורה ארוכה מדי. בדקו שהדבקתם רק כתובות.', // [new copy]
   parseTimeout: 'קריאת הרשימה לקחה יותר מדי זמן ונעצרה. אפשר לפצל אותה לכמה רשימות.', // [new copy]
 } as const;
+
+// ---------------------------------------------------------------------------------------------
+// FT-2 Phase 2: groups, audience, send modal, templates, test send (doc 21 §8, §9, doc 23 §7).
+// Strings are quoted from doc 21 unless the line ends in `// [new copy]`: plain respectful Hebrew
+// written by the frontend engineer, awaiting the register review (doc 21 §13.4).
+// `grep -n "\[new copy\]" apps/web/src/i18n/he.ts` lists every one of them.
+// ---------------------------------------------------------------------------------------------
+
+export const subnav = {
+  label: 'תצוגות',
+  subscribers: 'נרשמים',
+  groups: 'קבוצות',
+  broadcasts: 'דיוורים',
+  templates: 'תבניות',
+} as const;
+
+export const groups = {
+  title: 'קבוצות',
+  newGroup: 'קבוצה חדשה',
+  mentalModel: 'קבוצה היא רשימה קטנה בתוך הרשימה שלכם. אדם יכול להיות בכמה קבוצות. אפשר לשלוח דיוור לכולם או לקבוצה אחת.',
+  emptyTitle: 'עוד אין קבוצות. הכול ברשימה אחת, ודיוור נשלח לכולם.',
+  columns: { name: 'שם', members: 'נרשמים', active: 'פעילים', pending: 'ממתינים', created: 'נוצרה' },
+  standing: 'רק פעילים מקבלים דיוורים. ממתינים לאישור לא ייכללו.',
+  assistantChip: 'נוצרה בעזרת העוזר',
+  archivedChip: 'בארכיון', // [new copy]
+  showArchived: 'הצגת קבוצות בארכיון', // [new copy]
+  hideArchived: 'הסתרת קבוצות בארכיון', // [new copy]
+  createTitle: 'קבוצה חדשה',
+  nameLabel: 'שם הקבוצה',
+  nameHelp: '1–40 תווים',
+  create: 'יצירה',
+  cancel: 'ביטול',
+  created: 'הקבוצה "{name}" נוצרה.', // [new copy]
+  nameErrors: {
+    group_name_taken: 'כבר יש קבוצה בשם הזה.',
+    reserved_group_name: 'השם הזה שמור למערכת.',
+    name_required: 'כתבו שם לקבוצה.',
+    name_too_long: 'השם ארוך מדי (עד 40 תווים).',
+    name_invalid: 'השם מכיל תווים שאי אפשר לשמור. נסחו אותו מחדש.', // [new copy]
+  } as Record<string, string>,
+  groupLimit: 'הגעתם למספר הקבוצות המרבי. מחקו קבוצה שאין בה צורך ונסו שוב.', // [new copy]
+  ownerOnly: 'רק בעל החשבון יכול לעשות את זה.', // [new copy]
+  rename: 'שינוי שם',
+  renameTitle: 'שינוי שם הקבוצה', // [new copy]
+  renameSave: 'שמירה',
+  renamed: 'שם הקבוצה עודכן.', // [new copy]
+  delete: 'מחיקת הקבוצה',
+  deleteTitle: 'מחיקת הקבוצה', // [new copy]
+  deleteConfirm: 'למחוק את הקבוצה "{name}"? הנרשמים נשארים ברשימה — רק הקבוצה נמחקת.',
+  deleteAction: 'מחיקה',
+  deleted: 'הקבוצה נמחקה. הנרשמים נשארו ברשימה.', // [new copy]
+  // 409 group_in_use: a broadcast that left draft names this group, so the history keeps it.
+  inUseTitle: 'אי אפשר למחוק את הקבוצה הזו', // [new copy]
+  inUseBody: 'דיוור שכבר תוזמן או נשלח נשלח אל הקבוצה "{name}", ולכן היא נשמרת בהיסטוריה. אפשר להעביר אותה לארכיון: היא תוסתר מבחירת הנמענים, והנרשמים יישארו ברשימה.', // [new copy]
+  archive: 'העברה לארכיון', // [new copy]
+  archiveConfirm: 'להעביר את הקבוצה "{name}" לארכיון? אי אפשר יהיה לבחור בה כנמענים. הנרשמים נשארים ברשימה.', // [new copy]
+  archived: 'הקבוצה הועברה לארכיון.', // [new copy]
+  archivedNote: 'הקבוצה בארכיון: אי אפשר לבחור בה כנמענים ואי אפשר לשנות את חבריה.', // [new copy]
+  unsavedChip: 'הצעה מהעוזר — עוד לא נשמרה', // [new copy]
+  unsavedNote: 'הקבוצה הוצעה על ידי העוזר. עד שתשמרו אותה אי אפשר לשלוח אליה דיוור.', // [new copy]
+  save: 'שמירת הקבוצה', // [new copy]
+  saved: 'הקבוצה נשמרה.', // [new copy]
+  contentChanged: 'הקבוצה השתנתה מאז שפתחתם אותה. לא נשמר כלום — זו הגרסה המעודכנת.', // [new copy]
+  counts: '{n} נרשמים · {a} פעילים · {p} ממתינים',
+  membersTitle: 'חברי הקבוצה', // [new copy]
+  membersEmpty: 'אין עדיין אנשים בקבוצה הזו.',
+  memberColumns: { email: 'כתובת', status: 'מצב', source: 'איך נוסף', added: 'נוסף ב-' }, // [new copy]
+  memberSource: { import: 'מקובץ שיובא', manual: 'ידנית' } as Record<string, string>, // [new copy]
+  memberCount: 'מוצגים {shown} מתוך {total}', // [new copy]
+  loadMore: 'עוד חברים', // [new copy]
+  writeToGroup: 'כתיבת דיוור לקבוצה',
+  notFound: 'הקבוצה לא נמצאה.', // [new copy]
+  back: 'חזרה לקבוצות', // [new copy]
+  // Manual add / remove: preview first, nothing changes until the owner commits.
+  addMembers: 'בחירה ידנית',
+  addTitle: 'הוספת נרשמים לקבוצה', // [new copy]
+  addSearch: 'חיפוש לפי כתובת', // [new copy]
+  addSearchGo: 'חיפוש', // [new copy]
+  addPick: 'בחירת {email}', // [new copy]
+  addSelected: 'נבחרו {n} נרשמים', // [new copy]
+  addNoneFound: 'לא נמצאו נרשמים.', // [new copy]
+  addNext: 'בדיקה לפני ההוספה', // [new copy]
+  removeFromGroup: 'הוצאה מהקבוצה',
+  removeTitle: 'הוצאה מהקבוצה', // [new copy]
+  removeNote: 'יוצא מהקבוצה בלבד. הוא נשאר ברשימה.',
+  previewAdd: 'יתווספו {added} אנשים. {alreadyIn} כבר בקבוצה.',
+  previewAddSplit: '{active} פעילים ו-{pending} ממתינים לאישור. ממתינים לא יקבלו דיוורים עד שיאשרו.', // [new copy]
+  previewRemove: 'יוצאו {removed} אנשים מהקבוצה. {notIn} לא היו בה.', // [new copy]
+  confirmAdd: 'הוספה',
+  confirmRemove: 'הוצאה', // [new copy]
+  back2: 'חזרה', // [new copy]
+  reviewChanged: 'המצב השתנה מאז שבדקתם. לא שונה כלום. כך זה נראה עכשיו — בדקו ואשרו שוב.', // [new copy]
+  addedToast: '{n} נרשמים נוספו לקבוצה "{name}".',
+  removedToast: '{n} יצאו מהקבוצה "{name}".', // [new copy]
+  nothingToChange: 'לא נבחר אף נרשם.', // [new copy]
+  tooManyIds: 'אפשר לשנות עד {max} נרשמים בבת אחת.', // [new copy]
+  unknownSubscribers: 'אחד הנרשמים שנבחרו לא נמצא. רעננו את המסך ונסו שוב.', // [new copy]
+  groupArchived: 'הקבוצה בארכיון, ולכן אי אפשר לשנות את חבריה.', // [new copy]
+  groupNotSaved: 'שמרו את הקבוצה לפני שמוסיפים אליה אנשים.', // [new copy]
+} as const;
+
+export const audience = {
+  legend: 'למי לשלוח?',
+  all: 'כל הנרשמים הפעילים',
+  group: 'קבוצה:',
+  selectLabel: 'בחירת קבוצה', // [new copy]
+  selectPlaceholder: 'בחרו קבוצה',
+  option: '{name} — {active} פעילים',
+  optionEmpty: '{name} — אין פעילים',
+  help: 'בחרו למי לשלוח.',
+  zeroActive: 'אין בקבוצה הזו נרשמים פעילים, ולכן אין למי לשלוח.',
+  groupGone: 'הקבוצה שבחרתם נמחקה. בחרו למי לשלוח.',
+  saveFailed: 'לא הצלחנו לשמור את בחירת הנמענים. נסו שוב.', // [new copy]
+  // Schedule refusals: each its own sentence, and each says nothing was sent.
+  refusal: {
+    audience_unchosen: 'לא נבחר למי לשלוח. לא נשלח כלום. בחרו "כל הנרשמים הפעילים" או קבוצה.', // [new copy]
+    audience_group_unusable: 'הקבוצה שבחרתם הועברה לארכיון, נמחקה או שעוד לא נשמרה, ולכן אי אפשר לשלוח אליה. לא נשלח כלום. בחרו למי לשלוח.', // [new copy]
+    audience_empty: 'אין בקבוצה הזו נרשמים פעילים, ולכן אין למי לשלוח. לא נשלח כלום.', // [new copy]
+  } as Record<string, string>,
+} as const;
+
+export const sendModal = {
+  recipientsAll: 'כל הנרשמים הפעילים — {n} נרשמים פעילים',
+  recipientsGroup: 'קבוצת "{name}" — {n} נרשמים פעילים',
+  recipientsNone: 'עוד לא נבחר', // [new copy]
+  excludedGroup: '{k} בקבוצה שעדיין ממתינים לאישור',
+  subject: 'נושא', // [new copy]
+  body: 'תוכן', // [new copy]
+  lockLine: 'הטיוטה נעולה בזמן הבדיקה. העוזר לא יכול לשנות אותה עד שתסגרו את המסך הזה.',
+  loading: 'טוענים את הבדיקה לפני השליחה…', // [new copy]
+  loadFailed: 'לא הצלחנו לטעון את הבדיקה לפני השליחה. לא נשלח כלום.', // [new copy]
+  lockFailed: 'לא הצלחנו לנעול את הטיוטה. לא נשלח כלום.', // [new copy]
+  changed: 'התוכן השתנה מאז שפתחתם את המסך הזה. לא נשלח כלום.',
+  changedRefreshed: 'למטה מוצג המצב המעודכן. בדקו אותו, ושלחו רק אם הוא מתאים.', // [new copy]
+  backToDraft: 'חזרה לטיוטה',
+  chooseFirst: 'בחרו למי לשלוח.',
+  notDraft: 'הדיוור הזה כבר לא טיוטה, ולכן אי אפשר לשלוח אותו שוב.', // [new copy]
+  changeAudience: 'שינוי הנמענים', // [new copy]
+} as const;
+
+export const tmpl = {
+  title: 'תבניות',
+  newTemplate: 'תבנית חדשה',
+  mentalModel: 'תבנית היא נוסח שמור לדיוור. בתבנית יש רק טקסט — בלי תמונות. החתימה, שורת ההסרה ופרטי השולח נוספים לכל דיוור אוטומטית, ואי אפשר לשנות אותם בתבנית.',
+  emptyTitle: 'עוד אין תבניות. אחרי שתכתבו דיוור שאהבתם — אפשר לשמור אותו כתבנית.',
+  writeBroadcast: 'כתיבת דיוור',
+  columns: { name: 'שם', subject: 'נושא', lint: 'בדיקת סינון', lastUsed: 'שימוש אחרון' },
+  assistantChip: 'טיוטה מהעוזר',
+  lintPass: '✔ עברה',
+  lintWarn: { one: 'אזהרה אחת', two: 'שתי אזהרות', many: '{n} אזהרות' },
+  lintUnchecked: 'טרם נבדקה', // [new copy]
+  use: 'שימוש',
+  edit: 'עריכה',
+  test: 'שליחת בדיקה אליי',
+  delete: 'מחיקה',
+  neutralTest: 'שליחת מייל לדוגמה אליי', // [new copy]
+  neutralTestNote: 'מייל לדוגמה עם השם שלכם כשולח ושורת ההסרה בתחתית, כדי לראות איך דיוור שלכם ייראה.', // [new copy]
+  deleteConfirm: 'למחוק את התבנית "{name}"? דיוורים שכבר נשלחו לא ישתנו.',
+  deleteTitle: 'מחיקת התבנית', // [new copy]
+  deleted: 'התבנית נמחקה.', // [new copy]
+  deleteFailed: 'לא הצלחנו למחוק את התבנית.', // [new copy]
+  usedToast: 'נוצרה טיוטה חדשה מהתבנית. התבנית עצמה לא השתנתה.', // [new copy]
+  useFailed: 'לא הצלחנו ליצור טיוטה מהתבנית. נסו שוב.', // [new copy]
+  notSaved: 'התבנית הזו היא טיוטה מהעוזר ועוד לא נשמרה. שמרו אותה ואז אפשר להשתמש בה.', // [new copy]
+  notFound: 'התבנית לא נמצאה.', // [new copy]
+  back: 'חזרה לתבניות', // [new copy]
+  // Editor
+  titleNew: 'תבנית חדשה',
+  titleEdit: 'עריכת תבנית', // [new copy]
+  nameLabel: 'שם התבנית',
+  subjectLabel: 'נושא',
+  bodyLabel: 'תוכן',
+  subjectHelp: 'הסימון "פרסומת" יתווסף לנושא אוטומטית בכל דיוור.', // [new copy]
+  footerLabel: 'חתימה ושורת הסרה — מתווספות אוטומטית', // [new copy]
+  footerPending: 'החתימה ושורת ההסרה יוצגו כאן אחרי השמירה הראשונה.', // [new copy]
+  save: 'שמירה',
+  cancel: 'ביטול',
+  lintFooter: 'חסימה מונעת שמירה, לא שליחה.',
+  unsavedTitle: 'יש שינויים שלא נשמרו.',
+  unsavedSave: 'שמירה',
+  unsavedLeave: 'יציאה בלי לשמור',
+  saved: 'התבנית "{name}" נשמרה.',
+  savedWarnings: 'התבנית "{name}" נשמרה, עם {n} אזהרות.', // [new copy]
+  saveFailed: 'לא הצלחנו לשמור את התבנית. נסו שוב.', // [new copy]
+  contentChanged: 'התבנית השתנתה מאז שפתחתם אותה. לא נשמר כלום — זו הגרסה המעודכנת.', // [new copy]
+  assistantNote: 'התבנית הוצעה על ידי העוזר. עד שתשמרו אותה אי אפשר להשתמש בה.', // [new copy]
+  ownerOnly: 'רק בעל החשבון יכול לשמור תבניות.', // [new copy]
+  // Lint refusals at save (400 + 409): one sentence each, and each says nothing was saved.
+  refusal: {
+    template_has_file_block: 'בתבנית אפשר לשמור טקסט בלבד, ולכן בלוק הקובץ לא נשמר. אפשר להוסיף קובץ בכל דיוור.', // [new copy]
+    template_has_optout: 'בתבנית אין מקום להוראת הסרה: היא מתווספת אוטומטית לכל דיוור. הסירו מהטקסט את השורה שמסבירה איך מסירים את עצמם מהרשימה. לא נשמר כלום.', // [new copy]
+    template_has_label: 'הסימון "פרסומת" מתווסף אוטומטית לנושא של כל דיוור. הסירו אותו מהתבנית. לא נשמר כלום.', // [new copy]
+    template_has_sender_identity: 'פרטי השולח מתווספים אוטומטית בתחתית כל דיוור. הסירו אותם מהתבנית. לא נשמר כלום.', // [new copy]
+    template_name_taken: 'כבר יש תבנית בשם הזה.',
+    name_required: 'כתבו שם לתבנית.', // [new copy]
+    subject_required: 'כתבו נושא לתבנית.', // [new copy]
+    bodyText_required: 'כתבו את תוכן התבנית.', // [new copy]
+    name_too_long: 'השם ארוך מדי (עד {max} תווים).', // [new copy]
+    subject_too_long: 'הנושא ארוך מדי (עד {max} תווים).', // [new copy]
+    bodyText_too_long: 'התוכן ארוך מדי (עד {max} תווים).', // [new copy]
+    name_invalid: 'השם מכיל תווים שאי אפשר לשמור.', // [new copy]
+    subject_invalid: 'הנושא מכיל תווים שאי אפשר לשמור.', // [new copy]
+    bodyText_invalid: 'התוכן מכיל תווים שאי אפשר לשמור.', // [new copy]
+  } as Record<string, string>,
+  lintBlocked: 'אי אפשר לשמור תבנית עם חסימה: {what}. תקנו ושמרו שוב.',
+  lintBlockedMany: 'אי אפשר לשמור תבנית עם {n} חסימות. תקנו ושמרו שוב.', // [new copy]
+  nameTakenReplace: 'להחליף',
+  nameTakenOther: 'לבחור שם אחר',
+  replaced: 'התבנית "{name}" הוחלפה.', // [new copy]
+  stripFileBlocks: 'הסרת בלוקי הקובץ מהטקסט', // [new copy]
+  // Saving a draft as a template (composer): file blocks are removed and the owner is told what.
+  saveAs: 'שמירה כתבנית',
+  saveAsTitle: 'שמירה כתבנית',
+  saveAsExplain: 'הנושא והתוכן הנוכחיים יישמרו כתבנית. החתימה ושורת ההסרה לא נשמרות — הן תמיד מתווספות אוטומטית.',
+  saveAsNothing: 'אין מה לשמור — כתבו קודם נושא ותוכן.', // [new copy]
+  removedNotice: 'בתבנית אפשר לשמור טקסט בלבד. הוסרו מהטקסט: {what}. הדיוור עצמו לא השתנה. אפשר להוסיף את הקובץ בכל דיוור.', // [new copy]
+  removedOne: 'בלוק הקובץ "{name}"', // [new copy]
+  removedUnnamed: 'בלוק קובץ', // [new copy]
+  removedPointer: 'מצביע קובץ בודד', // [new copy]
+  removedJoin: ' ו', // [new copy]
+  stripFailed: 'לא הצלחנו להסיר את בלוק הקובץ מהטקסט, ולכן לא נשמר כלום. הסירו אותו ידנית ונסו שוב.', // [new copy]
+  saveAsConfirm: 'שמירה',
+  saveBeforeTest: 'שמרו את השינויים כדי לשלוח בדיקה של הנוסח החדש.', // [new copy]
+  saveFirstTest: 'שמרו את התבנית כדי לשלוח ממנה בדיקה.', // [new copy]
+  findingsTitle: 'ממצאי בדיקת הסינון', // [new copy]
+  findingsBlocking: 'חסימות', // [new copy]
+  findingsWarnings: 'אזהרות', // [new copy]
+} as const;
+
+export const testSend = {
+  button: 'שליחת בדיקה אליי',
+  title: 'שליחת בדיקה',
+  sendTo: 'לשלוח אל:',
+  onlyAddress: 'מייל הבדיקה יישלח אל {email}.', // [new copy]
+  send: 'שליחה',
+  sendAgain: 'שליחה שוב',
+  sources: {
+    draft: 'הנושא והתוכן של הטיוטה, עם החתימה האמיתית בתחתית.', // [new copy]
+    template: 'הנושא והתוכן של התבנית, עם החתימה האמיתית בתחתית.', // [new copy]
+    neutral: 'זהו מייל בדיקה מ-Swenlly. כך ייראה דיוור שלכם: השם שלכם כשולח, ובתחתית — שורת ההסרה.',
+  } as Record<string, string>,
+  onlyYou: 'המייל נשלח רק אליכם — אף נרשם לא מקבל אותו.', // [new copy]
+  loading: 'טוענים את הכתובות שלכם…', // [new copy]
+  loadFailed: 'לא הצלחנו לטעון את הכתובות שלכם.', // [new copy]
+  unverified: 'כדי לשלוח בדיקה, אמתו קודם את הכתובת שלכם.',
+  unverifiedLink: 'שליחת קוד אימות',
+  remaining: 'נותרו {h} בדיקות בשעה הקרובה ו-{d} להיום.', // [new copy]
+  queued: 'מייל הבדיקה בדרך אל {email}…', // [new copy]
+  sent: 'נשלח מייל בדיקה אל {email} ב-{time}. אם הוא לא מופיע בתוך כמה דקות — בדקו בספאם.',
+  arrived: 'הגיע?',
+  yesArrived: 'הגיע',
+  notArrived: 'לא הגיע',
+  confirmed: '✔ אישרתם שהמייל הגיע.', // [new copy]
+  confirmFailed: 'לא הצלחנו לשמור את האישור. נסו שוב.', // [new copy]
+  notSentYet: 'המייל עוד לא נשלח, ולכן אי אפשר לאשר שהגיע.', // [new copy]
+  didNotArrive: 'בדקו את תיקיית הספאם ואת הכתובת. אם אין —',
+  didNotArriveMore: 'אם גם זה לא עוזר: הכתובת לא אומתה?',
+  myAddresses: 'הכתובות שלי',
+  failed: 'מייל הבדיקה לא נשלח. לא יצא כלום.',
+  retry: 'נסו שוב',
+  emptyContent: 'אין מה לשלוח — כתבו קודם את התוכן.',
+  addressNotVerified: 'הכתובת הזו כבר לא מאומתת. בחרו כתובת אחרת, או אמתו אותה בהגדרות.', // [new copy]
+  rateHour: 'שלחתם כמה בדיקות. אפשר שוב בעוד {when}.',
+  rateDay: 'הגעתם למספר הבדיקות להיום. אפשר שוב מחר, בעוד {when}.', // [new copy]
+  whenMinutes: { one: 'דקה', two: 'שתי דקות', many: '{n} דקות' },
+  whenHours: { one: 'שעה', two: 'שעתיים', many: '{n} שעות' }, // [new copy]
+  ownerOnly: 'רק בעל החשבון יכול לשלוח בדיקה.', // [new copy]
+  sendFailed: 'לא הצלחנו לשלוח את הבדיקה. לא יצא כלום. נסו שוב.', // [new copy]
+  close: 'סגירה',
+  trackFailed: 'לא הצלחנו לבדוק מה קרה עם מייל הבדיקה. אפשר לרענן את המסך.', // [new copy]
+} as const;
+
+export const composerFt2 = {
+  openDraftFailed: 'לא הצלחנו לפתוח את הטיוטה.', // [new copy]
+  saveBeforeTest: 'הטיוטה עוד לא נשמרה. כתבו נושא ותוכן ואז אפשר לשלוח בדיקה.', // [new copy]
+} as const;

@@ -1,0 +1,109 @@
+/**
+ * apps/web/src/lib/ft2.ts — the pure rules of the FT-2 Phase 2 screens (groups, templates, test
+ * send, the review-bound send). No React, no fetch: each is tested on its own.
+ */
+import * as he from '../i18n/he.ts';
+import { plural } from './format.ts';
+
+// ---------------------------------------------------------------------------------------------
+// File blocks: a template is text only (decision P2-2). Nothing is dropped silently.
+// ---------------------------------------------------------------------------------------------
+
+/** The token the API refuses (`templatesPure.FILE_BLOCK`). Any occurrence, whitespace tolerant. */
+const FILE_TOKEN = /\{\{\s*swenlly\s*:/i;
+const RULE = /^─{10,}\s*$/;
+const FILE_LABEL = new RegExp(`^\\s*${he.files.fileLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*(.+?)\\s*(?:\\([^)]*\\))?\\s*$`);
+
+export type RemovedBlock = { kind: 'block'; name: string | null } | { kind: 'pointer' };
+export type StripResult = { text: string; removed: RemovedBlock[]; clean: boolean };
+
+export const hasFileBlock = (text: string): boolean => FILE_TOKEN.test(text);
+
+/**
+ * Remove every file block from `text` and say what was removed. A "block" is the composer's own
+ * two-button block (a rule line, the file line, the placeholder, a rule line); any other
+ * `{{swenlly:...}}` token is removed on its own as a "pointer". `clean` is the post-condition the
+ * caller must check: if a token survived, the save must not be attempted.
+ */
+export function removeFileBlocks(text: string): StripResult {
+  const lines = text.split('\n');
+  const out: string[] = [];
+  const removed: RemovedBlock[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i]!;
+    if (RULE.test(line)) {
+      // Find the closing rule; the segment is a file block only if it carries the token.
+      let j = i + 1;
+      while (j < lines.length && !RULE.test(lines[j]!)) j += 1;
+      if (j < lines.length) {
+        const segment = lines.slice(i + 1, j);
+        if (segment.some((l) => FILE_TOKEN.test(l))) {
+          let name: string | null = null;
+          for (const l of segment) {
+            const m = FILE_LABEL.exec(l);
+            if (m) { name = m[1]!.trim(); break; }
+          }
+          removed.push({ kind: 'block', name });
+          i = j + 1;
+          continue;
+        }
+      }
+    }
+    out.push(line);
+    i += 1;
+  }
+  let result = out.join('\n');
+  // Whatever token is left stands alone: remove it (to the end of its line when unterminated).
+  result = result.replace(/\{\{\s*swenlly\s*:[^\n]*?(?:\}\}|$)/gim, () => { removed.push({ kind: 'pointer' }); return ''; });
+  if (removed.length > 0) result = result.replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '').replace(/\s+$/, '');
+  return { text: result, removed, clean: !FILE_TOKEN.test(result) };
+}
+
+/** "בלוק הקובץ "קטלוג.pdf" ובלוק קובץ" — what the owner is told was left out of the template. */
+export function describeRemoved(removed: RemovedBlock[]): string {
+  const parts = removed.map((r) => {
+    if (r.kind === 'pointer') return he.tmpl.removedPointer;
+    return r.name ? he.interpolate(he.tmpl.removedOne, { name: r.name }).join('') : he.tmpl.removedUnnamed;
+  });
+  if (parts.length <= 1) return parts[0] ?? '';
+  return `${parts.slice(0, -1).join(', ')}${he.tmpl.removedJoin}${parts[parts.length - 1]}`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Test-send waits
+// ---------------------------------------------------------------------------------------------
+
+/** `retryAfterMinutes` as the owner reads it: minutes under an hour, otherwise hours (rounded up). */
+export function waitText(minutes: number): string {
+  const m = Math.max(1, Math.ceil(minutes));
+  if (m < 60) return plural(m, he.testSend.whenMinutes);
+  return plural(Math.ceil(m / 60), he.testSend.whenHours);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Audience
+// ---------------------------------------------------------------------------------------------
+
+/** What the owner has chosen is complete only when a kind is set, and a group names a group. */
+export const audienceComplete = (a: { kind: 'all' | 'group' | null; groupId: string | null }): boolean =>
+  a.kind === 'all' || (a.kind === 'group' && a.groupId !== null);
+
+/** Strip the label the composer shows as a locked prefix, from a stored subject. */
+export function stripSubjectLabel(subject: string): string {
+  const prefix = `[${he.composer.advertisingPrefix}]`;
+  const s = subject.trimStart();
+  return s.startsWith(prefix) ? s.slice(prefix.length).trimStart() : subject;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------------------------
+
+import { ApiError } from './api.ts';
+
+export const codeOf = (err: unknown): string | null => (err instanceof ApiError ? err.code : null);
+
+/** The sentence for a network failure vs anything else the screen has no specific copy for. */
+export const fallbackMessage = (err: unknown, generic: string): string =>
+  (err instanceof ApiError && err.isOffline ? he.errors.offline : generic);

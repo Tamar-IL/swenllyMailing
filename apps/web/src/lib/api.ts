@@ -258,6 +258,10 @@ export type ConsentProof = {
    *  ever touches this record. `ReleaseNotice` renders this instead of the bare uuid it used to
    *  be limited to (see its own doc comment, which named this exact contract gap). */
   releasedBy: { userId: string; displayName: string; email: string } | null;
+  /** FT-2: `owner_attestation` = the owner's own statement (no verified request leg); the web
+   *  certificate must not render a verified-request badge for it. Optional for older payloads. */
+  requestKind?: 'inbound_email' | 'owner_attestation';
+  consentBasis?: string | null;
 };
 
 export type SubscriberDetail = {

@@ -163,6 +163,15 @@ export type ConsentProof = {
    * released record is an audited override, never a DMARC pass, however `requestDmarc` reads.
    */
   trustBasis: 'dmarc_verified' | 'operator_release';
+  /**
+   * FT-2 M10: `'owner_attestation'` means the REQUEST leg is the OWNER'S statement (the exact
+   * attestation text is in `requestRawText`), not a message the person sent. The certificate must
+   * render it as "the owner stated ..." and never with a verified-request badge: `requestDmarc` is
+   * `'absent'` by constraint. The CONFIRMATION leg of such a record is still the person's own
+   * DMARC-verified "כן". `consentBasis` is the owner's stated basis (paper form, ...).
+   */
+  requestKind: 'inbound_email' | 'owner_attestation';
+  consentBasis: string | null;
   releasedByUserId: string | null;
   releasedAt: string | null;
   /** Gap list item 2: `releasedByUserId` resolved to a name — `null` until a release ever touches
@@ -184,6 +193,7 @@ export async function readConsentProof(tx: Tx, subscriberId: string): Promise<Co
     confirmed_at: Date | null; confirmation_from_address: string | null;
     confirmation_dmarc: string | null; confirmation_raw_text: string | null; retain_until: Date | null;
     trust_basis: string | null; released_by_user_id: string | null; released_at: Date | null;
+    request_kind: string | null; consent_basis: string | null;
     released_by_display_name: string | null; released_by_email: string | null;
   }>(
     `SELECT v.subscriber_id, v.email::text AS email, v.status::text AS status, v.consent_record_id,
@@ -193,6 +203,7 @@ export async function readConsentProof(tx: Tx, subscriberId: string): Promise<Co
             v.confirmation_from_address::text AS confirmation_from_address,
             v.confirmation_dmarc::text AS confirmation_dmarc, v.confirmation_raw_text, v.retain_until,
             v.trust_basis::text AS trust_basis, v.released_by_user_id, v.released_at,
+            v.request_kind::text AS request_kind, v.consent_basis::text AS consent_basis,
             ub.display_name AS released_by_display_name, ub.email::text AS released_by_email
        FROM v_consent_proof v
        LEFT JOIN users ub ON ub.id = v.released_by_user_id
@@ -227,6 +238,8 @@ export async function readConsentProof(tx: Tx, subscriberId: string): Promise<Co
     confirmationRawText: row.confirmation_raw_text,
     retainUntil: row.retain_until?.toISOString() ?? null,
     trustBasis,
+    requestKind: row.request_kind === 'owner_attestation' ? 'owner_attestation' : 'inbound_email',
+    consentBasis: row.consent_basis,
     releasedByUserId: row.released_by_user_id,
     releasedAt: row.released_at?.toISOString() ?? null,
     releasedBy: row.released_by_user_id
@@ -245,7 +258,7 @@ export async function readConsentProof(tx: Tx, subscriberId: string): Promise<Co
     // AC-S3 names is incomplete.
     complete: row.consent_state === 'confirmed'
       && row.request_raw_text !== null
-      && (row.request_dmarc === 'pass' || releasedByOperator)
+      && (row.request_dmarc === 'pass' || releasedByOperator || row.request_kind === 'owner_attestation')
       && (singleOptIn
         || (row.confirmation_raw_text !== null && (row.confirmation_dmarc === 'pass' || releasedByOperator))),
   };

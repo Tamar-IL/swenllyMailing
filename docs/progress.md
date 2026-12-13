@@ -398,3 +398,9 @@ Merged `swenlly-system-1-build` (main build, SES) and `cool-maxwell` (billing, d
 `claude/inspiring-cerf-32488n`. Conflicts in composition/audit/sendBroadcast resolved as unions; the duplicate Mailgun key
 fix kept once (`mailgunApiKey`); pre-billing live-config tests and the Hetzner env generator now pin `BILLING_ENABLED=false`
 (the merged tree would otherwise have refused to boot staging). FT-2 v4 PRD drafted (`docs/product/42`), awaiting G1/G2.
+
+
+## 2026-12-13 — FT-2 Phase 1a import backend (CSV + paste), server side
+Migrations 0305/0310-0317, upload/parse/normalise/classify/commit jobs, `/api/imports*` + manual add, inbound routing at the top of `dispatch`, enqueue-time mail interlock, delivery-fed halt (R2), R1 neutral reason, ready/staged TTL sweeps; all behind `IMPORT_COMMIT_ENABLED`.
+Tests: B1 pipeline/breaker, M10 pins, FT2 import-api acceptance, core/breaker/invite/wave units. Not done: XLSX (1b), web UI + certificate badge, ready-expiry reminder (day 23), low-confirmation flag job, `review: digest` manifest field.
+Deviations: bounce rule has a 2-event floor (doc 20 is self-inconsistent), invite lint reports only L-10, invites write no `subscriber_id` on `outbound_sends` (append-only FK), block list is SECURITY DEFINER functions over HMACs (no extra DB role).

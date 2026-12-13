@@ -47,16 +47,21 @@ apps/api/src/
   domain/groups/   {groups.ts, membership.ts}
   domain/templates/templates.ts
   domain/testsend/testSend.ts
-  domain/setup/state.ts
-  domain/assistant/{gateway.ts, piiGate.ts, egressGuard.ts, loop.ts, conversation.ts, cards.ts,
-                    principal.ts, controls.ts, cost.ts, errors.ts, prompt/system.he.ts,
-                    results/schema.ts, tools/registry.ts, tools/*.ts}
-  http/routes/{imports.ts, groups.ts, templates.ts, setup.ts, assistant.ts}
-  jobs/handlers/{importParse.ts, importCommit.ts, sendOwnerTest.ts}
+  domain/setup/state.ts                 pure derivation over v_setup_state rows (§5)
+  domain/broadcast/composePure.ts       NEW: the pure half of compose.ts (applyAdvertisingLabel, footerFor,
+                                        LINT_PREVIEW_TOKEN, ComposeTenant). compose.ts re-exports it (§6.5.1)
+  domain/subscribe/importReply.ts       the imported-person reply branch of handleConfirm (§2.9)
+  lib/reviewDigest.ts                   canonical JSON + sha256 for every review-bound owner commit (§4.1)
+  lib/contactHmac.ts                    keyed HMAC with key ids (tombstones, platform block list)
+  domain/assistant/{gateway.ts, piiGate.ts, piiTokens.ts, egressGuard.ts, loop.ts, turns.ts,
+                    conversation.ts, cards.ts, principal.ts, controls.ts, cost.ts, errors.ts, log.ts,
+                    auditAssistant.ts, prompt/system.he.ts, results/schema.ts, tools/registry.ts, tools/*.ts}
+  http/routes/{imports.ts, groups.ts, templates.ts, testSends.ts, setup.ts, assistant.ts}
+  jobs/handlers/{importParse.ts, importInvite.ts, sendOwnerTest.ts}
 apps/web/src/  pages/{Import*, Groups, Templates, Setup}.tsx · assistant/{Chat, Bubble, cards/*}.tsx
 ```
 
-`domain/assistant/**` may import `domain/{import,groups,templates,testsend,setup,broadcast/compose,broadcast/filterLint}` **only through `tools/*.ts`**. It may import no owner-commit function (§6.4, an arch test). It may not import `http/**`.
+`domain/assistant/**` may import `domain/{import/classify,groups,templates,testsend,setup,broadcast/composePure,broadcast/filterLint}` **only through `tools/*.ts`**, and `db/pool.ts` **only as `import type`** (the `Tx` type; the runtime pool reaches it from `withAssistant`, injected by `http/routes/assistant.ts`). It may import no owner-commit function and no module whose transitive closure reaches one (§6.4, an arch test over the transitive closure, not direct imports). It may not import `http/**`.
 
 ---
 
@@ -68,11 +73,15 @@ apps/web/src/  pages/{Import*, Groups, Templates, Setup}.tsx · assistant/{Chat,
 owner upload (session, CSRF) ─▶ size cap at raw-body + multipart ─▶ FileScannerPort (structural)
   ─▶ blob (temp, PROVIDER_BLOB) ─▶ job importParse ─▶ decode ─▶ parse (CSV in-process | XLSX in worker thread)
   ─▶ header row + raw cells → import_rows (staged) ─▶ blob DELETED
-owner maps columns (email, name?, group?, consent_evidence?) ─▶ normalise + classify ─▶ review table
-owner ticks attestation + picks consent basis + clicks Import (owner-commit, §6.4)
+owner maps columns (email, name?, group?) ─▶ normalise + classify ─▶ review table
+owner ticks attestation + picks consent basis (+ note) + clicks "save list" (owner-commit, digest-bound, §4.1)
+  ─▶ batch status `ready` (attestation recorded NOW; nobody is contacted; held ≤ 30 days, §2.6)
+owner clicks "send invitations" (owner-commit, digest-bound; refused while IMPORT_COMMIT_ENABLED=false, §2.7.1)
   ─▶ job importCommit (chunked, idempotent) ─▶ subscribers PENDING + consent_records(pending, owner_attestation)
-  ─▶ group_members (import-time assignment) ─▶ invitations scheduled through the existing sendMail pipeline (paced)
+  ─▶ group_members (import-time assignment) ─▶ `import_invite` mails, waved + paced + breaker (§2.7, §2.9)
 ```
+
+When `IMPORT_COMMIT_ENABLED=true`, the UI may offer save + send as one click; the server still writes `ready` and then `committing` in that order, so both records exist.
 
 Parsing runs in a **job**, not the request. One reason is to keep the web node responsive. The other is to give a parser crash or hang a retry boundary and an audit row.
 

@@ -29,7 +29,7 @@ import { buildBroadcastMessage } from '../../domain/broadcast/send.ts';
 import { resolveBroadcastPlaceholders } from '../../domain/broadcast/placeholders.ts';
 import { laneSettingsFor } from '../../domain/files/deliver.ts';
 import type { LaneRegistry } from '../../domain/delivery/lanes.ts';
-import { resolveTestRecipient } from '../../domain/testsend/service.ts';
+import { resolveTestRecipient, settleTestSendFailed } from '../../domain/testsend/service.ts';
 import {
   NEUTRAL_TEST_BODY, NEUTRAL_TEST_SUBJECT, TEST_NOTICE_HE, TEST_SUBJECT_PREFIX, TEST_UNSUBSCRIBE_TOKEN,
 } from '../../domain/testsend/testsendPure.ts';
@@ -44,6 +44,23 @@ type Row = {
 };
 
 export function sendOwnerTestHandler(deps: SendOwnerTestDeps): JobHandler {
+  const attempt = sendOnce(deps);
+  return async (job: JobRecord) => {
+    try {
+      await attempt(job);
+    } catch (err) {
+      // P2-4c: on the LAST attempt the queue would retire the job to `dead` and the row would stay
+      // `queued` for ever. End it as `failed` instead, and let the job complete.
+      if (job.attempts >= job.maxAttempts && job.tenantId) {
+        const id = (job.payload as { testSendId?: unknown })?.testSendId;
+        if (typeof id === 'string') { await settleFailed(deps, job.tenantId, id, 'retries_exhausted'); return; }
+      }
+      throw err;
+    }
+  };
+}
+
+function sendOnce(deps: SendOwnerTestDeps): JobHandler {
   return async (job: JobRecord) => {
     const testSendId = (job.payload as { testSendId?: unknown })?.testSendId;
     if (typeof testSendId !== 'string' || !job.tenantId) throw new Error('send_owner_test: payload must carry testSendId, and the job a tenantId');
@@ -129,12 +146,5 @@ async function loadContent(tx: Tx, tenant: TenantRow, row: Row): Promise<Content
 
 /** A fixed code, never the provider's words: a raw error string is not something we store or show. */
 async function settleFailed(deps: SendOwnerTestDeps, tenantId: string, id: string, code: string): Promise<void> {
-  await deps.db.withTenant(tenantId, async (tx) => {
-    const at = deps.clock.now();
-    await tx.query(
-      `UPDATE test_sends SET failed_at = $3, failure_code = $4 WHERE tenant_id = $1 AND id = $2 AND sent_at IS NULL AND failed_at IS NULL`,
-      [tenantId, id, at, code]);
-    await audit(tx, { tenantId, action: 'testsend.failed', decision: 'denied', actorType: 'system',
-      subjectType: 'test_send', subjectId: id, at, detail: { code } });
-  });
+  await deps.db.withTenant(tenantId, (tx) => settleTestSendFailed(tx, tenantId, id, code, deps.clock.now()));
 }

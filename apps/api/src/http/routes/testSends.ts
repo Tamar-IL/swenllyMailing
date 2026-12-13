@@ -58,7 +58,7 @@ export const TEST_SEND_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'GET', url: '/api/test-sends/:id', auth: 'session', resourceParam: 'id', resource: 'test_send',
     handler: async (ctx) => {
-      const t = await ctx.tenant((tx) => getTestSend(tx, ctx.principal.tenantId, idParam(ctx, 'test send')));
+      const t = await ctx.tenant((tx) => getTestSend(tx, ctx.principal.tenantId, idParam(ctx, 'test send'), ctx.now));
       if (!t) throw notFound('test send');
       return { testSend: t };
     },

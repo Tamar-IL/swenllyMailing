@@ -22,4 +22,9 @@ export const REVIEW_NONE_ALLOWLIST: readonly ReviewNoneEntry[] = [
   { method: 'DELETE', url: '/api/groups/:id', justification: 'removes owner data; subscribers stay on the list' },
   { method: 'PATCH', url: '/api/groups/:id', justification: 'renames the owner\'s own group; no recipient changes' },
   { method: 'POST', url: '/api/groups/:id/members/preview', justification: 'read-only preview of a membership change; commits nothing' },
+  { method: 'POST', url: '/api/imports/:id/groups', justification: 'edits a STAGED batch; the ready digest binds the result and nothing is imported' },
+  { method: 'POST', url: '/api/imports/:id/exclude', justification: 'edits a STAGED batch; the ready digest binds the result and nothing is imported' },
+  { method: 'POST', url: '/api/imports/:id/encoding', justification: 'edits a STAGED batch; the ready digest binds the result and nothing is imported' },
+  { method: 'POST', url: '/api/imports/:id/mapping', justification: 'edits a STAGED batch; the ready digest binds the result and nothing is imported' },
+  { method: 'DELETE', url: '/api/imports/:id', justification: 'cancels a staging batch; no subscriber is added' },
 ];

@@ -16,9 +16,19 @@ import { API_ROUTES } from '../../src/http/routes.manifest.ts';
 import { REVIEW_NONE_ALLOWLIST } from '../../src/http/reviewNone.allowlist.ts';
 import type { AnyRoute, DashboardRoute } from '../../src/http/kernel.ts';
 
-const FAMILY = /^\/api\/(broadcasts|groups|templates|test-sends|imports)(\/|$)/;
+const FAMILY = /^\/api\/(broadcasts|groups|templates|test-sends|imports|subscribers\/manual)(\/|$)/;
 const REVIEWED_KINDS = new Set(['broadcast', 'template', 'group', 'import']);
 const MUTATING = new Set(['POST', 'PATCH', 'DELETE']);
+
+const IMPORT_SERVICE = readFileSync(new URL('../../src/domain/import/service.ts', import.meta.url), 'utf8');
+/** The text of one exported domain function, up to the next top-level export. */
+export function domainBody(fn: string, src = IMPORT_SERVICE): string {
+  const i = src.search(new RegExp(`export async function ${fn}\\b`));
+  if (i < 0) return '';
+  const rest = src.slice(i + 10);
+  const j = rest.search(/\nexport /);
+  return j < 0 ? rest : rest.slice(0, j);
+}
 
 type Allow = readonly { method: string; url: string }[];
 
@@ -27,11 +37,13 @@ export function reviewViolations(routes: readonly AnyRoute[], allow: Allow, hand
   for (const r of routes) {
     if (r.auth !== 'session' || !MUTATING.has(r.method) || !FAMILY.test(r.url)) continue;
     const key = `${r.method} ${r.url}`;
-    // Import routes predate the field: their digest is enforced in the domain (reported as a gap).
-    if (r.url.startsWith('/api/imports') && r.review === undefined) continue;
     if (r.review === undefined) { out.push(`${key}: no review policy`); continue; }
     if (r.review === 'digest' && !/requireDigest\(/.test(handlerSource(r))) out.push(`${key}: digest route never calls requireDigest`);
-    if (typeof r.review === 'object') {
+    if (typeof r.review === 'object' && 'digestInDomain' in r.review) {
+      const fn = r.review.digestInDomain;
+      if (!new RegExp(`\\b${fn}\\(`).test(handlerSource(r))) out.push(`${key}: digestInDomain names ${fn} but the handler never calls it`);
+      if (!/(batchDigest|manualDigest)\(/.test(domainBody(fn))) out.push(`${key}: ${fn} never recomputes a digest`);
+    } else if (typeof r.review === 'object') {
       if (!r.review.none.trim()) out.push(`${key}: none without a reason`);
       if (r.resource && REVIEWED_KINDS.has(r.resource) && !allow.some((a) => a.method === r.method && a.url === r.url)) {
         out.push(`${key}: none on a ${r.resource} route is not on the allowlist`);
@@ -65,13 +77,23 @@ describe('arch: review-bound commits', () => {
     assert.equal(reviewViolations([fx({ review: { none: 'because' } })], []).length, 1);
     assert.deepEqual(reviewViolations([fx({ review: { none: 'because' } })], [{ method: 'POST', url: '/api/groups/:id/x' }]), []);
   });
+  it('FAILS a digestInDomain route whose handler or domain function does not check a digest', () => {
+    const r = fx({ review: { digestInDomain: 'noSuchFn' } });
+    assert.equal(reviewViolations([r], [], () => 'noSuchFn(x)').length, 1, 'domain function missing');
+    assert.equal(reviewViolations([r], [], () => 'other(x)').length, 2, 'handler never calls it');
+  });
+  it('the import routes are covered: every mutating one carries a review policy', () => {
+    const imports = API_ROUTES.filter((r) => r.auth === 'session' && MUTATING.has(r.method) && /imports|subscribers\/manual/.test(r.url));
+    assert.ok(imports.length >= 10);
+    assert.ok(imports.every((r) => (r as DashboardRoute).review !== undefined));
+  });
   it('the allowlist has no stale entries', () => {
     const live = new Set(API_ROUTES.filter((r) => r.auth === 'session').map((r) => `${r.method} ${r.url}`));
     const stale = REVIEW_NONE_ALLOWLIST.filter((a) => !live.has(`${a.method} ${a.url}`));
     assert.deepEqual(stale, []);
     for (const a of REVIEW_NONE_ALLOWLIST) {
       const r = API_ROUTES.find((x) => x.auth === 'session' && x.method === a.method && x.url === a.url);
-      assert.ok(r && typeof (r as DashboardRoute).review === 'object', `${a.method} ${a.url} is allow-listed but is not review: none`);
+      assert.ok(r && typeof (r as DashboardRoute).review === 'object' && 'none' in ((r as DashboardRoute).review as object), `${a.method} ${a.url} is allow-listed but is not review: none`);
     }
   });
 });

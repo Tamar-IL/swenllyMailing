@@ -40,6 +40,8 @@ export function digestMatches(echoed: unknown, recomputed: string): boolean {
 export type BroadcastDigestFields = {
   id: string; contentVersion: number; subject: string; bodyText: string; bodyHtml: string | null;
   audienceKind: 'all' | 'group' | null; audienceGroupId: string | null;
+  /** P2-4b: the chosen group's membership version (null for no group): a member change moves the digest. */
+  audienceMembershipVersion: number | null;
 };
 export const broadcastSendDigest = (f: BroadcastDigestFields): string =>
   reviewDigest('broadcast_send', { ...f });

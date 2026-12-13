@@ -410,6 +410,9 @@ GRANT SELECT ON v_subscriber_counts, v_broadcast_stats, v_file_recipients, v_con
 -- adjacent timestamps, which are not this feature's business (`tenant_member_read` above is what
 -- scopes WHICH rows; this is what limits WHICH columns of the rows it does allow).
 GRANT SELECT (id, display_name, email) ON users TO swenlly_app;
+-- 0325 (P2-4a): the send job re-checks that the tenant's owner is still active. One column, still behind
+-- the tenant_member_read policy (current tenant's members only); no broader grant.
+GRANT SELECT (status) ON users TO swenlly_app;
 
 -- ---- swenlly_system: pre-tenant-resolution ingest, the queue, and dashboard auth. -------------
 -- The list below IS the blast radius of a bug in the pre-resolution path. Note what is absent:

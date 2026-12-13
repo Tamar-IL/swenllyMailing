@@ -58,3 +58,32 @@ export async function hasChoosableGroups(tx: Tx, tenantId: string): Promise<bool
     [tenantId]);
   return (r.rowCount ?? 0) > 0;
 }
+
+export type SendTimeRefusal = 'owner_inactive' | 'audience_unchosen' | 'audience_group_unusable' | 'audience_empty';
+
+/**
+ * P2-4a, the trust rule at every entrance: what the schedule gate checked is checked AGAIN when the
+ * send job runs, because the world moves between the click and the send (a group archived, the owner
+ * disabled, a group created after a legacy "everyone" broadcast was scheduled). `null` = go.
+ *
+ * The owner's status is read through the one-column grant on `users.status` (still behind the
+ * current-tenant membership policy). The group checks apply until the list is materialised: after
+ * that the recipients are fixed rows, and a later archive does not rewrite who was already chosen.
+ */
+export async function sendTimeRefusal(
+  tx: Tx, input: { tenantId: string; audienceKind: AudienceKind | null; audienceGroupId: string | null; isSelfTest: boolean; materialized: boolean; at: Date },
+  countSendable: (tx: Tx, tenantId: string, at: Date, groupId: string | null) => Promise<number>,
+): Promise<SendTimeRefusal | null> {
+  const owner = await tx.query(
+    `SELECT 1 FROM tenant_members m JOIN users u ON u.id = m.user_id
+      WHERE m.tenant_id = $1 AND m.role = 'owner' AND u.status = 'active' LIMIT 1`, [input.tenantId]);
+  if ((owner.rowCount ?? 0) === 0) return 'owner_inactive';
+  if (input.isSelfTest) return null;
+  if (input.audienceKind === null && await hasChoosableGroups(tx, input.tenantId)) return 'audience_unchosen';
+  if (input.audienceKind === 'group' && !input.materialized) {
+    try { await resolveAudience(tx, input.tenantId, 'group', input.audienceGroupId); }
+    catch { return 'audience_group_unusable'; }
+    if (await countSendable(tx, input.tenantId, input.at, input.audienceGroupId) === 0) return 'audience_empty';
+  }
+  return null;
+}

@@ -39,9 +39,10 @@ import {
 import { audit } from '../../domain/audit/log.ts';
 import { raiseAnomaly } from '../../domain/audit/anomalies.ts';
 import { findTenantById, type TenantRow } from '../../domain/tenant/resolveAddress.ts';
+import { sendTimeRefusal } from '../../domain/broadcast/audience.ts';
 import { findBroadcast, type BroadcastRow, type ComposeConfig } from '../../domain/broadcast/compose.ts';
 import {
-  claimNextRecipient, countRemaining, failExhaustedRecipients, materializeRecipients,
+  claimNextRecipient, countRemaining, countSendable, failExhaustedRecipients, materializeRecipients,
   skipInactiveRecipients, skipSuppressedRecipients,
 } from '../../domain/broadcast/materialize.ts';
 import { currentWindow, planPace } from '../../domain/broadcast/pace.ts';
@@ -100,6 +101,21 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
       const broadcast = await findBroadcast(tx, tenantId, payload.broadcastId);
       if (!broadcast) return null;
       if (['cancelled', 'sent', 'paused', 'failed'].includes(broadcast.status)) return { broadcast, go: false };
+      // P2-4a: the gate's audience and owner checks, again, at send time. A refusal PAUSES the
+      // broadcast (nothing is sent, the owner can cancel it) and is audited; it never guesses.
+      const refusal = await sendTimeRefusal(tx, {
+        tenantId, audienceKind: broadcast.audienceKind, audienceGroupId: broadcast.audienceGroupId,
+        isSelfTest: broadcast.isSelfTest, materialized: broadcast.materializedAt !== null, at,
+      }, countSendable);
+      if (refusal) {
+        await tx.query(
+          `UPDATE broadcasts SET status = 'paused', next_window_at = NULL WHERE tenant_id = $1 AND id = $2`, [tenantId, broadcast.id]);
+        await audit(tx, {
+          tenantId, action: 'broadcast.send_refused', decision: 'denied', actorType: 'system', broadcastId: broadcast.id,
+          at, detail: { reason: refusal, step: 'send_time' },
+        });
+        return { broadcast, go: false, refusal };
+      }
       return { broadcast, go: true };
     });
     if (!start) throw new Error(`send_broadcast: broadcast ${payload.broadcastId} no longer exists`);

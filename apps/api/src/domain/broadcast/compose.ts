@@ -79,7 +79,9 @@ const COLUMNS = `id, tenant_id, subject, body_text, body_html, status::text AS s
   has_advertising_label, has_sender_identification, has_optout_instructions,
   is_self_test, materialized_at, scheduled_at, started_at, completed_at, recipient_count,
   daily_cap, next_window_at, estimated_completion_at, cancelled_at, failure_reason,
-  audience_kind::text AS audience_kind, audience_group_id, content_version, send_locked_at, from_template_id`;
+  audience_kind::text AS audience_kind, audience_group_id, content_version, send_locked_at, from_template_id,
+  (SELECT g.membership_version::text FROM groups g
+    WHERE g.tenant_id = broadcasts.tenant_id AND g.id = broadcasts.audience_group_id) AS audience_membership_version`;
 
 type RawBroadcast = {
   id: string; tenant_id: string; subject: string; body_text: string; body_html: string | null;
@@ -91,6 +93,7 @@ type RawBroadcast = {
   cancelled_at: Date | null; failure_reason: string | null;
   audience_kind: string | null; audience_group_id: string | null; content_version: number;
   send_locked_at: Date | null; from_template_id: string | null;
+  audience_membership_version: string | null;
 };
 
 const toBroadcast = (r: RawBroadcast): BroadcastRow => ({
@@ -114,6 +117,7 @@ const toBroadcast = (r: RawBroadcast): BroadcastRow => ({
     id: r.id, contentVersion: r.content_version, subject: r.subject, bodyText: r.body_text,
     bodyHtml: r.body_html, audienceKind: r.audience_kind as BroadcastRow['audienceKind'],
     audienceGroupId: r.audience_group_id,
+    audienceMembershipVersion: r.audience_membership_version === null ? null : Number(r.audience_membership_version),
   }),
 });
 

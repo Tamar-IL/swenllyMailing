@@ -48,9 +48,32 @@ const toView = (r: Raw): TestSendView => ({
 
 const COLUMNS = `id, source_kind::text AS source_kind, requested_at, sent_at, failed_at, failure_code, confirmed_at`;
 
-export async function getTestSend(tx: Tx, tenantId: string, id: string): Promise<TestSendView | null> {
+export async function getTestSend(tx: Tx, tenantId: string, id: string, at: Date): Promise<TestSendView | null> {
   const r = await tx.query<Raw>(`SELECT ${COLUMNS} FROM test_sends WHERE tenant_id = $1 AND id = $2`, [tenantId, id]);
-  return r.rows[0] ? toView(r.rows[0]) : null;
+  const row = r.rows[0];
+  if (!row) return null;
+  // P2-4c: a job the lease reaper retired to `dead` never ran its last attempt, so nothing settled the row.
+  // Settle it here, on the caller's clock, so an unsent test never reads `queued` for ever.
+  if (row.sent_at === null && row.failed_at === null) {
+    const dead = await tx.query(
+      `SELECT 1 FROM jobs WHERE tenant_id = $1 AND idempotency_key = $2 AND state = 'dead'`, [tenantId, `send_owner_test:${id}`]);
+    if ((dead.rowCount ?? 0) > 0) {
+      await settleTestSendFailed(tx, tenantId, id, 'retries_exhausted', at);
+      const again = await tx.query<Raw>(`SELECT ${COLUMNS} FROM test_sends WHERE tenant_id = $1 AND id = $2`, [tenantId, id]);
+      return toView(again.rows[0]!);
+    }
+  }
+  return toView(row);
+}
+
+/** End an unsent test as `failed` with a fixed code (never provider text). A no-op once settled. */
+export async function settleTestSendFailed(tx: Tx, tenantId: string, id: string, code: string, at: Date): Promise<void> {
+  const r = await tx.query(
+    `UPDATE test_sends SET failed_at = $3, failure_code = $4 WHERE tenant_id = $1 AND id = $2 AND sent_at IS NULL AND failed_at IS NULL`,
+    [tenantId, id, at, code]);
+  if ((r.rowCount ?? 0) === 0) return;
+  await audit(tx, { tenantId, action: 'testsend.failed', decision: 'denied', actorType: 'system',
+    subjectType: 'test_send', subjectId: id, at, detail: { code } });
 }
 
 /**

@@ -852,7 +852,8 @@ Composer header gains `[שמירה כתבנית]` (secondary). Dialog:
 שמירה כתבנית
 שם התבנית  [ ____________ ]
 הנושא והתוכן הנוכחיים יישמרו כתבנית. החתימה ושורת ההסרה לא נשמרות — הן תמיד מתווספות אוטומטית.
-{if file block present}  בלוק הקובץ לא נשמר בתבנית (decision: a template never carries a file block; **[ARCH]** align `20 §4`). אפשר להוסיף אותו בכל דיוור.
+{if file block present}  בלוק הקובץ לא נשמר בתבנית. אפשר להוסיף אותו בכל דיוור.
+  (Decision P2-2: a template never carries a file block. The API REFUSES a body with one (`400 template_has_file_block`, with the block count), so the frontend removes the blocks BEFORE saving and shows this notice naming what was removed. Nothing is ever dropped silently, by the client or the server.)
                                 [ ביטול ]  [ שמירה ]
 ```
 **Lint-gated at save (PRD):** the full lint runs. Blocking item → save refused:
@@ -895,7 +896,7 @@ Lint feedback: unchanged lint bar (11 §2.4 Pane C); in template mode its severi
   ```
   - `הגיע` → ✔ and completes setup step ④: it **stores** `test_confirmed_at`, through an owner-only route (the assistant cannot call it and a typed `הגיע` is ignored). We cannot know delivery — no tracking pixels, by design — so the owner's click is the evidence. A sent test that sat in spam is therefore never shown as ✔ until the owner says it arrived (§13 F4).
   - `לא הגיע` → `בדקו את תיקיית הספאם ואת הכתובת. אם אין — [שליחה שוב]. אם גם זה לא עוזר: הכתובת לא אומתה? [הכתובות שלי]`
-- **States:** unverified address → button disabled with `כדי לשלוח בדיקה, אמתו קודם את הכתובת שלכם.  [שליחת קוד אימות]` · rate limit (5 per hour **and** 20 per day, as in `20`) → `שלחתם כמה בדיקות. אפשר שוב בעוד {n} דקות.` / day limit: `הגעתם למספר הבדיקות להיום. אפשר שוב מחר.` · send failed → `מייל הבדיקה לא נשלח. לא יצא כלום.  [נסו שוב]` · empty content → `אין מה לשלוח — כתבו קודם את התוכן.`
+- **States:** unverified address → button disabled with `כדי לשלוח בדיקה, אמתו קודם את הכתובת שלכם.  [שליחת קוד אימות]` · rate limit (5 per hour **and** 10 per day, decision R3, as in `20`) → `שלחתם כמה בדיקות. אפשר שוב בעוד {n} דקות.` / day limit: `הגעתם למספר הבדיקות להיום. אפשר שוב מחר.` · send failed → `מייל הבדיקה לא נשלח. לא יצא כלום.  [נסו שוב]` · empty content → `אין מה לשלוח — כתבו קודם את התוכן.`
 - Setup step ④ with no template: the test sends a built-in neutral text (`זהו מייל בדיקה מ-Swenlly. כך ייראה דיוור שלכם: השם שלכם כשולח, ובתחתית — שורת ההסרה.`) so the owner still sees *their sender name and footer*, which is the real thing being verified.
 
 ---
@@ -1099,7 +1100,7 @@ All fixed UI copy in this document and the 7 `[new copy]` strings in `23` need a
 - **N3** `כתובת אחת` is the one-row import dialog with the four-option basis enum and no verbal option; the e2e check is named (§5.2A). `11 §2.2` already carries the superseded note.
 - **N5** `20 §5` quoted verbatim in §3; §2.3 reduced to copy. Withdrawn from my round-1 text: step ④ not skippable, step ① skippable only in some cases.
 - **N6** Held-list retention copy (`{ready_expires_at}`, 30 days), owner purge notice, `פג תוקף` on step ①, and the operator alert for waiting trial lists (§2.3, §7.7). The round-1 open question is closed.
-- **N13** The assistant cannot rename groups (UX is the stricter side; arch to drop the tool and grant). **N14** test sends 5/hour and 20/day. **N15** neutral reason for any decline or platform block, no cross-tenant oracle (§7.3). **N17** reserved words matched as whole words; flagged at review (§8.3). **N18** revert button dropped. **N9** UX: the 409 carries the turn id; orphaned turns clear themselves (§4.5). **M6 drift** the explicit-audience rule counts owner-saved groups only (§8.5).
+- **N13** The assistant cannot rename groups (UX is the stricter side; arch to drop the tool and grant). **N14** test sends 5/hour and 10/day (corrected from 20 by decision R3). **N15** neutral reason for any decline or platform block, no cross-tenant oracle (§7.3). **N17** reserved words matched as whole words; flagged at review (§8.3). **N18** revert button dropped. **N9** UX: the 409 carries the turn id; orphaned turns clear themselves (§4.5). **M6 drift** the explicit-audience rule counts owner-saved groups only (§8.5).
 - N4, N7, N8, N10, N11, N12, N16, N19 (system side), N20 are architecture or test items: no UX change beyond the above; no disagreement.
 
 ## 18. Provider change changelog (founder decision F-E: OpenAI; binding wording in `22` addendum B.3)

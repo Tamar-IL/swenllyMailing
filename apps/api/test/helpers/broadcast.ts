@@ -61,6 +61,16 @@ export async function configureSender(
     },
     actorUserId: FIXTURE_ACTOR_USER_ID, actorEmail: FIXTURE_ACTOR_EMAIL,
   }, TEST_MAIL_DOMAIN, new Date()));
+  // P2-4a: the send job refuses a tenant with no ACTIVE owner. Provisioning always creates one; a fixture that
+  // never signed anyone in gets a fixture owner here, unless the test already made (or disabled) its own.
+  await db.withSystem(async (tx) => {
+    const has = await tx.query(`SELECT 1 FROM tenant_members WHERE tenant_id = $1 AND role = 'owner'`, [tenantId]);
+    if ((has.rowCount ?? 0) > 0) return;
+    const u = await tx.query<{ id: string }>(
+      `INSERT INTO users (email, password_hash, display_name) VALUES ($1::citext, 'fixture', 'fixture owner') RETURNING id`,
+      [`fixture-owner-${tenantId}@fixture.example`]);
+    await tx.query(`INSERT INTO tenant_members (tenant_id, user_id, role) VALUES ($1,$2,'owner')`, [tenantId, u.rows[0]!.id]);
+  });
   assert.ok(result.ok,
     `configureSender: patchSettings rejected the fixture's own settings: ${
       result.ok ? '' : JSON.stringify(result.errors)}`);

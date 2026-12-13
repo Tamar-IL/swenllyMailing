@@ -115,11 +115,14 @@ export type ResourceKind =
  *  - `'digest'`: the handler reads the digest the screen echoed with `requireDigest()` and the
  *    domain recomputes it inside the committing transaction, after the row lock (409 on mismatch).
  *    `test/arch/review.test.ts` fails the build when a `digest` handler does not call `requireDigest`.
+ *  - `{ digestInDomain: fn }`: the digest is compared inside the domain function `fn` (the import routes, which
+ *    answer a missing or stale digest as 409 `review_changed`, a contract older than this field); the arch test
+ *    checks the handler calls `fn(` and that `fn`'s body recomputes a digest.
  *  - `{ none: why }`: no review preceded this call (cancel, delete, an owner editing their own text,
  *    a read-only preview). A `none` on a route that names a broadcast, template, group or import
  *    must also be on `http/reviewNone.allowlist.ts`.
  */
-export type ReviewPolicy = 'digest' | { none: string };
+export type ReviewPolicy = 'digest' | { none: string } | { digestInDomain: string };
 
 export type DashboardRoute = {
   method: 'GET' | 'POST' | 'PATCH' | 'DELETE';

@@ -13,6 +13,7 @@ const CONTROLS = /[\u0001-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 
 export type DecodedText = { text: string; encoding: 'utf-8' | 'utf-16le' | 'utf-16be' | 'windows-1255' };
 
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const BIDI_AND_INVISIBLE = /[​-‏‪-‮⁦-⁩﻿]/g;
 
 export function stripBidi(s: string): string { return s.replace(BIDI_AND_INVISIBLE, ''); }
@@ -29,6 +30,15 @@ export function decodeBytes(buf: Uint8Array): DecodedText {
     try { raw = new TextDecoder('utf-8', { fatal: true }).decode(buf); encoding = 'utf-8'; }
     catch { raw = new TextDecoder('windows-1255').decode(buf); encoding = 'windows-1255'; }
   }
+  return { text: normaliseText(raw), encoding };
+}
+
+/**
+ * The ONE text rule for every import source (CSV bytes, XLSX cells): NUL refused, controls and bidi
+ * stripped, NFC, and a lone UTF-16 surrogate (an XLSX `_xD800_` escape can make one; jsonb refuses it)
+ * becomes U+FFFD so it can never fail an insert.
+ */
+export function normaliseText(raw: string): string {
   if (raw.includes('\u0000')) throw new NulInTextError();
-  return { text: stripBidi(raw).replace(CONTROLS, '').normalize('NFC'), encoding };
+  return stripBidi(raw).replace(CONTROLS, '').normalize('NFC').replace(LONE_SURROGATE, '\uFFFD');
 }

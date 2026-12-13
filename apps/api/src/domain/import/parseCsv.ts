@@ -10,16 +10,12 @@
  * Cells are plain strings, never evaluated.
  */
 import { Readable } from 'node:stream';
-import { Worker } from 'node:worker_threads';
 import { parse } from 'csv-parse';
 
-export type ParseLimits = { maxRows: number; maxColumns: number; maxCellChars: number };
-export type ParsedTable = { headers: string[]; rows: string[][]; delimiter: ',' | ';' | '\t'; headerless: boolean };
-export type ParseErrorCode = 'malformed_csv' | 'too_many_rows' | 'too_many_columns' | 'cell_too_large' | 'empty_file' | 'parse_timeout';
-export class ImportParseError extends Error {
-  readonly code: ParseErrorCode;
-  constructor(code: ParseErrorCode) { super(code); this.code = code; }
-}
+import { ImportParseError, tableFromRecords, type ParsedTable, type ParseErrorCode, type ParseLimits } from './parseTypes.ts';
+import { runParseWorker } from './parseIsolated.ts';
+export { ImportParseError };
+export type { ParsedTable, ParseErrorCode, ParseLimits };
 
 /** The most common delimiter on the first line, counting only delimiters OUTSIDE quotes. */
 export function sniffDelimiter(text: string): ',' | ';' | '\t' {
@@ -33,9 +29,6 @@ export function sniffDelimiter(text: string): ',' | ';' | '\t' {
   }
   return (Object.entries(c).sort((a, b) => b[1] - a[1])[0]![0]) as ',' | ';' | '\t';
 }
-
-const LOOKS_LIKE_ADDRESS = /^[^\s@,;"]+@[^\s@,;"]+\.[^\s@,;"]+$/;
-const columnLetter = (i: number): string => String.fromCharCode(65 + (i % 26)).repeat(Math.floor(i / 26) + 1);
 
 export async function parseCsvText(text: string, limits: ParseLimits): Promise<ParsedTable> {
   if (text.trim().length === 0) throw new ImportParseError('empty_file');
@@ -58,31 +51,10 @@ export async function parseCsvText(text: string, limits: ParseLimits): Promise<P
     throw new ImportParseError('malformed_csv');
   }
   if (records.length === 0) throw new ImportParseError('empty_file');
-  const first = records[0]!;
-  // A file with no header row: its first line is an address. Keep it as DATA, never as the title.
-  if (first.some((c) => LOOKS_LIKE_ADDRESS.test(c.trim()))) {
-    if (records.length > limits.maxRows) throw new ImportParseError('too_many_rows');
-    const width = Math.max(...records.map((r) => r.length));
-    const headers = width === 1 ? ['email'] : Array.from({ length: width }, (_, i) => columnLetter(i));
-    return { headers, rows: records, delimiter, headerless: true };
-  }
-  const [headers, ...rows] = records as [string[], ...string[][]];
-  return { headers: headers.map((h) => h.trim()), rows, delimiter, headerless: false };
+  return tableFromRecords(records, limits, delimiter);
 }
 
 /** Run `parseCsvText` in a worker thread: memory-capped, killed at the deadline. */
 export function parseCsvIsolated(text: string, limits: ParseLimits, timeoutMs: number): Promise<ParsedTable> {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./parseCsv.worker.ts', import.meta.url), {
-      workerData: { text, limits },
-      resourceLimits: { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 32 },
-    });
-    let settled = false;
-    const done = (fn: () => void) => { if (settled) return; settled = true; clearTimeout(timer); void worker.terminate(); fn(); };
-    const timer = setTimeout(() => done(() => reject(new ImportParseError('parse_timeout'))), timeoutMs);
-    worker.once('message', (m: { ok: true; table: ParsedTable } | { ok: false; code: ParseErrorCode }) =>
-      done(() => (m.ok ? resolve(m.table) : reject(new ImportParseError(m.code)))));
-    worker.once('error', () => done(() => reject(new ImportParseError('malformed_csv'))));   // incl. out-of-memory
-    worker.once('exit', () => done(() => reject(new ImportParseError('malformed_csv'))));
-  });
+  return runParseWorker(new URL('./parseCsv.worker.ts', import.meta.url), { text, limits }, timeoutMs);
 }

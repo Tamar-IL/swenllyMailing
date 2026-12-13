@@ -12,7 +12,7 @@
  * honoured, and a changed count re-opens the review: 409 review_changed).
  */
 import type { Tx } from '../../db/pool.ts';
-import { hmacAll, type ContactHmacRing } from '../../lib/contactHmac.ts';
+import { byteaArrayLiteral, hmacAll, type ContactHmacRing } from '../../lib/contactHmac.ts';
 import { isPlatformDomainAddress } from '../subscribe/subscribe.ts';
 import { cleanName, normaliseEmail } from './normalise.ts';
 
@@ -107,7 +107,7 @@ async function lookupHmacs(
   if (emails.length === 0) return out;
   const byHex = new Map<string, string>();
   for (const e of emails) for (const h of hmacAll(ring, e)) byHex.set(h.hmac.toString('hex'), e);
-  const all = [...byHex.keys()].map((hex) => Buffer.from(hex, 'hex'));
+  const all = byteaArrayLiteral([...byHex.keys()].map((hex) => Buffer.from(hex, 'hex')));
   const r = which === 'contact_attempts'
     ? await tx.query<{ h: Buffer }>(
         `SELECT email_hmac AS h FROM contact_attempts WHERE tenant_id = $1 AND email_hmac = ANY($2::bytea[])`, [tenantId, all])

@@ -41,3 +41,12 @@ export function hmacAll(ring: ContactHmacRing, address: string): ContactHmac[] {
 export function missingKeyIds(ring: ContactHmacRing, inUse: readonly string[]): string[] {
   return inUse.filter((id) => !(id in ring.keys));
 }
+
+/**
+ * A Postgres `bytea[]` LITERAL for `$n::bytea[]`. node-postgres does not serialise an array of
+ * Buffers into a bytea[] reliably (it produced "number of array dimensions" errors), so the array is
+ * sent as text: each element is `"\\x<hex>"` (the backslash is doubled inside the array literal).
+ */
+export function byteaArrayLiteral(values: readonly Buffer[]): string {
+  return `{${values.map((v) => `"\\\\x${v.toString('hex')}"`).join(',')}}`;
+}

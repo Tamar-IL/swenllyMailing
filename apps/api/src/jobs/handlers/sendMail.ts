@@ -20,7 +20,7 @@ import { ALLOWED_TO_IMPORTED_UNCONFIRMED, buildOutbound, type SendMailPayload } 
 import { isImportedUnconfirmed } from '../../domain/import/batches.ts';
 import { assertTemplateRules } from '../../domain/mail/templates.ts';
 import type { Queue } from '../queue.ts';
-import { hmacAll, type ContactHmacRing } from '../../lib/contactHmac.ts';
+import { byteaArrayLiteral, hmacAll, type ContactHmacRing } from '../../lib/contactHmac.ts';
 import { bumpAndEvaluate, type HaltContext } from '../../domain/import/batches.ts';
 import type { BreakerThresholds } from '../../domain/import/breaker.ts';
 
@@ -53,7 +53,7 @@ async function inviteSkipReason(deps: { db: Db }, imp: ImportSendDeps, payload: 
     if ((sup.rowCount ?? 0) > 0) return 'suppressed';
     const blocked = await tx.query<{ blocked: boolean }>(
       `SELECT is_import_blocked($1::bytea[]) AS blocked`,
-      hmacAll(imp.hmac, payload.to).map((h) => h.hmac));
+      [byteaArrayLiteral(hmacAll(imp.hmac, payload.to).map((h) => h.hmac))]);
     return blocked.rows[0]?.blocked ? 'platform_blocked' : null;
   });
   return reason;

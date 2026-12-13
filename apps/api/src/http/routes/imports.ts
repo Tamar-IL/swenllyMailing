@@ -15,7 +15,7 @@ import { boundaryOf, parseMultipart } from '../../lib/multipart.ts';
 import { CONSENT_BASES, ATTESTATION_TEXT_HE, ATTESTATION_VERSION } from '../../domain/import/attestation.ts';
 import {
   ImportError, batchView, cancelBatch, createFromBytes, listRows, loadBatch, manualAdd, manualPreview,
-  markReady, pasteToCsv, saveMapping, startCommit,
+  markReady, saveMapping, startCommit,
 } from '../../domain/import/service.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -72,7 +72,7 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
       const source = ctx.body['source'] === 'chat_paste' ? 'chat_paste' : 'paste_card';
       return guarded(() => ctx.tenant(async (tx) => batchView(
         await createFromBytes(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id,
-          source, filename: null, bytes: Buffer.from(pasteToCsv(text), 'utf8') }), ctx.deps.imports)));
+          source, filename: null, bytes: Buffer.from(text, 'utf8') }), ctx.deps.imports)));
     },
   },
   {

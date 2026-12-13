@@ -30,6 +30,7 @@ import { api, signIn, type Session } from '../helpers/dashboard.ts';
 import { API_ROUTES } from '../../src/http/routes.manifest.ts';
 import type { DashboardRoute, ResourceKind } from '../../src/http/kernel.ts';
 import { token } from '../helpers/db.ts';
+import { configureSender } from '../helpers/broadcast.ts';
 import { listQuarantine } from '../../src/domain/dashboard/inbound.ts';
 
 /** Rows of every kind a route can name, all belonging to ONE tenant. */
@@ -99,7 +100,24 @@ async function seedResources(
       `INSERT INTO import_batches (tenant_id, source, status, row_count, headers, staged_expires_at)
        VALUES ($1,'file_csv','staged',0,'["email"]'::jsonb, now() + interval '72 hours') RETURNING id`, [tenant.id]);
 
+    // FT-2 Phase 2: a group, a template and a SENT test send, so the new routes have real rows of B's.
+    const grp = await tx.query<{ id: string }>(
+      `INSERT INTO groups (tenant_id, name, name_origin, owner_saved_at, created_at)
+       VALUES ($1,$2,'owner_typed', now(), now()) RETURNING id`, [tenant.id, `לקוחות ${tenant.slug}`]);
+    await tx.query(`INSERT INTO group_members (tenant_id, group_id, subscriber_id, source, added_at) VALUES ($1,$2,$3,'manual', now())`,
+      [tenant.id, grp.rows[0]!.id, subscriberId]);
+    const tpl = await tx.query<{ id: string }>(
+      `INSERT INTO templates (tenant_id, name, subject, body_text, created_by_actor, owner_saved_at, created_at, updated_at)
+       VALUES ($1,$2,'שעות פתיחה חדשות',$3,'user', now(), now(), now()) RETURNING id`,
+      [tenant.id, `תבנית ${tenant.slug}`, 'שלום,\n\nהשבוע פתחנו את החנות בשעות חדשות: ראשון עד חמישי, 9:00 עד 19:00.\nנשמח לראותכם.']);
+    const ts = await tx.query<{ id: string }>(
+      `INSERT INTO test_sends (tenant_id, source_kind, source_id, requested_at, sent_at)
+       VALUES ($1,'neutral',NULL, now(), now()) RETURNING id`, [tenant.id]);
+
     return {
+      group: grp.rows[0]!.id,
+      template: tpl.rows[0]!.id,
+      test_send: ts.rows[0]!.id,
       import: imp.rows[0]!.id,
       subscriber: subscriberId,
       broadcast: bc.rows[0]!.id,
@@ -174,6 +192,8 @@ describe('AC-D2: a customer sees only their own tenant', () => {
       quarantine: await seedQuarantine(t, yeshiva, 'release'),
       quarantine_dismiss: await seedQuarantine(t, yeshiva, 'dismiss'),
     };
+    // A template save lints with the real footer, so the sender identity must exist (as for any owner).
+    await configureSender(t.db, shop.id); await configureSender(t.db, yeshiva.id);
     shopSession = await signIn(t, shop);
     // A second owner exists on the other tenant; its rows must stay invisible to shop.
     await signIn(t, yeshiva);

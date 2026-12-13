@@ -68,7 +68,7 @@ export const TEMPLATE_ROUTES: readonly DashboardRoute[] = [
       const id = idParam(ctx, 'template');
       if (!(await ctx.tenant((tx) => getTemplate(tx, ctx.principal.tenantId, id)))) throw notFound('template');
       const contentDigest = requireDigest(ctx.body);
-      const t = await withRefusals(ctx, (tx) => saveTemplate(tx, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, id, contentDigest, at: ctx.now }));
+      const t = await withRefusals(ctx, async (tx) => saveTemplate(tx, { tenant: await tenantOr404(ctx, tx), config: ctx.deps.compose, userId: ctx.principal.user.id, id, contentDigest, at: ctx.now }));
       if (!t) throw notFound('template');
       return { template: t };
     },

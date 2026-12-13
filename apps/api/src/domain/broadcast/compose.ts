@@ -528,7 +528,10 @@ export async function scheduleSend(
   const sendAt = new Date(at.getTime() + (input.immediate ? 0 : config.cancelWindowSeconds * 1000));
 
   const updated = await tx.query<RawBroadcast>(
-    `UPDATE broadcasts SET status = 'scheduled', scheduled_at = $3, send_locked_at = NULL
+    `UPDATE broadcasts SET status = 'scheduled', scheduled_at = $3, send_locked_at = NULL,
+            -- M-1: the membership version the owner scheduled against; the send job compares it before materialising.
+            scheduled_membership_version = (SELECT g.membership_version FROM groups g
+                                             WHERE g.tenant_id = broadcasts.tenant_id AND g.id = broadcasts.audience_group_id)
       WHERE tenant_id = $1 AND id = $2 AND status = 'draft'
       RETURNING ${COLUMNS}`,
     [tenant.id, broadcast.id, sendAt]);

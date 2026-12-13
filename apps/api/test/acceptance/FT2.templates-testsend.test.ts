@@ -90,6 +90,36 @@ describe('FT-2 templates and owner test send', () => {
       assert.equal(p.body.template.contentVersion, v1 + 1);
     });
 
+    it('L-5: an invisible character or a full-width brace cannot hide a file block', async () => {
+      assert.equal((await mkTpl({ bodyText: 'שלום {{sw\u200Benlly: file 1}}' })).body.error, 'template_has_file_block');
+      assert.equal((await mkTpl({ bodyText: 'שלום ｛｛swenlly: file 1｝｝' })).body.error, 'template_has_file_block');
+      assert.equal((await mkTpl({ subject: 'x\uFEFF{{swenlly:a}}' })).body.error, 'template_has_file_block');
+    });
+
+    it('M-3: saving an assistant template re-checks its content; a bad one stays unsaved', async () => {
+      const id = (await t.db.withTenant(shop.id, (tx) => tx.query<{ id: string }>(
+        `INSERT INTO templates (tenant_id, name, subject, body_text, created_by_actor, owner_saved_at, created_at, updated_at)
+         VALUES ($1,'הצעה רעה','s','שלום, להסרה מהרשימה השיבו','assistant',NULL,$2,$2) RETURNING id`, [shop.id, clock.now()]))).rows[0]!.id;
+      const g = await api<{ template: Tpl }>(t, s, 'GET', `/api/templates/${id}`);
+      const r = await api<Err>(t, s, 'POST', `/api/templates/${id}/save`, { contentDigest: g.body.template.contentDigest });
+      assert.equal(r.status, 400);
+      assert.equal(r.body.error, 'template_has_optout');
+      const row = (await t.db.withTenant(shop.id, (tx) => tx.query<{ o: Date | null }>(`SELECT owner_saved_at AS o FROM templates WHERE id=$1`, [id]))).rows[0]!;
+      assert.equal(row.o, null);
+    });
+
+    it('L-6: refusal audit rows are throttled to one per tenant and reason per minute, on the injected clock', async () => {
+      const count = async () => Number((await t.db.withTenant(shop.id, (tx) => tx.query<{ n: string }>(
+        `SELECT count(*)::text AS n FROM audit_log WHERE action='template.refused' AND detail->>'reason'='template_has_file_block'`))).rows[0]!.n);
+      await clock.advance(61_000); // earlier tests in this file already refused the same reason
+      const base = await count();
+      for (let i = 0; i < 5; i++) assert.equal((await mkTpl({ bodyText: 'x {{swenlly: f}}' })).status, 400);
+      assert.equal(await count(), base + 1, 'five identical refusals in a minute write one row');
+      await clock.advance(61_000);
+      await mkTpl({ bodyText: 'x {{swenlly: f}}' });
+      assert.equal(await count(), base + 2, 'a minute later the next refusal is recorded');
+    });
+
     it('tenant isolation: another tenant gets 404 on every template route', async () => {
       const r = await mkTpl();
       const id = r.body.template.id;

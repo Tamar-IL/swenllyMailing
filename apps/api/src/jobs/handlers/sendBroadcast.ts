@@ -104,7 +104,7 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
       // P2-4a: the gate's audience and owner checks, again, at send time. A refusal PAUSES the
       // broadcast (nothing is sent, the owner can cancel it) and is audited; it never guesses.
       const refusal = await sendTimeRefusal(tx, {
-        tenantId, audienceKind: broadcast.audienceKind, audienceGroupId: broadcast.audienceGroupId,
+        tenantId, broadcastId: broadcast.id, audienceKind: broadcast.audienceKind, audienceGroupId: broadcast.audienceGroupId,
         isSelfTest: broadcast.isSelfTest, materialized: broadcast.materializedAt !== null, at,
       }, countSendable);
       if (refusal) {

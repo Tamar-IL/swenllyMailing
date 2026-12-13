@@ -14,7 +14,7 @@ import type { Tx } from '../../db/pool.ts';
 import { isUniqueViolation } from '../../db/pgErrors.ts';
 import { AppError } from '../../lib/errors.ts';
 import { digestMatches, groupMembershipDigest, groupSaveDigest, type GroupMembershipDigestFields } from '../../lib/reviewDigest.ts';
-import { audit } from '../audit/log.ts';
+import { audit, auditRefusalThrottled } from '../audit/log.ts';
 import { countSendable } from '../broadcast/materialize.ts';
 import { MAX_GROUPS_PER_TENANT, MAX_MEMBERSHIP_IDS, checkGroupName } from './groupsPure.ts';
 
@@ -151,7 +151,7 @@ export async function saveGroup(
   const row = locked.rows[0];
   if (!row) return null;
   if (!digestMatches(input.contentDigest, groupSaveDigest({ id: input.id, name: row.name }))) {
-    await audit(tx, { tenantId: input.tenantId, action: 'group.members_refused', decision: 'denied', actorType: 'user',
+    await auditRefusalThrottled(tx, { tenantId: input.tenantId, action: 'group.members_refused', decision: 'denied', actorType: 'user',
       actorUserId: input.userId, subjectType: 'group', subjectId: input.id, at: input.at, detail: { reason: 'content_changed', step: 'save' } });
     throw new GroupError(409, 'content_changed');
   }
@@ -290,7 +290,7 @@ export async function changeMembership(
   const r = await resolveMembership(tx, input.tenantId, input.groupId, input.add, input.remove);
   const digest = groupMembershipDigest({ groupId: input.groupId, add: r.add, remove: r.remove, effect: r.effect });
   if (!digestMatches(input.reviewDigest, digest)) {
-    await audit(tx, { tenantId: input.tenantId, action: 'group.members_refused', decision: 'denied', actorType: 'user',
+    await auditRefusalThrottled(tx, { tenantId: input.tenantId, action: 'group.members_refused', decision: 'denied', actorType: 'user',
       actorUserId: input.userId, subjectType: 'group', subjectId: input.groupId, at: input.at, detail: { reason: 'review_changed' } });
     return { ok: false };
   }

@@ -214,6 +214,23 @@ export async function audit(tx: Tx, entry: AuditEntry): Promise<void> {
   );
 }
 
+/**
+ * L-6: a `*.refused` row is written at most once per (tenant, action, reason) per minute, so a client that
+ * hammers a refused route cannot fill the audit log. ONE CLOCK: the window is measured from `entry.at`
+ * (the caller's injected clock), both for the cutoff and for the stored `occurred_at`.
+ */
+export const REFUSAL_THROTTLE_MS = 60_000;
+export async function auditRefusalThrottled(tx: Tx, entry: AuditEntry & { at: Date; detail: { reason: string } }): Promise<boolean> {
+  const since = new Date(entry.at.getTime() - REFUSAL_THROTTLE_MS);
+  const seen = await tx.query(
+    `SELECT 1 FROM audit_log WHERE tenant_id = $1 AND action = $2 AND detail->>'reason' = $3
+        AND occurred_at > $4 AND occurred_at <= $5 LIMIT 1`,
+    [entry.tenantId, entry.action, entry.detail.reason, since, entry.at]);
+  if ((seen.rowCount ?? 0) > 0) return false;
+  await audit(tx, entry);
+  return true;
+}
+
 /** Read the audit trail for one subscriber. Used by the D6 "send the clarification once" rule. */
 export async function countAudit(
   tx: Tx,

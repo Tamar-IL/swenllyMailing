@@ -397,7 +397,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'POST', url: '/api/broadcasts', auth: 'session',
     review: { none: 'creates a new draft the owner is typing; nothing is sent' },
-    handler: (ctx) => ctx.tenant(async (tx) => {
+    handler: (ctx) => { requireOwner(ctx); return ctx.tenant(async (tx) => {
       const tenant = await findTenantById(tx, ctx.principal.tenantId);
       if (!tenant) throw notFound('tenant');
       const bodyText = str(ctx.body['bodyText']) ?? '';
@@ -410,7 +410,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
           ...audienceFrom(ctx.body),
         });
       } catch (err) { return broadcastConflict(err); }
-    }),
+    }); },
   },
 
   /** UX §2.4: editing is a DRAFT-only operation; `updateDraft` itself enforces that. */
@@ -419,6 +419,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
     resourceParam: 'id', resource: 'broadcast',
     review: { none: 'the owner edits their own draft; the database bumps the version and drops lint, acknowledgement and lock' },
     handler: async (ctx) => {
+      requireOwner(ctx);
       const id = uuidParam(ctx, 'id', 'broadcast');
       return ctx.tenant(async (tx) => {
         const tenant = await findTenantById(tx, ctx.principal.tenantId);
@@ -466,6 +467,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
     resourceParam: 'id', resource: 'broadcast',
     review: 'digest', ownIdProbe: { body: { contentDigest: 'f'.repeat(64) }, expectStatus: 409 },
     handler: async (ctx) => {
+      requireOwner(ctx);
       const id = uuidParam(ctx, 'id', 'broadcast');
       // Existence first (a 404 for another tenant's id whatever the body), then the digest.
       if (!(await ctx.tenant((tx) => findBroadcast(tx, ctx.principal.tenantId, id)))) throw notFound('broadcast');
@@ -492,6 +494,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
     resourceParam: 'id', resource: 'broadcast',
     review: 'digest', ownIdProbe: { body: { contentDigest: 'f'.repeat(64) }, expectStatus: 409 },
     handler: async (ctx) => {
+      requireOwner(ctx);
       const id = uuidParam(ctx, 'id', 'broadcast');
       // B4: the owner commits exactly what the send modal rendered. The digest is REQUIRED (a missing
       // one is 400), and the domain recomputes it under the row lock (a stale one is 409, nothing sent).

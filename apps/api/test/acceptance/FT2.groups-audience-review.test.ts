@@ -157,8 +157,12 @@ describe('FT-2 groups, group audiences and review-bound commits', () => {
         ['POST', `/api/groups/${g.id}/save`, { contentDigest: 'f'.repeat(64) }], ['DELETE', `/api/groups/${g.id}`],
         ['POST', '/api/templates', { name: 'x', subject: 's', bodyText: BODY }],
         ['POST', '/api/test-sends', { source: 'neutral' }],
+        ['POST', '/api/broadcasts', { subject: 's', bodyText: BODY }], ['PATCH', `/api/broadcasts/${d.id}`, { subject: 'x' }],
+        ['POST', `/api/broadcasts/${d.id}/acknowledge-warnings`, { contentDigest: d.contentDigest }],
+        ['POST', `/api/broadcasts/${d.id}/schedule`, { contentDigest: d.contentDigest }],
         ['POST', `/api/broadcasts/${d.id}/send-lock`, { contentDigest: d.contentDigest }],
       ] as const;
+      assert.equal((await api<Err>(t, m, 'GET', '/api/test-sends/addresses')).status, 403, 'GET /test-sends/addresses');
       for (const [method, url, body] of cases) {
         const r = await api<Err>(t, m, method, url, body);
         assert.equal(r.status, 403, `${method} ${url}`);

@@ -59,7 +59,7 @@ export async function hasChoosableGroups(tx: Tx, tenantId: string): Promise<bool
   return (r.rowCount ?? 0) > 0;
 }
 
-export type SendTimeRefusal = 'owner_inactive' | 'audience_unchosen' | 'audience_group_unusable' | 'audience_empty';
+export type SendTimeRefusal = 'owner_inactive' | 'audience_changed' | 'audience_unchosen' | 'audience_group_unusable' | 'audience_empty';
 
 /**
  * P2-4a, the trust rule at every entrance: what the schedule gate checked is checked AGAIN when the
@@ -71,7 +71,7 @@ export type SendTimeRefusal = 'owner_inactive' | 'audience_unchosen' | 'audience
  * that the recipients are fixed rows, and a later archive does not rewrite who was already chosen.
  */
 export async function sendTimeRefusal(
-  tx: Tx, input: { tenantId: string; audienceKind: AudienceKind | null; audienceGroupId: string | null; isSelfTest: boolean; materialized: boolean; at: Date },
+  tx: Tx, input: { tenantId: string; broadcastId: string; audienceKind: AudienceKind | null; audienceGroupId: string | null; isSelfTest: boolean; materialized: boolean; at: Date },
   countSendable: (tx: Tx, tenantId: string, at: Date, groupId: string | null) => Promise<number>,
 ): Promise<SendTimeRefusal | null> {
   const owner = await tx.query(
@@ -83,6 +83,12 @@ export async function sendTimeRefusal(
   if (input.audienceKind === 'group' && !input.materialized) {
     try { await resolveAudience(tx, input.tenantId, 'group', input.audienceGroupId); }
     catch { return 'audience_group_unusable'; }
+    // M-1: the group changed after the owner scheduled this send. Group edits stay allowed; the send stops.
+    const v = await tx.query<{ changed: boolean }>(
+      `SELECT (b.scheduled_membership_version IS NOT NULL AND b.scheduled_membership_version <> g.membership_version) AS changed
+         FROM broadcasts b JOIN groups g ON g.tenant_id = b.tenant_id AND g.id = b.audience_group_id
+        WHERE b.tenant_id = $1 AND b.id = $2`, [input.tenantId, input.broadcastId]);
+    if (v.rows[0]?.changed) return 'audience_changed';
     if (await countSendable(tx, input.tenantId, input.at, input.audienceGroupId) === 0) return 'audience_empty';
   }
   return null;

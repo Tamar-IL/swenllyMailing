@@ -17,14 +17,14 @@ import { isUniqueViolation } from '../../db/pgErrors.ts';
 import { AppError } from '../../lib/errors.ts';
 import { digestMatches, templateSaveDigest } from '../../lib/reviewDigest.ts';
 import { NulInTextError, normaliseText } from '../import/decode.ts';
-import { audit } from '../audit/log.ts';
+import { audit, auditRefusalThrottled } from '../audit/log.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 import { broadcastSettings } from '../tenant/settings.ts';
 import { applyAdvertisingLabel, createDraft, footerFor, type BroadcastRow, type ComposeConfig } from '../broadcast/compose.ts';
 import { lintBroadcast, type LintFinding, type LintResult } from '../broadcast/filterLint.ts';
 import { resolveAudience, type AudienceInput } from '../broadcast/audience.ts';
 import {
-  TEMPLATE_BODY_MAX, TEMPLATE_NAME_MAX, TEMPLATE_SUBJECT_MAX, countFileBlocks, stripAdvertisingLabel,
+  TEMPLATE_BODY_MAX, TEMPLATE_NAME_MAX, normaliseForLint, TEMPLATE_SUBJECT_MAX, countFileBlocks, stripAdvertisingLabel,
   templateSurroundsConflict,
 } from './templatesPure.ts';
 
@@ -107,7 +107,9 @@ function cleanText(v: unknown, field: string, max: number, opts: { trim: boolean
 type Content = { name: string; subject: string; bodyText: string };
 
 /** Validate and lint. Returns the lint to store; throws a refusal otherwise. */
-function checkContent(tenant: TenantRow, config: ComposeConfig, c: Content): LintResult {
+function checkContent(tenant: TenantRow, config: ComposeConfig, raw: Content): LintResult {
+  // L-5: the checks read the invisible-stripped, NFKC form (the stored text stays the owner's own).
+  const c: Content = { name: raw.name, subject: normaliseForLint(raw.subject), bodyText: normaliseForLint(raw.bodyText) };
   const settings = broadcastSettings(tenant);
   const conflict = templateSurroundsConflict(c, { displayName: tenant.displayName, senderIdentification: settings.senderIdentification });
   if (conflict === 'template_has_file_block') {
@@ -201,21 +203,31 @@ export async function updateTemplate(
 
 /** Save an assistant draft (doc 20 section 4.1 `template_save`): the owner commits exactly the text they saw. */
 export async function saveTemplate(
-  tx: Tx, input: { tenantId: string; userId: string; id: string; contentDigest: string; at: Date },
+  tx: Tx, input: { tenant: TenantRow; config: ComposeConfig; userId: string; id: string; contentDigest: string; at: Date },
 ): Promise<TemplateView | null> {
-  const current = await getTemplate(tx, input.tenantId, input.id, { forUpdate: true });
+  const tenantId = input.tenant.id;
+  const current = await getTemplate(tx, tenantId, input.id, { forUpdate: true });
   if (!current) return null;
   if (!digestMatches(input.contentDigest, current.contentDigest)) {
-    await audit(tx, { tenantId: input.tenantId, action: 'template.refused', decision: 'denied', actorType: 'user',
+    await auditRefusalThrottled(tx, { tenantId: tenantId, action: 'template.refused', decision: 'denied', actorType: 'user',
       actorUserId: input.userId, subjectType: 'template', subjectId: input.id, at: input.at, detail: { reason: 'content_changed' } });
     throw new TemplateError(409, 'content_changed');
   }
   if (current.assistantDraft) {
-    await tx.query(`UPDATE templates SET owner_saved_at = $3, updated_at = $3 WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.id, input.at]);
-    await audit(tx, { tenantId: input.tenantId, action: 'template.saved', decision: 'accepted', actorType: 'user',
+    // M-3: the owner's save is a commit like any other. The content is checked AGAIN here (an assistant row
+    // reached the table without the owner's checks), and only then does `owner_saved_at` move.
+    let lint: LintResult;
+    try { lint = checkContent(input.tenant, input.config, { name: current.name, subject: current.subject, bodyText: current.bodyText }); }
+    catch (err) { await auditRefusal(tx, tenantId, input.userId, input.id, err, input.at); throw err; }
+    await tx.query(
+      `UPDATE templates SET owner_saved_at = $3, updated_at = $3, lint_status = $4::broadcast_lint_status,
+              lint_findings = $5::jsonb, lint_checked_at = $3
+        WHERE tenant_id = $1 AND id = $2`,
+      [tenantId, input.id, input.at, lint.status, JSON.stringify(lint.findings)]);
+    await audit(tx, { tenantId: tenantId, action: 'template.saved', decision: 'accepted', actorType: 'user',
       actorUserId: input.userId, subjectType: 'template', subjectId: input.id, at: input.at, detail: {} });
   }
-  return getTemplate(tx, input.tenantId, input.id);
+  return getTemplate(tx, tenantId, input.id);
 }
 
 export async function deleteTemplate(
@@ -250,6 +262,6 @@ export async function useTemplate(
 async function auditRefusal(tx: Tx, tenantId: string, userId: string, id: string | null, err: unknown, at: Date): Promise<void> {
   if (!(err instanceof TemplateError)) return;
   // Written on the caller's transaction: the route returns the refusal AFTER commit, so the row survives.
-  await audit(tx, { tenantId, action: 'template.refused', decision: 'denied', actorType: 'user', actorUserId: userId,
+  await auditRefusalThrottled(tx, { tenantId, action: 'template.refused', decision: 'denied', actorType: 'user', actorUserId: userId,
     subjectType: 'template', subjectId: id, at, detail: { reason: err.code } });
 }

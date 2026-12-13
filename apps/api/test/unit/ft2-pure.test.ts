@@ -5,7 +5,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkGroupName, isReservedGroupName } from '../../src/domain/groups/groupsPure.ts';
-import { countFileBlocks, stripAdvertisingLabel, templateSurroundsConflict } from '../../src/domain/templates/templatesPure.ts';
+import { normaliseForLint, countFileBlocks, stripAdvertisingLabel, templateSurroundsConflict } from '../../src/domain/templates/templatesPure.ts';
 import { TEST_SEND_PER_DAY, TEST_SEND_PER_HOUR, evaluateLimit, dayStart } from '../../src/domain/testsend/testsendPure.ts';
 import {
   broadcastSendDigest, digestMatches, groupMembershipDigest, groupSaveDigest, templateSaveDigest,
@@ -113,5 +113,15 @@ describe('review digests', () => {
     assert.equal(digestMatches(d, d), true);
     for (const bad of [undefined, null, 5, '', d.toUpperCase(), d.slice(1), 'z'.repeat(64)]) assert.equal(digestMatches(bad, d), false);
     assert.equal(digestMatches('0'.repeat(64), d), false);
+  });
+});
+
+describe('L-5 lint normalisation', () => {
+  it('strips invisible and format characters and applies NFKC', () => {
+    assert.equal(normaliseForLint('{{sw\u200Benlly:'), '{{swenlly:');
+    assert.equal(normaliseForLint('\uFEFFa\u2060b\u00ADc'), 'abc');
+    assert.equal(normaliseForLint('｛｛swenlly:'), '{{swenlly:');
+    assert.equal(countFileBlocks(normaliseForLint('｛｛ swenlly :x｝｝')), 1);
+    assert.equal(normaliseForLint('שלום עולם'), 'שלום עולם');
   });
 });

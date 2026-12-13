@@ -21,13 +21,13 @@ export const TEST_SEND_ROUTES: readonly DashboardRoute[] = [
   {
     // The owner's own addresses a test may go to, and how many tests are left today.
     method: 'GET', url: '/api/test-sends/addresses', auth: 'session',
-    handler: async (ctx) => ctx.tenant(async (tx) => {
+    handler: async (ctx) => { requireOwner(ctx); return ctx.tenant(async (tx) => {
       const limit = await currentLimit(tx, ctx.principal.tenantId, ctx.now);
       return {
         addresses: await listTestAddresses(tx, ctx.principal.tenantId, ctx.principal.user.id),
         limits: { perHour: TEST_SEND_PER_HOUR, perDay: TEST_SEND_PER_DAY, hourRemaining: limit.hourRemaining, dayRemaining: limit.dayRemaining },
       };
-    }),
+    }); },
   },
   {
     method: 'POST', url: '/api/test-sends', auth: 'session',

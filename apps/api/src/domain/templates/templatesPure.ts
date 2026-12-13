@@ -51,3 +51,12 @@ export const stripAdvertisingLabel = (subject: string): string => {
 export function countFileBlocks(text: string): number {
   return (text.match(/\{\{\s*swenlly\s*:/gi) ?? []).length;
 }
+
+/**
+ * L-5: what the template checks (file block, opt-out, identity, lint) actually READ. Invisible and bidi
+ * format characters are removed and the text is NFKC-normalised, so `{{sw\u200Benlly:` or a full-width
+ * `{{swenlly:` cannot slip past a check that matches the plain spelling. The stored text is the owner's
+ * own; only the checks see this form.
+ */
+const INVISIBLE = /[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0]/g;
+export const normaliseForLint = (s: string): string => s.replace(INVISIBLE, '').normalize('NFKC');

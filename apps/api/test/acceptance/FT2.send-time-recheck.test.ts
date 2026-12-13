@@ -100,12 +100,34 @@ describe('FT-2 P2-4: send-time re-check, membership digest, exhausted test sends
       assert.equal(t.outbound.sent.length, before);
       assert.deepEqual(await broadcastRecipients(t.db, shop.id, d.id), []);
     });
-    it('a group emptied between the click and the send: paused with audience_empty', async () => {
+    it('a group emptied between the click and the send is a change (audience_changed); audience_empty still holds without a bound version', async () => {
       const g = await mkGroup('לריקון', [a]);
       const d = await mkDraft({ audienceKind: 'group', audienceGroupId: g.id });
       await scheduleThen(d, () => t.db.withTenant(shop.id, (tx) => tx.query(`DELETE FROM group_members WHERE tenant_id=$1 AND group_id=$2`, [shop.id, g.id])));
       assert.equal(await status(d.id), 'paused');
-      assert.equal(await refusal(d.id), 'audience_empty');
+      assert.equal(await refusal(d.id), 'audience_changed');
+      // A send scheduled before 0326 has no bound version: the emptiness check is what stops it.
+      const g2 = await mkGroup('ריקה ללא גרסה', [a]);
+      const d2 = await mkDraft({ audienceKind: 'group', audienceGroupId: g2.id });
+      await scheduleThen(d2, async () => {
+        await admin(`UPDATE broadcasts SET scheduled_membership_version = NULL WHERE id=$1`, [d2.id]);
+        await t.db.withTenant(shop.id, (tx) => tx.query(`DELETE FROM group_members WHERE tenant_id=$1 AND group_id=$2`, [shop.id, g2.id]));
+      });
+      assert.equal(await refusal(d2.id), 'audience_empty');
+    });
+    it('M-1: a member added to the group AFTER scheduling pauses the send (audience_changed); group edits stay allowed', async () => {
+      const g = await mkGroup('משתנה', [a]);
+      const d = await mkDraft({ audienceKind: 'group', audienceGroupId: g.id });
+      const before = t.outbound.sent.length;
+      await scheduleThen(d, async () => {
+        const p = await api<Preview>(t, s, 'POST', `/api/groups/${g.id}/members/preview`, { add: [b], remove: [] });
+        const r = await api(t, s, 'POST', `/api/groups/${g.id}/members`, { add: [b], remove: [], reviewDigest: p.body.reviewDigest });
+        assert.equal(r.status, 200, 'the owner keeps control of their groups');
+      });
+      assert.equal(await status(d.id), 'paused');
+      assert.equal(await refusal(d.id), 'audience_changed');
+      assert.equal(t.outbound.sent.length, before);
+      assert.deepEqual(await broadcastRecipients(t.db, shop.id, d.id), []);
     });
     it('a disabled owner: paused with owner_inactive, nobody mailed; an active owner sends', async () => {
       const d = await mkDraft({ audienceKind: 'all' });

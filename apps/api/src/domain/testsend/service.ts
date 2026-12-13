@@ -18,7 +18,7 @@
  */
 import type { Tx } from '../../db/pool.ts';
 import type { Queue } from '../../jobs/queue.ts';
-import { audit } from '../audit/log.ts';
+import { audit, auditRefusalThrottled } from '../audit/log.ts';
 import { dayStart, evaluateLimit, hourStart, type TestSendLimit } from './testsendPure.ts';
 
 export type TestSourceKind = 'draft' | 'template' | 'neutral';
@@ -141,7 +141,7 @@ export async function requestTestSend(
 ): Promise<RequestOutcome> {
   await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('swenlly.test_send:' || $1::text, 0))`, [input.tenantId]);
 
-  const refuse = async (reason: string, detail: Record<string, unknown> = {}) => audit(tx, {
+  const refuse = async (reason: string, detail: Record<string, unknown> = {}) => auditRefusalThrottled(tx, {
     tenantId: input.tenantId, action: 'testsend.refused', decision: 'denied', actorType: 'user', actorUserId: input.userId,
     at: input.at, detail: { reason, sourceKind: input.sourceKind, ...detail },
   });

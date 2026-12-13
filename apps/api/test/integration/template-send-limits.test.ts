@@ -35,6 +35,12 @@ const LONG_WELCOME_TEXT =
 
 const AT = new Date('2026-09-08T12:34:00.000Z').toISOString();
 
+// FT-2: `import_invite` is deliberately NOT freely sendable — the send path re-checks a live import
+// batch, the person's PENDING state, suppression and the platform block list before it sends (see
+// `jobs/handlers/sendMail.ts`). Its text rules are asserted in `test/unit/importInvite.test.ts` and
+// its send gate in the B1 import tests.
+const SENDABLE_IDS = TEMPLATE_IDS.filter((id) => id !== 'import_invite');
+
 describe('C5: every template still sends when the owner name is 60 characters', () => {
   let t: TestApp;
   let shop: TestTenant;
@@ -68,9 +74,9 @@ describe('C5: every template still sends when the owner name is 60 characters', 
   };
 
   it('every template reaches the recipient — the job completes, it does not die in the queue', async () => {
-    const recipients = new Map(TEMPLATE_IDS.map((id) => [id, `${id}@recipient.example`]));
+    const recipients = new Map(SENDABLE_IDS.map((id) => [id, `${id}@recipient.example`]));
 
-    for (const id of TEMPLATE_IDS) {
+    for (const id of SENDABLE_IDS) {
       await t.db.withSystem((tx) => enqueueMail(tx, t.app.queue, payloadFor(id, recipients.get(id)!)));
     }
     await t.app.worker.drain();
@@ -82,7 +88,7 @@ describe('C5: every template still sends when the owner name is 60 characters', 
     }>(`SELECT kind, state::text AS state, last_error FROM jobs WHERE state <> 'done'`)).rows);
     assert.deepEqual(stuck, [], 'no send_mail job may be left unsent by the 72-character rule');
 
-    for (const id of TEMPLATE_IDS) {
+    for (const id of SENDABLE_IDS) {
       const sent = t.outbound.to(recipients.get(id)!);
       assert.equal(sent.length, 1, `${id} must actually have been handed to the ESP`);
       for (const line of sent[0]!.textBody.split('\n')) {

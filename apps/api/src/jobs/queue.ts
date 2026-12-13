@@ -37,6 +37,12 @@ import type { Db, Tx } from '../db/pool.ts';
 import type { Clock } from '../lib/clock.ts';
 
 export type JobKind =
+  // FT-2 Phase 1a: parse an uploaded/pasted contact file; commit a ready batch in chunks; the
+  // staged / held / tombstone retention sweeps.
+  | 'import_parse'
+  | 'import_commit'
+  | 'purge_import_rows'
+  | 'purge_contact_attempts'
   | 'process_inbound'
   | 'send_mail'
   | 'deliver_file'

@@ -18,6 +18,7 @@ import { emailFor } from '../../lib/logger.ts';
 import { audit } from '../../domain/audit/log.ts';
 import { raiseAnomaly } from '../../domain/audit/anomalies.ts';
 import { applyDeliveryEvent, resolveAttribution } from '../../domain/deliveryevents/events.ts';
+import type { BreakerThresholds } from '../../domain/import/breaker.ts';
 import type { DeliveryEvent, DeliveryEventType } from '../../ports/types.ts';
 
 export type ApplyDeliveryEventPayload = {
@@ -42,6 +43,8 @@ export const UNKNOWN_ID_ALERT_THRESHOLD = 5;
 export function applyDeliveryEventHandler(deps: {
   db: Db; clock: Clock; logger: Logger; bounceSuppressionDays: number;
   queue: Queue; alertWindowSeconds: number;
+  /** FT-2 R2: the breaker thresholds, so an `import_invite` bounce/complaint can halt its batch. */
+  breaker: BreakerThresholds;
 }): JobHandler {
   return async (job: JobRecord) => {
     const payload = job.payload as unknown as ApplyDeliveryEventPayload;
@@ -111,6 +114,7 @@ export function applyDeliveryEventHandler(deps: {
         attribution: resolution.attribution,
         at,
         bounceSuppressionDays: deps.bounceSuppressionDays,
+        imports: { queue: deps.queue, thresholds: deps.breaker, alertWindowSeconds: deps.alertWindowSeconds },
       }));
 
     log.info({

@@ -109,6 +109,7 @@ export function createApp(options: CreateAppOptions): App {
       authservId: config.inbound.authservId,
       alertQuarantineRateThreshold: config.alerts.quarantineRateThreshold,
       alertWindowSeconds: config.alerts.windowSeconds,
+      imports: { thresholds: config.imports.breaker, hmac: config.imports.contactHmac },
     },
   };
 
@@ -144,6 +145,10 @@ export function createApp(options: CreateAppOptions): App {
     send_mail: sendMailHandler({
       db, clock, outboundMail: ports.outboundMail, platformMailDomain: config.platformMailDomain,
       blobStore: ports.blobStore,
+      imports: {
+        queue, commitEnabled: config.imports.commitEnabled, hmac: config.imports.contactHmac,
+        thresholds: config.imports.breaker, alertWindowSeconds: config.alerts.windowSeconds,
+      },
     }),
     deliver_file: deliverFileHandler({
       db, queue, clock, lanes,
@@ -164,7 +169,7 @@ export function createApp(options: CreateAppOptions): App {
     }),
     apply_delivery_event: applyDeliveryEventHandler({
       db, clock, logger, bounceSuppressionDays: config.broadcast.bounceSuppressionDays,
-      queue, alertWindowSeconds: config.alerts.windowSeconds,
+      queue, alertWindowSeconds: config.alerts.windowSeconds, breaker: config.imports.breaker,
     }),
     // Platform-to-owner mail: the link-free reset and reply-to verification codes (Phase 3).
     send_dashboard_mail: sendDashboardMailHandler({

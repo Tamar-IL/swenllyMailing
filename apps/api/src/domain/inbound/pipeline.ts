@@ -106,6 +106,9 @@ import { checkPreAuthRate, checkQuarantineCeiling, checkRate, windowStart, type 
 import { classify, intentLabel, type Intent } from './classify.ts';
 import { handleSubscribe, type SubscribeOutcome } from '../subscribe/subscribe.ts';
 import { handleConfirm, type ConfirmOutcome } from '../subscribe/confirm.ts';
+import { handleImportReply } from '../subscribe/importReply.ts';
+import type { BreakerThresholds } from '../import/breaker.ts';
+import type { ContactHmacRing } from '../../lib/contactHmac.ts';
 import { handleUnsubscribe, type UnsubscribeOutcome } from '../subscribe/unsubscribe.ts';
 import { handleFileRequest, type FileRequestOutcome } from '../files/request.ts';
 import { handleFileRequestConfirm, type FileConfirmOutcome } from '../files/confirmRequest.ts';
@@ -134,7 +137,9 @@ export type DispatchDetail =
   | UnsubscribeOutcome['kind']
   | FileRequestOutcome['kind']
   | `file_${Exclude<FileConfirmOutcome['kind'], 'not_a_file_request'>}`
-  | 'unknown_intent';
+  | 'unknown_intent'
+  // FT-2: an imported, unconfirmed person's reply (`domain/subscribe/importReply.ts`).
+  | 'import_not_requested' | 'import_declined' | 'import_reply_ignored' | 'import_attestation_not_releasable';
 
 export type PipelineConfig = {
   platformMailDomain: string;
@@ -151,6 +156,8 @@ export type PipelineConfig = {
    *  see `domain/alerts/alerts.ts`. */
   alertQuarantineRateThreshold: number;
   alertWindowSeconds: number;
+  /** FT-2: the halt thresholds and the contact HMAC keyring `handleImportReply` needs. */
+  imports: { thresholds: BreakerThresholds; hmac: ContactHmacRing };
 };
 
 export type PipelineDeps = {
@@ -376,6 +383,18 @@ export async function dispatch(deps: PipelineDeps, input: DispatchInput): Promis
   const retentionYears = tenant.consentRetentionYears ?? config.consentRetentionYears;
 
   return db.withTenant(tenant.id, async (tx): Promise<DispatchDetail> => {
+    // FT-2 B1: an imported, unconfirmed person's reply is read HERE, before the intent switch, so no
+    // other handler can answer them. Every dispatch passes this line — the ordinary pipeline AND
+    // `release.ts` (operatorRelease), which is why the release asymmetry lives inside the handler.
+    const imported = await handleImportReply(tx, {
+      queue, thresholds: config.imports.thresholds, hmac: config.imports.hmac,
+      alertWindowSeconds: config.alertWindowSeconds,
+    }, {
+      tenant, intent, fromAddress: from, rawText: body, dmarc: message.auth.dmarc,
+      inboundMessageId: message.id, at, consentRetentionYears: retentionYears, operatorRelease,
+    });
+    if (imported.handled) return imported.detail;
+
     switch (intent.kind) {
       case 'subscribe': {
         const r = await handleSubscribe(tx, queue, {

@@ -31,6 +31,7 @@ import type { Tx } from '../../db/pool.ts';
 import type { DeliveryEvent } from '../../ports/types.ts';
 import { audit } from '../audit/log.ts';
 import { applyComplaint, applyHardBounce } from './suppression.ts';
+import { bumpAndEvaluate, type HaltContext } from '../import/batches.ts';
 
 /** What the send log knows about the message an event refers to. */
 export type SendAttribution = {
@@ -39,6 +40,10 @@ export type SendAttribution = {
   broadcastId: string | null;
   broadcastRecipientId: string | null;
   subscriberId: string | null;
+  /** FT-2 R2: the import batch an `import_invite` belongs to, read from the SEND LOG row (never
+   *  from the event) so a late event after the subscriber's purge still resolves to its batch. */
+  importBatchId?: string | null;
+  templateId?: string | null;
   /** How we found it, for the audit trail — `message_id` is authoritative, `email` is the fallback. */
   via: 'message_id' | 'email';
 };
@@ -59,8 +64,10 @@ export async function resolveAttribution(
     const r = await tx.query<{
       tenant_id: string; email: string; broadcast_id: string | null;
       broadcast_recipient_id: string | null; subscriber_id: string | null;
+      import_batch_id: string | null; template_id: string | null;
     }>(
-      `SELECT tenant_id, email::text AS email, broadcast_id, broadcast_recipient_id, subscriber_id
+      `SELECT tenant_id, email::text AS email, broadcast_id, broadcast_recipient_id, subscriber_id,
+              import_batch_id, template_id
          FROM outbound_sends WHERE provider = $1 AND provider_message_id = $2`,
       [provider, event.providerMessageId]);
     const row = r.rows[0];
@@ -70,6 +77,7 @@ export async function resolveAttribution(
         attribution: {
           tenantId: row.tenant_id, email: row.email, broadcastId: row.broadcast_id,
           broadcastRecipientId: row.broadcast_recipient_id, subscriberId: row.subscriber_id,
+          importBatchId: row.import_batch_id, templateId: row.template_id,
           via: 'message_id',
         },
       };
@@ -90,8 +98,10 @@ export async function resolveAttribution(
   const latest = await tx.query<{
     tenant_id: string; email: string; broadcast_id: string | null;
     broadcast_recipient_id: string | null; subscriber_id: string | null;
+    import_batch_id: string | null; template_id: string | null;
   }>(
-    `SELECT tenant_id, email::text AS email, broadcast_id, broadcast_recipient_id, subscriber_id
+    `SELECT tenant_id, email::text AS email, broadcast_id, broadcast_recipient_id, subscriber_id,
+            import_batch_id, template_id
        FROM outbound_sends WHERE email = $1::citext ORDER BY sent_at DESC LIMIT 1`, [event.email]);
   const row = latest.rows[0];
   if (!row) return { kind: 'unmatched' };
@@ -100,6 +110,7 @@ export async function resolveAttribution(
     attribution: {
       tenantId: row.tenant_id, email: row.email, broadcastId: row.broadcast_id,
       broadcastRecipientId: row.broadcast_recipient_id, subscriberId: row.subscriber_id,
+      importBatchId: row.import_batch_id, templateId: row.template_id,
       via: 'email',
     },
   };
@@ -111,6 +122,8 @@ export type ApplyInput = {
   attribution: SendAttribution;
   at: Date;
   bounceSuppressionDays: number;
+  /** FT-2 R2: what the import breaker needs. Absent only in callers that cannot see an import send. */
+  imports?: Omit<HaltContext, 'at'>;
 };
 
 export type ApplyOutcome =
@@ -168,6 +181,15 @@ export async function applyDeliveryEvent(tx: Tx, input: ApplyInput): Promise<App
       tenantId: attribution.tenantId, email: attribution.email,
       subscriberId: attribution.subscriberId, at, sourceEventId: eventId, reasonDetail: event.reason,
     });
+  }
+
+  // R2: the delivery path feeds the import breaker. Only events about an `import_invite` count, and
+  // the batch comes from the send-log row. A retried event never reaches here (duplicate above).
+  if (attribution.importBatchId && attribution.templateId === 'import_invite'
+      && (event.type === 'hard_bounce' || event.type === 'complaint')) {
+    if (!input.imports) throw new Error('applyDeliveryEvent: an import_invite event arrived with no breaker context');
+    await bumpAndEvaluate(tx, { ...input.imports, at }, attribution.tenantId, attribution.importBatchId,
+      event.type === 'hard_bounce' ? 'bounces' : 'complaints');
   }
 
   await audit(tx, {

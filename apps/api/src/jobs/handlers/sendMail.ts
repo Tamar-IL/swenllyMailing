@@ -16,8 +16,48 @@ import type { Clock } from '../../lib/clock.ts';
 import type { BlobStorePort, OutboundMailPort } from '../../ports/types.ts';
 import { audit } from '../../domain/audit/log.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
-import { buildOutbound, type SendMailPayload } from '../../domain/mail/send.ts';
+import { ALLOWED_TO_IMPORTED_UNCONFIRMED, buildOutbound, type SendMailPayload } from '../../domain/mail/send.ts';
+import { isImportedUnconfirmed } from '../../domain/import/batches.ts';
 import { assertTemplateRules } from '../../domain/mail/templates.ts';
+import type { Queue } from '../queue.ts';
+import { hmacAll, type ContactHmacRing } from '../../lib/contactHmac.ts';
+import { bumpAndEvaluate, type HaltContext } from '../../domain/import/batches.ts';
+import type { BreakerThresholds } from '../../domain/import/breaker.ts';
+
+/** FT-2: what the send path needs to gate an `import_invite` and to count it (R2). */
+export type ImportSendDeps = {
+  queue: Queue; commitEnabled: boolean; hmac: ContactHmacRing;
+  thresholds: BreakerThresholds; alertWindowSeconds: number;
+};
+
+/**
+ * The invite job re-checks at send time (doc 20 §2.7): flag still on, batch not halted, the person
+ * still PENDING, no suppression, not on the platform block list. Any failure is a SILENT skip with
+ * an audit row — never a send, never an error that would retry it.
+ */
+async function inviteSkipReason(deps: { db: Db }, imp: ImportSendDeps, payload: SendMailPayload): Promise<string | null> {
+  if (!imp.commitEnabled) return 'commit_disabled';
+  if (!payload.importBatchId || !payload.auditSubscriberId) return 'missing_batch';
+  const reason = await deps.db.withTenant(payload.tenantId, async (tx) => {
+    const b = await tx.query<{ status: string }>(
+      `SELECT status::text AS status FROM import_batches WHERE tenant_id = $1 AND id = $2`,
+      [payload.tenantId, payload.importBatchId]);
+    if (!b.rows[0] || !['committing', 'committed'].includes(b.rows[0].status)) return 'batch_not_live';
+    const s = await tx.query<{ status: string }>(
+      `SELECT status::text AS status FROM subscribers WHERE tenant_id = $1 AND id = $2 AND email = $3::citext`,
+      [payload.tenantId, payload.auditSubscriberId, payload.to]);
+    if (s.rows[0]?.status !== 'PENDING') return 'not_pending';
+    const sup = await tx.query(
+      `SELECT 1 FROM suppressions WHERE tenant_id = $1 AND email = $2::citext
+          AND (permanent OR expires_at IS NULL OR expires_at > $3)`, [payload.tenantId, payload.to, new Date()]);
+    if ((sup.rowCount ?? 0) > 0) return 'suppressed';
+    const blocked = await tx.query<{ blocked: boolean }>(
+      `SELECT is_import_blocked($1::bytea[]) AS blocked`,
+      hmacAll(imp.hmac, payload.to).map((h) => h.hmac));
+    return blocked.rows[0]?.blocked ? 'platform_blocked' : null;
+  });
+  return reason;
+}
 
 export function sendMailHandler(deps: {
   db: Db; clock: Clock; outboundMail: OutboundMailPort; platformMailDomain: string;
@@ -29,6 +69,8 @@ export function sendMailHandler(deps: {
   blobStore?: BlobStorePort;
   /** Refuse to send a message that breaks the §4.0 rules. Off only if a template must ship broken. */
   enforceTemplateRules?: boolean;
+  /** FT-2: required for `import_invite` to be sendable at all; absent, an invite is refused. */
+  imports?: ImportSendDeps;
 }): JobHandler {
   return async (job: JobRecord) => {
     const payload = job.payload as unknown as SendMailPayload;
@@ -38,6 +80,30 @@ export function sendMailHandler(deps: {
 
     const tenant = await deps.db.withSystem((tx) => findTenantById(tx, payload.tenantId));
     if (!tenant) throw new Error(`send_mail: tenant ${payload.tenantId} no longer exists`);
+
+    if (payload.templateId === 'import_invite') {
+      const skip = deps.imports ? await inviteSkipReason(deps, deps.imports, payload) : 'not_composed';
+      if (skip !== null) {
+        await deps.db.withTenant(tenant.id, (tx) => audit(tx, {
+          tenantId: tenant.id, action: 'import.invite_skipped', decision: 'noop', actorType: 'system',
+          subscriberId: payload.auditSubscriberId ?? null, subjectType: 'import_batch', subjectId: payload.importBatchId ?? null,
+          detail: { reason: skip },
+        }));
+        return;
+      }
+    }
+
+    // The send-time half of the R7 interlock (see `enqueueMail`): whichever pool enqueued the job,
+    // nothing but an invite / welcome / the person's own file mail goes to an imported person who
+    // has not confirmed.
+    if (!ALLOWED_TO_IMPORTED_UNCONFIRMED.has(payload.templateId)
+        && await deps.db.withTenant(tenant.id, (tx) => isImportedUnconfirmed(tx, tenant.id, payload.to))) {
+      await deps.db.withTenant(tenant.id, (tx) => audit(tx, {
+        tenantId: tenant.id, action: 'mail.refused_imported_pending', decision: 'denied', actorType: 'system',
+        subscriberId: payload.auditSubscriberId ?? null, detail: { template: payload.templateId, at: 'send' },
+      }));
+      return;
+    }
 
     const message = buildOutbound(tenant, deps.platformMailDomain, payload, deps.clock);
 
@@ -71,11 +137,11 @@ export function sendMailHandler(deps: {
         // means all sends, not only the marketing ones.
         await tx.query(
           `INSERT INTO outbound_sends (tenant_id, provider, provider_message_id, message_class,
-              template_id, subscriber_id, email, sent_at)
-           VALUES ($1,$2,$3,'system',$4,$5,$6::citext,$7)
+              template_id, subscriber_id, email, sent_at, import_batch_id)
+           VALUES ($1,$2,$3,'system',$4,$5,$6::citext,$7,$8)
            ON CONFLICT (provider, provider_message_id) DO NOTHING`,
           [tenant.id, deps.outboundMail.provider, providerMessageId, payload.templateId,
-           payload.auditSubscriberId ?? null, payload.to, deps.clock.now()]);
+           payload.auditSubscriberId ?? null, payload.to, deps.clock.now(), payload.importBatchId ?? null]);
         await audit(tx, {
           tenantId: tenant.id, action: 'mail.sent', decision: 'accepted', actorType: 'system',
           actorEmail: payload.to, subscriberId: payload.auditSubscriberId ?? null,
@@ -94,6 +160,22 @@ export function sendMailHandler(deps: {
         detail: { template: payload.templateId, error: err instanceof Error ? err.message : String(err) },
       }));
       throw err;
+    }
+    // After the send is recorded and OUTSIDE the try: a counting failure must NOT fail the job —
+    // a retry would mail the person a second time. It is audited instead (an undercount only ever
+    // delays a halt by one invite; a second unsolicited mail is the worse failure).
+    if (payload.templateId === 'import_invite' && payload.importBatchId && deps.imports) {
+      const imp = deps.imports;
+      const halt: HaltContext = { queue: imp.queue, thresholds: imp.thresholds, alertWindowSeconds: imp.alertWindowSeconds, at: deps.clock.now() };
+      try {
+        await deps.db.withTenant(tenant.id, (tx) => bumpAndEvaluate(tx, halt, tenant.id, payload.importBatchId!, 'invites_sent'));
+      } catch (err) {
+        await deps.db.withTenant(tenant.id, (tx) => audit(tx, {
+          tenantId: tenant.id, action: 'import.invite_skipped', decision: 'noop', actorType: 'system',
+          subjectType: 'import_batch', subjectId: payload.importBatchId ?? null,
+          detail: { reason: 'count_failed', error: err instanceof Error ? err.message : String(err) },
+        }));
+      }
     }
   };
 }

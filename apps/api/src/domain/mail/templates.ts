@@ -40,7 +40,11 @@ export type TemplateId =
    *  forgeable `From` header — it says nothing about addressing the tenant by their own,
    *  self-chosen `display_name`, which every other template already interpolates as `{ownerName}`
    *  in its subject line). */
-  | 'owner_digest';
+  | 'owner_digest'
+  /** FT-2 B1 — the ONE first-contact mail to an imported person. Purely transactional: who asked,
+   *  reply כן to join, reply לא ביקשתי (or ignore) and you will hear nothing more. Never reuses
+   *  `subscribe_confirmation`. Sent once ever per (tenant, address). No link of any kind. */
+  | 'import_invite';
 
 export type TemplateParams = {
   ownerName: string;
@@ -96,6 +100,34 @@ function subscribeConfirmation(p: TemplateParams): RenderedMail {
     `והבקשה תימחק מעצמה בתוך ${ttl} ימים.`,
     '',
     `הבקשה התקבלה ב-${date} בשעה ${time}.`,
+  ], p);
+}
+
+/**
+ * FT-2 B1 `import_invite`. English gloss: *{ownerName} added this address to their contact list
+ * and asks whether you want to receive their messages. To join, reply כן to this message. If you
+ * did not ask for this, reply לא ביקשתי, or ignore it: you will not be contacted again. Nothing is
+ * sent to you unless you reply כן. The request expires after {ttl} days.* Text is final only after
+ * counsel (doc 24 B1).
+ */
+function importInvite(p: TemplateParams): RenderedMail {
+  const ttl = p.pendingTtlDays ?? 7;
+  return render(`${p.ownerName} מבקש/ת לשלוח לכם הודעות — נדרש אישור`, [
+    'שלום,',
+    '',
+    ...wrap72(`${p.ownerName} הוסיף/ה את הכתובת הזו לרשימת אנשי הקשר שלו/ה ושואל/ת אם תרצו לקבל ממנו/ה הודעות.`),
+    '',
+    'כדי להצטרף, השיבו להודעה הזו במילה:',
+    '',
+    'כן',
+    '',
+    'אם לא ביקשתם את זה, השיבו:',
+    '',
+    'לא ביקשתי',
+    '',
+    ...wrap72(`או התעלמו מההודעה. לא תקבלו שום הודעה נוספת. בלי תשובה מכם לא יישלח אליכם דבר, והבקשה תימחק מעצמה בתוך ${ttl} ימים.`),
+    '',
+    'אין צורך ללחוץ על שום קישור.',
   ], p);
 }
 
@@ -415,6 +447,7 @@ const TEMPLATES: Record<TemplateId, (p: TemplateParams) => RenderedMail> = {
   file_request_confirm: fileRequestConfirm,
   file_request_rejected: fileRequestRejected,
   owner_digest: ownerDigest,
+  import_invite: importInvite,
 };
 
 export function renderTemplate(id: TemplateId, params: TemplateParams): RenderedMail {

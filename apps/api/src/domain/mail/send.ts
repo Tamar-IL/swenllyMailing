@@ -24,6 +24,9 @@ import type { DigestContent } from '../digest/compose.ts';
 import { systemSender, type MachineReplyTo } from '../tenant/senderIdentity.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 import type { OutboundMessage } from '../../ports/types.ts';
+import { audit } from '../audit/log.ts';
+import { raiseOperatorAlert } from '../alerts/alerts.ts';
+import { isImportedUnconfirmed } from '../import/batches.ts';
 
 export type SendMailPayload = {
   templateId: TemplateId;
@@ -64,11 +67,61 @@ export type SendMailPayload = {
    * cannot be defeated by two replies arriving before the first job runs.
    */
   auditSubscriberId?: string | null;
+  /** FT-2 R2: set only on an `import_invite`. Carried onto `outbound_sends.import_batch_id` so a
+   *  delivery event arriving after the subscriber's purge still resolves to its batch. */
+  importBatchId?: string | null;
 };
+
+/**
+ * FT-2 R7 interlock. An imported person who has not confirmed may receive exactly ONE kind of mail
+ * from us: the `import_invite`. (`welcome` follows their own "כן"; the file templates answer a
+ * request THEY made.) Every other template — above all `subscribe_confirmation` and
+ * `confirm_clarification`, which would be a second unsolicited mail — is refused HERE, at the one
+ * chokepoint every mail passes through, whichever code path asked for it.
+ */
+export const ALLOWED_TO_IMPORTED_UNCONFIRMED: ReadonlySet<TemplateId> = new Set<TemplateId>([
+  'import_invite', 'welcome',
+  'file_delivery_attachment', 'file_delivery_private_share', 'file_request_confirm', 'file_request_rejected',
+]);
+const INTERLOCK_ALERT_WINDOW_SECONDS = 3600;
+
+/**
+ * The enqueue-time half of the interlock. A caller on the SYSTEM pool cannot read `subscribers`
+ * (tenant class: 42501) — every subscriber-facing producer runs in a tenant transaction, so this
+ * only ever happens for platform-class callers. The check is then skipped HERE and made again by
+ * `sendMailHandler` at send time, which looks the recipient up under `withTenant` whichever pool
+ * enqueued the job. Two chokepoints, one definition (`isImportedUnconfirmed`).
+ */
+async function recipientIsImportedUnconfirmed(tx: Tx, payload: SendMailPayload): Promise<boolean> {
+  await tx.query('SAVEPOINT import_interlock');
+  try {
+    const hit = await isImportedUnconfirmed(tx, payload.tenantId, payload.to);
+    await tx.query('RELEASE SAVEPOINT import_interlock');
+    return hit;
+  } catch (err) {
+    if ((err as { code?: string }).code !== '42501') throw err;
+    await tx.query('ROLLBACK TO SAVEPOINT import_interlock');
+    return false;
+  }
+}
 
 export async function enqueueMail(
   tx: Tx, queue: Queue, payload: SendMailPayload, opts: { idempotencyKey?: string | null } = {},
 ): Promise<string | null> {
+  if (!ALLOWED_TO_IMPORTED_UNCONFIRMED.has(payload.templateId) && await recipientIsImportedUnconfirmed(tx, payload)) {
+    const at = Number.isNaN(Date.parse(payload.at)) ? new Date() : new Date(payload.at);
+    await audit(tx, {
+      tenantId: payload.tenantId, action: 'mail.refused_imported_pending', decision: 'denied',
+      actorType: 'system', subscriberId: payload.auditSubscriberId ?? null,
+      detail: { template: payload.templateId },
+    });
+    await raiseOperatorAlert(tx, queue, {
+      class: 'import.interlock_refused', tenantId: payload.tenantId,
+      subject: `mail template ${payload.templateId} refused for an imported unconfirmed recipient`,
+      detail: { template: payload.templateId }, dedupeScope: `tpl:${payload.templateId}`,
+    }, at, INTERLOCK_ALERT_WINDOW_SECONDS);
+    return null;
+  }
   return queue.enqueue(tx, {
     kind: 'send_mail',
     tenantId: payload.tenantId,

@@ -102,7 +102,16 @@ export type AlertClass =
   | 'delivery.unmatched_event'
   // R21-6: the SNS signing-certificate host has been failing; complaints/bounces are being 503'd
   // and SNS's retry budget is finite. Once per window.
-  | 'outbound.sns_cert_unavailable';
+  | 'outbound.sns_cert_unavailable'
+  // FT-2 Phase 1a: an import tripped its halt rule (bounces or objections); the owner is told too.
+  | 'import.halted'
+  // FT-2: a tenant on a trial committed-import request that needs a human approval.
+  | 'import.awaiting_trial_approval'
+  // FT-2: fewer than IMPORT_LOW_CONFIRM_FLAG_PCT of an import's invites confirmed after 7 days.
+  | 'import.low_confirmation'
+  // FT-2: a mail to an imported, unconfirmed person was refused by the enqueueMail interlock. A
+  // template other than the invite reached such a person, which is a bug, never traffic.
+  | 'import.interlock_refused';
 
 export type AlertSpec = {
   class: AlertClass;

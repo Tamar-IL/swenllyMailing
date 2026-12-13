@@ -1,0 +1,28 @@
+/**
+ * domain/import/decode.ts — bytes to text for an uploaded contact file.
+ *
+ * Israeli spreadsheets are very often Windows-1255, not UTF-8. Order: BOM (UTF-8/16) -> strict
+ * UTF-8 -> Windows-1255 fallback. The detected name is stored on the batch so the owner can see
+ * it. Bidi and invisible formatting marks are stripped (they make two identical addresses compare
+ * unequal and are the classic way to smuggle a lookalike), and text is NFC-normalised.
+ */
+export type DecodedText = { text: string; encoding: 'utf-8' | 'utf-16le' | 'utf-16be' | 'windows-1255' };
+
+const BIDI_AND_INVISIBLE = /[​-‏‪-‮⁦-⁩﻿]/g;
+
+export function stripBidi(s: string): string { return s.replace(BIDI_AND_INVISIBLE, ''); }
+
+export function decodeBytes(buf: Uint8Array): DecodedText {
+  let raw: string; let encoding: DecodedText['encoding'];
+  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
+    raw = new TextDecoder('utf-8').decode(buf.subarray(3)); encoding = 'utf-8';
+  } else if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    raw = new TextDecoder('utf-16le').decode(buf.subarray(2)); encoding = 'utf-16le';
+  } else if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    raw = new TextDecoder('utf-16be').decode(buf.subarray(2)); encoding = 'utf-16be';
+  } else {
+    try { raw = new TextDecoder('utf-8', { fatal: true }).decode(buf); encoding = 'utf-8'; }
+    catch { raw = new TextDecoder('windows-1255').decode(buf); encoding = 'windows-1255'; }
+  }
+  return { text: stripBidi(raw).normalize('NFC'), encoding };
+}

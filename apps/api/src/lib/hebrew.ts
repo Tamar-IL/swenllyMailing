@@ -141,7 +141,22 @@ export const SUBSCRIBE_WORDS: ReadonlySet<string> = new Set(
   SUBSCRIBE_BASES.flatMap((base) => SUBSCRIBE_TAILS.map((tail) => `${base}${tail}`)),
 );
 
-export type ReplyReading = 'affirmative' | 'unsubscribe' | 'subscribe' | 'unreadable';
+/**
+ * "I never asked for this" — the objection an IMPORTED, unconfirmed person sends to an
+ * import_invite (FT-2 R1/R5). Closed set, whole-reply match, like every other set here. It is
+ * deliberately NOT part of readReply's contract for inbound Flow A callers: confirm.ts maps it
+ * to `unreadable`, so a non-imported PENDING subscriber who writes it is handled exactly as before.
+ */
+const NOT_REQUESTED_BASES = [
+  'לאביקשתי', 'לאבקשתי', 'לאנרשמתי', 'לאביקשתיאתזה', 'לאבקשתיאתזה', 'לאנרשמתילכך',
+] as const;
+const NOT_REQUESTED_TAILS = ['', 'תודה', 'בבקשה'] as const;
+
+export const NOT_REQUESTED_WORDS: ReadonlySet<string> = new Set(
+  NOT_REQUESTED_BASES.flatMap((base) => NOT_REQUESTED_TAILS.map((tail) => `${base}${tail}`)),
+);
+
+export type ReplyReading = 'affirmative' | 'unsubscribe' | 'subscribe' | 'not_requested' | 'unreadable';
 
 /**
  * Read one reply. Unsubscribe is checked FIRST and wins outright: if a message can be read as
@@ -151,6 +166,7 @@ export function readReply(body: string | null | undefined): ReplyReading {
   const n = normalizeReply(body);
   if (n.length === 0) return 'unreadable';
   if (UNSUBSCRIBE_WORDS.has(n)) return 'unsubscribe';
+  if (NOT_REQUESTED_WORDS.has(n)) return 'not_requested';
   if (AFFIRMATIVES.has(n)) return 'affirmative';
   if (SUBSCRIBE_WORDS.has(n)) return 'subscribe';
   return 'unreadable';

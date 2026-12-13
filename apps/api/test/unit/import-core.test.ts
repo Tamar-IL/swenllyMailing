@@ -1,0 +1,96 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { decodeBytes } from '../../src/domain/import/decode.ts';
+import { parseCsvText, ImportParseError } from '../../src/domain/import/parseCsv.ts';
+import { normaliseEmail } from '../../src/domain/import/normalise.ts';
+import { safeCell, toCsv } from '../../src/lib/csvExport.ts';
+import { reviewDigest, canonicalJson } from '../../src/lib/reviewDigest.ts';
+import { hmacCurrent, hmacAll, missingKeyIds } from '../../src/lib/contactHmac.ts';
+import { readReply } from '../../src/lib/hebrew.ts';
+
+const L = { maxRows: 5, maxColumns: 4, maxCellChars: 20 };
+// "שם,אימייל\nדוד,a@b.co" encoded as Windows-1255 (shin=f9 final-mem=ed ; aleph=e0 ...)
+const WIN1255 = Buffer.concat([Buffer.from([0xf9, 0xed]), Buffer.from(',email\n'), Buffer.from([0xe3, 0xe5, 0xe3]), Buffer.from(',a@b.co\n')]);
+
+describe('decode', () => {
+  it('Windows-1255 fixture decodes to Hebrew and is reported as such', () => {
+    const d = decodeBytes(WIN1255);
+    assert.equal(d.encoding, 'windows-1255');
+    assert.ok(d.text.startsWith('שם,email'));
+    assert.ok(d.text.includes('דוד'));
+  });
+  it('UTF-8 with BOM, UTF-16LE with BOM', () => {
+    assert.deepEqual(decodeBytes(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('a@b.co')])), { text: 'a@b.co', encoding: 'utf-8' });
+    const u16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('a@b.co', 'utf16le')]);
+    assert.deepEqual(decodeBytes(u16), { text: 'a@b.co', encoding: 'utf-16le' });
+  });
+  it('strips bidi marks and normalises NFC', () => {
+    assert.equal(decodeBytes(Buffer.from('‎a@b.co‮', 'utf8')).text, 'a@b.co');
+  });
+});
+
+describe('parseCsv', () => {
+  it('parses, sniffs semicolons', () => {
+    const t = parseCsvText('email;name\na@b.co;X\n', L);
+    assert.equal(t.delimiter, ';'); assert.deepEqual(t.rows, [['a@b.co', 'X']]);
+  });
+  it('limits: rows, columns, cell, empty, malformed', () => {
+    const code = (s: string) => { try { parseCsvText(s, L); return 'ok'; } catch (e) { return (e as ImportParseError).code; } };
+    assert.equal(code('a\n1\n2\n3\n4\n5\n6\n'), 'too_many_rows');
+    assert.equal(code('a,b,c,d,e\n'), 'too_many_columns');
+    assert.equal(code(`a\n${'x'.repeat(21)}\n`), 'cell_too_large');
+    assert.equal(code('   \n'), 'empty_file');
+    assert.equal(code('a,b\n"unterminated,1\n'), 'malformed_csv');
+  });
+});
+
+describe('normaliseEmail', () => {
+  it('accepts and lowercases', () => assert.deepEqual(normaliseEmail(' Mailto:<A.B@Example.CO.il> '), { ok: true, email: 'a.b@example.co.il' }));
+  it('rejects the junk', () => {
+    for (const bad of ['', 'a', 'a@b', 'a@@b.co', 'a b@c.co', '"x"@b.co', 'a@[1.2.3.4]', 'a@b.c', '.a@b.co', 'a..b@b.co', `${'x'.repeat(65)}@b.co`]) {
+      assert.equal(normaliseEmail(bad).ok, false, bad);
+    }
+  });
+});
+
+describe('csv export is formula-safe', () => {
+  for (const ch of ['=', '+', '-', '@', '\t', '\r']) {
+    it(`prefixes ${JSON.stringify(ch)}`, () => assert.ok(safeCell(`${ch}cmd`).replace(/^"/, '').startsWith("'")));
+  }
+  it('also after leading space or a bidi mark', () => {
+    assert.ok(safeCell(' =1+1').startsWith("' "));
+    assert.ok(safeCell('‏=1').startsWith("'"));
+  });
+  it('quotes and escapes; leaves ordinary text alone', () => {
+    assert.equal(safeCell('a"b'), '"a""b"'); assert.equal(safeCell('שלום'), 'שלום');
+    assert.ok(toCsv(['e'], [['=x']]).includes("'=x"));
+  });
+});
+
+describe('reviewDigest and contactHmac', () => {
+  it('digest is key-order independent and changes with any field', () => {
+    assert.equal(reviewDigest('k', { a: 1, b: 2 }), reviewDigest('k', { b: 2, a: 1 }));
+    assert.notEqual(reviewDigest('k', { a: 1 }), reviewDigest('k', { a: 2 }));
+    assert.notEqual(reviewDigest('k', { a: 1 }), reviewDigest('j', { a: 1 }));
+    assert.equal(canonicalJson({ b: undefined, a: [1, { z: 1, y: 2 }] }), '{"a":[1,{"y":2,"z":1}]}');
+  });
+  const k1 = Buffer.alloc(32, 1).toString('base64'); const k2 = Buffer.alloc(32, 2).toString('base64');
+  it('hmac is case-insensitive, per key, and lookups cover every key', () => {
+    const ring = { keys: { k1, k2 }, currentKeyId: 'k2' };
+    assert.equal(hmacCurrent(ring, 'A@B.co').keyId, 'k2');
+    assert.deepEqual(hmacCurrent(ring, 'A@B.co').hmac, hmacCurrent(ring, ' a@b.CO ').hmac);
+    const all = hmacAll(ring, 'a@b.co');
+    assert.equal(all.length, 2); assert.notDeepEqual(all[0]!.hmac, all[1]!.hmac);
+    assert.deepEqual(missingKeyIds({ keys: { k2 }, currentKeyId: 'k2' }, ['k1', 'k2']), ['k1']);
+  });
+});
+
+describe('readReply not_requested', () => {
+  it('reads the closed set; unsubscribe still wins; others unchanged', () => {
+    assert.equal(readReply('לא ביקשתי'), 'not_requested');
+    assert.equal(readReply('לא ביקשתי!\n> quoted'), 'not_requested');
+    assert.equal(readReply('הסר'), 'unsubscribe');
+    assert.equal(readReply('כן'), 'affirmative');
+    assert.equal(readReply('לא ביקשתי כן'), 'unreadable');
+  });
+});

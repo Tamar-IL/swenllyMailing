@@ -64,6 +64,15 @@ or delete things.
 
 ## 4. Model and platform
 
+> **Superseded (founder decision F-E, 2026-12-13): the provider is OpenAI, not Anthropic.** The
+> product runs on the OpenAI Responses API, stateless (`store: false`), with our own tool loop;
+> the starting model is `gpt-6.3-astra` at `reasoning.effort: "low"`. The binding specification
+> is `docs/design/22-advisor-ft2.md` "Addendum (F-E): OpenAI as provider" and
+> `docs/design/20-ft2-architecture.md` §6. The text below is kept as the Discovery record. Its
+> reasoning still holds (host the loop ourselves; `strict: true` tool schemas; the tenant ID
+> comes from the server session, never from the model; measure cost per conversation before
+> choosing a cheaper model); its provider, API and price are history.
+
 - Build on **Claude** through the Messages API. We host the loop ourselves, because the
   Messages API is the documented route when you need custom approval, logging and
   conditional execution, and because every tool touches our own tenant-scoped database.

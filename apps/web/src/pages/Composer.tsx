@@ -33,21 +33,26 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { UserText, Machine } from '../lib/bidi.tsx';
+import { UserText } from '../lib/bidi.tsx';
 import {
   Button, EmptyState, Loading, Modal, TextArea, TextField,
 } from '../components/primitives.tsx';
-import { PairGrid, Pair, Tabs } from '../components/data.tsx';
+import { Tabs } from '../components/data.tsx';
 import { InfoStrip, ScreenHeader, Section } from '../components/status.tsx';
+import { AudiencePicker, choosableGroups } from '../components/audience.tsx';
+import { SendModal } from '../components/sendModal.tsx';
+import { SaveAsTemplateDialog } from '../components/saveAsTemplate.tsx';
+import { TestSendButton } from '../components/testSend.tsx';
 import { MailPreview } from '../components/evidence.tsx';
 import { LintBar, findingToLintItem, type LintItem } from '../components/narration.tsx';
 import * as he from '../i18n/he.ts';
 import { formatBytes, formatNumber } from '../lib/format.ts';
 import {
-  api, ApiError,
-  type DraftBroadcast, type FileDetail, type FileSummary, type HomeData, type LintOutcome,
-  type ScheduleOutcome, type SettingsView,
+  api,
+  type AudienceChoice, type BroadcastReview, type DraftBroadcast, type FileDetail, type FileSummary,
+  type GroupView, type HomeData, type LintOutcome, type ScheduleOutcome, type SettingsView,
 } from '../lib/api.ts';
+import { audienceComplete, stripSubjectLabel } from '../lib/ft2.ts';
 import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
 
 type PreviewTab = 'filtered' | 'emailOnly' | 'plain';
@@ -160,6 +165,9 @@ export function ComposerScreen() {
   const home = useQuery<HomeData>('/api/home');
   const settings = useQuery<SettingsView>('/api/settings');
   const filesList = useQuery<{ files: FileSummary[] }>('/api/files');
+  const groupsQuery = useQuery<{ groups: GroupView[] }>('/api/groups');
+  const groups = groupsQuery.data?.groups ?? [];
+  const hasGroups = choosableGroups(groups).length > 0;
 
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
@@ -175,11 +183,18 @@ export function ComposerScreen() {
   const insertedFromQueryRef = useRef(false);
 
   const [filePickerOpen, setFilePickerOpen] = useState(false);
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [scheduleBusy, setScheduleBusy] = useState(false);
-  const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const [sendOpen, setSendOpen] = useState(false);
+  const [saveAsOpen, setSaveAsOpen] = useState(false);
+  // FT-2: the audience. `kind: null` is "not chosen", never "everyone" (M6).
+  const [audience, setAudience] = useState<AudienceChoice>({ kind: null, groupId: null });
+  const audienceRef = useRef<AudienceChoice>(audience);
+  // An edit is waiting for its debounce: the draft on the server is not yet what is on screen.
+  const [editPending, setEditPending] = useState(false);
+  const [openFailed, setOpenFailed] = useState(false);
+  const openedRef = useRef(false);
 
   useEffect(() => { idRef.current = broadcastId; }, [broadcastId]);
+  useEffect(() => { audienceRef.current = audience; }, [audience]);
 
   const commercialLabel = settings.data?.settings.commercialLabel ?? true;
   const identityLine = settings.data?.settings.senderIdentityLine ?? '';
@@ -191,15 +206,21 @@ export function ComposerScreen() {
   // Draft autosave (PATCH) + the server lint that follows every successful save
   // ---------------------------------------------------------------------------------------------
 
-  const persist = async (): Promise<DraftBroadcast | null> => {
+  const persist = async (audienceOverride?: AudienceChoice): Promise<DraftBroadcast | null> => {
     setSaveState('saving');
     try {
+      // The audience travels only when it is complete: a half-made choice is not sent, so the
+      // server keeps the last complete one (and refuses to send until a choice exists).
+      const choice = audienceOverride ?? audienceRef.current;
+      const audiencePart = audienceComplete(choice)
+        ? { audienceKind: choice.kind, audienceGroupId: choice.kind === 'group' ? choice.groupId : null }
+        : {};
       const draft = idRef.current
         ? await api<DraftBroadcast>(`/api/broadcasts/${idRef.current}`, {
-          method: 'PATCH', body: { subject, bodyText: body },
+          method: 'PATCH', body: { subject, bodyText: body, ...audiencePart },
         })
         : await api<DraftBroadcast>('/api/broadcasts', {
-          method: 'POST', body: { subject, bodyText: body },
+          method: 'POST', body: { subject, bodyText: body, ...audiencePart },
         });
       idRef.current = draft.id;
       setBroadcastId(draft.id);
@@ -220,8 +241,9 @@ export function ComposerScreen() {
     finally { setLintBusy(false); }
   };
 
-  const saveAndLint = async () => {
-    const draft = await persist();
+  const saveAndLint = async (audienceOverride?: AudienceChoice) => {
+    setEditPending(false);
+    const draft = await persist(audienceOverride);
     if (draft) {
       // `updateDraft` itself clears the acknowledgement on every edit; mirror that here so the
       // checkbox never shows a stale "acknowledged" for findings the owner has not actually seen.
@@ -232,16 +254,62 @@ export function ComposerScreen() {
 
   useEffect(() => {
     if (subject.trim() === '' && body.trim() === '') return undefined;
+    if (!openedRef.current && searchParams.get('draft')) return undefined;
+    setEditPending(true);
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => { void saveAndLint(); }, 900);
     return () => { if (saveTimerRef.current) clearTimeout(saveTimerRef.current); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [subject, body]);
+  }, [subject, body, audience.kind, audience.groupId]);
 
   const runLintNow = () => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     void saveAndLint();
   };
+
+  // ---------------------------------------------------------------------------------------------
+  // Arriving with `?draft=<id>` (a template just used) or `?group=<id>` (written from a group page)
+  // ---------------------------------------------------------------------------------------------
+
+  const draftParam = searchParams.get('draft');
+  useEffect(() => {
+    if (!draftParam || openedRef.current || settings.loading) return;
+    openedRef.current = true;
+    void (async () => {
+      try {
+        const review = await api<BroadcastReview>(`/api/broadcasts/${draftParam}/review`);
+        if (review.status !== 'draft') { setOpenFailed(true); return; }
+        idRef.current = review.id;
+        setBroadcastId(review.id);
+        setSubject(commercialLabel ? stripSubjectLabel(review.subject) : review.subject);
+        setBody(review.bodyText);
+        setAudience({ kind: review.audience.kind, groupId: review.audience.groupId });
+      } catch { setOpenFailed(true); }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftParam, settings.loading]);
+
+  const groupParam = searchParams.get('group');
+  const groupAppliedRef = useRef(false);
+  useEffect(() => {
+    if (!groupParam || groupAppliedRef.current || !groupsQuery.data) return;
+    groupAppliedRef.current = true;
+    if (groups.some((g) => g.id === groupParam && g.ownerSaved && g.archivedAt === null)) {
+      setAudience({ kind: 'group', groupId: groupParam });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groupParam, groupsQuery.data]);
+
+  // A chosen group that no longer exists (deleted elsewhere) is not silently turned into anything.
+  const groupGone = audience.kind === 'group' && audience.groupId !== null && groupsQuery.data !== null
+    && !groups.some((g) => g.id === audience.groupId);
+  const groupUnusable = audience.kind === 'group' && audience.groupId !== null
+    && groups.some((g) => g.id === audience.groupId && (g.archivedAt !== null || !g.ownerSaved));
+  useEffect(() => {
+    if (groupGone) setAudience({ kind: null, groupId: null });
+  }, [groupGone]);
+
+  const changeAudience = (next: AudienceChoice) => setAudience(next);
 
   // ---------------------------------------------------------------------------------------------
   // Insert file (§2.4 item 4)
@@ -298,60 +366,79 @@ export function ComposerScreen() {
 
   // §2.4/AC-B4: the SEND gate trusts only the server's authoritative result — never the instant
   // local subset, which cannot see most of the rule set at all.
+  const audienceOk = !hasGroups || (audienceComplete(audience) && !groupUnusable);
   const canSend = broadcastId !== null && serverLint !== null && serverLint.sendable
     && (serverLint.warnings.length === 0 || acknowledged)
-    && saveState !== 'saving' && !lintBusy;
+    && saveState !== 'saving' && !lintBusy && !editPending && audienceOk;
 
   const disabledReason = broadcastId === null
     ? he.composer.emptyDisabledReason
-    : saveState === 'saving' ? he.composer.draftSaving
-      : lintBusy ? he.composer.lintChecking
+    : saveState === 'saving' || editPending ? he.composer.draftSaving
+      : !audienceOk ? he.audience.help
+        : lintBusy ? he.composer.lintChecking
         : serverLint === null ? he.composer.lintNotRunYet
           : serverLint.blocking.length > 0 ? he.composer.sendDisabledReason
             : serverLint.warnings.length > 0 && !acknowledged ? he.composer.lintAck
               : he.composer.lintNotRunYet;
 
-  const doSchedule = async () => {
-    if (!idRef.current) return;
-    setScheduleBusy(true);
-    setScheduleError(null);
-    try {
-      const outcome = await api<ScheduleOutcome>(
-        `/api/broadcasts/${idRef.current}/schedule`, { method: 'POST', body: {} });
-      if (outcome.ok) {
-        toast(he.composer.scheduled);
-        navigate(`/broadcasts/${idRef.current}`, { state: { sendAt: outcome.sendAt } });
-        return;
-      }
-      // A refusal is a 200, not a throw (compose.ts): re-render the bar from the FRESH result the
-      // gate just produced, rather than the possibly-stale one this screen already had, and close
-      // the modal — its own `שליחה` has no gating of its own, so the owner must return to the
-      // composer, where the disabled reason and the lint panel now reflect the real refusal,
-      // before they can try again.
-      setServerLint(outcome.lint);
-      setConfirmOpen(false);
-      toast(REFUSAL_TEXT[outcome.reason] ?? he.composer.scheduleFailed);
-    } catch (err) {
-      setScheduleError(err instanceof ApiError && err.isOffline ? he.errors.offline : he.composer.scheduleFailed);
-    } finally {
-      setScheduleBusy(false);
-    }
+  const onScheduled = (outcome: Extract<ScheduleOutcome, { ok: true }>) => {
+    toast(he.composer.scheduled);
+    navigate(`/broadcasts/${idRef.current}`, { state: { sendAt: outcome.sendAt } });
   };
+
+  // A lint, labelling or billing refusal is the composer rail's to show (compose.ts returns it as
+  // a value, not a throw): re-render the bar from the FRESH result, release the modal (and with it
+  // the draft lock), and name the cause. Audience refusals never leave the modal: it re-reads.
+  const onRefused = (outcome: Extract<ScheduleOutcome, { ok: false }>) => {
+    if (outcome.lint) setServerLint(outcome.lint);
+    setSendOpen(false);
+    toast(REFUSAL_TEXT[outcome.reason] ?? he.composer.scheduleFailed);
+  };
+
+  /** The modal changed the audience: save it on the draft now (no debounce), and re-lint. */
+  const onAudienceChangeFromModal = async (next: AudienceChoice) => {
+    setAudience(next);
+    await saveAndLint(next);
+  };
+
+  const hasContent = subject.trim() !== '' || body.trim() !== '';
+  const testReason = broadcastId === null || editPending || saveState === 'saving'
+    ? he.composerFt2.saveBeforeTest : undefined;
 
   return (
     <>
-      <ScreenHeader title={he.composer.title} />
+      <ScreenHeader
+        title={he.composer.title}
+        actions={(
+          <>
+            {hasContent
+              ? <Button variant="secondary" onClick={() => setSaveAsOpen(true)}>{he.tmpl.saveAs}</Button>
+              : <Button variant="secondary" disabled disabledReason={he.tmpl.saveAsNothing}>{he.tmpl.saveAs}</Button>}
+            <TestSendButton source="draft" sourceId={broadcastId} disabledReason={testReason} />
+          </>
+        )}
+      />
+      {openFailed ? <InfoStrip tone="warn"><p role="alert">{he.composerFt2.openDraftFailed}</p></InfoStrip> : null}
 
       <div className="composer">
         <div className="composer__pane">
           {/* AC-S4 / AC-B1 as UI: read-only, first thing on the screen, no control at all. */}
           <Section title={he.composer.recipients}>
-            <p className="composer__recipients">
-              {he.interpolate(he.composer.recipientsCount, { n: formatNumber(active) }).join('')}
-            </p>
-            <p className="composer__excluded">
-              {he.interpolate(he.composer.recipientsExcluded, { n: formatNumber(pending) }).join('')}
-            </p>
+            {hasGroups ? (
+              <AudiencePicker
+                groups={groups} value={audience} onChange={changeAudience} activeTotal={active}
+                groupProblem={groupUnusable ? 'unusable' : null}
+              />
+            ) : (
+              <>
+                <p className="composer__recipients">
+                  {he.interpolate(he.composer.recipientsCount, { n: formatNumber(active) }).join('')}
+                </p>
+                <p className="composer__excluded">
+                  {he.interpolate(he.composer.recipientsExcluded, { n: formatNumber(pending) }).join('')}
+                </p>
+              </>
+            )}
           </Section>
 
           <div className="composer__subject">
@@ -433,7 +520,7 @@ export function ComposerScreen() {
         </div>
         <LintBar items={lintItems} acknowledged={acknowledged} onAcknowledge={setAcknowledged} />
         {canSend ? (
-          <Button variant="primary" onClick={() => setConfirmOpen(true)}>{he.composer.send}</Button>
+          <Button variant="primary" onClick={() => setSendOpen(true)}>{he.composer.send}</Button>
         ) : (
           <Button variant="primary" disabled disabledReason={disabledReason}>{he.composer.send}</Button>
         )}
@@ -468,40 +555,19 @@ export function ComposerScreen() {
         ) : null}
       </Modal>
 
-      {/* The send confirmation (§2.4) — the last irreversible step gets a full stop. */}
-      <Modal
-        open={confirmOpen}
-        title={he.interpolate(he.composer.confirmTitle, { subject: fullSubject }).join('')}
-        onClose={() => { setConfirmOpen(false); setScheduleError(null); }}
-        footer={(
-          <>
-            <Button variant="secondary" onClick={() => { setConfirmOpen(false); setScheduleError(null); }}>
-              {he.composer.cancel}
-            </Button>
-            <Button variant="primary" loading={scheduleBusy} data-autofocus onClick={() => void doSchedule()}>
-              {he.composer.send}
-            </Button>
-          </>
-        )}
-      >
-        <PairGrid>
-          <Pair label={he.composer.confirmFields.recipients}>
-            {he.interpolate(he.composer.recipientsCount, { n: formatNumber(active) }).join('')}
-          </Pair>
-          <Pair label={he.composer.confirmFields.excluded}>
-            {he.interpolate(he.composer.recipientsExcluded, { n: formatNumber(pending) }).join('')}
-          </Pair>
-          <Pair label={he.composer.confirmFields.sentAs}><UserText value={me.tenant.displayName} /></Pair>
-          <Pair label={he.composer.confirmFields.repliesTo}><Machine value={me.tenant.ownerEmail} /></Pair>
-          <Pair label={he.composer.confirmFields.removal}>{he.composer.confirmRemoval}</Pair>
-          <Pair label={he.composer.confirmFields.lint}>
-            {serverLint?.status === 'warn' ? he.composer.confirmLintWarned : he.composer.confirmLintPassed}
-          </Pair>
-        </PairGrid>
-        {scheduleError ? (
-          <InfoStrip tone="warn">{scheduleError}</InfoStrip>
-        ) : null}
-      </Modal>
+      {/* The send confirmation (§2.4, B4): rendered from the server's review and bound to its digest. */}
+      {broadcastId !== null ? (
+        <SendModal
+          open={sendOpen} broadcastId={broadcastId} groups={groups} activeTotal={active}
+          ownerEmail={me.tenant.ownerEmail} displayName={me.tenant.displayName}
+          lintWarned={serverLint?.status === 'warn'}
+          acknowledgeWarnings={(serverLint?.warnings.length ?? 0) > 0 && acknowledged}
+          onAudienceChange={onAudienceChangeFromModal}
+          onClose={() => setSendOpen(false)} onScheduled={onScheduled} onRefused={onRefused}
+        />
+      ) : null}
+
+      <SaveAsTemplateDialog open={saveAsOpen} subject={subject} body={body} onClose={() => setSaveAsOpen(false)} />
     </>
   );
 }

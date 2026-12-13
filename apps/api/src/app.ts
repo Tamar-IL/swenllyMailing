@@ -7,6 +7,7 @@
  * BUILT — the same object graph exists in `web`, `worker` and `both`, which is what stops a
  * worker-only bug from being invisible in a web-only test.
  */
+import { assertKeyringCoversDatabase } from './domain/import/keyring.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db/pool.ts';
 import type { Clock } from './lib/clock.ts';
@@ -71,6 +72,8 @@ export type App = {
   deliveryWebhookPath: string;
   /** Everything the composer and the send path need that is not on the tenant row. */
   compose: ComposeConfig;
+  /** Everything that must be true BEFORE anything starts; throws `ConfigError` (exit 78 in main.ts). */
+  preflight: () => Promise<void>;
   listen: () => Promise<void>;
   close: () => Promise<void>;
 };
@@ -339,17 +342,25 @@ export function createApp(options: CreateAppOptions): App {
   registerRoutes(
     http, { config, db, clock, logger, queue, ports, lanes, compose, pipeline, driveConnect, imports }, API_ROUTES);
 
+  async function preflight(): Promise<void> {
+    await ports.outboundMail.preflight?.();
+    // QA B-1: a keyring that lost a key id the database still references refuses to start.
+    await assertKeyringCoversDatabase(db, config.imports.contactHmac, clock);
+  }
+
   return {
     config, db, ports, clock, logger, queue, worker, http, pipeline, lanes, compose,
     inboundWebhookPath: `/hooks/inbound/${config.inbound.webhookPathSecret}`,
     deliveryWebhookPath: `/hooks/delivery/${config.delivery.webhookPathSecret}`,
+
+    preflight,
 
     async listen() {
       // R20-3: the provider account's own configuration is checked BEFORE anything starts. For SES
       // this refuses to start if the configuration set would add tracking, or has no bounce/
       // complaint path to us; it throws `ConfigError`, which `main.ts` turns into exit 78. Every
       // adapter that can verify its account implements `preflight`, so the entrance is generic.
-      await ports.outboundMail.preflight?.();
+      await preflight();
       if (config.role === 'web' || config.role === 'both') {
         // Registered here rather than at build time: `createApp` is called by every test, and a
         // catch-all route that swallows unmatched paths would change what an API test observes.

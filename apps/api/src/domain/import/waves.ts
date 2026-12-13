@@ -6,14 +6,23 @@
  * breaker can act BEFORE the rest is mailed. Later waves (and every later import) are paced by the
  * daily cap, spread across each day. Pure: the result is a delay in ms from "now" per row ordinal.
  */
-export type WaveConfig = { firstWaveMax: number; firstWavePct: number; holdHours: number; perDayCap: number };
+export type WaveConfig = { firstWaveMax: number; firstWavePct: number; holdHours: number; perDayCap: number; graceMs?: number };
 const DAY_MS = 86_400_000;
 
 export function firstWaveSize(total: number, c: Pick<WaveConfig, 'firstWaveMax' | 'firstWavePct'>): number {
   return Math.min(total, c.firstWaveMax, Math.max(1, Math.ceil((total * c.firstWavePct) / 100)));
 }
 
+/**
+ * Every invite waits at least `graceMs` (default 0 here; the commit sets the configured grace), so
+ * the owner has a short undo window and a suppression or objection that arrives right after the click
+ * is seen by the send-time re-check instead of racing it.
+ */
 export function inviteDelayMs(ordinal: number, total: number, firstImport: boolean, c: WaveConfig): number {
+  return (c.graceMs ?? 0) + baseDelayMs(ordinal, total, firstImport, c);
+}
+
+function baseDelayMs(ordinal: number, total: number, firstImport: boolean, c: WaveConfig): number {
   const cap = Math.max(1, c.perDayCap);
   const step = Math.floor(DAY_MS / cap);
   if (!firstImport) return Math.floor(ordinal / cap) * DAY_MS + (ordinal % cap) * step;

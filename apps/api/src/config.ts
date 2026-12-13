@@ -550,6 +550,8 @@ export const envSchema = z.object({
   IMPORT_BREAKER_OBJECTION_PCT: pct(0.3),
   IMPORT_BREAKER_OBJECTION_MIN_EVENTS: int(3),
   IMPORT_LOW_CONFIRM_FLAG_PCT: int(20),
+  IMPORT_MANUAL_PREVIEW_PER_HOUR: int(20),
+  IMPORT_INVITE_GRACE_MINUTES: int(15),
   IMPORT_ROLE_LOCALPARTS: z.string().default(
     'info,admin,noreply,no-reply,postmaster,abuse,webmaster,hostmaster,sales,support,office,billing,mailer-daemon'),
   GROUP_RESERVED_WORDS: z.string().default('כל,כולם,הכל,all,everyone,כל הנרשמים'),
@@ -709,6 +711,8 @@ export type Config = Readonly<{
       bouncePct: number; bounceMinSent: number; objectionPct: number; objectionMinEvents: number;
     };
     lowConfirmFlagPct: number;
+    manualPreviewPerHour: number;
+    inviteGraceMinutes: number;
     roleLocalParts: readonly string[];
     groupReservedWords: readonly string[];
     contactHmac: { keys: Readonly<Record<string, string>>; currentKeyId: string };
@@ -872,6 +876,11 @@ function crossFieldChecks(e: Env, raw: NodeJS.ProcessEnv | Record<string, unknow
   // FT-2 Phase 1a: the contact HMAC keys must parse and name the current key. The "not the
   // published development key on a live deployment" half is `assertContactHmacKeysNotDev`, called
   // from the boot entry point `loadConfig` (it needs the whole parsed config's liveness).
+  // AppSec M-1: the commit flag never fails open. Unset means OFF, except in test/development with no
+  // live provider; on a live deployment an unset flag is a boot refusal (say it out loud: true or false).
+  if (e.IMPORT_COMMIT_ENABLED === undefined && e.NODE_ENV !== 'test' && isLiveDeployment(e)) {
+    problems.push('IMPORT_COMMIT_ENABLED must be set explicitly (true or false) on a live deployment');
+  }
   const hmacKeys = parseHmacKeys(e.CONTACT_HMAC_KEYS);
   if (hmacKeys === null) {
     problems.push('CONTACT_HMAC_KEYS must be a JSON object {"<keyId>":"<base64, at least 32 bytes>"}');
@@ -1285,7 +1294,7 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
     imports: {
       // O15: the first-contact mail to imported addresses stays OFF in production until counsel
       // answers. An explicit value always wins, so a deployment can still opt in deliberately.
-      commitEnabled: e.IMPORT_COMMIT_ENABLED ?? e.NODE_ENV !== 'production',
+      commitEnabled: e.IMPORT_COMMIT_ENABLED ?? (e.NODE_ENV === 'test' || (e.NODE_ENV === 'development' && !isLiveDeployment(e))),
       xlsxEnabled: e.IMPORT_XLSX_ENABLED,
       maxBytesCsv: e.IMPORT_MAX_BYTES_CSV, maxBytesXlsx: e.IMPORT_MAX_BYTES_XLSX,
       maxRows: e.IMPORT_MAX_ROWS, maxColumns: e.IMPORT_MAX_COLUMNS, maxCellChars: e.IMPORT_MAX_CELL_CHARS,
@@ -1299,6 +1308,8 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
         objectionPct: e.IMPORT_BREAKER_OBJECTION_PCT, objectionMinEvents: e.IMPORT_BREAKER_OBJECTION_MIN_EVENTS,
       },
       lowConfirmFlagPct: e.IMPORT_LOW_CONFIRM_FLAG_PCT,
+      manualPreviewPerHour: e.IMPORT_MANUAL_PREVIEW_PER_HOUR,
+      inviteGraceMinutes: e.IMPORT_INVITE_GRACE_MINUTES,
       roleLocalParts: Object.freeze(splitList(e.IMPORT_ROLE_LOCALPARTS)),
       groupReservedWords: Object.freeze(splitList(e.GROUP_RESERVED_WORDS)),
       contactHmac: {

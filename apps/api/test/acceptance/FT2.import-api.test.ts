@@ -242,6 +242,8 @@ describe('manual add is a one-row import through the same gates', () => {
     const add = await api<BatchView>(t, owner, 'POST', '/api/subscribers/manual', { email: 'dana@lists.example', attest: true, consentBasis: 'event_signup', reviewDigest: pv.body.reviewDigest });
     assert.equal(add.status, 202);
     await t.app.worker.drain();
+    await (t.clock as ManualClock).advance(20 * 60_000);        // past the invite grace window
+    await t.app.worker.drain();
     const [sub] = await subscribers(t.db, shop.id);
     assert.equal(sub?.status, 'PENDING');
     assert.equal(t.outbound.to('dana@lists.example').length, 1);

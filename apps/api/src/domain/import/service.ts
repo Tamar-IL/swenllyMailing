@@ -67,12 +67,14 @@ export type BatchRow = {
   committed_at: Date | null; halted_at: Date | null; halt_reason: string | null;
   invites_scheduled: number; invites_sent: number; bounces: number; complaints: number;
   not_requested: number; declined: number; confirmed: number;
+  rows_fingerprint: string | null; ready_reminder_at: Date | null; low_confirm_flagged_at: Date | null;
   staged_expires_at: Date; created_at: Date; rows_purged_at: Date | null; retain_until: Date | null;
 };
 const BATCH_COLS = `id, source::text, status::text, error_code::text, file_sha256, file_bytes, detected_encoding,
   row_count, counts, mapping, headers, consent_basis::text, consent_note, review_digest, created_by_user_id,
   owner_ready_at, ready_expires_at, committed_at, halted_at, halt_reason::text, invites_scheduled, invites_sent,
-  bounces, complaints, not_requested, declined, confirmed, staged_expires_at, created_at, rows_purged_at, retain_until`;
+  bounces, complaints, not_requested, declined, confirmed, rows_fingerprint, ready_reminder_at, low_confirm_flagged_at,
+  staged_expires_at, created_at, rows_purged_at, retain_until`;
 
 export async function loadBatch(tx: Tx, tenantId: string, id: string, forUpdate = false): Promise<BatchRow | null> {
   const r = await tx.query<BatchRow>(
@@ -81,9 +83,9 @@ export async function loadBatch(tx: Tx, tenantId: string, id: string, forUpdate 
 }
 
 /** The digest the owner's card shows and both owner-commit clicks must echo (R6). */
-export function batchDigest(b: Pick<BatchRow, 'id' | 'mapping' | 'counts'>): string {
+export function batchDigest(b: Pick<BatchRow, 'id' | 'mapping' | 'counts' | 'rows_fingerprint'>): string {
   return reviewDigest('import_ready', {
-    batchId: b.id, mapping: b.mapping, counts: b.counts,
+    batchId: b.id, mapping: b.mapping, counts: b.counts, rows: b.rows_fingerprint,
     groupAssignment: b.mapping ? { column: b.mapping.group ?? null, single: b.mapping.groupName ?? null } : null,
   });
 }
@@ -296,18 +298,27 @@ export async function saveMapping(
   }
   const counts = ownerCounts(await classifyBatch(tx, classifyDeps(deps), input.tenantId, input.batchId,
     await ownerAddressesFor(tx, input.tenantId, input.ownerEmail), deps.clock.now()));
-  await tx.query(`UPDATE import_batches SET status = 'mapped', mapping = $3::jsonb, counts = $4::jsonb WHERE tenant_id = $1 AND id = $2`,
-    [input.tenantId, input.batchId, JSON.stringify(mapping), JSON.stringify(counts)]);
+  await tx.query(`UPDATE import_batches SET status = 'mapped', mapping = $3::jsonb, counts = $4::jsonb, rows_fingerprint = $5 WHERE tenant_id = $1 AND id = $2`,
+    [input.tenantId, input.batchId, JSON.stringify(mapping), JSON.stringify(counts), await rowsFingerprint(tx, input.tenantId, input.batchId)]);
   await audit(tx, { tenantId: input.tenantId, action: 'import.mapped', decision: 'accepted', actorType: 'user', actorUserId: input.userId,
     subjectType: 'import_batch', subjectId: input.batchId, detail: { counts } });
   return (await loadBatch(tx, input.tenantId, input.batchId))!;
+}
+
+/** Hash of the sorted addresses that WILL be invited: the digest binds who, not just how many (AppSec L-2). */
+async function rowsFingerprint(tx: Tx, tenantId: string, batchId: string): Promise<string> {
+  const r = await tx.query<{ h: string }>(
+    `SELECT encode(sha256(convert_to(COALESCE(string_agg(email::text, ',' ORDER BY email), ''), 'UTF8')), 'hex') AS h
+       FROM import_rows WHERE tenant_id = $1 AND batch_id = $2 AND class = 'new'`, [tenantId, batchId]);
+  return r.rows[0]!.h;
 }
 
 /** Re-classify and report whether the card the owner saw is still true. Persists the new counts. */
 async function recount(tx: Tx, deps: ImportDeps, tenantId: string, b: BatchRow, ownerEmail: string): Promise<BatchRow> {
   const counts = ownerCounts(await classifyBatch(tx, classifyDeps(deps), tenantId, b.id,
     await ownerAddressesFor(tx, tenantId, ownerEmail), deps.clock.now()));
-  await tx.query(`UPDATE import_batches SET counts = $3::jsonb WHERE tenant_id = $1 AND id = $2`, [tenantId, b.id, JSON.stringify(counts)]);
+  await tx.query(`UPDATE import_batches SET counts = $3::jsonb, rows_fingerprint = $4 WHERE tenant_id = $1 AND id = $2`,
+    [tenantId, b.id, JSON.stringify(counts), await rowsFingerprint(tx, tenantId, b.id)]);
   return (await loadBatch(tx, tenantId, b.id))!;
 }
 
@@ -371,9 +382,15 @@ export async function checkCapacity(tx: Tx, deps: ImportDeps, tenantId: string, 
   if (!account) return { reason: 'commit_unavailable', detail: { cause: 'no_account' } };
   if (!SENDING_STATES.includes(account.state)) return { reason: 'commit_unavailable', detail: { cause: 'billing_inactive', state: account.state } };
   if (account.plan.isTrial && account.sendsApprovedAt === null) return { reason: 'trial_review_pending' };
+  // Capacity is RESERVED at the decision (QA M-2): a per-tenant lock serialises two commits, and the
+  // rows a `committing` batch has not placed yet count as already held.
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`import_capacity:${tenantId}`]);
   const held = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM subscribers WHERE tenant_id = $1 AND status IN ('ACTIVE','PENDING') AND NOT is_test`, [tenantId]);
+  const unplaced = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM import_rows r JOIN import_batches b ON b.tenant_id = r.tenant_id AND b.id = r.batch_id
+      WHERE r.tenant_id = $1 AND b.status = 'committing' AND r.class = 'new' AND r.subscriber_id IS NULL`, [tenantId]);
   const ceiling = subscriberHardCeiling(account.plan);
-  const current = Number(held.rows[0]?.n ?? '0');
+  const current = Number(held.rows[0]?.n ?? '0') + Number(unplaced.rows[0]?.n ?? '0');
   if (current + newRows > ceiling) return { reason: 'over_capacity', detail: { current, ceiling, planLimit: account.plan.maxActiveSubscribers } };
   return null;
 }
@@ -438,7 +455,7 @@ export async function commitBatchJob(db: Db, deps: ImportDeps, p: { tenantId: st
     const b = await loadBatch(tx, p.tenantId, p.batchId);
     if (!b || b.status !== 'committing') return null;
     const prior = await tx.query<{ n: string }>(
-      `SELECT count(*)::text AS n FROM import_batches WHERE tenant_id = $1 AND id <> $2 AND committed_at IS NOT NULL AND status IN ('committing','committed','halted')`, [p.tenantId, p.batchId]);
+      `SELECT count(*)::text AS n FROM import_batches WHERE tenant_id = $1 AND id <> $2 AND committed_at IS NOT NULL AND source::text <> 'manual_one' AND status IN ('committing','committed','halted')`, [p.tenantId, p.batchId]);
     const total = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM import_rows WHERE tenant_id = $1 AND batch_id = $2 AND class = 'new'`, [p.tenantId, p.batchId]);
     return { b, firstImport: Number(prior.rows[0]?.n ?? '0') === 0, total: Number(total.rows[0]?.n ?? '0') };
   });
@@ -473,7 +490,7 @@ async function commitChunk(
     `SELECT count(*)::text AS n FROM import_rows WHERE tenant_id = $1 AND batch_id = $2 AND class = 'new' AND row_no < $3`,
     [p.tenantId, p.batchId, rows.rows[0]!.row_no])).rows[0]?.n ?? '0');
   const mapping = b.mapping;
-  const wave = { firstWaveMax: deps.cfg.firstWaveMax, firstWavePct: deps.cfg.firstWavePct, holdHours: deps.cfg.waveHoldHours, perDayCap: deps.cfg.invitesPerTenantPerDay };
+  const wave = { firstWaveMax: deps.cfg.firstWaveMax, firstWavePct: deps.cfg.firstWavePct, holdHours: deps.cfg.waveHoldHours, perDayCap: deps.cfg.invitesPerTenantPerDay, graceMs: deps.cfg.inviteGraceMinutes * 60_000 };
   const budget = (await tx.query<{ b: number | null }>(`SELECT daily_send_budget AS b FROM tenants WHERE id = $1`, [p.tenantId])).rows[0]?.b ?? null;
   if (budget !== null) wave.perDayCap = Math.min(wave.perDayCap, budget);       // never above the tenant's own budget
   const attestedBy = (await tx.query<{ email: string }>(`SELECT email::text AS email FROM users WHERE id = $1`, [b.created_by_user_id]))
@@ -504,10 +521,8 @@ async function commitChunk(
       [p.tenantId, sid, r.email, now, p.ownerEmail || attestedBy, recordText, retainUntil(now, deps.consentRetentionYears),
        p.batchId, readyBy.rb, basis, Number(readyBy.ra)]);
     const h = hmacCurrent(deps.cfg.contactHmac, r.email);
-    await tx.query(
-      `INSERT INTO contact_attempts (tenant_id, email_hmac, key_id, first_invited_at, source, import_batch_id, retain_until)
-       VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (tenant_id, email_hmac) DO NOTHING`,
-      [p.tenantId, h.hmac, h.keyId, now, b.source === 'manual_one' ? 'manual_one' : 'import', p.batchId, addMs(now, 24 * 30 * DAY)]);
+    // The tombstone (contact_attempts) is written when the invite is actually SENT, not here: an address
+    // a halted batch never mailed must stay re-importable.
     const groupName = mapping?.groupName ? mapping.groupName : r.group_value ? resolveGroupName(r.group_value, deps.cfg.groupReservedWords) : null;
     if (groupName) {
       let gid = groupCache.get(groupName);
@@ -562,11 +577,11 @@ export async function purgeImportsAllTenants(db: Db, deps: ImportDeps): Promise<
       const del = async (ids: string[]) => { if (ids.length) await tx.query(`DELETE FROM import_rows WHERE tenant_id = $1 AND batch_id = ANY($2::uuid[])`, [tenantId, ids]); };
       const staged = (await tx.query<{ id: string }>(
         `UPDATE import_batches SET status = 'expired', rows_purged_at = $2, mapping = NULL
-          WHERE tenant_id = $1 AND status IN ('uploaded','parsing','failed','staged','mapped') AND staged_expires_at < $2 RETURNING id`, [tenantId, now])).rows.map((r) => r.id);
+          WHERE tenant_id = $1 AND status IN ('uploaded','parsing','failed','staged','mapped') AND staged_expires_at <= $2 RETURNING id`, [tenantId, now])).rows.map((r) => r.id);
       await del(staged);
       const ready = (await tx.query<{ id: string }>(
         `UPDATE import_batches SET status = 'expired', rows_purged_at = $2, consent_note = NULL, mapping = NULL
-          WHERE tenant_id = $1 AND status = 'ready' AND ready_expires_at < $2 RETURNING id`, [tenantId, now])).rows.map((r) => r.id);
+          WHERE tenant_id = $1 AND status = 'ready' AND ready_expires_at <= $2 RETURNING id`, [tenantId, now])).rows.map((r) => r.id);
       await del(ready);
       const committed = (await tx.query<{ id: string }>(
         `UPDATE import_batches SET rows_purged_at = $2
@@ -574,12 +589,36 @@ export async function purgeImportsAllTenants(db: Db, deps: ImportDeps): Promise<
       await del(committed);
       const gone = await tx.query(
         `DELETE FROM import_batches WHERE tenant_id = $1 AND status = 'expired' AND rows_purged_at < $2`, [tenantId, addMs(now, -90 * DAY)]);
+      // Day-23 notice: a held list that will be deleted in 7 days. Once per batch.
+      const reminded = (await tx.query<{ id: string }>(
+        `UPDATE import_batches SET ready_reminder_at = $2
+          WHERE tenant_id = $1 AND status = 'ready' AND ready_reminder_at IS NULL
+            AND ready_expires_at > $2 AND ready_expires_at - interval '7 days' <= $2 RETURNING id`, [tenantId, now])).rows.map((r) => r.id);
+      // Low-confirmation flag: 7 days after the last invite was due, fewer than N% have said yes. No halt:
+      // it tells the operator the list is weak. Once per batch.
+      const flagged = (await tx.query<{ id: string; sent: number; confirmed: number }>(
+        `UPDATE import_batches SET low_confirm_flagged_at = $2
+          WHERE tenant_id = $1 AND status IN ('committed','halted') AND low_confirm_flagged_at IS NULL
+            AND invites_sent > 0 AND last_invite_due_at IS NOT NULL AND last_invite_due_at + interval '7 days' <= $2
+            AND confirmed * 100 < $3::int * invites_sent
+          RETURNING id, invites_sent AS sent, confirmed`, [tenantId, now, deps.cfg.lowConfirmFlagPct])).rows;
+      for (const f of flagged) {
+        await raiseOperatorAlert(tx, deps.queue, { class: 'import.low_confirmation', tenantId,
+          subject: `import ${f.id}: ${f.confirmed} of ${f.sent} invited people confirmed after 7 days`,
+          detail: { batchId: f.id, invitesSent: f.sent, confirmed: f.confirmed, thresholdPct: deps.cfg.lowConfirmFlagPct }, dedupeScope: `import:${f.id}` },
+          now, deps.alertWindowSeconds);
+        await audit(tx, { tenantId, action: 'import.low_confirmation', decision: 'noop', actorType: 'system', subjectType: 'import_batch', subjectId: f.id,
+          detail: { invitesSent: f.sent, confirmed: f.confirmed } });
+      }
       const tomb = await tx.query<{ n: number }>(`SELECT purge_expired_contact_attempts($1::timestamptz) AS n`, [now]);
       for (const id of [...staged, ...ready]) await audit(tx, { tenantId, action: 'import.expired', decision: 'accepted', actorType: 'system', subjectType: 'import_batch', subjectId: id });
-      return { staged: staged.length, ready, committed: committed.length, deleted: gone.rowCount ?? 0, tombstones: tomb.rows[0]?.n ?? 0 };
+      return { staged: staged.length, ready, reminded, committed: committed.length, deleted: gone.rowCount ?? 0, tombstones: tomb.rows[0]?.n ?? 0 };
     });
     // The OWNER NOTICE for a held list that aged out. Anomalies are system-class (the app role may
     // not write them), so this is the one step that crosses to the system pool.
+    for (const id of out.reminded) {
+      await db.withSystem((tx) => raiseAnomaly(tx, { tenantId, kind: 'import.ready_expiring', scopeKey: `batch:${id}`, severity: 'info', detail: { batchId: id } }, now));
+    }
     for (const id of out.ready) {
       await db.withSystem((tx) => raiseAnomaly(tx, { tenantId, kind: 'import.ready_expired', scopeKey: `batch:${id}`, severity: 'info', detail: { batchId: id } }, now));
     }
@@ -611,7 +650,8 @@ async function createManualBatch(
     [input.tenantId, id, JSON.stringify([input.email]), input.email, input.name]);
   const raw = await classifyBatch(tx, classifyDeps(deps), input.tenantId, id, await ownerAddressesFor(tx, input.tenantId, input.ownerEmail), now);
   const cls = Object.keys(raw)[0] ?? 'new';
-  await tx.query(`UPDATE import_batches SET counts = $3::jsonb WHERE tenant_id = $1 AND id = $2`, [input.tenantId, id, JSON.stringify(ownerCounts(raw))]);
+  await tx.query(`UPDATE import_batches SET counts = $3::jsonb, rows_fingerprint = $4 WHERE tenant_id = $1 AND id = $2`,
+    [input.tenantId, id, JSON.stringify(ownerCounts(raw)), await rowsFingerprint(tx, input.tenantId, id)]);
   return { batch: (await loadBatch(tx, input.tenantId, id))!, cls };
 }
 
@@ -621,11 +661,24 @@ function readManualInput(body: Record<string, unknown>): { email: string; name: 
   return { email: n.email, name: typeof body['name'] === 'string' ? cleanName(body['name'], 100) : null };
 }
 
+/** AppSec M-3: preview (and a failed add) tell the owner whether an address is invitable: 20 per hour per tenant. */
+async function manualQuota(tx: Tx, deps: ImportDeps, tenantId: string): Promise<void> {
+  const used = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM audit_log WHERE tenant_id = $1 AND action = 'import.manual_previewed' AND occurred_at > $2`,
+    [tenantId, addMs(deps.clock.now(), -HOUR)]);
+  if (Number(used.rows[0]?.n ?? '0') >= deps.cfg.manualPreviewPerHour) throw new ImportError(429, 'rate_limited', 'rate_limited', { perHour: deps.cfg.manualPreviewPerHour });
+}
+const noteManualProbe = (tx: Tx, tenantId: string, userId: string): Promise<void> =>
+  audit(tx, { tenantId, action: 'import.manual_previewed', decision: 'accepted', actorType: 'user', actorUserId: userId, detail: {} });
+
 /** The confirm screen: the normalised address, its (neutral) class, and the digest to echo. Creates nothing. */
 export async function manualPreview(
   tx: Tx, deps: ImportDeps, input: { tenantId: string; userId: string; ownerEmail: string; body: Record<string, unknown> },
 ): Promise<{ email: string; name: string | null; class: string; reviewDigest: string }> {
   const m = readManualInput(input.body);
+  // The preview is a one-bit oracle for the platform block list: metered per tenant (AppSec M-3) and audited.
+  await manualQuota(tx, deps, input.tenantId);
+  await noteManualProbe(tx, input.tenantId, input.userId);
   const { batch, cls } = await createManualBatch(tx, deps, { ...input, ...m });
   await tx.query(`DELETE FROM import_batches WHERE tenant_id = $1 AND id = $2`, [input.tenantId, batch.id]);   // rows cascade
   return { email: m.email, name: m.name, class: neutralClass(cls), reviewDigest: manualDigest(m.email, m.name, neutralClass(cls)) };
@@ -640,10 +693,11 @@ export async function manualAdd(
 ): Promise<ManualResult> {
   validateAttestation(input.body);                              // 400 before anything is written
   const m = readManualInput(input.body);
+  await manualQuota(tx, deps, input.tenantId);
   const { batch, cls } = await createManualBatch(tx, deps, { ...input, ...m });
   const drop = async () => { await tx.query(`DELETE FROM import_batches WHERE tenant_id = $1 AND id = $2`, [input.tenantId, batch.id]); };
-  if (input.body['reviewDigest'] !== manualDigest(m.email, m.name, neutralClass(cls))) { await drop(); return { ok: false, reason: 'review_changed', class: neutralClass(cls) }; }
-  if (cls !== 'new') { await drop(); return { ok: false, reason: 'not_addable', class: neutralClass(cls) }; }
+  if (input.body['reviewDigest'] !== manualDigest(m.email, m.name, neutralClass(cls))) { await drop(); await noteManualProbe(tx, input.tenantId, input.userId); return { ok: false, reason: 'review_changed', class: neutralClass(cls) }; }
+  if (cls !== 'new') { await drop(); await noteManualProbe(tx, input.tenantId, input.userId); return { ok: false, reason: 'not_addable', class: neutralClass(cls) }; }
   const ready = await markReady(tx, deps, { tenantId: input.tenantId, userId: input.userId, batchId: batch.id, ownerEmail: input.ownerEmail,
     body: { ...input.body, reviewDigest: batchDigest(batch) } });
   if (!ready.ok) { await drop(); return { ok: false, reason: 'review_changed' }; }

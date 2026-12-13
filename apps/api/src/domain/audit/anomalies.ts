@@ -27,7 +27,9 @@ export type AnomalyKind =
   // page/notification onto; today it only writes this row.
   | 'delivery.lane_canary_failed'
   // FT-2: a held (ready, never committed) import list reached its retention limit and was deleted.
-  | 'import.ready_expired';
+  | 'import.ready_expired'
+  // FT-2: a held import list will be deleted in 7 days (the day-23 reminder).
+  | 'import.ready_expiring';
 
 export type AnomalySeverity = 'info' | 'warn' | 'critical';
 

@@ -20,7 +20,7 @@ import { ALLOWED_TO_IMPORTED_UNCONFIRMED, buildOutbound, type SendMailPayload } 
 import { isImportedUnconfirmed } from '../../domain/import/batches.ts';
 import { assertTemplateRules } from '../../domain/mail/templates.ts';
 import type { Queue } from '../queue.ts';
-import { byteaArrayLiteral, hmacAll, type ContactHmacRing } from '../../lib/contactHmac.ts';
+import { byteaArrayLiteral, hmacAll, hmacCurrent, type ContactHmacRing } from '../../lib/contactHmac.ts';
 import { bumpAndEvaluate, type HaltContext } from '../../domain/import/batches.ts';
 import type { BreakerThresholds } from '../../domain/import/breaker.ts';
 
@@ -35,7 +35,7 @@ export type ImportSendDeps = {
  * still PENDING, no suppression, not on the platform block list. Any failure is a SILENT skip with
  * an audit row — never a send, never an error that would retry it.
  */
-async function inviteSkipReason(deps: { db: Db }, imp: ImportSendDeps, payload: SendMailPayload): Promise<string | null> {
+async function inviteSkipReason(deps: { db: Db; clock: Clock }, imp: ImportSendDeps, payload: SendMailPayload): Promise<string | null> {
   if (!imp.commitEnabled) return 'commit_disabled';
   if (!payload.importBatchId || !payload.auditSubscriberId) return 'missing_batch';
   const reason = await deps.db.withTenant(payload.tenantId, async (tx) => {
@@ -49,7 +49,7 @@ async function inviteSkipReason(deps: { db: Db }, imp: ImportSendDeps, payload: 
     if (s.rows[0]?.status !== 'PENDING') return 'not_pending';
     const sup = await tx.query(
       `SELECT 1 FROM suppressions WHERE tenant_id = $1 AND email = $2::citext
-          AND (permanent OR expires_at IS NULL OR expires_at > $3)`, [payload.tenantId, payload.to, new Date()]);
+          AND (permanent OR expires_at IS NULL OR expires_at > $3)`, [payload.tenantId, payload.to, deps.clock.now()]);
     if ((sup.rowCount ?? 0) > 0) return 'suppressed';
     const blocked = await tx.query<{ blocked: boolean }>(
       `SELECT is_import_blocked($1::bytea[]) AS blocked`,
@@ -173,12 +173,22 @@ export function sendMailHandler(deps: {
       const imp = deps.imports;
       const halt: HaltContext = { queue: imp.queue, thresholds: imp.thresholds, alertWindowSeconds: imp.alertWindowSeconds, at: deps.clock.now() };
       try {
-        await deps.db.withTenant(tenant.id, (tx) => bumpAndEvaluate(tx, halt, tenant.id, payload.importBatchId!, 'invites_sent'));
+        await deps.db.withTenant(tenant.id, async (tx) => {
+          // The tombstone is written for an address that was ACTUALLY mailed, and only then.
+          const h = hmacCurrent(imp.hmac, payload.to);
+          await tx.query(
+            `INSERT INTO contact_attempts (tenant_id, email_hmac, key_id, first_invited_at, source, import_batch_id, retain_until)
+             SELECT $1, $2, $3, $4, CASE WHEN b.source::text = 'manual_one' THEN 'manual_one' ELSE 'import' END, b.id, $5
+               FROM import_batches b WHERE b.tenant_id = $1 AND b.id = $6
+             ON CONFLICT (tenant_id, email_hmac) DO NOTHING`,
+            [tenant.id, h.hmac, h.keyId, halt.at, new Date(halt.at.getTime() + 24 * 30 * 86_400_000), payload.importBatchId]);
+          await bumpAndEvaluate(tx, halt, tenant.id, payload.importBatchId!, 'invites_sent');
+        });
       } catch (err) {
         await deps.db.withTenant(tenant.id, (tx) => audit(tx, {
           tenantId: tenant.id, action: 'import.invite_skipped', decision: 'noop', actorType: 'system',
           subjectType: 'import_batch', subjectId: payload.importBatchId ?? null,
-          detail: { reason: 'count_failed', error: err instanceof Error ? err.message : String(err) },
+          detail: { reason: 'count_failed', kind: err instanceof Error ? err.name : 'unknown' },     // never the message: it can echo values
         }));
       }
     }

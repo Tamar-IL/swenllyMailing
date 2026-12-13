@@ -89,3 +89,19 @@ Every row lists the doc sections it changes (lesson: decisions must propagate, n
 | R3 test-send daily cap | **10/day, 5/hour** (the stricter value). Doc 20 owns it; doc 21 quotes it | Phase 2 |
 | R4 draft revert | **Not built** (the UX dropped the button; no revisions table, no revert route) | Phase 2 |
 | R5–R7 | The backend engineer fixes them at build: the stale Reply-To sentence, the counter column name, and false alerts from the mail interlock | Phase 1a |
+
+## Phase 1a gate: QA FAIL (narrow, `63`) + AppSec NO-GO for the prod flag (`64`). Fix-round decisions
+
+| Finding | Decision |
+|---|---|
+| QA B-1 = AppSec M-2 | Wire the HMAC keyring boot interlock; a boot test without the old key id sees the refusal (made to fail once) |
+| AppSec H-1 | Blob keys scoped by tenant and batch (no cross-tenant content addressing for import uploads) |
+| AppSec H-2 + QA Minor | Streaming parse with an early row/byte cap, in an isolated worker with an **enforced** `IMPORT_PARSE_TIMEOUT_MS`; an early Content-Length check |
+| AppSec M-1 | `IMPORT_COMMIT_ENABLED` defaults **false** everywhere except `NODE_ENV=test`/`development` with no live provider; boot refuses an implicit default on any live provider |
+| AppSec M-3 + QA Minor | Manual preview is **rate-limited** (20/hour per tenant) and audited (orchestrator: stricter; no founder input needed) |
+| QA M-1 | The first-wave rule is defined on **bulk first contact**: manual adds never count as a prior import |
+| QA M-2 | Plan capacity is **reserved at commit** (same transaction), not counted at write |
+| QA M-3 | NUL/control bytes anywhere in the file or paste are rejected or stripped before storage; the parse job never leaves a batch in `parsing` (terminal `failed` with a fixed code) |
+| QA M-4, M-5 | Wire the low-confirmation flag and build the day-23 reminder, each with an end-to-end test |
+| Tombstones | Only addresses that were **actually sent** an invite are tombstoned. A halted batch's unsent addresses are not |
+| Other minors (QA + AppSec L-1..L-6) | Fix all: injected clock in `inviteSkipReason`, TTL boundary agreement, headerless one-column file, "name, address" paste, guarded `staged` UPDATE, digest binding row identity, raw error text out of audit, delimiter sniffing. Doc 20 is corrected for the 2-event bounce floor. Pre-existing flaky `AC-S2.confirm-concurrency`: investigate and fix the race (leave it better) |

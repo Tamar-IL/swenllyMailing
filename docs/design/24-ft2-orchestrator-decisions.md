@@ -136,3 +136,13 @@ These follow CLAUDE.md §9: consent and safety rules may only get stricter.
 - **M-3:** fix docs 20 and 21 to match the build: refused manual add is rolled back, and `excluded_emails` is in the data model as personal data with the batch's retention. Founder told: in production, manual add is unavailable until counsel answers.
 - **Minors:** fix all of them. Paste row numbers count blank lines too, to match what the owner pasted.
 - **Counsel list (add):** the permission sentence for pasted lists now reads "האנשים ברשימה הזו הסכימו…" instead of "בקובץ הזה". Only the noun changed, but it is consent wording, so show it to counsel alongside `import_invite`.
+
+## Phase 2 backend: gap decisions
+- **P2-1:** the `swenlly_assistant` role, its grants and its principal belong to Phase 4, as doc 20 says. Phase 2 ships only the columns and the write-once guards.
+- **P2-2:** the test-send cap is R3, 10 per day and 5 per hour. Doc 21's "20 per day" is wrong and gets fixed. File blocks: the API refuses them on template save, and that stays. When a draft containing file blocks is saved as a template, the frontend removes the blocks and shows a notice naming what was removed. It never drops anything silently.
+- **P2-3:** the `neutral` test-send source (setup step ④) is accepted. Add it to doc 20.
+- **P2-4 (trust rule at every entrance, one clock):**
+  - (a) At send time the job re-checks the audience: it must have been chosen, the group must be usable and non-empty, and the owner must be active. The send-time read of the owner's status goes through a narrow SECURITY DEFINER function or a column grant, never a broad grant.
+  - (b) The group's membership version goes into the broadcast digest, so a membership change after the modal was rendered returns 409 `content_changed`.
+  - (c) A test send whose job has run out of retries ends as `failed` and never stays `queued`. Each of these must be shown to fail once.
+- **P2-5:** import routes get the manifest `review` annotation so the arch test covers them. Doc 20 is updated for migrations 0322–0324.

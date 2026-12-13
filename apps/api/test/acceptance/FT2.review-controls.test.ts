@@ -215,3 +215,44 @@ describe('progress: bounces and finish estimate; upload caps', () => {
     assert.equal((await getBatch(t, owner, up.body.id)).errorCode, 'unsupported_type');
   });
 });
+
+describe('AppSec 68 lows', () => {
+  it('L-1: a huge ?page= is an empty page, not a 500', async () => {
+    const { t, owner } = await boot('l68a');
+    const s = await pasteBatch(t, owner, ['a@l.example']); await mapEmailColumn(t, owner, s.id);
+    for (const page of ['1e30', '99999999999999999999', '9007199254740993', '10001']) {
+      const r = await api<Rows>(t, owner, 'GET', `/api/imports/${s.id}/rows?page=${page}`);
+      assert.equal(r.status, 200, page); assert.deepEqual(r.body.rows, [], page);
+    }
+    assert.equal((await rows(t, owner, s.id, '?page=1')).rows.length, 1);
+  });
+
+  it('L-2: every dashboard response (import data, subscribers, errors) is Cache-Control: no-store', async () => {
+    const { t, owner } = await boot('l68b');
+    const s = await pasteBatch(t, owner, ['a@l.example']);
+    for (const url of ['/api/imports/config', '/api/imports', `/api/imports/${s.id}`, `/api/imports/${s.id}/rows`, '/api/subscribers', '/api/imports/00000000-0000-0000-0000-000000000000']) {
+      const res = await t.app.http.inject({ method: 'GET', url, headers: { cookie: owner.cookie } });
+      assert.equal(res.headers['cache-control'], 'no-store', `${url} (${res.statusCode})`);
+    }
+  });
+
+  it('L-3: the encoding override is exact or refused. Normalised text (non-canonical niqqud order, bidi marks) cannot be recovered, so it is refused and nothing changes; canonical niqqud round-trips exactly', async () => {
+    const { t, owner } = await boot('l68c');
+    const canonical = 'שָׁלוֹם';                                   // shin, shin-dot after qamats: already in NFC order
+    const ok = await uploadCsv(t, owner, Buffer.from(`email,name\na@l.example,${canonical.normalize('NFC')}\n`, 'utf8')); await t.app.worker.drain();
+    const there = await api(t, owner, 'POST', `/api/imports/${ok.body.id}/encoding`, { encoding: 'windows-1255' });
+    assert.equal(there.status, 200);
+    const back = await api(t, owner, 'POST', `/api/imports/${ok.body.id}/encoding`, { encoding: 'utf-8' });
+    assert.equal(back.status, 200);
+    assert.equal((await sql<{ raw: string[] }>(t, `SELECT raw FROM import_rows WHERE batch_id = $1`, [ok.body.id]))[0]!.raw[1], canonical.normalize('NFC'));
+    for (const [label, name] of [['non-canonical niqqud order (dagesh after shin-dot)', 'שּׁ'], ['bidi mark', 'דני‏']] as const) {
+      const up = await uploadCsv(t, owner, Buffer.from(`email,name\nb@l.example,${name}\n`, 'utf8')); await t.app.worker.drain();
+      assert.notEqual(name.normalize('NFC') + '', '', label);
+      const before = await sql(t, `SELECT raw FROM import_rows WHERE batch_id = $1`, [up.body.id]);
+      const r = await api(t, owner, 'POST', `/api/imports/${up.body.id}/encoding`, { encoding: 'windows-1255' });
+      assert.equal(r.status, 409, label); assert.match(JSON.stringify(r.body), /encoding_inexact/);
+      assert.deepEqual(await sql(t, `SELECT raw FROM import_rows WHERE batch_id = $1`, [up.body.id]), before, 'nothing changed');
+      assert.equal((await getBatch(t, owner, up.body.id)).status, 'staged');
+    }
+  });
+});

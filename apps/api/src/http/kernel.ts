@@ -215,6 +215,8 @@ export function registerRoutes(app: AppServer, deps: DashboardDeps, routes: read
       } : {}),
       handler: async (request: FastifyRequest, reply: FastifyReply) => {
         const now = deps.clock.now();
+        // Every dashboard answer is the signed-in owner's own data (subscribers, import rows): never stored by a cache or a back button.
+        if (route.auth === 'session') reply.header('cache-control', 'no-store');
         try {
           const rawSessionId = readCookie(request.headers.cookie, SESSION_COOKIE(deps.config));
           const principal = rawSessionId

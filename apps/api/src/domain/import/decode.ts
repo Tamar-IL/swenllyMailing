@@ -11,7 +11,7 @@ export class NulInTextError extends Error { constructor() { super('nul_in_text')
 // C0 controls other than TAB/LF/CR, and DEL: stripped (they carry no contact data).
 const CONTROLS = /[\u0001-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 
-export type DecodedText = { text: string; encoding: 'utf-8' | 'utf-16le' | 'utf-16be' | 'windows-1255' };
+export type DecodedText = { text: string; encoding: 'utf-8' | 'utf-16le' | 'utf-16be' | 'windows-1255'; exact: boolean };
 
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const BIDI_AND_INVISIBLE = /[​-‏‪-‮⁦-⁩﻿]/g;
@@ -30,7 +30,8 @@ export function decodeBytes(buf: Uint8Array): DecodedText {
     try { raw = new TextDecoder('utf-8', { fatal: true }).decode(buf); encoding = 'utf-8'; }
     catch { raw = new TextDecoder('windows-1255').decode(buf); encoding = 'windows-1255'; }
   }
-  return { text: normaliseText(raw), encoding };
+  const text = normaliseText(raw);
+  return { text, encoding, exact: text === raw };      // exact: normalisation changed nothing, so the bytes are recoverable from the text
 }
 
 /**

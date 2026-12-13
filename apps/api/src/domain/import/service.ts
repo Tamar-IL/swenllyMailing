@@ -70,13 +70,13 @@ export type BatchRow = {
   not_requested: number; declined: number; confirmed: number;
   rows_fingerprint: string | null; ready_reminder_at: Date | null; low_confirm_flagged_at: Date | null;
   staged_expires_at: Date; created_at: Date; rows_purged_at: Date | null; retain_until: Date | null;
-  original_filename: string | null; encoding_override: string | null; sheet_count: number | null; last_invite_due_at: Date | null;
+  original_filename: string | null; encoding_override: string | null; sheet_count: number | null; last_invite_due_at: Date | null; decode_exact: boolean | null;
 };
 const BATCH_COLS = `id, source::text, status::text, error_code::text, file_sha256, file_bytes, detected_encoding,
   row_count, counts, mapping, headers, consent_basis::text, consent_note, review_digest, created_by_user_id,
   owner_ready_at, ready_expires_at, committed_at, halted_at, halt_reason::text, invites_scheduled, invites_sent,
   bounces, complaints, not_requested, declined, confirmed, rows_fingerprint, ready_reminder_at, low_confirm_flagged_at,
-  staged_expires_at, created_at, rows_purged_at, retain_until, original_filename, encoding_override, sheet_count, last_invite_due_at`;
+  staged_expires_at, created_at, rows_purged_at, retain_until, original_filename, encoding_override, sheet_count, last_invite_due_at, decode_exact`;
 
 export async function loadBatch(tx: Tx, tenantId: string, id: string, forUpdate = false): Promise<BatchRow | null> {
   const r = await tx.query<BatchRow>(
@@ -244,7 +244,7 @@ export async function parseBatchJob(db: Db, deps: ImportDeps, p: { tenantId: str
     let bytes: Buffer;
     try { bytes = await deps.blobStore.get({ key: p.blobKey }); } catch { await fail('blob_missing'); return; }
 
-    let table; let encoding: string | null;
+    let table; let encoding: string | null; let decodeExact: boolean | null = null;
     try {
       const limits = { maxRows: deps.cfg.maxRows, maxColumns: deps.cfg.maxColumns, maxCellChars: deps.cfg.maxCellChars };
       const xlsxLimits = { ...limits, maxTotalChars: deps.cfg.maxTotalChars };
@@ -256,6 +256,7 @@ export async function parseBatchJob(db: Db, deps: ImportDeps, p: { tenantId: str
       } else {
         const decoded = decodeBytes(bytes);
         encoding = decoded.encoding;
+        decodeExact = claimed.source === 'file_csv' ? decoded.exact : null;
         const text = claimed.source === 'file_csv' ? decoded.text : pasteToCsv(decoded.text);
         table = await parseCsvIsolated(text, limits, deps.cfg.parseTimeoutMs);
       }
@@ -278,9 +279,9 @@ export async function parseBatchJob(db: Db, deps: ImportDeps, p: { tenantId: str
       }
       // Guarded: a sweep or cancel that ended the batch mid-parse must not be overwritten (AppSec L-1).
       const done = await tx.query(
-        `UPDATE import_batches SET status = 'staged', headers = $3::jsonb, row_count = $4, detected_encoding = $5, sheet_count = $6
+        `UPDATE import_batches SET status = 'staged', headers = $3::jsonb, row_count = $4, detected_encoding = $5, sheet_count = $6, decode_exact = $7
           WHERE tenant_id = $1 AND id = $2 AND status = 'parsing'`,
-        [p.tenantId, p.batchId, JSON.stringify(table.headers), table.rows.length, encoding, table.sheetCount ?? null]);
+        [p.tenantId, p.batchId, JSON.stringify(table.headers), table.rows.length, encoding, table.sheetCount ?? null, decodeExact]);
       if ((done.rowCount ?? 0) === 0) throw new ParseSuperseded();       // rolls the rows back
       await audit(tx, { tenantId: p.tenantId, action: 'import.parsed', decision: 'accepted', actorType: 'system',
         subjectType: 'import_batch', subjectId: p.batchId, detail: { rows: table.rows.length, encoding, headerless: table.headerless, sheetCount: table.sheetCount ?? null } });
@@ -604,6 +605,8 @@ export type RowView = { rowNo: number; email: string | null; name: string | null
 export type RowsPage = { rows: RowView[]; page: number; pageSize: number; total: number };
 
 const SHOWN = `CASE WHEN class IN ('suppressed','previously_invited','platform_blocked') THEN 'not_invitable' WHEN class = 'owner_excluded' THEN 'new' ELSE class::text END`;
+/** 50 rows a page and at most ~50k rows: no real page is past this, and an unclamped OFFSET overflows (AppSec 68). */
+const MAX_PAGE = 10_000;
 const likeEscape = (q: string): string => q.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 /**
@@ -624,11 +627,11 @@ export async function listRows(
   const total = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM import_rows WHERE ${where}`, args);
   const r = await tx.query<{ row_no: number; email: string | null; display_name: string | null; group_value: string | null; shown: string; owner_excluded: boolean; dup_of_row: number | null }>(
     `SELECT row_no, email::text AS email, display_name, group_value, ${SHOWN} AS shown, owner_excluded, dup_of_row FROM import_rows
-      WHERE ${where} ORDER BY row_no LIMIT $5 OFFSET $6`, [...args, pageSize, (Math.max(1, page) - 1) * pageSize]);
+      WHERE ${where} ORDER BY row_no LIMIT $5 OFFSET $6`, [...args, pageSize, (Math.min(Math.max(1, page), MAX_PAGE) - 1) * pageSize]);
   return {
     rows: r.rows.map((x) => ({ rowNo: x.row_no, email: x.email, name: x.display_name, group: x.group_value, class: x.shown,
       excluded: x.shown === 'new' && x.owner_excluded, duplicateOfRow: x.shown === 'duplicate_in_file' ? x.dup_of_row : null })),
-    page, pageSize, total: Number(total.rows[0]?.n ?? '0'),
+    page: Math.min(Math.max(1, page), MAX_PAGE), pageSize, total: Number(total.rows[0]?.n ?? '0'),
   };
 }
 
@@ -740,6 +743,9 @@ export async function overrideEncoding(
   const from = b.detected_encoding;
   if (b.source !== 'file_csv' || (from !== 'utf-8' && from !== 'windows-1255')) throw new ImportError(409, 'encoding_fixed');
   if (from === to) return b;
+  // Cells were NFC-normalised / stripped of bidi marks and controls when parsed and the file is gone, so the original bytes
+  // are not recoverable. The override is only offered where that normalisation changed nothing (then it is exact).
+  if (b.decode_exact !== true) throw new ImportError(409, 'encoding_inexact');
   const headers = (b.headers ?? []).map((h) => redecode(h, from, to).trim());
   let after = 0;
   for (;;) {

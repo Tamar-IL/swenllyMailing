@@ -20,9 +20,9 @@ describe('decode', () => {
     assert.ok(d.text.includes('דוד'));
   });
   it('UTF-8 with BOM, UTF-16LE with BOM', () => {
-    assert.deepEqual(decodeBytes(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('a@b.co')])), { text: 'a@b.co', encoding: 'utf-8' });
+    assert.deepEqual(decodeBytes(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('a@b.co')])), { text: 'a@b.co', encoding: 'utf-8', exact: true });
     const u16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('a@b.co', 'utf16le')]);
-    assert.deepEqual(decodeBytes(u16), { text: 'a@b.co', encoding: 'utf-16le' });
+    assert.deepEqual(decodeBytes(u16), { text: 'a@b.co', encoding: 'utf-16le', exact: true });
   });
   it('a NUL byte is refused, other C0 controls are stripped (QA M-3)', () => {
     assert.throws(() => decodeBytes(Buffer.from('a@b.co,Da\u0000na', 'utf8')), NulInTextError);

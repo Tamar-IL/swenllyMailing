@@ -24,11 +24,11 @@ import { NulInTextError, normaliseText } from './decode.ts';
 import { ImportParseError, tableFromRecords, type ParsedTable, type ParseLimits } from './parseTypes.ts';
 import { runParseWorker } from './parseIsolated.ts';
 
-export type XlsxLimits = ParseLimits & Partial<{ maxEntries: number; maxInflatedBytes: number; maxRatio: number; ratioFloorBytes: number; maxSharedStrings: number; maxSharedChars: number; maxTotalChars: number }>;
+export type XlsxLimits = ParseLimits & Partial<{ maxEntries: number; maxInflatedBytes: number; maxRatio: number; ratioFloorBytes: number; maxSharedStrings: number; maxSharedChars: number }> & { maxTotalChars: number };
 
 const MAIN_CT = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml';
 const REL_WORKSHEET = /\/worksheet$/; const REL_SST = /\/sharedStrings$/;
-const MAX_SHARED_STRINGS = 1_000_000; const MAX_SHARED_CHARS = 50_000_000; const MAX_TOTAL_CHARS = 10_000_000;
+const MAX_SHARED_STRINGS = 1_000_000; const MAX_SHARED_CHARS = 50_000_000;
 
 function zipFail(err: unknown): never {
   if (err instanceof ZipError) throw new ImportParseError(err.code === 'zip_limit' ? 'xlsx_limit' : err.code === 'zip_encrypted' ? 'encrypted_file' : 'xlsx_invalid');
@@ -151,20 +151,20 @@ function parseInner(bytes: Buffer, limits: XlsxLimits): ParsedTable {
   }
 
   const records = readSheet(read(sheetPath)!, shared, limits);
-  const table = tableFromRecords(records, limits, null);
+  const table = tableFromRecords(records.map((r) => r.cells), records.map((r) => r.no), limits, null);
   return { ...table, sheetCount: sheets.length };
 }
 
-function readSheet(xml: Buffer, shared: readonly string[], limits: XlsxLimits): string[][] {
-  const records: string[][] = [];
+function readSheet(xml: Buffer, shared: readonly string[], limits: XlsxLimits): Array<{ no: number; cells: string[] }> {
+  const records: Array<{ no: number; cells: string[] }> = []; let rowNo = 0;
   let row: string[] = []; let nextCol = 0; let total = 0;
-  const maxTotal = limits.maxTotalChars ?? MAX_TOTAL_CHARS;
+  const maxTotal = limits.maxTotalChars;                        // one source: config IMPORT_MAX_TOTAL_CHARS
   let col = 0; let type = 'n'; let v = ''; let inline = ''; let inV = false; let inIs = false; let inT = false; let inPh = 0;
   const guard = (s: string) => { if (s.length > limits.maxCellChars) throw new ImportParseError('cell_too_large'); };
   sax(xml, {
     open: (t) => {
       switch (t.name) {
-        case 'row': row = []; nextCol = 0; break;
+        case 'row': { row = []; nextCol = 0; const r = Number(attr(t, 'r')); rowNo = Number.isInteger(r) && r > rowNo ? r : rowNo + 1; break; }
         case 'c': {
           const ref = attr(t, 'r'); col = (ref ? colOf(ref) : null) ?? nextCol; nextCol = col + 1;
           type = attr(t, 't') ?? 'n'; v = ''; inline = ''; break;
@@ -205,7 +205,7 @@ function readSheet(xml: Buffer, shared: readonly string[], limits: XlsxLimits): 
         }
         case 'row':
           if (row.some((c) => c.trim() !== '')) {
-            records.push(row);
+            records.push({ no: rowNo, cells: row });
             if (records.length - 1 > limits.maxRows) throw new ImportParseError('too_many_rows');
           }
           break;
@@ -218,5 +218,5 @@ function readSheet(xml: Buffer, shared: readonly string[], limits: XlsxLimits): 
 
 /** Run `parseXlsxBytes` in a worker thread: memory-capped, killed at the deadline. */
 export function parseXlsxIsolated(bytes: Buffer, limits: XlsxLimits, timeoutMs: number): Promise<ParsedTable> {
-  return runParseWorker(new URL('./parseXlsx.worker.ts', import.meta.url), { bytes, limits }, timeoutMs);
+  return runParseWorker(new URL('./parseXlsx.worker.ts', import.meta.url), { bytes, limits }, timeoutMs, 'xlsx_invalid');
 }

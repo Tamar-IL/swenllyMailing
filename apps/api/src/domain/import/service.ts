@@ -19,7 +19,7 @@ import type { Config } from '../../config.ts';
 import type { Queue } from '../../jobs/queue.ts';
 import type { BlobStorePort } from '../../ports/types.ts';
 import type { FileScannerPort } from '../../ports/file-scanner.ts';
-import { AppError } from '../../lib/errors.ts';
+import { AppError, NotFoundError } from '../../lib/errors.ts';
 import { mintToken } from '../../lib/ids.ts';
 import { hmacCurrent } from '../../lib/contactHmac.ts';
 import { reviewDigest } from '../../lib/reviewDigest.ts';
@@ -151,6 +151,8 @@ export async function createFromBytes(
   const now = deps.clock.now();
   const { cfg } = deps;
   if (input.bytes.length > Math.max(cfg.maxBytesCsv, cfg.maxBytesXlsx)) throw new ImportError(413, 'file_too_large', 'file_too_large', { maxBytes: cfg.maxBytesXlsx });
+  // CR-5: the brake and the staged limit are check-then-insert; one lock per tenant makes concurrent uploads count each other.
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`import_upload:${input.tenantId}`]);
   if (input.source === 'file_csv') {
     // A cheap per-tenant brake on repeated large uploads, on the injected clock (AppSec L-2).
     const recent = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM import_batches WHERE tenant_id = $1 AND source::text IN ('file_csv','file_xlsx') AND created_at > $2`, [input.tenantId, addMs(now, -HOUR)]);
@@ -186,9 +188,11 @@ export async function createFromBytes(
   const id = r.rows[0]!.id;
   // Scoped to tenant and batch: this copy is ours alone and ours alone to delete (AppSec H-1).
   const ref = await deps.blobStore.put(input.bytes, { scope: `${input.tenantId}/${id}` });
-  await deps.queue.enqueue(tx, { kind: 'import_parse', tenantId: input.tenantId, payload: { batchId: id, blobKey: ref.key }, idempotencyKey: `import-parse:${id}` });
-  await audit(tx, { tenantId: input.tenantId, action: 'import.uploaded', decision: 'accepted', actorType: 'user',
-    actorUserId: input.userId, subjectType: 'import_batch', subjectId: id, detail: { source, bytes: input.bytes.length, sha256 } });
+  try {
+    await deps.queue.enqueue(tx, { kind: 'import_parse', tenantId: input.tenantId, payload: { batchId: id, blobKey: ref.key }, idempotencyKey: `import-parse:${id}` });
+    await audit(tx, { tenantId: input.tenantId, action: 'import.uploaded', decision: 'accepted', actorType: 'user',
+      actorUserId: input.userId, subjectType: 'import_batch', subjectId: id, detail: { source, bytes: input.bytes.length, sha256 } });
+  } catch (err) { await discardBlob(deps, ref.key); throw err; }       // the transaction rolls back: the blob must not outlive it
   return (await loadBatch(tx, input.tenantId, id))!;
 }
 
@@ -219,8 +223,10 @@ async function discardBlob(deps: ImportDeps, key: string | null): Promise<void> 
 }
 
 class ParseSuperseded extends Error {}
+/** A transient failure the job runner should retry: it must get past the catch-all below untouched. */
+class ParseRetry extends Error { constructor(readonly original: unknown) { super('parse_retry'); } }
 
-export async function parseBatchJob(db: Db, deps: ImportDeps, p: { tenantId: string; batchId: string; blobKey: string }): Promise<void> {
+export async function parseBatchJob(db: Db, deps: ImportDeps, p: { tenantId: string; batchId: string; blobKey: string; lastAttempt?: boolean }): Promise<void> {
   // 'parsing' is re-claimable: a worker that died mid-parse must not strand the batch (QA M-3).
   const claimed = await db.withTenant(p.tenantId, async (tx) => {
     const r = await tx.query<{ source: string }>(
@@ -242,7 +248,14 @@ export async function parseBatchJob(db: Db, deps: ImportDeps, p: { tenantId: str
   // (which can echo cell values) is never stored or audited.
   try {
     let bytes: Buffer;
-    try { bytes = await deps.blobStore.get({ key: p.blobKey }); } catch { await fail('blob_missing'); return; }
+    try { bytes = await deps.blobStore.get({ key: p.blobKey }); }
+    catch (err) {
+      // Only a true not-found is terminal. Anything else (an outage, a timeout) throws so the job runner retries; the batch stays
+      // claimable in `parsing`, and on the last allowed attempt it ends `failed` rather than stranded.
+      if (err instanceof NotFoundError) { await fail('blob_missing'); return; }
+      if (p.lastAttempt) { await fail('parse_failed'); return; }
+      throw new ParseRetry(err);
+    }
 
     let table; let encoding: string | null; let decodeExact: boolean | null = null;
     try {
@@ -270,12 +283,14 @@ export async function parseBatchJob(db: Db, deps: ImportDeps, p: { tenantId: str
 
     await db.withTenant(p.tenantId, async (tx) => {
       await tx.query(`DELETE FROM import_rows WHERE tenant_id = $1 AND batch_id = $2`, [p.tenantId, p.batchId]);
+      // A file's rows keep the spreadsheet's own numbers (blank lines counted); pasted text has no file, so 1..n.
+      const rowNos = claimed.source === 'file_csv' || claimed.source === 'file_xlsx' ? table.rowNumbers : table.rows.map((_, k) => k + 1);
       for (let i = 0; i < table.rows.length; i += 500) {
         const chunk = table.rows.slice(i, i + 500);
         await tx.query(
           `INSERT INTO import_rows (tenant_id, batch_id, row_no, raw)
            SELECT $1, $2, u.n, u.raw::jsonb FROM unnest($3::int[], $4::text[]) AS u(n, raw)`,
-          [p.tenantId, p.batchId, chunk.map((_, j) => i + j + 1), chunk.map((r) => JSON.stringify(r))]);
+          [p.tenantId, p.batchId, chunk.map((_, j) => rowNos[i + j]!), chunk.map((r) => JSON.stringify(r))]);
       }
       // Guarded: a sweep or cancel that ended the batch mid-parse must not be overwritten (AppSec L-1).
       const done = await tx.query(
@@ -287,6 +302,7 @@ export async function parseBatchJob(db: Db, deps: ImportDeps, p: { tenantId: str
         subjectType: 'import_batch', subjectId: p.batchId, detail: { rows: table.rows.length, encoding, headerless: table.headerless, sheetCount: table.sheetCount ?? null } });
     });
   } catch (err) {
+    if (err instanceof ParseRetry) throw err.original;
     if (!(err instanceof ParseSuperseded)) await fail('parse_failed');
   }
   await discardBlob(deps, p.blobKey);
@@ -340,8 +356,10 @@ export async function saveMapping(
         WHERE r.tenant_id = $1 AND r.batch_id = $2 AND r.row_no = u.row_no`,
       [input.tenantId, input.batchId, page.rows.map((r) => r.row_no), mapped.map((m) => m.email), mapped.map((m) => m.name), mapped.map((m) => m.group)]);
   }
+  // An exclusion survives a remap only while its address is still in the batch.
+  await tx.query(`UPDATE import_batches SET excluded_emails = COALESCE((SELECT array_agg(DISTINCT r.email::text) FROM import_rows r WHERE r.tenant_id = $1 AND r.batch_id = $2 AND r.email::text = ANY(import_batches.excluded_emails)), '{}') WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.batchId]);
   const counts = ownerCounts(await classifyBatch(tx, classifyDeps(deps), input.tenantId, input.batchId,
-    await ownerAddressesFor(tx, input.tenantId, input.ownerEmail), deps.clock.now()));
+    await ownerAddressesFor(tx, input.tenantId, input.ownerEmail)));
   await tx.query(`UPDATE import_batches SET status = 'mapped', mapping = $3::jsonb, counts = $4::jsonb, rows_fingerprint = $5 WHERE tenant_id = $1 AND id = $2`,
     [input.tenantId, input.batchId, JSON.stringify(mapping), JSON.stringify(counts), await rowsFingerprint(tx, input.tenantId, input.batchId)]);
   await audit(tx, { tenantId: input.tenantId, action: 'import.mapped', decision: 'accepted', actorType: 'user', actorUserId: input.userId,
@@ -360,7 +378,7 @@ async function rowsFingerprint(tx: Tx, tenantId: string, batchId: string): Promi
 /** Re-classify and report whether the card the owner saw is still true. Persists the new counts. */
 async function recount(tx: Tx, deps: ImportDeps, tenantId: string, b: BatchRow, ownerEmail: string): Promise<BatchRow> {
   const counts = ownerCounts(await classifyBatch(tx, classifyDeps(deps), tenantId, b.id,
-    await ownerAddressesFor(tx, tenantId, ownerEmail), deps.clock.now()));
+    await ownerAddressesFor(tx, tenantId, ownerEmail)));
   await tx.query(`UPDATE import_batches SET counts = $3::jsonb, rows_fingerprint = $4 WHERE tenant_id = $1 AND id = $2`,
     [tenantId, b.id, JSON.stringify(counts), await rowsFingerprint(tx, tenantId, b.id)]);
   return (await loadBatch(tx, tenantId, b.id))!;
@@ -448,7 +466,7 @@ export type CommitStart =
   | { ok: false; reason: CapacityRefusal['reason']; detail?: Record<string, unknown> };
 
 export async function startCommit(
-  tx: Tx, deps: ImportDeps, input: { tenantId: string; userId: string; batchId: string; reviewDigest: unknown; ownerEmail: string },
+  tx: Tx, deps: ImportDeps, input: { tenantId: string; userId: string; batchId: string; reviewDigest: unknown; ownerEmail: string; holdAlert?: boolean },
 ): Promise<CommitStart> {
   const b0 = await loadBatch(tx, input.tenantId, input.batchId, true);
   if (!b0) throw new ImportError(404, 'not_found');
@@ -460,7 +478,8 @@ export async function startCommit(
   const newRows = b.counts['new'] ?? 0;
   const refusal = await checkCapacity(tx, deps, input.tenantId, newRows);
   if (refusal) {
-    if (refusal.reason === 'trial_review_pending') {
+    // `holdAlert: false` for a manual add: its refusal is rolled back, so there is no held list for the operator to approve.
+    if (refusal.reason === 'trial_review_pending' && input.holdAlert !== false) {
       await raiseOperatorAlert(tx, deps.queue, { class: 'import.awaiting_trial_approval', tenantId: input.tenantId,
         subject: `trial tenant ${input.tenantId} has a held import awaiting approval`, detail: { batchId: b.id, newRows }, dedupeScope: `import:${b.id}` },
         now, deps.alertWindowSeconds);
@@ -596,7 +615,7 @@ export async function cancelBatch(tx: Tx, deps: ImportDeps, tenantId: string, us
   if (!b) throw new ImportError(404, 'not_found');
   if (!['uploaded', 'failed', 'staged', 'mapped', 'ready'].includes(b.status)) throw new ImportError(409, 'wrong_state', 'wrong_state', { status: b.status });
   await tx.query(`DELETE FROM import_rows WHERE tenant_id = $1 AND batch_id = $2`, [tenantId, batchId]);
-  await tx.query(`UPDATE import_batches SET status = 'cancelled', rows_purged_at = $3, original_filename = NULL WHERE tenant_id = $1 AND id = $2`, [tenantId, batchId, deps.clock.now()]);
+  await tx.query(`UPDATE import_batches SET status = 'cancelled', rows_purged_at = $3, original_filename = NULL, excluded_emails = '{}' WHERE tenant_id = $1 AND id = $2`, [tenantId, batchId, deps.clock.now()]);
   await audit(tx, { tenantId, action: 'import.cancelled', decision: 'accepted', actorType: 'user', actorUserId: userId, subjectType: 'import_batch', subjectId: batchId });
   return (await loadBatch(tx, tenantId, batchId))!;
 }
@@ -625,12 +644,12 @@ export async function listRows(
       AND ($4::text = '' OR email::text ILIKE '%' || $4 || '%' ESCAPE '\\' OR display_name ILIKE '%' || $4 || '%' ESCAPE '\\')`;
   const args = [tenantId, batchId, cls, likeEscape(term)];
   const total = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM import_rows WHERE ${where}`, args);
-  const r = await tx.query<{ row_no: number; email: string | null; display_name: string | null; group_value: string | null; shown: string; owner_excluded: boolean; dup_of_row: number | null }>(
-    `SELECT row_no, email::text AS email, display_name, group_value, ${SHOWN} AS shown, owner_excluded, dup_of_row FROM import_rows
+  const r = await tx.query<{ row_no: number; email: string | null; display_name: string | null; group_value: string | null; shown: string; cls: string; dup_of_row: number | null }>(
+    `SELECT row_no, email::text AS email, display_name, group_value, ${SHOWN} AS shown, class::text AS cls, dup_of_row FROM import_rows
       WHERE ${where} ORDER BY row_no LIMIT $5 OFFSET $6`, [...args, pageSize, (Math.min(Math.max(1, page), MAX_PAGE) - 1) * pageSize]);
   return {
     rows: r.rows.map((x) => ({ rowNo: x.row_no, email: x.email, name: x.display_name, group: x.group_value, class: x.shown,
-      excluded: x.shown === 'new' && x.owner_excluded, duplicateOfRow: x.shown === 'duplicate_in_file' ? x.dup_of_row : null })),
+      excluded: x.cls === 'owner_excluded', duplicateOfRow: x.shown === 'duplicate_in_file' ? x.dup_of_row : null })),
     page: Math.min(Math.max(1, page), MAX_PAGE), pageSize, total: Number(total.rows[0]?.n ?? '0'),
   };
 }
@@ -666,12 +685,15 @@ export async function setRowExcluded(
   if (!b) throw new ImportError(404, 'not_found');
   if (!Number.isInteger(input.rowNo) || (input.rowNo as number) < 1 || typeof input.excluded !== 'boolean') throw new ImportError(400, 'invalid_request');
   if (b.status !== 'mapped') throw new ImportError(409, 'wrong_state', 'wrong_state', { status: b.status });
-  const row = await tx.query<{ class: string }>(`SELECT class::text FROM import_rows WHERE tenant_id = $1 AND batch_id = $2 AND row_no = $3 FOR UPDATE`,
+  const row = await tx.query<{ class: string; email: string | null }>(`SELECT class::text, email::text AS email FROM import_rows WHERE tenant_id = $1 AND batch_id = $2 AND row_no = $3`,
     [input.tenantId, input.batchId, input.rowNo]);
   if (!row.rows[0]) throw new ImportError(404, 'row_not_found');
   // Only a row that would be imported can be taken out (and put back); excluding an already-refused row means nothing.
-  if (row.rows[0].class !== 'new' && row.rows[0].class !== 'owner_excluded') throw new ImportError(409, 'not_excludable', 'not_excludable', { class: neutralClass(row.rows[0].class) });
-  await tx.query(`UPDATE import_rows SET owner_excluded = $4 WHERE tenant_id = $1 AND batch_id = $2 AND row_no = $3`, [input.tenantId, input.batchId, input.rowNo, input.excluded]);
+  if ((row.rows[0].class !== 'new' && row.rows[0].class !== 'owner_excluded') || row.rows[0].email === null) throw new ImportError(409, 'not_excludable', 'not_excludable', { class: neutralClass(row.rows[0].class) });
+  // The exclusion is on the ADDRESS: all its rows go out together and come back together (doc 24 CR-4).
+  await tx.query(`UPDATE import_batches SET excluded_emails = CASE WHEN $4::boolean THEN (SELECT array_agg(DISTINCT x) FROM unnest(excluded_emails || $3::text) x)
+                                                                   ELSE array_remove(excluded_emails, $3::text) END
+                   WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.batchId, row.rows[0].email, input.excluded]);
   const after = await recount(tx, deps, input.tenantId, b, input.ownerEmail);     // counts, fingerprint and so the digest follow
   await audit(tx, { tenantId: input.tenantId, action: input.excluded ? 'import.row_excluded' : 'import.row_restored', decision: 'accepted', actorType: 'user',
     actorUserId: input.userId, subjectType: 'import_batch', subjectId: input.batchId, detail: { rowNo: input.rowNo } });
@@ -774,15 +796,15 @@ export async function purgeImportsAllTenants(db: Db, deps: ImportDeps): Promise<
     const out = await db.withTenant(tenantId, async (tx) => {
       const del = async (ids: string[]) => { if (ids.length) await tx.query(`DELETE FROM import_rows WHERE tenant_id = $1 AND batch_id = ANY($2::uuid[])`, [tenantId, ids]); };
       const staged = (await tx.query<{ id: string }>(
-        `UPDATE import_batches SET status = 'expired', rows_purged_at = $2, mapping = NULL, original_filename = NULL
+        `UPDATE import_batches SET status = 'expired', rows_purged_at = $2, mapping = NULL, original_filename = NULL, excluded_emails = '{}'
           WHERE tenant_id = $1 AND status IN ('uploaded','parsing','failed','staged','mapped') AND staged_expires_at <= $2 RETURNING id`, [tenantId, now])).rows.map((r) => r.id);
       await del(staged);
       const ready = (await tx.query<{ id: string }>(
-        `UPDATE import_batches SET status = 'expired', rows_purged_at = $2, consent_note = NULL, mapping = NULL, original_filename = NULL
+        `UPDATE import_batches SET status = 'expired', rows_purged_at = $2, consent_note = NULL, mapping = NULL, original_filename = NULL, excluded_emails = '{}'
           WHERE tenant_id = $1 AND status = 'ready' AND ready_expires_at <= $2 RETURNING id`, [tenantId, now])).rows.map((r) => r.id);
       await del(ready);
       const committed = (await tx.query<{ id: string }>(
-        `UPDATE import_batches SET rows_purged_at = $2
+        `UPDATE import_batches SET rows_purged_at = $2, excluded_emails = '{}'
           WHERE tenant_id = $1 AND status IN ('committed','halted') AND rows_purged_at IS NULL AND retain_until < $2 RETURNING id`, [tenantId, now])).rows.map((r) => r.id);
       await del(committed);
       const gone = await tx.query(
@@ -846,7 +868,7 @@ async function createManualBatch(
   const id = r.rows[0]!.id;
   await tx.query(`INSERT INTO import_rows (tenant_id, batch_id, row_no, raw, email, display_name) VALUES ($1,$2,1,$3::jsonb,$4::citext,$5)`,
     [input.tenantId, id, JSON.stringify([input.email]), input.email, input.name]);
-  const raw = await classifyBatch(tx, classifyDeps(deps), input.tenantId, id, await ownerAddressesFor(tx, input.tenantId, input.ownerEmail), now);
+  const raw = await classifyBatch(tx, classifyDeps(deps), input.tenantId, id, await ownerAddressesFor(tx, input.tenantId, input.ownerEmail));
   const cls = Object.keys(raw)[0] ?? 'new';
   await tx.query(`UPDATE import_batches SET counts = $3::jsonb, rows_fingerprint = $4 WHERE tenant_id = $1 AND id = $2`,
     [input.tenantId, id, JSON.stringify(ownerCounts(raw)), await rowsFingerprint(tx, input.tenantId, id)]);
@@ -899,10 +921,13 @@ export async function manualAdd(
   const ready = await markReady(tx, deps, { tenantId: input.tenantId, userId: input.userId, batchId: batch.id, ownerEmail: input.ownerEmail,
     body: { ...input.body, reviewDigest: batchDigest(batch) } });
   if (!ready.ok) { await drop(); return { ok: false, reason: 'review_changed' }; }
-  const started = await startCommit(tx, deps, { tenantId: input.tenantId, userId: input.userId, batchId: batch.id, reviewDigest: batchDigest(ready.batch), ownerEmail: input.ownerEmail });
+  const started = await startCommit(tx, deps, { tenantId: input.tenantId, userId: input.userId, batchId: batch.id, reviewDigest: batchDigest(ready.batch), ownerEmail: input.ownerEmail, holdAlert: false });
   if (!started.ok) {
+    // CR-1: a refused add is rolled back whole. Nothing would ever resume a parked one-row batch, and an attestation for a
+    // send that never happens is worse than asking again. The owner is told why and may try again later.
+    await drop();
     if (started.reason === 'review_changed') return { ok: false, reason: 'review_changed' };
-    return { ok: false, reason: started.reason, ...(started.detail ? { detail: started.detail } : {}) };   // list stays held (ready)
+    return { ok: false, reason: started.reason, ...(started.detail ? { detail: started.detail } : {}) };
   }
   await audit(tx, { tenantId: input.tenantId, action: 'import.manual_added', decision: 'granted', actorType: 'user', actorUserId: input.userId,
     subjectType: 'import_batch', subjectId: batch.id, detail: {} });

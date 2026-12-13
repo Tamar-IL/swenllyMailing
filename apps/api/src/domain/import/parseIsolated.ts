@@ -7,7 +7,7 @@
 import { Worker } from 'node:worker_threads';
 import { ImportParseError, type ParsedTable, type ParseErrorCode } from './parseTypes.ts';
 
-export function runParseWorker(file: URL, workerData: unknown, timeoutMs: number): Promise<ParsedTable> {
+export function runParseWorker(file: URL, workerData: unknown, timeoutMs: number, crashCode: ParseErrorCode = 'malformed_csv'): Promise<ParsedTable> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(file, { workerData, resourceLimits: { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 32 } });
     let settled = false;
@@ -15,7 +15,7 @@ export function runParseWorker(file: URL, workerData: unknown, timeoutMs: number
     const timer = setTimeout(() => done(() => reject(new ImportParseError('parse_timeout'))), timeoutMs);
     worker.once('message', (m: { ok: true; table: ParsedTable } | { ok: false; code: ParseErrorCode }) =>
       done(() => (m.ok ? resolve(m.table) : reject(new ImportParseError(m.code)))));
-    worker.once('error', () => done(() => reject(new ImportParseError('malformed_csv'))));   // incl. out-of-memory
-    worker.once('exit', () => done(() => reject(new ImportParseError('malformed_csv'))));
+    worker.once('error', () => done(() => reject(new ImportParseError(crashCode))));   // incl. out-of-memory
+    worker.once('exit', () => done(() => reject(new ImportParseError(crashCode))));
   });
 }

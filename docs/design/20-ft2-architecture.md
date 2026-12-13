@@ -868,3 +868,5 @@ The `fetch` option on the pinned `@anthropic-ai/sdk` version (fallback: undici `
 | N20 | ID detector narrowed to 8–9 standalone digits; false-positive rate measured in Phase 6 | §6.3 |
 | M10 note | Founder acknowledgement gates flipping `IMPORT_COMMIT_ENABLED`, not the build | §2.7.2 |
 | M6 drift | Arch counts owner-saved groups for `audience_unchosen`; UX `21 §8.5` should say the same | §3.1 (no change) |
+
+**Export (QA 69 Info).** No export route exists yet, so `lib/csvExport.ts` (`safeCell`, formula-safe) has no caller. When an export route is built it must write every cell through `safeCell` and gets its own AppSec check before it ships; do not hand-roll a second CSV writer.

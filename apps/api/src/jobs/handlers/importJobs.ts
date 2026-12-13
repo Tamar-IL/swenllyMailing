@@ -13,7 +13,7 @@ export function importParseHandler(deps: { db: Db; imports: ImportDeps }): JobHa
   return async (job) => {
     const p = job.payload as unknown as BatchPayload;
     if (!job.tenantId || !p?.batchId || !p.blobKey) throw new Error('import_parse: payload must carry tenant, batchId and blobKey');
-    await parseBatchJob(deps.db, deps.imports, { tenantId: job.tenantId, batchId: p.batchId, blobKey: p.blobKey });
+    await parseBatchJob(deps.db, deps.imports, { tenantId: job.tenantId, batchId: p.batchId, blobKey: p.blobKey, lastAttempt: job.attempts >= job.maxAttempts });
   };
 }
 

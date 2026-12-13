@@ -45,15 +45,16 @@ export function ownerCounts(raw: Record<string, number>): Record<string, number>
 
 export async function classifyBatch(
   tx: Tx, deps: ClassifyDeps, tenantId: string, batchId: string,
-  ownerAddresses: readonly string[], now: Date,
+  ownerAddresses: readonly string[],
 ): Promise<Record<string, number>> {
   const owners = new Set(ownerAddresses.map((a) => a.toLowerCase()));
-  const seen = new Map<string, number>();           // address -> first row that holds it (excluded rows never hold one)
+  const excluded = new Set((await tx.query<{ e: string[] }>(`SELECT excluded_emails AS e FROM import_batches WHERE tenant_id = $1 AND id = $2`, [tenantId, batchId])).rows[0]?.e ?? []);
+  const seen = new Map<string, number>();           // address -> first row that holds it (excluded addresses never hold one)
   const counts: Record<string, number> = {};
   let after = 0;
   for (;;) {
-    const page = await tx.query<{ row_no: number; email: string | null; owner_excluded: boolean }>(
-      `SELECT row_no, email::text AS email, owner_excluded FROM import_rows
+    const page = await tx.query<{ row_no: number; email: string | null }>(
+      `SELECT row_no, email::text AS email FROM import_rows
         WHERE tenant_id = $1 AND batch_id = $2 AND row_no > $3 ORDER BY row_no LIMIT ${CHUNK}`,
       [tenantId, batchId, after]);
     if (page.rows.length === 0) break;
@@ -85,8 +86,8 @@ export async function classifyBatch(
       else if (invited.has(e)) cls = 'previously_invited';
       else if (blocked.has(e)) cls = 'platform_blocked';
       else cls = 'new';
-      // The owner's exclusion only ever takes a would-be `new` row out; the address then holds no place in the file.
-      if (r.owner_excluded && cls === 'new') cls = 'owner_excluded';
+      // The owner's exclusion is on the ADDRESS: every row of it that would be `new` goes out (a later duplicate included); the address then holds no place in the file.
+      if (e !== null && excluded.has(e) && cls === 'new') cls = 'owner_excluded';
       const dupOf = cls === 'duplicate_in_file' && e !== null ? seen.get(e) ?? null : null;
       if (e !== null && cls !== 'owner_excluded' && !seen.has(e)) seen.set(e, r.row_no);
       counts[cls] = (counts[cls] ?? 0) + 1;
@@ -98,7 +99,6 @@ export async function classifyBatch(
         WHERE r.tenant_id = $1 AND r.batch_id = $2 AND r.row_no = u.row_no`,
       [tenantId, batchId, updates.map((u) => u[0]), updates.map((u) => u[1]), updates.map((u) => u[2])]);
   }
-  void now;
   return counts;
 }
 

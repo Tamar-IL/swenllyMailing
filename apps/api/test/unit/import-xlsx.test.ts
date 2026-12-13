@@ -7,13 +7,14 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { deflateRawSync } from 'node:zlib';
 import { parseXlsxBytes, parseXlsxIsolated } from '../../src/domain/import/parseXlsx.ts';
-import { ImportParseError } from '../../src/domain/import/parseTypes.ts';
+import { ImportParseError, columnLetter } from '../../src/domain/import/parseTypes.ts';
+import { runParseWorker } from '../../src/domain/import/parseIsolated.ts';
 import { listZip, newBudget, readEntry, ZipError } from '../../src/lib/zipCentral.ts';
 import { createStructuralScanner } from '../../src/adapters/scan-structural/scanner.ts';
 import { safeCell } from '../../src/lib/csvExport.ts';
 import { buildAmplifier, buildXlsx, buildZip, esc, sheetXml, type XlsxOpts } from '../helpers/xlsx.ts';
 
-const L = { maxRows: 50_000, maxColumns: 50, maxCellChars: 1_000 };
+const L = { maxRows: 50_000, maxColumns: 50, maxCellChars: 1_000, maxTotalChars: 10_000_000 };
 const parse = (o: XlsxOpts, limits: Parameters<typeof parseXlsxBytes>[1] = L) => parseXlsxBytes(buildXlsx(o), limits);
 const refuses = (fn: () => unknown, code: string) => assert.throws(fn, (e: unknown) => e instanceof ImportParseError && e.code === code, `expected ${code}`);
 
@@ -226,3 +227,18 @@ describe('structural scanner: the type is decided by contents, not the name', ()
 });
 
 void deflateRawSync; void esc; void sheetXml;
+
+describe('review-round nits', () => {
+  it('columnLetter follows spreadsheet naming (27 is AB, not BB)', () => {
+    assert.deepEqual([0, 25, 26, 27, 51, 52, 701, 702].map(columnLetter), ['A', 'Z', 'AA', 'AB', 'AZ', 'BA', 'ZZ', 'AAA']);
+  });
+  it('a worker that cannot even start maps to the parser\'s own code (XLSX: xlsx_invalid; CSV default: malformed_csv)', async () => {
+    const dead = new URL('file:///nonexistent/worker.ts');
+    await assert.rejects(runParseWorker(dead, {}, 5_000, 'xlsx_invalid'), (e: unknown) => e instanceof ImportParseError && e.code === 'xlsx_invalid');
+    await assert.rejects(runParseWorker(dead, {}, 5_000), (e: unknown) => e instanceof ImportParseError && e.code === 'malformed_csv');
+  });
+  it('the sheet rows keep their own numbers', () => {
+    const t = parse({ rows: [['email'], [null], ['a@l.example']], firstRowAt: 4 });
+    assert.deepEqual(t.rowNumbers, [6]);
+  });
+});

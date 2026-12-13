@@ -105,8 +105,12 @@ describe('review table: exclude, search, filters, duplicates', () => {
     assert.equal((await api(t, owner, 'POST', `/api/imports/${id}/exclude`, { rowNo: 99, excluded: true })).status, 404);
     assert.equal((await api(t, owner, 'POST', `/api/imports/${id}/exclude`, { rowNo: 'x', excluded: true })).status, 400);
     const ex = await api<V>(t, owner, 'POST', `/api/imports/${id}/exclude`, { rowNo: 1, excluded: true });
-    assert.equal(ex.body.counts['new'], 1, 'the second a@l.example is now the one imported');
+    assert.equal(ex.body.counts['new'] ?? 0, 0, 'CR-4: excluding an address excludes every row of it, its duplicate is not invited either');
+    assert.equal(ex.body.counts['excluded'], 2);
+    assert.deepEqual((await rows(t, owner, id, '?class=new')).rows.map((r) => [r.rowNo, r.excluded]), [[1, true], [2, true]]);
     assert.equal((await api(t, owner, 'POST', `/api/imports/${id}/exclude`, { rowNo: 1, excluded: true })).status, 200, 'idempotent');
+    const back = await api<V>(t, owner, 'POST', `/api/imports/${id}/exclude`, { rowNo: 2, excluded: false });   // restore through the duplicate's row
+    assert.equal(back.body.counts['new'], 1); assert.equal(back.body.counts['duplicate_in_file'], 1); assert.equal(back.body.counts['excluded'] ?? 0, 0, 'restoring restores every row of the address');
     const staged = await pasteBatch(t, owner, ['q@l.example']);
     assert.equal((await api(t, owner, 'POST', `/api/imports/${staged.id}/exclude`, { rowNo: 1, excluded: true })).status, 409, 'not mapped yet');
   });
@@ -116,17 +120,17 @@ describe('review table: exclude, search, filters, duplicates', () => {
     const up = await uploadCsv(t, owner, Buffer.from('email,name\nfoo@l.example,Dana\nbar_x@l.example,Moshe\nfoo@l.example,Dup\nnotanaddress,X\ninfo@l.example,Role\n'));
     await t.app.worker.drain();
     await mapEmailColumn(t, owner, up.body.id, { email: 0, name: 1 });
-    assert.deepEqual((await rows(t, owner, up.body.id, '?q=FOO')).rows.map((r) => r.rowNo), [1, 3]);
-    assert.deepEqual((await rows(t, owner, up.body.id, '?q=dana')).rows.map((r) => r.rowNo), [1]);
-    assert.deepEqual((await rows(t, owner, up.body.id, '?q=r_x')).rows.map((r) => r.rowNo), [2]);
+    assert.deepEqual((await rows(t, owner, up.body.id, '?q=FOO')).rows.map((r) => r.rowNo), [2, 4]);
+    assert.deepEqual((await rows(t, owner, up.body.id, '?q=dana')).rows.map((r) => r.rowNo), [2]);
+    assert.deepEqual((await rows(t, owner, up.body.id, '?q=r_x')).rows.map((r) => r.rowNo), [3]);
     assert.deepEqual((await rows(t, owner, up.body.id, '?q=%25')).rows, [], 'a literal % is not a wildcard');
     assert.deepEqual((await rows(t, owner, up.body.id, '?q=b_r')).rows, [], 'a literal _ is not a wildcard');
     assert.equal((await api(t, owner, 'GET', `/api/imports/${up.body.id}/rows?q=${'x'.repeat(101)}`)).status, 400);
     const no = await rows(t, owner, up.body.id, '?class=not_imported');
-    assert.deepEqual(no.rows.map((r) => [r.rowNo, r.class]), [[3, 'duplicate_in_file'], [4, 'invalid_syntax'], [5, 'role_address']]);
+    assert.deepEqual(no.rows.map((r) => [r.rowNo, r.class]), [[4, 'duplicate_in_file'], [5, 'invalid_syntax'], [6, 'role_address']]);
     assert.equal(no.total, 3);
-    assert.equal(no.rows[0]!.duplicateOfRow, 1); assert.equal(no.rows[1]!.duplicateOfRow, null);
-    assert.deepEqual((await rows(t, owner, up.body.id, '?class=new')).rows.map((r) => r.rowNo), [1, 2]);
+    assert.equal(no.rows[0]!.duplicateOfRow, 2, 'names the first row, in the file\'s own numbering (the header is row 1)'); assert.equal(no.rows[1]!.duplicateOfRow, null);
+    assert.deepEqual((await rows(t, owner, up.body.id, '?class=new')).rows.map((r) => r.rowNo), [2, 3]);
   });
 });
 
@@ -158,7 +162,7 @@ describe('group ticks and encoding override', () => {
     await t.app.worker.drain();
     await mapEmailColumn(t, owner, up.body.id, { email: 0, name: 1 });
     const bad = await api<V>(t, owner, 'POST', `/api/imports/${up.body.id}/encoding`, { encoding: 'windows-1255' });
-    assert.equal(bad.status, 200); assert.equal(bad.body.status, 'staged'); assert.equal(bad.body.detectedEncoding, 'windows-1255'); assert.equal(bad.body.mapping, null);
+    assert.equal(bad.status, 200); assert.notDeepEqual(bad.body['sample'], [['a@l.example', 'דני כהן']], 'the response carries the re-read sample'); assert.equal(bad.body.status, 'staged'); assert.equal(bad.body.detectedEncoding, 'windows-1255'); assert.equal(bad.body.mapping, null);
     const garbled = (await sql<{ raw: string[] }>(t, `SELECT raw FROM import_rows`))[0]!.raw[1];
     assert.notEqual(garbled, 'דני כהן');
     const back = await api<V>(t, owner, 'POST', `/api/imports/${up.body.id}/encoding`, { encoding: 'utf-8' });

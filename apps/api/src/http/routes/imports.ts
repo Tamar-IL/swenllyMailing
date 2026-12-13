@@ -111,8 +111,9 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
   },
   {
     method: 'POST', url: '/api/imports/:id/encoding', auth: 'session', resourceParam: 'id', resource: 'import', ownIdProbe: { body: { encoding: 'utf-8' }, expectStatus: 409 },
-    handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => batchView(
-      await overrideEncoding(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, batchId: batchId(ctx), encoding: ctx.body['encoding'] }), ctx.deps.imports))),
+    // The answer carries the re-read `sample`, so the owner sees at once whether the text is fixed (QA 69 F-1).
+    handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => batchViewFull(tx, ctx.deps.imports, ctx.principal.tenantId,
+      await overrideEncoding(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, batchId: batchId(ctx), encoding: ctx.body['encoding'] })))),
   },
   {
     method: 'GET', url: '/api/imports/:id/rows', auth: 'session', resourceParam: 'id', resource: 'import',

@@ -35,14 +35,18 @@ export async function parseCsvText(text: string, limits: ParseLimits): Promise<P
   const delimiter = sniffDelimiter(text);
   const parser = Readable.from([text], { objectMode: false }).pipe(parse({
     delimiter, relax_column_count: true, skip_empty_lines: true, bom: false,
-    max_record_size: limits.maxColumns * (limits.maxCellChars + 2) + 1024, trim: false, quote: '"',
+    max_record_size: limits.maxColumns * (limits.maxCellChars + 2) + 1024, trim: false, quote: '"', info: true,
   }));
-  const records: string[][] = [];
+  const records: string[][] = []; const lineNos: number[] = [];
+  let lastLine = 0;
   try {
-    for await (const rec of parser as AsyncIterable<string[]>) {
+    for await (const { record: rec, info } of parser as AsyncIterable<{ record: string[]; info: { lines: number } }>) {
       if (rec.length > limits.maxColumns) throw new ImportParseError('too_many_columns');
       for (const cell of rec) if (cell.length > limits.maxCellChars) throw new ImportParseError('cell_too_large');
-      records.push(rec);
+      // `info.lines` is the line the record ENDS on; its start is that minus the newlines inside its quoted cells.
+      const inner = rec.reduce((n, c) => n + (c.match(/\r\n|\n|\r/g)?.length ?? 0), 0);
+      lastLine = Math.max(lastLine + 1, info.lines - inner);
+      records.push(rec); lineNos.push(lastLine);
       if (records.length - 1 > limits.maxRows) throw new ImportParseError('too_many_rows');
     }
   } catch (err) {
@@ -51,7 +55,7 @@ export async function parseCsvText(text: string, limits: ParseLimits): Promise<P
     throw new ImportParseError('malformed_csv');
   }
   if (records.length === 0) throw new ImportParseError('empty_file');
-  return tableFromRecords(records, limits, delimiter);
+  return tableFromRecords(records, lineNos, limits, delimiter);
 }
 
 /** Run `parseCsvText` in a worker thread: memory-capped, killed at the deadline. */

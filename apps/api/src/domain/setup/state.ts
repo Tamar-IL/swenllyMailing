@@ -30,6 +30,10 @@ export type SetupFacts = {
   draftsCount: number;
   testDoneCount: number;
   testPendingCount: number;
+  recipientsSavedTotal: number;
+  recipientsConfirmedTotal: number;
+  recipientsExpiredAt: Date | null;
+  templatesLatestName: string | null;
 };
 
 export type SetupStepState = {
@@ -39,6 +43,13 @@ export type SetupStepState = {
   count: number;
   /** Recipients only: when a held ("ready") list is deleted, so the screen can say so. Null otherwise. */
   readyExpiresAt: string | null;
+  /** Status `expired` only: when the purge deleted the list. Null otherwise. */
+  expiredAt: string | null;
+  /** Recipients, while done: people on the saved list(s) and how many of them confirmed. Stays true once fully sent. Null otherwise. */
+  savedCount: number | null;
+  confirmedCount: number | null;
+  /** Template, while done: the name of the most recently owner-saved template. Null otherwise. */
+  latestName: string | null;
 };
 
 export type SetupState = {
@@ -81,10 +92,14 @@ export function deriveSetupState(facts: SetupFacts, ctx: { now: Date; skippedSte
       : skipped.has(step) ? 'skipped'
       : r.inProgress ? 'in_progress'
       : 'not_started';
+    const doneRecipients = step === 'recipients' && status === 'done';
     return {
       step, status, count: r.done,
-      readyExpiresAt: step === 'recipients' && r.done > 0 && facts.recipientsReadyExpiresAt
-        ? facts.recipientsReadyExpiresAt.toISOString() : null,
+      readyExpiresAt: doneRecipients && facts.recipientsReadyExpiresAt ? facts.recipientsReadyExpiresAt.toISOString() : null,
+      expiredAt: status === 'expired' && facts.recipientsExpiredAt ? facts.recipientsExpiredAt.toISOString() : null,
+      savedCount: doneRecipients ? facts.recipientsSavedTotal : null,
+      confirmedCount: doneRecipients ? facts.recipientsConfirmedTotal : null,
+      latestName: step === 'template' && status === 'done' ? facts.templatesLatestName : null,
     };
   });
   const completedCount = steps.filter((s) => s.status === 'done' || s.status === 'skipped').length;

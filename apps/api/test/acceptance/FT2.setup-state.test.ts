@@ -12,9 +12,9 @@ import { OWNER_PASSWORD, api, signIn, type Session } from '../helpers/dashboard.
 import { assertAudited, auditRows } from '../helpers/assertAudit.ts';
 import { manualClock, type ManualClock } from '../../src/lib/clock.ts';
 import { manualDigest } from '../../src/domain/import/service.ts';
-import { HOUR, getBatch, mapEmailColumn, pasteBatch, readyBody, type BatchView } from '../helpers/imports.ts';
+import { HOUR, commitList, getBatch, mapEmailColumn, pasteBatch, readyBody, sendAllInvites, type BatchView } from '../helpers/imports.ts';
 
-type Step = { step: string; status: string; count: number; readyExpiresAt: string | null };
+type Step = { step: string; status: string; count: number; readyExpiresAt: string | null; expiredAt: string | null; savedCount: number | null; confirmedCount: number | null; latestName: string | null };
 type Setup = { setup: { steps: Step[]; total: number; completedCount: number; complete: boolean; nextStep: string | null } };
 type Err = { error?: string };
 const DAY = 24 * HOUR;
@@ -221,6 +221,47 @@ describe('FT-2 setup state', () => {
       await assert.rejects(t.db.withTenant(shop.id, (tx) => tx.query(`INSERT INTO setup_step_skips (tenant_id, step, skipped_at) VALUES ($1,'template',$2)`, [shop.id, clock.now()])), /duplicate|unique/i);
       await assert.rejects(t.db.withTenant(shop.id, (tx) => tx.query(`INSERT INTO setup_step_skips (tenant_id, step, skipped_at) VALUES ($1,'bogus',$2)`, [shop.id, clock.now()])), /enum|invalid/i);
       await api(t, s, 'POST', '/api/setup/template/unskip');
+    });
+  });
+
+  describe('details beside the status', () => {
+    const admin = async (sql: string, args: unknown[]) => {
+      const c = new pg.Client({ connectionString: dbUrl('postgres', t.database) });
+      await c.connect(); try { await c.query(sql, args); } finally { await c.end(); }
+    };
+    it('recipients: savedCount and confirmedCount survive a fully sent list that GET /api/imports no longer lists as open', async () => {
+      const lone = await createTenant(t.db, 'det1'); const sl = await signIn(t, lone);
+      const b = await commitList(t, sl, ['p1@lists.example', 'p2@lists.example', 'p3@lists.example']);
+      await sendAllInvites(t, 3); sl.cookie = (await relogin(lone)).cookie; sl.csrfToken = (await relogin(lone)).csrfToken;
+      await admin(`UPDATE import_batches SET confirmed = 2 WHERE id = $1`, [b.id]);
+      const r = (await get(await relogin(lone))).steps[0]!;
+      assert.equal(r.status, 'done'); assert.equal(r.savedCount, 3); assert.equal(r.confirmedCount, 2);
+      const other2 = (await get(so)).steps[0]!;
+      assert.deepEqual([other2.savedCount, other2.confirmedCount], [null, null], 'another tenant\'s counts never leak');
+    });
+    it('recipients: expiredAt is the purge instant on the injected clock; null once a new list is saved', async () => {
+      const lone = await createTenant(t.db, 'det2'); let sl = await signIn(t, lone);
+      await savedList(sl, ['q@lists.example']);
+      await clock.advance(31 * DAY); await sweep();
+      sl = await relogin(lone);
+      const e = (await get(sl)).steps[0]!;
+      assert.equal(e.status, 'expired'); assert.equal(e.expiredAt, clock.now().toISOString());
+      assert.deepEqual([e.savedCount, e.confirmedCount, e.readyExpiresAt], [null, null, null]);
+      await savedList(sl, ['r@lists.example']);
+      assert.equal((await get(sl)).steps[0]!.expiredAt, null);
+      s = await relogin(shop); so = await relogin(other);
+    });
+    it('template: latestName is the most recently owner-saved template, and not an unsaved assistant draft', async () => {
+      const lone = await createTenant(t.db, 'det3'); await configureSender(t.db, lone.id); const sl = await signIn(t, lone);
+      assert.equal((await get(sl)).steps[2]!.latestName, null);
+      await api(t, sl, 'POST', '/api/templates', { name: 'ראשונה', subject: 'נ', bodyText: BODY });
+      await clock.advance(HOUR); const sl2 = await relogin(lone);
+      await api(t, sl2, 'POST', '/api/templates', { name: 'שנייה', subject: 'נ', bodyText: BODY });
+      await clock.advance(HOUR);
+      await t.db.withTenant(lone.id, (tx) => tx.query(`INSERT INTO templates (tenant_id, name, subject, body_text, created_by_actor, created_at, updated_at) VALUES ($1,'טיוטת העוזר','s','x','assistant',$2,$2)`, [lone.id, clock.now()]));
+      assert.equal((await get(await relogin(lone))).steps[2]!.latestName, 'שנייה');
+      assert.equal((await get(so)).steps[2]!.latestName, null);
+      s = await relogin(shop); so = await relogin(other);
     });
   });
 

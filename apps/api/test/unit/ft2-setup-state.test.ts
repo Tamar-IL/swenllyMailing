@@ -13,6 +13,7 @@ const none: SetupFacts = {
   recipientsDoneCount: 0, recipientsExpiredCount: 0, recipientsStagedExpiresAt: null, recipientsReadyExpiresAt: null,
   groupsDoneCount: 0, groupsPendingCount: 0, templatesDoneCount: 0, templatesPendingCount: 0, draftsCount: 0,
   testDoneCount: 0, testPendingCount: 0,
+  recipientsSavedTotal: 0, recipientsConfirmedTotal: 0, recipientsExpiredAt: null, templatesLatestName: null,
 };
 const status = (facts: Partial<SetupFacts>, step: SetupStep, skipped: SetupStep[] = []) =>
   deriveSetupState({ ...none, ...facts }, { now: NOW, skippedSteps: skipped }).steps.find((s) => s.step === step)!.status;
@@ -58,6 +59,27 @@ describe('setup state: the four steps, in order', () => {
     assert.equal(status({ testDoneCount: 1 }, 'test_email'), 'done');
     assert.equal(status({ testPendingCount: 1 }, 'test_email'), 'in_progress');
     assert.equal(status({}, 'test_email'), 'not_started');
+  });
+});
+
+describe('setup state: details beside the status', () => {
+  const step = (facts: Partial<SetupFacts>, i: number, skipped: SetupStep[] = []) => deriveSetupState({ ...none, ...facts }, { now: NOW, skippedSteps: skipped }).steps[i]!;
+  it('expiredAt is carried only while the step is expired', () => {
+    assert.equal(step({ recipientsExpiredCount: 1, recipientsExpiredAt: EARLIER }, 0).expiredAt, EARLIER.toISOString());
+    assert.equal(step({ recipientsExpiredCount: 1, recipientsDoneCount: 1, recipientsExpiredAt: EARLIER }, 0).expiredAt, null, 'a new list made it done again');
+    assert.equal(step({}, 0).expiredAt, null);
+  });
+  it('savedCount and confirmedCount are carried while recipients is done (a fully sent list keeps them), else null', () => {
+    const d = step({ recipientsDoneCount: 1, recipientsSavedTotal: 40, recipientsConfirmedTotal: 31 }, 0);
+    assert.deepEqual([d.savedCount, d.confirmedCount], [40, 31]);
+    const e = step({ recipientsSavedTotal: 40, recipientsConfirmedTotal: 31 }, 0);
+    assert.deepEqual([e.savedCount, e.confirmedCount], [null, null]);
+    assert.equal(step({ recipientsDoneCount: 1, recipientsSavedTotal: 0, recipientsConfirmedTotal: 0 }, 0).confirmedCount, 0, 'zero is a number, not missing');
+  });
+  it('latestName is carried for the template step only, while done', () => {
+    assert.equal(step({ templatesDoneCount: 1, templatesLatestName: 'ברכה' }, 2).latestName, 'ברכה');
+    assert.equal(step({ templatesLatestName: 'ברכה' }, 2).latestName, null);
+    assert.equal(step({ templatesDoneCount: 1, templatesLatestName: 'ברכה' }, 1).latestName, null);
   });
 });
 

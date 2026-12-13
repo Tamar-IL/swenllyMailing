@@ -15,6 +15,8 @@ type FactsRow = {
   groups_done_count: number; groups_pending_count: number;
   templates_done_count: number; templates_pending_count: number; drafts_count: number;
   test_done_count: number; test_pending_count: number;
+  recipients_saved_total: number; recipients_confirmed_total: number; recipients_expired_at: Date | null;
+  templates_latest_name: string | null;
 };
 
 const toFacts = (r: FactsRow): SetupFacts => ({
@@ -23,6 +25,8 @@ const toFacts = (r: FactsRow): SetupFacts => ({
   groupsDoneCount: r.groups_done_count, groupsPendingCount: r.groups_pending_count,
   templatesDoneCount: r.templates_done_count, templatesPendingCount: r.templates_pending_count, draftsCount: r.drafts_count,
   testDoneCount: r.test_done_count, testPendingCount: r.test_pending_count,
+  recipientsSavedTotal: r.recipients_saved_total, recipientsConfirmedTotal: r.recipients_confirmed_total,
+  recipientsExpiredAt: r.recipients_expired_at, templatesLatestName: r.templates_latest_name,
 });
 
 /** The one read model: the owner's manual screens and the assistant's read tool both come here. */

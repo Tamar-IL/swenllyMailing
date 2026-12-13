@@ -286,6 +286,8 @@ export type BroadcastSummary = {
   /** H1: the persisted schedule time, so the L9 cancel countdown survives a reload. */
   scheduledAt: string | null;
   recipientCount: number;
+  /** Why a `paused` broadcast was paused at send time; null/absent otherwise. */
+  pausedReason?: string | null;
   lintStatus: 'unchecked' | 'warn' | 'pass';
   outcomes: {
     materialized: number; queued: number; sent: number; delivered: number;
@@ -886,3 +888,6 @@ export type BroadcastReview = {
 
 /** The pre-lint refusals `schedule` returns as `{ ok: false, reason }` with no lint attached. */
 export type AudienceRefusalReason = 'audience_unchosen' | 'audience_group_unusable' | 'audience_empty';
+
+/** `GET /api/templates`: the list plus what a NEW template is written around. */
+export type TemplateList = { templates: TemplateView[]; footerPreview: string; senderIdentificationConfigured: boolean };

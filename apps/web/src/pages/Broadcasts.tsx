@@ -97,13 +97,17 @@ export function BroadcastsScreen() {
         <InfoStrip tone="warn">
           <p><strong>{he.pausedBroadcast.title}</strong></p>
           <p>{he.pausedBroadcast.body}</p>
-          <p>
+          <ul>
             {list.data.rows.filter((r) => r.status === 'paused').map((r) => (
-              <Link key={r.id} to={`/broadcasts/new?draft=${r.id}`} className="btn btn--sm">
-                {he.pausedBroadcast.reviewAgain}<span className="visually-hidden"> — </span><UserText value={r.subject} />
-              </Link>
+              <li key={r.id}>
+                <UserText value={r.subject} />{' — '}
+                {(r.pausedReason && he.pausedBroadcast.reasons[r.pausedReason]) || he.pausedBroadcast.reasons['unknown']}{' '}
+                {r.pausedReason !== 'owner_inactive'
+                  ? <Link to={`/broadcasts/new?draft=${r.id}`} className="btn btn--sm">{he.pausedBroadcast.reviewAgain}</Link>
+                  : null}
+              </li>
             ))}
-          </p>
+          </ul>
         </InfoStrip>
       ) : null}
 

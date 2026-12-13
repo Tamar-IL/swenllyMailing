@@ -404,3 +404,48 @@ describe('test send', () => {
     await ui.findByText(he.testSend.notSentYet);
   });
 });
+
+describe('new template context from the list endpoint', () => {
+  it('shows the real locked footer before the first save, and guides to settings when the sender line is missing', async () => {
+    installFetch({ '/api/templates': () => ({ json: { templates: [], footerPreview: 'FOOTER-LINES', senderIdentificationConfigured: false } }) });
+    const ui = mount('/broadcasts/templates/new');
+    await ui.findByText('FOOTER-LINES');
+    ui.getByText(he.tmpl.senderMissingTitle);
+    assert.equal(ui.queryByText(he.tmpl.footerPending), null);
+    assert.equal(ui.getByRole('link', { name: he.tmpl.senderMissingLink }).getAttribute('href'), '/settings');
+  });
+
+  it('no guidance strip when the sender line is configured', async () => {
+    installFetch({ '/api/templates': () => ({ json: { templates: [], footerPreview: 'FOOTER-LINES', senderIdentificationConfigured: true } }) });
+    const ui = mount('/broadcasts/templates/new');
+    await ui.findByText('FOOTER-LINES');
+    assert.equal(ui.queryByText(he.tmpl.senderMissingTitle), null);
+  });
+
+  it('the list screen shows the same guidance', async () => {
+    installFetch({ '/api/templates': () => ({ json: { templates: [], footerPreview: 'F', senderIdentificationConfigured: false } }) });
+    const ui = mount('/broadcasts/templates');
+    await ui.findByText(he.tmpl.senderMissingTitle);
+  });
+});
+
+describe('broadcast list: paused reason per row', () => {
+  it('names the reason, links to review again, and offers no link for owner_inactive', async () => {
+    const { BroadcastsScreen } = await import('../src/pages/Broadcasts.tsx');
+    const row = (id: string, subject: string, pausedReason: string | null) => ({
+      id, subject, status: 'paused', createdAt: '2026-12-01T10:00:00Z', startedAt: null, completedAt: null, scheduledAt: null,
+      recipientCount: 3, pausedReason, lintStatus: 'pass',
+      outcomes: { materialized: 0, queued: 0, sent: 0, delivered: 0, bounced: 0, complained: 0, skipped: 0, noLongerActive: 0 },
+      paced: { sent: 0, total: 3, nextWindowAt: null, estimatedCompletionAt: null },
+    });
+    installFetch({
+      '/api/home': () => ({ json: { counters: { active: 3, pending: 0 } } }),
+      '/api/broadcasts': () => ({ json: { rows: [row('b1', 'א', 'audience_changed'), row('b2', 'ב', 'owner_inactive')] } }),
+    });
+    const ui = render(<hooks.ToastProvider><hooks.AuthProvider><MemoryRouter><BroadcastsScreen /></MemoryRouter></hooks.AuthProvider></hooks.ToastProvider>);
+    const has = (t: string) => (_: string, el: Element | null) => el?.tagName === 'LI' && el.textContent!.includes(t);
+    await ui.findByText(has(he.pausedBroadcast.reasons['audience_changed']!));
+    ui.getByText(has(he.pausedBroadcast.reasons['owner_inactive']!));
+    assert.equal(ui.getAllByRole('link', { name: he.pausedBroadcast.reviewAgain }).length, 1);
+  });
+});

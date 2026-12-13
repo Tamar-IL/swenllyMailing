@@ -1639,6 +1639,9 @@ export const tmpl = {
   bodyLabel: 'תוכן',
   subjectHelp: 'הסימון "פרסומת" יתווסף לנושא אוטומטית בכל דיוור.', // [new copy]
   footerLabel: 'חתימה ושורת הסרה — מתווספות אוטומטית', // [new copy]
+  senderMissingTitle: 'עוד לא הוגדרו פרטי השולח', // [new copy]
+  senderMissingBody: 'כל דיוור חייב לכלול בתחתית את שם השולח ופרטי הקשר שלו, והם נלקחים מההגדרות. בלי זה אי אפשר לשמור תבנית. אפשר להשלים אותם עכשיו ולחזור.', // [new copy]
+  senderMissingLink: 'להגדרות', // [new copy]
   footerPending: 'החתימה ושורת ההסרה יוצגו כאן אחרי השמירה הראשונה.', // [new copy]
   save: 'שמירה',
   cancel: 'ביטול',
@@ -1753,6 +1756,7 @@ export const pausedBroadcast = {
     audience_unchosen: 'לא נבחר למי לשלוח ברגע השליחה, ולכן לא נשלח כלום.', // [new copy]
     audience_group_unusable: 'הקבוצה נמחקה, הועברה לארכיון או שלא נשמרה, ולכן לא נשלח כלום.', // [new copy]
     audience_empty: 'אין בקבוצה נרשמים פעילים, ולכן לא נשלח כלום.', // [new copy]
+    unknown: 'נבדק שוב ברגע השליחה ומשהו לא היה תקין, ולכן לא נשלח כלום.', // [new copy]
     audience_changed: 'חברי הקבוצה השתנו אחרי שתזמנתם, ולכן לא נשלח כלום. בדקו את הדיוור ושלחו אותו מחדש.', // [new copy]
   } as Record<string, string>,
 } as const;

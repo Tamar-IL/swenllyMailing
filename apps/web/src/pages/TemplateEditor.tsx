@@ -18,7 +18,7 @@ import {
   FindingList, LockedFooter, RefusalStrip, templateRefusal, type TemplateRefusal,
 } from '../components/templateParts.tsx';
 import * as he from '../i18n/he.ts';
-import { api, ApiError, type TemplateSaved, type TemplateView } from '../lib/api.ts';
+import { api, ApiError, type TemplateList, type TemplateSaved, type TemplateView } from '../lib/api.ts';
 import { codeOf, describeRemoved, removeFileBlocks } from '../lib/ft2.ts';
 import { useToast } from '../lib/hooks.tsx';
 
@@ -37,12 +37,17 @@ export function TemplateEditorScreen() {
   const [body, setBody] = useState('');
   const [refusal, setRefusal] = useState<TemplateRefusal | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [newCtx, setNewCtx] = useState<{ footerPreview: string; senderIdentificationConfigured: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const inFlight = useRef(false);
 
   const load = async () => {
-    if (isNew) return;
+    if (isNew) {
+      // A new template is written around the same locked footer: read it from the list.
+      try { const l = await api<TemplateList>('/api/templates'); setNewCtx({ footerPreview: l.footerPreview, senderIdentificationConfigured: l.senderIdentificationConfigured }); } catch { /* the footer note stays as before */ }
+      return;
+    }
     setLoadState('loading');
     try {
       const out = await api<Loaded>(`/api/templates/${id}`);
@@ -133,6 +138,13 @@ export function TemplateEditorScreen() {
         title={isNew ? he.tmpl.titleNew : he.tmpl.titleEdit}
         chip={t?.assistantDraft ? <span className="chip-neutral">{he.tmpl.assistantChip}</span> : undefined}
       />
+      {isNew && newCtx && newCtx.senderIdentificationConfigured === false ? (
+        <InfoStrip tone="warn">
+          <p><strong>{he.tmpl.senderMissingTitle}</strong></p>
+          <p>{he.tmpl.senderMissingBody}</p>
+          <p><Link to="/settings" className="btn btn--secondary btn--sm">{he.tmpl.senderMissingLink}</Link></p>
+        </InfoStrip>
+      ) : null}
       <InfoStrip><p>{he.tmpl.mentalModel}</p></InfoStrip>
       {t?.assistantDraft ? <InfoStrip tone="warn"><p>{he.tmpl.assistantNote}</p></InfoStrip> : null}
 
@@ -140,7 +152,7 @@ export function TemplateEditorScreen() {
         <TextField label={he.tmpl.nameLabel} value={name} onChange={(e) => { setName(e.currentTarget.value); setRefusal(null); }} />
         <TextField label={he.tmpl.subjectLabel} help={he.tmpl.subjectHelp} value={subject} onChange={(e) => { setSubject(e.currentTarget.value); setRefusal(null); }} />
         <TextArea label={he.tmpl.bodyLabel} rows={12} value={body} onChange={(e) => { setBody(e.currentTarget.value); setRefusal(null); }} />
-        <LockedFooter text={loaded?.footerPreview ?? null} />
+        <LockedFooter text={loaded?.footerPreview ?? newCtx?.footerPreview ?? null} />
 
         {notice ? <InfoStrip><p role="status">{notice}</p></InfoStrip> : null}
         {refusal ? (

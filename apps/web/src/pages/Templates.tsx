@@ -15,7 +15,7 @@ import { BroadcastsSubnav } from '../components/subnav.tsx';
 import { TestSendButton } from '../components/testSend.tsx';
 import { templateRefusal } from '../components/templateParts.tsx';
 import * as he from '../i18n/he.ts';
-import { api, type DraftBroadcast, type TemplateView } from '../lib/api.ts';
+import { api, type DraftBroadcast, type TemplateList, type TemplateView } from '../lib/api.ts';
 import { formatDate, plural } from '../lib/format.ts';
 import { useQuery, useToast } from '../lib/hooks.tsx';
 
@@ -31,7 +31,7 @@ function LintCell({ t }: { t: TemplateView }) {
 export function TemplatesScreen() {
   const navigate = useNavigate();
   const toast = useToast();
-  const list = useQuery<{ templates: TemplateView[] }>('/api/templates');
+  const list = useQuery<TemplateList>('/api/templates');
   const [deleting, setDeleting] = useState<TemplateView | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -90,6 +90,13 @@ export function TemplatesScreen() {
       />
       <BroadcastsSubnav />
       <p className="footnote">{he.tmpl.mentalModel}</p>
+      {list.data && list.data.senderIdentificationConfigured === false ? (
+        <InfoStrip tone="warn">
+          <p><strong>{he.tmpl.senderMissingTitle}</strong></p>
+          <p>{he.tmpl.senderMissingBody}</p>
+          <p><Link to="/settings" className="btn btn--secondary btn--sm">{he.tmpl.senderMissingLink}</Link></p>
+        </InfoStrip>
+      ) : null}
 
       {error ? <InfoStrip tone="warn"><p role="alert">{error}</p></InfoStrip> : null}
       {list.loading && !list.data ? <Loading label={he.shell.loading} /> : null}

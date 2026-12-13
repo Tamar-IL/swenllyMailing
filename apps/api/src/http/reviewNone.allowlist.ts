@@ -1,0 +1,25 @@
+/**
+ * apps/api/src/http/reviewNone.allowlist.ts — the ONLY state-changing routes on a broadcast,
+ * template, group or import that may declare `review: { none }` (doc 20 section 4.1, N8).
+ *
+ * Every other owner commit that names one of those resources must be review-bound
+ * (`review: 'digest'`): the owner commits exactly what their screen rendered. A route is added here
+ * only with a written reason, in a reviewed diff (CODEOWNERS: architect). `test/arch/review.test.ts`
+ * fails the build when a `none` route that carries such an id is not listed, and is shown to fail
+ * with a fixture route that is not.
+ */
+export type ReviewNoneEntry = { method: string; url: string; justification: string };
+
+export const REVIEW_NONE_ALLOWLIST: readonly ReviewNoneEntry[] = [
+  { method: 'POST', url: '/api/broadcasts/:id/cancel', justification: 'stops mail; nothing was reviewed' },
+  { method: 'DELETE', url: '/api/broadcasts/:id/send-lock', justification: 'releases a lock; commits no content' },
+  { method: 'PATCH', url: '/api/broadcasts/:id', justification: 'the owner edits their own draft; the database bumps the version and drops lint, acknowledgement and lock' },
+  { method: 'POST', url: '/api/broadcasts/:id/lint', justification: 'runs and stores the filter lint; commits no content and sends nothing' },
+  { method: 'DELETE', url: '/api/templates/:id', justification: 'removes owner data; no content is committed' },
+  { method: 'PATCH', url: '/api/templates/:id', justification: 'the owner edits their own template text; lint runs at save and nothing is sent' },
+  { method: 'POST', url: '/api/templates/:id/use', justification: 'creates a new DRAFT copy; nothing is sent and the template is untouched' },
+  { method: 'POST', url: '/api/groups/:id/archive', justification: 'removes a group from selection; no content is committed' },
+  { method: 'DELETE', url: '/api/groups/:id', justification: 'removes owner data; subscribers stay on the list' },
+  { method: 'PATCH', url: '/api/groups/:id', justification: 'renames the owner\'s own group; no recipient changes' },
+  { method: 'POST', url: '/api/groups/:id/members/preview', justification: 'read-only preview of a membership change; commits nothing' },
+];

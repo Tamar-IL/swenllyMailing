@@ -119,8 +119,8 @@ describe('AC-B4: the filter-safety lint is a server-side SEND GATE, not a hint',
 
     const after = await t.db.withTenant(shop.id, async (tx) => {
       const draft = await createDraft(tx, { tenant, subject: 'טיוטה', bodyText: DEFAULT_BODY });
-      await runLint(tx, tenant, draft, t.app.compose);
-      await acknowledgeWarnings(tx, shop.id, draft.id);
+      await runLint(tx, tenant, draft, t.app.compose, t.clock.now());
+      await acknowledgeWarnings(tx, shop.id, draft.id, draft.contentDigest, t.clock.now());
       return updateDraft(tx, { tenant, broadcastId: draft.id, bodyText: `${DEFAULT_BODY}\nעוד שורה` });
     });
 

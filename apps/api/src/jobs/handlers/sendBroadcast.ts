@@ -118,6 +118,8 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
       if (broadcast.materializedAt === null) {
         await materializeRecipients(tx, {
           tenantId, broadcastId: broadcast.id, isSelfTest: broadcast.isSelfTest, at,
+          // The group the owner saved on the row (M6), never anything from a request.
+          audienceGroupId: broadcast.audienceKind === 'group' ? broadcast.audienceGroupId : null,
         });
       }
       const skippedInactive = await skipInactiveRecipients(tx, tenantId, broadcast.id);

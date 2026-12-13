@@ -52,7 +52,7 @@ export type ReserveOutcome =
  * Gate and reserve one real broadcast. Must run on the caller's transaction, inside `withTenant`.
  */
 export async function reserveBroadcastSends(
-  tx: Tx, input: { tenantId: string; broadcastId: string; at: Date },
+  tx: Tx, input: { tenantId: string; broadcastId: string; at: Date; audienceGroupId?: string | null },
 ): Promise<ReserveOutcome> {
   // Per-tenant, never global: one tenant's send gate must not queue behind another's (RT3-05's
   // own negative case, applied here).
@@ -78,7 +78,8 @@ export async function reserveBroadcastSends(
     };
   }
 
-  const needed = await countSendable(tx, input.tenantId, input.at);
+  // The reservation counts exactly the audience `materializeRecipients` will insert (doc 20 section 3.3).
+  const needed = await countSendable(tx, input.tenantId, input.at, input.audienceGroupId ?? null);
   const used = await sendsUsedInPeriod(tx, input.tenantId, account.currentPeriodStart);
   const remaining = Math.max(0, account.plan.periodBroadcastSends - used);
   if (needed > remaining) {

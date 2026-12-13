@@ -107,7 +107,19 @@ export type PublicCtx = Omit<Ctx, 'principal' | 'tenant'> & { principal: AuthPri
  * rows, exactly as `test/acceptance/AC-D2.tenant-isolation.test.ts`'s fixture seeds them.
  */
 export type ResourceKind =
-  | 'subscriber' | 'import' | 'broadcast' | 'file' | 'file_request' | 'audit' | 'quarantine' | 'quarantine_dismiss';
+  | 'subscriber' | 'import' | 'broadcast' | 'file' | 'file_request' | 'audit' | 'quarantine' | 'quarantine_dismiss'
+  | 'group' | 'template' | 'test_send';
+
+/**
+ * Doc 20 section 4.1: how an owner-commit route proves the owner committed what they SAW.
+ *  - `'digest'`: the handler reads the digest the screen echoed with `requireDigest()` and the
+ *    domain recomputes it inside the committing transaction, after the row lock (409 on mismatch).
+ *    `test/arch/review.test.ts` fails the build when a `digest` handler does not call `requireDigest`.
+ *  - `{ none: why }`: no review preceded this call (cancel, delete, an owner editing their own text,
+ *    a read-only preview). A `none` on a route that names a broadcast, template, group or import
+ *    must also be on `http/reviewNone.allowlist.ts`.
+ */
+export type ReviewPolicy = 'digest' | { none: string };
 
 export type DashboardRoute = {
   method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
@@ -140,6 +152,8 @@ export type DashboardRoute = {
    * body to send and the status that proves the handler was REACHED and rejected on its merits.
    */
   ownIdProbe?: { body?: Record<string, unknown>; expectStatus: number };
+  /** Required (by the arch test) on every state-changing route of the broadcast, group, template and test-send families. */
+  review?: ReviewPolicy;
   handler: (ctx: Ctx) => Promise<unknown>;
 };
 

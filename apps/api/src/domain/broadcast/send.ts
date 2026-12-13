@@ -30,7 +30,8 @@ import type { SendableRecipient } from './materialize.ts';
 
 export type BuildInput = {
   tenant: TenantRow;
-  broadcast: BroadcastRow;
+  /** Only what the message is built from: a test send builds one from a template, which has no row. */
+  broadcast: Pick<BroadcastRow, 'id' | 'subject' | 'bodyText' | 'bodyHtml'>;
   recipient: SendableRecipient;
   config: ComposeConfig;
 };

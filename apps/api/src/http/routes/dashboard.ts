@@ -61,8 +61,12 @@ import { UploadFileLimitExceededError, UploadQuotaExceededError, uploadFile } fr
 import { laneSettingsFor } from '../../domain/files/deliver.ts';
 import {
   BroadcastGateError, acknowledgeWarnings, cancelBroadcast, createDraft, findBroadcast,
-  runLint, scheduleSend, updateDraft,
+  lockForSend, runLint, scheduleSend, unlockSend, updateDraft,
 } from '../../domain/broadcast/compose.ts';
+import { AudienceError, hasChoosableGroups, type AudienceInput } from '../../domain/broadcast/audience.ts';
+import { countExcluded, countSendable } from '../../domain/broadcast/materialize.ts';
+import { requireDigest, contentChanged } from '../reviewGuard.ts';
+import { toHttp, requireOwner } from './ft2Shared.ts';
 import {
   disconnect as disconnectDrive, handleCallback, readStatus as readDriveStatus, startConnect,
 } from '../../domain/integrations/driveConnect.ts';
@@ -80,6 +84,8 @@ import { createIpGate, type IpGate } from '../ipGate.ts';
  * `{ kind: 'not_found' }`-shaped results rather than an HTTP error for an ordinary outcome.
  */
 const broadcastConflict = (err: unknown): never => {
+  const mapped = err instanceof AudienceError ? toHttp(err) : null;
+  if (mapped) throw mapped;
   if (err instanceof BroadcastGateError) {
     throw new HttpError(409, 'broadcast_conflict', err.message, err.detail);
   }
@@ -136,6 +142,16 @@ const uuidParam = (ctx: Ctx, name: string, what: string): string => {
 };
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+
+/**
+ * FT-2 M6: the audience is an explicit `{audienceKind, audienceGroupId}` pair (`all` | `group` | null).
+ * Absent keys leave it unchanged; `audienceKind: null` clears the choice. A bare `audienceGroupId` with
+ * no kind is refused by `resolveAudience` (it never means "everyone", and never means a group by itself).
+ */
+const audienceFrom = (body: Record<string, unknown>): { audience?: AudienceInput } => {
+  if (!('audienceKind' in body) && !('audienceGroupId' in body)) return {};
+  return { audience: { kind: (body['audienceKind'] ?? null) as AudienceInput['kind'], groupId: (body['audienceGroupId'] ?? null) as string | null } };
+};
 const bool = (v: unknown): boolean => v === true;
 
 /**
@@ -380,16 +396,20 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   /** UX §2.4: a new draft. No id in the URL — there is nothing yet to isolate a tenant against. */
   {
     method: 'POST', url: '/api/broadcasts', auth: 'session',
+    review: { none: 'creates a new draft the owner is typing; nothing is sent' },
     handler: (ctx) => ctx.tenant(async (tx) => {
       const tenant = await findTenantById(tx, ctx.principal.tenantId);
       if (!tenant) throw notFound('tenant');
       const bodyText = str(ctx.body['bodyText']) ?? '';
       if (bodyText.trim() === '') throw badRequest('bodyText is required');
-      return createDraft(tx, {
-        tenant, subject: str(ctx.body['subject']) ?? '', bodyText,
-        bodyHtml: str(ctx.body['bodyHtml']) ?? null,
-        isSelfTest: bool(ctx.body['isSelfTest']), createdBy: ctx.principal.user.id,
-      });
+      try {
+        return await createDraft(tx, {
+          tenant, subject: str(ctx.body['subject']) ?? '', bodyText,
+          bodyHtml: str(ctx.body['bodyHtml']) ?? null,
+          isSelfTest: bool(ctx.body['isSelfTest']), createdBy: ctx.principal.user.id,
+          ...audienceFrom(ctx.body),
+        });
+      } catch (err) { return broadcastConflict(err); }
     }),
   },
 
@@ -397,6 +417,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'PATCH', url: '/api/broadcasts/:id', auth: 'session',
     resourceParam: 'id', resource: 'broadcast',
+    review: { none: 'the owner edits their own draft; the database bumps the version and drops lint, acknowledgement and lock' },
     handler: async (ctx) => {
       const id = uuidParam(ctx, 'id', 'broadcast');
       return ctx.tenant(async (tx) => {
@@ -409,6 +430,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
             ...('subject' in ctx.body ? { subject: str(ctx.body['subject']) ?? '' } : {}),
             ...('bodyText' in ctx.body ? { bodyText: str(ctx.body['bodyText']) ?? '' } : {}),
             ...('bodyHtml' in ctx.body ? { bodyHtml: str(ctx.body['bodyHtml']) ?? null } : {}),
+            ...audienceFrom(ctx.body),
           });
         } catch (err) {
           return broadcastConflict(err);
@@ -425,6 +447,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'POST', url: '/api/broadcasts/:id/lint', auth: 'session',
     resourceParam: 'id', resource: 'broadcast',
+    review: { none: 'runs and stores the filter lint; commits no content and sends nothing' },
     handler: async (ctx) => {
       const id = uuidParam(ctx, 'id', 'broadcast');
       return ctx.tenant(async (tx) => {
@@ -432,7 +455,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
         if (!tenant) throw notFound('tenant');
         const broadcast = await findBroadcast(tx, tenant.id, id);
         if (!broadcast) throw notFound('broadcast');
-        return runLint(tx, tenant, broadcast, ctx.deps.compose);
+        return runLint(tx, tenant, broadcast, ctx.deps.compose, ctx.now);
       });
     },
   },
@@ -441,13 +464,17 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'POST', url: '/api/broadcasts/:id/acknowledge-warnings', auth: 'session',
     resourceParam: 'id', resource: 'broadcast',
+    review: 'digest', ownIdProbe: { body: { contentDigest: 'f'.repeat(64) }, expectStatus: 409 },
     handler: async (ctx) => {
       const id = uuidParam(ctx, 'id', 'broadcast');
-      return ctx.tenant(async (tx) => {
-        if (!(await findBroadcast(tx, ctx.principal.tenantId, id))) throw notFound('broadcast');
-        await acknowledgeWarnings(tx, ctx.principal.tenantId, id);
-        return { ok: true };
-      });
+      // Existence first (a 404 for another tenant's id whatever the body), then the digest.
+      if (!(await ctx.tenant((tx) => findBroadcast(tx, ctx.principal.tenantId, id)))) throw notFound('broadcast');
+      const contentDigest = requireDigest(ctx.body);
+      const outcome = await ctx.tenant((tx) => acknowledgeWarnings(tx, ctx.principal.tenantId, id, contentDigest, ctx.now, ctx.principal.user.id));
+      if (outcome === 'content_changed') throw contentChanged();
+      if (outcome === 'not_draft') throw new HttpError(409, 'broadcast_conflict', 'only a draft can be acknowledged');
+      if (outcome === 'not_found') throw notFound('broadcast');
+      return { ok: true };
     },
   },
 
@@ -463,26 +490,101 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'POST', url: '/api/broadcasts/:id/schedule', auth: 'session',
     resourceParam: 'id', resource: 'broadcast',
+    review: 'digest', ownIdProbe: { body: { contentDigest: 'f'.repeat(64) }, expectStatus: 409 },
     handler: async (ctx) => {
       const id = uuidParam(ctx, 'id', 'broadcast');
-      return ctx.tenant(async (tx) => {
+      // B4: the owner commits exactly what the send modal rendered. The digest is REQUIRED (a missing
+      // one is 400), and the domain recomputes it under the row lock (a stale one is 409, nothing sent).
+      const exists = await ctx.tenant((tx) => findBroadcast(tx, ctx.principal.tenantId, id));
+      if (!exists) throw notFound('broadcast');
+      const contentDigest = requireDigest(ctx.body);
+      const atRaw = str(ctx.body['at']);
+      const at = atRaw ? new Date(atRaw) : ctx.now;
+      if (Number.isNaN(at.getTime())) throw badRequest('at must be a valid date');
+
+      const outcome = await ctx.tenant(async (tx) => {
         const tenant = await findTenantById(tx, ctx.principal.tenantId);
         if (!tenant) throw notFound('tenant');
-        if (!(await findBroadcast(tx, tenant.id, id))) throw notFound('broadcast');
-
-        const atRaw = str(ctx.body['at']);
-        const at = atRaw ? new Date(atRaw) : ctx.now;
-        if (Number.isNaN(at.getTime())) throw badRequest('at must be a valid date');
-
         try {
           return await scheduleSend(tx, ctx.deps.queue, {
-            tenant, broadcastId: id, at, config: ctx.deps.compose,
+            tenant, broadcastId: id, contentDigest, at, config: ctx.deps.compose,
             actorUserId: ctx.principal.user.id, immediate: bool(ctx.body['immediate']),
           });
         } catch (err) {
           return broadcastConflict(err);
         }
       });
+      // After the commit, so the `broadcast.send_refused` audit row survives the refusal.
+      if (!outcome.ok && outcome.reason === 'content_changed') throw contentChanged();
+      return outcome;
+    },
+  },
+
+  /**
+   * What the send modal renders, in ONE read: the content, the audience (who really receives and who
+   * does not), and the digest the screen must echo on `send-lock`, `acknowledge-warnings` and
+   * `schedule`. The screen must render from THIS payload, never from local editor state.
+   */
+  {
+    method: 'GET', url: '/api/broadcasts/:id/review', auth: 'session',
+    resourceParam: 'id', resource: 'broadcast',
+    handler: async (ctx) => {
+      const id = uuidParam(ctx, 'id', 'broadcast');
+      return ctx.tenant(async (tx) => {
+        const b = await findBroadcast(tx, ctx.principal.tenantId, id);
+        if (!b) throw notFound('broadcast');
+        const group = b.audienceGroupId
+          ? (await tx.query<{ name: string; archived_at: Date | null }>(
+              `SELECT name::text AS name, archived_at FROM groups WHERE tenant_id = $1 AND id = $2`, [b.tenantId, b.audienceGroupId])).rows[0] ?? null
+          : null;
+        const groupId = b.audienceKind === 'group' && !b.isSelfTest ? b.audienceGroupId : null;
+        return {
+          id: b.id, status: b.status, contentVersion: b.contentVersion, contentDigest: b.contentDigest,
+          subject: b.subject, bodyText: b.bodyText, bodyHtml: b.bodyHtml,
+          sendLockedAt: b.sendLockedAt?.toISOString() ?? null, fromTemplateId: b.fromTemplateId,
+          audience: {
+            kind: b.audienceKind, groupId: b.audienceGroupId, groupName: group?.name ?? null,
+            groupArchived: group?.archived_at != null,
+            // Doc 21 8.5: once a choosable group exists the audience must be picked explicitly.
+            choiceRequired: !b.isSelfTest && await hasChoosableGroups(tx, b.tenantId),
+            sendable: await countSendable(tx, b.tenantId, ctx.now, groupId),
+            excluded: await countExcluded(tx, b.tenantId, ctx.now, groupId),
+          },
+        };
+      });
+    },
+  },
+
+  /** Opening the send modal: locks the draft version the modal rendered (decision B4). */
+  {
+    method: 'POST', url: '/api/broadcasts/:id/send-lock', auth: 'session',
+    resourceParam: 'id', resource: 'broadcast',
+    review: 'digest', ownIdProbe: { body: { contentDigest: 'f'.repeat(64) }, expectStatus: 409 },
+    handler: async (ctx) => {
+      requireOwner(ctx);
+      const id = uuidParam(ctx, 'id', 'broadcast');
+      if (!(await ctx.tenant((tx) => findBroadcast(tx, ctx.principal.tenantId, id)))) throw notFound('broadcast');
+      const contentDigest = requireDigest(ctx.body);
+      const outcome = await ctx.tenant((tx) => lockForSend(tx, ctx.principal.tenantId, id, contentDigest, ctx.now, ctx.principal.user.id));
+      if (outcome === 'content_changed') throw contentChanged();
+      if (outcome === 'not_draft') throw new HttpError(409, 'broadcast_conflict', 'only a draft can be locked');
+      if (outcome === 'not_found') throw notFound('broadcast');
+      return { ok: true, sendLockedAt: ctx.now.toISOString() };
+    },
+  },
+
+  /** Closing the modal. Idempotent. */
+  {
+    method: 'DELETE', url: '/api/broadcasts/:id/send-lock', auth: 'session',
+    resourceParam: 'id', resource: 'broadcast',
+    review: { none: 'releases a lock; commits no content' },
+    handler: async (ctx) => {
+      requireOwner(ctx);
+      const id = uuidParam(ctx, 'id', 'broadcast');
+      const outcome = await ctx.tenant((tx) => unlockSend(tx, ctx.principal.tenantId, id, ctx.now, ctx.principal.user.id));
+      if (outcome === 'not_found') throw notFound('broadcast');
+      if (outcome === 'not_draft') throw new HttpError(409, 'broadcast_conflict', 'only a draft has a send lock');
+      return { ok: true };
     },
   },
 
@@ -490,6 +592,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'POST', url: '/api/broadcasts/:id/cancel', auth: 'session',
     resourceParam: 'id', resource: 'broadcast',
+    review: { none: 'stops mail; nothing was reviewed' },
     handler: async (ctx) => {
       const id = uuidParam(ctx, 'id', 'broadcast');
       return ctx.tenant(async (tx) => {

@@ -50,7 +50,7 @@ describe('QA-01b: PATCH /api/settings -> draft -> lint -> schedule -> a real mes
     assert.equal(patch.status, 200);
 
     // Step 2 — draft, through the real composer endpoint.
-    const draft = await api<{ id: string }>(t, session, 'POST', '/api/broadcasts', {
+    const draft = await api<{ id: string; contentDigest: string }>(t, session, 'POST', '/api/broadcasts', {
       subject: 'מבצע קיץ', bodyText: 'שלום, יש לנו מבצע קיץ השבוע בחנות.',
     });
     assert.equal(draft.status, 200);
@@ -64,7 +64,7 @@ describe('QA-01b: PATCH /api/settings -> draft -> lint -> schedule -> a real mes
 
     // Step 4 — schedule immediately (skip the 60s cancel window; not what this test is about).
     const schedule = await api<{ ok: boolean; reason?: string }>(
-      t, session, 'POST', `/api/broadcasts/${broadcastId}/schedule`, { immediate: true });
+      t, session, 'POST', `/api/broadcasts/${broadcastId}/schedule`, { immediate: true, contentDigest: draft.body.contentDigest });
     assert.equal(schedule.status, 200);
     assert.equal(schedule.body.ok, true, `schedule refused: ${schedule.body.reason}`);
 

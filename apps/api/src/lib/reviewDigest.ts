@@ -19,3 +19,40 @@ export function canonicalJson(v: unknown): string {
 export function reviewDigest(kind: string, fields: Record<string, unknown>): string {
   return createHash('sha256').update(canonicalJson({ kind, fields }), 'utf8').digest('hex');
 }
+
+/** The shape of every digest this module produces: 64 lower-case hex characters. */
+export const DIGEST_SHAPE = /^[0-9a-f]{64}$/;
+
+/**
+ * Compare a digest the client echoed with the one the server just recomputed. Constant-time is
+ * not needed (a digest is not a secret: it is derivable from content the caller can already read),
+ * but a malformed or missing value must never compare equal to anything.
+ */
+export function digestMatches(echoed: unknown, recomputed: string): boolean {
+  return typeof echoed === 'string' && DIGEST_SHAPE.test(echoed) && echoed === recomputed;
+}
+
+/**
+ * What the send modal renders and the owner confirms (doc 20 section 4.1, `broadcast_send`). Every
+ * field that changes WHAT is sent or TO WHOM is in it; `contentVersion` makes two edits that land
+ * on identical text still distinct. `null` is explicit, never dropped.
+ */
+export type BroadcastDigestFields = {
+  id: string; contentVersion: number; subject: string; bodyText: string; bodyHtml: string | null;
+  audienceKind: 'all' | 'group' | null; audienceGroupId: string | null;
+};
+export const broadcastSendDigest = (f: BroadcastDigestFields): string =>
+  reviewDigest('broadcast_send', { ...f });
+
+export type TemplateDigestFields = { id: string; contentVersion: number; name: string; subject: string; bodyText: string };
+export const templateSaveDigest = (f: TemplateDigestFields): string => reviewDigest('template_save', { ...f });
+
+export const groupSaveDigest = (f: { id: string; name: string }): string => reviewDigest('group_save', { ...f });
+
+/** Membership: the exact ids AND what the server resolved them to when the owner looked. */
+export type GroupMembershipDigestFields = {
+  groupId: string; add: readonly string[]; remove: readonly string[];
+  effect: { added: number; alreadyIn: number; removed: number; notIn: number; addActive: number; addPending: number };
+};
+export const groupMembershipDigest = (f: GroupMembershipDigestFields): string =>
+  reviewDigest('group_membership', { groupId: f.groupId, add: [...f.add].sort(), remove: [...f.remove].sort(), effect: f.effect });

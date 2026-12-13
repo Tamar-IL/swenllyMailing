@@ -133,11 +133,11 @@ export async function composeBroadcast(
       // The composer's acknowledgement checkbox is of a SPECIFIC finding set, so it has to follow
       // a lint rather than precede one — which is what the real UI does too.
       const { runLint, acknowledgeWarnings } = await import('../../src/domain/broadcast/compose.ts');
-      await runLint(tx, tenant, draft, config, options.attachmentBytes ?? []);
-      await acknowledgeWarnings(tx, tenantId, draft.id);
+      await runLint(tx, tenant, draft, config, t.clock.now(), options.attachmentBytes ?? []);
+      await acknowledgeWarnings(tx, tenantId, draft.id, draft.contentDigest, t.clock.now());
     }
     return scheduleSend(tx, queue, {
-      tenant, broadcastId: draft.id, at: t.clock.now(), config,
+      tenant, broadcastId: draft.id, contentDigest: draft.contentDigest, at: t.clock.now(), config,
       attachmentBytes: options.attachmentBytes ?? [],
       immediate: options.immediate ?? true,
     });

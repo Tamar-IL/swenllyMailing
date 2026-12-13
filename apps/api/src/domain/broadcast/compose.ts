@@ -32,6 +32,9 @@ import {
   type LintFinding, type LintResult,
 } from './filterLint.ts';
 import { renderFooter, renderBroadcastBody } from './footer.ts';
+import { broadcastSendDigest, digestMatches } from '../../lib/reviewDigest.ts';
+import { countSendable } from './materialize.ts';
+import { hasChoosableGroups, resolveAudience, type AudienceInput } from './audience.ts';
 
 export type BroadcastStatus =
   'draft' | 'scheduled' | 'sending' | 'paused' | 'sent' | 'cancelled' | 'failed';
@@ -60,13 +63,23 @@ export type BroadcastRow = {
   estimatedCompletionAt: Date | null;
   cancelledAt: Date | null;
   failureReason: string | null;
+  /** FT-2 M6: `null` = "not chosen", NEVER "everyone". */
+  audienceKind: 'all' | 'group' | null;
+  audienceGroupId: string | null;
+  /** FT-2 B4: bumped by the database on every content or audience change. */
+  contentVersion: number;
+  sendLockedAt: Date | null;
+  fromTemplateId: string | null;
+  /** The digest of what the send modal renders (doc 20 section 4.1), always computed from this row. */
+  contentDigest: string;
 };
 
 const COLUMNS = `id, tenant_id, subject, body_text, body_html, status::text AS status,
   lint_status::text AS lint_status, lint_findings, lint_warnings_acknowledged,
   has_advertising_label, has_sender_identification, has_optout_instructions,
   is_self_test, materialized_at, scheduled_at, started_at, completed_at, recipient_count,
-  daily_cap, next_window_at, estimated_completion_at, cancelled_at, failure_reason`;
+  daily_cap, next_window_at, estimated_completion_at, cancelled_at, failure_reason,
+  audience_kind::text AS audience_kind, audience_group_id, content_version, send_locked_at, from_template_id`;
 
 type RawBroadcast = {
   id: string; tenant_id: string; subject: string; body_text: string; body_html: string | null;
@@ -76,6 +89,8 @@ type RawBroadcast = {
   started_at: Date | null; completed_at: Date | null; recipient_count: number;
   daily_cap: number | null; next_window_at: Date | null; estimated_completion_at: Date | null;
   cancelled_at: Date | null; failure_reason: string | null;
+  audience_kind: string | null; audience_group_id: string | null; content_version: number;
+  send_locked_at: Date | null; from_template_id: string | null;
 };
 
 const toBroadcast = (r: RawBroadcast): BroadcastRow => ({
@@ -93,6 +108,13 @@ const toBroadcast = (r: RawBroadcast): BroadcastRow => ({
   dailyCap: r.daily_cap, nextWindowAt: r.next_window_at,
   estimatedCompletionAt: r.estimated_completion_at,
   cancelledAt: r.cancelled_at, failureReason: r.failure_reason,
+  audienceKind: r.audience_kind as BroadcastRow['audienceKind'], audienceGroupId: r.audience_group_id,
+  contentVersion: r.content_version, sendLockedAt: r.send_locked_at, fromTemplateId: r.from_template_id,
+  contentDigest: broadcastSendDigest({
+    id: r.id, contentVersion: r.content_version, subject: r.subject, bodyText: r.body_text,
+    bodyHtml: r.body_html, audienceKind: r.audience_kind as BroadcastRow['audienceKind'],
+    audienceGroupId: r.audience_group_id,
+  }),
 });
 
 /** A rejected composer action. Carries the findings so the UI can render the rail. */
@@ -123,9 +145,12 @@ export type ComposeConfig = {
  */
 const LINT_PREVIEW_TOKEN = 'a'.repeat(26);
 
-export async function findBroadcast(tx: Tx, tenantId: string, id: string): Promise<BroadcastRow | null> {
+export async function findBroadcast(
+  tx: Tx, tenantId: string, id: string, opts: { forUpdate?: boolean } = {},
+): Promise<BroadcastRow | null> {
   const r = await tx.query<RawBroadcast>(
-    `SELECT ${COLUMNS} FROM broadcasts WHERE tenant_id = $1 AND id = $2`, [tenantId, id]);
+    `SELECT ${COLUMNS} FROM broadcasts WHERE tenant_id = $1 AND id = $2${opts.forUpdate ? ' FOR UPDATE' : ''}`,
+    [tenantId, id]);
   const row = r.rows[0];
   return row ? toBroadcast(row) : null;
 }
@@ -138,6 +163,10 @@ export type CreateDraftInput = {
   /** D12: a self-test addresses ONLY the owner's own `is_test` rows. */
   isSelfTest?: boolean;
   createdBy?: string | null;
+  /** Doc 20 M6: omitted/null = "not chosen". Validated against THIS tenant's owner-saved groups. */
+  audience?: AudienceInput;
+  /** FT2-AC-4 provenance: the template this draft was copied from (the draft never references it live). */
+  fromTemplateId?: string | null;
 };
 
 /**
@@ -154,11 +183,16 @@ export function applyAdvertisingLabel(subject: string, required: boolean): strin
 export async function createDraft(tx: Tx, input: CreateDraftInput): Promise<BroadcastRow> {
   const settings = broadcastSettings(input.tenant);
   const subject = applyAdvertisingLabel(input.subject, settings.advertisingLabel);
+  const audience = input.audience
+    ? await resolveAudience(tx, input.tenant.id, input.audience.kind, input.audience.groupId)
+    : { kind: null, groupId: null };
   const r = await tx.query<RawBroadcast>(
-    `INSERT INTO broadcasts (tenant_id, subject, body_text, body_html, is_self_test, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6) RETURNING ${COLUMNS}`,
+    `INSERT INTO broadcasts (tenant_id, subject, body_text, body_html, is_self_test, created_by,
+                             audience_kind, audience_group_id, from_template_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7::broadcast_audience_kind,$8,$9) RETURNING ${COLUMNS}`,
     [input.tenant.id, subject, input.bodyText, input.bodyHtml ?? null,
-     input.isSelfTest ?? false, input.createdBy ?? null]);
+     input.isSelfTest ?? false, input.createdBy ?? null, audience.kind, audience.groupId,
+     input.fromTemplateId ?? null]);
   return toBroadcast(r.rows[0]!);
 }
 
@@ -168,6 +202,8 @@ export type UpdateDraftInput = {
   subject?: string;
   bodyText?: string;
   bodyHtml?: string | null;
+  /** `undefined` = unchanged; `{kind:null,groupId:null}` clears the choice. */
+  audience?: AudienceInput;
 };
 
 /**
@@ -176,11 +212,14 @@ export type UpdateDraftInput = {
  * under one report.
  */
 export async function updateDraft(tx: Tx, input: UpdateDraftInput): Promise<BroadcastRow> {
-  const current = await findBroadcast(tx, input.tenant.id, input.broadcastId);
+  const current = await findBroadcast(tx, input.tenant.id, input.broadcastId, { forUpdate: true });
   if (!current) throw new BroadcastGateError('broadcast not found', { broadcastId: input.broadcastId });
   if (current.status !== 'draft') {
     throw new BroadcastGateError(`a ${current.status} broadcast cannot be edited`, { status: current.status });
   }
+  const audience = input.audience === undefined
+    ? { kind: current.audienceKind, groupId: current.audienceGroupId }
+    : await resolveAudience(tx, input.tenant.id, input.audience.kind, input.audience.groupId);
 
   const settings = broadcastSettings(input.tenant);
   const subject = input.subject === undefined
@@ -195,12 +234,14 @@ export async function updateDraft(tx: Tx, input: UpdateDraftInput): Promise<Broa
             lint_status = 'unchecked', lint_findings = '[]'::jsonb,
             lint_warnings_acknowledged = false, lint_checked_at = NULL,
             has_advertising_label = false, has_sender_identification = false,
-            has_optout_instructions = false
+            has_optout_instructions = false,
+            audience_kind = $6::broadcast_audience_kind, audience_group_id = $7
       WHERE tenant_id = $1 AND id = $2
       RETURNING ${COLUMNS}`,
     [input.tenant.id, input.broadcastId, subject,
      input.bodyText ?? current.bodyText,
-     input.bodyHtml === undefined ? current.bodyHtml : input.bodyHtml]);
+     input.bodyHtml === undefined ? current.bodyHtml : input.bodyHtml,
+     audience.kind, audience.groupId]);
   return toBroadcast(r.rows[0]!);
 }
 
@@ -236,6 +277,8 @@ export type LintOutcome = LintResult & {
  */
 export async function runLint(
   tx: Tx, tenant: TenantRow, broadcast: BroadcastRow, config: ComposeConfig,
+  /** ONE CLOCK: `lint_checked_at` is stamped from the injected clock, never `new Date()`. */
+  at: Date,
   attachmentBytes: readonly number[] = [],
 ): Promise<LintOutcome> {
   const settings = broadcastSettings(tenant);
@@ -270,22 +313,86 @@ export async function runLint(
             -- must ask again, so the flag is cleared unless the findings are unchanged.
             lint_warnings_acknowledged = lint_warnings_acknowledged AND lint_findings = $4::jsonb
       WHERE tenant_id = $1 AND id = $2`,
-    [tenant.id, broadcast.id, result.status, JSON.stringify(result.findings), new Date(),
+    [tenant.id, broadcast.id, result.status, JSON.stringify(result.findings), at,
      labelling.advertisingLabel, labelling.senderIdentification, labelling.optoutInstructions]);
 
   return { ...result, labelling };
 }
 
-/** UX §2.4: warnings are sendable only after an explicit acknowledgement checkbox. */
-export async function acknowledgeWarnings(tx: Tx, tenantId: string, broadcastId: string): Promise<void> {
+/**
+ * UX §2.4: warnings are sendable only after an explicit acknowledgement checkbox.
+ *
+ * An acknowledgement is of a SPECIFIC text (doc 20 section 4.1): the row is locked, the digest of
+ * what the owner's screen rendered is recomputed here, and a mismatch acknowledges nothing and
+ * returns `content_changed`. A draft that is no longer a draft returns `not_draft`.
+ */
+export async function acknowledgeWarnings(
+  tx: Tx, tenantId: string, broadcastId: string, contentDigest: string, at: Date, actorUserId?: string | null,
+): Promise<'ok' | 'content_changed' | 'not_draft' | 'not_found'> {
+  const b = await findBroadcast(tx, tenantId, broadcastId, { forUpdate: true });
+  if (!b) return 'not_found';
+  if (b.status !== 'draft') return 'not_draft';
+  if (!digestMatches(contentDigest, b.contentDigest)) {
+    await audit(tx, {
+      tenantId, action: 'broadcast.send_refused', decision: 'denied', actorType: 'user',
+      actorUserId: actorUserId ?? null, broadcastId, at, detail: { reason: 'content_changed', step: 'acknowledge' },
+    });
+    return 'content_changed';
+  }
   await tx.query(
     `UPDATE broadcasts SET lint_warnings_acknowledged = true
       WHERE tenant_id = $1 AND id = $2 AND status = 'draft'`, [tenantId, broadcastId]);
+  await audit(tx, {
+    tenantId, action: 'broadcast.acknowledged', decision: 'accepted', actorType: 'user',
+    actorUserId: actorUserId ?? null, broadcastId, at, detail: { contentVersion: b.contentVersion },
+  });
+  return 'ok';
+}
+
+/**
+ * Opening the send modal locks the draft version the modal rendered (decision B4). The lock is a
+ * courtesy to the owner (the digest alone is what makes a stale commit impossible): it stops a
+ * later writer from changing the draft under an open modal. There is NO time comparison in SQL
+ * and no timeout: a stale lock (a closed tab) is cleared by the owner closing the modal or
+ * editing the draft, never by a timer, and any content change clears it in the database.
+ */
+export async function lockForSend(
+  tx: Tx, tenantId: string, broadcastId: string, contentDigest: string, at: Date, actorUserId: string,
+): Promise<'ok' | 'content_changed' | 'not_draft' | 'not_found'> {
+  const b = await findBroadcast(tx, tenantId, broadcastId, { forUpdate: true });
+  if (!b) return 'not_found';
+  if (b.status !== 'draft') return 'not_draft';
+  if (!digestMatches(contentDigest, b.contentDigest)) return 'content_changed';
+  await tx.query(`UPDATE broadcasts SET send_locked_at = $3 WHERE tenant_id = $1 AND id = $2`, [tenantId, broadcastId, at]);
+  await audit(tx, {
+    tenantId, action: 'broadcast.send_locked', decision: 'accepted', actorType: 'user',
+    actorUserId, broadcastId, at, detail: { contentVersion: b.contentVersion },
+  });
+  return 'ok';
+}
+
+/** Closing the modal. Idempotent; only a draft has a lock. */
+export async function unlockSend(
+  tx: Tx, tenantId: string, broadcastId: string, at: Date, actorUserId: string,
+): Promise<'ok' | 'not_draft' | 'not_found'> {
+  const b = await findBroadcast(tx, tenantId, broadcastId, { forUpdate: true });
+  if (!b) return 'not_found';
+  if (b.status !== 'draft') return 'not_draft';
+  if (b.sendLockedAt !== null) {
+    await tx.query(`UPDATE broadcasts SET send_locked_at = NULL WHERE tenant_id = $1 AND id = $2`, [tenantId, broadcastId]);
+    await audit(tx, {
+      tenantId, action: 'broadcast.send_unlocked', decision: 'accepted', actorType: 'user',
+      actorUserId, broadcastId, at, detail: {},
+    });
+  }
+  return 'ok';
 }
 
 export type ScheduleInput = {
   tenant: TenantRow;
   broadcastId: string;
+  /** The digest of what the owner's modal rendered (doc 20 section 4.1). Required, never optional. */
+  contentDigest: string;
   at: Date;
   config: ComposeConfig;
   actorUserId?: string | null;
@@ -298,10 +405,14 @@ export type RefusalReason =
   | 'lint_blocking' | 'warnings_not_acknowledged' | 'labelling_incomplete'
   | BillingRefusal['reason'];
 
+/** Refusals decided BEFORE the lint runs (FT-2): there is no lint outcome to carry. */
+export type PreLintRefusal = 'content_changed' | 'audience_unchosen' | 'audience_group_unusable' | 'audience_empty';
+
 export type ScheduleOutcome =
   | { ok: true; broadcast: BroadcastRow; sendAt: Date; jobId: string | null; lint: LintOutcome }
   /** `billing` carries the numbers a billing refusal names (needed vs remaining, the cap, …). */
-  | { ok: false; reason: RefusalReason; lint: LintOutcome; billing?: BillingRefusal };
+  | { ok: false; reason: RefusalReason; lint: LintOutcome; billing?: BillingRefusal }
+  | { ok: false; reason: PreLintRefusal; lint?: undefined; billing?: undefined };
 
 /**
  * The send gate. Re-lints (the client's result is advisory), refuses a blocking finding, refuses
@@ -324,13 +435,45 @@ export async function scheduleSend(
   tx: Tx, queue: Queue, input: ScheduleInput,
 ): Promise<ScheduleOutcome> {
   const { tenant, config, at } = input;
-  const broadcast = await findBroadcast(tx, tenant.id, input.broadcastId);
+  // The row lock is what makes the digest check meaningful: a concurrent writer either committed
+  // first (the recomputed digest differs: refused below) or blocks until this commit and then
+  // finds a broadcast that is no longer a draft.
+  const broadcast = await findBroadcast(tx, tenant.id, input.broadcastId, { forUpdate: true });
   if (!broadcast) throw new BroadcastGateError('broadcast not found', { broadcastId: input.broadcastId });
   if (broadcast.status !== 'draft') {
     throw new BroadcastGateError(`a ${broadcast.status} broadcast cannot be sent again`, { status: broadcast.status });
   }
 
-  const lint = await runLint(tx, tenant, broadcast, config, input.attachmentBytes ?? []);
+  const refuse = async (reason: PreLintRefusal, detail: Record<string, unknown> = {}): Promise<ScheduleOutcome> => {
+    await audit(tx, {
+      tenantId: tenant.id, action: 'broadcast.send_refused', decision: 'denied', actorType: 'user',
+      actorUserId: input.actorUserId ?? null, broadcastId: broadcast.id, at, detail: { reason, ...detail },
+    });
+    return { ok: false, reason };
+  };
+
+  // B4: the owner commits exactly what they saw. Nothing is reserved or enqueued on a mismatch.
+  if (!digestMatches(input.contentDigest, broadcast.contentDigest)) return refuse('content_changed');
+
+  // M6: an explicit audience once the tenant has a choosable group. A self-test addresses only the
+  // owner's own test rows, so it has no audience to choose.
+  let audienceGroupId: string | null = null;
+  if (!broadcast.isSelfTest) {
+    if (broadcast.audienceKind === null && await hasChoosableGroups(tx, tenant.id)) return refuse('audience_unchosen');
+    if (broadcast.audienceKind === 'group') {
+      try {
+        await resolveAudience(tx, tenant.id, 'group', broadcast.audienceGroupId);
+      } catch {
+        return refuse('audience_group_unusable');
+      }
+      audienceGroupId = broadcast.audienceGroupId;
+      if (await countSendable(tx, tenant.id, at, audienceGroupId) === 0) return refuse('audience_empty');
+    }
+  }
+
+  // ONE CLOCK: `at` is the owner-chosen send time (the route accepts one), not the instant of
+  // this check, so the lint is stamped from the transaction's injected clock.
+  const lint = await runLint(tx, tenant, broadcast, config, tx.now?.() ?? at, input.attachmentBytes ?? []);
 
   if (!lint.sendable) {
     await audit(tx, {
@@ -367,7 +510,7 @@ export async function scheduleSend(
   // owner's own test addresses; see `billing/entitlements.ts`'s header). The reservation row is
   // written on THIS transaction, so it commits with the `scheduled` flip below or not at all.
   if (config.billingEnabled && !broadcast.isSelfTest) {
-    const reserved = await reserveBroadcastSends(tx, { tenantId: tenant.id, broadcastId: broadcast.id, at });
+    const reserved = await reserveBroadcastSends(tx, { tenantId: tenant.id, broadcastId: broadcast.id, at, audienceGroupId });
     if (!reserved.ok) {
       await audit(tx, {
         tenantId: tenant.id, action: 'billing.send_refused', decision: 'denied', actorType: 'user',
@@ -381,7 +524,7 @@ export async function scheduleSend(
   const sendAt = new Date(at.getTime() + (input.immediate ? 0 : config.cancelWindowSeconds * 1000));
 
   const updated = await tx.query<RawBroadcast>(
-    `UPDATE broadcasts SET status = 'scheduled', scheduled_at = $3
+    `UPDATE broadcasts SET status = 'scheduled', scheduled_at = $3, send_locked_at = NULL
       WHERE tenant_id = $1 AND id = $2 AND status = 'draft'
       RETURNING ${COLUMNS}`,
     [tenant.id, broadcast.id, sendAt]);
@@ -404,7 +547,8 @@ export async function scheduleSend(
     actorUserId: input.actorUserId ?? null, broadcastId: broadcast.id,
     detail: {
       sendAt: sendAt.toISOString(), isSelfTest: broadcast.isSelfTest,
-      lintStatus: lint.status, warnings: lint.warnings.map((f) => f.rule),
+      contentVersion: broadcast.contentVersion, audienceKind: broadcast.audienceKind,
+      audienceGroupId: broadcast.audienceGroupId, lintStatus: lint.status, warnings: lint.warnings.map((f) => f.rule),
     },
   });
 
@@ -412,7 +556,11 @@ export async function scheduleSend(
 }
 
 /** The Hebrew-free one-line reason for each refusal, for a caller that wants to throw. */
-const REFUSAL_MESSAGE: Record<RefusalReason, string> = {
+const REFUSAL_MESSAGE: Record<RefusalReason | PreLintRefusal, string> = {
+  content_changed: 'the broadcast changed since the owner reviewed it; nothing was sent (doc 20 section 4.1)',
+  audience_unchosen: 'the owner must choose who receives this broadcast once groups exist; nothing was sent (M6)',
+  audience_group_unusable: 'the chosen group is gone, archived or not saved by the owner; nothing was sent',
+  audience_empty: 'the chosen group has no active subscribers; nothing was sent',
   lint_blocking: 'the filter-safety lint blocks this broadcast (AC-B4)',
   warnings_not_acknowledged: 'the filter-safety warnings have not been acknowledged (AC-B4)',
   labelling_incomplete:
@@ -430,9 +578,9 @@ const REFUSAL_MESSAGE: Record<RefusalReason, string> = {
 export function gateError(outcome: Extract<ScheduleOutcome, { ok: false }>): BroadcastGateError {
   return new BroadcastGateError(REFUSAL_MESSAGE[outcome.reason], {
     reason: outcome.reason,
-    blocking: outcome.lint.blocking,
-    warnings: outcome.lint.warnings,
-    labelling: outcome.lint.labelling,
+    ...(outcome.lint ? {
+      blocking: outcome.lint.blocking, warnings: outcome.lint.warnings, labelling: outcome.lint.labelling,
+    } : {}),
     ...(outcome.billing ? { billing: outcome.billing } : {}),
   });
 }

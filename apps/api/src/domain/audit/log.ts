@@ -158,7 +158,15 @@ export type AuditAction =
   // The send gate refused a broadcast for a billing reason (§5.2/§5.3) — written even though
   // nothing was sent, per this file's rule 1, under the same `broadcast.send_refused` decision
   // shape as the lint refusals.
-  | 'billing.send_refused';
+  | 'billing.send_refused'
+  // FT-2 Phase 2: groups, templates, the send-modal lock and the test send. No row carries an
+  // address or a subscriber list: counts and ids only.
+  | 'group.created' | 'group.renamed' | 'group.saved' | 'group.archived' | 'group.deleted'
+  | 'group.members_changed' | 'group.members_refused'
+  | 'template.created' | 'template.updated' | 'template.saved' | 'template.deleted'
+  | 'template.refused' | 'template.used'
+  | 'broadcast.send_locked' | 'broadcast.send_unlocked' | 'broadcast.acknowledged'
+  | 'testsend.queued' | 'testsend.refused' | 'testsend.sent' | 'testsend.failed' | 'testsend.confirmed';
 
 export type AuditDecision = 'granted' | 'denied' | 'quarantined' | 'dropped' | 'accepted' | 'noop';
 

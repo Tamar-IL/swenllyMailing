@@ -130,7 +130,7 @@ describe('C2 write routes: a broadcast cannot be sent for another tenant by any 
   after(async () => { await t?.drop(); });
 
   it('the full write path works end to end for the caller\'s OWN broadcast', async () => {
-    const created = await api<{ id: string; status: string }>(t, shopSession, 'POST', '/api/broadcasts', {
+    const created = await api<{ id: string; status: string; contentDigest: string }>(t, shopSession, 'POST', '/api/broadcasts', {
       subject: 'שעות פתיחה חדשות', bodyText: 'שלום,\n\nהשבוע פתחנו בשעות חדשות.',
     });
     assert.equal(created.status, 200);
@@ -142,7 +142,7 @@ describe('C2 write routes: a broadcast cannot be sent for another tenant by any 
     assert.equal(lint.body.sendable, true, 'a clean, labelled body must lint clean');
 
     const scheduled = await api<{ ok: boolean; broadcast?: { status: string } }>(
-      t, shopSession, 'POST', `/api/broadcasts/${id}/schedule`, { immediate: true });
+      t, shopSession, 'POST', `/api/broadcasts/${id}/schedule`, { immediate: true, contentDigest: created.body.contentDigest });
     assert.equal(scheduled.status, 200);
     assert.equal(scheduled.body.ok, true, JSON.stringify(scheduled.body));
     assert.equal(scheduled.body.broadcast?.status, 'scheduled');

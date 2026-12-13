@@ -50,6 +50,12 @@ export type MaterializeInput = {
   /** D12. `false` = the real list; `true` = the owner's own test addresses, and nothing else. */
   isSelfTest: boolean;
   at: Date;
+  /**
+   * FT-2 section 3.3: the group the owner chose, read from the broadcast row they saved (never from a
+   * request at send time). `null` = the whole list. The conjunct below can only NARROW the set; the four
+   * conditions and the guard trigger are untouched, and a self-test never has a group.
+   */
+  audienceGroupId?: string | null;
 };
 
 export type MaterializeOutcome = {
@@ -68,6 +74,8 @@ export type MaterializeOutcome = {
  * the composite foreign key).
  */
 export async function materializeRecipients(tx: Tx, input: MaterializeInput): Promise<MaterializeOutcome> {
+  // A self-test addresses only the owner's own test rows, whatever the row says.
+  const audienceGroupId = input.isSelfTest ? null : (input.audienceGroupId ?? null);
   const inserted = await tx.query<{ n: string }>(
     `WITH eligible AS (
        INSERT INTO broadcast_recipients (tenant_id, broadcast_id, subscriber_id)
@@ -87,19 +95,21 @@ export async function materializeRecipients(tx: Tx, input: MaterializeInput): Pr
                 SELECT 1 FROM suppressions sup
                  WHERE sup.tenant_id = s.tenant_id AND sup.email = s.email
                    AND (sup.permanent OR sup.expires_at > $4))
+          AND ($5::uuid IS NULL OR EXISTS (SELECT 1 FROM group_members gm
+                WHERE gm.tenant_id = s.tenant_id AND gm.subscriber_id = s.id AND gm.group_id = $5))
         ORDER BY s.created_at, s.id
        ON CONFLICT (broadcast_id, subscriber_id) DO NOTHING
        RETURNING 1
      )
      SELECT count(*)::text AS n FROM eligible`,
-    [input.tenantId, input.broadcastId, input.isSelfTest, input.at]);
+    [input.tenantId, input.broadcastId, input.isSelfTest, input.at, audienceGroupId]);
 
   const total = await tx.query<{ n: string }>(
     `SELECT count(*)::text AS n FROM broadcast_recipients WHERE tenant_id=$1 AND broadcast_id=$2`,
     [input.tenantId, input.broadcastId]);
   const recipientCount = Number(total.rows[0]?.n ?? '0');
 
-  const excluded = await countExcluded(tx, input.tenantId, input.at);
+  const excluded = await countExcluded(tx, input.tenantId, input.at, audienceGroupId);
 
   await tx.query(
     `UPDATE broadcasts SET materialized_at = COALESCE(materialized_at, $3), recipient_count = $4
@@ -109,7 +119,7 @@ export async function materializeRecipients(tx: Tx, input: MaterializeInput): Pr
   await audit(tx, {
     tenantId: input.tenantId, action: 'broadcast.materialized', decision: 'accepted',
     actorType: 'system', broadcastId: input.broadcastId,
-    detail: { recipientCount, newlyInserted: Number(inserted.rows[0]?.n ?? '0'), isSelfTest: input.isSelfTest, excluded },
+    detail: { audienceGroupId, recipientCount, newlyInserted: Number(inserted.rows[0]?.n ?? '0'), isSelfTest: input.isSelfTest, excluded },
   });
 
   return { recipientCount, excluded };
@@ -122,7 +132,7 @@ export async function materializeRecipients(tx: Tx, input: MaterializeInput): Pr
  * above (and so to migration 0192's trigger copy): a count that disagreed with the set actually
  * materialized would reserve the wrong amount.
  */
-export async function countSendable(tx: Tx, tenantId: string, at: Date): Promise<number> {
+export async function countSendable(tx: Tx, tenantId: string, at: Date, audienceGroupId: string | null = null): Promise<number> {
   const r = await tx.query<{ n: string }>(
     `SELECT count(*)::text AS n
        FROM subscribers s
@@ -137,8 +147,10 @@ export async function countSendable(tx: Tx, tenantId: string, at: Date): Promise
         AND NOT EXISTS (
               SELECT 1 FROM suppressions sup
                WHERE sup.tenant_id = s.tenant_id AND sup.email = s.email
-                 AND (sup.permanent OR sup.expires_at > $2))`,
-    [tenantId, at]);
+                 AND (sup.permanent OR sup.expires_at > $2))
+        AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM group_members gm
+              WHERE gm.tenant_id = s.tenant_id AND gm.subscriber_id = s.id AND gm.group_id = $3))`,
+    [tenantId, at, audienceGroupId]);
   return Number(r.rows[0]?.n ?? '0');
 }
 
@@ -148,7 +160,7 @@ export async function countSendable(tx: Tx, tenantId: string, at: Date): Promise
  * fastest way to lose an owner's trust.
  */
 export async function countExcluded(
-  tx: Tx, tenantId: string, at: Date,
+  tx: Tx, tenantId: string, at: Date, audienceGroupId: string | null = null,
 ): Promise<MaterializeOutcome['excluded']> {
   const r = await tx.query<{
     pending: string; unsubscribed: string; bounced: string; suppressed: string; test: string;
@@ -162,8 +174,10 @@ export async function countExcluded(
                   WHERE sup.tenant_id = s.tenant_id AND sup.email = s.email
                     AND (sup.permanent OR sup.expires_at > $2)))::text            AS suppressed,
        count(*) FILTER (WHERE s.is_test)::text                                    AS test
-     FROM subscribers s WHERE s.tenant_id = $1`,
-    [tenantId, at]);
+     FROM subscribers s WHERE s.tenant_id = $1
+        AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM group_members gm
+              WHERE gm.tenant_id = s.tenant_id AND gm.subscriber_id = s.id AND gm.group_id = $3))`,
+    [tenantId, at, audienceGroupId]);
   const row = r.rows[0];
   return {
     pending: Number(row?.pending ?? '0'),

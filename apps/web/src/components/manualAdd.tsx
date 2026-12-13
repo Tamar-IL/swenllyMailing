@@ -8,7 +8,7 @@
  * appear. A 429 at either step is a stated limit, never a silent failure, and the typed values
  * stay where they are.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button, EmailField, Modal, TextField } from './primitives.tsx';
 import { AttestationFields } from './import.tsx';
 import { InfoStrip } from './status.tsx';
@@ -103,6 +103,7 @@ export const manualNotice = (o: ManualPreviewOutcome | ManualAddOutcome): { tone
     case 'not_addable': return { tone: 'warn', text: o.text || he.imports.manualNotAddable };
     case 'rate_limited': return { tone: 'warn', text: fill(he.imports.manualRateLimited, { n: o.perHour ?? 20 }) };
     case 'review_changed': return { tone: 'warn', text: he.imports.manualReviewChanged };
+    case 'saved_held': return { tone: 'warn', text: `${he.imports.manualNotAdded} ${heldText(o.cause, o.detail, 1)}` };
     case 'failed': return { tone: 'warn', text: o.message };
     default: return null;
   }
@@ -119,6 +120,7 @@ export function ManualAddDialog({
   const [notice, setNotice] = useState<{ tone: 'error' | 'warn'; text: string } | null>(null);
   const [limited, setLimited] = useState(false);
   const held = config ? !config.commitEnabled : false;
+  const inFlight = useRef(false);
 
   const close = () => {
     setStep({ kind: 'enter' }); setEmail(''); setName(''); setAttestation(EMPTY_ATTESTATION);
@@ -126,8 +128,11 @@ export function ManualAddDialog({
   };
 
   const check = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true); setNotice(null);
     const out = await previewManual(post, { email, name });
+    inFlight.current = false;
     setBusy(false);
     if (out.kind === 'ok') { setStep({ kind: 'confirm', email: out.email, name: out.name, digest: out.digest }); return; }
     if (out.kind === 'rate_limited') setLimited(true);
@@ -135,18 +140,19 @@ export function ManualAddDialog({
   };
 
   const add = async () => {
-    if (step.kind !== 'confirm') return;
+    if (step.kind !== 'confirm' || inFlight.current) return;
+    inFlight.current = true;
     setBusy(true); setNotice(null);
     const out = await addManual(post, { email: step.email, name: step.name, digest: step.digest, attestation });
+    inFlight.current = false;
     setBusy(false);
     if (out.kind === 'added') {
       setStep({ kind: 'done', message: `${he.imports.manualAdded} ${fill(he.imports.manualAddedGrace, { n: inviteGraceMinutes(config) })}` });
       onAdded?.();
     } else if (out.kind === 'saved_held') {
-      // Saved but not sent: the list stays held on the server (status `ready`).
-      setStep({ kind: 'done', message: out.cause === 'capacity' || out.cause === 'billing'
-        ? heldText(out.cause, out.detail, 1) : he.imports.manualHeld });
-      onAdded?.();
+      // The server rolls a refused manual add back: nothing was saved. Say so, with the reason,
+      // and stay on this step so the owner can retry.
+      setNotice(manualNotice(out));
     } else {
       if (out.kind === 'rate_limited') setLimited(true);
       setNotice(manualNotice(out));

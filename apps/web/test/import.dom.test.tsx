@@ -1,0 +1,145 @@
+/**
+ * apps/web/test/import.dom.test.tsx — the stateful import screen driven through a real DOM.
+ *
+ * `import.test.tsx` renders presentational pieces to static markup. The behaviour that broke in
+ * review lives in the stateful screen (attestation reset, stale polls, stale sample), so this
+ * file mounts the real `ImportBatchScreen` and the real `useQuery` in happy-dom, with a scripted
+ * `fetch`. Globals are installed before the component modules are imported.
+ */
+import { describe, it, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { Window } from 'happy-dom';
+
+const win = new Window({ url: 'http://localhost/' });
+for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event', 'MouseEvent', 'CustomEvent', 'MutationObserver', 'getComputedStyle', 'DOMParser', 'HTMLInputElement', 'HTMLSelectElement', 'HTMLTextAreaElement', 'Element', 'SVGElement', 'AbortController', 'KeyboardEvent', 'FocusEvent', 'InputEvent'] as const) {
+  Object.defineProperty(globalThis, key, { value: (win as unknown as Record<string, unknown>)[key], configurable: true, writable: true });
+}
+Object.defineProperty(globalThis, 'requestAnimationFrame', { value: (f: () => void) => setTimeout(f, 0), configurable: true });
+(globalThis as Record<string, unknown>)['IS_REACT_ACT_ENVIRONMENT'] = true;
+
+const { render, cleanup, fireEvent, waitFor, act } = await import('@testing-library/react');
+const React = await import('react');
+const { MemoryRouter, Route, Routes } = await import('react-router-dom');
+const { ImportBatchScreen } = await import('../src/pages/ImportBatch.tsx');
+const { useQuery, AuthProvider } = await import('../src/lib/hooks.tsx');
+const he = await import('../src/i18n/he.ts');
+const { importButtonLabel } = await import('../src/lib/importFlow.ts');
+import type { ImportBatch } from '../src/lib/api.ts';
+
+const ID = '11111111-1111-4111-8111-111111111111';
+const batch = (over: Partial<ImportBatch> = {}): ImportBatch => ({
+  id: ID, source: 'file_csv', status: 'mapped', errorCode: null,
+  rowCount: 233, detectedEncoding: 'utf-8', headers: ['אימייל', 'שם'],
+  mapping: { email: 0, name: 1, group: null }, counts: { new: 197, invalid_syntax: 5 },
+  suggestedMapping: null, reviewDigest: 'digest-1', consentBasis: null, readyAt: null, readyExpiresAt: null,
+  stagedExpiresAt: '2026-12-16T12:00:00Z', committedAt: null, haltedAt: null, haltReason: null,
+  progress: { invitesScheduled: 0, invitesSent: 0, confirmed: 0, objections: 0, bounces: 0, estimatedFinishAt: null }, commitEnabled: true,
+  filename: 'list.csv', sheetCount: null, encodingOverride: null,
+  createdAt: '2026-12-13T12:30:00Z', ...over,
+});
+const config = {
+  commitEnabled: true, xlsxEnabled: false, stagedTtlHours: 72, readyTtlDays: 7, maxRows: 10000, maxBytes: 1_000_000,
+  consentBasisOptions: ['paper_form', 'existing_customers', 'event_signup', 'other'], attestationVersion: 1, attestationText: 'x',
+};
+
+const me = {
+  user: { id: 'u1', email: 'o@example.com', displayName: 'בעלים' },
+  tenant: { id: 't1', slug: 'shop', displayName: 'חנות', ownerEmail: 'o@example.com', consentMode: 'double_opt_in' },
+  addresses: { subscribe: 's@x', bare: 'b@x' }, csrfToken: 'csrf',
+};
+
+type Handler = (req: { method: string; body: unknown }) => { status?: number; json: unknown } | Promise<{ status?: number; json: unknown }>;
+function installFetch(routes: Record<string, Handler>): Array<{ path: string; method: string; body: unknown }> {
+  const log: Array<{ path: string; method: string; body: unknown }> = [];
+  routes = { '/api/auth/me': () => ({ json: me }), ...routes };
+  (globalThis as Record<string, unknown>)['fetch'] = async (input: string, init?: { method?: string; body?: string }) => {
+    const method = init?.method ?? 'GET';
+    const body = init?.body ? JSON.parse(init.body) : undefined;
+    const path = String(input);
+    log.push({ path, method, body });
+    const key = Object.keys(routes).find((k) => path.split('?')[0] === k.split('?')[0] && (k.includes(' ') ? k.startsWith(method) : true))
+      ?? Object.keys(routes).find((k) => k === `${method} ${path.split('?')[0]}`);
+    if (!key) return new Response('{}', { status: 404 });
+    const out = await routes[key]!({ method, body });
+    return new Response(JSON.stringify(out.json), { status: out.status ?? 200, headers: { 'content-type': 'application/json' } });
+  };
+  return log;
+}
+
+const mountScreen = () => render(
+  <AuthProvider>
+    <MemoryRouter initialEntries={[`/subscribers/import/${ID}`]}>
+      <Routes><Route path="subscribers/import/:importId" element={<ImportBatchScreen />} /></Routes>
+    </MemoryRouter>
+  </AuthProvider>,
+);
+
+afterEach(() => cleanup());
+
+describe('ImportBatchScreen (real DOM)', () => {
+  it('CR-2: a review_changed answer empties the attestation, and the owner has to tick again', async () => {
+    const fresh = batch({ reviewDigest: 'digest-2' });
+    installFetch({
+      '/api/imports/config': () => ({ json: config }),
+      [`/api/imports/${ID}`]: () => ({ json: batch() }),
+      [`/api/imports/${ID}/rows`]: () => ({ json: { rows: [], total: 0, page: 1 } }),
+      [`POST /api/imports/${ID}/ready`]: () => ({ status: 409, json: { error: 'review_changed', message: 'changed', batch: fresh } }),
+    });
+    const ui = mountScreen();
+    const tick = await ui.findByLabelText(he.imports.declare) as HTMLInputElement;
+    fireEvent.click(tick);
+    const how = ui.getByLabelText(new RegExp(he.imports.howLabel)) as HTMLSelectElement;
+    fireEvent.change(how, { target: { value: 'paper_form' } });
+    assert.equal(tick.checked, true);
+    assert.equal(how.value, 'paper_form');
+    const submit = ui.getAllByRole('button').find((b) => b.textContent === importButtonLabel(197, false))!;
+    assert.equal(submit.hasAttribute('disabled'), false);
+    fireEvent.click(submit);
+    await waitFor(() => ui.getByText(he.imports.reviewChanged, { exact: false }));
+    assert.equal((ui.getByLabelText(he.imports.declare) as HTMLInputElement).checked, false);
+    assert.equal((ui.getByLabelText(new RegExp(he.imports.howLabel)) as HTMLSelectElement).value, '');
+  });
+
+  it('QA F-1: after an encoding override the sample columns come from the new answer', async () => {
+    const staged = batch({ status: 'staged', mapping: null, suggestedMapping: { email: 0, name: 1, group: null }, sample: [['old@example.com', 'ישן']] });
+    const after = batch({ status: 'staged', mapping: null, suggestedMapping: { email: 0, name: 1, group: null }, encodingOverride: 'windows-1255', sample: [['new@example.com', 'חדש']] });
+    installFetch({
+      '/api/imports/config': () => ({ json: config }),
+      [`/api/imports/${ID}`]: () => ({ json: staged }),
+      [`POST /api/imports/${ID}/encoding`]: () => ({ json: after }),
+    });
+    const ui = mountScreen();
+    await ui.findByText('old@example.com');
+    fireEvent.change(ui.getByLabelText(new RegExp(he.imports.encodingLabel)), { target: { value: 'windows-1255' } });
+    await ui.findByText('new@example.com');
+    assert.equal(ui.queryByText('old@example.com'), null);
+  });
+});
+
+describe('useQuery ordering (real hook)', () => {
+  it('CR-3: a slow poll that answers after a newer one is dropped, and an action supersedes polls in flight', async () => {
+    const gates: Array<(v: unknown) => void> = [];
+    (globalThis as Record<string, unknown>)['fetch'] = () => new Promise((resolve) => {
+      gates.push((v) => resolve(new Response(JSON.stringify(v), { status: 200, headers: { 'content-type': 'application/json' } })));
+    });
+    let supersede: () => void = () => undefined;
+    function Probe() {
+      const q = useQuery<{ n: number }>('/api/x', { pollMs: 10 });
+      supersede = q.supersede;
+      return <p data-testid="v">{q.data ? `n=${q.data.n}` : 'none'}</p>;
+    }
+    const ui = render(<Probe />);
+    await waitFor(() => assert.ok(gates.length >= 3), { timeout: 2000 });
+    // Request 1 (slow, oldest), request 2 and 3 are in flight. 3 answers first, then 1 and 2 late.
+    await act(async () => { gates[2]!({ n: 3 }); });
+    await waitFor(() => ui.getByText('n=3'));
+    await act(async () => { gates[0]!({ n: 1 }); gates[1]!({ n: 2 }); });
+    assert.ok(ui.queryByText('n=3'), 'older answers must not roll the value back');
+    // An action lands now: polls started before it must be ignored.
+    const before = gates.length;
+    await waitFor(() => assert.ok(gates.length > before + 1), { timeout: 2000 });
+    act(() => supersede());
+    await act(async () => { for (let i = before; i < gates.length; i += 1) gates[i]!({ n: 99 }); });
+    assert.ok(ui.queryByText('n=3'), 'a poll in flight when an action answered must be dropped');
+  });
+});

@@ -41,7 +41,20 @@ export function ImportBatchScreen() {
   useEffect(() => {
     if (query.data) { setLocal(query.data); if (query.data.sample) setSample(query.data.sample); }
   }, [query.data]);
+  const localRef = useRef<ImportBatch | null>(null);
+  localRef.current = local;
   const batch = local ?? query.data;
+  // An action's answer is the newest state there is: it replaces the local copy, drops any poll
+  // still in flight (CR-3), and carries its own sample so a re-decoded file never shows the old
+  // columns (QA F-1). A new encoding with no sample in the answer clears it until the poll brings one.
+  const { supersede } = query;
+  const applyBatch = useCallback((b: ImportBatch) => {
+    supersede();
+    const prev = localRef.current;
+    if (b.sample) setSample(b.sample);
+    else if (prev && prev.encodingOverride !== b.encodingOverride) setSample(undefined);
+    setLocal(b);
+  }, [supersede]);
   const phase = batch ? phaseOf(batch) : null;
   useEffect(() => { setPhaseForPoll(phase ? pollMsFor(phase) : undefined); }, [phase]);
 
@@ -58,9 +71,9 @@ export function ImportBatchScreen() {
   switch (phaseOf(batch)) {
     case 'processing': return <ProcessingView />;
     case 'failed': return <FailedAgain code={batch.errorCode} ctx={ctx} />;
-    case 'mapping': return <MappingStep key={`${batch.id}:${batch.encodingOverride}`} batch={batch} sample={sample} onBatch={setLocal} />;
-    case 'review': return <ReviewStep batch={batch} config={cfg ?? null} sample={sample} onBatch={setLocal} onReload={query.refetch} onHeld={(cause, detail) => setHeld({ cause, detail })} />;
-    case 'ready': return <ReadyStep batch={batch} held={held} onHeld={(cause, detail) => setHeld({ cause, detail })} onBatch={setLocal} onReload={query.refetch} />;
+    case 'mapping': return <MappingStep key={`${batch.id}:${batch.encodingOverride}`} batch={batch} sample={sample} onBatch={applyBatch} />;
+    case 'review': return <ReviewStep batch={batch} config={cfg ?? null} sample={sample} onBatch={applyBatch} onReload={query.refetch} onHeld={(cause, detail) => setHeld({ cause, detail })} />;
+    case 'ready': return <ReadyStep batch={batch} held={held} onHeld={(cause, detail) => setHeld({ cause, detail })} onBatch={applyBatch} onReload={query.refetch} />;
     case 'progress': case 'halted':
       return (
         <ProgressView
@@ -85,6 +98,8 @@ function FailedAgain({ code, ctx }: { code: string | null; ctx: { maxRows: numbe
 function MappingStep({ batch, sample, onBatch }: { batch: ImportBatch; sample: string[][] | undefined; onBatch: (b: ImportBatch) => void }) {
   const toast = useToast();
   const [encBusy, setEncBusy] = useState(false);
+  const encInFlight = useRef(false);
+  const mapInFlight = useRef(false);
   const [encError, setEncError] = useState<string | null>(null);
   const headers = useMemo(() => batch.headers ?? [], [batch.headers]);
   const initial = batch.mapping ?? batch.suggestedMapping;
@@ -98,12 +113,14 @@ function MappingStep({ batch, sample, onBatch }: { batch: ImportBatch; sample: s
   const submit = async () => {
     const result = mappingFromRoles(roles, groupName);
     if (!result.ok) { setError(result.error); return; }
+    if (mapInFlight.current) return;
+    mapInFlight.current = true;
     setError(null); setServerError(null); setBusy(true);
     try {
       onBatch(await api<ImportBatch>(`/api/imports/${batch.id}/mapping`, { method: 'POST', body: result.mapping }));
     } catch (err) {
       setServerError(err instanceof ApiError && err.status === 400 ? he.imports.mappingFailed : describeImportError(err));
-    } finally { setBusy(false); }
+    } finally { mapInFlight.current = false; setBusy(false); }
   };
 
   // A pasted list has no header row to interpret: when the server's own suggestion fits, take it
@@ -132,11 +149,13 @@ function MappingStep({ batch, sample, onBatch }: { batch: ImportBatch; sample: s
       encoding={batch.source === 'file_csv' && (batch.detectedEncoding === 'utf-8' || batch.detectedEncoding === 'windows-1255') ? {
         value: batch.encodingOverride ?? batch.detectedEncoding, busy: encBusy, error: encError,
         onChange: (value) => {
+          if (encInFlight.current) return;
+          encInFlight.current = true;
           setEncBusy(true); setEncError(null);
           api<ImportBatch>(`/api/imports/${batch.id}/encoding`, { method: 'POST', body: { encoding: value } })
             .then((b) => { toast(he.imports.encodingChanged); onBatch(b); })
             .catch((err) => setEncError(describeImportError(err)))
-            .finally(() => setEncBusy(false));
+            .finally(() => { encInFlight.current = false; setEncBusy(false); });
         },
       } : undefined}
     />
@@ -163,7 +182,8 @@ function ReviewStep({
   const [page, setPage] = useState(1);
   const [searchText, setSearchText] = useState('');
   const [q, setQ] = useState('');
-  const [busyRow, setBusyRow] = useState<number | null>(null);
+  const [busyRows, setBusyRows] = useState<ReadonlySet<number>>(new Set());
+  const inFlight = useRef(new Set<string>());
   const [rowError, setRowError] = useState<string | null>(null);
   const [groupBusy, setGroupBusy] = useState(false);
   const [groupError, setGroupError] = useState<string | null>(null);
@@ -188,7 +208,10 @@ function ReviewStep({
   if (remap) return <MappingStep batch={{ ...batch, status: 'staged' }} sample={sample} onBatch={(b) => { setRemap(false); onBatch(b); }} />;
 
   const toggleRow = async (row: ImportRow) => {
-    setBusyRow(row.rowNo); setRowError(null);
+    const key = `row:${row.rowNo}`;
+    if (inFlight.current.has(key)) return;
+    inFlight.current.add(key);
+    setBusyRows((prev) => new Set(prev).add(row.rowNo)); setRowError(null);
     try {
       onBatch(await api<ImportBatch>(`/api/imports/${batch.id}/exclude`, { method: 'POST', body: { rowNo: row.rowNo, excluded: !row.excluded } }));
       rows.refetch();
@@ -196,25 +219,33 @@ function ReviewStep({
       const stale = err instanceof ApiError && err.status === 409;
       setRowError(stale ? he.imports.excludeStale : he.imports.excludeFailed);
       if (stale) onReload();
-    } finally { setBusyRow(null); }
+    } finally {
+      inFlight.current.delete(key);
+      setBusyRows((prev) => { const next = new Set(prev); next.delete(row.rowNo); return next; });
+    }
   };
 
   const toggleGroup = async (value: string, include: boolean) => {
+    if (inFlight.current.has('groups')) return;
+    inFlight.current.add('groups');
     setGroupBusy(true); setGroupError(null);
     const skip = (groups.data?.groups ?? []).filter((g) => (g.value === value ? !include : g.skipped)).map((g) => g.value);
     try {
       onBatch(await api<ImportBatch>(`/api/imports/${batch.id}/groups`, { method: 'POST', body: { skip } }));
       groups.refetch();
     } catch { setGroupError(he.imports.groupsFailed); }
-    finally { setGroupBusy(false); }
+    finally { inFlight.current.delete('groups'); setGroupBusy(false); }
   };
 
   const applySearch = () => { setQ(searchText.trim()); setPage(1); };
 
   const held = !batch.commitEnabled;
   const submit = async () => {
+    if (inFlight.current.has('submit')) return;
+    inFlight.current.add('submit');
     setBusy(true); setFailure(null); setChanged(false);
     const outcome = await submitReview(defaultPost, { batch, attestation, commitEnabled: batch.commitEnabled });
+    inFlight.current.delete('submit');
     setBusy(false);
     applyOutcome(outcome);
   };
@@ -224,7 +255,7 @@ function ReviewStep({
       case 'saved_held': onHeld(outcome.cause, outcome.detail); onBatch(outcome.batch); break;
       case 'review_changed':
         if (outcome.batch) onBatch(outcome.batch);
-        setChanged(true); setAttestation((a) => ({ ...a }));
+        setChanged(true); setAttestation(EMPTY_ATTESTATION);
         break;
       case 'failed': setFailure(outcome.message); onReload(); break;
     }
@@ -272,7 +303,7 @@ function ReviewStep({
             onRetry={rows.refetch} retryLabel={he.errors.retry} />
         )
           : rows.data && rows.data.rows.length === 0 && q ? <EmptyState title={he.imports.searchNone} />
-            : rows.data ? <RowsTable rows={rows.data.rows} mode={tab} onToggle={(r) => void toggleRow(r)} busyRow={busyRow} /> : null}
+            : rows.data ? <RowsTable rows={rows.data.rows} mode={tab} onToggle={(r) => void toggleRow(r)} busyRows={busyRows} /> : null}
       <Pager page={page} total={rows.data?.total ?? 0} onPage={setPage} />
       {tab === 'notImported' && activeClass === 'not_invitable' ? <p className="footnote">{he.imports.notInvitableFootnote}</p> : null}
 
@@ -327,9 +358,13 @@ function ReadyStep({
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
 
+  const commitInFlight = useRef(false);
   const commit = useCallback(async () => {
+    if (commitInFlight.current) return;
+    commitInFlight.current = true;
     setBusy(true); setFailure(null);
     const outcome = await commitReady(defaultPost, batch);
+    commitInFlight.current = false;
     setBusy(false);
     if (outcome.kind === 'imported') onBatch(outcome.batch);
     else if (outcome.kind === 'saved_held') onHeld(outcome.cause, outcome.detail);

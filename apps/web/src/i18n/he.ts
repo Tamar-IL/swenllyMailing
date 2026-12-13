@@ -1404,7 +1404,7 @@ export const imports = {
   manualLimitedShort: 'הבדיקה זמינה שוב בעוד שעה', // [new copy]
   manualAdded: 'הכתובת נוספה. תישלח אליה הזמנה אחת.', // [new copy]
   manualAddedGrace: 'ההזמנה תצא כ-{n} דקות אחרי האישור.', // [new copy]
-  manualHeld: 'הכתובת נשמרה. ההזמנה תישלח אחרי אישור.',
+  manualNotAdded: 'לא נוסף — אפשר לנסות שוב מאוחר יותר.', // [new copy]
   manualReviewChanged: 'הכתובת השתנתה מאז הבדיקה. בדקו שוב.', // [new copy]
   manualClose: 'סגירה', // [new copy]
   manualBack: 'חזרה לעריכה', // [new copy]

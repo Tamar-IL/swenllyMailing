@@ -11,6 +11,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import type { ReactElement } from 'react';
@@ -616,9 +617,33 @@ describe('manual add', () => {
   });
 
   it('done step is announced as a status', () => {
-    const html = view({ step: { kind: 'done', message: he.imports.manualHeld } });
+    const html = view({ step: { kind: 'done', message: he.imports.manualAdded } });
     assert.match(html, /role="status"/);
-    assert.ok(textOf(html).includes('ההזמנה תישלח אחרי אישור'));
+    assert.ok(textOf(html).includes('הכתובת נוספה'));
+  });
+
+  it('a refused manual add says nothing was added, tries-again wording, plus the reason', () => {
+    const n = manualNotice({ kind: 'saved_held', cause: 'capacity', detail: { planLimit: 500 } });
+    assert.equal(n?.tone, 'warn');
+    assert.ok(n?.text.startsWith('לא נוסף — אפשר לנסות שוב מאוחר יותר'));
+    assert.ok(n?.text.includes(heldText('capacity', { planLimit: 500 }, 1)));
+    const billing = manualNotice({ kind: 'saved_held', cause: 'billing', detail: {} });
+    assert.ok(billing?.text.includes(he.imports.billingInactive));
+  });
+});
+
+describe('review controls, round 2', () => {
+  it('several rows can be busy at once', () => {
+    const rows = [row({ rowNo: 2 }), row({ rowNo: 3 }), row({ rowNo: 4 })];
+    const html = render(<RowsTable rows={rows} mode="imported" onToggle={() => undefined} busyRows={new Set([2, 4])} />);
+    const disabled = new Set([...html.matchAll(/<button[^>]*disabled=""[^>]*aria-label="[^"]*שורה (\d+)"/g)].map((m) => m[1]));
+    assert.deepEqual([...disabled].sort(), ['2', '4']);
+  });
+
+  it('the group tick sits in a 44px target', () => {
+    const css = readFileSync(new URL('../src/styles/app.css', import.meta.url), 'utf8');
+    assert.match(css, /\.import-groups__item \.checkbox label\{[^}]*min-block-size:44px/);
+    assert.match(css, /\.import-groups__item \.checkbox input\{[^}]*inline-size:24px/);
   });
 });
 

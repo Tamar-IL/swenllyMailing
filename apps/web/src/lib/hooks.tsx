@@ -7,6 +7,7 @@
  * it distinguishes "loading" from "loaded and empty" — which §5.1 requires, because an empty
  * state in this product is a SENTENCE the owner must read, not a blank area.
  */
+import { createSequencer, type Sequencer } from './sequence.ts';
 import {
   createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
   type ReactNode,
@@ -84,6 +85,7 @@ export type Query<T> = {
   error: ApiError | null;
   loading: boolean;
   refetch: () => void;
+  supersede: () => void;
 };
 
 /**
@@ -99,8 +101,13 @@ export function useQuery<T>(path: string | null, opts: { pollMs?: number } = {})
   const [loading, setLoading] = useState<boolean>(path !== null);
   const [nonce, setNonce] = useState(0);
   const latest = useRef(0);
+  const seqRef = useRef<Sequencer | null>(null);
+  if (seqRef.current === null) seqRef.current = createSequencer();
+  const sequencer = seqRef.current;
 
   const refetch = useCallback(() => setNonce((n) => n + 1), []);
+  // An action's response is newer than any poll already in flight: call this when applying it.
+  const supersede = useCallback(() => sequencer.supersede(), [sequencer]);
 
   useEffect(() => {
     if (path === null) { setData(null); setLoading(false); return; }
@@ -110,11 +117,16 @@ export function useQuery<T>(path: string | null, opts: { pollMs?: number } = {})
 
     const run = async (showSpinner: boolean) => {
       if (showSpinner) setLoading(true);
+      // Every run, poll or not, takes a sequence number. A response is applied only if nothing
+      // newer (a later poll's answer, or an action's `supersede()`) has been applied since this
+      // run started, so a slow poll cannot roll the screen back over a fresher state.
+      const seq = sequencer.start();
       try {
         const result = await api<T>(path, { signal: controller.signal });
         // A response from a superseded request must not overwrite a newer one: the owner types
         // in the search box faster than the network answers.
         if (requestId !== latest.current) return;
+        if (!sequencer.accept(seq)) return;
         setData(result);
         setError(null);
       } catch (err) {
@@ -134,9 +146,9 @@ export function useQuery<T>(path: string | null, opts: { pollMs?: number } = {})
     if (opts.pollMs) timer = setInterval(() => void run(false), opts.pollMs);
 
     return () => { controller.abort(); if (timer) clearInterval(timer); };
-  }, [path, nonce, opts.pollMs]);
+  }, [path, nonce, opts.pollMs, sequencer]);
 
-  return { data, error, loading, refetch };
+  return { data, error, loading, refetch, supersede };
 }
 
 // ---------------------------------------------------------------------------------------------

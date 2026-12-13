@@ -30,8 +30,11 @@
     "seed:dev": "tsx scripts/seed-dev.ts"
   },
   "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^22.10.2",
     "@types/pg": "^8.11.10",
+    "happy-dom": "^21.0.4",
     "typescript": "^5.7.2"
   },
   "dependencies": {

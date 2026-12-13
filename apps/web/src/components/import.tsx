@@ -373,8 +373,8 @@ export function RowsTabs({
 }
 
 export function RowsTable({
-  rows, mode, onToggle, busyRow,
-}: { rows: ImportRow[]; mode: RowsTabKey; onToggle?: ((row: ImportRow) => void) | undefined; busyRow?: number | null | undefined }) {
+  rows, mode, onToggle, busyRows,
+}: { rows: ImportRow[]; mode: RowsTabKey; onToggle?: ((row: ImportRow) => void) | undefined; busyRows?: ReadonlySet<number> | undefined }) {
   const base: Column<ImportRow>[] = [
     { key: 'row', header: he.imports.columns.row, stackedAs: 'pair', cell: (r) => <span className="num muted">{r.rowNo}</span> },
     {
@@ -406,7 +406,7 @@ export function RowsTable({
         // Visible text, labelled with the ROW NUMBER (never the address) for a screen reader (doc 21 §12).
         actions: (r: ImportRow) => (
           <button
-            type="button" className="btn btn--quiet btn--sm" disabled={busyRow === r.rowNo}
+            type="button" className="btn btn--quiet btn--sm" disabled={busyRows?.has(r.rowNo) ?? false}
             aria-label={fill(r.excluded ? he.imports.restoreRowAria : he.imports.excludeRowAria, { n: r.rowNo })}
             onClick={() => onToggle(r)}
           >

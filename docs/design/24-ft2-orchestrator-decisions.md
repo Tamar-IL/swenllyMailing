@@ -30,3 +30,14 @@ Rule used: a senior team decides what is stricter or purely technical; anything 
 3. Hebrew register and who supplies the golden examples (F19).
 4. Engage an Israeli lawyer for the import first-contact question (advisor doc 22 lists 6 questions).
 5. An Anthropic API key for the server, plus a request to Anthropic for zero data retention (needed at Phase 4).
+
+## Founder answers (2026-12-13)
+
+| # | Question | Answer | Effect on the build |
+|---|---|---|---|
+| F-A | Consent evidence on import | **One tick + a required reason per file** (paper form / existing customers / event sign-up / other + note) | One required `consent_basis` (+ note) per import, stored with the import's audit row and copied to each `owner_attestation` consent record. No per-row column |
+| F-B | Daily AI cost cap reached | **Upgrade prompt** | The assistant pauses with a calm Hebrew message offering a higher plan. Manual screens keep working. Cap values come from plan config (billing PRD) |
+| F-C | Hebrew register | **Haredi register** | The eval golden set and prompt are written in that register. **Needs 20–50 real example emails from the founder or customers** (blocks Phase 6 eval, not the build) |
+| F-D | Lawyer for the import first-contact email | **Later** | `IMPORT_COMMIT_ENABLED` stays **off in production** until counsel answers (O15). Build and test proceed |
+
+Also from the visual spec (`23`, §13): existing dark-mode contrast defect D1/D2 on the primary button. Fixed in Phase 5.

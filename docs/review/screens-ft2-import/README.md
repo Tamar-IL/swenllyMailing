@@ -7,3 +7,10 @@ axe-core (injected, not a repo dependency): 0 serious or critical on every scree
 - 03: mapping with sample column, filename/sheet note, encoding select.
 - 04: review with groups panel and exclude buttons; 05: after excluding a row; 06: "all" chip with duplicate-of-row text.
 - axe (mapping, review, Subscribers): no violations; Subscribers now has an h1 and no h4.
+
+## Fix round (docs 69/70)
+- 69-sample-refreshed-after-encoding-override-390: replaces the failing shot; after choosing Windows the sample shows the new decoding (verified both directions against a real API).
+- 05: excluding one address also marks its other row (file rows 2 and 5) excluded; row numbers are the file's own (blank line counted).
+- 20: refused manual add at 390px ("לא נוסף ..." with the reason, stays on the confirm step; refusal simulated at the HTTP layer).
+- 21: group tick, 44px row, at 390px.
+- Also fixed: the phone tab bar covered the whole screen (fixed with both top and bottom 0).

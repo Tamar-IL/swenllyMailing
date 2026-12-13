@@ -626,7 +626,9 @@ describe('manual add', () => {
     const n = manualNotice({ kind: 'saved_held', cause: 'capacity', detail: { planLimit: 500 } });
     assert.equal(n?.tone, 'warn');
     assert.ok(n?.text.startsWith('לא נוסף — אפשר לנסות שוב מאוחר יותר'));
-    assert.ok(n?.text.includes(heldText('capacity', { planLimit: 500 }, 1)));
+    assert.ok(n?.text.includes('עד 500 נרשמים'));
+    assert.ok(!n?.text.includes('בקובץ'), 'one address is not a file');
+    assert.ok(manualNotice({ kind: 'saved_held', cause: 'capacity', detail: {} })?.text.includes(he.imports.manualOverCapacityNoNumbers));
     const billing = manualNotice({ kind: 'saved_held', cause: 'billing', detail: {} });
     assert.ok(billing?.text.includes(he.imports.billingInactive));
   });
@@ -638,6 +640,11 @@ describe('review controls, round 2', () => {
     const html = render(<RowsTable rows={rows} mode="imported" onToggle={() => undefined} busyRows={new Set([2, 4])} />);
     const disabled = new Set([...html.matchAll(/<button[^>]*disabled=""[^>]*aria-label="[^"]*שורה (\d+)"/g)].map((m) => m[1]));
     assert.deepEqual([...disabled].sort(), ['2', '4']);
+  });
+
+  it('the phone tab bar is pinned to the bottom only (a fixed bar with top and bottom both 0 covers the screen)', () => {
+    const css = readFileSync(new URL('../src/styles/app.css', import.meta.url), 'utf8');
+    assert.match(css, /\.app-sidebar\{\s*position:fixed; inset-block-start:auto; inset-block-end:0;/);
   });
 
   it('the group tick sits in a 44px target', () => {

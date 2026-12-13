@@ -1404,6 +1404,8 @@ export const imports = {
   manualLimitedShort: 'הבדיקה זמינה שוב בעוד שעה', // [new copy]
   manualAdded: 'הכתובת נוספה. תישלח אליה הזמנה אחת.', // [new copy]
   manualAddedGrace: 'ההזמנה תצא כ-{n} דקות אחרי האישור.', // [new copy]
+  manualOverCapacity: 'התוכנית שלכם מאפשרת עד {cap} נרשמים, ואין בה מקום לכתובת נוספת.', // [new copy]
+  manualOverCapacityNoNumbers: 'אין בתוכנית שלכם מקום לכתובת נוספת.', // [new copy]
   manualNotAdded: 'לא נוסף — אפשר לנסות שוב מאוחר יותר.', // [new copy]
   manualReviewChanged: 'הכתובת השתנתה מאז הבדיקה. בדקו שוב.', // [new copy]
   manualClose: 'סגירה', // [new copy]

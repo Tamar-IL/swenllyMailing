@@ -16,9 +16,10 @@ import { Machine } from '../lib/bidi.tsx';
 import * as he from '../i18n/he.ts';
 import {
   EMPTY_ATTESTATION, addManual, attestationReason, defaultPost, fill, heldText, inviteGraceMinutes,
-  previewManual, type Attestation, type ManualAddOutcome, type ManualPreviewOutcome, type Post,
+  previewManual, type Attestation, type HeldCause, type ManualAddOutcome, type ManualPreviewOutcome, type Post,
 } from '../lib/importFlow.ts';
 import type { ImportConfig } from '../lib/api.ts';
+import { formatNumber } from '../lib/format.ts';
 
 type Step =
   | { kind: 'enter' }
@@ -97,13 +98,22 @@ export function ManualAddView(p: ManualAddViewProps) {
   );
 }
 
+/** The reason a manual add was refused. One address is never \"a file of 1\", so capacity has its own wording. */
+const manualReason = (cause: HeldCause, detail: Record<string, unknown>): string => {
+  if (cause !== 'capacity') return heldText(cause, detail, 1);
+  const cap = detail['planLimit'] ?? detail['ceiling'];
+  return typeof cap === 'number'
+    ? fill(he.imports.manualOverCapacity, { cap: formatNumber(cap) })
+    : he.imports.manualOverCapacityNoNumbers;
+};
+
 export const manualNotice = (o: ManualPreviewOutcome | ManualAddOutcome): { tone: 'error' | 'warn'; text: string } | null => {
   switch (o.kind) {
     case 'invalid': return { tone: 'error', text: he.imports.manualInvalid };
     case 'not_addable': return { tone: 'warn', text: o.text || he.imports.manualNotAddable };
     case 'rate_limited': return { tone: 'warn', text: fill(he.imports.manualRateLimited, { n: o.perHour ?? 20 }) };
     case 'review_changed': return { tone: 'warn', text: he.imports.manualReviewChanged };
-    case 'saved_held': return { tone: 'warn', text: `${he.imports.manualNotAdded} ${heldText(o.cause, o.detail, 1)}` };
+    case 'saved_held': return { tone: 'warn', text: `${he.imports.manualNotAdded} ${manualReason(o.cause, o.detail)}` };
     case 'failed': return { tone: 'warn', text: o.message };
     default: return null;
   }

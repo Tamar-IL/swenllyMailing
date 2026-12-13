@@ -23,6 +23,7 @@ const live = (extra: Record<string, string | undefined> = {}) => {
     NODE_ENV: 'production', APP_BASE_URL: 'https://app.swenlly.example', PLATFORM_MAIL_DOMAIN: 'mg.swenlly.example',
     // Pre-billing suite: pinned off like test/helpers/app.ts (a live fake-payment config refuses to boot).
     BILLING_ENABLED: 'false',
+    IMPORT_COMMIT_ENABLED: 'false',          // a live config must state the import decision (AppSec M-1)
     SESSION_SECRET: 'a-real-32-byte-or-longer-secret-value',
     INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment', DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
     OPERATOR_ALERT_EMAIL: 'ops@swenlly.example', ...SES,

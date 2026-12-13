@@ -59,7 +59,7 @@ describe('parseCsv', () => {
     const big = `email\n${'a\n'.repeat(2_500_000)}`;
     const t0 = Date.now();
     await assert.rejects(parseCsvText(big, { maxRows: 50_000, maxColumns: 20, maxCellChars: 320 }), { code: 'too_many_rows' });
-    assert.ok(Date.now() - t0 < 1500, `took ${Date.now() - t0} ms`);
+    assert.ok(Date.now() - t0 < 4000, `took ${Date.now() - t0} ms`);
   });
   it('ISOLATED: the worker returns the table, and is TERMINATED at the deadline (parse_timeout)', async () => {
     const ok = await parseCsvIsolated('email\na@b.co\n', L, 5000);

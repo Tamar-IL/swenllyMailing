@@ -20,6 +20,7 @@ const base = {
   // configs, so `base` states the billing decision explicitly; the billing guards themselves are
   // tested in their own describe block at the bottom, from configs that do NOT inherit this.
   BILLING_ENABLED: 'false',
+  IMPORT_COMMIT_ENABLED: 'false',          // a live config must state the import decision (AppSec M-1)
 };
 
 describe('§7.2 config: fail fast', () => {
@@ -716,6 +717,7 @@ describe('subscription billing config (docs/06-prd-subscription-billing.md §7.1
       INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment',
       DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
       BILLING_ENABLED: 'false',
+      IMPORT_COMMIT_ENABLED: 'false',          // a live config must state the import decision (AppSec M-1)
     });
     assert.equal(config.billing.enabled, false);
   });

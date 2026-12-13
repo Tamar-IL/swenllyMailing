@@ -39,6 +39,7 @@ function liveProviderEnv(overrides: Record<string, string> = {}): NodeJS.Process
     // A live production config must state its billing decision (config.ts refuses billing ON with
     // the fake payment provider); this suite is about --database, not billing.
     BILLING_ENABLED: 'false',
+    IMPORT_COMMIT_ENABLED: 'false',          // a live config must state the import decision (AppSec M-1)
     ...overrides,
   };
 }

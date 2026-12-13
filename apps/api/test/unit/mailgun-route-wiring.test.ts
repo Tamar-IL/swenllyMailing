@@ -17,6 +17,7 @@ const liveInbound = {
   DATABASE_URL: 'postgres://swenlly_app@localhost/swenlly',
   DATABASE_SYSTEM_URL: 'postgres://swenlly_system@localhost/swenlly',
   BILLING_ENABLED: 'false',
+  IMPORT_COMMIT_ENABLED: 'false',          // a live config must state the import decision (AppSec M-1)
   NODE_ENV: 'development',
   PROVIDER_INBOUND: 'mailgun',
   MAILGUN_WEBHOOK_SIGNING_KEY: 'signing-key-for-test',

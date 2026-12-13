@@ -25,6 +25,7 @@ const productionMailgun = (extra: Record<string, string> = {}) => parseConfig({
   NODE_ENV: 'production', APP_BASE_URL: 'https://app.swenlly.example',
   // Pre-billing suite: pinned off like test/helpers/app.ts (a live fake-payment config refuses to boot).
   BILLING_ENABLED: 'false',
+  IMPORT_COMMIT_ENABLED: 'false',          // a live config must state the import decision (AppSec M-1)
   PROVIDER_INBOUND: 'mailgun',
   MAILGUN_WEBHOOK_SIGNING_KEY: 'signing-key', MAILGUN_API_KEY: 'key-abc123',
   MAILGUN_INBOUND_AUTHSERV_ID: 'mx.mailgun.org',

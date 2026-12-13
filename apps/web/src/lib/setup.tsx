@@ -1,0 +1,129 @@
+/**
+ * apps/web/src/lib/setup.tsx — the one read of the setup state (FT-2 Phase 3, doc 20 §5).
+ *
+ * Progress is DERIVED ON THE SERVER from the owner's real records. This module holds no copy that
+ * could disagree with it: the provider keeps exactly what `GET /api/setup` last returned (a skip or
+ * unskip answers with the same body and replaces it), and every screen — Home checklist, the strip —
+ * reads from here. A route change refetches, so a step finished on another screen shows up at once.
+ *
+ * The only thing stored in the browser is the strip's dismissal, and only for the browser session
+ * (doc 21 §1: "per-session"). It hides the strip; it never changes progress.
+ *
+ * `GET /api/setup` is owner-only. Any other user gets 403 `owner_only`: that is not an error to show,
+ * it is "this person has no setup" — `status: 'forbidden'`, and every setup surface renders nothing.
+ */
+import {
+  createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode,
+} from 'react';
+import { useLocation } from 'react-router-dom';
+import { api, ApiError } from './api.ts';
+import { useToast } from './hooks.tsx';
+import * as heSetup from '../i18n/heSetup.ts';
+
+export const SETUP_STEPS = ['recipients', 'groups', 'template', 'test_email'] as const;
+export type SetupStep = (typeof SETUP_STEPS)[number];
+export type SetupStatus = 'done' | 'in_progress' | 'skipped' | 'expired' | 'not_started';
+
+/** Exactly the API's shape (apps/api/src/domain/setup/state.ts `SetupState`). */
+export type SetupStepState = {
+  step: SetupStep; status: SetupStatus; count: number; readyExpiresAt: string | null;
+};
+export type SetupState = {
+  steps: SetupStepState[]; total: number; completedCount: number; complete: boolean; nextStep: SetupStep | null;
+};
+
+export const isFinished = (status: SetupStatus): boolean => status === 'done' || status === 'skipped';
+
+/** Which setup steps a screen belongs to (doc 21 §1: נרשמים, קבוצות, תבניות, composer). */
+export function stepsForPath(pathname: string): SetupStep[] {
+  if (pathname === '/subscribers') return ['recipients'];
+  if (pathname.startsWith('/subscribers/groups')) return ['groups'];
+  if (pathname.startsWith('/broadcasts/templates')) return ['template', 'test_email'];
+  if (pathname === '/broadcasts/new') return ['template', 'test_email'];
+  return [];
+}
+
+export type SetupContextValue = {
+  status: 'loading' | 'ready' | 'forbidden' | 'error';
+  setup: SetupState | null;
+  refetch: () => void;
+  /** The step whose skip/unskip request is in flight, if any. */
+  busyStep: SetupStep | null;
+  /** Resolves true on success; false when the server refused (the caller shows `skipFailed`). */
+  setSkipped: (step: SetupStep, skipped: boolean) => Promise<boolean>;
+  stripDismissed: boolean;
+  dismissStrip: () => void;
+};
+
+const SetupContext = createContext<SetupContextValue | null>(null);
+
+const DISMISS_KEY = 'swenlly.setupStrip.dismissed';
+const readDismissed = (): boolean => {
+  try { return window.sessionStorage.getItem(DISMISS_KEY) === '1'; } catch { return false; }
+};
+
+export function SetupProvider({ children }: { children: ReactNode }) {
+  const location = useLocation();
+  const toast = useToast();
+  const [status, setStatus] = useState<SetupContextValue['status']>('loading');
+  const [setup, setSetup] = useState<SetupState | null>(null);
+  const [nonce, setNonce] = useState(0);
+  const [busyStep, setBusyStep] = useState<SetupStep | null>(null);
+  const [stripDismissed, setStripDismissed] = useState<boolean>(readDismissed);
+  const latest = useRef(0);
+  const wasComplete = useRef<boolean | null>(null);
+
+  const apply = useCallback((next: SetupState) => {
+    // The toast fires on the transition only: opening the app with a finished setup says nothing.
+    if (wasComplete.current === false && next.complete) toast(heSetup.setupList.completeToast);
+    wasComplete.current = next.complete;
+    setSetup(next);
+    setStatus('ready');
+  }, [toast]);
+
+  useEffect(() => {
+    const id = ++latest.current;
+    const controller = new AbortController();
+    api<{ setup: SetupState }>('/api/setup', { signal: controller.signal })
+      .then((body) => { if (id === latest.current) apply(body.setup); })
+      .catch((err: unknown) => {
+        if (id !== latest.current || (err as { name?: string }).name === 'AbortError') return;
+        if (err instanceof ApiError && err.status === 403) { setSetup(null); setStatus('forbidden'); return; }
+        // A failed REFRESH keeps what we last knew; only a first load becomes an error.
+        setStatus((prev) => (prev === 'ready' ? prev : 'error'));
+      });
+    return () => controller.abort();
+  }, [location.pathname, nonce, apply]);
+
+  const refetch = useCallback(() => setNonce((n) => n + 1), []);
+
+  const setSkipped = useCallback(async (step: SetupStep, skipped: boolean): Promise<boolean> => {
+    setBusyStep(step);
+    try {
+      const body = await api<{ setup: SetupState }>(`/api/setup/${step}/${skipped ? 'skip' : 'unskip'}`, { method: 'POST' });
+      latest.current += 1; // the answer is newer than any read still in flight
+      apply(body.setup);
+      return true;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 403) { setSetup(null); setStatus('forbidden'); }
+      return false;
+    } finally { setBusyStep(null); }
+  }, [apply]);
+
+  const dismissStrip = useCallback(() => {
+    setStripDismissed(true);
+    try { window.sessionStorage.setItem(DISMISS_KEY, '1'); } catch { /* in-memory only */ }
+  }, []);
+
+  const value = useMemo<SetupContextValue>(() => ({
+    status, setup, refetch, busyStep, setSkipped, stripDismissed, dismissStrip,
+  }), [status, setup, refetch, busyStep, setSkipped, stripDismissed, dismissStrip]);
+
+  return <SetupContext.Provider value={value}>{children}</SetupContext.Provider>;
+}
+
+export function useSetup(): SetupContextValue {
+  const ctx = useContext(SetupContext);
+  if (!ctx) throw new Error('useSetup must be used inside <SetupProvider>');
+  return ctx;
+}

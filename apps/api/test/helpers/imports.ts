@@ -12,7 +12,7 @@ import type { ManualClock } from '../../src/lib/clock.ts';
 export type BatchView = {
   id: string; status: string; errorCode: string | null; rowCount: number; counts: Record<string, number>;
   mapping: unknown; headers: string[] | null; reviewDigest: string | null; suggestedMapping: unknown;
-  progress: { invitesScheduled: number; invitesSent: number; confirmed: number; objections: number };
+  progress: { invitesScheduled: number; invitesSent: number; confirmed: number; objections: number; bounces: number; estimatedFinishAt: string | null };
   haltReason: string | null; readyExpiresAt: string | null;
 };
 

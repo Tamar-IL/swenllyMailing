@@ -11,7 +11,7 @@ import { ImportParseError } from '../../src/domain/import/parseTypes.ts';
 import { listZip, newBudget, readEntry, ZipError } from '../../src/lib/zipCentral.ts';
 import { createStructuralScanner } from '../../src/adapters/scan-structural/scanner.ts';
 import { safeCell } from '../../src/lib/csvExport.ts';
-import { buildXlsx, buildZip, esc, sheetXml, type XlsxOpts } from '../helpers/xlsx.ts';
+import { buildAmplifier, buildXlsx, buildZip, esc, sheetXml, type XlsxOpts } from '../helpers/xlsx.ts';
 
 const L = { maxRows: 50_000, maxColumns: 50, maxCellChars: 1_000 };
 const parse = (o: XlsxOpts, limits: Parameters<typeof parseXlsxBytes>[1] = L) => parseXlsxBytes(buildXlsx(o), limits);
@@ -114,6 +114,18 @@ describe('limits are enforced as rows arrive', () => {
   it('one huge shared string (within the zip caps) is cell_too_large, not an allocation', () => {
     const sst = `<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>${randomBytes(1_500_000).toString('base64')}</t></si></sst>`;
     refuses(() => parse({ rows: [['email']], sharedRaw: sst }), 'cell_too_large');
+  });
+});
+
+describe('AppSec H-1: shared-string reuse cannot amplify the output', () => {
+  it('50 columns x 1 KB string from every cell: refused past the total-character cap, however small the file', () => {
+    const bomb = buildAmplifier(300, 50, 1000);                       // 15M chars out of a few hundred KB
+    assert.ok(bomb.length < 1_000_000, `${bomb.length}`);
+    refuses(() => parseXlsxBytes(bomb, L), 'xlsx_limit');             // default cap: 10M chars
+  });
+  it('the cap counts every USE, and a file under it is accepted', () => {
+    refuses(() => parseXlsxBytes(buildAmplifier(30, 50, 1000), { ...L, maxTotalChars: 1_000_000 }), 'xlsx_limit');
+    assert.equal(parseXlsxBytes(buildAmplifier(10, 50, 1000), { ...L, maxTotalChars: 1_000_000 }).rows.length, 9);
   });
 });
 

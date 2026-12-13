@@ -93,3 +93,21 @@ export function buildXlsx(o: XlsxOpts = {}): Buffer {
     ...files, ...(o.extraEntries ?? []),
   ]);
 }
+
+/**
+ * AppSec H-1 reproducer: every cell of a `rows` x `cols` sheet points at ONE shared string of `chars` characters, so the
+ * file is tiny while the parsed table is rows * cols * chars characters. (The varying `s` attribute defeats compression
+ * of the repeated cell XML, as in the original reproducer.)
+ */
+export function buildAmplifier(rows: number, cols: number, chars: number): Buffer {
+  const parts: string[] = []; let s = 3;
+  for (let r = 1; r <= rows; r++) {
+    parts.push(`<row r="${r}">`);
+    for (let c = 0; c < cols; c++) { s = (s * 1103515245 + 12345) & 0x7fffffff; parts.push(`<c t="s" s="${s}"><v>0</v></c>`); }
+    parts.push('</row>');
+  }
+  return buildXlsx({
+    sheetXmlRaw: `${XML}<worksheet ${NS}><sheetData>${parts.join('')}</sheetData></worksheet>`,
+    sharedRaw: `${XML}<sst ${NS}><si><t>${'x'.repeat(chars)}</t></si></sst>`,
+  });
+}

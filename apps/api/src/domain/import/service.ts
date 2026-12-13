@@ -151,6 +151,11 @@ export async function createFromBytes(
   const now = deps.clock.now();
   const { cfg } = deps;
   if (input.bytes.length > Math.max(cfg.maxBytesCsv, cfg.maxBytesXlsx)) throw new ImportError(413, 'file_too_large', 'file_too_large', { maxBytes: cfg.maxBytesXlsx });
+  if (input.source === 'file_csv') {
+    // A cheap per-tenant brake on repeated large uploads, on the injected clock (AppSec L-2).
+    const recent = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM import_batches WHERE tenant_id = $1 AND source::text IN ('file_csv','file_xlsx') AND created_at > $2`, [input.tenantId, addMs(now, -HOUR)]);
+    if (Number(recent.rows[0]?.n ?? '0') >= cfg.uploadsPerHour) throw new ImportError(429, 'rate_limited', 'rate_limited', { perHour: cfg.uploadsPerHour });
+  }
   const live = await tx.query<{ n: string }>(
     `SELECT count(*)::text AS n FROM import_batches WHERE tenant_id = $1 AND status IN ('uploaded','parsing','staged','mapped')`, [input.tenantId]);
   if (Number(live.rows[0]?.n ?? '0') >= cfg.maxStagedPerTenant) {
@@ -242,11 +247,12 @@ export async function parseBatchJob(db: Db, deps: ImportDeps, p: { tenantId: str
     let table; let encoding: string | null;
     try {
       const limits = { maxRows: deps.cfg.maxRows, maxColumns: deps.cfg.maxColumns, maxCellChars: deps.cfg.maxCellChars };
+      const xlsxLimits = { ...limits, maxTotalChars: deps.cfg.maxTotalChars };
       if (claimed.source === 'file_xlsx') {
         // Same pipeline, same caps, same isolation; the bytes are never decoded as text.
         if (!deps.cfg.xlsxEnabled) { await fail('unsupported_type'); return; }
         encoding = null;
-        table = await parseXlsxIsolated(bytes, limits, deps.cfg.parseTimeoutMs);
+        table = await parseXlsxIsolated(bytes, xlsxLimits, deps.cfg.parseTimeoutMs);
       } else {
         const decoded = decodeBytes(bytes);
         encoding = decoded.encoding;

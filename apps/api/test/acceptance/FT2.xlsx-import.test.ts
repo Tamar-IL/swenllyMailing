@@ -10,10 +10,10 @@ import { clusterIsUp, connectSuperuser } from '../helpers/db.ts';
 import { createTenant, createTestApp, type TestApp } from '../helpers/app.ts';
 import { api } from '../helpers/dashboard.ts';
 import { auditRows, subscribers } from '../helpers/assertAudit.ts';
-import { manualClock } from '../../src/lib/clock.ts';
+import { manualClock, type ManualClock } from '../../src/lib/clock.ts';
 import { getBatch, HOUR, importOwner, mapEmailColumn, pasteBatch, readyBody, uploadCsv, type BatchView } from '../helpers/imports.ts';
 import { activate, BILLING_ON, insertPlan } from '../helpers/billing.ts';
-import { buildXlsx, buildZip } from '../helpers/xlsx.ts';
+import { buildAmplifier, buildXlsx, buildZip } from '../helpers/xlsx.ts';
 
 const DAY = 24 * HOUR;
 const apps: TestApp[] = [];
@@ -82,6 +82,7 @@ describe('XLSX import end to end', () => {
       ['bomb (130 MB of spaces in a ~130 KB file)', buildXlsx({ sheetXmlRaw: sheet }), 'file_too_large'],
       ['NUL via escape', buildXlsx({ rows: [['email', 'n'], ['a@lists.example', 'x_x0000_y']] }), 'parse_failed'],
       ['DOCTYPE', buildXlsx({ rows: [['email']], workbookXmlPrefix: '<!DOCTYPE x [<!ENTITY a "b">]>' }), 'parse_failed'],
+      ['shared-string amplification (AppSec H-1)', buildAmplifier(300, 50, 1000), 'file_too_large'],
       ['not xlsx (ods-like zip)', buildZip([{ name: 'content.xml', data: 'x' }]), 'unsupported_type'],
     ];
     for (const [label, bytes, code] of cases) {
@@ -121,6 +122,17 @@ describe('XLSX import end to end', () => {
     const { t, owner } = await boot('x6', XON);
     const r = await api<{ xlsxEnabled: boolean; maxBytesXlsx: number }>(t, owner, 'GET', '/api/imports/config');
     assert.equal(r.body.xlsxEnabled, true); assert.equal(r.body.maxBytesXlsx, t.config.imports.maxBytesXlsx);
+  });
+});
+
+describe('AppSec L-2: upload brake', () => {
+  it('IMPORT_UPLOADS_PER_HOUR per tenant on the injected clock, then 429; the hour rolls', async () => {
+    const { t, owner } = await boot('l2', { IMPORT_UPLOADS_PER_HOUR: '2', IMPORT_MAX_STAGED_PER_TENANT: '10' });
+    const csv = Buffer.from('email\na@lists.example\n');
+    assert.equal((await uploadCsv(t, owner, csv)).status, 200); assert.equal((await uploadCsv(t, owner, csv)).status, 200);
+    assert.equal((await uploadCsv(t, owner, csv)).status, 429);
+    await (t.clock as unknown as ManualClock).advance(HOUR + 1000);
+    assert.equal((await uploadCsv(t, owner, csv)).status, 200);
   });
 });
 

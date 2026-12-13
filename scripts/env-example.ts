@@ -181,6 +181,8 @@ const ENTRIES: Entry[] = [
   { key: 'IMPORT_MAX_ROWS', comment: 'data rows per import' },
   { key: 'IMPORT_MAX_COLUMNS', comment: 'columns per import' },
   { key: 'IMPORT_MAX_CELL_CHARS', comment: 'characters per cell' },
+  { key: 'IMPORT_MAX_TOTAL_CHARS', comment: 'total characters in a parsed XLSX table (shared-string reuse cannot amplify past this); CSV is bounded by its byte cap' },
+  { key: 'IMPORT_UPLOADS_PER_HOUR', comment: 'import uploads per tenant per hour' },
   { key: 'IMPORT_PARSE_TIMEOUT_MS', comment: 'parse wall-clock bound: the parse runs in a worker thread that is terminated at this deadline' },
   { key: 'IMPORT_MAX_STAGED_PER_TENANT', comment: 'concurrent un-committed imports per tenant' },
   { key: 'IMPORT_STAGED_TTL_HOURS', comment: 'staged rows not yet reviewed are deleted this many hours after upload (M12)' },

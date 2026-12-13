@@ -24,11 +24,11 @@ import { NulInTextError, normaliseText } from './decode.ts';
 import { ImportParseError, tableFromRecords, type ParsedTable, type ParseLimits } from './parseTypes.ts';
 import { runParseWorker } from './parseIsolated.ts';
 
-export type XlsxLimits = ParseLimits & Partial<{ maxEntries: number; maxInflatedBytes: number; maxRatio: number; ratioFloorBytes: number; maxSharedStrings: number; maxSharedChars: number }>;
+export type XlsxLimits = ParseLimits & Partial<{ maxEntries: number; maxInflatedBytes: number; maxRatio: number; ratioFloorBytes: number; maxSharedStrings: number; maxSharedChars: number; maxTotalChars: number }>;
 
 const MAIN_CT = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml';
 const REL_WORKSHEET = /\/worksheet$/; const REL_SST = /\/sharedStrings$/;
-const MAX_SHARED_STRINGS = 1_000_000; const MAX_SHARED_CHARS = 50_000_000;
+const MAX_SHARED_STRINGS = 1_000_000; const MAX_SHARED_CHARS = 50_000_000; const MAX_TOTAL_CHARS = 10_000_000;
 
 function zipFail(err: unknown): never {
   if (err instanceof ZipError) throw new ImportParseError(err.code === 'zip_limit' ? 'xlsx_limit' : err.code === 'zip_encrypted' ? 'encrypted_file' : 'xlsx_invalid');
@@ -157,7 +157,8 @@ function parseInner(bytes: Buffer, limits: XlsxLimits): ParsedTable {
 
 function readSheet(xml: Buffer, shared: readonly string[], limits: XlsxLimits): string[][] {
   const records: string[][] = [];
-  let row: string[] = []; let nextCol = 0;
+  let row: string[] = []; let nextCol = 0; let total = 0;
+  const maxTotal = limits.maxTotalChars ?? MAX_TOTAL_CHARS;
   let col = 0; let type = 'n'; let v = ''; let inline = ''; let inV = false; let inIs = false; let inT = false; let inPh = 0;
   const guard = (s: string) => { if (s.length > limits.maxCellChars) throw new ImportParseError('cell_too_large'); };
   sax(xml, {
@@ -193,6 +194,9 @@ function readSheet(xml: Buffer, shared: readonly string[], limits: XlsxLimits): 
           else value = v;
           value = normaliseText(unescapeX(value));
           if (value !== '') {
+            // Every USE of a shared string counts: one 1 KB string referenced from a million cells is a gigabyte (AppSec H-1).
+            total += value.length;
+            if (total > maxTotal) throw new ImportParseError('xlsx_limit');
             if (col >= limits.maxColumns) throw new ImportParseError('too_many_columns');
             while (row.length < col) row.push('');
             row[col] = value;

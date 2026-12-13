@@ -535,6 +535,10 @@ export const envSchema = z.object({
   IMPORT_MAX_ROWS: int(50_000),
   IMPORT_MAX_COLUMNS: int(50),
   IMPORT_MAX_CELL_CHARS: int(1_000),
+  /** XLSX output ceiling: total characters in the parsed table. A 5 MB CSV is at most ~5M chars; XLSX may be 2x the file, so 10M. */
+  IMPORT_MAX_TOTAL_CHARS: int(10_000_000),
+  /** Upload attempts per tenant per hour (injected clock), a cheap brake on repeated 5-10 MB bodies. */
+  IMPORT_UPLOADS_PER_HOUR: int(30),
   IMPORT_PARSE_TIMEOUT_MS: int(20_000),
   IMPORT_MAX_STAGED_PER_TENANT: int(3),
   /** Staged rows not yet reviewed (M12: the stricter 72 h). */
@@ -703,7 +707,7 @@ export type Config = Readonly<{
   imports: {
     commitEnabled: boolean;
     xlsxEnabled: boolean;
-    maxBytesCsv: number; maxBytesXlsx: number; maxRows: number; maxColumns: number; maxCellChars: number;
+    maxBytesCsv: number; maxBytesXlsx: number; maxRows: number; maxColumns: number; maxCellChars: number; maxTotalChars: number; uploadsPerHour: number;
     parseTimeoutMs: number; maxStagedPerTenant: number;
     stagedTtlHours: number; readyTtlDays: number;
     invitesPerTenantPerDay: number; firstWaveMax: number; firstWavePct: number; waveHoldHours: number;
@@ -1298,6 +1302,7 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
       xlsxEnabled: e.IMPORT_XLSX_ENABLED,
       maxBytesCsv: e.IMPORT_MAX_BYTES_CSV, maxBytesXlsx: e.IMPORT_MAX_BYTES_XLSX,
       maxRows: e.IMPORT_MAX_ROWS, maxColumns: e.IMPORT_MAX_COLUMNS, maxCellChars: e.IMPORT_MAX_CELL_CHARS,
+      maxTotalChars: e.IMPORT_MAX_TOTAL_CHARS, uploadsPerHour: e.IMPORT_UPLOADS_PER_HOUR,
       parseTimeoutMs: e.IMPORT_PARSE_TIMEOUT_MS, maxStagedPerTenant: e.IMPORT_MAX_STAGED_PER_TENANT,
       stagedTtlHours: e.IMPORT_STAGED_TTL_HOURS, readyTtlDays: e.IMPORT_READY_TTL_DAYS,
       invitesPerTenantPerDay: e.IMPORT_INVITES_PER_TENANT_PER_DAY,

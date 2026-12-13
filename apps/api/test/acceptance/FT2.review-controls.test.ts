@@ -7,9 +7,9 @@ import { after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { clusterIsUp, connectSuperuser } from '../helpers/db.ts';
 import { createTenant, createTestApp, type TestApp } from '../helpers/app.ts';
-import { api } from '../helpers/dashboard.ts';
+import { api, type Session } from '../helpers/dashboard.ts';
 import { subscribers } from '../helpers/assertAudit.ts';
-import { manualClock } from '../../src/lib/clock.ts';
+import { manualClock, type ManualClock } from '../../src/lib/clock.ts';
 import { getBatch, importOwner, mapEmailColumn, pasteBatch, readyBody, uploadCsv, type BatchView } from '../helpers/imports.ts';
 import { buildXlsx } from '../helpers/xlsx.ts';
 
@@ -28,7 +28,7 @@ const sql = async <T>(t: TestApp, q: string, args: unknown[] = []): Promise<T[]>
 };
 type V = BatchView & Record<string, any>;
 type Rows = { rows: Array<{ rowNo: number; email: string | null; class: string; excluded: boolean; duplicateOfRow: number | null; group: string | null }>; total: number };
-const rows = async (t: TestApp, o: Parameters<typeof api>[1], id: string, qs = '') => (await api<Rows>(t, o, 'GET', `/api/imports/${id}/rows${qs}`)).body;
+const rows = async (t: TestApp, o: Session, id: string, qs = '') => (await api<Rows>(t, o, 'GET', `/api/imports/${id}/rows${qs}`)).body;
 
 describe('config, filename, sample cells, open list', () => {
   it('config carries inviteGraceMinutes, pendingTtlDays, maxBytesXlsx', async () => {
@@ -69,7 +69,7 @@ describe('config, filename, sample cells, open list', () => {
 });
 
 describe('review table: exclude, search, filters, duplicates', () => {
-  async function mapped(t: TestApp, owner: Parameters<typeof api>[1], emails: string[]) {
+  async function mapped(t: TestApp, owner: Session, emails: string[]) {
     const s = await pasteBatch(t, owner, emails); return { id: s.id, v: (await mapEmailColumn(t, owner, s.id)) as V };
   }
   it('exclude recounts and moves the digest; a stale digest is review_changed; restore puts it back; nothing excluded is ever invited', async () => {
@@ -197,7 +197,7 @@ describe('progress: bounces and finish estimate; upload caps', () => {
     await sql(t, `UPDATE import_batches SET status = 'halted', halted_at = now(), halt_reason = 'operator'`);
     assert.equal(((await api<V>(t, owner, 'GET', `/api/imports/${s.id}`)).body)['progress'].estimatedFinishAt, null, 'halted: no estimate');
     await sql(t, `UPDATE import_batches SET status = 'committing'`);
-    await (t.clock as { advance(ms: number): Promise<void> }).advance(due.getTime() - t.clock.now().getTime() + 1000);
+    await (t.clock as unknown as ManualClock).advance(due.getTime() - t.clock.now().getTime() + 1000);
     assert.equal(((await api<V>(t, owner, 'GET', `/api/imports/${s.id}`)).body)['progress'].estimatedFinishAt, null, 'overdue: cannot say');
   });
 

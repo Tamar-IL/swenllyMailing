@@ -127,6 +127,8 @@ export type DashboardRoute = {
    * inbound webhook does — nothing may parse before the route decides how).
    */
   bodyMode?: 'json' | 'raw';
+  /** Per-route request size cap in bytes; Fastify answers 413 from Content-Length before buffering. */
+  bodyLimit?: (deps: DashboardDeps) => number;
   /**
    * AC-D2's "the SAME routes answer for the caller's own id" smoke test expects 200. A route that
    * needs a real body (a mapping, an attestation) cannot answer 200 to an empty one, so it names the
@@ -197,6 +199,7 @@ export function registerRoutes(app: AppServer, deps: DashboardDeps, routes: read
     app.route({
       method: route.method,
       url: route.url,
+      ...('bodyLimit' in route && route.bodyLimit ? { bodyLimit: route.bodyLimit(deps) } : {}),
       handler: async (request: FastifyRequest, reply: FastifyReply) => {
         const now = deps.clock.now();
         try {

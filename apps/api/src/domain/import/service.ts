@@ -12,6 +12,7 @@
  * Refusals that must NOT roll back their own side effects (a re-classification that changed the
  * counts; an operator alert for a trial tenant) are RETURNED as `{ ok: false }`, not thrown.
  */
+import { createHash } from 'node:crypto';
 import type { Db, Tx } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
 import type { Config } from '../../config.ts';
@@ -30,7 +31,7 @@ import { retainUntil } from '../consent/records.ts';
 import { loadAccount, subscriberHardCeiling } from '../billing/account.ts';
 import { SENDING_STATES } from '../billing/lifecycle.ts';
 import { decodeBytes } from './decode.ts';
-import { ImportParseError, parseCsvText } from './parseCsv.ts';
+import { ImportParseError, parseCsvIsolated } from './parseCsv.ts';
 import { classifyBatch, mapRow, ownerCounts, type ClassifyDeps, type Mapping } from './classify.ts';
 import { inviteDelayMs } from './waves.ts';
 import {
@@ -142,88 +143,107 @@ export async function createFromBytes(
       actorUserId: input.userId, subjectType: 'import_batch', subjectId: r.rows[0]!.id, detail: { code: verdict.code } });
     return (await loadBatch(tx, input.tenantId, r.rows[0]!.id))!;
   }
-  const ref = await deps.blobStore.put(input.bytes);
+  const sha256 = createHash('sha256').update(input.bytes).digest('hex');
   const r = await tx.query<{ id: string }>(
     `INSERT INTO import_batches (tenant_id, source, status, file_sha256, file_bytes, created_by_user_id, created_at, staged_expires_at)
      VALUES ($1,$2::import_source,'uploaded',$3,$4,$5,$6,$7) RETURNING id`,
-    [input.tenantId, input.source, ref.sha256, input.bytes.length, input.userId, now, stagedExpires]);
+    [input.tenantId, input.source, sha256, input.bytes.length, input.userId, now, stagedExpires]);
   const id = r.rows[0]!.id;
+  // Scoped to tenant and batch: this copy is ours alone and ours alone to delete (AppSec H-1).
+  const ref = await deps.blobStore.put(input.bytes, { scope: `${input.tenantId}/${id}` });
   await deps.queue.enqueue(tx, { kind: 'import_parse', tenantId: input.tenantId, payload: { batchId: id, blobKey: ref.key }, idempotencyKey: `import-parse:${id}` });
   await audit(tx, { tenantId: input.tenantId, action: 'import.uploaded', decision: 'accepted', actorType: 'user',
-    actorUserId: input.userId, subjectType: 'import_batch', subjectId: id, detail: { source: input.source, bytes: input.bytes.length, sha256: ref.sha256 } });
+    actorUserId: input.userId, subjectType: 'import_batch', subjectId: id, detail: { source: input.source, bytes: input.bytes.length, sha256 } });
   return (await loadBatch(tx, input.tenantId, id))!;
 }
 
-/** Pasted text: one address per line/comma/semicolon, optionally "name, address". */
+/**
+ * Pasted text -> a two-column CSV (`email,name`). Lines are read as lines: one address per line,
+ * or several separated by commas/semicolons/tabs, or "name, address" where the part without an @
+ * is the name of the one address on that line.
+ */
 export function pasteToCsv(text: string): string {
-  return `email\n${text.split(/[\r\n,;\t]+/).map((t) => t.trim()).filter((t) => t !== '').map((t) => `"${t.replace(/"/g, '""')}"`).join('\n')}\n`;
+  const q = (v: string) => `"${v.replace(/"/g, '""')}"`;
+  const out: string[] = [];
+  for (const line of text.split(/[\r\n]+/)) {
+    const parts = line.split(/[,;\t]+/).map((t) => t.trim()).filter((t) => t !== '');
+    const addrs = parts.filter((p) => p.includes('@'));
+    const others = parts.filter((p) => !p.includes('@'));
+    if (addrs.length === 1 && others.length > 0) out.push(`${q(addrs[0]!)},${q(others.join(' '))}`);
+    else for (const p of parts) out.push(`${q(p)},`);
+  }
+  return `email,name\n${out.join('\n')}\n`;
 }
 
 // ---------------------------------------------------------------------------------------------
 // the parse job
 // ---------------------------------------------------------------------------------------------
-async function discardBlob(db: Db, deps: ImportDeps, tenantId: string, sha: string | null, key: string | null): Promise<void> {
-  if (!key || !sha) return;
-  // Content-addressed store: the same bytes may also be an uploaded FILE (or another batch still to
-  // be parsed). Delete only when nothing else references the key. A concurrent identical upload in
-  // the gap between this check and the delete is a residual risk (reported, not engineered around).
-  const shared = await db.withTenant(tenantId, async (tx) => {
-    const f = await tx.query(`SELECT 1 FROM files WHERE blob_key = $1 LIMIT 1`, [key]);
-    const b = await tx.query(`SELECT 1 FROM import_batches WHERE file_sha256 = $1 AND status IN ('uploaded','parsing') LIMIT 1`, [sha]);
-    return (f.rowCount ?? 0) > 0 || (b.rowCount ?? 0) > 0;
-  });
-  if (!shared) await deps.blobStore.delete({ key }).catch(() => undefined);
+/** The blob is this batch's own scoped copy (AppSec H-1): deleting it can never touch another tenant's bytes. */
+async function discardBlob(deps: ImportDeps, key: string | null): Promise<void> {
+  if (key) await deps.blobStore.delete({ key }).catch(() => undefined);
 }
 
+class ParseSuperseded extends Error {}
+
 export async function parseBatchJob(db: Db, deps: ImportDeps, p: { tenantId: string; batchId: string; blobKey: string }): Promise<void> {
+  // 'parsing' is re-claimable: a worker that died mid-parse must not strand the batch (QA M-3).
   const claimed = await db.withTenant(p.tenantId, async (tx) => {
-    const r = await tx.query<{ source: string; file_sha256: string | null }>(
-      `UPDATE import_batches SET status = 'parsing' WHERE tenant_id = $1 AND id = $2 AND status = 'uploaded'
-        RETURNING source::text, file_sha256`, [p.tenantId, p.batchId]);
+    const r = await tx.query<{ source: string }>(
+      `UPDATE import_batches SET status = 'parsing' WHERE tenant_id = $1 AND id = $2 AND status IN ('uploaded','parsing')
+        RETURNING source::text`, [p.tenantId, p.batchId]);
     return r.rows[0] ?? null;
   });
   if (!claimed) return;                                        // already parsed / expired / cancelled
   const fail = async (code: string) => {
     await db.withTenant(p.tenantId, async (tx) => {
-      await tx.query(`UPDATE import_batches SET status = 'failed', error_code = $3::import_error_code WHERE tenant_id = $1 AND id = $2`, [p.tenantId, p.batchId, code]);
-      await audit(tx, { tenantId: p.tenantId, action: 'import.parse_failed', decision: 'denied', actorType: 'system',
+      const r = await tx.query(`UPDATE import_batches SET status = 'failed', error_code = $3::import_error_code
+                                 WHERE tenant_id = $1 AND id = $2 AND status = 'parsing'`, [p.tenantId, p.batchId, code]);
+      if ((r.rowCount ?? 0) > 0) await audit(tx, { tenantId: p.tenantId, action: 'import.parse_failed', decision: 'denied', actorType: 'system',
         subjectType: 'import_batch', subjectId: p.batchId, detail: { code } });
     });
-    await discardBlob(db, deps, p.tenantId, claimed.file_sha256, p.blobKey);
+    await discardBlob(deps, p.blobKey);
   };
-
-  let bytes: Buffer;
-  try { bytes = await deps.blobStore.get({ key: p.blobKey }); } catch { await fail('blob_missing'); return; }
-
-  let table; let encoding;
+  // Whatever happens below, the batch ends in a terminal state with a FIXED code; raw error text
+  // (which can echo cell values) is never stored or audited.
   try {
-    const decoded = decodeBytes(bytes);
-    encoding = decoded.encoding;
-    const text = claimed.source === 'file_csv' ? decoded.text : pasteToCsv(decoded.text);
-    table = parseCsvText(text, { maxRows: deps.cfg.maxRows, maxColumns: deps.cfg.maxColumns, maxCellChars: deps.cfg.maxCellChars });
-  } catch (err) {
-    const map: Record<string, string> = { too_many_rows: 'too_many_rows', too_many_columns: 'too_many_columns', cell_too_large: 'cell_too_long', empty_file: 'empty_file', malformed_csv: 'parse_failed' };
-    await fail(err instanceof ImportParseError ? map[err.code] ?? 'parse_failed' : 'parse_failed');
-    return;
-  }
-  if (table.headers.length === 0 || table.headers.every((h) => h === '')) { await fail('no_header'); return; }
+    let bytes: Buffer;
+    try { bytes = await deps.blobStore.get({ key: p.blobKey }); } catch { await fail('blob_missing'); return; }
 
-  await db.withTenant(p.tenantId, async (tx) => {
-    for (let i = 0; i < table.rows.length; i += 500) {
-      const chunk = table.rows.slice(i, i + 500);
-      await tx.query(
-        `INSERT INTO import_rows (tenant_id, batch_id, row_no, raw)
-         SELECT $1, $2, u.n, u.raw::jsonb FROM unnest($3::int[], $4::text[]) AS u(n, raw)`,
-        [p.tenantId, p.batchId, chunk.map((_, j) => i + j + 1), chunk.map((r) => JSON.stringify(r))]);
+    let table; let encoding;
+    try {
+      const decoded = decodeBytes(bytes);
+      encoding = decoded.encoding;
+      const text = claimed.source === 'file_csv' ? decoded.text : pasteToCsv(decoded.text);
+      table = await parseCsvIsolated(text, { maxRows: deps.cfg.maxRows, maxColumns: deps.cfg.maxColumns, maxCellChars: deps.cfg.maxCellChars }, deps.cfg.parseTimeoutMs);
+    } catch (err) {
+      const map: Record<string, string> = { too_many_rows: 'too_many_rows', too_many_columns: 'too_many_columns', cell_too_large: 'cell_too_long', empty_file: 'empty_file', malformed_csv: 'parse_failed', parse_timeout: 'parse_timeout' };
+      await fail(err instanceof ImportParseError ? map[err.code] ?? 'parse_failed' : 'parse_failed');
+      return;
     }
-    await tx.query(
-      `UPDATE import_batches SET status = 'staged', headers = $3::jsonb, row_count = $4, detected_encoding = $5
-        WHERE tenant_id = $1 AND id = $2`,
-      [p.tenantId, p.batchId, JSON.stringify(table.headers), table.rows.length, encoding]);
-    await audit(tx, { tenantId: p.tenantId, action: 'import.parsed', decision: 'accepted', actorType: 'system',
-      subjectType: 'import_batch', subjectId: p.batchId, detail: { rows: table.rows.length, encoding } });
-  });
-  await discardBlob(db, deps, p.tenantId, claimed.file_sha256, p.blobKey);
+    if (table.headers.length === 0 || table.headers.every((h) => h === '')) { await fail('no_header'); return; }
+
+    await db.withTenant(p.tenantId, async (tx) => {
+      await tx.query(`DELETE FROM import_rows WHERE tenant_id = $1 AND batch_id = $2`, [p.tenantId, p.batchId]);
+      for (let i = 0; i < table.rows.length; i += 500) {
+        const chunk = table.rows.slice(i, i + 500);
+        await tx.query(
+          `INSERT INTO import_rows (tenant_id, batch_id, row_no, raw)
+           SELECT $1, $2, u.n, u.raw::jsonb FROM unnest($3::int[], $4::text[]) AS u(n, raw)`,
+          [p.tenantId, p.batchId, chunk.map((_, j) => i + j + 1), chunk.map((r) => JSON.stringify(r))]);
+      }
+      // Guarded: a sweep or cancel that ended the batch mid-parse must not be overwritten (AppSec L-1).
+      const done = await tx.query(
+        `UPDATE import_batches SET status = 'staged', headers = $3::jsonb, row_count = $4, detected_encoding = $5
+          WHERE tenant_id = $1 AND id = $2 AND status = 'parsing'`,
+        [p.tenantId, p.batchId, JSON.stringify(table.headers), table.rows.length, encoding]);
+      if ((done.rowCount ?? 0) === 0) throw new ParseSuperseded();       // rolls the rows back
+      await audit(tx, { tenantId: p.tenantId, action: 'import.parsed', decision: 'accepted', actorType: 'system',
+        subjectType: 'import_batch', subjectId: p.batchId, detail: { rows: table.rows.length, encoding, headerless: table.headerless } });
+    });
+  } catch (err) {
+    if (!(err instanceof ParseSuperseded)) await fail('parse_failed');
+  }
+  await discardBlob(deps, p.blobKey);
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -11,24 +11,27 @@ import { dirname, join, resolve } from 'node:path';
 import type { BlobRef, BlobStorePort } from '../../ports/types.ts';
 import { NotFoundError, PermanentError, TransientError } from '../../lib/errors.ts';
 
+const SCOPE = /^[0-9a-f-]{36}\/[0-9a-f-]{36}$/;
+
 export function createFsBlobStore(root: string): BlobStorePort {
   const base = resolve(root);
 
   const pathFor = (key: string): string => {
     // The key is ours, but it still reaches the filesystem — treat it as untrusted.
-    if (!/^sha256\/[0-9a-f]{64}$/.test(key)) throw new PermanentError('fs', `refusing an unrecognised blob key: ${key}`);
+    if (!/^(sha256\/[0-9a-f]{64}|scoped\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/[0-9a-f]{64})$/.test(key)) throw new PermanentError('fs', `refusing an unrecognised blob key: ${key}`);
     return join(base, key);
   };
 
   return {
     provider: 'fs',
 
-    async put(bytes: Buffer, meta?: { sha256?: string }) {
+    async put(bytes: Buffer, meta?: { sha256?: string; scope?: string }) {
       const sha256 = createHash('sha256').update(bytes).digest('hex');
       if (meta?.sha256 && meta.sha256 !== sha256) {
         throw new PermanentError('fs', 'sha256 mismatch: the bytes are not what the caller claimed');
       }
-      const key = `sha256/${sha256}`;
+      if (meta?.scope !== undefined && !SCOPE.test(meta.scope)) throw new PermanentError('fs', 'invalid blob scope');
+      const key = meta?.scope ? `scoped/${meta.scope}/${sha256}` : `sha256/${sha256}`;
       const target = pathFor(key);
       await mkdir(dirname(target), { recursive: true });
       const tmp = `${target}.${randomBytes(6).toString('hex')}.tmp`;

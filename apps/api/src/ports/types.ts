@@ -193,7 +193,12 @@ export interface PublicLinkPort {
 
 export interface BlobStorePort {
   readonly provider: string;
-  put(bytes: Buffer, meta?: { sha256?: string }): Promise<BlobRef>;
+  /**
+   * `scope` (tenantId/batchId, both uuids) stores the bytes under `scoped/<scope>/<sha256>` instead of
+   * the shared content-addressed key, so a caller can delete its own copy without touching another
+   * tenant's identical bytes (AppSec H-1). Used for import uploads.
+   */
+  put(bytes: Buffer, meta?: { sha256?: string; scope?: string }): Promise<BlobRef>;
   get(ref: BlobRef | { key: string }): Promise<Buffer>;
   size(ref: BlobRef | { key: string }): Promise<number>;
   delete(ref: BlobRef | { key: string }): Promise<void>;

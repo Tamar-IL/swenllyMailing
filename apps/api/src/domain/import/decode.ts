@@ -6,6 +6,11 @@
  * it. Bidi and invisible formatting marks are stripped (they make two identical addresses compare
  * unequal and are the classic way to smuggle a lookalike), and text is NFC-normalised.
  */
+/** NUL anywhere in decoded text: Postgres refuses it in jsonb/text and it is never in a contact list. */
+export class NulInTextError extends Error { constructor() { super('nul_in_text'); } }
+// C0 controls other than TAB/LF/CR, and DEL: stripped (they carry no contact data).
+const CONTROLS = /[\u0001-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+
 export type DecodedText = { text: string; encoding: 'utf-8' | 'utf-16le' | 'utf-16be' | 'windows-1255' };
 
 const BIDI_AND_INVISIBLE = /[​-‏‪-‮⁦-⁩﻿]/g;
@@ -24,5 +29,6 @@ export function decodeBytes(buf: Uint8Array): DecodedText {
     try { raw = new TextDecoder('utf-8', { fatal: true }).decode(buf); encoding = 'utf-8'; }
     catch { raw = new TextDecoder('windows-1255').decode(buf); encoding = 'windows-1255'; }
   }
-  return { text: stripBidi(raw).normalize('NFC'), encoding };
+  if (raw.includes('\u0000')) throw new NulInTextError();
+  return { text: stripBidi(raw).replace(CONTROLS, '').normalize('NFC'), encoding };
 }

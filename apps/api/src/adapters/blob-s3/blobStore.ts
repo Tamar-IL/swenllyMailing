@@ -107,7 +107,8 @@ function fail(res: Response, method: string, key: string): never {
   throw new PermanentError('s3', `${method} ${key} returned ${res.status}`, { key });
 }
 
-const KEY_PATTERN = /^sha256\/[0-9a-f]{64}$/;
+const KEY_PATTERN = /^(sha256\/[0-9a-f]{64}|scoped\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/[0-9a-f]{64})$/;
+const SCOPE = /^[0-9a-f-]{36}\/[0-9a-f-]{36}$/;
 
 /** The key is ours, but it still reaches a URL — treat it as untrusted, exactly like `blob-fs`
  *  does before it reaches the filesystem. */
@@ -120,12 +121,13 @@ export function createS3BlobStore(config: S3BlobConfig): BlobStorePort {
   return {
     provider: 's3',
 
-    async put(bytes: Buffer, meta?: { sha256?: string }) {
+    async put(bytes: Buffer, meta?: { sha256?: string; scope?: string }) {
       const sha256 = sha256Hex(bytes);
       if (meta?.sha256 && meta.sha256 !== sha256) {
         throw new PermanentError('s3', 'sha256 mismatch: the bytes are not what the caller claimed');
       }
-      const key = `sha256/${sha256}`;
+      if (meta?.scope !== undefined && !SCOPE.test(meta.scope)) throw new PermanentError('s3', 'invalid blob scope');
+      const key = meta?.scope ? `scoped/${meta.scope}/${sha256}` : `sha256/${sha256}`;
       const res = await signedFetch(config, 'PUT', key, bytes);
       if (!res.ok) fail(res, 'PUT', key);
       return { key, sizeBytes: bytes.length, sha256 };

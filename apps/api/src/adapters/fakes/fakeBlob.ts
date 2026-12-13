@@ -32,13 +32,14 @@ export function createFakeBlobStore(options: { scenario?: ProviderScenario } = {
     provider: 'memory',
     store,
 
-    async put(bytes: Buffer, meta?: { sha256?: string }) {
+    async put(bytes: Buffer, meta?: { sha256?: string; scope?: string }) {
       outage();
       const sha256 = createHash('sha256').update(bytes).digest('hex');
       if (meta?.sha256 && meta.sha256 !== sha256) {
         throw new PermanentError('fake-blob', 'sha256 mismatch: the bytes are not what the caller claimed');
       }
-      const key = `sha256/${sha256}`;
+      if (meta?.scope !== undefined && !/^[0-9a-f-]{36}\/[0-9a-f-]{36}$/.test(meta.scope)) throw new PermanentError('fake-blob', 'invalid blob scope');
+      const key = meta?.scope ? `scoped/${meta.scope}/${sha256}` : `sha256/${sha256}`;
       store.set(key, Buffer.from(bytes));
       return { key, sizeBytes: bytes.length, sha256 };
     },

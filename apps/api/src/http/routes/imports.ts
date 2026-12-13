@@ -49,6 +49,8 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
   },
   {
     method: 'POST', url: '/api/imports', auth: 'session', bodyMode: 'raw',
+    // Refused from Content-Length before the body is buffered; 64 KiB covers multipart framing.
+    bodyLimit: (deps) => deps.config.imports.maxBytesCsv + 64 * 1024,
     handler: async (ctx) => {
       const ct = ctx.request.headers['content-type'];
       const boundary = boundaryOf((Array.isArray(ct) ? ct[0] : ct) ?? null);

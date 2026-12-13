@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeBytes } from '../../src/domain/import/decode.ts';
-import { parseCsvText, ImportParseError } from '../../src/domain/import/parseCsv.ts';
+import { decodeBytes, NulInTextError } from '../../src/domain/import/decode.ts';
+import { parseCsvText, parseCsvIsolated, sniffDelimiter, ImportParseError } from '../../src/domain/import/parseCsv.ts';
 import { normaliseEmail } from '../../src/domain/import/normalise.ts';
 import { safeCell, toCsv } from '../../src/lib/csvExport.ts';
 import { reviewDigest, canonicalJson } from '../../src/lib/reviewDigest.ts';
@@ -24,23 +24,50 @@ describe('decode', () => {
     const u16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('a@b.co', 'utf16le')]);
     assert.deepEqual(decodeBytes(u16), { text: 'a@b.co', encoding: 'utf-16le' });
   });
+  it('a NUL byte is refused, other C0 controls are stripped (QA M-3)', () => {
+    assert.throws(() => decodeBytes(Buffer.from('a@b.co,Da\u0000na', 'utf8')), NulInTextError);
+    assert.equal(decodeBytes(Buffer.from('a@b.co\u0007', 'utf8')).text, 'a@b.co');
+  });
   it('strips bidi marks and normalises NFC', () => {
     assert.equal(decodeBytes(Buffer.from('‎a@b.co‮', 'utf8')).text, 'a@b.co');
   });
 });
 
 describe('parseCsv', () => {
-  it('parses, sniffs semicolons', () => {
-    const t = parseCsvText('email;name\na@b.co;X\n', L);
+  it('parses, sniffs semicolons', async () => {
+    const t = await parseCsvText('email;name\na@b.co;X\n', L);
     assert.equal(t.delimiter, ';'); assert.deepEqual(t.rows, [['a@b.co', 'X']]);
   });
-  it('limits: rows, columns, cell, empty, malformed', () => {
-    const code = (s: string) => { try { parseCsvText(s, L); return 'ok'; } catch (e) { return (e as ImportParseError).code; } };
-    assert.equal(code('a\n1\n2\n3\n4\n5\n6\n'), 'too_many_rows');
-    assert.equal(code('a,b,c,d,e\n'), 'too_many_columns');
-    assert.equal(code(`a\n${'x'.repeat(21)}\n`), 'cell_too_large');
-    assert.equal(code('   \n'), 'empty_file');
-    assert.equal(code('a,b\n"unterminated,1\n'), 'malformed_csv');
+  it('the delimiter is sniffed outside quotes only (AppSec L-4)', () => {
+    assert.equal(sniffDelimiter('"a;b;c;d",e,f\n1,2,3'), ',');
+  });
+  it('limits: rows, columns, cell, empty, malformed', async () => {
+    const code = async (s: string) => { try { await parseCsvText(s, L); return 'ok'; } catch (e) { return (e as ImportParseError).code; } };
+    assert.equal(await code('a\n1\n2\n3\n4\n5\n6\n'), 'too_many_rows');
+    assert.equal(await code('a,b,c,d,e\n'), 'too_many_columns');
+    assert.equal(await code(`a\n${'x'.repeat(21)}\n`), 'cell_too_large');
+    assert.equal(await code('   \n'), 'empty_file');
+    assert.equal(await code('a,b\n"unterminated,1\n'), 'malformed_csv');
+  });
+  it('a headerless file keeps its first address as DATA (QA m4)', async () => {
+    const t = await parseCsvText('first@lists.example\nsecond@lists.example\n', L);
+    assert.equal(t.headerless, true); assert.deepEqual(t.headers, ['email']); assert.equal(t.rows.length, 2);
+    const two = await parseCsvText('first@lists.example,Dana\n', L);
+    assert.deepEqual(two.headers, ['A', 'B']);
+  });
+  it('EARLY CAP: 2.5M rows is refused fast and never fully materialised (AppSec H-2)', async () => {
+    const big = `email\n${'a\n'.repeat(2_500_000)}`;
+    const t0 = Date.now();
+    await assert.rejects(parseCsvText(big, { maxRows: 50_000, maxColumns: 20, maxCellChars: 320 }), { code: 'too_many_rows' });
+    assert.ok(Date.now() - t0 < 1500, `took ${Date.now() - t0} ms`);
+  });
+  it('ISOLATED: the worker returns the table, and is TERMINATED at the deadline (parse_timeout)', async () => {
+    const ok = await parseCsvIsolated('email\na@b.co\n', L, 5000);
+    assert.deepEqual(ok.rows, [['a@b.co']]);
+    const hostile = `email\n${'x,'.repeat(10_000_000)}\n`.replace(/,/g, '\n');
+    const t0 = Date.now();
+    await assert.rejects(parseCsvIsolated(hostile, { maxRows: 1e9, maxColumns: 20, maxCellChars: 320 }, 30), { code: 'parse_timeout' });
+    assert.ok(Date.now() - t0 < 1000);
   });
 });
 

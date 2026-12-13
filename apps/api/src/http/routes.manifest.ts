@@ -20,9 +20,10 @@ import { IMPORT_ROUTES } from './routes/imports.ts';
 import { GROUP_ROUTES } from './routes/groups.ts';
 import { TEMPLATE_ROUTES } from './routes/templates.ts';
 import { TEST_SEND_ROUTES } from './routes/testSends.ts';
+import { SETUP_ROUTES } from './routes/setup.ts';
 
 export const API_ROUTES: readonly AnyRoute[] = [
-  ...AUTH_ROUTES, ...DASHBOARD_ROUTES, ...IMPORT_ROUTES, ...GROUP_ROUTES, ...TEMPLATE_ROUTES, ...TEST_SEND_ROUTES,
+  ...AUTH_ROUTES, ...DASHBOARD_ROUTES, ...IMPORT_ROUTES, ...GROUP_ROUTES, ...TEMPLATE_ROUTES, ...TEST_SEND_ROUTES, ...SETUP_ROUTES,
 ];
 
 /** `METHOD /url` for every entry — the form the arch test compares against Fastify's own table. */

@@ -392,6 +392,17 @@ describe('test send', () => {
     ui.getByRole('button', { name: he.testSend.retry });
   });
 
+  it('failed with send_unconfirmed says it may have arrived and offers a retry', async () => {
+    installFetch({
+      '/api/test-sends/addresses': () => ({ json: { addresses: [A1], limits } }),
+      'POST /api/test-sends': () => ({ status: 201, json: { testSend: sendView('failed', { failedAt: 'x', failureCode: 'send_unconfirmed' }) } }),
+    });
+    const ui = mountTest();
+    fireEvent.click(await ui.findByRole('button', { name: he.testSend.send }));
+    await ui.findByText(he.testSend.failedUnconfirmed);
+    ui.getByRole('button', { name: he.testSend.retry });
+  });
+
   it('confirm refused (409 test_send_not_sent) is stated, not swallowed', async () => {
     installFetch({
       '/api/test-sends/addresses': () => ({ json: { addresses: [A1], limits } }),

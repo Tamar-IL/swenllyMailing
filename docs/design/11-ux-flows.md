@@ -309,11 +309,23 @@ making AC-S5's TTL a visible promise rather than silent data loss.
 
 #### Adding people manually
 
-A `[הוספת נרשם]` button exists but is deliberately **single-address-only and consent-gated**:
-the dialog requires the owner to state how consent was obtained
-(`ביקש ממני בעל פה` / `נרשם בטופס נייר` / `אחר`), free-text evidence, and it creates the
-subscriber as **PENDING** — the system then sends the normal confirmation and only a reply
-"כן" activates. There is **no bulk CSV import in the MVP** (§8, and Concern 12).
+A `[הוספת נרשם]` button exists but is deliberately **single-address-only and consent-gated**.
+
+> **Superseded by FT-2 (2026-12-13; `docs/design/20-ft2-architecture.md` §2.7 and §11 A,
+> decisions B2/N3 in `docs/design/24-ft2-orchestrator-decisions.md`).** Manual add is a
+> **one-row import**. The dialog offers exactly the founder's four consent bases:
+> `paper_form` / `existing_customers` / `event_signup` / `other` (a note is required for
+> `other`), with the line "הסכמה בעל פה בלי תיעוד בכתב לא מספיקה". **There is no verbal
+> option** (Amendment 40 §30A(b) requires consent in writing) and no free-text evidence field.
+> The address is saved as a reviewed list (`ready`). The invitation is the `import_invite`
+> email, never "the normal confirmation", and it is sent only when the owner commits. Commit
+> is behind `IMPORT_COMMIT_ENABLED`, which is off in production until counsel answers. Only a
+> reply "כן" from the person's own verified address activates them. Hebrew labels for the four
+> options are in UX `21 §7.3`.
+
+The original MVP text (kept for history): the dialog required the owner to state how consent
+was obtained, with free-text evidence, and created the subscriber as PENDING. ~~`ביקש ממני בעל
+פה`~~ is removed. There was **no bulk CSV import in the MVP** (§8, and Concern 12); FT-2 adds it.
 
 #### Empty states
 

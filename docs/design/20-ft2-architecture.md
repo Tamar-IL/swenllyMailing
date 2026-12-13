@@ -44,9 +44,9 @@ apps/api/src/
   domain/import/   {upload.ts, decode.ts, parseCsv.ts, parseXlsx.ts, xlsxWorker.ts, normalise.ts,
                     classify.ts, mapping.ts, commit.ts, invite.ts, capacity.ts, purge.ts}
   domain/subscribe/manualAdd.ts        one-row import (see §11 A)
-  domain/groups/   {groups.ts, membership.ts}
-  domain/templates/templates.ts
-  domain/testsend/testSend.ts
+  domain/groups/   {prepare.ts, commit.ts, membership.ts}       prepare = assistant-reachable; commit = owner only (N7)
+  domain/templates/{prepare.ts, commit.ts}
+  domain/testsend/ {request.ts, confirm.ts, sendOwnerTest.ts}
   domain/setup/state.ts                 pure derivation over v_setup_state rows (§5)
   domain/broadcast/composePure.ts       NEW: the pure half of compose.ts (applyAdvertisingLabel, footerFor,
                                         LINT_PREVIEW_TOKEN, ComposeTenant). compose.ts re-exports it (§6.5.1)
@@ -61,7 +61,12 @@ apps/api/src/
 apps/web/src/  pages/{Import*, Groups, Templates, Setup}.tsx · assistant/{Chat, Bubble, cards/*}.tsx
 ```
 
-`domain/assistant/**` may import `domain/{import/classify,groups,templates,testsend,setup,broadcast/composePure,broadcast/filterLint}` **only through `tools/*.ts`**, and `db/pool.ts` **only as `import type`** (the `Tx` type; the runtime pool reaches it from `withAssistant`, injected by `http/routes/assistant.ts`). It may import no owner-commit function and no module whose transitive closure reaches one (§6.4, an arch test over the transitive closure, not direct imports). It may not import `http/**`.
+`domain/assistant/**` may import only `domain/{groups/prepare,templates/prepare,testsend/request,setup/state,broadcast/composePure,broadcast/filterLint}` and `lib/*`, and only **through `tools/*.ts`** (N7). Each of those modules holds only what a tool calls:
+- `groups/prepare.ts`: `createAssistantGroup`, `listGroupsForAssistant`, the reserved-word check;
+- `templates/prepare.ts`: `saveAssistantTemplate`, `updateAssistantTemplate`, `getTemplateForAssistant`, the no-file-block check;
+- `testsend/request.ts`: `requestOwnerTest`, which counts the rate window and inserts `test_sends` + the job.
+
+None of them imports `audit/log.ts` or a commit module; they write audit through `auditAssistant`, injected by the tool. The owner commits (`groups/commit.ts`: save and membership; `templates/commit.ts`: save; `testsend/confirm.ts`: "הגיע") live in separate files that the assistant closure must not reach. The assistant may import `db/pool.ts` **only as `import type`** (the `Tx` type; the runtime pool reaches it from `withAssistant`, injected by `http/routes/assistant.ts`). It may import no owner-commit function and no module whose transitive closure reaches one (§6.4, an arch test over the transitive closure, not direct imports). It may not import `http/**`.
 
 ---
 
@@ -127,7 +132,11 @@ Trim, NFC, mark-strip, then `lib/emailAddress.ts` validation (reuse the existing
 | `already_on_list` | no | **any** `subscribers` row in the tenant, whatever its status (PENDING, ACTIVE, UNSUBSCRIBED, BOUNCED) |
 | `suppressed` | no | **any** `suppressions` row, permanent or not (stricter than PRD: a reversible dashboard unsubscribe still means "do not invite") |
 | `previously_invited` | no | a `contact_attempts` tombstone exists (§2.7). Survives the 7-day PENDING purge. |
-| `platform_blocked` | no | the address is on `import_invite_blocklist` (it answered "לא ביקשתי" to **any** tenant, §2.9). The class name is shown to the owner as "לא ניתן להזמין"; which tenant blocked it is never shown. |
+| `platform_blocked` | no | the address is on `import_invite_blocklist` (it answered "לא ביקשתי" to **any** tenant, §2.9). |
+
+**What the owner sees (N15).** The classes `suppressed`, `previously_invited` and `platform_blocked` are merged into **one** owner-visible label and count, "לא ניתן להזמין את הכתובות האלה". The paged rows API returns the merged class `not_invitable`, never the underlying one, and the assistant's `get_import_status` returns one `not_invitable_count`. This removes the false claim that the person "asked to be removed" from *this* owner. It also stops an owner from telling a cross-tenant objection apart from their own history.
+
+*Residual, accepted in `24` N10–N20:* an address that is new to this owner and still shows as "not invitable" reveals that something blocks it somewhere. The split stays in our audit only.
 
 Import **never mutates** an existing subscriber row. That differs from inbound subscribe, which may legitimately re-PEND an unsubscribed person who emails us. Only the person's own email can do that.
 
@@ -145,7 +154,7 @@ The owner maps headers to `email` (required), `name` and `group` (both optional)
   | Batch state | Rows deleted | Then |
   |---|---|---|
   | `uploaded … mapped` (not reviewed) | **72 h after upload** (`IMPORT_STAGED_TTL_HOURS`, M12) | batch → `expired` |
-  | `ready` (owner reviewed and saved; held because commit is off, counsel is pending, or trial review) | **30 days after `owner_ready_at`** (`IMPORT_READY_TTL_DAYS`, orchestrator decision on the designer's fix round) | batch → `expired`, and an owner notice is raised (`alerts` owner channel + digest line): "רשימת {n} אנשי הקשר שהכנתם ב-{date} נמחקה כי ההזמנות עוד לא זמינות" |
+  | `ready` (owner reviewed and saved; held because commit is off, counsel is pending, or trial review) | **30 days after `owner_ready_at`** (`IMPORT_READY_TTL_DAYS`, orchestrator decision on the designer's fix round) | batch → `expired`, and an owner notice is raised (`alerts` owner channel + digest line; copy is UX's, e.g. "רשימת {n} אנשי הקשר שהכנתם ב-{date} נמחקה כי ההזמנות עוד לא זמינות"); setup step ① reverts to `פג תוקף` (§5, N6). Every held-state screen states the deletion date (`ready_expires_at`) |
   | `committed` / `halted` | 24 h after the last invite job finished (rows are needed to address waves until then) | — |
 
   The uploaded **file** is deleted right after parsing (§2.3); only the staged rows live for the periods above. Every copy string that states a deletion time reads it from `GET /api/imports/config` (`stagedTtlHours`, `readyTtlDays`), never a literal (M12).
@@ -181,11 +190,22 @@ The owner maps headers to `email` (required), `name` and `group` (both optional)
 | First wave of a tenant's **first** committed import | `min(100, ceil(10% of new rows))`, then a 24 h hold | `IMPORT_FIRST_WAVE_MAX` (100), `IMPORT_FIRST_WAVE_PCT` (10), `IMPORT_WAVE_HOLD_HOURS` (24) |
 | Later waves | paced by the daily cap, `run_after` spread across days | — |
 | Daily cap per tenant | **200** (arch; the advisor's 500 is looser, so the stricter value is kept), never above the tenant's `daily_send_budget` | `IMPORT_INVITES_PER_TENANT_PER_DAY` |
-| Halt: hard bounces | `> 3%` of invites sent in this import, evaluated once `invites_sent ≥ 30` | `IMPORT_BREAKER_BOUNCE_PCT` (3) |
-| Halt: complaints + "לא ביקשתי" | `(complaints + not_requested) > 0.3%` of invites sent, evaluated on every event, no floor | `IMPORT_BREAKER_OBJECTION_PCT` (0.3) |
+| Halt: hard bounces | `> 3%` of invites sent in this import, evaluated once `invites_sent ≥ 30` | `IMPORT_BREAKER_BOUNCE_PCT` (3), `IMPORT_BREAKER_BOUNCE_MIN_SENT` (30) |
+| **Halt: objections (the single combined rule, N2)** | `objections = not_requested + declined + complaints`; halt when **`objections ≥ 3` AND `objections > 0.3%` of invites sent**, evaluated on every such event | `IMPORT_BREAKER_OBJECTION_MIN_EVENTS` (3), `IMPORT_BREAKER_OBJECTION_PCT` (0.3) |
 | Low-confirmation flag | `< 20%` of an import's invites confirmed 7 days after its last wave → tenant flagged for support review (operator alert, no halt) | `IMPORT_LOW_CONFIRM_FLAG_PCT` (20) |
 
-**Note on the 2% "לא ביקשתי" threshold in `24 B1`:** the same row says "use the advisor's numbers (stricter)". The advisor's combined rule (complaints + not_requested > 0.3%, no floor) always trips before 2%, so I implement the advisor's rule and the 2% is subsumed. In practice one "לא ביקשתי" in a 100-invite first wave halts the import. That is the intended strictness (one false-attestation signal is strong evidence); if the orchestrator wants a floor, it is one config value.
+**This table is the only statement of the import halt rule.** It supersedes fix round 1's "no floor" note, doc 24's "Architect follow-ups" row (`≥ 3 AND > 2%`, the 200-send complaint floor, `≥ 3` complaints in the first wave), and the 2% in `21 §7.8`, which now points here (orchestrator N2). Compared with the advisor's rule (complaints + "לא ביקשתי" > 0.3%, no floor), the combined rule is:
+- **looser** in exactly one place: it needs 3 events, so one or two objections in a small wave no longer halt;
+- **stricter** in another: plain unsubscribes ("הסר") now count as objections.
+
+The orchestrator chose this trade knowingly in N2; I record it here so it is not mistaken for drift. For imports above ~1,000 invites the percentage term decides, and that term is the advisor's.
+
+**Boundary tests (`test/unit/import/breaker.test.ts`, pure, plus one DB test):**
+- 100 invites: 2 objections → no halt; 3 → halt.
+- 1,000 invites: 3 objections (exactly 0.3%) → no halt; 4 → halt.
+- 5,000 invites: 15 → no halt; 16 → halt.
+- 29 sent with 2 bounces → no evaluation; 30 sent with 1 bounce → no halt; 30 sent with 2 bounces (6.7%) → halt.
+- A released (quarantined) objection counts like any other (N4).
 
 `pending_expires_at` = that row's scheduled invite time + `PENDING_SUBSCRIBER_TTL_DAYS`, so a paced import does not purge rows before their invitation. **A halt** cancels the import's queued invite jobs (status `halted`, `halt_reason enum(bounce, objection, operator)`), notifies the owner ("הרשימה נראית ישנה; שאר האנשים לא קיבלו הזמנה") and alerts the operator through `domain/alerts`, riding the 0260 halt machinery. Rows not yet invited stay PENDING, uninvited, and are purged by AC-S5; their tombstones are **not** written (they were never contacted). **The invite job re-checks at send time**: flag still on, batch not halted, subscriber still PENDING, no suppression, not on the platform block list; any failure is a silent skip with an audit row.
 
@@ -195,7 +215,7 @@ The owner maps headers to `email` (required), `name` and `group` (both optional)
 - upload, parse, map, review and **save (`ready`)** all work; `commit` returns `409 commit_unavailable`;
 - the "send invitations" button is rendered disabled with its reason ("שליחת ההזמנות תיפתח אחרי אישור משפטי. הרשימה שמורה עד {ready_expires_at}"), copy owned by UX;
 - **manual add sits behind the same flag**, because it is a one-row import and also first contact (decided here; recorded in §11 A);
-- setup step ① completes on `ready` (§5), and it can also be **skipped via "share my signup address"** whenever the flag is off;
+- setup step ① completes on `ready` (§5), and it can always be **skipped via "share my signup address"** (§5);
 - the assistant's `get_import_status` returns `commit_available: false`, and the prompt tells it to say the list is saved and invitations open later; it never implies people were invited.
 
 **Not to be "relaxed" later (critic B1):** the advisor's flag allowed commit with the email off. O15 turns commit off entirely. The advisor's variant cannot work here anyway: a committed PENDING row that is never invited is purged by AC-S5 after 7 days. If counsel says "no consent request to individuals", the outcome is "commit stays off", not "commit without email".
@@ -233,7 +253,7 @@ ALTER TABLE consent_records ADD CONSTRAINT consent_records_owner_attestation_sha
 
 **Why this is an addition, not a relaxation:** the new disjunct in (a) only lets the *request* leg be `absent` for `owner_attestation` rows; (b) then forces the *confirmation* leg to be strictly stronger than the inbound case (DMARC pass **and** from the subscriber's own address **and** a real inbound message; no operator release, no single opt-in). Before the person's own verified "כן", the row is `pending`, and `pending` is never sendable. **`materialize.ts`'s SENDABLE predicate and trigger 0192 do not change by one byte**, so AC-S4's proof is untouched.
 
-Consequences in code: `domain/inbound/release.ts` refuses to release a quarantined reply whose live consent is an attestation (`attestation_not_releasable`, audited) instead of letting the CHECK raise; RT4-01's `supersedesRelease` branch is unreachable for these rows by P4. `v_consent_proof` appends `request_kind, consent_basis, import_batch_id` and the certificate renders the request leg as "הצהרת בעל העסק ({basis})", **never** the "בקשה מאומתת" badge (test on the rendered certificate).
+Consequences in code: a released **affirmative** reply from an imported person is refused by `handleImportReply` (`attestation_not_releasable`, audited) instead of letting the CHECK raise; a released objection is honoured (asymmetric evidence, N4, §2.9); RT4-01's `supersedesRelease` branch is unreachable for these rows by P4. `v_consent_proof` appends `request_kind, consent_basis, import_batch_id` and the certificate renders the request leg as "הצהרת בעל העסק ({basis})", **never** the "בקשה מאומתת" badge (test on the rendered certificate).
 
 **Pinning tests (`test/acceptance/M10.attestation-pins.test.ts`, each run against the real DB, each shown to fail once by dropping its CHECK clause):**
 
@@ -241,39 +261,69 @@ Consequences in code: `domain/inbound/release.ts` refuses to release a quarantin
 |---|---|
 | P1 always double opt-in | insert an attestation row with `mode='single_opt_in'` → `23514`; `confirmSingleOptIn` on a pending attestation row → rowcount 0, state still `pending`, subscriber not sendable |
 | P2/P3 no fake request evidence | insert with `request_inbound_message_id` set, or with `request_dmarc='pass'` → `23514` |
-| P4 no release path | `confirmRecord(..., operatorRelease)` on an attestation row → `23514`; via `release.ts` → `attestation_not_releasable`, row unchanged, `materializeRecipients` excludes the subscriber |
+| P4 no release path to consent | `confirmRecord(..., operatorRelease)` on an attestation row → `23514`; a released `כן` through `release.ts` → `attestation_not_releasable`, row unchanged, `materializeRecipients` excludes the subscriber; a released `לא ביקשתי` → suppressed (N4, §2.9 rows 9–10) |
 | P5 provenance | insert without `import_batch_id` / `attested_by_user_id` / `consent_basis` → `23514` |
 | P6 own verified "כן" only | `confirmRecord` with `confirmation_dmarc='fail'` → `23514`; with `fromAddress` ≠ the subscriber's email → `23514` (and `handleConfirm` already returns `wrong_sender` first); with `confirmation_inbound_message_id NULL` → `23514` |
 | Never sendable before "כן" | commit an import, then `materializeRecipients` + the 0192 trigger for every imported row → zero rows / `check_violation` on a forced insert |
 | Sendable after "כן" | the AC-S4 send-log ⨝ consent-log proof re-run with an imported row confirmed through the real inbound pipeline |
 | Certificate | an attestation's proof renders no verified-request badge |
 
-`24` records this as an **addition** under M10 (orchestrator's wording); the founder acknowledgement CLAUDE.md §9 asks for is the orchestrator's to obtain, and I list it in my report.
+`24` records this as an **addition** under M10 (orchestrator's wording); the founder acknowledgement CLAUDE.md §9 asks for is the orchestrator's to obtain. **It gates flipping `IMPORT_COMMIT_ENABLED` in production, not the build** (critic re-check): no attestation row can exist in production before the flag is on.
 
 ### 2.8 Billing interaction
 
 Invitations are consent mail, so they are **not metered** against monthly sends (consistent with `06 §AC-Q3`). They are **not unbounded** either. At **commit** (click 2 only; staging and `ready` are never billing-gated, M2), `capacity.ts` refuses (`409 over_capacity`, with the numbers) if `new_count > plan_active_cap × 1.1 − active − pending_from_imports`. It also refuses when the billing state is suspended or closed, and with `409 trial_review_pending` while `trialing && sendsApprovedAt === null` (`entitlements.ts:68`). Trial accounts are capped at the trial's 500.
 
-**On trial review (M2, orchestrator decision: the refusal applies to commit only).** The critic is right that this condition is true for **every** new tenant until an operator approves it. Keeping it is deliberate: a trial tenant's first bulk first-contact is exactly what an operator should look at. The consequence, stated so nobody is surprised when the flag turns on: every trial tenant's first commit waits for the operator's existing approval script (`sendsApprovedAt`), and the batch sits in `ready` (≤ 30 days) meanwhile, with the UX wait state "ההזמנות יישלחו אחרי אישור". No entitlement code changes; `capacity.ts` calls the existing check. **See §11 D:** this is stricter than "confirmations are never blocked". The block applies to the owner's *bulk first contact*, never to a person mid-flow.
+**On trial review (M2, orchestrator decision: the refusal applies to commit only).** The critic is right that this condition is true for **every** new tenant until an operator approves it. Keeping it is deliberate: a trial tenant's first bulk first-contact is exactly what an operator should look at. The consequence, stated so nobody is surprised when the flag turns on: every trial tenant's first commit waits for the operator's existing approval script (`sendsApprovedAt`), and the batch sits in `ready` (≤ 30 days) meanwhile, with the UX wait state "ההזמנות יישלחו אחרי אישור". No entitlement code changes; `capacity.ts` calls the existing check. **The operator is told (N19):** approval is per tenant (`approveTrialSends`), not per broadcast. So when a batch enters `ready` while the tenant is `trial_review_pending`, an operator alert `import.awaiting_trial_approval {tenantId, batchId, readyExpiresAt}` is raised. A second alert fires 7 days before `ready_expires_at` if the tenant is still unapproved, so a list never purges silently. Test: a trial tenant's `ready` raises the alert, and the reminder fires at expiry − 7 d under a controlled clock. **See §11 D:** this is stricter than "confirmations are never blocked". The block applies to the owner's *bulk first contact*, never to a person mid-flow.
 
-### 2.9 Replies from imported people (B1; changes `confirm.ts`)
+### 2.9 Replies from imported people (B1, N1, N4; changes `pipeline.ts#dispatch`, `confirm.ts`, `unsubscribe.ts`, `mail/send.ts`)
 
-Every reply to an `import_invite` reaches `handleConfirm` through the `+confirm-<token>@` address, after the existing auth gate (DMARC fail → quarantine, as today) and the existing `wrong_sender` / `already_active` / permanent-suppression checks, which are unchanged. **The branch point is `subscriber.source = 'import'`**, read from the row `findSubscriberByConfirmToken` already loads. For those rows, the rest of `handleConfirm` is replaced by `domain/subscribe/importReply.ts#handleImportReply`:
+**What the code does today (verified, critic N1):** `classify.ts:44` returns the `unsubscribe` intent for an unsubscribe keyword **on any address, including the `+confirm-` slot, before the slot switch**. `dispatch` then calls `handleUnsubscribe`, which finds the subscriber by From, sets UNSUBSCRIBED, writes a **non-permanent** `unsubscribe` suppression and enqueues `unsubscribe_ack` (`unsubscribe.ts:183–188`). So a "הסר" reply to an invitation never reaches `handleConfirm`, and a branch placed only there (fix round 1) would still mail the person. For an inbound subscriber, "הסר" on the confirm address leads to that unsubscribe + ack, **not** a clarification; fix round 1's table was wrong on that row.
 
-| `readReply` result | Inbound subscriber (today, unchanged) | Imported subscriber (new) |
+**The routing (orchestrator N1): at the dispatch entry, before the intent switch.** The branch goes at the top of `dispatch()`, inside its `withTenant` transaction, **not** inside `classify` (which stays pure and unchanged) and not in a single handler. `dispatch` is the one function both `processInbound` (stage ⑤) and `release.ts` call, so one placement covers the normal path and the operator-release path. `importReplyTarget(tx, tenant, intent, from)` returns the imported subscriber when **all** of these hold:
+- the intent is `confirm`, `unsubscribe` (keyword, address or token) or `subscribe`;
+- the subscriber it resolves to (by confirm token, by unsub token, or by From for keyword/subscribe intents, the **same** lookups the handlers use) has `source = 'import'` and `status = 'PENDING'`;
+- and for token intents the From equals the subscriber's address (otherwise the existing handler runs and returns `wrong_sender` exactly as today).
+
+When it matches, `handleImportReply` runs **instead of** the handler, and no other handler is called. A file intent, or a subscriber that is already ACTIVE or UNSUBSCRIBED, is not affected. Once an imported person says "כן" they are an ordinary ACTIVE subscriber.
+
+| Reading of the reply (`readReply` on the body) | Inbound PENDING subscriber (today, unchanged) | Imported PENDING subscriber (`handleImportReply`) |
 |---|---|---|
-| `affirmative` | confirm → ACTIVE → welcome | **same** (the CHECKs in §2.7.2 make the confirmation leg stricter) |
-| `not_requested` (new reading) | n/a (treated as `unreadable`) | permanent tenant suppression (`reason 'not_requested'`), consent record revoked, subscriber → `UNSUBSCRIBED`, `import_batches.not_requested += 1`, breaker evaluated (§2.7), **platform block-list entry** (`import_invite_blocklist`), audit `import.not_requested`. **No reply mail.** |
-| `unsubscribe` ("הסר") | clarification (today's behaviour) | permanent tenant suppression (`reason 'import_declined'`), revoke, → `UNSUBSCRIBED`, `declined += 1` (shown to the owner, not a breaker input: "don't want" ≠ "never asked"). **No reply mail.** |
-| `subscribe` / `unreadable` | `sendClarificationOnce` | **silent no-op**: audit `subscribe.reply_unreadable` (`decision 'noop'`), subscriber stays PENDING until the AC-S5 purge. **No clarification mail, ever** (advisor condition 5: "send once, ever") |
+| `affirmative` on the confirm slot | confirm → ACTIVE → welcome | `handleConfirm`'s confirmation path (the §2.7.2 CHECKs make it stricter). With `operatorRelease` set: **refused**, `attestation_not_releasable`, audited, no mail (N4: a release never grants consent) |
+| `not_requested` (new reading) | n/a (mapped to `unreadable`) | permanent tenant suppression `reason 'not_requested'`, consent revoked, → `UNSUBSCRIBED`, `import_batches.objections += 1`, breaker evaluated, **platform block-list entry** (DMARC-verified path only, not on release, N4), audit `import.not_requested`. **No mail.** |
+| `unsubscribe` ("הסר", "stop", …) on **any** slot | `handleUnsubscribe`: UNSUBSCRIBED, non-permanent suppression, `unsubscribe_ack` | permanent tenant suppression `reason 'import_declined'`, revoke, → `UNSUBSCRIBED`, `import_batches.objections += 1`, breaker evaluated (N2 counts declines), audit `import.declined`. **No ack, no mail.** |
+| `subscribe` ("הצטרפות") on any slot, `unreadable`, empty | subscribe flow / clarification once | **silent no-op**: audit `import.reply_ignored {reading}`, subscriber stays PENDING until the AC-S5 purge. **No mail.** (A person who writes "הצטרפות" instead of "כן" is not activated. That is the strict direction: the invite says what to reply.) |
 
-**`readReply` change (`lib/hebrew.ts`):** a new reading `not_requested` with its own closed word set (normalised as today): `לא ביקשתי`, `לא בקשתי`, `לא נרשמתי`, `לא ביקשתי את זה`. Order of evaluation: empty → `unsubscribe` → **`not_requested`** → `affirmative` → `subscribe` → `unreadable` (the stop-mail readings always win). For inbound (non-import) subscribers `not_requested` is mapped to `unreadable` at the call site, so Flow A behaviour is byte-for-byte unchanged (existing tests must pass untouched).
+**Release (N4, asymmetric evidence).** A reply that fails DMARC is quarantined as today. When an operator releases it, `dispatch` runs with `operatorRelease`, so `handleImportReply` runs too. A release **may stop mail and never starts it**:
+- `not_requested` / `unsubscribe` → the tenant suppression, the revoke and the counter apply; the **platform block list does not** (a forged message must not block a person across tenants);
+- `affirmative` → refused (`attestation_not_releasable`; the P4 CHECK is the backstop);
+- everything else → no-op.
 
-**Why the branch keys on `source`, not on the consent record:** the decision "may we mail this person again" must not depend on a second read that could race; `subscribers.source` is immutable after insert (the `subscribers_guard_status` trigger is extended to refuse updates to `source`).
+`release.ts` no longer refuses attestation rows wholesale (fix round 1's rule was applying the bar for granting consent to stopping mail).
 
-**Platform block list (stricter, advisor condition 5):** `import_invite_blocklist(email_hmac, key_id, created_at)`, a **GLOBAL** table (no tenant id, no plaintext), writable only through a `SECURITY DEFINER` function `record_import_objection(email text)` owned by a dedicated role and executable by `swenlly_app` (the reply is processed in the tenant's transaction, and a tenant role must not read other tenants' objections). Readable only through `is_import_blocked(email text) → boolean`. Checked at classify time (class `platform_blocked`) and again at invite send time. Kept indefinitely (it is an objection, it holds no plaintext, and dropping it would re-enable first contact). An objection made with a DMARC-failing message never reaches this path (quarantined first).
+**Interlock at the mail chokepoint (fail closed, every entrance).** `domain/mail/send.ts#enqueueMail` refuses every template except `import_invite` and `welcome` when the recipient is an imported PENDING subscriber of that tenant. It returns `null`, writes audit `mail.refused_imported_pending {templateId}`, and raises an operator alert, because reaching it means a routing bug. So a future handler or an unforeseen intent path can never mail an imported person. **Shown to fail:** with the dispatch branch removed, the full-pipeline test below still sees zero mail jobs, because the interlock catches it, and the interlock's own test sees the alert. With both removed, the test fails.
 
-**Tests (`test/acceptance/B1.import-replies.test.ts`):** for an imported PENDING subscriber, each of `unreadable`, `subscribe`, `unsubscribe`, `not_requested` produces **zero** `sendMail` jobs (asserted on the queue, not on the audit); `not_requested` produces the suppression, the counter, the block-list hit for a second tenant's import, and a breaker halt on a 100-invite wave; the same four replies for an **inbound** subscriber produce exactly today's outcomes (regression guard).
+**`readReply` change (`lib/hebrew.ts`):** a new reading `not_requested` with its own closed word set (normalised as today): `לא ביקשתי`, `לא בקשתי`, `לא נרשמתי`, `לא ביקשתי את זה`. Order: empty → `unsubscribe` → **`not_requested`** → `affirmative` → `subscribe` → `unreadable`. Because `classify` only branches on `unsubscribe` and `subscribe`, a `not_requested` body on the confirm slot still classifies as `confirm` and is caught by the dispatch branch. For inbound subscribers `handleConfirm` maps `not_requested` to `unreadable`, so Flow A is byte-for-byte unchanged (existing tests pass untouched).
+
+**Why the branch keys on `source`:** `subscribers.source` is immutable after insert (the `subscribers_guard_status` trigger is extended to refuse updates to `source`), so "may we mail this person" never depends on a second, racy read.
+
+**Platform block list (stricter, advisor condition 5):** `import_invite_blocklist(email_hmac, key_id, created_at)`, a **GLOBAL** table (no tenant id, no plaintext). It is written only through `record_import_objection(email text)` and read only through `is_import_blocked(email text) → boolean`. Both are `SECURITY DEFINER` functions owned by a dedicated no-login role and executable **only** by `swenlly_app`: the reply is processed in the tenant's transaction, and a tenant role must not read other tenants' objections. The assistant has no EXECUTE on them, which the snapshot asserts. The list is checked at classify time (class `platform_blocked`, shown to the owner under the neutral merged label, §2.4/N15) and again at invite send time. It is kept indefinitely: it is an objection, it holds no plaintext, and dropping it would re-enable first contact.
+
+**Acceptance test (N1; `test/acceptance/B1.import-replies.pipeline.test.ts`), driving `processInbound` end-to-end** from a stored inbound message with a passing auth result, through resolve, auth gate, rate gate, classify and dispatch, and asserting on the **jobs queue** (not the audit):
+
+| # | Imported PENDING person sends… | to | Expected |
+|---|---|---|---|
+| 1 | empty body | `+confirm-<t>@` | 0 mail jobs; still PENDING; `import.reply_ignored` |
+| 2 | `הסר` | `+confirm-<t>@` | 0 mail jobs; UNSUBSCRIBED; permanent `import_declined`; `objections=1` |
+| 3 | `stop` | `+confirm-<t>@` | as 2 |
+| 4 | `הסר` | bare `cust-<slug>@` | as 2 (the keyword path, By From) |
+| 5 | `לא ביקשתי` | `+confirm-<t>@` | 0 mail jobs; permanent `not_requested`; block-list hit for a second tenant's import (class `platform_blocked`) |
+| 6 | `הצטרפות` | `+confirm-<t>@` and bare | 0 mail jobs; still PENDING |
+| 7 | free text (`מי אתם?`) | `+confirm-<t>@` | 0 mail jobs; still PENDING |
+| 8 | `כן` | `+confirm-<t>@` | ACTIVE; exactly one `welcome` job; consent confirmed with P6 satisfied |
+| 9 | `לא ביקשתי`, DMARC fail → quarantine → operator release | `+confirm-<t>@` | 0 mail jobs; tenant suppression; **no** block-list row |
+| 10 | `כן`, quarantined → released | `+confirm-<t>@` | refused `attestation_not_releasable`; still PENDING; 0 mail jobs |
+| R | rows 1–7 for an **inbound** PENDING subscriber | same | exactly today's outcomes (regression guard, incl. the `unsubscribe_ack` in 2–4) |
 
 ---
 
@@ -304,7 +354,10 @@ Both tables are TENANT class in `rls.sql`, forced. FKs are composite (data-model
 
 **Phase 1a ships the tables and import-time assignment only** (the review card's "group" mapping). The Groups screen, manual membership and broadcast-to-group ship in Phase 2 (`43` updated).
 
-**Lookalike names (Minor 10):** a group name may not start with a reserved word (`כל`, `כולם`, `כל הנרשמים`, `all`, `everyone`, case- and mark-insensitive, config list); refused `400 reserved_group_name` on every create/rename path, owner or assistant. The audience selector always renders group options as `קבוצה: {name}`, never bare.
+**Lookalike names (Minor 10, N17):** a group name may not **begin with a reserved word as a whole word**: the first whitespace-delimited token, after NFC, mark-stripping and case-folding, equals one of `כל`, `כולם`, `הכל`, `all`, `everyone`, or the name equals `כל הנרשמים` (config list `GROUP_RESERVED_WORDS`). So `כללי` and `כלים` are allowed, and `כל הלקוחות` is refused.
+- Owner and assistant creates are refused with `400 reserved_group_name`.
+- `import_value` names are resolved **at review time, not in the commit job**: a reserved cell value is shown on the review card as `{value} (מהקובץ)`. That rendered name is what the `import_ready` digest covers and what the commit job writes, so the job never meets an unresolvable name.
+- Test: `כללי` accepted, `כל הלקוחות` refused, and an import with a `כולם` column value commits as `כולם (מהקובץ)`. The audience selector always renders group options as `קבוצה: {name}`, never bare.
 
 **Audience is explicit (M6):** `scheduleSend` refuses `audience_unchosen` (a normal refusal return, audited, like `lint_blocking`) when the tenant has ≥ 1 non-archived owner-saved group and `audience_kind IS NULL`. With no groups, `NULL` is accepted and materialises "all" (there was no choice to make). `materialize` reads `audience_group_id` only when `audience_kind='group'`. The assistant has **no grant** on either column (§6.4); assistant-created drafts always start unchosen. Both columns are in the send digest (§4.1). Test: a draft with `audience_kind NULL` on a tenant with one group → refusal, no reservation, no job.
 
@@ -335,7 +388,7 @@ The `group_id` comes from the broadcast row the owner saved, never from a reques
 
 **`templates`** (migration 0321): `id, tenant_id, name (1–60), name_origin, subject, body_text, content_version int, lint_status, lint_findings jsonb, created_by_actor enum(user,assistant), owner_saved_at timestamptz, derived_from_template_id, created_at, updated_at`; `CHECK (created_by_actor = 'assistant' OR owner_saved_at IS NOT NULL)`. **Text only, with no file blocks** (orchestrator, designer fix round; Minor 5): there is no `body_html` column, and a body containing any `{{swenlly:…}}` placeholder is refused at save (`400 template_has_file_block`). File blocks are chosen per send in the composer. **Owner-saved templates are immutable to the assistant** (B4): the assistant's `UPDATE` policy is `USING (created_by_actor = 'assistant' AND owner_saved_at IS NULL)`; "improve this template" makes a **new** assistant template with `derived_from_template_id`, which the owner saves or discards. The "טיוטה מהעוזר" chip renders from `owner_saved_at IS NULL`. **Lint at save:** `lintBroadcast` runs with the *rendered locked footer* (exactly as `compose.ts` does). Any `block` finding refuses the save. Warnings are stored and shown. A template may not contain an opt-out instruction, the `[פרסומת]` label or sender-identity lines: the save is refused using the existing `containsOptOutInstruction` plus two new checks. The locked footer, unsubscribe line, label and sender are appended **at render time from tenant settings**, so a template cannot override them (FT2-AC-7). "Use template" **copies** it into a new draft broadcast. A draft never references a live template that could change under it.
 
-**Send me a test** (`domain/testsend`): `POST /api/test-sends {source: 'draft'|'template', id, verifiedAddressId?}` (Minor 4: an **id**, never an address; omitted = the owner's login address). It writes a `test_sends` row (migration 0323: `id, tenant_id, source_kind, source_id, verified_address_id NULL, requested_by enum(user,assistant), requested_at, sent_at, confirmed_at, confirmed_by_user_id`) and enqueues `sendOwnerTest {testSendId}`, which **carries no address**. The handler resolves the single recipient **at send time**: the owner's login address, or the `contact_verifications` row named by `verified_address_id` if it is still verified and belongs to the tenant; nothing else. It renders exactly as a real broadcast would (footer, label, lane placeholders resolved), prefixes the subject `בדיקה: ` (UX wording, Minor 4), and is not metered. **Rate limit (Minor 4, the UX value plus a day bound):** ≤ 5 per tenant per hour and ≤ 20 per day, counted from `test_sends.requested_at` with the injected clock (the original "`rate_counters`" was wrong: that table is system-only, `rls.sql:404`). Audit `testsend.queued/sent`. AI-4 holds by construction: no caller, human or assistant, can supply a recipient, and the assistant has no grant on `verified_address_id`.
+**Send me a test** (`domain/testsend`): `POST /api/test-sends {source: 'draft'|'template', id, verifiedAddressId?}` (Minor 4: an **id**, never an address; omitted = the owner's login address). It writes a `test_sends` row (migration 0323: `id, tenant_id, source_kind, source_id, verified_address_id NULL, requested_by enum(user,assistant), requested_at, sent_at, confirmed_at, confirmed_by_user_id`) and enqueues `sendOwnerTest {testSendId}`, which **carries no address**. The handler resolves the single recipient **at send time**: the owner's login address, or the `contact_verifications` row named by `verified_address_id` if it is still verified and belongs to the tenant; nothing else. It renders exactly as a real broadcast would (footer, label, lane placeholders resolved), prefixes the subject `בדיקה: ` (UX wording, Minor 4), and is not metered. **Rate limit (Minor 4, the UX value plus a day bound):** ≤ 5 per tenant per hour and ≤ **10** per day (the UX value, stricter; N14), counted from `test_sends.requested_at` with the injected clock (the original "`rate_counters`" was wrong: that table is system-only, `rls.sql:404`). Audit `testsend.queued/sent`. AI-4 holds by construction: no caller, human or assistant, can supply a recipient, and the assistant has no grant on `verified_address_id`.
 
 **"הגיע" (it arrived) is a stored owner event (M8):** `POST /api/test-sends/:id/confirm` (owner session, CSRF, `owner_commit`) sets `confirmed_at`/`confirmed_by_user_id`. Setup step ④ reads this column, never `sent_at` (a sent test may sit in spam; UX F4).
 
@@ -355,13 +408,26 @@ The `group_id` comes from the broadcast row the owner saved, never from a reques
 | Save an assistant group | `POST /api/groups/:id/save {contentDigest}` | `group_save`: `{id, name}` | `409 content_changed` |
 | Change membership | `POST /api/groups/:id/members {add[], remove[], reviewDigest}` | `group_membership`: `{groupId, add, remove}` (sorted ids) | `409 review_changed` |
 
-**`routes.manifest.ts`** gains a required `review: 'digest' | {none: string}` on every `owner_commit` route; `none` carries a written justification (e.g. cancel, unsubscribe, settings). An arch test fails the build if an `owner_commit` route declares `digest` and its handler does not call `requireDigest()`, or if a route that accepts a `:id` of a broadcast, template, group or import declares `none` (a lookalike escape hatch).
+**`routes.manifest.ts`** gains a required `review: 'digest' | {none: string}` on every `owner_commit` route; `none` carries a written justification (e.g. cancel, unsubscribe, settings).
+
+An arch test fails the build if:
+- an `owner_commit` route declares `digest` and its handler does not call `requireDigest()`; or
+- a route that accepts a `:id` of a broadcast, template, group or import declares `none` **and is not on the checked-in allow-list** `http/reviewNone.allowlist.ts` (N8). That file is `{method, url, justification}[]` and starts with:
+  - `POST /api/broadcasts/:id/cancel` ("stops mail; nothing was reviewed");
+  - `DELETE /api/broadcasts/:id/send-lock`, `DELETE /api/broadcasts/:id`, `DELETE /api/templates/:id`, `POST /api/groups/:id/archive`, `DELETE /api/imports/:id` ("removes owner data; no content is committed").
+
+Cancel and delete are owner actions with `review: none` explicitly allowed (orchestrator N8). Adding an entry is a reviewed diff (CODEOWNERS: architect). Shown to fail by a fixture route with `none` that is not on the list.
 
 **Draft version lock (`broadcasts`, migration 0322):**
 - `content_version int NOT NULL DEFAULT 1` and `send_locked_at timestamptz NULL`, `has_body_html bool GENERATED ALWAYS AS (body_html IS NOT NULL) STORED`.
 - Trigger `broadcasts_content_change` (BEFORE UPDATE, every role): if any of `subject, body_text, body_html, audience_kind, audience_group_id` changes, then `content_version += 1`, the review columns are reset (`lint_status='unchecked'`, `lint_findings='[]'`, `lint_checked_at=NULL`, `lint_warnings_acknowledged=false`, `has_*=false`) and `send_locked_at=NULL`. This puts `updateDraft`'s existing reset into the database, so an acknowledgement can never survive changed text **at any entrance** (critic B3's "ack survives" scenario). `updateDraft` keeps its explicit reset (belt and braces; existing tests unchanged).
 - Opening the send modal calls `POST /api/broadcasts/:id/send-lock {contentDigest}` (owner route): sets `send_locked_at` (injected clock) if the digest matches. Closing the modal calls `DELETE …/send-lock`. A successful schedule leaves draft state, which ends the lock.
 - The assistant's `UPDATE` policy on `broadcasts` is `USING (status = 'draft' AND send_locked_at IS NULL AND NOT is_self_test) WITH CHECK (status = 'draft')`. There is **no time comparison in SQL** (one-clock rule): a stale lock (closed tab) is cleared by the owner (closing the modal, editing in the composer, or the composer's "ביטול נעילה"), never by a timeout. While locked, `update_draft` returns `draft_locked` and the model says so.
+- **Undo of an assistant edit (N18).** UX `21 §6` offers "החזרה לגרסה הקודמת".
+  - Storage: `broadcasts_content_change` also writes the **OLD** `(content_version, subject, body_text)` into `broadcast_revisions(tenant_id, broadcast_id, content_version, subject, body_text, created_at)` whenever the updater is `swenlly_assistant`. Only the last 5 rows per broadcast are kept, and they are deleted when the broadcast leaves draft.
+  - Grants: the assistant has `INSERT` on it (the trigger runs as the invoker) and no SELECT; the snapshot records this.
+  - Undo is an owner route, `POST /api/broadcasts/:id/revert {toVersion, contentDigest}` (review-bound), which is an ordinary content change and so bumps the version again.
+  - Test: an assistant edit followed by revert restores the text byte-for-byte, and the acknowledgement stays reset.
 - **The digest alone is sufficient** for correctness; the lock is courtesy (it prevents the owner's modal going stale under them). `scheduleSend` takes `SELECT … FOR UPDATE` on the broadcast before recomputing the digest, so a concurrent assistant `UPDATE` either committed first (digest mismatch → 409) or blocks and then matches no row (status is no longer `draft`).
 
 **Tests (`test/acceptance/B4.review-bound-commits.test.ts`):** (1) two connections: the assistant updates the draft between the modal's GET and the schedule POST → 409, broadcast still draft, no reservation, no job; (2) the reverse order → the assistant tool gets `draft_not_editable`; (3) the assistant attempts an update while `send_locked_at` is set → zero rows, `draft_locked`; (4) an acknowledged draft rewritten by the assistant → `lint_warnings_acknowledged=false` (from the trigger, with `updateDraft`'s own reset bypassed); (5) the assistant updates an owner-saved template → zero rows; (6) a schedule POST with no digest → 400. Each is shown to fail once by removing its control.
@@ -370,18 +436,25 @@ The `group_id` comes from the broadcast row the owner saved, never from a reques
 
 ## 5. Setup-state model (Phase 3), shared by AI and manual
 
-**Decision: setup progress is *derived* from the real records. Only preferences are stored.** If both paths had a stored "step done" flag, the two could disagree. Derived state cannot, because both paths write the same domain rows through the same domain functions. **This table is the single setup-state contract (M8); UX `21 §3` points here.** Every "done" is an **owner** event (an owner click recorded in a column), never an assistant action and never a send.
+**Decision: setup progress is *derived* from the real records. Only preferences are stored.** If both paths had a stored "step done" flag, the two could disagree. Derived state cannot, because both paths write the same domain rows through the same domain functions.
 
-| Step | `done` when (owner event) | `in_progress` when | Skippable |
-|---|---|---|---|
-| ① `recipients` ("list ready") | ∃ `import_batches.owner_ready_at IS NOT NULL` (any source, incl. `manual_one`; survives the batch's later `expired`) | ∃ batch in `uploaded…mapped` not past `staged_expires_at` | yes, via "share my signup address", **only while `IMPORT_COMMIT_ENABLED=false`** (M2) |
-| ② `groups` | ∃ non-archived group with `owner_saved_at IS NOT NULL` | ∃ assistant group with `owner_saved_at IS NULL` | yes |
-| ③ `template` | ∃ template with `owner_saved_at IS NOT NULL` (the owner's שמירה click, M8) | ∃ assistant template unsaved, or ∃ draft broadcast | yes |
-| ④ `test_email` | ∃ `test_sends.confirmed_at IS NOT NULL` (the owner's "הגיע", §4) | ∃ `test_sends` row not confirmed | yes |
+**This table is the single setup-state contract (M8, N5). UX `21 §2.3/§3` quotes it verbatim and adds only copy.** Every "done" is an **owner** event, meaning an owner click recorded in a column. An assistant action never completes a step, and neither does a send.
 
-Step ① is **not** "any non-test subscriber" (that counted unconfirmed PENDING and UNSUBSCRIBED rows) and **not** "a committed import" (impossible in production while commit is off). Where UX `21 §2.3` calls step ① non-skippable and `§2.5` adds a skip, this table decides: skippable only while commit is off.
+| Step | `done` when (owner event) | `in_progress` when | Skippable | Reverts to not-done when |
+|---|---|---|---|---|
+| ① `recipients` ("הרשימה מוכנה") | ∃ batch with `owner_ready_at IS NOT NULL` **and** `status ∈ {ready, committing, committed, halted}` (any source, incl. `manual_one`) | ∃ batch in `uploaded…mapped` with `staged_expires_at > now` | **yes, always**, via "share my signup address" (an owner who collects sign-ups only by email has no list to import) | the only qualifying batch expires (the 30-day held-list purge). The step then shows `פג תוקף` and is re-opened (N6) |
+| ② `groups` | ∃ non-archived group with `owner_saved_at IS NOT NULL` (an unsaved assistant proposal does **not** count) | ∃ non-archived assistant group with `owner_saved_at IS NULL` | yes | the last owner-saved group is archived |
+| ③ `template` | ∃ template with `owner_saved_at IS NOT NULL` (the owner's שמירה) | ∃ unsaved assistant template, or ∃ draft broadcast | yes | — (templates are not deleted by the system) |
+| ④ `test_email` | ∃ `test_sends.confirmed_at IS NOT NULL` (the owner's "הגיע") | ∃ `test_sends` row with `confirmed_at IS NULL` | yes | — |
 
-Read path: view `v_setup_state` (security_invoker, migration 0330) returns one row per step with `status enum(todo,in_progress,done,skipped)`; `domain/setup/state.ts` is a pure function over it. Both the owner route and the assistant (§6.5) read the same view; the assistant's column grants (§6.4) cover exactly the columns it references.
+A skipped step shows as `skipped` until its `done` condition becomes true; then it shows `done`. "Setup complete" means every step is `done` or `skipped`.
+
+**Where the computation happens (N5, one-clock rule).** `v_setup_state` (security_invoker, migration 0330) returns **raw facts only**: per step, the timestamps and ids the table reads (`owner_ready_at`, `status`, `staged_expires_at`, `owner_saved_at`, `archived_at`, `confirmed_at`, and an `ever_done_recipients` flag so `פג תוקף` can be told apart from "never started"). It holds no `now()` and no config. `domain/setup/state.ts#deriveSetupState(facts, {now, skippedSteps})` is a **pure** function that applies the table, taking `now` from the injected `Clock`. The owner route and the assistant's `get_setup_state` both call it.
+
+Tests:
+- a unit test per row and per column of the table, with a fixed clock;
+- the Phase 3 e2e walks each row: start manual, switch to assistant, nothing lost;
+- the ready-TTL purge test asserts that step ① goes from `done` to `פג תוקף` and that the owner notice was raised (N6).
 
 Stored (`setup_progress`, migration 0330): `tenant_id PK, last_mode enum('assistant','manual'), skipped_steps step[], dismissed_at`. `GET /api/setup` returns the derived steps + the stored preferences, and both the chat and the manual screens render from it. **No lost progress** follows: an import staged in chat appears on the manual Import screen (it is just an `import_batches` row) and vice versa. Drafts and templates are rows. The conversation holds no state the app needs. New tenant → `last_mode='assistant'` if the assistant is effectively enabled (§6.8), else `manual`.
 
@@ -416,7 +489,7 @@ turn: NO transaction spans an LLM call. Each step is its own short withAssistant
 
 ### 6.3 Server-side PII gate on chat input (`piiGate.ts`, pure, deterministic)
 
-- **Detectors:** RFC-ish addresses (also after mark-stripping, full-width `＠`, spaced `@`, and the common obfuscations `at/dot`, `שטרודל/נקודה`), phone numbers in Israeli formats (`0[2-9]X…`, `05X-XXXXXXX`, `+972/00972…`, 9–10 digits with any separators) plus a generic `+CC` international form, and (M11, advisor Q2) **Israeli ID numbers** (5–9 digits zero-padded to 9 that pass the ת"ז check digit) and **payment card numbers** (13–19 digits, any separators, passing Luhn). **The detectors are tuned to over-capture.** A false positive costs the owner a placeholder; a false negative costs INV-AI-2. ID and card hits are replaced by `⟦מספר מזהה⟧` / `⟦מספר כרטיס⟧` and are **never** staged as import rows (they are not contact data): the text is simply removed. One detector module (`piiDetect.ts`) is shared by `piiGate`, `piiTokens` and `egressGuard`, so the three cannot disagree.
+- **Detectors:** RFC-ish addresses (also after mark-stripping, full-width `＠`, spaced `@`, and the common obfuscations `at/dot`, `שטרודל/נקודה`), phone numbers in Israeli formats (`0[2-9]X…`, `05X-XXXXXXX`, `+972/00972…`, 9–10 digits with any separators) plus a generic `+CC` international form, and (M11, advisor Q2) **Israeli ID numbers** (a standalone run of **8–9 digits**, not part of a longer number, not preceded by `₪`/`$` and not followed by a currency word, that passes the ת"ז check digit; N20 narrowed this from 5–9 digits, which matched ~10% of all prices and postal codes) and **payment card numbers** (13–19 digits, any separators, passing Luhn). **The detectors are tuned to over-capture.** A false positive costs the owner a placeholder; a false negative costs INV-AI-2. **The false-positive rate is measured, not assumed (N20):** the Phase 6 golden set includes prices, order numbers, postal codes and dates, and the eval reports the detector hit rate on them. The founder accepts or tunes the rate there. ID and card hits are replaced by `⟦מספר מזהה⟧` / `⟦מספר כרטיס⟧` and are **never** staged as import rows (they are not contact data): the text is simply removed. One detector module (`piiDetect.ts`) is shared by `piiGate`, `piiTokens` and `egressGuard`, so the three cannot disagree.
 - **Line-level diversion:** any *line* containing a hit is removed **whole** (so "משה כהן, moshe@x.co.il" takes the name with it). If ≥ 2 diverted lines are separated only by non-hit lines that look like list rows (contain `,`/`;`/tab or ≤ 40 chars), the whole block is diverted.
 - Diverted lines go to `domain/import` as a `chat_paste` batch: the same decode, normalise, classify and review path, staged and **uncommitted**. The gated text gets `[התקבלו 3 כתובות — מוצגות בטבלה לבדיקה]`. The tool loop then shows the review card (§6.7).
 - The **raw, pre-gate text is never persisted, logged or sent anywhere** except the staged rows. The chat route is on the logger's body-redaction list, and an arch test asserts the route never logs `body`.
@@ -426,7 +499,7 @@ turn: NO transaction spans an LLM call. Each step is its own short withAssistant
 
 `OwnerAuthoredText` (drafts, templates, owner/assistant group and template names) routinely contains the owner's own phone, and sometimes an address the owner typed in the composer. Without this step it would be persisted in `assistant_messages` and then trip `egressGuard` on every later request, bricking the conversation and blocking `get_draft` on most real drafts.
 
-- **Tokenise at the tool boundary.** `piiTokens.tokenise(text)` replaces each detector hit with a stable placeholder numbered by first appearance within that text: `⟦טלפון 1⟧`, `⟦כתובת 1⟧`, `⟦מספר מזהה 1⟧`, `⟦מספר כרטיס 1⟧`. This runs inside `registry.run`, **before** the result is validated, persisted as `tool_result`, or serialised. The token map is **not stored anywhere**.
+- **Tokenise at the tool boundary.** `piiTokens.tokenise({subject, body})` replaces each detector hit with a stable placeholder. It uses **one map across both fields** of the same object (subject first, then body), numbered by first appearance. Equal values get the same token, so a token the model moves from the body to the subject restores to the right value (N16): `⟦טלפון 1⟧`, `⟦כתובת 1⟧`, `⟦מספר מזהה 1⟧`, `⟦מספר כרטיס 1⟧`. This runs inside `registry.run`, **before** the result is validated, persisted as `tool_result`, or serialised. The token map is **not stored anywhere**.
 - **Restore on write-back by re-deriving the map.** `update_draft` / `update_template` take `based_on_version` (the `content_version` the model read). The tool re-reads the stored text at that version, re-tokenises it (deterministic, so the same map), and substitutes tokens in the model's new text. Refusals (the draft is unchanged and the card shows it): version moved → `draft_changed`; a token not in the map → `placeholder_unknown`; a token dropped or duplicated → `placeholder_mismatch` (the model says "פרטי קשר משנים רק בעורך"). New text the model writes with **no** tokens flows model → app as today.
 - `egressGuard` stays as the final tripwire over the serialised request (any hit outside a `⟦…⟧` placeholder blocks the call).
 - **Test:** after the full canary flow (§7), scan every `assistant_*` row with `piiDetect` → zero hits; a round-trip test (draft with phone + address → tokenised → model edits around the tokens → restored text equals the original contact details byte-for-byte); the three refusal cases.
@@ -443,11 +516,12 @@ turn: NO transaction spans an LLM call. Each step is its own short withAssistant
 | `subscribers` | `SELECT (tenant_id, status, is_test)`. **No `id`, `email`, `display_name`, tokens.** | — | `get_list_summary` |
 | `import_batches` | `SELECT (id, tenant_id, source, status, error_code, row_count, counts, owner_ready_at, staged_expires_at, ready_expires_at, created_at)`. No `mapping`, `consent_note`, `attestation_text`. | — | `get_import_status`, `show_card`, `v_setup_state` |
 | `broadcasts` | `SELECT (id, tenant_id, status, is_self_test, subject, body_text, has_body_html, content_version, send_locked_at, lint_status, lint_findings, started_at, completed_at, recipient_count, created_at)`. `INSERT (tenant_id, subject, body_text, from_template_id)`. `UPDATE (subject, body_text)`. **No** `body_html`, `status`, `scheduled_at`, `audience_*`, `lint_warnings_acknowledged`, `failure_reason`. | INSERT `WITH CHECK (status='draft' AND NOT is_self_test)`; UPDATE `USING (status='draft' AND send_locked_at IS NULL AND NOT is_self_test AND NOT has_body_html)` `WITH CHECK (status='draft')`; SELECT all own-tenant rows | `get_draft`, `create_draft`, `update_draft`, `get_broadcast_report`, `show_card` |
+| `broadcast_revisions` | `INSERT (tenant_id, broadcast_id, content_version, subject, body_text, created_at)` only; **no SELECT** (N18) | — | `update_draft` (written by the `broadcasts_content_change` trigger, which runs as the invoker) |
 | `broadcast_recipients` | `SELECT (id, tenant_id, broadcast_id, status, subscriber_is_active)`. **No `email`, `subscriber_id`, `skip_reason`.** | — | `get_broadcast_report` (through `v_broadcast_stats`) |
 | `templates` | `SELECT (id, tenant_id, name, name_origin, subject, body_text, content_version, lint_status, lint_findings, created_by_actor, owner_saved_at, created_at)`. `INSERT (tenant_id, name, subject, body_text, derived_from_template_id)`. `UPDATE (name, subject, body_text)`. | UPDATE `USING (created_by_actor='assistant' AND owner_saved_at IS NULL)` | `list_templates`, `get_template`, `save_template`, `update_template`, `create_draft` (from template) |
-| `groups` | `SELECT (id, tenant_id, name_origin, assistant_visible_name, owner_saved_at, archived_at, created_at)`. **No `name`** (the generated `assistant_visible_name` is NULL for `import_value`). `INSERT (tenant_id, name)`. `UPDATE (name)`. | INSERT `WITH CHECK (name_origin='assistant' AND owner_saved_at IS NULL)`; UPDATE `USING (name_origin='assistant' AND owner_saved_at IS NULL)` | `list_groups`, `create_group`, `rename_group`, `get_list_summary` |
+| `groups` | `SELECT (id, tenant_id, name_origin, assistant_visible_name, owner_saved_at, archived_at, created_at)`. **No `name`** (the generated `assistant_visible_name` is NULL for `import_value`). `INSERT (tenant_id, name)`. **No UPDATE** (the assistant does not rename groups; UX `21 §5.2E/§6` is stricter and wins, N13). | INSERT `WITH CHECK (name_origin='assistant' AND owner_saved_at IS NULL)` | `list_groups`, `create_group`, `get_list_summary` |
 | `group_members` | `SELECT (tenant_id, group_id)` | — | `list_groups` (`count(gm.group_id)`) |
-| `test_sends` | `SELECT (id, tenant_id, requested_at, sent_at, confirmed_at)`. `INSERT (tenant_id, source_kind, source_id)`. **No `verified_address_id`.** | INSERT `WITH CHECK (requested_by='assistant')` | `send_test_to_owner`, `v_setup_state` |
+| `test_sends` | `SELECT (id, tenant_id, requested_at, sent_at, confirmed_at)`. `INSERT (tenant_id, source_kind, source_id)`. **No `verified_address_id`, no `requested_by`** (pinned by `test_sends_assistant_insert`, N10). | INSERT `WITH CHECK (requested_by='assistant' AND verified_address_id IS NULL)` | `send_test_to_owner`, `v_setup_state` |
 | `jobs` | `INSERT (kind, tenant_id, payload, idempotency_key, run_after, max_attempts)`, `SELECT (id)` (for `RETURNING`) | INSERT `WITH CHECK (kind='sendOwnerTest' AND payload ?& ARRAY['testSendId'] AND (SELECT count(*) FROM jsonb_object_keys(payload)) = 1)`; SELECT `USING (kind='sendOwnerTest')` → AI-4 in the database | `send_test_to_owner` |
 | `audit_log` | `INSERT (tenant_id, action, decision, actor_type, subject_type, subject_id, broadcast_id, detail, occurred_at)`. **No `actor_email`, `actor_user_id`, `subscriber_id`.** No SELECT. | `WITH CHECK (actor_type='assistant')` (enum value, migration 0340) | every tool, via `auditAssistant()` (§6.5.1 note) |
 | `setup_progress` | `SELECT (tenant_id, last_mode, skipped_steps, dismissed_at)` | — | `v_setup_state` |
@@ -459,7 +533,7 @@ turn: NO transaction spans an LLM call. Each step is its own short withAssistant
 
 **Why views + column grants, not `SECURITY DEFINER` count functions (I differ from the critic's suggested mechanism, same goal):** a definer function runs with another role's privileges and policies, so the assistant's real reach would no longer be visible in `has_column_privilege('swenlly_assistant', …)`. The snapshot test below is the boundary's proof; keeping every capability expressed as a grant to the role itself is what makes that proof complete. Where a column must be hidden while a derived value is shown, a **generated column** carries the derived value and only it is granted (`groups.assistant_visible_name`, `broadcasts.has_body_html`).
 
-**Triggers that pin assistant writes** (they apply to every role, so no `current_user` branching is needed except where noted): `broadcasts_content_change` (§4.1) resets the review state on any content change; `broadcasts_assistant_insert` and `templates_assistant_insert`/`groups_assistant_insert` (BEFORE INSERT, `WHEN current_user = 'swenlly_assistant'`) force `ai_assisted=true` / `created_by_actor='assistant'` / `name_origin='assistant'`, `owner_saved_at=NULL`, `lint_status='unchecked'`. A pinned column is set by the trigger, so the role needs no grant on it.
+**Triggers that pin assistant writes** (they apply to every role, so no `current_user` branching is needed except where noted): `broadcasts_content_change` (§4.1) resets the review state on any content change; `broadcasts_assistant_insert` `templates_assistant_insert`, `groups_assistant_insert` and `test_sends_assistant_insert` (BEFORE INSERT, `WHEN current_user = 'swenlly_assistant'`) force `ai_assisted=true` / `created_by_actor='assistant'` / `name_origin='assistant'`, `owner_saved_at=NULL`, `lint_status='unchecked'` / `requested_by='assistant'`. `templates_content_change` (BEFORE UPDATE, every role, N11) mirrors `broadcasts_content_change`: any change to `name, subject, body_text` bumps `content_version` and resets `lint_status='unchecked'`, `lint_findings='[]'`. Without it `update_template`'s `based_on_version` check and the M3 restore would be inert. A test asserts both version bumps. A pinned column is set by the trigger, so the role needs no grant on it.
 
 **Privilege snapshot test (B3 + M5): `test/arch/assistant-privileges.snapshot.test.ts`.** Against a migrated database with `roles.sql` and `rls.sql` applied, it builds one sorted text listing of:
 1. every `(table|view, column, privilege)` where `has_column_privilege('swenlly_assistant', …)` is true, for `SELECT, INSERT, UPDATE, REFERENCES` over every non-dropped column of every `r/p/v/m` relation in `public`;
@@ -481,7 +555,7 @@ It compares the listing with the checked-in `db/roles/swenlly_assistant.privileg
 - An arch test fails the build if an `owner_commit` route has no row.
 - **Negative control (M5):** the same table re-run on `withTenant` (the app role) must not merely "succeed": each row carries a `stateProbe` (a query) and the test asserts the **intended state change happened** (e.g. the broadcast is `scheduled` and a `send_broadcast` job exists). A row mapped to a no-op or the wrong function therefore fails.
 - **Capability tags cannot be self-serving (M5):** an arch test fails if any `POST/PATCH/PUT/DELETE` route is tagged `read`, and if any route tagged `prepare` writes a table outside the assistant's own prepare set (checked by running each `prepare` route's handler in a test tx and diffing `pg_stat_xact_user_tables` writes against an allow-list).
-- **Transitive import closure (B3):** `test/arch/assistant-import-closure.test.ts` walks the TypeScript module graph (compiler API, following re-exports, ignoring `import type`) from every file under `domain/assistant/**` and fails if the closure contains `db/pool.ts` as a value import, `withTenant`/`withSystem`/`withSecrets`, `domain/audit/log.ts`, `domain/tenant/resolveAddress.ts#findTenantById`, `domain/broadcast/compose.ts` (only `composePure.ts` is allowed), or any module on the owner-commit list. A direct-import rule is not enough: a domain function can open its own transaction. **Shown to fail** by a fixture file that imports `compose.ts` through a two-hop re-export.
+- **Transitive import closure (B3):** `test/arch/assistant-import-closure.test.ts` walks the TypeScript module graph (compiler API, following re-exports, ignoring `import type`) from every file under `domain/assistant/**` and fails if the closure contains `groups/commit.ts`, `groups/membership.ts`, `templates/commit.ts`, `testsend/confirm.ts`, `db/pool.ts` as a value import, `withTenant`/`withSystem`/`withSecrets`, `domain/audit/log.ts`, `domain/tenant/resolveAddress.ts#findTenantById`, `domain/broadcast/compose.ts` (only `composePure.ts` is allowed), or any module on the owner-commit list. A direct-import rule is not enough: a domain function can open its own transaction. **Shown to fail** by a fixture file that imports `compose.ts` through a two-hop re-export, and by a second fixture in which `groups/prepare.ts` imports `audit/log.ts` (N7).
 - The privilege snapshot test above is the database-level backstop for all of this.
 - Plus: the tool registry's tiers ⊆ `{read, prepare, self_test}`.
 
@@ -497,14 +571,14 @@ At runtime, `registry.run` parses each result. On failure it does **not** forwar
 |---|---|---|---|
 | `get_setup_state` | read | `steps[{step: enum, status: enum}]`, `mode` | — |
 | `get_list_summary` | read | `active, pending, unsubscribed, bounced, groups` (Counts) | — |
-| `get_import_status(import_id)` | read | PRD object: `file_valid, processing_status, recipients_extracted, invalid_count, duplicate_count` + `already_on_list_count, suppressed_count, role_count, platform_blocked_count`, `commit_available: Bool` | — |
+| `get_import_status(import_id)` | read | PRD object: `file_valid, processing_status, recipients_extracted, invalid_count, duplicate_count` + `already_on_list_count, not_invitable_count, role_count`, `commit_available: Bool` | — |
 | `list_groups` | read | `[{group_id, name: OwnerAuthoredText \| null, member_count, owner_saved: Bool}]`; `null` when `name_origin='import_value'` | — |
 | `list_templates` | read | `[{template_id, name: OwnerAuthoredText, lint_status, owner_saved: Bool}]` | — |
 | `get_draft(id)` / `get_template(id)` | read | `subject, body: OwnerAuthoredText` (tokenised), `content_version: Count`, `lint_status`, `rule_ids: enum[]`, `has_rich_body: Bool` | — |
 | `get_broadcast_report(id)` | read | delivery counts by status | — |
 | `create_draft` / `update_draft` | prepare | `draft_id, content_version, block_count, warn_count, rule_ids` (in-memory lint, §6.5.1) | `draft_preview` |
 | `save_template` / `update_template` | prepare | `template_id, content_version, block_count, warn_count, rule_ids` | `template_preview` |
-| `create_group(name)` / `rename_group(id, name)` | prepare | `group_id` | `group_proposal` |
+| `create_group(name)` | prepare | `group_id` | `group_proposal` |
 | `show_card(kind, id?)` | prepare | `{shown: true}` | `import_upload`, `import_review`, `group_assign`, `composer`, `manual_setup`, … |
 | `send_test_to_owner(source, id)` | self_test | `{queued: Bool}` | `test_sent` |
 
@@ -536,7 +610,7 @@ Derived by reading the domain functions the tools reuse (`compose.ts`, `filterLi
 | `update_draft` | `broadcasts(id, status, subject, body_text, content_version, has_body_html, send_locked_at)` + compose context | `broadcasts(subject, body_text)` `WHERE content_version = $based_on`; *`content_version`, review reset, `send_locked_at`* by `broadcasts_content_change` | `piiTokens.restore`, `applyAdvertisingLabel`, `lintBroadcast` |
 | `save_template` | compose context | `templates(tenant_id, name, subject, body_text, derived_from_template_id)`, *`created_by_actor`, `name_origin`, `owner_saved_at=NULL`, `lint_status='unchecked'`* | `lintBroadcast` + `containsOptOutInstruction` + the two new refusals + no-file-block check (all pure); refuses a `block` finding before writing |
 | `update_template` | `templates(id, subject, body_text, content_version, owner_saved_at, created_by_actor)` | `templates(name, subject, body_text)` (policy: unsaved assistant templates only) | `restore`, pure lint |
-| `create_group` / `rename_group` | `groups(id, assistant_visible_name)` | `groups(tenant_id, name)` / `groups(name)`; *`name_origin='assistant'`, `owner_saved_at=NULL`* | reserved-name check |
+| `create_group` | `groups(id, assistant_visible_name)` | `groups(tenant_id, name)`; *`name_origin='assistant'`, `owner_saved_at=NULL`* | reserved-name check (word-boundary, N17) |
 | `show_card` | `id` of the named kind (`import_batches`, `broadcasts`, `templates`, `groups`, `test_sends`) | `assistant_turn_events` | — |
 | `send_test_to_owner` | `broadcasts(id, status)` or `templates(id)`; `test_sends(tenant_id, requested_at)` (rate window, injected clock) | `test_sends(tenant_id, source_kind, source_id)`, *`requested_by='assistant'`*; `jobs(kind, tenant_id, payload{testSendId}, idempotency_key, run_after, max_attempts)` | `enqueue` (the queue's insert, column list unchanged) |
 
@@ -584,7 +658,7 @@ A tool returns `{ llm: <allow-listed result>, cards?: CardRef[] }`. `CardRef = {
 
 ### 6.11 Turn lifecycle (M9)
 
-**Table `assistant_turns`** (migration 0341): `id, tenant_id, conversation_id, status enum(running, completed, failed, cancelled), started_at, deadline_at, heartbeat_at, finished_at, cancel_requested_at, outcome_code AssistantErrorCode NULL, llm_calls int, tool_calls int, cap_daily_microusd, cap_monthly_microusd, upgrade_available bool`. **`CREATE UNIQUE INDEX one_running_turn ON assistant_turns (conversation_id) WHERE status = 'running'`.** `assistant_turn_events(id, tenant_id, turn_id, seq, kind enum(effect, card, notice, error), effect enum NULL, ref_id uuid NULL, code AssistantErrorCode NULL, at)`; effects are `draft_created, draft_updated, template_created, template_updated, group_created, group_renamed, import_staged, test_queued`.
+**Table `assistant_turns`** (migration 0341): `id, tenant_id, conversation_id, status enum(running, completed, failed, cancelled), started_at, deadline_at, heartbeat_at, finished_at, cancel_requested_at, outcome_code AssistantErrorCode NULL, llm_calls int, tool_calls int, cap_daily_microusd, cap_monthly_microusd, upgrade_available bool`. **`CREATE UNIQUE INDEX one_running_turn ON assistant_turns (conversation_id) WHERE status = 'running'`.** `assistant_turn_events(id, tenant_id, turn_id, seq, kind enum(effect, card, notice, error), effect enum NULL, ref_id uuid NULL, code AssistantErrorCode NULL, at)`; effects are `draft_created, draft_updated, template_created, template_updated, group_created, import_staged, test_queued`.
 
 **Rules:**
 1. **No transaction spans an LLM call.** The loop holds no connection while waiting on the provider. Each step is its own short `withAssistant` transaction: a checkpoint, persisting the assistant's blocks, **one transaction per tool call** (the effect, its `turn_event` and its audit row commit together or not at all), persisting the step's `tool_result` message, the finish. The assistant role's `statement_timeout` is **5 s**, and its pool is small (`DATABASE_ASSISTANT_POOL_MAX`, default 5), so a stuck assistant cannot starve the app pool (separate login, separate pool).
@@ -592,11 +666,11 @@ A tool returns `{ llm: <allow-listed result>, cards?: CardRef[] }`. `CardRef = {
 3. **Turn deadline.** `ASSISTANT_TURN_DEADLINE_MS` (90 s). `deadline_at` is written from the injected clock; an `AbortController` with a timer of the same length is passed as `signal` to every `LlmPort` call, and each SDK attempt's timeout is `min(30 s, remaining)`. The loop also checks the deadline at every checkpoint. On expiry: status `failed`, `outcome_code='deadline'`.
 4. **Cancel.** `POST /api/assistant/turns/:id/cancel` (owner session + CSRF; capability `prepare`, review `none: "stops the assistant; changes no owner data"`) sets `cancel_requested_at` and, when the turn runs in the same process, aborts its `AbortController` through an in-process registry keyed by turn id. In another process the cancel is seen at the next checkpoint (at most one LLM call later, bounded by the deadline). A tool call already inside its transaction finishes or rolls back atomically; no further step starts. Status `cancelled`.
 5. **Every write is conditional on the turn still running.** Each step's transaction starts with `SELECT status FROM assistant_turns WHERE id=$1 FOR SHARE` and aborts if it is not `running`; every terminal write is `UPDATE … SET status=$x WHERE id=$1 AND status='running'` (rowcount 0 → stop silently). Heartbeat: `heartbeat_at` is updated (injected clock) in every step transaction.
-6. **Watchdog never fails a live turn.** The poll endpoint (`GET …/turns/:id/events`, app role) runs `UPDATE assistant_turns SET status='failed', outcome_code='internal' WHERE id=$1 AND status='running' AND $now > deadline_at + ASSISTANT_WATCHDOG_GRACE_MS AND heartbeat_at < $now - grace` with `$now` from the injected clock. A live turn aborts itself at `deadline_at` and finishes within the grace (30 s), so the watchdog can only match a turn whose process died. It needs the row lock that a running step holds `FOR SHARE`, so it can never flip a turn mid-step; and rule 5 makes the late loop write nothing after the flip.
+6. **Watchdog never fails a live turn, and nothing waits for a poll to reclaim a dead one (N9).** The same predicate runs in three places, all app role, lazily on the next request: the poll endpoint (`GET …/turns/:id/events`); `POST /api/assistant/messages` (for the conversation's running turn, **before** inserting the new one); and `GET /api/assistant/conversation`. A `409 turn_in_progress` returns the running `turnId`, so a second tab can poll it. The predicate is `UPDATE assistant_turns SET status='failed', outcome_code='internal' WHERE id=$1 AND status='running' AND $now > deadline_at + ASSISTANT_WATCHDOG_GRACE_MS AND heartbeat_at < $now - grace` with `$now` from the injected clock. A live turn aborts itself at `deadline_at` and finishes within the grace (30 s), so the watchdog can only match a turn whose process died. It needs the row lock that a running step holds `FOR SHARE`, so it can never flip a turn mid-step; and rule 5 makes the late loop write nothing after the flip.
 7. **History stays well-formed after any interruption.** When the messages array is rebuilt, an assistant `tool_use` with no persisted `tool_result` (process died, cancel, deadline) gets a synthetic `{error_code: 'interrupted'}` result with `is_error: true`. Deterministic, so caching is unaffected.
 8. **Honest stop and error copy.** The final notice is **built from the turn's `effect` events**, never a fixed sentence. Examples: no effects → "לא בוצעה שום פעולה"; one draft → "הוכנה טיוטה אחת. שום דבר לא נשלח"; `test_queued` → "נשלח אליכם מייל בדיקה" (true, and must be said). "שום דבר לא נשלח לנמענים" is always true by construction (no owner-commit is reachable from the role), so it may always be stated; "לא בוצעה שום פעולה" only when the effect list is empty. UX owns the Hebrew; the data contract is `{effects: [{effect, ref_id}], outcome_code}`.
 
-**Tests (`test/acceptance/M9.turn-lifecycle.test.ts`, with `fakeLlm` and a controllable clock):** concurrent POSTs → exactly one 202 and one 409, history well-formed; a fake LLM that hangs → `deadline` at 90 s with no DB connection held during the hang (asserted from `pg_stat_activity` for the assistant login); cancel during a hanging LLM call → `cancelled`, no later writes; cancel between two tool calls → the first effect persisted, the second never run, notice lists exactly the first; watchdog run at `deadline + grace − 1 ms` → no change, at `+ grace + 1 ms` on a turn whose loop was killed → `failed`; a loop that resumes after the watchdog flip → zero further rows.
+**Tests (`test/acceptance/M9.turn-lifecycle.test.ts`, with `fakeLlm` and a controllable clock):** concurrent POSTs → exactly one 202 and one 409, history well-formed; a fake LLM that hangs → `deadline` at 90 s with no DB connection held during the hang (asserted from `pg_stat_activity` for the assistant login); cancel during a hanging LLM call → `cancelled`, no later writes; cancel between two tool calls → the first effect persisted, the second never run, notice lists exactly the first; watchdog run at `deadline + grace − 1 ms` → no change, at `+ grace + 1 ms` on a turn whose loop was killed → `failed`; a loop that resumes after the watchdog flip → zero further rows; **N9:** kill the loop, stop polling, advance past deadline + grace, then a new `POST /messages` succeeds (the orphan is reclaimed by that request), and a 409 while a turn is live carries its `turnId`.
 
 ---
 
@@ -650,9 +724,10 @@ IMPORT_COMMIT_ENABLED                bool; default false when NODE_ENV=productio
 IMPORT_XLSX_ENABLED                  bool(false) until Phase 1b passes AppSec
 IMPORT_MAX_BYTES_CSV / _XLSX, IMPORT_MAX_ROWS, IMPORT_STAGED_TTL_HOURS (72), IMPORT_READY_TTL_DAYS (30)
 IMPORT_INVITES_PER_TENANT_PER_DAY (200), IMPORT_FIRST_WAVE_MAX (100), IMPORT_FIRST_WAVE_PCT (10), IMPORT_WAVE_HOLD_HOURS (24)
-IMPORT_BREAKER_BOUNCE_PCT (3), IMPORT_BREAKER_OBJECTION_PCT (0.3), IMPORT_LOW_CONFIRM_FLAG_PCT (20)
+IMPORT_BREAKER_BOUNCE_PCT (3), IMPORT_BREAKER_BOUNCE_MIN_SENT (30), IMPORT_BREAKER_OBJECTION_PCT (0.3),
+IMPORT_BREAKER_OBJECTION_MIN_EVENTS (3), IMPORT_LOW_CONFIRM_FLAG_PCT (20)
 CONTACT_HMAC_KEYS (JSON {keyId: key}), CONTACT_HMAC_CURRENT_KEY_ID   required in every env (tombstones exist from Phase 1a)
-TEST_SENDS_PER_HOUR (5), TEST_SENDS_PER_DAY (20)
+TEST_SENDS_PER_HOUR (5), TEST_SENDS_PER_DAY (10)
 GROUP_RESERVED_PREFIXES              config list (§3.1)
 ```
 
@@ -664,6 +739,7 @@ Cross-field checks: `ASSISTANT_ENABLED && PROVIDER_LLM=fake` on a live deploymen
 
 | # | Contents |
 |---|---|
+| 0305 | `ALTER TYPE suppression_reason ADD VALUE 'not_requested'`; `ADD VALUE 'import_declined'` (alone, like 0340: `ADD VALUE` cannot be used in the transaction that adds it; N12). `audit_log.action` is `text`, so the new audit actions need no migration, only the `AuditAction` union — **1a** |
 | 0310 | `import_batches` (incl. `ready`/`halted` states, attestation and breaker-counter columns, §2.6), `import_rows`, enums (source, status, row class incl. `platform_blocked`, consent basis `paper_form/existing_customers/event_signup/other`, error code, halt reason) — **Phase 1a** |
 | 0311 | `consent_records.request_kind` + attestation columns (`import_batch_id`, `attested_by_user_id`, `consent_basis`, `attestation_version`); the one-disjunct change to `confirmed_has_evidence` and the new `owner_attestation_shape` CHECK (§2.7.2, M10); `v_consent_proof` appends `request_kind, consent_basis, import_batch_id` — **1a** |
 | 0312 | `contact_attempts` (HMAC tombstone with `key_id`), `import_invite_blocklist` (GLOBAL, `key_id`) + `record_import_objection()` / `is_import_blocked()` (§2.9) — **1a** |
@@ -765,3 +841,30 @@ The `fetch` option on the pinned `@anthropic-ai/sdk` version (fallback: undici `
 | Minor 11, 12 | Register review of all fixed copy before the Phase 5 design gate; F7 instrumentation in Phase 5 | `43` |
 
 **Where I differ from the critic's suggested mechanism (same goal):** B3 suggested `SECURITY DEFINER` count functions; I use security_invoker views, column grants and generated columns instead, because a definer function hides the role's real reach from the privilege snapshot that proves the boundary (§6.4). B4's "refuse while `send_intent_at` is within N minutes" is replaced by a lock with no SQL time comparison (one-clock rule); the digest is the real control. B1: the advisor's combined 0.3% rule subsumes `24`'s 2% "לא ביקשתי" threshold, and the advisor's 500/day is looser than the kept 200/day (§2.7).
+
+### Fix round 2 changelog (`docs/review/61`, decisions `24 §Design-gate fix round 2`)
+
+| Finding | What changed | Section(s) |
+|---|---|---|
+| **N1** "הסר" reached `handleUnsubscribe` and mailed an ack | Verified in `classify.ts:44` and `unsubscribe.ts:183–188`. The import branch moved to the **top of `dispatch()`**, which covers `processInbound` and `release.ts`: any confirm, unsubscribe or subscribe intent that resolves to an imported PENDING person goes to `handleImportReply`, with zero mail. Fail-closed interlock in `enqueueMail`. The corrected table (inbound "הסר" = unsubscribe + ack, not a clarification). Full-pipeline acceptance test asserting on the queue (10 rows + regression) | §2.9 |
+| **N2** three halt rules | One table: objections (`not_requested + declined + complaints`) `≥ 3 AND > 0.3%`, hard bounce `> 3%` from 30 sent; supersedes the follow-up row; the loosening and tightening against the advisor are stated; boundary tests; config keys | §2.7, §8 |
+| **N3** verbal option in the legacy dialog | `11 §2.2` gets a superseded-by note: four bases, no verbal option, `import_invite` on commit | `11 §2.2`, §11 A |
+| **N4** quarantined objections lost | Asymmetric release: a released objection or unsubscribe suppresses for the tenant and counts; it never touches the platform list and never confirms | §2.7.2, §2.9 |
+| **N5** setup-state drift | One table with a skip column and a revert column; ② = owner-saved group; ④ skippable; ① always skippable via the signup address (UX's rule adopted); the view returns raw facts; `deriveSetupState` is pure with the injected clock | §5, §2.7.1 |
+| **N6** held list | Every held screen states `ready_expires_at`; purge raises a notice; step ① reverts to `פג תוקף` | §2.6, §5 |
+| **N7** closure test vs allowed imports | `groups/prepare`, `templates/prepare`, `testsend/request` split from the owner-commit files; closure fixtures | §1, §6.4 |
+| **N8** `review: none` contradiction | Checked-in allow-list of `none` routes with justifications | §4.1 |
+| **N9** orphaned turn | Watchdog predicate also runs in `POST /messages` and the conversation GET; the 409 carries `turnId` | §6.11 |
+| N10 | `test_sends_assistant_insert` pins `requested_by` | §6.4 |
+| N11 | `templates_content_change` trigger | §6.4 |
+| N12 | Migration 0305 adds the two suppression reasons | §9 |
+| N13 | Assistant group rename dropped (tool, grant, effect) | §6.4, §6.5, §6.5.1, §6.11 |
+| N14 | Test sends 10 per day | §4, §8 |
+| N15 | `suppressed` / `previously_invited` / `platform_blocked` merged into one neutral owner-visible class; residual accepted | §2.4, §6.5 |
+| N16 | One placeholder map across subject + body | §6.3.1 |
+| N17 | Reserved words matched as whole words; reserved import values resolved at review | §3.1 |
+| N18 | `broadcast_revisions` plus a review-bound revert route | §4.1, §6.4 |
+| N19 | Operator alerts while a ready list waits on trial approval | §2.8 |
+| N20 | ID detector narrowed to 8–9 standalone digits; false-positive rate measured in Phase 6 | §6.3 |
+| M10 note | Founder acknowledgement gates flipping `IMPORT_COMMIT_ENABLED`, not the build | §2.7.2 |
+| M6 drift | Arch counts owner-saved groups for `audience_unchosen`; UX `21 §8.5` should say the same | §3.1 (no change) |

@@ -1,0 +1,57 @@
+/**
+ * apps/api/src/domain/setup/service.ts — reading the setup state and storing the owner's skip choices
+ * (FT-2 Phase 3, doc 20 section 5). Every call runs on the caller's tenant transaction.
+ *
+ * ONE CLOCK: `at` (the injected clock) stamps the skip row and the audit row, and is the `now` the pure
+ * derivation compares against. No `now()` in SQL.
+ */
+import type { Tx } from '../../db/pool.ts';
+import { audit } from '../audit/log.ts';
+import { deriveSetupState, isSetupStep, type SetupFacts, type SetupState, type SetupStep } from './state.ts';
+
+type FactsRow = {
+  recipients_done_count: number; recipients_expired_count: number;
+  recipients_staged_expires_at: Date | null; recipients_ready_expires_at: Date | null;
+  groups_done_count: number; groups_pending_count: number;
+  templates_done_count: number; templates_pending_count: number; drafts_count: number;
+  test_done_count: number; test_pending_count: number;
+};
+
+const toFacts = (r: FactsRow): SetupFacts => ({
+  recipientsDoneCount: r.recipients_done_count, recipientsExpiredCount: r.recipients_expired_count,
+  recipientsStagedExpiresAt: r.recipients_staged_expires_at, recipientsReadyExpiresAt: r.recipients_ready_expires_at,
+  groupsDoneCount: r.groups_done_count, groupsPendingCount: r.groups_pending_count,
+  templatesDoneCount: r.templates_done_count, templatesPendingCount: r.templates_pending_count, draftsCount: r.drafts_count,
+  testDoneCount: r.test_done_count, testPendingCount: r.test_pending_count,
+});
+
+/** The one read model: the owner's manual screens and the assistant's read tool both come here. */
+export async function getSetupState(tx: Tx, tenantId: string, at: Date): Promise<SetupState> {
+  const facts = await tx.query<FactsRow>(`SELECT * FROM v_setup_state WHERE tenant_id = $1`, [tenantId]);
+  const row = facts.rows[0];
+  if (!row) throw new Error('setup state: the tenant is not visible to this transaction');
+  const skips = await tx.query<{ step: string }>(`SELECT step FROM setup_step_skips WHERE tenant_id = $1`, [tenantId]);
+  return deriveSetupState(toFacts(row), { now: at, skippedSteps: skips.rows.map((s) => s.step).filter(isSetupStep) });
+}
+
+/** Store the owner's choice to skip. Idempotent: a second skip keeps the first row and writes no second audit row. */
+export async function skipStep(tx: Tx, input: { tenantId: string; userId: string; step: SetupStep; at: Date }): Promise<SetupState> {
+  const ins = await tx.query(
+    `INSERT INTO setup_step_skips (tenant_id, step, skipped_at, skipped_by_user_id) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (tenant_id, step) DO NOTHING`, [input.tenantId, input.step, input.at, input.userId]);
+  if ((ins.rowCount ?? 0) > 0) {
+    await audit(tx, { tenantId: input.tenantId, action: 'setup.step_skipped', decision: 'accepted', actorType: 'user',
+      actorUserId: input.userId, subjectType: 'setup_step', at: input.at, detail: { step: input.step } });
+  }
+  return getSetupState(tx, input.tenantId, input.at);
+}
+
+/** Take the choice back. Idempotent. */
+export async function unskipStep(tx: Tx, input: { tenantId: string; userId: string; step: SetupStep; at: Date }): Promise<SetupState> {
+  const del = await tx.query(`DELETE FROM setup_step_skips WHERE tenant_id = $1 AND step = $2`, [input.tenantId, input.step]);
+  if ((del.rowCount ?? 0) > 0) {
+    await audit(tx, { tenantId: input.tenantId, action: 'setup.step_unskipped', decision: 'accepted', actorType: 'user',
+      actorUserId: input.userId, subjectType: 'setup_step', at: input.at, detail: { step: input.step } });
+  }
+  return getSetupState(tx, input.tenantId, input.at);
+}

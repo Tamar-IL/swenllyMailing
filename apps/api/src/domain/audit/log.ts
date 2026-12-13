@@ -166,7 +166,9 @@ export type AuditAction =
   | 'template.created' | 'template.updated' | 'template.saved' | 'template.deleted'
   | 'template.refused' | 'template.used'
   | 'broadcast.send_locked' | 'broadcast.send_unlocked' | 'broadcast.acknowledged'
-  | 'testsend.queued' | 'testsend.refused' | 'testsend.sent' | 'testsend.failed' | 'testsend.confirmed';
+  | 'testsend.queued' | 'testsend.refused' | 'testsend.sent' | 'testsend.failed' | 'testsend.confirmed'
+  // FT-2 Phase 3: the owner chose to skip a setup step, or took the choice back. Step name only.
+  | 'setup.step_skipped' | 'setup.step_unskipped';
 
 export type AuditDecision = 'granted' | 'denied' | 'quarantined' | 'dropped' | 'accepted' | 'noop';
 

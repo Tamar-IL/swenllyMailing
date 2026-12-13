@@ -15,7 +15,7 @@ import { boundaryOf, parseMultipart } from '../../lib/multipart.ts';
 import { CONSENT_BASES, ATTESTATION_TEXT_HE, ATTESTATION_VERSION } from '../../domain/import/attestation.ts';
 import {
   ImportError, batchView, batchViewFull, cancelBatch, createFromBytes, groupPanel, listOpenBatches, listRows, loadBatch, manualAdd,
-  manualPreview, markReady, overrideEncoding, saveMapping, setRowExcluded, setSkippedGroups, startCommit,
+  manualPreview, markReady, overrideEncoding, saveMapping, setRowExcluded, setSkippedGroups, startCommit, uploadWithBlobCleanup,
 } from '../../domain/import/service.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -66,9 +66,9 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
       try { file = parseMultipart(raw, boundary, { maxFields: 5, maxFiles: 1 }).files[0]; }
       catch (err) { throw badRequest(err instanceof Error ? err.message : 'could not read the upload'); }
       if (!file) throw badRequest('the upload carried no file');
-      return guarded(() => ctx.tenant(async (tx) => batchView(
+      return guarded(() => uploadWithBlobCleanup((fn) => ctx.tenant(fn), ctx.deps.imports, async (tx, onBlob) => batchView(
         await createFromBytes(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id,
-          source: 'file_csv', filename: file.filename, bytes: file.content }), ctx.deps.imports)));
+          source: 'file_csv', filename: file.filename, bytes: file.content }, onBlob), ctx.deps.imports)));
     },
   },
   {
@@ -77,9 +77,9 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
       const text = ctx.body['text'];
       if (typeof text !== 'string' || text.trim() === '') throw badRequest('text is required');
       const source = ctx.body['source'] === 'chat_paste' ? 'chat_paste' : 'paste_card';
-      return guarded(() => ctx.tenant(async (tx) => batchView(
+      return guarded(() => uploadWithBlobCleanup((fn) => ctx.tenant(fn), ctx.deps.imports, async (tx, onBlob) => batchView(
         await createFromBytes(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id,
-          source, filename: null, bytes: Buffer.from(text, 'utf8') }), ctx.deps.imports)));
+          source, filename: null, bytes: Buffer.from(text, 'utf8') }, onBlob), ctx.deps.imports)));
     },
   },
   {

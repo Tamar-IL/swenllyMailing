@@ -147,6 +147,7 @@ export function safeFilename(raw: string | null): string | null {
 export async function createFromBytes(
   tx: Tx, deps: ImportDeps,
   input: { tenantId: string; userId: string; source: 'file_csv' | 'paste_card' | 'chat_paste'; filename: string | null; bytes: Buffer },
+  onBlob?: (key: string) => void,
 ): Promise<BatchRow> {
   const now = deps.clock.now();
   const { cfg } = deps;
@@ -188,6 +189,7 @@ export async function createFromBytes(
   const id = r.rows[0]!.id;
   // Scoped to tenant and batch: this copy is ours alone and ours alone to delete (AppSec H-1).
   const ref = await deps.blobStore.put(input.bytes, { scope: `${input.tenantId}/${id}` });
+  onBlob?.(ref.key);
   try {
     await deps.queue.enqueue(tx, { kind: 'import_parse', tenantId: input.tenantId, payload: { batchId: id, blobKey: ref.key }, idempotencyKey: `import-parse:${id}` });
     await audit(tx, { tenantId: input.tenantId, action: 'import.uploaded', decision: 'accepted', actorType: 'user',
@@ -197,21 +199,47 @@ export async function createFromBytes(
 }
 
 /**
+ * Runs an upload so its blob cannot outlive a failed OUTER commit (Critic 71): `createFromBytes` cleans up its own failures,
+ * but the transaction commits after it returns, and a commit that fails (deferred constraint, connection lost) would
+ * otherwise leave bytes with no batch. The delete is idempotent and best-effort; a process that dies between the write and
+ * the commit is the one window left, and it holds only a tenant-scoped, unreferenced copy (no sweep: the port cannot list).
+ */
+export async function uploadWithBlobCleanup<T>(
+  run: (fn: (tx: Tx) => Promise<T>) => Promise<T>, deps: ImportDeps, make: (tx: Tx, onBlob: (key: string) => void) => Promise<T>,
+): Promise<T> {
+  let key: string | null = null;
+  try { return await run((tx) => make(tx, (k) => { key = k; })); }
+  catch (err) { await discardBlob(deps, key); throw err; }
+}
+
+/**
  * Pasted text -> a two-column CSV (`email,name`). Lines are read as lines: one address per line,
  * or several separated by commas/semicolons/tabs, or "name, address" where the part without an @
  * is the name of the one address on that line.
  */
-export function pasteToCsv(text: string): string {
+export function pasteToCsv(text: string): string { return pastePlan(text).csv; }
+
+/**
+ * The CSV plus, for each of its data rows, the row number the owner sees: pasted text is numbered as pasted, so a blank
+ * line takes a number too (Critic 71) and "row 5" is the fifth thing the owner typed. A line that holds several
+ * addresses takes one number per address, in order.
+ */
+export function pastePlan(text: string): { csv: string; rowNos: number[] } {
   const q = (v: string) => `"${v.replace(/"/g, '""')}"`;
   const out: string[] = [];
-  for (const line of text.split(/[\r\n]+/)) {
+  const rowNos: number[] = [];
+  let n = 0;
+  const lines = text.split(/\r\n|\r|\n/);
+  if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();        // the newline that ends the text is not a line
+  for (const line of lines) {
     const parts = line.split(/[,;\t]+/).map((t) => t.trim()).filter((t) => t !== '');
+    if (parts.length === 0) { n += 1; continue; }                              // a blank line: counted, not a row
     const addrs = parts.filter((p) => p.includes('@'));
     const others = parts.filter((p) => !p.includes('@'));
-    if (addrs.length === 1 && others.length > 0) out.push(`${q(addrs[0]!)},${q(others.join(' '))}`);
-    else for (const p of parts) out.push(`${q(p)},`);
+    if (addrs.length === 1 && others.length > 0) { out.push(`${q(addrs[0]!)},${q(others.join(' '))}`); rowNos.push(++n); }
+    else for (const p of parts) { out.push(`${q(p)},`); rowNos.push(++n); }
   }
-  return `email,name\n${out.join('\n')}\n`;
+  return { csv: `email,name\n${out.join('\n')}\n`, rowNos };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -246,6 +274,7 @@ export async function parseBatchJob(db: Db, deps: ImportDeps, p: { tenantId: str
   };
   // Whatever happens below, the batch ends in a terminal state with a FIXED code; raw error text
   // (which can echo cell values) is never stored or audited.
+  let pasteNos: number[] = [];                                  // pasted text: the number the owner sees for each row
   try {
     let bytes: Buffer;
     try { bytes = await deps.blobStore.get({ key: p.blobKey }); }
@@ -270,7 +299,8 @@ export async function parseBatchJob(db: Db, deps: ImportDeps, p: { tenantId: str
         const decoded = decodeBytes(bytes);
         encoding = decoded.encoding;
         decodeExact = claimed.source === 'file_csv' ? decoded.exact : null;
-        const text = claimed.source === 'file_csv' ? decoded.text : pasteToCsv(decoded.text);
+        let text = decoded.text;
+        if (claimed.source !== 'file_csv') { const plan = pastePlan(decoded.text); text = plan.csv; pasteNos = plan.rowNos; }
         table = await parseCsvIsolated(text, limits, deps.cfg.parseTimeoutMs);
       }
     } catch (err) {
@@ -283,8 +313,8 @@ export async function parseBatchJob(db: Db, deps: ImportDeps, p: { tenantId: str
 
     await db.withTenant(p.tenantId, async (tx) => {
       await tx.query(`DELETE FROM import_rows WHERE tenant_id = $1 AND batch_id = $2`, [p.tenantId, p.batchId]);
-      // A file's rows keep the spreadsheet's own numbers (blank lines counted); pasted text has no file, so 1..n.
-      const rowNos = claimed.source === 'file_csv' || claimed.source === 'file_xlsx' ? table.rowNumbers : table.rows.map((_, k) => k + 1);
+      // A file's rows keep the spreadsheet's own numbers (blank lines counted); pasted text is numbered as pasted (blank lines counted too).
+      const rowNos = claimed.source === 'file_csv' || claimed.source === 'file_xlsx' ? table.rowNumbers : table.rowNumbers.map((ln) => pasteNos[ln - 2] ?? ln);
       for (let i = 0; i < table.rows.length; i += 500) {
         const chunk = table.rows.slice(i, i + 500);
         await tx.query(
@@ -356,8 +386,8 @@ export async function saveMapping(
         WHERE r.tenant_id = $1 AND r.batch_id = $2 AND r.row_no = u.row_no`,
       [input.tenantId, input.batchId, page.rows.map((r) => r.row_no), mapped.map((m) => m.email), mapped.map((m) => m.name), mapped.map((m) => m.group)]);
   }
-  // An exclusion survives a remap only while its address is still in the batch.
-  await tx.query(`UPDATE import_batches SET excluded_emails = COALESCE((SELECT array_agg(DISTINCT r.email::text) FROM import_rows r WHERE r.tenant_id = $1 AND r.batch_id = $2 AND r.email::text = ANY(import_batches.excluded_emails)), '{}') WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.batchId]);
+  // M-2 (Critic 71): the excluded set is never trimmed here. An address the owner took out stays out for the life of the
+  // batch, even while the mapping points elsewhere and when it comes back (an exclusion may only get stricter, never lapse).
   const counts = ownerCounts(await classifyBatch(tx, classifyDeps(deps), input.tenantId, input.batchId,
     await ownerAddressesFor(tx, input.tenantId, input.ownerEmail)));
   await tx.query(`UPDATE import_batches SET status = 'mapped', mapping = $3::jsonb, counts = $4::jsonb, rows_fingerprint = $5 WHERE tenant_id = $1 AND id = $2`,
@@ -696,9 +726,13 @@ export async function setRowExcluded(
                    WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.batchId, row.rows[0].email, input.excluded]);
   const after = await recount(tx, deps, input.tenantId, b, input.ownerEmail);     // counts, fingerprint and so the digest follow
   await audit(tx, { tenantId: input.tenantId, action: input.excluded ? 'import.row_excluded' : 'import.row_restored', decision: 'accepted', actorType: 'user',
-    actorUserId: input.userId, subjectType: 'import_batch', subjectId: input.batchId, detail: { rowNo: input.rowNo } });
+    actorUserId: input.userId, subjectType: 'import_batch', subjectId: input.batchId,
+    // The address is never in the audit row; a keyed hash lets the action be reconstructed against a known address.
+    detail: { rowNo: input.rowNo, addressHmac: addressHmacHex(deps, row.rows[0].email), hmacKeyId: deps.cfg.contactHmac.currentKeyId } });
   return after;
 }
+
+const addressHmacHex = (deps: ImportDeps, email: string): string => hmacCurrent(deps.cfg.contactHmac, email).hmac.toString('hex');
 
 export type GroupPanelEntry = { value: string; count: number; reserved: boolean; existing: boolean; skipped: boolean };
 
@@ -891,17 +925,29 @@ async function manualQuota(tx: Tx, deps: ImportDeps, tenantId: string): Promise<
 const noteManualProbe = (tx: Tx, tenantId: string, userId: string): Promise<void> =>
   audit(tx, { tenantId, action: 'import.manual_previewed', decision: 'accepted', actorType: 'user', actorUserId: userId, detail: {} });
 
-/** The confirm screen: the normalised address, its (neutral) class, and the digest to echo. Creates nothing. */
+export type ManualPreview =
+  | { commitAvailable: true; email: string; name: string | null; class: string; reviewDigest: string }
+  | { commitAvailable: false; unavailable: { reason: CapacityRefusal['reason']; detail?: Record<string, unknown> } };
+
+/**
+ * The confirm screen. M-1 (Critic 71): while a manual add cannot be committed (flag off, no account, billing, trial under
+ * review, no room) the answer is `commitAvailable: false` with the reason and NOTHING else: no class, no digest, so there
+ * is no "save" step to show. The address is not classified either (no probe of the block list for an add that cannot happen).
+ * Otherwise it returns the normalised address, its (neutral) class and the digest to echo. Creates nothing.
+ * The commit-time refusal in `manualAdd` stays as the backstop for a state that changes between the two calls.
+ */
 export async function manualPreview(
   tx: Tx, deps: ImportDeps, input: { tenantId: string; userId: string; ownerEmail: string; body: Record<string, unknown> },
-): Promise<{ email: string; name: string | null; class: string; reviewDigest: string }> {
+): Promise<ManualPreview> {
   const m = readManualInput(input.body);
+  const refusal = await checkCapacity(tx, deps, input.tenantId, 1);
+  if (refusal) return { commitAvailable: false, unavailable: { reason: refusal.reason, ...(refusal.detail ? { detail: refusal.detail } : {}) } };
   // The preview is a one-bit oracle for the platform block list: metered per tenant (AppSec M-3) and audited.
   await manualQuota(tx, deps, input.tenantId);
   await noteManualProbe(tx, input.tenantId, input.userId);
   const { batch, cls } = await createManualBatch(tx, deps, { ...input, ...m });
   await tx.query(`DELETE FROM import_batches WHERE tenant_id = $1 AND id = $2`, [input.tenantId, batch.id]);   // rows cascade
-  return { email: m.email, name: m.name, class: neutralClass(cls), reviewDigest: manualDigest(m.email, m.name, neutralClass(cls)) };
+  return { commitAvailable: true, email: m.email, name: m.name, class: neutralClass(cls), reviewDigest: manualDigest(m.email, m.name, neutralClass(cls)) };
 }
 
 export type ManualResult =
@@ -926,6 +972,8 @@ export async function manualAdd(
     // CR-1: a refused add is rolled back whole. Nothing would ever resume a parked one-row batch, and an attestation for a
     // send that never happens is worse than asking again. The owner is told why and may try again later.
     await drop();
+    await audit(tx, { tenantId: input.tenantId, action: 'import.manual_refused', decision: 'denied', actorType: 'user', actorUserId: input.userId,
+      subjectType: 'import_batch', subjectId: batch.id, detail: { reason: started.reason, ...('detail' in started && started.detail ? { cause: started.detail['cause'] ?? null } : {}) } });
     if (started.reason === 'review_changed') return { ok: false, reason: 'review_changed' };
     return { ok: false, reason: started.reason, ...(started.detail ? { detail: started.detail } : {}) };
   }

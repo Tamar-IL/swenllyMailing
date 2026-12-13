@@ -22,6 +22,7 @@ import { composeBroadcast, configureSender, outboundSends } from '../helpers/bro
 import { manualClock, type ManualClock } from '../../src/lib/clock.ts';
 import { hmacCurrent } from '../../src/lib/contactHmac.ts';
 import { readConsentProof } from '../../src/domain/dashboard/subscribers.ts';
+import { manualDigest } from '../../src/domain/import/service.ts';
 import {
   commitList, getBatch, HOUR, importOwner, mapEmailColumn, pasteBatch, readyBody, sendAllInvites, uploadCsv, type BatchView,
 } from '../helpers/imports.ts';
@@ -215,7 +216,7 @@ describe('M2: the commit flag; billing gate', () => {
     assert.equal(t.outbound.to('a@lists.example').length, 0);
     assert.equal((await getBatch(t, owner, staged.id)).status, 'ready');
     const manual = await api(t, owner, 'POST', '/api/subscribers/manual', { email: 'm@lists.example', attest: true, consentBasis: 'paper_form',
-      reviewDigest: (await api<{ reviewDigest: string }>(t, owner, 'POST', '/api/subscribers/manual/preview', { email: 'm@lists.example' })).body.reviewDigest });
+      reviewDigest: manualDigest('m@lists.example', null, 'new') });
     assert.equal(manual.status, 409); assert.match(JSON.stringify(manual.body), /commit_unavailable/, 'manual add obeys the same flag');
   });
 

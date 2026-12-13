@@ -47,7 +47,7 @@ export type AuditAction =
   | 'import.confirmed' | 'import.not_requested' | 'import.declined' | 'import.reply_ignored'
   | 'import.halted' | 'import.expired' | 'import.cancelled' | 'import.low_confirmation' | 'import.manual_previewed'
   | 'import.row_excluded' | 'import.row_restored' | 'import.groups_set' | 'import.encoding_overridden'
-  | 'import.manual_added'
+  | 'import.manual_added' | 'import.manual_refused'
   | 'mail.refused_imported_pending'
   | 'consent.recorded'
   | 'unsubscribe.applied'

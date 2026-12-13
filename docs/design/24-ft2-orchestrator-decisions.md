@@ -126,3 +126,12 @@ These follow CLAUDE.md §9: consent and safety rules may only get stricter.
 - **F-E: the LLM provider is OpenAI, not Anthropic.** Every Anthropic-specific choice in `20`, `21`, `22`, `42` and `43` is superseded and gets re-specified for OpenAI. That covers the SDK and client construction, the tool loop, model and effort, retention and ZDR, the disclosure copy, the price table, the env vars and the canary tests. Nothing that matters is provider-specific: INV-AI-1, INV-AI-2, the PII gate, allow-list tool results, the turn lifecycle and the cost cap all hold unchanged. Phase 4 is not built, so the change is to docs only.
 - **F-F: the `CLAUDE.md` propagation rule is declined.** I stop asking. The practice still applies within this project: when a decision changes, I update every doc it touches in the same commit, as `docs/lessons.md` records.
 - **F-G — OpenAI region: USA, OpenAI's default (founder, 2026-12-13).** No EU data residency, so no +10% uplift. We don't request ZDR either: per the advisor (`22` addendum) it isn't a launch blocker, and the disclosure keeps saying "up to 30 days" (`ASSISTANT_PROVIDER_ZDR=false`). Counsel's transfer-abroad check covers the USA under OpenAI's standard DPA. OpenAI goes on the sub-processor list in the privacy policy. Supersedes the "request EU residency + ZDR now" condition in `22` and the region decision open in `20` §11.
+
+## Critic `71` (PASS-WITH-FIXES): decisions
+- **M-1:**
+  - While commit is unavailable (flag off, trial pending, billing, capacity), manual add is refused **up front**, before the owner ticks or picks a basis. No preview with a fake "save" step.
+  - The message says plainly that the address was not added and what unblocks it (for example "הוספה תתאפשר לאחר אישור החשבון").
+  - Tests assert, for every cause, that the composed text never says it was saved or that invites will go out.
+- **M-2:** the excluded-address set is never trimmed. An address the owner excluded stays excluded for the life of the batch, including across remaps (§9: stricter only). Flip the test at `FT2.review-round.test.ts:102`.
+- **M-3:** fix docs 20 and 21 to match the build: refused manual add is rolled back, and `excluded_emails` is in the data model as personal data with the batch's retention. Founder told: in production, manual add is unavailable until counsel answers.
+- **Minors:** fix all of them. Paste row numbers count blank lines too, to match what the owner pasted.

@@ -41,7 +41,7 @@ describe('R19: refusal tripwire, per-recipient reasons, probe refusal in both en
     `SELECT id, status::text AS status, last_error_code FROM storage_accounts
       WHERE tenant_id=$1 AND kind='customer_drive' AND status <> 'retired' ORDER BY connected_at DESC LIMIT 1`, [shop.id]))).rows[0]!;
   const alerts = async (klass: string) => (await t.db.withSystem((tx) => tx.query<{ detail: Record<string, unknown> }>(
-    `SELECT payload->'detail' AS detail FROM jobs WHERE kind='send_operator_alert' AND payload->>'class'=$1`, [klass]))).rows;
+    `SELECT payload->'detail' AS detail FROM jobs WHERE kind='send_operator_alert' AND payload->>'class'=$1 ORDER BY id`, [klass]))).rows;
   async function request(from: string): Promise<void> {
     fill += 1; msg += 1;
     const f = await uploadTestFile(t, shop, { name: `f${fill}.pdf`, sizeBytes: 20_000_000 + fill, fill });

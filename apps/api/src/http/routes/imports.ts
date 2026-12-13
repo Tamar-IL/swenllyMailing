@@ -42,7 +42,7 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
       const c = ctx.deps.config.imports;
       return {
         commitEnabled: c.commitEnabled, xlsxEnabled: c.xlsxEnabled, stagedTtlHours: c.stagedTtlHours,
-        readyTtlDays: c.readyTtlDays, maxRows: c.maxRows, maxBytes: c.maxBytesCsv,
+        readyTtlDays: c.readyTtlDays, maxRows: c.maxRows, maxBytes: c.maxBytesCsv, maxBytesXlsx: c.maxBytesXlsx,
         consentBasisOptions: [...CONSENT_BASES], attestationVersion: ATTESTATION_VERSION, attestationText: ATTESTATION_TEXT_HE,
       };
     },
@@ -50,7 +50,7 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'POST', url: '/api/imports', auth: 'session', bodyMode: 'raw',
     // Refused from Content-Length before the body is buffered; 64 KiB covers multipart framing.
-    bodyLimit: (deps) => deps.config.imports.maxBytesCsv + 64 * 1024,
+    bodyLimit: (deps) => Math.max(deps.config.imports.maxBytesCsv, deps.config.imports.maxBytesXlsx) + 64 * 1024,
     handler: async (ctx) => {
       const ct = ctx.request.headers['content-type'];
       const boundary = boundaryOf((Array.isArray(ct) ? ct[0] : ct) ?? null);

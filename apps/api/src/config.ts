@@ -528,7 +528,7 @@ export const envSchema = z.object({
   /** Blank = the safe default for the environment: OFF in production until counsel answers the
    *  first-contact question (decision O15 / founder F-D), ON in development and test. */
   IMPORT_COMMIT_ENABLED: optionalBool,
-  /** XLSX is Phase 1b and AppSec-gated separately; nothing reads this until it ships. */
+  /** XLSX (Phase 1b) is AppSec-gated separately: off unless a deployment turns it on. */
   IMPORT_XLSX_ENABLED: bool(false),
   IMPORT_MAX_BYTES_CSV: int(5_000_000),
   IMPORT_MAX_BYTES_XLSX: int(10_000_000),

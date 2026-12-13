@@ -84,7 +84,7 @@ describe('H-2: parse limits are enforced, early and in isolation', () => {
 
   it('a body far over the cap is refused 413 from Content-Length, before it is buffered', async () => {
     const { t, owner } = await boot('gfclen');
-    const res = await uploadCsv(t, owner, Buffer.alloc(t.config.imports.maxBytesCsv + 200 * 1024, 0x61));
+    const res = await uploadCsv(t, owner, Buffer.alloc(Math.max(t.config.imports.maxBytesCsv, t.config.imports.maxBytesXlsx) + 200 * 1024, 0x61));
     assert.equal(res.status, 413);
     assert.equal((await sql(t, `SELECT 1 FROM import_batches`)).length, 0, 'no batch row for a refused body');
   });

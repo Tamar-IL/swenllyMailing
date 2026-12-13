@@ -32,6 +32,7 @@ import { loadAccount, subscriberHardCeiling } from '../billing/account.ts';
 import { SENDING_STATES } from '../billing/lifecycle.ts';
 import { decodeBytes } from './decode.ts';
 import { ImportParseError, parseCsvIsolated } from './parseCsv.ts';
+import { parseXlsxIsolated } from './parseXlsx.ts';
 import { classifyBatch, mapRow, ownerCounts, type ClassifyDeps, type Mapping } from './classify.ts';
 import { inviteDelayMs } from './waves.ts';
 import {
@@ -128,13 +129,18 @@ export async function createFromBytes(
 ): Promise<BatchRow> {
   const now = deps.clock.now();
   const { cfg } = deps;
-  if (input.bytes.length > cfg.maxBytesCsv) throw new ImportError(413, 'file_too_large', 'file_too_large', { maxBytes: cfg.maxBytesCsv });
+  if (input.bytes.length > Math.max(cfg.maxBytesCsv, cfg.maxBytesXlsx)) throw new ImportError(413, 'file_too_large', 'file_too_large', { maxBytes: cfg.maxBytesXlsx });
   const live = await tx.query<{ n: string }>(
     `SELECT count(*)::text AS n FROM import_batches WHERE tenant_id = $1 AND status IN ('uploaded','parsing','staged','mapped')`, [input.tenantId]);
   if (Number(live.rows[0]?.n ?? '0') >= cfg.maxStagedPerTenant) {
     throw new ImportError(409, 'too_many_staged', 'too_many_staged', { max: cfg.maxStagedPerTenant });
   }
-  const verdict = input.source === 'file_csv' ? deps.scanner.scan(input.bytes, input.filename) : { ok: true as const, kind: 'csv' as const };
+  let verdict = input.source === 'file_csv' ? deps.scanner.scan(input.bytes, input.filename) : { ok: true as const, kind: 'csv' as const };
+  // XLSX is its own flag (AppSec-gated separately) and its own, larger, size cap.
+  if (verdict.ok && verdict.kind === 'xlsx' && !cfg.xlsxEnabled) verdict = { ok: false, code: 'unsupported_type' };
+  const limitBytes = verdict.ok && verdict.kind === 'xlsx' ? cfg.maxBytesXlsx : cfg.maxBytesCsv;
+  if (input.bytes.length > limitBytes) throw new ImportError(413, 'file_too_large', 'file_too_large', { maxBytes: limitBytes });
+  const source = verdict.ok && verdict.kind === 'xlsx' ? 'file_xlsx' : input.source;
   const stagedExpires = addMs(now, cfg.stagedTtlHours * HOUR);
   if (!verdict.ok) {
     const r = await tx.query<{ id: string }>(
@@ -149,13 +155,13 @@ export async function createFromBytes(
   const r = await tx.query<{ id: string }>(
     `INSERT INTO import_batches (tenant_id, source, status, file_sha256, file_bytes, created_by_user_id, created_at, staged_expires_at)
      VALUES ($1,$2::import_source,'uploaded',$3,$4,$5,$6,$7) RETURNING id`,
-    [input.tenantId, input.source, sha256, input.bytes.length, input.userId, now, stagedExpires]);
+    [input.tenantId, source, sha256, input.bytes.length, input.userId, now, stagedExpires]);
   const id = r.rows[0]!.id;
   // Scoped to tenant and batch: this copy is ours alone and ours alone to delete (AppSec H-1).
   const ref = await deps.blobStore.put(input.bytes, { scope: `${input.tenantId}/${id}` });
   await deps.queue.enqueue(tx, { kind: 'import_parse', tenantId: input.tenantId, payload: { batchId: id, blobKey: ref.key }, idempotencyKey: `import-parse:${id}` });
   await audit(tx, { tenantId: input.tenantId, action: 'import.uploaded', decision: 'accepted', actorType: 'user',
-    actorUserId: input.userId, subjectType: 'import_batch', subjectId: id, detail: { source: input.source, bytes: input.bytes.length, sha256 } });
+    actorUserId: input.userId, subjectType: 'import_batch', subjectId: id, detail: { source, bytes: input.bytes.length, sha256 } });
   return (await loadBatch(tx, input.tenantId, id))!;
 }
 
@@ -211,14 +217,23 @@ export async function parseBatchJob(db: Db, deps: ImportDeps, p: { tenantId: str
     let bytes: Buffer;
     try { bytes = await deps.blobStore.get({ key: p.blobKey }); } catch { await fail('blob_missing'); return; }
 
-    let table; let encoding;
+    let table; let encoding: string | null;
     try {
-      const decoded = decodeBytes(bytes);
-      encoding = decoded.encoding;
-      const text = claimed.source === 'file_csv' ? decoded.text : pasteToCsv(decoded.text);
-      table = await parseCsvIsolated(text, { maxRows: deps.cfg.maxRows, maxColumns: deps.cfg.maxColumns, maxCellChars: deps.cfg.maxCellChars }, deps.cfg.parseTimeoutMs);
+      const limits = { maxRows: deps.cfg.maxRows, maxColumns: deps.cfg.maxColumns, maxCellChars: deps.cfg.maxCellChars };
+      if (claimed.source === 'file_xlsx') {
+        // Same pipeline, same caps, same isolation; the bytes are never decoded as text.
+        if (!deps.cfg.xlsxEnabled) { await fail('unsupported_type'); return; }
+        encoding = null;
+        table = await parseXlsxIsolated(bytes, limits, deps.cfg.parseTimeoutMs);
+      } else {
+        const decoded = decodeBytes(bytes);
+        encoding = decoded.encoding;
+        const text = claimed.source === 'file_csv' ? decoded.text : pasteToCsv(decoded.text);
+        table = await parseCsvIsolated(text, limits, deps.cfg.parseTimeoutMs);
+      }
     } catch (err) {
-      const map: Record<string, string> = { too_many_rows: 'too_many_rows', too_many_columns: 'too_many_columns', cell_too_large: 'cell_too_long', empty_file: 'empty_file', malformed_csv: 'parse_failed', parse_timeout: 'parse_timeout' };
+      const map: Record<string, string> = { too_many_rows: 'too_many_rows', too_many_columns: 'too_many_columns', cell_too_large: 'cell_too_long', empty_file: 'empty_file', malformed_csv: 'parse_failed', parse_timeout: 'parse_timeout',
+        xlsx_invalid: 'parse_failed', xlsx_limit: 'file_too_large', macro_file: 'macro_file', encrypted_file: 'encrypted_file', unsupported_type: 'unsupported_type' };
       await fail(err instanceof ImportParseError ? map[err.code] ?? 'parse_failed' : 'parse_failed');
       return;
     }
@@ -235,12 +250,12 @@ export async function parseBatchJob(db: Db, deps: ImportDeps, p: { tenantId: str
       }
       // Guarded: a sweep or cancel that ended the batch mid-parse must not be overwritten (AppSec L-1).
       const done = await tx.query(
-        `UPDATE import_batches SET status = 'staged', headers = $3::jsonb, row_count = $4, detected_encoding = $5
+        `UPDATE import_batches SET status = 'staged', headers = $3::jsonb, row_count = $4, detected_encoding = $5, sheet_count = $6
           WHERE tenant_id = $1 AND id = $2 AND status = 'parsing'`,
-        [p.tenantId, p.batchId, JSON.stringify(table.headers), table.rows.length, encoding]);
+        [p.tenantId, p.batchId, JSON.stringify(table.headers), table.rows.length, encoding, table.sheetCount ?? null]);
       if ((done.rowCount ?? 0) === 0) throw new ParseSuperseded();       // rolls the rows back
       await audit(tx, { tenantId: p.tenantId, action: 'import.parsed', decision: 'accepted', actorType: 'system',
-        subjectType: 'import_batch', subjectId: p.batchId, detail: { rows: table.rows.length, encoding, headerless: table.headerless } });
+        subjectType: 'import_batch', subjectId: p.batchId, detail: { rows: table.rows.length, encoding, headerless: table.headerless, sheetCount: table.sheetCount ?? null } });
     });
   } catch (err) {
     if (!(err instanceof ParseSuperseded)) await fail('parse_failed');

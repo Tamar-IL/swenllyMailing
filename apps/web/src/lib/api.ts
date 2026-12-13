@@ -677,3 +677,106 @@ export type SelfTestState = {
     sentMessageAuditId: string | null; detail: Record<string, unknown>;
   }[];
 };
+
+// ---------------------------------------------------------------------------------------------
+// FT-2 Phase 1: import. Mirrors apps/api/src/http/routes/imports.ts and
+// domain/import/service.ts `batchView`. Recipient data only ever travels between this screen and
+// those routes: nothing here is sent to the assistant or to any LLM.
+// ---------------------------------------------------------------------------------------------
+
+export type ImportStatus =
+  | 'uploaded' | 'parsing' | 'failed' | 'staged' | 'mapped' | 'ready'
+  | 'committing' | 'committed' | 'halted' | 'expired' | 'cancelled';
+
+export type ConsentBasis = 'paper_form' | 'existing_customers' | 'event_signup' | 'other';
+
+export type ImportMapping = {
+  email: number; name: number | null; group: number | null; groupName?: string | null;
+};
+
+export type ImportBatch = {
+  id: string;
+  source: string;
+  status: ImportStatus;
+  errorCode: string | null;
+  rowCount: number;
+  detectedEncoding: string | null;
+  headers: string[] | null;
+  mapping: ImportMapping | null;
+  /** Owner-facing class counts. `not_invitable` is the merged R1 class. */
+  counts: Record<string, number>;
+  suggestedMapping: ImportMapping | null;
+  reviewDigest: string | null;
+  consentBasis: ConsentBasis | null;
+  readyAt: string | null;
+  readyExpiresAt: string | null;
+  stagedExpiresAt: string;
+  committedAt: string | null;
+  haltedAt: string | null;
+  haltReason: 'bounce' | 'objection' | 'operator' | null;
+  progress: { invitesScheduled: number; invitesSent: number; confirmed: number; objections: number };
+  commitEnabled: boolean;
+  createdAt: string;
+};
+
+export type ImportConfig = {
+  commitEnabled: boolean;
+  xlsxEnabled: boolean;
+  stagedTtlHours: number;
+  readyTtlDays: number;
+  maxRows: number;
+  maxBytes: number;
+  /** Served once XLSX lands (parallel backend work); absent before. */
+  maxBytesXlsx?: number;
+  consentBasisOptions: ConsentBasis[];
+  attestationVersion: number;
+  attestationText: string;
+  /** Not served yet (API gap): the screen falls back to the documented default of 15. */
+  inviteGraceMinutes?: number;
+  /** Not served yet (API gap): the screen falls back to the AC-S5 default of 7 days. */
+  pendingTtlDays?: number;
+};
+
+export type ImportRow = {
+  rowNo: number; email: string | null; name: string | null; group: string | null; class: string;
+};
+export type ImportRowsPage = { rows: ImportRow[]; page: number; pageSize: number };
+
+export type ManualPreview = { email: string; name: string | null; class: string; reviewDigest: string };
+
+/**
+ * `POST /api/imports` — multipart, one `file` field. Same hand-built request as `uploadFile`
+ * (FormData sets its own boundary), different route and response.
+ */
+export async function uploadImportFile(file: File): Promise<ImportBatch> {
+  const body = new FormData();
+  body.append('file', file, file.name);
+
+  let response: Response;
+  try {
+    response = await fetch('/api/imports', {
+      method: 'POST',
+      headers: { accept: 'application/json', 'x-swenlly-csrf': csrfToken ?? 'bootstrap' },
+      credentials: 'same-origin',
+      body,
+    });
+  } catch (cause) {
+    throw new ApiError(0, 'offline', 'network request failed', { cause: String(cause) });
+  }
+
+  const text = await response.text();
+  let payload: unknown = null;
+  if (text.length > 0) {
+    try { payload = JSON.parse(text); } catch { payload = null; }
+  }
+  if (!response.ok) {
+    const errBody = (payload ?? {}) as Record<string, unknown>;
+    throw new ApiError(
+      response.status,
+      typeof errBody['error'] === 'string' ? errBody['error'] : 'error',
+      typeof errBody['message'] === 'string' ? errBody['message'] : response.statusText,
+      errBody,
+    );
+  }
+  return payload as ImportBatch;
+}

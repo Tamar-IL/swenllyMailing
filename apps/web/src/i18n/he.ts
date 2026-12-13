@@ -1124,3 +1124,239 @@ export const errors = {
   saveFailed: 'לא הצלחנו לשמור את השינוי.',
   offline: 'אין חיבור לאינטרנט. השינויים יישמרו כשהחיבור יחזור.',
 } as const;
+
+// ---------------------------------------------------------------------------------------------
+// FT-2 Phase 1: import (doc 21 §7, visual 23 §6). Strings quoted from doc 21/23 unless the line
+// ends in `// [new copy]`: those are plain respectful Hebrew written by the frontend engineer and
+// await the Haredi-register review (doc 21 §13.4). `grep -n "\[new copy\]" i18n/he.ts` lists them.
+// ---------------------------------------------------------------------------------------------
+
+export const imports = {
+  title: 'ייבוא מקובץ',
+  back: 'חזרה לנרשמים',
+  openImport: 'ייבוא מקובץ',
+  uploadPick: 'בחירת קובץ',
+  uploadDropHint: 'גררו קובץ לכאן',
+  uploadOr: 'או',
+  fileKindsCsv: 'קובצי CSV',
+  fileKindsCsvXlsx: 'קובצי CSV או XLSX',
+  limits: '{fileKinds}, עד {maxRows} שורות. הקובץ נבדק באבטחה ונמחק מיד אחרי הקריאה. הרשימה שנקראה נשמרת {ttl} אם לא תאשרו.',
+  ttlDays: { one: 'יום', two: 'יומיים', many: '{n} ימים' },
+  ttlHours: { one: 'שעה', two: 'שעתיים', many: '{n} שעות' },
+  step1: 'הקובץ הועלה',
+  step2: 'נבדק באבטחה',
+  step3: 'קוראים את השורות',
+  processingNote: 'אפשר להישאר במסך הזה. הוא יתעדכן לבד.', // [new copy]
+  loadFailed: 'לא הצלחנו לטעון את הייבוא. הנתונים שלכם לא השתנו.', // [new copy]
+
+  // doc 21 §7.6
+  uploadFailed: 'העלאת הקובץ נכשלה באמצע. לא נשמר כלום.',
+  wrongType: 'אפשר להעלות רק קבצי {fileKindsPlural}.',
+  legacyExcel: 'קובץ xls ישן: שמרו אותו מחדש מאקסל כ-xlsx או CSV והעלו שוב.',
+  tooLarge: 'הקובץ גדול מדי. המקסימום {max}MB. אפשר לפצל אותו לכמה קבצים.',
+  tooManyRows: 'יש בקובץ יותר מ-{maxRows} שורות. פצלו אותו לכמה קבצים.',
+  scanFailed: 'הקובץ לא עבר את בדיקת האבטחה ולא נשמר. אפשר לנסות קובץ אחר.',
+  encrypted: 'הקובץ מוגן בסיסמה ואי אפשר לקרוא אותו. שמרו עותק בלי סיסמה והעלו שוב.',
+  emptyFile: 'לא נמצאו שורות בקובץ.',
+  noHeader: 'לא מצאנו בקובץ כתובות מייל. ודאו שיש עמודה של כתובות, ובחרו אותה במיפוי.',
+  unreadable: 'לא הצלחנו לקרוא את הקובץ. נסו לשמור אותו מחדש ולהעלות שוב.',
+  tooManyColumns: 'יש בקובץ יותר מדי עמודות. השאירו רק את העמודות הנחוצות והעלו שוב.', // [new copy]
+  cellTooLong: 'יש בקובץ תא ארוך מדי. בדקו שהקובץ הוא רשימה של כתובות והעלו שוב.', // [new copy]
+  parseTimeout: 'קריאת הקובץ לקחה יותר מדי זמן ונעצרה. אפשר לפצל אותו לכמה קבצים.', // [new copy]
+  tooManyStaged: 'יש כבר כמה רשימות שממתינות לבדיקה. מחקו או סיימו אחת מהן ואז נסו שוב.', // [new copy]
+  uploadAgain: 'העלאת קובץ אחר',
+  tryAgain: 'נסו שוב',
+
+  // mapping, doc 21 §7.2 / visual 23 §6.2
+  mappingTitle: 'מיפוי עמודות',
+  mappingIntro: 'נמצאו {n} עמודות. לכל עמודה בחרו מה היא:',
+  columnHeader: 'עמודה',
+  roleHeader: 'מה זה?',
+  roleLabel: 'מה העמודה {name}?', // [new copy] (a11y label for each select)
+  roles: { email: 'כתובת מייל', name: 'שם', group: 'קבוצה', skip: 'לא לייבא' },
+  autoDetected: 'זוהה אוטומטית',
+  noSamples: 'הדוגמאות מהקובץ מוצגות רק בשלב הבדיקה.', // [new copy]
+  discardedNote: 'עמודות שסימנתם "לא לייבא" לא נשמרות.',
+  noEmail: 'בחרו איזו עמודה היא כתובת המייל.',
+  twoEmail: 'יש שתי עמודות של כתובות. בחרו אחת.',
+  twoName: 'יש שתי עמודות של שם. בחרו אחת.', // [new copy]
+  twoGroup: 'יש שתי עמודות של קבוצה. בחרו אחת.', // [new copy]
+  addToGroup: 'הוספת כולם גם לקבוצה (לא חובה)', // [new copy]
+  addToGroupHelp: 'שם קבוצה עד 40 תווים. קבוצה בשם הזה כבר קיימת — הנרשמים יתווספו אליה.',
+  groupNameTooLong: 'שם הקבוצה ארוך מדי. עד 40 תווים.', // [new copy]
+  continueToReview: 'המשך לבדיקה',
+  mappingFailed: 'לא הצלחנו לשמור את המיפוי. לא השתנה כלום. אפשר לנסות שוב.', // [new copy]
+  changeMapping: 'שינוי המיפוי', // [new copy]
+
+  // review, doc 21 §7.3 / visual 23 §6.3
+  reviewTitle: 'בדיקה לפני ייבוא',
+  deleteFile: 'מחיקת הקובץ',
+  deleteConfirmTitle: 'למחוק את הקובץ?',
+  deleteConfirmBody: 'הרשימה שנקראה תימחק ולא יישלח אף מייל.', // [new copy]
+  deleteFailed: 'לא הצלחנו למחוק. אפשר לנסות שוב.', // [new copy]
+  uploadedAt: 'עלה ב-{when} (שעון ישראל)',
+  fromRows: 'מתוך {n} שורות:',
+  importedTab: 'ייובאו',
+  notImportedTab: 'לא ייובאו',
+  willReceive: 'יקבלו בקשת אישור',
+  willNotReceive: 'לא יקבלו כלום', // [new copy]
+  tabsLabel: 'חלוקת השורות',
+  chipsLabel: 'סיבות',
+  columns: { row: 'שורה', address: 'כתובת', name: 'שם', group: 'קבוצה', reason: 'סיבה' },
+  rowsCaption: 'שורות מהקובץ',
+  pageOf: 'עמוד {k} מתוך {n}',
+  prev: 'הקודם',
+  next: 'הבא',
+  rowsLoading: 'טוען שורות…', // [new copy]
+  rowsFailed: 'לא הצלחנו לטעון את השורות.', // [new copy]
+  allNotImportedOk: 'כל השורות בקובץ תקינות.',
+  everythingExcluded: 'כל השורות בקובץ לא ייובאו. עברו ללשונית "לא ייובאו" כדי לראות למה.',
+  noRowsToImport: 'אין כתובות לייבוא בקובץ הזה.',
+  reasons: {
+    invalid_syntax: { chip: 'כתובת לא תקינה', text: 'הכתובת לא תקינה — חסרה @ או סיומת.' },
+    role_address: { chip: 'כתובת תפקיד', text: 'כתובת של תפקיד (כמו info@) ולא של אדם. לא שולחים אליה.' },
+    duplicate_in_file: { chip: 'כפולה בקובץ', text: 'מופיעה כבר בקובץ.' }, // [new copy] (the API gives no first-row number)
+    already_on_list: { chip: 'כבר ברשימה', text: 'כבר ברשימה שלכם (פעיל או ממתין לאישור).' },
+    // R1 (doc 24): ONE neutral sentence for unsubscribed, declined and platform-blocked.
+    not_invitable: { chip: 'הוסרו בעבר', text: 'ביקש להסיר את עצמו בעבר. לא פונים אליו שוב.' },
+    platform_domain: { chip: 'כתובת של השירות', text: 'כתובת של השירות עצמו. לא שולחים אליה.' }, // [new copy]
+    owner_address: { chip: 'הכתובת שלכם', text: 'זו הכתובת שלכם. לא שולחים אליה.' }, // [new copy]
+  } as Record<string, { chip: string; text: string }>,
+  notInvitableFootnote: 'כתובות שהוסרו בעבר או שחזרו אף פעם לא מוזמנות מחדש — גם אם הן בקובץ. זה מגן עליכם.',
+
+  // permission block (F-A, B2)
+  permissionTitle: 'הצהרה',
+  declare: 'האנשים בקובץ הזה הסכימו בכתב לקבל ממני מייל.',
+  showFullDeclaration: 'הצגת נוסח ההצהרה שיישמר', // [new copy]
+  hideFullDeclaration: 'הסתרת הנוסח', // [new copy]
+  howLabel: 'איך הם הסכימו?',
+  required: 'חובה',
+  choose: 'בחרו',
+  basis: {
+    paper_form: 'טופס הרשמה בכתב',
+    existing_customers: 'לקוחות קיימים שקנו ממני',
+    event_signup: 'נרשמו באירוע, בדוכן או בטופס',
+    other: 'אחר',
+  } as Record<string, string>,
+  basisHelp: {
+    paper_form: 'למשל טופס נייר או הרשמה חתומה שמסרו לכם.',
+    event_signup: 'אנשים שמסרו כתובת בכתב באירוע, בדוכן או בטופס — ושידעו שהכתובת משמשת לדיוורים.',
+    other: 'תארו בקצרה איך ההסכמה ניתנה. חובה לכתוב.',
+  } as Record<string, string>,
+  existingIntro: 'הסכמה של לקוחות קיימים מותרת רק אם שלושת התנאים מתקיימים:',
+  existingConditions: [
+    'הם מסרו לכם את הכתובת במהלך קנייה או עסקה איתכם;',
+    'ניתנה להם הזדמנות ברורה לסרב לקבל מכם פרסומות, ברגע שמסרו את הכתובת ובכל מייל;',
+    'המיילים עוסקים במוצרים או בשירותים דומים למה שקנו.',
+  ],
+  noteLabel: 'הערה',
+  noteHelp: 'ההערה נשמרת יחד עם ההצהרה ומוצגת אם יידרש. אל תכתבו בה שמות או כתובות.',
+  noteTooLong: 'ההערה ארוכה מדי. עד 500 תווים.', // [new copy]
+  verbalNotEnough: 'הסכמה בעל פה, בלי תיעוד בכתב, לא מספיקה.',
+  whatHappens: 'מה יקרה אחרי הלחיצה:',
+  whatHappensList: [
+    'כל אחד מ-{n} האנשים יקבל מייל הזמנה אחד, שמסביר מי הוסיף אותם ומבקש להשיב "כן" כדי להצטרף.',
+    'רק מי שישיב "כן" יצטרף לרשימה ויקבל דיוורים. מי שלא ישיב לא יקבל כלום. מי שישיב "לא ביקשתי" לא ייפנו אליו שוב.',
+    'ההזמנה נשלחת פעם אחת בלבד לכל כתובת.',
+    'ההצהרה נשמרת עם הקובץ והתאריך, ואפשר להציג אותה אם יידרש.',
+  ],
+  inviteGrace: 'ההזמנות יוצאות כ-{n} דקות אחרי האישור, ובהדרגה. עד אז אפשר לעצור.', // [new copy]
+  showInvite: 'הצגת ההזמנה שתישלח',
+  hideInvite: 'הסתרת ההזמנה',
+  invite: {
+    subject: 'בקשה לאישור קבלת מיילים מאת {displayName}',
+    body: [
+      'שלום,',
+      'הכתובת הזו נוספה על ידי {displayName} כדי לבקש את הסכמתכם לקבל ממנו דיוורים במייל.',
+      'להצטרפות — השיבו למייל הזה במילה:  כן',
+      'אם לא ביקשתם להיות ברשימה — אפשר להשיב:  לא ביקשתי\nאפשר גם להתעלם מהמייל. במקרה כזה לא תקבלו מאיתנו שום דבר נוסף.',
+      'המייל הזה נשלח פעם אחת בלבד.\nנשלח באמצעות Swenlly, בשם {displayName}.',
+    ],
+  },
+  disabledReason: 'סמנו את ההצהרה, בחרו איך הם הסכימו ואם בחרתם "אחר" — כתבו הערה.',
+  cancel: 'ביטול',
+  importButton: { one: 'ייבוא נרשם אחד', two: 'ייבוא {n} נרשמים', many: 'ייבוא {n} נרשמים' },
+  saveButton: 'שמירת הרשימה ({n})',
+  importing: 'מייבאים…',
+  saving: 'שומרים…',
+  jumpSummary: '{a} ייובאו · {b} לא ייובאו',
+  jumpLink: 'מעבר להצהרה', // [new copy]
+  heldBelow: 'הרשימה תישמר. ההזמנות יישלחו אחרי אישור. עד אז אף אחד מהם לא יקבל מייל.',
+  heldRetention: 'הרשימה שמורה עד {when}. אם ההזמנות לא יישלחו עד אז, היא תימחק.',
+  overCapacity: 'התוכנית שלכם מאפשרת עד {cap} נרשמים. בקובץ יש {n}. אפשר לעבור לתוכנית גדולה יותר.',
+  overCapacityNoNumbers: 'הרשימה גדולה ממה שהתוכנית שלכם מאפשרת. לא נשלח אף מייל.', // [new copy] (when the server gives no numbers)
+  plansLink: 'לצפייה בתוכניות',
+  trialPending: 'הרשימה נשמרה. ההזמנות יישלחו אחרי אישור. עד אז אף אחד מהם לא יקבל מייל.',
+  billingInactive: 'ההזמנות לא יישלחו כרגע בגלל מצב החשבון. הרשימה נשמרה ולא נשלח אף מייל.', // [new copy]
+  reviewChanged: 'הרשימה השתנתה מאז הבדיקה. לא נוסף אף נרשם ולא נשלח אף מייל.',
+  recheck: 'בדיקה מחדש',
+  submitFailedNetwork: 'הייבוא לא התבצע. לא נוסף אף נרשם ולא נשלח אף מייל.',
+  saveFailedNetwork: 'השמירה לא התבצעה. לא נשלח אף מייל.', // [new copy]
+  attestRequired: 'כדי להמשיך צריך לסמן את ההצהרה ולבחור איך הם הסכימו.', // [new copy] (server-side 400s)
+  wrongState: 'הייבוא הזה כבר בשלב אחר. נטען מחדש.', // [new copy]
+  imported: 'נוספו {k} מתוך {n} נרשמים. השאר לא נוספו ולא נשלח אליהם דבר.',
+  listSavedAwaitingCommit: 'הרשימה נשמרה אבל ההזמנות עדיין לא יצאו.', // [new copy]
+  commitNow: 'ייבוא {n} נרשמים', // [new copy] (the second click after a saved list)
+
+  // progress, doc 21 §7.4
+  progressTitle: 'הייבוא בוצע',
+  heldTitle: 'הרשימה נשמרה',
+  heldBody: '{n} כתובות מוכנות · {m} לא נוספו. ההזמנות יישלחו אחרי אישור. עד אז אף אחד מהם לא יקבל מייל. הסטטוס יוצג כאן ובבית.',
+  committingLine: 'מוסיפים את הכתובות כממתינות לאישור…', // [new copy]
+  addedLine: 'הוספנו {n} כתובות כממתינות לאישור.',
+  notAddedLine: '{n} כתובות לא נוספו.',
+  showNotAdded: 'הצגה',
+  startedSending: 'התחלנו לשלוח הזמנות. הן יוצאות בהדרגה כדי שלא יסומנו כספאם. הגל הראשון הוא עד 100 הזמנות; אם הכול תקין — ממשיכים.',
+  sentOf: 'נשלחו הזמנות',
+  sentOfValue: '{a} מתוך {b}',
+  confirmedLabel: 'אישרו (השיבו "כן")',
+  waitingLabel: 'עדיין ממתינים',
+  objectionsLabel: 'ביקשו לא להיות ברשימה',
+  progressBar: 'התקדמות שליחת ההזמנות',
+  nowWhat: 'מה קורה עכשיו:',
+  nowWhatBody: 'כל מי שישיב "כן" מצטרף לרשימה — ותראו אותו ביומן בבית. מי שלא ישיב עד {ttl} ימים יימחק מהממתינים ולא יקבל כלום. מי שישיב "לא ביקשתי" לא ייפנו אליו שוב.',
+  canClose: 'אפשר לסגור את המסך. הכול ממשיך בלי קשר אליכם.',
+  toSubscribers: 'מעבר לנרשמים',
+  toCompose: 'לכתיבת דיוור',
+  composeDisabled: 'ייפתח כשמישהו יאשר',
+  updatedAgo: 'עודכן לפני {n} שניות', // [new copy]
+  lastLoadFailed: 'לא הצלחנו לרענן. מוצג המצב האחרון שהתקבל.', // [new copy]
+
+  // halted, doc 21 §7.8 (warm, never red, no individual named)
+  haltedObjectionTitle: 'שליחת ההזמנות נעצרה',
+  haltedObjectionBody: 'חלק גדול מהאנשים בקובץ השיבו שהם לא ביקשו להיות ברשימה, ולכן עצרנו את ייבוא הזה, כדי להגן עליהם ועליכם. ההזמנות שכבר נשלחו נשארות, ולא יישלחו עוד. מי שהשיב "לא ביקשתי" לא ייפנו אליו שוב. הצוות שלנו קיבל התראה. לפני כל ייבוא נוסף — ודאו שהאנשים ביקשו לקבל מכם מיילים.',
+  haltedBounceTitle: 'שליחת ההזמנות נעצרה זמנית',
+  haltedBounceBody: 'שיעור גבוה של כתובות שחזרו. עצרנו את הייבוא הזה כדי להגן על יכולת השליחה שלכם. ההזמנות שכבר נשלחו נשארות, ולא יישלחו עוד. הצוות שלנו קיבל התראה.',
+  haltedOperatorTitle: 'שליחת ההזמנות נעצרה', // [new copy] (halt_reason `operator`: doc 21 has no wording)
+  haltedOperatorBody: 'הצוות שלנו עצר את שליחת ההזמנות מהייבוא הזה. ההזמנות שכבר נשלחו נשארות, ולא יישלחו עוד. אם יש שאלה — אפשר לפנות אלינו.', // [new copy]
+
+  // expired / cancelled
+  expiredTitle: 'פג תוקף',
+  expiredBody: 'הרשימה נמחקה אחרי {ttl} ללא אישור. אפשר להעלות אותה שוב.',
+  expiredBodyNoTtl: 'הרשימה נמחקה כי לא אושרה בזמן. לא נשלח אליהם דבר. אפשר להעלות אותה שוב.', // [new copy]
+  cancelledTitle: 'הקובץ נמחק', // [new copy]
+  cancelledBody: 'הרשימה נמחקה ולא נשלח אף מייל.', // [new copy]
+  alreadyDone: 'הייבוא הזה כבר בוצע ב-{when}.',
+  uploadList: 'העלאת רשימה',
+
+  // manual add (doc 21 §5.2A / §7.7), O1: the same one-row import
+  manualOpen: 'הוספת כתובת',
+  manualTitle: 'הוספת כתובת',
+  manualEmail: 'כתובת מייל',
+  manualName: 'שם (לא חובה)', // [new copy]
+  manualCheck: 'בדיקה',
+  manualChecking: 'בודקים…', // [new copy]
+  manualConfirmEmail: 'הכתובת לבדיקה:', // [new copy]
+  manualAdd: 'הוספת הכתובת', // [new copy]
+  manualSave: 'שמירת הכתובת',
+  manualAdding: 'מוסיפים…', // [new copy]
+  manualInvalid: 'הכתובת לא תקינה — חסרה @ או סיומת.',
+  manualNotAddable: 'אי אפשר להוסיף את הכתובת הזו.', // [new copy] (neutral; never says why, R1)
+  manualRateLimited: 'בדקתם יותר מדי כתובות בשעה האחרונה (עד {n} בשעה). אפשר לנסות שוב בעוד שעה.', // [new copy]
+  manualAdded: 'הכתובת נוספה. תישלח אליה הזמנה אחת.', // [new copy]
+  manualAddedGrace: 'ההזמנה תצא כ-{n} דקות אחרי האישור.', // [new copy]
+  manualHeld: 'הכתובת נשמרה. ההזמנה תישלח אחרי אישור.',
+  manualReviewChanged: 'הכתובת השתנתה מאז הבדיקה. בדקו שוב.', // [new copy]
+  manualClose: 'סגירה', // [new copy]
+  manualBack: 'חזרה לעריכה', // [new copy]
+} as const;

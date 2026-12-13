@@ -23,6 +23,8 @@ const productionMailgun = (extra: Record<string, string> = {}) => parseConfig({
   DATABASE_URL: 'postgres://swenlly_app@localhost/swenlly',
   DATABASE_SYSTEM_URL: 'postgres://swenlly_system@localhost/swenlly',
   NODE_ENV: 'production', APP_BASE_URL: 'https://app.swenlly.example',
+  // Pre-billing suite: pinned off like test/helpers/app.ts (a live fake-payment config refuses to boot).
+  BILLING_ENABLED: 'false',
   PROVIDER_INBOUND: 'mailgun',
   MAILGUN_WEBHOOK_SIGNING_KEY: 'signing-key', MAILGUN_API_KEY: 'key-abc123',
   MAILGUN_INBOUND_AUTHSERV_ID: 'mx.mailgun.org',

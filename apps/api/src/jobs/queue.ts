@@ -69,7 +69,10 @@ export type JobKind =
   // Drive connection tier (architecture §2.5/§5.3).
   | 'revoke_storage_credential'
   | 'customer_credential_check'
-  | 'purge_oauth_authorizations';
+  | 'purge_oauth_authorizations'
+  // Subscription billing (`docs/06-prd-subscription-billing.md` §5.1): one tenant's due step —
+  // renewal charge, dunning retry, trial expiry, or the 30-day → CANCELED step.
+  | 'billing_renew';
 
 export type JobRecord = {
   id: string;

@@ -92,7 +92,10 @@ DECLARE
     -- The token vault. This generic loop gives it a STANDARD tenant_isolation policy, which is
     -- deliberately a SECOND LOCK with NO grant behind it (§2.3) — see the explicit REVOKE and the
     -- swenlly_secrets-only `secret_access` policy added for this table below.
-    'storage_account_secrets'
+    'storage_account_secrets',
+    -- 0300 (`docs/06-prd-subscription-billing.md` §5.3): the monthly-quota ledger. Written only by
+    -- `scheduleSend`, inside the owner's withTenant() transaction — swenlly_system gets nothing.
+    'billing_send_reservations'
   ];
   -- ---- DUAL class: app sees its tenant, system sees everything --------------------------------
   dual_tables text[] := ARRAY[
@@ -101,7 +104,11 @@ DECLARE
     -- delivery event arrives with an address and a provider message id and no tenant, and every
     -- table that could name the tenant (broadcast_recipients, subscribers, delivery_events) is
     -- TENANT class. Resolution has to happen somewhere the system role can read.
-    'outbound_sends'
+    'outbound_sends',
+    -- 0300: billing. DUAL because the renewal scheduler enumerates due accounts from the worker
+    -- tick with no tenant context (the `jobs` reasoning), and because the tenants AFTER INSERT
+    -- trigger opens the trial account as the PROVISIONING role, which is swenlly_system.
+    'billing_accounts', 'billing_charges'
   ];
   t text;
 BEGIN
@@ -353,6 +360,19 @@ GRANT SELECT, INSERT                         ON audit_log            TO swenlly_
 -- TENANT-class table (0040) — and 0040's `outbound_sends_no_delete` trigger refuses every delete
 -- that has not declared itself that sweep. swenlly_system gets no DELETE at all.
 GRANT SELECT, INSERT, DELETE                 ON outbound_sends       TO swenlly_app;
+-- 0300 billing. swenlly_app (every dashboard request) may READ its own account and charges and
+-- may write a quota reservation — nothing else. Entitlements (state, plan, period, trial approval,
+-- payment refs) and the charge ledger are written ONLY by swenlly_system (`domain/billing/
+-- renewal.ts` runs on the system pool, keyed by a tenant id taken from the session or the job),
+-- so an injection or query bug in any tenant-scoped route cannot make an account paid, approved
+-- or un-suspended (AppSec H1 on the billing review). The REVOKE is defensive, like the tenant-
+-- class REVOKE above: it takes back a broader grant if one is ever typed.
+REVOKE INSERT, UPDATE, DELETE                ON billing_accounts     FROM swenlly_app;
+REVOKE INSERT, UPDATE, DELETE                ON billing_charges      FROM swenlly_app;
+GRANT SELECT                                 ON billing_plans        TO swenlly_app;
+GRANT SELECT                                 ON billing_accounts     TO swenlly_app;
+GRANT SELECT, INSERT                         ON billing_send_reservations TO swenlly_app;
+GRANT SELECT                                 ON billing_charges      TO swenlly_app;
 
 -- Dashboard read paths (AC-D1). security_invoker = true, so RLS still applies underneath.
 GRANT SELECT ON v_subscriber_counts, v_broadcast_stats, v_file_recipients, v_consent_proof
@@ -393,6 +413,14 @@ GRANT SELECT, INSERT                         ON outbound_sends       TO swenlly_
 GRANT SELECT, INSERT, UPDATE, DELETE         ON users                TO swenlly_system;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON sessions             TO swenlly_system;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON password_reset_codes TO swenlly_system;
+-- 0300 billing: the ONLY writer of entitlements and money (see the swenlly_app block above). The
+-- account row the tenants trigger opens (INSERT) and every lifecycle step advances (UPDATE); the
+-- charge ledger (INSERT, and the one-way pending → settled UPDATE its trigger allows). No DELETE.
+GRANT SELECT                                 ON billing_plans        TO swenlly_system;
+GRANT SELECT, INSERT, UPDATE                 ON billing_accounts     TO swenlly_system;
+GRANT SELECT, INSERT, UPDATE                 ON billing_charges      TO swenlly_system;
+GRANT EXECUTE ON FUNCTION billing_accounts_open_trial()             TO swenlly_system;
+GRANT EXECUTE ON FUNCTION billing_charges_settle_once()             TO swenlly_system;
 
 -- ---- swenlly_secrets: the token vault, and NOTHING else (architecture §2.3). -------------------
 -- Full access to the vault table itself, plus a column-limited, cross-tenant read of

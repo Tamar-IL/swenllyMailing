@@ -21,6 +21,8 @@ const live = (extra: Record<string, string | undefined> = {}) => {
   const env: Record<string, string> = {
     DATABASE_URL: 'postgres://swenlly_app@localhost/swenlly', DATABASE_SYSTEM_URL: 'postgres://swenlly_system@localhost/swenlly',
     NODE_ENV: 'production', APP_BASE_URL: 'https://app.swenlly.example', PLATFORM_MAIL_DOMAIN: 'mg.swenlly.example',
+    // Pre-billing suite: pinned off like test/helpers/app.ts (a live fake-payment config refuses to boot).
+    BILLING_ENABLED: 'false',
     SESSION_SECRET: 'a-real-32-byte-or-longer-secret-value',
     INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment', DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
     OPERATOR_ALERT_EMAIL: 'ops@swenlly.example', ...SES,

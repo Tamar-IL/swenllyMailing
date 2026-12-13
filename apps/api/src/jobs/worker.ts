@@ -86,6 +86,11 @@ export function createWorker(options: {
    */
   digestCheckIntervalMs?: number;
   scheduleDigests?: (now: Date) => Promise<void>;
+  /** Subscription billing: the same tick-driven throttle as the digest, its own interval
+   *  (`BILLING_CHECK_INTERVAL_MS`). Omit/`0` schedules none — and `app.ts` omits it entirely
+   *  when `BILLING_ENABLED=false`, so a deployment that does not bill never charges. */
+  billingCheckIntervalMs?: number;
+  scheduleBilling?: (now: Date) => Promise<void>;
   /**
    * S-6 (critic): the delivery-lane canary rides the IDENTICAL window-keyed mechanism as the
    * purges above (migration 0100's "claimed forever" index is what makes "once per window" a
@@ -167,6 +172,8 @@ export function createWorker(options: {
   // less often just delays a digest by up to this many minutes past its configured hour.
   const digestCheckEveryMs = digestCheckIntervalMs > 0 ? digestCheckIntervalMs : Infinity;
   let lastDigestCheckAt = Number.NEGATIVE_INFINITY;
+  const billingCheckIntervalMs = options.billingCheckIntervalMs ?? 0;
+  let lastBillingCheckAt = Number.NEGATIVE_INFINITY;
   // S-6: same reasoning, independent clock — see the `canaryIntervalMs` option comment above.
   const canaryCheckEveryMs = canaryIntervalMs > 0 ? Math.max(1000, Math.floor(canaryIntervalMs / 4)) : Infinity;
   let lastCanaryCheckAt = Number.NEGATIVE_INFINITY;
@@ -261,6 +268,15 @@ export function createWorker(options: {
     await options.scheduleDigests(new Date(clock.epochMs()));
   }
 
+  /** Billing: identical throttle to `runDigestSchedule`; `domain/billing/schedule.ts` owns the
+   *  per-account decision and the idempotency key. */
+  async function runBillingSchedule(): Promise<void> {
+    if (!options.scheduleBilling || billingCheckIntervalMs <= 0) return;
+    if (clock.epochMs() - lastBillingCheckAt < billingCheckIntervalMs) return;
+    lastBillingCheckAt = clock.epochMs();
+    await options.scheduleBilling(new Date(clock.epochMs()));
+  }
+
   /** S-6: identical mechanism to `schedulePurges`, own interval, own default-off switch — see
    *  the `canaryIntervalMs` option comment above for why this is not just `purgeKinds` with an
    *  extra entry. */
@@ -279,6 +295,7 @@ export function createWorker(options: {
     await sweep();
     await schedulePurges();
     await runDigestSchedule();
+    await runBillingSchedule();
     await scheduleCanaries();
     const jobs = await queue.claim(batchSize, workerId);
     // Sequential on purpose: at MVP volume the queue is not the bottleneck, and serial execution

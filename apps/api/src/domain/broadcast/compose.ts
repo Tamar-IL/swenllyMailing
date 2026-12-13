@@ -25,6 +25,7 @@ import type { Queue } from '../../jobs/queue.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 import { broadcastSettings } from '../tenant/settings.ts';
 import { audit } from '../audit/log.ts';
+import { reserveBroadcastSends, type BillingRefusal } from '../billing/entitlements.ts';
 import { AppError } from '../../lib/errors.ts';
 import {
   ADVERTISING_LABEL, containsOptOutInstruction, lintBroadcast,
@@ -107,6 +108,12 @@ export type ComposeConfig = {
   attachmentMaxBytes: number;
   linkAllowlist: readonly string[];
   cancelWindowSeconds: number;
+  /**
+   * `BILLING_ENABLED` (`docs/06-prd-subscription-billing.md`). When true, the send gate also
+   * enforces the billing state and reserves the broadcast against the plan's period quota (§5.2,
+   * §5.3). Optional so a caller that predates billing reads as "off" rather than failing to build.
+   */
+  billingEnabled?: boolean;
 };
 
 /**
@@ -287,11 +294,14 @@ export type ScheduleInput = {
   immediate?: boolean;
 };
 
-export type RefusalReason = 'lint_blocking' | 'warnings_not_acknowledged' | 'labelling_incomplete';
+export type RefusalReason =
+  | 'lint_blocking' | 'warnings_not_acknowledged' | 'labelling_incomplete'
+  | BillingRefusal['reason'];
 
 export type ScheduleOutcome =
   | { ok: true; broadcast: BroadcastRow; sendAt: Date; jobId: string | null; lint: LintOutcome }
-  | { ok: false; reason: RefusalReason; lint: LintOutcome };
+  /** `billing` carries the numbers a billing refusal names (needed vs remaining, the cap, …). */
+  | { ok: false; reason: RefusalReason; lint: LintOutcome; billing?: BillingRefusal };
 
 /**
  * The send gate. Re-lints (the client's result is advisory), refuses a blocking finding, refuses
@@ -352,6 +362,22 @@ export async function scheduleSend(
     return { ok: false, reason: 'labelling_incomplete', lint };
   }
 
+  // Billing (§5.2/§5.3), LAST of the gates on purpose: a broadcast that the lint or AC-B6 would
+  // refuse anyway must not take a quota reservation first. Self-tests are exempt (D12 — the
+  // owner's own test addresses; see `billing/entitlements.ts`'s header). The reservation row is
+  // written on THIS transaction, so it commits with the `scheduled` flip below or not at all.
+  if (config.billingEnabled && !broadcast.isSelfTest) {
+    const reserved = await reserveBroadcastSends(tx, { tenantId: tenant.id, broadcastId: broadcast.id, at });
+    if (!reserved.ok) {
+      await audit(tx, {
+        tenantId: tenant.id, action: 'billing.send_refused', decision: 'denied', actorType: 'user',
+        actorUserId: input.actorUserId ?? null, broadcastId: broadcast.id,
+        detail: { ...reserved.refusal },
+      });
+      return { ok: false, reason: reserved.refusal.reason, lint, billing: reserved.refusal };
+    }
+  }
+
   const sendAt = new Date(at.getTime() + (input.immediate ? 0 : config.cancelWindowSeconds * 1000));
 
   const updated = await tx.query<RawBroadcast>(
@@ -391,6 +417,10 @@ const REFUSAL_MESSAGE: Record<RefusalReason, string> = {
   warnings_not_acknowledged: 'the filter-safety warnings have not been acknowledged (AC-B4)',
   labelling_incomplete:
     'a broadcast must carry the advertising label, the sender identification and opt-out instructions (AC-B6)',
+  billing_inactive: 'sending is paused until the account is paid (billing §5.2)',
+  trial_review_pending: "a trial account's first broadcast waits for operator approval (billing §5.4)",
+  subscriber_limit_exceeded: 'the list is above the plan limit plus the soft overage (billing §5.3)',
+  send_quota_exceeded: "this broadcast needs more sends than the plan's period has left (billing §5.3)",
 };
 
 /**
@@ -403,6 +433,7 @@ export function gateError(outcome: Extract<ScheduleOutcome, { ok: false }>): Bro
     blocking: outcome.lint.blocking,
     warnings: outcome.lint.warnings,
     labelling: outcome.lint.labelling,
+    ...(outcome.billing ? { billing: outcome.billing } : {}),
   });
 }
 

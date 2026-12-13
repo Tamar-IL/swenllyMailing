@@ -364,6 +364,24 @@ export const envSchema = z.object({
    *  suites flake after 08:00 Asia/Jerusalem. Production keeps the 60 s default. */
   DIGEST_CHECK_INTERVAL_MS: int(60_000, 0),
 
+  // ---- Subscription billing (`docs/06-prd-subscription-billing.md`) --------------------------
+  /**
+   * The one billing switch. True (the default): the send gate enforces the account's billing
+   * state and plan quota (§5.2, §5.3), uploads use the plan's storage limit, and the worker runs
+   * the renewal scheduler that charges through `PAYMENT_PROVIDER`. False: none of that happens —
+   * no enforcement AND no charges, so a deployment that is not ready to bill cannot half-bill.
+   * A production process with this on and `PAYMENT_PROVIDER=fake` refuses to boot (below): it
+   * would "charge" nobody while enforcing everything. The TEST HARNESS sets false for the
+   * pre-billing suites (`test/helpers/app.ts`); the billing suites opt in.
+   */
+  BILLING_ENABLED: bool(true),
+  /** §7.1. `upay` is the founder's chosen provider; its adapter waits on UPAY's developer docs. */
+  PAYMENT_PROVIDER: z.enum(['fake', 'upay']).default('fake'),
+  /** §4: VAT in basis points (1800 = 18%). Configuration, not code, so a rate change is a deploy. */
+  BILLING_VAT_RATE_BP: int(1800, 0),
+  /** How often the worker tick looks for accounts due a renewal/retry/state step. `0` = off. */
+  BILLING_CHECK_INTERVAL_MS: int(15 * 60_000, 0),
+
   /**
    * E4: how long the `outbound_sends` log is kept BEFORE the consent-evidence rule is applied.
    * 400 days, not the 14 of raw inbound: this is the AC-S4 send log, and a year plus a margin is
@@ -574,6 +592,12 @@ export type Config = Readonly<{
   worker: {
     batchSize: number; idleMs: number; staleAfterMs: number; purgeIntervalMs: number;
     digestCheckIntervalMs: number; livenessFilePath: string;
+  };
+  billing: {
+    enabled: boolean;
+    paymentProvider: Env['PAYMENT_PROVIDER'];
+    vatRateBp: number;
+    checkIntervalMs: number;
   };
   blobS3: {
     endpoint: string | null; region: string | null; bucket: string | null;
@@ -788,6 +812,22 @@ function crossFieldChecks(e: Env, raw: NodeJS.ProcessEnv | Record<string, unknow
   }
 
   const live = liveProviderEntries(e);
+
+  // Billing (§7.1). UPAY is the chosen provider, but its developer API is not public and has not
+  // been integrated: refusing to boot is the honest state, not a stub that pretends to charge.
+  if (e.PAYMENT_PROVIDER === 'upay') {
+    problems.push(
+      'PAYMENT_PROVIDER=upay: the UPAY adapter is not built yet — it waits on UPAY\'s developer API '
+      + 'documentation (docs/06-prd-subscription-billing.md §7.1). Use BILLING_ENABLED=false until it ships.');
+  }
+  // A live deployment enforcing billing against the FAKE provider would block customers for
+  // non-payment while charging nobody. Same liveness predicate as the guards below (RT2-09).
+  if (e.BILLING_ENABLED && e.PAYMENT_PROVIDER === 'fake'
+      && (e.NODE_ENV === 'production' || (live.length > 0 && e.NODE_ENV !== 'test'))) {
+    problems.push(
+      'BILLING_ENABLED=true with PAYMENT_PROVIDER=fake on a live deployment: it would enforce plans '
+      + 'and suspend accounts while charging nobody. Set a real PAYMENT_PROVIDER, or BILLING_ENABLED=false.');
+  }
 
   if (e.NODE_ENV === 'test') {
     for (const [k, v] of live) {
@@ -1116,6 +1156,12 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
       batchSize: e.WORKER_BATCH_SIZE, idleMs: e.WORKER_IDLE_MS, staleAfterMs: e.JOB_STALE_AFTER_MS,
       purgeIntervalMs: e.PURGE_INTERVAL_MS, digestCheckIntervalMs: e.DIGEST_CHECK_INTERVAL_MS,
       livenessFilePath: e.WORKER_LIVENESS_FILE_PATH,
+    },
+    billing: {
+      enabled: e.BILLING_ENABLED,
+      paymentProvider: e.PAYMENT_PROVIDER,
+      vatRateBp: e.BILLING_VAT_RATE_BP,
+      checkIntervalMs: e.BILLING_CHECK_INTERVAL_MS,
     },
     broadcast: {
       dailyCap: e.BROADCAST_DAILY_CAP,

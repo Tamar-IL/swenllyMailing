@@ -352,14 +352,24 @@ export type DraftBroadcast = {
   recipientCount: number;
 };
 
-export type ScheduleRefusalReason = 'lint_blocking' | 'warnings_not_acknowledged' | 'labelling_incomplete';
+export type ScheduleRefusalReason =
+  | 'lint_blocking' | 'warnings_not_acknowledged' | 'labelling_incomplete'
+  // Subscription billing (`docs/06-prd-subscription-billing.md` §5.2–§5.4).
+  | 'billing_inactive' | 'trial_review_pending' | 'subscriber_limit_exceeded' | 'send_quota_exceeded';
+
+/** The numbers a billing refusal carries, for the composer to name them. */
+export type BillingRefusal =
+  | { reason: 'billing_inactive'; state: string }
+  | { reason: 'trial_review_pending' }
+  | { reason: 'subscriber_limit_exceeded'; active: number; ceiling: number; planLimit: number }
+  | { reason: 'send_quota_exceeded'; needed: number; remaining: number; resetsAt: string };
 
 /** `POST /api/broadcasts/:id/schedule` — a refusal is a 200 carrying `ok: false`, not an HTTP
  * error (`compose.ts`: "a refusal is a return value, not a throw"). Only a state conflict
  * (already scheduled, broadcast gone) reaches the client as a 409. */
 export type ScheduleOutcome =
   | { ok: true; broadcast: DraftBroadcast; sendAt: string; jobId: string | null; lint: LintOutcome }
-  | { ok: false; reason: ScheduleRefusalReason; lint: LintOutcome };
+  | { ok: false; reason: ScheduleRefusalReason; lint: LintOutcome; billing?: BillingRefusal };
 
 export type CancelOutcome = { cancelled: boolean; alreadySent: number };
 

@@ -172,6 +172,9 @@ REQUEST (email-only recipient clicks Button B, sends the pre-filled email):
    auto-duplication** past the Drive share cap.
 5. **A legibility-first dashboard:** subscribers + consent status, broadcasts sent, delivery/
    bounce signals, file-share audit trail, inbound anomaly flags.
+6. **Monthly subscription billing** (founder 2026-10-25): plans, trial, tokenized recurring
+   charge, quotas, dunning, emailed tax invoices — specified in `06-prd-subscription-billing.md`
+   with its own acceptance criteria (AC-P/C/L/Q/X/FP/BD).
 
 **Deferred (say so explicitly):**
 - The Swenlly-branded **embed page** for files (P0 *dependency* is filter-whitelisting of
@@ -256,6 +259,8 @@ Each is written as a user-visible, verifiable outcome. IDs are stable for regres
   enough that a non-technical owner can confirm "the automation happened."
 - **AC-D2** A customer can only ever see their own tenant's data (isolation, same test basis as
   AC-B1).
+- **AC-D3** The dashboard shows the customer's plan, billing state, and usage vs limits — see
+  `06-prd-subscription-billing.md` AC-BD1.
 
 ---
 
@@ -327,7 +332,8 @@ platform-wide outage; `research/06 §7.7`); shared sending reputation once on pl
 
 1. **Sending volume & Brevo tier.** MVP sends from the platform domain via Brevo (free = 300/day).
    What real daily volume do live customers need — i.e., when do we budget the SES migration
-   (`research/05 §4`)?
+   (`research/05 §4`)? *Update 2026-10-25:* the monthly plans in `06 §4` exceed the free tier
+   with a single paying customer, so a paid Brevo tier or SES is needed at billing launch.
 2. **Google Drive account type for the central store.** Personal Gmail (pilot, cheaper) vs
    Workspace (higher soft-abuse ceiling, admin control of visitor sharing)? Visitor-sharing-on
    for a *personal* account is **UNCONFIRMED** and must be verified live (`research/05 §1`).

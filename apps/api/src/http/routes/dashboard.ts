@@ -24,6 +24,12 @@
  */
 import type { Ctx, DashboardRoute } from '../kernel.ts';
 import { HttpError, badRequest, notFound } from '../kernel.ts';
+import type { Tx } from '../../db/pool.ts';
+import type { Config } from '../../config.ts';
+import { uploadEntitlement } from '../../domain/billing/entitlements.ts';
+import { loadAccount } from '../../domain/billing/account.ts';
+import { readBillingView } from '../../domain/billing/view.ts';
+import { cancelAccount } from '../../domain/billing/renewal.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
 import {
   readActionStrip, readChecklist, readHeartbeat, readHomeCounters, readLastActivityAt,
@@ -92,6 +98,26 @@ const uploadQuotaConflict = (err: unknown): never => {
   if (err instanceof UploadFileLimitExceededError) throw new HttpError(409, err.code, err.message, err.detail);
   throw err;
 };
+
+/**
+ * Billing (§5.2, AC-Q7): the storage limit is the PLAN's, capped by the platform-wide
+ * `UPLOAD_QUOTA_BYTES_PER_TENANT` ceiling (which stays the AppSec L-3 backstop). With billing off
+ * it is exactly the pre-billing config value. A tenant whose billing state forbids new uploads
+ * (SUSPENDED, TRIAL_EXPIRED, CANCELED) gets a 402 naming that state — existing files keep working.
+ */
+async function uploadLimits(
+  tx: Tx, tenantId: string, config: Config,
+): Promise<{ bytesQuota: number; maxFiles: number }> {
+  const base = { bytesQuota: config.limits.uploadQuotaBytesPerTenant, maxFiles: config.limits.uploadMaxFilesPerTenant };
+  if (!config.billing.enabled) return base;
+  const entitlement = await uploadEntitlement(tx, tenantId);
+  if (!entitlement.ok) {
+    throw new HttpError(402, 'billing_inactive', 'new uploads are paused until the account is paid', {
+      state: entitlement.state,
+    });
+  }
+  return { ...base, bytesQuota: Math.min(base.bytesQuota, entitlement.storageBytes) };
+}
 
 const one = (v: string | string[] | undefined): string | null =>
   (Array.isArray(v) ? v[0] : v) ?? null;
@@ -483,10 +509,15 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
       files: await listFiles(tx, intParam(ctx.query['limit'], 100)),
       // AppSec L-3: additive — so the Files screen can show usage against the quota the upload
       // route enforces, rather than an owner discovering the ceiling only by hitting a 413.
-      usage: await readFileUsage(tx, ctx.principal.tenantId, {
-        bytesQuota: ctx.deps.config.limits.uploadQuotaBytesPerTenant,
-        fileCountLimit: ctx.deps.config.limits.uploadMaxFilesPerTenant,
-      }),
+      usage: await readFileUsage(tx, ctx.principal.tenantId, await (async () => {
+        // The limit shown is the one the upload route enforces — the plan's, under billing.
+        const account = ctx.deps.config.billing.enabled ? await loadAccount(tx, ctx.principal.tenantId) : null;
+        return {
+          bytesQuota: Math.min(ctx.deps.config.limits.uploadQuotaBytesPerTenant,
+            account?.plan.storageBytes ?? Number.POSITIVE_INFINITY),
+          fileCountLimit: ctx.deps.config.limits.uploadMaxFilesPerTenant,
+        };
+      })()),
       // Drive connection tier / UX §4.1: gates the drive-source badge — a tenant that has never
       // connected sees no new UI anywhere in Files.
       driveEverConnected: await hasEverConnectedDrive(tx, ctx.principal.tenantId),
@@ -539,13 +570,11 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
       // the best-effort lane-preparation step), so it is handed `ctx.deps.db` rather than a
       // single `ctx.tenant()` transaction — every one of ITS transactions is still keyed on
       // `tenant.id`, which came from the session, not from anything in this request.
+      const quota = await ctx.tenant((tx) => uploadLimits(tx, tenant.id, ctx.deps.config));
       const result = await uploadFile(
         {
           db: ctx.deps.db, clock: ctx.deps.clock, blobStore: ctx.deps.ports.blobStore, lanes: ctx.deps.lanes,
-          quota: {
-            bytesQuota: ctx.deps.config.limits.uploadQuotaBytesPerTenant,
-            maxFiles: ctx.deps.config.limits.uploadMaxFilesPerTenant,
-          },
+          quota,
         },
         {
           tenantId: tenant.id, name: uploaded.filename, bytes: uploaded.content,
@@ -752,6 +781,39 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   // -------------------------------------------------------------------------------------------
   // Settings (UX §2.9)
   // -------------------------------------------------------------------------------------------
+  // -------------------------------------------------------------------------------------------
+  // Subscription billing (`docs/06-prd-subscription-billing.md` AC-BD1, AC-X3). Read the owner's
+  // own account; cancel it. Both are tenant-scoped by the session like every route here. With
+  // BILLING_ENABLED=false the read still answers (the account exists — AC-P1) and says so.
+  // -------------------------------------------------------------------------------------------
+  {
+    method: 'GET', url: '/api/billing', auth: 'session',
+    handler: async (ctx) => {
+      const view = await ctx.tenant((tx) => readBillingView(tx, ctx.principal.tenantId));
+      if (!view) throw notFound('billing account');
+      return { enabled: ctx.deps.config.billing.enabled, ...view };
+    },
+  },
+
+  {
+    // AC-X3: cancel from the dashboard. `confirm: true` is required in the body — the composer's
+    // own "are you sure" step, made a server-side fact rather than a client courtesy.
+    method: 'POST', url: '/api/billing/cancel', auth: 'session',
+    handler: async (ctx) => {
+      if (!ctx.deps.config.billing.enabled) {
+        throw new HttpError(409, 'billing_disabled', 'billing is not enabled in this environment');
+      }
+      if (ctx.body['confirm'] !== true) throw badRequest('cancel requires {"confirm": true}');
+      // The tenant id comes from the SESSION, never the request; the write itself runs on the system
+      // pool because swenlly_app may only read billing (AppSec H1).
+      const outcome = await cancelAccount(
+        ctx.deps.db, ctx.principal.tenantId, ctx.now, { type: 'user', userId: ctx.principal.user.id });
+      return outcome.ok
+        ? { ok: true, effectiveAt: outcome.effectiveAt.toISOString() }
+        : { ok: false, reason: outcome.reason };
+    },
+  },
+
   {
     method: 'GET', url: '/api/settings', auth: 'session',
     handler: async (ctx) => {

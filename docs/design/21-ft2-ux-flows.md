@@ -603,7 +603,7 @@ Route `/subscribers/import/:importId`. No sidebar. Top: `→ חזרה לנרשמ
 | role | `כתובת תפקיד (3)` | `כתובת של תפקיד (כמו info@) ולא של אדם. לא שולחים אליה.` |
 | dup_in_file | `כפולה בקובץ (12)` | `מופיעה כבר בשורה {k} של הקובץ.` |
 | already_listed | `כבר ברשימה (9)` | `כבר ברשימה שלכם (פעיל או ממתין לאישור).` |
-| suppressed_unsub | `הוסרו בעבר (7)` | `ביקש להסיר את עצמו בעבר. לא פונים אליו שוב.` (Also folds in addresses that declined an import invitation, here or elsewhere; to avoid a cross-tenant lookup the reason text is the same neutral sentence for every such case, and the platform-wide block shows as `לא ניתן להזמין את הכתובת הזו.` instead.) |
+| suppressed_unsub | `הוסרו בעבר (7)` | `ביקש להסיר את עצמו בעבר. לא פונים אליו שוב.` (Also folds in addresses that declined an import invitation, here or elsewhere; to avoid a cross-tenant lookup the reason text is the same neutral sentence for every such case, **including the platform-wide block**: no separate label, so an owner can never learn that a person objected to another sender. R1, doc 24.) |
 | suppressed_unreachable | `לא ניתן להשיג` (a chip with 0 is not rendered, §13.3 C8) | `הדואר לכתובת הזו חזר בעבר.` |
 
 Decision: **bounced and complained-about addresses are collapsed into the two existing vocabulary words** (`הוסר לבקשתו`-family and `לא ניתן להשיג`) rather than exposing "סימן כספאם" per person — the owner needs to know *that* we won't mail them, not to learn who complained (privacy of the recipient; avoids an owner confronting someone).

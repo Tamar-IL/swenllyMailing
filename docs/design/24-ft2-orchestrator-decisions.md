@@ -79,3 +79,13 @@ Every row lists the doc sections it changes (lesson: decisions must propagate, n
 | **N6** | The 30-day held-list purge notifies the owner (UX copy). Step ① reverts to "not done" after a purge | docs 20, 21 |
 | **N7–N9** | Architect: split `groups`/`templates`/`testsend` into pure modules like `composePure` (Phase 4). Route-review rule: cancel/delete are owner actions with `review: none` explicitly allowed (Phase 2). Orphaned turns are reclaimed lazily on the next request after deadline + grace (Phase 4) | doc 20 |
 | N10–N20 | Apply unless there is a reason not to | docs 20, 21 |
+
+## Design gate: PASSED (`docs/review/62`, 2026-12-13). Remaining items
+
+| Item | Decision | Owner doc / phase |
+|---|---|---|
+| **R1** | One neutral reason for tenant-unsubscribed, declined and platform-blocked addresses, with no separate label. Doc 21 §7.3 fixed. Tests: rows-API contract + e2e for identical reason text | Phase 1a |
+| **R2** | The delivery-event path **must** increment the batch counters (`invites_sent`, bounces, complaints) and evaluate the halt. The batch id is kept on the outbound-send row so a late event after the 7-day purge still resolves. Test: `B1.import-breaker.delivery.test.ts`, from real webhook events to a halt (made to fail once) | Phase 1a, doc 20 is the owner |
+| R3 test-send daily cap | **10/day, 5/hour** (the stricter value). Doc 20 owns it; doc 21 quotes it | Phase 2 |
+| R4 draft revert | **Not built** (the UX dropped the button; no revisions table, no revert route) | Phase 2 |
+| R5–R7 | The backend engineer fixes them at build: the stale Reply-To sentence, the counter column name, and false alerts from the mail interlock | Phase 1a |

@@ -27,6 +27,8 @@ import {
   purgePendingSubscribersHandler, purgeRateCountersHandler, purgeRawInboundHandler,
   purgeWebhookNoncesHandler,
 } from './jobs/handlers/purge.ts';
+import { importCommitHandler, importParseHandler, purgeImportRowsHandler } from './jobs/handlers/importJobs.ts';
+import type { ImportDeps } from './domain/import/service.ts';
 import { deliverFileHandler } from './jobs/handlers/deliverFile.ts';
 import { laneCanaryHandler } from './jobs/handlers/laneCanary.ts';
 import { createDefaultCanaryFetch } from './domain/delivery/canary.ts';
@@ -140,7 +142,17 @@ export function createApp(options: CreateAppOptions): App {
     billingEnabled: config.billing.enabled,
   };
 
+  const imports: ImportDeps = {
+    queue, blobStore: ports.blobStore, scanner: ports.fileScanner, clock, cfg: config.imports,
+    platformMailDomain: config.platformMailDomain, consentRetentionYears: config.limits.consentRetentionYears,
+    pendingTtlDays: config.limits.pendingSubscriberTtlDays, billingEnabled: config.billing.enabled,
+    alertWindowSeconds: config.alerts.windowSeconds,
+  };
+
   const handlers: JobHandlers = {
+    import_parse: importParseHandler({ db, imports }),
+    import_commit: importCommitHandler({ db, imports }),
+    purge_import_rows: purgeImportRowsHandler({ db, imports, logger }),
     process_inbound: processInboundHandler(pipeline),
     send_mail: sendMailHandler({
       db, clock, outboundMail: ports.outboundMail, platformMailDomain: config.platformMailDomain,
@@ -260,6 +272,8 @@ export function createApp(options: CreateAppOptions): App {
       // Drive connection tier: harmless (a no-op DELETE) even when the flag is off, exactly like
       // the four original purges above — no reason to condition a silent sweep on the feature flag.
       'purge_oauth_authorizations',
+      // FT-2: staged rows 72h, held list 30 days, committed rows 24h after the last invite, tombstones 24 months.
+      'purge_import_rows',
     ],
     // D9: same tick-driven-scheduler shape as the purge kinds above, but per-tenant local-hour
     // scheduling needs its own decision function rather than a shared window index — see
@@ -323,7 +337,7 @@ export function createApp(options: CreateAppOptions): App {
   };
 
   registerRoutes(
-    http, { config, db, clock, logger, queue, ports, lanes, compose, pipeline, driveConnect }, API_ROUTES);
+    http, { config, db, clock, logger, queue, ports, lanes, compose, pipeline, driveConnect, imports }, API_ROUTES);
 
   return {
     config, db, ports, clock, logger, queue, worker, http, pipeline, lanes, compose,

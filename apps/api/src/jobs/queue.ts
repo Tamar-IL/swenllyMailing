@@ -42,7 +42,6 @@ export type JobKind =
   | 'import_parse'
   | 'import_commit'
   | 'purge_import_rows'
-  | 'purge_contact_attempts'
   | 'process_inbound'
   | 'send_mail'
   | 'deliver_file'

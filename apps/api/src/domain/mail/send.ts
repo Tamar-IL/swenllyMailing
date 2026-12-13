@@ -106,7 +106,7 @@ async function recipientIsImportedUnconfirmed(tx: Tx, payload: SendMailPayload):
 }
 
 export async function enqueueMail(
-  tx: Tx, queue: Queue, payload: SendMailPayload, opts: { idempotencyKey?: string | null } = {},
+  tx: Tx, queue: Queue, payload: SendMailPayload, opts: { idempotencyKey?: string | null; delayMs?: number } = {},
 ): Promise<string | null> {
   if (!ALLOWED_TO_IMPORTED_UNCONFIRMED.has(payload.templateId) && await recipientIsImportedUnconfirmed(tx, payload)) {
     const at = Number.isNaN(Date.parse(payload.at)) ? new Date() : new Date(payload.at);
@@ -127,6 +127,7 @@ export async function enqueueMail(
     tenantId: payload.tenantId,
     payload: payload as unknown as Record<string, unknown>,
     idempotencyKey: opts.idempotencyKey ?? null,
+    ...(opts.delayMs !== undefined ? { delayMs: opts.delayMs } : {}),
   });
 }
 

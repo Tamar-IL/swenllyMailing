@@ -1,0 +1,141 @@
+/**
+ * apps/api/src/http/routes/imports.ts — FT-2 Phase 1a contact import API (doc 20 section 2).
+ *
+ * Owner-commit routes (`ready`, `commit`, `manual`) are review-bound: the body must echo the
+ * `reviewDigest` of the card the owner actually saw (R6), and a stale card is `409 review_changed`.
+ * `consentBasis` is a closed enum; `verbal` is `400 invalid_consent_basis` on every route that takes
+ * one. The rows API never names why an address will not be invited (R1): suppressed,
+ * previously_invited and platform_blocked are ONE class, `not_invitable`.
+ *
+ * A tenant id never comes from the request; `ctx.tenant()` closes over the session's.
+ */
+import type { Ctx, DashboardRoute } from '../kernel.ts';
+import { HttpError, badRequest, notFound } from '../kernel.ts';
+import { boundaryOf, parseMultipart } from '../../lib/multipart.ts';
+import { CONSENT_BASES, ATTESTATION_TEXT_HE, ATTESTATION_VERSION } from '../../domain/import/attestation.ts';
+import {
+  ImportError, batchView, cancelBatch, createFromBytes, listRows, loadBatch, manualAdd, manualPreview,
+  markReady, pasteToCsv, saveMapping, startCommit,
+} from '../../domain/import/service.ts';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const batchId = (ctx: Ctx): string => { const v = ctx.params['id'] ?? ''; if (!UUID.test(v)) throw notFound('import'); return v; };
+
+/** Domain errors become the HTTP error the contract names. */
+async function guarded<T>(fn: () => Promise<T>): Promise<T> {
+  try { return await fn(); } catch (err) {
+    if (err instanceof ImportError) throw new HttpError(err.status, err.code, err.message, err.detail);
+    throw err;
+  }
+}
+
+const refusal = (reason: string, detail?: Record<string, unknown>): never => {
+  throw new HttpError(409, reason, reason, detail ?? {});
+};
+
+const one = (v: string | string[] | undefined): string | null => (Array.isArray(v) ? v[0] : v) ?? null;
+
+export const IMPORT_ROUTES: readonly DashboardRoute[] = [
+  {
+    method: 'GET', url: '/api/imports/config', auth: 'session',
+    handler: async (ctx) => {
+      const c = ctx.deps.config.imports;
+      return {
+        commitEnabled: c.commitEnabled, xlsxEnabled: c.xlsxEnabled, stagedTtlHours: c.stagedTtlHours,
+        readyTtlDays: c.readyTtlDays, maxRows: c.maxRows, maxBytes: c.maxBytesCsv,
+        consentBasisOptions: [...CONSENT_BASES], attestationVersion: ATTESTATION_VERSION, attestationText: ATTESTATION_TEXT_HE,
+      };
+    },
+  },
+  {
+    method: 'POST', url: '/api/imports', auth: 'session', bodyMode: 'raw',
+    handler: async (ctx) => {
+      const ct = ctx.request.headers['content-type'];
+      const boundary = boundaryOf((Array.isArray(ct) ? ct[0] : ct) ?? null);
+      if (!boundary) throw badRequest('expected multipart/form-data with a boundary');
+      const raw = ctx.request.body;
+      if (!Buffer.isBuffer(raw) || raw.length === 0) throw badRequest('no file body received');
+      let file;
+      try { file = parseMultipart(raw, boundary, { maxFields: 5, maxFiles: 1 }).files[0]; }
+      catch (err) { throw badRequest(err instanceof Error ? err.message : 'could not read the upload'); }
+      if (!file) throw badRequest('the upload carried no file');
+      return guarded(() => ctx.tenant(async (tx) => batchView(
+        await createFromBytes(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id,
+          source: 'file_csv', filename: file.filename, bytes: file.content }), ctx.deps.imports)));
+    },
+  },
+  {
+    method: 'POST', url: '/api/imports/paste', auth: 'session',
+    handler: async (ctx) => {
+      const text = ctx.body['text'];
+      if (typeof text !== 'string' || text.trim() === '') throw badRequest('text is required');
+      const source = ctx.body['source'] === 'chat_paste' ? 'chat_paste' : 'paste_card';
+      return guarded(() => ctx.tenant(async (tx) => batchView(
+        await createFromBytes(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id,
+          source, filename: null, bytes: Buffer.from(pasteToCsv(text), 'utf8') }), ctx.deps.imports)));
+    },
+  },
+  {
+    method: 'GET', url: '/api/imports/:id', auth: 'session', resourceParam: 'id', resource: 'import',
+    handler: async (ctx) => ctx.tenant(async (tx) => {
+      const b = await loadBatch(tx, ctx.principal.tenantId, batchId(ctx));
+      if (!b) throw notFound('import');
+      return batchView(b, ctx.deps.imports);
+    }),
+  },
+  {
+    method: 'GET', url: '/api/imports/:id/rows', auth: 'session', resourceParam: 'id', resource: 'import',
+    handler: async (ctx) => ctx.tenant(async (tx) => {
+      const id = batchId(ctx);
+      if (!(await loadBatch(tx, ctx.principal.tenantId, id))) throw notFound('import');
+      const page = Number(one(ctx.query['page']) ?? '1');
+      return listRows(tx, ctx.principal.tenantId, id, one(ctx.query['class']), Number.isInteger(page) && page > 0 ? page : 1);
+    }),
+  },
+  {
+    method: 'POST', url: '/api/imports/:id/mapping', auth: 'session', resourceParam: 'id', resource: 'import', ownIdProbe: { expectStatus: 400 },
+    handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => batchView(
+      await saveMapping(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, batchId: batchId(ctx),
+        mapping: ctx.body['mapping'] ?? ctx.body, ownerEmail: ctx.principal.user.email }), ctx.deps.imports))),
+  },
+  {
+    method: 'POST', url: '/api/imports/:id/ready', auth: 'session', resourceParam: 'id', resource: 'import', ownIdProbe: { expectStatus: 400 },
+    handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => {
+      const r = await markReady(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id,
+        batchId: batchId(ctx), body: ctx.body, ownerEmail: ctx.principal.user.email });
+      return r.ok ? batchView(r.batch, ctx.deps.imports) : { reviewChanged: true, batch: batchView(r.batch, ctx.deps.imports) };
+    })).then((out) => {
+      if ((out as { reviewChanged?: boolean }).reviewChanged) throw new HttpError(409, 'review_changed', 'review_changed', { batch: (out as { batch: unknown }).batch as Record<string, unknown> });
+      return out;
+    }),
+  },
+  {
+    method: 'POST', url: '/api/imports/:id/commit', auth: 'session', resourceParam: 'id', resource: 'import', ownIdProbe: { expectStatus: 409 },
+    handler: async (ctx) => {
+      const out = await guarded(() => ctx.tenant((tx) => startCommit(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId,
+        userId: ctx.principal.user.id, batchId: batchId(ctx), reviewDigest: ctx.body['reviewDigest'], ownerEmail: ctx.principal.user.email })));
+      if (out.ok) { ctx.reply.code(202); return batchView(out.batch, ctx.deps.imports); }
+      if (out.reason === 'review_changed') throw new HttpError(409, 'review_changed', 'review_changed', { batch: batchView(out.batch, ctx.deps.imports) });
+      return refusal(out.reason, out.detail);
+    },
+  },
+  {
+    method: 'DELETE', url: '/api/imports/:id', auth: 'session', resourceParam: 'id', resource: 'import',
+    handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => batchView(
+      await cancelBatch(tx, ctx.deps.imports, ctx.principal.tenantId, ctx.principal.user.id, batchId(ctx)), ctx.deps.imports))),
+  },
+  {
+    method: 'POST', url: '/api/subscribers/manual/preview', auth: 'session',
+    handler: async (ctx) => guarded(() => ctx.tenant((tx) => manualPreview(tx, ctx.deps.imports, {
+      tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, ownerEmail: ctx.principal.user.email, body: ctx.body }))),
+  },
+  {
+    method: 'POST', url: '/api/subscribers/manual', auth: 'session',
+    handler: async (ctx) => {
+      const out = await guarded(() => ctx.tenant((tx) => manualAdd(tx, ctx.deps.imports, {
+        tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, ownerEmail: ctx.principal.user.email, body: ctx.body })));
+      if (out.ok) { ctx.reply.code(202); return batchView(out.batch, ctx.deps.imports); }
+      return refusal(out.reason, { ...(out.class ? { class: out.class } : {}), ...(out.detail ?? {}) });
+    },
+  },
+];

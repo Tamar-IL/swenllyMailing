@@ -31,6 +31,7 @@ import type { Ports } from '../ports/types.ts';
 import type { LaneRegistry } from '../domain/delivery/lanes.ts';
 import type { ComposeConfig } from '../domain/broadcast/compose.ts';
 import type { PipelineDeps } from '../domain/inbound/pipeline.ts';
+import type { ImportDeps } from '../domain/import/service.ts';
 import type { DriveConnectDeps } from '../domain/integrations/driveConnect.ts';
 import { AppError } from '../lib/errors.ts';
 import { resolveSession, type AuthPrincipal } from '../domain/auth/identity.ts';
@@ -78,6 +79,8 @@ export type DashboardDeps = {
    * only in a hand-built test `DashboardDeps` that never touches these routes.
    */
   driveConnect?: DriveConnectDeps;
+  /** FT-2: the import service's dependencies (`domain/import/service.ts`). */
+  imports: ImportDeps;
 };
 
 export type Ctx = {
@@ -104,7 +107,7 @@ export type PublicCtx = Omit<Ctx, 'principal' | 'tenant'> & { principal: AuthPri
  * rows, exactly as `test/acceptance/AC-D2.tenant-isolation.test.ts`'s fixture seeds them.
  */
 export type ResourceKind =
-  | 'subscriber' | 'broadcast' | 'file' | 'file_request' | 'audit' | 'quarantine' | 'quarantine_dismiss';
+  | 'subscriber' | 'import' | 'broadcast' | 'file' | 'file_request' | 'audit' | 'quarantine' | 'quarantine_dismiss';
 
 export type DashboardRoute = {
   method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
@@ -124,6 +127,12 @@ export type DashboardRoute = {
    * inbound webhook does — nothing may parse before the route decides how).
    */
   bodyMode?: 'json' | 'raw';
+  /**
+   * AC-D2's "the SAME routes answer for the caller's own id" smoke test expects 200. A route that
+   * needs a real body (a mapping, an attestation) cannot answer 200 to an empty one, so it names the
+   * body to send and the status that proves the handler was REACHED and rejected on its merits.
+   */
+  ownIdProbe?: { body?: Record<string, unknown>; expectStatus: number };
   handler: (ctx: Ctx) => Promise<unknown>;
 };
 

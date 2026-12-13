@@ -68,6 +68,7 @@ GRANT EXECUTE ON FUNCTION purge_expired_contact_attempts(timestamptz)      TO sw
 -- key-id probe is also needed on the system pool at boot (lib/contactHmac.ts).
 GRANT EXECUTE ON FUNCTION record_import_objection(bytea, text, timestamptz) TO swenlly_app;
 GRANT EXECUTE ON FUNCTION is_import_blocked(bytea[])                        TO swenlly_app;
+GRANT EXECUTE ON FUNCTION import_blocked_hmacs(bytea[])                     TO swenlly_app;
 GRANT EXECUTE ON FUNCTION import_hmac_key_ids_in_use(timestamptz)           TO swenlly_app, swenlly_system;
 -- 0040 (E4). Tenant-scoped for the same reason the consent purge is: it joins consent_records.
 GRANT EXECUTE ON FUNCTION purge_expired_outbound_sends(interval, timestamptz) TO swenlly_app;

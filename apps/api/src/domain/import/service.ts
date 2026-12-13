@@ -1,0 +1,638 @@
+/**
+ * domain/import/service.ts — the lifecycle of one import batch (FT-2 Phase 1a).
+ *
+ *   upload/paste -> [import_parse job] -> staged -> mapping (classify) -> mapped
+ *     -> ready (owner attestation recorded HERE, nothing is sent, no subscriber exists)
+ *     -> commit (flag + capacity + review digest) -> [import_commit job] -> committed
+ *
+ * Everything runs inside the tenant transaction the caller owns, EXCEPT the two jobs below, which
+ * open their own `withTenant` per chunk. Time is always the injected clock (`deps.clock`) — never
+ * SQL `now()` — so a retention cutoff and the timestamp it reads share one source.
+ *
+ * Refusals that must NOT roll back their own side effects (a re-classification that changed the
+ * counts; an operator alert for a trial tenant) are RETURNED as `{ ok: false }`, not thrown.
+ */
+import type { Db, Tx } from '../../db/pool.ts';
+import type { Clock } from '../../lib/clock.ts';
+import type { Config } from '../../config.ts';
+import type { Queue } from '../../jobs/queue.ts';
+import type { BlobStorePort } from '../../ports/types.ts';
+import type { FileScannerPort } from '../../ports/file-scanner.ts';
+import { AppError } from '../../lib/errors.ts';
+import { mintToken } from '../../lib/ids.ts';
+import { hmacCurrent } from '../../lib/contactHmac.ts';
+import { reviewDigest } from '../../lib/reviewDigest.ts';
+import { audit } from '../audit/log.ts';
+import { raiseAnomaly } from '../audit/anomalies.ts';
+import { raiseOperatorAlert } from '../alerts/alerts.ts';
+import { enqueueMail } from '../mail/send.ts';
+import { retainUntil } from '../consent/records.ts';
+import { loadAccount, subscriberHardCeiling } from '../billing/account.ts';
+import { SENDING_STATES } from '../billing/lifecycle.ts';
+import { decodeBytes } from './decode.ts';
+import { ImportParseError, parseCsvText } from './parseCsv.ts';
+import { classifyBatch, mapRow, ownerCounts, type ClassifyDeps, type Mapping } from './classify.ts';
+import { inviteDelayMs } from './waves.ts';
+import {
+  ATTESTATION_TEXT_HE, ATTESTATION_VERSION, attestationRecordText, isConsentBasis, type ConsentBasis,
+} from './attestation.ts';
+
+export class ImportError extends AppError {
+  readonly status: number;
+  constructor(status: number, code: string, message: string = code, detail: Record<string, unknown> = {}) {
+    super(code, message, detail);
+    this.status = status;
+  }
+}
+
+export type ImportDeps = {
+  queue: Queue; blobStore: BlobStorePort; scanner: FileScannerPort; clock: Clock;
+  cfg: Config['imports']; platformMailDomain: string; consentRetentionYears: number;
+  pendingTtlDays: number; billingEnabled: boolean; alertWindowSeconds: number;
+};
+
+const HOUR = 3_600_000; const DAY = 24 * HOUR;
+const addMs = (d: Date, ms: number): Date => new Date(d.getTime() + ms);
+const classifyDeps = (d: ImportDeps): ClassifyDeps => ({
+  hmac: d.cfg.contactHmac, platformMailDomain: d.platformMailDomain, roleLocalParts: d.cfg.roleLocalParts,
+});
+
+export type BatchRow = {
+  id: string; source: string; status: string; error_code: string | null; file_sha256: string | null;
+  file_bytes: number | null; detected_encoding: string | null; row_count: number;
+  counts: Record<string, number>; mapping: (Mapping & { groupName?: string | null }) | null; headers: string[] | null;
+  consent_basis: string | null; consent_note: string | null; review_digest: string | null;
+  created_by_user_id: string | null; owner_ready_at: Date | null; ready_expires_at: Date | null;
+  committed_at: Date | null; halted_at: Date | null; halt_reason: string | null;
+  invites_scheduled: number; invites_sent: number; bounces: number; complaints: number;
+  not_requested: number; declined: number; confirmed: number;
+  staged_expires_at: Date; created_at: Date; rows_purged_at: Date | null; retain_until: Date | null;
+};
+const BATCH_COLS = `id, source::text, status::text, error_code::text, file_sha256, file_bytes, detected_encoding,
+  row_count, counts, mapping, headers, consent_basis::text, consent_note, review_digest, created_by_user_id,
+  owner_ready_at, ready_expires_at, committed_at, halted_at, halt_reason::text, invites_scheduled, invites_sent,
+  bounces, complaints, not_requested, declined, confirmed, staged_expires_at, created_at, rows_purged_at, retain_until`;
+
+export async function loadBatch(tx: Tx, tenantId: string, id: string, forUpdate = false): Promise<BatchRow | null> {
+  const r = await tx.query<BatchRow>(
+    `SELECT ${BATCH_COLS} FROM import_batches WHERE tenant_id = $1 AND id = $2${forUpdate ? ' FOR UPDATE' : ''}`, [tenantId, id]);
+  return r.rows[0] ?? null;
+}
+
+/** The digest the owner's card shows and both owner-commit clicks must echo (R6). */
+export function batchDigest(b: Pick<BatchRow, 'id' | 'mapping' | 'counts'>): string {
+  return reviewDigest('import_ready', {
+    batchId: b.id, mapping: b.mapping, counts: b.counts,
+    groupAssignment: b.mapping ? { column: b.mapping.group ?? null, single: b.mapping.groupName ?? null } : null,
+  });
+}
+
+/** What the API exposes. R1: no suppressed/previously_invited/platform_blocked, only `not_invitable`. */
+export function batchView(b: BatchRow, deps: Pick<ImportDeps, 'cfg'>): Record<string, unknown> {
+  return {
+    id: b.id, source: b.source, status: b.status, errorCode: b.error_code, rowCount: b.row_count,
+    detectedEncoding: b.detected_encoding, headers: b.headers, mapping: b.mapping, counts: b.counts,
+    suggestedMapping: b.headers && !b.mapping ? suggestMapping(b.headers) : null,
+    reviewDigest: b.mapping ? batchDigest(b) : null,
+    consentBasis: b.consent_basis, readyAt: b.owner_ready_at, readyExpiresAt: b.ready_expires_at,
+    stagedExpiresAt: b.staged_expires_at, committedAt: b.committed_at,
+    haltedAt: b.halted_at, haltReason: b.halt_reason,
+    progress: {
+      invitesScheduled: b.invites_scheduled, invitesSent: b.invites_sent, confirmed: b.confirmed,
+      objections: b.not_requested + b.declined + b.complaints,
+    },
+    commitEnabled: deps.cfg.commitEnabled, createdAt: b.created_at,
+  };
+}
+
+const EMAIL_HEADER = /^(e-?mail|email|mail|address|אימייל|דוא"?ל|דואר|מייל|כתובת)/i;
+const NAME_HEADER = /^(name|full ?name|שם)/i;
+const GROUP_HEADER = /^(group|קבוצה|קטגוריה|tag)/i;
+export function suggestMapping(headers: readonly string[]): Mapping | null {
+  const find = (re: RegExp, not: number[] = []) => headers.findIndex((h, i) => re.test(h.trim()) && !not.includes(i));
+  const email = find(EMAIL_HEADER);
+  if (email < 0) return null;
+  const name = find(NAME_HEADER, [email]); const group = find(GROUP_HEADER, [email, name]);
+  return { email, name: name >= 0 ? name : null, group: group >= 0 ? group : null };
+}
+
+// ---------------------------------------------------------------------------------------------
+// upload / paste
+// ---------------------------------------------------------------------------------------------
+export async function createFromBytes(
+  tx: Tx, deps: ImportDeps,
+  input: { tenantId: string; userId: string; source: 'file_csv' | 'paste_card' | 'chat_paste'; filename: string | null; bytes: Buffer },
+): Promise<BatchRow> {
+  const now = deps.clock.now();
+  const { cfg } = deps;
+  if (input.bytes.length > cfg.maxBytesCsv) throw new ImportError(413, 'file_too_large', 'file_too_large', { maxBytes: cfg.maxBytesCsv });
+  const live = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM import_batches WHERE tenant_id = $1 AND status IN ('uploaded','parsing','staged','mapped')`, [input.tenantId]);
+  if (Number(live.rows[0]?.n ?? '0') >= cfg.maxStagedPerTenant) {
+    throw new ImportError(409, 'too_many_staged', 'too_many_staged', { max: cfg.maxStagedPerTenant });
+  }
+  const verdict = input.source === 'file_csv' ? deps.scanner.scan(input.bytes, input.filename) : { ok: true as const, kind: 'csv' as const };
+  const stagedExpires = addMs(now, cfg.stagedTtlHours * HOUR);
+  if (!verdict.ok) {
+    const r = await tx.query<{ id: string }>(
+      `INSERT INTO import_batches (tenant_id, source, status, error_code, file_bytes, created_by_user_id, created_at, staged_expires_at)
+       VALUES ($1,$2::import_source,'failed',$3::import_error_code,$4,$5,$6,$7) RETURNING id`,
+      [input.tenantId, input.source, verdict.code, input.bytes.length, input.userId, now, stagedExpires]);
+    await audit(tx, { tenantId: input.tenantId, action: 'import.parse_failed', decision: 'denied', actorType: 'user',
+      actorUserId: input.userId, subjectType: 'import_batch', subjectId: r.rows[0]!.id, detail: { code: verdict.code } });
+    return (await loadBatch(tx, input.tenantId, r.rows[0]!.id))!;
+  }
+  const ref = await deps.blobStore.put(input.bytes);
+  const r = await tx.query<{ id: string }>(
+    `INSERT INTO import_batches (tenant_id, source, status, file_sha256, file_bytes, created_by_user_id, created_at, staged_expires_at)
+     VALUES ($1,$2::import_source,'uploaded',$3,$4,$5,$6,$7) RETURNING id`,
+    [input.tenantId, input.source, ref.sha256, input.bytes.length, input.userId, now, stagedExpires]);
+  const id = r.rows[0]!.id;
+  await deps.queue.enqueue(tx, { kind: 'import_parse', tenantId: input.tenantId, payload: { batchId: id, blobKey: ref.key }, idempotencyKey: `import-parse:${id}` });
+  await audit(tx, { tenantId: input.tenantId, action: 'import.uploaded', decision: 'accepted', actorType: 'user',
+    actorUserId: input.userId, subjectType: 'import_batch', subjectId: id, detail: { source: input.source, bytes: input.bytes.length, sha256: ref.sha256 } });
+  return (await loadBatch(tx, input.tenantId, id))!;
+}
+
+/** Pasted text: one address per line/comma/semicolon, optionally "name, address". */
+export function pasteToCsv(text: string): string {
+  return `email\n${text.split(/[\r\n,;\t]+/).map((t) => t.trim()).filter((t) => t !== '').map((t) => `"${t.replace(/"/g, '""')}"`).join('\n')}\n`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// the parse job
+// ---------------------------------------------------------------------------------------------
+async function discardBlob(db: Db, deps: ImportDeps, tenantId: string, sha: string | null, key: string | null): Promise<void> {
+  if (!key || !sha) return;
+  // Content-addressed store: the same bytes may also be an uploaded FILE (or another batch still to
+  // be parsed). Delete only when nothing else references the key. A concurrent identical upload in
+  // the gap between this check and the delete is a residual risk (reported, not engineered around).
+  const shared = await db.withTenant(tenantId, async (tx) => {
+    const f = await tx.query(`SELECT 1 FROM files WHERE blob_key = $1 LIMIT 1`, [key]);
+    const b = await tx.query(`SELECT 1 FROM import_batches WHERE file_sha256 = $1 AND status IN ('uploaded','parsing') LIMIT 1`, [sha]);
+    return (f.rowCount ?? 0) > 0 || (b.rowCount ?? 0) > 0;
+  });
+  if (!shared) await deps.blobStore.delete({ key }).catch(() => undefined);
+}
+
+export async function parseBatchJob(db: Db, deps: ImportDeps, p: { tenantId: string; batchId: string; blobKey: string }): Promise<void> {
+  const claimed = await db.withTenant(p.tenantId, async (tx) => {
+    const r = await tx.query<{ source: string; file_sha256: string | null }>(
+      `UPDATE import_batches SET status = 'parsing' WHERE tenant_id = $1 AND id = $2 AND status = 'uploaded'
+        RETURNING source::text, file_sha256`, [p.tenantId, p.batchId]);
+    return r.rows[0] ?? null;
+  });
+  if (!claimed) return;                                        // already parsed / expired / cancelled
+  const fail = async (code: string) => {
+    await db.withTenant(p.tenantId, async (tx) => {
+      await tx.query(`UPDATE import_batches SET status = 'failed', error_code = $3::import_error_code WHERE tenant_id = $1 AND id = $2`, [p.tenantId, p.batchId, code]);
+      await audit(tx, { tenantId: p.tenantId, action: 'import.parse_failed', decision: 'denied', actorType: 'system',
+        subjectType: 'import_batch', subjectId: p.batchId, detail: { code } });
+    });
+    await discardBlob(db, deps, p.tenantId, claimed.file_sha256, p.blobKey);
+  };
+
+  let bytes: Buffer;
+  try { bytes = await deps.blobStore.get({ key: p.blobKey }); } catch { await fail('blob_missing'); return; }
+
+  let table; let encoding;
+  try {
+    const decoded = decodeBytes(bytes);
+    encoding = decoded.encoding;
+    const text = claimed.source === 'file_csv' ? decoded.text : pasteToCsv(decoded.text);
+    table = parseCsvText(text, { maxRows: deps.cfg.maxRows, maxColumns: deps.cfg.maxColumns, maxCellChars: deps.cfg.maxCellChars });
+  } catch (err) {
+    const map: Record<string, string> = { too_many_rows: 'too_many_rows', too_many_columns: 'too_many_columns', cell_too_large: 'cell_too_long', empty_file: 'empty_file', malformed_csv: 'parse_failed' };
+    await fail(err instanceof ImportParseError ? map[err.code] ?? 'parse_failed' : 'parse_failed');
+    return;
+  }
+  if (table.headers.length === 0 || table.headers.every((h) => h === '')) { await fail('no_header'); return; }
+
+  await db.withTenant(p.tenantId, async (tx) => {
+    for (let i = 0; i < table.rows.length; i += 500) {
+      const chunk = table.rows.slice(i, i + 500);
+      await tx.query(
+        `INSERT INTO import_rows (tenant_id, batch_id, row_no, raw)
+         SELECT $1, $2, u.n, u.raw::jsonb FROM unnest($3::int[], $4::text[]) AS u(n, raw)`,
+        [p.tenantId, p.batchId, chunk.map((_, j) => i + j + 1), chunk.map((r) => JSON.stringify(r))]);
+    }
+    await tx.query(
+      `UPDATE import_batches SET status = 'staged', headers = $3::jsonb, row_count = $4, detected_encoding = $5
+        WHERE tenant_id = $1 AND id = $2`,
+      [p.tenantId, p.batchId, JSON.stringify(table.headers), table.rows.length, encoding]);
+    await audit(tx, { tenantId: p.tenantId, action: 'import.parsed', decision: 'accepted', actorType: 'system',
+      subjectType: 'import_batch', subjectId: p.batchId, detail: { rows: table.rows.length, encoding } });
+  });
+  await discardBlob(db, deps, p.tenantId, claimed.file_sha256, p.blobKey);
+}
+
+// ---------------------------------------------------------------------------------------------
+// mapping + classification
+// ---------------------------------------------------------------------------------------------
+export function validateMapping(raw: unknown, headerCount: number): Mapping {
+  const o = (raw ?? {}) as Record<string, unknown>;
+  const idx = (v: unknown, required: boolean): number | null => {
+    if (v === undefined || v === null) { if (required) throw new ImportError(400, 'invalid_mapping'); return null; }
+    if (!Number.isInteger(v) || (v as number) < 0 || (v as number) >= headerCount) throw new ImportError(400, 'invalid_mapping');
+    return v as number;
+  };
+  const email = idx(o['email'], true)!; const name = idx(o['name'], false); const group = idx(o['group'], false);
+  const cols = [email, name, group].filter((c): c is number => c !== null);
+  if (new Set(cols).size !== cols.length) throw new ImportError(400, 'invalid_mapping');
+  let groupName: string | null = null;
+  if (o['groupName'] !== undefined && o['groupName'] !== null) {
+    if (typeof o['groupName'] !== 'string' || o['groupName'].trim().length < 1 || o['groupName'].trim().length > 40 || group !== null) throw new ImportError(400, 'invalid_mapping');
+    groupName = o['groupName'].trim().normalize('NFC');
+  }
+  return { email, name, group, groupName };
+}
+
+export async function ownerAddressesFor(tx: Tx, tenantId: string, ownerEmail: string): Promise<string[]> {
+  const r = await tx.query<{ email: string }>(
+    `SELECT u.email::text AS email FROM users u JOIN tenant_members m ON m.user_id = u.id WHERE m.tenant_id = $1`, [tenantId]);
+  return [ownerEmail, ...r.rows.map((x) => x.email)].map((e) => e.toLowerCase());
+}
+
+export async function saveMapping(
+  tx: Tx, deps: ImportDeps, input: { tenantId: string; userId: string; batchId: string; mapping: unknown; ownerEmail: string },
+): Promise<BatchRow> {
+  const b = await loadBatch(tx, input.tenantId, input.batchId, true);
+  if (!b) throw new ImportError(404, 'not_found');
+  if (b.status !== 'staged' && b.status !== 'mapped') throw new ImportError(409, 'wrong_state', 'wrong_state', { status: b.status });
+  const mapping = validateMapping(input.mapping, (b.headers ?? []).length);
+  let after = 0;
+  for (;;) {
+    const page = await tx.query<{ row_no: number; raw: string[] }>(
+      `SELECT row_no, raw FROM import_rows WHERE tenant_id = $1 AND batch_id = $2 AND row_no > $3 ORDER BY row_no LIMIT 1000`,
+      [input.tenantId, input.batchId, after]);
+    if (page.rows.length === 0) break;
+    after = page.rows[page.rows.length - 1]!.row_no;
+    const mapped = page.rows.map((r) => mapRow(r.raw, mapping));
+    await tx.query(
+      `UPDATE import_rows r SET email = u.email::citext, display_name = u.name, group_value = u.grp
+         FROM unnest($3::int[], $4::text[], $5::text[], $6::text[]) AS u(row_no, email, name, grp)
+        WHERE r.tenant_id = $1 AND r.batch_id = $2 AND r.row_no = u.row_no`,
+      [input.tenantId, input.batchId, page.rows.map((r) => r.row_no), mapped.map((m) => m.email), mapped.map((m) => m.name), mapped.map((m) => m.group)]);
+  }
+  const counts = ownerCounts(await classifyBatch(tx, classifyDeps(deps), input.tenantId, input.batchId,
+    await ownerAddressesFor(tx, input.tenantId, input.ownerEmail), deps.clock.now()));
+  await tx.query(`UPDATE import_batches SET status = 'mapped', mapping = $3::jsonb, counts = $4::jsonb WHERE tenant_id = $1 AND id = $2`,
+    [input.tenantId, input.batchId, JSON.stringify(mapping), JSON.stringify(counts)]);
+  await audit(tx, { tenantId: input.tenantId, action: 'import.mapped', decision: 'accepted', actorType: 'user', actorUserId: input.userId,
+    subjectType: 'import_batch', subjectId: input.batchId, detail: { counts } });
+  return (await loadBatch(tx, input.tenantId, input.batchId))!;
+}
+
+/** Re-classify and report whether the card the owner saw is still true. Persists the new counts. */
+async function recount(tx: Tx, deps: ImportDeps, tenantId: string, b: BatchRow, ownerEmail: string): Promise<BatchRow> {
+  const counts = ownerCounts(await classifyBatch(tx, classifyDeps(deps), tenantId, b.id,
+    await ownerAddressesFor(tx, tenantId, ownerEmail), deps.clock.now()));
+  await tx.query(`UPDATE import_batches SET counts = $3::jsonb WHERE tenant_id = $1 AND id = $2`, [tenantId, b.id, JSON.stringify(counts)]);
+  return (await loadBatch(tx, tenantId, b.id))!;
+}
+
+// ---------------------------------------------------------------------------------------------
+// click 1: save the list (the attestation is recorded here)
+// ---------------------------------------------------------------------------------------------
+export type ReadyResult = { ok: true; batch: BatchRow } | { ok: false; reason: 'review_changed'; batch: BatchRow };
+
+export function validateAttestation(body: { attest?: unknown; consentBasis?: unknown; consentNote?: unknown }): { basis: ConsentBasis; note: string | null } {
+  if (body.attest !== true) throw new ImportError(400, 'attestation_required');
+  if (!isConsentBasis(body.consentBasis)) throw new ImportError(400, 'invalid_consent_basis');   // includes `verbal`
+  let note: string | null = null;
+  if (body.consentNote !== undefined && body.consentNote !== null) {
+    if (typeof body.consentNote !== 'string') throw new ImportError(400, 'invalid_consent_note');
+    note = body.consentNote.trim().normalize('NFC');
+    if (note === '') note = null;
+    if (note !== null && note.length > 500) throw new ImportError(400, 'invalid_consent_note');
+  }
+  if (body.consentBasis === 'other' && note === null) throw new ImportError(400, 'consent_note_required');
+  return { basis: body.consentBasis, note };
+}
+
+export async function markReady(
+  tx: Tx, deps: ImportDeps,
+  input: { tenantId: string; userId: string; batchId: string; body: Record<string, unknown>; ownerEmail: string },
+): Promise<ReadyResult> {
+  // Existence first: another tenant's id must be a 404 whatever the body says (AC-D2), never a 400.
+  const b0 = await loadBatch(tx, input.tenantId, input.batchId, true);
+  if (!b0) throw new ImportError(404, 'not_found');
+  const { basis, note } = validateAttestation(input.body);
+  if (b0.status !== 'mapped') throw new ImportError(409, 'wrong_state', 'wrong_state', { status: b0.status });
+  const b = await recount(tx, deps, input.tenantId, b0, input.ownerEmail);
+  if (typeof input.body['reviewDigest'] !== 'string' || input.body['reviewDigest'] !== batchDigest(b)) {
+    return { ok: false, reason: 'review_changed', batch: b };
+  }
+  const now = deps.clock.now();
+  await tx.query(
+    `UPDATE import_batches SET status = 'ready', consent_basis = $3::import_consent_basis, consent_note = $4,
+            attestation_version = $5, attestation_text = $6, review_digest = $7,
+            ready_by_user_id = $8, owner_ready_at = $9, ready_expires_at = $10
+      WHERE tenant_id = $1 AND id = $2`,
+    [input.tenantId, input.batchId, basis, note, ATTESTATION_VERSION, ATTESTATION_TEXT_HE, batchDigest(b),
+     input.userId, now, addMs(now, deps.cfg.readyTtlDays * DAY)]);
+  // O12: unmapped columns are not kept. What the product needs from a row lives in the typed columns.
+  await tx.query(`UPDATE import_rows SET raw = '[]'::jsonb WHERE tenant_id = $1 AND batch_id = $2`, [input.tenantId, input.batchId]);
+  await audit(tx, { tenantId: input.tenantId, action: 'import.ready', decision: 'granted', actorType: 'user', actorUserId: input.userId,
+    subjectType: 'import_batch', subjectId: input.batchId,
+    detail: { basis, attestationVersion: ATTESTATION_VERSION, sha256: b.file_sha256, counts: b.counts } });
+  return { ok: true, batch: (await loadBatch(tx, input.tenantId, input.batchId))! };
+}
+
+// ---------------------------------------------------------------------------------------------
+// capacity (doc 20 section 2.8)
+// ---------------------------------------------------------------------------------------------
+export type CapacityRefusal = { reason: 'commit_unavailable' | 'over_capacity' | 'trial_review_pending'; detail?: Record<string, unknown> };
+
+export async function checkCapacity(tx: Tx, deps: ImportDeps, tenantId: string, newRows: number): Promise<CapacityRefusal | null> {
+  if (!deps.cfg.commitEnabled) return { reason: 'commit_unavailable', detail: { cause: 'flag_off' } };
+  if (!deps.billingEnabled) return null;
+  const account = await loadAccount(tx, tenantId);
+  if (!account) return { reason: 'commit_unavailable', detail: { cause: 'no_account' } };
+  if (!SENDING_STATES.includes(account.state)) return { reason: 'commit_unavailable', detail: { cause: 'billing_inactive', state: account.state } };
+  if (account.plan.isTrial && account.sendsApprovedAt === null) return { reason: 'trial_review_pending' };
+  const held = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM subscribers WHERE tenant_id = $1 AND status IN ('ACTIVE','PENDING') AND NOT is_test`, [tenantId]);
+  const ceiling = subscriberHardCeiling(account.plan);
+  const current = Number(held.rows[0]?.n ?? '0');
+  if (current + newRows > ceiling) return { reason: 'over_capacity', detail: { current, ceiling, planLimit: account.plan.maxActiveSubscribers } };
+  return null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// click 2: commit (starts the import_commit job)
+// ---------------------------------------------------------------------------------------------
+export type CommitStart =
+  | { ok: true; batch: BatchRow }
+  | { ok: false; reason: 'review_changed'; batch: BatchRow }
+  | { ok: false; reason: CapacityRefusal['reason']; detail?: Record<string, unknown> };
+
+export async function startCommit(
+  tx: Tx, deps: ImportDeps, input: { tenantId: string; userId: string; batchId: string; reviewDigest: unknown; ownerEmail: string },
+): Promise<CommitStart> {
+  const b0 = await loadBatch(tx, input.tenantId, input.batchId, true);
+  if (!b0) throw new ImportError(404, 'not_found');
+  if (!deps.cfg.commitEnabled) return { ok: false, reason: 'commit_unavailable', detail: { cause: 'flag_off' } };
+  const now = deps.clock.now();
+  if (b0.status !== 'ready' || !b0.ready_expires_at || b0.ready_expires_at <= now) throw new ImportError(409, 'wrong_state', 'wrong_state', { status: b0.status });
+  const b = await recount(tx, deps, input.tenantId, b0, input.ownerEmail);
+  if (typeof input.reviewDigest !== 'string' || input.reviewDigest !== batchDigest(b)) return { ok: false, reason: 'review_changed', batch: b };
+  const newRows = b.counts['new'] ?? 0;
+  const refusal = await checkCapacity(tx, deps, input.tenantId, newRows);
+  if (refusal) {
+    if (refusal.reason === 'trial_review_pending') {
+      await raiseOperatorAlert(tx, deps.queue, { class: 'import.awaiting_trial_approval', tenantId: input.tenantId,
+        subject: `trial tenant ${input.tenantId} has a held import awaiting approval`, detail: { batchId: b.id, newRows }, dedupeScope: `import:${b.id}` },
+        now, deps.alertWindowSeconds);
+    }
+    return { ok: false, ...refusal };
+  }
+  await tx.query(`UPDATE import_batches SET status = 'committing', committed_at = $3, committed_by_user_id = $4 WHERE tenant_id = $1 AND id = $2`,
+    [input.tenantId, input.batchId, now, input.userId]);
+  await deps.queue.enqueue(tx, { kind: 'import_commit', tenantId: input.tenantId, payload: { batchId: input.batchId, ownerEmail: input.ownerEmail }, idempotencyKey: `import-commit:${input.batchId}` });
+  await audit(tx, { tenantId: input.tenantId, action: 'import.committed', decision: 'granted', actorType: 'user', actorUserId: input.userId,
+    subjectType: 'import_batch', subjectId: input.batchId, detail: { newRows } });
+  return { ok: true, batch: (await loadBatch(tx, input.tenantId, input.batchId))! };
+}
+
+// ---------------------------------------------------------------------------------------------
+// the commit job: chunks of 500, idempotent
+// ---------------------------------------------------------------------------------------------
+const CHUNK = 500;
+const RESERVED_SUFFIX = ' (מהקובץ)';
+
+export function resolveGroupName(value: string, reserved: readonly string[]): string {
+  const v = value.trim().normalize('NFC');
+  const isReserved = reserved.some((w) => v.toLowerCase() === w.toLowerCase() || v.split(/\s+/).some((p) => p.toLowerCase() === w.toLowerCase()));
+  return isReserved ? `${v.slice(0, 40 - RESERVED_SUFFIX.length)}${RESERVED_SUFFIX}` : v.slice(0, 40);
+}
+
+async function ensureGroup(tx: Tx, tenantId: string, name: string, origin: 'import_value' | 'owner_typed', now: Date): Promise<string> {
+  const r = await tx.query<{ id: string }>(
+    `INSERT INTO groups (tenant_id, name, name_origin, owner_saved_at, created_at) VALUES ($1,$2,$3::group_name_origin,$4,$4)
+     ON CONFLICT (tenant_id, name) DO UPDATE SET name = groups.name RETURNING id`, [tenantId, name, origin, now]);
+  return r.rows[0]!.id;
+}
+
+export async function commitBatchJob(db: Db, deps: ImportDeps, p: { tenantId: string; batchId: string; ownerEmail: string }): Promise<void> {
+  const meta = await db.withTenant(p.tenantId, async (tx) => {
+    const b = await loadBatch(tx, p.tenantId, p.batchId);
+    if (!b || b.status !== 'committing') return null;
+    const prior = await tx.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM import_batches WHERE tenant_id = $1 AND id <> $2 AND committed_at IS NOT NULL AND status IN ('committing','committed','halted')`, [p.tenantId, p.batchId]);
+    const total = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM import_rows WHERE tenant_id = $1 AND batch_id = $2 AND class = 'new'`, [p.tenantId, p.batchId]);
+    return { b, firstImport: Number(prior.rows[0]?.n ?? '0') === 0, total: Number(total.rows[0]?.n ?? '0') };
+  });
+  if (!meta) return;
+  for (;;) {
+    const done = await db.withTenant(p.tenantId, (tx) => commitChunk(tx, deps, p, meta.b, meta.firstImport, meta.total));
+    if (done === 0) break;
+  }
+  await db.withTenant(p.tenantId, async (tx) => {
+    const now = deps.clock.now();
+    const u = await tx.query<{ last: Date | null }>(
+      `UPDATE import_batches SET status = 'committed', retain_until = COALESCE(last_invite_due_at, $3) + interval '24 hours'
+        WHERE tenant_id = $1 AND id = $2 AND status = 'committing' RETURNING last_invite_due_at AS last`, [p.tenantId, p.batchId, now]);
+    if (u.rowCount === 0) return;                               // halted mid-commit: leave it halted
+    await audit(tx, { tenantId: p.tenantId, action: 'import.invite_scheduled', decision: 'accepted', actorType: 'system',
+      subjectType: 'import_batch', subjectId: p.batchId, detail: { total: meta.total } });
+  });
+}
+
+async function commitChunk(
+  tx: Tx, deps: ImportDeps, p: { tenantId: string; batchId: string; ownerEmail: string }, b: BatchRow, firstImport: boolean, total: number,
+): Promise<number> {
+  const now = deps.clock.now();
+  const rows = await tx.query<{ row_no: number; email: string; display_name: string | null; group_value: string | null }>(
+    `SELECT row_no, email::text AS email, display_name, group_value FROM import_rows
+      WHERE tenant_id = $1 AND batch_id = $2 AND class = 'new' AND subscriber_id IS NULL ORDER BY row_no LIMIT ${CHUNK} FOR UPDATE`,
+    [p.tenantId, p.batchId]);
+  if (rows.rows.length === 0) return 0;
+  const state = await tx.query<{ status: string }>(`SELECT status::text AS status FROM import_batches WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [p.tenantId, p.batchId]);
+  if (state.rows[0]?.status !== 'committing') return 0;        // halted: stop creating subscribers
+  let ordinal = Number((await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM import_rows WHERE tenant_id = $1 AND batch_id = $2 AND class = 'new' AND row_no < $3`,
+    [p.tenantId, p.batchId, rows.rows[0]!.row_no])).rows[0]?.n ?? '0');
+  const mapping = b.mapping;
+  const wave = { firstWaveMax: deps.cfg.firstWaveMax, firstWavePct: deps.cfg.firstWavePct, holdHours: deps.cfg.waveHoldHours, perDayCap: deps.cfg.invitesPerTenantPerDay };
+  const budget = (await tx.query<{ b: number | null }>(`SELECT daily_send_budget AS b FROM tenants WHERE id = $1`, [p.tenantId])).rows[0]?.b ?? null;
+  if (budget !== null) wave.perDayCap = Math.min(wave.perDayCap, budget);       // never above the tenant's own budget
+  const attestedBy = (await tx.query<{ email: string }>(`SELECT email::text AS email FROM users WHERE id = $1`, [b.created_by_user_id]))
+    .rows[0]?.email ?? p.ownerEmail;
+  const readyBy = (await tx.query<{ rb: string; ra: string }>(`SELECT ready_by_user_id AS rb, attestation_version::text AS ra FROM import_batches WHERE tenant_id = $1 AND id = $2`, [p.tenantId, p.batchId])).rows[0]!;
+  const basis = b.consent_basis as ConsentBasis;
+  const recordText = attestationRecordText(basis, b.consent_note, p.ownerEmail || attestedBy, p.batchId, b.file_sha256);
+  const groupCache = new Map<string, string>();
+  let scheduled = 0; let lastDue: Date | null = null;
+
+  for (const r of rows.rows) {
+    const delay = inviteDelayMs(ordinal++, total, firstImport, wave);
+    const due = addMs(now, delay);
+    const confirmToken = mintToken();
+    const ins = await tx.query<{ id: string }>(
+      `INSERT INTO subscribers (tenant_id, email, consent_mode, source, confirm_token, unsubscribe_token, pending_expires_at, display_name, import_batch_id)
+       VALUES ($1,$2::citext,'double_opt_in','import',$3,$4,$5,$6,$7) ON CONFLICT (tenant_id, email) DO NOTHING RETURNING id`,
+      [p.tenantId, r.email, confirmToken, mintToken(), addMs(due, deps.pendingTtlDays * DAY), r.display_name, p.batchId]);
+    const sid = ins.rows[0]?.id;
+    if (!sid) {                                                // someone subscribed them since classification
+      await tx.query(`UPDATE import_rows SET class = 'already_on_list' WHERE tenant_id = $1 AND batch_id = $2 AND row_no = $3`, [p.tenantId, p.batchId, r.row_no]);
+      continue;
+    }
+    await tx.query(
+      `INSERT INTO consent_records (tenant_id, subscriber_id, email, state, mode, requested_at, request_from_address, request_dmarc,
+          request_raw_text, retain_until, trust_basis, request_kind, import_batch_id, attested_by_user_id, consent_basis, attestation_version)
+       VALUES ($1,$2,$3::citext,'pending','double_opt_in',$4,$5::citext,'absent',$6,$7,'dmarc_verified','owner_attestation',$8,$9,$10::import_consent_basis,$11)`,
+      [p.tenantId, sid, r.email, now, p.ownerEmail || attestedBy, recordText, retainUntil(now, deps.consentRetentionYears),
+       p.batchId, readyBy.rb, basis, Number(readyBy.ra)]);
+    const h = hmacCurrent(deps.cfg.contactHmac, r.email);
+    await tx.query(
+      `INSERT INTO contact_attempts (tenant_id, email_hmac, key_id, first_invited_at, source, import_batch_id, retain_until)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (tenant_id, email_hmac) DO NOTHING`,
+      [p.tenantId, h.hmac, h.keyId, now, b.source === 'manual_one' ? 'manual_one' : 'import', p.batchId, addMs(now, 24 * 30 * DAY)]);
+    const groupName = mapping?.groupName ? mapping.groupName : r.group_value ? resolveGroupName(r.group_value, deps.cfg.groupReservedWords) : null;
+    if (groupName) {
+      let gid = groupCache.get(groupName);
+      if (!gid) { gid = await ensureGroup(tx, p.tenantId, groupName, mapping?.groupName ? 'owner_typed' : 'import_value', now); groupCache.set(groupName, gid); }
+      await tx.query(`INSERT INTO group_members (tenant_id, group_id, subscriber_id, source, source_ref, added_at) VALUES ($1,$2,$3,'import',$4,$5) ON CONFLICT DO NOTHING`,
+        [p.tenantId, gid, sid, p.batchId, now]);
+    }
+    await enqueueMail(tx, deps.queue, {
+      templateId: 'import_invite', to: r.email, tenantId: p.tenantId, replyTo: { kind: 'confirm', token: confirmToken },
+      at: now.toISOString(), params: { pendingTtlDays: deps.pendingTtlDays }, auditSubscriberId: sid, importBatchId: p.batchId,
+    }, { idempotencyKey: `import-invite:${p.tenantId}:${h.hmac.toString('hex')}`, delayMs: delay });
+    await tx.query(`UPDATE import_rows SET subscriber_id = $4 WHERE tenant_id = $1 AND batch_id = $2 AND row_no = $3`, [p.tenantId, p.batchId, r.row_no, sid]);
+    scheduled++; if (lastDue === null || due > lastDue) lastDue = due;
+  }
+  await tx.query(
+    `UPDATE import_batches SET invites_scheduled = invites_scheduled + $3, last_invite_due_at = GREATEST(COALESCE(last_invite_due_at, $4), $4)
+      WHERE tenant_id = $1 AND id = $2`, [p.tenantId, p.batchId, scheduled, lastDue ?? now]);
+  return rows.rows.length;
+}
+
+// ---------------------------------------------------------------------------------------------
+// cancel / rows / retention
+// ---------------------------------------------------------------------------------------------
+export async function cancelBatch(tx: Tx, deps: ImportDeps, tenantId: string, userId: string, batchId: string): Promise<BatchRow> {
+  const b = await loadBatch(tx, tenantId, batchId, true);
+  if (!b) throw new ImportError(404, 'not_found');
+  if (!['uploaded', 'failed', 'staged', 'mapped', 'ready'].includes(b.status)) throw new ImportError(409, 'wrong_state', 'wrong_state', { status: b.status });
+  await tx.query(`DELETE FROM import_rows WHERE tenant_id = $1 AND batch_id = $2`, [tenantId, batchId]);
+  await tx.query(`UPDATE import_batches SET status = 'cancelled', rows_purged_at = $3 WHERE tenant_id = $1 AND id = $2`, [tenantId, batchId, deps.clock.now()]);
+  await audit(tx, { tenantId, action: 'import.cancelled', decision: 'accepted', actorType: 'user', actorUserId: userId, subjectType: 'import_batch', subjectId: batchId });
+  return (await loadBatch(tx, tenantId, batchId))!;
+}
+
+/** R1: the rows API. The three non-invitable classes are ONE class and never named. No raw cells. */
+export async function listRows(
+  tx: Tx, tenantId: string, batchId: string, cls: string | null, page: number, pageSize = 50,
+): Promise<{ rows: Array<{ rowNo: number; email: string | null; name: string | null; group: string | null; class: string }>; page: number; pageSize: number }> {
+  const shown = `CASE WHEN class IN ('suppressed','previously_invited','platform_blocked') THEN 'not_invitable' ELSE class::text END`;
+  const r = await tx.query<{ row_no: number; email: string | null; display_name: string | null; group_value: string | null; shown: string }>(
+    `SELECT row_no, email::text AS email, display_name, group_value, ${shown} AS shown FROM import_rows
+      WHERE tenant_id = $1 AND batch_id = $2 AND ($3::text IS NULL OR ${shown} = $3::text)
+      ORDER BY row_no LIMIT $4 OFFSET $5`, [tenantId, batchId, cls, pageSize, (Math.max(1, page) - 1) * pageSize]);
+  return { rows: r.rows.map((x) => ({ rowNo: x.row_no, email: x.email, name: x.display_name, group: x.group_value, class: x.shown })), page, pageSize };
+}
+
+export async function purgeImportsAllTenants(db: Db, deps: ImportDeps): Promise<{ stagedExpired: number; readyExpired: number; committedPurged: number; deleted: number; tombstones: number }> {
+  const tenants = await db.withSystem(async (tx) => (await tx.query<{ id: string }>(`SELECT id FROM tenants WHERE status = 'active' ORDER BY created_at`)).rows.map((r) => r.id));
+  const total = { stagedExpired: 0, readyExpired: 0, committedPurged: 0, deleted: 0, tombstones: 0 };
+  for (const tenantId of tenants) {
+    const now = deps.clock.now();
+    const out = await db.withTenant(tenantId, async (tx) => {
+      const del = async (ids: string[]) => { if (ids.length) await tx.query(`DELETE FROM import_rows WHERE tenant_id = $1 AND batch_id = ANY($2::uuid[])`, [tenantId, ids]); };
+      const staged = (await tx.query<{ id: string }>(
+        `UPDATE import_batches SET status = 'expired', rows_purged_at = $2, mapping = NULL
+          WHERE tenant_id = $1 AND status IN ('uploaded','parsing','failed','staged','mapped') AND staged_expires_at < $2 RETURNING id`, [tenantId, now])).rows.map((r) => r.id);
+      await del(staged);
+      const ready = (await tx.query<{ id: string }>(
+        `UPDATE import_batches SET status = 'expired', rows_purged_at = $2, consent_note = NULL, mapping = NULL
+          WHERE tenant_id = $1 AND status = 'ready' AND ready_expires_at < $2 RETURNING id`, [tenantId, now])).rows.map((r) => r.id);
+      await del(ready);
+      const committed = (await tx.query<{ id: string }>(
+        `UPDATE import_batches SET rows_purged_at = $2
+          WHERE tenant_id = $1 AND status IN ('committed','halted') AND rows_purged_at IS NULL AND retain_until < $2 RETURNING id`, [tenantId, now])).rows.map((r) => r.id);
+      await del(committed);
+      const gone = await tx.query(
+        `DELETE FROM import_batches WHERE tenant_id = $1 AND status = 'expired' AND rows_purged_at < $2`, [tenantId, addMs(now, -90 * DAY)]);
+      const tomb = await tx.query<{ n: number }>(`SELECT purge_expired_contact_attempts($1::timestamptz) AS n`, [now]);
+      for (const id of [...staged, ...ready]) await audit(tx, { tenantId, action: 'import.expired', decision: 'accepted', actorType: 'system', subjectType: 'import_batch', subjectId: id });
+      return { staged: staged.length, ready, committed: committed.length, deleted: gone.rowCount ?? 0, tombstones: tomb.rows[0]?.n ?? 0 };
+    });
+    // The OWNER NOTICE for a held list that aged out. Anomalies are system-class (the app role may
+    // not write them), so this is the one step that crosses to the system pool.
+    for (const id of out.ready) {
+      await db.withSystem((tx) => raiseAnomaly(tx, { tenantId, kind: 'import.ready_expired', scopeKey: `batch:${id}`, severity: 'info', detail: { batchId: id } }, now));
+    }
+    total.stagedExpired += out.staged; total.readyExpired += out.ready.length; total.committedPurged += out.committed;
+    total.deleted += out.deleted; total.tombstones += out.tombstones;
+  }
+  return total;
+}
+
+// ---------------------------------------------------------------------------------------------
+// manual add = a one-row import through the SAME gates (flag, capacity, attestation, digest)
+// ---------------------------------------------------------------------------------------------
+import { normaliseEmail, cleanName } from './normalise.ts';
+
+const neutralClass = (c: string): string => (c === 'suppressed' || c === 'previously_invited' || c === 'platform_blocked' ? 'not_invitable' : c);
+export const manualDigest = (email: string, name: string | null, cls: string): string => reviewDigest('import_ready', { email, name, class: cls });
+
+async function createManualBatch(
+  tx: Tx, deps: ImportDeps, input: { tenantId: string; userId: string; ownerEmail: string; email: string; name: string | null },
+): Promise<{ batch: BatchRow; cls: string }> {
+  const now = deps.clock.now();
+  const mapping = { email: 0, name: null, group: null };
+  const r = await tx.query<{ id: string }>(
+    `INSERT INTO import_batches (tenant_id, source, status, row_count, headers, mapping, created_by_user_id, created_at, staged_expires_at)
+     VALUES ($1,'manual_one','mapped',1,'["email"]'::jsonb,$2::jsonb,$3,$4,$5) RETURNING id`,
+    [input.tenantId, JSON.stringify(mapping), input.userId, now, addMs(now, deps.cfg.stagedTtlHours * HOUR)]);
+  const id = r.rows[0]!.id;
+  await tx.query(`INSERT INTO import_rows (tenant_id, batch_id, row_no, raw, email, display_name) VALUES ($1,$2,1,$3::jsonb,$4::citext,$5)`,
+    [input.tenantId, id, JSON.stringify([input.email]), input.email, input.name]);
+  const raw = await classifyBatch(tx, classifyDeps(deps), input.tenantId, id, await ownerAddressesFor(tx, input.tenantId, input.ownerEmail), now);
+  const cls = Object.keys(raw)[0] ?? 'new';
+  await tx.query(`UPDATE import_batches SET counts = $3::jsonb WHERE tenant_id = $1 AND id = $2`, [input.tenantId, id, JSON.stringify(ownerCounts(raw))]);
+  return { batch: (await loadBatch(tx, input.tenantId, id))!, cls };
+}
+
+function readManualInput(body: Record<string, unknown>): { email: string; name: string | null } {
+  const n = normaliseEmail(typeof body['email'] === 'string' ? body['email'] : '');
+  if (!n.ok) throw new ImportError(400, 'invalid_email');
+  return { email: n.email, name: typeof body['name'] === 'string' ? cleanName(body['name'], 100) : null };
+}
+
+/** The confirm screen: the normalised address, its (neutral) class, and the digest to echo. Creates nothing. */
+export async function manualPreview(
+  tx: Tx, deps: ImportDeps, input: { tenantId: string; userId: string; ownerEmail: string; body: Record<string, unknown> },
+): Promise<{ email: string; name: string | null; class: string; reviewDigest: string }> {
+  const m = readManualInput(input.body);
+  const { batch, cls } = await createManualBatch(tx, deps, { ...input, ...m });
+  await tx.query(`DELETE FROM import_batches WHERE tenant_id = $1 AND id = $2`, [input.tenantId, batch.id]);   // rows cascade
+  return { email: m.email, name: m.name, class: neutralClass(cls), reviewDigest: manualDigest(m.email, m.name, neutralClass(cls)) };
+}
+
+export type ManualResult =
+  | { ok: true; batch: BatchRow; committing: boolean }
+  | { ok: false; reason: 'review_changed' | 'not_addable' | CapacityRefusal['reason']; class?: string; detail?: Record<string, unknown> };
+
+export async function manualAdd(
+  tx: Tx, deps: ImportDeps, input: { tenantId: string; userId: string; ownerEmail: string; body: Record<string, unknown> },
+): Promise<ManualResult> {
+  validateAttestation(input.body);                              // 400 before anything is written
+  const m = readManualInput(input.body);
+  const { batch, cls } = await createManualBatch(tx, deps, { ...input, ...m });
+  const drop = async () => { await tx.query(`DELETE FROM import_batches WHERE tenant_id = $1 AND id = $2`, [input.tenantId, batch.id]); };
+  if (input.body['reviewDigest'] !== manualDigest(m.email, m.name, neutralClass(cls))) { await drop(); return { ok: false, reason: 'review_changed', class: neutralClass(cls) }; }
+  if (cls !== 'new') { await drop(); return { ok: false, reason: 'not_addable', class: neutralClass(cls) }; }
+  const ready = await markReady(tx, deps, { tenantId: input.tenantId, userId: input.userId, batchId: batch.id, ownerEmail: input.ownerEmail,
+    body: { ...input.body, reviewDigest: batchDigest(batch) } });
+  if (!ready.ok) { await drop(); return { ok: false, reason: 'review_changed' }; }
+  const started = await startCommit(tx, deps, { tenantId: input.tenantId, userId: input.userId, batchId: batch.id, reviewDigest: batchDigest(ready.batch), ownerEmail: input.ownerEmail });
+  if (!started.ok) {
+    if (started.reason === 'review_changed') return { ok: false, reason: 'review_changed' };
+    return { ok: false, reason: started.reason, ...(started.detail ? { detail: started.detail } : {}) };   // list stays held (ready)
+  }
+  await audit(tx, { tenantId: input.tenantId, action: 'import.manual_added', decision: 'granted', actorType: 'user', actorUserId: input.userId,
+    subjectType: 'import_batch', subjectId: batch.id, detail: {} });
+  return { ok: true, batch: started.batch, committing: true };
+}

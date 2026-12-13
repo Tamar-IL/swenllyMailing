@@ -22,6 +22,8 @@ import { createGDrivePrivateShare } from './adapters/gdrive/privateShare.ts';
 import { createGoogleOAuthClient } from './adapters/gdrive/oauthClient.ts';
 import { createGDriveQuotaProbe } from './adapters/gdrive/quota.ts';
 import { createZohoPublicLink } from './adapters/zoho/publicLink.ts';
+import { createStructuralScanner } from './adapters/scan-structural/scanner.ts';
+import type { FileScannerPort } from './ports/file-scanner.ts';
 import { createFsBlobStore } from './adapters/blob-fs/blobStore.ts';
 import { createS3BlobStore } from './adapters/blob-s3/blobStore.ts';
 import { createFakeInbound } from './adapters/fakes/fakeInbound.ts';
@@ -77,6 +79,8 @@ export type BuildPortsOptions = {
 };
 
 export type BuiltPorts = Ports & {
+  /** FT-2: the structural upload scan for contact import (not one of the product-function providers). */
+  fileScanner: FileScannerPort;
   kms: KeyManagementPort; driveOAuth: OAuthClientPort; driveQuota: DriveQuotaPort;
   /**
    * R20-4: every CONFIGURED outbound adapter, keyed by its delivery-webhook URL segment — the active
@@ -205,5 +209,5 @@ export function buildPorts(options: BuildPortsOptions): BuiltPorts {
   // live deployment with billing enabled is also refused (`config.ts`'s billing cross-checks).
   const payment = createFakePayment();
 
-  return { inboundMail, outboundMail, privateShare, publicLink, blobStore, kms, driveOAuth, driveQuota, outboundProviders, payment };
+  return { inboundMail, outboundMail, privateShare, publicLink, blobStore, kms, driveOAuth, driveQuota, outboundProviders, payment, fileScanner: createStructuralScanner() };
 }

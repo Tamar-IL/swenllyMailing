@@ -94,7 +94,13 @@ async function seedResources(
        RETURNING id::text AS id`,
       [tenant.id, email, subscriberId]);
 
+    // FT-2: a staged import, so the import routes have a real row of B's to be denied.
+    const imp = await tx.query<{ id: string }>(
+      `INSERT INTO import_batches (tenant_id, source, status, row_count, headers, staged_expires_at)
+       VALUES ($1,'file_csv','staged',0,'["email"]'::jsonb, now() + interval '72 hours') RETURNING id`, [tenant.id]);
+
     return {
+      import: imp.rows[0]!.id,
       subscriber: subscriberId,
       broadcast: bc.rows[0]!.id,
       file: fileId,
@@ -285,9 +291,11 @@ describe('AC-D2: a customer sees only their own tenant', () => {
     for (const route of parameterised) {
       const id = shopRows[route.resource!];
       const url = route.url.replace(`:${route.resourceParam}`, id);
-      const res = await api(t, shopSession, route.method, url);
-      if (res.status !== 200) {
-        failures.push(`${route.method} ${url} → ${res.status} ${JSON.stringify(res.body)}`);
+      const probe = route.ownIdProbe;
+      const res = await api(t, shopSession, route.method, url, probe?.body);
+      const expected = probe?.expectStatus ?? 200;
+      if (res.status !== expected) {
+        failures.push(`${route.method} ${url} → ${res.status} (expected ${expected}) ${JSON.stringify(res.body)}`);
       }
     }
     assert.deepEqual(failures, [],

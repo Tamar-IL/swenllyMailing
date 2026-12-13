@@ -25,7 +25,9 @@ export type AnomalyKind =
   // S-6 (critic) / advisor memo §5: a delivery-lane canary run failed. See `domain/delivery/
   // canary.ts`'s `reportCanaryFailure` — this is the seam the `alerts` engineer wires a real
   // page/notification onto; today it only writes this row.
-  | 'delivery.lane_canary_failed';
+  | 'delivery.lane_canary_failed'
+  // FT-2: a held (ready, never committed) import list reached its retention limit and was deleted.
+  | 'import.ready_expired';
 
 export type AnomalySeverity = 'info' | 'warn' | 'critical';
 

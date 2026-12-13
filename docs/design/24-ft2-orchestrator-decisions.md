@@ -153,3 +153,15 @@ These follow CLAUDE.md §9: consent and safety rules may only get stricter.
 - **M-3:** `saveTemplate` re-runs `checkContent` before it sets `owner_saved_at`.
 - **L-5:** normalise zero-width characters and NFKC before linting.
 - **L-6:** throttle the `*.refused` audit rows to one per (tenant, code) per minute.
+
+## Phase 2 gates (code review `74`, critic `75`): decisions. One fix round, batched with QA `73`
+- **F-1 / CR-1:** every send-time audience check runs only **before the first materialisation**. Once recipients are materialised, the send continues to that fixed list, whatever groups are created or changed later. Doc 20 §4.1 is corrected to match.
+- **CR-2:** in `scheduleSend`, lock the group `FOR SHARE` before the digest check, and write the version the digest saw. `countSendable` and the reservation read in the same transaction. **S-4:** the membership check and materialisation run in one transaction.
+- **S-1 / CR-3:** `resumable` is an allow-list of the four audience reasons. The server always writes a reason code for every pause, including `owner_inactive` and `operator`, so the UI never infers one from NULL. Tests use fixtures from the real API.
+- **S-2:** a send-time pause sends the owner a notice (in-app, and email to the owner if that channel exists) that states how many were already sent. A paused send's billing reservation is released, and re-reserved on resume.
+- **S-3:** deleting a group that drafts target leaves those drafts with **no audience** (choice required), never silently "all". The delete confirmation shows the `draftsCleared` count, and the composer shows `groupGone`.
+- **CR-4 to CR-8:** fix all of them. Autosave becomes single-flight. A no-op PATCH does not reset lint. A test send separates the provider send from the DB write, so a DB failure never re-sends. Group deletion and audience resolution lock the group, so a race returns `audience_group_unusable`, not a 500. `DELETE /send-lock` is an idempotent 200.
+- **Send lock UI:** the composer shows when a draft is locked, and the owner can unlock it ("ביטול נעילה"), as doc 20 specifies.
+- **S-5:**
+  - Doc 20 §4.1 and §8: remove the R4 revert, `has_body_html` and the nonexistent test file. Add 0326–0327 and the 0327 paused exception.
+  - Docs 21 and 23: add the paused/resume flow and the pause-notice copy.

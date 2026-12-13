@@ -110,7 +110,10 @@ DECLARE
     'billing_send_reservations',
     -- 0310-0314 (FT-2 Phase 1a, docs/design/20-ft2-architecture.md §2.6/§2.7/§3.1). All written
     -- only from the owner's session or a tenant-scoped job; swenlly_system gets nothing.
-    'import_batches', 'import_rows', 'contact_attempts', 'groups', 'group_members'
+    'import_batches', 'import_rows', 'contact_attempts', 'groups', 'group_members',
+    -- 0322-0324 (FT-2 Phase 2, docs/design/20-ft2-architecture.md §4): text-only templates and the
+    -- test-send record. Owner-session writes only; swenlly_system gets nothing.
+    'templates', 'test_sends'
   ];
   -- ---- DUAL class: app sees its tenant, system sees everything --------------------------------
   dual_tables text[] := ARRAY[
@@ -353,6 +356,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE         ON import_rows          TO swenlly_
 GRANT SELECT, INSERT, DELETE                 ON contact_attempts     TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON groups               TO swenlly_app;
 GRANT SELECT, INSERT, DELETE                 ON group_members        TO swenlly_app;
+-- FT-2 Phase 2. A test send is never deleted by the app (its rows are the rate-limit ledger).
+GRANT SELECT, INSERT, UPDATE, DELETE         ON templates            TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE                 ON test_sends           TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON files                TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON file_request_tokens  TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON requester_allowlist  TO swenlly_app;

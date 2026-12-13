@@ -11,6 +11,7 @@ import { UserText } from '../lib/bidi.tsx';
 import { EmptyState, ErrorState, Loading } from '../components/primitives.tsx';
 import { DataTable, type Column } from '../components/data.tsx';
 import { ScreenHeader } from '../components/status.tsx';
+import { BroadcastsSubnav } from '../components/subnav.tsx';
 import { PacedProgress } from '../components/narration.tsx';
 import { IconPlus } from '../components/icons.tsx';
 import * as he from '../i18n/he.ts';
@@ -77,6 +78,8 @@ export function BroadcastsScreen() {
           </Link>
         )}
       />
+
+      <BroadcastsSubnav />
 
       {/* F6, made visible: a send in flight is narrated, not spun. */}
       {active ? (

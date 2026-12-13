@@ -28,6 +28,7 @@ import * as he from '../i18n/he.ts';
 import { daysUntil, formatDateTime, plural } from '../lib/format.ts';
 import { api, type ImportBatch, type ImportConfig, type SubscriberPage, type SubscriberRow, type SubscriberStatus } from '../lib/api.ts';
 import { importText, isPasted } from '../lib/importFlow.ts';
+import { SubscribersSubnav } from '../components/subnav.tsx';
 import { ManualAddDialog } from '../components/manualAdd.tsx';
 import { ImportBanners } from '../components/import.tsx';
 import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
@@ -160,6 +161,7 @@ export function SubscribersScreen() {
           </>
         )}
       />
+      <SubscribersSubnav />
       <ImportBanners imports={openImports.data?.imports ?? []} liveCommit={importConfig.data?.commitEnabled ?? false} onDelete={setDeleting} />
       <Modal
         open={deleting !== null} title={importText(deleting !== null && isPasted(deleting.source)).deleteConfirmTitle} onClose={() => setDeleting(null)}

@@ -27,6 +27,10 @@ import { SubscriberDetailScreen } from './pages/SubscriberDetail.tsx';
 import { BroadcastsScreen } from './pages/Broadcasts.tsx';
 import { BroadcastReportScreen } from './pages/BroadcastReport.tsx';
 import { ComposerScreen } from './pages/Composer.tsx';
+import { GroupsScreen } from './pages/Groups.tsx';
+import { GroupDetailScreen } from './pages/GroupDetail.tsx';
+import { TemplatesScreen } from './pages/Templates.tsx';
+import { TemplateEditorScreen } from './pages/TemplateEditor.tsx';
 import { FilesScreen } from './pages/Files.tsx';
 import { FileDetailScreen } from './pages/FileDetail.tsx';
 import { FileLogScreen } from './pages/FileLog.tsx';
@@ -55,9 +59,14 @@ function App() {
       <Route element={<Shell />}>
         <Route index element={<HomeScreen />} />
         <Route path="subscribers" element={<SubscribersScreen />} />
+        <Route path="subscribers/groups" element={<GroupsScreen />} />
+        <Route path="subscribers/groups/:id" element={<GroupDetailScreen />} />
         <Route path="subscribers/:id" element={<SubscriberDetailScreen />} />
         <Route path="broadcasts" element={<BroadcastsScreen />} />
         <Route path="broadcasts/new" element={<ComposerScreen />} />
+        <Route path="broadcasts/templates" element={<TemplatesScreen />} />
+        <Route path="broadcasts/templates/new" element={<TemplateEditorScreen />} />
+        <Route path="broadcasts/templates/:id" element={<TemplateEditorScreen />} />
         <Route path="broadcasts/:id" element={<BroadcastReportScreen />} />
         <Route path="files" element={<FilesScreen />} />
         <Route path="files/:id" element={<FileDetailScreen />} />

@@ -1,0 +1,131 @@
+/**
+ * apps/api/src/domain/mail/dashboardMail.ts — the mail Swenlly sends to its OWN customer.
+ *
+ * This is a separate module from `templates.ts` on purpose, and the boundary is not cosmetic:
+ *
+ *   templates.ts   messages sent to a RECIPIENT **on the owner's behalf**. `From` carries the
+ *                  owner's name, and §4.0 rule 6 requires the owner's identity block so a
+ *                  stranger never gets unexplained mail from a domain they do not know.
+ *   this module    messages sent to the OWNER **by the platform**. The owner has an account with
+ *                  us and typed their address into our form thirty seconds ago; an owner-identity
+ *                  block would be Swenlly signing a letter as the customer, which is nonsense.
+ *
+ * Everything else is identical, and the important half is identical: **no HTTP link, anywhere**
+ * (decision A9). The buyer may be behind the same NetFree/Rimon filter as their audience
+ * (founder question F5), so a reset LINK on `swenlly.com` may simply never load. Every
+ * authentication artifact here is a 6-digit code that travels in the plain-text body and — per
+ * UX §4.9 — is repeated **in the subject**, so it is readable from a phone notification without
+ * opening the message. On a restricted device that is the shortest path there is.
+ */
+import { formatIsraeliDateTime } from '../../lib/hebrew.ts';
+
+export type DashboardTemplateId = 'password_reset_code' | 'reply_to_verification_code';
+
+export type DashboardTemplateParams = {
+  code: string;
+  at: Date;
+  /** The tenant's business name, when there is one. Absent for a pre-tenant password reset. */
+  tenantName?: string | null;
+};
+
+export type RenderedMail = { subject: string; textBody: string };
+
+/**
+ * UX §4.9's copy, with the one honest change: this system's login is a password, so the code is
+ * a RESET code rather than a login code and the message says so. Everything else — the subject
+ * carrying the code, the ten-minute validity, the "if you did not ask, ignore this" line — is
+ * §4.9 as written, because each of those sentences is doing a job (§4.9's rationale).
+ */
+function passwordResetCode(p: DashboardTemplateParams): RenderedMail {
+  const { time } = formatIsraeliDateTime(p.at);
+  return {
+    subject: `קוד לאיפוס הסיסמה שלכם: ${p.code}`,
+    textBody: [
+      'שלום,',
+      '',
+      'קוד לאיפוס הסיסמה שלכם ב-Swenlly:',
+      '',
+      p.code,
+      '',
+      'הקוד תקף ל-10 דקות. אם לא ביקשתם לאפס סיסמה, התעלמו מההודעה',
+      'ולא ישתנה דבר.',
+      '',
+      `הבקשה התקבלה בשעה ${time}.`,
+      '',
+    ].join('\n'),
+  };
+}
+
+/**
+ * UX §2.9A: the reply-to address "requires an emailed verification code before it takes effect".
+ * The message goes to the PROPOSED address — that is the whole control: only somebody who can
+ * read that mailbox can finish the change, so a typo can fail but cannot silently redirect every
+ * recipient reply to a stranger.
+ */
+function replyToVerificationCode(p: DashboardTemplateParams): RenderedMail {
+  return {
+    subject: `קוד לאימות כתובת התשובות: ${p.code}`,
+    textBody: [
+      'שלום,',
+      '',
+      p.tenantName
+        ? `התבקשנו להפנות לכאן את התשובות של הנמענים של ${p.tenantName}.`
+        : 'התבקשנו להפנות לכאן את התשובות של הנמענים שלכם.',
+      '',
+      'כדי לאשר, הזינו במסך ההגדרות את הקוד:',
+      '',
+      p.code,
+      '',
+      'הקוד תקף ל-10 דקות. אם לא ביקשתם את השינוי, התעלמו מההודעה —',
+      'בלי הקוד הזה שום דבר לא ישתנה.',
+      '',
+    ].join('\n'),
+  };
+}
+
+const TEMPLATES: Record<DashboardTemplateId, (p: DashboardTemplateParams) => RenderedMail> = {
+  password_reset_code: passwordResetCode,
+  reply_to_verification_code: replyToVerificationCode,
+};
+
+export const DASHBOARD_TEMPLATE_IDS = Object.keys(TEMPLATES) as DashboardTemplateId[];
+
+export function renderDashboardMail(
+  id: DashboardTemplateId, params: DashboardTemplateParams,
+): RenderedMail {
+  const fn = TEMPLATES[id];
+  if (!fn) throw new Error(`unknown dashboard mail template: ${id}`);
+  return fn(params);
+}
+
+/**
+ * The machine-checkable half of the §4.0 rules that applies to platform mail. It is deliberately
+ * NOT `assertTemplateRules` from `templates.ts`: that one requires an owner identity block, which
+ * these messages must not have (see the module header). Everything else is the same bar.
+ *
+ * Exported so the unit test runs it over every template and a future one cannot quietly
+ * introduce a link.
+ */
+export function assertDashboardMailRules(mail: RenderedMail): string[] {
+  const problems: string[] = [];
+  if (/https?:\/\//i.test(mail.textBody) || /https?:\/\//i.test(mail.subject)) {
+    problems.push('contains an http(s) link (decision A9: no link may be required to act)');
+  }
+  if (/<img|cid:|<a\s/i.test(mail.textBody)) problems.push('contains markup or an image reference');
+  if (mail.subject.trim() === '') problems.push('has an empty subject');
+  for (const line of mail.textBody.split('\n')) {
+    if (line.length > 72) problems.push(`line exceeds 72 characters: ${JSON.stringify(line.slice(0, 40))}…`);
+  }
+  return problems;
+}
+
+/** The `send_dashboard_mail` job payload. No rendered text on the queue — only the inputs. */
+export type SendDashboardMailPayload = {
+  templateId: DashboardTemplateId;
+  to: string;
+  /** ISO instant of the event, so a retry renders the time the owner would originally have seen. */
+  at: string;
+  code: string;
+  tenantId?: string | null;
+  tenantName?: string | null;
+};

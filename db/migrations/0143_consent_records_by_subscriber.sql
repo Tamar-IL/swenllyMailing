@@ -1,0 +1,11 @@
+-- 0143_consent_records_by_subscriber.sql — performance review Fix 3, half 2
+-- (`docs/review/27-performance.md`): the same missing-index shape as 0142, on the OTHER table
+-- referencing `subscribers` with no supporting index.
+--
+-- `consent_records.subscriber_id` (`ON DELETE CASCADE`, migration 0005) has the identical gap
+-- 0142 closes for `outbound_sends`: no index on the referencing column, so the AC-S5 retention
+-- purge's FK check is a sequential scan of `consent_records` per deleted subscriber. Its own
+-- measured cost (95.206ms / 60 calls) was small next to `outbound_sends`' at THIS seeded scale,
+-- but it is the same class of defect and will only get more expensive as `consent_records` grows
+-- (F4's 7-year retention means it never shrinks the way `outbound_sends` does).
+CREATE INDEX consent_records_by_subscriber ON consent_records (tenant_id, subscriber_id);

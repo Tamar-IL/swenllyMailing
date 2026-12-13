@@ -1,0 +1,17 @@
+-- 0142_outbound_sends_by_subscriber.sql — performance review Fix 3, half 1
+-- (`docs/review/27-performance.md`): the AC-S5 retention purge's foreign-key seq-scan.
+--
+-- `purge_expired_pending_subscribers()` (`db/migrations/0009_retention.sql`) deletes expired
+-- PENDING `subscribers` rows — a ROUTINE sweep, scheduled forever, per tenant
+-- (`jobs/handlers/purge.ts`). `outbound_sends.subscriber_id` (`ON DELETE SET NULL`, migration
+-- 0010) references `subscribers` with NO supporting index on the referencing column, so deleting
+-- a subscriber row forces Postgres to check for matching `outbound_sends` rows with a SEQUENTIAL
+-- SCAN of the whole table, once per deleted row.
+--
+-- MEASURED: at 211,755 `outbound_sends` rows, the FK-check trigger cost for purging 60 expired
+-- PENDING subscribers was 2,447.191ms (by far the dominant cost — two orders of magnitude over
+-- the other two FK triggers combined) out of a 4,898.1ms total for the wrapped purge call.
+--
+-- MEASURED AFTER (with 0143's companion index, both created together in the original
+-- measurement): 4,898.1ms → 4.1ms for the combined trigger cost.
+CREATE INDEX outbound_sends_by_subscriber ON outbound_sends (tenant_id, subscriber_id);

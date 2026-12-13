@@ -1,0 +1,64 @@
+/**
+ * apps/api/src/domain/inbound/classify.ts — intent classification, address-first.
+ *
+ * The rule that makes AC-F2 structural rather than aspirational: **the address decides, the body
+ * never can**. A message to `+file-<tokenA>@` whose body says "send me file B" gets file A,
+ * because the classifier never reads the body for a file identity at all.
+ *
+ * The body is consulted in exactly two places, and both are safe by construction:
+ *
+ *   1. The BARE catch-all `cust-<slug>@` has no intent in its address, so a keyword is the only
+ *      signal available. The strongest thing a keyword can produce there is a PENDING row and a
+ *      confirmation request — the same outcome a stranger gets by writing to the subscribe
+ *      address. It can never auto-act on a file. (PRD §5 Flow A: "subscribe-by-keyword to the
+ *      bare catch-all is allowed into the pending/confirm flow only".)
+ *
+ *   2. UNSUBSCRIBE is honoured on EVERY tenant address (decision D5) — including the confirm and
+ *      file addresses. This is a body-driven action, deliberately, because it can only ever
+ *      REDUCE the mail we send. A false positive costs one person their subscription; a false
+ *      negative is "we kept mailing someone who asked us to stop", which is the worse failure
+ *      both morally and at ₪1,000 a message.
+ *
+ * An `+unsub-<token>@` address unsubscribes on an EMPTY body, because the footer tells people to
+ * send a blank mail there (UX §4.8) and the address is single-purpose.
+ */
+import { readReply } from '../../lib/hebrew.ts';
+import type { IntentSlot } from '../tenant/resolveAddress.ts';
+
+export type Intent =
+  | { kind: 'subscribe'; source: 'address' | 'keyword' }
+  | { kind: 'confirm'; token: string }
+  | { kind: 'file'; token: string }
+  | { kind: 'unsubscribe'; token: string | null; source: 'address' | 'keyword' }
+  | { kind: 'unknown' };
+
+/** The `intent` column on `inbound_messages` — a short, queryable label. */
+export const intentLabel = (intent: Intent): string =>
+  intent.kind === 'unknown' ? 'unknown' : intent.kind;
+
+export function classify(slot: IntentSlot, body: string): Intent {
+  const reading = readReply(body);
+
+  // D5 first: an unsubscribe keyword wins on ANY address. A person who replies "הסר" to a
+  // confirmation mail is writing to an address we own and read.
+  if (reading === 'unsubscribe') {
+    return { kind: 'unsubscribe', token: slot.kind === 'unsub' ? slot.token : null, source: 'keyword' };
+  }
+
+  switch (slot.kind) {
+    case 'subscribe':
+      return { kind: 'subscribe', source: 'address' };
+    case 'confirm':
+      return { kind: 'confirm', token: slot.token };
+    case 'file':
+      return { kind: 'file', token: slot.token };
+    case 'unsub':
+      // Single-purpose address: a blank body is the documented way to use it.
+      return { kind: 'unsubscribe', token: slot.token, source: 'address' };
+    case 'bare':
+      if (reading === 'subscribe') return { kind: 'subscribe', source: 'keyword' };
+      // An affirmative on the bare address has nothing to confirm — there is no pending row it
+      // could refer to without a token — so it is not an intent.
+      return { kind: 'unknown' };
+  }
+}

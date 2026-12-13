@@ -1,0 +1,76 @@
+/* ============================================================
+   apps/web/src/styles/print.css — docs/design/15-visual-system.md §7.
+
+   Printing is a REQUIREMENT, not a nicety (flows §2.3): the consent certificate is legal proof
+   handed to a third party, and the file audit trail is the ledger an owner is asked to produce
+   under pressure. Both must come out of a domestic laser printer, in greyscale, complete.
+
+   The transcription below is §7's block. Two things in it are easy to mistake for over-zealous
+   CSS and are not:
+
+     - `*{ color:#000 !important }` — the status vocabulary must survive greyscale. That is why
+       every chip carries a WORD and a SHAPE as well as a colour (§2.4): remove the colour and
+       the page still works, which is exactly what this rule does.
+     - `td,th,.ltr-machine{ white-space:normal; overflow:visible; text-overflow:clip }` —
+       truncation is FORBIDDEN in print. A `david@gmail…` in an evidence document is worse than
+       a wrapped line, because the reader cannot recover the value.
+   ============================================================ */
+
+.print-header,.print-footer,.print-only{ display:none; }
+
+@media print{
+  @page{ size:A4; margin:18mm 16mm; }
+
+  html{ font-size:11pt; }
+  body{ background:#fff; color:#000; direction:rtl; }
+
+  /* 1. Remove the application. */
+  .app-sidebar,.app-header,.tabbar,.toast,.toast-region,.action-strip,
+  .row-actions,.copy-btn,.filter-chips,.tabs,.pagination,.offline-bar,
+  .skip-link,.search,.detail-back,.settings-save,.lint-bar,
+  button,[role="button"],nav{ display:none !important; }
+
+  /* 2. Everything is black on white. No tints, no shadows, no rounded chrome. */
+  *{ box-shadow:none !important; background:transparent !important; color:#000 !important; }
+  .card,.certificate,.certificate__release-notice{ border:1pt solid #000 !important; border-radius:0 !important; }
+
+  /* 3. Status chips: outline + glyph + word. The glyph is an inline SVG, so it prints; an icon
+        font would not embed in the PDF (§7). */
+  .chip{ border:1pt solid #000 !important; background:transparent !important;
+         padding:1pt 4pt; border-radius:0; }
+
+  /* 4. Evidence must not be split across a page break. */
+  .certificate,.quote-verbatim,.pairs__row,.paste-block,.certificate__release-notice{ break-inside:avoid; }
+  h1,h2,h3{ break-after:avoid; }
+  p,li{ orphans:3; widows:3; }
+  .quote-verbatim{ border:1pt solid #000 !important; overflow:visible !important;
+                   white-space:pre-wrap !important; }
+
+  /* 5. Truncation is forbidden in print. */
+  td,th,.ltr-machine,.truncate{ white-space:normal !important; overflow:visible !important;
+                      text-overflow:clip !important; max-inline-size:none !important; }
+
+  /* 6. Repeating header and footer. Chrome repeats fixed elements per page; Firefox and Safari
+        do not, reliably. §7 accepts a single-page-accurate footer as the baseline — the
+        certificate is a one-to-two-page document — and forbids a JS pagination hack. */
+  .print-header{ display:block !important; position:fixed; inset-block-start:0;
+                 inset-inline:0; font-size:9pt; border-block-end:0.5pt solid #000;
+                 padding-block-end:2mm; }
+  .print-footer{ display:block !important; position:fixed; inset-block-end:0;
+                 inset-inline:0; font-size:9pt; border-block-start:0.5pt solid #000;
+                 padding-block-start:2mm; }
+  .print-only{ display:block !important; }
+
+  /* The audit trail prints under the same rules, with its column headers on every page. */
+  thead{ display:table-header-group; }
+  .table{ display:table !important; }
+  .stacked-list{ display:none !important; }
+
+  /* Body 11pt, meta 9pt. Below 9pt Hebrew loses stroke definition on a 600dpi laser (§7). */
+  .field__help,.pairs__label,.footnote,.preview-caption,.tile__meaning{ font-size:9pt; }
+
+  /* The whole screen becomes the document: no app padding, no max-width columns. */
+  .app-main{ padding:0; display:block; max-inline-size:none; }
+  .certificate{ max-inline-size:none; padding:0; }
+  .home-columns,.composer{ display:block; }
+}

@@ -1,0 +1,251 @@
+/**
+ * apps/web/src/pages/BroadcastReport.tsx — UX §2.5, the per-broadcast report.
+ *
+ * L6 lives here: **outcomes as consequences, not metrics.** Every tile carries a sentence saying
+ * what it means for the OWNER (`הכתובת לא קיימת או התיבה מלאה. הוסרו אוטומטית מהרשימה.`), the
+ * headline is a sentence rather than a chart, and the screen states out loud that opens and
+ * clicks do not exist here and why:
+ *
+ *   > `אין כאן "נפתחו" ו"הוקלקו". תוכנות הסינון חוסמות את המדידה הזו, ולכן היא הייתה משקרת לכם.`
+ *
+ * Naming the absence is a trust move; a silent gap reads as a missing feature.
+ *
+ * `מי לא קיבל` is the other half of AC-B5's suppression, made visible — otherwise the owner
+ * watches their list shrink and concludes we are losing their subscribers.
+ *
+ * THE 60-SECOND CANCEL WINDOW (L9) lives here, per the design doc: "the composer closes and the
+ * broadcast page shows a 60-second cancel window". `sendAt` — the real value `scheduleSend`
+ * computed — arrives as router state from the composer's navigation right after scheduling, for
+ * the zero-latency case (no round trip needed to show the countdown the instant the composer
+ * hands off). H1 (`docs/design/13-orchestrator-decisions.md` Round 7): `GET /api/broadcasts/:id`
+ * now ALSO carries the persisted `scheduledAt`, so `sendAt` below prefers that server value once
+ * it has loaded — a full page reload during the window (no router state at all) still renders the
+ * live countdown and the cancel button, sourced from the same field a fresh navigation uses.
+ */
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useParams } from 'react-router-dom';
+import { Machine, UserText } from '../lib/bidi.tsx';
+import { EmptyState, ErrorState, Loading } from '../components/primitives.tsx';
+import { DataTable, Pair, PairGrid, type Column } from '../components/data.tsx';
+import { InfoStrip, ScreenHeader, Section } from '../components/status.tsx';
+import { MailPreview } from '../components/evidence.tsx';
+import { CancelWindow, PacedProgress } from '../components/narration.tsx';
+import { IconCheck } from '../components/icons.tsx';
+import * as he from '../i18n/he.ts';
+import { formatDateTime, formatNumber, secondsUntil } from '../lib/format.ts';
+import { api, type BroadcastReport, type CancelOutcome } from '../lib/api.ts';
+import { useNow, useQuery, useToast } from '../lib/hooks.tsx';
+
+type Failure = BroadcastReport['failures'][number];
+
+/** UX §2.4's documented figure — not read from the server, which has no route exposing
+ * `ComposeConfig.cancelWindowSeconds` yet. Only the progress bar's fill uses it; the countdown
+ * NUMBER itself always comes from the real `sendAt` the server returned. */
+const CANCEL_WINDOW_SECONDS = 60;
+
+export function BroadcastReportScreen() {
+  const { id } = useParams<{ id: string }>();
+  const location = useLocation();
+  const toast = useToast();
+  // Present only when this screen was reached by the composer's own navigation right after
+  // scheduling (`ComposerScreen`'s `doSchedule`) — see the file header.
+  const routerSendAt = (location.state as { sendAt?: string } | null)?.sendAt ?? null;
+  // H1: a reload carries no router state, so start polling anyway once the FIRST fetch shows a
+  // still-`scheduled` broadcast with a persisted `scheduledAt` — otherwise a reload would freeze
+  // on one snapshot instead of live-ticking the same way a fresh navigation does.
+  const [pollForCountdown, setPollForCountdown] = useState(Boolean(routerSendAt));
+  const report = useQuery<BroadcastReport>(
+    id ? `/api/broadcasts/${id}` : null, pollForCountdown ? { pollMs: 5000 } : {});
+  // Prefer the server's own value once it has loaded — see the file header.
+  const sendAt = report.data?.scheduledAt ?? routerSendAt;
+  const now = useNow(sendAt ? 1000 : 30_000);
+  const [cancelBusy, setCancelBusy] = useState(false);
+  const [justCancelled, setJustCancelled] = useState(false);
+  const refetchedAfterWindow = useRef(false);
+
+  useEffect(() => {
+    if (!pollForCountdown && report.data?.status === 'scheduled' && report.data.scheduledAt) {
+      setPollForCountdown(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pollForCountdown, report.data?.status, report.data?.scheduledAt]);
+
+  const secondsLeft = sendAt ? secondsUntil(sendAt, now) : null;
+
+  useEffect(() => {
+    if (secondsLeft === 0 && !refetchedAfterWindow.current) {
+      refetchedAfterWindow.current = true;
+      report.refetch();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [secondsLeft]);
+
+  if (report.loading && !report.data) return <Loading label={he.shell.loading} />;
+  if (report.error) {
+    return report.error.isNotFound
+      ? <ErrorState title={he.errors.notFound} />
+      : <ErrorState title={he.errors.loadFailed} onRetry={report.refetch} retryLabel={he.errors.retry} />;
+  }
+  if (!report.data) return null;
+  const data = report.data;
+  const o = data.outcomes;
+
+  const cancel = async () => {
+    if (!id) return;
+    setCancelBusy(true);
+    try {
+      const outcome = await api<CancelOutcome>(`/api/broadcasts/${id}/cancel`, { method: 'POST' });
+      if (outcome.cancelled) { setJustCancelled(true); toast(he.broadcasts.cancelledToast); }
+      report.refetch();
+    } catch { toast(he.broadcasts.cancelFailed); } finally { setCancelBusy(false); }
+  };
+
+  const showCancelWindow =
+    data.status === 'scheduled' && secondsLeft !== null && secondsLeft > 0 && !justCancelled;
+
+  const failureColumns: Column<Failure>[] = [
+    {
+      key: 'email', header: he.subscribers.columns.email, primary: true, stackedAs: 'headline',
+      cell: (row) => <Machine value={row.email} truncate />,
+    },
+    {
+      key: 'status', header: he.broadcasts.columns.status, stackedAs: 'beneath',
+      cell: (row) => he.subscribers.lastMessage[row.status] ?? row.status,
+    },
+    {
+      key: 'reason', header: 'הסיבה',
+      cell: (row) => (row.reason ? <UserText value={row.reason} /> : <span className="muted">—</span>),
+    },
+    {
+      key: 'at', header: he.broadcasts.columns.sentAt,
+      cell: (row) => (row.at
+        ? <span className="num">{formatDateTime(row.at)}</span>
+        : <span className="muted">—</span>),
+    },
+  ];
+
+  return (
+    <>
+      <ScreenHeader
+        title={data.subject}
+        chip={(
+          <span className={`bstatus bstatus--${data.status}`}>
+            {he.broadcasts.statuses[data.status] ?? data.status}
+          </span>
+        )}
+      />
+
+      {/* L9 — the single highest-value safety affordance in the product for a ₪1,000/message
+          regime, shown immediately after a schedule (see the file header for why it can be
+          absent on a reload). */}
+      {showCancelWindow ? (
+        <CancelWindow
+          secondsLeft={secondsLeft!} totalSeconds={CANCEL_WINDOW_SECONDS}
+          busy={cancelBusy} onCancel={() => void cancel()}
+        />
+      ) : null}
+
+      {/* 1. A headline SENTENCE, not a chart. */}
+      <p className="report-headline">
+        {he.interpolate(he.broadcasts.reportHeadline, {
+          n: formatNumber(data.paced.total),
+          delivered: formatNumber(o.delivered),
+        }).join('')}
+      </p>
+
+      {data.status === 'sending' || data.status === 'paused' ? (
+        <PacedProgress
+          sent={data.paced.sent} total={data.paced.total}
+          estimatedCompletionAt={data.paced.estimatedCompletionAt}
+        />
+      ) : null}
+
+      {/* 2. Four outcome tiles, each with what it MEANS for the owner (L6). */}
+      <div className="tiles tiles--outcomes">
+        <OutcomeTile value={o.delivered} copy={he.broadcasts.outcomes.delivered} />
+        <OutcomeTile value={o.bounced} copy={he.broadcasts.outcomes.bounced} />
+        <OutcomeTile value={o.complained} copy={he.broadcasts.outcomes.complained} />
+        <OutcomeTile value={o.queued} copy={he.broadcasts.outcomes.queued} />
+      </div>
+
+      {/* The absence, named. */}
+      <InfoStrip>{he.broadcasts.noOpens}</InfoStrip>
+
+      {/* 3. Exactly what the recipients got. */}
+      <Section title={he.broadcasts.whatTheyGot}>
+        <p className="preview-caption">{he.composer.previewCaption}</p>
+        <MailPreview mode="rendered" subject={data.subject} body={data.bodyText} />
+      </Section>
+
+      {/* 4. Who did not get it, and why — with AC-B5's suppression explained. */}
+      <Section title={he.broadcasts.whoDidntGet}>
+        {data.failures.length === 0 ? (
+          <EmptyState title={he.empty.broadcastFailures.title} positive />
+        ) : (
+          <>
+            <InfoStrip tone="warn">{he.broadcasts.suppressionNote}</InfoStrip>
+            <DataTable
+              caption={he.broadcasts.whoDidntGet}
+              columns={failureColumns}
+              rows={data.failures}
+              rowKey={(row) => row.email}
+            />
+          </>
+        )}
+      </Section>
+
+      {/* 5. AC-B2's evidence: a plain label, the technical detail collapsed inside it. */}
+      <Section title={he.broadcasts.sendVerification}>
+        <details className="tech-strip">
+          <summary>{he.broadcasts.sendVerification}</summary>
+          <PairGrid>
+            <Pair label={he.composer.confirmFields.lint}>
+              {data.lintStatus === 'pass'
+                ? <span className="verdict__pass"><IconCheck size={14} />{he.composer.confirmLintPassed}</span>
+                : he.broadcasts.statuses[data.status] ?? data.lintStatus}
+            </Pair>
+            <Pair label={he.settings.commercialLabel}>
+              {data.hasAdvertisingLabel ? he.subscriberDetail.verified : he.subscriberDetail.notVerified}
+            </Pair>
+            <Pair label={he.settings.identityLine}>
+              {data.hasSenderIdentification ? he.subscriberDetail.verified : he.subscriberDetail.notVerified}
+            </Pair>
+            <Pair label={he.settings.sections.unsubscribe}>
+              {data.hasOptoutInstructions ? he.subscriberDetail.verified : he.subscriberDetail.notVerified}
+            </Pair>
+          </PairGrid>
+        </details>
+      </Section>
+
+      {/* 6. Removals that followed this send. */}
+      <Section title={he.broadcasts.unsubscribesHere}>
+        {data.unsubscribes.length === 0 ? (
+          <p className="muted">—</p>
+        ) : (
+          <ul className="plain-list">
+            {data.unsubscribes.map((row) => (
+              <li key={row.email}>
+                <Machine value={row.email} />
+                <span className="num muted"> · {formatDateTime(row.at)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+
+      <p className="detail-back">
+        <Link to="/broadcasts" className="btn btn--text btn--sm">{he.broadcasts.title}</Link>
+      </p>
+    </>
+  );
+}
+
+function OutcomeTile({ value, copy }: { value: number; copy: { label: string; meaning: string } }) {
+  return (
+    <div className="tile tile--static">
+      <span className="tile__value num">{formatNumber(value)}</span>
+      <span className="tile__label">{copy.label}</span>
+      <span className="tile__meaning">{copy.meaning}</span>
+    </div>
+  );
+}

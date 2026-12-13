@@ -64,6 +64,23 @@ Every agent inherits these. They are not roles — they are how everyone works:
 - **Match the surrounding code.** Naming, structure, and comment density follow the codebase.
 - **Ask the founder only for genuine forks** — decisions that change the product, not ones a
   senior engineer would just make.
+- **A gate that has never been observed to fail has not been tested.** Before trusting a check
+  (a test, a lint, a boot script, a health endpoint), make it fail once on purpose. A green run
+  answered by a stray process, a lint that blocked the product's own output, a health check that
+  passed with no database — all were "green" until someone broke them deliberately.
+- **A trust rule applies at every entrance.** If a control (an authserv-id check, a sender
+  binding, a tenant resolution) guards one path, it guards every path that reaches the same
+  decision. And an **unverified assumption that a control rests on is a blocker, not a note** —
+  it goes in code as a fail-closed interlock, not in a doc as a caveat.
+- **One clock.** Every timestamp a row carries and every cutoff that reads it come from the same
+  source. The codebase injects a clock; SQL `now()` is a second clock. Mixing them passed three
+  times in review and failed three times in tests — share pacing, scheduler windows, and a
+  retention sweep that deleted a just-raised alert because the rows looked seven months old.
+- **Implemented is not wired — and this applies to values, not just functions.** A function
+  with a passing contract test that nothing in the product calls does not exist. A column nobody
+  writes, a count hard-coded to zero "until the column lands", a flag the loader drops on read —
+  these pass every grep for a call site and still mean the control never executes. Before claiming
+  a control closed, trace the *value* from where it is produced to where the decision reads it.
 
 ---
 

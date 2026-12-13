@@ -1,0 +1,32 @@
+-- 0182_tenant_route_provisioned_at.sql — QA2-02 (second QA gate, `docs/review/30-qa-2.md` §9,
+-- High): a corrected `provisionTenant` retry after a partial failure never provisions the inbound
+-- route, and the CLI's own message reads as success.
+--
+-- ROOT CAUSE. `provisionTenant` decided whether to call the one NETWORKED, non-idempotent step in
+-- the whole function (`inbound.ensureRoute` — a real Mailgun `POST /routes`, which would create a
+-- SECOND route on a naive re-run) from `created` — whether THIS CALL's own `INSERT INTO tenants`
+-- ran — not from whether a route had ever actually been ensured for the tenant. The tenant-row
+-- insert and `createOwnerUser` (a separate step that can throw — a weak password is the cheapest
+-- repro, but a transient Mailgun API failure on `ensureRoute` itself lands in the identical state)
+-- are not atomic with each other, so ANY failure between them left a tenant row that every
+-- SUBSEQUENT call — including a corrected retry — read as "already provisioned" and skipped the
+-- route for, permanently, while printing success.
+--
+-- THE FIX. `route_provisioned_at` is the durable fact a retry checks INSTEAD OF `created`:
+-- `provisionTenant` now decides `ensureRoute` from `route_provisioned_at IS NULL` on the tenant
+-- row (true for a brand-new insert by definition, and equally true for an existing zombie row a
+-- retry is completing), and persists the timestamp in its own statement immediately after
+-- `ensureRoute` succeeds — so a transient failure AT that call leaves the column NULL and a later
+-- retry tries again, rather than a flag set optimistically before the networked call that could
+-- itself be wrong.
+--
+-- Nullable, not backfilled: every tenant provisioned before this migration already has a real,
+-- working route (this fix closes a partial-failure window, not a historical gap) — backfilling
+-- `now()` for those rows would be a stated fact ("provisioned at this instant") this migration has
+-- no way to know is true, and leaving them NULL would incorrectly make `provisionTenant` try to
+-- re-provision a route for every pre-existing tenant the next time anything touches their row.
+-- Backfilled to `created_at` instead: for every row that predates this column, the tenant's own
+-- creation IS the moment its route was provisioned (the function has always called `ensureRoute`
+-- synchronously on first creation, before this fix ever shipped) — an honest, not invented, value.
+ALTER TABLE tenants ADD COLUMN route_provisioned_at timestamptz;
+UPDATE tenants SET route_provisioned_at = created_at WHERE route_provisioned_at IS NULL;

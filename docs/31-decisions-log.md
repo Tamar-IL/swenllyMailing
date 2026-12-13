@@ -1,0 +1,187 @@
+# Decisions Log — Swenlly System 1
+
+An ADR-style index of every material decision made during the build. This document does not
+restate the reasoning in full — each entry links to where the full reasoning lives
+(`docs/design/13-orchestrator-decisions.md`'s eight rounds, `docs/design/12-advisor-memo.md`, or
+`docs/design/10-architecture.md` §12) and gives just enough context to know whether a decision
+still applies to the code as it stands, and what would change if it were revisited.
+
+**Governing rule for every entry below** (`docs/00-README.md` precedence rule 5 + PRD §9): the
+safety/consent invariants in `docs/research/03` may only be made **stricter**, never relaxed. Every
+"resolved" decision here is either strictly stricter than the PRD's literal text, or the only
+reading under which an acceptance criterion is implementable at all — none of them weakens a
+control.
+
+---
+
+## How to read this log
+
+- **Status** `BUILT` — implemented and covered by a passing test, as of `577fee7` (the branch tip
+  this doc was written against). `OPEN` — carried to the founder unresolved; the code proceeds
+  under a stated default, which the entry names. `NOT BUILT` — a decision that names something to
+  build later, deliberately deferred.
+- **Link** points to the row/section in the source document that carries the full reasoning.
+- Ids are stable and match the ids used in `docs/design/13-orchestrator-decisions.md`,
+  `docs/design/12-advisor-memo.md`, and `docs/lessons.md` — grep any of those files for the id to
+  find the original discussion.
+
+---
+
+## A. Resolved by the orchestrator (Design gate — no founder input needed)
+
+| Id | Date | Context | Decision | Consequence | Status | Link |
+|---|---|---|---|---|---|---|
+| A2 | 2026-09-07 | The locked `Reply-To`=owner rule, read literally, means a "כן" confirmation reply lands in the owner's mailbox — AC-S2 would be unimplementable. | System mail (confirm/welcome/file delivery) uses a machine `Reply-To` (`cust-<id>+confirm-<tok>@`/`+file-<tok>@`); only marketing broadcasts use the owner's email as `Reply-To`. | The automation loop closes; the owner's `From` name still appears on every message. | BUILT — `domain/tenant/senderIdentity.ts` | `13-orchestrator-decisions.md` row A2 |
+| A3 | 2026-09-07 | PRD Flow C dropped `research/03`'s allowlist-or-confirm control; the precedence rules appeared to conflict. | Per-tenant `unknown_requester_policy`, default `confirm`: a confirmed subscriber or allowlisted address gets the file immediately, a genuinely unknown address gets a confirm-first round trip. | Closes the one hole "share only to the verified From" does not: a leaked/forwarded `+file-` token from an unknown address. | BUILT — then **tightened** in round 8 (see A3-tightened below, RT-06) | `13-orchestrator-decisions.md` row A3 |
+| A4 | 2026-09-07 | AC-S3 requires raw consent-proof text retained; §9 requires short retention on raw inbound content generally. | Both built: the two consent-bearing messages are copied into `consent_records` on the long (F4) clock; all other raw inbound purges on the short (`RAW_INBOUND_TTL_DAYS`) clock. | The two requirements only looked contradictory — see `db/migrations/0009_retention.sql`. | BUILT | `13-orchestrator-decisions.md` row A4; `docs/30-runbook.md` §6 |
+| A5 | 2026-09-07 | Does PRD §8's "retire the old [Drive] copy" mean revoke? | Retire = no new shares on that copy; existing viewers keep working, nothing is revoked. | Consistent with AC-F5's promise that a requester "always receives a working share" — revoking would strip access from people who already have it. | BUILT — `file_copies.state='retired'`, `file_shares.revoked_at` stays NULL during rotation | `13-orchestrator-decisions.md` row A5; `14-data-model.md` §4 |
+| A6 | 2026-09-07 | PRD's "~20 MB attachment" is above what ESP APIs commonly allow once base64 inflation (~33%) is accounted for. | `ATTACHMENT_MAX_BYTES` is config (default 15 MB), reconciled against `outboundMail.senderCapabilities()`'s real number at live bring-up — never a hard-coded 20 MB. | The real number is reported to the founder once Brevo credentials exist; AC-F4's number may move. | BUILT (config); **live reconciliation not yet done** | `13-orchestrator-decisions.md` row A6; `docs/30-runbook.md` §1 |
+| A7 | 2026-09-07 | Complaint handling was unspecified in the PRD. | A spam complaint moves the subscriber to UNSUBSCRIBED immediately and adds a **permanent** suppression — stricter than a hard bounce's 365-day one (E6). | Justified by the shared-sending-reputation risk of the locked platform-domain model. | BUILT | `13-orchestrator-decisions.md` row A7 |
+| A9 | 2026-09-07 | Login and password reset must not depend on a link loading (the product's whole thesis is that links don't load for this audience). | Code-based auth throughout: an 8-digit one-time code, typed in, never a link. | Constrains the designer's flows; no HTTP link appears in any email the platform sends to an owner. | BUILT — `domain/auth/login.ts`, `http/routes/auth.ts` | `13-orchestrator-decisions.md` row A9 |
+| A12 | 2026-09-07 | Own-domain sending is a locked founder decision but absent from the MVP scope list and has no acceptance criterion. | Build the seam only: sender-identity resolution + a settings column exist; domain onboarding, DNS guidance, and DKIM provisioning are **not** built. | Widening this unasked would expand the thin slice beyond what was asked for. | BUILT (seam) / **NOT BUILT** (onboarding) | `13-orchestrator-decisions.md` row A12; architecture §12.12 |
+| A13 | 2026-09-07 | `+`-addressing (`cust-<id>+file-<tok>@`) may not survive every sending client or filter-side rewriting. | The address parser accepts both `+` and `-` as the separator, case-insensitively. | Cheap defensive parsing now; **whether `+` actually survives a real filtered client has never been measured** — a named live-run item. | BUILT (parser); **live measurement not done** | `13-orchestrator-decisions.md` row A13 |
+| ADV1 | 2026-09-07 | Design was about to lock a Google **service account** as the central Drive identity. | The central Drive identity must be a real Google *user* account (Workspace recommended), never a bare service account — service accounts have had zero Drive storage quota since 2023-06-01. | Prevented locking an unbuildable design; folded into F3 below for the account-type question itself. | BUILT (constraint honored in code — `GOOGLE_OAUTH_REFRESH_TOKEN` is documented as a user-account token, never a service-account key) | `lessons.md` 2026-09-07 (Advisor); `13-orchestrator-decisions.md` row ADV1 |
+| ADV3 | 2026-09-07 | The #1 external risk (PRD §10) is NetFree de-whitelisting the Zoho public link; a raw provider URL in the data model would make that a rewrite. | `DeliveryLane` interface, all three lanes (public-link/private-share/attachment) built in the MVP, a uniform result object, per-tenant selection + a global kill switch, with a dedicated test that flips the switch and asserts the product still delivers. | De-whitelisting Zoho becomes a config change (`LANE_PUBLIC_LINK_ENABLED=false`), not a rewrite. | BUILT — `domain/delivery/lane.ts`, `lanes.ts`; kill-switch test in Phase 5 | `13-orchestrator-decisions.md` row ADV3; `docs/design/10-architecture.md` §3.0 |
+| ADV4 | 2026-09-07 | One Google account + one Zoho account serve every tenant; a suspension of either is a platform-wide outage with no recovery path costed. | Stay shardable without sharding: `storage_accounts` from the first migration, credentials resolved per account row, a provider object id never used as durable file identity. | The whole "stay shardable" bill is one table, one indirection, one naming rule — paid up front rather than retrofitted during an outage. | BUILT (the shardable schema); **the heartbeat canary, the automated failover/re-provisioning job, and the warm standby account are NOT built** | `13-orchestrator-decisions.md` row ADV4; `docs/design/12-advisor-memo.md` §3; `docs/30-runbook.md` §4 |
+
+## B. Round 2 — product-designer escalations (UX flows)
+
+| Id | Context | Decision | Status | Link |
+|---|---|---|---|---|
+| D4 | Israeli spam-law (Amendment 40) labelling/sender-ID/opt-out duties appeared in no requirement or AC. | Added **AC-B6** (a new, stricter criterion) — every broadcast carries the `פרסומת` label, sender identification, and opt-out instructions; the composer cannot send without them. **The Hebrew wording is not counsel-reviewed** (folded into founder question F4). | BUILT (mechanism); wording NOT counsel-reviewed | `13-orchestrator-decisions.md` round 2, row D4 |
+| D5 | Unsubscribe keywords were honored only on the dedicated unsubscribe address. | Honor unsubscribe intent on **every** tenant address, including the bare catch-all and file-request addresses. | BUILT | round 2, row D5 |
+| D6 | AC-S2 read literally ("reply כן… any other reply leaves them PENDING") strands a real person who writes "כן!", "כן תודה", or replies above a quoted original. | Normalize (strip quoting/signature/punctuation/niqqud), then match a small **closed set** of Hebrew affirmatives. Anything unmatched sends one clarification and the subscriber stays PENDING — ambiguity never activates anyone. | BUILT — `domain/subscribe/hebrewConfirm.ts` | round 2, row D6; this is AC-S2's "closed / amended" status in `README.md` §5 |
+| D8 | Self-serve single-opt-in toggle is a legal footgun at ₪1,000/message. | Support-assisted for the MVP: the mode is recorded and shown (AC-S6), but `swenlly_app` cannot itself weaken it — `tenants_guard_consent_mode` raises on the attempt. | BUILT | round 2, row D8 |
+| D9 | A daily email digest is the natural hedge for founder question F5 (a filtered buyer who can't open the dashboard). | Designed, not built — building an email-only management surface before F5 is answered would be uncosted scope. | NOT BUILT (by design) | round 2, row D9 |
+| D11 | Name personalization in broadcasts. | Not built; the designer argued against it and nothing in the PRD asks for it. | NOT BUILT | round 2, row D11 |
+| D12 | The self-test needs a real subscriber path without polluting the tenant's real list. | An `is_test` flag on subscribers, excluded from consent counts, legal reporting, and broadcast segmentation. | BUILT | round 2, row D12 |
+
+## C. Round 3 — backend engineer escalations (Phases 0–2)
+
+| Id | Context | Decision | Status | Link |
+|---|---|---|---|---|
+| B2 | Should a "כן" from a different address than the original request confirm the subscription? | No — the `+confirm-<token>@` address is unguessable but forwardable, and the confirmation *is* the consent record; a confirmation must come from the subscriber's own address (same property as AC-F3, applied to consent). | BUILT | round 3, row B2 |
+| B3 | The unsubscribe acknowledgement's `Reply-To`: UX said the owner's email, but its own copy invites the command "הצטרפות", which must reach a machine. | Bare tenant address wins — a command landing in a mailbox nobody reads is the AC-B3 defect again. | BUILT | round 3, row B3 |
+| B4 | A subscribe request from an already-ACTIVE address sent nothing. | Send a short "you're already on the list" acknowledgement — a direct DMARC-verified reply, not marketing, bounded by the rate gate. | BUILT (was recorded but not implemented until decision G5 below closed the gap) | round 3, row B4; round 6, row G5 |
+| B5 | How is D12's `is_test` flag set? | When the requester's address equals `tenants.owner_email`. | BUILT | round 3, row B5 |
+| B6 | `npm test` hung in ~half of runs — `DROP DATABASE … WITH (FORCE)` never settled, a lost socket wake-up. | Accepted as bounded: every teardown network call gets a deadline and destroys its socket on timeout. Root cause not fully closed. | BUILT (mitigation); root cause partially closed in code review round (see M2 below) | round 3, row B6; `docs/lessons.md` 2026-09-08 |
+
+## D. Round 4 — files, lanes, Sharing Engine escalations (Phases 5–7)
+
+| Id | Context | Decision | Status | Link |
+|---|---|---|---|---|
+| C1 | UX wrote the file-confirm address as a double-plus form (`+file-<tok>+confirm-<nonce>@`) the grammar rejects. | The address grammar wins — one canonical address form is itself a security property (AC-I1); built on the existing `+confirm-<nonce>@` slot with the nonce stored on `file_requests`. | BUILT | round 4, row C1 |
+| C2 | No HTTP upload route existed yet (session auth was a later phase; an unauthenticated upload would be a hole). | Correct to defer — wired in the integration step, behind session auth, alongside the broadcast send route. | BUILT | round 4, row C2 |
+| C3 | Per-file rate limiting is keyed on the request token, not the file id, because the rate gate runs as `swenlly_system`, which holds no grant on `file_request_tokens` by design. | Accepted for the MVP — one token per file today, so the buckets coincide. Widening a system-role grant to prettify a counter was rejected as the wrong trade. | BUILT (accepted limit) | round 4, row C3; `docs/30-runbook.md` §9 |
+| C4 | `file_requests` has no uniqueness on `(tenant, file, requester)` — a repeat requester appears twice in the AC-F7 ledger. | Keep as-is — the ledger records *decisions*, and two requests are two decisions; the dashboard may group visually, the data must not collapse them. | BUILT | round 4, row C4 |
+| C5 | An unbounded owner name can push a template line past the 72-column rule, leaving a refusal mail `queued` forever with the recipient hearing nothing. | Fixed in the integration step: `wrap72` applied to every template, tested against a pathologically long Hebrew business name. | BUILT | round 4, row C5; `docs/lessons.md` 2026-09-08 |
+| C6 | If Google degrades sharing *silently* rather than erroring (`shareCapSilent`), the engine cannot detect it and tells the requester a file is coming that may not open. | A design gap, carried to the live run — Phase 9 must measure the real failure mode; if silent, the engine needs a read-back verification after each grant. | NOT BUILT (live-only measurement, then a build task) | round 4, row C6; `README.md` §6 |
+
+## E. Round 5 — broadcast & outbound escalations (Phase 4)
+
+| Id | Context | Decision | Status | Link |
+|---|---|---|---|---|
+| E1 | `daily_send_budget` is unset per tenant, so the effective cap is `min(300, provider budget)` — the free-tier number. | As designed under F6 — a 1,000-person broadcast is a 4-day operation until a paid tier is chosen; the dashboard says so. | BUILT (honest reporting); tier choice OPEN (F6) | round 5, row E1 |
+| E2 | No stuck-job reaper: a process death mid-`send_broadcast` leaves the job `running` and the broadcast `sending` forever. | A `locked_at` lease + `JOB_STALE_AFTER_MS` timeout sweep returns a stale job to `queued`; tested by killing a run mid-flight. | BUILT — `jobs/queue.ts` `reapStale` | round 5, row E2; `docs/lessons.md` 2026-09-08 |
+| E3 | The one-click unsubscribe route is unauthenticated and state-changing with a bearer token in the URL; `outbound_sends` is DUAL-class so `swenlly_system` can read every tenant's send log. | Routed to the AppSec gate with the engineer's own risk analysis attached. | BUILT — **AppSec reviewed and confirmed sound as designed**, no change requested (I-2 in `docs/review/20-appsec.md`) | round 5, row E3; `20-appsec.md` I-1/I-2 |
+| E4 | Migration 0010 added `outbound_sends`, undocumented in the data-model doc, growing with no retention job. | Data-model doc updated; a retention job (`purge_outbound_sends`) added, same TTL family as the others. | BUILT | round 5, row E4 |
+| E5 | The `פרסומת` label and footer wording are implemented as the designer wrote them, not lawyer-reviewed. | Folded into F4 (counsel) — the mechanism refusing to send without the label is engineering's deliverable; the wording is counsel's. | BUILT (mechanism); wording NOT counsel-reviewed | round 5, row E5 |
+| E6 | Should a hard bounce suppress permanently? | No — 365-day (`BOUNCE_SUPPRESSION_DAYS`) suppression, not permanent; only a spam complaint (A7) is permanent. A permanent bounce would bar someone forever over one bad mail-server day. | BUILT | round 5, row E6 |
+| E7 | Three cross-phase edits: `sendMail.ts` recording system mail in `outbound_sends`; `confirm.ts` clearing `hard_bounce` suppressions on a re-confirmation; the fake outbound mapping budget exhaustion to `RateLimitedError`. | All three adopted as the correct reading. Verified compatible on the merged tree (543/543 at that point). | BUILT | round 5, row E7 |
+
+## F. Round 6 — backend integration pass and merge escalations
+
+| Id | Context | Decision | Status | Link |
+|---|---|---|---|---|
+| G1 | A lint test (L-05) asserted a placeholder shape the real grammar rejects, and never examined a real hand-pasted URL. | Rewritten against the real generator (`buildFileBlock`) — the lesson: a lint test drives the real producer, never a hand-typed imitation. | BUILT | round 6, row G1 |
+| G2 | `send_broadcast` never resolved a stored `{{swenlly:...}}` lane placeholder — a recipient could receive the literal token as text. | Fixed: placeholders resolved at send time, per lane context, kill-switch-aware. | BUILT | round 6, row G2 |
+| G3 | The composer's filter-lint used its own looser placeholder regex than the resolver, so the lint could pass a body the resolver would leave broken. | Fixed: the lint imports the resolver's own parser — one source of truth. | BUILT | round 6, row G3 |
+| **G4** | The four purge jobs have no scheduler — nothing enqueues them. | Routed to devops/platform for the proof-gate round. **Not resolved by the end of this build.** | **NOT BUILT — this is the single most important operational gap left open.** | round 6, row G4; `docs/30-runbook.md` §3; `README.md` §6 |
+| G5 | Decision B4 (already-on-the-list acknowledgement) was recorded but never implemented. | Fixed: the template and a test were added in the wiring task. | BUILT | round 6, row G5 |
+| G6 | Phase 4 moved the harness origin to https; a session-cookie test asserted the plain-http shape and failed post-merge — code was correct on both sides. | Test updated to the production (https) shape. | BUILT (test fix) | round 6, row G6 |
+| G7 | Reaper design choice: lease+fencing-token vs. heartbeat. | Lease+fencing token adopted — `claim` commits before the handler runs, so `SKIP LOCKED` says nothing about process liveness; a heartbeat adds its own failure mode (a busy event loop stalls it while the job is healthy). | BUILT — `JOB_STALE_AFTER_MS` deliberately equals `BROADCAST_STALE_SENDING_MINUTES` | round 6, row G7 |
+
+## G. Round 7 — frontend contract gaps (Composer/Files)
+
+| Id | Context | Decision | Status | Link |
+|---|---|---|---|---|
+| H1 | `GET /api/broadcasts/:id` carried no `scheduledAt`, so a page reload during the 60-second cancel window lost the live countdown. | Add `scheduledAt` to the read shape — the countdown must survive a reload. | BUILT — `BroadcastRow.scheduledAt` | round 7, row H1 |
+| H2 | No endpoint retries a disabled/failed public-link lane after upload, though the UX mocked a retry button. | Correct call to omit it — a retry endpoint is post-MVP; the frontend shows an honest explanation instead of a fake button. | NOT BUILT (deferred, by design) | round 7, row H2 |
+| H3 | The send-confirmation modal can only show the *pending* exclusion count pre-send; the real breakdown (unsubscribed/bounced/suppressed) is computed inside the send job at materialization. | Accepted — materialization is the truth and must run inside the job (AC-S4); a pre-send estimate that could disagree with it would itself be a "the numbers lie" failure. The report screen shows the real breakdown after the fact. | BUILT (by design) | round 7, row H3 |
+
+## H. Round 8 — the AI Red Team gate, fixed by Trust & Safety
+
+Each row here is one of the eight findings in `docs/review/22-red-team.md`, closed in the
+"Trust & Safety defenses" merge (807/807 green). Full technical detail is in `docs/lessons.md`
+(2026-09-08 entries) and the amendment text in `docs/design/10-architecture.md` §6.2.
+
+| Id | Severity | Symptom | Fix | Status |
+|---|---|---|---|---|
+| RT-01 | CRITICAL | The DMARC gate's "structured field" path never checked the authserv-id at all — a sender writing their own `authentication-results:` header (which Mailgun posts as an ordinary form field) bypassed the gate entirely: a spoofed `From` could mint a subscriber and collect a file. | The authserv-id rule now applies to **every** entry point that reads an auth-results value; only a value whose *own embedded* authserv-id matches `MAILGUN_INBOUND_AUTHSERV_ID` exactly can produce a `pass` — everything else downgrades to `unparseable`, and disagreement between two sources is `ambiguous` (refused). `MAILGUN_INBOUND_AUTHSERV_ID` must now be explicitly set in the raw production environment, never inherited from the schema default. | BUILT — `adapters/mailgun/authResults.ts`, `config.ts` |
+| RT-02 | HIGH | A tenant slug ending in a reserved intent word (e.g. `shop-subscribe`) let an empty mail to tenant B's catch-all enroll the sender on tenant A's list. | Reserved intent words and token-shaped suffixes excluded from tenant slugs (migration `0060`); the parser tries an exact-slug match before any dash-fallback reading; an address that resolves ambiguously is dropped and audited, never guessed. | BUILT |
+| RT-03/04 | MEDIUM | 24 spoofed messages wrote 24 permanent audit rows and dashboard anomalies with zero throttling, and made the owner's self-test falsely report their own address as "unverifiable". | The refusal path (before the auth gate) now has its own meter, keyed on something the sender cannot cheaply vary; an owner-facing verdict is never driven by an unauthenticated row; a per-tenant `QUARANTINE_AUDIT_CEILING` folds a flood into one anomaly's occurrence count instead of new rows. | BUILT |
+| RT-05 | MEDIUM | One mailbox sent 12 messages against a per-sender limit of 4 with zero drops — sub-addressing and fresh local parts at an attacker-owned domain are free and all pass DMARC, so the limit was per-string, not per-actor. | Sender scopes strip sub-addresses before hashing and chain narrow-to-wide (per-sender **and** per-sending-domain, `RATE_LIMIT_DOMAIN_TENANT`) so a capped actor cannot drain the tenant's whole budget through address variation. | BUILT |
+| RT-06 | MEDIUM | Confirming ONE leaked `+file-` token bought the confirmer standing (`allowlist`) access to the **whole tenant's file library**, not just the file just confirmed — A3's confirm loop wrote to the tenant-wide `requester_allowlist` table. | A3 is read literally from here on: a file-request confirmation is consent about one named file, never a standing credential. `evaluateTrust` checks for a prior **per-file** granted request first and returns `confirmed` (never `allowlist`) for it; the tenant-wide allowlist table is unchanged and still exists for its own separate purpose (an owner-curated allowlist), but the confirm flow no longer writes to it. | BUILT — this is **A3-tightened** |
+| RT-07 | LOW–MEDIUM | A stranger's blank mail to a harvested `+unsub-<token>@` address unsubscribed a real subscriber, revoked their consent record, and mailed them an unsolicited acknowledgement — the unsubscribe path never compared the token's owner against the verified sender. | Every state change driven by a token now compares it against the verified `From`, or records an explicit, reasoned exception for why it does not (a token identifies a row, never a person, by default). | BUILT |
+| RT-08 | LOW (conditional) | Mailgun signs `timestamp+token`, not the body — the nonce was the only thing binding a triple to a specific message, and `webhook_nonces.seen_at` was written from the app's injected clock but swept by SQL `now()`, with the two windows sized to abut *exactly* (zero margin). A clock disagreement let an observed triple be replayed with a forged body. | The scheduled sweep now takes the same injected clock `claimNonce` wrote `seen_at` from as an explicit parameter; retention widened to have real margin over the skew window (config-enforced: retention must be strictly greater than skew). **Disclosed residual, not closed by any fix:** an out-of-band caller that sweeps the table without threading a clock through it is not protected — only the scheduled handler path is, and the regression test states this limit explicitly rather than silently loosening its own assertion. | BUILT (scheduled path); residual disclosed, not eliminable |
+
+## I. Post-gate fixes (QA / code-review / appsec rounds)
+
+| Id | Source | Symptom | Fix | Status |
+|---|---|---|---|---|
+| M1 | Code review | `createTestDatabase().drop()` silently treated a failed `DROP DATABASE` as success. | The `DROP DATABASE` error is now surfaced rather than swallowed; `swenlly_owner` was granted `pg_signal_backend`. | BUILT |
+| M2 | Code review | The `npm test` intermittent hang (B6 above) — a plausible root cause identified with kernel-level evidence, not fully closed. | Bounded (the B6 deadline mitigation); root cause remains partially open. | BUILT (mitigation); root cause NOT fully closed |
+| M3 | Code review | A losing transaction in a concurrent double-confirm race proceeded as if it had won, risking a duplicate welcome email and a duplicate consent-granted audit row. | Closed — see "double-confirm race closed" in `docs/progress.md`'s fix-round-1 entry. | BUILT |
+| M-1 (AppSec) | AppSec | No security response headers anywhere (`X-Frame-Options`, CSP, `X-Content-Type-Options`, `Referrer-Policy`, HSTS) — a clickjacking exposure on the authenticated dashboard. | `@fastify/helmet` added with a strict CSP (`default-src 'self'`, no `unsafe-inline`/`unsafe-eval`), `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and conditional HSTS gated on `isSecureOrigin(config)`. Verified live by `scripts/boot-check.sh`. | BUILT |
+| M-2 (AppSec) | AppSec | `trustProxy` was unconditionally `true`, correct only behind a header-overwriting LB/CDN. | `TRUST_PROXY` is now an explicit config flag, default `false`; documented in `docs/30-runbook.md` §1 as a deploy-topology decision the schema cannot verify for itself. | BUILT |
+| L-1..L-3 (AppSec) | AppSec | Minor: an unused `@fastify/multipart` dependency; no per-tenant upload storage quota; the residual (already-accepted) risk that Mailgun's signature covers `timestamp+token`, not the body. | L-1/L-2 are Low-severity, no-fix-requested/optional notes; see `docs/review/20-appsec.md` for the full text. | NOT BUILT (accepted, Low severity) — see `docs/30-runbook.md` §9 |
+
+---
+
+## J. Legal / data-protection items (Advisor §4 — not orchestrator decisions, tracked here because they gate launch)
+
+The advisor's memo (`docs/design/12-advisor-memo.md` §4) names four items that **block launch**
+and three that are fast-follow. None of these is a code decision this build made — they are
+listed here because a technical-writer pass would otherwise let them silently disappear between
+the advisor memo and a founder who has moved on to the next thing.
+
+| Item | Status | Note |
+|---|---|---|
+| A written, enforced retention policy with a passing test | BUILT (the mechanism) | `db/migrations/0009_retention.sql` + `0040`/`0061`; the *schedule* that runs it is G4, NOT BUILT — see §F above |
+| A hard-delete path for a subscriber, exercised end-to-end | **NOT BUILT** | The advisor's proposed shape — a minimized consent tombstone (hashed address + consent timestamps, no raw text) surviving erasure — has not been implemented or reviewed by counsel |
+| A customer-facing DPA/privacy policy + a controller/processor split decision | **NOT BUILT** | Advisor recommends pushing back on PRD §9's "Swenlly is sole controller" framing toward a joint/dual-role model; requires counsel, not engineering |
+| An incident/breach response procedure with a named owner and a clock | **NOT BUILT** | No runbook entry exists yet; `docs/30-runbook.md` does not cover this — a gap in this very pass, flagged rather than invented |
+| Formal "reasonable security measures" documentation (fast-follow) | PARTIAL | The controls exist (encryption at rest via disk encryption + RLS, TLS in transit, access control, audit logging); the write-up documenting them as such does not |
+| DPO/notification-threshold monitoring (fast-follow) | **NOT BUILT** | A calendar reminder, not a project — track the 100,000-sensitive-data-subject Amendment 13 threshold |
+| Cross-border transfer analysis (fast-follow) | **NOT BUILT** | Mailgun/Brevo/Google/Zoho all process Israeli residents' data outside Israel; not a launch blocker at pilot scale per the advisor |
+
+---
+
+## K. Open founder questions (F1–F6)
+
+Carried unresolved from `docs/design/13-orchestrator-decisions.md`. The build proceeds under the
+stated default in every case; none of these blocks demonstrating the product against the fakes,
+but F1/F3/F5/F6 each materially change what "done" means for a real customer.
+
+| Id | Question | Default built | What changes if the answer differs |
+|---|---|---|---|
+| **F1** | AC-B3 (reply-based unsubscribe) is not implementable under the locked `Reply-To=owner` sending model — a "הסר" reply lands in a mailbox nobody reads. | Keep the lock. Added: a pre-filled `mailto: cust-<id>+unsub-<token>@` button (link-free, same pattern as Button B) + an RFC 8058 `List-Unsubscribe` header + a dashboard one-click "mark unsubscribed" for replies that do reach the owner. | If the founder prefers, relax `Reply-To` for broadcasts only and read unsubscribes directly — the additive default already satisfies AC-B3's substance either way, so this is not a blocking question. |
+| **F2** | AC-F4 requires the large-file lane to work for a recipient with **no Google account**; PRD §6 lists that exact case as a deferred gap; PRD §2 defines the email-only audience as Google-services-only — these three statements are not simultaneously true. | Build the single code path (`permissions.create` to the DMARC-verified From). Mark AC-F4's no-Google-account half **live-credential-only and currently UNCONFIRMED**. | If the live visitor-sharing OTP test (README §6, item 1) fails on the account type chosen, amend AC-F4 to the Google-account path and split the no-account case out as a deferred AC-F4b — no code changes, only what QA is allowed to claim. |
+| **F3** | Google Drive account type for the central store — personal Gmail vs. Google Workspace (PRD §11 Q2). | Account-type-agnostic code; `storage_accounts` (ADV4) makes the choice a row, not a rewrite. | Advisor recommends **Workspace** — migrating later changes every Drive file id and silently kills every already-issued share (a customer-visible mass revocation), so this is cheap to decide now and expensive to reverse later. Settle with the live visitor-sharing OTP test. |
+| **F4** | Consent-record retention period (PRD §9 + Amendment 13) — and, folded in here, the Hebrew wording of the AC-B6 labelling (D4/E5) and the "who is the sender for statutory-damages purposes" question the advisor rates the single most valuable question for counsel. | Config default **7 years** (`CONSENT_EVIDENCE_RETENTION_YEARS`) for consent records; short TTL for everything else. | This is a legal answer, not an engineering one — Amendment 13 abolished general registration (not a blocker) but retention/security duties are live and the number should be counsel-confirmed before the first real customer's data is stored. |
+| **F5** | Can the customer (the buyer) reach the dashboard at all, if they're behind the same filter their audience is? Nothing in the PRD addresses this. | Build the web dashboard as specified. | **Rated the single highest-value unknown by both the architect and the advisor.** If a meaningful share of buyers is filtered, `app.swenlly.com` needs its own per-vendor whitelisting (the same manual process the file-sharing PRD flags for its embed page — not on the P0 spike list) or an email-only management surface is needed, which is real, uncosted scope (D9 designed the digest hedge for exactly this case, but did not build it). |
+| **F6** | Brevo tier / real send volume (PRD §11 Q1), still open. | Paced sending designed in; the dashboard reports progress honestly rather than implying a one-click send. | On the free tier (300/day), a 1,000-subscriber broadcast is a ~4-day operation — the MVP's "send one filter-safe broadcast" item is not a same-day experience until a paid tier is chosen. |
+
+---
+
+## L. Live-credential items (cannot be closed in this build environment)
+
+Restated from `docs/design/13-orchestrator-decisions.md` and `README.md` §6 for completeness of
+this index: `AC-B2` (real DMARC alignment on a received message), `AC-F4`'s no-Google-account
+half, `AC-F1`'s "the Zoho link resolves" half, `AC-F5`'s real quota threshold, `AC-B5` event
+shapes, and the payload-shape halves of `AC-I2`/`AC-I3` — plus the three 30-minute live tests the
+advisor named as gates on the live run (visitor-sharing OTP, `files.copy`+`permissions.create`
+under `drive.file` alone, an authenticated Zoho `POST /api/v1/links` fetched from a filtered
+path). None of these is a decision to make; they are facts about the world this environment cannot
+observe. See `README.md` §6 for the full list and `docs/design/10-architecture.md` §3.4/§10.1 for
+the complete accounting of what is and is not verified.

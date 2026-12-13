@@ -1,0 +1,665 @@
+/**
+ * apps/web/src/lib/api.ts — the one way this app talks to the server.
+ *
+ * Three things it centralises, each because doing it per-call is where it gets forgotten:
+ *
+ *  1. **The CSRF header.** Every state-changing request carries `X-Swenlly-CSRF`; the server
+ *     refuses it otherwise. The token comes from `/api/auth/me` and is bound to the session, so
+ *     it is refreshed whenever identity is.
+ *  2. **`credentials: 'same-origin'`.** The dashboard is served by the same Fastify process
+ *     (architecture §1), so the session cookie travels without any cross-site relaxation. It is
+ *     stated explicitly rather than left to the default, because the default has changed before.
+ *  3. **A typed failure.** `ApiError` carries the status and the server's error code, so a
+ *     screen can distinguish "your session ended" (§5.2: `הכניסה פגה`) from "that address is not
+ *     valid" from "something broke" — three different sentences, and §5.2 requires each error to
+ *     name its cause, its blast radius and its remedy.
+ *
+ * `fetch` rejects only on a network failure, so an HTTP 500 arrives as a resolved promise. That
+ * is the classic silent-success bug and it is handled once, here.
+ */
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly detail: Record<string, unknown>;
+  constructor(status: number, code: string, message: string, detail: Record<string, unknown> = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.detail = detail;
+  }
+  /** The session is gone — the caller re-renders the login screen rather than an error card. */
+  get isUnauthorized(): boolean { return this.status === 401; }
+  get isNotFound(): boolean { return this.status === 404; }
+  /** No connection at all, as opposed to a server that answered with a refusal. */
+  get isOffline(): boolean { return this.status === 0; }
+}
+
+let csrfToken: string | null = null;
+
+export const setCsrfToken = (token: string | null): void => { csrfToken = token; };
+export const getCsrfToken = (): string | null => csrfToken;
+
+type Options = {
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  body?: unknown;
+  signal?: AbortSignal;
+};
+
+export async function api<T>(path: string, options: Options = {}): Promise<T> {
+  const method = options.method ?? 'GET';
+  const headers: Record<string, string> = { accept: 'application/json' };
+  if (method !== 'GET') {
+    headers['content-type'] = 'application/json';
+    // Before the first `/api/auth/me` there is no session-bound token; the server accepts any
+    // non-empty value on a pre-session route (login, reset) because the defence there is that a
+    // cross-site form cannot set a custom header at all. See http/kernel.ts.
+    headers['x-swenlly-csrf'] = csrfToken ?? 'bootstrap';
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method,
+      headers,
+      credentials: 'same-origin',
+      ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+  } catch (cause) {
+    // Distinguish "no network" from "the server said no": §5.2 gives them different sentences,
+    // and telling an offline owner that their data is missing would be a lie.
+    throw new ApiError(0, 'offline', 'network request failed', { cause: String(cause) });
+  }
+
+  if (response.status === 204) return undefined as T;
+
+  let payload: unknown = null;
+  const text = await response.text();
+  if (text.length > 0) {
+    try { payload = JSON.parse(text); } catch { payload = null; }
+  }
+
+  if (!response.ok) {
+    const body = (payload ?? {}) as Record<string, unknown>;
+    throw new ApiError(
+      response.status,
+      typeof body['error'] === 'string' ? body['error'] : 'error',
+      typeof body['message'] === 'string' ? body['message'] : response.statusText,
+      body,
+    );
+  }
+  return payload as T;
+}
+
+/**
+ * `POST /api/files` — the one dashboard write that is NOT JSON. `AC-D2.write-routes.test.ts`
+ * builds the request the same way: `multipart/form-data`, one `file` field, the CSRF header, and
+ * `credentials: 'same-origin'` — everything `api()` above gives a JSON call, given here by hand
+ * because `FormData` needs to set its own `Content-Type` boundary and must not be JSON-stringified.
+ */
+export async function uploadFile(file: File): Promise<UploadResult> {
+  const body = new FormData();
+  body.append('file', file, file.name);
+
+  let response: Response;
+  try {
+    response = await fetch('/api/files', {
+      method: 'POST',
+      headers: { accept: 'application/json', 'x-swenlly-csrf': csrfToken ?? 'bootstrap' },
+      credentials: 'same-origin',
+      body,
+    });
+  } catch (cause) {
+    throw new ApiError(0, 'offline', 'network request failed', { cause: String(cause) });
+  }
+
+  const text = await response.text();
+  let payload: unknown = null;
+  if (text.length > 0) {
+    try { payload = JSON.parse(text); } catch { payload = null; }
+  }
+  if (!response.ok) {
+    const errBody = (payload ?? {}) as Record<string, unknown>;
+    throw new ApiError(
+      response.status,
+      typeof errBody['error'] === 'string' ? errBody['error'] : 'error',
+      typeof errBody['message'] === 'string' ? errBody['message'] : response.statusText,
+      errBody,
+    );
+  }
+  return payload as UploadResult;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The response shapes, mirroring apps/api/src/domain/dashboard/**.
+//
+// Hand-written rather than generated, and deliberately: the server's types are the contract, and
+// re-declaring them here is what makes a breaking change to that contract a TYPE ERROR in the
+// screens rather than an `undefined` in production. When these drift, the drift is the bug.
+// ---------------------------------------------------------------------------------------------
+
+export type SubscriberStatus = 'ACTIVE' | 'PENDING' | 'UNSUBSCRIBED' | 'BOUNCED';
+
+export type Me = {
+  user: { id: string; email: string; displayName: string };
+  tenant: {
+    id: string; slug: string; displayName: string; ownerEmail: string;
+    consentMode: 'double_opt_in' | 'single_opt_in';
+  };
+  addresses: { subscribe: string; bare: string };
+  csrfToken: string;
+};
+
+export type Heartbeat = {
+  lastInboundAt: string | null;
+  checkedAt: string;
+  state: 'listening' | 'stale' | 'unknown';
+};
+
+export type ActionStripCard = {
+  kind: 'quarantine' | 'approvals' | 'bounces' | 'broadcast_failed' | 'rate_limited';
+  severity: 'warn' | 'danger';
+  count: number;
+  broadcastId?: string;
+  subject?: string;
+};
+
+export type HomeData = {
+  counters: {
+    active: number; pending: number; unsubscribed: number; bounced: number; total: number;
+    broadcastsSent30d: number; filesSent30d: number;
+  };
+  heartbeat: Heartbeat;
+  actionStrip: ActionStripCard[];
+  checklist: {
+    addressReady: boolean; selfTestPassed: boolean; selfTestAt: string | null;
+    firstBroadcastSent: boolean; complete: boolean;
+  };
+  lastActivityAt: string | null;
+  consentMode: 'double_opt_in' | 'single_opt_in';
+};
+
+export type SentMessageRef = { auditId: string; template: string; to: string | null; at: string };
+
+export type FeedEvent = {
+  id: string;
+  at: string;
+  type: string;
+  category: 'subscribe' | 'broadcast' | 'file' | 'blocked';
+  actorEmail: string | null;
+  subscriberId: string | null;
+  broadcastId: string | null;
+  fileId: string | null;
+  dmarc: string | null;
+  detail: Record<string, unknown>;
+  sentMessages: SentMessageRef[];
+};
+
+export type FeedPage = { events: FeedEvent[]; nextCursor: string | null };
+
+export type SentMessageBody = {
+  available: boolean;
+  template: string;
+  to: string | null;
+  at: string;
+  subject?: string;
+  textBody?: string;
+  fromName?: string;
+  fromAddress?: string;
+  replyTo?: string;
+};
+
+export type SubscriberRow = {
+  id: string;
+  email: string;
+  name: string | null;
+  status: SubscriberStatus;
+  source: string;
+  isTest: boolean;
+  activatedAt: string | null;
+  unsubscribedAt: string | null;
+  pendingExpiresAt: string | null;
+  createdAt: string;
+  lastMessage: { status: string; at: string } | null;
+};
+
+export type SubscriberPage = { rows: SubscriberRow[]; nextCursor: string | null; total: number };
+
+export type ConsentProof = {
+  subscriberId: string;
+  email: string;
+  status: SubscriberStatus;
+  consentRecordId: string | null;
+  mode: 'double_opt_in' | 'single_opt_in' | null;
+  state: 'pending' | 'confirmed' | 'revoked' | null;
+  requestedAt: string | null;
+  requestFromAddress: string | null;
+  requestDmarc: string | null;
+  requestRawText: string | null;
+  confirmedAt: string | null;
+  confirmationFromAddress: string | null;
+  confirmationDmarc: string | null;
+  confirmationRawText: string | null;
+  retainUntil: string | null;
+  complete: boolean;
+  /**
+   * RT3-02 (fix round 6A): `requestDmarc`/`confirmationDmarc` above now ALWAYS report the real
+   * verdict — an operator-released record can legitimately show `'fail'` here. `trustBasis`
+   * distinguishes that case, and `components/evidence.tsx`'s `ConsentCertificate`/`ReleaseNotice`
+   * render it, plus `releasedByUserId`/`releasedAt`, INSTEAD OF a verified badge whenever it is
+   * not `'dmarc_verified'`.
+   */
+  trustBasis: 'dmarc_verified' | 'operator_release';
+  releasedByUserId: string | null;
+  releasedAt: string | null;
+  /** Release-UI gap list item 2: `releasedByUserId` resolved to a name — `null` until a release
+   *  ever touches this record. `ReleaseNotice` renders this instead of the bare uuid it used to
+   *  be limited to (see its own doc comment, which named this exact contract gap). */
+  releasedBy: { userId: string; displayName: string; email: string } | null;
+};
+
+export type SubscriberDetail = {
+  subscriber: SubscriberRow;
+  proof: ConsentProof | null;
+  timeline: FeedEvent[];
+};
+
+export type ConsentProofPage = {
+  proof: ConsentProof;
+  tenant: { displayName: string; slug: string };
+  producedAt: string;
+};
+
+export type BroadcastSummary = {
+  id: string;
+  subject: string;
+  status: 'draft' | 'scheduled' | 'sending' | 'paused' | 'sent' | 'cancelled' | 'failed';
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  /** H1: the persisted schedule time, so the L9 cancel countdown survives a reload. */
+  scheduledAt: string | null;
+  recipientCount: number;
+  lintStatus: 'unchecked' | 'warn' | 'pass';
+  outcomes: {
+    materialized: number; queued: number; sent: number; delivered: number;
+    bounced: number; complained: number; skipped: number; noLongerActive: number;
+  };
+  paced: { sent: number; total: number; nextWindowAt: string | null; estimatedCompletionAt: string | null };
+};
+
+export type BroadcastReport = BroadcastSummary & {
+  bodyText: string;
+  bodyHtml: string | null;
+  hasAdvertisingLabel: boolean;
+  hasSenderIdentification: boolean;
+  hasOptoutInstructions: boolean;
+  lintFindings: unknown[];
+  failures: { email: string; status: string; reason: string | null; at: string | null }[];
+  unsubscribes: { email: string; at: string }[];
+};
+
+// ---------------------------------------------------------------------------------------------
+// The composer's write path (§2.4, AC-B4, AC-B6) — mirrors apps/api/src/domain/broadcast/**
+// ---------------------------------------------------------------------------------------------
+
+export type LintSeverity = 'block' | 'warn';
+
+/** One finding from the server-authoritative lint (`filterLint.ts`). `message` is the Hebrew
+ * "what · why · fix" sentence, the three parts joined by ` · ` — see `splitLintMessage`. */
+export type LintFinding = {
+  rule: string;
+  severity: LintSeverity;
+  message: string;
+  detail?: Record<string, unknown>;
+};
+
+/** AC-B6's three duties, computed from what the message actually contains (never a settings flag). */
+export type LintLabelling = {
+  advertisingLabel: boolean;
+  senderIdentification: boolean;
+  optoutInstructions: boolean;
+};
+
+export type LintOutcome = {
+  findings: LintFinding[];
+  blocking: LintFinding[];
+  warnings: LintFinding[];
+  status: 'pass' | 'warn';
+  /** False when any blocking finding is present — the composer's disabled `שליחה`. */
+  sendable: boolean;
+  labelling: LintLabelling;
+};
+
+/** The draft row, as `POST /api/broadcasts`, `PATCH /api/broadcasts/:id` and the `broadcast` half
+ * of a schedule outcome all return it — `domain/broadcast/compose.ts`'s `BroadcastRow`. */
+export type DraftBroadcast = {
+  id: string;
+  subject: string;
+  bodyText: string;
+  bodyHtml: string | null;
+  status: BroadcastSummary['status'];
+  lintStatus: 'unchecked' | 'warn' | 'pass';
+  lintFindings: LintFinding[];
+  lintWarningsAcknowledged: boolean;
+  hasAdvertisingLabel: boolean;
+  hasSenderIdentification: boolean;
+  hasOptoutInstructions: boolean;
+  isSelfTest: boolean;
+  scheduledAt: string | null;
+  recipientCount: number;
+};
+
+export type ScheduleRefusalReason = 'lint_blocking' | 'warnings_not_acknowledged' | 'labelling_incomplete';
+
+/** `POST /api/broadcasts/:id/schedule` — a refusal is a 200 carrying `ok: false`, not an HTTP
+ * error (`compose.ts`: "a refusal is a return value, not a throw"). Only a state conflict
+ * (already scheduled, broadcast gone) reaches the client as a 409. */
+export type ScheduleOutcome =
+  | { ok: true; broadcast: DraftBroadcast; sendAt: string; jobId: string | null; lint: LintOutcome }
+  | { ok: false; reason: ScheduleRefusalReason; lint: LintOutcome };
+
+export type CancelOutcome = { cancelled: boolean; alreadySent: number };
+
+export type FileSummary = {
+  id: string; name: string; sizeBytes: number; contentType: string | null;
+  createdAt: string; status: 'active' | 'deleted'; recipientCount: number; hasPublicLink: boolean;
+  /**
+   * Drive connection tier, UX §4.1 — additive. Which store the file's live copy actually lives in:
+   * `'customer_drive'` / `'central'` for a private-share file, `null` for one that has only ever
+   * gone out as an attachment (§4.1: "a file that only ever goes out as an attachment has no Drive
+   * home to badge" — the closed two-value badge set never renders for this case).
+   */
+  driveSource: 'customer_drive' | 'central' | null;
+};
+
+/** AppSec L-3: `GET /api/files`'s additive usage-against-quota field — see `domain/dashboard/files.ts`. */
+export type FileUsage = { bytesUsed: number; bytesQuota: number; fileCount: number; fileCountLimit: number };
+
+/**
+ * `GET /api/files` — the list plus the tenant's current usage against the upload quota.
+ *
+ * `driveEverConnected` is UX §4.1's whole gating rule made a field: the badge column renders only
+ * for a tenant that has connected a Drive account at least once, ever (including one currently
+ * disconnected) — a tenant who never opens the feature sees nothing new here, additive field.
+ */
+export type FilesListResponse = { files: FileSummary[]; usage: FileUsage; driveEverConnected: boolean };
+
+export type FileDetail = FileSummary & {
+  paths: {
+    publicLink: { url: string; audience: 'filtered_internet' } | null;
+    requestAddress: { address: string; audience: 'email_only' } | null;
+  };
+  readiness: 'ready' | 'email_only' | 'link_only' | 'none';
+};
+
+/** `POST /api/files` — `domain/files/upload.ts`'s `UploadResult`, plus the file detail and its
+ * ledger summary so the response IS the block "exactly as the files screen expects" (dashboard.ts
+ * route comment). `steps.publicLink` is the one that can read `skipped_disabled` (the filtered-
+ * internet lane is off for this tenant — the "no Button A" case) or `failed` (a transient error;
+ * step 1 and 3 never fail independently — the upload itself would have thrown). */
+export type UploadResult = {
+  file: FileDetail;
+  summary: { recipients: number; denied: number; pending: number };
+  steps: { stored: 'ok'; publicLink: 'ok' | 'skipped_disabled' | 'failed'; requestAddress: 'ok' };
+  publicLinkError: string | null;
+};
+
+export type FileLedgerRow = {
+  id: string; at: string; fileId: string; fileName: string; requesterEmail: string;
+  dmarc: string; trustBasis: string; decision: string;
+  /**
+   * `note?.startsWith('copy:')` is the existing rotation convention (§2.7's `עותק 2`). Drive
+   * connection tier UX §4.3 adds a SECOND value to this same free-form column for the fallback-
+   * delivery ledger row: `'drive_fallback'` exactly (no suffix data needed, unlike `copy:{n}`) —
+   * chosen to extend the established prefix convention rather than invent a second field, since
+   * architecture §3.1 names the underlying signal (`degradedFrom: 'customer_drive'` on the audit
+   * detail) but not the ledger `note` string itself. Confirm the literal value with
+   * backend-engineer; `FileLedgerTable`'s renderer is the one place this constant lives.
+   */
+  note: string | null; revocable: boolean;
+  /** Release-UI gap list item 3: distinct from `trustBasis` (the requester's trust class) — this
+   *  is whether the row's evidence is a genuine DMARC pass or an operator override. MUST be
+   *  rendered instead of `dmarc` alone for the identity badge: the fail-closed interlock
+   *  quarantines regardless of the real verdict, so an `operator_release` row's `dmarc` can
+   *  legitimately read `'pass'` — see `docs/32-api.md` §7. */
+  authTrustBasis: 'dmarc_verified' | 'operator_release';
+};
+
+export type FileLedger = {
+  summary: { recipients: number; denied: number; pending: number };
+  rows: FileLedgerRow[];
+};
+
+export type InboundRow = {
+  id: string; receivedAt: string; fromAddress: string | null; recipient: string;
+  subject: string | null; intent: string | null;
+  status: 'received' | 'processing' | 'processed' | 'quarantined' | 'dropped';
+  dmarc: string; bodyPurged: boolean;
+};
+
+/** Gap list item 2 — `{ userId, displayName, email }`, resolved off a bare `released_by`/
+ *  `released_by_user_id` uuid via a tenant-scoped `users` join (`docs/32-api.md` §5/§8). */
+export type ReleasedByUser = { userId: string; displayName: string; email: string };
+
+export type InboundData = {
+  all: InboundRow[];
+  /**
+   * RT3-03 (fix round 6A): `quarantineId` (`inbound_quarantine.id`) is the ONLY id
+   * `/api/inbound/quarantine/:id/release|dismiss` and the bulk-release filter accept — `id` stays
+   * `inbound_messages.id` for backward compatibility with `InboundRow`. A future release/dismiss
+   * affordance on this screen MUST read `quarantineId`, never `id` — see `docs/32-api.md` §8.
+   *
+   * Gap list item 1 (migration 0180): `releasedAt`/`dismissedAt`/`releaseOutcome` are the row's
+   * OWN persisted disposition, additive to the `id`/`quarantineId` contract above — a reload now
+   * shows the same thing the session that performed the action already showed, instead of only
+   * `pages/Inbound.tsx`'s own session-local `disposition` map (which stays, as a same-session
+   * fallback for the instant between a release/dismiss response and this list's next refetch).
+   */
+  quarantine: (InboundRow & {
+    quarantineId: string; reason: string; quarantinedAt: string;
+    releasedAt: string | null;
+    dismissedAt: string | null;
+    releasedBy: ReleasedByUser | null;
+    releaseOutcome: { intent: string; detail: string } | null;
+  })[];
+  approvals: {
+    id: string; requestedAt: string; requesterEmail: string; fileId: string;
+    fileName: string; dmarc: string; trustBasis: string;
+    /** RT3-02 (fix round 6A): distinguishes a released row from a real DMARC-verified one — see
+     *  `docs/32-api.md` §8. MUST be rendered instead of `dmarc` alone (gap list item 3). */
+    authTrustBasis: 'dmarc_verified' | 'operator_release';
+    releasedByUserId: string | null; releasedAt: string | null;
+    /** Gap list item 2: `releasedByUserId` resolved to a name. */
+    releasedBy: ReleasedByUser | null;
+  }[];
+  footnote: { droppedAtEntry: number; windowDays: number };
+};
+
+// ---------------------------------------------------------------------------------------------
+// Quarantine release / dismiss / bulk-release / diagnostics (RT3-03, fix round 6A) —
+// docs/32-api.md §8. Release is an AUDITED OPERATOR OVERRIDE (Round 11 RT3-03 product decision),
+// never a plain "trust this address" toggle — see `docs/design/13-orchestrator-decisions.md`.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The 200-body union `POST /api/inbound/quarantine/:id/release` returns. A purged body, an
+ * already-dismissed row, an address that no longer resolves, or an unknown id all arrive as a
+ * 409/404 `ApiError` instead (`docs/32-api.md` §8) — NOT part of this union.
+ *
+ * `detail` on `released` is one of `dispatch()`'s internal handler-result codes
+ * (`apps/api/src/domain/inbound/pipeline.ts`, e.g. `confirmation_queued`, `file_confirmed`,
+ * `already_active`) — a machine code, not a Hebrew sentence, and NOT documented in `docs/32-api.md`
+ * (a contract gap: its exact enumeration had to be read out of the handler source). The renderer
+ * maps the codes this build found and falls back to the raw string for anything unmapped, rather
+ * than swallowing an unrecognised result silently.
+ */
+export type QuarantineReleaseOutcome =
+  | { kind: 'released'; intent: string; detail: string }
+  | { kind: 'already_released'; releasedAt: string }
+  | { kind: 'rate_limited'; scopes: string[] };
+
+export type QuarantineDismissOutcome =
+  | { kind: 'dismissed' }
+  | { kind: 'already_dismissed' };
+
+/** One row of a bulk release's outcome — the SAME union a single `/release` call can produce,
+ * plus the dispositions that can only happen when a whole window is swept at once (a row already
+ * gone, or disposed of by someone else, between the eligibility scan and this row's turn). */
+export type BulkReleaseRowOutcome =
+  | QuarantineReleaseOutcome
+  | { kind: 'not_found' }
+  | { kind: 'body_purged' }
+  | { kind: 'already_dismissed' }
+  | { kind: 'address_no_longer_resolves' };
+
+/**
+ * `POST /api/inbound/quarantine/release` — RT3-03's bulk form, capped at `BULK_RELEASE_CAP` (200).
+ *
+ * `eligible` is NOT a true count beyond the cap: the server queries `LIMIT 201` to decide
+ * `capped` cheaply, so when `capped` is true `eligible` reads exactly 201 regardless of how many
+ * rows actually matched — never render it as an exact total in that case (§32-api.md §8's own
+ * "may exceed rows.length when the cap was hit" note, read precisely).
+ */
+export type BulkReleaseResult = {
+  eligible: number;
+  rows: { quarantineId: string; outcome: BulkReleaseRowOutcome }[];
+  capped: boolean;
+};
+
+/** `GET /api/inbound/diagnostics` — PROVIDER-sourced ids only; the trusted bucket. */
+export type AuthservIdProvenance = {
+  authservId: string;
+  source: 'provider_field' | 'provider_header';
+  messageCount: number;
+  distinctSenderDomains: number;
+  /**
+   * True only when EVERY `provider_field` message carrying this id was also accompanied by an
+   * agreeing `Authentication-Results` HEADER. `false` is the runbook §2 step (d) alarm — "field-only
+   * passes, no corroborating header ever" — and settles nothing by itself; only the live forged-
+   * header test (runbook §2 step (e)) can.
+   */
+  headerCorroborated: boolean;
+};
+
+/** The untrusted mirror — ids read back out of REJECTED sender text. Never provider evidence;
+ * the runbook says explicitly never to configure the trusted authserv id from this bucket. */
+export type ClaimedAuthservId = {
+  authservId: string;
+  messageCount: number;
+  distinctSenderDomains: number;
+};
+
+export type QuarantineDiagnostics = {
+  windowHours: number;
+  total: number;
+  /** Keyed by `would_have_been` (`pass`/`fail`/`absent`/`unparseable`/`injection_suspected`) or
+   * `'unknown'` for a row predating this diagnostic. */
+  counts: Record<string, number>;
+  observedAuthservIds: AuthservIdProvenance[];
+  claimedBySendersUntrusted: ClaimedAuthservId[];
+  configuredAuthservId: string;
+  /** RT4-01 rule 3 (fix round 7A): the deployment's real `INBOUND_AUTHRESULTS_VERIFIED` —
+   *  bulk release (`POST /api/inbound/quarantine/release`) refuses with `409
+   *  bulk_requires_verified_authresults` while this is `false`. */
+  authresultsVerified: boolean;
+};
+
+export type SettingsView = {
+  tenant: {
+    id: string; slug: string; displayName: string; ownerEmail: string;
+    consentMode: 'double_opt_in' | 'single_opt_in';
+    unknownRequesterPolicy: 'confirm' | 'allow';
+  };
+  settings: {
+    senderIdentityLine: string; commercialLabel: boolean;
+    unsubscribeIntro: string; welcomeText: string | null;
+    /** D9 — built. Asia/Jerusalem local hour, 0-23; default true / 8. */
+    digestEnabled: boolean; digestHourLocal: number;
+  };
+  consentModeEditable: false;
+  unsubscribeCore: string;
+  addresses: { kind: 'subscribe' | 'bare'; address: string }[];
+  pendingReplyTo: { proposed: string; expiresAt: string } | null;
+};
+
+// ---------------------------------------------------------------------------------------------
+// Customer-connected Google Drive (docs/design/17-drive-connection-architecture.md,
+// docs/design/18-drive-connection-ux.md) — the opt-in tier from Round 13 / FD-1.
+//
+// `apps/api` has no `domain/integrations/**` yet (backend-engineer builds it in parallel): the
+// types below are written from the ARCHITECTURE DOC's contract, not from server code, per this
+// change's own brief ("build against that contract, not against their in-progress code"). Two
+// deliberate departures from the doc's own prose, both flagged in the handoff report rather than
+// silently assumed:
+//
+//  1. **camelCase, not the doc's `account_email`/`files_still_central` spelling.** Every other
+//     type in this file mirrors `domain/dashboard/**` in camelCase (`FileUsage.bytesUsed`, not
+//     `bytes_used`) even where the architecture prose for THAT feature used snake_case for
+//     readability — the JSON wire format across this whole app is camelCase. Applying the doc's
+//     literal spelling here would be the one endpoint in the product that breaks the pattern.
+//  2. **`accountType` is additive to architecture §1.2's GET row** (which lists only
+//     `connected`/`account_email`/`status`/`connected_at`/`last_error_code`/
+//     `files_still_central`). It is required by `13-orchestrator-decisions.md` Round 13's BINDING
+//     R13-2 reconciliation (derive personal/workspace from the OAuth `hd` claim; UX §3.1 places
+//     three sentences on it) — R13-2 is where this field's existence comes from, §1.2's row simply
+//     predates it. Confirm the exact key name with backend-engineer; this is the one point in this
+//     file that is inferred from a binding decision rather than read off an enumerated response.
+// ---------------------------------------------------------------------------------------------
+
+export type DriveAccountStatus = 'active' | 'degraded' | 'revoked' | 'retired';
+export type DriveAccountType = 'personal' | 'workspace';
+
+export type DriveConnection = {
+  connected: boolean;
+  /** `null` only when never connected. */
+  status: DriveAccountStatus | null;
+  accountEmail: string | null;
+  /**
+   * R13-2: derived server-side from the OAuth `hd` claim (present only for a Workspace-hosted
+   * account). `null` when not connected, OR when the partial-consent path (UX §6.2 — the owner
+   * declined the `openid`/`email` scope) left identity undetermined: §6.2's own copy says "we
+   * cannot show which address this is connected to", which the honest reading extends to account
+   * type too, rather than guessing personal by default.
+   */
+  accountType: DriveAccountType | null;
+  connectedAt: string | null;
+  lastErrorCode: string | null;
+  /** Architecture §4: convergence count, not a migration — UX §3's `files_still_central` line. */
+  filesStillCentral: number;
+};
+
+export type DriveConnectResponse = { authorizeUrl: string; expiresAt: string };
+
+/**
+ * The OAuth-return outcome the settings screen must render immediately (UX §6.1, §6.2, §6.7).
+ *
+ * CONTRACT GAP, flagged in the handoff report: architecture §1.2/§7 control 2 says the callback
+ * replies `303` to "a fixed internal path" with **no `returnTo` parameter** (that is the
+ * open-redirect control), but the doc never names how the OUTCOME itself reaches that page. Since
+ * UX §6 requires seven distinct renderings on return and most of them (denied, scope-refused,
+ * admin-blocked) leave no persisted row to distinguish from "never connected", SOME signal must
+ * travel with the redirect. Assumed here: a `drive` query parameter on `/settings`, mirroring this
+ * app's existing convention of encoding screen state in the query string
+ * (`/subscribers?status=BOUNCED`) rather than a new mechanism. `parseDriveConnectOutcome` in
+ * `components/drive.tsx` is the ONE place this assumption lives, so re-pointing it at whatever
+ * backend-engineer actually sends is a one-function change, not a rewrite.
+ */
+export type DriveConnectOutcome =
+  | 'connected' | 'denied' | 'scope_refused' | 'partial_consent' | 'admin_blocked'
+  // RT6-03/R15-3 (`docs/review/35-red-team-drive-pass2.md`): architecture §1.6's "this Google
+  // account already backs another tenant" refusal.
+  | 'already_connected' | 'error';
+
+export type SelfTestState = {
+  armedAt: string | null;
+  subscribeAddress: string;
+  ownerEmail: string;
+  status: 'idle' | 'waiting' | 'running' | 'complete' | 'blocked';
+  lines: {
+    at: string; step: string; address: string | null;
+    sentMessageAuditId: string | null; detail: Record<string, unknown>;
+  }[];
+};

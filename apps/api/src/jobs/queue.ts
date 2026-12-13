@@ -1,0 +1,264 @@
+/**
+ * apps/api/src/jobs/queue.ts — the Postgres-backed queue (architecture §1, §7.4).
+ *
+ * Why Postgres and not Redis: **transactional enqueue**. The state change and the job that acts
+ * on it commit together, so a crash can never leave "subscriber activated but welcome never
+ * queued". That is the outbox pattern, and it is the reason `enqueue` takes a `Tx` rather than
+ * opening its own connection — a caller who cannot pass a transaction is telling you the enqueue
+ * is not atomic with the thing it follows.
+ *
+ * Claiming is `FOR UPDATE SKIP LOCKED` against the `jobs_ready` partial index, so N workers
+ * share one table without blocking each other.
+ *
+ * `run_after` is always written from the injected clock, never from SQL `now()`: a test with a
+ * controllable clock must be able to reason about when a retry becomes claimable.
+ *
+ * THE LEASE (decision E2). `claim` COMMITS immediately — the row lock taken by
+ * `FOR UPDATE SKIP LOCKED` is gone the moment the claim transaction ends, and the handler then
+ * runs with no database lock at all. That is what keeps a provider round trip out of a lock, and
+ * it is also why worker liveness is NOT observable from the database: after the claim commits,
+ * `SKIP LOCKED` says nothing about whether the process that took the row still exists. So a job
+ * that dies with the process stays `running` forever, and a `send_broadcast` that does it wedges
+ * its broadcast in `sending`.
+ *
+ * The fix is a LEASE, not a heartbeat: `locked_at` is when the lease was taken, and
+ * `reapStale()` returns a job whose lease has aged past `JOB_STALE_AFTER_MS` to `queued`. A
+ * heartbeat was considered and rejected — it needs a timer per in-flight job writing to the same
+ * row the handler is working from, it adds a failure mode of its own (a busy event loop stops the
+ * heartbeat while the job is perfectly healthy), and the sweep would still have to be
+ * "last beat older than X", which is a lease with extra machinery. Every handler here is bounded
+ * and short by design (`send_broadcast` sends at most one batch and re-enqueues itself), so
+ * elapsed time is a sound signal.
+ *
+ * A lease can still be WRONG — a slow provider call can outlive it. `lockedBy` is therefore a
+ * fencing token: see `JobRecord.lockedBy`.
+ */
+import type { Db, Tx } from '../db/pool.ts';
+import type { Clock } from '../lib/clock.ts';
+
+export type JobKind =
+  | 'process_inbound'
+  | 'send_mail'
+  | 'deliver_file'
+  // Phase 4. `send_broadcast` re-enqueues itself for the next daily window (F6), so one broadcast
+  // is a chain of short jobs rather than one long-running one.
+  | 'send_broadcast'
+  | 'apply_delivery_event'
+  /** Platform-to-owner mail: the link-free reset and verification codes (Phase 3). */
+  | 'send_dashboard_mail'
+  | 'purge_pending_subscribers'
+  | 'purge_raw_inbound'
+  | 'purge_webhook_nonces'
+  // E4. The AC-S4 send log has a clock of its own; `purge_outbound_sends` runs it.
+  | 'purge_outbound_sends'
+  // RT4-07 (fix round 7B): `rate_counters` retention — migration 0009 defined the SQL function,
+  // nothing scheduled it until now (`jobs/handlers/purge.ts#purgeRateCountersHandler`).
+  | 'purge_rate_counters'
+  /** D9: the owner's daily digest — scheduled by `domain/digest/schedule.ts`, one per tenant per
+   *  Asia/Jerusalem local calendar day (migration 0130's `digest-%` idempotency index). */
+  | 'send_owner_digest'
+  // Fix-round-4 follow-up: the `jobs` table's own retention (`docs/progress.md`).
+  | 'purge_jobs'
+  // S-6 (critic)/§5 advisor memo: the delivery-lane canary — see `domain/delivery/canary.ts`.
+  | 'lane_canary'
+  // S-3 (`docs/review/25-critic.md`): operator alerting. `send_operator_alert` writes the audit
+  // row and sends the optional email; `post_operator_webhook` is its own job (never called
+  // inline) so a webhook failure retries independently and never re-sends the operator mail.
+  | 'send_operator_alert'
+  | 'post_operator_webhook'
+  // Drive connection tier (architecture §2.5/§5.3).
+  | 'revoke_storage_credential'
+  | 'customer_credential_check'
+  | 'purge_oauth_authorizations';
+
+export type JobRecord = {
+  id: string;
+  kind: JobKind;
+  tenantId: string | null;
+  payload: Record<string, unknown>;
+  attempts: number;
+  maxAttempts: number;
+  /**
+   * The lease holder written by `claim`. It is the FENCING TOKEN (E2): `complete` and `fail` only
+   * act on a row still held by this worker, so a worker the reaper has already given up on cannot
+   * write over the run that replaced it.
+   */
+  lockedBy: string;
+};
+
+export type EnqueueSpec = {
+  kind: JobKind;
+  tenantId?: string | null;
+  payload?: Record<string, unknown>;
+  /** Unique among queued/running jobs of this kind — the enqueue-once key (`jobs_idempotency`). */
+  idempotencyKey?: string | null;
+  /** Pacing (§4.2) lives here: a delay in ms from the clock's now. */
+  delayMs?: number;
+  maxAttempts?: number;
+};
+
+/**
+ * Enqueue inside the caller's transaction. Returns the job id, or `null` when an identical job
+ * is already queued or running — the idempotency index made this call a no-op, which is the
+ * intended outcome and not an error.
+ */
+export async function enqueue(tx: Tx, clock: Clock, spec: EnqueueSpec): Promise<string | null> {
+  const runAfter = new Date(clock.epochMs() + (spec.delayMs ?? 0));
+  const res = await tx.query<{ id: string }>(
+    `INSERT INTO jobs (kind, tenant_id, payload, idempotency_key, run_after, max_attempts)
+     VALUES ($1, $2, $3::jsonb, $4, $5, $6)
+     ON CONFLICT DO NOTHING
+     RETURNING id`,
+    [
+      spec.kind, spec.tenantId ?? null, JSON.stringify(spec.payload ?? {}),
+      spec.idempotencyKey ?? null, runAfter, spec.maxAttempts ?? 6,
+    ],
+  );
+  return res.rows[0]?.id ?? null;
+}
+
+/** Exponential backoff with a ceiling: 1s, 2s, 4s, 8s, 16s, 32s, capped at 5 minutes. */
+export const backoffMs = (attempts: number): number => Math.min(1000 * 2 ** Math.max(0, attempts - 1), 300_000);
+
+export type Queue = {
+  enqueue: (tx: Tx, spec: EnqueueSpec) => Promise<string | null>;
+  /** Enqueue on its own system connection. Only for work that follows no state change. */
+  enqueueStandalone: (spec: EnqueueSpec) => Promise<string | null>;
+  claim: (batchSize: number, workerId: string) => Promise<JobRecord[]>;
+  /** Returns false when the lease was already taken away — the write was fenced off, not applied. */
+  complete: (job: JobRecord) => Promise<boolean>;
+  fail: (job: JobRecord, error: unknown, retryAfterMs: number | null) => Promise<boolean>;
+  /**
+   * E2: return every `running` job whose lease is older than `staleAfterMs` to `queued`, and
+   * retire the ones that have no attempts left. Safe to call from any worker at any time.
+   */
+  reapStale: (staleAfterMs: number) => Promise<ReapResult>;
+  /** Jobs that are claimable right now. Used by the test harness to know when to stop. */
+  readyCount: () => Promise<number>;
+  stats: () => Promise<Record<string, number>>;
+};
+
+/** What one sweep did. `dead` are the stale jobs whose attempt budget was already spent. */
+export type ReapResult = { requeued: number; dead: number };
+
+/** The reason string a reclaimed job carries in `last_error`, so the dashboard can say why. */
+export const STALE_LEASE_ERROR = 'StaleLease: the worker holding this job stopped reporting';
+
+export function createQueue(db: Db, clock: Clock): Queue {
+  return {
+    enqueue: (tx, spec) => enqueue(tx, clock, spec),
+
+    enqueueStandalone: (spec) => db.withSystem((tx) => enqueue(tx, clock, spec)),
+
+    claim: (batchSize, workerId) => db.withSystem(async (tx) => {
+      const res = await tx.query<{
+        id: string; kind: JobKind; tenant_id: string | null; payload: Record<string, unknown>;
+        attempts: number; max_attempts: number; locked_by: string;
+      }>(
+        `WITH claimed AS (
+           SELECT id FROM jobs
+            WHERE state = 'queued' AND run_after <= $1
+            ORDER BY run_after, id
+            FOR UPDATE SKIP LOCKED
+            LIMIT $2
+         )
+         UPDATE jobs j
+            SET state = 'running', attempts = j.attempts + 1, locked_at = $1, locked_by = $3
+           FROM claimed c
+          WHERE j.id = c.id
+        RETURNING j.id, j.kind, j.tenant_id, j.payload, j.attempts, j.max_attempts, j.locked_by`,
+        [new Date(clock.epochMs()), batchSize, workerId],
+      );
+      return res.rows.map((r) => ({
+        id: r.id, kind: r.kind, tenantId: r.tenant_id, payload: r.payload,
+        attempts: r.attempts, maxAttempts: r.max_attempts, lockedBy: r.locked_by,
+      }));
+    }),
+
+    // `AND state='running' AND locked_by=$n` is the fence. Without it, a worker the reaper gave up
+    // on could come back and mark `done` a job another worker is part-way through — the classic
+    // lease race, and here it would mean a broadcast reported complete with recipients unsent.
+    complete: (job) => db.withSystem(async (tx) => {
+      const r = await tx.query(
+        `UPDATE jobs SET state='done', completed_at=$2, locked_at=NULL, locked_by=NULL
+          WHERE id=$1 AND state='running' AND locked_by=$3`,
+        [job.id, new Date(clock.epochMs()), job.lockedBy]);
+      return (r.rowCount ?? 0) > 0;
+    }),
+
+    fail: (job, error, retryAfterMs) => db.withSystem(async (tx) => {
+      const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+      const exhausted = job.attempts >= job.maxAttempts;
+      if (exhausted) {
+        // `dead` rather than `failed`: a job nobody will retry is an operational fact the
+        // dashboard must be able to surface, not a silent drop.
+        const r = await tx.query(
+          `UPDATE jobs SET state='dead', last_error=$2, locked_at=NULL, locked_by=NULL, completed_at=$3
+            WHERE id=$1 AND state='running' AND locked_by=$4`,
+          [job.id, message.slice(0, 2000), new Date(clock.epochMs()), job.lockedBy]);
+        return (r.rowCount ?? 0) > 0;
+      }
+      const delay = retryAfterMs ?? backoffMs(job.attempts);
+      const r = await tx.query(
+        `UPDATE jobs SET state='queued', last_error=$2, run_after=$3, locked_at=NULL, locked_by=NULL
+          WHERE id=$1 AND state='running' AND locked_by=$4`,
+        [job.id, message.slice(0, 2000), new Date(clock.epochMs() + delay), job.lockedBy]);
+      return (r.rowCount ?? 0) > 0;
+    }),
+
+    /**
+     * E2, the sweep. Two statements rather than one, because the two outcomes are different
+     * facts and collapsing them would hide the second:
+     *
+     *   1. attempts spent  ⇒ `dead`, exactly as `fail` would have done. `max_attempts` is
+     *      respected here or a job that kills its worker every time would be reclaimed forever.
+     *   2. attempts left   ⇒ back to `queued` WITH `attempts` PRESERVED. The reclaim is not
+     *      itself a new attempt; the next `claim` increments, so the budget still shrinks by
+     *      exactly one per run and a crash-loop terminates.
+     *
+     * `run_after` gets the same backoff `fail` uses — `backoffMs`, expressed in SQL because the
+     * sweep is one statement over many rows with different `attempts`. A crash is usually the
+     * environment, but it can also be the job (an OOM on a poison payload), and an immediate
+     * re-claim would spin.
+     *
+     * `locked_by` is cleared, which is what fences the old holder off (see `complete`).
+     */
+    reapStale: (staleAfterMs) => db.withSystem(async (tx) => {
+      const now = new Date(clock.epochMs());
+      const deadline = new Date(clock.epochMs() - staleAfterMs);
+
+      const dead = await tx.query(
+        `UPDATE jobs
+            SET state='dead', last_error=$3, locked_at=NULL, locked_by=NULL, completed_at=$2
+          WHERE state='running' AND locked_at IS NOT NULL AND locked_at <= $1
+            AND attempts >= max_attempts`,
+        [deadline, now, STALE_LEASE_ERROR]);
+
+      // One statement per row would be simpler to read; one statement for all of them is what
+      // makes the sweep atomic with respect to a second worker running it at the same instant.
+      const requeued = await tx.query(
+        `UPDATE jobs
+            SET state='queued', last_error=$3, locked_at=NULL, locked_by=NULL,
+                run_after = $2::timestamptz
+                            + make_interval(secs => least(2 ^ greatest(0, attempts - 1), 300))
+          WHERE state='running' AND locked_at IS NOT NULL AND locked_at <= $1
+            AND attempts < max_attempts`,
+        [deadline, now, STALE_LEASE_ERROR]);
+
+      return { requeued: requeued.rowCount ?? 0, dead: dead.rowCount ?? 0 };
+    }),
+
+    readyCount: () => db.withSystem(async (tx) => {
+      const r = await tx.query<{ n: string }>(
+        `SELECT count(*)::text AS n FROM jobs WHERE state='queued' AND run_after <= $1`,
+        [new Date(clock.epochMs())]);
+      return Number(r.rows[0]?.n ?? '0');
+    }),
+
+    stats: () => db.withSystem(async (tx) => {
+      const r = await tx.query<{ state: string; n: string }>(
+        `SELECT state::text AS state, count(*)::text AS n FROM jobs GROUP BY state`);
+      return Object.fromEntries(r.rows.map((row) => [row.state, Number(row.n)]));
+    }),
+  };
+}

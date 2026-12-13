@@ -1,0 +1,23 @@
+-- 0210_storage_account_enum_additions.sql — Drive connection tier (`docs/design/17-…md` §2.1),
+-- Round 13 FD-1. First half of a DELIBERATE TWO-FILE split.
+--
+-- PostgreSQL refuses to USE a newly-added enum label inside the SAME transaction that added it
+-- (`ALTER TYPE ... ADD VALUE` takes effect only after the enclosing transaction commits), and
+-- `scripts/migrate.ts` runs every migration file in its own transaction. So this file adds ONLY
+-- the two new labels; migration 0211 (the very next file, its own transaction) is the first place
+-- either label is referenced by a CHECK, a DEFAULT, or a WHERE clause. Splitting a schema change
+-- across two numbered files is unusual in this codebase — flagged here, not done quietly, exactly
+-- per CLAUDE.md §3. `test/integration/drive-migration.test.ts` runs the REAL migration runner
+-- against a brand-new, unmigrated database to prove the split actually works end to end — the
+-- architecture doc's own §11 admits this was reasoned, never executed, before this build.
+--
+-- 'customer_drive': a `storage_accounts` row a customer connected themselves, distinct from the
+--   existing 'private_share'/'public_link'/'blob' role kinds (0002) — a role AND an ownership tag
+--   in one value, per 0211's CHECK constraints below.
+-- 'revoked': the credential died at Google's end (`invalid_grant` on refresh) — distinct from
+--   'suspended' (an operator-initiated platform-account pause) and 'retired' (customer-initiated
+--   disconnect, A5: existing shares still work). Three different reasons a row stops serving new
+--   grants; three different values, so the dashboard/runbook can tell them apart without reading
+--   `notes`.
+ALTER TYPE storage_account_kind   ADD VALUE 'customer_drive';
+ALTER TYPE storage_account_status ADD VALUE 'revoked';

@@ -1,0 +1,30 @@
+{
+  "note": "Golden fixtures for the provider contract tests (architecture §3.3 'fidelity discipline'). Every entry below is HAND-BUILT from the documented shapes in docs/research/05 and has NEVER been observed from a live provider. Phase 9 re-records each one against staging and diffs; any difference is a defect against the fakes, not against the adapter. Until then `verified: false` is the honest state and QA must not claim the payload-shape halves of AC-I2 / AC-I3 / AC-B5.",
+  "signingKey": "fixture-signing-key",
+  "fixtures": [
+    {
+      "file": "mailgun/route-post.subscribe.multipart",
+      "provider": "mailgun",
+      "kind": "inbound route POST",
+      "verified": false,
+      "source": "docs/research/05 §1 (field names) + the 2026 release note 'Authentication results now included in inbound route URL posts'",
+      "unverified": [
+        "the exact NAME of the structured auth-results field (we read `authentication-results` and fall back to the header)",
+        "whether the structured field carries `header.from` for the alignment check",
+        "the multipart field names `body-plain` / `stripped-text` / `message-headers`"
+      ]
+    },
+    {
+      "file": "brevo/events.delivered-and-bounce.json",
+      "provider": "brevo",
+      "kind": "delivery event webhook",
+      "verified": false,
+      "source": "docs/research/05 §4",
+      "unverified": [
+        "the event names (`hard_bounce`, `spam`, ...)",
+        "the timestamp field (`ts_event` vs `date`)",
+        "whether `message-id` is echoed back"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,462 @@
+/**
+ * apps/api/src/jobs/handlers/sendBroadcast.ts — the paced broadcast sender (AC-B1, AC-B3, AC-S4,
+ * decision F6).
+ *
+ * One job per broadcast, re-enqueued for the next window while work remains. The loop:
+ *
+ *   0  the broadcast is still sendable            cancelled/sent/paused ⇒ stop, no side effect
+ *   1  materialise the recipient list (once)      AC-B1 / AC-S4, `domain/broadcast/materialize`
+ *   2  skip anyone who left ACTIVE or got suppressed since materialisation
+ *   3  compute this window's budget (F6)          0 left ⇒ record the ETA and re-enqueue
+ *   4  for each recipient, up to the budget and the per-run batch:
+ *        a  claim it (queued → sending), COMMIT   the DB refuses the move for a non-ACTIVE row
+ *        b  hand it to the provider               no transaction is open across this call
+ *        c  mark sent + write the send log        one transaction, so the log cannot drift
+ *   5  nothing left ⇒ `sent`; otherwise re-enqueue for the next window
+ *
+ * WHY STEP 4a COMMITS BEFORE 4b. Holding a database transaction open across a provider round trip
+ * would put a network timeout inside a lock. The cost is that a crash between (b) and (c) leaves a
+ * row in `sending`: at-least-once with a BOUNDED duplicate window, as 0010's comment says. The
+ * alternative — send first, record after — has the same window and loses the ability to say how
+ * many times a person could have received the message. `send_attempts` is the bound.
+ *
+ * WHY IT IS NOT PARALLEL. At a 300/day cap the queue is nowhere near the bottleneck, and serial
+ * execution means a failing acceptance test reproduces in the order the log shows.
+ */
+import type { JobHandler } from '../worker.ts';
+import type { JobRecord } from '../queue.ts';
+import type { Queue } from '../queue.ts';
+import type { Db, Tx } from '../../db/pool.ts';
+import type { Clock } from '../../lib/clock.ts';
+import type { Logger } from '../../lib/logger.ts';
+import type { BlobStorePort, OutboundMailPort } from '../../ports/types.ts';
+import { isProviderError, ProviderSuspendedError } from '../../lib/errors.ts';
+import { raiseOperatorAlertStandalone } from '../../domain/alerts/alerts.ts';
+import {
+  BREAKER, evaluateBreaker, measureTenant, pauseTenantOutbound, readProviderHalt, recordProviderHalt,
+  releaseRecipient,
+} from '../../domain/broadcast/outboundGate.ts';
+import { audit } from '../../domain/audit/log.ts';
+import { raiseAnomaly } from '../../domain/audit/anomalies.ts';
+import { findTenantById, type TenantRow } from '../../domain/tenant/resolveAddress.ts';
+import { findBroadcast, type BroadcastRow, type ComposeConfig } from '../../domain/broadcast/compose.ts';
+import {
+  claimNextRecipient, countRemaining, failExhaustedRecipients, materializeRecipients,
+  skipInactiveRecipients, skipSuppressedRecipients,
+} from '../../domain/broadcast/materialize.ts';
+import { currentWindow, planPace } from '../../domain/broadcast/pace.ts';
+import {
+  buildBroadcastMessage, recordPaceState, recordSend, recordSendFailure, sentInWindow,
+} from '../../domain/broadcast/send.ts';
+import { resolveBroadcastPlaceholders } from '../../domain/broadcast/placeholders.ts';
+import { laneSettingsFor } from '../../domain/files/deliver.ts';
+import type { LaneRegistry } from '../../domain/delivery/lanes.ts';
+
+export type SendBroadcastDeps = {
+  db: Db;
+  queue: Queue;
+  clock: Clock;
+  logger: Logger;
+  outboundMail: OutboundMailPort;
+  compose: ComposeConfig;
+  /** ADV3: resolves `{{swenlly:file:...}}` against the CURRENT lane state, at send time. */
+  lanes: LaneRegistry;
+  blobStore: BlobStorePort;
+  /** R20-5/R20-6: the operator-alert dedupe window (`ALERT_WINDOW_SECONDS`) — one page per window. */
+  alertWindowSeconds: number;
+  pace: {
+    windowStartHour: number;
+    configDailyCap: number;
+    sendBatch: number;
+    staleSendingMinutes: number;
+    maxSendAttempts: number;
+  };
+};
+
+export type SendBroadcastPayload = { broadcastId: string };
+
+/** How long a broadcast waits before re-reading a stop switch. A halt is urgent to clear; a tenant
+ *  pause needs an operator's review first, so it is re-read less often. */
+const HALT_RECHECK_MS = 15 * 60_000;
+const TENANT_PAUSE_RECHECK_MS = 60 * 60_000;
+
+export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
+  return async (job: JobRecord) => {
+    const payload = job.payload as unknown as SendBroadcastPayload;
+    if (!payload?.broadcastId || !job.tenantId) {
+      throw new Error('send_broadcast: payload must carry broadcastId, and the job a tenantId');
+    }
+    const at = deps.clock.now();
+    const tenantId = job.tenantId;
+
+    const tenant = await deps.db.withSystem((tx) => findTenantById(tx, tenantId));
+    if (!tenant) throw new Error(`send_broadcast: tenant ${tenantId} no longer exists`);
+
+    const log = deps.logger.child({ tenantId, broadcastId: payload.broadcastId, jobKind: 'send_broadcast' });
+
+    // ---- 0. still sendable? -----------------------------------------------------------------
+    const start = await deps.db.withTenant(tenantId, async (tx) => {
+      const broadcast = await findBroadcast(tx, tenantId, payload.broadcastId);
+      if (!broadcast) return null;
+      if (['cancelled', 'sent', 'paused', 'failed'].includes(broadcast.status)) return { broadcast, go: false };
+      return { broadcast, go: true };
+    });
+    if (!start) throw new Error(`send_broadcast: broadcast ${payload.broadcastId} no longer exists`);
+    if (!start.go) {
+      log.info({ status: start.broadcast.status }, 'broadcast.not_sendable');
+      return;
+    }
+
+    // ---- 0b. the stop switches (R20-5, R20-6) --------------------------------------------------
+    // Before ANY side effect: a broadcast held here has not claimed, materialised or sent anything.
+    if (await holdIfStopped(deps, tenant, payload.broadcastId, at, log)) return;
+
+    // ---- 1-2. materialise, then prune ------------------------------------------------------
+    const prepared = await deps.db.withTenant(tenantId, async (tx) => {
+      const broadcast = (await findBroadcast(tx, tenantId, payload.broadcastId))!;
+      if (broadcast.materializedAt === null) {
+        await materializeRecipients(tx, {
+          tenantId, broadcastId: broadcast.id, isSelfTest: broadcast.isSelfTest, at,
+        });
+      }
+      const skippedInactive = await skipInactiveRecipients(tx, tenantId, broadcast.id);
+      const skippedSuppressed = await skipSuppressedRecipients(tx, tenantId, broadcast.id, at);
+      // A row that is counted as remaining but can never be claimed again would stall the
+      // broadcast forever. Retire it here, before anything counts on `remaining` meaning "work
+      // that can still be done".
+      await failExhaustedRecipients(tx, tenantId, broadcast.id, at, {
+        staleAfter: new Date(at.getTime() - deps.pace.staleSendingMinutes * 60_000),
+        maxAttempts: deps.pace.maxSendAttempts,
+      });
+
+      if (broadcast.status === 'scheduled') {
+        await tx.query(
+          `UPDATE broadcasts SET status='sending', started_at=COALESCE(started_at,$3)
+            WHERE tenant_id=$1 AND id=$2 AND status='scheduled'`, [tenantId, broadcast.id, at]);
+        await audit(tx, {
+          tenantId, action: 'broadcast.started', decision: 'accepted', actorType: 'system',
+          broadcastId: broadcast.id, detail: { recipients: await countRemaining(tx, tenantId, broadcast.id) },
+        });
+      }
+      const remaining = await countRemaining(tx, tenantId, broadcast.id);
+      return { broadcast: (await findBroadcast(tx, tenantId, broadcast.id))!, remaining, skippedInactive, skippedSuppressed };
+    });
+
+    // ---- 3. this window's budget (F6) -------------------------------------------------------
+    const capabilities = deps.outboundMail.senderCapabilities();
+    const window = currentWindow(at, deps.pace.windowStartHour);
+    const plan = await deps.db.withTenant(tenantId, async (tx) => planPace({
+      at, startHour: deps.pace.windowStartHour,
+      tenantDailyBudget: await tenantDailyBudget(tx, tenantId),
+      configDailyCap: deps.pace.configDailyCap,
+      providerDailyBudget: capabilities.dailyBudget,
+      // Counted across ALL of this tenant's broadcasts: the cap is the tenant's reputation
+      // budget with the provider, not a per-broadcast allowance.
+      spentInWindow: await sentInWindow(tx, tenantId, window.start),
+      remaining: prepared.remaining,
+    }));
+
+    if (prepared.remaining === 0) {
+      await complete(deps, tenantId, prepared.broadcast, at);
+      log.info({ skipped: prepared.skippedInactive + prepared.skippedSuppressed }, 'broadcast.completed');
+      return;
+    }
+
+    await deps.db.withTenant(tenantId, (tx) => recordPaceState(tx, tenantId, prepared.broadcast.id, {
+      cap: plan.cap,
+      nextWindowAt: plan.nextWindowAt,
+      estimatedCompletionAt: Number.isFinite(plan.windowsRemaining) ? plan.estimatedCompletionAt : null,
+    }));
+
+    if (plan.budget === 0) {
+      await pauseUntilNextWindow(deps, tenantId, prepared.broadcast, plan.nextWindowAt, at, prepared.remaining);
+      log.info({ nextWindowAt: plan.nextWindowAt.toISOString(), remaining: prepared.remaining }, 'broadcast.paced');
+      return;
+    }
+
+    // ---- 4. send, up to the budget and the per-run batch -------------------------------------
+    const staleAfter = new Date(at.getTime() - deps.pace.staleSendingMinutes * 60_000);
+    const allowance = Math.min(plan.budget, deps.pace.sendBatch);
+    let sent = 0;
+    let failed = 0;
+
+    // ADV3, at SEND time rather than at compose time: `buildBroadcastMessage` (send.ts) never
+    // called `resolveLanePlaceholders`, so a stored `{{swenlly:file:...}}` token reached every
+    // recipient as literal text — the bug this resolves. Resolved ONCE per batch, not once per
+    // recipient: the placeholder text does not vary by recipient, only the footer does, and a
+    // multi-day paced send (F6) re-resolves on its NEXT batch, so a kill switch flipped mid-send
+    // is honoured within one window rather than needing the draft to be re-saved.
+    const tenantLanes = laneSettingsFor(tenant, { attachmentMaxBytes: deps.compose.attachmentMaxBytes });
+    const resolved = allowance > 0
+      ? await deps.db.withTenant(tenantId, (tx) => resolveBroadcastPlaceholders(
+          tx, tenantId, tenantLanes, { registry: deps.lanes, blobStore: deps.blobStore },
+          prepared.broadcast.bodyText, prepared.broadcast.bodyHtml))
+      : { bodyText: prepared.broadcast.bodyText, bodyHtml: prepared.broadcast.bodyHtml, attachments: [] };
+    const resolvedBroadcast: BroadcastRow = {
+      ...prepared.broadcast, bodyText: resolved.bodyText, bodyHtml: resolved.bodyHtml,
+    };
+
+    for (let i = 0; i < allowance; i++) {
+      const recipient = await deps.db.withTenant(tenantId, (tx) =>
+        claimNextRecipient(tx, tenantId, prepared.broadcast.id, deps.clock.now(), {
+          staleAfter, maxAttempts: deps.pace.maxSendAttempts,
+        }));
+      if (!recipient) break;
+
+      const message = buildBroadcastMessage({
+        tenant, broadcast: resolvedBroadcast, recipient, config: deps.compose,
+      });
+      if (resolved.attachments.length > 0) message.attachments = resolved.attachments;
+
+      try {
+        const { providerMessageId } = await deps.outboundMail.send(message);
+        await deps.db.withTenant(tenantId, (tx) => recordSend(tx, {
+          tenantId, broadcastId: prepared.broadcast.id, recipient,
+          provider: deps.outboundMail.provider, providerMessageId, at: deps.clock.now(),
+        }));
+        sent++;
+      } catch (err) {
+        // R20-5: the provider paused the WHOLE ACCOUNT. This recipient did nothing wrong and neither
+        // will the next one: put it back untouched (no attempt spent), record the halt, page once,
+        // and stop. Falling through to `recordSendFailure` would burn the queue into `failed`.
+        if (err instanceof ProviderSuspendedError) {
+          await deps.db.withTenant(tenantId, (tx) => releaseRecipient(tx, tenantId, recipient.id));
+          await haltForSuspension(deps, tenant, prepared.broadcast.id, err, at);
+          log.error({ sent, reason: err.detail['reason'] ?? null }, 'broadcast.provider_suspended');
+          return;
+        }
+        const retryable = isProviderError(err) && err.retryable;
+        const reason = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+        await deps.db.withTenant(tenantId, (tx) => recordSendFailure(tx, {
+          tenantId, broadcastId: prepared.broadcast.id, recipient, reason, retryable,
+          at: deps.clock.now(), maxAttempts: deps.pace.maxSendAttempts,
+        }));
+        failed++;
+        log.warn({ retryable, err: reason }, 'broadcast.recipient_failed');
+
+        // A retryable refusal is the provider telling us to stop for now — a rate limit or an
+        // outage. Continuing would burn every remaining recipient's attempt budget against a
+        // provider that is not listening. Re-throwing hands the backoff to the queue, which
+        // already knows how to wait, and the recipient is back in `queued` for the next pass.
+        if (retryable) {
+          await raiseSendFailureAnomaly(deps, tenantId, prepared.broadcast.id, at, reason);
+          throw err;
+        }
+      }
+    }
+
+    // ---- 5. finished, or more to do ---------------------------------------------------------
+    const remainingNow = await deps.db.withTenant(tenantId, (tx) =>
+      countRemaining(tx, tenantId, prepared.broadcast.id));
+    log.info({ sent, failed, remaining: remainingNow }, 'broadcast.batch_done');
+
+    if (remainingNow === 0) {
+      await complete(deps, tenantId, prepared.broadcast, deps.clock.now());
+      return;
+    }
+
+    // Still work to do. Out of budget ⇒ wait for the next window (F6). Otherwise this was only
+    // the per-run batch limit, so continue immediately.
+    const spentNow = plan.spent + sent;
+    const budgetLeft = Math.max(0, plan.cap - spentNow);
+    if (budgetLeft === 0) {
+      await pauseUntilNextWindow(deps, tenantId, prepared.broadcast, plan.nextWindowAt, at, remainingNow);
+      return;
+    }
+
+    if (sent === 0 && failed === 0) {
+      // Budget left, work left, and nothing moved: every remaining recipient is temporarily
+      // unclaimable (in flight on another worker, or `sending` and not yet stale). Continuing
+      // immediately would be a hot loop against the database. Wait out the stale window instead —
+      // by then `failExhaustedRecipients` above can retire whatever is genuinely stuck.
+      const retryAt = new Date(deps.clock.epochMs() + deps.pace.staleSendingMinutes * 60_000);
+      log.warn({ remaining: remainingNow, retryAt: retryAt.toISOString() }, 'broadcast.no_progress');
+      await reEnqueue(deps, tenantId, prepared.broadcast.id, retryAt,
+        `send_broadcast:${prepared.broadcast.id}:retry:${retryAt.toISOString()}`);
+      return;
+    }
+
+    // The continuation's key is keyed on PROGRESS, not on the clock. `jobs_idempotency` covers
+    // queued AND running rows, so a broadcast-scoped key would collide with the very job making
+    // the call and silently drop the continuation — and a clock-scoped one collides whenever two
+    // runs share an instant, which is every run under a manual clock. `remaining` decreases
+    // monotonically, so it can never equal the running job's own key, and two duplicate runs from
+    // the same state dedupe to one, which is exactly the intent.
+    await reEnqueue(deps, tenantId, prepared.broadcast.id, deps.clock.now(),
+      `send_broadcast:${prepared.broadcast.id}:remaining:${remainingNow}`);
+  };
+}
+
+/**
+ * R20-5 / R20-6: is a stop switch set — or does the breaker trip now? If so the broadcast WAITS
+ * (re-enqueued, nothing claimed or sent) and the caller returns. The tenant row was read at the top
+ * of the job, so a pause set by an earlier run is seen here without another query; the provider
+ * halt is read fresh because it is written by whichever job hit the suspension first.
+ */
+async function holdIfStopped(
+  deps: SendBroadcastDeps, tenant: TenantRow, broadcastId: string, at: Date, log: Logger,
+): Promise<boolean> {
+  const halt = await deps.db.withSystem((tx) => readProviderHalt(tx, deps.outboundMail.provider));
+  if (halt) {
+    log.warn({ provider: halt.provider, haltedAt: halt.haltedAt.toISOString() }, 'broadcast.held_provider_halt');
+    await holdUntil(deps, tenant.id, broadcastId, at, HALT_RECHECK_MS);
+    return true;
+  }
+  if (tenant.outboundPausedAt) {
+    log.warn({ pausedAt: tenant.outboundPausedAt.toISOString() }, 'broadcast.held_tenant_paused');
+    await holdUntil(deps, tenant.id, broadcastId, at, TENANT_PAUSE_RECHECK_MS);
+    return true;
+  }
+
+  const verdict = evaluateBreaker(await deps.db.withTenant(tenant.id,
+    (tx) => measureTenant(tx, tenant.id, at, tenant.outboundResumedAt)));
+  if (!verdict.tripped) return false;
+
+  const newlyPaused = await deps.db.withSystem(async (tx) => {
+    const set = await pauseTenantOutbound(tx, tenant.id, verdict.reason, at);
+    if (set) {
+      await audit(tx, {
+        tenantId: tenant.id, action: 'outbound.tenant_breaker_tripped', decision: 'denied', actorType: 'system',
+        detail: { metric: verdict.metric, rate: verdict.rate, threshold: verdict.threshold, reason: verdict.reason,
+          minSample: BREAKER.minSample },
+      });
+    }
+    return set;
+  });
+  if (newlyPaused) {
+    await raiseOperatorAlertStandalone(deps.queue, {
+      class: 'outbound.tenant_breaker', tenantId: tenant.id,
+      subject: `outbound breaker tripped for tenant ${tenant.slug}: ${verdict.reason}`,
+      detail: { slug: tenant.slug, metric: verdict.metric, rate: verdict.rate, threshold: verdict.threshold },
+    }, at, deps.alertWindowSeconds);
+  }
+  log.warn({ metric: verdict.metric, rate: verdict.rate }, 'broadcast.breaker_tripped');
+  await holdUntil(deps, tenant.id, broadcastId, at, TENANT_PAUSE_RECHECK_MS);
+  return true;
+}
+
+/**
+ * R20-5: record the platform halt and page the operator. The alert is deduped per window by the
+ * alert chokepoint itself, so a second broadcast (or a second worker) hitting the same suspension
+ * does not page twice; the halt row is `ON CONFLICT DO NOTHING` for the same reason.
+ */
+async function haltForSuspension(
+  deps: SendBroadcastDeps, tenant: TenantRow, broadcastId: string, err: ProviderSuspendedError, at: Date,
+): Promise<void> {
+  const provider = deps.outboundMail.provider;
+  const reason = typeof err.detail['reason'] === 'string' ? err.detail['reason'] : 'sending_paused';
+  await deps.db.withSystem(async (tx) => {
+    const created = await recordProviderHalt(tx, { provider, reason, detail: { ...err.detail, broadcastId }, at });
+    if (created) {
+      await audit(tx, {
+        tenantId: null, action: 'outbound.provider_suspended', decision: 'denied', actorType: 'system',
+        detail: { provider, reason, firstSeenOn: tenant.slug },
+      });
+    }
+  });
+  await raiseOperatorAlertStandalone(deps.queue, {
+    class: 'outbound.provider_suspended', tenantId: null,
+    subject: `${provider} paused sending for the whole account; all broadcasts are halted`,
+    detail: { provider, reason },
+  }, at, deps.alertWindowSeconds);
+  await holdUntil(deps, tenant.id, broadcastId, at, HALT_RECHECK_MS);
+}
+
+/** Wait, then look again. The key is the RUN-AT instant, never the clock window: a window key could
+ *  equal the running job's own key and silently drop the continuation (see `reEnqueue`). */
+async function holdUntil(
+  deps: SendBroadcastDeps, tenantId: string, broadcastId: string, at: Date, ms: number,
+): Promise<void> {
+  const runAt = new Date(at.getTime() + ms);
+  await reEnqueue(deps, tenantId, broadcastId, runAt, `send_broadcast:${broadcastId}:hold:${runAt.toISOString()}`);
+}
+
+/** F6: the tenant's own cap, when support has set one. NULL means "use the config default". */
+async function tenantDailyBudget(tx: Tx, tenantId: string): Promise<number | null> {
+  const r = await tx.query<{ daily_send_budget: number | null }>(
+    `SELECT daily_send_budget FROM tenants WHERE id = $1`, [tenantId]);
+  return r.rows[0]?.daily_send_budget ?? null;
+}
+
+async function complete(
+  deps: SendBroadcastDeps, tenantId: string, broadcast: BroadcastRow, at: Date,
+): Promise<void> {
+  await deps.db.withTenant(tenantId, async (tx) => {
+    await tx.query(
+      `UPDATE broadcasts SET status='sent', completed_at=$3, next_window_at=NULL,
+              estimated_completion_at=$3
+        WHERE tenant_id=$1 AND id=$2 AND status IN ('sending','scheduled')`,
+      [tenantId, broadcast.id, at]);
+    const counts = await tx.query<{ sent: string; failed: string; skipped: string }>(
+      `SELECT count(*) FILTER (WHERE status IN ('sent','delivered','bounced','complained'))::text AS sent,
+              count(*) FILTER (WHERE status = 'failed')::text  AS failed,
+              count(*) FILTER (WHERE status = 'skipped')::text AS skipped
+         FROM broadcast_recipients WHERE tenant_id=$1 AND broadcast_id=$2`,
+      [tenantId, broadcast.id]);
+    await audit(tx, {
+      tenantId, action: 'broadcast.completed', decision: 'accepted', actorType: 'system',
+      broadcastId: broadcast.id,
+      detail: {
+        sent: Number(counts.rows[0]?.sent ?? '0'),
+        failed: Number(counts.rows[0]?.failed ?? '0'),
+        skipped: Number(counts.rows[0]?.skipped ?? '0'),
+      },
+    });
+  });
+}
+
+/**
+ * F6, made visible. The broadcast stays `sending` — it is not paused by a person and it is not
+ * an error — and the row carries the two dates UX §2.5 renders as
+ * "נשלחו 300 מתוך 1,000. השליחה נמשכת מחר ב-08:00…". A silent multi-day spinner is the exact
+ * distrust this design exists to prevent, so the wait is an audited event, not a gap in the log.
+ */
+async function pauseUntilNextWindow(
+  deps: SendBroadcastDeps, tenantId: string, broadcast: BroadcastRow,
+  nextWindowAt: Date, at: Date, remaining: number,
+): Promise<void> {
+  await deps.db.withTenant(tenantId, async (tx) => {
+    await audit(tx, {
+      tenantId, action: 'broadcast.paced', decision: 'accepted', actorType: 'system',
+      broadcastId: broadcast.id,
+      detail: { remaining, nextWindowAt: nextWindowAt.toISOString(), at: at.toISOString() },
+    });
+  });
+  await reEnqueue(deps, tenantId, broadcast.id, nextWindowAt,
+    // One continuation per window, whichever job schedules it.
+    `send_broadcast:${broadcast.id}:window:${nextWindowAt.toISOString()}`);
+}
+
+/**
+ * Re-enqueue the continuation. The KEY is the caller's, because the right dedupe rule differs by
+ * reason — see the three call sites. What is common to all three: the key must never equal the
+ * key of the job making the call, since `jobs_idempotency` covers `running` rows too and the
+ * enqueue would silently become a no-op, stranding the broadcast in `sending` forever.
+ */
+async function reEnqueue(
+  deps: SendBroadcastDeps, tenantId: string, broadcastId: string, runAt: Date, idempotencyKey: string,
+): Promise<void> {
+  await deps.queue.enqueueStandalone({
+    kind: 'send_broadcast',
+    tenantId,
+    payload: { broadcastId },
+    idempotencyKey,
+    delayMs: Math.max(0, runAt.getTime() - deps.clock.epochMs()),
+    maxAttempts: 5,
+  });
+}
+
+/**
+ * A provider refusal that stopped the run. Surfaced as a dashboard anomaly rather than only a log
+ * line, because a broadcast that quietly stops halfway is the failure UX §2.5 exists to prevent:
+ * the owner must be able to see that it stalled and why, not infer it from a number that stopped
+ * moving.
+ */
+async function raiseSendFailureAnomaly(
+  deps: SendBroadcastDeps, tenantId: string, broadcastId: string, at: Date, reason: string,
+): Promise<void> {
+  await deps.db.withSystem((tx) => raiseAnomaly(tx, {
+    tenantId, kind: 'broadcast.send_failed', scopeKey: `broadcast:${broadcastId}`,
+    severity: 'warn', detail: { at: at.toISOString(), reason: reason.slice(0, 500) },
+  }, at));
+}

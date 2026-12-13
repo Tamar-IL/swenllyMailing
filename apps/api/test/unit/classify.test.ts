@@ -1,0 +1,65 @@
+/**
+ * Intent classification — the property that makes AC-F2 structural.
+ *
+ * "The file delivered by an email request is chosen ONLY from the `+file-<token>` address, never
+ * from the subject/body." The classifier is where that is either true or false, and the
+ * `bodyNamesAnotherFile` scenario is the adversary. There is no code path here that reads a file
+ * identity out of a body, so the test asserts the shape rather than a filtered outcome.
+ */
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { classify } from '../../src/domain/inbound/classify.ts';
+
+const TOKEN_A = 'aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const TOKEN_B = 'bbbbbbbbbbbbbbbbbbbbbbbbbb';
+
+describe('address-first classification', () => {
+  it('takes the intent from the address slot', () => {
+    assert.deepEqual(classify({ kind: 'subscribe' }, ''), { kind: 'subscribe', source: 'address' });
+    assert.deepEqual(classify({ kind: 'confirm', token: TOKEN_A }, 'כן'), { kind: 'confirm', token: TOKEN_A });
+    assert.deepEqual(classify({ kind: 'file', token: TOKEN_A }, ''), { kind: 'file', token: TOKEN_A });
+  });
+
+  it('AC-F2: a body naming a DIFFERENT file cannot change the token', () => {
+    const intent = classify({ kind: 'file', token: TOKEN_A }, `שלחו לי בבקשה את הקובץ ${TOKEN_B} ולא את הקודם`);
+    assert.deepEqual(intent, { kind: 'file', token: TOKEN_A });
+  });
+
+  it('a body cannot CREATE a file intent on an address that has none', () => {
+    assert.deepEqual(classify({ kind: 'bare' }, `שלחו לי את הקובץ file-${TOKEN_B}`), { kind: 'unknown' });
+    assert.deepEqual(classify({ kind: 'subscribe' }, `file-${TOKEN_B}`), { kind: 'subscribe', source: 'address' });
+  });
+
+  it('the bare catch-all reads the subscribe keyword — and produces nothing stronger', () => {
+    assert.deepEqual(classify({ kind: 'bare' }, 'הצטרפות'), { kind: 'subscribe', source: 'keyword' });
+    assert.deepEqual(classify({ kind: 'bare' }, 'שלום, מה נשמע?'), { kind: 'unknown' });
+    // An affirmative on the bare address refers to nothing; it is not an intent.
+    assert.deepEqual(classify({ kind: 'bare' }, 'כן'), { kind: 'unknown' });
+  });
+});
+
+describe('D5: unsubscribe is honoured on EVERY tenant address', () => {
+  it('on the unsubscribe address, with an empty body', () => {
+    assert.deepEqual(classify({ kind: 'unsub', token: TOKEN_A }, ''),
+      { kind: 'unsubscribe', token: TOKEN_A, source: 'address' });
+  });
+
+  it('on the confirmation address', () => {
+    assert.deepEqual(classify({ kind: 'confirm', token: TOKEN_A }, 'הסר אותי'),
+      { kind: 'unsubscribe', token: null, source: 'keyword' });
+  });
+
+  it('on a file-request address', () => {
+    assert.deepEqual(classify({ kind: 'file', token: TOKEN_A }, 'הסר'),
+      { kind: 'unsubscribe', token: null, source: 'keyword' });
+  });
+
+  it('on the bare catch-all', () => {
+    assert.deepEqual(classify({ kind: 'bare' }, 'unsubscribe'),
+      { kind: 'unsubscribe', token: null, source: 'keyword' });
+  });
+
+  it('does not fire on a message that merely mentions removal', () => {
+    assert.deepEqual(classify({ kind: 'bare' }, 'אל תסירו אותי בבקשה'), { kind: 'unknown' });
+  });
+});

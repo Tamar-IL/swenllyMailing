@@ -1,0 +1,270 @@
+name: CI
+
+# One job, one Postgres 16 service container, every lane in the order the runbook describes:
+# typecheck -> test:unit -> test:db -> test:ac -> test:web -> web build -> boot-check.
+#
+# This mirrors scripts/ci-local.sh step for step (see that file's header) so a failure here can
+# be reproduced on a laptop with the same commands against the same kind of database — a real
+# TCP Postgres, not the pg_ctl/unix-socket cluster the inner dev loop uses (architecture §7.4
+# only forbids Docker/Redis/etc. from the *inner test loop*; a CI-only service container is fine,
+# and using one here is what actually exercises the PGHOST/PGPORT TCP path the scripts also need
+# to work against a managed Postgres in staging/production).
+
+on:
+  push:
+  pull_request:
+
+env:
+  # Every job step below that touches the database agrees on these. POSTGRES_HOST_AUTH_METHOD on
+  # the service (below) means no password is needed for any role, so the app/system/owner roles
+  # created from db/roles/roles.sql — which carry no password, by design (architecture §5) — can
+  # connect the same way over TCP here as they do over the trust-auth unix socket in dev/test.
+  PGHOST: 127.0.0.1
+  PGPORT: 5432
+  SWENLLY_TEST_TEMPLATE: swenlly_tmpl_ci
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      # The test harness's clusterIsUp() and the roles/template setup below shell out to psql /
+      # pg_isready at a fixed path (apps/api/test/helpers/db.ts, scripts/db-env.sh both assume
+      # /usr/lib/postgresql/16/bin/*, matching the local dev cluster's own binaries). Ubuntu's
+      # postgresql-client-16 package installs to that same path, so no script needs to branch on
+      # "am I in CI" — installing the matching client version is the whole fix.
+      - name: Install PostgreSQL 16 client tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client-16
+
+      - name: npm ci
+        run: npm ci
+
+      - name: Wait for Postgres service
+        run: |
+          for i in $(seq 1 30); do
+            /usr/lib/postgresql/16/bin/pg_isready -h "$PGHOST" -p "$PGPORT" -U postgres -q && break
+            sleep 1
+          done
+          /usr/lib/postgresql/16/bin/pg_isready -h "$PGHOST" -p "$PGPORT" -U postgres
+
+      # db/roles/roles.sql is the same file scripts/db-up.sh applies locally (architecture §5:
+      # swenlly_owner / swenlly_app / swenlly_system, NOBYPASSRLS). Applying it here, against the
+      # service container, is what makes this a real rehearsal of the roles a reviewer can read
+      # in one file rather than a CI-only reimplementation of them.
+      - name: Create database roles (db/roles/roles.sql)
+        run: |
+          /usr/lib/postgresql/16/bin/psql -h "$PGHOST" -p "$PGPORT" -U postgres -d postgres \
+            -v ON_ERROR_STOP=1 -f db/roles/roles.sql
+
+      # Should-fix 1 (`docs/review/26-code-review-2.md`): pg_signal_backend is TEST-HARNESS-ONLY
+      # (the test suite's DROP DATABASE ... WITH (FORCE) teardown needs it) — never applied by the
+      # production restore runbook, which runs db/roles/roles.sql alone. See
+      # db/roles/test-roles.sql's header for the full reasoning.
+      - name: Create test-only database roles (db/roles/test-roles.sql)
+        run: |
+          /usr/lib/postgresql/16/bin/psql -h "$PGHOST" -p "$PGPORT" -U postgres -d postgres \
+            -v ON_ERROR_STOP=1 -f db/roles/test-roles.sql
+
+      # Two databases: the migrated template every throwaway test database is cloned from
+      # (apps/api/test/helpers/db.ts's createTestDatabase), and a separate seeded database for
+      # the boot-check gate. Both need the same per-database grants db-up.sh's
+      # create_db_if_missing gives the dev/template databases locally.
+      - name: Create CI databases
+        run: |
+          PSQL="/usr/lib/postgresql/16/bin/psql -h $PGHOST -p $PGPORT -U postgres -v ON_ERROR_STOP=1"
+          for db in swenlly_tmpl_ci swenlly_ci_boot; do
+            $PSQL -d postgres -c "CREATE DATABASE \"$db\" OWNER swenlly_owner ENCODING 'UTF8'"
+            $PSQL -d "$db" \
+              -c "REVOKE ALL ON SCHEMA public FROM PUBLIC;" \
+              -c "GRANT ALL ON SCHEMA public TO swenlly_owner;" \
+              -c "GRANT USAGE ON SCHEMA public TO swenlly_app, swenlly_system, swenlly_secrets;" \
+              -c "GRANT CONNECT ON DATABASE \"$db\" TO swenlly_app, swenlly_system, swenlly_secrets;"
+          done
+
+      - name: Migrate the CI test template
+        run: npm run db:migrate -- --database swenlly_tmpl_ci
+
+      - name: Migrate the boot-check database
+        run: npm run db:migrate -- --database swenlly_ci_boot
+
+      - name: Seed the boot-check database
+        run: npx tsx scripts/seed-dev.ts --database swenlly_ci_boot
+
+      - run: npm run typecheck
+
+      - run: npm run test:unit
+
+      - name: test:db
+        # Includes apps/api/test/integration/restore-isolation.test.ts (critic item 10,
+        # docs/review/29-critic-final.md §(a)): dumps a migrated+seeded database, restores it
+        # into a fresh one on this same service container, and re-runs the RLS-coverage +
+        # tenant-isolation assertions against the restored database. ~2s locally — it lives in
+        # this lane rather than a separate one.
+        run: npm run test:db
+
+      - name: test:ac
+        run: npm run test:ac
+
+      - name: web build
+        run: npm run web:build
+
+      - run: npm run test:web
+
+      - name: boot-check
+        run: |
+          set -o pipefail
+          # Nice-to-have 4c (`docs/review/26-code-review-2.md`): matches ci-local.sh's own fix —
+          # never the same fixed 3999 every runner uses (harmless on an isolated GitHub Actions
+          # VM, but this keeps the one source of truth for "how boot-check gets its port" in one
+          # place rather than two divergent conventions).
+          PORT="$((20000 + RANDOM % 10000))" PGHOST="$PGHOST" PGPORT="$PGPORT" \
+            bash scripts/boot-check.sh swenlly_ci_boot 2>&1 | tee boot-check.log
+      # boot-check.sh's own phase 2 (fix round 6C, critic item 9, docs/review/29-critic-final.md
+      # §(a)) already boots a real ROLE=worker process above and proves the liveness file, a
+      # purge job reaching `done`, and a clean SIGTERM — no separate step needed here.
+
+      - name: restore drill (scripts/restore-drill.sh — critic item 8, docs/review/29-critic-final.md §(a))
+        run: |
+          set -o pipefail
+          bash scripts/restore-drill.sh 2>&1 | tee restore-drill.log
+        # Deeper than the restore-isolation test above: stands up its OWN scratch Postgres SERVER
+        # and proves the restore gate can FAIL (attempted before db/roles/roles.sql is applied)
+        # before proving it succeeds. It needs a local unix-socket dev/test cluster
+        # (scripts/db-env.sh's own default) as its dump source, which this workflow never brings
+        # up (it uses the `postgres:` service container over TCP instead) — the script's own
+        # header explains this, and it SOFT-SKIPS (exit 0, clearly logged, not a failure) rather
+        # than failing the build when that cluster (or the server binaries it needs to build its
+        # own scratch cluster) is absent. Kept here so a runner image that DOES carry them runs
+        # the full drill for real; see restore-drill.log either way.
+
+      # Runs even when an earlier step failed: a hang or a failed teardown (see the DROP DATABASE
+      # note in apps/api/test/helpers/db.ts) leaks a throwaway `swenlly_t_*` database instead of
+      # reporting it, so counting them is the only way this workflow can catch that class of bug
+      # rather than just the process exit code.
+      - name: Count leaked swenlly_t_* databases
+        if: always()
+        run: |
+          /usr/lib/postgresql/16/bin/psql -h "$PGHOST" -p "$PGPORT" -U postgres -d postgres -Atc \
+            "SELECT datname FROM pg_database WHERE datname LIKE 'swenlly\\_t\\_%'" > leaked-test-dbs.txt || true
+          echo "leaked swenlly_t_* databases: $(wc -l < leaked-test-dbs.txt)"
+
+      - name: Upload boot-check log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-check-log
+          path: boot-check.log
+          if-no-files-found: warn
+
+      - name: Upload leaked-database report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: leaked-test-databases
+          path: leaked-test-dbs.txt
+          if-no-files-found: warn
+
+  # ---- Hetzner deploy (FD-2, deploy/hetzner/README.md, docs/design/16-deploy.md §9) ----------------
+  # Everything about the deploy files that can be proven without a server: shell syntax + shellcheck,
+  # env examples vs config.ts, `docker compose config` for both environments with structural
+  # assertions, `caddy validate`, and a build of the backup image. See scripts/deploy/check.sh.
+  deploy-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: npm ci
+        run: npm ci
+
+      - name: deploy/hetzner checks (scripts/deploy/check.sh)
+        run: bash scripts/deploy/check.sh
+
+  # ---- Image publishing ---------------------------------------------------------------------------
+  # On a `v*` tag, and only after BOTH jobs above are green on that same commit, build the single
+  # runtime image (Dockerfile) and push ghcr.io/<owner>/swenlly:<tag>. The server pulls that tag
+  # (scripts/deploy/release.sh). The image is smoke-run BEFORE it is pushed: `docker build` had never
+  # been run by anyone when this was written (docs/design/16-deploy.md §7), so the first thing the
+  # workflow asserts is that the built image starts `tsx` and fails fast on a missing config, which
+  # proves the runtime layout without needing a database.
+  publish-image:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-and-test, deploy-config]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Lowercases the repository owner for us (registry names must be lowercase).
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/swenlly
+          tags: |
+            type=ref,event=tag
+          labels: |
+            org.opencontainers.image.title=swenlly
+
+      - name: Build (loaded locally, not pushed yet)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          push: false
+          tags: swenlly:smoke
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke-run the image (must refuse to start without configuration)
+        run: |
+          set +e
+          out="$(docker run --rm -e NODE_ENV=production swenlly:smoke 2>&1)"; rc=$?
+          echo "$out"
+          [ "$rc" -ne 0 ] || { echo "image started with no configuration: fail-fast is broken"; exit 1; }
+          echo "$out" | grep -q "invalid configuration" || { echo "image did not reach config validation (tsx/runtime layout broken?)"; exit 1; }
+          docker run --rm --entrypoint node swenlly:smoke scripts/docker-healthcheck.mjs; test "$?" -eq 1   # nothing listening: unhealthy, exit 1
+
+      - name: Push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha

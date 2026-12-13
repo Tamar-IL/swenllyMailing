@@ -27,6 +27,7 @@ import { IconSearch } from '../components/icons.tsx';
 import * as he from '../i18n/he.ts';
 import { daysUntil, formatDateTime, plural } from '../lib/format.ts';
 import { api, type ImportBatch, type ImportConfig, type SubscriberPage, type SubscriberRow, type SubscriberStatus } from '../lib/api.ts';
+import { importText, isPasted } from '../lib/importFlow.ts';
 import { ManualAddDialog } from '../components/manualAdd.tsx';
 import { ImportBanners } from '../components/import.tsx';
 import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
@@ -161,7 +162,7 @@ export function SubscribersScreen() {
       />
       <ImportBanners imports={openImports.data?.imports ?? []} liveCommit={importConfig.data?.commitEnabled ?? false} onDelete={setDeleting} />
       <Modal
-        open={deleting !== null} title={he.imports.deleteConfirmTitle} onClose={() => setDeleting(null)}
+        open={deleting !== null} title={importText(deleting !== null && isPasted(deleting.source)).deleteConfirmTitle} onClose={() => setDeleting(null)}
         footer={(
           <>
             <Button variant="secondary" onClick={() => setDeleting(null)}>{he.imports.cancel}</Button>

@@ -27,7 +27,7 @@ import { useOnline } from '../lib/hooks.tsx';
 import type { ConsentBasis, GroupEntry, ImportBatch, ImportConfig, ImportRow } from '../lib/api.ts';
 import {
   attestationReason, excludedCount, fill, haltCopy, importButtonLabel, importedCount, mappingErrorText,
-  notImportedChips, notImportedCount, pageCount, progressNumbers, reasonText, ttlLabel,
+  importText, isPasted, notImportedChips, notImportedCount, pageCount, progressNumbers, reasonText, ttlLabel,
   type Attestation, type MappingError, type Role,
 } from '../lib/importFlow.ts';
 
@@ -109,7 +109,7 @@ export function UploadPanel({
   if (phase === 'uploading') {
     return (
       <StepNarration steps={[
-        { key: 'up', label: he.imports.step1, state: 'running' },
+        { key: 'up', label: importText(mode === 'paste').step1, state: 'running' },
         { key: 'scan', label: he.imports.step2, state: 'pending' },
         { key: 'read', label: he.imports.step3, state: 'pending' },
       ]}
@@ -167,21 +167,21 @@ export function UploadPanel({
 }
 
 /** A batch the server rejected or could not read (status `failed`). */
-export function FailedBatch({ message, onAgain }: { message: string; onAgain: () => void }) {
+export function FailedBatch({ message, onAgain, pasted = false }: { message: string; onAgain: () => void; pasted?: boolean }) {
   return (
     <div className="section">
       <InfoStrip tone="warn">
         <p role="alert" className="import-strip__title">{message}</p>
       </InfoStrip>
-      <div><Button variant="primary" onClick={onAgain}>{he.imports.uploadAgain}</Button></div>
+      <div><Button variant="primary" onClick={onAgain}>{importText(pasted).uploadAgain}</Button></div>
     </div>
   );
 }
 
 /** `uploaded` / `parsing`: the server is reading the file in the background. */
-export function ProcessingView() {
+export function ProcessingView({ pasted = false }: { pasted?: boolean }) {
   const steps: NarrationStep[] = [
-    { key: 'up', label: he.imports.step1, state: 'done' },
+    { key: 'up', label: importText(pasted).step1, state: 'done' },
     { key: 'scan', label: he.imports.step2, state: 'done' },
     { key: 'read', label: he.imports.step3, state: 'running' },
   ];
@@ -201,7 +201,7 @@ const ROLE_ORDER: Role[] = ['email', 'name', 'group', 'skip'];
 
 export function MappingTable({
   headers, roles, autoDetected, error, onRole, groupName, onGroupName, hasGroupColumn,
-  busy, serverError, onContinue, sample, sheetCount, encoding,
+  busy, serverError, onContinue, sample, sheetCount, encoding, pasted = false,
 }: {
   headers: readonly string[];
   roles: readonly Role[];
@@ -218,6 +218,7 @@ export function MappingTable({
   /** First rows of the file, from the server; absent after a remap round-trip. */
   sample?: string[][] | undefined;
   sheetCount?: number | null | undefined;
+  pasted?: boolean | undefined;
   /** CSV only: the owner's way out of a mangled Hebrew file (Windows-1255 is common). */
   encoding?: { value: 'utf-8' | 'windows-1255'; onChange: (v: 'utf-8' | 'windows-1255') => void; busy: boolean; error: string | null } | undefined;
 }) {
@@ -234,7 +235,7 @@ export function MappingTable({
         <thead>
           <tr>
             <th scope="col">{he.imports.columnHeader}</th>
-            {sample && sample.length > 0 ? <th scope="col">{he.imports.sampleHeader}</th> : null}
+            {sample && sample.length > 0 ? <th scope="col">{importText(pasted).sampleHeader}</th> : null}
             <th scope="col">{he.imports.roleHeader}</th>
           </tr>
         </thead>
@@ -346,13 +347,14 @@ export function ReviewSummary({ batch }: { batch: Pick<ImportBatch, 'rowCount' |
 export type RowsTabKey = 'imported' | 'notImported';
 
 export function RowsTabs({
-  counts, rowCount, tab, onTab, cls, onCls,
+  counts, rowCount, tab, onTab, cls, onCls, pasted = false,
 }: {
+  pasted?: boolean;
   counts: Record<string, number>; rowCount: number;
   tab: RowsTabKey; onTab: (t: RowsTabKey) => void;
   cls: string; onCls: (c: string) => void;
 }) {
-  const chips = notImportedChips(counts);
+  const chips = notImportedChips(counts, pasted);
   return (
     <div className="import-tabs">
       <Tabs
@@ -401,7 +403,7 @@ export function RowsTable({
   return (
     <DataTable
       columns={columns} rows={rows} rowKey={(r) => String(r.rowNo)}
-      caption={he.imports.rowsCaption}
+      caption={importText(pasted).rowsCaption}
       {...(mode === 'imported' && onToggle ? {
         // Visible text, labelled with the ROW NUMBER (never the address) for a screen reader (doc 21 §12).
         actions: (r: ImportRow) => (
@@ -440,13 +442,13 @@ export function RowsSearch({
 
 /** The file's own groups: ticked = those people join that group (visual 23 §6.3). */
 export function GroupsPanel({
-  groups, busy, error, onToggle,
-}: { groups: GroupEntry[]; busy: boolean; error: string | null; onToggle: (value: string, include: boolean) => void }) {
+  groups, busy, error, onToggle, pasted = false,
+}: { groups: GroupEntry[]; busy: boolean; error: string | null; onToggle: (value: string, include: boolean) => void; pasted?: boolean }) {
   if (groups.length === 0) return null;
   return (
     <div className="card import-groups">
       <h2 className="card__title">{he.imports.groupsTitle}</h2>
-      <p className="section__description">{fill(he.imports.groupsIntro, { n: formatNumber(groups.length) })}</p>
+      <p className="section__description">{fill(importText(pasted).groupsIntro, { n: formatNumber(groups.length) })}</p>
       <ul className="import-groups__list">
         {groups.map((g) => (
           <li key={g.value} className="import-groups__item">
@@ -455,7 +457,7 @@ export function GroupsPanel({
               checked={!g.skipped} onChange={(on) => { if (!busy) onToggle(g.value, on); }}
             />
             {g.existing ? <p className="field__help">{he.imports.groupsExisting}</p> : null}
-            {g.reserved ? <p className="field__help">{he.imports.groupsReserved}</p> : null}
+            {g.reserved ? <p className="field__help">{importText(pasted).groupsReserved}</p> : null}
           </li>
         ))}
       </ul>
@@ -494,13 +496,13 @@ export function ImportBanners({
 }
 
 export function Pager({
-  page, total, onPage,
-}: { page: number; total: number; onPage: (p: number) => void }) {
+  page, total, onPage, pasted = false,
+}: { page: number; total: number; onPage: (p: number) => void; pasted?: boolean }) {
   const pages = pageCount(total);
   if (pages <= 1) return null;
   // The page label is always visible, so a disabled end needs no separate reason sentence.
   return (
-    <nav className="import-pager" aria-label={he.imports.rowsCaption}>
+    <nav className="import-pager" aria-label={importText(pasted).rowsCaption}>
       <button type="button" className="btn btn--secondary btn--sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>
         {he.imports.prev}
       </button>
@@ -549,14 +551,14 @@ export function BasisHelp({ basis }: { basis: ConsentBasis | '' }) {
 
 /** The tick, the closed list of bases, the note and the fixed "verbal is not enough" line. */
 export function AttestationFields({
-  attestation, onChange, fullDeclaration,
-}: { attestation: Attestation; onChange: (next: Attestation) => void; fullDeclaration: string }) {
+  attestation, onChange, fullDeclaration, pasted = false,
+}: { attestation: Attestation; onChange: (next: Attestation) => void; fullDeclaration: string; pasted?: boolean }) {
   const [showFull, setShowFull] = useState(false);
   return (
     <>
       <div className="permission__declare">
         <Checkbox
-          label={he.imports.declare}
+          label={importText(pasted).declare}
           checked={attestation.attest}
           onChange={(attest) => onChange({ ...attestation, attest })}
         />
@@ -605,8 +607,9 @@ export function AttestationFields({
 
 export function PermissionBlock({
   count, held, attestation, onChange, busy, failure, onSubmit, onCancel, onRetry,
-  displayName, fullDeclaration, graceMinutes, readyExpiresAt, blockRef, submitLabel,
+  displayName, fullDeclaration, graceMinutes, readyExpiresAt, blockRef, submitLabel, pasted = false,
 }: {
+  pasted?: boolean;
   count: number;
   /** Commit is off (or a trial is under review): the button saves the list instead. */
   held: boolean;
@@ -632,8 +635,8 @@ export function PermissionBlock({
   if (count === 0) {
     return (
       <div className="permission" ref={blockRef}>
-        <p className="permission__what">{he.imports.noRowsToImport}</p>
-        <div><Link to="/subscribers/import" className="btn btn--primary btn--md">{he.imports.uploadAgain}</Link></div>
+        <p className="permission__what">{importText(pasted).noRowsToImport}</p>
+        <div><Link to="/subscribers/import" className="btn btn--primary btn--md">{importText(pasted).uploadAgain}</Link></div>
       </div>
     );
   }
@@ -642,7 +645,7 @@ export function PermissionBlock({
     <div className="permission" ref={blockRef} id="permission">
       <h2 className="visually-hidden">{he.imports.permissionTitle}</h2>
 
-      <AttestationFields attestation={attestation} onChange={onChange} fullDeclaration={fullDeclaration} />
+      <AttestationFields attestation={attestation} onChange={onChange} fullDeclaration={fullDeclaration} pasted={pasted} />
 
       {held ? (
         <div className="permission__what">
@@ -653,7 +656,7 @@ export function PermissionBlock({
         <div className="permission__what">
           <p className="permission__what-title">{he.imports.whatHappens}</p>
           <ul>
-            {he.imports.whatHappensList.map((item) => (
+            {importText(pasted).whatHappensList.map((item) => (
               <li key={item}>{fill(item, { n: formatNumber(count) })}</li>
             ))}
             <li>{fill(he.imports.inviteGrace, { n: graceMinutes })}</li>
@@ -717,8 +720,8 @@ export function JumpBar({ imported, notImported, target }: { imported: number; n
 // Progress, held, halted, expired (doc 21 §7.4, §7.7, §7.8, §7.6)
 // ---------------------------------------------------------------------------------------------
 
-export function HaltedStrip({ reason }: { reason: ImportBatch['haltReason'] }) {
-  const copy = haltCopy(reason);
+export function HaltedStrip({ reason, pasted = false }: { reason: ImportBatch['haltReason']; pasted?: boolean }) {
+  const copy = haltCopy(reason, pasted);
   // Warning tint, never red; no individual is ever named (doc 21 §7.8).
   return (
     <InfoStrip tone="warn">
@@ -747,7 +750,7 @@ export function ProgressView({
   return (
     <div className="section">
       <h1 className="import-title">{he.imports.progressTitle}</h1>
-      {halted ? <HaltedStrip reason={batch.haltReason} /> : null}
+      {halted ? <HaltedStrip reason={batch.haltReason} pasted={isPasted(batch.source)} /> : null}
       <StepNarration steps={lines} />
 
       <PairGrid>
@@ -826,13 +829,13 @@ export function ExpiredView({ stagedTtlHours }: { stagedTtlHours: number | null 
   );
 }
 
-export function CancelledView() {
+export function CancelledView({ pasted = false }: { pasted?: boolean }) {
   return (
     <div className="section">
-      <h1 className="import-title">{he.imports.cancelledTitle}</h1>
+      <h1 className="import-title">{importText(pasted).cancelledTitle}</h1>
       <InfoStrip><p>{he.imports.cancelledBody}</p></InfoStrip>
       <div className="import-actions">
-        <Link to="/subscribers/import" className="btn btn--primary btn--md">{he.imports.uploadAgain}</Link>
+        <Link to="/subscribers/import" className="btn btn--primary btn--md">{importText(pasted).uploadAgain}</Link>
         <Link to="/subscribers" className="btn btn--secondary btn--md">{he.imports.toSubscribers}</Link>
       </div>
     </div>

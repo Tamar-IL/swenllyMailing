@@ -171,6 +171,24 @@ describe('useQuery ordering (real hook)', () => {
   });
 });
 
+describe('paste batch (real DOM)', () => {
+  it('the review screen of a pasted list never says "file"', async () => {
+    const pasted = batch({ source: 'paste_card', filename: null, detectedEncoding: null, counts: { new: 3, duplicate_in_file: 1 }, rowCount: 4 });
+    installFetch({
+      '/api/imports/config': () => ({ json: config }),
+      [`/api/imports/${ID}`]: () => ({ json: pasted }),
+      [`/api/imports/${ID}/rows`]: () => ({ json: { rows: [{ rowNo: 3, email: 'a@example.com', name: null, group: null, class: 'duplicate_in_file', excluded: false, duplicateOfRow: 1 }], total: 1, page: 1 } }),
+    });
+    const ui = mountScreen();
+    await ui.findByLabelText(he.importsPaste.declare);
+    fireEvent.click(ui.getAllByRole('tab').find((b) => (b.textContent ?? '').includes(he.imports.notImportedTab))!);
+    await ui.findAllByText(/שורה 1 של מה שהדבקתם/);
+    fireEvent.click(ui.getByRole('button', { name: he.importsPaste.deleteFile }));
+    const text = document.body.textContent ?? '';
+    assert.ok(!/קובץ|קבצים|בקובץ|הקובץ/.test(text), text.match(/.{0,25}(קובץ|בקובץ|הקובץ).{0,25}/)?.[0]);
+  });
+});
+
 describe('ManualAddDialog (real DOM)', () => {
   const open = (commitEnabled: boolean) => render(<ManualAddDialog open onClose={() => {}} config={{ ...config, commitEnabled } as never} />);
 

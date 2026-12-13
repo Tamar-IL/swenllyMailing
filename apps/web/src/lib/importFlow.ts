@@ -129,41 +129,43 @@ export const importButtonLabel = (n: number, held: boolean): string =>
 // Errors -> Hebrew. Every code names what happened; none is dropped.
 // ---------------------------------------------------------------------------------------------
 
-export type CopyContext = { maxRows: number; maxBytes: number; xlsxEnabled: boolean };
+export type CopyContext = { maxRows: number; maxBytes: number; xlsxEnabled: boolean; /** A pasted list: no sentence may say "file". */ pasted?: boolean };
 
 const maxMb = (bytes: number): string => formatNumber(Math.max(1, Math.round(bytes / (1024 * 1024))));
 const kindsPlural = (xlsx: boolean): string => (xlsx ? he.imports.fileKindsCsvXlsx : he.imports.fileKindsCsv);
 
 /** A batch the server marked `failed`, or an upload it refused: the doc 21 §7.6 sentence. */
 export function describeFailureCode(code: string | null, ctx: CopyContext): string {
+  const t = importText(ctx.pasted ?? false);
   switch (code) {
     case 'file_too_large': return fill(he.imports.tooLarge, { max: maxMb(ctx.maxBytes) });
     case 'unsupported_type': return fill(he.imports.wrongType, { fileKindsPlural: kindsPlural(ctx.xlsxEnabled) });
     case 'legacy_excel': return he.imports.legacyExcel;
     case 'encrypted_file': return he.imports.encrypted;
     case 'macro_file': return he.imports.scanFailed;
-    case 'empty_file': return he.imports.emptyFile;
+    case 'empty_file': return t.emptyFile;
     case 'too_many_rows': return fill(he.imports.tooManyRows, { maxRows: formatNumber(ctx.maxRows) });
-    case 'too_many_columns': return he.imports.tooManyColumns;
-    case 'cell_too_long': return he.imports.cellTooLong;
-    case 'parse_timeout': return he.imports.parseTimeout;
-    case 'no_header': return he.imports.noHeader;
+    case 'too_many_columns': return t.tooManyColumns;
+    case 'cell_too_long': return t.cellTooLong;
+    case 'parse_timeout': return t.parseTimeout;
+    case 'no_header': return t.noHeader;
     case 'xlsx_limit': return he.imports.xlsxLimit;
     case 'too_many_staged': return he.imports.tooManyStaged;
-    case 'parse_failed': case 'blob_missing': return he.imports.unreadable;
-    default: return he.imports.unreadable;
+    case 'parse_failed': case 'blob_missing': return t.unreadable;
+    default: return t.unreadable;
   }
 }
 
 /** An upload request that did not return a batch. */
 export function describeUploadError(err: unknown, ctx: CopyContext): string {
   if (!(err instanceof ApiError)) return he.errors.generic;
-  if (err.isOffline) return he.imports.uploadFailed;
+  const t = importText(ctx.pasted ?? false);
+  if (err.isOffline) return t.uploadFailed;
   if (err.status === 413) return describeFailureCode('file_too_large', ctx);
-  if (err.status === 429) return he.imports.uploadBrake;
+  if (err.status === 429) return t.uploadBrake;
   if (err.status === 409 && err.code === 'too_many_staged') return he.imports.tooManyStaged;
-  if (err.status === 400) return describeFailureCode('unsupported_type', ctx);
-  return he.imports.uploadFailed;
+  if (err.status === 400) return ctx.pasted ? t.uploadFailed : describeFailureCode('unsupported_type', ctx);
+  return t.uploadFailed;
 }
 
 /** Any other import call (mapping, delete, ready). */
@@ -253,11 +255,11 @@ export async function submitReview(
 }
 
 /** The held-state sentence for a cause. Never a legal reason (doc 21 §7.7). */
-export function heldText(cause: HeldCause, detail: Record<string, unknown>, newRows: number): string {
+export function heldText(cause: HeldCause, detail: Record<string, unknown>, newRows: number, pasted = false): string {
   if (cause === 'capacity') {
     const cap = detail['planLimit'] ?? detail['ceiling'];
     return typeof cap === 'number'
-      ? fill(he.imports.overCapacity, { cap: formatNumber(cap), n: formatNumber(newRows) })
+      ? fill(importText(pasted).overCapacity, { cap: formatNumber(cap), n: formatNumber(newRows) })
       : he.imports.overCapacityNoNumbers;
   }
   if (cause === 'billing') return he.imports.billingInactive;
@@ -277,10 +279,10 @@ export const NOT_IMPORTED_CLASSES = [
 /** The first chip is "all" (server filter `not_imported`); the rest follow the counts. */
 export const ALL_NOT_IMPORTED = 'not_imported';
 
-export function notImportedChips(counts: Record<string, number>): Array<{ key: string; label: string; count: number }> {
+export function notImportedChips(counts: Record<string, number>, pasted = false): Array<{ key: string; label: string; count: number }> {
   const chips = NOT_IMPORTED_CLASSES
     .filter((k) => (counts[k] ?? 0) > 0)
-    .map((k) => ({ key: k, label: he.imports.reasons[k]!.chip, count: counts[k]! }));
+    .map((k) => ({ key: k, label: importText(pasted).reasons[k]!.chip, count: counts[k]! }));
   if (chips.length === 0) return [];
   return [{ key: ALL_NOT_IMPORTED, label: he.imports.allChip, count: chips.reduce((n, c) => n + c.count, 0) }, ...chips];
 }
@@ -295,7 +297,13 @@ export const notImportedCount = (batch: Pick<ImportBatch, 'rowCount' | 'counts'>
 export const reasonText = (cls: string, duplicateOfRow: number | null = null, pasted = false): string =>
   (cls === 'duplicate_in_file' && duplicateOfRow !== null
     ? fill(pasted ? he.imports.duplicateOfPaste : he.imports.duplicateOf, { k: duplicateOfRow })
-    : (he.imports.reasons[cls]?.text ?? he.imports.reasons['not_invitable']!.text));
+    : (importText(pasted).reasons[cls]?.text ?? he.imports.reasons['not_invitable']!.text));
+
+/** The `he.imports` strings for a batch: a pasted one swaps in the wording that never mentions a file. */
+type Widen<T> = { [K in keyof T]: T[K] extends string ? string : T[K] extends readonly string[] ? readonly string[] : T[K] };
+export const importText = (pasted: boolean): Widen<typeof he.imports> => (pasted
+  ? { ...he.imports, ...he.importsPaste, reasons: { ...he.imports.reasons, ...he.importsPaste.reasons } }
+  : he.imports);
 
 /** Pasted text is numbered as pasted (blank lines count), and it is not "the file". */
 export const isPasted = (source: string): boolean => source === 'paste_card' || source === 'chat_paste';
@@ -324,10 +332,10 @@ export function progressNumbers(batch: Pick<ImportBatch, 'rowCount' | 'counts' |
   };
 }
 
-export const haltCopy = (reason: ImportBatch['haltReason']): { title: string; body: string } => {
+export const haltCopy = (reason: ImportBatch['haltReason'], pasted = false): { title: string; body: string } => {
   if (reason === 'bounce') return { title: he.imports.haltedBounceTitle, body: he.imports.haltedBounceBody };
   if (reason === 'operator') return { title: he.imports.haltedOperatorTitle, body: he.imports.haltedOperatorBody };
-  return { title: he.imports.haltedObjectionTitle, body: he.imports.haltedObjectionBody };
+  return { title: he.imports.haltedObjectionTitle, body: importText(pasted).haltedObjectionBody };
 };
 
 export const ttlLabel = (hours: number): string =>

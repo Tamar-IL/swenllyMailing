@@ -48,13 +48,13 @@ export function ImportUploadScreen() {
     try {
       const batch = await defaultPost<ImportBatch>('/api/imports/paste', { text, source: 'paste_card' });
       if (batch.status === 'failed') {
-        setErrorText(batch.errorCode === 'too_many_rows' ? he.imports.pasteTooMany : describeFailureCode(batch.errorCode, baseCtx));
+        setErrorText(batch.errorCode === 'too_many_rows' ? he.imports.pasteTooMany : describeFailureCode(batch.errorCode, { ...baseCtx, pasted: true }));
         setPhase('error');
         return;
       }
       navigate(`/subscribers/import/${batch.id}`);
     } catch (err) {
-      setErrorText(err instanceof ApiError && (err.status === 413) ? he.imports.pasteTooMany : describeUploadError(err, baseCtx));
+      setErrorText(err instanceof ApiError && (err.status === 413) ? he.imports.pasteTooMany : describeUploadError(err, { ...baseCtx, pasted: true }));
       setPhase('error');
     }
   };

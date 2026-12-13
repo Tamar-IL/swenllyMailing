@@ -908,7 +908,7 @@
 
 @media (max-width:768px){
   .app-main{ padding:var(--sp-4); padding-block-end:var(--sp-20); }
-  .shell__body{ flex-direction:column; }
+  .shell__body{ flex-direction:column; align-items:stretch; }  /* else main shrink-wraps its widest child (the tab row, 397px) and overflows a 390px phone */
 
   /* Bottom tab bar: 6 items, icon + 11px label, safe-area inset. */
   .app-sidebar{

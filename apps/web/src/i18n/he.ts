@@ -1421,3 +1421,46 @@ export const imports = {
   manualClose: 'סגירה', // [new copy]
   manualBack: 'חזרה לעריכה', // [new copy]
 } as const;
+
+/**
+ * The same screens for a PASTED list (Critic 71 follow-up): where `imports` says "the file", these say "the list",
+ * because a pasted batch has no file. Keyed like `imports`; `importText(pasted)` merges them over it.
+ * The attestation tick keeps its meaning (the people on it agreed in writing); only the noun changes.
+ */
+export const importsPaste = {
+  step1: 'הרשימה התקבלה', // [new copy]
+  sampleHeader: 'דוגמה (מהרשימה)', // [new copy]
+  uploadedAt: 'הודבקה ב-{when} (שעון ישראל)', // [new copy]
+  deleteFile: 'מחיקת הרשימה', // [new copy]
+  deleteConfirmTitle: 'למחוק את הרשימה?', // [new copy]
+  rowsCaption: 'שורות מהרשימה', // [new copy]
+  allNotImportedOk: 'כל השורות ברשימה תקינות.', // [new copy]
+  everythingExcluded: 'כל השורות ברשימה לא ייובאו. עברו ללשונית "לא ייובאו" כדי לראות למה.', // [new copy]
+  noRowsToImport: 'אין כתובות לייבוא ברשימה הזו.', // [new copy]
+  groupsIntro: 'נמצאו {n} קבוצות ברשימה. מי שבקבוצה שלא סומנה יצטרף בלי קבוצה:', // [new copy]
+  groupsReserved: 'השם הזה שמור למערכת. הקבוצה תיווצר עם התוספת "(מהרשימה)".', // [new copy]
+  notInvitableFootnote: 'כתובות שהוסרו בעבר או שחזרו אף פעם לא מוזמנות מחדש — גם אם הן ברשימה. זה מגן עליכם.', // [new copy]
+  declare: 'האנשים ברשימה הזו הסכימו בכתב לקבל ממני מייל.', // [new copy]
+  whatHappensList: [
+    'כל אחד מ-{n} האנשים יקבל מייל הזמנה אחד, שמסביר מי הוסיף אותם ומבקש להשיב "כן" כדי להצטרף.',
+    'רק מי שישיב "כן" יצטרף לרשימה ויקבל דיוורים. מי שלא ישיב לא יקבל כלום. מי שישיב "לא ביקשתי" לא ייפנו אליו שוב.',
+    'ההזמנה נשלחת פעם אחת בלבד לכל כתובת.',
+    'ההצהרה נשמרת עם הרשימה והתאריך, ואפשר להציג אותה אם יידרש.',
+  ],
+  overCapacity: 'התוכנית שלכם מאפשרת עד {cap} נרשמים. ברשימה יש {n}. אפשר לעבור לתוכנית גדולה יותר.', // [new copy]
+  haltedObjectionBody: 'חלק גדול מהאנשים ברשימה השיבו שהם לא ביקשו להיות ברשימה, ולכן עצרנו את ייבוא הזה, כדי להגן עליהם ועליכם. ההזמנות שכבר נשלחו נשארות, ולא יישלחו עוד. מי שהשיב "לא ביקשתי" לא ייפנו אליו שוב. הצוות שלנו קיבל התראה. לפני כל ייבוא נוסף — ודאו שהאנשים ביקשו לקבל מכם מיילים.', // [new copy]
+  cancelledTitle: 'הרשימה נמחקה', // [new copy]
+  reasons: {
+    duplicate_in_file: { chip: 'כפולה ברשימה', text: 'מופיעה כבר ברשימה.' }, // [new copy]
+  } as Record<string, { chip: string; text: string }>,
+  uploadAgain: 'הדבקת רשימה אחרת', // [new copy]
+  // What a paste can hit while it is being sent or read (the file wording of the same keys is above).
+  uploadBrake: 'שלחתם הרבה רשימות בשעה האחרונה. אפשר לנסות שוב בעוד שעה.', // [new copy]
+  uploadFailed: 'שליחת הרשימה נכשלה באמצע. לא נשמר כלום.', // [new copy]
+  emptyFile: 'לא נמצאו כתובות ברשימה שהודבקה.', // [new copy]
+  noHeader: 'לא מצאנו ברשימה כתובות מייל. ודאו שהדבקתם כתובות, אחת בכל שורה.', // [new copy]
+  unreadable: 'לא הצלחנו לקרוא את הרשימה. נסו להדביק אותה שוב.', // [new copy]
+  tooManyColumns: 'יש ברשימה יותר מדי חלקים בכל שורה. הדביקו כתובת אחת בכל שורה.', // [new copy]
+  cellTooLong: 'יש ברשימה שורה ארוכה מדי. בדקו שהדבקתם רק כתובות.', // [new copy]
+  parseTimeout: 'קריאת הרשימה לקחה יותר מדי זמן ונעצרה. אפשר לפצל אותה לכמה רשימות.', // [new copy]
+} as const;

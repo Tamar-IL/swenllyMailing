@@ -19,7 +19,7 @@ import {
 import { api, ApiError, type GroupEntry, type ImportBatch, type ImportConfig, type ImportRow, type ImportRowsPage } from '../lib/api.ts';
 import {
   ALL_NOT_IMPORTED, DEFAULT_PENDING_TTL_DAYS, EMPTY_ATTESTATION, commitReady, defaultPost, describeFailureCode,
-  describeImportError, fill, heldText, importedCount, isPasted, inviteGraceMinutes,
+  describeImportError, fill, heldText, importedCount, importText, isPasted, inviteGraceMinutes,
   mappingFromRoles, notImportedChips, notImportedCount, phaseOf, pollMsFor, rolesFromMapping,
   submitReview, type Attestation, type HeldCause, type MappingError, type Role, type SubmitOutcome,
 } from '../lib/importFlow.ts';
@@ -69,8 +69,8 @@ export function ImportBatchScreen() {
   const ctx = { maxRows: cfg?.maxRows ?? 0, maxBytes: cfg?.maxBytes ?? 0, xlsxEnabled: cfg?.xlsxEnabled ?? false };
 
   switch (phaseOf(batch)) {
-    case 'processing': return <ProcessingView />;
-    case 'failed': return <FailedAgain code={batch.errorCode} ctx={ctx} />;
+    case 'processing': return <ProcessingView pasted={isPasted(batch.source)} />;
+    case 'failed': return <FailedAgain code={batch.errorCode} ctx={{ ...ctx, pasted: isPasted(batch.source) }} pasted={isPasted(batch.source)} />;
     case 'mapping': return <MappingStep key={`${batch.id}:${batch.encodingOverride}`} batch={batch} sample={sample} onBatch={applyBatch} />;
     case 'review': return <ReviewStep batch={batch} config={cfg ?? null} sample={sample} onBatch={applyBatch} onReload={query.refetch} onHeld={(cause, detail) => setHeld({ cause, detail })} />;
     case 'ready': return <ReadyStep batch={batch} held={held} onHeld={(cause, detail) => setHeld({ cause, detail })} onBatch={applyBatch} onReload={query.refetch} />;
@@ -82,13 +82,13 @@ export function ImportBatchScreen() {
         />
       );
     case 'expired': return <ExpiredView stagedTtlHours={cfg?.stagedTtlHours ?? null} />;
-    case 'cancelled': return <CancelledView />;
+    case 'cancelled': return <CancelledView pasted={isPasted(batch.source)} />;
   }
 }
 
-function FailedAgain({ code, ctx }: { code: string | null; ctx: { maxRows: number; maxBytes: number; xlsxEnabled: boolean } }) {
+function FailedAgain({ code, ctx, pasted }: { code: string | null; ctx: { maxRows: number; maxBytes: number; xlsxEnabled: boolean; pasted?: boolean }; pasted: boolean }) {
   const navigate = useNavigate();
-  return <FailedBatch message={describeFailureCode(code, ctx)} onAgain={() => navigate('/subscribers/import')} />;
+  return <FailedBatch pasted={pasted} message={describeFailureCode(code, ctx)} onAgain={() => navigate('/subscribers/import')} />;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -136,6 +136,7 @@ function MappingStep({ batch, sample, onBatch }: { batch: ImportBatch; sample: s
 
   return (
     <MappingTable
+      pasted={isPasted(batch.source)}
       headers={headers} roles={roles} autoDetected={!edited && !batch.mapping && Boolean(batch.suggestedMapping)}
       error={error}
       onRole={(i, role) => {
@@ -175,8 +176,10 @@ function ReviewStep({
   const me = useMe();
   const toast = useToast();
   const navigate = useNavigate();
+  const pasted = isPasted(batch.source);
+  const t = importText(pasted);
   const imported = importedCount(batch.counts);
-  const chips = notImportedChips(batch.counts);
+  const chips = notImportedChips(batch.counts, pasted);
   const [tab, setTab] = useState<RowsTabKey>(imported === 0 && chips.length > 0 ? 'notImported' : 'imported');
   const [cls, setCls] = useState<string>(chips[0]?.key ?? ALL_NOT_IMPORTED);
   const [page, setPage] = useState(1);
@@ -273,7 +276,7 @@ function ReviewStep({
     setDeleteError(null);
     try {
       await api(`/api/imports/${batch.id}`, { method: 'DELETE' });
-      toast(he.imports.cancelledTitle);
+      toast(t.cancelledTitle);
       navigate('/subscribers');
     } catch { setDeleteError(he.imports.deleteFailed); }
   };
@@ -284,18 +287,19 @@ function ReviewStep({
         <div className="screen-head__titles"><h1 className="import-title">{he.imports.reviewTitle}</h1></div>
         <div className="screen-head__actions">
           <Button variant="secondary" size="md" onClick={() => setRemap(true)}>{he.imports.changeMapping}</Button>
-          <Button variant="destructive" size="md" onClick={() => setConfirmDelete(true)}>{he.imports.deleteFile}</Button>
+          <Button variant="destructive" size="md" onClick={() => setConfirmDelete(true)}>{t.deleteFile}</Button>
         </div>
       </div>
       <p className="footnote">
         {batch.filename ? <><bdi className="fname">{batch.filename}</bdi>{' · '}</> : null}
-        {fill(he.imports.uploadedAt, { when: formatDateTime(batch.createdAt) })}
+        {fill(t.uploadedAt, { when: formatDateTime(batch.createdAt) })}
       </p>
 
       <ReviewSummary batch={batch} />
-      {imported === 0 ? <InfoStrip tone="warn"><p role="status">{he.imports.everythingExcluded}</p></InfoStrip> : null}
+      {imported === 0 ? <InfoStrip tone="warn"><p role="status">{t.everythingExcluded}</p></InfoStrip> : null}
 
       <RowsTabs
+        pasted={pasted}
         counts={batch.counts} rowCount={batch.rowCount} tab={tab} cls={activeClass}
         onTab={(t) => { setTab(t); setPage(1); if (t === 'notImported' && !cls) setCls(ALL_NOT_IMPORTED); }} onCls={(c) => { setCls(c); setPage(1); }}
       />
@@ -303,7 +307,7 @@ function ReviewStep({
         onClear={() => { setSearchText(''); setQ(''); setPage(1); }} />
       {rowError ? <p className="field__error" role="alert">{rowError}</p> : null}
       {tab === 'notImported' && notImportedCount(batch) === 0 ? (
-        <EmptyState positive title={he.imports.allNotImportedOk} />
+        <EmptyState positive title={t.allNotImportedOk} />
       ) : rows.loading && !rows.data ? <Loading label={he.imports.rowsLoading} />
         : rows.error ? (
           <ErrorState
@@ -312,10 +316,10 @@ function ReviewStep({
         )
           : rows.data && rows.data.rows.length === 0 && q ? <EmptyState title={he.imports.searchNone} />
             : rows.data ? <RowsTable rows={rows.data.rows} mode={tab} onToggle={(r) => void toggleRow(r)} busyRows={busyRows} pasted={isPasted(batch.source)} /> : null}
-      <Pager page={page} total={rows.data?.total ?? 0} onPage={setPage} />
-      {tab === 'notImported' && activeClass === 'not_invitable' ? <p className="footnote">{he.imports.notInvitableFootnote}</p> : null}
+      <Pager page={page} total={rows.data?.total ?? 0} onPage={setPage} pasted={pasted} />
+      {tab === 'notImported' && activeClass === 'not_invitable' ? <p className="footnote">{t.notInvitableFootnote}</p> : null}
 
-      {hasGroupColumn && groups.data ? <GroupsPanel groups={groups.data.groups} busy={groupBusy} error={groupError} onToggle={(v, on) => void toggleGroup(v, on)} /> : null}
+      {hasGroupColumn && groups.data ? <GroupsPanel pasted={pasted} groups={groups.data.groups} busy={groupBusy} error={groupError} onToggle={(v, on) => void toggleGroup(v, on)} /> : null}
 
       {changed ? (
         <InfoStrip tone="warn">
@@ -325,6 +329,7 @@ function ReviewStep({
       ) : null}
 
       <PermissionBlock
+        pasted={pasted}
         count={imported} held={held} attestation={attestation} onChange={setAttestation}
         busy={busy} failure={failure} onSubmit={() => void submit()} onCancel={() => navigate('/subscribers')}
         displayName={me.tenant.displayName} fullDeclaration={config?.attestationText ?? ''}
@@ -333,11 +338,11 @@ function ReviewStep({
       <JumpBar imported={imported} notImported={notImportedCount(batch)} target={blockRef} />
 
       <Modal
-        open={confirmDelete} title={he.imports.deleteConfirmTitle} onClose={() => setConfirmDelete(false)}
+        open={confirmDelete} title={t.deleteConfirmTitle} onClose={() => setConfirmDelete(false)}
         footer={(
           <>
             <Button variant="secondary" onClick={() => setConfirmDelete(false)}>{he.imports.cancel}</Button>
-            <Button variant="destructive" onClick={() => void remove()}>{he.imports.deleteFile}</Button>
+            <Button variant="destructive" onClick={() => void remove()}>{t.deleteFile}</Button>
           </>
         )}
       >
@@ -380,7 +385,7 @@ function ReadyStep({
     else { setFailure(outcome.message); onReload(); }
   }, [batch, onBatch, onHeld, onReload]);
 
-  const text = cause ? heldText(cause, detail, importedCount(batch.counts)) : he.imports.listSavedAwaitingCommit;
+  const text = cause ? heldText(cause, detail, importedCount(batch.counts), isPasted(batch.source)) : he.imports.listSavedAwaitingCommit;
   return (
     <HeldView
       batch={batch} text={text} canCommit={batch.commitEnabled && cause === null}

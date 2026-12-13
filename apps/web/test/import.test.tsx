@@ -22,7 +22,7 @@ import {
 import { ManualAddView, manualNotice, manualRefusalText } from '../src/components/manualAdd.tsx';
 import {
   EMPTY_ATTESTATION, addManual, attestationBlocker, attestationBody, attestationReason, commitReady,
-  describeFailureCode, describeImportError, describeUploadError, heldText, importButtonLabel,
+  describeFailureCode, describeImportError, importText, haltCopy, describeUploadError, heldText, importButtonLabel,
   mappingFromRoles, importedCount, notImportedChips, notImportedCount, phaseOf, pollMsFor, previewManual, progressNumbers, reasonText,
   rolesFromMapping, submitReview, type Attestation, type Post,
 } from '../src/lib/importFlow.ts';
@@ -850,5 +850,41 @@ describe('review controls wired to the server', () => {
     assert.equal((held.match(/>מחיקה</g) ?? []).length, 2, 'no delete while committing');
     assert.ok(textOf(render(<ImportBanners imports={[imports[1]!]} liveCommit onDelete={() => {}} />)).includes('אפשר להמשיך ולייבא'));
     assert.equal(render(<ImportBanners imports={[]} liveCommit onDelete={() => {}} />), '');
+  });
+});
+
+// Critic 71 follow-up: a pasted batch has no file, so the review wording must not say so.
+describe('paste wording', () => {
+  const FILE_WORD = /קובץ|קבצים|בקובץ|הקובץ|מקובץ/;
+  // Strings that only exist before a batch does (upload, its errors, tab names) or only for a real file (sheets, encoding).
+  const FILE_ONLY = new Set([
+    'title', 'openImport', 'uploadPick', 'uploadDropHint', 'limits', 'legacyExcel', 'tooLarge', 'tooManyRows',
+    'scanFailed', 'encrypted', 'xlsxLimit', 'tabFile', 'pasteTooMany', 'sheetNote', 'encodingChanged', 'encodingFailed', 'encodingFixed',
+    'encodingInexact', 'duplicateOf', 'manualUnavailable',
+  ]);
+  it('every import string that mentions a file either has a paste wording or is file-only', () => {
+    const flat = (v: unknown): string => (typeof v === 'string' ? v : v && typeof v === 'object' ? Object.values(v).map(flat).join(' ') : '');
+    const missing = Object.entries(importText(true))
+      .filter(([k, v]) => FILE_WORD.test(flat(v)) && !FILE_ONLY.has(k)).map(([k]) => k);
+    assert.deepEqual(missing, [], 'add these to importsPaste (or to FILE_ONLY if a paste can never see them)');
+    for (const [k, v] of Object.entries(he.importsPaste)) assert.ok(!FILE_WORD.test(flat(v)), `importsPaste.${k} mentions a file`);
+    for (const k of Object.keys(he.importsPaste)) assert.ok(k in he.imports, `${k} has no file counterpart`);
+  });
+
+  it('the merged text for a paste carries the list wording, a file keeps its own', () => {
+    assert.equal(importText(true).deleteFile, 'מחיקת הרשימה');
+    assert.equal(importText(false).deleteFile, he.imports.deleteFile);
+    assert.ok(!FILE_WORD.test(haltCopy('objection', true).body));
+    assert.ok(FILE_WORD.test(haltCopy('objection').body));
+    assert.ok(!FILE_WORD.test(heldText('capacity', { planLimit: 500 }, 197, true)));
+    assert.ok(FILE_WORD.test(heldText('capacity', { planLimit: 500 }, 197)));
+    const ctx = { maxRows: 10000, maxBytes: 1_000_000, xlsxEnabled: false, pasted: true };
+    for (const code of ['empty_file', 'no_header', 'parse_failed', 'too_many_columns', 'cell_too_long', 'parse_timeout', 'blob_missing', null]) {
+      assert.ok(!FILE_WORD.test(describeFailureCode(code, ctx)), String(code));
+    }
+    for (const err of [new ApiError(0, 'offline', 'x'), refusal(429, 'rate_limited'), refusal(400, 'bad'), refusal(500, 'boom')]) {
+      assert.ok(!FILE_WORD.test(describeUploadError(err, ctx)), String(err.status));
+    }
+    assert.ok(FILE_WORD.test(describeUploadError(refusal(429, 'rate_limited'), { ...ctx, pasted: false })));
   });
 });

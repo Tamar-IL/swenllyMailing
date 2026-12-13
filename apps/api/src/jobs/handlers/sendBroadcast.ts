@@ -109,7 +109,11 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
       }, countSendable);
       if (refusal) {
         await tx.query(
-          `UPDATE broadcasts SET status = 'paused', next_window_at = NULL WHERE tenant_id = $1 AND id = $2`, [tenantId, broadcast.id]);
+          // A cause the owner clears by reviewing again leaves the broadcast resumable (migration 0327), but only
+          // before the list is materialised; `owner_inactive` stays a plain pause.
+          `UPDATE broadcasts SET status = 'paused', next_window_at = NULL, paused_reason = $3
+            WHERE tenant_id = $1 AND id = $2`,
+          [tenantId, broadcast.id, refusal !== 'owner_inactive' && broadcast.materializedAt === null ? refusal : null]);
         await audit(tx, {
           tenantId, action: 'broadcast.send_refused', decision: 'denied', actorType: 'system', broadcastId: broadcast.id,
           at, detail: { reason: refusal, step: 'send_time' },

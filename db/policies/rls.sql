@@ -401,6 +401,8 @@ REVOKE INSERT, UPDATE, DELETE                ON billing_charges      FROM swenll
 GRANT SELECT                                 ON billing_plans        TO swenlly_app;
 GRANT SELECT                                 ON billing_accounts     TO swenlly_app;
 GRANT SELECT, INSERT                         ON billing_send_reservations TO swenlly_app;
+-- 0327: re-scheduling a job-paused broadcast re-sizes ITS reservation (and only these two columns).
+GRANT UPDATE (period_start, reserved)        ON billing_send_reservations TO swenlly_app;
 GRANT SELECT                                 ON billing_charges      TO swenlly_app;
 
 -- Dashboard read paths (AC-D1). security_invoker = true, so RLS still applies underneath.

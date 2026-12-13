@@ -167,7 +167,7 @@ export async function applyPatch(
 }
 
 /** Broadcast sends counted against the period starting at `periodStart` (see the file header). */
-export async function sendsUsedInPeriod(tx: Tx, tenantId: string, periodStart: Date): Promise<number> {
+export async function sendsUsedInPeriod(tx: Tx, tenantId: string, periodStart: Date, excludeBroadcastId: string | null = null): Promise<number> {
   const r = await tx.query<{ n: string }>(
     `SELECT coalesce(sum(
               CASE WHEN b.status IN ('sent','cancelled','failed') THEN (
@@ -181,8 +181,8 @@ export async function sendsUsedInPeriod(tx: Tx, tenantId: string, periodStart: D
               END), 0)::text AS n
        FROM billing_send_reservations r
        JOIN broadcasts b ON b.tenant_id = r.tenant_id AND b.id = r.broadcast_id
-      WHERE r.tenant_id = $1 AND r.period_start = $2`,
-    [tenantId, periodStart]);
+      WHERE r.tenant_id = $1 AND r.period_start = $2 AND ($3::uuid IS NULL OR r.broadcast_id <> $3)`,
+    [tenantId, periodStart, excludeBroadcastId]);
   return Number(r.rows[0]?.n ?? '0');
 }
 

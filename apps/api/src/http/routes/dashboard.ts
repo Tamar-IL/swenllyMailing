@@ -542,7 +542,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
           : null;
         const groupId = b.audienceKind === 'group' && !b.isSelfTest ? b.audienceGroupId : null;
         return {
-          id: b.id, status: b.status, contentVersion: b.contentVersion, contentDigest: b.contentDigest,
+          id: b.id, status: b.status, pausedReason: b.pausedReason, contentVersion: b.contentVersion, contentDigest: b.contentDigest,
           subject: b.subject, bodyText: b.bodyText, bodyHtml: b.bodyHtml,
           sendLockedAt: b.sendLockedAt?.toISOString() ?? null, fromTemplateId: b.fromTemplateId,
           audience: {

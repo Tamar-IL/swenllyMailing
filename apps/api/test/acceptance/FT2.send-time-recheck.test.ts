@@ -11,6 +11,7 @@ import { createTenant, createTestApp, type TestApp, type TestTenant } from '../h
 import { broadcastRecipients, configureSender, subscribeAndConfirm } from '../helpers/broadcast.ts';
 import { api, signIn, type Session } from '../helpers/dashboard.ts';
 import { manualClock, type ManualClock } from '../../src/lib/clock.ts';
+import { BILLING_ON, activate, insertPlan } from '../helpers/billing.ts';
 import { baseScenario } from '../../src/adapters/fakes/scenarios.ts';
 
 type Draft = { id: string; contentDigest: string };
@@ -156,6 +157,97 @@ describe('FT-2 P2-4: send-time re-check, membership digest, exhausted test sends
     });
   });
 
+  describe('resume: a job-paused broadcast is re-scheduled through the normal review', () => {
+    const review = (id: string) => api<{ status: string; pausedReason: string | null; contentDigest: string; audience: { choiceRequired: boolean } }>(t, s, 'GET', `/api/broadcasts/${id}/review`);
+    const reschedule = (id: string, contentDigest: string) => api<{ ok: boolean; reason?: string; error?: string }>(t, s, 'POST', `/api/broadcasts/${id}/schedule`, { contentDigest, immediate: true });
+    const pausedBy = async (d: Draft, mutate: () => Promise<unknown>) => {
+      assert.equal((await schedule(d)).body.ok, true);
+      await mutate();
+      await t.app.worker.drain();
+      assert.equal(await status(d.id), 'paused');
+    };
+
+    it('audience_changed: GET /review shows the reason, a fresh digest schedules it, the new member is mailed, the version is re-bound', async () => {
+      const g = await mkGroup('לחידוש', [a]);
+      const d = await mkDraft({ audienceKind: 'group', audienceGroupId: g.id });
+      await pausedBy(d, async () => {
+        const p = await api<Preview>(t, s, 'POST', `/api/groups/${g.id}/members/preview`, { add: [b], remove: [] });
+        await api(t, s, 'POST', `/api/groups/${g.id}/members`, { add: [b], remove: [], reviewDigest: p.body.reviewDigest });
+      });
+      const rv = await review(d.id);
+      assert.equal(rv.body.pausedReason, 'audience_changed');
+      assert.equal((await reschedule(d.id, d.contentDigest)).status, 409, 'the old digest is stale (membership moved)');
+      const r = await reschedule(d.id, rv.body.contentDigest);
+      assert.equal(r.body.ok, true, JSON.stringify(r.body));
+      await t.app.worker.drain();
+      assert.equal(await status(d.id), 'sent');
+      assert.deepEqual((await broadcastRecipients(t.db, shop.id, d.id)).map((x) => x.email).sort(), ['a@shop.example', 'b@shop.example']);
+      const bound = (await t.db.withTenant(shop.id, (tx) => tx.query<{ same: boolean }>(
+        `SELECT b.scheduled_membership_version = g.membership_version AS same FROM broadcasts b JOIN groups g ON g.id = b.audience_group_id WHERE b.id=$1`, [d.id]))).rows[0]!;
+      assert.equal(bound.same, true);
+      assert.equal((await review(d.id)).body.pausedReason, null);
+    });
+
+    it('audience_group_unusable: the owner picks another group on the paused broadcast (audience only), then schedules', async () => {
+      const g = await mkGroup('ייארכב', [a]);
+      const g2 = await mkGroup('חלופה', [b]);
+      const d = await mkDraft({ audienceKind: 'group', audienceGroupId: g.id });
+      await pausedBy(d, () => api(t, s, 'POST', `/api/groups/${g.id}/archive`));
+      assert.equal((await review(d.id)).body.pausedReason, 'audience_group_unusable');
+      assert.equal((await api(t, s, 'PATCH', `/api/broadcasts/${d.id}`, { subject: 'נושא אחר' })).status, 409, 'the text of a paused broadcast stays frozen');
+      const patched = await api<Draft>(t, s, 'PATCH', `/api/broadcasts/${d.id}`, { audienceKind: 'group', audienceGroupId: g2.id });
+      assert.equal(patched.status, 200, JSON.stringify(patched.body));
+      const rv = await review(d.id);
+      assert.equal((await reschedule(d.id, rv.body.contentDigest)).body.ok, true);
+      await t.app.worker.drain();
+      assert.deepEqual((await broadcastRecipients(t.db, shop.id, d.id)).map((x) => x.email), ['b@shop.example']);
+    });
+
+    it('audience_unchosen: refused until an audience is chosen, then it sends', async () => {
+      const other = await createTenant(t.db, 'other2');
+      await configureSender(t.db, other.id);
+      await subscribeAndConfirm(t, other, 'y@other2.example', 'y');
+      const so = await signIn(t, other);
+      const d = (await api<Draft>(t, so, 'POST', '/api/broadcasts', { subject: 'מבצע', bodyText: BODY })).body;
+      assert.equal((await api<{ ok: boolean }>(t, so, 'POST', `/api/broadcasts/${d.id}/schedule`, { contentDigest: d.contentDigest, immediate: true })).body.ok, true);
+      await api(t, so, 'POST', '/api/groups', { name: 'חדשה2' });
+      await t.app.worker.drain();
+      const rv = await api<{ pausedReason: string; contentDigest: string }>(t, so, 'GET', `/api/broadcasts/${d.id}/review`);
+      assert.equal(rv.body.pausedReason, 'audience_unchosen');
+      const again = await api<{ ok: boolean; reason: string }>(t, so, 'POST', `/api/broadcasts/${d.id}/schedule`, { contentDigest: rv.body.contentDigest, immediate: true });
+      assert.deepEqual([again.body.ok, again.body.reason], [false, 'audience_unchosen']);
+      const patched = await api<Draft>(t, so, 'PATCH', `/api/broadcasts/${d.id}`, { audienceKind: 'all' });
+      assert.equal(patched.status, 200);
+      const ok = await api<{ ok: boolean }>(t, so, 'POST', `/api/broadcasts/${d.id}/schedule`, { contentDigest: patched.body.contentDigest, immediate: true });
+      assert.equal(ok.body.ok, true);
+      await t.app.worker.drain();
+      const st = (await t.db.withTenant(other.id, (tx) => tx.query<{ s: string }>(`SELECT status::text AS s FROM broadcasts WHERE id=$1`, [d.id]))).rows[0]!.s;
+      assert.equal(st, 'sent');
+    });
+
+    it('owner_inactive stays a plain pause: no reason, not schedulable; cancel still works', async () => {
+      const d = await mkDraft({ audienceKind: 'all' });
+      await pausedBy(d, () => admin(`UPDATE users SET status='disabled' WHERE id IN (SELECT user_id FROM tenant_members WHERE tenant_id=$1)`, [shop.id]));
+      await admin(`UPDATE users SET status='active' WHERE id IN (SELECT user_id FROM tenant_members WHERE tenant_id=$1)`, [shop.id]);
+      const rv = await review(d.id);
+      assert.equal(rv.body.pausedReason, null);
+      assert.equal((await reschedule(d.id, rv.body.contentDigest)).status, 409);
+      assert.equal(await status(d.id), 'paused');
+      assert.equal((await api(t, s, 'POST', `/api/broadcasts/${d.id}/cancel`)).status, 200);
+      assert.equal(await status(d.id), 'cancelled');
+    });
+
+    it('the database: a reason is only legal on a paused row, and only an audience (never text) may change under it', async () => {
+      const d = await mkDraft({ audienceKind: 'all' });
+      await assert.rejects(admin(`UPDATE broadcasts SET paused_reason='audience_changed' WHERE id=$1`, [d.id]), /broadcasts_paused_reason_shape/);
+      assert.equal((await schedule(d)).body.ok, true);
+      await admin(`UPDATE broadcasts SET status='paused', paused_reason='audience_changed' WHERE id=$1`, [d.id]);
+      await assert.rejects(admin(`UPDATE broadcasts SET body_text = body_text || '!' WHERE id=$1`, [d.id]), /frozen/);
+      await admin(`UPDATE broadcasts SET status='paused', paused_reason=NULL WHERE id=$1`, [d.id]);
+      await assert.rejects(admin(`UPDATE broadcasts SET audience_kind=NULL WHERE id=$1`, [d.id]), /frozen/);
+    });
+  });
+
   describe('(c) an exhausted test send ends failed', () => {
     it('a provider that keeps failing: the test send is `failed` after the last attempt, never `queued`', async () => {
       const c2 = manualClock('2026-09-07T09:00:00.000Z');
@@ -183,5 +275,38 @@ describe('FT-2 P2-4: send-time re-check, membership digest, exhausted test sends
       assert.ok(got.body.testSend.failedAt);
       assert.equal(got.body.testSend.failureCode, 'retries_exhausted');
     });
+  });
+});
+
+describe('resume re-sizes the billing reservation', () => {
+  it('re-scheduling a job-paused broadcast replaces ITS reservation instead of counting it twice', async () => {
+    const clock = manualClock('2026-09-07T09:00:00.000Z');
+    const t = await createTestApp({ label: 'ft2resume', clock, env: { ...BILLING_ON } });
+    try {
+      const shop = await createTenant(t.db, 'shop');
+      await configureSender(t.db, shop.id);
+      const a = await subscribeAndConfirm(t, shop, 'a@shop.example', 'a');
+      const b = await subscribeAndConfirm(t, shop, 'b@shop.example', 'b');
+      const plan = await insertPlan(t, { periodBroadcastSends: 2, maxActiveSubscribers: 10 });
+      await activate(t, shop.id, plan.id, new Date('2026-09-01T00:00:00Z'), new Date('2026-10-01T00:00:00Z'));
+      const s = await signIn(t, shop);
+      const g = (await api<{ group: Group }>(t, s, 'POST', '/api/groups', { name: 'מכסה' })).body.group;
+      const add = async (ids: string[]) => {
+        const p = await api<Preview>(t, s, 'POST', `/api/groups/${g.id}/members/preview`, { add: ids, remove: [] });
+        await api(t, s, 'POST', `/api/groups/${g.id}/members`, { add: ids, remove: [], reviewDigest: p.body.reviewDigest });
+      };
+      await add([a]);
+      const d = (await api<Draft>(t, s, 'POST', '/api/broadcasts', { subject: 'מבצע', bodyText: BODY, audienceKind: 'group', audienceGroupId: g.id })).body;
+      assert.equal((await api<{ ok: boolean }>(t, s, 'POST', `/api/broadcasts/${d.id}/schedule`, { contentDigest: d.contentDigest, immediate: true })).body.ok, true);
+      await add([b]);
+      await t.app.worker.drain();
+      const rv = await api<{ pausedReason: string; contentDigest: string }>(t, s, 'GET', `/api/broadcasts/${d.id}/review`);
+      assert.equal(rv.body.pausedReason, 'audience_changed');
+      const r = await api<{ ok: boolean; reason?: string }>(t, s, 'POST', `/api/broadcasts/${d.id}/schedule`, { contentDigest: rv.body.contentDigest, immediate: true });
+      assert.equal(r.body.ok, true, `needs 2 of 2: ${JSON.stringify(r.body)}`);
+      const res = (await t.db.withTenant(shop.id, (tx) => tx.query<{ reserved: number; n: string }>(
+        `SELECT reserved, (SELECT count(*)::text FROM billing_send_reservations WHERE broadcast_id=$1) AS n FROM billing_send_reservations WHERE broadcast_id=$1`, [d.id]))).rows[0]!;
+      assert.deepEqual([res.reserved, res.n], [2, '1']);
+    } finally { await t.drop(); }
   });
 });

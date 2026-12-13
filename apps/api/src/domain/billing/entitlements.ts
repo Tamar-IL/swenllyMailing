@@ -80,7 +80,8 @@ export async function reserveBroadcastSends(
 
   // The reservation counts exactly the audience `materializeRecipients` will insert (doc 20 section 3.3).
   const needed = await countSendable(tx, input.tenantId, input.at, input.audienceGroupId ?? null);
-  const used = await sendsUsedInPeriod(tx, input.tenantId, account.currentPeriodStart);
+  // A re-schedule of the SAME broadcast replaces its reservation: its old one must not count against the new.
+  const used = await sendsUsedInPeriod(tx, input.tenantId, account.currentPeriodStart, input.broadcastId);
   const remaining = Math.max(0, account.plan.periodBroadcastSends - used);
   if (needed > remaining) {
     return {
@@ -91,7 +92,8 @@ export async function reserveBroadcastSends(
 
   await tx.query(
     `INSERT INTO billing_send_reservations (tenant_id, broadcast_id, period_start, reserved)
-     VALUES ($1, $2, $3, $4)`,
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (broadcast_id) DO UPDATE SET period_start = EXCLUDED.period_start, reserved = EXCLUDED.reserved`,
     [input.tenantId, input.broadcastId, account.currentPeriodStart, needed]);
   return { ok: true, reserved: needed, account };
 }

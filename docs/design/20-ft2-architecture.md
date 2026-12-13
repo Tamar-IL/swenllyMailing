@@ -172,7 +172,7 @@ The owner maps headers to `email` (required), `name` and `group` (both optional)
 **Data written per `new` row** (job `importCommit`, chunks of 500, each chunk one `withTenant` tx, idempotent by `INSERT … ON CONFLICT (tenant_id,email) DO NOTHING`; classes are recomputed inside each chunk's tx. If an inbound subscribe races the commit, the inbound row wins and the import row becomes `already_on_list`):
 - `subscribers`: `status PENDING, source 'import', import_batch_id, display_name, consent_mode 'double_opt_in'` **always, even on a single-opt-in tenant** (an owner's attestation is never the subscriber's own act). Manual add writes `source 'import'` too (it is a one-row import), so §2.9 covers it.
 - `consent_records`: `state pending, request_kind 'owner_attestation'`, `request_raw_text` = attestation text + basis + note + `import <id> row <n> sha256 <…>`, `request_from_address` = the owner's login address, `request_dmarc 'absent'` (true: there was no email), `request_inbound_message_id NULL`, `import_batch_id`, `attested_by_user_id`, `consent_basis`. The CHECKs that pin this row's shape are in §2.7.2 (M10).
-- `contact_attempts` tombstone: `(tenant_id, email_hmac, key_id, first_invited_at, source)`, written when the invite is **scheduled** (not when sent), so a re-import during a multi-day wave is already excluded. Kept 24 months. **Why:** AC-S5 purges unconfirmed PENDING rows after 7 days. Without a tombstone, a re-import would re-invite the same people every week.
+- `contact_attempts` tombstone: `(tenant_id, email_hmac, key_id, first_invited_at, source)`, written when the invite is **actually sent** (gate fix round, orchestrator decision), never at scheduling: an address a halted batch never mailed stays re-importable. A re-import during a multi-day wave is still excluded, because those people already exist as PENDING subscribers (`already_on_list`). Kept 24 months. **Why:** AC-S5 purges unconfirmed PENDING rows after 7 days. Without a tombstone, a re-import would re-invite the same people every week.
 - `group_members` for the import-time group assignment (§3.2; the schema ships in Phase 1a, M7).
 
 **HMAC keys (Minor 8):** `lib/contactHmac.ts` reads `CONTACT_HMAC_KEYS` (JSON `{keyId: base64key}`) and `CONTACT_HMAC_CURRENT_KEY_ID`. Writes use the current key and store `key_id`; lookups compute the HMAC under **every** live key. Removing a key from the set is the only way a tombstone stops matching, and the boot check refuses a key set that drops a `key_id` still present in `contact_attempts` or `import_invite_blocklist` younger than its retention. So rotation never silently re-enables re-invites.
@@ -190,7 +190,7 @@ The owner maps headers to `email` (required), `name` and `group` (both optional)
 | First wave of a tenant's **first** committed import | `min(100, ceil(10% of new rows))`, then a 24 h hold | `IMPORT_FIRST_WAVE_MAX` (100), `IMPORT_FIRST_WAVE_PCT` (10), `IMPORT_WAVE_HOLD_HOURS` (24) |
 | Later waves | paced by the daily cap, `run_after` spread across days | — |
 | Daily cap per tenant | **200** (arch; the advisor's 500 is looser, so the stricter value is kept), never above the tenant's `daily_send_budget` | `IMPORT_INVITES_PER_TENANT_PER_DAY` |
-| Halt: hard bounces | `> 3%` of invites sent in this import, evaluated once `invites_sent ≥ 30` | `IMPORT_BREAKER_BOUNCE_PCT` (3), `IMPORT_BREAKER_BOUNCE_MIN_SENT` (30) |
+| Halt: hard bounces | `> 3%` of invites sent in this import, evaluated once `invites_sent ≥ 30` **and at least 2 bounce events** (a floor of 2: 1 of 30 is 3.3% and must not halt, which the worked example below requires; the percentage alone contradicted it) | `IMPORT_BREAKER_BOUNCE_PCT` (3), `IMPORT_BREAKER_BOUNCE_MIN_SENT` (30) |
 | **Halt: objections (the single combined rule, N2)** | `objections = not_requested + declined + complaints`; halt when **`objections ≥ 3` AND `objections > 0.3%` of invites sent**, evaluated on every such event | `IMPORT_BREAKER_OBJECTION_MIN_EVENTS` (3), `IMPORT_BREAKER_OBJECTION_PCT` (0.3) |
 | Low-confirmation flag | `< 20%` of an import's invites confirmed 7 days after its last wave → tenant flagged for support review (operator alert, no halt) | `IMPORT_LOW_CONFIRM_FLAG_PCT` (20) |
 
@@ -204,14 +204,14 @@ The orchestrator chose this trade knowingly in N2; I record it here so it is not
 - 100 invites: 2 objections → no halt; 3 → halt.
 - 1,000 invites: 3 objections (exactly 0.3%) → no halt; 4 → halt.
 - 5,000 invites: 15 → no halt; 16 → halt.
-- 29 sent with 2 bounces → no evaluation; 30 sent with 1 bounce → no halt; 30 sent with 2 bounces (6.7%) → halt.
+- 29 sent with 2 bounces → no evaluation; 30 sent with 1 bounce → no halt (3.3%, held back by the 2-event floor, `BOUNCE_MIN_EVENTS` in `domain/import/breaker.ts`); 30 sent with 2 bounces (6.7%) → halt.
 - A released (quarantined) objection counts like any other (N4).
 
 `pending_expires_at` = that row's scheduled invite time + `PENDING_SUBSCRIBER_TTL_DAYS`, so a paced import does not purge rows before their invitation. **A halt** cancels the import's queued invite jobs (status `halted`, `halt_reason enum(bounce, objection, operator)`), notifies the owner ("הרשימה נראית ישנה; שאר האנשים לא קיבלו הזמנה") and alerts the operator through `domain/alerts`, riding the 0260 halt machinery. Rows not yet invited stay PENDING, uninvited, and are purged by AC-S5; their tombstones are **not** written (they were never contacted). **The invite job re-checks at send time**: flag still on, batch not halted, subscriber still PENDING, no suppression, not on the platform block list; any failure is a silent skip with an audit row.
 
 #### 2.7.1 Production with commit off (M2)
 
-`IMPORT_COMMIT_ENABLED` defaults `false` when `NODE_ENV=production` (`true` in dev/test) until counsel answers (O15/F-D). With it off:
+`IMPORT_COMMIT_ENABLED` defaults `false` everywhere except `NODE_ENV=test`, or `development` with no live provider (`true` there); a live deployment must set it explicitly or the boot is refused (AppSec M-1), until counsel answers (O15/F-D). Every invite also waits `IMPORT_INVITE_GRACE_MINUTES` (15) after the commit click: an undo window and time for an objection to land before the send-time re-check. With it off:
 - upload, parse, map, review and **save (`ready`)** all work; `commit` returns `409 commit_unavailable`;
 - the "send invitations" button is rendered disabled with its reason ("שליחת ההזמנות תיפתח אחרי אישור משפטי. הרשימה שמורה עד {ready_expires_at}"), copy owned by UX;
 - **manual add sits behind the same flag**, because it is a one-row import and also first contact (decided here; recorded in §11 A);

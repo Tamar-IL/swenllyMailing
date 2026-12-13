@@ -66,7 +66,12 @@ describe('AC-S2 / M3: two concurrent "כן" confirmations for the same subscribe
     // Exactly one of the two must have actually won the transition; the other must have taken the
     // no-op path. Without the fix, BOTH report 'activated' (the loser never checks the rowcount).
     const activated = outcomes.filter((o) => o.kind === 'activated');
-    const already = outcomes.filter((o) => o.kind === 'already_active');
+    // Three points at which the loser can detect the race, all correct: it read the pending record
+    // before the winner committed (lost the row lock -> `already_active`), it read the subscriber
+    // after the commit (`already_active`), or it read after the winner CONSUMED the confirm token
+    // (`unknown_token`, dropped and audited, no mail). The earlier version of this test accepted only
+    // the first two, so it failed whenever scheduling put the loser's first read after the commit.
+    const already = outcomes.filter((o) => o.kind === 'already_active' || o.kind === 'unknown_token');
     assert.equal(activated.length, 1, `expected exactly one winner, got: ${JSON.stringify(outcomes)}`);
     assert.equal(already.length, 1, `expected exactly one loser, got: ${JSON.stringify(outcomes)}`);
 
@@ -95,7 +100,7 @@ describe('AC-S2 / M3: two concurrent "כן" confirmations for the same subscribe
     // `subscriber.status === 'ACTIVE'` guard and is `already_active` instead — same `kind`, same
     // "no second welcome" guarantee, just a different point at which the race was detected. What
     // must NOT happen, and is what this asserts, is the loser going unrecorded.
-    const loserReasons = new Set(['lost_confirm_race', 'already_active']);
+    const loserReasons = new Set(['lost_confirm_race', 'already_active', 'confirm_token_not_found', 'no_pending_consent_record']);
     const loserRows = rows.filter((r) => typeof r.detail['reason'] === 'string' && loserReasons.has(r.detail['reason'] as string));
     assert.equal(loserRows.length, 1,
       `the loser's outcome must itself be recorded, not merely absent (saw reasons: ${rows.map((r) => r.detail['reason']).filter(Boolean).join(', ')})`);

@@ -1741,7 +1741,15 @@ export const pausedBroadcast = {
   // The API does not expose WHY a broadcast was paused at send time (audit only), so the copy is
   // true for every reason: the audience or the account was checked again and nothing went out.
   title: 'דיוור הושהה ולא נשלח', // [new copy]
-  body: 'בדקנו שוב את הנמענים והחשבון ברגע השליחה, ומשהו לא היה תקין: למשל לא נבחרו נמענים, הקבוצה נמחקה או הועברה לארכיון, אין בה נרשמים פעילים, או שהחשבון אינו פעיל. לא נשלח כלום. אפשר לבטל את הדיוור ולכתוב אותו מחדש.', // [new copy]
+  body: 'בדקנו שוב את הנמענים והחשבון ברגע השליחה, ומשהו לא היה תקין: למשל לא נבחרו נמענים, הקבוצה נמחקה או הועברה לארכיון, אין בה נרשמים פעילים, או שהחשבון אינו פעיל, או שחברי הקבוצה השתנו אחרי התזמון ולכן צריך לבדוק את הדיוור מחדש. לא נשלח כלום. אפשר לבטל את הדיוור ולכתוב אותו מחדש.', // [new copy]
+  // Per-reason sentences, for when the API exposes the reason (today it is audit-only: an API gap).
+  reasons: {
+    owner_inactive: 'החשבון אינו פעיל ברגע השליחה, ולכן לא נשלח כלום.', // [new copy]
+    audience_unchosen: 'לא נבחר למי לשלוח ברגע השליחה, ולכן לא נשלח כלום.', // [new copy]
+    audience_group_unusable: 'הקבוצה נמחקה, הועברה לארכיון או שלא נשמרה, ולכן לא נשלח כלום.', // [new copy]
+    audience_empty: 'אין בקבוצה נרשמים פעילים, ולכן לא נשלח כלום.', // [new copy]
+    audience_changed: 'חברי הקבוצה השתנו אחרי שתזמנתם, ולכן לא נשלח כלום. בדקו את הדיוור ושלחו אותו מחדש.', // [new copy]
+  } as Record<string, string>,
 } as const;
 
 export const composerFt2 = {

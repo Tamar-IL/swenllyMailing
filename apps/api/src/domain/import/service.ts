@@ -30,7 +30,7 @@ import { enqueueMail } from '../mail/send.ts';
 import { retainUntil } from '../consent/records.ts';
 import { loadAccount, subscriberHardCeiling } from '../billing/account.ts';
 import { SENDING_STATES } from '../billing/lifecycle.ts';
-import { decodeBytes } from './decode.ts';
+import { decodeBytes, normaliseText } from './decode.ts';
 import { ImportParseError, parseCsvIsolated } from './parseCsv.ts';
 import { parseXlsxIsolated } from './parseXlsx.ts';
 import { classifyBatch, mapRow, ownerCounts, type ClassifyDeps, type Mapping } from './classify.ts';
@@ -62,7 +62,7 @@ const classifyDeps = (d: ImportDeps): ClassifyDeps => ({
 export type BatchRow = {
   id: string; source: string; status: string; error_code: string | null; file_sha256: string | null;
   file_bytes: number | null; detected_encoding: string | null; row_count: number;
-  counts: Record<string, number>; mapping: (Mapping & { groupName?: string | null }) | null; headers: string[] | null;
+  counts: Record<string, number>; mapping: (Mapping & { groupName?: string | null; skipGroups?: string[] }) | null; headers: string[] | null;
   consent_basis: string | null; consent_note: string | null; review_digest: string | null;
   created_by_user_id: string | null; owner_ready_at: Date | null; ready_expires_at: Date | null;
   committed_at: Date | null; halted_at: Date | null; halt_reason: string | null;
@@ -70,12 +70,13 @@ export type BatchRow = {
   not_requested: number; declined: number; confirmed: number;
   rows_fingerprint: string | null; ready_reminder_at: Date | null; low_confirm_flagged_at: Date | null;
   staged_expires_at: Date; created_at: Date; rows_purged_at: Date | null; retain_until: Date | null;
+  original_filename: string | null; encoding_override: string | null; sheet_count: number | null; last_invite_due_at: Date | null;
 };
 const BATCH_COLS = `id, source::text, status::text, error_code::text, file_sha256, file_bytes, detected_encoding,
   row_count, counts, mapping, headers, consent_basis::text, consent_note, review_digest, created_by_user_id,
   owner_ready_at, ready_expires_at, committed_at, halted_at, halt_reason::text, invites_scheduled, invites_sent,
   bounces, complaints, not_requested, declined, confirmed, rows_fingerprint, ready_reminder_at, low_confirm_flagged_at,
-  staged_expires_at, created_at, rows_purged_at, retain_until`;
+  staged_expires_at, created_at, rows_purged_at, retain_until, original_filename, encoding_override, sheet_count, last_invite_due_at`;
 
 export async function loadBatch(tx: Tx, tenantId: string, id: string, forUpdate = false): Promise<BatchRow | null> {
   const r = await tx.query<BatchRow>(
@@ -87,13 +88,26 @@ export async function loadBatch(tx: Tx, tenantId: string, id: string, forUpdate 
 export function batchDigest(b: Pick<BatchRow, 'id' | 'mapping' | 'counts' | 'rows_fingerprint'>): string {
   return reviewDigest('import_ready', {
     batchId: b.id, mapping: b.mapping, counts: b.counts, rows: b.rows_fingerprint,
+    // The owner's unticked file groups ride in `mapping.skipGroups`, which the digest already binds.
     groupAssignment: b.mapping ? { column: b.mapping.group ?? null, single: b.mapping.groupName ?? null } : null,
   });
 }
 
+/**
+ * Doc 21 7.4 "צפי סיום השליחה": the due time of the last scheduled invite (written from the injected clock when
+ * the waves were laid out). Omitted (null) when nothing is left to send, the import is halted, or that time has
+ * already passed without every invite going out (the sender cannot say when).
+ */
+export function estimatedFinishAt(b: Pick<BatchRow, 'status' | 'invites_scheduled' | 'invites_sent' | 'last_invite_due_at'>, now: Date): string | null {
+  if (b.status !== 'committing' && b.status !== 'committed') return null;
+  if (b.invites_sent >= b.invites_scheduled || !b.last_invite_due_at || b.last_invite_due_at <= now) return null;
+  return b.last_invite_due_at.toISOString();
+}
+
 /** What the API exposes. R1: no suppressed/previously_invited/platform_blocked, only `not_invitable`. */
-export function batchView(b: BatchRow, deps: Pick<ImportDeps, 'cfg'>): Record<string, unknown> {
+export function batchView(b: BatchRow, deps: Pick<ImportDeps, 'cfg' | 'clock'>): Record<string, unknown> {
   return {
+    filename: b.original_filename, sheetCount: b.sheet_count, encodingOverride: b.encoding_override,
     id: b.id, source: b.source, status: b.status, errorCode: b.error_code, rowCount: b.row_count,
     detectedEncoding: b.detected_encoding, headers: b.headers, mapping: b.mapping, counts: b.counts,
     suggestedMapping: b.headers && !b.mapping ? suggestMapping(b.headers) : null,
@@ -103,7 +117,8 @@ export function batchView(b: BatchRow, deps: Pick<ImportDeps, 'cfg'>): Record<st
     haltedAt: b.halted_at, haltReason: b.halt_reason,
     progress: {
       invitesScheduled: b.invites_scheduled, invitesSent: b.invites_sent, confirmed: b.confirmed,
-      objections: b.not_requested + b.declined + b.complaints,
+      objections: b.not_requested + b.declined + b.complaints, bounces: b.bounces,
+      estimatedFinishAt: estimatedFinishAt(b, deps.clock.now()),
     },
     commitEnabled: deps.cfg.commitEnabled, createdAt: b.created_at,
   };
@@ -118,6 +133,12 @@ export function suggestMapping(headers: readonly string[]): Mapping | null {
   if (email < 0) return null;
   const name = find(NAME_HEADER, [email]); const group = find(GROUP_HEADER, [email, name]);
   return { email, name: name >= 0 ? name : null, group: group >= 0 ? group : null };
+}
+
+/** The owner's own file name for the review screen: no path, no controls or bidi marks, at most 255 characters. */
+export function safeFilename(raw: string | null): string | null {
+  if (raw === null) return null;
+  return cleanName(raw.split(/[\\/]/).pop() ?? '', 255);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -138,24 +159,25 @@ export async function createFromBytes(
   let verdict = input.source === 'file_csv' ? deps.scanner.scan(input.bytes, input.filename) : { ok: true as const, kind: 'csv' as const };
   // XLSX is its own flag (AppSec-gated separately) and its own, larger, size cap.
   if (verdict.ok && verdict.kind === 'xlsx' && !cfg.xlsxEnabled) verdict = { ok: false, code: 'unsupported_type' };
-  const limitBytes = verdict.ok && verdict.kind === 'xlsx' ? cfg.maxBytesXlsx : cfg.maxBytesCsv;
+  // A refused file (flag off, wrong type) is told why, not "too large"; the overall ceiling was checked above.
+  const limitBytes = !verdict.ok ? Infinity : verdict.kind === 'xlsx' ? cfg.maxBytesXlsx : cfg.maxBytesCsv;
   if (input.bytes.length > limitBytes) throw new ImportError(413, 'file_too_large', 'file_too_large', { maxBytes: limitBytes });
   const source = verdict.ok && verdict.kind === 'xlsx' ? 'file_xlsx' : input.source;
   const stagedExpires = addMs(now, cfg.stagedTtlHours * HOUR);
   if (!verdict.ok) {
     const r = await tx.query<{ id: string }>(
-      `INSERT INTO import_batches (tenant_id, source, status, error_code, file_bytes, created_by_user_id, created_at, staged_expires_at)
-       VALUES ($1,$2::import_source,'failed',$3::import_error_code,$4,$5,$6,$7) RETURNING id`,
-      [input.tenantId, input.source, verdict.code, input.bytes.length, input.userId, now, stagedExpires]);
+      `INSERT INTO import_batches (tenant_id, source, status, error_code, file_bytes, created_by_user_id, created_at, staged_expires_at, original_filename)
+       VALUES ($1,$2::import_source,'failed',$3::import_error_code,$4,$5,$6,$7,$8) RETURNING id`,
+      [input.tenantId, input.source, verdict.code, input.bytes.length, input.userId, now, stagedExpires, safeFilename(input.filename)]);
     await audit(tx, { tenantId: input.tenantId, action: 'import.parse_failed', decision: 'denied', actorType: 'user',
       actorUserId: input.userId, subjectType: 'import_batch', subjectId: r.rows[0]!.id, detail: { code: verdict.code } });
     return (await loadBatch(tx, input.tenantId, r.rows[0]!.id))!;
   }
   const sha256 = createHash('sha256').update(input.bytes).digest('hex');
   const r = await tx.query<{ id: string }>(
-    `INSERT INTO import_batches (tenant_id, source, status, file_sha256, file_bytes, created_by_user_id, created_at, staged_expires_at)
-     VALUES ($1,$2::import_source,'uploaded',$3,$4,$5,$6,$7) RETURNING id`,
-    [input.tenantId, source, sha256, input.bytes.length, input.userId, now, stagedExpires]);
+    `INSERT INTO import_batches (tenant_id, source, status, file_sha256, file_bytes, created_by_user_id, created_at, staged_expires_at, original_filename)
+     VALUES ($1,$2::import_source,'uploaded',$3,$4,$5,$6,$7,$8) RETURNING id`,
+    [input.tenantId, source, sha256, input.bytes.length, input.userId, now, stagedExpires, safeFilename(input.filename)]);
   const id = r.rows[0]!.id;
   // Scoped to tenant and batch: this copy is ours alone and ours alone to delete (AppSec H-1).
   const ref = await deps.blobStore.put(input.bytes, { scope: `${input.tenantId}/${id}` });
@@ -538,7 +560,8 @@ async function commitChunk(
     const h = hmacCurrent(deps.cfg.contactHmac, r.email);
     // The tombstone (contact_attempts) is written when the invite is actually SENT, not here: an address
     // a halted batch never mailed must stay re-importable.
-    const groupName = mapping?.groupName ? mapping.groupName : r.group_value ? resolveGroupName(r.group_value, deps.cfg.groupReservedWords) : null;
+    const skipped = r.group_value !== null && (mapping?.skipGroups ?? []).includes(r.group_value);
+    const groupName = mapping?.groupName ? mapping.groupName : r.group_value && !skipped ? resolveGroupName(r.group_value, deps.cfg.groupReservedWords) : null;
     if (groupName) {
       let gid = groupCache.get(groupName);
       if (!gid) { gid = await ensureGroup(tx, p.tenantId, groupName, mapping?.groupName ? 'owner_typed' : 'import_value', now); groupCache.set(groupName, gid); }
@@ -566,21 +589,169 @@ export async function cancelBatch(tx: Tx, deps: ImportDeps, tenantId: string, us
   if (!b) throw new ImportError(404, 'not_found');
   if (!['uploaded', 'failed', 'staged', 'mapped', 'ready'].includes(b.status)) throw new ImportError(409, 'wrong_state', 'wrong_state', { status: b.status });
   await tx.query(`DELETE FROM import_rows WHERE tenant_id = $1 AND batch_id = $2`, [tenantId, batchId]);
-  await tx.query(`UPDATE import_batches SET status = 'cancelled', rows_purged_at = $3 WHERE tenant_id = $1 AND id = $2`, [tenantId, batchId, deps.clock.now()]);
+  await tx.query(`UPDATE import_batches SET status = 'cancelled', rows_purged_at = $3, original_filename = NULL WHERE tenant_id = $1 AND id = $2`, [tenantId, batchId, deps.clock.now()]);
   await audit(tx, { tenantId, action: 'import.cancelled', decision: 'accepted', actorType: 'user', actorUserId: userId, subjectType: 'import_batch', subjectId: batchId });
   return (await loadBatch(tx, tenantId, batchId))!;
 }
 
-/** R1: the rows API. The three non-invitable classes are ONE class and never named. No raw cells. */
+export type RowView = { rowNo: number; email: string | null; name: string | null; group: string | null; class: string; excluded: boolean; duplicateOfRow: number | null };
+export type RowsPage = { rows: RowView[]; page: number; pageSize: number; total: number };
+
+const SHOWN = `CASE WHEN class IN ('suppressed','previously_invited','platform_blocked') THEN 'not_invitable' WHEN class = 'owner_excluded' THEN 'new' ELSE class::text END`;
+const likeEscape = (q: string): string => q.replace(/[\\%_]/g, (c) => `\\${c}`);
+
+/**
+ * R1: the rows API. The three non-invitable classes are ONE class and never named. No raw cells.
+ * Filters: `new` is the tab "ייובאו" (rows to import AND rows the owner took out, flagged `excluded`, so they can be
+ * put back); `not_imported` is every other class together (the tab "לא ייובאו", "all" chip); any other value is
+ * that one shown class. `q` searches the address and the name (this batch only, wildcards escaped, <= 100 chars).
+ */
 export async function listRows(
-  tx: Tx, tenantId: string, batchId: string, cls: string | null, page: number, pageSize = 50,
-): Promise<{ rows: Array<{ rowNo: number; email: string | null; name: string | null; group: string | null; class: string }>; page: number; pageSize: number }> {
-  const shown = `CASE WHEN class IN ('suppressed','previously_invited','platform_blocked') THEN 'not_invitable' ELSE class::text END`;
-  const r = await tx.query<{ row_no: number; email: string | null; display_name: string | null; group_value: string | null; shown: string }>(
-    `SELECT row_no, email::text AS email, display_name, group_value, ${shown} AS shown FROM import_rows
-      WHERE tenant_id = $1 AND batch_id = $2 AND ($3::text IS NULL OR ${shown} = $3::text)
-      ORDER BY row_no LIMIT $4 OFFSET $5`, [tenantId, batchId, cls, pageSize, (Math.max(1, page) - 1) * pageSize]);
-  return { rows: r.rows.map((x) => ({ rowNo: x.row_no, email: x.email, name: x.display_name, group: x.group_value, class: x.shown })), page, pageSize };
+  tx: Tx, tenantId: string, batchId: string, cls: string | null, page: number, pageSize = 50, q: string | null = null,
+): Promise<RowsPage> {
+  const term = q === null ? '' : q.trim().normalize('NFC');
+  if (term.length > 100) throw new ImportError(400, 'invalid_query');
+  const where = `tenant_id = $1 AND batch_id = $2
+      AND ($3::text IS NULL OR ($3::text = 'not_imported' AND class NOT IN ('new','owner_excluded')) OR ($3::text <> 'not_imported' AND ${SHOWN} = $3::text))
+      AND ($4::text = '' OR email::text ILIKE '%' || $4 || '%' ESCAPE '\\' OR display_name ILIKE '%' || $4 || '%' ESCAPE '\\')`;
+  const args = [tenantId, batchId, cls, likeEscape(term)];
+  const total = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM import_rows WHERE ${where}`, args);
+  const r = await tx.query<{ row_no: number; email: string | null; display_name: string | null; group_value: string | null; shown: string; owner_excluded: boolean; dup_of_row: number | null }>(
+    `SELECT row_no, email::text AS email, display_name, group_value, ${SHOWN} AS shown, owner_excluded, dup_of_row FROM import_rows
+      WHERE ${where} ORDER BY row_no LIMIT $5 OFFSET $6`, [...args, pageSize, (Math.max(1, page) - 1) * pageSize]);
+  return {
+    rows: r.rows.map((x) => ({ rowNo: x.row_no, email: x.email, name: x.display_name, group: x.group_value, class: x.shown,
+      excluded: x.shown === 'new' && x.owner_excluded, duplicateOfRow: x.shown === 'duplicate_in_file' ? x.dup_of_row : null })),
+    page, pageSize, total: Number(total.rows[0]?.n ?? '0'),
+  };
+}
+
+/** Doc 21 7.2: "first 3 rows" under each column, app UI data for the owner only (never sent anywhere else). */
+export async function sampleCells(tx: Tx, tenantId: string, batchId: string, n = 3): Promise<string[][]> {
+  const r = await tx.query<{ raw: string[] }>(
+    `SELECT raw FROM import_rows WHERE tenant_id = $1 AND batch_id = $2 ORDER BY row_no LIMIT $3`, [tenantId, batchId, n]);
+  return r.rows.map((x) => x.raw.map((c) => (c.length > 80 ? `${c.slice(0, 80)}…` : c)));
+}
+
+/** The batch view the owner's own screens read: adds the mapping-step sample while the rows are still staged. */
+export async function batchViewFull(tx: Tx, deps: ImportDeps, tenantId: string, b: BatchRow): Promise<Record<string, unknown>> {
+  const sample = b.status === 'staged' || b.status === 'mapped' ? await sampleCells(tx, tenantId, b.id) : [];
+  return { ...batchView(b, deps), sample };
+}
+
+/** GET /api/imports: the owner's open lists, newest first (Subscribers banner: "a list is waiting"). */
+export async function listOpenBatches(tx: Tx, deps: ImportDeps, tenantId: string): Promise<Record<string, unknown>[]> {
+  const r = await tx.query<BatchRow>(
+    `SELECT ${BATCH_COLS} FROM import_batches WHERE tenant_id = $1 AND source::text <> 'manual_one'
+        AND status IN ('uploaded','parsing','staged','mapped','ready','committing') ORDER BY created_at DESC, id LIMIT 20`, [tenantId]);
+  return r.rows.map((b) => batchView(b, deps));
+}
+
+// ---------------------------------------------------------------------------------------------
+// review controls (doc 21 7.3): exclude a row, untick a file group, fix the encoding
+// ---------------------------------------------------------------------------------------------
+export async function setRowExcluded(
+  tx: Tx, deps: ImportDeps, input: { tenantId: string; userId: string; batchId: string; rowNo: unknown; excluded: unknown; ownerEmail: string },
+): Promise<BatchRow> {
+  const b = await loadBatch(tx, input.tenantId, input.batchId, true);
+  if (!b) throw new ImportError(404, 'not_found');
+  if (!Number.isInteger(input.rowNo) || (input.rowNo as number) < 1 || typeof input.excluded !== 'boolean') throw new ImportError(400, 'invalid_request');
+  if (b.status !== 'mapped') throw new ImportError(409, 'wrong_state', 'wrong_state', { status: b.status });
+  const row = await tx.query<{ class: string }>(`SELECT class::text FROM import_rows WHERE tenant_id = $1 AND batch_id = $2 AND row_no = $3 FOR UPDATE`,
+    [input.tenantId, input.batchId, input.rowNo]);
+  if (!row.rows[0]) throw new ImportError(404, 'row_not_found');
+  // Only a row that would be imported can be taken out (and put back); excluding an already-refused row means nothing.
+  if (row.rows[0].class !== 'new' && row.rows[0].class !== 'owner_excluded') throw new ImportError(409, 'not_excludable', 'not_excludable', { class: neutralClass(row.rows[0].class) });
+  await tx.query(`UPDATE import_rows SET owner_excluded = $4 WHERE tenant_id = $1 AND batch_id = $2 AND row_no = $3`, [input.tenantId, input.batchId, input.rowNo, input.excluded]);
+  const after = await recount(tx, deps, input.tenantId, b, input.ownerEmail);     // counts, fingerprint and so the digest follow
+  await audit(tx, { tenantId: input.tenantId, action: input.excluded ? 'import.row_excluded' : 'import.row_restored', decision: 'accepted', actorType: 'user',
+    actorUserId: input.userId, subjectType: 'import_batch', subjectId: input.batchId, detail: { rowNo: input.rowNo } });
+  return after;
+}
+
+export type GroupPanelEntry = { value: string; count: number; reserved: boolean; existing: boolean; skipped: boolean };
+
+/** The groups panel: the distinct group cells of the rows that WILL be imported, with the owner's unticks. */
+export async function groupPanel(tx: Tx, deps: ImportDeps, tenantId: string, batchId: string): Promise<GroupPanelEntry[]> {
+  const b = await loadBatch(tx, tenantId, batchId);
+  if (!b) throw new ImportError(404, 'not_found');
+  if (!b.mapping || b.mapping.group === null || b.mapping.group === undefined) return [];
+  const g = await tx.query<{ value: string; n: string }>(
+    `SELECT group_value AS value, count(*)::text AS n FROM import_rows
+      WHERE tenant_id = $1 AND batch_id = $2 AND class = 'new' AND group_value IS NOT NULL GROUP BY group_value ORDER BY count(*) DESC, group_value LIMIT 200`, [tenantId, batchId]);
+  const names = g.rows.map((x) => resolveGroupName(x.value, deps.cfg.groupReservedWords));
+  const ex = names.length === 0 ? new Set<string>() : new Set((await tx.query<{ name: string }>(`SELECT name FROM groups WHERE tenant_id = $1 AND name = ANY($2::text[])`, [tenantId, names])).rows.map((x) => x.name));
+  const skip = new Set(b.mapping.skipGroups ?? []);
+  return g.rows.map((x, i) => ({ value: x.value, count: Number(x.n), reserved: names[i] !== x.value.slice(0, 40), existing: ex.has(names[i]!), skipped: skip.has(x.value) }));
+}
+
+export async function setSkippedGroups(
+  tx: Tx, deps: ImportDeps, input: { tenantId: string; userId: string; batchId: string; skip: unknown },
+): Promise<BatchRow> {
+  const b = await loadBatch(tx, input.tenantId, input.batchId, true);
+  if (!b) throw new ImportError(404, 'not_found');
+  if (!Array.isArray(input.skip) || input.skip.length > 200 || !input.skip.every((v) => typeof v === 'string' && v.length > 0 && v.length <= 40)) throw new ImportError(400, 'invalid_groups');
+  if (b.status !== 'mapped' || !b.mapping) throw new ImportError(409, 'wrong_state', 'wrong_state', { status: b.status });
+  const known = new Set((await groupPanel(tx, deps, input.tenantId, input.batchId)).map((x) => x.value));
+  const skip = [...new Set(input.skip as string[])].sort();
+  if (!skip.every((v) => known.has(v))) throw new ImportError(400, 'invalid_groups');
+  const { skipGroups: _old, ...rest } = b.mapping; void _old;
+  const mapping = skip.length === 0 ? rest : { ...rest, skipGroups: skip };
+  await tx.query(`UPDATE import_batches SET mapping = $3::jsonb WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.batchId, JSON.stringify(mapping)]);
+  await audit(tx, { tenantId: input.tenantId, action: 'import.groups_set', decision: 'accepted', actorType: 'user', actorUserId: input.userId,
+    subjectType: 'import_batch', subjectId: input.batchId, detail: { skipped: skip.length } });
+  return (await loadBatch(tx, input.tenantId, input.batchId))!;
+}
+
+// The file is deleted right after the parse, so the override re-reads the STORED cells: each cell is turned back
+// into the bytes it was decoded from (under the detected encoding) and decoded again under the owner's choice.
+const CP1255_ENCODE: Map<string, number> = (() => {
+  const dec = new TextDecoder('windows-1255'); const m = new Map<string, number>();
+  for (let i = 0; i < 256; i++) { const ch = dec.decode(Uint8Array.of(i)); if (ch !== '\uFFFD' && !m.has(ch)) m.set(ch, i); }
+  return m;
+})();
+const cp1255Bytes = (s: string): Uint8Array => {
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) { const b = CP1255_ENCODE.get(s[i]!); if (b === undefined) throw new ImportError(409, 'encoding_unavailable'); out[i] = b; }
+  return out;
+};
+export const ENCODINGS = ['utf-8', 'windows-1255'] as const;
+
+export function redecode(cell: string, from: string, to: string): string {
+  const bytes = from === 'utf-8' ? new TextEncoder().encode(cell) : cp1255Bytes(cell);
+  try { return normaliseText(to === 'utf-8' ? new TextDecoder('utf-8', { fatal: true }).decode(bytes) : new TextDecoder('windows-1255').decode(bytes)); }
+  catch (err) { if (err instanceof ImportError) throw err; throw new ImportError(409, 'encoding_invalid'); }
+}
+
+export async function overrideEncoding(
+  tx: Tx, deps: ImportDeps, input: { tenantId: string; userId: string; batchId: string; encoding: unknown },
+): Promise<BatchRow> {
+  const b = await loadBatch(tx, input.tenantId, input.batchId, true);
+  if (!b) throw new ImportError(404, 'not_found');
+  if (typeof input.encoding !== 'string' || !(ENCODINGS as readonly string[]).includes(input.encoding)) throw new ImportError(400, 'invalid_encoding');
+  const to = input.encoding;
+  if (b.status !== 'staged' && b.status !== 'mapped') throw new ImportError(409, 'wrong_state', 'wrong_state', { status: b.status });
+  const from = b.detected_encoding;
+  if (b.source !== 'file_csv' || (from !== 'utf-8' && from !== 'windows-1255')) throw new ImportError(409, 'encoding_fixed');
+  if (from === to) return b;
+  const headers = (b.headers ?? []).map((h) => redecode(h, from, to).trim());
+  let after = 0;
+  for (;;) {
+    const page = await tx.query<{ row_no: number; raw: string[] }>(
+      `SELECT row_no, raw FROM import_rows WHERE tenant_id = $1 AND batch_id = $2 AND row_no > $3 ORDER BY row_no LIMIT 1000`, [input.tenantId, input.batchId, after]);
+    if (page.rows.length === 0) break;
+    after = page.rows[page.rows.length - 1]!.row_no;
+    const fixed = page.rows.map((r) => JSON.stringify(r.raw.map((c) => redecode(c, from, to))));
+    await tx.query(`UPDATE import_rows r SET raw = u.raw::jsonb FROM unnest($3::int[], $4::text[]) AS u(row_no, raw) WHERE r.tenant_id = $1 AND r.batch_id = $2 AND r.row_no = u.row_no`,
+      [input.tenantId, input.batchId, page.rows.map((r) => r.row_no), fixed]);
+  }
+  // Everything derived from the old reading is dropped: the owner maps again on the corrected text.
+  await tx.query(`UPDATE import_rows SET email = NULL, display_name = NULL, group_value = NULL, class = 'unclassified', dup_of_row = NULL WHERE tenant_id = $1 AND batch_id = $2`, [input.tenantId, input.batchId]);
+  await tx.query(`UPDATE import_batches SET status = 'staged', headers = $3::jsonb, detected_encoding = $4, encoding_override = $4, mapping = NULL, counts = '{}'::jsonb, rows_fingerprint = NULL, review_digest = NULL
+                   WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.batchId, JSON.stringify(headers), to]);
+  await audit(tx, { tenantId: input.tenantId, action: 'import.encoding_overridden', decision: 'accepted', actorType: 'user', actorUserId: input.userId,
+    subjectType: 'import_batch', subjectId: input.batchId, detail: { from, to } });
+  return (await loadBatch(tx, input.tenantId, input.batchId))!;
 }
 
 export async function purgeImportsAllTenants(db: Db, deps: ImportDeps): Promise<{ stagedExpired: number; readyExpired: number; committedPurged: number; deleted: number; tombstones: number }> {
@@ -591,11 +762,11 @@ export async function purgeImportsAllTenants(db: Db, deps: ImportDeps): Promise<
     const out = await db.withTenant(tenantId, async (tx) => {
       const del = async (ids: string[]) => { if (ids.length) await tx.query(`DELETE FROM import_rows WHERE tenant_id = $1 AND batch_id = ANY($2::uuid[])`, [tenantId, ids]); };
       const staged = (await tx.query<{ id: string }>(
-        `UPDATE import_batches SET status = 'expired', rows_purged_at = $2, mapping = NULL
+        `UPDATE import_batches SET status = 'expired', rows_purged_at = $2, mapping = NULL, original_filename = NULL
           WHERE tenant_id = $1 AND status IN ('uploaded','parsing','failed','staged','mapped') AND staged_expires_at <= $2 RETURNING id`, [tenantId, now])).rows.map((r) => r.id);
       await del(staged);
       const ready = (await tx.query<{ id: string }>(
-        `UPDATE import_batches SET status = 'expired', rows_purged_at = $2, consent_note = NULL, mapping = NULL
+        `UPDATE import_batches SET status = 'expired', rows_purged_at = $2, consent_note = NULL, mapping = NULL, original_filename = NULL
           WHERE tenant_id = $1 AND status = 'ready' AND ready_expires_at <= $2 RETURNING id`, [tenantId, now])).rows.map((r) => r.id);
       await del(ready);
       const committed = (await tx.query<{ id: string }>(

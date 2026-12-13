@@ -130,6 +130,11 @@ export type DashboardRoute = {
   /** Per-route request size cap in bytes; Fastify answers 413 from Content-Length before buffering. */
   bodyLimit?: (deps: DashboardDeps) => number;
   /**
+   * A tighter cap chosen per request from the (untrusted) query, answered 413 from Content-Length before the body
+   * is buffered. A client can only LOWER its own limit this way; the real check stays where the bytes are classified.
+   */
+  earlyBodyLimit?: (deps: DashboardDeps, query: Record<string, string | string[] | undefined>) => number;
+  /**
    * AC-D2's "the SAME routes answer for the caller's own id" smoke test expects 200. A route that
    * needs a real body (a mapping, an attestation) cannot answer 200 to an empty one, so it names the
    * body to send and the status that proves the handler was REACHED and rejected on its merits.
@@ -200,6 +205,14 @@ export function registerRoutes(app: AppServer, deps: DashboardDeps, routes: read
       method: route.method,
       url: route.url,
       ...('bodyLimit' in route && route.bodyLimit ? { bodyLimit: route.bodyLimit(deps) } : {}),
+      ...('earlyBodyLimit' in route && route.earlyBodyLimit ? {
+        onRequest: async (request: FastifyRequest, reply: FastifyReply) => {
+          const limit = route.earlyBodyLimit!(deps, (request.query ?? {}) as Record<string, string | string[] | undefined>);
+          const declared = Number(request.headers['content-length']);
+          if (Number.isFinite(declared) && declared > limit) return reply.code(413).send({ error: 'file_too_large', message: 'file_too_large', maxBytes: limit });
+          return undefined;
+        },
+      } : {}),
       handler: async (request: FastifyRequest, reply: FastifyReply) => {
         const now = deps.clock.now();
         try {

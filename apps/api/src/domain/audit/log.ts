@@ -46,6 +46,7 @@ export type AuditAction =
   | 'import.committed' | 'import.invite_scheduled' | 'import.invite_skipped'
   | 'import.confirmed' | 'import.not_requested' | 'import.declined' | 'import.reply_ignored'
   | 'import.halted' | 'import.expired' | 'import.cancelled' | 'import.low_confirmation' | 'import.manual_previewed'
+  | 'import.row_excluded' | 'import.row_restored' | 'import.groups_set' | 'import.encoding_overridden'
   | 'import.manual_added'
   | 'mail.refused_imported_pending'
   | 'consent.recorded'

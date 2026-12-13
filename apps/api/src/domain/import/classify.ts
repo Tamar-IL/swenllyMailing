@@ -17,7 +17,7 @@ import { isPlatformDomainAddress } from '../subscribe/subscribe.ts';
 import { cleanName, normaliseEmail } from './normalise.ts';
 
 export type RowClass =
-  | 'new' | 'invalid_syntax' | 'role_address' | 'platform_domain' | 'owner_address' | 'duplicate_in_file'
+  | 'new' | 'owner_excluded' | 'invalid_syntax' | 'role_address' | 'platform_domain' | 'owner_address' | 'duplicate_in_file'
   | 'already_on_list' | 'suppressed' | 'previously_invited' | 'platform_blocked';
 
 export type Mapping = { email: number; name?: number | null; group?: number | null; groupName?: string | null };
@@ -37,7 +37,7 @@ export function isRoleAddress(email: string, roleLocalParts: readonly string[]):
 export function ownerCounts(raw: Record<string, number>): Record<string, number> {
   const out: Record<string, number> = {};
   for (const [k, v] of Object.entries(raw)) {
-    const key = k === 'suppressed' || k === 'previously_invited' || k === 'platform_blocked' ? 'not_invitable' : k;
+    const key = k === 'suppressed' || k === 'previously_invited' || k === 'platform_blocked' ? 'not_invitable' : k === 'owner_excluded' ? 'excluded' : k;
     out[key] = (out[key] ?? 0) + v;
   }
   return out;
@@ -48,12 +48,12 @@ export async function classifyBatch(
   ownerAddresses: readonly string[], now: Date,
 ): Promise<Record<string, number>> {
   const owners = new Set(ownerAddresses.map((a) => a.toLowerCase()));
-  const seen = new Set<string>();
+  const seen = new Map<string, number>();           // address -> first row that holds it (excluded rows never hold one)
   const counts: Record<string, number> = {};
   let after = 0;
   for (;;) {
-    const page = await tx.query<{ row_no: number; email: string | null }>(
-      `SELECT row_no, email::text AS email FROM import_rows
+    const page = await tx.query<{ row_no: number; email: string | null; owner_excluded: boolean }>(
+      `SELECT row_no, email::text AS email, owner_excluded FROM import_rows
         WHERE tenant_id = $1 AND batch_id = $2 AND row_no > $3 ORDER BY row_no LIMIT ${CHUNK}`,
       [tenantId, batchId, after]);
     if (page.rows.length === 0) break;
@@ -71,7 +71,7 @@ export async function classifyBatch(
     const onListSet = new Set(onList.map((e) => e.toLowerCase()));
     const suppressedSet = new Set(suppressed.map((e) => e.toLowerCase()));
 
-    const updates: Array<[number, RowClass]> = [];
+    const updates: Array<[number, RowClass, number | null]> = [];
     for (const r of page.rows) {
       const e = r.email;
       let cls: RowClass;
@@ -85,15 +85,18 @@ export async function classifyBatch(
       else if (invited.has(e)) cls = 'previously_invited';
       else if (blocked.has(e)) cls = 'platform_blocked';
       else cls = 'new';
-      if (e !== null) seen.add(e);
+      // The owner's exclusion only ever takes a would-be `new` row out; the address then holds no place in the file.
+      if (r.owner_excluded && cls === 'new') cls = 'owner_excluded';
+      const dupOf = cls === 'duplicate_in_file' && e !== null ? seen.get(e) ?? null : null;
+      if (e !== null && cls !== 'owner_excluded' && !seen.has(e)) seen.set(e, r.row_no);
       counts[cls] = (counts[cls] ?? 0) + 1;
-      updates.push([r.row_no, cls]);
+      updates.push([r.row_no, cls, dupOf]);
     }
     await tx.query(
-      `UPDATE import_rows r SET class = u.cls::import_row_class
-         FROM unnest($3::int[], $4::text[]) AS u(row_no, cls)
+      `UPDATE import_rows r SET class = u.cls::import_row_class, dup_of_row = u.dup
+         FROM unnest($3::int[], $4::text[], $5::int[]) AS u(row_no, cls, dup)
         WHERE r.tenant_id = $1 AND r.batch_id = $2 AND r.row_no = u.row_no`,
-      [tenantId, batchId, updates.map((u) => u[0]), updates.map((u) => u[1])]);
+      [tenantId, batchId, updates.map((u) => u[0]), updates.map((u) => u[1]), updates.map((u) => u[2])]);
   }
   void now;
   return counts;

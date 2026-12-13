@@ -14,8 +14,8 @@ import { HttpError, badRequest, notFound } from '../kernel.ts';
 import { boundaryOf, parseMultipart } from '../../lib/multipart.ts';
 import { CONSENT_BASES, ATTESTATION_TEXT_HE, ATTESTATION_VERSION } from '../../domain/import/attestation.ts';
 import {
-  ImportError, batchView, cancelBatch, createFromBytes, listRows, loadBatch, manualAdd, manualPreview,
-  markReady, saveMapping, startCommit,
+  ImportError, batchView, batchViewFull, cancelBatch, createFromBytes, groupPanel, listOpenBatches, listRows, loadBatch, manualAdd,
+  manualPreview, markReady, overrideEncoding, saveMapping, setRowExcluded, setSkippedGroups, startCommit,
 } from '../../domain/import/service.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -42,7 +42,7 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
       const c = ctx.deps.config.imports;
       return {
         commitEnabled: c.commitEnabled, xlsxEnabled: c.xlsxEnabled, stagedTtlHours: c.stagedTtlHours,
-        readyTtlDays: c.readyTtlDays, maxRows: c.maxRows, maxBytes: c.maxBytesCsv, maxBytesXlsx: c.maxBytesXlsx,
+        readyTtlDays: c.readyTtlDays, inviteGraceMinutes: c.inviteGraceMinutes, pendingTtlDays: ctx.deps.imports.pendingTtlDays, maxRows: c.maxRows, maxBytes: c.maxBytesCsv, maxBytesXlsx: c.maxBytesXlsx,
         consentBasisOptions: [...CONSENT_BASES], attestationVersion: ATTESTATION_VERSION, attestationText: ATTESTATION_TEXT_HE,
       };
     },
@@ -51,6 +51,11 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
     method: 'POST', url: '/api/imports', auth: 'session', bodyMode: 'raw',
     // Refused from Content-Length before the body is buffered; 64 KiB covers multipart framing.
     bodyLimit: (deps) => Math.max(deps.config.imports.maxBytesCsv, deps.config.imports.maxBytesXlsx) + 64 * 1024,
+    // `?kind=csv|xlsx` is the client's declaration of what it is sending: a CSV is refused at the CSV cap before buffering.
+    earlyBodyLimit: (deps, q) => {
+      const c = deps.config.imports; const k = Array.isArray(q['kind']) ? q['kind'][0] : q['kind'];
+      return (k === 'csv' ? c.maxBytesCsv : k === 'xlsx' ? c.maxBytesXlsx : Math.max(c.maxBytesCsv, c.maxBytesXlsx)) + 64 * 1024;
+    },
     handler: async (ctx) => {
       const ct = ctx.request.headers['content-type'];
       const boundary = boundaryOf((Array.isArray(ct) ? ct[0] : ct) ?? null);
@@ -78,12 +83,36 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
     },
   },
   {
+    method: 'GET', url: '/api/imports', auth: 'session',
+    handler: async (ctx) => ctx.tenant(async (tx) => ({ imports: await listOpenBatches(tx, ctx.deps.imports, ctx.principal.tenantId) })),
+  },
+  {
     method: 'GET', url: '/api/imports/:id', auth: 'session', resourceParam: 'id', resource: 'import',
     handler: async (ctx) => ctx.tenant(async (tx) => {
       const b = await loadBatch(tx, ctx.principal.tenantId, batchId(ctx));
       if (!b) throw notFound('import');
-      return batchView(b, ctx.deps.imports);
+      return batchViewFull(tx, ctx.deps.imports, ctx.principal.tenantId, b);
     }),
+  },
+  {
+    method: 'GET', url: '/api/imports/:id/groups', auth: 'session', resourceParam: 'id', resource: 'import',
+    handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => ({ groups: await groupPanel(tx, ctx.deps.imports, ctx.principal.tenantId, batchId(ctx)) }))),
+  },
+  {
+    method: 'POST', url: '/api/imports/:id/groups', auth: 'session', resourceParam: 'id', resource: 'import', ownIdProbe: { body: { skip: [] }, expectStatus: 409 },
+    handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => batchView(
+      await setSkippedGroups(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, batchId: batchId(ctx), skip: ctx.body['skip'] }), ctx.deps.imports))),
+  },
+  {
+    method: 'POST', url: '/api/imports/:id/exclude', auth: 'session', resourceParam: 'id', resource: 'import', ownIdProbe: { body: { rowNo: 1, excluded: true }, expectStatus: 409 },
+    handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => batchView(
+      await setRowExcluded(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, batchId: batchId(ctx),
+        rowNo: ctx.body['rowNo'], excluded: ctx.body['excluded'], ownerEmail: ctx.principal.user.email }), ctx.deps.imports))),
+  },
+  {
+    method: 'POST', url: '/api/imports/:id/encoding', auth: 'session', resourceParam: 'id', resource: 'import', ownIdProbe: { body: { encoding: 'utf-8' }, expectStatus: 409 },
+    handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => batchView(
+      await overrideEncoding(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, batchId: batchId(ctx), encoding: ctx.body['encoding'] }), ctx.deps.imports))),
   },
   {
     method: 'GET', url: '/api/imports/:id/rows', auth: 'session', resourceParam: 'id', resource: 'import',
@@ -91,7 +120,7 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
       const id = batchId(ctx);
       if (!(await loadBatch(tx, ctx.principal.tenantId, id))) throw notFound('import');
       const page = Number(one(ctx.query['page']) ?? '1');
-      return listRows(tx, ctx.principal.tenantId, id, one(ctx.query['class']), Number.isInteger(page) && page > 0 ? page : 1);
+      return guarded(async () => listRows(tx, ctx.principal.tenantId, id, one(ctx.query['class']), Number.isInteger(page) && page > 0 ? page : 1, 50, one(ctx.query['q'])));
     }),
   },
   {

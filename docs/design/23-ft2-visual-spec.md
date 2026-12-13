@@ -550,6 +550,15 @@ When ≥ 2 verified addresses: a popover (`--shadow-pop`, `--radius-md`, `paddin
 - **Send confirmation modal:** first fact row `נמענים` → `קבוצת "‎{name}‎" — 80 נרשמים פעילים` (`<bdi>`), value fs-300/600; extra `לא ייכללו` line `{k} בקבוצה שעדיין ממתינים לאישור` fs-200 `--text-secondary`.
 - Group deleted/0-active messages: `.info-strip--warn` under the fieldset.
 
+### 7.8 Paused broadcast, locked draft, group gone (gate fixes S-1/S-2/S-3)
+*Copy is in doc 21 §8.6, all `[new copy]`. No new tokens.*
+- **Paused strip on `/broadcasts`:** one `.info-strip--warn`: title `דיוור הושהה` (600), generic body, then a `<ul>` with one `<li>` per paused row: `<bdi>` subject, ` — `, reason sentence, count sentence, then (only for a lift-able reason) `.btn.btn--sm` `בדיקה ושליחה מחדש`. A reason that cannot be lifted has no button and no greyed placeholder.
+- **Composer, paused:** `.info-strip--warn` above the form: `<strong>` `הדיוור הזה הושהה.`, then the reason (`role="status"`), the count, and either the resume steps or `אי אפשר להמשיך…`. Subject and body use the existing read-only input look (`readonly`, same border, no hover affordance). `שליחה` disabled shows its reason through the standard `btn-with-reason`.
+- **Locked draft:** `.info-strip--warn` with the lock sentence and a `.btn--secondary.btn--sm` `ביטול נעילה`; button shows the loading state while the DELETE runs, then the strip disappears.
+- **Group gone:** `.info-strip--warn` (`role="status"`) above the `.audience` fieldset; the fieldset shows with neither radio checked and `.audience__help`.
+- **Group delete dialog:** a second `<p>` under the standard confirm line carrying the drafts sentence (fs-300, `--text-secondary` not used: it is a consequence, so it stays at body colour).
+
+
 ---
 
 ## 8. Motion, focus, targets, bidi

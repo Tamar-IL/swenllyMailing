@@ -840,6 +840,16 @@ Membership of PENDING people is allowed (they are on the list); they receive not
 
 ---
 
+### 8.6 A broadcast paused at send time: review again and send (gate fixes S-1, S-2, S-3)
+*As built in `apps/web`; every string below is `[new copy]` in `he.pausedBroadcast` / `he.composerFt2` / `he.groups`.*
+- **Where the owner sees it.** `/broadcasts`: the paused strip (`דיוור הושהה`) lists each paused row as subject, reason sentence, how many already received it, and, for a pause the owner can lift, the secondary button `בדיקה ושליחה מחדש` (opens `/broadcasts/new?draft=<id>`). Nothing is cancelled and nothing is re-created.
+- **What can be lifted (allow-list, S-1).** Only `audience_changed`, `audience_empty`, `audience_group_unusable`, `audience_unchosen`. Every other reason (`owner_inactive`, `operator`, an unknown code, or no code) shows `אי אפשר להמשיך את הדיוור הזה מכאן…`, has no button in the list, and the composer keeps `שליחה` disabled with that sentence as its reason. The UI never infers a reason from a missing one.
+- **The sent count is always stated (S-2).** `{n} אנשים כבר קיבלו אותו.` / `אדם אחד כבר קיבל אותו.`; `עוד לא נשלח כלום.` appears only when the count is exactly 0. No reason sentence says "nothing was sent": a pause can come in the middle of a send.
+- **Resume steps.** Composer opens on the paused draft: warn strip (`הדיוור הזה הושהה.` + reason + count + `בחרו למי לשלוח אם צריך, בדקו שוב ואז שלחו. את הטקסט כבר בדקתם, והוא לא משתנה.`). Subject and body are read-only; only the audience can change (PATCH carries the audience alone). `שליחה` opens the normal send modal: fresh review, fresh `contentDigest`, lock, schedule.
+- **Reason sentences.** `audience_changed` חברי הקבוצה השתנו אחרי שתזמנתם. · `audience_empty` אין בקבוצה נרשמים פעילים. · `audience_group_unusable` הקבוצה נמחקה, הועברה לארכיון או שלא נשמרה. · `audience_unchosen` לא נבחר למי לשלוח ברגע השליחה. · `owner_inactive` החשבון אינו פעיל ברגע השליחה. · `operator` הדיוור הופסק על ידי צוות Swenlly. · unknown ברגע השליחה משהו לא היה תקין.
+- **Deleting a group that drafts target (S-3).** The delete confirmation adds `{n} טיוטות מכוונות לקבוצה הזאת…` (count when the API supplies it; otherwise `טיוטות שמכוונות לקבוצה הזאת לא יעברו לכל הנרשמים…`). After the delete the toast reports `draftsCleared`. A draft whose group is gone has **no audience**: the composer shows `הקבוצה שבחרתם נמחקה. בחרו שוב למי לשלוח…` and the picker is required even if no group is left; never silently "all".
+- **Locked draft.** While a send lock is held the composer shows a warn strip (`הטיוטה נעולה כי מסך השליחה פתוח או נשאר פתוח…`) with `ביטול נעילה`, which calls `DELETE /api/broadcasts/:id/send-lock` (idempotent 200).
+
 ## 9. Text-only templates and "send me a test"
 
 ### 9.1 Mental model

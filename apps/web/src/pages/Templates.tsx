@@ -1,0 +1,146 @@
+/**
+ * apps/web/src/pages/Templates.tsx — `/broadcasts/templates` (doc 21 §9.3, visual 23 §7.4).
+ *
+ * "שימוש" creates a NEW draft from the template (the template is untouched) and opens it in the
+ * composer; the audience is chosen there, per §8.5. Delete is a confirm, and says that mail
+ * already sent does not change.
+ */
+import { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { UserText } from '../lib/bidi.tsx';
+import { Button, EmptyState, ErrorState, Loading, Modal } from '../components/primitives.tsx';
+import { DataTable, type Column } from '../components/data.tsx';
+import { InfoStrip, ScreenHeader } from '../components/status.tsx';
+import { BroadcastsSubnav } from '../components/subnav.tsx';
+import { TestSendButton } from '../components/testSend.tsx';
+import { templateRefusal } from '../components/templateParts.tsx';
+import * as he from '../i18n/he.ts';
+import { api, type DraftBroadcast, type TemplateView } from '../lib/api.ts';
+import { formatDate, plural } from '../lib/format.ts';
+import { useQuery, useToast } from '../lib/hooks.tsx';
+
+function LintCell({ t }: { t: TemplateView }) {
+  if (t.lintStatus === 'pass') return <span className="lint-cell lint-cell--pass">{he.tmpl.lintPass}</span>;
+  if (t.lintStatus === 'warn') {
+    const n = t.lintFindings.filter((f) => f.severity === 'warn').length || 1;
+    return <span className="lint-cell lint-cell--warn">{plural(n, he.tmpl.lintWarn)}</span>;
+  }
+  return <span className="muted">{he.tmpl.lintUnchecked}</span>;
+}
+
+export function TemplatesScreen() {
+  const navigate = useNavigate();
+  const toast = useToast();
+  const list = useQuery<{ templates: TemplateView[] }>('/api/templates');
+  const [deleting, setDeleting] = useState<TemplateView | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const use = async (t: TemplateView) => {
+    if (busyId) return;
+    setBusyId(t.id); setError(null);
+    try {
+      const out = await api<{ broadcast: DraftBroadcast }>(`/api/templates/${t.id}/use`, { method: 'POST', body: {} });
+      toast(he.tmpl.usedToast);
+      navigate(`/broadcasts/new?draft=${out.broadcast.id}`);
+    } catch (err) {
+      const r = templateRefusal(err);
+      setError(r.code === 'template_not_saved' ? r.text : he.tmpl.useFailed);
+      setBusyId(null);
+    }
+  };
+
+  const remove = async () => {
+    const target = deleting;
+    if (!target || busyId) return;
+    setBusyId(target.id);
+    try {
+      await api(`/api/templates/${target.id}`, { method: 'DELETE' });
+      toast(he.tmpl.deleted);
+      setDeleting(null);
+      list.refetch();
+    } catch { setDeleting(null); setError(he.tmpl.deleteFailed); }
+    finally { setBusyId(null); }
+  };
+
+  const columns: Column<TemplateView>[] = [
+    {
+      key: 'name', header: he.tmpl.columns.name, primary: true, stackedAs: 'headline',
+      cell: (t) => (
+        <>
+          <Link to={`/broadcasts/templates/${t.id}`} className="cell-link"><UserText value={t.name} /></Link>
+          {t.assistantDraft ? <span className="chip-neutral">{he.tmpl.assistantChip}</span> : null}
+        </>
+      ),
+    },
+    { key: 'subject', header: he.tmpl.columns.subject, cell: (t) => <UserText value={t.subject} /> },
+    { key: 'lint', header: he.tmpl.columns.lint, stackedAs: 'beneath', cell: (t) => <LintCell t={t} /> },
+    {
+      key: 'lastUsed', header: he.tmpl.columns.lastUsed,
+      cell: (t) => (t.lastUsedAt ? <span className="num">{formatDate(t.lastUsedAt)}</span> : <span className="muted">—</span>),
+    },
+  ];
+
+  const templates = list.data?.templates ?? [];
+  return (
+    <>
+      <ScreenHeader
+        title={he.broadcasts.title}
+        actions={<Link to="/broadcasts/templates/new" className="btn btn--primary btn--md">{he.tmpl.newTemplate}</Link>}
+      />
+      <BroadcastsSubnav />
+      <p className="footnote">{he.tmpl.mentalModel}</p>
+
+      {error ? <InfoStrip tone="warn"><p role="alert">{error}</p></InfoStrip> : null}
+      {list.loading && !list.data ? <Loading label={he.shell.loading} /> : null}
+      {list.error ? <ErrorState title={he.errors.loadFailed} onRetry={list.refetch} retryLabel={he.errors.retry} /> : null}
+
+      {list.data && templates.length === 0 ? (
+        <EmptyState
+          title={he.tmpl.emptyTitle}
+          action={(
+            <>
+              <Link to="/broadcasts/new" className="btn btn--secondary btn--md">{he.tmpl.writeBroadcast}</Link>
+              <Link to="/broadcasts/templates/new" className="btn btn--primary btn--md">{he.tmpl.newTemplate}</Link>
+            </>
+          )}
+        />
+      ) : null}
+
+      {templates.length > 0 ? (
+        <DataTable
+          caption={he.tmpl.title} columns={columns} rows={templates} rowKey={(t) => t.id}
+          actions={(t) => (
+            <div className="row-actions">
+              {t.assistantDraft
+                ? <Button variant="secondary" size="sm" disabled disabledReason={he.tmpl.notSaved}>{he.tmpl.use}</Button>
+                : <Button variant="secondary" size="sm" loading={busyId === t.id} onClick={() => void use(t)}>{he.tmpl.use}</Button>}
+              <Link to={`/broadcasts/templates/${t.id}`} className="btn btn--quiet btn--sm">{he.tmpl.edit}</Link>
+              <TestSendButton source="template" sourceId={t.id} size="sm" label={he.tmpl.test} />
+              <Button variant="quiet" size="sm" onClick={() => setDeleting(t)}>{he.tmpl.delete}</Button>
+            </div>
+          )}
+        />
+      ) : null}
+
+      {list.data ? (
+        <div className="head-actions">
+          <TestSendButton source="neutral" label={he.tmpl.neutralTest} />
+          <span className="footnote">{he.tmpl.neutralTestNote}</span>
+        </div>
+      ) : null}
+
+      <Modal
+        open={deleting !== null} title={he.tmpl.deleteTitle} onClose={() => setDeleting(null)}
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => setDeleting(null)}>{he.tmpl.cancel}</Button>
+            <Button variant="destructive" loading={busyId !== null && busyId === deleting?.id} onClick={() => void remove()}>{he.tmpl.delete}</Button>
+          </>
+        )}
+      >
+        <p>{he.interpolate(he.tmpl.deleteConfirm, { name: deleting?.name ?? '' }).join('')}</p>
+      </Modal>
+    </>
+  );
+}

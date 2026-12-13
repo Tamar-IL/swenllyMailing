@@ -1,0 +1,185 @@
+/**
+ * apps/web/src/pages/TemplateEditor.tsx — `/broadcasts/templates/new` and `/:id` (doc 21 §9.4,
+ * visual 23 §7.5): text only, with the footer every send appends shown as a LOCKED block outside
+ * the editable body.
+ *
+ * Save is the lint gate (PRD): the server refuses a template that carries a file block, the
+ * opt-out line, the label or the sender identity, or that has a blocking lint finding, and each of
+ * those is its own sentence here. An assistant draft is saved with the digest of exactly what the
+ * owner is looking at (`POST /:id/save`); a stale digest (409 `content_changed`) reloads the
+ * screen from the server and says nothing was saved.
+ */
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Button, EmptyState, ErrorState, Loading, Modal, TextArea, TextField } from '../components/primitives.tsx';
+import { InfoStrip, ScreenHeader } from '../components/status.tsx';
+import { TestSendButton } from '../components/testSend.tsx';
+import {
+  FindingList, LockedFooter, RefusalStrip, templateRefusal, type TemplateRefusal,
+} from '../components/templateParts.tsx';
+import * as he from '../i18n/he.ts';
+import { api, ApiError, type TemplateSaved, type TemplateView } from '../lib/api.ts';
+import { codeOf, describeRemoved, removeFileBlocks } from '../lib/ft2.ts';
+import { useToast } from '../lib/hooks.tsx';
+
+type Loaded = { template: TemplateView; footerPreview: string };
+
+export function TemplateEditorScreen() {
+  const { id } = useParams();
+  const isNew = id === undefined;
+  const navigate = useNavigate();
+  const toast = useToast();
+
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'missing' | 'error'>(isNew ? 'ready' : 'loading');
+  const [name, setName] = useState('');
+  const [subject, setSubject] = useState('');
+  const [body, setBody] = useState('');
+  const [refusal, setRefusal] = useState<TemplateRefusal | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const inFlight = useRef(false);
+
+  const load = async () => {
+    if (isNew) return;
+    setLoadState('loading');
+    try {
+      const out = await api<Loaded>(`/api/templates/${id}`);
+      setLoaded(out);
+      setName(out.template.name); setSubject(out.template.subject); setBody(out.template.bodyText);
+      setLoadState('ready');
+    } catch (err) {
+      setLoadState(err instanceof ApiError && err.isNotFound ? 'missing' : 'error');
+    }
+  };
+  useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [id]);
+
+  const t = loaded?.template ?? null;
+  const dirty = isNew
+    ? (name !== '' || subject !== '' || body !== '')
+    : t !== null && (name !== t.name || subject !== t.subject || body !== t.bodyText);
+
+  useEffect(() => {
+    if (!dirty) return undefined;
+    const guard = (e: BeforeUnloadEvent) => { e.preventDefault(); };
+    window.addEventListener('beforeunload', guard);
+    return () => window.removeEventListener('beforeunload', guard);
+  }, [dirty]);
+
+  const afterSave = (saved: TemplateView, warnings: number, replaced = false) => {
+    if (replaced) toast(he.interpolate(he.tmpl.replaced, { name: saved.name }).join(''));
+    else if (warnings > 0) toast(he.interpolate(he.tmpl.savedWarnings, { name: saved.name, n: warnings }).join(''));
+    else toast(he.interpolate(he.tmpl.saved, { name: saved.name }).join(''));
+  };
+
+  const save = async (override?: { existingId: string }) => {
+    if (inFlight.current) return;
+    if (!isNew && !override && !dirty && !t?.assistantDraft) return;
+    inFlight.current = true; setBusy(true); setRefusal(null); setNotice(null);
+    try {
+      const content = { name, subject, bodyText: body };
+      let saved: TemplateSaved | null = null;
+      let current = t;
+      if (override) {
+        saved = await api<TemplateSaved>(`/api/templates/${override.existingId}`, { method: 'PATCH', body: content });
+        current = saved.template;
+      } else if (isNew) {
+        saved = await api<TemplateSaved>('/api/templates', { method: 'POST', body: content });
+        current = saved.template;
+      } else if (dirty) {
+        saved = await api<TemplateSaved>(`/api/templates/${id}`, { method: 'PATCH', body: content });
+        current = saved.template;
+      }
+      // An assistant draft becomes the owner's only by an explicit save, bound to what they saw.
+      let finalTemplate = current!;
+      if (current && current.assistantDraft) {
+        const out = await api<{ template: TemplateView }>(`/api/templates/${current.id}/save`, {
+          method: 'POST', body: { contentDigest: current.contentDigest },
+        });
+        finalTemplate = out.template;
+      }
+      afterSave(finalTemplate, saved?.warnings.length ?? 0, override !== undefined);
+      if (isNew || override) navigate(`/broadcasts/templates/${finalTemplate.id}`, { replace: true });
+      else await load();
+    } catch (err) {
+      if (codeOf(err) === 'content_changed') { setNotice(he.tmpl.contentChanged); await load(); }
+      else setRefusal(templateRefusal(err));
+    } finally { inFlight.current = false; setBusy(false); }
+  };
+
+  const stripBlocks = () => {
+    const a = removeFileBlocks(body);
+    const b = removeFileBlocks(subject);
+    if (!a.clean || !b.clean) { setRefusal({ code: null, text: he.tmpl.stripFailed, blocking: [], existingId: null }); return; }
+    const removed = [...a.removed, ...b.removed];
+    setBody(a.text); setSubject(b.text); setRefusal(null);
+    setNotice(he.interpolate(he.tmpl.removedNotice, { what: describeRemoved(removed) }).join(''));
+  };
+
+  const cancel = () => { if (dirty) setLeaving(true); else navigate('/broadcasts/templates'); };
+
+  if (loadState === 'loading') return <Loading label={he.shell.loading} />;
+  if (loadState === 'missing') {
+    return <EmptyState title={he.tmpl.notFound} action={<Link to="/broadcasts/templates" className="btn btn--secondary btn--sm">{he.tmpl.back}</Link>} />;
+  }
+  if (loadState === 'error') return <ErrorState title={he.errors.loadFailed} onRetry={() => void load()} retryLabel={he.errors.retry} />;
+
+  const testReason = isNew ? he.tmpl.saveFirstTest : dirty ? he.tmpl.saveBeforeTest : undefined;
+  return (
+    <>
+      <p><Link to="/broadcasts/templates" className="btn btn--text btn--sm">{he.tmpl.back}</Link></p>
+      <ScreenHeader
+        title={isNew ? he.tmpl.titleNew : he.tmpl.titleEdit}
+        chip={t?.assistantDraft ? <span className="chip-neutral">{he.tmpl.assistantChip}</span> : undefined}
+      />
+      <InfoStrip><p>{he.tmpl.mentalModel}</p></InfoStrip>
+      {t?.assistantDraft ? <InfoStrip tone="warn"><p>{he.tmpl.assistantNote}</p></InfoStrip> : null}
+
+      <form className="mini-form" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <TextField label={he.tmpl.nameLabel} value={name} onChange={(e) => { setName(e.currentTarget.value); setRefusal(null); }} />
+        <TextField label={he.tmpl.subjectLabel} help={he.tmpl.subjectHelp} value={subject} onChange={(e) => { setSubject(e.currentTarget.value); setRefusal(null); }} />
+        <TextArea label={he.tmpl.bodyLabel} rows={12} value={body} onChange={(e) => { setBody(e.currentTarget.value); setRefusal(null); }} />
+        <LockedFooter text={loaded?.footerPreview ?? null} />
+
+        {notice ? <InfoStrip><p role="status">{notice}</p></InfoStrip> : null}
+        {refusal ? (
+          <>
+            <RefusalStrip refusal={refusal} />
+            {refusal.code === 'template_has_file_block' ? (
+              <div><Button variant="secondary" onClick={stripBlocks}>{he.tmpl.stripFileBlocks}</Button></div>
+            ) : null}
+            {refusal.code === 'template_name_taken' ? (
+              <div className="strip-actions">
+                {refusal.existingId
+                  ? <Button variant="destructive" loading={busy} onClick={() => void save({ existingId: refusal.existingId! })}>{he.tmpl.nameTakenReplace}</Button>
+                  : null}
+                <Button variant="secondary" onClick={() => setRefusal(null)}>{he.tmpl.nameTakenOther}</Button>
+              </div>
+            ) : null}
+          </>
+        ) : null}
+        {t && t.lintFindings.length > 0 && !refusal ? <FindingList findings={t.lintFindings} title={he.tmpl.findingsWarnings} /> : null}
+        <p className="footnote">{he.tmpl.lintFooter}</p>
+
+        <div className="editor-actions">
+          <Button type="submit" variant="primary" loading={busy}>{he.tmpl.save}</Button>
+          <TestSendButton source="template" sourceId={t?.id ?? null} disabledReason={testReason} />
+          <Button variant="quiet" onClick={cancel}>{he.tmpl.cancel}</Button>
+        </div>
+      </form>
+
+      <Modal
+        open={leaving} title={he.tmpl.unsavedTitle} onClose={() => setLeaving(false)}
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => { setLeaving(false); navigate('/broadcasts/templates'); }}>{he.tmpl.unsavedLeave}</Button>
+            <Button variant="primary" loading={busy} onClick={() => { setLeaving(false); void save(); }}>{he.tmpl.unsavedSave}</Button>
+          </>
+        )}
+      >
+        <p>{he.tmpl.unsavedTitle}</p>
+      </Modal>
+    </>
+  );
+}

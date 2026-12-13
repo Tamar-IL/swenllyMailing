@@ -1,6 +1,6 @@
 # Research — In-App AI Assistant ("the assistant that does everything for me")
 
-**Phase:** Discovery for a new feature · **Date:** 2026-12-13 · **Feeds:** `docs/06-prd-ai-assistant.md`
+**Phase:** Discovery for a new feature · **Date:** 2026-12-13 · **Feeds:** `docs/product/42-ft2-assistant-v2-prd.md`
 
 **The ask (founder):** an assistant inside Swenlly that does the work for the owner: it asks
 for subscribers, then groups, then email templates, and does everything except the "big
@@ -82,11 +82,23 @@ or delete things.
   check (no raw external links, image-light).
 - **Tenant isolation:** AC-B1/AC-D2 apply to every tool.
 
-## 6. Scope tension to resolve
+## 6. What the other branches already contain (checked 2026-12-13)
 
-`docs/01 §3` lists **segmentation and a template gallery as non-goals for the MVP**. The
-founder's flow (subscribers → **groups** → **templates**) needs at least simple groups and
-saved templates. This conflicts with the approved PRD, and the founder needs to decide it.
+| Branch | State |
+|---|---|
+| `main` | Docs only (the base of this branch). |
+| `claude/swenlly-system-1-build-p27xzp` | **The main build**, last commit 2026-11-29. Node 22/TS API, Postgres with forced RLS, React/Vite web app, 56 migrations, about 1,800 tests. Has subscribe/consent, composer + filter lint + send modal + 60-second cancel, files, digest, Brevo/SES/Mailgun. **Already contains the FT-2 brief `docs/product/41-ft2-drafting-assistant.md`** (INV-AI-1, FT2-AC-1..11, founder questions F16–F21, still open). |
+| `claude/cool-maxwell-jk8iw3` / `peaceful-fermat-oaj3iy` | An older cut of the build, plus subscription billing (`docs/06-prd-subscription-billing.md`), a dev container and a production deploy. It is **10 commits not in the build branch, and 94 behind it**. The two have diverged. |
+
+Decisions in the build branch that the founder's new request runs into (`docs/design/11-ux-flows.md §7`):
+- **No bulk CSV import.** It is "the single fastest route to ₪1,000-per-message liability". Revisiting it requires a per-address consent-evidence column and a signed attestation.
+- **No segments or tags.** This is a PRD non-goal.
+- **No templates or drag-and-drop editor.** Image and button templates are "actively harmful" under the filters.
+- Only the fixed subscribe and file automations exist. There are no configurable automations.
+
+So v2 of the PRD keeps INV-AI-1 and widens only what the assistant prepares. The new product
+features it needs (capped batch add, groups, text-only templates, a self-test of a draft) are
+listed as explicit founder decisions, not slipped in through the AI.
 
 ## Sources
 - Klaviyo: [AI marketing agent for campaigns](https://www.klaviyo.com/composer/ai-marketing-agent-for-campaigns) · [Marketing agent](https://klaviyo.com/solutions/ai/marketing-agent) · [Introducing K:AI Marketing Agent](https://klaviyo.com/blog/introducing-kai-marketing-agent)

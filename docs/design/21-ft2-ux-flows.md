@@ -131,14 +131,14 @@ Row states — **word + shape + colour** (15 §0.2): `✔ הושלם` · `◐ ב
 
 ### 2.4 The first message (app-rendered, not model-generated)
 
-The opening turn is **fixed text rendered by the app**, so it appears instantly, costs nothing, and cannot be wrong. It is styled as the assistant's voice (label `העוזר`). The three disclosure lines (software not human, Anthropic/USA, 90 days + off-switch) are required text (advisor Q2); the register review (§13.4) may rephrase them, not drop them:
+The opening turn is **fixed text rendered by the app**, so it appears instantly, costs nothing, and cannot be wrong. It is styled as the assistant's voice (label `העוזר`). The three disclosure lines (software not human, OpenAI/outside Israel with the provider's "up to 30 days", our 90 days + off-switch) are required text (advisor Q2); the register review (§13.4) may rephrase them, not drop them:
 
 ```
 העוזר
 
 שלום {name}.
 אני העוזר של Swenlly — תוכנה, לא אדם, וייתכן שאטעה.
-העוזר פועל באמצעות שירות בינה מלאכותית של חברת Anthropic בארה״ב. מה שתכתבו לי כאן עובר אליו, ונשמר אצלנו 90 יום.
+העוזר פועל באמצעות שירות בינה מלאכותית של חברת OpenAI, מחוץ לישראל. מה שתכתבו לי כאן עובר אליו, והוא עשוי לשמור זאת עד 30 יום לצורך מניעת שימוש לרעה. אצלנו השיחה נשמרת 90 יום. פרטי הנמענים שלכם לעולם לא נשלחים. [new copy]
 אפשר לכבות אותו בכל רגע בהגדרות.
 נכין יחד ארבעה דברים לפני הדיוור הראשון: נרשמים, קבוצות, תבנית, ומייל בדיקה אליכם.
 
@@ -243,10 +243,10 @@ UX consequences: step ④ **is** skippable (the `§2.3` "No" is withdrawn); step
 העוזר מכין — ורק אתם מאשרים. הוא לא יכול לשלוח מייל, להוסיף אנשים או לשנות הגדרות.
 
 מי מעבד את השיחה?
-העוזר פועל באמצעות שירות בינה מלאכותית של חברת Anthropic בארה״ב. מה שאתם כותבים לעוזר, והטיוטות שהוא רואה, עוברים אליה לעיבוד.
+העוזר פועל באמצעות שירות בינה מלאכותית של חברת OpenAI, מחוץ לישראל. מה שאתם כותבים לעוזר, והטיוטות שהוא רואה, עוברים אליו לעיבוד, והוא עשוי לשמור אותם עד 30 יום לצורך מניעת שימוש לרעה. פרטי הנמענים שלכם לעולם לא נשלחים. [new copy]
 השיחה נשמרת אצלנו 90 יום ואז נמחקת. אפשר למחוק אותה קודם, ואפשר לכבות את העוזר בכל רגע: הגדרות ← העוזר.
 ```
-This is also the Amendment 13 notice surface for chat text (advisor Q2 conditions adopted, decision M11). It states the provider, the transfer abroad, the retention period and the way out; `{retention}` reads the config (90). The text is final after counsel/register review (§13.4); the *content* (provider, country, 90 days, off-switch) is not optional.
+This is also the Amendment 13 notice surface for chat text (advisor Q2 conditions adopted, decision M11). It states the provider (OpenAI), the processing outside Israel, the provider's "up to 30 days" (until ZDR/MAM is approved and recorded; advisor `22` addendum B.3), our own 90 days, that recipient details are never sent, and the way out; `{retention}` reads the config (90). The text is final after counsel/register review (§13.4); the *content* (provider, country, 90 days, off-switch) is not optional.
 
 ### 4.5 States
 
@@ -294,7 +294,7 @@ Kinds and counts only, never names. The claim `לנרשמים לא נשלח דב
 כשהעוזר כבוי: הבועה לא מופיעה, ושום טקסט לא נשלח לשירות החיצוני.
 כל המסכים הרגילים ממשיכים לעבוד כרגיל.
 
-העוזר פועל באמצעות שירות בינה מלאכותית של חברת Anthropic בארה״ב.
+העוזר פועל באמצעות שירות בינה מלאכותית של חברת OpenAI, מחוץ לישראל, שעשוי לשמור את השיחה עד 30 יום. [new copy]
 שיחות נשמרות אצלנו 90 יום ואז נמחקות.
 
 [ מחיקת השיחה עכשיו ]
@@ -1076,7 +1076,7 @@ All fixed UI copy in this document and the 7 `[new copy]` strings in `23` need a
 - **M7** groups schema in Phase 1a: noted in §7.3.
 - **M8** One setup-state definition (§3, §2.3): `הגיע` is a stored owner event (§9.5); ③ needs the owner's save; ① = list ready.
 - **M9** Copy states only what is true: outcome line built from the turn's event log; `עצירה` calls cancel and shows `עוצרים…`; one running turn per conversation (second tab shows a read-only note); `לא בוצעה שום פעולה` removed from assistant copy (§4.5, §11.2, §12; visual §4.4).
-- **M11** Owner off-switch in Settings → `העוזר` (§4.6); disclosure naming Anthropic (ארה״ב) and 90-day retention in the first message, the notice and the settings (§2.4, §4.4).
+- **M11** Owner off-switch in Settings → `העוזר` (§4.6); disclosure naming OpenAI, processing outside Israel, the provider's up-to-30-day retention and our 90 days in the first message, the notice and the settings (§2.4, §4.4).
 - **M12** Upload deleted right after reading; parsed list kept `{ttl}` (72 h) from config; all "7 ימים" copy replaced (§2.6, §5.2C, §5.5, §7.1, §7.6; visual §5.2C).
 
 **Minors (all applied unless noted)**
@@ -1101,3 +1101,9 @@ All fixed UI copy in this document and the 7 `[new copy]` strings in `23` need a
 - **N6** Held-list retention copy (`{ready_expires_at}`, 30 days), owner purge notice, `פג תוקף` on step ①, and the operator alert for waiting trial lists (§2.3, §7.7). The round-1 open question is closed.
 - **N13** The assistant cannot rename groups (UX is the stricter side; arch to drop the tool and grant). **N14** test sends 5/hour and 20/day. **N15** neutral reason for any decline or platform block, no cross-tenant oracle (§7.3). **N17** reserved words matched as whole words; flagged at review (§8.3). **N18** revert button dropped. **N9** UX: the 409 carries the turn id; orphaned turns clear themselves (§4.5). **M6 drift** the explicit-audience rule counts owner-saved groups only (§8.5).
 - N4, N7, N8, N10, N11, N12, N16, N19 (system side), N20 are architecture or test items: no UX change beyond the above; no disagreement.
+
+## 18. Provider change changelog (founder decision F-E: OpenAI; binding wording in `22` addendum B.3)
+
+- Every disclosure that named Anthropic and "ארה״ב" now names OpenAI and says the processing is outside Israel (§2.4 opening turn, §4.4 notice, §4.6 settings, M11 traceability). The three required elements remain: software not human, provider and where, retention plus the off-switch. New: the provider may keep the text "up to 30 days" (abuse prevention) until ZDR/MAM is approved and recorded; our own retention stays 90 days; recipient details are never sent.
+- All new Hebrew is marked `[new copy]` for the Haredi-register review (§13.4). The marker is a review note, not UI text.
+- **After ZDR/MAM approval** the 30-day clause is dropped, and only when `ASSISTANT_PROVIDER_ZDR=true` is set with a decisions-log entry (advisor B.3). Never claim "not retained" before then. The copy must be config-selected, not hard-coded.

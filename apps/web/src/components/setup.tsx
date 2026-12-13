@@ -2,10 +2,10 @@
  * apps/web/src/components/setup.tsx — the FT-2 Phase 3 setup surfaces (doc 21 §1/§2.3, visual 23 §3.3):
  * the four-step checklist, the slim progress strip, and the always-visible `הגדרה ידנית` button.
  *
- * Everything here reads `useSetup()` and nothing else for progress. The only second source is
- * `GET /api/imports`, and only for the recipients row's SUBTEXT (counts), never for its state.
+ * Everything here reads `useSetup()` and nothing else: state and subtext counts both come from
+ * `GET /api/setup`.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Machine } from '../lib/bidi.tsx';
 import { StepCheck, StepRing } from './icons.tsx';
@@ -13,8 +13,6 @@ import { ErrorState, Loading } from './primitives.tsx';
 import * as he from '../i18n/he.ts';
 import * as hs from '../i18n/heSetup.ts';
 import { formatDate, formatNumber, plural } from '../lib/format.ts';
-import { api } from '../lib/api.ts';
-import type { ImportBatch } from '../lib/api.ts';
 import { useMe, useToast } from '../lib/hooks.tsx';
 import {
   isFinished, SETUP_STEPS, stepsForPath, useSetup,
@@ -66,39 +64,26 @@ export function SetupGlyph({ status }: { status: SetupStatus }) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Row subtext (doc 21 §2.3). Counts come from the imports API for step 1 only.
+// Row subtext (doc 21 §2.3). Counts and names ride on the setup read itself.
 // ---------------------------------------------------------------------------------------------
 
-type OpenBatch = Pick<ImportBatch, 'status' | 'counts' | 'readyExpiresAt' | 'progress'>;
-
-function recipientsSub(s: SetupStepState, open: OpenBatch[] | null): string | null {
+function recipientsSub(s: SetupStepState): string | null {
   const t = hs.stepSub.recipients;
   const fill = (tpl: string, v: Record<string, string>) => he.interpolate(tpl, v).join('');
-  const num = (n: number | undefined) => formatNumber(n ?? 0);
-  if (s.status === 'expired') return t.expired;
+  if (s.status === 'expired') return s.expiredAt ? fill(t.expiredOn, { when: formatDate(s.expiredAt) }) : t.expired;
   if (s.status === 'skipped') return t.skipped;
   if (s.status === 'not_started') return t.notStarted;
-  if (s.status === 'in_progress') {
-    const waiting = open?.find((b) => b.status !== 'ready' && b.status !== 'committing');
-    const n = waiting?.counts['new'];
-    return n === undefined ? t.waitingNoCount : fill(t.waiting, { n: num(n) });
-  }
-  // done
-  const held = open?.find((b) => b.status === 'ready');
-  if (held) {
-    const when = s.readyExpiresAt ?? held.readyExpiresAt;
-    return when
-      ? fill(t.held, { n: num(held.counts['new']), when: formatDate(when) })
-      : fill(t.heldNoDate, { n: num(held.counts['new']) });
-  }
-  const sending = open?.find((b) => b.status === 'committing');
-  if (sending) return fill(t.sent, { n: num(sending.counts['new']), m: num(sending.progress.confirmed) });
-  return t.savedNoDetail;
+  if (s.status === 'in_progress') return t.waitingNoCount;
+  // done: a held list still has an expiry; once invitations go out it does not
+  const n = formatNumber(s.savedCount ?? 0);
+  if (s.readyExpiresAt) return fill(t.held, { n, when: formatDate(s.readyExpiresAt) });
+  if (s.savedCount === null) return t.savedNoDetail;
+  return fill(t.sent, { n, m: formatNumber(s.confirmedCount ?? 0) });
 }
 
-function rowSub(s: SetupStepState, open: OpenBatch[] | null, ownerEmail: string): React.ReactNode {
+function rowSub(s: SetupStepState, ownerEmail: string): React.ReactNode {
   switch (s.step) {
-    case 'recipients': return recipientsSub(s, open);
+    case 'recipients': return recipientsSub(s);
     case 'groups': {
       const t = hs.stepSub.groups;
       if (s.status === 'done') return plural(s.count, { one: t.doneOne, two: t.doneTwo, many: t.doneMany });
@@ -106,6 +91,7 @@ function rowSub(s: SetupStepState, open: OpenBatch[] | null, ownerEmail: string)
     }
     case 'template': {
       const t = hs.stepSub.template;
+      if (s.status === 'done' && s.latestName) return <bdi dir="auto">{s.latestName}</bdi>;
       if (s.status === 'done') return plural(s.count, { one: t.doneOne, two: t.doneTwo, many: t.doneMany });
       if (s.status === 'in_progress') return t.unsaved;
       return s.status === 'skipped' ? t.skipped : t.optional;
@@ -135,8 +121,8 @@ function Segments({ setup }: { setup: SetupState }) {
   );
 }
 
-function StepRow({ s, index, current, open, busy, onSkip }: {
-  s: SetupStepState; index: number; current: boolean; open: OpenBatch[] | null;
+function StepRow({ s, index, current, busy, onSkip }: {
+  s: SetupStepState; index: number; current: boolean;
   busy: boolean; onSkip: (skipped: boolean) => void;
 }) {
   const me = useMe();
@@ -155,7 +141,7 @@ function StepRow({ s, index, current, open, busy, onSkip }: {
         <SetupGlyph status={s.status} />
         <span className="setup-row__text">
           <span className="setup-row__title"><bdi dir="auto">{title}</bdi></span>
-          <span className="setup-row__sub">{rowSub(s, open, me.tenant.ownerEmail)}</span>
+          <span className="setup-row__sub">{rowSub(s, me.tenant.ownerEmail)}</span>
         </span>
         <span className="setup-row__state">{hs.stateWord[s.status]}</span>
       </Link>
@@ -181,19 +167,7 @@ export function SetupChecklist() {
   const location = useLocation();
   const toast = useToast();
   const heading = useRef<HTMLHeadingElement>(null);
-  const [open, setOpen] = useState<OpenBatch[] | null>(null);
-  const recipients = setup?.steps.find((s) => s.step === 'recipients')?.status;
-
-  // Counts for the first row's subtext only. A failure here costs a sentence, never the checklist.
-  useEffect(() => {
-    if (recipients !== 'done' && recipients !== 'in_progress') { setOpen(null); return; }
-    let live = true;
-    api<{ imports: OpenBatch[] }>('/api/imports')
-      .then((r) => { if (live) setOpen(r.imports); })
-      .catch(() => { if (live) setOpen(null); });
-    return () => { live = false; };
-  }, [recipients]);
-
+  
   const arrived = status === 'ready' && location.hash === '#setup';
   useEffect(() => {
     if (!arrived) return;
@@ -227,7 +201,7 @@ export function SetupChecklist() {
       <ol className="setup-rows" aria-label={hs.setupList.regionLabel}>
         {setup.steps.map((s, i) => (
           <StepRow
-            key={s.step} s={s} index={i} current={setup.nextStep === s.step} open={open}
+            key={s.step} s={s} index={i} current={setup.nextStep === s.step}
             busy={busyStep === s.step} onSkip={(skipped) => void onSkip(s.step, skipped)}
           />
         ))}

@@ -21,24 +21,18 @@ type Step = 'recipients' | 'groups' | 'template' | 'test_email';
 const ORDER: Step[] = ['recipients', 'groups', 'template', 'test_email'];
 
 /** The server's derivation of the summary fields from the four rows (state.ts `deriveSetupState`). */
-function body(rows: Partial<Record<Step, { status: Status; count?: number; readyExpiresAt?: string | null }>>) {
+type Row = { status: Status; count?: number; readyExpiresAt?: string | null; expiredAt?: string | null;
+  savedCount?: number | null; confirmedCount?: number | null; latestName?: string | null };
+function body(rows: Partial<Record<Step, Row>>) {
   const steps = ORDER.map((step) => {
     const r = rows[step] ?? { status: 'not_started' as Status };
-    return { step, status: r.status, count: r.count ?? (r.status === 'done' ? 1 : 0), readyExpiresAt: r.readyExpiresAt ?? null };
+    return { step, status: r.status, count: r.count ?? (r.status === 'done' ? 1 : 0), readyExpiresAt: r.readyExpiresAt ?? null,
+      expiredAt: r.expiredAt ?? null, savedCount: r.savedCount ?? null, confirmedCount: r.confirmedCount ?? null, latestName: r.latestName ?? null };
   });
   const completedCount = steps.filter((s) => s.status === 'done' || s.status === 'skipped').length;
   const next = steps.find((s) => s.status !== 'done' && s.status !== 'skipped');
   return { setup: { steps, total: 4, completedCount, complete: completedCount === 4, nextStep: next?.step ?? null } };
 }
-
-const imp = (over: Record<string, unknown>) => ({
-  id: 'b1', filename: 'a.csv', sheetCount: null, encodingOverride: null, source: 'upload', status: 'ready', errorCode: null,
-  rowCount: 200, detectedEncoding: 'utf-8', headers: null, mapping: null, counts: { new: 197 }, suggestedMapping: null,
-  reviewDigest: null, consentBasis: 'paper_form', readyAt: '2026-12-10T10:00:00Z', readyExpiresAt: '2027-01-09T10:00:00Z',
-  stagedExpiresAt: '2026-12-11T10:00:00Z', committedAt: null, haltedAt: null, haltReason: null,
-  progress: { invitesScheduled: 0, invitesSent: 0, confirmed: 0, objections: 0, bounces: 0, estimatedFinishAt: null },
-  commitEnabled: false, createdAt: '2026-12-10T09:00:00Z', ...over,
-});
 
 /** `useMe` throws until `/api/auth/me` has answered; render nothing until then (the real app does the same). */
 const SignedIn = ({ children }: { children: React.ReactNode }) =>
@@ -118,30 +112,29 @@ describe('checklist: every status', () => {
     assert.deepEqual(current, ['template']);
   });
 
-  it('step 1 subtext: held list shows count, expiry date and the honest promise; sent list shows confirmations', async () => {
-    installFetch({
-      '/api/setup': () => ({ json: body({ recipients: { status: 'done', readyExpiresAt: '2027-01-09T10:00:00.000Z' } }) }),
-      '/api/imports': () => ({ json: { imports: [imp({})] } }),
+  it('step 1 subtext comes from /api/setup alone: held list, sent list, expired with its date', async () => {
+    const log = installFetch({
+      '/api/setup': () => ({ json: body({ recipients: { status: 'done', savedCount: 197, confirmedCount: 0, readyExpiresAt: '2027-01-09T10:00:00.000Z' } }) }),
     });
     const ui = mount('/', <SetupChecklist />);
     await waitFor(() => assert.match(row(ui, 'recipients').textContent!, /197 נשמרו · שמורה עד 09\/01\/2027 · הזמנות יישלחו אחרי אישור/));
+    assert.equal(log.filter((c) => c.path.startsWith('/api/imports')).length, 0, 'no imports call');
     cleanup();
-    installFetch({
-      '/api/setup': () => ({ json: body({ recipients: { status: 'done' } }) }),
-      '/api/imports': () => ({ json: { imports: [imp({ status: 'committing', readyExpiresAt: null, progress: { invitesScheduled: 197, invitesSent: 90, confirmed: 31, objections: 0, bounces: 0, estimatedFinishAt: null } })] } }),
-    });
+    installFetch({ '/api/setup': () => ({ json: body({ recipients: { status: 'done', savedCount: 197, confirmedCount: 31 } }) }) });
     const ui2 = mount('/', <SetupChecklist />);
     await waitFor(() => assert.match(row(ui2, 'recipients').textContent!, /197 נוספו · 31 כבר אישרו/));
+    cleanup();
+    installFetch({ '/api/setup': () => ({ json: body({ recipients: { status: 'expired', expiredAt: '2026-12-01T10:00:00.000Z' } }) }) });
+    const ui3 = mount('/', <SetupChecklist />);
+    await waitFor(() => assert.match(row(ui3, 'recipients').textContent!, /הרשימה נמחקה ב-01\/12\/2026 כי לא נשלחה בזמן/));
+    assert.equal(row(ui3, 'recipients').querySelector('.setup-row__state')!.textContent, 'פג תוקף');
   });
 
-  it('a failed imports read costs a sentence, never the checklist', async () => {
-    installFetch({
-      '/api/setup': () => ({ json: body({ recipients: { status: 'done' } }) }),
-      '/api/imports': () => ({ status: 500, json: { error: 'x' } }),
-    });
+  it('step 3 shows the latest saved template name, isolated for bidi', async () => {
+    installFetch({ '/api/setup': () => ({ json: body({ template: { status: 'done', count: 2, latestName: 'A/B 2026 ניוזלטר' } }) }) });
     const ui = mount('/', <SetupChecklist />);
-    await waitFor(() => assert.match(row(ui, 'recipients').textContent!, /הרשימה נשמרה\./));
-    row(ui, 'groups');
+    await waitFor(() => assert.match(row(ui, 'template').textContent!, /A\/B 2026 ניוזלטר/));
+    assert.equal(row(ui, 'template').querySelector('.setup-row__sub bdi')!.getAttribute('dir'), 'auto');
   });
 
   it('a failed load is an error with a retry, never a blank screen', async () => {
@@ -157,7 +150,7 @@ describe('checklist: every status', () => {
 describe('skip and unskip', () => {
   it('skip posts once, and the row shows what the SERVER returned (never a local guess)', async () => {
     // The server's answer is the truth: here it says groups is skipped and ALSO that template is done.
-    const after = body({ groups: { status: 'skipped' }, template: { status: 'done', count: 2 } });
+    const after = body({ groups: { status: 'skipped' }, template: { status: 'done', count: 2, latestName: 'חג' } });
     const log = installFetch({
       'GET /api/setup': () => ({ json: body({}) }),
       'POST /api/setup/groups/skip': () => ({ json: after }),

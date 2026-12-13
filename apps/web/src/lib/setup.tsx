@@ -27,6 +27,12 @@ export type SetupStatus = 'done' | 'in_progress' | 'skipped' | 'expired' | 'not_
 /** Exactly the API's shape (apps/api/src/domain/setup/state.ts `SetupState`). */
 export type SetupStepState = {
   step: SetupStep; status: SetupStatus; count: number; readyExpiresAt: string | null;
+  /** Only when `expired`: when the held list was deleted. */
+  expiredAt: string | null;
+  /** Recipients, when `done`: people saved / people who confirmed. */
+  savedCount: number | null; confirmedCount: number | null;
+  /** Template, when `done`: the most recently saved template's name. */
+  latestName: string | null;
 };
 export type SetupState = {
   steps: SetupStepState[]; total: number; completedCount: number; complete: boolean; nextStep: SetupStep | null;

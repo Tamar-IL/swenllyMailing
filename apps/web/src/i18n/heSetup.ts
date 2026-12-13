@@ -59,6 +59,7 @@ export const stepSub = {
     sent: '{n} נוספו · {m} כבר אישרו',
     heldNoDate: '{n} נשמרו · הזמנות יישלחו אחרי אישור', // [new copy]
     expired: 'הרשימה נמחקה כי לא נשלחה בזמן. אפשר להעלות אותה שוב.',
+    expiredOn: 'הרשימה נמחקה ב-{when} כי לא נשלחה בזמן. אפשר להעלות אותה שוב.', // [new copy]
     waiting: 'יש ייבוא שמחכה לאישור שלכם: {n} כתובות.',
     waitingNoCount: 'יש ייבוא שמחכה לאישור שלכם.', // [new copy]
     savedNoDetail: 'הרשימה נשמרה.', // [new copy]

@@ -112,12 +112,14 @@ Body, two columns (`2/3` + `1/3`, the checklist on the **inline-end** side = phy
 
 ### 2.3 The checklist (4 steps) — rows and states
 
-| # | Row title | Row subtext (live) | "Done" means | Skippable? |
-|---|---|---|---|---|
-| ① | `נרשמים` | `{n} נשמרו · הזמנות יישלחו אחרי אישור` while invitations are held (§7.7); `{n} נוספו · {m} כבר אישרו` once they are going out | **List ready**: the owner has reviewed an import or a manual add and pressed its final button (`שמירת הרשימה` or `ייבוא`). Not "someone replied כן" (third parties), and not "any non-test subscriber exists" (an inbound request or a PENDING row does not count). One definition, §3. | Only via `אין לי קובץ` / `דלגו — אתחיל בלי רשימה` (§2.5). Otherwise no. |
-| ② | `קבוצות` | `{n} קבוצות` / `אפשר לדלג — כולם ברשימה אחת` | ≥1 group exists, **or** the owner chose `דלגו`. | Yes |
-| ③ | `תבנית` | `{name}` / `אפשר לדלג` | ≥1 template **saved by the owner** (the `שמירה` click), **or** skipped. A template the assistant drafted but the owner has not saved leaves ③ at `◐`. | Yes |
-| ④ | `מייל בדיקה` | `נשלח אל {address}` | A test mail was sent **and** the owner pressed `הגיע` (a stored owner event, owner-only route; the assistant cannot record it, and typing "הגיע" in chat does nothing). Sent-unconfirmed stays `◐`. | No |
+**The meaning of "done", "in progress", "skippable" and "reverts" is the table in §3, quoted from `20 §5` (the single source). This table is copy only.**
+
+| # | Row title | Row subtext (live) |
+|---|---|---|
+| ① | `נרשמים` | `{n} נשמרו · שמורה עד {ready_expires_at} · הזמנות יישלחו אחרי אישור` while invitations are held (§7.7); `{n} נוספו · {m} כבר אישרו` once they go out; after the purge, state word `פג תוקף` and subtext `הרשימה נמחקה כי לא נשלחה בזמן. אפשר להעלות אותה שוב.` |
+| ② | `קבוצות` | `{n} קבוצות` / `אפשר לדלג — כולם ברשימה אחת` |
+| ③ | `תבנית` | `{name}` / `אפשר לדלג`. A draft the assistant made and the owner has not saved shows `◐` with `מחכה לשמירה שלכם`. |
+| ④ | `מייל בדיקה` | `נשלח אל {address}` / after sending, `מחכה לאישור שהגיע`. A typed "הגיע" in chat does nothing. |
 
 Row states — **word + shape + colour** (15 §0.2): `✔ הושלם` · `◐ בתהליך` · `○ עוד לא` · dashed ring + the word `דולג` (§13.3 C3) (skipped counts as complete for progress, but is visually distinct and re-openable). The header counts honestly: `התחלה — ארבעה צעדים (2 מתוך 4 הושלמו)`.
 
@@ -160,7 +162,7 @@ Many small owners keep their list in a phone, an old Excel, or on paper. `אין
         • להוסיף כתובת אחת בכל פעם.
         • לשתף את כתובת ההרשמה שלכם, ואנשים יצטרפו בעצמם.
 ```
-+ the add-recipients card with the "paste" tab focused, and a `[העתקת הקטע להזמנה]` (the existing invitation block, 11 §4.10). Step ① is done when a list is **ready** (§2.3); for owners who choose only "share the signup address" — and for **every** owner whenever invitations are held (§7.7) and they would rather not wait — the step offers `דלגו — אתחיל בלי רשימה`, which marks ① **skipped** and lets them continue to ②–④. (Step ① is therefore skippable; the §2.3 table is the single statement.) (A product that blocks setup because the owner has no file is a product that loses the owner.)
++ the add-recipients card with the "paste" tab focused, and a `[העתקת הקטע להזמנה]` (the existing invitation block, 11 §4.10). Step ① is done when a list is **ready** (§2.3); for owners who choose only "share the signup address" — and for **every** owner whenever invitations are held (§7.7) and they would rather not wait — the step offers `דלגו — אתחיל בלי רשימה`, which marks ① **skipped** and lets them continue to ②–④. (Step ① is skippable always, per the §3 table.) (A product that blocks setup because the owner has no file is a product that loses the owner.)
 
 ### 2.6 Switching manual ⇄ AI, and resuming
 
@@ -180,14 +182,18 @@ Many small owners keep their list in a phone, an old Excel, or on paper. `אין
 
 ## 3. Setup-state contract (what the UI assumes) **[BE][ARCH]**
 
-**One definition, owned by `20 §5`; this section only states what the UI needs from it.** The setup state is **derived from records**; the only stored fields are `last_mode`, `skipped_steps`, `dismissed_at`, `test_confirmed_at`, plus `templates.owner_saved_at`. The earlier stored `setup_state` with `step1…step4`, `imports[]`, `groups[]`, `templates[]` is withdrawn.
+**One definition, owned by `20 §5`, quoted verbatim below (N5). If it changes there, this copy is replaced, never edited here.** Setup progress is derived from the real records; only preferences are stored (`last_mode`, `skipped_steps`, `dismissed_at`). The earlier stored `setup_state` with `step1…step4` and the UX-side `test_confirmed_at`/`templates.owner_saved_at` list are withdrawn in favour of this.
 
-| Step | Derived "done" (the UI renders exactly this) |
-|---|---|
-| ① נרשמים | An import, or a manual add (a one-row import), has reached **list ready**: staged, reviewed, and the owner pressed its final button. Not "any non-test subscriber", not "a reply arrived". Or the step is in `skipped_steps`. |
-| ② קבוצות | ≥1 non-archived group, or in `skipped_steps`. |
-| ③ תבנית | ≥1 template with `owner_saved_at IS NOT NULL`, or in `skipped_steps`. |
-| ④ מייל בדיקה | `test_confirmed_at IS NOT NULL` (the owner's `הגיע`, owner-only route). Sent but unconfirmed = in progress. |
+> | Step | `done` when (owner event) | `in_progress` when | Skippable | Reverts to not-done when |
+> |---|---|---|---|---|
+> | ① `recipients` ("הרשימה מוכנה") | ∃ batch with `owner_ready_at IS NOT NULL` **and** `status ∈ {ready, committing, committed, halted}` (any source, incl. `manual_one`) | ∃ batch in `uploaded…mapped` with `staged_expires_at > now` | **yes, always**, via "share my signup address" (an owner who collects sign-ups only by email has no list to import) | the only qualifying batch expires (the 30-day held-list purge). The step then shows `פג תוקף` and is re-opened (N6) |
+> | ② `groups` | ∃ non-archived group with `owner_saved_at IS NOT NULL` (an unsaved assistant proposal does **not** count) | ∃ non-archived assistant group with `owner_saved_at IS NULL` | yes | the last owner-saved group is archived |
+> | ③ `template` | ∃ template with `owner_saved_at IS NOT NULL` (the owner's שמירה) | ∃ unsaved assistant template, or ∃ draft broadcast | yes | — (templates are not deleted by the system) |
+> | ④ `test_email` | ∃ `test_sends.confirmed_at IS NOT NULL` (the owner's "הגיע") | ∃ `test_sends` row with `confirmed_at IS NULL` | yes | — |
+>
+> A skipped step shows as `skipped` until its `done` condition becomes true; then it shows `done`. "Setup complete" means every step is `done` or `skipped`.
+
+UX consequences: step ④ **is** skippable (the `§2.3` "No" is withdrawn); step ① is skippable always, not only when commit is off; the in-progress and `פג תוקף` states come from raw facts and the injected clock in `state.ts`, never from the view. The Phase 3 e2e covers each row.
 
 - The checklist, the progress strip, the Home card and the assistant's read tool all derive from this.
 - The assistant's read tool returns **only** the four step enums + counts (AI-3). Group and template **names** are `OwnerAuthoredText` (decision O2): the model may receive them through the closed tool schema after PII tokenisation (decision M3), but the app, not the model, renders them in cards. (Resolves the earlier "never receives names" wording, which contradicted `list_groups`.)
@@ -254,7 +260,7 @@ This is also the Amendment 13 notice surface for chat text (advisor Q2 condition
 | **Provider down** (consecutive failures / health flag) | | Panel header gets a sticky note (`--bg-sunken`, never red): `העוזר לא זמין כרגע. זו תקלה זמנית. כל מה שהכנתם נשמר, וכל הפעולות עובדות במסכים הרגילים.` + `[מעבר להגדרה ידנית]` (only during setup) | **Disabled** with `העוזר לא זמין כרגע` as its disabled label | We say "תקלה זמנית", not who failed. |
 | **Cost cap reached** | | Four variants, below. All are the sticky note; none dims the log. Reset is **00:00 Asia/Jerusalem**, computed from the injected clock (never SQL `now()`), so the copy says `מחר`, not a clock time. | Disabled | Cap values (daily and monthly) come from plan config. The trial and the first-24-hours cap must be at or above the setup-journey cost (the advisor's pessimistic ~$6), so onboarding is not stranded. **[BE]** |
 | **Owner switched the assistant off** | Settings (§4.6) | As kill switch: bubble not rendered; `/start` falls to manual (§2.1). | — | Reversible by the owner at any time. |
-| **Another tab has a turn running** | Second tab / retry | `העוזר עונה כרגע בחלון אחר. אפשר להמשיך כשהוא יסיים.` | Send disabled | At most one running turn per conversation. |
+| **Another tab has a turn running** | Second tab / retry | `העוזר עונה כרגע בחלון אחר. אפשר להמשיך כשהוא יסיים.` | Send disabled | At most one running turn per conversation. The 409 carries the running turn id so this tab can follow it; a turn orphaned by a restart is reclaimed on the next request after the deadline plus grace, so the state clears by itself. |
 | **Kill switch — off before load** | Global or tenant | **Bubble is not rendered at all.** Setup falls to manual (§2.1). No explanation anywhere. | — | The product with the assistant off must look *finished*, not *broken*. |
 | **Kill switch — flipped while open** | | Panel replaces input with: `העוזר כבוי כרגע. כל מה שהכנתם נשמר.  [סגירה]`; the bubble disappears after close. | Removed | |
 | **Offline** | | Reuse the sticky offline bar (11 §5.2): `אין חיבור לאינטרנט. ההודעה תישלח כשהחיבור יחזור.` Unsent text stays in the input. | | |
@@ -337,7 +343,7 @@ Kinds and counts only, never names. The claim `לנרשמים לא נשלח דב
 ```
 - **File-type copy follows the flag.** `{fileKinds}` is `קובץ CSV` while `IMPORT_XLSX_ENABLED=false` (Phase 1a) and `קובץ אקסל או CSV` once on; the same slot in §7.1 and §7.6 (`אפשר להעלות רק קבצי {fileKindsPlural}`). While off, an `.xlsx` upload gets: `קבצי אקסל עדיין לא נתמכים. שמרו אותו מאקסל כ-CSV והעלו שוב.`
 - `הדבקת רשימה` tab: a large textarea (`dir="ltr"`, `aria-label` `הדביקו כאן כתובות, אחת בכל שורה`) + `[המשך]`. **This text goes to the import pipeline only — never to the chat endpoint.** Rationale in §13 F2: pasting is what these owners will do; making it a first-class, safe path is better than treating it as an error.
-- `כתובת אחת` opens the existing manual-add dialog (11 §2.2) unchanged.
+- `כתובת אחת` opens the **one-row import dialog** (superseded 11 §2.2): one address field, the same single tick, and the same required basis select with exactly the four founder options (`טופס הרשמה בכתב` · `לקוחות קיימים שקנו ממני` · `נרשמו באירוע, בדוכן או בטופס` · `אחר` + note), the same helper texts and the line `הסכמה בעל פה, בלי תיעוד בכתב, לא מספיקה.` There is no free-text evidence field and no verbal option. The result is a reviewed `ready` list; invitations follow §7.7. Test: an e2e asserts the dialog offers exactly those four labels.
 
 **B. Upload narration card** (live, 15 §4.18 pattern, three steps):
 ```
@@ -393,7 +399,7 @@ Updates in place (poll 10 s while visible). Screen-reader announcements are thro
 └────────────────────────────────────────────┘
 ```
 
-The join method is **read-only text** in the chat card (decision: membership is applied once, at import commit, §8.1; a select in a chat card implied it could change later). `שינוי שם` is the owner's own control (the assistant has no rename).
+The join method is **read-only text** in the chat card (decision: membership is applied once, at import commit, §8.1; a select in a chat card implied it could change later). `שינוי שם` is the owner's own control. **Decision N13: the assistant cannot rename groups** (stricter; the architect removes the tool and the `UPDATE(name)` grant, and the privilege snapshot must match).
 
 **F. Template preview card:**
 ```
@@ -502,7 +508,7 @@ The placeholder renders as an inline chip (`--bg-sunken`, 1px border) with text 
 **Edge cases**
 | Case | Behaviour |
 |---|---|
-| **One** address | Card offers the existing single-add dialog: `זיהינו כתובת אחת. [הוספה עם אישור הסכמה]` (the same consent-basis dialog as a one-row import, §7.3; behind the same hold, §7.7). |
+| **One** address | Card offers the existing single-add dialog: `זיהינו כתובת אחת. [הוספה עם אישור הסכמה]` (the same one-row import dialog, §5.2A; behind the same hold, §7.7). |
 | The address equals the owner's own verified address | No import card; system line: `זו הכתובת שלכם. מייל בדיקה נשלח אוטומטית לכתובות המאומתות שלכם — אין צורך להדביק אותה.` |
 | Phone numbers only | Chip `[התקבל מספר טלפון]` + system line: `אנחנו שולחים רק במייל. מספרי טלפון לא נשמרים.` No card. |
 | Addresses embedded inside a long free-text paragraph | Text is kept, each address replaced by the placeholder; one paste card covering all. |
@@ -530,7 +536,7 @@ The placeholder renders as an inline chip (`--bg-sunken`, 1px border) with text 
 |---|---|---|
 | Create a group (name only) | Card E inside card G | Yes, until it has members or has been used in a send |
 | Draft a template (saved as `טיוטה`; never an overwrite of an owner-saved template: that yields a new draft copy) | Card F inside card G | Yes (deletes the draft) until the owner saves or uses it |
-| Draft a broadcast into the composer (or edit the draft the owner is on) | Hand-off: Send; composer shows `טיוטה מהעוזר` label + diff (41 §5); an edit while the composer is open shows `העוזר עדכן את הטיוטה.  [הצגת השינויים]  [החזרה לגרסה הקודמת]` | Owner discards or reverts. **While the send screen is open the draft is locked and the assistant cannot change it (§8.5).** |
+| Draft a broadcast into the composer (or edit the draft the owner is on) | Hand-off: Send; composer shows `טיוטה מהעוזר` label + diff (41 §5); an edit while the composer is open shows `העוזר עדכן את הטיוטה.  [הצגת השינויים]` (no revert button: the system keeps no prior text; the owner edits the draft or asks the assistant again) | Owner discards or edits. **While the send screen is open the draft is locked and the assistant cannot change it (§8.5).** |
 | Start an import record from an upload | Card B→C | `מחיקת הקובץ` |
 | Send a **test** to an owner-verified address (one the owner chose on the card when there are several; the assistant never names an address) | Card I | Not applicable (sent mail cannot be unsent; the card says so: `מייל שנשלח אי אפשר לבטל`) |
 | Anything else | Not a tool. The assistant answers with a hand-off card. | — |
@@ -597,7 +603,7 @@ Route `/subscribers/import/:importId`. No sidebar. Top: `→ חזרה לנרשמ
 | role | `כתובת תפקיד (3)` | `כתובת של תפקיד (כמו info@) ולא של אדם. לא שולחים אליה.` |
 | dup_in_file | `כפולה בקובץ (12)` | `מופיעה כבר בשורה {k} של הקובץ.` |
 | already_listed | `כבר ברשימה (9)` | `כבר ברשימה שלכם (פעיל או ממתין לאישור).` |
-| suppressed_unsub | `הוסרו בעבר (7)` | `ביקש להסיר את עצמו בעבר. לא פונים אליו שוב.` (Also folds in addresses that earlier answered `לא ביקשתי` for any tenant's import invitation, §7.5; the reason never reveals which.) |
+| suppressed_unsub | `הוסרו בעבר (7)` | `ביקש להסיר את עצמו בעבר. לא פונים אליו שוב.` (Also folds in addresses that declined an import invitation, here or elsewhere; to avoid a cross-tenant lookup the reason text is the same neutral sentence for every such case, and the platform-wide block shows as `לא ניתן להזמין את הכתובת הזו.` instead.) |
 | suppressed_unreachable | `לא ניתן להשיג` (a chip with 0 is not rendered, §13.3 C8) | `הדואר לכתובת הזו חזר בעבר.` |
 
 Decision: **bounced and complained-about addresses are collapsed into the two existing vocabulary words** (`הוסר לבקשתו`-family and `לא ניתן להשיג`) rather than exposing "סימן כספאם" per person — the owner needs to know *that* we won't mail them, not to learn who complained (privacy of the recipient; avoids an owner confronting someone).
@@ -683,7 +689,7 @@ After the click the **same route** switches to a progress view (and card D in th
 ### 7.5 What the recipient experiences — the `import_invite` email (decision B1)
 
 A **new, purely transactional template**, `import_invite`. It never reuses `subscribe_confirm` (that one says "we received a request from this address", which is false for an imported person). Sent **once ever** per address per tenant. Rules the UI and the owner-facing copy rely on:
-- Replies are read by the existing reply reader: `כן` joins (confirmation by a DMARC-verified reply from the person's own address, nothing else); `לא ביקשתי` suppresses the address for the tenant, counts toward the import's false-attestation signal, and is added to the platform "never send import invitations" list; **anything else, or silence, is a silent no-op: no clarification mail is ever sent to an imported person.**
+- Replies are read by the existing reply reader: `כן` joins (confirmation by a DMARC-verified reply from the person's own address, nothing else); `לא ביקשתי` suppresses the address for the tenant, counts toward the import's false-attestation signal, and is added to the platform "never send import invitations" list; **anything else, or silence, is a silent no-op: no clarification mail is ever sent to an imported person.** Every reply from an imported, not-yet-confirmed person is routed to this branch at the pipeline entry, including unsubscribe words (`הסר`, `stop`): the address is suppressed permanently for the tenant, counted as a decline, and **no acknowledgement mail goes out** (decision N1). A reply such as `הצטרפות` instead of `כן` is silently ignored: no join, no mail, no count (the invitation asks for the word `כן`). A quarantined objection, once released by the operator, suppresses for that tenant but never confirms (N4).
 - It carries no offer, no marketing content, no logo banner. It states who asked, in the owner's display name.
 
 **Draft copy (Hebrew; working draft, marked "final after counsel", and subject to the register review §13.4):**
@@ -741,16 +747,20 @@ While `IMPORT_COMMIT_ENABLED` is off in production (waiting for counsel), or whi
 | Escape hatch | Step ① stays skippable via `דלגו — אתחיל בלי רשימה` / sharing the signup address (§2.5), so onboarding is never blocked on this state. |
 | Plan capacity (decision O4) | If the list exceeds the plan's capacity (trial: 500), the review button is disabled with `התוכנית שלכם מאפשרת עד {cap} נרשמים. בקובץ יש {n}. אפשר להוציא שורות מהייבוא או לעבור לתוכנית גדולה יותר.  [לצפייה בתוכניות]`. |
 
-**Needs a decision (not designed away):** how long a *saved-but-held* list is kept. The 72-hour limit applies to an unreviewed parse (§2.6). A reviewed list waiting for counsel cannot honestly vanish after 72 hours, nor be kept indefinitely. Copy here uses a `{hold}` slot until `24`/`20` fix the period; see the changelog.
+**Retention of a held list (N6, decision from `20 §2.6`).** A reviewed list is kept 30 days (`readyTtlDays`; `{ready_expires_at}` is shown). Copy:
+- Review result and card D variant 2: add `הרשימה שמורה עד {ready_expires_at}. אם ההזמנות לא יישלחו עד אז, היא תימחק.`
+- Subscribers banner: `יש רשימה שמורה של {n} כתובות עד {ready_expires_at}. ההזמנות יישלחו אחרי אישור.`
+- **Purge notice to the owner** (Home action strip and a notice in the assistant panel; raised by the purge job): `הרשימה השמורה ({n} כתובות) נמחקה כי ההזמנות לא נשלחו בתוך {days} ימים. לא נשלח אליהם דבר. אפשר להעלות את הרשימה שוב.  [העלאת רשימה]`. Checklist step ① then shows `פג תוקף` and reopens (§3 table).
+- A trial tenant's list also waits on the operator's first-broadcast approval, which is per tenant, not per broadcast; the copy says only `אחרי אישור`. The operator is alerted when a list is ready and waiting.
 
 ### 7.8 Import halted — what the owner sees (decision B1)
 
-Triggers: the import's false-attestation signal (`לא ביקשתי` > 2% of its invitations), hard bounces > 3%, or complaints > 0.3%. Sending stops for that import, the owner is notified, the operator is alerted. Rendered as a warning strip on the progress view, the import card (card D variant 3) and a Home action strip. **Warm, no individual is ever named, never red.**
+Triggers (one rule, decision N2; the numbers live in `20 §2.7` and `§8`, not here): declines (`לא ביקשתי` or an unsubscribe word) plus complaints reach **at least 3 events and more than 0.3% of the import's sent invitations**, or hard bounces exceed **3%** once 30 invitations have been sent. A single reply never halts a small import. Sending stops for that import, the owner is notified, the operator is alerted. Rendered as a warning strip on the progress view, the import card (card D variant 3) and a Home action strip. **Warm, no individual is ever named, never red.**
 
 | Reason | Title | Body |
 |---|---|---|
-| False attestation | `שליחת ההזמנות נעצרה` | `חלק גדול מהאנשים בקובץ השיבו שהם לא ביקשו להיות ברשימה, ולכן עצרנו את ייבוא הזה, כדי להגן עליהם ועליכם. ההזמנות שכבר נשלחו נשארות, ולא יישלחו עוד. מי שהשיב "לא ביקשתי" לא ייפנו אליו שוב. הצוות שלנו קיבל התראה. לפני כל ייבוא נוסף — ודאו שהאנשים ביקשו לקבל מכם מיילים.` |
-| Deliverability (bounces / complaints) | `שליחת ההזמנות נעצרה זמנית` | `שיעור גבוה של כתובות שחזרו או של תלונות. עצרנו את הייבוא הזה כדי להגן על יכולת השליחה שלכם. ההזמנות שכבר נשלחו נשארות, ולא יישלחו עוד. הצוות שלנו קיבל התראה.` |
+| Declines / complaints | `שליחת ההזמנות נעצרה` | `חלק גדול מהאנשים בקובץ השיבו שהם לא ביקשו להיות ברשימה, ולכן עצרנו את ייבוא הזה, כדי להגן עליהם ועליכם. ההזמנות שכבר נשלחו נשארות, ולא יישלחו עוד. מי שהשיב "לא ביקשתי" לא ייפנו אליו שוב. הצוות שלנו קיבל התראה. לפני כל ייבוא נוסף — ודאו שהאנשים ביקשו לקבל מכם מיילים.` |
+| Hard bounces | `שליחת ההזמנות נעצרה זמנית` | `שיעור גבוה של כתובות שחזרו. עצרנו את הייבוא הזה כדי להגן על יכולת השליחה שלכם. ההזמנות שכבר נשלחו נשארות, ולא יישלחו עוד. הצוות שלנו קיבל התראה.` |
 
 Actions: `מעבר לנרשמים` only. No `resume` button (the operator decides). The assistant, if asked, says only: `הייבוא הזה נעצר. הפרטים בכרטיס.`
 
@@ -785,7 +795,7 @@ Empty: `עוד אין קבוצות. הכול ברשימה אחת, ודיוור �
 שם הקבוצה  [ ____________ ]     (1–40 תווים; UX decision, **[ARCH]** align `20` from 60)
                          [ ביטול ]  [ יצירה ]
 ```
-Errors: `כבר יש קבוצה בשם הזה.` · `השם הזה שמור למערכת.` (names that start with `כל הנרשמים` or `כולם` are reserved so a group can never pass for the "everyone" option, including groups the assistant names) · `כתבו שם לקבוצה.` · `השם ארוך מדי (עד 40 תווים).`
+Errors: `כבר יש קבוצה בשם הזה.` · `השם הזה שמור למערכת.` (the reserved words `כל הנרשמים` and `כולם` are matched as whole words, so `כללי` or `כלים` stay allowed; a group can never pass for the "everyone" option, including groups the assistant names. A file column value that hits a reserved word is flagged **in the review groups panel**: `השם הזה שמור — בחרו שם אחר`, and that group cannot be ticked until renamed) · `כתבו שם לקבוצה.` · `השם ארוך מדי (עד 40 תווים).`
 After creation → group detail with the empty state.
 
 ### 8.4 Group detail — `/subscribers/groups/:id`
@@ -812,7 +822,7 @@ Membership of PENDING people is allowed (they are on the list); they receive not
 11 §2.4 deliberately shipped *no* recipient control. With groups it needs one. Design:
 
 - **No groups exist →** the field is exactly as today: `128 נרשמים פעילים` / `6 ממתינים לאישור לא ייכללו.` No new control appears. (Owners who never create a group never see added complexity.)
-- **≥1 group exists →** the recipients area becomes a required choice, **with no preselected default**:
+- **≥1 owner-saved group exists →** the recipients area becomes a required choice, **with no preselected default**:
   ```
   למי לשלוח?
   ( ) כל הנרשמים הפעילים — 128
@@ -821,7 +831,7 @@ Membership of PENDING people is allowed (they are on the list); they receive not
   Dropdown rows: `קבוצה: ‎{name}‎ — {active} פעילים` (disabled when 0: `קבוצה: ‎{name}‎ — אין פעילים`); the `קבוצה:` prefix is always rendered.
   `שליחה` stays disabled until a choice is made: helper `בחרו למי לשלוח.`
   *Rationale for no default:* with groups, "send to everyone" becomes a mistake with real legal and social cost; one deliberate click is cheaper than one wrong send. When the draft was started from a group's page (`[כתיבת דיוור לקבוצה]`), that group is preselected and shown.
-- **Server rule (M6):** the audience is an explicit server field (`all` | `group`). With ≥1 group and no choice, the server refuses (`audience_unchosen`); an old tab or an assistant-created draft can never mean "everyone" by omission. Fallback copy if it ever arrives: `לא נבחר למי לשלוח. לא נשלח כלום.`
+- **Server rule (M6):** the audience is an explicit server field (`all` | `group`). With ≥ 1 **owner-saved** group (an unsaved assistant group does not count) and no choice, the server refuses (`audience_unchosen`); an old tab or an assistant-created draft can never mean "everyone" by omission. Fallback copy if it ever arrives: `לא נבחר למי לשלוח. לא נשלח כלום.`
 - **The send modal locks the draft (decision B4).** Pressing `שליחה` opens the confirmation modal and **locks the draft version** the modal rendered. The modal states it (fs-200, `--text-secondary`, above the buttons): `הטיוטה נעולה בזמן הבדיקה. העוזר לא יכול לשנות אותה עד שתסגרו את המסך הזה.` The confirm click carries the **digest** of exactly what the modal showed (subject, body, audience). If the digest no longer matches (edited in another tab, or any change), the send is refused: `התוכן השתנה מאז שפתחתם את המסך הזה. לא נשלח כלום.  [חזרה לטיוטה]`. An assistant turn that finishes while the modal is open cannot write to the draft; its message says `הטיוטה הייתה נעולה, ולכן לא שיניתי אותה.` (the app, not the model, appends the outcome line, §4.5). Closing the modal releases the lock.
 - The send-confirmation modal (11 §2.4) changes its first row: `נמענים   קבוצת "לקוחות" — 80 נרשמים פעילים` and its `לא ייכללו` row is unchanged plus `{k} בקבוצה שעדיין ממתינים לאישור`.
 - Group with 0 active at send time: `אין בקבוצה הזו נרשמים פעילים, ולכן אין למי לשלוח.`
@@ -885,7 +895,7 @@ Lint feedback: unchanged lint bar (11 §2.4 Pane C); in template mode its severi
   ```
   - `הגיע` → ✔ and completes setup step ④: it **stores** `test_confirmed_at`, through an owner-only route (the assistant cannot call it and a typed `הגיע` is ignored). We cannot know delivery — no tracking pixels, by design — so the owner's click is the evidence. A sent test that sat in spam is therefore never shown as ✔ until the owner says it arrived (§13 F4).
   - `לא הגיע` → `בדקו את תיקיית הספאם ואת הכתובת. אם אין — [שליחה שוב]. אם גם זה לא עוזר: הכתובת לא אומתה? [הכתובות שלי]`
-- **States:** unverified address → button disabled with `כדי לשלוח בדיקה, אמתו קודם את הכתובת שלכם.  [שליחת קוד אימות]` · rate limit (5 per hour **and** 10 per day; one decision for UX and arch) → `שלחתם כמה בדיקות. אפשר שוב בעוד {n} דקות.` / day limit: `הגעתם למספר הבדיקות להיום. אפשר שוב מחר.` · send failed → `מייל הבדיקה לא נשלח. לא יצא כלום.  [נסו שוב]` · empty content → `אין מה לשלוח — כתבו קודם את התוכן.`
+- **States:** unverified address → button disabled with `כדי לשלוח בדיקה, אמתו קודם את הכתובת שלכם.  [שליחת קוד אימות]` · rate limit (5 per hour **and** 20 per day, as in `20`) → `שלחתם כמה בדיקות. אפשר שוב בעוד {n} דקות.` / day limit: `הגעתם למספר הבדיקות להיום. אפשר שוב מחר.` · send failed → `מייל הבדיקה לא נשלח. לא יצא כלום.  [נסו שוב]` · empty content → `אין מה לשלוח — כתבו קודם את התוכן.`
 - Setup step ④ with no template: the test sends a built-in neutral text (`זהו מייל בדיקה מ-Swenlly. כך ייראה דיוור שלכם: השם שלכם כשולח, ובתחתית — שורת ההסרה.`) so the owner still sees *their sender name and footer*, which is the real thing being verified.
 
 ---
@@ -1077,5 +1087,17 @@ All fixed UI copy in this document and the 7 `[new copy]` strings in `23` need a
 - Withdrawn as stated: F-A/F6/F1 flags are closed (§13.2 status line); §14 questions answered.
 
 **Open for the founder / architect**
-- How long a saved-but-held list is kept while counsel has not answered (§7.7); the 72h limit cannot honestly apply to a reviewed list. UX copy uses `{hold}`.
+- **[Closed in round 2: 30 days, §7.7]** How long a saved-but-held list is kept while counsel has not answered (§7.7); the 72h limit cannot honestly apply to a reviewed list. UX copy uses `{hold}`.
 - With commit off, does saving the list also record the consent attestation now (as designed here), or only at release? Designed as "now"; **[ARCH]** confirm.
+
+---
+
+## 17. Fix round 2 changelog (re-check `docs/review/61`; decisions in `24`)
+
+- **N1** Imported-person replies, unsubscribe words included, never produce a mail; `הצטרפות` instead of `כן` is silently ignored; quarantined objections suppress on release but never confirm (§7.5).
+- **N2** One halt rule: declines + complaints ≥ 3 and > 0.3% of sent invitations; hard bounces > 3% once 30 are sent. The earlier 2% text is removed; numbers live in `20 §2.7/§8` (§7.8).
+- **N3** `כתובת אחת` is the one-row import dialog with the four-option basis enum and no verbal option; the e2e check is named (§5.2A). `11 §2.2` already carries the superseded note.
+- **N5** `20 §5` quoted verbatim in §3; §2.3 reduced to copy. Withdrawn from my round-1 text: step ④ not skippable, step ① skippable only in some cases.
+- **N6** Held-list retention copy (`{ready_expires_at}`, 30 days), owner purge notice, `פג תוקף` on step ①, and the operator alert for waiting trial lists (§2.3, §7.7). The round-1 open question is closed.
+- **N13** The assistant cannot rename groups (UX is the stricter side; arch to drop the tool and grant). **N14** test sends 5/hour and 20/day. **N15** neutral reason for any decline or platform block, no cross-tenant oracle (§7.3). **N17** reserved words matched as whole words; flagged at review (§8.3). **N18** revert button dropped. **N9** UX: the 409 carries the turn id; orphaned turns clear themselves (§4.5). **M6 drift** the explicit-audience rule counts owner-saved groups only (§8.5).
+- N4, N7, N8, N10, N11, N12, N16, N19 (system side), N20 are architecture or test items: no UX change beyond the above; no disagreement.

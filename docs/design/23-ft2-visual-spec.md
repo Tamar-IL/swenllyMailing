@@ -711,3 +711,10 @@ No new tokens, components or hex values. Everything below reuses the existing sy
 7. **Outcome line** (doc 21 §4.5) renders in the same `.assistant-row` text style, kinds and counts only; the `הוכנו:` list uses `·` separators like card E's counts line.
 8. **`import_invite` quote frame** (`הצגת ההזמנה שתישלח`) uses the existing `.quote-frame`, `font-mail`, `dir=rtl`; the displayName slot is shown as the tenant's real name, not a placeholder.
 9. **Reserved-name error** (`השם הזה שמור למערכת.`) uses the standard `.field--error`.
+
+### 14.1 Fix round 2 deltas (doc 21 §17)
+
+10. **Purge notice** (doc 21 §7.7): Home action strip (15 §4.16 pattern) with one secondary `העלאת רשימה`; the same sentence as a system line in the panel. Checklist step ① shows the state word `פג תוקף` with the **dashed ring** (same glyph as `דולג`; the word differs) and re-opens.
+11. **Held-list expiry line** `הרשימה שמורה עד {ready_expires_at}` is fs-200 `--text-muted` in card D variant 2 and under the review footer.
+12. **Halt strip** copy follows the single rule; visuals unchanged (§14.2 above). **Card E** shows no group rename from the assistant.
+

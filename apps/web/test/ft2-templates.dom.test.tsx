@@ -381,6 +381,17 @@ describe('test send', () => {
     ui.getByRole('button', { name: he.testSend.retry });
   });
 
+  it('failed with retries_exhausted says so and lets the owner try again', async () => {
+    installFetch({
+      '/api/test-sends/addresses': () => ({ json: { addresses: [A1], limits } }),
+      'POST /api/test-sends': () => ({ status: 201, json: { testSend: sendView('failed', { failedAt: 'x', failureCode: 'retries_exhausted' }) } }),
+    });
+    const ui = mountTest();
+    fireEvent.click(await ui.findByRole('button', { name: he.testSend.send }));
+    await ui.findByText(he.testSend.failedExhausted);
+    ui.getByRole('button', { name: he.testSend.retry });
+  });
+
   it('confirm refused (409 test_send_not_sent) is stated, not swallowed', async () => {
     installFetch({
       '/api/test-sends/addresses': () => ({ json: { addresses: [A1], limits } }),

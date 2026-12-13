@@ -10,7 +10,7 @@ import { Link } from 'react-router-dom';
 import { UserText } from '../lib/bidi.tsx';
 import { EmptyState, ErrorState, Loading } from '../components/primitives.tsx';
 import { DataTable, type Column } from '../components/data.tsx';
-import { ScreenHeader } from '../components/status.tsx';
+import { InfoStrip, ScreenHeader } from '../components/status.tsx';
 import { BroadcastsSubnav } from '../components/subnav.tsx';
 import { PacedProgress } from '../components/narration.tsx';
 import { IconPlus } from '../components/icons.tsx';
@@ -91,6 +91,13 @@ export function BroadcastsScreen() {
             estimatedCompletionAt={active.paced.estimatedCompletionAt}
           />
         </div>
+      ) : null}
+
+      {list.data?.rows.some((r) => r.status === 'paused') ? (
+        <InfoStrip tone="warn">
+          <p><strong>{he.pausedBroadcast.title}</strong></p>
+          <p>{he.pausedBroadcast.body}</p>
+        </InfoStrip>
       ) : null}
 
       {list.loading && !list.data ? <Loading label={he.shell.loading} /> : null}

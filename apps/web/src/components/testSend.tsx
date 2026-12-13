@@ -187,7 +187,7 @@ export function TestSendDialog({
 
           {tracking.send.status === 'failed' ? (
             <>
-              <p role="alert">{he.testSend.failed}</p>
+              <p role="alert">{tracking.send.failureCode === 'retries_exhausted' ? he.testSend.failedExhausted : he.testSend.failed}</p>
               <div><Button variant="secondary" onClick={again}>{he.testSend.retry}</Button></div>
             </>
           ) : null}

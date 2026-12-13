@@ -1723,6 +1723,7 @@ export const testSend = {
   didNotArriveMore: 'אם גם זה לא עוזר: הכתובת לא אומתה?',
   myAddresses: 'הכתובות שלי',
   failed: 'מייל הבדיקה לא נשלח. לא יצא כלום.',
+  failedExhausted: 'ניסינו לשלוח את מייל הבדיקה כמה פעמים ולא הצלחנו. לא יצא כלום. אפשר לנסות שוב.', // [new copy]
   retry: 'נסו שוב',
   emptyContent: 'אין מה לשלוח — כתבו קודם את התוכן.',
   addressNotVerified: 'הכתובת הזו כבר לא מאומתת. בחרו כתובת אחרת, או אמתו אותה בהגדרות.', // [new copy]
@@ -1734,6 +1735,13 @@ export const testSend = {
   sendFailed: 'לא הצלחנו לשלוח את הבדיקה. לא יצא כלום. נסו שוב.', // [new copy]
   close: 'סגירה',
   trackFailed: 'לא הצלחנו לבדוק מה קרה עם מייל הבדיקה. אפשר לרענן את המסך.', // [new copy]
+} as const;
+
+export const pausedBroadcast = {
+  // The API does not expose WHY a broadcast was paused at send time (audit only), so the copy is
+  // true for every reason: the audience or the account was checked again and nothing went out.
+  title: 'דיוור הושהה ולא נשלח', // [new copy]
+  body: 'בדקנו שוב את הנמענים והחשבון ברגע השליחה, ומשהו לא היה תקין: למשל לא נבחרו נמענים, הקבוצה נמחקה או הועברה לארכיון, אין בה נרשמים פעילים, או שהחשבון אינו פעיל. לא נשלח כלום. אפשר לבטל את הדיוור ולכתוב אותו מחדש.', // [new copy]
 } as const;
 
 export const composerFt2 = {

@@ -105,3 +105,18 @@ Every row lists the doc sections it changes (lesson: decisions must propagate, n
 | QA M-4, M-5 | Wire the low-confirmation flag and build the day-23 reminder, each with an end-to-end test |
 | Tombstones | Only addresses that were **actually sent** an invite are tombstoned. A halted batch's unsent addresses are not |
 | Other minors (QA + AppSec L-1..L-6) | Fix all: injected clock in `inviteSkipReason`, TTL boundary agreement, headerless one-column file, "name, address" paste, guarded `staged` UPDATE, digest binding row identity, raw error text out of audit, delimiter sniffing. Doc 20 is corrected for the 2-event bounce floor. Pre-existing flaky `AC-S2.confirm-concurrency`: investigate and fix the race (leave it better) |
+
+## Phase 1 code review (`70`): decisions
+
+These follow CLAUDE.md §9: consent and safety rules may only get stricter.
+
+- **CR-1, held manual add:** if commit is refused, the whole add is rolled back in the same transaction, so no batch or consent record is left behind. The owner sees "לא נוסף — אפשר לנסות שוב מאוחר יותר" with the refusal reason. We don't keep a parked one-row batch: nothing would ever resume it, and keeping consent for a send that never happens is worse than asking again.
+- **CR-4 and CR-6, exclusion by address:**
+  - An exclusion is keyed by the normalised address, not by the row number. Excluding a row excludes every row with that address in the batch, so its duplicates are not invited.
+  - An exclusion still applies after a remap or an encoding change only while the address is still in the batch. If the address disappears, the exclusion goes with it.
+  - Putting a row back restores every row with that address.
+  - Reason: if the owner removes a person, that person is not invited. This is the stricter reading.
+- **CR-2:** the attestation resets to empty on `review_changed`, with a test.
+- **CR-3:** polls carry a per-run sequence number. A poll response older than the last applied action or poll is dropped.
+- **CR-5:** the upload brake and the staged-limit check take the tenant advisory lock. The blob is written after the row is created, or deleted when the transaction rolls back.
+- **Nits:** fix all of them. For row numbers, show the spreadsheet's own row number (count blank lines) wherever a row is referenced to the owner.

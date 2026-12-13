@@ -24,6 +24,9 @@ import { Heartbeat } from '../components/status.tsx';
 import {
   IconFile, IconHome, IconInbox, IconMegaphone, IconSettings, IconUsers,
 } from '../components/icons.tsx';
+import { ManualSetupButton, SetupStrip } from '../components/setup.tsx';
+import { AssistantSlot } from '../components/assistantSlot.tsx';
+import { SetupProvider } from '../lib/setup.tsx';
 import * as he from '../i18n/he.ts';
 import { useAuth, useMe, useNow, useOnline, useQuery, useTheme } from '../lib/hooks.tsx';
 import type { Heartbeat as HeartbeatData, InboundData } from '../lib/api.ts';
@@ -54,6 +57,7 @@ export function Shell() {
   const pending = inbound.data?.approvals.length ?? 0;
 
   return (
+    <SetupProvider>
     <div className="shell">
       <a className="skip-link" href="#main">{he.shell.skipToContent}</a>
 
@@ -74,6 +78,8 @@ export function Shell() {
         </div>
 
         <div className="app-header__account">
+          {/* The founder's requirement: always visible, text label, never in a menu (doc 21 §2.2). */}
+          <ManualSetupButton />
           <label className="theme-select">
             <span className="visually-hidden">{he.shell.themeSystem}</span>
             <select
@@ -92,6 +98,8 @@ export function Shell() {
       </header>
 
       {!online ? <OfflineBar message={he.shell.offline} /> : null}
+
+      <SetupStrip />
 
       <div className="shell__body">
         <nav className="app-sidebar" aria-label={he.nav.home}>
@@ -119,7 +127,10 @@ export function Shell() {
         </main>
       </div>
 
+      {/* Phase 5 mounts the floating assistant here; today it renders nothing. */}
+      <AssistantSlot />
       <Toast />
     </div>
+    </SetupProvider>
   );
 }

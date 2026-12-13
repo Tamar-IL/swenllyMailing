@@ -24,6 +24,8 @@ import {
 import { FeedList, SelfTestNarration } from '../components/narration.tsx';
 import { DriveHomeDegradedCard, DriveHomeReconnectCard, driveHomeCardKind } from '../components/drive.tsx';
 import { IconCheck, IconMail, IconPlus } from '../components/icons.tsx';
+import { SetupChecklist } from '../components/setup.tsx';
+import { useSetup } from '../lib/setup.tsx';
 import * as he from '../i18n/he.ts';
 import { daysUntil, formatDateTime, formatNumber, formatTime } from '../lib/format.ts';
 import { api } from '../lib/api.ts';
@@ -37,6 +39,7 @@ export function HomeScreen() {
   const now = useNow(30_000);
   const [category, setCategory] = useState<Category>('all');
 
+  const setup = useSetup();
   const home = useQuery<HomeData>('/api/home');
   const feed = useQuery<FeedPage>(
     category === 'all' ? '/api/activity' : `/api/activity?category=${category}`);
@@ -74,7 +77,13 @@ export function HomeScreen() {
       <ScreenHeader title={he.home.title} chip={<ConsentModeChip mode={home.data.consentMode} />} />
 
       {/* Region 1 — removed permanently once complete, rather than lingering as a banner. */}
-      {!checklist.complete ? <Checklist data={home.data} /> : null}
+      {/* Region 1 (FT-2 Phase 3): the four setup steps while setup is incomplete. When setup is
+          complete, or this user has none (not the owner), or it cannot be read, the original
+          first-run checklist below stays exactly as it was. While it loads, neither shows (no flash). */}
+      {setup.status === 'loading' ? null
+        : setup.status === 'error' || (setup.status === 'ready' && !setup.setup?.complete)
+          ? <SetupChecklist />
+          : !checklist.complete ? <Checklist data={home.data} /> : null}
 
       {/* Region 2 — conditional cards, only when true. */}
       {actionStrip.length > 0 || driveCardKind !== null ? (

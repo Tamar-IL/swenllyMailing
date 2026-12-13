@@ -32,6 +32,9 @@ import { FileDetailScreen } from './pages/FileDetail.tsx';
 import { FileLogScreen } from './pages/FileLog.tsx';
 import { InboundScreen } from './pages/Inbound.tsx';
 import { SettingsScreen } from './pages/Settings.tsx';
+import { ImportShell } from './components/import.tsx';
+import { ImportUploadScreen } from './pages/ImportUpload.tsx';
+import { ImportBatchScreen } from './pages/ImportBatch.tsx';
 import * as he from './i18n/he.ts';
 
 function App() {
@@ -44,6 +47,11 @@ function App() {
 
   return (
     <Routes>
+      {/* The import steps are a full-screen flow with no sidebar (visual 23 §6). */}
+      <Route element={<ImportShell />}>
+        <Route path="subscribers/import" element={<ImportUploadScreen />} />
+        <Route path="subscribers/import/:importId" element={<ImportBatchScreen />} />
+      </Route>
       <Route element={<Shell />}>
         <Route index element={<HomeScreen />} />
         <Route path="subscribers" element={<SubscribersScreen />} />

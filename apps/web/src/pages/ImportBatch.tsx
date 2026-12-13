@@ -1,0 +1,260 @@
+/**
+ * apps/web/src/pages/ImportBatch.tsx — `/subscribers/import/:importId`: one screen that renders
+ * whichever step the batch is in (mapping, review, saved/held, progress, halted, expired).
+ *
+ * The server's `status` is the only source of truth for the step (`phaseOf`); the screen keeps
+ * no copy of it beyond the last response, and refetches after every action so a second tab or a
+ * background job (parse finished, halt, expiry) is picked up. Two clicks exist, as the API has
+ * them: `ready` (records the owner's attestation) then `commit`; they are one button while commit
+ * is on, and the same button saves the list while it is off (doc 21 §7.7).
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { Button, EmptyState, ErrorState, Loading, Modal } from '../components/primitives.tsx';
+import { InfoStrip } from '../components/status.tsx';
+import {
+  CancelledView, ExpiredView, FailedBatch, HeldView, JumpBar, LoadError, MappingTable, Pager,
+  PermissionBlock, ProcessingView, ProgressView, ReviewSummary, RowsTable, RowsTabs, type RowsTabKey,
+} from '../components/import.tsx';
+import { api, ApiError, type ImportBatch, type ImportConfig, type ImportRowsPage } from '../lib/api.ts';
+import {
+  DEFAULT_PENDING_TTL_DAYS, EMPTY_ATTESTATION, commitReady, defaultPost, describeFailureCode,
+  describeImportError, fill, heldText, importedCount, inviteGraceMinutes,
+  mappingFromRoles, notImportedChips, notImportedCount, phaseOf, pollMsFor, rolesFromMapping,
+  submitReview, type Attestation, type HeldCause, type MappingError, type Role, type SubmitOutcome,
+} from '../lib/importFlow.ts';
+import { formatDateTime } from '../lib/format.ts';
+import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
+import * as he from '../i18n/he.ts';
+
+export function ImportBatchScreen() {
+  const { importId = '' } = useParams();
+  const config = useQuery<ImportConfig>('/api/imports/config');
+  const [phaseForPoll, setPhaseForPoll] = useState<number | undefined>(undefined);
+  const query = useQuery<ImportBatch>(`/api/imports/${importId}`, phaseForPoll ? { pollMs: phaseForPoll } : {});
+  const [local, setLocal] = useState<ImportBatch | null>(null);
+
+  // The query is the baseline; an action's response replaces it at once, and the next fetch wins.
+  useEffect(() => { if (query.data) setLocal(query.data); }, [query.data]);
+  const batch = local ?? query.data;
+  const phase = batch ? phaseOf(batch) : null;
+  useEffect(() => { setPhaseForPoll(phase ? pollMsFor(phase) : undefined); }, [phase]);
+
+  if (query.loading && !batch) return <Loading label={he.shell.loading} />;
+  if (!batch) {
+    if (query.error?.isNotFound) {
+      return <ErrorState title={he.errors.notFound} />;
+    }
+    return <LoadError onRetry={query.refetch} />;
+  }
+  const cfg = config.data;
+  const ctx = { maxRows: cfg?.maxRows ?? 0, maxBytes: cfg?.maxBytes ?? 0, xlsxEnabled: cfg?.xlsxEnabled ?? false };
+
+  switch (phaseOf(batch)) {
+    case 'processing': return <ProcessingView />;
+    case 'failed': return <FailedAgain code={batch.errorCode} ctx={ctx} />;
+    case 'mapping': return <MappingStep batch={batch} onBatch={setLocal} />;
+    case 'review': return <ReviewStep batch={batch} config={cfg ?? null} onBatch={setLocal} onReload={query.refetch} />;
+    case 'ready': return <ReadyStep batch={batch} onBatch={setLocal} onReload={query.refetch} />;
+    case 'progress': case 'halted':
+      return (
+        <ProgressView
+          batch={batch} stagedTtlDays={cfg?.pendingTtlDays ?? DEFAULT_PENDING_TTL_DAYS}
+          lastLoadFailed={Boolean(query.error && query.data)}
+        />
+      );
+    case 'expired': return <ExpiredView stagedTtlHours={cfg?.stagedTtlHours ?? null} />;
+    case 'cancelled': return <CancelledView />;
+  }
+}
+
+function FailedAgain({ code, ctx }: { code: string | null; ctx: { maxRows: number; maxBytes: number; xlsxEnabled: boolean } }) {
+  const navigate = useNavigate();
+  return <FailedBatch message={describeFailureCode(code, ctx)} onAgain={() => navigate('/subscribers/import')} />;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Step 2: mapping
+// ---------------------------------------------------------------------------------------------
+
+function MappingStep({ batch, onBatch }: { batch: ImportBatch; onBatch: (b: ImportBatch) => void }) {
+  const headers = useMemo(() => batch.headers ?? [], [batch.headers]);
+  const initial = batch.mapping ?? batch.suggestedMapping;
+  const [roles, setRoles] = useState<Role[]>(() => rolesFromMapping(headers.length, initial));
+  const [edited, setEdited] = useState(false);
+  const [groupName, setGroupName] = useState(batch.mapping?.groupName ?? '');
+  const [error, setError] = useState<MappingError | null>(null);
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    const result = mappingFromRoles(roles, groupName);
+    if (!result.ok) { setError(result.error); return; }
+    setError(null); setServerError(null); setBusy(true);
+    try {
+      onBatch(await api<ImportBatch>(`/api/imports/${batch.id}/mapping`, { method: 'POST', body: result.mapping }));
+    } catch (err) {
+      setServerError(err instanceof ApiError && err.status === 400 ? he.imports.mappingFailed : describeImportError(err));
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <MappingTable
+      headers={headers} roles={roles} autoDetected={!edited && !batch.mapping && Boolean(batch.suggestedMapping)}
+      error={error}
+      onRole={(i, role) => {
+        setEdited(true); setError(null);
+        setRoles((prev) => prev.map((r, idx) => (idx === i ? role : r)));
+      }}
+      groupName={groupName} onGroupName={(v) => { setGroupName(v); setError(null); }}
+      hasGroupColumn={roles.includes('group')}
+      busy={busy} serverError={serverError} onContinue={() => void submit()}
+    />
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Step 3: review + permission
+// ---------------------------------------------------------------------------------------------
+
+function ReviewStep({
+  batch, config, onBatch, onReload,
+}: { batch: ImportBatch; config: ImportConfig | null; onBatch: (b: ImportBatch) => void; onReload: () => void }) {
+  const me = useMe();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const imported = importedCount(batch.counts);
+  const chips = notImportedChips(batch.counts);
+  const [tab, setTab] = useState<RowsTabKey>(imported === 0 && chips.length > 0 ? 'notImported' : 'imported');
+  const [cls, setCls] = useState<string>(chips[0]?.key ?? '');
+  const [page, setPage] = useState(1);
+  const [attestation, setAttestation] = useState<Attestation>(EMPTY_ATTESTATION);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [changed, setChanged] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [remap, setRemap] = useState(false);
+  const blockRef = useRef<HTMLDivElement | null>(null);
+
+  const activeClass = tab === 'imported' ? 'new' : (cls || chips[0]?.key || '');
+  const total = tab === 'imported' ? imported : (batch.counts[activeClass] ?? 0);
+  const rowsPath = activeClass ? `/api/imports/${batch.id}/rows?class=${encodeURIComponent(activeClass)}&page=${page}` : null;
+  const rows = useQuery<ImportRowsPage>(rowsPath);
+
+  if (remap) return <MappingStep batch={{ ...batch, status: 'staged' }} onBatch={(b) => { setRemap(false); onBatch(b); }} />;
+
+  const held = !batch.commitEnabled;
+  const submit = async () => {
+    setBusy(true); setFailure(null); setChanged(false);
+    const outcome = await submitReview(defaultPost, { batch, attestation, commitEnabled: batch.commitEnabled });
+    setBusy(false);
+    applyOutcome(outcome);
+  };
+  const applyOutcome = (outcome: SubmitOutcome) => {
+    switch (outcome.kind) {
+      case 'imported': case 'saved_held': onBatch(outcome.batch); break;
+      case 'review_changed':
+        if (outcome.batch) onBatch(outcome.batch);
+        setChanged(true); setAttestation((a) => ({ ...a }));
+        break;
+      case 'failed': setFailure(outcome.message); onReload(); break;
+    }
+  };
+
+  const remove = async () => {
+    setDeleteError(null);
+    try {
+      await api(`/api/imports/${batch.id}`, { method: 'DELETE' });
+      toast(he.imports.cancelledTitle);
+      navigate('/subscribers');
+    } catch { setDeleteError(he.imports.deleteFailed); }
+  };
+
+  return (
+    <div className="section import-review">
+      <div className="screen-head">
+        <div className="screen-head__titles"><h2 className="import-title">{he.imports.reviewTitle}</h2></div>
+        <div className="screen-head__actions">
+          <Button variant="secondary" size="md" onClick={() => setRemap(true)}>{he.imports.changeMapping}</Button>
+          <Button variant="destructive" size="md" onClick={() => setConfirmDelete(true)}>{he.imports.deleteFile}</Button>
+        </div>
+      </div>
+      <p className="footnote">{fill(he.imports.uploadedAt, { when: formatDateTime(batch.createdAt) })}</p>
+
+      <ReviewSummary batch={batch} />
+      {imported === 0 ? <InfoStrip tone="warn"><p role="status">{he.imports.everythingExcluded}</p></InfoStrip> : null}
+
+      <RowsTabs
+        counts={batch.counts} rowCount={batch.rowCount} tab={tab} cls={activeClass}
+        onTab={(t) => { setTab(t); setPage(1); }} onCls={(c) => { setCls(c); setPage(1); }}
+      />
+      {tab === 'notImported' && notImportedCount(batch) === 0 ? (
+        <EmptyState positive title={he.imports.allNotImportedOk} />
+      ) : rows.loading && !rows.data ? <Loading label={he.imports.rowsLoading} />
+        : rows.error ? <ErrorState title={he.imports.rowsFailed} onRetry={rows.refetch} retryLabel={he.errors.retry} />
+          : rows.data ? <RowsTable rows={rows.data.rows} mode={tab} /> : null}
+      <Pager page={page} total={total} onPage={setPage} />
+      {tab === 'notImported' && activeClass === 'not_invitable' ? <p className="footnote">{he.imports.notInvitableFootnote}</p> : null}
+
+      {changed ? (
+        <InfoStrip tone="warn">
+          <p role="alert" className="import-strip__title">{he.imports.reviewChanged}</p>
+          <Button variant="secondary" size="sm" onClick={() => { setChanged(false); onReload(); }}>{he.imports.recheck}</Button>
+        </InfoStrip>
+      ) : null}
+
+      <PermissionBlock
+        count={imported} held={held} attestation={attestation} onChange={setAttestation}
+        busy={busy} failure={failure} onSubmit={() => void submit()} onCancel={() => navigate('/subscribers')}
+        displayName={me.tenant.displayName} fullDeclaration={config?.attestationText ?? ''}
+        graceMinutes={inviteGraceMinutes(config)} blockRef={blockRef}
+      />
+      <JumpBar imported={imported} notImported={notImportedCount(batch)} target={blockRef} />
+
+      <Modal
+        open={confirmDelete} title={he.imports.deleteConfirmTitle} onClose={() => setConfirmDelete(false)}
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => setConfirmDelete(false)}>{he.imports.cancel}</Button>
+            <Button variant="destructive" onClick={() => void remove()}>{he.imports.deleteFile}</Button>
+          </>
+        )}
+      >
+        <p>{he.imports.deleteConfirmBody}</p>
+        {deleteError ? <p className="field__error" role="alert">{deleteError}</p> : null}
+      </Modal>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// status `ready`: the list is saved; either awaiting the second click, or held
+// ---------------------------------------------------------------------------------------------
+
+function ReadyStep({
+  batch, onBatch, onReload,
+}: { batch: ImportBatch; onBatch: (b: ImportBatch) => void; onReload: () => void }) {
+  const [cause, setCause] = useState<HeldCause | null>(batch.commitEnabled ? null : 'flag_off');
+  const [detail, setDetail] = useState<Record<string, unknown>>({});
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  const commit = useCallback(async () => {
+    setBusy(true); setFailure(null);
+    const outcome = await commitReady(defaultPost, batch);
+    setBusy(false);
+    if (outcome.kind === 'imported') onBatch(outcome.batch);
+    else if (outcome.kind === 'saved_held') { setCause(outcome.cause); setDetail(outcome.detail); }
+    else if (outcome.kind === 'review_changed') { setFailure(he.imports.reviewChanged); onReload(); }
+    else { setFailure(outcome.message); onReload(); }
+  }, [batch, onBatch, onReload]);
+
+  const text = cause ? heldText(cause, detail, importedCount(batch.counts)) : he.imports.listSavedAwaitingCommit;
+  return (
+    <HeldView
+      batch={batch} text={text} canCommit={batch.commitEnabled && cause !== 'capacity'}
+      busy={busy} failure={failure} onCommit={() => void commit()}
+    />
+  );
+}

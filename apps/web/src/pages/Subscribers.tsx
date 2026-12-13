@@ -26,7 +26,8 @@ import { ConsentModeChip, ScreenHeader, StatusChip } from '../components/status.
 import { IconSearch } from '../components/icons.tsx';
 import * as he from '../i18n/he.ts';
 import { daysUntil, formatDateTime, plural } from '../lib/format.ts';
-import { api, type SubscriberPage, type SubscriberRow, type SubscriberStatus } from '../lib/api.ts';
+import { api, type ImportConfig, type SubscriberPage, type SubscriberRow, type SubscriberStatus } from '../lib/api.ts';
+import { ManualAddDialog } from '../components/manualAdd.tsx';
 import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
 
 type TabKey = SubscriberStatus | 'ALL';
@@ -39,6 +40,8 @@ export function SubscribersScreen() {
   const [search, setSearch] = useState(params.get('q') ?? '');
   const [confirming, setConfirming] = useState<SubscriberRow | null>(null);
   const [busy, setBusy] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
+  const importConfig = useQuery<ImportConfig>('/api/imports/config');
 
   const tab = (params.get('status') as TabKey | null) ?? 'ALL';
   const query = params.get('q') ?? '';
@@ -146,6 +149,16 @@ export function SubscribersScreen() {
       <ScreenHeader
         title={he.subscribers.title}
         chip={<ConsentModeChip mode={me.tenant.consentMode} />}
+        actions={(
+          <>
+            <Button variant="secondary" onClick={() => setManualOpen(true)}>{he.imports.manualOpen}</Button>
+            <Link to="/subscribers/import" className="btn btn--primary btn--md">{he.imports.openImport}</Link>
+          </>
+        )}
+      />
+      <ManualAddDialog
+        open={manualOpen} onClose={() => setManualOpen(false)} config={importConfig.data}
+        onAdded={() => { page.refetch(); counts.refetch(); }}
       />
 
       <Tabs<TabKey>

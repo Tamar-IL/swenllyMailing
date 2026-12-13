@@ -1,0 +1,255 @@
+/**
+ * apps/api/src/domain/templates/service.ts — text-only templates (FT-2 Phase 2, doc 20 section 4).
+ *
+ * LINT AT SAVE. The full lint runs with the REAL locked footer rendered exactly as `compose.ts`
+ * renders it, and a `block` finding refuses the save (warnings are stored and shown). The template
+ * body is checked first for the things a template may never contain (`templatesPure.ts`).
+ *
+ * "Use template" COPIES: it creates a new draft broadcast from the template's current text and
+ * remembers the source id for provenance. A draft never references a live template that could
+ * change under it.
+ *
+ * Owner-saved templates are immutable to the assistant: there is no assistant principal in the
+ * API and the database makes the provenance columns write-once for every role (migration 0322).
+ */
+import type { Tx } from '../../db/pool.ts';
+import { isUniqueViolation } from '../../db/pgErrors.ts';
+import { AppError } from '../../lib/errors.ts';
+import { digestMatches, templateSaveDigest } from '../../lib/reviewDigest.ts';
+import { NulInTextError, normaliseText } from '../import/decode.ts';
+import { audit } from '../audit/log.ts';
+import type { TenantRow } from '../tenant/resolveAddress.ts';
+import { broadcastSettings } from '../tenant/settings.ts';
+import { applyAdvertisingLabel, createDraft, footerFor, type BroadcastRow, type ComposeConfig } from '../broadcast/compose.ts';
+import { lintBroadcast, type LintFinding, type LintResult } from '../broadcast/filterLint.ts';
+import { resolveAudience, type AudienceInput } from '../broadcast/audience.ts';
+import {
+  TEMPLATE_BODY_MAX, TEMPLATE_NAME_MAX, TEMPLATE_SUBJECT_MAX, countFileBlocks, stripAdvertisingLabel,
+  templateSurroundsConflict,
+} from './templatesPure.ts';
+
+export class TemplateError extends AppError {
+  readonly status: number;
+  constructor(status: number, code: string, detail: Record<string, unknown> = {}) {
+    super(code, code, detail);
+    this.status = status;
+  }
+}
+
+/** Matches `compose.ts`' own preview token: the footer's SHAPE is linted, never a real person's token. */
+const LINT_PREVIEW_TOKEN = 'a'.repeat(26);
+
+export type TemplateView = {
+  id: string;
+  name: string;
+  subject: string;
+  bodyText: string;
+  contentVersion: number;
+  lintStatus: 'unchecked' | 'warn' | 'pass';
+  lintFindings: LintFinding[];
+  /** The chip "טיוטה מהעוזר": an assistant template the owner has not saved. */
+  assistantDraft: boolean;
+  createdByAssistant: boolean;
+  derivedFromTemplateId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lastUsedAt: string | null;
+  /** The digest the owner's screen echoes to save an assistant draft (`template_save`). */
+  contentDigest: string;
+};
+
+type Raw = {
+  id: string; name: string; subject: string; body_text: string; content_version: number; lint_status: string;
+  lint_findings: LintFinding[]; created_by_actor: string; owner_saved_at: Date | null;
+  derived_from_template_id: string | null; created_at: Date; updated_at: Date; last_used_at: Date | null;
+};
+
+const COLUMNS = `t.id, t.name::text AS name, t.subject, t.body_text, t.content_version, t.lint_status::text AS lint_status,
+  t.lint_findings, t.created_by_actor::text AS created_by_actor, t.owner_saved_at, t.derived_from_template_id,
+  t.created_at, t.updated_at,
+  (SELECT max(b.created_at) FROM broadcasts b WHERE b.tenant_id = t.tenant_id AND b.from_template_id = t.id) AS last_used_at`;
+
+const toView = (r: Raw): TemplateView => ({
+  id: r.id, name: r.name, subject: r.subject, bodyText: r.body_text, contentVersion: r.content_version,
+  lintStatus: r.lint_status as TemplateView['lintStatus'], lintFindings: r.lint_findings ?? [],
+  assistantDraft: r.owner_saved_at === null, createdByAssistant: r.created_by_actor === 'assistant',
+  derivedFromTemplateId: r.derived_from_template_id, createdAt: r.created_at.toISOString(),
+  updatedAt: r.updated_at.toISOString(), lastUsedAt: r.last_used_at?.toISOString() ?? null,
+  contentDigest: templateSaveDigest({ id: r.id, contentVersion: r.content_version, name: r.name, subject: r.subject, bodyText: r.body_text }),
+});
+
+export async function listTemplates(tx: Tx, tenantId: string): Promise<TemplateView[]> {
+  const r = await tx.query<Raw>(`SELECT ${COLUMNS} FROM templates t WHERE t.tenant_id = $1 ORDER BY t.updated_at DESC, t.id`, [tenantId]);
+  return r.rows.map(toView);
+}
+
+export async function getTemplate(tx: Tx, tenantId: string, id: string, opts: { forUpdate?: boolean } = {}): Promise<TemplateView | null> {
+  // `FOR UPDATE` cannot ride a query with an aggregate subselect only on the locked table: lock first.
+  if (opts.forUpdate) await tx.query(`SELECT 1 FROM templates WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [tenantId, id]);
+  const r = await tx.query<Raw>(`SELECT ${COLUMNS} FROM templates t WHERE t.tenant_id = $1 AND t.id = $2`, [tenantId, id]);
+  return r.rows[0] ? toView(r.rows[0]) : null;
+}
+
+/** The locked footer a template will be surrounded by, for the editor's read-only preview. */
+export const footerPreview = (tenant: TenantRow, config: ComposeConfig): string =>
+  footerFor(tenant, config, { unsubscribeToken: LINT_PREVIEW_TOKEN, consentAt: null });
+
+function cleanText(v: unknown, field: string, max: number, opts: { trim: boolean }): string {
+  if (typeof v !== 'string') throw new TemplateError(400, `${field}_required`);
+  let s: string;
+  try { s = opts.trim ? normaliseText(v).replace(/\s+/g, ' ').trim() : v; if (!opts.trim && s.includes('\u0000')) throw new NulInTextError(); }
+  catch (err) { if (err instanceof NulInTextError) throw new TemplateError(400, `${field}_invalid`); throw err; }
+  if (s.trim() === '') throw new TemplateError(400, `${field}_required`);
+  if ([...s].length > max) throw new TemplateError(400, `${field}_too_long`, { max });
+  return s;
+}
+
+type Content = { name: string; subject: string; bodyText: string };
+
+/** Validate and lint. Returns the lint to store; throws a refusal otherwise. */
+function checkContent(tenant: TenantRow, config: ComposeConfig, c: Content): LintResult {
+  const settings = broadcastSettings(tenant);
+  const conflict = templateSurroundsConflict(c, { displayName: tenant.displayName, senderIdentification: settings.senderIdentification });
+  if (conflict === 'template_has_file_block') {
+    throw new TemplateError(400, conflict, { blocks: countFileBlocks(`${c.subject}\n${c.bodyText}`) });
+  }
+  if (conflict) throw new TemplateError(400, conflict);
+  const result = lintBroadcast({
+    // The composer applies the advertising label to a draft's subject; lint what a draft would carry.
+    subject: applyAdvertisingLabel(c.subject, settings.advertisingLabel), bodyText: c.bodyText, bodyHtml: null,
+    attachmentBytes: [], advertisingLabelRequired: settings.advertisingLabel,
+    senderIdentification: settings.senderIdentification, footerText: footerPreview(tenant, config),
+    linkAllowlist: config.linkAllowlist, attachmentMaxBytes: config.attachmentMaxBytes,
+  });
+  if (!result.sendable) {
+    throw new TemplateError(400, 'template_lint_blocked', { blocking: result.blocking, warnings: result.warnings });
+  }
+  return result;
+}
+
+function readContent(input: { name: unknown; subject: unknown; bodyText: unknown }): Content {
+  return {
+    name: cleanText(input.name, 'name', TEMPLATE_NAME_MAX, { trim: true }),
+    subject: stripAdvertisingLabel(cleanText(input.subject, 'subject', TEMPLATE_SUBJECT_MAX, { trim: true })),
+    bodyText: cleanText(input.bodyText, 'bodyText', TEMPLATE_BODY_MAX, { trim: false }),
+  };
+}
+
+export async function createTemplate(
+  tx: Tx, input: { tenant: TenantRow; config: ComposeConfig; userId: string; name: unknown; subject: unknown; bodyText: unknown; at: Date },
+): Promise<{ template: TemplateView; warnings: LintFinding[] }> {
+  const c = readContent(input);
+  let lint: LintResult;
+  try { lint = checkContent(input.tenant, input.config, c); }
+  catch (err) { await auditRefusal(tx, input.tenant.id, input.userId, null, err, input.at); throw err; }
+  let id: string;
+  try {
+    await tx.query('SAVEPOINT template_create');
+    const r = await tx.query<{ id: string }>(
+      `INSERT INTO templates (tenant_id, name, subject, body_text, lint_status, lint_findings, lint_checked_at,
+                              created_by_actor, created_by_user_id, owner_saved_at, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5::broadcast_lint_status,$6::jsonb,$7,'user',$8,$7,$7,$7) RETURNING id`,
+      [input.tenant.id, c.name, c.subject, c.bodyText, lint.status, JSON.stringify(lint.findings), input.at, input.userId]);
+    id = r.rows[0]!.id;
+    await tx.query('RELEASE SAVEPOINT template_create');
+  } catch (err) {
+    if (isUniqueViolation(err, 'templates_tenant_id_name_key')) {
+      await tx.query('ROLLBACK TO SAVEPOINT template_create');
+      const existing = await tx.query<{ id: string }>(`SELECT id FROM templates WHERE tenant_id = $1 AND name = $2::citext`, [input.tenant.id, c.name]);
+      throw new TemplateError(409, 'template_name_taken', { existingTemplateId: existing.rows[0]?.id ?? null });
+    }
+    throw err;
+  }
+  await audit(tx, { tenantId: input.tenant.id, action: 'template.created', decision: 'accepted', actorType: 'user',
+    actorUserId: input.userId, subjectType: 'template', subjectId: id, at: input.at, detail: { warnings: lint.warnings.length } });
+  return { template: (await getTemplate(tx, input.tenant.id, id))!, warnings: lint.warnings };
+}
+
+/** Edit: the owner sends whole content (name, subject, body); each field defaults to the stored one. */
+export async function updateTemplate(
+  tx: Tx, input: { tenant: TenantRow; config: ComposeConfig; userId: string; id: string; name?: unknown; subject?: unknown; bodyText?: unknown; at: Date },
+): Promise<{ template: TemplateView; warnings: LintFinding[] } | null> {
+  const current = await getTemplate(tx, input.tenant.id, input.id, { forUpdate: true });
+  if (!current) return null;
+  if (input.name === undefined && input.subject === undefined && input.bodyText === undefined) throw new TemplateError(400, 'nothing_to_change');
+  const c = readContent({
+    name: input.name ?? current.name, subject: input.subject ?? current.subject, bodyText: input.bodyText ?? current.bodyText,
+  });
+  let lint: LintResult;
+  try { lint = checkContent(input.tenant, input.config, c); }
+  catch (err) { await auditRefusal(tx, input.tenant.id, input.userId, input.id, err, input.at); throw err; }
+  try {
+    await tx.query('SAVEPOINT template_update');
+    await tx.query(
+      `UPDATE templates SET name = $3, subject = $4, body_text = $5, lint_status = $6::broadcast_lint_status,
+              lint_findings = $7::jsonb, lint_checked_at = $8, updated_at = $8
+        WHERE tenant_id = $1 AND id = $2`,
+      [input.tenant.id, input.id, c.name, c.subject, c.bodyText, lint.status, JSON.stringify(lint.findings), input.at]);
+    await tx.query('RELEASE SAVEPOINT template_update');
+  } catch (err) {
+    if (isUniqueViolation(err, 'templates_tenant_id_name_key')) {
+      await tx.query('ROLLBACK TO SAVEPOINT template_update');
+      const existing = await tx.query<{ id: string }>(`SELECT id FROM templates WHERE tenant_id = $1 AND name = $2::citext`, [input.tenant.id, c.name]);
+      throw new TemplateError(409, 'template_name_taken', { existingTemplateId: existing.rows[0]?.id ?? null });
+    }
+    throw err;
+  }
+  await audit(tx, { tenantId: input.tenant.id, action: 'template.updated', decision: 'accepted', actorType: 'user',
+    actorUserId: input.userId, subjectType: 'template', subjectId: input.id, at: input.at, detail: { warnings: lint.warnings.length } });
+  return { template: (await getTemplate(tx, input.tenant.id, input.id))!, warnings: lint.warnings };
+}
+
+/** Save an assistant draft (doc 20 section 4.1 `template_save`): the owner commits exactly the text they saw. */
+export async function saveTemplate(
+  tx: Tx, input: { tenantId: string; userId: string; id: string; contentDigest: string; at: Date },
+): Promise<TemplateView | null> {
+  const current = await getTemplate(tx, input.tenantId, input.id, { forUpdate: true });
+  if (!current) return null;
+  if (!digestMatches(input.contentDigest, current.contentDigest)) {
+    await audit(tx, { tenantId: input.tenantId, action: 'template.refused', decision: 'denied', actorType: 'user',
+      actorUserId: input.userId, subjectType: 'template', subjectId: input.id, at: input.at, detail: { reason: 'content_changed' } });
+    throw new TemplateError(409, 'content_changed');
+  }
+  if (current.assistantDraft) {
+    await tx.query(`UPDATE templates SET owner_saved_at = $3, updated_at = $3 WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.id, input.at]);
+    await audit(tx, { tenantId: input.tenantId, action: 'template.saved', decision: 'accepted', actorType: 'user',
+      actorUserId: input.userId, subjectType: 'template', subjectId: input.id, at: input.at, detail: {} });
+  }
+  return getTemplate(tx, input.tenantId, input.id);
+}
+
+export async function deleteTemplate(
+  tx: Tx, input: { tenantId: string; userId: string; id: string; at: Date },
+): Promise<boolean> {
+  const r = await tx.query(`DELETE FROM templates WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.id]);
+  if ((r.rowCount ?? 0) === 0) return false;
+  await audit(tx, { tenantId: input.tenantId, action: 'template.deleted', decision: 'accepted', actorType: 'user',
+    actorUserId: input.userId, subjectType: 'template', subjectId: input.id, at: input.at, detail: {} });
+  return true;
+}
+
+/** "Use template": a NEW draft copy. The template is untouched; an unsaved assistant draft cannot be used. */
+export async function useTemplate(
+  tx: Tx, input: { tenant: TenantRow; userId: string; id: string; audience?: AudienceInput; at: Date },
+): Promise<BroadcastRow | null> {
+  const t = await getTemplate(tx, input.tenant.id, input.id);
+  if (!t) return null;
+  if (t.assistantDraft) throw new TemplateError(409, 'template_not_saved');
+  const audience = input.audience
+    ? await resolveAudience(tx, input.tenant.id, input.audience.kind, input.audience.groupId)
+    : { kind: null, groupId: null };
+  const draft = await createDraft(tx, {
+    tenant: input.tenant, subject: t.subject, bodyText: t.bodyText, createdBy: input.userId,
+    audience, fromTemplateId: t.id,
+  });
+  await audit(tx, { tenantId: input.tenant.id, action: 'template.used', decision: 'accepted', actorType: 'user',
+    actorUserId: input.userId, subjectType: 'template', subjectId: input.id, broadcastId: draft.id, at: input.at, detail: {} });
+  return draft;
+}
+
+async function auditRefusal(tx: Tx, tenantId: string, userId: string, id: string | null, err: unknown, at: Date): Promise<void> {
+  if (!(err instanceof TemplateError)) return;
+  // Written on the caller's transaction: the route returns the refusal AFTER commit, so the row survives.
+  await audit(tx, { tenantId, action: 'template.refused', decision: 'denied', actorType: 'user', actorUserId: userId,
+    subjectType: 'template', subjectId: id, at, detail: { reason: err.code } });
+}

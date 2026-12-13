@@ -1,0 +1,53 @@
+/**
+ * apps/api/src/domain/templates/templatesPure.ts — what a template may and may not contain (doc 20 section 4).
+ *
+ * A template is TEXT ONLY: a subject and a plain-text body. It carries none of the things the
+ * system adds around every message (the advertising label, the sender identity, the opt-out
+ * instruction, the unsubscribe address) and no file block, because those are appended at render
+ * time from tenant settings and a template must never be able to override or imitate them
+ * (FT2-AC-7). Pure, so each refusal is testable without a database.
+ */
+import { ADVERTISING_LABEL, containsOptOutInstruction } from '../broadcast/filterLint.ts';
+
+export const TEMPLATE_NAME_MAX = 60;
+export const TEMPLATE_SUBJECT_MAX = 200;
+export const TEMPLATE_BODY_MAX = 50_000;
+
+export type TemplateRefusal =
+  | 'template_has_file_block' | 'template_has_optout' | 'template_has_label' | 'template_has_sender_identity';
+
+/** Any `{{swenlly: ...}}` token, whitespace-tolerant, in the subject or the body. Mirrors the DB CHECK. */
+const FILE_BLOCK = /\{\{\s*swenlly\s*:/i;
+const UNSUB_ADDRESS = /\+unsub-[a-z2-7]{26}@/i;
+/** "להסרה / להסיר / הסרה מהרשימה" style instructions, beyond the exact footer grammar. */
+const OPTOUT_PHRASE = /(?:להסרה|להסיר|הסרה)\s+מ(?:ה)?(?:רשימ|דיוור|תפוצ)/;
+
+export function templateSurroundsConflict(
+  input: { subject: string; bodyText: string },
+  tenant: { displayName: string; senderIdentification: string },
+): TemplateRefusal | null {
+  const all = `${input.subject}\n${input.bodyText}`;
+  if (FILE_BLOCK.test(all)) return 'template_has_file_block';
+  if (containsOptOutInstruction(input.bodyText) || UNSUB_ADDRESS.test(all) || OPTOUT_PHRASE.test(input.bodyText)) {
+    return 'template_has_optout';
+  }
+  if (input.bodyText.includes(ADVERTISING_LABEL)) return 'template_has_label';
+  const identity = tenant.senderIdentification.trim();
+  // The footer's own identity line is `<ownerName> · <contact>`; a body that reproduces either the
+  // configured identification or that line would imitate (or double) the locked one.
+  if ((identity.length >= 3 && input.bodyText.includes(identity))
+      || (tenant.displayName.trim().length >= 3 && input.bodyText.includes(`${tenant.displayName.trim()} ·`))) {
+    return 'template_has_sender_identity';
+  }
+  return null;
+}
+
+/** The label is applied by the composer on a new draft; a template stores the subject without it. */
+export const stripAdvertisingLabel = (subject: string): string => {
+  const s = subject.trim();
+  return s.startsWith(ADVERTISING_LABEL) ? s.slice(ADVERTISING_LABEL.length).trim() : s;
+};
+
+export function countFileBlocks(text: string): number {
+  return (text.match(/\{\{\s*swenlly\s*:/gi) ?? []).length;
+}

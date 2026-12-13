@@ -43,6 +43,8 @@ import { registerWebapp } from './http/routes/webapp.ts';
 import { sendDashboardMailHandler } from './jobs/handlers/sendDashboardMail.ts';
 import { sendOwnerDigestHandler } from './jobs/handlers/digest.ts';
 import { scheduleOwnerDigests } from './domain/digest/schedule.ts';
+import { scheduleBillingSteps } from './domain/billing/schedule.ts';
+import { billingRenewHandler } from './jobs/handlers/billingRenew.ts';
 import { sendOperatorAlertHandler } from './jobs/handlers/sendOperatorAlert.ts';
 import { postOperatorWebhookHandler } from './jobs/handlers/postOperatorWebhook.ts';
 import type { PipelineDeps } from './domain/inbound/pipeline.ts';
@@ -134,6 +136,7 @@ export function createApp(options: CreateAppOptions): App {
     attachmentMaxBytes: config.limits.attachmentMaxBytes,
     linkAllowlist: config.broadcast.linkAllowlist,
     cancelWindowSeconds: config.broadcast.cancelWindowSeconds,
+    billingEnabled: config.billing.enabled,
   };
 
   const handlers: JobHandlers = {
@@ -223,6 +226,13 @@ export function createApp(options: CreateAppOptions): App {
       alertWindowSeconds: config.alerts.windowSeconds,
     }),
     purge_oauth_authorizations: purgeOauthAuthorizationsHandler({ db, logger, clock }),
+    // Subscription billing (§5.1). Registered only when billing is on: with BILLING_ENABLED=false
+    // nothing may charge, so there is no handler for a stray job to reach.
+    ...(config.billing.enabled ? {
+      billing_renew: billingRenewHandler({
+        db, payment: ports.payment, vatRateBp: config.billing.vatRateBp, clock, logger,
+      }),
+    } : {}),
   };
 
   const worker = createWorker({
@@ -251,6 +261,10 @@ export function createApp(options: CreateAppOptions): App {
     // `domain/digest/schedule.ts`'s header.
     digestCheckIntervalMs: config.worker.digestCheckIntervalMs,
     scheduleDigests: (now) => scheduleOwnerDigests(db, queue, now),
+    ...(config.billing.enabled ? {
+      billingCheckIntervalMs: config.billing.checkIntervalMs,
+      scheduleBilling: async (now: Date) => { await scheduleBillingSteps(db, queue, now); },
+    } : {}),
     // S-6 (critic): the delivery-lane canary — SEPARATE interval/switch from the purges above,
     // default OFF (`config.canary.intervalMs` is 0 unless an operator sets `CANARY_INTERVAL_MS`).
     // See `jobs/worker.ts`'s `canaryIntervalMs` option comment for why this is not just another

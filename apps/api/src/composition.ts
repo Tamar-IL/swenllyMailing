@@ -14,6 +14,7 @@ import type { Clock } from './lib/clock.ts';
 import type { DriveQuotaPort, OutboundMailPort, Ports } from './ports/types.ts';
 import type { KeyManagementPort } from './ports/kms.ts';
 import type { OAuthClientPort } from './ports/oauth.ts';
+import type { PaymentPort } from './ports/payment.ts';
 import { createMailgunInbound } from './adapters/mailgun/inbound.ts';
 import { createBrevoOutbound } from './adapters/brevo/outbound.ts';
 import { createSesClient, createSesOutbound } from './adapters/ses/outbound.ts';
@@ -29,6 +30,7 @@ import { createFakePrivateShare } from './adapters/fakes/fakePrivateShare.ts';
 import { createFakePublicLink } from './adapters/fakes/fakePublicLink.ts';
 import { createFakeBlobStore } from './adapters/fakes/fakeBlob.ts';
 import { createLocalKms } from './adapters/kms-local/keyWrap.ts';
+import { createFakePayment } from './adapters/fakes/fakePayment.ts';
 import { baseScenario, parseScenarioSpec, type ProviderScenario } from './adapters/fakes/scenarios.ts';
 
 /**
@@ -83,6 +85,11 @@ export type BuiltPorts = Ports & {
    * models Brevo's wire shape, so it registers as `brevo`.
    */
   outboundProviders: Readonly<Record<string, OutboundMailPort>>;
+  /**
+   * `payment` is selected by its own switch (`PAYMENT_PROVIDER`), not by the five product-function
+   * providers, so it sits here beside `kms`/`driveOAuth` rather than inside `Ports`.
+   */
+  payment: PaymentPort;
 };
 
 export function buildPorts(options: BuildPortsOptions): BuiltPorts {
@@ -193,5 +200,10 @@ export function buildPorts(options: BuildPortsOptions): BuiltPorts {
   const driveQuota = createGDriveQuotaProbe(
     config.driveConnect.gdrive.baseUrl ? { baseUrl: config.driveConnect.gdrive.baseUrl } : {});
 
-  return { inboundMail, outboundMail, privateShare, publicLink, blobStore, kms, driveOAuth, driveQuota, outboundProviders };
+  // §7.1: `upay` never reaches here — `config.ts` refuses to boot with it until the adapter exists
+  // (UPAY's developer API is not public yet). Everything else gets the deterministic fake, which a
+  // live deployment with billing enabled is also refused (`config.ts`'s billing cross-checks).
+  const payment = createFakePayment();
+
+  return { inboundMail, outboundMail, privateShare, publicLink, blobStore, kms, driveOAuth, driveQuota, outboundProviders, payment };
 }

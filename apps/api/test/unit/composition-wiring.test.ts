@@ -28,7 +28,10 @@ const productionMailgun = (extra: Record<string, string> = {}) => parseConfig({
   MAILGUN_INBOUND_AUTHSERV_ID: 'mx.mailgun.org',
   SESSION_SECRET: 'a-real-32-byte-or-longer-secret-value',
   INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment', DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
-  OPERATOR_ALERT_EMAIL: 'ops@swenlly.com',
+  // Billing on + the fake payment provider refuses a live boot (config.ts); these suites are about
+  // providers, not billing.
+  BILLING_ENABLED: 'false',
+    OPERATOR_ALERT_EMAIL: 'ops@swenlly.com',
   ...extra,
 });
 

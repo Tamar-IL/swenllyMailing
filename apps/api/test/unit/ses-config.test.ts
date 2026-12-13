@@ -23,6 +23,9 @@ const live = (extra: Record<string, string | undefined> = {}) => {
     NODE_ENV: 'production', APP_BASE_URL: 'https://app.swenlly.example', PLATFORM_MAIL_DOMAIN: 'mg.swenlly.example',
     SESSION_SECRET: 'a-real-32-byte-or-longer-secret-value',
     INBOUND_WEBHOOK_PATH_SECRET: 'a-real-random-segment', DELIVERY_WEBHOOK_PATH_SECRET: 'another-real-random-segment',
+    // Billing on + the fake payment provider refuses a live boot (config.ts); these suites are about
+    // providers, not billing.
+    BILLING_ENABLED: 'false',
     OPERATOR_ALERT_EMAIL: 'ops@swenlly.example', ...SES,
   };
   for (const [k, v] of Object.entries(extra)) { if (v === undefined) delete env[k]; else env[k] = v; }

@@ -69,7 +69,10 @@ COPY db db
 COPY --from=builder /app/apps/web/dist apps/web/dist
 
 # The official image's built-in `node` user/group (uid/gid 1000) — no separate useradd needed.
-RUN chown -R node:node /app
+# /data/blobs is PROVIDER_BLOB=fs's mount point (deploy/docker-compose.yml): creating it here,
+# owned by `node`, is what makes a fresh named volume mounted over it writable by the app — Docker
+# copies the image directory's ownership into an empty volume on first mount.
+RUN mkdir -p /data/blobs && chown -R node:node /app /data/blobs
 # hadolint ignore=DL3066
 USER node
 

@@ -382,3 +382,24 @@ credential names. AS-05 cert URL query/fragment refused and cache keyed by norma
 sustained cert-fetch failure pages. **Next for the founder:** AWS account, identity + DKIM + bounce
 subdomain, configuration set with five event types, SNS topic + policy, suppression, production
 access; then the staging switch per runbook §2b.
+## 2026-10-25 — Subscription billing (monthly plans), phase 1. **unit 487 · db 229 · ac 492/492 · web 206 · 53 migrations · typecheck clean · boot-check web+worker green.**
+Founder: "a subscription model with monthly payment"; 30-day / 500-subscriber trial; own Drive on
+every plan; UPAY (upay.co.il) as the provider. Built per `docs/06-prd-subscription-billing.md` §13:
+plans + per-tenant account (trigger), the send-gate reservation, plan storage, renewal/dunning
+scheduler, pay-now, cancel, `GET /api/billing`, operator CLI. Gates: critic on the PRD; code review
+(M1 lost-payment key, M2 PAST_DUE cancel, M3 stale result) and AppSec (H1 tenant role could rewrite
+its own billing, M1 card guard) — all fixed with regressions in `BILL-R`. **Blocked:** the UPAY
+adapter needs UPAY's developer docs (the readme.io link was a different, crypto company). **Next:**
+UPAY docs → adapter + filter spike; design gate for the billing screen; billing emails.
+
+
+## 2026-12-13 — Branches merged into one (`claude/hopeful-shannon-gpdl1a`). **unit 695 · db 290 · ac 640/641 (1 timing flake, passes 6/6 alone) · web 212 · 57 migrations · typecheck clean · web build ok · boot-check green · 0 leaks.**
+Base: the build branch (SES, Drive tier, Hetzner deploy). Merged in: `cool-maxwell` (which contains
+`peaceful-fermat`): subscription billing phase 1 (migration 0300), the Codespaces dev container, the
+`deploy/` "shared MainSwenlly host" stack, and its own copy of the `MAILGUN_API_KEY` wiring fix — both
+branches had fixed that bug separately; the build branch's field (`inbound.mailgunApiKey`) is kept and
+the duplicate `inbound.apiKey` removed. Billing defaults to ON and refuses a live boot with the fake
+payment provider, so the Hetzner env examples now ship `BILLING_ENABLED=false` (until the UPAY adapter
+exists) and the SES/Mailgun live-config test fixtures set it explicitly. Also merged: the AI-assistant
+research + PRD drafts (`inspiring-cerf`). **Open for the founder:** two deploy stacks now coexist
+(`deploy/` shared host vs `deploy/hetzner/`) — pick one. **Not run:** the restore drill.

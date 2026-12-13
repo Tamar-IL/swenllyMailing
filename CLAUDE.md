@@ -215,5 +215,5 @@ of the orchestration protocol; start at the **Design gate**, then Build to the a
 criteria, running the proof gates. The safety/consent invariants in `docs/research/03` and
 the PRD may only be made stricter, never relaxed.
 
-> `docs/02-prd-file-sharing.md` is **System 2** (a standalone product) and will move to its own
-> repository. Do **not** build it here.
+> **System 2** (the standalone file-sharing product) lives in its own repository,
+> **`swenllyShare`**. Do **not** build it here.

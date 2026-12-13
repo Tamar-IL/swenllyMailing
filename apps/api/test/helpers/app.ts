@@ -84,6 +84,13 @@ export function testEnv(database: string, extra: Record<string, string> = {}): R
     // D9's digest scheduler is default-ON in production; OFF here so no suite sees a surprise
     // owner_digest mail after the tenant's local 08:00. `digest-scheduler.test.ts` opts in.
     DIGEST_CHECK_INTERVAL_MS: '0',
+    // Subscription billing is default-ON in production. OFF here for the same reason
+    // INBOUND_AUTHRESULTS_VERIFIED is pinned above: every pre-billing suite was written against a
+    // world with no plan, no quota and no trial review, and leaving the default would flip each
+    // one's meaning to "does the billing gate refuse this". The billing suites
+    // (`acceptance/BILL-*.test.ts`) opt back in explicitly with BILLING_ENABLED=true.
+    BILLING_ENABLED: 'false',
+    BILLING_CHECK_INTERVAL_MS: '0',
     ...extra,
   };
 }

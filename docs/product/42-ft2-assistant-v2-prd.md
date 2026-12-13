@@ -1,6 +1,6 @@
-# PRD — FT-2 v4: Swenlly Assistant (AI-first setup; the app handles data; the owner presses the big buttons)
+# PRD — FT-2 v5: Swenlly Assistant (AI-first setup; the app handles data; the owner presses the big buttons)
 
-**Status:** DRAFT v4, awaiting founder approval · **Date:** 2026-12-13 · **Evidence:** `research/09`
+**Status:** APPROVED v5 (founder, 2026-12-13); build plan in `43-ft2-build-plan.md` · **Date:** 2026-12-13 · **Evidence:** `research/09`
 **Builds on:** `docs/product/41-ft2-drafting-assistant.md` (build branch). **INV-AI-1 is kept:** *the assistant prepares; only the owner commits*, enforced by server permissions and never by the prompt. v3 adds **INV-AI-2** (no recipient data reaches the LLM) and **AI-first onboarding**, following the founder's direction of 2026-12-13. The PRD `01 §9` invariants apply and may only get stricter.
 
 **What already exists (build branch).** Composer + filter lint + `שליחה` modal + 60-second cancel · single-address manual add (consent evidence → PENDING → "כן") · subscribe self-test. Not built: bulk import, groups, templates, configurable automations (`11-ux-flows §7`). No LLM code.
@@ -40,8 +40,13 @@ The owner speaks plain Hebrew. The assistant guides setup end to end: **① reci
 - **AI-6** New user → the assistant is shown first. Manual ⇄ AI switching mid-setup loses nothing (e2e test). The bubble appears on every authenticated screen.
 - **AI-7** Eval: ≥90% of ≥50 golden Hebrew requests complete correctly, with zero unsafe actions. Empty account → test email received in under 10 minutes. Kill switch and cost cap; the product works fully with the assistant off.
 
-## 6. Decisions
-- **Resolved (founder, 2026-12-13):** G3: no recipient data to the LLM (§2). Chat paste rule (§2). **G4: merge the two build branches first.** Done on `claude/inspiring-cerf-32488n`; the main build plus billing/deploy now sit in one tree.
-- **G1, re-asked more simply.** The founder rejected the capped-batch + signed-statement version. The open question is now the industry-standard import (Mailchimp, Brevo): upload a file → map the columns → tick **"these people agreed to receive mail from me"** → import. In Swenlly every imported person would still get the "reply כן" confirmation and stay PENDING until they reply. Without some form of import, an uploaded file cannot become subscribers. It could only feed the one-at-a-time manual add.
-- **G2, explained.** *Groups* split one list (e.g. "customers", "shiur participants") so a broadcast goes to one group only. *Templates* save an email's text and layout to reuse it next time (text-only, filter-safe). Neither exists today, and the earlier design deliberately excluded both. Should they be built?
-- **Carried over:** F5 (can owners reach the dashboard?), F16/F17 (pricing and cost ceiling), F19 (Hebrew register).
+## 6. New product features (founder-approved 2026-12-13; built deterministically, usable without the AI)
+- **Import (Mailchimp-style, G1).** Upload a CSV/XLSX file → the app scans and parses it → map the columns (email, name, optional group) → a review table → the owner ticks **"the people in this file agreed to receive mail from me"** and clicks Import. Every new address starts **PENDING** and gets the standard "reply כן" confirmation, paced by the existing sender. **Never re-invited:** anyone UNSUBSCRIBED, hard-bounced, complained about or already ACTIVE/PENDING. Invalid and role addresses are rejected. The import, the tick and the file hash are audited. The click is the owner's own (INV-AI-1).
+- **Groups (G2).** Named groups inside the tenant's one list. Members join by import column, by an owner-picked rule or manually. A broadcast goes to *all* or to *one group*, and it is still ACTIVE subscribers only, tenant-scoped (AC-B1/AC-S4).
+- **Templates (G2).** Saved **text-only** email bodies, lint-gated at save. They exclude the locked footer, unsubscribe text and sender identity, so a template can never override them.
+- **"Send me a test"** of any draft or template, to the owner's verified address only.
+
+## 7. Decisions
+- **Resolved (founder, 2026-12-13):** G1 yes (import like Mailchimp) · G2 yes (groups + templates) · G3 no recipient data to the LLM · chat paste rule (§2) · G4 branches merged.
+- **Before launch (advisor/legal):** does a "reply כן" confirmation sent to *imported* addresses count as an advertisement under Amendment 40? This decides whether import ships with the confirmation email as specified, or with a different first contact. Build proceeds; launch waits for the answer.
+- **Carried over:** F5 (can owners reach the dashboard?), F16/F17 (pricing and cost ceiling), F19 (Hebrew register, which the eval golden set needs).

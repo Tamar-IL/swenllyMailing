@@ -1,7 +1,7 @@
 # FT-2 Architecture: Assistant, Import, Groups, Templates, Setup State
 
-**Status:** Design gate (Phase 0 of `docs/product/43-ft2-build-plan.md`). Proposed, needs the architecture review.
-**Author:** Software Architect · **Date:** 2026-12-13
+**Status:** Design gate (Phase 0 of `docs/product/43-ft2-build-plan.md`). Revised after design-gate fix round 1 (`docs/review/60`, decisions in `24 §Design-gate fix round 1`). The changelog is at the end (§12).
+**Author:** Software Architect · **Date:** 2026-12-13 (fix round 1: 2026-12-13)
 **Binding inputs:** `docs/product/42-ft2-assistant-v2-prd.md` (APPROVED v5), `41-ft2-drafting-assistant.md` (INV-AI-1, FT2-AC-1..11), `01-prd §7/§9`, `06-prd-subscription-billing.md`, `design/10`, `design/14`, `design/11`, `docs/lessons.md`.
 **Precedence:** this document may only make a PRD §9 / INV-AI-1 / INV-AI-2 control **stricter**. Wherever I believe the PRD is wrong or incomplete, §11 says so explicitly. I have not designed around any of those points silently.
 

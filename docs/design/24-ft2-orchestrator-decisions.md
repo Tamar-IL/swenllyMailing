@@ -64,3 +64,4 @@ Every row lists the doc sections it changes (lesson: decisions must propagate, n
 | **M11** | Adopt all of advisor Q2: an owner off-switch, a disclosure naming Anthropic/USA, **90-day** retention, Israeli ID + card-number detectors | arch, UX |
 | **M12** | Upload deleted after **72 h** (the stricter value); copy aligned | UX |
 | Minors | Designer/architect apply the critic's Minors unless they disagree, in which case they say why | — |
+| Designer follow-ups | A reviewed but **held** list is kept **at most 30 days**, then purged with an owner notice; the 72 h TTL applies only to staged rows not yet reviewed (data minimisation for people who have not consented). The attestation (tick + basis + note) is recorded **at save**; invitations go out only on commit. Group name ≤ 40 characters, chat input ≤ 2,000 characters, templates contain no file blocks. The manual-add dialog in doc 11 §2.2 loses the "ביקש בעל פה" option | docs 20, 21, 11 §2.2 |

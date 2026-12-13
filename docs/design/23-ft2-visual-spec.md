@@ -315,10 +315,11 @@ Two reusable regions: **`.assistant-note`** (sticky, between header and log) and
 |---|---|---|
 | Thinking | `.assistant-row` at the log's end | `העוזר חושב…` fs-300 `--text-secondary` + existing `.ellipsis` (3 dots, 1.2s). `role="status"`. Reduced motion: dots hidden, a literal `…` after the text (use `::after`, as shipped for `.narration__waiting`). No label/avatar, no bubble. Row is removed when the reply (or error) arrives, not faded |
 | Slow (> 15 s) | same row, appended | `זה לוקח יותר מהרגיל…` + quiet `sm` button `עצירה` (44 tall) |
-| Stopped | `.assistant-row` | `עצרנו. לא בוצעה שום פעולה.` plain text, `--text-secondary` |
-| Error / validation fail | `.assistant-row--error` | glyph `LintWarnGlyph` (triangle, 14px, `--c-warning`) + sentence (names what did **not** happen first) + secondary `sm` `נסו שוב`; second line `אפשר להמשיך במסכים הרגילים.` fs-200 `--text-secondary`. Warning tint, **never red** |
+| Stopped | `.assistant-row` | `עצרנו. {outcome}` plain text, `--text-secondary` (outcome line read from the turn's event log, doc 21 §4.5; while the server confirms: `עוצרים…`) |
+| Error / validation fail | `.assistant-row--error` | glyph `LintWarnGlyph` (triangle, 14px, `--c-warning`) + sentence (names what did and did not happen, from the turn's event log, doc 21 §4.5) + secondary `sm` `נסו שוב`; second line `אפשר להמשיך במסכים הרגילים.` fs-200 `--text-secondary`. Warning tint, **never red** |
 | Provider down | `.assistant-note` | exact copy of doc 21; `מעבר להגדרה ידנית` secondary `sm` inside the note (setup only). Input disabled (§4.3) |
-| Cost cap | `.assistant-note` | copy of doc 21 (`…יחזור מחר ב-08:00…`). No button (no upsell in v1). Input disabled |
+| Cost cap | `.assistant-note` | one of the five variants of doc 21 §4.5 (tenant with a higher plan, trial, top plan, platform-wide, monthly). Variants with an upgrade path carry one secondary `sm` button `לצפייה בתוכניות` inside the note (`.assistant-note .btn`); top-plan and platform-wide variants have **no button**. Never red. Input disabled |
+| Another tab running a turn | helper line | `העוזר עונה כרגע בחלון אחר…` in the helper slot; send disabled with that visible reason |
 | Kill switch before load | — | Nothing renders. No empty slot, no placeholder |
 | Kill switch while open | in-footer | footer replaced by a single row: sentence + quiet `סגירה`; after close the pill unmounts |
 | Offline | existing `.offline-bar` | reuse; unsent text remains in the textarea; send disabled with visible reason in the bar |
@@ -365,7 +366,7 @@ Two reusable regions: **`.assistant-note`** (sticky, between header and log) and
 
 **A · הוספת נרשמים (add recipients)**
 Body: title `הוספת נרשמים`; existing `.tabs` (underline, three tabs `העלאת קובץ · הדבקת רשימה · כתובת אחת`, each ≥ 44 tall; arrow-key ARIA tabs). Tab panel padding-block `--sp-4`.
-- *Upload tab:* existing `.dropzone` with `padding:var(--sp-6) var(--sp-4)`; `block-size` min 160 at desktop; primary `בחירת קובץ` (md) is the dominant control inside it, the sentence `גררו לכאן קובץ אקסל או CSV, או` precedes it only when `(hover:hover) and (pointer:fine)` (touch devices show no "drag" prose — it is false for them). Limits line fs-200 `--text-muted`; security line fs-200 `--text-secondary`: `הקבצים נבדקים באבטחה. העוזר לא רואה את תוכנם.`
+- *Upload tab:* existing `.dropzone` with `padding:var(--sp-6) var(--sp-4)`; `block-size` min 160 at desktop; primary `בחירת קובץ` (md) is the dominant control inside it, the sentence `גררו לכאן {fileKinds}, או` (`קובץ CSV` while the XLSX flag is off; doc 21 §5.2A) precedes it only when `(hover:hover) and (pointer:fine)` (touch devices show no "drag" prose — it is false for them). Limits line fs-200 `--text-muted`; security line fs-200 `--text-secondary`: `הקבצים נבדקים באבטחה. העוזר לא רואה את תוכנם.`
 - *Paste tab:* `.textarea.input--ltr`, `font-family:var(--font-mono); font-size:var(--fs-300)`, `min-block-size:144px`, `inline-size:100%`, `resize:vertical`. Visible `[המשך]` primary below. A one-line fs-200 `--text-secondary` note beneath: `הרשימה הזו נשלחת לייבוא בלבד — לא לעוזר.` **[new copy]** (makes the data-gate visible at the exact field where pasting happens; product-designer to confirm).
 - *Single tab:* the existing manual-add dialog is a **modal**, so this tab shows the sentence + primary `הוספת כתובת אחת` that opens it. No inline form (avoids a second consent-evidence UI).
 - Single door, no paperclip, no attachment affordance elsewhere in chat.
@@ -376,14 +377,14 @@ Body: title `הוספת נרשמים`; existing `.tabs` (underline, three tabs `
 - Header tag: none. Title `בדיקה לפני ייבוא`; file name line (`.fname`, fs-300 `--text-secondary`).
 - Count pair: two stats side by side (`display:flex; gap:var(--sp-6)`), each = numeral `--fs-600/700` tabular + label fs-200 `--text-secondary` (`ייובאו` / `לא ייובאו`), separated by a 1px `--border-subtle` rule. Sentence `מתוך 233 שורות:` as fs-300 above them.
 - Preview table (5 rows): **only when the card container ≥ 480px** (`@container (min-width:480px)`), i.e. on `/start` desktop/tablet; hidden in the 400px panel and on mobile (§13 C6). Compact table: header fs-100/600 `--text-muted`, rows `min-block-size:36px`, fs-200, address `.ltr-machine`, name `dir=auto`, hairlines only; `max-block-size:none`.
-- Expiry line fs-200 `--text-muted`: `הקובץ יימחק אוטומטית בעוד 7 ימים אם לא תאשרו.`
+- Expiry line fs-200 `--text-muted`: `הרשימה תימחק בעוד {ttl} אם לא תאשרו.` (`{ttl}` from config, 72 h by default)
 - Actions: primary `בדיקה ואישור` · `btn--end` destructive `מחיקת הקובץ`. **No checkbox, no import button, ever, in this card.**
 
 **D · Import result (live)**
 Title `הייבוא בוצע`. Body: `.pairs` list (label fs-200/600 `--text-muted` : value fs-400 tabular) for `נוספו כממתינים לאישור`, `לא נוספו`, `אישרו (השיבו "כן")`; then the existing `.paced` determinate bar (6px, `--bg-inset` track, `--c-accent` fill, fills from the inline-start, `1000ms linear` stepped) with line `נשלחו בקשות אישור: 40 מתוך 197`. Footer meta: `עודכן לפני {n} שניות` fs-200 `--text-muted` **[new copy]** (honest liveness; the card never claims more than the last poll). Numbers never animate or flash on change. Action: secondary `מעבר לנרשמים`. SR: bar `role="progressbar"` with `aria-valuenow/min/max` and `aria-live` throttled per doc 21 §12.
 
 **E · Group**
-Title row: group name (`dir=auto`, fs-500/600, `<bdi>`) at inline-start, quiet `sm` `שינוי שם` at inline-end. Counts line: `0 נרשמים · 0 פעילים · 0 ממתינים` fs-300, numerals semibold tabular, separators `·` `--text-muted` (never a three-chip row). Join method: label fs-200/600 `איך אנשים יצטרפו:` + native `<select class="input">` 40px (44 touch). Action: secondary `פתיחה`. Chip `נוצרה בעזרת העוזר` in header tags while provenance applies.
+Title row: group name (`dir=auto`, fs-500/600, `<bdi>`) at inline-start, quiet `sm` `שינוי שם` at inline-end. Counts line: `0 נרשמים · 0 פעילים · 0 ממתינים` fs-300, numerals semibold tabular, separators `·` `--text-muted` (never a three-chip row). Join method: label fs-200/600 `איך אנשים יצטרפו:` + **read-only text** `לפי עמודה בקובץ (נקבע בייבוא)` (no select; doc 21 §5.2E). Action: secondary `פתיחה`. Chip `נוצרה בעזרת העוזר` in header tags while provenance applies.
 
 **F · Template preview**
 Header tags: `טיוטה מהעוזר` chip. Title: `תבנית: ‎{name}‎` (`<bdi>`). Subject: `.pairs`-style row (`נושא` / value `dir=auto`).
@@ -479,8 +480,8 @@ Page `h2` `ייבוא מקובץ` (fs-700). Existing `.dropzone` (full measure, 
   justify-content:space-between; padding-block-start:var(--sp-4); border-block-start:1px solid var(--border-default); }
 .permission__reason{ font-size:var(--fs-200); color:var(--text-secondary); }
 ```
-- Order: declaration checkbox → `איך הם הסכימו?` select (required; `*` not used — the word `חובה` is shown in fs-200 `--text-secondary` after the label, **[new copy]**) → `מה יקרה אחרי הלחיצה:` list → `הצגת המייל שיישלח` text button (disclosure → `.quote-frame` inline, height 180ms) → footer.
-- Footer DOM `[reason, buttons]`: inline-start: the visible disabled-reason `סמנו את ההצהרה ובחרו איך הם הסכימו כדי להמשיך.` (only while disabled; `aria-describedby` on the button); inline-end: `ביטול` (secondary) then **`ייבוא 197 נרשמים` primary `lg` 48px**. Primary label updates live with plural helper. Disabled = `opacity:.45` + reason (15 §4.1).
+- Order: declaration checkbox → `איך הם הסכימו?` select with the four closed options (`טופס הרשמה בכתב` · `לקוחות קיימים שקנו ממני` · `נרשמו באירוע, בדוכן או בטופס` · `אחר`; **no verbal option**, doc 21 §7.3) + the chosen option's helper text beneath (fs-200 `--text-secondary`, one at a time; `existing_customers` shows its three conditions as a short `ol`) → a note `.textarea` (3 rows, `max-inline-size:360px`, label `הערה`, the word `חובה` appears only when `אחר` is chosen; help line `ההערה נשמרת יחד עם ההצהרה… אל תכתבו בה שמות או כתובות.`) → the fixed line `הסכמה בעל פה, בלי תיעוד בכתב, לא מספיקה.` fs-300 `--fw-semibold` → select (required; `*` not used — the word `חובה` is shown in fs-200 `--text-secondary` after the label, **[new copy]**) → `מה יקרה אחרי הלחיצה:` list → `הצגת ההזמנה שתישלח` text button (disclosure → `.quote-frame` inline, height 180ms) → footer.
+- Footer DOM `[reason, buttons]`: inline-start: the visible disabled-reason `סמנו את ההצהרה, בחרו איך הם הסכימו ואם בחרתם "אחר" — כתבו הערה.` (only while disabled; `aria-describedby` on the button); inline-end: `ביטול` (secondary) then **`ייבוא 197 נרשמים` primary `lg` 48px**. Primary label updates live with plural helper. Disabled = `opacity:.45` + reason (15 §4.1).
 - Loading: label `מייבאים…` + 14px spinner, width frozen (15 §4.1), `aria-disabled`, inert.
 - Failure: `.info-strip--warn` above the footer with the doc 21 §7.6 sentence + retry.
 - **Jump bar** (`.import-jump`): fixed to block-end while the permission block is out of view (IntersectionObserver), `--bg-surface`, `border-block-start:1px solid var(--border-default)`, `padding:var(--sp-2) var(--sp-4)`, 48px tall, content: `197 ייובאו · 36 לא ייובאו` (tabular) + text link `מעבר להצהרה` (anchor to the block, moves focus to the checkbox). A 50-row page is ~2,400px tall; without this the primary action is never visible on arrival. No animation on show/hide. **[new copy for the link]**
@@ -545,6 +546,7 @@ When ≥ 2 verified addresses: a popover (`--shadow-pop`, `--radius-md`, `paddin
 .audience__help{ font-size:var(--fs-200); color:var(--text-secondary); }
 ```
   Rows: `( ) כל הנרשמים הפעילים` + count `128`; `( ) קבוצה:` + native `<select class="input">` (44, `inline-size:min(100%,320px)`) with options `‎{name}‎ — {active} פעילים` (`disabled` + `אין פעילים` at 0). Choosing a group in the select auto-checks its radio. **Neither radio is pre-checked** unless launched from a group page. Selected state = native radio dot + tint + border (not colour alone). Unselected state is neutral — **not** an error (no red until the owner has no way to proceed, and there is no way to submit with nothing chosen); `.audience__help` `בחרו למי לשלוח.` stays visible and is also the visible reason beside the disabled `שליחה` (`btn-with-reason`).
+- **Send confirmation modal — lock line (decision B4):** directly above the modal footer, `.field__help`-style fs-200 `--text-secondary`: `הטיוטה נעולה בזמן הבדיקה. העוזר לא יכול לשנות אותה עד שתסגרו את המסך הזה.` On a digest mismatch the modal body is replaced by an `.info-strip--warn` (`התוכן השתנה מאז שפתחתם את המסך הזה. לא נשלח כלום.`) + secondary `חזרה לטיוטה`. Group `<option>`s read `קבוצה: ‎{name}‎ — {active} פעילים`.
 - **Send confirmation modal:** first fact row `נמענים` → `קבוצת "‎{name}‎" — 80 נרשמים פעילים` (`<bdi>`), value fs-300/600; extra `לא ייכללו` line `{k} בקבוצה שעדיין ממתינים לאישור` fs-200 `--text-secondary`.
 - Group deleted/0-active messages: `.info-strip--warn` under the fieldset.
 
@@ -563,7 +565,7 @@ When ≥ 2 verified addresses: a popover (`--shadow-pop`, `--radius-md`, `paddin
 | 12 | Card morph (B→mapping, undo→reverted, test→confirmed) | **No transition.** Content swaps instantly; focus moves to the new heading (or the card root for undo). Animated height changes make a morphing card jump twice | n/a |
 | 13 | Checklist state | glyph swap 120ms (#3); segments and sub-lines instant | Instant |
 | 14 | Import/D progress bar | #4 (1000ms linear, stepped) | Jumps |
-| 15 | Privacy-note disclosure, `הצגת המייל שיישלח` | #7 (180ms height) | Instant |
+| 15 | Privacy-note disclosure, `הצגת ההזמנה שתישלח` | #7 (180ms height) | Instant |
 | 16 | Toast with undo | #6 enter/exit as shipped, but auto-dismiss **10s** and **pauses on hover and focus-within**; keyboard users reach `ביטול` with Tab from the toast region | Fade only |
 
 Forbidden here as everywhere: pulsing/bouncing pill, shimmer skeletons (loading = static `--bg-sunken` block + `טוען…`), count-up, typewriter/streaming text, confetti, any inline-axis motion. Under `prefers-reduced-motion` the blanket reset in `tokens.css` applies **and** components 8–16 carry the specific fallbacks above.
@@ -658,6 +660,8 @@ Naming: BEM, kebab-case, `.sys-card`, `.msg`, `.assistant-*`, `.start*`, `.impor
 
 ## 13. Conflicts, deviations and defects
 
+> **Fix round 1:** C1–C12 below are all **accepted in doc 21 §13.3**; doc 21 now follows this spec on each. The Doc 21 column describes the pre-acceptance wording.
+
 **Against doc 21 (all resolved in this spec; product-designer to confirm):**
 
 | # | Doc 21 says | This spec | Why |
@@ -691,3 +695,19 @@ Naming: BEM, kebab-case, `.sys-card`, `.msg`, `.assistant-*`, `.start*`, `.impor
 - `field-sizing:content` is progressive enhancement (not in all browsers); the JS row-growth fallback is required.
 - `:has()` on `.audience__opt` is used for the selected tint; fallback is a JS class (`is-checked`) for older WebViews.
 - Proposed new copy ([new copy] tags: 7 strings) is Hebrew written by me, unreviewed by the Hebrew-register owner (carried F19).
+
+---
+
+## 14. Fix round 1 deltas (design-gate PASS-WITH-FIXES; decisions in doc 24, UX in doc 21 §16)
+
+No new tokens, components or hex values. Everything below reuses the existing system.
+
+1. **Held state (doc 21 §7.7)** — card D variant 2 and the progress route: title `הרשימה נשמרה` in the D title style; body `.pairs` for `כתובות מוכנות` / `לא נוספו` + a **`.info-strip` (info, not warn)** with `ההזמנות יישלחו אחרי אישור. עד אז אף אחד מהם לא יקבל מייל.` No `.paced` bar (nothing is being sent). The review footer's primary reads `שמירת הרשימה ({n})` (same `lg` 48px, same disabled-reason pattern). Subscribers banner = the existing action-strip pattern.
+2. **Halted import (doc 21 §7.8)** — `.info-strip--warn` (warning tint, **never red**, 3px warning bar) on the progress view and card D variant 3, with the title as the first line `--fw-semibold`; the Home action strip uses the 15 §4.16 pattern. Actions: one secondary `מעבר לנרשמים`; no resume control. No per-person information anywhere.
+3. **Progress stats** gain one row `ביקשו לא להיות ברשימה` (same `.pairs` row, tabular numeral).
+4. **Plan-capacity disabled state** (doc 21 §7.7): primary disabled with the reason sentence beside it (`btn-with-reason`) and a secondary `sm` `לצפייה בתוכניות`.
+5. **Settings → `העוזר`** (doc 21 §4.6): a standard settings section — heading, two native radios `פעיל` / `כבוי` (44px rows; the words carry the state), `.field__help` paragraph, a plain secondary `מחיקת השיחה עכשיו` (opens the 15 §4.10 confirm modal, `[ביטול][מחיקה]`). No toggle switch (state must be a word, not a position).
+6. **Privacy note** (§4.2) gains the second block `מי מעבד את השיחה?` (heading fs-400/600, body fs-300); the first message gains three disclosure lines at fs-300 with no extra emphasis (repetition trains skipping, doc 21 §5.4).
+7. **Outcome line** (doc 21 §4.5) renders in the same `.assistant-row` text style, kinds and counts only; the `הוכנו:` list uses `·` separators like card E's counts line.
+8. **`import_invite` quote frame** (`הצגת ההזמנה שתישלח`) uses the existing `.quote-frame`, `font-mail`, `dir=rtl`; the displayName slot is shown as the tenant's real name, not a placeholder.
+9. **Reserved-name error** (`השם הזה שמור למערכת.`) uses the standard `.field--error`.

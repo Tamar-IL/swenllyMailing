@@ -176,7 +176,9 @@ export function ComposerScreen() {
 
   const [broadcastId, setBroadcastId] = useState<string | null>(null);
   const idRef = useRef<string | null>(null);
-  const [reopenedPaused, setReopenedPaused] = useState(false);
+  const [pausedReason, setPausedReason] = useState<string | null>(null);
+  const reopenedPaused = pausedReason !== null;
+  const resumable = pausedReason !== 'owner_inactive';
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [serverLint, setServerLint] = useState<LintOutcome | null>(null);
   const [lintBusy, setLintBusy] = useState(false);
@@ -216,9 +218,11 @@ export function ComposerScreen() {
       const audiencePart = audienceComplete(choice)
         ? { audienceKind: choice.kind, audienceGroupId: choice.kind === 'group' ? choice.groupId : null }
         : {};
+      // A paused broadcast accepts only its audience (the text was reviewed and stays as it was).
+      if (reopenedPaused && idRef.current && Object.keys(audiencePart).length === 0) { setSaveState('saved'); return null; }
       const draft = idRef.current
         ? await api<DraftBroadcast>(`/api/broadcasts/${idRef.current}`, {
-          method: 'PATCH', body: { subject, bodyText: body, ...audiencePart },
+          method: 'PATCH', body: reopenedPaused ? audiencePart : { subject, bodyText: body, ...audiencePart },
         })
         : await api<DraftBroadcast>('/api/broadcasts', {
           method: 'POST', body: { subject, bodyText: body, ...audiencePart },
@@ -281,12 +285,13 @@ export function ComposerScreen() {
       try {
         const review = await api<BroadcastReview>(`/api/broadcasts/${draftParam}/review`);
         if (review.status !== 'draft' && review.status !== 'paused') { setOpenFailed(true); return; }
-        setReopenedPaused(review.status === 'paused');
+        setPausedReason(review.status === 'paused' ? (review.pausedReason ?? 'unknown') : null);
         idRef.current = review.id;
         setBroadcastId(review.id);
         setSubject(commercialLabel ? stripSubjectLabel(review.subject) : review.subject);
         setBody(review.bodyText);
         setAudience({ kind: review.audience.kind, groupId: review.audience.groupId });
+        if (review.status === 'paused') void runServerLint(review.id);
       } catch { setOpenFailed(true); }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -372,10 +377,11 @@ export function ComposerScreen() {
   const audienceOk = !hasGroups || (audienceComplete(audience) && !groupUnusable);
   const canSend = broadcastId !== null && serverLint !== null && serverLint.sendable
     && (serverLint.warnings.length === 0 || acknowledged)
-    && saveState !== 'saving' && !lintBusy && !editPending && audienceOk;
+    && saveState !== 'saving' && !lintBusy && !editPending && audienceOk && resumable;
 
   const disabledReason = broadcastId === null
     ? he.composer.emptyDisabledReason
+    : !resumable ? he.pausedBroadcast.notResumable
     : saveState === 'saving' || editPending ? he.composer.draftSaving
       : !audienceOk ? he.audience.help
         : lintBusy ? he.composer.lintChecking
@@ -421,7 +427,13 @@ export function ComposerScreen() {
           </>
         )}
       />
-      {reopenedPaused ? <InfoStrip tone="warn"><p>{he.pausedBroadcast.reopenedNotice}</p></InfoStrip> : null}
+      {reopenedPaused ? (
+        <InfoStrip tone="warn">
+          <p><strong>{he.pausedBroadcast.reopenedNotice}</strong></p>
+          <p role="status">{he.pausedBroadcast.reasons[pausedReason!] ?? he.pausedBroadcast.body}</p>
+          {resumable ? <p>{he.pausedBroadcast.resumeSteps}</p> : <p>{he.pausedBroadcast.notResumable}</p>}
+        </InfoStrip>
+      ) : null}
       {openFailed ? <InfoStrip tone="warn"><p role="alert">{he.composerFt2.openDraftFailed}</p></InfoStrip> : null}
 
       <div className="composer">
@@ -454,6 +466,7 @@ export function ComposerScreen() {
               label={he.composer.subject}
               help={commercialLabel ? he.composer.advertisingHelp : undefined}
               value={subject}
+              readOnly={reopenedPaused}
               onChange={(e) => setSubject(e.currentTarget.value)}
             />
           </div>
@@ -462,6 +475,7 @@ export function ComposerScreen() {
             label={he.composer.body}
             rows={14}
             value={body}
+            readOnly={reopenedPaused}
             onChange={(e) => setBody(e.currentTarget.value)}
           />
 

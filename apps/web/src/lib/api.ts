@@ -871,6 +871,8 @@ export type BroadcastReview = {
   status: BroadcastSummary['status'];
   contentVersion: number;
   contentDigest: string;
+  /** Why a `paused` broadcast was paused at send time; absent otherwise. */
+  pausedReason?: string | null;
   subject: string;
   bodyText: string;
   bodyHtml: string | null;

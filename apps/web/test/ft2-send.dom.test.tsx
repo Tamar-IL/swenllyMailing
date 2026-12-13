@@ -368,3 +368,40 @@ describe('composer: audience and the review-bound send', () => {
     assert.equal((ui.getByLabelText(he.composer.body) as HTMLTextAreaElement).value, 'גוף התבנית');
   });
 });
+
+describe('composer: a paused broadcast is reviewed again and sent', () => {
+  const pausedFetch = (reason: string) => installFetch({
+    '/api/home': () => ({ json: { counters: { active: 128, pending: 6 } } }),
+    '/api/settings': () => ({ json: { settings: { commercialLabel: true, senderIdentityLine: 'חנות · o@example.com', unsubscribeIntro: '' }, unsubscribeCore: '' } }),
+    '/api/files': () => ({ json: { files: [] } }),
+    '/api/groups': () => ({ json: { groups: [group()] } }),
+    [`/api/broadcasts/${B}/review`]: () => ({ json: review({ status: 'paused', pausedReason: reason }) }),
+    [`PATCH /api/broadcasts/${B}`]: () => ({ json: { id: B, status: 'paused' } }),
+    [`POST /api/broadcasts/${B}/lint`]: () => ({ json: { findings: [], blocking: [], warnings: [], status: 'pass', sendable: true, labelling: {} } }),
+  });
+  function SignedIn({ children }: { children: React.ReactNode }) {
+    const { state } = hooks.useAuth();
+    return state.status === 'signedIn' ? <>{children}</> : null;
+  }
+  const mount = () => render(
+    <hooks.ToastProvider><hooks.AuthProvider><SignedIn>
+      <MemoryRouter initialEntries={[`/broadcasts/new?draft=${B}`]}><Routes><Route path="broadcasts/new" element={<ComposerScreen />} /></Routes></MemoryRouter>
+    </SignedIn></hooks.AuthProvider></hooks.ToastProvider>,
+  );
+
+  it('audience_changed: names the reason, the text is read-only, send is enabled', async () => {
+    pausedFetch('audience_changed');
+    const ui = mount();
+    await ui.findByText(he.pausedBroadcast.reasons['audience_changed']!);
+    assert.equal((ui.getByLabelText(he.composer.body) as HTMLTextAreaElement).readOnly, true);
+    await waitFor(() => assert.equal(ui.getByRole('button', { name: he.composer.send }).hasAttribute('disabled'), false));
+  });
+
+  it('owner_inactive: said plainly, and send stays disabled', async () => {
+    pausedFetch('owner_inactive');
+    const ui = mount();
+    await ui.findByText(he.pausedBroadcast.reasons['owner_inactive']!);
+    ui.getAllByText(he.pausedBroadcast.notResumable);
+    assert.equal(ui.getByRole('button', { name: he.composer.send }).hasAttribute('disabled'), true);
+  });
+});

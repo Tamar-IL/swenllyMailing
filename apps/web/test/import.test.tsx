@@ -16,7 +16,7 @@ import { MemoryRouter } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import {
   ExpiredView, FailedBatch, HaltedStrip, HeldView, MappingTable, PermissionBlock, ProgressView,
-  RowsTable, RowsTabs, UploadPanel, limitsSentence,
+  PasteForm, RowsTable, RowsTabs, UploadPanel, limitsSentence,
 } from '../src/components/import.tsx';
 import { ManualAddView, manualNotice } from '../src/components/manualAdd.tsx';
 import {
@@ -630,5 +630,35 @@ describe('copy', () => {
       const value = he.imports[key] as string;
       assert.ok(value.length > 0 && !/\{\w+\}/.test(value), key);
     }
+  });
+});
+
+describe('paste import', () => {
+  it('adds a file/paste tab pair to the upload step, with real tab semantics', () => {
+    const html = render(<UploadPanel config={cfg} phase="idle" errorText={null} onFile={() => {}} onRetry={() => {}} onPaste={() => {}} />);
+    assert.match(html, /role="tablist"/);
+    assert.equal((html.match(/role="tab"/g) ?? []).length, 2);
+    assert.ok(textOf(html).includes(he.imports.tabPaste));
+  });
+
+  it('the paste field is an LTR, labelled textarea, says it goes to import only, and has a visible continue', () => {
+    const html = render(<PasteForm text="" setText={() => {}} busy={false} onPaste={() => {}} error={null} />);
+    assert.match(html, /<textarea[^>]*dir="ltr"/);
+    assert.match(html, /<label[^>]*>הדביקו כאן כתובות, אחת בכל שורה<\/label>/);
+    assert.ok(textOf(html).includes('לא לעוזר'));
+    assert.match(html, /<button[^>]*type="submit"/);
+  });
+
+  it('shows a server error as an alert and keeps the pasted text', () => {
+    const html = render(<PasteForm text="a@example.com" setText={() => {}} busy={false} onPaste={() => {}} error={he.imports.pasteTooMany} />);
+    assert.match(html, /role="alert"/);
+    assert.ok(html.includes('a@example.com'));
+  });
+
+  it('counts agree in Hebrew on the progress lines', () => {
+    const one = batch({ status: 'committed', rowCount: 2, counts: { new: 1, invalid_syntax: 1 } });
+    const text = textOf(render(<ProgressView batch={one} stagedTtlDays={7} lastLoadFailed={false} />));
+    assert.ok(text.includes('הוספנו כתובת אחת כממתינה לאישור.'));
+    assert.ok(text.includes('כתובת אחת לא נוספה.'));
   });
 });

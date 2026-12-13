@@ -83,7 +83,7 @@ export function ManualAddView(p: ManualAddViewProps) {
         <Button variant="secondary" onClick={p.onClose}>{he.imports.cancel}</Button>
         {step.kind === 'enter' ? (
           p.limited || p.email.trim() === ''
-            ? <Button variant="primary" disabled disabledReason={p.limited ? he.imports.manualRateLimited.replace('{n}', '20') : he.imports.manualEmail}>{he.imports.manualCheck}</Button>
+            ? <Button variant="primary" disabled disabledReason={p.limited ? he.imports.manualLimitedShort : he.imports.manualEmail}>{he.imports.manualCheck}</Button>
             : <Button variant="primary" loading={p.busy} onClick={p.onCheck}>{p.busy ? he.imports.manualChecking : he.imports.manualCheck}</Button>
         ) : reason ? (
           <Button variant="primary" disabled disabledReason={reason}>{p.held ? he.imports.manualSave : he.imports.manualAdd}</Button>

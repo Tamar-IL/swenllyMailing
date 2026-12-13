@@ -1165,6 +1165,14 @@ export const imports = {
   parseTimeout: 'קריאת הקובץ לקחה יותר מדי זמן ונעצרה. אפשר לפצל אותו לכמה קבצים.', // [new copy]
   tooManyStaged: 'יש כבר כמה רשימות שממתינות לבדיקה. מחקו או סיימו אחת מהן ואז נסו שוב.', // [new copy]
   uploadAgain: 'העלאת קובץ אחר',
+  modeTabs: 'דרך להוספת רשימה', // [new copy]
+  tabFile: 'העלאת קובץ', // [new copy] (the three tab names come from visual 23 card A)
+  tabPaste: 'הדבקת רשימה',
+  pasteLabel: 'הדביקו כאן כתובות, אחת בכל שורה',
+  pasteContinue: 'המשך',
+  pasteNote: 'הרשימה הזו נשלחת לייבוא בלבד — לא לעוזר.',
+  pasteTooMany: 'יש יותר מדי כתובות להדבקה. העלו אותן כקובץ.',
+  pasteEmpty: 'הדביקו לפחות כתובת אחת.', // [new copy]
   tryAgain: 'נסו שוב',
 
   // mapping, doc 21 §7.2 / visual 23 §6.2
@@ -1303,8 +1311,8 @@ export const imports = {
   heldTitle: 'הרשימה נשמרה',
   heldBody: '{n} כתובות מוכנות · {m} לא נוספו. ההזמנות יישלחו אחרי אישור. עד אז אף אחד מהם לא יקבל מייל. הסטטוס יוצג כאן ובבית.',
   committingLine: 'מוסיפים את הכתובות כממתינות לאישור…', // [new copy]
-  addedLine: 'הוספנו {n} כתובות כממתינות לאישור.',
-  notAddedLine: '{n} כתובות לא נוספו.',
+  addedLine: { one: 'הוספנו כתובת אחת כממתינה לאישור.', two: 'הוספנו שתי כתובות כממתינות לאישור.', many: 'הוספנו {n} כתובות כממתינות לאישור.' },
+  notAddedLine: { one: 'כתובת אחת לא נוספה.', two: 'שתי כתובות לא נוספו.', many: '{n} כתובות לא נוספו.' },
   showNotAdded: 'הצגה',
   startedSending: 'התחלנו לשלוח הזמנות. הן יוצאות בהדרגה כדי שלא יסומנו כספאם. הגל הראשון הוא עד 100 הזמנות; אם הכול תקין — ממשיכים.',
   sentOf: 'נשלחו הזמנות',
@@ -1353,6 +1361,7 @@ export const imports = {
   manualInvalid: 'הכתובת לא תקינה — חסרה @ או סיומת.',
   manualNotAddable: 'אי אפשר להוסיף את הכתובת הזו.', // [new copy] (neutral; never says why, R1)
   manualRateLimited: 'בדקתם יותר מדי כתובות בשעה האחרונה (עד {n} בשעה). אפשר לנסות שוב בעוד שעה.', // [new copy]
+  manualLimitedShort: 'הבדיקה זמינה שוב בעוד שעה', // [new copy]
   manualAdded: 'הכתובת נוספה. תישלח אליה הזמנה אחת.', // [new copy]
   manualAddedGrace: 'ההזמנה תצא כ-{n} דקות אחרי האישור.', // [new copy]
   manualHeld: 'הכתובת נשמרה. ההזמנה תישלח אחרי אישור.',

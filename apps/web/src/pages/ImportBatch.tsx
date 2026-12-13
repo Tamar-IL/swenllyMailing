@@ -33,6 +33,8 @@ export function ImportBatchScreen() {
   const [phaseForPoll, setPhaseForPoll] = useState<number | undefined>(undefined);
   const query = useQuery<ImportBatch>(`/api/imports/${importId}`, phaseForPoll ? { pollMs: phaseForPoll } : {});
   const [local, setLocal] = useState<ImportBatch | null>(null);
+  // Why a saved list was not sent: the server's refusal, kept across the step change.
+  const [held, setHeld] = useState<{ cause: HeldCause; detail: Record<string, unknown> } | null>(null);
 
   // The query is the baseline; an action's response replaces it at once, and the next fetch wins.
   useEffect(() => { if (query.data) setLocal(query.data); }, [query.data]);
@@ -54,8 +56,8 @@ export function ImportBatchScreen() {
     case 'processing': return <ProcessingView />;
     case 'failed': return <FailedAgain code={batch.errorCode} ctx={ctx} />;
     case 'mapping': return <MappingStep batch={batch} onBatch={setLocal} />;
-    case 'review': return <ReviewStep batch={batch} config={cfg ?? null} onBatch={setLocal} onReload={query.refetch} />;
-    case 'ready': return <ReadyStep batch={batch} onBatch={setLocal} onReload={query.refetch} />;
+    case 'review': return <ReviewStep batch={batch} config={cfg ?? null} onBatch={setLocal} onReload={query.refetch} onHeld={(cause, detail) => setHeld({ cause, detail })} />;
+    case 'ready': return <ReadyStep batch={batch} held={held} onHeld={(cause, detail) => setHeld({ cause, detail })} onBatch={setLocal} onReload={query.refetch} />;
     case 'progress': case 'halted':
       return (
         <ProgressView
@@ -98,6 +100,17 @@ function MappingStep({ batch, onBatch }: { batch: ImportBatch; onBatch: (b: Impo
     } finally { setBusy(false); }
   };
 
+  // A pasted list has no header row to interpret: when the server's own suggestion fits, take it
+  // and go straight to review (doc 21 §5.5). A failure falls back to the table below.
+  const auto = useRef(false);
+  useEffect(() => {
+    if (auto.current || batch.source === 'file_csv' || batch.source === 'file_xlsx' || batch.mapping || !batch.suggestedMapping) return;
+    auto.current = true;
+    void submit();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  if (busy && auto.current && !serverError) return <Loading label={he.shell.loading} />;
+
   return (
     <MappingTable
       headers={headers} roles={roles} autoDetected={!edited && !batch.mapping && Boolean(batch.suggestedMapping)}
@@ -118,8 +131,11 @@ function MappingStep({ batch, onBatch }: { batch: ImportBatch; onBatch: (b: Impo
 // ---------------------------------------------------------------------------------------------
 
 function ReviewStep({
-  batch, config, onBatch, onReload,
-}: { batch: ImportBatch; config: ImportConfig | null; onBatch: (b: ImportBatch) => void; onReload: () => void }) {
+  batch, config, onBatch, onReload, onHeld,
+}: {
+  batch: ImportBatch; config: ImportConfig | null; onBatch: (b: ImportBatch) => void; onReload: () => void;
+  onHeld: (cause: HeldCause, detail: Record<string, unknown>) => void;
+}) {
   const me = useMe();
   const toast = useToast();
   const navigate = useNavigate();
@@ -153,7 +169,8 @@ function ReviewStep({
   };
   const applyOutcome = (outcome: SubmitOutcome) => {
     switch (outcome.kind) {
-      case 'imported': case 'saved_held': onBatch(outcome.batch); break;
+      case 'imported': onBatch(outcome.batch); break;
+      case 'saved_held': onHeld(outcome.cause, outcome.detail); onBatch(outcome.batch); break;
       case 'review_changed':
         if (outcome.batch) onBatch(outcome.batch);
         setChanged(true); setAttestation((a) => ({ ...a }));
@@ -174,7 +191,7 @@ function ReviewStep({
   return (
     <div className="section import-review">
       <div className="screen-head">
-        <div className="screen-head__titles"><h2 className="import-title">{he.imports.reviewTitle}</h2></div>
+        <div className="screen-head__titles"><h1 className="import-title">{he.imports.reviewTitle}</h1></div>
         <div className="screen-head__actions">
           <Button variant="secondary" size="md" onClick={() => setRemap(true)}>{he.imports.changeMapping}</Button>
           <Button variant="destructive" size="md" onClick={() => setConfirmDelete(true)}>{he.imports.deleteFile}</Button>
@@ -233,10 +250,16 @@ function ReviewStep({
 // ---------------------------------------------------------------------------------------------
 
 function ReadyStep({
-  batch, onBatch, onReload,
-}: { batch: ImportBatch; onBatch: (b: ImportBatch) => void; onReload: () => void }) {
-  const [cause, setCause] = useState<HeldCause | null>(batch.commitEnabled ? null : 'flag_off');
-  const [detail, setDetail] = useState<Record<string, unknown>>({});
+  batch, held, onHeld, onBatch, onReload,
+}: {
+  batch: ImportBatch; held: { cause: HeldCause; detail: Record<string, unknown> } | null;
+  onHeld: (cause: HeldCause, detail: Record<string, unknown>) => void;
+  onBatch: (b: ImportBatch) => void; onReload: () => void;
+}) {
+  // A reload loses the refusal; with the flag off the cause is known, otherwise the list is
+  // simply waiting for its second click.
+  const cause: HeldCause | null = held?.cause ?? (batch.commitEnabled ? null : 'flag_off');
+  const detail = held?.detail ?? {};
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -245,15 +268,15 @@ function ReadyStep({
     const outcome = await commitReady(defaultPost, batch);
     setBusy(false);
     if (outcome.kind === 'imported') onBatch(outcome.batch);
-    else if (outcome.kind === 'saved_held') { setCause(outcome.cause); setDetail(outcome.detail); }
+    else if (outcome.kind === 'saved_held') onHeld(outcome.cause, outcome.detail);
     else if (outcome.kind === 'review_changed') { setFailure(he.imports.reviewChanged); onReload(); }
     else { setFailure(outcome.message); onReload(); }
-  }, [batch, onBatch, onReload]);
+  }, [batch, onBatch, onHeld, onReload]);
 
   const text = cause ? heldText(cause, detail, importedCount(batch.counts)) : he.imports.listSavedAwaitingCommit;
   return (
     <HeldView
-      batch={batch} text={text} canCommit={batch.commitEnabled && cause !== 'capacity'}
+      batch={batch} text={text} canCommit={batch.commitEnabled && cause === null}
       busy={busy} failure={failure} onCommit={() => void commit()}
     />
   );

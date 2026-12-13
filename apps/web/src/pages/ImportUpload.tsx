@@ -8,8 +8,8 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Loading } from '../components/primitives.tsx';
 import { LoadError, UploadPanel, type UploadPhase } from '../components/import.tsx';
-import { uploadImportFile, type ImportConfig } from '../lib/api.ts';
-import { describeFailureCode, describeUploadError } from '../lib/importFlow.ts';
+import { ApiError, uploadImportFile, type ImportBatch, type ImportConfig } from '../lib/api.ts';
+import { defaultPost, describeFailureCode, describeUploadError } from '../lib/importFlow.ts';
 import { useQuery } from '../lib/hooks.tsx';
 import * as he from '../i18n/he.ts';
 
@@ -43,12 +43,28 @@ export function ImportUploadScreen() {
     }
   };
 
+  const onPaste = async (text: string) => {
+    setPhase('uploading'); setErrorText(null);
+    try {
+      const batch = await defaultPost<ImportBatch>('/api/imports/paste', { text, source: 'paste_card' });
+      if (batch.status === 'failed') {
+        setErrorText(batch.errorCode === 'too_many_rows' ? he.imports.pasteTooMany : describeFailureCode(batch.errorCode, baseCtx));
+        setPhase('error');
+        return;
+      }
+      navigate(`/subscribers/import/${batch.id}`);
+    } catch (err) {
+      setErrorText(err instanceof ApiError && (err.status === 413) ? he.imports.pasteTooMany : describeUploadError(err, baseCtx));
+      setPhase('error');
+    }
+  };
+
   return (
     <>
-      <h2 className="import-title">{he.imports.title}</h2>
+      <h1 className="import-title">{he.imports.title}</h1>
       <UploadPanel
         config={cfg} phase={phase} errorText={errorText}
-        onFile={(f) => void onFile(f)} onRetry={() => { setPhase('idle'); setErrorText(null); }}
+        onFile={(f) => void onFile(f)} onPaste={(t) => void onPaste(t)} onRetry={() => { setPhase('idle'); setErrorText(null); }}
       />
     </>
   );

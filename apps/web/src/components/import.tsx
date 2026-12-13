@@ -22,7 +22,7 @@ import { InfoStrip } from './status.tsx';
 import { IconChevron, IconUpload } from './icons.tsx';
 import { StepNarration, type NarrationStep } from './narration.tsx';
 import * as he from '../i18n/he.ts';
-import { formatDateTime, formatNumber, formatTime } from '../lib/format.ts';
+import { formatDateTime, formatNumber, formatTime, plural } from '../lib/format.ts';
 import { useOnline } from '../lib/hooks.tsx';
 import type { ConsentBasis, ImportBatch, ImportConfig, ImportRow } from '../lib/api.ts';
 import {
@@ -69,15 +69,40 @@ export function limitsSentence(config: Pick<ImportConfig, 'xlsxEnabled' | 'maxRo
 
 export type UploadPhase = 'idle' | 'uploading' | 'error';
 
+export function PasteForm({ text, setText, busy, onPaste, error }: { text: string; setText: (t: string) => void; busy: boolean; onPaste: (text: string) => void; error: string | null }) {
+  const [empty, setEmpty] = useState(false);
+  return (
+    <form
+      className="section import-paste"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (text.trim() === '') { setEmpty(true); return; }
+        onPaste(text);
+      }}
+    >
+      <TextArea
+        label={he.imports.pasteLabel} rows={8} value={text} dir="ltr" spellCheck={false} autoComplete="off"
+        error={empty ? he.imports.pasteEmpty : error}
+        onChange={(e) => { setText(e.currentTarget.value); setEmpty(false); }}
+      />
+      <p className="footnote">{he.imports.pasteNote}</p>
+      <div><Button type="submit" variant="primary" size="lg" loading={busy}>{he.imports.pasteContinue}</Button></div>
+    </form>
+  );
+}
+
 export function UploadPanel({
-  config, phase, errorText, onFile, onRetry,
+  config, phase, errorText, onFile, onRetry, onPaste,
 }: {
   config: Pick<ImportConfig, 'xlsxEnabled' | 'maxRows' | 'stagedTtlHours'>;
   phase: UploadPhase;
   errorText: string | null;
   onFile: (file: File) => void;
   onRetry: () => void;
+  onPaste?: (text: string) => void;
 }) {
+  const [mode, setMode] = useState<'file' | 'paste'>('file');
+  const [pasteText, setPasteText] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
 
@@ -106,6 +131,13 @@ export function UploadPanel({
           <Button variant="secondary" size="sm" onClick={onRetry}>{he.imports.tryAgain}</Button>
         </InfoStrip>
       ) : null}
+      {onPaste ? (
+        <Tabs<'file' | 'paste'>
+          ariaLabel={he.imports.modeTabs} active={mode} onSelect={setMode}
+          items={[{ key: 'file', label: he.imports.tabFile }, { key: 'paste', label: he.imports.tabPaste }]}
+        />
+      ) : null}
+      {mode === 'paste' && onPaste ? <PasteForm text={pasteText} setText={setPasteText} busy={false} onPaste={onPaste} error={null} /> : (
       <div
         className={`dropzone import-dropzone${dragOver ? ' is-active' : ''}`}
         onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
@@ -128,7 +160,8 @@ export function UploadPanel({
           aria-label={he.imports.uploadPick} onChange={pick}
         />
       </div>
-      <p className="section__description">{limitsSentence(config)}</p>
+      )}
+      {mode === 'file' ? <p className="section__description">{limitsSentence(config)}</p> : null}
     </div>
   );
 }
@@ -186,7 +219,7 @@ export function MappingTable({
   const roleError = error && error !== 'group_name_too_long' ? mappingErrorText(error) : null;
   return (
     <div className="section">
-      <h2 className="import-title">{he.imports.mappingTitle}</h2>
+      <h1 className="import-title">{he.imports.mappingTitle}</h1>
       <p className="section__description">{fill(he.imports.mappingIntro, { n: formatNumber(headers.length) })}</p>
 
       {roleError ? <p className="field__error import-error" role="alert">{roleError}</p> : null}
@@ -482,7 +515,7 @@ export function PermissionBlock({
 
   return (
     <div className="permission" ref={blockRef} id="permission">
-      <h3 className="visually-hidden">{he.imports.permissionTitle}</h3>
+      <h2 className="visually-hidden">{he.imports.permissionTitle}</h2>
 
       <AttestationFields attestation={attestation} onChange={onChange} fullDeclaration={fullDeclaration} />
 
@@ -580,15 +613,15 @@ export function ProgressView({
   const lines: NarrationStep[] = [
     committing
       ? { key: 'adding', label: he.imports.committingLine, state: 'running' }
-      : { key: 'added', label: fill(he.imports.addedLine, { n: formatNumber(n.added) }), state: 'done', ...(when ? { note: when } : {}) },
+      : { key: 'added', label: plural(n.added, he.imports.addedLine), state: 'done', ...(when ? { note: when } : {}) },
     ...(!committing && n.notAdded > 0
-      ? [{ key: 'notAdded', label: fill(he.imports.notAddedLine, { n: formatNumber(n.notAdded) }), state: 'done' as const }] : []),
+      ? [{ key: 'notAdded', label: plural(n.notAdded, he.imports.notAddedLine), state: 'done' as const }] : []),
     ...(!committing && !halted
       ? [{ key: 'sending', label: he.imports.startedSending, state: 'done' as const }] : []),
   ];
   return (
     <div className="section">
-      <h2 className="import-title">{he.imports.progressTitle}</h2>
+      <h1 className="import-title">{he.imports.progressTitle}</h1>
       {halted ? <HaltedStrip reason={batch.haltReason} /> : null}
       <StepNarration steps={lines} />
 
@@ -633,7 +666,7 @@ export function HeldView({
   const n = importedCount(batch.counts);
   return (
     <div className="section">
-      <h2 className="import-title">{he.imports.heldTitle}</h2>
+      <h1 className="import-title">{he.imports.heldTitle}</h1>
       <InfoStrip>
         <p>{fill(he.imports.heldBody, { n: formatNumber(n), m: formatNumber(notImportedCount(batch)) })}</p>
         {text !== he.imports.heldBody && text !== he.imports.heldBelow ? <p role="status">{text}</p> : null}
@@ -654,7 +687,7 @@ export function HeldView({
 export function ExpiredView({ stagedTtlHours }: { stagedTtlHours: number | null }) {
   return (
     <div className="section">
-      <h2 className="import-title">{he.imports.expiredTitle}</h2>
+      <h1 className="import-title">{he.imports.expiredTitle}</h1>
       <InfoStrip>
         <p>{stagedTtlHours === null ? he.imports.expiredBodyNoTtl : fill(he.imports.expiredBody, { ttl: ttlLabel(stagedTtlHours) })}</p>
       </InfoStrip>
@@ -669,7 +702,7 @@ export function ExpiredView({ stagedTtlHours }: { stagedTtlHours: number | null 
 export function CancelledView() {
   return (
     <div className="section">
-      <h2 className="import-title">{he.imports.cancelledTitle}</h2>
+      <h1 className="import-title">{he.imports.cancelledTitle}</h1>
       <InfoStrip><p>{he.imports.cancelledBody}</p></InfoStrip>
       <div className="import-actions">
         <Link to="/subscribers/import" className="btn btn--primary btn--md">{he.imports.uploadAgain}</Link>

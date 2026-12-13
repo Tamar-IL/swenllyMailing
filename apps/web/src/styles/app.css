@@ -946,14 +946,14 @@
 .import-shell__bar{ block-size:56px; display:flex; align-items:center; padding-inline:var(--sp-4);
   background:var(--bg-surface); border-block-end:1px solid var(--border-default); }
 .import-shell__main{ max-inline-size:960px; margin-inline:auto;
-  padding:var(--sp-8) var(--sp-6); display:flex; flex-direction:column; gap:var(--sp-5); }
-.import-title{ font-size:var(--fs-700); }
+  padding:var(--sp-8) var(--sp-6) var(--sp-20); display:flex; flex-direction:column; gap:var(--sp-5); }
+.import-title{ font-size:var(--fs-700); font-weight:var(--fw-bold); }
 .import-strip__title{ font-weight:var(--fw-semibold); margin:0 0 var(--sp-1); }
 .import-error{ margin:0; }
 .import-actions{ display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:var(--sp-3); }
 .import-dropzone{ min-block-size:200px; justify-content:center; }
 
-.import-mapping{ inline-size:100%; border-collapse:collapse; }
+.import-mapping{ inline-size:100%; max-inline-size:640px; border-collapse:collapse; }
 .import-mapping th{ font-size:var(--fs-200); font-weight:var(--fw-semibold); color:var(--text-muted);
   text-align:start; padding:var(--sp-2) var(--sp-3); border-block-end:1px solid var(--border-default); }
 .import-mapping td{ padding:var(--sp-3); vertical-align:top; min-block-size:64px;

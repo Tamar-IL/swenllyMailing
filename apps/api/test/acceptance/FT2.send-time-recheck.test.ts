@@ -176,6 +176,10 @@ describe('FT-2 P2-4: send-time re-check, membership digest, exhausted test sends
       });
       const rv = await review(d.id);
       assert.equal(rv.body.pausedReason, 'audience_changed');
+      const report = await api<{ pausedReason: string | null; status: string }>(t, s, 'GET', `/api/broadcasts/${d.id}`);
+      assert.deepEqual([report.body.status, report.body.pausedReason], ['paused', 'audience_changed']);
+      const list = await api<{ rows: { id: string; pausedReason: string | null }[] }>(t, s, 'GET', '/api/broadcasts');
+      assert.equal(list.body.rows.find((x) => x.id === d.id)?.pausedReason, 'audience_changed');
       assert.equal((await reschedule(d.id, d.contentDigest)).status, 409, 'the old digest is stale (membership moved)');
       const r = await reschedule(d.id, rv.body.contentDigest);
       assert.equal(r.body.ok, true, JSON.stringify(r.body));

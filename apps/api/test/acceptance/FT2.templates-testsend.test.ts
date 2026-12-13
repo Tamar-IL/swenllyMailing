@@ -56,6 +56,21 @@ describe('FT-2 templates and owner test send', () => {
       assert.equal(row.b, BODY, 'the footer is never stored in the body');
     });
 
+    it('GET /api/templates carries the locked footer before any save, and says whether the sender line is set', async () => {
+      const r = await api<{ templates: Tpl[]; footerPreview: string; senderIdentificationConfigured: boolean }>(t, s, 'GET', '/api/templates');
+      assert.equal(r.status, 200);
+      assert.ok(r.body.footerPreview.length > 0);
+      assert.equal(r.body.senderIdentificationConfigured, true);
+      // A tenant that never configured its sender line: the flag says so, and a save is in fact refused.
+      const bare = await createTenant(t.db, 'bare');
+      const sb = await signIn(t, bare);
+      const l = await api<{ senderIdentificationConfigured: boolean }>(t, sb, 'GET', '/api/templates');
+      assert.equal(l.body.senderIdentificationConfigured, false);
+      const save = await api<Err>(t, sb, 'POST', '/api/templates', { name: 'x', subject: 's', bodyText: BODY });
+      assert.equal(save.status, 400);
+      assert.equal(save.body.error, 'template_lint_blocked');
+    });
+
     it('refuses a file block, an opt-out line, a doubled label, and a taken name', async () => {
       const fb = await mkTpl({ bodyText: 'שלום {{swenlly: file 1}}' });
       assert.equal(fb.status, 400);

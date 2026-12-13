@@ -67,6 +67,8 @@ export type BroadcastSummary = {
   scheduledAt: string | null;
   recipientCount: number;
   lintStatus: 'unchecked' | 'warn' | 'pass';
+  /** Why the send job paused this broadcast, when the owner can clear it by reviewing again (migration 0327). */
+  pausedReason: string | null;
   outcomes: BroadcastOutcomes;
   paced: PacedSend;
 };
@@ -74,7 +76,7 @@ export type BroadcastSummary = {
 type StatsRow = {
   broadcast_id: string; subject: string; status: string; started_at: Date | null;
   completed_at: Date | null; scheduled_at: Date | null; recipient_count: number; created_at: Date;
-  lint_status: string;
+  lint_status: string; paused_reason: string | null;
   materialized: string; queued: string; sent: string; delivered: string; bounced: string;
   complained: string; skipped: string; no_longer_active: string;
 };
@@ -85,7 +87,7 @@ const n = (v: string | number | null | undefined): number => Number(v ?? 0);
 const SUMMARY_COLUMNS = `
   v.broadcast_id, v.subject, v.status::text AS status, v.started_at, v.completed_at,
   b.scheduled_at,
-  v.recipient_count, b.created_at, b.lint_status::text AS lint_status,
+  v.recipient_count, b.created_at, b.lint_status::text AS lint_status, b.paused_reason,
   v.materialized::text AS materialized, v.queued::text AS queued, v.sent::text AS sent,
   v.delivered::text AS delivered, v.bounced::text AS bounced, v.complained::text AS complained,
   v.skipped::text AS skipped, v.no_longer_active::text AS no_longer_active`;
@@ -104,6 +106,7 @@ const toSummary = (r: StatsRow): BroadcastSummary => ({
   scheduledAt: r.scheduled_at?.toISOString() ?? null,
   recipientCount: r.recipient_count,
   lintStatus: r.lint_status as BroadcastSummary['lintStatus'],
+  pausedReason: r.paused_reason,
   outcomes: {
     materialized: n(r.materialized), queued: n(r.queued), sent: n(r.sent),
     delivered: n(r.delivered), bounced: n(r.bounced), complained: n(r.complained),

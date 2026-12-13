@@ -16,6 +16,8 @@ import {
 import { requireDigest } from '../reviewGuard.ts';
 import { idParam, requireOwner, withRefusals } from './ft2Shared.ts';
 
+import { broadcastSettings } from '../../domain/tenant/settings.ts';
+
 const tenantOr404 = async (ctx: Parameters<DashboardRoute['handler']>[0], tx: Parameters<Parameters<typeof ctx.tenant>[0]>[0]) => {
   const t = await findTenantById(tx, ctx.principal.tenantId);
   if (!t) throw notFound('tenant');
@@ -25,7 +27,16 @@ const tenantOr404 = async (ctx: Parameters<DashboardRoute['handler']>[0], tx: Pa
 export const TEMPLATE_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'GET', url: '/api/templates', auth: 'session',
-    handler: async (ctx) => ({ templates: await ctx.tenant((tx) => listTemplates(tx, ctx.principal.tenantId)) }),
+    // `footerPreview` and `senderIdentificationConfigured` ride the list so a NEW template (no id yet) can show the
+    // locked footer at once, and the screen can send the owner to settings BEFORE a save that would be refused.
+    handler: async (ctx) => ctx.tenant(async (tx) => {
+      const tenant = await tenantOr404(ctx, tx);
+      return {
+        templates: await listTemplates(tx, ctx.principal.tenantId),
+        footerPreview: footerPreview(tenant, ctx.deps.compose),
+        senderIdentificationConfigured: broadcastSettings(tenant).senderIdentification.trim() !== '',
+      };
+    }),
   },
   {
     method: 'POST', url: '/api/templates', auth: 'session',

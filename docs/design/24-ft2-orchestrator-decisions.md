@@ -135,3 +135,4 @@ These follow CLAUDE.md §9: consent and safety rules may only get stricter.
 - **M-2:** the excluded-address set is never trimmed. An address the owner excluded stays excluded for the life of the batch, including across remaps (§9: stricter only). Flip the test at `FT2.review-round.test.ts:102`.
 - **M-3:** fix docs 20 and 21 to match the build: refused manual add is rolled back, and `excluded_emails` is in the data model as personal data with the batch's retention. Founder told: in production, manual add is unavailable until counsel answers.
 - **Minors:** fix all of them. Paste row numbers count blank lines too, to match what the owner pasted.
+- **Counsel list (add):** the permission sentence for pasted lists now reads "האנשים ברשימה הזו הסכימו…" instead of "בקובץ הזה". Only the noun changed, but it is consent wording, so show it to counsel alongside `import_invite`.

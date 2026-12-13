@@ -146,3 +146,10 @@ These follow CLAUDE.md §9: consent and safety rules may only get stricter.
   - (b) The group's membership version goes into the broadcast digest, so a membership change after the modal was rendered returns 409 `content_changed`.
   - (c) A test send whose job has run out of retries ends as `failed` and never stays `queued`. Each of these must be shown to fail once.
 - **P2-5:** import routes get the manifest `review` annotation so the arch test covers them. Doc 20 is updated for migrations 0322–0324.
+
+## AppSec `72`: decisions
+- **M-1:** before materialising, the send job compares the group's `membership_version` with the version bound at schedule time. If they differ, the broadcast is **paused**, the event is audited (`audience_changed`), and the owner must review again. Group edits are not refused while a send is scheduled: the owner keeps control of their groups, and the send stops instead. The billing reservation is re-sized at the next schedule.
+- **M-2, L-4:** add `requireOwner` to the broadcast create, patch, acknowledge-warnings and schedule routes and to `GET /test-sends/addresses`. Add an arch test that every dashboard write route is owner-only or on an explicit allowlist.
+- **M-3:** `saveTemplate` re-runs `checkContent` before it sets `owner_saved_at`.
+- **L-5:** normalise zero-width characters and NFKC before linting.
+- **L-6:** throttle the `*.refused` audit rows to one per (tenant, code) per minute.

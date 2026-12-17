@@ -165,3 +165,30 @@ These follow CLAUDE.md §9: consent and safety rules may only get stricter.
 - **S-5:**
   - Doc 20 §4.1 and §8: remove the R4 revert, `has_body_html` and the nonexistent test file. Add 0326–0327 and the 0327 paused exception.
   - Docs 21 and 23: add the paused/resume flow and the pause-notice copy.
+
+## Gates `76` (QA) and `77` (critic): decisions. One combined fix round for Phases 2 and 3
+- **F-H, founder, 2026-12-17: there are no customers yet.** Every tenant is new, so the setup checklist applies to all tenants. Step ① also counts facts the owner already has: any active subscriber, including email sign-ups, makes step ① done. Test it with a tenant whose list came only from sign-ups.
+- **`has_body_html` (critic 77):** restore it in doc 20, moved to Phase 4 rather than removed, together with the §6.4 guard that depends on it.
+- **Copy truth:**
+  - The screen's "already received" count uses the same definition as the pause email, so the two never disagree.
+  - The lock strip says what the lock actually does. If the lock does not block edits, the strip must not claim it does. Preferred: the composer is read-only while locked.
+  - Legacy pauses are never labelled "stopped by the Swenlly team" unless an operator really did it. Show a neutral label otherwise.
+- **M-A (QA 76):**
+  - A pause for `owner_inactive` becomes resumable once the owner is active again.
+  - Resuming goes through review and continues only with the remaining materialised recipients. Consent is re-checked at claim, as it is today. No one already sent to is mailed again.
+  - The copy never advises a second send.
+- **Critic 75 minors:**
+  - m-1: the `[פרסומת]` wording must match when the label is actually added.
+  - m-2: "תוזמן או נשלח". A scheduled broadcast is described as scheduled, not as sent.
+  - m-3: the lock line shows only when the assistant is enabled.
+  - m-4: sender-line guidance also appears when an existing template is edited.
+  - m-5: a test mail's unsubscribe link must not be a fake working-looking link. It is visibly marked as a test link and does nothing harmful. Verify what it does today.
+- **Phase 3:**
+  - An expired list can be skipped. While commit is unavailable, the copy is neutral and does not blame the owner.
+  - "Resume" lands where the waiting item can be acted on:
+    - Step ① goes to the open batch.
+    - Step ④ goes to a screen that lists the pending test send with its "הגיע" button, showing the address the test was actually sent to.
+  - Step ④ shows that address, not just the owner's email.
+  - The setup read's `latestName` is `OwnerAuthoredText`. The Phase 4 assistant tool must label it as such or omit it. Note this in doc 20.
+  - **P3-M1:** the "הגדרה ידנית" button also appears on the import screens. Every screen means every screen. Add a test that walks every route.
+- **Docs:** doc 20's Phase 2 row lists 0322–0328, and its 0330 row matches what was built. Doc 21 §8.6 copy matches the build. The DOM fixtures are generated from, or checked against, real API responses.

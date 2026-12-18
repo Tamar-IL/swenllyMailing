@@ -480,7 +480,7 @@ describe('broadcast list: paused reason per row', () => {
     const { BroadcastsScreen } = await import('../src/pages/Broadcasts.tsx');
     const row = (id: string, subject: string, pausedReason: string | null) => ({
       id, subject, status: 'paused', createdAt: '2026-12-01T10:00:00Z', startedAt: null, completedAt: null, scheduledAt: null,
-      recipientCount: 3, pausedReason, lintStatus: 'pass',
+      recipientCount: 3, pausedReason, resumable: pausedReason === 'audience_changed', alreadyReceived: 0, remaining: 3, lintStatus: 'pass',
       outcomes: { materialized: 0, queued: 0, sent: 0, delivered: 0, bounced: 0, complained: 0, skipped: 0, noLongerActive: 0 },
       paced: { sent: 0, total: 3, nextWindowAt: null, estimatedCompletionAt: null },
     });
@@ -506,9 +506,9 @@ describe('broadcast list: paused reason per row', () => {
     installFetch({
       '/api/home': () => ({ json: { counters: { active: 5, pending: 0 } } }),
       '/api/broadcasts': () => ({ json: { rows: [
-        row('ידוע', { pausedReason: 'owner_inactive', resumable: true, outcomes: outcomes(1, 1, 0, 0), paced: { sent: 2, total: 5, nextWindowAt: null, estimatedCompletionAt: null } }),
-        row('ממתין', { pausedReason: 'owner_inactive', resumable: false, outcomes: outcomes(0, 0, 1, 1), paced: { sent: 0, total: 5, nextWindowAt: null, estimatedCompletionAt: null } }),
-        row('צוות', { pausedReason: 'operator' }),
+        row('ידוע', { pausedReason: 'owner_inactive', resumable: true, alreadyReceived: 2, remaining: 3, outcomes: outcomes(1, 1, 0, 0), paced: { sent: 2, total: 5, nextWindowAt: null, estimatedCompletionAt: null } }),
+        row('ממתין', { pausedReason: 'owner_inactive', resumable: false, alreadyReceived: 2, remaining: 3, outcomes: outcomes(0, 0, 1, 1), paced: { sent: 2, total: 5, nextWindowAt: null, estimatedCompletionAt: null } }),
+        row('צוות', { pausedReason: 'operator', alreadyReceived: 0, remaining: 5 }),
       ] } }),
     });
     const ui = render(<hooks.ToastProvider><hooks.AuthProvider><MemoryRouter><BroadcastsScreen /></MemoryRouter></hooks.AuthProvider></hooks.ToastProvider>);

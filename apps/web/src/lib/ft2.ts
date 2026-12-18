@@ -119,30 +119,20 @@ export const isResumablePause = (reason: string | null | undefined): boolean =>
 // `pauseView`, so the screen, the pause email and the copy cannot disagree.
 // ---------------------------------------------------------------------------------------------
 
+/** What the server sends on a broadcast row, report and review. Every field is the server's own answer. */
 export type PauseInput = {
   pausedReason?: string | null;
-  /** The server's verdict on "can continue now"; absent until the API ships it. */
-  resumable?: boolean | undefined;
-  /** The server's count with the pause email's definition; absent until the API ships it. */
-  alreadyReceived?: number | undefined;
-  remaining?: number | undefined;
-  outcomes?: { sent: number; delivered: number; bounced: number; complained: number } | undefined;
-  paced?: { sent: number; total: number } | undefined;
+  /** The server's verdict on "can continue now" (an `owner_inactive` pause is true once the owner is active again). */
+  resumable: boolean;
+  /** Handed over to the provider: sent, delivered, bounced, complained. The pause email's definition. */
+  alreadyReceived: number;
+  /** Still queued on the materialised list. */
+  remaining: number;
 };
 
 /** The reasons the server can write (the DB CHECK). Anything else is a legacy or unknown pause. */
 const KNOWN_REASONS = ['owner_inactive', 'operator', 'unrecorded', ...RESUMABLE_PAUSES] as const;
 export type PauseReason = (typeof KNOWN_REASONS)[number] | 'unknown';
-
-/**
- * "Already received" = left the building: sent, delivered, bounced, complained. It is the definition
- * the pause email uses (critic 77 P2-m4), not the report's `paced.sent` (sent + delivered only).
- */
-export function alreadyReceived(b: PauseInput): number {
-  if (typeof b.alreadyReceived === 'number') return b.alreadyReceived;
-  if (b.outcomes) return b.outcomes.sent + b.outcomes.delivered + b.outcomes.bounced + b.outcomes.complained;
-  return b.paced?.sent ?? 0;
-}
 
 export type PauseView = {
   reason: PauseReason;
@@ -159,15 +149,12 @@ export type PauseView = {
 export function pauseView(b: PauseInput): PauseView {
   const raw = b.pausedReason ?? null;
   const reason: PauseReason = (KNOWN_REASONS as readonly string[]).includes(raw ?? '') ? (raw as PauseReason) : 'unknown';
-  const received = alreadyReceived(b);
-  const remaining = typeof b.remaining === 'number' ? b.remaining : Math.max(0, (b.paced?.total ?? 0) - received);
-  const resumable = typeof b.resumable === 'boolean' ? b.resumable : isResumablePause(raw);
   return {
     reason,
     label: he.pausedBroadcast.reasons[reason] ?? he.pausedBroadcast.reasons['legacy']!,
-    resumable,
+    resumable: b.resumable,
     continuesSameList: reason === 'owner_inactive',
-    received, remaining,
+    received: b.alreadyReceived, remaining: b.remaining,
   };
 }
 
@@ -175,6 +162,6 @@ export function pauseView(b: PauseInput): PauseView {
  * Whether the assistant is switched on for this account. It is never on before Phase 4, so every
  * line that talks about the assistant is hidden until the API says otherwise (critic m-3).
  */
-export const assistantEnabled = (me: { tenant: { assistantEnabled?: boolean } }): boolean =>
-  me.tenant.assistantEnabled === true;
+export const assistantEnabled = (me: { tenant: { assistantEnabled: boolean } }): boolean =>
+  me.tenant.assistantEnabled;
 

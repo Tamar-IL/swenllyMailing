@@ -12,7 +12,7 @@ import { broadcastSummaryFixture, checkFixture, serverPauseReasons } from './hel
 
 const recorded = (name: string): unknown =>
   JSON.parse(readFileSync(fileURLToPath(new URL(`./fixtures/recorded/${name}`, import.meta.url)), 'utf8'));
-const B = '62588459-d13a-4b66-8e04-ab530fae0f40';
+const B = '5e40d401-92f2-48d0-b2fe-200cb25db77c';
 
 describe('the checker accepts what the real API answered', () => {
   it('setup (a tenant with a test send waiting), the broadcast list, report and review of a paused broadcast', () => {
@@ -20,6 +20,15 @@ describe('the checker accepts what the real API answered', () => {
     checkFixture('GET', '/api/broadcasts', recorded('broadcasts-list-paused.json'));
     checkFixture('GET', `/api/broadcasts/${B}`, recorded('broadcast-report-paused.json'));
     checkFixture('GET', `/api/broadcasts/${B}/review`, recorded('broadcast-review-paused.json'));
+  });
+
+  it('the real /api/auth/me carries assistantEnabled (always false before Phase 4), and the recorded rows carry the server\'s pause fields', () => {
+    const me = recorded('me.json') as { tenant: { assistantEnabled: unknown } };
+    assert.equal(me.tenant.assistantEnabled, false);
+    const review = recorded('broadcast-review-paused.json') as Record<string, unknown>;
+    assert.equal(review['resumable'], true);
+    assert.equal(typeof review['alreadyReceived'], 'number');
+    assert.equal(typeof review['remaining'], 'number');
   });
 
   it('the recorded pause is one the writer can write, and the writer list is read from the migration', () => {
@@ -41,7 +50,7 @@ describe('the checker refuses what the server cannot send', () => {
   it('a paused broadcast with no reason, and a reason on a broadcast that is not paused', () => {
     refuses(() => checkFixture('GET', `/api/broadcasts/${B}`, broadcastSummaryFixture({ id: B, status: 'paused', pausedReason: null })), /status paused with no reason/);
     refuses(() => checkFixture('GET', `/api/broadcasts/${B}`, broadcastSummaryFixture({ id: B, status: 'draft', pausedReason: 'operator' })), /not paused/);
-    refuses(() => checkFixture('GET', `/api/broadcasts/${B}/review`, { id: B, status: 'paused' }), /always carries its reason/);
+    refuses(() => checkFixture('GET', `/api/broadcasts/${B}/review`, { id: B, status: 'paused', resumable: true, alreadyReceived: 0, remaining: 0 }), /always carries its reason/);
   });
   it('an invented key, a wrong type and an unknown status', () => {
     refuses(() => checkFixture('GET', '/api/broadcasts', { rows: [broadcastSummaryFixture({ nonsense: 1 })] }), /does not send this key/);

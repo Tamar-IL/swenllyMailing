@@ -39,7 +39,7 @@ function body(rows: Partial<Record<Step, Row>>, extra: Record<string, unknown> =
   });
   const completedCount = steps.filter((s) => s.status === 'done' || s.status === 'skipped').length;
   const next = steps.find((s) => s.status !== 'done' && s.status !== 'skipped');
-  return { setup: { steps, total: 4, completedCount, complete: completedCount === 4, nextStep: next?.step ?? null, ...extra } };
+  return { setup: { steps, total: 4, completedCount, complete: completedCount === 4, nextStep: next?.step ?? null, commitAvailable: true, ...extra } };
 }
 
 const SignedIn = ({ children }: { children: React.ReactNode }) =>

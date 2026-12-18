@@ -41,15 +41,15 @@ export type SetupStepState = {
    * test_email: the unconfirmed test send (queued or sent) and the address it REALLY went to, and
    * the address of the latest confirmed one (never assumed to be the owner's login).
    */
-  activeSubscribers?: number | null;
-  openBatchId?: string | null;
-  pendingTest?: { id: string; status: 'queued' | 'sent'; sentTo: string | null } | null;
-  confirmedTo?: string | null;
+  activeSubscribers: number | null;
+  openBatchId: string | null;
+  pendingTest: { id: string; status: 'queued' | 'sent'; sentTo: string | null } | null;
+  confirmedTo: string | null;
 };
 export type SetupState = {
   steps: SetupStepState[]; total: number; completedCount: number; complete: boolean; nextStep: SetupStep | null;
   /** False while import commit is off (flag, trial, billing, capacity): the copy about a held list must not blame the owner. Absent = true. */
-  commitAvailable?: boolean;
+  commitAvailable: boolean;
 };
 
 /** Where a row sends the owner. Every in-progress row lands on the screen that shows the waiting item. */

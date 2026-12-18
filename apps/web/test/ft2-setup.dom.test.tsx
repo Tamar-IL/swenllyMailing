@@ -36,7 +36,7 @@ function body(rows: Partial<Record<Step, Row>>, extra: { commitAvailable?: boole
   });
   const completedCount = steps.filter((s) => s.status === 'done' || s.status === 'skipped').length;
   const next = steps.find((s) => s.status !== 'done' && s.status !== 'skipped');
-  return { setup: { steps, total: 4, completedCount, complete: completedCount === 4, nextStep: next?.step ?? null, ...extra } };
+  return { setup: { steps, total: 4, completedCount, complete: completedCount === 4, nextStep: next?.step ?? null, commitAvailable: true, ...extra } };
 }
 
 /** `useMe` throws until `/api/auth/me` has answered; render nothing until then (the real app does the same). */

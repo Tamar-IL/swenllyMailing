@@ -25,7 +25,7 @@ const group = (over: Partial<GroupView> = {}): GroupView => ({
   createdAt: '2026-12-01T10:00:00Z', archivedAt: null, members: 84, active: 80, pending: 4, ...over,
 });
 const review = (over: Partial<BroadcastReview> = {}, aud: Partial<BroadcastReview['audience']> = {}): BroadcastReview => ({
-  id: B, status: 'draft', contentVersion: 3, contentDigest: 'd1', subject: '[פרסומת] מבצע', bodyText: 'גוף ההודעה', bodyHtml: null,
+  id: B, status: 'draft', pausedReason: null, resumable: false, alreadyReceived: 0, remaining: 0, contentVersion: 3, contentDigest: 'd1', subject: '[פרסומת] מבצע', bodyText: 'גוף ההודעה', bodyHtml: null,
   sendLockedAt: null, fromTemplateId: null,
   audience: { kind: 'group', groupId: G1, groupName: 'לקוחות', groupArchived: false, choiceRequired: true, sendable: 80, excluded: { pending: 4, unsubscribed: 0, bounced: 0, suppressed: 0, test: 0 }, ...aud },
   ...over,
@@ -383,17 +383,16 @@ describe('composer: audience and the review-bound send', () => {
 
 describe('composer: a paused broadcast is reviewed again and sent', () => {
   type Pause = { reason: string; resumable?: boolean; sent?: number; delivered?: number; bounced?: number; complained?: number; total?: number };
+  // What the server computes (domain/dashboard/broadcasts.ts): the audience reasons are resumable; owner_inactive only once the owner is active.
+  const received = (p: Pause) => (p.sent ?? 0) + (p.delivered ?? 0) + (p.bounced ?? 0) + (p.complained ?? 0);
+  const remaining = (p: Pause) => (p.total ?? 120) - received(p);
+  const serverResumable = (p: Pause) => p.resumable ?? ['audience_changed', 'audience_empty', 'audience_group_unusable', 'audience_unchosen'].includes(p.reason);
   const pausedFetch = (p: Pause) => installFetch({
     '/api/home': () => ({ json: { counters: { active: 128, pending: 6 } } }),
     '/api/settings': () => ({ json: { settings: { commercialLabel: true, senderIdentityLine: 'חנות · o@example.com', unsubscribeIntro: '' }, unsubscribeCore: '' } }),
     '/api/files': () => ({ json: { files: [] } }),
     '/api/groups': () => ({ json: { groups: [group()] } }),
-    [`/api/broadcasts/${B}/review`]: () => ({ json: review({ status: 'paused', pausedReason: p.reason, ...(p.resumable === undefined ? {} : { resumable: p.resumable }) }) }),
-    [`/api/broadcasts/${B}`]: () => ({ json: broadcastSummaryFixture({
-      id: B, status: 'paused', pausedReason: p.reason, ...(p.resumable === undefined ? {} : { resumable: p.resumable }),
-      outcomes: { materialized: p.total ?? 120, queued: 0, sent: p.sent ?? 0, delivered: p.delivered ?? 0, bounced: p.bounced ?? 0, complained: p.complained ?? 0, skipped: 0, noLongerActive: 0 },
-      paced: { sent: (p.sent ?? 0) + (p.delivered ?? 0), total: p.total ?? 120, nextWindowAt: null, estimatedCompletionAt: null },
-    }) }),
+    [`/api/broadcasts/${B}/review`]: () => ({ json: review({ status: 'paused', pausedReason: p.reason, resumable: serverResumable(p), alreadyReceived: received(p), remaining: remaining(p) }) }),
     [`PATCH /api/broadcasts/${B}`]: () => ({ json: { id: B, status: 'paused' } }),
     [`POST /api/broadcasts/${B}/lint`]: () => ({ json: { findings: [], blocking: [], warnings: [], status: 'pass', sendable: true, labelling: {} } }),
   });
@@ -572,6 +571,33 @@ describe('composer: save is single-flight, the lock is visible, a deleted group 
     assert.equal(calls(log, 'DELETE', `/api/broadcasts/${B}/send-lock`).length, 1);
     // and after the unlock the owner can edit again
     assert.equal((ui.getByLabelText(he.composer.body) as HTMLTextAreaElement).readOnly, false);
+  });
+
+  it('a locked draft is never PATCHed: no autosave, not even a no-op one', async () => {
+    const log = base({
+      [`/api/broadcasts/${B}/review`]: () => ({ json: review({ sendLockedAt: '2026-12-13T10:00:00Z' }, { kind: null, groupId: null, groupName: null, choiceRequired: false }) }),
+      [`PATCH /api/broadcasts/${B}`]: () => ({ status: 409, json: { error: 'broadcast_locked', message: 'x' } }),
+    });
+    const ui = mount(`/broadcasts/new?draft=${B}`);
+    await ui.findByText(he.composerFt2.locked);
+    fireEvent.click(ui.getByRole('button', { name: he.composer.runLint }));
+    await wait(1300);
+    assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).length, 0);
+  });
+
+  it('a 409 broadcast_locked on save (locked elsewhere) is quiet: the lock strip appears, no error', async () => {
+    const log = base({
+      'POST /api/broadcasts': () => ({ json: { id: B, subject: 'x', bodyText: 'y', status: 'draft' } }),
+      [`PATCH /api/broadcasts/${B}`]: () => ({ status: 409, json: { error: 'broadcast_locked', message: 'x' } }),
+    });
+    const ui = mount();
+    fireEvent.change(await ui.findByLabelText(he.composer.subject), { target: { value: 'נושא' } });
+    fireEvent.change(ui.getByLabelText(he.composer.body), { target: { value: 'תוכן' } });
+    await waitFor(() => assert.equal(calls(log, 'POST', '/api/broadcasts').length, 1), { timeout: 3000 });
+    fireEvent.change(ui.getByLabelText(he.composer.body), { target: { value: 'תוכן שונה' } });
+    await ui.findByText(he.composerFt2.locked, {}, { timeout: 4000 });
+    assert.equal(ui.queryByText(he.composer.draftSaveFailed) === null, true);
+    assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).length, 1);
   });
 
   it('S-3: a draft whose group was deleted shows groupGone, needs a choice even with no groups left, and send is disabled', async () => {

@@ -148,7 +148,7 @@ export type Me = {
     id: string; slug: string; displayName: string; ownerEmail: string;
     consentMode: 'double_opt_in' | 'single_opt_in';
     /** Absent (false) until Phase 4: nothing that mentions the assistant is shown without it. */
-    assistantEnabled?: boolean;
+    assistantEnabled: boolean;
   };
   addresses: { subscribe: string; bare: string };
   csrfToken: string;
@@ -291,14 +291,12 @@ export type BroadcastSummary = {
   /** Why a `paused` broadcast was paused at send time; null/absent otherwise. */
   pausedReason?: string | null;
   /**
-   * Phase 2 fix round (doc 24 M-A): the server's own answer to "can the owner continue this pause
-   * now" (an `owner_inactive` pause becomes true once the owner is active again), and the two
-   * counts it computes with the pause email's definition. All optional until the API ships them;
-   * `lib/ft2.ts` (`pauseView`) is the only reader and falls back to what it can derive.
+   * The server's own answer to "can the owner continue this pause now" and the two counts, with the
+   * pause email's definition. `lib/ft2.ts` (`pauseView`) is the only reader; nothing is derived here.
    */
-  resumable?: boolean;
-  alreadyReceived?: number;
-  remaining?: number;
+  resumable: boolean;
+  alreadyReceived: number;
+  remaining: number;
   lintStatus: 'unchecked' | 'warn' | 'pass';
   outcomes: {
     materialized: number; queued: number; sent: number; delivered: number;
@@ -871,7 +869,7 @@ export type TestSendView = {
   id: string; sourceKind: TestSource; status: TestSendStatus; requestedAt: string;
   sentAt: string | null; failedAt: string | null; failureCode: string | null; confirmedAt: string | null;
   /** The address it really went to (null until sent). */
-  sentTo?: string | null;
+  sentTo: string | null;
 };
 export type TestAddress = { id: string | null; email: string; kind: 'login' | 'verified' };
 export type TestAddresses = {
@@ -891,7 +889,9 @@ export type BroadcastReview = {
   /** Why a `paused` broadcast was paused at send time; absent otherwise. */
   pausedReason?: string | null;
   /** See `BroadcastSummary.resumable`. */
-  resumable?: boolean;
+  resumable: boolean;
+  alreadyReceived: number;
+  remaining: number;
   subject: string;
   bodyText: string;
   bodyHtml: string | null;

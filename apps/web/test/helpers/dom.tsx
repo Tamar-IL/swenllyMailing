@@ -20,7 +20,7 @@ export const he = await import('../../src/i18n/he.ts');
 
 export const me = {
   user: { id: 'u1', email: 'o@example.com', displayName: 'בעלים' },
-  tenant: { id: 't1', slug: 'shop', displayName: 'חנות', ownerEmail: 'o@example.com', consentMode: 'double_opt_in' },
+  tenant: { id: 't1', slug: 'shop', displayName: 'חנות', ownerEmail: 'o@example.com', consentMode: 'double_opt_in', assistantEnabled: false },
   addresses: { subscribe: 's@x', bare: 'b@x' }, csrfToken: 'csrf',
 };
 

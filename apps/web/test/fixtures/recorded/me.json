@@ -1,0 +1,20 @@
+{
+    "user": {
+        "id": "0bcc680c-39c8-4402-b93b-aceeb893c048",
+        "email": "owner@example.com",
+        "displayName": "ישראל כהן"
+    },
+    "tenant": {
+        "id": "4dd81803-de75-46be-bc8f-6e8e68483ab3",
+        "slug": "shop",
+        "displayName": "ישראל כהן",
+        "ownerEmail": "owner@example.com",
+        "consentMode": "double_opt_in",
+        "assistantEnabled": false
+    },
+    "addresses": {
+        "subscribe": "cust-shop+subscribe@mg.swenlly.com",
+        "bare": "cust-shop@mg.swenlly.com"
+    },
+    "csrfToken": "CyVPGiy2p4uzYYL1iOt969TsYN1GJKz-ua9EAGc_ZsQ"
+}

@@ -210,7 +210,7 @@ export function SetupChecklist() {
         {setup.steps.map((s, i) => (
           <StepRow
             key={s.step} s={s} index={i} current={setup.nextStep === s.step}
-            busy={busyStep === s.step} commitAvailable={setup.commitAvailable !== false} onSkip={(skipped) => void onSkip(s.step, skipped)}
+            busy={busyStep === s.step} commitAvailable={setup.commitAvailable} onSkip={(skipped) => void onSkip(s.step, skipped)}
           />
         ))}
       </ol>

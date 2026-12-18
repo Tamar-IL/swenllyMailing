@@ -1,16 +1,50 @@
 {
     "rows": [
         {
-            "id": "62588459-d13a-4b66-8e04-ab530fae0f40",
-            "subject": "[פרסומת] בדיקה",
+            "id": "5f40eae3-a2c5-4dc2-88c5-e4b080e6c820",
+            "subject": "[פרסומת] נעול",
+            "status": "draft",
+            "createdAt": "2026-12-18T00:21:57.182Z",
+            "startedAt": null,
+            "completedAt": null,
+            "scheduledAt": null,
+            "recipientCount": 0,
+            "lintStatus": "unchecked",
+            "pausedReason": null,
+            "resumable": false,
+            "alreadyReceived": 0,
+            "remaining": 0,
+            "outcomes": {
+                "materialized": 0,
+                "queued": 0,
+                "sent": 0,
+                "delivered": 0,
+                "bounced": 0,
+                "complained": 0,
+                "skipped": 0,
+                "noLongerActive": 0
+            },
+            "paced": {
+                "sent": 0,
+                "total": 0,
+                "nextWindowAt": null,
+                "estimatedCompletionAt": null
+            }
+        },
+        {
+            "id": "5e40d401-92f2-48d0-b2fe-200cb25db77c",
+            "subject": "[פרסומת] השהיה",
             "status": "paused",
-            "createdAt": "2026-12-18T00:09:26.648Z",
-            "startedAt": "2026-12-18T00:09:37.169Z",
+            "createdAt": "2026-12-18T00:21:57.163Z",
+            "startedAt": "2026-12-18T00:21:57.200Z",
             "completedAt": null,
             "scheduledAt": null,
             "recipientCount": 0,
             "lintStatus": "pass",
             "pausedReason": "owner_inactive",
+            "resumable": true,
+            "alreadyReceived": 0,
+            "remaining": 0,
             "outcomes": {
                 "materialized": 0,
                 "queued": 0,

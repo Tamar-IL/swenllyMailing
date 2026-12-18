@@ -69,12 +69,12 @@ const setupStep = obj({
   savedCount: nullable(num), confirmedCount: nullable(num), latestName: nullable(str),
   activeSubscribers: nullable(num), openBatchId: nullable(str), confirmedTo: nullable(str),
   pendingTest: nullable(obj({ id: str, status: oneOf(['queued', 'sent']), sentTo: nullable(str) }, ['id', 'status', 'sentTo'])),
-}, ['step', 'status', 'count', 'readyExpiresAt', 'expiredAt', 'savedCount', 'confirmedCount', 'latestName']);
+}, ['step', 'status', 'count', 'readyExpiresAt', 'expiredAt', 'savedCount', 'confirmedCount', 'latestName', 'activeSubscribers', 'openBatchId', 'pendingTest', 'confirmedTo']);
 
 const setupBody: Check = (v, at) => {
   obj({
     steps: arr(setupStep), total: num, completedCount: num, complete: bool, nextStep: nullable(oneOf(SETUP_STEPS)), commitAvailable: bool,
-  }, ['steps', 'total', 'completedCount', 'complete', 'nextStep'])(v, at);
+  }, ['steps', 'total', 'completedCount', 'complete', 'nextStep', 'commitAvailable'])(v, at);
   // The server derives these three from the rows (state.ts `deriveSetupState`): a fixture must agree.
   const s = v as { steps: { step: string; status: string }[]; completedCount: number; complete: boolean; nextStep: string | null; total: number };
   const finished = s.steps.filter((x) => x.status === 'done' || x.status === 'skipped');
@@ -111,20 +111,24 @@ const summaryFields: Record<string, Check> = {
 const loose: Check = () => undefined;
 
 const broadcastSummary: Check = (v, at) => {
-  obj(summaryFields, ['id', 'status'])(v, at);
+  obj(summaryFields, ['id', 'status', 'resumable', 'alreadyReceived', 'remaining'])(v, at);
   pausedRule(at, v as Record<string, unknown>);
 };
 const broadcastReport: Check = (v, at) => {
   if (typeof v !== 'object' || v === null) return fail(at, 'expected an object');
   const o = v as Record<string, unknown>;
   const summary = Object.fromEntries(Object.entries(o).filter(([k]) => k in summaryFields));
-  obj(summaryFields, ['id', 'status'])(summary, at);
+  obj(summaryFields, ['id', 'status', 'resumable', 'alreadyReceived', 'remaining'])(summary, at);
   pausedRule(at, o);
 };
 const broadcastReview: Check = (v, at) => {
   if (typeof v !== 'object' || v === null) return fail(at, 'expected an object');
   const o = v as Record<string, unknown>;
   oneOf(BROADCAST_STATUS)(o['status'], `${at}.status`);
+  for (const [k, c] of [['resumable', bool], ['alreadyReceived', num], ['remaining', num]] as const) {
+    if (!(k in o)) fail(`${at}.${k}`, 'missing: the server sends it on every review');
+    c(o[k], `${at}.${k}`);
+  }
   pausedRule(at, o);
 };
 void loose;
@@ -151,7 +155,7 @@ export function checkFixture(method: string, path: string, json: unknown): void 
 export function broadcastSummaryFixture(over: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id: 'b1', subject: 'נושא', status: 'draft', createdAt: '2026-12-01T10:00:00Z', startedAt: null, completedAt: null,
-    scheduledAt: null, recipientCount: 0, pausedReason: null, lintStatus: 'pass',
+    scheduledAt: null, recipientCount: 0, pausedReason: null, resumable: false, alreadyReceived: 0, remaining: 0, lintStatus: 'pass',
     outcomes: { materialized: 0, queued: 0, sent: 0, delivered: 0, bounced: 0, complained: 0, skipped: 0, noLongerActive: 0 },
     paced: { sent: 0, total: 0, nextWindowAt: null, estimatedCompletionAt: null },
     ...over,

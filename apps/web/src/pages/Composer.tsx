@@ -49,7 +49,7 @@ import * as he from '../i18n/he.ts';
 import { formatBytes, formatNumber } from '../lib/format.ts';
 import {
   api,
-  type AudienceChoice, type BroadcastReview, type BroadcastSummary, type DraftBroadcast, type FileDetail, type FileSummary,
+  type AudienceChoice, type BroadcastReview, type DraftBroadcast, type FileDetail, type FileSummary,
   type GroupView, type HomeData, type LintOutcome, type ScheduleOutcome, type SettingsView,
 } from '../lib/api.ts';
 import {
@@ -158,19 +158,6 @@ export function buildComposerFileBlock(file: {
 /** Refusal reasons the SEND GATE can hand back — `compose.ts`'s closed set, restated for the UI. */
 const REFUSAL_TEXT: Record<string, string> = he.composer.scheduleRefusal;
 
-/**
- * A paused broadcast, read through `pauseView`: the review says why and whether it can go on, the
- * report says how many have it. If the report cannot be read the count stays unknown (`null`) and
- * the screen says nothing about it rather than guessing "nothing was sent".
- */
-async function readPause(review: BroadcastReview): Promise<{ pause: PauseView; countKnown: boolean }> {
-  const base = { pausedReason: review.pausedReason ?? null, resumable: review.resumable };
-  try {
-    const summary = await api<BroadcastSummary>(`/api/broadcasts/${review.id}`);
-    return { pause: pauseView({ ...summary, ...base, resumable: review.resumable ?? summary.resumable }), countKnown: true };
-  } catch { return { pause: pauseView(base), countKnown: false }; }
-}
-
 export function ComposerScreen() {
   const me = useMe();
   const navigate = useNavigate();
@@ -204,6 +191,8 @@ export function ComposerScreen() {
   // While the draft is locked the composer is read-only: no text edit, no audience change, no new
   // file block. The only way out is "ביטול נעילה" (doc 24, gate 77 m-3 / P2-m3).
   const locked = lockedAt !== null;
+  const lockedRef = useRef(false);
+  lockedRef.current = locked;
   const [unlocking, setUnlocking] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [serverLint, setServerLint] = useState<LintOutcome | null>(null);
@@ -251,6 +240,8 @@ export function ComposerScreen() {
       ? { audienceKind: choice.kind, audienceGroupId: choice.kind === 'group' ? choice.groupId : null }
       : {};
     const key = keyOf(choice, reopenedPaused);
+    // A locked draft refuses every PATCH (409 broadcast_locked), a no-op autosave included: never send one.
+    if (lockedRef.current) { setSaveState('saved'); return 'unchanged'; }
     if (idRef.current && key === lastSavedRef.current) { setSaveState('saved'); return 'unchanged'; }
     // A paused broadcast accepts only its audience (the text was reviewed and stays as it was).
     if (reopenedPaused && idRef.current && Object.keys(audiencePart).length === 0) { setSaveState('saved'); return null; }
@@ -269,6 +260,8 @@ export function ComposerScreen() {
       setSaveState('saved');
       return draft;
     } catch (err) {
+      // Locked in the meantime (the send modal, or another tab): not an error. Show the lock strip.
+      if (codeOf(err) === 'broadcast_locked') { setLockedAt((prev) => prev ?? new Date().toISOString()); setSaveState('idle'); return null; }
       setSaveState('error');
       if (codeOf(err) === 'owner_only') toast(he.sendModal.ownerOnly);
       return null;
@@ -332,8 +325,8 @@ export function ComposerScreen() {
       try {
         const review = await api<BroadcastReview>(`/api/broadcasts/${draftParam}/review`);
         if (review.status !== 'draft' && review.status !== 'paused') { setOpenFailed(true); return; }
-        const read = review.status === 'paused' ? await readPause(review) : null;
-        setPause(read?.pause ?? null);
+        // The review carries everything the pause needs: reason, `resumable`, `alreadyReceived`, `remaining`.
+        setPause(review.status === 'paused' ? pauseView(review) : null);
         setLockedAt(review.sendLockedAt);
         idRef.current = review.id;
         setBroadcastId(review.id);
@@ -346,7 +339,7 @@ export function ComposerScreen() {
         setBody(review.bodyText);
         setAudience(openAudience);
         setServerGroupGone(review.audience.groupGone === true);
-        setSentCount(read?.countKnown ? read.pause.received : null);
+        setSentCount(review.status === 'paused' ? review.alreadyReceived : null);
         void runServerLint(review.id);
       } catch { setOpenFailed(true); }
     })();

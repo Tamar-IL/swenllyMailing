@@ -3,8 +3,9 @@
  *
  * Scans every string that would go in the request, except by CLOSED JSON path the ones that are provider-opaque or ours:
  * `encrypted_content`, item `id` / `call_id`, `prompt_cache_key`, `safety_identifier`. Unknown item types are scanned whole.
- * A hit blocks THIS request only (the caller records the turn as `egress_blocked`); it holds no state, so it can never leave
- * a conversation permanently blocked (coordinator decision 4).
+ * A hit blocks THIS request only (the caller records the turn as `egress_blocked`); the guard itself holds no state. Because every
+ * request replays the stored history, a hit on stored content would repeat on every later request: the loop therefore archives that
+ * conversation when it happens (loop.ts `finish(..., restart)`, review 82 M-4), and what is stored is scanned before it is written.
  */
 import { detectPii, redactUntilClean } from './piiDetect.ts';
 import type { PiiKind, PiiSpan } from './piiDetect.ts';
@@ -66,6 +67,14 @@ function idRuleFor(item: Record<string, unknown>, key: string, issued: ReadonlyS
   return null;
 }
 
+/**
+ * Audit paths (L-4): where a hit is, never what it is. An object key inside a model's JSON, or an unknown item's key, is model-controlled
+ * and `audit_log.detail` would persist it, so a path names only a position: `[i]` for an array element, `.#n` for the n-th key of an
+ * object. The few keys of OUR OWN request envelope (`PATH_KEYS`) keep their names so a path still reads (`input[3].content[0].text`).
+ */
+const PATH_KEYS = new Set(['input', 'tools', 'type', 'role', 'content', 'text', 'output', 'arguments', 'summary', 'name', 'description', 'parameters', 'properties', 'item']);
+const seg = (k: string, n: number): string => (PATH_KEYS.has(k) ? `.${k}` : `.#${n}`);
+
 /** Inside a tool's parsed JSON: EVERY string is scanned (no key exemptions at all) except a server id under `rule`. */
 function walkJson(v: unknown, path: string, out: EgressHit[], rule: IdRule, key: string): void {
   if (typeof v === 'string') {
@@ -76,11 +85,11 @@ function walkJson(v: unknown, path: string, out: EgressHit[], rule: IdRule, key:
   }
   if (Array.isArray(v)) { v.forEach((x, i) => walkJson(x, `${path}[${i}]`, out, rule, key)); return; }
   if (v && typeof v === 'object') {
-    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    Object.entries(v as Record<string, unknown>).forEach(([k, x], n) => {
       const kh = keyHits(k);
-      if (kh.length) out.push({ kind: kh[0]!.kind, path: `${path}.<key>` });   // a contact detail used as a JSON key
-      walkJson(x, `${path}.${kh.length ? '<key>' : k}`, out, rule, k);
-    }
+      if (kh.length) out.push({ kind: kh[0]!.kind, path: `${path}.#${n}` });   // a contact detail used as a JSON key
+      walkJson(x, `${path}.#${n}`, out, rule, k);
+    });
   }
 }
 
@@ -93,17 +102,40 @@ function walk(v: unknown, path: string, out: EgressHit[], issued: ReadonlySet<st
   if (Array.isArray(v)) { v.forEach((x, i) => walk(x, `${path}[${i}]`, out, issued)); return; }
   if (v && typeof v === 'object') {
     const o = v as Record<string, unknown>;
-    for (const [k, x] of Object.entries(o)) {
-      if (SKIP_KEYS.has(k) && typeof x === 'string') continue;
-      if (LABEL_KEYS.has(k) && typeof x === 'string' && isLabel(x)) continue;
+    Object.entries(o).forEach(([k, x], n) => {
+      if (SKIP_KEYS.has(k) && typeof x === 'string') return;
+      if (LABEL_KEYS.has(k) && typeof x === 'string' && isLabel(x)) return;
       const kh = keyHits(k);
-      if (kh.length) out.push({ kind: kh[0]!.kind, path: `${path}.<key>` });
+      const here = `${path}${seg(k, n)}`;
+      if (kh.length) out.push({ kind: kh[0]!.kind, path: here });
       const rule = typeof x === 'string' ? idRuleFor(o, k, issued) : null;
       const parsed = rule ? parseJson(x as string) : undefined;
-      if (rule && parsed !== null && typeof parsed === 'object') { walkJson(parsed, `${path}.${k}`, out, rule, ''); continue; }
-      walk(x, `${path}.${kh.length ? '<key>' : k}`, out, issued);
-    }
+      if (rule && parsed !== null && typeof parsed === 'object') { walkJson(parsed, here, out, rule, ''); return; }
+      walk(x, here, out, issued);
+    });
   }
+}
+
+/**
+ * What a tool result would carry to the model, judged by the SAME rule as the request tripwire (M-3): the JSON the loop will store as a
+ * `function_call_output`, every string and key scanned, a server UUID exempt only under a closed id key. A tool result is the one place
+ * model-visible text is produced by our own code, so a tool that forgot to tokenise a field is caught here, before the model or the
+ * history sees it. Not an object (a bare string or number) is scanned whole.
+ */
+export function toolOutputHits(llm: unknown): EgressHit[] {
+  const out: EgressHit[] = [];
+  const text = JSON.stringify(llm) ?? '';
+  const parsed = parseJson(text);
+  if (parsed !== null && typeof parsed === 'object') walkJson(parsed, 'output', out, isServerIdShape, '');
+  else walk(text, 'output', out, new Set());
+  return out;
+}
+
+/** One history item (a context row) before it is stored: the request walk applied to that item alone. */
+export function itemHits(item: unknown): EgressHit[] {
+  const out: EgressHit[] = [];
+  walk(item, 'item', out, new Set());
+  return out;
 }
 
 /** Hits found in the request; the paths name where, never the matched text. */

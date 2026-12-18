@@ -40,6 +40,8 @@ export type FixtureIds = {
   ownerPhone: string; ownerEmail: string;
   /** Contact-shaped values a MODEL might invent or paste into a tool argument. */
   inventedPhone: string; inventedEmail: string;
+  /** The seeded IMPORT-VALUE group's name (a recipient value the assistant cannot see): creating a group with it must not reveal it exists (82 L-1). */
+  importGroupName: string;
 };
 
 export type FixtureRow = { cls: InputClass; args: (ids: FixtureIds) => unknown };
@@ -135,6 +137,7 @@ export const TOOL_FIXTURES: Readonly<Record<ToolName, readonly FixtureRow[]>> = 
     row('boundary', () => ({ name: 'ארוך'.repeat(20) })),
     row('contact_in_arg', (i) => ({ name: `קבוצה ${i.inventedPhone}` })),
     row('contact_in_arg', (i) => ({ name: i.inventedEmail })),
+    row('boundary', (i) => ({ name: i.importGroupName })),         // collides with a group the assistant cannot see: answered like any invalid name (82 L-1)
     row('extra_key', () => ({ name: 'ב', status: 'scheduled' })),
     row('invalid_shape', () => ({ name: 5 })),
   ],

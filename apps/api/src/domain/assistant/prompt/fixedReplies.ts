@@ -102,3 +102,10 @@ export const BIG_ACTION_REDIRECTS: Readonly<Record<BigActionKey, { readonly text
     card: 'handoff_settings',
   },
 };
+
+/**
+ * App-rendered, never quoted to the model. [new copy] Shown on the turn the egress tripwire blocked when the offending text was already
+ * in the stored history (review 82 M-4): that conversation is archived and the next message opens a new one. It reuses the closed code
+ * `egress_blocked` (doc 21 section 11.2 "could not display the answer"); Phase 5 owns the final wording and the UI affordance.
+ */
+export const CONVERSATION_RESTARTED_REPLY = 'לא הצלחנו להציג את התשובה, ולכן נפתחה שיחה חדשה. אפשר להמשיך לכתוב כאן.';

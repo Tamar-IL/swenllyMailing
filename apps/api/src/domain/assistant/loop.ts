@@ -20,9 +20,11 @@ import { danglingCallIds, INTERRUPTED_OUTPUT, rebuildInput } from './history.ts'
 import type { MessageRow } from './history.ts';
 import { ASSISTANT_TOOLS } from './prompt/index.ts';
 import { runTool } from './tools/registry.ts';
+import type { ToolRun } from './tools/registry.ts';
 import type { ToolEnv } from './tools/registry.ts';
 import { auditAssistant } from './auditAssistant.ts';
-import { issuedIds, scrubItem } from './egressGuard.ts';
+import { issuedIds, scrubItem, toolOutputHits } from './egressGuard.ts';
+import { CONVERSATION_RESTARTED_REPLY } from './prompt/index.ts';
 
 export type LoopConfig = { enabled: boolean; platformDailyBudgetMicros: number; maxLlmCalls: number; cancelPollMs: number };
 export type LoopDeps = { db: Db; clock: Clock; gateway: Gateway; cfg: LoopConfig; env: ToolEnv; log?: (line: Record<string, string | number | boolean>) => void };
@@ -108,7 +110,12 @@ async function runTurnUnsafe(deps: LoopDeps, ids: { tenantId: string; conversati
     return 'ok';
   };
 
-  const finish = async (code: AssistantErrorCode | null): Promise<AssistantErrorCode | 'completed'> => {
+  /**
+   * `restart` (review 82 M-4): the tripwire fired on content that is ALREADY persisted (every request replays the history), so the
+   * conversation can never send another request. It is archived in the same transaction that ends the turn, and the owner is told, by a
+   * fixed notice on this turn, that a new conversation started; their next message opens a clean one.
+   */
+  const finish = async (code: AssistantErrorCode | null, restart = false): Promise<AssistantErrorCode | 'completed'> => {
     const status = code === null ? 'completed' : code === 'cancelled' ? 'cancelled' : 'failed';
     await A(async (tx) => {
       const lock = await tx.query(`SELECT 1 FROM assistant_conversations WHERE id = $1 FOR UPDATE`, [conversationId]);
@@ -119,6 +126,10 @@ async function runTurnUnsafe(deps: LoopDeps, ids: { tenantId: string; conversati
       const rows = (await tx.query<MessageRow>(`SELECT seq, role::text AS role, content FROM assistant_messages WHERE conversation_id = $1 ORDER BY seq`, [conversationId])).rows;
       for (const id of danglingCallIds(rows)) await addMessage(tx, clock, tenantId, conversationId, 'tool_result', { call_id: id, output: INTERRUPTED_OUTPUT });
       if (code) await addEvent(tx, clock, tenantId, turnId, { kind: 'error', code });
+      if (restart) {
+        await addMessage(tx, clock, tenantId, conversationId, 'notice', { reply: CONVERSATION_RESTARTED_REPLY, turn_id: turnId });
+        await tx.query(`UPDATE assistant_conversations SET status = 'archived' WHERE id = $1`, [conversationId]);
+      }
       const fx = await tx.query<{ effect: string; ref_id: string | null }>(`SELECT effect::text AS effect, ref_id FROM assistant_turn_events WHERE turn_id = $1 AND kind = 'effect' ORDER BY seq`, [turnId]);
       if (fx.rows.length) await addMessage(tx, clock, tenantId, conversationId, 'notice', { turn_id: turnId, effects: fx.rows.map((e) => ({ effect: e.effect, ref_id: e.ref_id })) });
       await tx.query(`UPDATE assistant_conversations SET last_active_at = $2 WHERE id = $1`, [conversationId, clock.now()]);
@@ -155,7 +166,7 @@ async function runTurnUnsafe(deps: LoopDeps, ids: { tenantId: string; conversati
         if (why() === 'lost') return 'internal';
         const code: AssistantErrorCode = why() as AssistantErrorCode | null ?? (err instanceof AssistantError ? err.code : 'internal');
         deps.log?.({ event: 'assistant.call_failed', code });
-        return await finish(code);
+        return await finish(code, code === 'egress_blocked');
       }
 
       // Doc 20 section 6.6 table: a `refusal` content item, or a response that did not complete, ends the turn as `refused` and its
@@ -180,7 +191,12 @@ async function runTurnUnsafe(deps: LoopDeps, ids: { tenantId: string; conversati
           let output: string; let cards: { kind: string; id: string | null }[] = []; let effects: { effect: string; refId: string }[] = [];
           let verdict: 'ok' | 'rejected' | 'other' = 'other';
           try {
-            const r = await runInSavepoint(tx, () => runTool({ tx, tenantId, env: deps.env }, c.name, c.arguments), (x) => x.ok);
+            // Backstop on top of `runTool`'s own result walk: what is about to be stored as the tool_result is scanned once more, and a
+            // hit rolls the tool's writes back like any rejected result (review 82 M-4).
+            const r = await runInSavepoint(tx, async (): Promise<ToolRun> => {
+              const x = await runTool({ tx, tenantId, env: deps.env }, c.name, c.arguments);
+              return x.ok && toolOutputHits(x.outcome.llm).length > 0 ? { ok: false, code: 'result_rejected' } : x;
+            }, (x) => x.ok);
             if (r.ok) { output = JSON.stringify(r.outcome.llm); cards = r.outcome.cards ?? []; effects = r.outcome.effects ?? []; verdict = 'ok'; }
             else { output = JSON.stringify({ ok: false, error: r.code }); if (r.code === 'result_rejected') verdict = 'rejected'; }
           } catch { output = JSON.stringify({ ok: false, error: 'internal' }); }

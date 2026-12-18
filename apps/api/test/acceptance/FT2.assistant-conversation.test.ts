@@ -382,9 +382,9 @@ describe('FT-2 assistant: a full conversation through the real routes', () => {
     assert.deepEqual(leaks(JSON.stringify(fake.requests), canaries.recipients), [], 'a model request holds a recipient canary');
     assert.deepEqual(leaks(JSON.stringify(t.logs), canaries.recipients), [], 'a log line holds a recipient canary');
     assert.ok(t.logs.length > 0, 'logs were captured');
-    // The owner\'s own pasted text is what the screen keeps, redacted: the stored owner row never held the addresses.
-    const owner = await q<{ c: string }>(`SELECT content::text AS c FROM assistant_messages WHERE tenant_id = $1 AND role = 'owner' AND content->>'diverted' = 'true'`, [shop.id]);
-    assert.ok(owner.length >= 1 && owner.every((o) => o.c.includes('⟦כתובת⟧')));
+    // A diverted message keeps NO text (review 82 H-3): only a count of the lines removed. The stored owner row never held the addresses or names.
+    const owner = await q<{ c: Record<string, unknown> }>(`SELECT content AS c FROM assistant_messages WHERE tenant_id = $1 AND role = 'owner' AND content->>'diverted' = 'true'`, [shop.id]);
+    assert.ok(owner.length >= 1 && owner.every((o) => o.c['text'] === '' && Number(o.c['removed_lines']) >= 1 && !('redacted' in o.c)));
   });
 
   it('the owner can clear the conversation, and then the owner screen is empty', async () => {

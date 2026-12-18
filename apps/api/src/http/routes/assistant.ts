@@ -99,7 +99,10 @@ export const ASSISTANT_ROUTES: readonly DashboardRoute[] = [
       const m = await tx.query<{ seq: number; role: string; content: Record<string, any> }>(
         `SELECT seq, role::text AS role, content FROM assistant_messages WHERE tenant_id = $1 AND conversation_id = $2 AND role IN ('owner','assistant','card','notice') ORDER BY seq`, [ctx.principal.tenantId, c.rows[0].id]);
       const messages = m.rows.flatMap((r): Record<string, unknown>[] => {
-        if (r.role === 'owner') return [{ seq: r.seq, role: 'owner', text: String(r.content['text'] ?? '') }];
+        // A diverted message keeps no text at all (review 82 H-3): only how many lines were removed. The screen words it (Phase 5 copy).
+        if (r.role === 'owner') return r.content['diverted'] === true
+          ? [{ seq: r.seq, role: 'owner', text: '', diverted: true, removedLines: Number(r.content['removed_lines'] ?? 0) || 0 }]
+          : [{ seq: r.seq, role: 'owner', text: String(r.content['text'] ?? '') }];
         if (r.role === 'card') return [{ seq: r.seq, role: 'card', kind: r.content['kind'], id: r.content['id'] ?? null }];
         if (r.role === 'notice') return typeof r.content['reply'] === 'string' ? [{ seq: r.seq, role: 'assistant', text: r.content['reply'] }] : [{ seq: r.seq, role: 'notice', effects: r.content['effects'] ?? [] }];
         const item = r.content['item'];

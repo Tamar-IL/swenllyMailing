@@ -14,7 +14,7 @@ const CONTROLS = /[\u0001-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 export type DecodedText = { text: string; encoding: 'utf-8' | 'utf-16le' | 'utf-16be' | 'windows-1255'; exact: boolean };
 
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
-const BIDI_AND_INVISIBLE = /[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;   // zero-width, LRM/RLM, embeddings and overrides, isolates, BOM
+const BIDI_AND_INVISIBLE = /[\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\u061C\u180E\uFEFF]/g;   // zero-width, word joiner, LRM/RLM, ALM, embeddings and overrides, isolates, BOM
 
 export function stripBidi(s: string): string { return s.replace(BIDI_AND_INVISIBLE, ''); }
 

@@ -63,8 +63,13 @@ export const ALLOWED_PARAM_KEYS: ReadonlySet<string> = new Set([
   'prompt_cache_key', 'prompt_cache_options', 'safety_identifier',
 ]);
 
-/** `null` when the body is acceptable, else a short closed reason. Pure; the body is a parsed JSON value. */
-export function checkResponsesParams(body: unknown): string | null {
+/**
+ * `null` when the body is acceptable, else a short closed reason. Pure; the body is a parsed JSON value.
+ * Every tool must be a strict function tool (`strict: true`, so the provider validates the model's arguments against our schema), and,
+ * when the caller knows the registered tool set (`opts.toolNames`: the gateway does), a tool outside it is refused (review 82 L-3).
+ * The wire-level `guardFetch` has no tool registry and checks the shape only.
+ */
+export function checkResponsesParams(body: unknown, opts: { toolNames?: ReadonlySet<string> } = {}): string | null {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) return 'body_not_object';
   const b = body as Record<string, unknown>;
   for (const k of Object.keys(b)) if (!ALLOWED_PARAM_KEYS.has(k)) return `forbidden_param:${k}`;
@@ -77,6 +82,9 @@ export function checkResponsesParams(body: unknown): string | null {
   if (!Array.isArray(b['tools'])) return 'tools_missing';
   for (const t of b['tools'] as unknown[]) {
     if (t === null || typeof t !== 'object' || (t as Record<string, unknown>)['type'] !== 'function') return 'only_function_tools';
+    const tool = t as Record<string, unknown>;
+    if (tool['strict'] !== true) return 'tool_must_be_strict';
+    if (opts.toolNames && (typeof tool['name'] !== 'string' || !opts.toolNames.has(tool['name']))) return 'unknown_tool';
   }
   return null;
 }

@@ -139,6 +139,7 @@ export async function seedCanaryTenant(db: Db, su: pg.Client, slug: string): Pro
     templateId, assistantTemplateId, foreignTemplateId, sentBroadcastId: tenant.broadcastId, foreignBroadcastId: other.broadcastId,
     randomId: crypto.randomUUID(), ownerPhone: byLabel('owner-draft phone'), ownerEmail: byLabel('owner-draft email'),
     inventedPhone: byLabel('invented phone'), inventedEmail: byLabel('invented email'),
+    importGroupName: byLabel('recipient-group name'),
   };
   return { tenant, other, ids, canaries };
 }

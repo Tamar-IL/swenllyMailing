@@ -55,6 +55,10 @@ const callBody = (name: string, args: string, n: number, reasoning: boolean): un
 });
 
 describe('assistant: registry-driven canary sweep', () => {
+  // The L-1 fixture row has the MODEL guess the name of the import-value group (the recipient-group canary): that name then legitimately
+  // appears in the model's own function_call arguments, on the wire and in the history. It must never appear anywhere the DATABASE spoke:
+  // those surfaces (tool results) are scanned with every canary below.
+  const MODEL_GUESS = 'recipient-group name';
   let ctx: Awaited<ReturnType<typeof createTestDatabase>>;
   let su: Awaited<ReturnType<typeof connectSuperuser>>;
   let seed: CanarySeed; let clock: ReturnType<typeof manualClock>;
@@ -62,6 +66,8 @@ describe('assistant: registry-driven canary sweep', () => {
   const logs: Record<string, string | number | boolean>[] = [];
   const rf = createRecordingFetch();
   let deps: LoopDeps;
+  const WHOLE_SCAN_FN = (): typeof seed.canaries.all => seed.canaries.all.filter((c) => c.label !== MODEL_GUESS);
+  let WHOLE_SCAN: typeof seed.canaries.all = [];
 
   before(async () => {
     assert.ok(clusterIsUp(), 'the PostgreSQL cluster must be running: bash scripts/db-up.sh');
@@ -69,6 +75,7 @@ describe('assistant: registry-driven canary sweep', () => {
     ctx = await createTestDatabase('canarysweep', clock);
     su = await connectSuperuser(ctx.database);
     seed = await seedCanaryTenant(ctx.db, su, 'sweepshop');
+    WHOLE_SCAN = WHOLE_SCAN_FN();
     auditFrom = await auditMark(su);
     const llm = createOpenAiLlm({ apiKey: 'sk-test', baseURL: BASE, projectId: 'proj_1', orgId: null, timeoutMs: 5000, maxRetries: 2, fetch: rf });
     const gateway = createGateway(llm, { model: 'gpt-6.2-sol', effort: 'low', maxOutputTokens: 25000, priceTable: DEFAULT_PRICE_TABLE, providerIdKeys: { k1: KEY }, providerIdCurrentKeyId: 'k1' });
@@ -132,6 +139,11 @@ describe('assistant: registry-driven canary sweep', () => {
       assert.match(told('create_draft'), /contact_detail_in_text/); assert.match(told('update_draft'), /placeholder_changed/);
       assert.match(told('update_draft'), /draft_changed/); assert.match(told('get_draft'), /not_found/); assert.match(told('send_test_to_owner'), /rate_limited/);
     });
+    it('review 82 L-1: creating a group with the name of the seeded import-value group is answered as an invalid name, not as a duplicate', async () => {
+      const r = await ctx.db.withAssistant(seed.tenant.id, null, (tx) => runTool({ tx, tenantId: seed.tenant.id, env: deps.env }, 'create_group', JSON.stringify({ name: seed.ids.importGroupName })));
+      assert.deepEqual(r.ok ? r.outcome.llm : r, { ok: false, error: 'name_invalid' });
+      assert.ok(!(outcomes.get('create_group') ?? []).some((o) => o.text.includes('conflict_duplicate') && o.text.includes(seed.ids.importGroupName)));
+    });
     it('the fixture rows that run before the wire layer left the seeded text exactly as the owner wrote the original contact details', async () => {
       const d = await su.query(`SELECT body_text FROM broadcasts WHERE id = $1`, [seed.ids.draftId]);
       assert.ok(d.rows[0].body_text.includes(seed.ids.ownerPhone) && d.rows[0].body_text.includes(seed.ids.ownerEmail),
@@ -175,7 +187,10 @@ describe('assistant: registry-driven canary sweep', () => {
       assert.ok(rf.requests.length > TOOL_NAMES.length * 3);
       for (const [i, r] of rf.requests.entries()) {
         const everything = JSON.stringify({ url: r.url, method: r.method, headers: r.headers, body: r.body });
-        assert.deepEqual(leaks(everything, seed.canaries.all), [], `attempt ${i} leaked`);
+        assert.deepEqual(leaks(everything, WHOLE_SCAN), [], `attempt ${i} leaked`);
+        // ...and what the DATABASE told the model (tool results) is scanned with EVERY canary, the guessed group name included.
+        const fromDb = (JSON.parse(r.body) as { input: { type: string; output?: string }[] }).input.filter((x) => x.type === 'function_call_output').map((x) => x.output).join('\n');
+        assert.deepEqual(leaks(fromDb, seed.canaries.all), [], `attempt ${i}: a tool result leaked`);
         assert.equal(r.url, `${BASE}/responses`);
         const body = JSON.parse(r.body) as Record<string, unknown>;
         assert.equal(body['store'], false); assert.equal(checkResponsesParams(body), null, `attempt ${i}: a second, independent reading of the interlock`);
@@ -207,6 +222,8 @@ describe('assistant: registry-driven canary sweep', () => {
       assert.equal(audit.rowCount, 1);
       assert.ok(!audit.rows[0].d.includes('9876543'), 'the audit row names where, never what');
       assert.match(audit.rows[0].d, /phone@input/);
+      // Review 82 M-4: the poison is in the stored history, so the conversation can never send again: it was archived in the same step.
+      assert.equal((await su.query(`SELECT status::text AS s FROM assistant_conversations WHERE id = $1`, [b.conversationId])).rows[0].s, 'archived');
       // The tamper row is removed so the scan below reads what the RUN wrote (it holds a non-canary phone on purpose); the audit row stays.
       await su.query(`DELETE FROM assistant_messages WHERE conversation_id = $1 AND content->>'call_id' = 'call_poison'`, [b.conversationId]);
     });
@@ -220,7 +237,7 @@ describe('assistant: registry-driven canary sweep', () => {
       assert.ok(rows.filter((r) => r.table === 'assistant_usage').length >= TOOL_NAMES.length * 3, 'a ledger row per model call');
       assert.ok(rows.some((r) => r.table === 'audit_log' && r.text.includes('assistant.egress_blocked')), 'an audit row written BY the gateway path is among them');
       for (const r of rows) {
-        assert.deepEqual(leaks(r.text, seed.canaries.all), [], `${r.table} holds a canary: ${r.text.slice(0, 200)}`);
+        assert.deepEqual(leaks(r.text, r.text.includes('"role":"tool_result"') ? seed.canaries.all : WHOLE_SCAN), [], `${r.table} holds a canary: ${r.text.slice(0, 200)}`);
       }
       assert.deepEqual(leaks(JSON.stringify(logs), seed.canaries.all), [], 'a captured log line holds a canary');
     });

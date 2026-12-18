@@ -1,7 +1,7 @@
 /**
  * FT-2 Phase 4: the gateway, the egress tripwire, the PII detector and the wire interlock, against the REAL OpenAI adapter
- * with a recording fetch (no network). The AI-2 canary here covers what the gateway can see; the DB-driven sweep over the
- * tool registry is listed as not built in the phase report.
+ * with a recording fetch (no network). The AI-2 canary here covers what the gateway can see; the database-driven sweep over every
+ * registered tool (rows, ledger, audit, queue, logs) is `integration/assistant-canary-sweep.test.ts`.
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,9 +12,10 @@ import { createGateway } from '../../src/domain/assistant/gateway.ts';
 import type { CallHooks } from '../../src/domain/assistant/gateway.ts';
 import { AssistantError } from '../../src/domain/assistant/errors.ts';
 import { detectPii } from '../../src/domain/assistant/piiDetect.ts';
-import { egressHits, scrubItem, issuedIds } from '../../src/domain/assistant/egressGuard.ts';
+import { egressHits, scrubItem, issuedIds, toolOutputHits, itemHits } from '../../src/domain/assistant/egressGuard.ts';
 import { DEFAULT_PRICE_TABLE } from '../../src/lib/assistantConfig.ts';
 import { ASSISTANT_TOOLS, DEVELOPER_MESSAGE } from '../../src/domain/assistant/prompt/index.ts';
+import { checkResponsesParams } from '../../src/ports/llm.ts';
 import type { ResponsesParams } from '../../src/ports/llm.ts';
 
 const BASE = 'https://api.openai.com/v1';
@@ -234,5 +235,75 @@ describe('prompt layer tool schemas satisfy strict mode', () => {
       if (s['items']) check(s['items'], `${at}[]`);
     };
     for (const t of ASSISTANT_TOOLS) { assert.equal(t.strict, true); check(t.parameters as Record<string, any>, t.name); }
+  });
+});
+
+
+describe('review 82 L-3: the interlock checks strict:true and the registered tool set', () => {
+  const { gw } = mk();
+  const good = () => params(gw, 'שלום');
+  const names = new Set(ASSISTANT_TOOLS.map((t) => t.name));
+  it('the real request passes, with and without the tool-name set', () => {
+    assert.equal(checkResponsesParams(good()), null);
+    assert.equal(checkResponsesParams(good(), { toolNames: names }), null);
+  });
+  it('a tool without strict:true, or with strict:false, is refused (the provider would not validate the arguments)', () => {
+    const [first, ...rest] = ASSISTANT_TOOLS as unknown as Record<string, unknown>[];
+    const { strict: _s, ...noStrict } = first!;
+    assert.equal(checkResponsesParams({ ...good(), tools: [noStrict, ...rest] }), 'tool_must_be_strict');
+    assert.equal(checkResponsesParams({ ...good(), tools: [{ ...first, strict: false }, ...rest] }), 'tool_must_be_strict');
+  });
+  it('a tool name outside the registered set is refused when the set is given (the gateway always gives it)', () => {
+    const rogue = { type: 'function', name: 'send_everything', description: 'x', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false }, strict: true };
+    const p = { ...good(), tools: [...(ASSISTANT_TOOLS as unknown as Record<string, unknown>[]), rogue] };
+    assert.equal(checkResponsesParams(p, { toolNames: names }), 'unknown_tool');
+    assert.equal(checkResponsesParams(p), null, 'without the set only the shape is judged (the wire layer has no registry)');
+  });
+  it('through the gateway: a rogue tool never reaches the wire', async () => {
+    const { gw: g, rf } = mk();
+    const rogue = { type: 'function', name: 'send_everything', description: 'x', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false }, strict: true };
+    const p = { ...params(g, 'שלום'), tools: [...ASSISTANT_TOOLS, rogue] } as unknown as ResponsesParams;
+    await assert.rejects(g.call(p, new AbortController().signal, hooks()), (e: unknown) => e instanceof AssistantError && e.code === 'internal');
+    assert.equal(rf.requests.length, 0);
+  });
+});
+
+describe('review 82 L-4: audit paths name positions, never model-controlled keys', () => {
+  const { gw } = mk();
+  const withItem = (item: unknown) => { const p = params(gw, 'שלום'); return { ...p, input: [...p.input, item] } as ResponsesParams; };
+  it('a contact detail used as a JSON key, and a hit under a hostile key, are reported by counter', () => {
+    const KEYWORD = 'ZZKEYCANARY';
+    const call = { type: 'function_call', call_id: 'c1', name: 'show_card', arguments: JSON.stringify({ [KEYWORD]: { [CANARY.email]: 1, nested: CANARY.phone } }) };
+    const hits = egressHits(withItem(call));
+    assert.ok(hits.length >= 2);
+    const text = JSON.stringify(hits);
+    assert.ok(!text.includes(KEYWORD) && !text.includes('canary') && !text.includes('nested'), text);
+    assert.match(text, /\.#0/);
+  });
+  it('an unknown item type with hostile keys: the keys do not appear in the path either', () => {
+    const hits = egressHits(withItem({ type: 'mystery', ZZHOSTILEKEY: CANARY.phone }));
+    assert.equal(hits.length, 1);
+    assert.ok(!hits[0]!.path.includes('ZZHOSTILEKEY'), hits[0]!.path);
+  });
+  it('the request envelope keeps readable names', () => {
+    const hits = egressHits(params(gw, CANARY.phone));
+    assert.match(hits[0]!.path, /^input\[1\]\.content\[0\]\.text$/);
+  });
+});
+
+describe('review 82 M-3 / M-4: toolOutputHits and itemHits use the tripwire rule', () => {
+  const UNLUCKY = '21ff5ce7-1917-479f-9485-64961a959037';
+  it('a clean tool result passes, including server UUIDs under id keys', () => {
+    assert.deepEqual(toolOutputHits({ ok: true, group_id: UNLUCKY, groups: [{ group_id: UNLUCKY, name: '⟦טלפון 1⟧' }], rule_ids: ['L-01'] }), []);
+  });
+  it('an address, a phone or a card in ANY string, a UUID under a non-id key, and a contact-shaped key are hits', () => {
+    for (const v of [{ note: CANARY.email }, { a: { b: [CANARY.phone] } }, { ok: true, label: UNLUCKY }, { [CANARY.email]: 1 }, { n: CANARY.card }]) {
+      assert.ok(toolOutputHits(v).length > 0, JSON.stringify(v));
+    }
+  });
+  it('itemHits flags a context row that carries a digit run and not a clean one', () => {
+    const row = (t: string) => ({ type: 'message', role: 'developer', content: [{ type: 'input_text', text: t }] });
+    assert.ok(itemHits(row('owner_display_name_data: "x 123456789"')).length > 0);
+    assert.deepEqual(itemHits(row('owner_display_name_data: "חנות שלום"')), []);
   });
 });

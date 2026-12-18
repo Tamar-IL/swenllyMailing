@@ -19,7 +19,9 @@ import { evaluateLimit } from '../../testsend/testsendPure.ts';
 import { parseTenantSettings } from '../../tenant/settings.ts';
 import { deriveSetupState, isSetupStep, toAssistantSetup } from '../../setup/state.ts';
 import type { SetupFacts } from '../../setup/state.ts';
-import { restore, refuseContacts, tokenise } from '../piiTokens.ts';
+import { restoreFields, refuseContacts, tokenise, tokeniseFields } from '../piiTokens.ts';
+import { toolOutputHits } from '../egressGuard.ts';
+import { normaliseText } from '../../import/decode.ts';
 import { SHOW_CARD_KINDS, SEND_TEST_SOURCES, TOOL_NAMES } from '../prompt/index.ts';
 import type { ToolName } from '../prompt/index.ts';
 import type { Clock } from '../../../lib/clock.ts';
@@ -76,6 +78,13 @@ async function lintOf(ctx: ToolCtx, subject: string, body: string) {
 
 const cleanSubject = (s: string) => stripAdvertisingLabel(normaliseForLint(s).replace(/\s+/g, ' ').trim());
 const noNul = (s: string) => !s.includes('\u0000');
+/**
+ * A name as the owner screens will show it (QA m-10): the same normalisation the owner's own routes apply (NFC; zero-width, word-joiner,
+ * LRM/RLM, bidi embedding / override / isolate characters stripped), then one line. STRIPPED, not rejected: a name the owner sees is then
+ * exactly the name stored (no spoofed display order, no look-alike duplicate), and a name that was only such characters is empty and refused
+ * as `name_required` by the same checks.
+ */
+const cleanName = (s: string): string => normaliseText(s).replace(/\s+/g, ' ').trim();
 
 // ---- read tools --------------------------------------------------------------------------------------------------
 const stepSchema = z.object({ step: z.enum(['recipients', 'groups', 'template', 'test_email']), status: z.enum(['done', 'in_progress', 'skipped', 'expired', 'not_started']),
@@ -166,7 +175,8 @@ const getDraft: ToolDef = {
     const r = await ctx.tx.query<{ subject: string; body_text: string; content_version: number; lint_status: any; lint_findings: unknown; has_body_html: boolean }>(
       `SELECT subject, body_text, content_version, lint_status::text AS lint_status, lint_findings, has_body_html FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status = 'draft'`, [ctx.tenantId, a.id]);
     const d = r.rows[0]; if (!d) return fail('not_found');
-    return { llm: ok({ subject: tokenise(d.subject).text, body: tokenise(d.body_text).text, content_version: d.content_version, lint_status: d.lint_status, rule_ids: ruleIds(d.lint_findings), has_rich_body: d.has_body_html }) };
+    const tk = tokeniseFields({ subject: d.subject, body: d.body_text });   // ONE map across the fields (review 82 L-2, N16)
+    return { llm: ok({ subject: tk.fields.subject, body: tk.fields.body, content_version: d.content_version, lint_status: d.lint_status, rule_ids: ruleIds(d.lint_findings), has_rich_body: d.has_body_html }) };
   },
 };
 
@@ -176,7 +186,8 @@ const getTemplate: ToolDef = {
     const r = await ctx.tx.query<{ name: string; subject: string; body_text: string; content_version: number; lint_status: any; lint_findings: unknown }>(
       `SELECT name, subject, body_text, content_version, lint_status::text AS lint_status, lint_findings FROM templates WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.id]);
     const t = r.rows[0]; if (!t) return fail('not_found');
-    return { llm: ok({ name: tokenise(t.name).text, subject: tokenise(t.subject).text, body: tokenise(t.body_text).text, content_version: t.content_version, lint_status: t.lint_status, rule_ids: ruleIds(t.lint_findings), has_rich_body: false }) };
+    const tk = tokeniseFields({ name: t.name, subject: t.subject, body: t.body_text });
+    return { llm: ok({ name: tk.fields.name, subject: tk.fields.subject, body: tk.fields.body, content_version: t.content_version, lint_status: t.lint_status, rule_ids: ruleIds(t.lint_findings), has_rich_body: false }) };
   },
 };
 
@@ -221,11 +232,12 @@ const updateDraft: ToolDef = {
     const d = cur.rows[0]; if (!d) return fail('not_found');
     if (d.send_locked_at || d.has_body_html) return fail('draft_not_editable');
     if (d.content_version !== a.based_on_version) return fail('draft_changed');
-    const sub = restore(a.subject, tokenise(d.subject).map); const bod = restore(a.body, tokenise(d.body_text).map);
-    if (!sub.ok) return fail(sub.code); if (!bod.ok) return fail(bod.code);
-    const s = cleanSubject(sub.text); if (s === '') return fail('subject_required'); if (bod.text.trim() === '') return fail('body_required');
-    const lint = await lintOf(ctx, s, bod.text);
-    const up = await ctx.tx.query<{ content_version: number }>(`UPDATE broadcasts SET subject = $3, body_text = $4 WHERE tenant_id = $1 AND id = $2 RETURNING content_version`, [ctx.tenantId, a.id, s, bod.text]);
+    const back = restoreFields({ subject: a.subject as string, body: a.body as string }, tokeniseFields({ subject: d.subject, body: d.body_text }).map);
+    if (!back.ok) return fail(back.code);
+    const s = cleanSubject(back.fields.subject); const bodyText = back.fields.body;
+    if (s === '') return fail('subject_required'); if (bodyText.trim() === '') return fail('body_required');
+    const lint = await lintOf(ctx, s, bodyText);
+    const up = await ctx.tx.query<{ content_version: number }>(`UPDATE broadcasts SET subject = $3, body_text = $4 WHERE tenant_id = $1 AND id = $2 RETURNING content_version`, [ctx.tenantId, a.id, s, bodyText]);
     if (!up.rows[0]) return fail('draft_not_editable');
     return { llm: ok({ draft_id: a.id, content_version: up.rows[0].content_version, ...lint.summary }), cards: [{ kind: 'composer', id: a.id }], effects: [{ effect: 'draft_updated', refId: a.id }] };
   },
@@ -248,7 +260,7 @@ const saveTemplate: ToolDef = {
   args: z.object({ name: z.string().max(400).refine(noNul), subject: z.string().max(400).refine(noNul), body: z.string().max(60_000).refine(noNul), derived_from_template_id: nullable(uuid) }).strict(),
   result: orFail(templateWritten),
   async run(ctx, a) {
-    const name = a.name.replace(/\s+/g, ' ').trim(); const subject = cleanSubject(a.subject);
+    const name = cleanName(a.name); const subject = cleanSubject(a.subject);
     for (const t of [name, subject, a.body as string]) { const c = refuseContacts(t); if (!c.ok) return fail(c.code); }
     const chk = await templateChecks(ctx, name, subject, a.body); if (typeof chk === 'string') return fail(chk as (typeof ERR)[number]);
     if (a.derived_from_template_id && (await ctx.tx.query(`SELECT 1 FROM templates WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.derived_from_template_id])).rowCount === 0) return fail('not_found');
@@ -279,9 +291,9 @@ const updateTemplate: ToolDef = {
     const t = cur.rows[0]; if (!t) return fail('not_found');
     if (t.created_by_actor !== 'assistant' || t.owner_saved_at) return fail('draft_not_editable');
     if (t.content_version !== a.based_on_version) return fail('draft_changed');
-    const nm = restore(a.name, tokenise(t.name).map); const sb = restore(a.subject, tokenise(t.subject).map); const bd = restore(a.body, tokenise(t.body_text).map);
-    for (const x of [nm, sb, bd]) if (!x.ok) return fail(x.code);
-    const name = (nm as { text: string }).text.replace(/\s+/g, ' ').trim(); const subject = cleanSubject((sb as { text: string }).text); const body = (bd as { text: string }).text;
+    const back = restoreFields({ name: a.name as string, subject: a.subject as string, body: a.body as string }, tokeniseFields({ name: t.name, subject: t.subject, body: t.body_text }).map);
+    if (!back.ok) return fail(back.code);
+    const name = cleanName(back.fields.name); const subject = cleanSubject(back.fields.subject); const body = back.fields.body;
     const chk = await templateChecks(ctx, name, subject, body); if (typeof chk === 'string') return fail(chk as (typeof ERR)[number]);
     const up = await ctx.tx.query<{ content_version: number }>(`UPDATE templates SET name = $3, subject = $4, body_text = $5, updated_at = $6 WHERE tenant_id = $1 AND id = $2 RETURNING content_version`,
       [ctx.tenantId, a.id, name, subject, body, ctx.env.clock.now()]);
@@ -306,7 +318,12 @@ const createGroup: ToolDef = {
       return { llm: ok({ group_id: r.rows[0]!.id }), effects: [{ effect: 'group_created', refId: r.rows[0]!.id }] };
     } catch (err) {
       await ctx.tx.query('ROLLBACK TO SAVEPOINT assistant_group');
-      if ((err as { code?: string }).code === '23505') return fail('conflict_duplicate');
+      if ((err as { code?: string }).code === '23505') {
+        // No existence oracle (review 82 L-1): only a group whose name the assistant may SEE is reported as a duplicate. A collision with
+        // a group it cannot see (an import-value group is named after a recipient) answers exactly like any other invalid name.
+        const seen = await ctx.tx.query(`SELECT 1 FROM groups WHERE tenant_id = $1 AND assistant_visible_name = $2`, [ctx.tenantId, v.name]);
+        return fail((seen.rowCount ?? 0) > 0 ? 'conflict_duplicate' : 'name_invalid');
+      }
       throw err;
     }
   },
@@ -356,9 +373,21 @@ export const TOOL_REGISTRY: Readonly<Record<ToolName, ToolDef>> = Object.freeze(
 
 export type ToolRun = { ok: true; outcome: ToolOutcome } | { ok: false; code: 'invalid_args' | 'unknown_tool' | 'result_rejected' };
 
-/** The one entry point: validate the model's arguments, run, then validate the result before the model may see it. */
-export async function runTool(ctx: ToolCtx, name: string, rawArgs: string): Promise<ToolRun> {
-  const def = (TOOL_NAMES as readonly string[]).includes(name) ? TOOL_REGISTRY[name as ToolName] : undefined;
+/**
+ * The one entry point: validate the model's arguments, run, then validate the result before the model may see it.
+ *
+ * Two checks on the result (review 82 M-3). The allow-list schema fixes its SHAPE (enums, counts, ids, closed codes), but a free-text
+ * field (`z.string()`) passes any string, so every string and key of the result is also walked with the egress tripwire's own rule
+ * (`toolOutputHits`: a server UUID is exempt only under an id key, anything else that looks like a contact detail is a hit). A hit is
+ * `result_rejected`, and the caller rolls the tool's writes back (`runInSavepoint`). Without it a tool that forgot to tokenise a field
+ * leaked to the model and then, being stored, blocked the conversation on every later request.
+ *
+ * `registry` is for tests only (the doc 20 section 7 buggy-tool negative control); production always uses the frozen `TOOL_REGISTRY`.
+ */
+export async function runTool(ctx: ToolCtx, name: string, rawArgs: string, registry: Readonly<Record<string, ToolDef>> = TOOL_REGISTRY): Promise<ToolRun> {
+  const def = registry === TOOL_REGISTRY
+    ? ((TOOL_NAMES as readonly string[]).includes(name) ? TOOL_REGISTRY[name as ToolName] : undefined)
+    : (Object.hasOwn(registry, name) ? registry[name] : undefined);
   if (!def) return { ok: false, code: 'unknown_tool' };
   let json: unknown;
   try { json = rawArgs.trim() === '' ? {} : JSON.parse(rawArgs); } catch { return { ok: false, code: 'invalid_args' }; }
@@ -367,5 +396,6 @@ export async function runTool(ctx: ToolCtx, name: string, rawArgs: string): Prom
   const outcome = await def.run(ctx, parsed.data);
   const checked = def.result.safeParse(outcome.llm);
   if (!checked.success) return { ok: false, code: 'result_rejected' };
+  if (toolOutputHits(checked.data).length > 0) return { ok: false, code: 'result_rejected' };
   return { ok: true, outcome: { ...outcome, llm: checked.data } };
 }

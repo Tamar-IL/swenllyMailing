@@ -10,7 +10,7 @@ import type { Tx } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
 import { PHONE_OR_ID_DIVERSION_REPLY, PASTE_DIVERSION_REPLY, PROMPT_VERSION } from './prompt/index.ts';
 import { detectPii } from './piiDetect.ts';
-import { tokenise } from './piiTokens.ts';
+import { itemHits } from './egressGuard.ts';
 import { AssistantError } from './errors.ts';
 import { addMessage } from './loop.ts';
 import { contextItem, contextText, danglingCallIds, INTERRUPTED_OUTPUT } from './history.ts';
@@ -28,10 +28,16 @@ export type ServiceConfig = {
 };
 
 const DISPLAY_NAME_CAP = 60;
-/** The owner's display name as DATA: one line, capped, contact-shaped runs replaced, never interpolated as instructions. */
+/**
+ * The owner's display name as DATA: one line, capped, never interpolated as instructions. The name is cut to its final length FIRST and
+ * judged AFTER (review 82 M-2): the cut can turn a clean 12-digit run into a 9-digit identity-number hit, and the context row is
+ * replayed on every request, so a hit in what is stored would block every future turn. On ANY detector hit the whole name is dropped
+ * (empty), not redacted: the name is only a greeting label, and a name that is half a phone number is not worth a partial rendering.
+ */
 export function safeDisplayName(raw: string): string {
   const oneLine = raw.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
-  return [...tokenise(oneLine).text].slice(0, DISPLAY_NAME_CAP).join('');
+  const cut = [...oneLine].slice(0, DISPLAY_NAME_CAP).join('').trim();
+  return detectPii(cut).length > 0 ? '' : cut;
 }
 
 const runningTurnId = async (tx: Tx, conversationId: string): Promise<string | null> =>
@@ -114,12 +120,15 @@ export async function beginTurn(
   };
 
   if (hits.length > 0) {
-    // PII gate (INV-AI-2): the model is NOT called for this turn. The redacted text is kept for the owner's screen only.
-    const redacted = redact(text, hits);
+    // PII gate (INV-AI-2): the model is NOT called for this turn. NO part of the text is kept (review 82 H-3, QA M-4): doc 20 section
+    // 6.3 removes the whole line holding a hit, but a name on its OWN line next to the address line is not "a line with a hit" and
+    // no detector can tell it from prose, so a line-removed copy would still persist recipient names in history that GET
+    // /conversation returns. The owner's screen gets a count marker instead (how many lines were taken out); the staged import
+    // card (below) is where the owner reviews the people.
     const hasEmail = hits.some((h) => h.kind === 'email');
     const staged = hasEmail ? await input.stageAddresses(text) : null;
     const turnId = await open('completed');
-    await addMessage(tx, clock, input.tenantId, conversationId, 'owner', { text: redacted, diverted: true, turn_id: turnId });
+    await addMessage(tx, clock, input.tenantId, conversationId, 'owner', { text: '', diverted: true, removed_lines: text.split(/\r\n|[\n\r\u2028\u2029]/).filter((l) => l.trim() !== '').length, turn_id: turnId });
     const reply = hasEmail ? PASTE_DIVERSION_REPLY : PHONE_OR_ID_DIVERSION_REPLY;
     await addMessage(tx, clock, input.tenantId, conversationId, 'notice', { reply, diverted: true, turn_id: turnId });
     if (staged) {
@@ -132,16 +141,13 @@ export async function beginTurn(
 
   const turnId = await open('running');
   await addMessage(tx, clock, input.tenantId, conversationId, 'owner', { text });
-  await addMessage(tx, clock, input.tenantId, conversationId, 'context', { item: contextItem(contextText(input.displayName, safeDisplayName(input.displayName))) });
+  // Scanned before it is stored (review 82 M-4): the row is replayed byte for byte on every later request, so a hit stored here would
+  // block the conversation for good. `safeDisplayName` already drops a hit; this is the backstop for the whole row.
+  let ctxItem = contextItem(contextText(input.displayName, safeDisplayName(input.displayName)));
+  if (itemHits(ctxItem).length > 0) ctxItem = contextItem(contextText(input.displayName, ''));
+  await addMessage(tx, clock, input.tenantId, conversationId, 'context', { item: ctxItem });
   await tx.query(`UPDATE assistant_conversations SET last_active_at = $2 WHERE id = $1`, [conversationId, now]);
   return { kind: 'turn', conversationId, turnId };
-}
-
-function redact(text: string, hits: { kind: string; start: number; end: number }[]): string {
-  const label: Record<string, string> = { email: 'כתובת', phone: 'טלפון', id: 'מספר מזהה', card: 'מספר כרטיס' };
-  let out = ''; let at = 0;
-  for (const h of hits) { if (h.start < at) continue; out += `${text.slice(at, h.start)}⟦${label[h.kind] ?? 'מספר'}⟧`; at = h.end; }
-  return out + text.slice(at);
 }
 
 /** Scoped to the turn's own user: a turn belongs to the conversation of one owner. */

@@ -13,6 +13,9 @@ import type { PriceTable } from '../../lib/assistantConfig.ts';
 import { AssistantError } from './errors.ts';
 import type { AssistantErrorCode } from './errors.ts';
 import { egressHits } from './egressGuard.ts';
+import { TOOL_NAMES } from './prompt/index.ts';
+
+const TOOL_NAME_SET: ReadonlySet<string> = new Set(TOOL_NAMES);
 
 export type GatewayConfig = {
   model: string; effort: string; maxOutputTokens: number; priceTable: PriceTable;
@@ -85,9 +88,9 @@ export function createGateway(llm: LlmPort, cfg: GatewayConfig) {
     const hits = egressHits(params);
     if (hits.length > 0) {
       await hooks.onBlocked?.('egress', hits.map((h) => `${h.kind}@${h.path}`).join(','));
-      throw new AssistantError('egress_blocked');          // this request only: no state is kept
+      throw new AssistantError('egress_blocked');          // this request only: no state is kept here; the loop archives a conversation whose STORED content tripped it (82 M-4)
     }
-    const bad = checkResponsesParams(params);
+    const bad = checkResponsesParams(params, { toolNames: TOOL_NAME_SET });
     if (bad) { await hooks.onBlocked?.('interlock', bad); throw new AssistantError('internal'); }
     // Cancelled or past the deadline before a byte is sent: nothing was billed, so nothing is ledgered.
     if (signal.aborted) throw new AssistantError('cancelled');

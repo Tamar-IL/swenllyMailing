@@ -120,6 +120,13 @@ describe('FT-2 prompt: developer message (doc 20 section 6.10)', () => {
   });
 
   it('has a version', () => assert.match(PROMPT_VERSION, /^ft2-\d+$/));
+
+  it('review 82 L-5: does not claim the model sees removal markers (a diverted turn never reaches it), and the version moved past ft2-1', () => {
+    assert.doesNotMatch(DEVELOPER_MESSAGE, /התקבלו \d|התקבלה כתובת|התקבל מספר|\[התקבל/, 'no [התקבלו N כתובות] marker is ever sent to the model');
+    assert.doesNotMatch(DEVELOPER_MESSAGE, /leaves a marker|removes contact details from the owner's message before you see it/);
+    assert.match(DEVELOPER_MESSAGE, /never reaches you/);
+    assert.notEqual(PROMPT_VERSION, 'ft2-1', 'a changed developer message archives conversations: the version must change with it (doc 25 section 1)');
+  });
 });
 
 describe('FT-2 prompt: fixed replies pass the reply tripwires (AI-0, voice rules)', () => {

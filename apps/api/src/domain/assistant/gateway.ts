@@ -50,9 +50,19 @@ const mapFailure = (e: LlmError): AssistantErrorCode => {
   }
 };
 
-/** Failures after which the provider may already have generated (and billed) output: these are ledgered pessimistically. */
-const MAY_HAVE_BILLED = (err: unknown): boolean =>
-  !(err instanceof LlmError) || err.code === 'timeout' || err.code === 'cancelled' || err.code === 'provider_unavailable';   // not 429, 401/403, 4xx or the interlock: those never generate
+/**
+ * How a failed call is ledgered (orchestrator decision P4R4-1 in docs/design/24, review 85 M2). Only a failure after which the provider may have
+ * generated (and billed) output is charged at all; of those, only `timeout` and a cancel or deadline AFTER the request was sent are
+ * charged the full output cap. A connection error or a 5xx (`provider_unavailable`) is charged the input estimate with zero output:
+ * the request was most likely refused before any generation, and charging the cap for it would let one outage fill every owner's
+ * cap. A 429, 401/403, 4xx and the interlock never generate: no row. An error that is not an `LlmError` is unknown: charged in full.
+ */
+const failureCharge = (err: unknown): 'none' | 'input' | 'full' => {
+  if (!(err instanceof LlmError)) return 'full';
+  if (err.code === 'timeout' || err.code === 'cancelled') return 'full';
+  if (err.code === 'provider_unavailable') return 'input';
+  return 'none';
+};
 
 const hex = (key: string, msg: string): string => createHmac('sha256', Buffer.from(key, 'base64')).update(msg).digest('hex');
 
@@ -94,23 +104,26 @@ export function createGateway(llm: LlmPort, cfg: GatewayConfig) {
     if (bad) { await hooks.onBlocked?.('interlock', bad); throw new AssistantError('internal'); }
     // Cancelled or past the deadline before a byte is sent: nothing was billed, so nothing is ledgered.
     if (signal.aborted) throw new AssistantError('cancelled');
-    // All input uncached, output at the cap: what a call that gave us no usage block may have cost (doc 20 section 6.6 step 6).
-    const pessimistic: LlmUsage = { inputTokens: Math.ceil(JSON.stringify(params).length / 2), cachedTokens: 0, cacheWrite30mTokens: 0, cacheWrite12hTokens: 0, outputTokens: cfg.maxOutputTokens, reasoningTokens: 0 };
+    // All input uncached; output at the cap, or zero for a failure that generated nothing (doc 20 section 6.6 step 6). Built only when
+    // needed: stringifying the request on every call is wasted work on the success path (review 85 m6).
+    const pessimistic = (withOutput: boolean): LlmUsage => ({ inputTokens: Math.ceil(JSON.stringify(params).length / 2), cachedTokens: 0, cacheWrite30mTokens: 0, cacheWrite12hTokens: 0, outputTokens: withOutput ? cfg.maxOutputTokens : 0, reasoningTokens: 0 });
     let res: LlmResult;
     try { res = await llm.respond(params, { signal }); }
     catch (err) {
       const code = err instanceof LlmError ? mapFailure(err) : 'internal';
-      // A failed, aborted or timed-out call may still have been generated and billed: ledger it pessimistically, with the error code as
-      // the outcome, so the caps see it (AppSec 81 M2). One attempt is one row: the adapter does not retry (`maxRetries: 0`).
-      if (MAY_HAVE_BILLED(err)) {
-        try { await hooks.record({ usage: pessimistic, costMicros: costMicros(price, pessimistic), outcome: code, model: cfg.model }); }
+      // A failed, aborted or timed-out call may still have been generated and billed: ledger it (see `failureCharge`), with the error
+      // code as the outcome, so the caps see it (AppSec 81 M2). One attempt is one row: the adapter does not retry (`maxRetries: 0`).
+      const charge = failureCharge(err);
+      if (charge !== 'none') {
+        const usage = pessimistic(charge === 'full');
+        try { await hooks.record({ usage, costMicros: costMicros(price, usage), outcome: code, model: cfg.model }); }
         catch { throw new AssistantError('internal'); }
       }
       throw new AssistantError(code);
     }
     // A missing usage block is costed pessimistically.
     const missing = res.usage.inputTokens === 0 && res.usage.outputTokens === 0;
-    const usage: LlmUsage = missing ? pessimistic : res.usage;
+    const usage: LlmUsage = missing ? pessimistic(true) : res.usage;
     const cost = costMicros(price, usage);
     await hooks.record({ usage, costMicros: cost, outcome: 'ok', model: cfg.model });
     return res;

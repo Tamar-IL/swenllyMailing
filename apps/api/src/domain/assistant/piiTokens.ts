@@ -29,9 +29,13 @@ const cutsOf = (text: string, marks: boolean): Cut[] => {
   for (const s of detectPii(text)) { if (s.start >= at) { cuts.push(s); at = s.end; } }
   // Literal brackets outside a detected span become tokens of their own (first round only: later rounds see our own tokens).
   if (marks) {
+    // `cuts` is sorted and disjoint, so one moving pointer answers "is this offset inside a cut" (linear; was quadratic, review 85 M1).
+    const spans = cuts.slice(); let p = 0;
     for (let i = 0; i < text.length; i++) {
       const ch = text[i]!;
-      if ((ch === '⟦' || ch === '⟧') && !cuts.some((c) => i >= c.start && i < c.end)) cuts.push({ kind: 'mark', start: i, end: i + 1 });
+      if (ch !== '⟦' && ch !== '⟧') continue;
+      while (p < spans.length && spans[p]!.end <= i) p++;
+      if (!(p < spans.length && spans[p]!.start <= i)) cuts.push({ kind: 'mark', start: i, end: i + 1 });
     }
   }
   return cuts.sort((x, y) => x.start - y.start);
@@ -41,12 +45,12 @@ const cutsOf = (text: string, marks: boolean): Cut[] => {
 const wholeTokens = (text: string, cuts: Cut[]): Cut[] => {
   const toks = [...text.matchAll(TOKEN)].map((m) => ({ a: m.index!, b: m.index! + m[0].length }));
   if (toks.length === 0) return cuts;
+  // Tokens are sorted and disjoint, so the ones a cut overlaps are a contiguous block, found by binary search (a widened cut
+  // can only grow to token edges, which no other token crosses, so one pass is enough).
+  const firstEndingAfter = (x: number): number => { let lo = 0; let hi = toks.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (toks[mid]!.b > x) hi = mid; else lo = mid + 1; } return lo; };
   const widened = cuts.map((c) => {
     const w = { ...c };
-    for (let again = true; again;) {
-      again = false;
-      for (const t of toks) if (t.a < w.end && t.b > w.start && (t.a < w.start || t.b > w.end)) { w.start = Math.min(w.start, t.a); w.end = Math.max(w.end, t.b); again = true; }
-    }
+    for (let k = firstEndingAfter(c.start); k < toks.length && toks[k]!.a < c.end; k++) { w.start = Math.min(w.start, toks[k]!.a); w.end = Math.max(w.end, toks[k]!.b); }
     return w;
   });
   const merged: Cut[] = [];
@@ -81,9 +85,10 @@ export function tokeniseFields<K extends string>(fields: Record<K, string>): Tok
   for (const key of Object.keys(fields) as K[]) {
     let text = fields[key];
     const mine = new Set<string>();
+    let clean = false;           // the last round found nothing (marks aside), so the text was just judged clean: no need to scan it again
     for (let round = 0; round < MAX_ROUNDS; round++) {
       const cuts = round === 0 ? cutsOf(text, true) : wholeTokens(text, cutsOf(text, false));
-      if (cuts.length === 0) break;
+      if (cuts.length === 0) { clean = true; break; }
       let res = ''; let at = 0;
       for (const c of cuts) {
         const piece = text.slice(c.start, c.end);
@@ -95,7 +100,7 @@ export function tokeniseFields<K extends string>(fields: Record<K, string>): Tok
       }
       text = res + text.slice(at);
     }
-    if (detectPii(text).length > 0) {      // fail safe: the whole field becomes one token
+    if (!clean && detectPii(text).length > 0) {      // fail safe: the whole field becomes one token
       for (const t of mine) map.delete(t);
       text = mint('id', fields[key]);
     }

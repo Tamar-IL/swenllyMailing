@@ -7,6 +7,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createOpenAiLlm } from '../../src/adapters/openai/llm.ts';
 import { createFakeLlm } from '../../src/adapters/fakes/fakeLlm.ts';
+import type { FakeStep } from '../../src/adapters/fakes/fakeLlm.ts';
 import { createRecordingFetch, okBody } from '../../src/adapters/fakes/recordingFetch.ts';
 import { createGateway } from '../../src/domain/assistant/gateway.ts';
 import type { CallHooks } from '../../src/domain/assistant/gateway.ts';
@@ -62,11 +63,39 @@ describe('egress guard', () => {
       assert.doesNotMatch(JSON.stringify(hits), /canary|4111|776/);
     }
   });
-  it('does not scan the provider-opaque fields: encrypted_content, ids, call_id (a Luhn-valid run there is not a hit)', () => {
+  it('does not scan the provider-opaque fields: encrypted_content, and provider-shaped ids and call_ids (a Luhn-valid run there is not a hit)', () => {
     const p = params(gw, 'שלום');
-    const input = [...p.input, { type: 'reasoning', id: '4111111111111111', encrypted_content: '4111111111111111 0541234567', summary: [] },
-      { type: 'function_call', call_id: '4111111111111111', name: 'get_setup_state', arguments: '{}' }];
+    const input = [...p.input, { type: 'reasoning', id: 'rs_4111111111111111abcdef0123456789', encrypted_content: '4111111111111111 0541234567', summary: [] },
+      { type: 'function_call', call_id: 'call_4111111111111111MZ4u2bGXkP', name: 'get_setup_state', arguments: '{}' }];
     assert.deepEqual(egressHits({ ...p, input }), []);
+  });
+  it('review 84 N-5: an id or call_id that is not identifier-shaped, or has no provider shape and holds a contact detail, is scanned', () => {
+    const p = params(gw, 'שלום');
+    for (const v of ['4111111111111111', '0541234567', 'a@b.co', '054 776 5432', 'rs_ 0541234567']) {
+      assert.equal(egressHits({ ...p, input: [...p.input, { type: 'reasoning', id: v, summary: [] }] }).length, 1, `id ${v}`);
+      assert.equal(egressHits({ ...p, input: [...p.input, { type: 'function_call', call_id: v, name: 'get_setup_state', arguments: '{}' }] }).length, 1, `call_id ${v}`);
+    }
+    for (const v of ['call_abc123', 'fc-1', 'rs_0a1b2c', 'msg_0123456789abcdef0123456789abcdef0123456789abcdef']) {
+      assert.deepEqual(egressHits({ ...p, input: [...p.input, { type: 'function_call', call_id: v, name: 'get_setup_state', arguments: '{}' }] }), [], v);
+    }
+    assert.equal(scrubItem({ type: 'function_call', call_id: '0541234567', name: 'x', arguments: '{}' }).call_id.includes('0541234567'), false, 'the scrub rewrites a contact-shaped call_id');
+    assert.equal(scrubItem({ type: 'function_call', call_id: 'call_abc123', name: 'x', arguments: '{}' }).call_id, 'call_abc123');
+  });
+  it('review 84 N-4: an object key holding 7 or more digits is scanned even when it is identifier-shaped', () => {
+    const p = params(gw, 'שלום');
+    for (const k of ['k0501234567', 'k050_123_4567', 'a050123456']) {
+      assert.equal(egressHits({ ...p, input: [...p.input, { type: 'function_call_output', call_id: 'c', output: JSON.stringify({ [k]: 1 }) }] }).length, 1, k);
+      assert.equal(egressHits({ ...p, input: [...p.input, { type: 'mystery', [k]: 1 }] }).length, 1, k);
+    }
+    assert.deepEqual(egressHits({ ...p, input: [...p.input, { type: 'function_call_output', call_id: 'c', output: JSON.stringify({ item_1: 1, group_2026: 2, ok: true }) }] }), [], 'ordinary keys are not scanned');
+    assert.equal(Object.keys(scrubItem({ type: 'mystery', k0501234567: 1 })).some((k) => k.includes('0501234567')), false);
+  });
+  it('review 84 N-6: NUL and lone surrogates are dropped by the scrub (Postgres refuses them in jsonb)', () => {
+    const out = scrubItem({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'a\u0000b\ud800c\udc00d\ud83d\ude00e' }], ['k\ud800']: 1 });
+    assert.equal(out.content[0]!.text, 'abcd\ud83d\ude00e', 'a valid pair survives');
+    assert.deepEqual(Object.keys(out).filter((k) => k.startsWith('k')), ['k']);
+    const args = scrubItem({ type: 'function_call', call_id: 'c', name: 'x', arguments: JSON.stringify({ text: 'a\ud800b' }) }, new Set<string>());
+    assert.equal(JSON.stringify(args).includes('ud800'), false);
   });
   it('an unknown item type is scanned whole', () => {
     const p = params(gw, 'שלום');
@@ -305,5 +334,52 @@ describe('review 82 M-3 / M-4: toolOutputHits and itemHits use the tripwire rule
     const row = (t: string) => ({ type: 'message', role: 'developer', content: [{ type: 'input_text', text: t }] });
     assert.ok(itemHits(row('owner_display_name_data: "x 123456789"')).length > 0);
     assert.deepEqual(itemHits(row('owner_display_name_data: "חנות שלום"')), []);
+  });
+});
+
+describe('review 85 M2 / 83 N-2 (orchestrator decision P4R4-1): what a failed call is charged', () => {
+  type Row = { outcome: string; inputTokens: number; outputTokens: number; costMicros: number };
+  const run = async (step: FakeStep, preAborted = false): Promise<{ rows: Row[]; code: string | null }> => {
+    const gw = createGateway(createFakeLlm([step]), cfg); const rows: Row[] = [];
+    const ctl = new AbortController(); if (preAborted) ctl.abort();
+    const h: CallHooks = { ...hooks(), record: async (r) => { rows.push({ outcome: r.outcome, inputTokens: r.usage.inputTokens, outputTokens: r.usage.outputTokens, costMicros: r.costMicros }); } };
+    try { await gw.call(params(gw, 'שלום'), ctl.signal, h); return { rows, code: null }; } catch (e) { return { rows, code: e instanceof AssistantError ? e.code : 'other' }; }
+  };
+  it('a timeout is charged the input estimate AND the full output cap', async () => {
+    const r = await run({ kind: 'fail', code: 'timeout' });
+    assert.deepEqual([r.code, r.rows.length, r.rows[0]!.outcome, r.rows[0]!.outputTokens], ['timeout', 1, 'timeout', 25000]);
+    assert.ok(r.rows[0]!.inputTokens > 1000 && r.rows[0]!.costMicros > 0);
+  });
+  it('a cancel or deadline AFTER the request was sent is charged the full output cap', async () => {
+    const r = await run({ kind: 'fail', code: 'cancelled' });
+    assert.deepEqual([r.code, r.rows.length, r.rows[0]!.outcome, r.rows[0]!.outputTokens], ['cancelled', 1, 'cancelled', 25000]);
+  });
+  it('a connection error or a 5xx is charged the input estimate only: one row, zero output tokens (was: the full cap)', async () => {
+    const r = await run({ kind: 'fail', code: 'provider_unavailable', retryable: true });
+    assert.deepEqual([r.code, r.rows.length, r.rows[0]!.outcome, r.rows[0]!.outputTokens], ['provider_unavailable', 1, 'provider_unavailable', 0]);
+    assert.ok(r.rows[0]!.inputTokens > 1000 && r.rows[0]!.costMicros > 0, 'still a row with a cost: the caps see it');
+    const full = await run({ kind: 'fail', code: 'timeout' });
+    assert.ok(r.rows[0]!.costMicros < full.rows[0]!.costMicros / 5, 'far cheaper than a timeout');
+  });
+  it('a 429, an auth failure, a 4xx, and a cancel BEFORE the request is sent write no row', async () => {
+    for (const code of ['rate_limited', 'auth', 'bad_request'] as const) assert.deepEqual((await run({ kind: 'fail', code })).rows, [], code);
+    const pre = await run({ kind: 'text', text: 'x' }, true);
+    assert.deepEqual([pre.code, pre.rows.length], ['cancelled', 0]);
+  });
+  it('a successful call with no usage block is still charged pessimistically (input estimate and the output cap)', async () => {
+    const r = await run({ kind: 'text', text: 'x', usage: { inputTokens: 0, outputTokens: 0 } });
+    assert.deepEqual([r.rows.length, r.rows[0]!.outcome, r.rows[0]!.outputTokens], [1, 'ok', 25000]);
+  });
+});
+
+describe('review 83 N-1: the adapter built WITHOUT maxRetries makes exactly one attempt', () => {
+  it('a 500 is one fetch, one failure, and (through the gateway) one ledger row', async () => {
+    const rf = createRecordingFetch([{ status: 500, body: { error: { message: 'boom' } } }, { status: 200, body: okBody('should never be reached') }]);
+    const llm = createOpenAiLlm({ apiKey: 'sk-test', baseURL: BASE, projectId: 'proj_1', orgId: null, timeoutMs: 5000, fetch: rf });   // production passes no maxRetries
+    const gw = createGateway(llm, cfg); const log: string[] = [];
+    await assert.rejects(gw.call(params(gw, 'שלום'), new AbortController().signal, hooks(log)), (e: unknown) => e instanceof AssistantError && e.code === 'provider_unavailable');
+    assert.equal(rf.requests.length, 1, 'the SDK default of 2 retries would send the same body again');
+    assert.equal(log.filter((l) => l.startsWith('record:')).length, 1);
+    assert.equal(rf.replies.length, 1, 'the second reply was never consumed');
   });
 });

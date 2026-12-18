@@ -9,7 +9,7 @@
 import type { Tx } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
 import { PHONE_OR_ID_DIVERSION_REPLY, PASTE_DIVERSION_REPLY, PROMPT_VERSION } from './prompt/index.ts';
-import { detectPii } from './piiDetect.ts';
+import { detectPii, stripUnpaired } from './piiDetect.ts';
 import { itemHits } from './egressGuard.ts';
 import { AssistantError } from './errors.ts';
 import { addMessage } from './loop.ts';
@@ -35,7 +35,7 @@ const DISPLAY_NAME_CAP = 60;
  * (empty), not redacted: the name is only a greeting label, and a name that is half a phone number is not worth a partial rendering.
  */
 export function safeDisplayName(raw: string): string {
-  const oneLine = raw.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const oneLine = stripUnpaired(raw).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
   const cut = [...oneLine].slice(0, DISPLAY_NAME_CAP).join('').trim();
   return detectPii(cut).length > 0 ? '' : cut;
 }
@@ -86,7 +86,7 @@ export async function beginTurn(
     /** Injected by the route: stages the pasted addresses as a `chat_paste` import and returns its id. Never imported here. */
     stageAddresses: (text: string) => Promise<string | null> },
 ): Promise<BeginResult> {
-  const text = input.text.replace(/\u0000/g, '');
+  const text = stripUnpaired(input.text);          // NUL and lone surrogates: Postgres refuses them in jsonb (84 N-6), so they are dropped, not stored
   // A UTF-16 length is at most twice the code-point count: refuse the obviously oversized before allocating an array of it.
   if (text.trim() === '' || text.length > cfg.ownerMessageMaxChars * 2 || [...text].length > cfg.ownerMessageMaxChars) throw new AssistantError('context_too_long');
   const now = clock.now();
@@ -128,6 +128,7 @@ export async function beginTurn(
     const hasEmail = hits.some((h) => h.kind === 'email');
     const staged = hasEmail ? await input.stageAddresses(text) : null;
     const turnId = await open('completed');
+    // `removed_lines` is the stored key name (kept so rows already written still read): it counts every non-blank line of the message, not only the lines that held a hit.
     await addMessage(tx, clock, input.tenantId, conversationId, 'owner', { text: '', diverted: true, removed_lines: text.split(/\r\n|[\n\r\u2028\u2029]/).filter((l) => l.trim() !== '').length, turn_id: turnId });
     const reply = hasEmail ? PASTE_DIVERSION_REPLY : PHONE_OR_ID_DIVERSION_REPLY;
     await addMessage(tx, clock, input.tenantId, conversationId, 'notice', { reply, diverted: true, turn_id: turnId });
@@ -166,12 +167,17 @@ export async function requestCancel(tx: Tx, clock: Clock, tenantId: string, turn
  */
 export async function reapStaleTurns(tx: Tx, clock: Clock, cfg: Pick<ServiceConfig, 'watchdogGraceMs'>, tenantId: string, conversationId: string): Promise<number> {
   const now = clock.now(); const grace = cfg.watchdogGraceMs;
-  // Conversation lock first (the order the loop uses), so the reaper and a live loop never write `seq` or events at the same time.
+  const STALE = `tenant_id = $1 AND conversation_id = $2 AND status = 'running'
+        AND (deadline_at + make_interval(secs => $4 / 1000.0) < $3 OR heartbeat_at + make_interval(secs => $4 / 1000.0) < $3)`;
+  // Look first WITHOUT a lock (review 85 m1): almost every poll finds nothing stale, and taking the conversation lock on every poll made
+  // each one queue behind the loop's tool transaction while holding a pool connection.
+  const maybe = await tx.query(`SELECT 1 FROM assistant_turns WHERE ${STALE} LIMIT 1`, [tenantId, conversationId, now, grace]);
+  if (maybe.rows.length === 0) return 0;
+  // Something looks stale: conversation lock first (the order the loop uses), so the reaper and a live loop never write `seq` or events
+  // at the same time, then the same test again inside the UPDATE (the loop's poller may have refreshed the heartbeat meanwhile).
   await tx.query(`SELECT 1 FROM assistant_conversations WHERE id = $1 AND tenant_id = $2 FOR UPDATE`, [conversationId, tenantId]);
   const stale = await tx.query<{ id: string }>(
-    `UPDATE assistant_turns SET status = 'failed', finished_at = $3, outcome_code = 'deadline'
-      WHERE tenant_id = $1 AND conversation_id = $2 AND status = 'running'
-        AND (deadline_at + make_interval(secs => $4 / 1000.0) < $3 OR heartbeat_at + make_interval(secs => $4 / 1000.0) < $3) RETURNING id`,
+    `UPDATE assistant_turns SET status = 'failed', finished_at = $3, outcome_code = 'deadline' WHERE ${STALE} RETURNING id`,
     [tenantId, conversationId, now, grace]);
   if (stale.rows.length === 0) return 0;
   const rows = (await tx.query<MessageRow>(`SELECT seq, role::text AS role, content FROM assistant_messages WHERE conversation_id = $1 ORDER BY seq`, [conversationId])).rows;

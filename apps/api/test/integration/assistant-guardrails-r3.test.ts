@@ -18,7 +18,7 @@ import { runInSavepoint, runTurn } from '../../src/domain/assistant/loop.ts';
 import type { LoopDeps } from '../../src/domain/assistant/loop.ts';
 import { beginTurn, readTurn, safeDisplayName } from '../../src/domain/assistant/service.ts';
 import type { ServiceConfig } from '../../src/domain/assistant/service.ts';
-import { TOOL_REGISTRY, runTool } from '../../src/domain/assistant/tools/registry.ts';
+import { TOOL_REGISTRY, runTool, runToolWith } from '../../src/domain/assistant/tools/registry.ts';
 import type { ToolCtx, ToolDef } from '../../src/domain/assistant/tools/registry.ts';
 import { detectPii } from '../../src/domain/assistant/piiDetect.ts';
 import { CONVERSATION_RESTARTED_REPLY } from '../../src/domain/assistant/prompt/index.ts';
@@ -41,7 +41,7 @@ describe('assistant: guardrails, fix round 3 (review 82)', () => {
     beginTurn(tx, clock, svcCfg, { tenantId: t.id, userId: t.userId, displayName, plan: 'pro', text, inSetupWindow: false, stageAddresses: no }), t.userId);
   const ids = (t: SeededTenant, b: { conversationId: string; turnId: string }) => ({ tenantId: t.id, conversationId: b.conversationId, turnId: b.turnId });
   const tool = (t: SeededTenant, name: string, args: unknown, registry?: Readonly<Record<string, ToolDef>>) =>
-    ctx.db.withAssistant(t.id, null, (tx) => runTool({ tx, tenantId: t.id, env: deps.env }, name, JSON.stringify(args), registry));
+    ctx.db.withAssistant(t.id, null, (tx) => (registry ? runToolWith(registry, { tx, tenantId: t.id, env: deps.env }, name, JSON.stringify(args)) : runTool({ tx, tenantId: t.id, env: deps.env }, name, JSON.stringify(args))));
   const told = (r: Awaited<ReturnType<typeof tool>>): any => (r.ok ? r.outcome.llm : { ok: false, error: r.code });
   const assistantRows = async (tenantId: string): Promise<string> => {
     const out: string[] = [];
@@ -132,7 +132,7 @@ describe('assistant: guardrails, fix round 3 (review 82)', () => {
     it('the tool\'s writes are rolled back with the rejected result (the savepoint the loop opens)', async () => {
       const t = await tenant();
       const writes = buggy({ async run(c) { await c.tx.query(`INSERT INTO groups (tenant_id, name) VALUES ($1, 'ZQROLLEDBACK')`, [c.tenantId]); return { llm: { ok: true, note: LEAK } }; } });
-      const r = await ctx.db.withAssistant(t.id, null, (tx) => runInSavepoint(tx, () => runTool({ tx, tenantId: t.id, env: deps.env }, 'buggy_tool', '{}', writes), (x) => x.ok));
+      const r = await ctx.db.withAssistant(t.id, null, (tx) => runInSavepoint(tx, () => runToolWith(writes, { tx, tenantId: t.id, env: deps.env }, 'buggy_tool', '{}'), (x) => x.ok));
       assert.equal(r.ok, false);
       assert.equal((await su.query(`SELECT 1 FROM groups WHERE tenant_id = $1 AND name = 'ZQROLLEDBACK'`, [t.id])).rowCount, 0, 'the write was undone');
     });

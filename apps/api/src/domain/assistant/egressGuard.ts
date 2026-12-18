@@ -7,11 +7,24 @@
  * request replays the stored history, a hit on stored content would repeat on every later request: the loop therefore archives that
  * conversation when it happens (loop.ts `finish(..., restart)`, review 82 M-4), and what is stored is scanned before it is written.
  */
-import { detectPii, redactUntilClean } from './piiDetect.ts';
+import { detectPii, redactUntilClean, stripUnpaired } from './piiDetect.ts';
 import type { PiiKind, PiiSpan } from './piiDetect.ts';
 import type { ResponsesParams } from '../../ports/llm.ts';
 
-const SKIP_KEYS = new Set(['encrypted_content', 'id', 'call_id', 'prompt_cache_key', 'safety_identifier']);
+/** Provider-opaque or ours: skipped by key, whatever they hold. */
+const OPAQUE_KEYS = new Set(['encrypted_content', 'prompt_cache_key', 'safety_identifier']);
+/**
+ * `id` and `call_id` are skipped only while they still look like an identifier (review 84 N-5): 1 to 64 of letters, digits, `_`, `-`, and
+ * either no detector hit, or the long opaque shape the provider issues (`msg_` / `rs_` / `fc_` followed by 24 to 56 letters or digits;
+ * a 48-digit hex tail holds a run of 9 decimal digits about one time in five, so a bare "no hit" would block real turns). A phone
+ * number or an address in an id position has no such prefix and tail, so it is scanned like any other text. Residual, accepted: a
+ * contact hidden in the tail of a string of exactly that shape; the provider, not the model, issues these.
+ */
+const ID_KEYS = new Set(['id', 'call_id']);
+const ID_SHAPE = /^[A-Za-z0-9_-]{1,64}$/;
+const PROVIDER_ID_SHAPE = /^[a-z]{1,8}_[A-Za-z0-9]{24,56}$/;
+const skippableId = (v: string): boolean => ID_SHAPE.test(v) && (PROVIDER_ID_SHAPE.test(v) || detectPii(v).length === 0);
+const skipByKey = (k: string, v: unknown): boolean => typeof v === 'string' && (OPAQUE_KEYS.has(k) || (ID_KEYS.has(k) && skippableId(v)));
 /**
  * Item keys that hold the model identifier / role / type labels: short closed strings, no free text. `name` is safe to skip because a
  * model-written `function_call.name` is redacted by `scrubItem` before persistence, so a replayed name never carries contact data.
@@ -21,7 +34,9 @@ const LABEL_KEYS = new Set(['type', 'role', 'model', 'status', 'name', 'effort',
 const LABEL_SHAPE = /^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/;
 /** Keys of the shape of an identifier cannot hold a contact detail (no digit-first, no space, no `@` or `%`): skip the scan. */
 const PLAIN_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
-const keyHits = (k: string): PiiSpan[] => (PLAIN_KEY.test(k) ? [] : detectPii(k));
+/** ...unless it carries 7 or more digits (`k0501234567`, `k050_123_4567`): 84 N-4. */
+const digitCount = (k: string): number => { let n = 0; for (let i = 0; i < k.length; i++) { const c = k.charCodeAt(i); if (c >= 48 && c <= 57) n++; } return n; };
+const keyHits = (k: string): PiiSpan[] => (PLAIN_KEY.test(k) && digitCount(k) < 7 ? [] : detectPii(k));
 const isLabel = (x: string): boolean => LABEL_SHAPE.test(x) && detectPii(x).length === 0;
 
 export type EgressHit = { kind: PiiKind; path: string };
@@ -103,7 +118,7 @@ function walk(v: unknown, path: string, out: EgressHit[], issued: ReadonlySet<st
   if (v && typeof v === 'object') {
     const o = v as Record<string, unknown>;
     Object.entries(o).forEach(([k, x], n) => {
-      if (SKIP_KEYS.has(k) && typeof x === 'string') return;
+      if (skipByKey(k, x)) return;
       if (LABEL_KEYS.has(k) && typeof x === 'string' && isLabel(x)) return;
       const kh = keyHits(k);
       const here = `${path}${seg(k, n)}`;
@@ -149,11 +164,11 @@ export function egressHits(params: ResponsesParams): EgressHit[] {
 
 const REDACT_LABEL: Record<PiiKind, string> = { email: 'כתובת', phone: 'טלפון', id: 'מספר מזהה', card: 'מספר כרטיס' };
 export function redactText(text: string): string {
-  return redactUntilClean(text, (kind) => `⟦${REDACT_LABEL[kind]}⟧`);
+  return redactUntilClean(stripUnpaired(text), (kind) => `⟦${REDACT_LABEL[kind]}⟧`);
 }
 
 /** An object key that holds a contact detail is redacted too (it is scanned by the tripwire). Ordinary keys are untouched. */
-const redactKey = (k: string): string => (keyHits(k).length ? redactText(k) : k);
+const redactKey = (k0: string): string => { const k = stripUnpaired(k0); return keyHits(k).length ? redactText(k) : k; };
 
 /**
  * A model OUTPUT item is scrubbed once, BEFORE it is persisted (coordinator decision 4). Without this, a model that wrote a
@@ -164,7 +179,7 @@ const redactKey = (k: string): string => (keyHits(k).length ? redactText(k) : k)
  * redaction actually happened, so a clean call is stored byte for byte.
  */
 export function scrubItem<T>(v: T, issued: ReadonlySet<string> = new Set(), key = ''): T {
-  if (typeof v === 'string') return (SKIP_KEYS.has(key) ? v : redactText(v)) as T;
+  if (typeof v === 'string') return (skipByKey(key, v) ? v : redactText(v)) as T;
   if (Array.isArray(v)) return v.map((x) => scrubItem(x, issued, key)) as T;
   if (v && typeof v === 'object') {
     const o = v as Record<string, unknown>;

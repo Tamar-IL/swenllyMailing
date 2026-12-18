@@ -33,6 +33,14 @@ const PHONES: [string, string][] = [
   ['keycap emoji', '0\ufe0f\u20e35\ufe0f\u20e30\ufe0f\u20e31\ufe0f\u20e32\ufe0f\u20e33\ufe0f\u20e34\ufe0f\u20e35\ufe0f\u20e36\ufe0f\u20e37\ufe0f\u20e3'],
   ['Hebrew word for dot between groups', '050 נקודה 1234567'],
   ['mixed scripts and separators', '٠5𝟎‑1٢3/4_5·67'],
+  // Review 84 N-2 / 85 m10: any one or two symbols between digits once the chain holds 9, dingbat digits, blank fillers, 10-12 digits.
+  ['asterisks', '050*123*4567'], ['colons', '050:123:4567'], ['semicolon', '050;1234567'], ['tilde', '050~1234567'], ['equals', '050=1234567'],
+  ['apostrophes', "050'123'4567"], ['right quote and space', '050’ 1234567'], ['right double quotes', '050”123”4567'], ['two symbols', '050**1234567'],
+  ['dingbat negative circled', '⓿❺⓿❶❷❸❹❺❻❼'], ['dingbat sans-serif circled', '⓿➎⓿➀➁➂➃➄➅➆'], ['dingbat sans-serif negative circled', '⓿➏⓿➊➋➌➍➎➏➐'], ['double circled', '⓿⓹⓿⓵⓶⓷⓸⓹⓺⓻'],
+  ['negative circled 11-20', '⓿⓹⓿⓫⓬⓭⓮'],
+  ['Hangul filler U+3164', '0\u31645\u31640 1234567'], ['Braille blank U+2800', '050\u28001234567'], ['Hangul choseong filler U+115F', '05\u115f01234567'],
+  ['Hangul jungseong filler U+1160', '05\u11600 1234567'], ['halfwidth Hangul filler U+FFA0', '050\uffa01234567'],
+  ['US number, spaces', '212 555 1234'], ['US number, hyphens, country code', '1-212-555-1234'], ['UK number', '44 20 7946 0958'], ['bare 12-digit run', '123456789012'], ['bare 10-digit run', '2125551234'],
 ];
 const EMAILS: [string, string][] = [
   ['plain', 'moshe@gmail.com'], ['spaced both sides', 'moshe @ gmail.com'], ['space after', 'moshe@ gmail.com'], ['space before', 'moshe @gmail.com'],
@@ -42,6 +50,9 @@ const EMAILS: [string, string][] = [
   ['percent-encoded', 'moshe%40gmail.com'], ['percent-encoded dot', 'moshe@gmail%2Ecom'], ['HTML entity', 'moshe&#64;gmail.com'], ['hex HTML entity', 'moshe&#x40;gmail.com'],
   ['zero-width inside', 'mo\u200bshe@gm\u200bail.com'], ['astral letters', '𝐦𝐨𝐬𝐡𝐞@gmail.com'], ['digits in local part', '0501234567@gmail.com'],
   ['mixed obfuscation', 'moshe%40gmail (dot) com'],
+  ['-at- (84 N-2)', 'moshe-at-gmail.com'], ['_at_ (84 N-2)', 'moshe_at_gmail.com'], ['spaces round the dot', 'moshe @ gmail . com'], ['spaces round the dot, no spaced @', 'moshe@gmail . com'],
+  ['(at) and a spaced dot', 'moshe (at) gmail . com'], ['two spaced dots', 'moshe@gmail . co . il'],
+  ['letter by letter', 'm o s h e @ g m a i l . c o m'], ['letter by letter, tight @', 'm o s h e@g m a i l . c o m'],
 ];
 const NOT_FLAGGED_TEXT = 'שלום, אפשר לשלוח את זה מחר בבוקר?';
 
@@ -143,10 +154,10 @@ describe('detectPii: what is and is not flagged (false-positive corpus)', () => 
   const CLEAN = [
     'נשלח ב-12 בחודש, 3 פעמים, מחיר 150 ש"ח', 'גרסה 2026', 'מחיר 1,234,567 ש"ח', 'ב-2026 נפתח סניף', '12 בחודש', '5 עד 10 איש',
     'גרסה 2.1.4 יצאה', 'version 10.2.3.4', 'הנחה של 20% עד 31.12', 'סכום 99.90 ש"ח', 'ת"ז 12345678', '1234 5678', '12345678',
-    'שלחו ל-4580 איש 2000 נוספים 100000 עוד', 'מדף 3 קומה 4 חדר 12', 'ההזמנה בתאריך 12/05/2027', '2026-12-18 10:30', 'שעה 10:30 עד 12:00',
+    'שלחו ל-4580 איש 2000 נוספים 100000 עוד', 'מדף 3 קומה 4 חדר 12', 'ההזמנה בתאריך 12/05/2027', 'שעה 10:30 עד 12:00',
     'zero five zero 1234567', NOT_FLAGGED_TEXT, 'להתראות, משה', 'a @ b', 'נפגש @ הבית', 'look at this', 'meet at five',
     'נקודה למחשבה', 'נקודה 3 ונקודה 4', 'נקודה', 'הכל בסדר (at) ?',
-    'מזהה: 9485-6496',
+    'מזהה: 9485-6496', 'a-at-b', 'we sit at 5 sharp', 'x at y . com', 'look at this . Then', 'שלום . עולם', '3.5 * 2.5 * 4', '1*2*3*4*5', '12*34*56*78', 'a b c d e', 'אחד ב ג ד',
   ];
   for (const t of CLEAN) it(`not flagged: ${t}`, () => assert.deepEqual(kinds(t), []));
   it('a server UUID is not flagged by the egress tripwire only under an id key (the detector itself is unchanged)', () => {
@@ -158,6 +169,9 @@ describe('detectPii: what is and is not flagged (false-positive corpus)', () => 
   // Known, documented over-captures. They are asserted so that a change in either direction is a visible decision (M-1).
   const KNOWN_FLAGGED: [string, string][] = [
     ['05.01.2027 10:30', 'phone'], ['05/01/2027 10:30', 'phone'], ['הזמנה 123456789', 'id'], ['123,456,789', 'id'], ['1766052000000', 'card'], ['3f2a9485-6496-1a2b', 'id'],
+    // New with the round-4 tightening (85 m10 / 84 N-2): a 10 to 12 digit run of any start, and symbols between digits.
+    ['2026-12-18 10:30', 'phone'], ['1,234,567,890', 'phone'], ['10:30:45 12/05/2027', 'phone'], ['1:2:3:4:5:6:7:8:9', 'id'], ['100% 200% 300%', 'id'],
+    ['meet at 10.30', 'email'], ['break-at-10.30 sharp', 'email'], ['2 @ 3.99 each', 'email'], ['meeting @ noon . Next', 'email'],
   ];
   for (const [t, k] of KNOWN_FLAGGED) it(`known over-capture (M-1, founder decision pending): ${t}`, () => assert.ok(kinds(t).includes(k), kinds(t).join()));
 });
@@ -244,5 +258,46 @@ describe('piiTokens: one map across fields, literal brackets (L-2)', () => {
     assert.deepEqual(refuseContacts('050-1234567'), { ok: false, code: 'contact_detail_in_text' });
     assert.deepEqual(refuseContacts('⟦טלפון 1⟧'), { ok: false, code: 'placeholder_changed' });
     assert.deepEqual(refuseContacts('שלום'), { ok: true, text: 'שלום' });
+  });
+});
+
+
+describe('linear time (review 85 M1, 84 N-1): the detector runs on every stored byte on every request', () => {
+  const N = 60000;
+  /** Wall time of `fn`, best of two (one cold run can pay for the regex compiler and the GC). */
+  const ms = (fn: () => unknown): number => { let best = Infinity; for (let i = 0; i < 2; i++) { const t = process.hrtime.bigint(); fn(); best = Math.min(best, Number(process.hrtime.bigint() - t) / 1e6); } return best; };
+  const BOUND = 200;
+  const SHAPES: [string, string][] = [
+    ["60,000 'a'", 'a'.repeat(N)], ["60,000 '-'", '-'.repeat(N)], ["60,000 'ש'", 'ש'.repeat(N)], ["'1.1.' x 15,000", '1.1.'.repeat(N / 4)],
+    ['a long URL', 'https://example.com/' + 'a/'.repeat(N / 2)], ['60,000 digits', '1'.repeat(N)], ["'1-' x 30,000", '1-'.repeat(N / 2)],
+    ["'a@' x 30,000", 'a@'.repeat(N / 2)], ["' @' x 30,000", ' @'.repeat(N / 2)], ["'a at ' x 12,000", 'a at '.repeat(N / 5)], ["'a-at-' x 12,000", 'a-at-'.repeat(N / 5)],
+    ["'a dot ' x 10,000", 'a dot '.repeat(N / 6)], ["'%4' x 30,000", '%4'.repeat(N / 2)], ["'&#' x 30,000", '&#'.repeat(N / 2)], ["'(at)' x 15,000", '(at)'.repeat(N / 4)],
+    ['spaces then an unfinished (dot', ' '.repeat(N) + '(dot'], ['spaces then an unfinished (at', ' '.repeat(N) + '(at'], ["'x ' x 30,000 with a final @", 'x '.repeat(N / 2) + '@'],
+    ["'1*' x 30,000", '1*'.repeat(N / 2)], ["'1 *' x 20,000", '1 *'.repeat(N / 3)], ["'a b ' x 15,000 around an @", 'a b '.repeat(N / 8) + '@ ' + 'c d '.repeat(N / 8)],
+    ["a 60,000-char token holding one @", 'x'.repeat(N / 2) + '@' + 'y'.repeat(N / 2)],
+  ];
+  for (const [label, v] of SHAPES) it(`detectPii over ${label} runs in under ${BOUND} ms`, () => {
+    const t = ms(() => detectPii(v));
+    assert.ok(t < BOUND, `${label}: ${t.toFixed(0)} ms`);
+  });
+  for (const [label, v] of [SHAPES[0]!, SHAPES[2]!, SHAPES[3]!, SHAPES[4]!, SHAPES[5]!]) it(`tokeniseFields over ${label} runs in under ${BOUND} ms`, () => {
+    const t = ms(() => tokeniseFields({ body: v }));
+    assert.ok(t < BOUND, `${label}: ${t.toFixed(0)} ms`);
+  });
+  it("tokeniseFields over '⟦ ' x 30,000 (every character a literal bracket) runs in under 400 ms (was 1.5 s)", () => {
+    const t = ms(() => tokeniseFields({ body: '⟦ '.repeat(N / 2) }));
+    assert.ok(t < 400, `${t.toFixed(0)} ms`);
+  });
+  it('the work is linear, not just fast on this machine: doubling the input less than triples the time', () => {
+    for (const unit of ['a', '1.1.', '⟦ ', 'a@']) {
+      const small = ms(() => tokeniseFields({ body: unit.repeat(20000) })); const big = ms(() => tokeniseFields({ body: unit.repeat(40000) }));
+      assert.ok(big < Math.max(small * 3.2, 25), `${JSON.stringify(unit)}: ${small.toFixed(1)} -> ${big.toFixed(1)} ms`);
+    }
+  });
+  it('a bounded address: an @ with 100,000 characters on each side is one span of at most 320 on each side, found at once', () => {
+    const v = 'x'.repeat(100000) + '@' + 'y'.repeat(100000);
+    const spans = detectPii(v);
+    assert.equal(spans.length, 1);
+    assert.ok(spans[0]!.end - spans[0]!.start <= 641);
   });
 });

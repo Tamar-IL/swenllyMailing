@@ -382,9 +382,14 @@ export type ToolRun = { ok: true; outcome: ToolOutcome } | { ok: false; code: 'i
  * `result_rejected`, and the caller rolls the tool's writes back (`runInSavepoint`). Without it a tool that forgot to tokenise a field
  * leaked to the model and then, being stored, blocked the conversation on every later request.
  *
- * `registry` is for tests only (the doc 20 section 7 buggy-tool negative control); production always uses the frozen `TOOL_REGISTRY`.
+ * This is the ONE walk of a tool's output (the loop does not repeat it, review 85 m4). `runToolWith` takes the registry as a
+ * parameter and is exported for tests only (the doc 20 section 7 buggy-tool negative control); production calls `runTool`, which
+ * is fixed to the frozen `TOOL_REGISTRY`.
  */
-export async function runTool(ctx: ToolCtx, name: string, rawArgs: string, registry: Readonly<Record<string, ToolDef>> = TOOL_REGISTRY): Promise<ToolRun> {
+export const runTool = (ctx: ToolCtx, name: string, rawArgs: string): Promise<ToolRun> =>
+  runToolWith(TOOL_REGISTRY, ctx, name, rawArgs);
+
+export async function runToolWith(registry: Readonly<Record<string, ToolDef>>, ctx: ToolCtx, name: string, rawArgs: string): Promise<ToolRun> {
   const def = registry === TOOL_REGISTRY
     ? ((TOOL_NAMES as readonly string[]).includes(name) ? TOOL_REGISTRY[name as ToolName] : undefined)
     : (Object.hasOwn(registry, name) ? registry[name] : undefined);

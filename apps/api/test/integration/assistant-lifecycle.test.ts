@@ -141,7 +141,7 @@ describe('assistant: turn lifecycle fixes (gates 79 and 81)', () => {
     assert.equal(Number((await su.query(`SELECT count(*) AS n FROM assistant_turns WHERE conversation_id = $1`, [b.conversationId])).rows[0].n), 1);
   });
 
-  it('79 M3: concurrent writers to one conversation (loop, reaper, POST) never collide on seq', async () => {
+  it('79 M3: three concurrent writers (addMessage loops) to one conversation never collide on seq', async () => {
     const t = await tenant(); const b = await turnOf(t);
     const writer = (tag: string) => ctx.db.withTenant(t.id, async (tx) => { for (let i = 0; i < 15; i++) await addMessage(tx, clock, t.id, b.conversationId, 'notice', { tag, i }); });
     await Promise.all([writer('a'), writer('b'), writer('c')]);
@@ -185,6 +185,97 @@ describe('assistant: turn lifecycle fixes (gates 79 and 81)', () => {
     const r = await rows();
     assert.deepEqual(r.map((x) => x.outcome), ['provider_unavailable', 'cancelled'], 'timeout/5xx/abort are ledgered; the 429 left no row');
     assert.ok(r.every((x) => x.c > 0), 'with a cost, so the caps see them');
+  });
+
+  it('85 m2: a reaper holding the conversation lock makes the loop\'s guard WAIT, then stop cleanly (lock order conversation, then turn)', async () => {
+    const t = await tenant(); const b = await turnOf(t);
+    const g = gatedLlm(); g.state.next = toolCall('create_group', { name: 'לא תיווצר אחרי הניקוי' });
+    const before = await msgCount(b.conversationId);
+    const run = runTurn(mkDeps(g.llm), ids(t, b)); await g.waitArrived();
+    let commit!: () => void; const hold = new Promise<void>((r) => { commit = r; });
+    let locked!: () => void; const gotLock = new Promise<void>((r) => { locked = r; });
+    // What the reaper does: conversation lock first, then ends the turn, and keeps its transaction open.
+    const reaper = ctx.db.withTenant(t.id, async (tx) => {
+      await tx.query(`SELECT 1 FROM assistant_conversations WHERE id = $1 FOR UPDATE`, [b.conversationId]);
+      await tx.query(`UPDATE assistant_turns SET status = 'failed', outcome_code = 'deadline', finished_at = $2 WHERE id = $1`, [b.turnId, clock.now()]);
+      locked(); await hold;
+    });
+    await gotLock;
+    g.release();                                        // the model answers; the loop's guard now needs the conversation lock
+    let settled = false; void run.then(() => { settled = true; });
+    await sleep(250);
+    assert.equal(settled, false, 'the loop is waiting on the reaper\'s lock, not racing past it');
+    assert.equal(await msgCount(b.conversationId), before, 'nothing was written while the reaper held the lock');
+    commit(); await reaper;
+    assert.notEqual(await run, 'completed');
+    assert.equal(await msgCount(b.conversationId), before, 'after the reaper committed the guard saw a finished turn and wrote nothing');
+    assert.equal((await su.query(`SELECT 1 FROM groups WHERE tenant_id = $1 AND name = 'לא תיווצר אחרי הניקוי'`, [t.id])).rowCount, 0, 'the tool did not run');
+    assert.deepEqual(await status(b.turnId), { s: 'failed', c: 'deadline' });
+  });
+
+  it('85 m1: the reaper looks WITHOUT a lock first: a poll of a healthy turn does not queue behind the loop\'s conversation lock; a stale one does lock, and ends the turn', async () => {
+    const t = await tenant(); const b = await turnOf(t);
+    let commit!: () => void; const hold = new Promise<void>((r) => { commit = r; });
+    let locked!: () => void; const gotLock = new Promise<void>((r) => { locked = r; });
+    const loopTx = ctx.db.withAssistant(t.id, b.conversationId, async (tx) => {      // the loop's tool transaction
+      await tx.query(`SELECT 1 FROM assistant_conversations WHERE id = $1 FOR UPDATE`, [b.conversationId]); locked(); await hold;
+    });
+    await gotLock;
+    const quick = await Promise.race([
+      ctx.db.withTenant(t.id, (tx) => reapStaleTurns(tx, clock, svcCfg, t.id, b.conversationId)).then((n) => ({ n })),
+      sleep(400).then(() => 'blocked' as const)]);
+    assert.deepEqual(quick, { n: 0 }, 'nothing stale: answered at once, without waiting for the lock');
+    await clock.advance(200_000);                                                       // now the turn is past deadline + grace
+    let done = false; const slow = ctx.db.withTenant(t.id, (tx) => reapStaleTurns(tx, clock, svcCfg, t.id, b.conversationId)).then((n) => { done = true; return n; });
+    await sleep(250);
+    assert.equal(done, false, 'a stale turn needs the conversation lock, so it waits for the loop\'s transaction');
+    commit(); await loopTx;
+    assert.equal(await slow, 1);
+    assert.deepEqual(await status(b.turnId), { s: 'failed', c: 'deadline' });
+  });
+
+  it('85 m8: the poller never has two ticks in flight, however slow the database', async () => {
+    const t = await tenant(); const b = await turnOf(t);
+    let inFlight = 0; let peak = 0; let ticks = 0;
+    const slowDb = { ...ctx.db, withAssistant: <T>(tid: string, cid: string | null, fn: (tx: any) => Promise<T>) => ctx.db.withAssistant(tid, cid, (tx) => fn(new Proxy(tx, { get(target: any, prop) {
+      if (prop !== 'query') return target[prop];
+      return async (sql: string, params?: unknown[]) => {
+        if (!String(sql).includes('RETURNING cancel_requested_at AS c')) return target.query(sql, params);
+        inFlight++; ticks++; peak = Math.max(peak, inFlight);
+        try { await sleep(120); return await target.query(sql, params); } finally { inFlight--; }
+      };
+    } })) as any) } as unknown as Db;
+    const g = gatedLlm(); g.state.next = text('סיימתי');
+    const run = runTurn({ ...mkDeps(g.llm), db: slowDb }, ids(t, b)); await g.waitArrived();
+    await sleep(700);                                   // with a 20 ms interval and a 120 ms tick that is 30 attempts
+    g.release();
+    assert.equal(await run, 'completed');
+    assert.ok(ticks >= 3, `the poller ran (${ticks})`);
+    assert.equal(peak, 1, 'one tick at a time');
+  });
+
+  it('85 m3: migration 0345: an assistant test send records the CONVERSATION\'s user as requester; a foreign-tenant or unset conversation gives NULL', async () => {
+    const a = await tenant(); const other = await tenant();
+    const ba = await turnOf(a); const bo = await turnOf(other);
+    const send = (tenantId: string, conversationId: string | null, at: string) => ctx.db.withAssistant(tenantId, conversationId, (tx) =>
+      tx.query(`INSERT INTO test_sends (tenant_id, source_kind, source_id, requested_at) VALUES ($1,'neutral',NULL,$2)`, [tenantId, new Date(at)]));
+    const read = async (tenantId: string, at: string) => (await su.query(`SELECT requested_by::text AS by, requested_by_user_id AS u, verified_address_id AS v FROM test_sends WHERE tenant_id = $1 AND requested_at = $2`, [tenantId, new Date(at)])).rows;
+    await send(a.id, ba.conversationId, '2026-09-07T10:00:00Z');
+    assert.deepEqual(await read(a.id, '2026-09-07T10:00:00Z'), [{ by: 'assistant', u: a.userId, v: null }], 'own conversation: its user, never an address');
+    await send(a.id, bo.conversationId, '2026-09-07T10:01:00Z');                       // a conversation of ANOTHER tenant
+    assert.deepEqual(await read(a.id, '2026-09-07T10:01:00Z'), [{ by: 'assistant', u: null, v: null }], 'foreign-tenant conversation: NULL');
+    await send(a.id, null, '2026-09-07T10:02:00Z');                                    // no conversation context
+    assert.deepEqual(await read(a.id, '2026-09-07T10:02:00Z'), [{ by: 'assistant', u: null, v: null }], 'unset: NULL, the job fails closed');
+    await send(a.id, '00000000-0000-4000-8000-0000000000aa', '2026-09-07T10:03:00Z');  // an id that is no conversation
+    assert.deepEqual(await read(a.id, '2026-09-07T10:03:00Z'), [{ by: 'assistant', u: null, v: null }], 'unknown conversation: NULL');
+  });
+
+  it('84 N-6: a message with NUL or a lone surrogate is stored without them (no 500, nothing poisoned)', async () => {
+    const t = await tenant();
+    const b = await begin(t, 'שלום\u0000 עולם\ud800 ו\udc00טוב\ud83d\ude00'); if (b.kind !== 'turn') throw new Error('turn');
+    const row = (await su.query(`SELECT content->>'text' AS t FROM assistant_messages WHERE conversation_id = $1 AND role = 'owner'`, [b.conversationId])).rows[0];
+    assert.equal(row.t, 'שלום עולם וטוב\ud83d\ude00');
+    await assert.rejects(begin(await tenant(), '\u0000\ud800 '), (e: unknown) => (e as { code?: string }).code === 'context_too_long', 'only such characters: refused cleanly, not a crash');
   });
 
   it('81 L4 / 79 m7: a turn is readable and cancellable only by its own conversation\'s user', async () => {

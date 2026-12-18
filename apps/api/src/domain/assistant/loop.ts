@@ -23,7 +23,7 @@ import { runTool } from './tools/registry.ts';
 import type { ToolRun } from './tools/registry.ts';
 import type { ToolEnv } from './tools/registry.ts';
 import { auditAssistant } from './auditAssistant.ts';
-import { issuedIds, scrubItem, toolOutputHits } from './egressGuard.ts';
+import { issuedIds, scrubItem } from './egressGuard.ts';
 import { CONVERSATION_RESTARTED_REPLY } from './prompt/index.ts';
 
 export type LoopConfig = { enabled: boolean; platformDailyBudgetMicros: number; maxLlmCalls: number; cancelPollMs: number };
@@ -92,9 +92,15 @@ async function runTurnUnsafe(deps: LoopDeps, ids: { tenantId: string; conversati
   const timer = setTimeout(() => abort('deadline'), remaining);
   // The poller is also the heartbeat: it runs for the whole turn, so a legitimate 30-90 s model call keeps `heartbeat_at` fresh and
   // the watchdog never reaps a live turn, while a dead process (no poller) is still reaped after the grace (doc 20 section 6.11).
+  // One tick at a time (review 85 m8): a slow database must not stack a connection per tick, so a tick is skipped while the last runs.
+  let polling = false;
   const poller = setInterval(() => {
+    if (polling) return;
+    polling = true;
     A((tx) => tx.query<{ c: Date | null }>(`UPDATE assistant_turns SET heartbeat_at = $2 WHERE id = $1 AND status = 'running' RETURNING cancel_requested_at AS c`, [turnId, clock.now()]))
-      .then((r) => { if (!r.rows[0]) abort('lost'); else if (r.rows[0].c) abort('cancelled'); }).catch(() => undefined);
+      .then((r) => { if (!r.rows[0]) abort('lost'); else if (r.rows[0].c) abort('cancelled'); })
+      .catch(() => undefined)
+      .finally(() => { polling = false; });
   }, cfg.cancelPollMs);
   poller.unref?.(); timer.unref?.();
   if (turn.cancel_requested_at) abort('cancelled');
@@ -137,7 +143,11 @@ async function runTurnUnsafe(deps: LoopDeps, ids: { tenantId: string; conversati
     return code ?? 'completed';
   };
   /** A guard that did not say `ok`: end the turn for the reason it names, or stop silently when the turn or conversation is gone. */
-  const stopped = (g: Exclude<Guard, 'ok'>): Promise<AssistantErrorCode | 'completed'> => (g === 'gone' ? Promise.resolve('internal') : finish(g));
+  const stopped = (g: Exclude<Guard, 'ok'>): Promise<AssistantErrorCode | 'completed'> => {
+    if (g !== 'gone') return finish(g);
+    deps.log?.({ event: 'assistant.turn_gone' });             // the turn was reaped or the conversation deleted under us: nothing to write, but say so
+    return Promise.resolve('internal');
+  };
 
   try {
     let rejected = 0;
@@ -164,7 +174,8 @@ async function runTurnUnsafe(deps: LoopDeps, ids: { tenantId: string; conversati
         });
       } catch (err) {
         if (why() === 'lost') return 'internal';
-        const code: AssistantErrorCode = why() as AssistantErrorCode | null ?? (err instanceof AssistantError ? err.code : 'internal');
+        const w = why();                                                       // 'lost' returned above, so only a deadline or a cancel is left
+        const code: AssistantErrorCode = w === 'deadline' || w === 'cancelled' ? w : (err instanceof AssistantError ? err.code : 'internal');
         deps.log?.({ event: 'assistant.call_failed', code });
         return await finish(code, code === 'egress_blocked');
       }
@@ -172,12 +183,15 @@ async function runTurnUnsafe(deps: LoopDeps, ids: { tenantId: string; conversati
       // Doc 20 section 6.6 table: a `refusal` content item, or a response that did not complete, ends the turn as `refused` and its
       // output is NOT persisted: the refusal text is never stored, and the tool calls of a half-finished response are never run.
       if (res.status === 'incomplete' || res.output.some(hasRefusal)) return await finish('refused');
-      const calls = res.output.filter((o) => o['type'] === 'function_call') as { call_id: string; name: string; arguments: string }[];
       const issued = issuedIds(params.input);
-      const output = res.output;
+      const stored = res.output.map((item) => scrubItem(item, issued));
+      // The call ids come from the STORED copy: a call_id that was not identifier-shaped is rewritten by the scrub, and the tool_result
+      // we write must carry the same id as the call we stored, or the pair would not match when the history is replayed.
+      const calls = res.output.flatMap((o, i) => (o['type'] === 'function_call'
+        ? [{ ...(o as { name: string; arguments: string }), call_id: (stored[i] as { call_id: string }).call_id }] : []));
       const wrote = await A(async (tx) => {
         const g = await guard(tx); if (g !== 'ok') return g;
-        for (const item of output) await addMessage(tx, clock, tenantId, conversationId, 'assistant', { item: scrubItem(item, issued), turn_id: turnId });
+        for (const item of stored) await addMessage(tx, clock, tenantId, conversationId, 'assistant', { item, turn_id: turnId });
         return g;
       });
       if (wrote !== 'ok') return await stopped(wrote);
@@ -191,12 +205,9 @@ async function runTurnUnsafe(deps: LoopDeps, ids: { tenantId: string; conversati
           let output: string; let cards: { kind: string; id: string | null }[] = []; let effects: { effect: string; refId: string }[] = [];
           let verdict: 'ok' | 'rejected' | 'other' = 'other';
           try {
-            // Backstop on top of `runTool`'s own result walk: what is about to be stored as the tool_result is scanned once more, and a
-            // hit rolls the tool's writes back like any rejected result (review 82 M-4).
-            const r = await runInSavepoint(tx, async (): Promise<ToolRun> => {
-              const x = await runTool({ tx, tenantId, env: deps.env }, c.name, c.arguments);
-              return x.ok && toolOutputHits(x.outcome.llm).length > 0 ? { ok: false, code: 'result_rejected' } : x;
-            }, (x) => x.ok);
+            // `runTool` walks the result (the one walk, review 85 m4): what would be stored as the tool_result is judged by the tripwire
+            // rule, and a hit comes back as `result_rejected`, so the savepoint rolls the tool's writes back (review 82 M-4).
+            const r = await runInSavepoint(tx, (): Promise<ToolRun> => runTool({ tx, tenantId, env: deps.env }, c.name, c.arguments), (x) => x.ok);
             if (r.ok) { output = JSON.stringify(r.outcome.llm); cards = r.outcome.cards ?? []; effects = r.outcome.effects ?? []; verdict = 'ok'; }
             else { output = JSON.stringify({ ok: false, error: r.code }); if (r.code === 'result_rejected') verdict = 'rejected'; }
           } catch { output = JSON.stringify({ ok: false, error: 'internal' }); }

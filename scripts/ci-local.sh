@@ -84,8 +84,8 @@ for db in "$TEMPLATE" "$BOOT_DB"; do
   $PSQL -d "$db" \
     -c "REVOKE ALL ON SCHEMA public FROM PUBLIC;" \
     -c "GRANT ALL ON SCHEMA public TO swenlly_owner;" \
-    -c "GRANT USAGE ON SCHEMA public TO swenlly_app, swenlly_system, swenlly_secrets;" \
-    -c "GRANT CONNECT ON DATABASE \"${db}\" TO swenlly_app, swenlly_system, swenlly_secrets;"
+    -c "GRANT USAGE ON SCHEMA public TO swenlly_app, swenlly_system, swenlly_secrets, swenlly_assistant;" \
+    -c "GRANT CONNECT ON DATABASE \"${db}\" TO swenlly_app, swenlly_system, swenlly_secrets, swenlly_assistant;"
 done
 
 log "migrate the CI template ($TEMPLATE)"

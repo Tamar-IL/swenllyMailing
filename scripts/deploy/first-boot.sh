@@ -80,6 +80,10 @@ set_password() { # role url
 set_password swenlly_app     "$(env_get "$APP_ENV_FILE" DATABASE_URL)"
 set_password swenlly_system  "$(env_get "$APP_ENV_FILE" DATABASE_SYSTEM_URL)"
 set_password swenlly_secrets "$(env_get "$APP_ENV_FILE" DATABASE_SECRETS_URL)"
+# FT-2 Phase 4: the assistant principal. It ships OFF, so its URL may be absent from an older env file: then the role
+# keeps no password and cannot log in over TCP (the image's pg_hba requires scram-sha-256).
+assistant_url="$(env_get "$APP_ENV_FILE" DATABASE_ASSISTANT_URL || true)"
+if [ -n "$assistant_url" ]; then set_password swenlly_assistant "$assistant_url"; fi
 OWNER_PW="$(env_get "$COMPOSE_ENV_FILE" DB_OWNER_PASSWORD)"
 [[ "$OWNER_PW" =~ ^[A-Za-z0-9]{16,}$ ]] || die "DB_OWNER_PASSWORD must be 16+ alphanumerics"
 printf "ALTER ROLE swenlly_owner PASSWORD '%s';\n" "$OWNER_PW" | psql_super -d postgres
@@ -97,8 +101,8 @@ fi
 psql_super -d "${DB_NAME}" \
   -c "REVOKE ALL ON SCHEMA public FROM PUBLIC;" \
   -c "GRANT ALL ON SCHEMA public TO swenlly_owner;" \
-  -c "GRANT USAGE ON SCHEMA public TO swenlly_app, swenlly_system, swenlly_secrets;" \
-  -c "GRANT CONNECT ON DATABASE \"${DB_NAME}\" TO swenlly_app, swenlly_system, swenlly_secrets;"
+  -c "GRANT USAGE ON SCHEMA public TO swenlly_app, swenlly_system, swenlly_secrets, swenlly_assistant;" \
+  -c "GRANT CONNECT ON DATABASE \"${DB_NAME}\" TO swenlly_app, swenlly_system, swenlly_secrets, swenlly_assistant;"
 
 info "7/11 migrate"
 dc run --rm -T migrate

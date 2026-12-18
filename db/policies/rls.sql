@@ -115,7 +115,11 @@ DECLARE
     -- test-send record. Owner-session writes only; swenlly_system gets nothing.
     'templates', 'test_sends',
     -- 0330 (FT-2 Phase 3, docs/design/20-ft2-architecture.md section 5): the owner's per-step skip choice.
-    'setup_step_skips'
+    'setup_step_skips',
+    -- 0341 (FT-2 Phase 4, docs/design/20-ft2-architecture.md §6.8): the assistant's conversation, turn and ledger
+    -- tables. The owner's POST (swenlly_app) writes the owner message and the turn; the loop (swenlly_assistant,
+    -- its own policies at the end of this file) writes everything after. swenlly_system gets nothing.
+    'assistant_conversations', 'assistant_messages', 'assistant_turns', 'assistant_turn_events', 'assistant_usage'
   ];
   -- ---- DUAL class: app sees its tenant, system sees everything --------------------------------
   dual_tables text[] := ARRAY[
@@ -363,6 +367,18 @@ GRANT SELECT, INSERT, UPDATE, DELETE         ON templates            TO swenlly_
 GRANT SELECT, INSERT, UPDATE                 ON test_sends           TO swenlly_app;
 -- FT-2 Phase 3. A skip is inserted by the owner and deleted by an un-skip; it is never updated.
 GRANT SELECT, INSERT, DELETE                 ON setup_step_skips     TO swenlly_app;
+-- FT-2 Phase 4. The owner's POST /api/assistant/messages (one short withTenant transaction) inserts the conversation, the
+-- owner message and the turn, and the watchdog/cancel/read routes update the turn. History is insert-only (a trigger
+-- refuses UPDATE on messages for every role); DELETE is the retention sweep and "delete conversation".
+GRANT SELECT, INSERT, UPDATE, DELETE         ON assistant_conversations TO swenlly_app;
+GRANT SELECT, INSERT, DELETE                 ON assistant_messages     TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON assistant_turns        TO swenlly_app;
+GRANT SELECT, INSERT, DELETE                 ON assistant_turn_events  TO swenlly_app;
+GRANT SELECT                                 ON assistant_usage        TO swenlly_app;
+GRANT SELECT                                 ON platform_flags         TO swenlly_app;
+GRANT SELECT                                 ON assistant_platform_spend TO swenlly_app;
+-- The operator script flips the runtime kill switch on the system pool (no redeploy).
+GRANT SELECT, UPDATE                         ON platform_flags         TO swenlly_system;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON files                TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON file_request_tokens  TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON requester_allowlist  TO swenlly_app;
@@ -474,3 +490,162 @@ GRANT SELECT (id, tenant_id, provider, kind, status, root_folder_id, external_ac
 -- Drive connection tier: the oauth_authorizations purge sweep is TENANT-scoped (same reasoning as
 -- purge_expired_pending_subscribers above) — it runs inside withTenant(), once per active tenant.
 GRANT EXECUTE ON FUNCTION purge_expired_oauth_authorizations(timestamptz) TO swenlly_app;
+
+-- =============================================================================================
+-- swenlly_assistant — FT-2 Phase 4 (docs/design/20-ft2-architecture.md §6.4). INV-AI-1 and INV-AI-2 live HERE.
+--
+-- A dedicated login role, reachable only through `withAssistant()` (db/pool.ts), with an ALLOW-LIST of columns. It has no
+-- grant on any address column and none on any owner-commit write, so "the assistant prepares; only the owner commits" and
+-- "no recipient data reaches the LLM" do not depend on a prompt or on a WHERE clause. Every grant below is traceable to a
+-- row of the per-tool table in doc 20 §6.5.1; `db/roles/swenlly_assistant.privileges.snapshot` pins the whole listing and
+-- `test/arch/assistant-privileges.snapshot.test.ts` fails on any difference.
+--
+-- The REVOKE first makes this block the WHOLE truth on every run (this file is applied idempotently): a grant typed
+-- elsewhere, or left by an earlier version of this block, does not survive.
+-- =============================================================================================
+REVOKE ALL ON ALL TABLES    IN SCHEMA public FROM swenlly_assistant;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM swenlly_assistant;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM swenlly_assistant;
+
+-- A policy expression runs with the invoker's privileges, so the role must be able to call the tenant GUC reader.
+GRANT EXECUTE ON FUNCTION app_current_tenant() TO swenlly_assistant;
+
+-- tenants: context, controls, the footer for the in-memory lint. NO owner_email, no billing or lane columns.
+GRANT SELECT (id, slug, display_name, consent_mode, settings, status, assistant_disabled_at, assistant_owner_off_at)
+  ON tenants TO swenlly_assistant;
+DROP POLICY IF EXISTS assistant_select ON tenants;
+CREATE POLICY assistant_select ON tenants AS PERMISSIVE FOR SELECT TO swenlly_assistant
+  USING (id = app_current_tenant());
+
+-- subscribers: counts only (`get_list_summary`, `v_assistant_setup_facts`). NO id, email, display_name, token.
+GRANT SELECT (tenant_id, status, is_test) ON subscribers TO swenlly_assistant;
+DROP POLICY IF EXISTS assistant_select ON subscribers;
+CREATE POLICY assistant_select ON subscribers AS PERMISSIVE FOR SELECT TO swenlly_assistant
+  USING (tenant_id = app_current_tenant());
+
+-- import_batches: status and counts. No mapping, consent_note, attestation_text. `confirmed` and `rows_purged_at` are two
+-- counters/timestamps `v_assistant_setup_facts` reads (doc 20 §6.4 listed neither: filed as a design gap).
+GRANT SELECT (id, tenant_id, source, status, error_code, row_count, counts, confirmed, owner_ready_at, staged_expires_at,
+              ready_expires_at, rows_purged_at, created_at)
+  ON import_batches TO swenlly_assistant;
+DROP POLICY IF EXISTS assistant_select ON import_batches;
+CREATE POLICY assistant_select ON import_batches AS PERMISSIVE FOR SELECT TO swenlly_assistant
+  USING (tenant_id = app_current_tenant());
+
+-- broadcasts: read the draft text and its lint; INSERT a draft; UPDATE subject and body_text of an unlocked, plain-text draft.
+-- No body_html (only the generated has_body_html), no status, scheduled_at, audience_*, lint_warnings_acknowledged, failure_reason.
+GRANT SELECT (id, tenant_id, status, is_self_test, subject, body_text, has_body_html, content_version, send_locked_at,
+              lint_status, lint_findings, started_at, completed_at, recipient_count, created_at)
+  ON broadcasts TO swenlly_assistant;
+GRANT INSERT (tenant_id, subject, body_text, from_template_id) ON broadcasts TO swenlly_assistant;
+GRANT UPDATE (subject, body_text) ON broadcasts TO swenlly_assistant;
+DROP POLICY IF EXISTS assistant_select ON broadcasts;
+CREATE POLICY assistant_select ON broadcasts AS PERMISSIVE FOR SELECT TO swenlly_assistant
+  USING (tenant_id = app_current_tenant());
+DROP POLICY IF EXISTS assistant_insert ON broadcasts;
+CREATE POLICY assistant_insert ON broadcasts AS PERMISSIVE FOR INSERT TO swenlly_assistant
+  WITH CHECK (tenant_id = app_current_tenant() AND status = 'draft' AND NOT is_self_test);
+DROP POLICY IF EXISTS assistant_update ON broadcasts;
+CREATE POLICY assistant_update ON broadcasts AS PERMISSIVE FOR UPDATE TO swenlly_assistant
+  USING (tenant_id = app_current_tenant() AND status = 'draft' AND send_locked_at IS NULL AND NOT is_self_test AND NOT has_body_html)
+  WITH CHECK (tenant_id = app_current_tenant() AND status = 'draft');
+
+-- broadcast_recipients: counts through v_broadcast_stats. NO email, subscriber_id, skip_reason.
+GRANT SELECT (id, tenant_id, broadcast_id, status, subscriber_is_active) ON broadcast_recipients TO swenlly_assistant;
+DROP POLICY IF EXISTS assistant_select ON broadcast_recipients;
+CREATE POLICY assistant_select ON broadcast_recipients AS PERMISSIVE FOR SELECT TO swenlly_assistant
+  USING (tenant_id = app_current_tenant());
+
+-- templates: owner-authored text (tokenised before it leaves the process); UPDATE only an UNSAVED assistant template.
+-- `created_at` / `updated_at` are NOT NULL with no default (one clock), so the role must be able to write them
+-- (doc 20 §6.4 listed neither: filed as a design gap).
+GRANT SELECT (id, tenant_id, name, subject, body_text, content_version, lint_status, lint_findings, created_by_actor,
+              owner_saved_at, created_at)
+  ON templates TO swenlly_assistant;
+GRANT INSERT (tenant_id, name, subject, body_text, derived_from_template_id, created_at, updated_at) ON templates TO swenlly_assistant;
+GRANT UPDATE (name, subject, body_text, updated_at) ON templates TO swenlly_assistant;
+DROP POLICY IF EXISTS assistant_select ON templates;
+CREATE POLICY assistant_select ON templates AS PERMISSIVE FOR SELECT TO swenlly_assistant
+  USING (tenant_id = app_current_tenant());
+DROP POLICY IF EXISTS assistant_insert ON templates;
+CREATE POLICY assistant_insert ON templates AS PERMISSIVE FOR INSERT TO swenlly_assistant
+  WITH CHECK (tenant_id = app_current_tenant() AND created_by_actor = 'assistant' AND owner_saved_at IS NULL);
+DROP POLICY IF EXISTS assistant_update ON templates;
+CREATE POLICY assistant_update ON templates AS PERMISSIVE FOR UPDATE TO swenlly_assistant
+  USING (tenant_id = app_current_tenant() AND created_by_actor = 'assistant' AND owner_saved_at IS NULL)
+  WITH CHECK (tenant_id = app_current_tenant() AND created_by_actor = 'assistant' AND owner_saved_at IS NULL);
+
+-- groups: NO `name` (the generated assistant_visible_name is NULL for an import-value group). INSERT only, no UPDATE:
+-- the assistant does not rename groups (doc 20 N13).
+GRANT SELECT (id, tenant_id, name_origin, assistant_visible_name, owner_saved_at, archived_at, created_at) ON groups TO swenlly_assistant;
+GRANT INSERT (tenant_id, name) ON groups TO swenlly_assistant;
+DROP POLICY IF EXISTS assistant_select ON groups;
+CREATE POLICY assistant_select ON groups AS PERMISSIVE FOR SELECT TO swenlly_assistant
+  USING (tenant_id = app_current_tenant());
+DROP POLICY IF EXISTS assistant_insert ON groups;
+CREATE POLICY assistant_insert ON groups AS PERMISSIVE FOR INSERT TO swenlly_assistant
+  WITH CHECK (tenant_id = app_current_tenant() AND name_origin = 'assistant' AND owner_saved_at IS NULL);
+
+GRANT SELECT (tenant_id, group_id) ON group_members TO swenlly_assistant;
+DROP POLICY IF EXISTS assistant_select ON group_members;
+CREATE POLICY assistant_select ON group_members AS PERMISSIVE FOR SELECT TO swenlly_assistant
+  USING (tenant_id = app_current_tenant());
+
+-- test_sends: ask for a test to the owner's own login address. NO verified_address_id and NO requested_by (pinned by a
+-- trigger), no sent_to, no confirmed_by_user_id: the assistant can never name another recipient or press "הגיע".
+GRANT SELECT (id, tenant_id, requested_at, sent_at, failed_at, confirmed_at) ON test_sends TO swenlly_assistant;
+GRANT INSERT (tenant_id, source_kind, source_id, requested_at) ON test_sends TO swenlly_assistant;
+DROP POLICY IF EXISTS assistant_select ON test_sends;
+CREATE POLICY assistant_select ON test_sends AS PERMISSIVE FOR SELECT TO swenlly_assistant
+  USING (tenant_id = app_current_tenant());
+DROP POLICY IF EXISTS assistant_insert ON test_sends;
+CREATE POLICY assistant_insert ON test_sends AS PERMISSIVE FOR INSERT TO swenlly_assistant
+  WITH CHECK (tenant_id = app_current_tenant() AND requested_by = 'assistant' AND verified_address_id IS NULL);
+
+-- jobs: the ONE job kind it can create (AI-4 in the database): a test mail to the owner, whose payload is a test-send id.
+GRANT INSERT (kind, tenant_id, payload, idempotency_key, run_after, max_attempts) ON jobs TO swenlly_assistant;
+GRANT SELECT (id) ON jobs TO swenlly_assistant;
+DROP POLICY IF EXISTS assistant_insert ON jobs;
+CREATE POLICY assistant_insert ON jobs AS PERMISSIVE FOR INSERT TO swenlly_assistant
+  WITH CHECK (kind = 'send_owner_test' AND tenant_id = app_current_tenant() AND payload ?& ARRAY['testSendId']
+              AND (SELECT count(*) FROM jsonb_object_keys(payload)) = 1);
+DROP POLICY IF EXISTS assistant_select ON jobs;
+CREATE POLICY assistant_select ON jobs AS PERMISSIVE FOR SELECT TO swenlly_assistant
+  USING (kind = 'send_owner_test' AND tenant_id = app_current_tenant());
+
+-- audit_log: append-only, named columns only (Postgres checks INSERT privilege per named column even for NULL), no SELECT.
+GRANT INSERT (tenant_id, action, decision, actor_type, subject_type, subject_id, broadcast_id, detail, occurred_at)
+  ON audit_log TO swenlly_assistant;
+DROP POLICY IF EXISTS assistant_insert ON audit_log;
+CREATE POLICY assistant_insert ON audit_log AS PERMISSIVE FOR INSERT TO swenlly_assistant
+  WITH CHECK (tenant_id = app_current_tenant() AND actor_type = 'assistant');
+
+GRANT SELECT (tenant_id, step, skipped_at) ON setup_step_skips TO swenlly_assistant;
+DROP POLICY IF EXISTS assistant_select ON setup_step_skips;
+CREATE POLICY assistant_select ON setup_step_skips AS PERMISSIVE FOR SELECT TO swenlly_assistant
+  USING (tenant_id = app_current_tenant());
+
+-- The assistant's own tables. History is insert-only: no UPDATE on messages (and a trigger refuses it for every role).
+GRANT SELECT, INSERT, UPDATE ON assistant_conversations, assistant_turns, assistant_turn_events, assistant_usage TO swenlly_assistant;
+GRANT SELECT, INSERT         ON assistant_messages TO swenlly_assistant;
+DO $assistant$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['assistant_conversations', 'assistant_messages', 'assistant_turns', 'assistant_turn_events', 'assistant_usage'] LOOP
+    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_assistant ON %I', t);
+    EXECUTE format($f$
+      CREATE POLICY tenant_isolation_assistant ON %I AS PERMISSIVE FOR ALL TO swenlly_assistant
+        USING (tenant_id = app_current_tenant()) WITH CHECK (tenant_id = app_current_tenant())
+    $f$, t);
+  END LOOP;
+END
+$assistant$;
+
+-- GLOBAL: the runtime kill switch (read) and the platform's daily spend (read and add). Neither names a tenant.
+GRANT SELECT (assistant_enabled) ON platform_flags TO swenlly_assistant;
+GRANT SELECT, INSERT, UPDATE (cost_micros) ON assistant_platform_spend TO swenlly_assistant;
+
+-- Views, every one security_invoker (asserted from pg_class.reloptions by the arch test): the role's column grants and
+-- RLS apply underneath, so a view never widens it. v_broadcast_stats reads broadcasts and broadcast_recipients columns
+-- granted above; v_setup_state itself is NOT granted (it reads test_sends.sent_to, an address).
+GRANT SELECT ON v_broadcast_stats, v_assistant_setup_facts, v_assistant_compose_context TO swenlly_assistant;

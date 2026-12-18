@@ -16,6 +16,9 @@
 import { z } from 'zod';
 import { ConfigError } from './lib/errors.ts';
 import { SES_REGIONS, parseSnsTopicArn } from './lib/aws.ts';
+import {
+  MODEL_EFFORTS, OPENAI_HOSTS, SDK_REFUSED_ENV, parsePriceTable, pessimisticSetupCostMicros, type PriceTable,
+} from './lib/assistantConfig.ts';
 
 const bool = (dflt: boolean) =>
   z.union([z.boolean(), z.string()]).default(dflt).transform((v, ctx) => {
@@ -562,6 +565,36 @@ export const envSchema = z.object({
   /** JSON `{keyId: base64key}` for the contact HMAC (tombstones, platform block list). */
   CONTACT_HMAC_KEYS: z.string().default(DEV_CONTACT_HMAC_KEYS),
   CONTACT_HMAC_CURRENT_KEY_ID: z.string().default('dev1'),
+
+  // ---- FT-2 Phase 4: the assistant (docs/design/20-ft2-architecture.md §6, §8; provider = OpenAI, founder F-E). ----
+  /** The LLM provider switch. `fake` is the scripted, offline provider; `openai` is the Responses-API adapter and is
+   *  refused under NODE_ENV=test (a test run must not be able to reach a provider). */
+  PROVIDER_LLM: z.enum(['fake', 'openai']).default('fake'),
+  /** The master switch: the assistant is off unless a deployment turns it on. A LIVE deployment with this on and
+   *  PROVIDER_LLM=fake refuses to boot (the billing-fake lesson: a fake answering real owners is a silent lie). */
+  ASSISTANT_ENABLED: bool(false),
+  /** The `swenlly_assistant` login (db/roles). Required whenever ASSISTANT_ENABLED. */
+  DATABASE_ASSISTANT_URL: z.string().trim().optional(),
+  DATABASE_ASSISTANT_POOL_MAX: int(5),
+  OPENAI_API_KEY: z.string().trim().optional(),
+  OPENAI_PROJECT_ID: z.string().trim().optional(),
+  OPENAI_ORG_ID: z.string().trim().optional(),
+  OPENAI_BASE_URL: z.string().trim().default('https://api.openai.com/v1'),
+  ASSISTANT_MODEL: z.string().trim().default('gpt-6.3-astra'),
+  ASSISTANT_EFFORT: z.enum(['none', 'low', 'medium', 'high']).default('low'),
+  ASSISTANT_MAX_OUTPUT_TOKENS: int(25_000),
+  ASSISTANT_PRICE_TABLE_JSON: z.string().trim().optional(),
+  ASSISTANT_PROVIDER_ID_KEYS: z.string().trim().optional(),
+  ASSISTANT_PROVIDER_ID_CURRENT_KEY_ID: z.string().trim().optional(),
+  ASSISTANT_PROVIDER_ZDR: bool(false),
+  ASSISTANT_PROVIDER_ZDR_PROJECT_ID: z.string().trim().optional(),
+  ASSISTANT_PLATFORM_DAILY_BUDGET_MICROUSD: int(100_000_000),
+  ASSISTANT_SETUP_FLOOR_MICROUSD: int(15_000_000),
+  ASSISTANT_TURN_DEADLINE_MS: int(90_000),
+  ASSISTANT_WATCHDOG_GRACE_MS: int(30_000),
+  ASSISTANT_OWNER_MESSAGE_MAX_CHARS: int(2_000),
+  ASSISTANT_TURNS_PER_HOUR: int(30),
+  ASSISTANT_CONVERSATION_RETENTION_DAYS: int(90),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -578,7 +611,7 @@ export type Config = Readonly<{
   platformMailDomain: string;
   /** AppSec M-2. See `TRUST_PROXY`'s schema comment above and the note atop `http/ipGate.ts`. */
   trustProxy: boolean;
-  db: { appUrl: string; systemUrl: string; ownerUrl: string | null; secretsUrl: string | null };
+  db: { appUrl: string; systemUrl: string; ownerUrl: string | null; secretsUrl: string | null; assistantUrl: string | null; assistantPoolMax: number };
   providers: {
     inbound: Env['PROVIDER_INBOUND'];
     outbound: Env['PROVIDER_OUTBOUND'];
@@ -586,6 +619,7 @@ export type Config = Readonly<{
     publicLink: Env['PROVIDER_PUBLIC_LINK'];
     blob: Env['PROVIDER_BLOB'];
     scenario: string | null;
+    llm: Env['PROVIDER_LLM'];
   };
   inbound: {
     authservId: string;
@@ -721,6 +755,25 @@ export type Config = Readonly<{
     groupReservedWords: readonly string[];
     contactHmac: { keys: Readonly<Record<string, string>>; currentKeyId: string };
   };
+  /** FT-2 Phase 4 — the assistant (doc 20 §8). Nothing here reaches the web client except `providerZdr`, through `/api/assistant/config`. */
+  assistant: {
+    enabled: boolean;
+    openai: { apiKey: string | null; projectId: string | null; orgId: string | null; baseUrl: string };
+    model: string;
+    effort: Env['ASSISTANT_EFFORT'];
+    maxOutputTokens: number;
+    priceTable: PriceTable;
+    providerIdKeys: Readonly<Record<string, string>>;
+    providerIdCurrentKeyId: string | null;
+    providerZdr: boolean;
+    platformDailyBudgetMicros: number;
+    setupFloorMicros: number;
+    turnDeadlineMs: number;
+    watchdogGraceMs: number;
+    ownerMessageMaxChars: number;
+    turnsPerHour: number;
+    conversationRetentionDays: number;
+  };
 }>;
 
 /**
@@ -802,13 +855,19 @@ export const LIVE_CREDENTIALS: Record<string, { when: (e: Env) => boolean; requi
   // NOT required here: that credential is the CENTRAL account's, gated by the separate `gdrive`
   // entry above, and a deployment may enable customer connections while the central fallback lane
   // is a fake/uninitialized account in a pre-production environment.
+  // FT-2 Phase 4: the OpenAI adapter. The key must be that of the DEDICATED assistant project (addendum A.2), never an
+  // organisation-wide or admin key, and the project id is sent on every call and recorded on every conversation.
+  openai: {
+    when: (e) => e.PROVIDER_LLM === 'openai',
+    require: ['OPENAI_API_KEY', 'OPENAI_PROJECT_ID', 'ASSISTANT_PROVIDER_ID_KEYS', 'ASSISTANT_PROVIDER_ID_CURRENT_KEY_ID'],
+  },
   google_connect: {
     when: (e) => e.GOOGLE_CONNECT_ENABLED,
     require: ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET', 'DATABASE_SECRETS_URL', 'TOKEN_KEK'],
   },
 };
 
-const LIVE_MODES = ['mailgun', 'brevo', 'ses', 'gdrive', 'zoho', 's3'];
+const LIVE_MODES = ['mailgun', 'brevo', 'ses', 'gdrive', 'zoho', 's3', 'openai'];
 
 /** Every provider field, paired with its configured mode — shared by the `test` check below and
  *  the new RT2-09 checks, so "which providers are live" is computed in exactly one place. */
@@ -816,7 +875,7 @@ function liveProviderEntries(e: Env): (readonly [string, string])[] {
   return ([
     ['PROVIDER_INBOUND', e.PROVIDER_INBOUND], ['PROVIDER_OUTBOUND', e.PROVIDER_OUTBOUND],
     ['PROVIDER_PRIVATE_SHARE', e.PROVIDER_PRIVATE_SHARE], ['PROVIDER_PUBLIC_LINK', e.PROVIDER_PUBLIC_LINK],
-    ['PROVIDER_BLOB', e.PROVIDER_BLOB],
+    ['PROVIDER_BLOB', e.PROVIDER_BLOB], ['PROVIDER_LLM', e.PROVIDER_LLM],
   ] as const).filter(([, v]) => LIVE_MODES.includes(v));
 }
 
@@ -830,7 +889,7 @@ function liveProviderEntries(e: Env): (readonly [string, string])[] {
 export function isAnyProviderLive(providers: Config['providers']): boolean {
   return LIVE_MODES.includes(providers.inbound) || LIVE_MODES.includes(providers.outbound)
     || LIVE_MODES.includes(providers.privateShare) || LIVE_MODES.includes(providers.publicLink)
-    || LIVE_MODES.includes(providers.blob);
+    || LIVE_MODES.includes(providers.blob) || LIVE_MODES.includes(providers.llm);
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
@@ -885,6 +944,71 @@ function crossFieldChecks(e: Env, raw: NodeJS.ProcessEnv | Record<string, unknow
   if (e.IMPORT_COMMIT_ENABLED === undefined && e.NODE_ENV !== 'test' && isLiveDeployment(e)) {
     problems.push('IMPORT_COMMIT_ENABLED must be set explicitly (true or false) on a live deployment');
   }
+  // ---- FT-2 Phase 4: the assistant (doc 20 §6.6, §6.8, §8). Each rule below was shown to fail in config.test.ts. ----
+  const liveDeployment = e.NODE_ENV === 'production' || (isLiveDeployment(e) && e.NODE_ENV !== 'test');
+  if (e.ASSISTANT_ENABLED && e.PROVIDER_LLM === 'fake' && liveDeployment) {
+    problems.push(
+      'ASSISTANT_ENABLED=true with PROVIDER_LLM=fake on a live deployment: the scripted fake would answer real owners as if it '
+      + 'were the assistant. Set PROVIDER_LLM=openai (with its credentials), or ASSISTANT_ENABLED=false.');
+  }
+  if (e.ASSISTANT_ENABLED && !e.DATABASE_ASSISTANT_URL) {
+    problems.push('DATABASE_ASSISTANT_URL must be set when ASSISTANT_ENABLED=true (the swenlly_assistant login, doc 20 §6.4)');
+  }
+  const prices = parsePriceTable(e.ASSISTANT_PRICE_TABLE_JSON);
+  if (prices === null) {
+    problems.push('ASSISTANT_PRICE_TABLE_JSON must be a JSON object of {model: {in, cached_in, cache_write_30m, cache_write_12h, out, residency_multiplier}} with non-negative numbers');
+  } else {
+    const price = prices[e.ASSISTANT_MODEL];
+    if (!price) {
+      problems.push(`ASSISTANT_MODEL=${e.ASSISTANT_MODEL} has no row in the price table: the ledger could not cost its calls`);
+    } else {
+      const allowed = MODEL_EFFORTS[e.ASSISTANT_MODEL];
+      if (allowed && !allowed.includes(e.ASSISTANT_EFFORT)) {
+        problems.push(`ASSISTANT_EFFORT=${e.ASSISTANT_EFFORT} is not accepted by ${e.ASSISTANT_MODEL} (${allowed.join('|')})`);
+      }
+      const needed = Math.ceil(1.25 * pessimisticSetupCostMicros(price));
+      if (e.ASSISTANT_SETUP_FLOOR_MICROUSD < needed) {
+        problems.push(
+          `ASSISTANT_SETUP_FLOOR_MICROUSD=${e.ASSISTANT_SETUP_FLOOR_MICROUSD} is below 1.25 x the pessimistic setup cost of ${e.ASSISTANT_MODEL} (${needed}): `
+          + 'the cap would trip during onboarding (doc 20 §6.8)');
+      }
+      if (e.OPENAI_BASE_URL.includes('://eu.api.openai.com') && price.residency_multiplier < 1.1) {
+        problems.push('OPENAI_BASE_URL is the EU host but the price-table residency_multiplier is below 1.10: the ledger would under-count');
+      }
+    }
+  }
+  if (e.PROVIDER_LLM === 'openai') {
+    let host = '';
+    try { const u = new URL(e.OPENAI_BASE_URL); host = u.hostname; if (u.protocol !== 'https:') host = ''; } catch { host = ''; }
+    if (!OPENAI_HOSTS.includes(host) && e.NODE_ENV !== 'test') {
+      problems.push(`OPENAI_BASE_URL must be https on one of ${OPENAI_HOSTS.join(', ')}: the API key is sent there`);
+    }
+    // Two env vars the SDK reads that NO client option overrides (doc 20 §6.10): their presence refuses the boot.
+    for (const name of SDK_REFUSED_ENV) {
+      if (typeof raw[name] === 'string' && (raw[name] as string).trim() !== '') {
+        problems.push(`${name} is set in the environment: the openai SDK reads it and no client option overrides it (doc 20 §6.10). Unset it.`);
+      }
+    }
+    const ids = e.ASSISTANT_PROVIDER_ID_KEYS ? parseHmacKeys(e.ASSISTANT_PROVIDER_ID_KEYS) : null;
+    if (e.ASSISTANT_PROVIDER_ID_KEYS && ids === null) {
+      problems.push('ASSISTANT_PROVIDER_ID_KEYS must be a JSON object {"<keyId>":"<base64, at least 32 bytes>"}');
+    } else if (ids !== null && (!e.ASSISTANT_PROVIDER_ID_CURRENT_KEY_ID || !(e.ASSISTANT_PROVIDER_ID_CURRENT_KEY_ID in ids))) {
+      problems.push('ASSISTANT_PROVIDER_ID_CURRENT_KEY_ID must name a key present in ASSISTANT_PROVIDER_ID_KEYS');
+    }
+    if (ids !== null && e.CONTACT_HMAC_KEYS && Object.values(parseHmacKeys(e.CONTACT_HMAC_KEYS) ?? {}).some((k) => Object.values(ids).includes(k))) {
+      problems.push('ASSISTANT_PROVIDER_ID_KEYS must be dedicated keys, never CONTACT_HMAC_KEYS (doc 20 §6.6)');
+    }
+  }
+  if (e.ASSISTANT_PROVIDER_ZDR) {
+    // Narrow by design (doc 20 §6.8): this proves only that whoever set the flag NAMED the project it applies to. It cannot
+    // prove ZDR is on: our side has no way to detect ZDR or MAM from the API.
+    if (e.PROVIDER_LLM !== 'openai') problems.push('ASSISTANT_PROVIDER_ZDR=true requires PROVIDER_LLM=openai');
+    if (!e.ASSISTANT_PROVIDER_ZDR_PROJECT_ID) problems.push('ASSISTANT_PROVIDER_ZDR=true requires ASSISTANT_PROVIDER_ZDR_PROJECT_ID (the project the approval names)');
+    else if (e.ASSISTANT_PROVIDER_ZDR_PROJECT_ID !== e.OPENAI_PROJECT_ID) {
+      problems.push('ASSISTANT_PROVIDER_ZDR_PROJECT_ID must equal OPENAI_PROJECT_ID: the ZDR approval does not carry to another project');
+    }
+  }
+
   const hmacKeys = parseHmacKeys(e.CONTACT_HMAC_KEYS);
   if (hmacKeys === null) {
     problems.push('CONTACT_HMAC_KEYS must be a JSON object {"<keyId>":"<base64, at least 32 bytes>"}');
@@ -1162,11 +1286,12 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
     db: {
       appUrl: e.DATABASE_URL, systemUrl: e.DATABASE_SYSTEM_URL, ownerUrl: orNull(e.DATABASE_OWNER_URL),
       secretsUrl: orNull(e.DATABASE_SECRETS_URL),
+      assistantUrl: orNull(e.DATABASE_ASSISTANT_URL), assistantPoolMax: e.DATABASE_ASSISTANT_POOL_MAX,
     },
     providers: {
       inbound: e.PROVIDER_INBOUND, outbound: e.PROVIDER_OUTBOUND,
       privateShare: e.PROVIDER_PRIVATE_SHARE, publicLink: e.PROVIDER_PUBLIC_LINK,
-      blob: e.PROVIDER_BLOB, scenario: orNull(e.PROVIDER_SCENARIO),
+      blob: e.PROVIDER_BLOB, scenario: orNull(e.PROVIDER_SCENARIO), llm: e.PROVIDER_LLM,
     },
     inbound: {
       authservId: e.MAILGUN_INBOUND_AUTHSERV_ID,
@@ -1321,6 +1446,20 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
         keys: Object.freeze(parseHmacKeys(e.CONTACT_HMAC_KEYS) ?? {}),
         currentKeyId: e.CONTACT_HMAC_CURRENT_KEY_ID,
       },
+    },
+    assistant: {
+      enabled: e.ASSISTANT_ENABLED,
+      openai: { apiKey: orNull(e.OPENAI_API_KEY), projectId: orNull(e.OPENAI_PROJECT_ID), orgId: orNull(e.OPENAI_ORG_ID), baseUrl: e.OPENAI_BASE_URL },
+      model: e.ASSISTANT_MODEL, effort: e.ASSISTANT_EFFORT, maxOutputTokens: e.ASSISTANT_MAX_OUTPUT_TOKENS,
+      priceTable: Object.freeze(parsePriceTable(e.ASSISTANT_PRICE_TABLE_JSON) ?? {}),
+      providerIdKeys: Object.freeze(e.ASSISTANT_PROVIDER_ID_KEYS ? parseHmacKeys(e.ASSISTANT_PROVIDER_ID_KEYS) ?? {} : {}),
+      providerIdCurrentKeyId: orNull(e.ASSISTANT_PROVIDER_ID_CURRENT_KEY_ID),
+      providerZdr: e.ASSISTANT_PROVIDER_ZDR,
+      platformDailyBudgetMicros: e.ASSISTANT_PLATFORM_DAILY_BUDGET_MICROUSD,
+      setupFloorMicros: e.ASSISTANT_SETUP_FLOOR_MICROUSD,
+      turnDeadlineMs: e.ASSISTANT_TURN_DEADLINE_MS, watchdogGraceMs: e.ASSISTANT_WATCHDOG_GRACE_MS,
+      ownerMessageMaxChars: e.ASSISTANT_OWNER_MESSAGE_MAX_CHARS, turnsPerHour: e.ASSISTANT_TURNS_PER_HOUR,
+      conversationRetentionDays: e.ASSISTANT_CONVERSATION_RETENTION_DAYS,
     },
   });
 }

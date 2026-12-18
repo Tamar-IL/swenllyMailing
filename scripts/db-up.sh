@@ -83,8 +83,8 @@ create_db_if_missing() {
   # not on `${name}`'s. This function is the one place that already runs `-d "${name}"`.
   psql_super -d "${name}" -q -c "REVOKE ALL ON SCHEMA public FROM PUBLIC;" \
                              -c "GRANT ALL ON SCHEMA public TO swenlly_owner;" \
-                             -c "GRANT USAGE ON SCHEMA public TO swenlly_app, swenlly_system, swenlly_secrets;" \
-                             -c "GRANT CONNECT ON DATABASE \"${name}\" TO swenlly_app, swenlly_system, swenlly_secrets;"
+                             -c "GRANT USAGE ON SCHEMA public TO swenlly_app, swenlly_system, swenlly_secrets, swenlly_assistant;" \
+                             -c "GRANT CONNECT ON DATABASE \"${name}\" TO swenlly_app, swenlly_system, swenlly_secrets, swenlly_assistant;"
 }
 
 create_db_if_missing "${SWENLLY_DB}"

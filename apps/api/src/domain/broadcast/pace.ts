@@ -33,9 +33,9 @@ const FORMATTER = new Intl.DateTimeFormat('en-CA', {
   hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
 });
 
-type WallClock = { year: number; month: number; day: number; hour: number; minute: number; second: number };
+export type WallClock = { year: number; month: number; day: number; hour: number; minute: number; second: number };
 
-function israelWallClock(at: Date): WallClock {
+export function israelWallClock(at: Date): WallClock {
   const parts = FORMATTER.formatToParts(at);
   const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? '0');
   // `hour12: false` can render midnight as 24 in some ICU versions; normalise it.
@@ -56,7 +56,7 @@ function israelOffsetMs(at: Date): number {
  * from the offset at the target date and then RE-CHECKED with the offset at the result, which is
  * what makes a DST-transition day come out right instead of an hour off.
  */
-function israelLocalToUtc(year: number, month: number, day: number, hour: number): Date {
+export function israelLocalToUtc(year: number, month: number, day: number, hour: number): Date {
   const naive = Date.UTC(year, month - 1, day, hour, 0, 0);
   let guess = new Date(naive - israelOffsetMs(new Date(naive)));
   const refined = new Date(naive - israelOffsetMs(guess));

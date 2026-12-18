@@ -6,6 +6,9 @@
  *
  *   withTenant(id, fn)  -> swenlly_app,    BEGIN; SET LOCAL app.tenant_id = $1; fn; COMMIT
  *   withSystem(fn)      -> swenlly_system, no tenant, and no GRANT on any tenant-scoped table
+ *   withAssistant(t, c, fn) -> swenlly_assistant (FT-2 Phase 4, doc 20 §6.4): the assistant principal. Its own login, its own
+ *                          small pool, a 5 s statement timeout, and an allow-list of COLUMNS (db/policies/rls.sql). The ONLY
+ *                          way `domain/assistant/**` reaches the database; it holds no address column and no owner-commit grant.
  *   withSecrets(fn)     -> swenlly_secrets, the token vault ONLY (architecture §2.3) — a plain
  *                          read/write on a GLOBAL table, not a tenant-transaction-scoped context.
  *                          `storage_account_secrets` carries `tenant_id`, but the AAD binding
@@ -50,6 +53,11 @@ export type DbConfig = {
    *  without one, which cannot happen while the feature flag is off (config.ts's cross-field
    *  check requires this URL whenever the flag is on). */
   secretsUrl?: string;
+  /** FT-2 Phase 4: the `swenlly_assistant` login. Optional: `withAssistant` throws when it is absent, which cannot happen
+   *  while the assistant is enabled (config.ts requires it whenever `ASSISTANT_ENABLED`). */
+  assistantUrl?: string;
+  /** Pool size for the assistant login (`DATABASE_ASSISTANT_POOL_MAX`, doc 20 §6.11 rule 1); small by design. */
+  assistantPoolMax?: number;
   /** Statement timeout for a tenant transaction, ms. */
   statementTimeoutMs?: number;
   /** R16-11: the injected clock `Tx.now` exposes; see `Tx`. */
@@ -61,6 +69,12 @@ export type Db = {
     tenantId: string, fn: (tx: Tx) => Promise<T>, actingUserId?: string | null,
   ) => Promise<T>;
   withSystem: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>;
+  /**
+   * The assistant principal (doc 20 §6.4). `conversationId` is recorded as `app.conversation_id` for the transaction (no
+   * policy reads it; it makes the connection's own state say which conversation it serves). One short transaction per call:
+   * the loop never holds one across an LLM call (§6.11 rule 1).
+   */
+  withAssistant: <T>(tenantId: string, conversationId: string | null, fn: (tx: Tx) => Promise<T>) => Promise<T>;
   /** The token vault only — see the file header. */
   withSecrets: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>;
   /**
@@ -83,6 +97,11 @@ export function createDb(config: DbConfig): Db {
   const secretsPool = config.secretsUrl
     ? new pg.Pool({ connectionString: config.secretsUrl, max: 5 })
     : null;
+
+  const assistantPool = config.assistantUrl
+    ? new pg.Pool({ connectionString: config.assistantUrl, max: config.assistantPoolMax ?? 5 })
+    : null;
+  assistantPool?.on('error', () => { /* see the note below: the pool has already reclaimed this client */ });
 
   // node-postgres's own contract: a `Pool` re-emits a network-level error from an IDLE client as
   // an 'error' event on the pool itself (never on the client, which the pool has already reclaimed
@@ -142,6 +161,17 @@ export function createDb(config: DbConfig): Db {
       }, fn);
     },
     withSystem: (fn) => inTransaction(systemPool, null, fn),
+    withAssistant: (tenantId, conversationId, fn) => {
+      if (!assistantPool) {
+        throw new Error('withAssistant: DATABASE_ASSISTANT_URL is not configured — config.ts requires it whenever ASSISTANT_ENABLED=true');
+      }
+      if (!UUID.test(tenantId)) throw new Error('withAssistant: tenantId must be a uuid');
+      if (conversationId !== null && !UUID.test(conversationId)) throw new Error('withAssistant: conversationId must be a uuid');
+      return inTransaction(assistantPool, async (c) => {
+        await c.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
+        if (conversationId !== null) await c.query('SELECT set_config($1, $2, true)', ['app.conversation_id', conversationId]);
+      }, fn);
+    },
     withSecrets: (fn) => {
       if (!secretsPool) {
         throw new Error(
@@ -155,6 +185,6 @@ export function createDb(config: DbConfig): Db {
       try { await client.query('SELECT 1'); }
       finally { client.release(); }
     },
-    close: async () => { await Promise.all([appPool.end(), systemPool.end(), secretsPool?.end() ?? Promise.resolve()]); },
+    close: async () => { await Promise.all([appPool.end(), systemPool.end(), secretsPool?.end() ?? Promise.resolve(), assistantPool?.end() ?? Promise.resolve()]); },
   };
 }

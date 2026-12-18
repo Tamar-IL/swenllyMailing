@@ -1,4 +1,4 @@
--- db/roles/roles.sql — the FOUR database roles of architecture §5 (amended by
+-- db/roles/roles.sql — the FIVE database roles of architecture §5 (amended by
 -- `docs/design/17-drive-connection-architecture.md` §2.3 from three to four).
 -- Run as the cluster superuser by scripts/db-up.sh. Idempotent: the CREATEs are guarded and the
 -- ALTERs re-assert the security-relevant attributes on every run, so a role that was tampered
@@ -34,6 +34,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'swenlly_secrets') THEN
     CREATE ROLE swenlly_secrets LOGIN;
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'swenlly_assistant') THEN
+    CREATE ROLE swenlly_assistant LOGIN;
+  END IF;
 END
 $$;
 
@@ -43,6 +46,10 @@ ALTER ROLE swenlly_owner   NOSUPERUSER NOBYPASSRLS NOCREATEROLE CREATEDB;
 ALTER ROLE swenlly_app     NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB;
 ALTER ROLE swenlly_system  NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB;
 ALTER ROLE swenlly_secrets NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB;
+-- FT-2 Phase 4 (docs/design/20-ft2-architecture.md §6.4): the assistant principal. It can read no address column and write
+-- no owner-commit table (db/policies/rls.sql, the swenlly_assistant block). NOINHERIT-by-membership: it is a member of
+-- no role, and a test asserts that, because an inherited role would import privileges silently.
+ALTER ROLE swenlly_assistant NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB;
 
 -- Code review M1's `pg_signal_backend` grant (test-harness teardown needs to terminate another
 -- role's backend before `DROP DATABASE ... WITH (FORCE)`) used to live HERE, applied to every
@@ -61,3 +68,5 @@ ALTER ROLE swenlly_secrets NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB;
 ALTER ROLE swenlly_app     SET statement_timeout = '30s';
 ALTER ROLE swenlly_system  SET statement_timeout = '30s';
 ALTER ROLE swenlly_secrets SET statement_timeout = '30s';
+-- The loop runs many short transactions; a stuck assistant statement must never hold a connection for long (§6.11 rule 1).
+ALTER ROLE swenlly_assistant SET statement_timeout = '5s';

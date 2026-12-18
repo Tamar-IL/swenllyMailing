@@ -202,6 +202,30 @@ const ENTRIES: Entry[] = [
   { key: 'GROUP_RESERVED_WORDS', comment: 'comma list: a group name may not begin with one of these as a whole word (audience look-alikes)' },
   { key: 'CONTACT_HMAC_KEYS', comment: 'JSON {"<keyId>":"<base64 key, >= 32 bytes>"} for the re-invite tombstones and the platform block list. Removing a key id that still has live rows is refused at boot. The default is a PUBLISHED development key and is refused on a live deployment', placeholder: '{"dev1":"ZGV2ZWxvcG1lbnQtY29udGFjdC1obWFjLWtleS0wMDE="}' },
   { key: 'CONTACT_HMAC_CURRENT_KEY_ID', comment: 'which key in CONTACT_HMAC_KEYS new tombstones are written under' },
+
+  { key: 'PROVIDER_LLM', section: 'assistant (FT-2 Phase 4, docs/design/20-ft2-architecture.md §6, §8; provider OpenAI, founder F-E)', comment: 'fake | openai — fake is the scripted offline provider; openai is refused under NODE_ENV=test. A live deployment with ASSISTANT_ENABLED=true and fake refuses to boot' },
+  { key: 'ASSISTANT_ENABLED', comment: 'the master switch for the assistant; off unless a deployment turns it on (the product works fully without it). The runtime flag platform_flags.assistant_enabled, the per-tenant operator flag and the owner\'s own off-switch each also turn it off, and none can turn another back on' },
+  { key: 'DATABASE_ASSISTANT_URL', comment: 'the swenlly_assistant connection (doc 20 §6.4): an allow-list of columns, no address column, no owner-commit grant. Required when ASSISTANT_ENABLED=true', placeholder: 'postgres://swenlly_assistant@/swenlly?host=/tmp/pgsock&port=55432' },
+  { key: 'DATABASE_ASSISTANT_POOL_MAX', comment: 'connections in the assistant\'s own small pool, so a stuck assistant cannot starve the app pool (§6.11)' },
+  { key: 'OPENAI_API_KEY', comment: 'required when PROVIDER_LLM=openai — the key of the DEDICATED assistant project (advisor addendum A.2), never an organisation-wide or admin key', placeholder: 'replace-me' },
+  { key: 'OPENAI_PROJECT_ID', comment: 'required when PROVIDER_LLM=openai — sent as OpenAI-Project and recorded on every conversation', placeholder: 'replace-me' },
+  { key: 'OPENAI_ORG_ID', comment: 'optional — sent as OpenAI-Organization when set' },
+  { key: 'OPENAI_BASE_URL', comment: 'https://api.openai.com/v1 (the US project, founder F-G) or https://eu.api.openai.com/v1; any other host is refused (the key is sent there) outside NODE_ENV=test. OPENAI_CUSTOM_HEADERS and OPENAI_ADMIN_KEY in the environment refuse the boot: the SDK reads them and no option overrides them' },
+  { key: 'ASSISTANT_MODEL', comment: 'must have a row in the price table; default gpt-6.3-astra (challengers gpt-6.2-sol, gpt-6.1-terra: the Phase 6 eval decides, F16/F17)' },
+  { key: 'ASSISTANT_EFFORT', comment: 'reasoning effort sent on every call; none | low | medium | high, checked per model (Astra and Sol refuse none)' },
+  { key: 'ASSISTANT_MAX_OUTPUT_TOKENS', comment: 'includes the hidden reasoning tokens, so a turn does not end incomplete before any visible text' },
+  { key: 'ASSISTANT_PRICE_TABLE_JSON', comment: 'blank = the built-in table (doc 20 §6.8). JSON {"<model>":{"in","cached_in","cache_write_30m","cache_write_12h","out","residency_multiplier"}} in micro-USD per million tokens' },
+  { key: 'ASSISTANT_PROVIDER_ID_KEYS', comment: 'JSON {"<keyId>":"<base64 key, >= 32 bytes>"}: the HMAC keys for safety_identifier and prompt_cache_key. Dedicated; never CONTACT_HMAC_KEYS. Required when PROVIDER_LLM=openai', placeholder: 'replace-me' },
+  { key: 'ASSISTANT_PROVIDER_ID_CURRENT_KEY_ID', comment: 'which key in ASSISTANT_PROVIDER_ID_KEYS new conversations are bound to', placeholder: 'k1' },
+  { key: 'ASSISTANT_PROVIDER_ZDR', comment: 'true selects the disclosure without the provider\'s 30-day clause. Boot requires PROVIDER_LLM=openai and ASSISTANT_PROVIDER_ZDR_PROJECT_ID equal to OPENAI_PROJECT_ID. It does NOT prove ZDR is on: the deploy checklist in doc 20 §6.8 does that. Founder F-G: no ZDR request, so leave false' },
+  { key: 'ASSISTANT_PROVIDER_ZDR_PROJECT_ID', comment: 'the project id the ZDR/MAM approval names (copied from the decisions-log entry); must equal OPENAI_PROJECT_ID when ASSISTANT_PROVIDER_ZDR=true' },
+  { key: 'ASSISTANT_PLATFORM_DAILY_BUDGET_MICROUSD', comment: 'our own daily assistant budget across all tenants (micro-USD, Asia/Jerusalem day); over it the assistant rests until 00:00 with no upsell. A PLACEHOLDER until the founder sets it (F17)' },
+  { key: 'ASSISTANT_SETUP_FLOOR_MICROUSD', comment: 'cap floor for trial tenants and the first 24 h after signup (default $15). Boot refuses a value below 1.25 x the configured model\'s pessimistic setup cost' },
+  { key: 'ASSISTANT_TURN_DEADLINE_MS', comment: 'one owner turn aborts at this deadline (§6.11)' },
+  { key: 'ASSISTANT_WATCHDOG_GRACE_MS', comment: 'a turn whose process died is reclaimed only this long after its deadline AND heartbeat, so the watchdog never fails a live turn' },
+  { key: 'ASSISTANT_OWNER_MESSAGE_MAX_CHARS', comment: 'owner message length after the PII gate; longer is refused before anything is stored' },
+  { key: 'ASSISTANT_TURNS_PER_HOUR', comment: 'owner turns per tenant per hour' },
+  { key: 'ASSISTANT_CONVERSATION_RETENTION_DAYS', comment: 'conversations are deleted this many days after their last activity (stated in the disclosure link)' },
 ];
 
 // A key present in the schema but missing here throws (undocumented var); a stale entry with no
@@ -308,6 +332,10 @@ const DEPLOY_COMMON: Record<string, string> = {
   // containers must not be able to alter schema or RLS.
   DATABASE_OWNER_URL: '',
   DATABASE_SECRETS_URL: `postgres://swenlly_secrets:${PLACEHOLDER}@postgres:5432/swenlly`,
+  // FT-2 Phase 4: the assistant ships OFF. Its login exists (db/roles/roles.sql) but holds no password until an operator
+  // turns the assistant on; PROVIDER_LLM stays `fake` and ASSISTANT_ENABLED=false (a live deployment may not enable the fake).
+  DATABASE_ASSISTANT_URL: `postgres://swenlly_assistant:${PLACEHOLDER}@postgres:5432/swenlly`,
+  ASSISTANT_ENABLED: 'false',
   PROVIDER_INBOUND: 'mailgun',
   PROVIDER_OUTBOUND: 'brevo',
   PROVIDER_PRIVATE_SHARE: 'gdrive',

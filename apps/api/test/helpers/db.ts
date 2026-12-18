@@ -122,6 +122,8 @@ export async function createTestDatabase(label: string, clock?: { now: () => Dat
     // (§2.3) whenever the drive-connect migrations have been applied, and a Db handed to a test
     // that never calls withSecrets() pays nothing for a pool that is never checked out from.
     secretsUrl: url('swenlly_secrets', database),
+    // FT-2 Phase 4: the assistant principal's login (doc 20 §6.4).
+    assistantUrl: url('swenlly_assistant', database),
     // R16-11: the app's injected clock, so audit rows are stamped on the same clock the tests drive.
     ...(clock ? { clock } : {}),
   });

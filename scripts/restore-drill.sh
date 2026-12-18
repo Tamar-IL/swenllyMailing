@@ -124,8 +124,8 @@ shared_psql -d postgres -q -c "CREATE DATABASE \"$SOURCE_DB\" OWNER swenlly_owne
 shared_psql -d "$SOURCE_DB" -q \
   -c "REVOKE ALL ON SCHEMA public FROM PUBLIC;" \
   -c "GRANT ALL ON SCHEMA public TO swenlly_owner;" \
-  -c "GRANT USAGE ON SCHEMA public TO swenlly_app, swenlly_system, swenlly_secrets;" \
-  -c "GRANT CONNECT ON DATABASE \"$SOURCE_DB\" TO swenlly_app, swenlly_system, swenlly_secrets;"
+  -c "GRANT USAGE ON SCHEMA public TO swenlly_app, swenlly_system, swenlly_secrets, swenlly_assistant;" \
+  -c "GRANT CONNECT ON DATABASE \"$SOURCE_DB\" TO swenlly_app, swenlly_system, swenlly_secrets, swenlly_assistant;"
 ( cd "$ROOT" && PGHOST="$SHARED_SOCK" PGPORT="$SHARED_PORT" npx tsx scripts/migrate.ts --database "$SOURCE_DB" )
 ( cd "$ROOT" && PGHOST="$SHARED_SOCK" PGPORT="$SHARED_PORT" npx tsx scripts/seed-dev.ts --database "$SOURCE_DB" )
 

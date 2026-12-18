@@ -44,9 +44,10 @@ fill "$COMPOSE_ENV_FILE" DB_OWNER_PASSWORD   "$(hex 24)"
 fill "$COMPOSE_ENV_FILE" BACKUP_PASSPHRASE   "$(hex 32)"
 
 db_name="$(env_get "$COMPOSE_ENV_FILE" DB_NAME)"
-for pair in DATABASE_URL:swenlly_app DATABASE_SYSTEM_URL:swenlly_system DATABASE_SECRETS_URL:swenlly_secrets; do
+for pair in DATABASE_URL:swenlly_app DATABASE_SYSTEM_URL:swenlly_system DATABASE_SECRETS_URL:swenlly_secrets DATABASE_ASSISTANT_URL:swenlly_assistant; do
   key="${pair%%:*}"; role="${pair#*:}"
-  cur="$(env_get "$APP_ENV_FILE" "$key")"
+  cur="$(env_get "$APP_ENV_FILE" "$key" || true)"
+  [ -n "$cur" ] || continue
   if [ "$(url_password "$cur")" = "replace-me" ]; then
     env_set "$APP_ENV_FILE" "$key" "postgres://${role}:$(hex 24)@postgres:5432/${db_name}"
     info "generated the $role password in $key"

@@ -7,14 +7,15 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 import { clusterIsUp, url as dbUrl } from '../helpers/db.ts';
 import { createTenant, createTestApp, type TestApp, type TestTenant } from '../helpers/app.ts';
-import { configureSender } from '../helpers/broadcast.ts';
+import { configureSender, subscribeAndConfirm } from '../helpers/broadcast.ts';
 import { OWNER_PASSWORD, api, signIn, type Session } from '../helpers/dashboard.ts';
 import { assertAudited, auditRows } from '../helpers/assertAudit.ts';
 import { manualClock, type ManualClock } from '../../src/lib/clock.ts';
 import { manualDigest } from '../../src/domain/import/service.ts';
 import { HOUR, commitList, getBatch, mapEmailColumn, pasteBatch, readyBody, sendAllInvites, type BatchView } from '../helpers/imports.ts';
 
-type Step = { step: string; status: string; count: number; readyExpiresAt: string | null; expiredAt: string | null; savedCount: number | null; confirmedCount: number | null; latestName: string | null };
+type Pending = { id: string; status: string; sentTo: string | null };
+type Step = { step: string; status: string; count: number; readyExpiresAt: string | null; expiredAt: string | null; savedCount: number | null; confirmedCount: number | null; latestName: string | null; activeSubscribers: number | null; openBatchId: string | null; pendingTest: Pending | null; confirmedTo: string | null };
 type Setup = { setup: { steps: Step[]; total: number; completedCount: number; complete: boolean; nextStep: string | null } };
 type Err = { error?: string };
 const DAY = 24 * HOUR;
@@ -103,12 +104,27 @@ describe('FT-2 setup state', () => {
       assert.equal(await status('recipients', again), 'not_started', 'hour 73, no sweep yet: read against the injected clock');
       s = await relogin(shop); so = await relogin(other);
     });
-    it('an expired list outranks a stored skip; a new saved list makes the step done again', async () => {
-      assert.equal((await api(t, s, 'POST', '/api/setup/recipients/skip')).status, 200);
+    it('P3-S1: an expired list can be skipped (a skip made after the expiry is honoured); a new saved list makes it done again', async () => {
       assert.equal(await status('recipients'), 'expired');
+      const sk = await api<Setup>(t, s, 'POST', '/api/setup/recipients/skip');
+      assert.equal(sk.status, 200);
+      assert.equal(sk.body.setup.steps[0]!.status, 'skipped');
+      assert.equal(await status('recipients'), 'skipped');
       await api(t, s, 'POST', '/api/setup/recipients/unskip');
+      assert.equal(await status('recipients'), 'expired', 'taking the skip back re-opens the expiry');
       await savedList();
       assert.equal(await status('recipients'), 'done');
+    });
+    it('N6 still holds: a skip made BEFORE the list expired does not hide the expiry, and re-skipping afterwards is honoured', async () => {
+      const lone = await createTenant(t.db, 'nsixth'); let sl = await signIn(t, lone);
+      await savedList(sl, ['n6@lists.example']);
+      assert.equal((await api(t, sl, 'POST', '/api/setup/recipients/skip')).status, 200, 'skip while the list is still held (done wins)');
+      await clock.advance(31 * DAY); await sweep(); sl = await relogin(lone);
+      assert.equal(await status('recipients', sl), 'expired', 'the old skip predates the expiry');
+      const again = await api<Setup>(t, sl, 'POST', '/api/setup/recipients/skip');
+      assert.equal(again.body.setup.steps[0]!.status, 'skipped', 'the owner has now seen the expiry and chose to move on');
+      assert.equal((await auditRows(t.db, lone.id)).filter((r) => r.action === 'setup.step_skipped').length, 2);
+      s = await relogin(shop); so = await relogin(other);
     });
     it('a cancelled saved list does not count (owner_ready_at alone is not enough: the status must qualify)', async () => {
       const lone = await createTenant(t.db, 'lone'); const sl = await signIn(t, lone);
@@ -262,6 +278,89 @@ describe('FT-2 setup state', () => {
       assert.equal((await get(await relogin(lone))).steps[2]!.latestName, 'שנייה');
       assert.equal((await get(so)).steps[2]!.latestName, null);
       s = await relogin(shop); so = await relogin(other);
+    });
+  });
+
+  describe('fix round: founder F-H, one clock, resume, the address a test went to', () => {
+    it('F-H: a tenant whose list came ONLY from email sign-ups has step 1 done, with no import batch at all', async () => {
+      const lone = await createTenant(t.db, 'signups'); await configureSender(t.db, lone.id); const sl = await signIn(t, lone);
+      assert.equal(await status('recipients', sl), 'not_started');
+      await subscribeAndConfirm(t, lone, 'one@signup.example', 'su1');
+      await subscribeAndConfirm(t, lone, 'two@signup.example', 'su2');
+      const batches = await t.db.withTenant(lone.id, (tx) => tx.query(`SELECT 1 FROM import_batches`));
+      assert.equal(batches.rowCount, 0, 'the premise: no batch exists');
+      const r = (await get(sl)).steps[0]!;
+      assert.deepEqual([r.status, r.count, r.activeSubscribers, r.savedCount], ['done', 2, 2, null]);
+      assert.equal((await get(sl)).nextStep, 'groups');
+      assert.equal(await status('recipients', so), 'not_started', 'another tenant\'s subscribers never count');
+    });
+    it('F-H near-misses: a PENDING sign-up, an unsubscribed one and the owner\'s own test address are not recipients', async () => {
+      const lone = await createTenant(t.db, 'nearmiss'); await configureSender(t.db, lone.id); const sl = await signIn(t, lone);
+      await t.db.withTenant(lone.id, (tx) => tx.query(
+        `INSERT INTO subscribers (tenant_id, email, status, consent_mode, source, unsubscribe_token, pending_expires_at)
+         VALUES ($1,'p@x.example','PENDING','double_opt_in','inbound_email','paaaaaaaaaaaaaaaaaaaaaaaaa',$2)`, [lone.id, clock.now()]));
+      const unsub = await subscribeAndConfirm(t, lone, 'u@x.example', 'nm-u');
+      const testAddr = await subscribeAndConfirm(t, lone, 't@x.example', 'nm-t');
+      assert.equal(await status('recipients', sl), 'done', 'premise: two active sign-ups');
+      assert.equal((await api(t, sl, 'POST', `/api/subscribers/${unsub}/unsubscribe`)).status, 200);
+      await t.db.withTenant(lone.id, (tx) => tx.query(`UPDATE subscribers SET is_test = true WHERE id = $1`, [testAddr]));
+      assert.equal(await status('recipients', sl), 'not_started');
+    });
+    it('P3-L1 ONE CLOCK: a held list past its 30 days is expired on the injected clock before any sweep; a skip then sticks', async () => {
+      const lone = await createTenant(t.db, 'lone-l1'); let sl = await signIn(t, lone);
+      await savedList(sl, ['l1@lists.example']);
+      await clock.advance(31 * DAY);                 // no purge_import_rows has run: the row is still `ready`
+      sl = await relogin(lone);
+      const r = (await get(sl)).steps[0]!;
+      assert.deepEqual([r.status, r.readyExpiresAt], ['expired', null]);
+      assert.ok(r.expiredAt, 'the lapse instant is the list\'s own deletion date');
+      assert.equal((await api<Setup>(t, sl, 'POST', '/api/setup/recipients/skip')).body.setup.steps[0]!.status, 'skipped');
+      s = await relogin(shop); so = await relogin(other);
+    });
+    it('resume 1: the live staged batch id is on step 1 and is the batch the owner can open; none once it is gone', async () => {
+      const lone = await createTenant(t.db, 'res1'); const sl = await signIn(t, lone);
+      assert.equal((await get(sl)).steps[0]!.openBatchId, null);
+      const staged = await pasteBatch(t, sl, ['res@lists.example']);
+      const r = (await get(sl)).steps[0]!;
+      assert.deepEqual([r.status, r.openBatchId], ['in_progress', staged.id]);
+      assert.equal((await api(t, sl, 'GET', `/api/imports/${staged.id}`)).status, 200, 'the id is one the import screen opens');
+      assert.equal((await get(so)).steps[0]!.openBatchId, null, 'another tenant never sees it');
+      await api(t, sl, 'DELETE', `/api/imports/${staged.id}`);
+      assert.equal((await get(sl)).steps[0]!.openBatchId, null);
+    });
+    it('resume 4 + P3-S3: a real test send reports its id and the address it went to; confirming moves the address to confirmedTo', async () => {
+      const lone = await createTenant(t.db, 'res4'); await configureSender(t.db, lone.id); const sl = await signIn(t, lone);
+      const sent = await api<{ testSend: { id: string; sentTo: string | null } }>(t, sl, 'POST', '/api/test-sends', { source: 'neutral' });
+      assert.equal(sent.status, 200, JSON.stringify(sent.body));
+      const queued = (await get(sl)).steps[3]!;
+      assert.deepEqual([queued.status, queued.pendingTest?.id, queued.pendingTest?.status, queued.pendingTest?.sentTo], ['in_progress', sent.body.testSend.id, 'queued', null]);
+      await t.app.worker.drain();
+      const after = (await get(sl)).steps[3]!;
+      assert.deepEqual([after.pendingTest?.status, after.pendingTest?.sentTo?.toLowerCase()], ['sent', sl.email.toLowerCase()]);
+      assert.equal((await get(so)).steps[3]!.pendingTest, null, 'another tenant never sees it');
+      assert.equal((await api(t, sl, 'POST', `/api/test-sends/${sent.body.testSend.id}/confirm`)).status, 200);
+      const done = (await get(sl)).steps[3]!;
+      assert.deepEqual([done.status, done.pendingTest, done.confirmedTo?.toLowerCase()], ['done', null, sl.email.toLowerCase()]);
+    });
+    it('P3-S3: a test sent to a VERIFIED address (not the login) names that address', async () => {
+      const lone = await createTenant(t.db, 'res4b'); await configureSender(t.db, lone.id); const sl = await signIn(t, lone);
+      const cv = (await t.db.withTenant(lone.id, (tx) => tx.query<{ id: string }>(
+        `INSERT INTO contact_verifications (tenant_id, proposed_value, code_hash, expires_at, used_at, created_at)
+         VALUES ($1, $2, $3, $4, $4, $4) RETURNING id`, [lone.id, lone.ownerEmail, 'c'.repeat(64), clock.now()]))).rows[0]!.id;
+      await t.db.withSystem((tx) => tx.query(`UPDATE tenants SET owner_email = 'billing@res4b.example' WHERE id = $1`, [lone.id]));
+      await t.db.withTenant(lone.id, (tx) => tx.query(`UPDATE contact_verifications SET proposed_value = 'billing@res4b.example' WHERE id = $1`, [cv]));
+      const sent = await api<{ testSend: { id: string } }>(t, sl, 'POST', '/api/test-sends', { source: 'neutral', verifiedAddressId: cv });
+      assert.equal(sent.status, 200, JSON.stringify(sent.body));
+      await t.app.worker.drain();
+      assert.equal((await get(sl)).steps[3]!.pendingTest?.sentTo, 'billing@res4b.example');
+    });
+    it('the database makes sent_to write-once and refuses it on an unsent test', async () => {
+      const lone = await createTenant(t.db, 'res4c');
+      const id = await sentTest(lone.id);
+      await t.db.withTenant(lone.id, (tx) => tx.query(`UPDATE test_sends SET sent_to = 'a@x.example' WHERE id = $1`, [id]));
+      await assert.rejects(t.db.withTenant(lone.id, (tx) => tx.query(`UPDATE test_sends SET sent_to = 'b@x.example' WHERE id = $1`, [id])), /write-once/);
+      const unsent = await sentTest(lone.id, { sent: false });
+      await assert.rejects(t.db.withTenant(lone.id, (tx) => tx.query(`UPDATE test_sends SET sent_to = 'a@x.example' WHERE id = $1`, [unsent])), /test_sends_sent_to_needs_sent/);
     });
   });
 

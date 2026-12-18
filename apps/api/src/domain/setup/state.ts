@@ -7,8 +7,13 @@
  * so the two paths cannot disagree.
  *
  * Precedence for one step: done, then expired (recipients only), then skipped, then in_progress, then
- * not_started. A skipped step shows `skipped` until its done condition becomes true; an EXPIRED list
- * outranks a stored skip because the step is re-opened (doc 20 N6).
+ * not_started. A skipped step shows `skipped` until its done condition becomes true. An EXPIRED list
+ * outranks a skip made BEFORE the expiry (the step is re-opened, doc 20 N6), but a skip the owner makes AFTER
+ * the list expired is honoured (critic 77 P3-S1): the owner has seen the expiry and chose to move on.
+ *
+ * Step 1 (recipients) is done by ANY of: a saved list that is still held or sent, or any ACTIVE non-test
+ * subscriber, however they joined (founder F-H: an email sign-up is a recipient the owner already has).
+ * ONE CLOCK: a held list past its `ready_expires_at` is expired on the injected clock, before the sweep runs.
  */
 
 export const SETUP_STEPS = ['recipients', 'groups', 'template', 'test_email'] as const;
@@ -34,7 +39,19 @@ export type SetupFacts = {
   recipientsConfirmedTotal: number;
   recipientsExpiredAt: Date | null;
   templatesLatestName: string | null;
+  /** F-H: ACTIVE, non-test subscribers by any route (sign-up, import, manual add). */
+  activeSubscribersCount: number;
+  /** Saved lists still in status `ready` (held); `recipientsReadyExpiresAt` is the latest of their deletion dates. */
+  recipientsReadyCount: number;
+  recipientsOpenBatchId: string | null;
+  testPendingId: string | null;
+  testPendingSent: boolean | null;
+  testPendingSentTo: string | null;
+  testConfirmedTo: string | null;
 };
+
+/** The owner's stored skip: the step and when they chose it (the injected clock). */
+export type SetupSkip = { step: SetupStep; at: Date };
 
 export type SetupStepState = {
   step: SetupStep;
@@ -48,8 +65,21 @@ export type SetupStepState = {
   /** Recipients, while done: people on the saved list(s) and how many of them confirmed. Stays true once fully sent. Null otherwise. */
   savedCount: number | null;
   confirmedCount: number | null;
-  /** Template, while done: the name of the most recently owner-saved template. Null otherwise. */
+  /**
+   * Template, while done: the name of the most recently owner-saved template. Null otherwise.
+   * OWNER-AUTHORED TEXT (doc 20 O2/M3): it is the owner's own words and may carry an injection attempt.
+   * The Phase 4 assistant tool must label it `OwnerAuthoredText` (tokenised) or leave it out; it must never
+   * reach the model as a bare string. The projection for that tool is `toAssistantSetup` (below).
+   */
   latestName: string | null;
+  /** Recipients, while done: ACTIVE non-test subscribers. A sign-up-only tenant is done with `savedCount` null. */
+  activeSubscribers: number | null;
+  /** Recipients: the live staged batch the owner can continue (resume). Null when there is none. */
+  openBatchId: string | null;
+  /** Test email: a test that is queued or sent and not yet confirmed or failed (resume). Null otherwise. */
+  pendingTest: { id: string; status: 'queued' | 'sent'; sentTo: string | null } | null;
+  /** Test email, while done: the address the latest CONFIRMED test was sent to. Null when unknown. */
+  confirmedTo: string | null;
 };
 
 export type SetupState = {
@@ -62,47 +92,84 @@ export type SetupState = {
   nextStep: SetupStep | null;
 };
 
-type Rule = { done: number; expired: number; inProgress: boolean };
+type Rule = { done: number; lists: number; expired: number; expiredAt: Date | null; inProgress: boolean };
+
+/** Latest of the two instants, ignoring nulls. */
+const later = (a: Date | null, b: Date | null): Date | null => (a && b ? (a.getTime() >= b.getTime() ? a : b) : (a ?? b));
 
 function rule(step: SetupStep, f: SetupFacts, now: Date): Rule {
   switch (step) {
-    case 'recipients':
-      // Done needs a batch the owner saved that is still held or sent. The only such batch having been
-      // purged leaves done = 0 and expired > 0: the step is `expired`, never silently `not_started`.
+    case 'recipients': {
+      // A held list whose deletion date has passed is already gone as far as the owner is concerned (commit
+      // answers 409), so on the injected clock it is expired, not done, whether or not the sweep has run.
+      const lapsed = f.recipientsReadyCount > 0 && f.recipientsReadyExpiresAt !== null
+        && f.recipientsReadyExpiresAt.getTime() <= now.getTime();
+      const lists = f.recipientsDoneCount - (lapsed ? f.recipientsReadyCount : 0);
       return {
-        done: f.recipientsDoneCount, expired: f.recipientsExpiredCount,
+        // F-H: any active subscriber is a list the owner already has.
+        done: lists + f.activeSubscribersCount, lists,
+        // The only saved list having been purged leaves done = 0 and expired > 0: `expired`, never `not_started`.
+        expired: f.recipientsExpiredCount + (lapsed ? f.recipientsReadyCount : 0),
+        expiredAt: later(f.recipientsExpiredAt, lapsed ? f.recipientsReadyExpiresAt : null),
         inProgress: f.recipientsStagedExpiresAt !== null && f.recipientsStagedExpiresAt.getTime() > now.getTime(),
       };
+    }
     case 'groups':
-      return { done: f.groupsDoneCount, expired: 0, inProgress: f.groupsPendingCount > 0 };
+      return { done: f.groupsDoneCount, lists: 0, expired: 0, expiredAt: null, inProgress: f.groupsPendingCount > 0 };
     case 'template':
-      return { done: f.templatesDoneCount, expired: 0, inProgress: f.templatesPendingCount > 0 || f.draftsCount > 0 };
+      return { done: f.templatesDoneCount, lists: 0, expired: 0, expiredAt: null, inProgress: f.templatesPendingCount > 0 || f.draftsCount > 0 };
     case 'test_email':
-      return { done: f.testDoneCount, expired: 0, inProgress: f.testPendingCount > 0 };
+      return { done: f.testDoneCount, lists: 0, expired: 0, expiredAt: null, inProgress: f.testPendingCount > 0 };
   }
 }
 
-export function deriveSetupState(facts: SetupFacts, ctx: { now: Date; skippedSteps: readonly SetupStep[] }): SetupState {
-  const skipped = new Set<SetupStep>(ctx.skippedSteps);
+export function deriveSetupState(facts: SetupFacts, ctx: { now: Date; skips: readonly SetupSkip[] }): SetupState {
+  const skippedAt = new Map<SetupStep, Date>(ctx.skips.map((k) => [k.step, k.at]));
   const steps = SETUP_STEPS.map((step): SetupStepState => {
     const r = rule(step, facts, ctx.now);
+    const skip = skippedAt.get(step);
+    // A skip made after the expiry is honoured; one made before it does not hide the expiry (doc 20 N6).
+    const skipHonoured = skip !== undefined && (r.expired === 0 || (r.expiredAt !== null && skip.getTime() >= r.expiredAt.getTime()));
     const status: SetupStatus =
       r.done > 0 ? 'done'
-      : r.expired > 0 ? 'expired'
-      : skipped.has(step) ? 'skipped'
+      : r.expired > 0 && !skipHonoured ? 'expired'
+      : skip !== undefined ? 'skipped'
       : r.inProgress ? 'in_progress'
       : 'not_started';
-    const doneRecipients = step === 'recipients' && status === 'done';
+    const recipients = step === 'recipients';
+    const savedLists = recipients && status === 'done' && r.lists > 0;
+    const heldNow = savedLists && facts.recipientsReadyExpiresAt !== null && facts.recipientsReadyExpiresAt.getTime() > ctx.now.getTime();
     return {
       step, status, count: r.done,
-      readyExpiresAt: doneRecipients && facts.recipientsReadyExpiresAt ? facts.recipientsReadyExpiresAt.toISOString() : null,
-      expiredAt: status === 'expired' && facts.recipientsExpiredAt ? facts.recipientsExpiredAt.toISOString() : null,
-      savedCount: doneRecipients ? facts.recipientsSavedTotal : null,
-      confirmedCount: doneRecipients ? facts.recipientsConfirmedTotal : null,
+      readyExpiresAt: heldNow ? facts.recipientsReadyExpiresAt!.toISOString() : null,
+      expiredAt: status === 'expired' && r.expiredAt ? r.expiredAt.toISOString() : null,
+      savedCount: savedLists ? facts.recipientsSavedTotal : null,
+      confirmedCount: savedLists ? facts.recipientsConfirmedTotal : null,
       latestName: step === 'template' && status === 'done' ? facts.templatesLatestName : null,
+      activeSubscribers: recipients && status === 'done' ? facts.activeSubscribersCount : null,
+      openBatchId: recipients && facts.recipientsStagedExpiresAt !== null && facts.recipientsStagedExpiresAt.getTime() > ctx.now.getTime()
+        ? facts.recipientsOpenBatchId : null,
+      pendingTest: step === 'test_email' && facts.testPendingId !== null
+        ? { id: facts.testPendingId, status: facts.testPendingSent ? 'sent' : 'queued', sentTo: facts.testPendingSentTo }
+        : null,
+      confirmedTo: step === 'test_email' && status === 'done' ? facts.testConfirmedTo : null,
     };
   });
   const completedCount = steps.filter((s) => s.status === 'done' || s.status === 'skipped').length;
   const next = steps.find((s) => s.status !== 'done' && s.status !== 'skipped');
   return { steps, total: steps.length, completedCount, complete: completedCount === steps.length, nextStep: next?.step ?? null };
 }
+
+/**
+ * The projection the Phase 4 assistant tool `get_setup_state` returns (critic 77 P3-S4): enums, counts and booleans
+ * only. No string field leaves here, so owner-authored text (`latestName`) and addresses (`sentTo`, `confirmedTo`)
+ * never reach the model. A test asserts the output holds no string other than the closed enums.
+ */
+export type AssistantSetup = {
+  steps: { step: SetupStep; status: SetupStatus; count: number; hasOpenBatch: boolean; hasPendingTest: boolean }[];
+  completedCount: number; total: number; complete: boolean; nextStep: SetupStep | null;
+};
+export const toAssistantSetup = (s: SetupState): AssistantSetup => ({
+  steps: s.steps.map((x) => ({ step: x.step, status: x.status, count: x.count, hasOpenBatch: x.openBatchId !== null, hasPendingTest: x.pendingTest !== null })),
+  completedCount: s.completedCount, total: s.total, complete: s.complete, nextStep: s.nextStep,
+});

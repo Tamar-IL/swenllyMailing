@@ -139,7 +139,8 @@ function sendOnce(deps: SendOwnerTestDeps): JobHandler {
         `INSERT INTO outbound_sends (tenant_id, provider, provider_message_id, message_class, template_id, email, sent_at)
          VALUES ($1,$2,$3,'system','test_send',$4::citext,$5) ON CONFLICT (provider, provider_message_id) DO NOTHING`,
         [tenantId, deps.outboundMail.provider, providerMessageId, plan.to, at]);
-      await tx.query(`UPDATE test_sends SET sent_at = $3 WHERE tenant_id = $1 AND id = $2 AND sent_at IS NULL`, [tenantId, testSendId, at]);
+      // P3-S3: the address the mail actually went to (resolved above, at send time), for the setup screen's "נשלח אל".
+      await tx.query(`UPDATE test_sends SET sent_at = $3, sent_to = $4::citext WHERE tenant_id = $1 AND id = $2 AND sent_at IS NULL`, [tenantId, testSendId, at, plan.to]);
       await audit(tx, { tenantId, action: 'testsend.sent', decision: 'accepted', actorType: 'system',
         subjectType: 'test_send', subjectId: testSendId, at, detail: { sourceKind: plan.row.source_kind } });
     });

@@ -32,21 +32,23 @@ export type TestSendView = {
   failedAt: string | null;
   failureCode: string | null;
   confirmedAt: string | null;
+  /** The address the mail was actually sent to (the owner's own); null until it is sent. */
+  sentTo: string | null;
 };
 
 type Raw = {
   id: string; source_kind: string; requested_at: Date; sent_at: Date | null; failed_at: Date | null;
-  failure_code: string | null; confirmed_at: Date | null;
+  failure_code: string | null; confirmed_at: Date | null; sent_to: string | null;
 };
 
 const toView = (r: Raw): TestSendView => ({
   id: r.id, sourceKind: r.source_kind as TestSourceKind,
   status: r.sent_at ? 'sent' : r.failed_at ? 'failed' : 'queued',
   requestedAt: r.requested_at.toISOString(), sentAt: r.sent_at?.toISOString() ?? null,
-  failedAt: r.failed_at?.toISOString() ?? null, failureCode: r.failure_code, confirmedAt: r.confirmed_at?.toISOString() ?? null,
+  failedAt: r.failed_at?.toISOString() ?? null, failureCode: r.failure_code, confirmedAt: r.confirmed_at?.toISOString() ?? null, sentTo: r.sent_to,
 });
 
-const COLUMNS = `id, source_kind::text AS source_kind, requested_at, sent_at, failed_at, failure_code, confirmed_at`;
+const COLUMNS = `id, source_kind::text AS source_kind, requested_at, sent_at, failed_at, failure_code, confirmed_at, sent_to::text AS sent_to`;
 
 export async function getTestSend(tx: Tx, tenantId: string, id: string, at: Date): Promise<TestSendView | null> {
   const r = await tx.query<Raw>(`SELECT ${COLUMNS} FROM test_sends WHERE tenant_id = $1 AND id = $2`, [tenantId, id]);

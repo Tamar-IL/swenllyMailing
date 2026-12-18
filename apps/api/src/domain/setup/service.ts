@@ -17,6 +17,8 @@ type FactsRow = {
   test_done_count: number; test_pending_count: number;
   recipients_saved_total: number; recipients_confirmed_total: number; recipients_expired_at: Date | null;
   templates_latest_name: string | null;
+  active_subscribers_count: number; recipients_ready_count: number; recipients_open_batch_id: string | null;
+  test_pending_id: string | null; test_pending_sent: boolean | null; test_pending_sent_to: string | null; test_confirmed_to: string | null;
 };
 
 const toFacts = (r: FactsRow): SetupFacts => ({
@@ -27,6 +29,9 @@ const toFacts = (r: FactsRow): SetupFacts => ({
   testDoneCount: r.test_done_count, testPendingCount: r.test_pending_count,
   recipientsSavedTotal: r.recipients_saved_total, recipientsConfirmedTotal: r.recipients_confirmed_total,
   recipientsExpiredAt: r.recipients_expired_at, templatesLatestName: r.templates_latest_name,
+  activeSubscribersCount: r.active_subscribers_count, recipientsReadyCount: r.recipients_ready_count,
+  recipientsOpenBatchId: r.recipients_open_batch_id, testPendingId: r.test_pending_id, testPendingSent: r.test_pending_sent,
+  testPendingSentTo: r.test_pending_sent_to, testConfirmedTo: r.test_confirmed_to,
 });
 
 /** The one read model: the owner's manual screens and the assistant's read tool both come here. */
@@ -34,12 +39,22 @@ export async function getSetupState(tx: Tx, tenantId: string, at: Date): Promise
   const facts = await tx.query<FactsRow>(`SELECT * FROM v_setup_state WHERE tenant_id = $1`, [tenantId]);
   const row = facts.rows[0];
   if (!row) throw new Error('setup state: the tenant is not visible to this transaction');
-  const skips = await tx.query<{ step: string }>(`SELECT step FROM setup_step_skips WHERE tenant_id = $1`, [tenantId]);
-  return deriveSetupState(toFacts(row), { now: at, skippedSteps: skips.rows.map((s) => s.step).filter(isSetupStep) });
+  const skips = await tx.query<{ step: string; skipped_at: Date }>(`SELECT step::text AS step, skipped_at FROM setup_step_skips WHERE tenant_id = $1`, [tenantId]);
+  return deriveSetupState(toFacts(row), {
+    now: at,
+    skips: skips.rows.flatMap((s) => (isSetupStep(s.step) ? [{ step: s.step, at: s.skipped_at }] : [])),
+  });
 }
 
 /** Store the owner's choice to skip. Idempotent: a second skip keeps the first row and writes no second audit row. */
 export async function skipStep(tx: Tx, input: { tenantId: string; userId: string; step: SetupStep; at: Date }): Promise<SetupState> {
+  // An EXPIRED step is re-opened over an older skip (doc 20 N6), so a skip is only honoured if it is newer than the
+  // expiry. The owner skipping it now therefore replaces the old row (the tenant role has no UPDATE: delete + insert),
+  // so `skipped_at` is the moment they chose, on the injected clock. Any other status keeps the first row (idempotent).
+  const current = await getSetupState(tx, input.tenantId, input.at);
+  if (current.steps.find((x) => x.step === input.step)?.status === 'expired') {
+    await tx.query(`DELETE FROM setup_step_skips WHERE tenant_id = $1 AND step = $2`, [input.tenantId, input.step]);
+  }
   const ins = await tx.query(
     `INSERT INTO setup_step_skips (tenant_id, step, skipped_at, skipped_by_user_id) VALUES ($1, $2, $3, $4)
        ON CONFLICT (tenant_id, step) DO NOTHING`, [input.tenantId, input.step, input.at, input.userId]);

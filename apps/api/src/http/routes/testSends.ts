@@ -20,7 +20,7 @@ const SOURCES: readonly TestSourceKind[] = ['draft', 'template', 'neutral'];
 export const TEST_SEND_ROUTES: readonly DashboardRoute[] = [
   {
     // The owner's own addresses a test may go to, and how many tests are left today.
-    method: 'GET', url: '/api/test-sends/addresses', auth: 'session',
+    method: 'GET', url: '/api/test-sends/addresses', auth: 'session', capability: 'read',
     handler: async (ctx) => { requireOwner(ctx); return ctx.tenant(async (tx) => {
       const limit = await currentLimit(tx, ctx.principal.tenantId, ctx.now);
       return {
@@ -30,7 +30,7 @@ export const TEST_SEND_ROUTES: readonly DashboardRoute[] = [
     }); },
   },
   {
-    method: 'POST', url: '/api/test-sends', auth: 'session',
+    method: 'POST', url: '/api/test-sends', auth: 'session', capability: 'owner_commit',
     review: { none: 'a test reaches only the owner\'s own verified address; nothing is committed to recipients' },
     handler: async (ctx) => {
       requireOwner(ctx);
@@ -56,7 +56,7 @@ export const TEST_SEND_ROUTES: readonly DashboardRoute[] = [
     },
   },
   {
-    method: 'GET', url: '/api/test-sends/:id', auth: 'session', resourceParam: 'id', resource: 'test_send',
+    method: 'GET', url: '/api/test-sends/:id', auth: 'session', capability: 'read', resourceParam: 'id', resource: 'test_send',
     handler: async (ctx) => {
       const t = await ctx.tenant((tx) => getTestSend(tx, ctx.principal.tenantId, idParam(ctx, 'test send'), ctx.now));
       if (!t) throw notFound('test send');
@@ -65,7 +65,7 @@ export const TEST_SEND_ROUTES: readonly DashboardRoute[] = [
   },
   {
     // "הגיע": the owner's click, stored. Owner-only; a typed "הגיע" anywhere else is ignored.
-    method: 'POST', url: '/api/test-sends/:id/confirm', auth: 'session', resourceParam: 'id', resource: 'test_send',
+    method: 'POST', url: '/api/test-sends/:id/confirm', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'test_send',
     review: { none: 'the owner\'s own statement that the test arrived; it commits nothing to recipients' },
     handler: async (ctx) => {
       requireOwner(ctx);

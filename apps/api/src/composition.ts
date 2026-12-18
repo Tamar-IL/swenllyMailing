@@ -15,6 +15,9 @@ import type { DriveQuotaPort, OutboundMailPort, Ports } from './ports/types.ts';
 import type { KeyManagementPort } from './ports/kms.ts';
 import type { OAuthClientPort } from './ports/oauth.ts';
 import type { PaymentPort } from './ports/payment.ts';
+import type { LlmPort } from './ports/llm.ts';
+import { createOpenAiLlm } from './adapters/openai/llm.ts';
+import { createFakeLlm } from './adapters/fakes/fakeLlm.ts';
 import { createMailgunInbound } from './adapters/mailgun/inbound.ts';
 import { createBrevoOutbound } from './adapters/brevo/outbound.ts';
 import { createSesClient, createSesOutbound } from './adapters/ses/outbound.ts';
@@ -94,6 +97,8 @@ export type BuiltPorts = Ports & {
    * selected by its own switch (`PAYMENT_PROVIDER`), not by the five product-function providers.
    */
   payment: PaymentPort;
+  /** FT-2 Phase 4: the model. `fake` is scripted and refuses to boot on a live deployment with the assistant on (config.ts). */
+  llm: LlmPort;
 };
 
 export function buildPorts(options: BuildPortsOptions): BuiltPorts {
@@ -209,5 +214,15 @@ export function buildPorts(options: BuildPortsOptions): BuiltPorts {
   // live deployment with billing enabled is also refused (`config.ts`'s billing cross-checks).
   const payment = createFakePayment();
 
-  return { inboundMail, outboundMail, privateShare, publicLink, blobStore, kms, driveOAuth, driveQuota, outboundProviders, payment, fileScanner: createStructuralScanner() };
+  // FT-2: the model. `openai` needs the key, project and provider-id keys (config.ts's LIVE_CREDENTIALS.openai), so the `!`s
+  // are that guarantee made visible. The adapter wraps the fetch in `guardFetch` itself; nothing here can bypass it.
+  const llm: LlmPort = config.providers.llm === 'openai'
+    ? createOpenAiLlm({
+        apiKey: config.assistant.openai.apiKey!, baseURL: config.assistant.openai.baseUrl,
+        projectId: config.assistant.openai.projectId, orgId: config.assistant.openai.orgId,
+        timeoutMs: config.assistant.turnDeadlineMs,
+      })
+    : createFakeLlm();
+
+  return { inboundMail, outboundMail, privateShare, publicLink, blobStore, kms, driveOAuth, driveQuota, outboundProviders, payment, llm, fileScanner: createStructuralScanner() };
 }

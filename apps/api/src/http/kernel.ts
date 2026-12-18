@@ -22,6 +22,7 @@
  */
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { AppServer } from './server.ts';
+import type { AssistantRuntime } from '../domain/assistant/runtime.ts';
 import type { Config } from '../config.ts';
 import type { Db, Tx } from '../db/pool.ts';
 import type { Clock } from '../lib/clock.ts';
@@ -81,6 +82,8 @@ export type DashboardDeps = {
   driveConnect?: DriveConnectDeps;
   /** FT-2: the import service's dependencies (`domain/import/service.ts`). */
   imports: ImportDeps;
+  /** FT-2 Phase 4: the assistant runtime; `null` only in a hand-built test deps that never touches the assistant routes. */
+  assistant?: AssistantRuntime | null;
 };
 
 export type Ctx = {
@@ -108,7 +111,7 @@ export type PublicCtx = Omit<Ctx, 'principal' | 'tenant'> & { principal: AuthPri
  */
 export type ResourceKind =
   | 'subscriber' | 'import' | 'broadcast' | 'file' | 'file_request' | 'audit' | 'quarantine' | 'quarantine_dismiss'
-  | 'group' | 'template' | 'test_send';
+  | 'group' | 'template' | 'test_send' | 'assistant_turn';
 
 /**
  * Doc 20 section 4.1: how an owner-commit route proves the owner committed what they SAW.
@@ -124,10 +127,19 @@ export type ResourceKind =
  */
 export type ReviewPolicy = 'digest' | { none: string } | { digestInDomain: string };
 
+/**
+ * What a route lets its caller do (FT-2 INV-AI-1, doc 20 section 6.4). `read` changes no state; `prepare` is the assistant's
+ * lane (writes only things the owner must still approve); `owner_commit` is everything else. The assistant principal is a
+ * database role with no HTTP session, so this tag is the written boundary the arch test checks against the table of
+ * owner-commit routes: a non-GET route may never be tagged `read`, and every `owner_commit` route has a row.
+ */
+export type RouteCapability = 'read' | 'prepare' | 'owner_commit';
+
 export type DashboardRoute = {
   method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   url: string;
   auth: 'session';
+  capability: RouteCapability;
   /**
    * The path parameter naming a tenant-scoped row, and what kind it is. Both are read by the
    * AC-D2 test, which uses `resource` to look up an id belonging to the OTHER tenant.

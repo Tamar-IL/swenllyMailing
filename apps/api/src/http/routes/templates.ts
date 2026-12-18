@@ -26,7 +26,7 @@ const tenantOr404 = async (ctx: Parameters<DashboardRoute['handler']>[0], tx: Pa
 
 export const TEMPLATE_ROUTES: readonly DashboardRoute[] = [
   {
-    method: 'GET', url: '/api/templates', auth: 'session',
+    method: 'GET', url: '/api/templates', auth: 'session', capability: 'read',
     // `footerPreview` and `senderIdentificationConfigured` ride the list so a NEW template (no id yet) can show the
     // locked footer at once, and the screen can send the owner to settings BEFORE a save that would be refused.
     handler: async (ctx) => ctx.tenant(async (tx) => {
@@ -39,7 +39,7 @@ export const TEMPLATE_ROUTES: readonly DashboardRoute[] = [
     }),
   },
   {
-    method: 'POST', url: '/api/templates', auth: 'session',
+    method: 'POST', url: '/api/templates', auth: 'session', capability: 'owner_commit',
     review: { none: 'the owner types the text and saves it in one step; lint runs at save' },
     handler: async (ctx) => {
       requireOwner(ctx);
@@ -49,7 +49,7 @@ export const TEMPLATE_ROUTES: readonly DashboardRoute[] = [
     },
   },
   {
-    method: 'GET', url: '/api/templates/:id', auth: 'session', resourceParam: 'id', resource: 'template',
+    method: 'GET', url: '/api/templates/:id', auth: 'session', capability: 'read', resourceParam: 'id', resource: 'template',
     handler: async (ctx) => ctx.tenant(async (tx) => {
       const t = await getTemplate(tx, ctx.principal.tenantId, idParam(ctx, 'template'));
       if (!t) throw notFound('template');
@@ -58,7 +58,7 @@ export const TEMPLATE_ROUTES: readonly DashboardRoute[] = [
     }),
   },
   {
-    method: 'PATCH', url: '/api/templates/:id', auth: 'session', resourceParam: 'id', resource: 'template',
+    method: 'PATCH', url: '/api/templates/:id', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'template',
     review: { none: 'the owner edits their own template text; lint runs at save' },
     ownIdProbe: { body: { name: 'תבנית בדיקה' }, expectStatus: 200 },
     handler: async (ctx) => {
@@ -72,7 +72,7 @@ export const TEMPLATE_ROUTES: readonly DashboardRoute[] = [
     },
   },
   {
-    method: 'POST', url: '/api/templates/:id/save', auth: 'session', resourceParam: 'id', resource: 'template',
+    method: 'POST', url: '/api/templates/:id/save', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'template',
     review: 'digest', ownIdProbe: { body: { contentDigest: 'f'.repeat(64) }, expectStatus: 409 },
     handler: async (ctx) => {
       requireOwner(ctx);
@@ -85,7 +85,7 @@ export const TEMPLATE_ROUTES: readonly DashboardRoute[] = [
     },
   },
   {
-    method: 'POST', url: '/api/templates/:id/use', auth: 'session', resourceParam: 'id', resource: 'template',
+    method: 'POST', url: '/api/templates/:id/use', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'template',
     review: { none: 'creates a new draft copy; nothing is sent and the template is untouched' },
     handler: async (ctx) => {
       requireOwner(ctx);
@@ -100,7 +100,7 @@ export const TEMPLATE_ROUTES: readonly DashboardRoute[] = [
     },
   },
   {
-    method: 'DELETE', url: '/api/templates/:id', auth: 'session', resourceParam: 'id', resource: 'template',
+    method: 'DELETE', url: '/api/templates/:id', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'template',
     review: { none: 'removes owner data; broadcasts already made from it are unchanged' },
     handler: async (ctx) => {
       requireOwner(ctx);

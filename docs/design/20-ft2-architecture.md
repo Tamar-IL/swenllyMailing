@@ -602,7 +602,7 @@ At runtime, `registry.run` parses each result. On failure it does **not** forwar
 | `create_draft` / `update_draft` | prepare | `draft_id, content_version, block_count, warn_count, rule_ids` (in-memory lint, §6.5.1) | `draft_preview` |
 | `save_template` / `update_template` | prepare | `template_id, content_version, block_count, warn_count, rule_ids` | `template_preview` |
 | `create_group(name)` | prepare | `group_id` | `group_proposal` |
-| `show_card(kind, id?)` | prepare | `{shown: true}` | `import_upload`, `import_review`, `group_assign`, `composer`, `manual_setup`, … |
+| `show_card(kind, id?)` | prepare | `{shown: true}` | `import_upload`, `import_review`, `group_assign`, `composer`, `manual_setup`, `handoff_settings`, `handoff_subscribers` (frozen list, ratified in Phase 4; the tool list is frozen per `PROMPT_VERSION`) |
 | `send_test_to_owner(source, id)` | self_test | `{queued: Bool}` | `test_sent` |
 
 ### 6.5.1 Per-tool table, bottom-up (B3)
@@ -989,3 +989,16 @@ Phase 4 is not built, so this is a docs-only change. **Unchanged:** INV-AI-1, IN
 | Adapter path | `adapters/anthropic/llm.ts` → `adapters/openai/llm.ts` (+ `guardFetch.ts`); `recordingFetch` replays OpenAI bodies (`503` instead of `529`, `incomplete`, `refusal`) and asserts `store: false` per attempt; canary scan covers HMAC and encrypted fields | §1, §7 |
 | Open items and risks | Unverified list rewritten; new §11 M (project, ZDR/MAM, EU residency are ops actions; region fixed at creation) and N (counsel re-check against OpenAI's DPA); risks 9 (default retention) and 10 (cost) | §10.2, §11 |
 
+
+
+## 13. Phase 4 build record (as built; deviations from sections 6-9)
+
+Ratified: `show_card` kinds are the seven in the frozen tool list (`handoff_settings`, `handoff_subscribers` added). Deviations, each deliberate:
+- **Job kind** is `send_owner_test` (payload `{testSendId}`), not `sendOwnerTest`.
+- **Assistant view.** `v_setup_state` cannot be granted (it reads `test_sends.sent_to`); `v_assistant_setup_facts` (migration 0342) replaces it. The role also needs `import_batches.confirmed`, `import_batches.rows_purged_at`, `test_sends.failed_at`, `templates.created_at/updated_at` (NOT NULL, no default: one clock); `templates.name_origin` does not exist.
+- **Platform daily cap** has no designed home; `assistant_platform_spend(day, cost_micros)` (global, no tenant data) is the minimum.
+- **Pessimistic setup cost** = `2 x (630k x in + 18k x out)` (Astra about $11.52); the floor check is 1.25x that. The advisor gave no formula.
+- **Modules** are `domain/assistant/{gateway,loop,service,tools/registry,...}`; the existing `service.ts` files of the other domains are not split into prepare/commit, so the assistant's write tools are its own SQL under the role's column grants, and `domain/assistant/**` imports no owner-commit service (arch test).
+- **Paste gate** stages `chat_paste` imports through a function injected by the route; phone, ID and card spans are never staged.
+- **Egress**: model OUTPUT items are scrubbed once before persisting (a hit on replay would otherwise block the conversation for good); a request-time hit blocks only that request.
+- **Live API check (2026-12-18):** cache writes arrive at `usage.input_tokens_details.cache_write_tokens_details.ttl_12h_tokens / ttl_30m_tokens` (as sections 6.6 says); all 15 strict tool schemas incl. `format: uuid` with `type: [string, null]` were accepted; `reasoning_tokens` was 0 and no reasoning item came back at low and medium effort for a trivial prompt, so `encrypted_content` shape is still unobserved.

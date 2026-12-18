@@ -37,7 +37,7 @@ const one = (v: string | string[] | undefined): string | null => (Array.isArray(
 
 export const IMPORT_ROUTES: readonly DashboardRoute[] = [
   {
-    method: 'GET', url: '/api/imports/config', auth: 'session',
+    method: 'GET', url: '/api/imports/config', auth: 'session', capability: 'read',
     handler: async (ctx) => {
       const c = ctx.deps.config.imports;
       return {
@@ -48,7 +48,7 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
     },
   },
   {
-    method: 'POST', url: '/api/imports', auth: 'session', bodyMode: 'raw',
+    method: 'POST', url: '/api/imports', auth: 'session', capability: 'owner_commit', bodyMode: 'raw',
     review: { none: 'uploads a file into a staging batch; nothing is imported until the owner commits a reviewed digest' },
     // Refused from Content-Length before the body is buffered; 64 KiB covers multipart framing.
     bodyLimit: (deps) => Math.max(deps.config.imports.maxBytesCsv, deps.config.imports.maxBytesXlsx) + 64 * 1024,
@@ -73,7 +73,7 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
     },
   },
   {
-    method: 'POST', url: '/api/imports/paste', auth: 'session',
+    method: 'POST', url: '/api/imports/paste', auth: 'session', capability: 'owner_commit',
     review: { none: 'stages pasted rows; nothing is imported until the owner commits a reviewed digest' },
     handler: async (ctx) => {
       const text = ctx.body['text'];
@@ -85,11 +85,11 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
     },
   },
   {
-    method: 'GET', url: '/api/imports', auth: 'session',
+    method: 'GET', url: '/api/imports', auth: 'session', capability: 'read',
     handler: async (ctx) => ctx.tenant(async (tx) => ({ imports: await listOpenBatches(tx, ctx.deps.imports, ctx.principal.tenantId) })),
   },
   {
-    method: 'GET', url: '/api/imports/:id', auth: 'session', resourceParam: 'id', resource: 'import',
+    method: 'GET', url: '/api/imports/:id', auth: 'session', capability: 'read', resourceParam: 'id', resource: 'import',
     handler: async (ctx) => ctx.tenant(async (tx) => {
       const b = await loadBatch(tx, ctx.principal.tenantId, batchId(ctx));
       if (!b) throw notFound('import');
@@ -97,31 +97,31 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
     }),
   },
   {
-    method: 'GET', url: '/api/imports/:id/groups', auth: 'session', resourceParam: 'id', resource: 'import',
+    method: 'GET', url: '/api/imports/:id/groups', auth: 'session', capability: 'read', resourceParam: 'id', resource: 'import',
     handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => ({ groups: await groupPanel(tx, ctx.deps.imports, ctx.principal.tenantId, batchId(ctx)) }))),
   },
   {
-    method: 'POST', url: '/api/imports/:id/groups', auth: 'session', resourceParam: 'id', resource: 'import', ownIdProbe: { body: { skip: [] }, expectStatus: 409 },
+    method: 'POST', url: '/api/imports/:id/groups', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'import', ownIdProbe: { body: { skip: [] }, expectStatus: 409 },
     review: { none: 'chooses which groups of a STAGED batch are skipped; the ready digest binds the result' },
     handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => batchView(
       await setSkippedGroups(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, batchId: batchId(ctx), skip: ctx.body['skip'] }), ctx.deps.imports))),
   },
   {
-    method: 'POST', url: '/api/imports/:id/exclude', auth: 'session', resourceParam: 'id', resource: 'import', ownIdProbe: { body: { rowNo: 1, excluded: true }, expectStatus: 409 },
+    method: 'POST', url: '/api/imports/:id/exclude', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'import', ownIdProbe: { body: { rowNo: 1, excluded: true }, expectStatus: 409 },
     review: { none: 'excludes a row of a STAGED batch; the ready digest binds the result' },
     handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => batchView(
       await setRowExcluded(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, batchId: batchId(ctx),
         rowNo: ctx.body['rowNo'], excluded: ctx.body['excluded'], ownerEmail: ctx.principal.user.email }), ctx.deps.imports))),
   },
   {
-    method: 'POST', url: '/api/imports/:id/encoding', auth: 'session', resourceParam: 'id', resource: 'import', ownIdProbe: { body: { encoding: 'utf-8' }, expectStatus: 409 },
+    method: 'POST', url: '/api/imports/:id/encoding', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'import', ownIdProbe: { body: { encoding: 'utf-8' }, expectStatus: 409 },
     review: { none: 're-decodes a STAGED batch; the ready digest binds the result' },
     // The answer carries the re-read `sample`, so the owner sees at once whether the text is fixed (QA 69 F-1).
     handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => batchViewFull(tx, ctx.deps.imports, ctx.principal.tenantId,
       await overrideEncoding(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, batchId: batchId(ctx), encoding: ctx.body['encoding'] })))),
   },
   {
-    method: 'GET', url: '/api/imports/:id/rows', auth: 'session', resourceParam: 'id', resource: 'import',
+    method: 'GET', url: '/api/imports/:id/rows', auth: 'session', capability: 'read', resourceParam: 'id', resource: 'import',
     handler: async (ctx) => ctx.tenant(async (tx) => {
       const id = batchId(ctx);
       if (!(await loadBatch(tx, ctx.principal.tenantId, id))) throw notFound('import');
@@ -130,14 +130,14 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
     }),
   },
   {
-    method: 'POST', url: '/api/imports/:id/mapping', auth: 'session', resourceParam: 'id', resource: 'import', ownIdProbe: { expectStatus: 400 },
+    method: 'POST', url: '/api/imports/:id/mapping', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'import', ownIdProbe: { expectStatus: 400 },
     review: { none: 'maps columns of a STAGED batch; the ready digest binds the result' },
     handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => batchView(
       await saveMapping(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, batchId: batchId(ctx),
         mapping: ctx.body['mapping'] ?? ctx.body, ownerEmail: ctx.principal.user.email }), ctx.deps.imports))),
   },
   {
-    method: 'POST', url: '/api/imports/:id/ready', auth: 'session', resourceParam: 'id', resource: 'import', ownIdProbe: { expectStatus: 400 },
+    method: 'POST', url: '/api/imports/:id/ready', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'import', ownIdProbe: { expectStatus: 400 },
     review: { digestInDomain: 'markReady' },
     handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => {
       const r = await markReady(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id,
@@ -149,7 +149,7 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
     }),
   },
   {
-    method: 'POST', url: '/api/imports/:id/commit', auth: 'session', resourceParam: 'id', resource: 'import', ownIdProbe: { expectStatus: 409 },
+    method: 'POST', url: '/api/imports/:id/commit', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'import', ownIdProbe: { expectStatus: 409 },
     review: { digestInDomain: 'startCommit' },
     handler: async (ctx) => {
       const out = await guarded(() => ctx.tenant((tx) => startCommit(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId,
@@ -160,19 +160,19 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
     },
   },
   {
-    method: 'DELETE', url: '/api/imports/:id', auth: 'session', resourceParam: 'id', resource: 'import',
+    method: 'DELETE', url: '/api/imports/:id', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'import',
     review: { none: 'cancels a staging batch; no subscriber is added' },
     handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => batchView(
       await cancelBatch(tx, ctx.deps.imports, ctx.principal.tenantId, ctx.principal.user.id, batchId(ctx)), ctx.deps.imports))),
   },
   {
-    method: 'POST', url: '/api/subscribers/manual/preview', auth: 'session',
+    method: 'POST', url: '/api/subscribers/manual/preview', auth: 'session', capability: 'owner_commit',
     review: { none: 'read-only preview of one manual add; commits nothing' },
     handler: async (ctx) => guarded(() => ctx.tenant((tx) => manualPreview(tx, ctx.deps.imports, {
       tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, ownerEmail: ctx.principal.user.email, body: ctx.body }))),
   },
   {
-    method: 'POST', url: '/api/subscribers/manual', auth: 'session',
+    method: 'POST', url: '/api/subscribers/manual', auth: 'session', capability: 'owner_commit',
     review: { digestInDomain: 'manualAdd' },
     handler: async (ctx) => {
       const out = await guarded(() => ctx.tenant((tx) => manualAdd(tx, ctx.deps.imports, {

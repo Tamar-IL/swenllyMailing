@@ -45,6 +45,10 @@ async function seedResources(
      ON CONFLICT (provider, credential_ref) DO UPDATE SET display_name = excluded.display_name
      RETURNING id`)).rows[0]!.id);
 
+  const assistantUserId = await t.db.withSystem(async (tx) => (await tx.query<{ id: string }>(
+    `INSERT INTO users (email, password_hash, display_name) VALUES ($1,'argon2id$fake','assistant fixture') RETURNING id`,
+    [`conv-owner@${tenant.slug}.example`])).rows[0]!.id);
+
   return t.db.withTenant(tenant.id, async (tx) => {
     const email = `reader@${tenant.slug}.example`;
     const sub = await tx.query<{ id: string }>(
@@ -114,7 +118,16 @@ async function seedResources(
       `INSERT INTO test_sends (tenant_id, source_kind, source_id, requested_at, sent_at)
        VALUES ($1,'neutral',NULL, now(), now()) RETURNING id`, [tenant.id]);
 
+    // FT-2 Phase 4: a conversation and a finished turn, so the assistant routes have a real row of B's to be denied.
+    const conv = await tx.query<{ id: string }>(
+      `INSERT INTO assistant_conversations (tenant_id, user_id, model, prompt_version, provider_project, provider_id_key_id, status, created_at, last_active_at)
+       VALUES ($1,$2,'m','ft2-1','p','k','archived', now(), now()) RETURNING id`, [tenant.id, assistantUserId]);
+    const trn = await tx.query<{ id: string }>(
+      `INSERT INTO assistant_turns (tenant_id, conversation_id, status, started_at, deadline_at, heartbeat_at, finished_at, cap_daily_microusd, cap_monthly_microusd, upgrade_available)
+       VALUES ($1,$2,'completed', now(), now(), now(), now(), 1, 1, false) RETURNING id`, [tenant.id, conv.rows[0]!.id]);
+
     return {
+      assistant_turn: trn.rows[0]!.id,
       group: grp.rows[0]!.id,
       template: tpl.rows[0]!.id,
       test_send: ts.rows[0]!.id,

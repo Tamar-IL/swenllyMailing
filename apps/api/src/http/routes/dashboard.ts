@@ -181,7 +181,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   // identity + the global header (UX §1.1)
   // -------------------------------------------------------------------------------------------
   {
-    method: 'GET', url: '/api/auth/me', auth: 'session',
+    method: 'GET', url: '/api/auth/me', auth: 'session', capability: 'read',
     handler: async (ctx) => {
       const tenant = await ctx.tenant((tx) => findTenantById(tx, ctx.principal.tenantId));
       if (!tenant) throw notFound('tenant');
@@ -195,8 +195,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
         tenant: {
           id: tenant.id, slug: tenant.slug, displayName: tenant.displayName,
           ownerEmail: tenant.ownerEmail, consentMode: tenant.consentMode,
-          // The assistant is Phase 4: always false until it exists (a constant, not a flag nobody writes).
-          assistantEnabled: false,
+          assistantEnabled: Boolean(ctx.deps.assistant?.enabled),
         },
         // The header's subscribe address is the product's signup form (§1.1), so it ships with
         // identity rather than being fetched by the one screen that happens to need it.
@@ -211,7 +210,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
 
   /** L7 — the heartbeat, polled by the header. Cheap on purpose: one indexed `max()`. */
   {
-    method: 'GET', url: '/api/heartbeat', auth: 'session',
+    method: 'GET', url: '/api/heartbeat', auth: 'session', capability: 'read',
     handler: (ctx) => ctx.tenant((tx) => readHeartbeat(tx, ctx.now)),
   },
 
@@ -219,7 +218,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   // Home (UX §2.1)
   // -------------------------------------------------------------------------------------------
   {
-    method: 'GET', url: '/api/home', auth: 'session',
+    method: 'GET', url: '/api/home', auth: 'session', capability: 'read',
     handler: async (ctx) => ctx.tenant(async (tx) => {
       const tenant = await findTenantById(tx, ctx.principal.tenantId);
       if (!tenant) throw notFound('tenant');
@@ -237,7 +236,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   },
 
   {
-    method: 'GET', url: '/api/activity', auth: 'session',
+    method: 'GET', url: '/api/activity', auth: 'session', capability: 'read',
     handler: (ctx) => {
       const category = one(ctx.query['category']) as FeedCategory | null;
       const cursor = one(ctx.query['cursor']);
@@ -258,7 +257,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
    * way, and it cannot drift into a paraphrase.
    */
   {
-    method: 'GET', url: '/api/activity/messages/:id', auth: 'session',
+    method: 'GET', url: '/api/activity/messages/:id', auth: 'session', capability: 'read',
     resourceParam: 'id', resource: 'audit',
     handler: async (ctx) => ctx.tenant(async (tx) => {
       const id = ctx.params['id'] ?? '';
@@ -301,7 +300,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   // Subscribers (UX §2.2, §2.3)
   // -------------------------------------------------------------------------------------------
   {
-    method: 'GET', url: '/api/subscribers', auth: 'session',
+    method: 'GET', url: '/api/subscribers', auth: 'session', capability: 'read',
     handler: (ctx) => {
       const status = one(ctx.query['status']);
       if (status && !(SUBSCRIBER_STATUSES as readonly string[]).includes(status)) {
@@ -317,7 +316,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   },
 
   {
-    method: 'GET', url: '/api/subscribers/:id', auth: 'session',
+    method: 'GET', url: '/api/subscribers/:id', auth: 'session', capability: 'read',
     resourceParam: 'id', resource: 'subscriber',
     handler: async (ctx) => {
       const id = uuidParam(ctx, 'id', 'subscriber');
@@ -338,7 +337,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
    * the timeline and the row actions around it.
    */
   {
-    method: 'GET', url: '/api/subscribers/:id/consent-proof', auth: 'session',
+    method: 'GET', url: '/api/subscribers/:id/consent-proof', auth: 'session', capability: 'read',
     resourceParam: 'id', resource: 'subscriber',
     handler: async (ctx) => {
       const id = uuidParam(ctx, 'id', 'subscriber');
@@ -359,7 +358,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
 
   /** F1's third leg — the one-click "mark as removed" (UX §2.2, decision F1). */
   {
-    method: 'POST', url: '/api/subscribers/:id/unsubscribe', auth: 'session',
+    method: 'POST', url: '/api/subscribers/:id/unsubscribe', auth: 'session', capability: 'owner_commit',
     resourceParam: 'id', resource: 'subscriber',
     handler: async (ctx) => {
       const id = uuidParam(ctx, 'id', 'subscriber');
@@ -380,14 +379,14 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   // send gate, the lint, or the 60-second cancel window.
   // -------------------------------------------------------------------------------------------
   {
-    method: 'GET', url: '/api/broadcasts', auth: 'session',
+    method: 'GET', url: '/api/broadcasts', auth: 'session', capability: 'read',
     handler: (ctx) => ctx.tenant((tx) => listBroadcasts(tx, {
       cursor: one(ctx.query['cursor']), limit: intParam(ctx.query['limit'], 50),
     })),
   },
 
   {
-    method: 'GET', url: '/api/broadcasts/:id', auth: 'session',
+    method: 'GET', url: '/api/broadcasts/:id', auth: 'session', capability: 'read',
     resourceParam: 'id', resource: 'broadcast',
     handler: async (ctx) => {
       const id = uuidParam(ctx, 'id', 'broadcast');
@@ -399,7 +398,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
 
   /** UX §2.4: a new draft. No id in the URL — there is nothing yet to isolate a tenant against. */
   {
-    method: 'POST', url: '/api/broadcasts', auth: 'session',
+    method: 'POST', url: '/api/broadcasts', auth: 'session', capability: 'owner_commit',
     review: { none: 'creates a new draft the owner is typing; nothing is sent' },
     handler: (ctx) => { requireOwner(ctx); return ctx.tenant(async (tx) => {
       const tenant = await findTenantById(tx, ctx.principal.tenantId);
@@ -419,7 +418,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
 
   /** UX §2.4: editing is a DRAFT-only operation; `updateDraft` itself enforces that. */
   {
-    method: 'PATCH', url: '/api/broadcasts/:id', auth: 'session',
+    method: 'PATCH', url: '/api/broadcasts/:id', auth: 'session', capability: 'owner_commit',
     resourceParam: 'id', resource: 'broadcast',
     review: { none: 'the owner edits their own draft; the database bumps the version and drops lint, acknowledgement and lock' },
     handler: async (ctx) => {
@@ -450,7 +449,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
    * on the row, same as the client-side lint's server counterpart always has.
    */
   {
-    method: 'POST', url: '/api/broadcasts/:id/lint', auth: 'session',
+    method: 'POST', url: '/api/broadcasts/:id/lint', auth: 'session', capability: 'owner_commit',
     resourceParam: 'id', resource: 'broadcast',
     review: { none: 'runs and stores the filter lint; commits no content and sends nothing' },
     handler: async (ctx) => {
@@ -467,7 +466,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
 
   /** UX §2.4: the lint-rail acknowledgement checkbox, of a SPECIFIC finding set (compose.ts). */
   {
-    method: 'POST', url: '/api/broadcasts/:id/acknowledge-warnings', auth: 'session',
+    method: 'POST', url: '/api/broadcasts/:id/acknowledge-warnings', auth: 'session', capability: 'owner_commit',
     resourceParam: 'id', resource: 'broadcast',
     review: 'digest', ownIdProbe: { body: { contentDigest: 'f'.repeat(64) }, expectStatus: 409 },
     handler: async (ctx) => {
@@ -494,7 +493,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
    * a genuine STATE conflict (already scheduled, broadcast gone) is an HTTP error.
    */
   {
-    method: 'POST', url: '/api/broadcasts/:id/schedule', auth: 'session',
+    method: 'POST', url: '/api/broadcasts/:id/schedule', auth: 'session', capability: 'owner_commit',
     resourceParam: 'id', resource: 'broadcast',
     review: 'digest', ownIdProbe: { body: { contentDigest: 'f'.repeat(64) }, expectStatus: 409 },
     handler: async (ctx) => {
@@ -533,7 +532,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
    * `schedule`. The screen must render from THIS payload, never from local editor state.
    */
   {
-    method: 'GET', url: '/api/broadcasts/:id/review', auth: 'session',
+    method: 'GET', url: '/api/broadcasts/:id/review', auth: 'session', capability: 'read',
     resourceParam: 'id', resource: 'broadcast',
     handler: async (ctx) => {
       const id = uuidParam(ctx, 'id', 'broadcast');
@@ -566,7 +565,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
 
   /** Opening the send modal: locks the draft version the modal rendered (decision B4). */
   {
-    method: 'POST', url: '/api/broadcasts/:id/send-lock', auth: 'session',
+    method: 'POST', url: '/api/broadcasts/:id/send-lock', auth: 'session', capability: 'owner_commit',
     resourceParam: 'id', resource: 'broadcast',
     review: 'digest', ownIdProbe: { body: { contentDigest: 'f'.repeat(64) }, expectStatus: 409 },
     handler: async (ctx) => {
@@ -584,7 +583,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
 
   /** Closing the modal. Idempotent. */
   {
-    method: 'DELETE', url: '/api/broadcasts/:id/send-lock', auth: 'session',
+    method: 'DELETE', url: '/api/broadcasts/:id/send-lock', auth: 'session', capability: 'owner_commit',
     resourceParam: 'id', resource: 'broadcast',
     review: { none: 'releases a lock; commits no content' },
     handler: async (ctx) => {
@@ -598,7 +597,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
 
   /** UX §2.4's 60-second `[ביטול שליחה]`, and §2.5's "stop the rest" on a multi-day paced send. */
   {
-    method: 'POST', url: '/api/broadcasts/:id/cancel', auth: 'session',
+    method: 'POST', url: '/api/broadcasts/:id/cancel', auth: 'session', capability: 'owner_commit',
     resourceParam: 'id', resource: 'broadcast',
     review: { none: 'stops mail; nothing was reviewed' },
     handler: async (ctx) => {
@@ -615,7 +614,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   // missing — everything else here was already read-only in Phases 5-7.
   // -------------------------------------------------------------------------------------------
   {
-    method: 'GET', url: '/api/files', auth: 'session',
+    method: 'GET', url: '/api/files', auth: 'session', capability: 'read',
     handler: (ctx) => ctx.tenant(async (tx) => ({
       files: await listFiles(tx, intParam(ctx.query['limit'], 100)),
       // AppSec L-3: additive — so the Files screen can show usage against the quota the upload
@@ -649,7 +648,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
    * itself with the SAME hand-rolled parser the webhook uses (`lib/multipart.ts`).
    */
   {
-    method: 'POST', url: '/api/files', auth: 'session', bodyMode: 'raw',
+    method: 'POST', url: '/api/files', auth: 'session', capability: 'owner_commit', bodyMode: 'raw',
     handler: async (ctx) => {
       const contentTypeHeader = ctx.request.headers['content-type'];
       const contentType = Array.isArray(contentTypeHeader) ? contentTypeHeader[0] : contentTypeHeader;
@@ -706,7 +705,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   },
 
   {
-    method: 'GET', url: '/api/files/:id', auth: 'session',
+    method: 'GET', url: '/api/files/:id', auth: 'session', capability: 'read',
     resourceParam: 'id', resource: 'file',
     handler: async (ctx) => {
       const id = uuidParam(ctx, 'id', 'file');
@@ -724,7 +723,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
 
   /** AC-F7 for one file: "who has received this file". */
   {
-    method: 'GET', url: '/api/files/:id/recipients', auth: 'session',
+    method: 'GET', url: '/api/files/:id/recipients', auth: 'session', capability: 'read',
     resourceParam: 'id', resource: 'file',
     handler: async (ctx) => {
       const id = uuidParam(ctx, 'id', 'file');
@@ -743,7 +742,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
 
   /** The same ledger across every file — §2.7's global `יומן קבצים`. */
   {
-    method: 'GET', url: '/api/file-log', auth: 'session',
+    method: 'GET', url: '/api/file-log', auth: 'session', capability: 'read',
     handler: (ctx) => ctx.tenant(async (tx) => ({
       summary: await readFileLedgerSummary(tx, null),
       rows: await readFileLedger(tx, {
@@ -757,7 +756,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   // Inbound log, quarantine, approval queue (UX §2.8)
   // -------------------------------------------------------------------------------------------
   {
-    method: 'GET', url: '/api/inbound', auth: 'session',
+    method: 'GET', url: '/api/inbound', auth: 'session', capability: 'read',
     handler: (ctx) => ctx.tenant(async (tx) => {
       const limit = intParam(ctx.query['limit'], 100);
       const all = await listInbound(tx, limit);
@@ -771,7 +770,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   },
 
   {
-    method: 'POST', url: '/api/inbound/approvals/:id/approve', auth: 'session',
+    method: 'POST', url: '/api/inbound/approvals/:id/approve', auth: 'session', capability: 'owner_commit',
     resourceParam: 'id', resource: 'file_request',
     handler: async (ctx) => {
       const id = uuidParam(ctx, 'id', 'request');
@@ -785,7 +784,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   },
 
   {
-    method: 'POST', url: '/api/inbound/approvals/:id/reject', auth: 'session',
+    method: 'POST', url: '/api/inbound/approvals/:id/reject', auth: 'session', capability: 'owner_commit',
     resourceParam: 'id', resource: 'file_request',
     handler: async (ctx) => {
       const id = uuidParam(ctx, 'id', 'request');
@@ -804,7 +803,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
    * exists in this codebase's current auth model.
    */
   {
-    method: 'GET', url: '/api/inbound/diagnostics', auth: 'session',
+    method: 'GET', url: '/api/inbound/diagnostics', auth: 'session', capability: 'read',
     handler: (ctx) => ctx.tenant((tx) => summarizeQuarantineDiagnostics(
       tx, intParam(ctx.query['hours'], 24), ctx.now, ctx.deps.config.inbound.authservId,
       ctx.deps.config.inbound.authresultsVerified)),
@@ -818,7 +817,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
    * resource route.
    */
   {
-    method: 'POST', url: '/api/inbound/quarantine/:id/release', auth: 'session',
+    method: 'POST', url: '/api/inbound/quarantine/:id/release', auth: 'session', capability: 'owner_commit',
     resourceParam: 'id', resource: 'quarantine',
     handler: async (ctx) => {
       const id = uuidParam(ctx, 'id', 'quarantine');
@@ -843,7 +842,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   },
 
   {
-    method: 'POST', url: '/api/inbound/quarantine/:id/dismiss', auth: 'session',
+    method: 'POST', url: '/api/inbound/quarantine/:id/dismiss', auth: 'session', capability: 'owner_commit',
     // A DIFFERENT resource kind than /release, on purpose — see kernel.ts's `ResourceKind` doc.
     resourceParam: 'id', resource: 'quarantine_dismiss',
     handler: async (ctx) => {
@@ -869,7 +868,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
    * `RT3-08`-style pinning of that property lives in this round's own regression file.
    */
   {
-    method: 'POST', url: '/api/inbound/quarantine/release', auth: 'session',
+    method: 'POST', url: '/api/inbound/quarantine/release', auth: 'session', capability: 'owner_commit',
     handler: async (ctx) => {
       const windowHours = intParam(ctx.body['windowHours'] as string | undefined, 24);
       const senderDomain = str(ctx.body['senderDomain']) ?? null;
@@ -898,7 +897,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   // BILLING_ENABLED=false the read still answers (the account exists — AC-P1) and says so.
   // -------------------------------------------------------------------------------------------
   {
-    method: 'GET', url: '/api/billing', auth: 'session',
+    method: 'GET', url: '/api/billing', auth: 'session', capability: 'read',
     handler: async (ctx) => {
       const view = await ctx.tenant((tx) => readBillingView(tx, ctx.principal.tenantId));
       if (!view) throw notFound('billing account');
@@ -909,7 +908,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   {
     // AC-X3: cancel from the dashboard. `confirm: true` is required in the body — the composer's
     // own "are you sure" step, made a server-side fact rather than a client courtesy.
-    method: 'POST', url: '/api/billing/cancel', auth: 'session',
+    method: 'POST', url: '/api/billing/cancel', auth: 'session', capability: 'owner_commit',
     handler: async (ctx) => {
       if (!ctx.deps.config.billing.enabled) {
         throw new HttpError(409, 'billing_disabled', 'billing is not enabled in this environment');
@@ -926,7 +925,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   },
 
   {
-    method: 'GET', url: '/api/settings', auth: 'session',
+    method: 'GET', url: '/api/settings', auth: 'session', capability: 'read',
     handler: async (ctx) => {
       const view = await ctx.tenant((tx) => readSettings(
         tx, ctx.principal.tenantId, ctx.deps.config.platformMailDomain, ctx.now));
@@ -936,7 +935,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   },
 
   {
-    method: 'PATCH', url: '/api/settings', auth: 'session',
+    method: 'PATCH', url: '/api/settings', auth: 'session', capability: 'owner_commit',
     handler: async (ctx) => {
       const b = ctx.body;
       const result = await ctx.tenant((tx) => patchSettings(tx, {
@@ -965,7 +964,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
 
   /** §2.9A: the reply-to address moves only after a code mailed to it comes back. */
   {
-    method: 'POST', url: '/api/settings/reply-to/request', auth: 'session',
+    method: 'POST', url: '/api/settings/reply-to/request', auth: 'session', capability: 'owner_commit',
     handler: async (ctx) => {
       const proposed = str(ctx.body['email']) ?? '';
       const result = await ctx.tenant(async (tx) => {
@@ -983,7 +982,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   },
 
   {
-    method: 'POST', url: '/api/settings/reply-to/confirm', auth: 'session',
+    method: 'POST', url: '/api/settings/reply-to/confirm', auth: 'session', capability: 'owner_commit',
     handler: async (ctx) => {
       const result = await ctx.tenant((tx) => confirmReplyToChange(tx, {
         tenantId: ctx.principal.tenantId, code: str(ctx.body['code']) ?? '',
@@ -998,7 +997,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   // The self-test (L2) — UX §2.1A, visual §4.13
   // -------------------------------------------------------------------------------------------
   {
-    method: 'GET', url: '/api/self-test', auth: 'session',
+    method: 'GET', url: '/api/self-test', auth: 'session', capability: 'read',
     handler: (ctx) => ctx.tenant(async (tx) => {
       const tenant = await findTenantById(tx, ctx.principal.tenantId);
       if (!tenant) throw notFound('tenant');
@@ -1016,7 +1015,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
    * instant they said "I am watching now" so the narration shows this run, not last week's.
    */
   {
-    method: 'POST', url: '/api/self-test', auth: 'session',
+    method: 'POST', url: '/api/self-test', auth: 'session', capability: 'owner_commit',
     handler: (ctx) => ctx.tenant(async (tx) => {
       const tenant = await findTenantById(tx, ctx.principal.tenantId);
       if (!tenant) throw notFound('tenant');
@@ -1046,7 +1045,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   // login/reset routes) keyed on TENANT rather than IP: this route only fires for an already
   // signed-in session, so the tenant id is the meaningful "who" here, not the caller's address.
   {
-    method: 'GET', url: '/api/integrations/drive', auth: 'session',
+    method: 'GET', url: '/api/integrations/drive', auth: 'session', capability: 'read',
     handler: async (ctx) => {
       if (!ctx.deps.config.driveConnect.enabled) throw notFound('route');
       return ctx.tenant((tx) => readDriveStatus(tx, ctx.principal.tenantId, ctx.now));
@@ -1054,7 +1053,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   },
 
   {
-    method: 'POST', url: '/api/integrations/drive/connect', auth: 'session',
+    method: 'POST', url: '/api/integrations/drive/connect', auth: 'session', capability: 'owner_commit',
     handler: async (ctx) => {
       if (!ctx.deps.config.driveConnect.enabled || !ctx.deps.driveConnect) throw notFound('route');
       if (!driveConnectGateFor(ctx).allow(ctx.principal.tenantId, ctx.now)) {
@@ -1076,7 +1075,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
    * redirect, ever) — orchestrator contract: `/settings?drive=<outcome>`.
    */
   {
-    method: 'GET', url: '/api/integrations/drive/callback', auth: 'session',
+    method: 'GET', url: '/api/integrations/drive/callback', auth: 'session', capability: 'read',
     handler: async (ctx) => {
       const target = (outcome: string) => {
         ctx.reply.code(303).header('location', `/settings?drive=${outcome}`);
@@ -1100,7 +1099,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   },
 
   {
-    method: 'POST', url: '/api/integrations/drive/disconnect', auth: 'session',
+    method: 'POST', url: '/api/integrations/drive/disconnect', auth: 'session', capability: 'owner_commit',
     handler: async (ctx) => {
       if (!ctx.deps.config.driveConnect.enabled || !ctx.deps.driveConnect) throw notFound('route');
       const result = await disconnectDrive(ctx.deps.driveConnect, {

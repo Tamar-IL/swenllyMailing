@@ -27,11 +27,11 @@ async function detail(ctx: Parameters<DashboardRoute['handler']>[0], g: GroupVie
 
 export const GROUP_ROUTES: readonly DashboardRoute[] = [
   {
-    method: 'GET', url: '/api/groups', auth: 'session',
+    method: 'GET', url: '/api/groups', auth: 'session', capability: 'read',
     handler: async (ctx) => ({ groups: await ctx.tenant((tx) => listGroups(tx, ctx.principal.tenantId, { includeArchived: one(ctx.query['archived']) === '1' })) }),
   },
   {
-    method: 'POST', url: '/api/groups', auth: 'session',
+    method: 'POST', url: '/api/groups', auth: 'session', capability: 'owner_commit',
     review: { none: 'the owner names a new empty group; no recipient changes' },
     handler: async (ctx) => {
       requireOwner(ctx);
@@ -42,7 +42,7 @@ export const GROUP_ROUTES: readonly DashboardRoute[] = [
     },
   },
   {
-    method: 'GET', url: '/api/groups/:id', auth: 'session', resourceParam: 'id', resource: 'group',
+    method: 'GET', url: '/api/groups/:id', auth: 'session', capability: 'read', resourceParam: 'id', resource: 'group',
     handler: async (ctx) => {
       const g = await ctx.tenant((tx) => getGroup(tx, ctx.principal.tenantId, idParam(ctx, 'group')));
       if (!g) throw notFound('group');
@@ -50,7 +50,7 @@ export const GROUP_ROUTES: readonly DashboardRoute[] = [
     },
   },
   {
-    method: 'PATCH', url: '/api/groups/:id', auth: 'session', resourceParam: 'id', resource: 'group',
+    method: 'PATCH', url: '/api/groups/:id', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'group',
     review: { none: 'the owner renames their own group; no recipient changes' },
     ownIdProbe: { body: { name: 'קבוצה בדיקה' }, expectStatus: 200 },
     handler: async (ctx) => {
@@ -66,7 +66,7 @@ export const GROUP_ROUTES: readonly DashboardRoute[] = [
     },
   },
   {
-    method: 'GET', url: '/api/groups/:id/members', auth: 'session', resourceParam: 'id', resource: 'group',
+    method: 'GET', url: '/api/groups/:id/members', auth: 'session', capability: 'read', resourceParam: 'id', resource: 'group',
     handler: async (ctx) => {
       const page = Number(one(ctx.query['page']) ?? '1');
       const out = await ctx.tenant((tx) => listMembers(tx, ctx.principal.tenantId, idParam(ctx, 'group'), Number.isInteger(page) && page > 0 ? page : 1));
@@ -76,7 +76,7 @@ export const GROUP_ROUTES: readonly DashboardRoute[] = [
   },
   {
     // What a membership change WOULD do, and the digest of exactly that. Commits nothing.
-    method: 'POST', url: '/api/groups/:id/members/preview', auth: 'session', resourceParam: 'id', resource: 'group',
+    method: 'POST', url: '/api/groups/:id/members/preview', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'group',
     review: { none: 'read-only preview; commits nothing' },
     ownIdProbe: { body: { add: [], remove: [] }, expectStatus: 400 },
     handler: async (ctx) => {
@@ -86,7 +86,7 @@ export const GROUP_ROUTES: readonly DashboardRoute[] = [
     },
   },
   {
-    method: 'POST', url: '/api/groups/:id/members', auth: 'session', resourceParam: 'id', resource: 'group',
+    method: 'POST', url: '/api/groups/:id/members', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'group',
     review: 'digest', ownIdProbe: { body: { add: [], remove: [], reviewDigest: 'f'.repeat(64) }, expectStatus: 400 },
     handler: async (ctx) => {
       requireOwner(ctx);
@@ -102,7 +102,7 @@ export const GROUP_ROUTES: readonly DashboardRoute[] = [
   },
   {
     // An assistant proposal the owner saves. `contentDigest` comes with the group (GET /api/groups/:id).
-    method: 'POST', url: '/api/groups/:id/save', auth: 'session', resourceParam: 'id', resource: 'group',
+    method: 'POST', url: '/api/groups/:id/save', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'group',
     review: 'digest', ownIdProbe: { body: { contentDigest: 'f'.repeat(64) }, expectStatus: 409 },
     handler: async (ctx) => {
       requireOwner(ctx);
@@ -116,7 +116,7 @@ export const GROUP_ROUTES: readonly DashboardRoute[] = [
   },
   // The destructive routes come LAST: the AC-D2 sweep drives every route of a kind against one shared fixture.
   {
-    method: 'POST', url: '/api/groups/:id/archive', auth: 'session', resourceParam: 'id', resource: 'group',
+    method: 'POST', url: '/api/groups/:id/archive', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'group',
     review: { none: 'removes a group from selection; no content is committed' },
     handler: async (ctx) => {
       requireOwner(ctx);
@@ -126,7 +126,7 @@ export const GROUP_ROUTES: readonly DashboardRoute[] = [
     },
   },
   {
-    method: 'DELETE', url: '/api/groups/:id', auth: 'session', resourceParam: 'id', resource: 'group',
+    method: 'DELETE', url: '/api/groups/:id', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'group',
     review: { none: 'removes owner data; subscribers stay on the list' },
     handler: async (ctx) => {
       requireOwner(ctx);

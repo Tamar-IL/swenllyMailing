@@ -42,6 +42,7 @@ import { registerOneClickUnsubscribe } from './http/routes/unsubscribe.oneclick.
 import { isSecureOrigin } from './http/cookies.ts';
 import type { ComposeConfig } from './domain/broadcast/compose.ts';
 import { registerRoutes } from './http/kernel.ts';
+import { createAssistantRuntime } from './domain/assistant/runtime.ts';
 import { API_ROUTES } from './http/routes.manifest.ts';
 import { registerWebapp } from './http/routes/webapp.ts';
 import { sendDashboardMailHandler } from './jobs/handlers/sendDashboardMail.ts';
@@ -344,7 +345,8 @@ export function createApp(options: CreateAppOptions): App {
   };
 
   registerRoutes(
-    http, { config, db, clock, logger, queue, ports, lanes, compose, pipeline, driveConnect, imports }, API_ROUTES);
+    http, { config, db, clock, logger, queue, ports, lanes, compose, pipeline, driveConnect, imports,
+      assistant: createAssistantRuntime({ config, db, clock, llm: ports.llm }) }, API_ROUTES);
 
   async function preflight(): Promise<void> {
     await ports.outboundMail.preflight?.();

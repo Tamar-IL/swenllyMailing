@@ -1,0 +1,60 @@
+/**
+ * apps/api/src/adapters/openai/llm.ts — the REAL OpenAI adapter (Responses API, stateless; doc 20 section 6.1).
+ *
+ * The client is built from explicit options only (the SDK would otherwise read OPENAI_* from the environment; config refuses
+ * the two that cannot be overridden). `fetch` is always wrapped by `guardFetch`. Errors are mapped to a closed set here, so
+ * provider text never travels further. Retries: the SDK's own (`maxRetries`), each of which re-sends the SAME body that
+ * already passed the guard.
+ */
+import OpenAI, { APIConnectionTimeoutError, APIError, APIUserAbortError, APIConnectionError } from 'openai';
+import { LlmError } from '../../ports/llm.ts';
+import type { LlmPort, LlmResult, ResponsesItem, ResponsesParams } from '../../ports/llm.ts';
+import { guardFetch, INTERLOCK_HEADER } from './guardFetch.ts';
+
+export type OpenAiLlmOptions = {
+  apiKey: string; baseURL: string; projectId: string | null; orgId: string | null;
+  timeoutMs: number; maxRetries?: number; fetch?: typeof fetch;
+};
+
+export function createOpenAiLlm(o: OpenAiLlmOptions): LlmPort {
+  const client = new OpenAI({
+    apiKey: o.apiKey, baseURL: o.baseURL, organization: o.orgId, project: o.projectId, logLevel: 'off',
+    fetch: guardFetch(o.baseURL, o.fetch ?? fetch), maxRetries: o.maxRetries ?? 2, timeout: o.timeoutMs,
+  });
+  return {
+    provider: 'openai',
+    async respond(params: ResponsesParams, { signal }): Promise<LlmResult> {
+      try {
+        const r = await client.responses.create(params as never, { signal });
+        const u = (r.usage ?? {}) as unknown as Record<string, any>;
+        const cached = Number(u['input_tokens_details']?.cached_tokens ?? 0);
+        return {
+          output: (r.output ?? []) as unknown as ResponsesItem[],
+          status: r.status === 'incomplete' ? 'incomplete' : 'completed',
+          usage: {
+            inputTokens: Number(u['input_tokens'] ?? 0), cachedTokens: cached,
+            cacheWrite30mTokens: Number(u['input_tokens_details']?.cache_write_tokens_details?.ttl_30m_tokens ?? 0),
+            cacheWrite12hTokens: Number(u['input_tokens_details']?.cache_write_tokens_details?.ttl_12h_tokens ?? 0),
+            outputTokens: Number(u['output_tokens'] ?? 0), reasoningTokens: Number(u['output_tokens_details']?.reasoning_tokens ?? 0),
+          },
+        };
+      } catch (err) { throw mapError(err, signal); }
+    },
+  };
+}
+
+function mapError(err: unknown, signal: AbortSignal): LlmError {
+  if (err instanceof LlmError) return err;
+  if (err instanceof APIUserAbortError || signal.aborted) return new LlmError('cancelled');
+  if (err instanceof APIConnectionTimeoutError) return new LlmError('timeout', true);
+  if (err instanceof APIConnectionError) return new LlmError('provider_unavailable', true);
+  if (err instanceof APIError) {
+    if (err.headers?.get?.(INTERLOCK_HEADER)) return new LlmError('blocked_by_interlock');
+    const s = err.status ?? 0;
+    if (s === 429) return new LlmError('rate_limited', true);
+    if (s === 401 || s === 403) return new LlmError('auth');
+    if (s >= 500) return new LlmError('provider_unavailable', true);
+    return new LlmError('bad_request');
+  }
+  return new LlmError('provider_unavailable');
+}

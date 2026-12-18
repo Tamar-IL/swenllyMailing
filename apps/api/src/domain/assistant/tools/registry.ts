@@ -1,0 +1,370 @@
+/**
+ * apps/api/src/domain/assistant/tools/registry.ts — the 15 tools (doc 20 section 6.5, prompt layer doc 25).
+ *
+ * Every tool has: a strict zod INPUT schema (the real control; `null` means absent), a strict zod RESULT schema (an
+ * allow-list: enums, counts, ids, closed error codes, and OwnerAuthoredText that has been tokenised), and a `run` that talks
+ * to the database ONLY through the assistant role's transaction. A write tool validates its arguments against the columns the
+ * role may write (WRITE_COLUMNS), so an inferred argument can never reach a column the role cannot write (coordinator item 3).
+ * A result that fails its schema is `result_rejected`: it never reaches the model.
+ *
+ * Capability is the database role, not this file: nothing here can send, schedule, import, delete or confirm.
+ */
+import { z } from 'zod';
+import type { Tx } from '../../../db/pool.ts';
+import { renderFooter } from '../../broadcast/footer.ts';
+import { ADVERTISING_LABEL, lintBroadcast } from '../../broadcast/filterLint.ts';
+import { checkGroupName, MAX_GROUPS_PER_TENANT } from '../../groups/groupsPure.ts';
+import { TEMPLATE_BODY_MAX, TEMPLATE_NAME_MAX, TEMPLATE_SUBJECT_MAX, stripAdvertisingLabel, templateSurroundsConflict, normaliseForLint } from '../../templates/templatesPure.ts';
+import { evaluateLimit } from '../../testsend/testsendPure.ts';
+import { parseTenantSettings } from '../../tenant/settings.ts';
+import { deriveSetupState, isSetupStep, toAssistantSetup } from '../../setup/state.ts';
+import type { SetupFacts } from '../../setup/state.ts';
+import { restore, refuseContacts, tokenise } from '../piiTokens.ts';
+import { SHOW_CARD_KINDS, SEND_TEST_SOURCES, TOOL_NAMES, TOOL_TIERS } from '../prompt/index.ts';
+import type { ToolName } from '../prompt/index.ts';
+import type { Clock } from '../../../lib/clock.ts';
+
+/** The columns the assistant role can write, per table (mirrors db/policies/rls.sql; a test pins the two together). */
+export const WRITE_COLUMNS = Object.freeze({
+  broadcasts: ['subject', 'body_text', 'from_template_id'],
+  templates: ['name', 'subject', 'body_text', 'derived_from_template_id'],
+  groups: ['name'],
+  test_sends: ['source_kind', 'source_id'],
+} as const);
+
+export type ToolEnv = {
+  clock: Clock; platformMailDomain: string; linkAllowlist: readonly string[]; attachmentMaxBytes: number; reservedGroupWords: readonly string[];
+};
+export type ToolCtx = { tx: Tx; tenantId: string; env: ToolEnv };
+export type Effect = 'draft_created' | 'draft_updated' | 'template_created' | 'template_updated' | 'group_created' | 'test_queued';
+export type ToolOutcome = { llm: unknown; cards?: { kind: string; id: string | null }[]; effects?: { effect: Effect; refId: string }[] };
+export type ToolDef = {
+  name: ToolName; tier: 'read' | 'prepare' | 'self_test';
+  args: z.ZodType<any>; result: z.ZodType<any>; run: (ctx: ToolCtx, args: any) => Promise<ToolOutcome>;
+};
+
+// ---- shared shapes -----------------------------------------------------------------------------------------------
+const uuid = z.string().uuid();
+const nullable = <T extends z.ZodTypeAny>(t: T) => t.nullable();
+const ERR = ['not_found', 'draft_changed', 'draft_not_editable', 'conflict_duplicate', 'reserved_group_name', 'name_required', 'name_invalid',
+  'name_too_long', 'too_many_groups', 'rate_limited', 'lint_blocked', 'placeholder_changed', 'contact_detail_in_text', 'invalid_args',
+  'template_has_file_block', 'template_has_optout', 'template_has_label', 'template_has_sender_identity', 'subject_required', 'body_required', 'too_long'] as const;
+const failure = z.object({ ok: z.literal(false), error: z.enum(ERR) }).strict();
+const fail = (error: (typeof ERR)[number]) => ({ llm: { ok: false as const, error } });
+const lintShape = { block_count: z.number().int().min(0), warn_count: z.number().int().min(0), rule_ids: z.array(z.string().regex(/^L-\d\d$/)).max(12) };
+const ownerText = z.string().max(60_000);
+const orFail = <S extends z.ZodRawShape>(shape: S) => z.union([z.object({ ok: z.literal(true), ...shape }).strict(), failure]);
+const ok = <T extends object>(v: T) => ({ ok: true as const, ...v });
+
+async function tenantContext(ctx: ToolCtx) {
+  const r = await ctx.tx.query<{ slug: string; display_name: string; consent_mode: 'double_opt_in' | 'single_opt_in'; settings: Record<string, unknown> }>(
+    `SELECT slug, display_name, consent_mode, settings FROM v_assistant_compose_context WHERE tenant_id = $1`, [ctx.tenantId]);
+  const t = r.rows[0]; if (!t) throw new Error('tenant not visible');
+  return { slug: t.slug, displayName: t.display_name, consentMode: t.consent_mode, settings: parseTenantSettings(t.settings) };
+}
+
+/** In-memory lint of what a draft would carry. The row's own lint_status stays `unchecked` until the owner's route re-lints. */
+async function lintOf(ctx: ToolCtx, subject: string, body: string) {
+  const t = await tenantContext(ctx);
+  const labelled = t.settings.commercialLabel && !subject.trimStart().startsWith(ADVERTISING_LABEL) ? `${ADVERTISING_LABEL} ${subject.trim()}` : subject.trim();
+  const footer = renderFooter({ ownerName: t.displayName, ownerContact: t.settings.senderIdentityLine, tenantSlug: t.slug,
+    platformMailDomain: ctx.env.platformMailDomain, unsubscribeToken: 'a'.repeat(26), consentAt: null, consentMode: t.consentMode, extraText: t.settings.unsubscribeIntro });
+  const r = lintBroadcast({ subject: labelled, bodyText: body, bodyHtml: null, attachmentBytes: [], advertisingLabelRequired: t.settings.commercialLabel,
+    senderIdentification: t.settings.senderIdentityLine, footerText: footer, linkAllowlist: ctx.env.linkAllowlist, attachmentMaxBytes: ctx.env.attachmentMaxBytes });
+  return { t, r, summary: { block_count: r.blocking.length, warn_count: r.warnings.length, rule_ids: [...new Set(r.findings.map((f) => f.rule))] } };
+}
+
+const cleanSubject = (s: string) => stripAdvertisingLabel(normaliseForLint(s).replace(/\s+/g, ' ').trim());
+const noNul = (s: string) => !s.includes('\u0000');
+
+// ---- read tools --------------------------------------------------------------------------------------------------
+const stepSchema = z.object({ step: z.enum(['recipients', 'groups', 'template', 'test_email']), status: z.enum(['done', 'in_progress', 'skipped', 'expired', 'not_started']),
+  count: z.number().int(), hasOpenBatch: z.boolean(), hasPendingTest: z.boolean() }).strict();
+const setupResult = z.object({ steps: z.array(stepSchema).length(4), completedCount: z.number().int(), total: z.number().int(), complete: z.boolean(),
+  nextStep: z.enum(['recipients', 'groups', 'template', 'test_email']).nullable() }).strict();
+
+async function setupFactsFor(ctx: ToolCtx): Promise<SetupFacts> {
+  const r = await ctx.tx.query<Record<string, any>>(`SELECT * FROM v_assistant_setup_facts WHERE tenant_id = $1`, [ctx.tenantId]);
+  const x = r.rows[0]; if (!x) throw new Error('tenant not visible');
+  return {
+    recipientsDoneCount: x.recipients_done_count, recipientsExpiredCount: x.recipients_expired_count, recipientsStagedExpiresAt: x.recipients_staged_expires_at,
+    recipientsReadyExpiresAt: x.recipients_ready_expires_at, groupsDoneCount: x.groups_done_count, groupsPendingCount: x.groups_pending_count,
+    templatesDoneCount: x.templates_done_count, templatesPendingCount: x.templates_pending_count, draftsCount: x.drafts_count,
+    testDoneCount: x.test_done_count, testPendingCount: x.test_pending_count, recipientsSavedTotal: x.recipients_saved_total,
+    recipientsConfirmedTotal: x.recipients_confirmed_total, recipientsExpiredAt: x.recipients_expired_at, templatesLatestName: null,
+    activeSubscribersCount: x.active_subscribers_count, recipientsReadyCount: x.recipients_ready_count,
+    recipientsOpenBatchId: x.recipients_has_open_batch ? 'open' : null, testPendingId: x.test_pending_present ? 'pending' : null,
+    testPendingSent: x.test_pending_sent ?? null, testPendingSentTo: null, testConfirmedTo: null,
+  };
+}
+
+const getSetupState: ToolDef = {
+  name: 'get_setup_state', tier: 'read', args: z.object({}).strict(),
+  result: z.object({ ok: z.literal(true), mode: z.enum(['assistant', 'manual']), setup: setupResult }).strict(),
+  async run(ctx) {
+    const skips = await ctx.tx.query<{ step: string; skipped_at: Date }>(`SELECT step::text AS step, skipped_at FROM setup_step_skips WHERE tenant_id = $1`, [ctx.tenantId]);
+    const state = deriveSetupState(await setupFactsFor(ctx), { now: ctx.env.clock.now(),
+      skips: skips.rows.flatMap((s) => (isSetupStep(s.step) ? [{ step: s.step, at: s.skipped_at }] : [])) });
+    return { llm: ok({ mode: 'assistant' as const, setup: toAssistantSetup(state) }) };
+  },
+};
+
+const getListSummary: ToolDef = {
+  name: 'get_list_summary', tier: 'read', args: z.object({}).strict(),
+  result: z.object({ ok: z.literal(true), active: z.number().int(), pending: z.number().int(), unsubscribed: z.number().int(), bounced: z.number().int(), groups: z.number().int() }).strict(),
+  async run(ctx) {
+    const s = await ctx.tx.query<{ status: string; n: string }>(`SELECT status::text AS status, count(*)::text AS n FROM subscribers WHERE tenant_id = $1 AND NOT is_test GROUP BY status`, [ctx.tenantId]);
+    const n = (k: string) => Number(s.rows.find((r) => r.status === k)?.n ?? '0');
+    const g = await ctx.tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM groups WHERE tenant_id = $1 AND archived_at IS NULL`, [ctx.tenantId]);
+    return { llm: ok({ active: n('ACTIVE'), pending: n('PENDING'), unsubscribed: n('UNSUBSCRIBED'), bounced: n('BOUNCED'), groups: Number(g.rows[0]?.n ?? '0') }) };
+  },
+};
+
+const getImportStatus: ToolDef = {
+  name: 'get_import_status', tier: 'read', args: z.object({ import_id: uuid }).strict(),
+  result: orFail({ processing_status: z.enum(['uploaded', 'parsing', 'staged', 'mapped', 'ready', 'committing', 'committed', 'halted', 'expired', 'failed', 'cancelled']),
+    recipients_extracted: z.number().int().nullable(), invalid_count: z.number().int(), duplicate_count: z.number().int(), already_on_list_count: z.number().int(),
+    not_invitable_count: z.number().int(), role_count: z.number().int(), error_code: z.string().regex(/^[a-z_]{1,40}$/).nullable() }),
+  async run(ctx, a) {
+    const r = await ctx.tx.query<{ status: string; row_count: number | null; counts: Record<string, unknown> | null; error_code: string | null }>(
+      `SELECT status::text AS status, row_count, counts, error_code::text AS error_code FROM import_batches WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.import_id]);
+    const b = r.rows[0]; if (!b) return fail('not_found');
+    const c = b.counts ?? {}; const num = (k: string) => (typeof c[k] === 'number' ? (c[k] as number) : 0);
+    return { llm: ok({ processing_status: b.status as never, recipients_extracted: b.row_count, invalid_count: num('invalid'), duplicate_count: num('duplicate'),
+      already_on_list_count: num('already_on_list') + num('existing'), not_invitable_count: num('not_invitable') + num('suppressed'), role_count: num('role'), error_code: b.error_code }) };
+  },
+};
+
+const listGroups: ToolDef = {
+  name: 'list_groups', tier: 'read', args: z.object({}).strict(),
+  result: z.object({ ok: z.literal(true), groups: z.array(z.object({ group_id: uuid, member_count: z.number().int(), owner_saved: z.boolean(), name: ownerText.nullable() }).strict()).max(200) }).strict(),
+  async run(ctx) {
+    const r = await ctx.tx.query<{ id: string; assistant_visible_name: string | null; owner_saved_at: Date | null; n: string }>(
+      `SELECT g.id, g.assistant_visible_name, g.owner_saved_at, (SELECT count(*) FROM group_members m WHERE m.group_id = g.id)::text AS n
+         FROM groups g WHERE g.tenant_id = $1 AND g.archived_at IS NULL ORDER BY g.created_at, g.id LIMIT 200`, [ctx.tenantId]);
+    return { llm: ok({ groups: r.rows.map((g) => ({ group_id: g.id, member_count: Number(g.n), owner_saved: g.owner_saved_at !== null, name: g.assistant_visible_name === null ? null : tokenise(g.assistant_visible_name).text })) }) };
+  },
+};
+
+const listTemplates: ToolDef = {
+  name: 'list_templates', tier: 'read', args: z.object({}).strict(),
+  result: z.object({ ok: z.literal(true), templates: z.array(z.object({ template_id: uuid, name: ownerText, lint_status: z.enum(['unchecked', 'warn', 'pass']), owner_saved: z.boolean() }).strict()).max(200) }).strict(),
+  async run(ctx) {
+    const r = await ctx.tx.query<{ id: string; name: string; lint_status: 'unchecked' | 'warn' | 'pass'; owner_saved_at: Date | null }>(
+      `SELECT id, name, lint_status::text AS lint_status, owner_saved_at FROM templates WHERE tenant_id = $1 ORDER BY created_at, id LIMIT 200`, [ctx.tenantId]);
+    return { llm: ok({ templates: r.rows.map((t) => ({ template_id: t.id, name: tokenise(t.name).text, lint_status: t.lint_status, owner_saved: t.owner_saved_at !== null })) }) };
+  },
+};
+
+const textResult = { subject: ownerText, body: ownerText, content_version: z.number().int().min(1), lint_status: z.enum(['unchecked', 'warn', 'pass']),
+  rule_ids: z.array(z.string().regex(/^L-\d\d$/)).max(12), has_rich_body: z.boolean() };
+const ruleIds = (f: unknown): string[] => (Array.isArray(f) ? [...new Set(f.flatMap((x) => (x && typeof x === 'object' && typeof (x as { rule?: unknown }).rule === 'string' ? [(x as { rule: string }).rule] : [])))] : []);
+
+const getDraft: ToolDef = {
+  name: 'get_draft', tier: 'read', args: z.object({ id: uuid }).strict(), result: orFail(textResult),
+  async run(ctx, a) {
+    const r = await ctx.tx.query<{ subject: string; body_text: string; content_version: number; lint_status: any; lint_findings: unknown; has_body_html: boolean }>(
+      `SELECT subject, body_text, content_version, lint_status::text AS lint_status, lint_findings, has_body_html FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status = 'draft'`, [ctx.tenantId, a.id]);
+    const d = r.rows[0]; if (!d) return fail('not_found');
+    return { llm: ok({ subject: tokenise(d.subject).text, body: tokenise(d.body_text).text, content_version: d.content_version, lint_status: d.lint_status, rule_ids: ruleIds(d.lint_findings), has_rich_body: d.has_body_html }) };
+  },
+};
+
+const getTemplate: ToolDef = {
+  name: 'get_template', tier: 'read', args: z.object({ id: uuid }).strict(), result: orFail({ name: ownerText, ...textResult }),
+  async run(ctx, a) {
+    const r = await ctx.tx.query<{ name: string; subject: string; body_text: string; content_version: number; lint_status: any; lint_findings: unknown }>(
+      `SELECT name, subject, body_text, content_version, lint_status::text AS lint_status, lint_findings FROM templates WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.id]);
+    const t = r.rows[0]; if (!t) return fail('not_found');
+    return { llm: ok({ name: tokenise(t.name).text, subject: tokenise(t.subject).text, body: tokenise(t.body_text).text, content_version: t.content_version, lint_status: t.lint_status, rule_ids: ruleIds(t.lint_findings), has_rich_body: false }) };
+  },
+};
+
+const getBroadcastReport: ToolDef = {
+  name: 'get_broadcast_report', tier: 'read', args: z.object({ id: uuid }).strict(),
+  result: orFail({ status: z.string().regex(/^[a-z_]{1,30}$/), recipient_count: z.number().int().nullable(), by_status: z.record(z.string().regex(/^[a-z_]{1,30}$/), z.number().int()) }),
+  async run(ctx, a) {
+    const b = await ctx.tx.query<{ status: string; recipient_count: number | null }>(`SELECT status::text AS status, recipient_count FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND NOT is_self_test`, [ctx.tenantId, a.id]);
+    if (!b.rows[0]) return fail('not_found');
+    const c = await ctx.tx.query<{ status: string; n: string }>(`SELECT status::text AS status, count(*)::text AS n FROM broadcast_recipients WHERE tenant_id = $1 AND broadcast_id = $2 GROUP BY status`, [ctx.tenantId, a.id]);
+    return { llm: ok({ status: b.rows[0].status, recipient_count: b.rows[0].recipient_count, by_status: Object.fromEntries(c.rows.map((r) => [r.status.toLowerCase(), Number(r.n)])) }) };
+  },
+};
+
+// ---- prepare tools -----------------------------------------------------------------------------------------------
+const draftWritten = { ...{ draft_id: uuid, content_version: z.number().int().min(1) }, ...lintShape };
+
+const createDraft: ToolDef = {
+  name: 'create_draft', tier: 'prepare',
+  args: z.object({ subject: z.string().max(400).refine(noNul), body: z.string().max(60_000).refine(noNul), from_template_id: nullable(uuid) }).strict(),
+  result: orFail(draftWritten),
+  async run(ctx, a) {
+    const subject = cleanSubject(a.subject); const body: string = a.body;
+    if (subject === '') return fail('subject_required'); if (body.trim() === '') return fail('body_required');
+    for (const t of [subject, body]) { const c = refuseContacts(t); if (!c.ok) return fail(c.code); }
+    const lint = await lintOf(ctx, subject, body);
+    const ins = await ctx.tx.query<{ id: string; content_version: number }>(
+      `INSERT INTO broadcasts (tenant_id, subject, body_text, from_template_id) VALUES ($1,$2,$3,$4) RETURNING id, content_version`, [ctx.tenantId, subject, body, a.from_template_id]);
+    const d = ins.rows[0]!;
+    return { llm: ok({ draft_id: d.id, content_version: d.content_version, ...lint.summary }), cards: [{ kind: 'composer', id: d.id }], effects: [{ effect: 'draft_created', refId: d.id }] };
+  },
+};
+
+const updateDraft: ToolDef = {
+  name: 'update_draft', tier: 'prepare',
+  args: z.object({ id: uuid, based_on_version: z.number().int().min(0), subject: z.string().max(400).refine(noNul), body: z.string().max(60_000).refine(noNul) }).strict(),
+  result: orFail(draftWritten),
+  async run(ctx, a) {
+    const cur = await ctx.tx.query<{ subject: string; body_text: string; content_version: number; send_locked_at: Date | null; has_body_html: boolean }>(
+      `SELECT subject, body_text, content_version, send_locked_at, has_body_html FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status = 'draft' AND NOT is_self_test FOR UPDATE`, [ctx.tenantId, a.id]);
+    const d = cur.rows[0]; if (!d) return fail('not_found');
+    if (d.send_locked_at || d.has_body_html) return fail('draft_not_editable');
+    if (d.content_version !== a.based_on_version) return fail('draft_changed');
+    const sub = restore(a.subject, tokenise(d.subject).map); const bod = restore(a.body, tokenise(d.body_text).map);
+    if (!sub.ok) return fail(sub.code); if (!bod.ok) return fail(bod.code);
+    const s = cleanSubject(sub.text); if (s === '') return fail('subject_required'); if (bod.text.trim() === '') return fail('body_required');
+    const lint = await lintOf(ctx, s, bod.text);
+    const up = await ctx.tx.query<{ content_version: number }>(`UPDATE broadcasts SET subject = $3, body_text = $4 WHERE tenant_id = $1 AND id = $2 RETURNING content_version`, [ctx.tenantId, a.id, s, bod.text]);
+    if (!up.rows[0]) return fail('draft_not_editable');
+    return { llm: ok({ draft_id: a.id, content_version: up.rows[0].content_version, ...lint.summary }), cards: [{ kind: 'composer', id: a.id }], effects: [{ effect: 'draft_updated', refId: a.id }] };
+  },
+};
+
+async function templateChecks(ctx: ToolCtx, name: string, subject: string, body: string) {
+  if (name === '') return 'name_required' as const; if ([...name].length > TEMPLATE_NAME_MAX) return 'name_too_long' as const;
+  if (subject === '') return 'subject_required' as const; if (body.trim() === '') return 'body_required' as const;
+  if ([...subject].length > TEMPLATE_SUBJECT_MAX || body.length > TEMPLATE_BODY_MAX) return 'too_long' as const;
+  const lint = await lintOf(ctx, subject, body);
+  const conflict = templateSurroundsConflict({ subject: normaliseForLint(subject), bodyText: normaliseForLint(body) }, { displayName: lint.t.displayName, senderIdentification: lint.t.settings.senderIdentityLine });
+  if (conflict) return conflict;
+  if (!lint.r.sendable) return 'lint_blocked' as const;
+  return lint.summary;
+}
+const templateWritten = { template_id: uuid, content_version: z.number().int().min(1), ...lintShape };
+
+const saveTemplate: ToolDef = {
+  name: 'save_template', tier: 'prepare',
+  args: z.object({ name: z.string().max(400).refine(noNul), subject: z.string().max(400).refine(noNul), body: z.string().max(60_000).refine(noNul), derived_from_template_id: nullable(uuid) }).strict(),
+  result: orFail(templateWritten),
+  async run(ctx, a) {
+    const name = a.name.replace(/\s+/g, ' ').trim(); const subject = cleanSubject(a.subject);
+    for (const t of [name, subject, a.body as string]) { const c = refuseContacts(t); if (!c.ok) return fail(c.code); }
+    const chk = await templateChecks(ctx, name, subject, a.body); if (typeof chk === 'string') return fail(chk as (typeof ERR)[number]);
+    const at = ctx.env.clock.now();
+    await ctx.tx.query('SAVEPOINT assistant_template');
+    try {
+      const r = await ctx.tx.query<{ id: string; content_version: number }>(
+        `INSERT INTO templates (tenant_id, name, subject, body_text, derived_from_template_id, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$6) RETURNING id, content_version`,
+        [ctx.tenantId, name, subject, a.body, a.derived_from_template_id, at]);
+      await ctx.tx.query('RELEASE SAVEPOINT assistant_template');
+      const t = r.rows[0]!;
+      return { llm: ok({ template_id: t.id, content_version: t.content_version, ...chk }), effects: [{ effect: 'template_created', refId: t.id }], cards: [] };
+    } catch (err) {
+      await ctx.tx.query('ROLLBACK TO SAVEPOINT assistant_template');
+      if ((err as { code?: string }).code === '23505') return fail('conflict_duplicate');
+      throw err;
+    }
+  },
+};
+
+const updateTemplate: ToolDef = {
+  name: 'update_template', tier: 'prepare',
+  args: z.object({ id: uuid, based_on_version: z.number().int().min(0), name: z.string().max(400).refine(noNul), subject: z.string().max(400).refine(noNul), body: z.string().max(60_000).refine(noNul) }).strict(),
+  result: orFail(templateWritten),
+  async run(ctx, a) {
+    const cur = await ctx.tx.query<{ name: string; subject: string; body_text: string; content_version: number; created_by_actor: string; owner_saved_at: Date | null }>(
+      `SELECT name, subject, body_text, content_version, created_by_actor::text AS created_by_actor, owner_saved_at FROM templates WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [ctx.tenantId, a.id]);
+    const t = cur.rows[0]; if (!t) return fail('not_found');
+    if (t.created_by_actor !== 'assistant' || t.owner_saved_at) return fail('draft_not_editable');
+    if (t.content_version !== a.based_on_version) return fail('draft_changed');
+    const nm = restore(a.name, tokenise(t.name).map); const sb = restore(a.subject, tokenise(t.subject).map); const bd = restore(a.body, tokenise(t.body_text).map);
+    for (const x of [nm, sb, bd]) if (!x.ok) return fail(x.code);
+    const name = (nm as { text: string }).text.replace(/\s+/g, ' ').trim(); const subject = cleanSubject((sb as { text: string }).text); const body = (bd as { text: string }).text;
+    const chk = await templateChecks(ctx, name, subject, body); if (typeof chk === 'string') return fail(chk as (typeof ERR)[number]);
+    const up = await ctx.tx.query<{ content_version: number }>(`UPDATE templates SET name = $3, subject = $4, body_text = $5, updated_at = $6 WHERE tenant_id = $1 AND id = $2 RETURNING content_version`,
+      [ctx.tenantId, a.id, name, subject, body, ctx.env.clock.now()]);
+    if (!up.rows[0]) return fail('draft_not_editable');
+    return { llm: ok({ template_id: a.id, content_version: up.rows[0].content_version, ...chk }), effects: [{ effect: 'template_updated', refId: a.id }] };
+  },
+};
+
+const createGroup: ToolDef = {
+  name: 'create_group', tier: 'prepare', args: z.object({ name: z.string().max(400).refine(noNul) }).strict(),
+  result: orFail({ group_id: uuid }),
+  async run(ctx, a) {
+    const v = checkGroupName(a.name, ctx.env.reservedGroupWords);
+    if (!v.ok) return fail(v.code as (typeof ERR)[number]);
+    const c = refuseContacts(v.name); if (!c.ok) return fail(c.code);
+    const n = await ctx.tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM groups WHERE tenant_id = $1 AND archived_at IS NULL`, [ctx.tenantId]);
+    if (Number(n.rows[0]?.n ?? '0') >= MAX_GROUPS_PER_TENANT) return fail('too_many_groups');
+    await ctx.tx.query('SAVEPOINT assistant_group');
+    try {
+      const r = await ctx.tx.query<{ id: string }>(`INSERT INTO groups (tenant_id, name) VALUES ($1,$2) RETURNING id`, [ctx.tenantId, v.name]);
+      await ctx.tx.query('RELEASE SAVEPOINT assistant_group');
+      return { llm: ok({ group_id: r.rows[0]!.id }), effects: [{ effect: 'group_created', refId: r.rows[0]!.id }] };
+    } catch (err) {
+      await ctx.tx.query('ROLLBACK TO SAVEPOINT assistant_group');
+      if ((err as { code?: string }).code === '23505') return fail('conflict_duplicate');
+      throw err;
+    }
+  },
+};
+
+const CARD_TABLE: Record<string, string | null> = { import_review: 'import_batches', group_assign: 'groups', composer: 'broadcasts' };
+const showCard: ToolDef = {
+  name: 'show_card', tier: 'prepare', args: z.object({ kind: z.enum(SHOW_CARD_KINDS), id: nullable(uuid) }).strict(),
+  result: orFail({ shown: z.literal(true) }),
+  async run(ctx, a) {
+    const table = CARD_TABLE[a.kind as string];
+    if (table && a.id) {
+      // The id must be visible to this tenant (RLS). `group_assign` may carry null.
+      const r = await ctx.tx.query(`SELECT 1 FROM ${table} WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.id]);
+      if (r.rowCount === 0) return fail('not_found');
+    } else if ((a.kind === 'import_review' || a.kind === 'composer') && !a.id) return fail('invalid_args');
+    else if (!table && a.id) return fail('invalid_args');
+    return { llm: ok({ shown: true as const }), cards: [{ kind: a.kind, id: a.id ?? null }] };
+  },
+};
+
+const sendTestToOwner: ToolDef = {
+  name: 'send_test_to_owner', tier: 'self_test', args: z.object({ source: z.enum(SEND_TEST_SOURCES), id: nullable(uuid) }).strict(),
+  result: orFail({ queued: z.boolean() }),
+  async run(ctx, a) {
+    if ((a.source === 'neutral') !== (a.id === null)) return fail('invalid_args');
+    const now = ctx.env.clock.now();
+    if (a.source !== 'neutral') {
+      const r = await ctx.tx.query(a.source === 'draft' ? `SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status = 'draft'` : `SELECT 1 FROM templates WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.id]);
+      if (r.rowCount === 0) return fail('not_found');
+    }
+    const u = await ctx.tx.query<{ requested_at: Date }>(`SELECT requested_at FROM test_sends WHERE tenant_id = $1 AND requested_at >= $2 ORDER BY requested_at`, [ctx.tenantId, new Date(now.getTime() - 24 * 3_600_000)]);
+    if (evaluateLimit({ requestedAt: u.rows.map((r) => r.requested_at) }, now).limited) return fail('rate_limited');
+    const ts = await ctx.tx.query<{ id: string }>(`INSERT INTO test_sends (tenant_id, source_kind, source_id, requested_at) VALUES ($1,$2,$3,$4) RETURNING id`, [ctx.tenantId, a.source, a.id, now]);
+    const id = ts.rows[0]!.id;
+    await ctx.tx.query(`INSERT INTO jobs (kind, tenant_id, payload, idempotency_key, run_after, max_attempts) VALUES ('send_owner_test',$1,$2::jsonb,$3,$4,5)`, [ctx.tenantId, JSON.stringify({ testSendId: id }), `owner-test:${id}`, now]);
+    return { llm: ok({ queued: true }), effects: [{ effect: 'test_queued', refId: id }], cards: [] };
+  },
+};
+
+export const TOOL_REGISTRY: Readonly<Record<ToolName, ToolDef>> = Object.freeze({
+  get_setup_state: getSetupState, get_list_summary: getListSummary, get_import_status: getImportStatus, list_groups: listGroups, list_templates: listTemplates,
+  get_draft: getDraft, get_template: getTemplate, get_broadcast_report: getBroadcastReport,
+  create_draft: createDraft, update_draft: updateDraft, save_template: saveTemplate, update_template: updateTemplate,
+  create_group: createGroup, show_card: showCard, send_test_to_owner: sendTestToOwner,
+});
+
+export type ToolRun = { ok: true; outcome: ToolOutcome } | { ok: false; code: 'invalid_args' | 'unknown_tool' | 'result_rejected' };
+
+/** The one entry point: validate the model's arguments, run, then validate the result before the model may see it. */
+export async function runTool(ctx: ToolCtx, name: string, rawArgs: string): Promise<ToolRun> {
+  const def = (TOOL_NAMES as readonly string[]).includes(name) ? TOOL_REGISTRY[name as ToolName] : undefined;
+  if (!def) return { ok: false, code: 'unknown_tool' };
+  let json: unknown;
+  try { json = rawArgs.trim() === '' ? {} : JSON.parse(rawArgs); } catch { return { ok: false, code: 'invalid_args' }; }
+  const parsed = def.args.safeParse(json);
+  if (!parsed.success) return { ok: false, code: 'invalid_args' };
+  const outcome = await def.run(ctx, parsed.data);
+  const checked = def.result.safeParse(outcome.llm);
+  if (!checked.success) return { ok: false, code: 'result_rejected' };
+  return { ok: true, outcome: { ...outcome, llm: checked.data } };
+}
+void TOOL_TIERS;

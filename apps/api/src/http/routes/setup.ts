@@ -21,7 +21,7 @@ const withCommit = (ctx: { deps: { config: { imports: { commitEnabled: boolean }
  */
 const stepRoutes = (step: SetupStep): DashboardRoute[] => [
   {
-    method: 'POST', url: `/api/setup/${step}/skip`, auth: 'session',
+    method: 'POST', url: `/api/setup/${step}/skip`, auth: 'session', capability: 'owner_commit',
     review: { none: 'the owner\'s own choice to skip a checklist step; it commits nothing to recipients' },
     handler: async (ctx) => {
       requireOwner(ctx);
@@ -29,7 +29,7 @@ const stepRoutes = (step: SetupStep): DashboardRoute[] => [
     },
   },
   {
-    method: 'POST', url: `/api/setup/${step}/unskip`, auth: 'session',
+    method: 'POST', url: `/api/setup/${step}/unskip`, auth: 'session', capability: 'owner_commit',
     review: { none: 'the owner takes back a skip; it commits nothing to recipients' },
     handler: async (ctx) => {
       requireOwner(ctx);
@@ -40,7 +40,7 @@ const stepRoutes = (step: SetupStep): DashboardRoute[] => [
 
 export const SETUP_ROUTES: readonly DashboardRoute[] = [
   {
-    method: 'GET', url: '/api/setup', auth: 'session',
+    method: 'GET', url: '/api/setup', auth: 'session', capability: 'read',
     handler: async (ctx) => { requireOwner(ctx); return { setup: withCommit(ctx, await ctx.tenant((tx) => getSetupState(tx, ctx.principal.tenantId, ctx.now))) }; },
   },
   ...SETUP_STEPS.flatMap(stepRoutes),

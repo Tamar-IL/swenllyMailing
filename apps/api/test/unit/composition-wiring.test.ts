@@ -70,6 +70,8 @@ const FIELD_OF: Record<string, string> = {
   BLOB_S3_ENDPOINT: 'blobS3.endpoint', BLOB_S3_REGION: 'blobS3.region', BLOB_S3_BUCKET: 'blobS3.bucket',
   BLOB_S3_ACCESS_KEY_ID: 'blobS3.accessKeyId', BLOB_S3_SECRET_ACCESS_KEY: 'blobS3.secretAccessKey',
   DATABASE_SECRETS_URL: 'db.secretsUrl', TOKEN_KEK: 'driveConnect.tokenKek',
+  OPENAI_API_KEY: 'openai.apiKey', OPENAI_PROJECT_ID: 'openai.projectId',
+  ASSISTANT_PROVIDER_ID_KEYS: 'providerIdKeys', ASSISTANT_PROVIDER_ID_CURRENT_KEY_ID: 'providerIdCurrentKeyId',
 };
 
 /** Variables required when live that NO code reads from `config.*`, each with its reason. */

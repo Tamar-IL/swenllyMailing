@@ -116,6 +116,8 @@ DECLARE
     'templates', 'test_sends',
     -- 0330 (FT-2 Phase 3, docs/design/20-ft2-architecture.md section 5): the owner's per-step skip choice.
     'setup_step_skips',
+    -- 0344: the owner's last chosen setup mode (`last_mode`). Owner-session writes only; swenlly_assistant gets nothing.
+    'setup_preferences',
     -- 0341 (FT-2 Phase 4, docs/design/20-ft2-architecture.md §6.8): the assistant's conversation, turn and ledger
     -- tables. The owner's POST (swenlly_app) writes the owner message and the turn; the loop (swenlly_assistant,
     -- its own policies at the end of this file) writes everything after. swenlly_system gets nothing.
@@ -367,6 +369,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE         ON templates            TO swenlly_
 GRANT SELECT, INSERT, UPDATE                 ON test_sends           TO swenlly_app;
 -- FT-2 Phase 3. A skip is inserted by the owner and deleted by an un-skip; it is never updated.
 GRANT SELECT, INSERT, DELETE                 ON setup_step_skips     TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE                 ON setup_preferences    TO swenlly_app;
 -- FT-2 Phase 4. The owner's POST /api/assistant/messages (one short withTenant transaction) inserts the conversation, the
 -- owner message and the turn, and the watchdog/cancel/read routes update the turn. History is insert-only (a trigger
 -- refuses UPDATE on messages for every role); DELETE is the retention sweep and "delete conversation".
@@ -490,6 +493,8 @@ GRANT SELECT (id, tenant_id, provider, kind, status, root_folder_id, external_ac
 -- Drive connection tier: the oauth_authorizations purge sweep is TENANT-scoped (same reasoning as
 -- purge_expired_pending_subscribers above) — it runs inside withTenant(), once per active tenant.
 GRANT EXECUTE ON FUNCTION purge_expired_oauth_authorizations(timestamptz) TO swenlly_app;
+-- 0343: the assistant conversation retention sweep is TENANT-scoped (withTenant(), swenlly_app). swenlly_assistant has no DELETE.
+GRANT EXECUTE ON FUNCTION purge_expired_assistant_conversations(interval, timestamptz) TO swenlly_app;
 
 -- =============================================================================================
 -- swenlly_assistant — FT-2 Phase 4 (docs/design/20-ft2-architecture.md §6.4). INV-AI-1 and INV-AI-2 live HERE.

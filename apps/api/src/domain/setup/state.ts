@@ -82,6 +82,14 @@ export type SetupStepState = {
   confirmedTo: string | null;
 };
 
+export const SETUP_MODES = ['assistant', 'manual'] as const;
+export type SetupMode = (typeof SETUP_MODES)[number];
+export const isSetupMode = (v: unknown): v is SetupMode => typeof v === 'string' && (SETUP_MODES as readonly string[]).includes(v);
+
+/** The one rule (doc 20 section 5): the stored choice, defaulting to 'assistant', and 'manual' when the assistant is not effectively enabled. */
+export const effectiveSetupMode = (lastMode: SetupMode | null, assistantEnabled: boolean): SetupMode =>
+  assistantEnabled ? (lastMode ?? 'assistant') : 'manual';
+
 export type SetupState = {
   steps: SetupStepState[];
   total: number;
@@ -92,6 +100,10 @@ export type SetupState = {
   nextStep: SetupStep | null;
   /** Can an import be committed right now (`IMPORT_COMMIT_ENABLED`)? Set by the route; the expired copy depends on it. */
   commitAvailable?: boolean;
+  /** The mode the setup screen opens in. 'manual' whenever the assistant is not effectively enabled, whatever is stored. Set by the route. */
+  mode?: SetupMode;
+  /** What the owner last chose; null when they never did. Kept even while the assistant is off, so it takes effect again when it is back. */
+  lastMode?: SetupMode | null;
 };
 
 type Rule = { done: number; lists: number; expired: number; expiredAt: Date | null; inProgress: boolean };

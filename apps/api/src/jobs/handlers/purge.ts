@@ -18,6 +18,7 @@ import {
   purgeRawInbound, purgeWebhookNonces,
 } from '../../domain/subscribe/purge.ts';
 import { purgeExpiredJobs, purgeOldRateCounters } from '../../domain/jobs/retention.ts';
+import { purgeAssistantConversationsAllTenants } from '../../domain/assistant/retention.ts';
 
 export function purgePendingSubscribersHandler(deps: { db: Db; logger: Logger; clock: Clock }): JobHandler {
   return async () => {
@@ -108,5 +109,16 @@ export function purgeRateCountersHandler(
     const n = await deps.db.withSystem(
       (tx) => purgeOldRateCounters(tx, deps.ttlHours, deps.clock.now()));
     deps.logger.debug({ purged: n, ttlHours: deps.ttlHours }, 'purge.rate_counters');
+  };
+}
+
+/** FT-2 Phase 4 (doc 20 section 6.8): assistant conversations older than ASSISTANT_CONVERSATION_RETENTION_DAYS. */
+export function purgeAssistantConversationsHandler(
+  deps: { db: Db; logger: Logger; clock: Clock; retentionDays: number },
+): JobHandler {
+  return async () => {
+    const results = await purgeAssistantConversationsAllTenants(deps.db, deps.retentionDays, deps.clock.now());
+    const purged = results.reduce((n, r) => n + r.purged, 0);
+    deps.logger.info({ tenants: results.length, purged, retentionDays: deps.retentionDays }, 'purge.assistant_conversations');
   };
 }

@@ -16,3 +16,12 @@ export async function checkControls(tx: Tx, env: ControlsEnv, tenantId: string):
   if (!t.rows[0] || t.rows[0].assistant_disabled_at) throw new AssistantError('disabled');
   if (t.rows[0].assistant_owner_off_at) throw new AssistantError('owner_off');
 }
+
+/**
+ * "Assistant effectively enabled" (doc 20 sections 5 and 6.8): the same four switches as `checkControls`, as a yes/no. Used where
+ * the answer picks a screen (the setup mode) instead of refusing a turn, so it never throws for a switch that is off.
+ */
+export async function assistantEffectivelyEnabled(tx: Tx, env: ControlsEnv, tenantId: string): Promise<boolean> {
+  try { await checkControls(tx, env, tenantId); return true; }
+  catch (e) { if (e instanceof AssistantError) return false; throw e; }
+}

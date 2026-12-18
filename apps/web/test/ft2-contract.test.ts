@@ -67,6 +67,13 @@ describe('the checker refuses what the server cannot send', () => {
     const badStatus = setup(); badStatus.setup.steps[1]!['status'] = 'finished';
     refuses(() => checkFixture('GET', '/api/setup', badStatus), /not one of/);
   });
+  it('the setup mode fields (Phase 4): the two values the server sends are accepted, any other is refused', () => {
+    const ok = setup(); ok.setup['mode'] = 'manual'; ok.setup['lastMode'] = null;
+    checkFixture('GET', '/api/setup', ok);
+    checkFixture('PATCH', '/api/setup/mode', ok);
+    const bad = setup(); bad.setup['mode'] = 'chat';
+    refuses(() => checkFixture('GET', '/api/setup', bad), /not one of/);
+  });
   it('a path with no rule is not checked (the checker is not a global gag)', () => {
     checkFixture('GET', '/api/home', { anything: true });
   });

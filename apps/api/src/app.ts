@@ -25,7 +25,7 @@ import { sendBroadcastHandler } from './jobs/handlers/sendBroadcast.ts';
 import { sendOwnerTestHandler } from './jobs/handlers/sendOwnerTest.ts';
 import { applyDeliveryEventHandler } from './jobs/handlers/applyDeliveryEvent.ts';
 import {
-  purgeJobsHandler, purgeOauthAuthorizationsHandler, purgeOutboundSendsHandler,
+  purgeAssistantConversationsHandler, purgeJobsHandler, purgeOauthAuthorizationsHandler, purgeOutboundSendsHandler,
   purgePendingSubscribersHandler, purgeRateCountersHandler, purgeRawInboundHandler,
   purgeWebhookNoncesHandler,
 } from './jobs/handlers/purge.ts';
@@ -158,6 +158,9 @@ export function createApp(options: CreateAppOptions): App {
     import_parse: importParseHandler({ db, imports }),
     import_commit: importCommitHandler({ db, imports }),
     purge_import_rows: purgeImportRowsHandler({ db, imports, logger }),
+    purge_assistant_conversations: purgeAssistantConversationsHandler({
+      db, logger, clock, retentionDays: config.assistant.conversationRetentionDays,
+    }),
     process_inbound: processInboundHandler(pipeline),
     send_mail: sendMailHandler({
       db, clock, outboundMail: ports.outboundMail, platformMailDomain: config.platformMailDomain,
@@ -282,6 +285,8 @@ export function createApp(options: CreateAppOptions): App {
       'purge_oauth_authorizations',
       // FT-2: staged rows 72h, held list 30 days, committed rows 24h after the last invite, tombstones 24 months.
       'purge_import_rows',
+      // FT-2 Phase 4: assistant conversations past their retention (doc 20 §6.8).
+      'purge_assistant_conversations',
     ],
     // D9: same tick-driven-scheduler shape as the purge kinds above, but per-tenant local-hour
     // scheduling needs its own decision function rather than a shared window index — see

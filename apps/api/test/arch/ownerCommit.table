@@ -7,6 +7,7 @@ PATCH /api/broadcasts/:id
 PATCH /api/groups/:id
 PATCH /api/settings
 PATCH /api/settings/assistant
+PATCH /api/setup/mode
 PATCH /api/templates/:id
 POST /api/billing/cancel
 POST /api/broadcasts

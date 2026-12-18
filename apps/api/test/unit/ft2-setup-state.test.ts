@@ -4,7 +4,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { deriveSetupState, isSetupStep, SETUP_STEPS, toAssistantSetup, type SetupFacts, type SetupStep } from '../../src/domain/setup/state.ts';
+import { deriveSetupState, effectiveSetupMode, isSetupMode, isSetupStep, SETUP_STEPS, toAssistantSetup, type SetupFacts, type SetupStep } from '../../src/domain/setup/state.ts';
 
 const NOW = new Date('2026-12-13T09:00:00.000Z');
 const LATER = new Date(NOW.getTime() + 3_600_000);
@@ -166,5 +166,19 @@ describe('setup state: founder F-H, expiry skips, one clock, resume facts', () =
     (function walk(v: unknown) { if (typeof v === 'string') strings.push(v); else if (v && typeof v === 'object') Object.values(v).forEach(walk); })(out);
     assert.ok(strings.length > 0 && strings.every((x) => allowed.has(x)), JSON.stringify(strings));
     assert.equal(JSON.stringify(out).includes('IGNORE'), false);
+  });
+});
+
+describe('setup mode: the stored choice and "assistant effectively enabled" (doc 20 section 5)', () => {
+  it('assistant on: the stored choice, defaulting to assistant when the owner never chose', () => {
+    assert.equal(effectiveSetupMode(null, true), 'assistant');
+    assert.equal(effectiveSetupMode('assistant', true), 'assistant');
+    assert.equal(effectiveSetupMode('manual', true), 'manual');
+  });
+  it('assistant not effectively enabled: manual, whatever is stored', () => {
+    for (const stored of [null, 'assistant', 'manual'] as const) assert.equal(effectiveSetupMode(stored, false), 'manual');
+  });
+  it('isSetupMode accepts exactly the two modes', () => {
+    assert.deepEqual(['assistant', 'manual', 'chat', '', 1, null, undefined].map(isSetupMode), [true, true, false, false, false, false, false]);
   });
 });

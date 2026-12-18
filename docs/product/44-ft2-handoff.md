@@ -25,8 +25,8 @@
     - the registry-driven canary sweep over every tool, and the audit/log-capture scan;
     - a tool-fixture arch test and the SDK env-var tripwire test;
     - a full-conversation test through the real route;
-    - the conversation retention sweep job (the config exists, nothing deletes);
-    - the `last_mode` setup field and provider-id key rotation;
+    - provider-id key rotation;
+    - done since: the conversation retention sweep (0343, job `purge_assistant_conversations`) and `last_mode` (0344, `PATCH /api/setup/mode`).
     - a boot-refusal test for an enabled assistant on the fake provider;
     - `deploy-env.test.ts` additions, and a `guardFetch` query-string check.
   - Design gaps are listed in doc 20 §13. They include:

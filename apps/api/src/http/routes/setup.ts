@@ -4,16 +4,21 @@
  *   GET  /api/setup                    the derived state of the four steps (the one read model)
  *   POST /api/setup/:step/skip         store the owner's choice to skip a step      (idempotent)
  *   POST /api/setup/:step/unskip       take it back                                 (idempotent)
+ *   PATCH /api/setup/mode              store the owner's chosen setup mode ('assistant' | 'manual')  (idempotent)
  *
- * Owner-only, all three. `:step` is one of recipients | groups | template | test_email (registered as four literal routes
+ * Owner-only, all of them. `:step` is one of recipients | groups | template | test_email (registered as four literal routes
  * per verb); anything else is 404. Progress itself is never written here: it comes from the records the other screens write.
  */
 import type { DashboardRoute } from '../kernel.ts';
-import { getSetupState, skipStep, unskipStep } from '../../domain/setup/service.ts';
-import { SETUP_STEPS, type SetupState, type SetupStep } from '../../domain/setup/state.ts';
+import { badRequest } from '../kernel.ts';
+import { getSetupState, setSetupMode, skipStep, unskipStep, withSetupMode } from '../../domain/setup/service.ts';
+import { SETUP_STEPS, isSetupMode, type SetupState, type SetupStep } from '../../domain/setup/state.ts';
 import { requireOwner } from './ft2Shared.ts';
 
-const withCommit = (ctx: { deps: { config: { imports: { commitEnabled: boolean } } } }, s: SetupState): SetupState => ({ ...s, commitAvailable: ctx.deps.config.imports.commitEnabled });
+type SetupCtx = { deps: { config: { imports: { commitEnabled: boolean } }; assistant?: { enabled: boolean } | null }; principal: { tenantId: string } };
+/** Every answer carries `commitAvailable` and the setup mode (`mode` is effective: 'manual' while the assistant is off, `lastMode` is what is stored). */
+const decorate = async (tx: Parameters<typeof withSetupMode>[0], ctx: SetupCtx, s: SetupState): Promise<SetupState> =>
+  withSetupMode(tx, { enabled: Boolean(ctx.deps.assistant?.enabled) }, ctx.principal.tenantId, { ...s, commitAvailable: ctx.deps.config.imports.commitEnabled });
 
 /**
  * One literal route per step and verb, not `:step`: a step is a closed set, not a tenant row, so there
@@ -25,7 +30,7 @@ const stepRoutes = (step: SetupStep): DashboardRoute[] => [
     review: { none: 'the owner\'s own choice to skip a checklist step; it commits nothing to recipients' },
     handler: async (ctx) => {
       requireOwner(ctx);
-      return { setup: withCommit(ctx, await ctx.tenant((tx) => skipStep(tx, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, step, at: ctx.now }))) };
+      return { setup: await ctx.tenant(async (tx) => decorate(tx, ctx, await skipStep(tx, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, step, at: ctx.now }))) };
     },
   },
   {
@@ -33,7 +38,7 @@ const stepRoutes = (step: SetupStep): DashboardRoute[] => [
     review: { none: 'the owner takes back a skip; it commits nothing to recipients' },
     handler: async (ctx) => {
       requireOwner(ctx);
-      return { setup: withCommit(ctx, await ctx.tenant((tx) => unskipStep(tx, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, step, at: ctx.now }))) };
+      return { setup: await ctx.tenant(async (tx) => decorate(tx, ctx, await unskipStep(tx, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, step, at: ctx.now }))) };
     },
   },
 ];
@@ -41,7 +46,20 @@ const stepRoutes = (step: SetupStep): DashboardRoute[] => [
 export const SETUP_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'GET', url: '/api/setup', auth: 'session', capability: 'read',
-    handler: async (ctx) => { requireOwner(ctx); return { setup: withCommit(ctx, await ctx.tenant((tx) => getSetupState(tx, ctx.principal.tenantId, ctx.now))) }; },
+    handler: async (ctx) => { requireOwner(ctx); return { setup: await ctx.tenant(async (tx) => decorate(tx, ctx, await getSetupState(tx, ctx.principal.tenantId, ctx.now))) }; },
+  },
+  {
+    method: 'PATCH', url: '/api/setup/mode', auth: 'session', capability: 'owner_commit',
+    review: { none: 'the owner\'s own choice of how to set up (chat or screens); it commits nothing to recipients' },
+    handler: async (ctx) => {
+      requireOwner(ctx);
+      const mode = ctx.body['mode'];
+      if (!isSetupMode(mode)) throw badRequest('mode must be "assistant" or "manual"');
+      return { setup: await ctx.tenant(async (tx) => {
+        await setSetupMode(tx, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, mode, at: ctx.now });
+        return decorate(tx, ctx, await getSetupState(tx, ctx.principal.tenantId, ctx.now));
+      }) };
+    },
   },
   ...SETUP_STEPS.flatMap(stepRoutes),
 ];

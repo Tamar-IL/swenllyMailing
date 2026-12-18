@@ -7,7 +7,8 @@
  */
 import type { Tx } from '../../db/pool.ts';
 import { audit } from '../audit/log.ts';
-import { deriveSetupState, isSetupStep, type SetupFacts, type SetupState, type SetupStep } from './state.ts';
+import { assistantEffectivelyEnabled, type ControlsEnv } from '../assistant/controls.ts';
+import { deriveSetupState, effectiveSetupMode, isSetupMode, isSetupStep, type SetupFacts, type SetupMode, type SetupState, type SetupStep } from './state.ts';
 
 type FactsRow = {
   recipients_done_count: number; recipients_expired_count: number;
@@ -73,4 +74,31 @@ export async function unskipStep(tx: Tx, input: { tenantId: string; userId: stri
       actorUserId: input.userId, subjectType: 'setup_step', at: input.at, detail: { step: input.step } });
   }
   return getSetupState(tx, input.tenantId, input.at);
+}
+
+/** The stored choice, or null when the owner never made one. */
+async function readLastMode(tx: Tx, tenantId: string): Promise<SetupMode | null> {
+  const r = await tx.query<{ last_mode: string }>(`SELECT last_mode::text AS last_mode FROM setup_preferences WHERE tenant_id = $1`, [tenantId]);
+  const m = r.rows[0]?.last_mode;
+  return isSetupMode(m) ? m : null;
+}
+
+/** Adds the mode fields to a derived state. The effective mode is 'manual' whenever the assistant is not effectively enabled (doc 20 section 6.8). */
+export async function withSetupMode(tx: Tx, env: ControlsEnv, tenantId: string, state: SetupState): Promise<SetupState> {
+  const [lastMode, enabled] = await Promise.all([readLastMode(tx, tenantId), assistantEffectivelyEnabled(tx, env, tenantId)]);
+  return { ...state, lastMode, mode: effectiveSetupMode(lastMode, enabled) };
+}
+
+/** Store the owner's chosen mode. Idempotent: choosing the stored value again writes no second audit row. */
+export async function setSetupMode(tx: Tx, input: { tenantId: string; userId: string; mode: SetupMode; at: Date }): Promise<void> {
+  const prev = await readLastMode(tx, input.tenantId);
+  await tx.query(
+    `INSERT INTO setup_preferences (tenant_id, last_mode, updated_at, updated_by_user_id) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (tenant_id) DO UPDATE SET last_mode = EXCLUDED.last_mode, updated_at = EXCLUDED.updated_at, updated_by_user_id = EXCLUDED.updated_by_user_id
+       WHERE setup_preferences.last_mode <> EXCLUDED.last_mode`,
+    [input.tenantId, input.mode, input.at, input.userId]);
+  if (prev !== input.mode) {
+    await audit(tx, { tenantId: input.tenantId, action: 'setup.mode_set', decision: 'accepted', actorType: 'user',
+      actorUserId: input.userId, subjectType: 'setup_mode', at: input.at, detail: { mode: input.mode, from: prev } });
+  }
 }

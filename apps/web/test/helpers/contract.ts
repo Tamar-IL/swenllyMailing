@@ -61,6 +61,7 @@ const obj = (fields: Record<string, Check>, required: readonly string[]): Check 
 };
 
 export const SETUP_STEPS = ['recipients', 'groups', 'template', 'test_email'];
+const SETUP_MODES = ['assistant', 'manual'];
 const SETUP_STATUS = ['done', 'in_progress', 'skipped', 'expired', 'not_started'];
 const BROADCAST_STATUS = ['draft', 'scheduled', 'sending', 'paused', 'sent', 'cancelled', 'failed'];
 
@@ -74,6 +75,8 @@ const setupStep = obj({
 const setupBody: Check = (v, at) => {
   obj({
     steps: arr(setupStep), total: num, completedCount: num, complete: bool, nextStep: nullable(oneOf(SETUP_STEPS)), commitAvailable: bool,
+    // Phase 4 (doc 20 section 5): optional, because the recorded fixture predates it. `mode` is effective, `lastMode` is what is stored.
+    mode: oneOf(SETUP_MODES), lastMode: nullable(oneOf(SETUP_MODES)),
   }, ['steps', 'total', 'completedCount', 'complete', 'nextStep', 'commitAvailable'])(v, at);
   // The server derives these three from the rows (state.ts `deriveSetupState`): a fixture must agree.
   const s = v as { steps: { step: string; status: string }[]; completedCount: number; complete: boolean; nextStep: string | null; total: number };
@@ -135,7 +138,7 @@ void loose;
 
 type Rule = { test: RegExp; method: string; check: Check };
 const RULES: Rule[] = [
-  { test: /^\/api\/setup(\/[a-z_]+\/(skip|unskip))?$/, method: '*', check: (v, at) => obj({ setup: setupBody }, ['setup'])(v, at) },
+  { test: /^\/api\/setup(\/mode|\/[a-z_]+\/(skip|unskip))?$/, method: '*', check: (v, at) => obj({ setup: setupBody }, ['setup'])(v, at) },
   { test: /^\/api\/broadcasts$/, method: 'GET', check: (v, at) => obj({ rows: arr(broadcastSummary), nextCursor: loose, total: loose }, ['rows'])(v, at) },
   { test: /^\/api\/broadcasts\/[^/]+\/review$/, method: 'GET', check: broadcastReview },
   { test: /^\/api\/broadcasts\/[^/]+$/, method: 'GET', check: broadcastReport },

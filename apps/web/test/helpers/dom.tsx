@@ -24,6 +24,8 @@ export const me = {
   addresses: { subscribe: 's@x', bare: 'b@x' }, csrfToken: 'csrf',
 };
 
+import { checkFixture } from './contract.ts';
+
 export type Reply = { status?: number; json: unknown };
 export type Handler = (req: { method: string; body: Record<string, unknown> | undefined; path: string }) => Reply | Promise<Reply>;
 export type Call = { path: string; method: string; body: Record<string, unknown> | undefined };
@@ -44,6 +46,9 @@ export function installFetch(routes: Record<string, Handler>): Call[] {
     const handler = all[`${method} ${full}`] ?? all[`${method} ${path}`] ?? all[path];
     if (!handler) return new Response(JSON.stringify({ error: 'not_found' }), { status: 404 });
     const out = await handler({ method, body, path: full });
+    // Fixtures are checked against what the server really answers (helpers/contract.ts), but only
+    // successful answers: an error body is a test of the error path.
+    if ((out.status ?? 200) < 400) checkFixture(method, path, out.json);
     return new Response(JSON.stringify(out.json), { status: out.status ?? 200, headers: { 'content-type': 'application/json' } });
   };
   return log;

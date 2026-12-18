@@ -1,0 +1,159 @@
+/**
+ * apps/web/test/helpers/contract.ts — DOM fixtures are checked against what the server really
+ * answers (doc 24, gates 76/77; lesson "UI branches on an enum are tested with fixtures produced by
+ * the real API").
+ *
+ * Two layers, because a type alone is what let `pausedReason: 'owner_inactive'` pass for a value the
+ * DB CHECK forbade:
+ *  1. SHAPE: every key and type of the responses that drive a branch (`/api/setup`, the broadcast
+ *     list, report and review). Unknown keys are refused, so a field the server does not send cannot
+ *     be invented in a mock.
+ *  2. VALUES: the enums are read from the WRITER, not from the web type: the allowed `paused_reason`
+ *     values are parsed out of the newest migration that defines the CHECK, and the DB's own rule
+ *     `(status = 'paused') = (paused_reason IS NOT NULL)` is enforced on every fixture.
+ *
+ * `installFetch` (helpers/dom.tsx) runs `checkFixture` on every scripted answer, so a bad fixture
+ * fails the test that uses it. `test/ft2-contract.test.ts` proves the check fails on bad input and
+ * accepts a response recorded from the real API (`test/fixtures/recorded/`).
+ */
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const MIGRATIONS = fileURLToPath(new URL('../../../../db/migrations/', import.meta.url));
+
+/** The values the DB lets `broadcasts.paused_reason` hold, from the newest migration that sets the CHECK. */
+export function serverPauseReasons(): string[] {
+  const files = readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql')).sort().reverse();
+  for (const f of files) {
+    const sql = readFileSync(`${MIGRATIONS}${f}`, 'utf8');
+    const at = sql.indexOf('ADD CONSTRAINT broadcasts_paused_reason_shape');
+    if (at < 0) continue;
+    const m = /paused_reason IS NULL OR paused_reason IN\s*\(([^)]*)\)/.exec(sql.slice(at));
+    if (m) return [...m[1]!.matchAll(/'([a-z_]+)'/g)].map((x) => x[1]!);
+  }
+  throw new Error('contract: no broadcasts_paused_reason_shape CHECK found in db/migrations');
+}
+
+type Check = (v: unknown, at: string) => void;
+const fail = (at: string, why: string): never => { throw new Error(`fixture does not match the API at ${at}: ${why}`); };
+
+const str: Check = (v, at) => { if (typeof v !== 'string') fail(at, `expected string, got ${JSON.stringify(v)}`); };
+const num: Check = (v, at) => { if (typeof v !== 'number') fail(at, `expected number, got ${JSON.stringify(v)}`); };
+const bool: Check = (v, at) => { if (typeof v !== 'boolean') fail(at, `expected boolean, got ${JSON.stringify(v)}`); };
+const nullable = (c: Check): Check => (v, at) => { if (v !== null) c(v, at); };
+const oneOf = (allowed: readonly string[]): Check => (v, at) => {
+  if (typeof v !== 'string' || !allowed.includes(v)) fail(at, `${JSON.stringify(v)} is not one of ${allowed.join(', ')}`);
+};
+const arr = (c: Check): Check => (v, at) => {
+  if (!Array.isArray(v)) fail(at, 'expected an array');
+  (v as unknown[]).forEach((x, i) => c(x, `${at}[${i}]`));
+};
+/** `required` keys must be present; any key not listed in `fields` is refused. */
+const obj = (fields: Record<string, Check>, required: readonly string[]): Check => (v, at) => {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return fail(at, 'expected an object');
+  const o = v as Record<string, unknown>;
+  for (const k of required) if (!(k in o)) fail(`${at}.${k}`, 'missing');
+  for (const [k, val] of Object.entries(o)) {
+    const c = fields[k];
+    if (!c) fail(`${at}.${k}`, 'the API does not send this key');
+    else c(val, `${at}.${k}`);
+  }
+};
+
+export const SETUP_STEPS = ['recipients', 'groups', 'template', 'test_email'];
+const SETUP_STATUS = ['done', 'in_progress', 'skipped', 'expired', 'not_started'];
+const BROADCAST_STATUS = ['draft', 'scheduled', 'sending', 'paused', 'sent', 'cancelled', 'failed'];
+
+const setupStep = obj({
+  step: oneOf(SETUP_STEPS), status: oneOf(SETUP_STATUS), count: num, readyExpiresAt: nullable(str), expiredAt: nullable(str),
+  savedCount: nullable(num), confirmedCount: nullable(num), latestName: nullable(str),
+  activeSubscribers: nullable(num), openBatchId: nullable(str), confirmedTo: nullable(str),
+  pendingTest: nullable(obj({ id: str, status: oneOf(['queued', 'sent']), sentTo: nullable(str) }, ['id', 'status', 'sentTo'])),
+}, ['step', 'status', 'count', 'readyExpiresAt', 'expiredAt', 'savedCount', 'confirmedCount', 'latestName']);
+
+const setupBody: Check = (v, at) => {
+  obj({
+    steps: arr(setupStep), total: num, completedCount: num, complete: bool, nextStep: nullable(oneOf(SETUP_STEPS)), commitAvailable: bool,
+  }, ['steps', 'total', 'completedCount', 'complete', 'nextStep'])(v, at);
+  // The server derives these three from the rows (state.ts `deriveSetupState`): a fixture must agree.
+  const s = v as { steps: { step: string; status: string }[]; completedCount: number; complete: boolean; nextStep: string | null; total: number };
+  const finished = s.steps.filter((x) => x.status === 'done' || x.status === 'skipped');
+  const next = s.steps.find((x) => x.status !== 'done' && x.status !== 'skipped');
+  if (s.total !== s.steps.length) fail(`${at}.total`, 'is not the number of steps');
+  if (s.completedCount !== finished.length) fail(`${at}.completedCount`, `should be ${finished.length}`);
+  if (s.complete !== (finished.length === s.steps.length)) fail(`${at}.complete`, 'disagrees with the rows');
+  if ((s.nextStep ?? null) !== (next?.step ?? null)) fail(`${at}.nextStep`, `should be ${next?.step ?? 'null'}`);
+};
+
+const pausedRule = (at: string, o: Record<string, unknown>): void => {
+  const reasons = serverPauseReasons();
+  const paused = o['status'] === 'paused';
+  const reason = o['pausedReason'];
+  // The DB CHECK: (status = 'paused') = (paused_reason IS NOT NULL). A fixture may OMIT the key (the
+  // server always sends it, but a screen that does not read it need not mock it) but never contradict it.
+  if (!('pausedReason' in o)) { if (paused) fail(`${at}.pausedReason`, 'a paused broadcast always carries its reason'); return; }
+  if (paused && (reason === null || reason === undefined)) fail(`${at}.pausedReason`, 'status paused with no reason: the DB forbids it');
+  if (!paused && reason !== null && reason !== undefined) fail(`${at}.pausedReason`, 'a reason on a broadcast that is not paused: the DB forbids it');
+  if (reason !== null && !reasons.includes(reason as string)) fail(`${at}.pausedReason`, `${JSON.stringify(reason)} is not a value the server writes (${reasons.join(', ')})`);
+};
+
+const outcomes = obj(
+  Object.fromEntries(['materialized', 'queued', 'sent', 'delivered', 'bounced', 'complained', 'skipped', 'noLongerActive'].map((k) => [k, num])),
+  ['materialized', 'queued', 'sent', 'delivered', 'bounced', 'complained', 'skipped', 'noLongerActive']);
+const paced = obj({ sent: num, total: num, nextWindowAt: nullable(str), estimatedCompletionAt: nullable(str) }, ['sent', 'total']);
+
+const summaryFields: Record<string, Check> = {
+  id: str, subject: str, status: oneOf(BROADCAST_STATUS), createdAt: str, startedAt: nullable(str), completedAt: nullable(str),
+  scheduledAt: nullable(str), recipientCount: num, pausedReason: nullable(str), lintStatus: oneOf(['unchecked', 'warn', 'pass']),
+  outcomes, paced, resumable: bool, alreadyReceived: num, remaining: num,
+};
+// The report adds the body and more; only what the screens read is listed, and the rest is allowed.
+const loose: Check = () => undefined;
+
+const broadcastSummary: Check = (v, at) => {
+  obj(summaryFields, ['id', 'status'])(v, at);
+  pausedRule(at, v as Record<string, unknown>);
+};
+const broadcastReport: Check = (v, at) => {
+  if (typeof v !== 'object' || v === null) return fail(at, 'expected an object');
+  const o = v as Record<string, unknown>;
+  const summary = Object.fromEntries(Object.entries(o).filter(([k]) => k in summaryFields));
+  obj(summaryFields, ['id', 'status'])(summary, at);
+  pausedRule(at, o);
+};
+const broadcastReview: Check = (v, at) => {
+  if (typeof v !== 'object' || v === null) return fail(at, 'expected an object');
+  const o = v as Record<string, unknown>;
+  oneOf(BROADCAST_STATUS)(o['status'], `${at}.status`);
+  pausedRule(at, o);
+};
+void loose;
+
+type Rule = { test: RegExp; method: string; check: Check };
+const RULES: Rule[] = [
+  { test: /^\/api\/setup(\/[a-z_]+\/(skip|unskip))?$/, method: '*', check: (v, at) => obj({ setup: setupBody }, ['setup'])(v, at) },
+  { test: /^\/api\/broadcasts$/, method: 'GET', check: (v, at) => obj({ rows: arr(broadcastSummary), nextCursor: loose, total: loose }, ['rows'])(v, at) },
+  { test: /^\/api\/broadcasts\/[^/]+\/review$/, method: 'GET', check: broadcastReview },
+  { test: /^\/api\/broadcasts\/[^/]+$/, method: 'GET', check: broadcastReport },
+];
+
+/** Called by `installFetch` on every scripted answer. A path with no rule is not checked. */
+export function checkFixture(method: string, path: string, json: unknown): void {
+  const rule = RULES.find((r) => (r.method === '*' || r.method === method) && r.test.test(path));
+  if (!rule) return;
+  rule.check(json, `${method} ${path}`);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Builders: complete, valid answers, so a test overrides only what it is about.
+// ---------------------------------------------------------------------------------------------
+
+export function broadcastSummaryFixture(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: 'b1', subject: 'נושא', status: 'draft', createdAt: '2026-12-01T10:00:00Z', startedAt: null, completedAt: null,
+    scheduledAt: null, recipientCount: 0, pausedReason: null, lintStatus: 'pass',
+    outcomes: { materialized: 0, queued: 0, sent: 0, delivered: 0, bounced: 0, complained: 0, skipped: 0, noLongerActive: 0 },
+    paced: { sent: 0, total: 0, nextWindowAt: null, estimatedCompletionAt: null },
+    ...over,
+  };
+}

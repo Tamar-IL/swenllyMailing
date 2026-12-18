@@ -14,6 +14,7 @@ const { SendModal } = await import('../src/components/sendModal.tsx');
 const { AudiencePicker } = await import('../src/components/audience.tsx');
 const { ComposerScreen } = await import('../src/pages/Composer.tsx');
 import type { BroadcastReview, GroupView } from '../src/lib/api.ts';
+import { broadcastSummaryFixture } from './helpers/contract.ts';
 
 const B = '33333333-3333-4333-8333-333333333333';
 const G1 = '11111111-1111-4111-8111-111111111111';
@@ -38,7 +39,7 @@ function mountModal(over: Overrides = {}) {
     <hooks.ToastProvider>
       <SendModal
         open broadcastId={B} groups={[group(), group({ id: G2, name: 'ריקה', active: 0, members: 3, pending: 3 })]} activeTotal={128}
-        ownerEmail="o@example.com" displayName="חנות" lintWarned={false} acknowledgeWarnings={false}
+        ownerEmail="o@example.com" displayName="חנות" assistantOn lintWarned={false} acknowledgeWarnings={false}
         onAudienceChange={async (a) => { spies.audience.push(a); }}
         onClose={() => { spies.closed += 1; }} onScheduled={() => { spies.scheduled += 1; }}
         onRefused={(o) => { spies.refused.push(o); }}
@@ -72,7 +73,7 @@ describe('send modal: owner_only and re-review of a paused broadcast', () => {
 
   it('a paused broadcast is reviewed, locked and scheduled with the NEW digest like a draft', async () => {
     const log = installFetch({
-      [`/api/broadcasts/${B}/review`]: () => ({ json: review({ status: 'paused', contentDigest: 'd9' }) }),
+      [`/api/broadcasts/${B}/review`]: () => ({ json: review({ status: 'paused', pausedReason: 'audience_changed', contentDigest: 'd9' }) }),
       [`POST /api/broadcasts/${B}/send-lock`]: () => ({ json: { ok: true } }),
       [`POST /api/broadcasts/${B}/schedule`]: () => ({ json: okOutcome }),
     });
@@ -98,6 +99,17 @@ describe('send modal: renders from the review, locks that version, commits that 
     assert.ok(dl.textContent!.includes('4 בקבוצה שעדיין ממתינים לאישור'));
     // The subject shown is the server's, not the editor's.
     ui.getByText('[פרסומת] מבצע');
+  });
+
+  it('critic m-3: with no assistant the lock line is not shown, and the draft is still locked', async () => {
+    const log = installFetch({
+      [`/api/broadcasts/${B}/review`]: () => ({ json: review() }),
+      [`POST /api/broadcasts/${B}/send-lock`]: () => ({ json: { ok: true } }),
+    });
+    const { ui } = mountModal({ assistantOn: false });
+    await readySend(ui);
+    assert.equal(ui.queryByText(he.sendModal.lockLine), null);
+    assert.equal(calls(log, 'POST', `/api/broadcasts/${B}/send-lock`).length, 1);
   });
 
   it('send: schedule carries the reviewed digest, and a triple click is ONE request', async () => {
@@ -370,13 +382,18 @@ describe('composer: audience and the review-bound send', () => {
 });
 
 describe('composer: a paused broadcast is reviewed again and sent', () => {
-  const pausedFetch = (reason: string | null, sent = 0) => installFetch({
+  type Pause = { reason: string; resumable?: boolean; sent?: number; delivered?: number; bounced?: number; complained?: number; total?: number };
+  const pausedFetch = (p: Pause) => installFetch({
     '/api/home': () => ({ json: { counters: { active: 128, pending: 6 } } }),
     '/api/settings': () => ({ json: { settings: { commercialLabel: true, senderIdentityLine: 'חנות · o@example.com', unsubscribeIntro: '' }, unsubscribeCore: '' } }),
     '/api/files': () => ({ json: { files: [] } }),
     '/api/groups': () => ({ json: { groups: [group()] } }),
-    [`/api/broadcasts/${B}/review`]: () => ({ json: review({ status: 'paused', pausedReason: reason as never }) }),
-    [`/api/broadcasts/${B}`]: () => ({ json: { id: B, status: 'paused', paced: { sent: sent, total: 120, nextWindowAt: null, estimatedCompletionAt: null } } }),
+    [`/api/broadcasts/${B}/review`]: () => ({ json: review({ status: 'paused', pausedReason: p.reason, ...(p.resumable === undefined ? {} : { resumable: p.resumable }) }) }),
+    [`/api/broadcasts/${B}`]: () => ({ json: broadcastSummaryFixture({
+      id: B, status: 'paused', pausedReason: p.reason, ...(p.resumable === undefined ? {} : { resumable: p.resumable }),
+      outcomes: { materialized: p.total ?? 120, queued: 0, sent: p.sent ?? 0, delivered: p.delivered ?? 0, bounced: p.bounced ?? 0, complained: p.complained ?? 0, skipped: 0, noLongerActive: 0 },
+      paced: { sent: (p.sent ?? 0) + (p.delivered ?? 0), total: p.total ?? 120, nextWindowAt: null, estimatedCompletionAt: null },
+    }) }),
     [`PATCH /api/broadcasts/${B}`]: () => ({ json: { id: B, status: 'paused' } }),
     [`POST /api/broadcasts/${B}/lint`]: () => ({ json: { findings: [], blocking: [], warnings: [], status: 'pass', sendable: true, labelling: {} } }),
   });
@@ -389,46 +406,105 @@ describe('composer: a paused broadcast is reviewed again and sent', () => {
       <MemoryRouter initialEntries={[`/broadcasts/new?draft=${B}`]}><Routes><Route path="broadcasts/new" element={<ComposerScreen />} /></Routes></MemoryRouter>
     </SignedIn></hooks.AuthProvider></hooks.ToastProvider>,
   );
+  const sendDisabled = (ui: ReturnType<typeof mount>) => ui.getByRole('button', { name: he.composer.send }).hasAttribute('disabled');
 
   it('audience_changed: names the reason, the text is read-only, send is enabled', async () => {
-    pausedFetch('audience_changed');
+    pausedFetch({ reason: 'audience_changed' });
     const ui = mount();
     await ui.findByText(he.pausedBroadcast.reasons['audience_changed']!);
     assert.equal((ui.getByLabelText(he.composer.body) as HTMLTextAreaElement).readOnly, true);
-    await waitFor(() => assert.equal(ui.getByRole('button', { name: he.composer.send }).hasAttribute('disabled'), false));
+    await waitFor(() => assert.equal(sendDisabled(ui), false));
   });
 
-  it('owner_inactive: said plainly, and send stays disabled', async () => {
-    pausedFetch('owner_inactive');
+  it('M-A: owner_inactive with the owner active again continues to the REMAINING people and never advises a new send', async () => {
+    pausedFetch({ reason: 'owner_inactive', resumable: true, sent: 2, total: 5 });
     const ui = mount();
     await ui.findByText(he.pausedBroadcast.reasons['owner_inactive']!);
-    ui.getAllByText(he.pausedBroadcast.notResumable);
-    assert.equal(ui.getByRole('button', { name: he.composer.send }).hasAttribute('disabled'), true);
+    ui.getByText(he.pausedBroadcast.sentLine(2));
+    ui.getByText(he.pausedBroadcast.continueSteps);
+    await waitFor(() => assert.equal(sendDisabled(ui), false));
+    // the same materialised list: the audience cannot be changed from here
+    assert.equal(ui.container.querySelector('fieldset.audience')!.hasAttribute('disabled'), true);
+    assert.equal(/לכתוב דיוור חדש|דיוור חדש/.test(ui.container.textContent!), false);
+  });
+
+  it('M-A: owner_inactive while the owner is still off waits, says how many remain, and send stays disabled', async () => {
+    pausedFetch({ reason: 'owner_inactive', resumable: false, sent: 2, total: 5 });
+    const ui = mount();
+    await ui.findByText(he.pausedBroadcast.reasons['owner_inactive']!);
+    ui.getAllByText(he.pausedBroadcast.ownerInactiveWaiting(3));
+    assert.equal(sendDisabled(ui), true);
+    assert.equal(/דיוור חדש/.test(ui.container.textContent!), false);
   });
 
   it('S-2: a mid-send pause states how many already received it, and never says nothing was sent', async () => {
-    pausedFetch('audience_changed', 40);
+    pausedFetch({ reason: 'audience_changed', sent: 40 });
     const ui = mount();
     await ui.findByText(he.pausedBroadcast.sentLine(40));
     assert.equal(ui.queryByText(/לא נשלח כלום/) === null, true);
   });
 
+  it('P2-m4: "already received" counts sent, delivered, bounced AND complained, like the pause email', async () => {
+    pausedFetch({ reason: 'audience_changed', sent: 1, delivered: 2, bounced: 3, complained: 4 });
+    const ui = mount();
+    await ui.findByText(he.pausedBroadcast.sentLine(10));
+    // a pause where everyone so far bounced is NOT "nothing was sent"
+    cleanup();
+    pausedFetch({ reason: 'audience_changed', bounced: 2, complained: 1 });
+    const again = mount();
+    await again.findByText(he.pausedBroadcast.sentLine(3));
+    assert.equal(again.queryByText(/עוד לא נשלח כלום/) === null, true);
+  });
+
+  it('a legacy pause the server could not attribute (`unrecorded`) gets the neutral label, never the team', async () => {
+    pausedFetch({ reason: 'unrecorded', sent: 5 });
+    const ui = mount();
+    await ui.findByText(he.pausedBroadcast.reasons['unrecorded']!);
+    assert.equal(ui.queryByText(he.pausedBroadcast.reasons['operator']!) === null, true);
+    assert.equal(sendDisabled(ui), true);
+  });
+
   it('a pause before any send says so, with the count 0', async () => {
-    pausedFetch('audience_empty', 0);
+    pausedFetch({ reason: 'audience_empty' });
     const ui = mount();
     await ui.findByText(he.pausedBroadcast.sentLine(0));
   });
 
-  it('S-1: operator, no reason at all, and an unknown reason are not resumable and send stays disabled', async () => {
-    for (const reason of ['operator', null, 'brand_new_reason']) {
-      pausedFetch(reason, 5);
+  it('P2-m2/S-1: operator is the ONLY pause that names our team; an unknown reason gets the neutral label and no resume', async () => {
+    for (const reason of ['operator', 'brand_new_reason'] as const) {
+      // an unknown value is a fixture the server could not write; the screen still must not blame anyone
+      installFetchFor(reason);
       const ui = mount();
       await ui.findByText(he.pausedBroadcast.sentLine(5));
-      ui.getAllByText(he.pausedBroadcast.notResumable);
-      assert.equal(ui.getByRole('button', { name: he.composer.send }).hasAttribute('disabled'), true, String(reason));
+      assert.equal(sendDisabled(ui), true, reason);
+      const team = ui.queryByText(he.pausedBroadcast.reasons['operator']!) !== null;
+      assert.equal(team, reason === 'operator', reason);
+      if (reason !== 'operator') ui.getByText(he.pausedBroadcast.reasons['legacy']!);
+      // never advises a new send to the same people: they would be mailed twice
+      assert.equal(ui.container.textContent!.includes('דיוור חדש'), false, reason);
+      ui.getAllByText(he.pausedBroadcast.notResumable(5));
       cleanup();
     }
   });
+  function installFetchFor(reason: string) {
+    // a deliberately out-of-contract reason: bypass the fixture check for this one answer only
+    pausedFetch({ reason: 'operator', sent: 5 });
+    if (reason !== 'operator') {
+      const real = globalThis.fetch;
+      (globalThis as Record<string, unknown>)['fetch'] = async (input: string, init?: unknown) => {
+        const res = await real(input, init as never);
+        if (String(input).split('?')[0] === `/api/broadcasts/${B}/review`) {
+          const j = await res.json() as Record<string, unknown>;
+          return new Response(JSON.stringify({ ...j, pausedReason: reason }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        if (String(input).split('?')[0] === `/api/broadcasts/${B}`) {
+          const j = await res.json() as Record<string, unknown>;
+          return new Response(JSON.stringify({ ...j, pausedReason: reason }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        return res;
+      };
+    }
+  }
 });
 
 describe('composer: save is single-flight, the lock is visible, a deleted group needs a new choice', () => {
@@ -487,9 +563,15 @@ describe('composer: save is single-flight, the lock is visible, a deleted group 
     });
     const ui = mount(`/broadcasts/new?draft=${B}`);
     await ui.findByText(he.composerFt2.locked);
+    // the strip says what the lock does: the composer really is read-only until it is lifted
+    assert.equal((ui.getByLabelText(he.composer.body) as HTMLTextAreaElement).readOnly, true);
+    assert.equal((ui.getByLabelText(he.composer.subject) as HTMLInputElement).readOnly, true);
+    assert.equal(ui.getByRole('button', { name: he.composer.addFile }).hasAttribute('disabled'), true);
     fireEvent.click(ui.getByRole('button', { name: he.composerFt2.unlock }));
     await waitFor(() => assert.equal(ui.queryByText(he.composerFt2.locked) === null, true));
     assert.equal(calls(log, 'DELETE', `/api/broadcasts/${B}/send-lock`).length, 1);
+    // and after the unlock the owner can edit again
+    assert.equal((ui.getByLabelText(he.composer.body) as HTMLTextAreaElement).readOnly, false);
   });
 
   it('S-3: a draft whose group was deleted shows groupGone, needs a choice even with no groups left, and send is disabled', async () => {

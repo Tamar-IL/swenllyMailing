@@ -49,10 +49,12 @@ import * as he from '../i18n/he.ts';
 import { formatBytes, formatNumber } from '../lib/format.ts';
 import {
   api,
-  type AudienceChoice, type BroadcastReview, type DraftBroadcast, type FileDetail, type FileSummary,
+  type AudienceChoice, type BroadcastReview, type BroadcastSummary, type DraftBroadcast, type FileDetail, type FileSummary,
   type GroupView, type HomeData, type LintOutcome, type ScheduleOutcome, type SettingsView,
 } from '../lib/api.ts';
-import { audienceComplete, codeOf, isResumablePause, stripSubjectLabel } from '../lib/ft2.ts';
+import {
+  assistantEnabled, audienceComplete, codeOf, pauseView, stripSubjectLabel, type PauseView,
+} from '../lib/ft2.ts';
 import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
 
 type PreviewTab = 'filtered' | 'emailOnly' | 'plain';
@@ -156,12 +158,17 @@ export function buildComposerFileBlock(file: {
 /** Refusal reasons the SEND GATE can hand back — `compose.ts`'s closed set, restated for the UI. */
 const REFUSAL_TEXT: Record<string, string> = he.composer.scheduleRefusal;
 
-/** How many people already received a paused broadcast (the report's paced counter); null if unknown. */
-async function pausedSentCount(id: string): Promise<number | null> {
+/**
+ * A paused broadcast, read through `pauseView`: the review says why and whether it can go on, the
+ * report says how many have it. If the report cannot be read the count stays unknown (`null`) and
+ * the screen says nothing about it rather than guessing "nothing was sent".
+ */
+async function readPause(review: BroadcastReview): Promise<{ pause: PauseView; countKnown: boolean }> {
+  const base = { pausedReason: review.pausedReason ?? null, resumable: review.resumable };
   try {
-    const r = await api<{ paced: { sent: number } }>(`/api/broadcasts/${id}`);
-    return typeof r.paced?.sent === 'number' ? r.paced.sent : null;
-  } catch { return null; }
+    const summary = await api<BroadcastSummary>(`/api/broadcasts/${review.id}`);
+    return { pause: pauseView({ ...summary, ...base, resumable: review.resumable ?? summary.resumable }), countKnown: true };
+  } catch { return { pause: pauseView(base), countKnown: false }; }
 }
 
 export function ComposerScreen() {
@@ -184,14 +191,19 @@ export function ComposerScreen() {
 
   const [broadcastId, setBroadcastId] = useState<string | null>(null);
   const idRef = useRef<string | null>(null);
-  const [pausedReason, setPausedReason] = useState<string | null>(null);
-  const reopenedPaused = pausedReason !== null;
-  // An allow-list (S-1 / CR-3): only the four audience reasons can be reviewed and sent again.
-  // owner_inactive, operator and anything unknown (or no reason at all) is a pause the owner cannot lift.
-  const resumable = pausedReason === null || isResumablePause(pausedReason);
+  const [pause, setPause] = useState<PauseView | null>(null);
+  const reopenedPaused = pause !== null;
+  // An allow-list (S-1 / CR-3), read through `pauseView`: the server says whether this pause can go
+  // on (an `owner_inactive` pause can once the owner is active again); unknown or legacy cannot.
+  const resumable = pause === null || pause.resumable;
+  // The same people stay the audience when a pause continues its own materialised list.
+  const audienceFixed = pause?.continuesSameList === true;
   const [sentCount, setSentCount] = useState<number | null>(null);
   const [serverGroupGone, setServerGroupGone] = useState(false);
   const [lockedAt, setLockedAt] = useState<string | null>(null);
+  // While the draft is locked the composer is read-only: no text edit, no audience change, no new
+  // file block. The only way out is "ביטול נעילה" (doc 24, gate 77 m-3 / P2-m3).
+  const locked = lockedAt !== null;
   const [unlocking, setUnlocking] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [serverLint, setServerLint] = useState<LintOutcome | null>(null);
@@ -320,7 +332,8 @@ export function ComposerScreen() {
       try {
         const review = await api<BroadcastReview>(`/api/broadcasts/${draftParam}/review`);
         if (review.status !== 'draft' && review.status !== 'paused') { setOpenFailed(true); return; }
-        setPausedReason(review.status === 'paused' ? (review.pausedReason ?? 'unknown') : null);
+        const read = review.status === 'paused' ? await readPause(review) : null;
+        setPause(read?.pause ?? null);
         setLockedAt(review.sendLockedAt);
         idRef.current = review.id;
         setBroadcastId(review.id);
@@ -333,7 +346,7 @@ export function ComposerScreen() {
         setBody(review.bodyText);
         setAudience(openAudience);
         setServerGroupGone(review.audience.groupGone === true);
-        setSentCount(review.status === 'paused' ? await pausedSentCount(review.id) : null);
+        setSentCount(read?.countKnown ? read.pause.received : null);
         void runServerLint(review.id);
       } catch { setOpenFailed(true); }
     })();
@@ -436,7 +449,7 @@ export function ComposerScreen() {
 
   const disabledReason = broadcastId === null
     ? he.composer.emptyDisabledReason
-    : !resumable ? he.pausedBroadcast.notResumable
+    : !resumable ? (pause?.continuesSameList ? he.pausedBroadcast.ownerInactiveWaiting(pause.remaining) : he.pausedBroadcast.notResumable(pause?.received ?? 0))
     : saveState === 'saving' || editPending ? he.composer.draftSaving
       : !audienceOk ? he.audience.help
         : lintBusy ? he.composer.lintChecking
@@ -482,18 +495,22 @@ export function ComposerScreen() {
           </>
         )}
       />
-      {reopenedPaused ? (
+      {pause ? (
         <InfoStrip tone="warn">
           <p><strong>{he.pausedBroadcast.reopenedNotice}</strong></p>
-          <p role="status">{he.pausedBroadcast.reasons[pausedReason!] ?? he.pausedBroadcast.reasons['unknown']}</p>
+          <p role="status">{pause.label}</p>
           {sentCount !== null ? <p>{he.pausedBroadcast.sentLine(sentCount)}</p> : null}
-          {resumable ? <p>{he.pausedBroadcast.resumeSteps}</p> : <p>{he.pausedBroadcast.notResumable}</p>}
+          {pause.resumable
+            ? <p>{pause.continuesSameList ? he.pausedBroadcast.continueSteps : he.pausedBroadcast.resumeSteps}</p>
+            : <p>{pause.continuesSameList
+              ? he.pausedBroadcast.ownerInactiveWaiting(pause.remaining)
+              : he.pausedBroadcast.notResumable(pause.received)}</p>}
         </InfoStrip>
       ) : null}
       {showGroupGone ? <InfoStrip tone="warn"><p role="status">{he.composerFt2.groupGone}</p></InfoStrip> : null}
-      {lockedAt ? (
+      {locked ? (
         <InfoStrip tone="warn">
-          <p>{he.composerFt2.locked}</p>
+          <p role="status">{he.composerFt2.locked}</p>
           <p><Button variant="secondary" size="sm" loading={unlocking} onClick={() => void unlock()}>{he.composerFt2.unlock}</Button></p>
         </InfoStrip>
       ) : null}
@@ -506,6 +523,7 @@ export function ComposerScreen() {
             {showPicker ? (
               <AudiencePicker
                 groups={groups} value={audience} onChange={changeAudience} activeTotal={active}
+                disabled={locked || audienceFixed}
                 groupProblem={groupUnusable ? 'unusable' : null}
               />
             ) : (
@@ -529,7 +547,7 @@ export function ComposerScreen() {
               label={he.composer.subject}
               help={commercialLabel ? he.composer.advertisingHelp : undefined}
               value={subject}
-              readOnly={reopenedPaused}
+              readOnly={reopenedPaused || locked}
               onChange={(e) => setSubject(e.currentTarget.value)}
             />
           </div>
@@ -538,16 +556,20 @@ export function ComposerScreen() {
             label={he.composer.body}
             rows={14}
             value={body}
-            readOnly={reopenedPaused}
+            readOnly={reopenedPaused || locked}
             onChange={(e) => setBody(e.currentTarget.value)}
           />
 
           {/* The absence of an image button is the cheapest filter-safety control we have (§2.4),
               so the toolbar is deliberately this one insert and nothing else. */}
           <div className="composer__inserts">
-            <Button variant="secondary" size="sm" onClick={() => setFilePickerOpen(true)}>
-              {he.composer.addFile}
-            </Button>
+            {locked
+              ? <Button variant="secondary" size="sm" disabled disabledReason={he.composerFt2.lockedField}>{he.composer.addFile}</Button>
+              : (
+                <Button variant="secondary" size="sm" onClick={() => setFilePickerOpen(true)}>
+                  {he.composer.addFile}
+                </Button>
+              )}
           </div>
 
           <p className="footnote">
@@ -641,6 +663,7 @@ export function ComposerScreen() {
         <SendModal
           open={sendOpen} broadcastId={broadcastId} groups={groups} activeTotal={active}
           ownerEmail={me.tenant.ownerEmail} displayName={me.tenant.displayName}
+          assistantOn={assistantEnabled(me)} audienceFixed={audienceFixed}
           lintWarned={serverLint?.status === 'warn'}
           acknowledgeWarnings={(serverLint?.warnings.length ?? 0) > 0 && acknowledged}
           onAudienceChange={onAudienceChangeFromModal}

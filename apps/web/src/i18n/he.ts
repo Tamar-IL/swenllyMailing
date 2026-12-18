@@ -1520,7 +1520,7 @@ export const groups = {
   deleteDraftsGeneric: 'טיוטות שמכוונות לקבוצה הזאת לא יעברו לכל הנרשמים. הן יחכו עד שתבחרו בהן למי לשלוח.', // [new copy]
   // 409 group_in_use: a broadcast that left draft names this group, so the history keeps it.
   inUseTitle: 'אי אפשר למחוק את הקבוצה הזו', // [new copy]
-  inUseBody: 'דיוור שכבר תוזמן או נשלח נשלח אל הקבוצה "{name}", ולכן היא נשמרת בהיסטוריה. אפשר להעביר אותה לארכיון: היא תוסתר מבחירת הנמענים, והנרשמים יישארו ברשימה.', // [new copy]
+  inUseBody: 'דיוור שתוזמן או נשלח אל הקבוצה "{name}" משאיר אותה בהיסטוריה, ולכן אי אפשר למחוק אותה. אפשר להעביר אותה לארכיון: היא תוסתר מבחירת הנמענים, והנרשמים יישארו ברשימה.', // [new copy]
   archive: 'העברה לארכיון', // [new copy]
   archiveConfirm: 'להעביר את הקבוצה "{name}" לארכיון? אי אפשר יהיה לבחור בה כנמענים. הנרשמים נשארים ברשימה.', // [new copy]
   archived: 'הקבוצה הועברה לארכיון.', // [new copy]
@@ -1640,7 +1640,8 @@ export const tmpl = {
   nameLabel: 'שם התבנית',
   subjectLabel: 'נושא',
   bodyLabel: 'תוכן',
-  subjectHelp: 'הסימון "פרסומת" יתווסף לנושא אוטומטית בכל דיוור.', // [new copy]
+  // m-1: the same `[פרסומת]` the composer shows, and shown only while the label setting is on.
+  subjectHelp: 'בדיוור שייכתב מהתבנית הזו יתווסף בתחילת הנושא הסימון [פרסומת].', // [new copy]
   footerLabel: 'חתימה ושורת הסרה — מתווספות אוטומטית', // [new copy]
   senderMissingTitle: 'עוד לא הוגדרו פרטי השולח', // [new copy]
   senderMissingBody: 'כל דיוור חייב לכלול בתחתית את שם השולח ופרטי הקשר שלו, והם נלקחים מההגדרות. בלי זה אי אפשר לשמור תבנית. אפשר להשלים אותם עכשיו ולחזור.', // [new copy]
@@ -1662,7 +1663,7 @@ export const tmpl = {
   refusal: {
     template_has_file_block: 'בתבנית אפשר לשמור טקסט בלבד, ולכן בלוק הקובץ לא נשמר. אפשר להוסיף קובץ בכל דיוור.', // [new copy]
     template_has_optout: 'בתבנית אין מקום להוראת הסרה: היא מתווספת אוטומטית לכל דיוור. הסירו מהטקסט את השורה שמסבירה איך מסירים את עצמם מהרשימה. לא נשמר כלום.', // [new copy]
-    template_has_label: 'הסימון "פרסומת" מתווסף אוטומטית לנושא של כל דיוור. הסירו אותו מהתבנית. לא נשמר כלום.', // [new copy]
+    template_has_label: 'הסימון [פרסומת] מתווסף אוטומטית לנושא של דיוור. הסירו אותו מהתבנית. לא נשמר כלום.', // [new copy]
     template_has_sender_identity: 'פרטי השולח מתווספים אוטומטית בתחתית כל דיוור. הסירו אותם מהתבנית. לא נשמר כלום.', // [new copy]
     template_name_taken: 'כבר יש תבנית בשם הזה.',
     name_required: 'כתבו שם לתבנית.', // [new copy]
@@ -1752,20 +1753,30 @@ export const pausedBroadcast = {
   reviewAgain: 'בדיקה ושליחה מחדש', // [new copy]
   reopenedNotice: 'הדיוור הזה הושהה.', // [new copy]
   resumeSteps: 'בחרו למי לשלוח אם צריך, בדקו שוב ואז שלחו. את הטקסט כבר בדקתם, והוא לא משתנה.', // [new copy]
-  notResumable: 'אי אפשר להמשיך את הדיוור הזה מכאן. אם החשבון אינו פעיל, אחרי שיופעל אפשר לכתוב דיוור חדש. אם לא ברור למה, פנו אלינו.', // [new copy]
-  /** The count is always stated; "nothing went out" only when it is truly zero. */
+  /** A pause that cannot go on from here. Never advises writing it again: that mails those who got it. */
+  notResumable: (received: number): string => `אי אפשר להמשיך את הדיוור הזה מכאן. אם לא ברור למה, פנו אלינו.${received > 0
+    ? ' אל תכתבו אותו מחדש לאותם נמענים: מי שכבר קיבל אותו יקבל אותו שוב.' : ''}`, // [new copy]
+  /** `owner_inactive` while the account is still off: the rest wait, and nothing is sent twice. */
+  ownerInactiveWaiting: (remaining: number): string => `אחרי שהחשבון יופעל אפשר להמשיך לשלוח אל ${remaining <= 0 ? 'מי שנשאר' : remaining === 1 ? 'האדם האחד שנשאר' : `${remaining} הנותרים`}. מי שכבר קיבל לא יקבל שוב.`, // [new copy]
+  /** `owner_inactive` once the owner is active again: continue to the same people who are left. */
+  continueSteps: 'הנמענים נשארים כפי שהיו, ומי שכבר קיבל לא יקבל שוב. בדקו שוב ואז המשיכו לשלוח.', // [new copy]
+  continueRemaining: (remaining: number): string => (remaining <= 0 ? 'המשך שליחה אל מי שנשאר' : remaining === 1 ? 'המשך שליחה אל האדם האחד שנשאר' : `המשך שליחה אל ${remaining} הנותרים`), // [new copy]
+  /** The count is always stated; "nothing went out" only when it is truly zero. Same definition as the pause email. */
   sentLine: (n: number): string => (n === 0
     ? 'עוד לא נשלח כלום.'
     : n === 1 ? 'אדם אחד כבר קיבל אותו.' : `${n} אנשים כבר קיבלו אותו.`), // [new copy]
   // Per-reason sentences. None of them says "nothing was sent": the count line says that.
+  // `operator` is the ONLY one that names our team, and only when staff really stopped it.
   reasons: {
     owner_inactive: 'החשבון אינו פעיל ברגע השליחה.', // [new copy]
     operator: 'הדיוור הופסק על ידי צוות Swenlly.', // [new copy]
     audience_unchosen: 'לא נבחר למי לשלוח ברגע השליחה.', // [new copy]
     audience_group_unusable: 'הקבוצה נמחקה, הועברה לארכיון או שלא נשמרה.', // [new copy]
     audience_empty: 'אין בקבוצה נרשמים פעילים.', // [new copy]
-    unknown: 'ברגע השליחה משהו לא היה תקין.', // [new copy]
     audience_changed: 'חברי הקבוצה השתנו אחרי שתזמנתם.', // [new copy]
+    /** `unrecorded` (a legacy pause with no audit row), and anything the UI does not know: neutral, no blame, no team. */
+    unrecorded: 'הדיוור הזה הושהה, ואין לנו רישום של הסיבה.', // [new copy]
+    legacy: 'הדיוור הזה הושהה, ואין לנו רישום של הסיבה.', // [new copy]
   } as Record<string, string>,
 } as const;
 
@@ -1773,7 +1784,9 @@ export const composerFt2 = {
   openDraftFailed: 'לא הצלחנו לפתוח את הטיוטה.', // [new copy]
   saveBeforeTest: 'הטיוטה עוד לא נשמרה. כתבו נושא ותוכן ואז אפשר לשלוח בדיקה.', // [new copy]
   groupGone: 'הקבוצה שבחרתם נמחקה. בחרו שוב למי לשלוח: הדיוור לא עובר אוטומטית לכל הנרשמים.', // [new copy]
-  locked: 'הטיוטה נעולה כי מסך השליחה פתוח או נשאר פתוח. אי אפשר לערוך אותה עד שתבטלו את הנעילה.', // [new copy]
+  /** What the lock does, and the only way out. The composer is read-only until then. */
+  locked: 'הטיוטה נעולה, ואי אפשר לערוך אותה. כדי לערוך שוב, לחצו "ביטול נעילה".', // [new copy]
+  lockedField: 'הטיוטה נעולה. כדי לערוך, לחצו "ביטול נעילה".', // [new copy]
   unlock: 'ביטול נעילה', // [new copy]
   unlocked: 'הנעילה בוטלה.', // [new copy]
 } as const;

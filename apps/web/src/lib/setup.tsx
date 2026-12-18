@@ -33,10 +33,30 @@ export type SetupStepState = {
   savedCount: number | null; confirmedCount: number | null;
   /** Template, when `done`: the most recently saved template's name. */
   latestName: string | null;
+  /**
+   * Fix round (doc 24, gates 76/77). Exactly the API's names (state.ts), optional only so a response
+   * from an older server still reads:
+   * recipients, done: ACTIVE non-test subscribers (an email sign-up counts, founder F-H);
+   * recipients: the live staged batch the row must open (never a fresh upload screen);
+   * test_email: the unconfirmed test send (queued or sent) and the address it REALLY went to, and
+   * the address of the latest confirmed one (never assumed to be the owner's login).
+   */
+  activeSubscribers?: number | null;
+  openBatchId?: string | null;
+  pendingTest?: { id: string; status: 'queued' | 'sent'; sentTo: string | null } | null;
+  confirmedTo?: string | null;
 };
 export type SetupState = {
   steps: SetupStepState[]; total: number; completedCount: number; complete: boolean; nextStep: SetupStep | null;
+  /** False while import commit is off (flag, trial, billing, capacity): the copy about a held list must not blame the owner. Absent = true. */
+  commitAvailable?: boolean;
 };
+
+/** Where a row sends the owner. Every in-progress row lands on the screen that shows the waiting item. */
+export function stepHref(s: Pick<SetupStepState, 'step' | 'status' | 'openBatchId'>): string {
+  if (s.step === 'recipients' && s.status === 'in_progress' && s.openBatchId) return `/subscribers/import/${s.openBatchId}`;
+  return heSetup.stepPath[s.step];
+}
 
 export const isFinished = (status: SetupStatus): boolean => status === 'done' || status === 'skipped';
 
@@ -46,6 +66,7 @@ export function stepsForPath(pathname: string): SetupStep[] {
   if (pathname.startsWith('/subscribers/groups')) return ['groups'];
   if (pathname.startsWith('/broadcasts/templates')) return ['template', 'test_email'];
   if (pathname === '/broadcasts/new') return ['template', 'test_email'];
+  if (pathname === '/setup/test-email') return ['test_email'];
   return [];
 }
 

@@ -1,0 +1,28 @@
+{
+    "id": "62588459-d13a-4b66-8e04-ab530fae0f40",
+    "status": "paused",
+    "pausedReason": "owner_inactive",
+    "contentVersion": 1,
+    "contentDigest": "dfef8c2d0613f76230c1805d44301bd9da87fa6fcddc03282eb3d333c5b8c1a3",
+    "subject": "[פרסומת] בדיקה",
+    "bodyText": "שלום\nזה מבחן",
+    "bodyHtml": null,
+    "sendLockedAt": null,
+    "fromTemplateId": null,
+    "audience": {
+        "kind": null,
+        "groupId": null,
+        "groupName": null,
+        "groupArchived": false,
+        "groupGone": false,
+        "choiceRequired": false,
+        "sendable": 2,
+        "excluded": {
+            "pending": 1,
+            "unsubscribed": 0,
+            "bounced": 0,
+            "suppressed": 0,
+            "test": 0
+        }
+    }
+}

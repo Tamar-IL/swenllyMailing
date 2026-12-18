@@ -14,7 +14,7 @@ import { InfoStrip, ScreenHeader } from '../components/status.tsx';
 import { BroadcastsSubnav } from '../components/subnav.tsx';
 import { PacedProgress } from '../components/narration.tsx';
 import { IconPlus } from '../components/icons.tsx';
-import { isResumablePause } from '../lib/ft2.ts';
+import { pauseView } from '../lib/ft2.ts';
 import * as he from '../i18n/he.ts';
 import { formatDateTime, formatNumber } from '../lib/format.ts';
 import type { BroadcastSummary, HomeData } from '../lib/api.ts';
@@ -99,16 +99,21 @@ export function BroadcastsScreen() {
           <p><strong>{he.pausedBroadcast.title}</strong></p>
           <p>{he.pausedBroadcast.body}</p>
           <ul>
-            {list.data.rows.filter((r) => r.status === 'paused').map((r) => (
-              <li key={r.id}>
-                <UserText value={r.subject} />{' — '}
-                {(r.pausedReason && he.pausedBroadcast.reasons[r.pausedReason]) || he.pausedBroadcast.reasons['unknown']}{' '}
-                {he.pausedBroadcast.sentLine(r.paced.sent)}{' '}
-                {isResumablePause(r.pausedReason)
-                  ? <Link to={`/broadcasts/new?draft=${r.id}`} className="btn btn--sm">{he.pausedBroadcast.reviewAgain}</Link>
-                  : null}
-              </li>
-            ))}
+            {list.data.rows.filter((r) => r.status === 'paused').map((r) => {
+              const pause = pauseView(r);
+              return (
+                <li key={r.id}>
+                  <UserText value={r.subject} />{' — '}
+                  {pause.label}{' '}
+                  {he.pausedBroadcast.sentLine(pause.received)}{' '}
+                  {pause.resumable ? (
+                    <Link to={`/broadcasts/new?draft=${r.id}`} className="btn btn--sm">
+                      {pause.continuesSameList ? he.pausedBroadcast.continueRemaining(pause.remaining) : he.pausedBroadcast.reviewAgain}
+                    </Link>
+                  ) : pause.continuesSameList ? he.pausedBroadcast.ownerInactiveWaiting(pause.remaining) : null}
+                </li>
+              );
+            })}
           </ul>
         </InfoStrip>
       ) : null}

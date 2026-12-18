@@ -1,0 +1,70 @@
+{
+    "setup": {
+        "steps": [
+            {
+                "step": "recipients",
+                "status": "done",
+                "count": 2,
+                "readyExpiresAt": null,
+                "expiredAt": null,
+                "savedCount": null,
+                "confirmedCount": null,
+                "latestName": null,
+                "activeSubscribers": 2,
+                "openBatchId": null,
+                "pendingTest": null,
+                "confirmedTo": null
+            },
+            {
+                "step": "groups",
+                "status": "not_started",
+                "count": 0,
+                "readyExpiresAt": null,
+                "expiredAt": null,
+                "savedCount": null,
+                "confirmedCount": null,
+                "latestName": null,
+                "activeSubscribers": null,
+                "openBatchId": null,
+                "pendingTest": null,
+                "confirmedTo": null
+            },
+            {
+                "step": "template",
+                "status": "not_started",
+                "count": 0,
+                "readyExpiresAt": null,
+                "expiredAt": null,
+                "savedCount": null,
+                "confirmedCount": null,
+                "latestName": null,
+                "activeSubscribers": null,
+                "openBatchId": null,
+                "pendingTest": null,
+                "confirmedTo": null
+            },
+            {
+                "step": "test_email",
+                "status": "in_progress",
+                "count": 0,
+                "readyExpiresAt": null,
+                "expiredAt": null,
+                "savedCount": null,
+                "confirmedCount": null,
+                "latestName": null,
+                "activeSubscribers": null,
+                "openBatchId": null,
+                "pendingTest": {
+                    "id": "0b862596-6f1f-4a9c-a49e-a8390efee89f",
+                    "status": "sent",
+                    "sentTo": "owner@example.com"
+                },
+                "confirmedTo": null
+            }
+        ],
+        "total": 4,
+        "completedCount": 1,
+        "complete": false,
+        "nextStep": "groups"
+    }
+}

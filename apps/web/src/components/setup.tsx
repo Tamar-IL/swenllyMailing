@@ -13,9 +13,9 @@ import { ErrorState, Loading } from './primitives.tsx';
 import * as he from '../i18n/he.ts';
 import * as hs from '../i18n/heSetup.ts';
 import { formatDate, formatNumber, plural } from '../lib/format.ts';
-import { useMe, useToast } from '../lib/hooks.tsx';
+import { useToast } from '../lib/hooks.tsx';
 import {
-  isFinished, SETUP_STEPS, stepsForPath, useSetup,
+  isFinished, SETUP_STEPS, stepHref, stepsForPath, useSetup,
   type SetupState, type SetupStatus, type SetupStep, type SetupStepState,
 } from '../lib/setup.tsx';
 
@@ -67,23 +67,31 @@ export function SetupGlyph({ status }: { status: SetupStatus }) {
 // Row subtext (doc 21 §2.3). Counts and names ride on the setup read itself.
 // ---------------------------------------------------------------------------------------------
 
-function recipientsSub(s: SetupStepState): string | null {
+function recipientsSub(s: SetupStepState, commitAvailable: boolean): string | null {
   const t = hs.stepSub.recipients;
   const fill = (tpl: string, v: Record<string, string>) => he.interpolate(tpl, v).join('');
-  if (s.status === 'expired') return s.expiredAt ? fill(t.expiredOn, { when: formatDate(s.expiredAt) }) : t.expired;
+  if (s.status === 'expired') {
+    // While commit is unavailable the hold was ours: neutral copy that never blames the owner.
+    if (!commitAvailable) return s.expiredAt ? fill(t.expiredHeldOn, { when: formatDate(s.expiredAt) }) : t.expiredHeld;
+    return s.expiredAt ? fill(t.expiredOn, { when: formatDate(s.expiredAt) }) : t.expired;
+  }
   if (s.status === 'skipped') return t.skipped;
   if (s.status === 'not_started') return t.notStarted;
   if (s.status === 'in_progress') return t.waitingNoCount;
   // done: a held list still has an expiry; once invitations go out it does not
   const n = formatNumber(s.savedCount ?? 0);
   if (s.readyExpiresAt) return fill(t.held, { n, when: formatDate(s.readyExpiresAt) });
+  // Founder F-H: people who signed up by email are a list the owner already has.
+  if (s.savedCount === null && typeof s.activeSubscribers === 'number') {
+    return fill(t.signedUp, { n: formatNumber(s.activeSubscribers) });
+  }
   if (s.savedCount === null) return t.savedNoDetail;
   return fill(t.sent, { n, m: formatNumber(s.confirmedCount ?? 0) });
 }
 
-function rowSub(s: SetupStepState, ownerEmail: string): React.ReactNode {
+function rowSub(s: SetupStepState, commitAvailable: boolean): React.ReactNode {
   switch (s.step) {
-    case 'recipients': return recipientsSub(s);
+    case 'recipients': return recipientsSub(s, commitAvailable);
     case 'groups': {
       const t = hs.stepSub.groups;
       if (s.status === 'done') return plural(s.count, { one: t.doneOne, two: t.doneTwo, many: t.doneMany });
@@ -98,13 +106,13 @@ function rowSub(s: SetupStepState, ownerEmail: string): React.ReactNode {
     }
     case 'test_email': {
       const t = hs.stepSub.testEmail;
-      const address = <Machine key="a" value={ownerEmail} />;
-      const withAddress = (tpl: string) => he.interpolate(tpl, { address })
+      // The address the test REALLY went to (critic 77 P3-S3), never the owner's login by assumption.
+      const withAddress = (tpl: string, to: string) => he.interpolate(tpl, { address: <Machine key="a" value={to} /> })
         .map((part, i) => <span key={i}>{part as React.ReactNode}</span>);
-      if (s.status === 'done') return withAddress(t.done);
-      if (s.status === 'in_progress') return t.waiting;
+      if (s.status === 'done') return s.confirmedTo ? withAddress(t.done, s.confirmedTo) : t.doneNoAddress;
+      if (s.status === 'in_progress') return s.pendingTest?.sentTo ? withAddress(t.waitingAt, s.pendingTest.sentTo) : t.waiting;
       if (s.status === 'skipped') return t.skipped;
-      return withAddress(t.notStarted);
+      return t.notStarted;
     }
   }
 }
@@ -121,27 +129,27 @@ function Segments({ setup }: { setup: SetupState }) {
   );
 }
 
-function StepRow({ s, index, current, busy, onSkip }: {
+function StepRow({ s, index, current, busy, commitAvailable, onSkip }: {
   s: SetupStepState; index: number; current: boolean;
-  busy: boolean; onSkip: (skipped: boolean) => void;
+  busy: boolean; commitAvailable: boolean; onSkip: (skipped: boolean) => void;
 }) {
-  const me = useMe();
   const name = hs.stepName[s.step];
-  // `expired` is re-opened by going to the screen; a stored skip cannot outrank it (the API says so).
-  const canSkip = s.status !== 'done' && s.status !== 'expired';
+  // An expired step can be skipped too (doc 24 P3-S1): with commit off, every saved list expires, and
+  // the owner must not be left in a loop. The API honours a skip made after the expiry.
+  const canSkip = s.status !== 'done';
   const skipped = s.status === 'skipped';
   const title = he.interpolate(hs.setupList.stepTitle, { n: formatNumber(index + 1), name }).join('');
   return (
     <li className={`setup-row setup-row--${s.status}${current ? ' is-current' : ''}`} data-step={s.step}>
       <Link
-        to={hs.stepPath[s.step]}
+        to={stepHref(s)}
         className="setup-row__link"
         aria-current={current ? 'step' : undefined}
       >
         <SetupGlyph status={s.status} />
         <span className="setup-row__text">
           <span className="setup-row__title"><bdi dir="auto">{title}</bdi></span>
-          <span className="setup-row__sub">{rowSub(s, me.tenant.ownerEmail)}</span>
+          <span className="setup-row__sub">{rowSub(s, commitAvailable)}</span>
         </span>
         <span className="setup-row__state">{hs.stateWord[s.status]}</span>
       </Link>
@@ -202,7 +210,7 @@ export function SetupChecklist() {
         {setup.steps.map((s, i) => (
           <StepRow
             key={s.step} s={s} index={i} current={setup.nextStep === s.step}
-            busy={busyStep === s.step} onSkip={(skipped) => void onSkip(s.step, skipped)}
+            busy={busyStep === s.step} commitAvailable={setup.commitAvailable !== false} onSkip={(skipped) => void onSkip(s.step, skipped)}
           />
         ))}
       </ol>
@@ -231,7 +239,7 @@ export function SetupStrip() {
     <div className="setup-strip" role="region" aria-label={hs.setupStrip.label}>
       <p className="setup-strip__text">{text}</p>
       <div className="setup-strip__actions">
-        <Link to={hs.stepPath[next]} className="btn btn--secondary btn--sm">{hs.setupStrip.next}</Link>
+        <Link to={stepHref(setup.steps.find((x) => x.step === next)!)} className="btn btn--secondary btn--sm">{hs.setupStrip.next}</Link>
         <button type="button" className="btn btn--quiet btn--sm" onClick={dismissStrip}>{hs.setupStrip.dismiss}</button>
       </div>
     </div>

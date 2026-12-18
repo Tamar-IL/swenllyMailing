@@ -19,6 +19,7 @@ import { Machine, UserText } from '../lib/bidi.tsx';
 import { Button, Checkbox, ErrorState, Field, OfflineBar, TextArea, Toast } from './primitives.tsx';
 import { DataTable, FilterChips, Pair, PairGrid, Tabs, type Column } from './data.tsx';
 import { InfoStrip } from './status.tsx';
+import { ManualSetupButton } from './setup.tsx';
 import { IconChevron, IconUpload } from './icons.tsx';
 import { StepNarration, type NarrationStep } from './narration.tsx';
 import * as he from '../i18n/he.ts';
@@ -47,6 +48,8 @@ export function ImportShell() {
           <IconChevron size={16} />
           <span className="btn__label">{he.imports.back}</span>
         </Link>
+        {/* P3-M1: "on every screen" includes the screen where an owner is most likely to be stuck. */}
+        <ManualSetupButton />
       </header>
       {!online ? <OfflineBar message={he.shell.offline} /> : null}
       <main className="import-shell__main" id="import-main"><Outlet /></main>

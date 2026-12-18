@@ -1,0 +1,36 @@
+{
+    "id": "62588459-d13a-4b66-8e04-ab530fae0f40",
+    "subject": "[פרסומת] בדיקה",
+    "status": "paused",
+    "createdAt": "2026-12-18T00:09:26.648Z",
+    "startedAt": "2026-12-18T00:09:37.169Z",
+    "completedAt": null,
+    "scheduledAt": null,
+    "recipientCount": 0,
+    "lintStatus": "pass",
+    "pausedReason": "owner_inactive",
+    "outcomes": {
+        "materialized": 0,
+        "queued": 0,
+        "sent": 0,
+        "delivered": 0,
+        "bounced": 0,
+        "complained": 0,
+        "skipped": 0,
+        "noLongerActive": 0
+    },
+    "paced": {
+        "sent": 0,
+        "total": 0,
+        "nextWindowAt": null,
+        "estimatedCompletionAt": null
+    },
+    "bodyText": "שלום\nזה מבחן",
+    "bodyHtml": null,
+    "hasAdvertisingLabel": true,
+    "hasSenderIdentification": true,
+    "hasOptoutInstructions": true,
+    "lintFindings": [],
+    "failures": [],
+    "unsubscribes": []
+}

@@ -43,6 +43,10 @@ export type SendModalProps = {
   activeTotal: number;
   ownerEmail: string;
   displayName: string;
+  /** The assistant is switched on for this account (`assistantEnabled(me)`); the lock line exists only then. */
+  assistantOn?: boolean;
+  /** A pause continuing its own list: the audience is the people who are left, so it cannot be changed here. */
+  audienceFixed?: boolean;
   /** The lint rail's state, only to word the lint row and to know whether warnings need acknowledging. */
   lintWarned: boolean;
   /** The owner ticked the warnings acknowledgement: send it (digest-bound) before scheduling. */
@@ -114,7 +118,7 @@ export function SendModal(p: SendModalProps) {
 
   const review = view.kind === 'ready' ? view.review : null;
   const choosable = choosableGroups(p.groups);
-  const showPicker = choosable.length > 0 || (review?.audience.choiceRequired ?? false);
+  const showPicker = !p.audienceFixed && (choosable.length > 0 || (review?.audience.choiceRequired ?? false));
   const complete = audienceComplete(local);
   const zero = review !== null && review.audience.kind === 'group' && review.audience.sendable === 0;
   const problem = review?.audience.groupArchived ? 'unusable' as const : null;
@@ -225,7 +229,8 @@ export function SendModal(p: SendModalProps) {
           </PairGrid>
           <pre className="paste-block paste-block--compact review-body" dir="auto" aria-label={he.sendModal.body}>{review.bodyText}</pre>
           {refusal ? <InfoStrip tone="warn"><p role="alert">{refusal}</p></InfoStrip> : null}
-          <p className="lock-line">{he.sendModal.lockLine}</p>
+          {/* Critic m-3: the line promises the assistant is held off, so it exists only when there is one. */}
+          {p.assistantOn ? <p className="lock-line">{he.sendModal.lockLine}</p> : null}
         </>
       ) : null}
     </Modal>

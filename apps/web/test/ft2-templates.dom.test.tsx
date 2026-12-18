@@ -433,6 +433,41 @@ describe('new template context from the list endpoint', () => {
     assert.equal(ui.queryByText(he.tmpl.senderMissingTitle), null);
   });
 
+  it('critic m-4: editing an EXISTING template shows the same sender-line guidance', async () => {
+    installFetch({
+      [`/api/templates/${T1}`]: () => ({ json: { template: tpl(), footerPreview: FOOTER } }),
+      '/api/templates': () => ({ json: { templates: [tpl()], footerPreview: FOOTER, senderIdentificationConfigured: false } }),
+    });
+    const ui = mount(`/broadcasts/templates/${T1}`);
+    await ui.findByText(he.tmpl.senderMissingTitle);
+    assert.equal(ui.getByRole('link', { name: he.tmpl.senderMissingLink }).getAttribute('href'), '/settings');
+  });
+
+  it('critic m-1: the subject help names the real [פרסומת] label, and only while the label setting is on', async () => {
+    const settings = (commercialLabel: boolean) => ({ json: { settings: { commercialLabel, senderIdentityLine: 'x', unsubscribeIntro: '' }, unsubscribeCore: '' } });
+    installFetch({
+      '/api/templates': () => ({ json: { templates: [], footerPreview: FOOTER, senderIdentificationConfigured: true } }),
+      '/api/settings': () => settings(true),
+    });
+    const on = mount('/broadcasts/templates/new');
+    await on.findByText(he.tmpl.subjectHelp);
+    assert.match(he.tmpl.subjectHelp, /\[פרסומת\]/);
+    cleanup();
+    installFetch({
+      '/api/templates': () => ({ json: { templates: [], footerPreview: FOOTER, senderIdentificationConfigured: true } }),
+      '/api/settings': () => settings(false),
+    });
+    const off = mount('/broadcasts/templates/new');
+    await off.findByLabelText(he.tmpl.subjectLabel);
+    await waitFor(() => assert.equal(off.queryByText(he.tmpl.subjectHelp), null));
+  });
+
+  it('critic m-2: a group kept for history is described as scheduled or sent, never "scheduled or sent sent"', () => {
+    const text = he.interpolate(he.groups.inUseBody, { name: 'ג' }).join('');
+    assert.equal(/נשלח נשלח/.test(text), false);
+    assert.match(text, /תוזמן או נשלח/);
+  });
+
   it('the list screen shows the same guidance', async () => {
     installFetch({ '/api/templates': () => ({ json: { templates: [], footerPreview: 'F', senderIdentificationConfigured: false } }) });
     const ui = mount('/broadcasts/templates');
@@ -458,5 +493,37 @@ describe('broadcast list: paused reason per row', () => {
     await ui.findByText(has(he.pausedBroadcast.reasons['audience_changed']!));
     ui.getByText(has(he.pausedBroadcast.reasons['owner_inactive']!));
     assert.equal(ui.getAllByRole('link', { name: he.pausedBroadcast.reviewAgain }).length, 1);
+  });
+
+  it('M-A and the one count: a resumable owner_inactive row continues to the remaining people; counts agree with the pause email', async () => {
+    const { BroadcastsScreen } = await import('../src/pages/Broadcasts.tsx');
+    const { broadcastSummaryFixture } = await import('./helpers/contract.ts');
+    const row = (id: string, over: Record<string, unknown>) => broadcastSummaryFixture({
+      id, subject: id, status: 'paused', recipientCount: 5, ...over,
+    });
+    const outcomes = (sent: number, delivered: number, bounced: number, complained: number) =>
+      ({ materialized: 5, queued: 5 - sent - delivered - bounced - complained, sent, delivered, bounced, complained, skipped: 0, noLongerActive: 0 });
+    installFetch({
+      '/api/home': () => ({ json: { counters: { active: 5, pending: 0 } } }),
+      '/api/broadcasts': () => ({ json: { rows: [
+        row('ידוע', { pausedReason: 'owner_inactive', resumable: true, outcomes: outcomes(1, 1, 0, 0), paced: { sent: 2, total: 5, nextWindowAt: null, estimatedCompletionAt: null } }),
+        row('ממתין', { pausedReason: 'owner_inactive', resumable: false, outcomes: outcomes(0, 0, 1, 1), paced: { sent: 0, total: 5, nextWindowAt: null, estimatedCompletionAt: null } }),
+        row('צוות', { pausedReason: 'operator' }),
+      ] } }),
+    });
+    const ui = render(<hooks.ToastProvider><hooks.AuthProvider><MemoryRouter><BroadcastsScreen /></MemoryRouter></hooks.AuthProvider></hooks.ToastProvider>);
+    const li = async (subject: string) => (await ui.findAllByText((_: string, el: Element | null) => el?.tagName === 'LI' && el.textContent!.startsWith(subject)))[0]!;
+    const resumable = await li('ידוע');
+    assert.match(resumable.textContent!, new RegExp(he.pausedBroadcast.continueRemaining(3)));
+    assert.equal(resumable.querySelector('a')!.getAttribute('href'), '/broadcasts/new?draft=ידוע');
+    // 2 bounced/complained people DID get the mail: "already received" is 2, never "nothing was sent"
+    const waiting = await li('ממתין');
+    assert.match(waiting.textContent!, new RegExp(he.pausedBroadcast.sentLine(2)));
+    assert.match(waiting.textContent!, new RegExp(he.pausedBroadcast.ownerInactiveWaiting(3)));
+    assert.equal(waiting.querySelector('a'), null);
+    // only an operator pause names the team
+    const team = await li('צוות');
+    assert.match(team.textContent!, /צוות Swenlly/);
+    assert.equal(resumable.textContent!.includes('צוות Swenlly') || waiting.textContent!.includes('צוות Swenlly'), false);
   });
 });

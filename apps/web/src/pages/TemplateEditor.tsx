@@ -18,9 +18,9 @@ import {
   FindingList, LockedFooter, RefusalStrip, templateRefusal, type TemplateRefusal,
 } from '../components/templateParts.tsx';
 import * as he from '../i18n/he.ts';
-import { api, ApiError, type TemplateList, type TemplateSaved, type TemplateView } from '../lib/api.ts';
+import { api, ApiError, type SettingsView, type TemplateList, type TemplateSaved, type TemplateView } from '../lib/api.ts';
 import { codeOf, describeRemoved, removeFileBlocks } from '../lib/ft2.ts';
-import { useToast } from '../lib/hooks.tsx';
+import { useQuery, useToast } from '../lib/hooks.tsx';
 
 type Loaded = { template: TemplateView; footerPreview: string };
 
@@ -38,16 +38,20 @@ export function TemplateEditorScreen() {
   const [refusal, setRefusal] = useState<TemplateRefusal | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [newCtx, setNewCtx] = useState<{ footerPreview: string; senderIdentificationConfigured: boolean } | null>(null);
+  // m-1: the label help is true only while the account's label setting is on (the same read the composer makes).
+  const settings = useQuery<SettingsView>('/api/settings');
+  const commercialLabel = settings.data?.settings.commercialLabel ?? true;
   const [busy, setBusy] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const inFlight = useRef(false);
 
   const load = async () => {
-    if (isNew) {
-      // A new template is written around the same locked footer: read it from the list.
+    // The sender-line guidance (m-4) and the locked footer come from the list, for a new template AND
+    // an existing one: an owner who edits a template with no sender identity is told the same thing.
+    const ctx = (async () => {
       try { const l = await api<TemplateList>('/api/templates'); setNewCtx({ footerPreview: l.footerPreview, senderIdentificationConfigured: l.senderIdentificationConfigured }); } catch { /* the footer note stays as before */ }
-      return;
-    }
+    })();
+    if (isNew) { await ctx; return; }
     setLoadState('loading');
     try {
       const out = await api<Loaded>(`/api/templates/${id}`);
@@ -138,7 +142,7 @@ export function TemplateEditorScreen() {
         title={isNew ? he.tmpl.titleNew : he.tmpl.titleEdit}
         chip={t?.assistantDraft ? <span className="chip-neutral">{he.tmpl.assistantChip}</span> : undefined}
       />
-      {isNew && newCtx && newCtx.senderIdentificationConfigured === false ? (
+      {newCtx && newCtx.senderIdentificationConfigured === false ? (
         <InfoStrip tone="warn">
           <p><strong>{he.tmpl.senderMissingTitle}</strong></p>
           <p>{he.tmpl.senderMissingBody}</p>
@@ -150,7 +154,7 @@ export function TemplateEditorScreen() {
 
       <form className="mini-form" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <TextField label={he.tmpl.nameLabel} value={name} onChange={(e) => { setName(e.currentTarget.value); setRefusal(null); }} />
-        <TextField label={he.tmpl.subjectLabel} help={he.tmpl.subjectHelp} value={subject} onChange={(e) => { setSubject(e.currentTarget.value); setRefusal(null); }} />
+        <TextField label={he.tmpl.subjectLabel} help={commercialLabel ? he.tmpl.subjectHelp : undefined} value={subject} onChange={(e) => { setSubject(e.currentTarget.value); setRefusal(null); }} />
         <TextArea label={he.tmpl.bodyLabel} rows={12} value={body} onChange={(e) => { setBody(e.currentTarget.value); setRefusal(null); }} />
         <LockedFooter text={loaded?.footerPreview ?? newCtx?.footerPreview ?? null} />
 

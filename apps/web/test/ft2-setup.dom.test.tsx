@@ -22,16 +22,21 @@ const ORDER: Step[] = ['recipients', 'groups', 'template', 'test_email'];
 
 /** The server's derivation of the summary fields from the four rows (state.ts `deriveSetupState`). */
 type Row = { status: Status; count?: number; readyExpiresAt?: string | null; expiredAt?: string | null;
-  savedCount?: number | null; confirmedCount?: number | null; latestName?: string | null };
-function body(rows: Partial<Record<Step, Row>>) {
+  savedCount?: number | null; confirmedCount?: number | null; latestName?: string | null;
+  activeSubscribers?: number | null; openBatchId?: string | null; confirmedTo?: string | null;
+  pendingTest?: { id: string; status: 'queued' | 'sent'; sentTo: string | null } | null };
+/** Complete, in the API's own key set: `helpers/contract.ts` refuses a key or value the server does not send. */
+function body(rows: Partial<Record<Step, Row>>, extra: { commitAvailable?: boolean } = {}) {
   const steps = ORDER.map((step) => {
     const r = rows[step] ?? { status: 'not_started' as Status };
     return { step, status: r.status, count: r.count ?? (r.status === 'done' ? 1 : 0), readyExpiresAt: r.readyExpiresAt ?? null,
-      expiredAt: r.expiredAt ?? null, savedCount: r.savedCount ?? null, confirmedCount: r.confirmedCount ?? null, latestName: r.latestName ?? null };
+      expiredAt: r.expiredAt ?? null, savedCount: r.savedCount ?? null, confirmedCount: r.confirmedCount ?? null, latestName: r.latestName ?? null,
+      activeSubscribers: r.activeSubscribers ?? null, openBatchId: r.openBatchId ?? null, confirmedTo: r.confirmedTo ?? null,
+      pendingTest: r.pendingTest ?? null };
   });
   const completedCount = steps.filter((s) => s.status === 'done' || s.status === 'skipped').length;
   const next = steps.find((s) => s.status !== 'done' && s.status !== 'skipped');
-  return { setup: { steps, total: 4, completedCount, complete: completedCount === 4, nextStep: next?.step ?? null } };
+  return { setup: { steps, total: 4, completedCount, complete: completedCount === 4, nextStep: next?.step ?? null, ...extra } };
 }
 
 /** `useMe` throws until `/api/auth/me` has answered; render nothing until then (the real app does the same). */
@@ -76,10 +81,10 @@ describe('checklist: every status', () => {
     assert.match(row(ui, 'recipients').textContent!, /הרשימה נמחקה כי לא נשלחה בזמן\. אפשר להעלות אותה שוב\./);
     assert.match(row(ui, 'groups').textContent!, /3 קבוצות/);
     assert.match(row(ui, 'template').textContent!, /טיוטה שעוד לא נשמרה/);
-    // an expired step is re-opened by going to its screen, not by skipping it
-    assert.equal(row(ui, 'recipients').querySelector('.setup-row__skip'), null);
+    // an expired step can be skipped too (P3-S1), or re-opened by going to the screen
+    assert.equal(row(ui, 'recipients').querySelector('.setup-row__skip') !== null, true);
     // a done step has no skip either
-    assert.equal(row(ui, 'groups').querySelector('.setup-row__skip'), null);
+    assert.equal(row(ui, 'groups').querySelector('.setup-row__skip') === null, true);
   });
 
   it('not_started shows the word עוד לא and the optional line; the header counts honestly', async () => {
@@ -101,7 +106,8 @@ describe('checklist: every status', () => {
     assert.equal(href('recipients'), '/subscribers/import');
     assert.equal(href('groups'), '/subscribers/groups');
     assert.equal(href('template'), '/broadcasts/templates');
-    assert.equal(href('test_email'), '/broadcasts/templates');
+    // step 4 opens the screen that lists the waiting test send with its "הגיע" button
+    assert.equal(href('test_email'), '/setup/test-email');
   });
 
   it('nextStep is the current row, and only that one', async () => {
@@ -341,6 +347,7 @@ describe('pure rules', () => {
     assert.deepEqual(stepsForPath('/subscribers/groups/abc'), ['groups']);
     assert.deepEqual(stepsForPath('/broadcasts/templates'), ['template', 'test_email']);
     assert.deepEqual(stepsForPath('/broadcasts/new'), ['template', 'test_email']);
+    assert.deepEqual(stepsForPath('/setup/test-email'), ['test_email']);
     assert.deepEqual(stepsForPath('/subscribers/9f1'), []);
     assert.deepEqual(stepsForPath('/'), []);
   });

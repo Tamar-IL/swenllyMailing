@@ -21,6 +21,7 @@
  * at submission) and `skipped` (never addressed) do not.
  */
 import type { Tx } from '../../db/pool.ts';
+import { HANDED_OVER_SQL } from '../broadcast/received.ts';
 import { audit, type AuditAction } from '../audit/log.ts';
 import type { AccountPatch, AccountSnapshot, BillingState } from './lifecycle.ts';
 
@@ -173,7 +174,7 @@ export async function sendsUsedInPeriod(tx: Tx, tenantId: string, periodStart: D
               CASE WHEN b.status IN ('sent','cancelled','failed') THEN (
                      SELECT count(*) FROM broadcast_recipients br
                       WHERE br.tenant_id = b.tenant_id AND br.broadcast_id = b.id
-                        AND br.status IN ('sent','delivered','bounced','complained'))
+                        AND br.status IN ${HANDED_OVER_SQL})
                    ELSE GREATEST(r.reserved, coalesce(b.recipient_count, 0)) - (
                      SELECT count(*) FROM broadcast_recipients br
                       WHERE br.tenant_id = b.tenant_id AND br.broadcast_id = b.id

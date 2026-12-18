@@ -20,6 +20,7 @@
  *     progress WITHOUT an ETA rather than inventing one.
  */
 import type { Tx } from '../../db/pool.ts';
+import { handedOverCount } from '../broadcast/received.ts';
 
 export type BroadcastStatus =
   | 'draft' | 'scheduled' | 'sending' | 'paused' | 'sent' | 'cancelled' | 'failed';
@@ -113,11 +114,12 @@ const toSummary = (r: StatsRow): BroadcastSummary => ({
     skipped: n(r.skipped), noLongerActive: n(r.no_longer_active),
   },
   paced: {
-    // `sent` in the view already counts sent+delivered, which is what "left the building" means
-    // to an owner watching a paced send. `total` is the materialised list, not the tenant's
+    // "Already received" = the message left us (sent, delivered, bounced or complained): ONE definition, shared
+    // with the pause email and the cancel result (`broadcast/received.ts`). The view's own `sent` is sent+delivered
+    // only, so a pause whose first recipients all bounced would have read "nothing was sent". `total` is the materialised list, not the tenant's
     // subscriber count: a person who unsubscribed after materialisation is still in the list and
     // still in the denominator, and pretending otherwise would make the bar move backwards.
-    sent: n(r.sent), total: Math.max(n(r.materialized), r.recipient_count),
+    sent: handedOverCount({ sent: n(r.sent), bounced: n(r.bounced), complained: n(r.complained) }), total: Math.max(n(r.materialized), r.recipient_count),
     nextWindowAt: null, estimatedCompletionAt: null,
   },
 });

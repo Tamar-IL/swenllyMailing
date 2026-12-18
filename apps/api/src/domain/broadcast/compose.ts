@@ -34,6 +34,7 @@ import {
 import { renderFooter, renderBroadcastBody } from './footer.ts';
 import { broadcastSendDigest, digestMatches } from '../../lib/reviewDigest.ts';
 import { countSendable } from './materialize.ts';
+import { countHandedOver } from './received.ts';
 import { AudienceError, hasChoosableGroups, isResumablePause, resolveAudience, RESUMABLE_PAUSE_REASONS, type AudienceInput } from './audience.ts';
 
 export type BroadcastStatus =
@@ -646,16 +647,12 @@ async function warningsAcknowledged(tx: Tx, tenantId: string, broadcastId: strin
 export async function cancelBroadcast(
   tx: Tx, tenantId: string, broadcastId: string, at: Date, actorUserId?: string | null,
 ): Promise<{ cancelled: boolean; alreadySent: number }> {
-  const current = await tx.query<{ status: string; sent: string }>(
-    `SELECT b.status::text AS status,
-            (SELECT count(*)::text FROM broadcast_recipients r
-              WHERE r.tenant_id = b.tenant_id AND r.broadcast_id = b.id
-                AND r.status IN ('sent','delivered','bounced','complained')) AS sent
-       FROM broadcasts b WHERE b.tenant_id = $1 AND b.id = $2`, [tenantId, broadcastId]);
+  const current = await tx.query<{ status: string }>(
+    `SELECT status::text AS status FROM broadcasts WHERE tenant_id = $1 AND id = $2`, [tenantId, broadcastId]);
   const row = current.rows[0];
   if (!row) throw new BroadcastGateError('broadcast not found', { broadcastId });
 
-  const alreadySent = Number(row.sent);
+  const alreadySent = await countHandedOver(tx, tenantId, broadcastId);
   if (!['draft', 'scheduled', 'sending', 'paused'].includes(row.status)) {
     return { cancelled: false, alreadySent };
   }

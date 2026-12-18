@@ -53,6 +53,7 @@ import { resolveBroadcastPlaceholders } from '../../domain/broadcast/placeholder
 import { laneSettingsFor } from '../../domain/files/deliver.ts';
 import { planDailySendCap } from '../../domain/billing/entitlements.ts';
 import type { LaneRegistry } from '../../domain/delivery/lanes.ts';
+import { HANDED_OVER_SQL, countHandedOver } from '../../domain/broadcast/received.ts';
 
 export type SendBroadcastDeps = {
   db: Db;
@@ -426,7 +427,7 @@ async function complete(
         WHERE tenant_id=$1 AND id=$2 AND status IN ('sending','scheduled')`,
       [tenantId, broadcast.id, at]);
     const counts = await tx.query<{ sent: string; failed: string; skipped: string }>(
-      `SELECT count(*) FILTER (WHERE status IN ('sent','delivered','bounced','complained'))::text AS sent,
+      `SELECT count(*) FILTER (WHERE status IN ${HANDED_OVER_SQL})::text AS sent,
               count(*) FILTER (WHERE status = 'failed')::text  AS failed,
               count(*) FILTER (WHERE status = 'skipped')::text AS skipped
          FROM broadcast_recipients WHERE tenant_id=$1 AND broadcast_id=$2`,
@@ -485,14 +486,12 @@ async function pauseForRefusal(
   });
   // A disabled owner is not mailed; the in-app state and the audit row carry it.
   if (refusal === 'owner_inactive') return;
-  const sent = await tx.query<{ n: string }>(
-    `SELECT count(*)::text AS n FROM broadcast_recipients
-      WHERE tenant_id = $1 AND broadcast_id = $2 AND status IN ('sent','delivered','bounced','complained')`, [tenant.id, broadcast.id]);
+  const handedOver = await countHandedOver(tx, tenant.id, broadcast.id);
   await deps.queue.enqueue(tx, {
     kind: 'send_dashboard_mail', tenantId: tenant.id,
     payload: {
       templateId: 'broadcast_paused_notice', to: tenant.ownerEmail, at: at.toISOString(), tenantId: tenant.id,
-      tenantName: tenant.displayName, broadcastSubject: broadcast.subject, sentCount: Number(sent.rows[0]!.n), reason: refusal,
+      tenantName: tenant.displayName, broadcastSubject: broadcast.subject, sentCount: handedOver, reason: refusal,
     },
     idempotencyKey: `paused_notice:${broadcast.id}:${at.toISOString()}`,
     maxAttempts: 3,

@@ -10,7 +10,8 @@ import { createTenant, createTestApp, type TestApp, type TestTenant } from '../h
 import { configureSender, outboundSends, subscribeAndConfirm } from '../helpers/broadcast.ts';
 import { api, signIn, type Session } from '../helpers/dashboard.ts';
 import { manualClock, type ManualClock } from '../../src/lib/clock.ts';
-import { TEST_NOTICE_HE, TEST_SUBJECT_PREFIX } from '../../src/domain/testsend/testsendPure.ts';
+import { TEST_NOTICE_HE, TEST_SUBJECT_PREFIX, TEST_UNSUBSCRIBE_TOKEN, TEST_UNSUB_NOTE_HE } from '../../src/domain/testsend/testsendPure.ts';
+import { deliverInbound } from '../helpers/inbound.ts';
 
 type Err = { error?: string; [k: string]: unknown };
 type Tpl = { id: string; name: string; contentVersion: number; lintStatus: string; contentDigest: string; assistantDraft: boolean };
@@ -184,6 +185,29 @@ describe('FT-2 templates and owner test send', () => {
       assert.ok(sends.some((x) => x.messageClass === 'system'));
       const got = await api<{ testSend: TS }>(t, s, 'GET', `/api/test-sends/${r.body.testSend.id}`);
       assert.ok(got.body.testSend.sentAt);
+    });
+
+    it('m-5: the removal address in a test mail is visibly a sample and does nothing; there is no List-Unsubscribe header; replying or one-click changes nobody', async () => {
+      const before = t.outbound.sent.length;
+      assert.equal((await testSend({ source: 'neutral' })).status, 200);
+      await t.app.worker.drain();
+      const mail = t.outbound.sent.slice(before).find((m) => m.to.toLowerCase() === s.email.toLowerCase())!;
+      assert.ok(mail, 'the test mail went out');
+      assert.ok(mail.textBody.includes(TEST_UNSUB_NOTE_HE), 'the body says the removal address is a sample');
+      assert.ok(mail.textBody.includes(`+unsub-${TEST_UNSUBSCRIBE_TOKEN}@`), 'the footer still shows where the line would be');
+      assert.match(TEST_UNSUBSCRIBE_TOKEN, /^[a-z2-7]{26}$/, 'it is the grammar\'s own shape, so the footer renders exactly as a real one');
+      assert.ok(/test/.test(TEST_UNSUBSCRIBE_TOKEN), 'and it reads as a test');
+      assert.deepEqual((mail.headers ?? []).filter((h) => /^list-unsubscribe/i.test(h.name)), [], 'no List-Unsubscribe or -Post on a test mail');
+      // Using it, by either route, unsubscribes nobody and is audited as a no-op.
+      const active = async () => (await t.db.withTenant(shop.id, (tx) => tx.query<{ n: number }>(`SELECT count(*)::int n FROM subscribers WHERE status='ACTIVE'`))).rows[0]!.n;
+      const n = await active();
+      const one = await t.app.http.inject({ method: 'POST', url: `/u/${shop.slug}/${TEST_UNSUBSCRIBE_TOKEN}` });
+      assert.equal(one.statusCode, 200);
+      await deliverInbound(t, { to: shop.address(`+unsub-${TEST_UNSUBSCRIBE_TOKEN}`), from: 'cust@shop.example', body: '', messageId: '<m5-reply>' });
+      assert.equal(await active(), n, 'nobody was unsubscribed');
+      const rows = await t.db.withTenant(shop.id, (tx) => tx.query(`SELECT 1 FROM audit_log WHERE action = 'unsubscribe.test_link'`));
+      assert.ok((rows.rowCount ?? 0) >= 2, 'both uses were recorded as the test link');
+      assert.equal((await t.db.withTenant(shop.id, (tx) => tx.query(`SELECT 1 FROM audit_log WHERE action = 'unsubscribe.unknown'`))).rowCount, 0, 'and not as an unknown real token');
     });
 
     it('a body naming an address is refused, never ignored; a foreign verifiedAddressId is 409', async () => {

@@ -56,5 +56,13 @@ export const TEST_SUBJECT_PREFIX = 'בדיקה: ';
 /** Setup step 4 with nothing to send: a built-in neutral text, so the owner still sees their sender name and footer. */
 export const NEUTRAL_TEST_SUBJECT = 'מייל בדיקה מ-Swenlly';
 export const NEUTRAL_TEST_BODY = 'זהו מייל בדיקה מ-Swenlly. כך ייראה דיוור שלכם: השם שלכם כשולח, ובתחתית — שורת ההסרה.';
-/** The unsubscribe token a test message's footer carries: well-formed, and belongs to no subscriber. */
-export const TEST_UNSUBSCRIBE_TOKEN = 'a'.repeat(26);
+/**
+ * The removal token a test message's footer carries (critic 77 m-5). It used to be 26 letters "a": well-formed, so the
+ * footer printed a removal address that LOOKED live, and a one-click header pointed at a real route that answered 200.
+ * Now the token spells what it is, so the printed address reads as a sample (`...+unsub-testonlynotarealtokenherex@...`),
+ * it is the grammar's own shape (26 chars of a-z2-7) so the footer renders exactly as a real one, and using it does
+ * nothing: `handleUnsubscribe` answers it before any lookup, and the test message carries NO List-Unsubscribe headers.
+ */
+export const TEST_UNSUBSCRIBE_TOKEN = 'testonlynotarealtokenherex';
+/** Said in the body of every test message, under the test notice. */
+export const TEST_UNSUB_NOTE_HE = 'כתובת ההסרה שבתחתית ההודעה היא לדוגמה בלבד: אין לה השפעה, ואף אחד לא יוסר ממנה.';

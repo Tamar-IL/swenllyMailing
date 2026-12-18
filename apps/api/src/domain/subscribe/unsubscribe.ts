@@ -61,6 +61,7 @@ import { audit } from '../audit/log.ts';
 import { revokeConsent } from '../consent/records.ts';
 import { enqueueMail } from '../mail/send.ts';
 import { findSubscriberByEmail, findSubscriberByUnsubToken } from './subscribe.ts';
+import { TEST_UNSUBSCRIBE_TOKEN } from '../testsend/testsendPure.ts';
 import type { Queue } from '../../jobs/queue.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 import type { Verdict } from '../../ports/types.ts';
@@ -99,6 +100,15 @@ export async function handleUnsubscribe(
   // The token identifies the recipient exactly and needs no matching (UX §4.8 note 1); the
   // keyword path has only the verified From to go on, which is why the auth gate upstream is
   // load-bearing for this path too.
+  // m-5: the placeholder address printed in a TEST mail's footer. It names nobody, by construction, so it is answered
+  // before any lookup (a real subscriber's token can never equal it: tokens are random), audited as a no-op.
+  if (input.token === TEST_UNSUBSCRIBE_TOKEN) {
+    await audit(tx, {
+      tenantId: tenant.id, action: 'unsubscribe.test_link', decision: 'noop', actorType: 'inbound',
+      inboundMessageId: input.inboundMessageId, detail: { source: input.source },
+    });
+    return { kind: 'unknown' };
+  }
   const subscriber = input.token
     ? await findSubscriberByUnsubToken(tx, tenant.id, input.token)
     : await findSubscriberByEmail(tx, tenant.id, input.fromAddress);

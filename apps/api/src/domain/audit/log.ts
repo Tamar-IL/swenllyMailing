@@ -52,6 +52,7 @@ export type AuditAction =
   | 'consent.recorded'
   | 'unsubscribe.applied'
   | 'unsubscribe.unknown'
+  | 'unsubscribe.test_link'          // the placeholder removal address of a test mail was used: nothing changes
   | 'unsubscribe.token_sender_mismatch'
   // files, lanes and the Sharing Engine (Phases 5-7). AC-F7 reads this namespace.
   | 'file.uploaded'

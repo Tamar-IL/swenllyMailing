@@ -31,7 +31,7 @@ import { laneSettingsFor } from '../../domain/files/deliver.ts';
 import type { LaneRegistry } from '../../domain/delivery/lanes.ts';
 import { resolveTestRecipient, settleTestSendFailed } from '../../domain/testsend/service.ts';
 import {
-  NEUTRAL_TEST_BODY, NEUTRAL_TEST_SUBJECT, TEST_NOTICE_HE, TEST_SUBJECT_PREFIX, TEST_UNSUBSCRIBE_TOKEN,
+  NEUTRAL_TEST_BODY, NEUTRAL_TEST_SUBJECT, TEST_NOTICE_HE, TEST_SUBJECT_PREFIX, TEST_UNSUB_NOTE_HE, TEST_UNSUBSCRIBE_TOKEN,
 } from '../../domain/testsend/testsendPure.ts';
 
 export type SendOwnerTestDeps = {
@@ -101,11 +101,14 @@ function sendOnce(deps: SendOwnerTestDeps): JobHandler {
 
     const message = buildBroadcastMessage({
       tenant, config: deps.compose,
-      broadcast: { id: testSendId, subject: `${TEST_SUBJECT_PREFIX}${plan.content.subject}`, bodyText: `${TEST_NOTICE_HE}\n\n${bodyText}`,
-        bodyHtml: bodyHtml === null ? null : `<p dir="rtl">${TEST_NOTICE_HE}</p>\n${bodyHtml}` },
+      broadcast: { id: testSendId, subject: `${TEST_SUBJECT_PREFIX}${plan.content.subject}`, bodyText: `${TEST_NOTICE_HE}\n${TEST_UNSUB_NOTE_HE}\n\n${bodyText}`,
+        bodyHtml: bodyHtml === null ? null : `<p dir="rtl">${TEST_NOTICE_HE}<br>${TEST_UNSUB_NOTE_HE}</p>\n${bodyHtml}` },
       recipient: { id: testSendId, subscriberId: '', email: plan.to, unsubscribeToken: TEST_UNSUBSCRIBE_TOKEN,
         consentAt: null, consentRecordId: null, sendAttempts: 0 },
     });
+    // m-5: a real List-Unsubscribe (mailto or https one-click) on a test mail would invite a mail client to "unsubscribe"
+    // from nothing. The visible footer line stays, marked as a sample by its token and by the note above.
+    message.headers = (message.headers ?? []).filter((h) => !/^list-unsubscribe(-post)?$/i.test(h.name));
     message.tag = `test:${tenant.slug}`;
     if (attachments.length > 0) message.attachments = attachments;
 

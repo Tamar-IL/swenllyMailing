@@ -35,7 +35,7 @@ import { renderFooter, renderBroadcastBody } from './footer.ts';
 import { broadcastSendDigest, digestMatches } from '../../lib/reviewDigest.ts';
 import { countSendable } from './materialize.ts';
 import { countHandedOver } from './received.ts';
-import { AudienceError, hasChoosableGroups, isResumablePause, resolveAudience, RESUMABLE_PAUSE_REASONS, type AudienceInput } from './audience.ts';
+import { AudienceError, hasChoosableGroups, isAudiencePause, isResumablePause, resolveAudience, RESUMABLE_PAUSE_REASONS, sqlReasonList, type AudienceInput } from './audience.ts';
 
 export type BroadcastStatus =
   'draft' | 'scheduled' | 'sending' | 'paused' | 'sent' | 'cancelled' | 'failed';
@@ -232,7 +232,7 @@ export async function updateDraft(tx: Tx, input: UpdateDraftInput): Promise<Broa
   const current = await findBroadcast(tx, input.tenant.id, input.broadcastId, { forUpdate: true });
   if (!current) throw new BroadcastGateError('broadcast not found', { broadcastId: input.broadcastId });
   const audienceOnly = input.subject === undefined && input.bodyText === undefined && input.bodyHtml === undefined;
-  if (current.status !== 'draft' && !(isReviewable(current) && audienceOnly)) {
+  if (current.status !== 'draft' && !(current.status === 'paused' && isAudiencePause(current.pausedReason) && audienceOnly)) {
     throw new BroadcastGateError(`a ${current.status} broadcast cannot be edited`, { status: current.status });
   }
   // The send lock is read-only for the owner too (decision gates 76/77): while the review modal holds a version, a
@@ -385,7 +385,7 @@ export async function acknowledgeWarnings(
   }
   await tx.query(
     `UPDATE broadcasts SET lint_warnings_acknowledged = true
-      WHERE tenant_id = $1 AND id = $2 AND (status = 'draft' OR (status = 'paused' AND paused_reason IN ('audience_changed', 'audience_empty', 'audience_group_unusable', 'audience_unchosen')))`, [tenantId, broadcastId]);
+      WHERE tenant_id = $1 AND id = $2 AND (status = 'draft' OR (status = 'paused' AND paused_reason IN ${sqlReasonList(RESUMABLE_PAUSE_REASONS)}))`, [tenantId, broadcastId]);
   await audit(tx, {
     tenantId, action: 'broadcast.acknowledged', decision: 'accepted', actorType: 'user',
     actorUserId: actorUserId ?? null, broadcastId, at, detail: { contentVersion: b.contentVersion },
@@ -511,8 +511,15 @@ export async function scheduleSend(
 
   // M6: an explicit audience once the tenant has a choosable group. A self-test addresses only the
   // owner's own test rows, so it has no audience to choose.
+  //
+  // M-A: a send that is already MATERIALISED (a mid-send `owner_inactive` pause, or a legacy pause with a list) resumes
+  // to its fixed recipient rows. The audience was decided when the list was built, so none of the audience gates apply
+  // (exactly as the send job skips them once materialised), the billing reservation is the one it already holds, and
+  // nobody is added: only recipients still `queued` are claimed, each with consent re-checked at the claim, and a row
+  // already sent is never claimable again.
+  const materialised = broadcast.materializedAt !== null;
   let audienceGroupId: string | null = null;
-  if (!broadcast.isSelfTest) {
+  if (!broadcast.isSelfTest && !materialised) {
     if (broadcast.audienceKind === null && (broadcast.audienceGroupGone || await hasChoosableGroups(tx, tenant.id))) return refuse('audience_unchosen');
     if (broadcast.audienceKind === 'group') {
       try {
@@ -563,7 +570,7 @@ export async function scheduleSend(
   // refuse anyway must not take a quota reservation first. Self-tests are exempt (D12 — the
   // owner's own test addresses; see `billing/entitlements.ts`'s header). The reservation row is
   // written on THIS transaction, so it commits with the `scheduled` flip below or not at all.
-  if (config.billingEnabled && !broadcast.isSelfTest) {
+  if (config.billingEnabled && !broadcast.isSelfTest && !materialised) {
     const reserved = await reserveBroadcastSends(tx, { tenantId: tenant.id, broadcastId: broadcast.id, at, audienceGroupId });
     if (!reserved.ok) {
       await audit(tx, {
@@ -580,8 +587,9 @@ export async function scheduleSend(
   const updated = await tx.query<RawBroadcast>(
     `UPDATE broadcasts SET status = 'scheduled', scheduled_at = $3, send_locked_at = NULL, paused_reason = NULL,
             -- M-1: the membership version the owner scheduled against; the send job compares it before materialising.
-            scheduled_membership_version = $4
-      WHERE tenant_id = $1 AND id = $2 AND (status = 'draft' OR (status = 'paused' AND paused_reason IN ('audience_changed', 'audience_empty', 'audience_group_unusable', 'audience_unchosen')))
+            -- A materialised send keeps the version it was scheduled with (its list is already fixed).
+            scheduled_membership_version = CASE WHEN materialized_at IS NULL THEN $4 ELSE scheduled_membership_version END
+      WHERE tenant_id = $1 AND id = $2 AND (status = 'draft' OR (status = 'paused' AND paused_reason IN ${sqlReasonList(RESUMABLE_PAUSE_REASONS)}))
       RETURNING ${COLUMNS}`,
     [tenant.id, broadcast.id, sendAt, broadcast.audienceMembershipVersion]);
   const row = updated.rows[0];
@@ -603,7 +611,7 @@ export async function scheduleSend(
     actorUserId: input.actorUserId ?? null, broadcastId: broadcast.id,
     detail: {
       sendAt: sendAt.toISOString(), isSelfTest: broadcast.isSelfTest,
-      contentVersion: broadcast.contentVersion, audienceKind: broadcast.audienceKind,
+      contentVersion: broadcast.contentVersion, audienceKind: broadcast.audienceKind, resumedMaterialised: materialised,
       audienceGroupId: broadcast.audienceGroupId, lintStatus: lint.status, warnings: lint.warnings.map((f) => f.rule),
     },
   });

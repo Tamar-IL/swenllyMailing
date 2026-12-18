@@ -98,6 +98,7 @@ const PAUSE_REASON_COPY: Record<string, string> = {
   audience_unchosen: 'צריך לבחור קהל לשליחה',
   owner_inactive: 'החשבון אינו פעיל',
   operator: 'השליחה הושהתה על ידי הצוות שלנו',
+  unrecorded: 'הסיבה להשהיה לא נשמרה',
 };
 
 /** S-2: a send-time pause must reach the owner, with how much already went out. No link: act in the dashboard. */

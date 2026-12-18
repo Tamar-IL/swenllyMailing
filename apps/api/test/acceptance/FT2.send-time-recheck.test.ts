@@ -231,15 +231,19 @@ describe('FT-2 P2-4: send-time re-check, membership digest, exhausted test sends
       assert.equal(st, 'sent');
     });
 
-    it('owner_inactive is a labelled, non-resumable pause: not schedulable; cancel still works', async () => {
+    it('owner_inactive is a labelled pause that is resumable once the owner is active (M-A): content frozen, re-review reschedules it', async () => {
       const d = await mkDraft({ audienceKind: 'all' });
       await pausedBy(d, () => admin(`UPDATE users SET status='disabled' WHERE id IN (SELECT user_id FROM tenant_members WHERE tenant_id=$1)`, [shop.id]));
       await admin(`UPDATE users SET status='active' WHERE id IN (SELECT user_id FROM tenant_members WHERE tenant_id=$1)`, [shop.id]);
       const rv = await review(d.id);
       assert.equal(rv.body.pausedReason, 'owner_inactive');
-      assert.equal((await reschedule(d.id, rv.body.contentDigest)).status, 409);
+      assert.equal((await api(t, s, 'PATCH', `/api/broadcasts/${d.id}`, { audienceKind: 'all' })).status, 409, 'it is reviewable, never editable');
+      assert.equal((await reschedule(d.id, 'f'.repeat(64))).status, 409, 'a stale digest resumes nothing');
       assert.equal(await status(d.id), 'paused');
-      assert.equal((await api(t, s, 'POST', `/api/broadcasts/${d.id}/cancel`)).status, 200);
+      const again = await reschedule(d.id, rv.body.contentDigest);
+      assert.equal(again.body.ok, true, JSON.stringify(again.body));
+      assert.equal(await status(d.id), 'scheduled');
+      assert.equal((await api(t, s, 'POST', `/api/broadcasts/${d.id}/cancel`)).status, 200, 'and cancel still works');
       assert.equal(await status(d.id), 'cancelled');
     });
 

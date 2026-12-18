@@ -71,7 +71,7 @@ describe('Phase 2 gates: send-time pause, group gone, test send, membership prop
     assert.equal(listMail().length - mailBefore, 4);
   });
 
-  it('S-1: owner_inactive after materialisation is a labelled, non-resumable pause that keeps the reservation and mails nobody', async () => {
+  it('S-1/M-A: owner_inactive after materialisation is a labelled pause that keeps the reservation, mails nobody, and is resumable (see FT2.owner-inactive-resume)', async () => {
     await t.db.withSystem((tx) => tx.query(`UPDATE tenants SET daily_send_budget = 2 WHERE id = $1`, [shop.id]));
     clock.set(new Date('2026-09-09T09:00:00.000Z'));
     const d = await mkDraft({ audienceKind: 'all' });
@@ -88,7 +88,7 @@ describe('Phase 2 gates: send-time pause, group gone, test send, membership prop
     assert.equal(noticeMails().length, notices, 'a disabled owner is not mailed');
     assert.ok(await reserved(d['id']) > 0, 'materialised: the reservation is not released');
     const rv = (await call('GET', `/api/broadcasts/${d['id']}/review`)).body;
-    assert.equal((await call('POST', `/api/broadcasts/${d['id']}/schedule`, { contentDigest: rv['contentDigest'], immediate: true })).status, 409);
+    assert.equal((await call('POST', `/api/broadcasts/${d['id']}/schedule`, { contentDigest: 'f'.repeat(64), immediate: true })).status, 409, 'a stale digest resumes nothing');
     assert.equal((await call('PATCH', `/api/broadcasts/${d['id']}`, { audienceKind: 'all' })).status, 409, 'owner_inactive is not an audience reason: nothing about it can be edited');
     await call('POST', `/api/broadcasts/${d['id']}/cancel`);
   });

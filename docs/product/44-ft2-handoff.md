@@ -6,10 +6,37 @@
 - **Phase 1, import:** done. Gates 63–71 passed.
 - **Phase 2, groups, templates and test send:** done. Gates 72–78 passed.
 - **Phase 3, setup checklist and manual setup:** done. Gates 76–78 passed.
-- **Phase 4, assistant core:** in progress.
-  - The prompt layer is committed: `apps/api/src/domain/assistant/prompt/` and doc `25`.
-  - The gateway, tool loop, PII gate, assistant DB role, persistence, cost cap and kill switch were being built by an AI-platform agent. Check `git log` for what landed. Any work that wasn't committed must be redone.
-- **Next:** finish Phase 4, then run its gates (code review, plus the AI-2 canary test). Then Phase 5 (assistant UX), Phase 6 (eval and red team), Phase 7 (docs).
+- **Phase 4, assistant core:** built and pushed (bb03512, 59860ca). Its gates have not run yet.
+  - Built:
+    - the prompt layer (`apps/api/src/domain/assistant/prompt/`, doc `25`);
+    - migrations 0340–0342 and the `swenlly_assistant` role;
+    - the gateway, the `adapters/openai` adapter with `guardFetch`, and the fake provider;
+    - the PII gate and egress guard, and the 15 tools with the turn loop;
+    - kill switches, the cost ledger, and six chat routes plus `PATCH /api/settings/assistant`;
+    - a `capability` tag on every route.
+  - Suites: unit 866, db 335, ac 861, web 470, typecheck clean.
+  - The AI-2 canary passes, retry path included. Its negative controls were seen to fail.
+  - Live smoke (2 calls, no tenant data):
+    - all 15 strict schemas were accepted, and `store:false` was confirmed;
+    - the cache-write path was fixed;
+    - the reasoning-item replay (`encrypted_content`) is still unverified;
+    - plain Node needs `NODE_USE_ENV_PROXY=1` and the CA bundle.
+  - Not built yet:
+    - the registry-driven canary sweep over every tool, and the audit/log-capture scan;
+    - a tool-fixture arch test and the SDK env-var tripwire test;
+    - a full-conversation test through the real route;
+    - the conversation retention sweep job (the config exists, nothing deletes);
+    - the `last_mode` setup field and provider-id key rotation;
+    - a boot-refusal test for an enabled assistant on the fake provider;
+    - `deploy-env.test.ts` additions, and a `guardFetch` query-string check.
+  - Design gaps are listed in doc 20 §13. They include:
+    - the new `v_assistant_setup_facts` view and `assistant_platform_spend` table;
+    - placeholder plan caps;
+    - the lint re-implemented instead of imported from `compose.ts`.
+- **Next:**
+  1. Finish the "Not built" items above.
+  2. Run the Phase 4 gates: code review, QA, AppSec, and trust-safety on the canary.
+  3. Phase 5 (assistant UX), Phase 6 (eval and red team), Phase 7 (docs).
 
 ## Read first
 1. `CLAUDE.md`: the org protocol.

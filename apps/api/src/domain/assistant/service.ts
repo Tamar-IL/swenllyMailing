@@ -20,7 +20,11 @@ import { windowsAt } from './cost.ts';
 
 export type ServiceConfig = {
   ownerMessageMaxChars: number; turnsPerHour: number; turnDeadlineMs: number; watchdogGraceMs: number; setupFloorMicros: number;
-  model: string; providerProject: string; providerIdKeyId: string;
+  model: string; providerProject: string;
+  /** The CURRENT provider-id key id: what a NEW conversation records. */
+  providerIdKeyId: string;
+  /** Every key id in the configured set: a live conversation keeps its recorded one while it is in here (rotation, doc 20 section 6.6). */
+  providerIdKeyIds?: readonly string[];
 };
 
 const DISPLAY_NAME_CAP = 60;
@@ -34,8 +38,11 @@ export async function activeConversation(tx: Tx, clock: Clock, cfg: ServiceConfi
   const cur = await tx.query<{ id: string; model: string; prompt_version: string; provider_project: string; provider_id_key_id: string }>(
     `SELECT id, model, prompt_version, provider_project, provider_id_key_id FROM assistant_conversations WHERE tenant_id = $1 AND user_id = $2 AND status = 'active' FOR UPDATE`, [t.tenantId, t.userId]);
   const c = cur.rows[0];
-  if (c && c.model === cfg.model && c.prompt_version === PROMPT_VERSION && c.provider_project === cfg.providerProject && c.provider_id_key_id === cfg.providerIdKeyId) return c.id;
+  if (c && c.model === cfg.model && c.prompt_version === PROMPT_VERSION && c.provider_project === cfg.providerProject
+    && (c.provider_id_key_id === cfg.providerIdKeyId || (cfg.providerIdKeyIds ?? []).includes(c.provider_id_key_id))) return c.id;
   // Reasoning items are valid only for the config that made them: any difference archives the conversation (doc 20 section 6.6).
+  // The provider-id key is NOT such a difference: a conversation keeps its recorded key id while the key is still configured, so its
+  // safety_identifier and prompt_cache_key do not change under a rotation; only a key no longer in the set archives it.
   if (c) await tx.query(`UPDATE assistant_conversations SET status = 'archived' WHERE id = $1`, [c.id]);
   const now = clock.now();
   const ins = await tx.query<{ id: string }>(

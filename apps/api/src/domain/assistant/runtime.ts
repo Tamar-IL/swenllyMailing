@@ -20,7 +20,7 @@ export function createAssistantRuntime(o: { config: Config; db: Db; clock: Clock
   return {
     enabled: a.enabled,
     service: { ownerMessageMaxChars: a.ownerMessageMaxChars, turnsPerHour: a.turnsPerHour, turnDeadlineMs: a.turnDeadlineMs, watchdogGraceMs: a.watchdogGraceMs,
-      setupFloorMicros: a.setupFloorMicros, model: a.model, providerProject: a.openai.projectId ?? 'fake', providerIdKeyId: a.providerIdCurrentKeyId ?? 'fake' },
+      setupFloorMicros: a.setupFloorMicros, model: a.model, providerProject: a.openai.projectId ?? 'fake', providerIdKeyId: a.providerIdCurrentKeyId ?? 'fake', providerIdKeyIds: Object.keys(a.providerIdKeys) },
     loop: { db: o.db, clock: o.clock, gateway,
       cfg: { enabled: a.enabled, platformDailyBudgetMicros: a.platformDailyBudgetMicros, maxLlmCalls: 8, cancelPollMs: 1000 },
       env: { clock: o.clock, platformMailDomain: o.config.platformMailDomain, linkAllowlist: o.config.broadcast.linkAllowlist,

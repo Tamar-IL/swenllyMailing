@@ -23,12 +23,13 @@
     - plain Node needs `NODE_USE_ENV_PROXY=1` and the CA bundle.
   - Not built yet:
     - the registry-driven canary sweep over every tool, and the audit/log-capture scan;
-    - a tool-fixture arch test and the SDK env-var tripwire test;
+    - a tool-fixture arch test;
     - a full-conversation test through the real route;
-    - provider-id key rotation;
-    - done since: the conversation retention sweep (0343, job `purge_assistant_conversations`) and `last_mode` (0344, `PATCH /api/setup/mode`).
-    - a boot-refusal test for an enabled assistant on the fake provider;
-    - `deploy-env.test.ts` additions, and a `guardFetch` query-string check.
+  - Built since (branch `claude/nifty-bardeen-98hkdt`):
+    - the conversation retention sweep (0343, job `purge_assistant_conversations`) and `last_mode` (0344, `PATCH /api/setup/mode`);
+    - the SDK env-var tripwire (`test/arch/openaiSdkEnv.test.ts`), the AS-03 hostile-env test, and boot-refusal tests;
+    - `deploy-env` assistant tests; `guardFetch` refuses a query string or fragment;
+    - provider-id key rotation (`domain/assistant/keyring.ts`, boot refuses dropping a key still in use).
   - Design gaps are listed in doc 20 §13. They include:
     - the new `v_assistant_setup_facts` view and `assistant_platform_spend` table;
     - placeholder plan caps;

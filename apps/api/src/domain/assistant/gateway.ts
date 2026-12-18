@@ -58,6 +58,8 @@ export function createGateway(llm: LlmPort, cfg: GatewayConfig) {
   function providerIds(tenantId: string, userId: string, keyId?: string | null): { prompt_cache_key: string; safety_identifier: string } {
     const id = keyId ?? cfg.providerIdCurrentKeyId;
     const key = id ? cfg.providerIdKeys[id] : undefined;
+    // A conversation's recorded key id that the configured (non-empty) set lacks must never quietly fall back to another key: its ids would change.
+    if (key === undefined && keyId && Object.keys(cfg.providerIdKeys).length > 0 && keyId !== 'fake') throw new AssistantError('internal');
     // Without a configured key (the fake provider) the ids are still opaque and per-tenant, from a fixed non-secret key.
     const k = key ?? Buffer.from('fake-provider-id-key-not-a-secret-0000').toString('base64');
     return { safety_identifier: hex(k, `safety:${tenantId}:${userId}`), prompt_cache_key: hex(k, `cache:${tenantId}`) };

@@ -8,6 +8,7 @@
  * worker-only bug from being invisible in a web-only test.
  */
 import { assertKeyringCoversDatabase } from './domain/import/keyring.ts';
+import { assertProviderIdKeysCoverDatabase } from './domain/assistant/keyring.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db/pool.ts';
 import type { Clock } from './lib/clock.ts';
@@ -357,6 +358,8 @@ export function createApp(options: CreateAppOptions): App {
     await ports.outboundMail.preflight?.();
     // QA B-1: a keyring that lost a key id the database still references refuses to start.
     await assertKeyringCoversDatabase(db, config.imports.contactHmac, clock);
+    // The assistant's provider-id keys likewise: dropping one a live conversation records would change that owner's provider ids.
+    if (config.providers.llm === 'openai') await assertProviderIdKeysCoverDatabase(db, config.assistant.providerIdKeys);
   }
 
   return {

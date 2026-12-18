@@ -23,7 +23,7 @@ import { issuedIds, scrubItem } from './egressGuard.ts';
 export type LoopConfig = { enabled: boolean; platformDailyBudgetMicros: number; maxLlmCalls: number; cancelPollMs: number };
 export type LoopDeps = { db: Db; clock: Clock; gateway: Gateway; cfg: LoopConfig; env: ToolEnv; log?: (line: Record<string, string | number | boolean>) => void };
 
-type TurnRow = { status: string; deadline_at: Date; cancel_requested_at: Date | null; cap_daily_microusd: string; cap_monthly_microusd: string; upgrade_available: boolean; user_id: string };
+type TurnRow = { status: string; deadline_at: Date; cancel_requested_at: Date | null; cap_daily_microusd: string; cap_monthly_microusd: string; upgrade_available: boolean; user_id: string; key_id: string };
 
 const nextSeq = `(SELECT COALESCE(max(seq), 0) + 1 FROM assistant_messages WHERE conversation_id = $2)`;
 
@@ -44,7 +44,7 @@ export async function runTurn(deps: LoopDeps, ids: { tenantId: string; conversat
   const A = <T>(fn: (tx: Tx) => Promise<T>) => db.withAssistant(tenantId, conversationId, fn);
 
   const turn = await A(async (tx) => (await tx.query<TurnRow>(
-    `SELECT t.status::text AS status, t.deadline_at, t.cancel_requested_at, t.cap_daily_microusd::text, t.cap_monthly_microusd::text, t.upgrade_available, c.user_id
+    `SELECT t.status::text AS status, t.deadline_at, t.cancel_requested_at, t.cap_daily_microusd::text, t.cap_monthly_microusd::text, t.upgrade_available, c.user_id, c.provider_id_key_id AS key_id
        FROM assistant_turns t JOIN assistant_conversations c ON c.id = t.conversation_id WHERE t.id = $1`, [turnId])).rows[0]);
   if (!turn || turn.status !== 'running') return 'internal';
   const caps = { dailyMicros: Number(turn.cap_daily_microusd), monthlyMicros: Number(turn.cap_monthly_microusd), upgradeAvailable: turn.upgrade_available };
@@ -85,7 +85,7 @@ export async function runTurn(deps: LoopDeps, ids: { tenantId: string; conversat
       const alive = await A(async (tx) => (await tx.query(`UPDATE assistant_turns SET heartbeat_at = $2 WHERE id = $1 AND status = 'running'`, [turnId, clock.now()])).rowCount);
       if (!alive) return 'internal';                                            // reaped under us
       const rows = await A(async (tx) => (await tx.query<MessageRow>(`SELECT seq, role::text AS role, content FROM assistant_messages WHERE conversation_id = $1 ORDER BY seq`, [conversationId])).rows);
-      const params = gateway.build({ tenantId, userId: turn.user_id, input: rebuildInput(rows), tools: ASSISTANT_TOOLS as never });
+      const params = gateway.build({ tenantId, userId: turn.user_id, keyId: turn.key_id, input: rebuildInput(rows), tools: ASSISTANT_TOOLS as never });
 
       let res;
       try {

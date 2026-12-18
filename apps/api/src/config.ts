@@ -995,6 +995,7 @@ function crossFieldChecks(e: Env, raw: NodeJS.ProcessEnv | Record<string, unknow
     } else if (ids !== null && (!e.ASSISTANT_PROVIDER_ID_CURRENT_KEY_ID || !(e.ASSISTANT_PROVIDER_ID_CURRENT_KEY_ID in ids))) {
       problems.push('ASSISTANT_PROVIDER_ID_CURRENT_KEY_ID must name a key present in ASSISTANT_PROVIDER_ID_KEYS');
     }
+    if (ids !== null && 'fake' in ids) problems.push("ASSISTANT_PROVIDER_ID_KEYS must not use the key id 'fake': it is what the scripted provider records, and the boot check ignores it");
     if (ids !== null && e.CONTACT_HMAC_KEYS && Object.values(parseHmacKeys(e.CONTACT_HMAC_KEYS) ?? {}).some((k) => Object.values(ids).includes(k))) {
       problems.push('ASSISTANT_PROVIDER_ID_KEYS must be dedicated keys, never CONTACT_HMAC_KEYS (doc 20 §6.6)');
     }

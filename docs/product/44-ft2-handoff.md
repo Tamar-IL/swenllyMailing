@@ -23,12 +23,11 @@
     - plain Node needs `NODE_USE_ENV_PROXY=1` and the CA bundle.
   - Not built yet:
     - the registry-driven canary sweep over every tool, and the audit/log-capture scan;
-    - a tool-fixture arch test and the SDK env-var tripwire test;
+    - a tool-fixture arch test;
     - a full-conversation test through the real route;
     - the conversation retention sweep job (the config exists, nothing deletes);
-    - the `last_mode` setup field and provider-id key rotation;
-    - a boot-refusal test for an enabled assistant on the fake provider;
-    - `deploy-env.test.ts` additions, and a `guardFetch` query-string check.
+    - the `last_mode` setup field;
+  - Built after that (branch ft2-b-config): the SDK env-var tripwire (`test/arch/openaiSdkEnv.test.ts`) and the AS-03 hostile-env test; boot-refusal tests (fake on a live deployment, `OPENAI_CUSTOM_HEADERS`, `OPENAI_ADMIN_KEY`, key set); `deploy-env` assistant tests; `guardFetch` refuses a query string or fragment; provider-id key rotation (conversations keep their recorded key id, boot refuses a key set that drops one still in use, `domain/assistant/keyring.ts`).
   - Design gaps are listed in doc 20 §13. They include:
     - the new `v_assistant_setup_facts` view and `assistant_platform_spend` table;
     - placeholder plan caps;

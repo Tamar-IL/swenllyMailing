@@ -97,6 +97,43 @@ describe('deploy env examples vs config.ts', () => {
     });
   }
 
+  describe('the assistant (FT-2 Phase 4, doc 20 section 8): ships OFF, and the file cannot be flipped on into a lie', () => {
+    const ASSISTANT_KEYS = schemaKeys.filter((k) => k.startsWith('ASSISTANT_') || k.startsWith('OPENAI_') || k === 'PROVIDER_LLM' || k === 'DATABASE_ASSISTANT_URL' || k === 'DATABASE_ASSISTANT_POOL_MAX');
+    // Fills the placeholders the way an operator would, as the BOOTS test above does.
+    const filled = (env: (typeof DEPLOY_ENVS)[number]): Record<string, string> => {
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(parseEnv(read(deployFileNames(env).app)))) {
+        out[k] = v !== 'replace-me' ? v : k === 'TOKEN_KEK' ? randomBytes(32).toString('base64')
+          : k === 'CONTACT_HMAC_KEYS' ? JSON.stringify({ k1: randomBytes(32).toString('base64') })
+          : (GENERATED_SECRET_KEYS as readonly string[]).includes(k) ? randomBytes(32).toString('hex') : `real-${k.toLowerCase()}`;
+      }
+      for (const k of ['DATABASE_URL', 'DATABASE_SYSTEM_URL', 'DATABASE_SECRETS_URL', 'DATABASE_ASSISTANT_URL']) out[k] = out[k]!.replace(':replace-me@', ':abcdef0123456789abcdef0123456789@').replace(':real-', ':');
+      return out;
+    };
+
+    for (const env of DEPLOY_ENVS) {
+      it(`${env}: every assistant variable config.ts reads is in the file, and the file ships the assistant OFF on the fake provider`, () => {
+        const app = parseEnv(read(deployFileNames(env).app));
+        assert.ok(ASSISTANT_KEYS.length >= 20, 'the filter found the assistant variables');
+        assert.deepEqual(ASSISTANT_KEYS.filter((k) => !(k in app)), []);
+        assert.equal(app['ASSISTANT_ENABLED'], 'false'); assert.equal(app['PROVIDER_LLM'], 'fake'); assert.equal(app['ASSISTANT_PROVIDER_ZDR'], 'false');
+        assert.equal(app['OPENAI_BASE_URL'], 'https://api.openai.com/v1', 'the US project (founder F-G); the key is sent to this host');
+        for (const k of ['OPENAI_CUSTOM_HEADERS', 'OPENAI_ADMIN_KEY']) assert.ok(!(k in app), `${k} must never be in the env file: the SDK reads it and config refuses it`);
+      });
+
+      it(`${env}: turning ASSISTANT_ENABLED on without moving to the openai provider refuses the boot (the fake would answer real owners)`, () => {
+        assert.throws(() => parseConfig({ ...filled(env), ASSISTANT_ENABLED: 'true' }), /PROVIDER_LLM=fake on a live deployment/);
+      });
+
+      it(`${env}: the documented enable path (openai, the project key, a provider-id key set) boots`, () => {
+        const c = parseConfig({
+          ...filled(env), ASSISTANT_ENABLED: 'true', PROVIDER_LLM: 'openai', OPENAI_API_KEY: 'sk-real', OPENAI_PROJECT_ID: 'proj_real',
+          ASSISTANT_PROVIDER_ID_KEYS: JSON.stringify({ k1: randomBytes(32).toString('base64') }), OPERATOR_ALERT_EMAIL: 'ops@swenlly.example' });
+        assert.equal(c.assistant.enabled, true); assert.equal(c.providers.llm, 'openai');
+      });
+    }
+  });
+
   it('staging and production never share a bucket, host or mail domain', () => {
     const [s, p] = DEPLOY_ENVS.map((e) => parseEnv(read(deployFileNames(e).app)));
     const [sc, pc] = DEPLOY_ENVS.map((e) => parseEnv(read(deployFileNames(e).compose)));

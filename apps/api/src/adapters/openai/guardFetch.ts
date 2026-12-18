@@ -2,7 +2,7 @@
  * apps/api/src/adapters/openai/guardFetch.ts — the wire-level interlock (doc 20 section 6.1).
  *
  * Wraps the `fetch` the SDK uses. Whatever the SDK or a future change builds, a request leaves only if it is a POST to
- * `{baseURL}/responses` whose parsed body passes `checkResponsesParams` (notably `store:false`). Anything else is answered
+ * `{baseURL}/responses` whose URL is exactly that (no query string or fragment) and whose parsed body passes `checkResponsesParams` (notably `store:false`). Anything else is answered
  * with a synthetic 400 that the SDK must not retry, marked so the adapter maps it to `blocked_by_interlock`.
  */
 import { checkResponsesParams } from '../../ports/llm.ts';
@@ -19,7 +19,7 @@ export function guardFetch(baseURL: string, inner: typeof fetch): typeof fetch {
   return (async (input: unknown, init?: RequestInit): Promise<Response> => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url;
     if ((init?.method ?? 'GET').toUpperCase() !== 'POST') return refuse('method');
-    if (url.split('?')[0] !== target) return refuse('path');
+    if (url !== target) return refuse('path');   // exactly the path: no query string, no fragment (a `?x=` or `#` could smuggle data past the body check)
     if (typeof init?.body !== 'string') return refuse('body_type');
     let parsed: unknown;
     try { parsed = JSON.parse(init.body); } catch { return refuse('body_json'); }

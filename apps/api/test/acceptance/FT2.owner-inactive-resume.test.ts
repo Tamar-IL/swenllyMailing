@@ -75,6 +75,8 @@ describe('M-A: owner_inactive is resumable, to the remaining recipients only', (
     // Review is open for this pause; the content stays frozen.
     const rv = (await call('GET', `/api/broadcasts/${d['id']}/review`)).body;
     assert.equal(rv['pausedReason'], 'owner_inactive');
+    assert.deepEqual([rv['resumable'], rv['alreadyReceived'], rv['remaining']], [true, 2, 4]);
+    assert.equal((await call('GET', `/api/broadcasts/${d['id']}`)).body['resumable'], true);
     assert.equal((await call('PATCH', `/api/broadcasts/${d['id']}`, { audienceKind: 'all' })).status, 409, 'nothing about a materialised send can be edited');
     assert.equal((await call('PATCH', `/api/broadcasts/${d['id']}`, { subject: 'אחר' })).status, 409);
     const wrong = await call('POST', `/api/broadcasts/${d['id']}/schedule`, { contentDigest: 'f'.repeat(64), immediate: true });

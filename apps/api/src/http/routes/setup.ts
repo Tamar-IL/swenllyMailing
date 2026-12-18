@@ -10,8 +10,10 @@
  */
 import type { DashboardRoute } from '../kernel.ts';
 import { getSetupState, skipStep, unskipStep } from '../../domain/setup/service.ts';
-import { SETUP_STEPS, type SetupStep } from '../../domain/setup/state.ts';
+import { SETUP_STEPS, type SetupState, type SetupStep } from '../../domain/setup/state.ts';
 import { requireOwner } from './ft2Shared.ts';
+
+const withCommit = (ctx: { deps: { config: { imports: { commitEnabled: boolean } } } }, s: SetupState): SetupState => ({ ...s, commitAvailable: ctx.deps.config.imports.commitEnabled });
 
 /**
  * One literal route per step and verb, not `:step`: a step is a closed set, not a tenant row, so there
@@ -23,7 +25,7 @@ const stepRoutes = (step: SetupStep): DashboardRoute[] => [
     review: { none: 'the owner\'s own choice to skip a checklist step; it commits nothing to recipients' },
     handler: async (ctx) => {
       requireOwner(ctx);
-      return { setup: await ctx.tenant((tx) => skipStep(tx, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, step, at: ctx.now })) };
+      return { setup: withCommit(ctx, await ctx.tenant((tx) => skipStep(tx, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, step, at: ctx.now }))) };
     },
   },
   {
@@ -31,7 +33,7 @@ const stepRoutes = (step: SetupStep): DashboardRoute[] => [
     review: { none: 'the owner takes back a skip; it commits nothing to recipients' },
     handler: async (ctx) => {
       requireOwner(ctx);
-      return { setup: await ctx.tenant((tx) => unskipStep(tx, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, step, at: ctx.now })) };
+      return { setup: withCommit(ctx, await ctx.tenant((tx) => unskipStep(tx, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, step, at: ctx.now }))) };
     },
   },
 ];
@@ -39,7 +41,7 @@ const stepRoutes = (step: SetupStep): DashboardRoute[] => [
 export const SETUP_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'GET', url: '/api/setup', auth: 'session',
-    handler: async (ctx) => { requireOwner(ctx); return { setup: await ctx.tenant((tx) => getSetupState(tx, ctx.principal.tenantId, ctx.now)) }; },
+    handler: async (ctx) => { requireOwner(ctx); return { setup: withCommit(ctx, await ctx.tenant((tx) => getSetupState(tx, ctx.principal.tenantId, ctx.now))) }; },
   },
   ...SETUP_STEPS.flatMap(stepRoutes),
 ];

@@ -270,7 +270,7 @@ describe('FT-2 groups, group audiences and review-bound commits', () => {
       const refused = await api<Err>(t, s, 'PATCH', `/api/broadcasts/${d.id}`, { subject: 'נושא אחר' });
       assert.deepEqual([refused.status, refused.body['error']], [409, 'broadcast_locked'], 'the lock makes the draft read-only server side');
       assert.ok(await locked(), 'a refused edit leaves the lock alone');
-      assert.equal((await api<{ subject: string }>(t, s, 'GET', `/api/broadcasts/${d.id}`)).body.subject, d.subject, 'and the text unchanged');
+      assert.equal((await api<{ subject: string }>(t, s, 'GET', `/api/broadcasts/${d.id}`)).body.subject, (d as unknown as { subject: string }).subject, 'and the text unchanged');
       assert.equal((await api(t, s, 'DELETE', `/api/broadcasts/${d.id}/send-lock`)).status, 200);
       assert.equal((await api(t, s, 'PATCH', `/api/broadcasts/${d.id}`, { subject: 'נושא אחר' })).status, 200, 'released: editing works again');
       // A change that reaches the database by another path still drops a lock (trigger), and with it the digest.

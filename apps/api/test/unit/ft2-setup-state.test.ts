@@ -52,10 +52,10 @@ describe('setup state: the four steps, in order', () => {
     assert.equal(status({}, 'groups'), 'not_started');
   });
 
-  it('3 template: done on an owner-saved template; an unsaved assistant one or a draft broadcast is in_progress', () => {
+  it('3 template: done on an owner-saved template; only an unsaved assistant one is in_progress (a draft broadcast is not, P3-m4)', () => {
     assert.equal(status({ templatesDoneCount: 1 }, 'template'), 'done');
     assert.equal(status({ templatesPendingCount: 1 }, 'template'), 'in_progress');
-    assert.equal(status({ draftsCount: 1 }, 'template'), 'in_progress');
+    assert.equal(status({ draftsCount: 1 }, 'template'), 'not_started', 'an ordinary draft is not a template in progress');
     assert.equal(status({}, 'template'), 'not_started');
   });
 

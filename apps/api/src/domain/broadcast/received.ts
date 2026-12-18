@@ -26,5 +26,12 @@ export async function countHandedOver(tx: Tx, tenantId: string, broadcastId: str
   return Number(r.rows[0]!.n);
 }
 
+/** Recipients still to be mailed: materialised and `queued`. */
+export async function countQueued(tx: Tx, tenantId: string, broadcastId: string): Promise<number> {
+  const r = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM broadcast_recipients WHERE tenant_id = $1 AND broadcast_id = $2 AND status = 'queued'`, [tenantId, broadcastId]);
+  return Number(r.rows[0]!.n);
+}
+
 /** From the view's outcome counts (`sent` already includes `delivered`). */
 export const handedOverCount = (o: { sent: number; bounced: number; complained: number }): number => o.sent + o.bounced + o.complained;

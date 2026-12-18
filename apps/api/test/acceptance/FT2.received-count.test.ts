@@ -54,6 +54,11 @@ describe('one definition of "already received"', () => {
     assert.equal(listed.paced.sent, 5);
     assert.equal(await t.db.withTenant(shop.id, (tx) => countHandedOver(tx, shop.id, id)), 5, 'the count the pause email uses');
     assert.equal(detail['outcomes'].sent, 3, 'the per-outcome `sent` keeps its own meaning (sent + delivered)');
+    assert.deepEqual([detail['resumable'], detail['alreadyReceived'], detail['remaining']], [false, 5, 1]);
+    const lrow = (await api<R>(t, s, 'GET', '/api/broadcasts')).body['rows'].find((r: R) => r.id === id);
+    assert.deepEqual([lrow.resumable, lrow.alreadyReceived, lrow.remaining], [false, 5, 1]);
+    const rev = (await api<R>(t, s, 'GET', `/api/broadcasts/${id}/review`)).body;
+    assert.deepEqual([rev['resumable'], rev['alreadyReceived'], rev['remaining']], [false, 5, 1]);
     const cancelled = (await api<R>(t, s, 'POST', `/api/broadcasts/${id}/cancel`)).body;
     assert.equal(cancelled['alreadySent'], 5);
   });

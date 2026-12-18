@@ -21,6 +21,7 @@
  */
 import type { Tx } from '../../db/pool.ts';
 import { handedOverCount } from '../broadcast/received.ts';
+import { isResumablePause } from '../broadcast/audience.ts';
 
 export type BroadcastStatus =
   | 'draft' | 'scheduled' | 'sending' | 'paused' | 'sent' | 'cancelled' | 'failed';
@@ -70,6 +71,12 @@ export type BroadcastSummary = {
   lintStatus: 'unchecked' | 'warn' | 'pass';
   /** Why the send job paused this broadcast, when the owner can clear it by reviewing again (migration 0327). */
   pausedReason: string | null;
+  /** A paused send the owner can re-review and resume (audience reasons, `owner_inactive`). */
+  resumable: boolean;
+  /** People the message already left us for: the ONE definition shared with the pause email (`received.ts`). */
+  alreadyReceived: number;
+  /** Recipients still queued. */
+  remaining: number;
   outcomes: BroadcastOutcomes;
   paced: PacedSend;
 };
@@ -108,6 +115,9 @@ const toSummary = (r: StatsRow): BroadcastSummary => ({
   recipientCount: r.recipient_count,
   lintStatus: r.lint_status as BroadcastSummary['lintStatus'],
   pausedReason: r.paused_reason,
+  resumable: r.status === 'paused' && isResumablePause(r.paused_reason),
+  alreadyReceived: handedOverCount({ sent: n(r.sent), bounced: n(r.bounced), complained: n(r.complained) }),
+  remaining: n(r.queued),
   outcomes: {
     materialized: n(r.materialized), queued: n(r.queued), sent: n(r.sent),
     delivered: n(r.delivered), bounced: n(r.bounced), complained: n(r.complained),

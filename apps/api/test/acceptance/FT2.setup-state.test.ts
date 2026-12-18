@@ -162,7 +162,7 @@ describe('FT-2 setup state', () => {
   });
 
   describe('step 3: template', () => {
-    it('an owner-saved template is done; an unsaved assistant one and a draft broadcast are only in_progress', async () => {
+    it('an owner-saved template is done; an unsaved assistant one is in_progress and a draft broadcast is not', async () => {
       const lone = await createTenant(t.db, 'tpl'); await configureSender(t.db, lone.id); const sl = await signIn(t, lone);
       assert.equal(await status('template', sl), 'not_started');
       await t.db.withTenant(lone.id, (tx) => tx.query(
@@ -172,11 +172,11 @@ describe('FT-2 setup state', () => {
       const st = (await get(sl)).steps[2]!; assert.equal(st.status, 'done'); assert.equal(st.count, 1);
       assert.equal(await status('template', so), 'not_started', 'tenant isolation');
     });
-    it('a draft broadcast alone is in_progress', async () => {
+    it('P3-m4: a draft broadcast alone leaves the template step not_started', async () => {
       const lone = await createTenant(t.db, 'drf'); await configureSender(t.db, lone.id); const sl = await signIn(t, lone);
       const d = await api<{ id: string }>(t, sl, 'POST', '/api/broadcasts', { subject: 's', bodyText: BODY });
       assert.equal(d.status, 200, JSON.stringify(d.body));
-      assert.equal(await status('template', sl), 'in_progress');
+      assert.equal(await status('template', sl), 'not_started');
     });
   });
 
@@ -282,6 +282,15 @@ describe('FT-2 setup state', () => {
   });
 
   describe('fix round: founder F-H, one clock, resume, the address a test went to', () => {
+    it('commitAvailable follows IMPORT_COMMIT_ENABLED on every setup answer; me.tenant.assistantEnabled is false until Phase 4', async () => {
+      const g = await api<Setup & { setup: { commitAvailable: boolean } }>(t, s, 'GET', '/api/setup');
+      assert.equal(g.body.setup.commitAvailable, t.app.config.imports.commitEnabled);
+      const k = await api<{ setup: { commitAvailable: boolean } }>(t, s, 'POST', '/api/setup/test_email/skip');
+      assert.equal(typeof k.body.setup.commitAvailable, 'boolean');
+      await api(t, s, 'POST', '/api/setup/test_email/unskip');
+      const me = await api<{ tenant: { assistantEnabled: boolean } }>(t, s, 'GET', '/api/auth/me');
+      assert.equal(me.body.tenant.assistantEnabled, false);
+    });
     it('F-H: a tenant whose list came ONLY from email sign-ups has step 1 done, with no import batch at all', async () => {
       const lone = await createTenant(t.db, 'signups'); await configureSender(t.db, lone.id); const sl = await signIn(t, lone);
       assert.equal(await status('recipients', sl), 'not_started');

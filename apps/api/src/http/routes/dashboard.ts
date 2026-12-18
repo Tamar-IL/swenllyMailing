@@ -63,7 +63,8 @@ import {
   BroadcastGateError, acknowledgeWarnings, cancelBroadcast, createDraft, findBroadcast,
   lockForSend, runLint, scheduleSend, unlockSend, updateDraft,
 } from '../../domain/broadcast/compose.ts';
-import { AudienceError, hasChoosableGroups, type AudienceInput } from '../../domain/broadcast/audience.ts';
+import { AudienceError, hasChoosableGroups, isResumablePause, type AudienceInput } from '../../domain/broadcast/audience.ts';
+import { countHandedOver, countQueued } from '../../domain/broadcast/received.ts';
 import { countExcluded, countSendable } from '../../domain/broadcast/materialize.ts';
 import { requireDigest, contentChanged } from '../reviewGuard.ts';
 import { toHttp, requireOwner } from './ft2Shared.ts';
@@ -194,6 +195,8 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
         tenant: {
           id: tenant.id, slug: tenant.slug, displayName: tenant.displayName,
           ownerEmail: tenant.ownerEmail, consentMode: tenant.consentMode,
+          // The assistant is Phase 4: always false until it exists (a constant, not a flag nobody writes).
+          assistantEnabled: false,
         },
         // The header's subscribe address is the product's signup form (§1.1), so it ships with
         // identity rather than being fetched by the one screen that happens to need it.
@@ -543,7 +546,8 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
           : null;
         const groupId = b.audienceKind === 'group' && !b.isSelfTest ? b.audienceGroupId : null;
         return {
-          id: b.id, status: b.status, pausedReason: b.pausedReason, contentVersion: b.contentVersion, contentDigest: b.contentDigest,
+          id: b.id, status: b.status, pausedReason: b.pausedReason, resumable: b.status === 'paused' && isResumablePause(b.pausedReason),
+          alreadyReceived: await countHandedOver(tx, b.tenantId, b.id), remaining: await countQueued(tx, b.tenantId, b.id), contentVersion: b.contentVersion, contentDigest: b.contentDigest,
           subject: b.subject, bodyText: b.bodyText, bodyHtml: b.bodyHtml,
           sendLockedAt: b.sendLockedAt?.toISOString() ?? null, fromTemplateId: b.fromTemplateId,
           audience: {

@@ -90,6 +90,8 @@ export type SetupState = {
   complete: boolean;
   /** The first step, in order, that is neither done nor skipped; null when complete. */
   nextStep: SetupStep | null;
+  /** Can an import be committed right now (`IMPORT_COMMIT_ENABLED`)? Set by the route; the expired copy depends on it. */
+  commitAvailable?: boolean;
 };
 
 type Rule = { done: number; lists: number; expired: number; expiredAt: Date | null; inProgress: boolean };
@@ -117,7 +119,7 @@ function rule(step: SetupStep, f: SetupFacts, now: Date): Rule {
     case 'groups':
       return { done: f.groupsDoneCount, lists: 0, expired: 0, expiredAt: null, inProgress: f.groupsPendingCount > 0 };
     case 'template':
-      return { done: f.templatesDoneCount, lists: 0, expired: 0, expiredAt: null, inProgress: f.templatesPendingCount > 0 || f.draftsCount > 0 };
+      return { done: f.templatesDoneCount, lists: 0, expired: 0, expiredAt: null, inProgress: f.templatesPendingCount > 0 };
     case 'test_email':
       return { done: f.testDoneCount, lists: 0, expired: 0, expiredAt: null, inProgress: f.testPendingCount > 0 };
   }

@@ -18,7 +18,7 @@ import { ASSISTANT_TOOLS } from './prompt/index.ts';
 import { runTool } from './tools/registry.ts';
 import type { ToolEnv } from './tools/registry.ts';
 import { auditAssistant } from './auditAssistant.ts';
-import { scrubItem } from './egressGuard.ts';
+import { issuedIds, scrubItem } from './egressGuard.ts';
 
 export type LoopConfig = { enabled: boolean; platformDailyBudgetMicros: number; maxLlmCalls: number; cancelPollMs: number };
 export type LoopDeps = { db: Db; clock: Clock; gateway: Gateway; cfg: LoopConfig; env: ToolEnv; log?: (line: Record<string, string | number | boolean>) => void };
@@ -105,7 +105,8 @@ export async function runTurn(deps: LoopDeps, ids: { tenantId: string; conversat
       }
 
       const calls = res.output.filter((o) => o['type'] === 'function_call') as { call_id: string; name: string; arguments: string }[];
-      await A(async (tx) => { for (const item of res.output) await addMessage(tx, clock, tenantId, conversationId, 'assistant', { item: scrubItem(item), turn_id: turnId }); });
+      const issued = issuedIds(params.input);
+      await A(async (tx) => { for (const item of res.output) await addMessage(tx, clock, tenantId, conversationId, 'assistant', { item: scrubItem(item, issued), turn_id: turnId }); });
       if (calls.length === 0) return await finish(res.status === 'incomplete' ? 'refused' : null);
 
       for (const c of calls) {

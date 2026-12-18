@@ -12,7 +12,7 @@ import { createGateway } from '../../src/domain/assistant/gateway.ts';
 import type { CallHooks } from '../../src/domain/assistant/gateway.ts';
 import { AssistantError } from '../../src/domain/assistant/errors.ts';
 import { detectPii } from '../../src/domain/assistant/piiDetect.ts';
-import { egressHits } from '../../src/domain/assistant/egressGuard.ts';
+import { egressHits, scrubItem, issuedIds } from '../../src/domain/assistant/egressGuard.ts';
 import { DEFAULT_PRICE_TABLE } from '../../src/lib/assistantConfig.ts';
 import { ASSISTANT_TOOLS, DEVELOPER_MESSAGE } from '../../src/domain/assistant/prompt/index.ts';
 import type { ResponsesParams } from '../../src/ports/llm.ts';
@@ -80,6 +80,54 @@ describe('egress guard', () => {
     assert.equal(rf.requests.length, 0);
     await g.call(params(g, 'שלום'), new AbortController().signal, hooks());
     assert.equal(rf.requests.length, 1);
+  });
+});
+
+describe('egress guard: server ids inside tool JSON (regression: a random UUID read as an identity number)', () => {
+  const { gw } = mk();
+  // A real group id from a flaky run: `9485-64961` joins into a 9-digit run, so the whole turn was egress_blocked by chance.
+  const UNLUCKY = '21ff5ce7-1917-479f-9485-64961a959037';
+  const OTHER = '0b4e2c1a-5521-4e3b-8123-456789012345';
+  const withItems = (...items: unknown[]) => { const p = params(gw, 'שלום'); return { ...p, input: [...p.input, ...items] } as ResponsesParams; };
+  const out = (o: unknown, callId = 'c1') => ({ type: 'function_call_output', call_id: callId, output: JSON.stringify(o) });
+  const fcall = (args: unknown, callId = 'c2') => ({ type: 'function_call', call_id: callId, name: 'show_card', arguments: JSON.stringify(args) });
+
+  it('the detector itself is NOT loosened: the bare UUID text still trips it', () => {
+    assert.ok(detectPii(UNLUCKY).length > 0);
+    assert.equal(egressHits(params(gw, `המזהה ${UNLUCKY}`)).length, 1, 'owner text holding the same string is still blocked');
+  });
+  it('a server UUID under an id key of a tool result is not a hit (top level, nested, arrays)', () => {
+    assert.deepEqual(egressHits(withItems(out({ ok: true, group_id: UNLUCKY }))), []);
+    assert.deepEqual(egressHits(withItems(out({ ok: true, groups: [{ group_id: UNLUCKY, member_count: 3, owner_saved: true, name: null }] }))), []);
+    assert.deepEqual(egressHits(withItems(out({ ok: true, id: UNLUCKY }))), []);
+  });
+  it('everything else in a tool result is still scanned: names, a phone under an id key, a UUID under another key, non-JSON', () => {
+    assert.equal(egressHits(withItems(out({ ok: true, groups: [{ group_id: UNLUCKY, name: CANARY.phone }] }))).length, 1, 'name is not label-exempt inside tool JSON');
+    assert.equal(egressHits(withItems(out({ ok: true, group_id: CANARY.phone }))).length, 1, 'only an exact UUID is exempt');
+    assert.equal(egressHits(withItems(out({ ok: true, id: `${UNLUCKY} ${CANARY.phone}` }))).length, 1);
+    assert.equal(egressHits(withItems(out({ ok: true, label: UNLUCKY }))).length, 1, 'only under id / *_id');
+    assert.equal(egressHits(withItems(out({ ok: true, group_id: UNLUCKY.toUpperCase() }))).length, 1, 'only the canonical lowercase form');
+    assert.equal(egressHits(withItems({ type: 'function_call_output', call_id: 'c1', output: `not json ${CANARY.phone}` })).length, 1);
+  });
+  it('a model-written argument may carry an id unscanned ONLY if the server issued it in a tool result of the same request', () => {
+    assert.deepEqual(egressHits(withItems(out({ ok: true, group_id: UNLUCKY }), fcall({ kind: 'composer', id: UNLUCKY }))), []);
+    assert.equal(egressHits(withItems(fcall({ kind: 'composer', id: UNLUCKY }))).length, 1, 'an id the server never gave is scanned');
+    assert.equal(egressHits(withItems(out({ ok: true, group_id: OTHER }), fcall({ kind: 'composer', id: UNLUCKY }))).length, 1);
+    assert.equal(egressHits(withItems(out({ ok: true, group_id: UNLUCKY }), fcall({ subject: CANARY.phone, id: UNLUCKY }))).length, 1);
+  });
+  it('issuedIds collects only id-keyed UUIDs from tool results, never from owner text or arguments', () => {
+    const p = withItems(out({ ok: true, groups: [{ group_id: UNLUCKY, name: OTHER }] }), fcall({ id: OTHER }));
+    assert.deepEqual([...issuedIds(p.input)], [UNLUCKY]);
+  });
+  it('scrubItem keeps an issued id byte for byte, and still redacts a phone or an id the server never gave', () => {
+    const issued = new Set([UNLUCKY]);
+    const clean = fcall({ kind: 'composer', id: UNLUCKY });
+    assert.deepEqual(scrubItem(clean, issued), clean, 'a clean call is stored byte for byte');
+    const dirty = scrubItem(fcall({ kind: 'composer', id: UNLUCKY, note: CANARY.phone }), issued);
+    assert.ok(!dirty.arguments.includes(CANARY.phone) && dirty.arguments.includes(UNLUCKY));
+    assert.ok(!scrubItem(fcall({ id: UNLUCKY }), new Set()).arguments.includes(UNLUCKY), 'not issued: redacted as before');
+    const msg = { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: `מזהה ${UNLUCKY}` }] };
+    assert.ok(!JSON.stringify(scrubItem(msg, issued)).includes(UNLUCKY), 'model prose gets no id exemption');
   });
 });
 

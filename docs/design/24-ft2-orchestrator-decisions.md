@@ -192,3 +192,12 @@ These follow CLAUDE.md §9: consent and safety rules may only get stricter.
   - The setup read's `latestName` is `OwnerAuthoredText`. The Phase 4 assistant tool must label it as such or omit it. Note this in doc 20.
   - **P3-M1:** the "הגדרה ידנית" button also appears on the import screens. Every screen means every screen. Add a test that walks every route.
 - **Docs:** doc 20's Phase 2 row lists 0322–0328, and its 0330 row matches what was built. Doc 21 §8.6 copy matches the build. The DOM fixtures are generated from, or checked against, real API responses.
+
+## Phase 4 prompt layer (`25`): decisions
+- **`show_card` kinds:** ratify `handoff_settings` and `handoff_subscribers`. The tool list is frozen at the doc 25 version, and doc 20 §6 is updated to match.
+- **Tool arguments:** the arguments inferred from §6.5.1 are accepted. The platform engineer validates every write against the assistant role's column grants, so an inferred argument can never reach a column the role cannot write.
+- **Display name in context:** the owner-authored display name is passed as quoted data inside a context message that starts with `CONTEXT`. It is escaped and length-capped, and never interpolated as instructions.
+- **Paste diversion:** when the PII gate diverts a message, the reply is **server-side and app-rendered**. The model is not called for that turn. This makes it deterministic and keeps it out of the eval's drift risk.
+- **Digits in drafts:** keep the prompt rule. `egressGuard` blocks only that turn's tool result. It never poisons the conversation. If needed, the platform engineer makes the block per-turn.
+- **Halachic and content boundaries:** the defaults in doc 25 apply until the founder has a rav-level reviewer confirm or widen them before Phase 6. Added to the founder list.
+- **`PROMPT_VERSION`:** batch prompt edits. Bump it only at a release.

@@ -41,3 +41,16 @@ describe('R21-4: AWS credential keys are redacted and the marker is present', ()
     });
   }
 });
+
+/** AppSec 81 L7: the OpenAI key, in the env spelling and the SDK's, at every depth a client config or a request log reaches. */
+describe('81 L7: OpenAI credentials are redacted, up to three levels down', () => {
+  for (const key of ['OPENAI_API_KEY', 'apiKey'] as const) {
+    it(`${key}: root, nested, doubly and triply nested`, () => {
+      const lines: Record<string, unknown>[] = [];
+      const log = createLogger({ level: 'info', sink: (l) => lines.push(l) });
+      const secret = `sk-SECRET-FOR-${key}`;
+      log.info({ [key]: secret, a: { [key]: secret }, b: { c: { [key]: secret } }, d: { e: { f: { [key]: secret } } } }, 'openai.test');
+      assert.ok(!JSON.stringify(lines[0]).includes(secret), JSON.stringify(lines[0]));
+    });
+  }
+});

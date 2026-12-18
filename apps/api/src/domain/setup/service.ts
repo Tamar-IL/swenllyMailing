@@ -85,7 +85,9 @@ async function readLastMode(tx: Tx, tenantId: string): Promise<SetupMode | null>
 
 /** Adds the mode fields to a derived state. The effective mode is 'manual' whenever the assistant is not effectively enabled (doc 20 section 6.8). */
 export async function withSetupMode(tx: Tx, env: ControlsEnv, tenantId: string, state: SetupState): Promise<SetupState> {
-  const [lastMode, enabled] = await Promise.all([readLastMode(tx, tenantId), assistantEffectivelyEnabled(tx, env, tenantId)]);
+  // Sequential: both run on ONE transaction, which serialises its queries anyway; Promise.all there only hides the order.
+  const lastMode = await readLastMode(tx, tenantId);
+  const enabled = await assistantEffectivelyEnabled(tx, env, tenantId);
   return { ...state, lastMode, mode: effectiveSetupMode(lastMode, enabled) };
 }
 

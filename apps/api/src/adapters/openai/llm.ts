@@ -3,8 +3,9 @@
  *
  * The client is built from explicit options only (the SDK would otherwise read OPENAI_* from the environment; config refuses
  * the two that cannot be overridden). `fetch` is always wrapped by `guardFetch`. Errors are mapped to a closed set here, so
- * provider text never travels further. Retries: the SDK's own (`maxRetries`), each of which re-sends the SAME body that
- * already passed the guard.
+ * provider text never travels further. Retries: the SDK's own (`maxRetries`), each of which would re-send the SAME body that
+ * already passed the guard. DEFAULT 0: each provider call is exactly one cost-ledger row (AppSec 81 M2), so no hidden attempt can
+ * bill unseen; a transient failure ends the turn with a closed code and the owner re-sends.
  */
 import OpenAI, { APIConnectionTimeoutError, APIError, APIUserAbortError, APIConnectionError } from 'openai';
 import { LlmError } from '../../ports/llm.ts';
@@ -19,7 +20,7 @@ export type OpenAiLlmOptions = {
 export function createOpenAiLlm(o: OpenAiLlmOptions): LlmPort {
   const client = new OpenAI({
     apiKey: o.apiKey, baseURL: o.baseURL, organization: o.orgId, project: o.projectId, logLevel: 'off',
-    fetch: guardFetch(o.baseURL, o.fetch ?? fetch), maxRetries: o.maxRetries ?? 2, timeout: o.timeoutMs,
+    fetch: guardFetch(o.baseURL, o.fetch ?? fetch), maxRetries: o.maxRetries ?? 0, timeout: o.timeoutMs,
   });
   return {
     provider: 'openai',

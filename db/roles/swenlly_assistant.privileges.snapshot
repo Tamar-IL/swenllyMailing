@@ -3,7 +3,7 @@ table | assistant_messages | INSERT,SELECT
 table | assistant_platform_spend | INSERT,SELECT
 table | assistant_turn_events | INSERT,SELECT,UPDATE
 table | assistant_turns | INSERT,SELECT,UPDATE
-table | assistant_usage | INSERT,SELECT,UPDATE
+table | assistant_usage | INSERT,SELECT
 table | v_assistant_compose_context | SELECT
 table | v_assistant_setup_facts | SELECT
 table | v_broadcast_stats | SELECT
@@ -51,19 +51,19 @@ column | assistant_turns | status | INSERT,SELECT,UPDATE
 column | assistant_turns | tenant_id | INSERT,SELECT,UPDATE
 column | assistant_turns | tool_calls | INSERT,SELECT,UPDATE
 column | assistant_turns | upgrade_available | INSERT,SELECT,UPDATE
-column | assistant_usage | cache_write_12h_tokens | INSERT,SELECT,UPDATE
-column | assistant_usage | cache_write_30m_tokens | INSERT,SELECT,UPDATE
-column | assistant_usage | cached_tokens | INSERT,SELECT,UPDATE
-column | assistant_usage | cost_micros | INSERT,SELECT,UPDATE
-column | assistant_usage | created_at | INSERT,SELECT,UPDATE
-column | assistant_usage | id | INSERT,SELECT,UPDATE
-column | assistant_usage | input_tokens | INSERT,SELECT,UPDATE
-column | assistant_usage | model | INSERT,SELECT,UPDATE
-column | assistant_usage | outcome | INSERT,SELECT,UPDATE
-column | assistant_usage | output_tokens | INSERT,SELECT,UPDATE
-column | assistant_usage | reasoning_tokens | INSERT,SELECT,UPDATE
-column | assistant_usage | tenant_id | INSERT,SELECT,UPDATE
-column | assistant_usage | turn_id | INSERT,SELECT,UPDATE
+column | assistant_usage | cache_write_12h_tokens | INSERT,SELECT
+column | assistant_usage | cache_write_30m_tokens | INSERT,SELECT
+column | assistant_usage | cached_tokens | INSERT,SELECT
+column | assistant_usage | cost_micros | INSERT,SELECT
+column | assistant_usage | created_at | INSERT,SELECT
+column | assistant_usage | id | INSERT,SELECT
+column | assistant_usage | input_tokens | INSERT,SELECT
+column | assistant_usage | model | INSERT,SELECT
+column | assistant_usage | outcome | INSERT,SELECT
+column | assistant_usage | output_tokens | INSERT,SELECT
+column | assistant_usage | reasoning_tokens | INSERT,SELECT
+column | assistant_usage | tenant_id | INSERT,SELECT
+column | assistant_usage | turn_id | INSERT,SELECT
 column | audit_log | action | INSERT
 column | audit_log | actor_type | INSERT
 column | audit_log | broadcast_id | INSERT

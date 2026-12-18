@@ -170,7 +170,21 @@ describe('gateway order and AI-2 canary against the real adapter', () => {
   });
   it('a provider failure maps to a closed code and the message never surfaces', async () => {
     const { gw } = mk([{ status: 400, body: { error: { message: `bad ${CANARY.email}` } } }]);
-    await assert.rejects(gw.call(params(gw, 'שלום'), new AbortController().signal, hooks()), (e: unknown) => e instanceof AssistantError && e.code === 'refused' && !String(e.message).includes('canary'));
+    await assert.rejects(gw.call(params(gw, 'שלום'), new AbortController().signal, hooks()), (e: unknown) => e instanceof AssistantError && e.code === 'internal' && !String(e.message).includes('canary'));
+  });
+});
+
+describe('81 L3 / 79 m8: providerIds never falls back when real keys are configured', () => {
+  const llm = createOpenAiLlm({ apiKey: 'k', baseURL: BASE, projectId: null, orgId: null, timeoutMs: 5000, fetch: createRecordingFetch() });
+  it('a recorded key id the configured set lacks throws, including the fixed "fake" id', () => {
+    const gw = createGateway(llm, cfg);
+    for (const id of ['k9', 'fake']) assert.throws(() => gw.providerIds('t', 'u', id), (e: unknown) => e instanceof AssistantError && e.code === 'internal');
+    assert.ok(gw.providerIds('t', 'u', 'k1').safety_identifier);
+  });
+  it('no current key id with a non-empty key set throws; an EMPTY set (the scripted provider) still gets opaque ids', () => {
+    assert.throws(() => createGateway(llm, { ...cfg, providerIdCurrentKeyId: null }).providerIds('t', 'u'), AssistantError);
+    const fake = createGateway(llm, { ...cfg, providerIdKeys: {}, providerIdCurrentKeyId: null });
+    assert.match(fake.providerIds('t', 'u').safety_identifier, /^[0-9a-f]{64}$/);
   });
 });
 

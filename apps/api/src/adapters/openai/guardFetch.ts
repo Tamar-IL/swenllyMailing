@@ -25,6 +25,7 @@ export function guardFetch(baseURL: string, inner: typeof fetch): typeof fetch {
     try { parsed = JSON.parse(init.body); } catch { return refuse('body_json'); }
     const bad = checkResponsesParams(parsed);
     if (bad) return refuse(bad);
-    return inner(input as Parameters<typeof fetch>[0], init);
+    // A 3xx would send the guarded body to a URL nobody checked: refuse to follow it (AppSec 81 L1).
+    return inner(input as Parameters<typeof fetch>[0], { ...init, redirect: 'error' });
   }) as typeof fetch;
 }

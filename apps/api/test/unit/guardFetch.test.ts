@@ -21,6 +21,12 @@ describe('guardFetch: the exact URL', () => {
     const rf = createRecordingFetch(); await guardFetch(`${BASE}/`, rf)(`${BASE}/responses`, { method: 'POST', body: BODY });
     assert.equal(rf.requests.length, 1);
   });
+  it('81 L1: the request leaves with redirect:error, so a 3xx can never carry the guarded body to an unchecked URL', async () => {
+    let seen: RequestInit | undefined;
+    const inner = (async (_u: unknown, init?: RequestInit) => { seen = init; return new Response('{}'); }) as typeof fetch;
+    await guardFetch(BASE, inner)(`${BASE}/responses`, { method: 'POST', body: BODY, redirect: 'follow' });
+    assert.equal(seen?.redirect, 'error');
+  });
   for (const [name, url] of [
     ['a query string', `${BASE}/responses?api-version=1`], ['an empty query string', `${BASE}/responses?`], ['a fragment', `${BASE}/responses#x`],
     ['a query and a fragment', `${BASE}/responses?a=b#c`], ['another path', `${BASE}/responses/resp_1`], ['another host', 'https://evil.example/v1/responses'],

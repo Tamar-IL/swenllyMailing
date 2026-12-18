@@ -117,7 +117,7 @@ export function purgeAssistantConversationsHandler(
   deps: { db: Db; logger: Logger; clock: Clock; retentionDays: number },
 ): JobHandler {
   return async () => {
-    const results = await purgeAssistantConversationsAllTenants(deps.db, deps.retentionDays, deps.clock.now());
+    const results = await purgeAssistantConversationsAllTenants(deps.db, deps.retentionDays, deps.clock.now(), (line) => deps.logger.error(line, 'purge.assistant_conversations'));
     const purged = results.reduce((n, r) => n + r.purged, 0);
     deps.logger.info({ tenants: results.length, purged, retentionDays: deps.retentionDays }, 'purge.assistant_conversations');
   };

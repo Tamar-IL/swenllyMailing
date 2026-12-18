@@ -55,6 +55,12 @@ export type TestAppOptions = {
    * downstream of `buildPorts` is the production code path.
    */
   outbound?: 'brevo' | 'ses';
+  /**
+   * FT-2 Phase 4: switch the assistant ON against the scripted fake model (`PROVIDER_LLM=fake`, the offline default). The
+   * `swenlly_assistant` login URL needs the throwaway database's name, which only exists once `createTestDatabase` ran, so it
+   * is filled in here and not in `testEnv`. The fake is `app.ports.llm`; `options.env` still wins over both settings.
+   */
+  assistant?: boolean;
 };
 
 export function testEnv(database: string, extra: Record<string, string> = {}): Record<string, string> {
@@ -100,7 +106,8 @@ export async function createTestApp(options: TestAppOptions): Promise<TestApp> {
   try {
     const clock = options.clock ?? systemClock;
     const scenario = options.scenario ?? baseScenario('default');
-    const config = parseConfig(testEnv(ctx.database, options.env ?? {}));
+    const assistantEnv = options.assistant ? { ASSISTANT_ENABLED: 'true', DATABASE_ASSISTANT_URL: url('swenlly_assistant', ctx.database) } : {};
+    const config = parseConfig(testEnv(ctx.database, { ...assistantEnv, ...(options.env ?? {}) }));
 
     const logs: Record<string, unknown>[] = [];
     const logger = options.captureLogs

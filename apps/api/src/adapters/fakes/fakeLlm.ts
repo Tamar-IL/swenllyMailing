@@ -8,7 +8,7 @@ import type { LlmPort, LlmResult, LlmUsage, ResponsesItem, ResponsesParams } fro
 export type FakeStep =
   | { kind: 'text'; text: string; usage?: Partial<LlmUsage> }
   | { kind: 'tool'; name: string; args: unknown; callId?: string; usage?: Partial<LlmUsage> }
-  | { kind: 'raw'; output: readonly ResponsesItem[]; usage?: Partial<LlmUsage> }
+  | { kind: 'raw'; output: readonly ResponsesItem[]; usage?: Partial<LlmUsage>; status?: LlmResult['status'] }
   | { kind: 'fail'; code: LlmError['code']; retryable?: boolean }
   | { kind: 'hang' };
 
@@ -34,7 +34,7 @@ export function createFakeLlm(script: FakeStep[] = []): FakeLlm {
         });
       }
       if (signal.aborted) throw new LlmError('cancelled');
-      if (step.kind === 'raw') return { output: step.output, usage: usageOf(step.usage), status: 'completed' };
+      if (step.kind === 'raw') return { output: step.output, usage: usageOf(step.usage), status: step.status ?? 'completed' };
       if (step.kind === 'tool') {
         return { status: 'completed', usage: usageOf(step.usage), output: [
           { type: 'function_call', call_id: step.callId ?? `call_fake_${n}`, name: step.name, arguments: JSON.stringify(step.args) },

@@ -202,6 +202,7 @@ const createDraft: ToolDef = {
     const subject = cleanSubject(a.subject); const body: string = a.body;
     if (subject === '') return fail('subject_required'); if (body.trim() === '') return fail('body_required');
     for (const t of [subject, body]) { const c = refuseContacts(t); if (!c.ok) return fail(c.code); }
+    if (a.from_template_id && (await ctx.tx.query(`SELECT 1 FROM templates WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.from_template_id])).rowCount === 0) return fail('not_found');
     const lint = await lintOf(ctx, subject, body);
     const ins = await ctx.tx.query<{ id: string; content_version: number }>(
       `INSERT INTO broadcasts (tenant_id, subject, body_text, from_template_id) VALUES ($1,$2,$3,$4) RETURNING id, content_version`, [ctx.tenantId, subject, body, a.from_template_id]);
@@ -250,6 +251,7 @@ const saveTemplate: ToolDef = {
     const name = a.name.replace(/\s+/g, ' ').trim(); const subject = cleanSubject(a.subject);
     for (const t of [name, subject, a.body as string]) { const c = refuseContacts(t); if (!c.ok) return fail(c.code); }
     const chk = await templateChecks(ctx, name, subject, a.body); if (typeof chk === 'string') return fail(chk as (typeof ERR)[number]);
+    if (a.derived_from_template_id && (await ctx.tx.query(`SELECT 1 FROM templates WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.derived_from_template_id])).rowCount === 0) return fail('not_found');
     const at = ctx.env.clock.now();
     await ctx.tx.query('SAVEPOINT assistant_template');
     try {

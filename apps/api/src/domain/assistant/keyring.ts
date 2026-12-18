@@ -17,6 +17,7 @@ export function missingProviderKeyIds(keys: Readonly<Record<string, string>>, in
   return [...new Set(inUse)].filter((id) => id !== FAKE_PROVIDER_KEY_ID && !(id in keys)).sort();
 }
 
+/** NOTE: one transaction per tenant at boot, so boot cost is O(tenants); acceptable at the current scale, revisit with a single system-role read if tenants reach the thousands. */
 /** Same tenant-by-tenant read as `import/keyring.ts` (the table is tenant-class under FORCED row security; one cross-tenant query would see nothing). */
 export async function providerKeyIdsInUse(db: Db): Promise<string[]> {
   const tenants = await db.withSystem(async (tx) => (await tx.query<{ id: string }>(`SELECT id FROM tenants ORDER BY created_at`)).rows.map((r) => r.id));

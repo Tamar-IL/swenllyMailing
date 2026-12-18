@@ -2,8 +2,12 @@
  * apps/api/src/domain/assistant/loop.ts — one owner turn, run as the assistant principal (doc 20 sections 6.2, 6.11).
  *
  * Rules kept here: NO transaction is open across a model call (every database step is its own short `withAssistant`);
- * every write to the turn row is conditional on `status = 'running'`, so a reaped turn cannot be revived; a 90 s deadline
- * (injected clock for the stored time, a real timer for the in-flight abort); a cancel poller; a bound on model calls.
+ * every write to the turn row is conditional on `status = 'running'`, so a reaped turn cannot be revived; EVERY write to the
+ * history or the events first takes the conversation row lock and then the turn row lock and re-checks `running` in that same
+ * transaction (`guard`), so a cancel, a deadline, a reap or a conversation delete between a model response and its writes stops
+ * the loop cleanly instead of corrupting history (lock order is always conversation, then turn: the reaper and `addMessage` follow it);
+ * a 90 s deadline (injected clock for the stored time, a real timer for the in-flight abort); a poller that carries both the cancel
+ * check and the heartbeat DURING the model call (doc 20 section 6.11); a bound on model calls. `runTurn` never throws.
  */
 import type { Db, Tx } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
@@ -30,19 +34,45 @@ const hasRefusal = (item: Readonly<Record<string, unknown>>): boolean =>
 
 const nextSeq = `(SELECT COALESCE(max(seq), 0) + 1 FROM assistant_messages WHERE conversation_id = $2)`;
 
+/**
+ * Appends one history row. `seq` is `max + 1`, so the allocation is serialised by the conversation row lock taken here (a no-op
+ * when the caller already holds it): the loop, the reaper and the owner's POST all go through this, and none can collide on
+ * `UNIQUE (conversation_id, seq)`.
+ */
 export async function addMessage(tx: Tx, clock: Clock, tenantId: string, conversationId: string, role: MessageRow['role'], content: unknown): Promise<void> {
+  await tx.query(`SELECT 1 FROM assistant_conversations WHERE id = $1 FOR UPDATE`, [conversationId]);
   await tx.query(`INSERT INTO assistant_messages (tenant_id, conversation_id, seq, role, content, created_at) VALUES ($1,$2,${nextSeq},$3::assistant_message_role,$4::jsonb,$5)`,
     [tenantId, conversationId, role, JSON.stringify(content), clock.now()]);
 }
 
-async function addEvent(tx: Tx, clock: Clock, tenantId: string, turnId: string, e: { kind: 'effect' | 'card' | 'error'; effect?: string; refId?: string | null; cardKind?: string; code?: AssistantErrorCode }): Promise<void> {
+export async function addEvent(tx: Tx, clock: Clock, tenantId: string, turnId: string, e: { kind: 'effect' | 'card' | 'error'; effect?: string; refId?: string | null; cardKind?: string; code?: AssistantErrorCode }): Promise<void> {
   await tx.query(
     `INSERT INTO assistant_turn_events (tenant_id, turn_id, seq, kind, effect, ref_id, card_kind, code, at)
      VALUES ($1,$2,(SELECT COALESCE(max(seq),0)+1 FROM assistant_turn_events WHERE turn_id = $2),$3::assistant_event_kind,$4::assistant_effect,$5,$6,$7::assistant_error_code,$8)`,
     [tenantId, turnId, e.kind, e.effect ?? null, e.refId ?? null, e.cardKind ?? null, e.code ?? null, clock.now()]);
 }
 
+/** The tool runs inside a savepoint: a throw, or a result that did not pass (`keep` false: its allow-list rejected it), undoes its writes. */
+export async function runInSavepoint<T>(tx: Tx, fn: () => Promise<T>, keep: (x: T) => boolean): Promise<T> {
+  await tx.query('SAVEPOINT tool_call');
+  try {
+    const x = await fn();
+    if (!keep(x)) await tx.query('ROLLBACK TO SAVEPOINT tool_call');
+    await tx.query('RELEASE SAVEPOINT tool_call'); return x;
+  }
+  catch (e) { await tx.query('ROLLBACK TO SAVEPOINT tool_call'); throw e; }
+}
+
+type Why = 'deadline' | 'cancelled' | 'lost';
+type Guard = 'ok' | 'cancelled' | 'deadline' | 'gone';
+
+/** Never throws: a failure anywhere in the loop is `internal`, and the turn is finished as such when the database allows. */
 export async function runTurn(deps: LoopDeps, ids: { tenantId: string; conversationId: string; turnId: string }): Promise<AssistantErrorCode | 'completed'> {
+  try { return await runTurnUnsafe(deps, ids); }
+  catch (err) { deps.log?.({ event: 'assistant.turn_crashed', err: err instanceof Error ? err.name : 'error' }); return 'internal'; }
+}
+
+async function runTurnUnsafe(deps: LoopDeps, ids: { tenantId: string; conversationId: string; turnId: string }): Promise<AssistantErrorCode | 'completed'> {
   const { db, clock, gateway, cfg } = deps; const { tenantId, conversationId, turnId } = ids;
   const A = <T>(fn: (tx: Tx) => Promise<T>) => db.withAssistant(tenantId, conversationId, fn);
 
@@ -53,20 +83,36 @@ export async function runTurn(deps: LoopDeps, ids: { tenantId: string; conversat
   const caps = { dailyMicros: Number(turn.cap_daily_microusd), monthlyMicros: Number(turn.cap_monthly_microusd), upgradeAvailable: turn.upgrade_available };
 
   const ctl = new AbortController();
-  let why: 'deadline' | 'cancelled' | null = null;
-  const abort = (w: 'deadline' | 'cancelled') => { if (!why) { why = w; ctl.abort(); } };
+  let whyNow: Why | null = null;
+  const why = (): Why | null => whyNow;
+  const abort = (w: Why) => { if (!whyNow) { whyNow = w; ctl.abort(); } };
   const remaining = Math.max(0, turn.deadline_at.getTime() - clock.now().getTime());
   const timer = setTimeout(() => abort('deadline'), remaining);
+  // The poller is also the heartbeat: it runs for the whole turn, so a legitimate 30-90 s model call keeps `heartbeat_at` fresh and
+  // the watchdog never reaps a live turn, while a dead process (no poller) is still reaped after the grace (doc 20 section 6.11).
   const poller = setInterval(() => {
-    A((tx) => tx.query<{ c: Date | null }>(`SELECT cancel_requested_at AS c FROM assistant_turns WHERE id = $1`, [turnId]))
-      .then((r) => { if (r.rows[0]?.c) abort('cancelled'); }).catch(() => undefined);
+    A((tx) => tx.query<{ c: Date | null }>(`UPDATE assistant_turns SET heartbeat_at = $2 WHERE id = $1 AND status = 'running' RETURNING cancel_requested_at AS c`, [turnId, clock.now()]))
+      .then((r) => { if (!r.rows[0]) abort('lost'); else if (r.rows[0].c) abort('cancelled'); }).catch(() => undefined);
   }, cfg.cancelPollMs);
   poller.unref?.(); timer.unref?.();
   if (turn.cancel_requested_at) abort('cancelled');
 
+  /** Conversation lock, then turn lock, then the checks, all in the caller's transaction. A write that follows is atomic with them. */
+  const guard = async (tx: Tx): Promise<Guard> => {
+    const c = await tx.query(`SELECT 1 FROM assistant_conversations WHERE id = $1 FOR UPDATE`, [conversationId]);
+    if (c.rowCount === 0) return 'gone';
+    const t = await tx.query<{ c: Date | null }>(`SELECT cancel_requested_at AS c FROM assistant_turns WHERE id = $1 AND status = 'running' FOR UPDATE`, [turnId]);
+    if (!t.rows[0]) return 'gone';
+    if (t.rows[0].c || why() === 'cancelled') return 'cancelled';
+    if (why() === 'deadline' || clock.now().getTime() >= turn.deadline_at.getTime()) return 'deadline';
+    return 'ok';
+  };
+
   const finish = async (code: AssistantErrorCode | null): Promise<AssistantErrorCode | 'completed'> => {
     const status = code === null ? 'completed' : code === 'cancelled' ? 'cancelled' : 'failed';
     await A(async (tx) => {
+      const lock = await tx.query(`SELECT 1 FROM assistant_conversations WHERE id = $1 FOR UPDATE`, [conversationId]);
+      if (lock.rowCount === 0) return;                                         // the conversation was deleted: nothing left to write to
       const up = await tx.query(`UPDATE assistant_turns SET status = $2::assistant_turn_status, finished_at = $3, outcome_code = $4::assistant_error_code
                                    WHERE id = $1 AND status = 'running'`, [turnId, status, clock.now(), code]);
       if (up.rowCount === 0) return;                                           // reaped or already finished: write nothing more
@@ -79,11 +125,14 @@ export async function runTurn(deps: LoopDeps, ids: { tenantId: string; conversat
     });
     return code ?? 'completed';
   };
+  /** A guard that did not say `ok`: end the turn for the reason it names, or stop silently when the turn or conversation is gone. */
+  const stopped = (g: Exclude<Guard, 'ok'>): Promise<AssistantErrorCode | 'completed'> => (g === 'gone' ? Promise.resolve('internal') : finish(g));
 
   try {
     let rejected = 0;
     for (let call = 0; call < cfg.maxLlmCalls; call++) {
-      if (why) return await finish(why);
+      const w = why(); if (w === 'lost') return 'internal';
+      if (w) return await finish(w);
       if (clock.now().getTime() >= turn.deadline_at.getTime()) return await finish('deadline');
       const alive = await A(async (tx) => (await tx.query(`UPDATE assistant_turns SET heartbeat_at = $2 WHERE id = $1 AND status = 'running'`, [turnId, clock.now()])).rowCount);
       if (!alive) return 'internal';                                            // reaped under us
@@ -95,14 +144,16 @@ export async function runTurn(deps: LoopDeps, ids: { tenantId: string; conversat
         res = await gateway.call(params, ctl.signal, {
           controls: () => A((tx) => checkControls(tx, { enabled: cfg.enabled }, tenantId)),
           costCheck: () => A((tx) => checkCostCaps(tx, clock, tenantId, caps, cfg.platformDailyBudgetMicros)),
+          // The ledger row is written even when the turn went terminal during the call: the money was spent.
           record: (r) => A(async (tx) => {
             await recordUsage(tx, clock, { tenantId, turnId, model: r.model, usage: r.usage, costMicros: r.costMicros, outcome: r.outcome });
-            await tx.query(`UPDATE assistant_turns SET llm_calls = llm_calls + 1 WHERE id = $1`, [turnId]);
+            await tx.query(`UPDATE assistant_turns SET llm_calls = llm_calls + 1 WHERE id = $1 AND status = 'running'`, [turnId]);
           }),
-          onBlocked: (w, detail) => A((tx) => auditAssistant(tx, clock.now(), { tenantId, action: `assistant.${w}_blocked`, decision: 'denied', subjectType: 'assistant_turn', subjectId: turnId, detail: { reason: detail.slice(0, 200) } })),
+          onBlocked: (b, detail) => A((tx) => auditAssistant(tx, clock.now(), { tenantId, action: `assistant.${b}_blocked`, decision: 'denied', subjectType: 'assistant_turn', subjectId: turnId, detail: { reason: detail.slice(0, 200) } })),
         });
       } catch (err) {
-        const code: AssistantErrorCode = why ?? (err instanceof AssistantError ? err.code : 'internal');
+        if (why() === 'lost') return 'internal';
+        const code: AssistantErrorCode = why() as AssistantErrorCode | null ?? (err instanceof AssistantError ? err.code : 'internal');
         deps.log?.({ event: 'assistant.call_failed', code });
         return await finish(code);
       }
@@ -112,32 +163,45 @@ export async function runTurn(deps: LoopDeps, ids: { tenantId: string; conversat
       if (res.status === 'incomplete' || res.output.some(hasRefusal)) return await finish('refused');
       const calls = res.output.filter((o) => o['type'] === 'function_call') as { call_id: string; name: string; arguments: string }[];
       const issued = issuedIds(params.input);
-      await A(async (tx) => { for (const item of res.output) await addMessage(tx, clock, tenantId, conversationId, 'assistant', { item: scrubItem(item, issued), turn_id: turnId }); });
+      const output = res.output;
+      const wrote = await A(async (tx) => {
+        const g = await guard(tx); if (g !== 'ok') return g;
+        for (const item of output) await addMessage(tx, clock, tenantId, conversationId, 'assistant', { item: scrubItem(item, issued), turn_id: turnId });
+        return g;
+      });
+      if (wrote !== 'ok') return await stopped(wrote);
       if (calls.length === 0) return await finish(null);
 
       for (const c of calls) {
-        let output: string; let cards: { kind: string; id: string | null }[] = []; let effects: { effect: string; refId: string }[] = [];
-        let ranOk = true;
-        try {
-          const r = await A(async (tx) => {
-            await tx.query('SAVEPOINT tool_call');
-            try { const x = await runTool({ tx, tenantId, env: deps.env }, c.name, c.arguments); await tx.query('RELEASE SAVEPOINT tool_call'); return x; }
-            catch (e) { await tx.query('ROLLBACK TO SAVEPOINT tool_call'); throw e; }
-          });
-          if (r.ok) { output = JSON.stringify(r.outcome.llm); cards = r.outcome.cards ?? []; effects = r.outcome.effects ?? []; rejected = 0; }
-          else { output = JSON.stringify({ ok: false, error: r.code }); ranOk = false; if (r.code === 'result_rejected') rejected++; }
-        } catch { output = JSON.stringify({ ok: false, error: 'internal' }); ranOk = false; }
-        await A(async (tx) => {
+        // One transaction: the guard (so a cancel or deadline stops us BEFORE the tool runs), the tool's own effects, its
+        // tool_result and its events. A crash can no longer leave an effect with no recorded result (79 m3).
+        const step = await A(async (tx) => {
+          const g = await guard(tx); if (g !== 'ok') return { g };
+          let output: string; let cards: { kind: string; id: string | null }[] = []; let effects: { effect: string; refId: string }[] = [];
+          let verdict: 'ok' | 'rejected' | 'other' = 'other';
+          try {
+            const r = await runInSavepoint(tx, () => runTool({ tx, tenantId, env: deps.env }, c.name, c.arguments), (x) => x.ok);
+            if (r.ok) { output = JSON.stringify(r.outcome.llm); cards = r.outcome.cards ?? []; effects = r.outcome.effects ?? []; verdict = 'ok'; }
+            else { output = JSON.stringify({ ok: false, error: r.code }); if (r.code === 'result_rejected') verdict = 'rejected'; }
+          } catch { output = JSON.stringify({ ok: false, error: 'internal' }); }
           await addMessage(tx, clock, tenantId, conversationId, 'tool_result', { call_id: c.call_id, output });
           for (const e of effects) await addEvent(tx, clock, tenantId, turnId, { kind: 'effect', effect: e.effect, refId: e.refId });
           for (const k of cards) { await addEvent(tx, clock, tenantId, turnId, { kind: 'card', cardKind: k.kind, refId: k.id });
             await addMessage(tx, clock, tenantId, conversationId, 'card', { kind: k.kind, id: k.id }); }
           await tx.query(`UPDATE assistant_turns SET tool_calls = tool_calls + 1 WHERE id = $1`, [turnId]);
+          return { g, verdict };
         });
-        void ranOk;
+        if (step.g !== 'ok') return await stopped(step.g);
+        rejected = step.verdict === 'ok' ? 0 : step.verdict === 'rejected' ? rejected + 1 : rejected;
         if (rejected >= 3) return await finish('result_rejected');
       }
     }
-    return await finish('context_too_long');                                    // too many model calls in one turn: stop, say so
+    // Too many model calls in one turn: the model went in circles. `internal` is the honest closed code (the owner is told to retry or
+    // use the manual path); `context_too_long` would blame the owner's message. A new owner-visible code needs UX copy: deferred.
+    deps.log?.({ event: 'assistant.max_llm_calls', calls: cfg.maxLlmCalls });
+    return await finish('internal');
+  } catch (err) {
+    deps.log?.({ event: 'assistant.loop_failed', err: err instanceof Error ? err.name : 'error' });
+    try { return await finish('internal'); } catch { return 'internal'; }       // the turn is reaped later if even this write fails
   } finally { clearTimeout(timer); clearInterval(poller); }
 }

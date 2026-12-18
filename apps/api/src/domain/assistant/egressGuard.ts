@@ -11,7 +11,10 @@ import type { PiiKind, PiiSpan } from './piiDetect.ts';
 import type { ResponsesParams } from '../../ports/llm.ts';
 
 const SKIP_KEYS = new Set(['encrypted_content', 'id', 'call_id', 'prompt_cache_key', 'safety_identifier']);
-/** Item keys that hold the model identifier / role / type labels: short closed strings, no free text. */
+/**
+ * Item keys that hold the model identifier / role / type labels: short closed strings, no free text. `name` is safe to skip because a
+ * model-written `function_call.name` is redacted by `scrubItem` before persistence, so a replayed name never carries contact data.
+ */
 const LABEL_KEYS = new Set(['type', 'role', 'model', 'status', 'name', 'effort', 'tool_choice', 'format']);
 /** A label is exempt only if it has the shape of an identifier (starts with a letter, no spaces or `@`, `%`, digits-first): a phone, or a spelled-out address, is not one. */
 const LABEL_SHAPE = /^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/;

@@ -20,7 +20,7 @@ import { parseTenantSettings } from '../../tenant/settings.ts';
 import { deriveSetupState, isSetupStep, toAssistantSetup } from '../../setup/state.ts';
 import type { SetupFacts } from '../../setup/state.ts';
 import { restore, refuseContacts, tokenise } from '../piiTokens.ts';
-import { SHOW_CARD_KINDS, SEND_TEST_SOURCES, TOOL_NAMES, TOOL_TIERS } from '../prompt/index.ts';
+import { SHOW_CARD_KINDS, SEND_TEST_SOURCES, TOOL_NAMES } from '../prompt/index.ts';
 import type { ToolName } from '../prompt/index.ts';
 import type { Clock } from '../../../lib/clock.ts';
 
@@ -369,4 +369,3 @@ export async function runTool(ctx: ToolCtx, name: string, rawArgs: string): Prom
   if (!checked.success) return { ok: false, code: 'result_rejected' };
   return { ok: true, outcome: { ...outcome, llm: checked.data } };
 }
-void TOOL_TIERS;

@@ -631,7 +631,9 @@ CREATE POLICY assistant_select ON setup_step_skips AS PERMISSIVE FOR SELECT TO s
   USING (tenant_id = app_current_tenant());
 
 -- The assistant's own tables. History is insert-only: no UPDATE on messages (and a trigger refuses it for every role).
-GRANT SELECT, INSERT, UPDATE ON assistant_conversations, assistant_turns, assistant_turn_events, assistant_usage TO swenlly_assistant;
+GRANT SELECT, INSERT, UPDATE ON assistant_conversations, assistant_turns, assistant_turn_events TO swenlly_assistant;
+-- The cost ledger is insert-only for the assistant too (AppSec 81 L6): a compromised loop cannot rewrite or erase what it spent.
+GRANT SELECT, INSERT         ON assistant_usage TO swenlly_assistant;
 GRANT SELECT, INSERT         ON assistant_messages TO swenlly_assistant;
 DO $assistant$
 DECLARE t text;

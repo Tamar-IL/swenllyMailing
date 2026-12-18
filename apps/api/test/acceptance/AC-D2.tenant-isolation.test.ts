@@ -37,17 +37,13 @@ import { listQuarantine } from '../../src/domain/dashboard/inbound.ts';
 type Fixtures = Record<ResourceKind, string>;
 
 async function seedResources(
-  t: TestApp, tenant: TestTenant,
+  t: TestApp, tenant: TestTenant, ownerUserId: string,
 ): Promise<Omit<Fixtures, 'quarantine' | 'quarantine_dismiss'>> {
   const storageAccountId = await t.db.withSystem(async (tx) => (await tx.query<{ id: string }>(
     `INSERT INTO storage_accounts (provider, kind, display_name, credential_ref, root_folder_id)
      VALUES ('gdrive','private_share','central','GOOGLE_OAUTH_REFRESH_TOKEN','root')
      ON CONFLICT (provider, credential_ref) DO UPDATE SET display_name = excluded.display_name
      RETURNING id`)).rows[0]!.id);
-
-  const assistantUserId = await t.db.withSystem(async (tx) => (await tx.query<{ id: string }>(
-    `INSERT INTO users (email, password_hash, display_name) VALUES ($1,'argon2id$fake','assistant fixture') RETURNING id`,
-    [`conv-owner@${tenant.slug}.example`])).rows[0]!.id);
 
   return t.db.withTenant(tenant.id, async (tx) => {
     const email = `reader@${tenant.slug}.example`;
@@ -119,9 +115,10 @@ async function seedResources(
        VALUES ($1,'neutral',NULL, now(), now()) RETURNING id`, [tenant.id]);
 
     // FT-2 Phase 4: a conversation and a finished turn, so the assistant routes have a real row of B's to be denied.
+    // The conversation belongs to the tenant's own owner: the poll and cancel are scoped to the turn's user (AppSec 81 L4), so "the caller's own id" must be theirs.
     const conv = await tx.query<{ id: string }>(
       `INSERT INTO assistant_conversations (tenant_id, user_id, model, prompt_version, provider_project, provider_id_key_id, status, created_at, last_active_at)
-       VALUES ($1,$2,'m','ft2-1','p','k','archived', now(), now()) RETURNING id`, [tenant.id, assistantUserId]);
+       VALUES ($1,$2,'m','ft2-1','p','k','archived', now(), now()) RETURNING id`, [tenant.id, ownerUserId]);
     const trn = await tx.query<{ id: string }>(
       `INSERT INTO assistant_turns (tenant_id, conversation_id, status, started_at, deadline_at, heartbeat_at, finished_at, cap_daily_microusd, cap_monthly_microusd, upgrade_available)
        VALUES ($1,$2,'completed', now(), now(), now(), now(), 1, 1, false) RETURNING id`, [tenant.id, conv.rows[0]!.id]);
@@ -195,21 +192,22 @@ describe('AC-D2: a customer sees only their own tenant', () => {
     t = await createTestApp({ label: 'acd2' });
     shop = await createTenant(t.db, 'shop');
     yeshiva = await createTenant(t.db, 'yeshiva');
+    // Sign in first: the assistant fixture's conversation belongs to each tenant's owner (the poll is scoped to the turn's user).
+    shopSession = await signIn(t, shop);
+    // A second owner exists on the other tenant; its rows must stay invisible to shop.
+    const yeshivaSession = await signIn(t, yeshiva);
     shopRows = {
-      ...await seedResources(t, shop),
+      ...await seedResources(t, shop, shopSession.userId),
       quarantine: await seedQuarantine(t, shop, 'release'),
       quarantine_dismiss: await seedQuarantine(t, shop, 'dismiss'),
     };
     yeshivaRows = {
-      ...await seedResources(t, yeshiva),
+      ...await seedResources(t, yeshiva, yeshivaSession.userId),
       quarantine: await seedQuarantine(t, yeshiva, 'release'),
       quarantine_dismiss: await seedQuarantine(t, yeshiva, 'dismiss'),
     };
     // A template save lints with the real footer, so the sender identity must exist (as for any owner).
     await configureSender(t.db, shop.id); await configureSender(t.db, yeshiva.id);
-    shopSession = await signIn(t, shop);
-    // A second owner exists on the other tenant; its rows must stay invisible to shop.
-    await signIn(t, yeshiva);
   });
   after(async () => { await t?.drop(); });
 

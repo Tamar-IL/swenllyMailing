@@ -43,9 +43,13 @@ const mapFailure = (e: LlmError): AssistantErrorCode => {
     case 'provider_unavailable': return 'provider_unavailable';
     case 'blocked_by_interlock': return 'internal';
     case 'auth': return 'internal';
-    default: return 'refused';
+    default: return 'internal';                    // bad_request: our own request was refused, not the model's refusal; "refused" would tell the owner otherwise
   }
 };
+
+/** Failures after which the provider may already have generated (and billed) output: these are ledgered pessimistically. */
+const MAY_HAVE_BILLED = (err: unknown): boolean =>
+  !(err instanceof LlmError) || err.code === 'timeout' || err.code === 'cancelled' || err.code === 'provider_unavailable';   // not 429, 401/403, 4xx or the interlock: those never generate
 
 const hex = (key: string, msg: string): string => createHmac('sha256', Buffer.from(key, 'base64')).update(msg).digest('hex');
 
@@ -58,9 +62,10 @@ export function createGateway(llm: LlmPort, cfg: GatewayConfig) {
   function providerIds(tenantId: string, userId: string, keyId?: string | null): { prompt_cache_key: string; safety_identifier: string } {
     const id = keyId ?? cfg.providerIdCurrentKeyId;
     const key = id ? cfg.providerIdKeys[id] : undefined;
-    // A conversation's recorded key id that the configured (non-empty) set lacks must never quietly fall back to another key: its ids would change.
-    if (key === undefined && keyId && Object.keys(cfg.providerIdKeys).length > 0 && keyId !== 'fake') throw new AssistantError('internal');
-    // Without a configured key (the fake provider) the ids are still opaque and per-tenant, from a fixed non-secret key.
+    // With real keys configured, an id that resolves to none (a recorded id the set lacks, or no current id) must never fall back to
+    // another key or to the public fixed one: the ids would change, or be guessable (AppSec 81 L3).
+    if (key === undefined && Object.keys(cfg.providerIdKeys).length > 0) throw new AssistantError('internal');
+    // Without any configured key (the fake provider) the ids are still opaque and per-tenant, from a fixed non-secret key.
     const k = key ?? Buffer.from('fake-provider-id-key-not-a-secret-0000').toString('base64');
     return { safety_identifier: hex(k, `safety:${tenantId}:${userId}`), prompt_cache_key: hex(k, `cache:${tenantId}`) };
   }
@@ -84,17 +89,25 @@ export function createGateway(llm: LlmPort, cfg: GatewayConfig) {
     }
     const bad = checkResponsesParams(params);
     if (bad) { await hooks.onBlocked?.('interlock', bad); throw new AssistantError('internal'); }
+    // Cancelled or past the deadline before a byte is sent: nothing was billed, so nothing is ledgered.
+    if (signal.aborted) throw new AssistantError('cancelled');
+    // All input uncached, output at the cap: what a call that gave us no usage block may have cost (doc 20 section 6.6 step 6).
+    const pessimistic: LlmUsage = { inputTokens: Math.ceil(JSON.stringify(params).length / 2), cachedTokens: 0, cacheWrite30mTokens: 0, cacheWrite12hTokens: 0, outputTokens: cfg.maxOutputTokens, reasoningTokens: 0 };
     let res: LlmResult;
     try { res = await llm.respond(params, { signal }); }
     catch (err) {
       const code = err instanceof LlmError ? mapFailure(err) : 'internal';
+      // A failed, aborted or timed-out call may still have been generated and billed: ledger it pessimistically, with the error code as
+      // the outcome, so the caps see it (AppSec 81 M2). One attempt is one row: the adapter does not retry (`maxRetries: 0`).
+      if (MAY_HAVE_BILLED(err)) {
+        try { await hooks.record({ usage: pessimistic, costMicros: costMicros(price, pessimistic), outcome: code, model: cfg.model }); }
+        catch { throw new AssistantError('internal'); }
+      }
       throw new AssistantError(code);
     }
-    // A missing usage block is costed pessimistically: all input uncached, output at the cap (doc 20 section 6.6 step 6).
+    // A missing usage block is costed pessimistically.
     const missing = res.usage.inputTokens === 0 && res.usage.outputTokens === 0;
-    const usage: LlmUsage = missing
-      ? { inputTokens: Math.ceil(JSON.stringify(params).length / 2), cachedTokens: 0, cacheWrite30mTokens: 0, cacheWrite12hTokens: 0, outputTokens: cfg.maxOutputTokens, reasoningTokens: 0 }
-      : res.usage;
+    const usage: LlmUsage = missing ? pessimistic : res.usage;
     const cost = costMicros(price, usage);
     await hooks.record({ usage, costMicros: cost, outcome: 'ok', model: cfg.model });
     return res;

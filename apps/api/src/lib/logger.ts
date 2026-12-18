@@ -40,7 +40,7 @@ const REDACTED_FIELDS = [
   'email', 'from', 'fromAddress', 'to', 'recipient', 'recipientEmail', 'address', 'sender',
   'ownerEmail', 'requesterEmail', 'subject', 'body', 'textBody', 'strippedText', 'rawBody',
   'raw', 'authRaw', 'password', 'token', 'confirmToken', 'unsubscribeToken', 'signature',
-  'apiKey', 'secret',
+  'apiKey', 'secret', 'OPENAI_API_KEY', 'openaiApiKey',
   // R18-5 / H5: OAuth credentials. Neither the Drive connect path nor the adapters log these today;
   // the entry is the guard for the day one does.
   'accessToken', 'refreshToken', 'access_token', 'refresh_token', 'id_token',
@@ -56,6 +56,7 @@ const redactPaths = [
   ...REDACTED_FIELDS,
   ...REDACTED_FIELDS.map((f) => `*.${f}`),
   ...REDACTED_FIELDS.map((f) => `*.*.${f}`),
+  ...REDACTED_FIELDS.map((f) => `*.*.*.${f}`),
   'req.headers.authorization',
   'req.headers.cookie',
 ];

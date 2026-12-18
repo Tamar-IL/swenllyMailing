@@ -58,6 +58,10 @@ describe('FT-2 assistant: a full conversation through the real routes', () => {
   };
   /** The last `n` tool results the model was shown (the history is replayed whole, so earlier turns' results come first). */
   const toolOutputs = (n: number): Record<string, any>[] => fake.requests.at(-1)!.input.filter((i) => i['type'] === 'function_call_output').slice(-n).map((i) => JSON.parse(String(i['output'])));
+  const settle2 = async (sess: Session, turnId: string): Promise<void> => {
+    for (let i = 0; i < 200; i++) { const r = await api<TurnView>(t, sess, 'GET', `/api/assistant/turns/${turnId}`); if (r.body.status !== 'running') return; await sleep(15); }
+    throw new Error('still running');
+  };
   const convo = async (): Promise<Convo> => (await api<Convo>(t, s, 'GET', '/api/assistant/conversation')).body;
   /** Fixtures and read-backs as the superuser: the system role holds no grant on tenant tables, by design. */
   const q = async <R extends Record<string, unknown>>(sql: string, args: unknown[] = []): Promise<R[]> => (await su.query(sql, args)).rows as R[];
@@ -141,6 +145,14 @@ describe('FT-2 assistant: a full conversation through the real routes', () => {
     const jobs = await jobsAfter(t, since);
     assert.deepEqual(jobs.map((j) => j.kind), ['send_owner_test']);
     await assertNeverCommitted(since);
+    // QA 80 B-1: the queued test must actually be DELIVERED, once, to the owner's own address and to nobody else.
+    const mailsBefore = t.outbound.sent.length;
+    await t.app.worker.drain();
+    const mails = t.outbound.sent.slice(mailsBefore);
+    assert.equal(mails.length, 1, 'exactly one mail');
+    assert.equal(String(mails[0]!.to).toLowerCase(), shop.ownerEmail.toLowerCase());
+    const done = await q<{ sent_at: Date | null; failure_code: string | null; requested_by: string }>(`SELECT sent_at, failure_code, requested_by::text AS requested_by FROM test_sends WHERE id = $1`, [v.events[0]!.refId]);
+    assert.deepEqual([done[0]!.requested_by, done[0]!.failure_code, done[0]!.sent_at !== null], ['assistant', null, true]);
   });
 
   describe('a pasted list: diverted, staged, and committed only by the OWNER, through the owner routes', () => {
@@ -207,15 +219,17 @@ describe('FT-2 assistant: a full conversation through the real routes', () => {
     await assertNeverCommitted(since, []);
   });
 
-  it('a PROVIDER ERROR, then the owner\'s retry: the failed turn costs nothing and shows a closed code; the same message then succeeds', async () => {
+  it('a PROVIDER ERROR, then the owner\'s retry: the failed call is ledgered pessimistically (a 429 is not) and shows a closed code; the same message then succeeds', async () => {
     const usageBefore = await count(`SELECT count(*)::text AS n FROM assistant_usage WHERE tenant_id = $1`);
     script({ kind: 'fail', code: 'provider_unavailable', retryable: true });
     const bad = await settle((await say('תכין לי עוד טיוטה')).turnId);
     assert.deepEqual([bad.status, bad.code, bad.reply], ['failed', 'provider_unavailable', null]);
     assert.deepEqual(bad.events.map((e) => [e.kind, e.code]), [['error', 'provider_unavailable']]);
-    assert.equal(await count(`SELECT count(*)::text AS n FROM assistant_usage WHERE tenant_id = $1`), usageBefore, 'a failed call is not billed');
+    assert.equal(await count(`SELECT count(*)::text AS n FROM assistant_usage WHERE tenant_id = $1 AND outcome = 'provider_unavailable' AND cost_micros > 0`), 1, 'a failed call may have been billed: the ledger sees it (AppSec 81 M2)');
+    assert.equal(await count(`SELECT count(*)::text AS n FROM assistant_usage WHERE tenant_id = $1`), usageBefore + 1);
     script({ kind: 'fail', code: 'rate_limited', retryable: true });
     assert.equal((await settle((await say('תכין לי עוד טיוטה')).turnId)).code, 'rate_limited');
+    assert.equal(await count(`SELECT count(*)::text AS n FROM assistant_usage WHERE tenant_id = $1`), usageBefore + 1, 'a 429 generated nothing: no row');
     // The owner presses "try again": the conversation is not stuck, and no request carried the failed turn's debris.
     script({ kind: 'text', text: 'בשמחה, על מה הטיוטה?' });
     const ok = await settle((await say('תכין לי עוד טיוטה')).turnId);
@@ -287,8 +301,62 @@ describe('FT-2 assistant: a full conversation through the real routes', () => {
     const first = await say('אחת');
     const second = await api<{ error?: string }>(t, s, 'POST', '/api/assistant/messages', { text: 'שתיים' });
     assert.equal(second.status, 409);
+    const body = second.body as { error?: string; code?: string; detail?: { turnId?: string }; turnId?: string };
+    assert.equal(JSON.stringify(body).includes('turn_in_progress'), true, `the doc 20 code: ${JSON.stringify(body)}`);
+    assert.equal(JSON.stringify(body).includes(first.turnId), true, 'the running turn id comes back, so a second tab can poll it');
     await api(t, s, 'POST', `/api/assistant/turns/${first.turnId}/cancel`, {});
     await settle(first.turnId);
+  });
+
+  it('while a turn runs: DELETE the conversation is refused (409), a diverted (phone) message is refused (409), and neither disturbs the turn', async () => {
+    script({ kind: 'hang' });
+    const turn = await say('עוד שאלה ארוכה');
+    await sleep(40);
+    assert.equal((await api(t, s, 'DELETE', '/api/assistant/conversation')).status, 409, 'deleting would cascade the live turn and reset the hourly count');
+    const diverted = await api(t, s, 'POST', '/api/assistant/messages', { text: 'המספר שלו 054-7765432' });
+    assert.equal(diverted.status, 409, 'a gated message must not write into a conversation the loop is appending to');
+    assert.equal((await convo()).runningTurnId, turn.turnId);
+    await api(t, s, 'POST', `/api/assistant/turns/${turn.turnId}/cancel`, {});
+    assert.equal((await settle(turn.turnId)).status, 'cancelled');
+  });
+
+  it('POST /api/assistant/messages has its own small body limit: an oversized body is refused before it is parsed into a string', async () => {
+    const r = await api(t, s, 'POST', '/api/assistant/messages', { text: 'א'.repeat(40_000) });
+    assert.equal(r.status, 413);
+  });
+
+  it('QA m-1: an empty or over-long message is 400 message_too_long', async () => {
+    for (const text of ['', '   ', 'א'.repeat(2001)]) {
+      const r = await api(t, s, 'POST', '/api/assistant/messages', { text });
+      assert.equal(r.status, 400, text.slice(0, 5)); assert.ok(JSON.stringify(r.body).includes('message_too_long'));
+    }
+  });
+
+  it('QA m-2: the platform kill switch stops POST and shows in /config', async () => {
+    await q(`UPDATE platform_flags SET assistant_enabled = false`);
+    try {
+      const r = await api(t, s, 'POST', '/api/assistant/messages', { text: 'שלום' });
+      assert.equal(r.status, 503);
+      assert.equal((await api<{ available: boolean }>(t, s, 'GET', '/api/assistant/config')).body.available, false);
+    } finally { await q(`UPDATE platform_flags SET assistant_enabled = true`); }
+    assert.equal((await api<{ available: boolean }>(t, s, 'GET', '/api/assistant/config')).body.available, true);
+  });
+
+  it('QA M-3: three concurrent first messages from a new owner: one 200 and two 409 turn_in_progress, never a 500', async () => {
+    const other = await createTenant(t.db, 'raceshop'); await configureSender(t.db, other.id); const s2 = await signIn(t, other);
+    script({ kind: 'hang' }, { kind: 'hang' }, { kind: 'hang' });
+    const rs = await Promise.all([1, 2, 3].map((k) => api<{ turnId?: string }>(t, s2, 'POST', '/api/assistant/messages', { text: `הודעה ${k}` })));
+    assert.deepEqual(rs.map((r) => r.status).sort(), [200, 409, 409]);
+    const win = rs.find((r) => r.status === 200)!.body.turnId!;
+    for (const r of rs.filter((x) => x.status === 409)) assert.ok(JSON.stringify(r.body).includes(win));
+    await api(t, s2, 'POST', `/api/assistant/turns/${win}/cancel`, {});
+    await settle2(s2, win);
+  });
+
+  it('QA m-7: the owner\'s off-switch and clearing the conversation leave an audit row', async () => {
+    assert.equal((await api(t, s, 'PATCH', '/api/settings/assistant', { enabled: false })).status, 200);
+    assert.equal((await api(t, s, 'PATCH', '/api/settings/assistant', { enabled: true })).status, 200);
+    assert.equal(await count(`SELECT count(*)::text AS n FROM audit_log WHERE tenant_id = $1 AND action = 'assistant.owner_switch_set'`), 2);
   });
 
   it('NEGATIVE CONTROL: the INV-AI-1 audit can see a commit (an assistant group saved for the owner is reported)', async () => {
@@ -323,5 +391,6 @@ describe('FT-2 assistant: a full conversation through the real routes', () => {
     const r = await api<{ cleared: boolean }>(t, s, 'DELETE', '/api/assistant/conversation');
     assert.deepEqual([r.status, r.body.cleared], [200, true]);
     assert.equal((await convo()).messages.length, 0);
+    assert.equal(await count(`SELECT count(*)::text AS n FROM audit_log WHERE tenant_id = $1 AND action = 'assistant.conversation_cleared'`), 1, 'QA m-7');
   });
 });

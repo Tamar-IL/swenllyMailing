@@ -45,7 +45,7 @@ describe('assistant: turns, tools, controls, canary', () => {
   const begin = (text: string, over: Partial<{ plan: string }> = {}) => ctx.db.withTenant(t.id, (tx) =>
     beginTurn(tx, clock, svcCfg, { tenantId: t.id, userId: t.userId, displayName: 'Astro', plan: over.plan ?? 'basic', text, inSetupWindow: false, stageAddresses: no }), t.userId);
   const script = (...s: FakeStep[]) => { fake.script.length = 0; fake.script.push(...s); fake.requests.length = 0; };
-  const view = (turnId: string) => ctx.db.withTenant(t.id, (tx) => readTurn(tx, t.id, turnId, 0));
+  const view = (turnId: string) => ctx.db.withTenant(t.id, (tx) => readTurn(tx, t.id, turnId, 0, t.userId));
 
   it('a scripted turn: tool call, tool result, final text; usage ledger; no transaction held; effects and notice persisted', async () => {
     script({ kind: 'tool', name: 'create_group', args: { name: 'לקוחות חדשים' } }, { kind: 'text', text: 'יצרתי קבוצה.' });
@@ -94,7 +94,7 @@ describe('assistant: turns, tools, controls, canary', () => {
   it('one running turn per conversation: the second is refused by the database', async () => {
     const a = await begin('שלום'); assert.equal(a.kind, 'turn');
     await assert.rejects(begin('עוד אחת'), (e: unknown) => (e as { code?: string }).code === 'overloaded');
-    await ctx.db.withTenant(t.id, (tx) => requestCancel(tx, clock, t.id, (a as { turnId: string }).turnId));
+    await ctx.db.withTenant(t.id, (tx) => requestCancel(tx, clock, t.id, (a as { turnId: string }).turnId, t.userId));
     script({ kind: 'hang' });
     assert.equal(await runTurn(deps, { tenantId: t.id, conversationId: a.conversationId, turnId: (a as { turnId: string }).turnId }), 'cancelled');
   });
@@ -104,7 +104,7 @@ describe('assistant: turns, tools, controls, canary', () => {
     const b = await begin('שלום'); if (b.kind !== 'turn') throw new Error('turn');
     const run = runTurn(deps, { tenantId: t.id, conversationId: b.conversationId, turnId: b.turnId });
     await new Promise((r) => setTimeout(r, 60));
-    assert.ok(await ctx.db.withTenant(t.id, (tx) => requestCancel(tx, clock, t.id, b.turnId)));
+    assert.ok(await ctx.db.withTenant(t.id, (tx) => requestCancel(tx, clock, t.id, b.turnId, t.userId)));
     assert.equal(await run, 'cancelled');
     assert.equal((await view(b.turnId))?.status, 'cancelled');
   });

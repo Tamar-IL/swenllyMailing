@@ -87,7 +87,8 @@ const broadcastConflict = (err: unknown): never => {
   const mapped = err instanceof AudienceError ? toHttp(err) : null;
   if (mapped) throw mapped;
   if (err instanceof BroadcastGateError) {
-    throw new HttpError(409, 'broadcast_conflict', err.message, err.detail);
+    // A locked draft has its own code so the composer can say what to do (release the lock) rather than "conflict".
+    throw new HttpError(409, err.detail['reason'] === 'send_locked' ? 'broadcast_locked' : 'broadcast_conflict', err.message, err.detail);
   }
   throw err;
 };

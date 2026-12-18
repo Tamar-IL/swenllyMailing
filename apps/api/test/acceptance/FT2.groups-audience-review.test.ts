@@ -267,8 +267,18 @@ describe('FT-2 groups, group audiences and review-bound commits', () => {
       assert.equal((await api<Err>(t, s, 'POST', `/api/broadcasts/${d.id}/send-lock`, { contentDigest: d.contentDigest })).status, 200);
       const locked = async () => (await t.db.withTenant(shop.id, (tx) => tx.query<{ l: Date | null }>(`SELECT send_locked_at AS l FROM broadcasts WHERE id=$1`, [d.id]))).rows[0]!.l;
       assert.ok(await locked());
-      await api(t, s, 'PATCH', `/api/broadcasts/${d.id}`, { subject: 'נושא אחר' });
-      assert.equal(await locked(), null, 'a content change drops the lock');
+      const refused = await api<Err>(t, s, 'PATCH', `/api/broadcasts/${d.id}`, { subject: 'נושא אחר' });
+      assert.deepEqual([refused.status, refused.body['error']], [409, 'broadcast_locked'], 'the lock makes the draft read-only server side');
+      assert.ok(await locked(), 'a refused edit leaves the lock alone');
+      assert.equal((await api<{ subject: string }>(t, s, 'GET', `/api/broadcasts/${d.id}`)).body.subject, d.subject, 'and the text unchanged');
+      assert.equal((await api(t, s, 'DELETE', `/api/broadcasts/${d.id}/send-lock`)).status, 200);
+      assert.equal((await api(t, s, 'PATCH', `/api/broadcasts/${d.id}`, { subject: 'נושא אחר' })).status, 200, 'released: editing works again');
+      // A change that reaches the database by another path still drops a lock (trigger), and with it the digest.
+      const rev2 = await api<{ contentDigest: string }>(t, s, 'GET', `/api/broadcasts/${d.id}/review`);
+      await api(t, s, 'POST', `/api/broadcasts/${d.id}/send-lock`, { contentDigest: rev2.body.contentDigest });
+      assert.ok(await locked());
+      await t.db.withTenant(shop.id, (tx) => tx.query(`UPDATE broadcasts SET subject = subject || '!' WHERE id=$1`, [d.id]));
+      assert.equal(await locked(), null, 'a content change that bypasses the route drops the lock at the database');
       const d2 = await mkDraft({ audienceKind: 'all' });
       await api(t, s, 'POST', `/api/broadcasts/${d2.id}/send-lock`, { contentDigest: d2.contentDigest });
       assert.equal((await api<Err>(t, s, 'DELETE', `/api/broadcasts/${d2.id}/send-lock`)).status, 200);

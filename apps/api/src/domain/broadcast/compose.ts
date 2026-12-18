@@ -235,6 +235,14 @@ export async function updateDraft(tx: Tx, input: UpdateDraftInput): Promise<Broa
   if (current.status !== 'draft' && !(isReviewable(current) && audienceOnly)) {
     throw new BroadcastGateError(`a ${current.status} broadcast cannot be edited`, { status: current.status });
   }
+  // The send lock is read-only for the owner too (decision gates 76/77): while the review modal holds a version, a
+  // PATCH is refused instead of silently dropping the lock under the open modal. The owner releases the lock
+  // (`DELETE /send-lock`, which closing the modal does) and then edits. The database still clears the lock on any
+  // content change that reaches it by another path (a group delete clearing a draft's audience), so a stale digest
+  // can never be scheduled either way.
+  if (current.sendLockedAt !== null) {
+    throw new BroadcastGateError('the draft is locked for review; release the lock to edit it', { reason: 'send_locked', sendLockedAt: current.sendLockedAt.toISOString() });
+  }
   const audience = input.audience === undefined
     ? { kind: current.audienceKind, groupId: current.audienceGroupId }
     : await resolveAudience(tx, input.tenant.id, input.audience.kind, input.audience.groupId);
@@ -386,11 +394,13 @@ export async function acknowledgeWarnings(
 }
 
 /**
- * Opening the send modal locks the draft version the modal rendered (decision B4). The lock is a
- * courtesy to the owner (the digest alone is what makes a stale commit impossible): it stops a
- * later writer from changing the draft under an open modal. There is NO time comparison in SQL
- * and no timeout: a stale lock (a closed tab) is cleared by the owner closing the modal or
- * editing the draft, never by a timer, and any content change clears it in the database.
+ * Opening the send modal locks the draft version the modal rendered (decision B4). The digest alone is what
+ * makes a stale commit impossible; the lock additionally makes the draft READ-ONLY while it is held:
+ * `updateDraft` refuses a PATCH with 409 `broadcast_locked` (gates 76/77), for the owner as well as the
+ * assistant. There is NO time comparison in SQL and no timeout: a stale lock (a closed tab) is cleared only by the
+ * owner releasing it (`unlockSend`, i.e. closing the modal or the composer's unlock control), never by a timer.
+ * A content change that reaches the row another way (a group delete clearing a draft's audience) still clears it
+ * in the database, which also changes the digest.
  */
 export async function lockForSend(
   tx: Tx, tenantId: string, broadcastId: string, contentDigest: string, at: Date, actorUserId: string,

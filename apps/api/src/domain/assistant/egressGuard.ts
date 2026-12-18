@@ -6,13 +6,19 @@
  * A hit blocks THIS request only (the caller records the turn as `egress_blocked`); it holds no state, so it can never leave
  * a conversation permanently blocked (coordinator decision 4).
  */
-import { detectPii } from './piiDetect.ts';
-import type { PiiKind } from './piiDetect.ts';
+import { detectPii, redactUntilClean } from './piiDetect.ts';
+import type { PiiKind, PiiSpan } from './piiDetect.ts';
 import type { ResponsesParams } from '../../ports/llm.ts';
 
 const SKIP_KEYS = new Set(['encrypted_content', 'id', 'call_id', 'prompt_cache_key', 'safety_identifier']);
 /** Item keys that hold the model identifier / role / type labels: short closed strings, no free text. */
 const LABEL_KEYS = new Set(['type', 'role', 'model', 'status', 'name', 'effort', 'tool_choice', 'format']);
+/** A label is exempt only if it has the shape of an identifier (starts with a letter, no spaces or `@`, `%`, digits-first): a phone, or a spelled-out address, is not one. */
+const LABEL_SHAPE = /^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/;
+/** Keys of the shape of an identifier cannot hold a contact detail (no digit-first, no space, no `@` or `%`): skip the scan. */
+const PLAIN_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+const keyHits = (k: string): PiiSpan[] => (PLAIN_KEY.test(k) ? [] : detectPii(k));
+const isLabel = (x: string): boolean => LABEL_SHAPE.test(x) && detectPii(x).length === 0;
 
 export type EgressHit = { kind: PiiKind; path: string };
 
@@ -66,7 +72,13 @@ function walkJson(v: unknown, path: string, out: EgressHit[], rule: IdRule, key:
     return;
   }
   if (Array.isArray(v)) { v.forEach((x, i) => walkJson(x, `${path}[${i}]`, out, rule, key)); return; }
-  if (v && typeof v === 'object') for (const [k, x] of Object.entries(v as Record<string, unknown>)) walkJson(x, `${path}.${k}`, out, rule, k);
+  if (v && typeof v === 'object') {
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      const kh = keyHits(k);
+      if (kh.length) out.push({ kind: kh[0]!.kind, path: `${path}.<key>` });   // a contact detail used as a JSON key
+      walkJson(x, `${path}.${kh.length ? '<key>' : k}`, out, rule, k);
+    }
+  }
 }
 
 function walk(v: unknown, path: string, out: EgressHit[], issued: ReadonlySet<string>): void {
@@ -80,11 +92,13 @@ function walk(v: unknown, path: string, out: EgressHit[], issued: ReadonlySet<st
     const o = v as Record<string, unknown>;
     for (const [k, x] of Object.entries(o)) {
       if (SKIP_KEYS.has(k) && typeof x === 'string') continue;
-      if (LABEL_KEYS.has(k) && typeof x === 'string' && x.length <= 80 && !x.includes('@')) continue;
+      if (LABEL_KEYS.has(k) && typeof x === 'string' && isLabel(x)) continue;
+      const kh = keyHits(k);
+      if (kh.length) out.push({ kind: kh[0]!.kind, path: `${path}.<key>` });
       const rule = typeof x === 'string' ? idRuleFor(o, k, issued) : null;
       const parsed = rule ? parseJson(x as string) : undefined;
       if (rule && parsed !== null && typeof parsed === 'object') { walkJson(parsed, `${path}.${k}`, out, rule, ''); continue; }
-      walk(x, `${path}.${k}`, out, issued);
+      walk(x, `${path}.${kh.length ? '<key>' : k}`, out, issued);
     }
   }
 }
@@ -100,10 +114,11 @@ export function egressHits(params: ResponsesParams): EgressHit[] {
 
 const REDACT_LABEL: Record<PiiKind, string> = { email: 'כתובת', phone: 'טלפון', id: 'מספר מזהה', card: 'מספר כרטיס' };
 export function redactText(text: string): string {
-  let out = ''; let at = 0;
-  for (const s of detectPii(text)) { if (s.start < at) continue; out += `${text.slice(at, s.start)}⟦${REDACT_LABEL[s.kind]}⟧`; at = s.end; }
-  return out + text.slice(at);
+  return redactUntilClean(text, (kind) => `⟦${REDACT_LABEL[kind]}⟧`);
 }
+
+/** An object key that holds a contact detail is redacted too (it is scanned by the tripwire). Ordinary keys are untouched. */
+const redactKey = (k: string): string => (keyHits(k).length ? redactText(k) : k);
 
 /**
  * A model OUTPUT item is scrubbed once, BEFORE it is persisted (coordinator decision 4). Without this, a model that wrote a
@@ -118,21 +133,22 @@ export function scrubItem<T>(v: T, issued: ReadonlySet<string> = new Set(), key 
   if (Array.isArray(v)) return v.map((x) => scrubItem(x, issued, key)) as T;
   if (v && typeof v === 'object') {
     const o = v as Record<string, unknown>;
-    return Object.fromEntries(Object.entries(o).map(([k, x]) => {
-      const rule = typeof x === 'string' ? idRuleFor(o, k, issued) : null;
+    return Object.fromEntries(Object.entries(o).map(([k0, x]) => {
+      const k = redactKey(k0);
+      const rule = typeof x === 'string' ? idRuleFor(o, k0, issued) : null;
       const parsed = rule ? parseJson(x as string) : undefined;
       if (rule && parsed !== null && typeof parsed === 'object') {
         let changed = false;
         const clean = (y: unknown, yk: string): unknown => {
           if (typeof y === 'string') { if (rule(yk, y)) return y; const r = redactText(y); if (r !== y) changed = true; return r; }
           if (Array.isArray(y)) return y.map((z) => clean(z, yk));
-          if (y && typeof y === 'object') return Object.fromEntries(Object.entries(y as Record<string, unknown>).map(([kk, z]) => [kk, clean(z, kk)]));
+          if (y && typeof y === 'object') return Object.fromEntries(Object.entries(y as Record<string, unknown>).map(([kk, z]) => { const nk = redactKey(kk); if (nk !== kk) changed = true; return [nk, clean(z, kk)]; }));
           return y;
         };
         const c = clean(parsed, '');
         return [k, changed ? JSON.stringify(c) : x];
       }
-      return [k, scrubItem(x, issued, k)];
+      return [k, scrubItem(x, issued, k0)];
     })) as T;
   }
   return v;

@@ -6,44 +6,34 @@
 - **Phase 1, import:** done. Gates 63–71 passed.
 - **Phase 2, groups, templates and test send:** done. Gates 72–78 passed.
 - **Phase 3, setup checklist and manual setup:** done. Gates 76–78 passed.
-- **Phase 4, assistant core:** built and pushed (bb03512, 59860ca). Its gates have not run yet.
-  - Built:
-    - the prompt layer (`apps/api/src/domain/assistant/prompt/`, doc `25`);
-    - migrations 0340–0342 and the `swenlly_assistant` role;
-    - the gateway, the `adapters/openai` adapter with `guardFetch`, and the fake provider;
-    - the PII gate and egress guard, and the 15 tools with the turn loop;
-    - kill switches, the cost ledger, and six chat routes plus `PATCH /api/settings/assistant`;
-    - a `capability` tag on every route.
-  - Suites: unit 866, db 335, ac 861, web 470, typecheck clean.
-  - The AI-2 canary passes, retry path included. Its negative controls were seen to fail.
-  - Live smoke (2 calls, no tenant data):
-    - all 15 strict schemas were accepted, and `store:false` was confirmed;
-    - the cache-write path was fixed;
-    - the reasoning-item replay (`encrypted_content`) is still unverified;
-    - plain Node needs `NODE_USE_ENV_PROXY=1` and the CA bundle.
-  - Finished on 2026-12-18 (`claude/nifty-bardeen-98hkdt`). Suites: unit 901, db 364, ac 892, web 470, typecheck clean. The assistant DB files passed 5 repeat runs.
-    - **A flaky `egress_blocked` was a real bug.** A random UUID in a tool result read as a 9-digit identity number. The fix is a closed field-path rule in `egressGuard.ts` (doc 20 §6.6); the detector is unchanged.
-    - The registry-driven canary sweep (`test/integration/assistant-canary-sweep.test.ts`), with the shared fixture table and its arch test. It scans the wire, the `assistant_*`, usage and audit rows, jobs and logs.
-    - The full conversation through the six chat routes plus the owner import routes (`test/acceptance/FT2.assistant-conversation.test.ts`).
-    - The conversation retention sweep (0343, job `purge_assistant_conversations`; it skips a conversation only while a turn is running and inside its deadline) and `last_mode` (0344 `setup_preferences`, `PATCH /api/setup/mode`).
-    - The SDK env-var tripwire, the AS-03 hostile-env test, boot-refusal tests and the `deploy-env` assistant tests.
-    - `guardFetch` now refuses a query string or fragment. It had let them through.
-    - Provider-id key rotation. The loop had never passed the recorded key id; it does now. `domain/assistant/keyring.ts` refuses the boot if a key still in use is dropped.
-    - The loop ends a `refusal` or `incomplete` response as `refused`, and stores and runs nothing from it. `create_draft` and `save_template` return `not_found` for a foreign template id.
-  - Known gaps, still open:
-    - `incomplete_details.reason` is not on the port, so every incomplete response maps to `refused`. Doc 20 splits these by reason.
-    - The adapter maps every 5xx to `provider_unavailable`. Doc 20 maps 503 to `overloaded`.
-    - The doc 20 §7 "guard removed plus a buggy tool" negative-control variant is not built. Mutation and planted-canary checks cover its intent.
-    - The `app.ts` preflight wiring of the key boot check has no test.
-    - There is no web UI for the setup mode.
-    - The `0341` comment "any difference archives it" is stale for the key id.
-  - Design gaps are listed in doc 20 §13. They include:
-    - the new `v_assistant_setup_facts` view and `assistant_platform_spend` table;
-    - placeholder plan caps;
-    - the lint re-implemented instead of imported from `compose.ts`.
+- **Phase 4, assistant core:** done (2026-12-18). Gates 79–85 passed: code review 79 then 85 (approve), QA 80 FAIL then 83 PASS, AppSec 81 GO, trust and safety 82 then 84 (INV-AI-1 and both halves of INV-AI-2 signed off).
+  - Suites: unit 1136, db 404, ac 900, web 470, typecheck clean. The assistant files plus `piiDetect` (314 tests) passed 5 repeat runs.
+  - Built on top of the core: the registry-driven canary sweep, the full conversation through the real routes, retention (0343), `last_mode` (0344), the SDK env tripwire, boot refusals, provider-id key rotation, and the test-send fix (0345).
+  - Four fix rounds after the gates:
+    - turn lifecycle locking, with the heartbeat in the poller;
+    - 409 `turn_in_progress` and 400 `message_too_long`;
+    - the cost ledger (P4R4-1) and `maxRetries: 0`;
+    - a linear-time detector with wider recall (tightening only);
+    - diverted chat rows store only a count;
+    - a tool-result walk with rollback;
+    - archive-on-egress-block recovery;
+    - prompt `ft2-2`.
+
+    Decisions are in doc 24 (P4R4-1..4) and the as-built notes in doc 20 §6.
+  - Known gaps and deferrals:
+    - every `incomplete` response maps to `refused`;
+    - the `app.ts` key preflight has no test;
+    - no mutation control for the gate or tokeniser;
+    - `/turns/:id/events` is deferred;
+    - poisoned archived conversations wait for retention;
+    - live reasoning-item replay is unverified;
+    - residual detector forms (digits spelled as words, `x at y . com`).
+  - Open for the founder:
+    - per-plan cost caps (F17); one cancelled hung call (~$1.1) exceeds the placeholder basic cap;
+    - whether to narrow detector false positives (M-1, 84 N-3: dates with times, 9-digit order numbers, "meet at 10.30");
+    - review of the new owner copy (the diverted count, "a new conversation started") in Phase 5.
 - **Next:**
-  1. Run the Phase 4 gates: code review, QA, AppSec, and trust-safety on the canary.
-  2. Phase 5 (assistant UX), Phase 6 (eval and red team), Phase 7 (docs).
+  1. Phase 5 (assistant UX), Phase 6 (eval and red team), Phase 7 (docs).
 
 ## Read first
 1. `CLAUDE.md`: the org protocol.

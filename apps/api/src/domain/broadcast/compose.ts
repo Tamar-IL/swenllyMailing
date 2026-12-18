@@ -349,7 +349,11 @@ export async function runLint(
     optoutInstructions: containsOptOutInstruction(footer),
   };
 
-  await tx.query(
+  // QA 78 M-1: only a DRAFT's stored lint and labelling facts may be rewritten. A paused, scheduled or sending row keeps
+  // the facts it was scheduled with (its text is frozen; the table CHECK allows `false` labelling only on a draft), so a
+  // re-lint after the owner changed a setting is computed and RETURNED (the schedule gate then refuses with
+  // `lint_blocking` / `labelling_incomplete`) but never written, instead of failing the CHECK with a 500.
+  if (broadcast.status === 'draft') await tx.query(
     `UPDATE broadcasts
         SET lint_status = $3::broadcast_lint_status, lint_findings = $4::jsonb, lint_checked_at = $5,
             has_advertising_label = $6, has_sender_identification = $7, has_optout_instructions = $8,

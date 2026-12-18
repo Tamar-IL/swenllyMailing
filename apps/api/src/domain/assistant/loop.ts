@@ -25,6 +25,9 @@ export type LoopDeps = { db: Db; clock: Clock; gateway: Gateway; cfg: LoopConfig
 
 type TurnRow = { status: string; deadline_at: Date; cancel_requested_at: Date | null; cap_daily_microusd: string; cap_monthly_microusd: string; upgrade_available: boolean; user_id: string };
 
+const hasRefusal = (item: Readonly<Record<string, unknown>>): boolean =>
+  item['type'] === 'message' && Array.isArray(item['content']) && (item['content'] as { type?: unknown }[]).some((c) => c?.type === 'refusal');
+
 const nextSeq = `(SELECT COALESCE(max(seq), 0) + 1 FROM assistant_messages WHERE conversation_id = $2)`;
 
 export async function addMessage(tx: Tx, clock: Clock, tenantId: string, conversationId: string, role: MessageRow['role'], content: unknown): Promise<void> {
@@ -104,10 +107,13 @@ export async function runTurn(deps: LoopDeps, ids: { tenantId: string; conversat
         return await finish(code);
       }
 
+      // Doc 20 section 6.6 table: a `refusal` content item, or a response that did not complete, ends the turn as `refused` and its
+      // output is NOT persisted: the refusal text is never stored, and the tool calls of a half-finished response are never run.
+      if (res.status === 'incomplete' || res.output.some(hasRefusal)) return await finish('refused');
       const calls = res.output.filter((o) => o['type'] === 'function_call') as { call_id: string; name: string; arguments: string }[];
       const issued = issuedIds(params.input);
       await A(async (tx) => { for (const item of res.output) await addMessage(tx, clock, tenantId, conversationId, 'assistant', { item: scrubItem(item, issued), turn_id: turnId }); });
-      if (calls.length === 0) return await finish(res.status === 'incomplete' ? 'refused' : null);
+      if (calls.length === 0) return await finish(null);
 
       for (const c of calls) {
         let output: string; let cards: { kind: string; id: string | null }[] = []; let effects: { effect: string; refId: string }[] = [];

@@ -18,6 +18,7 @@
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { ASSISTANT_ERROR_CODES } from '../../../api/src/domain/assistant/errors.ts';
 
 const MIGRATIONS = fileURLToPath(new URL('../../../../db/migrations/', import.meta.url));
 
@@ -136,9 +137,42 @@ const broadcastReview: Check = (v, at) => {
 };
 void loose;
 
+// ---- the assistant (FT-2 Phase 5): shapes of apps/api/src/http/routes/assistant.ts and domain/assistant/service.ts ----
+/** The `assistant_effect` values, read from the migration that creates the enum (the writer), not from the web type. */
+export function serverAssistantEffects(): string[] {
+  const sql = readFileSync(`${MIGRATIONS}0341_assistant_tables.sql`, 'utf8');
+  const m = /CREATE TYPE assistant_effect AS ENUM \(([^)]*)\)/.exec(sql);
+  if (!m) throw new Error('contract: assistant_effect enum not found in 0341');
+  return [...m[1]!.matchAll(/'([a-z_]+)'/g)].map((x) => x[1]!);
+}
+const turnEvent = obj({
+  seq: num, kind: oneOf(['effect', 'card', 'notice', 'error']), effect: nullable(oneOf(serverAssistantEffects())),
+  refId: nullable(str), cardKind: nullable(str), code: nullable(oneOf(ASSISTANT_ERROR_CODES)),
+}, ['seq', 'kind', 'effect', 'refId', 'cardKind', 'code']);
+const turnBody = obj({
+  id: str, status: oneOf(['running', 'completed', 'failed', 'cancelled']), code: nullable(oneOf(ASSISTANT_ERROR_CODES)),
+  reply: nullable(str), events: arr(turnEvent),
+}, ['id', 'status', 'code', 'reply', 'events']);
+const convMessage: Check = (v, at) => {
+  const role = (v as { role?: unknown } | null)?.role;
+  if (role === 'owner') {
+    const o = v as Record<string, unknown>;
+    if (o['diverted'] === true) obj({ seq: num, role: str, text: str, diverted: bool, removedLines: num }, ['seq', 'role', 'text', 'diverted', 'removedLines'])(v, at);
+    else obj({ seq: num, role: str, text: str }, ['seq', 'role', 'text'])(v, at);
+  } else if (role === 'assistant') obj({ seq: num, role: str, text: str }, ['seq', 'role', 'text'])(v, at);
+  else if (role === 'card') obj({ seq: num, role: str, kind: str, id: nullable(str) }, ['seq', 'role', 'kind', 'id'])(v, at);
+  else if (role === 'notice') obj({ seq: num, role: str, effects: arr(obj({ effect: oneOf(serverAssistantEffects()), ref_id: nullable(str) }, ['effect', 'ref_id'])) }, ['seq', 'role', 'effects'])(v, at);
+  else fail(at, `unknown role ${JSON.stringify(role)}`);
+};
+
 type Rule = { test: RegExp; method: string; check: Check };
 const RULES: Rule[] = [
   { test: /^\/api\/setup(\/mode|\/[a-z_]+\/(skip|unskip))?$/, method: '*', check: (v, at) => obj({ setup: setupBody }, ['setup'])(v, at) },
+  { test: /^\/api\/assistant\/config$/, method: 'GET', check: obj({ available: bool, ownerEnabled: bool, providerRetention: loose, messageMaxChars: nullable(num) }, ['available', 'ownerEnabled', 'providerRetention']) },
+  { test: /^\/api\/assistant\/conversation$/, method: 'GET', check: obj({ messages: arr(convMessage), runningTurnId: nullable(str) }, ['messages', 'runningTurnId']) },
+  { test: /^\/api\/assistant\/messages$/, method: 'POST', check: obj({ turnId: str, diverted: bool }, ['turnId', 'diverted']) },
+  { test: /^\/api\/assistant\/turns\/[^/]+$/, method: 'GET', check: turnBody },
+  { test: /^\/api\/assistant\/turns\/[^/]+\/cancel$/, method: 'POST', check: obj({ cancelRequested: bool }, ['cancelRequested']) },
   { test: /^\/api\/broadcasts$/, method: 'GET', check: (v, at) => obj({ rows: arr(broadcastSummary), nextCursor: loose, total: loose }, ['rows'])(v, at) },
   { test: /^\/api\/broadcasts\/[^/]+\/review$/, method: 'GET', check: broadcastReview },
   { test: /^\/api\/broadcasts\/[^/]+$/, method: 'GET', check: broadcastReport },

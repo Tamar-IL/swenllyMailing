@@ -172,7 +172,8 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const configRef = useRef(config); configRef.current = config;
 
   const usable = configState === 'ready' && Boolean(config?.available && config.ownerEnabled);
-  const bubbleVisible = usable && !(killed && !open);
+  // A killed assistant keeps its panel (with the one sentence) until the owner closes it; then the bubble goes.
+  const bubbleVisible = killed ? open : usable;
   const max = messageMax(config);
 
   // -------------------------------------------------------------------------------------------
@@ -188,7 +189,9 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const addLocal = useCallback((item: NewItem, opts: { transient?: boolean } = {}) => {
     const order = ++orderRef.current;
     const full = { ...item, id: item.id ?? `l${order}` } as LogItem;
-    setLocals((prev) => [...prev, { item: full, anchor: lastSeq.current, order, ...(opts.transient ? { transient: true } : {}) }]);
+    // The ref is updated at once: an event handled in the same tick must see this row (no duplicate cards).
+    const next = [...localsRef.current, { item: full, anchor: lastSeq.current, order, ...(opts.transient ? { transient: true } : {}) }];
+    localsRef.current = next; setLocals(next);
   }, []);
 
   const addRow = useCallback((row: RowSpec, ephemeral = false) => {
@@ -204,10 +207,11 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const clearDraft = useCallback(() => { setDraftState(''); setServerTooLong(null); writeStore(DRAFT_KEY, null); }, []);
 
   const applyConversation = useCallback((messages: ConversationMessage[]) => {
-    setServer(messages);
+    serverRef.current = messages; setServer(messages);
     lastSeq.current = messages.reduce((m, x) => Math.max(m, x.seq), 0);
     // Transient rows (the optimistic owner message, mid-turn cards) are now stored rows.
-    setLocals((prev) => prev.filter((l) => !l.transient && !l.item.id.startsWith('eph')));
+    const kept = localsRef.current.filter((l) => !l.transient && !l.item.id.startsWith('eph'));
+    localsRef.current = kept; setLocals(kept);
   }, []);
 
   const reloadConversation = useCallback(async (): Promise<boolean> => {

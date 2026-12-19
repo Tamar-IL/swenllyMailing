@@ -62,7 +62,13 @@ export const cardKey = (kind: string, refId: string | null): string => `${kind}:
 
 /** The unanswered-message rule of doc 23 §15.5: a non-diverted owner message with nothing after it. */
 export function unansweredText(items: readonly LogItem[]): string | null {
-  const last = items[items.length - 1];
+  // Lines the APP added (the welcome-back line and its step card) are not an answer to the owner's message.
+  let i = items.length - 1;
+  while (i >= 0) {
+    const it = items[i]!;
+    if ((it.type === 'assistant' && it.app === true) || (it.type === 'card' && it.step !== undefined)) i -= 1; else break;
+  }
+  const last = items[i];
   return last && last.type === 'owner' ? last.text : null;
 }
 

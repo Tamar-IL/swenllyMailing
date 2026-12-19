@@ -1,0 +1,111 @@
+running 182 runs (concurrency 4)
+runs: 182   axe violations (AA tags): 5   failed checks: 21
+
+== AXE violations by rule ==
+color-contrast (serious): 5 hit(s)
+   panel-409-adopt/desktop-dark: button[type="submit"]
+   panel-409-adopt/iphone-dark: button[type="submit"]
+   panel-counter-near/iphone-dark: .btn--primary
+   panel-rate-limited-retry-time/desktop-dark: .btn--primary
+   panel-rate-limited-retry-time/iphone-dark: .btn--primary
+
+== FAILED CHECKS ==
+panel-all-cards/desktop-light: address inside an assistant paragraph is bidi-isolated (<bdi>/dir/lang)  [הכנתי קבוצה לפי העיר. הכתובת david@gmail.example (דוגמה) לא נשמרה בשיחה. הקובץ client-list_final.xlsx ממתין לבדיקה.]
+panel-all-cards/desktop-dark: address inside an assistant paragraph is bidi-isolated (<bdi>/dir/lang)  [הכנתי קבוצה לפי העיר. הכתובת david@gmail.example (דוגמה) לא נשמרה בשיחה. הקובץ client-list_final.xlsx ממתין לבדיקה.]
+panel-all-cards/iphone-light: address inside an assistant paragraph is bidi-isolated (<bdi>/dir/lang)  [הכנתי קבוצה לפי העיר. הכתובת david@gmail.example (דוגמה) לא נשמרה בשיחה. הקובץ client-list_final.xlsx ממתין לבדיקה.]
+panel-all-cards/iphone-dark: address inside an assistant paragraph is bidi-isolated (<bdi>/dir/lang)  [הכנתי קבוצה לפי העיר. הכתובת david@gmail.example (דוגמה) לא נשמרה בשיחה. הקובץ client-list_final.xlsx ממתין לבדיקה.]
+panel-all-cards/w360-light: address inside an assistant paragraph is bidi-isolated (<bdi>/dir/lang)  [הכנתי קבוצה לפי העיר. הכתובת david@gmail.example (דוגמה) לא נשמרה בשיחה. הקובץ client-list_final.xlsx ממתין לבדיקה.]
+panel-all-cards/w360-dark: address inside an assistant paragraph is bidi-isolated (<bdi>/dir/lang)  [הכנתי קבוצה לפי העיר. הכתובת david@gmail.example (דוגמה) לא נשמרה בשיחה. הקובץ client-list_final.xlsx ממתין לבדיקה.]
+panel-all-cards/w320-light: address inside an assistant paragraph is bidi-isolated (<bdi>/dir/lang)  [הכנתי קבוצה לפי העיר. הכתובת david@gmail.example (דוגמה) לא נשמרה בשיחה. הקובץ client-list_final.xlsx ממתין לבדיקה.]
+panel-all-cards/w320-light: the pill is reachable by a real pointer click  [Playwright could not click it: it is outside the viewport]
+panel-all-cards/w320-dark: address inside an assistant paragraph is bidi-isolated (<bdi>/dir/lang)  [הכנתי קבוצה לפי העיר. הכתובת david@gmail.example (דוגמה) לא נשמרה בשיחה. הקובץ client-list_final.xlsx ממתין לבדיקה.]
+panel-all-cards/w320-dark: the pill is reachable by a real pointer click  [Playwright could not click it: it is outside the viewport]
+panel-all-cards/zoom200-light: address inside an assistant paragraph is bidi-isolated (<bdi>/dir/lang)  [הכנתי קבוצה לפי העיר. הכתובת david@gmail.example (דוגמה) לא נשמרה בשיחה. הקובץ client-list_final.xlsx ממתין לבדיקה.]
+panel-all-cards/zoom200-dark: address inside an assistant paragraph is bidi-isolated (<bdi>/dir/lang)  [הכנתי קבוצה לפי העיר. הכתובת david@gmail.example (דוגמה) לא נשמרה בשיחה. הקובץ client-list_final.xlsx ממתין לבדיקה.]
+panel-withheld-all/w320-light: the pill is reachable by a real pointer click  [Playwright could not click it: it is outside the viewport]
+panel-withheld-all/w320-dark: the pill is reachable by a real pointer click  [Playwright could not click it: it is outside the viewport]
+panel-diverted-live/desktop-light: focus stays in textarea  [BODY]
+panel-diverted-live/iphone-light: focus stays in textarea  [BODY]
+panel-restart-warning/w320-light: the pill is reachable by a real pointer click  [Playwright could not click it: it is outside the viewport]
+panel-restart-warning/w320-dark: the pill is reachable by a real pointer click  [Playwright could not click it: it is outside the viewport]
+panel-privacy-open/w320-light: the pill is reachable by a real pointer click  [Playwright could not click it: it is outside the viewport]
+panel-privacy-open/w320-dark: the pill is reachable by a real pointer click  [Playwright could not click it: it is outside the viewport]
+kbd-confirm-modal-focus-return/desktop-light: focus after the modal closes is somewhere meaningful (not BODY)  [BODY]
+
+== horizontal scroll ==
+home-assistant-mode/w360-light: +29px
+home-assistant-mode/w360-dark: +29px
+home-assistant-mode/w320-light: +69px
+home-assistant-mode/w320-dark: +69px
+home-manual-mode/w360-light: +29px
+home-manual-mode/w360-dark: +29px
+home-manual-mode/w320-light: +69px
+home-manual-mode/w320-dark: +69px
+panel-empty/w360-light: +29px
+panel-empty/w360-dark: +29px
+panel-all-cards/w360-light: +29px
+panel-all-cards/w360-dark: +29px
+panel-all-cards/w320-light: +69px
+panel-all-cards/w320-dark: +69px
+panel-withheld-all/w360-light: +29px
+panel-withheld-all/w360-dark: +29px
+panel-withheld-all/w320-light: +69px
+panel-withheld-all/w320-dark: +69px
+panel-running-adopted/w360-light: +29px
+panel-running-adopted/w360-dark: +29px
+panel-restart-warning/w360-light: +29px
+panel-restart-warning/w360-dark: +29px
+panel-restart-warning/w320-light: +69px
+panel-restart-warning/w320-dark: +69px
+panel-counter-over/w360-light: +29px
+panel-counter-over/w360-dark: +29px
+panel-privacy-open/w320-light: +69px
+panel-privacy-open/w320-dark: +69px
+settings-assistant-section/w360-light: +29px
+settings-assistant-section/w360-dark: +29px
+
+== off-screen elements ==
+home-assistant-mode/w360-light: button.assistant-pill L-12 R152
+home-assistant-mode/w360-dark: button.assistant-pill L-12 R152
+home-assistant-mode/w320-light: button.assistant-pill L-52 R112
+home-assistant-mode/w320-dark: button.assistant-pill L-52 R112
+home-manual-mode/w360-light: button.assistant-pill L-12 R152
+home-manual-mode/w360-dark: button.assistant-pill L-12 R152
+home-manual-mode/w320-light: button.assistant-pill L-52 R112
+home-manual-mode/w320-dark: button.assistant-pill L-52 R112
+panel-empty/w360-light: div.assistant-head L-28 R360 ; button.btn L-12 R68 ; div.assistant-log L-28 R360 ; div.assistant-empty L-12 R344 ; p. L-12 R344 ; div.qr L-12 R344 ; form.assistant-footer L-28 R360 ; div.assistant-input L-12 R344
+panel-empty/w360-dark: div.assistant-head L-28 R360 ; button.btn L-12 R68 ; div.assistant-log L-28 R360 ; div.assistant-empty L-12 R344 ; p. L-12 R344 ; div.qr L-12 R344 ; form.assistant-footer L-28 R360 ; div.assistant-input L-12 R344
+panel-all-cards/w360-light: div.assistant-head L-28 R360 ; button.btn L-12 R68 ; div.assistant-log L-28 R360 ; div.msg L-12 R344 ; span.msg__label L-12 R344 ; p.msg__text L-12 R344 ; div.msg L-12 R344 ; section.sys-card L-12 R344
+panel-all-cards/w360-dark: div.assistant-head L-28 R360 ; button.btn L-12 R68 ; div.assistant-log L-28 R360 ; div.msg L-12 R344 ; span.msg__label L-12 R344 ; p.msg__text L-12 R344 ; div.msg L-12 R344 ; section.sys-card L-12 R344
+panel-all-cards/w320-light: div.assistant-head L-68 R320 ; button.btn L-52 R28 ; div.assistant-log L-68 R320 ; div.msg L-52 R304 ; span.msg__label L-52 R304 ; p.msg__text L-52 R304 ; div.msg L-52 R304 ; section.sys-card L-52 R304
+panel-all-cards/w320-dark: div.assistant-head L-68 R320 ; button.btn L-52 R28 ; div.assistant-log L-68 R320 ; div.msg L-52 R304 ; span.msg__label L-52 R304 ; p.msg__text L-52 R304 ; div.msg L-52 R304 ; section.sys-card L-52 R304
+panel-withheld-all/w360-light: div.assistant-head L-28 R360 ; button.btn L-12 R68 ; div.assistant-log L-28 R360 ; div.msg L-12 R344 ; span.msg__label L-12 R344 ; p.msg__text L-12 R344 ; div.msg L-12 R344 ; section.sys-card L-12 R344
+panel-withheld-all/w360-dark: div.assistant-head L-28 R360 ; button.btn L-12 R68 ; div.assistant-log L-28 R360 ; div.msg L-12 R344 ; span.msg__label L-12 R344 ; p.msg__text L-12 R344 ; div.msg L-12 R344 ; section.sys-card L-12 R344
+panel-withheld-all/w320-light: div.assistant-head L-68 R320 ; button.btn L-52 R28 ; div.assistant-log L-68 R320 ; div.msg L-52 R304 ; span.msg__label L-52 R304 ; p.msg__text L-52 R304 ; span. L-35 R265 ; span.msg__withheld-count L-35 R265
+panel-withheld-all/w320-dark: div.assistant-head L-68 R320 ; button.btn L-52 R28 ; div.assistant-log L-68 R320 ; div.msg L-52 R304 ; span.msg__label L-52 R304 ; p.msg__text L-52 R304 ; span. L-35 R265 ; span.msg__withheld-count L-35 R265
+panel-running-adopted/w360-light: div.assistant-head L-28 R360 ; button.btn L-12 R68 ; div.assistant-log L-28 R360 ; div.msg L-12 R344 ; span.msg__label L-12 R344 ; p.msg__text L-12 R344 ; div.msg L-12 R344 ; section.sys-card L-12 R344
+panel-running-adopted/w360-dark: div.assistant-head L-28 R360 ; button.btn L-12 R68 ; div.assistant-log L-28 R360 ; div.msg L-12 R344 ; span.msg__label L-12 R344 ; p.msg__text L-12 R344 ; div.msg L-12 R344 ; section.sys-card L-12 R344
+
+== assertive/alert ==
+
+== targets < 24px ==
+input.[] 13x13  <- settings-assistant-section/desktop, settings-assistant-section/iphone, settings-assistant-section/w360, settings-turn-off-and-clear/desktop
+
+== targets < 44px (spec §8.3) ==
+button.btn[יציאה]  <- desktop 78x40, iphone 78x40, w360 78x40, w320 78x40
+button.tab[העלאת קובץ]  <- desktop 113x41, zoom200 113x41
+button.tab[הדבקת רשימה]  <- desktop 126x41, zoom200 126x41
+button.tab[כתובת אחת]  <- desktop 107x41, zoom200 107x41
+button.btn[להמשיך עם העוזר]  <- desktop 146x32
+button.btn[סגירה]  <- desktop 80x40, iphone 80x40, w360 80x40, w320 80x40
+button.btn[ביטול]  <- desktop 77x40, iphone 77x40
+button.btn[התחלה מחדש]  <- desktop 143x40, iphone 143x40
+button.btn[מחיקה]  <- desktop 86x40, iphone 86x40
+
+== best-practice advisories (not in the bar) ==
+heading-order: start-first-login, start-with-conversation, home-assistant-mode, home-manual-mode, home-mode-switch-click, home-mode-switch-patch-fails
+region: home-assistant-mode, home-manual-mode, home-manual-button-click, pill-badge-waiting, settings-assistant-section, settings-clear-confirm
+skip-link: home-assistant-mode, home-manual-mode, home-manual-button-click, pill-badge-waiting, settings-assistant-section, settings-clear-confirm
+
+== axe "incomplete" (needs manual review) ==
+color-contrast: 49 scenario(s) e.g. start-first-login, start-with-conversation, home-assistant-mode, home-manual-mode

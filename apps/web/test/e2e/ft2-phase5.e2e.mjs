@@ -376,7 +376,7 @@ add({
     c.push(ok('every card has the real text label `מהמערכת`', (await page.locator(`${PANEL} .sys-card__source`, { hasText: a.card.source }).count()) >= cards - 1, `labels ${await page.locator(`${PANEL} .sys-card__source`).count()}`));
     c.push(ok('card titles are h3', (await page.locator(`${PANEL} h3.sys-card__title`).count()) >= cards - 1));
     c.push(ok('no review TABLE in a card (23: app-rendered counts only)', (await page.locator(`${PANEL} table`).count()) === 0));
-    c.push(ok('filename isolated in <bdi>', (await page.locator(`${PANEL} bdi.fname`).count()) >= 1));
+    c.push(ok('filename isolated in <bdi>', (await page.locator(`${PANEL} .fname bdi`).count()) >= 1));
     // mixed bidi: an address inside a Hebrew assistant paragraph
     const html = await page.locator(`${PANEL} .msg--assistant .msg__text`).first().innerHTML();
     c.push(ok('address inside an assistant paragraph is bidi-isolated (<bdi>/dir/lang)', /<bdi|dir=|<span lang/.test(html), html.slice(0, 160)));

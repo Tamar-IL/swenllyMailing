@@ -1,0 +1,62 @@
+running 185 runs (concurrency 4)
+runs: 185   axe violations (AA tags): 0   failed checks: 10
+
+== AXE violations by rule ==
+
+== FAILED CHECKS ==
+panel-all-cards/desktop-light: filename isolated in <bdi>  []
+panel-all-cards/desktop-dark: filename isolated in <bdi>  []
+panel-all-cards/iphone-light: filename isolated in <bdi>  []
+panel-all-cards/iphone-dark: filename isolated in <bdi>  []
+panel-all-cards/w360-light: filename isolated in <bdi>  []
+panel-all-cards/w360-dark: filename isolated in <bdi>  []
+panel-all-cards/w320-light: filename isolated in <bdi>  []
+panel-all-cards/w320-dark: filename isolated in <bdi>  []
+panel-all-cards/zoom200-light: filename isolated in <bdi>  []
+panel-all-cards/zoom200-dark: filename isolated in <bdi>  []
+
+== horizontal scroll ==
+home-assistant-mode/w320-light: +21px
+home-assistant-mode/w320-dark: +21px
+home-manual-mode/w320-light: +21px
+home-manual-mode/w320-dark: +21px
+panel-all-cards/w320-light: +21px
+panel-all-cards/w320-dark: +21px
+panel-withheld-all/w320-light: +21px
+panel-withheld-all/w320-dark: +21px
+panel-restart-warning/w320-light: +21px
+panel-restart-warning/w320-dark: +21px
+panel-privacy-open/w320-light: +21px
+panel-privacy-open/w320-dark: +21px
+
+== off-screen elements ==
+home-assistant-mode/w320-light: button.assistant-pill L-5 R159
+home-assistant-mode/w320-dark: button.assistant-pill L-5 R159
+home-manual-mode/w320-light: button.assistant-pill L-5 R159
+home-manual-mode/w320-dark: button.assistant-pill L-5 R159
+panel-all-cards/w320-light: div.assistant-head L-21 R320 ; button.btn L-5 R75 ; div.assistant-log L-21 R320 ; div.msg L-5 R304 ; span.msg__label L-5 R304 ; p.msg__text L-5 R304 ; div.msg L-5 R304 ; section.sys-card L-5 R304
+panel-all-cards/w320-dark: div.assistant-head L-21 R320 ; button.btn L-5 R75 ; div.assistant-log L-21 R320 ; div.msg L-5 R304 ; span.msg__label L-5 R304 ; p.msg__text L-5 R304 ; div.msg L-5 R304 ; section.sys-card L-5 R304
+panel-withheld-all/w320-light: div.assistant-head L-21 R320 ; button.btn L-5 R75 ; div.assistant-log L-21 R320 ; div.msg L-5 R304 ; span.msg__label L-5 R304 ; p.msg__text L-5 R304 ; div.msg L-5 R304 ; section.sys-card L-5 R304
+panel-withheld-all/w320-dark: div.assistant-head L-21 R320 ; button.btn L-5 R75 ; div.assistant-log L-21 R320 ; div.msg L-5 R304 ; span.msg__label L-5 R304 ; p.msg__text L-5 R304 ; div.msg L-5 R304 ; section.sys-card L-5 R304
+panel-restart-warning/w320-light: div.assistant-head L-21 R320 ; button.btn L-5 R75 ; div.assistant-log L-21 R320 ; div.msg L-5 R304 ; span.msg__label L-5 R304 ; p.msg__text L-5 R304 ; div.msg L-5 R304 ; section.sys-card L-5 R304
+panel-restart-warning/w320-dark: div.assistant-head L-21 R320 ; button.btn L-5 R75 ; div.assistant-log L-21 R320 ; div.msg L-5 R304 ; span.msg__label L-5 R304 ; p.msg__text L-5 R304 ; div.msg L-5 R304 ; section.sys-card L-5 R304
+panel-privacy-open/w320-light: div.assistant-head L-21 R320 ; button.btn L-5 R75 ; div.assistant-privacy L-21 R320 ; p.assistant-privacy__lead L-5 R304 ; p. L-5 R304 ; p. L-5 R304 ; p. L-5 R304 ; p.assistant-privacy__lead L-5 R304
+panel-privacy-open/w320-dark: div.assistant-head L-21 R320 ; button.btn L-5 R75 ; div.assistant-privacy L-21 R320 ; p.assistant-privacy__lead L-5 R304 ; p. L-5 R304 ; p. L-5 R304 ; p. L-5 R304 ; p.assistant-privacy__lead L-5 R304
+
+== assertive/alert ==
+
+== targets < 24px ==
+input.[] 13x13  <- settings-assistant-section/desktop, settings-assistant-section/iphone, settings-assistant-section/w360, settings-turn-off-and-clear/desktop
+
+== targets < 44px (spec §8.3) ==
+button.btn[להמשיך עם העוזר]  <- desktop 146x32
+button.btn[סגירה]  <- desktop 67x32
+
+== best-practice advisories (not in the bar) ==
+heading-order: start-first-login, start-with-conversation, home-assistant-mode, home-manual-mode, home-mode-switch-click, home-mode-switch-patch-fails
+region: panel-new-conversation-confirm, settings-clear-confirm
+skip-link: panel-new-conversation-confirm, settings-clear-confirm
+
+== axe "incomplete" (needs manual review) ==
+color-contrast: 49 scenario(s) e.g. start-first-login, start-with-conversation, home-assistant-mode, home-manual-mode
+done

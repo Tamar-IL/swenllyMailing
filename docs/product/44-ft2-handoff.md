@@ -1,6 +1,36 @@
 # 44: FT-2 handoff (for a new session)
 
-**Branch:** `claude/nifty-bardeen-98hkdt` (continues `claude/inspiring-cerf-32488n`). Push only to the branch your session names. Never open a PR unless the founder asks.
+**Branch:** `claude/affectionate-wright-rnfmop` (continues `claude/nifty-bardeen-98hkdt` from `51cf05d`). Push only to the branch your session names. Never open a PR unless the founder asks.
+
+## Phase 5 (2026-12-19): built; browser gate passed; design review waits on F-C
+- **Built:**
+  - assistant-first `/start` for new owners, with the landing rule of doc 21 §2.1;
+  - the floating pill and panel on every shell and import route (a modal sheet on mobile);
+  - app-rendered cards that keep working when the assistant is at 503;
+  - resume through `runningTurnId`, with the poll chained at about 1 s plus backoff;
+  - the setup-mode switch (`PATCH /api/setup/mode`), and the owner off-switch in Settings;
+  - all the as-built API states: 409 adoption, the 400 counter, 429 `retryAfterSeconds`, the diverted withheld marker, and the egress restart divider.
+  - Specs are doc 23 §15 and doc 21 §19.
+- **Backend:**
+  - F7 instrumentation is the `setup_milestones` table (0346), recorded from the existing setup routes, with no new call. The founder's SQL is in doc 20 §14.
+  - X1: the card row is written before the fixed reply. X3: `/config.messageMaxChars`. X7: `retryAfterSeconds` plus `Retry-After`.
+- **Gates:**
+  - Browser QA `86` FAIL, then `87` and Recheck 2 PASS: axe 0 violations in 185 runs, light and dark; RTL; mobile at 390, 360 and 320; keyboard; reflow.
+  - Harness: `apps/web/test/e2e/ft2-phase5.e2e.mjs` (run steps in its header; not in `test:web`). `axe-core` was added as a devDependency.
+- **Suites at the Phase 5 code:** unit 1136, db 404, ac 911, web 600, typecheck clean.
+- **Blocked:** the design review waits on the founder's F-C register review of the 54 `// F-C pending` strings in `apps/web/src/i18n/heAssistant.ts`. It also covers the three server replies: `PASTE_DIVERSION_REPLY`, `PHONE_OR_ID_DIVERSION_REPLY` and `CONVERSATION_RESTARTED_REPLY`. The designer flagged the phrase "הדיוורים נשלחים רק במייל".
+- **Deferred or deviating (frontend report):**
+  - The "done" card has no Undo, because there is no undo endpoint.
+  - The import summary card shows counts and a link, not a 5-row preview.
+  - `cost_cap_upgrade` always shows the higher-plan copy, and its link goes to `/settings`. There is no billing screen, and the API has no daily/monthly distinction.
+  - The mobile `/start` checklist is inline, not a sheet.
+  - The draft in `sessionStorage` is not cleared on sign-out. It is cleared on any diverted answer, and drafts that look like contact details are never stored.
+  - The provider-down note is a client rule: 2 failures in 5 minutes.
+- **Non-blocking leftovers:**
+  - the 320 Home header is tall, because the long address wraps over 4 lines;
+  - the axe advisories `heading-order` and `region`;
+  - 49 axe "incomplete" contrast items, which need a manual pass;
+  - no screen-reader or real-device test.
 
 ## Where things stand (2026-12-18)
 - **Phase 1, import:** done. Gates 63–71 passed.
@@ -33,7 +63,7 @@
     - whether to narrow detector false positives (M-1, 84 N-3: dates with times, 9-digit order numbers, "meet at 10.30");
     - review of the new owner copy (the diverted count, "a new conversation started") in Phase 5.
 - **Next:**
-  1. Phase 5 (assistant UX), Phase 6 (eval and red team), Phase 7 (docs).
+  1. Phase 5 design review (after F-C), Phase 6 (QA, code review, eval ≥90% golden Hebrew set, AI red team (told the one-message conversation-block problem is fixed and tested), critic), Phase 7 (docs, incl. the runbook step for removing a compromised provider-id key, AppSec 81 L2).
 
 ## Read first
 1. `CLAUDE.md`: the org protocol.

@@ -1123,3 +1123,58 @@ All fixed UI copy in this document and the 7 `[new copy]` strings in `23` need a
 - All new Hebrew is marked `[new copy]` for the Haredi-register review (§13.4). The marker is a review note, not UI text.
 - **After ZDR/MAM approval** the 30-day clause is dropped, and only when `ASSISTANT_PROVIDER_ZDR=true` is set with a decisions-log entry (advisor B.3). Never claim "not retained" before then. The copy must be config-selected, not hard-coded.
 - **Critic `71` fix round (changelog).** Manual add is refused up front when commit is unavailable (flag off, no billing account, billing inactive, trial under review, over capacity): no attestation step, no save button, copy says the address was not added and what unblocks it (§7.7, §5.2A, §5.5 one-address card). Pasted rows are numbered as pasted, blank lines counted, and a duplicate says `בשורה {k} של מה שהדבקתם`. All new Hebrew is `[new copy]`.
+
+## 19. Phase 5 deltas - product-design (as-built API states)
+
+**Owner:** ui-visual-designer (written for product-designer sign-off) · **Date:** 2026-12-19 · **Visual spec, tokens, a11y and the copy table:** `23 §15` (string IDs `P5-nn` below are rows of `23 §15.10`, all **[new copy - pending F-C register review]**). Voice rules §0.1/§0.2 apply unchanged; no new card types; no new vocabulary beyond the words in that table.
+
+Phase 4 built the backend and exposed states that §2.6, §4.5, §5.5 and §11.2 did not cover. This section changes **flow and wording only where the as-built API forces it**; each change is marked and the conflicting text is named.
+
+### 19.1 Diverted owner message (supersedes §5.5's chip and system line)
+
+- **Flow.** The owner pastes or types an address/phone/ID. The server stores **no text** (only how many non-blank lines were not kept), never calls the model, and answers with the fixed assistant reply (§5.5's text, quoted by the API) and, if an address was found, the import card.
+- **What the owner sees, in order:** their message as a **withheld marker** `אתם` -> `P5-01`, then the count line (`שורה אחת לא נשמרה.` / `שתי שורות לא נשמרו.` / `{n} שורות לא נשמרו.`, `P5-02`; omitted if the count is unknown); then the import card (when addresses were found); then the assistant's fixed reply. Phone/ID-only: marker, then `מספרי טלפון ומספרים מזהים לא נשמרים כאן…` (API string), no card.
+- **Why the wording does not say "lines with contact details were removed":** the count is of all lines the owner sent, so that sentence would be untrue. The marker says what is certain: the message is not shown and not kept, because it held personal details.
+- **Not an error:** no warning tint, no retry, no alert. The marker explains why nothing is shown; the assistant's reply tells the owner what to do.
+- **Replaces** from §5.5: the inline chips `[התקבלו 3 כתובות]` and the app line `זיהינו 3 כתובות בהודעה שלכם…` (the API does not carry an address count; the card shows it). Edge cases in §5.5 (own address, >{max}, one address) are unchanged **except** that they now apply to the import card and its API answer, not to a chip.
+- **Survives reload** identically (the marker is stored). The textarea is cleared the moment the server says the message was diverted.
+
+### 19.2 Restarted conversation
+
+- **Trigger.** A reply the safety check could not allow to be displayed (`egress_blocked`). The server archives the conversation and starts a new one on the next message.
+- **What the owner sees now:** the log stays as it is (cards still work); below it a warning-tint row `P5-03` (`לא הצלחנו להציג את התשובה, ולכן נפתחה שיחה חדשה. אפשר להמשיך לכתוב כאן.`) and `P5-04` (`העוזר לא יזכור את מה שנכתב עד כאן. מה שהכנתם — קבוצות, תבניות, רשימות — נשאר.`), then a divider `התחילה שיחה חדשה` (`P5-05`). No retry button: the owner retypes in the new conversation.
+- **After reload:** the old conversation is not shown (the server returns an empty conversation). Within the same tab the divider and `P5-04` show once on the empty log, until the owner's next message; after that the plain empty state of §11.1. **Open for the product-designer:** whether that one-shot reminder is wanted (it is my addition).
+- Fits §11.2 "could not display the answer" (this is its only variant that ends the conversation).
+
+### 19.3 A second turn already running (`409 turn_in_progress`)
+
+Not an error. The app **joins** the running turn: it shows the other window's message, the thinking row and `עצירה`, disables send with the existing sentence `העוזר עונה כרגע בחלון אחר. אפשר להמשיך כשהוא יסיים.` and **keeps whatever the owner typed**. When the turn ends, send is enabled again and the line `P5-06` says the typed message is still there; **nothing is ever sent automatically.** The new-conversation action during a running turn is refused with `P5-07`.
+
+### 19.4 Message length
+
+Limit 2,000 characters (server value; `/config` should expose it, `23 §15.9` X3), counted as the server counts. A counter appears from 90% (`נותרו {n} תווים`; `נותר תו אחד` / `נותרו שני תווים` for the last two); over the limit: `חרגתם ב-{k} תווים` plus the existing sentence `ההודעה ארוכה מדי. קצרו אותה או חלקו לשתיים.`, and send is disabled with that as its reason. **Text is never cut and never cleared**, including after a server 400.
+
+### 19.5 Turn lifecycle and the full code map
+
+The app follows a turn by polling about once a second, even with the panel closed. Mid-turn, **cards appear as they are prepared**; "done by the assistant" cards and the checklist update from the stored result. `עצירה` is offered after 15 s (at once for a turn picked up from another window). Every terminal code now has a designed state (`23 §15.5` is the table). Additions to §4.5/§11.2:
+- **Provider refusal:** `P5-12` (`העוזר לא יכול לענות על זה. אפשר לנסח אחרת, או להמשיך במסכים הרגילים.`), no retry button.
+- **History too long:** `P5-13` with `התחלת שיחה חדשה` (the confirm of §2.6).
+- **Last message unanswered** (after a reload, or an empty completed turn): `P5-14` + `נסו שוב`, which sends that message again.
+- **Hourly message limit** (30 per hour; **supersedes** §4.5's "בעוד כמה שניות"): `P5-15`; send stays enabled.
+- **Send failed:** `P5-16` + `נסו שוב`; the draft is untouched.
+- **Cost caps:** daily/upgrade, top-plan, platform and trial copy as §4.5; **the monthly variant cannot be told apart from the daily one by the API** (open, `23 §15.9` X2).
+- **Provider down:** since the API has no health flag, two consecutive provider failures within 5 minutes trigger the sticky note.
+- **Outcome line:** built from the prepared things, with the nouns in `P5-10` (טיוטה / תבנית / קבוצה / ייבוא שמחכה לבדיקה); only-a-test-mail reads `נשלח מייל בדיקה אליכם. לנרשמים לא נשלח דבר.`
+
+### 19.6 Switching mode (extends §2.6)
+
+- `הגדרה ידנית` stays exactly as decided (P3-M1): permanent, secondary, text, every screen, never disabled. It now also **records the choice** (`PATCH /api/setup/mode`); the toast is §2.6's.
+- **Way back:** on the Home checklist header, a secondary button `להמשיך עם העוזר` (`P5-17`), shown only in manual mode **and** only when the assistant is available and on. It records the choice, shows the toast `עברתם להגדרה עם העוזר. כל מה שהכנתם נשמר.` (`P5-21`) and opens the assistant panel with the stored conversation (the welcome-back line of §2.6). It does not navigate to `/start` (that screen is for the first session, §2.1).
+- **Mode as words, not position:** under the checklist heading `אתם מגדירים ידנית.` / `אתם מגדירים עם העוזר.` (`P5-18`/`P5-19`). No sentence, no button, no hint of any of this when the assistant is unavailable or switched off: Home shows the plain manual checklist (§2.1).
+- Failure to record the choice never blocks the owner: the panel opens or the page navigates anyway; `P5-20` appears quietly under the checklist header for the reverse button only.
+- Clicking a checklist row follows the **effective** mode (§2.3); if the assistant is down at that moment the row works as its manual link.
+- The panel header gets no mode control (it has four items already, §4.2).
+
+### 19.7 Conflicts with earlier text (decisions needed; details in `23 §15.9`)
+
+X1 card order vs the fixed reply's "הן בכרטיס שמעל" · X2 cap variants vs three codes · X3 `/config` lacks the length limit · X7 hourly vs "few seconds" · X9 §2.6 describes only the manual button. Questions: should backend swap the card/notice insert order (preferred), add `period` and `retryAfterSeconds`, and expose the limit? May the draft be kept in `sessionStorage` when it might hold a pasted address (my recommendation: clear it on any diverted answer)?

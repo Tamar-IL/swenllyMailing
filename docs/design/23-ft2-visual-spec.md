@@ -727,3 +727,279 @@ No new tokens, components or hex values. Everything below reuses the existing sy
 11. **Held-list expiry line** `הרשימה שמורה עד {ready_expires_at}` is fs-200 `--text-muted` in card D variant 2 and under the review footer.
 12. **Halt strip** copy follows the single rule; visuals unchanged (§14.2 above). **Card E** shows no group rename from the assistant.
 
+
+---
+
+## 15. Phase 5 deltas (as-built API states)
+
+**Owner:** ui-visual-designer · **Date:** 2026-12-19 · **Input:** the Phase 4 API as built (`apps/api/src/http/routes/assistant.ts`, `domain/assistant/service.ts` `beginTurn`/`readTurn`, `loop.ts` `finish`, `prompt/fixedReplies.ts`, `errors.ts`, `routes/setup.ts`; doc 20 §6.11, §13). **Flow and product wording for the same states:** doc 21 §19. **Hands to:** `frontend-engineer`, `qa-engineer` (§15.8).
+
+**Rules for the whole section.**
+- **Zero new colours, zero new hex, zero new tokens.** Everything below is §1.1 tokens recombined, plus six new class names (§15.9). The warning tint is the loudest thing used; **nothing here is red** except the existing `.field--error` on the over-limit textarea (15 §4.11, unchanged).
+- Logical properties only (15 §3.4 CI grep applies). Targets >= 44 (§8.3). No motion beyond §8.1 #10-#11 (arrival fade, thinking dots).
+- **Closed vocabulary.** Every string is either quoted from doc 21 or listed in §15.10 tagged **[new copy - pending F-C register review]**. The frontend adds them to `apps/web/src/i18n/he.ts` under the proposed keys; **no string is hard-coded, and no server text is rendered for a code that has app copy** (the poll's `reply` is rendered only for a completed turn; for `egress_blocked` and every other failed code the UI shows its own `he.ts` copy).
+- All state machines below assume the panel/sheet of §4. The same log component renders on `/start` (§3.1) without the pill.
+
+### 15.1 Diverted owner message (PII gate)
+
+**What the API gives.** `GET /api/assistant/conversation` returns `{ role:'owner', text:'', diverted:true, removedLines:N }` for a message the gate caught, followed (by `seq`) by the fixed reply as an ordinary `{ role:'assistant', text }` (from `PASTE_DIVERSION_REPLY` when an address was found, `PHONE_OR_ID_DIVERSION_REPLY` otherwise) and, only when an address was found, `{ role:'card', kind:'import_review', id }`. `POST /messages` answers `{ turnId, diverted:true }`; the turn is already `completed` and the model is never called. **`N` counts every non-blank line of what the owner sent, not only the lines that held a contact detail** (the stored key is still named `removed_lines`; `service.ts` comment). The marker must therefore say "these lines were not kept", never "these lines contained contact details".
+
+**Design: the withheld-message marker (`.msg--withheld`).** It replaces the owner bubble's text. It keeps the owner's cues (label `אתם`, start alignment, `--bg-sunken` surface) so the owner still sees *their* message went through, but its edge is **dashed**, the same "this is absent on purpose" idiom as the skipped step's dashed ring (§3.3). It is not a card (no `--sys-bar`, no `מהמערכת` header) and not an error (no warning tint, no triangle).
+
+```
+אתם
+┌ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ┐
+  (i)  ההודעה לא מוצגת כאן, כי היו בה פרטים אישיים.
+       3 שורות לא נשמרו.
+└ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ┘
+┌ מהמערכת ───────────────────────────┐        (only if an address was found)
+│ ייבוא מהדבקה  ... [import_review]  │
+└────────────────────────────────────┘
+העוזר
+קיבלתי את ההודעה. את הכתובות לא ראיתי — הן בכרטיס שמעל. ...
+```
+
+```css
+.msg--withheld{ align-self:flex-start; max-inline-size:85%; }                 /* same slot as .msg--owner */
+.msg--withheld .msg__text{
+  display:flex; gap:var(--sp-2); align-items:flex-start;
+  background:var(--bg-sunken); border:1px dashed var(--border-control); border-radius:var(--radius-md);
+  padding:var(--sp-3) var(--sp-4); margin:0;
+  font-size:var(--fs-300); line-height:var(--lh-body); color:var(--text-primary); }
+.msg--withheld svg{ flex:none; inline-size:14px; block-size:14px; margin-block-start:4px; color:var(--text-muted); } /* IconInfo, aria-hidden */
+.msg__withheld-count{ display:block; margin-block-start:var(--sp-1);
+  font-size:var(--fs-200); color:var(--text-secondary); font-variant-numeric:tabular-nums; }
+@media (max-width:479px){ .msg--withheld{ max-inline-size:100%; } }
+```
+
+- **Text:** line 1 `P5-01`; line 2 the count, plural helper (11 §6.3): 1 -> `P5-02a`, 2 -> `P5-02b`, 3+ -> `P5-02c` (digits for 3+, tabular). **`N` is 0, missing or not a number -> omit line 2 entirely** (never render "0 שורות").
+- **Why the wording is "personal details", not "contact details":** the same marker serves a message that held only a phone, ID or card number (no import card). `פרטים אישיים` is true for all four.
+- **Contrast:** `--text-primary` on `--bg-sunken` is >= 15:1 (the §1.3 `--text-primary` pairings are all >= 12); count line `--text-secondary` on `--bg-sunken` 6.65 light / 7.18 dark (§1.3). The dashed border is decorative: the *words* carry the meaning, so its contrast against the log ground is not relied on (`--border-control` is 3.37 on canvas; **not measured on `--bg-sunken`**).
+- **Order inside the exchange (visual):** marker -> card (if any) -> the assistant's fixed reply. The fixed reply says the addresses are in the card "above" (`שמעל`); the API stores the card *after* the reply, so rendered as stored the sentence points the wrong way. Required rendering rule until the API order is fixed (conflict X1, §15.9): within one diverted exchange (from a `diverted:true` owner message up to the next owner message) render `import_review` **before** the assistant text.
+- **Never an error:** no `role="alert"`, no retry button, no shake, no warning tint. The assistant's reply that follows is the explanation of what to do next; the marker only explains why the owner's own words are not shown.
+- **Time:** the diverted reply arrives instantly. On `POST` -> `{diverted:true}` the UI **does not show the thinking row**; it clears the textarea (the text was discarded server-side and must not stay on screen or in session storage), fetches `GET /conversation` once, and renders the exchange. No arrival animation for the marker (owner echo, §8.1 #10); the reply and card use the #10 fade.
+- **Screen reader:** the log (`role="log"`, polite, additions only) announces the three nodes in DOM order, each once: visually hidden prefix `אתם כתבתם:` (existing, §2) + marker sentences; then `כרטיס מהמערכת:` + card; then `העוזר אמר:` + reply. The count line is part of the marker's text node so it is read as one sentence. No extra live region.
+- **Focus:** stays in the textarea. The card is not focused (focus never jumps, doc 21 §12).
+- **Reload / resume:** the marker is rebuilt from the stored `{diverted, removedLines}` and looks identical, so a diverted exchange survives reload.
+- **Mobile sheet:** same markup; below 480px the marker takes the full log width (rule above); cards are the count + `[בדיקה ואישור]` form already specified (doc 21 §4.2). **RTL:** the info glyph is non-directional (does not mirror); the count line is a Hebrew sentence with digits, no `<bdi>` (§8.4 r6).
+
+### 15.2 Restarted conversation (`egress_blocked`)
+
+**What the API gives.** A turn whose reply the egress tripwire blocked ends `status:'failed', code:'egress_blocked'`; in the same transaction the conversation is archived and a fixed notice (`CONVERSATION_RESTARTED_REPLY`) is stored. The poll's `reply` carries that sentence. The **next** `GET /conversation` returns `{messages:[], runningTurnId:null}` (no active conversation) and the next `POST` opens a clean one. So: **in the current page session the owner still holds the old log in memory; after any reload it is gone.**
+
+**Current session (the poll saw `egress_blocked`).**
+1. Do **not** clear or fade the log and do not refetch it (the refetch would return an empty list and erase what the owner is reading). Cards already on screen stay live: they are views on app records and do not depend on the conversation (doc 21 §4.5).
+2. Append, in this order, at the log's end: (a) an `.assistant-row--error` (warning tint, **never red**) whose first line is the app copy `P5-03` (identical wording to the API constant; a frontend test pins `he.ts` to it) and whose second line (fs-200, `--text-secondary`) is `P5-04`. **No retry button**: the owner's message is in the archived conversation; retyping into the new one is the honest path, and the textarea is already enabled. (b) A system line (`.sysline`, §2 rule 6) `P5-05` as the **divider**.
+3. Everything above the divider is visually unchanged (not dimmed: dimming the log is forbidden, §4.4). The divider and the second line are what tell the owner the assistant no longer remembers it.
+4. The input is re-enabled; the next send starts the new conversation. Local state "conversation epoch" increments so the next `GET /conversation` (after the first new send) replaces the log with the server's list **but keeps the divider and the row above it pinned at the top as a header of the new conversation** until the owner reloads or opens `⋯` -> new conversation. (Replace-then-prepend, not replace.)
+5. Panel closed when it happens: the pill gets the text badge `1 מחכה` (existing) and the announcement `P5-11`.
+
+**After a reload within the same tab session** the server shows an empty conversation. The UI keeps one boolean in `sessionStorage` (`assistantRestarted=1`, **no text, no ids**) set at step 2 and cleared on the next successful send. While it is set, the empty log renders the divider `P5-05` + the second line `P5-04` as one start-aligned fs-300 `--text-secondary` paragraph (a long system line drops its rules, §2 rule 6) **instead of** the "never-used" empty state of doc 21 §11.1. After the flag is cleared (or a new tab) the owner sees the plain empty state: honest, because the old conversation really is not shown.
+
+**Screen reader:** the error row is `role="status"` (polite) and is read as `P5-03` then `P5-04`; the divider is a separate `role="status"` node read as `P5-05`. Focus does not move (the owner may be typing in the textarea).
+
+### 15.3 `409 turn_in_progress` with `turnId`
+
+**Cause:** a second tab, or a double send. The body is `{ error:'turn_in_progress', turnId }`. It is **not an error state**: the UI adopts the running turn.
+
+| Step | What the UI does |
+|---|---|
+| 1 | The textarea keeps its text **exactly as typed** (never cleared, never trimmed, never submitted later on its own). The `שולחים…` marker is removed. |
+| 2 | Fetch `GET /conversation` once (so the other tab's owner message appears), then start the §15.5 poll on `turnId` with `after=0`. Cards already rendered from the conversation are not re-added by replayed events (dedupe key `kind:refId`, §15.5). |
+| 3 | Show the thinking row (`העוזר חושב…`, `role="status"`) **with `עצירה` visible at once** (the turn may already be old; the 15 s timer cannot be known). |
+| 4 | **Send is disabled** and the visible reason sits in the helper slot (`.assistant-helper`, `--text-secondary`): the existing doc 21 §4.5 sentence `העוזר עונה כרגע בחלון אחר. אפשר להמשיך כשהוא יסיים.` (this supersedes the shortened `…בחלון אחר…` of §4.4, conflict X6). The textarea stays enabled and typeable. |
+| 5 | The turn goes terminal: remove the row, `GET /conversation` once, render the outcome per §15.5, **re-enable send**, and replace the helper with `P5-06` for the first 6 s (`role="status"`, polite): the typed message is still in the box and the owner decides whether to send it (it may now be redundant). Then the helper returns to its normal text. |
+
+- A 409 from `DELETE /conversation` (the `⋯` -> new conversation confirm while a turn runs) closes the confirm and shows `P5-07` in the helper slot; nothing is deleted.
+- If the poll for the adopted turn returns 404 (the conversation was cleared elsewhere), stop silently, refetch the conversation, re-enable send.
+- Tokens: no new styling; helper + disabled send use the existing disabled-with-visible-reason pattern (15 §4.1). **Mobile:** identical; the helper wraps to two lines above the input row.
+
+### 15.4 `400 message_too_long` and the character counter
+
+**Limit.** The server counts **Unicode code points** (`[...text].length`) against `ASSISTANT_OWNER_MESSAGE_MAX_CHARS`, **default 2,000** (`apps/api/src/config.ts`). `GET /api/assistant/config` does not return it (conflict X3). Until it does, the frontend uses one exported constant `ASSISTANT_MESSAGE_MAX = 2000`; when the endpoint adds `ownerMessageMaxChars`, that value wins. **Count with `Array.from(text).length`, never `text.length`** (an emoji or a mathematical letter is one point on the server and two UTF-16 units in JS).
+
+```
+[ textarea ........................................ ] [ שליחה ]
+אל תכתבו כאן כתובות או פרטים של נרשמים — ...                 נותרו 120 תווים
+```
+
+```css
+.assistant-meta{ display:flex; gap:var(--sp-3); justify-content:space-between; align-items:flex-start; margin-block-start:var(--sp-2); }
+.assistant-meta .assistant-helper{ flex:1; margin:0; }
+.assistant-count{ flex:none; }                       /* §4.3: --text-secondary, tabular-nums; no change */
+.assistant-count--over{ color:var(--text-primary); font-weight:var(--fw-semibold); }   /* weight + words carry it, not colour */
+@media (max-width:479px){ .assistant-meta{ flex-direction:column; gap:var(--sp-1); } }
+```
+
+| State | Condition (`n` = max - length) | Counter | Textarea | Send |
+|---|---|---|---|---|
+| Quiet | length < 90% of max (1,800) | not rendered | normal | normal |
+| Near | 90% <= length <= max | `נותרו {n} תווים` (`P5-08`), `--text-secondary` | normal | normal |
+| Over | length > max | `חרגתם ב-{k} תווים` (`P5-09`), `.assistant-count--over`, **plus** the field error | `.field--error` treatment + triangle glyph message `ההודעה ארוכה מדי. קצרו אותה או חלקו לשתיים.` (existing, doc 21 §4.3) below the textarea, `aria-invalid="true"` | **disabled, with that sentence as its visible reason** |
+| Empty / whitespace only | `text.trim() === ''` | not rendered | normal | disabled (the server answers an empty message with the same `message_too_long` code, X4: the UI never sends one) |
+
+- **`maxlength` is never set** on the textarea: it silently cuts a pasted text and loses what the owner wrote. Text is only ever blocked at send, never truncated.
+- **Server 400 `message_too_long`** (a count mismatch, or a hand-built request): show the Over state, restore the draft exactly, keep focus in the textarea; no toast.
+- **Announcements:** the counter element is **not** a live region (it would read every keystroke). A visually hidden polite `role="status"` node is updated only when the state *changes* (Quiet->Near: `P5-08` with the current n; Near->Over: the error sentence). The textarea's `aria-describedby` lists helper, counter and error ids, so focus on the field reads them.
+- **Target/RTL:** the counter sits at the inline-end of the meta row (physical left in RTL), the same edge as `שליחה`; digits tabular. Below 480px it stacks under the helper, inline-start aligned.
+
+### 15.5 Polling lifecycle (`GET /api/assistant/turns/:id?after=`)
+
+**The loop.** After a non-diverted `POST` (202) or an adopted 409: `await GET /turns/:id?after=<lastSeq>`, then wait 1,000 ms, then again (`setTimeout` chained from the response, never `setInterval`, so requests never overlap). `lastSeq` = the highest event `seq` seen. On network failure back off 1, 2, 4, 8 s (cap 8 s) and show the existing offline bar; the draft and the log are untouched. 404 -> §15.3. 401 -> session-expired row (§4.4). Tab hidden: poll at 5 s; on `visibilitychange` visible poll at once. The poll runs **while the panel is closed** (the turn finishes either way); on a terminal result with the panel closed, the pill shows `1 מחכה` and a visually hidden `role="status"` sibling says `P5-11` (the badge text change alone is not announced).
+
+**While `status === 'running'`.**
+
+| Element | Visual | Announcement |
+|---|---|---|
+| Thinking row | `.assistant-row` `העוזר חושב…` + `.ellipsis` (§4.4), at the log's end; textarea typeable; send disabled with that row as the reason | `role="status"`, announced once when inserted; the row's text is never rewritten while running (no per-second chatter) |
+| Slow (elapsed > 15 s, or adopted turn) | the **same row** gains a second sentence + `עצירה` (quiet `sm`, 44 tall): `זה לוקח יותר מהרגיל…` (existing). The server deadline is 90 s (`ASSISTANT_TURN_DEADLINE_MS`); the UI shows nothing new after 15 s | a new status node is appended, so it is announced once |
+| `עצירה` clicked | `POST /turns/:id/cancel` -> `{cancelRequested:boolean}`. The button is replaced by the text `עוצרים…` (existing) in the same status node. **Do not assume it stopped**: keep polling until the status is terminal. `cancelRequested:false` means the turn already ended: the next poll resolves it. Focus: the clicked button leaves the DOM, so **focus moves to the textarea** | node text change is announced (polite) |
+| `kind:'card'` event | render the card at once, in event order, from `cardKind` + `refId` (the app fetches the record itself; `refId:null` kinds - composer, hand-off - render from app state). Dedupe by `cardKind:refId` against cards already in the log (needed after a reload mid-turn, when the conversation already holds them). Arrival fade (§8.1 #10). The thinking row stays **below** the new card | polite via the log; card prefix `כרטיס מהמערכת:` |
+| `kind:'effect'` event | **Not rendered as a row.** It (a) invalidates the setup state (`GET /api/setup`) so the checklist updates live, (b) is added to a local list for the outcome line (§ below). The "done by the assistant" card with Undo (card G) comes from the stored notice at the end of the turn | none (the checklist's state word change is announced by its own status, §3.3) |
+| `kind:'error'` event | ignored while running (the code is read from the turn's top-level `code` at terminal) | - |
+
+**Terminal (`status` `completed` | `failed` | `cancelled`).** Remove the thinking row (removed, not faded); `GET /conversation` once and reconcile by `seq` (authoritative; **exception: after `egress_blocked`, §15.2 - never replace the log**). For `completed`, the `reply` string is the assistant's text (several assistant texts are joined with `\n`; render as paragraphs). Re-enable send; focus is not moved. If a completed turn has no reply, no card and no effect, treat it as the unanswered state (below).
+
+**Terminal code -> state.** `code` is the turn's `outcome_code`. Every code in `errors.ts` is listed. Rows tagged **GAP** had no designed state before this section.
+
+| Code | State shown | Region | Input | Doc |
+|---|---|---|---|---|
+| `null` (completed) | the reply + cards | log | enabled | §4.5 |
+| `cancelled` | `עצרנו. {outcome}` | `.assistant-row` | enabled | 21 §4.5 Stopped |
+| `deadline`, `timeout` | Error row: `העוזר לא הצליח לענות. {outcome}` + `נסו שוב` + `אפשר להמשיך במסכים הרגילים.` | `.assistant-row--error` | enabled | 21 §4.5 Error |
+| `internal`, `overloaded`, `rate_limited` (provider side, as a turn code) | same Error row | same | enabled | 21 §4.5 Error |
+| `provider_unavailable` | Error row as above. **Two in a row within 5 minutes in this page session -> the sticky provider-down note** of doc 21 §4.5 (client-side rule: the API exposes no health flag, X5) | row, then `.assistant-note` | enabled for the first; **disabled** once the note shows (placeholder = `העוזר לא זמין כרגע`, §4.3) | 21 §4.5 |
+| `result_rejected` | `לא הצלחנו להציג את התשובה. {outcome}` + `נסו שוב` | `.assistant-row--error` | enabled | 21 §11.2 |
+| `egress_blocked` | restarted-conversation state | §15.2 | enabled | **GAP**, closed by §15.2 |
+| `refused` | `P5-12` + `נסו שוב` is **not** offered (retrying the same text refuses again); `אפשר להמשיך במסכים הרגילים.` | `.assistant-row--error` | enabled | **GAP** |
+| `context_too_long` (as a turn code: the history grew too long) | `P5-13` + secondary `sm` `התחלת שיחה חדשה` (opens the existing confirm of doc 21 §2.6) | `.assistant-row--error` | enabled | **GAP** |
+| `cost_cap_upgrade` | doc 21 §4.5 cap variant 1 (daily, a higher plan exists), button `לצפייה בתוכניות`; **trial plan -> variant 2** (the app knows the plan) | `.assistant-note` | disabled until the panel is reopened or the page reloaded (X2: the first blocked send is the only preflight) | 21 §4.5 |
+| `cost_cap_top_plan` | cap variant 3 (no button) | `.assistant-note` | same | 21 §4.5 |
+| `cost_cap_platform` | cap variant 4 (no button, never an upgrade prompt) | `.assistant-note` | same | 21 §4.5 |
+| `disabled`, `owner_off` | "kill switch flipped while open": footer replaced by `העוזר כבוי כרגע. כל מה שהכנתם נשמר.` + quiet `סגירה`; pill unmounts after close | footer row | removed | 21 §4.5. Same states for `POST` -> `503 disabled` / `403 owner_off` |
+
+**Cost-cap monthly variant (doc 21 §4.5, fifth row) is unreachable** (X2): no code distinguishes daily from monthly. Interim: `cost_cap_upgrade` uses variant 1 and `cost_cap_top_plan` variant 3, both of whose "מחר" is wrong for a monthly block. Needs a backend decision (§15.9).
+
+**The outcome line `{outcome}`** is built from the effects collected in the poll (doc 21 §4.5, M9), never fixed: no effects -> `לא הוכן דבר. לנרשמים לא נשלח דבר.`; otherwise `הוכנו: {kinds}. אפשר לבטל בכרטיסים. לנרשמים לא נשלח דבר.` where `{kinds}` joins the noun phrases `P5-10a-d` with `·` (§14 item 7, as in card E), plural helper per count. `test_queued` adds the existing sentence `נשלח מייל בדיקה אליכם.`; when it is the **only** effect the line is `נשלח מייל בדיקה אליכם. לנרשמים לא נשלח דבר.` (no `הוכנו:`). Kinds and counts only, never names. A failed `POST` produced no turn, so it has no outcome line.
+
+**Unanswered last message (resume, and the safety net).** `GET /conversation` does not return a failed turn's code, so after a reload the owner would see their message with no reply. Rule: if `runningTurnId` is null and the last row is a non-diverted owner message with no later assistant, card or notice row, render a `.assistant-row` below it: `P5-14` + secondary `sm` `נסו שוב`. `נסו שוב` re-sends **that message's text** as a new `POST` (a duplicate owner message appears in the history; accepted). The same row is the fallback for a `completed` turn with no content.
+
+**Resuming a running turn.** `runningTurnId` non-null on load -> thinking row + `עצירה`, poll from `after=0` with the card dedupe above. Reduced motion: dots static, as §4.4.
+
+**Failed POST (not 409/400):** `429 rate_limited` -> helper slot `P5-15`, send **stays enabled** (the cap is hourly, not seconds - X7; the server decides each time), message untouched; `503`/`403` -> kill-switch row above; network or 5xx -> `.assistant-row--error` `P5-16` + `נסו שוב` (re-sends the draft still in the textarea). In every case the draft is restored exactly.
+
+### 15.6 Setup-mode switch UI (`PATCH /api/setup/mode`)
+
+**Model.** `mode` (what the UI obeys) is the server's **effective** mode: `assistant` only if the assistant is effectively enabled, else `manual`. `lastMode` is stored and is never shown. The UI never computes the mode itself and never lets a stored preference override an unavailable assistant. What mode changes: (a) where a new owner lands (`/start` or Home, doc 21 §2.1); (b) what a click on a checklist row does (AI mode: appends an app turn + card to the panel, opening it if closed; manual mode: navigates to the real screen, doc 21 §2.3). Opening the bubble never changes the mode (asking a question is not a switch).
+
+**1. `הגדרה ידנית` (founder P3-M1, doc 24) - unchanged and permanent.** Same label, same secondary button, same places (`/start` top bar, the rail, the import shells, Home). It stays a link to `/#setup`. **Added:** pressing it fires `PATCH /api/setup/mode {mode:'manual'}` **without waiting**: navigation and focus go to the Home checklist heading as today, then the toast `עברתם להגדרה ידנית. כל מה שהכנתם נשמר.` (existing, doc 21 §2.6). A failed PATCH is silent (the owner has already left; the next row click works on the stored mode and the setup read will correct it). On Home in manual mode the button remains **visible and enabled** (it still takes the owner to the checklist); it is never removed, disabled or restyled, in any mode.
+
+**2. `להמשיך עם העוזר` (new) - the way back.** Lives in the **Home checklist header only** (`.checklist__head`), at the inline-end, **only when `mode === 'manual'` and the assistant is available and switched on by the owner** (`/api/assistant/config`: `available && ownerEnabled`). Secondary `sm` button, text label, 44 tall on touch; it is never in a menu and never the primary (the primary on Home is the next step).
+
+```
+התחלה — ארבעה צעדים (2 מתוך 4 הושלמו)            [ להמשיך עם העוזר ]
+אתם מגדירים ידנית.
+▰▰▱▱
+```
+```css
+.checklist__head{ display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--sp-2) var(--sp-4); }
+.checklist__mode{ flex-basis:100%; margin:0; font-size:var(--fs-200); color:var(--text-secondary); }
+.setup-mode-err{ flex-basis:100%; margin:0; font-size:var(--fs-200); color:var(--text-secondary); }   /* no colour, no glyph beyond the words */
+@media (max-width:479px){ .checklist__head .btn{ inline-size:100%; } }
+```
+
+- **State sentence** (`.checklist__mode`, so the mode is a word, never a position): `אתם מגדירים ידנית.` (`P5-18`) / `אתם מגדירים עם העוזר.` (`P5-19`). Rendered **only when the assistant is available and on**. When the assistant is unavailable (any of the four switches off, effective mode forced to manual) **nothing about modes renders**: no sentence, no button, no apology; Home shows the plain manual checklist (doc 21 §2.1 "the product must look finished, not broken").
+- **Press:** the button gets `aria-busy="true"` and stays enabled; `PATCH {mode:'assistant'}`; on success (a) toast `P5-21`, (b) the assistant panel/sheet opens (the pill's open path, so the stored conversation and the welcome-back line of doc 21 §2.6 appear), focus to its textarea; the sentence flips to `P5-19` and the button is removed from the header (it would now be a no-op). **If the answer says `mode:'manual'`** (the assistant became unavailable meanwhile) do nothing visible except hide the control, as above. **Failure** (network/5xx): the panel still opens (the owner's intent is clear; the preference is secondary) and `P5-20` appears under the header as `.setup-mode-err` (`role="status"`), the button re-enabled; it clears on the next success.
+- **Focus on close:** closing a panel that was opened from this button returns focus to `הגדרה ידנית`'s neighbour if the button still exists, else to the pill (the generic §8.2 rule is for pill-opened panels).
+- **`/start` has no reverse control:** its mode is by definition assistant, and `הגדרה ידנית` is already the only switch the owner needs there. The rail and the top-bar instances both call the same handler.
+- **Mobile (< 768):** the header wraps; the button is full width below the heading (< 480) at `sm` min 44; the strip of §3.4 is untouched. The setup strip (`.setup-strip`) gets **no** switch (it is a pointer, not a settings control).
+- **Switching while a turn runs:** mode switches are allowed (they change preference, not the turn). `הגדרה ידנית` does not cancel a running turn; the turn finishes in the background and the pill shows `1 מחכה`.
+- **Row clicks in AI mode on Home** open the panel with the card appended; the page behind stays interactive (non-modal desktop panel). If the assistant is down at that moment the row falls back to its manual link (a row is never a dead control).
+
+### 15.7 Focus and live-region summary (for QA)
+
+| Event | Focus | Live region |
+|---|---|---|
+| Send (any outcome) | stays in textarea | thinking row `status` (polite) |
+| Diverted exchange arrives | stays in textarea | `log` reads marker, card, reply once |
+| 409 adopted | stays in textarea | helper sentence, polite; `P5-06` when free |
+| `עצירה` pressed | -> textarea (button leaves DOM) | `עוצרים…` replaces the row text |
+| Terminal error row appears | unchanged | `status` (polite). **Nothing in this panel is `role="alert"` / `aria-live="assertive"`**: assertive would cut off the owner mid-typing |
+| `נסו שוב` pressed | -> textarea | the new thinking row |
+| Restarted conversation | unchanged | error row + divider, polite |
+| Counter crossing 90% / over | unchanged | hidden status node, state changes only |
+| `להמשיך עם העוזר` | -> panel textarea | toast `P5-21`, polite |
+| Panel closed, turn finishes | unchanged | hidden status `P5-11` next to the pill |
+
+### 15.8 Additions to the visual QA checklist (§12)
+
+1. A diverted message in light and dark, at 320px and at 200% text zoom: dashed marker readable, count line wraps, nothing clipped; with an address (card + reply follow, card first) and with phone-only (reply only).
+2. Marker with `removedLines` = 0, 1, 2, 3, 12: the right plural, no "0".
+3. `egress_blocked` in-session: old log intact, error row + divider appended, old cards' buttons still work; reload: empty log with divider+P5-04 once, then plain empty state after the next send.
+4. 409 with text typed: text byte-identical after adoption and after the turn ends; no auto-send.
+5. 2,000 / 2,001 code points, an emoji at the boundary, a 5,000-character paste (not truncated, error shown, send disabled, text restored after a forced 400).
+6. Poll killed (offline) mid-turn: offline bar, backoff, resumes; reload mid-turn adopts without duplicate cards.
+7. Every code row of §15.5 with the assistant endpoint returning 503: cards still work (doc 21 §4.5 test).
+8. Mode switch: `הגדרה ידנית` visible and enabled on `/start`, Home (both modes) and both import shells; `להמשיך עם העוזר` absent when any of the four switches is off; failed PATCH still opens the panel.
+9. Screen reader pass (NVDA + VoiceOver, Hebrew): no assertive announcements in the panel; each new log node read once.
+10. axe (WCAG 2.2 AA) on panel with each state; `prefers-reduced-motion`; 400px panel and mobile sheet; keyboard-only through every state.
+
+### 15.9 New classes, conflicts, open questions
+
+**New classes (no new tokens):** `.msg--withheld` (+ `.msg__withheld-count`), `.assistant-meta`, `.assistant-count--over`, `.checklist__head`, `.checklist__mode`, `.setup-mode-err`. Component inventory (§9): **#31 `WithheldMsg`** (new, §15.1) and **#32 `SetupModeSwitch`** (new, §15.6); `.assistant-meta` extends #23. Everything else is #23/#24 reused.
+
+**Conflicts between the existing spec and the as-built API (nothing overridden silently):**
+
+| # | Existing spec | As built | Proposed resolution (decision needed) |
+|---|---|---|---|
+| X1 | Doc 21 §5.5: the owner's message shows chips `[התקבלו 3 כתובות]`, then an app system line `זיהינו 3 כתובות…`, then (if other text) the model's reply. §3 placeholder chip (23 §5.3). | The message is stored with **no text**; only `removedLines` (all non-blank lines, not addresses) exists. The address count is only on the import card. The reply is a fixed assistant-voice string, always (no model call). The fixed reply says the card is "above" (`שמעל`) but the card row is stored **after** the reply. | Chip and system line **dropped** for the diverted case; the marker of §15.1 replaces both (doc 21 §19). Order: **preferred fix is backend: insert the `import_review` card row before the `notice` row in `beginTurn`**; interim: the UI reorders inside a diverted exchange (§15.1). If neither, change the string to `בכרטיס שמתחת` (prompt-engineer; the string is quoted to the model). The placeholder chip (§5.3) remains specified for a future model-visible case but is unused today. |
+| X2 | Doc 21 §4.5: five cap variants (daily+upgrade, trial, top plan, platform, monthly). | Three codes only: `cost_cap_upgrade`, `cost_cap_top_plan`, `cost_cap_platform`. No daily/monthly distinction; no preflight (`/config` has no cap state). | Ask backend for a `period: 'daily'\|'monthly'` on the failed turn (or two more codes). Until then: monthly copy unreachable, the first blocked send is the only signal. |
+| X3 | Doc 21 §4.3: limit 2,000 "from server config". | `GET /api/assistant/config` returns `{available, ownerEnabled, providerRetention}` only. | Add `ownerMessageMaxChars` to `/config` (one field). Until then the client constant 2000 (default) is used. |
+| X4 | - | An empty or whitespace-only message returns `message_too_long` (domain code `context_too_long`). | Misleading code; the UI never sends empty. Suggest backend returns `400 message_empty` (no design impact). |
+| X5 | Doc 21 §4.5 "Provider down (consecutive failures / health flag)". | No health flag in `/config` or the poll. | Client rule "two `provider_unavailable` in 5 minutes" (§15.5). Backend flag optional. |
+| X6 | Doc 21 §4.5 sentence `העוזר עונה כרגע בחלון אחר. אפשר להמשיך כשהוא יסיים.` vs visual 23 §4.4 shortened `…בחלון אחר…`. | The 409 also fires on a same-tab double send. | Use the doc 21 sentence everywhere (§15.3). |
+| X7 | Doc 21 §4.5 rate limit: `אפשר לשלוח הודעה נוספת בעוד כמה שניות.` (burst). | `rate_limited` is **30 turns per hour** (`ASSISTANT_TURNS_PER_HOUR`); no `Retry-After`. "A few seconds" would be false. | New copy `P5-15`; send stays enabled. Ask backend for `retryAfterSeconds`. |
+| X8 | Doc 21 §4.5 Thinking: the owner's text stays in the box until "the gated text" returns. | The 202 says only `diverted: true/false`. | If `false`, the text is safe: show it from the local draft as the owner bubble; if `true`, clear it (§15.1). |
+| X9 | Doc 21 §2.1/§2.6: the mode controls are described only as the `הגדרה ידנית` button. | `PATCH /api/setup/mode` exists with `mode`/`lastMode` on every setup answer. | The reverse control and the state sentence of §15.6; founder P3-M1 untouched. |
+| X10 | Doc 21 §11.2 covers `result_rejected` but no copy for provider `refused`, a too-long history, a restart, or an unanswered message after reload. | All four occur. | `P5-12`, `P5-13`, §15.2, `P5-14`. |
+
+**Open questions for the founder / orchestrator:** (1) X1 order fix: backend reorder vs reword. (2) X2/X7: may backend add `period` and `retryAfterSeconds`? (3) Should a restarted conversation keep the divider after reload (the sessionStorage flag is my addition and adds a small state)? (4) The `sessionStorage` draft of doc 21 §4.5 ("session expired") would keep raw pasted addresses in the browser until sent: recommend it is **cleared on any `diverted:true` answer and never written for a draft that matches the client-side address pattern** (a coarse check; the server gate stays the authority). Not decided here.
+
+### 15.10 Every new Hebrew string - **[new copy - pending F-C register review]**
+
+**Every row of the table below is tagged [new copy - pending F-C register review] and must be approved before the Phase 5 design gate.** Register: plural address, no gendered first person, no exclamation marks. `{n}`/`{k}` use the plural helper (`one`/`two`/`many`, 11 §6.3). Proposed `he.ts` keys are under `assistant.*`. IDs are used by doc 21 §19.
+
+| ID | Where | Hebrew (verbatim) | Key |
+|---|---|---|---|
+| P5-01 | Withheld marker, line 1 | `ההודעה לא מוצגת כאן, כי היו בה פרטים אישיים.` | `withheld.line` |
+| P5-02a | Marker count, one | `שורה אחת לא נשמרה.` | `withheld.count.one` |
+| P5-02b | Marker count, two | `שתי שורות לא נשמרו.` | `withheld.count.two` |
+| P5-02c | Marker count, 3+ | `{n} שורות לא נשמרו.` | `withheld.count.many` |
+| P5-03 | Restart row, line 1 (identical to the API constant `CONVERSATION_RESTARTED_REPLY`) | `לא הצלחנו להציג את התשובה, ולכן נפתחה שיחה חדשה. אפשר להמשיך לכתוב כאן.` | `restarted.line` |
+| P5-04 | Restart row, line 2 (and the after-reload paragraph) | `העוזר לא יזכור את מה שנכתב עד כאן. מה שהכנתם — קבוצות, תבניות, רשימות — נשאר.` | `restarted.note` |
+| P5-05 | Divider | `התחילה שיחה חדשה` | `restarted.divider` |
+| P5-06 | Helper after another tab's turn ends | `העוזר סיים. ההודעה שכתבתם נשמרה ואפשר לשלוח אותה.` | `busy.done` |
+| P5-07 | New conversation refused while a turn runs | `אי אפשר להתחיל שיחה חדשה בזמן שהעוזר עונה. אפשר לנסות שוב בעוד רגע.` | `busy.noNew` |
+| P5-08 | Counter, one / two / many | `נותר תו אחד` / `נותרו שני תווים` / `נותרו {n} תווים` | `count.left.*` (the `many` form is quoted from doc 21 §4.3; `one`/`two` are new) |
+| P5-09 | Over-limit count, one / two / many | `חרגתם בתו אחד` / `חרגתם בשני תווים` / `חרגתם ב-{k} תווים` | `count.over.*` |
+| P5-10a | Outcome noun, drafts | `טיוטה אחת` / `שתי טיוטות` / `{n} טיוטות` | `outcome.draft.*` |
+| P5-10b | Outcome noun, templates | `תבנית אחת` / `שתי תבניות` / `{n} תבניות` | `outcome.template.*` |
+| P5-10c | Outcome noun, groups | `קבוצה אחת` / `שתי קבוצות` / `{n} קבוצות` | `outcome.group.*` |
+| P5-10d | Outcome noun, imports | `ייבוא אחד שמחכה לבדיקה` / `שני ייבואים שמחכים לבדיקה` / `{n} ייבואים שמחכים לבדיקה` | `outcome.import.*` |
+| P5-11 | Pill hidden status, panel closed | `יש תשובה חדשה מהעוזר.` | `pill.newReply` |
+| P5-12 | `refused` | `העוזר לא יכול לענות על זה. אפשר לנסח אחרת, או להמשיך במסכים הרגילים.` | `err.refused` |
+| P5-13 | `context_too_long` as a turn code | `השיחה ארוכה מדי כדי להמשיך בה. אפשר להתחיל שיחה חדשה — מה שהכנתם נשאר.` | `err.longConversation` |
+| P5-14 | Unanswered last message | `לא התקבלה תשובה להודעה הזו.` | `err.unanswered` |
+| P5-15 | `429 rate_limited` (hourly) | `שלחתם הרבה הודעות בשעה האחרונה. אפשר לנסות שוב בעוד זמן מה, וכל המסכים הרגילים עובדים.` | `err.hourly` |
+| P5-16 | POST failed (network / 5xx) | `ההודעה לא נשלחה. מה שכתבתם נשמר.` | `err.sendFailed` |
+| P5-17 | Reverse switch button | `להמשיך עם העוזר` | `mode.toAssistant` |
+| P5-18 | Mode sentence, manual | `אתם מגדירים ידנית.` | `mode.isManual` |
+| P5-19 | Mode sentence, assistant | `אתם מגדירים עם העוזר.` | `mode.isAssistant` |
+| P5-20 | PATCH failed | `לא הצלחנו לשמור את הבחירה. אפשר להמשיך, ואפשר לנסות שוב.` | `mode.saveFailed` |
+| P5-21 | Toast after switching to the assistant | `עברתם להגדרה עם העוזר. כל מה שהכנתם נשמר.` | `mode.toast` |
+
+**Quoted unchanged from existing sources (not new; listed so the register review sees the whole surface):** `העוזר חושב…`, `זה לוקח יותר מהרגיל…`, `עצירה`, `עוצרים…`, `שולחים…`, `עצרנו. {outcome}`, `העוזר לא הצליח לענות. {outcome}`, `נסו שוב`, `אפשר להמשיך במסכים הרגילים.`, the outcome lines and `נשלח מייל בדיקה אליכם.`, the five cap notes, `העוזר לא זמין כרגע`, `העוזר כבוי כרגע. כל מה שהכנתם נשמר.`, `העוזר עונה כרגע בחלון אחר. אפשר להמשיך כשהוא יסיים.`, `ההודעה ארוכה מדי. קצרו אותה או חלקו לשתיים.`, `עברתם להגדרה ידנית. כל מה שהכנתם נשמר.`, `התחלת שיחה חדשה`, `הגדרה ידנית`, `לצפייה בתוכניות`.
+
+**Server-owned strings this UI displays (already tagged `[new copy]` in `fixedReplies.ts`; they belong to the same F-C review):** `PASTE_DIVERSION_REPLY`, `PHONE_OR_ID_DIVERSION_REPLY` (shown in assistant voice after the marker), `CONVERSATION_RESTARTED_REPLY` (= P5-03). Note for the review: `PHONE_OR_ID_DIVERSION_REPLY` says `הדיוורים נשלחים רק במייל` - confirm the register.
+
+**Assumptions / not verified:** no render was produced; contrast values for the dashed border on `--bg-sunken` and the counter state are not measured (the §1.3 pairs reused are computed). I have not run the API: the code-to-state table is read from `errors.ts`, `loop.ts` and `service.ts`, so a code emitted elsewhere (the gateway) that I did not trace would fall to the generic Error row. The `sessionStorage` flag and the replace-then-prepend log rule (§15.2 step 4) are my design, not in doc 21, and need the product-designer's sign-off. `P5-12`-`P5-14` and `P5-15`-`P5-16` fill gaps that no earlier doc covered.

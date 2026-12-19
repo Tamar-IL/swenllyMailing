@@ -1,0 +1,13 @@
+[
+  {
+    "name": "S1 login lands on /start (assistant first); F7 first_session_mode recorded by the real routes",
+    "ok": true,
+    "ms": 2334
+  },
+  {
+    "name": "S9 AC-1/AC-3: an assistant draft opened in the composer can be reviewed and sent by the owner (label, lint, send modal)",
+    "ok": false,
+    "ms": 4859,
+    "error": "AssertionError [ERR_ASSERTION]: the owner can open the send step for the assistant draft\n\nfalse !== true\n\n    at <anonymous> (/home/user/swenllyMailing/apps/web/test/e2e/ft2-phase6-realstack.e2e.mjs:298:12)\n    at async step (/home/user/swenllyMailing/apps/web/test/e2e/ft2-phase6-realstack.e2e.mjs:83:9)"
+  }
+]

@@ -9,6 +9,7 @@
  * Card kinds are the seven of the frozen `show_card` list plus the `step_link` variant of the hand-off
  * card H (the app's own turn for the template and test-email rows; not a model-visible kind).
  */
+import { FileName } from '../lib/bidi.tsx';
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button } from './primitives.tsx';
@@ -155,7 +156,7 @@ export function ImportReviewCard({ id }: { id: string }) {
         </>
       )}
     >
-      {b.filename && !pasted ? <p className="sys-card__meta"><bdi dir="auto" className="fname">{b.filename}</bdi></p> : null}
+      {b.filename && !pasted ? <p className="sys-card__meta"><FileName name={b.filename} className="fname" /></p> : null}
       <p>{a.card.reviewOf.replace('{n}', formatNumber(b.rowCount))}</p>
       <div className="sys-stats">
         <div><span className="sys-stat__n">{formatNumber(importedCount(b.counts))}</span><span className="sys-stat__l">{a.card.imported}</span></div>

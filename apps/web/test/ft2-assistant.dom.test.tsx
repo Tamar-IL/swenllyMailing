@@ -934,3 +934,46 @@ describe('the Hebrew register marks (F-C)', () => {
     }
   });
 });
+
+describe('QA 86 regressions (keyboard focus, bidi, skip link)', () => {
+  it('K1: sending by the button keeps focus in the textarea', async () => {
+    const fake = fakeAssistant(); fake.turns['t1'] = turn();
+    const { ui } = mount({ fake });
+    await openPanel(ui);
+    type(ui, 'שלום');
+    sendBtn(ui).focus();
+    fireEvent.submit(box(ui).closest('form')!);
+    await waitFor(() => assert.equal(fake.posted.length, 1));
+    assert.ok(document.activeElement === box(ui));
+    await waitFor(() => assert.equal(sendBtn(ui).disabled, true));
+    assert.ok(document.activeElement === box(ui));
+  });
+
+  it('K2: after the new-conversation confirm closes, focus is in the textarea, not on the body', async () => {
+    const { ui } = mount();
+    await openPanel(ui);
+    fireEvent.click(ui.getByRole('button', { name: a.panel.menu }));
+    fireEvent.click(ui.getByRole('menuitem', { name: a.panel.newConversation }));
+    fireEvent.click(ui.getByRole('button', { name: a.newConversationConfirm.cancel }));
+    await waitFor(() => assert.ok(document.activeElement === box(ui)));
+  });
+
+  it('R1: an address inside an assistant paragraph is its own bdi run', async () => {
+    const fake = fakeAssistant({ messages: [{ seq: 1, role: 'assistant', text: 'שלחתי אל moshe@example.com, ואל sara@walla.example.' }] });
+    const { ui } = mount({ fake });
+    await openPanel(ui);
+    await waitFor(() => assert.ok(ui.getByText('moshe@example.com')));
+    assert.equal(ui.getByText('moshe@example.com').tagName, 'BDI');
+    assert.equal(ui.getByText('sara@walla.example').tagName, 'BDI');
+  });
+
+  it('S1: the skip link targets the pill, which exists, and opens the panel', async () => {
+    const { ui } = mount();
+    await waitFor(() => assert.ok(pill(ui)));
+    const link = ui.getByRole('link', { name: a.skipLink });
+    assert.equal(link.getAttribute('href'), '#assistant-pill');
+    assert.ok(document.getElementById('assistant-pill'));
+    fireEvent.click(link);
+    await waitFor(() => assert.ok(ui.getByRole('log')));
+  });
+});

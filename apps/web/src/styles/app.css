@@ -40,7 +40,9 @@
 .app-header__brand{ font-weight:var(--fw-bold); font-size:var(--fs-500); }
 .app-header__address{ display:flex; align-items:center; gap:var(--sp-3); flex-wrap:wrap; flex:1; }
 .app-header__address-label{ font-size:var(--fs-200); color:var(--text-secondary); }
-.app-header__account{ display:flex; align-items:center; gap:var(--sp-3); }
+.app-header__account{ display:flex; align-items:center; gap:var(--sp-3); flex-wrap:wrap; min-inline-size:0; max-inline-size:100%; }
+.app-header__address{ min-inline-size:0; }
+.app-header__address .with-copy{ max-inline-size:100%; flex-wrap:wrap; }
 
 .theme-select select{
   font:inherit; font-size:var(--fs-200); color:var(--text-secondary);
@@ -907,6 +909,10 @@
 }
 
 @media (max-width:768px){
+  /* QA 86 M1: the header condenses and wraps; at 320px nothing in it may widen the page. */
+  .app-header{ padding-inline:var(--sp-3); gap:var(--sp-2) var(--sp-3); }
+  .app-header__account{ inline-size:100%; }
+  .app-header__brand{ flex:1 1 auto; }
   .app-main{ padding:var(--sp-4); padding-block-end:var(--sp-20); }
   .shell__body{ flex-direction:column; align-items:stretch; }  /* else main shrink-wraps its widest child (the tab row, 397px) and overflows a 390px phone */
 

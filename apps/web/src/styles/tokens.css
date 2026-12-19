@@ -103,7 +103,7 @@
     --text-on-accent:#FFFFFF;
 
     --c-accent:#2A6BA8;         /* solid button fill; white on it = 5.57:1 */
-    --c-accent-hover:#3A7CBB;
+    --c-accent-hover:#3475B3;
     --c-accent-text:#7FB3E8;    /* 7.34:1 — links, focus ring, active tab */
     --c-accent-tint:#182634;
     --c-focus:var(--c-accent-text);
@@ -129,7 +129,7 @@
   --bg-canvas:#15181B; --bg-surface:#1D2125; --bg-sunken:#24282D; --bg-inset:#2B3036;
   --border-subtle:#2E3338; --border-default:#3D444B; --border-control:#6B737B; --border-strong:#5A626A;
   --text-primary:#E7E5E0; --text-secondary:#B0B5BA; --text-muted:#949A9F; --text-on-accent:#FFFFFF;
-  --c-accent:#2A6BA8; --c-accent-hover:#3A7CBB; --c-accent-text:#7FB3E8; --c-accent-tint:#182634;
+  --c-accent:#2A6BA8; --c-accent-hover:#3475B3; --c-accent-text:#7FB3E8; --c-accent-tint:#182634;
   --c-focus:var(--c-accent-text);
   --c-danger:#F08A80; --c-danger-tint:#2C1A18;
   --c-warning:#E3B45A; --c-warning-tint:#2A2113; --c-warning-border:#96763A;

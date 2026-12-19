@@ -206,7 +206,7 @@
 /* ---------- /start ---------- */
 .start-shell{ min-block-size:100vh; background:var(--bg-canvas); }
 .start-bar{
-  block-size:56px; padding-inline:var(--sp-6); background:var(--bg-surface); border-block-end:1px solid var(--border-default);
+  min-block-size:56px; padding-inline:var(--sp-6); background:var(--bg-surface); border-block-end:1px solid var(--border-default);
   display:flex; align-items:center; justify-content:space-between;
 }
 .start-bar__brand{ font-size:var(--fs-500); font-weight:var(--fw-bold); }
@@ -244,3 +244,14 @@
 /* ---------- Settings ---------- */
 .assistant-settings{ border:0; margin:0; padding:0; display:flex; gap:var(--sp-6); }
 .assistant-settings__opt{ display:inline-flex; align-items:center; gap:var(--sp-2); min-block-size:44px; font-size:var(--fs-400); }
+
+/* ---------- QA 86 fixes ---------- */
+/* M1: the pill and sheet stay inside the viewport whatever the page does. */
+.assistant-pill{ max-inline-size:calc(100% - 2 * var(--assistant-inset)); }
+.assistant-sheet{ inline-size:100%; max-inline-size:100%; overflow-x:hidden; }
+.assistant-sheet > *{ min-inline-size:0; }
+/* T1: 44px targets inside the assistant, its confirm dialogs and /start. */
+.assistant-head .btn, .assistant-footer .btn, .modal__footer .btn, .start-bar .btn, .sys-card .tab{ min-block-size:44px; block-size:auto; }
+.sys-card .tab{ box-sizing:border-box; }
+.app-header__address .ltr-machine{ overflow-wrap:anywhere; }
+.start-bar{ flex-wrap:wrap; }

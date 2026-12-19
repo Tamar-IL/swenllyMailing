@@ -94,3 +94,52 @@ describe('draft safety and counting', () => {
 describe('drift guards against the API', () => {
   it('the restarted-conversation line is the API constant, byte for byte', () => assert.equal(a.restarted.line, CONVERSATION_RESTARTED_REPLY));
 });
+
+// ---- QA 86 regressions ----
+import { readFileSync } from 'node:fs';
+
+const luminance = (hex: string): number => {
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+};
+const contrast = (a1: string, b1: string): number => {
+  const [hi, lo] = [luminance(a1), luminance(b1)].sort((x, y) => y - x);
+  return (hi! + 0.05) / (lo! + 0.05);
+};
+
+describe('QA 86 A1: the dark accent hover token', () => {
+  const css = readFileSync(new URL('../src/styles/tokens.css', import.meta.url), 'utf8');
+  it('every dark --c-accent-hover is at least 4.5:1 against white button text', () => {
+    const dark = [...css.matchAll(/--c-accent-hover:(#[0-9A-Fa-f]{6})/g)].map((m) => m[1]!).slice(1);
+    assert.equal(dark.length, 2);
+    for (const hex of dark) assert.ok(contrast('#FFFFFF', hex) >= 4.5, `${hex} = ${contrast('#FFFFFF', hex).toFixed(2)}`);
+  });
+  it('the light-mode hover token is unchanged', () => assert.match(css, /--c-accent-hover:#0B3A63;/));
+});
+
+import { renderToStaticMarkup } from 'react-dom/server';
+import React from 'react';
+import { FileName } from '../src/lib/bidi.tsx';
+
+describe('QA 86 R2: file names', () => {
+  it('a Hebrew name with a Latin extension: name and extension are separate isolates', () => {
+    const html = renderToStaticMarkup(React.createElement(FileName, { name: 'רשימת לקוחות 2026.xlsx' }));
+    assert.match(html, /<bdi dir="auto">רשימת לקוחות 2026<\/bdi><bdi dir="ltr">\.xlsx<\/bdi>/);
+  });
+  it('a name with no extension is one isolate', () => {
+    assert.match(renderToStaticMarkup(React.createElement(FileName, { name: 'רשימה' })), /^<span><bdi dir="auto">רשימה<\/bdi><\/span>$/);
+  });
+});
+
+describe('QA 86 M1/T1: stylesheet guards (geometry itself is re-verified in the browser harness)', () => {
+  const app = readFileSync(new URL('../src/styles/app.css', import.meta.url), 'utf8');
+  it('the header account row wraps, and the header condenses on a phone', () => {
+    assert.match(app, /\.app-header__account\{[^}]*flex-wrap:wrap/);
+    assert.match(app, /@media \(max-width:768px\)\{[^}]*\.app-header\{[^}]*padding-inline/);
+  });
+  it('the pill and sheet are bounded to the viewport and the assistant targets are 44px', () => {
+    const as = readFileSync(new URL('../src/styles/assistant.css', import.meta.url), 'utf8');
+    assert.match(as, /\.assistant-pill\{ max-inline-size:calc\(100% - 2 \* var\(--assistant-inset\)\)/);
+    assert.match(as, /\.modal__footer \.btn[^}]*min-block-size:44px/);
+  });
+});

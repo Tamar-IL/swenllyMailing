@@ -103,3 +103,36 @@ export const RLM = '‏';
  */
 export const rlmPrefixLines = (text: string): string =>
   text.split('\n').map((line) => (/^\s*[A-Za-z0-9@#+\-_.:/]/.test(line) ? RLM + line : line)).join('\n');
+
+const ADDRESS_TOKEN = /([^\s@<>()"',;]+@[^\s@<>()"',;]+\.[A-Za-z0-9-]+)/g;
+
+/**
+ * Prose that may hold an address: every address is its own `<bdi>` run, so the full stop or comma
+ * next to it cannot be dragged across it by the bidi algorithm (doc 21 §12, visual §6.4 r1).
+ */
+export function IsolatedAddresses({ text }: { text: string }) {
+  const parts = text.split(ADDRESS_TOKEN);
+  return (
+    <>
+      {parts.map((p, i) => (i % 2 === 1
+        // eslint-disable-next-line react/no-array-index-key
+        ? <bdi key={i} className="ltr-machine">{p}</bdi>
+        : p))}
+    </>
+  );
+}
+
+/**
+ * A file name: the name isolated by its own direction, the extension as its own LTR run, so a Hebrew
+ * name with a Latin extension keeps its dot and extension at the end (visual §8.4).
+ */
+export function FileName({ name, className }: { name: string; className?: string }) {
+  const dot = name.lastIndexOf('.');
+  const hasExt = dot > 0 && dot < name.length - 1 && !/\s/.test(name.slice(dot));
+  return (
+    <span className={className}>
+      <bdi dir="auto">{hasExt ? name.slice(0, dot) : name}</bdi>
+      {hasExt ? <bdi dir="ltr">{name.slice(dot)}</bdi> : null}
+    </span>
+  );
+}

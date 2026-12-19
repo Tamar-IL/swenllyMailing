@@ -18,6 +18,7 @@ import { ManualSetupButton } from './setup.tsx';
 import { helperText, useAssistant, type AssistantValue, type NoteKind } from '../lib/assistant.tsx';
 import { type LogItem, type RowAction, type RowSpec } from '../lib/assistantLog.ts';
 import { plural } from '../lib/format.ts';
+import { IsolatedAddresses } from '../lib/bidi.tsx';
 import { a } from '../i18n/heAssistant.ts';
 
 // ---------------------------------------------------------------------------------------------
@@ -57,7 +58,7 @@ function useModalOpen(): boolean {
 
 function Paragraphs({ text }: { text: string }) {
   const parts = text.split(/\n+/).filter((p) => p.trim() !== '');
-  return <>{parts.map((p, i) => <p key={i} className="msg__text">{p}</p>)}</>;
+  return <>{parts.map((p, i) => <p key={i} className="msg__text"><IsolatedAddresses text={p} /></p>)}</>;
 }
 
 function RowView({ row, active, onAction }: { row: RowSpec; active: boolean; onAction: (a: RowAction) => void }) {
@@ -274,7 +275,7 @@ export function AssistantComposer({ large = false }: { large?: boolean }) {
   };
   const describedBy = [ids.helper, counter ? ids.count : null, over ? ids.error : null].filter(Boolean).join(' ');
   return (
-    <form className={`assistant-footer${large ? ' assistant-footer--large' : ''}`} onSubmit={(e) => { e.preventDefault(); if (canSend) void send(); }}>
+    <form className={`assistant-footer${large ? ' assistant-footer--large' : ''}`} onSubmit={(e) => { e.preventDefault(); if (canSend) { inputRef.current?.focus(); void send(); } }}>
       <div className="assistant-input">
         <textarea
           ref={inputRef} dir="auto" rows={1} value={draft} disabled={disabledInput}
@@ -322,7 +323,7 @@ export function AssistantSkipLink() {
   const as = useAssistant();
   if (!as.bubbleVisible) return null;
   return (
-    <a className="skip-link" href="#assistant-panel" onClick={(e) => { e.preventDefault(); as.openPanel(); }}>{a.skipLink}</a>
+    <a className="skip-link" href="#assistant-pill" onClick={(e) => { e.preventDefault(); as.openPanel(); }}>{a.skipLink}</a>
   );
 }
 
@@ -432,13 +433,13 @@ export function AssistantDock() {
           {as.note ? <AssistantNote kind={as.note} /> : null}
           <AssistantLog />
           <AssistantComposer />
-          <NewConversationConfirm open={confirm} onClose={() => setConfirm(false)} />
+          <NewConversationConfirm open={confirm} onClose={() => { setConfirm(false); setTimeout(() => as.inputRef.current?.focus(), 0); }} />
         </div>
       ) : null}
       {!modal ? (
         <>
           <button
-            ref={pill} type="button" className="assistant-pill" aria-expanded={as.open} aria-controls={panelId}
+            ref={pill} id="assistant-pill" type="button" className="assistant-pill" aria-expanded={as.open} aria-controls={panelId}
             onClick={() => (as.open ? close() : as.openPanel())}
           >
             <IconAssistant size={20} />

@@ -946,6 +946,8 @@ No new tokens, components or hex values. Everything below reuses the existing sy
 
 ### 15.9 New classes, conflicts, open questions
 
+**Phase 1 token correction (QA 86 A1):** dark `--c-accent-hover` changed from `#3A7CBB` (4.39:1 with white, fails AA) to `#3475B3` (4.84:1); light mode unchanged.
+
 **New classes (no new tokens):** `.msg--withheld` (+ `.msg__withheld-count`), `.assistant-meta`, `.assistant-count--over`, `.checklist__head`, `.checklist__mode`, `.setup-mode-err`. Component inventory (§9): **#31 `WithheldMsg`** (new, §15.1) and **#32 `SetupModeSwitch`** (new, §15.6); `.assistant-meta` extends #23. Everything else is #23/#24 reused.
 
 **Conflicts between the existing spec and the as-built API (nothing overridden silently):**

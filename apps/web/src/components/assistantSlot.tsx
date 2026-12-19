@@ -1,11 +1,13 @@
 /**
- * apps/web/src/components/assistantSlot.tsx — the reserved place for the Phase 5 assistant.
+ * apps/web/src/components/assistantSlot.tsx — where the floating assistant mounts (doc 21 §4.1).
  *
- * Phase 5 mounts the floating bubble + panel here (doc 21 §4.1: bottom inline-end, above the
- * mobile tab bar), and builds the AI-first `/start` screen and its landing rule (doc 21 §2.1)
- * around the same `SetupChecklist`. Phase 3 builds neither: this renders nothing, on purpose, so
- * no screen can show a control that does nothing. `הגדרה ידנית` (setup.tsx) does not depend on it.
+ * Both shells render this after `<main>`: the pill and panel when the assistant is usable for this
+ * owner, and NOTHING otherwise (no empty slot, no placeholder: with the assistant off the product
+ * must look finished, doc 21 §4.5). `AssistantProvider` (lib/assistant.tsx) owns the state.
  */
+import { useAssistantOptional } from '../lib/assistant.tsx';
+import { AssistantDock } from './assistant.tsx';
+
 export function AssistantSlot() {
-  return null;
+  return useAssistantOptional() ? <AssistantDock /> : null;
 }

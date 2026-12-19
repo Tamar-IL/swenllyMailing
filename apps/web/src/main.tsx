@@ -16,6 +16,7 @@ import { BrowserRouter } from 'react-router-dom';
 import './styles/tokens.css';
 import './styles/app.css';
 import './styles/setup.css';
+import './styles/assistant.css';
 import './styles/print.css';
 
 import { AuthProvider, ToastProvider, useAuth } from './lib/hooks.tsx';

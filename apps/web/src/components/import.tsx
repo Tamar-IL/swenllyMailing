@@ -20,6 +20,8 @@ import { Button, Checkbox, ErrorState, Field, OfflineBar, TextArea, Toast } from
 import { DataTable, FilterChips, Pair, PairGrid, Tabs, type Column } from './data.tsx';
 import { InfoStrip } from './status.tsx';
 import { ManualSetupButton } from './setup.tsx';
+import { AssistantSlot } from './assistantSlot.tsx';
+import { AssistantSkipLink } from './assistant.tsx';
 import { IconChevron, IconUpload } from './icons.tsx';
 import { StepNarration, type NarrationStep } from './narration.tsx';
 import * as he from '../i18n/he.ts';
@@ -42,6 +44,7 @@ export function ImportShell() {
   return (
     <div className="import-shell">
       <a className="skip-link" href="#import-main">{he.shell.skipToContent}</a>
+      <AssistantSkipLink />
       <header className="import-shell__bar">
         {/* A back arrow: in RTL the unmirrored chevron points right, toward where "back" is. */}
         <Link to="/subscribers" className="btn btn--quiet btn--md">
@@ -53,6 +56,7 @@ export function ImportShell() {
       </header>
       {!online ? <OfflineBar message={he.shell.offline} /> : null}
       <main className="import-shell__main" id="import-main"><Outlet /></main>
+      <AssistantSlot />
       <Toast />
     </div>
   );

@@ -6,8 +6,13 @@
  * dodge it. The import steps are a full-screen flow with their own shell; everything else is in
  * `Shell`. Both shells render `ManualSetupButton`.
  */
-import type { ReactElement } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { useEffect, type ReactElement } from 'react';
+import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { AppProviders } from './providers.tsx';
+import { StartScreen } from '../pages/Start.tsx';
+import { Loading } from '../components/primitives.tsx';
+import { useAssistantOptional } from '../lib/assistant.tsx';
+import * as he from '../i18n/he.ts';
 import { Shell } from './Shell.tsx';
 import { HomeScreen } from '../pages/Home.tsx';
 import { SubscribersScreen } from '../pages/Subscribers.tsx';
@@ -57,19 +62,41 @@ export const SHELL_ROUTES: Entry[] = [
 ];
 
 /** Every path the signed-in app answers, `index` as '' (the walk test fills `:param`s itself). */
-export const ALL_ROUTE_PATHS: string[] = ['', ...IMPORT_ROUTES.map((r) => r.path), ...SHELL_ROUTES.map((r) => r.path)];
+export const ALL_ROUTE_PATHS: string[] = ['', 'start', ...IMPORT_ROUTES.map((r) => r.path), ...SHELL_ROUTES.map((r) => r.path)];
+
+/**
+ * The landing rule (doc 21 §2.1): the FIRST login with the assistant available goes to `/start`; a
+ * returning owner, an owner with the assistant off or unavailable, and any deep link stay where they
+ * are. Decided once per page load by `AssistantProvider.landing`; nothing is shown until it knows.
+ */
+function HomeRoute() {
+  const as = useAssistantOptional();
+  const navigate = useNavigate();
+  const landing = as?.landing ?? 'home';
+  useEffect(() => {
+    if (landing !== 'start' || !as) return;
+    as.landed();
+    navigate('/start', { replace: true });
+  }, [landing, as, navigate]);
+  if (landing === 'pending') return <Loading label={he.shell.loading} />;
+  if (landing === 'start') return null;
+  return <HomeScreen />;
+}
 
 export function AppRoutes() {
   return (
     <Routes>
+      <Route element={<AppProviders />}>
+      <Route path="start" element={<StartScreen />} />
       <Route element={<ImportShell />}>
         {IMPORT_ROUTES.map((r) => <Route key={r.path} path={r.path} element={r.element} />)}
       </Route>
       <Route element={<Shell />}>
-        <Route index element={<HomeScreen />} />
+        <Route index element={<HomeRoute />} />
         {SHELL_ROUTES.map((r) => <Route key={r.path} path={r.path} element={r.element} />)}
         {/* An unknown path is the owner's typo, not an error page: send them home. */}
         <Route path="*" element={<Navigate to="/" replace />} />
+      </Route>
       </Route>
     </Routes>
   );

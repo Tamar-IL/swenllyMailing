@@ -38,6 +38,7 @@ import {
 import * as he from '../i18n/he.ts';
 import { api, ApiError, type DriveConnectResponse, type DriveConnection, type SettingsView } from '../lib/api.ts';
 import { useQuery, useToast } from '../lib/hooks.tsx';
+import { AssistantSettingsSection } from '../components/assistantSettings.tsx';
 
 const WELCOME_TEXT_MAX = 400;
 
@@ -303,6 +304,8 @@ export function SettingsScreen() {
       </Section>
 
       {/* D — the daily digest (D9, built). */}
+      <AssistantSettingsSection />
+
       <Section title={he.settings.sections.notifications}>
         <Checkbox
           label={<>{he.settings.digestEnabledLabel} — {he.settings.digestEnabledHelp}</>}

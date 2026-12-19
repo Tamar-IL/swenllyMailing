@@ -26,7 +26,8 @@ import {
 } from '../components/icons.tsx';
 import { ManualSetupButton, SetupStrip } from '../components/setup.tsx';
 import { AssistantSlot } from '../components/assistantSlot.tsx';
-import { SetupProvider } from '../lib/setup.tsx';
+import { AssistantSkipLink } from '../components/assistant.tsx';
+import { AppProviders } from './providers.tsx';
 import * as he from '../i18n/he.ts';
 import { useAuth, useMe, useNow, useOnline, useQuery, useTheme } from '../lib/hooks.tsx';
 import type { Heartbeat as HeartbeatData, InboundData } from '../lib/api.ts';
@@ -57,9 +58,10 @@ export function Shell() {
   const pending = inbound.data?.approvals.length ?? 0;
 
   return (
-    <SetupProvider>
+    <AppProviders>
     <div className="shell">
       <a className="skip-link" href="#main">{he.shell.skipToContent}</a>
+      <AssistantSkipLink />
 
       <header className="app-header">
         <div className="app-header__brand">{he.shell.brand}</div>
@@ -127,10 +129,10 @@ export function Shell() {
         </main>
       </div>
 
-      {/* Phase 5 mounts the floating assistant here; today it renders nothing. */}
+      {/* The floating assistant (doc 21 §4.1): renders nothing unless it is usable for this owner. */}
       <AssistantSlot />
       <Toast />
     </div>
-    </SetupProvider>
+    </AppProviders>
   );
 }

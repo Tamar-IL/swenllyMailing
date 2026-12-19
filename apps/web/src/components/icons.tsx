@@ -262,3 +262,15 @@ export const LintWarnGlyph = ({ size = 14 }: { size?: number }) => (
     <path d="M7 1.4 13 12.6H1L7 1.4Z" fill="currentColor" />
   </svg>
 );
+
+// ---- assistant (FT-2 Phase 5, visual 23 §1.4): geometric, no face, no figure ------------------
+export const IconAssistant = (p: IconProps) => (
+  <Svg {...p}><path d="M4 5h16v11H9.5L5 20v-4H4Z" /><path d="M8 9h8" /><path d="M8 12h5" /></Svg>
+);
+export const IconRows = (p: IconProps) => (
+  <Svg {...p}><rect x="3.5" y="4.5" width="17" height="15" rx="1.5" /><path d="M3.5 9.5h17" /><path d="M3.5 14.5h17" /></Svg>
+);
+/** Direction-carrying: apply `.icon-mirror` at the call site (so it points inline-end-to-start = "forward" in RTL). */
+export const IconArrow = (p: IconProps) => (
+  <Svg {...p}><path d="M5 12h14" /><path d="m13 6 6 6-6 6" /></Svg>
+);

@@ -5,7 +5,7 @@
  * Everything here reads `useSetup()` and nothing else: state and subtext counts both come from
  * `GET /api/setup`.
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Machine } from '../lib/bidi.tsx';
 import { StepCheck, StepRing } from './icons.tsx';
@@ -14,8 +14,10 @@ import * as he from '../i18n/he.ts';
 import * as hs from '../i18n/heSetup.ts';
 import { formatDate, formatNumber, plural } from '../lib/format.ts';
 import { useToast } from '../lib/hooks.tsx';
+import { useAssistantOptional } from '../lib/assistant.tsx';
+import { a as ha } from '../i18n/heAssistant.ts';
 import {
-  isFinished, SETUP_STEPS, stepHref, stepsForPath, useSetup,
+  isFinished, SETUP_STEPS, stepHref, stepsForPath, useSetup, useSetupOptional,
   type SetupState, type SetupStatus, type SetupStep, type SetupStepState,
 } from '../lib/setup.tsx';
 
@@ -24,12 +26,24 @@ import {
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Takes the owner to the Home checklist and puts focus on it. It works today with no assistant:
- * the checklist is the manual path. Phase 5 may add the toast of doc 21 §11 here; the label never changes.
+ * Takes the owner to the Home checklist and puts focus on it. It works with no assistant: the
+ * checklist is the manual path. Where the assistant is usable it ALSO records the choice
+ * (`PATCH /api/setup/mode`, doc 23 §15.6) without waiting, and says so with a toast; a failed PATCH is
+ * silent (the owner has already left). The label never changes and the button is never disabled.
  */
 export function ManualSetupButton({ className = '' }: { className?: string }) {
+  const setup = useSetupOptional();
+  const assistant = useAssistantOptional();
+  const toast = useToast();
   return (
-    <Link to="/#setup" className={`btn btn--secondary btn--md setup-manual ${className}`.trim()}>
+    <Link
+      to="/#setup" className={`btn btn--secondary btn--md setup-manual ${className}`.trim()}
+      onClick={() => {
+        if (!assistant?.usable || !setup) return;
+        void setup.setMode('manual');
+        toast(ha.mode.toManualToast);
+      }}
+    >
       {hs.setupNav.manualButton}
     </Link>
   );
@@ -129,9 +143,11 @@ function Segments({ setup }: { setup: SetupState }) {
   );
 }
 
-function StepRow({ s, index, current, busy, commitAvailable, onSkip }: {
+function StepRow({ s, index, current, busy, commitAvailable, onSkip, onOpen }: {
   s: SetupStepState; index: number; current: boolean;
   busy: boolean; commitAvailable: boolean; onSkip: (skipped: boolean) => void;
+  /** In assistant mode a row click is an app-generated turn plus its card (doc 21 §2.3); absent = the real link. */
+  onOpen?: () => void;
 }) {
   const name = hs.stepName[s.step];
   // An expired step can be skipped too (doc 24 P3-S1): with commit off, every saved list expires, and
@@ -145,6 +161,7 @@ function StepRow({ s, index, current, busy, commitAvailable, onSkip }: {
         to={stepHref(s)}
         className="setup-row__link"
         aria-current={current ? 'step' : undefined}
+        onClick={onOpen ? (e) => { e.preventDefault(); onOpen(); } : undefined}
       >
         <SetupGlyph status={s.status} />
         <span className="setup-row__text">
@@ -171,11 +188,14 @@ function StepRow({ s, index, current, busy, commitAvailable, onSkip }: {
  * heading takes focus when the owner arrives through `הגדרה ידנית` (`/#setup`).
  */
 export function SetupChecklist() {
-  const { status, setup, refetch, busyStep, setSkipped } = useSetup();
+  const { status, setup, refetch, busyStep, setSkipped, setMode: ctxSetMode } = useSetup();
   const location = useLocation();
   const toast = useToast();
   const heading = useRef<HTMLHeadingElement>(null);
-  
+  const assistant = useAssistantOptional();
+  const [switching, setSwitching] = useState(false);
+  const [modeError, setModeError] = useState(false);
+
   const arrived = status === 'ready' && location.hash === '#setup';
   useEffect(() => {
     if (!arrived) return;
@@ -193,9 +213,33 @@ export function SetupChecklist() {
     if (!(await setSkipped(step, skipped))) toast(hs.setupList.skipFailed);
   };
 
+  // Mode as WORDS (doc 23 §15.6): only while the assistant is usable; otherwise nothing about modes renders.
+  const showMode = Boolean(assistant?.usable) && (setup.mode === 'assistant' || setup.mode === 'manual');
+  const inAssistantMode = showMode && setup.mode === 'assistant';
+  const goAssistant = async () => {
+    if (!assistant || switching) return;
+    setSwitching(true);
+    const effective = await ctxSetMode('assistant');
+    setSwitching(false);
+    // The assistant became unavailable meanwhile: nothing visible happens except the control going away.
+    if (effective === 'manual') return;
+    setModeError(effective === null);
+    if (effective !== null) toast(ha.mode.toast);
+    assistant.openPanel();
+  };
+
   return (
     <section className="checklist setup-list" id="setup" aria-labelledby="setup-title">
-      <h3 className="checklist__title" id="setup-title" tabIndex={-1} ref={heading}>{hs.setupList.title}</h3>
+      <div className="checklist__head">
+        <h3 className="checklist__title" id="setup-title" tabIndex={-1} ref={heading}>{hs.setupList.title}</h3>
+        {showMode && !inAssistantMode ? (
+          <button type="button" className="btn btn--secondary btn--sm" aria-busy={switching || undefined} onClick={() => void goAssistant()}>
+            {ha.mode.toAssistant}
+          </button>
+        ) : null}
+        {showMode ? <p className="checklist__mode">{inAssistantMode ? ha.mode.isAssistant : ha.mode.isManual}</p> : null}
+        {showMode && modeError ? <p className="setup-mode-err" role="status">{ha.mode.saveFailed}</p> : null}
+      </div>
       <p className="setup-list__progress" aria-live="polite">
         {he.interpolate(hs.setupList.progress, {
           done: formatNumber(setup.completedCount), total: formatNumber(setup.total),
@@ -211,6 +255,7 @@ export function SetupChecklist() {
           <StepRow
             key={s.step} s={s} index={i} current={setup.nextStep === s.step}
             busy={busyStep === s.step} commitAvailable={setup.commitAvailable} onSkip={(skipped) => void onSkip(s.step, skipped)}
+            {...(inAssistantMode && assistant ? { onOpen: () => { assistant.appendStepTurn(s.step); if (location.pathname !== '/start') assistant.openPanel({ welcome: false }); } } : {})}
           />
         ))}
       </ol>

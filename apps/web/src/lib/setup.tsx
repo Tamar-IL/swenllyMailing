@@ -22,6 +22,7 @@ import * as heSetup from '../i18n/heSetup.ts';
 
 export const SETUP_STEPS = ['recipients', 'groups', 'template', 'test_email'] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];
+export type SetupMode = 'assistant' | 'manual';
 export type SetupStatus = 'done' | 'in_progress' | 'skipped' | 'expired' | 'not_started';
 
 /** Exactly the API's shape (apps/api/src/domain/setup/state.ts `SetupState`). */
@@ -50,6 +51,10 @@ export type SetupState = {
   steps: SetupStepState[]; total: number; completedCount: number; complete: boolean; nextStep: SetupStep | null;
   /** False while import commit is off (flag, trial, billing, capacity): the copy about a held list must not blame the owner. Absent = true. */
   commitAvailable: boolean;
+  /** The EFFECTIVE mode ('manual' whenever the assistant is unavailable). Optional: an older server omits it. */
+  mode?: SetupMode;
+  /** What is stored; `null` = the owner never chose. */
+  lastMode?: SetupMode | null;
 };
 
 /** Where a row sends the owner. Every in-progress row lands on the screen that shows the waiting item. */
@@ -78,6 +83,8 @@ export type SetupContextValue = {
   busyStep: SetupStep | null;
   /** Resolves true on success; false when the server refused (the caller shows `skipFailed`). */
   setSkipped: (step: SetupStep, skipped: boolean) => Promise<boolean>;
+  /** `PATCH /api/setup/mode` (doc 23 §15.6). Resolves the EFFECTIVE mode the server answered, or null on failure (a failure never blocks the owner). */
+  setMode: (mode: SetupMode) => Promise<SetupMode | null>;
   stripDismissed: boolean;
   dismissStrip: () => void;
 };
@@ -137,14 +144,23 @@ export function SetupProvider({ children }: { children: ReactNode }) {
     } finally { setBusyStep(null); }
   }, [apply]);
 
+  const setMode = useCallback(async (mode: SetupMode): Promise<SetupMode | null> => {
+    try {
+      const body = await api<{ setup: SetupState }>('/api/setup/mode', { method: 'PATCH', body: { mode } });
+      latest.current += 1;
+      apply(body.setup);
+      return body.setup.mode ?? mode;
+    } catch { return null; }
+  }, [apply]);
+
   const dismissStrip = useCallback(() => {
     setStripDismissed(true);
     try { window.sessionStorage.setItem(DISMISS_KEY, '1'); } catch { /* in-memory only */ }
   }, []);
 
   const value = useMemo<SetupContextValue>(() => ({
-    status, setup, refetch, busyStep, setSkipped, stripDismissed, dismissStrip,
-  }), [status, setup, refetch, busyStep, setSkipped, stripDismissed, dismissStrip]);
+    status, setup, refetch, busyStep, setSkipped, setMode, stripDismissed, dismissStrip,
+  }), [status, setup, refetch, busyStep, setSkipped, setMode, stripDismissed, dismissStrip]);
 
   return <SetupContext.Provider value={value}>{children}</SetupContext.Provider>;
 }
@@ -153,4 +169,9 @@ export function useSetup(): SetupContextValue {
   const ctx = useContext(SetupContext);
   if (!ctx) throw new Error('useSetup must be used inside <SetupProvider>');
   return ctx;
+}
+
+/** For surfaces that also render outside the signed-in shell (and in tests): `null` instead of a throw. */
+export function useSetupOptional(): SetupContextValue | null {
+  return useContext(SetupContext);
 }

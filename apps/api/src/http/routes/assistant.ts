@@ -132,7 +132,9 @@ export const ASSISTANT_ROUTES: readonly DashboardRoute[] = [
         tenant: await tx.query<{ off: Date | null; disabled: Date | null }>(`SELECT assistant_owner_off_at AS off, assistant_disabled_at AS disabled FROM tenants WHERE id = $1`, [ctx.principal.tenantId]),
         flag: await tx.query<{ on: boolean }>(`SELECT assistant_enabled AS on FROM platform_flags LIMIT 1`) }));
       const r = t.tenant.rows[0];
-      return { available: Boolean(rt?.enabled) && !r?.disabled && t.flag.rows[0]?.on !== false, ownerEnabled: !r?.off, providerRetention: rt?.providerRetention ?? null };
+      return { available: Boolean(rt?.enabled) && !r?.disabled && t.flag.rows[0]?.on !== false, ownerEnabled: !r?.off, providerRetention: rt?.providerRetention ?? null,
+        /** The longest owner message the POST accepts, in characters (what the composer counts against). Null when the runtime is absent. */
+        messageMaxChars: rt?.service.ownerMessageMaxChars ?? null };
     },
   },
   {

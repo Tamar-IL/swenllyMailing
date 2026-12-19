@@ -296,6 +296,8 @@ export function registerRoutes(app: AppServer, deps: DashboardDeps, routes: read
  */
 function sendError(logger: Logger, reply: FastifyReply, err: unknown, route: string) {
   if (err instanceof HttpError) {
+    const wait = err.detail['retryAfterSeconds'];
+    if (err.status === 429 && typeof wait === 'number') reply.header('retry-after', String(wait));   // standard header beside the body field
     return reply.code(err.status).send({ error: err.code, message: err.message, ...err.detail });
   }
   logger.error({

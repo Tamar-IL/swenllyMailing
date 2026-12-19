@@ -96,12 +96,19 @@ export async function beginTurn(
   await refuseIfRunning(tx, conversationId);
   // The owner's own throttle: turns per hour (a model call is money). Counted from the turns AND the ledger: the ledger has no FK to
   // the conversation, so deleting the conversation does not reset the count (AppSec 81 M1).
-  const recent = await tx.query<{ n: string }>(
-    `SELECT count(*)::text AS n FROM (
-       SELECT id FROM assistant_turns WHERE tenant_id = $1 AND started_at > $2
-       UNION SELECT turn_id FROM assistant_usage WHERE tenant_id = $1 AND turn_id IS NOT NULL AND created_at > $2) x`,
+  // Oldest first, one row per turn (its earliest timestamp): the owner is under the limit again when enough of them age out (X7).
+  const recent = await tx.query<{ at: Date }>(
+    `SELECT min(ts) AS at FROM (
+       SELECT id, started_at AS ts FROM assistant_turns WHERE tenant_id = $1 AND started_at > $2
+       UNION ALL SELECT turn_id, created_at FROM assistant_usage WHERE tenant_id = $1 AND turn_id IS NOT NULL AND created_at > $2) x
+     GROUP BY id ORDER BY min(ts)`,
     [input.tenantId, new Date(now.getTime() - 3_600_000)]);
-  if (Number(recent.rows[0]?.n ?? '0') >= cfg.turnsPerHour) throw new AssistantError('rate_limited');
+  if (recent.rows.length >= cfg.turnsPerHour) {
+    // The turn whose ageing-out brings the count below the limit is the (count - limit + 1)-th oldest (the oldest when exactly at the limit).
+    const frees = recent.rows[recent.rows.length - cfg.turnsPerHour]!.at;
+    const retryAfterSeconds = Math.max(1, Math.ceil((frees.getTime() + 3_600_000 - now.getTime()) / 1000));
+    throw new AssistantError('rate_limited', { retryAfterSeconds });
+  }
 
   const hits = detectPii(text);
   const caps = resolveCaps(input.plan, { setupFloorMicros: cfg.setupFloorMicros, inSetupWindow: input.inSetupWindow });
@@ -131,11 +138,12 @@ export async function beginTurn(
     // `removed_lines` is the stored key name (kept so rows already written still read): it counts every non-blank line of the message, not only the lines that held a hit.
     await addMessage(tx, clock, input.tenantId, conversationId, 'owner', { text: '', diverted: true, removed_lines: text.split(/\r\n|[\n\r\u2028\u2029]/).filter((l) => l.trim() !== '').length, turn_id: turnId });
     const reply = hasEmail ? PASTE_DIVERSION_REPLY : PHONE_OR_ID_DIVERSION_REPLY;
-    await addMessage(tx, clock, input.tenantId, conversationId, 'notice', { reply, diverted: true, turn_id: turnId });
+    // Order in the conversation (visual spec X1): owner marker, then the card, then the fixed reply, whose text says the card is above.
     if (staged) {
       await tx.query(`INSERT INTO assistant_turn_events (tenant_id, turn_id, seq, kind, card_kind, ref_id, at) VALUES ($1,$2,1,'card','import_review',$3,$4)`, [input.tenantId, turnId, staged, now]);
       await addMessage(tx, clock, input.tenantId, conversationId, 'card', { kind: 'import_review', id: staged });
     }
+    await addMessage(tx, clock, input.tenantId, conversationId, 'notice', { reply, diverted: true, turn_id: turnId });
     await tx.query(`UPDATE assistant_conversations SET last_active_at = $2 WHERE id = $1`, [conversationId, now]);   // a gated exchange is activity: retention must not age it
     return { kind: 'diverted', conversationId, turnId, reply, staged };
   }

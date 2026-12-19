@@ -10,6 +10,6 @@ export type AssistantErrorCode = (typeof ASSISTANT_ERROR_CODES)[number];
 export class AssistantError extends Error {
   readonly code: AssistantErrorCode;
   /** Closed extra fields the HTTP layer may return with the code (the running turn of a 409). Never provider text. */
-  readonly detail: { turnId?: string };
-  constructor(code: AssistantErrorCode, detail: { turnId?: string } = {}) { super(code); this.name = 'AssistantError'; this.code = code; this.detail = detail; }
+  readonly detail: { turnId?: string; retryAfterSeconds?: number };
+  constructor(code: AssistantErrorCode, detail: { turnId?: string; retryAfterSeconds?: number } = {}) { super(code); this.name = 'AssistantError'; this.code = code; this.detail = detail; }
 }

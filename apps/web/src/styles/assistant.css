@@ -251,7 +251,7 @@
 .assistant-sheet{ inline-size:100%; max-inline-size:100%; overflow-x:hidden; }
 .assistant-sheet > *{ min-inline-size:0; }
 /* T1: 44px targets inside the assistant, its confirm dialogs and /start. */
-.assistant-head .btn, .assistant-footer .btn, .modal__footer .btn, .start-bar .btn, .sys-card .tab{ min-block-size:44px; block-size:auto; }
+.assistant-head .btn, .assistant-privacy .btn, .assistant-footer .btn, .modal__footer .btn, .start-bar .btn, .sys-card .tab{ min-block-size:44px; block-size:auto; }
 .sys-card .tab{ box-sizing:border-box; }
 .app-header__address .ltr-machine{ overflow-wrap:anywhere; }
 .start-bar{ flex-wrap:wrap; }

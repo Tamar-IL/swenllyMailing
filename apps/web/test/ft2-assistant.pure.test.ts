@@ -143,3 +143,15 @@ describe('QA 86 M1/T1: stylesheet guards (geometry itself is re-verified in the 
     assert.match(as, /\.modal__footer \.btn[^}]*min-block-size:44px/);
   });
 });
+
+describe('QA 87: R-N1 and T1b stylesheet guards (320px geometry was measured in Chromium: scrollWidth equals clientWidth on /)', () => {
+  const app = readFileSync(new URL('../src/styles/app.css', import.meta.url), 'utf8');
+  it('Home grid items and the bottom-nav items may shrink below their content', () => {
+    assert.match(app, /\.home-columns > \*\{ min-inline-size:0; \}/);
+    assert.match(app, /\.app-nav li\{ flex:1; min-inline-size:0; \}/);
+  });
+  it('the privacy note close button is a 44px target', () => {
+    const as = readFileSync(new URL('../src/styles/assistant.css', import.meta.url), 'utf8');
+    assert.match(as, /\.assistant-privacy \.btn[^{]*\{ min-block-size:44px/);
+  });
+});

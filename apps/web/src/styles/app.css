@@ -266,6 +266,8 @@
 /* ---------- feed (§4.5) ------------------------------------------------------------------ */
 
 .home-columns{ display:grid; grid-template-columns:2fr 1fr; gap:var(--sp-8); align-items:start; }
+/* QA 87 R-N1: a grid item may shrink below its widest child (the chip tab row scrolls inside itself). */
+.home-columns > *{ min-inline-size:0; }
 .home-rail{ display:flex; flex-direction:column; gap:var(--sp-6); }
 
 .feed{ list-style:none; margin:0; padding:0; }
@@ -924,10 +926,10 @@
     padding:0 0 env(safe-area-inset-bottom); z-index:20;
   }
   .app-nav{ flex-direction:row; }
-  .app-nav li{ flex:1; }
+  .app-nav li{ flex:1; min-inline-size:0; }
   .app-nav__item{
     flex-direction:column; gap:2px; min-block-size:56px; justify-content:center;
-    font-size:11px; border-radius:0; padding:var(--sp-1);
+    font-size:11px; border-radius:0; padding:var(--sp-1); min-inline-size:0; overflow-wrap:break-word; text-align:center;
   }
   .app-nav__label{ flex:none; }
 

@@ -118,6 +118,8 @@ DECLARE
     'setup_step_skips',
     -- 0344: the owner's last chosen setup mode (`last_mode`). Owner-session writes only; swenlly_assistant gets nothing.
     'setup_preferences',
+    -- 0346 (FT-2 Phase 5, F7): first-session mode and mode at first completion. Owner-session writes only; swenlly_assistant gets nothing.
+    'setup_milestones',
     -- 0341 (FT-2 Phase 4, docs/design/20-ft2-architecture.md §6.8): the assistant's conversation, turn and ledger
     -- tables. The owner's POST (swenlly_app) writes the owner message and the turn; the loop (swenlly_assistant,
     -- its own policies at the end of this file) writes everything after. swenlly_system gets nothing.
@@ -370,6 +372,7 @@ GRANT SELECT, INSERT, UPDATE                 ON test_sends           TO swenlly_
 -- FT-2 Phase 3. A skip is inserted by the owner and deleted by an un-skip; it is never updated.
 GRANT SELECT, INSERT, DELETE                 ON setup_step_skips     TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE                 ON setup_preferences    TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE                 ON setup_milestones     TO swenlly_app;
 -- FT-2 Phase 4. The owner's POST /api/assistant/messages (one short withTenant transaction) inserts the conversation, the
 -- owner message and the turn, and the watchdog/cancel/read routes update the turn. History is insert-only (a trigger
 -- refuses UPDATE on messages for every role); DELETE is the retention sweep and "delete conversation".

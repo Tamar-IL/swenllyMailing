@@ -99,8 +99,38 @@ export async function setSetupMode(tx: Tx, input: { tenantId: string; userId: st
        ON CONFLICT (tenant_id) DO UPDATE SET last_mode = EXCLUDED.last_mode, updated_at = EXCLUDED.updated_at, updated_by_user_id = EXCLUDED.updated_by_user_id
        WHERE setup_preferences.last_mode <> EXCLUDED.last_mode`,
     [input.tenantId, input.mode, input.at, input.userId]);
+  // F7: an explicit choice before anything else IS the first session's mode; once a row exists this is a no-op.
+  await recordFirstSession(tx, { tenantId: input.tenantId, mode: input.mode, source: 'mode_set', at: input.at });
   if (prev !== input.mode) {
     await audit(tx, { tenantId: input.tenantId, action: 'setup.mode_set', decision: 'accepted', actorType: 'user',
       actorUserId: input.userId, subjectType: 'setup_mode', at: input.at, detail: { mode: input.mode, from: prev } });
   }
+}
+
+/**
+ * F7 (doc 21 section 13.2, doc 20 section 14): the first-session mode, written once per tenant. Insert-once: a later switch
+ * never overwrites it. Returns true when THIS call wrote it. ONE CLOCK: `at` is the injected clock.
+ */
+async function recordFirstSession(tx: Tx, input: { tenantId: string; mode: SetupMode; source: 'setup_read' | 'mode_set'; at: Date }): Promise<boolean> {
+  const r = await tx.query(
+    `INSERT INTO setup_milestones (tenant_id, first_session_mode, first_session_source, first_session_at) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (tenant_id) DO NOTHING`, [input.tenantId, input.mode, input.source, input.at]);
+  return (r.rowCount ?? 0) > 0;
+}
+
+/**
+ * F7: called by the owner's setup routes with the decorated state (`state.mode` is the EFFECTIVE mode). Records the first-session
+ * mode on the first observation and, once, the mode in force when the state is first seen complete. Set-once and idempotent:
+ * a repeat call, a concurrent call, or a later switch changes nothing. Progress is derived, so "first complete" is the first
+ * owner request that SEES it complete, not the instant the last step finished. `completed_when_first_seen` marks a tenant that
+ * was already complete at its first observation (finished before this shipped). Never called from the assistant paths.
+ */
+export async function observeSetupMilestones(tx: Tx, input: { tenantId: string; state: SetupState; at: Date }): Promise<void> {
+  const mode = input.state.mode;
+  if (!isSetupMode(mode)) throw new Error('setup milestones: the state carries no mode');
+  await recordFirstSession(tx, { tenantId: input.tenantId, mode, source: 'setup_read', at: input.at });
+  if (!input.state.complete) return;
+  await tx.query(
+    `UPDATE setup_milestones SET completed_mode = $2, completed_at = $3, completed_when_first_seen = (first_session_at = $3)
+       WHERE tenant_id = $1 AND completed_at IS NULL`, [input.tenantId, mode, input.at]);
 }

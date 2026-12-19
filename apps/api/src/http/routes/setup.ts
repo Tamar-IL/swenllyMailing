@@ -11,14 +11,18 @@
  */
 import type { DashboardRoute } from '../kernel.ts';
 import { badRequest } from '../kernel.ts';
-import { getSetupState, setSetupMode, skipStep, unskipStep, withSetupMode } from '../../domain/setup/service.ts';
+import { getSetupState, observeSetupMilestones, setSetupMode, skipStep, unskipStep, withSetupMode } from '../../domain/setup/service.ts';
 import { SETUP_STEPS, isSetupMode, type SetupState, type SetupStep } from '../../domain/setup/state.ts';
 import { requireOwner } from './ft2Shared.ts';
 
-type SetupCtx = { deps: { config: { imports: { commitEnabled: boolean } }; assistant?: { enabled: boolean } | null }; principal: { tenantId: string } };
+type SetupCtx = { deps: { config: { imports: { commitEnabled: boolean } }; assistant?: { enabled: boolean } | null }; principal: { tenantId: string }; now: Date };
 /** Every answer carries `commitAvailable` and the setup mode (`mode` is effective: 'manual' while the assistant is off, `lastMode` is what is stored). */
-const decorate = async (tx: Parameters<typeof withSetupMode>[0], ctx: SetupCtx, s: SetupState): Promise<SetupState> =>
-  withSetupMode(tx, { enabled: Boolean(ctx.deps.assistant?.enabled) }, ctx.principal.tenantId, { ...s, commitAvailable: ctx.deps.config.imports.commitEnabled });
+const decorate = async (tx: Parameters<typeof withSetupMode>[0], ctx: SetupCtx, s: SetupState): Promise<SetupState> => {
+  const out = await withSetupMode(tx, { enabled: Boolean(ctx.deps.assistant?.enabled) }, ctx.principal.tenantId, { ...s, commitAvailable: ctx.deps.config.imports.commitEnabled });
+  // F7 instrumentation: first-session mode and mode at first completion (set-once). Only the owner's own setup routes come here.
+  await observeSetupMilestones(tx, { tenantId: ctx.principal.tenantId, state: out, at: ctx.now });
+  return out;
+};
 
 /**
  * One literal route per step and verb, not `:step`: a step is a closed set, not a tenant row, so there

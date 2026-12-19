@@ -1028,3 +1028,34 @@ Ratified: `show_card` kinds are the seven in the frozen tool list (`handoff_sett
 - **Paste gate** stages `chat_paste` imports through a function injected by the route; phone, ID and card spans are never staged.
 - **Egress**: model OUTPUT items are scrubbed once before persisting (a hit on replay would otherwise block the conversation for good); a request-time hit blocks only that request.
 - **Live API check (2026-12-18):** cache writes arrive at `usage.input_tokens_details.cache_write_tokens_details.ttl_12h_tokens / ttl_30m_tokens` (as sections 6.6 says); all 15 strict tool schemas incl. `format: uuid` with `type: [string, null]` were accepted; `reasoning_tokens` was 0 and no reasoning item came back at low and medium effort for a trivial prompt, so `encrypted_content` shape is still unobserved.
+
+## 14. Phase 5 build record (as built)
+
+### 14.1 F7 instrumentation (doc 21 section 13.2 row F7): first-session mode and setup completion by mode
+
+**What is stored.** Migration `0346_setup_milestones.sql`: one TENANT row per tenant in `setup_milestones` (RLS in `db/policies/rls.sql`, `swenlly_app` SELECT/INSERT/UPDATE, no grant for `swenlly_assistant` or `swenlly_system`; INV-AI-2 holds and the privilege snapshot is unchanged). Columns are typed, with no free text and no recipient data: `first_session_mode` (`assistant|manual`), `first_session_source` (`setup_read|mode_set`), `first_session_at`, `completed_mode`, `completed_at`, `completed_when_first_seen`. ONE CLOCK: no DB defaults; the timestamps are the request's injected clock.
+
+**How "first" and "first complete" are detected (progress is derived, so by observation).** Every owner setup route that returns a decorated state (`GET /api/setup`, `PATCH /api/setup/mode`, the skip and unskip routes) calls `observeSetupMilestones` (`domain/setup/service.ts`):
+1. `INSERT ... ON CONFLICT DO NOTHING` of the first-session row with the EFFECTIVE mode (so a deployment with the assistant off records `manual`). `setSetupMode` writes the same row first, with the explicit choice and source `mode_set`, when the owner switches before anything else. Whichever comes first wins; later switches never touch it.
+2. When the state is complete, `UPDATE ... WHERE completed_at IS NULL` sets the mode in force and the time: set-once, race-safe (a concurrent call updates zero rows).
+
+No new endpoint and no new frontend call: the existing `GET /api/setup` on load and `PATCH /api/setup/mode` are enough. The assistant tools call `getSetupState` directly and never reach this code.
+
+**Tradeoffs.** (a) `completed_at` is when an owner request first SAW the setup complete, not the instant the last step finished (a step finished by the assistant or another screen is seen on the next setup load); the checklist loads on every screen, so the gap is minutes, not days. (b) "First session" means the first setup request, not a login session. (c) A tenant already complete before this shipped is recorded at its first observation with `completed_when_first_seen = true`; exclude those rows in the comparison. (d) The row is not audited: it is itself the dated record, and a `GET` would otherwise write an audit row per tenant for a counter.
+
+**Founder query** (run as the database owner; RLS is forced for the app role only):
+
+```sql
+-- Per mode: how many tenants started in it, how many completed, and how many completed in it (excluding tenants that were complete on first sight).
+SELECT first_session_mode                                                        AS started_in,
+       count(*)                                                                  AS tenants,
+       count(*) FILTER (WHERE completed_at IS NOT NULL AND NOT completed_when_first_seen) AS completed,
+       count(*) FILTER (WHERE completed_mode = first_session_mode AND NOT completed_when_first_seen) AS completed_in_same_mode,
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY completed_at - first_session_at)
+         FILTER (WHERE completed_at IS NOT NULL AND NOT completed_when_first_seen) AS median_time_to_complete
+  FROM setup_milestones
+ WHERE first_session_at >= now() - interval '30 days'
+ GROUP BY 1;
+-- Completion by the mode in force at completion:  SELECT completed_mode, count(*) FROM setup_milestones WHERE completed_at IS NOT NULL AND NOT completed_when_first_seen GROUP BY 1;
+-- One tenant: SELECT * FROM setup_milestones WHERE tenant_id = '<uuid>';
+```

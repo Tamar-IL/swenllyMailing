@@ -32,3 +32,32 @@ Same as report 86: screen readers, real iOS/Android devices, the 49 axe "incompl
 ## Artifacts
 
 Replaced screenshots (only the changed states): `panel-empty__w360-light/dark`, `home-assistant-mode__w360-light`, `panel-all-cards__w360-light`, `panel-all-cards__iphone-light@2x`, `home-assistant-mode__desktop-light`; added `recheck-filename-bidi.png`. Rerun steps are in the harness header and report 86.
+
+---
+
+## Recheck 2 (after `dd8148b`: R-N1 and T1b)
+
+Full harness, 185 runs (all states x desktop, iPhone 13, 360, 320, 200% zoom x light, dark) plus the behaviour runs, `QA_NO_SHOTS=1`, throwaway DB (dropped), servers stopped. Output: `docs/review/screens-ft2-phase5/summary-recheck2-run.txt`. Shot only the changed states: `home-assistant-mode__w320-light/dark`, `panel-privacy-open__w320-light`, `recheck2-bottom-nav-320.png`.
+
+Result: **axe 0 violations, 0 failed checks, 0 horizontal scroll and 0 off-screen elements in every run, including all 320 runs.** The only target under 44 px left is desktop `להמשיך עם העוזר` (32, touch-only rule in doc 23 §15.6; 44 on iPhone and 360). Privacy-note `סגירה` now 44 (T1b closed).
+
+| Defect | Verdict |
+|---|---|
+| R-N1 Home overflow at 320 | **Closed.** No scroll on Home or any panel state at 320; pill fully inside the viewport and clickable. |
+| T1b privacy `סגירה` | **Closed.** No sub-44 target left except the accepted desktop one above. |
+
+Bottom nav at 320 (`recheck2-bottom-nav-320.png`, DOM measured at 320 and 360): all six labels are fully readable, none clipped or overlapping; items are 52px wide with 11px labels. `יומן נכנס` wraps to two lines at 320, so that item is taller than its neighbours but stays inside the bar.
+
+Observations, not defects against the bar: at 320 the Home header is tall (about 400 px of the 568 px viewport): the address `cust-shop+subscribe@mg.swenlly.test` breaks mid-token over four lines (`overflow-wrap:anywhere`) with the copy button orphaned below it, and the account controls stack. It is usable and passes reflow, but a designer may want a calmer 320 header (minor, pre-existing layout).
+
+### Final gate verdict
+
+| Area | Verdict |
+|---|---|
+| axe WCAG 2.2 AA | **PASS** (0 violations, 185 runs, light and dark) |
+| RTL | **PASS** (geometry, no physical CSS, address and file-name isolation) |
+| Mobile (390, 360, 320) | **PASS** |
+| Keyboard / focus | **PASS** (send, confirm close, sheet trap, Esc, skip link) |
+| Reflow (320 CSS px, 200% zoom) | **PASS** |
+
+Remaining non-blocking items: the tall 320 header (above), desktop `להמשיך עם העוזר` at 32 px (accepted), best-practice advisories (`heading-order`, `region`, skip link while a modal is open), the 49 axe "incomplete" contrast items needing a manual pass, and everything in "Not verified" (screen readers, real devices). The design review stays blocked on the F-C copy review.

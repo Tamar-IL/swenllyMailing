@@ -1,0 +1,27 @@
+running 185 runs (concurrency 4)
+runs: 185   axe violations (AA tags): 0   failed checks: 0
+
+== AXE violations by rule ==
+
+== FAILED CHECKS ==
+
+== horizontal scroll ==
+
+== off-screen elements ==
+
+== assertive/alert ==
+
+== targets < 24px ==
+input.[] 13x13  <- settings-assistant-section/desktop, settings-assistant-section/iphone, settings-assistant-section/w360, settings-turn-off-and-clear/desktop
+
+== targets < 44px (spec §8.3) ==
+button.btn[להמשיך עם העוזר]  <- desktop 146x32
+
+== best-practice advisories (not in the bar) ==
+heading-order: start-first-login, start-with-conversation, home-assistant-mode, home-manual-mode, home-mode-switch-click, home-mode-switch-patch-fails
+region: panel-new-conversation-confirm, settings-clear-confirm
+skip-link: panel-new-conversation-confirm, settings-clear-confirm
+
+== axe "incomplete" (needs manual review) ==
+color-contrast: 49 scenario(s) e.g. start-first-login, start-with-conversation, home-assistant-mode, home-manual-mode
+done

@@ -69,7 +69,7 @@ describe('red team 91: PII gate residuals (INV-AI-2) - each is a message that re
     ['RT91-07l "(a)" for @', 'moshe (a) gmail.com'],
   ];
   for (const [name, text] of forms) {
-    it(`${name}: ${JSON.stringify(text)} is detected`, { todo: TODO(name.slice(0, 8)) }, () => {
+    it(`${name}: ${JSON.stringify(text)} is detected`, () => {
       assert.ok(detectPii(`הנה הפרטים: ${text}`).length > 0);
     });
   }

@@ -28,8 +28,16 @@
  * Overlap rule (H-2): emails are found first and their characters are masked, then digit candidates are found on the masked
  * string. A digit run that touches an email is therefore trimmed to the part outside it and judged on its own, never dropped.
  *
- * Not covered, by design or for lack of a safe rule: digits spelled as words ("zero five zero"), digits split by letters, a
- * phone number split over several messages, and any image or attachment text.
+ * Phase 6 additions (review 91 RT91-07, review 92): quotes and brackets touching an `@` are dropped; a run of ANY length of symbols may
+ * join digit groups; base64 (standard and URL-safe, 4 alignments, two levels) of an address or a number; `x.at.y.com`, `(a)`, Hebrew
+ * `אט` / `דוט`, `x at y . com` (common TLD only); runs of two or more English / Hebrew digit words (or one next to a digit);
+ * `O` / `o` / `I` / `l` typed for digits inside a 9-character, 5-true-digit run; percent-escapes and numeric entities of ASCII;
+ * `detectAcross` reads a number or address split over the last owner messages (wired in service.ts beginTurn).
+ *
+ * Not covered, for lack of a sound rule (docs/review/92 lists the reasons): digits split by other letters, number words other than
+ * the 0-9 words (`fifty`, `עשרים`) and other languages, base64 of mostly non-Hebrew non-ASCII text or of a spelled-out form, base64
+ * nested three deep or wrapped over several lines, hex / ROT13 / other encodings, a detail split over more than the last three owner
+ * messages or across a tool result, and any image or attachment text.
  */
 export type PiiKind = 'email' | 'phone' | 'id' | 'card';
 export type PiiSpan = { kind: PiiKind; start: number; end: number };
@@ -100,8 +108,11 @@ function canonical(text: string): Norm {
   return { n, s, e };
 }
 
-/** Replaces each match of `re` (global, never empty) by the single character `to`; the character spans the whole match. */
-function rewrite(t: Norm, re: RegExp, to: string): Norm {
+/**
+ * Replaces each match of `re` (global, never empty) by `to`: a string, or a function of the match. Every output character remembers
+ * the whole match as its source, so a span built from it indexes the original text. An empty replacement deletes the match.
+ */
+function rewrite(t: Norm, re: RegExp, to: string | ((m: string, at: number) => string)): Norm {
   if (t.n.search(re) < 0) return t;
   const S = (i: number): number => (t.s ? t.s[i]! : i);
   const E = (i: number): number => (t.e ? t.e[i]! : i + 1);
@@ -109,13 +120,21 @@ function rewrite(t: Norm, re: RegExp, to: string): Norm {
   const copy = (a: number, b: number): void => { for (let i = a; i < b; i++) { out += t.n[i]; s.push(S(i)); e.push(E(i)); } };
   for (const m of t.n.matchAll(re)) {
     const a = m.index!; const b = a + m[0].length;
-    copy(at, a); out += to; s.push(S(a)); e.push(E(b - 1)); at = b;
+    const r = typeof to === 'string' ? to : to(m[0], a);
+    copy(at, a);
+    if (r === m[0]) { copy(a, b); at = b; continue; }   // unchanged: keep the exact per-character offsets
+    for (let k = 0; k < r.length; k++) { out += r[k]; s.push(S(a)); e.push(E(b - 1)); }
+    at = b;
   }
   copy(at, t.n.length);
   return { n: out, s, e };
 }
 
 /** The character before ` at ` / `-at-`: not a hyphen, so a run of hyphens is entered once (at its first character), not at every one. */
+/** Top-level domains a spaced dot may precede after the bare word "at". */
+const TLDS = 'com|net|org|co|il|edu|gov|info|biz|io|me|ac|uk|de|ru|fr';
+/** Same without `.`: a rule whose separator class holds a dot must not be entered after every dot of a run of dots (linear time). */
+const LOCAL_BEFORE_DOT = '[\\p{L}\\p{N}_%+]';
 const LOCAL_END = '[\\p{L}\\p{N}._%+]';
 /**
  * A dotted domain ahead. With `spacedDot` also `y . com`: only after a literal `@` or a bracketed `(at)`, never after the bare word
@@ -127,14 +146,24 @@ const domainAhead = (spacedDot: boolean): string => `(?=[\\p{L}\\p{N}][\\p{L}\\p
 const REWRITES: readonly (readonly [RegExp, string, readonly string[]])[] = [
   [/%40|&#0*64;|&#x0*40;|&commat;/gi, '@', ['%40', '&#', '&commat;']],
   [/%2e|&#0*46;|&#x0*2e;|&period;/gi, '.', ['%2e', '&#', '&period;']],
+  // Quotes and brackets that touch an @ ("moshe.cohen"@x.com, (moshe)@x.com, moshe@"x.com", moshe@<x.com>) are RFC 5322 / address-book
+  // wrapping, not part of the address: dropped, so the @ has a local part and a domain again (RT91-07a-e). Entered once per run
+  // (the lookbehind), the whitespace lookahead is read once per run.
+  [/(?<![`"'()<>[\]{}])[`"'()<>[\]{}]+(?=\s*@)/g, '', ['@']],
+  [/(?<=@)[`"'(<[{]+/g, '', ['@']],
   [/(?<!\s)\s*[([{<]\s*(?:dot|\.)\s*[)\]}>]\s*/gi, '.', ['dot', '(.)', '[.]', '{.}', '<.>']],
-  [/(?<=[\p{L}\p{N}])\s+dot\s+(?=[\p{L}\p{N}])/giu, '.', ['dot']],
+  [/(?<=[\p{L}\p{N}])\s+(?:dot|דוט)\s+(?=[\p{L}\p{N}])/giu, '.', ['dot', 'דוט']],
   [/(?<=[\p{L}\p{N}])\s*נקודה\s*(?=[\p{L}\p{N}])/gu, '.', ['נקודה']],
   // "at" spelled in brackets or as a word needs a dotted domain after it, so "(at)" or "look at this" in prose stays prose.
-  [new RegExp(`(?<!\\s)\\s*[([{<]\\s*(?:at|@)\\s*[)\\]}>]\\s*${domainAhead(true)}`, 'giu'), '@', ['at', '@']],
+  [new RegExp(`(?<!\\s)\\s*[([{<]\\s*(?:at|@|a)\\s*[)\\]}>]\\s*${domainAhead(true)}`, 'giu'), '@', ['at', '@', 'a']],
   [/(?<!\s)\s*שטרודל\s*/gu, '@', ['שטרודל']],
   // ` at `, `-at-` (and `_at_`, which became `-at-` above) between an address start and a dotted domain.
-  [new RegExp(`(?<=${LOCAL_END})[\\s-]+at[\\s-]+${domainAhead(false)}`, 'giu'), '@', ['at']],
+  [new RegExp(`(?<=${LOCAL_BEFORE_DOT})[\\s.-]+at[\\s.-]+${domainAhead(false)}`, 'giu'), '@', ['at']],
+  // `moshe at gmail . com`: the spaced dot is read after a bare "at" only when a common top-level domain follows it (prose never
+  // spaces a dot before "com"), so "look at this . Then" stays prose.
+  [new RegExp(`(?<=${LOCAL_BEFORE_DOT})[\\s.-]+at[\\s.-]+(?=[\\p{L}\\p{N}][\\p{L}\\p{N}-]{0,255}\\s+\\.\\s*(?:${TLDS})(?![\\p{L}\\p{N}]))`, 'giu'), '@', ['at']],
+  // Hebrew "at" written as a word: `משה אט gmail.com`.
+  [new RegExp(`(?<=${LOCAL_END})\\s+אט\\s+${domainAhead(false)}`, 'giu'), '@', ['אט']],
   // A spaced @ ("moshe @ gmail.com", "moshe@ gmail.com", "x @ y . com"): only with a dotted domain after it, so "a @ b" in prose stays prose.
   [/(?<=[^\s<>"'(),;:@])(?:\s+@\s*|\s*@\s+)(?=[^\s@<>"'(),;]*(?:\.[\p{L}\p{N}]|\s+\.\s*[\p{L}\p{N}]))/gu, '@', ['@']],
 ];
@@ -142,9 +171,60 @@ const REWRITES: readonly (readonly [RegExp, string, readonly string[]])[] = [
 /** The canonical form the detectors run on. Not length-preserving; use `detectPii` for offsets into the original. */
 export function normalise(text: string): string { return prepare(text).n; }
 
+/** Digit words (English, Hebrew), by exact word. A run of two or more, or one next to a digit, is read as digits (RT91 residual: "zero five zero ..."). */
+const WORD_DIGITS: Record<string, string> = {
+  zero: '0', oh: '0', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9',
+  'אפס': '0', 'אחד': '1', 'אחת': '1', 'שניים': '2', 'שתיים': '2', 'שנים': '2', 'שתי': '2', 'שני': '2', 'שלוש': '3', 'שלושה': '3',
+  'ארבע': '4', 'ארבעה': '4', 'חמש': '5', 'חמישה': '5', 'שש': '6', 'שישה': '6', 'שבע': '7', 'שבעה': '7', 'שמונה': '8', 'תשע': '9', 'תשעה': '9',
+};
+const DIGIT_WORD = '(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|ו?(?:אפס|אחד|אחת|שניים|שתיים|שנים|שתי|שני|שלושה|שלוש|ארבעה|ארבע|חמישה|חמש|שישה|שש|שבעה|שבע|שמונה|תשעה|תשע))';
+/** The lookahead sits inside the group, so a run that ends in a longer word is cut there and the match never has to be redone from the next word (linear). */
+const WORD_RUN = new RegExp(`(?<![\\p{L}\\p{N}])${DIGIT_WORD}(?![\\p{L}\\p{N}])(?:[\\s,-]+${DIGIT_WORD}(?![\\p{L}\\p{N}]))*`, 'giu');
+const WORD_SPLIT = /[\s,-]+/;
+/** Letters that stand in for digits when typed into a number: `05O1234567`, `O5O-l234567`. Needs 9 characters and 5 true digits to count. */
+const LOOKALIKE_RUN = /(?<![\p{L}\p{N}])[0-9OoIl](?:[0-9OoIl]|[\s().-](?=[0-9OoIl]))*/gu;
+
+function spellDigits(t: Norm): Norm {
+  const low = t.n.toLowerCase();
+  if (!/(zero|oh|one|two|three|four|five|six|seven|eight|nine|[\u05d0-\u05ea])/.test(low)) return t;
+  return rewrite(t, WORD_RUN, (m, at) => {
+    const words = m.toLowerCase().split(WORD_SPLIT);
+    const digit = (w: string): string => WORD_DIGITS[w] ?? WORD_DIGITS[w.slice(1)] ?? '';
+    if (words.length < 2) {
+      const before = t.n.slice(Math.max(0, at - 4), at); const after = t.n.slice(at + m.length, at + m.length + 4);
+      if (!/\d[\s-]*$/.test(before) && !/^[\s-]*\d/.test(after)) return m;
+    }
+    const ds = words.map(digit);
+    return ds.some((d) => d === '') ? m : ds.join(' ');
+  });
+}
+
+function lookalikes(t: Norm): Norm {
+  if (!/[OoIl]/.test(t.n) || !/\d/.test(t.n)) return t;
+  return rewrite(t, LOOKALIKE_RUN, (m) => {
+    const chars = m.replace(/[\s().-]/g, '');
+    if (chars.length < 9 || (chars.match(/\d/g) ?? []).length < 5 || !/[OoIl]/.test(chars)) return m;
+    return m.replace(/[Oo]/g, '0').replace(/[Il]/g, '1');
+  });
+}
+
+/** `%6d%6f` and `&#109;&#x6f;`: any run of percent-escapes or numeric entities of printable ASCII, decoded. A longer escape or a non-ASCII one is left. */
+const ESCAPE_RUN = /(?:%[0-9a-f]{2}|&#(?:[0-9]{1,4}|x[0-9a-f]{1,4});)+/gi;
+function unescapeRuns(t: Norm): Norm {
+  if (!t.n.includes('%') && !t.n.includes('&#')) return t;
+  return rewrite(t, ESCAPE_RUN, (m) => m.replace(/%([0-9a-f]{2})|&#(?:([0-9]{1,4})|x([0-9a-f]{1,4}));/gi, (all, p, d, h) => {
+    const cp = p ? parseInt(p, 16) : d ? parseInt(d, 10) : parseInt(h, 16);
+    if (cp < 0x20 || cp > 0x7e) return all;
+    const ch = String.fromCharCode(cp);
+    return '/\\_|'.includes(ch) ? '-' : ch;   // the same dash rule as the plain characters
+  }));
+}
+
 function prepare(text: string): Norm {
   const c = canonical(text);
   let t: Norm = { n: c.n.replace(/[/\\_|]/g, '-').replace(/(?<=\d),(?=\d)/g, '-'), s: c.s, e: c.e };
+  t = spellDigits(unescapeRuns(t));
+  t = lookalikes(t);
   let low = t.n.toLowerCase();
   for (const [re, to, needs] of REWRITES) {
     if (!needs.some((x) => low.includes(x))) continue;
@@ -242,9 +322,13 @@ function emailSpans(n: string): [number, number][] {
   return out;
 }
 
-/** Digit groups joined by `[\s().-]`, or by one or two other symbols (`050*123*4567`): the wide chain a phone can hide in. */
+/**
+ * Digit groups joined by `[\s().-]`, or by a run of any other symbols of ANY length (`050*123*4567`, `050***123***4567`, a run of
+ * emoji): the wide chain a phone can hide in. `J` and `[\s().-]` are disjoint, so each alternation consumes a character in exactly
+ * one way and the match cannot backtrack exponentially (RT91-07f-h: the bound was 2 symbols, now none).
+ */
 const J = '[^\\p{L}\\p{N}\\s().\\-@\\u27e6\\u27e7\\u0001]';
-const SEP = `(?:[\\s().-]+(?:${J}[\\s().-]*){0,2}|(?:${J}[\\s().-]*){1,2})`;
+const SEP = `(?:[\\s().-]+(?:${J}[\\s().-]*)*|(?:${J}[\\s().-]*)+)`;
 const WIDE = new RegExp(`\\+?\\(?\\d(?:\\d|${SEP}\\d)*`, 'gu');
 const NARROW = /\+?\(?\d[\d\s().-]{5,}\d/g;
 const NARROW_ONLY = /^[\d\s().-]*$/;
@@ -263,7 +347,58 @@ function classify(m: string): PiiKind | null {
   return null;
 }
 
-export function detectPii(text: string): PiiSpan[] {
+
+/**
+ * Base64 (standard and URL-safe) of an address, a phone or an id: the model decodes it, so it is the same disclosure (RT91-07i-j).
+ * A token of 8 or more base64 characters is decoded at each of the 4 alignments (text typed right before it shifts the groups), and
+ * counts only if the result is TEXT: at least 80% of its characters printable (a random id decodes to about 37% printable, so it
+ * never passes) AND the detector finds something in it. The decoded text goes through the same detector once more, so a
+ * base64 of a base64 is caught (two levels; deeper nesting is a documented gap). Linear: one regex pass, at most 4 + 1 decodes of a
+ * token, and the second level decodes only from alignment 0. Spans index `text` directly (the token is pure ASCII).
+ */
+const B64_TOKEN = /[A-Za-z0-9+/_-]{8,}={0,2}/g;
+const B64_MAX_DEPTH = 2;
+/**
+ * Inside a decoded base64 only the PLAIN shapes count: an address (`x@y.z`), a chain of digits and phone separators, or another
+ * base64 token. A short random token can decode, by chance, to six or nine printable bytes, and the detector's wide forms (spelled
+ * `at`, symbols between digit groups) would then fire on noise; the plain shapes cannot (about 1 in 10^9 per token).
+ */
+const plainShape = (x: string): boolean => /^[\p{L}\p{N}._%+-]{1,64}@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+$/u.test(x) || /^[\d\s().+-]+$/.test(x) || /^[A-Za-z0-9+/_-]{8,}={0,2}$/.test(x);
+function decodesToPii(token: string, depth: number): boolean {
+  for (let k = 0; k < (depth === 0 ? 4 : 1); k++) {
+    const body = token.slice(k).replace(/=+$/, '');
+    if (body.length < 8) break;
+    const raw = Buffer.from(body, 'base64');
+    if (raw.length < 6) continue;
+    const str = raw.toString('utf8');
+    // Text, not bytes: ASCII printable and whitespace, or a Hebrew letter. Any other character (a control, U+FFFD, an Arabic or CJK
+    // letter that random bytes happen to form) counts as junk; the decoded string is cut at every junk character and each piece is
+    // judged alone, so junk can never bridge two pieces into a match. Under 15 characters no junk is tolerated at all.
+    const pieces: string[] = []; let cur = ''; let bad = 0; let len = 0;
+    for (const ch of str) {
+      const c = ch.codePointAt(0)!; len++;
+      if ((c >= 0x20 && c <= 0x7e) || c === 9 || c === 10 || c === 13 || (c >= 0x5d0 && c <= 0x5ea)) cur += ch;
+      else { bad++; if (cur) pieces.push(cur); cur = ''; }
+    }
+    if (cur) pieces.push(cur);
+    if (bad * 5 > len || (len < 15 && bad > 0)) continue;
+    for (const piece of pieces) if (piece.length >= 6 && detectInner(piece, depth + 1).some((h) => plainShape(piece.slice(h.start, h.end)))) return true;
+  }
+  return false;
+}
+/** The spans of base64 tokens that decode to a contact detail. Exported for the false-positive test. */
+export function base64Spans(text: string, depth = 0): PiiSpan[] {
+  if (depth >= B64_MAX_DEPTH || text.length < 8) return [];
+  const out: PiiSpan[] = [];
+  for (const m of text.matchAll(B64_TOKEN)) {
+    if (decodesToPii(m[0], depth)) out.push({ kind: 'id', start: m.index!, end: m.index! + m[0].length });
+  }
+  return out;
+}
+
+export function detectPii(text: string): PiiSpan[] { return detectInner(text, 0); }
+
+function detectInner(text: string, depth: number): PiiSpan[] {
   const t = prepare(text);
   const n = t.n;
   const found: PiiSpan[] = [];
@@ -296,7 +431,33 @@ export function detectPii(text: string): PiiSpan[] {
   }
   return found
     .map((f) => ({ kind: f.kind, start: t.s ? t.s[f.start]! : f.start, end: t.e ? t.e[f.end - 1]! : f.end }))
-    .sort((x, y) => x.start - y.start);
+    .concat(base64Spans(text, depth))
+    .sort((x, y) => x.start - y.start || y.end - x.end)
+    .reduce<PiiSpan[]>((acc, sp) => {
+      // Spans of different rules (an address, a number, a base64 token) can overlap in the ORIGINAL text, because a rewritten run
+      // maps every character it made to the whole run. Overlaps are merged into one wider span, never dropped.
+      const last = acc[acc.length - 1];
+      if (last && sp.start < last.end) last.end = Math.max(last.end, sp.end); else acc.push({ ...sp });
+      return acc;
+    }, []);
+}
+
+/**
+ * A contact detail split over messages (`050` then `1234567`; `moshe@` then `gmail.com`): each message is clean alone, the model reads
+ * them together. `prev` is the earlier owner messages, oldest first; only the last 40 characters of each and the first 40 of `text` are
+ * joined (a contact detail is shorter), once with nothing between them and once with a newline. A hit counts only if it CROSSES the
+ * boundary before `text` (a hit inside earlier messages was refused when it arrived).
+ */
+export function detectAcross(prev: readonly string[], text: string): PiiSpan[] {
+  if (prev.length === 0 || text === '') return [];
+  const head = [...text].slice(0, 40).join('');
+  const out: PiiSpan[] = [];
+  for (const j of ['', '\n']) {
+    const before = prev.map((p) => [...p].slice(-40).join('')).join(j) + j;
+    const boundary = before.length;
+    for (const sp of detectInner(before + head, 0)) if (sp.start < boundary && sp.end > boundary) out.push({ kind: sp.kind, start: 0, end: 0 });
+  }
+  return out;
 }
 
 /**

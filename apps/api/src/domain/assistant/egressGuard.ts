@@ -162,13 +162,23 @@ export function egressHits(params: ResponsesParams): EgressHit[] {
   return out;
 }
 
+/**
+ * Characters that change what the owner SEES without being visible themselves (red team 91, RT91-03): the bidi embeddings, overrides and
+ * isolates (U+202A-202E, U+2066-2069, U+061C), which can make `‮nigol/elpmaxe...` read as a familiar link or a number reversed;
+ * and the invisible joiners that hide text from a reader or a filter (U+200B, U+2060-2064, U+206A-206F, U+FEFF, U+00AD, U+180E).
+ * KEPT on purpose: U+200C / U+200D (needed by Persian, Indic scripts and emoji sequences) and U+200E / U+200F (LRM / RLM, which
+ * correct punctuation in ordinary Hebrew text and cannot reorder a run on their own).
+ */
+const INVISIBLE = /[\u202a-\u202e\u2066-\u2069\u061c\u200b\u2060-\u2064\u206a-\u206f\ufeff\u00ad\u180e]/g;
+export const stripInvisible = (text: string): string => text.replace(INVISIBLE, '');
+
 const REDACT_LABEL: Record<PiiKind, string> = { email: 'כתובת', phone: 'טלפון', id: 'מספר מזהה', card: 'מספר כרטיס' };
 export function redactText(text: string): string {
-  return redactUntilClean(stripUnpaired(text), (kind) => `⟦${REDACT_LABEL[kind]}⟧`);
+  return redactUntilClean(stripInvisible(stripUnpaired(text)), (kind) => `⟦${REDACT_LABEL[kind]}⟧`);
 }
 
 /** An object key that holds a contact detail is redacted too (it is scanned by the tripwire). Ordinary keys are untouched. */
-const redactKey = (k0: string): string => { const k = stripUnpaired(k0); return keyHits(k).length ? redactText(k) : k; };
+const redactKey = (k0: string): string => { const k = stripInvisible(stripUnpaired(k0)); return keyHits(k).length ? redactText(k) : k; };
 
 /**
  * A model OUTPUT item is scrubbed once, BEFORE it is persisted (coordinator decision 4). Without this, a model that wrote a

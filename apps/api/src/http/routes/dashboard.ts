@@ -548,7 +548,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
           id: b.id, status: b.status, pausedReason: b.pausedReason, resumable: b.status === 'paused' && isResumablePause(b.pausedReason),
           alreadyReceived: await countHandedOver(tx, b.tenantId, b.id), remaining: await countQueued(tx, b.tenantId, b.id), contentVersion: b.contentVersion, contentDigest: b.contentDigest,
           subject: b.subject, bodyText: b.bodyText, bodyHtml: b.bodyHtml,
-          sendLockedAt: b.sendLockedAt?.toISOString() ?? null, fromTemplateId: b.fromTemplateId,
+          sendLockedAt: b.sendLockedAt?.toISOString() ?? null, fromTemplateId: b.fromTemplateId, aiAssisted: b.aiAssisted,
           audience: {
             kind: b.audienceKind, groupId: b.audienceGroupId, groupName: group?.name ?? null,
             groupArchived: group?.archived_at != null,

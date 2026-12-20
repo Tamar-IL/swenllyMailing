@@ -22,6 +22,7 @@ import { ASSISTANT_TOOLS } from './prompt/index.ts';
 import { runTool } from './tools/registry.ts';
 import type { ToolRun } from './tools/registry.ts';
 import type { ToolEnv } from './tools/registry.ts';
+import type { SetupMode } from '../setup/state.ts';
 import { auditAssistant } from './auditAssistant.ts';
 import { issuedIds, scrubItem } from './egressGuard.ts';
 import { CONVERSATION_RESTARTED_REPLY } from './prompt/index.ts';
@@ -69,12 +70,15 @@ type Why = 'deadline' | 'cancelled' | 'lost';
 type Guard = 'ok' | 'cancelled' | 'deadline' | 'gone';
 
 /** Never throws: a failure anywhere in the loop is `internal`, and the turn is finished as such when the database allows. */
-export async function runTurn(deps: LoopDeps, ids: { tenantId: string; conversationId: string; turnId: string }): Promise<AssistantErrorCode | 'completed'> {
+/** `setupMode` is the owner's EFFECTIVE setup mode when the turn began (read by the owner's POST: the assistant role cannot read `setup_preferences`). */
+export type TurnIds = { tenantId: string; conversationId: string; turnId: string; setupMode?: SetupMode | undefined };
+
+export async function runTurn(deps: LoopDeps, ids: TurnIds): Promise<AssistantErrorCode | 'completed'> {
   try { return await runTurnUnsafe(deps, ids); }
   catch (err) { deps.log?.({ event: 'assistant.turn_crashed', err: err instanceof Error ? err.name : 'error' }); return 'internal'; }
 }
 
-async function runTurnUnsafe(deps: LoopDeps, ids: { tenantId: string; conversationId: string; turnId: string }): Promise<AssistantErrorCode | 'completed'> {
+async function runTurnUnsafe(deps: LoopDeps, ids: TurnIds): Promise<AssistantErrorCode | 'completed'> {
   const { db, clock, gateway, cfg } = deps; const { tenantId, conversationId, turnId } = ids;
   const A = <T>(fn: (tx: Tx) => Promise<T>) => db.withAssistant(tenantId, conversationId, fn);
 
@@ -207,7 +211,7 @@ async function runTurnUnsafe(deps: LoopDeps, ids: { tenantId: string; conversati
           try {
             // `runTool` walks the result (the one walk, review 85 m4): what would be stored as the tool_result is judged by the tripwire
             // rule, and a hit comes back as `result_rejected`, so the savepoint rolls the tool's writes back (review 82 M-4).
-            const r = await runInSavepoint(tx, (): Promise<ToolRun> => runTool({ tx, tenantId, env: deps.env }, c.name, c.arguments), (x) => x.ok);
+            const r = await runInSavepoint(tx, (): Promise<ToolRun> => runTool({ tx, tenantId, env: deps.env, setupMode: ids.setupMode }, c.name, c.arguments), (x) => x.ok);
             if (r.ok) { output = JSON.stringify(r.outcome.llm); cards = r.outcome.cards ?? []; effects = r.outcome.effects ?? []; verdict = 'ok'; }
             else { output = JSON.stringify({ ok: false, error: r.code }); if (r.code === 'result_rejected') verdict = 'rejected'; }
           } catch { output = JSON.stringify({ ok: false, error: 'internal' }); }

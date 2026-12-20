@@ -35,11 +35,9 @@ describe('FT2-AC-3 / AC-4: an AI-drafted broadcast leaves only through the owner
     }
     throw new Error('turn still running');
   };
-  /** `relabel`: the owner re-saves the subject, which is the only thing that gives an assistant draft its [פרסומת] label (D-3). */
-  const aiDraft = async (subject: string, relabel = false): Promise<Draft> => {
+  const aiDraft = async (subject: string): Promise<Draft> => {
     const v = await say('תכין טיוטה', { kind: 'tool', name: 'create_draft', args: { subject, body: 'שלום, יש מבצע השבוע בחנות. נשמח לראותכם.', from_template_id: null } }, { kind: 'text', text: 'הכנתי.' });
     const id = v.events.find((e) => e.effect === 'draft_created')!.refId!;
-    if (relabel) assert.equal((await api(t, s, 'PATCH', `/api/broadcasts/${id}`, { subject })).status, 200);
     return (await api<Draft>(t, s, 'GET', `/api/broadcasts/${id}/review`)).body;   // what the send modal renders, with its digest
   };
   const row = async (id: string) => (await su.query<{ ai_assisted: boolean; status: string; created_by: string | null; from_template_id: string | null }>(
@@ -66,6 +64,13 @@ describe('FT2-AC-3 / AC-4: an AI-drafted broadcast leaves only through the owner
     const edit = await api(t, s, 'PATCH', `/api/broadcasts/${d.id}`, { bodyText: 'שלום, יש מבצע השבוע בחנות. נשמח מאוד לראותכם.' });
     assert.equal(edit.status, 200, JSON.stringify(edit.body));
     assert.equal((await row(d.id)).ai_assisted, true, 'provenance survives the owner editing the text');
+    // D-4: the API exposes it (list, report, review, and the draft row itself) so the composer can label "טיוטה מהעוזר".
+    const list = await api<{ rows: { id: string; aiAssisted: boolean }[] }>(t, s, 'GET', '/api/broadcasts');
+    assert.deepEqual([list.body.rows.find((r) => r.id === d.id)?.aiAssisted, list.body.rows.find((r) => r.id === mine.body.id)?.aiAssisted], [true, false], 'list');
+    assert.equal((await api<{ aiAssisted: boolean }>(t, s, 'GET', `/api/broadcasts/${d.id}`)).body.aiAssisted, true, 'detail');
+    assert.equal((await api<{ aiAssisted: boolean }>(t, s, 'GET', `/api/broadcasts/${d.id}/review`)).body.aiAssisted, true, 'review');
+    assert.equal((edit.body as { aiAssisted?: boolean }).aiAssisted, true, 'PATCH response');
+    assert.equal((mine.body as { aiAssisted?: boolean }).aiAssisted, false, 'POST response of an owner draft');
     // The record is the database's, not the model's: a request that names the flag cannot change it.
     await api(t, s, 'PATCH', `/api/broadcasts/${mine.body.id}`, { aiAssisted: true, ai_assisted: true });
     assert.equal((await row(mine.body.id)).ai_assisted, false, 'no route lets a caller set it');
@@ -83,13 +88,15 @@ describe('FT2-AC-3 / AC-4: an AI-drafted broadcast leaves only through the owner
     assert.equal(sentTo().length, 0, 'nothing left');
   });
 
-  it('D-3 (major): an UNTOUCHED assistant draft passes the label rule, so the owner can send what the assistant prepared', { todo: 'QA 88 D-3: registry.ts create_draft stores the subject without [פרסומת] (cleanSubject strips it, createDraft() is not used), so lint L-09 blocks the owner until the subject is re-saved' }, async () => {
+  it('D-3 (major): an UNTOUCHED assistant draft passes the label rule, so the owner can send what the assistant prepared', async () => {
     await configureSender(t.db, shop.id);
     const d = await aiDraft('מבצע ה');
     const lint = await api<{ blocking: { rule: string }[] }>(t, s, 'POST', `/api/broadcasts/${d.id}/lint`, {});
     assert.deepEqual(lint.body.blocking.map((b) => b.rule), [], 'an assistant draft must not arrive blocked by L-09');
     const sch = await api<{ ok?: boolean; reason?: string }>(t, s, 'POST', `/api/broadcasts/${d.id}/schedule`, { contentDigest: d.contentDigest });
     assert.notEqual(sch.body.reason, 'lint_blocking');
+    // It is now scheduled inside the cancel window: cancel it so it cannot send during a later test's clock advance.
+    assert.equal((await api(t, s, 'POST', `/api/broadcasts/${d.id}/cancel`, {})).status, 200);
   });
 
   it('AC-3 (c)(d)(e) + AC-4: owner schedules; it waits in the 60 s window; cancel inside the window sends nothing; a second one sends after the window; the audit names the owner', async () => {
@@ -98,7 +105,7 @@ describe('FT2-AC-3 / AC-4: an AI-drafted broadcast leaves only through the owner
     await subscribeAndConfirm(t, shop, owner);
     const mailsBefore = sentTo().length;
     // (d) cancel inside the window
-    const c = await aiDraft('מבצע ג', true);
+    const c = await aiDraft('מבצע ג');
     const sch = await api<{ broadcast: { status: string } }>(t, s, 'POST', `/api/broadcasts/${c.id}/schedule`, { contentDigest: c.contentDigest });
     assert.deepEqual([sch.status, (sch.body as { ok?: boolean }).ok !== false], [200, true], JSON.stringify(sch.body));
     await clock.advance(30_000); await t.app.worker.drain();
@@ -109,7 +116,7 @@ describe('FT2-AC-3 / AC-4: an AI-drafted broadcast leaves only through the owner
     assert.equal(sentTo().length, mailsBefore, 'a cancelled AI draft never sends');
     assert.equal((await row(c.id)).status, 'cancelled');
     // (c)(e) a second one leaves only after the window
-    const d = await aiDraft('מבצע ד', true);
+    const d = await aiDraft('מבצע ד');
     const sch2 = await api(t, s, 'POST', `/api/broadcasts/${d.id}/schedule`, { contentDigest: d.contentDigest });
     assert.deepEqual([sch2.status, (sch2.body as { ok?: boolean }).ok !== false], [200, true], JSON.stringify(sch2.body));
     await clock.advance(59_000); await t.app.worker.drain();

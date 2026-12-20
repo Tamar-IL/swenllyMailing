@@ -7,7 +7,8 @@
  */
 import type { Tx } from '../../db/pool.ts';
 import { audit } from '../audit/log.ts';
-import { assistantEffectivelyEnabled, type ControlsEnv } from '../assistant/controls.ts';
+import { AssistantError } from '../assistant/errors.ts';
+import { assistantEffectivelyEnabled, checkControls, type ControlsEnv } from '../assistant/controls.ts';
 import { deriveSetupState, effectiveSetupMode, isSetupMode, isSetupStep, type SetupFacts, type SetupMode, type SetupState, type SetupStep } from './state.ts';
 
 type FactsRow = {
@@ -91,16 +92,42 @@ export async function withSetupMode(tx: Tx, env: ControlsEnv, tenantId: string, 
   return { ...state, lastMode, mode: effectiveSetupMode(lastMode, enabled) };
 }
 
+/**
+ * The owner's effective setup mode right now (same rule as `withSetupMode`), for callers that have no `SetupState` (the assistant
+ * turn start hands it to `get_setup_state`, because the assistant role cannot read `setup_preferences`).
+ */
+export async function readEffectiveSetupMode(tx: Tx, env: ControlsEnv, tenantId: string): Promise<SetupMode> {
+  return effectiveSetupMode(await readLastMode(tx, tenantId), await assistantEffectivelyEnabled(tx, env, tenantId));
+}
+
+/**
+ * ONE rule for the F7 first-session record (review 89 m3), used by `setSetupMode` and `observeSetupMilestones` alike:
+ *   - the mode is the EFFECTIVE mode at that moment (a requested 'assistant' while the assistant is off is 'manual');
+ *   - while the assistant is unavailable for a reason the owner did not choose (platform kill switch, platform disabled the tenant,
+ *     the feature not configured) NO row is written: a manual first session there was not a choice, and it would pollute the 30-day
+ *     comparison. The first session is then recorded at the first owner request that finds the assistant available.
+ *   - the owner's own "assistant off" IS a choice: 'manual' is recorded.
+ * No new column is needed: "not recorded yet" is the absence of the row.
+ */
+async function firstSessionPlan(tx: Tx, env: ControlsEnv, tenantId: string, requested: SetupMode | null): Promise<{ record: boolean; mode: SetupMode }> {
+  try { await checkControls(tx, env, tenantId); return { record: true, mode: requested ?? 'assistant' }; }
+  catch (e) {
+    if (!(e instanceof AssistantError)) throw e;
+    return e.code === 'owner_off' ? { record: true, mode: 'manual' } : { record: false, mode: 'manual' };
+  }
+}
+
 /** Store the owner's chosen mode. Idempotent: choosing the stored value again writes no second audit row. */
-export async function setSetupMode(tx: Tx, input: { tenantId: string; userId: string; mode: SetupMode; at: Date }): Promise<void> {
+export async function setSetupMode(tx: Tx, env: ControlsEnv, input: { tenantId: string; userId: string; mode: SetupMode; at: Date }): Promise<void> {
   const prev = await readLastMode(tx, input.tenantId);
   await tx.query(
     `INSERT INTO setup_preferences (tenant_id, last_mode, updated_at, updated_by_user_id) VALUES ($1, $2, $3, $4)
        ON CONFLICT (tenant_id) DO UPDATE SET last_mode = EXCLUDED.last_mode, updated_at = EXCLUDED.updated_at, updated_by_user_id = EXCLUDED.updated_by_user_id
        WHERE setup_preferences.last_mode <> EXCLUDED.last_mode`,
     [input.tenantId, input.mode, input.at, input.userId]);
-  // F7: an explicit choice before anything else IS the first session's mode; once a row exists this is a no-op.
-  await recordFirstSession(tx, { tenantId: input.tenantId, mode: input.mode, source: 'mode_set', at: input.at });
+  // F7: an explicit choice before anything else IS the first session's mode (the effective one); once a row exists this is a no-op.
+  const plan = await firstSessionPlan(tx, env, input.tenantId, input.mode);
+  if (plan.record) await recordFirstSession(tx, { tenantId: input.tenantId, mode: plan.mode, source: 'mode_set', at: input.at });
   if (prev !== input.mode) {
     await audit(tx, { tenantId: input.tenantId, action: 'setup.mode_set', decision: 'accepted', actorType: 'user',
       actorUserId: input.userId, subjectType: 'setup_mode', at: input.at, detail: { mode: input.mode, from: prev } });
@@ -120,17 +147,26 @@ async function recordFirstSession(tx: Tx, input: { tenantId: string; mode: Setup
 
 /**
  * F7: called by the owner's setup routes with the decorated state (`state.mode` is the EFFECTIVE mode). Records the first-session
- * mode on the first observation and, once, the mode in force when the state is first seen complete. Set-once and idempotent:
- * a repeat call, a concurrent call, or a later switch changes nothing. Progress is derived, so "first complete" is the first
- * owner request that SEES it complete, not the instant the last step finished. `completed_when_first_seen` marks a tenant that
- * was already complete at its first observation (finished before this shipped). Never called from the assistant paths.
+ * mode on the first observation (rule: `firstSessionPlan`) and, once, the mode in force when the state is first seen complete.
+ * Set-once and idempotent: a repeat call, a concurrent call, or a later switch changes nothing. Progress is derived, so "first
+ * complete" is the first owner request that SEES it complete, not the instant the last step finished. `completed_when_first_seen`
+ * is true when THIS call inserted the first-session row and found the setup already complete (finished before this shipped, or
+ * before the assistant was available); it does not compare timestamps. Never called from the assistant paths.
+ *
+ * It reads before it writes (one SELECT), so the steady state of an owner polling `GET /api/setup` is a read, not a write.
  */
-export async function observeSetupMilestones(tx: Tx, input: { tenantId: string; state: SetupState; at: Date }): Promise<void> {
+export async function observeSetupMilestones(tx: Tx, env: ControlsEnv, input: { tenantId: string; state: SetupState; at: Date }): Promise<void> {
   const mode = input.state.mode;
   if (!isSetupMode(mode)) throw new Error('setup milestones: the state carries no mode');
-  await recordFirstSession(tx, { tenantId: input.tenantId, mode, source: 'setup_read', at: input.at });
+  const seen = await tx.query<{ completed_at: Date | null }>(`SELECT completed_at FROM setup_milestones WHERE tenant_id = $1`, [input.tenantId]);
+  let wroteFirst = false;
+  if (!seen.rows[0]) {
+    const plan = await firstSessionPlan(tx, env, input.tenantId, input.state.lastMode ?? null);
+    if (!plan.record) return;
+    wroteFirst = await recordFirstSession(tx, { tenantId: input.tenantId, mode: plan.mode, source: 'setup_read', at: input.at });
+  } else if (seen.rows[0].completed_at) return;
   if (!input.state.complete) return;
   await tx.query(
-    `UPDATE setup_milestones SET completed_mode = $2, completed_at = $3, completed_when_first_seen = (first_session_at = $3)
-       WHERE tenant_id = $1 AND completed_at IS NULL`, [input.tenantId, mode, input.at]);
+    `UPDATE setup_milestones SET completed_mode = $2, completed_at = $3, completed_when_first_seen = $4
+       WHERE tenant_id = $1 AND completed_at IS NULL`, [input.tenantId, mode, input.at, wroteFirst]);
 }

@@ -18,9 +18,10 @@ import { requireOwner } from './ft2Shared.ts';
 type SetupCtx = { deps: { config: { imports: { commitEnabled: boolean } }; assistant?: { enabled: boolean } | null }; principal: { tenantId: string }; now: Date };
 /** Every answer carries `commitAvailable` and the setup mode (`mode` is effective: 'manual' while the assistant is off, `lastMode` is what is stored). */
 const decorate = async (tx: Parameters<typeof withSetupMode>[0], ctx: SetupCtx, s: SetupState): Promise<SetupState> => {
-  const out = await withSetupMode(tx, { enabled: Boolean(ctx.deps.assistant?.enabled) }, ctx.principal.tenantId, { ...s, commitAvailable: ctx.deps.config.imports.commitEnabled });
+  const env = { enabled: Boolean(ctx.deps.assistant?.enabled) };
+  const out = await withSetupMode(tx, env, ctx.principal.tenantId, { ...s, commitAvailable: ctx.deps.config.imports.commitEnabled });
   // F7 instrumentation: first-session mode and mode at first completion (set-once). Only the owner's own setup routes come here.
-  await observeSetupMilestones(tx, { tenantId: ctx.principal.tenantId, state: out, at: ctx.now });
+  await observeSetupMilestones(tx, env, { tenantId: ctx.principal.tenantId, state: out, at: ctx.now });
   return out;
 };
 
@@ -49,6 +50,10 @@ const stepRoutes = (step: SetupStep): DashboardRoute[] => [
 
 export const SETUP_ROUTES: readonly DashboardRoute[] = [
   {
+    // `read` stays correct (review 89 m5): the only write is F7's set-once first-session record, which is bookkeeping about the owner's
+    // own tenant, not a change to anything the owner or a recipient sees. It is skipped after the first call (observeSetupMilestones
+    // reads before it writes), the route is owner-only (`requireOwner`) so no read-only principal reaches it, and moving it to a
+    // separate "I opened setup" POST would make F7 depend on the client remembering to call it (an unobserved owner is a silent hole).
     method: 'GET', url: '/api/setup', auth: 'session', capability: 'read',
     handler: async (ctx) => { requireOwner(ctx); return { setup: await ctx.tenant(async (tx) => decorate(tx, ctx, await getSetupState(tx, ctx.principal.tenantId, ctx.now))) }; },
   },
@@ -60,7 +65,7 @@ export const SETUP_ROUTES: readonly DashboardRoute[] = [
       const mode = ctx.body['mode'];
       if (!isSetupMode(mode)) throw badRequest('mode must be "assistant" or "manual"');
       return { setup: await ctx.tenant(async (tx) => {
-        await setSetupMode(tx, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, mode, at: ctx.now });
+        await setSetupMode(tx, { enabled: Boolean(ctx.deps.assistant?.enabled) }, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, mode, at: ctx.now });
         return decorate(tx, ctx, await getSetupState(tx, ctx.principal.tenantId, ctx.now));
       }) };
     },

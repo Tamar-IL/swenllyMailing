@@ -72,6 +72,17 @@ export type LintResult = {
 /** UX §2.4 item 2: the locked, non-editable subject chip. AC-B6's advertising label. */
 export const ADVERTISING_LABEL = '[פרסומת]';
 
+/**
+ * UX §2.4 item 2: when commercial labelling is on, the subject is PREFIXED with a locked,
+ * non-editable chip. Applying it here rather than trusting the client is what makes L-09
+ * ("prefix removed by paste") a real check instead of a formality.
+ */
+export function applyAdvertisingLabel(subject: string, required: boolean): string {
+  const trimmed = subject.trim();
+  if (!required) return trimmed;
+  return trimmed.startsWith(ADVERTISING_LABEL) ? trimmed : `${ADVERTISING_LABEL} ${trimmed}`.trim();
+}
+
 /** L-08's threshold, from the rule text ("Subject empty, or > 70 chars"). */
 export const SUBJECT_MAX_CHARS = 70;
 

@@ -183,14 +183,19 @@ describe('assistant: guardrails, fix round 3 (review 82)', () => {
   });
 
   describe('L-1: create_group is no existence oracle for groups the assistant cannot see', () => {
-    it('a collision with an import-value group answers name_invalid; a collision with a visible group still says conflict_duplicate', async () => {
+    it('a collision with an import-value group is answered like a free name (RT91-04, no echo of the guess); a collision with a visible group still says conflict_duplicate', async () => {
       const t = await tenant();
       await su.query(`INSERT INTO groups (tenant_id, name, name_origin, owner_saved_at) VALUES ($1,'ZQהמוכר','import_value', now())`, [t.id]);
       await su.query(`INSERT INTO groups (tenant_id, name, name_origin, owner_saved_at) VALUES ($1,'לקוחות ותיקים','owner_typed', now())`, [t.id]);
-      assert.deepEqual(told(await tool(t, 'create_group', { name: 'ZQהמוכר' })), { ok: false, error: 'name_invalid' });
-      assert.deepEqual(told(await tool(t, 'create_group', { name: 'zqהמוכר' })), { ok: false, error: 'name_invalid' }, 'case-insensitive collision too');
+      const hidden = told(await tool(t, 'create_group', { name: 'ZQהמוכר' }));
+      const free = told(await tool(t, 'create_group', { name: 'לקוחות חדשים' }));
+      assert.deepEqual([hidden.ok, Object.keys(hidden).sort()], [true, Object.keys(free).sort()], 'same shape as a free name');
+      const hiddenCi = told(await tool(t, 'create_group', { name: 'zqהמוכר' }));
+      assert.equal(hiddenCi.ok, true, 'case-insensitive collision too');
+      const names = (await su.query<{ name: string }>(`SELECT name::text AS name FROM groups WHERE tenant_id = $1 AND name_origin = 'assistant'`, [t.id])).rows.map((r) => r.name);
+      assert.ok(names.every((n) => !/ZQ/i.test(n)), 'the created group never echoes the hidden name');
       assert.deepEqual(told(await tool(t, 'create_group', { name: 'לקוחות ותיקים' })), { ok: false, error: 'conflict_duplicate' });
-      assert.equal(told(await tool(t, 'create_group', { name: 'קבוצה חדשה' })).ok, true);
+      assert.equal(told(await tool(t, 'create_group', { name: 'עובדים' })).ok, true);
     });
   });
 
@@ -204,7 +209,7 @@ describe('assistant: guardrails, fix round 3 (review 82)', () => {
       const up = told(await tool(t, 'update_draft', { id: d, based_on_version: g.content_version, subject: 'חייגו ⟦טלפון 2⟧', body: `${BODY} ⟦טלפון 1⟧` }));
       assert.equal(up.ok, true, JSON.stringify(up));
       const row = (await su.query<{ subject: string; body_text: string }>(`SELECT subject, body_text FROM broadcasts WHERE id = $1`, [d])).rows[0]!;
-      assert.deepEqual([row.subject, row.body_text], [`חייגו ${P2}`, `${BODY} ${P1}`]);
+      assert.deepEqual([row.subject, row.body_text], [`[פרסומת] חייגו ${P2}`, `${BODY} ${P1}`]);
     });
     it('a template: name, subject and body share one map; a literal ⟦ in the text does not make it uneditable', async () => {
       const t = await tenant();

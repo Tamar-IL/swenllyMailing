@@ -28,7 +28,7 @@ import { audit } from '../audit/log.ts';
 import { reserveBroadcastSends, type BillingRefusal } from '../billing/entitlements.ts';
 import { AppError } from '../../lib/errors.ts';
 import {
-  ADVERTISING_LABEL, containsOptOutInstruction, lintBroadcast,
+  ADVERTISING_LABEL, applyAdvertisingLabel, containsOptOutInstruction, lintBroadcast,
   type LintFinding, type LintResult,
 } from './filterLint.ts';
 import { renderFooter, renderBroadcastBody } from './footer.ts';
@@ -36,6 +36,8 @@ import { broadcastSendDigest, digestMatches } from '../../lib/reviewDigest.ts';
 import { countSendable } from './materialize.ts';
 import { countHandedOver } from './received.ts';
 import { AudienceError, hasChoosableGroups, isAudiencePause, isResumablePause, resolveAudience, RESUMABLE_PAUSE_REASONS, sqlReasonList, type AudienceInput } from './audience.ts';
+
+export { applyAdvertisingLabel };
 
 export type BroadcastStatus =
   'draft' | 'scheduled' | 'sending' | 'paused' | 'sent' | 'cancelled' | 'failed';
@@ -71,6 +73,8 @@ export type BroadcastRow = {
   contentVersion: number;
   sendLockedAt: Date | null;
   fromTemplateId: string | null;
+  /** Provenance (FT2-AC-1): first written by the assistant. */
+  aiAssisted: boolean;
   /** Set by the send job when it paused this broadcast for a cause the owner can clear by reviewing again. */
   pausedReason: string | null;
   /** The group this draft pointed at was deleted: choosing an audience is mandatory even with no group left (S-3). */
@@ -90,7 +94,7 @@ const COLUMNS = `id, tenant_id, subject, body_text, body_html, status::text AS s
   has_advertising_label, has_sender_identification, has_optout_instructions,
   is_self_test, materialized_at, scheduled_at, started_at, completed_at, recipient_count,
   daily_cap, next_window_at, estimated_completion_at, cancelled_at, failure_reason,
-  audience_kind::text AS audience_kind, audience_group_id, content_version, send_locked_at, from_template_id, paused_reason, audience_group_gone,
+  audience_kind::text AS audience_kind, audience_group_id, content_version, send_locked_at, from_template_id, ai_assisted, paused_reason, audience_group_gone,
   (SELECT g.membership_version::text FROM groups g
     WHERE g.tenant_id = broadcasts.tenant_id AND g.id = broadcasts.audience_group_id) AS audience_membership_version`;
 
@@ -103,7 +107,7 @@ type RawBroadcast = {
   daily_cap: number | null; next_window_at: Date | null; estimated_completion_at: Date | null;
   cancelled_at: Date | null; failure_reason: string | null;
   audience_kind: string | null; audience_group_id: string | null; content_version: number;
-  send_locked_at: Date | null; from_template_id: string | null;
+  send_locked_at: Date | null; from_template_id: string | null; ai_assisted: boolean;
   audience_membership_version: string | null; paused_reason: string | null; audience_group_gone: boolean;
 };
 
@@ -123,7 +127,7 @@ const toBroadcast = (r: RawBroadcast): BroadcastRow => ({
   estimatedCompletionAt: r.estimated_completion_at,
   cancelledAt: r.cancelled_at, failureReason: r.failure_reason,
   audienceKind: r.audience_kind as BroadcastRow['audienceKind'], audienceGroupId: r.audience_group_id,
-  contentVersion: r.content_version, sendLockedAt: r.send_locked_at, fromTemplateId: r.from_template_id,
+  contentVersion: r.content_version, sendLockedAt: r.send_locked_at, fromTemplateId: r.from_template_id, aiAssisted: r.ai_assisted,
   pausedReason: r.paused_reason, audienceGroupGone: r.audience_group_gone,
   audienceMembershipVersion: r.audience_membership_version === null ? null : Number(r.audience_membership_version),
   contentDigest: broadcastSendDigest({
@@ -185,17 +189,6 @@ export type CreateDraftInput = {
   /** FT2-AC-4 provenance: the template this draft was copied from (the draft never references it live). */
   fromTemplateId?: string | null;
 };
-
-/**
- * UX §2.4 item 2: when commercial labelling is on, the subject is PREFIXED with a locked,
- * non-editable chip. Applying it here rather than trusting the client is what makes L-09
- * ("prefix removed by paste") a real check instead of a formality.
- */
-export function applyAdvertisingLabel(subject: string, required: boolean): string {
-  const trimmed = subject.trim();
-  if (!required) return trimmed;
-  return trimmed.startsWith(ADVERTISING_LABEL) ? trimmed : `${ADVERTISING_LABEL} ${trimmed}`.trim();
-}
 
 export async function createDraft(tx: Tx, input: CreateDraftInput): Promise<BroadcastRow> {
   const settings = broadcastSettings(input.tenant);

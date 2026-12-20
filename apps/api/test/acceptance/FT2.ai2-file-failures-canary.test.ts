@@ -96,7 +96,7 @@ describe('AI-2: a failing or hostile file never puts a canary on the wire, in a 
     const statusOuts = toolOutputs.filter((o) => o.includes('processing_status')).map((o) => JSON.parse(o) as Record<string, unknown>);
     assert.ok(statusOuts.length >= 4);
     assert.ok(statusOuts.some((o) => o['processing_status'] === 'failed' || o['error_code'] != null), `the model never saw a failed file: ${JSON.stringify(statusOuts)}`);
-    const allowed = new Set(['ok', 'processing_status', 'recipients_extracted', 'invalid_count', 'duplicate_count', 'already_on_list_count', 'error_code', 'commit_available', 'file_valid', 'error']);
+    const allowed = new Set(['ok', 'processing_status', 'recipients_extracted', 'invalid_count', 'duplicate_count', 'already_on_list_count', 'error_code', 'commit_status', 'file_valid', 'error']);
     for (const o of statusOuts) for (const [k, v] of Object.entries(o)) {
       assert.ok(allowed.has(k) || /_count$/.test(k), `unexpected key ${k}`);
       assert.ok(v === null || typeof v === 'number' || typeof v === 'boolean' || (typeof v === 'string' && /^[a-z_]{1,40}$/.test(v)), `${k} is free text: ${JSON.stringify(v)}`);

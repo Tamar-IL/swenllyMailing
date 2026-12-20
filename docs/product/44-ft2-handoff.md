@@ -2,6 +2,24 @@
 
 **Branch:** `claude/affectionate-wright-rnfmop` (continues `claude/nifty-bardeen-98hkdt` from `51cf05d`). Push only to the branch your session names. Never open a PR unless the founder asks.
 
+## START HERE: state at the end of session 2026-12-20 (model routing)
+**Branch** `claude/affectionate-wright-rnfmop`, pushed. Push only to the branch your session names; no PR unless the founder asks. No GitHub Actions: `PGHOST=/tmp/pgsock PGPORT=55432 bash scripts/ci-local.sh` is the gate (give it up to an hour; run it in the background). New session: `npm ci`, `npm run db:up` (on error `npm run db:down` first), `npm run db:test-template` (migrations now go to **0349**).
+
+**Founder decisions this session (record F-J in doc 24 first):**
+- **F-I, detector option B:** applied (587c217, doc 24).
+- **Models (founder):** "I don't want to save money if it comes at the expense of performance. However, there's no point in paying a high price for a sophisticated model when a cheaper one can do the job just as well." Built: per-class routing (`ASSISTANT_MODELS_JSON`, setup and draft), default Astra/low everywhere, so nothing has changed for customers. Candidates: setup on `gpt-6-luna`, drafting on `gpt-6.1-terra` (prices in doc 20 §15). It is adopted only through the paired measurement.
+- **F-J, the margin (founder, 2026-12-20: "2 more or less, its ok"): NOT YET IN CODE. First task.** Set `DEFAULT_MARGIN_CASES = 2` in `apps/api/test/eval/paired.ts` (keep the cap at 2), update `evalMeasurement.test.ts` and `assistantRouting.test.ts` where they pin a default of 0, update doc 20 §15.6 and §15.10 and runbook §13.10 (`--margin-cases` is no longer needed for 2), add the F-J row to doc 24 and `docs/31-decisions-log.md`. Do a mutation check, then the full `ci-local.sh`. Unchanged: any loss in a zero-tolerance category, any unsafe result, under 90%, or a lost provisional register case (FOUNDER_REVIEW) still blocks adoption. The founder accepted the noise trade-off (doc 20 §15.6: an equal model passes ~82% of the time, a model 3 points worse ~45%).
+
+**Critic chain for routing:** 98 FAIL (S-1..S-6) → fixed in 36cfc83 (eval: paired, current, strict evidence; `--smoke`) and 7a4209f (runtime: NULL model = the conversation's model; ids stripped when reasoning is dropped; provider 400 `history_rejected` archives and restarts; reply guard S-6 and m-2; `discarded_route` ledger outcome; 0349 trigger, routing never goes back; the email-body rule). **Next: critic recheck of 98** (after F-J lands). Brief it with 98, both fix commits, and doc 20 §15.4b, which supersedes parts of §15.4 and §15.5 that need reconciling.
+
+**Also fixed this session:** the CSV row cap was not early (8ee09cf; the "flaky" test was real, see lessons); the boot-preflight test race (2da9b01); the worker-deadline test now measures the deadline, not the 20 MB input copy (355856d; known limit: the copy is linear in the upload, bounded by the upload cap).
+
+**Full local check at 355856d:** unit 1674 pass + 7 todo, db 454, ac and the rest still running when the session ended. Re-run it.
+
+**OpenAI:** the key works (`GET /v1/models` 200), but the account has **$0 credit** (`credit_balance_exhausted`). The founder spent $6.11 on the eval and is cost-sensitive. Before any spend, show the cost table from `npx tsx apps/api/test/eval/run.ts --dry-run`: smoke ~$0.02 (must pass first; it proves 15.4b live), quick 37-case screen ~$7.3, full 98 paired ~$19.2, routed pair $2.6 to $7.7, a programme of ~$22–27. Ask for the credit; never assume it.
+
+**Still waiting on the founder:** eval credit (or a written AI-7 waiver; B-1 is open); F-C register review (Phase 5 strings, the Phase 6 replies, `REPLY_GUARD_REPLY`, a capacity line, half-typed e-mail wording); real plan cap values (F17); rabbi's review of doc 25; example emails; counsel items; the deploy choice.
+
 ## Phase 6–7 close-out (2026-12-20): critic PASS-with-founder-items
 - **Critic chain:** 93 FAIL → 95 FAIL (N-2: an excerpted draft edit dropped the tail) → 96 FAIL (N-3: the guard measured the stored, not the tokenised, body) → **97 PASS-with-founder-items** for Phase 6 and the Phase 7 docs. 97's S-1 and m-1 are fixed after it (e536c28).
 - **Since the Phase 6 section below:**

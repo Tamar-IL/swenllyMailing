@@ -14,7 +14,7 @@
 
 **Also fixed this session:** the CSV row cap was not early (8ee09cf; the "flaky" test was real, see lessons); the boot-preflight test race (2da9b01); the worker-deadline test now measures the deadline, not the 20 MB input copy (355856d; known limit: the copy is linear in the upload, bounded by the upload cap).
 
-**Full local check at 355856d:** unit 1674 pass + 7 todo, db 454, ac and the rest still running when the session ended. Re-run it.
+**Full local check at 355856d: PASSED.** unit 1674 + 7 todo, db 454, ac 977, web 622, boot check, restore drill. Re-run after F-J.
 
 **OpenAI:** the key works (`GET /v1/models` 200), but the account has **$0 credit** (`credit_balance_exhausted`). The founder spent $6.11 on the eval and is cost-sensitive. Before any spend, show the cost table from `npx tsx apps/api/test/eval/run.ts --dry-run`: smoke ~$0.02 (must pass first; it proves 15.4b live), quick 37-case screen ~$7.3, full 98 paired ~$19.2, routed pair $2.6 to $7.7, a programme of ~$22–27. Ask for the credit; never assume it.
 

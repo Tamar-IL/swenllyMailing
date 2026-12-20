@@ -83,3 +83,31 @@ describe('M-2: commit_status is computed by the predicate the commit uses', () =
     }
   });
 });
+
+describe('critic 95 n-2: the REAL app wiring passes a working commit gate', () => {
+  it('app.assistant (what createApp hands the routes) says held_for_review for a held trial and available once approved', async () => {
+    const { t, shop, owner } = await boot('csreal', BILLING_ON);
+    const ready = await readyBatch(t, owner, ['a@lists.example']);
+    const viaApp = async () => {
+      const r = await t.db.withAssistant(shop.id, null, (tx) => runTool({ tx, tenantId: shop.id, env: t.app.assistant.loop.env }, 'get_import_status', JSON.stringify({ import_id: ready.id })));
+      assert.ok(r.ok);
+      return (r.outcome.llm as Record<string, unknown>)['commit_status'];
+    };
+    assert.equal(await viaApp(), 'held_for_review', 'a gate that throws or is absent would fail closed to unavailable, and fail here');
+    await setAccount(t, shop.id, { sendsApprovedAt: t.clock.now() });
+    assert.equal(await viaApp(), 'available');
+  });
+});
+
+describe('critic 95 n-3: GET /api/setup commitAvailable is the same predicate as the commit', () => {
+  // 'over capacity' is a property of a list of N new rows; with none pending (0 rows) there is room, so it is not a setup case.
+  for (const c of CASES.filter((x) => x.name !== 'over capacity')) {
+    it(`${c.name}: setup says ${c.status === 'available'}`, async () => {
+      const { t, shop, owner } = await boot('cssetup', c.env);
+      if (c.arrange) await c.arrange(t, shop.id);
+      const r = await api<{ setup: { commitAvailable: boolean } }>(t, owner, 'GET', '/api/setup');
+      assert.equal(r.status, 200);
+      assert.equal(r.body.setup.commitAvailable, c.status === 'available');
+    });
+  }
+});

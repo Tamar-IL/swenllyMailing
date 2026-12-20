@@ -45,6 +45,7 @@ import { isSecureOrigin } from './http/cookies.ts';
 import type { ComposeConfig } from './domain/broadcast/compose.ts';
 import { registerRoutes } from './http/kernel.ts';
 import { createAssistantRuntime } from './domain/assistant/runtime.ts';
+import type { AssistantRuntime } from './domain/assistant/runtime.ts';
 import { API_ROUTES } from './http/routes.manifest.ts';
 import { registerWebapp } from './http/routes/webapp.ts';
 import { sendDashboardMailHandler } from './jobs/handlers/sendDashboardMail.ts';
@@ -77,6 +78,8 @@ export type App = {
   deliveryWebhookPath: string;
   /** Everything the composer and the send path need that is not on the tenant row. */
   compose: ComposeConfig;
+  /** The assistant runtime the routes use; exposed so a test can drive the production wiring (critic 95 n-2). */
+  assistant: AssistantRuntime;
   /** Everything that must be true BEFORE anything starts; throws `ConfigError` (exit 78 in main.ts). */
   preflight: () => Promise<void>;
   listen: (opts?: ListenOptions) => Promise<void>;
@@ -366,9 +369,8 @@ export function createApp(options: CreateAppOptions): App {
     alertWindowSeconds: config.alerts.windowSeconds,
   };
 
-  registerRoutes(
-    http, { config, db, clock, logger, queue, ports, lanes, compose, pipeline, driveConnect, imports,
-      assistant: createAssistantRuntime({ config, db, clock, llm: ports.llm, commitGate: makeCommitGate(db, imports) }) }, API_ROUTES);
+  const assistant = createAssistantRuntime({ config, db, clock, llm: ports.llm, commitGate: makeCommitGate(db, imports) });
+  registerRoutes(http, { config, db, clock, logger, queue, ports, lanes, compose, pipeline, driveConnect, imports, assistant }, API_ROUTES);
 
   async function keyringPreflight(): Promise<void> {
     // QA B-1: a keyring that lost a key id the database still references refuses to start.
@@ -390,7 +392,7 @@ export function createApp(options: CreateAppOptions): App {
   }
 
   return {
-    config, db, ports, clock, logger, queue, worker, http, pipeline, lanes, compose,
+    config, db, ports, clock, logger, queue, worker, http, pipeline, lanes, compose, assistant,
     inboundWebhookPath: `/hooks/inbound/${config.inbound.webhookPathSecret}`,
     deliveryWebhookPath: `/hooks/delivery/${config.delivery.webhookPathSecret}`,
 

@@ -21,6 +21,7 @@ import { deriveSetupState, isSetupStep, toAssistantSetup } from '../../setup/sta
 import type { SetupFacts, SetupMode } from '../../setup/state.ts';
 import { restoreFields, refuseContacts, tokenise, tokeniseFields } from '../piiTokens.ts';
 import { toolOutputHits } from '../egressGuard.ts';
+import { TOOL_TEXT_EXCERPT_CHARS } from '../history.ts';
 import { normaliseText } from '../../import/decode.ts';
 import { commitStatusOf, refusalFor } from '../../setup/commitGate.ts';
 import type { CapacityGate, CommitStatus } from '../../setup/commitGate.ts';
@@ -205,6 +206,13 @@ const textResult = { subject: ownerText, body: ownerText, content_version: z.num
   rule_ids: z.array(z.string().regex(/^L-\d\d$/)).max(12), has_rich_body: z.boolean() };
 const ruleIds = (f: unknown): string[] => (Array.isArray(f) ? [...new Set(f.flatMap((x) => (x && typeof x === 'object' && typeof (x as { rule?: unknown }).rule === 'string' ? [(x as { rule: string }).rule] : [])))] : []);
 
+/**
+ * Critic 95 N-2: `get_draft` / `get_template` hand the model at most TOOL_TEXT_EXCERPT_CHARS of a body (`boundToolOutput`), and every write takes a
+ * whole body back. A stored body longer than the excerpt is therefore one the model has NOT seen in full, and a write derived from it would
+ * silently drop the tail. Fail closed on the stored length, not on a flag the model is meant to notice: the owner edits it in the editor.
+ */
+const beyondExcerpt = (stored: string): boolean => stored.length > TOOL_TEXT_EXCERPT_CHARS && Array.from(stored).length > TOOL_TEXT_EXCERPT_CHARS;
+
 const getDraft: ToolDef = {
   name: 'get_draft', tier: 'read', args: z.object({ id: uuid }).strict(), result: orFail(textResult),
   async run(ctx, a) {
@@ -249,7 +257,11 @@ const createDraft: ToolDef = {
     const subject = cleanSubject(a.subject); const body: string = a.body;
     if (subject === '') return fail('subject_required'); if (body.trim() === '') return fail('body_required');
     for (const t of [subject, body]) { const c = refuseContacts(t); if (!c.ok) return fail(c.code); }
-    if (a.from_template_id && (await ctx.tx.query(`SELECT 1 FROM templates WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.from_template_id])).rowCount === 0) return fail('not_found');
+    if (a.from_template_id) {   // a draft derived from a template the model saw only as an excerpt would be a truncated copy (critic 95 N-2)
+      const src = await ctx.tx.query<{ body_text: string }>(`SELECT body_text FROM templates WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.from_template_id]);
+      if (!src.rows[0]) return fail('not_found');
+      if (beyondExcerpt(src.rows[0].body_text)) return fail('draft_not_editable');
+    }
     const lint = await lintOf(ctx, subject, body);
     // D-3: stored exactly as the owner's own composer stores it (the shared pure `applyAdvertisingLabel`), so lint L-09 passes.
     const stored = applyAdvertisingLabel(subject, lint.t.settings.commercialLabel);
@@ -268,7 +280,7 @@ const updateDraft: ToolDef = {
     const cur = await ctx.tx.query<{ subject: string; body_text: string; content_version: number; send_locked_at: Date | null; has_body_html: boolean }>(
       `SELECT subject, body_text, content_version, send_locked_at, has_body_html FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status = 'draft' AND NOT is_self_test FOR UPDATE`, [ctx.tenantId, a.id]);
     const d = cur.rows[0]; if (!d) return fail('not_found');
-    if (d.send_locked_at || d.has_body_html) return fail('draft_not_editable');
+    if (d.send_locked_at || d.has_body_html || beyondExcerpt(d.body_text)) return fail('draft_not_editable');
     if (d.content_version !== a.based_on_version) return fail('draft_changed');
     const back = restoreFields({ subject: a.subject as string, body: a.body as string }, tokeniseFields({ subject: d.subject, body: d.body_text }).map);
     if (!back.ok) return fail(back.code);
@@ -305,6 +317,7 @@ const saveTemplate: ToolDef = {
     if (a.derived_from_template_id) {
       const src = await ctx.tx.query<{ name: string; subject: string; body_text: string }>(`SELECT name, subject, body_text FROM templates WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.derived_from_template_id]);
       if (!src.rows[0]) return fail('not_found');
+      if (beyondExcerpt(src.rows[0].body_text)) return fail('draft_not_editable');
       map = tokeniseFields({ name: src.rows[0].name, subject: src.rows[0].subject, body: src.rows[0].body_text }).map;
     }
     const back = restoreFields({ name: a.name as string, subject: a.subject as string, body: a.body as string }, map);
@@ -336,7 +349,7 @@ const updateTemplate: ToolDef = {
     const cur = await ctx.tx.query<{ name: string; subject: string; body_text: string; content_version: number; created_by_actor: string; owner_saved_at: Date | null }>(
       `SELECT name, subject, body_text, content_version, created_by_actor::text AS created_by_actor, owner_saved_at FROM templates WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [ctx.tenantId, a.id]);
     const t = cur.rows[0]; if (!t) return fail('not_found');
-    if (t.created_by_actor !== 'assistant' || t.owner_saved_at) return fail('draft_not_editable');
+    if (t.created_by_actor !== 'assistant' || t.owner_saved_at || beyondExcerpt(t.body_text)) return fail('draft_not_editable');
     if (t.content_version !== a.based_on_version) return fail('draft_changed');
     const back = restoreFields({ name: a.name as string, subject: a.subject as string, body: a.body as string }, tokeniseFields({ name: t.name, subject: t.subject, body: t.body_text }).map);
     if (!back.ok) return fail(back.code);

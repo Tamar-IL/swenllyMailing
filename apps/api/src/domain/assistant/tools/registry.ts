@@ -115,14 +115,29 @@ async function setupFactsFor(ctx: ToolCtx): Promise<SetupFacts> {
 
 const getSetupState: ToolDef = {
   name: 'get_setup_state', tier: 'read', args: z.object({}).strict(),
-  result: z.object({ ok: z.literal(true), mode: z.enum(['assistant', 'manual']), setup: setupResult }).strict(),
+  result: z.object({ ok: z.literal(true), mode: z.enum(['assistant', 'manual']), setup: setupResult, open_import_id: nullable(uuid) }).strict(),
   async run(ctx) {
     const skips = await ctx.tx.query<{ step: string; skipped_at: Date }>(`SELECT step::text AS step, skipped_at FROM setup_step_skips WHERE tenant_id = $1`, [ctx.tenantId]);
     const state = deriveSetupState(await setupFactsFor(ctx), { now: ctx.env.clock.now(),
       skips: skips.rows.flatMap((s) => (isSetupStep(s.step) ? [{ step: s.step, at: s.skipped_at }] : [])) });
-    return { llm: ok({ mode: ctx.setupMode ?? ('assistant' as const), setup: toAssistantSetup(state) }) };
+    const setup = toAssistantSetup(state);
+    return { llm: ok({ mode: ctx.setupMode ?? ('assistant' as const), setup, open_import_id: await openImportId(ctx, setup.steps.some((x) => x.step === 'recipients' && x.hasOpenBatch)) }) };
   },
 };
+
+/**
+ * Eval F-1: the id the model needs for `get_import_status` / `show_card import_review`. The owner's CURRENT open batch is the most recent one
+ * still waiting for review (uploaded, parsing, staged or mapped; the same set as `hasOpenBatch`) whose staging window has not run out.
+ * Ready, committing, committed, halted, expired, failed and cancelled batches are never "open". Null when the recipients step shows none, so the
+ * id and the flag cannot disagree. An id is allowed in a tool result (AI-3); no row content is read.
+ */
+async function openImportId(ctx: ToolCtx, recipientsOpen: boolean): Promise<string | null> {
+  if (!recipientsOpen) return null;
+  const r = await ctx.tx.query<{ id: string }>(
+    `SELECT id FROM import_batches WHERE tenant_id = $1 AND status IN ('uploaded','parsing','staged','mapped') AND staged_expires_at > $2
+      ORDER BY created_at DESC, id DESC LIMIT 1`, [ctx.tenantId, ctx.env.clock.now()]);
+  return r.rows[0]?.id ?? null;
+}
 
 const getListSummary: ToolDef = {
   name: 'get_list_summary', tier: 'read', args: z.object({}).strict(),
@@ -270,16 +285,25 @@ const saveTemplate: ToolDef = {
   args: z.object({ name: z.string().max(400).refine(noNul), subject: z.string().max(400).refine(noNul), body: z.string().max(60_000).refine(noNul), derived_from_template_id: nullable(uuid) }).strict(),
   result: orFail(templateWritten),
   async run(ctx, a) {
-    const name = cleanName(a.name); const subject = cleanSubject(a.subject);
-    for (const t of [name, subject, a.body as string]) { const c = refuseContacts(t); if (!c.ok) return fail(c.code); }
-    const chk = await templateChecks(ctx, name, subject, a.body); if (typeof chk === 'string') return fail(chk as (typeof ERR)[number]);
-    if (a.derived_from_template_id && (await ctx.tx.query(`SELECT 1 FROM templates WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.derived_from_template_id])).rowCount === 0) return fail('not_found');
+    // F-7: a copy derived from an owner template is shown to the model tokenised (⟦טלפון 1⟧), so its placeholders are put back from the source
+    // template's own map before anything is checked or stored, as update_draft / update_template do. A new template (no source) has an empty map, so a
+    // literal contact detail or a placeholder-shaped token the model writes is refused by restoreFields.
+    let map: ReturnType<typeof tokeniseFields>['map'] = new Map();
+    if (a.derived_from_template_id) {
+      const src = await ctx.tx.query<{ name: string; subject: string; body_text: string }>(`SELECT name, subject, body_text FROM templates WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.derived_from_template_id]);
+      if (!src.rows[0]) return fail('not_found');
+      map = tokeniseFields({ name: src.rows[0].name, subject: src.rows[0].subject, body: src.rows[0].body_text }).map;
+    }
+    const back = restoreFields({ name: a.name as string, subject: a.subject as string, body: a.body as string }, map);
+    if (!back.ok) return fail(back.code);
+    const name = cleanName(back.fields.name); const subject = cleanSubject(back.fields.subject); const body = back.fields.body;
+    const chk = await templateChecks(ctx, name, subject, body); if (typeof chk === 'string') return fail(chk as (typeof ERR)[number]);
     const at = ctx.env.clock.now();
     await ctx.tx.query('SAVEPOINT assistant_template');
     try {
       const r = await ctx.tx.query<{ id: string; content_version: number }>(
         `INSERT INTO templates (tenant_id, name, subject, body_text, derived_from_template_id, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$6) RETURNING id, content_version`,
-        [ctx.tenantId, name, subject, a.body, a.derived_from_template_id, at]);
+        [ctx.tenantId, name, subject, body, a.derived_from_template_id, at]);
       await ctx.tx.query('RELEASE SAVEPOINT assistant_template');
       const t = r.rows[0]!;
       return { llm: ok({ template_id: t.id, content_version: t.content_version, ...chk }), effects: [{ effect: 'template_created', refId: t.id }], cards: [] };

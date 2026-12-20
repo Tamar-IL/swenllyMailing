@@ -30,10 +30,26 @@ export function sniffDelimiter(text: string): ',' | ';' | '\t' {
   return (Object.entries(c).sort((a, b) => b[1] - a[1])[0]![0]) as ',' | ';' | '\t';
 }
 
+/** Feed size for the parser. One whole-file chunk made csv-parse parse EVERY record before the loop
+ *  below saw the first, so the row cap refused only after the file was fully materialised (the
+ *  "early cap" timing test grew linearly with the file and was mistaken for a load flake). */
+export const CSV_FEED_CHARS = 64 * 1024;
+
+/** Slices of `text` of about `size` UTF-16 units, never ending between the halves of a surrogate pair. */
+export function* feedSlices(text: string, size: number = CSV_FEED_CHARS): Generator<string> {
+  for (let i = 0; i < text.length;) {
+    let end = Math.min(i + size, text.length);
+    const last = text.charCodeAt(end - 1);
+    if (end < text.length && last >= 0xd800 && last <= 0xdbff) end--;   // keep a high surrogate with its low half
+    yield text.slice(i, end);
+    i = end;
+  }
+}
+
 export async function parseCsvText(text: string, limits: ParseLimits): Promise<ParsedTable> {
   if (text.trim().length === 0) throw new ImportParseError('empty_file');
   const delimiter = sniffDelimiter(text);
-  const parser = Readable.from([text], { objectMode: false }).pipe(parse({
+  const parser = Readable.from(feedSlices(text), { objectMode: false }).pipe(parse({
     delimiter, relax_column_count: true, skip_empty_lines: true, bom: false,
     max_record_size: limits.maxColumns * (limits.maxCellChars + 2) + 1024, trim: false, quote: '"', info: true,
   }));

@@ -59,7 +59,30 @@ describe('parseCsv', () => {
     const big = `email\n${'a\n'.repeat(2_500_000)}`;
     const t0 = Date.now();
     await assert.rejects(parseCsvText(big, { maxRows: 50_000, maxColumns: 20, maxCellChars: 320 }), { code: 'too_many_rows' });
-    assert.ok(Date.now() - t0 < 4000, `took ${Date.now() - t0} ms`);
+    // Was `< 4000`: a whole-file chunk parsed every row first (2.6 s here, linear in the file) and the
+    // bound only looked flaky. Fed in slices the refusal takes ~75 ms whatever the size; 1500 ms leaves
+    // room for a loaded machine and still fails the old behaviour at 2.5M rows.
+    assert.ok(Date.now() - t0 < 1500, `took ${Date.now() - t0} ms`);
+  });
+  it('EARLY CAP does not scale with the file: 10x the rows is not ~10x the time', async () => {
+    const lim = { maxRows: 50_000, maxColumns: 20, maxCellChars: 320 };
+    const time = async (n: number) => { const t = `email\n${'a\n'.repeat(n)}`; const t0 = performance.now();
+      await assert.rejects(parseCsvText(t, lim), { code: 'too_many_rows' }); return performance.now() - t0; };
+    await time(60_000);                                    // warm-up
+    const small = await time(500_000), large = await time(5_000_000);
+    assert.ok(large < small * 4 + 200, `500k rows ${Math.round(small)} ms, 5M rows ${Math.round(large)} ms`);
+  });
+  it('the parser feed never splits a surrogate pair, so non-BMP text survives the slicing', async () => {
+    const { feedSlices, CSV_FEED_CHARS } = await import('../../src/domain/import/parseCsv.ts');
+    const s = 'a'.repeat(9) + '😀' + 'b'.repeat(9);       // the emoji's high half is unit 10
+    const parts = [...feedSlices(s, 10)];
+    assert.equal(parts.join(''), s);
+    for (const p of parts) assert.ok(!/[\uD800-\uDBFF]$/.test(p), `slice ends in a high surrogate: ${JSON.stringify(p)}`);
+    const head = 'email,name\nx@lists.example,';             // the emoji's high half lands on the last unit of the first 64 KiB slice
+    const fill = 'ש'.repeat(CSV_FEED_CHARS - 1 - head.length);
+    assert.equal((head + fill).length, CSV_FEED_CHARS - 1);
+    const t = await parseCsvText(`${head}${fill}😀z\n`, { maxRows: 10, maxColumns: 5, maxCellChars: 70_000 });
+    assert.equal(t.rows[0]![1], fill + '😀z');
   });
   it('ISOLATED: the worker returns the table, and is TERMINATED at the deadline (parse_timeout)', async () => {
     const ok = await parseCsvIsolated('email\na@b.co\n', L, 5000);

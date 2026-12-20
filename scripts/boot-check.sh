@@ -72,6 +72,8 @@ start_server() {
     DATABASE_URL="$1" \
     DATABASE_SYSTEM_URL="$2" \
     SESSION_SECRET=boot-check-session-secret-not-a-real-one \
+    CONTACT_HMAC_KEYS='{"boot1":"Ym9vdC1jaGVjay1jb250YWN0LWhtYWMta2V5LW5vdC1hLXJlYWwtb25l"}' \
+    CONTACT_HMAC_CURRENT_KEY_ID=boot1 \
     INBOUND_WEBHOOK_PATH_SECRET=boot-check-inbound-path-secret \
     DELIVERY_WEBHOOK_PATH_SECRET=boot-check-delivery-path-secret \
     BILLING_ENABLED=false \
@@ -264,6 +266,8 @@ env -i \
   DATABASE_URL="$(url swenlly_app "$DB")" \
   DATABASE_SYSTEM_URL="$(url swenlly_system "$DB")" \
   SESSION_SECRET=boot-check-session-secret-not-a-real-one \
+  CONTACT_HMAC_KEYS='{"boot1":"Ym9vdC1jaGVjay1jb250YWN0LWhtYWMta2V5LW5vdC1hLXJlYWwtb25l"}' \
+  CONTACT_HMAC_CURRENT_KEY_ID=boot1 \
   INBOUND_WEBHOOK_PATH_SECRET=boot-check-inbound-path-secret \
   DELIVERY_WEBHOOK_PATH_SECRET=boot-check-delivery-path-secret \
   WORKER_LIVENESS_FILE_PATH="$LIVENESS_FILE" \

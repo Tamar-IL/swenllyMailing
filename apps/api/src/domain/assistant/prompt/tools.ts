@@ -80,6 +80,8 @@ export const ASSISTANT_TOOLS: readonly FunctionToolDefinition[] = [
   tool('get_setup_state',
     'READ. Returns the four setup steps (recipients, groups, template, test_email), each with a status ' +
     '(done | in_progress | skipped | expired | not_started), and the owner\'s mode (assistant | manual). ' +
+    'Result fields: mode, setup, open_import_id. open_import_id is the id of the file the owner uploaded that is still waiting for review, or null. ' +
+    'When it is not null, pass it as import_id to get_import_status and as id to show_card kind import_review; use it for nothing else and never invent an import id. ' +
     'Use at the start of a setup conversation, when the owner comes back after a break, and before you suggest what to do next. ' +
     'A step is done only after the owner\'s own click (saving the list, saving a template, confirming the test arrived); ' +
     'what you prepared never completes a step. Do not call it twice in one turn.'),
@@ -94,7 +96,7 @@ export const ASSISTANT_TOOLS: readonly FunctionToolDefinition[] = [
     'already_on_list_count, not_invitable_count, role_count, commit_available, and an error_code if processing failed. Counts and codes only. ' +
     'Use after the owner uploaded a file, to explain the numbers in plain Hebrew. You never see file names or rows. ' +
     'If commit_available is false, do not promise that invitations will be sent.',
-    { import_id: uuid('The import id from get_setup_state or a card; never invent one.') }),
+    { import_id: uuid('The import id: open_import_id from get_setup_state, or the id of a card the app showed; never invent one.') }),
 
   tool('list_groups',
     'READ. The owner\'s groups: group_id, member_count, owner_saved, and name (owner-written text, or null). ' +
@@ -149,6 +151,7 @@ export const ASSISTANT_TOOLS: readonly FunctionToolDefinition[] = [
     'until then it does not complete setup step 3. Text only: no images, no file blocks, no footer, no unsubscribe line, no merge fields, no contact details. ' +
     'Returns template_id, content_version, block_count, warn_count and rule_ids; a blocking finding makes the call fail, so fix the text and retry at most twice. ' +
     'To improve a template the owner already saved, call this with derived_from_template_id: that creates a new copy and never changes the saved one. ' +
+    'In a derived copy keep every ⟦…⟧ placeholder from the original; never retype contact details (a dropped placeholder returns placeholder_changed). ' +
     'Name: a short Hebrew description of the purpose, no personal names.',
     {
       name: text('Template name, at most about 40 characters.'),
@@ -177,7 +180,7 @@ export const ASSISTANT_TOOLS: readonly FunctionToolDefinition[] = [
 
   tool('show_card',
     'PREPARE. Shows an app-rendered card in the chat. The card carries real data and real buttons straight from the app; you never see its contents. ' +
-    'Kinds: import_upload (the "הוספת נרשמים" card: file, paste, single address; id null) · import_review (the review of an import; id = import id) · ' +
+    'Kinds: import_upload (the "הוספת נרשמים" card: file, paste, single address; id null) · import_review (the review of an import; id = open_import_id from get_setup_state, never an invented id) · ' +
     'group_assign (where the owner assigns members to a group; id = group id or null) · composer (the editor/send screen with a draft; id = draft id) · ' +
     'manual_setup (the manual checklist; id null) · handoff_settings (a button to Settings; id null) · handoff_subscribers (a button to the subscribers screen; id null). ' +
     'Use it whenever the owner must do something the assistant cannot: add people, approve an import, send, delete, change settings. ' +

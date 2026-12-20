@@ -11,6 +11,8 @@ import {
   checkReplyText,
 } from '../../src/domain/assistant/prompt/index.ts';
 
+import { TOOL_REGISTRY } from '../../src/domain/assistant/tools/registry.ts';
+
 /** Doc 20 section 6.5 table, in order. A change here must be a change in doc 20. */
 const DOC20_TOOLS = [
   'get_setup_state', 'get_list_summary', 'get_import_status', 'list_groups', 'list_templates', 'get_draft', 'get_template',
@@ -191,5 +193,22 @@ describe('FT-2 prompt ft2-4: eval round fixes (docs/review/90 F-2..F-5), pinned 
   });
   it('content boundaries and register guidance are unchanged (spot check)', () => {
     for (const s of ['<halacha>', '<scope>', '<untrusted_text>', 'Dignified Haredi register', 'Address the owner in the plural']) assert.ok(m.includes(s), s);
+  });
+});
+
+describe('FT-2 prompt ft2-4: import id wiring and derived-copy placeholders in tool descriptions', () => {
+  const desc = (n: string) => ASSISTANT_TOOLS.find((t) => t.name === n)!.description as string;
+  it('get_setup_state names exactly its result schema keys', () => {
+    const named = /Result fields: ([a-z_, ]+)\./.exec(desc('get_setup_state'))![1]!.split(',').map((x) => x.trim()).sort();
+    assert.deepEqual(named, Object.keys((TOOL_REGISTRY.get_setup_state.result as unknown as { shape: Record<string, unknown> }).shape).filter((k) => k !== 'ok').sort());
+  });
+  it('open_import_id usage is spelled out and import ids are not said to come only from a card', () => {
+    assert.match(desc('get_setup_state'), /pass it as import_id to get_import_status and as id to show_card kind import_review/);
+    assert.match(desc('get_setup_state'), /never invent an import id/);
+    assert.match(JSON.stringify(ASSISTANT_TOOLS.find((t) => t.name === 'get_import_status')!.parameters), /open_import_id from get_setup_state/);
+    assert.match(desc('show_card'), /open_import_id from get_setup_state/);
+  });
+  it('save_template: derived copies keep placeholders and say what a drop returns', () => {
+    assert.match(desc('save_template'), /keep every ⟦…⟧ placeholder from the original[^.]*never retype contact details[^.]*placeholder_changed/);
   });
 });

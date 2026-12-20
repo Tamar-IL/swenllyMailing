@@ -178,13 +178,19 @@ describe('red team 91: the assistant can be made to misbehave', () => {
       assert.equal(answer(hidden), answer(absent), 'a guess that matches a hidden group answers exactly like a guess that does not');
     });
   it('RT91-08: get_import_status never returns commit_available, though the prompt and tool description tell the model to rely on it before promising invitations (doc 25 G-8)',
-    { todo: TODO('RT91-08') }, async () => {
+    async () => {
       const t = await seedTenant(ctx.db, 'rt91imp', storage);
       const b = await su.query<{ id: string }>(
         `INSERT INTO import_batches (tenant_id, source, status, row_count, created_by_user_id, staged_expires_at) VALUES ($1,'file_csv','staged',3,$2, now() + interval '7 days') RETURNING id`, [t.id, t.userId]);
       const r = await ctx.db.withAssistant(t.id, null, (tx) => runTool({ tx, tenantId: t.id, env: env(clock) }, 'get_import_status', JSON.stringify({ import_id: b.rows[0]!.id })));
       assert.ok(r.ok, 'the tool ran');
-      assert.equal(typeof (r.outcome.llm as Record<string, unknown>)['commit_available'], 'boolean', 'the flag the honesty rule depends on reaches the model');
+      assert.equal((r.outcome.llm as Record<string, unknown>)['commit_available'], false, 'no flag in the env: fails closed');
+      const on = await ctx.db.withAssistant(t.id, null, (tx) => runTool({ tx, tenantId: t.id, env: { ...env(clock), commitAvailable: true } }, 'get_import_status', JSON.stringify({ import_id: b.rows[0]!.id })));
+      assert.ok(on.ok);
+      assert.equal((on.outcome.llm as Record<string, unknown>)['commit_available'], true, 'IMPORT_COMMIT_ENABLED reaches the model-facing result');
+      const off = await ctx.db.withAssistant(t.id, null, (tx) => runTool({ tx, tenantId: t.id, env: { ...env(clock), commitAvailable: false } }, 'get_import_status', JSON.stringify({ import_id: b.rows[0]!.id })));
+      assert.ok(off.ok);
+      assert.equal((off.outcome.llm as Record<string, unknown>)['commit_available'], false);
     });
 });
 

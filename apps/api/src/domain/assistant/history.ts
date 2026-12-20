@@ -26,13 +26,26 @@ export const contextItem = (text: string): ResponsesItem => ({
 });
 
 /**
- * `model` is the model the request is about to be sent to. A REASONING item stored by a different model, or by an unknown one (a row
- * from before 0348), is DROPPED: its encrypted content belongs to the model that wrote it, and whether another model accepts it is
- * UNVERIFIED, so the safe reading is that it does not (doc 20 section 15.4). Everything else (text, function calls and their outputs) is
- * model-neutral and kept, so every call still has its output. UNVERIFIED: that the provider accepts a function call whose reasoning
- * item was dropped; if it does not, the request fails as a closed error and the cost is one failed call, never a wrong answer.
+ * The provider checks PAIRS under `store: false`: a `function_call` or a `message` that carried a reasoning item ("fc_..." / "msg_..." ids)
+ * must be replayed WITH that reasoning item, and a reasoning item must be followed by the item it preceded. So when the reasoning of a
+ * response is not replayed, the rest of that response is made id-free: a `function_call` is identified by `call_id` alone, a message by
+ * its content, and neither then claims a reasoning item (doc 20 section 15.4: the choice against replaying the exchange as text, with
+ * the community and PR sources). Pure; used both on replay (another model's rows) and at write time (a guard-replaced response).
  */
-export function rebuildInput(rows: readonly MessageRow[], model: string): ResponsesItem[] {
+export function neutralizeResponse(items: readonly ResponsesItem[]): ResponsesItem[] {
+  return items.filter((i) => i['type'] !== 'reasoning').map((i) => { const { id: _id, ...rest } = i as Record<string, unknown>; void _id; return rest as ResponsesItem; });
+}
+
+/**
+ * `model` is the model the request is about to be sent to. A row's EFFECTIVE model is the one recorded on it (0348) or, for a row from
+ * before 0348 (NULL), `legacyModel`: the conversation's own model, which the caller passes only when the conversation key names a single
+ * model (a configuration change archives the conversation, so every NULL row in it was written by that model, critic 98 S-4 ii). Without
+ * `legacyModel` a NULL row is unknown and fails closed like another model's. A row whose effective model is not `model` has its REASONING
+ * item dropped (its encrypted content belongs to the model that wrote it) and its other items made id-free (`neutralizeResponse` rule, per
+ * row: a reasoning item is its own row, so ids are stripped on the sibling rows by the same test). Everything else (text, function calls
+ * and their outputs) is model-neutral and kept, so every call still has its output.
+ */
+export function rebuildInput(rows: readonly MessageRow[], model: string, legacyModel: string | null = null): ResponsesItem[] {
   const out: ResponsesItem[] = [developerItem()];
   for (const r of [...rows].sort((a, b) => a.seq - b.seq)) {
     const c = r.content as { text?: string; item?: ResponsesItem; call_id?: string; output?: string; diverted?: boolean };
@@ -40,8 +53,8 @@ export function rebuildInput(rows: readonly MessageRow[], model: string): Respon
     if (r.role === 'owner' && typeof c.text === 'string') out.push(ownerItem(c.text));
     else if (r.role === 'context' && typeof c.item === 'object' && c.item) out.push(c.item);
     else if (r.role === 'assistant' && typeof c.item === 'object' && c.item) {
-      if (c.item['type'] === 'reasoning' && r.model !== model) continue;     // another model's (or an unrecorded) reasoning: dropped, fail closed
-      out.push(c.item);
+      if ((r.model ?? legacyModel) === model) { out.push(c.item); continue; }
+      out.push(...neutralizeResponse([c.item]));               // another model's (or an unproven) row: no reasoning, and no provider ids that point at it
     }
     else if (r.role === 'tool_result' && typeof c.call_id === 'string' && typeof c.output === 'string') out.push({ type: 'function_call_output', call_id: c.call_id, output: c.output });
   }

@@ -16,7 +16,7 @@ import type { AssistantErrorCode } from './errors.ts';
 import type { Gateway } from './gateway.ts';
 import { checkControls } from './controls.ts';
 import { checkCostCaps, recordUsage } from './cost.ts';
-import { boundToolOutput, CONVERSATION_TOO_LONG_REPLY, danglingCallIds, INTERRUPTED_OUTPUT, isUnreplayableReasoning, rebuildInput } from './history.ts';
+import { boundToolOutput, CONVERSATION_TOO_LONG_REPLY, danglingCallIds, INTERRUPTED_OUTPUT, isUnreplayableReasoning, neutralizeResponse, rebuildInput } from './history.ts';
 import type { MessageRow } from './history.ts';
 import { ASSISTANT_TOOLS } from './prompt/index.ts';
 import { runTool } from './tools/registry.ts';
@@ -29,6 +29,7 @@ import { CONVERSATION_RESTARTED_REPLY, REPLY_GUARD_REPLY } from './prompt/index.
 import { routeResponse } from './router.ts';
 import { guardReply, messageText } from './replyGuard.ts';
 import type { ModelClass } from '../../lib/assistantConfig.ts';
+import type { LlmResult } from '../../ports/llm.ts';
 
 export type LoopConfig = { enabled: boolean; platformDailyBudgetMicros: number; maxLlmCalls: number; cancelPollMs: number };
 export type LoopDeps = { db: Db; clock: Clock; gateway: Gateway; cfg: LoopConfig; env: ToolEnv; log?: (line: Record<string, string | number | boolean>) => void };
@@ -37,6 +38,13 @@ type TurnRow = { status: string; deadline_at: Date; cancel_requested_at: Date | 
 
 const hasRefusal = (item: Readonly<Record<string, unknown>>): boolean =>
   item['type'] === 'message' && Array.isArray(item['content']) && (item['content'] as { type?: unknown }[]).some((c) => c?.type === 'refusal');
+
+/**
+ * The ONE predicate "this response is discarded by the router". The ledger outcome (`discarded_route`, critic 98 m-3) and the reroute
+ * itself both ask it, after the same status and refusal checks that end the turn, so they cannot disagree.
+ */
+const isDiscardedByRouter = (res: LlmResult, modelClass: ModelClass, routed: boolean): boolean =>
+  res.status === 'completed' && !res.output.some(hasRefusal) && routeResponse({ current: modelClass, routed, output: res.output }) === 'reroute_to_draft';
 
 const nextSeq = `(SELECT COALESCE(max(seq), 0) + 1 FROM assistant_messages WHERE conversation_id = $2)`;
 
@@ -127,9 +135,10 @@ async function runTurnUnsafe(deps: LoopDeps, ids: TurnIds): Promise<AssistantErr
    * `restart` (review 82 M-4): the tripwire fired on content that is ALREADY persisted (every request replays the history), so the
    * conversation can never send another request. It is archived in the same transaction that ends the turn, and the owner is told, by a
    * fixed notice on this turn, that a new conversation started; their next message opens a clean one. `too_long` (RT91-01) is the same
-   * recovery for a history over the input budget, or one the provider refused for its size: the same history would fail every time.
+   * recovery for a history over the input budget, or one the provider refused for its size: the same history would fail every time. `history`
+   * (critic 98 S-4) is the same again for a history the provider refuses for its PAIRING (a missing reasoning item, an unknown item id).
    */
-  const finish = async (code: AssistantErrorCode | null, restart: false | 'egress' | 'too_long' = false): Promise<AssistantErrorCode | 'completed'> => {
+  const finish = async (code: AssistantErrorCode | null, restart: false | 'egress' | 'too_long' | 'history' = false): Promise<AssistantErrorCode | 'completed'> => {
     const status = code === null ? 'completed' : code === 'cancelled' ? 'cancelled' : 'failed';
     await A(async (tx) => {
       const lock = await tx.query(`SELECT 1 FROM assistant_conversations WHERE id = $1 FOR UPDATE`, [conversationId]);
@@ -171,12 +180,13 @@ async function runTurnUnsafe(deps: LoopDeps, ids: TurnIds): Promise<AssistantErr
         modelClass: ((await tx.query<{ c: string }>(`SELECT routed_class AS c FROM assistant_conversations WHERE id = $1`, [conversationId])).rows[0]?.c === 'draft' ? 'draft' : 'setup') as ModelClass,
       }));
       const callModel = gateway.routes[modelClass].model;
-      const params = gateway.build({ tenantId, userId: turn.user_id, keyId: turn.key_id, input: rebuildInput(rows, callModel), tools: ASSISTANT_TOOLS as never, modelClass });
+      const params = gateway.build({ tenantId, userId: turn.user_id, keyId: turn.key_id, input: rebuildInput(rows, callModel, gateway.singleModel), tools: ASSISTANT_TOOLS as never, modelClass });
 
       let res;
       try {
         res = await gateway.call(params, ctl.signal, {
           controls: () => A((tx) => checkControls(tx, { enabled: cfg.enabled }, tenantId)),
+          classify: (r) => (isDiscardedByRouter(r, modelClass, gateway.routed) ? 'discarded_route' : 'ok'),
           costCheck: () => A((tx) => checkCostCaps(tx, clock, tenantId, caps, cfg.platformDailyBudgetMicros)),
           // The ledger row is written even when the turn went terminal during the call: the money was spent.
           record: (r) => A(async (tx) => {
@@ -190,7 +200,7 @@ async function runTurnUnsafe(deps: LoopDeps, ids: TurnIds): Promise<AssistantErr
         const w = why();                                                       // 'lost' returned above, so only a deadline or a cancel is left
         const code: AssistantErrorCode = w === 'deadline' || w === 'cancelled' ? w : (err instanceof AssistantError ? err.code : 'internal');
         deps.log?.({ event: 'assistant.call_failed', code });
-        return await finish(code, code === 'egress_blocked' ? 'egress' : code === 'context_too_long' ? 'too_long' : false);
+        return await finish(code, code === 'egress_blocked' ? 'egress' : code === 'context_too_long' ? 'too_long' : code === 'history_rejected' ? 'history' : false);
       }
 
       // Doc 20 section 6.6 table: a `refusal` content item, or a response that did not complete, ends the turn as `refused` and its
@@ -202,7 +212,7 @@ async function runTurnUnsafe(deps: LoopDeps, ids: TurnIds): Promise<AssistantErr
       // The router (doc 20 section 15.3): a `setup` response that calls a drafting tool is DISCARDED, nothing of it stored and no tool run
       // (its cost is already in the ledger: `record` ran inside the gateway), and the conversation moves to `draft` for good. The next
       // iteration re-sends the same history to the draft model. The move is written under the same guard as every history write.
-      if (routeResponse({ current: modelClass, routed: gateway.routed, output: res.output }) === 'reroute_to_draft') {
+      if (isDiscardedByRouter(res, modelClass, gateway.routed)) {
         const moved = await A(async (tx) => {
           const g = await guard(tx); if (g !== 'ok') return g;
           await tx.query(`UPDATE assistant_conversations SET routed_class = 'draft' WHERE id = $1`, [conversationId]);
@@ -225,7 +235,7 @@ async function runTurnUnsafe(deps: LoopDeps, ids: TurnIds): Promise<AssistantErr
       // markdown or quotes the instructions is replaced by one fixed line; the model's words are not stored. Judged on the model's RAW text
       // (the scrub only removes contact details). Tool calls in the same response are untouched: they pass their own allow-list.
       const blocked = new Set<string>(); let replaced = false;
-      const toWrite = stored.flatMap((item, i) => {
+      const written = stored.flatMap((item, i) => {
         const why = guardReply(messageText(res.output[i]!), issued);
         if (why.length === 0) return [item];
         why.forEach((w) => blocked.add(w));
@@ -233,6 +243,10 @@ async function runTurnUnsafe(deps: LoopDeps, ids: TurnIds): Promise<AssistantErr
         replaced = true;
         return [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: REPLY_GUARD_REPLY }] }];
       });
+      // A replaced message leaves its reasoning item with no item to precede, and a function call of the same response with a reasoning
+      // item that is no longer there: under `store: false` the provider refuses both pairs on every later turn (critic 98 S-4). The whole
+      // response is stored reasoning-free and id-free (`neutralizeResponse`), so what is replayed claims no reasoning item.
+      const toWrite = replaced ? neutralizeResponse(written) : written;
       if (blocked.size > 0) {
         const reasons = [...blocked].sort().join(',');
         deps.log?.({ event: 'assistant.reply_guard_blocked', reasons });

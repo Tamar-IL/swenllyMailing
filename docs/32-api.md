@@ -301,9 +301,9 @@ usual review screens.
 
 **Terminal codes** (the `code` of a `failed` turn, and of an `error` event). The closed list is
 `apps/api/src/domain/assistant/errors.ts:3-7`: `provider_unavailable`, `rate_limited`, `overloaded`, `timeout`, `deadline`,
-`cancelled`, `refused`, `context_too_long`, `egress_blocked`, `cost_cap_upgrade`, `cost_cap_top_plan`, `cost_cap_platform`,
+`cancelled`, `refused`, `context_too_long`, `history_rejected`, `egress_blocked`, `cost_cap_upgrade`, `cost_cap_top_plan`, `cost_cap_platform`,
 `disabled`, `owner_off`, `result_rejected`, `internal`. The screen groups them (`apps/web/src/lib/assistantLog.ts:124-144`):
-`egress_blocked` and `context_too_long` mean the server archived the conversation and wrote a fixed notice into it (the
+`egress_blocked`, `context_too_long` and `history_rejected` (the provider refused the replayed history; doc 20 section 15.4b) mean the server archived the conversation and wrote a fixed notice into it (the
 client keeps the visible log, shows the notice, and the next message starts a new conversation); the three `cost_cap_*`
 show the upgrade, top-plan or "rests until tomorrow" note; `disabled` and `owner_off` show the "assistant is off" state;
 `provider_unavailable` feeds the "assistant is resting" note; the rest show a generic error with a retry.

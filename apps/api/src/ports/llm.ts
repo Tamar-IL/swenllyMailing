@@ -40,7 +40,9 @@ export type LlmResult = {
 /** The closed set a failed call maps to; raw provider text never travels past the adapter. */
 export type LlmFailureCode =
   | 'rate_limited' | 'provider_unavailable' | 'timeout' | 'cancelled' | 'bad_request' | 'auth' | 'blocked_by_interlock'
-  | 'context_too_long';
+  | 'context_too_long'
+  /** A 400 that refuses the REPLAYED history itself (missing reasoning item, unknown item id, undecryptable reasoning): deterministic, so the same history fails every time. */
+  | 'history_rejected';
 
 export class LlmError extends Error {
   readonly code: LlmFailureCode;

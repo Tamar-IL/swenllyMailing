@@ -60,7 +60,13 @@ async function main(): Promise<void> {
   }, 'boot');
 
   try {
-    await app.listen();
+    await app.listen({
+      // The boot preflight was deferred (database unreachable at boot) and its retry then ran and FAILED.
+      onFatal: (err) => {
+        process.stderr.write(`${err instanceof ConfigError ? err.message : String(err)}\n`);
+        void app.close().catch(() => {}).finally(() => process.exit(err instanceof ConfigError ? 78 : 1));
+      },
+    });
   } catch (err) {
     // A failed provider preflight (R20-3) is a configuration refusal, like loadConfig's: say why, exit 78.
     if (err instanceof ConfigError) {

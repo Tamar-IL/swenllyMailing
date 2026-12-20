@@ -178,6 +178,38 @@ above present and non-empty (`config.ts`'s `LIVE_CREDENTIALS.s3`) — never a si
 | `CANARY_INTERVAL_MS` | `0` (**disabled**) | S-6 / advisor memo §5's delivery-lane canary schedule. Deliberately off by default, unlike `PURGE_INTERVAL_MS` — a canary has real provider side effects, so an operator must opt in (§3). |
 | `CANARY_RECIPIENT_EMAIL` / `CANARY_FETCH_PROXY_URL` / `CANARY_THROUGHPUT_FLOOR_KBPS` | `canary@swenlly.invalid` (deliberately undeliverable) / unset / `5` | Where the canary sends its probe, how it fetches the public-link result, and the throughput floor. **Set `CANARY_RECIPIENT_EMAIL` to a real monitored inbox before turning on `CANARY_INTERVAL_MS`** — see §3's canary paragraph for what a green result does and does not prove. |
 
+### The assistant (FT-2) — see §13 for how to operate it
+
+All of these are in `apps/api/src/config.ts` (lines 569-597 for the schema, 947-1010 for the boot refusals).
+The assistant ships **off**: with the defaults below it does nothing and the product works fully without it.
+
+| Variable | Default | Required when | What breaks if wrong |
+|---|---|---|---|
+| `PROVIDER_LLM` | `fake` | `openai` to run the real assistant | `fake` is a scripted offline provider. `ASSISTANT_ENABLED=true` with `fake` on a live deployment refuses to boot (it would answer real owners with scripted text). `openai` is refused under `NODE_ENV=test`. |
+| `ASSISTANT_ENABLED` | `false` | `true` to turn the assistant on | The master switch (§13.4). Also needs `DATABASE_ASSISTANT_URL`. |
+| `DATABASE_ASSISTANT_URL` | unset | whenever `ASSISTANT_ENABLED=true` | The `swenlly_assistant` database login. **Known gap, see §13.9:** the process entry point does not pass it to the connection pool at the commit this was written against. |
+| `DATABASE_ASSISTANT_POOL_MAX` | `5` | — | Size of the assistant's own small pool, so a stuck assistant cannot use up the app pool. |
+| `OPENAI_API_KEY` | unset | `PROVIDER_LLM=openai` | Must be the key of the **dedicated** assistant project, never an organisation-wide or admin key. See §13.3. |
+| `OPENAI_PROJECT_ID` | unset | `PROVIDER_LLM=openai` | Sent on every call and **recorded on every conversation**. Changing it archives every active conversation (§13.6). |
+| `OPENAI_ORG_ID` | unset | no | Sent as `OpenAI-Organization` when set. |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | — | Only `api.openai.com` or `eu.api.openai.com` over https is accepted (the key is sent there). On the EU host the price table must have `residency_multiplier` of at least `1.10`. |
+| `ASSISTANT_MODEL` | `gpt-6.3-astra` | — | Must have a row in the price table, or boot refuses. |
+| `ASSISTANT_EFFORT` | `low` | — | `none`, `low`, `medium` or `high`; each model accepts only some (Astra and Sol refuse `none`). |
+| `ASSISTANT_MAX_OUTPUT_TOKENS` | `25000` | — | Includes hidden reasoning tokens. It is one of the two numbers behind the ~$1.80 per-call ceiling (§13.5). |
+| `ASSISTANT_PRICE_TABLE_JSON` | empty (built-in table) | — | JSON `{"<model>":{in, cached_in, cache_write_30m, cache_write_12h, out, residency_multiplier}}` in micro-USD per million tokens. A wrong price makes the ledger wrong. |
+| `ASSISTANT_PROVIDER_ID_KEYS` | unset | `PROVIDER_LLM=openai` | JSON `{"<keyId>":"<base64, at least 32 bytes>"}`. Removing an id that a live conversation records refuses boot (§13.1). |
+| `ASSISTANT_PROVIDER_ID_CURRENT_KEY_ID` | unset | `PROVIDER_LLM=openai` | Must name a key in the set above. New conversations use it. |
+| `ASSISTANT_PROVIDER_ZDR` / `ASSISTANT_PROVIDER_ZDR_PROJECT_ID` | `false` / unset | only after OpenAI approves zero data retention | Chooses which disclosure text owners see. Boot only checks that the project id matches; it **cannot** check that ZDR is really on. Follow the checklist in `docs/design/20-ft2-architecture.md` §6.8. |
+| `ASSISTANT_PLATFORM_DAILY_BUDGET_MICROUSD` | `100000000` ($100) | — | Our own daily spend limit over all tenants. Placeholder. |
+| `ASSISTANT_SETUP_FLOOR_MICROUSD` | `15000000` ($15) | — | Minimum cap for trial tenants and for the first 24 hours of any tenant. Boot refuses a value below 1.25 times the model's pessimistic setup cost. |
+| `ASSISTANT_TURN_DEADLINE_MS` / `ASSISTANT_WATCHDOG_GRACE_MS` | `90000` / `30000` | — | How long one owner turn may run, and how long after that before a dead turn is cleaned up. |
+| `ASSISTANT_OWNER_MESSAGE_MAX_CHARS` | `2000` | — | Longest owner message; longer gets `400 message_too_long`. |
+| `ASSISTANT_TURNS_PER_HOUR` | `30` | — | Per tenant; more gets `429 rate_limited`. |
+| `ASSISTANT_CONVERSATION_RETENTION_DAYS` | `90` | — | Conversations idle longer than this are deleted by the `purge_assistant_conversations` job. The usage ledger is kept. |
+
+In the environment, `OPENAI_CUSTOM_HEADERS` and `OPENAI_ADMIN_KEY` must **not** be set: the OpenAI library reads them and
+nothing can override them, so boot refuses (`config.ts:986-991`).
+
 ### `.env.example` is now generated, not hand-maintained
 
 The technical-writer pass found `.env.example` missing 15 variables present in `config.ts`'s
@@ -1315,3 +1347,463 @@ skip the revoke job entirely and leave a live grant at Google nobody is tracking
 `revoked` row means Google itself has already ended the grant — flipping the status column does
 not restore a token that no longer exists, and the very next delivery attempt will re-discover
 `invalid_grant` and flip it back, this time with a fresh, unexplained-to-the-customer failure.
+
+---
+
+## 13. The FT-2 assistant — operating it
+
+**Audience:** the operator. **Written against:** commit `c770617` (2026-12-20). Where this section and the code
+disagree, the code wins — file a doc bug. Where the design docs (`docs/design/20-ft2-architecture.md`) and the code
+disagree, this section follows the code and says so.
+
+**Words used here.** *Owner* = the customer who uses the dashboard. *Turn* = one owner message and the assistant's
+answer to it. *Ledger* = the `assistant_usage` table, one row per call to OpenAI. *Micro-USD* = one millionth of a
+dollar (1,000,000 = $1). *Cards* = the app-drawn boxes in the chat (import review, drafts). They are drawn by our own
+code and do not need the assistant to work (doc 20 §6.7), so **cards keep working when the assistant is off or failing.**
+
+**How to run SQL here.** Every query below is read-only unless it says "WRITE". On the Hetzner stack, run it as the
+database superuser inside the postgres container (the same way `scripts/deploy/lib.sh:136` does):
+
+```
+cd /opt/swenlly/deploy/hetzner
+docker compose -p swenlly-production --env-file env/production.compose.env \
+  -f docker-compose.yml -f docker-compose.production.yml \
+  exec -T postgres psql -U postgres -d swenlly
+```
+
+The superuser can see every tenant's rows (row-level security does not apply to it), which is what you need for
+cross-tenant questions. Treat it with care: a query here reads real customers' data. The assistant tables hold no
+recipient addresses by design, but they do hold owners' chat text, so do not `SELECT content` unless you must.
+Change an env value in `deploy/hetzner/env/<env>.env`, then run `scripts/deploy/restart.sh <env>` (a plain
+`docker compose restart` does **not** re-read the env file).
+
+> **UNVERIFIED (applies to every SQL block below):** there was no running database in the session that wrote this, so
+> the statements were checked against the migrations (`db/migrations/0341`, `0342`, `0346`) and against the same
+> statements the tests run, not executed. Run each once on staging before you need it in an emergency.
+
+### 13.1 Removing a compromised provider-id key (AppSec 81 L2)
+
+**What the keys are.** The assistant sends OpenAI two ids per call, `safety_identifier` (per owner) and
+`prompt_cache_key` (per tenant). Both are HMACs, not raw ids. The secret behind them is the key set
+`ASSISTANT_PROVIDER_ID_KEYS` (a JSON object, `{"k1":"<base64>"}`), and
+`ASSISTANT_PROVIDER_ID_CURRENT_KEY_ID` says which key **new** conversations use (`config.ts:587-588`).
+
+**Rules the config enforces** (`config.ts:992-1001`): each key is base64 and decodes to at least 32 bytes; the current id
+must be in the set; the id `fake` is not allowed; no key may be the same as a `CONTACT_HMAC_KEYS` key. Make a new key
+with `openssl rand -base64 32` (the same command `scripts/deploy/gen-secrets.sh:36` uses).
+
+**How old keys are kept.** Each conversation records the key id it started with (`assistant_conversations.provider_id_key_id`,
+set at `service.ts:70-71`) and keeps using **that** key for its whole life (`loop.ts:86` reads it, `loop.ts:166` and `gateway.ts:99-108` use
+them). So rotating is safe: add a key, make it current, and live conversations are not disturbed. The owner sees nothing.
+
+**What breaks if you remove a key that live rows still use.** At boot the process lists the key ids recorded by
+**active** conversations (`keyring.ts:22-31`; archived ones are ignored). If one is missing from the set it **refuses to
+start**: `ConfigError`, exit code 78, and this text on stderr (`keyring.ts:36-38`):
+
+```
+invalid configuration:
+  - ASSISTANT_PROVIDER_ID_KEYS no longer has key id(s) k1 that live assistant conversations still record; restore them (...)
+```
+
+The check runs only when `PROVIDER_LLM=openai` (`app.ts:379`). It is deliberately a refusal, not a warning: without it
+that owner's ids would change mid-conversation. The side effect (AppSec 81 L2) is that you cannot revoke a stolen key
+in one step. The steps below are the safe order.
+
+**Steps. Replace `k1` (compromised) and `k2` (new).**
+
+1. **Add the new key and make it current; keep the old one for now.** Edit `deploy/hetzner/env/<env>.env`:
+   `ASSISTANT_PROVIDER_ID_KEYS={"k1":"<old>","k2":"<new>"}` and `ASSISTANT_PROVIDER_ID_CURRENT_KEY_ID=k2`. Run
+   `scripts/deploy/restart.sh <env>`. Boot passes because `k1` is still there. From now on, new conversations use `k2`.
+2. **Wait two minutes** (a turn lasts at most 90 s, plus 30 s grace: `config.ts:593-594`), so no turn is still running on
+   an old conversation.
+3. **Archive every active conversation that still records `k1`. WRITE (superuser):**
+   ```sql
+   UPDATE assistant_conversations c
+      SET status = 'archived'
+    WHERE c.provider_id_key_id = 'k1' AND c.status = 'active'
+      AND NOT EXISTS (SELECT 1 FROM assistant_turns t WHERE t.conversation_id = c.id AND t.status = 'running');
+   ```
+   The code archives a conversation with the same `UPDATE` (`loop.ts:142`), and no trigger blocks it. **Effect on owners:**
+   their chat history disappears from the panel (an archived conversation reads back empty) and their next message starts a
+   fresh conversation. No error is shown. Their setup progress is not lost (it is derived from their real records, not
+   from the chat). If you need to be gentler, do this off-hours.
+4. **Check that nothing active uses `k1`:**
+   ```sql
+   SELECT provider_id_key_id, status, count(*) FROM assistant_conversations GROUP BY 1, 2 ORDER BY 1, 2;
+   ```
+   You want no row with `k1` and `active`. If one appeared (an owner wrote in between), repeat step 3.
+5. **Remove `k1` from the set** in the env file (`{"k2":"<new>"}`), and run `scripts/deploy/restart.sh <env>`.
+6. **Verify.** `scripts/deploy/status.sh <env>` shows web and worker healthy. Then as a test owner send one message and run
+   `SELECT provider_id_key_id, status, created_at FROM assistant_conversations ORDER BY created_at DESC LIMIT 3;` The newest row
+   must say `k2`.
+
+**If step 5 ends in exit 78** (you removed `k1` too early): put `k1` back in the env file, restart, and repeat from step 3.
+
+**What this does not fix.** Ids already sent to OpenAI under `k1` stay at OpenAI. Archived conversations keep the text
+`k1` in their row as a label; it is not a secret. If the key leaked together with a way to link ids to owners, tell the
+founder: that is a privacy question, not an ops one.
+
+### 13.2 Wrong database credentials at boot, and the other exit-78 cases (critic m-6)
+
+**What happens.** Before it serves anything, the process runs the *keyring preflight* (the two key checks above and the
+`CONTACT_HMAC_KEYS` one). That needs the database. If the database **cannot be reached** — a wrong password, a missing
+database, the server still starting, a refused connection — the process does **not** crash. It starts the web listener in
+a *preflight pending* state and **retries forever**, waiting 1 s, then 2, 4, 8 and then 15 s between tries
+(`app.ts:433-455`; the error codes counted as "cannot be reached", including `28P01` bad password and `28000`, are at
+`db/pool.ts:198-208`). While pending:
+
+- every route except `/healthz` answers **503** `{"error":"not_ready"}` with `Retry-After: 5` (`http/server.ts:157-160`);
+- the **worker is not started** (`app.ts:432`), so no job runs: no scheduled sends, no purges. This holds for the worker
+  container (and for `ROLE=both`): mail stops, not only the web;
+- when the check finally can run and passes, it logs `boot.preflight_passed` and everything starts by itself. If it runs and
+  *fails* (a key is missing), it logs `boot.preflight_failed` and the process exits (78 for a `ConfigError`).
+
+**How you notice.**
+
+- `GET /healthz` answers **503** with `{"ok":false,"error":"preflight pending"}` (`http/server.ts:164-167`). After the
+  process has booted, a database that goes away later gives a different body, `{"ok":false,"error":"database unreachable"}`
+  (`http/server.ts:172`). Read the body with `curl -sS -i https://<APP_HOST>/healthz`. **Do not use `curl -f`**: `-f` hides the
+  body, and `scripts/deploy/status.sh` uses `-f`, so it prints only "(unreachable)" for this state.
+- The web container is **unhealthy** (`status.sh`, `docker ps`): the Docker healthcheck needs a 200 from `/healthz`
+  (`scripts/docker-healthcheck.mjs:39-43`). A worker-only container is unhealthy too, because its liveness file is never
+  written. A `release.sh` run will therefore fail its health wait and roll back.
+- Logs: **one** warning line, `boot.preflight_pending_database_unreachable`, with the error text (for a bad password:
+  `password authentication failed for user "swenlly_app"`). It is written once, at boot (`app.ts:422`). The retries
+  themselves are silent, so a quiet log does not mean it recovered. Look for `boot.preflight_passed`.
+  `docker compose … logs web | grep boot.preflight`.
+
+**What to do.**
+
+1. Read the one warning line to see which role fails: `swenlly_app` (`DATABASE_URL`) or `swenlly_system`
+   (`DATABASE_SYSTEM_URL`).
+2. Make the env file and the database agree. Either (a) fix the value in `deploy/hetzner/env/<env>.env` and run
+   `scripts/deploy/restart.sh <env>`; or (b) if the env file is right and the database role has the wrong password, set it
+   (superuser, **WRITE**): `ALTER ROLE swenlly_app PASSWORD '<the password from the env URL>';` (first-boot uses 16 or more
+   letters and digits only, `scripts/deploy/first-boot.sh:74-79`). Under (b) the running process picks it up on its own
+   at the next retry, at most 15 s later (**UNVERIFIED**: reasoned from the retry loop, not run).
+3. Confirm: `/healthz` returns `{"ok":true,...}` and the log shows `boot.preflight_passed`.
+
+**Typical cause:** a database restored onto a new server (`§7.6`) with roles whose passwords no longer match the env
+file; `scripts/deploy/first-boot.sh` re-sets every role password from the env file and is safe to re-run (its own header
+says every step is idempotent).
+
+**The `ConfigError` exit-78 cases.** Exit code 78 means "configuration refused"; the reason is the last lines on stderr
+(`docker compose … logs --tail 40 web`). With `restart: unless-stopped` (`deploy/hetzner/docker-compose.yml:35,73`) the
+container restarts in a loop, so read the log rather than waiting. The cases:
+
+| When | Cause | Where |
+|---|---|---|
+| At start, before anything | Any bad env value or inconsistent provider settings; the message lists each problem under `invalid configuration:`. For the assistant: `ASSISTANT_ENABLED` with `PROVIDER_LLM=fake` on a live deployment; no `DATABASE_ASSISTANT_URL`; a model without a price row; an effort the model refuses; a setup floor below 1.25 x the model's setup cost; an OpenAI host that is not the two allowed; `OPENAI_CUSTOM_HEADERS` or `OPENAI_ADMIN_KEY` set; a bad or missing provider-id key set; ZDR set without a matching project id | `config.ts:1269,1275`; rules `947-1010`; exit in `main.ts:25-28` |
+| At start | `CONTACT_HMAC_KEYS` is still the published development key on a live deployment | `config.ts:1497`, run from `loadConfig` |
+| After the database is reachable | A key id still used by live rows is missing: `CONTACT_HMAC_KEYS` (`domain/import/keyring.ts:39`) or `ASSISTANT_PROVIDER_ID_KEYS` (`domain/assistant/keyring.ts:36`, §13.1) | `main.ts:65-67` (retried path) and `main.ts:72-75` (first-try path) |
+| At start (SES only) | The Amazon SES configuration set is unreadable or adds tracking or has no bounce path | `adapters/ses/outbound.ts:367,372` |
+
+A preflight that fails for **another** reason (not a `ConfigError`, and not "cannot reach the database") is not turned into
+78: on the first try it is re-thrown and the process crashes with a stack trace (`main.ts:78`); on a retry it exits 1
+(`main.ts:67`).
+
+### 13.3 The OpenAI key
+
+**In the dev/session environment.** The key is a **network secret** saved on the account's *Default* environment for the host
+`api.openai.com`; the sandbox proxy adds the `Authorization` header to the request. Code that needs `OPENAI_API_KEY`
+gets the placeholder text `proxy-injected` (`apps/api/test/eval/run.ts:133,186`; `docs/product/44-ft2-handoff.md`). Node's
+own `fetch` ignores the proxy settings, so a live script needs `NODE_USE_ENV_PROXY=1`. Ordinary tests never call OpenAI
+(`PROVIDER_LLM=fake`). At the time of the Phase 6 reviews this key was **expired** (`401 expired_secret_key`, review 91)
+and the account had **no credit** (`429 credit_balance_exhausted`, review 90). Those two strings come from the reviews,
+not from our code (our code never reads the provider's error text). **UNVERIFIED:** what the key does today.
+
+**What production needs** (all in `deploy/hetzner/env/<env>.env`; start from the `*.env.example`):
+
+| Setting | Value |
+|---|---|
+| `PROVIDER_LLM` | `openai` |
+| `ASSISTANT_ENABLED` | `true` (only when you mean to turn it on; see §13.4) |
+| `OPENAI_API_KEY` | the key of a **dedicated OpenAI project** for this product. Never an organisation-wide or admin key. |
+| `OPENAI_PROJECT_ID` | that project's id (`proj_...`) |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` (US, founder decision F-G) |
+| `ASSISTANT_MODEL` | `gpt-6.3-astra` (the default; it must exist in the price table) |
+| `ASSISTANT_EFFORT` | `low` |
+| `ASSISTANT_PROVIDER_ID_KEYS` and `ASSISTANT_PROVIDER_ID_CURRENT_KEY_ID` | a real key set (§13.1) |
+| `DATABASE_ASSISTANT_URL` | the `swenlly_assistant` login. The role only gets a password from `first-boot.sh` if this URL was in the env file at that time (`first-boot.sh:83-86`); if you add it later, re-run `first-boot.sh <env>`. |
+
+`scripts/deploy/lib.sh` refuses to deploy while any `replace-me` is left in the env files. There is no proxy in production:
+the real key is in the env file (mode 600).
+
+**How to rotate the key.** The key is not stored in the database, so rotating it does not touch conversations.
+
+1. In the OpenAI dashboard, create a **second** key in the **same project**. Do not change `OPENAI_PROJECT_ID`: the project id is
+   recorded on every conversation, and a different one archives them all (§13.6).
+2. Put the new key in `OPENAI_API_KEY`, run `scripts/deploy/restart.sh <env>`.
+3. Verify: as a test owner, send one message. Then
+   `SELECT outcome, model, cost_micros, created_at FROM assistant_usage ORDER BY id DESC LIMIT 3;` shows a new row with
+   `outcome = 'ok'`. (A `GET {OPENAI_BASE_URL}/models` with the key is a cheaper check, but a key restricted by permission
+   may not be allowed to list models. **UNVERIFIED** for this project.)
+4. Only after step 3 passes, revoke the old key in the dashboard. If step 3 fails, put the old key back and restart.
+
+**What a bad key looks like.**
+
+| Provider answer | What our code does | What an owner sees | What you see |
+|---|---|---|---|
+| **401** or **403** (key wrong, expired, revoked, or the project lacks access) | Mapped to the closed code `auth`, then to `internal` (`llm.ts:56`, `gateway.ts:72`). **No ledger row** (nothing was generated). One call only; the adapter never retries (`llm.ts:7`). | The turn ends with a generic error row and a retry action. Every owner who tries gets it. Cards still work. | Turns with `outcome_code = 'internal'` and `llm_calls = 0`, from many tenants, and **no** new `assistant_usage` rows. Query below. |
+| **429** (rate limit **or** credit used up; the provider's body code is dropped) | Mapped to `rate_limited` (`llm.ts:55`). No ledger row. | Same generic error row with retry. (This is **not** the owner's own hourly limit: that one is a `429` from our own `POST` with `retryAfterSeconds`, §32-api.) | Turns with `outcome_code = 'rate_limited'`. Our own hourly limit never creates a turn, so any such turn is the provider's 429. We cannot tell "credit gone" from "too fast"; open the OpenAI billing page. |
+| **5xx**, connection error | `provider_unavailable`. A ledger row with the **input estimate only** (decision P4R4-1). | A calm "assistant is resting" note after 2 failures in 5 minutes (a client rule). | `outcome_code = 'provider_unavailable'`. |
+
+```sql
+-- Failed turns in the last 24 hours, by code. A burst of 'internal' with llm_calls = 0 across tenants means "the key" first.
+SELECT outcome_code, count(*) AS turns, count(DISTINCT tenant_id) AS tenants, sum(llm_calls) AS llm_calls
+  FROM assistant_turns
+ WHERE status = 'failed' AND started_at > now() - interval '24 hours'
+ GROUP BY 1 ORDER BY 2 DESC;
+```
+
+`internal` has other causes too (a bug, a blocked request: see `assistant.interlock_blocked` in §13.7). If the `internal`
+turns have no `interlock_blocked` audit row and no ledger row, a 401, a 403 or a rejected request is the likely cause.
+
+**What to do when credit runs out or the key is dead.** Add credit or fix the key (above). While you wait, you may turn
+the assistant off (§13.4) so owners do not meet an error on every message; the manual screens and cards are unaffected.
+Founder note (handoff 44): the founder has said no billing will be added to the dev account. For production this
+needs an owner for the OpenAI account and its balance alerts.
+
+### 13.4 The kill switches and the per-tenant off-switch
+
+There are **four** switches. Any one that is off wins, and none can turn another back on (`domain/assistant/controls.ts`).
+They are checked on **every** owner message and again **before every call to OpenAI** (`assistant.ts:49-51`,
+`gateway.ts:120`), so a switch stops a turn that is already running at its next model call.
+
+| # | Switch | Who | How to set | Needs restart? |
+|---|---|---|---|---|
+| 1 | `ASSISTANT_ENABLED=false` | operator, whole platform | env file, then `scripts/deploy/restart.sh <env>` | **yes** |
+| 2 | `platform_flags.assistant_enabled` | operator, whole platform, no deploy | SQL (below) | no |
+| 3 | `tenants.assistant_disabled_at` | operator, **one tenant** | SQL (below) | no |
+| 4 | `tenants.assistant_owner_off_at` | the owner, for their own account | Settings screen, `PATCH /api/settings/assistant {"enabled": false}` | no |
+
+Use #2 to stop everyone fast. Use #3 for one tenant. Do not touch #4: it is the owner's own choice (Amendment 13 transparency).
+The database refuses a change to `assistant_disabled_at` from the app and assistant logins (trigger in
+`0342_assistant_controls_views.sql:18-28`); only the superuser or the system login can set it.
+
+```sql
+-- #2 platform kill switch. WRITE. Off:
+UPDATE platform_flags SET assistant_enabled = false, updated_at = now();
+-- back on:
+UPDATE platform_flags SET assistant_enabled = true,  updated_at = now();
+
+-- #3 one tenant. WRITE. Off:
+UPDATE tenants SET assistant_disabled_at = now() WHERE slug = '<slug>';
+-- back on:
+UPDATE tenants SET assistant_disabled_at = NULL  WHERE slug = '<slug>';
+```
+
+The tests run these same statements (`FT2.setup-mode.test.ts:111-120`, `assistant-turns.test.ts:158-172`). **No audit row is
+written** for #2 or #3 (there is no operator script for them, although the migration comment says "operator script").
+Write the date, reason and your name in the ticket. Setting #4 does write an audit row, `assistant.owner_switch_set`
+(`assistant.ts:153`).
+
+**What owners see when it is off.**
+
+- A message answers **503** `{"error":"disabled"}` (switches 1-3), or **403** `{"error":"owner_off"}` (switch 4). The chat
+  shows the "assistant is off" state.
+- `GET /api/assistant/config` answers `available: false` (and `ownerEnabled: false` for #4).
+- The setup screen switches to **manual** mode by itself (`GET /api/setup` returns `"mode":"manual"`; their stored choice is
+  kept in `lastMode` and comes back when the assistant does).
+- Cards, imports, groups, templates and test sends keep working: they do not call the assistant.
+
+**How to verify** (the owner must be signed in; use a test tenant, with the browser's network tab or `curl` with its session
+cookie): `GET /api/assistant/config` shows `available:false`; `POST /api/assistant/messages` answers 503; `GET /api/setup`
+shows `mode:"manual"`; a manual action such as saving a group still works. State of the switches, any time:
+
+```sql
+SELECT assistant_enabled FROM platform_flags;
+SELECT slug, assistant_disabled_at, assistant_owner_off_at FROM tenants
+ WHERE assistant_disabled_at IS NOT NULL OR assistant_owner_off_at IS NOT NULL ORDER BY slug;
+```
+
+### 13.5 AI cost caps and the ledger
+
+**Where the caps are.** In **code**, not in env and not in the database: `PLACEHOLDER_PLAN_CAPS` in
+`apps/api/src/domain/assistant/planCaps.ts:10-15`. (Doc 20 §6.8 says "from the plan config / billing table"; that was the
+design, the code has constants. The code wins.) Changing one is a code change and a deploy. A turn copies its caps when it
+starts (`service.ts:118,123-126`), so a deploy changes only turns that start afterwards.
+
+**The values are placeholders** (`planCaps.ts:2`): founder decision **F17 (the price list) is still open**. Until then:
+
+| Plan | Daily cap | Monthly cap |
+|---|---|---|
+| `trial` | $2 | $20 |
+| `basic` | $1 | $10 |
+| `business` | $2.50 | $30 |
+| `pro` | $5 | $80 |
+
+Two things raise them. **The setup floor:** in the trial, and for the first 24 hours of any tenant, the cap is the larger of
+the plan's value and `ASSISTANT_SETUP_FLOOR_MICROUSD` (default $15), so setup is not cut off (`planCaps.ts:23-28`). A tenant
+with no billing row counts as `trial`; an unknown plan code counts as `basic`. **The platform budget:** one more cap over
+all tenants together, `ASSISTANT_PLATFORM_DAILY_BUDGET_MICROUSD` (default $100, also a placeholder), kept in
+`assistant_platform_spend` (`cost.ts:70-71`). Over a tenant's cap the owner gets the upgrade note (`cost_cap_upgrade`), or
+"back tomorrow" on the top plan (`cost_cap_top_plan`); over the platform budget everyone rests until 00:00
+(`cost_cap_platform`, no upsell). **Days and months are Asia/Jerusalem calendar days and months** (`cost.ts:42-52`). The check
+is "spend so far is at or over the cap", so a tenant can go over by **one call**.
+
+**The ledger.** One row in `assistant_usage` per call, with tokens, `cost_micros`, `outcome` (`ok`, or the error code of a
+failed call), and the injected-clock time (`cost.ts:75-89`). The ledger is **kept** when conversations are deleted by
+retention.
+
+**Failed calls: the pessimistic row.** If a call fails after OpenAI may have started generating, we cannot know the real
+cost, so we write a row for the **worst case**: all input uncached at the size we estimated, and, for a timeout or a cancel
+after the request was sent, the full output cap too (`gateway.ts:137-155`, rule at `gateway.ts:77-91`, decision P4R4-1 in
+doc 24). A connection error or a 5xx gets the input estimate only. A 429, a 401/403, other 4xx, a blocked request and a cancel
+before sending write **no** row. A reply with no usage block is also costed pessimistically.
+
+**The ~$1.80 ceiling per call** (`gateway.ts:34-41`; doc 20 §14.4): one request is refused above 100,000 estimated input
+tokens, and output is capped at 25,000 tokens. At the dearest model (`gpt-6.3-astra`, $8 in and $40 out per million tokens)
+that is $0.80 + $1.00 = **$1.80**, and it is also the most a pessimistic row can charge. So **one cancelled hung call (~$1.1)
+is already above the placeholder `basic` daily cap ($1)**; this is the known F17 interaction. The estimate is a proven upper
+bound for tokens but **UNVERIFIED** for the 6.x tokenizer (doc 20 §14.4).
+
+**Reading spend** (superuser; Israel day, to match the caps):
+
+```sql
+-- Today's spend per tenant, in dollars, with the call count and the failed-call share.
+SELECT t.slug,
+       round(sum(u.cost_micros) / 1e6, 4)                    AS usd_today,
+       count(*)                                              AS calls,
+       count(*) FILTER (WHERE u.outcome <> 'ok')             AS failed_calls
+  FROM assistant_usage u JOIN tenants t ON t.id = u.tenant_id
+ WHERE (u.created_at AT TIME ZONE 'Asia/Jerusalem')::date = (now() AT TIME ZONE 'Asia/Jerusalem')::date
+ GROUP BY t.slug ORDER BY usd_today DESC;
+
+-- This month so far, per tenant:
+SELECT t.slug, round(sum(u.cost_micros) / 1e6, 2) AS usd_month
+  FROM assistant_usage u JOIN tenants t ON t.id = u.tenant_id
+ WHERE date_trunc('month', u.created_at AT TIME ZONE 'Asia/Jerusalem') = date_trunc('month', now() AT TIME ZONE 'Asia/Jerusalem')
+ GROUP BY t.slug ORDER BY usd_month DESC;
+
+-- The platform's day totals (compare with ASSISTANT_PLATFORM_DAILY_BUDGET_MICROUSD):
+SELECT day, round(cost_micros / 1e6, 2) AS usd FROM assistant_platform_spend ORDER BY day DESC LIMIT 14;
+```
+
+(`now()` in these *reads* is fine; the one-clock rule is about what the app writes and compares.) The dollar figures are our
+**estimate** from the price table (`ASSISTANT_PRICE_TABLE_JSON`, list prices read on 2026-12-13); the OpenAI invoice is the
+truth. If they drift apart, fix the price table.
+
+### 13.6 Bumping the prompt version
+
+`PROMPT_VERSION` is a string (now `'ft2-4'`) in `apps/api/src/domain/assistant/prompt/version.ts:9`.
+
+**What it does.** Each conversation records the prompt version it started under. On the owner's next message, if the stored
+version, the model, the OpenAI project or the provider-id key no longer match the running config, the conversation is
+**archived and a new one starts** (`service.ts:52-61`). Reason: the history is stored word for word, with the model's
+encrypted reasoning items, and replayed on every call; the model's old turns are only valid for the prompt they were made
+under. **Effect on owners:** the same as step 3 of §13.1 (the chat panel starts empty; setup progress is not lost). It
+happens lazily, per owner, at their next message; nothing is migrated.
+
+**When to bump.** On **any** change to the developer message, a tool definition (name, description, schema or order) or one
+of the fixed replies the developer message quotes (`version.ts` header). Edits to the prompt batch up; **bump once per
+release** (decision in doc 24, "Phase 4 prompt layer"). Format `ft2-<n>`. Do not bump for changes that do not touch those
+texts. Changing `ASSISTANT_MODEL` or `OPENAI_PROJECT_ID` has the same archive effect without a bump.
+
+**After a bump, the eval cassettes are stale.** A cassette records the prompt fingerprint (a hash of the developer message
+and the tools, `run.ts:62`); a replay under a different one is flagged **STALE** and its score describes the old prompt
+(`test/eval/cassette.ts:10`). The cassettes are already stale since commit `c255bc3` (the `ft2-4` prompt). To re-record you
+need **provider credit**:
+
+```
+NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --live --budget 15   # re-records all 98 cases, about $14 (review 90)
+npx tsx apps/api/test/eval/run.ts                                           # free replay afterwards (needs `npm run db:up`)
+```
+
+A replay costs nothing. The eval bar is 90% and the last run, incomplete and on the old prompt, scored 89.2% (review 90, 37
+of 98 cases). The founder has said no more credit will be added, so the eval stays open (`44-ft2-handoff.md`, B-1): do not
+call a prompt change "evaluated" until it is re-recorded or waived in writing.
+
+### 13.7 Alerts specific to the assistant
+
+There is **no push alert** for any of these (they are not in the operator-alert classes of §10). They are rows you read.
+Check them once a day while the assistant is on. The audit rows are written by the assistant login with actor type
+`assistant` and are **not shown to owners** (they are not in the dashboard feed map, §5).
+
+```sql
+SELECT occurred_at, tenant_id, action, decision, subject_id AS turn_id, detail
+  FROM audit_log
+ WHERE action LIKE 'assistant.%' AND occurred_at > now() - interval '7 days'
+ ORDER BY occurred_at DESC;
+```
+
+| Audit action | Meaning | What to do |
+|---|---|---|
+| `assistant.reasoning_unreplayable` (`loop.ts:198`) | OpenAI returned a "reasoning" item without the encrypted part we need to replay it later. We **stored nothing** from that answer and ended the turn `internal`; the conversation stays usable. This is the alert for a change on OpenAI's side or a wrong request setting (`include`). | One a week from one model is noise. **Several in a day**, or any right after a model or SDK change: stop (§13.4 #2), tell an engineer, and do not change the model until understood. |
+| `assistant.egress_blocked` (`loop.ts:178`; `detail.reason` is a list like `phone@input[3].content[0].text`: a **kind** and a **path**, never the matched text) | The last tripwire before bytes leave found what looks like an email, phone, ID or card number in the outgoing request. **The request was not sent.** The conversation is archived with a fixed "a new conversation started" notice (the owner is told, and starts again). | This is the recipient-data-never-reaches-the-model rule (INV-AI-2) doing its job, so a **single** row is fine and is often a false positive (the detector is strict on purpose; review 94 measured 17% on market-style messages). A **cluster**, or a path under `output` (a tool result), means a tool returned something it should not: send the `reason` and the turn id to an engineer. Never loosen the guard to make it go away. |
+| `assistant.interlock_blocked` (`loop.ts:178`) | Our own request-shape check refused to send (for example a field outside the allowed list, or `store` not `false`). Nothing was sent. The owner gets the generic error. | A bug or a bad config, not an attack. Engineer, same day. |
+| `assistant.owner_switch_set` | An owner turned their own assistant on or off (`detail.enabled`). | Information. A burst of "off" may be a copy or trust problem; tell the founder. |
+| `assistant.conversation_cleared` | An owner deleted their chat. | Information. |
+
+**Diverted messages** have **no audit row**. When the server-side gate finds an address, phone or ID number in an owner's
+message, it keeps no text, writes an owner row `{diverted: true, removed_lines: N}` and replies with a fixed sentence; the
+model is not called (`service.ts:133-155`). Count them:
+
+```sql
+SELECT t.slug, date(m.created_at) AS day, count(*) AS diverted_messages
+  FROM assistant_messages m JOIN tenants t ON t.id = m.tenant_id
+ WHERE m.role = 'owner' AND m.content->>'diverted' = 'true' AND m.created_at > now() - interval '14 days'
+ GROUP BY 1, 2 ORDER BY 2 DESC, 3 DESC;
+```
+
+A few are normal (owners paste addresses; the assistant then offers an import card). A **high share** is the detector's
+false-positive rate: 39 of 227 market messages (17%), all from the "9 or more digits" rule (handoff 44; review 94). That is
+a **founder decision** (three options, with numbers, are in `docs/review/94`); it is not an operator fix. The rows are
+deleted with the conversation after 90 days.
+
+Other things that can go wrong and where they show up: `assistant.max_llm_calls`, `assistant.turn_crashed`,
+`assistant.loop_failed` and `assistant.call_failed` are written to the application log by the loop **only if** a log
+function is given to it, and it is not (see §13.9), so today they are **not** in the logs. The same facts are in
+`assistant_turns` (`outcome_code`, `llm_calls`, `tool_calls`); use the query in §13.3.
+
+### 13.8 F7 setup milestones (does the assistant help owners finish setup?)
+
+The founder's measure (doc 21 §13.2, row F7): which mode owners **start** setup in (assistant or manual), and which mode they
+were in when they **completed** it. It is the table `setup_milestones` (migration `0346`): one row per tenant, no free text
+and no recipient data. It is filled by the owner's own setup requests (`GET /api/setup` and `PATCH /api/setup/mode`); there
+is nothing to run to collect it.
+
+The founder's SQL is in **`docs/design/20-ft2-architecture.md` §14.1** ("Founder query"). Run it read-only like this:
+
+```
+docker compose … exec -T postgres psql -U postgres -d swenlly -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN READ ONLY;
+-- paste the query from doc 20 §14.1 here, e.g.:
+SELECT first_session_mode AS started_in, count(*) AS tenants,
+       count(*) FILTER (WHERE completed_at IS NOT NULL AND NOT completed_when_first_seen) AS completed,
+       count(*) FILTER (WHERE completed_mode = first_session_mode AND NOT completed_when_first_seen) AS completed_in_same_mode
+  FROM setup_milestones
+ WHERE first_session_at >= now() - interval '30 days'
+ GROUP BY 1;
+ROLLBACK;
+SQL
+```
+
+`BEGIN READ ONLY` makes the database refuse any write for that session, so a typo cannot change data.
+
+**How to read it** (doc 20 §14.1): `completed_at` is when an owner request first **saw** setup complete, not the exact
+moment (a gap of minutes, since the checklist loads on every screen). "First session" is the first setup request, not a login.
+A tenant that was already complete before this shipped has `completed_when_first_seen = true`: leave those rows out (the
+queries do). A deployment with the assistant off records `manual`. With **no customers yet** (founder decision F-H) the table
+is empty, which is not an error.
+
+### 13.9 Gaps found while writing this section (code, not docs)
+
+These are facts about the code at `c770617`, found by tracing each setting from its env var to the place a decision reads
+it. They are **not fixed here** (docs-only change). Fix them before the first live turn.
+
+1. **The assistant database login is never connected.** `apps/api/src/main.ts:36-40` builds the pool from `appUrl`,
+   `systemUrl` and `secretsUrl` only. `config.db.assistantUrl` (`config.ts:1290`) is read by `db/pool.ts:101` but nothing hands
+   it over, so `withAssistant` would throw `DATABASE_ASSISTANT_URL is not configured` (`db/pool.ts:166`) on the first turn,
+   even though config refuses to boot without the URL. The tests build the database object themselves, so they do not see it.
+   **Check before enabling:** a test turn must produce an `assistant_usage` row. (Reported to the orchestrator.)
+2. **The loop's log events go nowhere.** `domain/assistant/runtime.ts:27-31` builds the loop without its optional `log`
+   function, so `assistant.call_failed`, `assistant.turn_crashed`, `assistant.max_llm_calls` and the others (`loop.ts:78-246`)
+   are silently dropped. Use the database queries in §13.3 and §13.7 instead.
+3. **Provider errors are coarse.** A 429 for "credit gone" and a 429 for "too fast" are the same code, and a 401 becomes
+   `internal`. The only way to tell them apart is the OpenAI dashboard.
+4. **No operator script for the kill switches** (§13.4): plain SQL, no audit row.
+5. **Docs 20 vs code:** `GET /api/assistant/config` returns `providerRetention` as an object and no
+   `conversationRetentionDays` (`docs/32-api.md` §14 has the real shape); the plan caps are code constants, not plan
+   config (§13.5); the handoff's "setup `commitAvailable` reads the config flag alone" is out of date (it now uses the commit
+   predicate, `routes/setup.ts:26`).

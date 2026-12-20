@@ -44,6 +44,10 @@ describe('boot preflight: unreachable database vs failed interlock', () => {
     return { app, base, logs, port };
   }
   const get = async (port: number, path: string) => { const r = await fetch(`http://127.0.0.1:${port}${path}`); return { status: r.status, body: await r.text() }; };
+  const post = async (port: number, path: string, body = '{}') => {
+    const r = await fetch(`http://127.0.0.1:${port}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+    return { status: r.status, body: await r.text() };
+  };
 
   it('isDatabaseUnreachable: connection-level errors yes, a query that ran and failed no', () => {
     for (const code of ['3D000', '57P03', '28P01', '08006', 'ECONNREFUSED', 'ENOENT']) assert.equal(isDatabaseUnreachable(Object.assign(new Error('x'), { code })), true, code);
@@ -54,13 +58,23 @@ describe('boot preflight: unreachable database vs failed interlock', () => {
 
   it('MISSING database: the process listens, /healthz and every route answer 503, the worker is not started; once the database exists it becomes ready', async () => {
     const database = `swenlly_t_bootmissing_${process.pid}_${Date.now().toString(36)}`.toLowerCase();
-    const { app, logs, port } = await appAt('bootmissing', database);
+    const { app, base, logs, port } = await appAt('bootmissing', database);
     await app.listen({ retry: { initialMs: 20, maxMs: 40 }, onFatal: (e) => assert.fail(`unexpected fatal: ${String(e)}`) });
     assert.equal(app.http.server.listening, true, 'a missing database must not stop the process listening');
     const health = await get(port, '/healthz');
     assert.equal(health.status, 503);
     assert.equal((await get(port, '/api/home')).status, 503, 'no route that could use the keys is served before the interlocks pass');
     assert.equal((await get(port, '/')).status, 503);
+    // Critic 93 m-5: the gate is one global hook, so a webhook path and a POST are held too. A future change that registers webhooks
+    // on a separate instance (or exempts a method) goes red here. The webhook is POST-only and answers before any secret check.
+    for (const [what, r] of [
+      ['inbound webhook POST', await post(port, `/hooks/inbound/${base.config.inbound.webhookPathSecret}`)],
+      ['inbound webhook POST, wrong secret', await post(port, '/hooks/inbound/not-the-secret')],
+      ['API POST', await post(port, '/api/auth/login', '{"email":"a@b.example","password":"x"}')],
+    ] as const) {
+      assert.equal(r.status, 503, `${what} is held while the preflight is pending`);
+      assert.match(r.body, /not_ready/, `${what}: the gate's own answer, not a route's`);
+    }
     await sleep(150);   // several retries against the still-missing database
     assert.equal((await get(port, '/healthz')).status, 503);
     assert.equal(logs.some((l) => l.msg === 'worker.started'), false, 'the worker must not run before the interlocks pass');

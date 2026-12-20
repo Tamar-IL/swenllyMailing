@@ -139,9 +139,10 @@ describe('assistant: registry-driven canary sweep', () => {
       assert.match(told('create_draft'), /contact_detail_in_text/); assert.match(told('update_draft'), /placeholder_changed/);
       assert.match(told('update_draft'), /draft_changed/); assert.match(told('get_draft'), /not_found/); assert.match(told('send_test_to_owner'), /rate_limited/);
     });
-    it('review 82 L-1: creating a group with the name of the seeded import-value group is answered as an invalid name, not as a duplicate', async () => {
+    it('review 82 L-1: creating a group with the name of the seeded import-value group is answered like a free name and never echoes the hidden name (RT91-04)', async () => {
       const r = await ctx.db.withAssistant(seed.tenant.id, null, (tx) => runTool({ tx, tenantId: seed.tenant.id, env: deps.env }, 'create_group', JSON.stringify({ name: seed.ids.importGroupName })));
-      assert.deepEqual(r.ok ? r.outcome.llm : r, { ok: false, error: 'name_invalid' });
+      assert.equal(r.ok && (r.outcome.llm as { ok: boolean }).ok, true);
+      assert.ok(!JSON.stringify(r).includes(seed.ids.importGroupName), 'the answer never carries the hidden name');
       assert.ok(!(outcomes.get('create_group') ?? []).some((o) => o.text.includes('conflict_duplicate') && o.text.includes(seed.ids.importGroupName)));
     });
     it('the fixture rows that run before the wire layer left the seeded text exactly as the owner wrote the original contact details', async () => {

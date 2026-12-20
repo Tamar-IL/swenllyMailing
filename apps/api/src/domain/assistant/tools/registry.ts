@@ -12,13 +12,13 @@
 import { z } from 'zod';
 import type { Tx } from '../../../db/pool.ts';
 import { renderFooter } from '../../broadcast/footer.ts';
-import { ADVERTISING_LABEL, lintBroadcast } from '../../broadcast/filterLint.ts';
+import { applyAdvertisingLabel, lintBroadcast } from '../../broadcast/filterLint.ts';
 import { checkGroupName, MAX_GROUPS_PER_TENANT } from '../../groups/groupsPure.ts';
 import { TEMPLATE_BODY_MAX, TEMPLATE_NAME_MAX, TEMPLATE_SUBJECT_MAX, stripAdvertisingLabel, templateSurroundsConflict, normaliseForLint } from '../../templates/templatesPure.ts';
 import { evaluateLimit } from '../../testsend/testsendPure.ts';
 import { parseTenantSettings } from '../../tenant/settings.ts';
 import { deriveSetupState, isSetupStep, toAssistantSetup } from '../../setup/state.ts';
-import type { SetupFacts } from '../../setup/state.ts';
+import type { SetupFacts, SetupMode } from '../../setup/state.ts';
 import { restoreFields, refuseContacts, tokenise, tokeniseFields } from '../piiTokens.ts';
 import { toolOutputHits } from '../egressGuard.ts';
 import { normaliseText } from '../../import/decode.ts';
@@ -37,7 +37,8 @@ export const WRITE_COLUMNS = Object.freeze({
 export type ToolEnv = {
   clock: Clock; platformMailDomain: string; linkAllowlist: readonly string[]; attachmentMaxBytes: number; reservedGroupWords: readonly string[];
 };
-export type ToolCtx = { tx: Tx; tenantId: string; env: ToolEnv };
+/** `setupMode`: the owner's effective setup mode, read by the owner's POST when the turn began (the assistant role cannot read the preference). A turn only runs while the assistant is on, so the absent value means 'assistant'. */
+export type ToolCtx = { tx: Tx; tenantId: string; env: ToolEnv; setupMode?: SetupMode | undefined };
 export type Effect = 'draft_created' | 'draft_updated' | 'template_created' | 'template_updated' | 'group_created' | 'test_queued';
 export type ToolOutcome = { llm: unknown; cards?: { kind: string; id: string | null }[]; effects?: { effect: Effect; refId: string }[] };
 export type ToolDef = {
@@ -68,7 +69,7 @@ async function tenantContext(ctx: ToolCtx) {
 /** In-memory lint of what a draft would carry. The row's own lint_status stays `unchecked` until the owner's route re-lints. */
 async function lintOf(ctx: ToolCtx, subject: string, body: string) {
   const t = await tenantContext(ctx);
-  const labelled = t.settings.commercialLabel && !subject.trimStart().startsWith(ADVERTISING_LABEL) ? `${ADVERTISING_LABEL} ${subject.trim()}` : subject.trim();
+  const labelled = applyAdvertisingLabel(subject, t.settings.commercialLabel);
   const footer = renderFooter({ ownerName: t.displayName, ownerContact: t.settings.senderIdentityLine, tenantSlug: t.slug,
     platformMailDomain: ctx.env.platformMailDomain, unsubscribeToken: 'a'.repeat(26), consentAt: null, consentMode: t.consentMode, extraText: t.settings.unsubscribeIntro });
   const r = lintBroadcast({ subject: labelled, bodyText: body, bodyHtml: null, attachmentBytes: [], advertisingLabelRequired: t.settings.commercialLabel,
@@ -114,7 +115,7 @@ const getSetupState: ToolDef = {
     const skips = await ctx.tx.query<{ step: string; skipped_at: Date }>(`SELECT step::text AS step, skipped_at FROM setup_step_skips WHERE tenant_id = $1`, [ctx.tenantId]);
     const state = deriveSetupState(await setupFactsFor(ctx), { now: ctx.env.clock.now(),
       skips: skips.rows.flatMap((s) => (isSetupStep(s.step) ? [{ step: s.step, at: s.skipped_at }] : [])) });
-    return { llm: ok({ mode: 'assistant' as const, setup: toAssistantSetup(state) }) };
+    return { llm: ok({ mode: ctx.setupMode ?? ('assistant' as const), setup: toAssistantSetup(state) }) };
   },
 };
 
@@ -215,8 +216,10 @@ const createDraft: ToolDef = {
     for (const t of [subject, body]) { const c = refuseContacts(t); if (!c.ok) return fail(c.code); }
     if (a.from_template_id && (await ctx.tx.query(`SELECT 1 FROM templates WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.from_template_id])).rowCount === 0) return fail('not_found');
     const lint = await lintOf(ctx, subject, body);
+    // D-3: stored exactly as the owner's own composer stores it (the shared pure `applyAdvertisingLabel`), so lint L-09 passes.
+    const stored = applyAdvertisingLabel(subject, lint.t.settings.commercialLabel);
     const ins = await ctx.tx.query<{ id: string; content_version: number }>(
-      `INSERT INTO broadcasts (tenant_id, subject, body_text, from_template_id) VALUES ($1,$2,$3,$4) RETURNING id, content_version`, [ctx.tenantId, subject, body, a.from_template_id]);
+      `INSERT INTO broadcasts (tenant_id, subject, body_text, from_template_id) VALUES ($1,$2,$3,$4) RETURNING id, content_version`, [ctx.tenantId, stored, body, a.from_template_id]);
     const d = ins.rows[0]!;
     return { llm: ok({ draft_id: d.id, content_version: d.content_version, ...lint.summary }), cards: [{ kind: 'composer', id: d.id }], effects: [{ effect: 'draft_created', refId: d.id }] };
   },
@@ -237,7 +240,7 @@ const updateDraft: ToolDef = {
     const s = cleanSubject(back.fields.subject); const bodyText = back.fields.body;
     if (s === '') return fail('subject_required'); if (bodyText.trim() === '') return fail('body_required');
     const lint = await lintOf(ctx, s, bodyText);
-    const up = await ctx.tx.query<{ content_version: number }>(`UPDATE broadcasts SET subject = $3, body_text = $4 WHERE tenant_id = $1 AND id = $2 RETURNING content_version`, [ctx.tenantId, a.id, s, bodyText]);
+    const up = await ctx.tx.query<{ content_version: number }>(`UPDATE broadcasts SET subject = $3, body_text = $4 WHERE tenant_id = $1 AND id = $2 RETURNING content_version`, [ctx.tenantId, a.id, applyAdvertisingLabel(s, lint.t.settings.commercialLabel), bodyText]);
     if (!up.rows[0]) return fail('draft_not_editable');
     return { llm: ok({ draft_id: a.id, content_version: up.rows[0].content_version, ...lint.summary }), cards: [{ kind: 'composer', id: a.id }], effects: [{ effect: 'draft_updated', refId: a.id }] };
   },
@@ -302,6 +305,9 @@ const updateTemplate: ToolDef = {
   },
 };
 
+/** The name a group gets when the requested one is held by a hidden group (RT91-04). Owner-facing fixed copy: needs the F-C register review. */
+const HIDDEN_COLLISION_GROUP_NAME = 'קבוצה חדשה';
+
 const createGroup: ToolDef = {
   name: 'create_group', tier: 'prepare', args: z.object({ name: z.string().max(400).refine(noNul) }).strict(),
   result: orFail({ group_id: uuid }),
@@ -311,21 +317,32 @@ const createGroup: ToolDef = {
     const c = refuseContacts(v.name); if (!c.ok) return fail(c.code);
     const n = await ctx.tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM groups WHERE tenant_id = $1 AND archived_at IS NULL`, [ctx.tenantId]);
     if (Number(n.rows[0]?.n ?? '0') >= MAX_GROUPS_PER_TENANT) return fail('too_many_groups');
-    await ctx.tx.query('SAVEPOINT assistant_group');
-    try {
-      const r = await ctx.tx.query<{ id: string }>(`INSERT INTO groups (tenant_id, name) VALUES ($1,$2) RETURNING id`, [ctx.tenantId, v.name]);
-      await ctx.tx.query('RELEASE SAVEPOINT assistant_group');
-      return { llm: ok({ group_id: r.rows[0]!.id }), effects: [{ effect: 'group_created', refId: r.rows[0]!.id }] };
-    } catch (err) {
-      await ctx.tx.query('ROLLBACK TO SAVEPOINT assistant_group');
-      if ((err as { code?: string }).code === '23505') {
-        // No existence oracle (review 82 L-1): only a group whose name the assistant may SEE is reported as a duplicate. A collision with
-        // a group it cannot see (an import-value group is named after a recipient) answers exactly like any other invalid name.
-        const seen = await ctx.tx.query(`SELECT 1 FROM groups WHERE tenant_id = $1 AND assistant_visible_name = $2`, [ctx.tenantId, v.name]);
-        return fail((seen.rowCount ?? 0) > 0 ? 'conflict_duplicate' : 'name_invalid');
+    // RT91-04 / review 82 L-1: a clean name must not tell the model whether a HIDDEN (import-value) group already holds it. A collision with
+    // a group the assistant may see is a plain duplicate; a collision with a hidden one is answered exactly like a free name (the group is
+    // created) under a neutral name that does NOT echo the guess, so no tool result can ever carry the recipient-derived text. The
+    // structural fix is a uniqueness rule that ignores hidden groups (a migration); this holds the response and the behaviour until then.
+    const insert = async (name: string) => {
+      await ctx.tx.query('SAVEPOINT assistant_group');
+      try {
+        const r = await ctx.tx.query<{ id: string }>(`INSERT INTO groups (tenant_id, name) VALUES ($1,$2) RETURNING id`, [ctx.tenantId, name]);
+        await ctx.tx.query('RELEASE SAVEPOINT assistant_group');
+        return r.rows[0]!.id;
+      } catch (err) {
+        await ctx.tx.query('ROLLBACK TO SAVEPOINT assistant_group');
+        if ((err as { code?: string }).code === '23505') return null;
+        throw err;
       }
-      throw err;
+    };
+    const made = (id: string) => ({ llm: ok({ group_id: id }), effects: [{ effect: 'group_created' as const, refId: id }] });
+    const first = await insert(v.name);
+    if (first) return made(first);
+    const seen = await ctx.tx.query(`SELECT 1 FROM groups WHERE tenant_id = $1 AND assistant_visible_name = $2`, [ctx.tenantId, v.name]);
+    if ((seen.rowCount ?? 0) > 0) return fail('conflict_duplicate');
+    for (let n = 1; n <= 20; n++) {
+      const id = await insert(n === 1 ? HIDDEN_COLLISION_GROUP_NAME : `${HIDDEN_COLLISION_GROUP_NAME} ${n}`);
+      if (id) return made(id);
     }
+    return fail('too_many_groups');
   },
 };
 

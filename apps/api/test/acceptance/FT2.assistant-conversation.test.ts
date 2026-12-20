@@ -114,7 +114,7 @@ describe('FT-2 assistant: a full conversation through the real routes', () => {
     draftId = v.events[0]!.refId!;
     assert.equal(v.events[1]!.refId, draftId, 'the card opens the draft the effect names');
     const d = await q<{ status: string; subject: string; send_locked_at: Date | null }>(`SELECT status::text AS status, subject, send_locked_at FROM broadcasts WHERE id = $1`, [draftId]);
-    assert.deepEqual([d[0]!.status, d[0]!.subject, d[0]!.send_locked_at], ['draft', 'מבצע השבוע', null]);
+    assert.deepEqual([d[0]!.status, d[0]!.subject, d[0]!.send_locked_at], ['draft', '[פרסומת] מבצע השבוע', null]);
     const c = await convo();
     assert.deepEqual(c.messages.map((m) => m.role), ['owner', 'card', 'assistant', 'notice']);
     assert.equal(c.messages[3]!.effects![0]!.effect, 'draft_created');

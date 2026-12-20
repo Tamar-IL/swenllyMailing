@@ -132,7 +132,7 @@ describe('AI-6: switching between the assistant and manual setup loses nothing',
     assert.deepEqual(Object.values(counts.rows[0]!), ['1', '1', '1', '1'], 'no record was duplicated or dropped by switching');
   });
 
-  it('5. the tool reports the mode the owner is really in (a manual-mode owner who opens the bubble is not told "assistant")', { todo: 'QA 88 D-1 (minor): registry.ts getSetupState returns mode: "assistant" as a constant; remove `todo` when fixed' }, async () => {
+  it('5. the tool reports the mode the owner is really in (a manual-mode owner who opens the bubble is not told "assistant")', async () => {
     await mode('manual');
     await say('באיזה מצב אני?', { kind: 'tool', name: 'get_setup_state', args: {} }, { kind: 'text', text: 'בסדר.' });
     assert.equal(toolOut().mode, 'manual', 'get_setup_state hard-codes mode: assistant while the owner is in manual mode');

@@ -98,14 +98,36 @@ describe('FT-2 F7 setup milestones', () => {
     assert.equal(priv, false);
   });
 
-  it('with the assistant off, the first-session mode is the effective one (manual)', async () => {
+  it('m3: while the assistant is unavailable (platform), NO first-session row is written, neither by a read nor by an explicit PATCH', async () => {
     const off = await createTestApp({ label: 'ft2f7off', clock, env: {} });
     try {
       const x = await createTenant(off.db, 'f7-x'); const sx = await signIn(off, x);
+      const q = async (id: string) => { const admin = new pg.Client({ connectionString: dbUrl('postgres', off.database) }); await admin.connect();
+        try { return (await admin.query<Row>(`SELECT * FROM setup_milestones WHERE tenant_id=$1`, [id])).rows[0]; } finally { await admin.end(); } };
       await api(off, sx, 'GET', '/api/setup');
-      const admin = new pg.Client({ connectionString: dbUrl('postgres', off.database) });
-      await admin.connect();
-      try { assert.equal((await admin.query<Row>(`SELECT * FROM setup_milestones WHERE tenant_id=$1`, [x.id])).rows[0]!.first_session_mode, 'manual'); } finally { await admin.end(); }
+      assert.equal(await q(x.id), undefined, 'a manual session forced by the platform is not a choice and is not recorded');
+      await api(off, sx, 'PATCH', '/api/setup/mode', { mode: 'assistant' });
+      assert.equal(await q(x.id), undefined, 'a requested assistant mode while unavailable is not recorded as assistant either');
     } finally { await off.drop(); }
+  });
+
+  it('m3: the OWNER turning the assistant off is a choice: manual is recorded, and an explicit assistant PATCH records the effective mode (manual)', async () => {
+    const e = await createTenant(t.db, 'f7-e'); const se = await signIn(t, e);
+    const admin = new pg.Client({ connectionString: dbUrl('postgres', t.database) });
+    await admin.connect();
+    try { await admin.query(`UPDATE tenants SET assistant_owner_off_at = $2 WHERE id = $1`, [e.id, clock.now()]); } finally { await admin.end(); }
+    assert.equal((await mode(se, 'assistant')).status, 200);
+    const r = (await read(e.id))!;
+    assert.deepEqual([r.first_session_mode, r.first_session_source], ['manual', 'mode_set']);
+  });
+
+  it('m4: completed_when_first_seen follows whether THIS call inserted the row, not equal timestamps (a late completion with a repeated clock reading is false)', async () => {
+    const f = await createTenant(t.db, 'f7-f'); const sf = await signIn(t, f);
+    await get(sf); // first session, not complete
+    // The clock does not move between the first read and the completing skips: the old `first_session_at = $3` test would say true.
+    await skipAll(sf);
+    const r = (await read(f.id))!;
+    assert.equal(r.first_session_at.getTime(), r.completed_at!.getTime(), 'same clock reading, as with two requests in one millisecond');
+    assert.equal(r.completed_when_first_seen, false);
   });
 });

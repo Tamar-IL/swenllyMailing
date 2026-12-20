@@ -22,6 +22,8 @@ import type { SetupFacts, SetupMode } from '../../setup/state.ts';
 import { restoreFields, refuseContacts, tokenise, tokeniseFields } from '../piiTokens.ts';
 import { toolOutputHits } from '../egressGuard.ts';
 import { normaliseText } from '../../import/decode.ts';
+import { commitStatusOf, refusalFor } from '../../setup/commitGate.ts';
+import type { CapacityGate, CommitStatus } from '../../setup/commitGate.ts';
 import { SHOW_CARD_KINDS, SEND_TEST_SOURCES, TOOL_NAMES } from '../prompt/index.ts';
 import type { ToolName } from '../prompt/index.ts';
 import type { Clock } from '../../../lib/clock.ts';
@@ -36,8 +38,11 @@ export const WRITE_COLUMNS = Object.freeze({
 
 export type ToolEnv = {
   clock: Clock; platformMailDomain: string; linkAllowlist: readonly string[]; attachmentMaxBytes: number; reservedGroupWords: readonly string[];
-  /** `IMPORT_COMMIT_ENABLED`. Absent means false: `get_import_status.commit_available` fails closed (RT91-08). */
-  commitAvailable?: boolean;
+  /**
+   * The commit gate, read by the SAME function the commit calls (`readCapacityGate`, critic 93 M-2), in the owner's role: the
+   * assistant role cannot read billing. Injected by app.ts (the assistant may not import the import service). Absent, or throwing, means `commit_status: 'unavailable'` (fails closed, RT91-08).
+   */
+  commitGate?: (tenantId: string) => Promise<CapacityGate>;
 };
 /** `setupMode`: the owner's effective setup mode, read by the owner's POST when the turn began (the assistant role cannot read the preference). A turn only runs while the assistant is on, so the absent value means 'assistant'. */
 export type ToolCtx = { tx: Tx; tenantId: string; env: ToolEnv; setupMode?: SetupMode | undefined };
@@ -150,12 +155,20 @@ const getListSummary: ToolDef = {
   },
 };
 
+/** Same predicate as the commit (`refusalFor` over `readCapacityGate`); a batch that can no longer be committed is `unavailable`, one already going out is `available`. */
+async function commitStatusFor(ctx: ToolCtx, batchStatus: string, newRows: number): Promise<CommitStatus> {
+  if (['committing', 'committed'].includes(batchStatus)) return 'available';
+  if (['expired', 'failed', 'cancelled', 'halted'].includes(batchStatus)) return 'unavailable';
+  try { return ctx.env.commitGate ? commitStatusOf(refusalFor(await ctx.env.commitGate(ctx.tenantId), newRows)) : 'unavailable'; }
+  catch { return 'unavailable'; }
+}
+
 const getImportStatus: ToolDef = {
   name: 'get_import_status', tier: 'read', args: z.object({ import_id: uuid }).strict(),
   result: orFail({ processing_status: z.enum(['uploaded', 'parsing', 'staged', 'mapped', 'ready', 'committing', 'committed', 'halted', 'expired', 'failed', 'cancelled']),
     recipients_extracted: z.number().int().nullable(), invalid_count: z.number().int(), duplicate_count: z.number().int(), already_on_list_count: z.number().int(),
     not_invitable_count: z.number().int(), role_count: z.number().int(), error_code: z.string().regex(/^[a-z_]{1,40}$/).nullable(),
-    commit_available: z.boolean() }),
+    commit_status: z.enum(['available', 'held_for_review', 'unavailable']) }),
   async run(ctx, a) {
     const r = await ctx.tx.query<{ status: string; row_count: number | null; counts: Record<string, unknown> | null; error_code: string | null }>(
       `SELECT status::text AS status, row_count, counts, error_code::text AS error_code FROM import_batches WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.import_id]);
@@ -163,7 +176,7 @@ const getImportStatus: ToolDef = {
     const c = b.counts ?? {}; const num = (k: string) => (typeof c[k] === 'number' ? (c[k] as number) : 0);
     return { llm: ok({ processing_status: b.status as never, recipients_extracted: b.row_count, invalid_count: num('invalid'), duplicate_count: num('duplicate'),
       already_on_list_count: num('already_on_list') + num('existing'), not_invitable_count: num('not_invitable') + num('suppressed'), role_count: num('role'), error_code: b.error_code,
-      commit_available: ctx.env.commitAvailable === true }) };
+      commit_status: await commitStatusFor(ctx, b.status, typeof c['new'] === 'number' ? (c['new'] as number) : 0) }) };
   },
 };
 

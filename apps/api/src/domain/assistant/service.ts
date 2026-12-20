@@ -136,7 +136,10 @@ export async function beginTurn(
     // no detector can tell it from prose, so a line-removed copy would still persist recipient names in history that GET
     // /conversation returns. The owner's screen gets a count marker instead (how many lines were taken out); the staged import
     // card (below) is where the owner reviews the people.
-    const hasEmail = hits.some((h) => h.kind === 'email');
+    // The card and the "the addresses are in the card above" reply need an address IN THIS MESSAGE: the import is staged from this
+    // message's text alone, so an address split over two messages (the `detectAcross` hit) would give an empty card (critic 93 m-3).
+    // Such a message is refused with the no-card reply instead; the earlier half is not re-staged (it was never shown a card).
+    const hasEmail = detectPii(text).some((h) => h.kind === 'email');
     const staged = hasEmail ? await input.stageAddresses(text) : null;
     const turnId = await open('completed');
     // `removed_lines` is the stored key name (kept so rows already written still read): it counts every non-blank line of the message, not only the lines that held a hit.

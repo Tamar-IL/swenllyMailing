@@ -5,6 +5,7 @@ import type { Clock } from '../../lib/clock.ts';
 import type { LlmPort } from '../../ports/llm.ts';
 import { createGateway } from './gateway.ts';
 import type { LoopDeps } from './loop.ts';
+import type { CapacityGate } from '../setup/commitGate.ts';
 import type { ServiceConfig } from './service.ts';
 
 export type AssistantRuntime = {
@@ -13,7 +14,9 @@ export type AssistantRuntime = {
   providerRetention: { provider: 'fake' | 'openai'; zdr: boolean; region: 'us' | 'eu' };
 };
 
-export function createAssistantRuntime(o: { config: Config; db: Db; clock: Clock; llm: LlmPort }): AssistantRuntime {
+export function createAssistantRuntime(o: { config: Config; db: Db; clock: Clock; llm: LlmPort;
+  /** The commit predicate (import/service.ts `makeCommitGate`), required so it cannot be left unwired: absent it the model is told nothing true. */
+  commitGate: (tenantId: string) => Promise<CapacityGate> }): AssistantRuntime {
   const a = o.config.assistant;
   const gateway = createGateway(o.llm, { model: a.model, effort: a.effort, maxOutputTokens: a.maxOutputTokens, priceTable: a.priceTable,
     providerIdKeys: a.providerIdKeys, providerIdCurrentKeyId: a.providerIdCurrentKeyId });
@@ -25,7 +28,7 @@ export function createAssistantRuntime(o: { config: Config; db: Db; clock: Clock
       cfg: { enabled: a.enabled, platformDailyBudgetMicros: a.platformDailyBudgetMicros, maxLlmCalls: 8, cancelPollMs: 1000 },
       env: { clock: o.clock, platformMailDomain: o.config.platformMailDomain, linkAllowlist: o.config.broadcast.linkAllowlist,
         attachmentMaxBytes: o.config.limits.attachmentMaxBytes, reservedGroupWords: o.config.imports.groupReservedWords,
-        commitAvailable: o.config.imports.commitEnabled } },
+        commitGate: o.commitGate } },
     providerRetention: { provider: o.llm.provider, zdr: a.providerZdr, region: a.openai.baseUrl.includes('eu.') ? 'eu' : 'us' },
   };
 }

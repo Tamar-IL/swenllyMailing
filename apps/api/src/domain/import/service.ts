@@ -465,26 +465,40 @@ export async function markReady(
 // ---------------------------------------------------------------------------------------------
 // capacity (doc 20 section 2.8)
 // ---------------------------------------------------------------------------------------------
-export type CapacityRefusal = { reason: 'commit_unavailable' | 'over_capacity' | 'trial_review_pending'; detail?: Record<string, unknown> };
+import type { CapacityRefusal, CapacityGate } from '../setup/commitGate.ts';
+import { refusalFor } from '../setup/commitGate.ts';
+export type { CapacityRefusal, CapacityGate, CommitStatus } from '../setup/commitGate.ts';
+export { refusalFor, commitStatusOf } from '../setup/commitGate.ts';
 
-export async function checkCapacity(tx: Tx, deps: ImportDeps, tenantId: string, newRows: number): Promise<CapacityRefusal | null> {
-  if (!deps.cfg.commitEnabled) return { reason: 'commit_unavailable', detail: { cause: 'flag_off' } };
-  if (!deps.billingEnabled) return null;
+/**
+ * The ONE predicate behind "may this list be committed" (`checkCapacity` for the commit, `commitStatusOf` for the assistant's
+ * `get_import_status`, critic 93 M-2): no copy of these rules exists anywhere else. `lock` takes the per-tenant capacity lock
+ * (commit path); a read-only caller passes false.
+ */
+export async function readCapacityGate(tx: Tx, deps: Pick<ImportDeps, 'cfg' | 'billingEnabled'>, tenantId: string, opts: { lock: boolean }): Promise<CapacityGate> {
+  if (!deps.cfg.commitEnabled) return { blocked: { reason: 'commit_unavailable', detail: { cause: 'flag_off' } }, room: null };
+  if (!deps.billingEnabled) return { blocked: null, room: null };
   const account = await loadAccount(tx, tenantId);
-  if (!account) return { reason: 'commit_unavailable', detail: { cause: 'no_account' } };
-  if (!SENDING_STATES.includes(account.state)) return { reason: 'commit_unavailable', detail: { cause: 'billing_inactive', state: account.state } };
-  if (account.plan.isTrial && account.sendsApprovedAt === null) return { reason: 'trial_review_pending' };
+  if (!account) return { blocked: { reason: 'commit_unavailable', detail: { cause: 'no_account' } }, room: null };
+  if (!SENDING_STATES.includes(account.state)) return { blocked: { reason: 'commit_unavailable', detail: { cause: 'billing_inactive', state: account.state } }, room: null };
+  if (account.plan.isTrial && account.sendsApprovedAt === null) return { blocked: { reason: 'trial_review_pending' }, room: null };
   // Capacity is RESERVED at the decision (QA M-2): a per-tenant lock serialises two commits, and the
   // rows a `committing` batch has not placed yet count as already held.
-  await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`import_capacity:${tenantId}`]);
+  if (opts.lock) await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`import_capacity:${tenantId}`]);
   const held = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM subscribers WHERE tenant_id = $1 AND status IN ('ACTIVE','PENDING') AND NOT is_test`, [tenantId]);
   const unplaced = await tx.query<{ n: string }>(
     `SELECT count(*)::text AS n FROM import_rows r JOIN import_batches b ON b.tenant_id = r.tenant_id AND b.id = r.batch_id
       WHERE r.tenant_id = $1 AND b.status = 'committing' AND r.class = 'new' AND r.subscriber_id IS NULL`, [tenantId]);
-  const ceiling = subscriberHardCeiling(account.plan);
-  const current = Number(held.rows[0]?.n ?? '0') + Number(unplaced.rows[0]?.n ?? '0');
-  if (current + newRows > ceiling) return { reason: 'over_capacity', detail: { current, ceiling, planLimit: account.plan.maxActiveSubscribers } };
-  return null;
+  return { blocked: null, room: { current: Number(held.rows[0]?.n ?? '0') + Number(unplaced.rows[0]?.n ?? '0'), ceiling: subscriberHardCeiling(account.plan), planLimit: account.plan.maxActiveSubscribers } };
+}
+
+export async function checkCapacity(tx: Tx, deps: ImportDeps, tenantId: string, newRows: number): Promise<CapacityRefusal | null> {
+  return refusalFor(await readCapacityGate(tx, deps, tenantId, { lock: true }), newRows);
+}
+
+/** The gate as a function of the tenant, for the assistant (which cannot import this file): read in the owner's role, no lock, fresh per call. */
+export function makeCommitGate(db: Db, deps: Pick<ImportDeps, 'cfg' | 'billingEnabled'>): (tenantId: string) => Promise<CapacityGate> {
+  return (tenantId) => db.withTenant(tenantId, (tx) => readCapacityGate(tx, deps, tenantId, { lock: false }));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -537,8 +551,13 @@ export function resolveGroupName(value: string, reserved: readonly string[]): st
 }
 
 async function ensureGroup(tx: Tx, tenantId: string, name: string, origin: 'import_value' | 'owner_typed', now: Date): Promise<string> {
-  // One group per name as far as an import is concerned: reuse whichever group holds it (visible first), whatever its origin.
-  const held = await tx.query<{ id: string }>(`SELECT id FROM groups WHERE tenant_id = $1 AND name = $2 ORDER BY (name_origin = 'import_value'), created_at LIMIT 1`, [tenantId, name]);
+  // One group per name as far as an import is concerned, and the SAME one every time (critic 93 M-4): rank the groups holding the
+  // name, owner-saved visible first (the owner confirmed it), then the hidden import-value group, then an unsaved assistant
+  // proposal last (a proposal is not a commitment; the owner's save of it is refused while a twin exists). The order is a pure
+  // function of the rows, so two imports can never pick different groups for one value.
+  const held = await tx.query<{ id: string }>(
+    `SELECT id FROM groups WHERE tenant_id = $1 AND name = $2
+      ORDER BY CASE WHEN name_origin <> 'import_value' AND owner_saved_at IS NOT NULL THEN 0 WHEN name_origin = 'import_value' THEN 1 ELSE 2 END, created_at, id LIMIT 1`, [tenantId, name]);
   if (held.rows[0]) return held.rows[0].id;
   // The unique indexes are per visibility class (migration 0347); a concurrent insert of the same origin lands on the matching one.
   const target = origin === 'import_value' ? `WHERE name_origin = 'import_value'` : `WHERE name_origin <> 'import_value'`;

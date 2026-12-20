@@ -64,11 +64,15 @@ describe('RT91-08: get_import_status describes exactly the fields its result sch
     const named = listed[1]!.replace(/ and an error_code if processing failed/, ', error_code').split(',').map((x) => x.trim()).filter(Boolean);
     assert.deepEqual(sorted(named), sorted(fields));
   });
-  it('commit_available is a strict boolean in the allow-list schema', () => {
-    assert.equal(okShape.commit_available instanceof z.ZodBoolean, true);
+  it('commit_status is a closed enum in the allow-list schema', () => {
+    assert.equal(okShape.commit_status instanceof z.ZodEnum, true);
+    assert.deepEqual([...okShape.commit_status.options].sort(), ['available', 'held_for_review', 'unavailable']);
     const sample = { ok: true, processing_status: 'staged', recipients_extracted: 1, invalid_count: 0, duplicate_count: 0, already_on_list_count: 0, not_invitable_count: 0, role_count: 0, error_code: null };
-    assert.equal(TOOL_REGISTRY.get_import_status.result.safeParse({ ...sample, commit_available: true }).success, true);
-    assert.equal(TOOL_REGISTRY.get_import_status.result.safeParse(sample).success, false, 'a result without the flag never reaches the model');
-    assert.equal(TOOL_REGISTRY.get_import_status.result.safeParse({ ...sample, commit_available: 'yes' }).success, false);
+    for (const v of ['available', 'held_for_review', 'unavailable']) assert.equal(TOOL_REGISTRY.get_import_status.result.safeParse({ ...sample, commit_status: v }).success, true);
+    assert.equal(TOOL_REGISTRY.get_import_status.result.safeParse(sample).success, false, 'a result without the status never reaches the model');
+    assert.equal(TOOL_REGISTRY.get_import_status.result.safeParse({ ...sample, commit_status: 'yes' }).success, false);
+    assert.equal(TOOL_REGISTRY.get_import_status.result.safeParse({ ...sample, commit_status: 'available', commit_available: true }).success, false, 'the old boolean is not accepted (strict)');
+    assert.equal(TOOL_REGISTRY.get_import_status.result.safeParse({ ...sample, commit_status: 'available', reason: 'trial_review_pending' }).success, false, 'no reason leaks (strict)');
   });
+
 });

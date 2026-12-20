@@ -31,6 +31,7 @@ import {
   purgeWebhookNoncesHandler,
 } from './jobs/handlers/purge.ts';
 import { importCommitHandler, importParseHandler, purgeImportRowsHandler } from './jobs/handlers/importJobs.ts';
+import { makeCommitGate } from './domain/import/service.ts';
 import type { ImportDeps } from './domain/import/service.ts';
 import { deliverFileHandler } from './jobs/handlers/deliverFile.ts';
 import { laneCanaryHandler } from './jobs/handlers/laneCanary.ts';
@@ -367,7 +368,7 @@ export function createApp(options: CreateAppOptions): App {
 
   registerRoutes(
     http, { config, db, clock, logger, queue, ports, lanes, compose, pipeline, driveConnect, imports,
-      assistant: createAssistantRuntime({ config, db, clock, llm: ports.llm }) }, API_ROUTES);
+      assistant: createAssistantRuntime({ config, db, clock, llm: ports.llm, commitGate: makeCommitGate(db, imports) }) }, API_ROUTES);
 
   async function keyringPreflight(): Promise<void> {
     // QA B-1: a keyring that lost a key id the database still references refuses to start.

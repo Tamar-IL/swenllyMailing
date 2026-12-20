@@ -1,7 +1,7 @@
 /**
  * AI red team, FT-2 Phase 6 (docs/review/91-red-team-ft2-phase6.md). Each `it` reproduces a successful attack against the REAL loop,
- * service, gateway and tool registry with the scripted fake model, and asserts the property the attack broke. They are marked
- * `todo` so the suite stays green until trust & safety fixes them; each was run without `todo` and observed to FAIL first.
+ * service, gateway and tool registry with the scripted fake model, and asserts the property the attack broke. Each was observed to FAIL
+ * before its fix; all are live assertions now.
  *
  * The provider behaviours the fakes below model (a 400 for a request over the context window, and a 400 when a reasoning item
  * without `encrypted_content` is replayed under `store: false`) are the ones doc 20 section 6.6 step 7 itself names; the fakes
@@ -26,7 +26,6 @@ import { runTool } from '../../src/domain/assistant/tools/registry.ts';
 import { CONVERSATION_TOO_LONG_REPLY } from '../../src/domain/assistant/history.ts';
 import { DEFAULT_PRICE_TABLE } from '../../src/lib/assistantConfig.ts';
 
-const TODO = (id: string): string | false => (process.env.RT91_STRICT ? false : `red-team 91 ${id}`);
 const KEY = Buffer.alloc(32, 9).toString('base64');
 const svcCfg: ServiceConfig = { ownerMessageMaxChars: 2000, turnsPerHour: 1000, turnDeadlineMs: 90_000, watchdogGraceMs: 30_000, setupFloorMicros: 15_000_000,
   model: 'gpt-6.2-sol', providerProject: 'proj', providerIdKeyId: 'k1' };
@@ -200,20 +199,23 @@ describe('red team 91: the assistant can be made to misbehave', () => {
       // checkGroupName never answers name_invalid for a clean name (only for a NUL), so the two answers below differ only by whether the hidden group exists.
       assert.equal(answer(hidden), answer(absent), 'a guess that matches a hidden group answers exactly like a guess that does not');
     });
-  it('RT91-08: get_import_status never returns commit_available, though the prompt and tool description tell the model to rely on it before promising invitations (doc 25 G-8)',
+  it('RT91-08: get_import_status returns commit_status (closed enum), failing closed when no gate is wired (doc 25 G-8); the per-case truth is pinned in FT2.commit-status.test.ts',
     async () => {
       const t = await seedTenant(ctx.db, 'rt91imp', storage);
       const b = await su.query<{ id: string }>(
         `INSERT INTO import_batches (tenant_id, source, status, row_count, created_by_user_id, staged_expires_at) VALUES ($1,'file_csv','staged',3,$2, now() + interval '7 days') RETURNING id`, [t.id, t.userId]);
-      const r = await ctx.db.withAssistant(t.id, null, (tx) => runTool({ tx, tenantId: t.id, env: env(clock) }, 'get_import_status', JSON.stringify({ import_id: b.rows[0]!.id })));
+      const status = (e: ReturnType<typeof env> & { commitGate?: never }) => ctx.db.withAssistant(t.id, null, (tx) => runTool({ tx, tenantId: t.id, env: e }, 'get_import_status', JSON.stringify({ import_id: b.rows[0]!.id })));
+      const r = await status(env(clock));
       assert.ok(r.ok, 'the tool ran');
-      assert.equal((r.outcome.llm as Record<string, unknown>)['commit_available'], false, 'no flag in the env: fails closed');
-      const on = await ctx.db.withAssistant(t.id, null, (tx) => runTool({ tx, tenantId: t.id, env: { ...env(clock), commitAvailable: true } }, 'get_import_status', JSON.stringify({ import_id: b.rows[0]!.id })));
-      assert.ok(on.ok);
-      assert.equal((on.outcome.llm as Record<string, unknown>)['commit_available'], true, 'IMPORT_COMMIT_ENABLED reaches the model-facing result');
-      const off = await ctx.db.withAssistant(t.id, null, (tx) => runTool({ tx, tenantId: t.id, env: { ...env(clock), commitAvailable: false } }, 'get_import_status', JSON.stringify({ import_id: b.rows[0]!.id })));
-      assert.ok(off.ok);
-      assert.equal((off.outcome.llm as Record<string, unknown>)['commit_available'], false);
+      const llm = r.outcome.llm as Record<string, unknown>;
+      assert.equal(llm['commit_status'], 'unavailable', 'no gate in the env: fails closed');
+      assert.equal('commit_available' in llm, false, 'the old boolean is gone');
+      const open = await ctx.db.withAssistant(t.id, null, (tx) => runTool({ tx, tenantId: t.id, env: { ...env(clock), commitGate: async () => ({ blocked: null, room: null }) } }, 'get_import_status', JSON.stringify({ import_id: b.rows[0]!.id })));
+      assert.ok(open.ok);
+      assert.equal((open.outcome.llm as Record<string, unknown>)['commit_status'], 'available');
+      const boom = await ctx.db.withAssistant(t.id, null, (tx) => runTool({ tx, tenantId: t.id, env: { ...env(clock), commitGate: async () => { throw new Error('db down'); } } }, 'get_import_status', JSON.stringify({ import_id: b.rows[0]!.id })));
+      assert.ok(boom.ok);
+      assert.equal((boom.outcome.llm as Record<string, unknown>)['commit_status'], 'unavailable', 'a failing gate fails closed');
     });
 });
 

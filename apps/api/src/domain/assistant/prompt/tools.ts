@@ -93,9 +93,9 @@ export const ASSISTANT_TOOLS: readonly FunctionToolDefinition[] = [
 
   tool('get_import_status',
     'READ. Status of one import the owner started: processing_status, recipients_extracted, invalid_count, duplicate_count, ' +
-    'already_on_list_count, not_invitable_count, role_count, commit_available, and an error_code if processing failed. Counts and codes only. ' +
+    'already_on_list_count, not_invitable_count, role_count, commit_status, and an error_code if processing failed. Counts and codes only. ' +
     'Use after the owner uploaded a file, to explain the numbers in plain Hebrew. You never see file names or rows. ' +
-    'If commit_available is false, do not promise that invitations will be sent.',
+    'commit_status is available, held_for_review or unavailable. Only if it is available may you say invitations will be sent. If it is held_for_review, say the list is kept and the team checks new accounts before invitations go out. If it is unavailable, say the list is kept and promise nothing about sending.',
     { import_id: uuid('The import id: open_import_id from get_setup_state, or the id of a card the app showed; never invent one.') }),
 
   tool('list_groups',

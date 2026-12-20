@@ -22,8 +22,8 @@ type SetupCtx = { deps: { imports: Parameters<typeof readCapacityGate>[1]; assis
 const decorate = async (tx: Parameters<typeof withSetupMode>[0], ctx: SetupCtx, s: SetupState): Promise<SetupState> => {
   const env = { enabled: Boolean(ctx.deps.assistant?.enabled) };
   // Critic 95 n-3: the SAME predicate the commit and the assistant use (lesson 93 M-2), so a trial list held for operator review, a suspended
-  // account or a full plan is not told "it expired because you did not send it". A read, no lock, in the owner's own transaction.
-  const commitAvailable = commitStatusOf(refusalFor(await readCapacityGate(tx, ctx.deps.imports, ctx.principal.tenantId, { lock: false }), 0)) === 'available';
+  // account or a full plan (one more person would be refused: 1 row, critic 96 n-5) is not told "it expired because you did not send it". A read, no lock, in the owner's own transaction.
+  const commitAvailable = commitStatusOf(refusalFor(await readCapacityGate(tx, ctx.deps.imports, ctx.principal.tenantId, { lock: false }), 1)) === 'available';
   const out = await withSetupMode(tx, env, ctx.principal.tenantId, { ...s, commitAvailable });
   // F7 instrumentation: first-session mode and mode at first completion (set-once). Only the owner's own setup routes come here.
   await observeSetupMilestones(tx, env, { tenantId: ctx.principal.tenantId, state: out, at: ctx.now });

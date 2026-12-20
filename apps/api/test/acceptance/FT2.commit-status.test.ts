@@ -10,6 +10,7 @@ import { createTenant, createTestApp, type TestApp } from '../helpers/app.ts';
 import { api, type Session } from '../helpers/dashboard.ts';
 import { manualClock } from '../../src/lib/clock.ts';
 import { activate, BILLING_ON, insertPlan, setAccount } from '../helpers/billing.ts';
+import { configureSender, subscribeAndConfirm } from '../helpers/broadcast.ts';
 import { importOwner, mapEmailColumn, pasteBatch, readyBody, HOUR, type BatchView } from '../helpers/imports.ts';
 import { createAssistantRuntime } from '../../src/domain/assistant/runtime.ts';
 import { makeCommitGate } from '../../src/domain/import/service.ts';
@@ -108,6 +109,21 @@ describe('critic 95 n-3: GET /api/setup commitAvailable is the same predicate as
       const r = await api<{ setup: { commitAvailable: boolean } }>(t, owner, 'GET', '/api/setup');
       assert.equal(r.status, 200);
       assert.equal(r.body.setup.commitAvailable, c.status === 'available');
+    });
+  }
+});
+
+describe('critic 96 n-5: GET /api/setup reads capacity with one new row', () => {
+  const planOf = async (t: TestApp, id: string, max: number) => { const p = await insertPlan(t, { maxActiveSubscribers: max }); await activate(t, id, p.id, t.clock.now(), new Date(t.clock.now().getTime() + 30 * DAY)); };
+  for (const [name, max, want] of [['exactly at the ceiling', 1, false], ['one place left', 2, true]] as const) {
+    it(`${name}: setup says ${want}`, async () => {
+      const { t, shop, owner } = await boot('csceil', BILLING_ON);
+      await configureSender(t.db, shop.id);
+      await planOf(t, shop.id, max);
+      await subscribeAndConfirm(t, shop, 'one@lists.example', 'ceil1');
+      const r = await api<{ setup: { commitAvailable: boolean } }>(t, owner, 'GET', '/api/setup');
+      assert.equal(r.status, 200);
+      assert.equal(r.body.setup.commitAvailable, want);
     });
   }
 });

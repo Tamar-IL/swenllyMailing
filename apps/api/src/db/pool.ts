@@ -188,3 +188,19 @@ export function createDb(config: DbConfig): Db {
     close: async () => { await Promise.all([appPool.end(), systemPool.end(), secretsPool?.end() ?? Promise.resolve(), assistantPool?.end() ?? Promise.resolve()]); },
   };
 }
+
+/**
+ * True when `err` says the database could not be REACHED (missing database, refused/absent socket,
+ * server starting up, bad credentials, dropped connection) as opposed to a query that ran and failed
+ * (a missing table, a permission error, a constraint). Boot uses this to tell "the preflight could not
+ * run yet" (listen, answer /healthz 503, retry) from "the preflight ran and failed" (refuse to start).
+ */
+const UNREACHABLE_PG = new Set(['3D000', '57P03', '57P01', '53300', '28000', '28P01']);
+const UNREACHABLE_NET = new Set(['ECONNREFUSED', 'ENOENT', 'ETIMEDOUT', 'ECONNRESET', 'EPIPE', 'EAI_AGAIN', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH']);
+export function isDatabaseUnreachable(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  const e = err as { code?: unknown; message?: unknown; errors?: unknown };
+  if (typeof e.code === 'string' && (UNREACHABLE_PG.has(e.code) || UNREACHABLE_NET.has(e.code) || e.code.startsWith('08'))) return true;
+  if (Array.isArray(e.errors) && e.errors.length > 0) return e.errors.every(isDatabaseUnreachable);   // AggregateError (dual-stack connect)
+  return typeof e.message === 'string' && /Connection terminated|timeout exceeded when trying to connect/i.test(e.message);
+}

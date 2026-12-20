@@ -48,6 +48,11 @@ export type ServerOptions = {
    *  stalled worker rather than "there isn't one here". Also gates the additive
    *  `worker.laneHealth` field (S-6, delivery-lane canary) for the same reason. */
   role: 'web' | 'worker' | 'both';
+  /**
+   * False while the boot preflight (keyring interlocks) has not yet been able to run: every route but
+   * `/healthz` answers 503 and `/healthz` reports not-ready. Absent = always ready (tests that never `listen()`).
+   */
+  ready?: () => boolean;
   workerStatus?: { lastTickAt: () => number | null };
   /**
    * HSTS is a promise the browser holds us to on every FUTURE visit, including one over plain
@@ -146,7 +151,20 @@ export function createServer(options: ServerOptions) {
   // Anything else on a webhook path is refused rather than guessed at.
   app.addContentTypeParser('*', { parseAs: 'buffer' }, asBuffer);
 
+  if (options.ready) {
+    const ready = options.ready;
+    app.addHook('onRequest', async (req, reply) => {
+      if (ready() || req.url.split('?')[0] === '/healthz') return;
+      reply.header('retry-after', '5').code(503);
+      return reply.send({ error: 'not_ready' });
+    });
+  }
+
   app.get('/healthz', async (_req, reply) => {
+    if (options.ready && !options.ready()) {
+      reply.code(503);
+      return { ok: false, error: 'preflight pending' };
+    }
     try {
       await options.db.ping();
     } catch {

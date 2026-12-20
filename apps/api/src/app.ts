@@ -54,6 +54,7 @@ import { billingRenewHandler } from './jobs/handlers/billingRenew.ts';
 import { sendOperatorAlertHandler } from './jobs/handlers/sendOperatorAlert.ts';
 import { postOperatorWebhookHandler } from './jobs/handlers/postOperatorWebhook.ts';
 import type { PipelineDeps } from './domain/inbound/pipeline.ts';
+import { isDatabaseUnreachable } from './db/pool.ts';
 import { hostname } from 'node:os';
 import { resolve } from 'node:path';
 
@@ -77,7 +78,7 @@ export type App = {
   compose: ComposeConfig;
   /** Everything that must be true BEFORE anything starts; throws `ConfigError` (exit 78 in main.ts). */
   preflight: () => Promise<void>;
-  listen: () => Promise<void>;
+  listen: (opts?: ListenOptions) => Promise<void>;
   close: () => Promise<void>;
 };
 
@@ -96,6 +97,13 @@ export type CreateAppOptions = {
  * works on one machine.
  */
 const webRoot = resolve(import.meta.dirname, '../../web/dist');
+
+export type ListenOptions = {
+  /** Backoff for re-running the keyring preflight while the database is unreachable at boot. */
+  retry?: { initialMs?: number; maxMs?: number };
+  /** Called when a RETRIED preflight runs and fails (a missing key): the process must exit. */
+  onFatal?: (err: unknown) => void;
+};
 
 export function createApp(options: CreateAppOptions): App {
   const { config, db, ports } = options;
@@ -318,10 +326,17 @@ export function createApp(options: CreateAppOptions): App {
     livenessFilePath: config.worker.livenessFilePath,
   });
 
+  // Boot preflight state. False in every test that calls `inject` without `listen()`; `listen()` sets
+  // it only on the path where the datastore was unreachable at boot (see `listen` below).
+  let preflightPending = false;
+  let closing = false;
+  let retryTimer: NodeJS.Timeout | null = null;
+
   const http = createServer({
     logger, maxBodyBytes: config.inbound.maxBodyBytes,
     secureOrigin: isSecureOrigin(config), trustProxy: config.trustProxy,
     db, role: config.role, workerStatus: { lastTickAt: () => worker.lastTickAt() },
+    ready: () => !preflightPending,
   });
   registerInboundWebhook(http, {
     db, queue, clock, logger,
@@ -354,12 +369,23 @@ export function createApp(options: CreateAppOptions): App {
     http, { config, db, clock, logger, queue, ports, lanes, compose, pipeline, driveConnect, imports,
       assistant: createAssistantRuntime({ config, db, clock, llm: ports.llm }) }, API_ROUTES);
 
-  async function preflight(): Promise<void> {
-    await ports.outboundMail.preflight?.();
+  async function keyringPreflight(): Promise<void> {
     // QA B-1: a keyring that lost a key id the database still references refuses to start.
     await assertKeyringCoversDatabase(db, config.imports.contactHmac, clock);
     // The assistant's provider-id keys likewise: dropping one a live conversation records would change that owner's provider ids.
     if (config.providers.llm === 'openai') await assertProviderIdKeysCoverDatabase(db, config.assistant.providerIdKeys);
+  }
+
+  async function preflight(): Promise<void> {
+    await ports.outboundMail.preflight?.();
+    await keyringPreflight();
+  }
+
+  async function startRoles(): Promise<void> {
+    if (config.role === 'worker' || config.role === 'both') {
+      worker.start();
+      logger.info({ role: config.role }, 'worker.started');
+    }
   }
 
   return {
@@ -369,12 +395,29 @@ export function createApp(options: CreateAppOptions): App {
 
     preflight,
 
-    async listen() {
+    async listen(opts: ListenOptions = {}) {
       // R20-3: the provider account's own configuration is checked BEFORE anything starts. For SES
       // this refuses to start if the configuration set would add tracking, or has no bounce/
       // complaint path to us; it throws `ConfigError`, which `main.ts` turns into exit 78. Every
       // adapter that can verify its account implements `preflight`, so the entrance is generic.
-      await preflight();
+      await ports.outboundMail.preflight?.();
+      // S-7 (critic) vs QA B-1, both kept. The keyring checks are fail-closed interlocks: nothing
+      // that depends on those keys (any request but /healthz, the worker) runs until they pass. But
+      // a database that is unreachable or missing is not a failed check — the check could not run —
+      // and must be a live process answering /healthz 503, not a boot crash. So: a check that RUNS
+      // and fails (ConfigError) rejects here, as before (main.ts exits 78); a connection-level error
+      // starts the listener in the "preflight pending" state (all routes but /healthz answer 503, the
+      // worker is not started) and retries with backoff until the check can run. If it then fails,
+      // `onFatal` fires (main.ts: log, exit 78); if it passes, the app becomes ready.
+      let pending = false;
+      try {
+        await keyringPreflight();
+      } catch (err) {
+        if (!isDatabaseUnreachable(err)) throw err;
+        pending = true;
+        preflightPending = true;
+        logger.warn({ err: String(err) }, 'boot.preflight_pending_database_unreachable');
+      }
       if (config.role === 'web' || config.role === 'both') {
         // Registered here rather than at build time: `createApp` is called by every test, and a
         // catch-all route that swallows unmatched paths would change what an API test observes.
@@ -383,13 +426,35 @@ export function createApp(options: CreateAppOptions): App {
         await http.listen({ port: config.port, host: '0.0.0.0' });
         logger.info({ port: config.port, role: config.role }, 'http.listening');
       }
-      if (config.role === 'worker' || config.role === 'both') {
-        worker.start();
-        logger.info({ role: config.role }, 'worker.started');
-      }
+      if (!pending) { await startRoles(); return; }
+      let delay = opts.retry?.initialMs ?? 1000;
+      const maxDelay = opts.retry?.maxMs ?? 15000;
+      const attempt = async (): Promise<void> => {
+        retryTimer = null;
+        if (closing) return;
+        try {
+          await keyringPreflight();
+        } catch (err) {
+          if (closing) return;
+          if (isDatabaseUnreachable(err)) {
+            delay = Math.min(delay * 2, maxDelay);
+            retryTimer = setTimeout(() => { void attempt(); }, delay);
+            return;
+          }
+          logger.error({ err: String(err) }, 'boot.preflight_failed');
+          if (opts.onFatal) opts.onFatal(err); else throw err;
+          return;
+        }
+        preflightPending = false;
+        logger.info({}, 'boot.preflight_passed');
+        await startRoles();
+      };
+      retryTimer = setTimeout(() => { void attempt(); }, delay);
     },
 
     async close() {
+      closing = true;
+      if (retryTimer) clearTimeout(retryTimer);
       await worker.stop();
       await http.close().catch(() => {});
       await db.close();

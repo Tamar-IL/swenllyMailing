@@ -1,6 +1,6 @@
 # 94 - Trust & Safety: the real scope of the detector's false positives, and a narrowing proposal (FT-2 Phase 6, critic M-3)
 
-Author: trust-safety-engineer. Branch `p6b-ts` (head after this commit). Proposal code: branch `p6b-ts-proposal` (commit `66c35b4`, **not merged, not for merge without the founder's approval**, M-1 / 84 N-3).
+Author: trust-safety-engineer. Branch `p6b-ts` (head after this commit). Proposal code: the two patch files `94-option-A.patch` and `94-option-B.patch` in this folder (**not applied, not for merge without the founder's approval**, M-1 / 84 N-3). The branch `p6b-ts-proposal` (commit `66c35b4`) held the first, wider version and is superseded.
 
 ## What changed on `p6b-ts`
 
@@ -37,39 +37,54 @@ Every message in the corpus is legitimate marketing content with no phone, ID or
 - **The rule is one rule**: `classify` in `piiDetect.ts` flags any chain of 9 or more digits, joined by spaces, dots, dashes or symbols. By joiner: symbol-joined 27 hits (16 `card`, 10 `phone`, 1 `id`), space/dot/dash-joined 13 hits (3 `card`, 8 `phone`, 2 `id`). The kind label is only the length: 13+ digits is called `card`, 10-12 `phone`, 9 `id`.
 - The worst cases are **sizes** (7 in 8) and anything with **4 or more times in a row**. A short list with item names between the numbers (the golden set's price list) is not affected, which is why the golden set never saw this.
 - Controls: all 9 real numbers (mobile in 4 shapes, landline, `+972`, ID, card, WhatsApp dots) are diverted by both detectors.
-- Not measured: the first-message-then-second-message case (`detectAcross`) on this corpus. One known case from review 93: the check joins the last 40 characters of the earlier message with nothing between, so "...9:00-13:00" then "16:00-19:00..." is read as `13:0016:00`. Any narrowing of the single-message rule must be repeated for `detectAcross` or it will keep diverting those.
+- Measured later, in section 2 (`detectAcross`, corrected after review 95). The known case from review 93: the check joins the last 40 characters of the earlier message with nothing between, so "...9:00-13:00" then "16:00-19:00..." is read as `13:0016:00`. Any narrowing of the single-message rule must be repeated for `detectAcross` or it will keep diverting those (measured: 28 of 210 splits without it); both patches include it.
 
-## 2. The proposal (branch `p6b-ts-proposal`, not merged)
+## 2. The founder's choice: three options (corrected, review 95 N-1)
 
-Three independent exemptions, applied to a whole digit chain before it is classified (`isTimeOrDateChain` in `piiDetect.ts`, one line in the chain loop). A chain that holds any other group (a `050`, a `+`, a seven-digit run) is not exempt, so a phone next to opening hours is still diverted.
+**This section replaces the first version of section 2.** The first version recommended "C1 colon form + C2 + C3", but the patch it kept (and the "39 to 7" count) was a wider rule: clock times with a colon **or a dot**, plus dates, plus lists. The words and the patch did not match. Now every number below was measured on the exact patch file next to it, and the old patch file `94-detector-scope-proposal.patch` is **deleted** (superseded; it stays in git history only). None of this is merged. `piiDetect.ts` is unchanged on every branch; any option needs the founder's approval (M-1 / 84 N-3).
 
-| Rule | What is exempt | Removes (of 39) | Newly lets through |
+Words used: a "false positive" is a message with hours, prices, sizes and so on that the detector wrongly refuses. A "regroup leak" is the share of random real numbers (20,000 each) that someone could hide by writing the same digits as times, dates or a list, and that the real detector then lets through. It needs a person who does this on purpose.
+
+### The table
+
+| | **1. Keep strict** (no patch) | **2. Option A: colon clock + ascending list** (`94-option-A.patch`) | **3. Option B: clock (colon or dot) + dates + ascending list** (`94-option-B.patch`) |
 |---|---|---|---|
-| **C1 clock** | every group is a valid time `H:MM`, `HH.MM` (hour 0-23, minute 00-59), also as ranges `9:00-13:00` | 11: hours 5, zmanim 4, times 1, hdates 1 | see below |
-| **C2 date** | every group is a valid date `D.M`, `D/M/YY`, `D.M.YYYY` (day 1-31, month 1-12), ranges; mixed with C1 for "12.12.2026 19:00" | 3 alone; 15 together with C1 | see below |
-| **C3 ascending list** | 5 or more numbers of 1-4 digits, no leading zero, **strictly increasing**, joined by space, comma, slash or dash | 17 on its own (it also clears 5 hours, 4 zmanim and 4 dates written as a plain list; the exact split is by the `rules94` run: 39 -> 22) | see below |
-| C1 + C2 | | 15 (39 -> 24) | |
-| **C1 + C2 + C3** | | **32 (39 -> 7, 3%)** | |
+| What is let through | nothing new | a chain that is only `9:00-13:00`-style times, or 5+ numbers that go up (`36, 38, 40, 42, 44`) | the same, plus `10.30` times, and dates (`1.1.2027`, `5/3/27`, `12.12.2026 19:00`) |
+| False positives left (of the 39) | **39** (17% of the 227 messages) | **14** | **7** |
+| Cleared | 0 | 25: sizes 13, hours 3, zmanim 3, prices 2, multi 2, hdates 1, times 1 | 32: sizes 13, hours 5, zmanim 4, dates 4, prices 2, multi 2, hdates 1, times 1 |
+| Still refused | all | dot-form hours and prayer times (3: `10.30`, `9.00-13.00`, `5.45 / 6.30`), **every date** (4: `1.1.2027`, `20.12`), 4 order numbers, `350, 500, 750, 1200`, `80, 86 ... 116` after a "14:", grades `90, 85, 95...` | 4 order numbers, `350, 500, 750, 1200` (4 numbers only), `80, 86 ... 116` after a "14:", grades `90, 85, 95...` (not going up) |
+| Regroup leak: mobile (10 digits) | 0% | **30.3%** | **98.8%** |
+| Regroup leak: landline (9 digits) | 0% | **35.7%** | **99.8%** |
+| Regroup leak: ID (9 digits) | 0% | **39.9%** | **99.4%** |
+| Regroup leak: card (16 digits) | 0% | **40.1%** | **99.9%** |
+| A number typed the normal way (17 formats, 5,000 each, incl. `050-1234567`, `+972`, pairs, card with spaces or commas, US `1-212-555-1234`) | all refused | all refused (0 leaks) | all refused (0 leaks) |
+| 9 real-number controls | 9 of 9 refused | 9 of 9 | 9 of 9 |
+| Needs the same exemption in `detectAcross` (a number or time list split over two messages)? | no | **yes, and it is in the patch** | **yes, and it is in the patch** |
+| Split over two messages: the cleared messages cut at every gap (two messages each) | n/a | 164 splits, **0 refused** | 210 splits, **0 refused** (without the `detectAcross` change: 28 of 210 refused, 9 of the 32 messages) |
+| A real number split over two messages (20,000 random cuts) | 0 leaks | 0 leaks | 0 leaks |
+| Existing tests that flip | none | 1: the exact-list test in `piiMarketScope.test.ts` (it must shrink to the 14 left) | 3: the exact-list test, and the two known over-capture tests in `piiDetect.test.ts`: `05.01.2027 10:30` and `05/01/2027 10:30` (they become "not flagged") |
+| Code | - | `isTimeOrDateChain` + `isAscendingList` + one line in the chain loop + the `detectAcross` lines; no new regex backtracking | the same, plus a date regex |
 
-What stays diverted with all three: `350, 500, 750, 1200` (4 numbers), `80, 86, ... 116` after a "14:" in the sentence, `90, 85, 95, 100, 88, 92` (not ascending), and the **4 order numbers** (9-digit and 10-digit order, invoice and tracking numbers, and "4821, 4822, 4823"). These last ones cannot be told from an ID or a phone by shape; I do not propose a rule for them (the reply tells the owner to write the number in the editor).
+Test run: the five files that use the detector in the unit suite (`piiDetect`, `piiPhase6`, `piiMarketScope`, `RT91.assistant-red-team`, `assistantGateway`): strict 590 pass / 0 fail / 39 todo; A 589 pass / 1 fail / 39 todo; B 587 pass / 3 fail / 39 todo. The 39 `todo` tests are the founder-pending cases; with a patch applied, 25 (A) or 32 (B) of them pass. Both patches type-check. The integration tests that use the detector (`assistant-guardrails-r3`, `assistant-split-p6`, `assistant-split-address-card`) need the database and I did not run them with the patches.
 
-### What it newly lets through (the numbers the founder needs)
+### What the numbers mean
 
-Method: 20,000 random numbers per format through the real detector, with and without the rules (`/tmp` scripts, seeded).
-
-1. **Every natural way of writing a number is still diverted: 0 of 20,000, for 19 formats**, with and without the proposal: `050-1234567`, `050-123-4567`, `050 123 4567`, `050,123,4567`, digit by digit, pairs `05 01 23 45 67`, pairs with colons, landline, `+972 ...`, `972 ...` without plus, no leading zero, 9-digit ID plain and spaced 3-3-3 and 1-2-3-3, card 4-4-4-4 with spaces and commas, plain card.
-2. **The first draft of C3 (4 groups) let a real number through**: `1-212-555-1234` (a US number; ascending 1 < 212 < 555 < 1234). The existing test `phone, US number, hyphens, country code` caught it. The threshold is now **5 groups**, and that test passes. This is the reason to put the existing red-team and hostile-form tests in front of any narrowing.
-3. **Deliberate regrouping is a real hole, and it is large for C1.** A person who wants to hide a number can write its digits as clock times. Share of random numbers for which some grouping into valid clock tokens exists (colon form only, `H:MM` / `HH:MM`): mobile 10 digits **40.6%**, landline 9 digits 19.4%, ID 9 digits 22.6%, card 6.6%. With `.` allowed and dates (C2), a grouping exists for about **99-100%** of numbers. So C1/C2 do not stop a person who is trying to evade; they stop a person who is typing hours. The detector already has documented evasions of this kind (spelled digits, 85 residuals), but this one is cheap and well known. A narrower option is to take the colon form only for C1 (no dot, no `H.MM`), which lowers the figures above but still loses `10.30-12.30`.
-4. **C3's regrouping hole**: share of random numbers with some ascending grouping of 5+ groups, no leading zero: mobile with the leading 0 **0%** (a group cannot start with 0), mobile without the 0 21.7%, 9-digit ID 21.9%, card 47.2%. An Israeli number typed in the normal way starts with 0, so C3 does not touch it; an ID or a card can be regrouped on purpose.
-5. Existing tests that encode today's behaviour as "known over-capture, founder decision pending" and fail with the proposal: `05.01.2027 10:30` and `05/01/2027 10:30` in `piiDetect.test.ts`. They are the same two cases the founder item names; they would be flipped to "not flagged" with the approval. Every other pii test (`piiDetect`, `piiPhase6`, `RT91.assistant-red-team`) passes on the proposal (352 of 354 before the flip).
-6. Cost: one regex pass per chain, linear; no new backtracking.
+- **Natural numbers are safe in all three.** Someone who types a phone, ID or card the normal way is still refused, 0 leaks in about 85,000 tries per option. A real number split over two messages is still caught.
+- **The risk is only a person who hides a number on purpose** by writing the digits as times, dates or a list. In Option B this works for almost every number (about 99%). In Option A it works for 30-40%, because only the colon form counts and the digits must fit `H:MM` groups. Both figures are measured by building the grouping and running the real detector on it. They are close to the numbers the first version of 94 gave for "a grouping exists" (colon 40.6% mobile), a little lower because a mobile must start with `05`.
+- **The first version was wrong about colon-only buying a lot.** Colon-only is still far from "safe": a deliberate person hides 3 of 10 numbers in one try, and can simply try another grouping. So A is not a middle option with a small risk. It is a smaller hole that still exists, and it buys back only 25 of 39.
+- **A leaves out what the market writes most.** Israeli dates use dots (`1.1.2027`, `20.12`), and so do many hour lists (`10.30`). Option A still refuses every date and every dot-form time. B is the one that fixes the cases the founder listed (hours, dates, dates with time).
+- **Ascending list (all options that have it) also has a hole,** for 5 or more groups: mobile with its leading 0: 0%; ID 21%; card 26%. A Hebrew-register number is typed with the 0, so mobile and landline are not affected by this rule.
+- **Cost of "keep strict":** 17% of this corpus is refused (sizes 7 in 8, and any message with 4 or more times in a row). The owner is told to write hours, dates and prices in the editor (the new reply wording, section 3). Nothing is lost for safety; some owners will be annoyed.
 
 ### Recommendation
 
-- **Safe enough to approve, if the founder accepts the deliberate-evasion hole: C1 (colon form) + C2 + C3.** They remove 32 of the 39 messages and none of the natural number formats. All three leave the detector exactly as strict for a number that is typed as a number.
-- **The founder's real choice** is not "dates with times" but: is a person who types a phone number as `05:01 23:45 6:07` inside a chat message a threat the detector must stop, or only the person who types a number by accident? The detector's purpose in the PRD is the second (INV-AI-2 is a data-minimisation rule, and an owner can paste a list of real people with commas just as easily). If the answer is "the first", do not merge C1/C2; fix the reply wording (done) and let the owner use the editor for hours.
-- The four order-number cases stay diverted in every option. The new reply tells the owner what to do.
-- If approved, also apply the same function inside `detectAcross`, and flip the two tests above. I did not do either on the proposal branch beyond the one line.
+- **If you accept that the detector is for accidental numbers, not for a person who is trying to hide one: choose Option B.** It is the only option that clears the cases that matter (dates and hours in the form people really write: 32 of 39), it adds no leak for a number typed as a number, and it needs the same two tests flipped that the founder item already names. The detector already has documented evasions (spelled digits and others), so the hole it adds is cheap but not the first one.
+- **If you want the detector to stop a deliberate person too: choose Option 1, keep strict**, and live with the refusals. The reply tells the owner to use the editor.
+- **I do not recommend Option A.** It leaves a 30-40% hole for a deliberate person, so it does not give the safety of strict, and it still refuses all dates, so it does not give the relief of B. If the founder wants "less risk than B", the honest way is strict, not A.
+- The four order-number cases stay refused in all options (by shape they look like an ID or a phone); the reply tells the owner what to do.
+- The decision is policy, not engineering: "is a person who types a phone number as `05:01 23:45 6:07` in a chat a threat the detector must stop?" Please decide that, then apply one patch (`git apply docs/review/94-option-B.patch`), delete the cleared lines from `KNOWN_DIVERTED` (the exact-list test insists), flip the two known over-capture tests in `piiDetect.test.ts`, and re-run the unit suite.
+
+Method: scratch scripts (not committed; they ran the real `detectPii` / `detectAcross`), seeded random numbers, 20,000 per format for regrouping, 5,000 per format for natural forms. The patches were produced by applying the change to `piiDetect.ts` in the worktree, `git diff`, then `git checkout` of the file. The first draft of the ascending rule (4 groups) let `1-212-555-1234` through; the rule needs 5 groups, and the US-number test covers it.
 
 ## 3. Reply wording (not a rule change)
 
@@ -83,6 +98,10 @@ New (**F-C pending**, to go through the register review with the other server te
 > אפשר לכתוב שוב בלי המספרים, ואת השעות, התאריכים והמחירים לכתוב ישירות בעורך. הדיוורים נשלחים רק במייל.
 
 It names no kind, does not say "phone", is true for a card and for opening hours, and says what to do. Two paragraphs; passes `checkReplyText`. Notes:
+- **n-4 (review 95): the half-typed e-mail address gets this reply too.** Since critic 93 m-3, `hasEmail` looks at the current message only, so `moshe@` then `gmail.com` is refused with the number reply, and its new text says "a sequence that looks like a number" (`assistant-split-address-card.test.ts:47` pins it). That is wrong for an address. Proposal, wording only (`fixedReplies.ts` is not changed here, for F-C review): a separate third reply for the case of an address split over messages, or one neutral first sentence for both:
+  > בהודעה היה רצף שלא נשמר בצ׳אט (מספר או כתובת מייל), ולכן העוזר לא ראה אותה.
+  > אפשר לכתוב שוב בלי הפרטים האלה, ואת השעות, התאריכים והמחירים לכתוב ישירות בעורך. הדיוורים נשלחים רק במייל.
+  The third-reply option is the clearer one for the owner ("פרטי קשר" instead of "מספר"); the neutral option needs no new code path. Either way the test at `:47` changes with the wording, and the eval cassettes are re-recorded with the other `ft2-4` text changes.
 - The text is quoted in the developer message, so the prompt fingerprint changed. `PROMPT_VERSION` is still `ft2-4` (unreleased, as in c255bc3); **the eval cassettes need a re-record** with the other `ft2-4` text changes, which is already waiting on the provider credit. Nothing else in the eval depends on this string (diverted cases never call the model).
 - Docs 21 (`:513`, `:1136`) and 23 quote the old sentence; they should be updated when F-C approves the new text. I did not edit them (design docs, F-C pending).
 - The register note from the designer ("הדיוורים נשלחים רק במייל") still applies to the second sentence.
@@ -100,6 +119,6 @@ The `todo` tests were seen to fail (39 fail, as designed), and the controls and 
 ## 6. Not verified / not done
 
 - The corpus is mine, not the founder's 20-50 register examples (F19). The real distribution of the market could differ; the per-type numbers are the size of the issue, not a forecast of a divert rate.
-- I did not measure `detectAcross` on this corpus.
+- `detectAcross` on the corpus was measured only as splits at spaces of the cleared messages (section 2), not on real conversations.
 - The adversarial regrouping figures are an upper bound for someone who knows the rule; no real attacker was tried.
 - The new reply is unreviewed for the Haredi register.

@@ -65,7 +65,8 @@ describe('assistant: split contact details across messages (review 92)', () => {
   after(async () => { await su?.end().catch(() => {}); await ctx?.drop(); });
 
   const finish = (conv: string) => su.query(`UPDATE assistant_turns SET status = 'completed', finished_at = now() WHERE conversation_id = $1 AND status = 'running'`, [conv]);
-  const SPLITS: [string, string[], string][] = [
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+const SPLITS: [string, string[], string][] = [
     ['a phone in two parts', ['תתקשרו אליו 050'], '1234567 תודה'], ['a phone in three parts', ['המספר 05', '01234'], '567'], ['an address in two parts', ['המייל שלו moshe@'], 'gmail.com'],
     ['digits then spelled digits', ['המספר 0501'], 'two three four five six seven'],
   ];
@@ -82,7 +83,9 @@ describe('assistant: split contact details across messages (review 92)', () => {
       const b = await begin(t, second);
       assert.equal(b.kind, 'diverted', `${firsts.join(' + ')} + ${second}`);
       assert.equal(fake.requests.length, calls);
-      const dump = await assistantRows(t.id);
+      // The dump holds random ids (tenant_id, row ids). A short needle such as "567" matches a UUID by chance, so the ids are
+      // stripped first: what is left is the stored text, numbers and JSON, and the check is deterministic A needle that can occur in an id must not be searched for in the raw dump.
+      const dump = (await assistantRows(t.id)).replace(UUID, '').replace(/[0-9a-f]{12,}/gi, '');
       assert.ok(!dump.includes(second), 'the second part is not stored');
     });
   }

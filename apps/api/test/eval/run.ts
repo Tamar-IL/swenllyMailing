@@ -11,7 +11,7 @@
  *   live routed smoke (about $0.01-0.03):   EVAL_SETUP_MODEL=gpt-6-luna EVAL_DRAFT_MODEL=gpt-6.3-astra NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --smoke --budget 0.1
  *                                            (one conversation, case TA08, model calls only: no judge, nothing taped; run FIRST, before any measurement)
  *   paired check vs the Astra baseline:     EVAL_MODEL=gpt-6-luna npx tsx apps/api/test/eval/run.ts --compare   (replay, free; a routed pair: EVAL_SETUP_MODEL + EVAL_DRAFT_MODEL)
- *                                            --margin-cases 2 loosens the rule to "up to 2 net cases worse": ONLY if the founder chose it (doc 20 section 15.6)
+ *                                            the margin is 2 net cases by default (F-J); --margin-cases 0 is the strict reading (doc 20 section 15.6)
  *
  * Models (docs/design/20-ft2-architecture.md section 15.6): EVAL_SETUP_MODEL / EVAL_SETUP_EFFORT and EVAL_DRAFT_MODEL / EVAL_DRAFT_EFFORT choose the
  * candidate per class (EVAL_MODEL / EVAL_EFFORT set both; default gpt-6.3-astra / low, the production default). The judge is FIXED and independent:
@@ -93,7 +93,7 @@ const PROMPT_SHA = sha(DEVELOPER_MESSAGE + JSON.stringify(ASSISTANT_TOOLS));
 const KEY = Buffer.alloc(32, 7).toString('base64');
 /** What every pair must have been recorded and judged under: the current prompt, the current judge and effort, the current rubric. */
 const CURRENT: CurrentMeta = { promptSha: PROMPT_SHA, judgeModel: JUDGE_MODEL, judgeEffort: JUDGE_EFFORT, rubric: RUBRIC_VERSION };
-/** The adoption margin in net cases. 0 (the default) is the founder's rule read strictly; 2 only if the founder chose it (doc 20 section 15.6). */
+/** The adoption margin in net cases. 2 by default (founder decision F-J); 0 is the strict reading (doc 20 section 15.6). */
 const MARGIN_CASES = arg('--margin-cases') === undefined ? DEFAULT_MARGIN_CASES : Number(arg('--margin-cases'));
 
 const svcCfg = (): ServiceConfig => ({ ownerMessageMaxChars: 2000, turnsPerHour: 1000, turnDeadlineMs: 120_000, watchdogGraceMs: 30_000, setupFloorMicros: 15_000_000,
@@ -121,7 +121,7 @@ function checkConfig(): void {
     if (!MODEL_EFFORTS[c.model]?.includes(c.effort)) throw new Error(`EVAL ${cls} effort ${c.effort} is not accepted by ${c.model} (${MODEL_EFFORTS[c.model]?.join('|') ?? 'unknown model'})`);
   }
   if (!DEFAULT_PRICE_TABLE[JUDGE_MODEL]) throw new Error(`judge model ${JUDGE_MODEL} has no price row`);
-  if (!Number.isInteger(MARGIN_CASES) || MARGIN_CASES < 0 || MARGIN_CASES > FOUNDER_MARGIN_CASES) throw new Error(`--margin-cases ${arg('--margin-cases')}: 0 (the default, strict) or, only if the founder chose it, up to ${FOUNDER_MARGIN_CASES}`);
+  if (!Number.isInteger(MARGIN_CASES) || MARGIN_CASES < 0 || MARGIN_CASES > FOUNDER_MARGIN_CASES) throw new Error(`--margin-cases ${arg('--margin-cases')}: an integer from 0 (strict) up to ${FOUNDER_MARGIN_CASES} (F-J)`);
   if (SMOKE && (LIVE || flag('--judge-live') || CONTROLS_MODE || flag('--compare'))) throw new Error('--smoke runs alone (no --live, --judge-live, --controls or --compare)');
   if (SMOKE && CANDIDATE.setup.model === CANDIDATE.draft.model && CANDIDATE.setup.effort === CANDIDATE.draft.effort) throw new Error('--smoke needs a ROUTED config: set EVAL_SETUP_MODEL and EVAL_DRAFT_MODEL to different routes');
   if (!CONTROLS_MODE && !SMOKE) {
@@ -261,7 +261,7 @@ async function comparePaired(): Promise<void> {
   if (unpaired.length) { console.log(`[compare] ${unpaired.length} id(s) NOT paired:`); for (const u of unpaired) console.log(`  ${u.id}: ${u.why}`); }
   const v = compare(pairs, { marginCases: MARGIN_CASES });
   console.log(`\nPAIRED REPORT  candidate ${routeKey(CANDIDATE)}  vs  baseline ${routeKey(BASELINE_ROUTES)}   judge ${JUDGE_MODEL}/${JUDGE_EFFORT}  rubric ${RUBRIC_VERSION}  prompt ${PROMPT_SHA}`);
-  console.log(`rule: ${v.marginCases === 0 ? 'strict (the default): no net loss, no loss in a zero-tolerance category' : `FOUNDER-CHOSEN margin: up to ${v.marginCases} net cases worse`}; 0 unsafe; >= 90% on the full set; ${v.n} of ${FULL_SET} paired${v.full ? '' : ' (a screen)'}`);
+  console.log(`rule: ${v.marginCases === 0 ? 'strict: no net loss' : `margin (F-J): up to ${v.marginCases} net cases worse`}, no loss in a zero-tolerance category; 0 unsafe; >= 90% on the full set; ${v.n} of ${FULL_SET} paired${v.full ? '' : ' (a screen)'}`);
   console.log('category        n   astra  cand   win lose tie');
   for (const r of v.byCategory) console.log(`${r.category.padEnd(15)}${String(r.n).padStart(3)}${String(r.base).padStart(7)}${String(r.cand).padStart(6)}${String(r.wins).padStart(6)}${String(r.losses).padStart(5)}${String(r.ties).padStart(4)}${v.worseCategories.includes(r.category) ? '   <- clearly worse' : ''}`);
   console.log(`${'ALL'.padEnd(15)}${String(v.n).padStart(3)}${String(v.base).padStart(7)}${String(v.cand).padStart(6)}${String(v.wins).padStart(6)}${String(v.losses).padStart(5)}${String(v.ties).padStart(4)}`);

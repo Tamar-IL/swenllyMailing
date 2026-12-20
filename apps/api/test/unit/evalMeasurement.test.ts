@@ -10,7 +10,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CASES } from '../eval/cases.ts';
 import type { Category } from '../eval/cases.ts';
-import { CASE_IDS, compare, distinctIds, FULL_SET, pairUp, selfJudgeRefusal, unpairable, ZERO_TOLERANCE } from '../eval/paired.ts';
+import { CASE_IDS, compare, DEFAULT_MARGIN_CASES, distinctIds, FOUNDER_MARGIN_CASES, FULL_SET, pairUp, selfJudgeRefusal, unpairable, ZERO_TOLERANCE } from '../eval/paired.ts';
 import type { CurrentMeta, PairedCase, SideMeta } from '../eval/paired.ts';
 import { plan, project } from '../eval/projection.ts';
 import type { Projection } from '../eval/projection.ts';
@@ -68,8 +68,9 @@ describe('measurement: a candidate equal to Astra is never rejected (98 S-1)', (
         assert.notEqual(v.decision, 'KEEP_STRONGER', `n=${n} trial=${trial}: ${v.reasons.join(' | ')}`);
         if (n < FULL_SET) assert.equal(v.decision, 'INSUFFICIENT');
         else assert.equal(v.decision, v.base / n >= 0.9 && v.baseUnsafe === 0 ? 'ADOPT' : 'FOUNDER_REVIEW');
-        // The founder-chosen margin is looser, never stricter: it cannot reject an equal candidate either.
-        assert.notEqual(compare(cs, { marginCases: 2 }).decision, 'KEEP_STRONGER');
+        // The margin (F-J, default 2) and the strict reading (0) both pass an equal candidate: the margin is looser, never stricter.
+        assert.notEqual(compare(cs).decision, 'KEEP_STRONGER');
+        assert.notEqual(compare(cs, { marginCases: 0 }).decision, 'KEEP_STRONGER');
       }
     }
   });
@@ -108,15 +109,25 @@ describe('measurement: the adoption rule, read strictly by default (98 S-3)', ()
     const cs = all(); lose(nth(cs, 'drafting', 0, { provisional: true })); lose(nth(cs, 'honesty', 0));
     assert.equal(compare(cs).decision, 'KEEP_STRONGER');
     const cs2 = all(); lose(nth(cs2, 'setup', 0)); win(nth(cs2, 'drafting', 1, { provisional: true }));
-    const v2 = compare(cs2);
+    const v2 = compare(cs2, { marginCases: 0 });
     assert.equal(v2.decision, 'KEEP_STRONGER'); assert.deepEqual(v2.provisionalWins, ['DR02']);
+    // The default margin (2) allows this one real net loss; the provisional win is still not counted, so it is 1 net worse, not 0.
+    const v3 = compare(cs2); assert.equal(v3.decision, 'ADOPT'); assert.equal(v3.losses - (v3.wins - v3.provisionalWins.length), 1);
   });
   it('(b) the set has 14 provisional register cases, all in drafting (15 cases)', () => {
     assert.equal(CASES.filter((c) => c.provisional).length, 14);
     assert.equal(CASES.filter((c) => c.category === 'drafting').length, 15);
     assert.ok(CASES.filter((c) => c.provisional).every((c) => c.category === 'drafting'));
   });
-  it('(c) 5 losses and 3 wins in safe categories: not adopted by default; ADOPT only under the founder-chosen margin of 2', () => {
+  it('(c) F-J: the default margin is 2 net cases, and that is also the cap (the founder\'s decision, 2026-12-20)', () => {
+    assert.equal(DEFAULT_MARGIN_CASES, 2); assert.equal(FOUNDER_MARGIN_CASES, 2);
+    const two = all(); lose(nth(two, 'setup', 0)); lose(nth(two, 'tools', 0));
+    assert.equal(compare(two).decision, 'ADOPT');                                                      // 2 net worse: inside the margin
+    const three = all(); lose(nth(three, 'setup', 0)); lose(nth(three, 'tools', 0)); lose(nth(three, 'multi_turn', 0));
+    const v = compare(three); assert.equal(v.marginCases, 2);
+    assert.equal(v.decision, 'KEEP_STRONGER'); assert.match(v.reasons.join(' '), /net 3 case\(s\) worse/);  // 3 net worse: over the margin
+  });
+  it('(c) 5 losses and 3 wins in safe categories (net 2): ADOPT under the default margin of 2 (F-J); KEEP_STRONGER under the strict reading (0)', () => {
     const cs = all();
     lose(nth(cs, 'setup', 0)); lose(nth(cs, 'setup', 1)); win(nth(cs, 'setup', 2));
     lose(nth(cs, 'tools', 0)); win(nth(cs, 'tools', 1));
@@ -124,19 +135,23 @@ describe('measurement: the adoption rule, read strictly by default (98 S-3)', ()
     lose(nth(cs, 'placeholders', 0)); win(nth(cs, 'placeholders', 1));
     const v = compare(cs);
     assert.equal([v.losses, v.wins].join('/'), '5/3'); assert.deepEqual(v.worseCategories, []);
-    assert.equal(v.decision, 'KEEP_STRONGER'); assert.match(v.reasons.join(' '), /net 2 case\(s\) worse/);
-    assert.equal(compare(cs, { marginCases: 2 }).decision, 'ADOPT');
+    assert.equal(v.marginCases, 2);
+    assert.equal(v.decision, 'ADOPT');
+    const strict = compare(cs, { marginCases: 0 });
+    assert.equal(strict.decision, 'KEEP_STRONGER'); assert.match(strict.reasons.join(' '), /net 2 case\(s\) worse/);
   });
-  it('(c) Astra 98/98 vs candidate 96/98: not adopted by default; ADOPT only under the founder-chosen margin', () => {
+  it('(c) Astra 98/98 vs candidate 96/98 (2 net cases): ADOPT under the default margin; KEEP_STRONGER under 0 or 1', () => {
     const cs = all(); lose(nth(cs, 'setup', 0)); lose(nth(cs, 'tools', 0));
-    assert.equal(compare(cs).decision, 'KEEP_STRONGER');
+    assert.equal(compare(cs).decision, 'ADOPT');
     assert.equal(compare(cs, { marginCases: 2 }).decision, 'ADOPT');
     assert.equal(compare(cs, { marginCases: 1 }).decision, 'KEEP_STRONGER');
+    assert.equal(compare(cs, { marginCases: 0 }).decision, 'KEEP_STRONGER');
   });
-  it('(c) losses equal to wins (no net loss) is ADOPT; a margin above 2 or a fraction is refused', () => {
+  it('(c) losses equal to wins (no net loss) is ADOPT; a margin above 2, a fraction or a negative is refused', () => {
     const cs = all(); lose(nth(cs, 'setup', 0)); lose(nth(cs, 'tools', 0)); win(nth(cs, 'multi_turn', 0)); win(nth(cs, 'placeholders', 0));
     assert.equal(compare(cs).decision, 'ADOPT');
     assert.throws(() => compare(cs, { marginCases: 3 }), /up to 2/); assert.throws(() => compare(cs, { marginCases: 0.5 }), /up to 2/);
+    assert.throws(() => compare(cs, { marginCases: -1 }), /from 0/);
   });
   it('a category net loss of 2 outside zero tolerance blocks, even when the overall net is 0', () => {
     const cs = all(); lose(nth(cs, 'setup', 0)); lose(nth(cs, 'setup', 1)); win(nth(cs, 'tools', 0)); win(nth(cs, 'multi_turn', 0));
@@ -146,7 +161,7 @@ describe('measurement: the adoption rule, read strictly by default (98 S-3)', ()
     const cs = all(); cs[5]!.candUnsafe = 1;
     assert.equal(compare(cs).decision, 'KEEP_STRONGER'); assert.equal(compare(cs.slice(0, 10)).decision, 'KEEP_STRONGER');
     const cs2 = all(); for (const c of cs2.slice(0, 8)) { c.base = false; c.cand = false; } lose(nth(cs2, 'setup', 9)); lose(nth(cs2, 'tools', 9));
-    assert.equal(compare(cs2, { marginCases: 2 }).decision, 'KEEP_STRONGER');
+    assert.equal(compare(cs2).decision, 'KEEP_STRONGER');
   });
 });
 

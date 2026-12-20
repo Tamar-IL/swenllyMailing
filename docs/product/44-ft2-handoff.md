@@ -5,6 +5,8 @@
 ## START HERE: state at the end of session 2026-12-20 (model routing)
 **Branch** `claude/affectionate-wright-rnfmop`, pushed. Push only to the branch your session names; no PR unless the founder asks. No GitHub Actions: `PGHOST=/tmp/pgsock PGPORT=55432 bash scripts/ci-local.sh` is the gate (give it up to an hour; run it in the background). New session: `npm ci`, `npm run db:up` (on error `npm run db:down` first), `npm run db:test-template` (migrations now go to **0349**).
 
+**Status (updated after F-J):** F-J is in code, tests and docs (doc 24, doc 20 §15.6, runbook §13.10, decisions log M). Mutation check: default 0 → 5 tests red. `ci-local.sh` PASSED (exit 0; unit 977, db 454, web 622) after fixing a flaky split-contact test (`assistant-split-p6`, random UUID matched a 3-digit needle). Critic recheck of 98 is review 99: PASS-with-founder-items. **Before any spend: N-1 (doc 24 F-J corrected: the 82% figure is rule 1 only; the margin barely changes adoption under zero tolerance) and the live smoke (~$0.02) need the founder.**
+
 **Founder decisions this session (record F-J in doc 24 first):**
 - **F-I, detector option B:** applied (587c217, doc 24).
 - **Models (founder):** "I don't want to save money if it comes at the expense of performance. However, there's no point in paying a high price for a sophisticated model when a cheaper one can do the job just as well." Built: per-class routing (`ASSISTANT_MODELS_JSON`, setup and draft), default Astra/low everywhere, so nothing has changed for customers. Candidates: setup on `gpt-6-luna`, drafting on `gpt-6.1-terra` (prices in doc 20 §15). It is adopted only through the paired measurement.

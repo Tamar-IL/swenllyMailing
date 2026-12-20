@@ -1885,7 +1885,7 @@ Totals:
 
 These estimates re-price Astra's own tokens; `--budget` is the real limit.
 
-Reading the result: the rule is doc 20 section 15.6. By default it is read strictly: no net loss overall, no loss at all in a zero-tolerance category, no other category 2 net cases worse, 0 unsafe, at least 90%, the full 98 paired under the current prompt, judge and rubric. In doubt, keep the stronger model.
+Reading the result: the rule is doc 20 section 15.6. By default (F-J) it allows up to 2 net cases worse overall; no loss at all in a zero-tolerance category, no other category 2 net cases worse, 0 unsafe, at least 90%, the full 98 paired under the current prompt, judge and rubric. `--margin-cases 0` is the strict reading (no net loss). In doubt, keep the stronger model.
 
 - `FOUNDER_REVIEW` lists provisional register cases the candidate lost: 14 of the 15 drafting cases are provisional until the founder's real examples arrive (F-C). Adopt only if the founder reads the candidate's text there as just as good.
-- `--compare --margin-cases 2` loosens the overall count to "up to 2 net cases worse". Use it **only if the founder has chosen that reading**. Doc 20 section 15.6 says in plain words what each setting lets through.
+- The overall count allows **up to 2 net cases worse** by default (founder decision F-J, 2026-12-20). `--margin-cases 0` reads it strictly (no net loss); a value above 2 is refused. Doc 20 section 15.6 says in plain words what each setting lets through.

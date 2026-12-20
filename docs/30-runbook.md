@@ -187,7 +187,7 @@ The assistant ships **off**: with the defaults below it does nothing and the pro
 |---|---|---|---|
 | `PROVIDER_LLM` | `fake` | `openai` to run the real assistant | `fake` is a scripted offline provider. `ASSISTANT_ENABLED=true` with `fake` on a live deployment refuses to boot (it would answer real owners with scripted text). `openai` is refused under `NODE_ENV=test`. |
 | `ASSISTANT_ENABLED` | `false` | `true` to turn the assistant on | The master switch (§13.4). Also needs `DATABASE_ASSISTANT_URL`. |
-| `DATABASE_ASSISTANT_URL` | unset | whenever `ASSISTANT_ENABLED=true` | The `swenlly_assistant` database login. **Known gap, see §13.9:** the process entry point does not pass it to the connection pool at the commit this was written against. |
+| `DATABASE_ASSISTANT_URL` | unset | whenever `ASSISTANT_ENABLED=true` | The `swenlly_assistant` database login. Passed to the pool by `dbConfigFromConfig` (see §13.9, fixed). |
 | `DATABASE_ASSISTANT_POOL_MAX` | `5` | — | Size of the assistant's own small pool, so a stuck assistant cannot use up the app pool. |
 | `OPENAI_API_KEY` | unset | `PROVIDER_LLM=openai` | Must be the key of the **dedicated** assistant project, never an organisation-wide or admin key. See §13.3. |
 | `OPENAI_PROJECT_ID` | unset | `PROVIDER_LLM=openai` | Sent on every call and **recorded on every conversation**. Changing it archives every active conversation (§13.6). |
@@ -1752,8 +1752,7 @@ a **founder decision** (three options, with numbers, are in `docs/review/94`); i
 deleted with the conversation after 90 days.
 
 Other things that can go wrong and where they show up: `assistant.max_llm_calls`, `assistant.turn_crashed`,
-`assistant.loop_failed` and `assistant.call_failed` are written to the application log by the loop **only if** a log
-function is given to it, and it is not (see §13.9), so today they are **not** in the logs. The same facts are in
+`assistant.loop_failed` and `assistant.call_failed` are written to the application log by the loop (the loop's log function is wired since §13.9 item 2; before that fix they were dropped). The same facts are in
 `assistant_turns` (`outcome_code`, `llm_calls`, `tool_calls`); use the query in §13.3.
 
 ### 13.8 F7 setup milestones (does the assistant help owners finish setup?)
@@ -1789,17 +1788,17 @@ is empty, which is not an error.
 
 ### 13.9 Gaps found while writing this section (code, not docs)
 
-These are facts about the code at `c770617`, found by tracing each setting from its env var to the place a decision reads
-it. They are **not fixed here** (docs-only change). Fix them before the first live turn.
+Items 1 and 2 below were found at `c770617` and are **fixed** (branch `p7-wire`); 3-5 remain.
 
-1. **The assistant database login is never connected.** `apps/api/src/main.ts:36-40` builds the pool from `appUrl`,
-   `systemUrl` and `secretsUrl` only. `config.db.assistantUrl` (`config.ts:1290`) is read by `db/pool.ts:101` but nothing hands
-   it over, so `withAssistant` would throw `DATABASE_ASSISTANT_URL is not configured` (`db/pool.ts:166`) on the first turn,
-   even though config refuses to boot without the URL. The tests build the database object themselves, so they do not see it.
-   **Check before enabling:** a test turn must produce an `assistant_usage` row. (Reported to the orchestrator.)
-2. **The loop's log events go nowhere.** `domain/assistant/runtime.ts:27-31` builds the loop without its optional `log`
-   function, so `assistant.call_failed`, `assistant.turn_crashed`, `assistant.max_llm_calls` and the others (`loop.ts:78-246`)
-   are silently dropped. Use the database queries in §13.3 and §13.7 instead.
+1. **FIXED: the assistant database login was never connected.** `main.ts` listed the pool fields by hand and dropped
+   `assistantUrl` / `assistantPoolMax`. It now builds the pool from `dbConfigFromConfig(config)` (`db/fromConfig.ts`), and
+   `test/unit/dbConfigFromConfig.test.ts` fails if any `config.db` field is neither carried nor declared not-for-the-app.
+   Boot also refuses (ConfigError, exit 78) if the assistant is enabled and the login did not reach the pool.
+   `DATABASE_OWNER_URL` is deliberately not passed: only `scripts/migrate.ts` reads it, and deploy checks require it blank in
+   the app environment. (The commit gate's "owner role" is the tenant owner, i.e. the app login, not `swenlly_owner`.)
+2. **FIXED: the loop's log events went nowhere.** `createAssistantRuntime` now requires the app logger and passes
+   `log: loopLog(logger)`, so `assistant.call_failed`, `turn_crashed`, `max_llm_calls`, `loop_failed` and `turn_gone` reach the
+   application log (event name, error class name, code or count only; no owner text or recipient data).
 3. **Provider errors are coarse.** A 429 for "credit gone" and a 429 for "too fast" are the same code, and a 401 becomes
    `internal`. The only way to tell them apart is the OpenAI dashboard.
 4. **No operator script for the kill switches** (§13.4): plain SQL, no audit row.

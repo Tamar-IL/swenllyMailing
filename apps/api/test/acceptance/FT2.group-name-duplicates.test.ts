@@ -9,6 +9,7 @@ import { createTenant, createTestApp, type TestApp, type TestTenant } from '../h
 import { api, type Session } from '../helpers/dashboard.ts';
 import { manualClock } from '../../src/lib/clock.ts';
 import { importOwner, mapEmailColumn, readyBody, uploadCsv, type BatchView } from '../helpers/imports.ts';
+import { silentLogger } from '../../src/lib/logger.ts';
 import { createAssistantRuntime } from '../../src/domain/assistant/runtime.ts';
 import { runTool } from '../../src/domain/assistant/tools/registry.ts';
 
@@ -39,7 +40,7 @@ async function importInto(t: TestApp, owner: Session, emails: string[]) {
   await t.app.worker.drain();
 }
 const assistantCreates = async (t: TestApp, shop: TestTenant) => {
-  const rt = createAssistantRuntime({ config: t.config, db: t.db, clock: t.clock, llm: t.app.ports.llm, commitGate: async () => ({ blocked: null, room: null }) });
+  const rt = createAssistantRuntime({ config: t.config, db: t.db, clock: t.clock, llm: t.app.ports.llm, commitGate: async () => ({ blocked: null, room: null }), logger: silentLogger() });
   return t.db.withAssistant(shop.id, null, (tx) => runTool({ tx, tenantId: shop.id, env: rt.loop.env }, 'create_group', JSON.stringify({ name: NAME })));
 };
 const membersByGroup = (t: TestApp) => sql<{ origin: string; saved: boolean; n: number }>(t,

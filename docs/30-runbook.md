@@ -1669,9 +1669,17 @@ all tenants together, `ASSISTANT_PLATFORM_DAILY_BUDGET_MICROUSD` (default $100, 
 (`cost_cap_platform`, no upsell). **Days and months are Asia/Jerusalem calendar days and months** (`cost.ts:42-52`). The check
 is "spend so far is at or over the cap", so a tenant can go over by **one call**.
 
-**The ledger.** One row in `assistant_usage` per call, with tokens, `cost_micros`, `outcome` (`ok`, or the error code of a
-failed call), and the injected-clock time (`cost.ts:75-89`). The ledger is **kept** when conversations are deleted by
-retention.
+**The ledger.** One row in `assistant_usage` per call, with tokens, `cost_micros`, `outcome`, and the injected-clock time
+(`cost.ts:75-89`). The ledger is **kept** when conversations are deleted by retention. `outcome` is one of three kinds:
+- `ok`: a call whose answer was used.
+- `discarded_route`: a **successful** call whose answer the router threw away. With model routing on (§13.10), the setup
+  model answered with an email body, so the turn goes to the draft model instead (doc 20 §15.4b, m-3). It is paid in full and
+  counts toward every cap. It is **not** a failure: it is the price of routing. Routing off (the default) never writes it.
+- any other value: the error code of a failed call (for example `provider_unavailable`, `timeout`).
+
+So "failed calls" is `outcome NOT IN ('ok', 'discarded_route')`, and the cost of routing is
+`SELECT sum(cost_micros) FROM assistant_usage WHERE outcome = 'discarded_route'`. (Critic 99 N-3: the query below used to count
+routed conversations as failures.)
 
 **Failed calls: the pessimistic row.** If a call fails after OpenAI may have started generating, we cannot know the real
 cost, so we write a row for the **worst case**: all input uncached at the size we estimated, and, for a timeout or a cancel
@@ -1688,11 +1696,12 @@ bound for tokens but **UNVERIFIED** for the 6.x tokenizer (doc 20 §14.4).
 **Reading spend** (superuser; Israel day, to match the caps):
 
 ```sql
--- Today's spend per tenant, in dollars, with the call count and the failed-call share.
+-- Today's spend per tenant, in dollars, with the call count, the failed calls and the routing discards.
 SELECT t.slug,
        round(sum(u.cost_micros) / 1e6, 4)                    AS usd_today,
        count(*)                                              AS calls,
-       count(*) FILTER (WHERE u.outcome <> 'ok')             AS failed_calls
+       count(*) FILTER (WHERE u.outcome NOT IN ('ok', 'discarded_route')) AS failed_calls,
+       count(*) FILTER (WHERE u.outcome = 'discarded_route') AS discarded_route_calls
   FROM assistant_usage u JOIN tenants t ON t.id = u.tenant_id
  WHERE (u.created_at AT TIME ZONE 'Asia/Jerusalem')::date = (now() AT TIME ZONE 'Asia/Jerusalem')::date
  GROUP BY t.slug ORDER BY usd_today DESC;
@@ -1851,25 +1860,25 @@ Items 1 and 2 below were found at `c770617` and are **fixed** (branch `p7-wire`)
 - **The judge.** `EVAL_JUDGE_MODEL` / `EVAL_JUDGE_EFFORT` choose it (default Astra, `low`). A live judge never grades a model under test. `--allow-self-judge` is required, and accepted only, when the judge grades Astra's own output: the Astra baseline, or the Astra draft half of a routed pair. It is refused anywhere else.
 - **Cassettes.** Astra/low is in `apps/api/test/eval/cassettes/`, anything else in `cassettes/by-model/<key>/`.
 
-Run the steps in this order. `--budget` is the hard stop in every command; the gateway's platform budget is set to the same figure as a second stop.
+Run the steps in this order. Each step names the matching line of the `--dry-run` plan, which numbers them differently (critic 99 N-4). `--budget` is the hard stop in every command; the gateway's platform budget is set to the same figure as a second stop.
 
 0. **Project the cost, free:** `npx tsx apps/api/test/eval/run.ts --dry-run`. Add `EVAL_SETUP_MODEL=... EVAL_DRAFT_MODEL=...` to add a routed pair to the plan. It prints the plan in this order, with totals.
-1. **Live routed smoke, FIRST, before any other spend (about $0.02):** `EVAL_SETUP_MODEL=gpt-6-luna EVAL_DRAFT_MODEL=gpt-6.3-astra NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --smoke --budget 0.25`.
+1. **Live routed smoke, FIRST, before any other spend (about $0.02; dry-run "step 0"):** `EVAL_SETUP_MODEL=gpt-6-luna EVAL_DRAFT_MODEL=gpt-6.3-astra NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --smoke --budget 0.25`.
    - What it does: one real conversation (case TA08). The setup model lists and reads the owner's template (tool work), then calls `save_template`. The router discards that response and re-sends the history to the draft model. Model calls only: no judge, nothing taped.
    - Why the budget is 0.25: the per-case pre-check reserves $0.225 before a live case starts. The projected spend is about $0.02.
    - How to read it: `SMOKE: PASS` means the provider accepted the draft call that carries the setup model's tool history. `FAIL` means the provider refused a call (doc 20 section 15.4, review 98 S-4): do **not** switch a routed config on, and do not start the measurement. `INCONCLUSIVE` means the setup model did no tool work before the switch, or never switched: run it again.
    - Use the pair you intend to measure in step 5.
-2. **The judge-only controls (about $0.11):** `NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --controls --judge-live --budget 0.3`. Do not re-judge the old Astra tapes: they are recorded under another prompt and cannot pair.
-3. **Screen single models on the 37 recorded ids (the quick screen, about $7.27 with the smoke):**
+2. **The judge-only controls (about $0.11; dry-run "step 0b"):** `NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --controls --judge-live --budget 0.3`. Do not re-judge the old Astra tapes: they are recorded under another prompt and cannot pair.
+3. **Screen single models on the 37 recorded ids (the quick screen, about $7.27 with the smoke; dry-run "step 1a" for Astra, "step 1" for each candidate):**
    - Astra again on those ids, under the current prompt: `NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --live --recorded-in-baseline --allow-self-judge --budget 6` (about $5.2). This is part of the full baseline, not an extra cost.
    - Luna: `EVAL_MODEL=gpt-6-luna NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --live --recorded-in-baseline --budget 1.5` (about $0.76). Then Terra: `EVAL_MODEL=gpt-6.1-terra ... --budget 2` (about $1.27).
    - Compare, free, replay only: `EVAL_MODEL=gpt-6-luna npx tsx apps/api/test/eval/run.ts --compare` (the same for Terra). It lists every id it could not pair and why, prints win / lose / tie per category, the unsafe counts and `DECISION`.
    - Reading a screen: the best answer is `INSUFFICIENT`. A screen never applies the 90% bar (Astra itself scores 33/37 here) and never rejects on a net count. `KEEP_STRONGER` on a screen means an unsafe result only the candidate has, or a lost zero-tolerance case. The full run would keep either one, so drop that candidate.
-4. **Complete the full 98:**
+4. **Complete the full 98 (dry-run "step 1b" for Astra, "step 2" for each candidate):**
    - Astra on the other 61 cases (about $8.6, once for any candidate): `NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --live --missing --allow-self-judge --budget 10`.
    - Each surviving single model on the other 61 (the screen's tapes are reused; Luna about $1.3, Terra about $2.1): `EVAL_MODEL=gpt-6-luna NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --live --missing --budget 2`, then `EVAL_MODEL=gpt-6-luna npx tsx apps/api/test/eval/run.ts --compare`. The same for `gpt-6.1-terra` (budget 3).
    - This tells you **which class** a model might take (for example Luna holds up on setup cases but loses drafting ones). It adopts **nothing per class**: a single-model run never measured the routed config.
-5. **Run the routed pair as its own candidate, on all 98 (Luna + Astra about $6.4, Terra + Astra about $7.7, Luna + Terra about $2.6):**
+5. **Run the routed pair as its own candidate, on all 98 (Luna + Astra about $6.4, Terra + Astra about $7.7, Luna + Terra about $2.6; dry-run "step 3"):**
    - Record, for example: `EVAL_SETUP_MODEL=gpt-6-luna EVAL_DRAFT_MODEL=gpt-6.3-astra NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --live --allow-self-judge --budget 8`. The flag is needed here only because Astra drafts and Astra judges, exactly as on the baseline side. With a non-Astra draft model, leave it out: it would be refused.
    - Compare: `EVAL_SETUP_MODEL=gpt-6-luna EVAL_DRAFT_MODEL=gpt-6.3-astra npx tsx apps/api/test/eval/run.ts --compare`.
    - **Adopt only this config, and only on its own `DECISION: ADOPT`.** The `ASSISTANT_MODELS_JSON` you put in production must be exactly the pair measured here.

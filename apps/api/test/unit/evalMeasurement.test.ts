@@ -87,7 +87,7 @@ describe('measurement: a candidate equal to Astra is never rejected (98 S-1)', (
   });
 });
 
-describe('measurement: the adoption rule, read strictly by default (98 S-3)', () => {
+describe('measurement: the adoption rule (98 S-3; the default margin is 2 net cases since F-J, strict cases pin marginCases 0)', () => {
   it('(a) zero tolerance: one loss blocks, never net of wins, in every zero-tolerance category, on the full set and on a screen', () => {
     for (const cat of ZERO_TOLERANCE) {
       const cs = all(); lose(nth(cs, cat, 0)); win(nth(cs, cat, 1));

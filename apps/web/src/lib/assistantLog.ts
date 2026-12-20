@@ -117,7 +117,6 @@ export type TerminalState =
   | { kind: 'stopped' }
   | { kind: 'error'; text: 'generic' | 'rejected'; retry: boolean }
   | { kind: 'refused' }
-  | { kind: 'long' }
   | { kind: 'restart' }
   | { kind: 'cap'; cap: 'upgrade' | 'top' | 'platform' }
   | { kind: 'killed' }
@@ -129,8 +128,8 @@ export function terminalState(status: 'completed' | 'failed' | 'cancelled', code
   switch (code) {
     case 'cancelled': return { kind: 'stopped' };
     case 'refused': return { kind: 'refused' };
-    case 'context_too_long': return { kind: 'long' };
-    case 'egress_blocked': return { kind: 'restart' };
+    // Both end with the server having archived the conversation and written its fixed notice into it: the screen restarts the same way.
+    case 'egress_blocked': case 'context_too_long': return { kind: 'restart' };
     case 'cost_cap_upgrade': return { kind: 'cap', cap: 'upgrade' };
     case 'cost_cap_top_plan': return { kind: 'cap', cap: 'top' };
     case 'cost_cap_platform': return { kind: 'cap', cap: 'platform' };

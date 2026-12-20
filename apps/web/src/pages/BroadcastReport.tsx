@@ -133,7 +133,7 @@ export function BroadcastReportScreen() {
             <span className={`bstatus bstatus--${data.status}`}>
               {he.broadcasts.statuses[data.status] ?? data.status}
             </span>
-            {data.aiAssisted === true ? <span className="chip-neutral">{he.broadcasts.assistantChip}</span> : null}
+            {data.aiAssisted === true && data.status === 'draft' ? <span className="chip-neutral">{he.broadcasts.assistantChip}</span> : null}
           </>
         )}
       />

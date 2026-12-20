@@ -13,6 +13,8 @@
  * line equal to the web constant), delete, and the setup-mode PATCH. Negative controls: a deliberately wrong body fails the checker.
  */
 import { after, before, describe, it } from 'node:test';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { clusterIsUp, connectSuperuser } from '../helpers/db.ts';
 import { createTenant, createTestApp, type TestApp, type TestTenant } from '../helpers/app.ts';
@@ -21,6 +23,7 @@ import { signIn, type Session } from '../helpers/dashboard.ts';
 import { manualClock, type ManualClock } from '../../src/lib/clock.ts';
 import type { FakeLlm } from '../../src/adapters/fakes/fakeLlm.ts';
 import { CONVERSATION_RESTARTED_REPLY, PASTE_DIVERSION_REPLY } from '../../src/domain/assistant/prompt/fixedReplies.ts';
+import { CONVERSATION_TOO_LONG_REPLY } from '../../src/domain/assistant/history.ts';
 import { ApiError, api as webApi, setCsrfToken } from '../../../web/src/lib/api.ts';
 import * as W from '../../../web/src/lib/assistantApi.ts';
 import { checkFixture } from '../../../web/test/helpers/contract.ts';
@@ -182,6 +185,26 @@ describe('FT-2 Phase 5 web client against the real assistant API', () => {
     assert.deepEqual(after.messages, [], 'the screen is empty after the restart (the web keeps its OLD log and adds the divider)');
     script({ kind: 'text', text: 'כאן.' });
     assert.equal((await poll((await W.postMessage('נתחיל')).turnId)).reply, 'כאן.');
+  });
+
+  it('the over-long conversation (context_too_long): the poll carries the fixed notice, the conversation is archived (empty read), and the bodies equal the recorded fixture the web DOM test drives (QA 93 M-1)', async () => {
+    script({ kind: 'text', text: 'שלום, איך אפשר לעזור?' });
+    await poll((await W.postMessage('היי')).turnId);
+    const before = await W.fetchConversation();
+    script({ kind: 'fail', code: 'context_too_long' });
+    const posted = await W.postMessage('ועוד אחת');
+    const v = await poll(posted.turnId);
+    assert.deepEqual([v.status, v.code, v.reply], ['failed', 'context_too_long', CONVERSATION_TOO_LONG_REPLY]);
+    const after = await W.fetchConversation();
+    assert.deepEqual(after.messages, [], 'the conversation is archived: the read is empty, so the web must not refetch it');
+    contractOk('/api/assistant/conversation', before); contractOk('/api/assistant/conversation', after);
+    // The recorded wire bodies. Turn ids are replaced by `t1` (the DOM helper routes by that id); everything else is byte for byte.
+    const wire = { turn: { ...v, id: 't1' }, conversationBefore: before, conversationAfter: after };
+    const file = fileURLToPath(new URL('../../../web/test/fixtures/recorded/overflow-context-too-long.json', import.meta.url));
+    if (process.env['RECORD_FIXTURES'] === '1') writeFileSync(file, `${JSON.stringify(wire, null, 2)}\n`);
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), JSON.parse(JSON.stringify(wire)), 'the recorded fixture is what the API sends today (re-record with RECORD_FIXTURES=1)');
+    script({ kind: 'text', text: 'כאן.' });
+    assert.equal((await poll((await W.postMessage('נתחיל')).turnId)).reply, 'כאן.', 'the next message opens a clean conversation');
   });
 
   it('setup mode and the conversation delete: the web calls return what the contract says', async () => {

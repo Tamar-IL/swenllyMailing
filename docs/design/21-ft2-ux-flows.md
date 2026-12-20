@@ -1158,7 +1158,7 @@ Limit 2,000 characters (server value; `/config` should expose it, `23 §15.9` X3
 
 The app follows a turn by polling about once a second, even with the panel closed. Mid-turn, **cards appear as they are prepared**; "done by the assistant" cards and the checklist update from the stored result. `עצירה` is offered after 15 s (at once for a turn picked up from another window). Every terminal code now has a designed state (`23 §15.5` is the table). Additions to §4.5/§11.2:
 - **Provider refusal:** `P5-12` (`העוזר לא יכול לענות על זה. אפשר לנסח אחרת, או להמשיך במסכים הרגילים.`), no retry button.
-- **History too long:** `P5-13` with `התחלת שיחה חדשה` (the confirm of §2.6).
+- **History too long:** handled as the restart of §15.2 of doc 23 (the server archives and writes its notice; no button; QA 93 M-1).
 - **Last message unanswered** (after a reload, or an empty completed turn): `P5-14` + `נסו שוב`, which sends that message again.
 - **Hourly message limit** (30 per hour; **supersedes** §4.5's "בעוד כמה שניות"): `P5-15`; send stays enabled.
 - **Send failed:** `P5-16` + `נסו שוב`; the draft is untouched.

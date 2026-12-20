@@ -601,7 +601,7 @@ const failedTurn = (code, extra = {}) => ({ turns: { t1: { status: 'failed', cod
 for (const [name, code, pred] of [
   ['panel-error-deadline', 'deadline', (t) => t.includes('העוזר לא הצליח לענות') && t.includes(a.err.continueScreens)],
   ['panel-error-refused', 'refused', (t) => t.includes(a.err.refused)],
-  ['panel-error-long', 'context_too_long', (t) => t.includes(a.err.longConversation)],
+  ['panel-error-long', 'context_too_long', (t) => t.includes(a.restarted.divider)],
   ['panel-error-rejected', 'result_rejected', (t) => t.includes('לא הצלחנו להציג את התשובה')],
 ]) {
   add({

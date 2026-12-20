@@ -8,6 +8,7 @@ import { rtl, React, router, hooks, installFetch, calls, wait } from './helpers/
 import { fakeAssistant, ok, err, turn, setupBody, type Fake } from './helpers/assistantApi.ts';
 import { describe, it, afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 const { render, cleanup, fireEvent, waitFor, within } = rtl;
 const { MemoryRouter, useLocation } = router;
@@ -279,7 +280,6 @@ describe('sending and the poll lifecycle', () => {
     ['rate_limited', a.err.generic.replace('{outcome}', a.outcome.nothing)],
     ['result_rejected', a.err.rejected.replace('{outcome}', a.outcome.nothing)],
     ['refused', a.err.refused],
-    ['context_too_long', a.err.longConversation],
     ['cost_cap_upgrade', a.note.capUpgrade],
     ['cost_cap_top_plan', a.note.capTop],
     ['cost_cap_platform', a.note.capPlatform],
@@ -303,7 +303,6 @@ describe('sending and the poll lifecycle', () => {
         assert.equal(box(ui).disabled, false, 'input re-enabled');
       }
       if (code === 'refused') assert.ok(within(ui.getByRole('complementary')).queryByRole('button', { name: a.err.retry }) === null, 'retrying the same text refuses again');
-      if (code === 'context_too_long') assert.ok(ui.getAllByRole('button', { name: a.panel.newConversation }).length >= 1);
       if (['deadline', 'internal', 'result_rejected'].includes(code)) assert.equal(within(ui.getByRole('complementary')).getAllByRole('button', { name: a.err.retry }).length, 1);
     });
   }
@@ -621,6 +620,37 @@ describe('a diverted message (the PII gate)', () => {
   });
 });
 
+describe('the over-long conversation (context_too_long), driven by the REAL API\'s recorded answers (QA 93 M-1)', () => {
+  // `fixtures/recorded/overflow-context-too-long.json` is written by the acceptance test FT2.web-client-real-api (RECORD_FIXTURES=1) from
+  // the real /turns/:id and /conversation answers of an over-long turn, and that test fails if the API stops sending exactly this.
+  const wire = JSON.parse(readFileSync(new URL('./fixtures/recorded/overflow-context-too-long.json', import.meta.url), 'utf8')) as {
+    turn: Parameters<typeof turn>[0]; conversationBefore: { messages: Fake['messages'] }; conversationAfter: { messages: Fake['messages'] };
+  };
+
+  it('keeps the log and its cards, appends the SERVER\'s notice (read from the poll, not the app copy) and the divider, offers no new-conversation button, never refetches', async () => {
+    assert.equal(wire.turn?.code, 'context_too_long');
+    const notice = wire.turn!.reply!;
+    assert.ok(notice.length > 0 && notice !== a.restarted.line, 'the recorded notice is the API\'s own, not the egress line');
+    const fake = fakeAssistant({ messages: wire.conversationBefore.messages });
+    fake.turns['t1'] = turn(wire.turn);
+    const { ui, log } = mount({ fake });
+    await openPanel(ui);
+    const lastOld = wire.conversationBefore.messages.filter((m) => m.role === 'assistant').map((m) => String(m['text'])).at(-1)!;
+    await waitFor(() => assert.ok(ui.getAllByText(lastOld).length >= 1));
+    const convBefore = calls(log, 'GET', '/api/assistant/conversation').length;
+    fake.messages = wire.conversationAfter.messages;     // the server archived it: the next read is empty
+    type(ui, 'ועוד אחת'); fireEvent.click(sendBtn(ui));
+    await waitFor(() => assert.ok(ui.getByText(notice)));
+    assert.ok(ui.getByText(a.restarted.divider));
+    assert.ok(ui.getAllByText(lastOld).length >= 1, 'the visible log stays');
+    assert.equal(calls(log, 'GET', '/api/assistant/conversation').length, convBefore, 'no refetch of the archived (empty) conversation');
+    assert.equal(ui.queryAllByRole('button', { name: a.panel.newConversation }).filter((b) => !b.closest('[role="menu"]')).length, 0, 'no new-conversation button on the row');
+    assert.equal(calls(log, 'DELETE', '/api/assistant/conversation').length, 0);
+    assert.equal(box(ui).disabled, false, 'the owner can keep writing: the next message opens the clean conversation');
+    assert.equal(window.sessionStorage.getItem('swenlly.assistant.restarted'), '1');
+  });
+});
+
 describe('the restarted conversation (egress_blocked)', () => {
   const restartFake = () => {
     const fake = fakeAssistant({ messages: [{ seq: 1, role: 'owner', text: 'ישן' }, { seq: 2, role: 'assistant', text: 'תשובה ישנה' }, { seq: 3, role: 'card', kind: 'handoff_settings', id: null }] });
@@ -926,7 +956,7 @@ describe('the Hebrew register marks (F-C)', () => {
   it('every string of P5-01..P5-21 is marked F-C pending in heAssistant.ts so the review can find them', async () => {
     const { readFileSync } = await import('node:fs');
     const src = readFileSync(new URL('../src/i18n/heAssistant.ts', import.meta.url), 'utf8');
-    for (const key of ['withheld: {', 'line: \'ההודעה לא מוצגת', 'toAssistant', 'isManual', 'isAssistant', 'saveFailed', 'toast:', 'refused:', 'longConversation', 'unanswered', 'hourly:', 'sendFailed', 'divider:', 'noNew']) {
+    for (const key of ['withheld: {', 'line: \'ההודעה לא מוצגת', 'toAssistant', 'isManual', 'isAssistant', 'saveFailed', 'toast:', 'refused:', 'unanswered', 'hourly:', 'sendFailed', 'divider:', 'noNew']) {
       const line = src.split('\n').find((l) => l.includes(key) && !key.endsWith('{'));
       if (key.endsWith('{')) continue;
       assert.ok(line, `no line for ${key}`);
@@ -1139,6 +1169,33 @@ describe('QA 88 D-4: the composer labels an assistant-made draft it opens', () =
         '/api/files': () => ok({ files: [] }), '/api/groups': () => ok({ groups: [] }),
       } });
       await waitFor(() => assert.equal((ui.container.querySelector('input[type="text"], input:not([type])') as HTMLInputElement | null)?.value, 'נושא'));
+      assert.equal(ui.queryAllByText(he_.broadcasts.assistantChip).length > 0, shown);
+    });
+  }
+});
+
+describe('QA 93 m-4: the "assistant draft" chip is for a draft, not for a mailing already sent', () => {
+  const report = (over: Record<string, unknown>) => ({ ...JSON.parse(readFileSync(new URL('./fixtures/recorded/broadcast-report-paused.json', import.meta.url), 'utf8')), aiAssisted: true, ...over });
+  const R = '5e40d401-92f2-48d0-b2fe-200cb25db77c';
+  const listRow = (over: Record<string, unknown>) => ({
+    id: 'b1', subject: 'דיוור א', status: 'draft', createdAt: '2026-12-01T00:00:00Z', startedAt: null, completedAt: null, scheduledAt: null, recipientCount: 0,
+    lintStatus: 'unchecked', outcomes: { materialized: 0, queued: 0, sent: 0, delivered: 0, bounced: 0, complained: 0, skipped: 0, noLongerActive: 0 },
+    paced: { sent: 0, total: 0, nextWindowAt: null, estimatedCompletionAt: null }, resumable: false, alreadyReceived: 0, remaining: 0, aiAssisted: true, ...over,
+  });
+  it('the list: chip on the draft row only; the sent, cancelled and failed rows of the same assistant origin carry none', async () => {
+    const he_ = await import('../src/i18n/he.ts');
+    const rows = [listRow({ id: 'b1', subject: 'דיוור טיוטה' }), listRow({ id: 'b2', subject: 'דיוור נשלח', status: 'sent' }), listRow({ id: 'b3', subject: 'דיוור בוטל', status: 'cancelled' }), listRow({ id: 'b4', subject: 'דיוור נכשל', status: 'failed' })];
+    const { ui } = mount({ path: '/broadcasts', extra: { '/api/broadcasts': () => ok({ rows, nextCursor: null }) } });
+    await waitFor(() => assert.ok(ui.getAllByText('דיוור נשלח').length > 0));
+    for (const name of ['דיוור טיוטה']) assert.ok(ui.getAllByText(name)[0]!.closest('td, li, div')!.textContent!.includes(he_.broadcasts.assistantChip));
+    for (const name of ['דיוור נשלח', 'דיוור בוטל', 'דיוור נכשל']) assert.ok(!ui.getAllByText(name)[0]!.closest('td, li, div')!.textContent!.includes(he_.broadcasts.assistantChip), name);
+    assert.equal(ui.getAllByText(he_.broadcasts.assistantChip).length, ui.getAllByText('דיוור טיוטה').length, 'only the draft row wears it');
+  });
+  for (const [status, shown] of [['sent', false], ['draft', true]] as const) {
+    it(`the report of a ${status} mailing: chip ${shown ? 'shown' : 'not shown'}`, async () => {
+      const he_ = await import('../src/i18n/he.ts');
+      const { ui } = mount({ path: `/broadcasts/${R}`, extra: { [`/api/broadcasts/${R}`]: () => ok(report({ status, pausedReason: null, resumable: false })) } });
+      await waitFor(() => assert.ok(ui.getAllByText(he_.broadcasts.statuses[status]!).length > 0));
       assert.equal(ui.queryAllByText(he_.broadcasts.assistantChip).length > 0, shown);
     });
   }

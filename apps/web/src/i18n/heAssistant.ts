@@ -90,7 +90,6 @@ export const a = {
     continueScreens: 'אפשר להמשיך במסכים הרגילים.',
     retry: 'נסו שוב',
     refused: 'העוזר לא יכול לענות על זה. אפשר לנסח אחרת, או להמשיך במסכים הרגילים.', // F-C pending (P5-12)
-    longConversation: 'השיחה ארוכה מדי כדי להמשיך בה. אפשר להתחיל שיחה חדשה — מה שהכנתם נשאר.', // F-C pending (P5-13)
     unanswered: 'לא התקבלה תשובה להודעה הזו.', // F-C pending (P5-14)
     hourly: 'שלחתם הרבה הודעות בשעה האחרונה. אפשר לנסות שוב בעוד זמן מה, וכל המסכים הרגילים עובדים.', // F-C pending (P5-15)
     /** Used only when the API sends `retryAfterSeconds`. Not in the P5 table: the time clause is the frontend's. */

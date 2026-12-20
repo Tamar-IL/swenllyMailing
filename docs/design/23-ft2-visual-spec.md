@@ -872,7 +872,7 @@ No new tokens, components or hex values. Everything below reuses the existing sy
 | `result_rejected` | `לא הצלחנו להציג את התשובה. {outcome}` + `נסו שוב` | `.assistant-row--error` | enabled | 21 §11.2 |
 | `egress_blocked` | restarted-conversation state | §15.2 | enabled | **GAP**, closed by §15.2 |
 | `refused` | `P5-12` + `נסו שוב` is **not** offered (retrying the same text refuses again); `אפשר להמשיך במסכים הרגילים.` | `.assistant-row--error` | enabled | **GAP** |
-| `context_too_long` (as a turn code: the history grew too long) | `P5-13` + secondary `sm` `התחלת שיחה חדשה` (opens the existing confirm of doc 21 §2.6) | `.assistant-row--error` | enabled | **GAP** |
+| `context_too_long` (as a turn code: the history grew too long) | **Same as `egress_blocked`** (§15.2): the server has archived the conversation and wrote its own notice, which the poll's `reply` carries; line 1 is that notice text (not an app copy), then `P5-04` and the `P5-05` divider. No retry, **no** `התחלת שיחה חדשה` button, no refetch. `P5-13` is retired (QA 93 M-1). | §15.2 | enabled | closed by §15.2 |
 | `cost_cap_upgrade` | doc 21 §4.5 cap variant 1 (daily, a higher plan exists), button `לצפייה בתוכניות`; **trial plan -> variant 2** (the app knows the plan) | `.assistant-note` | disabled until the panel is reopened or the page reloaded (X2: the first blocked send is the only preflight) | 21 §4.5 |
 | `cost_cap_top_plan` | cap variant 3 (no button) | `.assistant-note` | same | 21 §4.5 |
 | `cost_cap_platform` | cap variant 4 (no button, never an upgrade prompt) | `.assistant-note` | same | 21 §4.5 |
@@ -990,7 +990,7 @@ No new tokens, components or hex values. Everything below reuses the existing sy
 | P5-10d | Outcome noun, imports | `ייבוא אחד שמחכה לבדיקה` / `שני ייבואים שמחכים לבדיקה` / `{n} ייבואים שמחכים לבדיקה` | `outcome.import.*` |
 | P5-11 | Pill hidden status, panel closed | `יש תשובה חדשה מהעוזר.` | `pill.newReply` |
 | P5-12 | `refused` | `העוזר לא יכול לענות על זה. אפשר לנסח אחרת, או להמשיך במסכים הרגילים.` | `err.refused` |
-| P5-13 | `context_too_long` as a turn code | `השיחה ארוכה מדי כדי להמשיך בה. אפשר להתחיל שיחה חדשה — מה שהכנתם נשאר.` | `err.longConversation` |
+| P5-13 | **Retired** (QA 93 M-1): `context_too_long` shows the server's notice through §15.2 | - | - |
 | P5-14 | Unanswered last message | `לא התקבלה תשובה להודעה הזו.` | `err.unanswered` |
 | P5-15 | `429 rate_limited` (hourly) | `שלחתם הרבה הודעות בשעה האחרונה. אפשר לנסות שוב בעוד זמן מה, וכל המסכים הרגילים עובדים.` | `err.hourly` |
 | P5-16 | POST failed (network / 5xx) | `ההודעה לא נשלחה. מה שכתבתם נשמר.` | `err.sendFailed` |

@@ -268,10 +268,11 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [addLocal]);
 
-  const restart = useCallback(() => {
+  /** `line` is the server's own notice (the poll's `reply`); the app copy is only the fallback for a poll that carried none. */
+  const restart = useCallback((line: string | null) => {
     const merged = freezeLog(mergeLog(frozenRef.current, serverRef.current, localsRef.current), ++generation.current);
     const rows: LogItem[] = [
-      { id: `r${++orderRef.current}`, type: 'row', row: { tone: 'error', text: a.restarted.line, note: a.restarted.note } },
+      { id: `r${++orderRef.current}`, type: 'row', row: { tone: 'error', text: line || a.restarted.line, note: a.restarted.note } },
       { id: `r${++orderRef.current}`, type: 'divider', text: a.restarted.divider },
     ];
     setFrozen([...merged, ...rows]);
@@ -285,7 +286,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     const t = terminalState(v.status as 'completed' | 'failed' | 'cancelled', v.code);
     if (t.kind === 'restart') {
       // Never refetch here: the new conversation is empty and would erase what the owner is reading.
-      restart(); notifyIfClosed(); setupRef.current?.refetch(); return;
+      restart(v.reply); notifyIfClosed(); setupRef.current?.refetch(); return;
     }
     await reloadConversation();
     setupRef.current?.refetch();
@@ -296,7 +297,6 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       case 'stopped': addRow({ tone: 'plain', text: fill(a.stopped) }); break;
       case 'error': addRow({ tone: 'error', text: fill(t.text === 'rejected' ? a.err.rejected : a.err.generic), note: a.err.continueScreens, actions: ['retry'] }); break;
       case 'refused': addRow({ tone: 'error', text: a.err.refused }); break;
-      case 'long': addRow({ tone: 'error', text: a.err.longConversation, actions: ['newConversation'] }); break;
       case 'cap': setNote(t.cap === 'upgrade' ? 'capUpgrade' : t.cap === 'top' ? 'capTop' : 'capPlatform'); break;
       case 'killed': setKilled(true); void reloadConfig(); break;
       case 'providerDown': {

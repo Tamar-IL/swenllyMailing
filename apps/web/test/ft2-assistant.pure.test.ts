@@ -23,7 +23,7 @@ describe('the terminal-code map', () => {
   it('maps the codes with their own behaviour', () => {
     assert.equal(terminalState('failed', 'egress_blocked').kind, 'restart');
     assert.equal(terminalState('failed', 'refused').kind, 'refused');
-    assert.equal(terminalState('failed', 'context_too_long').kind, 'long');
+    assert.equal(terminalState('failed', 'context_too_long').kind, 'restart', 'the server archived the conversation: the screen restarts like egress, it never refetches');
     assert.equal(terminalState('failed', 'disabled').kind, 'killed');
     assert.equal(terminalState('failed', 'owner_off').kind, 'killed');
     assert.equal(terminalState('failed', 'provider_unavailable').kind, 'providerDown');

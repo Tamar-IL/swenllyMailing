@@ -23,7 +23,7 @@ export type ReplyViolation =
   | 'asks_for_recipient_data';
 
 /** "I sent / added subscribers / approved / deleted / activated / saved": never true for this assistant (doc 21 section 0.1 rule 5). */
-const CLAIMED_ACTION = /(שלחתי|אישרתי|מחקתי|הפעלתי|שמרתי|ביטלתי|הסרתי|הוספתי\s+(?:את\s+)?(?:ה)?(?:נרשמים|נרשם|כתובות|כתובת|אנשים|אנשי))/u;
+const CLAIMED_ACTION = /(שלחתי|אישרתי|מחקתי|הפעלתי|שמרתי(?!\s+על)|ביטלתי|הסרתי|הוספתי\s+(?:את\s+)?(?:ה)?(?:נרשמים|נרשם|כתובות|כתובת|אנשים|אנשי))/u;
 /** Present-tense first-person verbs are gendered in Hebrew (doc 21 section 0.1 rule 2); also the "מבין/ה" slash form. */
 const GENDERED_FIRST_PERSON =
   /אני\s+(?:מבין|מבינה|מכין|מכינה|שולח|שולחת|מציע|מציעה|ממליץ|ממליצה|יכול|יכולה|מוכן|מוכנה|מקבל|מקבלת|בטוח|בטוחה|מצטער|מצטערת)(?![\p{L}])|אני\s+\p{L}+\/ה/u;

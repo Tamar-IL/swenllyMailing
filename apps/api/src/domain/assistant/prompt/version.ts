@@ -6,4 +6,4 @@
  * change to the developer message, a tool definition (name, description, schema, order), or the fixed replies the developer
  * message quotes, and re-run the Phase 6 eval (doc 25 section 5). Format: `ft2-<n>`.
  */
-export const PROMPT_VERSION = 'ft2-3';
+export const PROMPT_VERSION = 'ft2-4';

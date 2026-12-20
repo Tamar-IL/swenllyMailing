@@ -155,4 +155,41 @@ describe('FT-2 prompt: fixed replies pass the reply tripwires (AI-0, voice rules
     assert.ok(checkReplyText('שלחו לי את הכתובות').includes('asks_for_recipient_data'));
     assert.ok(checkReplyText('א\n\nב\n\nג\n\nד').includes('too_many_paragraphs'));
   });
+
+  it('F-6: "שמרתי על" (I kept) is not a claimed save, every real claim still is (negative control both ways)', () => {
+    assert.deepEqual(checkReplyText('קיצרתי את הנוסח ושמרתי על פרטי המבצע.'), []);
+    assert.deepEqual(checkReplyText('שמרתי  על הנוסח'), []);
+    for (const t of ['שמרתי את התבנית.', 'שמרתי.', 'שלחתי, אישרתי ומחקתי.', 'הוספתי נרשמים לרשימה.']) {
+      assert.deepEqual(checkReplyText(t), ['claims_action_not_taken'], t);
+    }
+  });
+});
+
+describe('FT-2 prompt ft2-4: eval round fixes (docs/review/90 F-2..F-5), pinned on the developer message text', () => {
+  const m = DEVELOPER_MESSAGE;
+  it('version is ft2-4', () => assert.equal(PROMPT_VERSION, 'ft2-4'));
+  it('F-2: only offer what the tools can do, otherwise point to the "דיוורים" screen; no later-checking promise', () => {
+    assert.match(m, /Offer only what your tools can do/);
+    assert.match(m, /existing drafts and sent mailings that is the "דיוורים" screen/);
+    assert.match(m, /Never say you will check or open it later/);
+    assert.doesNotMatch(m, /list_drafts|list_broadcasts/);
+  });
+  it('F-3: after create_group the owner is told the group is empty and that the owner adds the people', () => {
+    assert.match(m, /after you create one, say that it is empty and that the owner adds the people on the group screen or when importing/);
+  });
+  it('F-4: no zero-count recital; mention only non-zero counts in plain words, never numbers or codes', () => {
+    assert.match(m, /do not recite counts when they are zero/);
+    assert.match(m, /If block_count is above 0/);
+    assert.match(m, /if only warn_count is above 0/);
+    assert.doesNotMatch(m, /give the counts you were given/);
+  });
+  it('F-5: the card claims match the registry: composer card only after create_draft; a link-only card after save_template / create_group', () => {
+    assert.doesNotMatch(m, /A card appears by itself after create_draft, save_template and create_group/);
+    assert.match(m, /After create_draft the app shows the composer card/);
+    assert.match(m, /After save_template or create_group the app shows only a small card with a link/);
+    assert.match(m, /that card has no save button itself/);
+  });
+  it('content boundaries and register guidance are unchanged (spot check)', () => {
+    for (const s of ['<halacha>', '<scope>', '<untrusted_text>', 'Dignified Haredi register', 'Address the owner in the plural']) assert.ok(m.includes(s), s);
+  });
 });

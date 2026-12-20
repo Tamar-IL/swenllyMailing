@@ -11,6 +11,7 @@ import { seedStorageAccount, seedTenant } from '../helpers/seed.ts';
 import { manualClock } from '../../src/lib/clock.ts';
 import { runTool } from '../../src/domain/assistant/tools/registry.ts';
 import { boundToolOutput, TOOL_TEXT_EXCERPT_CHARS } from '../../src/domain/assistant/history.ts';
+import { tokeniseFields } from '../../src/domain/assistant/piiTokens.ts';
 
 const clock = manualClock('2026-12-20T09:00:00.000Z');
 const env = { clock, platformMailDomain: 'mail.example', linkAllowlist: [], attachmentMaxBytes: 1_000_000, reservedGroupWords: ['כולם'] } as never;
@@ -81,5 +82,59 @@ describe('N-2: a write never takes a bounded excerpt back as the whole body', ()
     const t = await mkTemplate('קצר', 'short-source');
     const s = await run('save_template', { name: 'short-copy', subject: 'נושא', body: LONG, derived_from_template_id: t.id });
     assert.ok(s.ok && (s.outcome.llm as { ok: boolean }).ok, JSON.stringify(s));
+  });
+
+  it('96 N-3 (b): a stored draft of 6,001 code points is refused (kills the +1 mutation)', async () => {
+    const body = 'א'.repeat(TOOL_TEXT_EXCERPT_CHARS + 1);
+    const d = await mkDraft(body);
+    const upd = await run('update_draft', { id: d.id, based_on_version: d.content_version, subject: 'מבצע', body: 'ב' });
+    assert.ok(refused(upd), JSON.stringify(upd));
+    assert.equal(await bodyOf('broadcasts', d.id), body);
+  });
+
+  it('96 N-3 (c): a body whose TOKENISED form is exactly at the bound is still editable', async () => {
+    const head = 'לפרטים: a@b.il\n';   // tokenises to a longer placeholder; pad so the tokenised body is exactly 6,000
+    const probe = tokeniseFields({ subject: 'מבצע', body: head }).fields.body;
+    const body = head + 'א'.repeat(TOOL_TEXT_EXCERPT_CHARS - Array.from(probe).length);
+    assert.equal(Array.from(tokeniseFields({ subject: 'מבצע', body }).fields.body).length, TOOL_TEXT_EXCERPT_CHARS);
+    const d = await mkDraft(body);
+    const read = await run('get_draft', { id: d.id }); assert.ok(read.ok);
+    const seen = JSON.parse(boundToolOutput(JSON.stringify(read.outcome.llm))) as { body: string; body_truncated?: boolean };
+    assert.equal(seen.body_truncated, undefined);
+    const upd = await run('update_draft', { id: d.id, based_on_version: d.content_version, subject: 'מבצע', body: seen.body + 'ב' });
+    assert.ok(upd.ok && (upd.outcome.llm as { ok: boolean }).ok, JSON.stringify(upd));
+  });
+});
+
+describe('96 N-3 (a): a stored body of 6,000 code points whose tokenised form is past 6,000 is refused and left byte-identical', () => {
+  const TAIL = '\nסוף המייל: פרטי ההרשמה והתאריך החשוב.';
+  const heads: Array<[string, string]> = [
+    ['9-digit landlines', Array.from({ length: 40 }, (_, i) => `גבאי ${i}: 02${String(6500000 + i).padStart(7, '0')}\n`).join('')],
+    ['short emails', Array.from({ length: 12 }, (_, i) => `לפרטים: r${i}@a.il\n`).join('')],
+    ['bracket marks', '⟦הערה⟧ '.repeat(6)],
+  ];
+  for (const [label, head] of heads) {
+    it(label, async () => {
+      const body = head + 'א'.repeat(TOOL_TEXT_EXCERPT_CHARS - Array.from(head).length - Array.from(TAIL).length) + TAIL;
+      assert.equal(Array.from(body).length, TOOL_TEXT_EXCERPT_CHARS);
+      assert.ok(Array.from(tokeniseFields({ subject: 'מבצע', body }).fields.body).length > TOOL_TEXT_EXCERPT_CHARS, 'the fixture must tokenise past the bound');
+      const d = await mkDraft(body);
+      const read = await run('get_draft', { id: d.id }); assert.ok(read.ok);
+      const seen = JSON.parse(boundToolOutput(JSON.stringify(read.outcome.llm))) as { body: string; body_truncated?: boolean; content_version: number; subject: string };
+      assert.equal(seen.body_truncated, true);
+      const upd = await run('update_draft', { id: d.id, based_on_version: seen.content_version, subject: seen.subject, body: seen.body.replace('א', 'ב') });
+      assert.ok(refused(upd), JSON.stringify(upd));
+      assert.equal(await bodyOf('broadcasts', d.id), body, 'byte-identical');
+    });
+  }
+
+  it('the same holds for update_template, save_template (derived) and create_draft (from_template_id)', async () => {
+    const [, head] = heads[0]!;
+    const body = head + 'א'.repeat(TOOL_TEXT_EXCERPT_CHARS - Array.from(head).length - Array.from(TAIL).length) + TAIL;
+    const t = await mkTemplate(body, 'tok-long');
+    assert.ok(refused(await run('update_template', { id: t.id, based_on_version: t.content_version, name: 'tok-long', subject: 'נושא', body: 'ב' })));
+    assert.ok(refused(await run('save_template', { name: 'tok-copy', subject: 'נושא', body: 'ב', derived_from_template_id: t.id })));
+    assert.ok(refused(await run('create_draft', { subject: 'נושא', body: 'ב', from_template_id: t.id })));
+    assert.equal(await bodyOf('templates', t.id), body);
   });
 });

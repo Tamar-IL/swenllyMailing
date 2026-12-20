@@ -79,6 +79,14 @@ export const TOOL_TEXT_EXCERPT_CHARS = 6_000;
  * so the result stays inside its allow-list's spirit (AI-3) and the egress walk (run before this) has already judged the content.
  * Output that is not a JSON object is returned unchanged.
  */
+/**
+ * The ONE decision "the model was shown only the beginning of this body" (critic 96 N-3). `body` must be the string the model was handed:
+ * the TOKENISED body (a placeholder can be longer than the contact it replaces), never the stored one. `boundToolOutput` cuts with this
+ * function, and every write guard in tools/registry.ts asks it of the same tokenised value, so the read side and the write side cannot drift.
+ */
+export const isCutBody = (body: string, maxChars: number = TOOL_TEXT_EXCERPT_CHARS): boolean =>
+  body.length > maxChars && Array.from(body).length > maxChars;   // length (UTF-16 units) is >= code points: the cheap test first
+
 export function boundToolOutput(output: string, maxChars: number = TOOL_TEXT_EXCERPT_CHARS): string {
   let o: unknown;
   try { o = JSON.parse(output); } catch { return output; }
@@ -86,7 +94,7 @@ export function boundToolOutput(output: string, maxChars: number = TOOL_TEXT_EXC
   const rec = o as Record<string, unknown>;
   const body = rec['body'];
   if (typeof body !== 'string') return output;
+  if (!isCutBody(body, maxChars)) return output;
   const cps = Array.from(body);
-  if (cps.length <= maxChars) return output;
   return JSON.stringify({ ...rec, body: cps.slice(0, maxChars).join(''), body_truncated: true, body_chars: cps.length });
 }

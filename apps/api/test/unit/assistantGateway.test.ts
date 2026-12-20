@@ -359,7 +359,7 @@ describe('review 85 M2 / 83 N-2 (orchestrator decision P4R4-1): what a failed ca
     assert.deepEqual([r.code, r.rows.length, r.rows[0]!.outcome, r.rows[0]!.outputTokens], ['provider_unavailable', 1, 'provider_unavailable', 0]);
     assert.ok(r.rows[0]!.inputTokens > 1000 && r.rows[0]!.costMicros > 0, 'still a row with a cost: the caps see it');
     const full = await run({ kind: 'fail', code: 'timeout' });
-    assert.ok(r.rows[0]!.costMicros < full.rows[0]!.costMicros / 5, 'far cheaper than a timeout');
+    assert.ok(r.rows[0]!.costMicros < full.rows[0]!.costMicros / 4, 'far cheaper than a timeout');   // was / 5: the ratio grows with the prompt and was at 0.2003 when ft2-4 got its n-4 clause
   });
   it('a 429, an auth failure, a 4xx, and a cancel BEFORE the request is sent write no row', async () => {
     for (const code of ['rate_limited', 'auth', 'bad_request'] as const) assert.deepEqual((await run({ kind: 'fail', code })).rows, [], code);

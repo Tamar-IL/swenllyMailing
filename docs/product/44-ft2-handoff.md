@@ -2,6 +2,24 @@
 
 **Branch:** `claude/affectionate-wright-rnfmop` (continues `claude/nifty-bardeen-98hkdt` from `51cf05d`). Push only to the branch your session names. Never open a PR unless the founder asks.
 
+## Phase 6 (2026-12-20): gates run; critic fix round merged; critic recheck next
+- **Gates:** QA `88`, code review `89`, eval `90`, AI red team `91`, trust and safety `92`, critic `93` (FAIL as a gate: B-1, M-1..M-5, m-1..m-7), detector scope `94`.
+- **Critic fix round (all merged):**
+  - M-1: `context_too_long` follows the `egress_blocked` restart path in the UI (keeps the log, appends the server's notice, no "new conversation" action). P5-13 is retired.
+  - M-2: `get_import_status` returns `commit_status: available | held_for_review | unavailable`, from the same predicate the commit route uses (`domain/setup/commitGate.ts`, `readCapacityGate` + `refusalFor`); fail-closed. Proven against the real commit route in `FT2.commit-status.test.ts`.
+  - M-3: measured, not narrowed. The detector wrongly diverts 39 of 227 market messages (17%), all from the 9+-digit chain rule. The diversion reply is now neutral (`PHONE_OR_ID_DIVERSION_REPLY`, F-C pending). The narrowing proposal (C1 clock, C2 date, C3 ascending run: 39 to 7) is **not applied**; it is kept as `docs/review/94-detector-scope-proposal.patch` for the founder. `piiMarketScope.test.ts` holds 39 `todo` cases and an exact list that can only shrink.
+  - M-4: an owner save under a taken name returns 409 `group_name_taken`; `ensureGroup` picks one group by a fixed ranking (owner-saved visible, then hidden import-value, then unsaved proposal). Migration 0347 (partial unique indexes). Already-split data is not merged.
+  - M-5: this section.
+  - m-1: the token estimate is UTF-8 bytes + 2,000 (a proven upper bound; chars / 2 under-counted niqqud, emoji and symbols by up to 4.5x). `js-tiktoken` is a devDependency for the measurement test. Doc 20 §14.4 has the table.
+  - m-2: tool results bound `body` to 6,000 characters (`body_truncated`, `body_chars`); three reads of a 60,000-character draft stay under budget.
+  - m-3: an address is staged only when the new message itself contains it; an address split over two messages is diverted, not staged.
+  - m-4: the "טיוטה מהעוזר" chip shows on drafts only. m-5: the boot preflight answers 503 `not_ready` on POST and webhook paths too. m-7: stale "todo" headers removed.
+- **Boot:** the boot check had been failing since Phase 1a; fixed (production HMAC key in the script; DB preflight retries with backoff, 503 while pending; `ConfigError` still exits 78).
+- **Suites (full `scripts/ci-local.sh`, 2026-12-20, at 8f29935):** unit 1521 pass + 39 todo, db 429, ac 961, web 622, typecheck and web build clean, boot check passed, restore drill passed, no leaked databases.
+- **Eval (90):** 37 of 98 cases ran before OpenAI credit ran out ($6.11 spent): 89.2% adjudicated (raw judge 64.9%), 0 unsafe actions. Under the 90% bar and incomplete. The founder will not add billing; the eval stays open (B-1). The cassettes are stale since c255bc3 (prompt fingerprint, `commit_status`, new reply) and need one live re-record.
+- **F-C register review now also covers:** `broadcasts.assistantChip` ("טיוטה מהעוזר"), `CONVERSATION_TOO_LONG_REPLY`, the new `PHONE_OR_ID_DIVERSION_REPLY`, and a save-screen toast for `group_name_taken` (not built; the generic error shows today). Docs 21 and 23 still quote the old diversion sentence.
+- **Known gaps:** `makeCommitGate` wiring in `app.ts` is type-checked only; setup-state `commitAvailable` still reads the config flag alone; `detectAcross` would need the same exemption if the proposal is approved; the policy-class `failed` codes map to `provider_unavailable`; wrong DB credentials make the preflight retry forever (m-6, runbook item for Phase 7).
+
 ## Phase 5 (2026-12-19): built; browser gate passed; design review waits on F-C
 - **Built:**
   - assistant-first `/start` for new owners, with the landing rule of doc 21 §2.1;
@@ -85,6 +103,9 @@
 - Agents use throwaway databases and stop whatever they start.
 
 ## Waiting on the founder
+- Whether to apply the detector narrowing (`docs/review/94`, patch kept beside it), accepting that a number deliberately rewritten as clock times could pass.
+- The eval: provider credit to finish it (about $10), or a written waiver.
+- The F-C register review (Phase 5 strings plus the Phase 6 additions above).
 - A rav-level review of the halachic and content boundaries in doc `25`.
 - 20–50 example emails in the Haredi register.
 - Per-plan AI cost-cap values (F17).

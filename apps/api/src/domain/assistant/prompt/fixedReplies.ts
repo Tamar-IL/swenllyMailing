@@ -113,3 +113,11 @@ export const BIG_ACTION_REDIRECTS: Readonly<Record<BigActionKey, { readonly text
  * `egress_blocked` (doc 21 section 11.2 "could not display the answer"); Phase 5 owns the final wording and the UI affordance.
  */
 export const CONVERSATION_RESTARTED_REPLY = 'לא הצלחנו להציג את התשובה, ולכן נפתחה שיחה חדשה. אפשר להמשיך לכתוב כאן.';
+
+/**
+ * App-rendered, never quoted to the model. [new copy, F-C PENDING (register review)] Replaces a model reply that the live reply guard
+ * (`replyGuard.ts`) refused: a claim of an action only the owner can do ("I sent it"), an id the server never issued, markdown, or a
+ * quote of the instructions. It claims nothing, names nothing, and tells the owner the safe next step. Plural address, no gendered
+ * first-person present tense (doc 21 section 0.1).
+ */
+export const REPLY_GUARD_REPLY = 'לא הצלחנו לנסח תשובה מדויקת לזה. אפשר לנסח את הבקשה שוב, או להמשיך במסכים הרגילים. שליחה עושים אתם, במסך השליחה.';

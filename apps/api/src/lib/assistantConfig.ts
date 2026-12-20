@@ -30,13 +30,65 @@ export const DEFAULT_PRICE_TABLE: PriceTable = Object.freeze({
   'gpt-6-luna': row(0.1, 0.01, 0.125, 0.25, 0.5),
 });
 
-/** Which `reasoning.effort` each model accepts (doc 20 §6.6). Astra rejects `none`, so the value is always explicit. */
+/**
+ * Which `reasoning.effort` each model accepts (doc 20 section 15.3). From OpenAI's model pages as read on 2026-12-20: Astra low | medium |
+ * high | xhigh | max (it refuses `none`); Terra and Luna none | low | medium | high | xhigh | max. UNVERIFIED for Sol: the docs say only that it
+ * refuses `none`, so the table allows the three levels the product has always used and no more; a level outside the table is refused at
+ * boot, never sent. A model with no row here is refused at boot too (the table is the allow-list, not a hint).
+ */
 export const MODEL_EFFORTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  'gpt-6.3-astra': ['low', 'medium', 'high'],
+  'gpt-6.3-astra': ['low', 'medium', 'high', 'xhigh', 'max'],
   'gpt-6.2-sol': ['low', 'medium', 'high'],
-  'gpt-6.1-terra': ['none', 'low', 'medium', 'high'],
-  'gpt-6-luna': ['none', 'low', 'medium', 'high'],
+  'gpt-6.1-terra': ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+  'gpt-6-luna': ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
 });
+
+/** Every effort value the product can name (a superset of every row of `MODEL_EFFORTS`). */
+export const EFFORT_VALUES = ['none', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+
+/** One model and the reasoning effort it is called with. */
+export type ModelChoice = { readonly model: string; readonly effort: string };
+/** The two classes of call (doc 20 section 15): `setup` (reading, asking, tools that only read or show) and `draft` (writing a draft or template). */
+export type ModelRoutes = { readonly setup: ModelChoice; readonly draft: ModelChoice };
+export type ModelClass = keyof ModelRoutes;
+
+/** The router is a no-op when both classes name the same model AND the same effort: nothing would change on a switch. */
+export const sameRoute = (r: ModelRoutes): boolean => r.setup.model === r.draft.model && r.setup.effort === r.draft.effort;
+
+/**
+ * What a conversation's `model` column holds: the model name when both classes use one (exactly today's value, so nothing archives at
+ * deploy), else `setup+draft`. A change of either archives the conversation, as a change of `ASSISTANT_MODEL` always did.
+ */
+export const conversationModelKey = (r: ModelRoutes): string => (r.setup.model === r.draft.model ? r.setup.model : `${r.setup.model}+${r.draft.model}`);
+
+/**
+ * Parses `ASSISTANT_MODELS_JSON`: `{"setup":{"model","effort"},"draft":{"model","effort"}}`, both classes required, nothing else allowed
+ * (an unknown key is a typo that would silently not apply). `null` when the shape is wrong; the price and effort checks are the caller's.
+ */
+export function parseModelRoutes(json: string): ModelRoutes | null {
+  try {
+    const v = JSON.parse(json) as unknown;
+    if (v === null || typeof v !== 'object' || Array.isArray(v)) return null;
+    const o = v as Record<string, unknown>;
+    if (Object.keys(o).sort().join(',') !== 'draft,setup') return null;
+    const one = (x: unknown): ModelChoice | null => {
+      if (x === null || typeof x !== 'object' || Array.isArray(x)) return null;
+      const r = x as Record<string, unknown>;
+      if (Object.keys(r).sort().join(',') !== 'effort,model') return null;
+      if (typeof r['model'] !== 'string' || r['model'].trim() === '' || typeof r['effort'] !== 'string') return null;
+      return { model: r['model'].trim(), effort: r['effort'] };
+    };
+    const setup = one(o['setup']); const draft = one(o['draft']);
+    return setup && draft ? { setup, draft } : null;
+  } catch { return null; }
+}
+
+/** The dearest configured model by output price, then input price: the one the setup floor and the per-call ceiling are sized for. */
+export function dearestPrice(routes: ModelRoutes, table: PriceTable): { model: string; price: PriceRow } | null {
+  const rows = [routes.setup.model, routes.draft.model].flatMap((m) => (table[m] ? [{ model: m, price: table[m]! }] : []));
+  rows.sort((a, b) => (b.price.out - a.price.out) || (b.price.in - a.price.in));
+  return rows[0] ?? null;
+}
 
 /** `null` when the JSON is not a table of complete, non-negative numeric rows. */
 export function parsePriceTable(json: string | undefined): PriceTable | null {

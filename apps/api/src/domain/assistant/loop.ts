@@ -25,7 +25,10 @@ import type { ToolEnv } from './tools/registry.ts';
 import type { SetupMode } from '../setup/state.ts';
 import { auditAssistant } from './auditAssistant.ts';
 import { issuedIds, scrubItem } from './egressGuard.ts';
-import { CONVERSATION_RESTARTED_REPLY } from './prompt/index.ts';
+import { CONVERSATION_RESTARTED_REPLY, REPLY_GUARD_REPLY } from './prompt/index.ts';
+import { routeResponse } from './router.ts';
+import { guardReply, messageText } from './replyGuard.ts';
+import type { ModelClass } from '../../lib/assistantConfig.ts';
 
 export type LoopConfig = { enabled: boolean; platformDailyBudgetMicros: number; maxLlmCalls: number; cancelPollMs: number };
 export type LoopDeps = { db: Db; clock: Clock; gateway: Gateway; cfg: LoopConfig; env: ToolEnv; log?: (line: Record<string, string | number | boolean>) => void };
@@ -42,10 +45,10 @@ const nextSeq = `(SELECT COALESCE(max(seq), 0) + 1 FROM assistant_messages WHERE
  * when the caller already holds it): the loop, the reaper and the owner's POST all go through this, and none can collide on
  * `UNIQUE (conversation_id, seq)`.
  */
-export async function addMessage(tx: Tx, clock: Clock, tenantId: string, conversationId: string, role: MessageRow['role'], content: unknown): Promise<void> {
+export async function addMessage(tx: Tx, clock: Clock, tenantId: string, conversationId: string, role: MessageRow['role'], content: unknown, model: string | null = null): Promise<void> {
   await tx.query(`SELECT 1 FROM assistant_conversations WHERE id = $1 FOR UPDATE`, [conversationId]);
-  await tx.query(`INSERT INTO assistant_messages (tenant_id, conversation_id, seq, role, content, created_at) VALUES ($1,$2,${nextSeq},$3::assistant_message_role,$4::jsonb,$5)`,
-    [tenantId, conversationId, role, JSON.stringify(content), clock.now()]);
+  await tx.query(`INSERT INTO assistant_messages (tenant_id, conversation_id, seq, role, content, created_at, model) VALUES ($1,$2,${nextSeq},$3::assistant_message_role,$4::jsonb,$5,$6)`,
+    [tenantId, conversationId, role, JSON.stringify(content), clock.now(), model]);
 }
 
 export async function addEvent(tx: Tx, clock: Clock, tenantId: string, turnId: string, e: { kind: 'effect' | 'card' | 'error'; effect?: string; refId?: string | null; cardKind?: string; code?: AssistantErrorCode }): Promise<void> {
@@ -162,8 +165,13 @@ async function runTurnUnsafe(deps: LoopDeps, ids: TurnIds): Promise<AssistantErr
       if (clock.now().getTime() >= turn.deadline_at.getTime()) return await finish('deadline');
       const alive = await A(async (tx) => (await tx.query(`UPDATE assistant_turns SET heartbeat_at = $2 WHERE id = $1 AND status = 'running'`, [turnId, clock.now()])).rowCount);
       if (!alive) return 'internal';                                            // reaped under us
-      const rows = await A(async (tx) => (await tx.query<MessageRow>(`SELECT seq, role::text AS role, content FROM assistant_messages WHERE conversation_id = $1 ORDER BY seq`, [conversationId])).rows);
-      const params = gateway.build({ tenantId, userId: turn.user_id, keyId: turn.key_id, input: rebuildInput(rows), tools: ASSISTANT_TOOLS as never });
+      const { rows, modelClass } = await A(async (tx) => ({
+        rows: (await tx.query<MessageRow>(`SELECT seq, role::text AS role, content, model FROM assistant_messages WHERE conversation_id = $1 ORDER BY seq`, [conversationId])).rows,
+        // The sticky class (doc 20 section 15.3): persisted, so a later turn, a restart or another process reads the same answer.
+        modelClass: ((await tx.query<{ c: string }>(`SELECT routed_class AS c FROM assistant_conversations WHERE id = $1`, [conversationId])).rows[0]?.c === 'draft' ? 'draft' : 'setup') as ModelClass,
+      }));
+      const callModel = gateway.routes[modelClass].model;
+      const params = gateway.build({ tenantId, userId: turn.user_id, keyId: turn.key_id, input: rebuildInput(rows, callModel), tools: ASSISTANT_TOOLS as never, modelClass });
 
       let res;
       try {
@@ -191,6 +199,19 @@ async function runTurnUnsafe(deps: LoopDeps, ids: TurnIds): Promise<AssistantErr
       // its tool calls run (it was billed, and `record` already wrote that).
       if (res.status === 'failed') return await finish('provider_unavailable');
       if (res.status === 'incomplete' || res.output.some(hasRefusal)) return await finish('refused');
+      // The router (doc 20 section 15.3): a `setup` response that calls a drafting tool is DISCARDED, nothing of it stored and no tool run
+      // (its cost is already in the ledger: `record` ran inside the gateway), and the conversation moves to `draft` for good. The next
+      // iteration re-sends the same history to the draft model. The move is written under the same guard as every history write.
+      if (routeResponse({ current: modelClass, routed: gateway.routed, output: res.output }) === 'reroute_to_draft') {
+        const moved = await A(async (tx) => {
+          const g = await guard(tx); if (g !== 'ok') return g;
+          await tx.query(`UPDATE assistant_conversations SET routed_class = 'draft' WHERE id = $1`, [conversationId]);
+          return g;
+        });
+        if (moved !== 'ok') return await stopped(moved);
+        deps.log?.({ event: 'assistant.routed_to_draft' });
+        continue;
+      }
       // RT91-02: a reasoning item that cannot be replayed would make the provider refuse every later request. Nothing of this response is
       // stored; the audit row is the alert (doc 20 section 6.6 step 7), and the conversation stays usable.
       if (res.output.some(isUnreplayableReasoning)) {
@@ -200,13 +221,30 @@ async function runTurnUnsafe(deps: LoopDeps, ids: TurnIds): Promise<AssistantErr
       }
       const issued = issuedIds(params.input);
       const stored = res.output.map((item) => scrubItem(item, issued));
+      // The live reply guard (doc 20 section 15.5): a reply that claims an owner-only action, shows an id the server never issued, uses
+      // markdown or quotes the instructions is replaced by one fixed line; the model's words are not stored. Judged on the model's RAW text
+      // (the scrub only removes contact details). Tool calls in the same response are untouched: they pass their own allow-list.
+      const blocked = new Set<string>(); let replaced = false;
+      const toWrite = stored.flatMap((item, i) => {
+        const why = guardReply(messageText(res.output[i]!), issued);
+        if (why.length === 0) return [item];
+        why.forEach((w) => blocked.add(w));
+        if (replaced) return [];
+        replaced = true;
+        return [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: REPLY_GUARD_REPLY }] }];
+      });
+      if (blocked.size > 0) {
+        const reasons = [...blocked].sort().join(',');
+        deps.log?.({ event: 'assistant.reply_guard_blocked', reasons });
+        await A((tx) => auditAssistant(tx, clock.now(), { tenantId, action: 'assistant.reply_guard_blocked', decision: 'denied', subjectType: 'assistant_turn', subjectId: turnId, detail: { reasons } }));
+      }
       // The call ids come from the STORED copy: a call_id that was not identifier-shaped is rewritten by the scrub, and the tool_result
       // we write must carry the same id as the call we stored, or the pair would not match when the history is replayed.
       const calls = res.output.flatMap((o, i) => (o['type'] === 'function_call'
         ? [{ ...(o as { name: string; arguments: string }), call_id: (stored[i] as { call_id: string }).call_id }] : []));
       const wrote = await A(async (tx) => {
         const g = await guard(tx); if (g !== 'ok') return g;
-        for (const item of stored) await addMessage(tx, clock, tenantId, conversationId, 'assistant', { item, turn_id: turnId });
+        for (const item of toWrite) await addMessage(tx, clock, tenantId, conversationId, 'assistant', { item, turn_id: turnId }, params.model);
         return g;
       });
       if (wrote !== 'ok') return await stopped(wrote);

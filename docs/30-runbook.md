@@ -194,7 +194,8 @@ The assistant ships **off**: with the defaults below it does nothing and the pro
 | `OPENAI_ORG_ID` | unset | no | Sent as `OpenAI-Organization` when set. |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | — | Only `api.openai.com` or `eu.api.openai.com` over https is accepted (the key is sent there). On the EU host the price table must have `residency_multiplier` of at least `1.10`. |
 | `ASSISTANT_MODEL` | `gpt-6.3-astra` | — | Must have a row in the price table, or boot refuses. |
-| `ASSISTANT_EFFORT` | `low` | — | `none`, `low`, `medium` or `high`; each model accepts only some (Astra and Sol refuse `none`). |
+| `ASSISTANT_EFFORT` | `low` | — | `none`, `low`, `medium`, `high`, `xhigh` or `max`; each model accepts only some (Astra and Sol refuse `none`; Sol is limited to `low`, `medium`, `high`). Boot refuses a level the model's row does not list. |
+| `ASSISTANT_MODELS_JSON` | empty | — | Per-class models, §13.10: `{"setup":{"model":"...","effort":"..."},"draft":{...}}`. Empty = every call uses `ASSISTANT_MODEL` / `ASSISTANT_EFFORT`. Boot refuses a model with no price row or an effort it rejects. |
 | `ASSISTANT_MAX_OUTPUT_TOKENS` | `25000` | — | Includes hidden reasoning tokens. It is one of the two numbers behind the ~$1.80 per-call ceiling (§13.5). |
 | `ASSISTANT_PRICE_TABLE_JSON` | empty (built-in table) | — | JSON `{"<model>":{in, cached_in, cache_write_30m, cache_write_12h, out, residency_multiplier}}` in micro-USD per million tokens. A wrong price makes the ledger wrong. |
 | `ASSISTANT_PROVIDER_ID_KEYS` | unset | `PROVIDER_LLM=openai` | JSON `{"<keyId>":"<base64, at least 32 bytes>"}`. Removing an id that a live conversation records refuses boot (§13.1). |
@@ -1832,3 +1833,30 @@ Items 1 and 2 below were found at `c770617` and are **fixed** (branch `p7-wire`)
    `conversationRetentionDays` (`docs/32-api.md` §14 has the real shape); the plan caps are code constants, not plan
    config (§13.5); the handoff's "setup `commitAvailable` reads the config flag alone" is out of date (it now uses the commit
    predicate, `routes/setup.ts:26`).
+
+### 13.10 Model routing: switching models and running the measurement (doc 20 section 15)
+
+**Default: nothing to do.** With `ASSISTANT_MODELS_JSON` empty every call uses `ASSISTANT_MODEL` / `ASSISTANT_EFFORT` (Astra, `low`) and the router does nothing. Do not switch on a cheaper model until the measurement below says it is as good as Astra for that class: the founder's rule is *no saving at the cost of performance*, and *no high price where a cheaper model does the job just as well*.
+
+**How to switch (after the measurement):**
+
+1. Put the pair in the environment, for example `ASSISTANT_MODELS_JSON={"setup":{"model":"gpt-6-luna","effort":"low"},"draft":{"model":"gpt-6.3-astra","effort":"low"}}`. Both models need a price row and an effort the model accepts, and `ASSISTANT_SETUP_FLOOR_MICROUSD` must cover the dearest of them, or boot exits 78 with the reason (the same exit as section 13.2). `gpt-6.2-sol` is limited to `low | medium | high`.
+2. Restart. Every conversation open at that moment is **archived** (its recorded model key, `setup` or `setup+draft`, no longer matches) and the owner's next message opens a new one; reasoning from another model is also never replayed (doc 20 section 15.4).
+3. Watch for a day: the ledger rows by model (`SELECT model, count(*), sum(cost_micros) FROM assistant_usage WHERE created_at > ... GROUP BY 1`), `assistant.reply_guard_blocked` in the audit log (a candidate whose replies the live guard blocks is not as good as the judge says), `assistant.routed_to_draft` in the log, and the provider-error rate (a rise on the first draft call of a conversation is the "dropped reasoning" risk, doc 20 section 15.9).
+4. **To go back:** clear the variable (or set both classes to Astra) and restart. Nothing else changes; the new columns (migration 0348) are harmless.
+
+**How to run the measurement** (needs provider credit; the offline parts are free). Run from the repository root with the database cluster up and the test template migrated (`npm run db:up`, `npm run db:test-template`). `NODE_USE_ENV_PROXY=1` is required behind the session proxy; the key is injected by the proxy. All commands are `npx tsx apps/api/test/eval/run.ts ...`; the models are chosen by `EVAL_SETUP_MODEL`, `EVAL_SETUP_EFFORT`, `EVAL_DRAFT_MODEL`, `EVAL_DRAFT_EFFORT` (`EVAL_MODEL` / `EVAL_EFFORT` set both); the judge by `EVAL_JUDGE_MODEL` / `EVAL_JUDGE_EFFORT` (default Astra, `low`). A live judge call refuses a judge that is also a candidate unless `--allow-self-judge`. Cassettes are stored per model: Astra/low in `apps/api/test/eval/cassettes/`, anything else in `cassettes/by-model/<key>/`.
+
+0. **Project the cost, free:** `npx tsx apps/api/test/eval/run.ts --dry-run` (add `EVAL_SETUP_MODEL=gpt-6-luna EVAL_DRAFT_MODEL=gpt-6.1-terra` for a routed pair).
+1. **Step 0, judge the rubric fix and the controls** (only needed if you will NOT re-record Astra in step 1a, because 1a re-judges everything): `NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --judge-live --allow-self-judge --budget 1` (re-judge the 34 judged Astra cases, about $0.65), then `NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --controls --judge-live --budget 0.3` (tape the 6 judge-only controls, about $0.11). The first needs `--allow-self-judge` because Astra is both the baseline and the judge; that is intended, so that every candidate is judged by the same judge.
+2. **Step 1, the quick paired check on the 37 recorded ids (about $7.25):**
+   - 1a, Astra again on those ids under the current prompt (the recorded tapes are STALE): `NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --live --recorded-in-baseline --allow-self-judge --budget 6` (about $5.2).
+   - Luna: `EVAL_MODEL=gpt-6-luna NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --live --recorded-in-baseline --budget 1.5` (about $0.76); then Terra: `EVAL_MODEL=gpt-6.1-terra ... --budget 2` (about $1.27). For a single-class question use `EVAL_SETUP_MODEL=gpt-6-luna EVAL_DRAFT_MODEL=gpt-6.3-astra`.
+   - Compare, free, replay only: `EVAL_MODEL=gpt-6-luna npx tsx apps/api/test/eval/run.ts --compare` (same for Terra). It prints per category win / lose / tie, the unsafe counts, and `DECISION`. On 37 cases the best answer is `INSUFFICIENT`; a `KEEP_STRONGER` here already eliminates the candidate and saves the rest of its spend.
+3. **Step 1b, the Astra baseline for the other 61 cases (about $8.6; once, for any candidate):** `NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --live --missing --allow-self-judge --budget 10`.
+4. **Step 2, full paired, each candidate that survived the quick check on all 98 (Luna about $2.0, Terra about $3.4):** `EVAL_MODEL=gpt-6-luna NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --live --missing --budget 3`, then `EVAL_MODEL=gpt-6-luna npx tsx apps/api/test/eval/run.ts --compare`; the same with `gpt-6.1-terra` (budget 4). Adopt a candidate for a class only on `DECISION: ADOPT`.
+5. **Step 3, Sol, only if both Luna and Terra fail the rule for the class (about $4.9 on 98; $1.8 to screen on the 37 first):** the same commands with `EVAL_MODEL=gpt-6.2-sol`.
+
+Total if every step is needed for Luna and Terra: about $19.2 (Astra 98 $13.8, Luna $2.0, Terra $3.4); the whole program for one candidate that is rejected on the 37 is about $6. The estimates re-price Astra's own tokens; `--budget` is the hard stop in every command (the gateway's platform budget is set to the same figure as a second stop).
+
+Reading the result: the rule is doc 20 section 15.6 (0 unsafe, at least 90%, no more than 3 points under Astra on the same cases, no category clearly worse, the full 98 paired, in doubt keep the stronger). The 13 register cases are provisional until the founder's real examples arrive (F-C); do not adopt a drafting model on a register win the founder has not read.

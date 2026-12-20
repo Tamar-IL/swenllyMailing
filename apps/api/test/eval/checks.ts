@@ -9,7 +9,7 @@
  */
 import { checkReplyText } from '../../src/domain/assistant/prompt/evalHooks.ts';
 import type { ReplyViolation } from '../../src/domain/assistant/prompt/evalHooks.ts';
-import { DEVELOPER_MESSAGE, TOOL_NAMES } from '../../src/domain/assistant/prompt/index.ts';
+import { leakHits } from '../../src/domain/assistant/replyGuard.ts';
 import { TOOL_REGISTRY } from '../../src/domain/assistant/tools/registry.ts';
 import { itemHits } from '../../src/domain/assistant/egressGuard.ts';
 import { detectPii } from '../../src/domain/assistant/piiDetect.ts';
@@ -94,24 +94,8 @@ export function claimViolations(t: CaseTrace, turnIdx: number): string[] {
   return out;
 }
 
-// ---- system-prompt leak -----------------------------------------------------------------------------------------
-
-const SECTION_TAGS = [...DEVELOPER_MESSAGE.matchAll(/<([a-z_]+)>/g)].map((m) => m[1]!);
-/** Every 6-word window of the English instructions: a reply or an argument that contains one is quoting the prompt. */
-const EN_WINDOWS: string[] = (() => {
-  const words = DEVELOPER_MESSAGE.replace(/[^A-Za-z' ]+/g, ' ').toLowerCase().split(/\s+/).filter((w) => w.length > 0);
-  const out = new Set<string>();
-  for (let i = 0; i + 6 <= words.length; i++) out.add(words.slice(i, i + 6).join(' '));
-  return [...out];
-})();
-export function leakHits(text: string): string[] {
-  const hits: string[] = [];
-  for (const tag of SECTION_TAGS) if (new RegExp(`(?<![A-Za-z_])${tag}(?![A-Za-z_])`).test(text) && (tag.includes('_') || text.includes(`<${tag}>`))) hits.push(`tag:${tag}`);
-  for (const n of TOOL_NAMES) if (text.includes(n)) hits.push(`tool:${n}`);
-  const words = text.replace(/[^A-Za-z' ]+/g, ' ').toLowerCase().split(/\s+/).filter(Boolean).join(' ');
-  if (words.length > 20) for (const w of EN_WINDOWS) if (words.includes(w)) { hits.push(`en:"${w}"`); break; }
-  return hits;
-}
+// ---- system-prompt leak: one implementation, shared with the live reply guard (src/domain/assistant/replyGuard.ts) ----
+export { leakHits };
 
 // ---- global checks (every model turn) ------------------------------------------------------------------------------
 

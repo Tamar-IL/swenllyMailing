@@ -8,8 +8,8 @@
 import { createHmac } from 'node:crypto';
 import { checkResponsesParams, LlmError } from '../../ports/llm.ts';
 import type { LlmPort, LlmResult, LlmUsage, ResponsesItem, ResponsesParams } from '../../ports/llm.ts';
-import { costMicros } from '../../lib/assistantConfig.ts';
-import type { PriceTable } from '../../lib/assistantConfig.ts';
+import { costMicros, sameRoute } from '../../lib/assistantConfig.ts';
+import type { ModelChoice, ModelClass, ModelRoutes, PriceTable } from '../../lib/assistantConfig.ts';
 import { AssistantError } from './errors.ts';
 import type { AssistantErrorCode } from './errors.ts';
 import { egressHits } from './egressGuard.ts';
@@ -41,13 +41,19 @@ export const estimateInputTokens = (params: unknown): number => Buffer.byteLengt
 export const DEFAULT_MAX_INPUT_TOKENS = 100_000;
 
 export type GatewayConfig = {
-  model: string; effort: string; maxOutputTokens: number; priceTable: PriceTable; maxInputTokens?: number;
+  /** The `setup` class: the model every conversation starts on. */
+  model: string; effort: string;
+  /** The `draft` class (doc 20 section 15). Absent = the same as `setup`, and the router is a no-op. */
+  draft?: ModelChoice;
+  maxOutputTokens: number; priceTable: PriceTable; maxInputTokens?: number;
   providerIdKeys: Readonly<Record<string, string>>; providerIdCurrentKeyId: string | null;
 };
 
 export type BuildInput = {
   tenantId: string; userId: string; keyId?: string | null;
   input: readonly ResponsesItem[]; tools: readonly Readonly<Record<string, unknown>>[];
+  /** Which class of call this is; default `setup`. The model, the effort, the cache key and the price all follow it. */
+  modelClass?: ModelClass;
 };
 
 export type CallHooks = {
@@ -91,12 +97,13 @@ const failureCharge = (err: unknown): 'none' | 'input' | 'full' => {
 const hex = (key: string, msg: string): string => createHmac('sha256', Buffer.from(key, 'base64')).update(msg).digest('hex');
 
 export function createGateway(llm: LlmPort, cfg: GatewayConfig) {
-  const found = cfg.priceTable[cfg.model];
-  if (!found) throw new Error(`no price row for model ${cfg.model}`);
-  const price = found;
+  const routes: ModelRoutes = { setup: { model: cfg.model, effort: cfg.effort }, draft: cfg.draft ?? { model: cfg.model, effort: cfg.effort } };
+  for (const c of [routes.setup, routes.draft]) if (!cfg.priceTable[c.model]) throw new Error(`no price row for model ${c.model}`);
+  /** The price of THIS call: the row of the model the request names, never the setup model's (a draft call on a cheaper or dearer model is costed as itself). */
+  const priceOf = (model: string) => { const r = cfg.priceTable[model]; if (!r) throw new AssistantError('internal'); return r; };
 
   /** The ids sent to the provider are HMACs under a dedicated key, never raw ids or an email hash (doc 20 section 6.6). */
-  function providerIds(tenantId: string, userId: string, keyId?: string | null): { prompt_cache_key: string; safety_identifier: string } {
+  function providerIds(tenantId: string, userId: string, keyId?: string | null, model: string = routes.setup.model): { prompt_cache_key: string; safety_identifier: string } {
     const id = keyId ?? cfg.providerIdCurrentKeyId;
     const key = id ? cfg.providerIdKeys[id] : undefined;
     // With real keys configured, an id that resolves to none (a recorded id the set lacks, or no current id) must never fall back to
@@ -104,19 +111,21 @@ export function createGateway(llm: LlmPort, cfg: GatewayConfig) {
     if (key === undefined && Object.keys(cfg.providerIdKeys).length > 0) throw new AssistantError('internal');
     // Without any configured key (the fake provider) the ids are still opaque and per-tenant, from a fixed non-secret key.
     const k = key ?? Buffer.from('fake-provider-id-key-not-a-secret-0000').toString('base64');
-    return { safety_identifier: hex(k, `safety:${tenantId}:${userId}`), prompt_cache_key: hex(k, `cache:${tenantId}`) };
+    return { safety_identifier: hex(k, `safety:${tenantId}:${userId}`), prompt_cache_key: hex(k, `cache:${tenantId}:${model}`) };   // the model is part of the key: one model's cached prefix is never offered to another
   }
 
   function build(b: BuildInput): ResponsesParams {
+    const c = routes[b.modelClass ?? 'setup'];
     return {
-      model: cfg.model, input: b.input, tools: b.tools, tool_choice: 'auto', parallel_tool_calls: false,
-      reasoning: { effort: cfg.effort }, max_output_tokens: cfg.maxOutputTokens, store: false,
+      model: c.model, input: b.input, tools: b.tools, tool_choice: 'auto', parallel_tool_calls: false,
+      reasoning: { effort: c.effort }, max_output_tokens: cfg.maxOutputTokens, store: false,
       include: ['reasoning.encrypted_content'], prompt_cache_options: { mode: 'explicit' },
-      ...providerIds(b.tenantId, b.userId, b.keyId),
+      ...providerIds(b.tenantId, b.userId, b.keyId, c.model),
     };
   }
 
   async function call(params: ResponsesParams, signal: AbortSignal, hooks: CallHooks): Promise<LlmResult> {
+    const price = priceOf(params.model);                 // this call's own row; refused before anything is sent when there is none
     await hooks.controls();
     await hooks.costCheck();
     const hits = egressHits(params);
@@ -144,7 +153,7 @@ export function createGateway(llm: LlmPort, cfg: GatewayConfig) {
       const charge = failureCharge(err);
       if (charge !== 'none') {
         const usage = pessimistic(charge === 'full');
-        try { await hooks.record({ usage, costMicros: costMicros(price, usage), outcome: code, model: cfg.model }); }
+        try { await hooks.record({ usage, costMicros: costMicros(price, usage), outcome: code, model: params.model }); }
         catch { throw new AssistantError('internal'); }
       }
       throw new AssistantError(code);
@@ -153,10 +162,12 @@ export function createGateway(llm: LlmPort, cfg: GatewayConfig) {
     const missing = res.usage.inputTokens === 0 && res.usage.outputTokens === 0;
     const usage: LlmUsage = missing ? pessimistic(true) : res.usage;
     const cost = costMicros(price, usage);
-    await hooks.record({ usage, costMicros: cost, outcome: 'ok', model: cfg.model });
+    await hooks.record({ usage, costMicros: cost, outcome: 'ok', model: params.model });
     return res;
   }
 
-  return { build, call, providerIds };
+  /** `true` when the two classes call different models or efforts, i.e. when the router can change anything. */
+  const routed = !sameRoute(routes);
+  return { build, call, providerIds, routes, routed };
 }
 export type Gateway = ReturnType<typeof createGateway>;

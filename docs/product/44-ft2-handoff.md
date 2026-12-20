@@ -2,6 +2,19 @@
 
 **Branch:** `claude/affectionate-wright-rnfmop` (continues `claude/nifty-bardeen-98hkdt` from `51cf05d`). Push only to the branch your session names. Never open a PR unless the founder asks.
 
+## Phase 6–7 close-out (2026-12-20): critic PASS-with-founder-items
+- **Critic chain:** 93 FAIL → 95 FAIL (N-2: an excerpted draft edit dropped the tail) → 96 FAIL (N-3: the guard measured the stored, not the tokenised, body) → **97 PASS-with-founder-items** for Phase 6 and the Phase 7 docs. 97's S-1 and m-1 are fixed after it (e536c28).
+- **Since the Phase 6 section below:**
+  - Long bodies: one shared `isCutBody` plus `draftView`/`templateView` (`tools/registry.ts`) decide what the model saw; every write guard uses the same view, so field order can't diverge. Tests in `assistant-long-body-n2.test.ts`, each mutation-checked.
+  - Production wiring (found by the Phase 7 writer): `main.ts` never passed the assistant DB URL, and the loop logger was never wired. Fixed: `db/fromConfig.ts` `dbConfigFromConfig`, the runtime requires a logger, test `FT2.assistant-log-wired`.
+  - S-1: when the assistant is enabled, the boot preflight opens the `swenlly_assistant` login (pending 503 on rejection, `boot.assistant_login_unreachable`; exit 78 if the pool is missing). `/healthz` does not check it while running, on purpose: an optional feature must not take sending offline. `boot-check.sh` phase 3 boots the real `main.ts` with the assistant on. Tests can only reject the login with a role that doesn't exist (SQLSTATE 28000, because local `pg_hba` is trust); a wrong password (28P01) is covered only because both codes are in the same set.
+  - The setup screen's `commitAvailable` uses the commit predicate with 1 row.
+  - The tool descriptions gained a `body_truncated` clause; `PROMPT_VERSION` stays `ft2-4` (bump it at the next eval re-record, critic 97 n-3).
+  - The detector is unchanged; report 94 now has two applicable patches (`94-option-A.patch`, `94-option-B.patch`) plus "keep strict".
+- **Phase 7 docs:** `docs/30-runbook.md` §13 (FT-2 assistant: provider-id key removal, boot credentials per role, OpenAI key and go-live check, kill switches, caps and ledger, prompt version, alerts, F7 query), `docs/32-api.md` §14–15, `docs/31-decisions-log.md` section M. Every SQL step is marked to run once on staging first.
+- **Full `scripts/ci-local.sh` at the merge of e536c28:** unit 1525 pass + 39 todo, db 443, ac 975, web 622, typecheck and web build clean, boot check (3 phases) passed, restore drill passed, no leaked databases.
+- **Before `ASSISTANT_ENABLED=true` anywhere:** the eval (B-1) or a written AI-7 waiver; the runbook §13.3 go-live check; the F-C copy (now also a capacity line for the expired-list screen, and wording for a half-typed e-mail address).
+
 ## Phase 6 (2026-12-20): gates run; critic fix round merged; critic recheck next
 - **Gates:** QA `88`, code review `89`, eval `90`, AI red team `91`, trust and safety `92`, critic `93` (FAIL as a gate: B-1, M-1..M-5, m-1..m-7), detector scope `94`.
 - **Critic fix round (all merged):**

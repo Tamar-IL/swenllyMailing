@@ -276,3 +276,70 @@ request for tenant B's resource ID, made with tenant A's session, is a `404` bec
 invisible to `withTenant(A, ...)`, not because a comparison rejected it. `test/acceptance/AC-D2.tenant-isolation.test.ts`
 drives this mechanically over the full route manifest — a new route with a `resourceParam` and no
 corresponding tenant-B fixture in that test's resource-id map fails the build.
+
+---
+
+## 14. FT-2 assistant (chat)
+
+Source: `apps/api/src/http/routes/assistant.ts`. Written against commit `c770617`. The chat is **polling, not streaming**: the
+client posts a message, gets a `turnId`, and polls the turn about once a second (doc 20 §6.9).
+
+**Who may call these.** A signed-in **owner** (a `member` role gets `403 owner_only` on the routes marked "owner"). Each route has a
+*capability*: `read`, `prepare` (the assistant itself may prepare things) or `owner_commit` (only the human owner; the assistant
+principal is refused). Nothing here sends mail or commits a list: the assistant only prepares, and the owner commits through the
+usual review screens.
+
+| Method | Path | Request | Response | Notes |
+|---|---|---|---|---|
+| `POST` | `/api/assistant/messages` | `{ text: string }`. Body limit **16 KiB** (`assistant.ts:25`). | `{ turnId, diverted }`. `diverted: true` means the server's gate found an address, phone or ID number and answered with a fixed sentence **without calling the model**; the turn is already `completed`. | Owner. Capability `prepare`. The loop runs after the reply is sent. **Errors:** `400 bad_request` (`text` missing or not a string); `400 message_too_long` (empty after trimming, or more than `messageMaxChars` characters, default 2,000; checked before anything is stored; the domain name for this is `context_too_long`); `403 owner_only`; `403 owner_off` (the owner switched the assistant off); `409 turn_in_progress` with `{ turnId }` (a turn is already running for this owner, so a second tab can poll that one); `429 rate_limited` with `{ retryAfterSeconds }` and the standard `Retry-After` header (the owner already made `ASSISTANT_TURNS_PER_HOUR` turns in the last hour, default 30; `retryAfterSeconds` is when the oldest one ages out); `503 disabled` (a kill switch is off, or the assistant is not configured). |
+| `GET` | `/api/assistant/turns/:id` | query `after` (an event `seq`, default `0`) | `{ id, status, code, reply, events }` | Owner. Resource `assistant_turn`. `status` is `running`, `completed`, `failed` or `cancelled`. `code` is null, or the closed outcome code (below). `reply` is the assistant's text once the turn is no longer `running`, else null. `events` is the list after `after`: `{ seq, kind: 'effect'\|'card'\|'error', effect, refId, cardKind, code }`. A non-uuid id, an unknown turn, or another owner's turn is `404`. **Each poll also runs the watchdog** that fails a turn whose worker died. |
+| `POST` | `/api/assistant/turns/:id/cancel` | `{}` | `{ cancelRequested: boolean }` | Owner. Capability `prepare`. Stops a running turn at its next step. `404` as above. |
+| `GET` | `/api/assistant/conversation` | — | `{ messages, runningTurnId }` | What the panel shows after a reload. `messages` rows: `{ seq, role: 'owner', text }`, or for a diverted message `{ seq, role: 'owner', text: '', diverted: true, removedLines }` (the text is **never** kept); `{ seq, role: 'assistant', text }`; `{ seq, role: 'card', kind, id }`; `{ seq, role: 'notice', effects }`. `runningTurnId` lets the client resume polling. An archived conversation reads back as `{ messages: [], runningTurnId: null }`. |
+| `DELETE` | `/api/assistant/conversation` | — | `{ cleared: true }` | Owner. Capability `owner_commit`. Deletes **every** conversation of this owner now, archived ones included. `409 turn_in_progress` (with `turnId`) while a turn is running. The usage ledger and the hourly count are kept. Audit `assistant.conversation_cleared`. |
+| `GET` | `/api/assistant/config` | — | `{ available, ownerEnabled, providerRetention, messageMaxChars }` | Any signed-in user. `available` is false when `ASSISTANT_ENABLED` is off, the platform flag is off, or this tenant is disabled by the operator. `ownerEnabled` is false when the owner switched it off. `messageMaxChars` is the longest message the `POST` accepts (what the composer counts against); null if the runtime is absent. **`providerRetention` is an object `{ provider: 'fake'\|'openai', zdr: boolean, region: 'us'\|'eu' }`, or null** (`runtime.ts:14`, `assistant.ts:140`). Doc 20 §6.8 describes a string and a `conversationRetentionDays` field; the code returns neither. The web client does not read the field today. |
+| `PATCH` | `/api/settings/assistant` | `{ enabled: boolean }` | `{ ownerEnabled }` | Owner. Capability `owner_commit`. The owner's own off-switch. Audit `assistant.owner_switch_set`. `400 bad_request` if `enabled` is not a boolean. |
+
+**Terminal codes** (the `code` of a `failed` turn, and of an `error` event). The closed list is
+`apps/api/src/domain/assistant/errors.ts:3-7`: `provider_unavailable`, `rate_limited`, `overloaded`, `timeout`, `deadline`,
+`cancelled`, `refused`, `context_too_long`, `egress_blocked`, `cost_cap_upgrade`, `cost_cap_top_plan`, `cost_cap_platform`,
+`disabled`, `owner_off`, `result_rejected`, `internal`. The screen groups them (`apps/web/src/lib/assistantLog.ts:124-144`):
+`egress_blocked` and `context_too_long` mean the server archived the conversation and wrote a fixed notice into it (the
+client keeps the visible log, shows the notice, and the next message starts a new conversation); the three `cost_cap_*`
+show the upgrade, top-plan or "rests until tomorrow" note; `disabled` and `owner_off` show the "assistant is off" state;
+`provider_unavailable` feeds the "assistant is resting" note; the rest show a generic error with a retry.
+
+**HTTP error shape** is the uniform one (§1): `{ "error": "<code>", "message": "<text>", ...detail }`. Here the HTTP `error` for
+two domain codes is renamed: `overloaded` becomes `turn_in_progress` and `context_too_long` becomes `message_too_long`
+(`assistant.ts:27`); the `message` field still carries the domain code. Status map: `rate_limited` 429, `overloaded` 409,
+`context_too_long` 400, `disabled` 503, `owner_off` 403, any other assistant code 500 (`assistant.ts:23`).
+
+---
+
+## 15. FT-2 setup state
+
+Source: `apps/api/src/http/routes/setup.ts`. All owner-only (`403 owner_only` for a member). Progress itself is **derived** from
+the owner's real records (saved lists, groups, templates, confirmed test sends); these routes write only the owner's choices.
+
+| Method | Path | Request | Response | Notes |
+|---|---|---|---|---|
+| `GET` | `/api/setup` | — | `{ setup: SetupState }` | Capability `read`. Side effect: the first call writes the set-once F7 record in `setup_milestones` (`docs/30-runbook.md` §13.8). |
+| `PATCH` | `/api/setup/mode` | `{ mode: 'assistant' \| 'manual' }` | `{ setup: SetupState }` | Capability `owner_commit`. Stores the owner's choice of how to set up. Idempotent. Anything else is `400 bad_request`. |
+| `POST` | `/api/setup/:step/skip` | — | `{ setup }` | `:step` is one of `recipients`, `groups`, `template`, `test_email` (four literal routes; any other step is `404`). Idempotent. |
+| `POST` | `/api/setup/:step/unskip` | — | `{ setup }` | Takes a skip back. Idempotent. |
+
+`SetupState` (`domain/setup/state.ts:93-107`): `steps` (one per step: `step`, `status` one of `done`, `in_progress`,
+`skipped`, `expired`, `not_started`, plus counts and ids the screen needs), `total`, `completedCount` (done or skipped),
+`complete`, `nextStep` (null when complete), and three fields set by the route on every answer:
+
+- `mode`: the **effective** mode the screen opens in. It is `manual` whenever the assistant is not effectively on (any of the four
+  switches in `docs/30-runbook.md` §13.4), whatever the owner stored.
+- `lastMode`: what the owner last chose (`assistant`, `manual`, or null). Kept while the assistant is off, so it applies again
+  when the assistant is back.
+- `commitAvailable`: whether an import could be committed **right now**. It is computed with the same check the commit route
+  runs, with zero new people (`commitStatusOf(refusalFor(readCapacityGate(...), 0)) === 'available'`, `setup.ts:26`). It is
+  false when `IMPORT_COMMIT_ENABLED` is off, when a trial list is held for operator review, when the account is suspended, or
+  when the plan's recipient ceiling is already exceeded. The screen uses it to word an expired list honestly.
+
+**Not yet documented here.** The other FT-2 routes (imports `/api/imports/**` and `/api/subscribers/manual*`, groups
+`/api/groups/**`, templates `/api/templates/**`, test sends `/api/test-sends/**`) are in `apps/api/src/http/routes/{imports,groups,templates,testSends}.ts`
+and the route manifest, and are not written up in this file yet. The code is the contract until they are.

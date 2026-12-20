@@ -90,7 +90,7 @@ export const ASSISTANT_TOOLS: readonly FunctionToolDefinition[] = [
     'to see people the owner uses the subscribers screen (show_card handoff_subscribers).'),
 
   tool('get_import_status',
-    'READ. Status of one import the owner started: file_valid, processing_status, recipients_extracted, invalid_count, duplicate_count, ' +
+    'READ. Status of one import the owner started: processing_status, recipients_extracted, invalid_count, duplicate_count, ' +
     'already_on_list_count, not_invitable_count, role_count, commit_available, and an error_code if processing failed. Counts and codes only. ' +
     'Use after the owner uploaded a file, to explain the numbers in plain Hebrew. You never see file names or rows. ' +
     'If commit_available is false, do not promise that invitations will be sent.',

@@ -24,7 +24,8 @@ export function createAssistantRuntime(o: { config: Config; db: Db; clock: Clock
     loop: { db: o.db, clock: o.clock, gateway,
       cfg: { enabled: a.enabled, platformDailyBudgetMicros: a.platformDailyBudgetMicros, maxLlmCalls: 8, cancelPollMs: 1000 },
       env: { clock: o.clock, platformMailDomain: o.config.platformMailDomain, linkAllowlist: o.config.broadcast.linkAllowlist,
-        attachmentMaxBytes: o.config.limits.attachmentMaxBytes, reservedGroupWords: o.config.imports.groupReservedWords } },
+        attachmentMaxBytes: o.config.limits.attachmentMaxBytes, reservedGroupWords: o.config.imports.groupReservedWords,
+        commitAvailable: o.config.imports.commitEnabled } },
     providerRetention: { provider: o.llm.provider, zdr: a.providerZdr, region: a.openai.baseUrl.includes('eu.') ? 'eu' : 'us' },
   };
 }

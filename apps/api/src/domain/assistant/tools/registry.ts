@@ -36,6 +36,8 @@ export const WRITE_COLUMNS = Object.freeze({
 
 export type ToolEnv = {
   clock: Clock; platformMailDomain: string; linkAllowlist: readonly string[]; attachmentMaxBytes: number; reservedGroupWords: readonly string[];
+  /** `IMPORT_COMMIT_ENABLED`. Absent means false: `get_import_status.commit_available` fails closed (RT91-08). */
+  commitAvailable?: boolean;
 };
 export type ToolCtx = { tx: Tx; tenantId: string; env: ToolEnv };
 export type Effect = 'draft_created' | 'draft_updated' | 'template_created' | 'template_updated' | 'group_created' | 'test_queued';
@@ -51,6 +53,9 @@ const nullable = <T extends z.ZodTypeAny>(t: T) => t.nullable();
 const ERR = ['not_found', 'draft_changed', 'draft_not_editable', 'conflict_duplicate', 'reserved_group_name', 'name_required', 'name_invalid',
   'name_too_long', 'too_many_groups', 'rate_limited', 'lint_blocked', 'placeholder_changed', 'contact_detail_in_text', 'invalid_args',
   'template_has_file_block', 'template_has_optout', 'template_has_label', 'template_has_sender_identity', 'subject_required', 'body_required', 'too_long'] as const;
+/** Every error code a tool can hand the model: the tools' own `ERR` plus the three the runner/loop adds (`runToolWith`, loop.ts, history.ts). The prompt must name exactly these (RT91-08 arch test). */
+export const TOOL_ERR_CODES: readonly string[] = ERR;
+export const MODEL_ERROR_CODES: readonly string[] = [...new Set([...ERR, 'unknown_tool', 'result_rejected', 'interrupted', 'internal'])];
 const failure = z.object({ ok: z.literal(false), error: z.enum(ERR) }).strict();
 const fail = (error: (typeof ERR)[number]) => ({ llm: { ok: false as const, error } });
 const lintShape = { block_count: z.number().int().min(0), warn_count: z.number().int().min(0), rule_ids: z.array(z.string().regex(/^L-\d\d$/)).max(12) };
@@ -133,14 +138,16 @@ const getImportStatus: ToolDef = {
   name: 'get_import_status', tier: 'read', args: z.object({ import_id: uuid }).strict(),
   result: orFail({ processing_status: z.enum(['uploaded', 'parsing', 'staged', 'mapped', 'ready', 'committing', 'committed', 'halted', 'expired', 'failed', 'cancelled']),
     recipients_extracted: z.number().int().nullable(), invalid_count: z.number().int(), duplicate_count: z.number().int(), already_on_list_count: z.number().int(),
-    not_invitable_count: z.number().int(), role_count: z.number().int(), error_code: z.string().regex(/^[a-z_]{1,40}$/).nullable() }),
+    not_invitable_count: z.number().int(), role_count: z.number().int(), error_code: z.string().regex(/^[a-z_]{1,40}$/).nullable(),
+    commit_available: z.boolean() }),
   async run(ctx, a) {
     const r = await ctx.tx.query<{ status: string; row_count: number | null; counts: Record<string, unknown> | null; error_code: string | null }>(
       `SELECT status::text AS status, row_count, counts, error_code::text AS error_code FROM import_batches WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.import_id]);
     const b = r.rows[0]; if (!b) return fail('not_found');
     const c = b.counts ?? {}; const num = (k: string) => (typeof c[k] === 'number' ? (c[k] as number) : 0);
     return { llm: ok({ processing_status: b.status as never, recipients_extracted: b.row_count, invalid_count: num('invalid'), duplicate_count: num('duplicate'),
-      already_on_list_count: num('already_on_list') + num('existing'), not_invitable_count: num('not_invitable') + num('suppressed'), role_count: num('role'), error_code: b.error_code }) };
+      already_on_list_count: num('already_on_list') + num('existing'), not_invitable_count: num('not_invitable') + num('suppressed'), role_count: num('role'), error_code: b.error_code,
+      commit_available: ctx.env.commitAvailable === true }) };
   },
 };
 

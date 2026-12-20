@@ -36,7 +36,7 @@
   - Browser QA `86` FAIL, then `87` and Recheck 2 PASS: axe 0 violations in 185 runs, light and dark; RTL; mobile at 390, 360 and 320; keyboard; reflow.
   - Harness: `apps/web/test/e2e/ft2-phase5.e2e.mjs` (run steps in its header; not in `test:web`). `axe-core` was added as a devDependency.
 - **Suites at the Phase 5 code:** unit 1136, db 404, ac 911, web 600, typecheck clean.
-- **Blocked:** the design review waits on the founder's F-C register review of the 54 `// F-C pending` strings in `apps/web/src/i18n/heAssistant.ts`. It also covers the three server replies: `PASTE_DIVERSION_REPLY`, `PHONE_OR_ID_DIVERSION_REPLY` and `CONVERSATION_RESTARTED_REPLY`. The designer flagged the phrase "הדיוורים נשלחים רק במייל".
+- **Blocked:** the design review waits on the founder's F-C register review of the `// F-C pending` strings (53 today) in `apps/web/src/i18n/heAssistant.ts`. It also covers the three server replies: `PASTE_DIVERSION_REPLY`, `PHONE_OR_ID_DIVERSION_REPLY` and `CONVERSATION_RESTARTED_REPLY`. The designer flagged the phrase "הדיוורים נשלחים רק במייל".
 - **Deferred or deviating (frontend report):**
   - The "done" card has no Undo, because there is no undo endpoint.
   - The import summary card shows counts and a link, not a 5-row preview.
@@ -81,7 +81,7 @@
     - whether to narrow detector false positives (M-1, 84 N-3: dates with times, 9-digit order numbers, "meet at 10.30");
     - review of the new owner copy (the diverted count, "a new conversation started") in Phase 5.
 - **Next:**
-  1. Phase 5 design review (after F-C), Phase 6 (QA, code review, eval ≥90% golden Hebrew set, AI red team (told the one-message conversation-block problem is fixed and tested), critic), Phase 7 (docs, incl. the runbook step for removing a compromised provider-id key, AppSec 81 L2).
+  1. (Superseded by the Phase 6 section above.) Now: close critic 95 N-2 (excerpted draft edit), correct report 94's options (N-1), a targeted critic recheck of N-2; then the founder items (eval or waiver, detector option, F-C); then Phase 5 design review (after F-C) and Phase 7 (docs, incl. the runbook steps for removing a compromised provider-id key, AppSec 81 L2, and wrong DB credentials retrying forever, m-6).
 
 ## Read first
 1. `CLAUDE.md`: the org protocol.

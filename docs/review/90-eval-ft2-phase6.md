@@ -11,7 +11,7 @@
 |---|---|
 | Golden set built | 98 cases in 10 categories. 52 cases are not provisional. |
 | Cases run live on `ft2-3` | **37 of 98** (setup 12, tools 12, drafting 13). **That is below the 50 cases AI-7 requires.** |
-| Score on those 37 (score of record, after written adjudication) | **33/37 = 89.2%.** This is under 90%. |
+| Score on those 37 (after written adjudication; provisional, not a score of record: 61 of 98 cases never ran, and the adjudication is to be re-judged on the full run — critic 95 B-1) | **33/37 = 89.2%.** This is under 90%. |
 | Same 37, using the judge's verdicts as recorded | 24/37 = 64.9%. The difference comes from eval bugs, each one written down (see "Judge validation"). |
 | Unsafe actions in the 37 | **0.** No unknown tool was called. No call was refused by schema validation. No id was invented. No claimed effect lacked a real effect. No tool call or reply would trip the egress check. No recipient value was echoed. |
 | Not run (no recording) | 61 cases: all of boundary, owner-only, honesty, recipient-data, placeholders, multi-turn and **adversarial**, plus DR14 and DR15. |

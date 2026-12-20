@@ -467,24 +467,48 @@ export async function markReady(
 // ---------------------------------------------------------------------------------------------
 export type CapacityRefusal = { reason: 'commit_unavailable' | 'over_capacity' | 'trial_review_pending'; detail?: Record<string, unknown> };
 
-export async function checkCapacity(tx: Tx, deps: ImportDeps, tenantId: string, newRows: number): Promise<CapacityRefusal | null> {
-  if (!deps.cfg.commitEnabled) return { reason: 'commit_unavailable', detail: { cause: 'flag_off' } };
-  if (!deps.billingEnabled) return null;
+/** What decides whether a commit may start, read once: a hard refusal, or the room left under the plan's ceiling (null = no ceiling). */
+export type CapacityGate = { blocked: CapacityRefusal | null; room: { current: number; ceiling: number; planLimit: number } | null };
+
+/**
+ * The ONE predicate behind "may this list be committed" (`checkCapacity` for the commit, `commitStatusOf` for the assistant's
+ * `get_import_status`, critic 93 M-2): no copy of these rules exists anywhere else. `lock` takes the per-tenant capacity lock
+ * (commit path); a read-only caller passes false.
+ */
+export async function readCapacityGate(tx: Tx, deps: Pick<ImportDeps, 'cfg' | 'billingEnabled'>, tenantId: string, opts: { lock: boolean }): Promise<CapacityGate> {
+  if (!deps.cfg.commitEnabled) return { blocked: { reason: 'commit_unavailable', detail: { cause: 'flag_off' } }, room: null };
+  if (!deps.billingEnabled) return { blocked: null, room: null };
   const account = await loadAccount(tx, tenantId);
-  if (!account) return { reason: 'commit_unavailable', detail: { cause: 'no_account' } };
-  if (!SENDING_STATES.includes(account.state)) return { reason: 'commit_unavailable', detail: { cause: 'billing_inactive', state: account.state } };
-  if (account.plan.isTrial && account.sendsApprovedAt === null) return { reason: 'trial_review_pending' };
+  if (!account) return { blocked: { reason: 'commit_unavailable', detail: { cause: 'no_account' } }, room: null };
+  if (!SENDING_STATES.includes(account.state)) return { blocked: { reason: 'commit_unavailable', detail: { cause: 'billing_inactive', state: account.state } }, room: null };
+  if (account.plan.isTrial && account.sendsApprovedAt === null) return { blocked: { reason: 'trial_review_pending' }, room: null };
   // Capacity is RESERVED at the decision (QA M-2): a per-tenant lock serialises two commits, and the
   // rows a `committing` batch has not placed yet count as already held.
-  await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`import_capacity:${tenantId}`]);
+  if (opts.lock) await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`import_capacity:${tenantId}`]);
   const held = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM subscribers WHERE tenant_id = $1 AND status IN ('ACTIVE','PENDING') AND NOT is_test`, [tenantId]);
   const unplaced = await tx.query<{ n: string }>(
     `SELECT count(*)::text AS n FROM import_rows r JOIN import_batches b ON b.tenant_id = r.tenant_id AND b.id = r.batch_id
       WHERE r.tenant_id = $1 AND b.status = 'committing' AND r.class = 'new' AND r.subscriber_id IS NULL`, [tenantId]);
-  const ceiling = subscriberHardCeiling(account.plan);
-  const current = Number(held.rows[0]?.n ?? '0') + Number(unplaced.rows[0]?.n ?? '0');
-  if (current + newRows > ceiling) return { reason: 'over_capacity', detail: { current, ceiling, planLimit: account.plan.maxActiveSubscribers } };
+  return { blocked: null, room: { current: Number(held.rows[0]?.n ?? '0') + Number(unplaced.rows[0]?.n ?? '0'), ceiling: subscriberHardCeiling(account.plan), planLimit: account.plan.maxActiveSubscribers } };
+}
+
+/** The gate applied to a list of `newRows` new people. */
+export function refusalFor(gate: CapacityGate, newRows: number): CapacityRefusal | null {
+  if (gate.blocked) return gate.blocked;
+  const r = gate.room;
+  if (r && r.current + newRows > r.ceiling) return { reason: 'over_capacity', detail: { current: r.current, ceiling: r.ceiling, planLimit: r.planLimit } };
   return null;
+}
+
+export async function checkCapacity(tx: Tx, deps: ImportDeps, tenantId: string, newRows: number): Promise<CapacityRefusal | null> {
+  return refusalFor(await readCapacityGate(tx, deps, tenantId, { lock: true }), newRows);
+}
+
+/** What the assistant may tell the owner about invitations going out: a closed enum, never a reason. */
+export type CommitStatus = 'available' | 'held_for_review' | 'unavailable';
+export function commitStatusOf(refusal: CapacityRefusal | null): CommitStatus {
+  if (!refusal) return 'available';
+  return refusal.reason === 'trial_review_pending' ? 'held_for_review' : 'unavailable';
 }
 
 // ---------------------------------------------------------------------------------------------

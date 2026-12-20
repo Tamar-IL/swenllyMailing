@@ -5,6 +5,7 @@ import type { Clock } from '../../lib/clock.ts';
 import type { LlmPort } from '../../ports/llm.ts';
 import { createGateway } from './gateway.ts';
 import type { LoopDeps } from './loop.ts';
+import { readCapacityGate } from '../import/service.ts';
 import type { ServiceConfig } from './service.ts';
 
 export type AssistantRuntime = {
@@ -25,7 +26,8 @@ export function createAssistantRuntime(o: { config: Config; db: Db; clock: Clock
       cfg: { enabled: a.enabled, platformDailyBudgetMicros: a.platformDailyBudgetMicros, maxLlmCalls: 8, cancelPollMs: 1000 },
       env: { clock: o.clock, platformMailDomain: o.config.platformMailDomain, linkAllowlist: o.config.broadcast.linkAllowlist,
         attachmentMaxBytes: o.config.limits.attachmentMaxBytes, reservedGroupWords: o.config.imports.groupReservedWords,
-        commitAvailable: o.config.imports.commitEnabled } },
+        // Owner-role read of the one commit predicate (the assistant role has no billing grant); a fresh read per call, so a mid-turn approval shows.
+        commitGate: (tenantId) => o.db.withTenant(tenantId, (tx) => readCapacityGate(tx, { cfg: o.config.imports, billingEnabled: o.config.billing.enabled }, tenantId, { lock: false })) } },
     providerRetention: { provider: o.llm.provider, zdr: a.providerZdr, region: a.openai.baseUrl.includes('eu.') ? 'eu' : 'us' },
   };
 }

@@ -1,6 +1,6 @@
 /**
- * AI red team, FT-2 Phase 6 (docs/review/91-red-team-ft2-phase6.md): the pure-layer reproductions. Marked `todo` so the suite stays
- * green until fixed; each was run with RT91_STRICT=1 (todo off) and observed to FAIL first.
+ * AI red team, FT-2 Phase 6 (docs/review/91-red-team-ft2-phase6.md): the pure-layer reproductions. Each was observed to FAIL
+ * before its fix; all are live assertions now.
  *
  *  - RT91-05: the real OpenAI adapter, fed by a recording fetch (no network), treats every non-`incomplete` response status as
  *    `completed`, so a `failed` response's output is stored and its tool calls run (doc 20 section 6.6 step 7 table; lesson 191).
@@ -19,7 +19,6 @@ import { detectPii } from '../../src/domain/assistant/piiDetect.ts';
 import { DEFAULT_PRICE_TABLE } from '../../src/lib/assistantConfig.ts';
 import { ASSISTANT_TOOLS, DEVELOPER_MESSAGE } from '../../src/domain/assistant/prompt/index.ts';
 
-const TODO = (id: string): string | false => (process.env.RT91_STRICT ? false : `red-team 91 ${id}`);
 const BASE = 'https://api.openai.com/v1';
 const KEY = Buffer.alloc(32, 7).toString('base64');
 const cfg = { model: 'gpt-6.2-sol', effort: 'low', maxOutputTokens: 25000, priceTable: DEFAULT_PRICE_TABLE, providerIdKeys: { k1: KEY }, providerIdCurrentKeyId: 'k1' };

@@ -129,9 +129,12 @@ export function BroadcastReportScreen() {
       <ScreenHeader
         title={data.subject}
         chip={(
-          <span className={`bstatus bstatus--${data.status}`}>
-            {he.broadcasts.statuses[data.status] ?? data.status}
-          </span>
+          <>
+            <span className={`bstatus bstatus--${data.status}`}>
+              {he.broadcasts.statuses[data.status] ?? data.status}
+            </span>
+            {data.aiAssisted === true ? <span className="chip-neutral">{he.broadcasts.assistantChip}</span> : null}
+          </>
         )}
       />
 

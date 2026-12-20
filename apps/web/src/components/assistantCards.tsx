@@ -32,7 +32,7 @@ import { useId } from 'react';
 
 /** Shell of every card: bordered, labelled `מהמערכת` in real text, one accent bar (visual 23 §5.1). */
 export function SysCard({ title, tags, children, actions, headingRef }: {
-  title: string; tags?: ReactNode; children?: ReactNode; actions?: ReactNode; headingRef?: React.Ref<HTMLHeadingElement>;
+  title: ReactNode; tags?: ReactNode; children?: ReactNode; actions?: ReactNode; headingRef?: React.Ref<HTMLHeadingElement>;
 }) {
   const id = useId();
   return (
@@ -206,7 +206,8 @@ function GroupById({ id }: { id: string }) {
   const g = q.data.group;
   return (
     <SysCard
-      title={`${a.card.groupTitle}: ${g.name}`}
+      // The owner's group name is isolated (bdi): concatenated next to the Hebrew prefix a Latin name would reorder the colon.
+      title={<>{a.card.groupTitle}: <bdi dir="auto">{g.name}</bdi></>}
       tags={g.createdByAssistant ? <Chip>{a.card.assistantChip}</Chip> : null}
       actions={<Link to={`/subscribers/groups/${id}`} className="btn btn--secondary btn--md">{a.card.open}</Link>}
     >

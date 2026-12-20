@@ -26,7 +26,7 @@ import {
   type AssistantConfig, type ConversationMessage, type TurnEvent, type TurnView,
 } from './assistantApi.ts';
 import {
-  cardKey, DRAFT_KEY, looksPersonal, mergeLog, outcomeLine, readStore, RESTART_KEY, retryAfterText,
+  cardKey, DRAFT_KEY, freezeLog, looksPersonal, mergeLog, outcomeLine, readStore, RESTART_KEY, retryAfterText,
   terminalState, unansweredText, writeStore, type LogItem, type LocalItem, type RowSpec,
 } from './assistantLog.ts';
 import { useSetupOptional, SETUP_STEPS, type SetupStep } from './setup.tsx';
@@ -154,6 +154,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const pollToken = useRef(0);
   const wake = useRef<(() => void) | null>(null);
   const orderRef = useRef(0);
+  const generation = useRef(0);
   const lastSeq = useRef(0);
   const effectsRef = useRef<{ effect: string }[]>([]);
   const frozenRef = useRef(frozen); frozenRef.current = frozen;
@@ -214,12 +215,18 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     localsRef.current = kept; setLocals(kept);
   }, []);
 
+  /** Set below: the poll starter, which the first-load retry needs (declared after this callback). */
+  const adoptRunning = useRef<(id: string) => void>(() => undefined);
+  const firstLoadFailed = useRef(false);
+
   const reloadConversation = useCallback(async (): Promise<boolean> => {
     try {
       const conv = await fetchConversation();
       if (!mounted.current) return false;
       applyConversation(conv.messages);
       setConvState('ready');
+      // The first load failed: this retry is the resume, so a turn that is still running is adopted (review 89 m2).
+      if (firstLoadFailed.current) { firstLoadFailed.current = false; if (conv.runningTurnId) adoptRunning.current(conv.runningTurnId); }
       return true;
     } catch {
       if (mounted.current) setConvState((s) => (s === 'ready' ? s : 'error'));
@@ -262,7 +269,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   }, [addLocal]);
 
   const restart = useCallback(() => {
-    const merged = mergeLog(frozenRef.current, serverRef.current, localsRef.current);
+    const merged = freezeLog(mergeLog(frozenRef.current, serverRef.current, localsRef.current), ++generation.current);
     const rows: LogItem[] = [
       { id: `r${++orderRef.current}`, type: 'row', row: { tone: 'error', text: a.restarted.line, note: a.restarted.note } },
       { id: `r${++orderRef.current}`, type: 'divider', text: a.restarted.divider },
@@ -369,6 +376,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   // -------------------------------------------------------------------------------------------
   useEffect(() => { void reloadConfig(); }, [reloadConfig]);
 
+  useEffect(() => { adoptRunning.current = (id) => startPoll(id, true); }, [startPoll]);
   const resumed = useRef(false);
   useEffect(() => {
     if (!usable || resumed.current) return;
@@ -380,7 +388,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
         if (!mounted.current) return;
         applyConversation(conv.messages); setConvState('ready');
         if (conv.runningTurnId) startPoll(conv.runningTurnId, true);
-      } catch { if (mounted.current) setConvState('error'); }
+      } catch { firstLoadFailed.current = true; if (mounted.current) setConvState('error'); }
     })();
   }, [usable, applyConversation, startPoll]);
 
@@ -447,15 +455,19 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const send = useCallback(() => doSend(draftRef.current, true), [doSend]);
   const sendText = useCallback((text: string) => doSend(text, false), [doSend]);
 
-  /** `נסו שוב`: sends the last owner message again (a duplicate owner row is accepted, doc 23 §15.5). */
+  /**
+   * `נסו שוב`: sends again the text the last send was for. `lastSent` is set on every send, so after an answered "A" and a failed
+   * "B" it is "B" (the last owner row of the log would be "A"). The log is only the fallback (a reload that lost the ref). Review 89 M1.
+   */
   const retry = useCallback(() => {
-    const items = mergeLog(frozenRef.current, serverRef.current, localsRef.current);
-    let text: string | null = null;
-    for (let i = items.length - 1; i >= 0; i -= 1) {
-      const it = items[i]!;
-      if (it.type === 'owner') { text = it.text; break; }
+    let t = lastSent.current;
+    if (!t) {
+      const items = mergeLog(frozenRef.current, serverRef.current, localsRef.current);
+      for (let i = items.length - 1; i >= 0; i -= 1) {
+        const it = items[i]!;
+        if (it.type === 'owner') { t = it.text; break; }
+      }
     }
-    const t = text ?? lastSent.current;
     if (t) void doSend(t, false);
   }, [doSend]);
 
@@ -502,7 +514,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const newConversation = useCallback(async (): Promise<boolean> => {
     try {
       await deleteConversation();
-      setFrozen([]); setServer([]); setLocals([]); lastSeq.current = 0; welcomed.current = false;
+      setFrozen([]); setServer([]); setLocals([]); lastSeq.current = 0; welcomed.current = false; lastSent.current = null;
       writeStore(RESTART_KEY, null); setRestartFlag(false); setChipsDone(false);
       return true;
     } catch (err) {

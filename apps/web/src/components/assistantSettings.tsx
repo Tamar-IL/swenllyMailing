@@ -37,13 +37,11 @@ export function AssistantSettingsSection() {
   const clear = async () => {
     setBusy(true); setError(null);
     try {
-      await deleteConversation();
-      await as.reloadConversation();
+      // The one routine that clears everything on screen (frozen log, app rows, chips, restart flag), not just the stored rows.
+      // It shows its own `noNew` / failed message when it cannot. Review 89 M2.
+      const ok = await as.newConversation();
       setConfirm(false);
-      toast(t.cleared);
-    } catch (e) {
-      setConfirm(false);
-      setError(e instanceof ApiError && e.status === 409 ? a.busy.noNew : a.newConversationConfirm.failed);
+      if (ok) toast(t.cleared);
     } finally { setBusy(false); }
   };
 

@@ -109,7 +109,7 @@ const paced = obj({ sent: num, total: num, nextWindowAt: nullable(str), estimate
 const summaryFields: Record<string, Check> = {
   id: str, subject: str, status: oneOf(BROADCAST_STATUS), createdAt: str, startedAt: nullable(str), completedAt: nullable(str),
   scheduledAt: nullable(str), recipientCount: num, pausedReason: nullable(str), lintStatus: oneOf(['unchecked', 'warn', 'pass']),
-  outcomes, paced, resumable: bool, alreadyReceived: num, remaining: num,
+  outcomes, paced, resumable: bool, alreadyReceived: num, remaining: num, aiAssisted: bool,
 };
 // The report adds the body and more; only what the screens read is listed, and the rest is allowed.
 const loose: Check = () => undefined;

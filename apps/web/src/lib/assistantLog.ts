@@ -50,6 +50,14 @@ export function fromServer(messages: readonly ConversationMessage[]): { key: num
   return out;
 }
 
+/**
+ * The pre-restart log, kept on screen. Stored rows of the NEW conversation restart at seq 1, so every frozen id gets the
+ * generation of the freeze as a prefix (a second restart prefixes again: the ids of two frozen generations never meet). QA 88 D-2.
+ */
+export function freezeLog(items: readonly LogItem[], generation: number): LogItem[] {
+  return items.map((i) => ({ ...i, id: `g${generation}:${i.id}` }) as LogItem);
+}
+
 export function mergeLog(frozen: readonly LogItem[], server: readonly ConversationMessage[], locals: readonly LocalItem[]): LogItem[] {
   const all = [
     ...fromServer(server),
@@ -155,4 +163,10 @@ export function writeStore(key: string, value: string | null): void {
     if (value === null || value === '') window.sessionStorage.removeItem(key);
     else window.sessionStorage.setItem(key, value);
   } catch { /* in-memory only */ }
+}
+
+/** Sign-out (or a 401 that ends the session): the next owner on this tab must not see the last one's half-typed message. Code review 89 m1. */
+export function clearAssistantBrowserState(): void {
+  writeStore(DRAFT_KEY, null);
+  writeStore(RESTART_KEY, null);
 }

@@ -1352,7 +1352,7 @@ not restore a token that no longer exists, and the very next delivery attempt wi
 
 ## 13. The FT-2 assistant — operating it
 
-**Audience:** the operator. **Written against:** commit `c770617` (2026-12-20). Where this section and the code
+**Audience:** the operator. **Written against:** commit `c770617` (2026-12-20); the `main.ts` line numbers in §13.2 were re-checked after the assistant login preflight was added (critic 97 n-2). Where this section and the code
 disagree, the code wins — file a doc bug. Where the design docs (`docs/design/20-ft2-architecture.md`) and the code
 disagree, this section follows the code and says so.
 
@@ -1445,15 +1445,16 @@ founder: that is a privacy question, not an ops one.
 
 ### 13.2 Wrong database credentials at boot, and the other exit-78 cases (critic m-6)
 
-**What happens.** Before it serves anything, the process runs the *keyring preflight* (the two key checks above and the
-`CONTACT_HMAC_KEYS` one). That needs the database. If the database **cannot be reached** — a wrong password, a missing
+**What happens.** Before it serves anything, the process runs the *boot preflight* (`bootPreflight` in `app.ts`): the two key
+checks above, the `CONTACT_HMAC_KEYS` one, and, **only when `ASSISTANT_ENABLED=true`**, one `SELECT 1` through the
+`swenlly_assistant` login (`assistantLoginPreflight`; critic 97 S-1). That needs the database. If the database **cannot be reached** — a wrong password, a missing
 database, the server still starting, a refused connection — the process does **not** crash. It starts the web listener in
 a *preflight pending* state and **retries forever**, waiting 1 s, then 2, 4, 8 and then 15 s between tries
-(`app.ts:433-455`; the error codes counted as "cannot be reached", including `28P01` bad password and `28000`, are at
+(`listen` in `app.ts`; the error codes counted as "cannot be reached", including `28P01` bad password and `28000`, are at
 `db/pool.ts:198-208`). While pending:
 
 - every route except `/healthz` answers **503** `{"error":"not_ready"}` with `Retry-After: 5` (`http/server.ts:157-160`);
-- the **worker is not started** (`app.ts:432`), so no job runs: no scheduled sends, no purges. This holds for the worker
+- the **worker is not started** (`startRoles` in `app.ts`), so no job runs: no scheduled sends, no purges. This holds for the worker
   container (and for `ROLE=both`): mail stops, not only the web;
 - when the check finally can run and passes, it logs `boot.preflight_passed` and everything starts by itself. If it runs and
   *fails* (a key is missing), it logs `boot.preflight_failed` and the process exits (78 for a `ConfigError`).
@@ -1468,14 +1469,26 @@ a *preflight pending* state and **retries forever**, waiting 1 s, then 2, 4, 8 a
   (`scripts/docker-healthcheck.mjs:39-43`). A worker-only container is unhealthy too, because its liveness file is never
   written. A `release.sh` run will therefore fail its health wait and roll back.
 - Logs: **one** warning line, `boot.preflight_pending_database_unreachable`, with the error text (for a bad password:
-  `password authentication failed for user "swenlly_app"`). It is written once, at boot (`app.ts:422`). The retries
+  `password authentication failed for user "swenlly_app"`). It is written once, at boot (`listen` in `app.ts`). When the failing
+  login is the assistant's, there is also a line `boot.assistant_login_unreachable` with `role: swenlly_assistant`, written at
+  boot and again on every retry. The retries
   themselves are silent, so a quiet log does not mean it recovered. Look for `boot.preflight_passed`.
   `docker compose … logs web | grep boot.preflight`.
 
 **What to do.**
 
-1. Read the one warning line to see which role fails: `swenlly_app` (`DATABASE_URL`) or `swenlly_system`
-   (`DATABASE_SYSTEM_URL`).
+1. Read the warning line to see which role fails (the table below). If `boot.assistant_login_unreachable` is there, it is the
+   assistant's login and nothing else.
+
+   | Role | Env var | Where you see it | Needed when |
+   |---|---|---|---|
+   | `swenlly_app` | `DATABASE_URL` | `boot.preflight_pending_database_unreachable` | always |
+   | `swenlly_system` | `DATABASE_SYSTEM_URL` | `boot.preflight_pending_database_unreachable` | always |
+   | `swenlly_assistant` | `DATABASE_ASSISTANT_URL` | `boot.assistant_login_unreachable`, `role: swenlly_assistant` | `ASSISTANT_ENABLED=true` |
+
+   For `swenlly_assistant` the usual cause is that the role has **no password** because `first-boot.sh` ran before the URL was in
+   the env file (§13.3): add the URL, re-run `scripts/deploy/first-boot.sh <env>`, then restart. `ALTER ROLE swenlly_assistant
+   PASSWORD '...'` (superuser, **WRITE**) is the manual equivalent.
 2. Make the env file and the database agree. Either (a) fix the value in `deploy/hetzner/env/<env>.env` and run
    `scripts/deploy/restart.sh <env>`; or (b) if the env file is right and the database role has the wrong password, set it
    (superuser, **WRITE**): `ALTER ROLE swenlly_app PASSWORD '<the password from the env URL>';` (first-boot uses 16 or more
@@ -1493,14 +1506,15 @@ container restarts in a loop, so read the log rather than waiting. The cases:
 
 | When | Cause | Where |
 |---|---|---|
-| At start, before anything | Any bad env value or inconsistent provider settings; the message lists each problem under `invalid configuration:`. For the assistant: `ASSISTANT_ENABLED` with `PROVIDER_LLM=fake` on a live deployment; no `DATABASE_ASSISTANT_URL`; a model without a price row; an effort the model refuses; a setup floor below 1.25 x the model's setup cost; an OpenAI host that is not the two allowed; `OPENAI_CUSTOM_HEADERS` or `OPENAI_ADMIN_KEY` set; a bad or missing provider-id key set; ZDR set without a matching project id | `config.ts:1269,1275`; rules `947-1010`; exit in `main.ts:25-28` |
-| At start | `CONTACT_HMAC_KEYS` is still the published development key on a live deployment | `config.ts:1497`, run from `loadConfig` |
-| After the database is reachable | A key id still used by live rows is missing: `CONTACT_HMAC_KEYS` (`domain/import/keyring.ts:39`) or `ASSISTANT_PROVIDER_ID_KEYS` (`domain/assistant/keyring.ts:36`, §13.1) | `main.ts:65-67` (retried path) and `main.ts:72-75` (first-try path) |
+| At start, before anything | Any bad env value or inconsistent provider settings; the message lists each problem under `invalid configuration:`. For the assistant: `ASSISTANT_ENABLED` with `PROVIDER_LLM=fake` on a live deployment; no `DATABASE_ASSISTANT_URL`; a model without a price row; an effort the model refuses; a setup floor below 1.25 x the model's setup cost; an OpenAI host that is not the two allowed; `OPENAI_CUSTOM_HEADERS` or `OPENAI_ADMIN_KEY` set; a bad or missing provider-id key set; ZDR set without a matching project id | `loadConfig` in `config.ts` (the assistant rules are the block headed "FT-2 Phase 4: the assistant"); exit in `main()` in `main.ts`, the `loadConfig` catch (line 28) |
+| At start | `CONTACT_HMAC_KEYS` is still the published development key on a live deployment | `loadConfig` in `config.ts`, the development-key refusal |
+| After the database is reachable | A key id still used by live rows is missing: `CONTACT_HMAC_KEYS` (`domain/import/keyring.ts:39`) or `ASSISTANT_PROVIDER_ID_KEYS` (`domain/assistant/keyring.ts:36`, §13.1) | `onFatal` in `main.ts` (retried path, exit at line 72) and the `listen` catch in `main.ts` (first-try path, exit at lines 76-80) |
+| After the database is reachable, assistant on | `DATABASE_ASSISTANT_URL` reached `main.ts` but no assistant pool exists (`withAssistant` throws a `ConfigError`). A login the database **rejects** is not this row: it is the pending state above | `assistantLoginPreflight` in `app.ts`; `dbConfigFromConfig` (`db/fromConfig.ts`) and `createDb` in `main.ts` (exit at line 43) |
 | At start (SES only) | The Amazon SES configuration set is unreadable or adds tracking or has no bounce path | `adapters/ses/outbound.ts:367,372` |
 
 A preflight that fails for **another** reason (not a `ConfigError`, and not "cannot reach the database") is not turned into
-78: on the first try it is re-thrown and the process crashes with a stack trace (`main.ts:78`); on a retry it exits 1
-(`main.ts:67`).
+78: on the first try it is re-thrown and the process crashes with a stack trace (the final `throw` in `main.ts`, line 83); on a retry it exits 1
+(`onFatal` in `main.ts`, line 72).
 
 ### 13.3 The OpenAI key
 
@@ -1524,10 +1538,22 @@ not from our code (our code never reads the provider's error text). **UNVERIFIED
 | `ASSISTANT_MODEL` | `gpt-6.3-astra` (the default; it must exist in the price table) |
 | `ASSISTANT_EFFORT` | `low` |
 | `ASSISTANT_PROVIDER_ID_KEYS` and `ASSISTANT_PROVIDER_ID_CURRENT_KEY_ID` | a real key set (§13.1) |
-| `DATABASE_ASSISTANT_URL` | the `swenlly_assistant` login. The role only gets a password from `first-boot.sh` if this URL was in the env file at that time (`first-boot.sh:83-86`); if you add it later, re-run `first-boot.sh <env>`. |
+| `DATABASE_ASSISTANT_URL` | the `swenlly_assistant` login. The role only gets a password from `first-boot.sh` if this URL was in the env file at that time (`first-boot.sh:83-86`); if you add it later, re-run `first-boot.sh <env>`. The boot preflight opens this login (§13.2): a wrong or missing password now shows as a pending boot, not as failing turns. |
 
 `scripts/deploy/lib.sh` refuses to deploy while any `replace-me` is left in the env files. There is no proxy in production:
 the real key is in the env file (mode 600).
+
+**Go-live check (after `ASSISTANT_ENABLED=true` and a restart).** A healthy `/healthz` and the boot preflight prove the database
+login; they do not prove the OpenAI key, the project or the model.
+
+1. `curl -sS -i https://<APP_HOST>/healthz` answers 200, and `docker compose … logs web | grep -E 'boot.preflight|boot.assistant'`
+   shows no `boot.assistant_login_unreachable`.
+2. Sign in as a test owner, **send one message and see a reply** (not an error row).
+3. `SELECT outcome, model, cost_micros, created_at FROM assistant_usage ORDER BY id DESC LIMIT 3;` shows a new row with
+   `outcome = 'ok'`.
+
+If step 2 fails with a healthy `/healthz`, the cause is the key, the project or the model (the table under "What a bad key looks
+like"), not the database login.
 
 **How to rotate the key.** The key is not stored in the database, so rotating it does not touch conversations.
 

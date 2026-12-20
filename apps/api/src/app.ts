@@ -372,6 +372,9 @@ export function createApp(options: CreateAppOptions): App {
   const assistant = createAssistantRuntime({ config, db, clock, llm: ports.llm, commitGate: makeCommitGate(db, imports), logger });
   registerRoutes(http, { config, db, clock, logger, queue, ports, lanes, compose, pipeline, driveConnect, imports, assistant }, API_ROUTES);
 
+  const NIL_UUID = '00000000-0000-0000-0000-000000000000';
+  const ASSISTANT_ROLE = 'swenlly_assistant';
+
   async function keyringPreflight(): Promise<void> {
     // QA B-1: a keyring that lost a key id the database still references refuses to start.
     await assertKeyringCoversDatabase(db, config.imports.contactHmac, clock);
@@ -379,9 +382,32 @@ export function createApp(options: CreateAppOptions): App {
     if (config.providers.llm === 'openai') await assertProviderIdKeysCoverDatabase(db, config.assistant.providerIdKeys);
   }
 
+  /**
+   * 97 S-1: every credential the process holds for an enabled feature is opened once at boot. `/healthz` pings only the app
+   * pool, so a wrong, missing or unwired `swenlly_assistant` login would otherwise boot green and fail every owner turn.
+   * `SELECT 1` needs no grant, and the nil tenant matches no row, so this works under the role's RLS and reads nothing.
+   * A connection or authentication failure is rethrown as is, so `listen()` takes its "preflight pending" path (503 `not_ready`);
+   * a missing pool is a `ConfigError` (`withAssistant` throws one), which `listen()` turns into exit 78.
+   */
+  async function assistantLoginPreflight(): Promise<void> {
+    if (!config.assistant.enabled) return;
+    try {
+      await db.withAssistant(NIL_UUID, null, (tx) => tx.query('SELECT 1'));
+    } catch (err) {
+      if (isDatabaseUnreachable(err)) logger.warn({ err: String(err), role: ASSISTANT_ROLE }, 'boot.assistant_login_unreachable');
+      throw err;
+    }
+  }
+
+  /** The boot interlocks, in one place so `listen()`'s first attempt, its retries and `preflight()` cannot diverge. */
+  async function bootPreflight(): Promise<void> {
+    await keyringPreflight();
+    await assistantLoginPreflight();
+  }
+
   async function preflight(): Promise<void> {
     await ports.outboundMail.preflight?.();
-    await keyringPreflight();
+    await bootPreflight();
   }
 
   async function startRoles(): Promise<void> {
@@ -414,7 +440,7 @@ export function createApp(options: CreateAppOptions): App {
       // `onFatal` fires (main.ts: log, exit 78); if it passes, the app becomes ready.
       let pending = false;
       try {
-        await keyringPreflight();
+        await bootPreflight();
       } catch (err) {
         if (!isDatabaseUnreachable(err)) throw err;
         pending = true;
@@ -436,7 +462,7 @@ export function createApp(options: CreateAppOptions): App {
         retryTimer = null;
         if (closing) return;
         try {
-          await keyringPreflight();
+          await bootPreflight();
         } catch (err) {
           if (closing) return;
           if (isDatabaseUnreachable(err)) {

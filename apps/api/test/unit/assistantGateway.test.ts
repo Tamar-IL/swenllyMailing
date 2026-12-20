@@ -14,7 +14,7 @@ import type { CallHooks } from '../../src/domain/assistant/gateway.ts';
 import { AssistantError } from '../../src/domain/assistant/errors.ts';
 import { detectPii } from '../../src/domain/assistant/piiDetect.ts';
 import { egressHits, scrubItem, issuedIds, toolOutputHits, itemHits } from '../../src/domain/assistant/egressGuard.ts';
-import { DEFAULT_PRICE_TABLE } from '../../src/lib/assistantConfig.ts';
+import { costMicros, DEFAULT_PRICE_TABLE } from '../../src/lib/assistantConfig.ts';
 import { ASSISTANT_TOOLS, DEVELOPER_MESSAGE } from '../../src/domain/assistant/prompt/index.ts';
 import { checkResponsesParams } from '../../src/ports/llm.ts';
 import type { ResponsesParams } from '../../src/ports/llm.ts';
@@ -338,11 +338,11 @@ describe('review 82 M-3 / M-4: toolOutputHits and itemHits use the tripwire rule
 });
 
 describe('review 85 M2 / 83 N-2 (orchestrator decision P4R4-1): what a failed call is charged', () => {
-  type Row = { outcome: string; inputTokens: number; outputTokens: number; costMicros: number };
+  type Row = { outcome: string; inputTokens: number; outputTokens: number; costMicros: number; usage: Parameters<typeof costMicros>[1] };
   const run = async (step: FakeStep, preAborted = false): Promise<{ rows: Row[]; code: string | null }> => {
     const gw = createGateway(createFakeLlm([step]), cfg); const rows: Row[] = [];
     const ctl = new AbortController(); if (preAborted) ctl.abort();
-    const h: CallHooks = { ...hooks(), record: async (r) => { rows.push({ outcome: r.outcome, inputTokens: r.usage.inputTokens, outputTokens: r.usage.outputTokens, costMicros: r.costMicros }); } };
+    const h: CallHooks = { ...hooks(), record: async (r) => { rows.push({ outcome: r.outcome, inputTokens: r.usage.inputTokens, outputTokens: r.usage.outputTokens, costMicros: r.costMicros, usage: r.usage }); } };
     try { await gw.call(params(gw, 'שלום'), ctl.signal, h); return { rows, code: null }; } catch (e) { return { rows, code: e instanceof AssistantError ? e.code : 'other' }; }
   };
   it('a timeout is charged the input estimate AND the full output cap', async () => {
@@ -364,6 +364,10 @@ describe('review 85 M2 / 83 N-2 (orchestrator decision P4R4-1): what a failed ca
     // 25,000-token output cap, which it is not charged.
     assert.equal(r.rows[0]!.inputTokens, full.rows[0]!.inputTokens, 'same request, same input estimate');
     assert.equal(full.rows[0]!.outputTokens - r.rows[0]!.outputTokens, 25000, 'the timeout alone pays the output cap');
+    // The ledger amount is the pure cost function of the recorded usage, not merely "some positive, smaller number".
+    const price = DEFAULT_PRICE_TABLE[cfg.model]!;
+    assert.equal(r.rows[0]!.costMicros, costMicros(price, r.rows[0]!.usage), 'the 5xx row is costMicros(price, its usage)');
+    assert.equal(full.rows[0]!.costMicros, costMicros(price, full.rows[0]!.usage), 'the timeout row is costMicros(price, its usage)');
     assert.ok(r.rows[0]!.costMicros < full.rows[0]!.costMicros, 'cheaper than a timeout');
   });
   it('a 429, an auth failure, a 4xx, and a cancel BEFORE the request is sent write no row', async () => {

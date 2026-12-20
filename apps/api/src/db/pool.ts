@@ -28,6 +28,7 @@
  * is the only caller that passes it, from the resolved session's `principal.user.id`.
  */
 import pg from 'pg';
+import { ConfigError } from '../lib/errors.ts';
 
 export type Tx = {
   query: <R extends pg.QueryResultRow = pg.QueryResultRow>(
@@ -163,7 +164,7 @@ export function createDb(config: DbConfig): Db {
     withSystem: (fn) => inTransaction(systemPool, null, fn),
     withAssistant: (tenantId, conversationId, fn) => {
       if (!assistantPool) {
-        throw new Error('withAssistant: DATABASE_ASSISTANT_URL is not configured — config.ts requires it whenever ASSISTANT_ENABLED=true');
+        throw new ConfigError('withAssistant: DATABASE_ASSISTANT_URL is not configured — config.ts requires it whenever ASSISTANT_ENABLED=true');
       }
       if (!UUID.test(tenantId)) throw new Error('withAssistant: tenantId must be a uuid');
       if (conversationId !== null && !UUID.test(conversationId)) throw new Error('withAssistant: conversationId must be a uuid');

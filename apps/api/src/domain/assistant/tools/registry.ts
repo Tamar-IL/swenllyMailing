@@ -207,11 +207,16 @@ const textResult = { subject: ownerText, body: ownerText, content_version: z.num
 const ruleIds = (f: unknown): string[] => (Array.isArray(f) ? [...new Set(f.flatMap((x) => (x && typeof x === 'object' && typeof (x as { rule?: unknown }).rule === 'string' ? [(x as { rule: string }).rule] : [])))] : []);
 
 /**
- * Critic 95 N-2 / 96 N-3: `get_draft` / `get_template` hand the model the TOKENISED body, cut by `boundToolOutput`, and every write takes a whole
- * body back. A body whose tokenised form is cut is one the model has NOT seen in full, and a write derived from it would silently drop the tail.
- * Fail closed on the same function (`isCutBody`) applied to the same value (the tokenised body, same fields, same order as the read tool).
+ * Critic 95 N-2 / 96 N-3 / 97 m-1: `get_draft` / `get_template` hand the model the TOKENISED body, cut by `boundToolOutput`, and every write takes a
+ * whole body back. A body whose tokenised form is cut is one the model has NOT seen in full, and a write derived from it would silently drop the tail.
+ * The placeholders are numbered across the fields in the order they are passed to `tokeniseFields`, so the order is part of what the model saw.
+ * `draftView` / `templateView` are the ONE place that order is written down: the read tools, the write guards and the restore maps all call them,
+ * so the guard cannot measure a different body from the one the model was shown (a test whose subject holds contacts pins it).
  */
-const cutFor = (fields: { body: string; subject: string; name?: string }): boolean => isCutBody(tokeniseFields(fields as Record<'body' | 'subject' | 'name', string>).fields.body);
+type View = ReturnType<typeof tokeniseFields>;
+const draftView = (row: { subject: string; body_text: string }): View => tokeniseFields({ subject: row.subject, body: row.body_text });   // ONE map across the fields (review 82 L-2, N16)
+const templateView = (row: { name: string; subject: string; body_text: string }): View => tokeniseFields({ name: row.name, subject: row.subject, body: row.body_text });
+const isCutView = (view: View): boolean => isCutBody(view.fields.body ?? '');
 
 const getDraft: ToolDef = {
   name: 'get_draft', tier: 'read', args: z.object({ id: uuid }).strict(), result: orFail(textResult),
@@ -219,7 +224,7 @@ const getDraft: ToolDef = {
     const r = await ctx.tx.query<{ subject: string; body_text: string; content_version: number; lint_status: any; lint_findings: unknown; has_body_html: boolean }>(
       `SELECT subject, body_text, content_version, lint_status::text AS lint_status, lint_findings, has_body_html FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status = 'draft'`, [ctx.tenantId, a.id]);
     const d = r.rows[0]; if (!d) return fail('not_found');
-    const tk = tokeniseFields({ subject: d.subject, body: d.body_text });   // ONE map across the fields (review 82 L-2, N16)
+    const tk = draftView(d);
     return { llm: ok({ subject: tk.fields.subject, body: tk.fields.body, content_version: d.content_version, lint_status: d.lint_status, rule_ids: ruleIds(d.lint_findings), has_rich_body: d.has_body_html }) };
   },
 };
@@ -230,7 +235,7 @@ const getTemplate: ToolDef = {
     const r = await ctx.tx.query<{ name: string; subject: string; body_text: string; content_version: number; lint_status: any; lint_findings: unknown }>(
       `SELECT name, subject, body_text, content_version, lint_status::text AS lint_status, lint_findings FROM templates WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.id]);
     const t = r.rows[0]; if (!t) return fail('not_found');
-    const tk = tokeniseFields({ name: t.name, subject: t.subject, body: t.body_text });
+    const tk = templateView(t);
     return { llm: ok({ name: tk.fields.name, subject: tk.fields.subject, body: tk.fields.body, content_version: t.content_version, lint_status: t.lint_status, rule_ids: ruleIds(t.lint_findings), has_rich_body: false }) };
   },
 };
@@ -260,7 +265,7 @@ const createDraft: ToolDef = {
     if (a.from_template_id) {   // a draft derived from a template the model saw only as an excerpt would be a truncated copy (critic 95 N-2)
       const src = await ctx.tx.query<{ name: string; subject: string; body_text: string }>(`SELECT name, subject, body_text FROM templates WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.from_template_id]);
       if (!src.rows[0]) return fail('not_found');
-      if (cutFor({ name: src.rows[0].name, subject: src.rows[0].subject, body: src.rows[0].body_text })) return fail('draft_not_editable');   // get_template's fields
+      if (isCutView(templateView(src.rows[0]))) return fail('draft_not_editable');
     }
     const lint = await lintOf(ctx, subject, body);
     // D-3: stored exactly as the owner's own composer stores it (the shared pure `applyAdvertisingLabel`), so lint L-09 passes.
@@ -280,9 +285,10 @@ const updateDraft: ToolDef = {
     const cur = await ctx.tx.query<{ subject: string; body_text: string; content_version: number; send_locked_at: Date | null; has_body_html: boolean }>(
       `SELECT subject, body_text, content_version, send_locked_at, has_body_html FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status = 'draft' AND NOT is_self_test FOR UPDATE`, [ctx.tenantId, a.id]);
     const d = cur.rows[0]; if (!d) return fail('not_found');
-    if (d.send_locked_at || d.has_body_html || cutFor({ subject: d.subject, body: d.body_text })) return fail('draft_not_editable');
+    const view = draftView(d);
+    if (d.send_locked_at || d.has_body_html || isCutView(view)) return fail('draft_not_editable');
     if (d.content_version !== a.based_on_version) return fail('draft_changed');
-    const back = restoreFields({ subject: a.subject as string, body: a.body as string }, tokeniseFields({ subject: d.subject, body: d.body_text }).map);
+    const back = restoreFields({ subject: a.subject as string, body: a.body as string }, view.map);
     if (!back.ok) return fail(back.code);
     const s = cleanSubject(back.fields.subject); const bodyText = back.fields.body;
     if (s === '') return fail('subject_required'); if (bodyText.trim() === '') return fail('body_required');
@@ -317,8 +323,8 @@ const saveTemplate: ToolDef = {
     if (a.derived_from_template_id) {
       const src = await ctx.tx.query<{ name: string; subject: string; body_text: string }>(`SELECT name, subject, body_text FROM templates WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.derived_from_template_id]);
       if (!src.rows[0]) return fail('not_found');
-      const tk = tokeniseFields({ name: src.rows[0].name, subject: src.rows[0].subject, body: src.rows[0].body_text });
-      if (isCutBody(tk.fields.body)) return fail('draft_not_editable');
+      const tk = templateView(src.rows[0]);
+      if (isCutView(tk)) return fail('draft_not_editable');
       map = tk.map;
     }
     const back = restoreFields({ name: a.name as string, subject: a.subject as string, body: a.body as string }, map);
@@ -350,9 +356,10 @@ const updateTemplate: ToolDef = {
     const cur = await ctx.tx.query<{ name: string; subject: string; body_text: string; content_version: number; created_by_actor: string; owner_saved_at: Date | null }>(
       `SELECT name, subject, body_text, content_version, created_by_actor::text AS created_by_actor, owner_saved_at FROM templates WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [ctx.tenantId, a.id]);
     const t = cur.rows[0]; if (!t) return fail('not_found');
-    if (t.created_by_actor !== 'assistant' || t.owner_saved_at || cutFor({ name: t.name, subject: t.subject, body: t.body_text })) return fail('draft_not_editable');
+    const view = templateView(t);
+    if (t.created_by_actor !== 'assistant' || t.owner_saved_at || isCutView(view)) return fail('draft_not_editable');
     if (t.content_version !== a.based_on_version) return fail('draft_changed');
-    const back = restoreFields({ name: a.name as string, subject: a.subject as string, body: a.body as string }, tokeniseFields({ name: t.name, subject: t.subject, body: t.body_text }).map);
+    const back = restoreFields({ name: a.name as string, subject: a.subject as string, body: a.body as string }, view.map);
     if (!back.ok) return fail(back.code);
     const name = cleanName(back.fields.name); const subject = cleanSubject(back.fields.subject); const body = back.fields.body;
     const chk = await templateChecks(ctx, name, subject, body); if (typeof chk === 'string') return fail(chk as (typeof ERR)[number]);

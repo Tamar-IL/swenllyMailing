@@ -351,6 +351,71 @@ printf '\nworker boot log:\n'; sed 's/^/  /' "$WORKER_LOG"
 rm -f "$WORKER_LOG"
 SERVER_PID=""   # already handled above; stop_server in the EXIT trap becomes a harmless no-op
 
+# ------------------------------------------------------------------------------------------------
+# Phase 3 (critic `docs/review/97-critic-ft2-phase6-7-recheck3.md` S-1) — the assistant's OWN database login.
+#
+# `/healthz` pings only the app pool, and every phase above runs with ASSISTANT_ENABLED unset, so a `main.ts` that
+# dropped DATABASE_ASSISTANT_URL, a wrong swenlly_assistant password, or a role first-boot.sh never gave a password,
+# all booted green and failed every owner turn. The boot preflight now opens that pool when the assistant is on; this phase
+# boots the REAL main.ts with it on, so it also fails if `main.ts` stops passing the URL through (`dbConfigFromConfig`).
+#
+# Production mode refuses PROVIDER_LLM=fake with the assistant on (config.ts), so this phase is NODE_ENV=development on a
+# localhost APP_BASE_URL, which is not a live deployment. Nothing can send mail (fake providers), and the model is the fake.
+# Then the same process is rebooted with a login the database rejects and /healthz must answer 503. The dev/CI cluster
+# trusts local connections, so a wrong PASSWORD cannot be rejected here; the rejected login is a role that does not exist
+# (SQLSTATE 28000, the same authentication-failure family as 28P01 that the preflight treats as "pending").
+# ------------------------------------------------------------------------------------------------
+printf '\nphase 3: ASSISTANT_ENABLED=true boots only with a working swenlly_assistant login\n'
+# $1 = DATABASE_ASSISTANT_URL
+start_assistant_server() {
+  env -i \
+    PATH="$PATH" HOME="$HOME" \
+    NODE_ENV=development \
+    ROLE=web \
+    PORT="$PORT" \
+    LOG_LEVEL=info \
+    APP_BASE_URL="$BASE" \
+    PLATFORM_MAIL_DOMAIN=mg.swenlly.test \
+    DATABASE_URL="$(url swenlly_app "$DB")" \
+    DATABASE_SYSTEM_URL="$(url swenlly_system "$DB")" \
+    DATABASE_ASSISTANT_URL="$1" \
+    ASSISTANT_ENABLED=true \
+    PROVIDER_LLM=fake \
+    SESSION_SECRET=boot-check-session-secret-not-a-real-one \
+    CONTACT_HMAC_KEYS='{"boot1":"Ym9vdC1jaGVjay1jb250YWN0LWhtYWMta2V5LW5vdC1hLXJlYWwtb25l"}' \
+    CONTACT_HMAC_CURRENT_KEY_ID=boot1 \
+    INBOUND_WEBHOOK_PATH_SECRET=boot-check-inbound-path-secret \
+    DELIVERY_WEBHOOK_PATH_SECRET=boot-check-delivery-path-secret \
+    BILLING_ENABLED=false \
+    npx tsx "$ROOT/apps/api/src/main.ts" > "$LOG" 2>&1 &
+  SERVER_PID=$!
+}
+# Polls for ANY /healthz answer (or the process dying), then prints the status code.
+wait_for_health_code() {
+  local code=""
+  for _ in $(seq 1 100); do
+    code="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/healthz" 2>/dev/null)"
+    if [ -n "$code" ] && [ "$code" != "000" ]; then break; fi
+    if ! kill -0 "$SERVER_PID" 2>/dev/null; then printf '000'; return; fi
+    sleep 0.3
+  done
+  printf '%s' "$code"
+}
+
+stop_server
+start_assistant_server "$(url swenlly_assistant "$DB")"
+check "$(wait_for_health_code)" 200 'ASSISTANT_ENABLED=true with the real swenlly_assistant login: GET /healthz is 200'
+stop_server
+
+start_assistant_server "$(url swenlly_assistant_no_such_login "$DB")"
+check "$(wait_for_health_code)" 503 'ASSISTANT_ENABLED=true with a login the database rejects: GET /healthz is 503 (the gate can be seen to fail)'
+if grep -q 'swenlly_assistant' "$LOG" && grep -q 'boot.assistant_login_unreachable' "$LOG"; then
+  pass 'and the log names the role (boot.assistant_login_unreachable, role swenlly_assistant)'
+else
+  fail 'the boot log does not name the swenlly_assistant role'; sed 's/^/  /' "$LOG"
+fi
+stop_server
+
 printf '\n'
 if [ "$FAILURES" -eq 0 ]; then printf 'boot check: all checks passed\n'; else printf 'boot check: %s FAILED\n' "$FAILURES"; fi
 exit "$FAILURES"

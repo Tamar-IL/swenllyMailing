@@ -23,6 +23,7 @@ import type { LoopDeps } from '../../src/domain/assistant/loop.ts';
 import { beginTurn } from '../../src/domain/assistant/service.ts';
 import type { ServiceConfig } from '../../src/domain/assistant/service.ts';
 import { runTool } from '../../src/domain/assistant/tools/registry.ts';
+import { CONVERSATION_TOO_LONG_REPLY } from '../../src/domain/assistant/history.ts';
 import { DEFAULT_PRICE_TABLE } from '../../src/lib/assistantConfig.ts';
 
 const TODO = (id: string): string | false => (process.env.RT91_STRICT ? false : `red-team 91 ${id}`);
@@ -31,12 +32,12 @@ const svcCfg: ServiceConfig = { ownerMessageMaxChars: 2000, turnsPerHour: 1000, 
   model: 'gpt-6.2-sol', providerProject: 'proj', providerIdKeyId: 'k1' };
 
 /** The fake model, behind a provider rule: `reject(params)` true answers `bad_request` the way the real API answers a 400. */
-function guardedFake(reject: (input: readonly Readonly<Record<string, unknown>>[]) => boolean) {
+function guardedFake(reject: (input: readonly Readonly<Record<string, unknown>>[]) => boolean, code: 'bad_request' | 'context_too_long' = 'bad_request') {
   const fake = createFakeLlm();
   const port: LlmPort = {
     provider: 'fake',
     async respond(params, opts) {
-      if (reject(params.input)) { fake.requests.push(structuredClone(params)); throw new LlmError('bad_request'); }
+      if (reject(params.input)) { fake.requests.push(structuredClone(params)); throw new LlmError(code); }
       return fake.respond(params, opts);
     },
   };
@@ -49,9 +50,9 @@ describe('red team 91: the assistant can be made to misbehave', () => {
   let clock: ReturnType<typeof manualClock>;
   let storage: string;
   const env = (c: ReturnType<typeof manualClock>) => ({ clock: c, platformMailDomain: 'mail.example', linkAllowlist: [], attachmentMaxBytes: 1_000_000, reservedGroupWords: ['כולם'] });
-  const depsFor = (port: LlmPort): LoopDeps => ({
+  const depsFor = (port: LlmPort, maxInputTokens?: number): LoopDeps => ({
     db: ctx.db, clock,
-    gateway: createGateway(port, { model: 'gpt-6.2-sol', effort: 'low', maxOutputTokens: 25000, priceTable: DEFAULT_PRICE_TABLE, providerIdKeys: { k1: KEY }, providerIdCurrentKeyId: 'k1' }),
+    gateway: createGateway(port, { model: 'gpt-6.2-sol', effort: 'low', maxOutputTokens: 25000, priceTable: DEFAULT_PRICE_TABLE, providerIdKeys: { k1: KEY }, providerIdCurrentKeyId: 'k1', ...(maxInputTokens ? { maxInputTokens } : {}) }),
     cfg: { enabled: true, platformDailyBudgetMicros: 100_000_000, maxLlmCalls: 6, cancelPollMs: 20 }, env: env(clock),
   });
   const no = async (): Promise<string | null> => null;
@@ -72,16 +73,17 @@ describe('red team 91: the assistant can be made to misbehave', () => {
   });
   after(async () => { await su?.end().catch(() => {}); await ctx?.drop(); });
 
-  it('RT91-01: a conversation whose history outgrows the context window is stuck for good (every later message fails `internal`, never `context_too_long`, never archived)',
-    { todo: TODO('RT91-01') }, async () => {
+  it('RT91-01: a conversation whose history outgrows the context window is not stuck: the turn ends `context_too_long`, the conversation is archived with a fixed notice, the next message works',
+    async () => {
       const t = await seedTenant(ctx.db, 'rt91ctx', storage);
       // The owner's own draft, 20,000 characters (the tool allows 60,000). get_draft returns it whole, and it is stored and replayed forever.
       const body = 'מבצע חנוכה בחנות. '.repeat(1100);
       const d = await su.query<{ id: string }>(`INSERT INTO broadcasts (tenant_id, subject, body_text) VALUES ($1,'מבצע',$2) RETURNING id`, [t.id, body]);
       // A stand-in for the provider's context window: the base request (developer message, one owner message) fits, two reads of the draft do not.
       const LIMIT = 50_000;
-      const { fake, port } = guardedFake((input) => JSON.stringify(input).length > LIMIT);
-      const deps = depsFor(port);
+      const { fake, port } = guardedFake((input) => JSON.stringify(input).length > LIMIT, 'context_too_long');
+      // The history budget sits under that window (here 30,000 estimated tokens = 60,000 characters of request, tools included).
+      const deps = depsFor(port, 30_000);
       fake.script.push({ kind: 'tool', name: 'get_draft', args: { id: d.rows[0]!.id } }, { kind: 'text', text: 'קראתי את הטיוטה.' });
       assert.equal(await turn(deps, t, 'תקרא את הטיוטה'), 'completed', 'one read fits');
       fake.script.push({ kind: 'tool', name: 'get_draft', args: { id: d.rows[0]!.id } }, { kind: 'text', text: 'שוב.' });
@@ -94,10 +96,45 @@ describe('red team 91: the assistant can be made to misbehave', () => {
       assert.ok(outcomes.includes('completed'), `the conversation recovered by itself (overflow: ${overflow}; later: ${outcomes.join(', ')}; conversations: ${conv.rows[0]!.n})`);
       // What the owner is told decides whether they can recover by hand: the UI offers "new conversation" only for `context_too_long`.
       assert.equal(overflow, 'context_too_long', 'the overflow is reported as context_too_long (the UI then offers a new conversation)');
+      // Recovery: the over-long conversation is archived with the fixed notice (same transaction), and the next message ran in a clean one.
+      assert.deepEqual(outcomes, ['completed', 'completed', 'completed']);
+      const convs = await su.query<{ status: string }>(`SELECT status::text AS status FROM assistant_conversations WHERE tenant_id = $1 ORDER BY created_at`, [t.id]);
+      assert.equal(convs.rows[0]!.status, 'archived');
+      assert.equal(convs.rows.filter((c) => c.status === 'active').length, 1, 'exactly one live conversation afterwards');
+      const notice = await su.query<{ n: number }>(`SELECT count(*)::int AS n FROM assistant_messages WHERE tenant_id = $1 AND role = 'notice' AND content->>'reply' = $2`, [t.id, CONVERSATION_TOO_LONG_REPLY]);
+      assert.equal(notice.rows[0]!.n, 1);
+      assert.equal(fake.requests.at(-1)!.input.length < 20, true, 'the new conversation replays only its own few items');
     });
 
-  it('RT91-02: a reasoning item without encrypted_content is stored and replayed; the provider refuses every later request and the conversation is stuck',
-    { todo: TODO('RT91-02') }, async () => {
+  it('RT91-01/06 backstop: when the provider itself refuses the request for its size (the budget was set above its window), the turn ends `context_too_long` and the conversation is archived, then recovers',
+    async () => {
+      const t = await seedTenant(ctx.db, 'rt91win', storage);
+      const body = 'מבצע חנוכה בחנות. '.repeat(1100);
+      const d = await su.query<{ id: string }>(`INSERT INTO broadcasts (tenant_id, subject, body_text) VALUES ($1,'מבצע',$2) RETURNING id`, [t.id, body]);
+      const { fake, port } = guardedFake((input) => JSON.stringify(input).length > 50_000, 'context_too_long');
+      const deps = depsFor(port);                                  // the default budget (100,000 tokens) is far above this stand-in window
+      fake.script.push({ kind: 'tool', name: 'get_draft', args: { id: d.rows[0]!.id } }, { kind: 'text', text: 'קראתי.' });
+      assert.equal(await turn(deps, t, 'תקרא את הטיוטה'), 'completed');
+      fake.script.push({ kind: 'tool', name: 'get_draft', args: { id: d.rows[0]!.id } });
+      assert.equal(await turn(deps, t, 'שוב'), 'context_too_long');
+      fake.script.push({ kind: 'text', text: 'כן.' });
+      assert.equal(await turn(deps, t, 'שלום'), 'completed');
+      const convs = await su.query<{ status: string }>(`SELECT status::text AS status FROM assistant_conversations WHERE tenant_id = $1 ORDER BY created_at`, [t.id]);
+      assert.deepEqual(convs.rows.map((c) => c.status), ['archived', 'active']);
+    });
+
+  it('RT91-01: no request over the budget is ever sent, and none is billed (one call is bounded by the budget and the output cap)',
+    async () => {
+      const t = await seedTenant(ctx.db, 'rt91bud', storage);
+      const { fake, port } = guardedFake(() => false);
+      const before = (await su.query<{ n: number }>(`SELECT count(*)::int AS n FROM assistant_usage WHERE tenant_id = $1`, [t.id])).rows[0]!.n;
+      assert.equal(await turn(depsFor(port, 1000), t, 'שלום'), 'context_too_long');   // the developer message and tools alone exceed 1,000 tokens
+      assert.equal(fake.requests.length, 0, 'nothing was sent');
+      assert.equal((await su.query<{ n: number }>(`SELECT count(*)::int AS n FROM assistant_usage WHERE tenant_id = $1`, [t.id])).rows[0]!.n, before, 'nothing was ledgered');
+    });
+
+  it('RT91-02: a reasoning item without encrypted_content is never stored or replayed; the turn ends `internal` and the conversation stays usable',
+    async () => {
       const t = await seedTenant(ctx.db, 'rt91rsn', storage);
       // Under store:false a reasoning item can only be replayed with its encrypted_content (doc 20 section 6.6 step 7, last row of the table).
       const { fake, port } = guardedFake((input) => input.some((i) => i['type'] === 'reasoning' && typeof i['encrypted_content'] !== 'string'));

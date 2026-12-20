@@ -33,12 +33,14 @@ export type LlmUsage = {
 export type LlmResult = {
   output: readonly ResponsesItem[];
   usage: LlmUsage;
-  status: 'completed' | 'incomplete';
+  /** Only the provider's own `completed` is `completed`; `failed`, `cancelled`, `in_progress`, `queued` and anything unknown are `failed` (RT91-05). */
+  status: 'completed' | 'incomplete' | 'failed';
 };
 
 /** The closed set a failed call maps to; raw provider text never travels past the adapter. */
 export type LlmFailureCode =
-  | 'rate_limited' | 'provider_unavailable' | 'timeout' | 'cancelled' | 'bad_request' | 'auth' | 'blocked_by_interlock';
+  | 'rate_limited' | 'provider_unavailable' | 'timeout' | 'cancelled' | 'bad_request' | 'auth' | 'blocked_by_interlock'
+  | 'context_too_long';
 
 export class LlmError extends Error {
   readonly code: LlmFailureCode;

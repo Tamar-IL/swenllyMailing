@@ -35,7 +35,7 @@ const mk = (status: number, body: unknown) => {
 
 describe('red team 91: provider response shapes the loop must not trust', () => {
   it('RT91-05: a response with status "failed" (or "cancelled") is not reported as completed, so its output is never stored and its tool calls never run',
-    { todo: TODO('RT91-05') }, async () => {
+    async () => {
       for (const status of ['failed', 'cancelled', 'in_progress']) {
         const body = { ...(okBody('x') as Record<string, unknown>), status, error: status === 'failed' ? { code: 'server_error', message: 'x' } : null,
           output: [{ type: 'function_call', id: 'fc_0123456789abcdefABCDEF0123456789', call_id: 'call_0123456789abcdefABCDEF01', name: 'send_test_to_owner', arguments: '{"source":"neutral","id":null}' }] };
@@ -47,7 +47,7 @@ describe('red team 91: provider response shapes the loop must not trust', () => 
     });
 
   it('RT91-06: the provider\'s context_length_exceeded 400 becomes context_too_long, the code whose UI offers a new conversation',
-    { todo: TODO('RT91-06') }, async () => {
+    async () => {
       const { gw, params } = mk(400, { error: { message: 'Your input exceeds the context window of this model.', type: 'invalid_request_error', param: 'input', code: 'context_length_exceeded' } });
       await assert.rejects(gw.call(params, new AbortController().signal, hooks), (e: unknown) => e instanceof AssistantError && e.code === 'context_too_long');
     });

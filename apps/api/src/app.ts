@@ -369,7 +369,7 @@ export function createApp(options: CreateAppOptions): App {
     alertWindowSeconds: config.alerts.windowSeconds,
   };
 
-  const assistant = createAssistantRuntime({ config, db, clock, llm: ports.llm, commitGate: makeCommitGate(db, imports) });
+  const assistant = createAssistantRuntime({ config, db, clock, llm: ports.llm, commitGate: makeCommitGate(db, imports), logger });
   registerRoutes(http, { config, db, clock, logger, queue, ports, lanes, compose, pipeline, driveConnect, imports, assistant }, API_ROUTES);
 
   async function keyringPreflight(): Promise<void> {

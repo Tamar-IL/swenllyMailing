@@ -11,6 +11,7 @@ import { api, type Session } from '../helpers/dashboard.ts';
 import { manualClock } from '../../src/lib/clock.ts';
 import { activate, BILLING_ON, insertPlan, setAccount } from '../helpers/billing.ts';
 import { importOwner, mapEmailColumn, pasteBatch, readyBody, HOUR, type BatchView } from '../helpers/imports.ts';
+import { silentLogger } from '../../src/lib/logger.ts';
 import { createAssistantRuntime } from '../../src/domain/assistant/runtime.ts';
 import { makeCommitGate } from '../../src/domain/import/service.ts';
 import { runTool } from '../../src/domain/assistant/tools/registry.ts';
@@ -36,7 +37,7 @@ const readyBatch = async (t: TestApp, owner: Session, emails: string[]): Promise
 /** What the model is told, through the production runtime's env and the real tool runner. */
 const toolStatus = async (t: TestApp, tenantId: string, batchId: string): Promise<unknown> => {
   const rt = createAssistantRuntime({ config: t.config, db: t.db, clock: t.clock, llm: t.app.ports.llm,
-    commitGate: makeCommitGate(t.db, { cfg: t.config.imports, billingEnabled: t.config.billing.enabled }) });
+    commitGate: makeCommitGate(t.db, { cfg: t.config.imports, billingEnabled: t.config.billing.enabled }), logger: silentLogger() });
   const r = await t.db.withAssistant(tenantId, null, (tx) => runTool({ tx, tenantId, env: rt.loop.env }, 'get_import_status', JSON.stringify({ import_id: batchId })));
   assert.ok(r.ok, 'the tool ran');
   const llm = r.outcome.llm as Record<string, unknown>;

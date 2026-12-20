@@ -14,6 +14,7 @@ import { createApp } from './app.ts';
 import { createDb } from './db/pool.ts';
 import { systemClock } from './lib/clock.ts';
 import { createLogger } from './lib/logger.ts';
+import { dbConfigFromConfig } from './db/fromConfig.ts';
 import { ConfigError } from './lib/errors.ts';
 import { createDriveTokenProvider } from './domain/integrations/driveCredentials.ts';
 
@@ -33,11 +34,15 @@ async function main(): Promise<void> {
   // logged loudly, never a reason to refuse to start. See config.ts's `productionWarnings`.
   for (const warning of config.warnings) logger.warn({ warning }, 'config.warning');
   const clock = systemClock;
-  const db = createDb({
-    appUrl: config.db.appUrl, systemUrl: config.db.systemUrl,
-    ...(config.db.secretsUrl ? { secretsUrl: config.db.secretsUrl } : {}),
-    clock,
-  });
+  let db;
+  try {
+    db = createDb(dbConfigFromConfig(config, clock));
+  } catch (err) {
+    if (!(err instanceof ConfigError)) throw err;
+    process.stderr.write(`${err.message}\n`);
+    process.exit(78);   // EX_CONFIG
+    return;
+  }
 
   // architecture §2.1's credential resolver seam, built HERE (not inside composition.ts, which
   // may not import domain/** — see `buildDriveIntegrationPorts`'s own doc comment) and handed to

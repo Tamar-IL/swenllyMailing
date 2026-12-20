@@ -4,7 +4,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeLog, type LogItem } from '../src/lib/assistantLog.ts';
+import { freezeLog, mergeLog, type LogItem } from '../src/lib/assistantLog.ts';
 import type { ConversationMessage } from '../src/lib/assistantApi.ts';
 import { checkReplyText } from '../../api/src/domain/assistant/prompt/evalHooks.ts';
 import { a } from '../src/i18n/heAssistant.ts';
@@ -15,10 +15,17 @@ const msgs = (...t: string[]): ConversationMessage[] => t.flatMap((text, i) => [
 
 describe('QA 88 D-2: the log keeps one React key per row, also after an egress restart', () => {
   // After `egress_blocked` the app freezes the old log on screen (rows keyed `s<seq>`) and the NEW conversation's rows restart at seq 1.
-  it('a stored row of the new conversation never has the key of a frozen row of the old one', { todo: 'QA 88 D-2 (minor): assistantLog.ts fromServer() keys rows `s${seq}`; frozen rows keep the same scheme. Real Chromium logs "two children with the same key s1, s3". Remove `todo` when the frozen rows are namespaced.' }, () => {
-    const frozen: LogItem[] = mergeLog([], msgs('שלום', 'ועכשיו?'), []);
+  it('a stored row of the new conversation never has the key of a frozen row of the old one', () => {
+    const frozen: LogItem[] = freezeLog(mergeLog([], msgs('שלום', 'ועכשיו?'), []), 1);
     const merged = mergeLog(frozen, msgs('נתחיל מחדש'), []);
     const ids = merged.map((i) => i.id);
+    assert.equal(new Set(ids).size, ids.length, `duplicate ids: ${ids.join(',')}`);
+  });
+
+  it('a second restart keeps the two frozen generations apart too', () => {
+    const g1 = freezeLog(mergeLog([], msgs('א', 'ב'), []), 1);
+    const g2 = freezeLog(mergeLog(g1, msgs('ג', 'ד'), []), 2);
+    const ids = mergeLog(g2, msgs('ה'), []).map((i) => i.id);
     assert.equal(new Set(ids).size, ids.length, `duplicate ids: ${ids.join(',')}`);
   });
 

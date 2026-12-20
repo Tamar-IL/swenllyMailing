@@ -339,6 +339,8 @@ export const subscriberDetail = {
 
 export const broadcasts = {
   title: 'דיוורים',
+  /** Doc 21 card/label wording, same words as the template and group chips. FT2-AC-1 / QA 88 D-4. */
+  assistantChip: 'טיוטה מהעוזר', // F-C pending
   newBroadcast: 'דיוור חדש',
   writeFirst: 'כתיבת הדיוור הראשון',
   columns: {

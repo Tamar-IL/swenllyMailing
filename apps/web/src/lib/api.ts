@@ -297,6 +297,8 @@ export type BroadcastSummary = {
   resumable: boolean;
   alreadyReceived: number;
   remaining: number;
+  /** FT-2: the draft was made by the assistant (the row's `ai_assisted`). Absent on an older API = false. */
+  aiAssisted?: boolean;
   lintStatus: 'unchecked' | 'warn' | 'pass';
   outcomes: {
     materialized: number; queued: number; sent: number; delivered: number;
@@ -369,6 +371,8 @@ export type DraftBroadcast = {
   audienceKind?: 'all' | 'group' | null;
   audienceGroupId?: string | null;
   contentDigest?: string;
+  /** FT-2: made by the assistant. Absent = false. */
+  aiAssisted?: boolean;
 };
 
 export type ScheduleRefusalReason =
@@ -886,6 +890,8 @@ export type BroadcastReview = {
   status: BroadcastSummary['status'];
   contentVersion: number;
   contentDigest: string;
+  /** FT-2: made by the assistant (survives edits). Absent = false. */
+  aiAssisted?: boolean;
   /** Why a `paused` broadcast was paused at send time; absent otherwise. */
   pausedReason?: string | null;
   /** See `BroadcastSummary.resumable`. */

@@ -104,14 +104,50 @@ export const RLM = '‏';
 export const rlmPrefixLines = (text: string): string =>
   text.split('\n').map((line) => (/^\s*[A-Za-z0-9@#+\-_.:/]/.test(line) ? RLM + line : line)).join('\n');
 
-const ADDRESS_TOKEN = /([^\s@<>()"',;]+@[^\s@<>()"',;]+\.[A-Za-z0-9-]+)/g;
+const isDelim = (c: string): boolean => /[\s@<>()"',;]/.test(c);
+const isTld = (c: string | undefined): boolean => c !== undefined && /[A-Za-z0-9-]/.test(c);
+
+/**
+ * Splits prose into [text, address, text, address, ...] like `split` with a capture group, in ONE linear pass.
+ * An address is `local@domain.tld`: a run of non-delimiter characters, an `@`, a run containing a last `.` followed by
+ * letters, digits or hyphens. The earlier single regex backtracked quadratically on a long token (0.5 s on 32,000
+ * characters, review 89 m7); each `@` here looks only at its own two runs, and a run never contains an `@`.
+ */
+export function splitAddresses(text: string): string[] {
+  if (!text.includes('@')) return [text];
+  const out: string[] = [];
+  let last = 0;
+  let from = text.indexOf('@');
+  while (from !== -1) {
+    let start = from;
+    while (start > last && !isDelim(text[start - 1]!)) start -= 1;
+    let runEnd = from + 1;
+    while (runEnd < text.length && !isDelim(text[runEnd]!)) runEnd += 1;
+    let end = -1;
+    if (start < from) {
+      for (let d = runEnd - 1; d > from + 1; d -= 1) {
+        if (text[d] === '.' && isTld(text[d + 1])) {
+          end = d + 1;
+          while (end < runEnd && isTld(text[end])) end += 1;
+          break;
+        }
+      }
+    }
+    if (end === -1) { from = text.indexOf('@', from + 1); continue; }
+    out.push(text.slice(last, start), text.slice(start, end));
+    last = end;
+    from = text.indexOf('@', end);
+  }
+  out.push(text.slice(last));
+  return out;
+}
 
 /**
  * Prose that may hold an address: every address is its own `<bdi>` run, so the full stop or comma
  * next to it cannot be dragged across it by the bidi algorithm (doc 21 §12, visual §6.4 r1).
  */
 export function IsolatedAddresses({ text }: { text: string }) {
-  const parts = text.split(ADDRESS_TOKEN);
+  const parts = splitAddresses(text);
   return (
     <>
       {parts.map((p, i) => (i % 2 === 1

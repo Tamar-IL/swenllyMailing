@@ -28,10 +28,13 @@ export function BroadcastsScreen() {
     {
       key: 'subject', header: he.broadcasts.columns.subject, primary: true, stackedAs: 'headline',
       cell: (row) => (
+        <>
         <Link to={`/broadcasts/${row.id}`} className="cell-link">
           {/* An owner-written subject may be Hebrew or Latin: dir="auto" resolves it (§6.4 r2). */}
           <UserText value={row.subject} />
         </Link>
+        {row.aiAssisted === true ? <>{' '}<span className="chip-neutral">{he.broadcasts.assistantChip}</span></> : null}
+        </>
       ),
     },
     {

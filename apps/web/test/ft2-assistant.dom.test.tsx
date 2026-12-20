@@ -977,3 +977,169 @@ describe('QA 86 regressions (keyboard focus, bidi, skip link)', () => {
     await waitFor(() => assert.ok(ui.getByRole('log')));
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// Phase 6 fix round (code review 89 M1 M2 m1 m2 m6 m8 m9; QA 88 D-2 D-4)
+// ---------------------------------------------------------------------------------------------
+describe('review 89 M1: retry after a failed SEND resends the text that failed, not the last answered one', () => {
+  it('A answered, B fails, נסו שוב posts B (posted = [A, B, B])', async () => {
+    const fake = fakeAssistant();
+    let n = 0;
+    fake.onPost = (t) => {
+      n += 1;
+      if (n === 2) return err(500, 'internal');
+      fake.messages.push({ seq: fake.messages.length + 1, role: 'owner', text: t }, { seq: fake.messages.length + 2, role: 'assistant', text: 'תשובה' });
+      return ok({ turnId: 't1', diverted: false });
+    };
+    fake.turns['t1'] = turn({ status: 'completed', reply: 'תשובה' });
+    const { ui } = mount({ fake });
+    await openPanel(ui);
+    type(ui, 'אלף'); fireEvent.click(sendBtn(ui));
+    await waitFor(() => assert.ok(ui.getByText('תשובה')));
+    type(ui, 'בית'); fireEvent.click(sendBtn(ui));
+    await waitFor(() => assert.ok(ui.getByText(a.err.sendFailed)));
+    fireEvent.click(inPanel(ui).getByRole('button', { name: a.err.retry }));
+    await waitFor(() => assert.equal(fake.posted.length, 3));
+    assert.deepEqual(fake.posted, ['אלף', 'בית', 'בית']);
+  });
+});
+
+describe('review 89 M2: Settings "delete conversation" clears what is on screen too', () => {
+  it('after an egress restart, deleting from Settings leaves an empty log (frozen rows, restart flag and all)', async () => {
+    const fake = fakeAssistant({ messages: [{ seq: 1, role: 'owner', text: 'ישן' }, { seq: 2, role: 'assistant', text: 'תשובה ישנה' }] });
+    fake.turns['t1'] = turn({ status: 'failed', code: 'egress_blocked', reply: CONVERSATION_RESTARTED_REPLY });
+    const { ui } = mount({ fake, path: '/settings' });
+    await openPanel(ui);
+    await waitFor(() => assert.ok(ui.getByText('תשובה ישנה')));
+    type(ui, 'חדש'); fake.messages = [];
+    fireEvent.click(sendBtn(ui));
+    await waitFor(() => assert.ok(ui.getByText(a.restarted.line)));
+    assert.equal(window.sessionStorage.getItem('swenlly.assistant.restarted'), '1');
+    fireEvent.click(ui.getByRole('button', { name: a.panel.close }));
+    fireEvent.click(ui.getByRole('button', { name: a.settings.clear }));
+    fireEvent.click(within(ui.getByRole('dialog')).getByRole('button', { name: a.settings.clearDo }));
+    await waitFor(() => assert.ok(ui.getByText(a.settings.cleared)));
+    assert.equal(window.sessionStorage.getItem('swenlly.assistant.restarted'), null);
+    fireEvent.click(pill(ui)!);
+    await waitFor(() => assert.ok(ui.getByRole('log')));
+    assert.equal(ui.queryByText('תשובה ישנה'), null, 'the deleted history is not on screen');
+    assert.equal(ui.queryByText(a.restarted.line), null);
+  });
+});
+
+describe('review 89 m2: a first conversation load that failed still adopts a running turn on retry', () => {
+  it('the retry polls the running turn', async () => {
+    const fake = fakeAssistant(); fake.runningTurnId = 't1'; fake.turns['t1'] = turn();
+    let first = true;
+    const { ui, log } = mount({ fake, extra: { 'GET /api/assistant/conversation': () => {
+      if (first) { first = false; return err(500, 'internal'); }
+      return ok({ messages: fake.messages, runningTurnId: fake.runningTurnId });
+    } } });
+    await openPanel(ui);
+    await waitFor(() => assert.ok(ui.getByText(a.panel.loadFailed)));
+    assert.equal(calls(log, 'GET', '/api/assistant/turns/t1').length, 0);
+    fireEvent.click(inPanel(ui).getAllByRole('button', { name: a.panel.retry })[0]!);
+    await waitFor(() => assert.ok(calls(log, 'GET', '/api/assistant/turns/t1').length > 0), { timeout: 2000 });
+    await waitFor(() => assert.ok(ui.getByText(a.thinking)));
+  });
+});
+
+describe('review 89 m1: sign-out removes the assistant draft and the restart flag from the tab', () => {
+  it('signOut() clears both keys', async () => {
+    window.sessionStorage.setItem('swenlly.assistant.draft', 'טיוטה של בעלים קודם');
+    window.sessionStorage.setItem('swenlly.assistant.restarted', '1');
+    installFetch({ 'POST /api/auth/logout': () => ok({}) });
+    const Probe = () => { const au = hooks.useAuth(); return <button onClick={() => void au.signOut()}>out</button>; };
+    const ui = render(<hooks.ToastProvider><hooks.AuthProvider><Probe /></hooks.AuthProvider></hooks.ToastProvider>);
+    fireEvent.click(await ui.findByRole('button', { name: 'out' }));
+    await waitFor(() => assert.equal(window.sessionStorage.getItem('swenlly.assistant.draft'), null));
+    assert.equal(window.sessionStorage.getItem('swenlly.assistant.restarted'), null);
+  });
+});
+
+describe('review 89 m6: owner-authored text is never a String.replace replacement or concatenated into a Hebrew title', () => {
+  it('a display name with $& is shown as typed on /start', async () => {
+    const { ui } = mount({ path: '/start', setup: { lastMode: null, mode: 'assistant' }, extra: {
+      '/api/auth/me': () => ok({ ...hooksMe(), user: { id: 'u1', email: 'o@example.com', displayName: 'משה $& $\'' } }),
+    } });
+    await waitFor(() => assert.ok(ui.getByText(a.start.cta)));
+    assert.ok(ui.getByText(a.start.greeting.replace('{name}', () => 'משה $& $\'')));
+  });
+
+  it('the group card title isolates the group name in a bdi', async () => {
+    const G = '33333333-3333-4333-8333-333333333333';
+    const fake = fakeAssistant({ messages: [{ seq: 1, role: 'card', kind: 'group_assign', id: G }] });
+    const { ui } = mount({ fake, extra: { [`/api/groups/${G}`]: () => ok({ group: { id: G, name: 'VIP Club', members: 3, active: 2, pending: 1, createdByAssistant: false, ownerSaved: true, createdAt: '2026-12-01T00:00:00Z' } }) } });
+    await openPanel(ui);
+    const h = await waitFor(() => { const e = ui.container.querySelector('.sys-card__title'); assert.ok(e && e.textContent?.includes('VIP')); return e!; });
+    const b = h.querySelector('bdi');
+    assert.ok(b, 'the name is inside a bdi');
+    assert.equal(b!.textContent, 'VIP Club');
+    assert.equal(b!.getAttribute('dir'), 'auto');
+  });
+});
+const hooksMe = () => ({ tenant: { id: 't1', slug: 'shop', displayName: 'חנות', ownerEmail: 'o@example.com', consentMode: 'double_opt_in', assistantEnabled: false }, addresses: { subscribe: 's@x', bare: 'b@x' }, csrfToken: 'csrf' });
+
+describe('review 89 m8: only a plain left click on a setup row is intercepted', () => {
+  it('ctrl, meta, shift and middle clicks keep the link default; a plain click opens the panel', async () => {
+    const { ui } = mount({ path: '/#setup', setup: { lastMode: 'assistant', mode: 'assistant' } });
+    await waitFor(() => assert.ok(ui.container.querySelector('a.setup-row__link')));
+    const link = ui.container.querySelector('a.setup-row__link')!;
+    assert.equal(fireEvent.click(link, { ctrlKey: true }), true, 'ctrl-click not prevented');
+    assert.equal(fireEvent.click(link, { metaKey: true }), true, 'meta-click not prevented');
+    assert.equal(fireEvent.click(link, { shiftKey: true }), true, 'shift-click not prevented');
+    assert.equal(fireEvent.click(link, { button: 1 }), true, 'middle-click not prevented');
+    assert.equal(fireEvent.click(link), false, 'a plain click is intercepted');
+  });
+});
+
+describe('review 89 m9: the mobile sheet leaves the toast region live', () => {
+  it('everything else is inert, the toast host is not', async () => {
+    const orig = window.matchMedia;
+    window.matchMedia = ((q: string) => ({ matches: true, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as never;
+    try {
+      const { ui } = mount();
+      await openPanel(ui);
+      await waitFor(() => assert.ok(ui.container.querySelector('[inert]')), { timeout: 1000 });
+      const host = ui.container.querySelector('.toast-region');
+      assert.ok(host, 'the toast host exists');
+      assert.equal(host!.hasAttribute('inert'), false);
+    } finally { window.matchMedia = orig; }
+  });
+});
+
+describe('QA 88 D-4: an assistant-made broadcast draft is labelled', () => {
+  const row = (over: Record<string, unknown>) => ({
+    id: 'b1', subject: 'דיוור א', status: 'draft', createdAt: '2026-12-01T00:00:00Z', startedAt: null, completedAt: null, scheduledAt: null, recipientCount: 0,
+    lintStatus: 'unchecked', outcomes: { materialized: 0, queued: 0, sent: 0, delivered: 0, bounced: 0, complained: 0, skipped: 0, noLongerActive: 0 },
+    paced: { sent: 0, total: 0, nextWindowAt: null, estimatedCompletionAt: null }, resumable: false, alreadyReceived: 0, remaining: 0, ...over,
+  });
+  it('the list shows the chip for aiAssisted:true and none for false or an absent field', async () => {
+    const { ui } = mount({ path: '/broadcasts', extra: { '/api/broadcasts': () => ok({ rows: [row({ id: 'b1', aiAssisted: true }), row({ id: 'b2', subject: 'דיוור ב', aiAssisted: false }), row({ id: 'b3', subject: 'דיוור ג' })], nextCursor: null }) } });
+    await waitFor(() => assert.ok(ui.getAllByText('דיוור ב').length > 0));
+    const he_ = await import('../src/i18n/he.ts');
+    assert.equal(ui.getAllByText(he_.broadcasts.assistantChip).length, ui.getAllByText('דיוור א').length, 'one chip per rendering of the row of b1, none for b2 or b3');
+    assert.ok(ui.getAllByText('דיוור א')[0]!.closest('td, li, div')!.textContent!.includes(he_.broadcasts.assistantChip));
+  });
+});
+
+describe('QA 88 D-4: the composer labels an assistant-made draft it opens', () => {
+  const B = '44444444-4444-4444-8444-444444444444';
+  const review = (over: Record<string, unknown>) => ({
+    id: B, status: 'draft', contentVersion: 1, contentDigest: 'd1', resumable: false, alreadyReceived: 0, remaining: 0, subject: 'נושא', bodyText: 'גוף',
+    bodyHtml: null, sendLockedAt: null, fromTemplateId: null,
+    audience: { kind: null, groupId: null, groupName: null, groupArchived: false, choiceRequired: true, sendable: 0, excluded: { pending: 0, unsubscribed: 0, bounced: 0, suppressed: 0, test: 0 } }, ...over,
+  });
+  for (const [label, over, shown] of [['true', { aiAssisted: true }, true], ['false', { aiAssisted: false }, false], ['absent', {}, false]] as const) {
+    it(`aiAssisted ${label}: chip ${shown ? 'shown' : 'not shown'}`, async () => {
+      const he_ = await import('../src/i18n/he.ts');
+      const { ui } = mount({ path: `/broadcasts/new?draft=${B}`, extra: {
+        [`/api/broadcasts/${B}/review`]: () => ok(review(over)),
+        [`/api/broadcasts/${B}`]: () => ok({ id: B, subject: 'נושא', status: 'draft' }),
+        '/api/files': () => ok({ files: [] }), '/api/groups': () => ok({ groups: [] }),
+      } });
+      await waitFor(() => assert.equal((ui.container.querySelector('input[type="text"], input:not([type])') as HTMLInputElement | null)?.value, 'נושא'));
+      assert.equal(ui.queryAllByText(he_.broadcasts.assistantChip).length > 0, shown);
+    });
+  }
+});

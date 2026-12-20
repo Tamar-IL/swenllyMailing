@@ -29,7 +29,7 @@ function FirstMessage({ name }: { name: string }) {
     <div className="msg msg--assistant msg--first">
       <span className="visually-hidden">{a.prefix.assistant}</span>
       <span className="msg__label" aria-hidden="true">{a.labels.assistant}</span>
-      <p className="msg__text">{name ? a.start.greeting.replace('{name}', name) : a.start.greetingBare}</p>
+      <p className="msg__text">{name ? a.start.greeting.replace('{name}', () => name) : a.start.greetingBare}</p>
       <p className="msg__text">{he.interpolate(first!, { brand }).map((p, i) => <span key={i}>{p as React.ReactNode}</span>)}</p>
       {rest.map((l) => <p key={l} className="msg__text">{l}</p>)}
       <p className="msg__text">{a.start.hands}</p>

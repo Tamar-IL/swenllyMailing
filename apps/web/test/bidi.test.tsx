@@ -22,7 +22,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { Machine, Prominent, RLM, rlmPrefixLines, UserText, Verbatim } from '../src/lib/bidi.tsx';
+import { IsolatedAddresses, splitAddresses, Machine, Prominent, RLM, rlmPrefixLines, UserText, Verbatim } from '../src/lib/bidi.tsx';
 import { feedSentence } from '../src/components/narration.tsx';
 import { PasteBlock, buildPasteBlock } from '../src/components/evidence.tsx';
 import type { FeedEvent } from '../src/lib/api.ts';
@@ -259,3 +259,21 @@ describe('bidi §6.4 r6 — plain text, where <bdi> does not exist', () => {
 
 const escapeHtml = (value: string): string =>
   value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+describe('IsolatedAddresses is linear (review 89 m7)', () => {
+  it('a 64,000-character unbroken token is split in well under a second, and addresses are still isolated', () => {
+    const long = 'a'.repeat(64_000);
+    const t0 = Date.now();
+    const html = renderToStaticMarkup(<IsolatedAddresses text={long} />);
+    const dt = Date.now() - t0;
+    assert.ok(dt < 100, `took ${dt} ms`);
+    assert.equal(html.length, long.length);
+    const mixed = renderToStaticMarkup(<IsolatedAddresses text={`${'x'.repeat(64_000)} כתבו ל-moshe@example.com, תודה. ${'@'.repeat(2000)}`} />);
+    assert.ok(mixed.includes('moshe@example.com</bdi>'));
+  });
+  it('matches the old regex on edge shapes', () => {
+    const cases = ['a@b.c', 'a@b', '@b.c', 'x a@b.co. y', 'a@@b.c', 'a@b.c@d.e', 'a.b@c.d.e,f', 'a@b.', 'a@.b', 'מייל:a@b.com)'];
+    const RX = /([^\s@<>()"',;]+@[^\s@<>()"',;]+\.[A-Za-z0-9-]+)/g;
+    for (const c of cases) assert.deepEqual(splitAddresses(c), c.split(RX), c);
+  });
+});

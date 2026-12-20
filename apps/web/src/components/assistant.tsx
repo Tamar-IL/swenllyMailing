@@ -388,7 +388,8 @@ export function AssistantDock() {
     if (!as.open || !mobile) return undefined;
     const sheet = panelRef.current; const parent = sheet?.parentElement;
     if (!sheet || !parent) return undefined;
-    const others = Array.from(parent.children).filter((c) => c !== sheet && !c.classList.contains('modal-backdrop'));
+    const others = Array.from(parent.children).filter((c) => c !== sheet && !c.classList.contains('modal-backdrop') && !c.classList.contains('toast-region'));
+    // (the toast host stays live: a toast fired while the sheet is open must still be announced, review 89 m9)
     others.forEach((c) => c.setAttribute('inert', ''));
     return () => others.forEach((c) => c.removeAttribute('inert'));
   }, [as.open, mobile]);

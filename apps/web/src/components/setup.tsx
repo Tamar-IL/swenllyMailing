@@ -161,7 +161,11 @@ function StepRow({ s, index, current, busy, commitAvailable, onSkip, onOpen }: {
         to={stepHref(s)}
         className="setup-row__link"
         aria-current={current ? 'step' : undefined}
-        onClick={onOpen ? (e) => { e.preventDefault(); onOpen(); } : undefined}
+        onClick={onOpen ? (e) => {
+          // Only a plain left click opens the panel; ctrl/meta/shift/middle keep the browser's "open in new tab" (review 89 m8).
+          if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+          e.preventDefault(); onOpen();
+        } : undefined}
       >
         <SetupGlyph status={s.status} />
         <span className="setup-row__text">

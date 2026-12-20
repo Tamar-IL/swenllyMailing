@@ -13,6 +13,7 @@ import {
   type ReactNode,
 } from 'react';
 import { api, ApiError, setCsrfToken, type Me } from './api.ts';
+import { clearAssistantBrowserState } from './assistantLog.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Session
@@ -46,7 +47,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setCsrfToken(null);
       // Only a 401 means "not signed in". A network failure must NOT bounce the owner to the
       // login screen — that would discard whatever they were doing over a dropped packet.
-      if (err instanceof ApiError && err.isUnauthorized) setState({ status: 'anonymous' });
+      if (err instanceof ApiError && err.isUnauthorized) { clearAssistantBrowserState(); setState({ status: 'anonymous' }); }
       else setState((prev) => (prev.status === 'signedIn' ? prev : { status: 'anonymous' }));
     }
   }, []);
@@ -54,6 +55,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     try { await api('/api/auth/logout', { method: 'POST' }); } catch { /* sign out regardless */ }
     setCsrfToken(null);
+    clearAssistantBrowserState();
     setState({ status: 'anonymous' });
   }, []);
 

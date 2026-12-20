@@ -177,6 +177,7 @@ export function ComposerScreen() {
   const [acknowledged, setAcknowledged] = useState(false);
 
   const [broadcastId, setBroadcastId] = useState<string | null>(null);
+  const [aiAssisted, setAiAssisted] = useState(false);
   const idRef = useRef<string | null>(null);
   const [pause, setPause] = useState<PauseView | null>(null);
   const reopenedPaused = pause !== null;
@@ -257,6 +258,7 @@ export function ComposerScreen() {
       idRef.current = draft.id;
       lastSavedRef.current = key;
       setBroadcastId(draft.id);
+      if (draft.aiAssisted !== undefined) setAiAssisted(draft.aiAssisted === true);
       setSaveState('saved');
       return draft;
     } catch (err) {
@@ -328,6 +330,7 @@ export function ComposerScreen() {
         // The review carries everything the pause needs: reason, `resumable`, `alreadyReceived`, `remaining`.
         setPause(review.status === 'paused' ? pauseView(review) : null);
         setLockedAt(review.sendLockedAt);
+        setAiAssisted(review.aiAssisted === true);
         idRef.current = review.id;
         setBroadcastId(review.id);
         const openSubject = commercialLabel ? stripSubjectLabel(review.subject) : review.subject;
@@ -479,6 +482,7 @@ export function ComposerScreen() {
     <>
       <ScreenHeader
         title={he.composer.title}
+        chip={aiAssisted ? <span className="chip-neutral">{he.broadcasts.assistantChip}</span> : undefined}
         actions={(
           <>
             {hasContent

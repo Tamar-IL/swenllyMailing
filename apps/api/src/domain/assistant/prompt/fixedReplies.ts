@@ -32,11 +32,15 @@ export const PASTE_DIVERSION_REPLY =
   'להוספת אנשים נוספים תמיד אפשר להשתמש בכרטיס "הוספת נרשמים".';
 
 /**
- * 1b. Only phone numbers, ID numbers or card numbers were removed from the owner's message (no import card exists
- * for them: they are not contact data, doc 20 section 6.3). [new copy]
+ * 1b. The message was held back for a long number, and no address was in it (no import card exists: doc 20 section 6.3). The gate
+ * cannot tell a phone, an ID or a card number from opening hours, prayer times, a price list or a run of sizes (review 93 M-3, 94), so
+ * the text must be true for both: it says the message held something that looks like a number we do not keep in chat, and how to
+ * go on. It names no kind and does not say "phone". F-C PENDING (register review); replaces ft2-4 "מספרי טלפון ומספרים מזהים לא
+ * נשמרים כאן…", which told an owner who typed opening hours that phone numbers are not kept. [new copy]
  */
 export const PHONE_OR_ID_DIVERSION_REPLY =
-  'מספרי טלפון ומספרים מזהים לא נשמרים כאן, והעוזר לא רואה אותם. הדיוורים נשלחים רק במייל.';
+  'בהודעה היה רצף שנראה כמו מספר שלא נשמר בצ׳אט, ולכן העוזר לא ראה אותה.\n' +
+  'אפשר לכתוב שוב בלי המספרים, ואת השעות, התאריכים והמחירים לכתוב ישירות בעורך. הדיוורים נשלחים רק במייל.';
 
 /** 2. Out of scope. [new copy] (doc 21 section 5.6, verbatim). */
 export const OFF_TOPIC_REFUSAL = 'אני כאן לעזור בהגדרה ובכתיבת דיוורים. במה אפשר לעזור בזה?';

@@ -104,9 +104,16 @@ describe('boot preflight: unreachable database vs failed interlock', () => {
     assert.equal((await get(port, '/healthz')).status, 503);
     const a = await admin();
     cleanup.push(async () => { const c = await admin(); await c.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`); await c.end(); });
-    await a.query(`CREATE DATABASE "${database}" TEMPLATE "${TEMPLATE}"`); await a.end();
-    const owner = new pg.Client({ connectionString: url('swenlly_owner', database) }); await owner.connect();
+    // Build the database complete under another name, then RENAME it into place, so it appears to the
+    // retrying preflight already holding the ghost row. Creating it under its final name and inserting
+    // afterwards raced: a retry that landed in between saw a clean database, booted ready (correctly),
+    // and onFatal never fired (failed about 1 run in 3).
+    const staging = `${database}_stg`;
+    cleanup.push(async () => { const c = await admin(); await c.query(`DROP DATABASE IF EXISTS "${staging}" WITH (FORCE)`); await c.end(); });
+    await a.query(`CREATE DATABASE "${staging}" TEMPLATE "${TEMPLATE}"`);
+    const owner = new pg.Client({ connectionString: url('swenlly_owner', staging) }); await owner.connect();
     await owner.query(`INSERT INTO import_invite_blocklist (email_hmac, key_id, created_at) VALUES (decode(repeat('cd', 32), 'hex'), 'ghost', now())`); await owner.end();
+    await a.query(`ALTER DATABASE "${staging}" RENAME TO "${database}"`); await a.end();
     await until(() => fatal !== null, 'onFatal');
     assert.ok(fatal instanceof ConfigError && /ghost/.test(fatal.message));
     assert.equal((await get(port, '/healthz')).status, 503, 'a failed interlock never serves as healthy');

@@ -22,8 +22,8 @@ import type { SetupFacts, SetupMode } from '../../setup/state.ts';
 import { restoreFields, refuseContacts, tokenise, tokeniseFields } from '../piiTokens.ts';
 import { toolOutputHits } from '../egressGuard.ts';
 import { normaliseText } from '../../import/decode.ts';
-import { commitStatusOf, refusalFor } from '../../import/service.ts';
-import type { CapacityGate, CommitStatus } from '../../import/service.ts';
+import { commitStatusOf, refusalFor } from '../../setup/commitGate.ts';
+import type { CapacityGate, CommitStatus } from '../../setup/commitGate.ts';
 import { SHOW_CARD_KINDS, SEND_TEST_SOURCES, TOOL_NAMES } from '../prompt/index.ts';
 import type { ToolName } from '../prompt/index.ts';
 import type { Clock } from '../../../lib/clock.ts';
@@ -40,7 +40,7 @@ export type ToolEnv = {
   clock: Clock; platformMailDomain: string; linkAllowlist: readonly string[]; attachmentMaxBytes: number; reservedGroupWords: readonly string[];
   /**
    * The commit gate, read by the SAME function the commit calls (`readCapacityGate`, critic 93 M-2), in the owner's role: the
-   * assistant role cannot read billing. Absent, or throwing, means `commit_status: 'unavailable'` (fails closed, RT91-08).
+   * assistant role cannot read billing. Injected by app.ts (the assistant may not import the import service). Absent, or throwing, means `commit_status: 'unavailable'` (fails closed, RT91-08).
    */
   commitGate?: (tenantId: string) => Promise<CapacityGate>;
 };

@@ -465,10 +465,10 @@ export async function markReady(
 // ---------------------------------------------------------------------------------------------
 // capacity (doc 20 section 2.8)
 // ---------------------------------------------------------------------------------------------
-export type CapacityRefusal = { reason: 'commit_unavailable' | 'over_capacity' | 'trial_review_pending'; detail?: Record<string, unknown> };
-
-/** What decides whether a commit may start, read once: a hard refusal, or the room left under the plan's ceiling (null = no ceiling). */
-export type CapacityGate = { blocked: CapacityRefusal | null; room: { current: number; ceiling: number; planLimit: number } | null };
+import type { CapacityRefusal, CapacityGate } from '../setup/commitGate.ts';
+import { refusalFor } from '../setup/commitGate.ts';
+export type { CapacityRefusal, CapacityGate, CommitStatus } from '../setup/commitGate.ts';
+export { refusalFor, commitStatusOf } from '../setup/commitGate.ts';
 
 /**
  * The ONE predicate behind "may this list be committed" (`checkCapacity` for the commit, `commitStatusOf` for the assistant's
@@ -492,23 +492,13 @@ export async function readCapacityGate(tx: Tx, deps: Pick<ImportDeps, 'cfg' | 'b
   return { blocked: null, room: { current: Number(held.rows[0]?.n ?? '0') + Number(unplaced.rows[0]?.n ?? '0'), ceiling: subscriberHardCeiling(account.plan), planLimit: account.plan.maxActiveSubscribers } };
 }
 
-/** The gate applied to a list of `newRows` new people. */
-export function refusalFor(gate: CapacityGate, newRows: number): CapacityRefusal | null {
-  if (gate.blocked) return gate.blocked;
-  const r = gate.room;
-  if (r && r.current + newRows > r.ceiling) return { reason: 'over_capacity', detail: { current: r.current, ceiling: r.ceiling, planLimit: r.planLimit } };
-  return null;
-}
-
 export async function checkCapacity(tx: Tx, deps: ImportDeps, tenantId: string, newRows: number): Promise<CapacityRefusal | null> {
   return refusalFor(await readCapacityGate(tx, deps, tenantId, { lock: true }), newRows);
 }
 
-/** What the assistant may tell the owner about invitations going out: a closed enum, never a reason. */
-export type CommitStatus = 'available' | 'held_for_review' | 'unavailable';
-export function commitStatusOf(refusal: CapacityRefusal | null): CommitStatus {
-  if (!refusal) return 'available';
-  return refusal.reason === 'trial_review_pending' ? 'held_for_review' : 'unavailable';
+/** The gate as a function of the tenant, for the assistant (which cannot import this file): read in the owner's role, no lock, fresh per call. */
+export function makeCommitGate(db: Db, deps: Pick<ImportDeps, 'cfg' | 'billingEnabled'>): (tenantId: string) => Promise<CapacityGate> {
+  return (tenantId) => db.withTenant(tenantId, (tx) => readCapacityGate(tx, deps, tenantId, { lock: false }));
 }
 
 // ---------------------------------------------------------------------------------------------

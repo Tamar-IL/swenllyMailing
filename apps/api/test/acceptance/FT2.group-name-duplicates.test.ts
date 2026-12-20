@@ -39,7 +39,7 @@ async function importInto(t: TestApp, owner: Session, emails: string[]) {
   await t.app.worker.drain();
 }
 const assistantCreates = async (t: TestApp, shop: TestTenant) => {
-  const rt = createAssistantRuntime({ config: t.config, db: t.db, clock: t.clock, llm: t.app.ports.llm });
+  const rt = createAssistantRuntime({ config: t.config, db: t.db, clock: t.clock, llm: t.app.ports.llm, commitGate: async () => ({ blocked: null, room: null }) });
   return t.db.withAssistant(shop.id, null, (tx) => runTool({ tx, tenantId: shop.id, env: rt.loop.env }, 'create_group', JSON.stringify({ name: NAME })));
 };
 const membersByGroup = (t: TestApp) => sql<{ origin: string; saved: boolean; n: number }>(t,

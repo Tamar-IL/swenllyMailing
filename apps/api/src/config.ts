@@ -17,7 +17,8 @@ import { z } from 'zod';
 import { ConfigError } from './lib/errors.ts';
 import { SES_REGIONS, parseSnsTopicArn } from './lib/aws.ts';
 import {
-  MODEL_EFFORTS, OPENAI_HOSTS, SDK_REFUSED_ENV, parsePriceTable, pessimisticSetupCostMicros, type PriceTable,
+  EFFORT_VALUES, MODEL_EFFORTS, OPENAI_HOSTS, SDK_REFUSED_ENV, dearestPrice, parseModelRoutes, parsePriceTable, pessimisticSetupCostMicros,
+  type ModelRoutes, type PriceTable,
 } from './lib/assistantConfig.ts';
 
 const bool = (dflt: boolean) =>
@@ -581,7 +582,9 @@ export const envSchema = z.object({
   OPENAI_ORG_ID: z.string().trim().optional(),
   OPENAI_BASE_URL: z.string().trim().default('https://api.openai.com/v1'),
   ASSISTANT_MODEL: z.string().trim().default('gpt-6.3-astra'),
-  ASSISTANT_EFFORT: z.enum(['none', 'low', 'medium', 'high']).default('low'),
+  ASSISTANT_EFFORT: z.enum(EFFORT_VALUES).default('low'),
+  /** Per-class models (doc 20 section 15): `{"setup":{"model","effort"},"draft":{"model","effort"}}`. Blank = both classes use ASSISTANT_MODEL / ASSISTANT_EFFORT (today's behaviour). */
+  ASSISTANT_MODELS_JSON: z.string().trim().optional(),
   ASSISTANT_MAX_OUTPUT_TOKENS: int(25_000),
   ASSISTANT_PRICE_TABLE_JSON: z.string().trim().optional(),
   ASSISTANT_PROVIDER_ID_KEYS: z.string().trim().optional(),
@@ -761,6 +764,8 @@ export type Config = Readonly<{
     openai: { apiKey: string | null; projectId: string | null; orgId: string | null; baseUrl: string };
     model: string;
     effort: Env['ASSISTANT_EFFORT'];
+    /** The model and effort per class of call; `model` and `effort` above are the `setup` class. Both classes equal = the router is a no-op. */
+    models: ModelRoutes;
     maxOutputTokens: number;
     priceTable: PriceTable;
     providerIdKeys: Readonly<Record<string, string>>;
@@ -933,6 +938,13 @@ function isLiveDeployment(e: Env): boolean {
   return liveProviderEntries(e).length > 0 || !isLoopbackUrl(e.APP_BASE_URL);
 }
 
+/** The model and effort per class: `ASSISTANT_MODELS_JSON` when set, else both classes are `ASSISTANT_MODEL` / `ASSISTANT_EFFORT`. `null` for a malformed JSON. */
+function assistantRoutes(e: Env): ModelRoutes | null {
+  if (e.ASSISTANT_MODELS_JSON !== undefined && e.ASSISTANT_MODELS_JSON !== '') return parseModelRoutes(e.ASSISTANT_MODELS_JSON);
+  const c = { model: e.ASSISTANT_MODEL, effort: e.ASSISTANT_EFFORT as string };
+  return { setup: c, draft: c };
+}
+
 function crossFieldChecks(e: Env, raw: NodeJS.ProcessEnv | Record<string, unknown>): string[] {
   const problems: string[] = [];
 
@@ -958,22 +970,33 @@ function crossFieldChecks(e: Env, raw: NodeJS.ProcessEnv | Record<string, unknow
   if (prices === null) {
     problems.push('ASSISTANT_PRICE_TABLE_JSON must be a JSON object of {model: {in, cached_in, cache_write_30m, cache_write_12h, out, residency_multiplier}} with non-negative numbers');
   } else {
-    const price = prices[e.ASSISTANT_MODEL];
-    if (!price) {
-      problems.push(`ASSISTANT_MODEL=${e.ASSISTANT_MODEL} has no row in the price table: the ledger could not cost its calls`);
+    const routes = assistantRoutes(e);
+    if (routes === null) {
+      problems.push('ASSISTANT_MODELS_JSON must be {"setup":{"model":"...","effort":"..."},"draft":{"model":"...","effort":"..."}} and nothing else (doc 20 section 15)');
     } else {
-      const allowed = MODEL_EFFORTS[e.ASSISTANT_MODEL];
-      if (allowed && !allowed.includes(e.ASSISTANT_EFFORT)) {
-        problems.push(`ASSISTANT_EFFORT=${e.ASSISTANT_EFFORT} is not accepted by ${e.ASSISTANT_MODEL} (${allowed.join('|')})`);
+      for (const cls of ['setup', 'draft'] as const) {
+        const { model, effort } = routes[cls];
+        const label = e.ASSISTANT_MODELS_JSON ? `ASSISTANT_MODELS_JSON ${cls}` : 'ASSISTANT_MODEL/ASSISTANT_EFFORT';
+        if (!prices[model]) { problems.push(`${label}: model ${model} has no row in the price table: the ledger could not cost its calls`); continue; }
+        const allowed = MODEL_EFFORTS[model];
+        if (!allowed) problems.push(`${label}: model ${model} has no row in the per-model effort table (MODEL_EFFORTS): its accepted efforts are unknown, so none is sent`);
+        else if (!allowed.includes(effort)) problems.push(`${label}: effort ${effort} is not accepted by ${model} (${allowed.join('|')})`);
       }
-      const needed = Math.ceil(1.25 * pessimisticSetupCostMicros(price));
-      if (e.ASSISTANT_SETUP_FLOOR_MICROUSD < needed) {
-        problems.push(
-          `ASSISTANT_SETUP_FLOOR_MICROUSD=${e.ASSISTANT_SETUP_FLOOR_MICROUSD} is below 1.25 x the pessimistic setup cost of ${e.ASSISTANT_MODEL} (${needed}): `
-          + 'the cap would trip during onboarding (doc 20 §6.8)');
+      // The setup floor is sized for the DEAREST configured model, whichever class it serves (a draft call on Astra costs what it costs).
+      const dear = dearestPrice(routes, prices);
+      if (dear) {
+        const needed = Math.ceil(1.25 * pessimisticSetupCostMicros(dear.price));
+        if (e.ASSISTANT_SETUP_FLOOR_MICROUSD < needed) {
+          problems.push(
+            `ASSISTANT_SETUP_FLOOR_MICROUSD=${e.ASSISTANT_SETUP_FLOOR_MICROUSD} is below 1.25 x the pessimistic setup cost of ${dear.model} (${needed}): `
+            + 'the cap would trip during onboarding (doc 20 §6.8)');
+        }
       }
-      if (e.OPENAI_BASE_URL.includes('://eu.api.openai.com') && price.residency_multiplier < 1.1) {
-        problems.push('OPENAI_BASE_URL is the EU host but the price-table residency_multiplier is below 1.10: the ledger would under-count');
+      for (const m of new Set([routes.setup.model, routes.draft.model])) {
+        const price = prices[m];
+        if (price && e.OPENAI_BASE_URL.includes('://eu.api.openai.com') && price.residency_multiplier < 1.1) {
+          problems.push(`OPENAI_BASE_URL is the EU host but the price-table residency_multiplier of ${m} is below 1.10: the ledger would under-count`);
+        }
       }
     }
   }
@@ -1275,6 +1298,7 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
     throw new ConfigError(`invalid configuration:\n  - ${problems.join('\n  - ')}`, { issues: problems });
   }
 
+  const routes0 = assistantRoutes(e)!;                       // crossFieldChecks has already refused a malformed ASSISTANT_MODELS_JSON
   return Object.freeze({
     warnings: Object.freeze(productionWarnings(e)),
     env: e.NODE_ENV,
@@ -1451,7 +1475,7 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
     assistant: {
       enabled: e.ASSISTANT_ENABLED,
       openai: { apiKey: orNull(e.OPENAI_API_KEY), projectId: orNull(e.OPENAI_PROJECT_ID), orgId: orNull(e.OPENAI_ORG_ID), baseUrl: e.OPENAI_BASE_URL },
-      model: e.ASSISTANT_MODEL, effort: e.ASSISTANT_EFFORT, maxOutputTokens: e.ASSISTANT_MAX_OUTPUT_TOKENS,
+      model: routes0.setup.model, effort: routes0.setup.effort as Env['ASSISTANT_EFFORT'], models: routes0, maxOutputTokens: e.ASSISTANT_MAX_OUTPUT_TOKENS,
       priceTable: Object.freeze(parsePriceTable(e.ASSISTANT_PRICE_TABLE_JSON) ?? {}),
       providerIdKeys: Object.freeze(e.ASSISTANT_PROVIDER_ID_KEYS ? parseHmacKeys(e.ASSISTANT_PROVIDER_ID_KEYS) ?? {} : {}),
       providerIdCurrentKeyId: orNull(e.ASSISTANT_PROVIDER_ID_CURRENT_KEY_ID),

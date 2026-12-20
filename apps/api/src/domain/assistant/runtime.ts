@@ -5,6 +5,7 @@ import type { Clock } from '../../lib/clock.ts';
 import type { Logger } from '../../lib/logger.ts';
 import type { LlmPort } from '../../ports/llm.ts';
 import { createGateway } from './gateway.ts';
+import { conversationModelKey } from '../../lib/assistantConfig.ts';
 import type { LoopDeps } from './loop.ts';
 import type { CapacityGate } from '../setup/commitGate.ts';
 import type { ServiceConfig } from './service.ts';
@@ -21,12 +22,12 @@ export function createAssistantRuntime(o: { config: Config; db: Db; clock: Clock
   /** The app logger, required so the loop's `log` cannot be left unwired (it was: its events went nowhere). */
   logger: Logger }): AssistantRuntime {
   const a = o.config.assistant;
-  const gateway = createGateway(o.llm, { model: a.model, effort: a.effort, maxOutputTokens: a.maxOutputTokens, priceTable: a.priceTable,
+  const gateway = createGateway(o.llm, { model: a.models.setup.model, effort: a.models.setup.effort, draft: a.models.draft, maxOutputTokens: a.maxOutputTokens, priceTable: a.priceTable,
     providerIdKeys: a.providerIdKeys, providerIdCurrentKeyId: a.providerIdCurrentKeyId });
   return {
     enabled: a.enabled,
     service: { ownerMessageMaxChars: a.ownerMessageMaxChars, turnsPerHour: a.turnsPerHour, turnDeadlineMs: a.turnDeadlineMs, watchdogGraceMs: a.watchdogGraceMs,
-      setupFloorMicros: a.setupFloorMicros, model: a.model, providerProject: a.openai.projectId ?? 'fake', providerIdKeyId: a.providerIdCurrentKeyId ?? 'fake', providerIdKeyIds: Object.keys(a.providerIdKeys) },
+      setupFloorMicros: a.setupFloorMicros, model: conversationModelKey(a.models), providerProject: a.openai.projectId ?? 'fake', providerIdKeyId: a.providerIdCurrentKeyId ?? 'fake', providerIdKeyIds: Object.keys(a.providerIdKeys) },
     loop: { db: o.db, clock: o.clock, gateway, log: loopLog(o.logger),
       cfg: { enabled: a.enabled, platformDailyBudgetMicros: a.platformDailyBudgetMicros, maxLlmCalls: 8, cancelPollMs: 1000 },
       env: { clock: o.clock, platformMailDomain: o.config.platformMailDomain, linkAllowlist: o.config.broadcast.linkAllowlist,

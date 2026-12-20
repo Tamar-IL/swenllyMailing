@@ -14,6 +14,7 @@ column | assistant_conversations | model | INSERT,SELECT,UPDATE
 column | assistant_conversations | prompt_version | INSERT,SELECT,UPDATE
 column | assistant_conversations | provider_id_key_id | INSERT,SELECT,UPDATE
 column | assistant_conversations | provider_project | INSERT,SELECT,UPDATE
+column | assistant_conversations | routed_class | INSERT,SELECT,UPDATE
 column | assistant_conversations | status | INSERT,SELECT,UPDATE
 column | assistant_conversations | tenant_id | INSERT,SELECT,UPDATE
 column | assistant_conversations | user_id | INSERT,SELECT,UPDATE
@@ -21,6 +22,7 @@ column | assistant_messages | content | INSERT,SELECT
 column | assistant_messages | conversation_id | INSERT,SELECT
 column | assistant_messages | created_at | INSERT,SELECT
 column | assistant_messages | id | INSERT,SELECT
+column | assistant_messages | model | INSERT,SELECT
 column | assistant_messages | role | INSERT,SELECT
 column | assistant_messages | seq | INSERT,SELECT
 column | assistant_messages | tenant_id | INSERT,SELECT

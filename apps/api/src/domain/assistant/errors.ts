@@ -3,7 +3,7 @@
 export const ASSISTANT_ERROR_CODES = [
   'provider_unavailable', 'rate_limited', 'overloaded', 'timeout', 'deadline', 'cancelled', 'refused',
   'context_too_long', 'egress_blocked', 'cost_cap_upgrade', 'cost_cap_top_plan', 'cost_cap_platform',
-  'disabled', 'owner_off', 'result_rejected', 'internal',
+  'disabled', 'owner_off', 'result_rejected', 'internal', 'history_rejected',
 ] as const;
 export type AssistantErrorCode = (typeof ASSISTANT_ERROR_CODES)[number];
 

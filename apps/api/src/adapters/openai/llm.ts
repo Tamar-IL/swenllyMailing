@@ -44,6 +44,23 @@ export function createOpenAiLlm(o: OpenAiLlmOptions): LlmPort {
   };
 }
 
+/**
+ * The 400s that mean "the history we replayed is itself the problem" (critic 98 S-4). Under `store: false` the provider checks the pairing
+ * of the items we send back: "Item 'fc_...' of type 'function_call' was provided without its required 'reasoning' item", "Item 'rs_...' of
+ * type 'reasoning' was provided without its required following item", "Item with id 'rs_...' not found. Items are not persisted when
+ * `store` is set to false", and reasoning it cannot decrypt (code `invalid_encrypted_content`). The history is append-only, so every later
+ * turn would send the same items and fail the same way: the loop archives the conversation instead of leaving it broken. Wording is the
+ * community-reported shape (doc 20 section 15.4), not a documented contract; the codes are the part to trust, hence both are tested.
+ */
+export function isHistoryRejection(err: { code?: string | null | undefined; message?: string | undefined }): boolean {
+  if (err.code === 'invalid_encrypted_content') return true;
+  const m = err.message ?? '';
+  return /was provided without its required/i.test(m)
+    || /Item with id ['"]?[\w-]+['"]? not found/i.test(m)
+    || /Items are not persisted when [`'"]?store[`'"]? is set to false/i.test(m)
+    || /encrypted content .{0,80}(could not be|cannot be|failed to be) (verified|decrypted|decoded)/i.test(m);
+}
+
 function mapError(err: unknown, signal: AbortSignal): LlmError {
   if (err instanceof LlmError) return err;
   if (err instanceof APIUserAbortError || signal.aborted) return new LlmError('cancelled');
@@ -57,6 +74,7 @@ function mapError(err: unknown, signal: AbortSignal): LlmError {
     if (s >= 500) return new LlmError('provider_unavailable', true);
     // Doc 20 section 6.6 step 7: the one 400 with a recovery of its own. The owner's only way out is a new conversation (RT91-06).
     if (s === 400 && err.code === 'context_length_exceeded') return new LlmError('context_too_long');
+    if (s === 400 && isHistoryRejection(err)) return new LlmError('history_rejected');
     return new LlmError('bad_request');
   }
   return new LlmError('provider_unavailable');

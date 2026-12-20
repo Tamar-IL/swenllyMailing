@@ -56,13 +56,22 @@ export type BuildInput = {
   modelClass?: ModelClass;
 };
 
+/** The outcomes of a call that returned (a failed call is ledgered under its error code). Both are 'a real, billed call'. */
+export type CallOutcome = 'ok' | 'discarded_route';
+
 export type CallHooks = {
   /** Throws `AssistantError` when the assistant is off (env, platform flag, operator flag, owner switch). */
   controls: () => Promise<void>;
   /** Throws `AssistantError('cost_cap_*')` when the ledger is at its cap. */
   costCheck: () => Promise<void>;
   /** Writes the ledger row (and anything else the caller keeps per call). `outcome` is a closed code or 'ok'. */
-  record: (r: { usage: LlmUsage; costMicros: number; outcome: AssistantErrorCode | 'ok'; model: string }) => Promise<void>;
+  record: (r: { usage: LlmUsage; costMicros: number; outcome: AssistantErrorCode | CallOutcome; model: string }) => Promise<void>;
+  /**
+   * Decides the ledger outcome of a call that returned, BEFORE it is recorded: `discarded_route` for a setup response the router throws
+   * away (its money was spent, no word of it is used; critic 98 m-3), otherwise `ok`. The loop passes the same predicate it then acts on,
+   * so the ledger and the behaviour cannot disagree. Absent: `ok`.
+   */
+  classify?: (res: LlmResult) => CallOutcome;
   /** Called when a request is refused before sending (egress hit, interlock): audit and alert, no content. */
   onBlocked?: (why: 'egress' | 'interlock', detail: string) => Promise<void> | void;
 };
@@ -74,6 +83,7 @@ const mapFailure = (e: LlmError): AssistantErrorCode => {
     case 'cancelled': return 'cancelled';
     case 'provider_unavailable': return 'provider_unavailable';
     case 'context_too_long': return 'context_too_long';
+    case 'history_rejected': return 'history_rejected';    // the replayed history itself was refused: the loop archives the conversation (critic 98 S-4)
     case 'blocked_by_interlock': return 'internal';
     case 'auth': return 'internal';
     default: return 'internal';                    // bad_request: our own request was refused, not the model's refusal; "refused" would tell the owner otherwise
@@ -85,7 +95,7 @@ const mapFailure = (e: LlmError): AssistantErrorCode => {
  * generated (and billed) output is charged at all; of those, only `timeout` and a cancel or deadline AFTER the request was sent are
  * charged the full output cap. A connection error or a 5xx (`provider_unavailable`) is charged the input estimate with zero output:
  * the request was most likely refused before any generation, and charging the cap for it would let one outage fill every owner's
- * cap. A 429, 401/403, 4xx and the interlock never generate: no row. An error that is not an `LlmError` is unknown: charged in full.
+ * cap. A 429, 401/403, 4xx (a history the provider refused included) and the interlock never generate: no row. An error that is not an `LlmError` is unknown: charged in full.
  */
 const failureCharge = (err: unknown): 'none' | 'input' | 'full' => {
   if (!(err instanceof LlmError)) return 'full';
@@ -162,12 +172,14 @@ export function createGateway(llm: LlmPort, cfg: GatewayConfig) {
     const missing = res.usage.inputTokens === 0 && res.usage.outputTokens === 0;
     const usage: LlmUsage = missing ? pessimistic(true) : res.usage;
     const cost = costMicros(price, usage);
-    await hooks.record({ usage, costMicros: cost, outcome: 'ok', model: params.model });
+    await hooks.record({ usage, costMicros: cost, outcome: hooks.classify?.(res) ?? 'ok', model: params.model });
     return res;
   }
 
   /** `true` when the two classes call different models or efforts, i.e. when the router can change anything. */
   const routed = !sameRoute(routes);
-  return { build, call, providerIds, routes, routed };
+  /** The one model of the conversation key when both classes name the same model (then a pre-0348 row, model NULL, was written by it); else null. */
+  const singleModel: string | null = routes.setup.model === routes.draft.model ? routes.setup.model : null;
+  return { build, call, providerIds, routes, routed, singleModel };
 }
 export type Gateway = ReturnType<typeof createGateway>;

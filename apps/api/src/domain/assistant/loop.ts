@@ -16,7 +16,7 @@ import type { AssistantErrorCode } from './errors.ts';
 import type { Gateway } from './gateway.ts';
 import { checkControls } from './controls.ts';
 import { checkCostCaps, recordUsage } from './cost.ts';
-import { danglingCallIds, INTERRUPTED_OUTPUT, rebuildInput } from './history.ts';
+import { CONVERSATION_TOO_LONG_REPLY, danglingCallIds, INTERRUPTED_OUTPUT, isUnreplayableReasoning, rebuildInput } from './history.ts';
 import type { MessageRow } from './history.ts';
 import { ASSISTANT_TOOLS } from './prompt/index.ts';
 import { runTool } from './tools/registry.ts';
@@ -119,9 +119,10 @@ async function runTurnUnsafe(deps: LoopDeps, ids: { tenantId: string; conversati
   /**
    * `restart` (review 82 M-4): the tripwire fired on content that is ALREADY persisted (every request replays the history), so the
    * conversation can never send another request. It is archived in the same transaction that ends the turn, and the owner is told, by a
-   * fixed notice on this turn, that a new conversation started; their next message opens a clean one.
+   * fixed notice on this turn, that a new conversation started; their next message opens a clean one. `too_long` (RT91-01) is the same
+   * recovery for a history over the input budget, or one the provider refused for its size: the same history would fail every time.
    */
-  const finish = async (code: AssistantErrorCode | null, restart = false): Promise<AssistantErrorCode | 'completed'> => {
+  const finish = async (code: AssistantErrorCode | null, restart: false | 'egress' | 'too_long' = false): Promise<AssistantErrorCode | 'completed'> => {
     const status = code === null ? 'completed' : code === 'cancelled' ? 'cancelled' : 'failed';
     await A(async (tx) => {
       const lock = await tx.query(`SELECT 1 FROM assistant_conversations WHERE id = $1 FOR UPDATE`, [conversationId]);
@@ -133,7 +134,7 @@ async function runTurnUnsafe(deps: LoopDeps, ids: { tenantId: string; conversati
       for (const id of danglingCallIds(rows)) await addMessage(tx, clock, tenantId, conversationId, 'tool_result', { call_id: id, output: INTERRUPTED_OUTPUT });
       if (code) await addEvent(tx, clock, tenantId, turnId, { kind: 'error', code });
       if (restart) {
-        await addMessage(tx, clock, tenantId, conversationId, 'notice', { reply: CONVERSATION_RESTARTED_REPLY, turn_id: turnId });
+        await addMessage(tx, clock, tenantId, conversationId, 'notice', { reply: restart === 'too_long' ? CONVERSATION_TOO_LONG_REPLY : CONVERSATION_RESTARTED_REPLY, turn_id: turnId });
         await tx.query(`UPDATE assistant_conversations SET status = 'archived' WHERE id = $1`, [conversationId]);
       }
       const fx = await tx.query<{ effect: string; ref_id: string | null }>(`SELECT effect::text AS effect, ref_id FROM assistant_turn_events WHERE turn_id = $1 AND kind = 'effect' ORDER BY seq`, [turnId]);
@@ -177,12 +178,22 @@ async function runTurnUnsafe(deps: LoopDeps, ids: { tenantId: string; conversati
         const w = why();                                                       // 'lost' returned above, so only a deadline or a cancel is left
         const code: AssistantErrorCode = w === 'deadline' || w === 'cancelled' ? w : (err instanceof AssistantError ? err.code : 'internal');
         deps.log?.({ event: 'assistant.call_failed', code });
-        return await finish(code, code === 'egress_blocked');
+        return await finish(code, code === 'egress_blocked' ? 'egress' : code === 'context_too_long' ? 'too_long' : false);
       }
 
       // Doc 20 section 6.6 table: a `refusal` content item, or a response that did not complete, ends the turn as `refused` and its
       // output is NOT persisted: the refusal text is never stored, and the tool calls of a half-finished response are never run.
+      // RT91-05: only the provider's `completed` is completed. A failed, cancelled, queued or unknown response is never stored and none of
+      // its tool calls run (it was billed, and `record` already wrote that).
+      if (res.status === 'failed') return await finish('provider_unavailable');
       if (res.status === 'incomplete' || res.output.some(hasRefusal)) return await finish('refused');
+      // RT91-02: a reasoning item that cannot be replayed would make the provider refuse every later request. Nothing of this response is
+      // stored; the audit row is the alert (doc 20 section 6.6 step 7), and the conversation stays usable.
+      if (res.output.some(isUnreplayableReasoning)) {
+        deps.log?.({ event: 'assistant.reasoning_unreplayable' });
+        await A((tx) => auditAssistant(tx, clock.now(), { tenantId, action: 'assistant.reasoning_unreplayable', decision: 'denied', subjectType: 'assistant_turn', subjectId: turnId, detail: {} }));
+        return await finish('internal');
+      }
       const issued = issuedIds(params.input);
       const stored = res.output.map((item) => scrubItem(item, issued));
       // The call ids come from the STORED copy: a call_id that was not identifier-shaped is rewritten by the scrub, and the tool_result

@@ -17,8 +17,17 @@ import { TOOL_NAMES } from './prompt/index.ts';
 
 const TOOL_NAME_SET: ReadonlySet<string> = new Set(TOOL_NAMES);
 
+/**
+ * The most estimated input tokens one request may carry (RT91-01). The estimate is the one the ledger uses for a failed call:
+ * serialised request length / 2 (tokens never exceed characters / 2 for the text we send), tools included. Default 100,000: at the
+ * dearest configured model (gpt-6.3-astra, 8.00 in / 40.00 out per MTok) one call is then at most 100k x 8 + 25k x 40 = $1.80, and
+ * the request leaves the output cap and reasoning room under any window of 128k tokens or more. The provider's window is UNVERIFIED
+ * for the 6.x models, so the real `context_length_exceeded` 400 is mapped to the same code as a backstop (RT91-06).
+ */
+export const DEFAULT_MAX_INPUT_TOKENS = 100_000;
+
 export type GatewayConfig = {
-  model: string; effort: string; maxOutputTokens: number; priceTable: PriceTable;
+  model: string; effort: string; maxOutputTokens: number; priceTable: PriceTable; maxInputTokens?: number;
   providerIdKeys: Readonly<Record<string, string>>; providerIdCurrentKeyId: string | null;
 };
 
@@ -44,6 +53,7 @@ const mapFailure = (e: LlmError): AssistantErrorCode => {
     case 'timeout': return 'timeout';
     case 'cancelled': return 'cancelled';
     case 'provider_unavailable': return 'provider_unavailable';
+    case 'context_too_long': return 'context_too_long';
     case 'blocked_by_interlock': return 'internal';
     case 'auth': return 'internal';
     default: return 'internal';                    // bad_request: our own request was refused, not the model's refusal; "refused" would tell the owner otherwise
@@ -102,11 +112,15 @@ export function createGateway(llm: LlmPort, cfg: GatewayConfig) {
     }
     const bad = checkResponsesParams(params, { toolNames: TOOL_NAME_SET });
     if (bad) { await hooks.onBlocked?.('interlock', bad); throw new AssistantError('internal'); }
+    // The history bound (RT91-01): a request over the budget is never sent, never billed. The loop archives the conversation, since
+    // the same history would fail the same way on every later message.
+    const estimatedInput = Math.ceil(JSON.stringify(params).length / 2);
+    if (estimatedInput > (cfg.maxInputTokens ?? DEFAULT_MAX_INPUT_TOKENS)) throw new AssistantError('context_too_long');
     // Cancelled or past the deadline before a byte is sent: nothing was billed, so nothing is ledgered.
     if (signal.aborted) throw new AssistantError('cancelled');
-    // All input uncached; output at the cap, or zero for a failure that generated nothing (doc 20 section 6.6 step 6). Built only when
-    // needed: stringifying the request on every call is wasted work on the success path (review 85 m6).
-    const pessimistic = (withOutput: boolean): LlmUsage => ({ inputTokens: Math.ceil(JSON.stringify(params).length / 2), cachedTokens: 0, cacheWrite30mTokens: 0, cacheWrite12hTokens: 0, outputTokens: withOutput ? cfg.maxOutputTokens : 0, reasoningTokens: 0 });
+    // All input uncached; output at the cap, or zero for a failure that generated nothing (doc 20 section 6.6 step 6).
+    // The request size is measured once, for the history bound above (review 85 m6 asked for it only when needed; now it always is).
+    const pessimistic = (withOutput: boolean): LlmUsage => ({ inputTokens: estimatedInput, cachedTokens: 0, cacheWrite30mTokens: 0, cacheWrite12hTokens: 0, outputTokens: withOutput ? cfg.maxOutputTokens : 0, reasoningTokens: 0 });
     let res: LlmResult;
     try { res = await llm.respond(params, { signal }); }
     catch (err) {

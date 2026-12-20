@@ -31,7 +31,7 @@ export function createOpenAiLlm(o: OpenAiLlmOptions): LlmPort {
         const cached = Number(u['input_tokens_details']?.cached_tokens ?? 0);
         return {
           output: (r.output ?? []) as unknown as ResponsesItem[],
-          status: r.status === 'incomplete' ? 'incomplete' : 'completed',
+          status: r.status === 'completed' ? 'completed' : r.status === 'incomplete' ? 'incomplete' : 'failed',
           usage: {
             inputTokens: Number(u['input_tokens'] ?? 0), cachedTokens: cached,
             cacheWrite30mTokens: Number(u['input_tokens_details']?.cache_write_tokens_details?.ttl_30m_tokens ?? 0),
@@ -55,6 +55,8 @@ function mapError(err: unknown, signal: AbortSignal): LlmError {
     if (s === 429) return new LlmError('rate_limited', true);
     if (s === 401 || s === 403) return new LlmError('auth');
     if (s >= 500) return new LlmError('provider_unavailable', true);
+    // Doc 20 section 6.6 step 7: the one 400 with a recovery of its own. The owner's only way out is a new conversation (RT91-06).
+    if (s === 400 && err.code === 'context_length_exceeded') return new LlmError('context_too_long');
     return new LlmError('bad_request');
   }
   return new LlmError('provider_unavailable');

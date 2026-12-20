@@ -396,6 +396,28 @@ export function base64Spans(text: string, depth = 0): PiiSpan[] {
   return out;
 }
 
+/**
+ * OPTION B (review 94, approved by the founder 2026-12-20, M-1 / 84 N-3; accepted hole: one number deliberately written as clock times passes, about 99% of random numbers can be regrouped so): a chain of digit groups that is only clock times
+ * (`9:00-13:00` or `10.30-12.30`), only dates (`1.1.2027`, `5/3/27`, with an optional clock time), or a strictly ascending list of 5 or more
+ * numbers of 1-4 digits, is not a phone, an ID or a card.
+ */
+const CLOCK_TOK = /^(?:[01]?\d|2[0-3])[:.][0-5]\d$/;
+const DATE_TOK = /^(?:0?[1-9]|[12]\d|3[01])[./-](?:0?[1-9]|1[0-2])(?:[./-](?:\d{2}|\d{4}))?$/;
+/** The canonical text turns `/` between digits into `-`, so a date and a range of times share one separator; a token is judged whole first, then by its `-` parts. */
+export function isTimeOrDateChain(chain: string): boolean {
+  if (chain.startsWith('+')) return false;
+  const ok = (x: string) => CLOCK_TOK.test(x) || DATE_TOK.test(x);
+  const toks = chain.split(/[\s,;|()]+/).filter((x) => /\d/.test(x));
+  if (toks.length > 0 && toks.every((x) => ok(x) || (x.includes('-') && x.split('-').filter(Boolean).every(ok)))) return true;
+  return isAscendingList(chain);
+}
+/** 5 or more numbers of 1-4 digits, no leading zero, each larger than the one before, joined by space, comma, semicolon or dash (sizes, prices, a list of times written without colons). */
+function isAscendingList(chain: string): boolean {
+  if (/[^\d\s,;-]/.test(chain)) return false;
+  const g = chain.split(/[\s,;-]+/).filter(Boolean);
+  return g.length >= 5 && g.every((x, i) => /^[1-9]\d{0,3}$/.test(x) && (i === 0 || Number(x) > Number(g[i - 1])));
+}
+
 export function detectPii(text: string): PiiSpan[] { return detectInner(text, 0); }
 
 function detectInner(text: string, depth: number): PiiSpan[] {
@@ -415,6 +437,7 @@ function detectInner(text: string, depth: number): PiiSpan[] {
   // masked, so a run that touches an address is cut at its edge and judged on its own (H-2), not dropped.
   for (const w of masked.matchAll(WIDE)) {
     const base = w.index!;
+    if (isTimeOrDateChain(w[0])) continue;
     const body = w[0].replace(/^\+?\(?/, '');
     const digitsAll = w[0].replace(/\D/g, '').length;
     let any = false;
@@ -455,7 +478,14 @@ export function detectAcross(prev: readonly string[], text: string): PiiSpan[] {
   for (const j of ['', '\n']) {
     const before = prev.map((p) => [...p].slice(-40).join('')).join(j) + j;
     const boundary = before.length;
-    for (const sp of detectInner(before + head, 0)) if (sp.start < boundary && sp.end > boundary) out.push({ kind: sp.kind, start: 0, end: 0 });
+    const joined = before + head;
+    for (const sp of detectInner(joined, 0)) {
+      if (!(sp.start < boundary && sp.end > boundary)) continue;
+      // With nothing between the messages, `13:00` + `16:00` reads as `13:0016:00`. A hit made only of digits and joiners is dropped when the
+      // same text with ONE space at the boundary is not a hit (a time or date list is exempt there, a split phone number is not).
+      if (j === '' && /^[\d\s().,:;|\/-]*$/.test(joined.slice(sp.start, sp.end)) && !detectInner(before + ' ' + head, 0).some((x) => x.start < boundary && x.end > boundary)) continue;
+      out.push({ kind: sp.kind, start: 0, end: 0 });
+    }
   }
   return out;
 }

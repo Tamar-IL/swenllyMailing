@@ -155,6 +155,8 @@ describe('detectPii: what is and is not flagged (false-positive corpus)', () => 
     'נשלח ב-12 בחודש, 3 פעמים, מחיר 150 ש"ח', 'גרסה 2026', 'מחיר 1,234,567 ש"ח', 'ב-2026 נפתח סניף', '12 בחודש', '5 עד 10 איש',
     'גרסה 2.1.4 יצאה', 'version 10.2.3.4', 'הנחה של 20% עד 31.12', 'סכום 99.90 ש"ח', 'ת"ז 12345678', '1234 5678', '12345678',
     'שלחו ל-4580 איש 2000 נוספים 100000 עוד', 'מדף 3 קומה 4 חדר 12', 'ההזמנה בתאריך 12/05/2027', 'שעה 10:30 עד 12:00',
+    // Option B, founder decision 2026-12-20 (review 94): a date with a clock time is not a number. These two were known over-captures.
+    '05.01.2027 10:30', '05/01/2027 10:30',
     'zero five zero', 'one two three', NOT_FLAGGED_TEXT, 'להתראות, משה', 'a @ b', 'נפגש @ הבית', 'look at this', 'meet at five',
     'נקודה למחשבה', 'נקודה 3 ונקודה 4', 'נקודה', 'הכל בסדר (at) ?',
     'מזהה: 9485-6496', 'a-at-b', 'we sit at 5 sharp', 'look at this . Then', 'at home . Then', 'a (a) b', 'one thousand two hundred', 'the file.at.home', 'שלום . עולם', '3.5 * 2.5 * 4', '1*2*3*4*5', '12*34*56*78', 'a b c d e', 'אחד ב ג ד',
@@ -168,7 +170,7 @@ describe('detectPii: what is and is not flagged (false-positive corpus)', () => 
   });
   // Known, documented over-captures. They are asserted so that a change in either direction is a visible decision (M-1).
   const KNOWN_FLAGGED: [string, string][] = [
-    ['05.01.2027 10:30', 'phone'], ['05/01/2027 10:30', 'phone'], ['הזמנה 123456789', 'id'], ['123,456,789', 'id'], ['1766052000000', 'card'], ['3f2a9485-6496-1a2b', 'id'],
+    ['הזמנה 123456789', 'id'], ['123,456,789', 'id'], ['1766052000000', 'card'], ['3f2a9485-6496-1a2b', 'id'],
     // New with the round-4 tightening (85 m10 / 84 N-2): a 10 to 12 digit run of any start, and symbols between digits.
     ['2026-12-18 10:30', 'phone'], ['1,234,567,890', 'phone'], ['10:30:45 12/05/2027', 'phone'], ['1:2:3:4:5:6:7:8:9', 'id'], ['100% 200% 300%', 'id'],
     ['meet at 10.30', 'email'], ['break-at-10.30 sharp', 'email'], ['2 @ 3.99 each', 'email'], ['meeting @ noon . Next', 'email'],

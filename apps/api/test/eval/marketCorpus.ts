@@ -272,48 +272,17 @@ export const REAL_NUMBERS = [
 export const ALL_MARKET: { type: MarketType; text: string }[] = (Object.entries(MARKET) as [MarketType, string[]][]).flatMap(([type, xs]) => xs.map((text) => ({ type, text })));
 
 /**
- * The messages above that the detector of `ft2-4` (head e839325) diverts although they hold no phone, ID or card number: the measured
- * false positives (review 94). The must-not-divert tests are `todo` for exactly these until the founder decides on narrowing (M-1 / 84 N-3);
- * a message NOT in this list that starts to divert fails a normal test, so the list can only shrink. Regenerate with the script in review 94.
+ * The messages above that the detector still diverts although they hold no phone, ID or card number: the measured false positives that
+ * remain after the founder approved option B (review 94, 2026-12-20: 39 at e839325, 32 cleared, 7 left). The must-not-divert tests are
+ * `todo` for exactly these 7; a message NOT in this list that starts to divert fails a normal test, so the list can only shrink.
+ * The 7 are by shape a phone, an ID or a card (order numbers, 4 numbers in a row that do not go up, grades), so they stay refused.
  */
 export const KNOWN_DIVERTED: ReadonlySet<string> = new Set<string>([
- "שעות פתיחה: 9:00-13:00, 16:00-19:00",
- "שעות פתיחה 10.30-12.30 15.00-18.00",
- "שעות קבלת קהל: 8:30-12:30, 15:30-18:30",
- "המשרד פתוח ביום ראשון 9.00-13.00, 16.00-19.00, ביום שני 9.00-13.00",
- "שעות המכירה: 9:00-12:00 / 16:00-18:00 / 20:00-21:30",
- "זמני תפילה: 6:15, 7:00, 8:30, 13:30",
- "שחרית 6:30, 7:15, 8:00, 9:00 | מנחה 13:20, 17:45 | ערבית 18:15, 20:30",
- "שיעור דף יומי 5:45, 6:15, 20:30; שיעור הלכה 21:00",
- "זמני תפילה בבית הכנסת: 5.45 / 6.30 / 7.15 / 8.00 / 13.30",
- "מחירים: 50, 100, 150, 200, 250",
- "מחירים: 50 / 100 / 150 / 200 / 250",
  "מחירי הצילום: 350, 500, 750, 1200 לפי החבילה",
- "המבצע בתוקף 1.1.2027 - 15.1.2027",
- "יום ההולדת של החנות: 5/3/2027, 6/3/2027 ו-7/3/2027 - הנחות ענק",
- "מועד אחרון להזמנה: 12.12.2026 19:00",
- "נפגשים ב-20.12, 27.12, 3.1, 10.1 בשעה 20:00",
- "מידות: 36, 38, 40, 42, 44, 46",
- "גודל 36 38 40 42 44",
- "מידות נעליים 36 37 38 39 40 41 42",
- "מידות לילדים: 2, 4, 6, 8, 10, 12, 14",
- "יש במידות 38, 40, 42, 44, 46, 48, 50, 52",
- "כובעים במידות 56, 57, 58, 59, 60, 61",
- "חליפות במידות 46 48 50 52 54 56",
- "שמלות בגדלים 34, 36, 38, 40, 42, 44, 46, 48",
- "מידות ז'קטים: 50/52/54/56/58",
  "בגדי ילדים מגיל 1 עד 14: 80, 86, 92, 98, 104, 110, 116",
- "ווילונות ברוחב 120, 140, 160, 180, 200 סמ",
- "נעלי שבת בגדלים 36 37 38 39 40 עם הנחה",
- "מידות הכיפות: 55, 56, 57, 58, 59, 60, 61, 62",
- "יש מלאי במידות 8 10 12 14 16 18",
- "פורים: מגילה בליל י\"ג באדר 19:30 ובבוקר י\"ד באדר 8:00, 9:00, 10:00",
  "הזמנות 4821, 4822, 4823 יצאו היום",
  "מספר הזמנה 482139027 נשלחה היום",
  "חשבונית 2026011700 הופקה, מספר הזמנה 100234567",
  "מספר מעקב משלוח 1234567890 בדרך אליכם",
- "הסעה יוצאת ב-7:00, 7:30, 8:00",
  "ציונים 90, 85, 95, 100, 88, 92 - ממוצע 91",
- "סידור 12, 14, 16, 18, 20, 22 עד 24 במקום 30",
- "מנות 12 14 16 18 20 22"
 ]);

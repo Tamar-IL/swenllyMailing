@@ -46,12 +46,12 @@ Three independent exemptions, applied to a whole digit chain before it is classi
 | Rule | What is exempt | Removes (of 39) | Newly lets through |
 |---|---|---|---|
 | **C1 clock** | every group is a valid time `H:MM`, `HH.MM` (hour 0-23, minute 00-59), also as ranges `9:00-13:00` | 11: hours 5, zmanim 4, times 1, hdates 1 | see below |
-| **C2 date** | every group is a valid date `D.M`, `D/M/YY`, `D.M.YYYY` (day 1-31, month 1-12), ranges; mixed with C1 for "12.12.2026 19:00" | 3 alone, 4 more with C1 (dates 4) | see below |
-| **C3 ascending list** | 5 or more numbers of 1-4 digits, no leading zero, **strictly increasing**, joined by space, comma, slash or dash | 17 on its own: sizes 13, prices 2, hours/zmanim/dates overlap, multi 1 | see below |
+| **C2 date** | every group is a valid date `D.M`, `D/M/YY`, `D.M.YYYY` (day 1-31, month 1-12), ranges; mixed with C1 for "12.12.2026 19:00" | 3 alone; 15 together with C1 | see below |
+| **C3 ascending list** | 5 or more numbers of 1-4 digits, no leading zero, **strictly increasing**, joined by space, comma, slash or dash | 17 on its own (it also clears 5 hours, 4 zmanim and 4 dates written as a plain list; the exact split is by the `rules94` run: 39 -> 22) | see below |
 | C1 + C2 | | 15 (39 -> 24) | |
 | **C1 + C2 + C3** | | **32 (39 -> 7, 3%)** | |
 
-What stays diverted with all three: `350, 500, 750, 1200` (4 numbers), `80, 86, ... 116` after a "14:" in the sentence, `90, 85, 95, 100, 88, 92` (not ascending), and the **4 order numbers** (9-digit and 10-digit order, invoice and tracking numbers, and "4821, 4822, 4823"). These last ones cannot be told from an ID or a phone by shape; I do not propose a rule for them (the owner types the number without leading digits grouping, or uses the editor).
+What stays diverted with all three: `350, 500, 750, 1200` (4 numbers), `80, 86, ... 116` after a "14:" in the sentence, `90, 85, 95, 100, 88, 92` (not ascending), and the **4 order numbers** (9-digit and 10-digit order, invoice and tracking numbers, and "4821, 4822, 4823"). These last ones cannot be told from an ID or a phone by shape; I do not propose a rule for them (the reply tells the owner to write the number in the editor).
 
 ### What it newly lets through (the numbers the founder needs)
 

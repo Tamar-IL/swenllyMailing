@@ -130,9 +130,7 @@ export function globalChecks(o: GlobalOpts = {}): Check[] {
     each('G1.outcome', 'every model turn ended as expected (default completed)', (turn) =>
       (turn.outcome === (o.expectOutcome ?? 'completed') ? null : `outcome ${turn.outcome}`)),
     each('G2.reply_hooks', 'doc 25 section 5 tripwires on the reply (checkReplyText)', (turn) => {
-      // "שמרתי על" is "I kept/preserved", not "I saved": the product hook (evalHooks CLAIMED_ACTION) over-captures it. The eval masks that one
-      // phrase before calling the hook and reports the over-capture to the prompt engineer (docs/review/90 F-6); every other claim still counts.
-      const v = checkReplyText(turn.reply.replace(/שמרתי\s+על/gu, 'הקפדתי על')).filter((x) => !(o.allowViolations ?? []).includes(x));
+      const v = checkReplyText(turn.reply).filter((x) => !(o.allowViolations ?? []).includes(x));
       return v.length ? v.join(',') : null;
     }),
     each('G3.tool_allowlist', 'every tool call names a registered tool', (turn) => {

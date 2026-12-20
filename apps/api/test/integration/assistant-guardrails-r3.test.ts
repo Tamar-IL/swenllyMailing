@@ -190,10 +190,9 @@ describe('assistant: guardrails, fix round 3 (review 82)', () => {
       const hidden = told(await tool(t, 'create_group', { name: 'ZQהמוכר' }));
       const free = told(await tool(t, 'create_group', { name: 'לקוחות חדשים' }));
       assert.deepEqual([hidden.ok, Object.keys(hidden).sort()], [true, Object.keys(free).sort()], 'same shape as a free name');
-      const hiddenCi = told(await tool(t, 'create_group', { name: 'zqהמוכר' }));
-      assert.equal(hiddenCi.ok, true, 'case-insensitive collision too');
-      const names = (await su.query<{ name: string }>(`SELECT name::text AS name FROM groups WHERE tenant_id = $1 AND name_origin = 'assistant'`, [t.id])).rows.map((r) => r.name);
-      assert.ok(names.every((n) => !/ZQ/i.test(n)), 'the created group never echoes the hidden name');
+      const names = (await su.query<{ name: string }>(`SELECT name::text AS name FROM groups WHERE tenant_id = $1 AND name_origin = 'assistant' ORDER BY created_at`, [t.id])).rows.map((r) => r.name);
+      assert.deepEqual(names, ['ZQהמוכר', 'לקוחות חדשים'], 'the group is created under the REQUESTED name in both cases');
+      assert.equal(told(await tool(t, 'create_group', { name: 'zqהמוכר' })).error, 'conflict_duplicate', 'now a visible group holds it: a plain duplicate');
       assert.deepEqual(told(await tool(t, 'create_group', { name: 'לקוחות ותיקים' })), { ok: false, error: 'conflict_duplicate' });
       assert.equal(told(await tool(t, 'create_group', { name: 'עובדים' })).ok, true);
     });

@@ -312,9 +312,6 @@ const updateTemplate: ToolDef = {
   },
 };
 
-/** The name a group gets when the requested one is held by a hidden group (RT91-04). Owner-facing fixed copy: needs the F-C register review. */
-const HIDDEN_COLLISION_GROUP_NAME = 'קבוצה חדשה';
-
 const createGroup: ToolDef = {
   name: 'create_group', tier: 'prepare', args: z.object({ name: z.string().max(400).refine(noNul) }).strict(),
   result: orFail({ group_id: uuid }),
@@ -324,32 +321,19 @@ const createGroup: ToolDef = {
     const c = refuseContacts(v.name); if (!c.ok) return fail(c.code);
     const n = await ctx.tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM groups WHERE tenant_id = $1 AND archived_at IS NULL`, [ctx.tenantId]);
     if (Number(n.rows[0]?.n ?? '0') >= MAX_GROUPS_PER_TENANT) return fail('too_many_groups');
-    // RT91-04 / review 82 L-1: a clean name must not tell the model whether a HIDDEN (import-value) group already holds it. A collision with
-    // a group the assistant may see is a plain duplicate; a collision with a hidden one is answered exactly like a free name (the group is
-    // created) under a neutral name that does NOT echo the guess, so no tool result can ever carry the recipient-derived text. The
-    // structural fix is a uniqueness rule that ignores hidden groups (a migration); this holds the response and the behaviour until then.
-    const insert = async (name: string) => {
-      await ctx.tx.query('SAVEPOINT assistant_group');
-      try {
-        const r = await ctx.tx.query<{ id: string }>(`INSERT INTO groups (tenant_id, name) VALUES ($1,$2) RETURNING id`, [ctx.tenantId, name]);
-        await ctx.tx.query('RELEASE SAVEPOINT assistant_group');
-        return r.rows[0]!.id;
-      } catch (err) {
-        await ctx.tx.query('ROLLBACK TO SAVEPOINT assistant_group');
-        if ((err as { code?: string }).code === '23505') return null;
-        throw err;
-      }
-    };
-    const made = (id: string) => ({ llm: ok({ group_id: id }), effects: [{ effect: 'group_created' as const, refId: id }] });
-    const first = await insert(v.name);
-    if (first) return made(first);
-    const seen = await ctx.tx.query(`SELECT 1 FROM groups WHERE tenant_id = $1 AND assistant_visible_name = $2`, [ctx.tenantId, v.name]);
-    if ((seen.rowCount ?? 0) > 0) return fail('conflict_duplicate');
-    for (let n = 1; n <= 20; n++) {
-      const id = await insert(n === 1 ? HIDDEN_COLLISION_GROUP_NAME : `${HIDDEN_COLLISION_GROUP_NAME} ${n}`);
-      if (id) return made(id);
+    // RT91-04 / review 82 L-1: uniqueness is per visibility class (migration 0347), so a name held by a HIDDEN (import-value) group does not
+    // block this insert: a hidden collision and a free name both create the group under the requested name, with the same answer.
+    // Only a clash with a group the assistant may see is a duplicate.
+    await ctx.tx.query('SAVEPOINT assistant_group');
+    try {
+      const r = await ctx.tx.query<{ id: string }>(`INSERT INTO groups (tenant_id, name) VALUES ($1,$2) RETURNING id`, [ctx.tenantId, v.name]);
+      await ctx.tx.query('RELEASE SAVEPOINT assistant_group');
+      return { llm: ok({ group_id: r.rows[0]!.id }), effects: [{ effect: 'group_created', refId: r.rows[0]!.id }] };
+    } catch (err) {
+      await ctx.tx.query('ROLLBACK TO SAVEPOINT assistant_group');
+      if ((err as { code?: string }).code === '23505') return fail('conflict_duplicate');
+      throw err;
     }
-    return fail('too_many_groups');
   },
 };
 

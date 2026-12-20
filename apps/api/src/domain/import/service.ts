@@ -537,9 +537,14 @@ export function resolveGroupName(value: string, reserved: readonly string[]): st
 }
 
 async function ensureGroup(tx: Tx, tenantId: string, name: string, origin: 'import_value' | 'owner_typed', now: Date): Promise<string> {
+  // One group per name as far as an import is concerned: reuse whichever group holds it (visible first), whatever its origin.
+  const held = await tx.query<{ id: string }>(`SELECT id FROM groups WHERE tenant_id = $1 AND name = $2 ORDER BY (name_origin = 'import_value'), created_at LIMIT 1`, [tenantId, name]);
+  if (held.rows[0]) return held.rows[0].id;
+  // The unique indexes are per visibility class (migration 0347); a concurrent insert of the same origin lands on the matching one.
+  const target = origin === 'import_value' ? `WHERE name_origin = 'import_value'` : `WHERE name_origin <> 'import_value'`;
   const r = await tx.query<{ id: string }>(
     `INSERT INTO groups (tenant_id, name, name_origin, owner_saved_at, created_at) VALUES ($1,$2,$3::group_name_origin,$4,$4)
-     ON CONFLICT (tenant_id, name) DO UPDATE SET name = groups.name RETURNING id`, [tenantId, name, origin, now]);
+     ON CONFLICT (tenant_id, name) ${target} DO UPDATE SET name = groups.name RETURNING id`, [tenantId, name, origin, now]);
   return r.rows[0]!.id;
 }
 

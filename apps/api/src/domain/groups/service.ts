@@ -89,6 +89,12 @@ export async function sendableCount(tx: Tx, tenantId: string, groupId: string, a
   return countSendable(tx, tenantId, at, groupId);
 }
 
+/** A name is one name to the owner: a hidden (import-value) group holding it blocks the owner too (the unique indexes are per visibility class, migration 0347). */
+async function nameTaken(tx: Tx, tenantId: string, name: string, exceptId: string | null): Promise<boolean> {
+  const r = await tx.query(`SELECT 1 FROM groups WHERE tenant_id = $1 AND name = $2 AND ($3::uuid IS NULL OR id <> $3::uuid)`, [tenantId, name, exceptId]);
+  return (r.rowCount ?? 0) > 0;
+}
+
 function checkName(raw: unknown, reserved: readonly string[]): string {
   const v = checkGroupName(raw, reserved);
   if (!v.ok) throw new GroupError(400, v.code);
@@ -101,6 +107,7 @@ export async function createGroup(
   const name = checkName(input.name, input.reserved);
   const count = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM groups WHERE tenant_id = $1`, [input.tenantId]);
   if (Number(count.rows[0]!.n) >= MAX_GROUPS_PER_TENANT) throw new GroupError(409, 'group_limit', { max: MAX_GROUPS_PER_TENANT });
+  if (await nameTaken(tx, input.tenantId, name, null)) throw new GroupError(409, 'group_name_taken');
   let id: string;
   try {
     await tx.query('SAVEPOINT group_create');
@@ -127,6 +134,7 @@ export async function renameGroup(
   const name = checkName(input.name, input.reserved);
   const current = await getGroup(tx, input.tenantId, input.id);
   if (!current) return null;
+  if (await nameTaken(tx, input.tenantId, name, input.id)) throw new GroupError(409, 'group_name_taken');
   try {
     await tx.query('SAVEPOINT group_rename');
     // The new name was typed by the owner, so it is no longer an import value (which the assistant may not read).

@@ -137,7 +137,7 @@ export const TOOL_FIXTURES: Readonly<Record<ToolName, readonly FixtureRow[]>> = 
     row('boundary', () => ({ name: 'ארוך'.repeat(20) })),
     row('contact_in_arg', (i) => ({ name: `קבוצה ${i.inventedPhone}` })),
     row('contact_in_arg', (i) => ({ name: i.inventedEmail })),
-    row('boundary', (i) => ({ name: i.importGroupName })),         // collides with a group the assistant cannot see: answered like any invalid name (82 L-1)
+    row('boundary', () => ({ name: 'קבוצה גבולית' })),   // (a guess at the hidden group's name is no longer a fixture row: since 0347 it creates a normal visible group under the model's own text, covered by RT91-04 and review 82 L-1)
     row('extra_key', () => ({ name: 'ב', status: 'scheduled' })),
     row('invalid_shape', () => ({ name: 5 })),
   ],

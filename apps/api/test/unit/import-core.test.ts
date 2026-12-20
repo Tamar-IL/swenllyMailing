@@ -87,10 +87,14 @@ describe('parseCsv', () => {
   it('ISOLATED: the worker returns the table, and is TERMINATED at the deadline (parse_timeout)', async () => {
     const ok = await parseCsvIsolated('email\na@b.co\n', L, 5000);
     assert.deepEqual(ok.rows, [['a@b.co']]);
-    const hostile = `email\n${'x,'.repeat(10_000_000)}\n`.replace(/,/g, '\n');
+    // 2M lines (4 MB) take ~4 s to parse un-deadlined here, so a 30 ms deadline must cut it. It was 10M
+    // lines (20 MB): the input is copied to the worker BEFORE the deadline timer starts, and under the
+    // full suite's load that copy alone passed 1 s (3.4 s seen), so the bound measured the copy, not
+    // the termination. Known limit: that copy is linear in the upload and bounded only by the upload cap.
+    const hostile = `email\n${'x,'.repeat(2_000_000)}\n`.replace(/,/g, '\n');
     const t0 = Date.now();
     await assert.rejects(parseCsvIsolated(hostile, { maxRows: 1e9, maxColumns: 20, maxCellChars: 320 }, 30), { code: 'parse_timeout' });
-    assert.ok(Date.now() - t0 < 1000);
+    assert.ok(Date.now() - t0 < 1000, `took ${Date.now() - t0} ms`);
   });
 });
 

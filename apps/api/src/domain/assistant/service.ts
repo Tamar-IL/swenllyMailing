@@ -9,7 +9,7 @@
 import type { Tx } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
 import { PHONE_OR_ID_DIVERSION_REPLY, PASTE_DIVERSION_REPLY, PROMPT_VERSION } from './prompt/index.ts';
-import { detectPii, stripUnpaired } from './piiDetect.ts';
+import { detectPii, detectAcross, stripUnpaired } from './piiDetect.ts';
 import { itemHits } from './egressGuard.ts';
 import { AssistantError } from './errors.ts';
 import { addMessage } from './loop.ts';
@@ -110,7 +110,11 @@ export async function beginTurn(
     throw new AssistantError('rate_limited', { retryAfterSeconds });
   }
 
-  const hits = detectPii(text);
+  // A contact detail split over two messages is clean in each (documented residual of review 82/84): the gate also reads the tail of the
+  // last owner messages joined to the head of this one (review 92). Diverted messages store no text, so only kept messages count.
+  const earlier = await tx.query<{ t: string }>(
+    `SELECT content->>'text' AS t FROM assistant_messages WHERE conversation_id = $1 AND role = 'owner' AND coalesce(content->>'text', '') <> '' ORDER BY seq DESC LIMIT 3`, [conversationId]);
+  const hits = [...detectPii(text), ...detectAcross(earlier.rows.map((r) => r.t).reverse(), text)];
   const caps = resolveCaps(input.plan, { setupFloorMicros: cfg.setupFloorMicros, inSetupWindow: input.inSetupWindow });
   const deadline = new Date(now.getTime() + cfg.turnDeadlineMs);
   const open = async (status: 'running' | 'completed') => {

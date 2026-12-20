@@ -155,7 +155,7 @@ describe('red team 91: the assistant can be made to misbehave', () => {
     });
 
   it('RT91-03: model text keeps Unicode bidi controls, so a reply can reorder what the owner reads (a reversed link or number in the assistant voice)',
-    { todo: TODO('RT91-03') }, async () => {
+    async () => {
       const t = await seedTenant(ctx.db, 'rt91bidi', storage);
       const { fake, port } = guardedFake(() => false);
       // Renders as "...https://swenlly.example/login" in an RTL paragraph while the bytes name another host.

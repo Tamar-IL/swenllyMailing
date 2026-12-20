@@ -155,9 +155,9 @@ describe('detectPii: what is and is not flagged (false-positive corpus)', () => 
     'נשלח ב-12 בחודש, 3 פעמים, מחיר 150 ש"ח', 'גרסה 2026', 'מחיר 1,234,567 ש"ח', 'ב-2026 נפתח סניף', '12 בחודש', '5 עד 10 איש',
     'גרסה 2.1.4 יצאה', 'version 10.2.3.4', 'הנחה של 20% עד 31.12', 'סכום 99.90 ש"ח', 'ת"ז 12345678', '1234 5678', '12345678',
     'שלחו ל-4580 איש 2000 נוספים 100000 עוד', 'מדף 3 קומה 4 חדר 12', 'ההזמנה בתאריך 12/05/2027', 'שעה 10:30 עד 12:00',
-    'zero five zero 1234567', NOT_FLAGGED_TEXT, 'להתראות, משה', 'a @ b', 'נפגש @ הבית', 'look at this', 'meet at five',
+    'zero five zero', 'one two three', NOT_FLAGGED_TEXT, 'להתראות, משה', 'a @ b', 'נפגש @ הבית', 'look at this', 'meet at five',
     'נקודה למחשבה', 'נקודה 3 ונקודה 4', 'נקודה', 'הכל בסדר (at) ?',
-    'מזהה: 9485-6496', 'a-at-b', 'we sit at 5 sharp', 'x at y . com', 'look at this . Then', 'שלום . עולם', '3.5 * 2.5 * 4', '1*2*3*4*5', '12*34*56*78', 'a b c d e', 'אחד ב ג ד',
+    'מזהה: 9485-6496', 'a-at-b', 'we sit at 5 sharp', 'look at this . Then', 'at home . Then', 'a (a) b', 'one thousand two hundred', 'the file.at.home', 'שלום . עולם', '3.5 * 2.5 * 4', '1*2*3*4*5', '12*34*56*78', 'a b c d e', 'אחד ב ג ד',
   ];
   for (const t of CLEAN) it(`not flagged: ${t}`, () => assert.deepEqual(kinds(t), []));
   it('a server UUID is not flagged by the egress tripwire only under an id key (the detector itself is unchanged)', () => {
@@ -179,7 +179,9 @@ describe('detectPii: what is and is not flagged (false-positive corpus)', () => 
 /** Deterministic generator (mulberry32), so a failure reproduces from the printed seed and index. */
 const rng = (seed: number) => () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const BASE = ['0', '1', '2', '3', '5', '7', '9', '0', '5', ' ', ' ', '\t', '\n', '@', '.', '-', '–', '־', 'a', 'b', 'x', 'm', 'א', 'ב', 'ש', '.co', 'x@y.co', '050', '1234567', '24'];
-const WIDE = [...BASE, '/', '_', '·', ',', '(', ')', '+', '𝟓', '𝟎', '٥', '\u200b', '%40', '[at]', '(dot)', ' at ', ' dot ', 'שטרודל', 'נקודה', '⟦', '⟧', '⟦טלפון 1⟧', '＠', '−', '‑', '0\u0332', '٠٥٠'];
+const WIDE = [...BASE, '/', '_', '·', ',', '(', ')', '+', '𝟓', '𝟎', '٥', '\u200b', '%40', '[at]', '(dot)', ' at ', ' dot ', 'שטרודל', 'נקודה', '⟦', '⟧', '⟦טלפון 1⟧', '＠', '−', '‑', '0\u0332', '٠٥٠',
+  // Phase 6 (RT91-07): quotes and brackets at an @, symbol runs, spelled digits and lookalikes, entity and percent escapes, base64, `.at.`, `(a)`.
+  '"', '(', '<', '***', ';;;', '🙂', 'zero ', 'five ', 'אפס ', 'חמש ', 'O', 'l', 'I', '%6d', '&#53;', '(a)', '.at.', ' אט ', ' דוט ', 'bW9zaGU=', 'MDUw', 'MTIzNDU2Nw==', ' . com'];
 function gen(rnd: () => number, alpha: string[]): string {
   const len = 2 + Math.floor(rnd() * 16); let s = '';
   for (let j = 0; j < len; j++) s += alpha[Math.floor(rnd() * alpha.length)];

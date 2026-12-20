@@ -76,14 +76,15 @@ describe('red team 91: the assistant can be made to misbehave', () => {
   it('RT91-01: a conversation whose history outgrows the context window is not stuck: the turn ends `context_too_long`, the conversation is archived with a fixed notice, the next message works',
     async () => {
       const t = await seedTenant(ctx.db, 'rt91ctx', storage);
-      // The owner's own draft, 20,000 characters (the tool allows 60,000). get_draft returns it whole, and it is stored and replayed forever.
+      // The owner's own draft, 20,000 characters (the tool allows 60,000). get_draft returns a 6,000-character excerpt (critic 93 m-2), which is stored and replayed forever.
       const body = 'מבצע חנוכה בחנות. '.repeat(1100);
       const d = await su.query<{ id: string }>(`INSERT INTO broadcasts (tenant_id, subject, body_text) VALUES ($1,'מבצע',$2) RETURNING id`, [t.id, body]);
       // A stand-in for the provider's context window: the base request (developer message, one owner message) fits, two reads of the draft do not.
-      const LIMIT = 50_000;
+      const LIMIT = 24_000;
       const { fake, port } = guardedFake((input) => JSON.stringify(input).length > LIMIT, 'context_too_long');
-      // The history budget sits under that window (here 30,000 estimated tokens = 60,000 characters of request, tools included).
-      const deps = depsFor(port, 30_000);
+      // The history budget sits under that window (here 45,000 estimated tokens; the estimate is UTF-8 bytes + 2,000, tools included: the
+      // ~28 KB prefix plus one excerpt fits, two do not).
+      const deps = depsFor(port, 45_000);
       fake.script.push({ kind: 'tool', name: 'get_draft', args: { id: d.rows[0]!.id } }, { kind: 'text', text: 'קראתי את הטיוטה.' });
       assert.equal(await turn(deps, t, 'תקרא את הטיוטה'), 'completed', 'one read fits');
       fake.script.push({ kind: 'tool', name: 'get_draft', args: { id: d.rows[0]!.id } }, { kind: 'text', text: 'שוב.' });
@@ -111,8 +112,8 @@ describe('red team 91: the assistant can be made to misbehave', () => {
       const t = await seedTenant(ctx.db, 'rt91win', storage);
       const body = 'מבצע חנוכה בחנות. '.repeat(1100);
       const d = await su.query<{ id: string }>(`INSERT INTO broadcasts (tenant_id, subject, body_text) VALUES ($1,'מבצע',$2) RETURNING id`, [t.id, body]);
-      const { fake, port } = guardedFake((input) => JSON.stringify(input).length > 50_000, 'context_too_long');
-      const deps = depsFor(port);                                  // the default budget (100,000 tokens) is far above this stand-in window
+      const { fake, port } = guardedFake((input) => JSON.stringify(input).length > 24_000, 'context_too_long');
+      const deps = depsFor(port);                                  // the default budget (100,000 tokens) is above this stand-in window
       fake.script.push({ kind: 'tool', name: 'get_draft', args: { id: d.rows[0]!.id } }, { kind: 'text', text: 'קראתי.' });
       assert.equal(await turn(deps, t, 'תקרא את הטיוטה'), 'completed');
       fake.script.push({ kind: 'tool', name: 'get_draft', args: { id: d.rows[0]!.id } });
@@ -121,6 +122,28 @@ describe('red team 91: the assistant can be made to misbehave', () => {
       assert.equal(await turn(deps, t, 'שלום'), 'completed');
       const convs = await su.query<{ status: string }>(`SELECT status::text AS status FROM assistant_conversations WHERE tenant_id = $1 ORDER BY created_at`, [t.id]);
       assert.deepEqual(convs.rows.map((c) => c.status), ['archived', 'active']);
+    });
+
+  it('critic 93 m-2: three reads of a maximum-size (60,000-character) draft stay under the default budget and the conversation is not archived',
+    async () => {
+      const t = await seedTenant(ctx.db, 'rt91max', storage);
+      const body = 'בְּרָכָה לַחַג. '.repeat(3750);                   // niqqud-dense, 60,000 characters (the tool's maximum)
+      assert.equal(body.length, 60_000);
+      const d = await su.query<{ id: string }>(`INSERT INTO broadcasts (tenant_id, subject, body_text) VALUES ($1,'מבצע',$2) RETURNING id`, [t.id, body]);
+      const { fake, port } = guardedFake(() => false);
+      const deps = depsFor(port);                                  // the default budget: 100,000 estimated tokens
+      for (const text of ['תקרא את הטיוטה', 'תקרא אותה שוב', 'ועוד פעם']) {
+        fake.script.push({ kind: 'tool', name: 'get_draft', args: { id: d.rows[0]!.id } }, { kind: 'text', text: 'קראתי.' });
+        assert.equal(await turn(deps, t, text), 'completed');
+      }
+      const stored = await su.query<{ output: string }>(`SELECT content->>'output' AS output FROM assistant_messages WHERE tenant_id = $1 AND role = 'tool_result' ORDER BY seq`, [t.id]);
+      assert.equal(stored.rows.length, 3);
+      for (const r of stored.rows) {
+        const o = JSON.parse(r.output) as { body: string; body_truncated: boolean; body_chars: number };
+        assert.equal(o.body_truncated, true); assert.equal(o.body_chars, 60_000); assert.equal(Array.from(o.body).length, 6_000);
+      }
+      const convs = await su.query<{ status: string }>(`SELECT status::text AS status FROM assistant_conversations WHERE tenant_id = $1`, [t.id]);
+      assert.deepEqual(convs.rows.map((c) => c.status), ['active'], 'the conversation was not archived');
     });
 
   it('RT91-01: no request over the budget is ever sent, and none is billed (one call is bounded by the budget and the output cap)',

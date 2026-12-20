@@ -16,7 +16,7 @@ import type { AssistantErrorCode } from './errors.ts';
 import type { Gateway } from './gateway.ts';
 import { checkControls } from './controls.ts';
 import { checkCostCaps, recordUsage } from './cost.ts';
-import { CONVERSATION_TOO_LONG_REPLY, danglingCallIds, INTERRUPTED_OUTPUT, isUnreplayableReasoning, rebuildInput } from './history.ts';
+import { boundToolOutput, CONVERSATION_TOO_LONG_REPLY, danglingCallIds, INTERRUPTED_OUTPUT, isUnreplayableReasoning, rebuildInput } from './history.ts';
 import type { MessageRow } from './history.ts';
 import { ASSISTANT_TOOLS } from './prompt/index.ts';
 import { runTool } from './tools/registry.ts';
@@ -223,7 +223,7 @@ async function runTurnUnsafe(deps: LoopDeps, ids: TurnIds): Promise<AssistantErr
             // `runTool` walks the result (the one walk, review 85 m4): what would be stored as the tool_result is judged by the tripwire
             // rule, and a hit comes back as `result_rejected`, so the savepoint rolls the tool's writes back (review 82 M-4).
             const r = await runInSavepoint(tx, (): Promise<ToolRun> => runTool({ tx, tenantId, env: deps.env, setupMode: ids.setupMode }, c.name, c.arguments), (x) => x.ok);
-            if (r.ok) { output = JSON.stringify(r.outcome.llm); cards = r.outcome.cards ?? []; effects = r.outcome.effects ?? []; verdict = 'ok'; }
+            if (r.ok) { output = boundToolOutput(JSON.stringify(r.outcome.llm)); cards = r.outcome.cards ?? []; effects = r.outcome.effects ?? []; verdict = 'ok'; }
             else { output = JSON.stringify({ ok: false, error: r.code }); if (r.code === 'result_rejected') verdict = 'rejected'; }
           } catch { output = JSON.stringify({ ok: false, error: 'internal' }); }
           await addMessage(tx, clock, tenantId, conversationId, 'tool_result', { call_id: c.call_id, output });

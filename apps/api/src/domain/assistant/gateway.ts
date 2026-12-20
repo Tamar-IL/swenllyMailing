@@ -18,11 +18,25 @@ import { TOOL_NAMES } from './prompt/index.ts';
 const TOOL_NAME_SET: ReadonlySet<string> = new Set(TOOL_NAMES);
 
 /**
- * The most estimated input tokens one request may carry (RT91-01). The estimate is the one the ledger uses for a failed call:
- * serialised request length / 2 (tokens never exceed characters / 2 for the text we send), tools included. Default 100,000: at the
- * dearest configured model (gpt-6.3-astra, 8.00 in / 40.00 out per MTok) one call is then at most 100k x 8 + 25k x 40 = $1.80, and
- * the request leaves the output cap and reasoning room under any window of 128k tokens or more. The provider's window is UNVERIFIED
- * for the 6.x models, so the real `context_length_exceeded` 400 is mapped to the same code as a backstop (RT91-06).
+ * The estimate of a request's input tokens: the UTF-8 byte length of the serialised request (tools included) plus a flat allowance
+ * for the provider's own framing. It is a PROVEN upper bound, not a typical value: a byte-level BPE tokenizer (the OpenAI `o200k`
+ * family) never emits a token shorter than one byte, so tokens <= bytes for any text, and JSON.stringify keeps non-ASCII as is, so
+ * its length in bytes is at least the length of the text the model reads. The earlier rule (characters / 2, critic 93 m-1) was
+ * FALSE: measured offline with `o200k_base` (doc 20 section 14.4), Hebrew with niqqud runs at 1.06 characters per token, emoji at
+ * 1.04, rare symbols at 0.44, so characters / 2 under-estimated them by up to 4.5x. For ordinary Hebrew the bound is loose (4.0 bytes
+ * per token against 2.25 characters), which only makes the budget conservative. UNVERIFIED: the 6.x models' tokenizer (`o200k_base`
+ * is the closest known encoding, used for the measurement) and the exact size of the provider's tool framing (hence the allowance).
+ */
+export const FRAMING_ALLOWANCE_TOKENS = 2_000;
+export const estimateInputTokens = (params: unknown): number => Buffer.byteLength(JSON.stringify(params), 'utf8') + FRAMING_ALLOWANCE_TOKENS;
+
+/**
+ * The most estimated input tokens one request may carry (RT91-01), by `estimateInputTokens` (also the ledger's charge for a failed
+ * call). Default 100,000: at the dearest configured model (gpt-6.3-astra, 8.00 in / 40.00 out per MTok) one call is then at most
+ * 100k x 8 + 25k x 40 = $1.80, and the request leaves the output cap and reasoning room under any window of 128k tokens or more.
+ * Because the estimate is a bound, REAL input is at most 100k tokens, and about 25k for ordinary Hebrew text (4 bytes per token).
+ * The provider's window is UNVERIFIED for the 6.x models, so the real `context_length_exceeded` 400 is mapped to the same code as a
+ * backstop (RT91-06).
  */
 export const DEFAULT_MAX_INPUT_TOKENS = 100_000;
 
@@ -114,7 +128,7 @@ export function createGateway(llm: LlmPort, cfg: GatewayConfig) {
     if (bad) { await hooks.onBlocked?.('interlock', bad); throw new AssistantError('internal'); }
     // The history bound (RT91-01): a request over the budget is never sent, never billed. The loop archives the conversation, since
     // the same history would fail the same way on every later message.
-    const estimatedInput = Math.ceil(JSON.stringify(params).length / 2);
+    const estimatedInput = estimateInputTokens(params);
     if (estimatedInput > (cfg.maxInputTokens ?? DEFAULT_MAX_INPUT_TOKENS)) throw new AssistantError('context_too_long');
     // Cancelled or past the deadline before a byte is sent: nothing was billed, so nothing is ledgered.
     if (signal.aborted) throw new AssistantError('cancelled');

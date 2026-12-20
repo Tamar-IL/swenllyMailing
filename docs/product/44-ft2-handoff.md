@@ -80,6 +80,7 @@
 - **Security requirement:** recipient data never reaches the LLM (INV-AI-2). The assistant prepares; only the owner commits (INV-AI-1).
 
 ## Environment
+- **No GitHub Actions (founder, 2026-12-20):** the Actions minutes are used up and no billing will be added. `ci.yml` runs only by hand (`workflow_dispatch`). The gate before every push is local: the four suites, `typecheck`, `test:web` and `web:build`, and `bash scripts/ci-local.sh` (every CI step in order, against its own TCP Postgres) before a phase is declared done. Never re-enable `push:` without the founder.
 - The OpenAI key is saved as a network secret on the account's Default environment, for `api.openai.com`. The proxy injects it. Code that needs `OPENAI_API_KEY` gets the placeholder `proxy-injected`. Tests stay offline (`PROVIDER_LLM=fake`, `recordingFetch`).
 - Agents use throwaway databases and stop whatever they start.
 

@@ -10,9 +10,11 @@ name: CI
 # and using one here is what actually exercises the PGHOST/PGPORT TCP path the scripts also need
 # to work against a managed Postgres in staging/production).
 
+# Manual runs only (founder, 2026-12-20): the account's GitHub Actions minutes are used up and
+# no billing will be added. The gate is local: `bash scripts/ci-local.sh` runs every step of
+# this file, in order, before a push. To turn CI back on, restore `push:` and `pull_request:`.
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
 
 env:
   # Every job step below that touches the database agrees on these. POSTGRES_HOST_AUTH_METHOD on

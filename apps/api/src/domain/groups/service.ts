@@ -168,6 +168,9 @@ export async function saveGroup(
     throw new GroupError(409, 'content_changed');
   }
   if (row.owner_saved_at === null) {
+    // M-4 (critic 93): the assistant's insert cannot see a hidden import-value group (that would be an oracle), so the
+    // uniqueness check is HERE, on the owner's screen. Saving would otherwise leave two groups under one name.
+    if (await nameTaken(tx, input.tenantId, row.name, input.id)) throw new GroupError(409, 'group_name_taken');
     await tx.query(`UPDATE groups SET owner_saved_at = $3 WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.id, input.at]);
     await audit(tx, { tenantId: input.tenantId, action: 'group.saved', decision: 'accepted', actorType: 'user',
       actorUserId: input.userId, subjectType: 'group', subjectId: input.id, at: input.at, detail: {} });

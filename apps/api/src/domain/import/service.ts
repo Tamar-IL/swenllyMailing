@@ -561,8 +561,13 @@ export function resolveGroupName(value: string, reserved: readonly string[]): st
 }
 
 async function ensureGroup(tx: Tx, tenantId: string, name: string, origin: 'import_value' | 'owner_typed', now: Date): Promise<string> {
-  // One group per name as far as an import is concerned: reuse whichever group holds it (visible first), whatever its origin.
-  const held = await tx.query<{ id: string }>(`SELECT id FROM groups WHERE tenant_id = $1 AND name = $2 ORDER BY (name_origin = 'import_value'), created_at LIMIT 1`, [tenantId, name]);
+  // One group per name as far as an import is concerned, and the SAME one every time (critic 93 M-4): rank the groups holding the
+  // name, owner-saved visible first (the owner confirmed it), then the hidden import-value group, then an unsaved assistant
+  // proposal last (a proposal is not a commitment; the owner's save of it is refused while a twin exists). The order is a pure
+  // function of the rows, so two imports can never pick different groups for one value.
+  const held = await tx.query<{ id: string }>(
+    `SELECT id FROM groups WHERE tenant_id = $1 AND name = $2
+      ORDER BY CASE WHEN name_origin <> 'import_value' AND owner_saved_at IS NOT NULL THEN 0 WHEN name_origin = 'import_value' THEN 1 ELSE 2 END, created_at, id LIMIT 1`, [tenantId, name]);
   if (held.rows[0]) return held.rows[0].id;
   // The unique indexes are per visibility class (migration 0347); a concurrent insert of the same origin lands on the matching one.
   const target = origin === 'import_value' ? `WHERE name_origin = 'import_value'` : `WHERE name_origin <> 'import_value'`;

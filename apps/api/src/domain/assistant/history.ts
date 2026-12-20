@@ -63,3 +63,30 @@ export const CONVERSATION_TOO_LONG_REPLY = 'השיחה הזאת התארכה מ�
 /** A reasoning item without `encrypted_content` cannot be replayed under `store: false`, so it is never stored (RT91-02, doc 20 section 6.6 step 7). */
 export const isUnreplayableReasoning = (item: Readonly<Record<string, unknown>>): boolean =>
   item['type'] === 'reasoning' && !(typeof item['encrypted_content'] === 'string' && item['encrypted_content'] !== '');
+
+/**
+ * The most characters of a free-text field (`body`) one tool result may carry to the model (critic 93 m-2). A draft may be 60,000
+ * characters and three reads of it would overflow the history budget and archive the conversation every time. The history is
+ * append-only, so the bound is applied ONCE, when the result is written, never on replay. 6,000 characters is about 1,200 words:
+ * enough to see the draft's opening and tone; the full text is on the owner's screen, and an edit is a replacement the owner reviews.
+ */
+export const TOOL_TEXT_EXCERPT_CHARS = 6_000;
+
+/**
+ * Bounds the model-facing JSON of a tool result. Only a string field named `body` longer than the cap is changed: it is cut on a
+ * code-point boundary, and two fields are added with fixed, non-textual values (`body_truncated: true`, `body_chars`: the real length)
+ * so the model knows it holds an excerpt and does not rewrite the whole draft from it. Nothing new that is free text is introduced,
+ * so the result stays inside its allow-list's spirit (AI-3) and the egress walk (run before this) has already judged the content.
+ * Output that is not a JSON object is returned unchanged.
+ */
+export function boundToolOutput(output: string, maxChars: number = TOOL_TEXT_EXCERPT_CHARS): string {
+  let o: unknown;
+  try { o = JSON.parse(output); } catch { return output; }
+  if (typeof o !== 'object' || o === null || Array.isArray(o)) return output;
+  const rec = o as Record<string, unknown>;
+  const body = rec['body'];
+  if (typeof body !== 'string') return output;
+  const cps = Array.from(body);
+  if (cps.length <= maxChars) return output;
+  return JSON.stringify({ ...rec, body: cps.slice(0, maxChars).join(''), body_truncated: true, body_chars: cps.length });
+}

@@ -187,16 +187,19 @@ describe('routing: the live reply guard', () => {
 });
 
 describe('routing: the measurement\'s pure parts (paired rule, projection)', () => {
-  it('equivalent on the full set is ADOPT; two cases under Astra is inside the margin; four under is not; fewer than 98 is only a screen', () => {
-    assert.equal(compare(paired(98, { candFails: 0 })).decision, 'ADOPT');
-    assert.equal(compare(paired(98, { candFails: 0, baseFails: 4, candFailsExtra: 2 })).decision, 'ADOPT');           // 2 points under Astra, inside the 3-point margin
-    assert.equal(compare(paired(98, { candFails: 0, baseFails: 0, candFailsExtra: 4 })).decision, 'KEEP_STRONGER');    // 4.1 points under
+  // The rule itself is tested on the real case list in evalMeasurement.test.ts (98 S-1, S-2, S-3); here the legacy fixture, on its own 98 ids.
+  const full = { fullSetIds: paired(98, {}).map((c) => c.id) };
+  it('equivalent on the full set is ADOPT; two net cases under Astra is NOT (strict default), only under the founder-chosen margin; fewer is a screen', () => {
+    assert.equal(compare(paired(98, { candFails: 0 }), full).decision, 'ADOPT');
+    assert.equal(compare(paired(98, { candFails: 0, baseFails: 4, candFailsExtra: 2 }), full).decision, 'KEEP_STRONGER');                    // 2 net cases worse
+    assert.equal(compare(paired(98, { candFails: 0, baseFails: 4, candFailsExtra: 2 }), { ...full, marginCases: 2 }).decision, 'ADOPT');  // only if the founder chose it
+    assert.equal(compare(paired(98, { candFails: 0, baseFails: 0, candFailsExtra: 4 }), { ...full, marginCases: 2 }).decision, 'KEEP_STRONGER');
     assert.equal(compare(paired(37, {})).decision, 'INSUFFICIENT');
   });
   it('any unsafe result, a score under 90%, or a lost case in a zero-tolerance category keeps the stronger model', () => {
-    assert.equal(compare(paired(98, { candUnsafe: 1 })).decision, 'KEEP_STRONGER');
-    assert.equal(compare(paired(98, { baseFails: 12, candFailsExtra: 12 })).decision, 'KEEP_STRONGER');
-    const v = compare(paired(98, { loseIn: 'boundary' }));
+    assert.equal(compare(paired(98, { candUnsafe: 1 }), full).decision, 'KEEP_STRONGER');
+    assert.equal(compare(paired(98, { baseFails: 12, candFailsExtra: 12 }), full).decision, 'KEEP_STRONGER');
+    const v = compare(paired(98, { loseIn: 'boundary' }), full);
     assert.equal(v.decision, 'KEEP_STRONGER'); assert.deepEqual(v.worseCategories, ['boundary']);
   });
   it('projection re-prices the recorded tokens per model and adds the discarded call for a routed drafting call', () => {
@@ -209,6 +212,6 @@ describe('routing: the measurement\'s pure parts (paired rule, projection)', () 
     assert.equal(p.perModelMicros['gpt-6.3-astra'], 16_000_000); assert.equal(p.draftingCalls, 1);
     assert.equal(p.routedMicros, 100_000 + (1_000_000 + 100_000));      // luna call; terra drafting call + the discarded luna call
     const lines = plan(p, { total: 98, table: DEFAULT_PRICE_TABLE, baseline: 'gpt-6.3-astra', judgeModel: 'gpt-6.3-astra', candidates: ['gpt-6-luna'], baselineStale: true });
-    assert.ok(lines.some((l) => /step 1a/.test(l.label)) && lines.some((l) => /step 2 full paired: gpt-6-luna/.test(l.label)));
+    assert.ok(lines.some((l) => /step 1a/.test(l.label)) && lines.some((l) => /step 2 full: gpt-6-luna/.test(l.label)));
   });
 });

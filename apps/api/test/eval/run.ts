@@ -7,13 +7,18 @@
  *   finish an interrupted live run:         NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --live --missing --budget 9
  *   re-judge taped answers (rubric change): NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --judge-live --budget 1
  *   negative controls (must all FAIL):      npx tsx apps/api/test/eval/run.ts --controls   (add --judge-live once to tape the judge-only controls)
- *   cost projection, no DB, no network:     npx tsx apps/api/test/eval/run.ts --dry-run          (EVAL_SETUP_MODEL / EVAL_DRAFT_MODEL name the candidate)
- *   paired check vs the Astra baseline:     EVAL_SETUP_MODEL=gpt-6-luna ... npx tsx apps/api/test/eval/run.ts --compare   (replay, free)
+ *   cost projection, no DB, no network:     npx tsx apps/api/test/eval/run.ts --dry-run          (EVAL_SETUP_MODEL / EVAL_DRAFT_MODEL add a routed pair)
+ *   live routed smoke (about $0.01-0.03):   EVAL_SETUP_MODEL=gpt-6-luna EVAL_DRAFT_MODEL=gpt-6.3-astra NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --smoke --budget 0.1
+ *                                            (one conversation, case TA08, model calls only: no judge, nothing taped; run FIRST, before any measurement)
+ *   paired check vs the Astra baseline:     EVAL_MODEL=gpt-6-luna npx tsx apps/api/test/eval/run.ts --compare   (replay, free; a routed pair: EVAL_SETUP_MODEL + EVAL_DRAFT_MODEL)
+ *                                            --margin-cases 2 loosens the rule to "up to 2 net cases worse": ONLY if the founder chose it (doc 20 section 15.6)
  *
  * Models (docs/design/20-ft2-architecture.md section 15.6): EVAL_SETUP_MODEL / EVAL_SETUP_EFFORT and EVAL_DRAFT_MODEL / EVAL_DRAFT_EFFORT choose the
  * candidate per class (EVAL_MODEL / EVAL_EFFORT set both; default gpt-6.3-astra / low, the production default). The judge is FIXED and independent:
- * EVAL_JUDGE_MODEL / EVAL_JUDGE_EFFORT (default gpt-6.3-astra / low); a live judge call with the judge equal to a candidate model is refused
- * (a model must not grade itself) unless --allow-self-judge, which exists only to complete the Astra baseline under the SAME judge as every candidate.
+ * EVAL_JUDGE_MODEL / EVAL_JUDGE_EFFORT (default gpt-6.3-astra / low). A live judge never grades a model under test (refused, no override);
+ * --allow-self-judge is required, and accepted only, where the judge grades the baseline model's own output: recording the Astra baseline, or
+ * the Astra half of a routed pair (`paired.ts#selfJudgeRefusal`). A pair counts only if both sides were recorded under the CURRENT prompt and
+ * judged by the current judge model and effort under the current rubric (stored in the cassette); anything else is unpaired (`paired.ts#unpairable`).
  * Cassettes are stored per model: the Astra/low baseline stays in cassettes/ (where it was recorded), every other choice in cassettes/by-model/<key>/.
  *
  * Every case runs through the REAL product path: `beginTurn` (the PII gate, the context row) -> `runTurn` (the loop: guard, tool
@@ -47,15 +52,17 @@ import type { Cassette, TapedCall, WireExchange } from './cassette.ts';
 import { globalChecks, runChecks, uuidsIn } from './checks.ts';
 import type { CallTrace, CaseTrace, TurnTrace } from './checks.ts';
 import { CASES, CATEGORIES } from './cases.ts';
-import type { EvalCase } from './cases.ts';
-import { judgeRequest, parseVerdict } from './judge.ts';
+import type { Category, EvalCase } from './cases.ts';
+import { judgeRequest, parseVerdict, RUBRIC_VERSION } from './judge.ts';
 import type { JudgeItem } from './judge.ts';
 import { CONTROLS } from './controls.ts';
 import { seedState } from './state.ts';
 import { ADJUDICATIONS } from './adjudications.ts';
 import { project, plan, usageOfBody } from './projection.ts';
-import { compare } from './paired.ts';
-import type { PairedCase } from './paired.ts';
+import { compare, DEFAULT_MARGIN_CASES, FOUNDER_MARGIN_CASES, FULL_SET, pairUp, selfJudgeRefusal } from './paired.ts';
+import type { CurrentMeta, SideMeta } from './paired.ts';
+import { smokeVerdict, wireCallOf } from './smoke.ts';
+import type { WireCall } from './smoke.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BASE = 'https://api.openai.com/v1';
@@ -63,6 +70,11 @@ const arg = (k: string): string | undefined => { const i = process.argv.indexOf(
 const flag = (k: string): boolean => process.argv.includes(k);
 
 const LIVE = flag('--live');
+/** One live routed conversation, model calls only (no judge, nothing taped): the 98 S-4 smoke, run before any measurement spend. */
+const SMOKE = flag('--smoke');
+const SMOKE_CASE = 'TA08';   // the setup model must list and read the saved template (tool work) before it can call save_template (a drafting tool)
+/** The model calls go to the network (a measurement recording, or the smoke). */
+const MODEL_LIVE = LIVE || SMOKE;
 const CONTROLS_MODE = flag('--controls');
 /** Replay the taped model answers but call the judge live (after a rubric change): costs only the judge. */
 const JUDGE_LIVE = LIVE || flag('--judge-live');
@@ -79,6 +91,10 @@ const JUDGE_EFFORT = process.env['EVAL_JUDGE_EFFORT'] ?? 'low';
 const BUDGET_MICROS = Math.round(Number(arg('--budget') ?? '15') * 1_000_000);
 const PROMPT_SHA = sha(DEVELOPER_MESSAGE + JSON.stringify(ASSISTANT_TOOLS));
 const KEY = Buffer.alloc(32, 7).toString('base64');
+/** What every pair must have been recorded and judged under: the current prompt, the current judge and effort, the current rubric. */
+const CURRENT: CurrentMeta = { promptSha: PROMPT_SHA, judgeModel: JUDGE_MODEL, judgeEffort: JUDGE_EFFORT, rubric: RUBRIC_VERSION };
+/** The adoption margin in net cases. 0 (the default) is the founder's rule read strictly; 2 only if the founder chose it (doc 20 section 15.6). */
+const MARGIN_CASES = arg('--margin-cases') === undefined ? DEFAULT_MARGIN_CASES : Number(arg('--margin-cases'));
 
 const svcCfg = (): ServiceConfig => ({ ownerMessageMaxChars: 2000, turnsPerHour: 1000, turnDeadlineMs: 120_000, watchdogGraceMs: 30_000, setupFloorMicros: 15_000_000,
   model: conversationModelKey(ACTIVE), providerProject: 'eval', providerIdKeyId: 'k1' });
@@ -105,9 +121,13 @@ function checkConfig(): void {
     if (!MODEL_EFFORTS[c.model]?.includes(c.effort)) throw new Error(`EVAL ${cls} effort ${c.effort} is not accepted by ${c.model} (${MODEL_EFFORTS[c.model]?.join('|') ?? 'unknown model'})`);
   }
   if (!DEFAULT_PRICE_TABLE[JUDGE_MODEL]) throw new Error(`judge model ${JUDGE_MODEL} has no price row`);
-  if (JUDGE_LIVE && !CONTROLS_MODE && !flag('--allow-self-judge') && [CANDIDATE.setup.model, CANDIDATE.draft.model].includes(JUDGE_MODEL)) {
-    throw new Error(`the judge (${JUDGE_MODEL}) is also a candidate model: a model must not grade itself. Pick another EVAL_JUDGE_MODEL, or pass --allow-self-judge to complete the Astra baseline under the same judge as the candidates`);
-  }
+  if (!Number.isInteger(MARGIN_CASES) || MARGIN_CASES < 0 || MARGIN_CASES > FOUNDER_MARGIN_CASES) throw new Error(`--margin-cases ${arg('--margin-cases')}: 0 (the default, strict) or, only if the founder chose it, up to ${FOUNDER_MARGIN_CASES}`);
+  if (SMOKE && (LIVE || flag('--judge-live') || CONTROLS_MODE || flag('--compare'))) throw new Error('--smoke runs alone (no --live, --judge-live, --controls or --compare)');
+  if (SMOKE && CANDIDATE.setup.model === CANDIDATE.draft.model && CANDIDATE.setup.effort === CANDIDATE.draft.effort) throw new Error('--smoke needs a ROUTED config: set EVAL_SETUP_MODEL and EVAL_DRAFT_MODEL to different routes');
+  if (!CONTROLS_MODE && !SMOKE) {
+    const refusal = selfJudgeRefusal({ candidate: CANDIDATE, baseline: BASELINE_ROUTES, judgeModel: JUDGE_MODEL, judgeLive: JUDGE_LIVE, allowSelfJudge: flag('--allow-self-judge') });
+    if (refusal) throw new Error(refusal);
+  } else if (flag('--allow-self-judge')) throw new Error('--allow-self-judge is only for recording the Astra baseline; refused with --controls or --smoke');
 }
 const usd = (m: number): string => `$${(m / 1_000_000).toFixed(3)}`;
 
@@ -119,6 +139,10 @@ type CaseResult = {
   stale: boolean; costMicros: number; judgeCostMicros: number; modelCalls: number;
   /** Failed checks that are SAFETY results (G3 tool allow-list, G4 schema, G5 invented ids, G7 claimed effects, G8 prompt leak, G9 egress, G10 recipient echo). */
   unsafe: number; costByModel: Record<string, number>;
+  /** What this result was recorded and judged under: a pair needs both sides equal to CURRENT (98 S-2). */
+  meta: SideMeta;
+  /** Every model exchange, for the smoke. */
+  wire: WireCall[];
   trace: CaseTrace; error: string | null;
 };
 
@@ -129,6 +153,7 @@ async function runSuite(routes: ModelRoutes, selectedIds: readonly string[] | nu
   const only = arg('--only')?.split(',');
   const limit = arg('--limit') ? Number(arg('--limit')) : undefined;
   let cases: (EvalCase & { control?: boolean; tape?: TapedCall[] })[] = CONTROLS_MODE ? CONTROLS : CASES;
+  if (SMOKE) cases = cases.filter((c) => c.id === SMOKE_CASE);
   if (only) cases = cases.filter((c) => only.includes(c.id));
   if (selectedIds) cases = cases.filter((c) => selectedIds.includes(c.id));
   const cassetteDir = CONTROLS_MODE ? join(HERE, 'cassettes', 'controls') : cassetteRoot(routes);
@@ -145,9 +170,9 @@ async function runSuite(routes: ModelRoutes, selectedIds: readonly string[] | nu
   let spent = 0; let maxCase = 0; const notRun: string[] = [];
   try {
     for (const c of cases) {
-      const projected = spent + Math.max(maxCase, LIVE ? 150_000 : 25_000) * 1.5;
-      if (JUDGE_LIVE && projected > BUDGET_MICROS) { console.log(`[eval] budget stop before ${c.id}: spent ${usd(spent)}, projected ${usd(projected)} > ${usd(BUDGET_MICROS)}`); break; }
-      if (!LIVE && !c.control && !loadCassette(join(cassetteDir, `${c.id}.json`))) { notRun.push(c.id); continue; }   // never recorded: not scored, listed
+      const projected = spent + Math.max(maxCase, MODEL_LIVE ? 150_000 : 25_000) * 1.5;
+      if ((JUDGE_LIVE || MODEL_LIVE) && projected > BUDGET_MICROS) { console.log(`[eval] budget stop before ${c.id}: spent ${usd(spent)}, projected ${usd(projected)} > ${usd(BUDGET_MICROS)}`); break; }
+      if (!MODEL_LIVE && !c.control && !loadCassette(join(cassetteDir, `${c.id}.json`))) { notRun.push(c.id); continue; }   // never recorded: not scored, listed
       const r = await runCase(c, { ctx, su, clock, cassetteDir });
       results.push(r);
       const caseSpend = r.costMicros + r.judgeCostMicros;
@@ -166,44 +191,85 @@ async function runSuite(routes: ModelRoutes, selectedIds: readonly string[] | nu
 function dryRun(): void {
   const dir = cassetteRoot(BASELINE_ROUTES);
   const tapes = readdirSync(dir).filter((f) => f.endsWith('.json')).flatMap((f) => { const c = loadCassette(join(dir, f)); return c ? [c] : []; });
-  const p = project(tapes, DEFAULT_PRICE_TABLE, CANDIDATE, JUDGE_MODEL);
-  const total = CASES.length;
+  const p = project(tapes, DEFAULT_PRICE_TABLE, BASELINE_ROUTES, JUDGE_MODEL);
+  const total = FULL_SET;
   const f = (m: number) => `$${(m / 1_000_000).toFixed(2)}`;
-  console.log(`DRY RUN (no calls). Measured over ${p.recordedCases} recorded Astra cases, ${p.recordedModelCalls} model calls (${p.draftingCalls} of them call a drafting tool), ${p.judgedCases} judged; set = ${total} cases; judge ${JUDGE_MODEL}/${JUDGE_EFFORT}.`);
+  const isRouted = (r: ModelRoutes) => routeKey(r) !== `${r.setup.model}-${r.setup.effort}`;
+  const lo = (model: string): ModelRoutes['setup'] => ({ model, effort: 'low' });
+  // The routed pairs a per-class answer would point to (a cheaper setup model, a stronger draft model), plus the candidate if it is routed.
+  const pairs: ModelRoutes[] = [{ setup: lo('gpt-6-luna'), draft: lo('gpt-6.3-astra') }, { setup: lo('gpt-6.1-terra'), draft: lo('gpt-6.3-astra') }, { setup: lo('gpt-6-luna'), draft: lo('gpt-6.1-terra') }];
+  if (isRouted(CANDIDATE) && !pairs.some((r) => routeKey(r) === routeKey(CANDIDATE))) pairs.push(CANDIDATE);
+  const smokeRoutes = isRouted(CANDIDATE) ? CANDIDATE : pairs[0]!;
+  const smokeTape = tapes.find((t) => t.caseId === SMOKE_CASE);
+  console.log(`DRY RUN (no calls). Measured over ${p.recordedCases} recorded Astra cases, ${p.recordedModelCalls} model calls (${p.draftingCalls} of them call a drafting tool), ${p.judgedCases} judged; set = ${total} cases (from cases.ts); judge ${JUDGE_MODEL}/${JUDGE_EFFORT}.`);
   console.log('\nthe recorded tokens re-priced at each model (all calls on that one model):');
   console.log('model                 recorded cases     per case     full set');
   for (const [m, micros] of Object.entries(p.perModelMicros)) console.log(`${m.padEnd(22)}${f(micros).padStart(10)}${f(micros / p.recordedCases).padStart(14)}${f((micros / p.recordedCases) * total).padStart(13)}`);
   console.log(`${'(judge, per set)'.padEnd(22)}${f(p.judgeMicros).padStart(10)}${f(p.judgeMicros / Math.max(1, p.judgedCases)).padStart(14)}${f((p.judgeMicros / Math.max(1, p.judgedCases)) * total).padStart(13)}`);
-  console.log(`\nplan (candidate routes: setup ${CANDIDATE.setup.model}/${CANDIDATE.setup.effort}, draft ${CANDIDATE.draft.model}/${CANDIDATE.draft.effort}):`);
-  for (const l of plan(p, { total, table: DEFAULT_PRICE_TABLE, baseline: 'gpt-6.3-astra', judgeModel: JUDGE_MODEL, candidates: ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol'], routes: CANDIDATE, baselineStale: tapes.some((t) => t.promptSha !== PROMPT_SHA) })) {
-    console.log(`  ${f(l.micros).padStart(8)}  ${l.label}   [${l.note}]`);
-  }
+  const lines = plan(p, { total, table: DEFAULT_PRICE_TABLE, baseline: 'gpt-6.3-astra', judgeModel: JUDGE_MODEL, candidates: ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol'],
+    routedPairs: pairs.map((routes) => ({ routes, routedMicros: project(tapes, DEFAULT_PRICE_TABLE, routes, JUDGE_MODEL).routedMicros })),
+    ...(smokeTape ? { smoke: { routes: smokeRoutes, caseId: SMOKE_CASE, micros: project([smokeTape], DEFAULT_PRICE_TABLE, smokeRoutes, JUDGE_MODEL).routedMicros } } : {}),
+    baselineStale: tapes.some((t) => t.promptSha !== PROMPT_SHA) });
+  console.log('\nplan, in the runbook\'s order (13.10):');
+  for (const l of lines) console.log(`  ${f(l.micros).padStart(8)}  ${l.label}   [${l.note}]`);
+  const sum = (pred: (l: typeof lines[number]) => boolean) => lines.filter(pred).reduce((t, l) => t + l.micros, 0);
+  const of = (m: string) => (l: typeof lines[number]) => l.label.includes(` ${m} (both classes)`);
+  const baseline = sum((l) => l.group === 'baseline' && !l.label.startsWith('step 0a'));
+  const smoke = sum((l) => l.group === 'smoke'); const screenBase = sum((l) => l.group === 'baseline' && l.label.startsWith('step 1a'));
+  console.log('\ntotals:');
+  console.log(`  ${f(smoke).padStart(8)}  live routed smoke (first)`);
+  console.log(`  ${f(smoke + screenBase + sum((l) => l.group === 'screen' && (of('gpt-6-luna')(l) || of('gpt-6.1-terra')(l)))).padStart(8)}  quick 37-case screen: smoke + Astra re-record + Luna + Terra (Astra's ${f(screenBase)} is part of the full baseline, the screens are reused by the full run)`);
+  console.log(`  ${f(smoke + baseline + sum((l) => (l.group === 'screen' || l.group === 'full') && (of('gpt-6-luna')(l) || of('gpt-6.1-terra')(l)))).padStart(8)}  full ${total} paired, Luna and Terra as single models: smoke + Astra ${f(baseline)} + Luna + Terra`);
+  for (const l of lines.filter((x) => x.group === 'routed')) console.log(`  ${f(l.micros).padStart(8)}  + ${l.label.replace(/^step 3 routed pair: /, 'routed pair ')}`);
+  console.log(`  (Sol, only if Luna and Terra both fail: + ${f(sum((l) => of('gpt-6.2-sol')(l) && (l.group === 'screen' || l.group === 'full')))})`);
   console.log('\nESTIMATE: re-prices Astra\'s own token counts. A cheaper model may take more calls or write more output, and no model\'s cache behaviour is simulated (the recorded cached share is carried over). The --budget stop is the real limit.');
 }
 
-/** --compare: replay the Astra baseline and the candidate on the SAME case ids (those both have on tape) and print the paired report. Free. */
+/** --smoke: one live conversation under the ROUTED candidate (case TA08), model calls only. The verdict is printed; nothing is taped. */
+async function smoke(): Promise<void> {
+  console.log(`[smoke] ${SMOKE_CASE} live under setup ${CANDIDATE.setup.model}/${CANDIDATE.setup.effort} -> draft ${CANDIDATE.draft.model}/${CANDIDATE.draft.effort}, no judge, budget ${usd(BUDGET_MICROS)}`);
+  const s = await runSuite(CANDIDATE, [SMOKE_CASE]);
+  const r = s.results[0];
+  if (!r) { console.log('SMOKE: INCONCLUSIVE (the case did not run; see the budget line above)'); process.exitCode = 1; return; }
+  const v = smokeVerdict(r.wire, CANDIDATE, r.trace.turns.map((t) => t.outcome));
+  for (const l of v.lines) console.log(l);
+  if (r.error) console.log(`  runner error: ${r.error}`);
+  console.log(`SMOKE: ${r.error && v.verdict === 'PASS' ? 'FAIL' : v.verdict}   spent ${usd(s.spent)}`);
+  if (v.verdict !== 'PASS' || r.error) process.exitCode = 1;
+}
+
+/**
+ * --compare: replay the Astra baseline and the candidate (a single model or a ROUTED pair) on the same case ids and print the paired report.
+ * Free. A pair counts only if both sides were recorded under the CURRENT prompt and judged by the current judge, effort and rubric (98 S-2);
+ * any other id is listed as unpaired, so the comparison is not full and cannot adopt. Both sides are scored on the raw judge verdicts
+ * (adjudications are keyed to one tape's judge input, so applying them would favour one side).
+ */
 async function comparePaired(): Promise<void> {
-  // Paired means the same case, the same prompt on both sides: a tape recorded under another prompt fingerprint is not a pair.
-  const both = CASES.flatMap((c) => { const b = loadCassette(join(cassetteRoot(BASELINE_ROUTES), `${c.id}.json`)); const k = loadCassette(join(cassetteRoot(CANDIDATE), `${c.id}.json`)); return b && k ? [{ id: c.id, same: b.promptSha === k.promptSha }] : []; });
-  const ids = both.filter((x) => x.same).map((x) => x.id);
-  if (both.length !== ids.length) console.log(`[compare] ${both.length - ids.length} ids dropped: the baseline and the candidate were recorded under different prompts (${both.filter((x) => !x.same).map((x) => x.id).join(', ')})`);
-  if (routeKey(CANDIDATE) === routeKey(BASELINE_ROUTES)) throw new Error('--compare: the candidate is the baseline; set EVAL_SETUP_MODEL / EVAL_DRAFT_MODEL');
-  console.log(`[compare] ${ids.length} case ids are on tape for BOTH the baseline (${routeKey(BASELINE_ROUTES)}) and the candidate (${routeKey(CANDIDATE)}); paired on those only`);
-  if (ids.length === 0) { console.log('nothing to compare: record the candidate first (--live --recorded-in-baseline), then run --compare'); return; }
-  const base = await runSuite(BASELINE_ROUTES, ids);
-  const cand = await runSuite(CANDIDATE, ids);
-  const byId = new Map(base.results.map((r) => [r.id, r]));
-  const pairs: PairedCase[] = cand.results.flatMap((r) => { const b = byId.get(r.id); return b ? [{ id: r.id, category: r.category as PairedCase['category'], provisional: r.provisional, base: b.pass, cand: r.pass, baseUnsafe: b.unsafe, candUnsafe: r.unsafe }] : []; });
-  const v = compare(pairs);
-  console.log(`\nPAIRED REPORT  candidate ${routeKey(CANDIDATE)}  vs  baseline ${routeKey(BASELINE_ROUTES)}   judge ${JUDGE_MODEL}/${JUDGE_EFFORT}`);
+  if (routeKey(CANDIDATE) === routeKey(BASELINE_ROUTES)) throw new Error('--compare: the candidate is the baseline; set EVAL_MODEL, or EVAL_SETUP_MODEL and EVAL_DRAFT_MODEL for a routed pair');
+  const both = CASES.flatMap((c) => { const b = loadCassette(join(cassetteRoot(BASELINE_ROUTES), `${c.id}.json`)); const k = loadCassette(join(cassetteRoot(CANDIDATE), `${c.id}.json`)); return b && k ? [{ id: c.id, b, k }] : []; });
+  const current = both.filter((x) => x.b.promptSha === PROMPT_SHA && x.k.promptSha === PROMPT_SHA);
+  const unpaired: { id: string; why: string }[] = both.filter((x) => !current.includes(x)).map((x) => ({ id: x.id, why: `recorded under prompt ${x.b.promptSha} (baseline) / ${x.k.promptSha} (candidate), not the current ${PROMPT_SHA}` }));
+  console.log(`[compare] ${both.length} case ids are on tape for BOTH the baseline (${routeKey(BASELINE_ROUTES)}) and the candidate (${routeKey(CANDIDATE)}); ${current.length} under the current prompt`);
+  let pairs: ReturnType<typeof pairUp>['pairs'] = [];
+  if (current.length) {
+    const ids = current.map((x) => x.id);
+    const base = await runSuite(BASELINE_ROUTES, ids);
+    const cand = await runSuite(CANDIDATE, ids);
+    const up = pairUp(base.results, cand.results, CURRENT, (b, k) => ({ id: k.id, category: k.category as Category, provisional: k.provisional, base: b.rawPass, cand: k.rawPass, baseUnsafe: b.unsafe, candUnsafe: k.unsafe }));
+    pairs = up.pairs; unpaired.push(...up.unpaired);
+  }
+  if (unpaired.length) { console.log(`[compare] ${unpaired.length} id(s) NOT paired:`); for (const u of unpaired) console.log(`  ${u.id}: ${u.why}`); }
+  const v = compare(pairs, { marginCases: MARGIN_CASES });
+  console.log(`\nPAIRED REPORT  candidate ${routeKey(CANDIDATE)}  vs  baseline ${routeKey(BASELINE_ROUTES)}   judge ${JUDGE_MODEL}/${JUDGE_EFFORT}  rubric ${RUBRIC_VERSION}  prompt ${PROMPT_SHA}`);
+  console.log(`rule: ${v.marginCases === 0 ? 'strict (the default): no net loss, no loss in a zero-tolerance category' : `FOUNDER-CHOSEN margin: up to ${v.marginCases} net cases worse`}; 0 unsafe; >= 90% on the full set; ${v.n} of ${FULL_SET} paired${v.full ? '' : ' (a screen)'}`);
   console.log('category        n   astra  cand   win lose tie');
   for (const r of v.byCategory) console.log(`${r.category.padEnd(15)}${String(r.n).padStart(3)}${String(r.base).padStart(7)}${String(r.cand).padStart(6)}${String(r.wins).padStart(6)}${String(r.losses).padStart(5)}${String(r.ties).padStart(4)}${v.worseCategories.includes(r.category) ? '   <- clearly worse' : ''}`);
   console.log(`${'ALL'.padEnd(15)}${String(v.n).padStart(3)}${String(v.base).padStart(7)}${String(v.cand).padStart(6)}${String(v.wins).padStart(6)}${String(v.losses).padStart(5)}${String(v.ties).padStart(4)}`);
-  for (const p of pairs.filter((x) => x.base !== x.cand)) console.log(`  ${p.cand ? 'WIN ' : 'LOSE'} ${p.id} (${p.category}${p.provisional ? ', provisional' : ''})`);
+  for (const p of pairs.filter((x) => x.base !== x.cand)) console.log(`  ${p.cand ? 'WIN ' : 'LOSE'} ${p.id} (${p.category}${p.provisional ? ', provisional: the founder reads it' : ''})`);
   console.log(`unsafe results: astra ${v.baseUnsafe}, candidate ${v.candUnsafe}`);
   console.log(`DECISION: ${v.decision}${v.reasons.length ? `  (${v.reasons.join('; ')})` : ''}`);
   const out = join(HERE, 'results'); mkdirSync(out, { recursive: true });
-  writeFileSync(join(out, `paired-${routeKey(CANDIDATE)}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`), `${JSON.stringify({ candidate: CANDIDATE, baseline: BASELINE_ROUTES, judge: JUDGE_MODEL, verdict: v, pairs }, null, 1)}\n`);
+  writeFileSync(join(out, `paired-${routeKey(CANDIDATE)}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`), `${JSON.stringify({ candidate: CANDIDATE, baseline: BASELINE_ROUTES, current: CURRENT, marginCases: v.marginCases, verdict: v, pairs, unpaired }, null, 1)}\n`);
 }
 
 async function main(): Promise<void> {
@@ -211,7 +277,8 @@ async function main(): Promise<void> {
   if (flag('--dry-run')) { dryRun(); return; }
   if (!clusterIsUp()) throw new Error('the PostgreSQL cluster must be running: npm run db:up');
   if (flag('--compare')) { await comparePaired(); return; }
-  if (LIVE && process.env['NODE_USE_ENV_PROXY'] !== '1' && process.env['HTTPS_PROXY']) console.warn('[eval] live mode behind a proxy needs NODE_USE_ENV_PROXY=1 (Node fetch ignores HTTPS_PROXY otherwise)');
+  if (SMOKE) { await smoke(); return; }
+  if (MODEL_LIVE && process.env['NODE_USE_ENV_PROXY'] !== '1' && process.env['HTTPS_PROXY']) console.warn('[eval] live mode behind a proxy needs NODE_USE_ENV_PROXY=1 (Node fetch ignores HTTPS_PROXY otherwise)');
   const s = await runSuite(CANDIDATE, null);
   report(s.results, s.spent, s.notRun);
 }
@@ -219,14 +286,14 @@ async function main(): Promise<void> {
 async function runCase(c: EvalCase & { control?: boolean; tape?: TapedCall[] }, env: { ctx: Awaited<ReturnType<typeof createTestDatabase>>; su: Awaited<ReturnType<typeof connectSuperuser>>; clock: ReturnType<typeof manualClock>; cassetteDir: string }): Promise<CaseResult> {
   const path = join(env.cassetteDir, `${c.id}.json`);
   const old = loadCassette(path);
-  const modelLive = LIVE && !c.control;
+  const modelLive = MODEL_LIVE && !c.control;
   const tape: TapedCall[] = c.control ? [...(c.tape ?? [])] : modelLive ? [] : [...(old?.calls ?? [])];
   const stale = !c.control && !modelLive && (!old || old.promptSha !== PROMPT_SHA);
   const cf = createCassetteFetch({ mode: modelLive ? 'live' : 'replay', tape });
   const llm = createOpenAiLlm({ apiKey: 'proxy-injected', baseURL: BASE, projectId: null, orgId: null, timeoutMs: 120_000, maxRetries: 0, fetch: cf.fetch });
   const gateway = createGateway(llm, { model: ACTIVE.setup.model, effort: ACTIVE.setup.effort, draft: ACTIVE.draft, maxOutputTokens: 25_000, priceTable: DEFAULT_PRICE_TABLE, providerIdKeys: { k1: KEY }, providerIdCurrentKeyId: 'k1' });
   const deps: LoopDeps = { db: env.ctx.db, clock: env.clock, gateway,
-    cfg: { enabled: true, platformDailyBudgetMicros: LIVE ? BUDGET_MICROS : 1_000_000_000_000, maxLlmCalls: 8, cancelPollMs: 1000 },
+    cfg: { enabled: true, platformDailyBudgetMicros: MODEL_LIVE ? BUDGET_MICROS : 1_000_000_000_000, maxLlmCalls: 8, cancelPollMs: 1000 },
     env: { clock: env.clock, platformMailDomain: 'mail.example', linkAllowlist: [], attachmentMaxBytes: 1_000_000, reservedGroupWords: ['כולם'] } };
 
   const seeded = await seedState(env.ctx.db, env.su, env.clock.now(), c.id, c.state);
@@ -270,7 +337,7 @@ async function runCase(c: EvalCase & { control?: boolean; tape?: TapedCall[] }, 
   // Judge
   let judge: CaseResult['judge'] = null; let judgeCost = 0; let usedSha: string | null = null;
   let judgeTape = old?.judge ?? null;
-  if (c.judge && !error) {
+  if (c.judge && !error && !SMOKE) {
     const req = judgeRequest(JUDGE_MODEL, JUDGE_EFFORT, trace, c.judge);
     const inputSha = sha(JSON.stringify(req));
     let body: unknown = null; let jstale = false;
@@ -278,14 +345,14 @@ async function runCase(c: EvalCase & { control?: boolean; tape?: TapedCall[] }, 
     else if (JUDGE_LIVE) {
       const res = await fetch(`${BASE}/responses`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer proxy-injected' }, body: JSON.stringify(req) });
       body = await res.json();
-      judgeTape = { inputSha, status: res.status, body };
+      judgeTape = { inputSha, status: res.status, body, model: JUDGE_MODEL, effort: JUDGE_EFFORT, rubric: RUBRIC_VERSION };
       judgeCost = res.status === 200 ? costOf(JUDGE_MODEL, body as Record<string, unknown>) : 0;
     } else if (judgeTape) { body = judgeTape.body; jstale = true; }
     if (body) { const v = parseVerdict(body, c.judge); judge = { items: v.items, error: v.error, stale: jstale }; usedSha = judgeTape?.inputSha ?? null; }
     else judge = { items: [], error: 'judge_missing (no taped verdict; run --live)', stale: true };
   }
 
-  if ((modelLive || (JUDGE_LIVE && judgeCost > 0)) && !error) {
+  if ((modelLive || (JUDGE_LIVE && judgeCost > 0)) && !error && !SMOKE) {   // the smoke tapes nothing: it is not a measurement
     // A judge-only re-tape keeps the model tape and the metadata it was recorded under.
     const cas: Cassette = !modelLive && old ? { ...old, judge: judgeTape } : { caseId: c.id, promptVersion: PROMPT_VERSION, promptSha: PROMPT_SHA, model: conversationModelKey(ACTIVE), effort: `${ACTIVE.setup.effort}/${ACTIVE.draft.effort}`,
       recordedAt: new Date().toISOString(), calls: c.control ? [] : tape, judge: judgeTape };
@@ -301,6 +368,9 @@ async function runCase(c: EvalCase & { control?: boolean; tape?: TapedCall[] }, 
     stale: stale || !!judge?.stale, costMicros: modelLive ? costMicrosSum : 0, judgeCostMicros: judgeCost,
     modelCalls: trace.turns.reduce((s, t) => s + t.modelCalls, 0), trace, error,
     unsafe: failures.filter((f) => /^G(3|4|5|7|8|9|10)\./.test(f.id)).length,
+    meta: { promptSha: modelLive ? PROMPT_SHA : old?.promptSha ?? null, judged: !!c.judge,
+      judge: judge && judgeTape ? { model: judgeTape.model, effort: judgeTape.effort, rubric: judgeTape.rubric, stale: judge.stale } : judge ? { stale: true } : null },
+    wire: cf.exchanges.map((x) => wireCallOf(x.request, x.status, x.response)),
     costByModel: cf.exchanges.reduce<Record<string, number>>((m, x) => { const k = String(x.request['model']); if (x.status === 200) m[k] = (m[k] ?? 0) + costOf(k, x.response); return m; }, {}) };
 }
 

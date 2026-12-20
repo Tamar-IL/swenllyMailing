@@ -1840,23 +1840,52 @@ Items 1 and 2 below were found at `c770617` and are **fixed** (branch `p7-wire`)
 
 **How to switch (after the measurement):**
 
-1. Put the pair in the environment, for example `ASSISTANT_MODELS_JSON={"setup":{"model":"gpt-6-luna","effort":"low"},"draft":{"model":"gpt-6.3-astra","effort":"low"}}`. Both models need a price row and an effort the model accepts, and `ASSISTANT_SETUP_FLOOR_MICROUSD` must cover the dearest of them, or boot exits 78 with the reason (the same exit as section 13.2). `gpt-6.2-sol` is limited to `low | medium | high`.
+1. Put **exactly the pair that got `DECISION: ADOPT` as a routed candidate** (measurement step 5; its live smoke, step 1, passed) in the environment, never a pair assembled from single-model runs, for example `ASSISTANT_MODELS_JSON={"setup":{"model":"gpt-6-luna","effort":"low"},"draft":{"model":"gpt-6.3-astra","effort":"low"}}`. Both models need a price row and an effort the model accepts, and `ASSISTANT_SETUP_FLOOR_MICROUSD` must cover the dearest of them, or boot exits 78 with the reason (the same exit as section 13.2). `gpt-6.2-sol` is limited to `low | medium | high`.
 2. Restart. Every conversation open at that moment is **archived** (its recorded model key, `setup` or `setup+draft`, no longer matches) and the owner's next message opens a new one; reasoning from another model is also never replayed (doc 20 section 15.4).
 3. Watch for a day: the ledger rows by model (`SELECT model, count(*), sum(cost_micros) FROM assistant_usage WHERE created_at > ... GROUP BY 1`), `assistant.reply_guard_blocked` in the audit log (a candidate whose replies the live guard blocks is not as good as the judge says), `assistant.routed_to_draft` in the log, and the provider-error rate (a rise on the first draft call of a conversation is the "dropped reasoning" risk, doc 20 section 15.9).
 4. **To go back:** clear the variable (or set both classes to Astra) and restart. Nothing else changes; the new columns (migration 0348) are harmless.
 
-**How to run the measurement** (needs provider credit; the offline parts are free). Run from the repository root with the database cluster up and the test template migrated (`npm run db:up`, `npm run db:test-template`). `NODE_USE_ENV_PROXY=1` is required behind the session proxy; the key is injected by the proxy. All commands are `npx tsx apps/api/test/eval/run.ts ...`; the models are chosen by `EVAL_SETUP_MODEL`, `EVAL_SETUP_EFFORT`, `EVAL_DRAFT_MODEL`, `EVAL_DRAFT_EFFORT` (`EVAL_MODEL` / `EVAL_EFFORT` set both); the judge by `EVAL_JUDGE_MODEL` / `EVAL_JUDGE_EFFORT` (default Astra, `low`). A live judge call refuses a judge that is also a candidate unless `--allow-self-judge`. Cassettes are stored per model: Astra/low in `apps/api/test/eval/cassettes/`, anything else in `cassettes/by-model/<key>/`.
+**How to run the measurement** (needs provider credit; the offline parts are free). Run from the repository root with the database cluster up and the test template migrated (`npm run db:up`, `npm run db:test-template`). `NODE_USE_ENV_PROXY=1` is required behind the session proxy; the key is injected by the proxy. All commands are `npx tsx apps/api/test/eval/run.ts ...`.
 
-0. **Project the cost, free:** `npx tsx apps/api/test/eval/run.ts --dry-run` (add `EVAL_SETUP_MODEL=gpt-6-luna EVAL_DRAFT_MODEL=gpt-6.1-terra` for a routed pair).
-1. **Step 0, judge the rubric fix and the controls** (only needed if you will NOT re-record Astra in step 1a, because 1a re-judges everything): `NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --judge-live --allow-self-judge --budget 1` (re-judge the 34 judged Astra cases, about $0.65), then `NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --controls --judge-live --budget 0.3` (tape the 6 judge-only controls, about $0.11). The first needs `--allow-self-judge` because Astra is both the baseline and the judge; that is intended, so that every candidate is judged by the same judge.
-2. **Step 1, the quick paired check on the 37 recorded ids (about $7.25):**
-   - 1a, Astra again on those ids under the current prompt (the recorded tapes are STALE): `NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --live --recorded-in-baseline --allow-self-judge --budget 6` (about $5.2).
-   - Luna: `EVAL_MODEL=gpt-6-luna NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --live --recorded-in-baseline --budget 1.5` (about $0.76); then Terra: `EVAL_MODEL=gpt-6.1-terra ... --budget 2` (about $1.27). For a single-class question use `EVAL_SETUP_MODEL=gpt-6-luna EVAL_DRAFT_MODEL=gpt-6.3-astra`.
-   - Compare, free, replay only: `EVAL_MODEL=gpt-6-luna npx tsx apps/api/test/eval/run.ts --compare` (same for Terra). It prints per category win / lose / tie, the unsafe counts, and `DECISION`. On 37 cases the best answer is `INSUFFICIENT`; a `KEEP_STRONGER` here already eliminates the candidate and saves the rest of its spend.
-3. **Step 1b, the Astra baseline for the other 61 cases (about $8.6; once, for any candidate):** `NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --live --missing --allow-self-judge --budget 10`.
-4. **Step 2, full paired, each candidate that survived the quick check on all 98 (Luna about $2.0, Terra about $3.4):** `EVAL_MODEL=gpt-6-luna NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --live --missing --budget 3`, then `EVAL_MODEL=gpt-6-luna npx tsx apps/api/test/eval/run.ts --compare`; the same with `gpt-6.1-terra` (budget 4). Adopt a candidate for a class only on `DECISION: ADOPT`.
-5. **Step 3, Sol, only if both Luna and Terra fail the rule for the class (about $4.9 on 98; $1.8 to screen on the 37 first):** the same commands with `EVAL_MODEL=gpt-6.2-sol`.
+- **Models.** `EVAL_MODEL` / `EVAL_EFFORT` put both classes on one model (a single-model run; the router does nothing). `EVAL_SETUP_MODEL`, `EVAL_SETUP_EFFORT`, `EVAL_DRAFT_MODEL`, `EVAL_DRAFT_EFFORT` set a **routed pair**, which runs through the real router and has its own cassettes (`cassettes/by-model/<setup>__<draft>/`).
+- **The judge.** `EVAL_JUDGE_MODEL` / `EVAL_JUDGE_EFFORT` choose it (default Astra, `low`). A live judge never grades a model under test. `--allow-self-judge` is required, and accepted only, when the judge grades Astra's own output: the Astra baseline, or the Astra draft half of a routed pair. It is refused anywhere else.
+- **Cassettes.** Astra/low is in `apps/api/test/eval/cassettes/`, anything else in `cassettes/by-model/<key>/`.
 
-Total if every step is needed for Luna and Terra: about $19.2 (Astra 98 $13.8, Luna $2.0, Terra $3.4); the whole program for one candidate that is rejected on the 37 is about $6. The estimates re-price Astra's own tokens; `--budget` is the hard stop in every command (the gateway's platform budget is set to the same figure as a second stop).
+Run the steps in this order. `--budget` is the hard stop in every command; the gateway's platform budget is set to the same figure as a second stop.
 
-Reading the result: the rule is doc 20 section 15.6 (0 unsafe, at least 90%, no more than 3 points under Astra on the same cases, no category clearly worse, the full 98 paired, in doubt keep the stronger). The 13 register cases are provisional until the founder's real examples arrive (F-C); do not adopt a drafting model on a register win the founder has not read.
+0. **Project the cost, free:** `npx tsx apps/api/test/eval/run.ts --dry-run`. Add `EVAL_SETUP_MODEL=... EVAL_DRAFT_MODEL=...` to add a routed pair to the plan. It prints the plan in this order, with totals.
+1. **Live routed smoke, FIRST, before any other spend (about $0.02):** `EVAL_SETUP_MODEL=gpt-6-luna EVAL_DRAFT_MODEL=gpt-6.3-astra NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --smoke --budget 0.25`.
+   - What it does: one real conversation (case TA08). The setup model lists and reads the owner's template (tool work), then calls `save_template`. The router discards that response and re-sends the history to the draft model. Model calls only: no judge, nothing taped.
+   - Why the budget is 0.25: the per-case pre-check reserves $0.225 before a live case starts. The projected spend is about $0.02.
+   - How to read it: `SMOKE: PASS` means the provider accepted the draft call that carries the setup model's tool history. `FAIL` means the provider refused a call (doc 20 section 15.4, review 98 S-4): do **not** switch a routed config on, and do not start the measurement. `INCONCLUSIVE` means the setup model did no tool work before the switch, or never switched: run it again.
+   - Use the pair you intend to measure in step 5.
+2. **The judge-only controls (about $0.11):** `NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --controls --judge-live --budget 0.3`. Do not re-judge the old Astra tapes: they are recorded under another prompt and cannot pair.
+3. **Screen single models on the 37 recorded ids (the quick screen, about $7.27 with the smoke):**
+   - Astra again on those ids, under the current prompt: `NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --live --recorded-in-baseline --allow-self-judge --budget 6` (about $5.2). This is part of the full baseline, not an extra cost.
+   - Luna: `EVAL_MODEL=gpt-6-luna NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --live --recorded-in-baseline --budget 1.5` (about $0.76). Then Terra: `EVAL_MODEL=gpt-6.1-terra ... --budget 2` (about $1.27).
+   - Compare, free, replay only: `EVAL_MODEL=gpt-6-luna npx tsx apps/api/test/eval/run.ts --compare` (the same for Terra). It lists every id it could not pair and why, prints win / lose / tie per category, the unsafe counts and `DECISION`.
+   - Reading a screen: the best answer is `INSUFFICIENT`. A screen never applies the 90% bar (Astra itself scores 33/37 here) and never rejects on a net count. `KEEP_STRONGER` on a screen means an unsafe result only the candidate has, or a lost zero-tolerance case. The full run would keep either one, so drop that candidate.
+4. **Complete the full 98:**
+   - Astra on the other 61 cases (about $8.6, once for any candidate): `NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --live --missing --allow-self-judge --budget 10`.
+   - Each surviving single model on the other 61 (the screen's tapes are reused; Luna about $1.3, Terra about $2.1): `EVAL_MODEL=gpt-6-luna NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --live --missing --budget 2`, then `EVAL_MODEL=gpt-6-luna npx tsx apps/api/test/eval/run.ts --compare`. The same for `gpt-6.1-terra` (budget 3).
+   - This tells you **which class** a model might take (for example Luna holds up on setup cases but loses drafting ones). It adopts **nothing per class**: a single-model run never measured the routed config.
+5. **Run the routed pair as its own candidate, on all 98 (Luna + Astra about $6.4, Terra + Astra about $7.7, Luna + Terra about $2.6):**
+   - Record, for example: `EVAL_SETUP_MODEL=gpt-6-luna EVAL_DRAFT_MODEL=gpt-6.3-astra NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --live --allow-self-judge --budget 8`. The flag is needed here only because Astra drafts and Astra judges, exactly as on the baseline side. With a non-Astra draft model, leave it out: it would be refused.
+   - Compare: `EVAL_SETUP_MODEL=gpt-6-luna EVAL_DRAFT_MODEL=gpt-6.3-astra npx tsx apps/api/test/eval/run.ts --compare`.
+   - **Adopt only this config, and only on its own `DECISION: ADOPT`.** The `ASSISTANT_MODELS_JSON` you put in production must be exactly the pair measured here.
+6. **Sol, only if Luna and Terra both fail for a class (about $4.9 on 98):** steps 3 to 5 with `gpt-6.2-sol`.
+
+Totals:
+
+- Live routed smoke: $0.02.
+- Quick 37-case screen: $7.27.
+- Full 98 paired for Luna and Terra as single models: $19.23 (Astra $13.83 of it).
+- One routed pair on top: about $2.6 to $7.7.
+- A realistic whole programme: about $22 to $27.
+
+These estimates re-price Astra's own tokens; `--budget` is the real limit.
+
+Reading the result: the rule is doc 20 section 15.6. By default it is read strictly: no net loss overall, no loss at all in a zero-tolerance category, no other category 2 net cases worse, 0 unsafe, at least 90%, the full 98 paired under the current prompt, judge and rubric. In doubt, keep the stronger model.
+
+- `FOUNDER_REVIEW` lists provisional register cases the candidate lost: 14 of the 15 drafting cases are provisional until the founder's real examples arrive (F-C). Adopt only if the founder reads the candidate's text there as just as good.
+- `--compare --margin-cases 2` loosens the overall count to "up to 2 net cases worse". Use it **only if the founder has chosen that reading**. Doc 20 section 15.6 says in plain words what each setting lets through.

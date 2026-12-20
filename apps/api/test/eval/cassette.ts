@@ -18,7 +18,8 @@ import { dirname } from 'node:path';
  *  outputs to map every recorded server id (UUID) to the id the fresh database issued, so a taped `get_draft(<recorded id>)` asks for
  *  the draft that exists now. */
 export type TapedCall = { turn: number; status: number; requestSha: string; body: unknown; toolOutputs?: string[] };
-export type TapedJudge = { inputSha: string; status: number; body: unknown };
+/** `model` / `effort` / `rubric`: what produced the verdict (98 S-2). A tape without them predates the fix and never counts as half of a pair. */
+export type TapedJudge = { inputSha: string; status: number; body: unknown; model?: string; effort?: string; rubric?: string };
 export type Cassette = {
   caseId: string; promptVersion: string; promptSha: string; model: string; effort: string; recordedAt: string;
   calls: TapedCall[]; judge: TapedJudge | null;

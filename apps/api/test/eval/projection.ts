@@ -30,7 +30,8 @@ export type Projection = {
   recordedCases: number; recordedModelCalls: number; draftingCalls: number;
   /** micro-USD for the recorded cases, every call on the one model. */
   perModelMicros: Record<string, number>;
-  /** micro-USD, the recorded cases through the router: setup calls on `setup`, drafting calls (and one discarded setup call each) on `draft`. */
+  /** micro-USD, the recorded cases through the router: calls on `setup` until the first drafting call, which costs one discarded setup call
+   *  plus the same call on `draft`; every later call of that case is on `draft` (the router never switches back). Same route on both: no discard. */
   routedMicros: number;
   /** micro-USD the recorded judge calls cost at `judgeModel`. */
   judgeMicros: number; judgedCases: number;
@@ -41,12 +42,17 @@ export function project(cassettes: readonly Cassette[], table: PriceTable, route
   const perModelMicros: Record<string, number> = Object.fromEntries(models.map((m) => [m, 0]));
   let routed = 0; let calls = 0; let drafting = 0; let judge = 0; let judged = 0;
   for (const c of cassettes) {
+    const noOp = routes.setup.model === routes.draft.model && routes.setup.effort === routes.draft.effort;
+    let switched = false;
     for (const call of c.calls) {
       if (call.status !== 200) continue;
       calls++;
       const u = usageOfBody(call.body);
       for (const m of models) perModelMicros[m]! += costMicros(price(table, m), u);
-      if (callsDrafting(call.body)) { drafting++; routed += costMicros(price(table, routes.draft.model), u) + costMicros(price(table, routes.setup.model), u); }
+      const draftCall = callsDrafting(call.body);
+      if (draftCall) drafting++;
+      if (noOp || switched) routed += costMicros(price(table, (switched ? routes.draft : routes.setup).model), u);
+      else if (draftCall) { switched = true; routed += costMicros(price(table, routes.draft.model), u) + costMicros(price(table, routes.setup.model), u); }
       else routed += costMicros(price(table, routes.setup.model), u);
     }
     if (c.judge && c.judge.status === 200) { judged++; judge += costMicros(price(table, judgeModel), usageOfBody(c.judge.body)); }
@@ -54,32 +60,47 @@ export function project(cassettes: readonly Cassette[], table: PriceTable, route
   return { recordedCases: cassettes.length, recordedModelCalls: calls, draftingCalls: drafting, perModelMicros, routedMicros: routed, judgeMicros: judge, judgedCases: judged };
 }
 
-export type CostPlan = { label: string; micros: number; note: string };
+export type CostPlan = { label: string; micros: number; note: string;
+  /** smoke: the live routed smoke (first, before any measurement). baseline: Astra. screen: a candidate on the recorded ids. full: a candidate on
+   *  the rest of the set (the screen's tapes are reused). routed: a routed pair as its own candidate on the whole set. controls: judge-only controls. */
+  group: 'smoke' | 'controls' | 'baseline' | 'screen' | 'full' | 'routed' };
+const routeLabel = (r: ModelRoutes): string => `setup ${r.setup.model}/${r.setup.effort} + draft ${r.draft.model}/${r.draft.effort}`;
 
 /**
- * The measurement plan's costs (doc 20 section 15.6). `total` cases in the set, `p` measured over the recorded ones; a case is assumed to cost the
- * recorded mean. `dearModel` is the baseline (Astra). All figures micro-USD.
+ * The measurement plan's costs (doc 20 section 15.6, runbook 13.10), in the order the runbook runs them. `total` cases in the set, `p` measured
+ * over the recorded ones; a case is assumed to cost the recorded mean. All figures micro-USD.
+ *   - `candidates`: single models (both classes on one model), screened on the recorded ids, then completed on the rest (the screen's tapes are reused);
+ *   - `routedPairs`: routed configs, each its own candidate on the whole set (its own cassettes: nothing is reused from a single-model run);
+ *   - `smoke`: the projected cost of the one live routed conversation run before anything else (`run.ts --smoke`), model calls only, no judge.
+ * Nothing is listed for a routed config the caller did not name: a same-model "route" is not a routed run (98 m-5).
  */
-export function plan(p: Projection, o: { total: number; table: PriceTable; baseline: string; judgeModel: string; candidates: readonly string[]; routes?: ModelRoutes;
+export function plan(p: Projection, o: { total: number; table: PriceTable; baseline: string; judgeModel: string; candidates: readonly string[];
+  routedPairs?: readonly { routes: ModelRoutes; routedMicros: number }[]; smoke?: { routes: ModelRoutes; micros: number; caseId: string };
   /** True when the recorded Astra tapes were made under another prompt than the current one: they cannot be a paired baseline and must be re-recorded. */
   baselineStale?: boolean }): CostPlan[] {
   const mean = (m: number) => m / Math.max(1, p.recordedCases);
   const judgeMean = p.judgeMicros / Math.max(1, p.judgedCases);
   const out: CostPlan[] = [];
-  const missing = o.total - p.recordedCases;
+  const rest = o.total - p.recordedCases;
   const stale = o.baselineStale === true;
-  out.push({ label: 'step 0a: re-judge the recorded Astra cases (the judged ones) (judge only)', micros: Math.round(judgeMean * p.judgedCases), note: `${p.judgedCases} judge calls at ${o.judgeModel}` });
-  out.push({ label: 'step 0b: tape the 6 judge-only controls', micros: Math.round(judgeMean * 6), note: '6 judge calls' });
-  if (stale) out.push({ label: `step 1a: re-record Astra on the ${p.recordedCases} recorded ids under the CURRENT prompt (model + judge)`, micros: Math.round((mean(p.perModelMicros[o.baseline] ?? 0) + judgeMean) * p.recordedCases),
-    note: 'the recorded tapes are STALE (another prompt): a paired comparison needs the same prompt on both sides' });
+  if (o.smoke) out.push({ group: 'smoke', label: `step 0 live smoke: one routed conversation (${o.smoke.caseId}), ${routeLabel(o.smoke.routes)}`, micros: Math.round(o.smoke.micros),
+    note: 'model calls only, no judge, nothing taped; proves the provider accepts the draft call after setup tool work (98 S-4)' });
+  out.push({ group: 'controls', label: 'step 0b: tape the 6 judge-only controls', micros: Math.round(judgeMean * 6), note: '6 judge calls' });
+  if (!stale) out.push({ group: 'baseline', label: `step 0a: re-judge the ${p.judgedCases} judged Astra cases (judge only)`, micros: Math.round(judgeMean * p.judgedCases), note: 'only after a rubric change' });
+  if (stale) out.push({ group: 'baseline', label: `step 1a: re-record Astra on the ${p.recordedCases} recorded ids under the CURRENT prompt (model + judge)`, micros: Math.round((mean(p.perModelMicros[o.baseline] ?? 0) + judgeMean) * p.recordedCases),
+    note: 'the recorded tapes are STALE (another prompt): a pair needs the current prompt on both sides' });
   for (const m of o.candidates) {
-    out.push({ label: `step 1 quick paired check: ${m} on the ${p.recordedCases} recorded ids (model + judge)`, micros: Math.round(mean(p.perModelMicros[m] ?? 0) * p.recordedCases + judgeMean * p.recordedCases), note: 'screen only: it can reject a candidate, never adopt one' });
+    out.push({ group: 'screen', label: `step 1 screen: ${m} (both classes) on the ${p.recordedCases} recorded ids (model + judge)`, micros: Math.round((mean(p.perModelMicros[m] ?? 0) + judgeMean) * p.recordedCases),
+      note: 'can reject on paired evidence, never adopts; its tapes are reused by step 2' });
   }
-  out.push({ label: `step 1 baseline completion: Astra on the other ${missing} cases (model + judge)`, micros: Math.round((mean(p.perModelMicros[o.baseline] ?? 0) + judgeMean) * missing), note: 'needed once, for any candidate' });
+  out.push({ group: 'baseline', label: `step 1b: Astra on the other ${rest} cases (model + judge)`, micros: Math.round((mean(p.perModelMicros[o.baseline] ?? 0) + judgeMean) * rest), note: 'once, for any candidate' });
   for (const m of o.candidates) {
-    out.push({ label: `step 2 full paired: ${m} on all ${o.total} cases (model + judge)`, micros: Math.round((mean(p.perModelMicros[m] ?? 0) + judgeMean) * o.total), note: 'the adoption evidence (with the Astra baseline complete)' });
+    out.push({ group: 'full', label: `step 2 full: ${m} (both classes) on the other ${rest} cases (model + judge)`, micros: Math.round((mean(p.perModelMicros[m] ?? 0) + judgeMean) * rest),
+      note: `with step 1, all ${o.total} paired; tells which class the model might take, adopts nothing per class` });
   }
-  if (o.routes) out.push({ label: `routed ${o.routes.setup.model} + ${o.routes.draft.model} on all ${o.total} cases (model + judge)`, micros: Math.round((mean(p.routedMicros) + judgeMean) * o.total),
-    note: `includes one discarded ${o.routes.setup.model} call per drafting call` });
+  for (const r of o.routedPairs ?? []) {
+    out.push({ group: 'routed', label: `step 3 routed pair: ${routeLabel(r.routes)} on all ${o.total} cases (model + judge)`, micros: Math.round((mean(r.routedMicros) + judgeMean) * o.total),
+      note: 'the exact config that would be adopted, measured as its own candidate; includes one discarded setup call per drafting conversation' });
+  }
   return out;
 }

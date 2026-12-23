@@ -24,6 +24,8 @@
 const HEBREW_MARKS = /[\u0591-\u05c7]/g;
 /** RLM/LRM/RLE/PDF/ZWJ etc. Mail clients sprinkle these into RTL text unpredictably. */
 const BIDI_AND_INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+/** EVERY invisible format character, not a list of the known ones: a quote marker must not hide behind any. */
+const ANY_FORMAT_CHAR = /\p{Cf}/gu;
 /** Everything that is not a Hebrew letter, a Latin letter or a digit. */
 const NON_WORD = /[^\u05d0-\u05eaa-z0-9]/g;
 
@@ -55,13 +57,31 @@ const SIGNATURE_MARKERS: RegExp[] = [
   /^\s*נשלח מ(ה?אייפון|האייפד|מכשיר|טלפון)/,
 ];
 
-/** Strip the quoted original and any signature, keeping only what the sender typed. */
+/**
+ * Gmail wraps its English attribution at ~78 columns, so `wrote:` lands one or two lines below `On`.
+ * Joined lines are held to a stricter shape than a single one (an address in angle brackets), so a
+ * sentence the sender typed that merely starts with "On" is never swallowed as a quote.
+ */
+const WRAPPED_ATTRIBUTION = /^\s*On .{0,300}<\s*[^<>\s]+@[^<>\s]+\s*>\s*wrote:\s*$/i;
+
+function startsWrappedAttribution(lines: readonly string[], at: number): boolean {
+  return [2, 3].some((n) => WRAPPED_ATTRIBUTION.test(lines.slice(at, at + n).join(' ')));
+}
+
+/**
+ * Strip the quoted original and any signature, keeping only what the sender typed.
+ *
+ * Markers are matched on lines with the bidi controls removed: Gmail in Hebrew opens its attribution
+ * with an invisible mark, which made `^בתאריך` miss, and every "כן" sent with a quote underneath unreadable.
+ */
 export function stripQuotedAndSignature(body: string): string {
   const lines = body.replace(/\r\n?/g, '\n').split('\n');
   const kept: string[] = [];
-  for (const line of lines) {
-    if (QUOTE_MARKERS.some((m) => m.test(line))) break;
-    if (SIGNATURE_MARKERS.some((m) => m.test(line))) break;
+  const visible = lines.map((line) => line.replace(ANY_FORMAT_CHAR, ''));
+  for (const [i, line] of lines.entries()) {
+    const seen = visible[i]!;
+    if (QUOTE_MARKERS.some((m) => m.test(seen)) || startsWrappedAttribution(visible, i)) break;
+    if (SIGNATURE_MARKERS.some((m) => m.test(seen))) break;
     kept.push(line);
   }
   return kept.join('\n').trim();

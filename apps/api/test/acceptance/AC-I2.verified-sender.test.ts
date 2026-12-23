@@ -59,7 +59,7 @@ describe('AC-I2: the live adapter verifies the sender itself', () => {
     await send(suffix, { signAs: 'attacker.example', body: 'כן' });
     assert.deepEqual((await statuses()).map((s) => s.toLowerCase()), ['pending'], 'a forged "כן" must not confirm');
 
-    await send(suffix, { body: 'כן\r\n\r\nבתאריך יום ד׳ מאת shop:\r\n> לאשר?' });
+    await send(suffix, { body: 'כן\r\n\r\n\u202bבתאריך יום ד׳, 23 בדצמ׳ 2026 ב-10:00 מאת \u202ashop\u202c\u200f <\u202aa@b.co\u202c\u200f>:\u202c\r\n\r\n> \u202bלאשר?\u202c' });
     assert.deepEqual((await statuses()).map((s) => s.toLowerCase()), ['active']);
   });
 });

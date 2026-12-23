@@ -250,8 +250,39 @@ a real DNS zone or a real Mailgun/Brevo account in this environment. Treat every
    the parser also accepts `-` as a fallback separator specifically because this has never been
    confirmed live (founder question / decision A13). **Worth 15 minutes in the live run:** send a
    plus-addressed test message through a real filtered mail client and confirm the `+` survives.
-3. Point the route's action at `https://<APP_BASE_URL>/hooks/inbound/<INBOUND_WEBHOOK_PATH_SECRET>`.
-4. **Before flipping `INBOUND_AUTHRESULTS_VERIFIED=true` (equivalently: before trusting anything
+3. Point the route's action at `https://<APP_BASE_URL>/hooks/inbound/<INBOUND_WEBHOOK_PATH_SECRET>/mime`
+   (the `/mime` ending is what makes Mailgun send the raw email; see step 4).
+4. **AMENDMENT 2026-12-23: the live test was run, and it changed the control. Read this first.**
+   Steps (a)-(i) below describe the header/field design and are kept for their reasoning and their
+   evidence. What the live EU-region payloads showed:
+   - Mailgun writes its verdict in an `Authentication-Results` HEADER (`mxa.eu.mailgun.org`), and
+     posts no `authentication-results` form field, the only channel the code trusted.
+   - A sender's forged `Authentication-Results` carrying Mailgun's own id is NOT stripped. It
+     arrives below the genuine one. Step (e)'s "do not flip, escalate" branch is what happened.
+   - Whether Mailgun ALWAYS stamps is undocumented and could not be tested (port 25 is closed), so
+     "trust the first header" was rejected.
+
+   The live adapter therefore verifies the sender's DKIM signature itself, from the raw email
+   (`adapters/mailgun/verifySender.ts`), and trusts no header or field. To go live:
+
+   1. **The Mailgun route must forward to a URL ending in `/mime`:**
+      `https://<app>/hooks/inbound/<secret>/mime`. `create-tenant` does this for a new tenant. A route
+      made earlier must be edited in the Mailgun dashboard, because re-running the script does not
+      touch an existing route. Mail on the old URL is stored and quarantined, never acted on.
+   2. With the interlock still `false`, send a real message and check it reads
+      `auth_source = 'verified'`, `would_have_been = 'pass'`:
+      ```sql
+      SELECT q.auth_source, q.dmarc, q.would_have_been, q.auth_raw FROM inbound_quarantine q
+       ORDER BY q.created_at DESC LIMIT 5;
+      ```
+   3. Only then set `INBOUND_AUTHRESULTS_VERIFIED=true`, and file that output.
+
+   `MAILGUN_INBOUND_AUTHSERV_ID` must still be set for boot, but decides nothing for raw mail.
+   Bulk release selects only the old field channel, so it finds no `verified` rows: release one at
+   a time. Known cost: a sender whose domain has no DKIM signature or no DMARC record is held for the
+   owner, and so is mail where our address is only in Bcc.
+
+   **The original procedure. Before flipping `INBOUND_AUTHRESULTS_VERIFIED=true` (equivalently: before trusting anything
    the auth gate decides) in production**, capture real inbound traffic and confirm: where Mailgun
    actually puts the auth-results (structured field vs. header vs. both), and the value of its
    authserv-id — then set `MAILGUN_INBOUND_AUTHSERV_ID` to that exact value. This is the single

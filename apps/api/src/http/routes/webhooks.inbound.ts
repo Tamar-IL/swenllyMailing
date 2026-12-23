@@ -51,7 +51,7 @@ function secretMatches(given: string, expected: string): boolean {
 }
 
 export function registerInboundWebhook(app: AppServer, deps: InboundWebhookDeps): void {
-  app.post('/hooks/inbound/:secret', async (request: FastifyRequest, reply: FastifyReply) => {
+  const handler = async (request: FastifyRequest, reply: FastifyReply) => {
     const requestId = correlationId();
     const log = deps.logger.child({ requestId, route: 'webhooks.inbound' });
     const at = deps.clock.now();
@@ -91,7 +91,7 @@ export function registerInboundWebhook(app: AppServer, deps: InboundWebhookDeps)
     // ---- parse (still no side effects) ------------------------------------------------------
     let message;
     try {
-      message = deps.inboundMail.parse(raw);
+      message = await deps.inboundMail.receive(raw);
     } catch (err) {
       // A body that verified but will not parse is a provider-shape surprise, not an attack —
       // but it is still answered as a 401 with no side effect, and recorded loudly enough to be
@@ -161,5 +161,10 @@ export function registerInboundWebhook(app: AppServer, deps: InboundWebhookDeps)
     // 200 in every one of these cases, including a replay: the provider must stop retrying, and
     // the correct response to a replay is the ABSENCE of an action, not an error code.
     return reply.code(200).send({ ok: true });
-  });
+  };
+
+  // Mailgun sends the raw email (`body-mime`) only to a URL that ENDS in `mime`. The bare path stays
+  // for a route created before that; the live adapter never returns a `pass` for what it delivers.
+  app.post('/hooks/inbound/:secret/mime', handler);
+  app.post('/hooks/inbound/:secret', handler);
 }

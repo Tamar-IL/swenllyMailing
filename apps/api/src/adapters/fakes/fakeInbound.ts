@@ -157,6 +157,9 @@ export function createFakeInbound(options: {
     verifySignature: (req: RawRequest, opts?: { nowMs?: number }): SignatureResult =>
       real.verifySignature(req, { nowMs: opts?.nowMs ?? options.clock.epochMs() }),
     parse: (req: RawRequest): InboundMessage => real.parse(req),
+    // The fake posts the PARSED form, whose `auth` is the scenario's to choose. The live adapter
+    // refuses a `pass` from that form; `AC-I2.verified-sender.test.ts` drives the live one.
+    receive: async (req: RawRequest): Promise<InboundMessage> => real.parse(req),
     ensureRoute: async (spec: RouteSpec): Promise<RouteHandle> => {
       const handle = { id: rngId(rng, 'route'), pattern: spec.pattern };
       routes.push(handle);

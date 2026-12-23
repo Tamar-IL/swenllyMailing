@@ -101,7 +101,7 @@ Not specified by the repo, therefore **verify in the dashboards**: Mailgun may a
 before it reports the domain as verified even for receive-only use. A name can carry only **one** SPF record, so if
 Mailgun asks for one, merge both `include:` mechanisms into a single `TXT`. The **route itself is not DNS**: it is created
 by `scripts/create-tenant.ts` through Mailgun's Routes API (`match_recipient("^cust-<slug>(\+.+)?@<mail subdomain>$")`,
-`forward("https://<APP_HOST>/hooks/inbound/<INBOUND_WEBHOOK_PATH_SECRET>")`, then `stop()`).
+`forward("https://<APP_HOST>/hooks/inbound/<INBOUND_WEBHOOK_PATH_SECRET>/mime")`, then `stop()`).
 
 ## Server setup (once per environment)
 
@@ -206,7 +206,7 @@ Do this on staging before production exists. Expected results are in italics; an
    (re-running for an existing slug resets that owner's password and resumes an unfinished route, it creates nothing twice).
 4. **Mailgun route.** *In the Mailgun dashboard → Receiving → Routes there is a route whose expression is
    `match_recipient("^cust-<slug>(\+.+)?@mg-staging.swenlly.com$")`, forwarding to
-   `https://staging.swenlly.com/hooks/inbound/<secret>`.* If tenant creation reported an auth/permanent error, fix the key
+   `https://staging.swenlly.com/hooks/inbound/<secret>/mime`.* If tenant creation reported an auth/permanent error, fix the key
    or the domain and re-run it (step 3). Also set Mailgun's HTTP webhook signing key into `MAILGUN_WEBHOOK_SIGNING_KEY`.
 5. **First test mail → it must QUARANTINE.** From a real mailbox send a mail to `cust-<slug>+subscribe@mg-staging.swenlly.com`.
    *It does **not** subscribe anyone: with `INBOUND_AUTHRESULTS_VERIFIED=false` every inbound message quarantines as

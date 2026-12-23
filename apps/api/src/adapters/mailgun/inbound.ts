@@ -20,8 +20,13 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import type {
   Header, InboundMailPort, InboundMessage, RawRequest, RouteHandle, RouteSpec, SignatureResult,
 } from '../../ports/types.ts';
-import { boundaryOf, parseMultipart, parseUrlEncoded, type MultipartBody } from '../../lib/multipart.ts';
+import PostalMime, { type Address } from 'postal-mime';
+import type { DNSResolver } from 'mailauth';
+import {
+  boundaryOf, parseMultipart, parseUrlEncoded, urlEncodedFieldBytes, type MultipartBody,
+} from '../../lib/multipart.ts';
 import { readAuthResults } from './authResults.ts';
+import { createDnsResolver, verifySender } from './verifySender.ts';
 import { parseAddress } from '../../lib/emailAddress.ts';
 import { AuthError, PermanentError, TransientError } from '../../lib/errors.ts';
 
@@ -32,6 +37,8 @@ export type MailgunInboundConfig = {
   apiKey?: string | null;
   /** Region base URL; `config.ts` is the only place it is validated (host allowlist). */
   apiBaseUrl?: string;
+  /** DNS for DKIM keys and DMARC records. Injected by tests; the real resolver otherwise. */
+  resolver?: DNSResolver;
 };
 
 /** Decode the body once. Kept separate so `verifySignature` and `parse` see identical bytes. */
@@ -59,8 +66,42 @@ export function parseMessageHeaders(raw: string | undefined): Header[] {
   return out;
 }
 
+/** The raw email(s) in a delivery, byte for byte. Documented as url-encoded; multipart is tolerated. */
+function rawMimeOf(req: RawRequest): Buffer[] {
+  if (req.contentType && /^application\/x-www-form-urlencoded\b/i.test(req.contentType)) {
+    return urlEncodedFieldBytes(req.rawBody, 'body-mime');
+  }
+  const value = decodeBody(req).fields.get('body-mime');
+  return value === undefined ? [] : [Buffer.from(value, 'utf8')];
+}
+
+const mailboxes = (list: readonly Address[] | undefined): string[] =>
+  (list ?? []).flatMap((a) => (a.group ? a.group.map((m) => m.address) : [a.address ?? '']));
+
+/** Postgres refuses NUL and lone surrogates; a sender must not be able to turn that into a 500. */
+const storable = (s: string): string => Buffer.from(s.replaceAll('\0', ''), 'utf8').toString('utf8');
+
+/** A Message-ID is an index key; an absurd one is cut rather than rejected by the database. */
+const MAX_MESSAGE_ID = 998;
+/** Bounds the work a hostile HTML body can cause; a subscriber's reply is at the very top. */
+const MAX_HTML_CHARS = 50_000;
+
+/** For the rare HTML-only sender: enough to read a one-word reply, not a renderer. */
+function htmlToText(html: string): string {
+  return html.slice(0, MAX_HTML_CHARS)
+    .replace(/<(style|script|head)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<blockquote\b[\s\S]*$/i, '')
+    .replace(/<br\b[^>]*>|<\/(p|div|tr|li|h[1-6])>/gi, '\n')
+    .replace(/<[^<>]*>/g, '')
+    .replace(/&nbsp;/gi, ' ').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')
+    .replace(/&#(\d{1,6});/g, (_m, n: string) => (Number(n) <= 0x10ffff ? String.fromCodePoint(Number(n)) : ''))
+    .replace(/&amp;/gi, '&')
+    .trim();
+}
+
 export function createMailgunInbound(config: MailgunInboundConfig): InboundMailPort {
   const apiBaseUrl = config.apiBaseUrl ?? 'https://api.mailgun.net/v3';
+  const resolver = config.resolver ?? createDnsResolver();
 
   function verifySignature(req: RawRequest, opts: { nowMs?: number } = {}): SignatureResult {
     if (!config.signingKey) return { ok: false, reason: 'not_configured' };
@@ -129,6 +170,55 @@ export function createMailgunInbound(config: MailgunInboundConfig): InboundMailP
     };
   }
 
+  /**
+   * The live entrance. Mailgun posts the untouched email as `body-mime` when the route URL ends in
+   * `mime`, and the sender is verified from THOSE bytes (`verifySender.ts`).
+   *
+   * A delivery WITHOUT `body-mime` (a route still pointing at the old URL) is accepted and stored,
+   * so nothing is lost, but cannot carry a `pass`: live evidence showed the header it would rest on
+   * is one a sender can write. It quarantines, whatever INBOUND_AUTHRESULTS_VERIFIED says.
+   */
+  async function receive(req: RawRequest): Promise<InboundMessage> {
+    const base = parse(req);
+    const mimes = rawMimeOf(req);
+    if (mimes.length === 0) {
+      const { auth } = base;
+      return { ...base, auth: { ...auth, dmarc: auth.dmarc === 'pass' ? 'unparseable' : auth.dmarc } };
+    }
+    if (mimes.length > 1) throw new PermanentError('mailgun', 'more than one body-mime field');
+
+    const mime = mimes[0]!;
+    const email = await PostalMime.parse(mime);
+    const sender = await verifySender({
+      mime,
+      recipient: base.recipient,
+      to: mailboxes(email.to), cc: mailboxes(email.cc),
+      headerNames: email.headers.map((h) => h.key),
+    }, resolver);
+
+    // The identity acted on is the one the signature was checked against, never the form's copy.
+    // With no usable From the form's value is kept for the quarantine record; the verdict refuses it.
+    const from = parseAddress(sender.from) ?? parseAddress(base.from);
+    const text = storable(email.text ?? (email.html ? htmlToText(email.html) : ''));
+    return {
+      ...base,
+      providerMessageId: storable(email.messageId ?? '').slice(0, MAX_MESSAGE_ID) || base.providerMessageId,
+      from: from?.address ?? '',
+      fromDomain: from?.domain ?? null,
+      fromDisplayName: storable(email.from?.name ?? '') || null,
+      subject: storable(email.subject ?? ''),
+      // Quoted originals and signatures are removed by `lib/hebrew.ts` where a reply is read.
+      textBody: text,
+      strippedText: text,
+      headers: email.headers.map((h) => ({ name: storable(h.originalKey), value: storable(h.value) })),
+      attachments: email.attachments.map((a) => {
+        const content = Buffer.from(a.content as Uint8Array);
+        return { filename: a.filename ?? '', contentType: a.mimeType, sizeBytes: content.length, content };
+      }),
+      auth: sender.auth,
+    };
+  }
+
   async function ensureRoute(spec: RouteSpec): Promise<RouteHandle> {
     if (!config.apiKey) throw new AuthError('mailgun', 'MAILGUN_API_KEY is not configured; cannot provision a route');
     const auth = Buffer.from(`api:${config.apiKey}`).toString('base64');
@@ -162,7 +252,7 @@ export function createMailgunInbound(config: MailgunInboundConfig): InboundMailP
     return { id, pattern: json.route?.expression ?? spec.pattern };
   }
 
-  return { provider: 'mailgun', verifySignature, parse, ensureRoute };
+  return { provider: 'mailgun', verifySignature, parse, receive, ensureRoute };
 }
 
 /** Sign a payload the way Mailgun does. Used by the fake provider and by the contract fixtures. */

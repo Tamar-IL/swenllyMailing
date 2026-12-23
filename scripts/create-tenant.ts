@@ -112,7 +112,7 @@ async function main(): Promise<void> {
       slug, displayName, ownerEmail, ownerPassword,
       platformMailDomain: config.platformMailDomain,
       rootFolderId: config.google.rootFolderId,
-      webhookForwardUrl: `${config.appBaseUrl}/hooks/inbound/${config.inbound.webhookPathSecret}`,
+      webhookForwardUrl: `${config.appBaseUrl}/hooks/inbound/${config.inbound.webhookPathSecret}/mime`,
     });
 
     process.stdout.write(`tenant ${slug} (${result.tenantId}); owner ${ownerEmail}`

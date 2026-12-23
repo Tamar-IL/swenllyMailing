@@ -50,6 +50,11 @@
  * claim our id — that is structural evidence of tampering regardless of which side is genuine.
  * ---------------------------------------------------------------------------------------------
  *
+ * AMENDMENT (2026-12-23). The live procedure was run and the field channel failed it, so the live
+ * adapter now verifies the sender's DKIM signature itself (`auth.source === 'verified'`, see
+ * `adapters/mailgun/verifySender.ts`) and returns no `pass` from any header or field. This gate and
+ * the interlock are unchanged.
+ *
  * The gate applies to EVERY inbound intent, including `+confirm-` and `+unsub-`. A confirmation
  * is a consent record; it must be as authenticated as the request.
  *

@@ -64,7 +64,7 @@ Deliberately still OFF, each with its own go-live step in `docs/30-runbook.md`:
 ## Provider URLs to configure (values come from `app.env`)
 
 - **Mailgun inbound** — `create-tenant.ts` creates the route itself:
-  `https://mailing.swenlly.com/hooks/inbound/<INBOUND_WEBHOOK_PATH_SECRET>`
+  `https://mailing.swenlly.com/hooks/inbound/<INBOUND_WEBHOOK_PATH_SECRET>/mime`
 - **Brevo delivery events** → `https://mailing.swenlly.com/hooks/delivery/<DELIVERY_WEBHOOK_PATH_SECRET>`
   with header `X-Brevo-Token: <BREVO_WEBHOOK_TOKEN>`.
 - **Mailgun DNS** for `PLATFORM_MAIL_DOMAIN` (MX/SPF/DKIM on the `mg` subdomain — never the apex

@@ -12,9 +12,10 @@ export type Verdict = 'pass' | 'fail' | 'softfail' | 'neutral' | 'none' | 'absen
  * Where the auth verdicts came from. The distinction is security-relevant, not diagnostic:
  * `field` is the provider's own structured result; `header` is an `Authentication-Results`
  * header that passed the authserv-id test of §6.2; `none` means we have nothing, which the
- * gate treats exactly like a fail.
+ * gate treats exactly like a fail. `verified` means WE checked the sender's DKIM signature against
+ * DNS ourselves (`adapters/mailgun/verifySender.ts`) and read nobody else's verdict.
  */
-export type AuthSource = 'field' | 'header' | 'none';
+export type AuthSource = 'field' | 'header' | 'verified' | 'none';
 
 export type AuthResults = {
   spf: Verdict;
@@ -111,6 +112,12 @@ export interface InboundMailPort {
   readonly provider: string;
   verifySignature(req: RawRequest, opts?: { nowMs?: number }): SignatureResult;
   parse(req: RawRequest): InboundMessage;
+  /**
+   * What the webhook route calls: `parse`, plus whatever has to be awaited before `auth` can be
+   * believed. The live adapter verifies the sender's DKIM signature here (DNS lookups), and never
+   * returns a `pass` it did not establish itself.
+   */
+  receive(req: RawRequest): Promise<InboundMessage>;
   ensureRoute(spec: RouteSpec): Promise<RouteHandle>;
 }
 

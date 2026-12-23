@@ -173,3 +173,43 @@ export function parseUrlEncoded(body: Buffer): MultipartBody {
   for (const [k, v] of params) fields.set(k, v);
   return { fields, files: [] };
 }
+
+/**
+ * Every value of one `application/x-www-form-urlencoded` field, as BYTES. `parseUrlEncoded` decodes
+ * to a string, which replaces any byte that is not valid UTF-8 — harmless for an address, fatal for
+ * a raw email, whose DKIM body hash is over the exact bytes the sender signed.
+ */
+export function urlEncodedFieldBytes(body: Buffer, name: string): Buffer[] {
+  const out: Buffer[] = [];
+  let start = 0;
+  while (start <= body.length) {
+    let end = body.indexOf(0x26 /* & */, start);
+    if (end === -1) end = body.length;
+    const eq = body.indexOf(0x3d /* = */, start);
+    if (eq !== -1 && eq < end && percentDecode(body.subarray(start, eq)).toString('utf8') === name) {
+      out.push(percentDecode(body.subarray(eq + 1, end)));
+    }
+    start = end + 1;
+  }
+  return out;
+}
+
+const hexDigit = (b: number | undefined): number => {
+  if (b === undefined) return -1;
+  if (b >= 0x30 && b <= 0x39) return b - 0x30;
+  const lower = b | 0x20;
+  return lower >= 0x61 && lower <= 0x66 ? lower - 0x57 : -1;
+};
+
+function percentDecode(input: Buffer): Buffer {
+  const out = Buffer.allocUnsafe(input.length);
+  let n = 0;
+  for (let i = 0; i < input.length; i++) {
+    const b = input[i]!;
+    const hi = b === 0x25 ? hexDigit(input[i + 1]) : -1;
+    const lo = b === 0x25 ? hexDigit(input[i + 2]) : -1;
+    if (hi >= 0 && lo >= 0) { out[n++] = hi * 16 + lo; i += 2; }
+    else out[n++] = b === 0x2b /* + */ ? 0x20 : b;
+  }
+  return out.subarray(0, n);
+}

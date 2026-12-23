@@ -17,6 +17,7 @@ import { createFakeSesOutbound, type FakeSesOutbound } from '../../src/adapters/
 import type { FakeInboundMail } from '../../src/adapters/fakes/fakeInbound.ts';
 import type { FakePrivateShare } from '../../src/adapters/fakes/fakePrivateShare.ts';
 import { createTestDatabase, url } from './db.ts';
+import type { InboundMailPort } from '../../src/ports/types.ts';
 import type { Db } from '../../src/db/pool.ts';
 
 export const TEST_SIGNING_KEY = 'test-mailgun-signing-key';
@@ -61,6 +62,13 @@ export type TestAppOptions = {
    * is filled in here and not in `testEnv`. The fake is `app.ports.llm`; `options.env` still wins over both settings.
    */
   assistant?: boolean;
+  /**
+   * Replace the fake inbound port with a LIVE adapter (over injected DNS), so a test drives the
+   * production sender verification through the real webhook. `PROVIDER_INBOUND=mailgun` cannot be
+   * set under NODE_ENV=test, the same reason `outbound: 'ses'` swaps a port. `t.inbound` is then
+   * not a fake: build the payload with `helpers/signedMail.ts`.
+   */
+  inboundMail?: InboundMailPort;
 };
 
 export function testEnv(database: string, extra: Record<string, string> = {}): Record<string, string> {
@@ -119,9 +127,10 @@ export async function createTestApp(options: TestAppOptions): Promise<TestApp> {
     const ses = options.outbound === 'ses'
       ? createFakeSesOutbound({ clock, scenario, platformMailDomain: TEST_MAIL_DOMAIN })
       : null;
+    const withInbound = options.inboundMail ? { ...built, inboundMail: options.inboundMail } : built;
     const ports = ses
-      ? { ...built, outboundMail: ses, outboundProviders: { ses, brevo: fakeBrevo } }
-      : built;
+      ? { ...withInbound, outboundMail: ses, outboundProviders: { ses, brevo: fakeBrevo } }
+      : withInbound;
     const app = createApp({ config, db: ctx.db, ports, clock, logger });
 
     return {

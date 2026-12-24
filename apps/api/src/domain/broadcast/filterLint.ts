@@ -29,13 +29,14 @@ import { sampleWordsIn } from '../design/gallery.ts';
 import { PICTURE_WORDS, REPLY_LINE, WORDS } from '../design/words.ts';
 import { fieldsWithoutFallback, NOBODY, personalise, unknownFields } from '../design/personalize.ts';
 import { LINT_FIELDS_HE } from '../../i18n/people.he.ts';
+import { LINT_UNFINISHED_HE } from '../../i18n/writing.he.ts';
 
 /** `info` is said once and asks for nothing: it is in `findings`, never in `warnings` or `blocking`. */
 export type LintSeverity = 'block' | 'warn' | 'info';
 
 export type LintRuleId =
   | 'L-01' | 'L-02' | 'L-03' | 'L-04' | 'L-05' | 'L-06'
-  | 'L-07' | 'L-08' | 'L-09' | 'L-10' | 'L-11' | 'L-12' | 'L-13' | 'L-14' | 'L-15' | 'L-16' | 'L-17';
+  | 'L-07' | 'L-08' | 'L-09' | 'L-10' | 'L-11' | 'L-12' | 'L-13' | 'L-14' | 'L-15' | 'L-16' | 'L-17' | 'L-18';
 
 export type LintFinding = {
   rule: LintRuleId;
@@ -77,6 +78,8 @@ export type LintInput = {
   conditional?: { onlyConditional: boolean; missingGroups: readonly string[] };
   /** L-13, L-17: the keys (`fieldKey`) of the owner's own fields. Left out = not known here, and L-17 stays quiet. */
   fieldKeys?: ReadonlySet<string>;
+  /** L-18: how many parts of a designed draft are begun and not finished (0: a design with nothing in it). They are not in `bodyText`. */
+  unfinished?: number | null;
 };
 
 export type LintResult = {
@@ -534,6 +537,12 @@ const RULES: Rule[] = [
       return fields.length === 0 ? null : { fields };
     },
     message: (d) => LINT_FIELDS_HE.unknown((d['fields'] as string[])[0]!),
+  },
+  {
+    id: 'L-18',
+    severity: 'block',
+    check: (i) => (i.unfinished != null ? { unfinished: i.unfinished } : null),
+    message: (d) => LINT_UNFINISHED_HE(d['unfinished'] as number),
   },
 ];
 

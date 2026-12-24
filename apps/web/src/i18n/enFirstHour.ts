@@ -1,21 +1,19 @@
-/** English twin of `heFirstHour.ts`. `by` is the same promise, written once here. */
+/** English twin of `heFirstHour.ts`. */
 import { formatNumber } from '../lib/format.ts';
 
-const by = 'by the end of the next business day';
 const why = 'The Swenlly team checks every new account once, before its first send. This keeps every customer’s mail reaching inboxes.';
 
 export const approval = {
-  by,
   title: 'Your list is saved and waiting for account approval',
   counts: (n: number, m: number) => `${n === 1 ? '1 address is ready' : `${formatNumber(n)} addresses are ready`}${m > 0 ? `, ${formatNumber(m)} not added` : ''}.`,
-  who: `${why} The check is finished ${by}.`,
+  who: `${why} We email you when the check is done.`,
   then: 'You do not need to do anything. As soon as we approve, the invitations you approved go out by themselves and we email you. Until then nobody on the list gets anything.',
   asked: (when: string) => `You approved this import on ${when}.`,
-  banner: (n: number) => `${n === 1 ? '1 address is' : `${formatNumber(n)} addresses are`} waiting for account approval. Our team checks ${by}, and the invitations then go out by themselves.`,
-  setup: (n: number) => `${formatNumber(n)} saved · waiting for account approval, ${by}`,
+  banner: (n: number) => `${n === 1 ? '1 address is' : `${formatNumber(n)} addresses are`} waiting for account approval. Our team is checking it, and the invitations then go out by themselves.`,
+  setup: (n: number) => `${formatNumber(n)} saved · waiting for account approval`,
   setupYours: (n: number, when: string) => `${formatNumber(n)} saved until ${when} · no invitations sent yet`,
-  broadcast: `${why} The check is finished ${by}. We will email you when we approve, and you can then send from here. Your draft is saved.`,
-  manual: `${why} The check is finished ${by}, and we will email you.`,
+  broadcast: `${why} We will email you when we approve, and you can then send from here. Your draft is saved.`,
+  manual: `${why} We email you when the check is done.`,
 } as const;
 
 const hours = (n: number) => (n === 1 ? 'an hour' : `${formatNumber(n)} hours`);

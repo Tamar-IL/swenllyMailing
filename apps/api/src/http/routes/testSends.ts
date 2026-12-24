@@ -66,6 +66,7 @@ export const TEST_SEND_ROUTES: readonly DashboardRoute[] = [
     // nothing to choose, so the body must be empty. The same limits, counted together with the owner's.
     method: 'POST', url: '/api/broadcasts/:id/test-to-me', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'broadcast',
     review: { none: 'a test reaches only the address of the person who asked; nothing is committed to recipients' },
+    ownIdProbe: { body: { to: 'x' }, expectStatus: 400 },
     handler: async (ctx) => {
       const sourceId = idParam(ctx, 'draft');
       if (Object.keys(ctx.body ?? {}).length > 0) {

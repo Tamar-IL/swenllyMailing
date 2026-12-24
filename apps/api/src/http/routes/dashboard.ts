@@ -647,6 +647,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
     method: 'POST', url: '/api/broadcasts/:id/ready', auth: 'session', capability: 'owner_commit',
     resourceParam: 'id', resource: 'broadcast',
     review: { none: 'asks an owner to look at a draft; approves and sends nothing' },
+    ownIdProbe: { body: { contentVersion: 999_999 }, expectStatus: 409 },
     handler: async (ctx) => {
       const id = uuidParam(ctx, 'id', 'broadcast');
       const version = ctx.body['contentVersion'];
@@ -668,6 +669,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
     method: 'POST', url: '/api/broadcasts/:id/return', auth: 'session', capability: 'owner_commit',
     resourceParam: 'id', resource: 'broadcast',
     review: { none: 'gives a draft back to whoever prepared it; commits no content' },
+    ownIdProbe: { expectStatus: 409 },
     handler: async (ctx) => {
       requireOwner(ctx);
       const id = uuidParam(ctx, 'id', 'broadcast');

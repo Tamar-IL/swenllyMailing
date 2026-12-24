@@ -91,7 +91,10 @@ export async function runTrial(
     const c = { checkKind: step.condition.kind, groupId: step.condition.groupId, fileId: step.condition.fileId, messageId: step.condition.messageId };
     answers.set(step.id, (await tx.query<{ yes: boolean }>(`SELECT ${checkSql(c, '$3')} AS yes FROM subscribers s WHERE s.tenant_id = $1 AND s.id = $2`, [tenantId, s.id, checkRef(c)])).rows[0]!.yes);
   }
-  const had = a.trigger.kind === 'yearly_date' ? [] : (await tx.query<{ id: string }>(
+  // A go of its own: what they got last time does not count, and neither does a condition on a message of this same flow.
+  const anew = a.trigger.kind === 'yearly_date' || a.repeatMonths !== null;
+  if (anew) for (const x of a.steps) if (a.steps.some((m) => m.id === x.condition?.messageId)) answers.set(x.id, false);
+  const had = anew ? [] : (await tx.query<{ id: string }>(
     `SELECT broadcast_id AS id FROM broadcast_recipients WHERE tenant_id = $1 AND subscriber_id = $2 AND broadcast_id = ANY($3::uuid[])`, [tenantId, s.id, a.steps.filter((x) => x.kind === 'message').map((x) => x.id)])).rows.map((x) => x.id);
   const groups = (await tx.query<{ id: string }>(`SELECT group_id AS id FROM group_members WHERE tenant_id = $1 AND subscriber_id = $2`, [tenantId, s.id])).rows.map((x) => x.id);
   return {

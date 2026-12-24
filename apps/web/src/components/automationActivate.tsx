@@ -8,7 +8,7 @@ import { Link } from 'react-router-dom';
 import { Button, Checkbox, Loading, Modal } from './primitives.tsx';
 import { InfoStrip } from './status.tsx';
 import { UserText } from '../lib/bidi.tsx';
-import { autoMessage, delayLabel, triggerSentence, triggerWho, useStable } from './automation.tsx';
+import { autoMessage, delayLabel, triggerSentence, repeats, triggerWho, useStable } from './automation.tsx';
 import { ExitList, StepIcon, pathWord, question, stepTitle } from './flowView.tsx';
 import * as hf from '../i18n/heFlows.ts';
 import * as hg from '../i18n/heGrowth.ts';
@@ -111,6 +111,7 @@ export function ActivateDialog({
       </ol>
       <h4 className="dialog-sub">{hf.exits.title}</h4>
       <ExitList automation={automation} />
+      {repeats(automation) ? <><h4 className="dialog-sub">{hf.repeat.title}</h4><p>{hf.repeat.is(automation.repeatMonths, automation.trigger.kind)}</p>{automation.trigger.byDate && automation.repeatMonths === null ? <InfoStrip tone="warn"><p>{hf.repeat.dateOnce}</p></InfoStrip> : null}</> : null}
       <p className="footnote">{hg.auto.activateRest}</p>
 
       {flow.length > 0 ? (

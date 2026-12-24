@@ -22,7 +22,7 @@ import { countSendable } from '../broadcast/materialize.ts';
 import type { LintFinding } from '../broadcast/filterLint.ts';
 import { HANDED_OVER_SQL } from '../broadcast/received.ts';
 import { refreshSmartGroup, type GroupRule } from '../groups/rules.ts';
-import { dateFields, type DateField } from './dateFields.ts';
+import { holdDateField, listDateFields } from './dateFields.ts';
 import {
   LATE_DAYS, MAX_EXITS, MAX_FLOW_STEPS, MAX_STEPS, STEP_KINDS, findLoop,
   type CheckKind, type FlowExit, type FlowStep, type LeftReason, type LoopNode, type StepKind, type StepPath, type TriggerKind,
@@ -32,6 +32,7 @@ import { advance, applyExits, readSteps } from './sweep.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 
 export { sweepAutomations } from './sweep.ts';
+export { listDateFields } from './dateFields.ts';
 
 export class AutomationError extends AppError {
   readonly status: number;
@@ -62,10 +63,14 @@ export type AutomationTrigger = {
   at: string | null; fieldId: string | null; fieldName: string | null;
   /** A fixed date only, and only on the automation's own page: how many people are on the list for it now. */
   people: number | null;
+  /** The group's rule follows a date ("birthday this week"), so the same people come back to it every year. */
+  byDate: boolean;
 };
 export type AutomationExit = FlowExit & { fileName: string | null; groupName: string | null };
 export type AutomationView = {
   id: string; name: string; status: 'draft' | 'active' | 'paused'; trigger: AutomationTrigger; exits: AutomationExit[];
+  /** `null`: each person goes through once. N: again when they come back, at most once in N months. */
+  repeatMonths: number | null;
   activatedAt: string | null; createdAt: string; steps: AutomationStep[];
   /** People going through now, those who reached the end, and those who stopped on the way. */
   people: { active: number; finished: number; left: number };
@@ -76,6 +81,7 @@ export type AutomationView = {
 };
 
 export const MAX_AUTOMATIONS = 20;
+export const MAX_REPEAT_MONTHS = 24;
 const MAX_DELAY = 525_600;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isId = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
@@ -83,10 +89,10 @@ const isId = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
 type Raw = {
   id: string; name: string; status: AutomationView['status']; trigger_kind: TriggerKind; trigger_group_id: string | null; group_name: string | null;
   trigger_file_id: string | null; file_name: string | null; trigger_at: Date | null; trigger_field: string | null;
-  plan_limited_at: Date | null; activated_at: Date | null; created_at: Date;
+  repeat_months: number | null; plan_limited_at: Date | null; activated_at: Date | null; created_at: Date;
 };
 const SELECT = `SELECT a.id, a.name::text AS name, a.status::text AS status, a.trigger_kind::text AS trigger_kind, a.trigger_group_id, a.trigger_file_id,
-    a.trigger_at, a.trigger_field, a.plan_limited_at, a.activated_at, a.created_at,
+    a.trigger_at, a.trigger_field, a.repeat_months, a.plan_limited_at, a.activated_at, a.created_at,
     (SELECT g.name::text FROM groups g WHERE g.tenant_id = a.tenant_id AND g.id = a.trigger_group_id) AS group_name,
     (SELECT f.name FROM files f WHERE f.tenant_id = a.tenant_id AND f.id = a.trigger_file_id) AS file_name
   FROM automations a`;
@@ -109,7 +115,7 @@ async function toViews(tx: Tx, tenantId: string, rows: readonly Raw[]): Promise<
   const mailings = await names(`SELECT id, subject AS name FROM broadcasts WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, all.map((s) => s.messageId));
   const rules = new Map((await tx.query<{ id: string; rule: GroupRule }>(
     `SELECT id, rule FROM groups WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND rule IS NOT NULL ORDER BY id`, [tenantId, groupIds.filter((x) => x !== null)])).rows.map((x) => [x.id, x.rule]));
-  const fields = rows.some((r) => r.trigger_kind === 'yearly_date') ? new Map((await dateFields().list(tx, tenantId)).map((f) => [f.id, f.name])) : new Map<string, string>();
+  const fields = rows.some((r) => r.trigger_kind === 'yearly_date') ? new Map((await listDateFields(tx, tenantId)).map((f) => [f.id, f.name])) : new Map<string, string>();
 
   const mail = new Map((await tx.query<{ id: string; sent: string; waiting: string }>(
     `SELECT br.broadcast_id AS id, count(*) FILTER (WHERE br.status IN ${HANDED_OVER_SQL})::text AS sent,
@@ -151,12 +157,13 @@ async function toViews(tx: Tx, tenantId: string, rows: readonly Raw[]): Promise<
     out.push({
       id: r.id, name: r.name, status: r.status,
       trigger: { kind: r.trigger_kind, groupId: r.trigger_group_id, groupName: r.group_name, fileId: r.trigger_file_id, fileName: r.file_name,
-        at: r.trigger_at?.toISOString() ?? null, fieldId: r.trigger_field, fieldName: r.trigger_field && (fields.get(r.trigger_field) ?? null), people: null },
-      exits: mine, activatedAt: r.activated_at?.toISOString() ?? null, createdAt: r.created_at.toISOString(), steps,
+        at: r.trigger_at?.toISOString() ?? null, fieldId: r.trigger_field, fieldName: r.trigger_field && (fields.get(r.trigger_field) ?? null), people: null,
+        byDate: r.trigger_group_id !== null && (rules.get(r.trigger_group_id)?.conditions ?? []).some((c) => c.kind === 'field' && (c.op === 'day_within' || c.op === 'month')) },
+      exits: mine, repeatMonths: r.repeat_months, activatedAt: r.activated_at?.toISOString() ?? null, createdAt: r.created_at.toISOString(), steps,
       people: { active: sum((x) => x.automation_id === r.id && x.status === 'active'), finished: sum((x) => x.automation_id === r.id && x.status === 'finished'), left: sum((x) => x.automation_id === r.id && x.status === 'left') },
       planLimitedAt: r.status === 'active' ? r.plan_limited_at?.toISOString() ?? null : null,
       reviewDigest: reviewDigest('automation_activate', {
-        id: r.id, name: r.name, trigger: r.trigger_kind, groupId: r.trigger_group_id, fileId: r.trigger_file_id, at: r.trigger_at?.toISOString() ?? null, field: r.trigger_field,
+        id: r.id, name: r.name, trigger: r.trigger_kind, groupId: r.trigger_group_id, fileId: r.trigger_file_id, at: r.trigger_at?.toISOString() ?? null, field: r.trigger_field, repeatMonths: r.repeat_months,
         exits: mine.map((x) => ({ kind: x.kind, fileId: x.fileId, groupId: x.groupId })),
         steps: flow.map((s) => ({ id: s.id, kind: s.kind, position: s.position, delay: s.delayMinutes, parentId: s.parentId, path: s.path,
           check: s.checkKind, groupId: s.groupId, fileId: s.fileId, messageId: s.messageId, note: s.note, content: content.get(s.id) ?? null })),
@@ -172,9 +179,6 @@ export async function listAutomations(tx: Tx, tenantId: string): Promise<Automat
   const r = await tx.query<Raw>(`${SELECT} WHERE a.tenant_id = $1 ORDER BY a.created_at DESC, a.id`, [tenantId]);
   return toViews(tx, tenantId, r.rows);
 }
-
-/** The date fields a yearly automation can start from. Empty until the custom-fields module provides them, and then the screen offers the trigger. */
-export const listDateFields = (tx: Tx, tenantId: string): Promise<DateField[]> => dateFields().list(tx, tenantId);
 
 export async function getAutomation(tx: Tx, tenantId: string, id: string, opts: { forUpdate?: boolean; countAt?: Date } = {}): Promise<AutomationView | null> {
   if (!UUID.test(id)) return null;
@@ -220,8 +224,8 @@ async function checkTrigger(tx: Tx, tenantId: string, t: TriggerInput, now: Date
       return { ...empty, kind: t.kind, at: at.toISOString() };
     }
     case 'yearly_date':
-      if (typeof t.fieldId !== 'string' || !(await dateFields().list(tx, tenantId)).some((f) => f.id === t.fieldId)) throw new AutomationError(400, 'automation_field_not_found');
-      return { ...empty, kind: t.kind, fieldId: t.fieldId };
+      if (!isId(t.fieldId) || !(await holdDateField(tx, tenantId, t.fieldId))) throw new AutomationError(400, 'automation_field_not_found');
+      return { ...empty, kind: t.kind, fieldId: t.fieldId.toLowerCase() };
     default: throw new AutomationError(400, 'automation_trigger_invalid');
   }
 }
@@ -286,7 +290,7 @@ async function editable(tx: Tx, tenantId: string, id: string): Promise<Automatio
   return a;
 }
 
-export async function updateAutomation(tx: Tx, input: Actor & { id: string; name?: unknown; trigger?: TriggerInput; exits?: unknown }): Promise<AutomationView> {
+export async function updateAutomation(tx: Tx, input: Actor & { id: string; name?: unknown; trigger?: TriggerInput; exits?: unknown; repeatMonths?: unknown }): Promise<AutomationView> {
   const a = await editable(tx, input.tenant.id, input.id);
   const name = input.name === undefined ? a.name : cleanLabel(input.name);
   if (name === null) throw new AutomationError(400, 'automation_name_invalid');
@@ -296,14 +300,18 @@ export async function updateAutomation(tx: Tx, input: Actor & { id: string; name
   if (a.activatedAt !== null && (Object.keys(was) as (keyof Trigger)[]).some((k) => was[k] !== t[k])) throw new AutomationError(409, 'automation_trigger_fixed');
   if (a.exits.some((x) => x.groupId !== null && x.groupId === t.groupId) && input.exits === undefined) throw new AutomationError(400, 'automation_exit_is_start');
   const exits = input.exits === undefined ? null : await checkExits(tx, input.tenant.id, input.exits, t.groupId);
+  const dated = t.kind === 'fixed_date' || t.kind === 'yearly_date';
+  // A new start that is a date has its own answer to "again", so the old choice goes with the old start.
+  const repeat = input.repeatMonths === undefined ? (dated ? null : a.repeatMonths) : input.repeatMonths;
+  if (repeat !== null && (dated || typeof repeat !== 'number' || !Number.isInteger(repeat) || repeat < 1 || repeat > MAX_REPEAT_MONTHS)) throw new AutomationError(400, 'automation_repeat_invalid', { max: MAX_REPEAT_MONTHS });
   await withUniqueName(tx, () => tx.query(
-    `UPDATE automations SET name = $3, trigger_kind = $4::automation_trigger, trigger_group_id = $5, trigger_file_id = $6, trigger_at = $7, trigger_field = $8, updated_at = $9 WHERE tenant_id = $1 AND id = $2`,
-    [input.tenant.id, input.id, name, t.kind, t.groupId, t.fileId, t.at, t.fieldId, input.at]));
+    `UPDATE automations SET name = $3, trigger_kind = $4::automation_trigger, trigger_group_id = $5, trigger_file_id = $6, trigger_at = $7, trigger_field = $8, updated_at = $9, repeat_months = $10, repeat_since = CASE WHEN $10::int IS NULL THEN NULL ELSE repeat_since END WHERE tenant_id = $1 AND id = $2`,
+    [input.tenant.id, input.id, name, t.kind, t.groupId, t.fileId, t.at, t.fieldId, input.at, repeat]));
   if (exits !== null) {
     await tx.query(`DELETE FROM automation_exits WHERE tenant_id = $1 AND automation_id = $2`, [input.tenant.id, input.id]);
     for (const x of exits) await tx.query(`INSERT INTO automation_exits (tenant_id, automation_id, kind, file_id, group_id) VALUES ($1,$2,$3,$4,$5)`, [input.tenant.id, input.id, x.kind, x.fileId, x.groupId]);
   }
-  await log(tx, input, input.id, 'automation.changed', { what: exits === null ? 'details' : 'exits' });
+  await log(tx, input, input.id, 'automation.changed', { what: exits === null ? 'details' : 'exits', repeatMonths: repeat });
   return (await getAutomation(tx, input.tenant.id, input.id))!;
 }
 
@@ -521,7 +529,7 @@ export async function activateAutomation(
     `UPDATE broadcasts SET status = 'sending', lint_warnings_acknowledged = true, send_locked_at = NULL,
             materialized_at = coalesce(materialized_at, $3), started_at = coalesce(started_at, $3)
       WHERE tenant_id = $1 AND automation_id = $2 AND status = 'draft'`, [tenantId, input.id, input.at]);
-  await tx.query(`UPDATE automations SET status = 'active', activated_at = coalesce(activated_at, $3), updated_at = $3 WHERE tenant_id = $1 AND id = $2`, [tenantId, input.id, input.at]);
+  await tx.query(`UPDATE automations SET status = 'active', activated_at = coalesce(activated_at, $3), repeat_since = CASE WHEN repeat_months IS NULL THEN NULL ELSE coalesce(repeat_since, $3) END, updated_at = $3 WHERE tenant_id = $1 AND id = $2`, [tenantId, input.id, input.at]);
   await tx.query(`UPDATE tenants SET has_active_automations = true WHERE id = $1`, [tenantId]);
   await log(tx, input, input.id, 'automation.activated', { steps: a.steps.length, exits: a.exits.length, warningsAcknowledged: input.acknowledgeWarnings });
   return { ok: true, automation: (await getAutomation(tx, tenantId, input.id))! };

@@ -39,8 +39,8 @@ const step = (o: Partial<AutomationStep> & { id: string }): AutomationStep => ({
   condition: null, groupId: null, groupName: null, note: null, sent: 0, waiting: 0, upcoming: 0, skipped: 0, left: {}, answers: null, ...o });
 const mail = (id: string, number: number, subject: string, o: Partial<AutomationStep> = {}) => step({ id, broadcastId: id, number, subject, lintStatus: 'pass', position: number, ...o });
 const flow = (o: Partial<AutomationView> = {}): AutomationView => ({
-  id: A, name: 'סדרה', status: 'draft', createdAt: '2026-12-01T10:00:00Z', activatedAt: null, planLimitedAt: null, reviewDigest: 'a'.repeat(64), people: { active: 0, finished: 0, left: 0 },
-  trigger: { kind: 'subscribed', groupId: null, groupName: null, fileId: null, fileName: null, at: null, fieldId: null, fieldName: null, people: null },
+  id: A, name: 'סדרה', status: 'draft', createdAt: '2026-12-01T10:00:00Z', activatedAt: null, planLimitedAt: null, repeatMonths: null, reviewDigest: 'a'.repeat(64), people: { active: 0, finished: 0, left: 0 },
+  trigger: { kind: 'subscribed', groupId: null, groupName: null, fileId: null, fileName: null, at: null, fieldId: null, fieldName: null, people: null, byDate: false },
   exits: [{ kind: 'file', fileId: F, fileName: 'מחירון', groupId: null, groupName: null }],
   steps: [
     mail(M1, 1, 'פתיחה'),
@@ -131,6 +131,18 @@ describe('editing', () => {
     fireEvent.click(d.getByRole('button', { name: hf.exits.removeRow(1) }));
     fireEvent.click(d.getByRole('button', { name: hg.auto.save }));
     await waitFor(() => assert.deepEqual(calls(log, 'PATCH', `/api/automations/${A}`)[0]?.body, { exits: [{ kind: 'group', groupId: G }] }));
+  });
+
+  it('coming back: once is the default and said; a birthday group warns, and "again" saves the months', async () => {
+    const a = flow({ trigger: { ...flow().trigger, kind: 'joined_group', groupId: G, groupName: 'יום הולדת השבוע', byDate: true } });
+    const log = installFetch({ ...base(a), [`PATCH /api/automations/${A}`]: () => ({ json: { automation: { ...a, repeatMonths: 6 } } }) });
+    const ui = mount(); await ui.findByText('כל אדם עובר את הסדרה פעם אחת בלבד.'); ui.getByText(hf.repeat.dateOnce);
+    fireEvent.click(ui.getByRole('button', { name: `${hf.exits.change}: ${hf.repeat.title}` })); const d = within(ui.getByRole('dialog'));
+    fireEvent.click(d.getByRole('radio', { name: new RegExp(`^${hf.repeat.again}`) }));
+    assert.ok(d.queryByRole('option', { name: 'שנה' }) === null, 'a whole year would miss a week that opens a day earlier'); await clean(ui.getByRole('dialog'));
+    fireEvent.click(d.getByRole('button', { name: hg.auto.save }));
+    await ui.findByText('מי שיצא מהקבוצה ונכנס אליה שוב עובר את הסדרה שוב, לכל היותר פעם בחצי שנה.');
+    assert.deepEqual(calls(log, 'PATCH', `/api/automations/${A}`)[0]?.body, { repeatMonths: 6 }); assert.ok(ui.queryByText(hf.repeat.dateOnce) === null);
   });
 
   it('a fixed date needs a date ahead; the yearly trigger appears only with a date field', async () => {

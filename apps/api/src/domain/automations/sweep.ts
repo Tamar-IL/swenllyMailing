@@ -17,7 +17,6 @@ import { audit } from '../audit/log.ts';
 import { automationAllowance } from '../billing/entitlements.ts';
 import { groupHeld, refreshSmartGroup } from '../groups/rules.ts';
 import { findTenantById } from '../tenant/resolveAddress.ts';
-import { dateFields } from './dateFields.ts';
 import { LATE_DAYS, MAX_ROUNDS, STEP_ORDER_SQL, orderSteps, type FlowStep, type LeftReason, type TriggerKind } from './flow.ts';
 
 /** People moved per step, and let in per automation, in one sweep. The rest wait a minute; the transaction stays short. */
@@ -52,11 +51,12 @@ export async function readSteps(tx: Tx, tenantId: string, automationIds: readonl
 /**
  * Does the condition hold for the subscriber row `s`? Used by the sweep and by the trial, so the two cannot disagree.
  * `ref` is the parameter that holds `checkRef(step)`. A message still in the send queue counts as received: it is on its way.
+ * `thisGo` narrows a message of the flow itself to the person's present go: last year's greeting is not this year's.
  */
-export function checkSql(step: Pick<FlowStep, 'checkKind' | 'fileId'>, ref: string): string {
+export function checkSql(step: Pick<FlowStep, 'checkKind' | 'fileId'>, ref: string, thisGo = 'true'): string {
   switch (step.checkKind) {
     case 'group': return `EXISTS (SELECT 1 FROM group_members gm WHERE gm.tenant_id = s.tenant_id AND gm.subscriber_id = s.id AND gm.group_id = ${ref}::uuid)`;
-    case 'message': return `EXISTS (SELECT 1 FROM broadcast_recipients br WHERE br.tenant_id = s.tenant_id AND br.subscriber_id = s.id AND br.broadcast_id = ${ref}::uuid AND br.status NOT IN ('failed', 'skipped'))`;
+    case 'message': return `EXISTS (SELECT 1 FROM broadcast_recipients br WHERE br.tenant_id = s.tenant_id AND br.subscriber_id = s.id AND br.broadcast_id = ${ref}::uuid AND br.status NOT IN ('failed', 'skipped') AND ${thisGo})`;
     case 'file': return `EXISTS (SELECT 1 FROM file_requests fr WHERE fr.tenant_id = s.tenant_id AND fr.requester_email = s.email AND fr.state = 'granted' AND (${ref}::uuid IS NULL OR fr.file_id = ${ref}::uuid))`;
     default: throw new Error('checkSql: not a condition');
   }
@@ -89,33 +89,51 @@ const EVENTS: Record<TriggerKind, () => string> = {
      WHERE s.tenant_id = $1 AND s.status = 'ACTIVE' AND s.activated_at <= $3::text::timestamptz AND $3::text::timestamptz > $4`,
   // 09:00 in Israel on the day, this year's and last year's (a long flow crosses the new year). 29 February falls back to the 28th.
   yearly_date: () => `SELECT v.subscriber_id, d.at, y.y AS occurrence
-     FROM (${dateFields().valuesSql}) v
+     FROM (SELECT f.subscriber_id, f.value_date AS value FROM subscriber_field_values f WHERE f.tenant_id = $1 AND f.field_id = $3::text::uuid) v
      CROSS JOIN LATERAL (SELECT extract(year FROM $2::timestamptz AT TIME ZONE 'Asia/Jerusalem')::int - k AS y FROM generate_series(0, 1) k) y
      CROSS JOIN LATERAL (SELECT make_date(y.y, extract(month FROM v.value)::int, 1) AS m) m
      CROSS JOIN LATERAL (SELECT ((m.m + (least(extract(day FROM v.value)::int, extract(day FROM m.m + interval '1 month - 1 day')::int) - 1)) + time '09:00') AT TIME ZONE 'Asia/Jerusalem' AS at) d
      JOIN subscribers s ON s.tenant_id = $1 AND s.id = v.subscriber_id
      WHERE v.value IS NOT NULL AND d.at > $4 AND s.activated_at <= d.at`,
 };
+/** Every request, not only the first: for somebody who may go through again. */
+const EVERY_REQUEST = (ref: string): string => `SELECT s.id AS subscriber_id, fr.resolved_at AS at, 0 AS occurrence FROM file_requests fr JOIN subscribers s ON s.tenant_id = fr.tenant_id AND s.email = fr.requester_email
+     WHERE fr.tenant_id = $1 AND ${ref} AND fr.state = 'granted' AND fr.resolved_at > $4`;
+const eventsOf = (a: Active): string => (a.repeat_months === null ? EVENTS[a.trigger_kind]()
+  : a.trigger_kind === 'file_requested' ? EVERY_REQUEST('fr.file_id = $3::text::uuid')
+    : a.trigger_kind === 'any_file_requested' ? EVERY_REQUEST('$3::text IS NULL') : EVENTS[a.trigger_kind]());
 
-type Active = { id: string; trigger_kind: TriggerKind; ref: string | null; activated_at: Date; trigger_group_id: string | null; plan_limited_at: Date | null };
+type Active = { id: string; trigger_kind: TriggerKind; ref: string | null; activated_at: Date; trigger_group_id: string | null; plan_limited_at: Date | null; repeat_months: number | null; repeat_since: Date | null };
+
+const AGAIN = `$11::int IS NOT NULL AND p.status <> 'active' AND e.at > $12::timestamptz AND e.at > p.started_at
+  AND (e.at AT TIME ZONE 'Asia/Jerusalem')::date >= ((p.started_at AT TIME ZONE 'Asia/Jerusalem')::date + make_interval(months => $11::int))::date`;
+/**
+ * Which go is this, given the last one (`p`)? No row = they do not enter.
+ *   - Never before: the first.
+ *   - Left the list or the group halfway and came back: the same go, a new round. What they already got is not sent again.
+ *   - The owner chose "again" (`$11` months): a new go, when the last one is over and that many months passed since it began.
+ *     Counted in whole days in Israel, so an hour's difference between two years does not lose a year.
+ */
+const NEXT_GO = `SELECT e.occurrence, 1 AS round WHERE p.round IS NULL
+  UNION ALL SELECT p.occurrence + 1, 1 WHERE ${AGAIN}
+  UNION ALL SELECT p.occurrence, p.round + 1 WHERE p.status = 'left' AND p.left_reason IN ('removed', 'left_group') AND e.at >= p.ended_at AND p.round < $8 AND (${AGAIN}) IS NOT TRUE`;
 
 async function enter(tx: Tx, tenantId: string, a: Active, steps: readonly FlowStep[], at: Date, batch: number): Promise<void> {
   if (steps.length === 0) return;
   const longest = Math.max(...steps.map((s) => s.delayMinutes));
   const r = await tx.query<{ id: string }>(
     `INSERT INTO automation_runs (tenant_id, automation_id, subscriber_id, occurrence, round, started_at, created_at)
-     SELECT $1, $5, e.subscriber_id, e.occurrence, coalesce(p.round, 0) + 1, e.at, $2
-       FROM (${EVENTS[a.trigger_kind]()}) e
+     SELECT DISTINCT ON (e.at, e.subscriber_id) $1::uuid, $5::uuid, e.subscriber_id, g.occurrence, g.round, e.at, $2::timestamptz
+       FROM (${eventsOf(a)}) e
        JOIN subscribers s ON s.tenant_id = $1 AND s.id = e.subscriber_id
-       LEFT JOIN LATERAL (SELECT r.round, r.status, r.left_reason, r.ended_at FROM automation_runs r
-                           WHERE r.automation_id = $5 AND r.subscriber_id = e.subscriber_id AND r.occurrence = e.occurrence ORDER BY r.round DESC LIMIT 1) p ON true
+       LEFT JOIN LATERAL (SELECT r.occurrence, r.round, r.status, r.left_reason, r.started_at, r.ended_at FROM automation_runs r
+                           WHERE r.automation_id = $5 AND r.subscriber_id = e.subscriber_id AND (r.occurrence = e.occurrence OR NOT $10) ORDER BY r.occurrence DESC, r.round DESC LIMIT 1) p ON true
+       CROSS JOIN LATERAL (${NEXT_GO}) g
       WHERE e.at <= $2 AND e.at + make_interval(mins => $6::int) > $2::timestamptz - make_interval(days => $7::int)
         AND s.status = 'ACTIVE' AND NOT s.is_test
-        -- Once each, except for somebody who left and came back: an event after they left.
-        AND (p.round IS NULL OR (p.status = 'left' AND p.left_reason IN ('removed', 'left_group') AND e.at >= p.ended_at AND p.round < $8))
       ORDER BY e.at, e.subscriber_id LIMIT $9
      ON CONFLICT DO NOTHING RETURNING id`,
-    [tenantId, at, a.ref, a.activated_at, a.id, longest, LATE_DAYS, MAX_ROUNDS, batch]);
+    [tenantId, at, a.ref, a.activated_at, a.id, longest, LATE_DAYS, MAX_ROUNDS, batch, a.trigger_kind === 'yearly_date', a.repeat_months, a.repeat_since]);
   await advance(tx, tenantId, r.rows.map((x) => x.id));
 }
 
@@ -189,7 +207,7 @@ export type SweepOptions = { billingEnabled: boolean; restPause?: boolean; batch
 export async function sweepTenant(tx: Tx, queue: Queue, tenantId: string, at: Date, opts: SweepOptions): Promise<number> {
   const batch = opts.batch ?? SWEEP_BATCH;
   const active = (await tx.query<Active>(
-    `SELECT id, trigger_kind::text AS trigger_kind, activated_at, trigger_group_id, plan_limited_at,
+    `SELECT id, trigger_kind::text AS trigger_kind, activated_at, trigger_group_id, plan_limited_at, repeat_months, repeat_since,
             coalesce(trigger_group_id::text, trigger_file_id::text, trigger_at::text, trigger_field) AS ref
        FROM automations WHERE tenant_id = $1 AND status = 'active' ORDER BY id FOR NO KEY UPDATE SKIP LOCKED`, [tenantId])).rows;
   if (active.length === 0) return 0;
@@ -271,8 +289,9 @@ async function passBy(t: Turn): Promise<void> {
   await record(t, `CASE WHEN ${had} THEN 'already' WHEN r.started_at <= $5 THEN 'added_later' ELSE 'late' END`, `${had} OR r.started_at <= $5 OR ${late}`, [t.step.since]);
 }
 
+const THIS_GO = `(br.occurrence = r.occurrence OR NOT EXISTS (SELECT 1 FROM automation_steps own WHERE own.id = br.broadcast_id AND own.automation_id = $2))`;
 async function answer(t: Turn): Promise<void> {
-  await record(t, `CASE WHEN ${checkSql(t.step, '$5')} THEN 'yes' ELSE 'no' END`, 'true', [checkRef(t.step)]);
+  await record(t, `CASE WHEN ${checkSql(t.step, '$5', THIS_GO)} THEN 'yes' ELSE 'no' END`, 'true', [checkRef(t.step)]);
 }
 
 /** Put the message in the ordinary send queue, for as many as the plan allows. Whoever cannot be written to yet stays, up to the lateness limit. */

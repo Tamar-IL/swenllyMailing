@@ -1030,8 +1030,10 @@ export type AutomationView = {
   id: string; name: string; status: 'draft' | 'active' | 'paused';
   trigger: {
     kind: TriggerKind; groupId: string | null; groupName: string | null; fileId: string | null; fileName: string | null;
-    at: string | null; fieldId: string | null; fieldName: string | null; people: number | null;
+    at: string | null; fieldId: string | null; fieldName: string | null; people: number | null; byDate: boolean;
   };
+  /** `null`: once per person. N: again when they come back, at most once in N months. */
+  repeatMonths: number | null;
   exits: AutomationExit[]; activatedAt: string | null; createdAt: string; steps: AutomationStep[];
   people: { active: number; finished: number; left: number }; planLimitedAt: string | null; reviewDigest: string;
 };

@@ -59,7 +59,7 @@ export const AUTOMATION_ROUTES: readonly DashboardRoute[] = [
       const id = idParam(ctx, 'automation');
       return { automation: await withRefusals(ctx, async (tx) => updateAutomation(tx, { ...await actor(ctx, tx), id,
         ...('name' in ctx.body ? { name: ctx.body['name'] } : {}), ...('trigger' in ctx.body ? { trigger: trigger(ctx.body['trigger']) } : {}),
-        ...named(ctx.body, ['exits']) })) };
+        ...named(ctx.body, ['exits', 'repeatMonths']) })) };
     },
   },
   {

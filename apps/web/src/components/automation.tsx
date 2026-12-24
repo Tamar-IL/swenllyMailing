@@ -64,6 +64,8 @@ export function triggerSentence(t: AutomationView['trigger']): string {
   }
 }
 /** Who it reaches, under the sentence. */
+/** A start that is itself a date has its own answer to "again". */
+export const repeats = (a: AutomationView): boolean => a.trigger.kind !== 'fixed_date' && a.trigger.kind !== 'yearly_date';
 export const triggerWho = (a: AutomationView): string => (a.trigger.kind === 'fixed_date' ? hf.trigger.dateWho(a.activatedAt === null ? a.trigger.people : null)
   : a.activatedAt === null ? hg.auto.onlyNew : hg.auto.onlyRecent);
 
@@ -124,6 +126,7 @@ export function TriggerPicker({ value, onChange, only, dateFields }: {
               <span>{label}</span>
             </label>
           ))}
+          {dateFields.length === 0 ? <p className="footnote">{hf.trigger.noFields} <Link to="/subscribers/fields">{hf.trigger.goFields}</Link></p> : null}
         </fieldset>
       )}
       {value.kind === 'joined_group' ? (

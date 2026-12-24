@@ -13,7 +13,6 @@ import { api, signIn, type Session } from '../helpers/dashboard.ts';
 import { sweepAutomations, type AutomationStep, type AutomationView } from '../../src/domain/automations/service.ts';
 import { sweepTenant } from '../../src/domain/automations/sweep.ts';
 import { STEP_ORDER_SQL } from '../../src/domain/automations/flow.ts';
-import { provideDateFields } from '../../src/domain/automations/dateFields.ts';
 import type { Trial } from '../../src/domain/automations/trial.ts';
 
 const HOUR = 3_600_000, DAY = 24 * HOUR, D = 1440;
@@ -55,6 +54,11 @@ const unjoin = (w: World, group: string, id: string) => sql(w, `DELETE FROM grou
 const inGroup = async (w: World, group: string): Promise<string[]> => (await sql<{ email: string }>(w, `SELECT s.email::text AS email FROM group_members m JOIN subscribers s ON s.id = m.subscriber_id WHERE m.group_id = $1 ORDER BY 1`, [group])).rows.map((x) => x.email);
 const subjects = (w: World, address: string): string[] => w.t.outbound.to(address).filter((m) => String(m.tag ?? '').startsWith('dashboard') === false && /סדרה-/.test(m.subject)).map((m) => /סדרה-\S+/.exec(m.subject)![0].slice(5));
 const stepOf = (a: AutomationView, id: string): AutomationStep => a.steps.find((s) => s.id === id)!;
+
+const newDateField = async (w: World, name: string): Promise<string> => (await sql<{ id: string }>(w, `INSERT INTO subscriber_fields (tenant_id, name, kind, position, created_at) VALUES ($1,$2,'date',0,$3) RETURNING id`, [w.shop.id, name, w.clock.now()])).rows[0]!.id;
+const setDate = (w: World, field: string, id: string, value: string) => sql(w, `INSERT INTO subscriber_field_values (tenant_id, subscriber_id, field_id, value_date, updated_at) VALUES ($1,$2,$3,$4,$5)`, [w.shop.id, id, field, value, w.clock.now()]);
+const person = async (w: World, email: string): Promise<string> => { await subscribeAndConfirm(w.t, w.shop, email); return (await sql<{ id: string }>(w, `SELECT id FROM subscribers WHERE email = $1`, [email])).rows[0]!.id; };
+const until = async (w: World, iso: string): Promise<void> => { const ms = Date.parse(iso) - w.clock.now().getTime(); assert.ok(ms > 0, iso); await pass(w, ms); await tick(w); };
 
 let n = 0;
 async function newFile(w: World, name = 'מחירון.pdf'): Promise<string> {
@@ -313,19 +317,108 @@ describe('flows: triggers', () => {
       assert.deepEqual((await one(api<{ dateFields: unknown[] }>(w.t, w.s, 'GET', '/api/automations'))).dateFields, []);
       assert.equal(errorOf(await post(w, '/api/automations', { name: 'ש', trigger: { kind: 'yearly_date', fieldId: 'birthday' } })), 'automation_field_not_found');
       const p = await subscribeAndConfirm(w.t, w.shop, 'p@reader.example'), q = await subscribeAndConfirm(w.t, w.shop, 'leap@reader.example');
-      const su = await connectSuperuser(w.t.database);
-      await su.query(`CREATE TABLE test_dates (tenant_id uuid, subscriber_id uuid, field text, value date)`); await su.query(`GRANT SELECT ON test_dates TO swenlly_app`);
-      await su.query(`INSERT INTO test_dates VALUES ($1,$2,'birthday','1990-11-12'), ($1,$3,'birthday','1992-02-29')`, [w.shop.id, p, q]); await su.end();
-      const undo = provideDateFields({ list: async () => [{ id: 'birthday', name: 'יום הולדת' }], valuesSql: `SELECT subscriber_id, value FROM test_dates WHERE tenant_id = $1 AND field = $3` });
-      try {
-        const a = await make(w, { kind: 'yearly_date', fieldId: 'birthday' }); await add(w, a, message('סדרה-מזלטוב', 0)); await start(w, a.id);
+      const birthday = await newDateField(w, 'יום הולדת'); await setDate(w, birthday, p, '1990-11-12'); await setDate(w, birthday, q, '1992-02-29');
+        const a = await make(w, { kind: 'yearly_date', fieldId: birthday }); await add(w, a, message('סדרה-מזלטוב', 0)); await start(w, a.id);
         await tick(w); assert.equal(subjects(w, 'p@reader.example').length, 0);
-        const to = async (iso: string) => { await w.clock.advance(Date.parse(iso) - w.clock.now().getTime()); await tick(w); };
-        await to('2026-11-12T06:59:00.000Z'); assert.equal(subjects(w, 'p@reader.example').length, 0, '08:59 in Israel');
-        await to('2026-11-12T07:01:00.000Z'); await tick(w); assert.equal(subjects(w, 'p@reader.example').length, 1);
-        await to('2027-02-28T08:00:00.000Z'); assert.equal(subjects(w, 'leap@reader.example').length, 1, 'the 28th in a plain year');
-        await to('2027-11-12T08:00:00.000Z'); await to('2027-11-14T08:00:00.000Z'); assert.equal(subjects(w, 'p@reader.example').length, 2, 'and again a year later');
-      } finally { undo(); }
+        await until(w, '2026-11-12T06:59:00.000Z'); assert.equal(subjects(w, 'p@reader.example').length, 0, '08:59 in Israel');
+        await until(w, '2026-11-12T07:01:00.000Z'); await tick(w); assert.equal(subjects(w, 'p@reader.example').length, 1);
+        await until(w, '2027-02-28T08:00:00.000Z'); assert.equal(subjects(w, 'leap@reader.example').length, 1, 'the 28th in a plain year');
+        await until(w, '2027-11-12T08:00:00.000Z'); await until(w, '2027-11-14T08:00:00.000Z'); assert.equal(subjects(w, 'p@reader.example').length, 2, 'and again a year later');
+        // Without the field nobody would ever get in again, so it cannot be deleted from under the automation.
+        const use = await one(api<{ blocking: { kind: string; id: string }[] }>(w.t, w.s, 'GET', `/api/subscriber-fields/${birthday}/use`));
+        assert.deepEqual(use.blocking.map((x) => [x.kind, x.id]), [['automation', a.id]]);
+    });
+  });
+
+  it('a message of the flow itself is asked about this year, not about last year', async () => {
+    await inWorld('flowyearask', async (w) => {
+      const p = await person(w, 'p@reader.example'); const f = await newDateField(w, 'יום הולדת'); await setDate(w, f, p, '1990-11-12');
+      const a = await make(w, { kind: 'yearly_date', fieldId: f });
+      const gate = await add(w, a, { kind: 'check', delayMinutes: 0, condition: { kind: 'file', fileId: null } });
+      const m = await add(w, a, message('סדרה-מתנה', 0, { parentId: gate, path: 'yes' }));
+      const ask = await add(w, a, { kind: 'check', delayMinutes: 60, condition: { kind: 'message', messageId: m } });
+      await add(w, a, message('סדרה-קיבלת', 60, { parentId: ask, path: 'yes' })); await add(w, a, message('סדרה-לאקיבלת', 60, { parentId: ask, path: 'no' }));
+      await start(w, a.id); const file = await newFile(w); await askFor(w, file, 'p@reader.example');
+      await until(w, '2026-11-12T08:30:00.000Z'); await until(w, '2026-11-12T10:00:00.000Z');
+      assert.deepEqual(subjects(w, 'p@reader.example'), ['מתנה', 'קיבלת']);
+      { const su = await connectSuperuser(w.t.database); await su.query(`DELETE FROM file_requests WHERE tenant_id = $1`, [w.shop.id]); await su.end(); }
+      await until(w, '2027-11-12T10:00:00.000Z'); await tick(w);
+      assert.deepEqual(subjects(w, 'p@reader.example'), ['מתנה', 'קיבלת', 'לאקיבלת']);
+    });
+  });
+});
+
+describe('flows: again, when the owner chose it', () => {
+  const again = (w: World, id: string, repeatMonths: unknown) => patch<{ automation: AutomationView }>(w, `/api/automations/${id}`, { repeatMonths });
+
+  it('"birthday this week": once for ever by default, every year when chosen, and an hour or a day in the calendar does not lose a year', async () => {
+    await inWorld('flowbirthday', async (w) => {
+      const [p, leap] = [await person(w, 'p@reader.example'), await person(w, 'leap@reader.example')] as [string, string];
+      const f = await newDateField(w, 'יום הולדת'); await setDate(w, f, p, '1990-11-20'); await setDate(w, f, leap, '1992-02-29');
+      const week = await newGroup(w, 'השבוע'); await one(post(w, `/api/groups/${week}/rule`, { rule: { match: 'all', conditions: [{ kind: 'field', op: 'day_within', fieldId: f, value: 7 }] } }));
+      const once = await make(w, { kind: 'joined_group', groupId: week }, 'פעם'); await add(w, once, message('סדרה-פעם', 0));
+      const yearly = await make(w, { kind: 'joined_group', groupId: week }, 'כל שנה'); await add(w, yearly, message('סדרה-שוב', 0));
+      assert.equal((await read(w, once.id)).trigger.byDate, true); assert.equal(once.repeatMonths, null);
+      assert.equal((await one(again(w, yearly.id, 6))).automation.repeatMonths, 6);
+      await start(w, once.id); await start(w, yearly.id);
+      for (const year of [2026, 2027, 2028]) for (const day of ['11-13T22:05', '11-14T18:00', '11-16T08:00', '11-22T08:00', '12-20T08:00']) { await until(w, `${year}-${day}:00.000Z`); }
+      assert.deepEqual(subjects(w, 'p@reader.example').sort(), ['פעם', 'שוב', 'שוב', 'שוב']);
+      for (const day of ['2029-02-20', '2029-02-22', '2029-02-25', '2029-03-04']) await until(w, `${day}T08:00:00.000Z`);
+      assert.equal(subjects(w, 'leap@reader.example').filter((x) => x === 'שוב').length, 1);
+    });
+  });
+
+  it('not before the months passed, not without coming back, and never twice for one return, also with two workers and a pause between', async () => {
+    await inWorld('flowagain', async (w) => {
+      const p = await person(w, 'p@reader.example'); const g = await newGroup(w, 'חברים');
+      const a = await make(w, { kind: 'joined_group', groupId: g }); await add(w, a, message('סדרה-א', 0)); const second = await add(w, a, message('סדרה-ב', D));
+      await one(again(w, a.id, 3)); await start(w, a.id);
+      await join(w, g, p); await tick(w); await pass(w, 2 * DAY); await tick(w); await tick(w);
+      assert.deepEqual(subjects(w, 'p@reader.example'), ['א', 'ב']);
+      // Still a member after four months: nothing happened, so nothing is sent.
+      await pass(w, 120 * DAY); await tick(w); assert.equal(subjects(w, 'p@reader.example').length, 2);
+      await unjoin(w, g, p); await join(w, g, p); await Promise.all([sweep(w), sweep(w), sweep(w)]); await tick(w);
+      assert.deepEqual(subjects(w, 'p@reader.example'), ['א', 'ב', 'א']);
+      await one(post(w, `/api/automations/${a.id}/pause`)); await start(w, a.id); await tick(w);
+      await pass(w, 2 * DAY); await tick(w); await tick(w);
+      assert.deepEqual(subjects(w, 'p@reader.example'), ['א', 'ב', 'א', 'ב']);
+      assert.equal(stepOf(await read(w, a.id), second).sent, 2);
+      // Back after a month: too soon, and it is not sent later either.
+      await pass(w, 30 * DAY); await unjoin(w, g, p); await join(w, g, p); await tick(w); await pass(w, 70 * DAY); await tick(w);
+      assert.equal(subjects(w, 'p@reader.example').length, 4);
+    });
+  });
+
+  it('asking for a file again counts; suppression still stops it; switching it on does not reach back', async () => {
+    await inWorld('flowfileagain', async (w) => {
+      await person(w, 'p@reader.example'); await person(w, 'gone@reader.example'); const file = await newFile(w);
+      const a = await make(w, { kind: 'file_requested', fileId: file }); await add(w, a, message('סדרה-א', 0)); await start(w, a.id);
+      const both = async () => { await askFor(w, file, 'p@reader.example'); await askFor(w, file, 'gone@reader.example'); await tick(w); await tick(w); };
+      await both(); await pass(w, 40 * DAY); await both(); assert.equal(subjects(w, 'p@reader.example').length, 1, 'once is the default');
+      await one(post(w, `/api/automations/${a.id}/pause`)); const stale = (await read(w, a.id)).reviewDigest; await one(again(w, a.id, 1));
+      assert.equal((await post(w, `/api/automations/${a.id}/activate`, { reviewDigest: stale, acknowledgeWarnings: true })).status, 409, 'the choice is part of what is approved');
+      await start(w, a.id); await tick(w); assert.equal(subjects(w, 'p@reader.example').length, 1, 'the request from before the choice does not count');
+      await sql(w, `INSERT INTO suppressions (tenant_id, email, reason, permanent, created_at) VALUES ($1,'gone@reader.example','hard_bounce',true,$2)`, [w.shop.id, w.clock.now()]);
+      await pass(w, HOUR); await both();
+      assert.equal(subjects(w, 'p@reader.example').length, 2); assert.equal(subjects(w, 'gone@reader.example').length, 1);
+    });
+  });
+
+  it('twelve months are counted in days: the same date next year is a year, even an hour earlier', async () => {
+    await inWorld('flowsameday', async (w) => {
+      const p = await person(w, 'p@reader.example'); const g = await newGroup(w, 'חברים');
+      const a = await make(w, { kind: 'joined_group', groupId: g }); await add(w, a, message('סדרה-א', 0)); await one(again(w, a.id, 12)); await start(w, a.id);
+      await join(w, g, p); await tick(w); await tick(w);
+      await until(w, '2027-11-09T08:00:00.000Z'); await unjoin(w, g, p); await join(w, g, p); await tick(w); assert.equal(subjects(w, 'p@reader.example').length, 1);
+      await until(w, '2027-11-10T07:00:00.000Z'); await unjoin(w, g, p); await join(w, g, p); await tick(w); await tick(w); assert.equal(subjects(w, 'p@reader.example').length, 2);
+    });
+  });
+
+  it('refuses a number that is not one, and a choice on a date that has its own rhythm', async () => {
+    await inWorld('flowrepeatbad', async (w) => {
+      const a = await make(w); for (const bad of [0, 25, 1.5, '3', true]) assert.equal(errorOf(await again(w, a.id, bad)), 'automation_repeat_invalid', String(bad));
+      const d = await make(w, { kind: 'fixed_date', at: '2026-12-01T07:00:00.000Z' }, 'חג'); assert.equal(errorOf(await again(w, d.id, 3)), 'automation_repeat_invalid');
+      await one(again(w, a.id, 3)); assert.equal((await one(patch<{ automation: AutomationView }>(w, `/api/automations/${a.id}`, { trigger: { kind: 'fixed_date', at: '2026-12-01T07:00:00.000Z' } }))).automation.repeatMonths, null);
     });
   });
 });
@@ -344,7 +437,7 @@ describe('flows: what the owner approved', () => {
       const changes: (() => Promise<unknown>)[] = [
         () => patch(w, `${url}/steps/${check}`, { condition: { kind: 'file', fileId: null } }), () => patch(w, `${url}/steps/${check}`, { condition: { kind: 'group', groupId: smart } }),
         () => post(w, `/api/groups/${smart}/rule`, RULE(6)), () => patch(w, `${url}/steps/${m}`, { parentId: check, path: 'yes' }), () => patch(w, `${url}/steps/${m}`, { parentId: check, path: 'no' }),
-        () => patch(w, `${url}/steps/${act}`, { groupId: h }), () => patch(w, `${url}/steps/${tell}`, { note: 'ב' }), () => patch(w, url, { exits: [{ kind: 'group', groupId: h }] }), () => patch(w, url, { exits: [] }),
+        () => patch(w, `${url}/steps/${act}`, { groupId: h }), () => patch(w, `${url}/steps/${tell}`, { note: 'ב' }), () => patch(w, url, { exits: [{ kind: 'group', groupId: h }] }), () => patch(w, url, { exits: [] }), () => patch(w, url, { repeatMonths: 3 }),
         () => patch(w, `/api/broadcasts/${m}`, { subject: 'סדרה-אחר' }), () => patch(w, url, { trigger: { kind: 'any_file_requested' } }),
       ];
       for (const [i, change] of changes.entries()) {

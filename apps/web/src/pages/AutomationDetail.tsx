@@ -7,10 +7,10 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Button, EmptyState, ErrorState, Loading, Modal, TextField } from '../components/primitives.tsx';
 import { InfoStrip, ScreenHeader } from '../components/status.tsx';
 import {
-  TriggerPicker, autoMessage, triggerBody, triggerDraft, triggerProblem, triggerSentence, triggerWho, useStable, type TriggerDraft,
+  TriggerPicker, autoMessage, repeats, triggerBody, triggerDraft, triggerProblem, triggerSentence, triggerWho, useStable, type TriggerDraft,
 } from '../components/automation.tsx';
 import { EditDialog, saveAutomation, type FlowDialogProps } from '../components/editDialog.tsx';
-import { ExitsDialog, StepDialog, type Place } from '../components/flowEdit.tsx';
+import { ExitsDialog, RepeatDialog, StepDialog, type Place } from '../components/flowEdit.tsx';
 import { TrialDialog } from '../components/flowTrial.tsx';
 import { ExitList, FlowView, pathWord, stepTitle } from '../components/flowView.tsx';
 import { ActivateDialog, composerLink } from '../components/automationActivate.tsx';
@@ -23,7 +23,7 @@ import { formatDateTime } from '../lib/format.ts';
 import { useQuery, useToast } from '../lib/hooks.tsx';
 
 type Dialog =
-  | { kind: 'activate' } | { kind: 'rename' } | { kind: 'delete' } | { kind: 'trigger' } | { kind: 'exits' } | { kind: 'trial' }
+  | { kind: 'activate' } | { kind: 'rename' } | { kind: 'delete' } | { kind: 'trigger' } | { kind: 'exits' } | { kind: 'repeat' } | { kind: 'trial' }
   | { kind: 'step'; step: AutomationStep | null; place: Place } | { kind: 'remove'; step: AutomationStep } | null;
 
 export function AutomationDetailScreen() {
@@ -119,6 +119,17 @@ export function AutomationDetailScreen() {
         {active ? null : <Button variant="quiet" aria-label={`${hf.exits.change}: ${hf.exits.title}`} onClick={() => show({ kind: 'exits' })}>{hf.exits.change}</Button>}
       </section>
 
+      {repeats(a) ? (
+        <section className="card trigger-card" aria-labelledby="repeat-h">
+          <div>
+            <h2 id="repeat-h" className="trigger-card__title">{hf.repeat.title}</h2>
+            <p>{hf.repeat.is(a.repeatMonths, a.trigger.kind)}</p>
+            {a.trigger.byDate && a.repeatMonths === null ? <InfoStrip tone="warn"><p>{hf.repeat.dateOnce}</p></InfoStrip> : null}
+          </div>
+          {active ? null : <Button variant="quiet" aria-label={`${hf.exits.change}: ${hf.repeat.title}`} onClick={() => show({ kind: 'repeat' })}>{hf.exits.change}</Button>}
+        </section>
+      ) : null}
+
       <section className="section" aria-labelledby="steps-h">
         <h2 id="steps-h" className="section__title">{hf.flow.title}</h2>
         <p className="section__description">{active ? hf.flow.locked : hf.flow.help}</p>
@@ -183,6 +194,7 @@ export function AutomationDetailScreen() {
       <StepDialog a={a} open={dialog?.kind === 'step'} step={dialog?.kind === 'step' ? dialog.step : null} place={dialog?.kind === 'step' ? dialog.place : null} onClose={close}
         onSaved={(n) => { if (n.steps.length > steps.length) toast(hf.step.added); apply(n); setDialog(null); }} />
       <ExitsDialog a={a} open={dialog?.kind === 'exits'} onClose={close} onSaved={(n) => { apply(n); setDialog(null); }} />
+      <RepeatDialog a={a} open={dialog?.kind === 'repeat'} onClose={close} onSaved={(n) => { apply(n); setDialog(null); }} />
       <TrialDialog a={a} open={dialog?.kind === 'trial'} onClose={close} />
 
       <Modal

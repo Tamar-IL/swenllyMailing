@@ -30,6 +30,7 @@ export const trigger = {
   zone: 'לפי שעון ישראל.',
   dateNeeded: 'בחרו תאריך ושעה שעוד לא עברו.',
   fieldLabel: 'איזה תאריך',
+  noFields: 'רוצים לברך ביום הולדת או ביום נישואין? צריך קודם שדה תאריך אצל הנרשמים.', goFields: 'לשדות שלי',
   sentenceAnyFile: 'כשנרשם פעיל מבקש קובץ כלשהו',
   sentenceDate: (when: string | null): string => (when === null ? 'בתאריך שקבעתם' : `ב${when}, לכל מי שברשימה`),
   sentenceYearly: (field: string | null): string => `כל שנה, ביום של ${q(field)}`,
@@ -136,6 +137,27 @@ export const exits = {
   none: 'אין סיבות נוספות. הסדרה נעצרת רק למי שהוסר מהרשימה.',
 } as const;
 
+const MONTHS = { one: 'חודש', two: 'חודשיים', many: '{n} חודשים' };
+const every = (n: number): string => (n === 6 ? 'חצי שנה' : n === 12 ? 'שנה' : n === 24 ? 'שנתיים' : plural(n, MONTHS));
+/** What "comes back" means depends on where the automation starts. */
+const BACK: Record<string, string> = {
+  subscribed: 'ירד מהרשימה והצטרף שוב', joined_group: 'יצא מהקבוצה ונכנס אליה שוב', file_requested: 'ביקש את הקובץ שוב', any_file_requested: 'ביקש שוב קובץ',
+};
+export const repeat = {
+  title: 'ומי שחוזר?',
+  is: (months: number | null, trigger: string): string => (months === null ? 'כל אדם עובר את הסדרה פעם אחת בלבד.'
+    : `מי ש${BACK[trigger] ?? 'חזר'} עובר את הסדרה שוב, לכל היותר פעם ב${/^\d/.test(every(months)) ? '־' : ''}${every(months)}.`),
+  /** The trap: a group by date, and an automation that runs once. */
+  dateOnce: 'הקבוצה הזו מתמלאת לפי תאריך, ואותם אנשים חוזרים אליה כל שנה. כרגע כל אחד יקבל את הסדרה רק בפעם הראשונה. כדי לברך כל שנה, בחרו "שוב".',
+  legend: 'מה קורה כשמישהו חוזר',
+  once: 'פעם אחת לכל אדם', onceHelp: 'גם אם יחזור, לא יקבל את הסדרה שוב.',
+  again: 'שוב בכל פעם שחוזר', againHelp: (trigger: string): string => `כלומר, מי ש${BACK[trigger] ?? 'חזר'}.`,
+  monthsLabel: 'לכל היותר פעם ב־',
+  every,
+  countedFrom: 'סופרים מהיום שבו התחיל בפעם הקודמת. מי שחזר מוקדם מדי לא יקבל את הסדרה גם אחר כך, עד שיחזור שוב.',
+  dateNote: 'בקבוצה לפי תאריך מתאים לבחור חצי שנה: כך הברכה יוצאת כל שנה, גם כשהיום זז קצת.',
+} as const;
+
 export const trial = {
   open: 'הרצת ניסיון',
   title: 'הרצת ניסיון',
@@ -187,6 +209,7 @@ export const errors: Record<string, string> = {
   automation_field_not_found: 'שדה התאריך כבר לא קיים. בחרו אחר.',
   automation_exit_invalid: 'אחת הסיבות לעצירה לא מלאה.',
   automation_exit_is_start: 'אי אפשר לעצור בגלל הקבוצה שממנה הסדרה מתחילה.',
+  automation_repeat_invalid: 'בחרו כל כמה זמן אפשר לעבור את הסדרה שוב.',
   automation_exits_limit: 'אפשר עד 5 סיבות לעצירה.',
   automation_step_invalid: 'בחרו מה קורה בשלב הזה.',
   automation_flow_limit: 'אפשר עד 30 שלבים באוטומציה.',

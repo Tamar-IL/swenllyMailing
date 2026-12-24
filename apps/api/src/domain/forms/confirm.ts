@@ -7,7 +7,7 @@
  * The "כן" is about JOINING. What else was typed never reached the person's eyes (the mail does not show it, or a stranger
  * could put words in it), so it only fills what is still empty, and is marked as typed into a form.
  */
-import { chooseAgain } from '../preferences/service.ts';
+import { chooseAgain, leftOut, type ComingBack } from '../preferences/service.ts';
 import type { Tx } from '../../db/pool.ts';
 import type { Queue } from '../../jobs/queue.ts';
 import type { Verdict } from '../../ports/types.ts';
@@ -39,6 +39,7 @@ export type FormConfirmOutcome =
 type Row = {
   id: string; form_id: string; form_version: number; state: string; is_test: boolean; email: string; display_name: string | null;
   field_values: { fields: Record<string, string>; groups: string[] } | null; ip: string | null; submitted_at: Date; expires_at: Date; clarified_at: Date | null; mailed_at: Date | null; mailed_consent: string | null;
+  coming_back: ComingBack | null;
   content: FormContent; form_name: string; form_status: string;
 };
 
@@ -46,7 +47,7 @@ export async function handleFormConfirm(tx: Tx, queue: Queue, input: FormConfirm
   const { tenant, at } = input;
   const row = (await tx.query<Row>(
     `SELECT s.id, s.form_id, s.form_version, s.state::text AS state, s.is_test, s.email::text AS email, s.display_name, s.field_values, host(s.ip) AS ip,
-            s.submitted_at, s.expires_at, s.clarified_at, s.mailed_at, s.mailed_consent, v.content, f.name::text AS form_name, f.status::text AS form_status
+            s.submitted_at, s.expires_at, s.clarified_at, s.mailed_at, s.mailed_consent, s.coming_back, v.content, f.name::text AS form_name, f.status::text AS form_status
        FROM signup_form_submissions s
        JOIN signup_form_versions v ON v.tenant_id = s.tenant_id AND v.form_id = s.form_id AND v.version = s.form_version
        JOIN signup_forms f ON f.tenant_id = s.tenant_id AND f.id = s.form_id
@@ -95,6 +96,8 @@ export async function handleFormConfirm(tx: Tx, queue: Queue, input: FormConfirm
     await audit(tx, { tenantId: tenant.id, action: 'consent.recorded', decision: 'granted', actorType: 'system', actorEmail: row.email, subscriberId: person.id, subjectType: 'consent_record', subjectId: consentId, at });
   }
 
+  if (row.coming_back && row.form_status !== 'deleted') await chooseAgain(tx, { tenant, subscriberId: person!.id, offer: row.coming_back,
+    fromAddress: input.fromAddress.trim(), dmarc: input.dmarc, inboundMessageId: input.inboundMessageId, words: input.rawText, at });
   const waiting = await applyDetails(tx, tenant.id, row, person!.id, at);
   await tx.query(
     `UPDATE signup_form_submissions SET state = 'confirmed', decided_at = $3, subscriber_id = $4, waiting_groups = $5::uuid[], display_name = NULL, field_values = NULL, ip = NULL
@@ -102,9 +105,6 @@ export async function handleFormConfirm(tx: Tx, queue: Queue, input: FormConfirm
   if (waiting.length > 0) await queue.enqueue(tx, { kind: 'join_form_groups', tenantId: tenant.id, payload: { submissionId: row.id }, delayMs: WAIT_MS });
   // Hashes only, in a job: the counters belong to the platform, not to this account.
   if (joining && !row.is_test) await queue.enqueue(tx, { kind: 'credit_form_yes', tenantId: tenant.id, payload: yesFrom(row.email, row.ip), idempotencyKey: `form-yes:${row.id}` });
-  const ticked = row.field_values?.groups ?? [];
-  if (ticked.length > 0 && row.form_status !== 'deleted') await chooseAgain(tx, { tenant, subscriberId: person!.id, groupIds: ticked,
-    fromAddress: input.fromAddress.trim(), dmarc: input.dmarc, inboundMessageId: input.inboundMessageId, words: input.rawText, at });
   if (joining) await sendWelcome(tx, queue, tenant, person!, at);
   else await audit(tx, { ...from, action: 'signup_form.details_confirmed', decision: 'accepted', subscriberId: person!.id });
   return { kind: joining ? 'activated' : 'details_saved' };
@@ -135,7 +135,9 @@ async function applyDetails(tx: Tx, tenantId: string, row: Row, subscriberId: st
   const values = Object.entries(row.field_values?.fields ?? {}).filter(([id]) => defs.has(id));
   if (values.length > 0) await writeValues(tx, tenantId, values.map(([fieldId, value]) => ({ subscriberId, fieldId, kind: defs.get(fieldId)!, value })), at, { fromForm: true });
   if (row.form_status === 'deleted') return [];
-  return joinGroups(tx, tenantId, subscriberId, [...row.content.groupIds, ...(row.field_values?.groups ?? [])], row.form_id, at);
+  // A topic they left, and that this "כן" did not bring back, is not rejoined by a form either.
+  const out = await leftOut(tx, tenantId, subscriberId);
+  return joinGroups(tx, tenantId, subscriberId, [...row.content.groupIds, ...(row.field_values?.groups ?? [])].filter((id) => !out.has(id)), row.form_id, at);
 }
 
 /**

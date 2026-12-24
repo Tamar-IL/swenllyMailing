@@ -6,6 +6,7 @@
  * new, because nothing about the address decides anything before the answer goes out. The job looks, and mails or drops. The person's own
  * verified reply (`confirm.ts`) is what joins them, whatever this account does with MAILED sign-ups (single opt-in included).
  */
+import { comingBack, leftOut } from '../preferences/service.ts';
 import type { Tx } from '../../db/pool.ts';
 import type { Queue } from '../../jobs/queue.ts';
 import { mintToken } from '../../lib/ids.ts';
@@ -115,10 +116,11 @@ async function whyNot(tx: Tx, tenant: TenantRow, s: { id: string; email: string;
 async function whatIsNew(tx: Tx, tenantId: string, row: { email: string; display_name: string | null; field_values: Typed | null; content: FormContent }): Promise<'topics' | 'details' | 'nothing' | null> {
   const p = (await tx.query<{ id: string }>(`SELECT id FROM subscribers WHERE tenant_id = $1 AND email = $2::citext AND status = 'ACTIVE'`, [tenantId, row.email])).rows[0];
   if (!p) return null;
+  const out = await leftOut(tx, tenantId, p.id);
   const topics = await tx.query(
     `SELECT 1 FROM groups g WHERE g.tenant_id = $1 AND g.id = ANY($2::uuid[]) AND g.archived_at IS NULL AND g.owner_saved_at IS NOT NULL AND g.rule IS NULL
         AND NOT EXISTS (SELECT 1 FROM group_members m WHERE m.tenant_id = g.tenant_id AND m.group_id = g.id AND m.subscriber_id = $3) LIMIT 1`,
-    [tenantId, [...row.content.groupIds, ...(row.field_values?.groups ?? [])], p.id]);
+    [tenantId, [...row.content.groupIds, ...(row.field_values?.groups ?? [])].filter((id) => !out.has(id)), p.id]);
   if (topics.rows.length > 0) return 'topics';
   return row.display_name !== null || Object.keys(row.field_values?.fields ?? {}).length > 0 ? 'details' : 'nothing';
 }
@@ -150,10 +152,14 @@ export async function processSignup(
   // On the list already: told so, instead of being asked to join. Under the same limits, because the row is the same row. The
   // owner trying their own form still gets what a new reader gets.
   const known = row.is_test ? null : await whatIsNew(tx, tenant.id, row);
-  await tx.query(`UPDATE signup_form_submissions SET state = 'mailed', mailed_at = $3, mailed_consent = $4, already_member = $5 WHERE tenant_id = $1 AND id = $2`, [tenant.id, row.id, at, consentText, known !== null]);
+  // Left-out topics among what was ticked are named in the mail, and only what is named can come back.
+  const member = known === null ? null : (await tx.query<{ id: string }>(`SELECT id FROM subscribers WHERE tenant_id = $1 AND email = $2::citext`, [tenant.id, row.email])).rows[0]!;
+  const offer = member ? await comingBack(tx, tenant, member.id, row.field_values?.groups ?? []) : null;
+  await tx.query(`UPDATE signup_form_submissions SET state = 'mailed', mailed_at = $3, mailed_consent = $4, already_member = $5, coming_back = $6::jsonb WHERE tenant_id = $1 AND id = $2`,
+    [tenant.id, row.id, at, consentText, known !== null, offer ? JSON.stringify(offer) : null]);
   if (known) await enqueueMail(tx, queue, {
     templateId: 'form_already_member', to: row.email, tenantId: tenant.id, replyTo: { kind: 'confirm', token: row.confirm_token },
-    at: row.submitted_at.toISOString(), params: { reason: known },
+    at: row.submitted_at.toISOString(), params: { reason: known, ...(offer ? { comingBack: offer.topics.map((t) => t.name) } : {}) },
   }, { idempotencyKey: `form-confirm:${row.id}` });
   else await enqueueMail(tx, queue, {
     templateId: 'form_confirmation', to: row.email, tenantId: tenant.id, replyTo: { kind: 'confirm', token: row.confirm_token },

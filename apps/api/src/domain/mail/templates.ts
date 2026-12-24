@@ -22,7 +22,7 @@
  */
 import { RLM, formatIsraeliDateTime } from '../../lib/hebrew.ts';
 import type { DigestContent } from '../digest/compose.ts';
-import { confirmMail, helpMail, menuMail, type PreferenceMail } from '../../i18n/preferences.he.ts';
+import { comingBackLines, confirmMail, helpMail, menuMail, type PreferenceMail } from '../../i18n/preferences.he.ts';
 
 export type TemplateId =
   | 'subscribe_confirmation'
@@ -83,6 +83,8 @@ export type TemplateParams = {
   lang?: 'he' | 'en';
   /** form_confirmation: the published consent sentence, as `mailedConsent` cleaned it. */
   consentText?: string;
+  /** form_already_member: names of left-out topics that a "כן" brings back. */
+  comingBack?: string[];
   preferences?: PreferenceMail;
 };
 
@@ -147,9 +149,11 @@ function formConfirmation(p: TemplateParams): RenderedMail {
 function formAlreadyMember(p: TemplateParams): RenderedMail {
   const { date, time } = formatIsraeliDateTime(p.at);
   // `reason`: what a "כן" would still add. What was typed or ticked is not repeated: a stranger may have done it.
-  const more = p.reason === 'topics' || p.reason === 'details'
-    ? [p.reason === 'topics' ? 'בטופס נבחרו גם נושאים שעוד לא קיבלתם. כדי להוסיף אותם,' : 'בטופס מולאו גם פרטים נוספים. כדי שנוסיף מה שעוד חסר,',
-      'השיבו להודעה הזו במילה:', '', 'כן', ''] : [];
+  const back = p.comingBack ?? [];
+  const ask = back.length > 0 ? [...comingBackLines(back).flatMap((l) => wrap72(l)), 'כדי לאשר,']
+    : p.reason === 'topics' ? ['בטופס נבחרו גם נושאים שעוד לא קיבלתם. כדי להוסיף אותם,']
+    : p.reason === 'details' ? ['בטופס מולאו גם פרטים נוספים. כדי שנוסיף מה שעוד חסר,'] : [];
+  const more = ask.length > 0 ? [...ask, 'השיבו להודעה הזו במילה:', '', 'כן', ''] : [];
   return render(`אתם כבר ברשימת התפוצה של ${p.ownerName}`, [
     'שלום,',
     '',

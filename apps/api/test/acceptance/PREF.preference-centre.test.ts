@@ -241,32 +241,14 @@ describe('the preference centre by mail', { skip: !clusterIsUp() }, () => {
     assert.equal(await changes(id), 7, 'more mail waits for tomorrow');
   });
 
-  it('a topic ticked on a later sign-up form, and confirmed, comes back; the break and general updates do not move', async () => {
-    const who = 'form@reader.example';
-    const id = await person(who);
-    const replyTo = await ask(who);
-    await say(who, replyTo, '2');
-    await say(who, replyTo, 'הפסקה');
-    const { chooseAgain } = await import('../../src/domain/preferences/service.ts');
-    const answer = () => t.db.withTenant(shop.id, async (tx) => (await tx.query<{ picked: string[]; general: boolean; paused: boolean }>(
-      `SELECT picked::text[] AS picked, general, paused_until IS NOT NULL AS paused FROM preference_changes WHERE subscriber_id = $1 ORDER BY seq DESC LIMIT 1`, [id])).rows[0]!);
-    const tenant = await tenantRow(t.db, shop.id);
-    await t.db.withTenant(shop.id, (tx) => chooseAgain(tx, { tenant, subscriberId: id, groupIds: [torah, plain], fromAddress: who, dmarc: 'pass', inboundMessageId: null, words: 'כן', at: clock.now() }));
-    const after = await answer();
-    assert.deepEqual([after.picked.sort(), after.general, after.paused], [[torah, sales].sort(), false, true]);
-  });
-
-  it('the same through the real public form: the reader ticks the topic and replies כן', async () => {
-    const who = 'webform@reader.example';
-    const id = await person(who);
-    const replyTo = await ask(who);
-    await say(who, replyTo, '2');
-    const s = await signIn(t, shop, { email: 'forms@shop.example' });
-    const made = await api<{ form: { id: string; token: string; content: Record<string, unknown> } }>(t, s, 'POST', '/api/forms', { name: 'באתר', design: 'simple' });
+  /** A published form offering the given topics, and a submission of it with the first one ticked. */
+  let formSeq = 0;
+  async function submitForm(who: string, groupId: string, label: string) {
+    const s = await signIn(t, shop, { email: `forms${++formSeq}@shop.example` });
+    const made = await api<{ form: { id: string; content: Record<string, unknown> } }>(t, s, 'POST', '/api/forms', { name: `באתר ${formSeq}`, design: 'simple' });
     assert.equal(made.status, 200, JSON.stringify(made.body));
-    const content = { ...made.body.form.content, groupIds: [], choice: { label: 'מה מעניין אתכם', options: [{ groupId: torah, label: 'תורה' }] } };
+    const content = { ...made.body.form.content, groupIds: [], choice: { label: 'מה מעניין אתכם', options: [{ groupId, label }] } };
     const saved = await api<{ rev: number }>(t, s, 'POST', `/api/forms/${made.body.form.id}/draft`, { content, rev: 1 });
-    assert.equal(saved.status, 200, JSON.stringify(saved.body));
     const live = await api<{ form: { token: string } }>(t, s, 'POST', `/api/forms/${made.body.form.id}/publish`, { rev: saved.body.rev });
     assert.equal(live.status, 200, JSON.stringify(live.body));
     const url = `/f/${live.body.form.token}`;
@@ -275,13 +257,75 @@ describe('the preference centre by mail', { skip: !clusterIsUp() }, () => {
     const tick = /<input[^>]*type="checkbox"[^>]*value="([^"]*)"[^>]*>/.exec(html.slice(html.indexOf('מה מעניין אתכם')))!;
     const field = /name="([^"]*)"/.exec(tick[0])![1]!;
     await clock.advance(5000);
-    await t.app.http.inject({ method: 'POST', url, headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: new URLSearchParams({ email: who, s: stamp, [field]: tick[1]! }).toString() });
+    const page = await t.app.http.inject({ method: 'POST', url, headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: new URLSearchParams({ email: who, s: stamp, [field]: tick[1]! }).toString() });
     await t.app.worker.drain();
-    const token = /\+confirm-([a-z2-7]{26})@/.exec(JSON.stringify(last(who)))![1]!;
-    await say(who, shop.address(`+confirm-${token}`), 'כן');
-    const picked = await t.db.withTenant(shop.id, async (tx) => (await tx.query<{ picked: string[] }>(`SELECT picked::text[] AS picked FROM preference_changes WHERE subscriber_id = $1 ORDER BY seq DESC LIMIT 1`, [id])).rows[0]!.picked);
-    assert.deepEqual(picked.sort(), [torah, sales].sort());
+    return { mail: last(who), page: `${page.statusCode} ${String(page.headers['location'] ?? '').replace(live.body.form.token, '')}` };
+  }
+  const yes = (who: string, mail: { textBody: string; subject: string }) => say(who, shop.address(`+confirm-${/\+confirm-([a-z2-7]{26})@/.exec(JSON.stringify(mail))![1]!}`), 'כן');
+  const picked = (id: string) => t.db.withTenant(shop.id, async (tx) => (await tx.query<{ picked: string[] }>(`SELECT picked::text[] AS picked FROM preference_changes WHERE subscriber_id = $1 ORDER BY seq DESC LIMIT 1`, [id])).rows[0]!.picked.sort());
+  /** On the list, having left "torah" out. */
+  async function leftTorah(who: string) {
+    const id = await person(who);
+    const replyTo = await ask(who);
+    await say(who, replyTo, '2');
+    return { id, replyTo };
+  }
+
+  it('the same through the real public form: the mail names the topic they had left, and כן brings back that one', async () => {
+    const who = 'webform@reader.example';
+    const { id, replyTo } = await leftTorah(who);
+    await say(who, replyTo, 'הפסקה');
+    const { mail, page } = await submitForm(who, torah, 'תורה');
+    assert.match(mail.textBody, /בעבר בחרתם לא לקבל[\s\S]*שיעורי תורה[\s\S]*אם תשיבו "כן", תחזרו לקבל/);
+    const stranger = await submitForm('nobody-knows@reader.example', torah, 'תורה');
+    assert.equal(page, stranger.page, 'the public page does not say who is known');
+    assert.doesNotMatch(stranger.mail.textBody, /בעבר בחרתם/);
+    assert.deepEqual(await picked(id), [sales], 'nothing without a yes');
+    assert.ok(!(await groupsOf(id)).includes(torah));
+    await yes(who, mail);
+    assert.deepEqual(await picked(id), [torah, sales].sort());
     assert.ok((await groupsOf(id)).includes(torah));
+  });
+
+  it('a yes covers only what its mail named: not a topic left after it was written', async () => {
+    const who = 'stranger-tick@reader.example';
+    const id = await person(who);
+    const replyTo = await ask(who);
+    const { mail } = await submitForm(who, torah, 'תורה');
+    assert.doesNotMatch(mail.textBody, /בעבר בחרתם/);
+    await say(who, replyTo, '2');
+    await yes(who, mail);
+    assert.deepEqual(await picked(id), [sales]);
+    assert.ok(!(await groupsOf(id)).includes(torah));
+    const m = await schedule(torah); await run();
+    assert.ok(!(await got(m)).includes(who));
+  });
+
+  it('a topic renamed, removed, or answered again by the reader since the mail does not come back', async () => {
+    const renamed = 'renamed@reader.example', removed = 'removed@reader.example', again = 'again@reader.example';
+    const [a, b, c] = [await leftTorah(renamed), await leftTorah(removed), await leftTorah(again)];
+    const [ma, mb, mc] = [(await submitForm(renamed, torah, 'תורה')).mail, (await submitForm(removed, torah, 'תורה')).mail, (await submitForm(again, torah, 'תורה')).mail];
+    await config({ topics: [{ groupId: torah, name: 'שיעורים חדשים', about: '' }, { groupId: sales, name: 'מבצעים', about: '' }] });
+    await yes(renamed, ma);
+    await config({ topics: [{ groupId: sales, name: 'מבצעים', about: '' }] });
+    await yes(removed, mb);
+    await config();
+    await say(again, c.replyTo, '2');
+    await yes(again, mc);
+    for (const x of [a, b, c]) { assert.deepEqual(await picked(x.id), [sales]); assert.ok(!(await groupsOf(x.id)).includes(torah)); }
+  });
+
+  it('several requests pending: each yes brings only what that mail named', async () => {
+    const who = 'two-forms@reader.example';
+    const id = await person(who);
+    const replyTo = await ask(who);
+    await say(who, replyTo, 'כלום');
+    const first = (await submitForm(who, torah, 'תורה')).mail;
+    const second = (await submitForm(who, sales, 'מבצעים')).mail;
+    await yes(who, first);
+    assert.deepEqual(await picked(id), [torah]);
+    await yes(who, second);
+    assert.deepEqual(await picked(id), [torah, sales].sort());
   });
 
   it('a mailing to a topic reaches who picked it; to everyone, who kept general; the number held back is shown', async () => {

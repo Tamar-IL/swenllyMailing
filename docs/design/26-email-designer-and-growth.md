@@ -35,7 +35,9 @@ The preview answers carry their own CSP (sandbox, no script, no network, framed 
 
 ## 2. Sending
 
-- `POST /api/broadcasts/:id/schedule` accepts `at` (ISO, not past, up to a year). The cancel window still applies on top.
+- `POST /api/broadcasts/:id/schedule` accepts `at` (ISO, not past, up to a year). A chosen time is kept to the minute; the cancel window is only a minimum, counted from the click.
+- A message scheduled ahead is counted against the plan again when it leaves (migration 0354). If the plan no longer covers it, it pauses with
+  `plan_limit` and the owner is told. It can be reviewed and scheduled again.
 - `subjectB`: half the recipients get each subject. The report has `variants`. We report facts per half and do not pick a winner.
 - Shabbat and festivals: broadcasts and automations wait (`BROADCAST_REST_PAUSE`, `lib/restTimes.ts`). `review.restUntil` and
   `heldUntil` say until when. It is a scheduling window, wider than any published time, and never worded as a ruling.
@@ -47,7 +49,8 @@ The preview answers carry their own CSP (sandbox, no script, no network, framed 
 `POST /api/group-rules/preview {rule}` returns `{matching}`; `POST /api/groups/:id/rule {rule|null}`; `POST /api/groups/:id/refresh`.
 Up to 5 conditions, match all or any. Members are ordinary rows refreshed when the owner opens the group or the send
 review, and frozen while a scheduled send points at the group, so what is reviewed is what is mailed (decision O6 holds).
-Errors: `rule_invalid`, `rule_group_is_smart`, `group_has_members` (a hand-picked list is never replaced), `group_used_in_rule`, `group_is_smart`.
+Errors: `rule_invalid`, `rule_group_is_smart`, `group_has_members` (a hand-picked list is never replaced), `group_used_in_rule`, `group_is_smart`,
+`group_triggers_automation` (once an automation that greets the group has been turned on, a new rule would mail people who were there all along).
 
 ## 4. Automations
 
@@ -57,7 +60,8 @@ Errors: `rule_invalid`, `rule_group_is_smart`, `group_has_members` (a hand-picke
 A step is a broadcast row, edited through the ordinary `/api/broadcasts/:id` routes, and sent through the same gates.
 Triggers: subscribed, joined a group, asked for a file. `delayMinutes` counts from the trigger, not from the previous step.
 Only events after activation count: turning it on never mails the existing list. A step more than 7 days late is dropped.
-Everything is edited while OFF (`409 automation_active`). Steps or automations that reached people cannot be deleted.
+Turning it off stops a batch before the next person. Whoever was waiting more than 7 days when it is turned on again is skipped.
+Activation answers `trigger_busy` while a scheduled send holds its smart group still. Everything is edited while OFF (`409 automation_active`). Steps or automations that reached people cannot be deleted.
 Once activated, the trigger is fixed (`409 automation_trigger_fixed`).
 
 ## 5. Reports and export
@@ -65,3 +69,24 @@ Once activated, the trigger is fixed (`409 automation_trigger_fixed`).
 `GET /api/reports`: 12 months of joined / left / bounced, the last 20 broadcasts and automation steps. There are no open or
 click numbers and there never will be: filtered mail blocks the pixel. `fileRequests` (asked for a file within 7 days) is
 the honest interest signal. `GET /api/subscribers/export.csv` is owner only, formula-safe and logged.
+
+## 6. The assistant and designs
+
+`design_draft` (new or rewrite) and `list_drafts`; `get_draft` / `get_template` return `design`. The model sees and writes blocks from one
+table (`tools/designBlocks.ts`); `parseDesign` is the control. Rules, each with a regression test in `test/integration/RT-designer.test.ts`:
+
+- Placeholders must stay visible to the reader, and nothing may be glued to one: `⟦כתובת 1⟧.evil.example` is another address.
+- The message is also checked as it is read, block after block, so a phone number cannot be split over two blocks.
+- A design it cannot hold whole (a block for some readers, too long, a split contact) or a plain draft with a file is not shown at all.
+- It cannot add or drop a file block, choose who sees a block, or write an unsubscribe line, a label or a sender identity.
+- Automation steps are not its drafts, in the tools and in the database policy.
+
+## 7. Lint added here
+
+L-13 name field with no fallback; L-14 nothing for everyone, or a missing group; L-15 sample words of a starter left in. Merge fields are linted
+both as typed and as a reader with no name gets them. L-04 accepts a button only in our own renderer's output, with its whole address printed.
+
+## 8. Rolling it out
+
+Stop the worker, migrate (0351 to 0354), then start the new web and worker. An old worker running against new rows would mail `{שם}` as typed
+and show every reader the blocks meant for one group. 0351 checks the whole `broadcast_recipients` table once, under a lock.

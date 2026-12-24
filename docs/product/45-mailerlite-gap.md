@@ -10,7 +10,7 @@ from what its own pages lead with and what reviewers talk about. It is not a mea
 
 | # | Feature | Before | Now | For our customer |
 |---|---|---|---|---|
-| 1 | Block email editor | missing (plain text) | built: 13 block types, colours, fonts, live preview | Ahead on Hebrew, on filter safety and on the text copy every reader can open. Behind on pictures (see below) |
+| 1 | Block email editor | missing (plain text) | built: 14 block types, colours, fonts, live preview | Ahead on Hebrew, on filter safety and on the text copy every reader can open. Behind on pictures (see below) |
 | 2 | Template gallery | own text templates | built: ready designs in Hebrew, plus saving your own | Behind on quantity, ahead on fit |
 | 3 | AI writing | existed | now also designs the message | Ahead: it never sees contact details and it cannot send |
 | 4 | AI subject lines | missing | built: the assistant suggests, the owner picks | Even |

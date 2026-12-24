@@ -441,3 +441,8 @@ Migration 0327 `broadcasts.paused_reason`: the send job records `audience_change
 
 ## 2026-12-13 — FT-2 Phase 2 gates (QA 73, review 74, critic 75): backend fixes
 Migration 0328 (reason on every pause, resumable allow-list, `audience_group_gone`, `test_sends.dispatched_at`). Audience checks only before materialisation (F-1); check and materialise in one tx with the group locked FOR SHARE; schedule locks the group before the digest check; pause releases the reservation and mails the owner (`broadcast_paused_notice`); deleted-group drafts must re-choose; no-op PATCH keeps lint; test send never resends after a failed write; opt-out lint widened (verbs, English, niqqud); idempotent unlock; `GroupView.draftsTargeting`. QA73 repro tests pass; 12 mutants broken, all caught.
+
+## 2026-12-24 — Email designer, growth features, MailerLite comparison
+Designed messages (blocks, 12 starters, 8 palettes), `design_draft`, automations, smart groups, A/B subjects, scheduling with the rest-time hold, duplicate / resend, reports, export, sign-up kit; migrations 0351-0354. Spec: `docs/design/26`, comparison and backlog: `docs/product/45`.
+Gates: code review, AppSec and the AI red team each found blocking defects; all fixed with tests seen failing first (`RT-designer`, `designAttacks`, "review round" in `growth-features`).
+Not done: images (L-01, founder's decision), a live model eval of the new design cases (`--design`), a check in real mail clients.

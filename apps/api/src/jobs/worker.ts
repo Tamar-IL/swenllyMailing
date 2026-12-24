@@ -44,7 +44,7 @@ import type { Logger } from '../lib/logger.ts';
 import type { Clock } from '../lib/clock.ts';
 import { isProviderError, PermanentError, ProviderSuspendedError, RateLimitedError, TransientError } from '../lib/errors.ts';
 import { PacedShare } from '../domain/delivery/lanes.ts';
-import type { JobKind, JobRecord, Queue } from './queue.ts';
+import type { FairClaim, JobKind, JobRecord, Queue } from './queue.ts';
 import { raiseOperatorAlertStandalone } from '../domain/alerts/alerts.ts';
 
 const MAIL_KINDS: ReadonlySet<JobKind> = new Set<JobKind>(['send_mail', 'send_dashboard_mail', 'send_owner_test', 'send_operator_alert']);
@@ -139,6 +139,12 @@ export function createWorker(options: {
    * entirely — this is a deploy-time concern, not a correctness one.
    */
   livenessFilePath?: string;
+  /**
+   * The kind that talks to servers we do not run. It has a loop of its own, so a customer's slow address (up to eight seconds
+   * each) can never hold back a mailing or an unsubscribe, and a share per account, so it cannot hold back another customer's
+   * either. `size` is this worker's; `perTenant` and `perMinute` are over all workers. `drain()` runs both lanes in turn.
+   */
+  sideLane?: { size: number } & Omit<FairClaim, 'free'>;
 }): Worker {
   const { queue, handlers, logger, clock, workerId, batchSize, staleAfterMs } = options;
   const purgeIntervalMs = options.purgeIntervalMs ?? 0;
@@ -163,7 +169,9 @@ export function createWorker(options: {
         'worker.liveness_write_failed');
     }
   };
+  const lane = options.sideLane;
   let running = false;
+  let sideLoop: Promise<void> | null = null;
   let loop: Promise<void> | null = null;
   // The sweep is a cheap indexed UPDATE, but at `idleMs` = 250 an unthrottled one is four
   // pointless statements a second on an idle deployment. Quarter of the lease is soon enough:
@@ -349,13 +357,38 @@ export function createWorker(options: {
     await runAutomations();
     await runRescue();
     await scheduleCanaries();
-    const jobs = await queue.claim(batchSize, workerId);
+    const jobs = await (lane ? queue.claim(batchSize, workerId, [lane.kind]) : queue.claim(batchSize, workerId));
     // Sequential on purpose: at MVP volume the queue is not the bottleneck, and serial execution
     // makes a failing acceptance test reproduce in the order the log shows.
     for (const job of jobs) await runOne(job);
     lastTickAt = clock.epochMs();
     await touchLiveness();
     return jobs.length;
+  }
+
+  async function sideTick(): Promise<number> {
+    if (!lane) return 0;
+    const jobs = await queue.claimFairly({ ...lane, free: lane.size }, workerId);
+    await Promise.all(jobs.map(runOne));
+    return jobs.length;
+  }
+
+  /** A place is filled again the moment it is free: one slow address holds its own place and no other. */
+  async function runLane(l: NonNullable<typeof lane>): Promise<void> {
+    const inFlight = new Set<Promise<void>>();
+    while (running) {
+      let started = 0;
+      try {
+        const jobs = inFlight.size < l.size ? await queue.claimFairly({ ...l, free: l.size - inFlight.size }, workerId) : [];
+        started = jobs.length;
+        for (const job of jobs) {
+          const p: Promise<void> = runOne(job).catch((err) => { logger.error({ err: err instanceof Error ? err.message : String(err) }, 'worker.side_job_failed'); }).finally(() => { inFlight.delete(p); });
+          inFlight.add(p);
+        }
+      } catch (err) { logger.error({ err: err instanceof Error ? err.message : String(err) }, 'worker.side_tick_failed'); }
+      if (started === 0) await Promise.race([clock.sleep(options.idleMs), ...inFlight]);
+    }
+    await Promise.all(inFlight);
   }
 
   return {
@@ -365,7 +398,7 @@ export function createWorker(options: {
     async drain(maxPasses = 100) {
       let total = 0;
       for (let pass = 0; pass < maxPasses; pass++) {
-        const n = await tick();
+        const n = await tick() + await sideTick();
         if (n === 0) return total;
         total += n;
       }
@@ -375,6 +408,7 @@ export function createWorker(options: {
     start() {
       if (running) return;
       running = true;
+      if (lane) sideLoop = runLane(lane);
       loop = (async () => {
         while (running) {
           try {
@@ -402,6 +436,8 @@ export function createWorker(options: {
     async stop() {
       running = false;
       await loop?.catch(() => {});
+      await sideLoop?.catch(() => {});
+      sideLoop = null;
       loop = null;
     },
   };

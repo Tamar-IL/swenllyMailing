@@ -76,18 +76,20 @@ export async function sampleLookup(tx: Tx, tenantId: string, known: boolean): Pr
 /** Write canonical values for many people at once. The caller has parsed them; `null` clears. */
 export async function writeValues(
   tx: Tx, tenantId: string, rows: readonly { subscriberId: string; fieldId: string; kind: FieldKind; value: string | null }[], at: Date,
+  /** From a public form: only what is still empty is filled, and it is marked as such. */
+  opts: { fromForm?: boolean } = {},
 ): Promise<void> {
   const gone = rows.filter((r) => r.value === null), set = rows.filter((r) => r.value !== null);
   if (gone.length > 0) await tx.query(
     `DELETE FROM subscriber_field_values v USING unnest($2::uuid[], $3::uuid[]) AS x(s, f)
       WHERE v.tenant_id = $1 AND v.subscriber_id = x.s AND v.field_id = x.f`, [tenantId, gone.map((r) => r.subscriberId), gone.map((r) => r.fieldId)]);
   if (set.length > 0) await tx.query(
-    `INSERT INTO subscriber_field_values (tenant_id, subscriber_id, field_id, value_text, value_num, value_date, updated_at)
-     SELECT $1, x.s, x.f, CASE WHEN x.k = 'text' THEN x.v END, CASE WHEN x.k = 'number' THEN x.v::numeric END, CASE WHEN x.k = 'date' THEN x.v::date END, $6
+    `INSERT INTO subscriber_field_values (tenant_id, subscriber_id, field_id, value_text, value_num, value_date, updated_at, from_form)
+     SELECT $1, x.s, x.f, CASE WHEN x.k = 'text' THEN x.v END, CASE WHEN x.k = 'number' THEN x.v::numeric END, CASE WHEN x.k = 'date' THEN x.v::date END, $6, $7
        FROM unnest($2::uuid[], $3::uuid[], $4::text[], $5::text[]) AS x(s, f, k, v)
-     ON CONFLICT (tenant_id, subscriber_id, field_id) DO UPDATE
-        SET value_text = EXCLUDED.value_text, value_num = EXCLUDED.value_num, value_date = EXCLUDED.value_date, updated_at = EXCLUDED.updated_at`,
-    [tenantId, set.map((r) => r.subscriberId), set.map((r) => r.fieldId), set.map((r) => r.kind), set.map((r) => r.value), at]);
+     ON CONFLICT (tenant_id, subscriber_id, field_id) ${opts.fromForm ? 'DO NOTHING' : `DO UPDATE
+        SET value_text = EXCLUDED.value_text, value_num = EXCLUDED.value_num, value_date = EXCLUDED.value_date, updated_at = EXCLUDED.updated_at`}`,
+    [tenantId, set.map((r) => r.subscriberId), set.map((r) => r.fieldId), set.map((r) => r.kind), set.map((r) => r.value), at, opts.fromForm ?? false]);
 }
 
 // ---- definitions ---------------------------------------------------------------------------------

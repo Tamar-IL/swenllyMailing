@@ -27,6 +27,7 @@ function fakeQueue(): Queue {
     enqueue: async () => null,
     enqueueStandalone: async () => null,
     claim: async (): Promise<JobRecord[]> => [],
+    claimFairly: async (): Promise<JobRecord[]> => [],
     complete: async () => true,
     fail: async () => true,
     defer: async () => 'deferred' as const,

@@ -56,7 +56,7 @@ export function sendDashboardMailHandler(deps: {
     const rendered = renderDashboardMail(payload.templateId, {
       code: payload.code ?? '', at, tenantName: payload.tenantName ?? null,
       broadcastSubject: payload.broadcastSubject, sentCount: payload.sentCount, reason: payload.reason,
-      automationName: payload.automationName, note: payload.note, peopleCount: payload.peopleCount, people: payload.people,
+      automationName: payload.automationName, note: payload.note, peopleCount: payload.peopleCount, people: payload.people, webhookHost: payload.webhookHost, formName: payload.formName,
     });
 
     const problems = assertDashboardMailRules(rendered);

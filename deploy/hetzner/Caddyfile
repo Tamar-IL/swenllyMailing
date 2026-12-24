@@ -39,13 +39,16 @@
 	}
 
 	# The webhook URLs carry a secret path segment (/hooks/inbound/<secret>, /hooks/delivery/
-	# <secret>): the access log must never contain it. Cookie/Authorization headers are redacted
-	# by Caddy's logger by default; the URI is not, hence this filter.
+	# <secret>): the access log must never contain it. Neither may it hold what follows a `?`: searches
+	# (/api/v1/subscribers?search=ruth@example.com, /api/subscribers?q=...) name our customers' readers.
+	# Cookie/Authorization headers are redacted by Caddy's logger by default; the URI is not, hence this
+	# filter. One expression for both, because a log field takes one filter; Go reads `$2[` as group 2.
+	# apps/api/test/unit/access-log.test.ts runs it over addresses.
 	log {
 		output stdout
 		format filter {
 			wrap json
-			request>uri regexp ^/hooks/[^/?]+/[^/?]+ /hooks/REDACTED
+			request>uri regexp `^(/hooks/)[^/?]+/[^/?]+|(\?).*$` `$1$2[REDACTED]`
 		}
 	}
 

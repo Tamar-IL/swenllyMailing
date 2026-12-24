@@ -3,11 +3,13 @@ DELETE /api/automations/:id
 DELETE /api/automations/:id/steps/:stepId
 DELETE /api/broadcasts/:id/send-lock
 DELETE /api/campaign-folders/:id
+DELETE /api/forms/:id
 DELETE /api/groups/:id
 DELETE /api/imports/:id
 DELETE /api/pictures/:id
 DELETE /api/subscriber-fields/:id
 DELETE /api/templates/:id
+DELETE /api/webhooks/:id
 PATCH /api/automations/:id
 PATCH /api/automations/:id/steps/:stepId
 PATCH /api/brand
@@ -15,6 +17,7 @@ PATCH /api/broadcasts/:id
 PATCH /api/campaign-folders/:id
 PATCH /api/campaigns/:id
 PATCH /api/files/:id
+PATCH /api/forms/:id
 PATCH /api/groups/:id
 PATCH /api/pictures/:id
 PATCH /api/settings
@@ -23,6 +26,10 @@ PATCH /api/setup/mode
 PATCH /api/subscriber-fields/:id
 PATCH /api/subscribers/:id
 PATCH /api/templates/:id
+PATCH /api/webhooks/:id
+POST /api/api-keys
+POST /api/api-keys/:id/revoke
+POST /api/api-keys/invites/resume
 POST /api/automations
 POST /api/automations/:id/activate
 POST /api/automations/:id/pause
@@ -40,6 +47,11 @@ POST /api/campaign-folders
 POST /api/campaigns/bulk
 POST /api/design/from-text
 POST /api/files
+POST /api/forms
+POST /api/forms/:id/draft
+POST /api/forms/:id/duplicate
+POST /api/forms/:id/publish
+POST /api/forms/:id/status
 POST /api/group-rules/preview
 POST /api/group-suggestions
 POST /api/groups
@@ -89,3 +101,8 @@ POST /api/templates/:id/save
 POST /api/templates/:id/use
 POST /api/test-sends
 POST /api/test-sends/:id/confirm
+POST /api/webhooks
+POST /api/webhooks/:id/pause
+POST /api/webhooks/:id/resume
+POST /api/webhooks/:id/secret
+POST /api/webhooks/:id/test

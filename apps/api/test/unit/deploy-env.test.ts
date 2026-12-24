@@ -189,7 +189,7 @@ describe('compose and Caddyfile references', () => {
 
   it('the access log redacts the secret webhook path segment', () => {
     const body = read(join(deployDir, 'Caddyfile'));
-    assert.match(body, /request>uri regexp \^\/hooks\//);
+    assert.match(body, /request>uri regexp `\^\(\/hooks\//);
   });
 
   it('web is never published and TRUST_PROXY=true is only used with Caddy as the sole ingress', () => {

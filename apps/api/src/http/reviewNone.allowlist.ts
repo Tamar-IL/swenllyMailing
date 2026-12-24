@@ -26,6 +26,7 @@ export const REVIEW_NONE_ALLOWLIST: readonly ReviewNoneEntry[] = [
   { method: 'POST', url: '/api/imports/:id/exclude', justification: 'edits a STAGED batch; the ready digest binds the result and nothing is imported' },
   { method: 'POST', url: '/api/imports/:id/encoding', justification: 'edits a STAGED batch; the ready digest binds the result and nothing is imported' },
   { method: 'POST', url: '/api/imports/:id/mapping', justification: 'edits a STAGED batch; the ready digest binds the result and nothing is imported' },
+  { method: 'POST', url: '/api/imports/:id/retry', justification: 'only a STALLED batch: runs again the step the owner already approved, on the same digest; nothing new is decided' },
   { method: 'POST', url: '/api/groups/:id/rule', justification: 'sets the rule of the owner\'s own group; the send review shows and binds the resulting list' },
   { method: 'POST', url: '/api/groups/:id/refresh', justification: 're-applies a rule already set; the send review binds the resulting list' },
   { method: 'POST', url: '/api/broadcasts/:id/duplicate', justification: 'creates a new DRAFT copy; nothing is sent' },

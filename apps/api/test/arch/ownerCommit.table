@@ -74,6 +74,7 @@ POST /api/imports/:id/exclude
 POST /api/imports/:id/groups
 POST /api/imports/:id/mapping
 POST /api/imports/:id/ready
+POST /api/imports/:id/retry
 POST /api/imports/:id/update-existing
 POST /api/imports/paste
 POST /api/inbound/approvals/:id/approve

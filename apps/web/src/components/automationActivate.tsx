@@ -21,7 +21,10 @@ export const composerLink = (broadcastId: string, automationId: string): string 
   `/broadcasts/new?draft=${broadcastId}&automation=${automationId}`;
 
 /** The lint message is "what · why · fix"; the reader gets the three as one sentence each. */
-const findingText = (f: LintFinding): string => f.message.split(' · ').join('. ');
+const findingText = (f: LintFinding): string => {
+  const own = he.lintWords(f);
+  return own ? [own.what, own.why, own.fix].filter(Boolean).join(' ') : f.message.split(' · ').join('. ');
+};
 
 function StepContent({ broadcastId }: { broadcastId: string }) {
   const [open, setOpen] = useState(false);

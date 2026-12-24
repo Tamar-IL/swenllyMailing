@@ -239,6 +239,8 @@ export type LintItem = {
  * not a misleading one.
  */
 export function findingToLintItem(finding: LintFinding): LintItem {
+  const own = he.lintWords(finding);
+  if (own) return { id: finding.rule, severity: finding.severity, ...own };
   const parts = finding.message.split(' · ');
   return {
     id: finding.rule,

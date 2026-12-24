@@ -208,6 +208,11 @@ export const feed: Record<string, string> = {
   'file.rejected': 'דחיתם את הבקשה של {who} לקבל את "{fileName}".',
 };
 
+/**
+ * The words of a filter-check finding, by rule. Hebrew uses the server's own sentence (null); the English file writes its own.
+ */
+export const lintWords = (_finding: { rule: string; detail?: Record<string, unknown> }): { what: string; why: string; fix: string } | null => null;
+
 export const feedUnknownSender = 'כתובת לא ידועה';
 
 /** What we sent, as the disclosure's own label. */

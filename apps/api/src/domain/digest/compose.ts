@@ -51,6 +51,8 @@
  */
 import { RLM } from '../../lib/hebrew.ts';
 import { wrap72 } from '../mail/templates.ts';
+import type { Lang } from '../../i18n/lang.ts';
+import { composeDigestEn } from './compose.en.ts';
 
 export type DigestBroadcastOutcome = {
   subject: string;
@@ -235,7 +237,8 @@ function driveRecipientsRefusedLine(n: number): string {
  */
 const RAN_NORMALLY_LINE = 'המערכת פעלה כרגיל לאורך כל היום.';
 
-export function composeDigest(input: DigestInput): DigestContent {
+export function composeDigest(input: DigestInput, lang: Lang = 'he'): DigestContent {
+  if (lang === 'en') return composeDigestEn(input);
   const lines: string[] = [];
   lines.push(`מה קרה ב-24 השעות האחרונות (עד ${input.windowEndDate} בשעה ${input.windowEndTime}):`, '');
 

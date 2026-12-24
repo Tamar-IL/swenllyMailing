@@ -17,8 +17,8 @@ import {
   LintBlockGlyph, LintWarnGlyph, StepCheck, StepRing,
 } from './icons.tsx';
 import { Button, Checkbox } from './primitives.tsx';
-import * as he from '../i18n/he.ts';
-import * as hs from '../i18n/heSending.ts';
+import { main as he } from '../i18n/index.ts';
+import { sending as hs } from '../i18n/index.ts';
 import {
   formatDateTime, formatDayHeader, formatNumber, formatRelative, formatSeconds, plural,
 } from '../lib/format.ts';
@@ -55,7 +55,7 @@ export function feedSentence(event: FeedEvent): ReactNode[] | null {
   const state = event.detail?.['mailState'];
   const template = (state === 'waiting' ? hs.waiting[event.type] : state === 'failed' ? hs.failed[event.type] : undefined) ?? he.feed[event.type];
   if (!template) return null;
-  const who = <Machine key="who" value={event.actorEmail} fallback="כתובת לא ידועה" />;
+  const who = <Machine key="who" value={event.actorEmail} fallback={he.feedUnknownSender} />;
   const parts = he.interpolate(template, {
     who,
     fileName: detailString(event, 'fileName') || detailString(event, 'file_name'),
@@ -243,6 +243,8 @@ export type LintItem = {
  * not a misleading one.
  */
 export function findingToLintItem(finding: LintFinding): LintItem {
+  const own = he.lintWords(finding);
+  if (own) return { id: finding.rule, severity: finding.severity, ...own };
   const parts = finding.message.split(' · ');
   return {
     id: finding.rule,

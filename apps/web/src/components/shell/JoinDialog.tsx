@@ -1,7 +1,7 @@
 /** A person who is already signed in adds a business, with a code that was mailed to their own address. */
 import { useState } from 'react';
 import { Button, Modal } from '../primitives.tsx';
-import * as ac from '../../i18n/heAccount.ts';
+import { account as ac } from '../../i18n/index.ts';
 import { api, ApiError } from '../../lib/api.ts';
 import { openBusiness } from '../../lib/business.ts';
 import { useMe } from '../../lib/hooks.tsx';

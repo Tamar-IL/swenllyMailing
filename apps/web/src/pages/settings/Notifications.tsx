@@ -3,7 +3,7 @@ import { Field } from '../../components/primitives.tsx';
 import { Section } from '../../components/status.tsx';
 import { useId } from 'react';
 import { IconLock } from '../../components/icons.tsx';
-import * as ac from '../../i18n/heAccount.ts';
+import { account as ac } from '../../i18n/index.ts';
 import { useSettingsForm, type SectionProps } from './useSettingsForm.tsx';
 
 const t = ac.notifications;

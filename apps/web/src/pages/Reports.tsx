@@ -18,9 +18,10 @@ import {
   bucketLabel, compare, compareCount, dayLabel, RANGES, rangeQuery, readRange, reportError, share, signed,
   type GroupRow, type MailingRow, type Numbers, type Range, type Report, type StepRow,
 } from '../lib/reports.ts';
-import * as he from '../i18n/he.ts';
-import * as t from '../i18n/heReports.ts';
-import { reasons as why } from '../i18n/heAccount.ts';
+import { main as he } from '../i18n/index.ts';
+import { reports as t } from '../i18n/index.ts';
+import { account } from '../i18n/index.ts';
+const why = account.reasons;
 
 const FIRST = 10, MORE = 25;
 /** Below this, a share says more about chance than about a mailing. The server ranks by the same number. */

@@ -1,9 +1,10 @@
 /** apps/web/src/lib/integrations.ts — Integrations without a screen: what the server answers, and its codes as words. */
 import { codeOf, fallbackMessage } from './ft2.ts';
-import * as t from '../i18n/heIntegrations.ts';
+import { integrations as t } from '../i18n/index.ts';
+import type { Scope } from '../i18n/heIntegrations.ts';
 
 export type KeyView = {
-  id: string; name: string; hint: string; scopes: t.Scope[]; state: 'active' | 'expired' | 'revoked' | 'owner_gone';
+  id: string; name: string; hint: string; scopes: Scope[]; state: 'active' | 'expired' | 'revoked' | 'owner_gone';
   createdAt: string; createdBy: string | null; expiresAt: string | null; lastUsedAt: string | null; revokedAt: string | null;
 };
 export type KeyList = { keys: KeyView[]; max: number; expiryDays: number[]; baseUrl: string; invites: InvitesView };

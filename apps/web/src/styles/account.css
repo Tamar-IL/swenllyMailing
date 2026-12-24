@@ -41,7 +41,7 @@ button.business-list__row:hover{ background:var(--bg-sunken); }
 .account-menu__who{ display:flex; flex-direction:column; min-inline-size:0; overflow-wrap:anywhere; }
 .account-menu__who > .ltr-machine,.people__who > .ltr-machine{ align-self:flex-start; }
 .account-menu__part{ display:flex; flex-direction:column; gap:var(--sp-1); padding-block-start:var(--sp-3); border-block-start:1px solid var(--border-subtle); min-inline-size:0; }
-.account-menu__part .with-copy{ justify-content:space-between; overflow-wrap:anywhere; }
+.account-menu__part .with-copy{ justify-content:space-between; }
 .account-menu__part .field__label{ margin:0; }
 .account-menu__part .ltr-machine{ font-size:var(--fs-200); }
 .account-menu__alarm{ padding:var(--sp-2) var(--sp-3); background:var(--c-warning-tint); border-radius:var(--radius-sm); }
@@ -49,13 +49,18 @@ button.business-list__row:hover{ background:var(--bg-sunken); }
 .account-menu__links a,.account-menu__out{ display:flex; align-items:center; gap:var(--sp-3); min-block-size:44px; padding-inline:var(--sp-2); border-radius:var(--radius-md); color:var(--text-primary); }
 .account-menu__links a:hover,.account-menu__out:hover{ background:var(--bg-sunken); text-decoration:none; }
 .account-menu__out{ inline-size:100%; border:none; background:none; font:inherit; cursor:pointer; }
-.account-menu__theme{ border:none; padding:0; display:flex; gap:var(--sp-1); }
-.account-menu__theme legend{ font-size:var(--fs-200); font-weight:var(--fw-semibold); color:var(--text-secondary); padding:0; margin-block-end:var(--sp-1); }
-.account-menu__theme label{ flex:1; position:relative; }
-.account-menu__theme input{ position:absolute; inset:0; opacity:0; margin:0; inline-size:100%; block-size:100%; cursor:pointer; }
-.account-menu__theme span{ display:grid; place-items:center; min-block-size:44px; border:1px solid var(--border-default); border-radius:var(--radius-md); font-size:var(--fs-200); }
-.account-menu__theme input:checked + span{ border-color:var(--c-accent); background:var(--c-accent-tint); font-weight:var(--fw-semibold); }
-.account-menu__theme input:focus-visible + span{ outline:2px solid var(--c-focus); outline-offset:2px; }
+.account-menu__theme,.lang-switch{ border:none; padding:0; display:flex; gap:var(--sp-1); }
+.account-menu__theme legend,.lang-switch legend{ font-size:var(--fs-200); font-weight:var(--fw-semibold); color:var(--text-secondary); padding:0; margin-block-end:var(--sp-1); }
+.account-menu__theme label,.lang-switch label{ flex:1; position:relative; }
+.account-menu__theme input,.lang-switch input{ position:absolute; inset:0; opacity:0; margin:0; inline-size:100%; block-size:100%; cursor:pointer; }
+.account-menu__theme span,.lang-switch span{ display:grid; place-items:center; min-block-size:44px; border:1px solid var(--border-default); border-radius:var(--radius-md); font-size:var(--fs-200); }
+.account-menu__theme input:checked + span,.lang-switch input:checked + span{ border-color:var(--c-accent); background:var(--c-accent-tint); font-weight:var(--fw-semibold); }
+.account-menu__theme input:focus-visible + span,.lang-switch input:focus-visible + span{ outline:2px solid var(--c-focus); outline-offset:2px; }
+
+.lang-switch--login{ align-self:flex-end; margin-block-end:var(--sp-3); }
+.lang-switch--login legend{ position:absolute; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%); }
+.lang-switch--login label{ min-inline-size:88px; }
+.lang-switch--settings{ margin-block-start:var(--sp-4); max-inline-size:240px; }
 
 .bell__count{ position:absolute; inset-block-start:2px; inset-inline-end:2px; min-inline-size:20px; block-size:20px; padding-inline:5px; display:grid; place-items:center; border-radius:10px; background:var(--c-danger); color:var(--bg-surface); font-size:var(--fs-100); font-weight:var(--fw-bold); }
 .bell__list{ list-style:none; padding:0; display:flex; flex-direction:column; gap:var(--sp-2); }
@@ -184,6 +189,8 @@ button.business-list__row:hover{ background:var(--bg-sunken); }
   .app-header__brand{ display:none; }
   .app-header__account{ gap:0; }
   .app-header .setup-manual{ padding-inline:var(--sp-3); font-size:var(--fs-200); margin-inline-end:var(--sp-1); }
+  /* The header also has to fit the business's name beside it: two short lines, not one long one. */
+  .app-header .setup-manual{ white-space:normal; max-inline-size:84px; line-height:1.15; }
   .business-menu{ flex:1 1 auto; }
   .business-menu .popover__button{ padding-inline:var(--sp-2); border-color:transparent; }
   .popover__panel{ position:fixed; inset-block-start:64px; inset-inline:12px; inline-size:auto; }

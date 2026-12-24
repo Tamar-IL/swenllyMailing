@@ -10,9 +10,9 @@ import { InfoStrip } from './status.tsx';
 import { UserText } from '../lib/bidi.tsx';
 import { autoMessage, delayLabel, triggerSentence, repeats, triggerWho, useStable } from './automation.tsx';
 import { ExitList, StepIcon, pathWord, question, stepTitle } from './flowView.tsx';
-import * as hf from '../i18n/heFlows.ts';
-import * as hg from '../i18n/heGrowth.ts';
-import * as he from '../i18n/he.ts';
+import { flows as hf } from '../i18n/index.ts';
+import { growth as hg } from '../i18n/index.ts';
+import { main as he } from '../i18n/index.ts';
 import { api, type ActivateOutcome, type AutomationView, type BroadcastReport, type FlowProblem, type LintFinding, type StepProblem } from '../lib/api.ts';
 import { codeOf } from '../lib/ft2.ts';
 import { useQuery } from '../lib/hooks.tsx';
@@ -21,7 +21,10 @@ export const composerLink = (broadcastId: string, automationId: string): string 
   `/broadcasts/new?draft=${broadcastId}&automation=${automationId}`;
 
 /** The lint message is "what · why · fix"; the reader gets the three as one sentence each. */
-const findingText = (f: LintFinding): string => f.message.split(' · ').join('. ');
+const findingText = (f: LintFinding): string => {
+  const own = he.lintWords(f);
+  return own ? [own.what, own.why, own.fix].filter(Boolean).join(' ') : f.message.split(' · ').join('. ');
+};
 
 function StepContent({ broadcastId }: { broadcastId: string }) {
   const [open, setOpen] = useState(false);

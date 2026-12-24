@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import * as hr from '../i18n/heImportRetry.ts';
+import { sending } from '../i18n/index.ts';
 import { api } from '../lib/api.ts';
 import type { ImportBatch } from '../lib/api.ts';
 import { Button, InfoStrip } from './status.tsx';
@@ -16,10 +16,10 @@ export function ImportStalled({ batch, onBatch }: { batch: ImportBatch; onBatch:
   };
   return (
     <InfoStrip tone="warn">
-      <h2>{hr.title}</h2>
-      <p>{hr.body}</p>
-      {error ? <p role="alert">{hr.failedAgain}</p> : null}
-      <Button variant="primary" onClick={() => { if (!busy) void retry(); }}>{hr.again}</Button>
+      <h2>{sending.stalled.title}</h2>
+      <p>{sending.stalled.body}</p>
+      {error ? <p role="alert">{sending.stalled.failedAgain}</p> : null}
+      <Button variant="primary" onClick={() => { if (!busy) void retry(); }}>{sending.stalled.again}</Button>
     </InfoStrip>
   );
 }

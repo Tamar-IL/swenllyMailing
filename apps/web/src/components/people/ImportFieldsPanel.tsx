@@ -6,7 +6,7 @@ import { api, type ImportBatch } from '../../lib/api.ts';
 import { peopleError, type FieldList } from '../../lib/people.ts';
 import { formatDateTime } from '../../lib/format.ts';
 import { useMe, useQuery, useToast } from '../../lib/hooks.tsx';
-import * as t from '../../i18n/hePeople.ts';
+import { people as t } from '../../i18n/index.ts';
 
 export function ImportFieldsPanel({ batch, onBatch }: { batch: ImportBatch; onBatch: () => void }) {
   const owner = useMe().user.role === 'owner';

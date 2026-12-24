@@ -200,7 +200,6 @@ html{ font-size:100%; }
 
 body{
   margin:0;
-  direction:rtl;                       /* also set dir="rtl" lang="he" on <html> */
   background:var(--bg-canvas);
   color:var(--text-primary);
   font-family:var(--font-ui);
@@ -243,7 +242,9 @@ a:hover{ text-decoration:underline; }
 .quote-verbatim,.paste-block{ unicode-bidi:plaintext; white-space:pre-wrap; }
 
 /* directional icons opt IN to mirroring — never a blanket [dir=rtl] svg rule (visual §3.4) */
-.icon-mirror{ transform:scaleX(-1); }
+/* Drawn for left-to-right: `.icon-mirror` points "forward", `.icon-back` points "back". */
+[dir="rtl"] .icon-mirror{ transform:scaleX(-1); }
+[dir="ltr"] .icon-back{ transform:scaleX(-1); }
 
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{

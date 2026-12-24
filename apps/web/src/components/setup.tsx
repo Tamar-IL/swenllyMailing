@@ -10,12 +10,13 @@ import { Link, useLocation } from 'react-router-dom';
 import { Machine } from '../lib/bidi.tsx';
 import { StepCheck, StepRing } from './icons.tsx';
 import { ErrorState, Loading } from './primitives.tsx';
-import * as he from '../i18n/he.ts';
-import * as hs from '../i18n/heSetup.ts';
+import { main as he } from '../i18n/index.ts';
+import { setupWords as hs } from '../i18n/index.ts';
 import { formatDate, formatNumber, plural } from '../lib/format.ts';
 import { useIsOwner, useToast } from '../lib/hooks.tsx';
 import { useAssistantOptional } from '../lib/assistant.tsx';
-import { a as ha } from '../i18n/heAssistant.ts';
+import { assistantWords } from '../i18n/index.ts';
+const ha = assistantWords.a;
 import {
   isFinished, SETUP_STEPS, stepHref, stepsForPath, useSetup, useSetupOptional,
   type SetupState, type SetupStatus, type SetupStep, type SetupStepState,

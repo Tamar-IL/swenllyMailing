@@ -6,8 +6,8 @@
  * its first lines. The picture opens the preview; it adds nothing a screen reader needs, so it is one labelled button.
  */
 import { useEffect, useRef, useState } from 'react';
-import * as hc from '../../i18n/heCampaigns.ts';
-import * as hw from '../../i18n/heWriting.ts';
+import { campaigns as hc } from '../../i18n/index.ts';
+import { writing as hw } from '../../i18n/index.ts';
 import { sampleText } from '../../lib/design.ts';
 import type { CampaignRow } from '../../lib/campaigns.ts';
 

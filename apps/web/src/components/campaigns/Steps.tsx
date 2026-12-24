@@ -4,7 +4,7 @@
  */
 import { Link } from 'react-router-dom';
 import { IconAlert, IconCheck, IconChevron } from '../icons.tsx';
-import * as hc from '../../i18n/heCampaigns.ts';
+import { campaigns as hc } from '../../i18n/index.ts';
 
 export const STEP_KEYS = ['content', 'audience', 'send'] as const;
 export type StepKey = typeof STEP_KEYS[number];

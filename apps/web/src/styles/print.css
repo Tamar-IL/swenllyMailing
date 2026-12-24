@@ -22,7 +22,7 @@
   @page{ size:A4; margin:18mm 16mm; }
 
   html{ font-size:11pt; }
-  body{ background:#fff; color:#000; direction:rtl; }
+  body{ background:#fff; color:#000; }
 
   /* 1. Remove the application. */
   .app-sidebar,.app-header,.tabbar,.toast,.toast-region,.action-strip,

@@ -2,9 +2,9 @@
 import type { ReactNode } from 'react';
 import type { BlockType } from '../../lib/api.ts';
 
-const Svg = ({ children, size = 20 }: { children: ReactNode; size?: number }) => (
+const Svg = ({ children, size = 20, className }: { children: ReactNode; size?: number; className?: string }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75}
-    strokeLinecap="round" strokeLinejoin="round" aria-hidden focusable="false">{children}</svg>
+    strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden focusable="false">{children}</svg>
 );
 
 const BLOCK_PATHS: Record<BlockType, ReactNode> = {
@@ -33,7 +33,7 @@ export const IconDuplicate = () => <Svg size={18}><rect x="9" y="9" width="11" h
 export const IconRemove = () => <Svg size={18}><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5" /></Svg>;
 export const IconGrip = () => <Svg size={18}><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" /></Svg>;
 export const IconPlus = () => <Svg size={18}><path d="M12 5v14M5 12h14" /></Svg>;
-/** Undo and redo point the way reading goes: in Hebrew, "back" is to the right. */
-export const IconUndo = () => <Svg size={18}><path d="M15 5l5 5-5 5M20 10H9a5 5 0 0 0 0 10h3" /></Svg>;
-export const IconRedo = () => <Svg size={18}><path d="M9 5l-5 5 5 5M4 10h11a5 5 0 0 1 0 10h-3" /></Svg>;
+/** Undo and redo point the way reading goes. Drawn for Hebrew, where "back" is to the right; `.icon-back` mirrors them in LTR. */
+export const IconUndo = () => <Svg size={18} className="icon-back"><path d="M15 5l5 5-5 5M20 10H9a5 5 0 0 0 0 10h3" /></Svg>;
+export const IconRedo = () => <Svg size={18} className="icon-back"><path d="M9 5l-5 5 5 5M4 10h11a5 5 0 0 1 0 10h-3" /></Svg>;
 export const IconChevron = () => <Svg size={16}><path d="m6 9 6 6 6-6" /></Svg>;

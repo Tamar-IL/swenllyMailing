@@ -17,6 +17,13 @@
  */
 
 import { businessZone, ISRAEL, zoned } from './zone.ts';
+import { currentLang } from '../i18n/lang.ts';
+import * as heFormat from '../i18n/heFormat.ts';
+import * as enFormat from '../i18n/enFormat.ts';
+import type { Words } from '../i18n/words.ts';
+
+const WORDS: Record<'he' | 'en', Words<typeof heFormat>> = { he: heFormat, en: enFormat };
+const words = () => WORDS[currentLang()];
 
 export const TZ = ISRAEL;
 
@@ -29,35 +36,33 @@ export const TZ = ISRAEL;
  * would mean the same consent date rendered one way on the certificate and another way in the
  * message quoted beside it. Assembling from parts also makes the format immune to an ICU update.
  */
-const datePartsFormatter = zoned('he-IL', {
-  day: '2-digit', month: '2-digit', year: 'numeric',
+const shapes = (locale: string, month: '2-digit' | 'short') => ({
+  date: zoned(locale, { day: '2-digit', month, year: 'numeric' }),
+  time: zoned(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
+  seconds: zoned(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }),
+  weekday: zoned(locale, { weekday: 'long' }),
+  dayMonth: zoned(locale, { day: 'numeric', month: 'long' }),
 });
-const timeFormatter = zoned('he-IL', {
-  hour: '2-digit', minute: '2-digit', hour12: false,
-});
-const secondsFormatter = zoned('he-IL', {
-  hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-});
-const weekdayFormatter = zoned('he-IL', { weekday: 'long' });
-const dayMonthFormatter = zoned('he-IL', { day: 'numeric', month: 'long' });
+const SHAPES = { he: shapes(heFormat.locale, '2-digit'), en: shapes(enFormat.locale, 'short') };
+const shape = () => SHAPES[currentLang()];
 
 const asDate = (value: Date | string | number): Date =>
   value instanceof Date ? value : new Date(value);
 
 /** `03/09/2026` */
 export function formatDate(value: Date | string | number, zone = businessZone()): string {
-  const parts = datePartsFormatter(zone).formatToParts(asDate(value));
+  const parts = shape().date(zone).formatToParts(asDate(value));
   const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
-  return `${get('day')}/${get('month')}/${get('year')}`;
+  return words().date(get('day'), get('month'), get('year'));
 }
 
 /** `14:32` */
 export const formatTime = (value: Date | string | number): string =>
-  timeFormatter().format(asDate(value));
+  shape().time().format(asDate(value));
 
 /** `14:32:07` — the self-test narration, where the seconds ARE the point (visual §4.13). */
 export const formatSeconds = (value: Date | string | number, zone = businessZone()): string =>
-  secondsFormatter(zone).format(asDate(value));
+  shape().seconds(zone).format(asDate(value));
 
 /** `03/09/2026, 14:32` — the everyday absolute stamp. */
 export const formatDateTime = (value: Date | string | number): string =>
@@ -69,7 +74,7 @@ export const formatDateTime = (value: Date | string | number): string =>
  * has no way to know what zone an unlabelled time is in.
  */
 export const formatEvidence = (value: Date | string | number): string =>
-  `${formatDate(value, ISRAEL)}, ${formatSeconds(value, ISRAEL)} (שעון ישראל)`;
+  `${formatDate(value, ISRAEL)}, ${formatSeconds(value, ISRAEL)} (${words().israelTime})`;
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -84,27 +89,20 @@ const DAY = 24 * HOUR;
 export function formatRelative(value: Date | string | number, now: Date = new Date()): string {
   const then = asDate(value).getTime();
   const delta = now.getTime() - then;
-  if (delta < 0) return 'עכשיו';
-  if (delta < MINUTE) return 'עכשיו';
-  if (delta < HOUR) {
-    const n = Math.floor(delta / MINUTE);
-    return n === 1 ? 'לפני דקה' : n === 2 ? 'לפני שתי דקות' : `לפני ${n} דקות`;
-  }
-  if (delta < DAY) {
-    const n = Math.floor(delta / HOUR);
-    return n === 1 ? 'לפני שעה' : n === 2 ? 'לפני שעתיים' : `לפני ${n} שעות`;
-  }
-  const n = Math.floor(delta / DAY);
-  return n === 1 ? 'אתמול' : n === 2 ? 'לפני יומיים' : `לפני ${n} ימים`;
+  const w = words();
+  if (delta < MINUTE) return w.now;
+  if (delta < HOUR) return w.minutesAgo(Math.floor(delta / MINUTE));
+  if (delta < DAY) return w.hoursAgo(Math.floor(delta / HOUR));
+  return w.daysAgo(Math.floor(delta / DAY));
 }
 
 /** `היום` / `אתמול` / `יום שלישי, 2 בספטמבר` — the feed's sticky day headers (visual §4.5). */
 export function formatDayHeader(value: Date | string | number, now: Date = new Date()): string {
   const d = asDate(value);
   const key = (x: Date) => formatDate(x);
-  if (key(d) === key(now)) return 'היום';
-  if (key(d) === key(new Date(now.getTime() - DAY))) return 'אתמול';
-  return `יום ${weekdayFormatter().format(d).replace(/^יום\s*/, '')}, ${dayMonthFormatter().format(d)}`;
+  if (key(d) === key(now)) return words().today;
+  if (key(d) === key(new Date(now.getTime() - DAY))) return words().yesterday;
+  return words().dayHeader(shape().weekday().format(d), shape().dayMonth().format(d));
 }
 
 /**
@@ -147,7 +145,7 @@ export function plural(n: number, forms: PluralForms): string {
 }
 
 /** `1,000`. Grouping separators, Western digits, per §6.3. */
-export const formatNumber = (n: number): string => new Intl.NumberFormat('he-IL').format(n);
+export const formatNumber = (n: number): string => new Intl.NumberFormat(words().locale).format(n);
 
 /**
  * `2.4 MB`. The UI never prints a hard-coded attachment ceiling (decision A6, UX §8 concern 7),
@@ -160,5 +158,5 @@ export function formatBytes(bytes: number): string {
   let unit = 0;
   while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1; }
   const rounded = value >= 100 ? Math.round(value) : Math.round(value * 10) / 10;
-  return `${new Intl.NumberFormat('he-IL', { maximumFractionDigits: 1 }).format(rounded)} ${units[unit]}`;
+  return `${new Intl.NumberFormat(words().locale, { maximumFractionDigits: 1 }).format(rounded)} ${units[unit]}`;
 }

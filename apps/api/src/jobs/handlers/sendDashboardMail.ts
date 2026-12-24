@@ -32,6 +32,7 @@ import { heldForRest, kindOfDashboard, readStanding, refusalFor } from '../../do
 import {
   assertDashboardMailRules, CODE_TEMPLATE_IDS, renderDashboardMail, type SendDashboardMailPayload,
 } from '../../domain/mail/dashboardMail.ts';
+import { uiLangOfAddress } from '../../domain/auth/uiLang.ts';
 
 export function sendDashboardMailHandler(deps: {
   db: Db; clock: Clock; outboundMail: OutboundMailPort; platformMailDomain: string; billingEnabled: boolean; restPause: boolean;
@@ -78,7 +79,7 @@ export function sendDashboardMailHandler(deps: {
       count: payload.count, automation: payload.automation,
       role: payload.role, who: payload.who, until: payload.until ? new Date(payload.until) : undefined,
       automationName: payload.automationName, note: payload.note, peopleCount: payload.peopleCount, people: payload.people, webhookHost: payload.webhookHost, formName: payload.formName,
-    });
+    }, await uiLangOfAddress(deps.db, payload.to, payload.lang));
 
     const problems = assertDashboardMailRules(rendered);
     if (problems.length > 0) {

@@ -1,8 +1,8 @@
 /** The message as it will arrive: phone or computer, as a chosen reader, or as the text-only part. */
 import { useId, useState } from 'react';
 import { DesignFrame, estimateHeight } from './DesignFrame.tsx';
-import * as he from '../../i18n/heDesigner.ts';
-import * as hp from '../../i18n/hePictures.ts';
+import { designer as he } from '../../i18n/index.ts';
+import { pictures as hp } from '../../i18n/index.ts';
 import { designPictures } from '../../lib/pictures.ts';
 import type { EmailDesign, GroupView } from '../../lib/api.ts';
 import { groupsOf } from '../../lib/design.ts';

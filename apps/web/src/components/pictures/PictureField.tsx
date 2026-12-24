@@ -4,7 +4,7 @@ import { TextArea } from '../primitives.tsx';
 import { BlockIcon } from '../designer/icons.tsx';
 import { useAddPictures, useDrop } from './PictureAdder.tsx';
 import { PictureDialog } from './PictureDialog.tsx';
-import * as hp from '../../i18n/hePictures.ts';
+import { pictures as hp } from '../../i18n/index.ts';
 import { api, type PictureFacts, type PictureRef, type PictureView } from '../../lib/api.ts';
 import { imageUrl, toFacts } from '../../lib/pictures.ts';
 

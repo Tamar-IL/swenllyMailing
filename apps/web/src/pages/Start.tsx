@@ -18,9 +18,10 @@ import { useAssistant } from '../lib/assistant.tsx';
 import { useAuth, useMe } from '../lib/hooks.tsx';
 import { SETUP_STEPS, useSetup } from '../lib/setup.tsx';
 import { formatNumber } from '../lib/format.ts';
-import { a } from '../i18n/heAssistant.ts';
-import * as hs from '../i18n/heSetup.ts';
-import * as he from '../i18n/he.ts';
+import { assistantWords } from '../i18n/index.ts';
+const a = assistantWords.a;
+import { setupWords as hs } from '../i18n/index.ts';
+import { main as he } from '../i18n/index.ts';
 
 function FirstMessage({ name }: { name: string }) {
   const brand = <span lang="en">{a.start.brand}</span>;

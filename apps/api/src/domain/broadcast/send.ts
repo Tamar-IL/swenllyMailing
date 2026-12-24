@@ -26,6 +26,7 @@ import type { TenantRow } from '../tenant/resolveAddress.ts';
 import { broadcastSender } from '../tenant/senderIdentity.ts';
 import { audit } from '../audit/log.ts';
 import { broadcastSettings } from '../tenant/settings.ts';
+import { readConfig } from '../preferences/config.ts';
 import { renderBroadcastBody, renderFooter, unsubscribeHeaders } from './footer.ts';
 import type { BroadcastRow, ComposeConfig } from './compose.ts';
 import type { SendableRecipient } from './materialize.ts';
@@ -66,6 +67,7 @@ export function buildBroadcastMessage(input: BuildInput): OutboundMessage {
     consentAt: recipient.consentAt,
     consentMode: tenant.consentMode,
     extraText: settings.unsubscribeExtraText,
+    preferences: readConfig(tenant).enabled,
   };
 
   const person: Person = { name: recipient.displayName ?? null, ...(recipient.fields ? { fields: recipient.fields } : {}) };

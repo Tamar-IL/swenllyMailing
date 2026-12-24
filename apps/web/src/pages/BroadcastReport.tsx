@@ -27,16 +27,17 @@ import { Link, useLocation, useParams } from 'react-router-dom';
 import { Machine, UserText } from '../lib/bidi.tsx';
 import { Button, EmptyState, ErrorState, Loading } from '../components/primitives.tsx';
 import { canResend, useCopies } from '../components/automationCopies.tsx';
-import * as hg from '../i18n/heGrowth.ts';
-import * as hs from '../i18n/heSending.ts';
-import * as hc from '../i18n/heCampaigns.ts';
+import { growth as hg } from '../i18n/index.ts';
+import { sending as hs } from '../i18n/index.ts';
+import { campaigns as hc } from '../i18n/index.ts';
 import { SendingUsage } from '../components/SendingUsage.tsx';
 import { DataTable, Pair, PairGrid, type Column } from '../components/data.tsx';
 import { InfoStrip, ScreenHeader, Section } from '../components/status.tsx';
 import { MailPreview } from '../components/evidence.tsx';
 import { CancelWindow, PacedProgress } from '../components/narration.tsx';
 import { IconCheck } from '../components/icons.tsx';
-import * as he from '../i18n/he.ts';
+import { main as he } from '../i18n/index.ts';
+import { preferences as hp } from '../i18n/index.ts';
 import { formatDateTime, formatNumber, secondsUntil } from '../lib/format.ts';
 import { api, type BroadcastReport, type CancelOutcome } from '../lib/api.ts';
 import { OwnerOnly, useIsOwner, useNow, useQuery, useToast } from '../lib/hooks.tsx';
@@ -125,8 +126,8 @@ export function BroadcastReportScreen() {
       cell: (row) => he.subscribers.lastMessage[row.status] ?? row.status,
     },
     {
-      key: 'reason', header: 'הסיבה',
-      cell: (row) => (row.reason ? <UserText value={row.reason} /> : <span className="muted">—</span>),
+      key: 'reason', header: he.broadcasts.reasonColumn,
+      cell: (row) => (row.reason ? <UserText value={hp.held.reason[row.reason] ?? row.reason} /> : <span className="muted">—</span>),
     },
     {
       key: 'at', header: he.broadcasts.columns.sentAt,
@@ -210,6 +211,13 @@ export function BroadcastReportScreen() {
         <OutcomeTile value={o.queued} copy={he.broadcasts.outcomes.queued} />
       </div>
 
+      {data.held && data.held.choice + data.held.pause > 0 ? (
+        <InfoStrip>
+          {data.held.choice > 0 ? <p>{hp.held.reportChoice(data.held.choice)}</p> : null}
+          {data.held.pause > 0 ? <p>{hp.held.reportPause(data.held.pause)}</p> : null}
+        </InfoStrip>
+      ) : null}
+
       {/* The absence, named. */}
       <InfoStrip>{he.broadcasts.noOpens}</InfoStrip>
 
@@ -282,7 +290,7 @@ export function BroadcastReportScreen() {
           <PairGrid>
             <Pair label={he.composer.confirmFields.lint}>
               {data.lintStatus === 'pass'
-                ? <span className="verdict__pass"><IconCheck size={14} />{he.composer.confirmLintPassed}</span>
+                ? <span className="verdict__pass">{he.composer.confirmLintPassed}</span>
                 : he.broadcasts.statuses[data.status] ?? data.lintStatus}
             </Pair>
             <Pair label={he.settings.commercialLabel}>

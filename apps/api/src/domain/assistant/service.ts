@@ -83,6 +83,8 @@ export type BeginResult =
 export async function beginTurn(
   tx: Tx, clock: Clock, cfg: ServiceConfig,
   input: { tenantId: string; userId: string; displayName: string; plan: string; text: string; inSetupWindow: boolean;
+    /** The language of the owner's screens, for the context message. Never changes what readers get. */
+    lang?: 'he' | 'en';
     /** Injected by the route: stages the pasted addresses as a `chat_paste` import and returns its id. Never imported here. */
     stageAddresses: (text: string) => Promise<string | null> },
 ): Promise<BeginResult> {
@@ -159,8 +161,8 @@ export async function beginTurn(
   await addMessage(tx, clock, input.tenantId, conversationId, 'owner', { text });
   // Scanned before it is stored (review 82 M-4): the row is replayed byte for byte on every later request, so a hit stored here would
   // block the conversation for good. `safeDisplayName` already drops a hit; this is the backstop for the whole row.
-  let ctxItem = contextItem(contextText(input.displayName, safeDisplayName(input.displayName)));
-  if (itemHits(ctxItem).length > 0) ctxItem = contextItem(contextText(input.displayName, ''));
+  let ctxItem = contextItem(contextText(input.displayName, safeDisplayName(input.displayName), input.lang));
+  if (itemHits(ctxItem).length > 0) ctxItem = contextItem(contextText(input.displayName, '', input.lang));
   await addMessage(tx, clock, input.tenantId, conversationId, 'context', { item: ctxItem });
   await tx.query(`UPDATE assistant_conversations SET last_active_at = $2 WHERE id = $1`, [conversationId, now]);
   return { kind: 'turn', conversationId, turnId };

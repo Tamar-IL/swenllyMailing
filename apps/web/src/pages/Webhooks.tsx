@@ -8,8 +8,8 @@ import { api } from '../lib/api.ts';
 import { formatDateTime } from '../lib/format.ts';
 import { useQuery, useToast } from '../lib/hooks.tsx';
 import { hostOf, integrationError, reasonOf, type DeliveryPage, type DeliveryView, type EndpointList, type EndpointView } from '../lib/integrations.ts';
-import * as he from '../i18n/he.ts';
-import * as t from '../i18n/heIntegrations.ts';
+import { main as he } from '../i18n/index.ts';
+import { integrations as t } from '../i18n/index.ts';
 
 const h = t.hooks;
 type Ask = { kind: 'rotate' | 'remove'; endpoint: EndpointView } | null;

@@ -1,13 +1,14 @@
 /**
  * apps/web/src/components/reports/GrowthChart.tsx — joined and removed over the period: two columns a stretch, one axis.
  *
- * Time runs right to left like the rest of the page. The chart is one tab stop: the arrows move between stretches and the line
+ * Time runs the way the page reads. The chart is one tab stop: the arrows move between stretches and the line
  * above reads each one out. The same numbers are in the table under it. No open or click is drawn, because none is measured.
  */
 import { useRef, useState, type KeyboardEvent } from 'react';
 import { formatNumber } from '../../lib/format.ts';
 import { axisTop, bucketLabel, tickLabel, type Bucket, type Grain } from '../../lib/reports.ts';
-import * as t from '../../i18n/heReports.ts';
+import { reports as t } from '../../i18n/index.ts';
+import { currentLang, dirOf } from '../../i18n/lang.ts';
 
 export function GrowthChart({ buckets, grain }: { buckets: Bucket[]; grain: Grain }) {
   const [active, setActive] = useState(buckets.length - 1);
@@ -18,8 +19,9 @@ export function GrowthChart({ buckets, grain }: { buckets: Bucket[]; grain: Grai
   const every = Math.ceil(buckets.length / 7);
 
   const onKey = (e: KeyboardEvent) => {
-    // Right-to-left time: the left arrow goes forward, to the newer stretch.
-    const step = e.key === 'ArrowLeft' ? 1 : e.key === 'ArrowRight' ? -1 : 0;
+    // Time runs the way the page reads: the arrow that points forward goes to the newer stretch.
+    const [forward, back] = dirOf(currentLang()) === 'rtl' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowLeft'];
+    const step = e.key === forward ? 1 : e.key === back ? -1 : 0;
     if (!step && e.key !== 'Home' && e.key !== 'End') return;
     e.preventDefault();
     const i = Math.max(0, Math.min(last, e.key === 'Home' ? 0 : e.key === 'End' ? last : active + step));

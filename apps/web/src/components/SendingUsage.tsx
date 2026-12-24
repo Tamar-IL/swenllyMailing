@@ -1,4 +1,4 @@
-import * as hs from '../i18n/heSending.ts';
+import { sending as hs } from '../i18n/index.ts';
 import { useQuery } from '../lib/hooks.tsx';
 import type { SendingCapacity } from '../lib/api.ts';
 

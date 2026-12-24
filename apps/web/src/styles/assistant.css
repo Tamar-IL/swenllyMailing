@@ -32,6 +32,13 @@
 .assistant-pill svg{ inline-size:20px; block-size:20px; color:var(--c-accent-text); }
 .assistant-pill:hover{ background:var(--bg-sunken); }
 .assistant-pill[aria-expanded="true"]{ border-color:var(--c-accent-text); box-shadow:var(--shadow-pop), inset 0 0 0 1px var(--c-accent-text); }
+/* Phones: the mark alone, the name kept for a screen reader. In the header it is one more header button. */
+@media (max-width:767px){
+  .assistant-pill{ padding-inline:0; inline-size:var(--assistant-pill-h); justify-content:center; border-radius:50%; }
+  .assistant-pill__label{ position:absolute; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  .assistant-pill__badge{ position:absolute; inset-block-start:-4px; inset-inline-end:-4px; font-size:11px; }
+  .assistant-pill--header{ position:relative; inset:auto; order:-1; inline-size:44px; block-size:44px; flex:none; box-shadow:none; }
+}
 .assistant-pill__badge{
   display:inline-flex; align-items:center; block-size:20px; padding-inline:6px; margin-inline-start:var(--sp-1);
   border:1px solid var(--c-warning-border); color:var(--c-warning); background:var(--bg-surface);
@@ -65,7 +72,8 @@
   display:flex; align-items:center; gap:var(--sp-2); border-block-end:1px solid var(--border-default);
 }
 .assistant-head__title{ margin:0; margin-inline-end:auto; font-size:var(--fs-500); font-weight:var(--fw-bold); }
-.assistant-head__link{ font-size:var(--fs-200); min-block-size:44px; }
+.assistant-head__link{ font-size:var(--fs-200); min-block-size:44px; min-inline-size:0; white-space:normal; text-align:start; line-height:1.2; }
+.assistant-head__title, .assistant-head > .btn:not(.assistant-head__link), .assistant-head__kebab{ flex:none; }
 .assistant-head__kebab{ inline-size:44px; block-size:44px; padding:0; }
 .assistant-menu{ position:relative; }
 .assistant-menu__list{

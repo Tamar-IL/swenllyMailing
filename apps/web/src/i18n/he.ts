@@ -1,9 +1,8 @@
 /**
- * apps/web/src/i18n/he.ts — every Hebrew string in the product, in one file.
+ * apps/web/src/i18n/he.ts — the Hebrew of the main screens. Every Hebrew file has an English twin of the same shape
+ * (`en*.ts`), joined in `index.ts` (design 27 §2). Hebrew is the default and the source.
  *
- * There is no second language and there will not be one: UX flows §0 constraint 2 is
- * "No English strings anywhere in the product UI". This file is not an i18n layer, it is a
- * **copy deck** — the reason it exists is that a designer must be able to read the status
+ * It is also a **copy deck**: a designer must be able to read the status
  * vocabulary, the empty states and the feed sentences NEXT TO EACH OTHER and see that they use
  * the same words. Copy scattered across thirty components drifts, and in this product a drifting
  * word is a legal problem: `ממתין לאישור` and `הוסר לבקשתו` are a closed vocabulary (§2.2) that
@@ -20,35 +19,13 @@
  * inside RTL text, and the owner would copy a broken address out of the UI.
  */
 
-// ---------------------------------------------------------------------------------------------
-// Interpolation
-// ---------------------------------------------------------------------------------------------
-
-export type Slots = Record<string, unknown>;
-
-/**
- * Split a template on its `{slot}` markers and substitute. Returns parts, never a joined string,
- * so a slot whose value is a React element survives.
- */
-export function interpolate(template: string, slots: Slots = {}): unknown[] {
-  const parts: unknown[] = [];
-  let index = 0;
-  const pattern = /\{([a-zA-Z0-9_]+)\}/g;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(template)) !== null) {
-    if (match.index > index) parts.push(template.slice(index, match.index));
-    // An unknown slot renders as the literal marker rather than as `undefined`: a visible
-    // `{fileName}` is a bug report; a silent blank is a sentence that lies.
-    parts.push(match[1]! in slots ? slots[match[1]!] : match[0]);
-    index = match.index + match[0].length;
-  }
-  if (index < template.length) parts.push(template.slice(index));
-  return parts;
-}
+export { interpolate, type Slots } from './interpolate.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Navigation & shell (§1.1)
 // ---------------------------------------------------------------------------------------------
+
+export const language = { legend: 'שפה' } as const;
 
 export const nav = {
   home: 'בית',
@@ -56,6 +33,8 @@ export const nav = {
   broadcasts: 'דיוורים',
   files: 'קבצים',
   inbound: 'יומן נכנס',
+  /** The phone's bottom bar, where the full name would take two lines. */
+  inboundShort: 'יומן נכנס',
   settings: 'הגדרות',
 } as const;
 
@@ -144,6 +123,9 @@ export const home = {
   },
   showSentMail: 'הצגת המייל שנשלח',
   hideSentMail: 'סגירה',
+  showFull: 'הצגה מלאה',
+  /** Points from the line above to what happened next, in the reading direction. */
+  then: '←',
   loadMore: 'הצגת עוד',
 
   railAddresses: 'הכתובות שלי',
@@ -223,6 +205,13 @@ export const feed: Record<string, string> = {
   'file.approved': 'אישרתם את הבקשה של {who} לקבל את "{fileName}".',
   'file.rejected': 'דחיתם את הבקשה של {who} לקבל את "{fileName}".',
 };
+
+/**
+ * The words of a filter-check finding, by rule. Hebrew uses the server's own sentence (null); the English file writes its own.
+ */
+export const lintWords = (_finding: { rule: string; detail?: Record<string, unknown> }): { what: string; why: string; fix: string } | null => null;
+
+export const feedUnknownSender = 'כתובת לא ידועה';
 
 /** What we sent, as the disclosure's own label. */
 export const templates: Record<string, string> = {
@@ -363,6 +352,7 @@ export const broadcasts = {
     queued: { label: 'ממתינות', meaning: 'עדיין בדרך.' },
   },
   // Naming the absence is a trust move; a silent gap reads as a missing feature (§2.5).
+  reasonColumn: 'הסיבה',
   noOpens: 'אין כאן "נפתחו" ו"הוקלקו". תוכנות הסינון חוסמות את המדידה הזו, ולכן היא הייתה משקרת לכם.',
   whatTheyGot: 'מה הנמענים קיבלו',
   whoDidntGet: 'מי לא קיבל',
@@ -397,7 +387,7 @@ export const composer = {
   previewEmptyTitle: 'התצוגה המקדימה תופיע כאן',
   previewEmptyBody: 'התחילו לכתוב נושא או תוכן, וכך זה ייראה בתיבת הדואר של הנמען.',
   lintTitle: 'בדיקת התאמה לסינון',
-  lintClean: 'בדיקת התאמה לסינון ✔ עברה',
+  lintClean: 'בדיקת התאמה לסינון עברה',
   lintShow: 'הצגה',
   lintHide: 'סגירה',
   lintBlocking: { one: 'חסימה אחת', two: 'שתי חסימות', many: '{n} חסימות' },
@@ -409,6 +399,17 @@ export const composer = {
   sendDisabledReason: 'לא ניתן לשלוח כל עוד יש חסימה.',
   emptyDisabledReason: 'התחילו לכתוב נושא או תוכן.',
   lintNotRunYet: 'טרם בוצעה בדיקת סינון.',
+  /** The instant subset of the server's rules, shown before the first server check answers. */
+  localLint: {
+    subject: { what: 'הנושא ארוך מדי או חסר.', why: 'בטלפון רואים רק את ההתחלה.', fix: 'קצרו ל-6–8 מילים.' },
+    label: { what: 'חסר הסימון "פרסומת" בנושא.', why: 'החוק מחייב לסמן הודעה פרסומית, ובלי הסימון אסור לשלוח.', fix: 'השאירו את הסימון בתחילת הנושא.' },
+    identity: { what: 'חסרים פרטי הזיהוי בתחתית ההודעה.', why: 'אסור לשלוח דיוור פרסומי בלי לזהות את השולח ובלי דרך להסיר.', fix: 'השלימו בהגדרות, במקטע "זהות השולח".' },
+    hiddenLink: { what: 'הקישור מוסתר מאחורי מילים.', why: 'אם הקישור לא נפתח, הנמען לא יידע לאן היה אמור להגיע.', fix: 'הדביקו את הכתובת המלאה כטקסט גלוי.' },
+    externalLink: { what: 'יש קישור לאתר חיצוני.', why: 'אצל נמענים עם אינטרנט מסונן הקישור פשוט לא ייפתח.', fix: 'אם זה קובץ — העלו אותו לכאן והוסיפו אותו כקובץ; כך הוא יגיע לכולם.' },
+    emptyName: (token: string) => ({ what: `השדה ${token} נשאר ריק אצל נמען שאין לנו את שמו.`, why: 'הפנייה אליו תיראה חסרה.', fix: 'הוסיפו מילה חלופית אחרי קו מפריד, למשל {שם|לקוחות יקרים}.' }),
+    groupGone: { what: 'יש חלק בהודעה שמיועד לקבוצה שכבר אינה קיימת.', why: 'אי אפשר לדעת מי אמור לראות אותו.', fix: 'בחרו לו קבוצה אחרת, או הציגו אותו לכולם.' },
+    onlyConditional: { what: 'כל חלקי ההודעה מיועדים לקבוצות מסוימות.', why: 'נמען שאינו בהן יקבל הודעה ריקה.', fix: 'השאירו לפחות חלק אחד שמוצג לכולם.' },
+  },
   confirmTitle: 'לשלוח את "{subject}"?',
   confirmFields: {
     recipients: 'נמענים', excluded: 'לא ייכללו', sentAs: 'נשלח בשם',
@@ -1254,6 +1255,8 @@ export const imports = {
   // permission block (F-A, B2)
   permissionTitle: 'הצהרה',
   declare: 'האנשים בקובץ הזה הסכימו בכתב לקבל ממני מייל.',
+  /** Only the other screen language needs to be told what the declaration says. */
+  declareMeaning: '',
   showFullDeclaration: 'הצגת נוסח ההצהרה שיישמר', // [new copy]
   hideFullDeclaration: 'הסתרת הנוסח', // [new copy]
   howLabel: 'איך הם הסכימו?',
@@ -1421,6 +1424,8 @@ export const importsPaste = {
   groupsReserved: 'השם הזה שמור למערכת. הקבוצה תיווצר עם התוספת "(מהרשימה)".', // [new copy]
   notInvitableFootnote: 'כתובות שהוסרו בעבר או שחזרו אף פעם לא מוזמנות מחדש — גם אם הן ברשימה. זה מגן עליכם.', // [new copy]
   declare: 'האנשים ברשימה הזו הסכימו בכתב לקבל ממני מייל.', // [new copy]
+  /** Only the other screen language needs to be told what the declaration says. */
+  declareMeaning: '',
   whatHappensList: [
     'כל אחד מ-{n} האנשים יקבל מייל הזמנה אחד, שמסביר מי הוסיף אותם ומבקש להשיב "כן" כדי להצטרף.',
     'רק מי שישיב "כן" יצטרף לרשימה ויקבל דיוורים. מי שלא ישיב לא יקבל כלום. מי שישיב "לא ביקשתי" לא ייפנו אליו שוב.',

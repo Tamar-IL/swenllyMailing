@@ -107,10 +107,12 @@ import { classify, intentLabel, type Intent } from './classify.ts';
 import { handleSubscribe, type SubscribeOutcome } from '../subscribe/subscribe.ts';
 import { declineOpen, handleFormConfirm, type FormConfirmOutcome } from '../forms/confirm.ts';
 import { handleConfirm, type ConfirmOutcome } from '../subscribe/confirm.ts';
+import { handlePreferences, type PreferenceOutcome } from '../preferences/service.ts';
 import { handleImportReply } from '../subscribe/importReply.ts';
 import type { BreakerThresholds } from '../import/breaker.ts';
 import type { ContactHmacRing } from '../../lib/contactHmac.ts';
 import { recordReason } from '../subscribe/reason.ts';
+import { sentTexts } from '../preferences/config.ts';
 import { handleUnsubscribe, type UnsubscribeOutcome } from '../subscribe/unsubscribe.ts';
 import { handleFileRequest, type FileRequestOutcome } from '../files/request.ts';
 import { handleFileRequestConfirm, type FileConfirmOutcome } from '../files/confirmRequest.ts';
@@ -141,6 +143,7 @@ export type DispatchDetail =
   | `file_${Exclude<FileConfirmOutcome['kind'], 'not_a_file_request'>}`
   // A reply to the mail a sign-up form sent (`domain/forms/confirm.ts`).
   | `form_${Exclude<FormConfirmOutcome['kind'], 'not_a_form'>}`
+  | PreferenceOutcome
   | 'unknown_intent'
   /** One word on why they left, from somebody already removed (`domain/subscribe/reason.ts`). */
   | 'unsubscribe_reason'
@@ -194,7 +197,7 @@ export async function processInbound(deps: PipelineDeps, inboundMessageId: strin
   const resolution = await db.withSystem((tx) => resolveAddress(tx, message.recipient, config.platformMailDomain));
   // A suspended or closed business takes nothing in, except a request to leave: that one is honoured in every status.
   const leaving = !resolution.ok && resolution.reason === 'tenant_inactive'
-    && classify(resolution.slot, message.strippedText ?? message.textBody ?? '', message.subject).kind === 'unsubscribe';
+    && classify(resolution.slot, message.strippedText ?? message.textBody ?? '', message.subject, sentTexts(resolution.tenant)).kind === 'unsubscribe';
   const found = resolution.ok || (resolution.reason === 'tenant_inactive' && leaving) ? resolution : null;
   if (found === null) {
     const reason = resolution.ok ? 'tenant_inactive' : resolution.reason;
@@ -349,7 +352,7 @@ export async function processInbound(deps: PipelineDeps, inboundMessageId: strin
 
   // ---- ④ INTENT CLASSIFY ----------------------------------------------------------------
   const body = message.strippedText ?? message.textBody ?? '';
-  const intent = classify(found.slot, body, message.subject);
+  const intent = classify(found.slot, body, message.subject, sentTexts(tenant));
 
   // ---- ⑤ DISPATCH -----------------------------------------------------------------------
   const detail = await dispatch(deps, { tenant, intent, message, body, at });
@@ -401,17 +404,27 @@ export async function dispatch(deps: PipelineDeps, input: DispatchInput): Promis
       queue, thresholds: config.imports.thresholds, hmac: config.imports.hmac,
       alertWindowSeconds: config.alertWindowSeconds,
     }, {
-      tenant, intent, fromAddress: from, rawText: body, dmarc: message.auth.dmarc,
+      tenant, intent: intent.kind === 'preferences' ? intent.otherwise : intent, fromAddress: from, rawText: body, dmarc: message.auth.dmarc,
       inboundMessageId: message.id, at, consentRetentionYears: retentionYears, operatorRelease,
     });
     if (imported.handled) return imported.detail;
 
-    switch (intent.kind) {
+    let act = intent;
+    if (act.kind === 'preferences') {
+      const done = await handlePreferences(tx, queue, {
+        tenant, token: act.token, fromAddress: from, subject: message.subject, body, headers: message.headers,
+        dmarc: message.auth.dmarc, inboundMessageId: message.id, at, released: operatorRelease !== null,
+      });
+      if (done !== null) return done;
+      act = act.otherwise;
+    }
+
+    switch (act.kind) {
       case 'subscribe': {
         const r = await handleSubscribe(tx, queue, {
           tenant, email: from, rawText: body, dmarc: message.auth.dmarc,
           inboundMessageId: message.id, at, pendingTtlDays: ttlDays,
-          consentRetentionYears: retentionYears, source: intent.source, operatorRelease,
+          consentRetentionYears: retentionYears, source: act.source, operatorRelease,
           platformMailDomain: config.platformMailDomain,
         });
         return r.kind;
@@ -422,19 +435,19 @@ export async function dispatch(deps: PipelineDeps, input: DispatchInput): Promis
         // two namespaces cannot collide; the file lookup runs first only so that a file
         // confirmation does not first write a "token not found" row on the subscriber path.
         const fileConfirm = await handleFileRequestConfirm(tx, queue, {
-          tenant, token: intent.token, fromAddress: from, rawText: body,
+          tenant, token: act.token, fromAddress: from, rawText: body,
           dmarc: message.auth.dmarc, inboundMessageId: message.id, at, operatorRelease,
         });
         if (fileConfirm.kind !== 'not_a_file_request') return `file_${fileConfirm.kind}`;
         // The third namespace, for the same reason before the subscriber's own.
         const formConfirm = await handleFormConfirm(tx, queue, {
-          tenant, token: intent.token, fromAddress: from, rawText: body, dmarc: message.auth.dmarc, inboundMessageId: message.id, at,
+          tenant, token: act.token, fromAddress: from, rawText: body, dmarc: message.auth.dmarc, inboundMessageId: message.id, at,
           operatorRelease, consentRetentionYears: retentionYears, pendingTtlDays: ttlDays,
         });
         if (formConfirm.kind !== 'not_a_form') return `form_${formConfirm.kind}`;
 
         const r = await handleConfirm(tx, queue, {
-          tenant, token: intent.token, fromAddress: from, rawText: body,
+          tenant, token: act.token, fromAddress: from, rawText: body,
           dmarc: message.auth.dmarc, inboundMessageId: message.id, at, operatorRelease,
           // RT4-01: `recordVerifiedConfirmation`'s retention, same value `handleSubscribe` above
           // already computes from the identical per-tenant-override-or-config rule.
@@ -444,8 +457,8 @@ export async function dispatch(deps: PipelineDeps, input: DispatchInput): Promis
       }
       case 'unsubscribe': {
         const r = await handleUnsubscribe(tx, queue, {
-          tenant, token: intent.token, fromAddress: from, dmarc: message.auth.dmarc,
-          inboundMessageId: message.id, at, source: intent.source, operatorRelease,
+          tenant, token: act.token, fromAddress: from, dmarc: message.auth.dmarc,
+          inboundMessageId: message.id, at, source: act.source, operatorRelease,
         });
         // "הסר" from somebody a form asked a question: no form asks them again.
         await declineOpen(tx, tenant.id, from, at);
@@ -453,16 +466,18 @@ export async function dispatch(deps: PipelineDeps, input: DispatchInput): Promis
       }
       case 'file': {
         // AC-F2 and AC-F3, at the one call site where they could be broken: the file comes from
-        // `intent.token` (which came from the ADDRESS) and the recipient comes from
+        // `act.token` (which came from the ADDRESS) and the recipient comes from
         // `message.fromAddress` (which the auth gate above verified). Neither the body nor any
         // header is passed as a file or as an address — `body` is handed over only so the
         // "שוב" recovery path of UX §4.4 can pick the other LANE.
         const r = await handleFileRequest(tx, queue, {
-          tenant, token: intent.token, verifiedFrom: from, body,
+          tenant, token: act.token, verifiedFrom: from, body,
           dmarc: message.auth.dmarc, inboundMessageId: message.id, at, operatorRelease,
         });
         return r.kind;
       }
+      // Unreachable: replaced by `otherwise` above, which is never itself this.
+      case 'preferences':
       case 'unknown': {
         // Only a genuine, verified reply is an answer: an operator's release unblocks a message, it does not vouch for its sender.
         if (!operatorRelease && await recordReason(tx, { tenant, verifiedFrom: from, body, inboundMessageId: message.id, at })) return 'unsubscribe_reason';

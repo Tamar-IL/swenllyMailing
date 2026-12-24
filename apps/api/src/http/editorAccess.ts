@@ -78,6 +78,7 @@ export const EDITOR_WRITES: readonly EditorRoute[] = [
   { method: 'POST', url: '/api/automations/:id/steps', why: 'refused while it is on; switching on needs a fresh review by the owner' },
   { method: 'PATCH', url: '/api/automations/:id/steps/:stepId', why: 'refused while it is on; switching on needs a fresh review by the owner' },
   { method: 'DELETE', url: '/api/automations/:id/steps/:stepId', why: 'refused while it is on, and for a message anybody received' },
+  { method: 'POST', url: '/api/account/language', why: 'their own screen language' },
   { method: 'POST', url: '/api/businesses/switch', why: 'moves their own session between their own businesses' },
   { method: 'POST', url: '/api/businesses/join', why: 'accepts an invitation sent to their own address' },
   { method: 'POST', url: '/api/notices/seen', why: 'marks their own bell as read' },

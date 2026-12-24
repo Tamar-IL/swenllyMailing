@@ -5,7 +5,7 @@ import { useStable } from '../automation.tsx';
 import { api } from '../../lib/api.ts';
 import { formError, LIMITS, type FormAnswer, type FormDesign, type FormSummary } from '../../lib/forms.ts';
 import { useQuery } from '../../lib/hooks.tsx';
-import * as t from '../../i18n/heForms.ts';
+import { forms as t } from '../../i18n/index.ts';
 
 /** A small picture of a form, from the server's own page. A form never changes under the same version, so the address names it. */
 export function FormThumb({ src, title }: { src: string; title: string }) {
@@ -44,7 +44,7 @@ export function CreateFormDialog({ open, onClose, onCreated }: { open: boolean; 
             <legend>{t.create.pick}</legend>
             <p className="footnote">{t.create.pickHelp}</p>
             <div className="form-designs__grid">
-              {designs.data.designs.map((d) => (
+              {designs.data.designs.map((server) => ({ ...server, ...t.designs[server.id] })).map((d) => (
                 <label key={d.id} className={`form-design${chosen === d.id ? ' is-chosen' : ''}`}>
                   <FormThumb src={`/api/form-designs/preview?design=${d.id}`} title={d.name} />
                   <span className="form-design__text">

@@ -8,7 +8,7 @@ import { api } from '../../lib/api.ts';
 import { formatDateTime } from '../../lib/format.ts';
 import { formPath, type FormView, type Signup } from '../../lib/forms.ts';
 import { useQuery } from '../../lib/hooks.tsx';
-import * as t from '../../i18n/heForms.ts';
+import { forms as t } from '../../i18n/index.ts';
 
 type Page = { rows: Signup[]; next: string | null };
 type State = 'all' | Signup['state'];

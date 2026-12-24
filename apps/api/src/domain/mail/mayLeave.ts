@@ -21,6 +21,7 @@ const TEMPLATE_KINDS: Record<TemplateId, MailKind> = {
   subscribe_confirmation: 'answer', form_confirmation: 'answer', welcome: 'answer', subscribe_already_active: 'answer',
   confirm_clarification: 'answer', file_delivery_attachment: 'answer', file_delivery_private_share: 'answer',
   file_request_confirm: 'answer',
+  preference_menu: 'answer', preference_help: 'answer', preference_confirm: 'answer',
   file_request_rejected: 'refusal',
   import_invite: 'outreach',
   owner_digest: 'notice',

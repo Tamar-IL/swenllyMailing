@@ -11,12 +11,13 @@ import { IconDown, IconRemove, IconUp } from '../designer/icons.tsx';
 import { Button, TextArea, TextField } from '../primitives.tsx';
 import { InfoStrip } from '../status.tsx';
 import type { useDraft } from './useDraft.ts';
-import { PALETTE, theme } from '../../i18n/heDesigner.ts';
+import { designer as designerWords_ } from '../../i18n/index.ts';
+const { PALETTE, theme } = designerWords_;
 import type { GroupView, PaletteId } from '../../lib/api.ts';
 import { fieldKeyOf, LIMITS, type FormContent, type FormField } from '../../lib/forms.ts';
 import type { FieldList } from '../../lib/people.ts';
 import { useQuery } from '../../lib/hooks.tsx';
-import * as t from '../../i18n/heForms.ts';
+import { forms as t } from '../../i18n/index.ts';
 
 const e = t.editor;
 const WIDTHS = { computer: 720, phone: 390 } as const;

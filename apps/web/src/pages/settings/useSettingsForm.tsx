@@ -6,8 +6,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Modal } from '../../components/primitives.tsx';
-import * as ac from '../../i18n/heAccount.ts';
-import * as he from '../../i18n/he.ts';
+import { account as ac } from '../../i18n/index.ts';
+import { main as he } from '../../i18n/index.ts';
 import { api, ApiError, type ApprovedMessage, type SettingsView } from '../../lib/api.ts';
 import { formatDateTime } from '../../lib/format.ts';
 import { useAuth, useToast } from '../../lib/hooks.tsx';

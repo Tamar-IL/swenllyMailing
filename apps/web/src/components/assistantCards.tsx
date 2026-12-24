@@ -23,9 +23,10 @@ import { importedCount, isPasted, notImportedCount, ttlLabel } from '../lib/impo
 import { useImportIntake } from '../lib/useImportIntake.ts';
 import { useQuery, useToast } from '../lib/hooks.tsx';
 import { formatNumber } from '../lib/format.ts';
-import { a } from '../i18n/heAssistant.ts';
-import * as he from '../i18n/he.ts';
-import * as hs from '../i18n/heSetup.ts';
+import { assistantWords } from '../i18n/index.ts';
+const a = assistantWords.a;
+import { main as he } from '../i18n/index.ts';
+import { setupWords as hs } from '../i18n/index.ts';
 import type { SetupStep } from '../lib/setup.tsx';
 import type { LogItem } from '../lib/assistantLog.ts';
 import { useId } from 'react';

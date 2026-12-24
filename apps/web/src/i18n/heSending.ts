@@ -62,3 +62,11 @@ export const failed: Record<string, string> = {
 
 /** After a refusal: we do not know when, so no time is given. */
 export const waitingOnLimit = 'ממתינים למגבלת השליחה. ננסה שוב בעצמנו.';
+
+/** An import whose work stopped. */
+export const stalled = {
+  title: 'הייבוא נכשל',
+  body: 'משהו נעצר אצלנו באמצע, ולא בגלל הקובץ שלכם. מה שכבר נקלט נשמר.',
+  again: 'נסו שוב',
+  failedAgain: 'גם עכשיו זה לא הצליח להתחיל. נסו שוב בעוד כמה דקות.',
+} as const;

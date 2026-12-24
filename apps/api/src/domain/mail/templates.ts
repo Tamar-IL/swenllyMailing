@@ -22,6 +22,7 @@
  */
 import { RLM, formatIsraeliDateTime } from '../../lib/hebrew.ts';
 import type { DigestContent } from '../digest/compose.ts';
+import { confirmMail, helpMail, menuMail, type PreferenceMail } from '../../i18n/preferences.he.ts';
 
 export type TemplateId =
   | 'subscribe_confirmation'
@@ -46,7 +47,11 @@ export type TemplateId =
   /** FT-2 B1 — the ONE first-contact mail to an imported person. Purely transactional: who asked,
    *  reply כן to join, reply לא ביקשתי (or ignore) and you will hear nothing more. Never reuses
    *  `subscribe_confirmation`. Sent once ever per (tenant, address). No link of any kind. */
-  | 'import_invite';
+  | 'import_invite'
+  /** The preference centre by mail (`domain/preferences/`): the numbered list, "I did not understand", what changed. */
+  | 'preference_menu'
+  | 'preference_help'
+  | 'preference_confirm';
 
 export type TemplateParams = {
   ownerName: string;
@@ -72,8 +77,11 @@ export type TemplateParams = {
    *  `tenant + at` the way every other template's params can, and so cannot follow `send.ts`'s
    *  usual "render at send time from an instant" rule. */
   digest?: DigestContent;
+  /** owner_digest only: the owner's saved screen language. */
+  lang?: 'he' | 'en';
   /** form_confirmation: the published consent sentence, as `mailedConsent` cleaned it. */
   consentText?: string;
+  preferences?: PreferenceMail;
 };
 
 export type RenderedMail = { subject: string; textBody: string };
@@ -461,12 +469,24 @@ export function rejectionCopy(
  */
 function ownerDigest(p: TemplateParams): RenderedMail {
   const content = p.digest ?? { subjectFragment: 'שגיאה בהכנת הסיכום', lines: ['לא הצלחנו להכין את תוכן הסיכום היום.'] };
+  if (p.lang === 'en') {
+    // To the owner, so it follows the owner's saved language. Nothing a reader gets reads `lang`.
+    return {
+      subject: `Swenlly · Daily summary: ${content.subjectFragment}`,
+      textBody: `${[`Hello ${p.ownerName},`, '', ...content.lines].join('\n')}\n\n${['--', ...wrap72(p.ownerName), ...wrap72(p.ownerContact), 'Sent with Swenlly'].join('\n')}\n`,
+    };
+  }
   return render(`Swenlly · סיכום יומי: ${content.subjectFragment}`, [
     `שלום ${p.ownerName},`,
     '',
     ...content.lines,
   ], p);
 }
+
+const preference = (compose: typeof confirmMail) => (p: TemplateParams): RenderedMail => {
+  const mail = compose(p.ownerName, p.preferences ?? { topics: [], general: true, pausedUntil: null, pauseOffered: false, topicsOnly: false });
+  return render(mail.subject, mail.textBody.split('\n').flatMap((l) => wrap72(ltrLine(l))), p);
+};
 
 const TEMPLATES: Record<TemplateId, (p: TemplateParams) => RenderedMail> = {
   subscribe_confirmation: subscribeConfirmation,
@@ -481,6 +501,9 @@ const TEMPLATES: Record<TemplateId, (p: TemplateParams) => RenderedMail> = {
   file_request_rejected: fileRequestRejected,
   owner_digest: ownerDigest,
   import_invite: importInvite,
+  preference_menu: preference(menuMail),
+  preference_help: preference(helpMail),
+  preference_confirm: preference(confirmMail),
 };
 
 export function renderTemplate(id: TemplateId, params: TemplateParams): RenderedMail {

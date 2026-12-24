@@ -1,4 +1,4 @@
-import * as hs from '../i18n/heSending.ts';
+import { sending as hs } from '../i18n/index.ts';
 import { InfoStrip } from './status.tsx';
 import { formatDateTime } from '../lib/format.ts';
 import type { BroadcastReview } from '../lib/api.ts';

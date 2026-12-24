@@ -13,6 +13,7 @@ import { createField, deleteField, fieldUse, listFields, MAX_FIELDS, renameField
 import { HISTORY_KINDS, listHistory, type HistoryKind } from '../../domain/people/history.ts';
 import { editSubscriber, readProfile } from '../../domain/people/profile.ts';
 import { acceptSuggestion, listSuggestions, readCleanup } from '../../domain/people/suggestions.ts';
+import { readUiLang } from '../../domain/auth/uiLang.ts';
 import { GroupError } from '../../domain/groups/service.ts';
 import { contentChanged, requireDigest } from '../reviewGuard.ts';
 import { idParam, requireOwner, withRefusals } from './ft2Shared.ts';
@@ -23,7 +24,8 @@ const fields = async (ctx: Ctx) => ({ fields: await ctx.tenant((tx) => listField
 
 export async function sendExport(ctx: Ctx, selection: unknown): Promise<string> {
   requireOwner(ctx);
-  const out = await withRefusals(ctx, (tx) => exportPeople(tx, { ...who(ctx), selection }));
+  const lang = await readUiLang(ctx.deps.db, ctx.principal.user.id) ?? 'he';
+  const out = await withRefusals(ctx, (tx) => exportPeople(tx, { ...who(ctx), selection, lang }));
   ctx.reply.header('content-type', 'text/csv; charset=utf-8');
   ctx.reply.header('content-disposition', 'attachment; filename="subscribers.csv"');
   return toCsv(out.header, out.rows);

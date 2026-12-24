@@ -2,13 +2,14 @@
  * apps/web/src/components/people/FieldCondition.tsx — "field · condition · value", one editor for the list's filter and
  * for a smart group's rule. What can be asked depends on the field's kind, so the choices change with the field.
  */
+import type { FieldKind } from '../../i18n/hePeople.ts';
 import { SelectField } from '../automation.tsx';
 import { TextField } from '../primitives.tsx';
 import { needsValue, type FieldFilter, type FieldView } from '../../lib/people.ts';
 import { formatIsoDay } from '../../lib/peopleValues.ts';
-import * as t from '../../i18n/hePeople.ts';
+import { people as t } from '../../i18n/index.ts';
 
-const FIRST_OP: Record<t.FieldKind, string> = { text: 'is', number: 'eq', date: 'day_within' };
+const FIRST_OP: Record<FieldKind, string> = { text: 'is', number: 'eq', date: 'day_within' };
 const startValue = (op: string): string => (op === 'day_within' ? '7' : op === 'month' ? '1' : '');
 export const startFor = (f: FieldView): FieldFilter => ({ fieldId: f.id, op: FIRST_OP[f.kind], value: startValue(FIRST_OP[f.kind]) });
 const DATE_OPS = new Set(['on', 'before', 'after']);

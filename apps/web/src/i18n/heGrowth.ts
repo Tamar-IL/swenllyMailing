@@ -121,6 +121,12 @@ export const auto = {
 } as const;
 
 export const rules = {
+  /** A saved condition read back as a sentence. `span` is "30 days". */
+  said: {
+    joinedWithin: (span: string) => `הצטרפו ב־${span} האחרונים`, joinedBefore: (span: string) => `הצטרפו לפני יותר מ־${span}`,
+    mailedWithin: (span: string) => `נשלח אליהם משהו ב־${span} האחרונים`, mailedNotWithin: (span: string) => `לא נשלח אליהם דבר ב־${span} האחרונים`,
+    joinedBy: (source: string) => `הצטרפו ${source}`, anyFile: 'ביקשו קובץ כלשהו', noFile: 'לא ביקשו אף קובץ',
+  },
   kindLegend: 'סוג הקבוצה',
   plain: 'קבוצה רגילה',
   plainHelp: 'אתם בוחרים מי בקבוצה.',

@@ -1,7 +1,7 @@
 /** Another tab opened another business. Nothing here can be saved or read any more, so it says that at once, and lets words be copied first. */
 import { useState } from 'react';
 import { Button, Modal } from '../primitives.tsx';
-import * as ac from '../../i18n/heAccount.ts';
+import { account as ac } from '../../i18n/index.ts';
 import { openBusiness } from '../../lib/business.ts';
 import { useAuth } from '../../lib/hooks.tsx';
 

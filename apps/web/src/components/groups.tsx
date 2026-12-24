@@ -13,11 +13,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, ErrorState, Loading, Modal, TextField } from './primitives.tsx';
 import { RuleBuilder, emptyRule, ruleMessage, toRule, type RuleDraft } from './ruleBuilder.tsx';
 import { useStable } from './automation.tsx';
-import * as hg from '../i18n/heGrowth.ts';
+import { growth as hg } from '../i18n/index.ts';
 import { InfoStrip } from './status.tsx';
 import { Machine, UserText } from '../lib/bidi.tsx';
-import * as he from '../i18n/he.ts';
-import * as hp from '../i18n/hePeople.ts';
+import { main as he } from '../i18n/index.ts';
+import { people as hp } from '../i18n/index.ts';
 import {
   api, ApiError, type MembershipEffect, type MembershipPreview, type SubscriberPage,
 } from '../lib/api.ts';

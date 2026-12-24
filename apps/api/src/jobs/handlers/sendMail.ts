@@ -64,7 +64,7 @@ async function inviteSkipReason(deps: { db: Db; clock: Clock }, imp: ImportSendD
 /** The status that makes a waiting mail wrong to send now, or `null`. */
 async function staleReason(tx: Tx, tenantId: string, payload: SendMailPayload): Promise<string | null> {
   const wanted = payload.templateId === 'subscribe_confirmation' || payload.templateId === 'confirm_clarification' ? 'PENDING'
-    : payload.templateId === 'welcome' ? 'ACTIVE' : null;
+    : payload.templateId === 'welcome' || payload.templateId.startsWith('preference_') ? 'ACTIVE' : null;
   if (wanted === null) return null;
   const r = await tx.query<{ status: string }>(
     `SELECT status::text AS status FROM subscribers WHERE tenant_id = $1 AND email = $2::citext`, [tenantId, payload.to]);

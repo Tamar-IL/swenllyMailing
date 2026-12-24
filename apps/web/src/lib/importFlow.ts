@@ -13,8 +13,8 @@
  */
 import { api, ApiError, type ConsentBasis, type ImportBatch, type ImportConfig, type ImportMapping } from './api.ts';
 import { formatNumber, plural } from './format.ts';
-import * as hp from '../i18n/hePeople.ts';
-import * as he from '../i18n/he.ts';
+import { people as hp } from '../i18n/index.ts';
+import { main as he } from '../i18n/index.ts';
 
 /** The doc 21 §7.4 default for IMPORT_INVITE_GRACE_MINUTES, used until the config route serves it. */
 export const DEFAULT_INVITE_GRACE_MINUTES = 15;

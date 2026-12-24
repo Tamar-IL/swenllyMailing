@@ -566,7 +566,7 @@ CREATE POLICY assistant_select ON import_batches AS PERMISSIVE FOR SELECT TO swe
 -- broadcasts: read the draft text and its lint; INSERT a draft; UPDATE subject and body_text of an unlocked, plain-text draft.
 -- No body_html (only the generated has_body_html), no status, scheduled_at, audience_*, lint_warnings_acknowledged, failure_reason.
 GRANT SELECT (id, tenant_id, status, is_self_test, subject, body_text, has_body_html, content_version, send_locked_at,
-              lint_status, lint_findings, started_at, completed_at, recipient_count, created_at, design, automation_id)
+              lint_status, lint_findings, started_at, completed_at, recipient_count, created_at, design, automation_id, unfinished_count)
   ON broadcasts TO swenlly_assistant;
 -- 0351: `design` is block DATA the assistant may propose, like the text it already writes. It is parsed and rendered by
 -- the same code as an owner's, and the owner still reviews and sends it. No subject_b and no automation column.

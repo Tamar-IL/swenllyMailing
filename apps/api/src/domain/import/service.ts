@@ -150,15 +150,17 @@ const looseKey = (s: string): string => fieldKey(s.normalize('NFKD').replace(/[\
  * one that only looks alike counts when it can mean a single field. A field takes one column, the first.
  */
 export function suggestFields(headers: readonly string[], defs: readonly FieldDef[]): FieldColumn[] {
-  const names = (d: FieldDef): string[] => [d.name, ...d.aliases];
   const out: FieldColumn[] = [];
   const pick = (match: (header: string) => FieldDef[]): void => headers.forEach((h, column) => {
     const hit = h.trim() === '' ? [] : match(h);
     if (hit.length !== 1 || out.some((f) => f.column === column || f.fieldId === hit[0]!.id)) return;
     out.push({ fieldId: hit[0]!.id, column });
   });
-  pick((h) => defs.filter((d) => names(d).some((n) => fieldKey(n) === fieldKey(h))));
-  pick((h) => (looseKey(h) === '' ? [] : defs.filter((d) => names(d).some((n) => looseKey(n) === looseKey(h)))));
+  // What a field is called today is asked first, exactly and then loosely; what it used to be called only after that.
+  for (const names of [(d: FieldDef) => [d.name], (d: FieldDef) => d.aliases]) {
+    pick((h) => defs.filter((d) => names(d).some((n) => fieldKey(n) === fieldKey(h))));
+    pick((h) => (looseKey(h) === '' ? [] : defs.filter((d) => names(d).some((n) => looseKey(n) === looseKey(h)))));
+  }
   return out.sort((a, b) => a.column - b.column);
 }
 

@@ -51,6 +51,7 @@ export const TEST_SEND_ROUTES: readonly DashboardRoute[] = [
       if (out.ok) return { testSend: out.testSend };
       if (out.reason === 'source_not_found') throw notFound(source === 'draft' ? 'draft' : 'template');
       if (out.reason === 'address_not_verified') throw new HttpError(409, 'address_not_verified', 'address_not_verified');
+      if (out.reason === 'draft_unfinished') throw new HttpError(409, 'draft_unfinished', 'draft_unfinished');
       throw new HttpError(429, 'test_send_rate_limited', 'test_send_rate_limited', {
         scope: out.limit.scope, retryAt: out.limit.retryAt.toISOString(), retryAfterMinutes: out.limit.retryAfterMinutes });
     },

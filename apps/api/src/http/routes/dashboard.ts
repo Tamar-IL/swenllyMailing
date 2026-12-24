@@ -75,7 +75,7 @@ import { AudienceError, hasChoosableGroups, isResumablePause, type AudienceInput
 import { countHandedOver, countQueued } from '../../domain/broadcast/received.ts';
 import { countExcluded, countSendable } from '../../domain/broadcast/materialize.ts';
 import { requireDigest, contentChanged } from '../reviewGuard.ts';
-import { toHttp, requireOwner } from './ft2Shared.ts';
+import { isUuid, requireOwner, toHttp } from './ft2Shared.ts';
 import {
   disconnect as disconnectDrive, handleCallback, readStatus as readDriveStatus, startConnect,
 } from '../../domain/integrations/driveConnect.ts';
@@ -422,12 +422,14 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
       const bodyText = str(ctx.body['bodyText']) ?? '';
       const design = ctx.body['design'] ?? null;
       const unfinished = ctx.body['unfinished'] ?? null;
+      const clientKey = ctx.body['clientKey'] ?? null;
+      if (clientKey !== null && !isUuid(clientKey)) throw badRequest('clientKey must be an id');
       if (bodyText.trim() === '' && design === null && unfinished === null) throw badRequest('bodyText is required');
       try {
         return await createDraft(tx, {
           tenant, subject: str(ctx.body['subject']) ?? '', bodyText,
           bodyHtml: str(ctx.body['bodyHtml']) ?? null,
-          isSelfTest: bool(ctx.body['isSelfTest']), createdBy: ctx.principal.user.id,
+          isSelfTest: bool(ctx.body['isSelfTest']), createdBy: ctx.principal.user.id, clientKey,
           design, unfinished, subjectB: str(ctx.body['subjectB']) ?? null, platformMailDomain: ctx.deps.compose.platformMailDomain,
           ...audienceFrom(ctx.body),
         });

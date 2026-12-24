@@ -92,6 +92,8 @@ function sendOnce(deps: SendOwnerTestDeps): JobHandler {
       await settleFailed(deps, tenantId, testSendId, plan.to === null ? 'address_not_verified' : 'source_gone');
       return;
     }
+    // Asked again here: the draft may have been changed after the click.
+    if (plan.content.unfinished) { await settleFailed(deps, tenantId, testSendId, 'draft_unfinished'); return; }
 
     let { bodyText, bodyHtml } = plan.content;
     let files: Awaited<ReturnType<typeof resolveBroadcastPlaceholders>> | null = null;
@@ -162,7 +164,7 @@ function sendOnce(deps: SendOwnerTestDeps): JobHandler {
   };
 }
 
-type Content = { subject: string; bodyText: string; bodyHtml: string | null; design: EmailDesign | null };
+type Content = { subject: string; bodyText: string; bodyHtml: string | null; design: EmailDesign | null; unfinished?: boolean };
 
 async function loadContent(tx: Tx, tenant: TenantRow, row: Row): Promise<Content | null> {
   if (row.source_kind === 'neutral') {
@@ -171,7 +173,7 @@ async function loadContent(tx: Tx, tenant: TenantRow, row: Row): Promise<Content
   if (row.source_id === null) return null;
   if (row.source_kind === 'draft') {
     const b = await findBroadcast(tx, tenant.id, row.source_id);
-    return b ? { subject: b.subject, bodyText: b.bodyText, bodyHtml: b.bodyHtml, design: b.design } : null;
+    return b ? { subject: b.subject, bodyText: b.bodyText, bodyHtml: b.bodyHtml, design: b.design, unfinished: b.unfinishedCount !== null } : null;
   }
   const t = await tx.query<{ subject: string; body_text: string; design: EmailDesign | null }>(
     `SELECT subject, body_text, design FROM templates WHERE tenant_id = $1 AND id = $2`, [tenant.id, row.source_id]);

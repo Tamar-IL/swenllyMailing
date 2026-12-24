@@ -10,6 +10,7 @@ import { manualClock } from '../../src/lib/clock.ts';
 import { configureSender, subscribeAndConfirm } from '../helpers/broadcast.ts';
 import { seedStorageAccounts, uploadTestFile } from '../helpers/files.ts';
 import { api, signIn, type Session } from '../helpers/dashboard.ts';
+import { DESIGN_LIMITS } from '../../src/domain/design/model.ts';
 import { runTool } from '../../src/domain/assistant/tools/registry.ts';
 import type { ModelDesign } from '../../src/domain/assistant/tools/designBlocks.ts';
 
@@ -62,6 +63,28 @@ describe('the assistant designs a message', () => {
     assert.equal((await call('design_draft', { id: d.id, based_on_version: r.content_version, subject: 'x', design: D([T('חייגו ⟦טלפון 1⟧')]) })).error, 'placeholder_changed', 'the file block was dropped');
     assert.equal((await call('design_draft', { id: d.id, based_on_version: seen.content_version, subject: 'x', design: seen.design })).error, 'draft_changed');
     assert.equal((await call('update_draft', { id: d.id, based_on_version: r.content_version, subject: 'x', body: 'y' })).error, 'draft_not_editable');
+  });
+
+  it('what the owner has only begun: an empty message is written into, begun parts stay and hold the send, and are never plain text', async () => {
+    const frame = { version: 1, palette: 'teal', accent: null, font: 'modern', masthead: true, preheader: '' };
+    const begun = (n: number) => Array.from({ length: n }, (_, at) => ({ at, block: { id: `c${at}`, type: 'quote', text: '', author: '' } }));
+    type Now = { bodyText: string; design: { blocks: unknown[] } | null; unfinished: { blocks: unknown[] } | null };
+    const now = async (id: string) => (await owner<Now>('GET', `/api/broadcasts/${id}/review`)).body;
+    const l18 = async (id: string) => (await owner<{ blocking: { rule: string }[] }>('POST', `/api/broadcasts/${id}/lint`)).body.blocking.some((x) => x.rule === 'L-18');
+    for (const how of ['update_draft', 'design_draft']) {
+      const d = await make({ unfinished: { frame, blocks: [] } });
+      const r = await call(how, { id: d.id, based_on_version: d.contentVersion, subject: 'מכירה', ...(how === 'update_draft' ? { body: 'שלום לכולם' } : { design: D([T('שלום לכולם')]) }) });
+      assert.equal(r.ok, true, JSON.stringify(r));
+      assert.equal((await now(d.id)).unfinished, null, how); assert.equal(await l18(d.id), false, how);
+    }
+    const d = await make({ unfinished: { frame, blocks: begun(2) } });
+    assert.equal((await call('update_draft', { id: d.id, based_on_version: d.contentVersion, subject: 'x', body: 'y' })).error, 'draft_not_editable');
+    assert.equal((await call('send_test_to_owner', { source: 'draft', id: d.id })).error, 'draft_not_editable');
+    const r = await call('design_draft', { id: d.id, based_on_version: d.contentVersion, subject: 'x', design: D([T('שלום')]) });
+    assert.equal(r.ok, true); assert.ok((r['rule_ids'] as string[]).includes('L-18'), 'the assistant is told it cannot be sent as it is');
+    assert.equal((await now(d.id)).unfinished!.blocks.length, 2);
+    const full = await make({ unfinished: { frame, blocks: begun(DESIGN_LIMITS.blocks) } });
+    assert.equal((await call('design_draft', { id: full.id, based_on_version: full.contentVersion, subject: 'x', design: D([T('שלום')]) })).error, 'too_long');
   });
 
   it('keeps its hands off: parts for some people, automation messages, a draft under review, sent mail', async () => {

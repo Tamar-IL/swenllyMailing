@@ -15,6 +15,8 @@
 import { HANDED_OVER_SQL } from '../broadcast/received.ts';
 import type { Tx } from '../../db/pool.ts';
 import { audit } from '../audit/log.ts';
+import { parseFieldValue, type FieldKind } from '../people/values.ts';
+import { dayMonthsFrom } from '../people/days.ts';
 import { GroupError } from './service.ts';
 
 export type Condition =
@@ -23,7 +25,18 @@ export type Condition =
   | { kind: 'broadcast'; op: 'received' | 'not_received'; broadcastId: string }
   | { kind: 'mailed'; op: 'within' | 'not_within'; days: number }
   | { kind: 'source'; op: 'is'; value: 'import' | 'inbound_email' }
-  | { kind: 'file'; op: 'requested' | 'not_requested'; fileId: string | null };
+  | { kind: 'file'; op: 'requested' | 'not_requested'; fileId: string | null }
+  /** The owner's own field. The op belongs to the field's kind (`FIELD_OPS`); `value` is a string, a number, a date or a count of days. */
+  | { kind: 'field'; op: FieldOp; fieldId: string; value?: string | number }
+  /** No file request and no verified mail to one of our addresses for that long. Opens are not measured, so this is a hint. */
+  | { kind: 'activity'; op: 'silent'; days: number };
+export type FieldOp = 'is' | 'contains' | 'eq' | 'gt' | 'lt' | 'on' | 'before' | 'after' | 'day_within' | 'month' | 'empty' | 'not_empty';
+/** `day_within`: the day and month fall today or in the N-1 days after it, whatever the year. That is a birthday. */
+export const FIELD_OPS: Readonly<Record<FieldKind, readonly FieldOp[]>> = {
+  text: ['is', 'contains', 'empty', 'not_empty'],
+  number: ['eq', 'gt', 'lt', 'empty', 'not_empty'],
+  date: ['day_within', 'month', 'on', 'before', 'after', 'empty', 'not_empty'],
+};
 export type GroupRule = { match: 'all' | 'any'; conditions: Condition[] };
 
 export const MAX_CONDITIONS = 5;
@@ -51,6 +64,22 @@ export function parseRule(raw: unknown): GroupRule {
         case 'mailed': return { kind: 'mailed', op: pick(x['op'], ['within', 'not_within'] as const, f), days: days(x['days'], f) };
         case 'source': return { kind: 'source', op: 'is', value: pick(x['value'], ['import', 'inbound_email'] as const, f) };
         case 'file': return { kind: 'file', op: pick(x['op'], ['requested', 'not_requested'] as const, f), fileId: x['fileId'] === null || x['fileId'] === undefined ? null : id(x['fileId'], f) };
+        case 'activity': return { kind: 'activity', op: pick(x['op'], ['silent'] as const, f), days: days(x['days'], f) };
+        case 'field': {
+          const fieldId = id(x['fieldId'], f), v = x['value'];
+          const as = (kind: FieldKind): string => { const r = parseFieldValue(kind, v); return r.ok && r.value !== null ? r.value : bad(f); };
+          const whole = (max: number): number => (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= max ? v : bad(f));
+          const op = pick(x['op'], [...new Set(Object.values(FIELD_OPS).flat())], f);
+          switch (op) {
+            case 'empty': case 'not_empty': return { kind: 'field', op, fieldId };
+            case 'is': case 'contains': return { kind: 'field', op, fieldId, value: as('text') };
+            case 'eq': case 'gt': case 'lt': return { kind: 'field', op, fieldId, value: as('number') };
+            case 'on': case 'before': case 'after': return { kind: 'field', op, fieldId, value: as('date') };
+            case 'day_within': return { kind: 'field', op, fieldId, value: whole(366) };
+            case 'month': return { kind: 'field', op, fieldId, value: whole(12) };
+          }
+        }
+        // eslint-disable-next-line no-fallthrough
         default: return bad(f);
       }
     }),
@@ -73,6 +102,12 @@ export async function checkRuleRefs(tx: Tx, tenantId: string, rule: GroupRule, s
       const r = await tx.query(`SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status <> 'draft'`, [tenantId, c.broadcastId]);
       if ((r.rowCount ?? 0) === 0) throw new GroupError(400, 'rule_broadcast_not_found');
     }
+    if (c.kind === 'field') {
+      // Held to the end of the transaction, so a field being deleted at this moment cannot leave a rule pointing at nothing.
+      const r = await tx.query<{ kind: FieldKind }>(`SELECT kind::text AS kind FROM subscriber_fields WHERE tenant_id = $1 AND id = $2 FOR SHARE`, [tenantId, c.fieldId]);
+      if (!r.rows[0]) throw new GroupError(400, 'rule_field_not_found');
+      if (!FIELD_OPS[r.rows[0].kind].includes(c.op)) throw new GroupError(400, 'rule_invalid', { field: 'op' });
+    }
     if (c.kind === 'file' && c.fileId !== null) {
       const r = await tx.query(`SELECT 1 FROM files WHERE tenant_id = $1 AND id = $2`, [tenantId, c.fileId]);
       if ((r.rowCount ?? 0) === 0) throw new GroupError(400, 'rule_file_not_found');
@@ -80,8 +115,17 @@ export async function checkRuleRefs(tx: Tx, tenantId: string, rule: GroupRule, s
   }
 }
 
+/**
+ * No sign of life since `cutoff`: they joined before it, and since then asked for no file and wrote to none of our addresses.
+ * A reply to a broadcast goes to the OWNER's mailbox, which we do not see, and opens are never measured. Only mail that
+ * passed DMARC counts: anyone can put a stranger's address in `From:`.
+ */
+export const silentSql = (cutoff: string): string => `coalesce(s.activated_at < ${cutoff}, false)
+  AND NOT EXISTS (SELECT 1 FROM file_requests fr WHERE fr.tenant_id = s.tenant_id AND fr.requester_email = s.email AND fr.created_at >= ${cutoff})
+  AND NOT EXISTS (SELECT 1 FROM inbound_messages im WHERE im.tenant_id = s.tenant_id AND im.from_address = s.email AND im.dmarc = 'pass' AND im.received_at >= ${cutoff})`;
+
 /** `$1` is the tenant and `$2` the injected clock in every fragment. */
-function compile(rule: GroupRule): { where: string; params: unknown[] } {
+export function compileRule(rule: GroupRule, at: Date): { where: string; params: unknown[] } {
   const params: unknown[] = [];
   const p = (v: unknown): string => { params.push(v); return `$${params.length + 2}`; };
   const parts = rule.conditions.map((c): string => {
@@ -94,6 +138,24 @@ function compile(rule: GroupRule): { where: string; params: unknown[] } {
         : `coalesce(s.last_sent_at < $2::timestamptz - make_interval(days => ${p(c.days)}::int), true)`;
       case 'source': return `s.source = ${p(c.value)}::subscriber_source`;
       case 'file': return `${c.op === 'requested' ? '' : 'NOT '}EXISTS (SELECT 1 FROM file_requests fr WHERE fr.tenant_id = s.tenant_id AND fr.requester_email = s.email AND fr.state = 'granted'${c.fileId === null ? '' : ` AND fr.file_id = ${p(c.fileId)}::uuid`})`;
+      case 'activity': return silentSql(`$2::timestamptz - make_interval(days => ${p(c.days)}::int)`);
+      case 'field': {
+        const has = (test: string): string => `EXISTS (SELECT 1 FROM subscriber_field_values v WHERE v.tenant_id = s.tenant_id AND v.subscriber_id = s.id AND v.field_id = ${p(c.fieldId)}::uuid${test})`;
+        switch (c.op) {
+          case 'not_empty': return has('');
+          case 'empty': return `NOT ${has('')}`;
+          case 'is': return has(` AND lower(v.value_text) = lower(${p(c.value)}::text)`);
+          case 'contains': return has(` AND position(lower(${p(c.value)}::text) in lower(v.value_text)) > 0`);
+          case 'eq': return has(` AND v.value_num = ${p(c.value)}::numeric`);
+          case 'gt': return has(` AND v.value_num > ${p(c.value)}::numeric`);
+          case 'lt': return has(` AND v.value_num < ${p(c.value)}::numeric`);
+          case 'on': return has(` AND v.value_date = ${p(c.value)}::date`);
+          case 'before': return has(` AND v.value_date < ${p(c.value)}::date`);
+          case 'after': return has(` AND v.value_date > ${p(c.value)}::date`);
+          case 'month': return has(` AND extract(month FROM v.value_date) = ${p(c.value)}::int`);
+          case 'day_within': return has(` AND (extract(month FROM v.value_date) * 100 + extract(day FROM v.value_date))::int = ANY(${p(dayMonthsFrom(at, Number(c.value)))}::int[])`);
+        }
+      }
     }
   });
   return { where: parts.map((x) => `(${x})`).join(rule.match === 'all' ? ' AND ' : ' OR '), params };
@@ -103,7 +165,7 @@ const MATCHING = `SELECT s.id FROM subscribers s WHERE s.tenant_id = $1 AND $2::
 
 /** How many people match right now. Changes nothing: the number beside the rule while the owner builds it. */
 export async function countMatching(tx: Tx, tenantId: string, rule: GroupRule, at: Date): Promise<number> {
-  const c = compile(rule);
+  const c = compileRule(rule, at);
   const r = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM (${MATCHING} AND (${c.where})) m`, [tenantId, at, ...c.params]);
   return Number(r.rows[0]!.n);
 }
@@ -126,7 +188,7 @@ export async function refreshSmartGroup(tx: Tx, tenantId: string, groupId: strin
   if ((busy.rowCount ?? 0) > 0) return 'busy';
   for (const c of rule.conditions) if (c.kind === 'group') await refreshSmartGroup(tx, tenantId, c.groupId, at);
 
-  const c = compile(rule);
+  const c = compileRule(rule, at);
   const matching = `${MATCHING} AND (${c.where})`;
   const n = c.params.length + 3;
   await tx.query(

@@ -37,9 +37,8 @@ export type SubscriberRow = {
   id: string;
   email: string;
   /**
-   * Always `null` today, and deliberately so — UX §8 concern 11: the only name we could have
-   * comes from an attacker-controllable `From` display name, so we never invent one. The field
-   * exists because the column in §2.2 exists; the client renders `—`.
+   * From the `From:` header of the mail they joined with, from an imported list, or typed by the owner. Untrusted text: the
+   * screens show it as text, and a message uses it only through `cleanName`.
    */
   name: string | null;
   status: SubscriberStatus;
@@ -53,10 +52,8 @@ export type SubscriberRow = {
   lastMessage: { status: string; at: string } | null;
 };
 
-export type SubscriberPage = { rows: SubscriberRow[]; nextCursor: string | null; total: number };
-
 type RawRow = {
-  id: string; email: string; status: string; source: string; is_test: boolean;
+  id: string; email: string; name: string | null; status: string; source: string; is_test: boolean;
   activated_at: Date | null; unsubscribed_at: Date | null; pending_expires_at: Date | null;
   created_at: Date; last_status: string | null; last_at: Date | null;
 };
@@ -64,7 +61,7 @@ type RawRow = {
 const toRow = (r: RawRow): SubscriberRow => ({
   id: r.id,
   email: r.email,
-  name: null,
+  name: r.name,
   status: r.status as SubscriberStatus,
   source: r.source,
   isTest: r.is_test,
@@ -75,59 +72,9 @@ const toRow = (r: RawRow): SubscriberRow => ({
   lastMessage: r.last_status && r.last_at ? { status: r.last_status, at: r.last_at.toISOString() } : null,
 });
 
-/**
- * The list behind §2.2's status tabs.
- *
- * `search` is a substring match on the address, and it is deliberately generous: §2.2 requires
- * that an owner can paste an address straight out of a "הסר" reply into the box and reach the
- * `סמן כמוסר` button. `LIKE` with escaped wildcards, not a regex — `%` and `_` typed by a user
- * must be literal characters, and `citext` makes it case-insensitive without `lower()` defeating
- * the index.
- */
-export async function listSubscribers(
-  tx: Tx,
-  opts: { status?: SubscriberStatus | null; search?: string | null; cursor?: string | null; limit?: number } = {},
-): Promise<SubscriberPage> {
-  const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
-  const search = opts.search?.trim()
-    ? `%${opts.search.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%`
-    : null;
-
-  const total = await tx.query<{ n: string }>(
-    `SELECT count(*)::text AS n FROM subscribers
-      WHERE is_test = false
-        AND ($1::text IS NULL OR status = $1::subscriber_status)
-        AND ($2::text IS NULL OR email::text ILIKE $2 ESCAPE '\\')`,
-    [opts.status ?? null, search]);
-
-  const r = await tx.query<RawRow>(
-    `SELECT s.id, s.email::text AS email, s.status::text AS status, s.source::text AS source,
-            s.is_test, s.activated_at, s.unsubscribed_at, s.pending_expires_at, s.created_at,
-            last.status::text AS last_status, last.at AS last_at
-       FROM subscribers s
-       LEFT JOIN LATERAL (
-         SELECT br.status,
-                coalesce(br.delivered_at, br.failed_at, br.sent_at, br.queued_at) AS at
-           FROM broadcast_recipients br
-          WHERE br.tenant_id = s.tenant_id AND br.subscriber_id = s.id
-          ORDER BY br.queued_at DESC LIMIT 1
-       ) last ON true
-      WHERE s.is_test = false
-        AND ($1::text IS NULL OR s.status = $1::subscriber_status)
-        AND ($2::text IS NULL OR s.email::text ILIKE $2 ESCAPE '\\')
-        AND ($3::timestamptz IS NULL OR s.created_at < $3::timestamptz)
-      ORDER BY s.created_at DESC, s.id DESC
-      LIMIT $4`,
-    [opts.status ?? null, search, opts.cursor ?? null, limit + 1]);
-
-  const rows = r.rows.slice(0, limit).map(toRow);
-  const nextCursor = r.rows.length > limit ? (rows[rows.length - 1]?.createdAt ?? null) : null;
-  return { rows, nextCursor, total: Number(total.rows[0]?.n ?? '0') };
-}
-
 export async function findSubscriber(tx: Tx, id: string): Promise<SubscriberRow | null> {
   const r = await tx.query<RawRow>(
-    `SELECT s.id, s.email::text AS email, s.status::text AS status, s.source::text AS source,
+    `SELECT s.id, s.email::text AS email, s.display_name AS name, s.status::text AS status, s.source::text AS source,
             s.is_test, s.activated_at, s.unsubscribed_at, s.pending_expires_at, s.created_at,
             NULL::text AS last_status, NULL::timestamptz AS last_at
        FROM subscribers s WHERE s.id = $1`, [id]);

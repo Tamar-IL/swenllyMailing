@@ -35,8 +35,11 @@ import {
   readActionStrip, readChecklist, readHeartbeat, readHomeCounters, readLastActivityAt,
 } from '../../domain/dashboard/home.ts';
 import { FEED_ACTIONS, findSentMessage, readFeed, readSubscriberTimeline, type FeedCategory } from '../../domain/dashboard/feed.ts';
+import { listPeople, readFilter, SORTS, type Sort } from '../../domain/people/list.ts';
+import { readProfile } from '../../domain/people/profile.ts';
+import { withRefusals } from './ft2Shared.ts';
 import {
-  findSubscriber, listSubscribers, markUnsubscribed, readConsentProof,
+  findSubscriber, markUnsubscribed, readConsentProof,
   SUBSCRIBER_STATUSES, type SubscriberStatus,
 } from '../../domain/dashboard/subscribers.ts';
 import { listBroadcasts, readBroadcastReport } from '../../domain/dashboard/broadcasts.ts';
@@ -312,12 +315,15 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
       if (status && !(SUBSCRIBER_STATUSES as readonly string[]).includes(status)) {
         throw badRequest(`status must be one of ${SUBSCRIBER_STATUSES.join(', ')}`);
       }
-      return ctx.tenant((tx) => listSubscribers(tx, {
-        status: (status as SubscriberStatus | null) ?? null,
-        search: one(ctx.query['q']),
-        cursor: one(ctx.query['cursor']),
-        limit: intParam(ctx.query['limit'], 50),
-      }));
+      const sort = one(ctx.query['sort']) ?? 'newest';
+      if (!(SORTS as readonly string[]).includes(sort)) throw badRequest(`sort must be one of ${SORTS.join(', ')}`);
+      // `conditions`: the smart-group conditions, as JSON. One language for "who", in the list and in a group.
+      let conditions: unknown = null;
+      const raw = one(ctx.query['conditions']);
+      if (raw) { try { conditions = JSON.parse(raw); } catch { throw badRequest('conditions must be JSON'); } }
+      return withRefusals(ctx, async (tx) => listPeople(tx, ctx.principal.tenantId,
+        await readFilter(tx, ctx.principal.tenantId, { status: status || null, q: one(ctx.query['q']), conditions }),
+        { sort: sort as Sort, cursor: one(ctx.query['cursor']), limit: intParam(ctx.query['limit'], 50), at: ctx.now }));
     },
   },
 
@@ -332,7 +338,8 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
         // One connection, one statement at a time — see the note in the `/api/home` handler.
         const proof = await readConsentProof(tx, id);
         const timeline = await readSubscriberTimeline(tx, id);
-        return { subscriber, proof, timeline };
+        const profile = (await readProfile(tx, ctx.principal.tenantId, id, ctx.principal.role === 'owner'))!;
+        return { subscriber, proof, timeline, profile };
       });
     },
   },

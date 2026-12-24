@@ -12,6 +12,7 @@
  * Owner-saved templates are immutable to the assistant: there is no assistant principal in the
  * API and the database makes the provenance columns write-once for every role (migration 0322).
  */
+import { knownFieldKeys } from '../people/fields.ts';
 import type { Tx } from '../../db/pool.ts';
 import { isUniqueViolation } from '../../db/pgErrors.ts';
 import { AppError } from '../../lib/errors.ts';
@@ -112,7 +113,7 @@ function cleanText(v: unknown, field: string, max: number, opts: { trim: boolean
 type Content = { name: string; subject: string; bodyText: string; design: EmailDesign | null };
 
 /** Validate and lint. Returns the lint to store; throws a refusal otherwise. */
-function checkContent(tenant: TenantRow, config: ComposeConfig, raw: Content): LintResult {
+async function checkContent(tx: Tx, tenant: TenantRow, config: ComposeConfig, raw: Content): Promise<LintResult> {
   // L-5: the checks read the invisible-stripped, NFKC form (the stored text stays the owner's own).
   const c: Content = { name: raw.name, subject: normaliseForLint(raw.subject), bodyText: normaliseForLint(raw.bodyText), design: raw.design };
   const settings = broadcastSettings(tenant);
@@ -128,7 +129,7 @@ function checkContent(tenant: TenantRow, config: ComposeConfig, raw: Content): L
     designed: c.design !== null, bodyHtml: c.design ? designLintHtml(c.design, around) : null, replyAddress: around.replyAddress,
     attachmentBytes: [], advertisingLabelRequired: settings.advertisingLabel,
     senderIdentification: settings.senderIdentification, footerText: footerPreview(tenant, config),
-    linkAllowlist: config.linkAllowlist, attachmentMaxBytes: config.attachmentMaxBytes,
+    linkAllowlist: config.linkAllowlist, attachmentMaxBytes: config.attachmentMaxBytes, fieldKeys: await knownFieldKeys(tx, tenant.id),
   });
   if (!result.sendable) {
     throw new TemplateError(400, 'template_lint_blocked', { blocking: result.blocking, warnings: result.warnings });
@@ -153,7 +154,7 @@ export async function createTemplate(
 ): Promise<{ template: TemplateView; warnings: LintFinding[] }> {
   const c = await readContent(tx, input.tenant, input.config, { ...input, design: input.design });
   let lint: LintResult;
-  try { lint = checkContent(input.tenant, input.config, c); }
+  try { lint = await checkContent(tx, input.tenant, input.config, c); }
   catch (err) { await auditRefusal(tx, input.tenant.id, input.userId, null, err, input.at); throw err; }
   let id: string;
   try {
@@ -191,7 +192,7 @@ export async function updateTemplate(
     design: input.design === undefined ? current.design : input.design,
   });
   let lint: LintResult;
-  try { lint = checkContent(input.tenant, input.config, c); }
+  try { lint = await checkContent(tx, input.tenant, input.config, c); }
   catch (err) { await auditRefusal(tx, input.tenant.id, input.userId, input.id, err, input.at); throw err; }
   try {
     await tx.query('SAVEPOINT template_update');
@@ -230,7 +231,7 @@ export async function saveTemplate(
     // M-3: the owner's save is a commit like any other. The content is checked AGAIN here (an assistant row
     // reached the table without the owner's checks), and only then does `owner_saved_at` move.
     let lint: LintResult;
-    try { lint = checkContent(input.tenant, input.config, { name: current.name, subject: current.subject, bodyText: current.bodyText, design: current.design }); }
+    try { lint = await checkContent(tx, input.tenant, input.config, { name: current.name, subject: current.subject, bodyText: current.bodyText, design: current.design }); }
     catch (err) { await auditRefusal(tx, tenantId, input.userId, input.id, err, input.at); throw err; }
     await tx.query(
       `UPDATE templates SET owner_saved_at = $3, updated_at = $3, lint_status = $4::broadcast_lint_status,

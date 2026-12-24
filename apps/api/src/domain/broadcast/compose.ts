@@ -38,6 +38,7 @@ import { countHandedOver } from './received.ts';
 import type { EmailDesign } from '../design/model.ts';
 import { conditionalFacts, designLintHtml } from '../design/content.ts';
 import { knownGroups, prepareDesign, surroundingsOf } from '../design/service.ts';
+import { knownFieldKeys } from '../people/fields.ts';
 import { AudienceError, hasChoosableGroups, isAudiencePause, isResumablePause, resolveAudience, RESUMABLE_PAUSE_REASONS, sqlReasonList, type AudienceInput } from './audience.ts';
 
 export { applyAdvertisingLabel };
@@ -384,6 +385,7 @@ export async function runLint(
     footerText: footer,
     linkAllowlist: config.linkAllowlist,
     attachmentMaxBytes: config.attachmentMaxBytes,
+    fieldKeys: await knownFieldKeys(tx, tenant.id),
   });
 
   const labelling = {

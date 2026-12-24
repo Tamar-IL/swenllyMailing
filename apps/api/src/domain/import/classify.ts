@@ -20,7 +20,9 @@ export type RowClass =
   | 'new' | 'owner_excluded' | 'invalid_syntax' | 'role_address' | 'platform_domain' | 'owner_address' | 'duplicate_in_file'
   | 'already_on_list' | 'suppressed' | 'previously_invited' | 'platform_blocked';
 
-export type Mapping = { email: number; name?: number | null; group?: number | null; groupName?: string | null };
+/** `fields`: columns that go into the owner's own fields. Absent when there are none, so an older digest still matches. */
+export type Mapping = { email: number; name?: number | null; group?: number | null; groupName?: string | null; fields?: FieldColumn[] };
+export type FieldColumn = { fieldId: string; column: number };
 
 export type ClassifyDeps = {
   hmac: ContactHmacRing; platformMailDomain: string; roleLocalParts: readonly string[];

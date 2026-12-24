@@ -15,7 +15,7 @@ import { TOOL_REGISTRY } from '../../src/domain/assistant/tools/registry.ts';
 
 /** Doc 20 section 6.5 table, in order. A change here must be a change in doc 20. */
 const DOC20_TOOLS = [
-  'get_setup_state', 'get_list_summary', 'get_import_status', 'list_groups', 'list_templates', 'list_drafts', 'get_draft', 'get_template',
+  'get_setup_state', 'get_list_summary', 'get_import_status', 'list_groups', 'list_templates', 'list_pictures', 'list_drafts', 'get_draft', 'get_template',
   'get_broadcast_report', 'create_draft', 'update_draft', 'design_draft', 'save_template', 'update_template', 'create_group', 'show_card',
   'send_test_to_owner',
 ];
@@ -167,9 +167,9 @@ describe('FT-2 prompt: fixed replies pass the reply tripwires (AI-0, voice rules
   });
 });
 
-describe('FT-2 prompt ft2-7: eval round fixes (docs/review/90 F-2..F-5), pinned on the developer message text', () => {
+describe('FT-2 prompt ft2-8: eval round fixes (docs/review/90 F-2..F-5), pinned on the developer message text', () => {
   const m = DEVELOPER_MESSAGE;
-  it('version is ft2-7', () => assert.equal(PROMPT_VERSION, 'ft2-7'));
+  it('version is ft2-8', () => assert.equal(PROMPT_VERSION, 'ft2-8'));
   it('F-2: only offer what the tools can do, otherwise point to the "דיוורים" screen; no later-checking promise', () => {
     assert.match(m, /Offer only what your tools can do/);
     assert.match(m, /for sent mailings that is the "דיוורים" screen/);

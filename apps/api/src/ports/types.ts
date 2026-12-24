@@ -125,6 +125,9 @@ export interface InboundMailPort {
 
 export type OutboundAttachment = { filename: string; contentType: string; content: Buffer };
 
+/** A picture the HTML part shows as `cid:<cid>`. It travels inside the message (multipart/related), never as a link. */
+export type OutboundInlinePicture = { cid: string; filename: string; contentType: string; content: Buffer };
+
 export type OutboundMessage = {
   to: string;
   fromName: string;
@@ -135,6 +138,7 @@ export type OutboundMessage = {
   htmlBody?: string;
   headers?: Header[];
   attachments?: OutboundAttachment[];
+  inlinePictures?: OutboundInlinePicture[];
   /** Our own idempotency handle, echoed back on delivery events where the provider allows it. */
   tag?: string;
 };
@@ -158,7 +162,8 @@ export interface OutboundMailPort {
    *  synchronous underneath and simply resolves. */
   verifyEventSignature(req: RawRequest): Promise<SignatureResult>;
   parseEvent(req: RawRequest): DeliveryEvent[];
-  senderCapabilities(): { maxAttachmentBytes: number; dailyBudget: number };
+  /** `inlinePictures`: this provider can carry `OutboundMessage.inlinePictures`. Absent = it cannot, and `send` refuses them. */
+  senderCapabilities(): { maxAttachmentBytes: number; dailyBudget: number; inlinePictures?: boolean };
   /**
    * OPTIONAL, called by the delivery route AFTER `verifyEventSignature` succeeded: a provider
    * control message that is not an event (SNS `SubscriptionConfirmation`). `handled: true` means

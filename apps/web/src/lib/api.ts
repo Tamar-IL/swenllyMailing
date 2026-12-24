@@ -411,6 +411,8 @@ export type CancelOutcome = { cancelled: boolean; alreadySent: number };
 export type FileSummary = {
   id: string; name: string; sizeBytes: number; contentType: string | null;
   createdAt: string; status: 'active' | 'deleted'; recipientCount: number; hasPublicLink: boolean;
+  /** Off the owner's list; links and request addresses still work. */
+  hidden?: boolean;
   /**
    * Drive connection tier, UX §4.1 — additive. Which store the file's live copy actually lives in:
    * `'customer_drive'` / `'central'` for a private-share file, `null` for one that has only ever
@@ -430,7 +432,7 @@ export type FileUsage = { bytesUsed: number; bytesQuota: number; fileCount: numb
  * for a tenant that has connected a Drive account at least once, ever (including one currently
  * disconnected) — a tenant who never opens the feature sees nothing new here, additive field.
  */
-export type FilesListResponse = { files: FileSummary[]; usage: FileUsage; driveEverConnected: boolean };
+export type FilesListResponse = { files: FileSummary[]; total?: number; usage: FileUsage; driveEverConnected: boolean };
 
 export type FileDetail = FileSummary & {
   paths: {
@@ -917,6 +919,8 @@ export type BroadcastReview = {
   bodyHtml: string | null;
   design?: EmailDesign | null;
   subjectB?: string | null;
+  /** The owner's private name. Never sent to anyone. */
+  internalName?: string | null;
   automationId?: string | null;
   /** Now is Shabbat or a festival: a send confirmed now waits until this moment. */
   restUntil?: string | null;
@@ -944,28 +948,41 @@ export type TemplateList = { templates: TemplateView[]; footerPreview: string; s
 // ---------------------------------------------------------------------------------------------
 
 export type PaletteId = 'navy' | 'forest' | 'wine' | 'gold' | 'teal' | 'plum' | 'slate' | 'royal';
+export type PictureFacts = { pictureId: string; sha256: string; width: number; height: number; bytes: number; kind: 'jpeg' | 'png' };
+export type PictureRef = PictureFacts & { alt: string };
+export type PictureView = {
+  id: string; name: string; altText: string; contentType: string; width: number; height: number; sizeBytes: number; sha256: string; createdAt: string; usedIn: number;
+};
+export type PictureList = { pictures: PictureView[]; total: number; hasMore: boolean; limits: { pictureBytes: number; messageBytes: number; perTenant: number; sendable: boolean } };
+export type PictureUse = { kind: 'broadcast' | 'template' | 'brand'; id: string; title: string; status: string | null };
+export type PictureDetail = { picture: PictureView; uses: PictureUse[]; usesTotal: number };
+export type Brand = Pick<EmailDesign, 'palette' | 'accent' | 'font' | 'masthead'> & { logo: PictureFacts | null };
+export type BrandAnswer = { brand: Brand; saved: boolean };
 export type BlockAudience = { groupId: string; mode: 'in' | 'not_in' } | null;
 type BlockOf<K extends string, F> = { id: string; type: K; showTo: BlockAudience } & F;
 export type DesignBlock =
-  | BlockOf<'hero', { kicker: string; title: string; subtitle: string }>
+  | BlockOf<'hero', { kicker: string; title: string; subtitle: string; picture?: PictureRef; look?: 'dark' }>
   | BlockOf<'heading', { text: string; level: 1 | 2; align: 'start' | 'center' }>
   | BlockOf<'text', { text: string; align: 'start' | 'center'; size: 'small' | 'normal' | 'large' }>
   | BlockOf<'list', { style: 'bullet' | 'check' | 'number'; items: string[] }>
   | BlockOf<'button', { label: string; action: 'link' | 'reply'; url: string; replySubject: string; style: 'solid' | 'outline' }>
   | BlockOf<'callout', { title: string; text: string; tone: 'accent' | 'success' | 'warning' | 'neutral' }>
-  | BlockOf<'product', { title: string; description: string; price: string; oldPrice: string; note: string }>
+  | BlockOf<'product', { title: string; description: string; price: string; oldPrice: string; note: string; picture?: PictureRef }>
   | BlockOf<'coupon', { title: string; code: string; note: string }>
   | BlockOf<'event', { title: string; date: string; time: string; place: string; note: string }>
   | BlockOf<'columns', { columns: { title: string; text: string }[] }>
   | BlockOf<'quote', { text: string; author: string }>
   | BlockOf<'divider', object>
   | BlockOf<'spacer', { size: 'small' | 'medium' | 'large' }>
-  | BlockOf<'file', { fileId: string; name: string; sizeText: string; requestAddress: string }>;
+  | BlockOf<'file', { fileId: string; name: string; sizeText: string; requestAddress: string }>
+  /** `picture` is absent only in the editor, until one is chosen; such a block is never sent. */
+  | BlockOf<'picture', { picture?: PictureRef; size: 'full' | 'medium' | 'small'; caption: string; url: string }>
+  | BlockOf<'pictureText', { picture?: PictureRef; side: 'start' | 'end'; title: string; text: string; url: string }>;
 export type BlockType = DesignBlock['type'];
 export type EmailDesign = {
-  version: 1; palette: PaletteId; accent: string | null; font: 'modern' | 'classic'; masthead: boolean; preheader: string; blocks: DesignBlock[];
+  version: 1; palette: PaletteId; accent: string | null; font: 'modern' | 'classic'; masthead: boolean; logo?: PictureFacts; preheader: string; blocks: DesignBlock[];
 };
-export type GalleryItem = { key: string; name: string; category: 'sale' | 'news' | 'event' | 'community' | 'service'; subject: string; design: EmailDesign };
+export type GalleryItem = { key: string; name: string; category: 'sale' | 'news' | 'event' | 'community' | 'service'; subject: string; design: EmailDesign; spots?: string[]; branded?: EmailDesign | null };
 
 export type RuleCondition =
   | { kind: 'joined'; op: 'within' | 'before'; days: number }

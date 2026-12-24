@@ -58,49 +58,60 @@ export type LoginInput = {
 export async function login(db: Db, clock: Clock, input: LoginInput): Promise<LoginResult> {
   const at = clock.now();
 
-  return db.withSystem(async (tx) => {
+  // 1. Take an attempt BEFORE looking at the password. Counting after the check let any number of parallel guesses through on
+  // the same old count; here the row update queues them, and the one that reaches the threshold locks out the rest.
+  const claim = await db.withSystem(async (tx) => {
     const user = await findUserByEmail(tx, input.email);
+    if (!user) return { user: null, attempt: null };
+    const r = await tx.query<{ n: number; password_hash: string }>(
+      `UPDATE users SET failed_login_count = failed_login_count + 1
+        WHERE id = $1 AND status = 'active' AND (locked_until IS NULL OR locked_until <= $2)
+        RETURNING failed_login_count AS n, password_hash`, [user.id, at]);
+    const row = r.rows[0];
+    if (!row) return { user, attempt: null };
+    const lockUntil = row.n >= LOCK_THRESHOLD ? new Date(at.getTime() + lockoutMs(row.n)) : null;
+    await tx.query(`UPDATE users SET locked_until = $2 WHERE id = $1`, [user.id, lockUntil]);
+    return { user, attempt: { n: row.n, locked: lockUntil !== null, hash: row.password_hash } };
+  });
 
+  // 2. Outside any transaction (argon2 is slow by design and must not hold a connection), and always once: an unknown, locked or
+  // disabled account costs the same time as a wrong password, so the clock does not say which addresses exist.
+  const matches = await verifyPassword(input.password, claim.attempt?.hash ?? await dummyHash());
+
+  return db.withSystem(async (tx) => {
+    const { user, attempt } = claim;
     if (!user) {
-      // Spend comparable time on an unknown address so the response time does not separate
-      // "no such account" from "wrong password". The cost is one argon2 verify per bogus login.
-      await verifyPassword(input.password, await dummyHash());
       await audit(tx, {
         tenantId: null, action: 'auth.login_failed', decision: 'denied', actorType: 'user',
         actorEmail: input.email.trim(), detail: { reason: 'unknown_user' },
       });
       return { ok: false, reason: 'invalid_credentials' };
     }
-
-    if (user.status !== 'active' || (user.lockedUntil && user.lockedUntil > at)) {
-      await audit(tx, {
-        tenantId: null, action: 'auth.login_failed', decision: 'denied', actorType: 'user',
-        actorUserId: user.id, actorEmail: user.email,
-        detail: { reason: user.status !== 'active' ? 'disabled' : 'locked' },
-      });
+    const denied = (detail: Record<string, unknown>) => audit(tx, {
+      tenantId: null, action: 'auth.login_failed', decision: 'denied', actorType: 'user',
+      actorUserId: user.id, actorEmail: user.email, detail,
+    });
+    if (!attempt) {
+      await denied({ reason: user.status !== 'active' ? 'disabled' : 'locked' });
+      return { ok: false, reason: 'invalid_credentials' };
+    }
+    if (!matches) {
+      await denied({ reason: 'bad_password', failedLoginCount: attempt.n, locked: attempt.locked });
       return { ok: false, reason: 'invalid_credentials' };
     }
 
-    if (!(await verifyPassword(input.password, user.passwordHash))) {
-      const failed = user.failedLoginCount + 1;
-      const lockUntil = failed >= LOCK_THRESHOLD ? new Date(at.getTime() + lockoutMs(failed)) : null;
-      await tx.query(
-        `UPDATE users SET failed_login_count = $2, locked_until = $3 WHERE id = $1`,
-        [user.id, failed, lockUntil]);
-      await audit(tx, {
-        tenantId: null, action: 'auth.login_failed', decision: 'denied', actorType: 'user',
-        actorUserId: user.id, actorEmail: user.email,
-        detail: { reason: 'bad_password', failedLoginCount: failed, locked: lockUntil !== null },
-      });
+    // The password that was right a moment ago must still be the password: a reset in between has just ended every session.
+    const cleared = await tx.query(
+      `UPDATE users SET failed_login_count = 0, locked_until = NULL WHERE id = $1 AND status = 'active' AND password_hash = $2`,
+      [user.id, attempt.hash]);
+    if (cleared.rowCount === 0) {
+      await denied({ reason: 'changed_meanwhile' });
       return { ok: false, reason: 'invalid_credentials' };
     }
 
     const membership = await findMembership(tx, user.id);
     if (!membership) {
-      await audit(tx, {
-        tenantId: null, action: 'auth.login_failed', decision: 'denied', actorType: 'user',
-        actorUserId: user.id, actorEmail: user.email, detail: { reason: 'no_active_tenant' },
-      });
+      await denied({ reason: 'no_active_tenant' });
       return { ok: false, reason: 'no_tenant' };
     }
 
@@ -109,9 +120,7 @@ export async function login(db: Db, clock: Clock, input: LoginInput): Promise<Lo
       sessionKey: sessionKey(sessionId), userId: user.id, at,
       ip: input.ip ?? null, userAgent: input.userAgent ?? null,
     });
-    await tx.query(
-      `UPDATE users SET failed_login_count = 0, locked_until = NULL, last_login_at = $2 WHERE id = $1`,
-      [user.id, at]);
+    await tx.query(`UPDATE users SET last_login_at = $2 WHERE id = $1`, [user.id, at]);
     await audit(tx, {
       tenantId: membership.tenantId, action: 'auth.login', decision: 'accepted', actorType: 'user',
       actorUserId: user.id, actorEmail: user.email, detail: {},

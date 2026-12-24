@@ -38,8 +38,11 @@
 export type IpGate = {
   /** Record an attempt. `false` once the window's limit is exceeded. */
   allow: (ip: string, now: Date) => boolean;
-  /** Forget an address — called after a SUCCESSFUL login, so a shared office IP is not punished. */
-  reset: (ip: string) => void;
+  /**
+   * Give back ONE attempt, after a successful login, so an office (or a filtered-internet provider) behind one address is not
+   * punished for signing in. It never forgets the failures: clearing them let anybody with one account of their own guess for ever.
+   */
+  refund: (ip: string) => void;
   size: () => number;
 };
 
@@ -68,7 +71,7 @@ export function createIpGate(options: { limit: number; windowMs: number }): IpGa
       current.count += 1;
       return current.count <= options.limit;
     },
-    reset(ip) { windows.delete(ip); },
+    refund(ip) { const w = windows.get(ip); if (w && w.count > 0) w.count -= 1; },
     size: () => windows.size,
   };
 }

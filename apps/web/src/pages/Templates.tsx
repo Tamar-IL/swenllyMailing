@@ -71,11 +71,17 @@ export function TemplatesScreen() {
     {
       key: 'name', header: he.tmpl.columns.name, primary: true, stackedAs: 'headline',
       cell: (t) => (
-        <>
+        <span className="tmpl-cell">
+          <span className="tmpl-thumb" aria-hidden>
+            {t.design ? <DesignFrame src={`/api/templates/${t.id}/preview?v=${t.contentVersion}`} width={600} height={estimateHeight(t.design, 600)} title={t.name} thumb />
+              : <span className="tmpl-thumb__text" dir="auto">{t.bodyText.slice(0, 160)}</span>}
+          </span>
+          <span>
           <Link to={`/broadcasts/templates/${t.id}`} className="cell-link"><UserText value={t.name} /></Link>
           {t.design ? <span className="chip-neutral">{heD.templates.designed}</span> : null}
           {t.assistantDraft ? <span className="chip-neutral">{he.tmpl.assistantChip}</span> : null}
-        </>
+          </span>
+        </span>
       ),
     },
     { key: 'subject', header: he.tmpl.columns.subject, cell: (t) => <UserText value={t.subject} /> },

@@ -2,16 +2,19 @@
 import { useId, useState } from 'react';
 import { DesignFrame, estimateHeight } from './DesignFrame.tsx';
 import * as he from '../../i18n/heDesigner.ts';
+import * as hp from '../../i18n/hePictures.ts';
+import { designPictures } from '../../lib/pictures.ts';
 import type { EmailDesign, GroupView } from '../../lib/api.ts';
 import { groupsOf } from '../../lib/design.ts';
 
 const WIDTHS = { computer: 660, phone: 390 } as const;
 
-export type Reader = { named: boolean; group: string };
+export type Reader = { named: boolean; group: string; blocked?: boolean };
 export function previewSrc(base: string, version: number, reader: Reader): string {
   const q = new URLSearchParams({ v: String(version) });
   if (!reader.named) q.set('name', '');
   if (reader.group !== '') q.set('group', reader.group);
+  if (reader.blocked) q.set('pictures', 'off');
   return `${base}?${q.toString()}`;
 }
 
@@ -46,9 +49,10 @@ export function PreviewPane({
     (typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 640 ? 'phone' : initialWidth));
   const [reader, setReader] = useState<Reader>({ named: true, group: '' });
   const id = useId();
+  const hasPictures = designPictures(design).length > 0;
   const used = design ? groupsOf(design) : [];
   // A group that no condition mentions any more must not keep filtering the preview.
-  const effective = { ...reader, group: reader.group === 'none' ? (used.length ? 'none' : '') : used.includes(reader.group) ? reader.group : '' };
+  const effective = { ...reader, group: reader.group === 'none' ? (used.length ? 'none' : '') : used.includes(reader.group) ? reader.group : '', blocked: hasPictures && reader.blocked === true };
 
   return (
     <section className="preview-pane" aria-labelledby={id}>
@@ -76,6 +80,12 @@ export function PreviewPane({
               </select>
             </label>
           ) : null}
+        </div>
+      ) : null}
+      {view === 'design' && hasPictures ? (
+        <div className={`blocked-view${effective.blocked ? ' is-on' : ''}`}>
+          <Toggle label={hp.preview.toggle} value={effective.blocked ? 'off' : 'on'} onChange={(v) => setReader({ ...reader, blocked: v === 'off' })} options={[['on', hp.preview.shown], ['off', hp.preview.blocked]]} />
+          <p className="footnote" role="status">{effective.blocked ? hp.preview.blockedNote : hp.preview.invite}</p>
         </div>
       ) : null}
       {note ? <p className="footnote" role="status">{note}</p> : null}

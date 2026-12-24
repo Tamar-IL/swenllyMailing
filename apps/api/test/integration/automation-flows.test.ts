@@ -377,6 +377,18 @@ describe('flows: pause, edits and people halfway', () => {
     });
   });
 
+  it('a message on its way to somebody, or stuck there, is not removed with its step or its automation', async () => {
+    await inWorld('flowinflight', async (w) => {
+      const a = await make(w); const m = await add(w, a, message('סדרה-1', 0)); await start(w, a.id);
+      await subscribeAndConfirm(w.t, w.shop, 'p@reader.example'); await sweep(w); await post(w, `/api/automations/${a.id}/pause`);
+      const claim = (status: string) => sql(w, `UPDATE broadcast_recipients SET status = $1::recipient_status WHERE broadcast_id = $2`, [status, m]);
+      await claim('sending');
+      for (const url of [`/api/automations/${a.id}/steps/${m}`, `/api/automations/${a.id}`]) { const r = await api(w.t, w.s, 'DELETE', url); assert.equal(r.status, 409, url); assert.equal(errorOf(r), 'automation_still_sending'); }
+      assert.equal((await read(w, a.id)).steps.length, 1);
+      await claim('queued'); assert.equal((await api(w.t, w.s, 'DELETE', `/api/automations/${a.id}/steps/${m}`)).status, 200, 'nobody was reached');
+    });
+  });
+
   it('people halfway when the change was installed go on from where they were, and get nothing twice', async () => {
     await inWorld('flowhalf', async (w) => {
       const a = await make(w); await add(w, a, message('סדרה-1', 0)); await add(w, a, message('סדרה-2', 2 * D)); await start(w, a.id);

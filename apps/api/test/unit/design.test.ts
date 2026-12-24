@@ -22,6 +22,7 @@ const design = (blocks: unknown[], o: Record<string, unknown> = {}): EmailDesign
   assert.ok(r.ok, JSON.stringify(r));
   return r.design;
 };
+const PICTURE = { pictureId: '33333333-3333-4333-8333-333333333333', sha256: 'a'.repeat(64), width: 800, height: 400, bytes: 90_000, kind: 'jpeg', alt: 'ALT' };
 const EVERY = [
   { type: 'hero', kicker: 'K', title: 'T', subtitle: 'S' }, { type: 'heading', text: 'H' }, { type: 'text', text: 'X' },
   { type: 'list', style: 'number', items: ['one', 'two'] }, { type: 'button', label: 'B', action: 'link', url: 'https://shop.example/a?b=1&c=2' },
@@ -29,6 +30,7 @@ const EVERY = [
   { type: 'product', title: 'P', description: 'E', price: '49', oldPrice: '69', note: 'N' }, { type: 'coupon', title: 'O', code: 'ZX10', note: '' },
   { type: 'event', title: 'V', date: 'D1', time: 'T1', place: 'L1', note: '' }, { type: 'columns', columns: [{ title: 'A1', text: 'A2' }, { title: '', text: 'B2' }] },
   { type: 'quote', text: 'U', author: 'W' }, { type: 'divider' }, { type: 'spacer', size: 'small' }, { type: 'file', fileId: F1, name: 'F.pdf', sizeText: '1MB', requestAddress: 'r@x.example' },
+  { type: 'picture', picture: PICTURE, size: 'full', caption: 'CAP', url: '' }, { type: 'pictureText', picture: PICTURE, side: 'end', title: 'PT', text: 'PX', url: '' },
 ];
 const lintInput = (d: EmailDesign, subject: string): LintInput => ({
   subject: applyAdvertisingLabel(subject, true), bodyText: designBodyText(d, AROUND), bodyHtml: designLintHtml(d, AROUND), replyAddress: AROUND.replyAddress,
@@ -92,9 +94,10 @@ describe('design: what is rendered', () => {
   it('holds no script, image, style sheet, class or remote reference, and escapes owner text in every field', () => {
     const evil = '"><script>x</script><img src=q>\'';
     const poison = (v: unknown): unknown => (typeof v === 'string' ? evil : Array.isArray(v) ? v.map(poison) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, poison(x)])) : v);
-    const blocks = EVERY.map((b) => ({ ...(poison(b) as object), type: b.type, ...('action' in b ? { action: b.action, url: 'https://a.example' } : {}), ...('fileId' in b ? { fileId: F1 } : {}) }));
+    const blocks = EVERY.map((b) => ({ ...(poison(b) as object), type: b.type, ...('action' in b ? { action: b.action, url: 'https://a.example' } : {}), ...('fileId' in b ? { fileId: F1 } : {}), ...('picture' in b ? { url: '', picture: { ...PICTURE, alt: evil } } : {}) }));
     const html = renderDesignHtml({ design: design(blocks, { preheader: evil }), ctx: ctx({ brandName: evil }), footerText: evil, subject: evil, noticeText: evil });
-    assert.doesNotMatch(html, /<script|<img|<style|<link|<iframe|\bclass=|url\(|\son\w+=/i);
+    assert.deepEqual(new Set([...html.matchAll(/<img src="([^"]*)"/g)].map((m) => m[1])), new Set(['cid:p33333333333343338333333333333333@pictures']), 'only our own pictures, from inside the message');
+    assert.doesNotMatch(html.replace(/<img src="cid:[^>]+>/g, ''), /<script|<img|<style|<link|<iframe|\bclass=|url\(|\son\w+=/i);
     assert.equal((html.match(/&lt;script&gt;/g) ?? []).length > 20, true);
   });
   it('both parts say the same words, and the printed address is under the button', () => {
@@ -130,7 +133,7 @@ describe('design: the starters and "design this for me"', () => {
     assert.ok(GALLERY.length >= 8); assert.equal(new Set(GALLERY.map((g) => g.key)).size, GALLERY.length);
     for (const g of GALLERY) assert.deepEqual(lintBroadcast(lintInput(g.design, g.subject)).findings.filter((f) => f.rule !== 'L-15').map((f) => `${f.rule} ${f.message}`), [], g.key);
     const flagged = GALLERY.filter((g) => lintBroadcast(lintInput(g.design, g.subject)).findings.some((f) => f.rule === 'L-15')).map((g) => g.key);
-    assert.deepEqual(flagged, ['sale-week', 'new-product', 'newsletter', 'announcement', 'invitation', 'shiur', 'community', 'thanks']);
+    assert.deepEqual(flagged, ['show', 'collection', 'story', 'sale-week', 'new-product', 'newsletter', 'announcement', 'invitation', 'shiur', 'community', 'thanks']);
     const real = design([{ type: 'text', text: 'הנושא השני שעל סדר היום, ועדכון ראשון מהשטח. כתבו לנו.' }, { type: 'event', title: 'ערב לימוד', date: 'יום שלישי', time: '20:00', place: 'רחוב הרב קוק 3' }]);
     assert.ok(!lintBroadcast(lintInput(real, 'ערב')).findings.some((f) => f.rule === 'L-15'), 'ordinary words are not samples');
   });

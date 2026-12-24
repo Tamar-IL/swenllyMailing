@@ -15,16 +15,19 @@ export function estimateHeight(design: EmailDesign | null | undefined, width: nu
   const perLine = width < 500 ? 36 : 62;
   const lines = (s: string) => s.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / perLine)), 0);
   const text = (s: string, lh = 27) => (s.trim() === '' ? 0 : lines(s) * lh);
+  const tall = (p: { width: number; height: number } | undefined, w: number) => { const shown = p ? Math.min(w, width - 40, p.width) : 0; return p ? 12 + (shown * p.height) / p.width : 0; };
   const blocks = design.blocks.reduce((sum, b) => {
     const h = (() => {
       switch (b.type) {
-        case 'hero': return 150 + text(b.title, 40) + text(b.subtitle);
+        case 'hero': return 150 + text(b.title, 40) + text(b.subtitle) + tall(b.picture, 600);
+        case 'picture': return tall(b.picture, b.size === 'full' ? 600 : b.size === 'medium' ? 380 : 220) + text(b.caption) + (b.url ? 30 : 0);
+        case 'pictureText': return 60 + (width < 500 ? tall(b.picture, 520) + text(b.text) : Math.max(tall(b.picture, 230), text(b.text) * 1.8));
         case 'heading': return 20 + text(b.text, 36);
         case 'text': return 10 + text(b.text, b.size === 'large' ? 34 : 27);
         case 'list': return b.items.reduce((n, i) => n + 8 + Math.max(27, text(i)), 0);
         case 'button': return width < 500 ? 140 : 100;
         case 'callout': return 70 + text(b.text);
-        case 'product': return 110 + text(b.description) + text(b.note);
+        case 'product': return (width < 500 ? tall(b.picture, 300) : 40) + 110 + text(b.description) + text(b.note);
         case 'coupon': return 130 + text(b.note);
         case 'event': return 160 + text(b.note);
         case 'columns': return 60 + Math.max(...b.columns.map((c) => text(c.text) * (width < 500 ? 2 : b.columns.length / 1.5)));

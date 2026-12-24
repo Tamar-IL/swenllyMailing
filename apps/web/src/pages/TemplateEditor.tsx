@@ -22,6 +22,7 @@ import { DesignEditor } from '../components/designer/DesignEditor.tsx';
 import { designRefusal, type DesignRefusal } from '../components/designer/designErrors.ts';
 import { GalleryDialog } from '../components/designer/GalleryDialog.tsx';
 import { ModeChoice, type Mode } from '../components/designer/ModeChoice.tsx';
+import { useBrand } from '../components/designer/useBrand.ts';
 import { PreviewPane } from '../components/designer/PreviewPane.tsx';
 import { useDesignHistory } from '../components/designer/useDesignHistory.ts';
 import * as he from '../i18n/he.ts';
@@ -46,6 +47,7 @@ export function TemplateEditorScreen() {
   const [body, setBody] = useState('');
   const [mode, setMode] = useState<Mode>(isNew ? 'designed' : 'text');
   const history = useDesignHistory();
+  const { look } = useBrand();
   const design = history.design;
   const [refused, setRefused] = useState<DesignRefusal | null>(null);
   const [galleryOpen, setGalleryOpen] = useState(false);
@@ -259,7 +261,7 @@ export function TemplateEditorScreen() {
         </div>
       </Wrap>
 
-      <GalleryDialog open={galleryOpen} onClose={closeGallery} onPick={pickGallery} onBlank={() => applyDesign(emptyDesign(), subject)} />
+      <GalleryDialog open={galleryOpen} onClose={closeGallery} onPick={pickGallery} onBlank={() => applyDesign(emptyDesign(look), subject)} />
       <Modal
         open={dropping} title={heD.mode.toTextTitle} onClose={closeDropping}
         footer={(

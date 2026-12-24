@@ -122,6 +122,15 @@ export function createServer(options: ServerOptions) {
       : false,
   });
 
+  // The last resort, for routes outside the kernel. A database or library error names columns and values, so it goes to the log only.
+  // Fastify's own refusals (a body too large, a bad address) keep their code and words.
+  app.setErrorHandler((err: { statusCode?: number; message?: string; code?: string }, req, reply) => {
+    const status = typeof err.statusCode === 'number' && err.statusCode >= 400 ? err.statusCode : 500;
+    if (status < 500) return reply.code(status).send({ error: err.code ?? 'bad_request', message: err.message });
+    options.logger.error({ err: err.message, route: req.routeOptions?.url ?? null }, 'http.unhandled');
+    return reply.code(status).send({ error: 'internal_error' });
+  });
+
   /**
    * Every route the instance ends up serving, collected as it is registered.
    *

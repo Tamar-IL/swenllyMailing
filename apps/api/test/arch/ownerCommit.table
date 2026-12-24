@@ -2,13 +2,20 @@ DELETE /api/assistant/conversation
 DELETE /api/automations/:id
 DELETE /api/automations/:id/steps/:stepId
 DELETE /api/broadcasts/:id/send-lock
+DELETE /api/campaign-folders/:id
 DELETE /api/groups/:id
 DELETE /api/imports/:id
+DELETE /api/pictures/:id
 DELETE /api/templates/:id
 PATCH /api/automations/:id
 PATCH /api/automations/:id/steps/:stepId
+PATCH /api/brand
 PATCH /api/broadcasts/:id
+PATCH /api/files/:id
+PATCH /api/campaign-folders/:id
+PATCH /api/campaigns/:id
 PATCH /api/groups/:id
+PATCH /api/pictures/:id
 PATCH /api/settings
 PATCH /api/settings/assistant
 PATCH /api/setup/mode
@@ -26,6 +33,8 @@ POST /api/broadcasts/:id/lint
 POST /api/broadcasts/:id/resend-missed
 POST /api/broadcasts/:id/schedule
 POST /api/broadcasts/:id/send-lock
+POST /api/campaign-folders
+POST /api/campaigns/bulk
 POST /api/design/from-text
 POST /api/files
 POST /api/group-rules/preview
@@ -51,6 +60,7 @@ POST /api/inbound/quarantine/:id/release
 POST /api/inbound/quarantine/release
 POST /api/integrations/drive/connect
 POST /api/integrations/drive/disconnect
+POST /api/pictures
 POST /api/self-test
 POST /api/settings/reply-to/confirm
 POST /api/settings/reply-to/request

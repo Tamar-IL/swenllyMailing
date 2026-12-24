@@ -92,7 +92,7 @@ export const AUTH_ROUTES: readonly PublicRoute[] = [
         throw new HttpError(401, 'invalid_credentials', 'invalid credentials');
       }
 
-      gatesFor(ctx).login.reset(clientIp(ctx));
+      gatesFor(ctx).login.refund(clientIp(ctx));
       const key = sessionKey(result.sessionId);
       ctx.reply.header('set-cookie',
         sessionCookieHeader(ctx.deps.config, result.sessionId, SESSION_MAX_AGE_SECONDS));

@@ -50,6 +50,7 @@ import { currentWindow, planPace } from '../../domain/broadcast/pace.ts';
 import {
   buildBroadcastMessage, recordPaceState, recordSend, recordSendFailure, sentInWindow,
 } from '../../domain/broadcast/send.ts';
+import { loadMessagePictures } from '../../domain/pictures/service.ts';
 import { resolveBroadcastPlaceholders } from '../../domain/broadcast/placeholders.ts';
 import { laneSettingsFor } from '../../domain/files/deliver.ts';
 import { planDailySendCap } from '../../domain/billing/entitlements.ts';
@@ -271,6 +272,10 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
       ...prepared.broadcast, ...(resolved ? { bodyText: resolved.bodyText, bodyHtml: resolved.bodyHtml } : {}),
     };
 
+    // Before anyone is claimed: a picture that is missing or changed stops the whole batch, not one reader after another.
+    const pictures = allowance > 0
+      ? await deps.db.withTenant(tenantId, (tx) => loadMessagePictures(tx, deps.blobStore, tenantId, prepared.broadcast.design)) : undefined;
+
     for (let i = 0; i < allowance; i++) {
       const recipient = await deps.db.withTenant(tenantId, (tx) =>
         claimNextRecipient(tx, tenantId, prepared.broadcast.id, deps.clock.now(), {
@@ -281,6 +286,7 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
       const message = buildBroadcastMessage({
         tenant, broadcast: resolvedBroadcast, recipient, config: deps.compose,
         ...(resolved ? { files: resolved.files, attachmentByFile: resolved.attachmentByFile } : {}),
+        ...(pictures ? { pictures } : {}),
       });
 
       try {

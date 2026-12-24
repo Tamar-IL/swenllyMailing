@@ -404,12 +404,19 @@ export async function updateStep(tx: Tx, input: Actor & StepInput & { id: string
   return (await getAutomation(tx, input.tenant.id, input.id))!;
 }
 
+/** Mail being handed over at this moment, or whose claim is stuck, may have reached somebody: until that is known it is kept as evidence. */
+async function notGoingOut(tx: Tx, tenantId: string, messageIds: readonly string[]): Promise<void> {
+  const r = await tx.query(`SELECT 1 FROM broadcast_recipients WHERE tenant_id = $1 AND broadcast_id = ANY($2::uuid[]) AND status = 'sending' LIMIT 1`, [tenantId, messageIds]);
+  if ((r.rowCount ?? 0) > 0) throw new AutomationError(409, 'automation_still_sending');
+}
+
 export async function removeStep(tx: Tx, input: Actor & { id: string; stepId: string }): Promise<AutomationView> {
   const a = await editable(tx, input.tenant.id, input.id);
   const step = a.steps.find((s) => s.id === input.stepId.toLowerCase());
   if (!step) throw new AutomationError(404, 'not_found');
   // A message that reached people is evidence of what they were sent.
   if (step.kind === 'message' && step.sent > 0) throw new AutomationError(409, 'automation_step_has_history', { sent: step.sent });
+  if (step.kind === 'message') await notGoingOut(tx, input.tenant.id, [step.id]);
   if (a.steps.some((s) => s.parentId === step.id)) throw new AutomationError(409, 'automation_check_has_steps');
   if (a.steps.some((s) => s.condition?.messageId === step.id)) throw new AutomationError(409, 'automation_step_in_condition');
   if (step.kind === 'message') await tx.query(`DELETE FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND automation_id = $3 AND status = 'draft'`, [input.tenant.id, step.id, input.id]);
@@ -538,8 +545,9 @@ export async function pauseAutomation(
 
 export async function deleteAutomation(tx: Tx, input: Actor & { id: string }): Promise<void> {
   const a = await editable(tx, input.tenant.id, input.id);
-  const sent = a.steps.reduce((n, s) => n + s.sent, 0);
+  const sent = a.steps.reduce((n, s) => (s.kind === 'message' ? n + s.sent : n), 0);
   if (sent > 0) throw new AutomationError(409, 'automation_has_history', { sent });
+  await notGoingOut(tx, input.tenant.id, a.steps.flatMap((s) => (s.kind === 'message' ? [s.id] : [])));
   await tx.query(`DELETE FROM automations WHERE tenant_id = $1 AND id = $2`, [input.tenant.id, input.id]);
   await log(tx, input, input.id, 'automation.deleted', {});
 }

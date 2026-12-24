@@ -5,12 +5,22 @@
  * The server owns the rules (`apps/api/src/domain/design/model.ts`). What is mirrored here is only what
  * lets the owner hear about a problem beside the field, before a save refuses it.
  */
-import type { BlockAudience, BlockType, DesignBlock, EmailDesign } from './api.ts';
+import type { BlockAudience, BlockType, Brand, DesignBlock, EmailDesign } from './api.ts';
+import { pictureOf } from './pictures.ts';
 
 export const LIMITS = { blocks: 60, items: 30, text: 5000, short: 200, label: 60, url: 2000, columns: 3 } as const;
 
-export const emptyDesign = (): EmailDesign =>
-  ({ version: 1, palette: 'navy', accent: null, font: 'modern', masthead: true, preheader: '', blocks: [] });
+export const emptyDesign = (brand?: Brand | null): EmailDesign => {
+  const plain: EmailDesign = { version: 1, palette: 'navy', accent: null, font: 'modern', masthead: true, preheader: '', blocks: [] };
+  return brand ? withBrand(plain, brand) : plain;
+};
+/** The owner's own look, copied in: a later change of the brand does not reach a message that has it. */
+export function withBrand(d: EmailDesign, b: Brand): EmailDesign {
+  const { logo: _own, ...rest } = d;
+  return { ...rest, palette: b.palette, accent: b.accent, font: b.font, masthead: b.masthead, ...(b.logo ? { logo: b.logo } : {}) };
+}
+export const wearsBrand = (d: EmailDesign, b: Brand): boolean =>
+  d.palette === b.palette && d.accent === b.accent && d.font === b.font && d.masthead === b.masthead && d.logo?.pictureId === b.logo?.pictureId;
 
 export const newId = (): string => `b-${Math.random().toString(36).slice(2, 10)}`;
 
@@ -32,6 +42,8 @@ export function newBlock(type: BlockType, file?: FileFacts): DesignBlock {
     case 'quote': return { ...base, type, text: '', author: '' };
     case 'divider': return { ...base, type };
     case 'spacer': return { ...base, type, size: 'medium' };
+    case 'picture': return { ...base, type, size: 'full', caption: '', url: '' };
+    case 'pictureText': return { ...base, type, side: 'start', title: '', text: '', url: '' };
     case 'file': return { ...base, type, ...(file ?? { fileId: '', name: '', sizeText: '', requestAddress: '' }) };
   }
 }
@@ -151,8 +163,16 @@ export function punycodeHost(raw: string): string | null {
   return new URL(raw.trim()).hostname;
 }
 
+const optionalUrl = (url: string): Issue[] => (url.trim() === '' || safeUrl(url) ? [] : [{ field: 'url', problem: 'invalid' }]);
+
 export function blockIssues(b: DesignBlock): Issue[] {
+  const p = pictureOf(b);
+  return [...(p ? need('picture.alt', p.alt) : []), ...ownIssues(b)];
+}
+function ownIssues(b: DesignBlock): Issue[] {
   switch (b.type) {
+    case 'picture': return [...(b.picture ? [] : [{ field: 'picture', problem: 'required' as const }]), ...optionalUrl(b.url)];
+    case 'pictureText': return [...need('text', b.text), ...optionalUrl(b.url)];
     case 'hero': return need('title', b.title);
     case 'heading': return need('text', b.text);
     case 'text': return need('text', b.text);
@@ -174,7 +194,7 @@ export function blockIssues(b: DesignBlock): Issue[] {
 
 /** Whether the owner typed anything into a block: an incomplete block with words in it must not vanish silently. */
 export function hasOwnWords(b: DesignBlock): boolean {
-  const skip = new Set(['id', 'type', 'showTo', 'align', 'size', 'level', 'style', 'tone', 'action']);
+  const skip = new Set(['id', 'type', 'showTo', 'align', 'size', 'level', 'style', 'tone', 'action', 'side', 'look']);
   const fresh = newBlock(b.type) as unknown as Record<string, unknown>;
   return Object.entries(b).some(([k, v]) => !skip.has(k) && JSON.stringify(v) !== JSON.stringify(fresh[k]));
 }
@@ -194,6 +214,8 @@ export function blockSummary(b: DesignBlock): string {
   const raw = (() => {
     switch (b.type) {
       case 'hero': return b.title;
+      case 'picture': return b.picture?.alt || b.caption;
+      case 'pictureText': return b.title || b.text;
       case 'heading': case 'text': case 'quote': return b.text;
       case 'list': return b.items.filter((i) => i.trim() !== '').join(' · ');
       case 'button': return b.label;
@@ -214,6 +236,8 @@ export function designText(d: EmailDesign | null): string {
   return d.blocks.map((b) => {
     switch (b.type) {
       case 'hero': return [b.kicker, b.title, b.subtitle];
+      case 'picture': return [b.caption, b.url];
+      case 'pictureText': return [b.title, b.text, b.url];
       case 'heading': case 'text': return [b.text];
       case 'list': return b.items;
       case 'button': return [b.label, b.action === 'link' ? b.url : '', b.replySubject];

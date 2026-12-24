@@ -11,7 +11,8 @@ const TRIGGER = /^[\s‎‏‪-‮⁦-⁩﻿]*[=+\-@\t\r]/;
 export function safeCell(value: unknown): string {
   let s = value === null || value === undefined ? '' : String(value);
   if (TRIGGER.test(s)) s = `'${s}`;
-  if (/[",\r\n]/.test(s)) s = `"${s.replace(/"/g, '""')}"`;
+  // `;` too: a spreadsheet set to a European locale splits on it, and the piece after it would start a cell of its own.
+  if (/[",;\r\n]/.test(s)) s = `"${s.replace(/"/g, '""')}"`;
   return s;
 }
 

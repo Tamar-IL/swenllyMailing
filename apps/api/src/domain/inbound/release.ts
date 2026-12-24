@@ -187,7 +187,7 @@ export async function releaseQuarantine(
   // ---- 5. Classify + dispatch. Token lookup, sender-binding and A3 are entirely inside these
   // handlers, untouched — this file never calls them directly. ---------------------------------
   const body = message.strippedText ?? message.textBody ?? '';
-  const intent = classify(resolution.slot, body);
+  const intent = classify(resolution.slot, body, message.subject);
   const detail = await dispatch(
     { db, queue, clock, logger: pipeline.logger, config },
     { tenant, intent, message, body, at, operatorRelease: { actorUserId } },

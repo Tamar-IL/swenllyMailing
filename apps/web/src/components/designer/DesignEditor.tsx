@@ -10,6 +10,10 @@ import { fileFacts } from './fileFacts.ts';
 import { ThemePanel } from './ThemePanel.tsx';
 import { BlockIcon, IconDown, IconDuplicate, IconGrip, IconPlus, IconRedo, IconRemove, IconUndo, IconUp } from './icons.tsx';
 import * as he from '../../i18n/heDesigner.ts';
+import * as hp from '../../i18n/hePictures.ts';
+import { designPictures, MESSAGE_BYTES } from '../../lib/pictures.ts';
+import { formatBytes } from '../../lib/format.ts';
+import { useBrand } from './useBrand.ts';
 import type { BlockType, DesignBlock, GroupView } from '../../lib/api.ts';
 import {
   addBlock, blockIssues, blockSummary, duplicateBlock, emptyDesign, LIMITS, moveBlock, newBlock, newId, removeBlock, updateBlock,
@@ -33,6 +37,9 @@ export function DesignEditor({
 }) {
   const toast = useToast();
   const { design, set } = history;
+  const { answer: brand, look } = useBrand();
+  const carried = designPictures(design);
+  const bytes = carried.reduce((n, p) => n + p.bytes, 0);
   const blocks = design?.blocks ?? [];
   const [openId, setOpenId] = useState<string | null>(null);
   /** `null` = closed; otherwise where the new block goes. */
@@ -70,7 +77,7 @@ export function DesignEditor({
   const closeFiles = useCallback(() => setFileAt(null), []);
 
   const insert = (block: DesignBlock, at: number) => {
-    set(addBlock(history.designRef.current ?? emptyDesign(), block, at));
+    set(addBlock(history.designRef.current ?? emptyDesign(look), block, at));
     setOpenId(block.id);
     setFocus({ id: block.id, target: 'field' });
   };
@@ -112,7 +119,7 @@ export function DesignEditor({
   };
   const restore = () => {
     if (!removed) return;
-    set(addBlock(history.designRef.current ?? emptyDesign(), removed.block, removed.index));
+    set(addBlock(history.designRef.current ?? emptyDesign(look), removed.block, removed.index));
     setFocus({ id: removed.block.id, target: 'toggle' });
     setRemoved(null);
   };
@@ -178,7 +185,15 @@ export function DesignEditor({
           <button type="button" className="tool-btn deditor__gallery" onClick={onOpenGallery}>{he.gallery.open}</button>
         </div>
 
-        {design ? <ThemePanel design={design} onChange={(next, key) => set(next, key)} /> : null}
+        {design ? <ThemePanel design={design} brand={brand} onChange={(next, key) => set(next, key)} /> : null}
+
+        {carried.length > 0 ? (
+          <div className={`picture-weight${bytes > MESSAGE_BYTES ? ' is-over' : ''}`}>
+            <span>{hp.weight.line(formatBytes(bytes), formatBytes(MESSAGE_BYTES))}</span>
+            <progress max={MESSAGE_BYTES} value={Math.min(bytes, MESSAGE_BYTES)} aria-label={hp.weight.line(formatBytes(bytes), formatBytes(MESSAGE_BYTES))} />
+            {bytes > MESSAGE_BYTES ? <p role="alert">{hp.weight.over}</p> : null}
+          </div>
+        ) : null}
 
         {blocks.length === 0 ? (
           <div className="start-card">
@@ -186,7 +201,7 @@ export function DesignEditor({
             <p>{he.editor.emptyBody}</p>
             <div className="start-card__actions">
               <Button variant="primary" onClick={onOpenGallery}>{he.editor.fromGallery}</Button>
-              <Button variant="secondary" data-add onClick={() => { if (!design) set(emptyDesign()); setAdding(0); }}>{he.editor.blank}</Button>
+              <Button variant="secondary" data-add onClick={() => { if (!design) set(emptyDesign(look)); setAdding(0); }}>{he.editor.blank}</Button>
             </div>
           </div>
         ) : null}

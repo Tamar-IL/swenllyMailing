@@ -200,6 +200,7 @@ export const errors: Record<string, string> = {
   automation_condition_invalid: 'בחרו מה לבדוק.',
   automation_check_has_steps: 'יש שלבים בתוך התנאי. הסירו או העבירו אותם קודם.',
   automation_step_in_condition: 'תנאי אחר בודק אם ההודעה הזו התקבלה. שנו קודם את התנאי.',
+  automation_still_sending: 'הודעה מכאן עדיין בדרך למישהו, ולכן אי אפשר להסיר אותה עכשיו. נסו שוב מאוחר יותר.',
   subscriber_not_found: 'האדם הזה כבר לא ברשימה.',
 };
 

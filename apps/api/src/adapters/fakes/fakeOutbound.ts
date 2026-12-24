@@ -57,7 +57,12 @@ export function createFakeOutbound(options: {
     async send(msg: OutboundMessage) {
       if (outageBudget > 0) { outageBudget--; throw new TransientError('fake-outbound', 'simulated outage'); }
 
-      const attachmentBytes = (msg.attachments ?? []).reduce((n, a) => n + a.content.length, 0);
+      const attachmentBytes = (msg.attachments ?? []).reduce((n, a) => n + a.content.length, 0)
+        + (msg.inlinePictures ?? []).reduce((n, p) => n + p.content.length, 0);
+      // As a mail program would: a picture the HTML never shows, one shown but not carried, or one carried twice is a broken message.
+      const shown = new Set([...(msg.htmlBody ?? '').matchAll(/src="cid:([^"]+)"/g)].map((m) => m[1]!));
+      const carried = (msg.inlinePictures ?? []).map((p) => p.cid);
+      if (shown.size !== carried.length || carried.some((c) => !shown.has(c))) throw new PermanentError('fake-outbound', 'the pictures shown and the pictures carried differ');
       if (attachmentBytes > scenario.outbound.maxAttachmentBytes) {
         throw new PayloadTooLargeError('fake-outbound', scenario.outbound.maxAttachmentBytes);
       }
@@ -103,6 +108,7 @@ export function createFakeOutbound(options: {
       return {
         maxAttachmentBytes: scenario.outbound.maxAttachmentBytes,
         dailyBudget: scenario.outbound.dailyBudget,
+        inlinePictures: true,
       };
     },
 

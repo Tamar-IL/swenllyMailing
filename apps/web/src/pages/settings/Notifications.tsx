@@ -11,10 +11,10 @@ const t = ac.notifications;
 function Toggle({ label, help, checked, onChange }: { label: string; help: string; checked: boolean; onChange: (v: boolean) => void }) {
   const id = useId();
   return (
-    <div className="toggle">
-      <input id={id} type="checkbox" role="switch" className="toggle__input" checked={checked} aria-describedby={`${id}-help`} onChange={(e) => onChange(e.currentTarget.checked)} />
-      <label htmlFor={id} className="toggle__label">{label}</label>
-      <span id={`${id}-help`} className="field__help toggle__help">{help}</span>
+    <div className="notify">
+      <input id={id} type="checkbox" role="switch" className="notify__input" checked={checked} aria-describedby={`${id}-help`} onChange={(e) => onChange(e.currentTarget.checked)} />
+      <label htmlFor={id} className="notify__label">{label}</label>
+      <span id={`${id}-help`} className="field__help notify__help">{help}</span>
     </div>
   );
 }
@@ -23,10 +23,10 @@ export function NotificationsSection(props: SectionProps) {
   const { v, set, footer } = useSettingsForm(props);
   return (
     <>
-      <Section title={t.digest} description={t.about(props.view.tenant.ownerEmail)}>
+      <Section description={t.about(props.view.tenant.ownerEmail)}>
         <Toggle label={t.digest} help={t.digestHelp} checked={v.digestEnabled} onChange={(x) => set('digestEnabled', x)} />
         {v.digestEnabled ? (
-          <div className="toggle__more">
+          <div className="notify__more">
             <Field label={t.hour} help={t.hourHelp(ac.clockOf(v.timezone))}>
               {({ id, describedBy }) => (
                 <select id={id} className="input input--short" aria-describedby={describedBy} value={v.digestHourLocal} onChange={(e) => set('digestHourLocal', Number(e.currentTarget.value))}>

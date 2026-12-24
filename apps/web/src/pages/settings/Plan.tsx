@@ -73,7 +73,7 @@ export function PlanSection() {
         <Row label={t.storage} used={b.usage.storage.usedBytes} limit={b.usage.storage.limitBytes} show={formatBytes} limited />
       </Section>
       {b.enabled ? <Section title={t.whenFull}><ul className="text-list">{t.whenFullList.map((x) => <li key={x}>{x}</li>)}</ul></Section> : null}
-      {canCancel ? <Section title={t.cancel}><div><Button variant="destructive" onClick={() => setAsking(true)}>{t.cancel}</Button></div></Section> : null}
+      {canCancel ? <Section><div><Button variant="destructive" onClick={() => setAsking(true)}>{t.cancel}</Button></div></Section> : null}
       <Modal
         open={asking} title={t.cancelTitle} onClose={() => setAsking(false)}
         footer={<><Button variant="secondary" onClick={() => setAsking(false)}>{t.cancelKeep}</Button><Button variant="destructive" loading={busy} onClick={() => void cancel()}>{t.cancelDo}</Button></>}

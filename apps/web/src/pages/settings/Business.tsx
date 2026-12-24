@@ -22,13 +22,14 @@ export function FooterPreview({ v, replyTo }: { v: Pick<Fields, 'displayName' | 
   const wanted = `/api/settings/footer?${new URLSearchParams({ displayName: v.displayName, senderIdentityLine: v.senderIdentityLine, unsubscribeIntro: v.unsubscribeIntro }).toString()}`;
   const path = useLater(wanted, 300);
   const footer = useQuery<{ footer: string }>(path);
+  // The address in the middle of the text is personal to each reader; the sample token the server fills in would only puzzle.
   const stale = path !== wanted || footer.loading;
   return (
     <figure className="footer-preview">
       <figcaption className="field__label">{ac.business.preview}</figcaption>
       <p className="footer-preview__from"><bdi dir="auto">{he.interpolate(he.settings.displayNamePreview, { name: v.displayName.trim() || '…' }).join('')}</bdi> <Machine value={replyTo} /></p>
       {footer.error && !stale ? <p className="field__error" role="alert">{ac.business.previewFailed}</p>
-        : <pre className={`footer-preview__text${stale ? ' is-stale' : ''}`} dir="auto" aria-busy={stale}>{footer.data?.footer ?? ac.business.previewStale}</pre>}
+        : <pre className={`footer-preview__text${stale ? ' is-stale' : ''}`} dir="auto" aria-busy={stale}>{footer.data ? footer.data.footer.replace(/\+unsub-[a-z0-9]+@/g, '+unsub-…@') : ac.business.previewStale}</pre>}
     </figure>
   );
 }
@@ -38,7 +39,7 @@ export function BusinessSection(props: SectionProps) {
   const idea = suggestLine(v);
   return (
     <>
-      <Section title={ac.business.details} description={ac.business.detailsAbout}>
+      <Section description={ac.business.detailsAbout}>
         <div className="form-grid">
           <TextField label={he.settings.displayName} value={v.displayName} maxLength={120} required error={error('displayName')} onChange={(e) => set('displayName', e.currentTarget.value)} />
           <TextField label={ac.business.contact} help={ac.business.contactHelp} value={v.contactPerson} maxLength={120} error={error('contactPerson')} onChange={(e) => set('contactPerson', e.currentTarget.value)} />

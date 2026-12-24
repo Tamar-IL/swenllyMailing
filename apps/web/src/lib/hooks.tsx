@@ -94,7 +94,12 @@ export function useMe(): Me {
 }
 
 /** Whether the signed-in person owns the open business. An editor prepares; the server refuses the rest (`editorAccess.ts`). */
-export const useIsOwner = (): boolean => useMe().user.role === 'owner';
+export function useIsOwner(): boolean {
+  const state = useContext(AuthContext)?.state;
+  return state?.status !== 'signedIn' || state.me.user.role === 'owner';
+}
+/** What only the owner may do is left out for an editor. The server refuses it either way. */
+export function OwnerOnly({ children, instead = null }: { children: ReactNode; instead?: ReactNode }) { return useIsOwner() ? <>{children}</> : <>{instead}</>; }
 
 // ---------------------------------------------------------------------------------------------
 // Data

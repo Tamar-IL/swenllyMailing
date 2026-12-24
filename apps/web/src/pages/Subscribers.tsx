@@ -32,21 +32,22 @@ import { importText, isPasted } from '../lib/importFlow.ts';
 import { SubscribersSubnav } from '../components/subnav.tsx';
 import { ManualAddDialog } from '../components/manualAdd.tsx';
 import { ImportBanners } from '../components/import.tsx';
-import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
+import { useIsOwner, useMe, useQuery, useToast } from '../lib/hooks.tsx';
 
 type TabKey = SubscriberStatus | 'ALL';
 const TAB_ORDER: TabKey[] = ['ACTIVE', 'PENDING', 'UNSUBSCRIBED', 'BOUNCED', 'ALL'];
 
 export function SubscribersScreen() {
   const me = useMe();
+  const owner = useIsOwner();   // adding, removing and downloading people are the owner's
   const toast = useToast();
   const [params, setParams] = useSearchParams();
   const [search, setSearch] = useState(params.get('q') ?? '');
   const [confirming, setConfirming] = useState<SubscriberRow | null>(null);
   const [busy, setBusy] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
-  const importConfig = useQuery<ImportConfig>('/api/imports/config');
-  const openImports = useQuery<{ imports: ImportBatch[] }>('/api/imports');
+  const importConfig = useQuery<ImportConfig>(owner ? '/api/imports/config' : null);
+  const openImports = useQuery<{ imports: ImportBatch[] }>(owner ? '/api/imports' : null);
   const [deleting, setDeleting] = useState<ImportBatch | null>(null);
 
   const tab = (params.get('status') as TabKey | null) ?? 'ALL';
@@ -155,18 +156,18 @@ export function SubscribersScreen() {
       <ScreenHeader
         title={he.subscribers.title}
         chip={<ConsentModeChip mode={me.tenant.consentMode} />}
-        actions={(
+        actions={owner ? (
           <>
             <Button variant="secondary" onClick={() => setManualOpen(true)}>{he.imports.manualOpen}</Button>
             <Link to="/subscribers/import" className="btn btn--primary btn--md">{he.imports.openImport}</Link>
           </>
-        )}
+        ) : undefined}
       />
       <SubscribersSubnav />
       <div className="list-tools">
         <Link to="/signup-kit" className="btn btn--text btn--sm">{hg.kit.link}</Link>
         {/* A plain link, so the browser saves the file itself; the server allows the owner only and logs it. */}
-        {me.user.role === 'owner' ? <a href="/api/subscribers/export.csv" download className="btn btn--text btn--sm">{hg.kit.download}</a> : null}
+        {owner ? <a href="/api/subscribers/export.csv" download className="btn btn--text btn--sm">{hg.kit.download}</a> : null}
       </div>
       <ImportBanners imports={openImports.data?.imports ?? []} liveCommit={importConfig.data?.commitEnabled ?? false} onDelete={setDeleting} />
       <Modal
@@ -247,7 +248,7 @@ export function SubscribersScreen() {
                 {he.subscribers.viewDetails}
               </Link>
               {/* F1's third leg: promoted out of the kebab, on ACTIVE rows only. */}
-              {row.status === 'ACTIVE' ? (
+              {owner && row.status === 'ACTIVE' ? (
                 <Button variant="quiet" size="sm" onClick={() => setConfirming(row)}>
                   {he.subscribers.markUnsubscribed}
                 </Button>

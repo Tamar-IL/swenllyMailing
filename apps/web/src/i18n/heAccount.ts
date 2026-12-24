@@ -21,9 +21,7 @@ export const header = {
   loadFailed: 'לא הצלחנו לטעון את רשימת העסקים.',
   menu: 'תפריט החשבון',
   menuWithProblem: (problem: string) => `תפריט החשבון. שימו לב: ${problem}`,
-  signedInAs: 'מחוברים בתור',
   address: 'הכתובת לקבלת הרשמות',
-  system: 'מצב המערכת',
   settings: 'הגדרות',
   help: 'עזרה',
   theme: 'תצוגה',
@@ -70,6 +68,8 @@ export const nav = {
 export const ownerOnly = {
   title: 'המסך הזה פתוח לבעלים בלבד',
   body: 'אתם מחוברים כעורכים. כדי לשנות כאן משהו, פנו לבעלי העסק.',
+  send: 'רק בעלי העסק שולחים. הטיוטה נשמרה, והם יכולים לפתוח אותה ולשלוח.',
+  turnOn: 'רק בעלי העסק מפעילים אוטומציה. מה שהכנתם נשמר.',
 } as const;
 
 export const save = {
@@ -100,7 +100,6 @@ export const approved = {
 } as const;
 
 export const business = {
-  details: 'פרטי העסק',
   detailsAbout: 'הפרטים נשמרים אצלכם. הם מגיעים לנמענים רק אם תכניסו אותם לשורת הזיהוי שלמטה.',
   website: 'אתר', websiteHelp: 'לא חובה.',
   address: 'כתובת', phone: 'טלפון', contact: 'איש קשר', contactHelp: 'למי לפנות אצלכם בעסק.',
@@ -233,7 +232,6 @@ export const invite = {
   join: 'הצטרפות',
   addTitle: 'הצטרפות לעסק נוסף',
   addIntro: (email: string) => `הקוד צריך להגיע במייל לכתובת שלכם, ${email}.`,
-  added: 'הצטרפתם.',
 } as const;
 
 const states: Record<string, { word: string; body: string | null }> = {

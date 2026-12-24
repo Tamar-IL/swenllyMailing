@@ -91,7 +91,7 @@ export function Shell() {
           <Heartbeat data={heartbeat.data} now={now} />
         </div>
         <div className="app-header__account">
-          {owner ? <ManualSetupButton /> : null}
+          <ManualSetupButton />
           <Bell now={now} />
           <AccountMenu heartbeat={heartbeat.data} unreachable={heartbeat.error !== null} now={now} billing={billing.data} />
         </div>

@@ -13,11 +13,12 @@ import {
 } from '../components/automation.tsx';
 import { ActivateDialog, composerLink } from '../components/automationActivate.tsx';
 import { statusClass } from './Automations.tsx';
+import { ownerOnly } from '../i18n/heAccount.ts';
 import * as he from '../i18n/he.ts';
 import * as hg from '../i18n/heGrowth.ts';
 import { api, type AutomationStep, type AutomationView } from '../lib/api.ts';
 import { formatDateTime, formatNumber } from '../lib/format.ts';
-import { useQuery, useToast } from '../lib/hooks.tsx';
+import { useIsOwner, useQuery, useToast } from '../lib/hooks.tsx';
 
 type Dialog =
   | { kind: 'activate' } | { kind: 'rename' } | { kind: 'delete' } | { kind: 'trigger' } | { kind: 'add' }
@@ -26,6 +27,7 @@ type Dialog =
 export function AutomationDetailScreen() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
+  const owner = useIsOwner();
   const toast = useToast();
   const q = useQuery<{ automation: AutomationView }>(`/api/automations/${id}`);
   const [local, setLocal] = useState<AutomationView | null>(null);
@@ -76,7 +78,7 @@ export function AutomationDetailScreen() {
       <ScreenHeader
         title={a.name}
         chip={<span className={statusClass(a.status)}>{hg.auto.status[a.status]}</span>}
-        actions={(
+        actions={!owner ? (active ? undefined : <Button variant="primary" disabled disabledReason={ownerOnly.turnOn}>{hg.auto.turnOn}</Button>) : (
           <>
             {active
               ? <Button variant="secondary" loading={busy} onClick={() => void pause()}>{hg.auto.pause}</Button>
@@ -148,7 +150,7 @@ export function AutomationDetailScreen() {
 
       <div className="head-actions">
         <Button variant="quiet" onClick={() => { setError(null); setDialog({ kind: 'rename' }); }}>{hg.auto.rename}</Button>
-        {active ? null : <Button variant="destructive" onClick={() => { setError(null); setDialog({ kind: 'delete' }); }}>{hg.auto.delete}</Button>}
+        {active || !owner ? null : <Button variant="destructive" onClick={() => { setError(null); setDialog({ kind: 'delete' }); }}>{hg.auto.delete}</Button>}
       </div>
 
       <ActivateDialog

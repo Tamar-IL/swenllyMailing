@@ -17,7 +17,7 @@ import * as hg from '../i18n/heGrowth.ts';
 import * as he from '../i18n/he.ts';
 import { type GroupView } from '../lib/api.ts';
 import { formatDate, formatNumber } from '../lib/format.ts';
-import { useQuery, useToast } from '../lib/hooks.tsx';
+import { OwnerOnly, useQuery, useToast } from '../lib/hooks.tsx';
 
 export function GroupsScreen() {
   const navigate = useNavigate();
@@ -56,7 +56,7 @@ export function GroupsScreen() {
     <>
       <ScreenHeader
         title={he.subscribers.title}
-        actions={<Button variant="primary" onClick={() => setCreating(true)}>{he.groups.newGroup}</Button>}
+        actions={<OwnerOnly><Button variant="primary" onClick={() => setCreating(true)}>{he.groups.newGroup}</Button></OwnerOnly>}
       />
       <SubscribersSubnav />
 
@@ -66,7 +66,7 @@ export function GroupsScreen() {
       {list.data && groups.length === 0 ? (
         <EmptyState
           title={he.groups.emptyTitle} body={he.groups.mentalModel}
-          action={<Button variant="primary" onClick={() => setCreating(true)}>{he.groups.newGroup}</Button>}
+          action={<OwnerOnly><Button variant="primary" onClick={() => setCreating(true)}>{he.groups.newGroup}</Button></OwnerOnly>}
         />
       ) : null}
 

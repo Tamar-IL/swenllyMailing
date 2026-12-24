@@ -15,6 +15,7 @@ import { Link } from 'react-router-dom';
 import { Button, ErrorState, Loading, Modal } from './primitives.tsx';
 import { InfoStrip } from './status.tsx';
 import { Machine } from '../lib/bidi.tsx';
+import { useIsOwner } from '../lib/hooks.tsx';
 import * as he from '../i18n/he.ts';
 import {
   api, ApiError, type TestAddress, type TestAddresses, type TestSendView, type TestSource,
@@ -231,6 +232,7 @@ export function TestSendButton({
   disabledReason?: string | undefined;
 }) {
   const [open, setOpen] = useState(false);
+  if (!useIsOwner()) return null;
   return (
     <>
       {disabledReason

@@ -24,7 +24,7 @@ export function RemovalSection(props: SectionProps) {
         <ul className="word-list">{UNSUBSCRIBE_WORDS.map((w) => <li key={w}>{w}</li>)}</ul>
         <p className="field__help">{he.settings.unsubscribeWordsHelp}</p>
       </Section>
-      <Section title={he.settings.unsubscribeIntro}>
+      <Section title={ac.business.footer}>
         <TextArea label={he.settings.unsubscribeIntro} help={he.settings.unsubscribeIntroHelp} rows={2} maxLength={300} value={v.unsubscribeIntro} error={error('unsubscribeIntro')} onChange={(e) => set('unsubscribeIntro', e.currentTarget.value)} />
         <FooterPreview v={v} replyTo={view.tenant.ownerEmail} />
       </Section>

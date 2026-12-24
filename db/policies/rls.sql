@@ -134,6 +134,8 @@ DECLARE
     'subscriber_fields', 'subscriber_field_values',
     -- 0401: what a sign-up form said, and each request made through one (recipient PII). Tenant only; swenlly_system and swenlly_assistant get nothing.
     'signup_form_versions', 'signup_form_submissions',
+    -- 0421: what each reader chose, the preference mails sent to them, and group changes waiting (recipient PII). Tenant only.
+    'preference_changes', 'preference_mails', 'preference_group_waits',
     -- 0330 (FT-2 Phase 3, docs/design/20-ft2-architecture.md section 5): the owner's per-step skip choice.
     'setup_step_skips',
     -- 0344: the owner's last chosen setup mode (`last_mode`). Owner-session writes only; swenlly_assistant gets nothing.
@@ -398,6 +400,10 @@ GRANT SELECT, INSERT, UPDATE, DELETE         ON subscriber_field_values TO swenl
 GRANT SELECT, INSERT, UPDATE                 ON signup_forms            TO swenlly_app;
 GRANT SELECT, INSERT                         ON signup_form_versions    TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE                 ON signup_form_submissions TO swenlly_app;
+-- 0421: an answer is evidence (no UPDATE, no DELETE; it goes with the person).
+GRANT SELECT, INSERT                         ON preference_changes      TO swenlly_app;
+GRANT SELECT, INSERT                         ON preference_mails        TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON preference_group_waits  TO swenlly_app;
 REVOKE ALL                                   ON signup_forms            FROM swenlly_system;
 GRANT SELECT (id, tenant_id, token)          ON signup_forms            TO swenlly_system;
 -- FT-2 Phase 2. A test send is never deleted by the app (its rows are the rate-limit ledger).

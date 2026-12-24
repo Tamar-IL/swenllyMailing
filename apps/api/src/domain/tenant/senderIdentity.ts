@@ -26,6 +26,7 @@ export type MachineReplyTo =
   | { kind: 'confirm'; token: string }
   | { kind: 'file'; token: string }
   | { kind: 'unsub'; token: string }
+  | { kind: 'prefs'; token: string | null }
   | { kind: 'bare' }
   | { kind: 'owner' };
 
@@ -39,6 +40,7 @@ export function inboundAddress(
     slot.kind === 'bare' || slot.kind === 'owner' ? '' :
     slot.kind === 'confirm' ? `+confirm-${slot.token}` :
     slot.kind === 'file' ? `+file-${slot.token}` :
+    slot.kind === 'prefs' ? (slot.token === null ? '+prefs' : `+prefs-${slot.token}`) :
     `+unsub-${slot.token}`;
   return `cust-${slug}${suffix}@${platformDomain}`;
 }

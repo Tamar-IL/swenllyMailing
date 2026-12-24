@@ -54,6 +54,12 @@ export type AuditAction =
   | 'unsubscribe.unknown'
   | 'unsubscribe.test_link'          // the placeholder removal address of a test mail was used: nothing changes
   | 'unsubscribe.token_sender_mismatch'
+  // the preference centre by mail (`domain/preferences/`)
+  | 'preference.settings_changed'
+  | 'preference.menu_sent'
+  | 'preference.changed'
+  | 'preference.unclear'
+  | 'preference.ignored'
   // files, lanes and the Sharing Engine (Phases 5-7). AC-F7 reads this namespace.
   | 'file.uploaded'
   | 'file.lane_prepared'

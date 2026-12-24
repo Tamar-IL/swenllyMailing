@@ -78,6 +78,8 @@ POST /api/inbound/quarantine/release
 POST /api/integrations/drive/connect
 POST /api/integrations/drive/disconnect
 POST /api/pictures
+POST /api/preferences
+POST /api/preferences/preview
 POST /api/self-test
 POST /api/settings/reply-to/confirm
 POST /api/settings/reply-to/request

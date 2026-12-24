@@ -24,12 +24,15 @@
  */
 import { normalizeReply, readReply, type ReplyReading } from '../../lib/hebrew.ts';
 import type { IntentSlot } from '../tenant/resolveAddress.ts';
+import { asksPreferences, mentionsLeaving } from '../preferences/parse.ts';
 
 export type Intent =
   | { kind: 'subscribe'; source: 'address' | 'keyword' }
   | { kind: 'confirm'; token: string }
   | { kind: 'file'; token: string }
   | { kind: 'unsubscribe'; token: string | null; source: 'address' | 'keyword' }
+  /** About what to get. `otherwise` is what the message means when the sender may not use preferences (see dispatch). */
+  | { kind: 'preferences'; token: string | null; otherwise: Intent }
   | { kind: 'unknown' };
 
 /** The `intent` column on `inbound_messages` — a short, queryable label. */
@@ -48,6 +51,9 @@ function subjectLeaves(subject: string | null | undefined, body: string, reading
 
 export function classify(slot: IntentSlot, body: string, subject?: string | null): Intent {
   const read = readReply(body);
+  // In the preference conversation, and in a mail that asks for it, a mention of leaving is leaving: it is never read as a choice.
+  const about = slot.kind === 'prefs' || ((slot.kind === 'bare' || slot.kind === 'subscribe') && asksPreferences(subject, body));
+  if (about && mentionsLeaving(subject, body)) return { kind: 'unsubscribe', token: null, source: 'keyword' };
   const reading = subjectLeaves(subject, body, read) ? 'unsubscribe' : read;
 
   // D5 first: an unsubscribe keyword wins on ANY address. A person who replies "הסר" to a
@@ -56,6 +62,13 @@ export function classify(slot: IntentSlot, body: string, subject?: string | null
     return { kind: 'unsubscribe', token: slot.kind === 'unsub' ? slot.token : null, source: 'keyword' };
   }
 
+  if (about && slot.kind === 'prefs') return { kind: 'preferences', token: slot.token, otherwise: { kind: 'unknown' } };
+  if (about) return { kind: 'preferences', token: null, otherwise: plain(slot, reading) };
+
+  return plain(slot, reading);
+}
+
+function plain(slot: Exclude<IntentSlot, { kind: 'prefs' }>, reading: ReplyReading): Intent {
   switch (slot.kind) {
     case 'subscribe':
       return { kind: 'subscribe', source: 'address' };

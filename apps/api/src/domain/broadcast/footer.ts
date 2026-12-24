@@ -31,6 +31,7 @@
 import { RLM, formatIsraeliDateTime } from '../../lib/hebrew.ts';
 import { inboundAddress } from '../tenant/senderIdentity.ts';
 import type { Header } from '../../ports/types.ts';
+import { footerLines as preferenceFooterLines } from '../../i18n/preferences.he.ts';
 
 export type FooterInput = {
   ownerName: string;
@@ -46,6 +47,8 @@ export type FooterInput = {
   consentMode: 'double_opt_in' | 'single_opt_in';
   /** Owner-added wording around the locked core (Settings §2.9 C). Never replaces it. */
   extraText?: string | null;
+  /** The owner offers the preference centre: its address is printed under the removal lines. */
+  preferences?: boolean;
 };
 
 /** The per-recipient unsubscribe address, `cust-<slug>+unsub-<token>@<platform domain>`. */
@@ -78,6 +81,11 @@ export function renderFooter(input: FooterInput): string {
     '',
     `אפשר גם פשוט להשיב להודעה הזו במילה "הסר" ו${input.ownerName} יסיר אתכם.`,
   ];
+
+  // After the removal lines, never before or between them: leaving stays the first and easiest thing here.
+  if (input.preferences) {
+    lines.push(...preferenceFooterLines(`${RLM}${inboundAddress(input.tenantSlug, input.platformMailDomain, { kind: 'prefs', token: null })}`));
+  }
 
   const extra = (input.extraText ?? '').trim();
   if (extra !== '') lines.push('', extra);

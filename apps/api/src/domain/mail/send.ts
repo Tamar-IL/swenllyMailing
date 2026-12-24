@@ -25,6 +25,7 @@ import { systemSender, type MachineReplyTo } from '../tenant/senderIdentity.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 import type { OutboundMessage } from '../../ports/types.ts';
 import { audit } from '../audit/log.ts';
+import type { PreferenceMail } from '../../i18n/preferences.he.ts';
 import { raiseOperatorAlert } from '../alerts/alerts.ts';
 import { isImportedUnconfirmed } from '../import/batches.ts';
 
@@ -49,6 +50,8 @@ export type SendMailPayload = {
      *  for why this is the one payload that carries already-rendered content, not raw facts. */
     digest?: DigestContent;
     consentText?: string;
+    /** The preference mails: the facts of the list; the words are in `i18n/preferences.he.ts`. */
+    preferences?: PreferenceMail;
   };
   /**
    * The attachment lane (AC-F4). A BLOB KEY, never the bytes: the same rule that keeps rendered
@@ -154,6 +157,7 @@ export function buildOutbound(
     ...(payload.params.remedy !== undefined ? { remedy: payload.params.remedy } : {}),
     ...(payload.params.digest !== undefined ? { digest: payload.params.digest } : {}),
     ...(payload.params.consentText !== undefined ? { consentText: payload.params.consentText } : {}),
+    ...(payload.params.preferences !== undefined ? { preferences: payload.params.preferences } : {}),
   };
   const rendered = renderTemplate(payload.templateId, params);
   const identity = systemSender(tenant, platformDomain, payload.replyTo);

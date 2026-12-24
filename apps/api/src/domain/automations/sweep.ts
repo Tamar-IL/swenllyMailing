@@ -16,6 +16,7 @@ import { restUntil } from '../../lib/restTimes.ts';
 import { audit } from '../audit/log.ts';
 import { automationAllowance } from '../billing/entitlements.ts';
 import { groupHeld, refreshSmartGroup } from '../groups/rules.ts';
+import { leftOutSql, pausedSql } from '../preferences/held.ts';
 import { findTenantById } from '../tenant/resolveAddress.ts';
 import { LATE_DAYS, MAX_ROUNDS, STEP_ORDER_SQL, orderSteps, type FlowStep, type LeftReason, type TriggerKind } from './flow.ts';
 
@@ -72,7 +73,9 @@ export const checkRef = (s: Pick<FlowStep, 'checkKind' | 'groupId' | 'messageId'
 export const sendableSql = (at: string): string => `s.status = 'ACTIVE' AND NOT s.is_test
   AND EXISTS (SELECT 1 FROM consent_records c WHERE c.tenant_id = s.tenant_id AND c.subscriber_id = s.id
                  AND c.state = 'confirmed' AND c.revoked_at IS NULL AND c.trust_basis = 'dmarc_verified')
-  AND NOT EXISTS (SELECT 1 FROM suppressions sup WHERE sup.tenant_id = s.tenant_id AND sup.email = s.email AND (sup.permanent OR sup.expires_at > ${at}))`;
+  AND NOT EXISTS (SELECT 1 FROM suppressions sup WHERE sup.tenant_id = s.tenant_id AND sup.email = s.email AND (sup.permanent OR sup.expires_at > ${at}))
+  -- A break they asked for: they wait in front of the step; the lateness limit then drops what is long past.
+  AND NOT ${pausedSql(at)}`;
 
 // ---- entering -----------------------------------------------------------------------------------
 
@@ -324,6 +327,7 @@ async function sendMessage(t: Turn, allowance: number): Promise<number> {
   const r = await tx.query(
     `INSERT INTO broadcast_recipients (tenant_id, broadcast_id, subscriber_id, occurrence, queued_at)
      SELECT $1, $3, r.subscriber_id, r.occurrence, $4 FROM ${readyFor(t)} AND ${sendableSql('$4')}
+        AND NOT EXISTS (SELECT 1 FROM automations au WHERE au.tenant_id = r.tenant_id AND au.id = r.automation_id AND au.trigger_group_id IS NOT NULL AND ${leftOutSql('au.trigger_group_id')})
       ORDER BY r.next_due_at, r.id LIMIT $6
      -- Dropped when they left, and they came back into the same go: it never went out, so it goes back in the queue.
      ON CONFLICT (broadcast_id, subscriber_id, occurrence) DO UPDATE SET status = 'queued', skip_reason = NULL, queued_at = $4, sending_at = NULL, send_attempts = 0

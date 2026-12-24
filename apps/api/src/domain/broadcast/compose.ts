@@ -34,6 +34,7 @@ import {
 import { renderFooter, renderBroadcastBody } from './footer.ts';
 import { broadcastSendDigest, canonicalJson, digestMatches } from '../../lib/reviewDigest.ts';
 import { countSendable } from './materialize.ts';
+import { readConfig } from '../preferences/config.ts';
 import { countHandedOver } from './received.ts';
 import type { EmailDesign } from '../design/model.ts';
 import { conditionalFacts, designLintHtml } from '../design/content.ts';
@@ -371,6 +372,7 @@ export function footerFor(
     consentAt: recipient.consentAt,
     consentMode: tenant.consentMode,
     extraText: settings.unsubscribeExtraText,
+    preferences: readConfig(tenant).enabled,
   });
 }
 
@@ -671,10 +673,12 @@ export async function scheduleSend(
     `UPDATE broadcasts SET status = 'scheduled', scheduled_at = $3, send_locked_at = NULL, paused_reason = NULL,
             -- M-1: the membership version the owner scheduled against; the send job compares it before materialising.
             -- A materialised send keeps the version it was scheduled with (its list is already fixed).
-            scheduled_membership_version = CASE WHEN materialized_at IS NULL THEN $4 ELSE scheduled_membership_version END
+            scheduled_membership_version = CASE WHEN materialized_at IS NULL THEN $4 ELSE scheduled_membership_version END,
+            -- The list the owner approved now: an answer a reader gives after this can only take them out of it (preferences/held.ts).
+            approved_at = CASE WHEN materialized_at IS NULL THEN $5 ELSE approved_at END
       WHERE tenant_id = $1 AND id = $2 AND (status = 'draft' OR (status = 'paused' AND paused_reason IN ${sqlReasonList(RESUMABLE_PAUSE_REASONS)}))
       RETURNING ${COLUMNS}`,
-    [tenant.id, broadcast.id, sendAt, broadcast.audienceMembershipVersion]);
+    [tenant.id, broadcast.id, sendAt, broadcast.audienceMembershipVersion, tx.now?.() ?? at]);
   const row = updated.rows[0];
   if (!row) throw new BroadcastGateError('broadcast changed state while being scheduled');
 

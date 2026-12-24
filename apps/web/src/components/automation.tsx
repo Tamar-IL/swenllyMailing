@@ -5,9 +5,9 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Field } from './primitives.tsx';
-import * as he from '../i18n/he.ts';
-import * as hg from '../i18n/heGrowth.ts';
-import * as hf from '../i18n/heFlows.ts';
+import { main as he } from '../i18n/index.ts';
+import { growth as hg } from '../i18n/index.ts';
+import { flows as hf } from '../i18n/index.ts';
 import { formatWall, wallToIso, wallClock } from '../lib/design.ts';
 import { codeOf, fallbackMessage } from '../lib/ft2.ts';
 import { formatDateTime, plural } from '../lib/format.ts';

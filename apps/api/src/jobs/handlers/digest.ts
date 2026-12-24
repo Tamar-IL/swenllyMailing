@@ -43,6 +43,7 @@ import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
 import { parseTenantSettings } from '../../domain/tenant/settings.ts';
 import { readDigestInput } from '../../domain/digest/read.ts';
 import { composeDigest } from '../../domain/digest/compose.ts';
+import { uiLangOfAddress } from '../../domain/auth/uiLang.ts';
 import { enqueueMail } from '../../domain/mail/send.ts';
 
 /** `https://app.swenlly.test` -> `app.swenlly.test` — a scheme would trip `assertTemplateRules`'s
@@ -77,9 +78,10 @@ export function sendOwnerDigestHandler(deps: { db: Db; queue: Queue; appBaseUrl:
     const homeUrl = `${stripScheme(deps.appBaseUrl)}/home`;
     const dateKey = payload.windowEnd.slice(0, 10);
 
+    const lang = await uiLangOfAddress(deps.db, tenant.ownerEmail);
     await deps.db.withTenant(tenantId, async (tx) => {
       const input = await readDigestInput(tx, { start: windowStart, end: windowEnd }, homeUrl);
-      const content = composeDigest(input);
+      const content = composeDigest(input, lang);
       await enqueueMail(tx, deps.queue, {
         templateId: 'owner_digest',
         to: tenant.ownerEmail,
@@ -91,7 +93,7 @@ export function sendOwnerDigestHandler(deps: { db: Db; queue: Queue; appBaseUrl:
         // lands somewhere audited rather than at the owner's own broadcast mailbox.
         replyTo: { kind: 'bare' },
         at: windowEnd.toISOString(),
-        params: { digest: content },
+        params: { digest: content, lang },
       }, { idempotencyKey: `digest-mail-${tenantId}-${dateKey}` });
     });
   };

@@ -13,7 +13,7 @@
  *  - **Nothing names a person who objected or a reason an address is blocked.** The merged R1
  *    class renders one neutral sentence (`reasonText`), and the halted strip carries no names.
  */
-import * as hr from '../i18n/heImportRetry.ts';
+import { sending } from '../i18n/index.ts';
 import { useEffect, useRef, useState, type ChangeEvent, type RefObject } from 'react';
 import { Link, Outlet } from 'react-router-dom';
 import { Machine, UserText } from '../lib/bidi.tsx';
@@ -25,8 +25,8 @@ import { AssistantSlot } from './assistantSlot.tsx';
 import { AssistantSkipLink } from './assistant.tsx';
 import { IconChevron, IconUpload } from './icons.tsx';
 import { StepNarration, type NarrationStep } from './narration.tsx';
-import * as he from '../i18n/he.ts';
-import * as hp from '../i18n/hePeople.ts';
+import { main as he } from '../i18n/index.ts';
+import { people as hp } from '../i18n/index.ts';
 import { formatDateTime, formatNumber, formatTime, plural } from '../lib/format.ts';
 import { useOnline } from '../lib/hooks.tsx';
 import type { ConsentBasis, GroupEntry, ImportBatch, ImportConfig, ImportRow } from '../lib/api.ts';
@@ -50,7 +50,7 @@ export function ImportShell() {
       <header className="import-shell__bar">
         {/* A back arrow: in RTL the unmirrored chevron points right, toward where "back" is. */}
         <Link to="/subscribers" className="btn btn--quiet btn--md">
-          <IconChevron size={16} />
+          <IconChevron size={16} className="icon-back" />
           <span className="btn__label">{he.imports.back}</span>
         </Link>
         {/* P3-M1: "on every screen" includes the screen where an owner is most likely to be stuck. */}
@@ -495,7 +495,7 @@ export function ImportBanners({
     <div className="import-banners">
       {imports.map((b) => {
         const n = formatNumber(b.counts['new'] ?? b.rowCount);
-        const text = b.stalled ? hr.title
+        const text = b.stalled ? sending.stalled.title
           : b.status === 'committing' ? fill(he.imports.bannerSending, { n })
           : b.status === 'ready'
             ? fill(liveCommit ? he.imports.bannerSavedLive : he.imports.bannerSaved, { n, when: b.readyExpiresAt ? formatDateTime(b.readyExpiresAt) : '' })
@@ -542,7 +542,7 @@ export function InviteQuote({ displayName }: { displayName: string }) {
       <div className="quote-frame__subject">
         {fill(he.imports.invite.subject, { displayName })}
       </div>
-      <div className="quote-frame__body font-mail" dir="rtl">
+      <div className="quote-frame__body font-mail" dir="rtl" lang="he">
         {he.imports.invite.body.map((para, i) => (
           <p key={i} className="import-invite__p">{fill(para, { displayName })}</p>
         ))}
@@ -578,17 +578,19 @@ export function AttestationFields({
   return (
     <>
       <div className="permission__declare">
+        {/* The declaration is consent wording: it is recorded in Hebrew whatever language the screens are in. */}
         <Checkbox
-          label={importText(pasted).declare}
+          label={<span dir="rtl" lang="he">{importText(pasted).declare}</span>}
           checked={attestation.attest}
           onChange={(attest) => onChange({ ...attestation, attest })}
         />
+        {importText(pasted).declareMeaning ? <p className="field__help">{importText(pasted).declareMeaning}</p> : null}
       </div>
       <div>
         <button type="button" className="btn btn--text btn--sm" aria-expanded={showFull} onClick={() => setShowFull((v) => !v)}>
           {showFull ? he.imports.hideFullDeclaration : he.imports.showFullDeclaration}
         </button>
-        {showFull ? <p className="permission__full">{fullDeclaration}</p> : null}
+        {showFull ? <p className="permission__full" dir="rtl" lang="he">{fullDeclaration}</p> : null}
       </div>
 
       <div className="permission__how">

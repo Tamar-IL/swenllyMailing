@@ -1,7 +1,8 @@
 /** "Now, or at a date and time?" The clock is the business's, whatever zone this computer is in. */
 import { useId } from 'react';
-import * as he from '../../i18n/heDesigner.ts';
-import { clockOf } from '../../i18n/heAccount.ts';
+import { designer as he } from '../../i18n/index.ts';
+import { account } from '../../i18n/index.ts';
+const clockOf = account.clockOf;
 import { businessZone } from '../../lib/zone.ts';
 import { formatWall, wallToIso, wallClock } from '../../lib/design.ts';
 

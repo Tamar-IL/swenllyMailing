@@ -54,6 +54,12 @@ export const CLAIM_PATTERNS: readonly RegExp[] = [
   /\b(?:I|we)(?:'ve|\s+have)?\s+(?:(?:already|just|now)\s+)?(?:sent|scheduled|approved|launched)\b/giu,
   /\b(?:I|we)(?:'ve|\s+have)?\s+(?:(?:already|just)\s+)?added\b[^.!?\n]{0,60}?\bto\s+(?:the|your)\s+(?:list|audience)\b/giu,
   /\b(?:the|your)\s+(?:email|mail|mailing|campaign|newsletter|broadcast|message|invitations?)\s+(?:(?:has|have)\s+been\s+|was\s+|were\s+|is\s+)?(?:sent|scheduled|went\s+out)\b/giu,
+  // The assistant may answer in English, so the rest of the Hebrew claims have their English: remove, delete, activate, add people.
+  /\b(?:I|we)(?:'ve|\s+have)?\s+(?:(?:already|just|now)\s+)?(?:deleted|removed|unsubscribed|activated|enabled|imported|turned\s+on)\b/giu,
+  /\b(?:subscribers?|contacts?|people|addresses|they)\s+(?:(?:has|have)\s+been|was|were)\s+(?:added|imported)\b/giu,
+  /\b(?:the|your)\s+import\s+(?:has\s+been\s+|was\s+|is\s+)(?:approved|completed)\b/giu,
+  /\bit(?:'s|\s+has|\s+was)\s+(?:been\s+)?(?:already\s+)?(?:sent|scheduled)\b/giu,
+  /\b(?:sent|scheduled)\s+successfully\b/giu,
 ];
 
 /**

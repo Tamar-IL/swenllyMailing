@@ -1,5 +1,5 @@
 import { Field } from '../primitives.tsx';
-import * as ac from '../../i18n/heAccount.ts';
+import { account as ac } from '../../i18n/index.ts';
 
 export function InviteCodeField({ value, onChange, error }: { value: string; onChange: (v: string) => void; error: string | null }) {
   return (

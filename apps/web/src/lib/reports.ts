@@ -1,7 +1,7 @@
 /** apps/web/src/lib/reports.ts — the reports without a screen: the server's answer, the period in the address bar, and numbers as words. Pure. */
 import { ApiError } from './api.ts';
 import { formatDate, formatNumber } from './format.ts';
-import * as t from '../i18n/heReports.ts';
+import { reports as t } from '../i18n/index.ts';
 
 export type Numbers = { sent: number; delivered: number; bounced: number; complained: number; unsubscribed: number; fileRequests: number };
 export type MailingRow = Numbers & { id: string; subject: string; at: string; groupId: string | null };

@@ -45,7 +45,7 @@ import {
   QuarantineDispositionNote, ReleaseExplainer,
   describeBulkReleaseError, describeDismissError, describeReleaseError,
 } from '../components/quarantine.tsx';
-import * as he from '../i18n/he.ts';
+import { main as he } from '../i18n/index.ts';
 import { formatDateTime, formatNumber } from '../lib/format.ts';
 import {
   api, type BulkReleaseResult, type InboundData, type InboundRow,

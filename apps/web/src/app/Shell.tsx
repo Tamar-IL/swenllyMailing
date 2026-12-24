@@ -33,10 +33,10 @@ import { Bell } from '../components/shell/Bell.tsx';
 import { BusinessMenu } from '../components/shell/BusinessMenu.tsx';
 import { UsageBar } from '../components/shell/UsageBar.tsx';
 import { AppProviders } from './providers.tsx';
-import * as he from '../i18n/he.ts';
-import * as hg from '../i18n/heGrowth.ts';
-import * as hp from '../i18n/hePictures.ts';
-import * as hin from '../i18n/heIntegrations.ts';
+import { main as he } from '../i18n/index.ts';
+import { growth as hg } from '../i18n/index.ts';
+import { pictures as hp } from '../i18n/index.ts';
+import { integrations as hin } from '../i18n/index.ts';
 import { useIsOwner, useMe, useNow, useOnline, useQuery } from '../lib/hooks.tsx';
 import type { BillingView, Heartbeat as HeartbeatData, InboundData } from '../lib/api.ts';
 
@@ -50,11 +50,16 @@ const NAV = [
   { to: '/reports', label: hg.nav.reports, icon: IconChart, end: false, phone: false },
   { to: '/files', label: he.nav.files, icon: IconFile, end: false, alsoOnPhone: ['/pictures'] },
   { to: '/pictures', label: hp.nav.pictures, icon: IconPicture, end: false, phone: false },
-  { to: '/inbound', label: he.nav.inbound, icon: IconInbox, end: false, badge: true, owner: true },
+  { to: '/inbound', label: he.nav.inbound, short: he.nav.inboundShort, icon: IconInbox, end: false, badge: true, owner: true },
   // On a phone Settings leads here.
   { to: '/integrations', label: hin.nav.title, icon: IconPlug, end: false, phone: false, owner: true },
-  { to: '/settings', label: he.nav.settings, icon: IconSettings, end: false, alsoOnPhone: ['/integrations'], owner: true },
+  { to: '/settings', label: he.nav.settings, icon: IconSettings, end: false, owner: true, alsoOnPhone: ['/integrations'] },
 ] as const;
+
+/** The full name, and on a phone's bottom bar a shorter one where the full one would take two lines. */
+const NavLabel = ({ label, short }: { label: string; short: string | undefined }) => (short === undefined || short === label
+  ? <span className="app-nav__label">{label}</span>
+  : <><span className="app-nav__label app-nav__label--full">{label}</span><span className="app-nav__label app-nav__label--short">{short}</span></>);
 
 export function Shell() {
   const me = useMe();
@@ -115,7 +120,7 @@ export function Shell() {
                   className={({ isActive }) => `app-nav__item${isActive ? ' is-active' : ''}${'alsoOnPhone' in item && item.alsoOnPhone.some((p) => location.pathname.startsWith(p)) ? ' is-active-phone' : ''}`}
                 >
                   <item.icon size={20} />
-                  <span className="app-nav__label">{item.label}</span>
+                  <NavLabel label={item.label} short={'short' in item ? item.short : undefined} />
                   {'badge' in item && item.badge ? <NavBadge count={pending} /> : null}
                 </NavLink>
               </li>

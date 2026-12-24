@@ -2,7 +2,8 @@
 import { useState } from 'react';
 import { Button, Modal, TextField } from './primitives.tsx';
 import { Toggle } from './designer/PreviewPane.tsx';
-import { files as hf } from '../i18n/hePictures.ts';
+import { pictures } from '../i18n/index.ts';
+const hf = pictures.files;
 import { api, ApiError, type FileSummary } from '../lib/api.ts';
 import { useIsOwner, useToast } from '../lib/hooks.tsx';
 

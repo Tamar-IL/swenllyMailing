@@ -19,9 +19,11 @@ import { useState, type FormEvent } from 'react';
 import { api, ApiError } from '../lib/api.ts';
 import { useAuth } from '../lib/hooks.tsx';
 import { Button, CodeField, EmailField, Field, TextField } from '../components/primitives.tsx';
+import { LanguageSwitch } from '../components/LanguageSwitch.tsx';
 import { InvitePane } from '../components/shell/InvitePane.tsx';
-import { invite } from '../i18n/heAccount.ts';
-import * as he from '../i18n/he.ts';
+import { account } from '../i18n/index.ts';
+const invite = account.invite;
+import { main as he } from '../i18n/index.ts';
 
 type Pane = 'signIn' | 'requestCode' | 'enterCode' | 'invite' | 'done';
 
@@ -84,6 +86,7 @@ export function LoginScreen() {
     <div className="login">
       <div className="login__card">
         <div className="login__brand">{he.shell.brand}</div>
+        <LanguageSwitch signedIn={false} className="lang-switch lang-switch--login" />
 
         {pane === 'signIn' ? (
           <form onSubmit={submitSignIn} noValidate>

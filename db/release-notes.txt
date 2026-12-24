@@ -26,6 +26,7 @@ compatible 0383_file_waits_for_owner.sql       new empty columns; the old releas
 compatible 0385_automation_flow_values.sql    enum values that only the flows of 0386 write
 stop-first 0386_automation_flows.sql          drops columns the old sweep and screens read, and replaces the unique key the old sweep names in ON CONFLICT
 stop-first 0387_automation_repeat.sql         the release before it takes the second time round for the first, and would send again or not at all
+compatible 0390_user_ui_language.sql          one new nullable column nothing old reads or writes
 compatible 0400_signup_form_enums.sql         enum values that only the forms of 0401 write
 stop-first 0401_signup_forms.sql              the old worker drops the "yes" of somebody who filled in a form, keeps what was typed past its time, and cannot read a group rule that asks about a form
 stop-first 0402_consent_records_web_form.sql  the old release shows a consent given through a form as an incomplete one that came by mail
@@ -34,3 +35,5 @@ stop-first 0406_webhooks.sql                  its triggers run on every confirma
 compatible 0407_report_indexes.sql            indexes only
 stop-first 0415_unfinished_blocks.sql         the old release does not know a draft can have unfinished parts: it would send the message without them, with no warning
 compatible 0416_draft_key_unfinished_rule.sql  a new empty column, a count the database fills itself, and a rule the old release's own writes already follow
+compatible 0420_preference_member_source.sql  one more value for where a member came from; only the new release writes it
+stop-first 0421_preferences.sql               the old release does not read what readers chose: run again after the new one, it would mail people who asked not to get that, and people on a break

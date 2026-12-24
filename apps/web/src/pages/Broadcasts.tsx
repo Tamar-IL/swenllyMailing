@@ -21,10 +21,10 @@ import type { MenuItem } from '../components/campaigns/RowMenu.tsx';
 import {
   bulkRequest, campaignError, CancelDialog, DeleteDialog, FoldersDialog, MoveDialog, PreviewDialog, RefusedLines, RenameDialog, useReviewOf,
 } from '../components/campaigns/dialogs.tsx';
-import * as hc from '../i18n/heCampaigns.ts';
-import * as hw from '../i18n/heWriting.ts';
-import * as hg from '../i18n/heGrowth.ts';
-import * as he from '../i18n/he.ts';
+import { campaigns as hc } from '../i18n/index.ts';
+import { writing as hw } from '../i18n/index.ts';
+import { growth as hg } from '../i18n/index.ts';
+import { main as he } from '../i18n/index.ts';
 import type { GroupView } from '../lib/api.ts';
 import {
   defaultSort, firstTab, isNarrowed, readView, TABS, useCampaigns, viewQuery,

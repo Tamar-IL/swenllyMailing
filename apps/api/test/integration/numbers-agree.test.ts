@@ -59,7 +59,7 @@ describe('the numbers agree', () => {
     await subscribeAndConfirm(t, a, a.ownerEmail, 'owner');
     group = (await api<{ group: { id: string } }>(t, sa, 'POST', '/api/groups', { name: 'צפת' })).body.group.id;
     closed = (await api<{ group: { id: string } }>(t, sa, 'POST', '/api/groups', { name: 'ישנה' })).body.group.id;
-    const add: string[] = []; for (const n of [1, 2, 3, 4, 8, 10]) add.push(await idOf(a, p(n)));
+    const add: string[] = []; for (const n of [1, 2, 3, 4, 7, 8, 10]) add.push(await idOf(a, p(n)));
     for (const g of [group, closed]) {
       const seen = await api<{ reviewDigest: string }>(t, sa, 'POST', `/api/groups/${g}/members/preview`, { add, remove: [] });
       assert.equal((await api(t, sa, 'POST', `/api/groups/${g}/members`, { add, remove: [], reviewDigest: seen.body.reviewDigest })).status, 200);
@@ -83,6 +83,13 @@ describe('the numbers agree', () => {
     assert.equal(done.status, 200, JSON.stringify([seen.body, done.body]));
     await subscribeAndConfirm(t, a, p(6), 'again');
     await t.app.worker.drain(); await flushDeliveryEvents(t);
+    // The readers chose too: one takes a break, one gave up general updates, one left the topic their group is.
+    const prefs = await api(t, sa, 'POST', '/api/preferences', { enabled: true, pause: true, topicsOnly: false, topics: [{ groupId: group, name: 'חדשות צפת', about: '' }] });
+    assert.equal(prefs.status, 200, JSON.stringify(prefs.body));
+    const chose = async (n: number, general: boolean, days: number | null) => t.db.withTenant(a.id, async (tx) => tx.query(
+      `INSERT INTO preference_changes (tenant_id, subscriber_id, at, offered, general, paused_until, from_address, dmarc, their_words) VALUES ($1, $2, $3, $4, $5, $6, $7, 'pass', '')`,
+      [a.id, await idOf(a, p(n)), clock.now(), days === null ? [group] : [], general, days === null ? null : new Date(clock.now().getTime() + days * DAY), p(n)]));
+    await chose(7, true, null); await chose(8, true, 30); await chose(9, false, null);
     await clock.advance(1000);
     // Active: 6, 7, 8, 9. Waiting: 10, 12. Left: 1, 3, 4, 5, 11. Bounced: 2.
   });
@@ -94,6 +101,7 @@ describe('the numbers agree', () => {
   type People = { counts: Record<string, number>; total: number };
   type Billing = { usage: { activeSubscribers: { count: number }; sends: { sent: number; used: number } } };
   type Review = { audience: { sendable: number; excluded: Record<string, number> } };
+  const everyActive = ({ audience: { sendable, excluded: x } }: Review): number => sendable + x['suppressed']! + x['paused']! + x['notChosen']!;
   type Mail = { paced: { sent: number; total: number }; outcomes: Record<string, number>; unsubscribes: { email: string }[]; unsubscribesTotal: number };
 
   it('active, waiting, removed and bounced', async () => {
@@ -101,8 +109,12 @@ describe('the numbers agree', () => {
     const review = await get<Review>(`/api/broadcasts/${await draft(null)}/review`), said = await tool('get_list_summary'), d = await digest();
     const viaApi = async (status: string) => (await v1<{ data: unknown[] }>(t, key, 'GET', `/subscribers?status=${status}`)).body.data.length;
     agree('active', 4, { home: home.counters.active, people: people.counts['ACTIVE'], tab: (await get<People>('/api/subscribers?status=ACTIVE')).total, reports: report.active, plan: bill.usage.activeSubscribers.count,
-      sendDialog: review.audience.sendable + review.audience.excluded['suppressed']!, assistant: said['active'], digest: d.activeTotal, api: await viaApi('active') });
-    agree('recipients', 4, { sendDialog: review.audience.sendable });
+      sendDialog: everyActive(review), assistant: said['active'], digest: d.activeTotal, api: await viaApi('active') });
+    // Four are active; the one on a break and the one without general updates stay active, and get nothing now.
+    agree('recipients', 2, { sendDialog: review.audience.sendable });
+    const { stats } = await get<{ stats: { paused: number; noGeneral: number } }>('/api/preferences');
+    agree('on a break', 1, { sendDialog: review.audience.excluded['paused'], preferences: stats.paused });
+    agree('without general updates', 1, { sendDialog: review.audience.excluded['notChosen'], preferences: stats.noGeneral });
     agree('waiting', 2, { home: home.counters.pending, people: people.counts['PENDING'], sendDialog: review.audience.excluded['pending'], assistant: said['pending'], digest: d.pendingTotal, api: await viaApi('pending') });
     agree('removed', 5, { home: home.counters.unsubscribed, people: people.counts['UNSUBSCRIBED'], sendDialog: review.audience.excluded['unsubscribed'], assistant: said['unsubscribed'], api: await viaApi('unsubscribed') });
     agree('bounced', 1, { home: home.counters.bounced, people: people.counts['BOUNCED'], sendDialog: review.audience.excluded['bounced'], assistant: said['bounced'], api: await viaApi('bounced') });
@@ -113,10 +125,11 @@ describe('the numbers agree', () => {
     const api1 = (await v1<{ data: { id: string; active: number; pending: number; people: number }[] }>(t, key, 'GET', '/groups')).body.data.find((g) => g.id === group)!;
     const review = await get<Review>(`/api/broadcasts/${await draft(group)}/review`), report = await get<Report>('/api/reports');
     const said = (await tool('list_groups'))['groups'].find((g: { group_id: string }) => g.group_id === group);
-    agree('active in it', 1, { groups: one.active, page: (await get<{ group: { active: number } }>(`/api/groups/${group}`)).group.active, api: api1.active, sendDialog: review.audience.sendable, reports: report.groups.rows.find((g) => g.id === group)!.active,
+    agree('active in it', 2, { groups: one.active, page: (await get<{ group: { active: number } }>(`/api/groups/${group}`)).group.active, api: api1.active, sendDialog: everyActive(review), reports: report.groups.rows.find((g) => g.id === group)!.active,
       people: (await get<People>(`/api/subscribers?conditions=${encodeURIComponent(JSON.stringify([{ kind: 'group', op: 'in', groupId: group }]))}&status=ACTIVE`)).total });
+    assert.deepEqual([review.audience.sendable, review.audience.excluded['paused'], review.audience.excluded['notChosen']], [0, 1, 1], 'one is on a break, and one left the topic');
     agree('waiting in it', 1, { groups: one.pending, api: api1.pending, sendDialog: review.audience.excluded['pending'] });
-    agree('everyone in it', 6, { groups: one.members, api: api1.people, assistant: said.member_count });
+    agree('everyone in it', 7, { groups: one.members, api: api1.people, assistant: said.member_count });
     agree('how many groups', 1, { groups: list.length, assistant: (await tool('get_list_summary'))['groups'], reports: report.groups.rows.filter((g) => !g.archived).length });
     assert.deepEqual(report.groups.rows.filter((g) => g.archived).map((g) => g.id), [closed], 'an archived group is still there for its history, and says so');
   });
@@ -133,7 +146,7 @@ describe('the numbers agree', () => {
   });
 
   it('one mailing: sent, arrived, bounced, spam, left', async () => {
-    for (const [id, want] of [[all, { sent: 9, delivered: 8, bounced: 1, complained: 1, left: 4 }], [toGroup, { sent: 5, delivered: 5, bounced: 0, complained: 0, left: 3 }]] as const) {
+    for (const [id, want] of [[all, { sent: 9, delivered: 8, bounced: 1, complained: 1, left: 4 }], [toGroup, { sent: 6, delivered: 6, bounced: 0, complained: 0, left: 3 }]] as const) {
       const page = await get<Mail>(`/api/broadcasts/${id}`), row = (await get<CampaignPage>('/api/campaigns?tab=sent')).rows.find((x) => x.id === id)!, r = (await get<Report>('/api/reports')).mailings.rows.find((x) => x.id === id)!;
       const out = (await v1<{ numbers: Record<string, number> }>(t, key, 'GET', `/mailings/${id}`)).body.numbers, said = (await tool('get_broadcast_report', { id }))['by_status'] as Record<string, number>;
       const listed = (await get<{ rows: (Mail & { id: string })[] }>('/api/broadcasts')).rows.find((x) => x.id === id)!;
@@ -149,14 +162,14 @@ describe('the numbers agree', () => {
     const home = await get<Home>('/api/home'), r = await get<Report>('/api/reports'), page = await get<CampaignPage>('/api/campaigns?tab=sent'), bill = await get<Billing>('/api/billing');
     agree('mailings sent', 2, { home: home.counters.broadcastsSent30d, reports: r.mailings.total, campaigns: page.counts.sent, list: (await get<{ rows: { status: string }[] }>('/api/broadcasts')).rows.filter((x) => x.status === 'sent').length,
       api: (await v1<{ data: unknown[] }>(t, key, 'GET', '/mailings')).body.data.length, digest: (await digest()).broadcasts.length });
-    agree('messages of mailings', 14, { reports: r.mailings.totals.sent, plan: bill.usage.sends.sent, used: bill.usage.sends.used });
+    agree('messages of mailings', 15, { reports: r.mailings.totals.sent, plan: bill.usage.sends.sent, used: bill.usage.sends.used });
     // Everything the business sent counts against the day, confirmations and notices too, and nothing of the other business: the two
     // of them and the platform's own mail are together exactly what the provider was handed.
     const used = async (s: Session) => (await get<{ usedToday: number }>('/api/sending-capacity', s)).usedToday;
     const nobody = await t.db.withSystem(async (tx) => Number((await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM outbound_handoffs WHERE tenant_id IS NULL AND at >= $1`, [dayStart])).rows[0]!.n));
     const today = await used(sa);
     agree('sent today', t.outbound.sent.filter((m) => m.sentAt >= dayStart).length, { businesses: today + await used(sb) + nobody });
-    assert.ok(today > 14, 'more than the mailings');
+    assert.ok(today > 15, 'more than the mailings');
   });
 
   it('the other business, with some of the same people, has its own', async () => {

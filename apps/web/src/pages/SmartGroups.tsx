@@ -11,8 +11,8 @@ import { Suggestions } from '../components/people/Suggestions.tsx';
 import type { GroupView } from '../lib/api.ts';
 import { formatDateTime, formatNumber } from '../lib/format.ts';
 import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
-import * as he from '../i18n/he.ts';
-import * as t from '../i18n/hePeople.ts';
+import { main as he } from '../i18n/index.ts';
+import { people as t } from '../i18n/index.ts';
 
 export function SmartGroupsScreen() {
   const owner = useMe().user.role === 'owner';

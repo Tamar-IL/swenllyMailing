@@ -65,11 +65,13 @@ describe('what uses a group', () => {
     const mapped = await mapEmailColumn(t, s, importId, { email: 0, group: 1 });
     assert.equal((await v1(t, key, 'POST', '/subscribers', { email: 'api1@reader.example', consent: CONSENT, group_id: g })).status, 202);
     await t.app.worker.drain();
+    const topic = (id: string, name: string) => ({ groupId: id, name, about: '' });
+    await ok('POST', '/api/preferences', { enabled: true, pause: false, topicsOnly: false, topics: [topic(g, 'מבצעים'), topic(other, 'מתכונים')] });
     const due = new Date(clock.epochMs() + 3 * 3_600_000);
     const waiting = await schedule('מתוזמן', g, due), written = await draft('טיוטה', g);
 
     const shown = await uses(g);
-    assert.deepEqual(names(shown), ['mailing: מתוזמן', 'draft: טיוטה', 'automation_starts: ברוכים', 'automation_changes: מוסיפה', 'rule: חכמה', 'form: טופס', 'import: -', 'api: CRM']);
+    assert.deepEqual(names(shown), ['mailing: מתוזמן', 'draft: טיוטה', 'automation_starts: ברוכים', 'automation_changes: מוסיפה', 'rule: חכמה', 'form: טופס', 'topic: מבצעים', 'import: -', 'api: CRM']);
     assert.equal(shown.canDelete, false);
     assert.deepEqual(shown.uses.filter((u) => u.blocksDelete).map((u) => u.how), ['mailing', 'automation_starts', 'automation_changes', 'rule']);
 
@@ -99,6 +101,10 @@ describe('what uses a group', () => {
     const byKey = await v1(t, key, 'POST', '/subscribers', { email: 'api2@reader.example', consent: CONSENT, group_id: g });
     assert.deepEqual([byKey.status, byKey.body['error']], [409, 'group_not_editable']);
     assert.deepEqual(await members(g), before, 'nobody joined and nobody left');
+    // Readers are not offered the topic any more; the other one they are.
+    await deliverInbound(t, { to: shop.address(''), from: 'avi@reader.example', body: 'העדפות', messageId: '<prefs@x>' });
+    const menu = t.outbound.to('avi@reader.example').at(-1)!.textBody;
+    assert.deepEqual([menu.includes('מתכונים'), menu.includes('מבצעים')], [true, false]);
     // The smart group goes by the members as they are.
     await ok('POST', `/api/groups/${smart}/refresh`);
     assert.deepEqual(await members(smart), ['dana@reader.example', 'noa@reader.example']);

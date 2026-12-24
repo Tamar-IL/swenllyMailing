@@ -9,10 +9,10 @@
  * few who did, not from everybody who was written to. And a period is read up to a fixed number of mailings and messages.
  */
 import { STEP_ORDER_SQL } from '../automations/flow.ts';
-import { countReasons, type UnsubscribeReason } from '../subscribe/reason.ts';
-import { parseTenantSettings } from '../tenant/settings.ts';
 import type { Tx } from '../../db/pool.ts';
 import { HANDED_OVER_STATUSES } from '../broadcast/received.ts';
+import { countReasons, type UnsubscribeReason } from '../subscribe/reason.ts';
+import { parseTenantSettings } from '../tenant/settings.ts';
 import { buckets, dayOf, type Days, type Period } from './period.ts';
 
 /** The most one period reads. Past it the oldest are left out, the report says so, and there is no comparison. */

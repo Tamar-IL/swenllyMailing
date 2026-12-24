@@ -3,8 +3,8 @@ import { useState } from 'react';
 import { TextField } from '../primitives.tsx';
 import { RichTextField } from './RichTextField.tsx';
 import { PictureField } from '../pictures/PictureField.tsx';
-import * as hp from '../../i18n/hePictures.ts';
-import * as he from '../../i18n/heDesigner.ts';
+import { pictures as hp } from '../../i18n/index.ts';
+import { designer as he } from '../../i18n/index.ts';
 import type { DesignBlock, GroupView, PictureRef } from '../../lib/api.ts';
 import { blockIssues, LIMITS, punycodeHost } from '../../lib/design.ts';
 

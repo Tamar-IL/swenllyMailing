@@ -82,6 +82,8 @@ export type InboundRow = {
   fromDomain: string | null;
   subject: string | null;
   textBody: string | null;
+  /** As the provider gave them. Read only to tell a program's mail from a person's (`domain/preferences/parse.ts`). */
+  headers: { name: string; value: string }[];
   strippedText: string | null;
   auth: AuthResults;
   receivedAt: Date;
@@ -91,7 +93,7 @@ export type InboundRow = {
 export async function loadInbound(tx: Tx, id: string): Promise<InboundRow | null> {
   const r = await tx.query<{
     id: string; provider: string; provider_message_id: string; recipient: string; tenant_id: string | null;
-    from_address: string | null; from_domain: string | null; subject: string | null;
+    from_address: string | null; from_domain: string | null; subject: string | null; headers: unknown;
     text_body: string | null; stripped_text: string | null;
     spf: AuthResults['spf']; dkim: AuthResults['dkim']; dmarc: AuthResults['dmarc'];
     dmarc_from_domain: string | null; auth_source: AuthResults['source']; auth_raw: string | null;
@@ -99,7 +101,7 @@ export async function loadInbound(tx: Tx, id: string): Promise<InboundRow | null
     received_at: Date; status: InboundStatus;
   }>(
     `SELECT id, provider, provider_message_id, recipient, tenant_id, from_address::text AS from_address,
-            from_domain, subject, text_body, stripped_text, spf, dkim, dmarc, dmarc_from_domain,
+            from_domain, subject, text_body, stripped_text, headers, spf, dkim, dmarc, dmarc_from_domain,
             auth_source, auth_raw, auth_ambiguous, auth_header_corroborated, received_at, status
        FROM inbound_messages WHERE id = $1`, [id]);
   const row = r.rows[0];
@@ -108,7 +110,7 @@ export async function loadInbound(tx: Tx, id: string): Promise<InboundRow | null
     id: row.id, provider: row.provider, providerMessageId: row.provider_message_id,
     recipient: row.recipient, tenantId: row.tenant_id,
     fromAddress: row.from_address, fromDomain: row.from_domain,
-    subject: row.subject, textBody: row.text_body, strippedText: row.stripped_text,
+    subject: row.subject, textBody: row.text_body, headers: Array.isArray(row.headers) ? row.headers as InboundRow['headers'] : [], strippedText: row.stripped_text,
     auth: {
       spf: row.spf, dkim: row.dkim, dmarc: row.dmarc, dmarcFromDomain: row.dmarc_from_domain,
       source: row.auth_source, raw: row.auth_raw, ambiguous: row.auth_ambiguous,

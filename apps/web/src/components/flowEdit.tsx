@@ -9,8 +9,8 @@ import { DelayInput, SelectField, delayLabel, useDelayInput, usableGroups } from
 import { EditDialog, saveAutomation, type FlowDialogProps } from './editDialog.tsx';
 import { StepIcon, bareName, pathWord, question } from './flowView.tsx';
 import { useRuleRefs } from './ruleBuilder.tsx';
-import * as hg from '../i18n/heGrowth.ts';
-import * as hf from '../i18n/heFlows.ts';
+import { growth as hg } from '../i18n/index.ts';
+import { flows as hf } from '../i18n/index.ts';
 import type { AutomationStep, FlowStepKind } from '../lib/api.ts';
 
 export type Place = { parentId: string; path: 'yes' | 'no' } | null;

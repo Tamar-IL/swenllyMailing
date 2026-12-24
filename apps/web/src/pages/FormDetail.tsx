@@ -15,8 +15,8 @@ import { InfoStrip, ScreenHeader } from '../components/status.tsx';
 import { api } from '../lib/api.ts';
 import { formError, formPath, type FormAnswer, type FormView } from '../lib/forms.ts';
 import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
-import * as hd from '../i18n/heDesigner.ts';
-import * as t from '../i18n/heForms.ts';
+import { designer as hd } from '../i18n/index.ts';
+import { forms as t } from '../i18n/index.ts';
 
 type Tab = 'edit' | 'share' | 'people';
 

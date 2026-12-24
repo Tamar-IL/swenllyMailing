@@ -10,7 +10,7 @@
 import { useId } from 'react';
 import { UserText } from '../lib/bidi.tsx';
 import { InfoStrip } from './status.tsx';
-import * as he from '../i18n/he.ts';
+import { main as he } from '../i18n/index.ts';
 import { formatNumber } from '../lib/format.ts';
 import { audienceComplete } from '../lib/ft2.ts';
 import type { AudienceChoice, GroupView } from '../lib/api.ts';

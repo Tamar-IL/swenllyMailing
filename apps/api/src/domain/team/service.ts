@@ -22,6 +22,7 @@ import { audit } from '../audit/log.ts';
 import { cleanLabel } from '../automations/name.ts';
 import { createSession } from '../auth/identity.ts';
 import { login, type LoginInput } from '../auth/login.ts';
+import type { Lang } from '../../i18n/lang.ts';
 import type { SendDashboardMailPayload } from '../mail/dashboardMail.ts';
 
 export const INVITE_TTL_DAYS = 7;
@@ -78,8 +79,10 @@ async function locked<T>(db: Db, actor: Actor, fn: (tx: Tx, businessName: string
 const record = (tx: Tx, a: { tenantId: string; userId: string | null; at: Date }, action: 'team.invited' | 'team.invite_resent' | 'team.invite_cancelled' | 'team.joined' | 'team.role_changed' | 'team.removed', subjectId: string, detail: Record<string, unknown>) =>
   audit(tx, { tenantId: a.tenantId, action, decision: 'accepted', actorType: 'user', actorUserId: a.userId, subjectType: 'team', subjectId, at: a.at, detail });
 
-async function mailInvite(tx: Tx, queue: Queue, p: { to: string; code: string; tenantName: string; role: Role; at: Date; expiresAt: Date }): Promise<void> {
-  const payload: SendDashboardMailPayload = { templateId: 'team_invite_code', to: p.to, at: p.at.toISOString(), code: p.code, tenantName: p.tenantName, role: p.role, until: p.expiresAt.toISOString() };
+async function mailInvite(tx: Tx, queue: Queue, p: { to: string; code: string; tenantName: string; role: Role; at: Date; expiresAt: Date; inviter: string }): Promise<void> {
+  // Somebody without an account has chosen no language yet, so the invitation is written in the inviter's.
+  const lang = (await tx.query<{ ui_lang: Lang | null }>('SELECT ui_lang FROM users WHERE id = $1', [p.inviter])).rows[0]?.ui_lang ?? 'he';
+  const payload: SendDashboardMailPayload = { templateId: 'team_invite_code', to: p.to, at: p.at.toISOString(), code: p.code, tenantName: p.tenantName, role: p.role, until: p.expiresAt.toISOString(), lang };
   // No tenant id on the job: `jobs` is readable by the tenant-bound role, and this payload holds a live code until it is sent.
   await queue.enqueue(tx, { kind: 'send_dashboard_mail', payload, maxAttempts: 3 });
 }
@@ -156,7 +159,7 @@ export async function invite(db: Db, queue: Queue, clock: Clock, actor: Actor, i
        VALUES ($1,$2::citext,$3::tenant_role,$4,$5,$6,$6,$7) RETURNING id`,
       [actor.tenantId, input.email, input.role, sha256Hex(normalizeInviteCode(code)), actor.userId, at, expiresAt]);
     const id = r.rows[0]!.id;
-    await mailInvite(tx, queue, { to: input.email, code, tenantName, role: input.role, at, expiresAt });
+    await mailInvite(tx, queue, { to: input.email, code, tenantName, role: input.role, at, expiresAt, inviter: actor.userId });
     await record(tx, { ...actor, at }, 'team.invited', id, { role: input.role });
     return { id };
   });
@@ -176,7 +179,7 @@ export async function resendInvite(db: Db, queue: Queue, clock: Clock, actor: Ac
     await roomForMail(tx, actor.tenantId, at);
     await tx.query(`UPDATE team_invites SET code_hash = $3, last_sent_at = $4, send_count = send_count + 1, expires_at = $5 WHERE tenant_id = $1 AND id = $2`,
       [actor.tenantId, id, sha256Hex(normalizeInviteCode(code)), at, expiresAt]);
-    await mailInvite(tx, queue, { to: i.email, code, tenantName, role: i.role, at, expiresAt });
+    await mailInvite(tx, queue, { to: i.email, code, tenantName, role: i.role, at, expiresAt, inviter: actor.userId });
     await record(tx, { ...actor, at }, 'team.invite_resent', id, {});
   });
 }

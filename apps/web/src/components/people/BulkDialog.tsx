@@ -4,6 +4,7 @@
  * shown instead. A long removal goes in steps on the server; if it stops half way, the dialog says how many left and how
  * many did not, and offers the rest. There is no action here that subscribes, confirms or brings anyone back.
  */
+import type { BulkAction, BulkEffect } from '../../i18n/hePeople.ts';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Loading, Modal, TextField } from '../primitives.tsx';
 import { InfoStrip } from '../status.tsx';
@@ -12,15 +13,15 @@ import { SelectField, usableGroups, useStable } from '../automation.tsx';
 import { api, type GroupView } from '../../lib/api.ts';
 import { codeOf } from '../../lib/ft2.ts';
 import { peopleError } from '../../lib/people.ts';
-import * as t from '../../i18n/hePeople.ts';
+import { people as t } from '../../i18n/index.ts';
 
 const NEW = 'new';
 /** The server removes this many at a time; above it the wait is long enough to mention. */
 const STEP = 1000;
-type Review = { group: { id: string; name: string } | null; effect: t.BulkEffect; reviewDigest: string; changed: boolean };
+type Review = { group: { id: string; name: string } | null; effect: BulkEffect; reviewDigest: string; changed: boolean };
 
 export function BulkDialog({ action, selection, groups, onClose, onDone }: {
-  action: t.BulkAction | null; selection: unknown; groups: readonly GroupView[]; onClose: () => void; onDone: (message: string) => void;
+  action: BulkAction | null; selection: unknown; groups: readonly GroupView[]; onClose: () => void; onDone: (message: string) => void;
 }) {
   const [groupId, setGroupId] = useState('');
   const [newName, setNewName] = useState('');
@@ -41,7 +42,7 @@ export function BulkDialog({ action, selection, groups, onClose, onDone }: {
     try { await fn(); } catch (err) { setError(peopleError(err)); } finally { inFlight.current = false; setBusy(false); }
   };
   const preview = async (group: Review['group'], changed = false) => {
-    const out = await api<{ effect: t.BulkEffect; reviewDigest: string }>('/api/subscribers/bulk/preview', { method: 'POST', body: { action, selection, ...(group ? { groupId: group.id } : {}) } });
+    const out = await api<{ effect: BulkEffect; reviewDigest: string }>('/api/subscribers/bulk/preview', { method: 'POST', body: { action, selection, ...(group ? { groupId: group.id } : {}) } });
     setReview({ group, ...out, changed });
   };
   const next = () => guarded(async () => {
@@ -60,7 +61,7 @@ export function BulkDialog({ action, selection, groups, onClose, onDone }: {
   const commit = () => guarded(async () => {
     if (!review || !action) return;
     try {
-      const out = await api<{ effect: t.BulkEffect; remaining: number }>('/api/subscribers/bulk', { method: 'POST', body: { action, selection, reviewDigest: review.reviewDigest, ...(review.group ? { groupId: review.group.id } : {}) } });
+      const out = await api<{ effect: BulkEffect; remaining: number }>('/api/subscribers/bulk', { method: 'POST', body: { action, selection, reviewDigest: review.reviewDigest, ...(review.group ? { groupId: review.group.id } : {}) } });
       const gone = (partial?.gone ?? 0) + out.effect.changed;
       if (out.remaining === 0) { onDone(t.bulk.done(action, gone, review.group?.name ?? '')); return; }
       setPartial({ gone, left: out.remaining });

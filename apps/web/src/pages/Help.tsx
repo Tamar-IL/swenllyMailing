@@ -1,13 +1,14 @@
 /** apps/web/src/pages/Help.tsx — short answers for each screen, found by topic or by a word. */
+import type { HelpTopic } from '../i18n/heHelp.ts';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, TextField } from '../components/primitives.tsx';
 import { ScreenHeader } from '../components/status.tsx';
-import * as hh from '../i18n/heHelp.ts';
+import { help as hh } from '../i18n/index.ts';
 import { useIsOwner } from '../lib/hooks.tsx';
 
 /** Every word typed must appear in the question, the answer or the topic. */
-export const findHelp = (topics: hh.HelpTopic[], typed: string): hh.HelpTopic[] => {
+export const findHelp = (topics: HelpTopic[], typed: string): HelpTopic[] => {
   const words = typed.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return topics;
   return topics.map((t) => ({ ...t, items: t.items.filter((i) => words.every((w) => `${t.title} ${i.q} ${i.a}`.toLowerCase().includes(w))) })).filter((t) => t.items.length > 0);

@@ -212,7 +212,17 @@ export type BroadcastReport = BroadcastSummary & {
   unsubscribes: { email: string; at: string }[];
   /** All of them; the list stops at 500. */
   unsubscribesTotal: number;
+  /** People held out by their own choice (`domain/preferences/`): when the list was made, and at their turn. */
+  held: { choice: number; pause: number };
 };
+
+async function readHeld(tx: Tx, id: string): Promise<BroadcastReport['held']> {
+  const r = await tx.query<{ choice: string; pause: string }>(
+    `SELECT (b.held_by_choice + (SELECT count(*) FROM broadcast_recipients r WHERE r.tenant_id = b.tenant_id AND r.broadcast_id = b.id AND r.skip_reason = 'reader_choice'))::text AS choice,
+            (b.held_by_pause + (SELECT count(*) FROM broadcast_recipients r WHERE r.tenant_id = b.tenant_id AND r.broadcast_id = b.id AND r.skip_reason = 'reader_pause'))::text AS pause
+       FROM broadcasts b WHERE b.id = $1`, [id]);
+  return { choice: n(r.rows[0]?.choice), pause: n(r.rows[0]?.pause) };
+}
 
 export async function readBroadcastReport(tx: Tx, id: string): Promise<BroadcastReport | null> {
   const r = await tx.query<StatsRow & {
@@ -276,5 +286,6 @@ export async function readBroadcastReport(tx: Tx, id: string): Promise<Broadcast
     })),
     unsubscribes: unsubs.rows.map((u) => ({ email: u.email, at: u.at.toISOString() })),
     unsubscribesTotal: Number(unsubs.rows[0]?.total ?? 0),
+    held: await readHeld(tx, id),
   };
 }

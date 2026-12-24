@@ -7,9 +7,9 @@ import { Button, ErrorState, Loading, Modal, TextField } from './primitives.tsx'
 import { Machine } from '../lib/bidi.tsx';
 import { SelectField } from './automation.tsx';
 import { StepIcon, question, stepTitle } from './flowView.tsx';
-import * as he from '../i18n/he.ts';
-import * as hg from '../i18n/heGrowth.ts';
-import * as hf from '../i18n/heFlows.ts';
+import { main as he } from '../i18n/index.ts';
+import { growth as hg } from '../i18n/index.ts';
+import { flows as hf } from '../i18n/index.ts';
 import type { AutomationView, SubscriberPage, SubscriberRow, Trial } from '../lib/api.ts';
 import { formatWall, wallToIso, wallClock } from '../lib/design.ts';
 import { useQuery } from '../lib/hooks.tsx';

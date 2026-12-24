@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import { TextField } from '../primitives.tsx';
 import { CampaignSteps, goToStep, STEP_KEYS, type StepKey, type StepsView } from './Steps.tsx';
 import { campaignError } from './dialogs.tsx';
-import * as hc from '../../i18n/heCampaigns.ts';
+import { campaigns as hc } from '../../i18n/index.ts';
 import { api } from '../../lib/api.ts';
 
 export function ComposerGuide({ draftId, storedName, steps, goTo }: {

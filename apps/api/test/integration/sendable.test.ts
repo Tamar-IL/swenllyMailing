@@ -84,7 +84,7 @@ describe('who may be written to', () => {
       const out = await t.db.withTenant(a.id, (tx) => countExcluded(tx, a.id, at, g));
       const real = people.filter((p) => !p.test), of = (status: string) => real.filter((p) => p.status === status).length;
       // Everybody on the list is somewhere, and active = will get it + active but may not.
-      assert.deepEqual(out, { pending: of('PENDING'), unsubscribed: of('UNSUBSCRIBED'), bounced: of('BOUNCED'), suppressed: of('ACTIVE') - expected.length, test: people.length - real.length });
+      assert.deepEqual(out, { pending: of('PENDING'), unsubscribed: of('UNSUBSCRIBED'), bounced: of('BOUNCED'), suppressed: of('ACTIVE') - expected.length, test: people.length - real.length, notChosen: 0, paused: 0 });
     }
     assert.equal((await api<{ group: { sendable: number } }>(t, s, 'GET', `/api/groups/${group}`)).body.group.sendable, expected.length);
   });
@@ -130,6 +130,32 @@ describe('who may be written to', () => {
   it('"suppressed" itself: for good, for now and until they return; not once it is over', async () => {
     const r = await own<{ email: string }>(`SELECT s.email::text AS email FROM subscribers s WHERE s.tenant_id = $1 AND ${suppressedSql('s.tenant_id', 's.email', '$2')}`, [a.id, clock.now()]);
     assert.deepEqual(r.map((x) => x.email).sort(), people.filter((p) => !['none', 'over'].includes(p.block)).map((p) => p.email).sort());
+  });
+
+  it('what a reader chose holds an automation as it says in its trial: a break, and the topic it starts from', async () => {
+    await configureSender(t.db, b.id); const sb = await signIn(t, b, { email: 'chooser@beta.example' });
+    const topic = (await api<{ group: { id: string } }>(t, sb, 'POST', '/api/groups', { name: 'מתכונים' })).body.group.id;
+    let flow = (await api<{ automation: AutomationView }>(t, sb, 'POST', '/api/automations', { name: 'נושא', trigger: { kind: 'joined_group', groupId: topic } })).body.automation;
+    flow = (await api<{ automation: AutomationView }>(t, sb, 'POST', `/api/automations/${flow.id}/steps`, { kind: 'message', subject: 'שלום', bodyText: 'שלום לכם', delayMinutes: 0 })).body.automation;
+    assert.equal((await api<{ ok: boolean }>(t, sb, 'POST', `/api/automations/${flow.id}/activate`, { reviewDigest: flow.reviewDigest, acknowledgeWarnings: true })).body.ok, true);
+    await clock.advance(60_000);
+    const ids: Record<string, string> = {};
+    for (const who of ['plain', 'break', 'over', 'topic', 'general']) ids[who] = await subscribeAndConfirm(t, b, `${who}@choice.example`);
+    const inB = <T,>(q: string, args: unknown[]) => t.db.withTenant(b.id, async (tx) => (await tx.query(q, args)).rows as T[]);
+    const day = 86_400_000, at = clock.now();
+    for (const [who, offered, general, until] of [['break', [], true, day], ['over', [], true, -day], ['topic', [topic], true, null], ['general', [], false, null]] as const) await inB(
+      `INSERT INTO preference_changes (tenant_id, subscriber_id, at, offered, general, paused_until, from_address, dmarc, their_words) VALUES ($1, $2, $3, $4, $5, $6, 'x@choice.example', 'pass', '')`,
+      [b.id, ids[who], at, offered, general, until === null ? null : new Date(at.getTime() + until)]);
+    for (const id of Object.values(ids)) await inB(`INSERT INTO group_members (tenant_id, group_id, subscriber_id, source, added_at) VALUES ($1, $2, $3, 'manual', $4)`, [b.id, topic, id, at]);
+    const said: string[] = [];
+    for (const [who, id] of Object.entries(ids)) {
+      const r = await api<{ trial: { entries: { result: string }[] } }>(t, sb, 'GET', `/api/automations/${flow.id}/trial?subscriberId=${id}`);
+      if (r.body.trial.entries[0]?.result === 'happens') said.push(who);
+    }
+    await clock.advance(1000);
+    for (let i = 0; i < 3; i++) await sweepAutomations(t.db, t.app.queue, clock.now(), { billingEnabled: false, restPause: false, onError: (_i, e) => { throw e; } });
+    const got = (await inB<{ email: string }>(`SELECT split_part(email::text, '@', 1) AS email FROM broadcast_recipients WHERE broadcast_id = $1`, [flow.steps[0]!.id])).map((x) => x.email);
+    assert.deepEqual([said.sort(), got.sort()], [['general', 'over', 'plain'], ['general', 'over', 'plain']]);
   });
 
   it('somebody who left and came back is written to again: joining takes the old suppression away', async () => {

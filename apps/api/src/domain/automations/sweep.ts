@@ -15,7 +15,7 @@ import type { Queue } from '../../jobs/queue.ts';
 import { restUntil } from '../../lib/restTimes.ts';
 import { audit } from '../audit/log.ts';
 import { automationAllowance } from '../billing/entitlements.ts';
-import { sendableSql } from '../broadcast/sendable.ts';
+import { automationWritesSql } from '../broadcast/sendable.ts';
 import { groupHeld, refreshSmartGroup } from '../groups/rules.ts';
 import { findTenantById } from '../tenant/resolveAddress.ts';
 import { LATE_DAYS, MAX_ROUNDS, STEP_ORDER_SQL, orderSteps, type FlowStep, type LeftReason, type TriggerKind } from './flow.ts';
@@ -317,7 +317,7 @@ async function sendMessage(t: Turn, allowance: number): Promise<number> {
   if (allowance === 0) return 0;
   const r = await tx.query(
     `INSERT INTO broadcast_recipients (tenant_id, broadcast_id, subscriber_id, occurrence, queued_at)
-     SELECT $1, $3, r.subscriber_id, r.occurrence, $4 FROM ${readyFor(t)} AND ${sendableSql('$4')}
+     SELECT $1, $3, r.subscriber_id, r.occurrence, $4 FROM ${readyFor(t)} AND ${automationWritesSql('$4', 'r.automation_id')}
       ORDER BY r.next_due_at, r.id LIMIT $6
      -- Dropped when they left, and they came back into the same go: it never went out, so it goes back in the queue.
      ON CONFLICT (broadcast_id, subscriber_id, occurrence) DO UPDATE SET status = 'queued', skip_reason = NULL, queued_at = $4, sending_at = NULL, send_attempts = 0
@@ -332,7 +332,7 @@ async function sendMessage(t: Turn, allowance: number): Promise<number> {
 }
 
 const someoneIsStuck = async (t: Turn): Promise<boolean> =>
-  ((await t.tx.query(`SELECT 1 FROM ${readyFor(t)} AND ${sendableSql('$4')} LIMIT 1`, base(t))).rowCount ?? 0) > 0;
+  ((await t.tx.query(`SELECT 1 FROM ${readyFor(t)} AND ${automationWritesSql('$4', 'r.automation_id')} LIMIT 1`, base(t))).rowCount ?? 0) > 0;
 
 /** Somebody new, somebody waiting since before a pause, or a row a crash left half sent: one job per message at a time (the key). The job itself knows about windows, holds and batches. */
 async function wakeSender({ tx, tenantId, step, at }: Turn, queue: Queue, added: number): Promise<void> {

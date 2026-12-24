@@ -5,8 +5,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import * as hg from '../i18n/heGrowth.ts';
-import * as he from '../i18n/he.ts';
+import { growth as hg, main as he } from '../i18n/index.ts';
 import { api, ApiError, type GroupUse, type GroupUses } from '../lib/api.ts';
 import { codeOf, fallbackMessage } from '../lib/ft2.ts';
 import { formatDate, formatDateTime } from '../lib/format.ts';
@@ -20,6 +19,7 @@ const pathOf = (u: GroupUse): string => {
   if (u.how === 'mailing' || u.how === 'draft' || u.how === 'part') return u.status === 'draft' ? `/broadcasts/new?draft=${u.id}` : `/broadcasts/${u.id}`;
   if (u.how === 'form') return `/subscribers/forms/${u.id}`;
   if (u.how === 'rule') return `/subscribers/groups/${u.id}`;
+  if (u.how === 'topic') return '/settings/preferences';
   if (u.how === 'import') return `/subscribers/import/${u.id}`;
   return u.how === 'api' ? '/integrations' : `/automations/${u.id}`;
 };

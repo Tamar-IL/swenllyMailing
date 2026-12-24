@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { Button, Modal } from './primitives.tsx';
 import { InfoStrip } from './status.tsx';
 import { UserText } from '../lib/bidi.tsx';
-import { fileWaiting as w } from '../i18n/heAccount.ts';
+import { account as accountWords_ } from '../i18n/index.ts';
+const { fileWaiting: w } = accountWords_;
 import { api, type FileSummary } from '../lib/api.ts';
 import { useIsOwner, useToast } from '../lib/hooks.tsx';
 

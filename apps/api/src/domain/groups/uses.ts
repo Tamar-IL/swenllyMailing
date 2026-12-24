@@ -10,9 +10,10 @@
  *   - a form still puts people on the list, not in the group, and is marked as needing attention;
  *   - a smart group whose rule names it goes by its members as they are;
  *   - an import that names it still brings the people in, not into the group;
+ *   - a topic readers choose (`preferences/`) is no longer offered to them; what they already answered still holds;
  *   - the API refuses to put anybody in it (`group_not_editable`).
- * DELETING is refused while a mailing (also one that went out), an automation or a rule needs it. A form, a draft, an import
- * and the API do not stop it, so for those the owner is shown the same list first.
+ * DELETING is refused while a mailing (also one that went out), an automation or a rule needs it. A form, a draft, a topic, an
+ * import and the API do not stop it, so for those the owner is shown the same list first.
  *
  * SHOWN IS CONFIRMED. The digest of the list goes back with the action; when something began to use the group in between,
  * the action is refused with the new list (`group_uses_changed`).
@@ -20,11 +21,12 @@
 import type { Tx } from '../../db/pool.ts';
 import { digestMatches, reviewDigest } from '../../lib/reviewDigest.ts';
 import { groupsOf, type FormContent } from '../forms/model.ts';
+import { readConfig } from '../preferences/config.ts';
 
 export type GroupUseHow =
   | 'mailing' | 'draft' | 'part'
   | 'automation_starts' | 'automation_changes' | 'automation_asks' | 'automation_ends' | 'automation_part'
-  | 'form' | 'rule' | 'import' | 'api';
+  | 'form' | 'rule' | 'import' | 'api' | 'topic';
 export type GroupUse = {
   how: GroupUseHow; id: string;
   /** What the owner calls it. `null` = it has no name of its own (an import). */
@@ -79,6 +81,9 @@ export async function groupUses(tx: Tx, tenantId: string, groupId: string, now: 
        LEFT JOIN signup_form_versions v ON v.tenant_id = f.tenant_id AND v.form_id = f.id AND v.version = f.version
       WHERE f.tenant_id = $1 AND f.status <> 'deleted' ORDER BY f.name, f.id`, [tenantId]);
   add(forms.rows.filter((f) => [f.draft, f.content].some((c) => c !== null && groupsOf(c).includes(groupId))).map((f) => ({ how: 'form', id: f.id, name: f.name, status: f.status, at: null })), () => false);
+
+  const tenant = await tx.query<{ settings: Record<string, unknown> }>(`SELECT settings FROM tenants WHERE id = $1`, [tenantId]);
+  add(readConfig({ settings: tenant.rows[0]?.settings ?? {} }).topics.filter((x) => x.groupId === groupId).map((x) => ({ how: 'topic', id: groupId, name: x.name, status: null, at: null })), () => false);
 
   // An import names its groups by their names, not by id.
   add((await tx.query<Row>(

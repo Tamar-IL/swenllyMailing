@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Button } from '../primitives.tsx';
 import { IconUpload } from '../icons.tsx';
-import * as hp from '../../i18n/hePictures.ts';
+import { pictures as hp } from '../../i18n/index.ts';
 import type { PictureView } from '../../lib/api.ts';
 import { addPicture, picturesIn, problemCode } from '../../lib/pictures.ts';
 

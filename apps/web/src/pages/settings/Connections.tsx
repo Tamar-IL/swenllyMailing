@@ -12,7 +12,7 @@ import {
   DriveOAuthReturnNotice, DriveReconnectCard, DriveStatusTag, DriveSwapDialogBody,
   describeDriveConnectError, describeDriveDisconnectError, parseDriveConnectOutcome,
 } from '../../components/drive.tsx';
-import * as he from '../../i18n/he.ts';
+import { main as he } from '../../i18n/index.ts';
 import { api, ApiError, type DriveConnectResponse, type DriveConnection } from '../../lib/api.ts';
 import { useQuery, useToast } from '../../lib/hooks.tsx';
 import { AssistantSettingsSection } from '../../components/assistantSettings.tsx';

@@ -121,6 +121,12 @@ export const auto = {
 } as const;
 
 export const rules = {
+  /** A saved condition read back as a sentence. `span` is "30 days". */
+  said: {
+    joinedWithin: (span: string) => `הצטרפו ב־${span} האחרונים`, joinedBefore: (span: string) => `הצטרפו לפני יותר מ־${span}`,
+    mailedWithin: (span: string) => `נשלח אליהם משהו ב־${span} האחרונים`, mailedNotWithin: (span: string) => `לא נשלח אליהם דבר ב־${span} האחרונים`,
+    joinedBy: (source: string) => `הצטרפו ${source}`, anyFile: 'ביקשו קובץ כלשהו', noFile: 'לא ביקשו אף קובץ',
+  },
   kindLegend: 'סוג הקבוצה',
   plain: 'קבוצה רגילה',
   plainHelp: 'אתם בוחרים מי בקבוצה.',
@@ -275,7 +281,7 @@ export const uses = {
   blocks: 'זה מונע את המחיקה.',
   kind: {
     mailing: 'דיוור', draft: 'טיוטה', part: 'חלק בדיוור', automation_starts: 'אוטומציה', automation_changes: 'אוטומציה', automation_asks: 'אוטומציה',
-    automation_ends: 'אוטומציה', automation_part: 'אוטומציה', form: 'טופס הרשמה', rule: 'קבוצה חכמה', import: 'ייבוא', api: 'מפתח API',
+    automation_ends: 'אוטומציה', automation_part: 'אוטומציה', form: 'טופס הרשמה', rule: 'קבוצה חכמה', import: 'ייבוא', api: 'מפתח API', topic: 'נושא שהנמענים בוחרים',
   } as Record<string, string>,
   archived: {
     mailing: 'לא יישלח. בשעה שנקבעה הוא יעצור ויחכה שתבחרו למי לשלוח.',
@@ -290,6 +296,7 @@ export const uses = {
     rule: 'תיקבע לפי מי שנמצא בקבוצה עכשיו.',
     import: 'האנשים יצורפו לרשימה, אבל לא לקבוצה.',
     api: 'בקשות לצרף אנשים לקבוצה יידחו.',
+    topic: 'לא יוצע יותר לנמענים. מה שכבר בחרו נשמר.',
   } as Record<string, string>,
   pausedMailing: 'כבר עצור. כדי לשלוח אותו תצטרכו לבחור קבוצה אחרת או את כולם.',
   deleted: {
@@ -298,6 +305,7 @@ export const uses = {
     form: 'ימשיך לצרף אנשים לרשימה, אבל לא לקבוצה.',
     import: 'האנשים יצורפו לרשימה, ותיווצר קבוצה חדשה באותו שם.',
     api: 'בקשות לצרף אנשים לקבוצה יידחו.',
+    topic: 'לא יוצע יותר לנמענים.',
   } as Record<string, string>,
   due: (when: string): string => `מתוזמן ל־${when}`, lastUsed: (when: string): string => `פנייה אחרונה לקבוצה: ${when}`,
   importOf: (when: string): string => `רשימה מ־${when}`, noName: 'ללא שם',

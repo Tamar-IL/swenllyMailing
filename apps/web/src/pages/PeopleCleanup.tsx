@@ -16,8 +16,8 @@ import { codeOf } from '../lib/ft2.ts';
 import type { Cleanup } from '../lib/people.ts';
 import { formatDate } from '../lib/format.ts';
 import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
-import * as he from '../i18n/he.ts';
-import * as t from '../i18n/hePeople.ts';
+import { main as he } from '../i18n/index.ts';
+import { people as t } from '../i18n/index.ts';
 
 const RANGES = [90, 180, 365, 730];
 

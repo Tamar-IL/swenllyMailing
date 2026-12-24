@@ -43,6 +43,7 @@ import { lookupForSubscriber } from '../people/fields.ts';
 import type { Tx } from '../../db/pool.ts';
 import { audit } from '../audit/log.ts';
 import { sendableSql, suppressedSql } from './sendable.ts';
+import { leftOutSql, notChosenSql, pausedSql } from '../preferences/held.ts';
 
 export type MaterializeInput = {
   tenantId: string;
@@ -61,9 +62,12 @@ export type MaterializeInput = {
 export type MaterializeOutcome = {
   recipientCount: number;
   /** The counts UX §2.4's send-confirmation modal shows as "לא ייכללו". `suppressed` = active, and still may not be written to,
-   *  so that recipients + suppressed is always the number of active people. */
-  excluded: { pending: number; unsubscribed: number; bounced: number; suppressed: number; test: number };
+   *  so that recipients + suppressed + notChosen + paused is always the number of active people. */
+  excluded: { pending: number; unsubscribed: number; bounced: number; suppressed: number; test: number; notChosen: number; paused: number };
 };
+
+const APPROVED = `(SELECT b.approved_at FROM broadcasts b WHERE b.tenant_id = $1 AND b.id = $APPROVED_ID)`;
+const approvedOf = (param: string): string => APPROVED.replace('$APPROVED_ID', param);
 
 /**
  * Insert one recipient row per eligible subscriber. Idempotent: `UNIQUE (broadcast_id,
@@ -86,6 +90,8 @@ export async function materializeRecipients(tx: Tx, input: MaterializeInput): Pr
           AND ${sendableSql('$4', '$3')}
           AND ($5::uuid IS NULL OR EXISTS (SELECT 1 FROM group_members gm
                 WHERE gm.tenant_id = s.tenant_id AND gm.subscriber_id = s.id AND gm.group_id = $5))
+          -- What the reader chose (preferences/held.ts): a break, or not this kind of mail. A test goes to the owner's own rows.
+          AND (s.is_test OR NOT (${pausedSql('$4', approvedOf('$2'))} OR ${notChosenSql('$5::uuid', approvedOf('$2'))}))
         ORDER BY s.created_at, s.id
        ON CONFLICT (broadcast_id, subscriber_id, occurrence) DO NOTHING
        RETURNING 1
@@ -108,12 +114,14 @@ export async function materializeRecipients(tx: Tx, input: MaterializeInput): Pr
     [input.tenantId, input.broadcastId]);
   const recipientCount = Number(total.rows[0]?.n ?? '0');
 
-  const excluded = await countExcluded(tx, input.tenantId, input.at, audienceGroupId);
+  const excluded = await countExcluded(tx, input.tenantId, input.at, audienceGroupId, input.broadcastId);
 
   await tx.query(
-    `UPDATE broadcasts SET materialized_at = COALESCE(materialized_at, $3), recipient_count = $4
+    `UPDATE broadcasts SET materialized_at = COALESCE(materialized_at, $3), recipient_count = $4,
+            held_by_choice = CASE WHEN materialized_at IS NULL THEN $5 ELSE held_by_choice END,
+            held_by_pause = CASE WHEN materialized_at IS NULL THEN $6 ELSE held_by_pause END
       WHERE tenant_id = $1 AND id = $2`,
-    [input.tenantId, input.broadcastId, input.at, recipientCount]);
+    [input.tenantId, input.broadcastId, input.at, recipientCount, input.isSelfTest ? 0 : excluded.notChosen, input.isSelfTest ? 0 : excluded.paused]);
 
   await audit(tx, {
     tenantId: input.tenantId, action: 'broadcast.materialized', decision: 'accepted',
@@ -136,7 +144,8 @@ export async function countSendable(tx: Tx, tenantId: string, at: Date, audience
       WHERE s.tenant_id = $1
         AND ${sendableSql('$2')}
         AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM group_members gm
-              WHERE gm.tenant_id = s.tenant_id AND gm.subscriber_id = s.id AND gm.group_id = $3))`,
+              WHERE gm.tenant_id = s.tenant_id AND gm.subscriber_id = s.id AND gm.group_id = $3))
+        AND NOT (${pausedSql('$2')} OR ${notChosenSql('$3::uuid')})`,
     [tenantId, at, audienceGroupId]);
   return Number(r.rows[0]?.n ?? '0');
 }
@@ -147,21 +156,26 @@ export async function countSendable(tx: Tx, tenantId: string, at: Date, audience
  * fastest way to lose an owner's trust.
  */
 export async function countExcluded(
-  tx: Tx, tenantId: string, at: Date, audienceGroupId: string | null = null,
+  tx: Tx, tenantId: string, at: Date, audienceGroupId: string | null = null, broadcastId: string | null = null,
 ): Promise<MaterializeOutcome['excluded']> {
+  // Only people who would otherwise receive it are counted as held by their own choice: whoever left is counted as left.
+  const eligible = sendableSql('$2');
+  const approved = approvedOf('$4::uuid');
   const r = await tx.query<{
-    pending: string; unsubscribed: string; bounced: string; suppressed: string; test: string;
+    pending: string; unsubscribed: string; bounced: string; suppressed: string; test: string; not_chosen: string; paused: string;
   }>(
     `SELECT
        count(*) FILTER (WHERE s.status = 'PENDING'      AND NOT s.is_test)::text AS pending,
        count(*) FILTER (WHERE s.status = 'UNSUBSCRIBED' AND NOT s.is_test)::text AS unsubscribed,
        count(*) FILTER (WHERE s.status = 'BOUNCED'      AND NOT s.is_test)::text AS bounced,
        count(*) FILTER (WHERE s.status = 'ACTIVE' AND NOT s.is_test AND NOT (${sendableSql('$2')}))::text AS suppressed,
-       count(*) FILTER (WHERE s.is_test)::text                                    AS test
+       count(*) FILTER (WHERE s.is_test)::text                                    AS test,
+       count(*) FILTER (WHERE ${eligible} AND ${pausedSql('$2', approved)})::text AS paused,
+       count(*) FILTER (WHERE ${eligible} AND NOT ${pausedSql('$2', approved)} AND ${notChosenSql('$3::uuid', approved)})::text AS not_chosen
      FROM subscribers s WHERE s.tenant_id = $1
         AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM group_members gm
               WHERE gm.tenant_id = s.tenant_id AND gm.subscriber_id = s.id AND gm.group_id = $3))`,
-    [tenantId, at, audienceGroupId]);
+    [tenantId, at, audienceGroupId, broadcastId]);
   const row = r.rows[0];
   return {
     pending: Number(row?.pending ?? '0'),
@@ -169,7 +183,28 @@ export async function countExcluded(
     bounced: Number(row?.bounced ?? '0'),
     suppressed: Number(row?.suppressed ?? '0'),
     test: Number(row?.test ?? '0'),
+    notChosen: Number(row?.not_chosen ?? '0'),
+    paused: Number(row?.paused ?? '0'),
   };
+}
+
+/**
+ * Asked again for the one person about to be written to (minutes, or a paced day, after the list was made). A mailing:
+ * a break or a choice. An automation's message: a break, or the topic it starts from was left out. True = write to nobody.
+ */
+export async function heldAtClaim(tx: Tx, tenantId: string, recipientId: string, at: Date): Promise<boolean> {
+  const paused = pausedSql('$3', 'b.approved_at');
+  const r = await tx.query(
+    `UPDATE broadcast_recipients r
+        SET status = 'skipped', sending_at = NULL, skip_reason = CASE WHEN ${paused} THEN 'reader_pause' ELSE 'reader_choice' END
+       FROM subscribers s, broadcasts b LEFT JOIN automations a ON a.tenant_id = b.tenant_id AND a.id = b.automation_id
+      WHERE r.tenant_id = $1 AND r.id = $2 AND r.status = 'sending'
+        AND s.tenant_id = r.tenant_id AND s.id = r.subscriber_id AND b.tenant_id = r.tenant_id AND b.id = r.broadcast_id
+        AND NOT s.is_test AND NOT b.is_self_test
+        AND (${paused} OR (b.automation_id IS NULL AND ${notChosenSql('b.audience_group_id', 'b.approved_at')})
+             OR (a.trigger_group_id IS NOT NULL AND ${leftOutSql('a.trigger_group_id')}))`,
+    [tenantId, recipientId, at]);
+  return (r.rowCount ?? 0) > 0;
 }
 
 export type SendableRecipient = {

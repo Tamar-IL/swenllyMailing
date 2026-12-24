@@ -9,10 +9,11 @@ import { api } from '../lib/api.ts';
 import { formatDate, formatDateTime } from '../lib/format.ts';
 import { useQuery, useToast } from '../lib/hooks.tsx';
 import { integrationError, type KeyList, type KeyView } from '../lib/integrations.ts';
-import * as he from '../i18n/he.ts';
-import * as t from '../i18n/heIntegrations.ts';
+import { main as he } from '../i18n/index.ts';
+import { integrations as t } from '../i18n/index.ts';
+import type { Scope } from '../i18n/heIntegrations.ts';
 
-const SCOPES: t.Scope[] = ['read', 'subscribers', 'drafts'];
+const SCOPES: Scope[] = ['read', 'subscribers', 'drafts'];
 
 export function IntegrationsScreen() { return <OwnerOnly><Keys /></OwnerOnly>; }
 
@@ -82,7 +83,7 @@ function CreateKeyDialog({ open, days, onClose, onCreated }: { open: boolean; da
   return open ? <CreateKeyForm days={days} onClose={onClose} onCreated={onCreated} /> : null;
 }
 function CreateKeyForm({ days, onClose, onCreated }: { days: number[]; onClose: () => void; onCreated: (secret: string) => void }) {
-  const [name, setName] = useState(''), [scopes, setScopes] = useState<t.Scope[]>(['read']), [expires, setExpires] = useState<number | null>(365);
+  const [name, setName] = useState(''), [scopes, setScopes] = useState<Scope[]>(['read']), [expires, setExpires] = useState<number | null>(365);
   const [nameError, setNameError] = useState<string | null>(null), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const submit = async () => {

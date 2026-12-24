@@ -12,8 +12,8 @@ import { SubscribersSubnav } from '../components/subnav.tsx';
 import { formatDateTime, formatNumber, formatRelative } from '../lib/format.ts';
 import { formPath, type FormList, type FormSummary } from '../lib/forms.ts';
 import { useMe, useNow, useQuery } from '../lib/hooks.tsx';
-import * as he from '../i18n/he.ts';
-import * as t from '../i18n/heForms.ts';
+import { main as he } from '../i18n/index.ts';
+import { forms as t } from '../i18n/index.ts';
 
 export function FormsScreen() {
   const owner = useMe().user.role === 'owner';

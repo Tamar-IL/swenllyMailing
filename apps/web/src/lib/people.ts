@@ -2,11 +2,12 @@
  * apps/web/src/lib/people.ts — the subscribers area without a screen: response shapes, the list's state as a URL, the
  * filter it sends, and error codes turned into words. Pure, so it is tested without a DOM.
  */
+import type { FieldKind } from '../i18n/hePeople.ts';
 import { ApiError, pageHeaders, refusal, type RuleCondition, type SubscriberStatus } from './api.ts';
 import { fallbackMessage } from './ft2.ts';
-import * as t from '../i18n/hePeople.ts';
+import { people as t } from '../i18n/index.ts';
 
-export type FieldView = { id: string; name: string; kind: t.FieldKind; values: number; createdAt: string };
+export type FieldView = { id: string; name: string; kind: FieldKind; values: number; createdAt: string };
 export type FieldList = { fields: FieldView[]; max: number };
 export type FieldUse = {
   name: string; people: number;

@@ -7,7 +7,7 @@ import type { ReactNode } from 'react';
 import { UserText } from '../lib/bidi.tsx';
 import { delayLabel } from './automation.tsx';
 import { stripSubjectLabel } from '../lib/ft2.ts';
-import * as hf from '../i18n/heFlows.ts';
+import { flows as hf } from '../i18n/index.ts';
 import type { AutomationExit, AutomationStep, AutomationView } from '../lib/api.ts';
 
 export function question(c: NonNullable<AutomationStep['condition']>): string {

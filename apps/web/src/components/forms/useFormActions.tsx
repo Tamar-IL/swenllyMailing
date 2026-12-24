@@ -5,7 +5,7 @@ import { DeleteFormDialog, RenameFormDialog } from './dialogs.tsx';
 import { api } from '../../lib/api.ts';
 import { formError, type FormAnswer, type FormSummary, type StatusChange } from '../../lib/forms.ts';
 import { useToast } from '../../lib/hooks.tsx';
-import * as t from '../../i18n/heForms.ts';
+import { forms as t } from '../../i18n/index.ts';
 
 export function useFormActions({ onChanged, onCopied, onRemoved }: { onChanged: () => void; onCopied: (id: string) => void; onRemoved: () => void }): { menuOf: (f: FormSummary) => MenuItem[]; change: (f: FormSummary, c: StatusChange) => Promise<void>; dialogs: ReactNode } {
   const toast = useToast();

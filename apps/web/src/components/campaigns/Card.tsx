@@ -3,8 +3,8 @@
  * and then what matters in its state: the steps of a draft, the time or the pause of one on its way out, the honest numbers of
  * one that went. There is no opens number, because there is no honest one.
  */
-import * as hs from '../../i18n/heSending.ts';
 import { useIsOwner } from '../../lib/hooks.tsx';
+import { sending as hs } from '../../i18n/index.ts';
 import { Link } from 'react-router-dom';
 import { UserText } from '../../lib/bidi.tsx';
 import { Button } from '../primitives.tsx';
@@ -12,8 +12,8 @@ import { PacedProgress } from '../narration.tsx';
 import { CampaignSteps } from './Steps.tsx';
 import { RowMenu, type MenuItem } from './RowMenu.tsx';
 import { Thumbnail } from './Thumbnail.tsx';
-import * as hc from '../../i18n/heCampaigns.ts';
-import * as he from '../../i18n/he.ts';
+import { campaigns as hc } from '../../i18n/index.ts';
+import { main as he } from '../../i18n/index.ts';
 import { bareSubject, rowName, type CampaignRow } from '../../lib/campaigns.ts';
 import { pauseView } from '../../lib/ft2.ts';
 import { formatDateTime, formatNumber, formatRelative } from '../../lib/format.ts';

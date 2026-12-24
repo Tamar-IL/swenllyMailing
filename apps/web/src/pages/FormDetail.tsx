@@ -73,7 +73,7 @@ function FormPage({ start, reload }: { start: FormView; reload: () => void }) {
     } catch (err) { setError(formError(err)); } finally { setPublishing(false); }
   };
   const missing = draft.missing.map((m) => t.editor.missing[m] ?? m);
-  const saveWord = draft.state === 'saving' ? t.editor.saving : draft.state === 'failed' ? t.editor.failed : draft.state === 'conflict' ? '' : live && pending ? t.editor.savedLive : t.editor.saved;
+  const saveWord = draft.state === 'saving' ? t.editor.saving : draft.state === 'failed' ? t.editor.failed : draft.state === 'conflict' ? '' : !pending ? '' : live ? t.editor.savedLive : t.editor.saved;
   const label = form.status === 'draft' ? t.editor.publish : t.editor.publishChanges;
   const publishButton = form.status === 'archived' ? null
     : missing.length > 0 ? <Button variant="primary" disabled disabledReason={`${t.editor.missingLead} ${missing.join(', ')}`}>{label}</Button>

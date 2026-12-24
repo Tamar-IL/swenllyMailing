@@ -70,7 +70,7 @@ export function SignupKitScreen() {
       <section className="card kit__screen" aria-labelledby="kit-forms">
         <h2 id="kit-forms" className="kit__h">{kitLink.title}</h2>
         <p>{kitLink.body}</p>
-        <p><Link to="/subscribers/forms" className="btn btn--secondary">{kitLink.go}</Link></p>
+        <p><Link to="/subscribers/forms" className="btn btn--secondary btn--md">{kitLink.go}</Link></p>
       </section>
 
       <section className="section kit__screen" aria-labelledby="kit-texts">

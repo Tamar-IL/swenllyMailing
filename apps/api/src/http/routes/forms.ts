@@ -9,6 +9,7 @@ import { badRequest, HttpError, notFound } from '../kernel.ts';
 import type { Tx } from '../../db/pool.ts';
 import { FORM_DESIGN_TEXT_HE, FORM_PAGE_HE } from '../../i18n/forms.he.ts';
 import { subscribeAddress } from '../../domain/forms/address.ts';
+import { readBrand } from '../../domain/brand/service.ts';
 import { contentFrom, FORM_DESIGN_IDS, isDesignId } from '../../domain/forms/designs.ts';
 import { embedHtml } from '../../domain/forms/embed.ts';
 import { FORM_LIMITS, type FormContent } from '../../domain/forms/model.ts';
@@ -70,7 +71,8 @@ export const FORM_ROUTES: readonly DashboardRoute[] = [
     handler: async (ctx) => {
       const design = one(ctx.query['design']);
       if (!isDesignId(design)) throw notFound('design');
-      return ctx.tenant(async (tx) => preview(ctx, tx, contentFrom(design, (await tenantOf(ctx, tx)).displayName, false)));
+      // In the look the new form will really start with: the owner's own, once they have one.
+      return ctx.tenant(async (tx) => { const tenant = await tenantOf(ctx, tx); return preview(ctx, tx, contentFrom(design, tenant.displayName, (await readBrand(tx, tenant.id)).saved)); });
     },
   },
   {

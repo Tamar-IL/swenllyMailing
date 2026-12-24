@@ -39,7 +39,7 @@
 .form-design:hover{ border-color:var(--c-accent-text); }
 .form-design.is-chosen{ border-color:var(--c-accent-text); background:var(--c-accent-tint); box-shadow:inset 0 0 0 1px var(--c-accent-text); }
 .form-design:has(input:focus-visible){ outline:2px solid var(--c-focus); outline-offset:2px; }
-.form-design .form-thumb{ block-size:176px; }
+.form-design .form-thumb{ block-size:124px; }
 .form-design .form-thumb iframe{ transform:scale(.36); }
 .form-design__text{ display:flex; flex-direction:column; gap:2px; padding-inline:var(--sp-1); }
 .form-design__name{ display:flex; align-items:center; gap:var(--sp-2); font-weight:var(--fw-semibold); font-size:var(--fs-300); }
@@ -63,7 +63,8 @@
 
 .form-questions{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; }
 .form-question{ display:flex; flex-direction:column; gap:var(--sp-2); padding-block:var(--sp-4); border-block-start:1px solid var(--border-subtle); }
-.form-question--fixed{ flex-direction:row; justify-content:space-between; border-block-end:1px solid var(--border-subtle); }
+.form-question--fixed{ flex-direction:row; justify-content:space-between; }
+.form-questions{ border-block-end:1px solid var(--border-subtle); }
 .form-question__head{ display:flex; justify-content:space-between; align-items:center; gap:var(--sp-3); }
 .form-question__head strong{ min-inline-size:0; overflow-wrap:anywhere; }
 .form-question__actions{ display:flex; gap:var(--sp-1); }
@@ -88,7 +89,7 @@
 
 .form-people{ display:flex; flex-direction:column; gap:var(--sp-4); }
 .form-people > p{ margin:0; }
-.form-who{ display:flex; flex-direction:column; gap:2px; }
+.form-who{ display:flex; flex-direction:column; align-items:flex-start; gap:2px; }
 .form-who__note{ display:block; font-size:var(--fs-200); color:var(--text-muted); }
 
 @media (max-width:1100px){
@@ -100,8 +101,9 @@
   .form-card .form-thumb{ block-size:92px; }
   .form-card .form-thumb iframe{ transform:scale(.15); }
   .form-card__actions{ grid-column:1 / -1; justify-content:flex-end; }
-  .form-card__numbers{ gap:var(--sp-2) var(--sp-5); }
+  .form-card__numbers{ gap:var(--sp-2) var(--sp-4); }
   .form-designs__grid{ grid-template-columns:repeat(2,minmax(0,1fr)); }
   .form-share,.form-share__texts{ grid-template-columns:minmax(0,1fr); }
   .form-share .card.kit__qr{ flex-direction:column; align-items:flex-start; }
+  .form-share .kit__qr-text{ flex:none; }
 }

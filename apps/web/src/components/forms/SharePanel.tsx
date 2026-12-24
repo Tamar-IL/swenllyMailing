@@ -12,7 +12,7 @@ import * as t from '../../i18n/heForms.ts';
 
 /** A ready text keeps its lines, and an address in it is not bent by the Hebrew around it. */
 const Lines = ({ text, machine }: { text: string; machine: readonly string[] }) => (
-  <p className="kit__pre form-text">{text.split('\n').map((line, i) => <span key={i}>{machine.includes(line) ? <bdi dir="ltr">{line}</bdi> : line === '' ? ' ' : line}</span>)}</p>
+  <p className="kit__pre form-text">{text.split('\n').map((line, i) => <span key={i}>{machine.includes(line) ? <bdi dir="ltr">{line}</bdi> : line === '' ? '\u00a0' : line}</span>)}</p>
 );
 
 export function SharePanel({ form }: { form: FormView }) {
@@ -37,7 +37,7 @@ export function SharePanel({ form }: { form: FormView }) {
         <h2 id="form-link" className="kit__h">{t.share.link}</h2>
         <p className="form-share__link"><Machine value={s.url} /><CopyButton value={s.url} label={t.share.copy} toastMessage={t.share.copied} size={44} /></p>
         <p className="footnote">{t.share.linkHelp}</p>
-        <p><a className="btn btn--secondary" href={s.url} target="_blank" rel="noopener noreferrer">{t.share.open}<span className="visually-hidden"> {t.share.newTab}</span></a></p>
+        <p><a className="btn btn--secondary btn--md" href={s.url} target="_blank" rel="noopener noreferrer">{t.share.open}<span className="visually-hidden"> {t.share.newTab}</span></a></p>
         <p className="footnote">{t.share.tryIt(me.user.email)}</p>
       </section>
       <section className="card kit__qr" aria-labelledby="form-qr">

@@ -101,6 +101,7 @@ function Questions({ c, change, fields, need, onNew }: PartProps & { fields: Fie
     <Part title={e.ask.legend}>
       <p className="footnote">{e.ask.emailNote}</p>
       <ul className="form-questions">
+        <li className="form-question form-question--fixed"><strong>{e.ask.email}</strong><span className="muted">{e.ask.always}</span></li>
         {c.fields.map((f, i) => {
           const what = nameOf(f);
           return (
@@ -118,7 +119,6 @@ function Questions({ c, change, fields, need, onNew }: PartProps & { fields: Fie
             </li>
           );
         })}
-        <li className="form-question form-question--fixed"><strong>{e.ask.email}</strong><span className="muted">{e.ask.always}</span></li>
       </ul>
       {full ? <p className="footnote">{e.ask.full(LIMITS.fields)}</p> : (
         <div className="form-add" role="group" aria-label={e.ask.add}>

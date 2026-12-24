@@ -68,7 +68,7 @@ button{display:block;width:100%;min-height:${big ? 64 : 54}px;padding:10px 18px;
 button:hover{background:${darkOf(t.accent)}}
 .note{margin:12px 0 0;font-size:${s - 2}px;color:${t.muted}}
 .mail{margin:22px 0 0;padding:16px 0 0;border-top:1px solid ${t.line};font-size:${s - 1}px}
-.mail a{display:inline-block;padding:6px 0;direction:ltr;unicode-bidi:isolate;font-weight:600;color:${t.accent};word-break:break-all}
+.mail a{display:inline-block;padding:6px 0;direction:ltr;text-align:end;unicode-bidi:isolate;font-weight:600;color:${t.accent};overflow-wrap:anywhere}
 .bad{margin:0 0 18px;padding:12px 14px;border:1px solid #a4262c;border-radius:10px;background:#fdf3f3;color:#7d1a1f}
 .bad ul{margin:4px 0 0;padding:0;padding-inline-start:20px}
 .hp{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -79,7 +79,7 @@ ${layout === 'band' ? `.main{background:#fff;border:1px solid ${t.line};border-r
 .logo{background:#fff;padding:8px 12px;border-radius:10px}
 .body{padding:2px 24px 26px}` : ''}
 ${layout === 'plain' ? `.head{padding:0 0 18px;border-bottom:3px solid ${t.accent}}` : ''}
-@media (max-width:420px){.wrap{padding:14px 10px 24px}.main,.head,.body{padding-inline:18px}h1{font-size:${big ? 32 : 26}px}${layout === 'plain' ? '.main,.head{padding-inline:4px}' : ''}}
+@media (max-width:420px){.wrap{padding:14px 10px 24px}${{ card: '.main{padding-inline:18px}', band: '.head,.body{padding-inline:18px}', plain: '.main{padding-inline:6px}' }[layout]}h1{font-size:${big ? 32 : 26}px}}
 `;
 }
 
@@ -101,8 +101,10 @@ const head = (words: FormPageWords, look: PageLook, business: string | null, tit
   `<div class="head">${look.logoSrc ? `<img class="logo" src="${esc(look.logoSrc)}" alt="${esc(business ?? '')}">` : ''}`
   + `${business ? `<p class="from">${esc(words.from(business))}</p>` : ''}<h1>${esc(title)}</h1>${intro ? `<p class="intro">${lines(intro)}</p>` : ''}</div>`;
 
+/** A long address on a narrow phone breaks before its "@", not in the middle of a word. */
+const mailLink = (address: string): string => `<a href="mailto:${esc(address)}">${esc(address).replace('@', '<wbr>@')}</a>`;
 const mailRoute = (words: FormPageWords, address: string): string =>
-  `<p class="mail">${esc(words.mailRoute)}<br><a href="mailto:${esc(address)}">${esc(address)}</a></p>`;
+  `<p class="mail">${esc(words.mailRoute)}<br>${mailLink(address)}</p>`;
 
 export const problemText = (w: FormPageWords, p: FormProblem): string =>
   ('label' in p ? w.problem[p.kind](p.label) : w.problem[p.kind]);
@@ -146,7 +148,7 @@ export function renderFormPage(i: FormPageInput): RenderedPage {
 /** Paused, busy, not found: a sentence, and where to mail when there is a place. */
 export function renderNotice(i: NoticePageInput): RenderedPage {
   return document(i.words, i.notice.title, css(i.look, 'card', false),
-    `${head(i.words, i.look, i.business, i.notice.title, i.notice.text)}${i.mailAddress ? `<p class="mail"><a href="mailto:${esc(i.mailAddress)}">${esc(i.mailAddress)}</a></p>` : ''}`);
+    `${head(i.words, i.look, i.business, i.notice.title, i.notice.text)}${i.mailAddress ? `<p class="mail">${mailLink(i.mailAddress)}</p>` : ''}`);
 }
 
 /** The policy of the public page: its own style, its own logo, its own form, and nothing else in the world. */

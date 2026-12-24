@@ -50,7 +50,7 @@ export function SignupsPanel({ form }: { form: FormView }) {
     { key: 'decided', header: t.people.columns.decided, cell: (r) => (r.decidedAt ? <time dateTime={r.decidedAt}>{formatDateTime(r.decidedAt)}</time> : '–') },
   ];
   const c = form.counts;
-  if (c.requests === 0) return <EmptyState title={t.people.empty} body={t.people.emptyBody} action={form.status === 'active' ? <Link className="btn btn--primary" to={formPath(form.id, 'share')}>{t.action.share}</Link> : undefined} />;
+  if (c.requests === 0) return <EmptyState title={t.people.empty} body={t.people.emptyBody} action={form.status === 'active' ? <Link className="btn btn--primary btn--md" to={formPath(form.id, 'share')}>{t.action.share}</Link> : undefined} />;
   return (
     <div className="form-people">
       <FilterChips

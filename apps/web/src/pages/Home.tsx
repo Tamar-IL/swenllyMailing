@@ -147,7 +147,7 @@ export function HomeScreen() {
               <li>
                 <span className="address-list__purpose">{he.home.railAddressSubscribe}</span>
                 <span className="with-copy">
-                  <Machine value={me.addresses.subscribe} />
+                  <Machine value={me.addresses.subscribe} wrapAtMarks />
                   <CopyButton value={me.addresses.subscribe} label={he.shell.copy}
                     toastMessage={he.shell.copied} />
                 </span>
@@ -155,7 +155,7 @@ export function HomeScreen() {
               <li>
                 <span className="address-list__purpose">{he.home.railAddressBare}</span>
                 <span className="with-copy">
-                  <Machine value={me.addresses.bare} />
+                  <Machine value={me.addresses.bare} wrapAtMarks />
                   <CopyButton value={me.addresses.bare} label={he.shell.copy}
                     toastMessage={he.shell.copied} />
                 </span>

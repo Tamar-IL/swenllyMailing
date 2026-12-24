@@ -56,6 +56,11 @@ const NAV = [
   { to: '/settings', label: he.nav.settings, icon: IconSettings, end: false, owner: true, alsoOnPhone: ['/integrations'] },
 ] as const;
 
+/** The full name, and on a phone's bottom bar a shorter one where the full one would take two lines. */
+const NavLabel = ({ label, short }: { label: string; short: string | undefined }) => (short === undefined || short === label
+  ? <span className="app-nav__label">{label}</span>
+  : <><span className="app-nav__label app-nav__label--full">{label}</span><span className="app-nav__label app-nav__label--short">{short}</span></>);
+
 export function Shell() {
   const me = useMe();
   const owner = useIsOwner();
@@ -115,7 +120,7 @@ export function Shell() {
                   className={({ isActive }) => `app-nav__item${isActive ? ' is-active' : ''}${'alsoOnPhone' in item && item.alsoOnPhone.some((p) => location.pathname.startsWith(p)) ? ' is-active-phone' : ''}`}
                 >
                   <item.icon size={20} />
-                  <span className="app-nav__label">{item.label}</span>
+                  <NavLabel label={item.label} short={'short' in item ? item.short : undefined} />
                   {'badge' in item && item.badge ? <NavBadge count={pending} /> : null}
                 </NavLink>
               </li>

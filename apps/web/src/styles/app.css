@@ -928,6 +928,15 @@
   .copy-btn{ inline-size:44px !important; block-size:44px !important; }
 }
 
+/* A shorter word for the phone's bottom bar, where the full one would take two lines. */
+.app-nav__label--short{ display:none; }
+@media (max-width:768px){ .app-nav__label--full{ display:none; } .app-nav__label--short{ display:inline; } }
+
+/* An address breaks only after @, + or a dot, never inside a word. */
+.address-list .with-copy .ltr-machine,.account-menu__part .ltr-machine{ overflow-wrap:normal; word-break:normal; min-inline-size:0; }
+.address-list .with-copy > .ltr-machine{ font-size:var(--fs-200); }
+.address-part{ white-space:nowrap; }
+
 /* ============================================================
    FT-2 import (docs/design/23-ft2-visual-spec.md §6). Logical properties only.
    ============================================================ */

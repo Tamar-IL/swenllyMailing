@@ -55,6 +55,9 @@ export const IconUsers = (p: IconProps) => (
   <Svg {...p}><circle cx="9" cy="8" r="3.2" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0" />
     <path d="M16 5.6a3.2 3.2 0 0 1 0 5.8" /><path d="M17.5 14.4A6.5 6.5 0 0 1 21.5 20" /></Svg>
 );
+export const IconPerson = (p: IconProps) => (
+  <Svg {...p}><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></Svg>
+);
 export const IconMegaphone = (p: IconProps) => (
   <Svg {...p}><path d="M4 9v6h3l9 4V5L7 9H4Z" /><path d="M19 9.5a3.5 3.5 0 0 1 0 5" /></Svg>
 );

@@ -15,7 +15,7 @@ export const nav = {
   broadcasts: 'Campaigns',
   files: 'Files',
   inbound: 'Inbound log',
-  inboundShort: 'Inbox log',
+  inboundShort: 'Inbound',
   settings: 'Settings',
 } as const;
 
@@ -264,7 +264,7 @@ export const composer = {
   previewEmptyTitle: 'The preview will appear here',
   previewEmptyBody: 'Start writing a subject or content to see how it will look in your reader’s inbox.',
   lintTitle: 'Filter check',
-  lintClean: 'Filter check ✔ passed',
+  lintClean: 'Filter check passed',
   lintShow: 'Show',
   lintHide: 'Close',
   lintBlocking: { one: '1 blocker', two: '2 blockers', many: '{n} blockers' },

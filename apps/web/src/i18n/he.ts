@@ -387,7 +387,7 @@ export const composer = {
   previewEmptyTitle: 'התצוגה המקדימה תופיע כאן',
   previewEmptyBody: 'התחילו לכתוב נושא או תוכן, וכך זה ייראה בתיבת הדואר של הנמען.',
   lintTitle: 'בדיקת התאמה לסינון',
-  lintClean: 'בדיקת התאמה לסינון ✔ עברה',
+  lintClean: 'בדיקת התאמה לסינון עברה',
   lintShow: 'הצגה',
   lintHide: 'סגירה',
   lintBlocking: { one: 'חסימה אחת', two: 'שתי חסימות', many: '{n} חסימות' },

@@ -30,6 +30,7 @@
  *     (see `i18n/he.ts` → `interpolate`), and the slot values arrive as elements, already
  *     isolated by the components below.
  */
+import { Fragment } from 'react';
 import type { ReactNode } from 'react';
 
 export type MachineProps = {
@@ -40,18 +41,24 @@ export type MachineProps = {
   /** In a table cell: truncate with an ellipsis, full value in `title` (visual §1.5 r3). */
   truncate?: boolean;
   title?: string;
+  /** For an address in a narrow column. */
+  wrapAtMarks?: boolean;
 };
 
 /**
  * A machine string. `<bdi>` is the element §6.4 r1 asks for: it isolates the run so the bidi
  * algorithm cannot let a neighbouring Hebrew character drag its punctuation across.
  */
-export function Machine({ value, fallback = '—', className, truncate, title }: MachineProps) {
+export function Machine({ value, fallback = '—', className, truncate, title, wrapAtMarks }: MachineProps) {
   if (value === null || value === undefined || value === '') {
     return <span className="muted">{fallback}</span>;
   }
   const classes = ['ltr-machine', truncate ? 'truncate' : null, className].filter(Boolean).join(' ');
-  return <bdi className={classes} title={title ?? (truncate ? value : undefined)}>{value}</bdi>;
+  // An address wraps only after @, + or a dot. `<wbr>` adds no character, so what is copied is the address.
+  const text = wrapAtMarks && typeof value === 'string'
+    ? value.split(/(?<=[@+.])/).map((part, i) => <Fragment key={i}>{i > 0 ? <wbr /> : null}<span className="address-part">{part}</span></Fragment>)
+    : value;
+  return <bdi className={classes} title={title ?? (truncate ? value : undefined)}>{text}</bdi>;
 }
 
 /** The same isolation, in the product face at full size: for a line whose content IS the string. */

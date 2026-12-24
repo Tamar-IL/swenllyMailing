@@ -7,6 +7,7 @@
  * bordered `מהמערכת` cards. Nothing in here is `aria-live="assertive"` or `role="alert"`: an assertive
  * announcement would cut the owner off mid-typing (doc 23 §15.7).
  */
+import { createPortal } from 'react-dom';
 import { currentLang, dirOf } from '../i18n/lang.ts';
 import {
   useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode,
@@ -379,6 +380,9 @@ export function AssistantDock() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [as.open, menu, confirm]);
 
+  const [headerSlot, setHeaderSlot] = useState<Element | null>(null);
+  useEffect(() => { setHeaderSlot(document.querySelector('.app-header__account')); }, [pathname]);
+
   useEffect(() => {
     const on = () => setConfirm(true);
     window.addEventListener('assistant:new-conversation', on);
@@ -396,7 +400,21 @@ export function AssistantDock() {
     return () => others.forEach((c) => c.removeAttribute('inert'));
   }, [as.open, mobile]);
 
+  // On a phone the button lives in the header, where no page content can be under it. A screen without that header keeps it floating.
+  const inHeader = mobile ? headerSlot : null;
+
   if (!as.bubbleVisible || pathname === '/start') return null;
+
+  const pillButton = (
+    <button
+      ref={pill} id="assistant-pill" type="button" className={`assistant-pill${inHeader ? ' assistant-pill--header' : ''}`} aria-expanded={as.open} aria-controls={panelId}
+      onClick={() => (as.open ? close() : as.openPanel())}
+    >
+      <IconAssistant size={20} />
+      <span className="assistant-pill__label">{a.pill.label}</span>
+      {as.waiting > 0 && !as.open ? <span className="assistant-pill__badge">{plural(as.waiting, a.pill.waiting)}</span> : null}
+    </button>
+  );
 
   const onTrap = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!mobile || e.key !== 'Tab' || !panelRef.current) return;
@@ -441,14 +459,7 @@ export function AssistantDock() {
       ) : null}
       {!modal ? (
         <>
-          <button
-            ref={pill} id="assistant-pill" type="button" className="assistant-pill" aria-expanded={as.open} aria-controls={panelId}
-            onClick={() => (as.open ? close() : as.openPanel())}
-          >
-            <IconAssistant size={20} />
-            <span>{a.pill.label}</span>
-            {as.waiting > 0 && !as.open ? <span className="assistant-pill__badge">{plural(as.waiting, a.pill.waiting)}</span> : null}
-          </button>
+          {inHeader ? createPortal(pillButton, inHeader) : pillButton}
           <span className="visually-hidden" role="status">{as.waiting > 0 && !as.open ? a.pill.newReply : ''}</span>
         </>
       ) : null}

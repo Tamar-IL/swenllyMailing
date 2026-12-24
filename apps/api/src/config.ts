@@ -292,6 +292,10 @@ export const envSchema = z.object({
   // number the design names in prose and that a build has to put somewhere. ----
   /** Fallback daily marketing cap when `tenants.daily_send_budget` is NULL (F6). */
   BROADCAST_DAILY_CAP: int(300),
+  /** Part of the daily limit kept for confirmations, welcomes and notices, so a mailing cannot starve sign-ups. */
+  BROADCAST_TRANSACTIONAL_RESERVE_PERCENT: int(5, 0),
+  /** How often the worker looks for a mailing that says "sending" and has no job. 0 = never. */
+  RESCUE_CHECK_INTERVAL_MS: int(300_000, 0),
   /** Israel-local hour at which a new daily send window opens (UX §2.5 'ימשיך מחר ב-08:00'). */
   BROADCAST_WINDOW_START_HOUR: int(8, 0),
   /** Recipients one `send_broadcast` job run will attempt before yielding the worker. */
@@ -716,6 +720,8 @@ export type Config = Readonly<{
   };
   broadcast: {
     dailyCap: number;
+    reservePercent: number;
+    rescueCheckIntervalMs: number;
     windowStartHour: number;
     sendBatch: number;
     cancelWindowSeconds: number;
@@ -1424,6 +1430,8 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
     },
     broadcast: {
       dailyCap: e.BROADCAST_DAILY_CAP,
+      reservePercent: e.BROADCAST_TRANSACTIONAL_RESERVE_PERCENT,
+      rescueCheckIntervalMs: e.RESCUE_CHECK_INTERVAL_MS,
       windowStartHour: e.BROADCAST_WINDOW_START_HOUR,
       sendBatch: e.BROADCAST_SEND_BATCH,
       cancelWindowSeconds: e.BROADCAST_CANCEL_WINDOW_SECONDS,

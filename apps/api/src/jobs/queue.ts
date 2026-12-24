@@ -141,6 +141,11 @@ export type Queue = {
   complete: (job: JobRecord) => Promise<boolean>;
   fail: (job: JobRecord, error: unknown, retryAfterMs: number | null) => Promise<boolean>;
   /**
+   * The provider said wait: back to `queued` WITHOUT spending an attempt. The wait grows with each refusal (up to an hour,
+   * or the provider's own `retry-after` when longer), and after `DEFER_LIMIT_MS` of refusals the job is `dead`, not looping.
+   */
+  defer: (job: JobRecord, error: unknown, retryAfterMs: number | null) => Promise<'deferred' | 'dead' | 'lost'>;
+  /**
    * E2: return every `running` job whose lease is older than `staleAfterMs` to `queued`, and
    * retire the ones that have no attempts left. Safe to call from any worker at any time.
    */
@@ -149,6 +154,15 @@ export type Queue = {
   readyCount: () => Promise<number>;
   stats: () => Promise<Record<string, number>>;
 };
+
+const DEFER_LIMIT_MS = 14 * 86_400_000;
+
+/** How long to wait after the `n`th refusal in a row. The first one is the provider's own word. */
+export function deferDelayMs(retryAfterMs: number | null, n: number): number {
+  const asked = Math.max(1000, retryAfterMs ?? 60_000);
+  const floor = n <= 1 ? 0 : Math.min(60_000 * 2 ** (n - 2), 3_600_000);
+  return Math.min(Math.max(asked, floor), 86_400_000);
+}
 
 /** What one sweep did. `dead` are the stale jobs whose attempt budget was already spent. */
 export type ReapResult = { requeued: number; dead: number };
@@ -170,7 +184,8 @@ export function createQueue(db: Db, clock: Clock): Queue {
         `WITH claimed AS (
            SELECT id FROM jobs
             WHERE state = 'queued' AND run_after <= $1
-            ORDER BY run_after, id
+            -- Confirmations and notices go ahead of mailings: at a new window they take their share first.
+            ORDER BY (kind = 'send_broadcast'), run_after, id
             FOR UPDATE SKIP LOCKED
             LIMIT $2
          )
@@ -216,6 +231,27 @@ export function createQueue(db: Db, clock: Clock): Queue {
           WHERE id=$1 AND state='running' AND locked_by=$4`,
         [job.id, message.slice(0, 2000), new Date(clock.epochMs() + delay), job.lockedBy]);
       return (r.rowCount ?? 0) > 0;
+    }),
+
+    defer: (job, error, retryAfterMs) => db.withSystem(async (tx) => {
+      const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+      const now = new Date(clock.epochMs());
+      const row = (await tx.query<{ deferrals: number; deferred_since: Date | null }>(
+        `SELECT deferrals, deferred_since FROM jobs WHERE id = $1 AND state = 'running' AND locked_by = $2 FOR UPDATE`,
+        [job.id, job.lockedBy])).rows[0];
+      if (!row) return 'lost';
+      const since = row.deferred_since ?? now;
+      if (now.getTime() - since.getTime() > DEFER_LIMIT_MS) {
+        await tx.query(`UPDATE jobs SET state='dead', last_error=$2, locked_at=NULL, locked_by=NULL, completed_at=$3 WHERE id=$1`,
+          [job.id, message.slice(0, 2000), now]);
+        return 'dead';
+      }
+      const n = row.deferrals + 1;
+      await tx.query(
+        `UPDATE jobs SET state='queued', last_error=$2, run_after=$3, locked_at=NULL, locked_by=NULL,
+                attempts = GREATEST(attempts - 1, 0), deferrals = $4, deferred_since = $5 WHERE id=$1`,
+        [job.id, message.slice(0, 2000), new Date(now.getTime() + deferDelayMs(retryAfterMs, n)), n, since]);
+      return 'deferred';
     }),
 
     /**

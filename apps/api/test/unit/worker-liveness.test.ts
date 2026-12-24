@@ -29,6 +29,7 @@ function fakeQueue(): Queue {
     claim: async (): Promise<JobRecord[]> => [],
     complete: async () => true,
     fail: async () => true,
+    defer: async () => 'deferred' as const,
     reapStale: async (): Promise<ReapResult> => ({ requeued: 0, dead: 0 }),
     readyCount: async () => 0,
     stats: async () => ({}),

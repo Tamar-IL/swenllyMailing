@@ -41,7 +41,7 @@ import {
 } from '../../domain/dashboard/subscribers.ts';
 import { listBroadcasts, readBroadcastReport } from '../../domain/dashboard/broadcasts.ts';
 import {
-  listFiles, readFileDetail, readFileLedger, readFileLedgerSummary, readFileUsage,
+  changeFile, FileChangeError, listFiles, readFileDetail, readFileLedger, readFileLedgerSummary, readFileUsage,
 } from '../../domain/dashboard/files.ts';
 import {
   approveRequest, listApprovals, listInbound, listQuarantine, readInboundFootnote, rejectRequest,
@@ -639,7 +639,10 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'GET', url: '/api/files', auth: 'session', capability: 'read',
     handler: (ctx) => ctx.tenant(async (tx) => ({
-      files: await listFiles(tx, intParam(ctx.query['limit'], 100)),
+      ...await listFiles(tx, {
+        limit: intParam(ctx.query['limit'], 100), offset: intParam(ctx.query['offset'], 0),
+        q: one(ctx.query['q']) ?? '', hidden: one(ctx.query['hidden']) === '1',
+      }),
       // AppSec L-3: additive — so the Files screen can show usage against the quota the upload
       // route enforces, rather than an owner discovering the ceiling only by hitting a 413.
       usage: await readFileUsage(tx, ctx.principal.tenantId, await (async () => {
@@ -741,6 +744,26 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
           driveEverConnected: await hasEverConnectedDrive(tx, ctx.principal.tenantId),
         };
       });
+    },
+  },
+
+  {
+    // A name on the list, or off the list and back. What was sent keeps working: nothing here touches a link or an address.
+    method: 'PATCH', url: '/api/files/:id', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'file',
+    review: { none: 'renames a file or moves it in or out of the list; links and request addresses are untouched' },
+    handler: async (ctx) => {
+      requireOwner(ctx);
+      const id = uuidParam(ctx, 'id', 'file');
+      const { name, hidden } = ctx.body;
+      if ((name !== undefined && typeof name !== 'string') || (hidden !== undefined && typeof hidden !== 'boolean')) throw badRequest('name must be text and hidden must be true or false');
+      try {
+        const file = await ctx.tenant((tx) => changeFile(tx, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, id, at: ctx.now, ...(name === undefined ? {} : { name }), ...(hidden === undefined ? {} : { hidden }) }));
+        if (!file) throw notFound('file');
+        return { file: { id, ...file } };
+      } catch (err) {
+        if (err instanceof FileChangeError) throw new HttpError(err.status, err.code, err.code);
+        throw err;
+      }
     },
   },
 

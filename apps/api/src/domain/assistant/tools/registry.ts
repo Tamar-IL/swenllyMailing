@@ -13,8 +13,9 @@ import { z } from 'zod';
 import type { Tx } from '../../../db/pool.ts';
 import { renderFooter } from '../../broadcast/footer.ts';
 import { designBodyText, designLintHtml } from '../../design/content.ts';
-import { isContentBlock, parseDesign, type EmailDesign } from '../../design/model.ts';
-import { isPlainDesign, modelDesignSchema, stringsOf, toDesignInput, toModelDesign, withStrings, type ModelDesign, hasSplitContact, hiddenText, renderedText } from './designBlocks.ts';
+import { isContentBlock, parseDesign, type EmailDesign, type PictureFacts, type PictureRef } from '../../design/model.ts';
+import { PICTURE_LIMITS } from '../../pictures/inspect.ts';
+import { isPlainDesign, modelDesignSchema, picturesNamed, pictureWeight, withoutNewAlts, type BrandLook, stringsOf, toDesignInput, toModelDesign, withStrings, type ModelDesign, hasSplitContact, hiddenText, renderedText } from './designBlocks.ts';
 import { DESIGN_TEXT_MAX } from '../../design/content.ts';
 import { applyAdvertisingLabel, lintBroadcast } from '../../broadcast/filterLint.ts';
 import { checkGroupName, MAX_GROUPS_PER_TENANT } from '../../groups/groupsPure.ts';
@@ -364,6 +365,38 @@ const updateDraft: ToolDef = {
   },
 };
 
+// ---- pictures ---------------------------------------------------------------------------------------------------
+type AssistantPicture = { id: string; alt: string; sha256: string; width: number; height: number; bytes: number; type: string };
+/** The assistant role may read exactly these columns: no file name, no blob key (db/policies/rls.sql). */
+const PICTURE_COLUMNS = `id, alt_text AS alt, sha256, width, height, size_bytes AS bytes, content_type AS type`;
+const factsOf = (p: AssistantPicture): PictureFacts => ({ pictureId: p.id, sha256: p.sha256, width: p.width, height: p.height, bytes: p.bytes, kind: p.type === 'image/png' ? 'png' : 'jpeg' });
+
+/** Only pictures that have words: without them the model could not know what it is placing, and a reader would get nothing instead of it. */
+const listPictures: ToolDef = {
+  name: 'list_pictures', tier: 'read', args: z.object({}).strict(),
+  result: z.object({ ok: z.literal(true), pictures: z.array(z.object({ picture_id: uuid, alt: ownerText }).strict()).max(60), more: z.boolean() }).strict(),
+  async run(ctx) {
+    const r = await ctx.tx.query<AssistantPicture>(
+      `SELECT ${PICTURE_COLUMNS} FROM pictures WHERE tenant_id = $1 AND deleted_at IS NULL AND alt_text <> '' ORDER BY created_at DESC, id LIMIT 61`, [ctx.tenantId]);
+    return { llm: ok({ pictures: r.rows.slice(0, 60).map((p) => ({ picture_id: p.id, alt: tokenise(seen(p.alt)).text })), more: r.rows.length > 60 }) };
+  },
+};
+
+async function libraryPictures(ctx: ToolCtx, ids: string[]): Promise<Map<string, PictureRef>> {
+  if (ids.length === 0) return new Map();
+  const r = await ctx.tx.query<AssistantPicture>(
+    `SELECT ${PICTURE_COLUMNS} FROM pictures WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL AND alt_text <> ''`, [ctx.tenantId, ids]);
+  return new Map(r.rows.map((p) => [p.id, { ...factsOf(p), alt: seen(p.alt) }]));
+}
+async function brandOf(ctx: ToolCtx): Promise<BrandLook | null> {
+  const r = await ctx.tx.query<{ palette: BrandLook['palette']; accent: string | null; font: BrandLook['font']; masthead: boolean; logo_picture_id: string | null }>(
+    `SELECT palette, accent, font, masthead, logo_picture_id FROM brand_styles WHERE tenant_id = $1`, [ctx.tenantId]);
+  const b = r.rows[0]; if (!b) return null;
+  const logo = b.logo_picture_id === null ? undefined
+    : (await ctx.tx.query<AssistantPicture>(`SELECT ${PICTURE_COLUMNS} FROM pictures WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, b.logo_picture_id])).rows[0];
+  return { palette: b.palette, accent: b.accent, font: b.font, masthead: b.masthead, ...(logo ? { logo: factsOf(logo) } : {}) };
+}
+
 /**
  * A new designed draft (`id` null), or the whole design of an existing one, plain or designed. The blocks go through the same
  * `parseDesign` as the owner's editor, so nothing the assistant can write is something the owner could not have built by hand.
@@ -388,17 +421,20 @@ const designDraft: ToolDef = {
       visible = 'design' in shown ? seenTokens(shown.subject, renderedText(shown.design), map) : new Set(map.keys());
       before = d.design ? `${renderedText(toModelDesign(d.design))}\n${hiddenText(toModelDesign(d.design))}` : d.body_text;
     }
-    const model = a.design as ModelDesign;
+    const model = withoutNewAlts(a.design as ModelDesign, current);
+    const library = await libraryPictures(ctx, picturesNamed(model));
+    before += `\n${[...library.values()].map((p) => p.alt).join('\n')}`;   // the owner's own words, not the assistant's
     const back = restoreFields({ subject: a.subject as string, ...stringsOf(model) } as Record<string, string>, map,
       { optional: new Set([...map.keys()].filter((k) => !visible.has(k))) });
     if (!back.ok) return fail(back.code);
     // Read as the reader will read it, placeholders in place: nothing cut across blocks, and nothing that was visible put where it is not.
     if (hasSplitContact(model, a.subject as string)) return fail('contact_detail_in_text');
     const subject = cleanSubject(back.fields['subject']!); if (subject === '') return fail('subject_required');
-    const input = toDesignInput(withStrings(model, back.fields), current); if (input === null) return fail('placeholder_changed');
+    const input = toDesignInput(withStrings(model, back.fields), current, library, current === null ? await brandOf(ctx) : null); if (input === null) return fail('placeholder_changed');
     const parsed = parseDesign(input);
     if (!parsed.ok) return { llm: { ok: false as const, error: 'design_invalid' as const, at: parsed.error.path } };
     if (!parsed.design.blocks.some(isContentBlock)) return fail('body_required');
+    if (pictureWeight(parsed.design) > PICTURE_LIMITS.messageBytes) return { llm: { ok: false as const, error: 'design_invalid' as const, at: 'pictures' } };
     // The same promise as every other text the assistant writes: the locked parts are the app's (footer, label, identity).
     const t = await tenantContext(ctx);
     const body = designBodyText(parsed.design, { brandName: t.displayName, replyAddress: '' });
@@ -552,7 +588,7 @@ const sendTestToOwner: ToolDef = {
 
 export const TOOL_REGISTRY: Readonly<Record<ToolName, ToolDef>> = Object.freeze({
   get_setup_state: getSetupState, get_list_summary: getListSummary, get_import_status: getImportStatus, list_groups: listGroups, list_templates: listTemplates,
-  list_drafts: listDrafts, get_draft: getDraft, get_template: getTemplate, get_broadcast_report: getBroadcastReport,
+  list_pictures: listPictures, list_drafts: listDrafts, get_draft: getDraft, get_template: getTemplate, get_broadcast_report: getBroadcastReport,
   create_draft: createDraft, update_draft: updateDraft, design_draft: designDraft, save_template: saveTemplate, update_template: updateTemplate,
   create_group: createGroup, show_card: showCard, send_test_to_owner: sendTestToOwner,
 });

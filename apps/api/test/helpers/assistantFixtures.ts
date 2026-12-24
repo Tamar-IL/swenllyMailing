@@ -62,6 +62,7 @@ export const TOOL_FIXTURES: Readonly<Record<ToolName, readonly FixtureRow[]>> = 
   get_list_summary: NO_ARGS,
   list_groups: NO_ARGS,
   list_templates: NO_ARGS,
+  list_pictures: NO_ARGS,
   list_drafts: NO_ARGS,
   get_import_status: [
     row('typical', (i) => ({ import_id: i.importId })),

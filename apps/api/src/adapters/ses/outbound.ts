@@ -124,9 +124,15 @@ export async function buildRawMime(msg: OutboundMessage, at?: Date): Promise<Buf
     // One clock: the Date header is the injected clock's, not the composer's own `new Date()`.
     ...(at ? { date: at } : {}),
     headers,
-    attachments: (msg.attachments ?? []).map((a) => ({
-      filename: a.filename, content: a.content, contentType: a.contentType, contentDisposition: 'attachment',
-    })),
+    attachments: [
+      ...(msg.attachments ?? []).map((a) => ({
+        filename: a.filename, content: a.content, contentType: a.contentType, contentDisposition: 'attachment' as const,
+      })),
+      // A content id puts the part in `multipart/related` beside the HTML that shows it, not in the list of attached files.
+      ...(msg.inlinePictures ?? []).map((p) => ({
+        filename: p.filename, content: p.content, contentType: p.contentType, contentDisposition: 'inline' as const, cid: p.cid,
+      })),
+    ],
   });
   return await new Promise<Buffer>((resolve, reject) => {
     composer.compile().build((err: Error | null, buf: Buffer) => (err ? reject(err) : resolve(buf)));
@@ -319,7 +325,8 @@ export function createSesOutbound(config: SesConfig): OutboundMailPort & { verif
         throw new PermanentError('ses', 'the From address is not on the platform mail domain',
           { fromDomain: fromDomain ?? null });
       }
-      const attachmentBytes = (msg.attachments ?? []).reduce((n, a) => n + a.content.length, 0);
+      const attachmentBytes = (msg.attachments ?? []).reduce((n, a) => n + a.content.length, 0)
+        + (msg.inlinePictures ?? []).reduce((n, p) => n + p.content.length, 0);
       if (attachmentBytes > config.maxAttachmentBytes) {
         throw new PayloadTooLargeError('ses', config.maxAttachmentBytes, { attachmentBytes });
       }
@@ -376,7 +383,7 @@ export function createSesOutbound(config: SesConfig): OutboundMailPort & { verif
     },
 
     senderCapabilities() {
-      return { maxAttachmentBytes: config.maxAttachmentBytes, dailyBudget: config.dailyBudget };
+      return { maxAttachmentBytes: config.maxAttachmentBytes, dailyBudget: config.dailyBudget, inlinePictures: true };
     },
   };
 }

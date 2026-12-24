@@ -176,6 +176,8 @@ export type ComposeConfig = {
    * §5.3). Optional so a caller that predates billing reads as "off" rather than failing to build.
    */
   billingEnabled?: boolean;
+  /** Whether the mail provider can carry pictures inside a message; `false` makes L-01 refuse them before the send. */
+  picturesSupported?: boolean;
 };
 
 /**
@@ -379,6 +381,7 @@ export async function runLint(
     replyAddress: around.replyAddress,
     ...(broadcast.design ? { conditional: conditionalFacts(broadcast.design, await knownGroups(tx, tenant.id, broadcast.design)) } : {}),
     attachmentBytes,
+    ...(config.picturesSupported === undefined ? {} : { picturesSupported: config.picturesSupported }),
     advertisingLabelRequired: settings.advertisingLabel,
     senderIdentification: settings.senderIdentification,
     footerText: footer,

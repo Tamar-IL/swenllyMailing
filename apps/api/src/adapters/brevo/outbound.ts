@@ -51,6 +51,10 @@ export function createBrevoOutbound(config: BrevoConfig): OutboundMailPort {
     async send(msg: OutboundMessage) {
       if (!config.apiKey) throw new AuthError('brevo', 'BREVO_API_KEY is not configured');
 
+      // Brevo's documented v3 send API has no field for a picture inside the message: an attachment with the same name is
+      // not shown in the HTML by every mail program. Refused rather than sent with holes; the send gate says so earlier (L-01).
+      if ((msg.inlinePictures ?? []).length > 0) throw new PermanentError('brevo', 'this provider cannot carry inline pictures');
+
       const attachmentBytes = (msg.attachments ?? []).reduce((n, a) => n + a.content.length, 0);
       // Checked before the request so we raise the typed error the lane selector branches on,
       // rather than discovering it as an opaque 413 mid-broadcast.
@@ -119,7 +123,7 @@ export function createBrevoOutbound(config: BrevoConfig): OutboundMailPort {
     },
 
     senderCapabilities() {
-      return { maxAttachmentBytes: config.maxAttachmentBytes, dailyBudget: config.dailyBudget };
+      return { maxAttachmentBytes: config.maxAttachmentBytes, dailyBudget: config.dailyBudget, inlinePictures: false };
     },
   };
 }

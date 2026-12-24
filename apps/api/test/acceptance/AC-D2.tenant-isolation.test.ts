@@ -126,7 +126,12 @@ async function seedResources(
     const auto = await tx.query<{ id: string }>(
       `INSERT INTO automations (tenant_id, name, trigger_kind, created_at, updated_at) VALUES ($1,$2,'subscribed', now(), now()) RETURNING id`, [tenant.id, `סדרה ${tenant.slug}`]);
 
+    const pic = await tx.query<{ id: string }>(
+      `INSERT INTO pictures (tenant_id, id, name, alt_text, content_type, width, height, size_bytes, sha256, blob_key, created_at, updated_at)
+       VALUES ($1, gen_random_uuid(), $2, 'חזית החנות', 'image/jpeg', 40, 30, 700, repeat('c',64), $3, now(), now()) RETURNING id`, [tenant.id, `תמונה ${tenant.slug}`, `picture/${tenant.slug}`]);
+
     return {
+      picture: pic.rows[0]!.id,
       automation: auto.rows[0]!.id,
       assistant_turn: trn.rows[0]!.id,
       group: grp.rows[0]!.id,

@@ -167,6 +167,7 @@ export type AuditAction =
   | 'automation.created' | 'automation.changed' | 'automation.activated' | 'automation.refused' | 'automation.paused' | 'automation.deleted' | 'automation.enrolled'
   | 'broadcast.duplicated' | 'subscribers.exported'
   | 'template.created' | 'template.updated' | 'template.saved' | 'template.deleted'
+  | 'picture.added' | 'picture.changed' | 'picture.removed' | 'brand.changed' | 'file.renamed' | 'file.hidden' | 'file.restored'
   | 'template.refused' | 'template.used'
   | 'broadcast.send_locked' | 'broadcast.send_unlocked' | 'broadcast.acknowledged'
   | 'testsend.queued' | 'testsend.refused' | 'testsend.sent' | 'testsend.failed' | 'testsend.confirmed'

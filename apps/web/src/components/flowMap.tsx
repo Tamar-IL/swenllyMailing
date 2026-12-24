@@ -133,7 +133,7 @@ export function FlowMap(map: FlowMapProps) {
     if (drawn > 0) setZoom(Math.max(least, Math.min(1, Math.floor((box.clientWidth - 16) / drawn * 100) / 100)));
   }, []);
   // A wide flow opens small enough to be seen whole, but never too small to read; the rest is reached by scrolling.
-  useLayoutEffect(() => { fit(0.6); }, [fit]);
+  useLayoutEffect(() => { fit((scroll.current?.clientWidth ?? 0) < 500 ? 0.85 : 0.6); }, [fit]);
   useLayoutEffect(centre, [zoom, centre]);
 
   const cancel = useRef(map.onStopMoving);

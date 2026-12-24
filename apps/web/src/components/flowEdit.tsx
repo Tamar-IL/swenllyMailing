@@ -8,6 +8,7 @@ import { Button, TextArea, TextField } from './primitives.tsx';
 import { DelayInput, MAX_DELAY_MINUTES, SelectField, delayLabel, lasting, typing, useDelayInput, usableGroups } from './automation.tsx';
 import { EditDialog, saveAutomation, type FlowDialogProps } from './editDialog.tsx';
 import { StepIcon, bareName, pathWord, question } from './flowView.tsx';
+import { UserText } from '../lib/bidi.tsx';
 import { useRuleRefs } from './ruleBuilder.tsx';
 import { growth as hg } from '../i18n/index.ts';
 import { flows as hf } from '../i18n/index.ts';
@@ -118,6 +119,7 @@ export function StepDialog({ a, open, step, place, slot = null, side = false, mo
           ))}
         </fieldset>
       )}
+      {side && step?.kind === 'message' ? <p className="flow-card__title"><StepIcon kind="message" /> <strong><UserText value={bareName(step.subject)} /></strong></p> : null}
       {!step && d.kind === 'message' ? (
         <>
           <TextField label={hg.auto.stepSubject} value={d.subject} onChange={(e) => set({ subject: e.currentTarget.value })} />

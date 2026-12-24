@@ -309,6 +309,7 @@ button.map-wait:hover{ border-color:var(--border-control); }
 .map-way > .map-gap:last-child{ flex:1; }
 .map-end{ margin:0; padding:var(--sp-1) var(--sp-4); font-size:var(--fs-200); font-weight:var(--fw-semibold); background:var(--bg-sunken); border:1px solid var(--border-default); border-radius:var(--radius-md); }
 .map-moving{ display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:var(--sp-2) var(--sp-4); padding:var(--sp-3); background:var(--c-info-tint); border-block-end:1px solid var(--border-subtle); }
+.map-moving:focus-visible{ outline-offset:-2px; }
 .map-moving p{ margin:0; font-size:var(--fs-300); overflow-wrap:anywhere; }
 
 /* a panel beside the map; on a phone, a sheet from below */

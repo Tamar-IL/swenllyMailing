@@ -73,7 +73,7 @@ We took the row per person, and kept what made the old one safe: a message is st
 Counting from the trigger is also what makes branches simple: the yes and no paths rejoin by themselves, because the steps after them have
 times of their own.
 
-**One level of branching.** A condition has a yes path and a no path; a path holds messages and actions, not another condition. Conditions can
+**Branching, at first one level.** (Now two: section 4.6.) A condition has a yes path and a no path; a path held messages and actions, not another condition. Conditions can
 follow one another on the main line. Deeper trees would add no new kind of send, but an owner approving the flow must be able to read all of
 it: with one level there are at most two versions between any two points, and the whole flow fits a plain list on a phone.
 
@@ -145,6 +145,41 @@ festivals. It is a `GET`, runs the same ordering and the same conditions as the 
 **Who a message reaches when switched on again.** People whose message fell due in the last 7 days, pause included, and who have not received it.
 The screen says so: a different sentence before the first activation (`onlyNew`) and after it (`onlyRecent`). Groups named by a part's `showTo` are refreshed
 in the same sweep, except while a waiting or paused mailing uses the group. The welcome recipe starts on day 3, because the confirmation mail already welcomes.
+
+### 4.6 More starts and steps, conditions two deep, and the map
+
+**Starts.** The rule of each is one query in `EVENTS` (`sweep.ts`); a person enters once for each real event.
+
+| Start | The event | Ends by itself when |
+| --- | --- | --- |
+| `left_group` | a row of `group_departures`, written by a trigger on `group_members` whoever took them out | they are back in the group (`came_back`) |
+| `field_set` | the field got another value (`updated_at` moves only with the value), any or a given one | a given value is no longer there (`field_changed`) |
+| `form_confirmed` | a confirmed request of that form, a test excluded; people already on the list too | never |
+| `date_offset` | the day N days before or after a date field, at 9:00. `occurrence` is the date itself, so a date that moves is a new event | the date is another (`date_changed`) |
+| `quiet` | N days (7 to 730) since the last sign: joining, a granted file request, or a verified mail to the system address | a new sign (`active_again`) |
+
+A change the flow itself makes never ends it. Only events after the first activation count. `date_offset` also reaches people already on the
+list whose day is still ahead, and `quiet` leaves out whoever had already passed the N days; the screen says both. Opens are not a sign of life because we
+do not have them, and answers that go to the owner's own mailbox are not seen: the screen says that too. Shabbat can push a "one day before" past the
+date, so the picker advises a few days.
+
+`group_departures` has no clock of its own: every tenant transaction carries the injected time as `app.now` (`db/pool.ts`).
+
+**Steps.** `move_to_group` (one step, so nobody is ever between the groups), `set_field`, `clear_field`. "Copy to another group" is `add_to_group`. A form, a field or a
+group an automation depends on is refused deletion, with the automation's name. `findLoop` follows groups in, groups out, field values and smart groups that read
+either.
+
+**Conditions: two deep, not three.** A person's place is one step and the answers behind them are rows, so depth is not a question of correctness.
+Two is what can still be read, and what `STEP_ORDER_SQL` orders with two joins. Deeper is refused (`automation_check_in_path {max}`).
+
+**A wait is not a step.** Times stay counted from the start, so a late sweep never pushes the rest of a flow. The map shows the difference between two steps
+as a wait; changing it sends `delayMinutes` with `shift: 'following'`. One result is said on the map: after a condition the main line goes on at its
+own time, even while a longer way is still going.
+
+**The map** (`apps/web/src/components/flowMap.tsx`, `lib/flow.ts`) is nested lists and buttons placed by CSS, with logical properties, so it mirrors and can be walked
+by keyboard. The list view edits the same flow. For it the API takes `afterId` (stand right after), `beforeId` on a new step (stand right before; what follows waits when the new
+step is later), `shift: 'inside' | 'following'`, and `DELETE …/steps/:stepId?inside=1` for a condition with what it holds. Moving a step changes only its
+own time, and undo is a `PATCH` back.
 
 ## 5. Reports and export
 

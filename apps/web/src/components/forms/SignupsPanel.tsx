@@ -65,6 +65,7 @@ export function SignupsPanel({ form }: { form: FormView }) {
       {failed ? <p className="field__error" role="alert">{t.people.moreFailed}</p> : null}
       {c.waiting > 0 ? <p className="footnote">{t.people.waitingNote}</p> : null}
       {c.expired > 0 ? <p className="footnote">{t.people.expired(c.expired)}</p> : null}
+      {c.existing ? <p className="footnote">{t.people.existing(c.existing)}</p> : null}
       {c.notSent > 0 ? <p className="footnote">{t.people.notSent(c.notSent)}</p> : null}
     </div>
   );

@@ -194,6 +194,46 @@ describe('a request through a form', () => {
     assert.deepEqual([await valueOf(email), await marks()], ['חיפה', []]);
   });
 
+  it('tells somebody on the list that they are on it, does not count them, and still adds a topic they say yes to', async () => {
+    const plain = await makeForm('רגיל'); const topic = await makeForm('עם נושא', () => ({ groupIds: [regulars] }));
+    const email = 'already@mail.example', fresh = 'really-new@mail.example';
+    await subscribeAndConfirm(t, shop, email).catch(() => undefined);
+    const countsOf = async (f: Form) => (await api<{ forms: Form[] }>(t, s, 'GET', '/api/forms')).body.forms.find((x) => x.id === f.id)!.counts;
+    await fill(plain, { email }); await fill(plain, { email: fresh });
+    assert.match(mailTo(email).at(-1)!.subject, /^אתם כבר ברשימת התפוצה/); assert.ok(!/^כן$/m.test(mailTo(email).at(-1)!.textBody), 'nothing to say yes to');
+    assert.match(mailTo(fresh).at(-1)!.subject, /^אישור הצטרפות/);
+    assert.deepEqual(await countsOf(plain), { requests: 1, confirmed: 0, waiting: 1, declined: 0, expired: 0, notSent: 0, existing: 1 });
+    const people = await api<{ rows: { email: string }[] }>(t, s, 'GET', `/api/forms/${plain.id}/signups`);
+    assert.deepEqual(people.body.rows.map((r) => r.email), [fresh]);
+
+    await fill(topic, { email });
+    assert.match(mailTo(email).at(-1)!.textBody, /נושאים שעוד לא קיבלתם[\s\S]*^כן$/m);
+    assert.deepEqual(await groupsOfPerson(email), [], 'nothing before their own yes');
+    await reply(email);
+    assert.deepEqual(await groupsOfPerson(email), [{ group_id: regulars, source: 'form' }]);
+    assert.deepEqual(await countsOf(topic), { requests: 0, confirmed: 0, waiting: 0, declined: 0, expired: 0, notSent: 0, existing: 1 });
+    assert.equal((await person(email))!.status, 'ACTIVE');
+  });
+
+  it('"הסר" in answer to it takes them off the list; "לא ביקשתי" only ends the asking', async () => {
+    const form = await makeForm('הסר');
+    const [stays, leaves] = ['stays@mail.example', 'leaves@mail.example'];
+    for (const e of [stays, leaves]) { await subscribeAndConfirm(t, shop, e).catch(() => undefined); await fill(form, { email: e }); }
+    await reply(stays, 'לא ביקשתי'); await reply(leaves, 'הסר');
+    assert.equal((await person(stays))!.status, 'ACTIVE'); assert.equal((await person(leaves))!.status, 'UNSUBSCRIBED');
+    const before = mailTo(stays).length;
+    await fill(form, { email: stays });
+    assert.equal(mailTo(stays).length, before, 'and nobody can have us write to them again through a form');
+  });
+
+  it('people on the list who do not answer never close a form', async () => {
+    const form = await makeForm('ותיקים');
+    await sql(`INSERT INTO signup_form_submissions (tenant_id, form_id, form_version, state, email, confirm_token, submitted_at, mailed_at, expires_at, already_member)
+      SELECT $1, $2, 1, 'mailed', 'old' || n || '@mail.example', translate(lpad(n::text, 26, 'a'), '0189', 'bcde'), $3, $3, $3::timestamptz + interval '30 days', true FROM generate_series(1, 200) n`, [shop.id, form.id, new Date(clock.now().getTime() - 5 * 86_400_000)]);
+    await fill(form, { email: 'one-more@mail.example' });
+    assert.equal((await sql<{ s: string }>(`SELECT status::text AS s FROM signup_forms WHERE id = $1`, [form.id]))[0]!.s, 'active');
+  });
+
   it('a name typed into the form of somebody new is marked, until the owner writes it', async () => {
     const form = await makeForm('שם חדש', asking);
     await fill(form, { email: 'fresh@mail.example', name: 'רות' }); await reply('fresh@mail.example');
@@ -315,7 +355,7 @@ describe('a request through a form', () => {
     const [left] = await sql<{ n: string }>(`SELECT count(*)::text AS n FROM signup_form_submissions WHERE form_id = $1 AND (email IS NOT NULL OR ip IS NOT NULL OR confirm_token IS NOT NULL)`, [form.id]);
     assert.equal(left!.n, '0', 'nothing about them is kept');
     const list = await api<{ forms: Form[] }>(t, s, 'GET', '/api/forms');
-    assert.deepEqual(list.body.forms.find((f) => f.id === form.id)!.counts, { requests: 3, confirmed: 0, waiting: 0, declined: 0, expired: 0, notSent: 3 });
+    assert.deepEqual(list.body.forms.find((f) => f.id === form.id)!.counts, { requests: 3, confirmed: 0, waiting: 0, declined: 0, expired: 0, notSent: 3, existing: 0 });
   });
 
   it('says exactly the same whether the address is known, blocked, gone or new', async () => {

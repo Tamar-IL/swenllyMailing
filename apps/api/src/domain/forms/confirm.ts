@@ -19,6 +19,7 @@ import { enqueueMail } from '../mail/send.ts';
 import { fieldDefs, writeValues } from '../people/fields.ts';
 import { activate, sendWelcome } from '../subscribe/confirm.ts';
 import { findSubscriberByEmail, hasPermanentSuppression } from '../subscribe/subscribe.ts';
+import { handleUnsubscribe } from '../subscribe/unsubscribe.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 import { countedAddress, yesFrom } from './limits.ts';
 import type { FormContent } from './model.ts';
@@ -66,6 +67,10 @@ export async function handleFormConfirm(tx: Tx, queue: Queue, input: FormConfirm
   if (reading === 'not_requested' || reading === 'unsubscribe') {
     await declineOpen(tx, tenant.id, row.email, at);
     await audit(tx, { ...from, action: 'signup_form.request_declined', decision: 'granted', detail: { reading } });
+    // Somebody on the list who answers "הסר" means the list, not the form.
+    if (reading === 'unsubscribe' && (await findSubscriberByEmail(tx, tenant.id, row.email))?.status === 'ACTIVE') {
+      await handleUnsubscribe(tx, queue, { tenant, token: null, fromAddress: input.fromAddress, dmarc: input.dmarc, inboundMessageId: input.inboundMessageId, at, source: 'keyword' });
+    }
     return { kind: 'declined' };
   }
   if (reading !== 'affirmative') return clarifyOnce(tx, queue, input, row);

@@ -108,13 +108,28 @@ async function whyNot(tx: Tx, tenant: TenantRow, s: { id: string; email: string;
   return null;
 }
 
+/**
+ * For somebody who is ACTIVE under this very address: would a "כן" still add something, a topic or a detail. Only that: WHAT was
+ * typed or ticked is not said and stays out of the queue, because a stranger may have done it. `null`: not on the list.
+ */
+async function whatIsNew(tx: Tx, tenantId: string, row: { email: string; display_name: string | null; field_values: Typed | null; content: FormContent }): Promise<'topics' | 'details' | 'nothing' | null> {
+  const p = (await tx.query<{ id: string }>(`SELECT id FROM subscribers WHERE tenant_id = $1 AND email = $2::citext AND status = 'ACTIVE'`, [tenantId, row.email])).rows[0];
+  if (!p) return null;
+  const topics = await tx.query(
+    `SELECT 1 FROM groups g WHERE g.tenant_id = $1 AND g.id = ANY($2::uuid[]) AND g.archived_at IS NULL AND g.owner_saved_at IS NOT NULL AND g.rule IS NULL
+        AND NOT EXISTS (SELECT 1 FROM group_members m WHERE m.tenant_id = g.tenant_id AND m.group_id = g.id AND m.subscriber_id = $3) LIMIT 1`,
+    [tenantId, [...row.content.groupIds, ...(row.field_values?.groups ?? [])], p.id]);
+  if (topics.rows.length > 0) return 'topics';
+  return row.display_name !== null || Object.keys(row.field_values?.fields ?? {}).length > 0 ? 'details' : 'nothing';
+}
+
 /** The job. Runs once per submission: the row lock and the state decide. */
 export async function processSignup(
   tx: Tx, queue: Queue, input: { tenant: TenantRow; submissionId: string; overAddress?: boolean; at: Date; platformMailDomain: string; ttlDays: number },
 ): Promise<'mailed' | DropReason | 'gone'> {
   const { tenant, at } = input;
-  const row = (await tx.query<{ id: string; email: string; confirm_token: string; form_id: string; submitted_at: Date; is_test: boolean; content: FormContent }>(
-    `SELECT s.id, s.email::text AS email, s.confirm_token, s.form_id, s.submitted_at, s.is_test, v.content FROM signup_form_submissions s
+  const row = (await tx.query<{ id: string; email: string; confirm_token: string; form_id: string; submitted_at: Date; is_test: boolean; content: FormContent; display_name: string | null; field_values: Typed | null }>(
+    `SELECT s.id, s.email::text AS email, s.confirm_token, s.form_id, s.submitted_at, s.is_test, s.display_name, s.field_values, v.content FROM signup_form_submissions s
        JOIN signup_form_versions v ON v.tenant_id = s.tenant_id AND v.form_id = s.form_id AND v.version = s.form_version
       WHERE s.tenant_id = $1 AND s.id = $2 AND s.state = 'received' FOR UPDATE OF s`, [tenant.id, input.submissionId])).rows[0];
   if (!row) return 'gone';
@@ -132,11 +147,18 @@ export async function processSignup(
     return reason;
   }
   const consentText = mailedConsent(row.content);
-  await tx.query(`UPDATE signup_form_submissions SET state = 'mailed', mailed_at = $3, mailed_consent = $4 WHERE tenant_id = $1 AND id = $2`, [tenant.id, row.id, at, consentText]);
-  await enqueueMail(tx, queue, {
+  // On the list already: told so, instead of being asked to join. Under the same limits, because the row is the same row. The
+  // owner trying their own form still gets what a new reader gets.
+  const known = row.is_test ? null : await whatIsNew(tx, tenant.id, row);
+  await tx.query(`UPDATE signup_form_submissions SET state = 'mailed', mailed_at = $3, mailed_consent = $4, already_member = $5 WHERE tenant_id = $1 AND id = $2`, [tenant.id, row.id, at, consentText, known !== null]);
+  if (known) await enqueueMail(tx, queue, {
+    templateId: 'form_already_member', to: row.email, tenantId: tenant.id, replyTo: { kind: 'confirm', token: row.confirm_token },
+    at: row.submitted_at.toISOString(), params: { reason: known },
+  }, { idempotencyKey: `form-confirm:${row.id}` });
+  else await enqueueMail(tx, queue, {
     templateId: 'form_confirmation', to: row.email, tenantId: tenant.id, replyTo: { kind: 'confirm', token: row.confirm_token },
     at: row.submitted_at.toISOString(), params: { pendingTtlDays: input.ttlDays, consentText },
   }, { idempotencyKey: `form-confirm:${row.id}` });
-  await audit(tx, { ...base, action: 'signup_form.request_mailed', decision: 'accepted' });
+  await audit(tx, { ...base, action: 'signup_form.request_mailed', decision: 'accepted', ...(known ? { detail: { alreadyMember: true } } : {}) });
   return 'mailed';
 }

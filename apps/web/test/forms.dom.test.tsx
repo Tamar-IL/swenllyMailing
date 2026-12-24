@@ -21,7 +21,7 @@ const content: FormContent = {
 };
 const form = (over: Record<string, unknown> = {}) => ({
   id: F1, name: 'באתר', status: 'active', token: 'tok', url: 'https://app.example/f/tok', version: 1, unpublishedChanges: false, createdAt: '2026-12-01T09:00:00Z', updatedAt: '2026-12-01T09:00:00Z', lastRequestAt: '2026-12-20T09:00:00Z',
-  counts: { requests: 12, confirmed: 7, waiting: 3, declined: 1, expired: 1, notSent: 0 }, attention: [], ...over,
+  counts: { requests: 12, confirmed: 7, waiting: 3, declined: 1, expired: 1, notSent: 0, existing: 2 }, attention: [], ...over,
 });
 const full = (over: Record<string, unknown> = {}) => ({ form: { ...form(), content, rev: 4, missing: [], ...over } });
 const base: Record<string, Handler> = {

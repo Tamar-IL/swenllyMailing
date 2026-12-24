@@ -8,6 +8,7 @@
  * ההזמנה השיבו" and a business naming itself are ordinary writing. Pure.
  */
 import { ADVERTISING_LABEL } from '../broadcast/filterLint.ts';
+import { fakeLeaveHits } from '../templates/templatesPure.ts';
 import { readAs } from './piiTokens.ts';
 
 export type LockedCode = 'template_has_label' | 'template_has_optout' | 'template_has_sender_identity';
@@ -46,6 +47,7 @@ export function lockedWords(text: string, tenant: { displayName: string; senderI
     const around = t.slice(Math.max(0, m.index! - NEAR), m.index! + m[0].length + NEAR);
     found.push({ code: 'template_has_optout', words: [m[0].trim(), ...(around.match(TARGET) ?? [])].join(' ') });
   }
+  for (const words of fakeLeaveHits(t)) found.push({ code: 'template_has_optout', words });
   return found;
 }
 

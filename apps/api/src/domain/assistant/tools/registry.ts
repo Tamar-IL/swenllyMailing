@@ -26,9 +26,9 @@ import { evaluateLimit } from '../../testsend/testsendPure.ts';
 import { parseTenantSettings } from '../../tenant/settings.ts';
 import { deriveSetupState, isSetupStep, toAssistantSetup } from '../../setup/state.ts';
 import type { SetupFacts, SetupMode } from '../../setup/state.ts';
+import { seen, stripInvisible, toolOutputHits } from '../egressGuard.ts';
 import { newLockedWords } from '../lockedWords.ts';
 import { readAs, restoreFields, refuseContacts, tokenise, tokeniseFields } from '../piiTokens.ts';
-import { toolOutputHits } from '../egressGuard.ts';
 import { isCutBody } from '../history.ts';
 import { normaliseText } from '../../import/decode.ts';
 import { commitStatusOf, refusalFor } from '../../setup/commitGate.ts';
@@ -100,11 +100,12 @@ async function lintOf(ctx: ToolCtx, subject: string, body: string, design: Email
   return { t, r, summary: { block_count: r.blocking.length, warn_count: r.warnings.length, rule_ids: [...new Set(r.findings.map((f) => f.rule))] } };
 }
 
+/** What the model writes carries no hidden or direction-changing characters. LRM, RLM and the joiners stay: ordinary Hebrew uses them. */
+const written = (v: unknown): unknown => (typeof v === 'string' ? stripInvisible(seen(v))
+  : Array.isArray(v) ? v.map(written) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, written(x)])) : v);
 const cleanSubject = (s: string) => stripAdvertisingLabel(normaliseForLint(s).replace(/\s+/g, ' ').trim());
 /** No NUL, and no half of a character: neither can be stored. */
 const noNul = (s: string) => !/\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
-/** Unicode "tag" characters are invisible to the owner and readable by a model: pasted text could carry instructions in them. */
-const seen = (s: string): string => s.replace(/[\u{E0000}-\u{E01EF}]/gu, '');
 /**
  * A name as the owner screens will show it (QA m-10): the same normalisation the owner's own routes apply (NFC; zero-width, word-joiner,
  * LRM/RLM, bidi embedding / override / isolate characters stripped), then one line. STRIPPED, not rejected: a name the owner sees is then
@@ -203,7 +204,7 @@ const listGroups: ToolDef = {
     const r = await ctx.tx.query<{ id: string; assistant_visible_name: string | null; owner_saved_at: Date | null; n: string }>(
       `SELECT g.id, g.assistant_visible_name, g.owner_saved_at, (SELECT count(*) FROM group_members m WHERE m.group_id = g.id)::text AS n
          FROM groups g WHERE g.tenant_id = $1 AND g.archived_at IS NULL ORDER BY g.created_at, g.id LIMIT 200`, [ctx.tenantId]);
-    return { llm: ok({ groups: r.rows.map((g) => ({ group_id: g.id, member_count: Number(g.n), owner_saved: g.owner_saved_at !== null, name: g.assistant_visible_name === null ? null : tokenise(g.assistant_visible_name).text })) }) };
+    return { llm: ok({ groups: r.rows.map((g) => ({ group_id: g.id, member_count: Number(g.n), owner_saved: g.owner_saved_at !== null, name: g.assistant_visible_name === null ? null : tokenise(seen(g.assistant_visible_name)).text })) }) };
   },
 };
 
@@ -245,9 +246,11 @@ const stillShown = (value: string, text: string): boolean => {
 const seenTokens = (subject: string, body: string, map: View['map']): Set<string> => { const t = asRead(subject, body); return new Set([...map.keys()].filter((k) => t.includes(k))); };
 
 /** The promise every text the assistant writes keeps: the unsubscribe line, the label and the sender's identity are the app's. */
-async function imitatesLocked(ctx: ToolCtx, next: string, before: string) {
+async function imitatesLocked(ctx: ToolCtx, next: string, before: string, subject: string, subjectBefore: string) {
   const t = await tenantContext(ctx);
-  return newLockedWords(next, before, { displayName: t.displayName, senderIdentification: t.settings.senderIdentityLine });
+  const who = { displayName: t.displayName, senderIdentification: t.settings.senderIdentityLine };
+  // The subject is read on its own, so a word there cannot lean on a link in the body.
+  return newLockedWords(subject, stripAdvertisingLabel(subjectBefore), who) ?? newLockedWords(next, before, who);
 }
 
 /**
@@ -333,7 +336,7 @@ const createDraft: ToolDef = {
       if (!src.rows[0]) return fail('not_found');
       if (src.rows[0].designed || isCutView(templateView(src.rows[0]))) return fail('draft_not_editable');   // a designed one is copied with design_draft
     }
-    const conflict = await imitatesLocked(ctx, body, ''); if (conflict) return fail(conflict);
+    const conflict = await imitatesLocked(ctx, body, '', subject, ''); if (conflict) return fail(conflict);
     const lint = await lintOf(ctx, subject, body);
     // D-3: stored exactly as the owner's own composer stores it (the shared pure `applyAdvertisingLabel`), so lint L-09 passes.
     const stored = applyAdvertisingLabel(subject, lint.t.settings.commercialLabel);
@@ -360,7 +363,7 @@ const updateDraft: ToolDef = {
     if (!back.ok) return fail(back.code);
     const s = cleanSubject(back.fields.subject); const bodyText = back.fields.body;
     if (s === '') return fail('subject_required'); if (bodyText.trim() === '') return fail('body_required');
-    const conflict = await imitatesLocked(ctx, bodyText, d.body_text); if (conflict) return fail(conflict);
+    const conflict = await imitatesLocked(ctx, bodyText, d.body_text, s, d.subject); if (conflict) return fail(conflict);
     const lint = await lintOf(ctx, s, bodyText);
     const up = await ctx.tx.query<{ content_version: number }>(`UPDATE broadcasts SET subject = $3, body_text = $4 WHERE tenant_id = $1 AND id = $2 RETURNING content_version`, [ctx.tenantId, a.id, applyAdvertisingLabel(s, lint.t.settings.commercialLabel), bodyText]);
     if (!up.rows[0]) return fail('draft_not_editable');
@@ -412,7 +415,7 @@ const designDraft: ToolDef = {
   args: z.object({ id: nullable(uuid), based_on_version: z.number().int().min(0).nullable(), subject: z.string().max(400).refine(noNul), design: modelDesignSchema }).strict(),
   result: orFail(draftWritten),
   async run(ctx, a) {
-    let current: EmailDesign | null = null; let map: View['map'] = new Map(); let visible = new Set<string>(); let before = ''; let unfinished = 0;
+    let subjectBefore = ''; let current: EmailDesign | null = null; let map: View['map'] = new Map(); let visible = new Set<string>(); let before = ''; let unfinished = 0;
     if (a.id !== null) {
       const cur = await ctx.tx.query<{ subject: string; body_text: string; content_version: number; send_locked_at: Date | null; has_body_html: boolean; design: EmailDesign | null; unfinished: number | null }>(
         `SELECT subject, body_text, content_version, send_locked_at, has_body_html, design, unfinished_count AS unfinished FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status = 'draft' AND automation_id IS NULL AND NOT is_self_test FOR UPDATE`, [ctx.tenantId, a.id]);
@@ -423,7 +426,7 @@ const designDraft: ToolDef = {
       const text = d.design ? null : draftView(d);
       const shown = d.design ? designView({ subject: d.subject, design: d.design }) : isCutView(text!) ? null : text;
       if (shown === null) return fail('draft_not_editable');
-      current = d.design; map = shown.map; unfinished = d.unfinished ?? 0;
+      subjectBefore = d.subject; current = d.design; map = shown.map; unfinished = d.unfinished ?? 0;
       visible = 'design' in shown ? seenTokens(shown.subject, renderedText(shown.design), map) : new Set(map.keys());
       before = d.design ? `${renderedText(toModelDesign(d.design))}\n${hiddenText(toModelDesign(d.design))}` : d.body_text;
     }
@@ -451,7 +454,7 @@ const designDraft: ToolDef = {
     // Measured on what will be STORED: the parser drops empty prices and collapses spaces, and either can take a phone number with it.
     const read = asRead(subject, renderedText(words));
     if ([...visible].some((k) => !stillShown(map.get(k)!, read))) return fail('placeholder_changed');
-    const conflict = await imitatesLocked(ctx, `${renderedText(words)}\n${hiddenText(words)}`, before); if (conflict) return fail(conflict);
+    const conflict = await imitatesLocked(ctx, `${renderedText(words)}\n${hiddenText(words)}`, before, subject, subjectBefore); if (conflict) return fail(conflict);
     const lint = await lintOf(ctx, subject, body, parsed.design, unfinished);
     const stored = applyAdvertisingLabel(subject, t.settings.commercialLabel);
     const w = a.id === null
@@ -630,7 +633,7 @@ export async function runToolWith(registry: Readonly<Record<string, ToolDef>>, c
   try { json = rawArgs.trim() === '' ? {} : JSON.parse(rawArgs); } catch { return { ok: false, code: 'invalid_args' }; }
   const parsed = def.args.safeParse(json);
   if (!parsed.success) return { ok: false, code: 'invalid_args' };
-  const outcome = await def.run(ctx, parsed.data);
+  const outcome = await def.run(ctx, written(parsed.data));
   const checked = def.result.safeParse(outcome.llm);
   if (!checked.success) return { ok: false, code: 'result_rejected' };
   if (toolOutputHits(checked.data).length > 0) return { ok: false, code: 'result_rejected' };

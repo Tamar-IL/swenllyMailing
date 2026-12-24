@@ -170,6 +170,8 @@ export function egressHits(params: ResponsesParams): EgressHit[] {
  * correct punctuation in ordinary Hebrew text and cannot reorder a run on their own).
  */
 const INVISIBLE = /[\u202a-\u202e\u2066-\u2069\u061c\u200b\u2060-\u2064\u206a-\u206f\ufeff\u00ad\u180e]/g;
+/** Unicode "tag" characters are invisible to the owner and readable by a model: pasted text could carry instructions in them. */
+export const seen = (text: string): string => text.replace(/[\u{E0000}-\u{E01EF}]/gu, '');
 export const stripInvisible = (text: string): string => text.replace(INVISIBLE, '');
 
 const REDACT_LABEL: Record<PiiKind, string> = { email: 'כתובת', phone: 'טלפון', id: 'מספר מזהה', card: 'מספר כרטיס' };

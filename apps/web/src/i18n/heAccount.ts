@@ -131,7 +131,8 @@ export const clockOf = (zone: string): string => `שעון ${zones[zone] ?? zone
 export const sending = {
   replies: 'לאן מגיעות התשובות',
   label: 'הודעות פרסומיות',
-  labelToggle: 'להוסיף "פרסומת" בתחילת הנושא של כל דיוור',
+  labelAlways: 'כל דיוור יוצא עם המילה [פרסומת] בתחילת הנושא. אנחנו מוסיפים אותה בעצמנו.',
+  labelWhy: 'החוק מחייב לסמן כך הודעות פרסומת, ולכן אי אפשר לכבות את הסימון.',
 } as const;
 
 export const signup = {
@@ -306,6 +307,7 @@ export const fileWaiting = {
   link: 'קישור לנמענים עם אינטרנט מסונן',
   address: 'כתובת לבקשה במייל',
   later: 'אחרי שבעלי העסק יאשרו',
+  download: 'הורדה לבדיקה',
   approve: 'אישור הקובץ',
   approveTitle: 'לאשר את הקובץ?',
   approveBody: 'יהיו לו קישור וכתובת לבקשה, וכל מי שיקבל אותם יוכל לקבל את הקובץ. ודאו שאתם יודעים מה יש בו.',

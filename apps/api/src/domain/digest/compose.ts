@@ -80,11 +80,9 @@ export type DigestInput = {
   /** `readSubscriberCounters(tx)`'s own numbers — current totals, D12's `is_test` already excluded. */
   activeTotal: number;
   pendingTotal: number;
-  /** New `subscribe.confirmed` feed events in the window — a JOIN, not a request (a request that
-   *  is still PENDING at window end is not counted here; it is already inside `pendingTotal`). */
+  /** People who became active in the window (`subscriber_moves`, as in the reports), not requests still waiting. */
   newlyActive: number;
-  /** New `unsubscribe` feed events in the window (any cause — reply, one-click, or the dashboard's
-   *  `סמן כמוסר`; `readFeed`'s `unsubscribe` type does not distinguish, and neither does this line). */
+  /** Active people who left in the window, for any cause: a reply, one click, a complaint, or the owner's own doing. */
   newlyUnsubscribed: number;
   /** New hard-bounce suppressions in the window (`home.ts`'s `countHardBounces`, same predicate
    *  the Home action-strip's bounce card uses, different window). */
@@ -246,8 +244,8 @@ export function composeDigest(input: DigestInput, lang: Lang = 'he'): DigestCont
   lines.push(pendingLine(input));
 
   const eventLines: string[] = [];
-  if (input.newlyUnsubscribed === 1) eventLines.push('נרשם אחד הסיר את עצמו מהרשימה.');
-  else if (input.newlyUnsubscribed > 1) eventLines.push(`${input.newlyUnsubscribed} נרשמים הסירו את עצמם מהרשימה.`);
+  if (input.newlyUnsubscribed === 1) eventLines.push('נרשם אחד ירד מהרשימה.');
+  else if (input.newlyUnsubscribed > 1) eventLines.push(`${input.newlyUnsubscribed} נרשמים ירדו מהרשימה.`);
 
   if (input.newlyBounced === 1) eventLines.push('כתובת אחת חזרה (bounce) והוסרה אוטומטית מהרשימה.');
   else if (input.newlyBounced > 1) eventLines.push(`${input.newlyBounced} כתובות חזרו (bounce) והוסרו אוטומטית מהרשימה.`);

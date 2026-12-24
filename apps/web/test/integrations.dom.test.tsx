@@ -179,7 +179,7 @@ const report = (over: Partial<Report> = {}): Report => ({
   mailings: { rows: [mail(1, { unsubscribed: 3, bounced: 2 }), mail(2, { fileRequests: 12 })], total: 2, capped: false, totals: { ...Z, mailings: 2, sent: 200, delivered: 196, bounced: 2, unsubscribed: 3, fileRequests: 12 }, previous: { ...Z, mailings: 1, sent: 100, delivered: 98, bounced: 1 } },
   highlights: { mostRequested: 'b2', mostLeft: 'b1', mostBounced: null, ranked: 2, nobodyLeft: 1 },
   growth: { buckets: Array.from({ length: 7 }, (_, i) => ({ from: `2026-06-${11 + i}`, to: `2026-06-${11 + i}`, joined: i, left: 1, bounced: 0 })), totals: { joined: 21, left: 7, bounced: 0 }, previous: { joined: 10, left: 12, bounced: 0 } },
-  groups: { rows: [{ id: 'g1', name: 'צפת', active: 40, joined: 3, left: 1, bounced: 0, mailings: 1 }], total: 1 }, automations: [], ...over,
+  groups: { rows: [{ id: 'g1', name: 'צפת', active: 40, joined: 3, left: 1, bounced: 0, mailings: 1, archived: false }], total: 1 }, automations: [], ...over,
 });
 
 describe('reports', () => {

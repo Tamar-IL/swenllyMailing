@@ -18,7 +18,9 @@
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { clusterIsUp } from '../helpers/db.ts';
+import { readFileSync } from 'node:fs';
+import { clusterIsUp, connectSuperuser } from '../helpers/db.ts';
+import { api, signIn } from '../helpers/dashboard.ts';
 import { createTenant, createTestApp, type TestApp, type TestTenant } from '../helpers/app.ts';
 import { auditRows } from '../helpers/assertAudit.ts';
 import {
@@ -31,6 +33,8 @@ describe('AC-B6 / D4: a broadcast cannot be sent without the three Amendment 40 
   let t: TestApp;
   let shop: TestTenant;
   let bare: TestTenant;
+
+  const admin = async (sql: string, values?: unknown[]): Promise<{ rows: Record<string, unknown>[] }> => { const c = await connectSuperuser(t.database); try { return await c.query(sql, values) as never; } finally { await c.end(); } };
 
   before(async () => {
     assert.ok(clusterIsUp(), 'the PostgreSQL cluster must be running: bash scripts/db-up.sh');
@@ -88,26 +92,39 @@ describe('AC-B6 / D4: a broadcast cannot be sent without the three Amendment 40 
     assert.equal(refusals[0]?.decision, 'denied');
   });
 
-  it('a tenant that turns labelling OFF still cannot smuggle an unlabelled COMMERCIAL send past AC-B6', async () => {
-    // Settings §2.9 A lets a non-profit turn the chip off. The message then genuinely carries no
-    // advertising label — so `has_advertising_label` is false, and the CHECK constraint refuses
-    // to let it leave draft. That is the strict direction: switching the toggle off is a
-    // deliberate, blocked act rather than a quiet exemption. (D4 flags the non-profit case as a
-    // founder/counsel question, not an engineering one.)
+  it('the label is not a choice: turning it off is refused by name, and an account that had it off is not stuck', async () => {
     const quiet = await createTenant(t.db, 'quiet');
-    await configureSender(t.db, quiet.id, { commercialLabel: false });
+    await configureSender(t.db, quiet.id);
     await subscribeAndConfirm(t, quiet, 'reader@quiet.example', 'q1');
+    const session = await signIn(t, quiet);
+    const off = await api<unknown>(t, session, 'PATCH', '/api/settings', { commercialLabel: false });
+    assert.equal(off.status, 400);
+    assert.match(JSON.stringify(off.body), /commercialLabel: required by law/);
 
-    await assert.rejects(
-      composeBroadcast(t, quiet.id, { subject: 'עדכון קהילה' }),
-      (err: unknown) => {
-        assert.ok(err instanceof BroadcastGateError);
-        assert.equal(err.detail['reason'], 'labelling_incomplete');
-        assert.deepEqual((err.detail['labelling'] as Record<string, boolean>), {
-          advertisingLabel: false, senderIdentification: true, optoutInstructions: true,
-        });
-        return true;
-      });
+    // The switch as it was stored before 0425: a mailing used to be refused as `labelling_incomplete`, and nothing said why.
+    await admin(`UPDATE tenants SET settings = settings || '{"advertising_label": false}' WHERE id = $1`, [quiet.id]);
+    await composeBroadcast(t, quiet.id, { subject: 'עדכון קהילה' });
+    await t.app.worker.drain();
+    assert.equal(t.outbound.to('reader@quiet.example').filter((m) => m.subject === `${ADVERTISING_LABEL} עדכון קהילה`).length, 1);
+  });
+
+  it('THE GATE: a subject that lost its label is not sent', async () => {
+    const draft = await admin(`INSERT INTO broadcasts (tenant_id, subject, body_text, audience_kind) VALUES ($1, 'בלי סימון', 'גוף', 'all') RETURNING id`, [shop.id]);
+    const lint = (await api<{ labelling: { advertisingLabel: boolean }; blocking: { rule: string }[] }>(t, await signIn(t, shop), 'POST', `/api/broadcasts/${draft.rows[0]!['id']}/lint`)).body;
+    assert.equal(lint.labelling.advertisingLabel, false);
+    assert.ok(lint.blocking.some((f) => f.rule === 'L-09'));
+  });
+
+  it('0425 labels the drafts written while it was off, and forgets the switch', async () => {
+    const old = await createTenant(t.db, 'oldoff'), on = await createTenant(t.db, 'oldon');
+    await admin(`UPDATE tenants SET settings = settings || '{"advertising_label": false}' WHERE id = $1`, [old.id]);
+    const add = `INSERT INTO broadcasts (tenant_id, subject, subject_b, body_text) VALUES ($1, 'א', 'ב', 'גוף'), ($1, '[פרסומת] ג', NULL, 'גוף')`;
+    await admin(add, [old.id]); await admin(add, [on.id]);
+    await admin(readFileSync(new URL('../../../../db/migrations/0425_label_is_not_a_choice.sql', import.meta.url), 'utf8'));
+    const subjects = async (id: string) => (await admin(`SELECT subject, subject_b FROM broadcasts WHERE tenant_id = $1 ORDER BY body_text, subject_b NULLS LAST`, [id])).rows.map((r) => [r['subject'], r['subject_b']]);
+    assert.deepEqual(await subjects(old.id), [['[פרסומת] א', '[פרסומת] ב'], ['[פרסומת] ג', null]]);
+    assert.deepEqual(await subjects(on.id), [['א', 'ב'], ['[פרסומת] ג', null]]);
+    assert.equal((await admin(`SELECT count(*)::int AS n FROM tenants WHERE settings ? 'advertising_label'`)).rows[0]!['n'], 0);
   });
 
   it('THE DATABASE refuses an unlabelled broadcast even with the gate bypassed entirely', async () => {

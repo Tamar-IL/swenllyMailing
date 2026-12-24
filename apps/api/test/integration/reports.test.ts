@@ -49,6 +49,8 @@ describe('best and weakest', () => {
     assert.equal(highlightsOf([row('tiny', 5, { unsubscribed: 3 }), row('a', 100), row('b', 100)]).mostLeft, null);
     assert.equal(highlightsOf([row('a', 100, { bounced: 2 }), row('b', 200, { bounced: 4 })]).mostBounced, null);
     assert.equal(highlightsOf([row('a', 100, { bounced: 2 })]).mostBounced, null);
+    // Whoever complained is off the list, so they are already in `unsubscribed`: 3 of 100 left, not 6.
+    assert.equal(highlightsOf([row('spam', 100, { unsubscribed: 3, complained: 3 }), row('left', 100, { unsubscribed: 4 })]).mostLeft, 'left');
     assert.deepEqual(highlightsOf([row('a', 100), row('b', 100)]), { mostRequested: null, mostLeft: null, mostBounced: null, ranked: 2, nobodyLeft: 2 });
   });
 });
@@ -105,9 +107,25 @@ describe('the reports', () => {
     const r = await report('?range=7');
     assert.deepEqual(r.mailings.rows.map((x) => x.subject), ['השבוע', '=1+1']);
     assert.deepEqual(r.mailings.rows[0], { id: ids[0], subject: 'השבוע', at: '2026-06-15T08:00:00.000Z', groupId: null, sent: 59, delivered: 57, bounced: 1, complained: 1, unsubscribed: 1, fileRequests: 0 });
-    assert.deepEqual(r.mailings.totals, { mailings: 2, sent: 119, delivered: 117, bounced: 1, complained: 1, unsubscribed: 2, fileRequests: 0 });
+    assert.deepEqual(r.mailings.totals, { mailings: 2, sent: 119, delivered: 117, bounced: 1, complained: 1, unsubscribed: 1, fileRequests: 0 });
     assert.deepEqual([r.mailings.previous!.mailings, r.mailings.previous!.sent, r.mailings.previous!.unsubscribed], [1, 60, 1]);
     assert.deepEqual([r.highlights.mostLeft, r.highlights.mostBounced, r.highlights.mostRequested], [ids[0], ids[0], null]);
+  });
+
+  it('counts a person once in the totals, whatever number of mailings they left, asked or complained after', async () => {
+    const c = await connectSuperuser(t.database), o = await createTenant(t.db, 'once'), so = await signIn(t, o);
+    try {
+      const sent = await seed(t, o, 4, [{ at: '2026-06-13T08:00:00Z', subject: '1' }, { at: '2026-06-14T08:00:00Z', subject: '2' }, { at: '2026-06-15T08:00:00Z', subject: '3' }]);
+      await c.query(`SET session_replication_role = replica`);
+      await c.query(`UPDATE subscribers SET status = 'UNSUBSCRIBED', unsubscribed_at = '2026-06-16T08:00:00Z' WHERE tenant_id = $1 AND email = 'p1@reader.example'`, [o.id]);
+      await c.query(`UPDATE broadcast_recipients SET status = 'complained' WHERE broadcast_id = ANY($1::uuid[]) AND email = 'p2@reader.example'`, [sent.slice(1)]);
+      await c.query(`INSERT INTO file_requests (tenant_id, file_id, token_id, requester_email, dmarc_result, trust_basis, state, lane_id, resolved_at, created_at) SELECT $1, gen_random_uuid(), gen_random_uuid(), 'p3@reader.example', 'pass', 'subscriber', 'granted', 'attachment', at, at FROM unnest(ARRAY['2026-06-15T09:00:00Z', '2026-06-16T09:00:00Z']::timestamptz[]) at`, [o.id]);
+      await c.query(`INSERT INTO subscriber_moves (tenant_id, subscriber_id, kind, at) SELECT tenant_id, id, 'left', unsubscribed_at FROM subscribers WHERE tenant_id = $1 AND status = 'UNSUBSCRIBED'`, [o.id]);
+      const r = await report('?range=7', so);
+      assert.deepEqual(r.mailings.rows.map((x) => [x.unsubscribed, x.complained, x.fileRequests]), [[1, 1, 1], [1, 1, 1], [1, 0, 1]]);
+      const { unsubscribed, complained, fileRequests } = r.mailings.totals;
+      assert.deepEqual([unsubscribed, complained, fileRequests, r.growth.totals.left], [1, 1, 1, 1]);
+    } finally { await c.end(); }
   });
 
   it('counts the list by the day in Israel, to the minute at both ends', async () => {
@@ -154,7 +172,7 @@ describe('the reports', () => {
 
   it('shows each group with what happened among its people', async () => {
     const r = await report('?range=7');
-    assert.deepEqual(r.groups, { total: 1, rows: [{ id: group, name: 'צפת', active: 2, joined: 1, left: 1, bounced: 0, mailings: 1 }] });
+    assert.deepEqual(r.groups, { total: 1, rows: [{ id: group, name: 'צפת', archived: false, active: 2, joined: 1, left: 1, bounced: 0, mailings: 1 }] });
   });
 
   it('keeps to its own account, and refuses a period that is not one', async () => {

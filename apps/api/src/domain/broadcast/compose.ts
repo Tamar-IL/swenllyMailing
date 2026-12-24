@@ -436,9 +436,7 @@ export async function runLint(
   });
 
   const labelling = {
-    // Not "the toggle is on" — "the subject the recipient will see actually carries the label".
-    // A tenant with labelling switched off has no advertising label, which is why the send gate
-    // below treats that as an explicit, audited decision rather than a silent pass.
+    // What the recipient will see, read from the subject itself: nobody's setting decides it.
     advertisingLabel: broadcast.subject.trimStart().startsWith(ADVERTISING_LABEL)
       && (broadcast.subjectB === null || broadcast.subjectB.trimStart().startsWith(ADVERTISING_LABEL)),
     senderIdentification: settings.senderIdentification.trim() !== '',

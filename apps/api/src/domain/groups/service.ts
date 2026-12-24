@@ -17,7 +17,7 @@ import { digestMatches, groupMembershipDigest, groupSaveDigest, type GroupMember
 import { audit, auditRefusalThrottled } from '../audit/log.ts';
 import { countSendable } from '../broadcast/materialize.ts';
 import type { GroupRule } from './rules.ts';
-import { groupDependants } from './rules.ts';
+import { groupUses, unconfirmed } from './uses.ts';
 import { MAX_GROUPS_PER_TENANT, MAX_MEMBERSHIP_IDS, checkGroupName } from './groupsPure.ts';
 
 /** A refusal with the HTTP status the contract names. The route turns it into an `HttpError`. */
@@ -187,12 +187,17 @@ export async function saveGroup(
 /** The digest the owner's screen needs to save an assistant group (returned with the group). */
 export const groupSaveDigestFor = (g: Pick<GroupView, 'id' | 'name'>): string => groupSaveDigest({ id: g.id, name: g.name });
 
+/** What each user of the group does afterwards is in `uses.ts`; the owner has seen the list of them (`usesDigest`). */
 export async function archiveGroup(
-  tx: Tx, input: { tenantId: string; userId: string; id: string; at: Date },
+  tx: Tx, input: { tenantId: string; userId: string; id: string; usesDigest?: unknown; at: Date },
 ): Promise<GroupView | null> {
-  const r = await tx.query(
-    `UPDATE groups SET archived_at = COALESCE(archived_at, $3) WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.id, input.at]);
-  if ((r.rowCount ?? 0) === 0) return null;
+  // Held like a send holds it, so nothing starts to use it between the look and the change.
+  const held = await tx.query<{ archived: boolean }>(`SELECT archived_at IS NOT NULL AS archived FROM groups WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [input.tenantId, input.id]);
+  if (!held.rows[0]) return null;
+  if (held.rows[0].archived) return getGroup(tx, input.tenantId, input.id);
+  const unseen = unconfirmed(await groupUses(tx, input.tenantId, input.id, input.at), input.usesDigest);
+  if (unseen) throw new GroupError(409, 'group_uses_changed', { ...unseen });
+  await tx.query(`UPDATE groups SET archived_at = $3 WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.id, input.at]);
   await audit(tx, { tenantId: input.tenantId, action: 'group.archived', decision: 'accepted', actorType: 'user',
     actorUserId: input.userId, subjectType: 'group', subjectId: input.id, at: input.at, detail: {} });
   return getGroup(tx, input.tenantId, input.id);
@@ -204,16 +209,14 @@ export async function archiveGroup(
  * left draft keeps the group alive: the foreign key refuses, and the owner is told to archive instead.
  */
 export async function deleteGroup(
-  tx: Tx, input: { tenantId: string; userId: string; id: string; at: Date },
+  tx: Tx, input: { tenantId: string; userId: string; id: string; usesDigest?: unknown; at: Date },
 ): Promise<{ deleted: true; draftsCleared: number } | null> {
   if (!UUID.test(input.id)) return null;
   const exists = await tx.query(`SELECT 1 FROM groups WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [input.tenantId, input.id]);
   if ((exists.rowCount ?? 0) === 0) return null;
-  const used = await tx.query(
-    `SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND audience_group_id = $2 AND status <> 'draft' LIMIT 1`, [input.tenantId, input.id]);
-  if ((used.rowCount ?? 0) > 0) throw new GroupError(409, 'group_in_use', { remedy: 'archive' });
-  const dependant = await groupDependants(tx, input.tenantId, input.id);
-  if (dependant) throw new GroupError(409, 'group_in_use', { remedy: 'archive', by: dependant });
+  const found = await groupUses(tx, input.tenantId, input.id, input.at);
+  if (!found.canDelete) throw new GroupError(409, 'group_in_use', { remedy: 'archive', ...found });
+  if (unconfirmed(found, input.usesDigest)) throw new GroupError(409, 'group_uses_changed', { ...found });
   const cleared = await tx.query(
     `UPDATE broadcasts SET audience_kind = NULL, audience_group_id = NULL, audience_group_gone = true
       WHERE tenant_id = $1 AND audience_group_id = $2 AND status = 'draft'`, [input.tenantId, input.id]);

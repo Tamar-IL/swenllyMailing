@@ -11,7 +11,7 @@ export {
 export type { ToolName, ShowCardKind, FunctionToolDefinition } from './tools.ts';
 export {
   PASTE_DIVERSION_REPLY, PHONE_OR_ID_DIVERSION_REPLY, OFF_TOPIC_REFUSAL, HALACHIC_REDIRECT, NAMES_AND_ADDRESSES_REPLY,
-  LOCKED_FOOTER_REPLY, BIG_ACTION_REDIRECTS, CONVERSATION_RESTARTED_REPLY, REPLY_GUARD_REPLY,
+  LOCKED_FOOTER_REPLY, BIG_ACTION_REDIRECTS, CONVERSATION_RESTARTED_REPLY, REPLY_GUARD_REPLY, RULING_REPLY,
 } from './fixedReplies.ts';
 export type { BigActionKey } from './fixedReplies.ts';
 export { checkReplyText } from './evalHooks.ts';

@@ -77,4 +77,13 @@ describe('D5: unsubscribe is honoured on EVERY tenant address', () => {
     assert.equal(classify({ kind: 'bare' }, 'אני רוצה לבטל את ההזמנה', 'ביטול').kind, 'unknown');
     assert.equal(classify({ kind: 'bare' }, '', 'אל תסירו אותי').kind, 'unknown');
   });
+
+  it('in plain English, but not in an English letter about something else', () => {
+    for (const body of ['remove me', 'Please remove me from your mailing list.', 'Unsubscribe me, thanks', 'stop sending me emails', 'I want to unsubscribe']) {
+      assert.equal(classify({ kind: 'bare' }, body).kind, 'unsubscribe', body);
+    }
+    for (const body of ['please stop by the shop tomorrow', "please don't remove me", 'do not remove me', 'please remove this', 'remove the second item from the order', 'please send me your list', 'How do I remove stains?']) {
+      assert.equal(classify({ kind: 'bare' }, body).kind, 'unknown', body);
+    }
+  });
 });

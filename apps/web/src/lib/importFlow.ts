@@ -184,6 +184,8 @@ export function describeImportError(err: unknown): string {
   if (err.status === 400 && (err.code === 'attestation_required' || err.code === 'invalid_consent_basis'
     || err.code === 'consent_note_required' || err.code === 'invalid_consent_note')) return he.imports.attestRequired;
   if (err.status === 400 && err.code === 'invalid_mapping') return he.imports.mappingFailed;
+  if (err.code === 'import_group_archived') return he.imports.groupArchived;
+  if (err.code === 'import_group_smart') return he.imports.groupSmart;
   if (err.code === 'encoding_fixed') return he.imports.encodingFixed;
   if (err.code === 'encoding_inexact') return he.imports.encodingInexact;
   if (err.code === 'encoding_invalid' || err.code === 'encoding_unavailable' || err.code === 'invalid_encoding') return he.imports.encodingFailed;

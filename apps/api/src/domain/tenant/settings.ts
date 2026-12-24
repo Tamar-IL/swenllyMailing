@@ -18,9 +18,9 @@
  * (which now calls `patchSettings` instead of writing raw SQL) — goes through the functions
  * below. A second literal key set cannot reappear without editing this file.
  *
- * DEFAULTS ARE THE STRICT DIRECTION. `commercialLabel` defaults to **on** (UX §2.9 A: "Toggle,
- * on by default"), because AC-B6 makes the label a send-gate and the failure of a missing default
- * would be an unlabelled commercial message at ₪1,000 a copy. `senderIdentityLine` has NO
+ * DEFAULTS ARE THE STRICT DIRECTION. `commercialLabel` is not stored and not a choice: the law asks for
+ * the label and AC-B6 refuses a send without it, so an owner who could switch it off could only stop their
+ * own mailings (0425). It is still in the answer, always true, for a screen that shows it. `senderIdentityLine` has NO
  * default: an absent value must fail lint rule L-10 loudly, never be papered over with the
  * tenant's display name, because "identification of the sender" is a statement the owner has to
  * have made.
@@ -35,7 +35,6 @@ import type { TenantRow } from './resolveAddress.ts';
  */
 const STORAGE_KEY = {
   senderIdentityLine: 'sender_identification',
-  commercialLabel: 'advertising_label',
   unsubscribeIntro: 'unsubscribe_extra_text',
   welcomeText: 'welcome_text',
   /** D9 — the daily digest (`domain/digest/*`). `digest_hour_local` is a LOCAL Asia/Jerusalem
@@ -84,8 +83,8 @@ const intInRange = (settings: Record<string, unknown>, key: string, dflt: number
 export type TenantSettingsFields = {
   /** §2.9A `פרטי הזיהוי שיופיעו בתחתית כל דיוור`. Required before a broadcast may be sent (L-10, AC-B6). */
   senderIdentityLine: string;
-  /** §2.9A `סימון הודעות פרסומיות`. On by default; AC-B6 / Amendment 40. */
-  commercialLabel: boolean;
+  /** §2.9A `סימון הודעות פרסומיות`. Always; AC-B6 / Amendment 40. */
+  commercialLabel: true;
   /** §2.9C — the owner's wording placed BEFORE the locked unsubscribe core. */
   unsubscribeIntro: string;
   /** §4.2's `{ownerWelcomeText}`, capped by the dashboard route's own validation. */
@@ -131,7 +130,7 @@ export function parseTenantSettings(raw: Record<string, unknown> | null | undefi
   const s = raw ?? {};
   return {
     senderIdentityLine: str(s, STORAGE_KEY.senderIdentityLine),
-    commercialLabel: bool(s, STORAGE_KEY.commercialLabel, DEFAULTS.commercialLabel),
+    commercialLabel: true,
     unsubscribeIntro: str(s, STORAGE_KEY.unsubscribeIntro),
     welcomeText: typeof s[STORAGE_KEY.welcomeText] === 'string' ? (s[STORAGE_KEY.welcomeText] as string) : null,
     digestEnabled: bool(s, STORAGE_KEY.digestEnabled, DEFAULTS.digestEnabled),
@@ -163,8 +162,8 @@ export function tenantSettingsPatch(patch: Partial<TenantSettingsFields>): Recor
 export type BroadcastSettings = {
   /** AC-B6 / UX §2.9 A. Required; empty fails L-10. */
   senderIdentification: string;
-  /** AC-B6 / UX §2.9 A: "סימון הודעות פרסומיות", on by default. */
-  advertisingLabel: boolean;
+  /** AC-B6 / UX §2.9 A: "סימון הודעות פרסומיות". Always. */
+  advertisingLabel: true;
   /** UX §2.9 C: wording the owner may add AROUND the locked unsubscribe core, never instead of it. */
   unsubscribeExtraText: string | null;
 };

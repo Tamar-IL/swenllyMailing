@@ -477,7 +477,7 @@ export function GroupsPanel({
               label={<><bdi dir="auto">{g.value}</bdi> <span className="num muted">({formatNumber(g.count)})</span></>}
               checked={!g.skipped} onChange={(on) => { if (!busy) onToggle(g.value, on); }}
             />
-            {g.existing ? <p className="field__help">{he.imports.groupsExisting}</p> : null}
+            {g.closed ? <p className="field__help">{he.imports.groupsClosed[g.closed]}</p> : g.existing ? <p className="field__help">{he.imports.groupsExisting}</p> : null}
             {g.reserved ? <p className="field__help">{importText(pasted).groupsReserved}</p> : null}
           </li>
         ))}

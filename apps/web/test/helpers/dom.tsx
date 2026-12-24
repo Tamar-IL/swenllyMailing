@@ -28,7 +28,7 @@ import { checkFixture } from './contract.ts';
 
 export type Reply = { status?: number; json: unknown };
 export type Handler = (req: { method: string; body: Record<string, unknown> | undefined; path: string }) => Reply | Promise<Reply>;
-export type Call = { path: string; method: string; body: Record<string, unknown> | undefined };
+export type Call = { path: string; method: string; body: Record<string, unknown> | undefined; headers: Record<string, string> };
 
 /**
  * Routes are keyed `METHOD /path` (query ignored) or `/path` (any method). A request with no route
@@ -37,12 +37,12 @@ export type Call = { path: string; method: string; body: Record<string, unknown>
 export function installFetch(routes: Record<string, Handler>): Call[] {
   const log: Call[] = [];
   const all: Record<string, Handler> = { '/api/auth/me': () => ({ json: me }), ...routes };
-  (globalThis as Record<string, unknown>)['fetch'] = async (input: string, init?: { method?: string; body?: string }) => {
+  (globalThis as Record<string, unknown>)['fetch'] = async (input: string, init?: { method?: string; body?: string; headers?: Record<string, string> }) => {
     const method = init?.method ?? 'GET';
-    const body = init?.body ? JSON.parse(init.body) as Record<string, unknown> : undefined;
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : undefined;
     const full = String(input);
     const path = full.split('?')[0]!;
-    log.push({ path: full, method, body });
+    log.push({ path: full, method, body, headers: init?.headers ?? {} });
     const handler = all[`${method} ${full}`] ?? all[`${method} ${path}`] ?? all[path];
     if (!handler) return new Response(JSON.stringify({ error: 'not_found' }), { status: 404 });
     const out = await handler({ method, body, path: full });

@@ -61,27 +61,36 @@ export async function findUserByEmail(tx: Tx, email: string): Promise<
   };
 }
 
+export type Membership = { tenantId: string; tenantSlug: string; role: 'owner' | 'member' };
+type MembershipRow = { tenant_id: string; slug: string; role: string };
+const toMembership = (r: MembershipRow): Membership => ({ tenantId: r.tenant_id, tenantSlug: r.slug, role: r.role as Membership['role'] });
+
 /**
- * The tenant this user administers. One `users` row ↔ one tenant for the MVP (architecture
- * §7.1); the join table exists so seats are additive. If a user is somehow a member of two
- * tenants, the OLDEST membership wins deterministically rather than whichever row the planner
- * returned first — a non-deterministic tenant for a signed-in user is the worst possible bug in
- * this product.
+ * Where a person who has just signed in lands: the business of their latest session if they still belong to it, else their
+ * oldest membership. Deterministic; the header names the business and offers the others (`/api/businesses`).
  */
-export async function findMembership(
-  tx: Tx, userId: string,
-): Promise<{ tenantId: string; tenantSlug: string; role: 'owner' | 'member' } | null> {
-  const r = await tx.query<{ tenant_id: string; slug: string; role: string }>(
+export async function findMembership(tx: Tx, userId: string): Promise<Membership | null> {
+  const r = await tx.query<MembershipRow>(
     `SELECT m.tenant_id, t.slug::text AS slug, m.role::text AS role
        FROM tenant_members m
        JOIN tenants t ON t.id = m.tenant_id
       WHERE m.user_id = $1 AND t.status = 'active'
-      ORDER BY m.created_at, m.tenant_id
+      ORDER BY m.tenant_id IS NOT DISTINCT FROM (SELECT s.active_tenant_id FROM sessions s
+                 WHERE s.user_id = $1 AND s.active_tenant_id IS NOT NULL ORDER BY s.last_seen_at DESC, s.id LIMIT 1) DESC,
+               m.created_at, m.tenant_id
       LIMIT 1`,
     [userId],
   );
-  const row = r.rows[0];
-  return row ? { tenantId: row.tenant_id, tenantSlug: row.slug, role: row.role as 'owner' | 'member' } : null;
+  return r.rows[0] ? toMembership(r.rows[0]) : null;
+}
+
+/** The one question every request asks: does this person belong to this business now? */
+export async function membershipIn(tx: Tx, userId: string, tenantId: string): Promise<Membership | null> {
+  const r = await tx.query<MembershipRow>(
+    `SELECT m.tenant_id, t.slug::text AS slug, m.role::text AS role
+       FROM tenant_members m JOIN tenants t ON t.id = m.tenant_id
+      WHERE m.user_id = $1 AND m.tenant_id = $2 AND t.status = 'active'`, [userId, tenantId]);
+  return r.rows[0] ? toMembership(r.rows[0]) : null;
 }
 
 export type SessionPolicy = {
@@ -97,17 +106,17 @@ const days = (n: number) => n * 86_400_000;
 
 export async function createSession(
   tx: Tx,
-  input: { sessionKey: string; userId: string; at: Date; ip?: string | null; userAgent?: string | null },
+  input: { sessionKey: string; userId: string; tenantId: string; at: Date; ip?: string | null; userAgent?: string | null },
   policy: SessionPolicy = DEFAULT_SESSION_POLICY,
 ): Promise<void> {
   await tx.query(
-    `INSERT INTO sessions (id, user_id, created_at, last_seen_at, expires_at, absolute_expires_at, ip, user_agent)
-     VALUES ($1,$2,$3,$3,$4,$5,$6,$7)`,
+    `INSERT INTO sessions (id, user_id, created_at, last_seen_at, expires_at, absolute_expires_at, ip, user_agent, active_tenant_id)
+     VALUES ($1,$2,$3,$3,$4,$5,$6,$7,$8)`,
     [
       input.sessionKey, input.userId, input.at,
       new Date(input.at.getTime() + days(policy.slidingDays)),
       new Date(input.at.getTime() + days(policy.absoluteDays)),
-      input.ip ?? null, (input.userAgent ?? null)?.slice(0, 400) ?? null,
+      input.ip ?? null, (input.userAgent ?? null)?.slice(0, 400) ?? null, input.tenantId,
     ],
   );
 }
@@ -125,7 +134,7 @@ export async function resolveSession(
 ): Promise<AuthPrincipal | null> {
   return db.withSystem(async (tx) => {
     const slid = new Date(at.getTime() + days(policy.slidingDays));
-    const r = await tx.query<UserRow>(
+    const r = await tx.query<UserRow & { active_tenant_id: string | null }>(
       `UPDATE sessions s
           SET last_seen_at = $2,
               -- never past the absolute cap, and never backwards on a concurrent request
@@ -137,16 +146,19 @@ export async function resolveSession(
           AND s.expires_at > $2
           AND s.absolute_expires_at > $2
           AND u.status = 'active'
-        RETURNING u.id, u.email::text AS email, u.display_name, u.status::text AS status`,
+        RETURNING u.id, u.email::text AS email, u.display_name, u.status::text AS status, s.active_tenant_id`,
       [key, at, slid],
     );
     const row = r.rows[0];
     if (!row) return null;
 
-    const membership = await findMembership(tx, row.id);
-    // A signed-in user with no active tenant is authenticated but has nothing to be shown. It is
-    // not an error state to paper over: every dashboard read is tenant-scoped, so without a
-    // tenant there is no query to run.
+    // The session names the business and this request proves the person still belongs to it. A person who was removed is signed
+    // out, never moved to another business of theirs without being told: the next click would land in the wrong place.
+    let membership = row.active_tenant_id === null ? null : await membershipIn(tx, row.id, row.active_tenant_id);
+    if (row.active_tenant_id === null) {   // a session from before 0380: pinned once
+      membership = await findMembership(tx, row.id);
+      if (membership) await tx.query(`UPDATE sessions SET active_tenant_id = $2 WHERE id = $1 AND active_tenant_id IS NULL`, [key, membership.tenantId]);
+    }
     if (!membership) return null;
 
     return {
@@ -162,6 +174,14 @@ export async function resolveSession(
 export async function revokeSession(db: Db, key: string, at: Date): Promise<void> {
   await db.withSystem((tx) => tx.query(
     `UPDATE sessions SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL`, [key, at]));
+}
+
+/** Move this session to another business of the same person. `null` when they do not belong to it (and nothing changes). */
+export async function switchBusiness(tx: Tx, input: { sessionKey: string; userId: string; tenantId: string }): Promise<Membership | null> {
+  const to = await membershipIn(tx, input.userId, input.tenantId);
+  if (!to) return null;
+  const r = await tx.query(`UPDATE sessions SET active_tenant_id = $3 WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL`, [input.sessionKey, input.userId, to.tenantId]);
+  return (r.rowCount ?? 0) > 0 ? to : null;
 }
 
 /** "Sign out everywhere", and what a password change must do. */

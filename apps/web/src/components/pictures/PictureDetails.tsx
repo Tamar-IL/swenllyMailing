@@ -6,10 +6,10 @@ import { problemWords } from './PictureAdder.tsx';
 import * as hp from '../../i18n/hePictures.ts';
 import { api, type PictureDetail, type PictureUse, type PictureView } from '../../lib/api.ts';
 import { formatBytes } from '../../lib/format.ts';
-import { useQuery, useToast } from '../../lib/hooks.tsx';
+import { OwnerOnly, useQuery, useToast } from '../../lib/hooks.tsx';
 import { imageUrl, problemCode } from '../../lib/pictures.ts';
 
-const useLink = (u: PictureUse): string => (u.kind === 'brand' ? '/settings#brand' : u.kind === 'template' ? `/broadcasts/templates/${u.id}`
+const useLink = (u: PictureUse): string => (u.kind === 'brand' ? '/settings/brand' : u.kind === 'template' ? `/broadcasts/templates/${u.id}`
   : u.status === 'draft' ? `/broadcasts/new?draft=${u.id}` : `/broadcasts/${u.id}`);
 
 export function PictureDetails({ picture, onClose, onChanged }: { picture: PictureView; onClose: () => void; onChanged: () => void }) {
@@ -51,7 +51,7 @@ export function PictureDetails({ picture, onClose, onChanged }: { picture: Pictu
     <Modal open title={hp.detail.title} width={640} onClose={onClose} footer={(
       <>
         {/* Not before the uses are known: the confirmation must say what will happen. */}
-        <Button variant="quiet" className="picture-details__remove" {...(more.data ? {} : { loading: more.loading })} onClick={() => { setError(null); setAsking(true); }}>{hp.detail.remove}</Button>
+        <OwnerOnly><Button variant="quiet" className="picture-details__remove" {...(more.data ? {} : { loading: more.loading })} onClick={() => { setError(null); setAsking(true); }}>{hp.detail.remove}</Button></OwnerOnly>
         <Button variant="secondary" onClick={onClose}>{hp.detail.cancel}</Button>
         <Button variant="primary" loading={busy} onClick={() => void save()}>{hp.detail.save}</Button>
       </>

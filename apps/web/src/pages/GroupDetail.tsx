@@ -23,12 +23,13 @@ import {
 } from '../lib/api.ts';
 import { codeOf, fallbackMessage } from '../lib/ft2.ts';
 import { formatDate, formatNumber } from '../lib/format.ts';
-import { useQuery, useToast } from '../lib/hooks.tsx';
+import { OwnerOnly, useIsOwner, useQuery, useToast } from '../lib/hooks.tsx';
 
 export function GroupDetailScreen() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const toast = useToast();
+  const owner = useIsOwner();   // who is in a group is the owner's: a running automation writes to them the moment they join
   const group = useQuery<{ group: GroupView }>(`/api/groups/${id}`);
   const [pages, setPages] = useState<GroupMembersPage[]>([]);
   const [membersError, setMembersError] = useState(false);
@@ -149,25 +150,25 @@ export function GroupDetailScreen() {
         <InfoStrip tone="warn">
           <p>{he.groups.unsavedNote}</p>
           <div className="strip-actions">
-            <Button variant="primary" loading={busy} onClick={() => void saveProposal()}>{he.groups.save}</Button>
+            <OwnerOnly><Button variant="primary" loading={busy} onClick={() => void saveProposal()}>{he.groups.save}</Button></OwnerOnly>
           </div>
         </InfoStrip>
       ) : null}
       {archived ? <InfoStrip><p>{he.groups.archivedNote}</p></InfoStrip> : null}
       {error ? <InfoStrip tone="warn"><p role="alert">{error}</p></InfoStrip> : null}
 
-      {!archived && g.ownerSaved ? <SmartGroupPanel group={g} onChanged={refresh} /> : null}
+      {owner && !archived && g.ownerSaved ? <SmartGroupPanel group={g} onChanged={refresh} /> : null}
 
       <div className="head-actions">
         {!archived && g.ownerSaved ? (
           <>
-            {g.rule ? null : <Button variant="secondary" onClick={() => setAdding(true)}>{he.groups.addMembers}</Button>}
+            {g.rule || !owner ? null : <Button variant="secondary" onClick={() => setAdding(true)}>{he.groups.addMembers}</Button>}
             <Link to={`/broadcasts/new?group=${g.id}`} className="btn btn--secondary btn--md">{he.groups.writeToGroup}</Link>
           </>
         ) : null}
-        <Button variant="quiet" onClick={() => setRenaming(true)}>{he.groups.rename}</Button>
+        <OwnerOnly><Button variant="quiet" onClick={() => setRenaming(true)}>{he.groups.rename}</Button>
         {!archived ? <Button variant="quiet" onClick={() => setArchiving(true)}>{he.groups.archive}</Button> : null}
-        <Button variant="destructive" onClick={() => setDeleting('confirm')}>{he.groups.delete}</Button>
+        <Button variant="destructive" onClick={() => setDeleting('confirm')}>{he.groups.delete}</Button></OwnerOnly>
       </div>
 
       <h2 className="section__title">{he.groups.membersTitle}</h2>
@@ -176,14 +177,14 @@ export function GroupDetailScreen() {
       {!membersLoading && !membersError && rows.length === 0 ? (
         <EmptyState
           title={he.groups.membersEmpty}
-          action={!archived && g.ownerSaved && !g.rule ? <Button variant="secondary" onClick={() => setAdding(true)}>{he.groups.addMembers}</Button> : undefined}
+          action={owner && !archived && g.ownerSaved && !g.rule ? <Button variant="secondary" onClick={() => setAdding(true)}>{he.groups.addMembers}</Button> : undefined}
         />
       ) : null}
       {rows.length > 0 ? (
         <>
           <DataTable
             caption={he.groups.membersTitle} columns={columns} rows={rows} rowKey={(r) => r.subscriberId}
-            {...(archived || g.rule ? {} : {
+            {...(archived || g.rule || !owner ? {} : {
               actions: (r: GroupMemberRow) => (
                 <Button variant="quiet" size="sm" onClick={() => setRemoving(r)}>{he.groups.removeFromGroup}</Button>
               ),

@@ -234,7 +234,9 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     }
   }, [applyConversation]);
 
+  const editor = auth.state.status === 'signedIn' && auth.state.me.user.role !== 'owner';
   const reloadConfig = useCallback(async () => {
+    if (editor) { setConfigState('unavailable'); return; }   // the assistant works for the owner
     try {
       const c = await fetchConfig();
       if (!mounted.current) return;
@@ -243,7 +245,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     } catch {
       if (mounted.current) { setConfig(null); setConfigState('unavailable'); }
     }
-  }, []);
+  }, [editor]);
 
   const notifyIfClosed = useCallback(() => { if (!openRef.current) setWaiting((n) => n + 1); }, []);
 

@@ -6,7 +6,7 @@
  * account — AC-BD2). Never returns the payment-method REFERENCE, only its display label (§8).
  */
 import type { Tx } from '../../db/pool.ts';
-import { activeSubscriberCount, loadAccount, sendsUsedInPeriod, subscriberHardCeiling } from './account.ts';
+import { activeSubscriberCount, loadAccount, sendsHandedOverInPeriod, sendsUsedInPeriod, subscriberHardCeiling } from './account.ts';
 import type { BillingState } from './lifecycle.ts';
 
 export type BillingView = {
@@ -21,7 +21,8 @@ export type BillingView = {
   hasPaymentMethod: boolean;
   trialSendsApproved: boolean | null;
   usage: {
-    sends: { used: number; limit: number };
+    /** `used` counts what the limit counts: already handed over (`sent`) and held for messages on their way (`reserved`). */
+    sends: { used: number; sent: number; reserved: number; limit: number };
     activeSubscribers: { count: number; limit: number; ceiling: number };
     storage: { limitBytes: number };
   };
@@ -31,6 +32,7 @@ export async function readBillingView(tx: Tx, tenantId: string): Promise<Billing
   const a = await loadAccount(tx, tenantId);
   if (!a) return null;
   const used = await sendsUsedInPeriod(tx, tenantId, a.currentPeriodStart);
+  const sent = Math.min(used, await sendsHandedOverInPeriod(tx, tenantId, a.currentPeriodStart));
   const active = await activeSubscriberCount(tx, tenantId);
   const willCharge = (a.state === 'active' || a.state === 'past_due') && !a.cancelAtPeriodEnd;
   return {
@@ -44,7 +46,7 @@ export async function readBillingView(tx: Tx, tenantId: string): Promise<Billing
     hasPaymentMethod: a.hasPaymentMethod,
     trialSendsApproved: a.state === 'trialing' ? a.sendsApprovedAt !== null : null,
     usage: {
-      sends: { used, limit: a.plan.periodBroadcastSends },
+      sends: { used, sent, reserved: used - sent, limit: a.plan.periodBroadcastSends },
       activeSubscribers: { count: active, limit: a.plan.maxActiveSubscribers, ceiling: subscriberHardCeiling(a.plan) },
       storage: { limitBytes: a.plan.storageBytes },
     },

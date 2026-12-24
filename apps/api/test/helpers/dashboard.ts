@@ -71,3 +71,26 @@ export async function api<T = unknown>(
   try { parsed = JSON.parse(res.body); } catch { /* an HTML or empty body is a valid outcome */ }
   return { status: res.statusCode, body: parsed as T };
 }
+
+/** An editor of a business, signed in through the real login. The owner has to exist already: a business always has one. */
+export async function signInEditor(t: TestApp, tenant: TestTenant, email = `editor@${tenant.slug}.example`): Promise<Session> {
+  const userId = await createOwnerUser(t.db, { tenantId: tenant.id, email, password: OWNER_PASSWORD, displayName: `${tenant.slug} editor` });
+  await t.db.withSystem((tx) => tx.query(`UPDATE tenant_members SET role = 'member' WHERE tenant_id = $1 AND user_id = $2`, [tenant.id, userId]));
+  return logIn(t, email, OWNER_PASSWORD, { userId, tenantId: tenant.id });
+}
+
+/** Sign in an account that already exists. */
+export async function logIn(t: TestApp, email: string, password: string, who: { userId: string; tenantId: string }): Promise<Session> {
+  const res = await t.app.http.inject({
+    method: 'POST', url: '/api/auth/login', headers: { 'content-type': 'application/json', 'x-swenlly-csrf': 'bootstrap' }, payload: JSON.stringify({ email, password }),
+  });
+  if (res.statusCode !== 200) throw new Error(`login failed: ${res.statusCode} ${res.body}`);
+  return { ...who, email, password, ...sessionFrom(res) };
+}
+
+/** The cookie and the token out of any answer that signs somebody in. */
+export function sessionFrom(res: { headers: Record<string, unknown>; body: string }): { cookie: string; csrfToken: string } {
+  const raw = res.headers['set-cookie'];
+  const cookie = String(Array.isArray(raw) ? raw[0] : raw).split(';')[0]!;
+  return { cookie, csrfToken: (JSON.parse(res.body) as { csrfToken: string }).csrfToken };
+}

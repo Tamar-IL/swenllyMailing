@@ -76,6 +76,7 @@ import {
   addBlock, designText, emptyDesign, fieldKey, fieldsWithoutFallback, hasOwnWords, incompleteBlocks, insertAt, isNameToken, isContentBlock, joinDesign, newBlock, onlyConditional, splitDesign,
 } from '../lib/design.ts';
 import { LintBar, findingToLintItem, type LintItem } from '../components/narration.tsx';
+import { ownerOnly } from '../i18n/heAccount.ts';
 import * as he from '../i18n/he.ts';
 import { formatBytes, formatDateTime, formatNumber } from '../lib/format.ts';
 import {
@@ -86,7 +87,7 @@ import {
 import {
   assistantEnabled, audienceComplete, codeOf, pauseView, stripSubjectLabel, type PauseView,
 } from '../lib/ft2.ts';
-import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
+import { useIsOwner, useMe, useQuery, useToast } from '../lib/hooks.tsx';
 
 type PreviewTab = 'filtered' | 'emailOnly' | 'plain';
 
@@ -225,6 +226,7 @@ const REFUSAL_TEXT: Record<string, string> = he.composer.scheduleRefusal;
 
 export function ComposerScreen() {
   const me = useMe();
+  const owner = useIsOwner();
   const navigate = useNavigate();
   const toast = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -1050,7 +1052,7 @@ export function ComposerScreen() {
       {locked ? (
         <InfoStrip tone="warn">
           <p role="status">{he.composerFt2.locked}</p>
-          <p><Button variant="secondary" size="sm" loading={unlocking} onClick={() => void unlock()}>{he.composerFt2.unlock}</Button></p>
+          <p hidden={!owner}><Button variant="secondary" size="sm" loading={unlocking} onClick={() => void unlock()}>{he.composerFt2.unlock}</Button></p>
         </InfoStrip>
       ) : null}
       {openFailed && trouble !== 'expired' ? <InfoStrip tone="warn"><p role="alert">{he.composerFt2.openDraftFailed}</p></InfoStrip> : null}
@@ -1073,7 +1075,7 @@ export function ComposerScreen() {
             <div className="studio__edit">
               <DesignEditor history={history} groups={choosableGroups(groups)} errors={refused?.blocks ?? {}} disabled={readOnly} onOpenGallery={() => setGalleryOpen(true)} />
               {saveLine}
-              <Link to="/settings" className="btn btn--text btn--sm">{he.composer.editSignature}</Link>
+              <Link to="/settings/business" className="btn btn--text btn--sm">{he.composer.editSignature}</Link>
             </div>
             <div className="studio__preview">
               <PreviewPane
@@ -1123,7 +1125,7 @@ export function ComposerScreen() {
 
           <Section title={he.composer.footerPreview}>
             <pre className="paste-block paste-block--compact">{footer}</pre>
-            <Link to="/settings" className="btn btn--text btn--sm">{he.composer.editSignature}</Link>
+            <Link to="/settings/business" className="btn btn--text btn--sm">{he.composer.editSignature}</Link>
           </Section>
         </div>
 
@@ -1167,10 +1169,10 @@ export function ComposerScreen() {
           )}
         </div>
         <LintBar note={broadcastId === null && !hasContent ? hw.check.waiting : serverLint === null || lintBusy || editPending ? hw.check.running : null} items={hasContent || broadcastId !== null ? lintItems : []} acknowledged={acknowledged} onAcknowledge={setAcknowledged} />
-        {isStep ? <Link to={`/automations/${automationId}`} onClick={leaveStep} className="btn btn--primary btn--md composer__done">{heD.step.back}</Link> : canSend ? (
+        {isStep ? <Link to={`/automations/${automationId}`} onClick={leaveStep} className="btn btn--primary btn--md composer__done">{heD.step.back}</Link> : canSend && owner ? (
           <Button variant="primary" onClick={() => setSendOpen(true)}>{he.composer.send}</Button>
         ) : (
-          <Button variant="primary" disabled disabledReason={disabledReason}>{he.composer.send}</Button>
+          <Button variant="primary" disabled disabledReason={owner ? disabledReason : ownerOnly.send}>{he.composer.send}</Button>
         )}
       </div>
 

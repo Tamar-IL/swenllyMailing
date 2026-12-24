@@ -48,6 +48,8 @@ export type FileRecord = {
   sha256: string;
   blobKey: string;
   contentType: string | null;
+  /** Added by an editor, and no owner approved it yet: nothing that publishes it may run (`domain/files/approve.ts`). */
+  waiting?: boolean;
 };
 
 /**

@@ -83,7 +83,10 @@ export function clearSessionCookieHeader(config: Config): string {
  * cannot use it with another. It is safe to hand to the page (it goes out in the `/api/auth/me`
  * body, not in a cookie) because knowing it grants nothing without the `HttpOnly` session
  * cookie, and the whole point of the pair is that a cross-site attacker can obtain neither.
+ *
+ * It is also bound to the BUSINESS the page was opened in. Somebody who switches business in one tab leaves other tabs showing
+ * the old one; without this, saving there would write one business's words into another.
  */
-export function csrfTokenFor(sessionKey: string, secret: string): string {
-  return createHmac('sha256', secret).update(`csrf:${sessionKey}`).digest('base64url');
+export function csrfTokenFor(sessionKey: string, secret: string, tenantId = ''): string {
+  return createHmac('sha256', secret).update(tenantId === '' ? `csrf:${sessionKey}` : `csrf:${sessionKey}:${tenantId}`).digest('base64url');
 }

@@ -5,7 +5,7 @@
  */
 import { rtl, React, router, hooks, he, installFetch, calls, wait } from './helpers/dom.tsx';
 import * as heD from '../src/i18n/heDesigner.ts';
-import { campaignFixture, campaignPageFixture } from './helpers/contract.ts';
+import { settingsFixture, campaignFixture, campaignPageFixture } from './helpers/contract.ts';
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -427,7 +427,7 @@ describe('new template context from the list endpoint', () => {
     await ui.findByText('FOOTER-LINES');
     ui.getByText(he.tmpl.senderMissingTitle);
     assert.equal(ui.queryByText(he.tmpl.footerPending), null);
-    assert.equal(ui.getByRole('link', { name: he.tmpl.senderMissingLink }).getAttribute('href'), '/settings');
+    assert.equal(ui.getByRole('link', { name: he.tmpl.senderMissingLink }).getAttribute('href'), '/settings/business');
   });
 
   it('no guidance strip when the sender line is configured', async () => {
@@ -444,11 +444,11 @@ describe('new template context from the list endpoint', () => {
     });
     const ui = mount(`/broadcasts/templates/${T1}`);
     await ui.findByText(he.tmpl.senderMissingTitle);
-    assert.equal(ui.getByRole('link', { name: he.tmpl.senderMissingLink }).getAttribute('href'), '/settings');
+    assert.equal(ui.getByRole('link', { name: he.tmpl.senderMissingLink }).getAttribute('href'), '/settings/business');
   });
 
   it('critic m-1: the subject help names the real [פרסומת] label, and only while the label setting is on', async () => {
-    const settings = (commercialLabel: boolean) => ({ json: { settings: { commercialLabel, senderIdentityLine: 'x', unsubscribeIntro: '' }, unsubscribeCore: '' } });
+    const settings = (commercialLabel: boolean) => ({ json: settingsFixture({ commercialLabel }) });
     installFetch({
       '/api/templates': () => ({ json: { templates: [], footerPreview: FOOTER, senderIdentificationConfigured: true } }),
       '/api/settings': () => settings(true),
@@ -463,7 +463,7 @@ describe('new template context from the list endpoint', () => {
     });
     const off = mount('/broadcasts/templates/new');
     await off.findByLabelText(he.tmpl.subjectLabel);
-    await waitFor(() => assert.equal(off.queryByText(he.tmpl.subjectHelp), null));
+    await waitFor(() => assert.ok(off.queryByText(he.tmpl.subjectHelp) === null));
   });
 
   it('critic m-2: a group kept for history is described as scheduled or sent, never "scheduled or sent sent"', () => {

@@ -56,7 +56,8 @@ export async function laneSettings(t: TestApp, tenantId: string): Promise<Tenant
   });
 }
 
-export type UploadedFile = UploadResult & { block: FileBlock };
+/** An owner's upload, so it always has an address. */
+export type UploadedFile = UploadResult & { requestToken: string; block: FileBlock };
 
 /**
  * Upload one file the way the dashboard would, and build its two-button block. `sizeBytes` fills
@@ -84,15 +85,16 @@ export async function uploadTestFile(
     },
   );
 
+  const requestToken = result.requestToken!;
   const block = await buildFileBlock(t.app.lanes, {
     file: result.file,
     tenantSlug: tenant.slug,
     platformMailDomain: t.config.platformMailDomain,
-    requestToken: result.requestToken,
+    requestToken,
     tenant: settings,
   });
 
-  return { ...result, block };
+  return { ...result, requestToken, block };
 }
 
 // ---------------------------------------------------------------------------------------------

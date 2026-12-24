@@ -13,6 +13,7 @@ import { Profiler, type ReactNode } from 'react';
 const { render, cleanup, fireEvent, waitFor, within } = rtl;
 const { MemoryRouter, Route, Routes, useLocation } = router;
 const { Toast } = await import('../src/components/primitives.tsx');
+const hg = await import('../src/i18n/heGrowth.ts');
 const hc = await import('../src/i18n/heCampaigns.ts');
 const { BroadcastsScreen } = await import('../src/pages/Broadcasts.tsx');
 const { ComposerScreen } = await import('../src/pages/Composer.tsx');
@@ -281,13 +282,13 @@ describe('acting on mailings', () => {
     assert.equal(ui.queryByRole('menu') === null, true); assert.equal(document.activeElement === button, true);
   });
 
-  it('a member sees everything and is offered nothing the server would refuse', async () => {
+  it('an editor sees everything and is offered nothing the server would refuse', async () => {
     installFetch({ '/api/auth/me': () => ({ json: { ...me, user: { ...me.user, role: 'member' } } }), '/api/campaigns': serve([campaignFixture({ id: id(1), subject: 'א' })]) });
     const ui = mount('/broadcasts?tab=drafts');
     await ui.findByText('א');
     assert.equal(ui.queryAllByRole('checkbox').length, 0);
     fireEvent.click(ui.getByRole('button', { name: hc.menu.open('א') }));
-    assert.deepEqual(ui.getAllByRole('menuitem').map((x) => x.textContent), [hc.menu.preview]);
+    assert.deepEqual(ui.getAllByRole('menuitem').map((x) => x.textContent), [hc.menu.edit, hc.menu.preview, hg.copies.duplicate, hc.menu.rename, hc.menu.template], 'an editor prepares; test, move, archive, cancel and delete are the owner\'s');
   });
 
   it('a list that cannot be read says so and can be tried again', async () => {

@@ -18,6 +18,7 @@ import { Link } from 'react-router-dom';
 import { HeartbeatDisc, IconChevron, StatusGlyph, type StatusGlyphKind } from './icons.tsx';
 import { Button } from './primitives.tsx';
 import * as he from '../i18n/he.ts';
+import { cards as accountCards } from '../i18n/heAccount.ts';
 import * as hw from '../i18n/heWriting.ts';
 import { formatDateTime, formatNumber, formatRelative, plural } from '../lib/format.ts';
 import type { ActionStripCard as Card, Heartbeat as HeartbeatData } from '../lib/api.ts';
@@ -47,7 +48,7 @@ export function ConsentModeChip({ mode }: { mode: 'double_opt_in' | 'single_opt_
     ? `${he.consentMode.double} ${he.consentMode.recommended}`
     : he.consentMode.single;
   return (
-    <Link to="/settings" className="chip-setting">
+    <Link to="/settings/signup" className="chip-setting">
       {he.interpolate(he.consentMode.chip, { mode: label }).join('')}
       <IconChevron size={14} className="icon-mirror" />
     </Link>
@@ -116,29 +117,33 @@ export function Heartbeat({ data, now }: { data: HeartbeatData | null; now: Date
 // ---------------------------------------------------------------------------------------------
 
 const CARD_TARGETS: Record<Card['kind'], string> = {
+  sending_stopped: '/subscribers?status=BOUNCED',
+  broadcast_paused: '/broadcasts?tab=outbox',
   quarantine: '/inbound?tab=quarantine',
   approvals: '/inbound?tab=approvals',
   bounces: '/subscribers?status=BOUNCED',
   broadcast_failed: '/broadcasts',
   rate_limited: '/inbound?tab=all',
+  files_waiting: '/files',
+};
+
+const cardWords = { ...he.actionStrip, ...accountCards };
+export const cardText = (card: Card): string => he.interpolate(card.count === 1 ? cardWords[card.kind].textOne : cardWords[card.kind].text, {
+  n: formatNumber(card.count), subject: card.subject ?? '',
+}).join('');
+export const cardTarget = (card: Card): string => {
+  // One message has a screen of its own; several stopped ones are a list.
+  const one = card.kind === 'broadcast_failed' || (card.kind === 'broadcast_paused' && card.count === 1);
+  return one && card.broadcastId ? `/broadcasts/${card.broadcastId}` : CARD_TARGETS[card.kind];
 };
 
 export function ActionStripCard({ card }: { card: Card }) {
-  const copy = he.actionStrip[card.kind];
-  const template = card.count === 1 ? copy.textOne : copy.text;
-  const text = he.interpolate(template, {
-    n: formatNumber(card.count),
-    subject: card.subject ?? '',
-  }).join('');
-  const to = card.kind === 'broadcast_failed' && card.broadcastId
-    ? `/broadcasts/${card.broadcastId}`
-    : CARD_TARGETS[card.kind];
 
   return (
     // One sentence, one action. A second action means it should have been two cards (§4.16).
     <div className={`action-card action-card--${card.severity}`}>
-      <p className="action-card__text">{text}</p>
-      <Link to={to} className="btn btn--secondary btn--sm">{copy.action}</Link>
+      <p className="action-card__text">{cardText(card)}</p>
+      <Link to={cardTarget(card)} className="btn btn--secondary btn--sm">{cardWords[card.kind].action}</Link>
     </div>
   );
 }
@@ -154,7 +159,7 @@ export function Section({
     <section className="section" id={id}>
       {title || action ? (
         <div className="section__head">
-          {title ? <h3 className="section__title">{title}</h3> : <span />}
+          {title ? <h2 className="section__title">{title}</h2> : <span />}
           {action ? <div className="section__action">{action}</div> : null}
         </div>
       ) : null}

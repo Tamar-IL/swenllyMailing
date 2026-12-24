@@ -2,7 +2,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addBlock, blockIssues, duplicateBlock, emptyDesign, fieldsWithoutFallback, hasOwnWords, jerusalemToIso, jerusalemWall,
+  addBlock, blockIssues, duplicateBlock, emptyDesign, fieldsWithoutFallback, hasOwnWords, wallToIso, wallClock,
   isContentBlock, moveBlock, nameToken, newBlock, onlyConditional, punycodeHost, parseDesignPath, pushHistory, redo, removeBlock, reusableDesign, saveable, startHistory, toggleMark, undo,
 } from '../src/lib/design.ts';
 import { localLint } from '../src/pages/Composer.tsx';
@@ -134,21 +134,21 @@ describe('designer: what is sent is what the server accepts', () => {
 
 describe('designer: Jerusalem wall time, whatever zone the browser is in', () => {
   it('winter is UTC+2, summer UTC+3', () => {
-    assert.equal(jerusalemToIso('2026-01-15', '09:00'), '2026-01-15T07:00:00.000Z');
-    assert.equal(jerusalemToIso('2026-07-15', '09:00'), '2026-07-15T06:00:00.000Z');
+    assert.equal(wallToIso('2026-01-15', '09:00'), '2026-01-15T07:00:00.000Z');
+    assert.equal(wallToIso('2026-07-15', '09:00'), '2026-07-15T06:00:00.000Z');
   });
   it('around the clock changes: spring forward 27/03/2026, back 25/10/2026', () => {
-    assert.equal(jerusalemToIso('2026-03-27', '01:00'), '2026-03-26T23:00:00.000Z');
-    assert.equal(jerusalemToIso('2026-03-27', '03:30'), '2026-03-27T00:30:00.000Z');
+    assert.equal(wallToIso('2026-03-27', '01:00'), '2026-03-26T23:00:00.000Z');
+    assert.equal(wallToIso('2026-03-27', '03:30'), '2026-03-27T00:30:00.000Z');
     // 02:30 does not exist that night: the same moment one hour later.
-    assert.deepEqual(jerusalemWall(Date.parse(jerusalemToIso('2026-03-27', '02:30')!)), { date: '2026-03-27', time: '03:30' });
+    assert.deepEqual(wallClock(Date.parse(wallToIso('2026-03-27', '02:30')!)), { date: '2026-03-27', time: '03:30' });
     // 01:30 happens twice that night: the first one.
-    assert.equal(jerusalemToIso('2026-10-25', '01:30'), '2026-10-24T22:30:00.000Z');
-    assert.equal(jerusalemToIso('2026-10-25', '03:00'), '2026-10-25T01:00:00.000Z');
+    assert.equal(wallToIso('2026-10-25', '01:30'), '2026-10-24T22:30:00.000Z');
+    assert.equal(wallToIso('2026-10-25', '03:00'), '2026-10-25T01:00:00.000Z');
   });
   it('round-trips and refuses nonsense', () => {
-    assert.deepEqual(jerusalemWall(Date.parse('2026-12-31T22:30:00Z')), { date: '2027-01-01', time: '00:30' });
-    assert.equal(jerusalemToIso('', '09:00'), null);
-    assert.equal(jerusalemToIso('2026-01-01', '25:00'), null);
+    assert.deepEqual(wallClock(Date.parse('2026-12-31T22:30:00Z')), { date: '2027-01-01', time: '00:30' });
+    assert.equal(wallToIso('', '09:00'), null);
+    assert.equal(wallToIso('2026-01-01', '25:00'), null);
   });
 });

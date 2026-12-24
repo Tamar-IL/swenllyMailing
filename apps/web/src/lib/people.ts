@@ -2,7 +2,7 @@
  * apps/web/src/lib/people.ts — the subscribers area without a screen: response shapes, the list's state as a URL, the
  * filter it sends, and error codes turned into words. Pure, so it is tested without a DOM.
  */
-import { ApiError, getCsrfToken, type RuleCondition, type SubscriberStatus } from './api.ts';
+import { ApiError, pageHeaders, refusal, type RuleCondition, type SubscriberStatus } from './api.ts';
 import { fallbackMessage } from './ft2.ts';
 import * as t from '../i18n/hePeople.ts';
 
@@ -115,12 +115,12 @@ export async function downloadSelection(selection: unknown): Promise<void> {
   try {
     r = await fetch('/api/subscribers/export', {
       method: 'POST', credentials: 'same-origin',
-      headers: { 'content-type': 'application/json', 'x-swenlly-csrf': getCsrfToken() ?? 'bootstrap' }, body: JSON.stringify({ selection }),
+      headers: { ...pageHeaders(true), 'content-type': 'application/json' }, body: JSON.stringify({ selection }),
     });
   } catch (cause) { throw new ApiError(0, 'offline', 'network request failed', { cause: String(cause) }); }
   if (!r.ok) {
     const body = await r.json().catch(() => ({})) as Record<string, unknown>;
-    throw new ApiError(r.status, typeof body['error'] === 'string' ? body['error'] : 'error', '', body);
+    throw refusal(r.status, body, r.statusText);
   }
   const name = /filename="?([^";]+)/.exec(r.headers.get('content-disposition') ?? '')?.[1] ?? 'subscribers.csv';
   const url = URL.createObjectURL(await r.blob());

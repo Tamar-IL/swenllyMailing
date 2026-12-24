@@ -9,6 +9,8 @@
  * few who did, not from everybody who was written to. And a period is read up to a fixed number of mailings and messages.
  */
 import { STEP_ORDER_SQL } from '../automations/flow.ts';
+import { countReasons, type UnsubscribeReason } from '../subscribe/reason.ts';
+import { parseTenantSettings } from '../tenant/settings.ts';
 import type { Tx } from '../../db/pool.ts';
 import { HANDED_OVER_STATUSES } from '../broadcast/received.ts';
 import { buckets, dayOf, type Days, type Period } from './period.ts';
@@ -35,6 +37,8 @@ export type Report = {
   growth: { buckets: (Days & Moved)[]; totals: Moved; previous: Moved };
   groups: { rows: GroupRow[]; total: number };
   automations: StepRow[];
+  /** Why people left: only those who chose to answer, never who. `asking` = the question is switched on now. */
+  reasons: { asking: boolean; counts: { reason: UnsubscribeReason; count: number }[] };
 };
 
 /** Midnight in Israel at the start of `$n`, and at the start of the day after it. */
@@ -163,6 +167,7 @@ export async function readReport(tx: Tx, tenantId: string, period: Period): Prom
   const now = await mailingsOf(tx, tenantId, period), before = await mailingsOf(tx, tenantId, period.previous);
   const days = await movesByDay(tx, tenantId, period), daysBefore = await movesByDay(tx, tenantId, period.previous);
   const active = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM subscribers WHERE tenant_id = $1 AND status = 'ACTIVE' AND NOT is_test`, [tenantId]);
+  const tenant = await tx.query<{ settings: Record<string, unknown> }>(`SELECT settings FROM tenants WHERE id = $1`, [tenantId]);
   return {
     period, active: Number(active.rows[0]!.n),
     mailings: { ...now, totals: sum(now.rows), previous: now.capped || before.capped ? null : sum(before.rows) },
@@ -170,6 +175,7 @@ export async function readReport(tx: Tx, tenantId: string, period: Period): Prom
     growth: { buckets: buckets(period).map((b) => ({ ...b, ...total(days, (d) => d >= b.from && d <= b.to) })), totals: total(days, () => true), previous: total(daysBefore, () => true) },
     groups: await groupsOf(tx, tenantId, period, now.rows, GROUPS_SHOWN),
     automations: await stepsOf(tx, tenantId),
+    reasons: { asking: parseTenantSettings(tenant.rows[0]?.settings).askReason, counts: await countReasons(tx, tenantId, period) },
   };
 }
 

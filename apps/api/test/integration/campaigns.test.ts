@@ -227,7 +227,7 @@ describe('campaigns', () => {
       for (const action of ['delete', 'move', 'archive']) assert.deepEqual((await bulk({ action, ids: [id] })).body.refused, [{ id, reason: 'automation_step' }]);
       assert.ok(await broadcastById(t.db, shop.id, id));
     });
-    it('another account\'s mailings and folders read as "not found"; a member cannot do any of it', async () => {
+    it('another account\'s mailings and folders read as "not found"; an editor may name one and may not delete, archive or manage folders', async () => {
       const theirs = await draft('שלהם', {}, so);
       const mine = await draft('שלי');
       const f = (await api<{ folder: { id: string } }>(t, so, 'POST', '/api/campaign-folders', { name: 'שלהם' })).body.folder.id;
@@ -239,9 +239,10 @@ describe('campaigns', () => {
       const m = await signIn(t, shop, { email: 'member@shop.example' });
       const admin = await connectSuperuser(t.database);
       try { await admin.query(`UPDATE tenant_members SET role='member' WHERE tenant_id=$1 AND user_id=$2`, [shop.id, m.userId]); } finally { await admin.end(); }
-      for (const [method, url, body] of [['POST', '/api/campaigns/bulk', { action: 'delete', ids: [mine] }], ['PATCH', `/api/campaigns/${mine}`, { name: 'x' }],
+      for (const [method, url, body] of [['POST', '/api/campaigns/bulk', { action: 'delete', ids: [mine] }], ['POST', '/api/campaigns/bulk', { action: 'archive', ids: [mine] }],
         ['POST', '/api/campaign-folders', { name: 'x' }]] as const) assert.equal((await api(t, m, method, url, body)).status, 403, url);
       assert.equal((await api(t, m, 'GET', '/api/campaigns')).status, 200);
+      assert.equal((await api(t, m, 'PATCH', `/api/campaigns/${mine}`, { name: 'x' })).status, 200, 'the private name reaches no reader');
     });
   });
 

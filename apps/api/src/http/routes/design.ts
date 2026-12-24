@@ -20,8 +20,9 @@ import { surroundingsOf } from '../../domain/design/service.ts';
 import { PALETTE_IDS, type PaletteId } from '../../domain/design/theme.ts';
 import { sampleLookup } from '../../domain/people/fields.ts';
 import { getTemplate } from '../../domain/templates/service.ts';
+import { withApprovedIdentity, type ApprovedIdentity } from '../../domain/tenant/approvedIdentity.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
-import { idParam, isUuid, requireOwner } from './ft2Shared.ts';
+import { idParam, isUuid } from './ft2Shared.ts';
 
 const one = (v: string | string[] | undefined): string | null => (Array.isArray(v) ? v[0] : v) ?? null;
 
@@ -47,9 +48,11 @@ async function pictureData(ctx: Ctx, tx: Tx, design: EmailDesign): Promise<Map<s
 }
 
 /** `?pictures=off` shows the message as a reader whose filter removes every picture sees it. `?name=` (empty = a reader with no name) and `?group=<id>|none` choose the reader; without them, a named one who sees every block. */
-async function render(ctx: Ctx, tx: Tx, design: EmailDesign, subject: string, spots?: ReadonlySet<string>): Promise<string> {
-  const tenant = await findTenantById(tx, ctx.principal.tenantId);
-  if (!tenant) throw notFound('tenant');
+async function render(ctx: Ctx, tx: Tx, design: EmailDesign, subject: string, spots?: ReadonlySet<string>, approved: ApprovedIdentity | null = null): Promise<string> {
+  const found = await findTenantById(tx, ctx.principal.tenantId);
+  if (!found) throw notFound('tenant');
+  // A message already approved is shown as it goes out: with the sender details it was approved with.
+  const tenant = withApprovedIdentity(found, approved);
   const group = one(ctx.query['group']);
   if (group !== null && group !== 'none' && !isUuid(group)) throw badRequest('group must be an id or none');
   const pictures = one(ctx.query['pictures']) === 'off' ? new Map<string, string>() : await pictureData(ctx, tx, design);
@@ -93,7 +96,7 @@ export const DESIGN_ROUTES: readonly DashboardRoute[] = [
     handler: async (ctx) => sendPreview(ctx, await ctx.tenant(async (tx) => {
       const b = await findBroadcast(tx, ctx.principal.tenantId, idParam(ctx, 'broadcast'));
       if (!b || b.design === null) throw notFound('design');
-      return render(ctx, tx, b.design, b.subject);
+      return render(ctx, tx, b.design, b.subject, undefined, b.status === 'draft' ? null : b.approvedIdentity);
     })),
   },
   {
@@ -110,7 +113,6 @@ export const DESIGN_ROUTES: readonly DashboardRoute[] = [
     method: 'POST', url: '/api/design/from-text', auth: 'session', capability: 'owner_commit',
     review: { none: 'a pure conversion the owner sees in the editor; nothing is stored or sent' },
     handler: async (ctx) => {
-      requireOwner(ctx);
       const subject = ctx.body['subject']; const bodyText = ctx.body['bodyText']; const palette = ctx.body['palette'];
       if (typeof subject !== 'string' || typeof bodyText !== 'string' || bodyText.length > 50_000) throw badRequest('subject and bodyText are required');
       if (palette !== undefined && !(PALETTE_IDS as readonly unknown[]).includes(palette)) throw badRequest('unknown palette');

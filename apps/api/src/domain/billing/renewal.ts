@@ -29,9 +29,10 @@
 import { createHash } from 'node:crypto';
 import type { Db, Tx } from '../../db/pool.ts';
 import type { PaymentPort, ChargeResult } from '../../ports/payment.ts';
+import { enqueue } from '../../jobs/queue.ts';
 import { audit } from '../audit/log.ts';
 import {
-  applyPatch, findOfferedPlan, requireAccount, type AuditFor, type BillingAccount, type BillingPlan,
+  applyPatch, findOfferedPlan, lockTrialReview, requireAccount, type AuditFor, type BillingAccount, type BillingPlan,
 } from './account.ts';
 import {
   PAYABLE_STATES, cancelNow, decideDueAction, expireTrial, renewalDeclined, renewalSucceeded,
@@ -317,13 +318,16 @@ export async function startPlan(
   // `billing.charge_unapplied` audit row says so); the operator must check status before retrying.
   if (!flow.charged) return { ok: false, reason: flow.reason === 'stale' ? 'stale' : 'not_payable' };
   if (flow.result.status === 'succeeded') {
-    await deps.db.withSystem((tx) => audit(tx, {
-      tenantId, action: 'billing.plan_started', decision: 'accepted',
-      actorType: actor.type === 'user' ? 'user' : 'system',
-      actorUserId: actor.type === 'user' ? actor.userId : null,
-      subjectType: 'billing_account', subjectId: tenantId,
-      detail: { plan: plan.code, ...(actor.type === 'operator' ? { operator: actor.name } : {}) },
-    }));
+    await deps.db.withSystem(async (tx) => {
+      await releaseWaiting(tx, tenantId, false, at);
+      await audit(tx, {
+        tenantId, action: 'billing.plan_started', decision: 'accepted',
+        actorType: actor.type === 'user' ? 'user' : 'system',
+        actorUserId: actor.type === 'user' ? actor.userId : null,
+        subjectType: 'billing_account', subjectId: tenantId,
+        detail: { plan: plan.code, ...(actor.type === 'operator' ? { operator: actor.name } : {}) },
+      });
+    });
   }
   return { ok: true, result: flow.result };
 }
@@ -395,11 +399,18 @@ export async function approveTrialSends(db: Db, tenantId: string, operator: stri
   await db.withSystem((tx) => approveOn(tx, tenantId, operator, at));
 }
 
+const releaseWaiting = (tx: Tx, tenantId: string, approved: boolean, at: Date) =>
+  enqueue(tx, { now: () => at, epochMs: () => at.getTime(), sleep: async () => {} },
+    { kind: 'release_held_imports', tenantId, payload: { approved }, idempotencyKey: `release-held:${tenantId}` });
+
 async function approveOn(tx: Tx, tenantId: string, operator: string, at: Date): Promise<void> {
-  await tx.query(
+  await lockTrialReview(tx, tenantId);
+  const changed = await tx.query(
     `UPDATE billing_accounts SET sends_approved_at = $2, sends_approved_by = $3
       WHERE tenant_id = $1 AND sends_approved_at IS NULL`,
     [tenantId, at, operator]);
+  // What the owner already clicked goes on by itself, and they are told.
+  if ((changed.rowCount ?? 0) > 0) await releaseWaiting(tx, tenantId, true, at);
   await audit(tx, {
     tenantId, action: 'billing.sends_approved', decision: 'accepted', actorType: 'system',
     subjectType: 'billing_account', subjectId: tenantId, detail: { operator },

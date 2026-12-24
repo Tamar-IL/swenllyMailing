@@ -21,6 +21,7 @@ import { main as he } from '../i18n/index.ts';
 import { account as accountWords_ } from '../i18n/index.ts';
 const { cards: accountCards } = accountWords_;
 import { writing as hw } from '../i18n/index.ts';
+import { firstHour } from '../i18n/index.ts';
 import { formatDateTime, formatNumber, formatRelative, plural } from '../lib/format.ts';
 import type { ActionStripCard as Card, Heartbeat as HeartbeatData } from '../lib/api.ts';
 
@@ -28,8 +29,9 @@ import type { ActionStripCard as Card, Heartbeat as HeartbeatData } from '../lib
 // Status chip (§4.3)
 // ---------------------------------------------------------------------------------------------
 
-export function StatusChip({ status, title }: { status: StatusGlyphKind; title?: string }) {
-  const entry = he.status[status];
+export function StatusChip({ status, title, notInvited = false }: { status: StatusGlyphKind; title?: string; notInvited?: boolean }) {
+  // Nobody has asked this person anything yet, so they are not "waiting for confirmation".
+  const entry = status === 'PENDING' && notInvited ? { word: firstHour.pace.chip, meaning: firstHour.pace.chipMeaning } : he.status[status];
   return (
     <span className={`chip chip--${status.toLowerCase()}`} title={title ?? entry.meaning}>
       <StatusGlyph kind={status} />
@@ -126,13 +128,17 @@ const CARD_TARGETS: Record<Card['kind'], string> = {
   broadcast_failed: '/broadcasts',
   rate_limited: '/inbound?tab=all',
   files_waiting: '/files',
+  drafts_ready: '/broadcasts?tab=drafts',
+  drafts_returned: '/broadcasts?tab=drafts',
 };
 
-const cardWords = { ...he.actionStrip, ...accountCards };
+const cardWords = { ...he.actionStrip, ...accountCards, ...firstHour.handover.cards };
 export const cardText = (card: Card): string => he.interpolate(card.count === 1 ? cardWords[card.kind].textOne : cardWords[card.kind].text, {
   n: formatNumber(card.count), subject: card.subject ?? '',
 }).join('');
 export const cardTarget = (card: Card): string => {
+  // A draft called ready opens straight into the owner's review.
+  if (card.count === 1 && card.broadcastId && (card.kind === 'drafts_ready' || card.kind === 'drafts_returned')) return `/broadcasts/new?draft=${card.broadcastId}${card.kind === 'drafts_ready' ? '&review=1' : ''}`;
   // One message has a screen of its own; several stopped ones are a list.
   const one = card.kind === 'broadcast_failed' || (card.kind === 'broadcast_paused' && card.count === 1);
   return one && card.broadcastId ? `/broadcasts/${card.broadcastId}` : CARD_TARGETS[card.kind];

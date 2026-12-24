@@ -48,7 +48,8 @@ export function phaseOf(batch: Pick<ImportBatch, 'status'>): Phase {
 }
 
 /** Polling is for the two phases whose whole claim is "right now": reading, and sending. */
-export function pollMsFor(phase: Phase): number | undefined {
+export function pollMsFor(phase: Phase, waiting = false): number | undefined {
+  if (waiting) return 15_000;                       // our approval may come while the screen is open
   if (phase === 'processing') return 2_000;
   if (phase === 'progress' || phase === 'halted') return 10_000;
   return undefined;
@@ -232,7 +233,8 @@ export async function commitReady(post: Post, batch: ImportBatch): Promise<Submi
     if (err instanceof ApiError) {
       if (err.status === 409 && err.code === 'review_changed') return { kind: 'review_changed', batch: batchOf(err) };
       const cause = heldCauseOf(err);
-      if (cause) return { kind: 'saved_held', batch, cause, detail: err.detail };
+      // Our approval: the server has kept the click, so the batch now waits.
+      if (cause) return { kind: 'saved_held', cause, detail: err.detail, batch: cause === 'trial' ? { ...batch, waitingForApprovalSince: new Date().toISOString() } : batch };
     }
     return { kind: 'failed', error: err, savedList: true,
       message: err instanceof ApiError && err.isOffline ? he.imports.submitFailedNetwork : describeImportError(err) };

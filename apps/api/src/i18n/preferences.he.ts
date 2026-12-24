@@ -144,3 +144,7 @@ export const footerLines = (address: string): string[] => [
   'רוצים לבחור אילו הודעות לקבל, בלי להסיר? שלחו מייל ריק לכתובת:',
   address,
 ];
+
+/** In the mail after a sign-up form, to somebody on the list: the topics they had left that a "כן" would bring back, by name. */
+export const comingBackLines = (names: readonly string[]): string[] =>
+  ['בעבר בחרתם לא לקבל את הנושאים האלה:', ...names.map((n) => `„${n}”`), 'אם תשיבו "כן", תחזרו לקבל אותם.'];

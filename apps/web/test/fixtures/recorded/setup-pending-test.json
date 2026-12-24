@@ -12,6 +12,7 @@
                 "latestName": null,
                 "activeSubscribers": 2,
                 "openBatchId": null,
+                "held": null,
                 "pendingTest": null,
                 "confirmedTo": null
             },
@@ -26,6 +27,7 @@
                 "latestName": null,
                 "activeSubscribers": null,
                 "openBatchId": null,
+                "held": null,
                 "pendingTest": null,
                 "confirmedTo": null
             },
@@ -40,6 +42,7 @@
                 "latestName": null,
                 "activeSubscribers": null,
                 "openBatchId": null,
+                "held": null,
                 "pendingTest": null,
                 "confirmedTo": null
             },
@@ -54,6 +57,7 @@
                 "latestName": null,
                 "activeSubscribers": null,
                 "openBatchId": null,
+                "held": null,
                 "pendingTest": {
                     "id": "d3abfff0-5b1e-4fcd-8258-d25411140de5",
                     "status": "sent",

@@ -7,7 +7,7 @@
  */
 import { installFetch, me, type Call, type Handler, type Reply } from './dom.tsx';
 
-export type Row = { id: string; /** The business. */ owner: string; subject: string; bodyText: string; design: unknown; unfinished: unknown; subjectB: string | null; contentVersion: number; locked: boolean; clientKey: string | null };
+export type Row = { id: string; /** The business. */ owner: string; subject: string; bodyText: string; design: unknown; unfinished: unknown; subjectB: string | null; contentVersion: number; locked: boolean; clientKey: string | null; ready?: { at: string; by: string } | null; returned?: { at: string; by: string; note: string | null } | null };
 export type Fate = 'ok' | 'lost' | 'dropped' | '500' | '502' | 'page' | 'refused';
 export type Write = { row: string; text: string; by: 'page' | 'elsewhere'; late?: true };
 type Person = typeof me;
@@ -35,7 +35,7 @@ export function draftServer(first: Partial<Row> = {}) {
   const row = make(first); put(row, 'page');
   const view = (r: Row) => ({
     id: r.id, status: 'draft', contentVersion: r.contentVersion, contentDigest: 'x', subject: r.subject, bodyText: r.bodyText, bodyHtml: null, design: r.design, unfinished: r.unfinished,
-    subjectB: r.subjectB, automationId: null, resumable: false, alreadyReceived: 0, remaining: 0, sendLockedAt: r.locked ? '2026-12-01T00:00:00Z' : null, fromTemplateId: null, aiAssisted: false,
+    subjectB: r.subjectB, automationId: null, resumable: false, alreadyReceived: 0, remaining: 0, sendLockedAt: r.locked ? '2026-12-01T00:00:00Z' : null, fromTemplateId: null, aiAssisted: false, ready: r.ready ?? null, returned: r.returned ?? null,
     audience: { kind: null, groupId: null, groupName: null, groupArchived: false, groupGone: false, choiceRequired: false, sendable: 7, excluded: { pending: 0 } },
   });
   const no = (status: number, error: string, more: object = {}): Reply => ({ status, json: { error, ...more } });
@@ -67,7 +67,7 @@ export function draftServer(first: Partial<Row> = {}) {
       if (baseVersion !== undefined && baseVersion !== r.contentVersion) return no(409, 'draft_changed', { contentVersion: r.contentVersion });
       const last = writes.filter((w) => w.row === id).at(-1)!;
       if (last.by === 'elsewhere' && !st.seen.has(last.text)) wrong.push(`"${last.text}" was written over without anybody having seen it`);
-      Object.assign(r, next); r.contentVersion += 1; put(r, 'page');
+      Object.assign(r, next); r.contentVersion += 1; r.ready = null; put(r, 'page');
     }
     return { json: view(r) };
   });
@@ -114,7 +114,7 @@ export function draftServer(first: Partial<Row> = {}) {
   // The routes object is read at every request, so a draft made later is found.
   const all: Record<string, Handler> = routes;
   const api = {
-    ...st, rows, row, writes, wrong, waiting, reads: 'ok' as 'ok' | 'offline',
+    ...st, routes: all, rows, row, writes, wrong, waiting, reads: 'ok' as 'ok' | 'offline',
     /** Where the password lands, when not in this page's business. */
     landsIn: null as Person | null, removed: false, unlockRefused: false, log: [] as Call[],
     signIn(who: Person) { token += 1; st.session = { who, csrf: `csrf-${token}` }; },

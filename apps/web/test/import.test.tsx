@@ -28,6 +28,7 @@ import {
 } from '../src/lib/importFlow.ts';
 import { ApiError, type ImportBatch, type ImportRow } from '../src/lib/api.ts';
 import * as he from '../src/i18n/he.ts';
+import { pace } from '../src/i18n/heFirstHour.ts';
 
 const render = (node: ReactElement): string => renderToStaticMarkup(<MemoryRouter>{node}</MemoryRouter>);
 const textOf = (html: string): string => html
@@ -516,7 +517,7 @@ describe('halted', () => {
     assert.ok(text.includes(he.imports.haltedObjectionTitle));
     assert.ok(text.includes(he.imports.toSubscribers));
     assert.ok(!text.includes(he.imports.nowWhat));
-    assert.ok(!text.includes(he.imports.startedSending));
+    assert.ok(!text.includes(pace.sending));
   });
 });
 

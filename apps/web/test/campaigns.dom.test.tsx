@@ -221,6 +221,15 @@ describe('acting on mailings', () => {
     assert.ok(text.startsWith(hc.list.plannedFor('').trim()), text);
   });
 
+  it('what was sent now is on its way, not scheduled; what is set for a date is scheduled', async () => {
+    installFetch({ '/api/campaigns': serve([
+      campaignFixture({ id: id(1), subject: 'עכשיו', status: 'scheduled', scheduledAt: new Date(Date.now() + 50_000).toISOString() }),
+      campaignFixture({ id: id(2), subject: 'מחר', status: 'scheduled', scheduledAt: new Date(Date.now() + 86_400_000).toISOString() })]) });
+    const ui = mount('/broadcasts?tab=outbox');
+    await ui.findByText('עכשיו');
+    assert.deepEqual([...ui.container.querySelectorAll('.campaign__status')].map((x) => x.textContent), ['יוצא עכשיו', 'מתוזמן']);
+  });
+
   it('cancel says what already went, and what never left can go on as a new draft', async () => {
     let sent = 0;
     const log = installFetch({

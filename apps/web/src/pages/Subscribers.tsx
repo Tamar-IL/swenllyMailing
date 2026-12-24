@@ -25,6 +25,7 @@ import { ConsentModeChip, ScreenHeader, StatusChip } from '../components/status.
 import { main as he } from '../i18n/index.ts';
 import { growth as hg } from '../i18n/index.ts';
 import { people as t } from '../i18n/index.ts';
+import { firstHour } from '../i18n/index.ts';
 import { daysUntil, formatDate, formatDateTime, plural } from '../lib/format.ts';
 import { api, type GroupView, type ImportBatch, type ImportConfig, type PeopleRow, type SubscriberPage, type SubscriberStatus } from '../lib/api.ts';
 import { downloadSelection, filterOf, filtersOn, listPath, peopleError, readColumns, readState, rememberColumns, writeState, type FieldList, type ListState } from '../lib/people.ts';
@@ -134,8 +135,10 @@ export function SubscribersScreen() {
     name: (row) => <UserText value={row.name} />,
     status: (row) => (
       <span className="cell-status">
-        <StatusChip status={row.status} />
-        {row.status === 'PENDING' && row.pendingExpiresAt ? (
+        <StatusChip status={row.status} notInvited={Boolean(row.inviteDueAt)} />
+        {row.status === 'PENDING' && row.inviteDueAt ? (
+          <span className="cell-ttl">{new Date(row.inviteDueAt) > new Date() ? firstHour.pace.due(formatDateTime(row.inviteDueAt)) : firstHour.pace.overdue}</span>
+        ) : row.status === 'PENDING' && row.pendingExpiresAt ? (
           <span className="cell-ttl" title={formatDateTime(row.pendingExpiresAt)}>{ttlSentence(row.pendingExpiresAt)}</span>
         ) : null}
       </span>

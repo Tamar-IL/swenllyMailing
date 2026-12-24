@@ -36,7 +36,7 @@ export async function measureForm(tx: Tx, tenantId: string, formId: string, at: 
             count(*) FILTER (WHERE s.state <> 'confirmed' AND x.reason = 'hard_bounce')::text AS bounced, count(*) FILTER (WHERE s.state <> 'confirmed' AND x.reason = 'complaint')::text AS complained
        FROM signup_form_submissions s JOIN signup_forms f ON f.tenant_id = s.tenant_id AND f.id = s.form_id
        LEFT JOIN suppressions x ON x.tenant_id = s.tenant_id AND x.email = s.email
-      WHERE s.tenant_id = $1 AND s.form_id = $2 AND NOT s.is_test AND s.mailed_at > greatest($3::timestamptz, f.health_since)`,
+      WHERE s.tenant_id = $1 AND s.form_id = $2 AND NOT s.is_test AND NOT s.already_member AND s.mailed_at > greatest($3::timestamptz, f.health_since)`,
     [tenantId, formId, new Date(at.getTime() - FORM_HEALTH.overDays * 86_400_000), new Date(at.getTime() - FORM_HEALTH.silentAfterMs)])).rows[0]!;
   return { mailed: +r.mailed, settled: +r.settled, confirmed: +r.confirmed, declined: +r.declined, bounced: +r.bounced, complained: +r.complained };
 }

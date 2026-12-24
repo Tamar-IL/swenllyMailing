@@ -71,7 +71,6 @@ export const nav = {
 export const ownerOnly = {
   title: 'This screen is for owners only',
   body: 'You’re signed in as an editor. To change something here, ask an owner.',
-  send: 'Only owners can send. The draft is saved, and they can open it and send it.',
   turnOn: 'Only an owner can turn on an automation. What you prepared is saved.',
 } as const;
 

@@ -18,10 +18,12 @@ import { fieldIdsOf, FORM_LIMITS, groupsOf, missingForPublish, parseContent, par
 export const MAX_FORMS = 50;
 export type FormStatus = 'draft' | 'active' | 'paused' | 'archived';
 export type FormCounts = {
-  /** Every request, tests aside. The rest add up to it. */
+  /** Every request, tests and people who were on the list already aside. The rest add up to it. */
   requests: number; confirmed: number; waiting: number; declined: number; expired: number;
   /** Not mailed: blocked, dead or already asked too often. One number, so it says nothing about anybody. */
   notSent: number;
+  /** Requests by people who were on the list already. Not among `requests`: the form did not bring them. */
+  existing: number;
 };
 export type FormSummary = {
   id: string; name: string; status: FormStatus; token: string; version: number | null; unpublishedChanges: boolean;
@@ -36,16 +38,16 @@ export type FormView = FormSummary & { content: FormContent; rev: number; missin
 type Row = {
   id: string; name: string; status: FormStatus; token: string; version: number | null; draft: FormContent; draft_rev: number; published_rev: number | null;
   created_at: Date; updated_at: Date; paused_reason: PauseReason | null; content: FormContent | null; last_at: Date | null;
-  requests: string; confirmed: string; waiting: string; declined: string; expired: string; dropped: string;
+  requests: string; confirmed: string; waiting: string; declined: string; expired: string; dropped: string; existing: string;
 };
 
 async function rows(tx: Tx, tenantId: string, id: string | null): Promise<Row[]> {
   return (await tx.query<Row>(
     `SELECT f.id, f.name::text AS name, f.status::text AS status, f.token, f.version, f.draft, f.draft_rev, f.published_rev, f.created_at, f.updated_at, f.paused_reason, v.content,
-            max(s.submitted_at) AS last_at, count(s.id)::text AS requests,
-            count(*) FILTER (WHERE s.state = 'confirmed')::text AS confirmed, count(*) FILTER (WHERE s.state IN ('received', 'mailed'))::text AS waiting,
-            count(*) FILTER (WHERE s.state = 'declined')::text AS declined, count(*) FILTER (WHERE s.state = 'expired')::text AS expired,
-            count(*) FILTER (WHERE s.state = 'dropped')::text AS dropped
+            max(s.submitted_at) AS last_at, count(s.id) FILTER (WHERE NOT s.already_member)::text AS requests, count(*) FILTER (WHERE s.already_member)::text AS existing,
+            count(*) FILTER (WHERE NOT s.already_member AND s.state = 'confirmed')::text AS confirmed, count(*) FILTER (WHERE NOT s.already_member AND s.state IN ('received', 'mailed'))::text AS waiting,
+            count(*) FILTER (WHERE NOT s.already_member AND s.state = 'declined')::text AS declined, count(*) FILTER (WHERE NOT s.already_member AND s.state = 'expired')::text AS expired,
+            count(*) FILTER (WHERE NOT s.already_member AND s.state = 'dropped')::text AS dropped
        FROM signup_forms f
        LEFT JOIN signup_form_versions v ON v.tenant_id = f.tenant_id AND v.form_id = f.id AND v.version = f.version
        LEFT JOIN signup_form_submissions s ON s.tenant_id = f.tenant_id AND s.form_id = f.id AND NOT s.is_test
@@ -68,7 +70,7 @@ const attentionOf = (c: FormContent | null, u: Usable): FormSummary['attention']
 const toSummary = (r: Row, u: Usable): FormSummary => ({
   id: r.id, name: r.name, status: r.status, token: r.token, version: r.version, unpublishedChanges: r.version !== null && r.published_rev !== r.draft_rev,
   createdAt: r.created_at.toISOString(), updatedAt: r.updated_at.toISOString(), lastRequestAt: r.last_at?.toISOString() ?? null,
-  counts: { requests: Number(r.requests), confirmed: Number(r.confirmed), waiting: Number(r.waiting), declined: Number(r.declined), expired: Number(r.expired), notSent: Number(r.dropped) },
+  counts: { requests: Number(r.requests), confirmed: Number(r.confirmed), waiting: Number(r.waiting), declined: Number(r.declined), expired: Number(r.expired), notSent: Number(r.dropped), existing: Number(r.existing) },
   attention: attentionOf(r.content, u), pausedReason: r.paused_reason,
 });
 
@@ -206,14 +208,14 @@ export async function deleteForm(tx: Tx, w: Who, id: string): Promise<boolean> {
 export type SignupRow = { id: string; state: 'waiting' | 'confirmed' | 'declined'; email: string; name: string | null; subscriberId: string | null; submittedAt: string; decidedAt: string | null; waitingGroups: number };
 export const SIGNUPS_PAGE = 50;
 
-/** People, newest first. A request that was dropped or ran out has no address any more and is only counted. */
+/** People the form brought, newest first (not those who were on the list already). A request that was dropped or ran out has no address any more and is only counted. */
 export async function listSignups(tx: Tx, tenantId: string, formId: string, opts: { state: string | null; after: string | null }): Promise<{ rows: SignupRow[]; next: string | null }> {
   const states = opts.state === 'waiting' ? ['received', 'mailed'] : opts.state === 'confirmed' || opts.state === 'declined' ? [opts.state] : ['received', 'mailed', 'confirmed', 'declined'];
   const m = opts.after ? /^(\d+)_([0-9a-f-]{36})$/.exec(opts.after) : null;
   const r = await tx.query<{ id: string; state: string; email: string; name: string | null; subscriber_id: string | null; submitted_at: Date; decided_at: Date | null; waiting: number }>(
     `SELECT s.id, s.state::text AS state, coalesce(p.email, s.email)::text AS email, coalesce(p.display_name, s.display_name) AS name, s.subscriber_id, s.submitted_at, s.decided_at, cardinality(s.waiting_groups) AS waiting
        FROM signup_form_submissions s LEFT JOIN subscribers p ON p.tenant_id = s.tenant_id AND p.id = s.subscriber_id
-      WHERE s.tenant_id = $1 AND s.form_id = $2 AND NOT s.is_test AND s.state::text = ANY($3::text[]) AND (s.email IS NOT NULL OR p.id IS NOT NULL)
+      WHERE s.tenant_id = $1 AND s.form_id = $2 AND NOT s.is_test AND NOT s.already_member AND s.state::text = ANY($3::text[]) AND (s.email IS NOT NULL OR p.id IS NOT NULL)
         AND ($4::timestamptz IS NULL OR (s.submitted_at, s.id) < ($4::timestamptz, $5::uuid))
       ORDER BY s.submitted_at DESC, s.id DESC LIMIT $6`,
     [tenantId, formId, states, m ? new Date(Number(m[1])) : null, m ? m[2] : null, SIGNUPS_PAGE + 1]);

@@ -74,6 +74,7 @@ export const ENGLISH_TEMPLATES: Record<DashboardTemplateId, (p: P) => RenderedMa
   team_invite_code: (p) => {
     const business = said(p.tenantName, 40) || 'a business';
     return codeMail(`Invitation to the team of ${business} on Swenlly`, `You are invited to join the team of ${business} on Swenlly. ${ROLE[p.role ?? 'member']} Your code:`, p.code, [
+      ...(p.site ? ['The site address, to type in a browser:', p.site, ''] : []),
       'On the sign-in screen choose "I got an invitation", and type this address and the code.',
       ...(p.until ? [`The code works once, until ${formatIsraeliDateTime(p.until).date} at ${formatIsraeliDateTime(p.until).time} (Israel time).`] : []), '',
       'Don’t know this business? You can ignore this. Without the code nothing happens.',
@@ -115,6 +116,25 @@ export const ENGLISH_TEMPLATES: Record<DashboardTemplateId, (p: P) => RenderedMa
   import_done_notice: (p) => mail('Your contact import has finished', ['The import you started has finished.',
     `${count(p.count ?? 0, 'contact', 'contacts')} will get an email asking them to confirm.`,
     'The emails go out gradually. Campaigns reach only those who confirmed.', '', 'You can follow it under "Subscribers", in "Import".', '', STOP]),
+  account_approved_notice: (p) => {
+    const n = p.peopleCount ?? 0;
+    const again = p.count ?? 0;
+    return mail(again > 0 ? 'Your account is approved, and your list is waiting for you' : n > 0 ? 'Your account is approved, and the invitations are going out' : 'Your account is approved', [
+      p.reason === 'plan' ? 'Your plan is active. You can invite and send.' : 'We checked your account and approved it. You can now invite and send.',
+      ...(n > 0 ? ['', `The import you approved started by itself: ${count(n, 'person', 'people')} will get an invitation email.`, 'You do not need to do anything. Campaigns go only to people who confirm.'] : []),
+      ...(again > 0 ? ['', 'The list you saved changed while it waited, so we sent nothing from it. Open "Subscribers", check the list and approve it again.'] : []),
+      ...(n === 0 && again === 0 ? ['', 'Sign in to the dashboard to go on.'] : [])]);
+  },
+  draft_ready_notice: (p) => mail('A campaign is ready and waiting for your approval', [
+    `${said(p.who, 40) || 'An editor in your team'} prepared a campaign and marked it as ready.`, `The subject: ${said(p.broadcastSubject, 60)}`, '',
+    'Sign in to the dashboard, go to "Campaigns" and open the draft. There you can check and send it, or give it back with a note.', '',
+    'Nothing is sent without your approval.']),
+  draft_returned_notice: (p) => {
+    const note = said(p.note, 500);
+    return mail('A campaign you prepared came back to you', [
+      `${said(p.who, 40) || 'The owner'} checked the campaign and gave it back to you.`, `The subject: ${said(p.broadcastSubject, 60)}`, '',
+      ...(note === '' ? [] : ['The note:', note, '']), 'Fix the draft under "Campaigns", then mark it as ready again.']);
+  },
   trouble_notice: (p) => {
     const n = (p.count ?? 0).toLocaleString('en-US');
     if (p.reason === 'stopped_bounces' || p.reason === 'stopped_complaints') {

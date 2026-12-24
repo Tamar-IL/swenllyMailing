@@ -32,12 +32,14 @@
 .assistant-pill svg{ inline-size:20px; block-size:20px; color:var(--c-accent-text); }
 .assistant-pill:hover{ background:var(--bg-sunken); }
 .assistant-pill[aria-expanded="true"]{ border-color:var(--c-accent-text); box-shadow:var(--shadow-pop), inset 0 0 0 1px var(--c-accent-text); }
-/* Phones: the mark alone, the name kept for a screen reader. In the header it is one more header button. */
+/* In the header it is one more header button, and covers nothing. */
+.assistant-pill--header{ position:relative; inset:auto; z-index:auto; order:-1; block-size:44px; flex:none; box-shadow:none; }
+/* Phones: the mark alone, the name kept for a screen reader. */
 @media (max-width:767px){
   .assistant-pill{ padding-inline:0; inline-size:var(--assistant-pill-h); justify-content:center; border-radius:50%; }
   .assistant-pill__label{ position:absolute; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
   .assistant-pill__badge{ position:absolute; inset-block-start:-4px; inset-inline-end:-4px; font-size:11px; }
-  .assistant-pill--header{ position:relative; inset:auto; order:-1; inline-size:44px; block-size:44px; flex:none; box-shadow:none; }
+  .assistant-pill--header{ inline-size:44px; }
 }
 .assistant-pill__badge{
   display:inline-flex; align-items:center; block-size:20px; padding-inline:6px; margin-inline-start:var(--sp-1);
@@ -49,7 +51,7 @@
 .assistant-panel{
   position:fixed; z-index:var(--z-assistant-panel);
   inset-inline-end:var(--assistant-inset);
-  inset-block-end:calc(var(--assistant-inset) + var(--assistant-offset-block) + var(--assistant-pill-h) + var(--sp-2));
+  inset-block-end:calc(var(--assistant-inset) + var(--assistant-offset-block));
   inline-size:var(--assistant-panel-w); max-inline-size:calc(100vw - 2 * var(--assistant-inset));
   block-size:min(640px, calc(100dvh - 96px - var(--assistant-offset-block)));
   display:flex; flex-direction:column;
@@ -161,6 +163,8 @@
 
 /* ---------- composer ---------- */
 .assistant-footer{ flex:none; padding:var(--sp-3) var(--sp-4) calc(var(--sp-3) + env(safe-area-inset-bottom)); }
+.assistant-disclosure{ font-size:var(--fs-200); line-height:var(--lh-body); color:var(--text-secondary); max-block-size:30vh; overflow:auto; }
+.assistant-disclosure p{ margin:0 0 var(--sp-2); }
 .assistant-input{ display:flex; align-items:flex-end; gap:var(--sp-2); }
 .assistant-input textarea{
   flex:1; min-inline-size:0; min-block-size:44px; max-block-size:calc(5 * 1.65em + 2 * var(--sp-2) + 2px);

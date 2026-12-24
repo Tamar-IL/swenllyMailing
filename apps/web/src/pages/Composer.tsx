@@ -54,6 +54,7 @@ import { ComposerGuide } from '../components/campaigns/ComposerGuide.tsx';
 import { stepAnchor, type StepsView } from '../components/campaigns/Steps.tsx';
 import { SendModal } from '../components/sendModal.tsx';
 import { SaveAsTemplateDialog } from '../components/saveAsTemplate.tsx';
+import { HandoverStrip, ReadyButton } from '../components/campaigns/Handover.tsx';
 import { TestSendButton } from '../components/testSend.tsx';
 import { MailPreview } from '../components/evidence.tsx';
 import { DesignEditor } from '../components/designer/DesignEditor.tsx';
@@ -77,15 +78,14 @@ import { dropUnsaved, keepUnsaved, listUnsaved, newClientKey, newPageId, SIGNED_
 import {
   addBlock, designText, emptyDesign, fieldKey, fieldsWithoutFallback, hasOwnWords, incompleteBlocks, insertAt, isNameToken, isContentBlock, joinDesign, newBlock, onlyConditional, splitDesign,
 } from '../lib/design.ts';
-import { LintBar, findingToLintItem, type LintItem } from '../components/narration.tsx';
-import { account as accountWords_ } from '../i18n/index.ts';
-const { ownerOnly } = accountWords_;
+import { LintBar, SENDER_DETAILS, findingToLintItem, type LintItem } from '../components/narration.tsx';
+import { firstHour } from '../i18n/index.ts';
 import { main as he } from '../i18n/index.ts';
-import { formatBytes, formatDateTime, formatNumber } from '../lib/format.ts';
+import { LEAVING_SECONDS, formatBytes, formatDateTime, formatNumber, secondsUntil } from '../lib/format.ts';
 import {
   api, ApiError,
   type AudienceChoice, type BroadcastReview, type DraftBroadcast, type EmailDesign, type FileDetail, type GalleryItem,
-  type GroupView, type HomeData, type LintOutcome, type ScheduleOutcome, type SettingsView, type TemplateView,
+  type GroupView, type Handover, type HomeData, type LintOutcome, type ScheduleOutcome, type SettingsView, type TemplateView,
 } from '../lib/api.ts';
 import {
   assistantEnabled, audienceComplete, codeOf, pauseView, stripSubjectLabel, type PauseView,
@@ -133,7 +133,7 @@ export function localLint(input: {
   if (input.senderIdentityLine.trim() === '') {
     items.push({
       id: 'L-10', severity: 'block',
-      ...he.composer.localLint.identity,
+      ...he.composer.localLint.identity, to: SENDER_DETAILS,
     });
   }
 
@@ -277,6 +277,11 @@ function Composer({ who }: { who: string }) {
 
   const [broadcastId, setBroadcastId] = useState<string | null>(null);
   const [aiAssisted, setAiAssisted] = useState(false);
+  /** Between an editor and an owner; true of the version it was read for, because any change ends it. */
+  const [handed, setHanded] = useState<Handover & { version: number | null }>({ ready: null, returned: null, version: null });
+  const openedReview = useRef(false);
+  const straightRef = useRef(false);
+  useEffect(() => { if (straightRef.current && !openedReview.current) { openedReview.current = true; setSendOpen(true); } });
   const idRef = useRef<string | null>(null);
   const [pause, setPause] = useState<PauseView | null>(null);
   const reopenedPaused = pause !== null;
@@ -604,6 +609,7 @@ function Composer({ who }: { who: string }) {
       setPause(review.status === 'paused' ? pauseView(review) : null);
       setLockedAt(review.sendLockedAt);
       setAiAssisted(review.aiAssisted === true);
+      setHanded({ ready: review.ready ?? null, returned: review.returned ?? null, version: review.contentVersion ?? null });
       setStoredName(review.internalName ?? '');
       idRef.current = review.id;
       setBroadcastId(review.id);
@@ -894,7 +900,8 @@ function Composer({ who }: { who: string }) {
     ...(conditional ? { conditional } : {}),
   });
 
-  const lintItems: LintItem[] = serverLint ? serverLint.findings.map(findingToLintItem) : localItems;
+  // An editor cannot open the settings, so they get the words without the link.
+  const lintItems: LintItem[] = (serverLint ? serverLint.findings.map(findingToLintItem) : localItems).map(({ to, ...i }) => (to && owner ? { ...i, to } : i));
 
   const footer = useMemo(() => {
     const core = (settings.data?.unsubscribeCore ?? '')
@@ -936,6 +943,18 @@ function Composer({ who }: { who: string }) {
     && !gone && saveState !== 'saving' && !lintBusy && !editPending && audienceOk && resumable
     && !incomplete && !emptyMessage && saveState !== 'error';
 
+  const handover: Handover = { ready: handed.version === versionRef.current && lastSavedRef.current === currentKey() ? handed.ready : null, returned: handed.returned };
+  const onHandover = (next: Handover) => setHanded({ ...next, version: versionRef.current });
+  // From the bell: the owner lands in the review itself, once the check says it can be sent.
+  const straight = owner && canSend && handover.ready !== null && searchParams.get('review') === '1';
+  straightRef.current = straight;
+  const readyReason = broadcastId === null ? (incomplete ? heD.issues.incompleteOne : he.composer.emptyDisabledReason)
+    : incomplete ? heD.issues.incompleteOne : emptyMessage ? heD.issues.emptyMessage
+    : subject.trim() === '' || (mode === 'text' && body.trim() === '') ? firstHour.handover.errors.draft_unfinished
+    : saveState === 'saving' || editPending ? he.composer.draftSaving
+    : gone || trouble !== null || saveState === 'error' ? he.composer.draftSaveFailed : locked ? he.composerFt2.locked
+    : lintBusy || serverLint === null ? he.composer.lintChecking : null;
+
   const disabledReason = broadcastId === null
     ? incomplete ? heD.issues.incompleteOne : he.composer.emptyDisabledReason
     : incomplete ? heD.issues.incompleteOne
@@ -951,7 +970,7 @@ function Composer({ who }: { who: string }) {
               : he.composer.lintNotRunYet;
 
   const onScheduled = (outcome: Extract<ScheduleOutcome, { ok: true }>) => {
-    toast(he.composer.scheduled);
+    toast(secondsUntil(outcome.sendAt) <= LEAVING_SECONDS ? he.composer.leaving : he.composer.scheduled);
     navigate(`/broadcasts/${idRef.current}`, { state: { sendAt: outcome.sendAt } });
   };
 
@@ -1124,6 +1143,7 @@ function Composer({ who }: { who: string }) {
         </InfoStrip>
       ) : null}
       {troubleStrip}
+      {broadcastId !== null && !isStep && !gone ? <HandoverStrip id={broadcastId} handover={handover} owner={owner} onReview={canSend ? () => setSendOpen(true) : null} onChange={onHandover} /> : null}
       {offer ? (
         <InfoStrip tone="info">
           <p role="status">{(broadcastId === null ? hw.restore.foundNew : hw.restore.found)(formatDateTime(offer.value.at))}{offer.value.subject.trim() === '' ? null : <> <UserText value={hw.restore.subject(offer.value.subject)} /></>}</p>
@@ -1266,10 +1286,16 @@ function Composer({ who }: { who: string }) {
           )}
         </div>
         <LintBar note={broadcastId === null && !hasContent ? hw.check.waiting : serverLint === null || lintBusy || editPending ? hw.check.running : null} items={hasContent || broadcastId !== null ? lintItems : []} acknowledged={acknowledged} onAcknowledge={setAcknowledged} />
-        {isStep ? <Link to={`/automations/${automationId}`} onClick={leaveStep} className="btn btn--primary btn--md composer__done">{heD.step.back}</Link> : canSend && owner ? (
+        {isStep ? <Link to={`/automations/${automationId}`} onClick={leaveStep} className="btn btn--primary btn--md composer__done">{heD.step.back}</Link> : !owner ? (
+          <div className="composer__handover">
+            {handover.ready ? <span className="chip-neutral chip-neutral--warn">{firstHour.handover.chip}</span>
+              : <ReadyButton id={broadcastId} version={versionRef.current} reason={readyReason} onChange={onHandover} />}
+            <p className="footnote">{firstHour.handover.help}</p>
+          </div>
+        ) : canSend ? (
           <Button variant="primary" onClick={() => setSendOpen(true)}>{he.composer.send}</Button>
         ) : (
-          <Button variant="primary" disabled disabledReason={owner ? disabledReason : ownerOnly.send}>{he.composer.send}</Button>
+          <Button variant="primary" disabled disabledReason={disabledReason}>{he.composer.send}</Button>
         )}
       </div>
 

@@ -50,8 +50,8 @@ const toView = (r: Raw): TestSendView => ({
 
 const COLUMNS = `id, source_kind::text AS source_kind, requested_at, sent_at, failed_at, failure_code, confirmed_at, sent_to::text AS sent_to`;
 
-export async function getTestSend(tx: Tx, tenantId: string, id: string, at: Date): Promise<TestSendView | null> {
-  const r = await tx.query<Raw>(`SELECT ${COLUMNS} FROM test_sends WHERE tenant_id = $1 AND id = $2`, [tenantId, id]);
+export async function getTestSend(tx: Tx, tenantId: string, id: string, at: Date, askedBy: string | null = null): Promise<TestSendView | null> {
+  const r = await tx.query<Raw>(`SELECT ${COLUMNS} FROM test_sends WHERE tenant_id = $1 AND id = $2 AND ($3::uuid IS NULL OR requested_by_user_id = $3)`, [tenantId, id, askedBy]);
   const row = r.rows[0];
   if (!row) return null;
   // P2-4c: a job the lease reaper retired to `dead` never ran its last attempt, so nothing settled the row.

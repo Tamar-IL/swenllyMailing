@@ -63,7 +63,7 @@ async function inviteSkipReason(deps: { db: Db; clock: Clock }, imp: ImportSendD
 /** The status that makes a waiting mail wrong to send now, or `null`. */
 async function staleReason(tx: Tx, tenantId: string, payload: SendMailPayload): Promise<string | null> {
   const wanted = payload.templateId === 'subscribe_confirmation' || payload.templateId === 'confirm_clarification' ? 'PENDING'
-    : payload.templateId === 'welcome' || payload.templateId.startsWith('preference_') ? 'ACTIVE' : null;
+    : payload.templateId === 'welcome' || payload.templateId === 'form_already_member' || payload.templateId.startsWith('preference_') ? 'ACTIVE' : null;
   if (wanted === null) return null;
   const r = await tx.query<{ status: string }>(
     `SELECT status::text AS status FROM subscribers WHERE tenant_id = $1 AND email = $2::citext`, [tenantId, payload.to]);
@@ -71,14 +71,14 @@ async function staleReason(tx: Tx, tenantId: string, payload: SendMailPayload): 
   return status === undefined || status === wanted ? null : status;
 }
 
-/** AC-S5's clock starts when the confirmation leaves (or is still waiting on us), never earlier. Only ever extends. */
-async function keepPending(deps: { db: Db; clock: Clock; pendingTtlDays?: number }, tenantId: string, payload: SendMailPayload): Promise<void> {
+/** AC-S5's clock starts when the confirmation leaves (or is still waiting on us), never earlier. Only ever extends. `sent`: the person has now been asked. */
+async function keepPending(deps: { db: Db; clock: Clock; pendingTtlDays?: number }, tenantId: string, payload: SendMailPayload, sent = false): Promise<void> {
   if (payload.templateId !== 'subscribe_confirmation' && payload.templateId !== 'import_invite') return;
   const days = payload.params.pendingTtlDays ?? deps.pendingTtlDays ?? 7;
   await deps.db.withTenant(tenantId, (tx) => tx.query(
-    `UPDATE subscribers SET pending_expires_at = GREATEST(pending_expires_at, $3)
+    `UPDATE subscribers SET pending_expires_at = GREATEST(pending_expires_at, $3), invite_due_at = CASE WHEN $4 THEN NULL ELSE invite_due_at END
       WHERE tenant_id = $1 AND email = $2::citext AND status = 'PENDING'`,
-    [tenantId, payload.to, new Date(deps.clock.epochMs() + days * 86_400_000)]));
+    [tenantId, payload.to, new Date(deps.clock.epochMs() + days * 86_400_000), sent]));
 }
 
 export function sendMailHandler(deps: {
@@ -163,7 +163,7 @@ export function sendMailHandler(deps: {
 
     try {
       const { providerMessageId } = await deps.outboundMail.send(message);
-      await keepPending(deps, tenant.id, payload);
+      await keepPending(deps, tenant.id, payload, true);
       await deps.db.withSystem(async (tx) => {
         // Phase 4: system mail lands in the SEND LOG too, and not for symmetry. A hard bounce or
         // a complaint on a confirmation mail arrives at the delivery webhook carrying nothing but

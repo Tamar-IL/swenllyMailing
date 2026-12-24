@@ -55,6 +55,13 @@ export type FooterInput = {
 export const unsubscribeAddressFor = (input: FooterInput): string =>
   inboundAddress(input.tenantSlug, input.platformMailDomain, { kind: 'unsub', token: input.unsubscribeToken });
 
+/** Who it is from. An owner whose own line opens with the business name is not made to say it twice. */
+const senderLine = (name: string, contact: string): string => {
+  const line = contact.trim();
+  const said = line.startsWith(name.trim()) && /^($|[\s,.;:|·–—-])/.test(line.slice(name.trim().length));
+  return said ? `${RLM}${line}` : `${name} · ${RLM}${contact}`;
+};
+
 /**
  * UX §4.8, verbatim. The copy is a legal artefact as much as a design one (AC-B6: identification
  * of the sender + opt-out instructions), so it is implemented as written and not paraphrased.
@@ -70,7 +77,7 @@ export function renderFooter(input: FooterInput): string {
   const lines = [
     '',
     '--',
-    `${input.ownerName} · ${RLM}${input.ownerContact}`,
+    senderLine(input.ownerName, input.ownerContact),
     reason,
     '',
     'להסרה מהרשימה, שלחו מייל ריק לכתובת:',

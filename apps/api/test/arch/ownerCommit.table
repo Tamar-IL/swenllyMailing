@@ -44,9 +44,12 @@ POST /api/broadcasts/:id/acknowledge-warnings
 POST /api/broadcasts/:id/cancel
 POST /api/broadcasts/:id/duplicate
 POST /api/broadcasts/:id/lint
+POST /api/broadcasts/:id/ready
 POST /api/broadcasts/:id/resend-missed
+POST /api/broadcasts/:id/return
 POST /api/broadcasts/:id/schedule
 POST /api/broadcasts/:id/send-lock
+POST /api/broadcasts/:id/test-to-me
 POST /api/businesses/join
 POST /api/businesses/switch
 POST /api/campaign-folders

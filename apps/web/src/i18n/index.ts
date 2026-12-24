@@ -18,6 +18,7 @@ import * as heApiDocs from './heApiDocs.ts';
 import * as heAssistant from './heAssistant.ts';
 import * as heCampaigns from './heCampaigns.ts';
 import * as heDesigner from './heDesigner.ts';
+import * as heFirstHour from './heFirstHour.ts';
 import * as heFlows from './heFlows.ts';
 import * as heForms from './heForms.ts';
 import * as heGrowth from './heGrowth.ts';
@@ -35,14 +36,14 @@ import { applyLang, type Lang } from './lang.ts';
 export const hebrew = {
   main: heMain, account: heAccount, assistantWords: heAssistant, campaigns: heCampaigns, designer: heDesigner,
   flows: heFlows, growth: heGrowth, help: heHelp, people: hePeople, pictures: hePictures, setupWords: heSetup,
-  apiDocs: heApiDocs, forms: heForms, integrations: heIntegrations, reports: heReports, sending: heSending, writing: heWriting, preferences: hePreferences,
+  apiDocs: heApiDocs, forms: heForms, integrations: heIntegrations, reports: heReports, sending: heSending, writing: heWriting, preferences: hePreferences, firstHour: heFirstHour,
 };
 export type Dictionaries = typeof hebrew;
 
-export let { main, account, assistantWords, campaigns, designer, flows, growth, help, people, pictures, setupWords, apiDocs, forms, integrations, reports, sending, writing, preferences } = hebrew;
+export let { main, account, assistantWords, campaigns, designer, flows, growth, help, people, pictures, setupWords, apiDocs, forms, integrations, reports, sending, writing, preferences, firstHour } = hebrew;
 
 export async function loadWords(lang: Lang): Promise<void> {
   applyLang(lang);
   const chosen = lang === 'en' ? { ...hebrew, ...(await import('./english.ts')).english as unknown as Dictionaries } : hebrew;
-  ({ main, account, assistantWords, campaigns, designer, flows, growth, help, people, pictures, setupWords, apiDocs, forms, integrations, reports, sending, writing, preferences } = chosen);
+  ({ main, account, assistantWords, campaigns, designer, flows, growth, help, people, pictures, setupWords, apiDocs, forms, integrations, reports, sending, writing, preferences, firstHour } = chosen);
 }

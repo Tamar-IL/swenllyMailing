@@ -4,6 +4,7 @@
  * or a consent record gets.
  */
 import * as he from './he.ts';
+import { approval } from './enFirstHour.ts';
 
 export { interpolate } from './interpolate.ts';
 
@@ -67,7 +68,7 @@ export const home = {
   checklistDone: 'All set. Everything is running.',
   tiles: {
     active: { label: 'Active subscribers', meaning: 'Receive your campaigns' },
-    pending: { label: 'Unconfirmed', meaning: 'Asked to join and haven’t confirmed yet. They get no campaigns.' },
+    pending: { label: 'Unconfirmed', meaning: 'Haven’t replied “כן” (yes) yet. They get no campaigns.' },
     broadcasts: { label: 'Campaigns sent', meaning: 'In the last 30 days' },
     files: { label: 'Files sent', meaning: 'Requested by email, in the last 30 days' },
   },
@@ -220,7 +221,7 @@ export const broadcasts = {
   newBroadcast: 'New campaign',
   writeFirst: 'Write your first campaign',
   columns: { subject: 'Subject', sentAt: 'Sent', recipients: 'Recipients', delivered: 'Delivered', bounced: 'Bounced', complained: 'Spam complaints', status: 'Status' },
-  statuses: { draft: 'Draft', scheduled: 'Scheduled', sending: 'Sending', paused: 'Paused', sent: 'Sent', cancelled: 'Cancelled', failed: 'Failed' },
+  statuses: { draft: 'Draft', scheduled: 'Scheduled', sending: 'Sending', paused: 'Paused', sent: 'Sent', cancelled: 'Cancelled', failed: 'Failed', leaving: 'Sending now' },
   sendingProgress: '{sent} of {total} sent.',
   sendingEta: 'Sending is under way and will finish around {when}.',
   sendingNoEta: 'Sending continues in the background. We’ll update this page when it’s done.',
@@ -301,13 +302,14 @@ export const composer = {
   insertFilePick: 'Add',
   insertFileClose: 'Close',
   scheduled: 'The campaign is scheduled.',
+  leaving: 'The campaign is on its way. You can still stop it in the next minute.',
   scheduleFailed: 'We couldn’t schedule the campaign. Try again.',
   scheduleRefusal: {
     lint_blocking: 'Can’t send: the filter check found a blocker. Fix it and try again.',
     warnings_not_acknowledged: 'Accept the warnings below before sending.',
     labelling_incomplete: 'Details required by law are missing (advertising label, sender identity or unsubscribe instructions). Fill them in under Settings and try again.',
     billing_inactive: 'Sending is paused until payment for your plan is sorted out. You can send as soon as you’ve paid.',
-    trial_review_pending: 'Your first campaign in the trial is waiting for approval by the Swenlly team. We’ll email you.',
+    trial_review_pending: approval.broadcast,
     subscriber_limit_exceeded: 'Your list is over your plan’s subscriber limit. Upgrade your plan to keep sending.',
     send_quota_exceeded: 'Your plan doesn’t have enough sends left this month for this campaign. Upgrade, or wait for the monthly renewal.',
   },
@@ -335,7 +337,7 @@ export const lintWords = (f: { rule: string; detail?: Record<string, unknown> })
     case 'L-09': return own(lint.label.what);
     case 'L-10': return list('missing').includes('optout_instructions')
       ? own('The unsubscribe instructions are missing from the footer.', 'A campaign can’t be sent without a way to unsubscribe.', 'Fill them in under Settings.')
-      : own('The sender details are missing from the footer.', 'By law the reader must know who sent the email and how to get in touch.', 'Fill in “Sender details” under Settings.');
+      : own('The sender details are missing from the footer.', 'By law the reader must know who sent the email and how to get in touch.', 'Fill in the sender details under Settings, “Business details”.');
     case 'L-11': return own('The email contains a tracking element.', 'It won’t work for your readers and only hurts delivery.', 'Remove it.');
     case 'L-12': return own('The email contains a broken file block.', 'It would reach readers as raw text, with no link and no button.', 'Remove it and add the file again with “Add file”.');
     case 'L-13': {
@@ -903,7 +905,7 @@ export const imports = {
     'The invitation is sent only once to each address.',
     'The declaration is kept with the file and the date, and can be shown if needed.',
   ],
-  inviteGrace: 'Invitations start going out about {n} minutes after you approve, a few at a time. Until then you can stop them.',
+  inviteGrace: 'Invitations start going out about {n} minutes after you approve. Until then you can stop them.',
   showInvite: 'Show the invitation that will be sent (in Hebrew)',
   hideInvite: 'Hide the invitation',
   invite: he.imports.invite,
@@ -920,7 +922,6 @@ export const imports = {
   overCapacity: 'Your plan allows up to {cap} subscribers. The file has {n}. You can move to a larger plan.',
   overCapacityNoNumbers: 'The list is larger than your plan allows. No email was sent.',
   plansLink: 'See plans',
-  trialPending: 'The list is saved. Invitations go out after approval. Until then none of them gets an email.',
   billingInactive: 'Invitations can’t go out right now because of your account’s status. The list is saved and no email was sent.',
   reviewChanged: 'The list changed since you reviewed it. No subscriber was added and no email was sent.',
   recheck: 'Review again',
@@ -933,12 +934,11 @@ export const imports = {
   commitNow: 'Import {n} subscribers',
   progressTitle: 'Import done',
   heldTitle: 'List saved',
-  heldBody: '{n} addresses are ready · {m} weren’t added. Invitations go out after approval. Until then none of them gets an email. The status is shown here and on Home.',
+  heldBody: '{n} addresses are ready · {m} weren’t added. Until the invitations go out none of them gets an email.',
   committingLine: 'Adding the addresses as unconfirmed…',
   addedLine: { one: '1 address added as unconfirmed.', two: '2 addresses added as unconfirmed.', many: '{n} addresses added as unconfirmed.' },
   notAddedLine: { one: '1 address wasn’t added.', two: '2 addresses weren’t added.', many: '{n} addresses weren’t added.' },
   showNotAdded: 'Show',
-  startedSending: 'We’ve started sending invitations. They go out gradually so they aren’t marked as spam. The first wave is up to 100; if all is well, we continue.',
   sentOf: 'Invitations sent',
   sentOfValue: '{a} of {b}',
   confirmedLabel: 'Confirmed (replied “כן”)',
@@ -948,7 +948,7 @@ export const imports = {
   eta: 'Sending should finish: {when}',
   progressBar: 'Invitation sending progress',
   nowWhat: 'What happens now:',
-  nowWhatBody: 'Everyone who replies “כן” (yes) joins the list, and you’ll see it in the activity on Home. Anyone who hasn’t replied within {ttl} days is removed from the unconfirmed and gets nothing. Anyone who replies “לא ביקשתי” (I didn’t ask) is never contacted again.',
+  nowWhatBody: 'Everyone who replies “כן” (yes) joins the list, and you’ll see it in the activity on Home. Anyone who hasn’t replied within {ttl} days of the invitation is removed from the unconfirmed and gets nothing. Anyone who replies “לא ביקשתי” (I didn’t ask) is never contacted again.',
   canClose: 'You can close this screen. Everything carries on without you.',
   toSubscribers: 'Go to subscribers',
   toCompose: 'Write a campaign',
@@ -990,7 +990,7 @@ export const imports = {
     flag_off: 'Adding a single address isn’t available yet. Upload a file or paste a list instead.',
     no_account: 'There is no active billing account yet. You can add addresses once it is set up.',
     billing_inactive: 'The account isn’t active right now. You can add addresses once that is sorted out.',
-    trial: 'The account is still under review. You can add addresses once it is approved.',
+    trial: approval.manual,
     other: 'An address can’t be added right now. Try again later.',
   },
   manualOverCapacityUpgrade: 'You can move to a larger plan.',

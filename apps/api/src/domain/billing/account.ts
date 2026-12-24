@@ -79,6 +79,10 @@ type RawAccount = RawPlan & {
   payment_method_ref: string | null; payment_method_label: string | null;
 };
 
+/** Held by the approval of a trial, and by whoever keeps something to be done once it is approved: one of them sees the other. */
+export const lockTrialReview = (tx: Tx, tenantId: string) =>
+  tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('swenlly.trial_review:' || $1::text, 0))`, [tenantId]);
+
 /**
  * Load the account. `forUpdate` takes the row lock — every read-decide-write path (the renewal
  * job, a plan start, a cancel) must, so two of them can never decide on the same stale snapshot.

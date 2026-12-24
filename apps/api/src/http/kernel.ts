@@ -40,7 +40,8 @@ import { resolveSession, type AuthPrincipal } from '../domain/auth/identity.ts';
 import { sessionKey as hashSession } from '../lib/secrets.ts';
 import type { FileDeliveryHook } from '../domain/dashboard/inbound.ts';
 import { csrfTokenFor, readCookie, SESSION_COOKIE } from './cookies.ts';
-import { mayReach } from './editorAccess.ts';
+import { asksWhichMessage, mayReach, worksOn } from './editorAccess.ts';
+import { isUuid } from './routes/ft2Shared.ts';
 
 export class HttpError extends AppError {
   readonly status: number;
@@ -53,6 +54,7 @@ export class HttpError extends AppError {
 export const notFound = (what = 'resource') => new HttpError(404, 'not_found', `no such ${what}`);
 export const badRequest = (message: string, detail: Record<string, unknown> = {}) =>
   new HttpError(400, 'bad_request', message, detail);
+export const roleRefused = () => new HttpError(403, 'role_refused', 'your role in this business does not include this');
 export const unauthorized = () => new HttpError(401, 'unauthorized', 'sign in required');
 
 export type DashboardDeps = {
@@ -275,7 +277,13 @@ export function registerRoutes(app: AppServer, deps: DashboardDeps, routes: read
             // The one role check that covers every route, reads included: whoever is not an owner reaches what `editorAccess.ts` names for them and nothing else.
             if (!mayReach(principal, route.method, route.url)) {
               if (principal.role === 'member' && principal.areas === null) throw new HttpError(403, 'owner_only', 'only the account owner can do this');
-              throw new HttpError(403, 'role_refused', 'your role in this business does not include this');
+              throw roleRefused();
+            }
+            const messageId = (request.params as Record<string, string> | undefined)?.['id'] ?? '';
+            if (asksWhichMessage(principal, route.method, route.url) && isUuid(messageId)) {
+              const m = await deps.db.withTenant(principal.tenantId, async (tx) => (await tx.query<{ automation_id: string | null }>(
+                `SELECT automation_id FROM broadcasts WHERE tenant_id = $1 AND id = $2`, [principal.tenantId, messageId])).rows[0], principal.user.id);
+              if (m && !worksOn(principal, m.automation_id)) throw roleRefused();
             }
           }
 

@@ -13,7 +13,7 @@ import { api, signIn, type Session } from '../helpers/dashboard.ts';
 import { configureSender } from '../helpers/broadcast.ts';
 import { seedStorageAccount, seedTenant, type SeededTenant } from '../helpers/seed.ts';
 import { API_ROUTES } from '../../src/http/routes.manifest.ts';
-import { mayReach, seesPeople } from '../../src/http/editorAccess.ts';
+import { asksWhichMessage, mayReach, seesPeople } from '../../src/http/editorAccess.ts';
 import { createOwnerUser } from '../../src/domain/auth/login.ts';
 import { logIn, OWNER_PASSWORD } from '../helpers/dashboard.ts';
 import type { DashboardRoute } from '../../src/http/kernel.ts';
@@ -83,6 +83,7 @@ describe('TEAM: the smaller roles', () => {
       for (const r of ROUTES) {
         if (/\/api\/businesses\/(switch|join)/.test(r.url)) continue;
         const may = mayReach(p.who, r.method, r.url);
+        if (may && asksWhichMessage(p.who, r.method, r.url)) continue;   // asked of real messages below
         if (may && r.method !== 'GET') continue;
         const res = await api<{ error?: string }>(t, session.get(p.name)!, r.method, at(r), r.method === 'GET' ? undefined : { confirm: true, role: 'owner', email: 'x@attacker.example' });
         if (may ? res.status === 403 || res.status >= 500 : res.status !== 403 || res.body.error !== 'role_refused') wrong.push(`${p.name}: ${key(r)} -> ${res.status} ${JSON.stringify(res.body).slice(0, 100)}`);
@@ -123,9 +124,26 @@ describe('TEAM: the smaller roles', () => {
       got[n] = [];
       for (const id of [draftId, stepMessage]) got[n].push((await api(t, session.get(n)!, 'GET', `/api/broadcasts/${id}`)).status);
     }
-    assert.deepEqual(got, { viewer: [404, 404], reports: [404, 404], campaigns: [200, 200], automations: [404, 200] });
-    await su.query(`UPDATE broadcasts SET design = $2::jsonb WHERE id = $1`, [draftId, JSON.stringify({ version: 1, blocks: [{ id: 'a', kind: 'text', text: 'סוד' }] })]).catch(() => {});
-    assert.equal((await api(t, session.get('viewer')!, 'GET', `/api/broadcasts/${draftId}/preview`)).status, 404);
+    assert.deepEqual(got, { viewer: [404, 404], reports: [404, 404], campaigns: [200, 404], automations: [404, 200] });
+    // The picture of it answers the same: the owner's own designed draft, which the owner does see.
+    const from = await api<{ design: unknown }>(t, owner, 'POST', '/api/design/from-text', { subject: 'טיוטה-סודית', bodyText: 'שלום' });
+    assert.equal((await api(t, owner, 'PATCH', `/api/broadcasts/${draftId}`, { design: from.body.design })).status, 200);
+    const picture = async (who: Session): Promise<number> => (await t.app.http.inject({ method: 'GET', url: `/api/broadcasts/${draftId}/preview`, headers: { cookie: who.cookie } })).statusCode;
+    assert.deepEqual([await picture(owner), await picture(session.get('viewer')!), await picture(session.get('reports')!)], [200, 404, 404]);
+  });
+
+  it('writing: a mailing is for whoever has the campaigns, a step for whoever has the automations, and neither for the other', async () => {
+    for (const [n, mine, notMine] of [['campaigns', draftId, stepMessage], ['automations', stepMessage, draftId]] as const) {
+      const s = session.get(n)!;
+      for (const [m, u] of [['GET', 'review'], ['POST', 'lint'], ['PATCH', '']] as const) {
+        const call = (id: string) => api<{ error?: string }>(t, s, m, `/api/broadcasts/${id}${u && `/${u}`}`, m === 'PATCH' ? { bodyText: `נכתב בידי ${n}` } : undefined);
+        const ok = await call(mine); assert.equal(ok.status, 200, `${n} ${m} ${u}: ${JSON.stringify(ok.body)}`);
+        const no = await call(notMine); assert.deepEqual([no.status, no.body.error], [403, 'role_refused'], `${n} ${m} ${u}`);
+      }
+      assert.equal((await api(t, s, 'GET', `/api/broadcasts/${NOBODY}/review`)).status, 404);
+    }
+    const texts = (await su.query<{ b: string }>(`SELECT body_text AS b FROM broadcasts WHERE id = ANY($1)`, [[draftId, stepMessage]])).rows.map((x) => x.b).sort();
+    assert.deepEqual(texts, ['נכתב בידי automations', 'נכתב בידי campaigns']);
   });
 
   it('what would happen to a real subscriber is not told to whoever may not see subscribers', async () => {

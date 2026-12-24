@@ -27,7 +27,7 @@ import { estimateSend, sendingCapacity } from '../../domain/delivery/capacity.ts
 import { sendingDeps } from './sending.ts';
 import type { Ctx, DashboardRoute } from '../kernel.ts';
 import { HttpError, badRequest, notFound } from '../kernel.ts';
-import { lookerOf, mayReach, seesDraft, seesPeople } from '../editorAccess.ts';
+import { lookerOf, mayReach, worksOn, seesPeople } from '../editorAccess.ts';
 import type { Tx } from '../../db/pool.ts';
 import type { Config } from '../../config.ts';
 import { raiseApprovalWait } from '../../domain/alerts/alerts.ts';
@@ -425,7 +425,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
       const id = uuidParam(ctx, 'id', 'broadcast');
       const report = await ctx.tenant((tx) => readBroadcastReport(tx, id));
       // A draft is not a report. An automation's message stays a `draft` row while it is sent, so what counts is whether it reached anybody.
-      if (!report || (report.status === 'draft' && report.alreadyReceived === 0 && !seesDraft(ctx.principal, report.automationId))) throw notFound('broadcast');
+      if (!report || (report.status === 'draft' && report.alreadyReceived === 0 && !worksOn(ctx.principal, report.automationId))) throw notFound('broadcast');
       return seesPeople(ctx.principal) ? report : withoutPeople(report);
     },
   },

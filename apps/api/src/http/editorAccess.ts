@@ -22,8 +22,12 @@
 import type { Area, Standing } from '../domain/team/roles.ts';
 
 export type RoleRoute = { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; url: string; why: string };
-/** `area`: any one of these opens the line for a limited editor. `people`: its answer names subscribers, so that area is needed too. */
-export type EditorRoute = RoleRoute & { area: 'everyone' | readonly Area[]; people?: true };
+/**
+ * `area`: any one of these opens the line for a limited editor. `people`: its answer names subscribers, so that area is needed too.
+ * `message`: the line is about one message, which is a mailing or a step of an automation. The kernel asks which before the
+ * handler runs, and the area of THAT is needed.
+ */
+export type EditorRoute = RoleRoute & { area: 'everyone' | readonly Area[]; people?: true; message?: true };
 
 const WRITING: readonly Area[] = ['campaigns', 'automations'];
 const WRITING_OR_PEOPLE: readonly Area[] = [...WRITING, 'subscribers'];
@@ -53,10 +57,10 @@ export const EDITOR_READS: readonly EditorRoute[] = [
   { method: 'GET', url: '/api/groups/:id/members', area: ['subscribers'], why: SEE },
   { method: 'GET', url: '/api/broadcasts', area: ['campaigns', 'subscribers'], why: DRAFT },
   { method: 'GET', url: '/api/broadcasts/:id', area: RESULTS, why: DRAFT },
-  { method: 'GET', url: '/api/broadcasts/:id/review', area: ['campaigns'], why: 'the editor loads a draft from here' },
+  { method: 'GET', url: '/api/broadcasts/:id/review', area: WRITING, message: true, why: 'the editor loads a draft from here' },
   { method: 'GET', url: '/api/broadcasts/:id/preview', area: RESULTS, why: DRAFT },
   { method: 'GET', url: '/api/campaigns', area: ['campaigns'], why: DRAFT },
-  { method: 'GET', url: '/api/test-sends/:id', area: ['campaigns'], why: 'whether a test they asked for went out; the handler shows an editor only their own' },
+  { method: 'GET', url: '/api/test-sends/:id', area: WRITING, why: 'whether a test they asked for went out; the handler shows an editor only their own' },
   { method: 'GET', url: '/api/pictures', area: WRITING_OR_FILES, why: 'choosing a picture for a draft' },
   { method: 'GET', url: '/api/pictures/:id', area: WRITING_OR_FILES, why: 'choosing a picture for a draft' },
   { method: 'GET', url: '/api/pictures/:id/image', area: WRITING_OR_FILES, why: 'choosing a picture for a draft' },
@@ -80,15 +84,15 @@ export const EDITOR_READS: readonly EditorRoute[] = [
 
 export const EDITOR_WRITES: readonly EditorRoute[] = [
   { method: 'POST', url: '/api/broadcasts', area: ['campaigns'], why: DRAFT },
-  { method: 'PATCH', url: '/api/broadcasts/:id', area: ['campaigns'], why: DRAFT + '; an edit drops the owner\'s review of it, and anything past a draft is refused' },
-  { method: 'POST', url: '/api/broadcasts/:id/lint', area: ['campaigns'], why: 'runs a check and stores its result; sends nothing' },
+  { method: 'PATCH', url: '/api/broadcasts/:id', area: WRITING, message: true, why: DRAFT + '; an edit drops the owner\'s review of it, and anything past a draft is refused' },
+  { method: 'POST', url: '/api/broadcasts/:id/lint', area: WRITING, message: true, why: 'runs a check and stores its result; sends nothing' },
   { method: 'POST', url: '/api/broadcasts/:id/duplicate', area: ['campaigns'], why: DRAFT },
-  { method: 'POST', url: '/api/broadcasts/:id/test-to-me', area: ['campaigns'], why: 'a test of a draft to the address they sign in with; it takes no address, so it can reach nobody else' },
+  { method: 'POST', url: '/api/broadcasts/:id/test-to-me', area: WRITING, message: true, why: 'a test of a draft to the address they sign in with; it takes no address, so it can reach nobody else' },
   { method: 'POST', url: '/api/broadcasts/:id/ready', area: ['campaigns'], why: 'asks the owner to look at a draft; permits nothing' },
   { method: 'PATCH', url: '/api/campaigns/:id', area: ['campaigns'], why: 'the private name and the folder; no reader sees either' },
   { method: 'POST', url: '/api/pictures', area: WRITING_OR_FILES, why: 'adds a picture for a draft; it reaches nobody until the owner sends it' },
   { method: 'PATCH', url: '/api/pictures/:id', area: WRITING_OR_FILES, why: 'the name and words kept in the library; messages keep the words they were written with' },
-  { method: 'POST', url: '/api/design/from-text', area: ['campaigns'], why: 'a pure conversion; stores nothing' },
+  { method: 'POST', url: '/api/design/from-text', area: WRITING, why: 'a pure conversion; stores nothing' },
   { method: 'POST', url: '/api/templates', area: ['campaigns'], why: 'prepares a template; sends nothing' },
   { method: 'PATCH', url: '/api/templates/:id', area: ['campaigns'], why: 'prepares a template; drafts already made from it do not change' },
   { method: 'POST', url: '/api/templates/:id/use', area: ['campaigns'], why: DRAFT },
@@ -157,8 +161,11 @@ export const seesPeople = (who: Standing): boolean => mayReach(who, 'GET', '/api
 /** The same question, for code that knows nothing of HTTP (`domain/dashboard/home.ts`). */
 export const lookerOf = (who: Standing): { owner: boolean; may: (method: string, url: string) => boolean } =>
   ({ owner: who.role === 'owner', may: (method, url) => mayReach(who, method, url) });
-/** Is this message, not sent to anybody yet, one this person works on? An automation's messages are written on its own screen. */
-export const seesDraft = (who: Standing, automationId: string | null): boolean =>
-  mayReach(who, 'GET', '/api/broadcasts/:id/review') || (automationId !== null && mayReach(who, 'GET', '/api/automations/:id'));
+/** Does this person work on this message? An automation's messages belong to the automations, every other one to the campaigns. */
+export const worksOn = (who: Standing, automationId: string | null): boolean =>
+  who.role === 'owner' || (who.role === 'member' && has(who, automationId === null ? 'campaigns' : 'automations'));
+/** Must the kernel ask `worksOn` before this route? Only a limited editor can get a different answer from it. */
+export const asksWhichMessage = (who: Standing, method: string, url: string): boolean =>
+  who.role !== 'owner' && who.areas !== null && EDITOR.get(`${method} ${url}`)?.message === true;
 /** An editor with no limit. */
 export const editorMay = (method: string, url: string): boolean => mayReach({ role: 'member', areas: null }, method, url);

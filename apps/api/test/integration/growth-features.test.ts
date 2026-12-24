@@ -241,3 +241,132 @@ describe('the list export', () => {
     } finally { await w.t.drop(); }
   });
 });
+
+/** The review round: each of these mailed, blocked or lost something before it was fixed. */
+describe('review round: automations and groups', () => {
+  const RULE = (value: string) => ({ match: 'all', conditions: [{ kind: 'source', op: 'is', value }] });
+  const newGroup = async (w: World, name: string) => (await post<{ group: { id: string } }>(w, '/api/groups', { name })).body.group.id;
+  const sql = <T extends object>(w: World, q: string, p: unknown[] = []) => w.t.db.withTenant(w.shop.id, (tx) => tx.query<T>(q, p));
+  const reload = async (w: World, id: string) => (await api<{ automation: Auto }>(w.t, w.s, 'GET', `/api/automations/${id}`)).body.automation;
+  const code = (r: { body: unknown }) => JSON.stringify(r.body);
+
+  it('the rule of a group that greets people cannot change under it, on or paused', async () => {
+    const w = await world('rvrule', '2026-11-10T09:00:00.000Z');
+    try {
+      await subscribeAndConfirm(w.t, w.shop, 'old@reader.example'); await w.clock.advance(HOUR);
+      const g = await newGroup(w, 'ייבוא');
+      assert.equal((await post(w, `/api/groups/${g}/rule`, { rule: RULE('import') })).status, 200);
+      const a = await makeAutomation(w, [['ברכה', 0]], { kind: 'joined_group', groupId: g });
+      assert.equal((await post(w, `/api/groups/${g}/rule`, { rule: RULE('import') })).status, 200, 'free until the first activation');
+      assert.equal((await turnOn(w, a)).body.ok, true);
+      await w.clock.advance(HOUR);
+      for (let i = 0; i < 2; i++) {
+        const r = await post(w, `/api/groups/${g.toUpperCase()}/rule`, { rule: RULE('inbound_email') });
+        assert.equal(r.status, 409); assert.match(code(r), /group_triggers_automation/);
+        await post(w, `/api/automations/${a.id}/pause`);
+      }
+      await tick(w); assert.equal(got(w, 'old@reader.example', 'ברכה'), 0);
+    } finally { await w.t.drop(); }
+  });
+
+  it('a pause in the middle of a batch stops before the next person, and what waited too long is not sent on return', async () => {
+    const w = await world('rvpause', '2026-11-10T09:00:00.000Z');
+    try {
+      let a = await makeAutomation(w, [['ראשון', 0]]);
+      assert.equal((await turnOn(w, a)).body.ok, true); await w.clock.advance(60_000);
+      for (const n of ['a', 'b', 'c']) await subscribeAndConfirm(w.t, w.shop, `${n}@reader.example`);
+      const count = () => w.t.outbound.sent.filter((m) => m.subject.includes('ראשון')).length;
+      const out = w.t.outbound, send = out.send.bind(out); let paused = false;
+      out.send = async (m) => { const r = await send(m); if (!paused && m.subject.includes('ראשון')) { paused = true; await post(w, `/api/automations/${a.id}/pause`); } return r; };
+      await tick(w); out.send = send;
+      assert.equal(count(), 1, 'the one already leaving, and nobody after it');
+      await w.clock.advance(8 * DAY); a = await reload(w, a.id);
+      assert.equal((await turnOn(w, a)).body.ok, true); await tick(w);
+      assert.equal(count(), 1, 'a welcome eight days late is not a welcome');
+      const left = await sql<{ status: string; skip_reason: string }>(w, `SELECT status::text AS status, skip_reason FROM broadcast_recipients WHERE skip_reason IS NOT NULL`);
+      assert.deepEqual(left.rows, [{ status: 'skipped', skip_reason: 'automation_too_late' }, { status: 'skipped', skip_reason: 'automation_too_late' }]);
+    } finally { await w.t.drop(); }
+  });
+
+  it('a message can be removed and another added when all ten places were taken', async () => {
+    const w = await world('rvsteps', '2026-11-10T09:00:00.000Z');
+    try {
+      const a = await makeAutomation(w, Array.from({ length: 10 }, (_, i): [string, number] => [`מס ${i}`, i]));
+      const gone = a.steps[3]!.broadcastId;
+      assert.equal((await api(w.t, w.s, 'DELETE', `/api/automations/${a.id}/steps/${gone}`)).status, 200);
+      const r = await post<{ automation: Auto }>(w, `/api/automations/${a.id}/steps`, step('חדש', 99));
+      assert.equal(r.status, 200, code(r));
+      const kept = a.steps.map((s) => s.broadcastId).filter((id) => id !== gone);
+      assert.deepEqual(r.body.automation.steps.map((s) => s.broadcastId).slice(0, 9), kept, 'the order is kept');
+    } finally { await w.t.drop(); }
+  });
+
+  it('turning on waits while a scheduled send holds its smart group still', async () => {
+    const w = await world('rvbusy', '2026-11-10T09:00:00.000Z');
+    try {
+      await subscribeAndConfirm(w.t, w.shop, 'one@reader.example');
+      const g = await newGroup(w, 'חכמה');
+      await post(w, `/api/groups/${g}/rule`, { rule: RULE('inbound_email') });
+      const b = (await post<{ id: string }>(w, '/api/broadcasts', { subject: 'מתוזמן', bodyText: 'שלום', audienceKind: 'group', audienceGroupId: g })).body;
+      const rev = (await api<{ contentDigest: string }>(w.t, w.s, 'GET', `/api/broadcasts/${b.id}/review`)).body;
+      assert.equal((await post<{ ok: boolean }>(w, `/api/broadcasts/${b.id}/schedule`, { contentDigest: rev.contentDigest, at: new Date(w.clock.now().getTime() + DAY).toISOString() })).body.ok, true);
+      await subscribeAndConfirm(w.t, w.shop, 'two@reader.example');
+      const a = await makeAutomation(w, [['ברכה', 0]], { kind: 'joined_group', groupId: g });
+      const r = await turnOn(w, a); assert.equal(r.body.ok, false); assert.equal(r.body.reason, 'trigger_busy');
+      await w.clock.advance(DAY + 120_000); await w.t.app.worker.drain();
+      w.s = await signIn(w.t, w.shop, { email: 'again@shop.example' });
+      assert.equal((await turnOn(w, a)).body.ok, true);
+      await w.clock.advance(60_000); await tick(w);
+      assert.equal(w.t.outbound.sent.filter((m) => m.subject.includes('ברכה')).length, 0, 'both were there before');
+    } finally { await w.t.drop(); }
+  });
+
+  it('"send to whoever missed it" works for a smart group, and counts a bounce as sent', async () => {
+    const w = await world('rvmissed', '2026-11-10T09:00:00.000Z');
+    try {
+      await subscribeAndConfirm(w.t, w.shop, 'got@reader.example'); await subscribeAndConfirm(w.t, w.shop, 'bounced@reader.example');
+      const g = await newGroup(w, 'נרשמו במייל');
+      await post(w, `/api/groups/${g}/rule`, { rule: RULE('inbound_email') });
+      const broadcast = (await post<{ id: string }>(w, '/api/broadcasts', { subject: 'מקור', bodyText: 'שלום', audienceKind: 'group', audienceGroupId: g })).body;
+      const rev = (await api<{ contentDigest: string }>(w.t, w.s, 'GET', `/api/broadcasts/${broadcast.id}/review`)).body;
+      assert.equal((await post<{ ok: boolean }>(w, `/api/broadcasts/${broadcast.id}/schedule`, { contentDigest: rev.contentDigest, immediate: true })).body.ok, true);
+      await w.t.app.worker.drain();
+      await sql(w, `UPDATE broadcast_recipients SET status = 'bounced' WHERE broadcast_id = $1 AND subscriber_id = (SELECT id FROM subscribers WHERE email = 'bounced@reader.example')`, [broadcast.id]);
+      await w.clock.advance(HOUR); await subscribeAndConfirm(w.t, w.shop, 'late@reader.example');
+      const r = await post<{ id: string; broadcast?: { id: string } }>(w, `/api/broadcasts/${broadcast.id}/resend-missed`);
+      assert.equal(r.status, 200, code(r));
+      const who = await sql<{ email: string }>(w, `SELECT s.email::text AS email FROM group_members m JOIN subscribers s ON s.id = m.subscriber_id JOIN groups gr ON gr.id = m.group_id
+        WHERE gr.rule IS NOT NULL AND gr.id <> $1`, [g]);
+      assert.deepEqual(who.rows.map((x) => x.email), ['late@reader.example']);
+      const own = await newGroup(w, 'מקוננת');
+      assert.equal((await post(w, `/api/groups/${own}/rule`, { rule: { match: 'all', conditions: [{ kind: 'group', op: 'in', groupId: g }] } })).status, 400, 'the owner still cannot nest rules by hand');
+    } finally { await w.t.drop(); }
+  });
+});
+
+const code2 = (r: { body: unknown }): string => JSON.stringify(r.body);
+describe('review round: a message scheduled into another plan period', () => {
+  it('is counted again when it leaves, and waits with a reason instead of going over', async () => {
+    const w = await world('rvquota', '2026-11-10T09:00:00.000Z', BILLING_ON);
+    try {
+      const plan = await insertPlan(w.t, { code: 'one', periodBroadcastSends: 1 } as never);
+      await activate(w.t, w.shop.id, plan.id, new Date(w.clock.now().getTime() - DAY), new Date(w.clock.now().getTime() + 29 * DAY));
+      await subscribeAndConfirm(w.t, w.shop, 'one@reader.example');
+      const plan1 = async (subject: string, when: object) => {
+        const b = (await post<{ id: string }>(w, '/api/broadcasts', { subject, bodyText: 'שלום', audienceKind: 'all' })).body;
+        const rev = (await api<{ contentDigest: string }>(w.t, w.s, 'GET', `/api/broadcasts/${b.id}/review`)).body;
+        const r = await post<{ ok: boolean }>(w, `/api/broadcasts/${b.id}/schedule`, { contentDigest: rev.contentDigest, ...when });
+        assert.equal(r.body.ok, true, code2(r)); return b;
+      };
+      const b = await plan1('רחוק', { at: new Date(w.clock.now().getTime() + 2 * DAY).toISOString() });
+      await w.clock.advance(HOUR);                                          // the period turns over, and its one send is used
+      await activate(w.t, w.shop.id, plan.id, w.clock.now(), new Date(w.clock.now().getTime() + 30 * DAY));
+      await plan1('עכשיו', { immediate: true }); await w.t.app.worker.drain();
+      assert.equal(got(w, 'one@reader.example', 'עכשיו'), 1);
+      await w.clock.advance(2 * DAY); await w.t.app.worker.drain();
+      const row = (await broadcastById(w.t.db, w.shop.id, b.id))!;
+      assert.equal(row.status, 'paused'); assert.equal(row.pausedReason, 'plan_limit');
+      assert.equal(got(w, 'one@reader.example', 'רחוק'), 0);
+    } finally { await w.t.drop(); }
+  });
+});

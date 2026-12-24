@@ -209,7 +209,7 @@ export type SendableRecipient = {
   /** Untrusted: from the subscriber's own `From:` header or an import. Only ever read through `cleanName`. */
   displayName?: string | null;
   /** For blocks shown to one group. */
-  groupIds?: readonly string[];
+  groupIds?: readonly string[] | null;
   subjectVariant?: 'a' | 'b' | null;
 };
 
@@ -232,6 +232,8 @@ export async function claimNextRecipient(
         AND subscriber_is_active
         AND send_attempts < $4
         AND (status = 'queued' OR (status = 'sending' AND sending_at < $3))
+        -- "Stop" stops: a pause in the middle of a batch is seen before the next person, not after the batch.
+        AND EXISTS (SELECT 1 FROM broadcasts b WHERE b.tenant_id = $1 AND b.id = $2 AND b.status = 'sending')
       ORDER BY queued_at, id
       FOR UPDATE SKIP LOCKED
       LIMIT 1`,

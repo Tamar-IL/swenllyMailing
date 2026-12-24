@@ -203,6 +203,10 @@ export async function removeStep(tx: Tx, input: Actor & { id: string; broadcastI
   // A step that reached people is evidence of what they were sent.
   if (step.sent > 0) throw new AutomationError(409, 'automation_step_has_history', { sent: step.sent });
   await tx.query(`DELETE FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND automation_id = $3 AND status = 'draft'`, [input.tenant.id, input.broadcastId, input.id]);
+  // Close the gap, one row at a time in order: the position is unique, and it is capped at the number of messages allowed.
+  for (const later of a.steps.filter((s) => s.position > step.position).sort((x, y) => x.position - y.position)) {
+    await tx.query(`UPDATE broadcasts SET step_position = $3 WHERE tenant_id = $1 AND id = $2`, [input.tenant.id, later.broadcastId, later.position - 1]);
+  }
   await log(tx, input, input.id, 'automation.changed', { what: 'step_removed' });
   return (await getAutomation(tx, input.tenant.id, input.id))!;
 }
@@ -210,7 +214,7 @@ export async function removeStep(tx: Tx, input: Actor & { id: string; broadcastI
 export type StepProblem = { broadcastId: string; position: number; reason: 'lint_blocking' | 'warnings_not_acknowledged' | 'labelling_incomplete'; findings: LintFinding[] };
 export type ActivateOutcome =
   | { ok: true; automation: AutomationView }
-  | { ok: false; reason: 'content_changed' | 'no_steps' | 'trigger_unusable' }
+  | { ok: false; reason: 'content_changed' | 'no_steps' | 'trigger_unusable' | 'trigger_busy' }
   | { ok: false; reason: 'steps_refused'; problems: StepProblem[] };
 
 /** The send gate, for a sequence. A refusal is a RETURN VALUE so its audit row and the stored lint commit with it. */
@@ -218,7 +222,12 @@ export async function activateAutomation(
   tx: Tx, input: Actor & { id: string; reviewDigest: string; acknowledgeWarnings: boolean; config: ComposeConfig },
 ): Promise<ActivateOutcome> {
   const tenantId = input.tenant.id;
-  const a = await getAutomation(tx, tenantId, input.id, { forUpdate: true });
+  if (UUID.test(input.id)) {
+    // Everything the digest covers is locked BEFORE it is computed: an edit in another tab waits, or is seen here.
+    await tx.query(`SELECT 1 FROM automations WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [tenantId, input.id]);
+    await tx.query(`SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND automation_id = $2 ORDER BY step_position FOR UPDATE`, [tenantId, input.id]);
+  }
+  const a = await getAutomation(tx, tenantId, input.id);
   if (!a) throw new AutomationError(404, 'not_found');
   if (a.status === 'active') return { ok: true, automation: a };
   const refuse = async (o: Extract<ActivateOutcome, { ok: false }>): Promise<ActivateOutcome> => { await log(tx, input, input.id, 'automation.refused', { reason: o.reason }); return o; };
@@ -237,8 +246,17 @@ export async function activateAutomation(
     else if (lint.warnings.length > 0 && !input.acknowledgeWarnings) problems.push({ ...at, reason: 'warnings_not_acknowledged', findings: lint.warnings });
   }
   if (problems.length > 0) return refuse({ ok: false, reason: 'steps_refused', problems });
-  // Whoever a smart group's rule already matches joined before now: the first sweep must not mistake them for new people.
-  if (a.trigger.groupId !== null) await refreshSmartGroup(tx, tenantId, a.trigger.groupId, input.at);
+  // Whoever a smart group's rule already matches is not new: they are dated at the first activation, and only later dates
+  // enrol. When a scheduled send holds the group still that cannot be done now, and doing it later would mail them all.
+  if (a.trigger.groupId !== null
+    && await refreshSmartGroup(tx, tenantId, a.trigger.groupId, input.at, a.activatedAt === null ? input.at : new Date(a.activatedAt)) === 'busy') {
+    return refuse({ ok: false, reason: 'trigger_busy' });
+  }
+  // People who were waiting when it was switched off, and for whom the moment has passed.
+  await tx.query(
+    `UPDATE broadcast_recipients br SET status = 'skipped', skip_reason = 'automation_too_late'
+       FROM broadcasts b WHERE b.tenant_id = br.tenant_id AND b.id = br.broadcast_id AND b.tenant_id = $1 AND b.automation_id = $2
+        AND br.status = 'queued' AND br.queued_at < $3::timestamptz - make_interval(days => $4::int)`, [tenantId, input.id, input.at, LATE_DAYS]);
 
   await tx.query(
     `UPDATE broadcasts SET status = 'sending', lint_warnings_acknowledged = true, send_locked_at = NULL,
@@ -257,6 +275,8 @@ export async function pauseAutomation(
   const r = await tx.query(`UPDATE automations SET status = 'paused', updated_at = $3 WHERE tenant_id = $1 AND id = $2 AND status = 'active'`, [input.tenantId, input.id, input.at]);
   if ((r.rowCount ?? 0) === 0) return false;
   await tx.query(`UPDATE broadcasts SET status = 'draft', held_until = NULL WHERE tenant_id = $1 AND automation_id = $2 AND status = 'sending'`, [input.tenantId, input.id]);
+  // Locked first, so the count below is taken after any activation that was in flight.
+  await tx.query(`SELECT 1 FROM tenants WHERE id = $1 FOR UPDATE`, [input.tenantId]);
   await tx.query(
     `UPDATE tenants SET has_active_automations = EXISTS (SELECT 1 FROM automations WHERE tenant_id = $1 AND status = 'active') WHERE id = $1`, [input.tenantId]);
   await audit(tx, { tenantId: input.tenantId, action: 'automation.paused', decision: 'accepted', actorType: input.actorUserId ? 'user' : 'system',
@@ -281,7 +301,9 @@ const log = (tx: Tx, a: Actor, id: string, action: 'automation.created' | 'autom
 /** When each person's clock started: one row per subscriber. `$3` is the trigger's group or file. */
 const EVENTS: Record<TriggerKind, string> = {
   subscribed: `SELECT s.id AS subscriber_id, s.activated_at AS at FROM subscribers s WHERE s.tenant_id = $1 AND $3::uuid IS NULL AND s.activated_at > $4`,
-  joined_group: `SELECT gm.subscriber_id, gm.added_at AS at FROM group_members gm WHERE gm.tenant_id = $1 AND gm.group_id = $3::uuid AND gm.added_at > $4`,
+  // An imported person is in the group before they have confirmed; their clock starts when they can first be written to.
+  joined_group: `SELECT gm.subscriber_id, greatest(gm.added_at, s.activated_at) AS at FROM group_members gm JOIN subscribers s ON s.tenant_id = gm.tenant_id AND s.id = gm.subscriber_id
+     WHERE gm.tenant_id = $1 AND gm.group_id = $3::uuid AND greatest(gm.added_at, s.activated_at) > $4`,
   file_requested: `SELECT s.id AS subscriber_id, min(fr.created_at) AS at FROM file_requests fr JOIN subscribers s ON s.tenant_id = fr.tenant_id AND s.email = fr.requester_email
      WHERE fr.tenant_id = $1 AND fr.file_id = $3::uuid AND fr.state = 'granted' AND fr.created_at > $4 GROUP BY s.id`,
 };
@@ -292,10 +314,11 @@ export async function enrolDue(tx: Tx, queue: Queue, tenantId: string, at: Date,
     `SELECT id, trigger_kind::text AS trigger_kind, coalesce(trigger_group_id, trigger_file_id) AS ref, activated_at
        FROM automations WHERE tenant_id = $1 AND status = 'active' ORDER BY id FOR SHARE`, [tenantId]);
   if (active.rows.length === 0) return 0;
+  // Groups before the quota lock, the order a broadcast being scheduled takes them in.
+  for (const g of [...new Set(active.rows.filter((a) => a.trigger_kind === 'joined_group').map((a) => a.ref!))].sort()) await refreshSmartGroup(tx, tenantId, g, at);
   let allowance = billingEnabled ? await automationAllowance(tx, tenantId) : 1_000_000;
   let total = 0;
   for (const a of active.rows) {
-    if (a.trigger_kind === 'joined_group') await refreshSmartGroup(tx, tenantId, a.ref!, at);
     const steps = await tx.query<{ id: string; delay_minutes: number }>(
       `SELECT id, delay_minutes FROM broadcasts WHERE tenant_id = $1 AND automation_id = $2 AND status = 'sending' ORDER BY step_position`, [tenantId, a.id]);
     for (const step of steps.rows) {

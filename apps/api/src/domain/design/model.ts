@@ -10,6 +10,7 @@
  * There is no image block. The filters this audience lives behind strip images (lint L-01), so a layout
  * that leans on one would arrive with holes in it.
  */
+import { inlineText } from './markup.ts';
 import { HEX, PALETTE_IDS, type PaletteId } from './theme.ts';
 
 export type Align = 'start' | 'center';
@@ -66,12 +67,14 @@ class Bad extends Error {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** Controls (tab and newline survive), and the bidi overrides that can make text read as something it is not. */
+/** Controls (tab and newline survive), bidi overrides, invisible tag characters, and halves of a character. */
 // eslint-disable-next-line no-control-regex
-const UNSAFE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
+const UNSAFE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069\uFEFF\u{E0000}-\u{E007F}]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/gu;
 /** A lane token typed as text would bypass the file block (and its email path). Zero-width-tolerant, like the template check. */
 const RESERVED = /\{\{\s*swenlly\s*:/i;
 const INVISIBLE = /[\u00AD\u200B-\u200F\u2060-\u206F]/g;
+/** Also as it will be READ, with the bold and highlight marks gone: `{{swen**lly**:` is the same token. */
+export const hasLaneToken = (s: string): boolean => [s, inlineText(s)].some((v) => RESERVED.test(v.replace(INVISIBLE, '').normalize('NFKC')));
 
 type Rec = Record<string, unknown>;
 const rec = (v: unknown, path: string): Rec => {
@@ -82,12 +85,14 @@ function text(o: Rec, key: string, path: string, max: number, opts: { required?:
   const v = o[key];
   if (v === undefined || v === null) { if (opts.required) throw new Bad(`${path}.${key}`, 'required'); return ''; }
   if (typeof v !== 'string') throw new Bad(`${path}.${key}`, 'invalid');
+  // Before any pattern runs: the patterns are not all linear, and a field this long is refused anyway.
+  if (v.length > max * 4 + 200) throw new Bad(`${path}.${key}`, 'too_long');
   let s = v.replace(/\r\n?/g, '\n').replace(UNSAFE, '');
   if (!opts.multiline) s = s.replace(/\s+/g, ' ');
-  s = opts.multiline ? s.replace(/\s+$/, '') : s.trim();
+  s = opts.multiline ? s.trimEnd() : s.trim();
   if (opts.required && s.trim() === '') throw new Bad(`${path}.${key}`, 'required');
   if ([...s].length > max) throw new Bad(`${path}.${key}`, 'too_long');
-  if (RESERVED.test(s.replace(INVISIBLE, '').normalize('NFKC'))) throw new Bad(`${path}.${key}`, 'reserved_token');
+  if (hasLaneToken(s)) throw new Bad(`${path}.${key}`, 'reserved_token');
   return s;
 }
 const oneOf = <T extends string | number>(v: unknown, allowed: readonly T[], dflt: T): T => (allowed.includes(v as T) ? v as T : dflt);
@@ -95,10 +100,16 @@ const oneOf = <T extends string | number>(v: unknown, allowed: readonly T[], dfl
 /** http(s), no credentials, and none of the characters that would break out of an attribute or a sentence. */
 export function safeUrl(raw: string): string | null {
   const s = raw.trim();
+  if (/\p{Cf}/u.test(s)) return null;   // an invisible character makes one address look like another
   if (s.length > DESIGN_LIMITS.url || !/^https?:\/\/[^\s<>"'`\\{}|^[\]()]+$/i.test(s)) return null;
   try {
     const u = new URL(s);
-    return u.username === '' && u.password === '' && u.hostname.includes('.') ? s : null;
+    if (u.username !== '' || u.password !== '' || !u.hostname.includes('.')) return null;
+    // A host in other letters is written the way it is really looked up: `раypal.com` in Cyrillic must not pass for the original.
+    // Hebrew is this audience's own alphabet and has no look-alikes of Latin, so a Hebrew address stays readable.
+    const host = /^https?:\/\/([^/?#:]+)/i.exec(s)![1]!;
+    // eslint-disable-next-line no-control-regex
+    return /[^\u0000-\u007F\u05D0-\u05EA]/.test(host) ? s.replace(host, u.hostname) : s;
   } catch { return null; }
 }
 
@@ -136,7 +147,10 @@ function block(raw: unknown, index: number, ids: Set<string>): Block {
       const rawUrl = t('url', L.url);
       const url = action === 'link' ? safeUrl(rawUrl) : '';
       if (url === null) throw new Bad(`${path}.url`, rawUrl === '' ? 'required' : 'invalid');
-      return { ...base, type: 'button', label: t('label', L.label, { required: true }), action, url, replySubject: action === 'reply' ? t('replySubject', 120) : '', style: oneOf(o['style'], ['solid', 'outline'] as const, 'solid') };
+      const label = t('label', L.label, { required: true });
+      // The label would become a link of its own, inside the button's link, to somewhere else.
+      if (/https?:\/\//i.test(label)) throw new Bad(`${path}.label`, 'invalid');
+      return { ...base, type: 'button', label, action, url, replySubject: action === 'reply' ? t('replySubject', 120) : '', style: oneOf(o['style'], ['solid', 'outline'] as const, 'solid') };
     }
     case 'callout': return { ...base, type: 'callout', title: t('title', L.short), text: t('text', 2000, { required: true, multiline: true }), tone: oneOf(o['tone'], ['accent', 'success', 'warning', 'neutral'] as const, 'accent') };
     case 'product': return { ...base, type: 'product', title: t('title', L.short, { required: true }), description: t('description', 1000, { multiline: true }), price: t('price', 40), oldPrice: t('oldPrice', 40), note: t('note', L.short) };
@@ -188,5 +202,16 @@ export function parseDesign(input: unknown): DesignParse {
 export const fileBlocksOf = (d: EmailDesign): FileBlock[] => d.blocks.filter((b): b is FileBlock => b.type === 'file');
 /** Every group a block is conditional on, de-duplicated. */
 export const groupsOf = (d: EmailDesign): string[] => [...new Set(d.blocks.flatMap((b) => (b.showTo ? [b.showTo.groupId] : [])))];
-/** Blocks that say something: a message made only of dividers and spacers is empty. */
-export const isContentBlock = (b: Block): boolean => b.type !== 'divider' && b.type !== 'spacer';
+/** Blocks that say something: a message made only of dividers, spacers and invisible characters is empty. */
+export const isContentBlock = (b: Block): boolean => {
+  switch (b.type) {
+    case 'divider': case 'spacer': return false;
+    case 'file': case 'button': return true;
+    case 'list': return b.items.some(says);
+    case 'columns': return b.columns.some((c) => says(c.title) || says(c.text));
+    case 'coupon': return says(b.code) || says(b.title);
+    case 'hero': case 'heading': case 'text': case 'callout': case 'product': case 'event': case 'quote':
+      return says('title' in b ? b.title : '') || says('text' in b ? b.text : '');
+  }
+};
+const says = (s: string): boolean => /[\p{L}\p{N}\p{P}\p{S}]/u.test(s);

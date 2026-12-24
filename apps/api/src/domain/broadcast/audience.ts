@@ -70,7 +70,7 @@ export async function hasChoosableGroups(tx: Tx, tenantId: string): Promise<bool
  *     writes it today); `unrecorded` labels a legacy pause whose cause was never stored. Neither claims a cause we
  *     do not know.
  */
-export const AUDIENCE_PAUSE_REASONS = ['audience_changed', 'audience_empty', 'audience_group_unusable', 'audience_unchosen'] as const;
+export const AUDIENCE_PAUSE_REASONS = ['audience_changed', 'audience_empty', 'audience_group_unusable', 'audience_unchosen', 'plan_limit'] as const;
 export const RESUMABLE_PAUSE_REASONS = [...AUDIENCE_PAUSE_REASONS, 'owner_inactive'] as const;
 export const PAUSE_REASONS = [...RESUMABLE_PAUSE_REASONS, 'operator', 'unrecorded'] as const;
 export type PauseReason = typeof PAUSE_REASONS[number];
@@ -80,7 +80,7 @@ export const isAudiencePause = (r: string | null): boolean => r !== null && (AUD
 /** A SQL `IN` operand built from a reason list, so no query types the list again. */
 export const sqlReasonList = (reasons: readonly string[]): string => `(${reasons.map((x) => `'${x}'`).join(',')})`;
 
-export type SendTimeRefusal = 'owner_inactive' | 'audience_changed' | 'audience_unchosen' | 'audience_group_unusable' | 'audience_empty';
+export type SendTimeRefusal = 'owner_inactive' | 'audience_changed' | 'audience_unchosen' | 'audience_group_unusable' | 'audience_empty' | 'plan_limit';
 
 /**
  * P2-4a, the trust rule at every entrance: what the schedule gate checked is checked AGAIN when the

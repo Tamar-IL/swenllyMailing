@@ -21,7 +21,7 @@ describe('assistant design blocks', () => {
       assert.equal(modelDesignSchema.safeParse(m).success, true, g.key);
       const back = parseDesign(toDesignInput(m, g.design)); assert.ok(back.ok);
       const bare = (d: { blocks: object[] }) => ({ ...d, blocks: d.blocks.map((b) => ({ ...b, id: '' })) });
-      assert.deepEqual(bare(back.design), bare({ ...g.design, blocks: g.design.blocks.map((b) => (b.type === 'heading' ? { ...b, level: 2 } : b)) }), g.key);
+      assert.deepEqual(bare(back.design), bare(g.design), g.key);
     }
   });
   it('contacts in any field are tokenised and come back exactly', () => {

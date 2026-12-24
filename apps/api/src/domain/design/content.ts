@@ -6,6 +6,9 @@
 import { fileBlocksOf, groupsOf, isContentBlock, type EmailDesign } from './model.ts';
 import { renderDesignHtml, renderDesignText, type RenderContext } from './render.ts';
 
+/** The longest text a design may render to; the owner's editor and the assistant share it. */
+export const DESIGN_TEXT_MAX = 50_000;
+
 export type DesignSurroundings = { brandName: string; replyAddress: string };
 
 /** Every block shown, merge fields and lane placeholders as typed. */

@@ -125,7 +125,7 @@ function checkContent(tenant: TenantRow, config: ComposeConfig, raw: Content): L
   const result = lintBroadcast({
     // The composer applies the advertising label to a draft's subject; lint what a draft would carry.
     subject: applyAdvertisingLabel(c.subject, settings.advertisingLabel), bodyText: c.bodyText,
-    bodyHtml: c.design ? designLintHtml(c.design, around) : null, replyAddress: around.replyAddress,
+    designed: c.design !== null, bodyHtml: c.design ? designLintHtml(c.design, around) : null, replyAddress: around.replyAddress,
     attachmentBytes: [], advertisingLabelRequired: settings.advertisingLabel,
     senderIdentification: settings.senderIdentification, footerText: footerPreview(tenant, config),
     linkAllowlist: config.linkAllowlist, attachmentMaxBytes: config.attachmentMaxBytes,

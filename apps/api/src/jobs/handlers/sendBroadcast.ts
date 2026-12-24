@@ -23,6 +23,7 @@
  * WHY IT IS NOT PARALLEL. At a 300/day cap the queue is nowhere near the bottleneck, and serial
  * execution means a failing acceptance test reproduces in the order the log shows.
  */
+import { reserveBroadcastSends } from '../../domain/billing/entitlements.ts';
 import type { JobHandler } from '../worker.ts';
 import type { JobRecord } from '../queue.ts';
 import type { Queue } from '../queue.ts';
@@ -142,6 +143,7 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
     const prepared = await deps.db.withTenant(tenantId, async (tx) => {
       let broadcast = (await findBroadcast(tx, tenantId, payload.broadcastId))!;
       if (['cancelled', 'sent', 'paused', 'failed'].includes(broadcast.status)) return { stopped: true as const, broadcast };
+      if (broadcast.automationId !== null && broadcast.status !== 'sending') return { stopped: true as const, broadcast };
       // CR-2: the group's membership is locked FOR SHARE for the rest of THIS transaction, so the check below
       // and the materialisation read one snapshot: a member change waits for it (its trigger needs the group row).
       if (broadcast.materializedAt === null && broadcast.audienceKind === 'group' && broadcast.audienceGroupId !== null) {
@@ -162,6 +164,15 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
       if (refusal) {
         await pauseForRefusal(deps, tx, tenant, broadcast, refusal, at);
         return { stopped: true as const, broadcast };
+      }
+      // The plan is asked again when a message leaves: it may have been scheduled in another billing period, for a list
+      // that has grown since. The reservation moves to the period it is really sent in.
+      if (deps.compose.billingEnabled && !broadcast.isSelfTest && broadcast.materializedAt === null) {
+        const reserved = await reserveBroadcastSends(tx, { tenantId, broadcastId: broadcast.id, at, audienceGroupId: broadcast.audienceKind === 'group' ? broadcast.audienceGroupId : null });
+        if (!reserved.ok) {
+          await pauseForRefusal(deps, tx, tenant, broadcast, 'plan_limit', at);
+          return { stopped: true as const, broadcast };
+        }
       }
       if (broadcast.materializedAt === null) {
         await materializeRecipients(tx, {
@@ -424,7 +435,10 @@ async function holdUntil(
   deps: SendBroadcastDeps, tenantId: string, broadcastId: string, at: Date, ms: number,
 ): Promise<void> {
   const runAt = new Date(at.getTime() + ms);
-  await reEnqueue(deps, tenantId, broadcastId, runAt, `send_broadcast:${broadcastId}:hold:${runAt.toISOString()}`);
+  // A re-check has one key per time slot, so several jobs waiting on the same switch (an automation keeps making them)
+  // fold into one. The next slot is always a later one, so a job never collides with its own key.
+  const key = ms === HALT_RECHECK_MS || ms === TENANT_PAUSE_RECHECK_MS ? `slot${ms}:${Math.floor(runAt.getTime() / ms)}` : runAt.toISOString();
+  await reEnqueue(deps, tenantId, broadcastId, runAt, `send_broadcast:${broadcastId}:hold:${key}`);
 }
 
 /**

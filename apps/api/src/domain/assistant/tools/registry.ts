@@ -14,7 +14,8 @@ import type { Tx } from '../../../db/pool.ts';
 import { renderFooter } from '../../broadcast/footer.ts';
 import { designBodyText, designLintHtml } from '../../design/content.ts';
 import { isContentBlock, parseDesign, type EmailDesign } from '../../design/model.ts';
-import { isPlainDesign, modelDesignSchema, stringsOf, toDesignInput, toModelDesign, withStrings, type ModelDesign } from './designBlocks.ts';
+import { isPlainDesign, modelDesignSchema, stringsOf, toDesignInput, toModelDesign, withStrings, type ModelDesign, hasSplitContact, hiddenText, renderedText } from './designBlocks.ts';
+import { DESIGN_TEXT_MAX } from '../../design/content.ts';
 import { applyAdvertisingLabel, lintBroadcast } from '../../broadcast/filterLint.ts';
 import { checkGroupName, MAX_GROUPS_PER_TENANT } from '../../groups/groupsPure.ts';
 import { TEMPLATE_BODY_MAX, TEMPLATE_NAME_MAX, TEMPLATE_SUBJECT_MAX, stripAdvertisingLabel, templateSurroundsConflict, normaliseForLint } from '../../templates/templatesPure.ts';
@@ -90,13 +91,16 @@ async function lintOf(ctx: ToolCtx, subject: string, body: string, design: Email
   const labelled = applyAdvertisingLabel(subject, t.settings.commercialLabel);
   const footer = renderFooter({ ownerName: t.displayName, ownerContact: t.settings.senderIdentityLine, tenantSlug: t.slug,
     platformMailDomain: ctx.env.platformMailDomain, unsubscribeToken: 'a'.repeat(26), consentAt: null, consentMode: t.consentMode, extraText: t.settings.unsubscribeIntro });
-  const r = lintBroadcast({ subject: labelled, bodyText: body, bodyHtml: design ? designLintHtml(design, { brandName: t.displayName, replyAddress: LINT_REPLY(ctx) }) : null, replyAddress: LINT_REPLY(ctx), attachmentBytes: [], advertisingLabelRequired: t.settings.commercialLabel,
+  const r = lintBroadcast({ subject: labelled, bodyText: body, designed: design !== null, bodyHtml: design ? designLintHtml(design, { brandName: t.displayName, replyAddress: LINT_REPLY(ctx) }) : null, replyAddress: LINT_REPLY(ctx), attachmentBytes: [], advertisingLabelRequired: t.settings.commercialLabel,
     senderIdentification: t.settings.senderIdentityLine, footerText: footer, linkAllowlist: ctx.env.linkAllowlist, attachmentMaxBytes: ctx.env.attachmentMaxBytes });
   return { t, r, summary: { block_count: r.blocking.length, warn_count: r.warnings.length, rule_ids: [...new Set(r.findings.map((f) => f.rule))] } };
 }
 
 const cleanSubject = (s: string) => stripAdvertisingLabel(normaliseForLint(s).replace(/\s+/g, ' ').trim());
-const noNul = (s: string) => !s.includes('\u0000');
+/** No NUL, and no half of a character: neither can be stored. */
+const noNul = (s: string) => !/\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
+/** Unicode "tag" characters are invisible to the owner and readable by a model: pasted text could carry instructions in them. */
+const seen = (s: string): string => s.replace(/[\u{E0000}-\u{E007F}]/gu, '');
 /**
  * A name as the owner screens will show it (QA m-10): the same normalisation the owner's own routes apply (NFC; zero-width, word-joiner,
  * LRM/RLM, bidi embedding / override / isolate characters stripped), then one line. STRIPPED, not rejected: a name the owner sees is then
@@ -221,9 +225,21 @@ const ruleIds = (f: unknown): string[] => (Array.isArray(f) ? [...new Set(f.flat
  * so the guard cannot measure a different body from the one the model was shown (a test whose subject holds contacts pins it).
  */
 type View = ReturnType<typeof tokeniseFields>;
-const draftView = (row: { subject: string; body_text: string }): View => tokeniseFields({ subject: row.subject, body: row.body_text });   // ONE map across the fields (review 82 L-2, N16)
-const templateView = (row: { name: string; subject: string; body_text: string }): View => tokeniseFields({ name: row.name, subject: row.subject, body: row.body_text });
+const draftView = (row: { subject: string; body_text: string }): View => tokeniseFields({ subject: seen(row.subject), body: seen(row.body_text) });   // ONE map across the fields (review 82 L-2, N16)
+const templateView = (row: { name: string; subject: string; body_text: string }): View => tokeniseFields({ name: seen(row.name), subject: seen(row.subject), body: seen(row.body_text) });
 const isCutView = (view: View): boolean => isCutBody(view.fields.body ?? '');
+
+/** Which placeholders a reader can actually see: in the subject, or in the body as it is rendered. */
+const seenTokens = (subject: string, body: string, map: View['map']): Set<string> => new Set([...map.keys()].filter((k) => subject.includes(k) || body.includes(k)));
+
+/** The promise every text the assistant writes keeps: the unsubscribe line, the label and the sender's identity are the app's. */
+async function imitatesLocked(ctx: ToolCtx, next: { subject: string; body: string }, before: { subject: string; body: string } | null) {
+  const t = await tenantContext(ctx);
+  const check = (v: { subject: string; body: string }) => templateSurroundsConflict({ subject: normaliseForLint(v.subject), bodyText: normaliseForLint(v.body) },
+    { displayName: t.displayName, senderIdentification: t.settings.senderIdentityLine });
+  const found = check(next);
+  return found !== null && (before === null || check(before) !== found) ? found : null;   // the owner's own wording stays theirs
+}
 
 /**
  * A designed message, for the model: the blocks tokenised with ONE map (subject first, then reading order), or `null` when it is
@@ -233,8 +249,9 @@ const isCutView = (view: View): boolean => isCutBody(view.fields.body ?? '');
 function designView(row: { subject: string; design: EmailDesign }): { subject: string; design: ModelDesign; map: View['map'] } | null {
   if (!isPlainDesign(row.design)) return null;
   const model = toModelDesign(row.design);
-  const tk = tokeniseFields({ subject: row.subject, ...stringsOf(model) } as Record<string, string>);
+  const tk = tokeniseFields(Object.fromEntries(Object.entries({ subject: row.subject, ...stringsOf(model) }).map(([k, v]) => [k, seen(v)])));
   const design = withStrings(model, tk.fields);
+  if (hasSplitContact(design)) return null;
   return isCutBody(JSON.stringify(design)) ? null : { subject: tk.fields['subject']!, design, map: tk.map };
 }
 
@@ -258,6 +275,8 @@ const getDraft: ToolDef = {
     const facts = { content_version: d.content_version, lint_status: d.lint_status, rule_ids: ruleIds(d.lint_findings) };
     const dv = d.design ? designView({ subject: d.subject, design: d.design }) : null;
     if (dv) return { llm: ok({ subject: dv.subject, body: '', ...facts, has_rich_body: false, design: dv.design }) };
+    // Not the assistant's to rewrite, so none of it is shown: the text form carries file names, request addresses and words meant for some people only.
+    if (d.design || LANE_TOKEN.test(d.body_text)) return { llm: ok({ subject: tokenise(seen(d.subject)).text, body: '', ...facts, has_rich_body: true, design: null }) };
     const tk = draftView(d);
     return { llm: ok({ subject: tk.fields.subject, body: tk.fields.body, ...facts, has_rich_body: d.has_body_html || d.design !== null, design: null }) };
   },
@@ -272,6 +291,7 @@ const getTemplate: ToolDef = {
     const facts = { content_version: t.content_version, lint_status: t.lint_status, rule_ids: ruleIds(t.lint_findings) };
     const dv = t.design ? designView({ subject: t.subject, design: t.design }) : null;
     if (dv) return { llm: ok({ name: tokenise(t.name).text, subject: dv.subject, body: '', ...facts, has_rich_body: false, design: dv.design }) };
+    if (t.design) return { llm: ok({ name: tokenise(seen(t.name)).text, subject: tokenise(seen(t.subject)).text, body: '', ...facts, has_rich_body: true, design: null }) };
     const tk = templateView(t);
     return { llm: ok({ name: tk.fields.name, subject: tk.fields.subject, body: tk.fields.body, ...facts, has_rich_body: t.design !== null, design: null }) };
   },
@@ -304,6 +324,7 @@ const createDraft: ToolDef = {
       if (!src.rows[0]) return fail('not_found');
       if (src.rows[0].designed || isCutView(templateView(src.rows[0]))) return fail('draft_not_editable');   // a designed one is copied with design_draft
     }
+    const conflict = await imitatesLocked(ctx, { subject, body }, null); if (conflict) return fail(conflict);
     const lint = await lintOf(ctx, subject, body);
     // D-3: stored exactly as the owner's own composer stores it (the shared pure `applyAdvertisingLabel`), so lint L-09 passes.
     const stored = applyAdvertisingLabel(subject, lint.t.settings.commercialLabel);
@@ -323,12 +344,13 @@ const updateDraft: ToolDef = {
       `SELECT subject, body_text, content_version, send_locked_at, has_body_html, design IS NOT NULL AS designed FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status = 'draft' AND automation_id IS NULL AND NOT is_self_test FOR UPDATE`, [ctx.tenantId, a.id]);
     const d = cur.rows[0]; if (!d) return fail('not_found');
     const view = draftView(d);
-    if (d.send_locked_at || d.has_body_html || d.designed || isCutView(view)) return fail('draft_not_editable');
+    if (d.send_locked_at || d.has_body_html || d.designed || LANE_TOKEN.test(d.body_text) || isCutView(view)) return fail('draft_not_editable');
     if (d.content_version !== a.based_on_version) return fail('draft_changed');
     const back = restoreFields({ subject: a.subject as string, body: a.body as string }, view.map);
     if (!back.ok) return fail(back.code);
     const s = cleanSubject(back.fields.subject); const bodyText = back.fields.body;
     if (s === '') return fail('subject_required'); if (bodyText.trim() === '') return fail('body_required');
+    const conflict = await imitatesLocked(ctx, { subject: s, body: bodyText }, { subject: d.subject, body: d.body_text }); if (conflict) return fail(conflict);
     const lint = await lintOf(ctx, s, bodyText);
     const up = await ctx.tx.query<{ content_version: number }>(`UPDATE broadcasts SET subject = $3, body_text = $4 WHERE tenant_id = $1 AND id = $2 RETURNING content_version`, [ctx.tenantId, a.id, applyAdvertisingLabel(s, lint.t.settings.commercialLabel), bodyText]);
     if (!up.rows[0]) return fail('draft_not_editable');
@@ -345,7 +367,7 @@ const designDraft: ToolDef = {
   args: z.object({ id: nullable(uuid), based_on_version: z.number().int().min(0).nullable(), subject: z.string().max(400).refine(noNul), design: modelDesignSchema }).strict(),
   result: orFail(draftWritten),
   async run(ctx, a) {
-    let current: EmailDesign | null = null; let map: View['map'] = new Map();
+    let current: EmailDesign | null = null; let map: View['map'] = new Map(); let visible = new Set<string>(); let before: { subject: string; body: string } | null = null;
     if (a.id !== null) {
       const cur = await ctx.tx.query<{ subject: string; body_text: string; content_version: number; send_locked_at: Date | null; has_body_html: boolean; design: EmailDesign | null }>(
         `SELECT subject, body_text, content_version, send_locked_at, has_body_html, design FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status = 'draft' AND automation_id IS NULL AND NOT is_self_test FOR UPDATE`, [ctx.tenantId, a.id]);
@@ -357,10 +379,16 @@ const designDraft: ToolDef = {
       const shown = d.design ? designView({ subject: d.subject, design: d.design }) : isCutView(text!) ? null : text;
       if (shown === null) return fail('draft_not_editable');
       current = d.design; map = shown.map;
+      visible = 'design' in shown ? seenTokens(shown.subject, renderedText(shown.design), map) : new Set(map.keys());
+      before = { subject: d.subject, body: d.design ? `${renderedText(toModelDesign(d.design))}\n${hiddenText(toModelDesign(d.design))}` : d.body_text };
     }
     const model = a.design as ModelDesign;
     const back = restoreFields({ subject: a.subject as string, ...stringsOf(model) } as Record<string, string>, map);
     if (!back.ok) return fail(back.code);
+    // Read as the reader will read it, placeholders in place: nothing cut across blocks, and nothing that was visible put where it is not.
+    if (hasSplitContact(model)) return fail('contact_detail_in_text');
+    const now = seenTokens(a.subject as string, renderedText(model), map);
+    if ([...visible].some((k) => !now.has(k))) return fail('placeholder_changed');
     const subject = cleanSubject(back.fields['subject']!); if (subject === '') return fail('subject_required');
     const input = toDesignInput(withStrings(model, back.fields), current); if (input === null) return fail('placeholder_changed');
     const parsed = parseDesign(input);
@@ -369,6 +397,9 @@ const designDraft: ToolDef = {
     // The same promise as every other text the assistant writes: the locked parts are the app's (footer, label, identity).
     const t = await tenantContext(ctx);
     const body = designBodyText(parsed.design, { brandName: t.displayName, replyAddress: '' });
+    if ([...body].length > DESIGN_TEXT_MAX) return fail('too_long');
+    const words = toModelDesign(parsed.design);
+    const conflict = await imitatesLocked(ctx, { subject, body: `${renderedText(words)}\n${hiddenText(words)}` }, before); if (conflict) return fail(conflict);
     const lint = await lintOf(ctx, subject, body, parsed.design);
     const stored = applyAdvertisingLabel(subject, t.settings.commercialLabel);
     const w = a.id === null

@@ -9,13 +9,15 @@
  * block that is already there, may move it, and can neither add nor drop one. Pure.
  */
 import { z } from 'zod';
+import { designBodyText } from '../../design/content.ts';
 import type { Block, EmailDesign } from '../../design/model.ts';
+import { detectPii } from '../piiDetect.ts';
 import { PALETTE_IDS } from '../../design/theme.ts';
 
 type Field = 's' | readonly string[] | 'items' | 'columns';
 const SHAPES: Readonly<Record<Exclude<Block['type'], 'file'>, Readonly<Record<string, Field>>>> = {
   hero: { kicker: 's', title: 's', subtitle: 's' },
-  heading: { text: 's', align: ['start', 'center'] },
+  heading: { text: 's', level: ['1', '2'], align: ['start', 'center'] },
   text: { text: 's', align: ['start', 'center'], size: ['small', 'normal', 'large'] },
   list: { style: ['bullet', 'check', 'number'], items: 'items' },
   button: { label: 's', action: ['link', 'reply'], url: 's', replySubject: 's', style: ['solid', 'outline'] },
@@ -63,7 +65,7 @@ export const isPlainDesign = (d: EmailDesign): boolean => d.blocks.every((b) => 
 export const toModelDesign = (d: EmailDesign): ModelDesign => ({
   palette: d.palette, preheader: d.preheader,
   blocks: d.blocks.map((b): ModelBlock => (b.type === 'file' ? { type: 'file', file_id: b.fileId }
-    : { type: b.type, ...Object.fromEntries(Object.keys(SHAPES[b.type]).map((k) => [k, structuredClone((b as unknown as Record<string, unknown>)[k])])) })),
+    : { type: b.type, ...Object.fromEntries(Object.keys(SHAPES[b.type]).map((k) => [k, k === 'level' ? String((b as unknown as Record<string, unknown>)[k]) : structuredClone((b as unknown as Record<string, unknown>)[k])])) })),
 });
 
 /** Every free-text string of a design under a stable key, in reading order: the form `piiTokens.ts` works on. */
@@ -101,6 +103,29 @@ export function toDesignInput(m: ModelDesign, current: EmailDesign | null): unkn
   return {
     version: 1, font: current?.font ?? 'modern', accent: m.palette === current?.palette ? current?.accent ?? null : null,
     masthead: current?.masthead ?? true, palette: m.palette, preheader: m.preheader,
-    blocks: m.blocks.map((b) => (b.type === 'file' ? files.get(String(b['file_id']).toLowerCase()) : b)),
+    blocks: m.blocks.map((b) => (b.type === 'file' ? files.get(String(b['file_id']).toLowerCase()) : b['level'] === undefined ? b : { ...b, level: Number(b['level']) })),
   };
 }
+
+/**
+ * The words of a design as a reader meets them, with whatever placeholders it holds left in place. File blocks are left out:
+ * they are the app's own text. For checks only, so a field the parser would refuse still shows up here.
+ */
+export function renderedText(m: ModelDesign): string {
+  const blocks = m.blocks.filter((b) => b.type !== 'file').map((b, i) => ({ ...b, id: `b${i}`, showTo: null, ...(b['level'] === undefined ? {} : { level: Number(b['level']) }) }));
+  return designBodyText({ version: 1, palette: 'navy', accent: null, font: 'modern', masthead: false, preheader: '', blocks } as unknown as EmailDesign, { brandName: '', replyAddress: '' });
+}
+
+/**
+ * A contact detail cut in two: `חייגו 050` in one block and `7654321` in the next is a phone number to a reader, and to the
+ * model. Each field was already scanned alone; here they are read together, as shown and end to end.
+ */
+export function hasSplitContact(m: ModelDesign): boolean {
+  const parts = Object.values(stringsOf(m)).filter((v) => v.trim() !== '');
+  return detectPii(renderedText(m)).length > 0
+    || detectPii(parts.join('\n')).some((p) => p.kind === 'phone' || p.kind === 'email')
+    || detectPii(parts.join('')).some((p) => p.kind === 'email');
+}
+
+/** The hidden words of a message: not in the text part, and not on the page the owner looks at. */
+export const hiddenText = (m: ModelDesign): string => [m.preheader, ...m.blocks.flatMap((b) => (b.type === 'button' ? [String(b['replySubject'])] : []))].join('\n');

@@ -25,7 +25,7 @@
 import {
   anySwenllyTokenPattern, findLanePlaceholders, isWellFormedPlaceholder, lanePlaceholderPattern,
 } from '../delivery/placeholder.ts';
-import { fieldsWithoutFallback } from '../design/personalize.ts';
+import { fieldsWithoutFallback, personalise } from '../design/personalize.ts';
 
 export type LintSeverity = 'block' | 'warn';
 
@@ -46,6 +46,8 @@ export type LintInput = {
   subject: string;
   bodyText: string;
   bodyHtml?: string | null;
+  /** `bodyHtml` was rendered by `domain/design/render.ts` from blocks, not written by anyone. */
+  designed?: boolean;
   /** Byte sizes of anything physically attached to the broadcast (L-07). */
   attachmentBytes?: readonly number[];
   /** AC-B6: is the `[פרסומת]` subject prefix required for this tenant (Settings §2.9 A)? */
@@ -180,7 +182,8 @@ function linksIn(input: LintInput): LinkOccurrence[] {
  * Deliberately NOT a Hebrew phrase match on "השיבו להודעה הזו": the reply affordance is real but
  * a lint that greps prose blocks a body the moment someone rewords it.
  */
-const MAILTO = /\bmailto:/i;
+// A real address after it: the bare word `mailto:` typed in a sentence is not a way to ask for anything.
+const MAILTO = /\bmailto:[^\s"'<>@]+@[^\s"'<>@]+\.[^\s"'<>@]+/i;
 const FILE_REQUEST_ADDRESS = /\+file-[a-z2-7]{26}@/i;
 
 function hasEmailRequestPath(input: LintInput): boolean {
@@ -305,8 +308,9 @@ const RULES: Rule[] = [
       }
       return hosts.size === 0 ? null : { hosts: [...hosts] };
     },
+    // Every site is named: the owner reads this line, not the detail, and an address they did not expect must not hide behind the first.
     message: (d) =>
-      `יש קישור לאתר ‎${(d['hosts'] as string[])[0]}. · אצל נמענים עם אינטרנט מסונן הקישור פשוט לא ייפתח. · `
+      `יש קישור ${(d['hosts'] as string[]).length > 1 ? 'לאתרים' : 'לאתר'} ${(d['hosts'] as string[]).map((h) => `\u200E${h}\u200E`).join(', ')}. · אצל נמענים עם אינטרנט מסונן הקישור פשוט לא ייפתח. · `
       + 'אם זה קובץ — העלו אותו לכאן והוסיפו אותו כקובץ; כך הוא יגיע לכולם.',
   },
   {
@@ -315,9 +319,10 @@ const RULES: Rule[] = [
     check: (i) => {
       // A button whose full address is ALSO printed in the same HTML hides nothing: the reader sees where it goes
       // whether or not it opens. Only the HTML's own visible text counts, never the plain part the reader is not shown.
-      const printed = decodeEntities(stripTags(i.bodyHtml ?? ''));
+      // And only for our own renderer's output: hand-written HTML keeps the rule in its strict form.
+      const printed = new Set(i.designed ? decodeEntities(stripTags(i.bodyHtml ?? '')).match(BARE_URL) ?? [] : []);
       const hidden = linksIn(i)
-        .filter((l) => l.visibleText !== '' && l.visibleText.trim() !== l.href.trim() && !printed.includes(l.href.trim()))
+        .filter((l) => l.visibleText !== '' && l.visibleText.trim() !== l.href.trim() && !printed.has(l.href.trim()))
         .map((l) => l.visibleText);
       return hidden.length === 0 ? null : { texts: hidden };
     },
@@ -509,8 +514,13 @@ export function containsOptOutInstruction(footerText: string): boolean {
 /** Run every rule. Pure; the same call serves the composer's preview and the send gate. */
 export function lintBroadcast(input: LintInput): LintResult {
   const findings: LintFinding[] = [];
+  // A merge field is read both as typed and as a reader with no name gets it: the fallback is text of the message, and
+  // `https://{שם|drive.google.com/x}` is a link for them.
+  const nameless = (s: string): string => personalise(s, { name: null });
+  const asRead: LintInput = { ...input, subject: nameless(input.subject), subjectB: input.subjectB ? nameless(input.subjectB) : null,
+    bodyText: nameless(input.bodyText), bodyHtml: input.bodyHtml ? nameless(input.bodyHtml) : input.bodyHtml ?? null };
   for (const rule of RULES) {
-    const detail = rule.check(input);
+    const detail = rule.check(input) ?? rule.check(asRead);
     if (detail === null) continue;
     findings.push({ rule: rule.id, severity: rule.severity, message: rule.message(detail), detail });
   }

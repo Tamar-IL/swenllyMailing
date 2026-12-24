@@ -75,7 +75,7 @@ export function buildBroadcastMessage(input: BuildInput): OutboundMessage {
   if (broadcast.design) {
     // Both parts from the same blocks for the same person: they cannot disagree about what was said.
     const ctx: RenderContext = {
-      person, groupIds: new Set(recipient.groupIds ?? []), replyAddress: identity.replyTo, brandName: tenant.displayName,
+      person, groupIds: recipient.groupIds === null ? null : new Set(recipient.groupIds ?? []), replyAddress: identity.replyTo, brandName: tenant.displayName,
       ...(input.files ? { files: input.files } : {}),
     };
     const shownFiles = new Set(visibleBlocks(broadcast.design, ctx.groupIds).flatMap((b) => (b.type === 'file' ? [b.fileId] : [])));

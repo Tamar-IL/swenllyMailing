@@ -8,8 +8,7 @@
 import type { Tx } from '../../db/pool.ts';
 import { canonicalJson } from '../../lib/reviewDigest.ts';
 import { audit } from '../audit/log.ts';
-import { reusableDesign } from '../design/content.ts';
-import { DesignRefused } from '../design/service.ts';
+import { DesignRefused, withoutGone } from '../design/service.ts';
 import { createGroup, listGroups } from '../groups/service.ts';
 import { setRule, type GroupRule } from '../groups/rules.ts';
 import { stripAdvertisingLabel } from '../templates/templatesPure.ts';
@@ -30,7 +29,7 @@ async function copyDraft(tx: Tx, input: CopyInput, src: BroadcastRow, audience: 
   catch (err) {
     // The file was removed since, or a group is gone: copy the rest and say what was left out.
     if (!(err instanceof DesignRefused) || src.design === null) throw err;
-    const reusable = reusableDesign(src.design);
+    const reusable = await withoutGone(tx, input.tenant, input.platformMailDomain, src.design);
     if (reusable.design === null) throw err;
     out = { broadcast: await make(reusable.design), droppedFiles: reusable.droppedFiles, droppedConditions: reusable.droppedConditions };
   }
@@ -64,7 +63,8 @@ export async function resendToMissed(
     let name = base;
     for (let i = 2; taken.has(name) && i < 100; i++) name = `${base} (${i})`;
     groupId = (await createGroup(tx, { tenantId: input.tenant.id, userId: input.userId, name, reserved: input.reservedNames, at: input.at })).id;
-    await setRule(tx, { tenantId: input.tenant.id, userId: input.userId, groupId, rule, at: input.at });
+    await setRule(tx, { tenantId: input.tenant.id, userId: input.userId, groupId, rule, at: input.at,
+      ...(src.audienceGroupId ? { smartOk: src.audienceGroupId } : {}) });
   }
   return { ...(await copyDraft(tx, input, src, { kind: 'group', groupId })), groupId };
 }

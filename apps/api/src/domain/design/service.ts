@@ -12,10 +12,8 @@ import { formatFileSize } from '../files/buttons.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 import { broadcastSender } from '../tenant/senderIdentity.ts';
 import type { DesignSurroundings } from './content.ts';
-import { designBodyText } from './content.ts';
-import { groupsOf, parseDesign, type Block, type EmailDesign } from './model.ts';
-
-export const DESIGN_TEXT_MAX = 50_000;
+import { designBodyText, DESIGN_TEXT_MAX } from './content.ts';
+import { groupsOf, hasLaneToken, isContentBlock, parseDesign, type Block, type EmailDesign } from './model.ts';
 
 export class DesignRefused extends AppError {
   readonly status = 400;
@@ -33,6 +31,27 @@ export async function knownGroups(tx: Tx, tenantId: string, d: EmailDesign): Pro
   const r = await tx.query<{ id: string }>(
     `SELECT id FROM groups WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND owner_saved_at IS NOT NULL`, [tenantId, ids]);
   return new Set(r.rows.map((x) => x.id));
+}
+
+/**
+ * The design without the parts that lost what they depend on: a deleted file, or a deleted group. The PART goes, never
+ * just its condition: words meant for one group must not reach everyone because that group is gone.
+ */
+export async function withoutGone(
+  tx: Tx, tenant: TenantRow, platformMailDomain: string, d: EmailDesign,
+): Promise<{ design: EmailDesign | null; droppedFiles: number; droppedConditions: number }> {
+  const groups = await knownGroups(tx, tenant.id, d);
+  const blocks: Block[] = [];
+  let droppedFiles = 0, droppedConditions = 0;
+  for (const b of d.blocks) {
+    if (b.showTo !== null && !groups.has(b.showTo.groupId)) { droppedConditions++; continue; }
+    if (b.type === 'file') {
+      const file = await readFileDetail(tx, b.fileId, tenant.slug, platformMailDomain);
+      if (!file || file.status !== 'active' || !file.paths.requestAddress?.address) { droppedFiles++; continue; }
+    }
+    blocks.push(b);
+  }
+  return { design: blocks.some(isContentBlock) ? { ...d, blocks } : null, droppedFiles, droppedConditions };
 }
 
 export async function prepareDesign(
@@ -59,6 +78,10 @@ export async function prepareDesign(
   }
   const design = { ...parsed.design, blocks };
   const bodyText = designBodyText(design, surroundingsOf(tenant, platformMailDomain));
+  // Pieces that are innocent one by one can still meet in the finished text.
+  if (hasLaneToken(designBodyText({ ...design, blocks: blocks.filter((b) => b.type !== 'file') }, surroundingsOf(tenant, platformMailDomain)))) {
+    throw new DesignRefused('design_invalid', { path: 'blocks', problem: 'reserved_token' });
+  }
   if ([...bodyText].length > DESIGN_TEXT_MAX) throw new DesignRefused('design_too_long', { max: DESIGN_TEXT_MAX });
   return { design, bodyText };
 }

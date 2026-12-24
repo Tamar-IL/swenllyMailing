@@ -27,7 +27,7 @@ import { broadcastSettings } from '../../domain/tenant/settings.ts';
 import { applyAdvertisingLabel, findBroadcast, type ComposeConfig } from '../../domain/broadcast/compose.ts';
 import { buildBroadcastMessage } from '../../domain/broadcast/send.ts';
 import { resolveBroadcastPlaceholders } from '../../domain/broadcast/placeholders.ts';
-import { groupsOf, type EmailDesign } from '../../domain/design/model.ts';
+import type { EmailDesign } from '../../domain/design/model.ts';
 import { laneSettingsFor } from '../../domain/files/deliver.ts';
 import type { LaneRegistry } from '../../domain/delivery/lanes.ts';
 import { resolveTestRecipient, settleTestSendFailed } from '../../domain/testsend/service.ts';
@@ -107,7 +107,7 @@ function sendOnce(deps: SendOwnerTestDeps): JobHandler {
       notice: `${TEST_NOTICE_HE}\n${TEST_UNSUB_NOTE_HE}`,
       ...(files ? { files: files.files, attachmentByFile: files.attachmentByFile } : {}),
       // The owner sees every block: a test has no group membership to pick by.
-      recipient: { id: testSendId, groupIds: plan.content.design ? groupsOf(plan.content.design) : [], subscriberId: '', email: plan.to, unsubscribeToken: TEST_UNSUBSCRIBE_TOKEN,
+      recipient: { id: testSendId, groupIds: null, subscriberId: '', email: plan.to, unsubscribeToken: TEST_UNSUBSCRIBE_TOKEN,
         consentAt: null, consentRecordId: null, sendAttempts: 0 },
     });
     // m-5: a real List-Unsubscribe (mailto or https one-click) on a test mail would invite a mail client to "unsubscribe"

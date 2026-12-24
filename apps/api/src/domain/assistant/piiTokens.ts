@@ -61,6 +61,24 @@ const wholeTokens = (text: string, cuts: Cut[]): Cut[] => {
   return merged;
 };
 
+/**
+ * What touches a placeholder. `⟦כתובת 1⟧.evil.example` restores to somebody else's address and `9⟦טלפון 1⟧` to somebody else's
+ * number, so a letter, digit or address character may stand right beside one only where the owner's own text had it. The same goes
+ * for the fallback of a merge field, which only people without a name ever read. Hebrew letters before are a prefix (`ל⟦טלפון 1⟧`).
+ */
+type Edge = { before: string; after: string; fallback: boolean };
+const BEFORE = /(?:[^\P{L}\u05D0-\u05EA]|[\p{N}@⟧])[.\-_%+]*$|[@%+_]$/u;
+const AFTER = /^[.\-_%+]*[\p{L}\p{N}@⟦]/u;
+const NEAR = 40;
+function edgesOf(text: string): [string, Edge][] {
+  return [...text.matchAll(TOKEN)].filter((m) => !m[0].startsWith(`⟦${LABEL.mark}`)).map((m) => {
+    const left = text.slice(Math.max(0, m.index! - NEAR), m.index!), right = text.slice(m.index! + m[0].length, m.index! + m[0].length + NEAR);
+    return [m[0], { before: BEFORE.exec(left)?.[0] ?? '', after: AFTER.exec(right)?.[0] ?? '', fallback: /\{[^{}\n]*\|[^{}\n]*$/.test(text.slice(Math.max(0, m.index! - 80), m.index!)) }];
+  });
+}
+/** The edges the owner's text had, kept beside the map they belong to. */
+const SOURCE_EDGES = new WeakMap<TokenMap, Map<string, Edge>>();
+
 const MAX_ROUNDS = 6;
 
 /**
@@ -106,6 +124,7 @@ export function tokeniseFields<K extends string>(fields: Record<K, string>): Tok
     }
     out[key] = text;
   }
+  SOURCE_EDGES.set(map, new Map((Object.keys(out) as K[]).flatMap((k) => edgesOf(out[k]))));
   return { fields: out, map };
 }
 
@@ -128,6 +147,13 @@ export function restoreFields<K extends string>(modelFields: Record<K, string>, 
     const text = modelFields[key];
     if (detectPii(text).length > 0) return { ok: false, code: 'contact_detail_in_text' };
     for (const m of text.matchAll(TOKEN)) used.push(m[0]);
+    if (/[⟦⟧]/.test(text.replace(TOKEN, ''))) return { ok: false, code: 'placeholder_changed' };   // almost a placeholder: it would be stored as literal text
+    for (const [token, e] of edgesOf(text)) {
+      const was = SOURCE_EDGES.get(map)?.get(token);
+      if ((e.before !== '' && e.before !== was?.before) || (e.after !== '' && e.after !== was?.after) || (e.fallback && !was?.fallback)) {
+        return { ok: false, code: 'placeholder_changed' };
+      }
+    }
   }
   const want = [...map.keys()].sort();
   if (used.length !== want.length || [...used].sort().some((t, i) => t !== want[i])) return { ok: false, code: 'placeholder_changed' };

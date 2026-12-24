@@ -7,7 +7,12 @@ export const escapeHtml = (s: string): string =>
   s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 
 const TOKEN = /(https?:\/\/[^\s<>"'`*^]+)|\*\*([^*]+?)\*\*|\^\^([^^]+?)\^\^|==((?:(?!==).)+?)==|__((?:(?!__).)+?)__/gs;
-const TRAILING = /[.,;:!?)\]}]+$/;
+/** Punctuation that ends the sentence, not the address. A loop, because `[...]+$` is quadratic on a run that is not at the end. */
+const trailing = (url: string): string => {
+  let n = url.length;
+  while (n > 0 && '.,;:!?)]}'.includes(url[n - 1]!)) n--;
+  return url.slice(n);
+};
 
 export type InlineStyle = { accent: string };
 
@@ -18,7 +23,7 @@ export function inlineHtml(text: string, style: InlineStyle, depth = 0): string 
     out += escapeHtml(text.slice(last, m.index));
     last = m.index + m[0].length;
     if (m[1] !== undefined) {
-      const tail = m[1].match(TRAILING)?.[0] ?? '';
+      const tail = trailing(m[1]);
       const url = m[1].slice(0, m[1].length - tail.length);
       out += /^https?:\/\/.+/i.test(url) ? linkHtml(url, style.accent) + escapeHtml(tail) : escapeHtml(m[1]);
     } else {

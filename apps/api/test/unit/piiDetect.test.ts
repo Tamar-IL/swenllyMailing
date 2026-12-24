@@ -251,7 +251,9 @@ describe('piiTokens: one map across fields, literal brackets (L-2)', () => {
     assert.ok(r.ok && r.text === text);
     // a model text that tries to use the owner's literal as a token is refused, and an unedited text restores
     assert.deepEqual(restore(lit, tokenise(lit).map).ok, false, 'the owner literal is not a token of the map');
-    assert.deepEqual(restore(lit, new Map([['⟦טלפון 1⟧', 'x']])), { ok: true, text: 'מחיר x ⟧' }, 'sanity: a token of the map is restored');
+    const map = new Map([['⟦טלפון 1⟧', 'x']]);
+    assert.deepEqual(restore('מחיר ⟦טלפון 1⟧', map), { ok: true, text: 'מחיר x' }, 'sanity: a token of the map is restored');
+    assert.deepEqual(restore(lit, map), { ok: false, code: 'placeholder_changed' }, 'a stray bracket is a misspelled placeholder, never text');
   });
   it('a bracket inside an address is covered by the address token', () => {
     const t = tokenise('⟦x⟧@y.co');

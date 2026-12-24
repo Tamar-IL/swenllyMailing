@@ -96,6 +96,7 @@ const PAUSE_REASON_COPY: Record<string, string> = {
   audience_empty: 'בקבוצה אין נמענים שאפשר לשלוח אליהם',
   audience_group_unusable: 'הקבוצה נמחקה או הועברה לארכיון',
   audience_unchosen: 'צריך לבחור קהל לשליחה',
+  plan_limit: 'המסלול שלכם לא כיסה את השליחה במועד הזה',
   owner_inactive: 'החשבון אינו פעיל',
   operator: 'השליחה הושהתה על ידי הצוות שלנו',
   unrecorded: 'הסיבה להשהיה לא נשמרה',

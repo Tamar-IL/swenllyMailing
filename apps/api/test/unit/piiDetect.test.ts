@@ -271,7 +271,8 @@ describe('piiTokens: one map across fields, literal brackets (L-2)', () => {
 describe('linear time (review 85 M1, 84 N-1): the detector runs on every stored byte on every request', () => {
   const N = 60000;
   /** Wall time of `fn`, best of two (one cold run can pay for the regex compiler and the GC). */
-  const ms = (fn: () => unknown): number => { let best = Infinity; for (let i = 0; i < 2; i++) { const t = process.hrtime.bigint(); fn(); best = Math.min(best, Number(process.hrtime.bigint() - t) / 1e6); } return best; };
+  // Processor time, not the clock on the wall: on a busy machine the wall clock measures the neighbours.
+  const ms = (fn: () => unknown): number => { let best = Infinity; for (let i = 0; i < 3; i++) { const t = process.cpuUsage(); fn(); const u = process.cpuUsage(t); best = Math.min(best, (u.user + u.system) / 1000); } return best; };
   const BOUND = 200;
   const SHAPES: [string, string][] = [
     ["60,000 'a'", 'a'.repeat(N)], ["60,000 '-'", '-'.repeat(N)], ["60,000 'ש'", 'ש'.repeat(N)], ["'1.1.' x 15,000", '1.1.'.repeat(N / 4)],

@@ -118,9 +118,10 @@ export type KeyCheck = { ok: true; principal: KeyPrincipal } | { ok: false; code
 
 /**
  * `tx` is the pre-tenant role: the key is what names the tenant. The reason a key failed is told only to a caller who proved
- * the secret; a wrong secret and an unknown id are one answer.
+ * the secret; a wrong secret and an unknown id are one answer. `leaving`: the request takes one person off the list, which a
+ * business may do in every standing.
  */
-export async function checkApiKey(tx: Tx, presented: string, now: Date): Promise<KeyCheck> {
+export async function checkApiKey(tx: Tx, presented: string, now: Date, leaving = false): Promise<KeyCheck> {
   const m = KEY.exec(presented);
   if (!m) return { ok: false, code: 'key_invalid' };
   const r = await tx.query<{
@@ -138,7 +139,7 @@ export async function checkApiKey(tx: Tx, presented: string, now: Date): Promise
   if (!row || !same) return { ok: false, code: 'key_invalid' };
   if (row.revoked_at) return { ok: false, code: 'key_revoked' };
   if (row.expires_at && row.expires_at <= now) return { ok: false, code: 'key_expired' };
-  if (row.tenant_status !== 'active' || row.user_status !== 'active' || row.role !== 'owner') return { ok: false, code: 'account_inactive' };
+  if ((row.tenant_status !== 'active' && !leaving) || row.user_status !== 'active' || row.role !== 'owner') return { ok: false, code: 'account_inactive' };
   if (!row.last_used_at || now.getTime() - row.last_used_at.getTime() >= USED_EVERY_MS) {
     await tx.query(`UPDATE api_keys SET last_used_at = $2 WHERE id = $1`, [row.id, now]);
   }

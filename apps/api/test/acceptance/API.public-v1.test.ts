@@ -111,6 +111,22 @@ describe('public API v1', () => {
     assert.equal((await v1(t, k.secret, 'GET', '/account')).body['error'], 'account_inactive');
   });
 
+  it('a suspended business can still take a person off its list, and nothing else', async () => {
+    const c = await createTenant(t.db, 'delta'), sc = await signIn(t, c), k = await makeKey(t, sc, all);
+    const added = await v1(t, k.secret, 'POST', '/subscribers', { email: 'leaver@reader.example', consent: CONSENT });
+    assert.equal(added.status, 202, JSON.stringify(added.body));
+    const id = (await v1<{ data: { id: string }[] }>(t, k.secret, 'GET', '/subscribers')).body.data[0]!.id;
+    await t.db.withSystem((tx) => tx.query(`UPDATE tenants SET status = 'suspended' WHERE id = $1`, [c.id]));
+    for (const [method, path, body] of [['GET', '/subscribers'], ['POST', '/subscribers', { email: 'x@reader.example', consent: CONSENT }], ['PATCH', `/subscribers/${id}`, { name: 'x' }]] as const) {
+      assert.equal((await v1(t, k.secret, method, path, body)).body['error'], 'account_inactive', `${method} ${path}`);
+    }
+    const out = await v1(t, k.secret, 'POST', `/subscribers/${id}/unsubscribe`);
+    assert.equal(out.status, 200, JSON.stringify(out.body));
+    assert.equal(out.body['status'], 'unsubscribed');
+    await t.db.withSystem((tx) => tx.query(`UPDATE users SET status = 'disabled' WHERE id = $1`, [sc.userId]));
+    assert.equal((await v1(t, k.secret, 'POST', `/subscribers/${id}/unsubscribe`)).body['error'], 'account_inactive');
+  });
+
   it('adding a person sends the confirmation mail and waits for their answer', async () => {
     nextMinute();
     const k = await makeKey(t, sa, all);

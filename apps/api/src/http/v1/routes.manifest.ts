@@ -139,7 +139,7 @@ export const V1_ROUTES: readonly V1Route[] = [
     },
   },
   {
-    method: 'POST', url: '/api/v1/subscribers/:id/unsubscribe', auth: 'key', scope: 'subscribers', capability: 'prepare', resourceParam: 'id', resource: 'subscriber',
+    method: 'POST', url: '/api/v1/subscribers/:id/unsubscribe', auth: 'key', leaves: true, scope: 'subscribers', capability: 'prepare', resourceParam: 'id', resource: 'subscriber',
     handler: async (ctx) => {
       const personId = id(ctx);
       await onePerson(ctx, personId);

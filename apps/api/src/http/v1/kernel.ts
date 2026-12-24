@@ -43,6 +43,8 @@ export type V1Route = {
   scope: Scope;
   /** There is no `owner_commit` here, and the type is the reason: a key prepares, the owner commits. */
   capability: 'read' | 'prepare';
+  /** Takes one person off the list: answered in every standing of the business (suspended, closed). Nothing else may say so. */
+  leaves?: true;
   resourceParam?: string;
   resource?: ResourceKind;
   /** For the isolation test: what to send so that the caller's OWN id answers 2xx. */
@@ -84,7 +86,7 @@ export function registerV1Routes(app: AppServer, deps: DashboardDeps, routes: re
           const presented = typeof header === 'string' ? BEARER.exec(header)?.[1] : undefined;
           if (!presented) throw new V1Error('key_missing');
           const key = await deps.db.withSystem(async (tx) => {
-            const check = await checkApiKey(tx, presented, now);
+            const check = await checkApiKey(tx, presented, now, route.leaves === true);
             if (!check.ok) return check;
             const rate = await countRequest(tx, `apikey:${check.principal.keyId}`, REQUESTS_PER_MINUTE, 60, now);
             return { ...check, rate };

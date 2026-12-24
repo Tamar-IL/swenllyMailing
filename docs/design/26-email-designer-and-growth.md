@@ -64,6 +64,11 @@ Turning it off stops a batch before the next person. Whoever was waiting more th
 Activation answers `trigger_busy` while a scheduled send holds its smart group still. Everything is edited while OFF (`409 automation_active`). Steps or automations that reached people cannot be deleted.
 Once activated, the trigger is fixed (`409 automation_trigger_fixed`).
 
+**Who a message reaches when switched on again.** People who had the event in the last 7 days, pause included, and have not received it. A step
+counts only events after both the first activation and the moment it was added (`broadcasts.step_since`, 0355). The screen says so: a different
+sentence before the first activation (`onlyNew`) and after it (`onlyRecent`). Groups named by a part's `showTo` are refreshed in the same sweep
+as trigger groups. The welcome recipe starts on day 3, because the confirmation mail already welcomes.
+
 ## 5. Reports and export
 
 `GET /api/reports`: 12 months of joined / left / bounced, the last 20 broadcasts and automation steps. There are no open or
@@ -81,9 +86,14 @@ table (`tools/designBlocks.ts`); `parseDesign` is the control. Rules, each with 
 - It cannot add or drop a file block, choose who sees a block, or write an unsubscribe line, a label or a sender identity.
 - Automation steps are not its drafts, in the tools and in the database policy.
 
+**Checks read the final text.** `readings()` gives each field as a reader gets it: invisible characters and marks removed, spaces collapsed, with
+a name and without one. Token edges, the PII scan, the split-phone check and the "still visible" check run on those, the last after `parseDesign`.
+`lockedWords.ts` lists every opt-out, label or identity phrase; only phrases that were not there before are refused. The split-phone check
+needs a real Israeli prefix and length and ignores prices, dates and hours: "must pass" cases sit beside the attacks in `RT-designer`.
+
 ## 7. Lint added here
 
-L-13 name field with no fallback; L-14 nothing for everyone, or a missing group; L-15 sample words of a starter left in. Merge fields are linted
+L-13 name field with no fallback; L-14 nothing for everyone, or a missing group; L-15 sample words of a starter left in; L-16 HTML over 90 KB (Gmail cuts at about 102 KB, footer included). Merge fields are linted
 both as typed and as a reader with no name gets them. L-04 accepts a button only in our own renderer's output, with its whole address printed.
 
 ## 8. Rolling it out

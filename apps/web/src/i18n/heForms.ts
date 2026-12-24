@@ -148,3 +148,13 @@ export const errors: Record<string, string> = {
   owner_only: 'רק בעל החשבון יכול לעשות את זה.',
 };
 export const saveFailed = 'לא הצלחנו לשמור. נסו שוב.';
+
+/** The ready designs as the owner reads them in the gallery. The server holds the same Hebrew (`serverWords.test.ts`). */
+export const designs: Record<string, { name: string; about: string }> = {
+  simple: { name: 'פשוט וקצר', about: 'כתובת מייל וכפתור. הכי מהיר למלא.' },
+  sale: { name: 'מבצעים והנחות', about: 'לחנות שמספרת ראשונה ללקוחות שלה.' },
+  weekly: { name: 'מכתב שבועי', about: 'לעלון, לשיעור או לטור קבוע.' },
+  arrivals: { name: 'מוצרים חדשים', about: 'עדכון כשמגיעה סחורה חדשה.' },
+  event: { name: 'אירועים ומפגשים', about: 'להרצאות, לסדנאות ולימי מכירה.' },
+  counter: { name: 'ליד הקופה', about: 'אותיות גדולות, לטאבלט או לקוד סריקה בחנות.' },
+};

@@ -7,6 +7,9 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { lintWords } from '../src/i18n/en.ts';
+import * as heForms from '../src/i18n/heForms.ts';
+import * as enForms from '../src/i18n/enForms.ts';
+import { FORM_DESIGN_TEXT_HE } from '../../api/src/i18n/forms.he.ts';
 
 const under = (dir: string): string[] => readdirSync(dir).flatMap((e) => {
   const full = join(dir, e);
@@ -71,5 +74,11 @@ describe('what the server says, in the screen’s words', () => {
       assert.ok(words && words.what, rule);
       assert.doesNotMatch(`${words.what} ${words.why} ${words.fix}`, /[\u05D0-\u05EA]{2,}(?![^“]*”)/, rule);
     }
+  });
+
+  it('has its own name and description for every ready form design the server sends', () => {
+    const server = Object.fromEntries(Object.entries(FORM_DESIGN_TEXT_HE).map(([id, d]) => [id, { name: d.name, about: d.about }]));
+    assert.deepEqual(heForms.designs, server);
+    assert.deepEqual(Object.keys(enForms.designs), Object.keys(server));
   });
 });

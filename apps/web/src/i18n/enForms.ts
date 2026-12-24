@@ -144,3 +144,13 @@ export const errors: Record<string, string> = {
   owner_only: 'Only the account owner can do this.',
 };
 export const saveFailed = 'We couldn’t save. Try again.';
+
+/** The ready designs in the gallery: their names and what each is for. Their page text is for readers and stays Hebrew. */
+export const designs: typeof he.designs = {
+  simple: { name: 'Short and simple', about: 'An email address and a button. The quickest to fill in.' },
+  sale: { name: 'Sales and discounts', about: 'For a shop that tells its customers first.' },
+  weekly: { name: 'Weekly letter', about: 'For a bulletin, a class or a regular column.' },
+  arrivals: { name: 'New arrivals', about: 'An update when new stock comes in.' },
+  event: { name: 'Events and meetups', about: 'For lectures, workshops and sale days.' },
+  counter: { name: 'At the counter', about: 'Large letters, for a tablet or a scan code in the shop.' },
+};

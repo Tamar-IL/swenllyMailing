@@ -149,7 +149,8 @@ export function createDb(config: DbConfig): Db {
         throw new Error('withTenant: actingUserId must be a uuid');
       }
       return inTransaction(appPool, async (c) => {
-        await c.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
+        // `app.now` carries the injected clock to the one trigger that has to write a time of its own (0441).
+        await c.query('SELECT set_config($1, $2, true), set_config($3, $4, true)', ['app.tenant_id', tenantId, 'app.now', config.clock?.now().toISOString() ?? '']);
         // RT4-05 (0200): set only when the caller has one — omitted, app_current_user() reads
         // back NULL for this transaction, same as app_current_tenant() would for a caller that
         // never set the tenant GUC either.

@@ -48,7 +48,7 @@ export const step = {
     remove_from_group: 'האדם יוצא מקבוצה שתבחרו. הוא נשאר ברשימה.', notify_owner: 'תקבלו מייל עם הכתובות של מי שהגיע לכאן. לכל היותר מייל אחד בשעה.',
   } as Record<string, string>,
   add: 'הוספת שלב',
-  addInPath: (path: string): string => `הוספת שלב בדרך "${path}"`,
+  addInPath: (path: string, question: string): string => `הוספת שלב למי שהתשובה שלו ${path}: ${question}`,
   dialogTitle: 'שלב חדש',
   editTitle: 'עריכת השלב',
   kindLegend: 'מה קורה בשלב הזה',
@@ -65,6 +65,8 @@ export const step = {
   placeLabel: 'איפה השלב',
   placeMain: 'לכולם',
   placeIn: (path: string, question: string): string => `רק אם ${path}: ${question}`,
+  placeAt: (path: string, question: string, when: string): string => `רק אם ${path}: ${question} (${when})`,
+  chooseGroup: 'בחרו קבוצה.',
   addTo: (group: string | null): string => `הוספה לקבוצה ${q(group)}`,
   removeFrom: (group: string | null): string => `הוצאה מהקבוצה ${q(group)}`,
   notify: 'שולחים אליכם מייל עדכון',
@@ -80,6 +82,7 @@ export const check = {
   file: (name: string | null, any: boolean): string => (any ? 'ביקש קובץ כלשהו?' : `ביקש את הקובץ ${q(name)}?`),
   group: (name: string | null): string => `נמצא בקבוצה ${q(name)}?`,
   message: (subject: string | null): string => `קיבל את ההודעה ${q(subject)}?`,
+  ofThisFlow: (n: number, subject: string): string => `הודעה ${n} כאן: ${subject}`,
   yes: 'כן', no: 'לא',
   pathYes: 'אם כן', pathNo: 'אם לא',
   emptyPath: 'אין כאן שלב. פשוט ממשיכים הלאה.',
@@ -114,7 +117,6 @@ export const flow = {
     group: (n: number): string => plural(n, { one: 'אחד הצטרף לקבוצה', two: 'שניים הצטרפו לקבוצה', many: '{n} הצטרפו לקבוצה' }),
   } as Record<string, (n: number) => string>,
   planLimited: 'נגמרה מכסת ההודעות של המסלול שלכם. מי שהגיע תורו ממתין, וימשיך כשתתחדש המכסה או כשתשדרגו. הודעה שמאחרת ביותר מ־7 ימים לא תישלח.',
-  planLink: 'למסלול שלי',
 } as const;
 
 export const exits = {
@@ -124,7 +126,6 @@ export const exits = {
   file: (name: string | null, any: boolean): string => (any ? 'מי שביקש קובץ כלשהו.' : `מי שביקש את הקובץ ${q(name)}.`),
   group: (name: string | null): string => `מי שנמצא בקבוצה ${q(name)}.`,
   change: 'שינוי',
-  dialogTitle: 'מתי עוצרים באמצע',
   dialogHelp: 'מי שזה קורה לו לא מקבל את ההמשך, גם אם הודעה כבר ממתינה לצאת. בשביל מי שביקש קובץ לפני שהתחיל, הסדרה ממשיכה כרגיל.',
   add: 'הוספת סיבה לעצירה',
   row: (n: number): string => `סיבה ${n}`,
@@ -169,7 +170,6 @@ export const trial = {
 
 export const activate = {
   what: 'מה יקרה, לפי הסדר',
-  exits: 'מתי עוצרים באמצע',
   problem: {
     group_unusable: 'הקבוצה כבר לא זמינה: היא בארכיון, נמחקה או הפכה לחכמה. בחרו קבוצה אחרת.',
     file_unusable: 'הקובץ נמחק. בחרו קובץ אחר.',
@@ -178,7 +178,6 @@ export const activate = {
   loop: (through: string[]): string => (through.length === 0
     ? 'המסלול מצרף אנשים לקבוצה שממנה הוא עצמו מתחיל, והם היו מסתובבים במעגל. שנו את הקבוצה.'
     : `המסלול מעביר אנשים לאוטומציה ${through.map((x) => `"${x}"`).join(', ומשם ל־')}, והיא מחזירה אותם לכאן. כדי שלא יסתובבו במעגל, שנו קבוצה או השהו אותה.`),
-  inExits: 'מתי עוצרים באמצע',
   noSteps: 'הוסיפו הודעה או פעולה אחת לפחות.',
 } as const;
 

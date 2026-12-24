@@ -16,7 +16,7 @@ export const auto = {
   status: { draft: 'כבויה', active: 'פעילה', paused: 'מושהית' } as Record<string, string>,
   messages: { one: 'הודעה אחת', two: 'שתי הודעות', many: '{n} הודעות' },
   noMessages: 'אין עדיין הודעות',
-  totals: 'נשלחו {sent} · ממתינים {waiting}',
+  totals: 'נשלחו {sent} · באמצע הדרך {waiting}',
   create: 'יצירה',
   cancel: 'ביטול',
   close: 'סגירה',
@@ -179,7 +179,7 @@ export const rules = {
   joinAny: 'או',
   inUse: {
     rule: 'קבוצה חכמה אחרת בנויה לפי הקבוצה הזו. שנו את התנאים שלה קודם, או העבירו את הקבוצה לארכיון.',
-    automation: 'אוטומציה מתחילה כשמצטרפים לקבוצה הזו. שנו או מחקו אותה קודם, או העבירו את הקבוצה לארכיון.',
+    automation: 'אוטומציה משתמשת בקבוצה הזו. שנו או מחקו אותה קודם, או העבירו את הקבוצה לארכיון.',
   } as Record<string, string>,
   errors: {
     rule_invalid: 'אחד התנאים לא מלא או לא תקין.',

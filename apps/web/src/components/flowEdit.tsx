@@ -163,12 +163,13 @@ export function ExitsDialog({ a, open, onClose, onSaved }: FlowDialogProps & { o
 const EVERY = [1, 2, 3, 6, 12];
 /** Once each, or again when they come back. A group by date gets no "12 months": the week can open a day earlier next year. */
 export function RepeatDialog({ a, open, onClose, onSaved }: FlowDialogProps & { open: boolean }) {
-  const first = String(a.repeatMonths ?? (a.trigger.byDate ? 6 : 3));
+  const max = a.trigger.maxRepeatMonths;   // the server refuses more, so more is never offered
+  const first = String(Math.min(max, a.repeatMonths ?? (a.trigger.byDate ? 6 : 3)));
   const [again, setAgain] = useState(a.repeatMonths !== null);
   const [months, setMonths] = useState(first);
   const name = useId();
   useEffect(() => { if (open) { setAgain(a.repeatMonths !== null); setMonths(first); } /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [open]);
-  const offered = [...new Set([...EVERY.filter((m) => !a.trigger.byDate || m < 12), Number(first)])].sort((x, y) => x - y);
+  const offered = [...new Set([...EVERY.filter((m) => m <= max), Number(first)])].sort((x, y) => x - y);
   return (
     <EditDialog open={open} title={hf.repeat.title} submitLabel={hg.auto.save} onClose={onClose}
       onSubmit={async () => { onSaved(await saveAutomation(`/api/automations/${a.id}`, { repeatMonths: again ? Number(months) : null })); }}>
@@ -184,7 +185,7 @@ export function RepeatDialog({ a, open, onClose, onSaved }: FlowDialogProps & { 
       {again ? (
         <>
           <SelectField label={hf.repeat.monthsLabel} placeholder={null} value={months} onChange={setMonths} options={offered.map((m) => ({ value: String(m), label: hf.repeat.every(m) }))} />
-          <p className="footnote">{a.trigger.byDate ? hf.repeat.dateNote : hf.repeat.countedFrom}</p>
+          <p className="footnote">{a.trigger.byDate ? (max >= 6 ? hf.repeat.dateNote : hf.repeat.dateMax(max)) : hf.repeat.countedFrom}</p>
         </>
       ) : null}
     </EditDialog>

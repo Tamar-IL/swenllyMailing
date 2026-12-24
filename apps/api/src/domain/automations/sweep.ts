@@ -320,14 +320,16 @@ async function answer(t: Turn): Promise<void> {
   await record(t, readyFor(t), `CASE WHEN ${checkSql(t.step, '$6', thisGo)} THEN 'yes' ELSE 'no' END`, 'true', [checkRef(t.step)]);
 }
 
+/** Not somebody who left out the topic the automation starts from: they are neither written to nor "waiting for room". */
+const TOPIC_KEPT = `NOT EXISTS (SELECT 1 FROM automations au WHERE au.tenant_id = r.tenant_id AND au.id = r.automation_id AND au.trigger_group_id IS NOT NULL AND ${leftOutSql('au.trigger_group_id')})`;
+
 /** Put the message in the ordinary send queue, for as many as the plan allows. Whoever cannot be written to yet stays, up to the lateness limit. */
 async function sendMessage(t: Turn, allowance: number): Promise<number> {
   const { tx, tenantId, step, at } = t;
   if (allowance === 0) return 0;
   const r = await tx.query(
     `INSERT INTO broadcast_recipients (tenant_id, broadcast_id, subscriber_id, occurrence, queued_at)
-     SELECT $1, $3, r.subscriber_id, r.occurrence, $4 FROM ${readyFor(t)} AND ${sendableSql('$4')}
-        AND NOT EXISTS (SELECT 1 FROM automations au WHERE au.tenant_id = r.tenant_id AND au.id = r.automation_id AND au.trigger_group_id IS NOT NULL AND ${leftOutSql('au.trigger_group_id')})
+     SELECT $1, $3, r.subscriber_id, r.occurrence, $4 FROM ${readyFor(t)} AND ${sendableSql('$4')} AND ${TOPIC_KEPT}
       ORDER BY r.next_due_at, r.id LIMIT $6
      -- Dropped when they left, and they came back into the same go: it never went out, so it goes back in the queue.
      ON CONFLICT (broadcast_id, subscriber_id, occurrence) DO UPDATE SET status = 'queued', skip_reason = NULL, queued_at = $4, sending_at = NULL, send_attempts = 0
@@ -342,7 +344,7 @@ async function sendMessage(t: Turn, allowance: number): Promise<number> {
 }
 
 const someoneIsStuck = async (t: Turn): Promise<boolean> =>
-  ((await t.tx.query(`SELECT 1 FROM ${readyFor(t)} AND ${sendableSql('$4')} LIMIT 1`, base(t))).rowCount ?? 0) > 0;
+  ((await t.tx.query(`SELECT 1 FROM ${readyFor(t)} AND ${sendableSql('$4')} AND ${TOPIC_KEPT} LIMIT 1`, base(t))).rowCount ?? 0) > 0;
 
 /** Somebody new, somebody waiting since before a pause, or a row a crash left half sent: one job per message at a time (the key). The job itself knows about windows, holds and batches. */
 async function wakeSender({ tx, tenantId, step, at }: Turn, queue: Queue, added: number): Promise<void> {

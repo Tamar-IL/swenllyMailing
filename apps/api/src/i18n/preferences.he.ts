@@ -11,6 +11,8 @@ export type PreferenceState = {
   pausedUntil: string | null;
   pauseOffered: boolean;
   topicsOnly: boolean;
+  /** Choosing is switched off: the one mail that still goes says so. */
+  off?: boolean;
 };
 export type PreferenceChange = { added: string[]; removed: string[]; general: 'on' | 'off' | null; pause: 'set' | 'ended' | null };
 export type PreferenceMail = PreferenceState & { change?: PreferenceChange };
@@ -69,7 +71,22 @@ export function menuMail(business: string, s: PreferenceState): { subject: strin
   };
 }
 
+/** The owner switched choosing off: what was chosen still holds, and the way out is said. */
+export function offMail(business: string): { subject: string; textBody: string } {
+  return {
+    subject: `${business}: אי אפשר לשנות את הבחירה כרגע`,
+    textBody: [
+      'שלום,',
+      `כרגע אי אפשר לבחור במייל אילו הודעות לקבל מאת ${business}.`,
+      'מה שבחרתם בעבר, אם בחרתם, נשאר בתוקף.',
+      '',
+      'כדי להפסיק לקבל מאיתנו בכלל, השיבו להודעה הזו: הסר',
+    ].join('\n'),
+  };
+}
+
 export function helpMail(business: string, s: PreferenceState): { subject: string; textBody: string } {
+  if (s.off) return offMail(business);
   return {
     subject: `${business}: לא הבנתי, ולא שיניתי כלום`,
     textBody: [
@@ -116,7 +133,10 @@ export const ownSentences = (business: string, s: PreferenceState): string[] => 
  * Our own sentences that mention leaving, whatever the business or its topics. A quoted copy of one of them, with no quote
  * mark, is not the reader asking to leave.
  */
-export const fixedSentences = (): string[] => ownSentences('', { topics: [], general: true, pausedUntil: null, pauseOffered: true, topicsOnly: false });
+export const fixedSentences = (): string[] => [
+  ...ownSentences('', { topics: [], general: true, pausedUntil: null, pauseOffered: true, topicsOnly: false }),
+  offMail('').textBody, footerLines('').join('\n'),
+];
 
 /** Under the removal lines of a mailing, when the owner switched the preference centre on. */
 export const footerLines = (address: string): string[] => [

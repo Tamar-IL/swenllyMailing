@@ -112,6 +112,7 @@ import { handleImportReply } from '../subscribe/importReply.ts';
 import type { BreakerThresholds } from '../import/breaker.ts';
 import type { ContactHmacRing } from '../../lib/contactHmac.ts';
 import { recordReason } from '../subscribe/reason.ts';
+import { sentTexts } from '../preferences/config.ts';
 import { handleUnsubscribe, type UnsubscribeOutcome } from '../subscribe/unsubscribe.ts';
 import { handleFileRequest, type FileRequestOutcome } from '../files/request.ts';
 import { handleFileRequestConfirm, type FileConfirmOutcome } from '../files/confirmRequest.ts';
@@ -346,7 +347,7 @@ export async function processInbound(deps: PipelineDeps, inboundMessageId: strin
 
   // ---- ④ INTENT CLASSIFY ----------------------------------------------------------------
   const body = message.strippedText ?? message.textBody ?? '';
-  const intent = classify(resolution.slot, body, message.subject);
+  const intent = classify(resolution.slot, body, message.subject, sentTexts(tenant));
 
   // ---- ⑤ DISPATCH -----------------------------------------------------------------------
   const detail = await dispatch(deps, { tenant, intent, message, body, at });

@@ -3,7 +3,8 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { asksPreferences, isAutomated, isForwarded, mentionsLeaving, ownWords, parseAnswer } from '../../src/domain/preferences/parse.ts';
+import { asksPreferences, isAutomated, isForwarded, ownWords, parseAnswer } from '../../src/domain/preferences/parse.ts';
+import { holdsLeaveWord, isPlainLeaveRequest, mentionsLeaving } from '../../src/domain/preferences/leaving.ts';
 import { classify } from '../../src/domain/inbound/classify.ts';
 import { confirmMail, footerLines, helpMail, menuMail, ownSentences, type PreferenceState } from '../../src/i18n/preferences.he.ts';
 
@@ -74,6 +75,75 @@ describe('preference answers', () => {
     for (const slot of [{ kind: 'prefs', token: 'a'.repeat(26) }, { kind: 'prefs', token: null }, { kind: 'bare' }, { kind: 'subscribe' }] as const) {
       assert.equal(classify(slot, 'העדפות\nהסר').kind, 'unsubscribe', slot.kind);
       assert.equal(classify(slot, '1, 3 הסר', 'העדפות').kind, 'unsubscribe', slot.kind);
+    }
+  });
+});
+
+const PREFS = { kind: 'prefs', token: 'a'.repeat(26) } as const;
+const RE = 'Re: חנות: בחרו מה לקבל';
+const kind = (body: string, subject: string | null = RE, sent: string[] = []) => classify(PREFS, body, subject, sent).kind;
+
+describe('leaving: when in doubt it is leaving', () => {
+  it('every probe the review found', () => {
+    for (const body of ['לא, הסר', 'לא רוצה, הסר', 'לא מעוניין הסר', 'לא. תסירו אותי', 'לא תודה, להסיר', 'בלי הודעות, תסירו', '1\nלא תודה. הסר', '1 להסרה', 'להסרה בבקשה, 2',
+      'תסירי אותי', 'הסירוני', 'אבקש להסיר1', '1, stop', '2 ביטול', 'תפסיקו לשלוח לי', 'לא לשלוח לי יותר', '0 הסר', 'די', 'מספיק, 1', 'remove 2', '1 unsubscribe', 'תורידו אותי', 'לא מעוניין']) {
+      assert.equal(kind(body), 'unsubscribe', JSON.stringify(body));
+    }
+  });
+
+  const WORDS = ['הסר', 'הסרה', 'להסרה', 'הסרו', 'הסירו', 'הסירי', 'הסירוני', 'להסיר', 'תסיר', 'תסירו', 'תסירי', 'והסר', 'ביטול', 'לבטל', 'בטלו', 'להפסיק', 'הפסיקו', 'תפסיקו', 'הפסק', 'stop', 'STOP', 'unsubscribe', 'remove', 'די', 'מספיק'];
+  const NUMBERS = ['', '1', '2,3', '1, 2', '1 ו-3', '10', '0'];
+  const POLITE = ['', 'בבקשה', 'תודה', 'נא', 'תודה רבה'];
+  const PUNCT = ['', '.', '!', ',', '?', ' -', ':', '...'];
+
+  it('generated: every leave word, before, after, on its own line and as the subject, with numbers, courtesy and punctuation', () => {
+    const missed: string[] = [];
+    let made = 0;
+    for (const w of WORDS) for (const n of NUMBERS) for (const p of POLITE) for (const m of PUNCT) {
+      // "Enough" asks to leave only beside numbers and courtesy.
+      const word = `${w}${m}`;
+      const bodies: [string, string][] = [
+        [[word, p, n].filter(Boolean).join(' '), RE], [[n, p, word].filter(Boolean).join(' '), RE],
+        [[n, p].filter(Boolean).join(' ') + `\n${word}`, RE], [[n, p].filter(Boolean).join(' '), `${w}`],
+        [`${n}${w}${m}`, RE],
+      ];
+      for (const [body, subject] of bodies) { made++; if (kind(body, subject) !== 'unsubscribe') missed.push(JSON.stringify([body, subject])); }
+    }
+    assert.deepEqual(missed.slice(0, 10), [], `${missed.length} of ${made}`);
+    assert.ok(made > 30_000);
+  });
+
+  it('the true negations, and a break, change nothing about being on the list', () => {
+    for (const body of ['אל תסירו אותי', 'לא להסיר', 'לא להסיר, רק 1', 'אל תסירו, תודה', 'אל תפסיקו לשלוח', 'לא לבטל', 'אל תבטלו', 'אל תשלחו 3', 'לא 1', 'לא רוצה 3', '1, 3', 'הפסקה', 'הפסקה בבקשה', 'הפסקה של חודש', 'חזרה', 'כלום']) {
+      assert.notEqual(kind(body), 'unsubscribe', JSON.stringify(body));
+    }
+  });
+
+  it('"הפסקה" is a break; its near spellings are a request to stop, or nothing', () => {
+    assert.equal(parseAnswer('הפסקה', 3).kind, 'pause');
+    for (const body of ['הפסקו', 'הפסיקו', 'הפסק', 'הפסיקה', 'תפסיקו', 'להפסיק']) assert.equal(kind(body), 'unsubscribe', body);
+    for (const body of ['הפסקהה', 'הפסקת', 'הפסאה']) { assert.equal(kind(body), 'preferences', body); assert.equal(parseAnswer(body, 3).kind, 'unclear', body); }
+  });
+
+  it('a quoted copy of our list is ours whatever the topics say, and so are the owner\'s own texts', () => {
+    const state: PreferenceState = { ...STATE, topics: [{ name: 'טיפים להסיר כתמים', about: 'איך לבטל ריחות', on: true }] };
+    for (const mail of [menuMail('חנות', state).textBody, helpMail('חנות', state).textBody]) assert.equal(kind(`1\n\n${mail}`), 'preferences');
+    // A line of it on its own, without our frame: subtracted because it is what we sent.
+    assert.equal(kind('1\n1. טיפים להסיר כתמים', RE, ['טיפים להסיר כתמים']), 'preferences');
+    // And a word the reader really wrote beside the quoted list still counts.
+    assert.equal(kind(`הסר\n\n${menuMail('חנות', state).textBody}`), 'unsubscribe');
+    assert.equal(kind(`העדפות\n\n${footerLines('x@y.example').join('\n')}`, null), 'preferences');
+    assert.ok(holdsLeaveWord('טיפים להסיר כתמים'));
+    assert.equal(holdsLeaveWord('הסרת שיער ומבצעים'), false);
+  });
+
+  it('outside the conversation: a short request is caught, a letter that mentions the word is not', () => {
+    for (const body of ['לא, הסר', 'לא תודה, להסיר', 'אבקש להסיר', 'להסרה בבקשה', 'תסירי אותי', 'הסירוני מהרשימה', 'אני מבקש להסיר אותי', 'תפסיקו לשלוח לי', 'לא לשלוח לי יותר', 'נא להסיר 1', 'שלום, אני לא מעוניין, תסירו אותי. תודה']) {
+      assert.ok(isPlainLeaveRequest(body), body);
+      assert.equal(classify({ kind: 'bare' }, body, null).kind, 'unsubscribe', body);
+    }
+    for (const body of ['אל תסירו אותי', 'איך להסיר כתמים מהחולצה?', 'אבקש ביטול של הזמנה 4821', 'ביטול 4821', 'יש לכם הסרת שיער?', 'תודה, זה מספיק לי', 'לא תודה', 'כן', 'אפשר להסיר את המוצר מהעגלה?']) {
+      assert.equal(isPlainLeaveRequest(body), false, body);
     }
   });
 });

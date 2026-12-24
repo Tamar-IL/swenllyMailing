@@ -133,7 +133,7 @@ const note = (c: Ctx, action: 'preference.menu_sent' | 'preference.changed' | 'p
 
 /** Write one of the three mails: a list (`menu`), "I did not understand" (`help`) or what changed (`confirm`). */
 async function mail(c: Ctx, kind: 'menu' | 'help' | 'confirm', state: PreferenceState, change?: PreferenceChange): Promise<void> {
-  const token = kind === 'confirm' ? null : mintToken();
+  const token = kind === 'confirm' || state.off ? null : mintToken();
   const row = await c.tx.query<{ id: string }>(
     `INSERT INTO preference_mails (tenant_id, subscriber_id, kind, token, items, sent_at) VALUES ($1,$2,$3,$4,$5::uuid[],$6) RETURNING id`,
     [c.input.tenant.id, c.person.id, kind, token, token === null ? null : c.topics.map((t) => t.groupId), c.input.at]);
@@ -172,13 +172,6 @@ async function apply(c: Ctx, items: readonly string[], answer: Exclude<Answer, {
   const live = new Set(c.topics.map((t) => t.groupId));
   if (answer.kind === 'numbers' && items.some((id, i) => answer.numbers.includes(i + 1) && !live.has(id))) return sendMenu(c);
 
-  const recent = Number((await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM preference_changes WHERE tenant_id = $1 AND subscriber_id = $2 AND at > $3`,
-    [tenantId, c.person.id, new Date(input.at.getTime() - DAY)])).rows[0]!.n);
-  if (recent >= LIMITS.changes) {
-    await note(c, 'preference.ignored', 'denied', { reason: 'change_limit' });
-    return 'preferences_ignored';
-  }
-
   const before = await currentAnswer(tx, tenantId, c.person.id);
   const members = await memberOf(tx, tenantId, c.person.id);
   const paused = before?.pausedUntil && before.pausedUntil > input.at ? before.pausedUntil : null;
@@ -207,6 +200,17 @@ async function apply(c: Ctx, items: readonly string[], answer: Exclude<Answer, {
     pause: answer.kind === 'pause' ? 'set' : answer.kind === 'resume' && paused !== null ? 'ended' : null,
   };
   const nothing = change.added.length + change.removed.length === 0 && change.general === null && change.pause === null;
+
+  // The daily limit is on changes that ADD mail (and on answers that move nothing). One that only takes away is never dropped.
+  const adds = change.added.length > 0 || change.general === 'on' || change.pause === 'ended';
+  const recent = Number((await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM preference_changes WHERE tenant_id = $1 AND subscriber_id = $2 AND at > $3`,
+    [tenantId, c.person.id, new Date(input.at.getTime() - DAY)])).rows[0]!.n);
+  const narrows = change.removed.length > 0 || change.general === 'off' || change.pause === 'set'
+    || (chooses && asked.some((id) => !picked.includes(id) && (!offered.includes(id) || (before?.picked ?? []).includes(id))));
+  if (recent >= LIMITS.changes && (adds || !narrows)) {
+    await note(c, 'preference.ignored', 'denied', { reason: 'change_limit' });
+    return 'preferences_ignored';
+  }
 
   // Evidence, like consent: what they wrote, from where, verified how. Written even when nothing moves: it is their answer.
   await tx.query(
@@ -237,7 +241,8 @@ async function apply(c: Ctx, items: readonly string[], answer: Exclude<Answer, {
  */
 export async function handlePreferences(tx: Tx, queue: Queue, input: PreferenceInput): Promise<PreferenceOutcome | null> {
   const config = readConfig(input.tenant);
-  if (!config.enabled || input.released) return null;
+  // Switched off with topics once set: what readers chose still holds, so whoever writes is told how to leave.
+  if (input.released || (!config.enabled && config.topics.length === 0)) return null;
   const found = await findSubscriberByEmail(tx, input.tenant.id, input.fromAddress);
   if (!found || found.status !== 'ACTIVE') return null;
   // One answer at a time per person, so the daily limits hold against a burst.
@@ -247,6 +252,12 @@ export async function handlePreferences(tx: Tx, queue: Queue, input: PreferenceI
   if (isAutomated(input.headers, input.fromAddress, input.subject)) {
     await note(c, 'preference.ignored', 'noop', { reason: 'automated' });
     return 'preferences_ignored';
+  }
+  if (!config.enabled) {
+    if (await sentToday(c, 'help') >= LIMITS.help) return 'preferences_ignored';
+    await mail(c, 'help', { ...stateFor(config, c.topics, null, new Set(), input.at), off: true });
+    await note(c, 'preference.unclear', 'noop', { reason: 'switched_off' });
+    return 'preferences_unclear';
   }
   if (input.token === null) return sendMenu(c);
 
@@ -280,4 +291,28 @@ export async function stats(tx: Tx, tenantId: string, at: Date): Promise<Prefere
        FROM (${latest}) v`, [tenantId, at])).rows[0]!;
   const by = await tx.query<{ id: string; n: string }>(`SELECT t.id, count(*)::text AS n FROM (${latest}) v CROSS JOIN LATERAL unnest(v.picked) t(id) GROUP BY t.id`, [tenantId]);
   return { topics: Object.fromEntries(by.rows.map((x) => [x.id, Number(x.n)])), answered: Number(all.answered), noGeneral: Number(all.no_general), paused: Number(all.paused) };
+}
+
+/**
+ * A reader ticked a topic on a sign-up form and then confirmed by mail: that is an explicit, verified choice of it, so a
+ * topic they had left out comes back. Their break and their general updates stay as they were.
+ */
+export async function chooseAgain(tx: Tx, input: {
+  tenant: TenantRow; subscriberId: string; groupIds: readonly string[]; fromAddress: string; dmarc: Verdict; inboundMessageId: string | null; words: string; at: Date;
+}): Promise<void> {
+  const tenantId = input.tenant.id;
+  await tx.query(`SELECT 1 FROM subscribers WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE`, [tenantId, input.subscriberId]);
+  const before = await currentAnswer(tx, tenantId, input.subscriberId);
+  if (!before) return;
+  const back = input.groupIds.filter((id) => before.offered.includes(id) && !before.picked.includes(id));
+  if (back.length === 0) return;
+  await tx.query(
+    `INSERT INTO preference_changes (tenant_id, subscriber_id, at, offered, picked, general, paused_until, from_address, dmarc, inbound_message_id, their_words)
+     VALUES ($1,$2,$3,$4::uuid[],$5::uuid[],$6,$7,$8::citext,$9::auth_verdict,$10,$11)`,
+    [tenantId, input.subscriberId, input.at, before.offered, [...before.picked, ...back], before.general,
+     before.pausedUntil && before.pausedUntil > input.at ? before.pausedUntil : null, input.fromAddress, input.dmarc, input.inboundMessageId, input.words.slice(0, 500)]);
+  // A change still waiting for a mailing to leave must not take them out again.
+  await tx.query(`UPDATE preference_group_waits SET wanted = true WHERE tenant_id = $1 AND subscriber_id = $2 AND group_id = ANY($3::uuid[])`, [tenantId, input.subscriberId, back]);
+  await audit(tx, { tenantId, action: 'preference.changed', decision: 'accepted', actorType: 'inbound', actorEmail: input.fromAddress, dmarcResult: input.dmarc,
+    subscriberId: input.subscriberId, inboundMessageId: input.inboundMessageId, at: input.at, detail: { from: 'signup_form', added: back.length } });
 }

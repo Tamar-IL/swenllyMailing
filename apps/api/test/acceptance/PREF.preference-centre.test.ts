@@ -189,14 +189,26 @@ describe('the preference centre by mail', { skip: !clusterIsUp() }, () => {
     assert.equal(await changes(id), 0);
   });
 
-  it('switched off, the words mean what they meant before and nothing is sent', async () => {
+  it('switched off: whoever writes the word is told how to leave, once a day, and nothing changes', async () => {
     const who = 'off@reader.example';
-    await person(who);
+    const id = await person(who);
     await config({ enabled: false });
     const before = mailsTo(who).length;
     await say(who, shop.address(''), 'העדפות');
     await say(who, shop.address('+prefs'), '');
-    assert.equal(mailsTo(who).length, before);
+    assert.equal(mailsTo(who).length, before + 1);
+    assert.match(last(who).textBody, /אי אפשר לבחור[\s\S]*הסר/);
+    await say(who, last(who).replyTo, '1');
+    assert.equal(await changes(id), 0);
+    await say(who, last(who).replyTo, 'הסר');
+    assert.equal(await statusOf(id), 'UNSUBSCRIBED');
+    // A business that never set any topic answers nothing, as before the feature.
+    const quiet = 'quiet@reader.example';
+    await person(quiet);
+    await config({ enabled: false, topics: [] });
+    const n = mailsTo(quiet).length;
+    await say(quiet, shop.address(''), 'העדפות');
+    assert.equal(mailsTo(quiet).length, n);
     await config();
   });
 
@@ -208,6 +220,36 @@ describe('the preference centre by mail', { skip: !clusterIsUp() }, () => {
     const replyTo = last(who).replyTo;
     for (let i = 0; i < 7; i++) { await clock.advance(2 * 3_600_000); await say(who, replyTo, i % 2 ? '1' : '2'); }
     assert.equal(await changes(id), 5);
+  });
+
+  it('past the daily limit, what only takes mail away is still done', async () => {
+    const who = 'narrow@reader.example';
+    const id = await person(who);
+    const replyTo = await ask(who);
+    for (const body of ['1', '2', '1', '2', '1, 2, 3']) { await clock.advance(3_600_000); await say(who, replyTo, body); }
+    assert.equal(await changes(id), 5);
+    await say(who, replyTo, 'כלום');
+    assert.equal(await changes(id), 6, 'fewer topics');
+    await say(who, replyTo, 'הפסקה');
+    assert.equal(await changes(id), 7, 'a break');
+    await say(who, replyTo, 'חזרה');
+    await say(who, replyTo, 'הכול');
+    assert.equal(await changes(id), 7, 'more mail waits for tomorrow');
+  });
+
+  it('a topic ticked on a later sign-up form, and confirmed, comes back; the break and general updates do not move', async () => {
+    const who = 'form@reader.example';
+    const id = await person(who);
+    const replyTo = await ask(who);
+    await say(who, replyTo, '2');
+    await say(who, replyTo, 'הפסקה');
+    const { chooseAgain } = await import('../../src/domain/preferences/service.ts');
+    const answer = () => t.db.withTenant(shop.id, async (tx) => (await tx.query<{ picked: string[]; general: boolean; paused: boolean }>(
+      `SELECT picked::text[] AS picked, general, paused_until IS NOT NULL AS paused FROM preference_changes WHERE subscriber_id = $1 ORDER BY seq DESC LIMIT 1`, [id])).rows[0]!);
+    const tenant = await tenantRow(t.db, shop.id);
+    await t.db.withTenant(shop.id, (tx) => chooseAgain(tx, { tenant, subscriberId: id, groupIds: [torah, plain], fromAddress: who, dmarc: 'pass', inboundMessageId: null, words: 'כן', at: clock.now() }));
+    const after = await answer();
+    assert.deepEqual([after.picked.sort(), after.general, after.paused], [[torah, sales].sort(), false, true]);
   });
 
   it('a mailing to a topic reaches who picked it; to everyone, who kept general; the number held back is shown', async () => {
@@ -390,6 +432,8 @@ describe('the preference centre by mail', { skip: !clusterIsUp() }, () => {
     for (const [patch, code] of [
       [{ topics: [{ groupId: torah, name: 'ראו www.example.com', about: '' }] }, 'topic_name'],
       [{ topics: [{ groupId: torah, name: 'א', about: 'כתבו ל a@b.co' }] }, 'topic_about'],
+      [{ topics: [{ groupId: torah, name: 'טיפים להסיר כתמים', about: '' }] }, 'topic_leave_word'],
+      [{ topics: [{ groupId: torah, name: 'א', about: 'איך לבטל ריחות' }] }, 'topic_leave_word'],
       [{ topics: [] }, 'topics_required'],
       [{ topics: Array.from({ length: 9 }, () => ({ groupId: torah, name: 'א', about: '' })) }, 'topics_too_many'],
       [{ topics: [{ groupId: '00000000-0000-4000-8000-000000000000', name: 'א', about: '' }] }, 'topic_group'],

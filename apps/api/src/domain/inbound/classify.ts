@@ -24,7 +24,8 @@
  */
 import { normalizeReply, readReply, type ReplyReading } from '../../lib/hebrew.ts';
 import type { IntentSlot } from '../tenant/resolveAddress.ts';
-import { asksPreferences, mentionsLeaving } from '../preferences/parse.ts';
+import { asksPreferences } from '../preferences/parse.ts';
+import { isPlainLeaveRequest, mentionsLeaving } from '../preferences/leaving.ts';
 
 export type Intent =
   | { kind: 'subscribe'; source: 'address' | 'keyword' }
@@ -49,11 +50,12 @@ function subjectLeaves(subject: string | null | undefined, body: string, reading
   return normalizeReply(body) === '' || !/^(?:ביטול|בטלו|לבטל|הפסיקו|להפסיק|stop)/.test(normalizeReply(subject));
 }
 
-export function classify(slot: IntentSlot, body: string, subject?: string | null): Intent {
-  const read = readReply(body);
+/** `sent`: the owner's own texts that our preference mails carry, so a quoted copy of one is not read as the reader's. */
+export function classify(slot: IntentSlot, body: string, subject?: string | null, sent: readonly string[] = []): Intent {
+  const read = isPlainLeaveRequest(body) ? 'unsubscribe' : readReply(body);
   // In the preference conversation, and in a mail that asks for it, a mention of leaving is leaving: it is never read as a choice.
   const about = slot.kind === 'prefs' || ((slot.kind === 'bare' || slot.kind === 'subscribe') && asksPreferences(subject, body));
-  if (about && mentionsLeaving(subject, body)) return { kind: 'unsubscribe', token: null, source: 'keyword' };
+  if (about && mentionsLeaving(subject, body, sent)) return { kind: 'unsubscribe', token: null, source: 'keyword' };
   const reading = subjectLeaves(subject, body, read) ? 'unsubscribe' : read;
 
   // D5 first: an unsubscribe keyword wins on ANY address. A person who replies "הסר" to a

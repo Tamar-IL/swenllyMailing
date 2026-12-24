@@ -7,6 +7,8 @@ import { audit } from '../audit/log.ts';
 import { AppError } from '../../lib/errors.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 
+import { holdsLeaveWord } from './leaving.ts';
+
 export const MAX_TOPICS = 8;
 export const NAME_MAX = 40;
 export const ABOUT_MAX = 120;
@@ -16,7 +18,7 @@ export type Topic = { groupId: string; name: string; about: string };
 export type PreferenceConfig = { enabled: boolean; pause: boolean; topicsOnly: boolean; topics: Topic[] };
 export const OFF: PreferenceConfig = { enabled: false, pause: false, topicsOnly: false, topics: [] };
 
-export type ConfigCode = 'topics_invalid' | 'topics_too_many' | 'topic_name' | 'topic_about' | 'topic_group' | 'topic_twice' | 'topics_required';
+export type ConfigCode = 'topics_invalid' | 'topics_too_many' | 'topic_name' | 'topic_about' | 'topic_leave_word' | 'topic_group' | 'topic_twice' | 'topics_required';
 export class PreferenceError extends AppError {
   readonly status = 400;
   constructor(code: ConfigCode, detail: Record<string, unknown> = {}) { super(code, code, detail); }
@@ -34,8 +36,13 @@ function line(raw: unknown, max: number, code: ConfigCode, required: boolean, in
   const v = raw.normalize('NFKC').replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim();
   if (v.length > max || (required && v === '')) throw new PreferenceError(code, { index });
   if (/[@<>]|https?:|www\.|[a-z0-9]\.[a-z]{2,}(\b|\/)|\d[\d -]{6,}\d/i.test(v)) throw new PreferenceError(code, { index });
+  // A reader who quotes our list back must not be read as asking to leave.
+  if (holdsLeaveWord(v)) throw new PreferenceError('topic_leave_word', { index });
   return v;
 }
+
+/** The owner's own texts that the preference mails carry: subtracted from a reply before it is read. */
+export const sentTexts = (tenant: Pick<TenantRow, 'settings'>): string[] => readConfig(tenant).topics.flatMap((t) => [t.name, t.about]);
 
 /** The groups a topic may be: the owner's own saved, ordinary (no rule), not archived. */
 export async function eligibleGroups(tx: Tx, tenantId: string): Promise<{ id: string; name: string; members: number }[]> {

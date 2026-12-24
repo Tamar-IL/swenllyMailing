@@ -5,7 +5,6 @@
  * leave is looked for first, more widely than elsewhere: in this conversation a mail that mentions "הסר" next to numbers
  * is a person leaving, not choosing.
  */
-import { fixedSentences } from '../../i18n/preferences.he.ts';
 import { readReply, stripQuotedAndSignature } from '../../lib/hebrew.ts';
 
 const INVISIBLE = /\p{Cf}/gu;
@@ -13,37 +12,44 @@ const NIQQUD = /[\u0591-\u05c7]/g;
 const FORWARD_LINE = /^\s*[-_=*\s]{0,12}(forwarded message|begin forwarded message|הודעה שהועברה|הודעה מועברת|הודעה שנשלחה הלאה)/i;
 const clean = (s: string): string => s.replace(INVISIBLE, '').replace(NIQQUD, '');
 
+const key = (l: string): string => l.toLowerCase().replace(/[^\u05d0-\u05eaa-z0-9]/g, '').replace(/מקבלים$/, '');
+/** The first line of the two mails that carry a numbered list, and the line the list's instructions end with. */
+const LIST_OPENS = ['כאןבוחריםאילוהודעותלקבל', 'לאהבנתיאתהתשובה'];
+const LIST_CLOSES = 'הסרלהפסיקלקבל';
+
+/**
+ * A copy of our list without a quote mark: its numbered lines, and the indented description under each, are ours whatever
+ * the topics say. Only between our own opening and closing lines, so a numbered line the reader typed elsewhere stays.
+ */
+function withoutOurList(lines: readonly string[]): string[] {
+  const out: string[] = [];
+  let inside = false, item = false;
+  for (const l of lines) {
+    if (LIST_OPENS.some((x) => key(l).startsWith(x))) inside = true;
+    else if (key(l).startsWith(LIST_CLOSES)) inside = false;
+    const numbered = inside && /^\s*\d{1,2}\.\s/.test(l);
+    if (!numbered && !(item && /^\s{2,}\S/.test(l))) out.push(l);
+    item = numbered;
+  }
+  return out;
+}
+
 /**
  * The sender's own words: without the quoted original, the signature, anything under a "forwarded" line, and any line
  * that is one of OUR sentences (`ours`), for a mail program that quotes with no mark at all.
  */
 export function ownWords(body: string, ours: readonly string[] = []): string {
   // "(מקבלים)" moves between one list and the next, so it is not part of what makes a line ours.
-  const key = (l: string): string => l.toLowerCase().replace(/[^\u05d0-\u05eaa-z0-9]/g, '').replace(/מקבלים$/, '');
   const known = new Set(ours.flatMap((t) => t.split('\n')).map(key).filter((l) => l.length >= 4 && /[\u05d0-\u05eaa-z]/.test(l)));
   const lines = clean(stripQuotedAndSignature(body)).split('\n');
   const stop = lines.findIndex((l) => FORWARD_LINE.test(l));
-  return (stop === -1 ? lines : lines.slice(0, stop))
+  return withoutOurList(stop === -1 ? lines : lines.slice(0, stop))
     .filter((l) => !known.has(key(l)))
     .map((l) => l.trim()).filter((l) => l !== '').join('\n');
 }
 
 export const isForwarded = (subject: string | null | undefined, body: string): boolean =>
   /^\s*(fwd?|הועבר|מועבר)\s*:/i.test(clean(subject ?? '')) || clean(body).split('\n').some((l) => FORWARD_LINE.test(l));
-
-const LEAVE_TOKENS = new Set(['הסר', 'הסרה', 'הסרו', 'הסירו', 'להסיר', 'תסיר', 'תסירו', 'והסר', 'והסרה', 'unsubscribe']);
-const NEGATIONS = new Set(['אל', 'לא', 'בלי']);
-
-/** A request to leave anywhere in the person's own words or the subject. "אל תסירו אותי" is not one. */
-export function mentionsLeaving(subject: string | null | undefined, body: string): boolean {
-  const own = ownWords(body, fixedSentences());
-  for (const line of [...own.split('\n'), clean(subject ?? '').replace(/^(\s*(re|תשובה|השב)\s*:)+/i, '')]) {
-    if (readReply(line) === 'unsubscribe') return true;
-    const words = line.toLowerCase().split(/[^\u05d0-\u05eaa-z0-9]+/).filter(Boolean);
-    if (words.some((w, i) => LEAVE_TOKENS.has(w) && !words.slice(Math.max(0, i - 2), i).some((p) => NEGATIONS.has(p)))) return true;
-  }
-  return false;
-}
 
 const BASES = ['העדפות', 'העדפה', 'ההעדפות', 'העדפותשלי', 'ההעדפותשלי', 'preferences'];
 const ASK_WORDS = new Set(BASES.flatMap((b) => ['', 'תודה', 'בבקשה', 'שלי'].map((t) => `${b}${t}`)));

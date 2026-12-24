@@ -145,6 +145,11 @@ export function useIsOwner(): boolean {
   const state = useContext(AuthContext)?.state;
   return state?.status !== 'signedIn' || state.me.user.role === 'owner';
 }
+/** The signed-in address, for a label; empty while nobody is signed in. */
+export function useMyAddress(): string {
+  const state = useContext(AuthContext)?.state;
+  return state?.status === 'signedIn' ? state.me.user.email : '';
+}
 /** What only the owner may do is left out for an editor. The server refuses it either way. */
 export function OwnerOnly({ children, instead = null }: { children: ReactNode; instead?: ReactNode }) { return useIsOwner() ? <>{children}</> : <>{instead}</>; }
 

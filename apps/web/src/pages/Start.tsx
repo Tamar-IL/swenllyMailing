@@ -79,8 +79,8 @@ export function StartScreen() {
   const lead = (
     <>
       <FirstMessage name={me.user.displayName} />
-      <SenderAsk card />
       <div className="msg msg--card"><span className="visually-hidden">{a.prefix.card}</span><AddRecipientsCard /></div>
+      <SenderAsk card />
       {showChips ? <QuickReplies labels={[a.start.chips.pending, a.start.chips.why, a.start.chips.noFile]} onPick={pick} /> : null}
     </>
   );

@@ -198,6 +198,8 @@ feature.
   operator review** before sending (sending-reputation protection for all tenants). *As built:*
   the review is per ACCOUNT — a trial account's broadcasts are refused (`trial_review_pending`)
   until an operator approves it (`scripts/billing.ts approve-trial`); self-tests are exempt.
+  A wait raises an operator alert, the owner is told who approves and by when (end of the next business day: the founder's
+  promise to confirm), and on approval an import the owner already approved continues by itself if its digest is unchanged.
 - One trial per verified owner email / phone. Reminder emails on **day 23 and day 27** (7 and 3
   days before the trial ends), plus a line in the daily digest during the last week.
 

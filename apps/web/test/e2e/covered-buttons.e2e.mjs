@@ -11,7 +11,7 @@
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 const { chromium } = createRequire(process.env.PLAYWRIGHT ?? import.meta.url)('playwright');
-const { BASE = 'http://127.0.0.1:4231', EMAIL = 'owner@example.com', PASSWORD, SABOTAGE } = process.env;
+const { ONLY, BASE = 'http://127.0.0.1:4231', EMAIL = 'owner@example.com', PASSWORD, SABOTAGE } = process.env;
 if (!PASSWORD) throw new Error('PASSWORD is needed');
 
 const src = (p) => readFileSync(new URL(`../../src/${p}`, import.meta.url), 'utf8');
@@ -19,6 +19,7 @@ const sections = /SETTINGS_SECTIONS = \[([^\]]+)\]/.exec(src('pages/Settings.tsx
 const PATHS = ['', 'start', ...[...src('app/routes.tsx').matchAll(/\bpath: '([^']+)'/g)].map((m) => m[1]), ...sections.map((s) => `settings/${s}`)];
 if (PATHS.length < 30) throw new Error('the list of screens was not read');
 
+const only = ONLY ? new RegExp(ONLY) : null;   // ONLY='settings' for some of the screens
 const browser = await chromium.launch();
 const faults = new Map(); let asked = 0; let screens = 0;
 
@@ -79,7 +80,7 @@ for (const lang of ['he', 'en']) for (const [w, h] of [[1360, 900], [390, 844]])
     return { subscribers: await first('/api/subscribers', 'subscribers'), broadcasts: await first('/api/campaigns?tab=sent', 'rows'), files: await first('/api/files', 'files'),
       'subscribers/groups': await first('/api/groups', 'groups'), 'broadcasts/templates': await first('/api/templates', 'templates'), automations: await first('/api/automations', 'automations'), 'subscribers/forms': await first('/api/forms', 'forms') };
   }, [EMAIL, PASSWORD, lang]);
-  if (SABOTAGE) await page.addInitScript(() => addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); s.textContent = '.assistant-pill{position:fixed!important;inset:auto auto 24px 24px!important;z-index:40!important}'; document.head.append(s); }));
+  if (SABOTAGE) await page.addInitScript(() => addEventListener('DOMContentLoaded', () => { const f = new CSSStyleSheet(); f.replaceSync('.assistant-pill{position:fixed!important;inset:auto auto 24px 24px!important;z-index:40!important}'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, f]; }));
 
   const ask = async (where) => {
     const { out, n } = await page.evaluate(covered).catch(async (e) => {
@@ -90,7 +91,7 @@ for (const lang of ['he', 'en']) for (const [w, h] of [[1360, 900], [390, 844]])
   };
   for (const p of PATHS) {
     const id = p.includes(':') ? ids[p.split('/:')[0]] : null;
-    if (p.includes(':') && !id) continue;
+    if ((p.includes(':') && !id) || (only && !only.test(p))) continue;
     await page.goto(`${BASE}/${p.replace(/:\w+/, id ?? '')}`);
     await page.waitForLoadState('networkidle'); await page.waitForTimeout(250);
     if (p === 'subscribers' && await page.evaluate(() => document.documentElement.lang) !== lang) throw new Error(`the screen is not in ${lang}`);

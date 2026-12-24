@@ -15,7 +15,7 @@ import { Link } from 'react-router-dom';
 import { Button, ErrorState, Loading, Modal } from './primitives.tsx';
 import { InfoStrip } from './status.tsx';
 import { Machine } from '../lib/bidi.tsx';
-import { useIsOwner, useMe } from '../lib/hooks.tsx';
+import { useIsOwner, useMyAddress } from '../lib/hooks.tsx';
 import { main as he } from '../i18n/index.ts';
 import { writing as hw } from '../i18n/index.ts';
 import {
@@ -52,7 +52,7 @@ export function TestSendDialog({
 }: { open: boolean; source: TestSource; sourceId?: string | null; onClose: () => void; pollMs?: number }) {
   // An editor has one address, their own, and nothing to choose: a route that takes none.
   const owner = useIsOwner();
-  const mine = useMe().user.email;
+  const mine = useMyAddress();
   const [addresses, setAddresses] = useState<TestAddresses | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [chosen, setChosen] = useState<string>('login');

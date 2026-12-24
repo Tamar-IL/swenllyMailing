@@ -16,8 +16,9 @@ it('names the pending ones that need a stop, changes nothing, and fails on a dri
   try {
     assert.deepEqual(ask().lines, ['CHECKED']);
     await su.query(`DELETE FROM schema_migrations WHERE version IN ('0385_automation_flow_values.sql', '0386_automation_flows.sql', '0362_people_indexes.sql')`);
+    const applied = async () => (await su.query(`SELECT version FROM schema_migrations ORDER BY version`)).rows; const before = await applied();
     const r = ask(); assert.equal(r.code, 0, r.err); assert.deepEqual(r.lines, ['STOP-FIRST 0386_automation_flows.sql', 'CHECKED']);
-    assert.equal((await su.query(`SELECT 1 FROM schema_migrations WHERE version >= '0385'`)).rowCount, 1, 'asking applies nothing');
+    assert.deepEqual(await applied(), before, 'asking applies nothing');
     await su.query(`UPDATE schema_migrations SET checksum = repeat('0', 64) WHERE version = '0351_email_design.sql'`);
     const bad = ask(); assert.equal(bad.code, 1); assert.ok(!bad.lines.includes('CHECKED')); assert.match(bad.err, /drift/);
   } finally { await su.end(); await t.drop(); }

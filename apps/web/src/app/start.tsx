@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { AuthProvider, ToastProvider, useAuth } from '../lib/hooks.tsx';
 import { Loading } from '../components/primitives.tsx';
+import { SignOutGuard } from '../components/LeaveGuard.tsx';
 import { AppRoutes } from './routes.tsx';
 import { LoginScreen } from '../pages/Login.tsx';
 import { main as he } from '../i18n/index.ts';
@@ -16,7 +17,7 @@ function App() {
   }
   if (state.status === 'anonymous') return <LoginScreen />;
 
-  return <AppRoutes />;
+  return <><AppRoutes /><SignOutGuard /></>;
 }
 
 export function start(): void {

@@ -13,7 +13,7 @@ function periodOf(ctx: Ctx): Period {
 }
 
 export const REPORT_ROUTES: readonly DashboardRoute[] = [
-  { method: 'GET', url: '/api/reports', auth: 'session', capability: 'read', handler: async (ctx) => { const p = periodOf(ctx); return ctx.tenant((tx) => readReport(tx, ctx.principal.tenantId, p, ctx.now)); } },
+  { method: 'GET', url: '/api/reports', auth: 'session', capability: 'read', handler: async (ctx) => { const p = periodOf(ctx); return ctx.tenant((tx) => readReport(tx, ctx.principal.tenantId, p)); } },
   {
     method: 'GET', url: '/api/reports/export.csv', auth: 'session', capability: 'read',
     handler: async (ctx) => {

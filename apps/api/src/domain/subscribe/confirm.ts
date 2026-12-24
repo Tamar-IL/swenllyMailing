@@ -181,7 +181,6 @@ export async function handleConfirm(tx: Tx, queue: Queue, input: ConfirmInput): 
 
   await sendWelcome(tx, queue, tenant, subscriber, at);
 
-  if (!subscriber.isTest) await noticeNewSubscriber(tx, queue, tenant, tx.now?.() ?? at);
   return { kind: 'activated', subscriberId: subscriber.id };
 }
 
@@ -205,7 +204,7 @@ export async function activate(tx: Tx, tenantId: string, subscriber: { id: strin
   await tx.query(`UPDATE subscribers SET status='ACTIVE', activated_at=$3 WHERE tenant_id=$1 AND id=$2`, [tenantId, subscriber.id, tx.now?.() ?? null]);
 }
 
-export async function sendWelcome(tx: Tx, queue: Queue, tenant: TenantRow, subscriber: { id: string; email: string }, at: Date): Promise<void> {
+export async function sendWelcome(tx: Tx, queue: Queue, tenant: TenantRow, subscriber: { id: string; email: string; isTest?: boolean }, at: Date): Promise<void> {
   await enqueueMail(tx, queue, {
     templateId: 'welcome', to: subscriber.email, tenantId: tenant.id, replyTo: { kind: 'owner' },
     at: at.toISOString(), params: { ownerWelcomeText: ownerWelcomeText(tenant) },
@@ -215,6 +214,7 @@ export async function sendWelcome(tx: Tx, queue: Queue, tenant: TenantRow, subsc
     tenantId: tenant.id, action: 'subscribe.welcome_sent', decision: 'accepted', actorType: 'system',
     actorEmail: subscriber.email, subscriberId: subscriber.id,
   });
+  if (!subscriber.isTest) await noticeNewSubscriber(tx, queue, tenant, tx.now?.() ?? at);
 }
 
 /**

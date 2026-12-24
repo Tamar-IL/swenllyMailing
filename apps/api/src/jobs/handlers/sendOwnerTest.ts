@@ -21,7 +21,7 @@ import type { JobRecord } from '../queue.ts';
 import type { Db, Tx } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
 import type { BlobStorePort, OutboundMailPort } from '../../ports/types.ts';
-import { isProviderError, RateLimitedError, TransientError } from '../../lib/errors.ts';
+import { isProviderError, RateLimitedError } from '../../lib/errors.ts';
 import { audit } from '../../domain/audit/log.ts';
 import { findTenantById, type TenantRow } from '../../domain/tenant/resolveAddress.ts';
 import { broadcastSettings } from '../../domain/tenant/settings.ts';
@@ -55,7 +55,7 @@ export function sendOwnerTestHandler(deps: SendOwnerTestDeps): JobHandler {
       // P2-4c: on the LAST attempt the queue would retire the job to `dead` and the row would stay
       // `queued` for ever. End it as `failed` instead, and let the job complete.
       // A rate limit spends no attempt: the test waits with the rest of the mail.
-      if (job.attempts >= job.maxAttempts && job.tenantId && !(err instanceof RateLimitedError || err instanceof TransientError)) {
+      if (job.attempts >= job.maxAttempts && job.tenantId && !(err instanceof RateLimitedError)) {
         const id = (job.payload as { testSendId?: unknown })?.testSendId;
         if (typeof id === 'string') { await settleFailed(deps, job.tenantId, id, 'retries_exhausted'); return; }
       }
@@ -93,6 +93,8 @@ function sendOnce(deps: SendOwnerTestDeps): JobHandler {
       await settleFailed(deps, tenantId, testSendId, plan.to === null ? 'address_not_verified' : 'source_gone');
       return;
     }
+    // Asked again here: the draft may have been changed after the click.
+    if (plan.content.unfinished) { await settleFailed(deps, tenantId, testSendId, 'draft_unfinished'); return; }
 
     let { bodyText, bodyHtml } = plan.content;
     let files: Awaited<ReturnType<typeof resolveBroadcastPlaceholders>> | null = null;
@@ -164,7 +166,7 @@ function sendOnce(deps: SendOwnerTestDeps): JobHandler {
   };
 }
 
-type Content = { subject: string; bodyText: string; bodyHtml: string | null; design: EmailDesign | null };
+type Content = { subject: string; bodyText: string; bodyHtml: string | null; design: EmailDesign | null; unfinished?: boolean };
 
 async function loadContent(tx: Tx, tenant: TenantRow, row: Row): Promise<Content | null> {
   if (row.source_kind === 'neutral') {
@@ -173,7 +175,7 @@ async function loadContent(tx: Tx, tenant: TenantRow, row: Row): Promise<Content
   if (row.source_id === null) return null;
   if (row.source_kind === 'draft') {
     const b = await findBroadcast(tx, tenant.id, row.source_id);
-    return b ? { subject: b.subject, bodyText: b.bodyText, bodyHtml: b.bodyHtml, design: b.design } : null;
+    return b ? { subject: b.subject, bodyText: b.bodyText, bodyHtml: b.bodyHtml, design: b.design, unfinished: b.unfinishedCount !== null } : null;
   }
   const t = await tx.query<{ subject: string; body_text: string; design: EmailDesign | null }>(
     `SELECT subject, body_text, design FROM templates WHERE tenant_id = $1 AND id = $2`, [tenant.id, row.source_id]);

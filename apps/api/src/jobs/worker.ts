@@ -221,7 +221,9 @@ export function createWorker(options: {
       const retryAfterMs = isProviderError(err) && err.retryable ? err.retryAfterMs : null;
       // A rate limit on mail is not a failure of the job: it waits, and spends no attempt.
       const paced = err instanceof PacedShare;
-      if (paced || (MAIL_KINDS.has(job.kind) && (err instanceof RateLimitedError || err instanceof ProviderSuspendedError || err instanceof TransientError))) {
+      if (paced || (MAIL_KINDS.has(job.kind) && (err instanceof RateLimitedError || err instanceof ProviderSuspendedError
+        // An owner's own test send is not a person waiting: during an outage it ends `failed` and they press again.
+        || (err instanceof TransientError && job.kind !== 'send_owner_test')))) {
         const outcome = await queue.defer(job, err, paced ? err.retryAfterMs : retryAfterMs);
         log.warn({ outcome }, 'job.deferred');
         if (outcome === 'dead') await alertDead(job);

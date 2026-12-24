@@ -2,6 +2,7 @@
  * apps/web/src/pages/settings/Connections.tsx — the customer's own Google Drive, and the assistant. The Drive part was moved
  * here as it was from the one long settings page; the return from Google lands on `/settings?drive=…`, which forwards here.
  */
+import { IntegrationsSettingsSection } from '../../components/integrations/shared.tsx';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button, ErrorState, Loading, Modal } from '../../components/primitives.tsx';
@@ -14,7 +15,6 @@ import {
 import { main as he } from '../../i18n/index.ts';
 import { api, ApiError, type DriveConnectResponse, type DriveConnection } from '../../lib/api.ts';
 import { useQuery, useToast } from '../../lib/hooks.tsx';
-import { IntegrationsSettingsSection } from '../../components/integrations/shared.tsx';
 import { AssistantSettingsSection } from '../../components/assistantSettings.tsx';
 
 export function ConnectionsSection() {
@@ -137,7 +137,6 @@ export function ConnectionsSection() {
         </Section>
       ) : null}
 
-      <IntegrationsSettingsSection />
       <AssistantSettingsSection />
 
       <Modal
@@ -173,6 +172,7 @@ export function ConnectionsSection() {
           ? <DriveSwapDialogBody accountEmail={drive.data?.accountEmail ?? null} />
           : <DriveDisconnectDialogBody variant={driveDialog === 'final' ? 'final' : 'disconnect'} />}
       </Modal>
+      <IntegrationsSettingsSection />
     </>
   );
 }

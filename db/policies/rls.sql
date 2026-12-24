@@ -84,7 +84,8 @@ GRANT EXECUTE ON FUNCTION purge_old_rate_counters(interval, timestamptz) TO swen
 -- which is exactly what a cross-tenant sweep of the queue table needs. `p_now` (0140): see above.
 GRANT EXECUTE ON FUNCTION purge_expired_jobs(interval, bigint, timestamptz)  TO swenlly_system;
 -- 0403: the generated `address_key` columns call it as whoever writes the row. Pure text in, text out.
-GRANT EXECUTE ON FUNCTION address_key(text) TO swenlly_app;
+-- swenlly_system counts the invitations sent to one mailbox with it (domain/team/service.ts).
+GRANT EXECUTE ON FUNCTION address_key(text) TO swenlly_app, swenlly_system;
 
 DO $rls$
 DECLARE
@@ -622,7 +623,7 @@ CREATE POLICY assistant_select ON import_batches AS PERMISSIVE FOR SELECT TO swe
 -- broadcasts: read the draft text and its lint; INSERT a draft; UPDATE subject and body_text of an unlocked, plain-text draft.
 -- No body_html (only the generated has_body_html), no status, scheduled_at, audience_*, lint_warnings_acknowledged, failure_reason.
 GRANT SELECT (id, tenant_id, status, is_self_test, subject, body_text, has_body_html, content_version, send_locked_at,
-              lint_status, lint_findings, started_at, completed_at, recipient_count, created_at, design, automation_id)
+              lint_status, lint_findings, started_at, completed_at, recipient_count, created_at, design, automation_id, unfinished_count)
   ON broadcasts TO swenlly_assistant;
 -- 0351: `design` is block DATA the assistant may propose, like the text it already writes. It is parsed and rendered by
 -- the same code as an owner's, and the owner still reviews and sends it. No subject_b and no automation column.

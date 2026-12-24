@@ -50,10 +50,10 @@ export function ReportsScreen() {
           <InfoStrip><strong>{t.measured.title}.</strong> {t.measured.body}</InfoStrip>
           {data.mailings.totals.mailings > 0 ? <Highlights data={data} /> : null}
           <Growth key={query} data={data} query={query} />
+          {data.reasons ? <Reasons data={data.reasons} /> : null}
           {data.mailings.rows.length > 0 ? <Mailings key={`m-${query}`} data={data} query={query} /> : null}
           <Groups data={data} query={query} />
           <Automations rows={data.automations} />
-          {data.reasons ? <Reasons data={data.reasons} /> : null}
         </>
       ) : null}
     </>
@@ -96,7 +96,8 @@ function Block({ id, title, note, action, children }: { id: string; title: strin
     </section>
   );
 }
-const Download = ({ part, query, what }: { part: string; query: string; what: string }) => (
+/** For owners: an editor does not take data out (`editorAccess.ts`). */
+const Download = ({ part, query, what }: { part: string; query: string; what: string }) => (!useIsOwner() ? null :
   <a className="btn btn--text btn--sm" download href={`/api/reports/export.csv?part=${part}&${query}`} aria-label={t.page.downloadOf(what)}>{t.page.download}</a>
 );
 
@@ -188,6 +189,23 @@ function Growth({ data, query }: { data: Report; query: string }) {
   );
 }
 
+export function Reasons({ data }: { data: NonNullable<Report['reasons']> }) {
+  const owner = useIsOwner();
+  const total = data.counts.reduce((n, c) => n + c.count, 0), most = Math.max(1, ...data.counts.map((c) => c.count));
+  return (
+    <Block id="why-h" title={why.title} note={total > 0 ? why.answered(total) : undefined}>
+      {total > 0 ? (
+        <dl className="reasons">
+          {data.counts.map((c) => (
+            <div key={c.reason}><dt>{why.words[c.reason] ?? c.reason}</dt><dd><span className="reasons__bar" aria-hidden><span style={{ inlineSize: `${(c.count / most) * 100}%` }} /></span><N n={c.count} /></dd></div>
+          ))}
+        </dl>
+      ) : <p className="muted">{data.asking ? why.none : why.off}</p>}
+      {!data.asking && owner ? <p><Link to="/settings/removal">{why.turnOn}</Link></p> : null}
+    </Block>
+  );
+}
+
 const Part = ({ n, of }: { n: number; of: number }) => <><N n={n} />{n > 0 ? <span className="cell-sub report__of">{share(n, of)}</span> : null}</>;
 const numberColumns = <R extends Numbers>(): Column<R>[] => [
   { key: 'sent', header: t.list.col.sent, cell: (r) => <N n={r.sent} /> },
@@ -238,27 +256,5 @@ function Automations({ rows }: { rows: StepRow[] }) {
         ]} />
       )}
     </Block>
-  );
-}
-
-export function Reasons({ data }: { data: NonNullable<Report['reasons']> }) {
-  const owner = useIsOwner();
-  const total = data.counts.reduce((n, c) => n + c.count, 0);
-  const most = Math.max(1, ...data.counts.map((c) => c.count));
-  return (
-    <section className="section" id="reasons" aria-labelledby="why-h">
-      <h2 id="why-h" className="section__title">{why.title}</h2>
-      {total > 0 ? (
-        <>
-          <p className="section__description">{why.answered(total)}</p>
-          <dl className="reasons">
-            {data.counts.map((c) => (
-              <div key={c.reason}><dt>{why.words[c.reason] ?? c.reason}</dt><dd><span className="reasons__bar" aria-hidden><span style={{ inlineSize: `${(c.count / most) * 100}%` }} /></span><span className="num">{formatNumber(c.count)}</span></dd></div>
-            ))}
-          </dl>
-        </>
-      ) : <p className="muted">{data.asking ? why.none : why.off}</p>}
-      {!data.asking && owner ? <p><Link to="/settings/removal">{why.turnOn}</Link></p> : null}
-    </section>
   );
 }

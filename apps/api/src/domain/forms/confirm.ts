@@ -18,7 +18,6 @@ import { retainUntil } from '../consent/records.ts';
 import { enqueueMail } from '../mail/send.ts';
 import { fieldDefs, writeValues } from '../people/fields.ts';
 import { activate, sendWelcome } from '../subscribe/confirm.ts';
-import { noticeNewSubscriber } from '../mail/ownerNotices.ts';
 import { findSubscriberByEmail, hasPermanentSuppression } from '../subscribe/subscribe.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 import { countedAddress, yesFrom } from './limits.ts';
@@ -102,11 +101,7 @@ export async function handleFormConfirm(tx: Tx, queue: Queue, input: FormConfirm
   if (waiting.length > 0) await queue.enqueue(tx, { kind: 'join_form_groups', tenantId: tenant.id, payload: { submissionId: row.id }, delayMs: WAIT_MS });
   // Hashes only, in a job: the counters belong to the platform, not to this account.
   if (joining && !row.is_test) await queue.enqueue(tx, { kind: 'credit_form_yes', tenantId: tenant.id, payload: yesFrom(row.email, row.ip), idempotencyKey: `form-yes:${row.id}` });
-  if (joining) {
-    await sendWelcome(tx, queue, tenant, person!, at);
-    // Joining through a form is a joining too: the owner who asked to be told hears of both.
-    await noticeNewSubscriber(tx, queue, tenant, tx.now?.() ?? at);
-  }
+  if (joining) await sendWelcome(tx, queue, tenant, person!, at);
   else await audit(tx, { ...from, action: 'signup_form.details_confirmed', decision: 'accepted', subscriberId: person!.id });
   return { kind: joining ? 'activated' : 'details_saved' };
 }

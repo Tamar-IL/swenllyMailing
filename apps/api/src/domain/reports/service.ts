@@ -37,7 +37,7 @@ export type Report = {
   growth: { buckets: (Days & Moved)[]; totals: Moved; previous: Moved };
   groups: { rows: GroupRow[]; total: number };
   automations: StepRow[];
-  /** Why people left, in the last 12 months: only those who chose to answer. `asking` = the question is switched on now. */
+  /** Why people left: only those who chose to answer, never who. `asking` = the question is switched on now. */
   reasons: { asking: boolean; counts: { reason: UnsubscribeReason; count: number }[] };
 };
 
@@ -163,17 +163,11 @@ async function stepsOf(tx: Tx, tenantId: string): Promise<StepRow[]> {
   return r.rows.map((x) => ({ ...x, ...plain(n.get(x.id)!) })).filter((x) => x.sent > 0);
 }
 
-/** Always the last 12 months, whatever period is on screen: too few people answer for a short one to say anything. */
-async function reasonsOf(tx: Tx, tenantId: string, at: Date): Promise<Report['reasons']> {
-  const asking = await tx.query<{ settings: Record<string, unknown> }>(`SELECT settings FROM tenants WHERE id = $1`, [tenantId]);
-  const since = new Date(at); since.setUTCFullYear(since.getUTCFullYear() - 1);
-  return { asking: parseTenantSettings(asking.rows[0]?.settings).askReason, counts: await countReasons(tx, tenantId, since) };
-}
-
-export async function readReport(tx: Tx, tenantId: string, period: Period, at: Date): Promise<Report> {
+export async function readReport(tx: Tx, tenantId: string, period: Period): Promise<Report> {
   const now = await mailingsOf(tx, tenantId, period), before = await mailingsOf(tx, tenantId, period.previous);
   const days = await movesByDay(tx, tenantId, period), daysBefore = await movesByDay(tx, tenantId, period.previous);
   const active = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM subscribers WHERE tenant_id = $1 AND status = 'ACTIVE' AND NOT is_test`, [tenantId]);
+  const tenant = await tx.query<{ settings: Record<string, unknown> }>(`SELECT settings FROM tenants WHERE id = $1`, [tenantId]);
   return {
     period, active: Number(active.rows[0]!.n),
     mailings: { ...now, totals: sum(now.rows), previous: now.capped || before.capped ? null : sum(before.rows) },
@@ -181,7 +175,7 @@ export async function readReport(tx: Tx, tenantId: string, period: Period, at: D
     growth: { buckets: buckets(period).map((b) => ({ ...b, ...total(days, (d) => d >= b.from && d <= b.to) })), totals: total(days, () => true), previous: total(daysBefore, () => true) },
     groups: await groupsOf(tx, tenantId, period, now.rows, GROUPS_SHOWN),
     automations: await stepsOf(tx, tenantId),
-    reasons: await reasonsOf(tx, tenantId, at),
+    reasons: { asking: parseTenantSettings(tenant.rows[0]?.settings).askReason, counts: await countReasons(tx, tenantId, period) },
   };
 }
 

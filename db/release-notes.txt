@@ -34,3 +34,4 @@ compatible 0405_api_keys.sql                  two new tables nothing old reads
 stop-first 0406_webhooks.sql                  its triggers run on every confirmation and removal, and fail until the policies that follow the migrations are in place; the old worker cannot deliver either
 compatible 0407_report_indexes.sql            indexes only
 stop-first 0415_unfinished_blocks.sql         the old release does not know a draft can have unfinished parts: it would send the message without them, with no warning
+compatible 0416_draft_key_unfinished_rule.sql  a new empty column, a count the database fills itself, and a rule the old release's own writes already follow

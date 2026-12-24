@@ -39,10 +39,11 @@ describe('F6: a broadcast paced across daily send windows', () => {
     // Their confirmations and welcomes count against the limit too (`send-limits.test.ts`). This file is about the
     // mailing's own walk across windows, so the meter starts from zero.
     await t.db.withSystem((tx) => tx.query(`DELETE FROM outbound_handoffs`));
+    // The owner's "your mailing went out" counts too, so it is off here.
     // Two a day, so five recipients is a three-day operation. Set on the tenant, which is where
     // support sets a real one.
     await t.db.withSystem((tx) => tx.query(
-      `UPDATE tenants SET daily_send_budget = 2 WHERE id = $1`, [shop.id]));
+      `UPDATE tenants SET daily_send_budget = 2, settings = settings || '{"notify_done": false}'::jsonb WHERE id = $1`, [shop.id]));
   });
   after(async () => { await t?.drop(); });
 

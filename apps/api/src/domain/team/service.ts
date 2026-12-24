@@ -111,7 +111,7 @@ async function tellTeam(tx: Tx, queue: Queue, p: { tenantId: string; tenantName:
 async function roomForAddress(tx: Tx, tenantId: string, email: string, at: Date): Promise<void> {
   const r = (await tx.query<{ n: string; last: Date | null }>(
     `SELECT coalesce(sum(send_count) FILTER (WHERE last_sent_at > $3), 0)::text AS n, max(last_sent_at) AS last
-       FROM team_invites WHERE tenant_id = $1 AND email = $2::citext AND accepted_at IS NULL`, [tenantId, email, new Date(at.getTime() - INVITE_TTL_DAYS * DAY)])).rows[0]!;
+       FROM team_invites WHERE tenant_id = $1 AND address_key(email::text) = address_key($2) AND accepted_at IS NULL`, [tenantId, email, new Date(at.getTime() - INVITE_TTL_DAYS * DAY)])).rows[0]!;
   const waited = r.last === null ? Infinity : Math.floor((at.getTime() - r.last.getTime()) / 1000);
   if (waited < RESEND_MIN_INTERVAL_SECONDS) throw new TeamError('too_soon', { retryAfterSeconds: RESEND_MIN_INTERVAL_SECONDS - Math.max(0, waited) });
   if (Number(r.n) >= MAX_SENDS_PER_ADDRESS) throw new TeamError('too_many_sends', { max: MAX_SENDS_PER_ADDRESS });
@@ -124,7 +124,7 @@ async function roomForAddress(tx: Tx, tenantId: string, email: string, at: Date)
 async function refuseComplained(db: Db, tenantId: string, to: { email: string } | { inviteId: string }): Promise<void> {
   const r = await db.withTenant(tenantId, (tx) => tx.query(
     `SELECT 1 FROM suppressions WHERE tenant_id = $1 AND reason = 'complaint'
-        AND email = coalesce($2::citext, (SELECT email FROM team_invites WHERE tenant_id = $1 AND id = $3)) LIMIT 1`,
+        AND address_key = address_key(coalesce($2, (SELECT email::text FROM team_invites WHERE tenant_id = $1 AND id = $3))) LIMIT 1`,
     [tenantId, 'email' in to ? to.email : null, 'inviteId' in to ? to.inviteId : null]));
   if ((r.rowCount ?? 0) > 0) throw new TeamError('address_complained');
 }

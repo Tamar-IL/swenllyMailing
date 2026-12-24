@@ -78,6 +78,7 @@ function server(over: Record<string, unknown> = {}) {
   };
   const lint = (): { json: unknown } => ({ json: { status: 'pass', sendable: true, findings: [], blocking: [], warnings: [] } });
   const log = installFetch({
+    '/api/auth/me': () => (at.mode === 'expired' ? { status: 401, json: { error: 'unauthorized' } } : { json: me }),
     '/api/home': () => ({ json: { counters: { active: 7, pending: 0, unsubscribed: 0, groups: 0, broadcastsSent30d: 0, filesSent30d: 0 }, heartbeat: null, actionStrip: [], checklist: [], lastActivityAt: null } }),
     '/api/settings': () => ({ json: { settings: { commercialLabel: false, senderIdentityLine: 'חנות', unsubscribeIntro: '' }, unsubscribeCore: 'x' } }),
     '/api/groups': () => ({ json: { groups: [] } }), '/api/subscriber-fields': () => ({ json: { fields: [], max: 10 } }), '/api/brand': () => ({ json: { brand: null } }),
@@ -160,24 +161,24 @@ describe('no connection', () => {
 
   it('what was left behind is offered to the same person in the same draft, and only when it differs', async () => {
     const mine = { v: 1 as const, at: Date.now() - 1000, baseVersion: 1, subject: 'שלום', body: 'לא נשמר', mode: 'text' as const, subjectB: null, design: null, audience: { kind: null, groupId: null } };
-    u.keepUnsaved(u.unsavedKey('u1', ID, 'old'), mine);
-    u.keepUnsaved(u.unsavedKey('u2', ID, 'old'), { ...mine, body: 'של מישהו אחר' });
-    u.keepUnsaved(u.unsavedKey('u1', ID, 'same'), { ...mine, body: 'טקסט ראשון' });
+    u.keepUnsaved(u.unsavedKey('u1/t1', ID, 'old'), mine);
+    u.keepUnsaved(u.unsavedKey('u2/t1', ID, 'old'), { ...mine, body: 'של מישהו אחר' });
+    u.keepUnsaved(u.unsavedKey('u1/t1', ID, 'same'), { ...mine, body: 'טקסט ראשון' });
     const s = server(); const ui = mount(); await open(ui);
     fireEvent.click(await ui.findByRole('button', { name: hw.restore.use }));
     assert.equal(bodyField(ui).value, 'לא נשמר');
     assert.equal(ui.queryByRole('button', { name: hw.restore.use }) === null, true, 'one that equals the draft, or belongs to another person, is not offered');
     await saved(ui, 'לא נשמר', s);
-    assert.deepEqual(kept(), [u.unsavedKey('u2', ID, 'old')]);
+    assert.deepEqual(kept(), [u.unsavedKey('u2/t1', ID, 'old')]);
   });
 
   it('entries older than two weeks, or broken, are removed; a browser that refuses storage is said to keep nothing', () => {
     const now = Date.now(); const e = { v: 1 as const, at: now - 15 * 86_400_000, baseVersion: 1, subject: '', body: 'א', mode: 'text' as const, subjectB: null, design: null, audience: { kind: null, groupId: null } };
-    u.keepUnsaved(u.unsavedKey('u1', ID, 'a'), e); window.localStorage.setItem(u.unsavedKey('u1', ID, 'b'), '{"v":1');
-    assert.deepEqual(u.listUnsaved('u1', ID, now), []); assert.equal(kept().length, 0);
+    u.keepUnsaved(u.unsavedKey('u1/t1', ID, 'a'), e); window.localStorage.setItem(u.unsavedKey('u1/t1', ID, 'b'), '{"v":1');
+    assert.deepEqual(u.listUnsaved('u1/t1', ID, now), []); assert.equal(kept().length, 0);
     const real = Object.getOwnPropertyDescriptor(window, 'localStorage');
     Object.defineProperty(window, 'localStorage', { configurable: true, get() { throw new Error('denied'); } });
-    try { assert.equal(u.keepUnsaved('k', e), false); assert.deepEqual(u.listUnsaved('u1', ID, now), []); u.dropAllUnsaved(); }
+    try { assert.equal(u.keepUnsaved('k', e), false); assert.deepEqual(u.listUnsaved('u1/t1', ID, now), []); u.dropAllUnsaved(); }
     finally { if (real) Object.defineProperty(window, 'localStorage', real); else delete (window as unknown as Record<string, unknown>)['localStorage']; }
   });
 });

@@ -157,6 +157,7 @@ const ROUTES: Record<string, (keyof typeof OPS)[]> = {
   'POST /api/imports/:id/groups': ['importBatch'],
   'POST /api/imports/:id/mapping': ['importBatch'],
   'POST /api/imports/:id/ready': ['importBatch'],
+  'POST /api/imports/:id/retry': ['importBatch'],
   'POST /api/imports/paste': ['importBatch', 'importRows'],
   'POST /api/inbound/approvals/:id/approve': ['quarantine'],
   'POST /api/inbound/approvals/:id/reject': ['quarantine'],

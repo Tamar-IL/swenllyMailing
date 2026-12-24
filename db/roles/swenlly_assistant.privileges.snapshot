@@ -104,6 +104,7 @@ column | broadcasts | started_at | SELECT
 column | broadcasts | status | SELECT
 column | broadcasts | subject | INSERT,SELECT,UPDATE
 column | broadcasts | tenant_id | INSERT,SELECT
+column | broadcasts | unfinished_count | SELECT
 column | group_members | group_id | SELECT
 column | group_members | tenant_id | SELECT
 column | groups | archived_at | SELECT

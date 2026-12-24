@@ -33,8 +33,7 @@ const GENERIC: Record<string, string> = {};
 const because = (why: string, list: string): void => { for (const c of list.split(' ')) GENERIC[c] = why; };
 because('a request no screen of ours builds: a broken or hand-made call',
   'action_invalid add_remove_overlap audience_invalid bulk_action_invalid digest_required form_invalid invalid_args invalid_ids invalid_request note_invalid part_invalid row_not_found not_excludable unknown_tool');
-because('a stale page or a protection: reloading answers it', 'csrf_invalid csrf_missing placeholder_changed audience_group_not_found not_ready');
-because('answered by status, not by code: the login screen appears', 'unauthorized');
+because('a stale page or a protection: reloading answers it', 'csrf_missing placeholder_changed audience_group_not_found not_ready');
 because('not an answer: a provider’s name inside an error', 'canary gdrive');
 because('a fault of ours, said as one', 'internal_error');
 because('a damaged or unsupported import file: the upload says it could not be read', 'cell_too_large malformed_csv xlsx_invalid zip_encrypted zip_invalid zip_limit');

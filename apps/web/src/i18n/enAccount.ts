@@ -282,7 +282,7 @@ export const reasons = {
   title: 'Why people unsubscribed',
   words: { too_many: 'Too many emails', not_relevant: 'The content isn’t for me', did_not_ask: 'I didn’t ask to join', other: 'Another reason' } as Record<string, string>,
   answered: (x: number) => `${people(x)} answered. Not everyone does.`,
-  none: 'No one has answered yet.',
+  none: 'Nobody answered in this period.',
   off: 'You can ask people who unsubscribe why, in the email that confirms the removal.',
   turnOn: 'Turn on the question',
 } as const;

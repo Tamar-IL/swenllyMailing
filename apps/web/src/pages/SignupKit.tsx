@@ -12,7 +12,7 @@ import { growth as hg } from '../i18n/index.ts';
 import { forms } from '../i18n/index.ts';
 const kitLink = forms.kitLink;
 import { mailtoButtonHtml, mailtoLink, QUIET, qrMatrix, qrPath, qrSvg } from '../lib/qr.ts';
-import { useMe } from '../lib/hooks.tsx';
+import { useIsOwner, useMe } from '../lib/hooks.tsx';
 
 /** The ready wordings, with the address on a line of its own so it cannot be bent by the Hebrew around it. */
 export function kitTexts(name: string, address: string): { key: 'ad' | 'signature' | 'notice'; title: string; text: string }[] {
@@ -34,6 +34,7 @@ export function downloadSvg(text: string): void {
 
 export function SignupKitScreen() {
   const me = useMe();
+  const owner = useIsOwner();
   const address = me.addresses.subscribe;
   const link = mailtoLink(address, hg.kit.mailSubject);
   const matrix = useMemo(() => qrMatrix(link), [link]);
@@ -68,11 +69,13 @@ export function SignupKitScreen() {
         </div>
       </section>
 
-      <section className="card kit__screen" aria-labelledby="kit-forms">
-        <h2 id="kit-forms" className="kit__h">{kitLink.title}</h2>
-        <p>{kitLink.body}</p>
-        <p><Link to="/subscribers/forms" className="btn btn--secondary btn--md">{kitLink.go}</Link></p>
-      </section>
+      {owner ? (
+        <section className="card kit__screen" aria-labelledby="kit-forms">
+          <h2 id="kit-forms" className="kit__h">{kitLink.title}</h2>
+          <p>{kitLink.body}</p>
+          <p><Link to="/subscribers/forms" className="btn btn--secondary btn--md">{kitLink.go}</Link></p>
+        </section>
+      ) : null}
 
       <section className="section kit__screen" aria-labelledby="kit-texts">
         <h2 id="kit-texts" className="section__title">{hg.kit.textsTitle}</h2>

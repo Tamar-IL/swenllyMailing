@@ -43,7 +43,8 @@ const NEVER: { what: string; match: RegExp }[] = [
   { what: 'settings', match: /^(POST|PATCH|DELETE) \/api\/(settings|setup)/ },
   { what: 'money', match: /\/api\/billing/ },
   { what: 'the team', match: /\/api\/team/ },
-  { what: 'connections', match: /\/api\/integrations/ },
+  { what: 'connections', match: /\/api\/(integrations|api-keys|webhooks)/ },
+  { what: 'the sign-up forms', match: /\/api\/forms/ },
   { what: 'the assistant', match: /\/api\/assistant/ },
 ];
 

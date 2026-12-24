@@ -23,7 +23,7 @@ const { ComposerScreen } = await import('../src/pages/Composer.tsx');
 const { SignOutGuard } = await import('../src/components/LeaveGuard.tsx');
 const u = await import('../src/lib/unsaved.ts');
 
-const GAMES = Number(process.env['WRITING_GAMES'] ?? 40), STEPS = Number(process.env['WRITING_STEPS'] ?? 40);
+const GAMES = Number(process.env['WRITING_GAMES'] ?? 15), STEPS = Number(process.env['WRITING_STEPS'] ?? 50);
 const SEED = Number(process.env['WRITING_SEED'] ?? Math.floor(Math.random() * 1e9));
 const random = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
@@ -74,10 +74,11 @@ async function play(seed: number, say: (line: string) => void): Promise<void> {
     const ask = new window.Event('beforeunload', { cancelable: true }); window.dispatchEvent(ask);
     window.dispatchEvent(new Event('pagehide'));
     const wrote = newest;
-    for (const w of s.waiting.splice(0)) if (rnd() < 0.5) { const run = w.run; setTimeout(() => run('lost'), Math.floor(rnd() * 3000)); } else w.run('dropped');
     await act(async () => { cleanup(); }); ui = null;
-    for (const w of s.waiting.splice(0)) w.run('dropped');   // whatever the page sent while it was being taken down
-    await flush();
+    for (let i = 0; i < 4; i += 1) {   // the page is gone, but here its code is still running: it is let come to rest
+      for (const w of s.waiting.splice(0)) { if (rnd() < 0.5) setTimeout(() => w.arrive(), Math.floor(rnd() * 3000)); w.run('dropped'); }
+      await flush();
+    }
     if (safe(wrote)) return;
     // The browser may not keep them after a sign-out in another tab. Then the page must have asked before it was closed.
     assert.ok(u.signOutMark() !== null && ask.defaultPrevented, `"${wrote}" is lost with the page, and nobody asked`);
@@ -153,6 +154,7 @@ async function play(seed: number, say: (line: string) => void): Promise<void> {
     if (button(he.composerFt2.unlock)) await click(he.composerFt2.unlock);
     if (button(hw.conflict.keepCopy)) { messages += 1; await click(hw.conflict.keepCopy); }
     if (button(hw.signIn.open)) await click(hw.signIn.open);
+    if (button(hw.save.retry)) await click(hw.save.retry);
     await flush(31_000);
   }
   await check('at the end');

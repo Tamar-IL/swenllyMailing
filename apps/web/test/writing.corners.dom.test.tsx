@@ -14,6 +14,8 @@ const { Toast } = await import('../src/components/primitives.tsx');
 const hw = await import('../src/i18n/heWriting.ts');
 const { ComposerScreen } = await import('../src/pages/Composer.tsx');
 const { SignOutGuard } = await import('../src/components/LeaveGuard.tsx');
+const { testSendMessage } = await import('../src/components/testSend.tsx');
+const { ApiError } = await import('../src/lib/api.ts');
 const u = await import('../src/lib/unsaved.ts');
 
 const Out = () => { const { signOut, state } = hooks.useAuth(); return state.status === 'signedIn' ? <button type="button" onClick={() => void signOut()}>sign out</button> : <p>login page</p>; };
@@ -157,6 +159,18 @@ describe('signing out from another page', () => {
     await ui.findByText('login page'); assert.equal(kept().length, 0);
     cleanup(); draftServer(); const again = mount('/broadcasts');
     fireEvent.click(await again.findByRole('button', { name: 'sign out' })); await again.findByText('login page');
+  });
+});
+
+describe('refusals', () => {
+  it('a refused save can be tried again without typing', async () => {
+    const s = draftServer(); const ui = await open(s);
+    s.fate = 'refused'; type(ui, 'נכתב');
+    const again = await ui.findByRole('button', { name: hw.save.retry }, L); assert.equal(kept().length, 1);
+    s.fate = 'ok'; fireEvent.click(again); await waitFor(() => assert.equal(s.row.bodyText, 'נכתב'), L);
+  });
+  it('a test send that is refused for an unfinished part says so', () => {
+    assert.equal(testSendMessage(new ApiError(409, 'draft_unfinished', '')), hw.testSend.unfinished);
   });
 });
 

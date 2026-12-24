@@ -9,22 +9,22 @@ import { installFetch, me, type Call, type Handler, type Reply } from './dom.tsx
 
 export type Row = { id: string; owner: string; subject: string; bodyText: string; design: unknown; unfinished: unknown; subjectB: string | null; contentVersion: number; locked: boolean; clientKey: string | null };
 export type Fate = 'ok' | 'lost' | 'dropped' | '500' | '502' | 'page' | 'refused';
-export type Write = { row: string; text: string; by: 'page' | 'elsewhere' };
+export type Write = { row: string; text: string; by: 'page' | 'elsewhere'; late?: true };
 type Person = typeof me;
 export const textOf = (r: { subject: string; bodyText: string }): string => `${r.subject}|${r.bodyText}`;
 export const other: Person = { ...me, user: { ...me.user, id: 'u2', email: 'two@example.com' }, tenant: { ...me.tenant, id: 't2' } };
 
 export function draftServer(first: Partial<Row> = {}) {
-  const rows = new Map<string, Row>(), writes: Write[] = [], wrong: string[] = [], waiting: { say: string; run: (f: Fate) => void }[] = [];
-  let n = 0, token = 0;
+  const rows = new Map<string, Row>(), writes: Write[] = [], wrong: string[] = [], waiting: { run: (f: Fate) => void; arrive: () => void }[] = [];
+  let n = 0, token = 0, late = false;
   const st = {
     session: { who: me as Person, csrf: 'csrf' } as { who: Person; csrf: string } | null,
-    /** With `held`, a save waits for `waiting[i].run(fate)`. Without, `fate` decides at once. */
+    /** With `held`, a save waits for `waiting[i].run(fate)`; `arrive()` is a save that lands after its page was closed. Without, `fate` decides at once. */
     held: false, fate: 'ok' as Fate,
     /** What the owner has been shown of the drafts: a foreign change not in here must not be written over. */
     seen: new Set<string>(),
   };
-  const put = (r: Row, by: Write['by']) => writes.push({ row: r.id, text: textOf(r), by });
+  const put = (r: Row, by: Write['by']) => writes.push({ row: r.id, text: textOf(r), by, ...(late ? { late } : {}) });
   const make = (v: Partial<Row>): Row => {
     n += 1;
     const r: Row = { id: `dddddddd-0000-4000-8000-${String(n).padStart(12, '0')}`, owner: 'u1', subject: 'שלום', bodyText: 'ראשון', design: null, unfinished: null, subjectB: null, contentVersion: 1, locked: false, clientKey: null, ...v };
@@ -50,7 +50,7 @@ export function draftServer(first: Partial<Row> = {}) {
       return out;
     };
     if (!st.held) { const f = st.fate; if (f === 'lost' || f === '502') st.fate = 'ok'; return settle(f); }
-    return new Promise<Reply>((yes, fail) => { const w = { say: 'save', run: (f: Fate) => { const at = waiting.indexOf(w); if (at >= 0) waiting.splice(at, 1); try { yes(settle(f)); } catch (e) { fail(e as Error); } } }; waiting.push(w); });
+    return new Promise<Reply>((yes, fail) => { const w = { arrive: () => { late = true; try { apply('ok'); } finally { late = false; } }, run: (f: Fate) => { const at = waiting.indexOf(w); if (at >= 0) waiting.splice(at, 1); try { yes(settle(f)); } catch (e) { fail(e as Error); } } }; waiting.push(w); });
   };
   const patch = (id: string): Handler => ({ body, csrf }) => save((fate) => {
     const g = guard(csrf); if (g) return g;
@@ -111,7 +111,7 @@ export function draftServer(first: Partial<Row> = {}) {
     signOut() { st.session = null; },
     elsewhere(id: string, bodyText: string) { const r = rows.get(id)!; r.bodyText = bodyText; r.design = null; r.unfinished = null; r.contentVersion += 1; r.locked = false; put(r, 'elsewhere'); },
     /** These words are what the draft says, or what it said to somebody who has not saved since it was changed elsewhere. */
-    says(text: string) { return [...rows.keys()].some((id) => { const w = writes.filter((x) => x.row === id); return w.slice(w.findLastIndex((x) => x.by === 'page')).some((x) => x.text === text); }); },
+    says(text: string) { return [...rows.keys()].some((id) => { const w = writes.filter((x) => x.row === id); return w.slice(w.findLastIndex((x) => x.by === 'page' && !x.late)).some((x) => x.text === text); }); },
     /** The server has these words, or had them until somebody else changed the draft. */
     has(text: string) { return [...rows.keys()].some((id) => writes.filter((w) => w.row === id && w.by === 'page').at(-1)?.text === text); },
   };

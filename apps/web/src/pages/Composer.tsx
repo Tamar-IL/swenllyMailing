@@ -1062,6 +1062,9 @@ function Composer({ who }: { who: string }) {
         : saveState === 'saving' ? he.composer.draftSaving
         : saveState === 'saved' ? (incomplete && design !== null ? hw.save.savedUnfinished(incompleteBlocks(design).length) : hw.save.saved)
           : saveState === 'error' ? `${he.composer.draftSaveFailed}${refused ? ` ${refused.message}` : ''}` : null}
+      {/* Refused, and nothing tries again by itself: the way to is here. */}
+      {saveState === 'error' && trouble === null && !readOnly && !gone
+        ? <> <Button variant="text" size="sm" onClick={() => void saveNow.current()}>{hw.save.retry}</Button></> : null}
     </p>
   );
 

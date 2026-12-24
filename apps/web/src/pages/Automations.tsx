@@ -208,7 +208,7 @@ function RecipeDialog({ recipe, onClose, dateFields }: { dateFields: DateFieldOp
         {recipe.steps.map((s) => (
           <li key={`${s.delayMinutes}:${recipeStepTitle(s)}`}>
             <span className="recipe-steps__when">{delayLabel(s.delayMinutes)}</span>{' '}
-            {s.in ? <span className="recipe-steps__path">{s.in.path === 'yes' ? hf.check.pathYes : hf.check.pathNo}: </span> : null}<span>{recipeStepTitle(s)}</span>
+            {s.in ? <span className="recipe-steps__path">{s.in.path === 'yes' ? hf.check.pathYes : hf.check.pathNo}: </span> : null}{s.kind === 'message' ? <UserText value={recipeStepTitle(s)} /> : <span>{recipeStepTitle(s)}</span>}
           </li>
         ))}
       </ul>

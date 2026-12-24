@@ -40,4 +40,20 @@ describe('LANG: the screen language of an account', () => {
     const res = await t.app.http.inject({ method: 'POST', url: '/api/account/language', payload: { lang: 'en' }, headers: { 'x-swenlly-csrf': 'bootstrap' } });
     assert.equal(res.statusCode, 401);
   });
+
+  it('writes the platform’s mail in the saved language of whoever receives it, and in Hebrew with none', async () => {
+    const send = async (to: string) => {
+      const before = t.outbound.sent.length;
+      await t.db.withSystem((tx) => t.app.queue.enqueue(tx, { kind: 'send_dashboard_mail', payload: { templateId: 'import_done_notice', to, count: 2, at: t.clock.now().toISOString() } }));
+      await t.app.worker.drain();
+      return t.outbound.sent.slice(before).find((m) => m.to === to)!.subject;
+    };
+    await api(t, editor, 'POST', '/api/account/language', { lang: 'en' });
+    await api(t, owner, 'POST', '/api/account/language', { lang: 'he' });
+    const emailOf = async (s: Session) => (await api<{ user: { email: string } }>(t, s, 'GET', '/api/auth/me')).body.user.email;
+    assert.equal(await send(await emailOf(editor)), 'Your contact import has finished');
+    assert.equal(await send((await emailOf(editor)).toUpperCase()), 'Your contact import has finished');
+    assert.equal(await send(await emailOf(owner)), 'ייבוא אנשי הקשר הסתיים');
+    assert.equal(await send('nobody@example.net'), 'ייבוא אנשי הקשר הסתיים');
+  });
 });

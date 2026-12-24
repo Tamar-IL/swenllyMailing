@@ -72,6 +72,8 @@ export type TemplateParams = {
    *  `tenant + at` the way every other template's params can, and so cannot follow `send.ts`'s
    *  usual "render at send time from an instant" rule. */
   digest?: DigestContent;
+  /** owner_digest only: the owner's saved screen language. */
+  lang?: 'he' | 'en';
   /** form_confirmation: the published consent sentence, as `mailedConsent` cleaned it. */
   consentText?: string;
 };
@@ -461,6 +463,13 @@ export function rejectionCopy(
  */
 function ownerDigest(p: TemplateParams): RenderedMail {
   const content = p.digest ?? { subjectFragment: 'שגיאה בהכנת הסיכום', lines: ['לא הצלחנו להכין את תוכן הסיכום היום.'] };
+  if (p.lang === 'en') {
+    // To the owner, so it follows the owner's saved language. Nothing a reader gets reads `lang`.
+    return {
+      subject: `Swenlly · Daily summary: ${content.subjectFragment}`,
+      textBody: `${[`Hello ${p.ownerName},`, '', ...content.lines].join('\n')}\n\n${['--', ...wrap72(p.ownerName), ...wrap72(p.ownerContact), 'Sent with Swenlly'].join('\n')}\n`,
+    };
+  }
   return render(`Swenlly · סיכום יומי: ${content.subjectFragment}`, [
     `שלום ${p.ownerName},`,
     '',

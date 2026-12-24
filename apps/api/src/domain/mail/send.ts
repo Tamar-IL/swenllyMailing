@@ -49,6 +49,8 @@ export type SendMailPayload = {
     /** D9 — see `templates.ts`'s `TemplateParams.digest` and `jobs/handlers/digest.ts`'s header
      *  for why this is the one payload that carries already-rendered content, not raw facts. */
     digest?: DigestContent;
+    /** owner_digest only: the owner's saved screen language. */
+    lang?: 'he' | 'en';
     consentText?: string;
   };
   /**
@@ -155,6 +157,7 @@ export function buildOutbound(
     ...(payload.params.reason !== undefined ? { reason: payload.params.reason } : {}),
     ...(payload.params.remedy !== undefined ? { remedy: payload.params.remedy } : {}),
     ...(payload.params.digest !== undefined ? { digest: payload.params.digest } : {}),
+    ...(payload.params.lang !== undefined ? { lang: payload.params.lang } : {}),
     ...(payload.params.consentText !== undefined ? { consentText: payload.params.consentText } : {}),
   };
   const rendered = renderTemplate(payload.templateId, params);

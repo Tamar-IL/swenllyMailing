@@ -357,6 +357,7 @@ export const broadcasts = {
   // the schedule until the send scheduler exists. Saying so beats inventing an ETA.
   sendingNoEta: 'השליחה ממשיכה ברקע. נעדכן כאן כשתסתיים.',
 
+  reportNotYet: 'הדיוור עוד לא נשלח.',
   reportHeadline: 'הדיוור נשלח ל-{n} נרשמים. {delivered} הגיעו ליעדם.',
   outcomes: {
     delivered: { label: 'נמסרו', meaning: 'שרת הדואר של הנמען קיבל את ההודעה.' },
@@ -1613,7 +1614,7 @@ export const sendModal = {
 export const tmpl = {
   title: 'תבניות',
   newTemplate: 'תבנית חדשה',
-  mentalModel: 'תבנית היא נוסח שמור לדיוור. בתבנית יש רק טקסט — בלי תמונות. החתימה, שורת ההסרה ופרטי השולח נוספים לכל דיוור אוטומטית, ואי אפשר לשנות אותם בתבנית.',
+  mentalModel: 'תבנית היא נוסח שמור לדיוור. תבנית יכולה להיות הודעה מעוצבת או טקסט פשוט, בלי תמונות. החתימה, שורת ההסרה ופרטי השולח נוספים לכל דיוור אוטומטית, ואי אפשר לשנות אותם בתבנית.',
   emptyTitle: 'עוד אין תבניות. אחרי שתכתבו דיוור שאהבתם — אפשר לשמור אותו כתבנית.',
   writeBroadcast: 'כתיבת דיוור',
   columns: { name: 'שם', subject: 'נושא', lint: 'בדיקת סינון', lastUsed: 'שימוש אחרון' },
@@ -1776,6 +1777,7 @@ export const pausedBroadcast = {
     audience_group_unusable: 'הקבוצה נמחקה, הועברה לארכיון או שלא נשמרה.', // [new copy]
     audience_empty: 'אין בקבוצה נרשמים פעילים.', // [new copy]
     audience_changed: 'חברי הקבוצה השתנו אחרי שתזמנתם.', // [new copy]
+    plan_limit: 'המסלול שלכם לא כיסה את השליחה במועד הזה. אפשר לבחור קבוצה קטנה יותר, לשדרג מסלול או לחכות לתקופה הבאה.', // [new copy]
     /** `unrecorded` (a legacy pause with no audit row), and anything the UI does not know: neutral, no blame, no team. */
     unrecorded: 'הדיוור הזה הושהה, ואין לנו רישום של הסיבה.', // [new copy]
     legacy: 'הדיוור הזה הושהה, ואין לנו רישום של הסיבה.', // [new copy]

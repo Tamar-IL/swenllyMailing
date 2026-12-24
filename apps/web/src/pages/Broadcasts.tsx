@@ -13,6 +13,9 @@ import { DataTable, type Column } from '../components/data.tsx';
 import { InfoStrip, ScreenHeader } from '../components/status.tsx';
 import { BroadcastsSubnav } from '../components/subnav.tsx';
 import { PacedProgress } from '../components/narration.tsx';
+import { canResend, useCopies } from '../components/automationCopies.tsx';
+import * as hg from '../i18n/heGrowth.ts';
+import { Button } from '../components/primitives.tsx';
 import { IconPlus } from '../components/icons.tsx';
 import { pauseView } from '../lib/ft2.ts';
 import * as he from '../i18n/he.ts';
@@ -23,6 +26,7 @@ import { useQuery } from '../lib/hooks.tsx';
 export function BroadcastsScreen() {
   const list = useQuery<{ rows: BroadcastSummary[]; nextCursor: string | null }>('/api/broadcasts');
   const home = useQuery<HomeData>('/api/home');
+  const copies = useCopies();
 
   const columns: Column<BroadcastSummary>[] = [
     {
@@ -47,9 +51,12 @@ export function BroadcastsScreen() {
     },
     {
       key: 'sentAt', header: he.broadcasts.columns.sentAt,
-      cell: (row) => (row.completedAt ?? row.startedAt
-        ? <span className="num">{formatDateTime((row.completedAt ?? row.startedAt)!)}</span>
-        : <span className="muted">—</span>),
+      cell: (row) => {
+        if (row.status === 'scheduled' && row.scheduledAt) return <span className="num">{he.interpolate(hg.copies.scheduledFor, { when: formatDateTime(row.scheduledAt) }).join('')}</span>;
+        if (row.heldUntil) return <span className="num">{he.interpolate(hg.copies.held, { when: formatDateTime(row.heldUntil) }).join('')}</span>;
+        const at = row.completedAt ?? row.startedAt;
+        return at ? <span className="num">{formatDateTime(at)}</span> : <span className="muted">—</span>;
+      },
     },
     {
       key: 'recipients', header: he.broadcasts.columns.recipients,
@@ -77,13 +84,14 @@ export function BroadcastsScreen() {
         title={he.broadcasts.title}
         actions={(
           // Primary action reachable without scrolling (§2.5).
-          <Link to="/broadcasts/new" className="btn btn--primary">
+          <Link to="/broadcasts/new" className="btn btn--primary btn--md">
             <IconPlus size={18} />{he.broadcasts.newBroadcast}
           </Link>
         )}
       />
 
       <BroadcastsSubnav />
+      {copies.dialogs}
 
       {/* F6, made visible: a send in flight is narrated, not spun. */}
       {active ? (
@@ -144,6 +152,15 @@ export function BroadcastsScreen() {
           columns={columns}
           rows={list.data.rows}
           rowKey={(row) => row.id}
+          actions={(row) => (
+            <div className="row-actions">
+              <Button variant="quiet" size="sm" loading={copies.busy === `duplicate:${row.id}`}
+                aria-label={`${hg.copies.duplicate}: ${row.subject}`} onClick={() => copies.duplicate(row.id)}>{hg.copies.duplicate}</Button>
+              {canResend(row.status) ? (
+                <Button variant="quiet" size="sm" aria-label={`${hg.copies.resend}: ${row.subject}`} onClick={() => copies.askResend(row.id)}>{hg.copies.resend}</Button>
+              ) : null}
+            </div>
+          )}
         />
       ) : null}
     </>

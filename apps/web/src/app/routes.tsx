@@ -33,6 +33,10 @@ import { ImportShell } from '../components/import.tsx';
 import { ImportUploadScreen } from '../pages/ImportUpload.tsx';
 import { ImportBatchScreen } from '../pages/ImportBatch.tsx';
 import { TestEmailScreen } from '../pages/TestEmail.tsx';
+import { AutomationsScreen } from '../pages/Automations.tsx';
+import { AutomationDetailScreen } from '../pages/AutomationDetail.tsx';
+import { ReportsScreen } from '../pages/Reports.tsx';
+import { SignupKitScreen } from '../pages/SignupKit.tsx';
 
 type Entry = { path: string; element: ReactElement };
 
@@ -53,6 +57,10 @@ export const SHELL_ROUTES: Entry[] = [
   { path: 'broadcasts/templates/new', element: <TemplateEditorScreen /> },
   { path: 'broadcasts/templates/:id', element: <TemplateEditorScreen /> },
   { path: 'broadcasts/:id', element: <BroadcastReportScreen /> },
+  { path: 'automations', element: <AutomationsScreen /> },
+  { path: 'automations/:id', element: <AutomationDetailScreen /> },
+  { path: 'reports', element: <ReportsScreen /> },
+  { path: 'signup-kit', element: <SignupKitScreen /> },
   { path: 'setup/test-email', element: <TestEmailScreen /> },
   { path: 'files', element: <FilesScreen /> },
   { path: 'files/:id', element: <FileDetailScreen /> },

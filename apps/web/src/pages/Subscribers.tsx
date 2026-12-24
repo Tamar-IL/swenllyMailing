@@ -25,6 +25,7 @@ import { DataTable, Tabs, type Column } from '../components/data.tsx';
 import { ConsentModeChip, ScreenHeader, StatusChip } from '../components/status.tsx';
 import { IconSearch } from '../components/icons.tsx';
 import * as he from '../i18n/he.ts';
+import * as hg from '../i18n/heGrowth.ts';
 import { daysUntil, formatDateTime, plural } from '../lib/format.ts';
 import { api, type ImportBatch, type ImportConfig, type SubscriberPage, type SubscriberRow, type SubscriberStatus } from '../lib/api.ts';
 import { importText, isPasted } from '../lib/importFlow.ts';
@@ -162,6 +163,11 @@ export function SubscribersScreen() {
         )}
       />
       <SubscribersSubnav />
+      <div className="list-tools">
+        <Link to="/signup-kit" className="btn btn--text btn--sm">{hg.kit.link}</Link>
+        {/* A plain link, so the browser saves the file itself; the server allows the owner only and logs it. */}
+        {me.user.role === 'owner' ? <a href="/api/subscribers/export.csv" download className="btn btn--text btn--sm">{hg.kit.download}</a> : null}
+      </div>
       <ImportBanners imports={openImports.data?.imports ?? []} liveCommit={importConfig.data?.commitEnabled ?? false} onDelete={setDeleting} />
       <Modal
         open={deleting !== null} title={importText(deleting !== null && isPasted(deleting.source)).deleteConfirmTitle} onClose={() => setDeleting(null)}

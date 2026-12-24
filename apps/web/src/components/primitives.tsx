@@ -279,6 +279,10 @@ export function Modal({ open, title, onClose, children, footer, width = 520 }: M
   const dialogRef = useRef<HTMLDivElement>(null);
   const invoker = useRef<Element | null>(null);
   const titleId = useId();
+  // Read through a ref: an inline `onClose` is a new function on every render, and re-running the effect would move the
+  // focus to the first field while the owner types in another.
+  const close = useRef(onClose);
+  useEffect(() => { close.current = onClose; });
 
   useEffect(() => {
     if (!open) return;
@@ -287,7 +291,7 @@ export function Modal({ open, title, onClose, children, footer, width = 520 }: M
     node?.querySelector<HTMLElement>('[data-autofocus], button, input, textarea, a[href]')?.focus();
 
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.preventDefault(); onClose(); return; }
+      if (event.key === 'Escape') { event.preventDefault(); close.current(); return; }
       if (event.key !== 'Tab' || !node) return;
       const focusable = node.querySelectorAll<HTMLElement>(
         'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])');
@@ -306,7 +310,7 @@ export function Modal({ open, title, onClose, children, footer, width = 520 }: M
       document.body.style.overflow = previousOverflow;
       (invoker.current as HTMLElement | null)?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
   return (

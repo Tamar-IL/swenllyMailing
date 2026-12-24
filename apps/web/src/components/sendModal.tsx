@@ -19,6 +19,9 @@ import { Button, Modal, Loading } from './primitives.tsx';
 import { Pair, PairGrid } from './data.tsx';
 import { InfoStrip } from './status.tsx';
 import { AudiencePicker, RecipientsFact, choosableGroups } from './audience.tsx';
+import { DesignFrame, estimateHeight } from './designer/DesignFrame.tsx';
+import { defaultSchedule, resolveSchedule, SchedulePicker } from './designer/SchedulePicker.tsx';
+import * as heD from '../i18n/heDesigner.ts';
 import { Machine, UserText } from '../lib/bidi.tsx';
 import * as he from '../i18n/he.ts';
 import {
@@ -26,6 +29,7 @@ import {
 } from '../lib/api.ts';
 import { audienceComplete, codeOf, fallbackMessage } from '../lib/ft2.ts';
 import { formatNumber } from '../lib/format.ts';
+import { unseenWords } from '../lib/design.ts';
 
 /** More than this many consecutive digest mismatches is not a race: stop and say so. */
 const MAX_RELOADS = 3;
@@ -59,12 +63,26 @@ export type SendModalProps = {
   onRefused: (outcome: Extract<ScheduleOutcome, { ok: false }>) => void;
 };
 
+function Unseen({ review }: { review: BroadcastReview }) {
+  const { preheader, replies, fallbacks } = unseenWords(review);
+  if (preheader === '' && replies.length === 0 && fallbacks.length === 0) return null;
+  return (
+    <div className="review-unseen">
+      <p className="review-preview__title">{heD.schedule.unseenTitle}</p>
+      {preheader === '' ? null : <p>{heD.schedule.unseenPreheader}: <UserText value={preheader} /></p>}
+      {replies.map((r) => <p key={r.id}>{heD.schedule.unseenReply} <UserText value={r.label} />: <UserText value={r.subject} /></p>)}
+      {fallbacks.map((f) => <p key={f}>{heD.schedule.unseenFallback}: <UserText value={f} /></p>)}
+    </div>
+  );
+}
+
 export function SendModal(p: SendModalProps) {
   const [view, setView] = useState<View>({ kind: 'loading' });
   const [changed, setChanged] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [local, setLocal] = useState<AudienceChoice>({ kind: null, groupId: null });
+  const [schedule, setSchedule] = useState(() => defaultSchedule());
   const inFlight = useRef(false);
   const locked = useRef(false);
   const generation = useRef(0);
@@ -111,6 +129,7 @@ export function SendModal(p: SendModalProps) {
   useEffect(() => {
     if (!p.open) return undefined;
     setChanged(false);
+    setSchedule(defaultSchedule());
     void load(false);
     return () => { generation.current += 1; unlock(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -125,13 +144,15 @@ export function SendModal(p: SendModalProps) {
 
   const send = async () => {
     if (inFlight.current || !review) return;
+    const { at, problem: when } = resolveSchedule(schedule);
+    if (when !== null) { setRefusal(when); return; }
     inFlight.current = true; setBusy(true); setRefusal(null);
     try {
       if (p.acknowledgeWarnings) {
         await api(`/api/broadcasts/${p.broadcastId}/acknowledge-warnings`, { method: 'POST', body: { contentDigest: review.contentDigest } });
       }
       const outcome = await api<ScheduleOutcome>(`/api/broadcasts/${p.broadcastId}/schedule`, {
-        method: 'POST', body: { contentDigest: review.contentDigest },
+        method: 'POST', body: { contentDigest: review.contentDigest, ...(at === null ? {} : { at }) },
       });
       if (outcome.ok) { locked.current = false; p.onScheduled(outcome); return; }
       if (outcome.reason === 'content_changed') { inFlight.current = false; setBusy(false); await load(true); return; }
@@ -144,6 +165,7 @@ export function SendModal(p: SendModalProps) {
       p.onRefused(outcome);
     } catch (err) {
       if (codeOf(err) === 'content_changed') { inFlight.current = false; setBusy(false); await load(true); return; }
+      if (err instanceof ApiError && err.code === 'bad_request' && err.message.startsWith('at ')) { setRefusal(heD.schedule.past); return; }
       setRefusal(codeOf(err) === 'broadcast_conflict' ? he.sendModal.notDraft : codeOf(err) === 'owner_only' ? he.sendModal.ownerOnly : fallbackMessage(err, he.composer.scheduleFailed));
     } finally { inFlight.current = false; setBusy(false); }
   };
@@ -173,7 +195,8 @@ export function SendModal(p: SendModalProps) {
   const sendDisabledReason = review === null ? he.sendModal.loading
     : showPicker && !complete ? he.sendModal.chooseFirst
       : zero ? he.audience.zeroActive
-        : null;
+        : resolveSchedule(schedule).problem;
+  const sendLabel = schedule.later ? heD.schedule.confirm : he.composer.send;
 
   const subjectTitle = review?.subject ?? '';
   return (
@@ -184,8 +207,8 @@ export function SendModal(p: SendModalProps) {
         <>
           <Button variant="secondary" onClick={close}>{he.composer.cancel}</Button>
           {sendDisabledReason !== null
-            ? <Button variant="primary" disabled disabledReason={sendDisabledReason}>{he.composer.send}</Button>
-            : <Button variant="primary" loading={busy} data-autofocus onClick={() => void send()}>{he.composer.send}</Button>}
+            ? <Button variant="primary" disabled disabledReason={sendDisabledReason}>{sendLabel}</Button>
+            : <Button variant="primary" loading={busy} data-autofocus onClick={() => void send()}>{sendLabel}</Button>}
         </>
       )}
     >
@@ -222,12 +245,23 @@ export function SendModal(p: SendModalProps) {
               </div>
             </Pair>
             <Pair label={he.sendModal.subject}><UserText value={review.subject} /></Pair>
+            {review.subjectB ? <Pair label={heD.schedule.subjectSecond}><UserText value={review.subjectB} /></Pair> : null}
             <Pair label={he.composer.confirmFields.sentAs}><UserText value={p.displayName} /></Pair>
             <Pair label={he.composer.confirmFields.repliesTo}><Machine value={p.ownerEmail} /></Pair>
             <Pair label={he.composer.confirmFields.removal}>{he.composer.confirmRemoval}</Pair>
             <Pair label={he.composer.confirmFields.lint}>{p.lintWarned ? he.composer.confirmLintWarned : he.composer.confirmLintPassed}</Pair>
           </PairGrid>
-          <pre className="paste-block paste-block--compact review-body" dir="auto" aria-label={he.sendModal.body}>{review.bodyText}</pre>
+          <Unseen review={review} />
+          {review.design ? (
+            <div className="review-preview">
+              <p className="review-preview__title">{heD.schedule.previewTitle}</p>
+              <DesignFrame
+                src={`/api/broadcasts/${p.broadcastId}/preview?d=${encodeURIComponent(review.contentDigest)}`}
+                width={600} height={estimateHeight(review.design, 600)} title={heD.preview.frame}
+              />
+            </div>
+          ) : <pre className="paste-block paste-block--compact review-body" dir="auto" aria-label={he.sendModal.body}>{review.bodyText}</pre>}
+          <SchedulePicker value={schedule} onChange={(v) => { setSchedule(v); setRefusal(null); }} restUntil={review.restUntil ?? null} />
           {refusal ? <InfoStrip tone="warn"><p role="alert">{refusal}</p></InfoStrip> : null}
           {/* Critic m-3: the line promises the assistant is held off, so it exists only when there is one. */}
           {p.assistantOn ? <p className="lock-line">{he.sendModal.lockLine}</p> : null}

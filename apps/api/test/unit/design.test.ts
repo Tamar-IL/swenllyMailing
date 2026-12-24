@@ -32,7 +32,7 @@ const EVERY = [
 ];
 const lintInput = (d: EmailDesign, subject: string): LintInput => ({
   subject: applyAdvertisingLabel(subject, true), bodyText: designBodyText(d, AROUND), bodyHtml: designLintHtml(d, AROUND), replyAddress: AROUND.replyAddress,
-  attachmentBytes: [], advertisingLabelRequired: true, senderIdentification: 'חנות הספרים', linkAllowlist: ['shop.example'], attachmentMaxBytes: 1_000_000,
+  designed: true, attachmentBytes: [], advertisingLabelRequired: true, senderIdentification: 'חנות הספרים', linkAllowlist: ['shop.example'], attachmentMaxBytes: 1_000_000,
   footerText: `חנות הספרים\nלהסרה מרשימת התפוצה: שלחו הודעה ריקה לכתובת cust-shop+unsub-${'c'.repeat(26)}@mg.swenlly.test`,
 });
 
@@ -126,9 +126,13 @@ describe('design: what is rendered', () => {
 });
 
 describe('design: the starters and "design this for me"', () => {
-  it('every starter is distinct and passes the filter check with no finding at all', () => {
+  it('every starter is distinct and passes the filter check; only sample words left in it are pointed out', () => {
     assert.ok(GALLERY.length >= 8); assert.equal(new Set(GALLERY.map((g) => g.key)).size, GALLERY.length);
-    for (const g of GALLERY) assert.deepEqual(lintBroadcast(lintInput(g.design, g.subject)).findings.map((f) => `${f.rule} ${f.message}`), [], g.key);
+    for (const g of GALLERY) assert.deepEqual(lintBroadcast(lintInput(g.design, g.subject)).findings.filter((f) => f.rule !== 'L-15').map((f) => `${f.rule} ${f.message}`), [], g.key);
+    const flagged = GALLERY.filter((g) => lintBroadcast(lintInput(g.design, g.subject)).findings.some((f) => f.rule === 'L-15')).map((g) => g.key);
+    assert.deepEqual(flagged, ['sale-week', 'new-product', 'newsletter', 'announcement', 'invitation', 'shiur', 'community', 'thanks']);
+    const real = design([{ type: 'text', text: 'הנושא השני שעל סדר היום, ועדכון ראשון מהשטח. כתבו לנו.' }, { type: 'event', title: 'ערב לימוד', date: 'יום שלישי', time: '20:00', place: 'רחוב הרב קוק 3' }]);
+    assert.ok(!lintBroadcast(lintInput(real, 'ערב')).findings.some((f) => f.rule === 'L-15'), 'ordinary words are not samples');
   });
   it('made to fail: the same check does catch a design that a filter would break', () => {
     const bad = design([{ type: 'text', text: 'שלום {שם}', showTo: { groupId: G1, mode: 'in' } }]);

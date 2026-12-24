@@ -71,6 +71,13 @@ export const IconSettings = (p: IconProps) => (
     <path d="M12 2.5v2.2M12 19.3v2.2M4.2 4.2l1.6 1.6M18.2 18.2l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.2 19.8l1.6-1.6M18.2 5.8l1.6-1.6" /></Svg>
 );
 
+export const IconRepeat = (p: IconProps) => (
+  <Svg {...p}><path d="M4 11V9a3 3 0 0 1 3-3h11" /><path d="m15 3 3 3-3 3" /><path d="M20 13v2a3 3 0 0 1-3 3H6" /><path d="m9 21-3-3 3-3" /></Svg>
+);
+export const IconChart = (p: IconProps) => (
+  <Svg {...p}><path d="M4 20h16" /><path d="M7 20v-7M12 20V5M17 20v-10" /></Svg>
+);
+
 // ---- actions ---------------------------------------------------------------------------------
 export const IconCopy = (p: IconProps) => (
   <Svg {...p}><rect x="9" y="9" width="11" height="11" rx="1.5" />

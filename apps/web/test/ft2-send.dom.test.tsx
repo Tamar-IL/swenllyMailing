@@ -5,6 +5,7 @@
  * have their own copy, and a double click is one schedule.
  */
 import { rtl, React, router, hooks, he, installFetch, calls, wait } from './helpers/dom.tsx';
+import * as heD from '../src/i18n/heDesigner.ts';
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -53,6 +54,11 @@ function mountModal(over: Overrides = {}) {
 afterEach(() => cleanup());
 
 /** The send button is a different element while the review loads (disabled, with its reason), so wait for the live one. */
+/** A new message opens designed (doc 26); these cases are about the plain-text form. */
+async function writeAsText(ui: ReturnType<typeof render>): Promise<void> {
+  fireEvent.click(await ui.findByRole('radio', { name: heD.mode.text }));
+}
+
 async function readySend(ui: ReturnType<typeof render>): Promise<HTMLElement> {
   await waitFor(() => assert.equal(ui.getByRole('button', { name: he.composer.send }).hasAttribute('disabled'), false));
   return ui.getByRole('button', { name: he.composer.send });
@@ -332,13 +338,14 @@ describe('composer: audience and the review-bound send', () => {
     const ui = mount();
     await ui.findByText(he.interpolate(he.composer.recipientsCount, { n: '128' }).join(''));
     assert.equal(ui.queryByRole('group', { name: he.audience.legend }), null);
-    assert.equal(ui.queryAllByRole('radio').length, 0);
+    assert.equal(ui.container.querySelector('fieldset.audience'), null);
   });
 
   it('with a group, the choice is required: send is disabled with "בחרו למי לשלוח", and the choice is saved on the draft', async () => {
     const log = composerFetch([group()]);
     const ui = mount();
     await ui.findByRole('group', { name: he.audience.legend });
+    await writeAsText(ui);
     fireEvent.change(ui.getByLabelText(he.composer.body), { target: { value: 'תוכן' } });
     fireEvent.change(ui.getByLabelText(he.composer.subject), { target: { value: 'נושא' } });
     await waitFor(() => assert.equal(calls(log, 'POST', '/api/broadcasts').length, 1), { timeout: 3000 });
@@ -360,7 +367,7 @@ describe('composer: audience and the review-bound send', () => {
     composerFetch([group()]);
     const ui = mount(`/broadcasts/new?group=${G1}`);
     await waitFor(() => assert.equal((ui.getByLabelText(he.audience.selectLabel) as HTMLSelectElement).value, G1));
-    assert.equal((ui.getAllByRole('radio') as HTMLInputElement[]).filter((r) => r.checked).length, 1);
+    assert.equal(ui.container.querySelectorAll('fieldset.audience input:checked').length, 1);
   });
 
   it('opened from a template (?draft=): the draft is loaded from the server review, without its locked label', async () => {
@@ -531,6 +538,7 @@ describe('composer: save is single-flight, the lock is visible, a deleted group 
       [`PATCH /api/broadcasts/${B}`]: () => ({ json: { id: B, subject: 'x', bodyText: 'y', status: 'draft' } }),
     });
     const ui = mount();
+    await writeAsText(ui);
     fireEvent.change(await ui.findByLabelText(he.composer.subject), { target: { value: 'נושא' } });
     fireEvent.change(ui.getByLabelText(he.composer.body), { target: { value: 'תוכן' } });
     await wait(1100); // the first save has started and is waiting on the server
@@ -547,6 +555,7 @@ describe('composer: save is single-flight, the lock is visible, a deleted group 
     }, [group()]);
     const ui = mount();
     await ui.findByRole('group', { name: he.audience.legend });
+    await writeAsText(ui);
     fireEvent.change(ui.getByLabelText(he.composer.body), { target: { value: 'תוכן' } });
     fireEvent.change(ui.getByLabelText(he.composer.subject), { target: { value: 'נושא' } });
     await waitFor(() => assert.equal(calls(log, 'POST', '/api/broadcasts').length, 1), { timeout: 3000 });
@@ -591,6 +600,7 @@ describe('composer: save is single-flight, the lock is visible, a deleted group 
       [`PATCH /api/broadcasts/${B}`]: () => ({ status: 409, json: { error: 'broadcast_locked', message: 'x' } }),
     });
     const ui = mount();
+    await writeAsText(ui);
     fireEvent.change(await ui.findByLabelText(he.composer.subject), { target: { value: 'נושא' } });
     fireEvent.change(ui.getByLabelText(he.composer.body), { target: { value: 'תוכן' } });
     await waitFor(() => assert.equal(calls(log, 'POST', '/api/broadcasts').length, 1), { timeout: 3000 });

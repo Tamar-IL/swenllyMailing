@@ -9,6 +9,11 @@
  * all (L-05/L-06 file blocks, L-07 attachments, L-11 tracking pixels) only ever come from there.
  * `שליחה` is gated on the SERVER result, never the local one.
  *
+ * TWO WAYS TO WRITE. A new message is DESIGNED (blocks, `components/designer`); "plain text" is one click
+ * away, and a text draft opens as text. The server derives a designed message's words, so a designed draft
+ * is saved as `design` alone, never with `bodyText`. A block that is missing something the server requires is
+ * held back from the save (and blocks the send) rather than failing the whole save.
+ *
  * THE DRAFT LIFECYCLE. There is no id in the URL (`/broadcasts/new` only) and no "resume a draft"
  * route yet, so the composer owns its own `broadcastId` in local state: the first edit that
  * leaves both fields non-empty debounces into a `POST /api/broadcasts` (create), and every edit
@@ -31,7 +36,7 @@
  * `BroadcastReport.tsx`. `sendAt` travels there as router state so the countdown starts from the
  * real value `scheduleSend` computed, not a client guess.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { UserText } from '../lib/bidi.tsx';
 import {
@@ -44,13 +49,26 @@ import { SendModal } from '../components/sendModal.tsx';
 import { SaveAsTemplateDialog } from '../components/saveAsTemplate.tsx';
 import { TestSendButton } from '../components/testSend.tsx';
 import { MailPreview } from '../components/evidence.tsx';
+import { DesignEditor } from '../components/designer/DesignEditor.tsx';
+import { designRefusal, type DesignRefusal } from '../components/designer/designErrors.ts';
+import { fileFacts } from '../components/designer/fileFacts.ts';
+import { FilePickerDialog } from '../components/designer/FilePickerDialog.tsx';
+import { GalleryDialog } from '../components/designer/GalleryDialog.tsx';
+import { ModeChoice, type Mode } from '../components/designer/ModeChoice.tsx';
+import { PreviewPane, Toggle } from '../components/designer/PreviewPane.tsx';
+import { NameDialog } from '../components/designer/RichTextField.tsx';
+import { useDesignHistory } from '../components/designer/useDesignHistory.ts';
+import * as heD from '../i18n/heDesigner.ts';
+import {
+  addBlock, designText, emptyDesign, fieldsWithoutFallback, hasOwnWords, incompleteBlocks, insertAt, isContentBlock, newBlock, onlyConditional, saveable,
+} from '../lib/design.ts';
 import { LintBar, findingToLintItem, type LintItem } from '../components/narration.tsx';
 import * as he from '../i18n/he.ts';
 import { formatBytes, formatNumber } from '../lib/format.ts';
 import {
   api,
-  type AudienceChoice, type BroadcastReview, type DraftBroadcast, type FileDetail, type FileSummary,
-  type GroupView, type HomeData, type LintOutcome, type ScheduleOutcome, type SettingsView,
+  type AudienceChoice, type BroadcastReview, type DraftBroadcast, type EmailDesign, type FileDetail, type GalleryItem,
+  type GroupView, type HomeData, type LintOutcome, type ScheduleOutcome, type SettingsView, type TemplateView,
 } from '../lib/api.ts';
 import {
   assistantEnabled, audienceComplete, codeOf, pauseView, stripSubjectLabel, type PauseView,
@@ -70,6 +88,9 @@ type PreviewTab = 'filtered' | 'emailOnly' | 'plain';
  */
 export function localLint(input: {
   subject: string; body: string; commercialLabel: boolean; senderIdentityLine: string;
+  subjectB?: string | null;
+  /** A designed message: facts about its group-conditional blocks (L-14). */
+  conditional?: { onlyConditional: boolean; missingGroup: boolean };
 }): LintItem[] {
   const items: LintItem[] = [];
 
@@ -126,6 +147,34 @@ export function localLint(input: {
     });
   }
 
+  // L-13 — a name with no fallback word leaves a gap for every reader whose name is unknown.
+  const bare = [input.subject, input.subjectB ?? '', input.body].flatMap(fieldsWithoutFallback)[0];
+  if (bare !== undefined) {
+    items.push({
+      id: 'L-13', severity: 'warn',
+      what: `השדה ${bare} נשאר ריק אצל נמען שאין לנו את שמו.`,
+      why: 'הפנייה אליו תיראה חסרה.',
+      fix: 'הוסיפו מילה חלופית אחרי קו מפריד, למשל {שם|לקוחות יקרים}.',
+    });
+  }
+
+  // L-14 — a condition nobody can satisfy, or a message some readers would get empty.
+  if (input.conditional?.missingGroup) {
+    items.push({
+      id: 'L-14', severity: 'block',
+      what: 'יש חלק בהודעה שמיועד לקבוצה שכבר אינה קיימת.',
+      why: 'אי אפשר לדעת מי אמור לראות אותו.',
+      fix: 'בחרו לו קבוצה אחרת, או הציגו אותו לכולם.',
+    });
+  } else if (input.conditional?.onlyConditional) {
+    items.push({
+      id: 'L-14', severity: 'block',
+      what: 'כל חלקי ההודעה מיועדים לקבוצות מסוימות.',
+      why: 'נמען שאינו בהן יקבל הודעה ריקה.',
+      fix: 'השאירו לפחות חלק אחד שמוצג לכולם.',
+    });
+  }
+
   return items;
 }
 
@@ -166,13 +215,41 @@ export function ComposerScreen() {
 
   const home = useQuery<HomeData>('/api/home');
   const settings = useQuery<SettingsView>('/api/settings');
-  const filesList = useQuery<{ files: FileSummary[] }>('/api/files');
   const groupsQuery = useQuery<{ groups: GroupView[] }>('/api/groups');
   const groups = groupsQuery.data?.groups ?? [];
   const hasGroups = choosableGroups(groups).length > 0;
 
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
+  const draftParam = searchParams.get('draft');
+  // A new message starts designed. An existing draft says what it is when it is read.
+  const [mode, setMode] = useState<Mode>(draftParam ? 'text' : 'designed');
+  const history = useDesignHistory();
+  const design = history.design;
+  /** `null`: one subject. A string (even empty): the owner is testing two. */
+  const [subjectB, setSubjectB] = useState<string | null>(null);
+  const [automationId, setAutomationId] = useState<string | null>(searchParams.get('automation'));
+  const [stepActive, setStepActive] = useState(false);
+  const isStep = automationId !== null;
+  const isStepRef = useRef(isStep);
+  isStepRef.current = isStep;
+  /** What a queued save reads: always what is on screen when it runs. */
+  const latest = useRef({ subject, body, mode, subjectB });
+  latest.current = { subject, body, mode, subjectB };
+  /** Whether the stored draft is designed: a text save over one has to say `design: null`. */
+  const serverDesignedRef = useRef(false);
+  const serverSubjectBRef = useRef<string | null>(null);
+  const [serverText, setServerText] = useState('');
+  const [previewVersion, setPreviewVersion] = useState(0);
+  const [hasPreview, setHasPreview] = useState(false);
+  const [refused, setRefused] = useState<DesignRefusal | null>(null);
+  const [pane, setPane] = useState<'edit' | 'preview'>('edit');
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [namingFor, setNamingFor] = useState<'subject' | 'subjectB' | 'body' | null>(null);
+  const nameSpot = useRef({ start: 0, end: 0 });
+  /** Set while the owner is asked whether to give up the design for plain words. */
+  const [toText, setToText] = useState<{ replaceWith: string | null } | null>(null);
+  const [converting, setConverting] = useState(false);
   const [tab, setTab] = useState<PreviewTab>('filtered');
   const [acknowledged, setAcknowledged] = useState(false);
 
@@ -193,7 +270,7 @@ export function ComposerScreen() {
   // file block. The only way out is "ביטול נעילה" (doc 24, gate 77 m-3 / P2-m3).
   const locked = lockedAt !== null;
   const lockedRef = useRef(false);
-  lockedRef.current = locked;
+  lockedRef.current = locked || stepActive;
   const [unlocking, setUnlocking] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [serverLint, setServerLint] = useState<LintOutcome | null>(null);
@@ -230,34 +307,59 @@ export function ComposerScreen() {
   // content is already what the server holds is skipped: no PATCH, and the lint result stays.
   const chainRef = useRef<Promise<unknown>>(Promise.resolve());
   const lastSavedRef = useRef<string | null>(null);
-  const keyOf = (choice: AudienceChoice, paused: boolean) => JSON.stringify(
-    paused ? [choice.kind, choice.groupId] : [subject, body, choice.kind, choice.groupId]);
+  const keyOf = (
+    v: { subject: string; body: string; mode: Mode; subjectB: string | null }, d: EmailDesign | null,
+    choice: AudienceChoice, paused: boolean,
+  ) => JSON.stringify(paused ? [choice.kind, choice.groupId]
+    : [v.subject, v.mode === 'designed' ? saveable(d) : v.body, v.subjectB?.trim() || null, choice.kind, choice.groupId]);
 
   const persistNow = async (audienceOverride?: AudienceChoice): Promise<DraftBroadcast | 'unchanged' | null> => {
     // The audience travels only when it is complete: a half-made choice is not sent, so the
     // server keeps the last complete one (and refuses to send until a choice exists).
-    const choice = audienceOverride ?? audienceRef.current;
+    // An automation message has no audience of its own.
+    const choice = isStepRef.current ? { kind: null, groupId: null } : audienceOverride ?? audienceRef.current;
     const audiencePart = audienceComplete(choice)
       ? { audienceKind: choice.kind, audienceGroupId: choice.kind === 'group' ? choice.groupId : null }
       : {};
-    const key = keyOf(choice, reopenedPaused);
+    const now = latest.current;
+    const payload = now.mode === 'designed' ? saveable(history.designRef.current) : null;
+    const key = keyOf(now, history.designRef.current, choice, reopenedPaused);
     // A locked draft refuses every PATCH (409 broadcast_locked), a no-op autosave included: never send one.
     if (lockedRef.current) { setSaveState('saved'); return 'unchanged'; }
     if (idRef.current && key === lastSavedRef.current) { setSaveState('saved'); return 'unchanged'; }
     // A paused broadcast accepts only its audience (the text was reviewed and stays as it was).
     if (reopenedPaused && idRef.current && Object.keys(audiencePart).length === 0) { setSaveState('saved'); return null; }
+    // Nothing complete yet: there is no designed message to create.
+    if (now.mode === 'designed' && payload === null && !idRef.current) return null;
+    const second = isStepRef.current ? null : now.subjectB?.trim() || null;
+    const content = {
+      subject: now.subject,
+      ...(now.mode === 'text'
+        ? { bodyText: now.body, ...(serverDesignedRef.current ? { design: null } : {}) }
+        : payload === null ? {} : { design: payload }),
+      ...(second !== serverSubjectBRef.current ? { subjectB: second } : {}),
+    };
     setSaveState('saving');
     try {
       const draft = idRef.current
         ? await api<DraftBroadcast>(`/api/broadcasts/${idRef.current}`, {
-          method: 'PATCH', body: reopenedPaused ? audiencePart : { subject, bodyText: body, ...audiencePart },
+          method: 'PATCH', body: reopenedPaused ? audiencePart : { ...content, ...audiencePart },
         })
         : await api<DraftBroadcast>('/api/broadcasts', {
-          method: 'POST', body: { subject, bodyText: body, ...audiencePart },
+          method: 'POST', body: { ...content, ...audiencePart },
         });
       idRef.current = draft.id;
       lastSavedRef.current = key;
+      if (!reopenedPaused) {
+        if (now.mode === 'text') serverDesignedRef.current = false;
+        else if (payload !== null) serverDesignedRef.current = true;
+        serverSubjectBRef.current = second;
+      }
       setBroadcastId(draft.id);
+      setServerText(draft.bodyText ?? '');
+      setHasPreview(serverDesignedRef.current);
+      setPreviewVersion((v) => v + 1);
+      setRefused(null);
       if (draft.aiAssisted !== undefined) setAiAssisted(draft.aiAssisted === true);
       setSaveState('saved');
       return draft;
@@ -265,6 +367,7 @@ export function ComposerScreen() {
       // Locked in the meantime (the send modal, or another tab): not an error. Show the lock strip.
       if (codeOf(err) === 'broadcast_locked') { setLockedAt((prev) => prev ?? new Date().toISOString()); setSaveState('idle'); return null; }
       setSaveState('error');
+      setRefused(designRefusal(err, payload));
       if (codeOf(err) === 'owner_only') toast(he.sendModal.ownerOnly);
       return null;
     }
@@ -301,14 +404,16 @@ export function ComposerScreen() {
   };
 
   useEffect(() => {
-    if (subject.trim() === '' && body.trim() === '') return undefined;
+    const nothing = mode === 'text' ? subject.trim() === '' && body.trim() === ''
+      : broadcastId === null && saveable(design) === null;
+    if (nothing) { setEditPending(false); return undefined; }
     if (!openedRef.current && searchParams.get('draft')) return undefined;
     setEditPending(true);
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => { void saveAndLint(); }, 900);
     return () => { if (saveTimerRef.current) clearTimeout(saveTimerRef.current); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [subject, body, audience.kind, audience.groupId]);
+  }, [subject, body, subjectB, mode, design, audience.kind, audience.groupId]);
 
   const runLintNow = () => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
@@ -319,14 +424,20 @@ export function ComposerScreen() {
   // Arriving with `?draft=<id>` (a template just used) or `?group=<id>` (written from a group page)
   // ---------------------------------------------------------------------------------------------
 
-  const draftParam = searchParams.get('draft');
   useEffect(() => {
     if (!draftParam || openedRef.current || settings.loading) return;
     openedRef.current = true;
     void (async () => {
       try {
         const review = await api<BroadcastReview>(`/api/broadcasts/${draftParam}/review`);
-        if (review.status !== 'draft' && review.status !== 'paused') { setOpenFailed(true); return; }
+        const stepId = review.automationId ?? searchParams.get('automation');
+        // A step of an automation that is running is shown, read-only, rather than refused.
+        const running = Boolean(stepId) && review.status === 'sending';
+        if (review.status !== 'draft' && review.status !== 'paused' && !running) { setOpenFailed(true); return; }
+        setAutomationId(stepId ?? null);
+        setStepActive(running);
+        isStepRef.current = Boolean(stepId);
+        lockedRef.current = running || review.sendLockedAt !== null;
         // The review carries everything the pause needs: reason, `resumable`, `alreadyReceived`, `remaining`.
         setPause(review.status === 'paused' ? pauseView(review) : null);
         setLockedAt(review.sendLockedAt);
@@ -334,12 +445,21 @@ export function ComposerScreen() {
         idRef.current = review.id;
         setBroadcastId(review.id);
         const openSubject = commercialLabel ? stripSubjectLabel(review.subject) : review.subject;
-        const openAudience = { kind: review.audience.kind, groupId: review.audience.groupId };
-        lastSavedRef.current = JSON.stringify(review.status === 'paused'
-          ? [openAudience.kind, openAudience.groupId]
-          : [openSubject, review.bodyText, openAudience.kind, openAudience.groupId]);
+        const openAudience = stepId ? { kind: null, groupId: null } : { kind: review.audience.kind, groupId: review.audience.groupId };
+        const openSecond = review.subjectB ? (commercialLabel ? stripSubjectLabel(review.subjectB) : review.subjectB) : null;
+        const openMode: Mode = review.design ? 'designed' : 'text';
+        const loaded = { subject: openSubject, body: review.design ? '' : review.bodyText, mode: openMode, subjectB: openSecond };
+        latest.current = loaded;
+        lastSavedRef.current = keyOf(loaded, review.design ?? null, openAudience, review.status === 'paused');
+        serverDesignedRef.current = Boolean(review.design);
+        serverSubjectBRef.current = openSecond?.trim() || null;
+        history.reset(review.design ?? null);
+        setMode(openMode);
+        setSubjectB(openSecond);
+        setServerText(review.bodyText);
+        setHasPreview(Boolean(review.design));
         setSubject(openSubject);
-        setBody(review.bodyText);
+        setBody(loaded.body);
         setAudience(openAudience);
         setServerGroupGone(review.audience.groupGone === true);
         setSentCount(review.status === 'paused' ? review.alreadyReceived : null);
@@ -388,16 +508,119 @@ export function ComposerScreen() {
 
   const insertFileBlock = async (fileId: string) => {
     try {
-      const detail = await api<{ file: FileDetail }>(`/api/files/${fileId}`);
-      const address = detail.file.paths.requestAddress?.address;
-      if (!address) { toast(he.errors.generic); return; }
-      const block = buildComposerFileBlock({
-        id: fileId, name: detail.file.name, sizeBytes: detail.file.sizeBytes, requestAddress: address,
-      });
-      setBody((prev) => (prev.trim() === '' ? block : `${prev}\n\n${block}`));
+      if (latest.current.mode === 'designed') {
+        const facts = await fileFacts(fileId);
+        if (!facts) { toast(he.errors.generic); return; }
+        history.set(addBlock(history.designRef.current ?? emptyDesign(), newBlock('file', facts)));
+      } else {
+        const detail = await api<{ file: FileDetail }>(`/api/files/${fileId}`);
+        const address = detail.file.paths.requestAddress?.address;
+        if (!address) { toast(he.errors.generic); return; }
+        const block = buildComposerFileBlock({
+          id: fileId, name: detail.file.name, sizeBytes: detail.file.sizeBytes, requestAddress: address,
+        });
+        setBody((prev) => (prev.trim() === '' ? block : `${prev}\n\n${block}`));
+      }
       setFilePickerOpen(false);
     } catch { toast(he.errors.generic); }
   };
+
+  // ---------------------------------------------------------------------------------------------
+  // Designed <-> plain text, and starting points
+  // ---------------------------------------------------------------------------------------------
+
+  const withLabel = (s: string) => (commercialLabel ? `[${he.composer.advertisingPrefix}] ${s}`.trim() : s);
+
+  /** Text in, the same words out as blocks. Nothing is stored until the ordinary autosave. */
+  const convert = async () => {
+    if (converting) return;
+    if (body.trim() === '') { setMode('designed'); return; }
+    setConverting(true);
+    try {
+      const out = await api<{ design: EmailDesign }>('/api/design/from-text', { method: 'POST', body: { subject: withLabel(subject), bodyText: body } });
+      const blocks = await Promise.all(out.design.blocks.map(async (b) => {
+        if (b.type !== 'file') return b;
+        const facts = await fileFacts(b.fileId).catch(() => null);
+        return facts ? { ...b, ...facts } : b;
+      }));
+      history.reset({ ...out.design, blocks });
+      setMode('designed');
+      toast(heD.mode.converted);
+    } catch { toast(heD.mode.convertFailed); }
+    finally { setConverting(false); }
+  };
+
+  const chooseMode = (next: Mode) => {
+    if (next === mode) return;
+    if (next === 'designed') { void convert(); return; }
+    if (!design || design.blocks.length === 0) { setMode('text'); return; }
+    setToText({ replaceWith: null });
+  };
+
+  /** The design goes; the words stay. `replaceWith` is a text template chosen over a design. */
+  const confirmToText = async () => {
+    const target = toText;
+    if (!target) return;
+    setToText(null);
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    const current = history.designRef.current;
+    let words = target.replaceWith ?? designText(current);
+    if (idRef.current) {
+      await saveAndLint();
+      if (serverDesignedRef.current) {
+        // Half-written blocks were held back from the save, so their words come from here.
+        const half = current !== null && incompleteBlocks(current).some(hasOwnWords);
+        try {
+          await chainRef.current;
+          const draft = await api<DraftBroadcast>(`/api/broadcasts/${idRef.current}`, {
+            method: 'PATCH', body: { design: null, ...(target.replaceWith !== null || half ? { bodyText: words } : {}) },
+          });
+          words = draft.bodyText;
+          serverDesignedRef.current = false;
+          setHasPreview(false);
+        } catch { toast(heD.mode.toTextFailed); return; }
+      }
+    }
+    history.reset(null);
+    setRefused(null);
+    setBody(words);
+    setMode('text');
+  };
+
+  const applyDesign = (next: EmailDesign, nextSubject: string) => {
+    const had = (history.designRef.current?.blocks.length ?? 0) > 0;
+    history.set(next);
+    setMode('designed');
+    if (subject.trim() === '') setSubject(commercialLabel ? stripSubjectLabel(nextSubject) : nextSubject);
+    setGalleryOpen(false);
+    if (had) toast(heD.gallery.replaced);
+  };
+  const pickGallery = (item: GalleryItem) => applyDesign(structuredClone(item.design), item.subject);
+  const pickTemplate = (t: TemplateView) => {
+    if (t.design) { applyDesign(structuredClone(t.design), t.subject); return; }
+    setGalleryOpen(false);
+    if (subject.trim() === '') setSubject(commercialLabel ? stripSubjectLabel(t.subject) : t.subject);
+    if ((history.designRef.current?.blocks.length ?? 0) > 0) setToText({ replaceWith: t.bodyText });
+    else { setBody(t.bodyText); setMode('text'); }
+  };
+  const startBlank = () => applyDesign(emptyDesign(), subject);
+
+  const openName = (field: 'subject' | 'subjectB' | 'body', el: HTMLInputElement | HTMLTextAreaElement | null) => {
+    const value = field === 'subject' ? subject : field === 'subjectB' ? subjectB ?? '' : body;
+    nameSpot.current = { start: el?.selectionStart ?? value.length, end: el?.selectionEnd ?? value.length };
+    setNamingFor(field);
+  };
+  const insertName = (token: string) => {
+    const { start, end } = nameSpot.current;
+    const at = (v: string) => insertAt(v, start, end, token).value;
+    if (namingFor === 'subject') setSubject(at); else if (namingFor === 'subjectB') setSubjectB((v) => at(v ?? '')); else setBody(at);
+    setNamingFor(null);
+  };
+  const closeName = useCallback(() => setNamingFor(null), []);
+  const closeFiles = useCallback(() => setFilePickerOpen(false), []);
+  const closeGallery = useCallback(() => setGalleryOpen(false), []);
+  const closeToText = useCallback(() => setToText(null), []);
+  const closeSaveAs = useCallback(() => setSaveAsOpen(false), []);
 
   // Arriving from a file's own "הוספה לדיוור חדש" action (`?file=<id>`): insert it once, the
   // moment this screen mounts, exactly as if the owner had just picked it from the list here.
@@ -413,9 +636,15 @@ export function ComposerScreen() {
   // Lint rendering — server result once one exists; the instant local subset until then
   // ---------------------------------------------------------------------------------------------
 
-  const localItems = useMemo(
-    () => localLint({ subject: fullSubject, body, commercialLabel, senderIdentityLine: identityLine }),
-    [fullSubject, body, commercialLabel, identityLine]);
+  const designWords = mode === 'designed' ? designText(design) : body;
+  const conditional = mode === 'designed' && design && design.blocks.length > 0 ? {
+    onlyConditional: onlyConditional(design),
+    missingGroup: groupsQuery.data !== null && design.blocks.some((b) => b.showTo !== null && !groups.some((g) => g.id === b.showTo!.groupId)),
+  } : undefined;
+  const localItems = localLint({
+    subject: fullSubject, body: designWords, commercialLabel, senderIdentityLine: identityLine, subjectB,
+    ...(conditional ? { conditional } : {}),
+  });
 
   const lintItems: LintItem[] = serverLint ? serverLint.findings.map(findingToLintItem) : localItems;
 
@@ -430,6 +659,13 @@ export function ComposerScreen() {
     ].filter(Boolean).join('\n');
   }, [settings.data, identityLine, me.tenant.slug]);
 
+  const atRiskRef = useRef(false);
+  useEffect(() => {
+    const guard = (e: BeforeUnloadEvent) => { if (atRiskRef.current) e.preventDefault(); };
+    window.addEventListener('beforeunload', guard);
+    return () => window.removeEventListener('beforeunload', guard);
+  }, []);
+
   if (home.loading && !home.data) return <Loading label={he.shell.loading} />;
 
   const active = home.data?.counters.active ?? 0;
@@ -437,14 +673,22 @@ export function ComposerScreen() {
 
   // §2.4/AC-B4: the SEND gate trusts only the server's authoritative result — never the instant
   // local subset, which cannot see most of the rule set at all.
-  const showPicker = hasGroups || serverGroupGone || groupGoneSeen;
+  const showPicker = !isStep && (hasGroups || serverGroupGone || groupGoneSeen);
   const audienceOk = !showPicker || (audienceComplete(audience) && !groupUnusable);
+  const readOnly = reopenedPaused || locked || stepActive;
+  // Held back from the save, so it must hold the send and the test too.
+  const incomplete = mode === 'designed' && design !== null && incompleteBlocks(design).length > 0;
+  const emptyMessage = mode === 'designed' && !(design?.blocks.some(isContentBlock) ?? false);
   const canSend = broadcastId !== null && serverLint !== null && serverLint.sendable
     && (serverLint.warnings.length === 0 || acknowledged)
-    && saveState !== 'saving' && !lintBusy && !editPending && audienceOk && resumable;
+    && saveState !== 'saving' && !lintBusy && !editPending && audienceOk && resumable
+    && !incomplete && !emptyMessage && saveState !== 'error';
 
   const disabledReason = broadcastId === null
-    ? he.composer.emptyDisabledReason
+    ? incomplete ? heD.issues.incompleteOne : he.composer.emptyDisabledReason
+    : incomplete ? heD.issues.incompleteOne
+    : emptyMessage ? heD.issues.emptyMessage
+    : saveState === 'error' ? he.composer.draftSaveFailed
     : !resumable ? (pause?.continuesSameList ? he.pausedBroadcast.ownerInactiveWaiting(pause.remaining) : he.pausedBroadcast.notResumable(pause?.received ?? 0))
     : saveState === 'saving' || editPending ? he.composer.draftSaving
       : !audienceOk ? he.audience.help
@@ -474,14 +718,89 @@ export function ComposerScreen() {
     await saveAndLint(next);
   };
 
-  const hasContent = subject.trim() !== '' || body.trim() !== '';
-  const testReason = broadcastId === null || editPending || saveState === 'saving'
-    ? he.composerFt2.saveBeforeTest : undefined;
+  const hasContent = mode === 'designed' ? (design?.blocks.length ?? 0) > 0 || subject.trim() !== '' : subject.trim() !== '' || body.trim() !== '';
+  const testReason = incomplete ? heD.issues.incompleteOne
+    : broadcastId === null || editPending || saveState === 'saving' || emptyMessage ? he.composerFt2.saveBeforeTest : undefined;
+  // Words held only in this tab: closing it now would lose them.
+  const atRisk = editPending || saveState === 'saving' || saveState === 'error'
+    || (incomplete && design !== null && incompleteBlocks(design).some(hasOwnWords));
+
+  atRiskRef.current = atRisk;
+
+  const audienceSection = isStep ? null : (
+    /* AC-S4 / AC-B1 as UI: read-only, first thing on the screen, no control at all. */
+    <section className="section">
+      <h2 className="section__title">{he.composer.recipients}</h2>
+      {showPicker ? (
+        <AudiencePicker
+          groups={groups} value={audience} onChange={changeAudience} activeTotal={active}
+          disabled={locked || audienceFixed}
+          groupProblem={groupUnusable ? 'unusable' : null}
+        />
+      ) : (
+        <>
+          <p className="composer__recipients">
+            {he.interpolate(he.composer.recipientsCount, { n: formatNumber(active) }).join('')}
+          </p>
+          <p className="composer__excluded">
+            {he.interpolate(he.composer.recipientsExcluded, { n: formatNumber(pending) }).join('')}
+          </p>
+        </>
+      )}
+    </section>
+  );
+
+  const subjectField = (field: 'subject' | 'subjectB') => (
+    <div className="composer__subject">
+      {commercialLabel ? (
+        // A locked, non-editable chip: the owner types AFTER it (§2.4).
+        <span className="subject-prefix">[{he.composer.advertisingPrefix}]</span>
+      ) : null}
+      <TextField
+        label={field === 'subject' ? he.composer.subject : heD.subjectB.label}
+        help={field === 'subject' ? (commercialLabel ? he.composer.advertisingHelp : undefined) : heD.subjectB.help}
+        value={field === 'subject' ? subject : subjectB ?? ''}
+        readOnly={readOnly}
+        onChange={(e) => (field === 'subject' ? setSubject : setSubjectB)(e.currentTarget.value)}
+      />
+      {readOnly ? null : (
+        <button
+          type="button" className="btn btn--quiet btn--sm composer__name"
+          aria-label={`${heD.rich.name}: ${field === 'subject' ? he.composer.subject : heD.subjectB.label}`}
+          onClick={(e) => openName(field, e.currentTarget.parentElement!.querySelector('input'))}
+        >{heD.rich.name}</button>
+      )}
+    </div>
+  );
+
+  const subjects = (
+    <div className="subjects">
+      {subjectField('subject')}
+      {isStep ? null : (
+        <>
+          <label className="check-line">
+            <input type="checkbox" checked={subjectB !== null} disabled={readOnly} onChange={(e) => setSubjectB(e.currentTarget.checked ? '' : null)} />
+            <span>{heD.subjectB.toggle}</span>
+          </label>
+          {subjectB !== null ? subjectField('subjectB') : null}
+        </>
+      )}
+    </div>
+  );
+
+  const saveLine = (
+    <p className="footnote save-line" role="status">
+      {saveState === 'saving' ? he.composer.draftSaving
+        : saveState === 'saved' ? he.composer.draftSaved
+          : saveState === 'error' ? `${he.composer.draftSaveFailed}${refused ? ` ${refused.message}` : ''}` : null}
+    </p>
+  );
 
   return (
     <>
+      {isStep ? <p><Link to={`/automations/${automationId}`} className="btn btn--text btn--sm">{heD.step.back}</Link></p> : null}
       <ScreenHeader
-        title={he.composer.title}
+        title={isStep ? heD.step.title : he.composer.title}
         chip={aiAssisted ? <span className="chip-neutral">{he.broadcasts.assistantChip}</span> : undefined}
         actions={(
           <>
@@ -512,68 +831,70 @@ export function ComposerScreen() {
         </InfoStrip>
       ) : null}
       {openFailed ? <InfoStrip tone="warn"><p role="alert">{he.composerFt2.openDraftFailed}</p></InfoStrip> : null}
+      {isStep ? <InfoStrip tone={stepActive ? 'warn' : 'info'}><p>{stepActive ? heD.step.active : heD.step.note}</p></InfoStrip> : null}
 
+      <ModeChoice value={mode} onChange={chooseMode} disabled={readOnly || converting} />
+
+      {mode === 'designed' ? (
+        <>
+          <div className="studio__meta">
+            {audienceSection}
+            {subjects}
+          </div>
+          <div className="studio" data-pane={pane}>
+            <div className="studio__tabs">
+              <Toggle label={heD.preview.views} value={pane} onChange={setPane} options={[['edit', heD.preview.editTab], ['preview', heD.preview.previewTab]]} />
+            </div>
+            <div className="studio__edit">
+              <DesignEditor history={history} groups={choosableGroups(groups)} errors={refused?.blocks ?? {}} disabled={readOnly} onOpenGallery={() => setGalleryOpen(true)} />
+              {saveLine}
+              <Link to="/settings" className="btn btn--text btn--sm">{he.composer.editSignature}</Link>
+            </div>
+            <div className="studio__preview">
+              <PreviewPane
+                base={hasPreview && broadcastId !== null ? `/api/broadcasts/${broadcastId}/preview` : null}
+                version={previewVersion} design={design} bodyText={serverText} groups={groups}
+                note={editPending || saveState === 'saving' ? heD.preview.updating : null}
+              />
+            </div>
+          </div>
+        </>
+      ) : (
       <div className="composer">
         <div className="composer__pane">
-          {/* AC-S4 / AC-B1 as UI: read-only, first thing on the screen, no control at all. */}
-          <Section title={he.composer.recipients}>
-            {showPicker ? (
-              <AudiencePicker
-                groups={groups} value={audience} onChange={changeAudience} activeTotal={active}
-                disabled={locked || audienceFixed}
-                groupProblem={groupUnusable ? 'unusable' : null}
-              />
-            ) : (
-              <>
-                <p className="composer__recipients">
-                  {he.interpolate(he.composer.recipientsCount, { n: formatNumber(active) }).join('')}
-                </p>
-                <p className="composer__excluded">
-                  {he.interpolate(he.composer.recipientsExcluded, { n: formatNumber(pending) }).join('')}
-                </p>
-              </>
-            )}
-          </Section>
-
-          <div className="composer__subject">
-            {commercialLabel ? (
-              // A locked, non-editable chip: the owner types AFTER it (§2.4).
-              <span className="subject-prefix">[{he.composer.advertisingPrefix}]</span>
-            ) : null}
-            <TextField
-              label={he.composer.subject}
-              help={commercialLabel ? he.composer.advertisingHelp : undefined}
-              value={subject}
-              readOnly={reopenedPaused || locked}
-              onChange={(e) => setSubject(e.currentTarget.value)}
-            />
-          </div>
+          {audienceSection}
+          {subjects}
 
           <TextArea
             label={he.composer.body}
             rows={14}
             value={body}
-            readOnly={reopenedPaused || locked}
+            readOnly={readOnly}
             onChange={(e) => setBody(e.currentTarget.value)}
           />
 
-          {/* The absence of an image button is the cheapest filter-safety control we have (§2.4),
-              so the toolbar is deliberately this one insert and nothing else. */}
+          {/* The absence of an image button is the cheapest filter-safety control we have (§2.4). */}
           <div className="composer__inserts">
-            {locked
+            {readOnly
               ? <Button variant="secondary" size="sm" disabled disabledReason={he.composerFt2.lockedField}>{he.composer.addFile}</Button>
               : (
-                <Button variant="secondary" size="sm" onClick={() => setFilePickerOpen(true)}>
-                  {he.composer.addFile}
-                </Button>
+                <>
+                  <Button variant="secondary" size="sm" onClick={() => setFilePickerOpen(true)}>
+                    {he.composer.addFile}
+                  </Button>
+                  <Button variant="quiet" size="sm" onClick={(e) => openName('body', e.currentTarget.closest('.composer__pane')!.querySelector('textarea'))}>{heD.rich.name}</Button>
+                </>
               )}
           </div>
 
-          <p className="footnote">
-            {saveState === 'saving' ? he.composer.draftSaving
-              : saveState === 'saved' ? he.composer.draftSaved
-                : saveState === 'error' ? he.composer.draftSaveFailed : null}
-          </p>
+          {readOnly || (body.trim() === '' && subject.trim() === '') ? null : (
+            <div className="convert-card">
+              <Button variant="secondary" loading={converting} onClick={() => void convert()}>{heD.mode.convert}</Button>
+              <p>{heD.mode.convertHelp}</p>
+            </div>
+          )}
+
+          {saveLine}
 
           <Section title={he.composer.footerPreview}>
             <pre className="paste-block paste-block--compact">{footer}</pre>
@@ -604,6 +925,7 @@ export function ComposerScreen() {
           )}
         </div>
       </div>
+      )}
 
       {/* Always visible, including clean (§4.12), and the disabled send states its reason. */}
       <div className="composer__footer">
@@ -619,7 +941,7 @@ export function ComposerScreen() {
           )}
         </div>
         <LintBar items={lintItems} acknowledged={acknowledged} onAcknowledge={setAcknowledged} />
-        {canSend ? (
+        {isStep ? <Link to={`/automations/${automationId}`} className="btn btn--primary btn--md composer__done">{heD.step.back}</Link> : canSend ? (
           <Button variant="primary" onClick={() => setSendOpen(true)}>{he.composer.send}</Button>
         ) : (
           <Button variant="primary" disabled disabledReason={disabledReason}>{he.composer.send}</Button>
@@ -627,36 +949,23 @@ export function ComposerScreen() {
       </div>
 
       {/* The file picker (§2.4 item 4) — insert an already-uploaded file's block. */}
+      <FilePickerDialog open={filePickerOpen} onClose={closeFiles} onPick={(id) => void insertFileBlock(id)} />
+      <NameDialog open={namingFor !== null} onClose={closeName} onInsert={insertName} />
+      <GalleryDialog open={galleryOpen} onClose={closeGallery} onPick={pickGallery} onBlank={startBlank} onTemplate={pickTemplate} />
       <Modal
-        open={filePickerOpen}
-        title={he.composer.insertFileTitle}
-        onClose={() => setFilePickerOpen(false)}
-        footer={<Button variant="secondary" onClick={() => setFilePickerOpen(false)}>{he.composer.insertFileClose}</Button>}
+        open={toText !== null} title={heD.mode.toTextTitle} onClose={closeToText}
+        footer={(
+          <>
+            <Button variant="secondary" onClick={closeToText}>{heD.mode.toTextKeep}</Button>
+            <Button variant="destructive" onClick={() => void confirmToText()}>{heD.mode.toTextConfirm}</Button>
+          </>
+        )}
       >
-        {filesList.loading && !filesList.data ? <Loading label={he.shell.loading} /> : null}
-        {filesList.data && filesList.data.files.length === 0 ? (
-          <EmptyState
-            title={he.empty.files.title} body={he.empty.files.body}
-            action={<Link to="/files" className="btn btn--secondary btn--sm">{he.files.title}</Link>}
-          />
-        ) : null}
-        {filesList.data && filesList.data.files.length > 0 ? (
-          <ul className="file-picker">
-            {filesList.data.files.map((f) => (
-              <li key={f.id} className="file-picker__item">
-                <span className="file-picker__name"><UserText value={f.name} /></span>
-                <span className="file-picker__size num">{formatBytes(f.sizeBytes)}</span>
-                <Button variant="secondary" size="sm" onClick={() => void insertFileBlock(f.id)}>
-                  {he.composer.insertFilePick}
-                </Button>
-              </li>
-            ))}
-          </ul>
-        ) : null}
+        <p>{heD.mode.toTextBody}</p>
       </Modal>
 
       {/* The send confirmation (§2.4, B4): rendered from the server's review and bound to its digest. */}
-      {broadcastId !== null ? (
+      {broadcastId !== null && !isStep ? (
         <SendModal
           open={sendOpen} broadcastId={broadcastId} groups={groups} activeTotal={active}
           ownerEmail={me.tenant.ownerEmail} displayName={me.tenant.displayName}
@@ -668,7 +977,7 @@ export function ComposerScreen() {
         />
       ) : null}
 
-      <SaveAsTemplateDialog open={saveAsOpen} subject={subject} body={body} onClose={() => setSaveAsOpen(false)} />
+      <SaveAsTemplateDialog open={saveAsOpen} subject={subject} body={mode === 'text' ? body : ''} design={mode === 'designed' ? design : null} onClose={closeSaveAs} />
     </>
   );
 }

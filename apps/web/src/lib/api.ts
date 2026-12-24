@@ -143,7 +143,7 @@ export async function uploadFile(file: File): Promise<UploadResult> {
 export type SubscriberStatus = 'ACTIVE' | 'PENDING' | 'UNSUBSCRIBED' | 'BOUNCED';
 
 export type Me = {
-  user: { id: string; email: string; displayName: string };
+  user: { id: string; email: string; displayName: string; role: 'owner' | 'member' };
   tenant: {
     id: string; slug: string; displayName: string; ownerEmail: string;
     consentMode: 'double_opt_in' | 'single_opt_in';
@@ -279,6 +279,9 @@ export type ConsentProofPage = {
 };
 
 export type BroadcastSummary = {
+  /** Waiting out Shabbat or a festival until this moment. */
+  heldUntil?: string | null;
+  automationId?: string | null;
   id: string;
   subject: string;
   status: 'draft' | 'scheduled' | 'sending' | 'paused' | 'sent' | 'cancelled' | 'failed';
@@ -308,6 +311,9 @@ export type BroadcastSummary = {
 };
 
 export type BroadcastReport = BroadcastSummary & {
+  design?: EmailDesign | null;
+  subjectB?: string | null;
+  variants?: VariantResult[];
   bodyText: string;
   bodyHtml: string | null;
   hasAdvertisingLabel: boolean;
@@ -371,6 +377,10 @@ export type DraftBroadcast = {
   audienceKind?: 'all' | 'group' | null;
   audienceGroupId?: string | null;
   contentDigest?: string;
+  /** Blocks. When present, `bodyText` is derived by the server and is never edited directly. */
+  design?: EmailDesign | null;
+  subjectB?: string | null;
+  automationId?: string | null;
   /** FT-2: made by the assistant. Absent = false. */
   aiAssisted?: boolean;
 };
@@ -836,10 +846,13 @@ export type GroupView = {
   /** Only on `GET /api/groups/:id`: who would really receive, and the digest to save an assistant group. */
   sendable?: number;
   contentDigest?: string;
+  /** Smart group: the rule decides the members; hand edits are refused (`409 group_is_smart`). */
+  rule?: GroupRule | null;
+  ruleSyncedAt?: string | null;
 };
 
 export type GroupMemberRow = {
-  subscriberId: string; email: string; status: string; addedAt: string; source: 'import' | 'manual';
+  subscriberId: string; email: string; status: string; addedAt: string; source: 'import' | 'manual' | 'rule';
 };
 export type GroupMembersPage = { rows: GroupMemberRow[]; total: number; page: number };
 
@@ -853,6 +866,7 @@ export type TemplateView = {
   name: string;
   subject: string;
   bodyText: string;
+  design?: EmailDesign | null;
   contentVersion: number;
   lintStatus: 'unchecked' | 'warn' | 'pass';
   lintFindings: LintFinding[];
@@ -901,6 +915,11 @@ export type BroadcastReview = {
   subject: string;
   bodyText: string;
   bodyHtml: string | null;
+  design?: EmailDesign | null;
+  subjectB?: string | null;
+  automationId?: string | null;
+  /** Now is Shabbat or a festival: a send confirmed now waits until this moment. */
+  restUntil?: string | null;
   sendLockedAt: string | null;
   fromTemplateId: string | null;
   audience: {
@@ -918,3 +937,66 @@ export type AudienceRefusalReason = 'audience_unchosen' | 'audience_group_unusab
 
 /** `GET /api/templates`: the list plus what a NEW template is written around. */
 export type TemplateList = { templates: TemplateView[]; footerPreview: string; senderIdentificationConfigured: boolean };
+
+// ---------------------------------------------------------------------------------------------
+// Email designer, smart groups, automations, reports (docs/design/26-email-designer-and-growth.md).
+// Mirrors apps/api/src/domain/{design/model,groups/rules,automations/service,dashboard/reports}.ts.
+// ---------------------------------------------------------------------------------------------
+
+export type PaletteId = 'navy' | 'forest' | 'wine' | 'gold' | 'teal' | 'plum' | 'slate' | 'royal';
+export type BlockAudience = { groupId: string; mode: 'in' | 'not_in' } | null;
+type BlockOf<K extends string, F> = { id: string; type: K; showTo: BlockAudience } & F;
+export type DesignBlock =
+  | BlockOf<'hero', { kicker: string; title: string; subtitle: string }>
+  | BlockOf<'heading', { text: string; level: 1 | 2; align: 'start' | 'center' }>
+  | BlockOf<'text', { text: string; align: 'start' | 'center'; size: 'small' | 'normal' | 'large' }>
+  | BlockOf<'list', { style: 'bullet' | 'check' | 'number'; items: string[] }>
+  | BlockOf<'button', { label: string; action: 'link' | 'reply'; url: string; replySubject: string; style: 'solid' | 'outline' }>
+  | BlockOf<'callout', { title: string; text: string; tone: 'accent' | 'success' | 'warning' | 'neutral' }>
+  | BlockOf<'product', { title: string; description: string; price: string; oldPrice: string; note: string }>
+  | BlockOf<'coupon', { title: string; code: string; note: string }>
+  | BlockOf<'event', { title: string; date: string; time: string; place: string; note: string }>
+  | BlockOf<'columns', { columns: { title: string; text: string }[] }>
+  | BlockOf<'quote', { text: string; author: string }>
+  | BlockOf<'divider', object>
+  | BlockOf<'spacer', { size: 'small' | 'medium' | 'large' }>
+  | BlockOf<'file', { fileId: string; name: string; sizeText: string; requestAddress: string }>;
+export type BlockType = DesignBlock['type'];
+export type EmailDesign = {
+  version: 1; palette: PaletteId; accent: string | null; font: 'modern' | 'classic'; masthead: boolean; preheader: string; blocks: DesignBlock[];
+};
+export type GalleryItem = { key: string; name: string; category: 'sale' | 'news' | 'event' | 'community' | 'service'; subject: string; design: EmailDesign };
+
+export type RuleCondition =
+  | { kind: 'joined'; op: 'within' | 'before'; days: number }
+  | { kind: 'group'; op: 'in' | 'not_in'; groupId: string }
+  | { kind: 'broadcast'; op: 'received' | 'not_received'; broadcastId: string }
+  | { kind: 'mailed'; op: 'within' | 'not_within'; days: number }
+  | { kind: 'source'; op: 'is'; value: 'import' | 'inbound_email' }
+  | { kind: 'file'; op: 'requested' | 'not_requested'; fileId: string | null };
+export type GroupRule = { match: 'all' | 'any'; conditions: RuleCondition[] };
+
+export type TriggerKind = 'subscribed' | 'joined_group' | 'file_requested';
+export type AutomationStep = {
+  broadcastId: string; position: number; delayMinutes: number; subject: string; designed: boolean;
+  lintStatus: 'unchecked' | 'warn' | 'pass'; sent: number; waiting: number; heldUntil: string | null;
+};
+export type AutomationView = {
+  id: string; name: string; status: 'draft' | 'active' | 'paused';
+  trigger: { kind: TriggerKind; groupId: string | null; groupName: string | null; fileId: string | null; fileName: string | null };
+  activatedAt: string | null; createdAt: string; steps: AutomationStep[]; reviewDigest: string;
+};
+export type StepProblem = { broadcastId: string; position: number; reason: 'lint_blocking' | 'warnings_not_acknowledged' | 'labelling_incomplete'; findings: LintFinding[] };
+export type ActivateOutcome =
+  | { ok: true; automation: AutomationView }
+  | { ok: false; reason: 'no_steps' | 'trigger_unusable' | 'trigger_busy' }
+  | { ok: false; reason: 'steps_refused'; problems: StepProblem[] };
+
+export type ResultNumbers = { sent: number; bounced: number; complained: number; unsubscribed: number; fileRequests: number };
+export type BroadcastResult = ResultNumbers & { id: string; subject: string; at: string | null };
+export type VariantResult = ResultNumbers & { variant: 'a' | 'b'; subject: string };
+export type Reports = {
+  active: number; months: { month: string; joined: number; left: number; bounced: number }[];
+  broadcasts: BroadcastResult[]; automations: (BroadcastResult & { automation: string; position: number })[];
+};
+export type CopyOutcome = { broadcast: DraftBroadcast; droppedFiles: number; droppedConditions: number; groupId?: string };

@@ -13,15 +13,22 @@ import { Button, Modal, TextField } from './primitives.tsx';
 import { InfoStrip } from './status.tsx';
 import { RefusalStrip, templateRefusal, type TemplateRefusal } from './templateParts.tsx';
 import * as he from '../i18n/he.ts';
-import { api, type TemplateSaved } from '../lib/api.ts';
+import { api, type EmailDesign, type TemplateSaved } from '../lib/api.ts';
+import { reusableDesign } from '../lib/design.ts';
+import * as heD from '../i18n/heDesigner.ts';
 import { describeRemoved, removeFileBlocks } from '../lib/ft2.ts';
 import { useToast } from '../lib/hooks.tsx';
 
 type Done = { id: string; name: string; warnings: number };
 
 export function SaveAsTemplateDialog({
-  open, subject, body, onClose,
-}: { open: boolean; subject: string; body: string; onClose: () => void }) {
+  open, subject, body, design = null, onClose,
+}: {
+  open: boolean; subject: string; body: string;
+  /** Set for a designed message: the blocks are kept, not the derived words. */
+  design?: EmailDesign | null;
+  onClose: () => void;
+}) {
   const toast = useToast();
   const [name, setName] = useState('');
   const [refusal, setRefusal] = useState<TemplateRefusal | null>(null);
@@ -38,16 +45,21 @@ export function SaveAsTemplateDialog({
     const s = removeFileBlocks(subject);
     return { body: b, subject: s, removed: [...b.removed, ...s.removed], clean: b.clean && s.clean };
   }, [subject, body]);
-  const noticeText = stripped.removed.length > 0
-    ? he.interpolate(he.tmpl.removedNotice, { what: describeRemoved(stripped.removed) }).join('') : null;
-  const empty = stripped.body.text.trim() === '' || stripped.subject.text.trim() === '';
+  const reusable = useMemo(() => (design ? reusableDesign(design) : null), [design]);
+  const noticeText = reusable
+    ? ([reusable.files > 0 ? heD.templates.droppedFiles : '', reusable.conditions > 0 ? heD.templates.droppedConditions : ''].filter(Boolean).join(' ') || null)
+    : stripped.removed.length > 0
+      ? he.interpolate(he.tmpl.removedNotice, { what: describeRemoved(stripped.removed) }).join('') : null;
+  const empty = stripped.subject.text.trim() === '' || (reusable ? reusable.design === null : stripped.body.text.trim() === '');
 
   const save = async (replaceId?: string) => {
     if (inFlight.current) return;
     if (!stripped.clean) { setRefusal({ code: null, text: he.tmpl.stripFailed, blocking: [], existingId: null }); return; }
     inFlight.current = true; setBusy(true); setRefusal(null);
     try {
-      const content = { name, subject: stripped.subject.text, bodyText: stripped.body.text };
+      const content = reusable
+        ? { name, subject: stripped.subject.text, design: reusable.design }
+        : { name, subject: stripped.subject.text, bodyText: stripped.body.text };
       const out = replaceId
         ? await api<TemplateSaved>(`/api/templates/${replaceId}`, { method: 'PATCH', body: content })
         : await api<TemplateSaved>('/api/templates', { method: 'POST', body: content });

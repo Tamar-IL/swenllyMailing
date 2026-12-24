@@ -11,6 +11,9 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, ErrorState, Loading, Modal, TextField } from './primitives.tsx';
+import { RuleBuilder, emptyRule, ruleMessage, toRule, type RuleDraft } from './ruleBuilder.tsx';
+import { useStable } from './automation.tsx';
+import * as hg from '../i18n/heGrowth.ts';
 import { InfoStrip } from './status.tsx';
 import { Machine } from '../lib/bidi.tsx';
 import * as he from '../i18n/he.ts';
@@ -76,6 +79,82 @@ export function GroupNameDialog({
         />
         {length >= 30 ? <span className="counter" aria-live="polite">{length}/40</span> : null}
       </form>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// New group: plain (hand-picked) or smart (a rule)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * A smart group is two requests (create, then set the rule). If the rule is refused, the empty group just
+ * made is removed again, so a failed attempt leaves nothing behind.
+ */
+export function CreateGroupDialog({
+  open, onCreated, onClose,
+}: { open: boolean; onCreated: (name: string, id: string) => void; onClose: () => void }) {
+  const [kind, setKind] = useState<'plain' | 'smart'>('plain');
+  const [name, setName] = useState('');
+  const [rule, setRule] = useState<RuleDraft>(emptyRule);
+  const [error, setError] = useState<string | null>(null);
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  const close = useStable(onClose);
+
+  useEffect(() => { if (open) { setKind('plain'); setName(''); setRule(emptyRule()); setError(null); setNameError(null); } }, [open]);
+
+  const submit = async () => {
+    if (inFlight.current) return;
+    if (name.trim() === '') { setNameError(he.groups.nameErrors['name_required']!); return; }
+    const smart = kind === 'smart' ? toRule(rule) : null;
+    if (kind === 'smart' && !smart) { setError(hg.rules.errors['rule_invalid']!); return; }
+    inFlight.current = true;
+    setBusy(true); setError(null); setNameError(null);
+    try {
+      let group: { id: string; name: string };
+      try { group = (await api<{ group: { id: string; name: string } }>('/api/groups', { method: 'POST', body: { name } })).group; }
+      catch (err) { setNameError(groupNameMessage(err)); return; }
+      if (smart) {
+        try { await api(`/api/groups/${group.id}/rule`, { method: 'POST', body: { rule: smart } }); }
+        catch (err) {
+          await api(`/api/groups/${group.id}`, { method: 'DELETE' }).catch(() => {});
+          setError(ruleMessage(err));
+          return;
+        }
+      }
+      onCreated(group.name, group.id);
+    } finally { inFlight.current = false; setBusy(false); }
+  };
+
+  return (
+    <Modal
+      open={open} title={he.groups.createTitle} onClose={close} width={640}
+      footer={(
+        <>
+          <Button variant="secondary" onClick={close}>{he.groups.cancel}</Button>
+          <Button variant="primary" loading={busy} onClick={() => void submit()}>{he.groups.create}</Button>
+        </>
+      )}
+    >
+      <form className="mini-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+        <TextField
+          label={he.groups.nameLabel} help={he.groups.nameHelp} value={name} error={nameError} data-autofocus
+          onChange={(e) => { setName(e.currentTarget.value); setNameError(null); }}
+        />
+        <fieldset className="choice-set choice-set--two">
+          <legend>{hg.rules.kindLegend}</legend>
+          {(['plain', 'smart'] as const).map((k) => (
+            <label key={k} className={`choice${kind === k ? ' is-chosen' : ''}`}>
+              <input type="radio" name="group-kind" checked={kind === k} onChange={() => { setKind(k); setError(null); }} />
+              <span>{hg.rules[k]}<span className="choice__help">{k === 'plain' ? hg.rules.plainHelp : hg.rules.smartHelp}</span></span>
+            </label>
+          ))}
+        </fieldset>
+      </form>
+      {kind === 'smart' ? <RuleBuilder value={rule} onChange={(r) => { setRule(r); setError(null); }} /> : null}
+      {error ? <InfoStrip tone="warn"><p role="alert">{error}</p></InfoStrip> : null}
     </Modal>
   );
 }

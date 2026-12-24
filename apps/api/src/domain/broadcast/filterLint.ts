@@ -25,13 +25,14 @@
 import {
   anySwenllyTokenPattern, findLanePlaceholders, isWellFormedPlaceholder, lanePlaceholderPattern,
 } from '../delivery/placeholder.ts';
+import { sampleWordsIn } from '../design/gallery.ts';
 import { fieldsWithoutFallback, personalise } from '../design/personalize.ts';
 
 export type LintSeverity = 'block' | 'warn';
 
 export type LintRuleId =
   | 'L-01' | 'L-02' | 'L-03' | 'L-04' | 'L-05' | 'L-06'
-  | 'L-07' | 'L-08' | 'L-09' | 'L-10' | 'L-11' | 'L-12' | 'L-13' | 'L-14';
+  | 'L-07' | 'L-08' | 'L-09' | 'L-10' | 'L-11' | 'L-12' | 'L-13' | 'L-14' | 'L-15';
 
 export type LintFinding = {
   rule: LintRuleId;
@@ -433,8 +434,9 @@ const RULES: Rule[] = [
       if (!containsOptOutInstruction(i.footerText)) problems.push('optout_instructions');
       return problems.length === 0 ? null : { missing: problems };
     },
-    message: () =>
-      'חסרה הוראת הסרה בתחתית ההודעה. · אסור לשלוח דיוור בלי דרך להסיר. · השלימו בהגדרות.',
+    message: (d) => (!(d['missing'] as string[]).includes('optout_instructions')
+      ? 'חסרים פרטי השולח בתחתית ההודעה. · החוק מחייב שהנמען יידע מי שלח לו ואיך ליצור קשר. · השלימו "פרטי שולח" בהגדרות.'
+      : 'חסרה הוראת הסרה בתחתית ההודעה. · אסור לשלוח דיוור בלי דרך להסיר. · השלימו בהגדרות.'),
   },
   {
     id: 'L-11',
@@ -485,6 +487,13 @@ const RULES: Rule[] = [
     message: (d) => (d['reason'] === 'group_missing'
       ? 'יש חלק בהודעה שמיועד לקבוצה שכבר אינה קיימת. · אי אפשר לדעת מי אמור לראות אותו. · בחרו לו קבוצה אחרת, או הציגו אותו לכולם.'
       : 'כל חלקי ההודעה מיועדים לקבוצות מסוימות. · נמען שאינו בהן יקבל הודעה ריקה. · השאירו לפחות חלק אחד שמוצג לכולם.'),
+  },
+  {
+    id: 'L-15',
+    // A ready-made design is sent as it stands more easily than an empty page is.
+    severity: 'warn',
+    check: (i) => { const found = i.designed ? sampleWordsIn(i.bodyText) : []; return found.length === 0 ? null : { samples: found }; },
+    message: (d) => `נשארו בהודעה מילים לדוגמה מהעיצוב המוכן: "${(d['samples'] as string[])[0]}". · הנמענים יקבלו אותן כמו שהן. · החליפו אותן, או מחקו את הקטע.`,
   },
 ];
 

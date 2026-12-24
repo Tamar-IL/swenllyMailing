@@ -70,7 +70,7 @@ export const MODEL_ERROR_CODES: readonly string[] = [...new Set([...ERR, 'unknow
 /** `at` names the block and field of a refused design (`blocks.2.title`): positions and our own field names, never text. */
 const failure = z.object({ ok: z.literal(false), error: z.enum(ERR), at: z.string().regex(/^[A-Za-z0-9.]{1,60}$/).optional() }).strict();
 const fail = (error: (typeof ERR)[number]) => ({ llm: { ok: false as const, error } });
-const lintShape = { block_count: z.number().int().min(0), warn_count: z.number().int().min(0), rule_ids: z.array(z.string().regex(/^L-\d\d$/)).max(14) };
+const lintShape = { block_count: z.number().int().min(0), warn_count: z.number().int().min(0), rule_ids: z.array(z.string().regex(/^L-\d\d$/)).max(20) };
 const ownerText = z.string().max(60_000);
 const orFail = <S extends z.ZodRawShape>(shape: S) => z.union([z.object({ ok: z.literal(true), ...shape }).strict(), failure]);
 const ok = <T extends object>(v: T) => ({ ok: true as const, ...v });

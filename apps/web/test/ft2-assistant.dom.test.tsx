@@ -1090,7 +1090,7 @@ describe('review 89 m1: sign-out removes the assistant draft and the restart fla
 describe('review 89 m6: owner-authored text is never a String.replace replacement or concatenated into a Hebrew title', () => {
   it('a display name with $& is shown as typed on /start', async () => {
     const { ui } = mount({ path: '/start', setup: { lastMode: null, mode: 'assistant' }, extra: {
-      '/api/auth/me': () => ok({ ...hooksMe(), user: { id: 'u1', email: 'o@example.com', displayName: 'משה $& $\'' } }),
+      '/api/auth/me': () => ok({ ...hooksMe(), user: { id: 'u1', email: 'o@example.com', displayName: 'משה $& $\'', role: 'owner' } }),
     } });
     await waitFor(() => assert.ok(ui.getByText(a.start.cta)));
     assert.ok(ui.getByText(a.start.greeting.replace('{name}', () => 'משה $& $\'')));

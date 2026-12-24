@@ -25,7 +25,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { Machine, UserText } from '../lib/bidi.tsx';
-import { EmptyState, ErrorState, Loading } from '../components/primitives.tsx';
+import { Button, EmptyState, ErrorState, Loading } from '../components/primitives.tsx';
+import { canResend, useCopies } from '../components/automationCopies.tsx';
+import * as hg from '../i18n/heGrowth.ts';
 import { DataTable, Pair, PairGrid, type Column } from '../components/data.tsx';
 import { InfoStrip, ScreenHeader, Section } from '../components/status.tsx';
 import { MailPreview } from '../components/evidence.tsx';
@@ -47,6 +49,7 @@ export function BroadcastReportScreen() {
   const { id } = useParams<{ id: string }>();
   const location = useLocation();
   const toast = useToast();
+  const copies = useCopies();
   // Present only when this screen was reached by the composer's own navigation right after
   // scheduling (`ComposerScreen`'s `doSchedule`) — see the file header.
   const routerSendAt = (location.state as { sendAt?: string } | null)?.sendAt ?? null;
@@ -64,7 +67,8 @@ export function BroadcastReportScreen() {
   const refetchedAfterWindow = useRef(false);
 
   useEffect(() => {
-    if (!pollForCountdown && report.data?.status === 'scheduled' && report.data.scheduledAt) {
+    // A send scheduled days ahead is not polled: only one that is about to leave.
+    if (!pollForCountdown && report.data?.status === 'scheduled' && report.data.scheduledAt && secondsUntil(report.data.scheduledAt, new Date()) <= 3600) {
       setPollForCountdown(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -100,8 +104,12 @@ export function BroadcastReportScreen() {
     } catch { toast(he.broadcasts.cancelFailed); } finally { setCancelBusy(false); }
   };
 
-  const showCancelWindow =
-    data.status === 'scheduled' && secondsLeft !== null && secondsLeft > 0 && !justCancelled;
+  const pending = data.status === 'scheduled' && secondsLeft !== null && secondsLeft > 0 && !justCancelled;
+  // The countdown is for the last minute. A send set for later shows its date, with the same cancel.
+  const later = pending && secondsLeft! > CANCEL_WINDOW_SECONDS * 2;
+  const showCancelWindow = pending && !later;
+  const step = Boolean(data.automationId);
+  const designed = Boolean(data.design);
 
   const failureColumns: Column<Failure>[] = [
     {
@@ -130,13 +138,37 @@ export function BroadcastReportScreen() {
         title={data.subject}
         chip={(
           <>
-            <span className={`bstatus bstatus--${data.status}`}>
-              {he.broadcasts.statuses[data.status] ?? data.status}
-            </span>
-            {data.aiAssisted === true && data.status === 'draft' ? <span className="chip-neutral">{he.broadcasts.assistantChip}</span> : null}
+            {step
+              ? <span className="chip-neutral">{hg.copies.stepChip}</span>
+              : (
+                <span className={`bstatus bstatus--${data.status}`}>
+                  {he.broadcasts.statuses[data.status] ?? data.status}
+                </span>
+              )}
+            {data.aiAssisted === true && data.status === 'draft' && !step ? <span className="chip-neutral">{he.broadcasts.assistantChip}</span> : null}
+          </>
+        )}
+        actions={(
+          <>
+            <Button variant="secondary" loading={copies.busy === `duplicate:${data.id}`} onClick={() => copies.duplicate(data.id)}>{hg.copies.duplicate}</Button>
+            {!step && canResend(data.status) ? <Button variant="secondary" onClick={() => copies.askResend(data.id)}>{hg.copies.resend}</Button> : null}
           </>
         )}
       />
+      {copies.dialogs}
+
+      {step ? (
+        <InfoStrip>
+          <p>{hg.copies.stepNote} <Link to={`/automations/${data.automationId}`}>{hg.copies.stepLink}</Link></p>
+        </InfoStrip>
+      ) : null}
+      {data.heldUntil ? <InfoStrip><p>{he.interpolate(hg.copies.held, { when: formatDateTime(data.heldUntil) }).join('')}</p></InfoStrip> : null}
+      {later ? (
+        <div className="card scheduled-card">
+          <p>{he.interpolate(hg.copies.scheduledTitle, { when: formatDateTime(sendAt!) }).join('')}</p>
+          <Button variant="secondary" loading={cancelBusy} onClick={() => void cancel()}>{he.broadcasts.cancelSend}</Button>
+        </div>
+      ) : null}
 
       {/* L9 — the single highest-value safety affordance in the product for a ₪1,000/message
           regime, shown immediately after a schedule (see the file header for why it can be
@@ -150,13 +182,13 @@ export function BroadcastReportScreen() {
 
       {/* 1. A headline SENTENCE, not a chart. */}
       <p className="report-headline">
-        {he.interpolate(he.broadcasts.reportHeadline, {
+        {data.status === 'scheduled' || data.status === 'draft' ? he.broadcasts.reportNotYet : he.interpolate(he.broadcasts.reportHeadline, {
           n: formatNumber(data.paced.total),
           delivered: formatNumber(o.delivered),
         }).join('')}
       </p>
 
-      {data.status === 'sending' || data.status === 'paused' ? (
+      {(data.status === 'sending' || data.status === 'paused') && !step ? (
         <PacedProgress
           sent={data.paced.sent} total={data.paced.total}
           estimatedCompletionAt={data.paced.estimatedCompletionAt}
@@ -174,10 +206,49 @@ export function BroadcastReportScreen() {
       {/* The absence, named. */}
       <InfoStrip>{he.broadcasts.noOpens}</InfoStrip>
 
+      {data.subjectB ? (
+        <Section title={hg.copies.variantsTitle}>
+          {data.variants && data.variants.length > 0 ? (
+            <>
+              <ul className="variants">
+                {data.variants.map((v) => (
+                  <li key={v.variant} className="variant">
+                    <h3 className="variant__name">{hg.copies.variantName[v.variant]}</h3>
+                    <p className="variant__subject" dir="auto">{v.subject}</p>
+                    <dl className="variant__numbers">
+                      {([['sent', v.sent], ['requests', v.fileRequests], ['left', v.unsubscribed], ['bounced', v.bounced], ['complained', v.complained]] as const).map(([k, n]) => (
+                        <div key={k}><dt>{hg.reports.col[k]}</dt><dd className="num">{formatNumber(n)}</dd></div>
+                      ))}
+                    </dl>
+                  </li>
+                ))}
+              </ul>
+              <p className="footnote">{hg.copies.variantsNote}</p>
+            </>
+          ) : (
+            <>
+              <p dir="auto">{hg.copies.variantName.a}: {data.subject}</p>
+              <p dir="auto">{hg.copies.variantName.b}: {data.subjectB}</p>
+              <p className="footnote">{hg.copies.variantsPending}</p>
+            </>
+          )}
+        </Section>
+      ) : null}
+
       {/* 3. Exactly what the recipients got. */}
       <Section title={he.broadcasts.whatTheyGot}>
-        <p className="preview-caption">{he.composer.previewCaption}</p>
-        <MailPreview mode="rendered" subject={data.subject} body={data.bodyText} />
+        {designed ? (
+          <>
+            <p className="preview-caption">{hg.copies.designedFrame}</p>
+            {/* The real renderer's output, footer included; sandboxed with no script and no network. */}
+            <iframe className="mail-frame" sandbox="" src={`/api/broadcasts/${data.id}/preview`} title={hg.copies.designedFrame} />
+          </>
+        ) : (
+          <>
+            <p className="preview-caption">{he.composer.previewCaption}</p>
+            <MailPreview mode="rendered" subject={data.subject} body={data.bodyText} />
+          </>
+        )}
       </Section>
 
       {/* 4. Who did not get it, and why — with AC-B5's suppression explained. */}

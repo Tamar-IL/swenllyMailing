@@ -4,6 +4,7 @@
  */
 import { NavLink } from 'react-router-dom';
 import * as he from '../i18n/he.ts';
+import * as hg from '../i18n/heGrowth.ts';
 
 export type SubnavItem = { to: string; label: string; end?: boolean };
 
@@ -32,6 +33,8 @@ export const SubscribersSubnav = () => (
 export const BroadcastsSubnav = () => (
   <Subnav items={[
     { to: '/broadcasts', label: he.subnav.broadcasts },
+    { to: '/automations', label: hg.nav.automations, end: false },
     { to: '/broadcasts/templates', label: he.subnav.templates, end: false },
+    { to: '/reports', label: hg.nav.reports },
   ]} />
 );

@@ -4,6 +4,7 @@
  * (verified addresses only, the caps, confirm, failed).
  */
 import { rtl, React, router, hooks, he, installFetch, calls, wait } from './helpers/dom.tsx';
+import * as heD from '../src/i18n/heDesigner.ts';
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -218,6 +219,8 @@ describe('template editor', () => {
     const ui = mount('/broadcasts/templates/new');
     fireEvent.change(await ui.findByLabelText(he.tmpl.nameLabel), { target: { value: 'מבצע חורף' } });
     fireEvent.change(ui.getByLabelText(he.tmpl.subjectLabel), { target: { value: 'מבצע' } });
+    // A new template opens designed (doc 26); this case is the plain-text form.
+    fireEvent.click(ui.getByRole('radio', { name: heD.mode.text }));
     fireEvent.change(ui.getByLabelText(he.tmpl.bodyLabel), { target: { value: 'תוכן' } });
     ui.getByText(he.tmpl.footerPending);
     const save = ui.getByRole('button', { name: he.tmpl.save });

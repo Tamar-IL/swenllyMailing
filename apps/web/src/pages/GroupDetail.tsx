@@ -15,9 +15,11 @@ import { Button, EmptyState, ErrorState, Loading, Modal } from '../components/pr
 import { DataTable, type Column } from '../components/data.tsx';
 import { InfoStrip, ScreenHeader, StatusChip } from '../components/status.tsx';
 import { GroupNameDialog, MembershipDialog } from '../components/groups.tsx';
+import { SmartGroupPanel } from '../components/smartGroup.tsx';
+import * as hg from '../i18n/heGrowth.ts';
 import * as he from '../i18n/he.ts';
 import {
-  api, type GroupMemberRow, type GroupMembersPage, type GroupView, type SubscriberStatus,
+  api, ApiError, type GroupMemberRow, type GroupMembersPage, type GroupView, type SubscriberStatus,
 } from '../lib/api.ts';
 import { codeOf, fallbackMessage } from '../lib/ft2.ts';
 import { formatDate, formatNumber } from '../lib/format.ts';
@@ -35,6 +37,7 @@ export function GroupDetailScreen() {
 
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState<'confirm' | 'in_use' | null>(null);
+  const [usedBy, setUsedBy] = useState<string | null>(null);
   const [archiving, setArchiving] = useState(false);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<GroupMemberRow | null>(null);
@@ -82,7 +85,10 @@ export function GroupDetailScreen() {
       const out = await api<{ deleted: true; draftsCleared?: number }>(`/api/groups/${id}`, { method: 'DELETE' });
       cleared = out?.draftsCleared ?? 0;
     } catch (err) {
-      if (codeOf(err) === 'group_in_use') { setDeleting('in_use'); return; }
+      if (codeOf(err) === 'group_in_use') {
+        setUsedBy(err instanceof ApiError ? String(err.detail['by'] ?? '') : '');
+        setDeleting('in_use'); return;
+      }
       setDeleting(null);
       throw err;
     }
@@ -117,7 +123,7 @@ export function GroupDetailScreen() {
       <Link to={`/subscribers/${r.subscriberId}`} className="cell-link"><Machine value={r.email} truncate /></Link>
     ) },
     { key: 'status', header: he.groups.memberColumns.status, stackedAs: 'beneath', cell: (r) => <StatusChip status={r.status as SubscriberStatus} /> },
-    { key: 'source', header: he.groups.memberColumns.source, cell: (r) => he.groups.memberSource[r.source] ?? r.source },
+    { key: 'source', header: he.groups.memberColumns.source, cell: (r) => (r.source === 'rule' ? hg.rules.badge : he.groups.memberSource[r.source] ?? r.source) },
     { key: 'added', header: he.groups.memberColumns.added, cell: (r) => <span className="num">{formatDate(r.addedAt)}</span> },
   ];
 
@@ -130,6 +136,7 @@ export function GroupDetailScreen() {
           <>
             {g.createdByAssistant ? <span className="chip-neutral">{he.groups.assistantChip}</span> : null}
             {archived ? <span className="chip-neutral">{he.groups.archivedChip}</span> : null}
+            {g.rule ? <span className="chip-neutral chip-neutral--smart">{hg.rules.badge}</span> : null}
           </>
         )}
       />
@@ -149,10 +156,12 @@ export function GroupDetailScreen() {
       {archived ? <InfoStrip><p>{he.groups.archivedNote}</p></InfoStrip> : null}
       {error ? <InfoStrip tone="warn"><p role="alert">{error}</p></InfoStrip> : null}
 
+      {!archived && g.ownerSaved ? <SmartGroupPanel group={g} onChanged={refresh} /> : null}
+
       <div className="head-actions">
         {!archived && g.ownerSaved ? (
           <>
-            <Button variant="secondary" onClick={() => setAdding(true)}>{he.groups.addMembers}</Button>
+            {g.rule ? null : <Button variant="secondary" onClick={() => setAdding(true)}>{he.groups.addMembers}</Button>}
             <Link to={`/broadcasts/new?group=${g.id}`} className="btn btn--secondary btn--md">{he.groups.writeToGroup}</Link>
           </>
         ) : null}
@@ -167,14 +176,14 @@ export function GroupDetailScreen() {
       {!membersLoading && !membersError && rows.length === 0 ? (
         <EmptyState
           title={he.groups.membersEmpty}
-          action={!archived && g.ownerSaved ? <Button variant="secondary" onClick={() => setAdding(true)}>{he.groups.addMembers}</Button> : undefined}
+          action={!archived && g.ownerSaved && !g.rule ? <Button variant="secondary" onClick={() => setAdding(true)}>{he.groups.addMembers}</Button> : undefined}
         />
       ) : null}
       {rows.length > 0 ? (
         <>
           <DataTable
             caption={he.groups.membersTitle} columns={columns} rows={rows} rowKey={(r) => r.subscriberId}
-            {...(archived ? {} : {
+            {...(archived || g.rule ? {} : {
               actions: (r: GroupMemberRow) => (
                 <Button variant="quiet" size="sm" onClick={() => setRemoving(r)}>{he.groups.removeFromGroup}</Button>
               ),
@@ -221,7 +230,7 @@ export function GroupDetailScreen() {
         )}
       >
         {deleting === 'in_use'
-          ? <InfoStrip tone="warn"><p role="alert">{he.interpolate(he.groups.inUseBody, { name: g.name }).join('')}</p></InfoStrip>
+          ? <InfoStrip tone="warn"><p role="alert">{(usedBy && hg.rules.inUse[usedBy]) || he.interpolate(he.groups.inUseBody, { name: g.name }).join('')}</p></InfoStrip>
           : (
             <>
               <p>{he.interpolate(he.groups.deleteConfirm, { name: g.name }).join('')}</p>

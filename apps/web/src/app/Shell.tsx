@@ -22,20 +22,25 @@ import { CopyButton, OfflineBar, Toast } from '../components/primitives.tsx';
 import { NavBadge } from '../components/data.tsx';
 import { Heartbeat } from '../components/status.tsx';
 import {
-  IconFile, IconHome, IconInbox, IconMegaphone, IconSettings, IconUsers,
+  IconChart, IconFile, IconHome, IconRepeat, IconInbox, IconMegaphone, IconSettings, IconUsers,
 } from '../components/icons.tsx';
 import { ManualSetupButton, SetupStrip } from '../components/setup.tsx';
 import { AssistantSlot } from '../components/assistantSlot.tsx';
 import { AssistantSkipLink } from '../components/assistant.tsx';
 import { AppProviders } from './providers.tsx';
 import * as he from '../i18n/he.ts';
+import * as hg from '../i18n/heGrowth.ts';
 import { useAuth, useMe, useNow, useOnline, useQuery, useTheme } from '../lib/hooks.tsx';
 import type { Heartbeat as HeartbeatData, InboundData } from '../lib/api.ts';
 
 const NAV = [
   { to: '/', label: he.nav.home, icon: IconHome, end: true },
   { to: '/subscribers', label: he.nav.subscribers, icon: IconUsers, end: false },
-  { to: '/broadcasts', label: he.nav.broadcasts, icon: IconMegaphone, end: false },
+  // `phone: false`: not in the phone's bottom bar (six is its limit). There they sit in the second-level
+  // toggle of `דיוורים`, whose tab stays lit on them (`alsoOnPhone`).
+  { to: '/broadcasts', label: he.nav.broadcasts, icon: IconMegaphone, end: false, alsoOnPhone: ['/automations', '/reports'] },
+  { to: '/automations', label: hg.nav.automations, icon: IconRepeat, end: false, phone: false },
+  { to: '/reports', label: hg.nav.reports, icon: IconChart, end: false, phone: false },
   { to: '/files', label: he.nav.files, icon: IconFile, end: false },
   { to: '/inbound', label: he.nav.inbound, icon: IconInbox, end: false, badge: true },
   { to: '/settings', label: he.nav.settings, icon: IconSettings, end: false },
@@ -107,11 +112,11 @@ export function Shell() {
         <nav className="app-sidebar" aria-label={he.nav.home}>
           <ul className="app-nav">
             {NAV.map((item) => (
-              <li key={item.to}>
+              <li key={item.to} className={'phone' in item ? 'app-nav__wide' : undefined}>
                 <NavLink
                   to={item.to}
                   end={item.end}
-                  className={({ isActive }) => `app-nav__item${isActive ? ' is-active' : ''}`}
+                  className={({ isActive }) => `app-nav__item${isActive ? ' is-active' : ''}${'alsoOnPhone' in item && item.alsoOnPhone.some((p) => location.pathname.startsWith(p)) ? ' is-active-phone' : ''}`}
                 >
                   <item.icon size={20} />
                   <span className="app-nav__label">{item.label}</span>

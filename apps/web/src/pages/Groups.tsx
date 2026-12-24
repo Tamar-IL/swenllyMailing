@@ -12,9 +12,10 @@ import { Button, EmptyState, ErrorState, Loading } from '../components/primitive
 import { DataTable, type Column } from '../components/data.tsx';
 import { ScreenHeader } from '../components/status.tsx';
 import { SubscribersSubnav } from '../components/subnav.tsx';
-import { GroupNameDialog } from '../components/groups.tsx';
+import { CreateGroupDialog } from '../components/groups.tsx';
+import * as hg from '../i18n/heGrowth.ts';
 import * as he from '../i18n/he.ts';
-import { api, type GroupView } from '../lib/api.ts';
+import { type GroupView } from '../lib/api.ts';
 import { formatDate, formatNumber } from '../lib/format.ts';
 import { useQuery, useToast } from '../lib/hooks.tsx';
 
@@ -31,6 +32,7 @@ export function GroupsScreen() {
       cell: (g) => (
         <>
           <Link to={`/subscribers/groups/${g.id}`} className="cell-link"><UserText value={g.name} /></Link>
+          {g.rule ? <span className="chip-neutral chip-neutral--smart">{hg.rules.badge}</span> : null}
           {g.createdByAssistant ? <span className="chip-neutral">{he.groups.assistantChip}</span> : null}
           {g.archivedAt ? <span className="chip-neutral">{he.groups.archivedChip}</span> : null}
           {!g.ownerSaved ? <span className="chip-neutral">{he.groups.unsavedChip}</span> : null}
@@ -43,11 +45,10 @@ export function GroupsScreen() {
     { key: 'created', header: he.groups.columns.created, cell: (g) => <span className="num">{formatDate(g.createdAt)}</span> },
   ];
 
-  const create = async (name: string) => {
-    const out = await api<{ group: GroupView }>('/api/groups', { method: 'POST', body: { name } });
+  const created = (name: string, id: string) => {
     setCreating(false);
-    toast(he.interpolate(he.groups.created, { name: out.group.name }).join(''));
-    navigate(`/subscribers/groups/${out.group.id}`);
+    toast(he.interpolate(he.groups.created, { name }).join(''));
+    navigate(`/subscribers/groups/${id}`);
   };
 
   const groups = list.data?.groups ?? [];
@@ -84,10 +85,7 @@ export function GroupsScreen() {
         </div>
       ) : null}
 
-      <GroupNameDialog
-        open={creating} title={he.groups.createTitle} submitLabel={he.groups.create}
-        onSubmit={create} onClose={() => setCreating(false)}
-      />
+      <CreateGroupDialog open={creating} onCreated={created} onClose={() => setCreating(false)} />
     </>
   );
 }

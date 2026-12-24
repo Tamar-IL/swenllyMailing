@@ -110,6 +110,7 @@ const summaryFields: Record<string, Check> = {
   id: str, subject: str, status: oneOf(BROADCAST_STATUS), createdAt: str, startedAt: nullable(str), completedAt: nullable(str),
   scheduledAt: nullable(str), recipientCount: num, pausedReason: nullable(str), lintStatus: oneOf(['unchecked', 'warn', 'pass']),
   outcomes, paced, resumable: bool, alreadyReceived: num, remaining: num, aiAssisted: bool,
+  heldUntil: nullable(str), automationId: nullable(str),
 };
 // The report adds the body and more; only what the screens read is listed, and the rest is allowed.
 const loose: Check = () => undefined;

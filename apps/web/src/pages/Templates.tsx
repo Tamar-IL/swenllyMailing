@@ -5,7 +5,7 @@
  * composer; the audience is chosen there, per §8.5. Delete is a confirm, and says that mail
  * already sent does not change.
  */
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { UserText } from '../lib/bidi.tsx';
 import { Button, EmptyState, ErrorState, Loading, Modal } from '../components/primitives.tsx';
@@ -14,7 +14,9 @@ import { InfoStrip, ScreenHeader } from '../components/status.tsx';
 import { BroadcastsSubnav } from '../components/subnav.tsx';
 import { TestSendButton } from '../components/testSend.tsx';
 import { templateRefusal } from '../components/templateParts.tsx';
+import { DesignFrame, estimateHeight } from '../components/designer/DesignFrame.tsx';
 import * as he from '../i18n/he.ts';
+import * as heD from '../i18n/heDesigner.ts';
 import { api, type DraftBroadcast, type TemplateList, type TemplateView } from '../lib/api.ts';
 import { formatDate, plural } from '../lib/format.ts';
 import { useQuery, useToast } from '../lib/hooks.tsx';
@@ -33,6 +35,8 @@ export function TemplatesScreen() {
   const toast = useToast();
   const list = useQuery<TemplateList>('/api/templates');
   const [deleting, setDeleting] = useState<TemplateView | null>(null);
+  const [viewing, setViewing] = useState<TemplateView | null>(null);
+  const closeViewing = useCallback(() => setViewing(null), []);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -69,6 +73,7 @@ export function TemplatesScreen() {
       cell: (t) => (
         <>
           <Link to={`/broadcasts/templates/${t.id}`} className="cell-link"><UserText value={t.name} /></Link>
+          {t.design ? <span className="chip-neutral">{heD.templates.designed}</span> : null}
           {t.assistantDraft ? <span className="chip-neutral">{he.tmpl.assistantChip}</span> : null}
         </>
       ),
@@ -122,6 +127,7 @@ export function TemplatesScreen() {
               {t.assistantDraft
                 ? <Button variant="secondary" size="sm" disabled disabledReason={he.tmpl.notSaved}>{he.tmpl.use}</Button>
                 : <Button variant="secondary" size="sm" loading={busyId === t.id} onClick={() => void use(t)}>{he.tmpl.use}</Button>}
+              {t.design ? <Button variant="quiet" size="sm" onClick={() => setViewing(t)}>{heD.templates.view}</Button> : null}
               <Link to={`/broadcasts/templates/${t.id}`} className="btn btn--quiet btn--sm">{he.tmpl.edit}</Link>
               <TestSendButton source="template" sourceId={t.id} size="sm" label={he.tmpl.test} />
               <Button variant="quiet" size="sm" onClick={() => setDeleting(t)}>{he.tmpl.delete}</Button>
@@ -136,6 +142,17 @@ export function TemplatesScreen() {
           <span className="footnote">{he.tmpl.neutralTestNote}</span>
         </div>
       ) : null}
+
+      <Modal
+        open={viewing !== null} title={heD.templates.viewTitle(viewing?.name ?? '')} width={640} onClose={closeViewing}
+        footer={<Button variant="secondary" onClick={closeViewing}>{heD.editor.close}</Button>}
+      >
+        {viewing ? (
+          <div className="review-preview">
+            <DesignFrame src={`/api/templates/${viewing.id}/preview?v=${viewing.contentVersion}`} width={600} height={estimateHeight(viewing.design, 600)} title={heD.preview.frame} />
+          </div>
+        ) : null}
+      </Modal>
 
       <Modal
         open={deleting !== null} title={he.tmpl.deleteTitle} onClose={() => setDeleting(null)}

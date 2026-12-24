@@ -6,6 +6,7 @@
 import { IconLock } from './icons.tsx';
 import { InfoStrip } from './status.tsx';
 import { findingToLintItem } from './narration.tsx';
+import { designRefusal } from './designer/designErrors.ts';
 import * as he from '../i18n/he.ts';
 import { ApiError, type LintFinding } from '../lib/api.ts';
 import { codeOf, fallbackMessage } from '../lib/ft2.ts';
@@ -39,6 +40,8 @@ export function templateRefusal(err: unknown): TemplateRefusal {
     const max = d['max'];
     return { ...base, text: he.interpolate(he.tmpl.refusal[code]!, { max: typeof max === 'number' ? max : '' }).join('') };
   }
+  const designed = designRefusal(err, null);
+  if (designed) return { ...base, text: designed.message };
   if (code === 'owner_only') return { ...base, text: he.tmpl.ownerOnly };
   if (code === 'template_not_saved') return { ...base, text: he.tmpl.notSaved };
   return { ...base, text: fallbackMessage(err, he.tmpl.saveFailed) };

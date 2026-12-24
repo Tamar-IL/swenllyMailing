@@ -636,7 +636,9 @@ export async function scheduleSend(
     }
   }
 
-  const sendAt = new Date(at.getTime() + (input.immediate ? 0 : config.cancelWindowSeconds * 1000));
+  // The cancel window is counted from the click. A time the owner chose further ahead is kept exactly: 20:15 leaves at 20:15.
+  const clicked = (tx.now?.() ?? at).getTime();
+  const sendAt = new Date(input.immediate ? at.getTime() : Math.max(at.getTime(), clicked + config.cancelWindowSeconds * 1000));
 
   const updated = await tx.query<RawBroadcast>(
     `UPDATE broadcasts SET status = 'scheduled', scheduled_at = $3, send_locked_at = NULL, paused_reason = NULL,

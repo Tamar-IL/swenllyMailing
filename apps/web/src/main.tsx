@@ -17,6 +17,8 @@ import './styles/tokens.css';
 import './styles/app.css';
 import './styles/setup.css';
 import './styles/assistant.css';
+import './styles/designer.css';
+import './styles/growth.css';
 import './styles/print.css';
 
 import { AuthProvider, ToastProvider, useAuth } from './lib/hooks.tsx';

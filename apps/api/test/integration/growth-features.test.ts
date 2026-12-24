@@ -345,6 +345,22 @@ describe('review round: automations and groups', () => {
 });
 
 const code2 = (r: { body: unknown }): string => JSON.stringify(r.body);
+describe('review round: the hour the owner chose', () => {
+  it('is kept to the minute; only "now" waits out the cancel window', async () => {
+    const w = await world('rvhour', '2026-11-10T09:00:00.000Z');
+    try {
+      await subscribeAndConfirm(w.t, w.shop, 'one@reader.example');
+      for (const [at, want] of [['2026-11-11T18:15:00.000Z', '2026-11-11T18:15:00.000Z'], [undefined, null]] as const) {
+        const b = (await post<{ id: string }>(w, '/api/broadcasts', { subject: 'שעה', bodyText: 'שלום', audienceKind: 'all' })).body;
+        const rev = (await api<{ contentDigest: string }>(w.t, w.s, 'GET', `/api/broadcasts/${b.id}/review`)).body;
+        assert.equal((await post<{ ok: boolean }>(w, `/api/broadcasts/${b.id}/schedule`, { contentDigest: rev.contentDigest, ...(at ? { at } : {}) })).body.ok, true);
+        const saved = (await broadcastById(w.t.db, w.shop.id, b.id))!.scheduledAt!;
+        if (want) assert.equal(saved.toISOString(), want); else assert.ok(saved > w.clock.now());
+      }
+    } finally { await w.t.drop(); }
+  });
+});
+
 describe('review round: a message scheduled into another plan period', () => {
   it('is counted again when it leaves, and waits with a reason instead of going over', async () => {
     const w = await world('rvquota', '2026-11-10T09:00:00.000Z', BILLING_ON);

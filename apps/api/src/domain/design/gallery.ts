@@ -97,4 +97,11 @@ export const GALLERY: readonly GalleryItem[] = [
   ] }),
 ];
 
+/**
+ * Sample words that are never a real message: an owner who picked a starter and forgot one would mail `שם המוצר הראשון` to
+ * everybody. Only phrases nobody would write on purpose; the rest of a starter reads well as it stands.
+ */
+const SAMPLE = /שם המוצר (?:החדש|הראשון|השני)|משפט (?:קצר|אחד) ש(?:מסביר|אומר)[^\n]*|(?<=^▪ )הנושא (?:הראשון|השני)(?=\s*$)|שתיים או שלוש שורות[^\n]*|כתבו כאן את[^\n]*|כאן אפשר (?:להוסיף|לצטט)[^\n]*|יתרון (?:ראשון|שני|שלישי)|(?<=^• )עדכון (?:ראשון|שני|שלישי)(?=\s*$)|^עדכון קצר (?:אחד|נוסף)\.?$|שם (?:האירוע|הכותב)(?=\s*$)|יום ותאריך|יום בשבוע(?=\s*$)|(?<=: )כתובת מלאה|(?<=: )מקום השיעור|(?<=▪ )נושא השיעור|כמה מילים על האירוע[^\n]*/gmu;
+export const sampleWordsIn = (text: string): string[] => [...new Set([...text.matchAll(SAMPLE)].map((m) => m[0].trim()))];
+
 export const galleryItem = (key: string): GalleryItem | null => GALLERY.find((g) => g.key === key) ?? null;

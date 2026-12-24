@@ -9,7 +9,7 @@ import { account as ac } from '../../i18n/index.ts';
 import { main as he } from '../../i18n/index.ts';
 import { api, type BillingView } from '../../lib/api.ts';
 import { formatBytes, formatDate, formatNumber } from '../../lib/format.ts';
-import { useQuery, useToast } from '../../lib/hooks.tsx';
+import { useIsOwner, useQuery, useToast } from '../../lib/hooks.tsx';
 
 const t = ac.plan;
 const shekels = (agorot: number): string => new Intl.NumberFormat(currentLang() === 'en' ? 'en-US' : 'he-IL', { minimumFractionDigits: agorot % 100 === 0 ? 0 : 2 }).format(agorot / 100);
@@ -27,6 +27,7 @@ function Row({ label, used, reserved = 0, limit, show, limited }: { label: strin
 
 export function PlanSection() {
   const toast = useToast();
+  const owner = useIsOwner();   // a bookkeeper reads this screen; ending the plan is the owner's
   const billing = useQuery<BillingView>('/api/billing');
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -37,7 +38,7 @@ export function PlanSection() {
 
   const s = b.usage.sends;
   const state = t.states[b.state] ?? { word: b.state, body: null };
-  const canCancel = b.enabled && !b.cancelAtPeriodEnd && b.state !== 'canceled';
+  const canCancel = owner && b.enabled && !b.cancelAtPeriodEnd && b.state !== 'canceled';
   const cancel = async () => {
     setBusy(true); setFailed(false);
     try {

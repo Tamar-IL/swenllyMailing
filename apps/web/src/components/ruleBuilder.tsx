@@ -17,6 +17,7 @@ import { api, type BroadcastSummary, type FilesListResponse, type GroupRule, typ
 import { codeOf, fallbackMessage } from '../lib/ft2.ts';
 import { formatNumber } from '../lib/format.ts';
 import { useQuery } from '../lib/hooks.tsx';
+import { useAccess } from '../lib/access.ts';
 
 export const MAX_CONDITIONS = 5;
 type Kind = RuleCondition['kind'];
@@ -105,11 +106,12 @@ export function describeCondition(c: RuleCondition, names: { group: (id: string)
 
 /** The lists a condition can point at. */
 export function useRuleRefs(enabled: boolean) {
+  const { owner } = useAccess();   // the forms are the owner's
   const groups = useQuery<{ groups: GroupView[] }>(enabled ? '/api/groups' : null);
   const broadcasts = useQuery<{ rows: BroadcastSummary[] }>(enabled ? '/api/broadcasts' : null);
   const files = useQuery<FilesListResponse>(enabled ? '/api/files' : null);
   const fields = useQuery<FieldList>(enabled ? '/api/subscriber-fields' : null);
-  const forms = useQuery<FormList>(enabled ? '/api/forms' : null);
+  const forms = useQuery<FormList>(enabled && owner ? '/api/forms' : null);
   return {
     fields: fields.data?.fields ?? [],
     forms: (forms.data?.forms ?? []).filter((f) => f.status !== 'draft'),

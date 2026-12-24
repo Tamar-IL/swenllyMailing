@@ -13,6 +13,7 @@ import { flows as hf } from '../i18n/index.ts';
 import type { AutomationView, SubscriberPage, SubscriberRow, Trial } from '../lib/api.ts';
 import { formatWall, wallToIso, wallClock } from '../lib/design.ts';
 import { useQuery } from '../lib/hooks.tsx';
+import { useAccess } from '../lib/access.ts';
 
 const SHOWN = 8;
 export const SEARCH_DEBOUNCE_MS = 300;
@@ -41,6 +42,7 @@ function PersonPicker({ chosen, onChoose }: { chosen: SubscriberRow | null; onCh
 
 export function TrialDialog({ a, open, onClose }: { a: AutomationView; open: boolean; onClose: () => void }) {
   const name = useId();
+  const { people } = useAccess();   // a real person is chosen by address
   const [real, setReal] = useState(false);
   const [person, setPerson] = useState<SubscriberRow | null>(null);
   const [set, setSet] = useState<Record<string, 'yes' | 'no' | ''>>({});
@@ -63,14 +65,14 @@ export function TrialDialog({ a, open, onClose }: { a: AutomationView; open: boo
   return (
     <Modal open={open} title={hf.trial.title} onClose={onClose} width={640} footer={<Button variant="secondary" onClick={onClose}>{hg.auto.close}</Button>}>
       <p>{hf.trial.intro}</p>
-      <fieldset className="choice-set choice-set--two">
+      {people ? <fieldset className="choice-set choice-set--two">
         <legend>{hf.trial.whoLegend}</legend>
         {[false, true].map((r) => (
           <label key={String(r)} className={`choice${real === r ? ' is-chosen' : ''}`}>
             <input type="radio" name={name} checked={real === r} onChange={() => setReal(r)} /><span>{r ? hf.trial.real : hf.trial.madeUp}</span>
           </label>
         ))}
-      </fieldset>
+      </fieldset> : null}
       {real ? <PersonPicker chosen={person} onChoose={setPerson} /> : null}
       <fieldset className="trial-box">
         <legend>{hf.trial.startLabel}</legend>

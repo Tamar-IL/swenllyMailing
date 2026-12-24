@@ -55,7 +55,7 @@ export const EDITOR_READS: readonly EditorRoute[] = [
   { method: 'GET', url: '/api/groups', area: WRITING_OR_PEOPLE, why: 'choosing the audience of a draft' },
   { method: 'GET', url: '/api/groups/:id', area: WRITING_OR_PEOPLE, why: 'choosing the audience of a draft' },
   { method: 'GET', url: '/api/groups/:id/members', area: ['subscribers'], why: SEE },
-  { method: 'GET', url: '/api/broadcasts', area: ['campaigns', 'subscribers'], why: DRAFT },
+  { method: 'GET', url: '/api/broadcasts', area: WRITING_OR_PEOPLE, why: DRAFT + '; a rule or a step that asks about a mailing chooses it here' },
   { method: 'GET', url: '/api/broadcasts/:id', area: RESULTS, why: DRAFT },
   { method: 'GET', url: '/api/broadcasts/:id/review', area: WRITING, message: true, why: 'the editor loads a draft from here' },
   { method: 'GET', url: '/api/broadcasts/:id/preview', area: RESULTS, why: DRAFT },

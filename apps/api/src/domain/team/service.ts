@@ -267,12 +267,12 @@ async function consume(tx: Tx, queue: Queue, i: Usable, user: { id: string; disp
 }
 
 /** What the acceptance screen shows. Only somebody who read the invited mailbox gets past `null`. */
-export async function checkInvite(db: Db, clock: Clock, input: { email: string; code: string }): Promise<{ businessName: string; role: Role; hasAccount: boolean } | null> {
+export async function checkInvite(db: Db, clock: Clock, input: { email: string; code: string }): Promise<{ businessName: string; role: Role; areas?: Area[]; hasAccount: boolean } | null> {
   return db.withSystem(async (tx) => {
     const i = await usable(tx, { ...input, at: clock.now() });
     if (!i) return null;
     const u = await tx.query(`SELECT 1 FROM users WHERE email = $1::citext`, [input.email]);
-    return { businessName: i.tenantName, role: i.role, hasAccount: (u.rowCount ?? 0) > 0 };
+    return { businessName: i.tenantName, role: i.role, ...(i.areas ? { areas: i.areas } : {}), hasAccount: (u.rowCount ?? 0) > 0 };
   });
 }
 

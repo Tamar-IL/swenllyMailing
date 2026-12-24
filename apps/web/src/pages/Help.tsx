@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import { Button, TextField } from '../components/primitives.tsx';
 import { ScreenHeader } from '../components/status.tsx';
 import { help as hh } from '../i18n/index.ts';
-import { useIsOwner } from '../lib/hooks.tsx';
+import { useAccess } from '../lib/access.ts';
 
 /** Every word typed must appear in the question, the answer or the topic. */
 export const findHelp = (topics: HelpTopic[], typed: string): HelpTopic[] => {
@@ -15,10 +15,10 @@ export const findHelp = (topics: HelpTopic[], typed: string): HelpTopic[] => {
 };
 
 export function HelpScreen() {
-  const owner = useIsOwner();
+  const may = useAccess();
   const [typed, setTyped] = useState('');
   const searching = typed.trim() !== '';
-  const topics = findHelp(hh.topics.filter((t) => owner || !t.owner), typed);
+  const topics = findHelp(hh.topics.filter((t) => t.needs === undefined || may[t.needs]), typed);
   const count = topics.reduce((n, t) => n + t.items.length, 0);
   return (
     <div className="help">

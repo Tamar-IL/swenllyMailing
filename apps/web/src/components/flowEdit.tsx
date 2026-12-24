@@ -2,6 +2,7 @@
  * apps/web/src/components/flowEdit.tsx — adding and changing a step, and the reasons to stop. One dialog for both adding and
  * changing, all of it ordinary form fields, so the whole flow can be built from the keyboard.
  */
+import { useAccess } from '../lib/access.ts';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, TextArea, TextField } from './primitives.tsx';
@@ -33,6 +34,7 @@ export function StepDialog({ a, open, step, place, onClose, onSaved }: FlowDialo
   const delay = useDelayInput(0);
   const name = useId();
   const onGroup = d.kind === 'add_to_group' || d.kind === 'remove_from_group';
+  const { people } = useAccess();
   const refs = useRuleRefs(open && (d.kind === 'check' || onGroup));
   const checks = a.steps.filter((s) => s.kind === 'check');
   useEffect(() => {
@@ -104,7 +106,7 @@ export function StepDialog({ a, open, step, place, onClose, onSaved }: FlowDialo
       {onGroup ? (
         <>
           <SelectField label={hf.step.groupLabel} value={d.groupId} onChange={(v) => set({ groupId: v })} options={plain} />
-          <p className="footnote">{hf.step.onlyPlain} {refs.loaded && plain.length === 0 ? <Link to="/subscribers/groups">{hg.auto.goGroups}</Link> : null}</p>
+          <p className="footnote">{hf.step.onlyPlain} {refs.loaded && plain.length === 0 && people ? <Link to="/subscribers/groups">{hg.auto.goGroups}</Link> : null}</p>
         </>
       ) : null}
       {d.kind === 'notify_owner' ? <TextField label={hf.step.noteLabel} help={hf.step.noteHelp} maxLength={200} value={d.note} onChange={(e) => set({ note: e.currentTarget.value })} /> : null}

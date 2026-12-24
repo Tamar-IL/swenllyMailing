@@ -22,6 +22,7 @@ import { account as accountWords_ } from '../i18n/index.ts';
 const { cards: accountCards } = accountWords_;
 import { writing as hw } from '../i18n/index.ts';
 import { firstHour } from '../i18n/index.ts';
+import { useAccess, type Access } from '../lib/access.ts';
 import { formatDateTime, formatNumber, formatRelative, plural } from '../lib/format.ts';
 import type { ActionStripCard as Card, Heartbeat as HeartbeatData } from '../lib/api.ts';
 
@@ -71,7 +72,8 @@ export type StatTileProps = {
    * contributor will otherwise tidy the tiles into bare metrics.
    */
   meaning: string;
-  to: string;
+  /** The list behind the number; `null` for somebody who may see the number and not the list. */
+  to: string | null;
 };
 
 export function StatTile({ value, label, meaning, to }: StatTileProps) {
@@ -80,14 +82,15 @@ export function StatTile({ value, label, meaning, to }: StatTileProps) {
       `StatTile "${label}" has no meaning line. A bare metric is not permitted (visual §4.4): `
       + 'the sub-line is what makes the number mean something to a non-technical owner.');
   }
-  return (
-    <Link to={to} className="tile">
+  const body = (
+    <>
       {/* Numbers NEVER animate from zero (§8): a count-up displays values that are false. */}
       <span className="tile__value num">{formatNumber(value)}</span>
       <span className="tile__label">{label}</span>
       <span className="tile__meaning">{meaning}</span>
-    </Link>
+    </>
   );
+  return to === null ? <div className="tile tile--static">{body}</div> : <Link to={to} className="tile">{body}</Link>;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -138,7 +141,12 @@ export const cardText = (card: Card): string => {
   const words = wordsOf(card);
   return he.interpolate(card.count === 1 ? words.textOne : words.text, { n: formatNumber(card.count), subject: card.subject ?? '' }).join('');
 };
-export const cardTarget = (card: Card): string => {
+/** Where the alert leads. The list of mailings is for whoever writes them; anybody else goes to what they do have. */
+export const cardTarget = (card: Card, may: Pick<Access, 'campaigns' | 'reports'> = { campaigns: true, reports: true }): string => {
+  const to = targetOf(card);
+  return may.campaigns || !/^\/broadcasts(\?|$)/.test(to) ? to : may.reports ? '/reports' : card.broadcastId ? `/broadcasts/${card.broadcastId}` : '/automations';
+};
+const targetOf = (card: Card): string => {
   // A draft called ready opens straight into the owner's review.
   if (card.count === 1 && card.broadcastId && (card.kind === 'drafts_ready' || card.kind === 'drafts_returned')) return `/broadcasts/new?draft=${card.broadcastId}${card.kind === 'drafts_ready' ? '&review=1' : ''}`;
   // One message has a screen of its own; several stopped ones are a list.
@@ -148,12 +156,12 @@ export const cardTarget = (card: Card): string => {
 };
 
 export function ActionStripCard({ card }: { card: Card }) {
-
+  const may = useAccess();
   return (
     // One sentence, one action. A second action means it should have been two cards (§4.16).
     <div className={`action-card action-card--${card.severity}`}>
       <p className="action-card__text">{cardText(card)}</p>
-      <Link to={cardTarget(card)} className="btn btn--secondary btn--sm">{wordsOf(card).action}</Link>
+      <Link to={cardTarget(card, may)} className="btn btn--secondary btn--sm">{wordsOf(card).action}</Link>
     </div>
   );
 }

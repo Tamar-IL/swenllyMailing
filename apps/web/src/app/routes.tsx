@@ -7,14 +7,13 @@
  * `Shell`. Both shells render `ManualSetupButton`.
  */
 import { useEffect, type ReactElement } from 'react';
-import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
 import { AppProviders } from './providers.tsx';
 import { StartScreen } from '../pages/Start.tsx';
 import { Loading } from '../components/primitives.tsx';
 import { useAssistantOptional } from '../lib/assistant.tsx';
-import { ScreenHeader } from '../components/status.tsx';
-import { OwnerOnly } from '../lib/hooks.tsx';
-import { account as ac } from '../i18n/index.ts';
+import { useAccess, type Access } from '../lib/access.ts';
+import { Refused } from '../components/refused.tsx';
 import { main as he } from '../i18n/index.ts';
 import { Shell } from './Shell.tsx';
 import { HomeScreen } from '../pages/Home.tsx';
@@ -52,9 +51,14 @@ import { ApiDocsScreen } from '../pages/ApiDocs.tsx';
 import { ReportsScreen } from '../pages/Reports.tsx';
 import { SignupKitScreen } from '../pages/SignupKit.tsx';
 
-/** A screen an editor has no use for: every request on it would be refused. */
-const OwnerScreen = ({ children }: { children: ReactElement }) =>
-  <OwnerOnly instead={<><ScreenHeader title={ac.ownerOnly.title} /><p>{ac.ownerOnly.body}</p></>}>{children}</OwnerOnly>;
+/** A screen this person has no use for: every request on it would be refused, so none is made and the screen says whose it is. */
+const Screen = ({ needs, children }: { needs: keyof Access; children: ReactElement }) => (useAccess()[needs] ? children : <Refused />);
+const OwnerScreen = ({ children }: { children: ReactElement }) => <Screen needs="owner">{children}</Screen>;
+/** The editor of messages: a mailing, or a step reached from its automation. */
+const WriteScreen = () => {
+  const step = useSearchParams()[0].has('automation');
+  return <Screen needs={step ? 'automations' : 'campaigns'}><ComposerScreen /></Screen>;
+};
 
 type Entry = { path: string; element: ReactElement };
 
@@ -65,31 +69,31 @@ export const IMPORT_ROUTES: Entry[] = [
 ];
 
 export const SHELL_ROUTES: Entry[] = [
-  { path: 'subscribers', element: <SubscribersScreen /> },
-  { path: 'subscribers/smart', element: <SmartGroupsScreen /> },
-  { path: 'subscribers/fields', element: <PeopleFieldsScreen /> },
-  { path: 'subscribers/history', element: <PeopleHistoryScreen /> },
-  { path: 'subscribers/cleanup', element: <PeopleCleanupScreen /> },
+  { path: 'subscribers', element: <Screen needs="people"><SubscribersScreen /></Screen> },
+  { path: 'subscribers/smart', element: <Screen needs="people"><SmartGroupsScreen /></Screen> },
+  { path: 'subscribers/fields', element: <Screen needs="people"><PeopleFieldsScreen /></Screen> },
+  { path: 'subscribers/history', element: <Screen needs="people"><PeopleHistoryScreen /></Screen> },
+  { path: 'subscribers/cleanup', element: <Screen needs="people"><PeopleCleanupScreen /></Screen> },
   { path: 'subscribers/forms', element: <OwnerScreen><FormsScreen /></OwnerScreen> },
   { path: 'subscribers/forms/:id', element: <OwnerScreen><FormDetailScreen /></OwnerScreen> },
-  { path: 'subscribers/groups', element: <GroupsScreen /> },
-  { path: 'subscribers/groups/:id', element: <GroupDetailScreen /> },
-  { path: 'subscribers/:id', element: <SubscriberDetailScreen /> },
-  { path: 'broadcasts', element: <BroadcastsScreen /> },
-  { path: 'broadcasts/new', element: <ComposerScreen /> },
-  { path: 'broadcasts/templates', element: <TemplatesScreen /> },
-  { path: 'broadcasts/templates/new', element: <TemplateEditorScreen /> },
-  { path: 'broadcasts/templates/:id', element: <TemplateEditorScreen /> },
-  { path: 'broadcasts/:id', element: <BroadcastReportScreen /> },
-  { path: 'automations', element: <AutomationsScreen /> },
-  { path: 'automations/:id', element: <AutomationDetailScreen /> },
-  { path: 'reports', element: <ReportsScreen /> },
-  { path: 'signup-kit', element: <SignupKitScreen /> },
+  { path: 'subscribers/groups', element: <Screen needs="people"><GroupsScreen /></Screen> },
+  { path: 'subscribers/groups/:id', element: <Screen needs="people"><GroupDetailScreen /></Screen> },
+  { path: 'subscribers/:id', element: <Screen needs="people"><SubscriberDetailScreen /></Screen> },
+  { path: 'broadcasts', element: <Screen needs="campaigns"><BroadcastsScreen /></Screen> },
+  { path: 'broadcasts/new', element: <WriteScreen /> },
+  { path: 'broadcasts/templates', element: <Screen needs="campaigns"><TemplatesScreen /></Screen> },
+  { path: 'broadcasts/templates/new', element: <Screen needs="campaigns"><TemplateEditorScreen /></Screen> },
+  { path: 'broadcasts/templates/:id', element: <Screen needs="campaigns"><TemplateEditorScreen /></Screen> },
+  { path: 'broadcasts/:id', element: <Screen needs="results"><BroadcastReportScreen /></Screen> },
+  { path: 'automations', element: <Screen needs="automations"><AutomationsScreen /></Screen> },
+  { path: 'automations/:id', element: <Screen needs="automations"><AutomationDetailScreen /></Screen> },
+  { path: 'reports', element: <Screen needs="reports"><ReportsScreen /></Screen> },
+  { path: 'signup-kit', element: <Screen needs="people"><SignupKitScreen /></Screen> },
   { path: 'setup/test-email', element: <OwnerScreen><TestEmailScreen /></OwnerScreen> },
-  { path: 'pictures', element: <PicturesScreen /> },
-  { path: 'files', element: <FilesScreen /> },
-  { path: 'files/:id', element: <FileDetailScreen /> },
-  { path: 'file-log', element: <FileLogScreen /> },
+  { path: 'pictures', element: <Screen needs="pictures"><PicturesScreen /></Screen> },
+  { path: 'files', element: <Screen needs="files"><FilesScreen /></Screen> },
+  { path: 'files/:id', element: <Screen needs="files"><FileDetailScreen /></Screen> },
+  { path: 'file-log', element: <Screen needs="fileLog"><FileLogScreen /></Screen> },
   { path: 'inbound', element: <OwnerScreen><InboundScreen /></OwnerScreen> },
   { path: 'integrations', element: <OwnerScreen><IntegrationsScreen /></OwnerScreen> },
   { path: 'integrations/webhooks', element: <OwnerScreen><WebhooksScreen /></OwnerScreen> },
@@ -110,6 +114,7 @@ export const ALL_ROUTE_PATHS: string[] = ['', 'start', ...IMPORT_ROUTES.map((r) 
 function HomeRoute() {
   const as = useAssistantOptional();
   const navigate = useNavigate();
+  const may = useAccess();
   const landing = as?.landing ?? 'home';
   useEffect(() => {
     if (landing !== 'start' || !as) return;
@@ -118,6 +123,7 @@ function HomeRoute() {
   }, [landing, as, navigate]);
   if (landing === 'pending') return <Loading label={he.shell.loading} />;
   if (landing === 'start') return null;
+  if (!may.home) return may.plan ? <Navigate to="/settings/plan" replace /> : <Refused />;
   return <HomeScreen />;
 }
 

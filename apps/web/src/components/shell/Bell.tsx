@@ -6,12 +6,13 @@ import { account as ac } from '../../i18n/index.ts';
 import { main as he } from '../../i18n/index.ts';
 import { api, type Notices } from '../../lib/api.ts';
 import { formatDateTime, formatNumber, formatRelative } from '../../lib/format.ts';
-import { useMe, useQuery } from '../../lib/hooks.tsx';
+import { useAccess } from '../../lib/access.ts';
+import { useQuery } from '../../lib/hooks.tsx';
 import { useRef } from 'react';
 import { Popover } from './Popover.tsx';
 
 export function Bell({ now }: { now: Date }) {
-  const me = useMe();
+  const may = useAccess();
   const notices = useQuery<Notices>('/api/notices', { pollMs: 60_000 });
   const unread = notices.data?.unread ?? 0;
   // The dot of a new item stays while the panel is open, though the server already counts it as seen.
@@ -36,14 +37,14 @@ export function Bell({ now }: { now: Date }) {
           <ul className="bell__list">
             {(notices.data?.items ?? []).map((i) => (
               <li key={i.kind} className={`bell__item bell__item--${i.severity}`}>
-                <Link to={cardTarget(i)} onClick={close}>
+                <Link to={cardTarget(i, may)} onClick={close}>
                   <span className="bell__text">{fresh.current.has(i.kind) ? <strong className="bell__new">{ac.bell.fresh}</strong> : null}{cardText(i)}</span>
                   <time className="footnote" dateTime={i.latestAt} title={formatDateTime(i.latestAt)}>{formatRelative(i.latestAt, now)}</time>
                 </Link>
               </li>
             ))}
           </ul>
-          {me.user.role === 'owner' ? <Link className="popover__foot" to="/settings/notifications" onClick={close}>{ac.bell.settings}</Link> : null}
+          {may.owner ? <Link className="popover__foot" to="/settings/notifications" onClick={close}>{ac.bell.settings}</Link> : null}
         </>
       )}
     </Popover>

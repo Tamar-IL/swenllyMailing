@@ -121,8 +121,8 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
         throw now === 'other' ? new ApiError(403, 'signed_in_as_other', 'the session belongs to somebody else')
           : now === 'anonymous' ? new ApiError(401, 'unauthorized', 'not signed in') : new ApiError(0, 'offline', 'network request failed');
       }
-      // The owner became an editor while this page was open: what only an owner may do leaves the screen.
-      if (body['error'] === 'owner_only') void renewal();
+      // This person's role was changed while the page was open: what they may no longer do leaves the screen.
+      if (body['error'] === 'owner_only' || body['error'] === 'role_refused') void renewal();
     }
     throw refusal(response.status, body, response.statusText);
   }
@@ -173,9 +173,13 @@ export async function uploadFile(file: File): Promise<UploadResult> {
 
 export type SubscriberStatus = 'ACTIVE' | 'PENDING' | 'UNSUBSCRIBED' | 'BOUNCED';
 
+/** `member` is an editor: prepares, never sends or changes who receives. */
+export type Role = 'owner' | 'member' | 'viewer' | 'bookkeeper';
+/** What an owner may limit an editor to. */
+export type Area = 'campaigns' | 'automations' | 'subscribers' | 'files' | 'reports';
 export type Me = {
-  /** `member` is an editor: prepares, never sends or changes who receives. */
-  user: { id: string; email: string; displayName: string; role: 'owner' | 'member'; uiLang?: 'he' | 'en' | null };
+  /** `areas`: only for an editor; `null` = no limit. What it opens: `lib/access.ts`. */
+  user: { id: string; email: string; displayName: string; role: Role; areas?: Area[] | null; uiLang?: 'he' | 'en' | null };
   tenant: {
     id: string; slug: string; displayName: string; ownerEmail: string;
     consentMode: 'double_opt_in' | 'single_opt_in';
@@ -375,6 +379,8 @@ export type BroadcastReport = BroadcastSummary & {
   failures: { email: string; status: string; reason: string | null; at: string | null }[];
   unsubscribes: { email: string; at: string }[];
   unsubscribesTotal: number;
+  /** The two lists are empty because this person sees numbers and not people. */
+  peopleHidden?: true;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -1129,12 +1135,11 @@ export type CopyOutcome = { broadcast: DraftBroadcast; droppedFiles: number; dro
 // The account: businesses, team, plan and usage, the bell (apps/api/src/http/routes/{team,account}.ts)
 // ---------------------------------------------------------------------------------------------
 
-export type Role = Me['user']['role'];
 export type Business = { id: string; name: string; role: Role; active: boolean };
-export type TeamMember = { userId: string; email: string; displayName: string; role: Role; joinedAt: string; you: boolean };
-export type TeamInvite = { id: string; email: string; role: Role; invitedBy: string | null; lastSentAt: string; expiresAt: string; expired: boolean };
+export type TeamMember = { userId: string; email: string; displayName: string; role: Role; areas: Area[] | null; joinedAt: string; you: boolean };
+export type TeamInvite = { id: string; email: string; role: Role; areas: Area[] | null; invitedBy: string | null; lastSentAt: string; expiresAt: string; expired: boolean };
 export type TeamView = { members: TeamMember[]; invites: TeamInvite[] };
-export type InviteSeen = { businessName: string; role: Role; hasAccount: boolean };
+export type InviteSeen = { businessName: string; role: Role; areas?: Area[]; hasAccount: boolean };
 export type ApprovedMessage = { id: string; subject: string; kind: 'broadcast' | 'automation'; scheduledAt: string | null };
 export type Notice = ActionStripCard & { latestAt: string; unread: boolean };
 export type Notices = { items: Notice[]; unread: number };

@@ -32,11 +32,13 @@ import { main as he } from '../i18n/index.ts';
 import { formatBytes, formatDateTime, formatNumber } from '../lib/format.ts';
 import type { FileDetail, FileLedger, FileLedgerRow } from '../lib/api.ts';
 import { useQuery } from '../lib/hooks.tsx';
+import { useAccess } from '../lib/access.ts';
 
 type LedgerFilter = 'all' | 'sent' | 'pending' | 'denied';
 
 export function FileDetailScreen() {
   const { id } = useParams<{ id: string }>();
+  const may = useAccess();
   const [filter, setFilter] = useState<LedgerFilter>('all');
 
   // `driveEverConnected` mirrors `FilesListResponse`'s own additive field (UX §4.1's gating rule
@@ -45,7 +47,7 @@ export function FileDetailScreen() {
   const detail = useQuery<{ file: FileDetail; summary: FileLedger['summary']; driveEverConnected: boolean }>(
     id ? `/api/files/${id}` : null);
   const ledger = useQuery<FileLedger>(
-    id ? `/api/files/${id}/recipients${filter === 'all' ? '' : `?decision=${filter}`}` : null);
+    id && may.fileLog ? `/api/files/${id}/recipients${filter === 'all' ? '' : `?decision=${filter}`}` : null);
 
   if (detail.loading && !detail.data) return <Loading label={he.shell.loading} />;
   if (detail.error) {
@@ -90,9 +92,9 @@ export function FileDetailScreen() {
         title={he.files.blockTitle}
         action={(
           <>
-            <Link to={`/broadcasts/new?file=${file.id}`} className="btn btn--primary btn--sm">
+            {may.campaigns ? <Link to={`/broadcasts/new?file=${file.id}`} className="btn btn--primary btn--sm">
               {he.files.addToBroadcast}
-            </Link>
+            </Link> : null}
             <CopyButton value={blockText} label={he.files.copyBlock}
               toastMessage={he.shell.blockCopied} />
           </>
@@ -151,7 +153,7 @@ export function FileDetailScreen() {
         {/* AC-F3's security property, stated as a benefit (§2.7). */}
         <InfoStrip>{he.files.auditExplainer}</InfoStrip>
 
-        <FilterChips<LedgerFilter>
+        {may.fileLog ? <><FilterChips<LedgerFilter>
           ariaLabel={he.files.auditTitle}
           active={filter}
           onSelect={setFilter}
@@ -163,7 +165,7 @@ export function FileDetailScreen() {
           ]}
         />
 
-        <FileLedgerTable ledger={ledger.data} loading={ledger.loading} />
+        <FileLedgerTable ledger={ledger.data} loading={ledger.loading} /></> : null}
       </Section>
 
       <p className="detail-back">

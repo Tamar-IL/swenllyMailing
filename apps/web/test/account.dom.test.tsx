@@ -9,7 +9,8 @@ import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import axe from 'axe-core';
-import { editorMay, EDITOR_READS, EDITOR_WRITES } from '../../api/src/http/editorAccess.ts';
+import { editorMay, mayReach } from '../../api/src/http/editorAccess.ts';
+import { API_ROUTES } from '../../api/src/http/routes.manifest.ts';
 import { readReply } from '../../api/src/lib/hebrew.ts';
 import { renderTemplate } from '../../api/src/domain/mail/templates.ts';
 
@@ -36,8 +37,8 @@ const BILLING = {
   nextCharge: { at: '2027-01-01T00:00:00Z', amountAgorot: 9900, isRetry: false }, cancelAtPeriodEnd: false, paymentMethodLabel: null, hasPaymentMethod: true, trialSendsApproved: null,
   usage: { sends: { used: 900, sent: 700, reserved: 200, limit: 1000 }, activeSubscribers: { count: 10, limit: 500, ceiling: 550 }, storage: { usedBytes: 1000, limitBytes: 1e9 } },
 };
-const M = (id: string, role: string, over = {}) => ({ userId: id, email: `${id}@example.com`, displayName: id, role, joinedAt: '2026-12-01T00:00:00Z', you: id === 'u1', ...over });
-const I = { id: 'i1', email: 'new@example.com', role: 'member', invitedBy: 'u1', lastSentAt: '2026-12-20T00:00:00Z', expiresAt: '2026-12-27T00:00:00Z', expired: false };
+const M = (id: string, role: string, over = {}) => ({ userId: id, email: `${id}@example.com`, displayName: id, role, areas: null, joinedAt: '2026-12-01T00:00:00Z', you: id === 'u1', ...over });
+const I = { id: 'i1', email: 'new@example.com', role: 'member', areas: null, invitedBy: 'u1', lastSentAt: '2026-12-20T00:00:00Z', expiresAt: '2026-12-27T00:00:00Z', expired: false };
 const BASE: Record<string, Handler> = {
   '/api/heartbeat': ok(HEART), '/api/home': ok(HOME), '/api/notices': ok({ items: [], unread: 0 }), '/api/billing': ok(BILLING), '/api/settings': ok(settingsFixture()),
   '/api/settings/footer': ok({ footer: '--\nחנות\ncust-shop+unsub-testonly@mg.test' }), '/api/team': ok({ members: [M('u1', 'owner'), M('u2', 'member')], invites: [I] }),
@@ -204,17 +205,107 @@ describe('several businesses', () => {
   });
 });
 
-describe('what an editor sees', () => {
-  const patterns = [...EDITOR_READS, ...EDITOR_WRITES].map((r) => ({ method: r.method, re: new RegExp(`^${r.url.replace(/:[A-Za-z]+/g, '[^/]+')}$`) }));
-  for (const path of ['', ...ALL_ROUTE_PATHS].filter((p, i, all) => all.indexOf(p) === i)) {
-    it(`/${path}: asks the server for nothing an editor is refused`, async () => {
-      const { ui, log } = mount(`/${path.replace(/:[A-Za-z]+/g, 'abc')}`, editor);
-      await waitFor(() => assert.ok(ui.container.querySelector('main')));   // drawn: not every page has the account menu
-      await wait(30);
-      const refused = log.filter((c) => c.path !== '/api/auth/me' && !patterns.some((p) => p.method === c.method && p.re.test(c.path.split('?')[0]!)));
-      assert.deepEqual(refused.map((c) => `${c.method} ${c.path}`), []);
+/** Every person the server tells apart, as the page is told about them. */
+const PERSONS: { name: string; role: string; areas: string[] | null }[] = [
+  { name: 'editor', role: 'member', areas: null }, { name: 'viewer', role: 'viewer', areas: null }, { name: 'bookkeeper', role: 'bookkeeper', areas: null },
+  ...['campaigns', 'automations', 'subscribers', 'files', 'reports'].map((a) => ({ name: `editor of ${a}`, role: 'member', areas: [a] })),
+  { name: 'a role from a later release', role: 'auditor', areas: null },
+];
+const as = (p: { role: string; areas: string[] | null }) => ({ '/api/auth/me': ok({ ...me, user: { ...me.user, role: p.role, areas: p.areas } }) });
+/** A real answer for a person: a page with no data never draws, and so never asks, what is under it. */
+const PERSON = { '/api/subscribers/abc': ok({ subscriber: { id: 'abc', email: 'dan@example.com', name: null, status: 'ACTIVE', source: 'inbound_email', isTest: false, activatedAt: '2026-12-02T08:00:00Z', unsubscribedAt: null, pendingExpiresAt: null, inviteDueAt: null, createdAt: '2026-12-01T08:00:00Z', lastMessage: null },
+  proof: null, timeline: [], profile: { groups: [], fields: {}, fromForm: [], lastSentAt: null, note: null, noteAt: null } }) };
+const PATHS = ['', ...ALL_ROUTE_PATHS].filter((p, i, all) => all.indexOf(p) === i);
+const filled = (path: string): string => `/${path.replace(/:[A-Za-z]+/g, 'abc')}`;
+
+describe('what each role sees', () => {
+  const routes = API_ROUTES.filter((r) => r.auth === 'session').map((r) => ({ method: r.method, url: r.url, re: new RegExp(`^${r.url.replace(/:[A-Za-z]+/g, '[^/]+')}$`) }));
+  /** The route the server would pick: a fixed address before one with an id in it. */
+  const routeOf = (method: string, path: string) => routes.filter((r) => r.method === method && r.re.test(path)).sort((a, b) => a.url.split(':').length - b.url.split(':').length)[0];
+  for (const p of PERSONS) {
+    it(`${p.name}: no screen asks the server for anything this person is refused`, async () => {
+      const wrong: string[] = [];
+      for (const path of PATHS) {
+        const { ui, log } = mount(filled(path), { ...as(p), ...PERSON });
+        await waitFor(() => assert.ok(ui.container.querySelector('main')));   // drawn: not every page has the account menu
+        await wait(30);
+        for (const c of log) {
+          if (c.path === '/api/auth/me') continue;
+          const r = routeOf(c.method, c.path.split('?')[0]!);
+          if (!r || !mayReach(p, r.method, r.url)) wrong.push(`/${path}: ${c.method} ${c.path}`);
+        }
+        cleanup();
+      }
+      assert.deepEqual(wrong, []);
     });
   }
+
+  // The other half: a page that shows nothing asks for nothing. These are the screens each person HAS.
+  const HAS: Record<string, string[]> = {
+    viewer: ['', 'broadcasts/:id', 'reports', 'help'],
+    'editor of campaigns': ['', 'broadcasts', 'broadcasts/new', 'broadcasts/templates', 'broadcasts/templates/new', 'broadcasts/templates/:id', 'broadcasts/:id', 'pictures', 'help'],
+    'editor of automations': ['', 'automations', 'automations/:id', 'broadcasts/:id', 'pictures', 'help'],
+    'editor of subscribers': ['', 'subscribers', 'subscribers/smart', 'subscribers/fields', 'subscribers/history', 'subscribers/cleanup', 'subscribers/groups', 'subscribers/groups/:id', 'subscribers/:id', 'signup-kit', 'help'],
+    'editor of files': ['', 'files', 'files/:id', 'pictures', 'help'],
+    'editor of reports': ['', 'reports', 'broadcasts/:id', 'help'],
+  };
+  for (const [name, has] of Object.entries(HAS)) {
+    it(`${name}: has exactly these screens, and every other one says politely that it is not theirs`, async () => {
+      const open: string[] = [];
+      for (const path of PATHS.filter((x) => x !== 'start')) {
+        const { ui } = mount(filled(path), as(PERSONS.find((x) => x.name === name)!));
+        await waitFor(() => assert.ok(ui.container.querySelector('main')));
+        await wait(10);
+        if (!seen(ui.queryByText(ac.refused.title))) open.push(path); else assert.ok(seen(ui.queryByText(ac.refused.ask)), path);
+        cleanup();
+      }
+      assert.deepEqual(open.sort(), [...has].sort());
+    });
+  }
+
+  it('the step of an automation opens in the editor of messages for whoever has the automations, and a mailing does not', async () => {
+    const p = as({ role: 'member', areas: ['automations'] });
+    const step = mount('/broadcasts/new?draft=abc&automation=a1', p).ui; await waitFor(() => assert.ok(step.container.querySelector('main'))); await wait(20);
+    assert.ok(!seen(step.queryByText(ac.refused.title))); cleanup();
+    const mailing = mount('/broadcasts/new', p).ui; await mailing.findByText(ac.refused.title);
+  });
+
+  it('bookkeeper: home is the plan, with nothing to press there, and the menu holds nothing else', async () => {
+    const { ui } = mount('/', as({ role: 'bookkeeper', areas: null }));
+    await waitFor(() => assert.equal(ui.getByTestId('where').textContent, '/settings/plan'));
+    await ui.findByText('בסיסי');
+    assert.ok(!seen(ui.queryByRole('button', { name: ac.plan.cancel }))); assert.ok(!seen(ui.queryByRole('button', { name: ac.bell.open })));
+    fireEvent.click(await button(ui, ac.header.menu));
+    assert.ok(ui.getAllByText(ac.role.bookkeeper).length > 0);
+    const links = new Set(ui.getAllByRole('link').map((a) => a.getAttribute('href')));
+    assert.deepEqual([...links].sort(), ['#main', '/help', '/settings/plan']);
+    await noAxe(ui.container);
+  });
+
+  it('viewer: figures without lists behind them, and a report that says why nobody is named', async () => {
+    const report = { id: 'abc', subject: 'עלון', status: 'sent', pausedReason: null, resumable: false, alreadyReceived: 10, remaining: 0, scheduledAt: null, startedAt: '2026-12-01T08:00:00Z', completedAt: '2026-12-01T09:00:00Z', lintStatus: 'pass', automationId: null, heldUntil: null, bodyText: 'שלום', bodyHtml: null, design: null, subjectB: null, variants: [],
+      hasAdvertisingLabel: true, hasSenderIdentification: true, hasOptoutInstructions: true, lintFindings: [], failures: [], unsubscribes: [], unsubscribesTotal: 3, peopleHidden: true,
+      outcomes: { materialized: 10, queued: 0, sent: 10, delivered: 8, bounced: 2, complained: 0, skipped: 0, noLongerActive: 0 }, paced: { total: 10, sent: 10, nextWindowAt: null, estimatedCompletionAt: null, waitingOnLimit: false } };
+    const p = { ...as({ role: 'viewer', areas: null }), '/api/broadcasts/abc': ok(report) };
+    const home = mount('/', p).ui;
+    await home.findByText(he.home.tiles.active.label);
+    assert.deepEqual(within(home.getByRole('main')).getAllByRole('link').map((a) => a.getAttribute('href')), ['/reports'], 'the mailings lead to the reports');
+    await noAxe(home.container); cleanup();
+    const { ui } = mount('/broadcasts/abc', p);
+    await ui.findByRole('heading', { level: 1, name: 'עלון' });
+    const words = await import('../src/i18n/heCampaigns.ts');
+    assert.ok(ui.getByText(words.report.peopleHidden)); assert.ok(ui.getByText(words.report.leftCount(3)));
+    const main = within(ui.getByRole('main'));
+    assert.deepEqual([main.queryAllByRole('button').length, main.getAllByRole('link').map((a) => a.getAttribute('href'))], [0, ['/reports']]);
+  });
+
+  it('on a phone nothing is out of reach: what hangs under a screen this person has not got gets a tab of its own', async () => {
+    const { ui } = mount('/', as({ role: 'member', areas: ['automations', 'reports'] }));
+    await ui.findByText(he.home.tiles.active.label);
+    const tabs = [...ui.container.querySelectorAll('.app-nav > li')].filter((li) => !li.classList.contains('app-nav__wide')).map((li) => li.querySelector('a')!.getAttribute('href'));
+    assert.deepEqual(tabs, ['/', '/automations', '/reports', '/pictures']);
+  });
+
   it('no settings, inbound log, setup or plan in the shell; settings say whose they are', async () => {
     assert.ok(!editorMay('PATCH', '/api/settings') && !editorMay('GET', '/api/billing'));
     const { ui } = mount('/settings/team', editor);
@@ -321,6 +412,53 @@ describe('the words that remove', () => {
 });
 
 describe('team', () => {
+  it('four roles in a sentence each, a table that says the same, and an editor who can be limited to areas', async () => {
+    const limited = { ...M('u2', 'member'), areas: ['reports'] };
+    const { ui, log } = mount('/settings/team', { 'POST /api/team/invites': ok({ members: [M('u1', 'owner')], invites: [{ ...I, areas: ['files'] }] }), 'PATCH /api/team/members/u2': ok({ members: [M('u1', 'owner'), limited], invites: [] }) });
+    fireEvent.click(await button(ui, ac.team.invite));
+    const dialog = ui.getByRole('dialog');
+    for (const r of Object.keys(ac.role) as (keyof typeof ac.role)[]) assert.ok(within(dialog).getByText(ac.roleExplained[r]), r);
+    fireEvent.change(within(dialog).getByLabelText(ac.team.inviteEmail), { target: { value: 'x@example.com' } });
+    const boxes = () => within(dialog).queryAllByRole('checkbox') as HTMLInputElement[];
+    assert.ok(boxes().length === 5 && boxes().every((b) => b.checked), 'an editor starts with everything');
+    for (const b of boxes()) fireEvent.click(b);
+    fireEvent.click(within(dialog).getByRole('button', { name: ac.team.send }));
+    await within(dialog).findByText(ac.team.areasNone); assert.equal(calls(log, 'POST', '/api/team/invites').length, 0);
+    await noAxe(dialog);
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: ac.areas.files }));
+    fireEvent.click(within(dialog).getByRole('button', { name: ac.team.send }));
+    await waitFor(() => assert.deepEqual(calls(log, 'POST', '/api/team/invites')[0]?.body, { email: 'x@example.com', role: 'member', areas: ['files'] }));
+    await ui.findByText(new RegExp(`\\(${ac.areas.files}\\)`));
+  });
+  it('changing a role: a dialog with the role of today, a warning before making an owner, and the areas are dropped with the role', async () => {
+    const { ui, log } = mount('/settings/team', { '/api/team': ok({ members: [M('u1', 'owner'), { ...M('u2', 'member'), areas: ['reports'] }], invites: [] }), 'PATCH /api/team/members/u2': ok({ members: [M('u1', 'owner'), M('u2', 'viewer')], invites: [] }) });
+    await ui.findByText('u2@example.com');
+    fireEvent.click(ui.getByRole('button', { name: ac.team.more('u2') }));
+    fireEvent.click(ui.getByRole('menuitem', { name: ac.team.changeRole }));
+    const dialog = await ui.findByRole('dialog', { name: ac.team.changeTitle('u2') });
+    assert.deepEqual((within(dialog).getAllByRole('checkbox') as HTMLInputElement[]).map((b) => b.checked), [false, false, false, false, true]);
+    const pick = (r: keyof typeof ac.role) => fireEvent.click(within(dialog).getByRole('radio', { name: new RegExp(`^${ac.role[r]}`) }));
+    pick('owner'); assert.ok(within(dialog).getByText(ac.team.ownerWarning));
+    pick('viewer'); assert.ok(!seen(within(dialog).queryByText(ac.team.ownerWarning)));
+    assert.equal(within(dialog).queryAllByRole('checkbox').length, 0);
+    fireEvent.click(within(dialog).getByRole('button', { name: ac.team.saveRole }));
+    await waitFor(() => assert.deepEqual(calls(log, 'PATCH', '/api/team/members/u2')[0]?.body, { role: 'viewer' }));
+    await ui.findAllByText(ac.role.viewer);
+  });
+  it('the table of the roles says what the server does', async () => {
+    const { ui } = mount('/settings/team');
+    const table = await ui.findByRole('table', { name: ac.team.compare, hidden: true });
+    const ASKS: Record<string, [string, string]> = { send: ['POST', '/api/broadcasts/:id/schedule'], manage: ['GET', '/api/subscribers/export.csv'], settings: ['PATCH', '/api/settings'], prepare: ['POST', '/api/broadcasts'], people: ['GET', '/api/subscribers'], reports: ['GET', '/api/reports'], plan: ['GET', '/api/billing'] };
+    const heads = within(table).getAllByRole('columnheader', { hidden: true }).slice(1).map((h) => h.textContent);
+    const roles = (Object.keys(ac.role) as (keyof typeof ac.role)[]);
+    for (const row of within(table).getAllByRole('row', { hidden: true }).slice(1)) {
+      const key = (Object.keys(ac.team.can) as (keyof typeof ac.team.can)[]).find((k) => ac.team.can[k] === row.querySelector('th')!.textContent)!;
+      const [method, url] = ASKS[key]!;
+      assert.ok(API_ROUTES.some((r) => r.method === method && r.url === url), url);
+      const shown = [...row.querySelectorAll('td .visually-hidden')].map((x) => x.textContent === ac.team.yes);
+      assert.deepEqual(shown, heads.map((h) => mayReach({ role: roles.find((x) => ac.role[x] === h)!, areas: null }, method, url)), key);
+    }
+  });
   it('invites with the smaller role unless told otherwise; a refusal is said in words', async () => {
     let first = true;
     const { ui, log } = mount('/settings/team', { 'POST /api/team/invites': () => { if (first) { first = false; return { status: 409, json: { error: 'already_member' } }; } return { json: { members: [M('u1', 'owner')], invites: [I] } }; } });

@@ -8,6 +8,7 @@ import { account as ac } from '../../i18n/index.ts';
 import { main as he } from '../../i18n/index.ts';
 import { api, ApiError, type InviteSeen } from '../../lib/api.ts';
 import { useAuth } from '../../lib/hooks.tsx';
+import { roleName, roleSentence } from '../refused.tsx';
 import { InviteCodeField } from './InviteCodeField.tsx';
 import { teamError } from './JoinDialog.tsx';
 
@@ -34,8 +35,8 @@ export function InvitePane({ onBack }: { onBack: () => void }) {
   return (
     <form onSubmit={(e) => void submit(e)} noValidate>
       <h1 className="login__title">{seen ? t.into(seen.businessName) : t.title}</h1>
-      <p className="login__lede">{seen ? t.as(ac.role[seen.role]) : t.intro}</p>
-      {seen ? <p className="field__help">{ac.roleExplained[seen.role]}</p> : null}
+      <p className="login__lede">{seen ? t.as(roleName(seen.role)) : t.intro}</p>
+      {seen ? <p className="field__help">{roleSentence(seen.role, seen.areas)}</p> : null}
       {!seen ? (
         <>
           <EmailField label={he.login.email} value={email} autoComplete="username" required onChange={(e) => setEmail(e.currentTarget.value)} />

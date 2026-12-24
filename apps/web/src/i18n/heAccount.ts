@@ -4,11 +4,16 @@ import { plural } from '../lib/format.ts';
 const people = (x: number): string => plural(x, { one: 'אדם אחד', two: 'שני אנשים', many: '{n} אנשים' });
 const mails = (x: number): string => plural(x, { one: 'הודעה אחת', two: 'שתי הודעות', many: '{n} הודעות' });
 
-export const role = { owner: 'בעלים', member: 'עורך' } as const;
+export const role = { owner: 'בעלים', member: 'עורך', viewer: 'צופה', bookkeeper: 'מנהל חשבונות' } as const;
 export const roleExplained = {
   owner: 'יכול לעשות הכול: לשלוח, לאשר, לנהל נרשמים, הגדרות וצוות.',
   member: 'מכין דיוורים, תבניות, אוטומציות, קבצים ותמונות. לא שולח, לא מאשר, לא מוריד רשימות ולא משנה נרשמים או הגדרות.',
+  viewer: 'רואה נתונים ודוחות. לא רואה פרטים של נרשמים ולא משנה דבר.',
+  bookkeeper: 'רואה את המסלול ואת השימוש. לא רואה נרשמים, דיוורים או דוחות.',
 } as const;
+/** What an editor may be limited to. */
+export const areas = { campaigns: 'דיוורים ותבניות', automations: 'אוטומציות', subscribers: 'צפייה בנרשמים', files: 'קבצים', reports: 'דוחות' } as const;
+export const areasOnly = (names: readonly string[]): string => `עורך, רק בתחומים האלה: ${names.join(', ')}.`;
 
 export const header = {
   business: (name: string) => `העסק: ${name}. החלפת עסק`,
@@ -71,6 +76,13 @@ export const ownerOnly = {
   title: 'המסך הזה פתוח לבעלים בלבד',
   body: 'אתם מחוברים כעורכים. כדי לשנות כאן משהו, פנו לבעלי העסק.',
   turnOn: 'רק בעלי העסק מפעילים אוטומציה. מה שהכנתם נשמר.',
+} as const;
+
+/** A screen that is not part of this person's role. */
+export const refused = {
+  title: 'המסך הזה לא פתוח לכם',
+  youAre: (name: string) => `התפקיד שלכם בעסק הזה: ${name}.`,
+  ask: 'צריכים גם את המסך הזה? פנו לבעלי העסק.',
 } as const;
 
 export const save = {
@@ -186,11 +198,17 @@ export const team = {
   until: (when: string) => `תקפה עד ${when}`, expired: 'פג התוקף. אפשר לשלוח שוב.',
   invitedBy: (name: string) => `הוזמן על ידי ${name}`,
   noInvites: 'אין הזמנות פתוחות.',
-  makeOwner: 'להפוך לבעלים', makeEditor: 'להפוך לעורך',
-  makeOwnerTitle: (name: string) => `להפוך את ${name} לבעלים?`,
-  makeOwnerBody: 'בעלים יכול לשלוח לכל הרשימה, להוריד אותה, לשנות הגדרות ולהסיר אתכם.',
-  makeEditorTitle: (name: string) => `להפוך את ${name} לעורך?`,
-  makeEditorBody: 'מהרגע הזה הוא יוכל להכין דיוורים, אבל לא לשלוח אותם. הזמנות ששלח יבוטלו.',
+  changeRole: 'שינוי תפקיד', changeTitle: (name: string) => `התפקיד של ${name}`, saveRole: 'שמירת התפקיד',
+  ownerWarning: 'בעלים יכול לשלוח לכל הרשימה, להוריד אותה, לשנות הגדרות ולהסיר אתכם.',
+  stepDown: 'השינוי חל מיד. הזמנות שהוא שלח יבוטלו.', stepDownSelf: 'השינוי חל מיד, ולא תוכלו להחזיר אותו בעצמכם.',
+  areasTitle: 'במה הוא עובד', areasHelp: 'מה שלא מסומן לא יופיע אצלו. שמות וכתובות מוצגים רק למי שמסומן לו "צפייה בנרשמים".',
+  areasNone: 'סמנו לפחות תחום אחד.',
+  compare: 'השוואה בין התפקידים', compareWhat: 'פעולה', yes: 'כן', no: 'לא',
+  /** What each role can do. The order of the words is the order of the table. */
+  can: {
+    send: 'לשלוח ולאשר', manage: 'להוסיף, להסיר ולהוריד נרשמים', settings: 'לשנות הגדרות, חיבורים וצוות',
+    prepare: 'להכין דיוורים, אוטומציות וקבצים', people: 'לראות נרשמים ופרטים שלהם', reports: 'לראות נתונים ודוחות', plan: 'לראות מסלול ושימוש',
+  },
   remove: 'הסרה מהצוות',
   removeTitle: (name: string) => `להסיר את ${name} מהצוות?`,
   removeBody: 'הוא ינותק מיד מכל מכשיר. מה שהכין נשאר אצלכם.',
@@ -206,6 +224,7 @@ export const team = {
 
 /** The server's refusal codes, for team actions and invitations. */
 export const teamErrors: Record<string, string> = {
+  areas_invalid: 'סמנו לפחות תחום אחד.',
   already_member: 'הכתובת הזו כבר בצוות.',
   already_invited: 'כבר יש הזמנה פתוחה לכתובת הזו. אפשר לשלוח אותה שוב.',
   team_full: 'הצוות מלא.',

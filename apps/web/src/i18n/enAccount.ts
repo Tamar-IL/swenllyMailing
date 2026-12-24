@@ -5,11 +5,15 @@ import * as he from './heAccount.ts';
 const people = (x: number): string => plural(x, { one: '1 person', two: '2 people', many: '{n} people' });
 const mails = (x: number): string => plural(x, { one: '1 email', two: '2 emails', many: '{n} emails' });
 
-export const role = { owner: 'Owner', member: 'Editor' } as const;
+export const role = { owner: 'Owner', member: 'Editor', viewer: 'Viewer', bookkeeper: 'Bookkeeper' } as const;
 export const roleExplained = {
   owner: 'Can do everything: send, approve, manage subscribers, settings and the team.',
   member: 'Prepares campaigns, templates, automations, files and pictures. Can’t send, approve, download lists, or change subscribers or settings.',
+  viewer: 'Sees figures and reports. Can’t see subscribers’ details or change anything.',
+  bookkeeper: 'Sees the plan and its usage. Can’t see subscribers, campaigns or reports.',
 } as const;
+export const areas = { campaigns: 'Campaigns and templates', automations: 'Automations', subscribers: 'Viewing subscribers', files: 'Files', reports: 'Reports' } as const;
+export const areasOnly = (names: readonly string[]): string => `Editor, only in: ${names.join(', ')}.`;
 
 export const header = {
   cannotCheck: 'We can’t check the system right now. We’re trying again.',
@@ -72,6 +76,13 @@ export const ownerOnly = {
   title: 'This screen is for owners only',
   body: 'You’re signed in as an editor. To change something here, ask an owner.',
   turnOn: 'Only an owner can turn on an automation. What you prepared is saved.',
+} as const;
+
+/** A screen that is not part of this person's role. */
+export const refused = {
+  title: 'This screen isn’t open to you',
+  youAre: (name: string) => `Your role in this business: ${name}.`,
+  ask: 'Need this screen too? Ask an owner of the business.',
 } as const;
 
 export const save = {
@@ -186,11 +197,16 @@ export const team = {
   until: (when: string) => `Valid until ${when}`, expired: 'Expired. You can send it again.',
   invitedBy: (name: string) => `Invited by ${name}`,
   noInvites: 'No open invitations.',
-  makeOwner: 'Make owner', makeEditor: 'Make editor',
-  makeOwnerTitle: (name: string) => `Make ${name} an owner?`,
-  makeOwnerBody: 'An owner can send to the whole list, download it, change settings and remove you.',
-  makeEditorTitle: (name: string) => `Make ${name} an editor?`,
-  makeEditorBody: 'From now on they can prepare campaigns but not send them. Invitations they sent are cancelled.',
+  changeRole: 'Change role', changeTitle: (name: string) => `Role of ${name}`, saveRole: 'Save role',
+  ownerWarning: 'An owner can send to the whole list, download it, change settings and remove you.',
+  stepDown: 'This takes effect at once. Invitations they sent are cancelled.', stepDownSelf: 'This takes effect at once, and you can’t undo it yourself.',
+  areasTitle: 'What they work on', areasHelp: 'Anything you leave out won’t appear for them. Names and addresses are shown only with “Viewing subscribers”.',
+  areasNone: 'Choose at least one area.',
+  compare: 'Compare the roles', compareWhat: 'Action', yes: 'Yes', no: 'No',
+  can: {
+    send: 'Send and approve', manage: 'Add, remove and download subscribers', settings: 'Change settings, connections and the team',
+    prepare: 'Prepare campaigns, automations and files', people: 'See subscribers and their details', reports: 'See figures and reports', plan: 'See the plan and usage',
+  },
   remove: 'Remove from team',
   removeTitle: (name: string) => `Remove ${name} from the team?`,
   removeBody: 'They are signed out of every device at once. What they prepared stays with you.',
@@ -206,6 +222,7 @@ export const team = {
 
 /** The server's refusal codes, for team actions and invitations. */
 export const teamErrors: Record<string, string> = {
+  areas_invalid: 'Choose at least one area.',
   already_member: 'This address is already on the team.',
   already_invited: 'There’s already an open invitation for this address. You can resend it.',
   team_full: 'The team is full.',

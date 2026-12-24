@@ -27,7 +27,7 @@ export type MailingRow = Numbers & { id: string; subject: string; at: string; gr
 export type StepRow = Numbers & { id: string; subject: string; automation: string; position: number };
 export type Totals = Numbers & { mailings: number };
 export type Moved = { joined: number; left: number; bounced: number };
-export type GroupRow = Moved & { id: string; name: string; active: number; mailings: number };
+export type GroupRow = Moved & { id: string; name: string; active: number; mailings: number; archived: boolean };
 /** Named only when it is a fact: enough messages, and nobody else level with it. */
 export type Highlights = { mostRequested: string | null; mostLeft: string | null; mostBounced: string | null; ranked: number; nobodyLeft: number };
 export type Report = {
@@ -51,6 +51,9 @@ const plain = ({ recipients: _r, ...n }: Numbers & { recipients: number }): Numb
 /** People, each once, over all the mailings asked about: whoever left after three mailings left once. */
 export type People = Pick<Numbers, 'complained' | 'unsubscribed' | 'fileRequests'>;
 type Outcomes = { each: Map<string, Numbers & { recipients: number }>; people: People };
+
+/** Left within a week of getting this mailing. `s` the person, `br` the message to them. The mailing's own page lists by it too. */
+export const LEFT_AFTER = `NOT s.is_test AND s.status = 'UNSUBSCRIBED' AND s.unsubscribed_at >= br.sent_at AND s.unsubscribed_at < br.sent_at + interval '7 days'`;
 
 /** The numbers of some mailings. One that reached nobody yet has zeros. */
 export async function numbersOf(tx: Tx, tenantId: string, ids: readonly string[]): Promise<Outcomes['each']> { return (await outcomesOf(tx, tenantId, ids)).each; }
@@ -77,8 +80,8 @@ async function outcomesOf(tx: Tx, tenantId: string, ids: readonly string[]): Pro
   const u = await tx.query<{ id: string | null; n: string }>(
     `SELECT br.broadcast_id AS id, count(DISTINCT s.id)::text AS n
        FROM subscribers s JOIN broadcast_recipients br ON br.tenant_id = s.tenant_id AND br.subscriber_id = s.id
-      WHERE s.tenant_id = $1 AND NOT s.is_test AND s.unsubscribed_at IS NOT NULL AND s.status = 'UNSUBSCRIBED' AND ($3::timestamptz IS NULL OR s.unsubscribed_at >= $3)
-        AND br.broadcast_id = ANY($2::uuid[]) AND s.unsubscribed_at >= br.sent_at AND s.unsubscribed_at < br.sent_at + interval '7 days' GROUP BY GROUPING SETS ((br.broadcast_id), ())`, [tenantId, ids, since]);
+      WHERE s.tenant_id = $1 AND NOT s.is_test AND s.unsubscribed_at IS NOT NULL AND ($3::timestamptz IS NULL OR s.unsubscribed_at >= $3)
+        AND br.broadcast_id = ANY($2::uuid[]) AND ${LEFT_AFTER} GROUP BY GROUPING SETS ((br.broadcast_id), ())`, [tenantId, ids, since]);
   for (const r of u.rows) (r.id === null ? people : out.get(r.id)!).unsubscribed = Number(r.n);
   const f = await tx.query<{ id: string | null; n: string }>(
     `SELECT br.broadcast_id AS id, count(DISTINCT fr.requester_email)::text AS n
@@ -93,10 +96,16 @@ async function outcomesOf(tx: Tx, tenantId: string, ids: readonly string[]): Pro
   return { each: out, people };
 }
 
+const STARTED = `tenant_id = $1 AND NOT is_self_test AND automation_id IS NULL AND started_at >= ${start(2)} AND started_at < ${end(3)}`;
+/** How many mailings went out in these days: the reports' own count, for the tile on Home. */
+export async function countMailings(tx: Tx, tenantId: string, d: Days): Promise<number> {
+  return Number((await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM broadcasts WHERE ${STARTED}`, [tenantId, d.from, d.to])).rows[0]!.n);
+}
+
 async function mailingsOf(tx: Tx, tenantId: string, d: Days): Promise<{ rows: MailingRow[]; people: People; total: number; capped: boolean }> {
   const r = await tx.query<{ id: string; subject: string; at: Date; group_id: string | null; before: string; total: string }>(
     `SELECT id, subject, started_at AS at, audience_group_id AS group_id, (sum(recipient_count) OVER (ORDER BY started_at DESC, id DESC) - recipient_count)::text AS before, count(*) OVER ()::text AS total
-       FROM broadcasts WHERE tenant_id = $1 AND NOT is_self_test AND automation_id IS NULL AND started_at >= ${start(2)} AND started_at < ${end(3)}
+       FROM broadcasts WHERE ${STARTED}
       ORDER BY started_at DESC, id DESC LIMIT ${MAX_MAILINGS}`, [tenantId, d.from, d.to]);
   // The newest is always there, however big it is.
   const kept = r.rows.filter((x) => Number(x.before) < MAX_MESSAGES);
@@ -111,6 +120,7 @@ const totalsOf = (rows: readonly Numbers[], people: People): Totals => {
   return { mailings: rows.length, sent: add('sent'), delivered: add('delivered'), bounced: add('bounced'), ...people };
 };
 
+/** `unsubscribed` already holds whoever complained: a complaint takes them off the list. Adding the two counts them twice. */
 export function highlightsOf(rows: readonly MailingRow[]): Highlights {
   const ranked = rows.filter((r) => r.sent >= MIN_TO_RANK);
   const top = (count: (r: MailingRow) => number): string | null => {
@@ -120,8 +130,8 @@ export function highlightsOf(rows: readonly MailingRow[]): Highlights {
     return count(first) > 0 && count(first) * second.sent !== count(second) * first.sent ? first.id : null;
   };
   return {
-    mostRequested: top((r) => r.fileRequests), mostLeft: top((r) => r.unsubscribed + r.complained), mostBounced: top((r) => r.bounced),
-    ranked: ranked.length, nobodyLeft: ranked.filter((r) => r.unsubscribed + r.complained === 0).length,
+    mostRequested: top((r) => r.fileRequests), mostLeft: top((r) => r.unsubscribed), mostBounced: top((r) => r.bounced),
+    ranked: ranked.length, nobodyLeft: ranked.filter((r) => r.unsubscribed === 0).length,
   };
 }
 
@@ -138,6 +148,11 @@ async function movesByDay(tx: Tx, tenantId: string, d: Days): Promise<Map<string
   for (const x of r.rows) { const m = out.get(x.day) ?? { joined: 0, left: 0, bounced: 0 }; m[x.kind] = Number(x.n); out.set(x.day, m); }
   return out;
 }
+/** The same moves between two moments, for the daily summary. */
+export async function movesBetween(tx: Tx, since: Date, until: Date): Promise<Moved> {
+  const r = await tx.query<{ kind: keyof Moved; n: string }>(`SELECT kind, count(*)::text AS n FROM subscriber_moves WHERE tenant_id = app_current_tenant() AND at >= $1 AND at < $2 GROUP BY 1`, [since, until]);
+  return { joined: 0, left: 0, bounced: 0, ...Object.fromEntries(r.rows.map((x) => [x.kind, Number(x.n)])) };
+}
 const total = (days: Map<string, Moved>, within: (day: string) => boolean): Moved => {
   const m: Moved = { joined: 0, left: 0, bounced: 0 };
   for (const [day, x] of days) if (within(day)) { m.joined += x.joined; m.left += x.left; m.bounced += x.bounced; }
@@ -146,8 +161,8 @@ const total = (days: Map<string, Moved>, within: (day: string) => boolean): Move
 
 export async function groupsOf(tx: Tx, tenantId: string, d: Days, mailings: readonly { groupId: string | null }[], limit: number | null): Promise<{ rows: GroupRow[]; total: number }> {
   const moved = (kind: keyof Moved): string => `count(*) FILTER (WHERE v.kind = '${kind}')::text`;
-  const r = await tx.query<{ id: string; name: string; active: string; joined: string; left: string; bounced: string; total: string }>(
-    `SELECT g.id, g.name::text AS name, coalesce(m.active, '0') AS active, coalesce(w.joined, '0') AS joined, coalesce(w."left", '0') AS "left", coalesce(w.bounced, '0') AS bounced, count(*) OVER ()::text AS total
+  const r = await tx.query<{ id: string; name: string; active: string; joined: string; left: string; bounced: string; total: string; archived: boolean }>(
+    `SELECT g.id, g.name::text AS name, g.archived_at IS NOT NULL AS archived, coalesce(m.active, '0') AS active, coalesce(w.joined, '0') AS joined, coalesce(w."left", '0') AS "left", coalesce(w.bounced, '0') AS bounced, count(*) OVER ()::text AS total
        FROM groups g LEFT JOIN (
          SELECT gm.group_id, count(*) FILTER (WHERE s.status = 'ACTIVE')::text AS active
            FROM group_members gm JOIN subscribers s ON s.tenant_id = gm.tenant_id AND s.id = gm.subscriber_id
@@ -159,7 +174,7 @@ export async function groupsOf(tx: Tx, tenantId: string, d: Days, mailings: read
       WHERE g.tenant_id = $1 ORDER BY coalesce(m.active, '0')::bigint DESC, g.name LIMIT $4`, [tenantId, d.from, d.to, limit]);
   return {
     total: Number(r.rows[0]?.total ?? 0),
-    rows: r.rows.map((x) => ({ id: x.id, name: x.name, active: Number(x.active), joined: Number(x.joined), left: Number(x.left), bounced: Number(x.bounced), mailings: mailings.filter((m) => m.groupId === x.id).length })),
+    rows: r.rows.map((x) => ({ id: x.id, name: x.name, active: Number(x.active), joined: Number(x.joined), left: Number(x.left), bounced: Number(x.bounced), mailings: mailings.filter((m) => m.groupId === x.id).length, archived: x.archived })),
   };
 }
 

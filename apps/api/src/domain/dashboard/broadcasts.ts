@@ -22,6 +22,7 @@
 import type { Tx } from '../../db/pool.ts';
 import type { EmailDesign } from '../design/model.ts';
 import { readVariants, type VariantResult } from './reports.ts';
+import { LEFT_AFTER } from '../reports/service.ts';
 import { handedOverCount } from '../broadcast/received.ts';
 import { isResumablePause } from '../broadcast/audience.ts';
 
@@ -132,7 +133,8 @@ export const toSummary = (r: StatsRow): BroadcastSummary => ({
   remaining: n(r.queued),
   outcomes: {
     materialized: n(r.materialized), queued: n(r.queued), sent: n(r.sent),
-    delivered: n(r.delivered), bounced: n(r.bounced), complained: n(r.complained),
+    // Whoever complained had it in front of them (the reports' rule).
+    delivered: n(r.delivered) + n(r.complained), bounced: n(r.bounced), complained: n(r.complained),
     skipped: n(r.skipped), noLongerActive: n(r.no_longer_active),
   },
   paced: {
@@ -169,7 +171,7 @@ export async function listBroadcasts(
   const r = await tx.query<StatsRow>(
     `WITH page AS (
        SELECT id, created_at FROM broadcasts
-        WHERE automation_id IS NULL AND ($1::timestamptz IS NULL OR created_at < $1::timestamptz)
+        WHERE automation_id IS NULL AND NOT is_self_test AND ($1::timestamptz IS NULL OR created_at < $1::timestamptz)
         ORDER BY created_at DESC, id DESC LIMIT $2
      )
      SELECT ${SUMMARY_COLUMNS}
@@ -208,6 +210,8 @@ export type BroadcastReport = BroadcastSummary & {
   failures: FailedRecipient[];
   /** §2.5.6 `הסרות בעקבות הדיוור הזה`. */
   unsubscribes: { email: string; at: string }[];
+  /** All of them; the list stops at 500. */
+  unsubscribesTotal: number;
 };
 
 export async function readBroadcastReport(tx: Tx, id: string): Promise<BroadcastReport | null> {
@@ -242,19 +246,14 @@ export async function readBroadcastReport(tx: Tx, id: string): Promise<Broadcast
       LIMIT 500`,
     [id]);
 
-  // Attributed by TIME, not by a foreign key: an unsubscribe arrives as its own inbound message
-  // and carries no broadcast id. "Removals following this broadcast" is therefore removals since
-  // it started sending, which is what §2.5.6's heading claims and no more.
-  const unsubs = await tx.query<{ email: string; at: Date }>(
-    `SELECT s.email::text AS email, s.unsubscribed_at AS at
+  // Attributed by TIME, not by a foreign key: an unsubscribe arrives as its own inbound message and carries no broadcast id.
+  // The same people the reports and the campaigns list count, so the list here is as long as the number there.
+  const unsubs = await tx.query<{ email: string; at: Date; total: string }>(
+    `SELECT s.email::text AS email, s.unsubscribed_at AS at, count(*) OVER ()::text AS total
        FROM subscribers s
        JOIN broadcast_recipients br ON br.tenant_id = s.tenant_id AND br.subscriber_id = s.id
-      WHERE br.broadcast_id = $1
-        AND s.status = 'UNSUBSCRIBED'
-        AND s.unsubscribed_at IS NOT NULL
-        AND s.unsubscribed_at >= coalesce($2::timestamptz, s.unsubscribed_at)
-      ORDER BY s.unsubscribed_at DESC LIMIT 500`,
-    [id, row.started_at]);
+      WHERE br.broadcast_id = $1 AND ${LEFT_AFTER}
+      ORDER BY s.unsubscribed_at DESC LIMIT 500`, [id]);
 
   const summary = toSummary(row);
   const sending = row.status === 'sending';
@@ -276,5 +275,6 @@ export async function readBroadcastReport(tx: Tx, id: string): Promise<Broadcast
       at: f.at?.toISOString() ?? null,
     })),
     unsubscribes: unsubs.rows.map((u) => ({ email: u.email, at: u.at.toISOString() })),
+    unsubscribesTotal: Number(unsubs.rows[0]?.total ?? 0),
   };
 }

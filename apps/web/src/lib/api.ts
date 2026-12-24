@@ -368,6 +368,7 @@ export type BroadcastReport = BroadcastSummary & {
   lintFindings: unknown[];
   failures: { email: string; status: string; reason: string | null; at: string | null }[];
   unsubscribes: { email: string; at: string }[];
+  unsubscribesTotal: number;
 };
 
 // ---------------------------------------------------------------------------------------------

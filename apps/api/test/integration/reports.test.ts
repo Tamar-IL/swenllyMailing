@@ -49,6 +49,8 @@ describe('best and weakest', () => {
     assert.equal(highlightsOf([row('tiny', 5, { unsubscribed: 3 }), row('a', 100), row('b', 100)]).mostLeft, null);
     assert.equal(highlightsOf([row('a', 100, { bounced: 2 }), row('b', 200, { bounced: 4 })]).mostBounced, null);
     assert.equal(highlightsOf([row('a', 100, { bounced: 2 })]).mostBounced, null);
+    // Whoever complained is off the list, so they are already in `unsubscribed`: 3 of 100 left, not 6.
+    assert.equal(highlightsOf([row('spam', 100, { unsubscribed: 3, complained: 3 }), row('left', 100, { unsubscribed: 4 })]).mostLeft, 'left');
     assert.deepEqual(highlightsOf([row('a', 100), row('b', 100)]), { mostRequested: null, mostLeft: null, mostBounced: null, ranked: 2, nobodyLeft: 2 });
   });
 });

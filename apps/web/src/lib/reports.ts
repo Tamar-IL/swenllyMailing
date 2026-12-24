@@ -9,7 +9,7 @@ export type StepRow = Numbers & { id: string; subject: string; automation: strin
 export type Totals = Numbers & { mailings: number };
 export type Moved = { joined: number; left: number; bounced: number };
 export type Bucket = Moved & { from: string; to: string };
-export type GroupRow = Moved & { id: string; name: string; active: number; mailings: number };
+export type GroupRow = Moved & { id: string; name: string; active: number; mailings: number; archived: boolean };
 export type Grain = 'day' | 'week' | 'month';
 export type Report = {
   period: { kind: string; from: string; to: string; days: number; grain: Grain; previous: { from: string; to: string } };

@@ -58,6 +58,7 @@
  */
 import type { Tx } from '../../db/pool.ts';
 import { countHardBounces, readSubscriberCounters } from '../dashboard/home.ts';
+import { movesBetween } from '../reports/service.ts';
 import { listBroadcasts } from '../dashboard/broadcasts.ts';
 import { readFileLedger } from '../dashboard/files.ts';
 import { actionsForEventType, type FeedEventType } from '../dashboard/feed.ts';
@@ -105,12 +106,13 @@ export async function readDigestInput(
 ): Promise<DigestInput> {
   const counters = await readSubscriberCounters(tx);
   const windowCounts = await countWindowEventsByType(tx, window, [
-    'subscribe.confirmed', 'unsubscribe', 'inbound.quarantined', 'file.quarantined',
+    'inbound.quarantined', 'file.quarantined',
     'inbound.rate_limited', 'file.rate_limited',
   ]);
 
-  const newlyActive = windowCounts['subscribe.confirmed'] ?? 0;
-  const newlyUnsubscribed = windowCounts['unsubscribe'] ?? 0;
+  // Who came and who left, as the reports count them. Counting log lines here missed whoever joined by a form or was removed
+  // with many others, and counted the owner's own test.
+  const { joined: newlyActive, left: newlyUnsubscribed } = await movesBetween(tx, window.start, window.end);
   // Quarantine volume is its own line (RT3-07) — summed here from two independent COUNT results,
   // never sharing a cap with `newlyActive`/`newlyUnsubscribed` above or with each other.
   const quarantined = (windowCounts['inbound.quarantined'] ?? 0) + (windowCounts['file.quarantined'] ?? 0);

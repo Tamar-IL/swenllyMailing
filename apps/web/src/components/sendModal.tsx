@@ -23,6 +23,7 @@ import { AudiencePicker, RecipientsFact, choosableGroups, whoGets } from './audi
 import { DesignFrame, estimateHeight } from './designer/DesignFrame.tsx';
 import { defaultSchedule, resolveSchedule, SchedulePicker } from './designer/SchedulePicker.tsx';
 import * as heD from '../i18n/heDesigner.ts';
+import * as hc from '../i18n/heCampaigns.ts';
 import { Machine, UserText } from '../lib/bidi.tsx';
 import * as he from '../i18n/he.ts';
 import {
@@ -244,6 +245,7 @@ export function SendModal(p: SendModalProps) {
                   ? he.interpolate(he.sendModal.excludedGroup, { k: formatNumber(review.audience.excluded.pending) }).join('')
                   : he.interpolate(he.composer.recipientsExcluded, { n: formatNumber(review.audience.excluded.pending) }).join('')}
               </div>
+              {review.audience.excluded.suppressed > 0 ? <div className="footnote">{hc.review.blocked(review.audience.excluded.suppressed)}</div> : null}
             </Pair>
             <Pair label={he.sendModal.subject}><UserText value={review.subject} /></Pair>
             {review.subjectB ? <Pair label={heD.schedule.subjectSecond}><UserText value={review.subjectB} /></Pair> : null}

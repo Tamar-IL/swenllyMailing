@@ -1566,8 +1566,8 @@ export const audience = {
 } as const;
 
 export const sendModal = {
-  recipientsAll: 'כל הנרשמים הפעילים — {n} נרשמים פעילים',
-  recipientsGroup: 'קבוצת "{name}" — {n} נרשמים פעילים',
+  recipientsAll: 'כל הנרשמים הפעילים — {n} נמענים',
+  recipientsGroup: 'קבוצת "{name}" — {n} נמענים',
   recipientsNone: 'עוד לא נבחר', // [new copy]
   ownerOnly: 'רק בעל החשבון יכול לתזמן ולשלוח דיוור.', // [new copy]
   excludedGroup: '{k} בקבוצה שעדיין ממתינים לאישור',

@@ -26,7 +26,7 @@ export const sent = {
   count: (n: number): string => (n === 1 ? 'נשלח דיוור אחד' : n === 2 ? 'נשלחו שני דיוורים' : `נשלחו ${n} דיוורים`),
   messages: 'הודעות שנשלחו', delivered: 'הגיעו', bounced: 'חזרו', complained: 'סימנו כספאם', unsubscribed: 'הוסרו', requests: 'ביקשו קובץ',
   help: {
-    delivered: 'השרת של הנמען אישר שקיבל', bounced: 'הכתובת לא קיבלה את ההודעה', complained: 'הנמען סימן כספאם', unsubscribed: 'הוסרו מהרשימה תוך שבוע מההודעה', requests: 'ביקשו קובץ תוך שבוע מההודעה',
+    delivered: 'השרת של הנמען אישר שקיבל', bounced: 'הכתובת לא קיבלה את ההודעה', complained: 'הנמען סימן כספאם', unsubscribed: 'הוסרו מהרשימה תוך שבוע מההודעה, גם מי שסימן כספאם', requests: 'ביקשו קובץ תוך שבוע מההודעה',
   } as Record<string, string>,
   before: 'בתקופה הקודמת', same: (was: string): string => `כמו בתקופה הקודמת (${was})`, up: (was: string): string => `עלייה מ־${was}`, down: (was: string): string => `ירידה מ־${was}`, noBefore: 'לא נשלח דבר בתקופה הקודמת',
   waiting: (n: string): string => `על ${n} הודעות עוד אין אישור שהגיעו.`,
@@ -37,7 +37,7 @@ export const sent = {
 
 export const best = {
   title: 'מה בלט', requested: 'הכי הרבה ביקשו קובץ אחרי', left: 'הכי הרבה הוסרו אחרי', bounced: 'הכי הרבה כתובות חזרו אחרי',
-  requestedOf: (share: string): string => `${share} מהנמענים ביקשו קובץ`, leftOf: (share: string): string => `${share} מהנמענים הוסרו או סימנו כספאם`, bouncedOf: (share: string): string => `${share} מהכתובות חזרו`,
+  requestedOf: (share: string): string => `${share} מהנמענים ביקשו קובץ`, leftOf: (share: string): string => `${share} מהנמענים הוסרו`, bouncedOf: (share: string): string => `${share} מהכתובות חזרו`,
   quiet: (n: number, of: number): string => (n === of ? `אחרי אף אחד מ־${of} הדיוורים לא הוסר איש.` : `אחרי ${mailings(n)} מתוך ${of} לא הוסר איש.`),
   nothing: 'אין דיוור שבלט לטובה או לרעה.', few: (min: number): string => `כדי להשוות צריך לפחות שני דיוורים שנשלחו ל־${min} אנשים או יותר.`,
   how: 'ההשוואה היא לפי חלק מהנמענים, לא לפי מספר.',
@@ -57,6 +57,7 @@ export const list = {
 } as const;
 
 export const groups = {
+  archived: '(בארכיון)',
   title: 'לפי קבוצה', none: 'עוד אין קבוצות.', col: { name: 'קבוצה', active: 'פעילים היום', mailings: 'דיוורים לקבוצה' },
   note: 'לפי מי שנמצא בקבוצה היום.', capped: (shown: number, total: number): string => `מוצגות ${shown} הקבוצות הגדולות מתוך ${total}. בקובץ להורדה מופיעות כולן.`,
 } as const;

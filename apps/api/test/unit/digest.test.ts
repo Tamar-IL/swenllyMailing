@@ -71,7 +71,7 @@ describe('D9 compose: a busy day', () => {
   });
 
   it('reports unsubscribes and bounces in the window', () => {
-    assert.match(body, /נרשם אחד הסיר את עצמו/);
+    assert.match(body, /נרשם אחד ירד מהרשימה/);
     assert.match(body, /2 כתובות חזרו \(bounce\) והוסרו אוטומטית/);
   });
 

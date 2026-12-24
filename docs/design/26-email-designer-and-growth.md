@@ -121,8 +121,8 @@ The send job repeats step 2 at the start of every batch and again for each perso
   goes through again if their last go is over and at least N months, counted in days, passed since it began. Each go has its own `occurrence` (0, 1, 2),
   so the unique key still holds each message to once per go. A group by date ("birthday this week") takes at most 11 months, and fewer when its
   rule spans many days (`maxRepeatMonths`): somebody can begin on the last of those days, and next year the group opens on the first. Refused on saving and on activation. `repeat_since` keeps the choice from reaching back to returns from before it was approved.
-  A return that comes too early is not kept for later. For a group filled by a date the screen warns when "once" is chosen, and offers half a year at most:
-  the week can open a day earlier next year, and "12 months" would then miss it.
+  A return that comes too early is not kept for later. For a group filled by a date the screen warns when "once" is chosen, and suggests half a year:
+  the week can open days earlier next year, and "12 months" would then miss it.
 
 ### 4.5 API
 
@@ -133,8 +133,8 @@ The send job repeats step 2 at the start of every batch and again for each perso
 `steps` is one flat list in the order things happen; a step inside a path has `parentId` and `path`. Per step: `sent`, `waiting` (in the send
 queue), `upcoming` (it is their next step), `left` (stopped just before it, by reason), `skipped`, and `answers` for a condition.
 The digest covers the trigger, the exits, the choice to go again, every step with its time, place, condition and action, the content of every message, and the rule of
-every smart group the flow reads.
-Activation answers `flow_refused {problems}` for a step that points at something gone, a loop, or a date that has passed; `trigger_busy` while a scheduled send
+every smart group the flow reads, a group that only a block of a message is shown to included.
+Activation answers `flow_refused {problems}` for a step that points at something gone, a loop, a date that has passed, or a choice of months too long for a group by date (`repeat_too_long {max}`); `trigger_busy` while a scheduled send
 holds its smart group still. Everything is edited while OFF (`409 automation_active`). Messages that reached people cannot be deleted, and
 one that is on its way to somebody cannot be removed yet (`409 automation_still_sending`). Once
 activated, the trigger is fixed (`409 automation_trigger_fixed`).

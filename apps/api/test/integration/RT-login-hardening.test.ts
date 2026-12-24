@@ -1,6 +1,7 @@
 /** Security pass of 2026-12-24: what got through, as tests. */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { cpuTimer } from '../helpers/cpu.ts';
 import { clusterIsUp } from '../helpers/db.ts';
 import { createTenant, createTestApp, type TestApp } from '../helpers/app.ts';
 import { OWNER_PASSWORD, signIn } from '../helpers/dashboard.ts';
@@ -59,7 +60,8 @@ describe('RT: login under attack', { skip: !clusterIsUp() }, () => {
   it('a locked account still costs a password check, so its answer is not faster than a stranger\'s', async () => {
     const email = await owner('timing');
     for (let i = 0; i < LOCK_THRESHOLD; i++) await attempt(email, 'wrong');
-    const time = async (who: string): Promise<number> => { const all: number[] = []; for (let i = 0; i < 7; i++) { const s = performance.now(); await attempt(who, 'wrong'); all.push(performance.now() - s); } return all.sort((a, b) => a - b)[3]!; };
+    // The password check is nearly all of it, and it is CPU work: measured as such, a busy machine cannot turn the answer round.
+    const time = async (who: string): Promise<number> => { const all: number[] = []; for (let i = 0; i < 7; i++) { const cost = cpuTimer(); await attempt(who, 'wrong'); all.push(cost()); } return all.sort((a, b) => a - b)[3]!; };
     const locked = await time(email), stranger = await time('stranger@nowhere.example');
     assert.ok(locked > stranger * 0.5, `locked ${locked.toFixed(1)} ms, unknown ${stranger.toFixed(1)} ms`);
   });

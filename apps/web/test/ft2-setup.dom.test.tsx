@@ -246,7 +246,7 @@ describe('progress strip', () => {
       // recipients done, so /subscribers belongs to a finished step and shows nothing
       installFetch({ '/api/setup': () => ({ json: rows }) });
       const ui = mount(path, <SetupStrip />);
-      await wait(60);
+      if (shown) await waitFor(() => assert.ok(ui.container.querySelector('.setup-strip'), path)); else await wait(60);
       assert.equal(ui.container.querySelector('.setup-strip') !== null, shown, path);
     }
     cleanup();

@@ -252,6 +252,34 @@ describe('the preference centre by mail', { skip: !clusterIsUp() }, () => {
     assert.deepEqual([after.picked.sort(), after.general, after.paused], [[torah, sales].sort(), false, true]);
   });
 
+  it('the same through the real public form: the reader ticks the topic and replies כן', async () => {
+    const who = 'webform@reader.example';
+    const id = await person(who);
+    const replyTo = await ask(who);
+    await say(who, replyTo, '2');
+    const s = await signIn(t, shop, { email: 'forms@shop.example' });
+    const made = await api<{ form: { id: string; token: string; content: Record<string, unknown> } }>(t, s, 'POST', '/api/forms', { name: 'באתר', design: 'simple' });
+    assert.equal(made.status, 200, JSON.stringify(made.body));
+    const content = { ...made.body.form.content, groupIds: [], choice: { label: 'מה מעניין אתכם', options: [{ groupId: torah, label: 'תורה' }] } };
+    const saved = await api<{ rev: number }>(t, s, 'POST', `/api/forms/${made.body.form.id}/draft`, { content, rev: 1 });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const live = await api<{ form: { token: string } }>(t, s, 'POST', `/api/forms/${made.body.form.id}/publish`, { rev: saved.body.rev });
+    assert.equal(live.status, 200, JSON.stringify(live.body));
+    const url = `/f/${live.body.form.token}`;
+    const html = (await t.app.http.inject({ method: 'GET', url })).body;
+    const stamp = /name="s" value="([^"]*)"/.exec(html)![1]!;
+    const tick = /<input[^>]*type="checkbox"[^>]*value="([^"]*)"[^>]*>/.exec(html.slice(html.indexOf('מה מעניין אתכם')))!;
+    const field = /name="([^"]*)"/.exec(tick[0])![1]!;
+    await clock.advance(5000);
+    await t.app.http.inject({ method: 'POST', url, headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: new URLSearchParams({ email: who, s: stamp, [field]: tick[1]! }).toString() });
+    await t.app.worker.drain();
+    const token = /\+confirm-([a-z2-7]{26})@/.exec(JSON.stringify(last(who)))![1]!;
+    await say(who, shop.address(`+confirm-${token}`), 'כן');
+    const picked = await t.db.withTenant(shop.id, async (tx) => (await tx.query<{ picked: string[] }>(`SELECT picked::text[] AS picked FROM preference_changes WHERE subscriber_id = $1 ORDER BY seq DESC LIMIT 1`, [id])).rows[0]!.picked);
+    assert.deepEqual(picked.sort(), [torah, sales].sort());
+    assert.ok((await groupsOf(id)).includes(torah));
+  });
+
   it('a mailing to a topic reaches who picked it; to everyone, who kept general; the number held back is shown', async () => {
     const [a, b, c] = ['all@s.example', 'topicsonly@s.example', 'sales@s.example'];
     for (const who of [a, b, c]) await person(who);

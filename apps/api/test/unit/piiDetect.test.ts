@@ -295,10 +295,11 @@ describe('linear time (review 85 M1, 84 N-1): the detector runs on every stored 
     const t = ms(() => tokeniseFields({ body: '⟦ '.repeat(N / 2) }));
     assert.ok(t < 400, `${t.toFixed(0)} ms`);
   });
-  it('the work is linear, not just fast on this machine: doubling the input less than triples the time', () => {
+  it('the work is linear, not just fast on this machine: four times the input is less than eight times the work', () => {
     for (const unit of ['a', '1.1.', '⟦ ', 'a@']) {
-      const small = ms(() => tokeniseFields({ body: unit.repeat(20000) })); const big = ms(() => tokeniseFields({ body: unit.repeat(40000) }));
-      assert.ok(big < Math.max(small * 3.2, 25), `${JSON.stringify(unit)}: ${small.toFixed(1)} -> ${big.toFixed(1)} ms`);
+      const small = ms(() => tokeniseFields({ body: unit.repeat(20000) })); const big = ms(() => tokeniseFields({ body: unit.repeat(80000) }));
+      // Linear is x4 and quadratic x16: far enough apart that a busy machine cannot turn one into the other (x2 against x4 could).
+      assert.ok(big < Math.max(small * 8, 25), `${JSON.stringify(unit)}: ${small.toFixed(1)} -> ${big.toFixed(1)} ms`);
     }
   });
   it('a bounded address: an @ with 100,000 characters on each side is one span of at most 320 on each side, found at once', () => {

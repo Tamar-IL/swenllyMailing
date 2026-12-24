@@ -104,7 +104,8 @@ describe('webhook HTTP client', () => {
     const big = await post({ ...reachable, maxResponseBytes: 3000 });
     assert.deepEqual([big.status, big.error], [200, null]);
     assert.equal((await post({ ...reachable, timeoutMs: 300, resolve: () => { /* never */ } })).error, 'timeout');
-    assert.ok(performance.now() - at < 1500);
+    // Two waits of 300 ms. Were our limit ignored, each would last the client's own 8 seconds.
+    assert.ok(performance.now() - at < 8000);
   });
 
   describe('asks the name servers itself', () => {

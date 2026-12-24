@@ -1,6 +1,7 @@
 /** Review findings on the pure half of the designer: each case here was accepted, or slow, before the fix round. */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { cpuTimer } from '../helpers/cpu.ts';
 import { restoreFields, tokeniseFields } from '../../src/domain/assistant/piiTokens.ts';
 import { lintBroadcast, type LintInput } from '../../src/domain/broadcast/filterLint.ts';
 import { inlineHtml } from '../../src/domain/design/markup.ts';
@@ -12,11 +13,11 @@ const code = (block: object): string => { const r = parseDesign({ blocks: [block
 
 describe('design input that is slow, or not what it looks like', () => {
   it('a huge run of spaces or full stops costs milliseconds, not minutes', () => {
-    const t0 = performance.now();
+    const cost = cpuTimer();
     assert.equal(code({ type: 'text', text: `א${' '.repeat(400_000)}א` }), 'too_long');
     assert.equal(code({ type: 'text', text: `א${' '.repeat(4_900)}א` }), 'ok');
     for (let i = 0; i < 20; i++) inlineHtml(`https://a.example/${'.'.repeat(4_900)}א`, { accent: '#000000' });
-    assert.ok(performance.now() - t0 < 1_000, `${performance.now() - t0} ms`);
+    const ms = cost(); assert.ok(ms < 1_000, `${ms} ms`);
   });
   it('a lane token is refused however it is spelled', () => {
     for (const t of ['{{swenlly:file:x}}', '{{swen**lly**:file:x}}', '{{swen\u200Blly:x}}', '=={=={swenlly:x}}']) assert.equal(code({ type: 'text', text: t }), 'reserved_token', t);

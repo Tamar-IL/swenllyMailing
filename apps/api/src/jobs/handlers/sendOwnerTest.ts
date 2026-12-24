@@ -21,7 +21,7 @@ import type { JobRecord } from '../queue.ts';
 import type { Db, Tx } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
 import type { BlobStorePort, OutboundMailPort } from '../../ports/types.ts';
-import { isProviderError, RateLimitedError, TransientError } from '../../lib/errors.ts';
+import { isProviderError, RateLimitedError } from '../../lib/errors.ts';
 import { audit } from '../../domain/audit/log.ts';
 import { findTenantById, type TenantRow } from '../../domain/tenant/resolveAddress.ts';
 import { broadcastSettings } from '../../domain/tenant/settings.ts';
@@ -55,7 +55,7 @@ export function sendOwnerTestHandler(deps: SendOwnerTestDeps): JobHandler {
       // P2-4c: on the LAST attempt the queue would retire the job to `dead` and the row would stay
       // `queued` for ever. End it as `failed` instead, and let the job complete.
       // A rate limit spends no attempt: the test waits with the rest of the mail.
-      if (job.attempts >= job.maxAttempts && job.tenantId && !(err instanceof RateLimitedError || err instanceof TransientError)) {
+      if (job.attempts >= job.maxAttempts && job.tenantId && !(err instanceof RateLimitedError)) {
         const id = (job.payload as { testSendId?: unknown })?.testSendId;
         if (typeof id === 'string') { await settleFailed(deps, job.tenantId, id, 'retries_exhausted'); return; }
       }

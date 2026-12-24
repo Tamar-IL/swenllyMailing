@@ -5,6 +5,7 @@
  */
 import { after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { cpuTimer } from '../helpers/cpu.ts';
 import { createHash } from 'node:crypto';
 import { clusterIsUp, connectSuperuser } from '../helpers/db.ts';
 import { createTenant, createTestApp, type TestApp } from '../helpers/app.ts';
@@ -74,12 +75,12 @@ describe('H-2: parse limits are enforced, early and in isolation', () => {
 
   it('2.5M one-cell rows fail fast with too_many_rows', async () => {
     const { t, owner } = await boot('gfrows');
-    const t0 = Date.now();
+    const cost = cpuTimer();
     const up = await uploadCsv(t, owner, Buffer.from(`email\n${'a\n'.repeat(2_490_000)}`, 'utf8'));
     await t.app.worker.drain();
     const b = await getBatch(t, owner, up.body.id);
     assert.equal(b.errorCode, 'too_many_rows');
-    assert.ok(Date.now() - t0 < 5000);
+    const ms = cost(); assert.ok(ms < 5000, `${ms} ms`);
   });
 
   it('a body far over the cap is refused 413 from Content-Length, before it is buffered', async () => {

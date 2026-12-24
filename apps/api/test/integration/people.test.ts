@@ -3,6 +3,7 @@
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { until } from '../helpers/until.ts';
 import pg from 'pg';
 import { clusterIsUp, url as dbUrl } from '../helpers/db.ts';
 import { createTenant, createTestApp, type TestApp, type TestTenant } from '../helpers/app.ts';
@@ -298,7 +299,7 @@ describe('many people leaving at once', () => {
     try {
       await c.query('BEGIN'); await c.query('SELECT 1 FROM subscribers WHERE id = $1 FOR UPDATE', [last]);
       const going = commitBulk(run, w.input, 10);
-      for (let i = 0; i < 60 && (await w.left()).length > 5; i++) await new Promise((r) => setTimeout(r, 25));
+      await until(async () => (await w.left()).length <= 5, 'two steps saved');
       assert.equal((await w.left()).length, 5, 'two whole steps are already saved');
       await c.query('ROLLBACK');
       const out = await going; assert.ok(out.ok); assert.deepEqual([out.effect.changed, out.remaining], [25, 0]);

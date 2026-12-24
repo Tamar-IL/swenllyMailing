@@ -88,6 +88,9 @@ describe('the list of forms', () => {
     const ui = mount(`/subscribers/forms/${F1}`);
     assert.ok(await ui.findByText(t.selfPaused.reason['few_answers']!) && ui.getByText(t.selfPaused.what));
     await axeOk(ui.container);
+    fireEvent.click(ui.getByRole('tab', { name: t.page.tabs.share }));
+    assert.ok(ui.getByText(t.selfPaused.what) && ui.queryByText(t.share.paused) === null, 'one notice, not two');
+    fireEvent.click(ui.getByRole('tab', { name: t.page.tabs.edit }));
     fireEvent.click(ui.getByRole('button', { name: t.action.resume }));
     await waitFor(() => assert.deepEqual(calls(log, 'POST', `/api/forms/${F1}/status`)[0]?.body, { change: 'resume' }));
   });
@@ -114,7 +117,7 @@ describe('writing a form', () => {
     assert.ok(ui.getByText(t.editor.upToDate));
     await axeOk(ui.container);
     fireEvent.change(title, { target: { value: 'הצ' } }); fireEvent.change(title, { target: { value: 'הצטרפו היום' } });
-    await waitFor(() => assert.equal(drafts(log).length, 1), { timeout: 3000 });
+    await waitFor(() => assert.equal(drafts(log).length, 1));
     assert.deepEqual([drafts(log)[0]!.rev, drafts(log)[0]!.content.title], [4, 'הצטרפו היום']);
     fireEvent.click(await ui.findByRole('button', { name: t.editor.ask.addField }));
     fireEvent.click(within(await ui.findByRole('dialog')).getAllByRole('button')[0]!);
@@ -130,7 +133,7 @@ describe('writing a form', () => {
     const log = installFetch({ ...base, [`GET /api/forms/${F1}`]: () => ({ json: full() }), [`POST /api/forms/${F1}/draft`]: () => ({ status: 409, json: { error: 'form_changed_elsewhere' } }) });
     const ui = mount(`/subscribers/forms/${F1}`);
     fireEvent.change(await ui.findByLabelText(t.editor.text.title), { target: { value: 'א' } });
-    await ui.findByText(t.editor.conflict, {}, { timeout: 3000 });
+    await ui.findByText(t.editor.conflict);
     fireEvent.change(ui.getByLabelText(t.editor.text.title), { target: { value: 'אב' } });
     await wait(1000);
     assert.equal(drafts(log).length, 1);
@@ -144,9 +147,9 @@ describe('writing a form', () => {
     globalThis.fetch = (async (...a: Parameters<typeof fetch>) => { const res = await quick(...a); if (String(a[0]).endsWith('/draft')) await wait(1500); return res; }) as typeof fetch;
     const ui = mount(`/subscribers/forms/${F1}`);
     fireEvent.change(await ui.findByLabelText(t.editor.text.title), { target: { value: 'א' } });
-    await waitFor(() => assert.equal(drafts(log).length, 1), { timeout: 3000 });
+    await waitFor(() => assert.equal(drafts(log).length, 1));
     fireEvent.change(ui.getByLabelText(t.editor.text.title), { target: { value: 'אב' } });
-    await ui.findByText(t.editor.conflict, {}, { timeout: 4000 });
+    await ui.findByText(t.editor.conflict);
     await wait(300);
     assert.equal(drafts(log).length, 1);
   });
@@ -168,7 +171,7 @@ describe('writing a form', () => {
     const log = installFetch({ ...base, [`GET /api/forms/${F1}`]: () => ({ json: full({ content: { ...content, groupIds: [], choice: { label: 'על מה?', options: [{ groupId: G1, label: 'חדשות' }] } } }) }), [`POST /api/forms/${F1}/draft`]: () => ({ json: { rev: 5, missing: [] } }) });
     const ui = mount(`/subscribers/forms/${F1}`);
     fireEvent.click((await ui.findAllByRole('checkbox', { name: 'לקוחות' }))[0]!);
-    await waitFor(() => assert.equal(drafts(log).length, 1), { timeout: 3000 });
+    await waitFor(() => assert.equal(drafts(log).length, 1));
     assert.deepEqual([drafts(log)[0]!.content.groupIds, drafts(log)[0]!.content.choice!.options], [[G1], []]);
   });
 });

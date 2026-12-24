@@ -40,14 +40,19 @@ const FORM: Record<string, string> = {
   few_answers: 'almost nobody answered the confirmation emails', declines: 'several people answered that they did not ask to sign up',
   bounces: 'many of the typed addresses do not exist', complaints: 'people marked the confirmation email as spam',
 };
-const ROLE = { owner: 'Role: owner, with full access.', member: 'Role: editor. Prepares campaigns but does not send them.' } as const;
+const ROLE = { owner: 'Role: owner, with full access.', member: 'Role: editor. Prepares campaigns but does not send them.',
+  viewer: 'Role: viewer. Figures and reports only, no subscriber details.', bookkeeper: 'Role: bookkeeper. The plan and its usage only.' } as const;
 const YOU: Record<string, string> = {
   you_removed: 'You were removed from the team. You no longer have access to this business.',
   you_now_owner: 'You were made an owner, with full access.',
   you_now_editor: 'Your role is now editor: you prepare campaigns but do not send them.',
+  you_now_viewer: 'You are now a viewer: figures and reports, no subscriber details.',
+  you_now_bookkeeper: 'Your role is now bookkeeper: the plan and its usage only.',
+  you_areas_changed: 'The areas you can work in have changed. Your menu shows them.',
 };
 const TEAM: Record<string, string> = {
   joined: 'A team member was added:', removed: 'A team member was removed:', now_owner: 'A team member was made an owner:', now_editor: 'A team member was made an editor:',
+  now_viewer: 'A team member was made a viewer:', now_bookkeeper: 'A team member was made a bookkeeper:', areas_changed: 'The areas an editor can work in were changed:',
 };
 
 export const ENGLISH_TEMPLATES: Record<DashboardTemplateId, (p: P) => RenderedMail> = {

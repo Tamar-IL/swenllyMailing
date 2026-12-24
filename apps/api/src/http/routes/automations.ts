@@ -5,7 +5,8 @@
  * every step's text and delay. `pause` is never refused for a stale screen: stopping mail must always work.
  */
 import type { Ctx, DashboardRoute } from '../kernel.ts';
-import { notFound } from '../kernel.ts';
+import { HttpError, notFound } from '../kernel.ts';
+import { seesPeople } from '../editorAccess.ts';
 import type { Tx } from '../../db/pool.ts';
 import {
   activateAutomation, addStep, createAutomation, deleteAutomation, getAutomation, listAutomations, listDateFields, pauseAutomation, removeStep,
@@ -65,6 +66,7 @@ export const AUTOMATION_ROUTES: readonly DashboardRoute[] = [
     method: 'GET', url: '/api/automations/:id/trial', auth: 'session', capability: 'read', resourceParam: 'id', resource: 'automation',
     handler: async (ctx) => {
       const id = idParam(ctx, 'automation'); const q = ctx.query;
+      if (q['subscriberId'] && !seesPeople(ctx.principal)) throw new HttpError(403, 'role_refused', 'your role in this business does not include this');
       return { trial: await withRefusals(ctx, (tx) => runTrial(tx, { tenantId: ctx.principal.tenantId, id, now: ctx.now, restPause: ctx.deps.config.broadcast.restPause,
         subscriberId: typeof q['subscriberId'] === 'string' && q['subscriberId'] !== '' ? q['subscriberId'] : null,
         startAt: typeof q['startAt'] === 'string' && q['startAt'] !== '' ? q['startAt'] : null, yes: listOf(q['yes']), no: listOf(q['no']) })) };

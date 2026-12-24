@@ -8,6 +8,7 @@ import { markNoticesSeen, readNotices } from '../../domain/dashboard/notices.ts'
 import { identityOf, withApprovedIdentity } from '../../domain/tenant/approvedIdentity.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
 import { writeUiLang } from '../../domain/auth/uiLang.ts';
+import { lookerOf } from '../editorAccess.ts';
 import { isLang } from '../../i18n/lang.ts';
 import { requireOwner } from './ft2Shared.ts';
 
@@ -17,7 +18,7 @@ const q = (ctx: Ctx, key: string, max: number): string | null => {
   if (typeof v !== 'string' || v.length > max) throw badRequest(`${key} is too long`);
   return v;
 };
-const who = (ctx: Ctx) => ({ tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, role: ctx.principal.role });
+const who = (ctx: Ctx) => ({ tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, ...lookerOf(ctx.principal) });
 
 export const ACCOUNT_ROUTES: readonly AnyRoute[] = [
   {

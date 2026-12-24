@@ -40,7 +40,7 @@ import { resolveSession, type AuthPrincipal } from '../domain/auth/identity.ts';
 import { sessionKey as hashSession } from '../lib/secrets.ts';
 import type { FileDeliveryHook } from '../domain/dashboard/inbound.ts';
 import { csrfTokenFor, readCookie, SESSION_COOKIE } from './cookies.ts';
-import { editorMay } from './editorAccess.ts';
+import { mayReach } from './editorAccess.ts';
 
 export class HttpError extends AppError {
   readonly status: number;
@@ -272,8 +272,11 @@ export function registerRoutes(app: AppServer, deps: DashboardDeps, routes: read
             if (!principal) throw unauthorized();
             const claimed = header(request, BUSINESS_HEADER);
             if (claimed !== null && claimed !== principal.tenantId) throw new HttpError(409, 'business_changed', 'another business was opened in this browser');
-            // The one role check that covers every route, reads included: an editor reaches what `editorAccess.ts` names and nothing else.
-            if (principal.role !== 'owner' && !editorMay(route.method, route.url)) throw new HttpError(403, 'owner_only', 'only the account owner can do this');
+            // The one role check that covers every route, reads included: whoever is not an owner reaches what `editorAccess.ts` names for them and nothing else.
+            if (!mayReach(principal, route.method, route.url)) {
+              if (principal.role === 'member' && principal.areas === null) throw new HttpError(403, 'owner_only', 'only the account owner can do this');
+              throw new HttpError(403, 'role_refused', 'your role in this business does not include this');
+            }
           }
 
           const base = {

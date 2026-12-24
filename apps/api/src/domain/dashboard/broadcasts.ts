@@ -214,7 +214,12 @@ export type BroadcastReport = BroadcastSummary & {
   unsubscribesTotal: number;
   /** People held out by their own choice (`domain/preferences/`): when the list was made, and at their turn. */
   held: { choice: number; pause: number };
+  /** The two lists above were left out: this person may read the figures and not who is behind them. */
+  peopleHidden?: true;
 };
+
+/** The report for somebody who may not see subscribers. A provider's reason can quote an address, so it goes with the row. */
+export const withoutPeople = (r: BroadcastReport): BroadcastReport => ({ ...r, failures: [], unsubscribes: [], peopleHidden: true });
 
 async function readHeld(tx: Tx, id: string): Promise<BroadcastReport['held']> {
   const r = await tx.query<{ choice: string; pause: string }>(

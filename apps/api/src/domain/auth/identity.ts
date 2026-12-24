@@ -29,7 +29,10 @@ export type AuthPrincipal = {
   user: AuthUser;
   tenantId: string;
   tenantSlug: string;
-  role: 'owner' | 'member';
+  /** As stored: a value this release does not know reaches nothing (`http/editorAccess.ts`). */
+  role: string;
+  /** An editor's areas; `null` = no limit. */
+  areas: readonly string[] | null;
   /** The raw session id's hash — the `sessions` primary key. Never leaves the server. */
   sessionKey: string;
 };
@@ -61,9 +64,9 @@ export async function findUserByEmail(tx: Tx, email: string): Promise<
   };
 }
 
-export type Membership = { tenantId: string; tenantSlug: string; role: 'owner' | 'member' };
-type MembershipRow = { tenant_id: string; slug: string; role: string };
-const toMembership = (r: MembershipRow): Membership => ({ tenantId: r.tenant_id, tenantSlug: r.slug, role: r.role as Membership['role'] });
+export type Membership = { tenantId: string; tenantSlug: string; role: string; areas: readonly string[] | null };
+type MembershipRow = { tenant_id: string; slug: string; role: string; areas: string[] | null };
+const toMembership = (r: MembershipRow): Membership => ({ tenantId: r.tenant_id, tenantSlug: r.slug, role: r.role, areas: r.areas });
 
 /**
  * Where a person who has just signed in lands: the business of their latest session if they still belong to it, else their
@@ -71,7 +74,7 @@ const toMembership = (r: MembershipRow): Membership => ({ tenantId: r.tenant_id,
  */
 export async function findMembership(tx: Tx, userId: string): Promise<Membership | null> {
   const r = await tx.query<MembershipRow>(
-    `SELECT m.tenant_id, t.slug::text AS slug, m.role::text AS role
+    `SELECT m.tenant_id, t.slug::text AS slug, m.role::text AS role, m.areas
        FROM tenant_members m
        JOIN tenants t ON t.id = m.tenant_id
       WHERE m.user_id = $1 AND t.status = 'active'
@@ -87,7 +90,7 @@ export async function findMembership(tx: Tx, userId: string): Promise<Membership
 /** The one question every request asks: does this person belong to this business now? */
 export async function membershipIn(tx: Tx, userId: string, tenantId: string): Promise<Membership | null> {
   const r = await tx.query<MembershipRow>(
-    `SELECT m.tenant_id, t.slug::text AS slug, m.role::text AS role
+    `SELECT m.tenant_id, t.slug::text AS slug, m.role::text AS role, m.areas
        FROM tenant_members m JOIN tenants t ON t.id = m.tenant_id
       WHERE m.user_id = $1 AND m.tenant_id = $2 AND t.status = 'active'`, [userId, tenantId]);
   return r.rows[0] ? toMembership(r.rows[0]) : null;
@@ -166,6 +169,7 @@ export async function resolveSession(
       tenantId: membership.tenantId,
       tenantSlug: membership.tenantSlug,
       role: membership.role,
+      areas: membership.areas,
       sessionKey: key,
     };
   });

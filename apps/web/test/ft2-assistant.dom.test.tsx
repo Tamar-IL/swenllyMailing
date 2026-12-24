@@ -1058,7 +1058,7 @@ describe('review 89 M2: Settings "delete conversation" clears what is on screen 
 
 describe('the button behind a dialog', () => {
   it('is gone the moment one opens and back the moment it closes, not a while after', async () => {
-    const { ui } = mount({ path: '/settings' });
+    const { ui } = mount({ path: '/settings/connections' });
     await waitFor(() => assert.ok(pill(ui)));
     fireEvent.click(await ui.findByRole('button', { name: a.settings.clear }));
     assert.ok(ui.getByRole('dialog') && pill(ui) === null);

@@ -6,6 +6,7 @@
 import type { ReactNode } from 'react';
 import { UserText } from '../lib/bidi.tsx';
 import { delayLabel } from './automation.tsx';
+import { shownField } from '../lib/peopleValues.ts';
 import { stripSubjectLabel } from '../lib/ft2.ts';
 import { flows as hf } from '../i18n/index.ts';
 import type { AutomationExit, AutomationStep, AutomationView } from '../lib/api.ts';
@@ -23,17 +24,32 @@ export function stepTitle(s: AutomationStep): string {
     case 'check': return question(s.condition!);
     case 'add_to_group': return hf.step.addTo(s.groupName);
     case 'remove_from_group': return hf.step.removeFrom(s.groupName);
+    case 'move_to_group': return hf.step.moveTo(s.fromGroupName, s.groupName);
+    case 'set_field': return hf.step.setTo(s.fieldName, shownField(s.fieldKind ?? 'text', s.fieldValue ?? '') ?? '');
+    case 'clear_field': return hf.step.clearOf(s.fieldName);
     case 'notify_owner': return hf.step.notify;
   }
 }
 export const exitText = (x: AutomationExit): string => (x.kind === 'file' ? hf.exits.file(x.fileName, x.fileId === null) : hf.exits.group(x.groupName));
 export const pathWord = (p: 'yes' | 'no'): string => (p === 'yes' ? hf.check.yes : hf.check.no);
 
+/** What started it is no longer so: the server stops for that by itself (`applyExits`). */
+function ownExit({ trigger: t }: AutomationView): string | null {
+  switch (t.kind) {
+    case 'joined_group': return hf.exits.leftGroup;
+    case 'left_group': return hf.exits.cameBack;
+    case 'field_set': return t.value === null ? null : hf.exits.fieldChanged;
+    case 'date_offset': return hf.exits.dateChanged;
+    case 'quiet': return hf.exits.activeAgain;
+    default: return null;
+  }
+}
+
 export function ExitList({ automation: a }: { automation: AutomationView }) {
   return (
     <ul className="exit-list">
       <li>{hf.exits.always}</li>
-      {a.trigger.kind === 'joined_group' ? <li>{hf.exits.leftGroup}</li> : null}
+      {ownExit(a) ? <li>{ownExit(a)}</li> : null}
       {a.exits.map((x) => <li key={`${x.kind}:${x.fileId ?? x.groupId ?? ''}`}>{exitText(x)}</li>)}
     </ul>
   );
@@ -42,7 +58,7 @@ export function ExitList({ automation: a }: { automation: AutomationView }) {
 /** Where people are at this step, and why some stopped before it. */
 export function StepNumbers({ step: s }: { step: AutomationStep }) {
   const n = hf.flow;
-  const stopped = (['file', 'group', 'left_group', 'removed'] as const).flatMap((why) => { const c = s.left[why] ?? 0; return c > 0 ? [n.why[why]!(c)] : []; });
+  const stopped = (['file', 'group', 'left_group', 'came_back', 'field_changed', 'date_changed', 'active_again', 'removed'] as const).flatMap((why) => { const c = s.left[why] ?? 0; return c > 0 ? [n.why[why]!(c)] : []; });
   return (
     <ul className="flow-numbers">
       <li>{s.answers ? n.answers(s.answers.yes, s.answers.no) : s.kind === 'message' ? n.sent(s.sent) : n.acted(s.sent)}</li>
@@ -59,6 +75,9 @@ const ICONS: Record<AutomationStep['kind'], ReactNode> = {
   check: <path d="M12 3l9 9-9 9-9-9zM10 10a2 2 0 113 1.7c-.7.4-1 .8-1 1.5M12 15.6v.1" />,
   add_to_group: <path d="M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM3 20c0-3.5 2.5-6 6-6s6 2.5 6 6M18 8v6M15 11h6" />,
   remove_from_group: <path d="M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM3 20c0-3.5 2.5-6 6-6s6 2.5 6 6M15 11h6" />,
+  move_to_group: <path d="M3 8h14M13 4l4 4-4 4M21 16H7M11 12l-4 4 4 4" />,
+  set_field: <path d="M4 20h16M5 16l1-4L15.5 2.5l3 3L9 15z" />,
+  clear_field: <path d="M8 6h13v12H8l-6-6zM12 9.5l5 5M17 9.5l-5 5" />,
   notify_owner: <path d="M6 16V11a6 6 0 1112 0v5l2 2H4zM10 21h4" />,
 };
 export const StepIcon = ({ kind }: { kind: AutomationStep['kind'] }) => (

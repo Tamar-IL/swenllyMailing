@@ -267,6 +267,8 @@ export type ModalProps = {
   footer: ReactNode;
   /** 520px for a confirm, 640px for the send confirmation. */
   width?: 520 | 640;
+  /** A panel at the side, a sheet from the bottom on a phone: for editing something on a drawing that should stay in view. */
+  side?: boolean;
 };
 
 /**
@@ -286,7 +288,7 @@ const countModal = (by: 1 | -1) => { openModals += by; for (const tell of [...mo
 const watchModals = (tell: () => void) => { modalWatchers.add(tell); return () => { modalWatchers.delete(tell); }; };
 export const useModalOpen = (): boolean => useSyncExternalStore(watchModals, () => openModals > 0, () => false);
 
-export function Modal({ open, title, onClose, children, footer, width = 520 }: ModalProps) {
+export function Modal({ open, title, onClose, children, footer, width = 520, side = false }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const invoker = useRef<Element | null>(null);
   const titleId = useId();
@@ -326,10 +328,10 @@ export function Modal({ open, title, onClose, children, footer, width = 520 }: M
 
   if (!open) return null;
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className={`modal-backdrop${side ? ' modal-backdrop--side' : ''}`} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div
         ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId}
-        className="modal" style={{ width }}
+        className={`modal${side ? ' modal--side' : ''}`} {...(side ? {} : { style: { width } })}
       >
         <h3 id={titleId} className="modal__title">{title}</h3>
         <div className="modal__body">{children}</div>

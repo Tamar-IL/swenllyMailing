@@ -51,6 +51,8 @@ const mount = (path: string) => render(
   </Signed></hooks.AuthProvider></hooks.ToastProvider>,
 );
 afterEach(() => cleanup());
+// These read the list view; the map has its own tests (flows.dom.test.tsx).
+window.localStorage.setItem('swenlly.flow.view', 'list');
 
 /** Structure, names and ARIA. Colour contrast needs layout, so it is checked in a real browser. */
 const noAxeViolations = async (node: Element) => {
@@ -86,7 +88,7 @@ describe('automations list', () => {
     });
     const ui = mount('/automations');
     await ui.findByText(hg.auto.emptyTitle);
-    assert.equal(ui.getAllByRole('button', { name: new RegExp(`^${hg.auto.useRecipe}`) }).length, hf.RECIPES.length - 1, 'all but the yearly one, which needs a date field');
+    assert.equal(ui.getAllByRole('button', { name: new RegExp(`^${hg.auto.useRecipe}`) }).length, hf.RECIPES.filter((r) => r.trigger !== 'yearly_date' && r.trigger !== 'date_offset').length, 'all but the two that need a date field');
     await noAxeViolations(ui.container);
     fireEvent.click(ui.getByRole('button', { name: `${hg.auto.useRecipe}: ${hf.RECIPES.find((r) => r.key === 'welcome')!.title}` }));
     const dialog = ui.getByRole('dialog');

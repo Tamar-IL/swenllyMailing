@@ -6,8 +6,10 @@ import { autoMessage } from './automation.tsx';
 import { growth as hg } from '../i18n/index.ts';
 import { api, type AutomationView } from '../lib/api.ts';
 
-export function EditDialog({ open, title, submitLabel, onClose, onSubmit, children, width }: {
-  open: boolean; title: string; submitLabel: string; onClose: () => void; width?: 520 | 640;
+export function EditDialog({ open, title, submitLabel, onClose, onSubmit, children, width, side = false, more }: {
+  open: boolean; title: string; submitLabel: string; onClose: () => void; width?: 520 | 640; side?: boolean;
+  /** What stands outside the form: things that are done at once, not saved with it. */
+  more?: ReactNode;
   /** Returns a sentence when the input is not ready; otherwise does the write. */
   onSubmit: () => Promise<string | void>;
   children: ReactNode;
@@ -25,7 +27,7 @@ export function EditDialog({ open, title, submitLabel, onClose, onSubmit, childr
   };
   return (
     <Modal
-      open={open} title={title} onClose={onClose} {...(width ? { width } : {})}
+      open={open} title={title} onClose={onClose} side={side} {...(width ? { width } : {})}
       footer={(
         <>
           <Button variant="secondary" onClick={onClose}>{hg.auto.cancel}</Button>
@@ -35,6 +37,7 @@ export function EditDialog({ open, title, submitLabel, onClose, onSubmit, childr
     >
       <form className="mini-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>{children}</form>
       {error ? <InfoStrip tone="warn"><p role="alert">{error}</p></InfoStrip> : null}
+      {more}
     </Modal>
   );
 }

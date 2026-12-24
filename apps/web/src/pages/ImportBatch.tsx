@@ -14,7 +14,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { Button, EmptyState, ErrorState, Loading, Modal } from '../components/primitives.tsx';
 import { InfoStrip } from '../components/status.tsx';
 import {
-  CancelledView, ExpiredView, FailedBatch, GroupsPanel, HeldView, JumpBar, LoadError, MappingTable, Pager,
+  ApprovalWaitView, CancelledView, ExpiredView, FailedBatch, GroupsPanel, HeldView, JumpBar, LoadError, MappingTable, Pager,
   PermissionBlock, ProcessingView, ProgressView, ReviewSummary, RowsSearch, RowsTable, RowsTabs, type RowsTabKey,
 } from '../components/import.tsx';
 import { api, ApiError, type GroupEntry, type ImportBatch, type ImportConfig, type ImportRow, type ImportRowsPage } from '../lib/api.ts';
@@ -61,7 +61,8 @@ export function ImportBatchScreen() {
     setLocal(b);
   }, [supersede]);
   const phase = batch ? phaseOf(batch) : null;
-  useEffect(() => { setPhaseForPoll(phase ? pollMsFor(phase) : undefined); }, [phase]);
+  const waiting = Boolean(batch?.waitingForApprovalSince);
+  useEffect(() => { setPhaseForPoll(phase ? pollMsFor(phase, waiting) : undefined); }, [phase, waiting]);
 
   if (query.loading && !batch) return <Loading label={he.shell.loading} />;
   if (!batch) {
@@ -349,7 +350,7 @@ function ReviewStep({
         count={imported} held={held} attestation={attestation} onChange={setAttestation}
         busy={busy} failure={failure} onSubmit={() => void submit()} onCancel={() => navigate('/subscribers')}
         displayName={me.tenant.displayName} fullDeclaration={config?.attestationText ?? ''}
-        graceMinutes={inviteGraceMinutes(config)} blockRef={blockRef}
+        graceMinutes={inviteGraceMinutes(config)} plan={batch.invites?.plan ?? null} blockRef={blockRef}
       />
       <JumpBar imported={imported} notImported={notImportedCount(batch)} target={blockRef} />
 
@@ -380,9 +381,9 @@ function ReadyStep({
   onHeld: (cause: HeldCause, detail: Record<string, unknown>) => void;
   onBatch: (b: ImportBatch) => void; onReload: () => void;
 }) {
-  // A reload loses the refusal; with the flag off the cause is known, otherwise the list is
+  // Waiting for our approval is the server's to say (`waitingForApprovalSince`). Any other refusal is lost on a reload; with the flag off the cause is known, otherwise the list is
   // simply waiting for its second click.
-  const cause: HeldCause | null = held?.cause ?? (batch.commitEnabled ? null : 'flag_off');
+  const cause: HeldCause | null = (held && held.cause !== 'trial' ? held.cause : null) ?? (batch.commitEnabled ? null : 'flag_off');
   const detail = held?.detail ?? {};
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -396,11 +397,12 @@ function ReadyStep({
     commitInFlight.current = false;
     setBusy(false);
     if (outcome.kind === 'imported') onBatch(outcome.batch);
-    else if (outcome.kind === 'saved_held') onHeld(outcome.cause, outcome.detail);
+    else if (outcome.kind === 'saved_held') { onHeld(outcome.cause, outcome.detail); onBatch(outcome.batch); }
     else if (outcome.kind === 'review_changed') { setFailure(he.imports.reviewChanged); onReload(); }
     else { setFailure(outcome.message); onReload(); }
   }, [batch, onBatch, onHeld, onReload]);
 
+  if (batch.waitingForApprovalSince) return <ApprovalWaitView batch={batch} />;
   const text = cause ? heldText(cause, detail, importedCount(batch.counts), isPasted(batch.source)) : he.imports.listSavedAwaitingCommit;
   return (
     <HeldView

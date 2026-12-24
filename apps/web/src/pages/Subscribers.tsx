@@ -22,6 +22,7 @@ import { Button, EmptyState, ErrorState, Loading, Modal } from '../components/pr
 import { DataTable, Tabs, type Column } from '../components/data.tsx';
 import { ConsentModeChip, ScreenHeader, StatusChip } from '../components/status.tsx';
 import * as he from '../i18n/he.ts';
+import { pace } from '../i18n/heFirstHour.ts';
 import * as hg from '../i18n/heGrowth.ts';
 import * as t from '../i18n/hePeople.ts';
 import { daysUntil, formatDate, formatDateTime, plural } from '../lib/format.ts';
@@ -133,8 +134,10 @@ export function SubscribersScreen() {
     name: (row) => <UserText value={row.name} />,
     status: (row) => (
       <span className="cell-status">
-        <StatusChip status={row.status} />
-        {row.status === 'PENDING' && row.pendingExpiresAt ? (
+        <StatusChip status={row.status} notInvited={Boolean(row.inviteDueAt)} />
+        {row.status === 'PENDING' && row.inviteDueAt ? (
+          <span className="cell-ttl">{new Date(row.inviteDueAt) > new Date() ? pace.due(formatDateTime(row.inviteDueAt)) : pace.overdue}</span>
+        ) : row.status === 'PENDING' && row.pendingExpiresAt ? (
           <span className="cell-ttl" title={formatDateTime(row.pendingExpiresAt)}>{ttlSentence(row.pendingExpiresAt)}</span>
         ) : null}
       </span>

@@ -206,6 +206,8 @@ export type ActionStripCard = {
 export type HomeData = {
   counters: {
     active: number; pending: number; unsubscribed: number; bounced: number; total: number;
+    /** Among `pending`: added by an import, and their invitation did not leave yet. */
+    notInvited?: number;
     broadcastsSent30d: number; filesSent30d: number;
   };
   heartbeat: Heartbeat;
@@ -258,6 +260,8 @@ export type SubscriberRow = {
   activatedAt: string | null;
   unsubscribedAt: string | null;
   pendingExpiresAt: string | null;
+  /** An import added them and the invitation did not leave yet: when it is due. */
+  inviteDueAt?: string | null;
   createdAt: string;
   lastMessage: { status: string; at: string } | null;
 };
@@ -790,6 +794,10 @@ export type ImportBatch = {
   stalled?: boolean;
   /** {fieldId: cells that could not be read}. */
   fieldIssues?: Record<string, number>;
+  /** The owner clicked "import", and it waits for our approval of the account. It goes on by itself. */
+  waitingForApprovalSince?: string | null;
+  /** The pace of the invitations. Absent from a list of batches. */
+  invites?: { plan: { first: number; later: number; laterAfterHours: number } | null; notInvited: number; nextInviteAt: string | null };
   /** When the owner put the file's details on people who were already on the list. */
   fieldsUpdatedAt?: string | null;
   id: string;

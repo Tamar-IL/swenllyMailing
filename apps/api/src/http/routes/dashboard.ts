@@ -28,6 +28,7 @@ import type { Ctx, DashboardRoute } from '../kernel.ts';
 import { HttpError, badRequest, notFound } from '../kernel.ts';
 import type { Tx } from '../../db/pool.ts';
 import type { Config } from '../../config.ts';
+import { raiseApprovalWait } from '../../domain/alerts/alerts.ts';
 import { uploadEntitlement } from '../../domain/billing/entitlements.ts';
 import { loadAccount } from '../../domain/billing/account.ts';
 import { readBillingView } from '../../domain/billing/view.ts';
@@ -550,10 +551,12 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
         const tenant = await findTenantById(tx, ctx.principal.tenantId);
         if (!tenant) throw notFound('tenant');
         try {
-          return await scheduleSend(tx, ctx.deps.queue, {
+          const out = await scheduleSend(tx, ctx.deps.queue, {
             tenant, broadcastId: id, contentDigest, at, config: ctx.deps.compose,
             actorUserId: ctx.principal.user.id, immediate: bool(ctx.body['immediate']),
           });
+          if (!out.ok && out.reason === 'trial_review_pending') await raiseApprovalWait(tx, ctx.deps.queue, tenant.id, 'broadcast', ctx.now, ctx.deps.config.alerts.windowSeconds);
+          return out;
         } catch (err) {
           return broadcastConflict(err);
         }

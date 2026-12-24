@@ -56,9 +56,7 @@ export const stateWord: Record<SetupStatus, string> = {
 
 export const stepSub = {
   recipients: {
-    held: '{n} נשמרו · שמורה עד {when} · הזמנות יישלחו אחרי אישור',
     sent: '{n} נוספו · {m} כבר אישרו',
-    heldNoDate: '{n} נשמרו · הזמנות יישלחו אחרי אישור', // [new copy]
     expired: 'הרשימה נמחקה כי לא נשלחה בזמן. אפשר להעלות אותה שוב.',
     expiredOn: 'הרשימה נמחקה ב-{when} כי לא נשלחה בזמן. אפשר להעלות אותה שוב.', // [new copy]
     // While commit is unavailable the hold is ours, not the owner's: say so, and offer the skip.

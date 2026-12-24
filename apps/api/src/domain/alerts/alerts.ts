@@ -116,6 +116,8 @@ export type AlertClass =
   | 'import.halted'
   // FT-2: a tenant on a trial committed-import request that needs a human approval.
   | 'import.awaiting_trial_approval'
+  // The same wait, met in a broadcast or in adding one address: an owner cannot go on until somebody approves the account.
+  | 'account.awaiting_trial_approval'
   // FT-2: fewer than IMPORT_LOW_CONFIRM_FLAG_PCT of an import's invites confirmed after 7 days.
   | 'import.low_confirmation'
   // FT-2: a mail to an imported, unconfirmed person was refused by the enqueueMail interlock. A
@@ -226,6 +228,11 @@ export async function raiseOperatorAlert(
     }),
     spec, at, windowSeconds);
 }
+
+/** An owner met "waiting for our approval": whoever approves accounts hears about it, once in a window for the account. */
+export const raiseApprovalWait = (tx: Tx, queue: Queue, tenantId: string, what: 'broadcast' | 'manual_add', at: Date, windowSeconds: number): Promise<RaiseResult> =>
+  raiseOperatorAlert(tx, queue, { class: 'account.awaiting_trial_approval', tenantId,
+    subject: `trial tenant ${tenantId} is waiting for approval (scripts/billing.ts approve-trial)`, detail: { what } }, at, windowSeconds);
 
 /** Raise with no transaction in hand (`jobs/worker.ts`'s loop; the lane-canary hook below). */
 export async function raiseOperatorAlertStandalone(

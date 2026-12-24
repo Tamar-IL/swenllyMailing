@@ -19,6 +19,8 @@
  * the slot. Producing a plain string with the address glued in would put an unisolated LTR run
  * inside RTL text, and the owner would copy a broken address out of the UI.
  */
+import { approval } from './heFirstHour.ts';
+
 
 // ---------------------------------------------------------------------------------------------
 // Interpolation
@@ -131,8 +133,8 @@ export const home = {
     active: { label: 'נרשמים פעילים', meaning: 'מקבלים את הדיוורים שלכם' },
     // This sub-line is doing legal work: it states AC-S4 as a promise in the UI (§2.1C).
     pending: {
-      label: 'ממתינים לאישור',
-      meaning: 'ביקשו להצטרף ועדיין לא אישרו. לא יקבלו דיוור.',
+      label: 'עוד לא אישרו',
+      meaning: 'עוד לא השיבו "כן". לא יקבלו דיוור.',
     },
     broadcasts: { label: 'דיוורים שנשלחו', meaning: 'ב-30 הימים האחרונים' },
     files: { label: 'קבצים שנשלחו', meaning: 'לפי בקשה במייל, ב-30 הימים האחרונים' },
@@ -239,7 +241,7 @@ export const templates: Record<string, string> = {
 export const subscribers = {
   title: 'נרשמים',
   tabs: {
-    ACTIVE: 'פעילים', PENDING: 'ממתינים לאישור', UNSUBSCRIBED: 'הוסרו',
+    ACTIVE: 'פעילים', PENDING: 'עוד לא אישרו', UNSUBSCRIBED: 'הוסרו',
     BOUNCED: 'לא ניתן להשיג', ALL: 'הכול',
   },
   searchLabel: 'חיפוש לפי כתובת',
@@ -442,7 +444,7 @@ export const composer = {
     // Subscription billing (§5.2–§5.4). Plain words, no vendor names; never "מנוי" for the plan —
     // "מנויים" already means list subscribers on this dashboard (§7.2).
     billing_inactive: 'השליחה מושהית עד להסדרת התשלום על המסלול. לאחר התשלום אפשר לשלוח מיד.',
-    trial_review_pending: 'הדיוור הראשון בתקופת הניסיון ממתין לאישור צוות Swenlly. נעדכן אתכם במייל.',
+    trial_review_pending: approval.broadcast,
     subscriber_limit_exceeded: 'מספר המנויים ברשימה עבר את מגבלת המסלול. שדרגו מסלול כדי להמשיך לשלוח.',
     send_quota_exceeded: 'לדיוור הזה אין מספיק שליחות שנותרו החודש במסלול. שדרגו מסלול או המתינו לחידוש החודשי.',
   } as Record<string, string>,
@@ -1287,7 +1289,7 @@ export const imports = {
     'ההזמנה נשלחת פעם אחת בלבד לכל כתובת.',
     'ההצהרה נשמרת עם הקובץ והתאריך, ואפשר להציג אותה אם יידרש.',
   ],
-  inviteGrace: 'ההזמנות יוצאות כ-{n} דקות אחרי האישור, ובהדרגה. עד אז אפשר לעצור.', // [new copy]
+  inviteGrace: 'ההזמנות מתחילות לצאת כ-{n} דקות אחרי האישור. עד אז אפשר לעצור.', // [new copy]
   showInvite: 'הצגת ההזמנה שתישלח',
   hideInvite: 'הסתרת ההזמנה',
   invite: {
@@ -1313,7 +1315,6 @@ export const imports = {
   overCapacity: 'התוכנית שלכם מאפשרת עד {cap} נרשמים. בקובץ יש {n}. אפשר לעבור לתוכנית גדולה יותר.',
   overCapacityNoNumbers: 'הרשימה גדולה ממה שהתוכנית שלכם מאפשרת. לא נשלח אף מייל.', // [new copy] (when the server gives no numbers)
   plansLink: 'לצפייה בתוכניות',
-  trialPending: 'הרשימה נשמרה. ההזמנות יישלחו אחרי אישור. עד אז אף אחד מהם לא יקבל מייל.',
   billingInactive: 'ההזמנות לא יישלחו כרגע בגלל מצב החשבון. הרשימה נשמרה ולא נשלח אף מייל.', // [new copy]
   reviewChanged: 'הרשימה השתנתה מאז הבדיקה. לא נוסף אף נרשם ולא נשלח אף מייל.',
   recheck: 'בדיקה מחדש',
@@ -1328,12 +1329,11 @@ export const imports = {
   // progress, doc 21 §7.4
   progressTitle: 'הייבוא בוצע',
   heldTitle: 'הרשימה נשמרה',
-  heldBody: '{n} כתובות מוכנות · {m} לא נוספו. ההזמנות יישלחו אחרי אישור. עד אז אף אחד מהם לא יקבל מייל. הסטטוס יוצג כאן ובבית.',
+  heldBody: '{n} כתובות מוכנות · {m} לא נוספו. עד שההזמנות יֵצאו אף אחד מהם לא יקבל מייל.',
   committingLine: 'מוסיפים את הכתובות כממתינות לאישור…', // [new copy]
   addedLine: { one: 'הוספנו כתובת אחת כממתינה לאישור.', two: 'הוספנו שתי כתובות כממתינות לאישור.', many: 'הוספנו {n} כתובות כממתינות לאישור.' },
   notAddedLine: { one: 'כתובת אחת לא נוספה.', two: 'שתי כתובות לא נוספו.', many: '{n} כתובות לא נוספו.' },
   showNotAdded: 'הצגה',
-  startedSending: 'התחלנו לשלוח הזמנות. הן יוצאות בהדרגה כדי שלא יסומנו כספאם. הגל הראשון הוא עד 100 הזמנות; אם הכול תקין — ממשיכים.',
   sentOf: 'נשלחו הזמנות',
   sentOfValue: '{a} מתוך {b}',
   confirmedLabel: 'אישרו (השיבו "כן")',
@@ -1343,7 +1343,7 @@ export const imports = {
   eta: 'צפי סיום השליחה: {when}',
   progressBar: 'התקדמות שליחת ההזמנות',
   nowWhat: 'מה קורה עכשיו:',
-  nowWhatBody: 'כל מי שישיב "כן" מצטרף לרשימה — ותראו אותו ביומן בבית. מי שלא ישיב עד {ttl} ימים יימחק מהממתינים ולא יקבל כלום. מי שישיב "לא ביקשתי" לא ייפנו אליו שוב.',
+  nowWhatBody: 'כל מי שישיב "כן" מצטרף לרשימה — ותראו אותו ביומן בבית. מי שלא ישיב בתוך {ttl} ימים מההזמנה יימחק מהממתינים ולא יקבל כלום. מי שישיב "לא ביקשתי" לא ייפנו אליו שוב.',
   canClose: 'אפשר לסגור את המסך. הכול ממשיך בלי קשר אליכם.',
   toSubscribers: 'מעבר לנרשמים',
   toCompose: 'לכתיבת דיוור',
@@ -1392,7 +1392,7 @@ export const imports = {
     flag_off: 'הוספת כתובת בודדת עדיין לא זמינה. אפשר להעלות קובץ או להדביק רשימה במקום.', // [new copy]
     no_account: 'עדיין אין חשבון חיוב פעיל. הוספה תתאפשר אחרי שהחשבון יוגדר.', // [new copy]
     billing_inactive: 'החשבון לא פעיל כרגע. הוספה תתאפשר אחרי שמצב החשבון יוסדר.', // [new copy]
-    trial: 'החשבון עדיין בבדיקה. הוספה תתאפשר לאחר אישור החשבון.', // [new copy]
+    trial: approval.manual,
     other: 'כרגע אי אפשר להוסיף כתובת. אפשר לנסות שוב מאוחר יותר.', // [new copy]
   } as Record<string, string>,
   manualOverCapacityUpgrade: 'אפשר לעבור לתוכנית גדולה יותר.', // [new copy]

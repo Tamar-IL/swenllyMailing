@@ -43,7 +43,7 @@ export type AuditAction =
   // FT-2 Phase 1a — contact import. Every owner step and every automated decision about an
   // imported person leaves a row; none carries an address in `detail`.
   | 'import.uploaded' | 'import.parsed' | 'import.parse_failed' | 'import.mapped' | 'import.ready'
-  | 'import.committed' | 'import.invite_scheduled' | 'import.invite_skipped'
+  | 'import.commit_asked' | 'import.commit_ask_dropped' | 'import.committed' | 'import.invite_scheduled' | 'import.invite_skipped'
   | 'import.confirmed' | 'import.not_requested' | 'import.declined' | 'import.reply_ignored'
   | 'import.halted' | 'import.expired' | 'import.cancelled' | 'import.low_confirmation' | 'import.manual_previewed'
   | 'import.row_excluded' | 'import.row_restored' | 'import.groups_set' | 'import.encoding_overridden'

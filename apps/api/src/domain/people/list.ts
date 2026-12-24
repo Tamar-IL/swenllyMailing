@@ -107,14 +107,14 @@ export async function listPeople(
     // The page is chosen first and widened after: the last-message lookup runs 50 times, not once per subscriber.
     page = await tx.query<{
       id: string; email: string; name: string | null; status: SubscriberStatus; source: string; is_test: boolean; key: string;
-      activated_at: Date | null; unsubscribed_at: Date | null; pending_expires_at: Date | null; created_at: Date; last_sent_at: Date | null;
+      activated_at: Date | null; unsubscribed_at: Date | null; pending_expires_at: Date | null; invite_due_at: Date | null; created_at: Date; last_sent_at: Date | null;
       last_status: string | null; last_at: Date | null; groups: { id: string; name: string }[];
     }>(
       `WITH page AS MATERIALIZED (
          SELECT s.*, (${key})::text AS sort_key, row_number() OVER (ORDER BY ${key} ${dir}, s.id ${dir}) AS n
            FROM subscribers s WHERE ${w.where}${after} ORDER BY ${key} ${dir}, s.id ${dir} LIMIT $${params.length})
        SELECT s.id, s.email::text AS email, s.display_name AS name, s.status::text AS status, s.source::text AS source, s.is_test, s.sort_key AS key,
-              s.activated_at, s.unsubscribed_at, s.pending_expires_at, s.created_at, s.last_sent_at, last.status::text AS last_status, last.at AS last_at,
+              s.activated_at, s.unsubscribed_at, s.pending_expires_at, s.invite_due_at, s.created_at, s.last_sent_at, last.status::text AS last_status, last.at AS last_at,
               coalesce((SELECT jsonb_agg(jsonb_build_object('id', g.id, 'name', g.name) ORDER BY g.name) FROM group_members m JOIN groups g ON g.tenant_id = m.tenant_id AND g.id = m.group_id
                  WHERE m.tenant_id = s.tenant_id AND m.subscriber_id = s.id AND g.archived_at IS NULL AND g.owner_saved_at IS NOT NULL), '[]'::jsonb) AS groups
          FROM page s
@@ -135,7 +135,7 @@ export async function listPeople(
     rows: rows.map((r) => ({
       id: r.id, email: r.email, name: r.name, status: r.status, source: r.source, isTest: r.is_test,
       activatedAt: r.activated_at?.toISOString() ?? null, unsubscribedAt: r.unsubscribed_at?.toISOString() ?? null,
-      pendingExpiresAt: r.pending_expires_at?.toISOString() ?? null, createdAt: r.created_at.toISOString(),
+      pendingExpiresAt: r.pending_expires_at?.toISOString() ?? null, inviteDueAt: r.invite_due_at?.toISOString() ?? null, createdAt: r.created_at.toISOString(),
       lastMessage: r.last_status && r.last_at ? { status: r.last_status, at: r.last_at.toISOString() } : null,
       groups: r.groups, fields: values.get(r.id) ?? {}, lastSentAt: r.last_sent_at?.toISOString() ?? null,
     })),

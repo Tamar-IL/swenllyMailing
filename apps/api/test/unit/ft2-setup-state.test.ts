@@ -40,10 +40,21 @@ describe('setup state: the four steps, in order', () => {
     assert.equal(status({ recipientsExpiredCount: 1, recipientsDoneCount: 1 }, 'recipients'), 'done');
     assert.equal(status({ recipientsExpiredCount: 1 }, 'recipients', ['recipients']), 'expired', 'an expired list outranks a stored skip');
   });
-  it('1 recipients: readyExpiresAt is reported only while the step is done', () => {
-    const f = { ...none, recipientsDoneCount: 1, recipientsReadyExpiresAt: LATER };
+  it('1 recipients: readyExpiresAt is reported only while a list is held', () => {
+    const f = { ...none, recipientsDoneCount: 1, recipientsReadyCount: 1, recipientsReadyExpiresAt: LATER };
     assert.equal(deriveSetupState(f, { now: NOW, skips: [] }).steps[0]!.readyExpiresAt, LATER.toISOString());
-    assert.equal(deriveSetupState({ ...f, recipientsDoneCount: 0 }, { now: NOW, skips: [] }).steps[0]!.readyExpiresAt, null);
+    assert.equal(deriveSetupState({ ...f, recipientsReadyCount: 0 }, { now: NOW, skips: [] }).steps[0]!.readyExpiresAt, null);
+  });
+
+  it('1 recipients: a list that is only SAVED is in_progress: nobody on it was asked, and the list has 0 subscribers', () => {
+    const f = { recipientsDoneCount: 1, recipientsReadyCount: 1, recipientsReadyExpiresAt: LATER, recipientsSavedTotal: 5, recipientsHeldBatchId: 'b1', recipientsAskedCount: 1 };
+    const s = deriveSetupState({ ...none, ...f }, { now: NOW, skips: [] });
+    assert.equal(s.steps[0]!.status, 'in_progress'); assert.equal(s.steps[0]!.count, 0); assert.equal(s.nextStep, 'recipients'); assert.equal(s.steps[0]!.savedCount, 5);
+    assert.deepEqual(s.steps[0]!.held, { batchId: 'b1', waitingForApproval: true });
+    assert.equal(status({ ...f, recipientsDoneCount: 2 }, 'recipients'), 'done', 'another list was already sent');
+    assert.equal(status({ ...f, activeSubscribersCount: 1 }, 'recipients'), 'done');
+    assert.equal(status({ ...f, recipientsExpiredCount: 1 }, 'recipients'), 'in_progress', 'an older list that ran out does not hide it');
+    assert.equal(status(f, 'recipients', ['recipients']), 'skipped', 'and it can be skipped');
   });
 
   it('2 groups: done on an owner-saved group; an unsaved assistant proposal is only in_progress', () => {
@@ -134,7 +145,7 @@ describe('setup state: founder F-H, expiry skips, one clock, resume facts', () =
   it('P3-L1 one clock: a held list past its deletion date is expired on the injected clock before any sweep', () => {
     const held = { recipientsDoneCount: 1, recipientsReadyCount: 1, recipientsSavedTotal: 5 };
     const live = rec({ ...held, recipientsReadyExpiresAt: LATER });
-    assert.deepEqual([live.status, live.readyExpiresAt], ['done', LATER.toISOString()]);
+    assert.deepEqual([live.status, live.readyExpiresAt], ['in_progress', LATER.toISOString()]);
     const lapsed = rec({ ...held, recipientsReadyExpiresAt: EARLIER });
     assert.deepEqual([lapsed.status, lapsed.expiredAt, lapsed.readyExpiresAt], ['expired', EARLIER.toISOString(), null]);
     assert.equal(rec({ ...held, recipientsReadyExpiresAt: NOW }).status, 'expired', 'the boundary is exclusive: expires_at > now');

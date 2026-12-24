@@ -44,6 +44,8 @@ export type SetupStepState = {
    */
   activeSubscribers: number | null;
   openBatchId: string | null;
+  /** recipients: a saved list nobody on it was invited from yet, and whether it waits for our approval. */
+  held?: { batchId: string | null; waitingForApproval: boolean } | null;
   pendingTest: { id: string; status: 'queued' | 'sent'; sentTo: string | null } | null;
   confirmedTo: string | null;
 };
@@ -58,8 +60,9 @@ export type SetupState = {
 };
 
 /** Where a row sends the owner. Every in-progress row lands on the screen that shows the waiting item. */
-export function stepHref(s: Pick<SetupStepState, 'step' | 'status' | 'openBatchId'>): string {
+export function stepHref(s: Pick<SetupStepState, 'step' | 'status' | 'openBatchId' | 'held'>): string {
   if (s.step === 'recipients' && s.status === 'in_progress' && s.openBatchId) return `/subscribers/import/${s.openBatchId}`;
+  if (s.step === 'recipients' && s.status === 'in_progress' && s.held?.batchId) return `/subscribers/import/${s.held.batchId}`;
   return heSetup.stepPath[s.step];
 }
 

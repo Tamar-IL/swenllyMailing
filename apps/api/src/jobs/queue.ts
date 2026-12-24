@@ -42,6 +42,8 @@ export type JobKind =
   | 'import_parse'
   | 'import_commit'
   | 'purge_import_rows'
+  /** The account may invite from now on: run the imports the owner clicked while it could not. */
+  | 'release_held_imports'
   /** FT-2 Phase 4: assistant conversations past ASSISTANT_CONVERSATION_RETENTION_DAYS (`domain/assistant/retention.ts`). */
   | 'purge_assistant_conversations'
   | 'process_inbound'

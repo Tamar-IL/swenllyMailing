@@ -19,6 +19,7 @@ import { HeartbeatDisc, IconChevron, StatusGlyph, type StatusGlyphKind } from '.
 import { Button } from './primitives.tsx';
 import * as he from '../i18n/he.ts';
 import { cards as accountCards } from '../i18n/heAccount.ts';
+import { pace } from '../i18n/heFirstHour.ts';
 import * as hw from '../i18n/heWriting.ts';
 import { formatDateTime, formatNumber, formatRelative, plural } from '../lib/format.ts';
 import type { ActionStripCard as Card, Heartbeat as HeartbeatData } from '../lib/api.ts';
@@ -27,8 +28,9 @@ import type { ActionStripCard as Card, Heartbeat as HeartbeatData } from '../lib
 // Status chip (§4.3)
 // ---------------------------------------------------------------------------------------------
 
-export function StatusChip({ status, title }: { status: StatusGlyphKind; title?: string }) {
-  const entry = he.status[status];
+export function StatusChip({ status, title, notInvited = false }: { status: StatusGlyphKind; title?: string; notInvited?: boolean }) {
+  // Nobody has asked this person anything yet, so they are not "waiting for confirmation".
+  const entry = status === 'PENDING' && notInvited ? { word: pace.chip, meaning: pace.chipMeaning } : he.status[status];
   return (
     <span className={`chip chip--${status.toLowerCase()}`} title={title ?? entry.meaning}>
       <StatusGlyph kind={status} />

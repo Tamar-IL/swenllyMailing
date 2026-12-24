@@ -12,6 +12,7 @@ import { StepCheck, StepRing } from './icons.tsx';
 import { ErrorState, Loading } from './primitives.tsx';
 import * as he from '../i18n/he.ts';
 import * as hs from '../i18n/heSetup.ts';
+import { approval } from '../i18n/heFirstHour.ts';
 import { formatDate, formatNumber, plural } from '../lib/format.ts';
 import { useIsOwner, useToast } from '../lib/hooks.tsx';
 import { useAssistantOptional } from '../lib/assistant.tsx';
@@ -92,10 +93,13 @@ function recipientsSub(s: SetupStepState, commitAvailable: boolean): string | nu
   }
   if (s.status === 'skipped') return t.skipped;
   if (s.status === 'not_started') return t.notStarted;
-  if (s.status === 'in_progress') return t.waitingNoCount;
-  // done: a held list still has an expiry; once invitations go out it does not
+  if (s.status === 'in_progress') {
+    // A staged list waits for the owner, and its row opens it; otherwise the held one.
+    if (s.openBatchId || !s.held) return t.waitingNoCount;
+    const saved = s.savedCount ?? 0;
+    return s.held.waitingForApproval ? approval.setup(saved) : approval.setupYours(saved, s.readyExpiresAt ? formatDate(s.readyExpiresAt) : '');
+  }
   const n = formatNumber(s.savedCount ?? 0);
-  if (s.readyExpiresAt) return fill(t.held, { n, when: formatDate(s.readyExpiresAt) });
   // Founder F-H: people who signed up by email are a list the owner already has.
   if (s.savedCount === null && typeof s.activeSubscribers === 'number') {
     return fill(t.signedUp, { n: formatNumber(s.activeSubscribers) });

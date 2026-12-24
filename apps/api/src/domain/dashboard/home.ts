@@ -27,6 +27,8 @@ export type SubscriberCounters = {
 };
 
 export type HomeCounters = SubscriberCounters & {
+  /** Among `pending`: people an import added whose invitation did not leave yet. */
+  notInvited: number;
   /** Broadcasts that actually went out in the window — `sent`, not `draft` and not `cancelled`. */
   broadcastsSent30d: number;
   /** File deliveries granted in the window (AC-F7's ledger, counted). */
@@ -117,8 +119,12 @@ export async function readHomeCounters(tx: Tx, now: Date): Promise<HomeCounters>
     `SELECT count(*)::text AS n FROM file_shares
       WHERE granted_at >= $1 AND revoked_at IS NULL`, [since]);
 
+  const waiting = subscribers.pending === 0 ? null : (await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM subscribers WHERE status = 'PENDING' AND NOT is_test AND invite_due_at IS NOT NULL`)).rows[0];
+
   return {
     ...subscribers,
+    notInvited: num(waiting?.n),
     broadcastsSent30d: num(b.rows[0]?.n),
     filesSent30d: num(f.rows[0]?.n),
   };

@@ -70,8 +70,9 @@ const setupStep = obj({
   step: oneOf(SETUP_STEPS), status: oneOf(SETUP_STATUS), count: num, readyExpiresAt: nullable(str), expiredAt: nullable(str),
   savedCount: nullable(num), confirmedCount: nullable(num), latestName: nullable(str),
   activeSubscribers: nullable(num), openBatchId: nullable(str), confirmedTo: nullable(str),
+  held: nullable(obj({ batchId: nullable(str), waitingForApproval: bool }, ['batchId', 'waitingForApproval'])),
   pendingTest: nullable(obj({ id: str, status: oneOf(['queued', 'sent']), sentTo: nullable(str) }, ['id', 'status', 'sentTo'])),
-}, ['step', 'status', 'count', 'readyExpiresAt', 'expiredAt', 'savedCount', 'confirmedCount', 'latestName', 'activeSubscribers', 'openBatchId', 'pendingTest', 'confirmedTo']);
+}, ['step', 'status', 'count', 'readyExpiresAt', 'expiredAt', 'savedCount', 'confirmedCount', 'latestName', 'activeSubscribers', 'openBatchId', 'held', 'pendingTest', 'confirmedTo']);
 
 const setupBody: Check = (v, at) => {
   obj({

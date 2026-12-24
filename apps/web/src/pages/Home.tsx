@@ -27,6 +27,7 @@ import { IconCheck, IconMail, IconPlus } from '../components/icons.tsx';
 import { SetupChecklist } from '../components/setup.tsx';
 import { useSetup } from '../lib/setup.tsx';
 import * as he from '../i18n/he.ts';
+import { pace } from '../i18n/heFirstHour.ts';
 import { daysUntil, formatDateTime, formatNumber, formatTime } from '../lib/format.ts';
 import { api } from '../lib/api.ts';
 import { useIsOwner, useMe, useNow, useQuery } from '../lib/hooks.tsx';
@@ -108,7 +109,7 @@ export function HomeScreen() {
         />
         <StatTile
           value={counters.pending} to="/subscribers?status=PENDING"
-          label={he.home.tiles.pending.label} meaning={he.home.tiles.pending.meaning}
+          label={he.home.tiles.pending.label} meaning={counters.notInvited ? `${he.home.tiles.pending.meaning} ${pace.tile(counters.notInvited)}` : he.home.tiles.pending.meaning}
         />
         <StatTile
           value={counters.broadcastsSent30d} to="/broadcasts"

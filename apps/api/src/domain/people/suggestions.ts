@@ -65,7 +65,7 @@ export async function acceptSuggestion(
 
 export type Cleanup = {
   active: number;
-  /** Waiting for their own "yes". They leave the list by themselves when the time is up. */
+  /** Asked, and waiting for their own "yes" (not those whose invitation did not leave yet). They leave the list by themselves when the time is up. */
   pending: number; nextExpiry: string | null;
   /** The mailbox refused for good. They get no mail already. */
   bounced: number;
@@ -75,6 +75,6 @@ export type Cleanup = {
 export async function readCleanup(tx: Tx, tenantId: string, days: number, at: Date): Promise<Cleanup> {
   const all = await countByStatus(tx, tenantId, { status: null, q: '', conditions: [] }, at);
   const quiet = await countByStatus(tx, tenantId, { status: null, q: '', conditions: [{ kind: 'activity', op: 'silent', days }] }, at);
-  const next = await tx.query<{ at: Date | null }>(`SELECT min(pending_expires_at) AS at FROM subscribers WHERE tenant_id = $1 AND status = 'PENDING' AND NOT is_test`, [tenantId]);
-  return { active: all.ACTIVE, pending: all.PENDING, nextExpiry: next.rows[0]?.at?.toISOString() ?? null, bounced: all.BOUNCED, silent: quiet.ACTIVE, days };
+  const next = await tx.query<{ at: Date | null; n: string }>(`SELECT min(pending_expires_at) AS at, count(*)::text AS n FROM subscribers WHERE tenant_id = $1 AND status = 'PENDING' AND NOT is_test AND invite_due_at IS NULL`, [tenantId]);
+  return { active: all.ACTIVE, pending: Number(next.rows[0]?.n ?? '0'), nextExpiry: next.rows[0]?.at?.toISOString() ?? null, bounced: all.BOUNCED, silent: quiet.ACTIVE, days };
 }

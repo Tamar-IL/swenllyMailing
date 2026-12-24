@@ -30,7 +30,7 @@ import {
   purgePendingSubscribersHandler, purgeRateCountersHandler, purgeRawInboundHandler,
   purgeWebhookNoncesHandler,
 } from './jobs/handlers/purge.ts';
-import { importCommitHandler, importParseHandler, purgeImportRowsHandler } from './jobs/handlers/importJobs.ts';
+import { importCommitHandler, importParseHandler, purgeImportRowsHandler, releaseHeldImportsHandler } from './jobs/handlers/importJobs.ts';
 import { makeCommitGate } from './domain/import/service.ts';
 import type { ImportDeps } from './domain/import/service.ts';
 import { deliverFileHandler } from './jobs/handlers/deliverFile.ts';
@@ -182,6 +182,7 @@ export function createApp(options: CreateAppOptions): App {
   const handlers: JobHandlers = {
     import_parse: importParseHandler({ db, imports }),
     import_commit: importCommitHandler({ db, imports }),
+    release_held_imports: releaseHeldImportsHandler({ db, imports }),
     purge_import_rows: purgeImportRowsHandler({ db, imports, logger }),
     purge_assistant_conversations: purgeAssistantConversationsHandler({
       db, logger, clock, retentionDays: config.assistant.conversationRetentionDays,

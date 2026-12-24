@@ -21,7 +21,7 @@ import { formatIsraeliDateTime } from '../../lib/hebrew.ts';
 
 export type DashboardTemplateId = 'password_reset_code' | 'reply_to_verification_code' | 'broadcast_paused_notice'
   | 'webhook_paused_notice' | 'api_invites_notice' | 'form_paused_notice' | 'automation_notice' | 'team_invite_code' | 'team_changed_notice'
-  | 'broadcast_done_notice' | 'broadcast_failed_notice' | 'new_subscribers_notice' | 'import_done_notice' | 'trouble_notice';
+  | 'broadcast_done_notice' | 'broadcast_failed_notice' | 'new_subscribers_notice' | 'import_done_notice' | 'trouble_notice' | 'account_approved_notice';
 
 /** Templates whose job payload carries a live code (and so must scrub it). */
 export const CODE_TEMPLATE_IDS: readonly DashboardTemplateId[] = ['password_reset_code', 'reply_to_verification_code', 'team_invite_code'];
@@ -335,6 +335,20 @@ function importDoneNotice(p: DashboardTemplateParams): RenderedMail {
   };
 }
 
+/** The wait for our approval is over. What had been waiting has already gone on, or needs the owner once more. */
+function accountApprovedNotice(p: DashboardTemplateParams): RenderedMail {
+  const n = p.peopleCount ?? 0;
+  const again = p.count ?? 0;
+  const opened = p.reason === 'plan' ? 'המסלול שלכם פעיל, ואפשר להזמין ולשלוח.' : 'בדקנו את החשבון ואישרנו אותו. מעכשיו אפשר להזמין ולשלוח.';
+  return {
+    subject: again > 0 ? 'החשבון אושר, והרשימה מחכה לכם' : n > 0 ? 'החשבון אושר, וההזמנות יוצאות' : 'החשבון שלכם אושר',
+    textBody: ['שלום,', '', opened, '',
+      ...(n > 0 ? [...wrap(n === 1 ? 'הייבוא שאישרתם התחיל מעצמו: אדם אחד יקבל מייל הזמנה.' : `הייבוא שאישרתם התחיל מעצמו: ${n.toLocaleString('en-US')} אנשים יקבלו מייל הזמנה.`), 'אין צורך לעשות דבר. דיוורים יישלחו רק למי שיאשר.', ''] : []),
+      ...(again > 0 ? [...wrap('הרשימה ששמרתם השתנתה בזמן ההמתנה, ולכן לא שלחנו ממנה כלום. היכנסו למסך "נרשמים", בדקו אותה ואשרו שוב.'), ''] : []),
+      ...(n === 0 && again === 0 ? ['אפשר להיכנס ללוח הבקרה ולהמשיך.', ''] : [])].join('\n'),
+  };
+}
+
 function troubleNotice(p: DashboardTemplateParams): RenderedMail {
   const n = p.count ?? 0;
   if (p.reason === 'stopped_bounces' || p.reason === 'stopped_complaints') {
@@ -388,6 +402,7 @@ const TEMPLATES: Record<DashboardTemplateId, (p: DashboardTemplateParams) => Ren
   new_subscribers_notice: newSubscribersNotice,
   import_done_notice: importDoneNotice,
   trouble_notice: troubleNotice,
+  account_approved_notice: accountApprovedNotice,
   webhook_paused_notice: webhookPausedNotice,
   api_invites_notice: apiInvitesNotice,
   automation_notice: automationNotice,

@@ -69,7 +69,7 @@ export function SubscriberDetailScreen() {
     <>
       <ScreenHeader
         title={subscriber.email}
-        chip={<StatusChip status={subscriber.status} />}
+        chip={<StatusChip status={subscriber.status} notInvited={Boolean(subscriber.inviteDueAt)} />}
         actions={owner && subscriber.status === 'ACTIVE' ? (
           <Button variant="destructive" onClick={() => setConfirming(true)}>
             {he.subscribers.markUnsubscribedFull}

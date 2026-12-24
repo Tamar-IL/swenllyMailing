@@ -144,6 +144,12 @@ export const toSummary = (r: StatsRow): BroadcastSummary => ({
   },
 });
 
+/**
+ * The view's numbers for the rows of `b` and for those only. A plain join lets the planner aggregate every recipient the business
+ * ever had before it looks at the page (measured: 5,000 mailings read for 21 rows); LATERAL with OFFSET 0 is asked once per row.
+ */
+export const STATS_OF_B = `JOIN LATERAL (SELECT * FROM v_broadcast_stats s WHERE s.tenant_id = b.tenant_id AND s.broadcast_id = b.id OFFSET 0) v ON true`;
+
 export async function listBroadcasts(
   tx: Tx, opts: { limit?: number; cursor?: string | null } = {},
 ): Promise<{ rows: BroadcastSummary[]; nextCursor: string | null }> {
@@ -167,7 +173,7 @@ export async function listBroadcasts(
      SELECT ${SUMMARY_COLUMNS}
        FROM page p
        JOIN broadcasts b ON b.id = p.id
-       JOIN v_broadcast_stats v ON v.tenant_id = b.tenant_id AND v.broadcast_id = b.id
+       ${STATS_OF_B}
       ORDER BY p.created_at DESC, p.id DESC`,
     [opts.cursor ?? null, limit + 1]);
   const rows = r.rows.slice(0, limit).map(toSummary);

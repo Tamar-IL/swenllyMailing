@@ -355,6 +355,7 @@ describe('the composer: steps, name, and a draft deleted under it', () => {
     await waitFor(() => assert.equal(calls(log, 'POST', '/api/broadcasts').length, 1));
     assert.equal(calls(log, 'POST', '/api/broadcasts')[0]!.body!['subject'], 'נושא חדש מאוד');
     await waitFor(() => assert.equal(ui.queryByText(hc.composerGone.title) === null, true));
+    await waitFor(() => assert.equal(ui.getByTestId('where').textContent, `/broadcasts/new?draft=${id(5)}`), { timeout: 2500 });   // a reload opens the new draft, not the deleted one
     await waitFor(() => assert.deepEqual(calls(log, 'PATCH', `/api/campaigns/${id(5)}`).map((c) => c.body), [{ name: 'עלון' }]), { timeout: 2500 });
   });
 });

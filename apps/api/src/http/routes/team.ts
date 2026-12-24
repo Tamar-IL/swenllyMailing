@@ -12,8 +12,10 @@ import { switchBusiness } from '../../domain/auth/identity.ts';
 import { audit } from '../../domain/audit/log.ts';
 import { sessionKey } from '../../lib/secrets.ts';
 import {
-  acceptInvite, cancelInvite, changeRole, checkInvite, invite, isRole, joinBusiness, listBusinesses, readTeam, removeMember, resendInvite, TeamError,
+  acceptInvite, cancelInvite, changeRole, checkInvite, invite, joinBusiness, listBusinesses, readTeam, removeMember, resendInvite, TeamError,
 } from '../../domain/team/service.ts';
+import type { Access } from '../../domain/team/service.ts';
+import { isRole, readAreas } from '../../domain/team/roles.ts';
 import { csrfTokenFor, sessionCookieHeader } from '../cookies.ts';
 import { createIpGate, type IpGate } from '../ipGate.ts';
 import { idParam, isUuid, requireOwner } from './ft2Shared.ts';
@@ -42,6 +44,15 @@ async function team<T>(fn: () => Promise<T>): Promise<T> {
 }
 const actor = (ctx: Ctx) => ({ tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id });
 const teamOf = (ctx: Ctx) => ctx.tenant((tx) => readTeam(tx, { ...actor(ctx), at: ctx.now }));
+
+/** The role an owner chose, and the areas of an editor they want to limit. Anything this release does not know is refused, not trimmed. */
+function accessOf(ctx: Ctx): Access {
+  const role = ctx.body['role'];
+  if (!isRole(role)) throw badRequest('role must be owner, member, viewer or bookkeeper');
+  const areas = readAreas(role, ctx.body['areas']);
+  if (areas === undefined) throw new HttpError(400, 'areas_invalid', 'areas is a list of what an editor may work on, with at least one');
+  return { role, areas };
+}
 
 function codeAttempt(ctx: PublicCtx): { email: string; code: string } {
   const email = text(ctx.body['email']); const code = text(ctx.body['code']);
@@ -118,10 +129,10 @@ export const TEAM_ROUTES: readonly AnyRoute[] = [
     method: 'POST', url: '/api/team/invites', auth: 'session', capability: 'owner_commit',
     handler: async (ctx) => {
       requireOwner(ctx);
-      const email = text(ctx.body['email']); const role = ctx.body['role'];
+      const email = text(ctx.body['email']);
       if (!EMAIL.test(email) || email.length > 254) throw new HttpError(400, 'invalid_address', 'that is not an email address');
-      if (!isRole(role)) throw badRequest('role must be owner or member');
-      await team(() => invite(ctx.deps.db, ctx.deps.queue, ctx.deps.clock, actor(ctx), { email, role }));
+      const access = accessOf(ctx);
+      await team(() => invite(ctx.deps.db, ctx.deps.queue, ctx.deps.clock, actor(ctx), { email, ...access }));
       return teamOf(ctx);
     },
   },
@@ -146,13 +157,13 @@ export const TEAM_ROUTES: readonly AnyRoute[] = [
     ownIdProbe: { body: { role: 'member' }, expectStatus: 200 },
     handler: async (ctx) => {
       requireOwner(ctx);
-      const id = idParam(ctx, 'team member'); const role = ctx.body['role'];
+      const id = idParam(ctx, 'team member');
       const members = (await teamOf(ctx)).members;
       if (!members.some((m) => m.userId === id)) throw notFound('team member');
-      if (!isRole(role)) throw badRequest('role must be owner or member');
-      await team(() => changeRole(ctx.deps.db, ctx.deps.queue, ctx.deps.clock, actor(ctx), id, role));
-      // An owner who has just made themselves an editor may no longer read the team.
-      return id === ctx.principal.user.id && role === 'member' ? { members: [], invites: [] } : teamOf(ctx);
+      const access = accessOf(ctx);
+      await team(() => changeRole(ctx.deps.db, ctx.deps.queue, ctx.deps.clock, actor(ctx), id, access));
+      // An owner who has just given themselves a smaller role may no longer read the team.
+      return id === ctx.principal.user.id && access.role !== 'owner' ? { members: [], invites: [] } : teamOf(ctx);
     },
   },
   {

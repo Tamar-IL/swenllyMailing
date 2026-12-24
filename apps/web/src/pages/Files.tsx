@@ -38,6 +38,7 @@ const { fileWaiting } = accountWords_;
 import { formatBytes, formatDateTime, plural } from '../lib/format.ts';
 import { api, uploadFile, type FilesListResponse, type FileSummary, type UploadResult } from '../lib/api.ts';
 import { useQuery } from '../lib/hooks.tsx';
+import { useAccess } from '../lib/access.ts';
 
 type UploadState =
   | { phase: 'idle' }
@@ -51,6 +52,7 @@ export function FilesScreen() {
   const [hidden, setHidden] = useState(false);
   useEffect(() => { const t = setTimeout(() => setQ(typed.trim()), 250); return () => clearTimeout(t); }, [typed]);
   const query = new URLSearchParams({ ...(q ? { q } : {}), ...(hidden ? { hidden: '1' } : {}) }).toString();
+  const may = useAccess();
   const list = useQuery<FilesListResponse>(`/api/files${query ? `?${query}` : ''}`);
   const [extra, setExtra] = useState<FileSummary[]>([]);
   const [moreBusy, setMoreBusy] = useState(false);
@@ -144,7 +146,7 @@ export function FilesScreen() {
     <>
       <ScreenHeader
         title={he.files.title}
-        actions={<Link to="/file-log" className="btn btn--secondary btn--sm">{he.files.globalLogTitle}</Link>}
+        actions={may.fileLog ? <Link to="/file-log" className="btn btn--secondary btn--sm">{he.files.globalLogTitle}</Link> : undefined}
       />
 
       <FilesSubnav />

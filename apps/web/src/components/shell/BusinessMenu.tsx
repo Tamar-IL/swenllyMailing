@@ -7,6 +7,7 @@ import { main as he } from '../../i18n/index.ts';
 import { api, type Business } from '../../lib/api.ts';
 import { openBusiness } from '../../lib/business.ts';
 import { useMe, useQuery } from '../../lib/hooks.tsx';
+import { roleName } from '../refused.tsx';
 import { JoinDialog } from './JoinDialog.tsx';
 import { Popover } from './Popover.tsx';
 
@@ -31,12 +32,12 @@ function Businesses({ onJoin }: { onJoin: () => void }) {
             {b.active ? (
               <span className="business-list__row is-open" aria-current="true">
                 <span className="business-list__name"><bdi dir="auto">{b.name}</bdi></span>
-                <span className="business-list__role">{ac.role[b.role]} · {ac.header.openNow}</span><IconCheck size={18} />
+                <span className="business-list__role">{roleName(b.role)} · {ac.header.openNow}</span><IconCheck size={18} />
               </span>
             ) : (
               <button type="button" className="business-list__row" aria-label={ac.header.openBusiness(b.name)} disabled={busy !== null} onClick={() => void go(b)}>
                 <span className="business-list__name"><bdi dir="auto">{b.name}</bdi></span>
-                <span className="business-list__role">{ac.role[b.role]}</span>
+                <span className="business-list__role">{roleName(b.role)}</span>
               </button>
             )}
           </li>

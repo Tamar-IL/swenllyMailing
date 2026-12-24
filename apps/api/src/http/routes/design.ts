@@ -8,8 +8,10 @@
  */
 import type { Ctx, DashboardRoute } from '../kernel.ts';
 import { badRequest, notFound } from '../kernel.ts';
+import { worksOn } from '../editorAccess.ts';
 import type { Tx } from '../../db/pool.ts';
 import { findBroadcast, footerFor } from '../../domain/broadcast/compose.ts';
+import { countHandedOver } from '../../domain/broadcast/received.ts';
 import { designFromText } from '../../domain/design/fromText.ts';
 import { GALLERY, gallerySummary, galleryItem } from '../../domain/design/gallery.ts';
 import { fileBlocksOf, parseDesign, picturesOf, type EmailDesign } from '../../domain/design/model.ts';
@@ -106,6 +108,7 @@ export const DESIGN_ROUTES: readonly DashboardRoute[] = [
     handler: async (ctx) => sendPreview(ctx, await ctx.tenant(async (tx) => {
       const b = await findBroadcast(tx, ctx.principal.tenantId, idParam(ctx, 'broadcast'));
       if (!b || b.design === null) throw notFound('design');
+      if (b.status === 'draft' && !worksOn(ctx.principal, b.automationId) && await countHandedOver(tx, b.tenantId, b.id) === 0) throw notFound('design');
       return render(ctx, tx, b.design, b.subject, undefined, b.status === 'draft' ? null : b.approvedIdentity);
     })),
   },

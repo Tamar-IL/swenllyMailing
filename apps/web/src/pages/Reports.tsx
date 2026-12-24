@@ -13,6 +13,7 @@ import { InfoStrip, ScreenHeader } from '../components/status.tsx';
 import { BroadcastsSubnav } from '../components/subnav.tsx';
 import { GrowthChart } from '../components/reports/GrowthChart.tsx';
 import { formatDate, formatNumber } from '../lib/format.ts';
+import { useAccess } from '../lib/access.ts';
 import { useIsOwner, useQuery } from '../lib/hooks.tsx';
 import {
   bucketLabel, compare, compareCount, dayLabel, RANGES, rangeQuery, readRange, reportError, share, signed,
@@ -228,12 +229,13 @@ function Mailings({ data, query }: { data: Report; query: string }) {
 }
 
 function Groups({ data, query }: { data: Report; query: string }) {
+  const { people } = useAccess();
   const { rows, total } = data.groups;
   if (rows.length === 0) return <Block id="groups-h" title={t.groups.title}><p className="muted">{t.groups.none}</p></Block>;
   return (
     <Block id="groups-h" title={t.groups.title} note={t.groups.note} action={<Download part="groups" query={query} what={t.groups.title} />}>
       <DataTable<GroupRow> caption={t.groups.title} rows={rows} rowKey={(g) => g.id} columns={[
-        { key: 'name', header: t.groups.col.name, primary: true, stackedAs: 'headline', cell: (g) => <><Link to={`/subscribers/groups/${g.id}`} className="cell-link"><UserText value={g.name} /></Link>{g.archived ? <span className="muted"> {t.groups.archived}</span> : null}</> },
+        { key: 'name', header: t.groups.col.name, primary: true, stackedAs: 'headline', cell: (g) => <>{people ? <Link to={`/subscribers/groups/${g.id}`} className="cell-link"><UserText value={g.name} /></Link> : <UserText value={g.name} />}{g.archived ? <span className="muted"> {t.groups.archived}</span> : null}</> },
         { key: 'active', header: t.groups.col.active, cell: (g) => <N n={g.active} /> },
         { key: 'joined', header: t.growth.joined, cell: (g) => <N n={g.joined} /> },
         { key: 'left', header: t.growth.left, cell: (g) => <N n={g.left} /> },

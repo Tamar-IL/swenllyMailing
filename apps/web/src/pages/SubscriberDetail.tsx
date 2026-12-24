@@ -120,7 +120,7 @@ export function SubscriberDetailScreen() {
       </Section> : null}
 
       {/* Region 3 — the timeline, in the SAME sentence forms as the Home feed. */}
-      <PreferenceHistory subscriberId={id!} />
+      {owner ? <PreferenceHistory subscriberId={id!} /> : null}
 
       <Section title={he.subscriberDetail.historyTitle}>
         {timeline.length > 0

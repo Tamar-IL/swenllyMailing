@@ -143,9 +143,18 @@ button.business-list__row:hover{ background:var(--bg-sunken); }
 .people__expired{ color:var(--c-danger); font-size:var(--fs-200); }
 .people__actions{ display:flex; gap:var(--sp-2); }
 .role-notes{ margin:var(--sp-2) 0 0; display:flex; flex-direction:column; gap:var(--sp-2); font-size:var(--fs-200); color:var(--text-secondary); }
-.role-notes > div{ display:grid; grid-template-columns:5ch 1fr; gap:var(--sp-3); }
+.role-notes > div{ display:grid; grid-template-columns:12ch 1fr; gap:var(--sp-3); }
 .role-notes dt{ font-weight:var(--fw-semibold); }
 .role-notes dd{ margin:0; }
+.role-areas{ border:none; margin:0; padding-block:var(--sp-3) var(--sp-2); padding-inline:var(--sp-10) var(--sp-4); display:flex; flex-direction:column; min-inline-size:0; }
+.role-areas__one{ display:flex; align-items:center; gap:var(--sp-3); min-block-size:44px; cursor:pointer; }
+.role-areas__one input{ inline-size:18px; block-size:18px; accent-color:var(--c-accent); flex:none; }
+.role-table summary{ cursor:pointer; min-block-size:44px; display:flex; align-items:center; font-weight:var(--fw-semibold); color:var(--c-accent-text); }
+.role-table table{ inline-size:100%; border-collapse:collapse; font-size:var(--fs-200); }
+.role-table th, .role-table td{ padding:var(--sp-2); text-align:center; border-block-end:1px solid var(--border-subtle); }
+.role-table th[scope=row]{ text-align:start; font-weight:var(--fw-regular); inline-size:40%; }
+/* Four English role names do not fit side by side on a phone. */
+@media (max-width:480px){ html[lang=en] .role-table th[scope=col]{ writing-mode:vertical-rl; text-align:end; padding-inline:var(--sp-2); } }
 
 .plan-card{ display:flex; flex-direction:column; gap:var(--sp-2); border:none; padding:0; }
 .plan-card p{ margin:0; }

@@ -19,6 +19,7 @@
 import type { Tx } from '../../db/pool.ts';
 import type { Queue } from '../../jobs/queue.ts';
 import { audit, auditRefusalThrottled } from '../audit/log.ts';
+import { WRITES_CAMPAIGNS_SQL } from '../team/roles.ts';
 import { dayStart, evaluateLimit, hourStart, type TestSendLimit } from './testsendPure.ts';
 
 export type TestSourceKind = 'draft' | 'template' | 'neutral';
@@ -91,7 +92,7 @@ export async function resolveTestRecipient(
     if (userId === null) return null;
     const r = await tx.query<{ email: string }>(
       `SELECT u.email::text AS email FROM users u JOIN tenant_members m ON m.user_id = u.id
-        WHERE u.id = $1 AND m.tenant_id = $2`, [userId, tenantId]);
+        WHERE u.id = $1 AND m.tenant_id = $2 AND ${WRITES_CAMPAIGNS_SQL}`, [userId, tenantId]);
     return r.rows[0]?.email ?? null;
   }
   const r = await tx.query<{ email: string }>(

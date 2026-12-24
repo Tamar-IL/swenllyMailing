@@ -347,24 +347,32 @@ the owner's real records (saved lists, groups, templates, confirmed test sends);
 
 Source: `apps/api/src/http/routes/{team,account}.ts`, `domain/team/service.ts`.
 
-**Who may call what.** The kernel refuses an editor (`tenant_role` `member`) with `403 owner_only` on **every** session route, reads
-included, unless `apps/api/src/http/editorAccess.ts` names it. A new route is therefore the owner's until it is added there with a reason.
+**Who may call what.** The kernel refuses everybody but an owner on **every** session route, reads included, unless
+`apps/api/src/http/editorAccess.ts` names the route for that person. A new route is therefore the owner's until it is added there with a
+reason, and a role value the code does not know gets nothing.
+
+- `member` (editor): the editor's list. `403 owner_only` for anything else.
+- `member` with `areas` (any of `campaigns`, `automations`, `subscribers`, `files`, `reports`): the same list, cut to those areas.
+- `viewer`: home figures, reports and sent campaign reports, with `peopleHidden: true` and nobody named. A draft is `404`.
+- `bookkeeper`: plan and usage.
+
+The last three get `403 role_refused`. Everybody has their own login details. Only an owner sends, whatever the list says.
 
 **Which business.** The open business is on the session (`sessions.active_tenant_id`) and membership is checked on every request. A page
 sends `x-swenlly-business: <id it shows>`; if the session has moved, the answer is `409 business_changed` and nothing runs.
 
 | Method | Path | Request | Response | Notes |
 |---|---|---|---|---|
-| `POST` | `/api/auth/invite/check` | `{ email, code }` | `{ businessName, role, hasAccount }` | Public, rate limited. One answer, `400 invalid_code`, for every way a code can be wrong. |
+| `POST` | `/api/auth/invite/check` | `{ email, code }` | `{ businessName, role, areas?, hasAccount }` | Public, rate limited. One answer, `400 invalid_code`, for every way a code can be wrong. |
 | `POST` | `/api/auth/invite/accept` | `{ email, code, password, displayName }` | `{ ok, csrfToken }` and the cookie | Public. An existing account joins with its own password. |
 | `GET` | `/api/businesses` | none | `{ businesses: { id, name, role, active }[] }` | The caller's own memberships. |
 | `POST` | `/api/businesses/switch` | `{ businessId }` | `{ ok }` | `404` for a business they do not belong to. |
 | `POST` | `/api/businesses/join` | `{ code }` | `{ ok, businessId }` | For a code sent to the caller's own address. |
 | `GET` | `/api/team` | none | `{ members, invites }` | Owner. |
-| `POST` | `/api/team/invites` | `{ email, role }` | `{ members, invites }` | Owner. Single use, 7 days, stored as a hash. 25 people, 20 mails a day. |
+| `POST` | `/api/team/invites` | `{ email, role, areas? }` | `{ members, invites }` | Owner. Single use, 7 days, stored as a hash. 25 people, 20 mails a day. `areas` only with `member`, never empty: `400 areas_invalid`. |
 | `POST` | `/api/team/invites/:id/resend` | none | as above | A new code; the old one stops working. One a minute, five in all. |
 | `DELETE` | `/api/team/invites/:id` | none | as above | |
-| `PATCH` / `DELETE` | `/api/team/members/:id` | `{ role }` / none | as above, and for a removal `sessionsEnded`, `stillReplyAddress` | `409 last_owner` when nobody would be left. |
+| `PATCH` / `DELETE` | `/api/team/members/:id` | `{ role, areas? }` / none | as above, and for a removal `sessionsEnded`, `stillReplyAddress` | `409 last_owner` when nobody would be left. Sending no `areas` lifts the limit. Felt on the next request. |
 | `GET` | `/api/settings/footer` | query: `displayName`, `senderIdentityLine`, `unsubscribeIntro` | `{ footer }` | Owner. Written by the function that writes the real footer; saves nothing. |
 | `GET` | `/api/notices` | none | `{ items, unread }` | The home alerts, with `latestAt` and `unread`. |
 | `POST` | `/api/notices/seen` | `{ shown: { [kind]: latestAt } }` | `{ items, unread }` | What was on screen, so what arrived meanwhile stays unread. |

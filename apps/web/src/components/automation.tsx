@@ -12,6 +12,7 @@ import { formatWall, wallToIso, wallClock } from '../lib/design.ts';
 import { codeOf, fallbackMessage } from '../lib/ft2.ts';
 import { formatDateTime, plural } from '../lib/format.ts';
 import { useQuery } from '../lib/hooks.tsx';
+import { useAccess } from '../lib/access.ts';
 import type { AutomationView, DateFieldOption, FilesListResponse, GroupView, TriggerKind } from '../lib/api.ts';
 
 /** A stable identity for a callback. `Modal` re-runs its focus effect when `onClose` changes, which would
@@ -110,6 +111,7 @@ export function TriggerPicker({ value, onChange, only, dateFields }: {
     { key: 'fixed_date', label: hf.trigger.fixed_date }, ...(dateFields.length > 0 ? [{ key: 'yearly_date' as const, label: hf.trigger.yearly_date }] : []),
   ];
   const name = useId();
+  const may = useAccess();
   const groups = useQuery<{ groups: GroupView[] }>(value.kind === 'joined_group' ? '/api/groups' : null);
   const files = useQuery<FilesListResponse>(value.kind === 'file_requested' ? '/api/files' : null);
   const groupList = usableGroups(groups.data?.groups ?? []);
@@ -126,21 +128,21 @@ export function TriggerPicker({ value, onChange, only, dateFields }: {
               <span>{label}</span>
             </label>
           ))}
-          {dateFields.length === 0 ? <p className="footnote">{hf.trigger.noFields} <Link to="/subscribers/fields">{hf.trigger.goFields}</Link></p> : null}
+          {dateFields.length === 0 ? <p className="footnote">{hf.trigger.noFields} {may.people ? <Link to="/subscribers/fields">{hf.trigger.goFields}</Link> : null}</p> : null}
         </fieldset>
       )}
       {value.kind === 'joined_group' ? (
         <>
           <SelectField label={hg.auto.groupLabel} value={value.groupId} onChange={(v) => onChange({ ...value, groupId: v })}
             options={groupList.map((g) => ({ value: g.id, label: g.name }))} />
-          {groups.data && groupList.length === 0 ? <p className="footnote">{hg.auto.noGroups} <Link to="/subscribers/groups">{hg.auto.goGroups}</Link></p> : null}
+          {groups.data && groupList.length === 0 ? <p className="footnote">{hg.auto.noGroups} {may.people ? <Link to="/subscribers/groups">{hg.auto.goGroups}</Link> : null}</p> : null}
         </>
       ) : null}
       {value.kind === 'file_requested' ? (
         <>
           <SelectField label={hg.auto.fileLabel} value={value.fileId} onChange={(v) => onChange({ ...value, fileId: v })}
             options={fileList.map((f) => ({ value: f.id, label: f.name }))} />
-          {files.data && fileList.length === 0 ? <p className="footnote">{hg.auto.noFiles} <Link to="/files">{hg.auto.goFiles}</Link></p> : null}
+          {files.data && fileList.length === 0 ? <p className="footnote">{hg.auto.noFiles} {may.files ? <Link to="/files">{hg.auto.goFiles}</Link> : null}</p> : null}
         </>
       ) : null}
       {value.kind === 'fixed_date' ? (

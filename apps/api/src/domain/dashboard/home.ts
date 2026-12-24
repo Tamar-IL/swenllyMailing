@@ -256,10 +256,26 @@ export async function readActionStrip(tx: Tx, now: Date): Promise<ActionStripCar
 
 const at = (d: Date | null | undefined, now: Date): string => (d ?? now).toISOString();
 
-/** An editor is not shown an alert they cannot act on: three lead to the owner's inbox screen, and files wait for an owner (`http/editorAccess.ts`). */
-const OWNER_CARDS: ReadonlySet<ActionStripCard['kind']> = new Set(['quarantine', 'approvals', 'rate_limited', 'files_waiting', 'drafts_ready']);
-export const forRole = (cards: ActionStripCard[], role: 'owner' | 'member'): ActionStripCard[] =>
-  (role === 'owner' ? cards.filter((c) => c.kind !== 'drafts_returned') : cards.filter((c) => !OWNER_CARDS.has(c.kind)));
+/**
+ * What a person must be able to reach for an alert to be theirs: the route behind the screen it leads to, or the act it asks
+ * for. An alert nobody wrote a line for here does not compile, and one whose route is refused is not shown (`http/editorAccess.ts`).
+ */
+const CARD_NEEDS: Record<ActionStripCard['kind'], readonly [method: string, url: string]> = {
+  sending_stopped: ['GET', '/api/subscribers'],
+  broadcast_paused: ['GET', '/api/broadcasts/:id'],
+  broadcast_failed: ['GET', '/api/broadcasts/:id'],
+  bounces: ['GET', '/api/subscribers'],
+  quarantine: ['GET', '/api/inbound'],
+  approvals: ['GET', '/api/inbound'],
+  rate_limited: ['GET', '/api/inbound'],
+  files_waiting: ['POST', '/api/files/:id/approve'],
+  drafts_ready: ['POST', '/api/broadcasts/:id/return'],
+  drafts_returned: ['PATCH', '/api/broadcasts/:id'],
+};
+export type Looker = { owner: boolean; may: (method: string, url: string) => boolean };
+/** A draft that came back is news for whoever prepared it, not for the owner who gave it back. */
+export const forRole = (cards: ActionStripCard[], who: Looker): ActionStripCard[] =>
+  cards.filter((c) => who.may(...CARD_NEEDS[c.kind]) && !(who.owner && c.kind === 'drafts_returned'));
 
 /**
  * §2.1A — the three-step first-run checklist. Step 2 is L2, the single highest-leverage

@@ -394,7 +394,7 @@ REVOKE INSERT, UPDATE, DELETE                ON tenant_members  FROM swenlly_app
 GRANT SELECT                                 ON tenant_members       TO swenlly_app;
 -- Everything an owner may see about an invitation. Never `code_hash`.
 REVOKE ALL                                   ON team_invites    FROM swenlly_app;
-GRANT SELECT (id, tenant_id, email, role, invited_by, created_at, last_sent_at, send_count, expires_at, accepted_at, cancelled_at)
+GRANT SELECT (id, tenant_id, email, role, areas, invited_by, created_at, last_sent_at, send_count, expires_at, accepted_at, cancelled_at)
                                              ON team_invites         TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE                 ON unsubscribe_reasons  TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE                 ON notice_seen          TO swenlly_app;
@@ -540,7 +540,7 @@ GRANT SELECT, INSERT, UPDATE                 ON storage_accounts     TO swenlly_
 -- policy (USING/WITH CHECK true, DUAL-class) has no such requirement — it is the platform role,
 -- exactly like tenant creation itself two lines above.
 GRANT SELECT, INSERT, DELETE                 ON tenant_members       TO swenlly_system;
-GRANT UPDATE (role)                          ON tenant_members       TO swenlly_system;   -- 0380, domain/team/service.ts
+GRANT UPDATE (role, areas)                   ON tenant_members       TO swenlly_system;   -- 0380, 0471, domain/team/service.ts
 GRANT SELECT, INSERT, UPDATE                 ON team_invites         TO swenlly_system;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON inbound_messages     TO swenlly_system;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON inbound_quarantine   TO swenlly_system;

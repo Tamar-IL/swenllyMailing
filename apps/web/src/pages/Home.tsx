@@ -31,7 +31,8 @@ import { main as he } from '../i18n/index.ts';
 import { firstHour } from '../i18n/index.ts';
 import { daysUntil, formatDateTime, formatNumber, formatTime } from '../lib/format.ts';
 import { api } from '../lib/api.ts';
-import { useIsOwner, useMe, useNow, useQuery } from '../lib/hooks.tsx';
+import { useAccess } from '../lib/access.ts';
+import { useMe, useNow, useQuery } from '../lib/hooks.tsx';
 import type { DriveConnection, FeedPage, HomeData, SelfTestState } from '../lib/api.ts';
 
 type Category = 'all' | 'subscribe' | 'broadcast' | 'file' | 'blocked';
@@ -42,10 +43,9 @@ export function HomeScreen() {
   const [category, setCategory] = useState<Category>('all');
 
   const setup = useSetup();
-  const owner = useIsOwner();   // setting up, the self-test and Drive are the owner's
+  const may = useAccess(), owner = may.owner;   // setting up, the self-test and Drive are the owner's
   const home = useQuery<HomeData>('/api/home');
-  const feed = useQuery<FeedPage>(
-    category === 'all' ? '/api/activity' : `/api/activity?category=${category}`);
+  const feed = useQuery<FeedPage>(!may.people ? null : category === 'all' ? '/api/activity' : `/api/activity?category=${category}`);
   // Drive connection tier — CONTRACT GAP (see components/drive.tsx's own header): `/api/home`
   // does not carry a drive field, so this fetches the already-contracted status route directly
   // rather than inventing an additive `HomeData` field the architecture doc never named. A 404
@@ -73,7 +73,7 @@ export function HomeScreen() {
 
   return (
     <>
-      <ScreenHeader title={he.home.title} chip={<ConsentModeChip mode={home.data.consentMode} />} />
+      <ScreenHeader title={he.home.title} chip={owner ? <ConsentModeChip mode={home.data.consentMode} /> : undefined} />
 
       {/* Region 1 — removed permanently once complete, rather than lingering as a banner. */}
       {/* Region 1 (FT-2 Phase 3): the four setup steps while setup is incomplete. When setup is
@@ -101,26 +101,27 @@ export function HomeScreen() {
       {/* Region 3 — four tiles. Each has a meaning line; `StatTile` throws without one. */}
       <div className="tiles">
         <StatTile
-          value={counters.active} to="/subscribers?status=ACTIVE"
+          value={counters.active} to={may.people ? '/subscribers?status=ACTIVE' : null}
           label={he.home.tiles.active.label} meaning={he.home.tiles.active.meaning}
         />
         <StatTile
-          value={counters.pending} to="/subscribers?status=PENDING"
+          value={counters.pending} to={may.people ? '/subscribers?status=PENDING' : null}
           label={he.home.tiles.pending.label} meaning={counters.notInvited ? `${he.home.tiles.pending.meaning} ${firstHour.pace.tile(counters.notInvited)}` : he.home.tiles.pending.meaning}
         />
         <StatTile
-          value={counters.broadcastsSent30d} to="/broadcasts"
+          value={counters.broadcastsSent30d} to={may.campaigns ? '/broadcasts' : may.reports ? '/reports' : null}
           label={he.home.tiles.broadcasts.label} meaning={he.home.tiles.broadcasts.meaning}
         />
         <StatTile
-          value={counters.filesSent30d} to="/file-log"
+          value={counters.filesSent30d} to={may.fileLog ? '/file-log' : may.files ? '/files' : null}
           label={he.home.tiles.files.label} meaning={he.home.tiles.files.meaning}
         />
       </div>
 
-      <div className="home-columns">
+      {/* The feed names people, and the rail is for whoever helps them join. Without either, the figures are the screen. */}
+      {!may.people && !may.address ? null : <div className={may.people ? 'home-columns' : undefined}>
         {/* Region 4 — the feed, or the explicit-quiet card. Never blank space (L8). */}
-        <Section title={he.home.feedTitle}>
+        {!may.people ? null : <Section title={he.home.feedTitle}>
           <FilterChips
             ariaLabel={he.home.feedTitle}
             active={category}
@@ -139,7 +140,7 @@ export function HomeScreen() {
           ) : null}
           {feed.data && hasEvents ? <FeedList events={feed.data.events} now={now} /> : null}
           {feed.data && !hasEvents ? <QuietCard home={home.data} quietDays={quietDays} /> : null}
-        </Section>
+        </Section>}
 
         {/* Region 5 — the side rail. */}
         <aside className="home-rail">
@@ -177,7 +178,7 @@ export function HomeScreen() {
 
           {owner ? <SelfTestPanel /> : null}
         </aside>
-      </div>
+      </div>}
     </>
   );
 }

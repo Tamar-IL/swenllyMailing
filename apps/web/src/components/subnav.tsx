@@ -8,11 +8,13 @@ import { pictures as hpic } from '../i18n/index.ts';
 import { growth as hg } from '../i18n/index.ts';
 import { people as hp } from '../i18n/index.ts';
 import { forms as hf } from '../i18n/index.ts';
+import { useAccess } from '../lib/access.ts';
 import { useIsOwner } from '../lib/hooks.tsx';
 
 export type SubnavItem = { to: string; label: string; end?: boolean };
 
 export function Subnav({ items }: { items: SubnavItem[] }) {
+  if (items.length < 2) return null;   // one screen has nowhere to go to
   return (
     <nav className="subnav" aria-label={he.subnav.label}>
       {items.map((item) => (
@@ -40,15 +42,17 @@ export const SubscribersSubnav = () => {
   ]} />;
 };
 
-export const FilesSubnav = () => (
-  <Subnav items={[{ to: '/files', label: hpic.nav.files }, { to: '/pictures', label: hpic.nav.pictures }]} />
-);
+export const FilesSubnav = () => {
+  const may = useAccess();
+  return <Subnav items={[...(may.files ? [{ to: '/files', label: hpic.nav.files }] : []), { to: '/pictures', label: hpic.nav.pictures }]} />;
+};
 
-export const BroadcastsSubnav = () => (
-  <Subnav items={[
-    { to: '/broadcasts', label: he.subnav.broadcasts },
-    { to: '/automations', label: hg.nav.automations, end: false },
-    { to: '/broadcasts/templates', label: he.subnav.templates, end: false },
-    { to: '/reports', label: hg.nav.reports },
-  ]} />
-);
+export const BroadcastsSubnav = () => {
+  const may = useAccess();
+  return <Subnav items={[
+    ...(may.campaigns ? [{ to: '/broadcasts', label: he.subnav.broadcasts }] : []),
+    ...(may.automations ? [{ to: '/automations', label: hg.nav.automations, end: false }] : []),
+    ...(may.campaigns ? [{ to: '/broadcasts/templates', label: he.subnav.templates, end: false }] : []),
+    ...(may.reports ? [{ to: '/reports', label: hg.nav.reports }] : []),
+  ]} />;
+};

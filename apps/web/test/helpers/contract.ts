@@ -194,8 +194,8 @@ const settingsView = obj({
   consentModeEditable: bool, unsubscribeCore: str, addresses: arr(obj({ kind: oneOf(['subscribe', 'bare']), address: str }, ['kind', 'address'])),
   pendingReplyTo: nullable(obj({ proposed: str, expiresAt: str }, ['proposed', 'expiresAt'])),
 }, ['tenant', 'settings', 'consentModeEditable', 'unsubscribeCore', 'addresses', 'pendingReplyTo']);
-const member = obj({ userId: str, email: str, displayName: str, role: oneOf(['owner', 'member']), joinedAt: str, you: bool }, ['userId', 'email', 'displayName', 'role', 'joinedAt', 'you']);
-const invite = obj({ id: str, email: str, role: oneOf(['owner', 'member']), invitedBy: nullable(str), lastSentAt: str, expiresAt: str, expired: bool }, ['id', 'email', 'role', 'invitedBy', 'lastSentAt', 'expiresAt', 'expired']);
+const member = obj({ userId: str, email: str, displayName: str, role: oneOf(['owner', 'member', 'viewer', 'bookkeeper']), areas: nullable(arr(oneOf(['campaigns', 'automations', 'subscribers', 'files', 'reports']))), joinedAt: str, you: bool }, ['userId', 'email', 'displayName', 'role', 'areas', 'joinedAt', 'you']);
+const invite = obj({ id: str, email: str, role: oneOf(['owner', 'member', 'viewer', 'bookkeeper']), areas: nullable(arr(oneOf(['campaigns', 'automations', 'subscribers', 'files', 'reports']))), invitedBy: nullable(str), lastSentAt: str, expiresAt: str, expired: bool }, ['id', 'email', 'role', 'areas', 'invitedBy', 'lastSentAt', 'expiresAt', 'expired']);
 
 type Rule = { test: RegExp; method: string; check: Check };
 const RULES: Rule[] = [

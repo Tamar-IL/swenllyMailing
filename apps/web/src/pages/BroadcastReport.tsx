@@ -40,7 +40,8 @@ import { main as he } from '../i18n/index.ts';
 import { preferences as hp } from '../i18n/index.ts';
 import { formatDateTime, formatNumber, isLeaving, secondsUntil } from '../lib/format.ts';
 import { api, type BroadcastReport, type CancelOutcome } from '../lib/api.ts';
-import { OwnerOnly, useIsOwner, useNow, useQuery, useToast } from '../lib/hooks.tsx';
+import { useAccess } from '../lib/access.ts';
+import { OwnerOnly, useNow, useQuery, useToast } from '../lib/hooks.tsx';
 
 type Failure = BroadcastReport['failures'][number];
 
@@ -53,7 +54,7 @@ export function BroadcastReportScreen() {
   const { id } = useParams<{ id: string }>();
   const location = useLocation();
   const toast = useToast();
-  const owner = useIsOwner();
+  const may = useAccess(), owner = may.owner;
   const copies = useCopies();
   // Present only when this screen was reached by the composer's own navigation right after
   // scheduling (`ComposerScreen`'s `doSchedule`) — see the file header.
@@ -155,7 +156,7 @@ export function BroadcastReportScreen() {
         )}
         actions={(
           <>
-            <Button variant="secondary" loading={copies.busy === `duplicate:${data.id}`} onClick={() => copies.duplicate(data.id)}>{hg.copies.duplicate}</Button>
+            {may.campaigns ? <Button variant="secondary" loading={copies.busy === `duplicate:${data.id}`} onClick={() => copies.duplicate(data.id)}>{hg.copies.duplicate}</Button> : null}
             {owner && !step && canResend(data.status) ? <Button variant="secondary" onClick={() => copies.askResend(data.id)}>{hg.copies.resend}</Button> : null}
           </>
         )}
@@ -164,7 +165,7 @@ export function BroadcastReportScreen() {
 
       {step ? (
         <InfoStrip>
-          <p>{hg.copies.stepNote} <Link to={`/automations/${data.automationId}`}>{hg.copies.stepLink}</Link></p>
+          <p>{hg.copies.stepNote} {may.automations ? <Link to={`/automations/${data.automationId}`}>{hg.copies.stepLink}</Link> : null}</p>
         </InfoStrip>
       ) : null}
       {data.heldUntil ? <InfoStrip><p>{he.interpolate(hg.copies.held, { when: formatDateTime(data.heldUntil) }).join('')}</p></InfoStrip> : null}
@@ -268,7 +269,7 @@ export function BroadcastReportScreen() {
 
       {/* 4. Who did not get it, and why — with AC-B5's suppression explained. */}
       <Section title={he.broadcasts.whoDidntGet}>
-        {data.failures.length === 0 ? (
+        {data.peopleHidden ? <p className="muted">{hc.report.peopleHidden}</p> : data.failures.length === 0 ? (
           <EmptyState title={o.queued === 0 && o.delivered >= data.paced.total && data.paced.total > 0 ? he.empty.broadcastFailures.title : hs.noFailuresSoFar} positive />
         ) : (
           <>
@@ -308,7 +309,9 @@ export function BroadcastReportScreen() {
 
       {/* 6. Removals that followed this send. */}
       <Section title={he.broadcasts.unsubscribesHere}>
-        {data.unsubscribes.length === 0 ? (
+        {data.peopleHidden ? (
+          <p>{hc.report.leftCount(data.unsubscribesTotal)}</p>
+        ) : data.unsubscribes.length === 0 ? (
           <p className="muted">—</p>
         ) : (
           <ul className="plain-list">
@@ -320,12 +323,14 @@ export function BroadcastReportScreen() {
             ))}
           </ul>
         )}
-        {data.unsubscribesTotal > data.unsubscribes.length ? <p className="footnote">{hc.report.firstOf(data.unsubscribes.length, data.unsubscribesTotal)}</p> : null}
+        {!data.peopleHidden && data.unsubscribesTotal > data.unsubscribes.length ? <p className="footnote">{hc.report.firstOf(data.unsubscribes.length, data.unsubscribesTotal)}</p> : null}
         <p className="footnote">{hc.report.leftNote}</p>
       </Section>
 
       <p className="detail-back">
-        <Link to="/broadcasts" className="btn btn--text btn--sm">{he.broadcasts.title}</Link>
+        {may.campaigns ? <Link to="/broadcasts" className="btn btn--text btn--sm">{he.broadcasts.title}</Link>
+          : may.reports ? <Link to="/reports" className="btn btn--text btn--sm">{hg.nav.reports}</Link>
+          : <Link to="/automations" className="btn btn--text btn--sm">{hg.nav.automations}</Link>}
       </p>
     </>
   );

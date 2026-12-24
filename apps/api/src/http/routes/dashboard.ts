@@ -27,6 +27,7 @@ import { estimateSend, sendingCapacity } from '../../domain/delivery/capacity.ts
 import { sendingDeps } from './sending.ts';
 import type { Ctx, DashboardRoute } from '../kernel.ts';
 import { HttpError, badRequest, notFound } from '../kernel.ts';
+import { lookerOf, mayReach, worksOn, seesPeople } from '../editorAccess.ts';
 import type { Tx } from '../../db/pool.ts';
 import type { Config } from '../../config.ts';
 import { raiseApprovalWait } from '../../domain/alerts/alerts.ts';
@@ -47,7 +48,7 @@ import {
   findSubscriber, markUnsubscribed, readConsentProof,
   SUBSCRIBER_STATUSES, type SubscriberStatus,
 } from '../../domain/dashboard/subscribers.ts';
-import { listBroadcasts, readBroadcastReport } from '../../domain/dashboard/broadcasts.ts';
+import { listBroadcasts, readBroadcastReport, withoutPeople } from '../../domain/dashboard/broadcasts.ts';
 import {
   changeFile, FileChangeError, listFiles, readFileDetail, readFileLedger, readFileLedgerSummary, readFileUsage,
 } from '../../domain/dashboard/files.ts';
@@ -215,12 +216,13 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
           id: ctx.principal.user.id,
           email: ctx.principal.user.email,
           displayName: ctx.principal.user.displayName,
-          role: ctx.principal.role,
+          role: ctx.principal.role, areas: ctx.principal.areas,
           uiLang: await readUiLang(ctx.deps.db, ctx.principal.user.id),
         },
         tenant: {
           id: tenant.id, slug: tenant.slug, displayName: tenant.displayName,
-          ownerEmail: tenant.ownerEmail, consentMode: tenant.consentMode,
+          // The owner's own address, for whoever writes a mailing that answers go to.
+          ownerEmail: mayReach(ctx.principal, 'GET', '/api/settings') ? tenant.ownerEmail : '', consentMode: tenant.consentMode,
           assistantEnabled: Boolean(ctx.deps.assistant?.enabled) && ctx.principal.role === 'owner',
           timezone: parseTenantSettings(tenant.settings).timezone,
         },
@@ -254,7 +256,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
       // here would buy nothing anyway — a single connection executes one statement at a time.
       const counters = await readHomeCounters(tx, ctx.principal.tenantId, ctx.now);
       const heartbeat = await readHeartbeat(tx, ctx.now);
-      const actionStrip = forRole(await readActionStrip(tx, ctx.now), ctx.principal.role);
+      const actionStrip = forRole(await readActionStrip(tx, ctx.now), lookerOf(ctx.principal));
       const checklist = await readChecklist(tx, tenant.ownerEmail);
       const lastActivityAt = await readLastActivityAt(tx, FEED_ACTIONS);
       return { counters, heartbeat, actionStrip, checklist, lastActivityAt,
@@ -422,8 +424,9 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
     handler: async (ctx) => {
       const id = uuidParam(ctx, 'id', 'broadcast');
       const report = await ctx.tenant((tx) => readBroadcastReport(tx, id));
-      if (!report) throw notFound('broadcast');
-      return report;
+      // A draft is not a report. An automation's message stays a `draft` row while it is sent, so what counts is whether it reached anybody.
+      if (!report || (report.status === 'draft' && report.alreadyReceived === 0 && !worksOn(ctx.principal, report.automationId))) throw notFound('broadcast');
+      return seesPeople(ctx.principal) ? report : withoutPeople(report);
     },
   },
 

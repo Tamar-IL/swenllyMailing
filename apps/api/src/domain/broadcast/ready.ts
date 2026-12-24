@@ -10,6 +10,7 @@ import type { Queue } from '../../jobs/queue.ts';
 import { audit } from '../audit/log.ts';
 import type { SendDashboardMailPayload } from '../mail/dashboardMail.ts';
 import { stripAdvertisingLabel } from '../templates/templatesPure.ts';
+import { WRITES_CAMPAIGNS_SQL } from '../team/roles.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 
 export const RETURN_NOTE_MAX = 500;
@@ -62,7 +63,7 @@ export async function markReady(tx: Tx, queue: Queue, w: Input & { contentVersio
   return 'ok';
 }
 
-/** The owner gives it back. Whoever called it ready hears of it with the note, if they are still in the team. */
+/** The owner gives it back. Whoever called it ready hears of it with the note, if they are still in the team and still write mailings. */
 export async function returnDraft(tx: Tx, queue: Queue, w: Input & { note: string }): Promise<ReturnOutcome> {
   const b = await lock(tx, w.tenant.id, w.broadcastId);
   if (!b) return 'not_found';
@@ -73,7 +74,7 @@ export async function returnDraft(tx: Tx, queue: Queue, w: Input & { note: strin
   await audit(tx, { tenantId: w.tenant.id, action: 'broadcast.returned', decision: 'accepted', actorType: 'user', actorUserId: w.userId, broadcastId: w.broadcastId, at: w.at,
     detail: { hasNote: w.note !== '' } });
   const to = b.ready_by === null || b.ready_by === w.userId ? undefined : (await tx.query<{ email: string }>(
-    `SELECT u.email::text AS email FROM tenant_members m JOIN users u ON u.id = m.user_id WHERE m.tenant_id = $1 AND m.user_id = $2 AND u.status = 'active'`,
+    `SELECT u.email::text AS email FROM tenant_members m JOIN users u ON u.id = m.user_id WHERE m.tenant_id = $1 AND m.user_id = $2 AND u.status = 'active' AND ${WRITES_CAMPAIGNS_SQL}`,
     [w.tenant.id, b.ready_by])).rows[0];
   if (to) await mail(tx, queue, w, to.email, { templateId: 'draft_returned_notice', broadcastSubject: stripAdvertisingLabel(b.subject), who: await nameOf(tx, w.userId), note: w.note });
   return 'ok';

@@ -6,14 +6,14 @@
  * sends back what it displayed, so an event that arrives while the bell is open stays unread.
  */
 import type { Tx } from '../../db/pool.ts';
-import { forRole, readActionStrip, type ActionStripCard } from './home.ts';
+import { forRole, readActionStrip, type ActionStripCard, type Looker } from './home.ts';
 
 export type Notice = ActionStripCard & { unread: boolean };
 export type Notices = { items: Notice[]; unread: number };
-type Who = { tenantId: string; userId: string; role: 'owner' | 'member' };
+type Who = Looker & { tenantId: string; userId: string };
 
 export async function readNotices(tx: Tx, who: Who, now: Date): Promise<Notices> {
-  const cards = forRole(await readActionStrip(tx, now), who.role);
+  const cards = forRole(await readActionStrip(tx, now), who);
   const r = await tx.query<{ seen: Record<string, string> }>(`SELECT seen FROM notice_seen WHERE tenant_id = $1 AND user_id = $2`, [who.tenantId, who.userId]);
   const seen = r.rows[0]?.seen ?? {};
   const items = cards.map((c) => ({ ...c, unread: !(typeof seen[c.kind] === 'string' && Date.parse(seen[c.kind]!) >= Date.parse(c.latestAt)) }));
@@ -22,7 +22,7 @@ export async function readNotices(tx: Tx, who: Who, now: Date): Promise<Notices>
 
 /** `shown`: kind to the `latestAt` the browser displayed. Only kinds that exist now are kept, and never a moment ahead of the real one. */
 export async function markNoticesSeen(tx: Tx, who: Who, shown: Record<string, unknown>, now: Date): Promise<Notices> {
-  const cards = forRole(await readActionStrip(tx, now), who.role);
+  const cards = forRole(await readActionStrip(tx, now), who);
   const seen: Record<string, string> = {};
   for (const c of cards) {
     const at = typeof shown[c.kind] === 'string' ? Date.parse(shown[c.kind] as string) : NaN;

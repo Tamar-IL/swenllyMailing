@@ -10,7 +10,7 @@
  *    address. A person who does not hold a valid code learns nothing at all: one refusal, whatever was wrong.
  *  - Accepting with an existing account is a sign-in, so it runs inside `login()` with its attempt limit. An existing
  *    account's password is never set from here.
- *  - The last owner can be neither removed nor turned into an editor. The lock makes two owners who remove each other at the
+ *  - The last owner can be neither removed nor given a smaller role. The lock makes two owners who remove each other at the
  *    same moment take turns, and the second is refused.
  *  - Removing a person ends their sessions in this business, and any other session is checked on its next request anyway.
  */
@@ -24,6 +24,7 @@ import { createSession } from '../auth/identity.ts';
 import { login, type LoginInput } from '../auth/login.ts';
 import type { Lang } from '../../i18n/lang.ts';
 import type { SendDashboardMailPayload } from '../mail/dashboardMail.ts';
+import { type Area, type Role } from './roles.ts';
 
 export const INVITE_TTL_DAYS = 7;
 export const RESEND_MIN_INTERVAL_SECONDS = 60;
@@ -34,8 +35,9 @@ export const INVITE_MAILS_PER_DAY = 20;
 /** Members and open invitations together. A sanity limit, not a plan limit. */
 export const MAX_TEAM = 25;
 
-export type Role = 'owner' | 'member';
-export const isRole = (v: unknown): v is Role => v === 'owner' || v === 'member';
+/** `areas`: only for an editor, and `null` when nothing limits them. */
+export type Access = { role: Role; areas: Area[] | null };
+const same = (a: Access, b: Access): boolean => a.role === b.role && JSON.stringify(a.areas) === JSON.stringify(b.areas);
 
 export type TeamRefusal =
   | 'already_member' | 'already_invited' | 'team_full' | 'too_many_invites' | 'too_soon' | 'too_many_sends'
@@ -44,21 +46,21 @@ export class TeamError extends Error {
   constructor(readonly code: TeamRefusal, readonly detail: Record<string, unknown> = {}) { super(code); }
 }
 
-export type TeamMember = { userId: string; email: string; displayName: string; role: Role; joinedAt: string; you: boolean };
-export type TeamInvite = { id: string; email: string; role: Role; invitedBy: string | null; lastSentAt: string; expiresAt: string; expired: boolean };
+export type TeamMember = { userId: string; email: string; displayName: string; role: Role; areas: Area[] | null; joinedAt: string; you: boolean };
+export type TeamInvite = { id: string; email: string; role: Role; areas: Area[] | null; invitedBy: string | null; lastSentAt: string; expiresAt: string; expired: boolean };
 
 /** Read inside the tenant's own transaction: RLS decides which people and which invitations exist. */
 export async function readTeam(tx: Tx, input: { tenantId: string; userId: string; at: Date }): Promise<{ members: TeamMember[]; invites: TeamInvite[] }> {
-  const m = await tx.query<{ user_id: string; email: string; display_name: string; role: Role; created_at: Date }>(
-    `SELECT m.user_id, u.email::text AS email, u.display_name, m.role::text AS role, m.created_at
+  const m = await tx.query<{ user_id: string; email: string; display_name: string; role: Role; areas: Area[] | null; created_at: Date }>(
+    `SELECT m.user_id, u.email::text AS email, u.display_name, m.role::text AS role, m.areas, m.created_at
        FROM tenant_members m JOIN users u ON u.id = m.user_id WHERE m.tenant_id = $1 ORDER BY m.role, m.created_at, m.user_id`, [input.tenantId]);
-  const i = await tx.query<{ id: string; email: string; role: Role; by: string | null; last_sent_at: Date; expires_at: Date }>(
-    `SELECT i.id, i.email::text AS email, i.role::text AS role, u.display_name AS by, i.last_sent_at, i.expires_at
+  const i = await tx.query<{ id: string; email: string; role: Role; areas: Area[] | null; by: string | null; last_sent_at: Date; expires_at: Date }>(
+    `SELECT i.id, i.email::text AS email, i.role::text AS role, i.areas, u.display_name AS by, i.last_sent_at, i.expires_at
        FROM team_invites i LEFT JOIN users u ON u.id = i.invited_by
       WHERE i.tenant_id = $1 AND i.accepted_at IS NULL AND i.cancelled_at IS NULL ORDER BY i.created_at DESC, i.id`, [input.tenantId]);
   return {
-    members: m.rows.map((r) => ({ userId: r.user_id, email: r.email, displayName: r.display_name, role: r.role, joinedAt: r.created_at.toISOString(), you: r.user_id === input.userId })),
-    invites: i.rows.map((r) => ({ id: r.id, email: r.email, role: r.role, invitedBy: r.by, lastSentAt: r.last_sent_at.toISOString(),
+    members: m.rows.map((r) => ({ userId: r.user_id, email: r.email, displayName: r.display_name, role: r.role, areas: r.areas, joinedAt: r.created_at.toISOString(), you: r.user_id === input.userId })),
+    invites: i.rows.map((r) => ({ id: r.id, email: r.email, role: r.role, areas: r.areas, invitedBy: r.by, lastSentAt: r.last_sent_at.toISOString(),
       expiresAt: r.expires_at.toISOString(), expired: r.expires_at <= input.at })),
   };
 }
@@ -87,7 +89,8 @@ async function mailInvite(tx: Tx, queue: Queue, p: { to: string; code: string; t
   await queue.enqueue(tx, { kind: 'send_dashboard_mail', payload, maxAttempts: 3 });
 }
 
-type TeamEvent = 'joined' | 'removed' | 'now_owner' | 'now_editor';
+type TeamEvent = 'joined' | 'removed' | 'now_owner' | 'now_editor' | 'now_viewer' | 'now_bookkeeper' | 'areas_changed';
+const NOW: Record<Role, TeamEvent> = { owner: 'now_owner', member: 'now_editor', viewer: 'now_viewer', bookkeeper: 'now_bookkeeper' };
 /**
  * Who can get into a business is never a notice anybody can switch off. Told: the person it happened to (`target`, whose address
  * the caller read BEFORE the change, because afterwards they are no longer in the list), the other owners, and the address the
@@ -138,7 +141,7 @@ async function roomForMail(tx: Tx, tenantId: string, at: Date): Promise<void> {
   if (Number(r.rows[0]!.n) >= INVITE_MAILS_PER_DAY) throw new TeamError('too_many_invites', { max: INVITE_MAILS_PER_DAY });
 }
 
-export async function invite(db: Db, queue: Queue, clock: Clock, actor: Actor, input: { email: string; role: Role }): Promise<{ id: string }> {
+export async function invite(db: Db, queue: Queue, clock: Clock, actor: Actor, input: Access & { email: string }): Promise<{ id: string }> {
   await refuseComplained(db, actor.tenantId, input);
   const at = clock.now(); const code = mintInviteCode(); const expiresAt = new Date(at.getTime() + INVITE_TTL_DAYS * DAY);
   return locked(db, actor, async (tx, tenantName) => {
@@ -155,12 +158,12 @@ export async function invite(db: Db, queue: Queue, clock: Clock, actor: Actor, i
     await roomForAddress(tx, actor.tenantId, input.email, at);
     await roomForMail(tx, actor.tenantId, at);
     const r = await tx.query<{ id: string }>(
-      `INSERT INTO team_invites (tenant_id, email, role, code_hash, invited_by, created_at, last_sent_at, expires_at)
-       VALUES ($1,$2::citext,$3::tenant_role,$4,$5,$6,$6,$7) RETURNING id`,
-      [actor.tenantId, input.email, input.role, sha256Hex(normalizeInviteCode(code)), actor.userId, at, expiresAt]);
+      `INSERT INTO team_invites (tenant_id, email, role, code_hash, invited_by, created_at, last_sent_at, expires_at, areas)
+       VALUES ($1,$2::citext,$3::tenant_role,$4,$5,$6,$6,$7,$8) RETURNING id`,
+      [actor.tenantId, input.email, input.role, sha256Hex(normalizeInviteCode(code)), actor.userId, at, expiresAt, input.areas]);
     const id = r.rows[0]!.id;
     await mailInvite(tx, queue, { to: input.email, code, tenantName, role: input.role, at, expiresAt, inviter: actor.userId });
-    await record(tx, { ...actor, at }, 'team.invited', id, { role: input.role });
+    await record(tx, { ...actor, at }, 'team.invited', id, { role: input.role, ...(input.areas ? { areas: input.areas } : {}) });
     return { id };
   });
 }
@@ -193,8 +196,8 @@ export async function cancelInvite(db: Db, clock: Clock, actor: Actor, id: strin
   });
 }
 
-const memberRow = async (tx: Tx, tenantId: string, userId: string) => (await tx.query<{ role: Role; display_name: string; email: string }>(
-  `SELECT m.role::text AS role, u.display_name, u.email::text AS email FROM tenant_members m JOIN users u ON u.id = m.user_id WHERE m.tenant_id = $1 AND m.user_id = $2`, [tenantId, userId])).rows[0] ?? null;
+const memberRow = async (tx: Tx, tenantId: string, userId: string) => (await tx.query<{ role: Role; areas: Area[] | null; display_name: string; email: string }>(
+  `SELECT m.role::text AS role, m.areas, u.display_name, u.email::text AS email FROM tenant_members m JOIN users u ON u.id = m.user_id WHERE m.tenant_id = $1 AND m.user_id = $2`, [tenantId, userId])).rows[0] ?? null;
 
 /** Somebody else who can still sign in and run this business. A disabled account does not count. */
 async function anotherOwner(tx: Tx, tenantId: string, userId: string): Promise<boolean> {
@@ -207,19 +210,19 @@ async function anotherOwner(tx: Tx, tenantId: string, userId: string): Promise<b
 const cancelInvitesOf = (tx: Tx, tenantId: string, userId: string, at: Date) => tx.query(
   `UPDATE team_invites SET cancelled_at = $3 WHERE tenant_id = $1 AND invited_by = $2 AND accepted_at IS NULL AND cancelled_at IS NULL`, [tenantId, userId, at]);
 
-export async function changeRole(db: Db, queue: Queue, clock: Clock, actor: Actor, userId: string, role: Role): Promise<void> {
+export async function changeRole(db: Db, queue: Queue, clock: Clock, actor: Actor, userId: string, to: Access): Promise<void> {
   const at = clock.now();
   await locked(db, actor, async (tx, tenantName) => {
     const m = await memberRow(tx, actor.tenantId, userId);
     if (!m) throw new TeamError('not_found');
-    if (m.role === role) return;
-    if (role === 'member') {
+    if (same(m, to)) return;
+    if (m.role === 'owner') {   // from here on they are not: whatever the smaller role is
       if (!(await anotherOwner(tx, actor.tenantId, userId))) throw new TeamError('last_owner');
       await cancelInvitesOf(tx, actor.tenantId, userId, at);
     }
-    await tx.query(`UPDATE tenant_members SET role = $3::tenant_role WHERE tenant_id = $1 AND user_id = $2`, [actor.tenantId, userId, role]);
-    await record(tx, { ...actor, at }, 'team.role_changed', userId, { from: m.role, to: role });
-    await tellTeam(tx, queue, { tenantId: actor.tenantId, tenantName, actor: actor.userId, target: m.email, event: role === 'owner' ? 'now_owner' : 'now_editor', who: m.display_name, at });
+    await tx.query(`UPDATE tenant_members SET role = $3::tenant_role, areas = $4 WHERE tenant_id = $1 AND user_id = $2`, [actor.tenantId, userId, to.role, to.areas]);
+    await record(tx, { ...actor, at }, 'team.role_changed', userId, { from: m.role, to: to.role, ...(m.areas ? { fromAreas: m.areas } : {}), ...(to.areas ? { toAreas: to.areas } : {}) });
+    await tellTeam(tx, queue, { tenantId: actor.tenantId, tenantName, actor: actor.userId, target: m.email, event: m.role === to.role ? 'areas_changed' : NOW[to.role], who: m.display_name, at });
   });
 }
 
@@ -242,34 +245,34 @@ export async function removeMember(db: Db, queue: Queue, clock: Clock, actor: Ac
 
 // ---- the invited person ------------------------------------------------------------------------
 
-type Usable = { id: string; tenantId: string; tenantName: string; role: Role };
+type Usable = Access & { id: string; tenantId: string; tenantName: string };
 
 /** The open invitation this address and this code name, locked, or null. One null for every way it can be wrong. */
 async function usable(tx: Tx, input: { email: string; code: string; at: Date }): Promise<Usable | null> {
   const given = sha256Hex(normalizeInviteCode(input.code));
-  const r = await tx.query<{ id: string; tenant_id: string; display_name: string; role: Role; code_hash: string }>(
-    `SELECT i.id, i.tenant_id, t.display_name, i.role::text AS role, i.code_hash FROM team_invites i JOIN tenants t ON t.id = i.tenant_id
+  const r = await tx.query<{ id: string; tenant_id: string; display_name: string; role: Role; areas: Area[] | null; code_hash: string }>(
+    `SELECT i.id, i.tenant_id, t.display_name, i.role::text AS role, i.areas, i.code_hash FROM team_invites i JOIN tenants t ON t.id = i.tenant_id
       WHERE i.email = $1::citext AND i.accepted_at IS NULL AND i.cancelled_at IS NULL AND i.expires_at > $2 AND t.status = 'active'
       ORDER BY i.id FOR UPDATE OF i`, [input.email, input.at]);
   const row = r.rows.find((x) => digestsMatch(given, x.code_hash));
-  return row ? { id: row.id, tenantId: row.tenant_id, tenantName: row.display_name, role: row.role } : null;
+  return row ? { id: row.id, tenantId: row.tenant_id, tenantName: row.display_name, role: row.role, areas: row.areas } : null;
 }
 
 /** Uses the invitation up and creates the membership, on the caller's transaction. */
 async function consume(tx: Tx, queue: Queue, i: Usable, user: { id: string; displayName: string }, at: Date): Promise<void> {
   await tx.query(`UPDATE team_invites SET accepted_at = $2, accepted_by = $3 WHERE id = $1`, [i.id, at, user.id]);
-  await tx.query(`INSERT INTO tenant_members (tenant_id, user_id, role, created_at) VALUES ($1,$2,$3::tenant_role,$4) ON CONFLICT DO NOTHING`, [i.tenantId, user.id, i.role, at]);
-  await record(tx, { tenantId: i.tenantId, userId: user.id, at }, 'team.joined', user.id, { role: i.role, inviteId: i.id });
+  await tx.query(`INSERT INTO tenant_members (tenant_id, user_id, role, areas, created_at) VALUES ($1,$2,$3::tenant_role,$4,$5) ON CONFLICT DO NOTHING`, [i.tenantId, user.id, i.role, i.areas, at]);
+  await record(tx, { tenantId: i.tenantId, userId: user.id, at }, 'team.joined', user.id, { role: i.role, ...(i.areas ? { areas: i.areas } : {}), inviteId: i.id });
   await tellTeam(tx, queue, { tenantId: i.tenantId, tenantName: i.tenantName, actor: user.id, event: 'joined', role: i.role, who: user.displayName, at });
 }
 
 /** What the acceptance screen shows. Only somebody who read the invited mailbox gets past `null`. */
-export async function checkInvite(db: Db, clock: Clock, input: { email: string; code: string }): Promise<{ businessName: string; role: Role; hasAccount: boolean } | null> {
+export async function checkInvite(db: Db, clock: Clock, input: { email: string; code: string }): Promise<{ businessName: string; role: Role; areas?: Area[]; hasAccount: boolean } | null> {
   return db.withSystem(async (tx) => {
     const i = await usable(tx, { ...input, at: clock.now() });
     if (!i) return null;
     const u = await tx.query(`SELECT 1 FROM users WHERE email = $1::citext`, [input.email]);
-    return { businessName: i.tenantName, role: i.role, hasAccount: (u.rowCount ?? 0) > 0 };
+    return { businessName: i.tenantName, role: i.role, ...(i.areas ? { areas: i.areas } : {}), hasAccount: (u.rowCount ?? 0) > 0 };
   });
 }
 

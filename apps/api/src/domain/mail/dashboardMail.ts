@@ -17,6 +17,7 @@
  * UX §4.9 — is repeated **in the subject**, so it is readable from a phone notification without
  * opening the message. On a restricted device that is the shortest path there is.
  */
+import type { Role } from '../team/roles.ts';
 import { formatIsraeliDateTime } from '../../lib/hebrew.ts';
 import type { Lang } from '../../i18n/lang.ts';
 import { ENGLISH_TEMPLATES } from './dashboardMail.en.ts';
@@ -43,7 +44,7 @@ export type DashboardTemplateParams = {
   automation?: boolean | undefined;
   reason?: string | undefined;
   /** team_* only: the role offered, until when, and the person a change is about. */
-  role?: 'owner' | 'member' | undefined;
+  role?: Role | undefined;
   until?: Date | undefined;
   who?: string | undefined;
   /** webhook_paused_notice only: the name of the server, never the whole address (it can hold a token). */
@@ -246,12 +247,17 @@ function automationNotice(p: DashboardTemplateParams): RenderedMail {
 
 const TEAM_CHANGE_COPY: Record<string, string> = {
   joined: 'נוסף איש צוות:', removed: 'הוסר איש צוות:', now_owner: 'איש צוות קיבל הרשאת בעלים:', now_editor: 'איש צוות הוגדר כעורך:',
+  now_viewer: 'איש צוות הוגדר כצופה:', now_bookkeeper: 'איש צוות הוגדר כמנהל חשבונות:', areas_changed: 'השתנו התחומים שבהם עורך יכול לעבוד:',
 };
-const ROLE_COPY = { owner: 'התפקיד: בעלים, עם גישה מלאה.', member: 'התפקיד: עורך. הכנת דיוורים, בלי לשלוח.' } as const;
+const ROLE_COPY = { owner: 'התפקיד: בעלים, עם גישה מלאה.', member: 'התפקיד: עורך. הכנת דיוורים, בלי לשלוח.',
+  viewer: 'התפקיד: צופה. נתונים ודוחות בלבד, בלי פרטי נרשמים.', bookkeeper: 'התפקיד: מנהל חשבונות. המסלול והשימוש בלבד.' } as const satisfies Record<Role, string>;
 /** To the person it happened to. */
 const YOU_COPY: Record<string, string> = {
   you_removed: 'הוסרתם מהצוות. אין לכם יותר גישה לעסק הזה.', you_now_owner: 'קיבלתם הרשאת בעלים, עם גישה מלאה.',
   you_now_editor: 'התפקיד שלכם שונה לעורך: הכנת דיוורים, בלי לשלוח.',
+  you_now_viewer: 'התפקיד שלכם שונה לצופה: נתונים ודוחות בלבד, בלי פרטי נרשמים.',
+  you_now_bookkeeper: 'התפקיד שלכם שונה למנהל חשבונות: המסלול והשימוש בלבד.',
+  you_areas_changed: 'השתנו התחומים שבהם אתם יכולים לעבוד. התפריט מראה מה פתוח.',
 };
 function teamChangedNotice(p: DashboardTemplateParams): RenderedMail {
   const { date, time } = formatIsraeliDateTime(p.at);
@@ -466,7 +472,7 @@ export type SendDashboardMailPayload = {
   count?: number | undefined;
   automation?: boolean | undefined;
   reason?: string | undefined;
-  role?: 'owner' | 'member' | undefined;
+  role?: Role | undefined;
   /** ISO instant an invitation ends. */
   until?: string | undefined;
   who?: string | undefined;

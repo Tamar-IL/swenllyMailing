@@ -6,7 +6,7 @@
  */
 import type { ReactNode } from 'react';
 import { Link, Navigate, NavLink, useLocation } from 'react-router-dom';
-import { EmptyState, ErrorState, Loading } from '../components/primitives.tsx';
+import { ErrorState, Loading } from '../components/primitives.tsx';
 import { ScreenHeader } from '../components/status.tsx';
 import { IconChevron } from '../components/icons.tsx';
 import { BrandSection } from '../components/pictures/BrandSection.tsx';
@@ -15,7 +15,9 @@ import { LanguageSwitch } from '../components/LanguageSwitch.tsx';
 import { account as ac } from '../i18n/index.ts';
 import { main as he } from '../i18n/index.ts';
 import type { SettingsView } from '../lib/api.ts';
-import { useIsOwner, useMe, useQuery } from '../lib/hooks.tsx';
+import { Refused } from '../components/refused.tsx';
+import { useAccess } from '../lib/access.ts';
+import { useMe, useQuery } from '../lib/hooks.tsx';
 import { BusinessSection } from './settings/Business.tsx';
 import { ConnectionsSection } from './settings/Connections.tsx';
 import { NotificationsSection } from './settings/Notifications.tsx';
@@ -44,9 +46,10 @@ function FormSection({ section }: { section: SettingsSection }) {
 
 export function SettingsScreen({ section = null }: { section?: SettingsSection | null }) {
   const me = useMe();
-  const owner = useIsOwner();
+  const may = useAccess();
   const { search, hash } = useLocation();
-  if (!owner) return <><ScreenHeader title={ac.nav.title} /><EmptyState title={ac.ownerOnly.title} body={ac.ownerOnly.body} /></>;
+  // The plan is also the bookkeeper's, without the menu of parts that are not.
+  if (!may.owner) return may.plan && section === null ? <Navigate to="/settings/plan" replace /> : may.plan && section === 'plan' ? <><ScreenHeader title={ac.nav.plan} /><PlanSection /></> : <Refused />;
   if (section === null && new URLSearchParams(search).has('drive')) return <Navigate to={`/settings/connections${search}`} replace />;
   if (section === null && hash === '#brand') return <Navigate to="/settings/brand" replace />;
   const shown = section ?? 'business';

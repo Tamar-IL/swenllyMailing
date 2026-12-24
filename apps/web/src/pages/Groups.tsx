@@ -51,7 +51,8 @@ export function GroupsScreen() {
     navigate(`/subscribers/groups/${id}`);
   };
 
-  const groups = list.data?.groups ?? [];
+  // Smart groups have their own tab; an archived one is looked for here, with the rest of the archive.
+  const groups = (list.data?.groups ?? []).filter((g) => archived || !g.rule);
   return (
     <>
       <ScreenHeader

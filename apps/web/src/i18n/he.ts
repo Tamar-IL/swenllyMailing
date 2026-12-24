@@ -223,6 +223,7 @@ export const feed: Record<string, string> = {
   // PRD §8's auto-duplication: naming it in plain Hebrew turns a scary event into evidence of
   // competence. Left unexplained it is exactly the invisible machinery that erodes trust.
   'file.copy_rotated': '"{fileName}" הגיע למכסת השיתופים של גוגל. יצרנו עותק חדש אוטומטית — הנמענים לא הרגישו בכלום.',
+  'subscriber.edited': 'עדכנתם את הפרטים בכרטיס.',
   'file.approved': 'אישרתם את הבקשה של {who} לקבל את "{fileName}".',
   'file.rejected': 'דחיתם את הבקשה של {who} לקבל את "{fileName}".',
 };
@@ -407,7 +408,7 @@ export const composer = {
   lintWarnings: { one: 'אזהרה אחת', two: 'שתי אזהרות', many: '{n} אזהרות' },
   lintAck: 'אני מודע/ת לאזהרות ורוצה לשלוח בכל זאת.',
   lintShowInMessage: 'הצגה בהודעה',
-  severity: { block: 'חסימה', warn: 'אזהרה' },
+  severity: { block: 'חסימה', warn: 'אזהרה', info: 'לידיעה' },
   send: 'שליחה',
   sendDisabledReason: 'לא ניתן לשלוח כל עוד יש חסימה.',
   emptyDisabledReason: 'התחילו לכתוב נושא או תוכן.',
@@ -1545,7 +1546,7 @@ export const groups = {
   // Manual add / remove: preview first, nothing changes until the owner commits.
   addMembers: 'בחירה ידנית',
   addTitle: 'הוספת נרשמים לקבוצה', // [new copy]
-  addSearch: 'חיפוש לפי כתובת', // [new copy]
+  addSearch: 'חיפוש לפי שם או כתובת', // [new copy]
   addSearchGo: 'חיפוש', // [new copy]
   addPick: 'בחירת {email}', // [new copy]
   addSelected: 'נבחרו {n} נרשמים', // [new copy]
@@ -1734,6 +1735,7 @@ export const testSend = {
   myAddresses: 'הכתובות שלי',
   failed: 'מייל הבדיקה לא נשלח. לא יצא כלום.',
   failedUnconfirmed: 'לא הצלחנו לאשר שמייל הבדיקה יצא. ייתכן שהוא הגיע, ולכן כדאי להסתכל בתיבה לפני שמנסים שוב.', // [new copy]
+  failedPicture: 'אחת התמונות בהודעה חסרה, ולכן מייל הבדיקה לא נשלח. בחרו אותה מחדש ונסו שוב.', // [new copy]
   failedExhausted: 'ניסינו לשלוח את מייל הבדיקה כמה פעמים ולא הצלחנו. לא יצא כלום. אפשר לנסות שוב.', // [new copy]
   retry: 'נסו שוב',
   emptyContent: 'אין מה לשלוח — כתבו קודם את התוכן.',
@@ -1771,6 +1773,7 @@ export const pausedBroadcast = {
   // `operator` is the ONLY one that names our team, and only when staff really stopped it.
   reasons: {
     owner_inactive: 'החשבון אינו פעיל ברגע השליחה.', // [new copy]
+    picture_missing: 'אחת התמונות בדיוור חסרה, או שאינה התמונה שאישרתם, ולכן עצרנו אותו. אפשר לשכפל את הדיוור ולבחור תמונה אחרת.', // [new copy]
     operator: 'הדיוור הופסק על ידי צוות Swenlly.', // [new copy]
     audience_unchosen: 'לא נבחר למי לשלוח ברגע השליחה.', // [new copy]
     audience_group_unusable: 'הקבוצה נמחקה, הועברה לארכיון או שלא נשמרה.', // [new copy]

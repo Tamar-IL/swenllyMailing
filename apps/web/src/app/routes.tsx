@@ -18,6 +18,10 @@ import * as ac from '../i18n/heAccount.ts';
 import * as he from '../i18n/he.ts';
 import { Shell } from './Shell.tsx';
 import { HomeScreen } from '../pages/Home.tsx';
+import { SmartGroupsScreen } from '../pages/SmartGroups.tsx';
+import { PeopleFieldsScreen } from '../pages/PeopleFields.tsx';
+import { PeopleHistoryScreen } from '../pages/PeopleHistory.tsx';
+import { PeopleCleanupScreen } from '../pages/PeopleCleanup.tsx';
 import { SubscribersScreen } from '../pages/Subscribers.tsx';
 import { SubscriberDetailScreen } from '../pages/SubscriberDetail.tsx';
 import { BroadcastsScreen } from '../pages/Broadcasts.tsx';
@@ -57,6 +61,10 @@ export const IMPORT_ROUTES: Entry[] = [
 
 export const SHELL_ROUTES: Entry[] = [
   { path: 'subscribers', element: <SubscribersScreen /> },
+  { path: 'subscribers/smart', element: <SmartGroupsScreen /> },
+  { path: 'subscribers/fields', element: <PeopleFieldsScreen /> },
+  { path: 'subscribers/history', element: <PeopleHistoryScreen /> },
+  { path: 'subscribers/cleanup', element: <PeopleCleanupScreen /> },
   { path: 'subscribers/groups', element: <GroupsScreen /> },
   { path: 'subscribers/groups/:id', element: <GroupDetailScreen /> },
   { path: 'subscribers/:id', element: <SubscriberDetailScreen /> },

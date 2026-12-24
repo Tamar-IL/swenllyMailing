@@ -26,6 +26,10 @@ import {
 import { formatDateTime } from '../lib/format.ts';
 import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
 import * as he from '../i18n/he.ts';
+import * as hp from '../i18n/hePeople.ts';
+import { CreateFieldDialog } from '../components/people/FieldDialogs.tsx';
+import { ImportFieldsPanel } from '../components/people/ImportFieldsPanel.tsx';
+import type { FieldList } from '../lib/people.ts';
 
 export function ImportBatchScreen() {
   const { importId = '' } = useParams();
@@ -109,6 +113,9 @@ function MappingStep({ batch, sample, onBatch }: { batch: ImportBatch; sample: s
   const [error, setError] = useState<MappingError | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const owner = useMe().user.role === 'owner';
+  const fieldList = useQuery<FieldList>('/api/subscriber-fields');
+  const [newFieldFor, setNewFieldFor] = useState<number | null>(null);
 
   const submit = async () => {
     const result = mappingFromRoles(roles, groupName);
@@ -119,6 +126,7 @@ function MappingStep({ batch, sample, onBatch }: { batch: ImportBatch; sample: s
     try {
       onBatch(await api<ImportBatch>(`/api/imports/${batch.id}/mapping`, { method: 'POST', body: result.mapping }));
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'field_not_found') { fieldList.refetch(); setServerError(hp.importing.mappingGone); return; }
       setServerError(err instanceof ApiError && err.status === 400 ? he.imports.mappingFailed : describeImportError(err));
     } finally { mapInFlight.current = false; setBusy(false); }
   };
@@ -134,15 +142,15 @@ function MappingStep({ batch, sample, onBatch }: { batch: ImportBatch; sample: s
   }, []);
   if (busy && auto.current && !serverError) return <Loading label={he.shell.loading} />;
 
+  const setRole = (i: number, role: Role) => { setEdited(true); setError(null); setRoles((prev) => prev.map((r, idx) => (idx === i ? role : r))); };
   return (
+    <>
     <MappingTable
+      fields={fieldList.data?.fields} onNewField={owner && fieldList.data && fieldList.data.fields.length < fieldList.data.max ? setNewFieldFor : undefined}
       pasted={isPasted(batch.source)}
       headers={headers} roles={roles} autoDetected={!edited && !batch.mapping && Boolean(batch.suggestedMapping)}
       error={error}
-      onRole={(i, role) => {
-        setEdited(true); setError(null);
-        setRoles((prev) => prev.map((r, idx) => (idx === i ? role : r)));
-      }}
+      onRole={setRole}
       groupName={groupName} onGroupName={(v) => { setGroupName(v); setError(null); }}
       hasGroupColumn={roles.includes('group')}
       busy={busy} serverError={serverError} onContinue={() => void submit()}
@@ -160,6 +168,11 @@ function MappingStep({ batch, sample, onBatch }: { batch: ImportBatch; sample: s
         },
       } : undefined}
     />
+    <CreateFieldDialog
+      open={newFieldFor !== null} suggested={newFieldFor === null ? '' : (headers[newFieldFor] ?? '').slice(0, 30)} onClose={() => setNewFieldFor(null)}
+      onCreated={(f) => { if (newFieldFor !== null) setRole(newFieldFor, `field:${f.id}`); setNewFieldFor(null); toast(hp.fields.created(f.name)); fieldList.refetch(); }}
+    />
+    </>
   );
 }
 
@@ -296,6 +309,7 @@ function ReviewStep({
       </p>
 
       <ReviewSummary batch={batch} />
+      <ImportFieldsPanel batch={batch} onBatch={onReload} />
       {imported === 0 ? <InfoStrip tone="warn"><p role="status">{t.everythingExcluded}</p></InfoStrip> : null}
 
       <RowsTabs

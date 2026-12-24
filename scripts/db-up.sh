@@ -48,7 +48,7 @@ if cluster_is_up; then
 else
   echo "==> starting"
   as_postgres "${PGBIN}/pg_ctl -D '${SWENLLY_PGDATA}' -l '${SWENLLY_LOGFILE}' -w -t 30 \
-                 -o \"-p ${SWENLLY_PGPORT} -k ${SWENLLY_PGSOCK} -c listen_addresses=''\" start"
+                 -o \"-p ${SWENLLY_PGPORT} -k ${SWENLLY_PGSOCK} -c listen_addresses='' -c max_connections=300\" start"
 fi
 
 for _ in $(seq 1 30); do cluster_is_up && break; sleep 0.5; done

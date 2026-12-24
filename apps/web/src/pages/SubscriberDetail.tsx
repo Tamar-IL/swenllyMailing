@@ -19,6 +19,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Machine } from '../lib/bidi.tsx';
+import { ProfileCard } from '../components/people/ProfileCard.tsx';
 import { Button, ErrorState, Loading, Modal } from '../components/primitives.tsx';
 import { ConsentCertificate } from '../components/evidence.tsx';
 import { FeedList } from '../components/narration.tsx';
@@ -90,6 +91,8 @@ export function SubscriberDetailScreen() {
           </>
         ) : null}
       </p>
+
+      <ProfileCard key={subscriber.id} detail={detail.data} onChanged={detail.refetch} />
 
       {/* Region 2 — the evidence object. */}
       {owner ? <Section>

@@ -29,8 +29,8 @@ import { broadcastSettings } from '../tenant/settings.ts';
 import { renderBroadcastBody, renderFooter, unsubscribeHeaders } from './footer.ts';
 import type { BroadcastRow, ComposeConfig } from './compose.ts';
 import type { SendableRecipient } from './materialize.ts';
-import { cidOf, renderDesignHtml, renderDesignText, visibleBlocks, type RenderContext } from '../design/render.ts';
-import { personalise } from '../design/personalize.ts';
+import { cidOf, type RenderContext, renderDesignHtml, renderDesignText, visibleBlocks } from '../design/render.ts';
+import { type Person, personalise } from '../design/personalize.ts';
 
 export type BuildInput = {
   tenant: TenantRow;
@@ -68,7 +68,7 @@ export function buildBroadcastMessage(input: BuildInput): OutboundMessage {
     extraText: settings.unsubscribeExtraText,
   };
 
-  const person = { name: recipient.displayName ?? null };
+  const person: Person = { name: recipient.displayName ?? null, ...(recipient.fields ? { fields: recipient.fields } : {}) };
   const footer = renderFooter(footerInput);
   // One line, whatever a merge field resolved to: a subject is a header.
   const rawSubject = recipient.subjectVariant === 'b' && broadcast.subjectB ? broadcast.subjectB : broadcast.subject;
@@ -82,8 +82,9 @@ export function buildBroadcastMessage(input: BuildInput): OutboundMessage {
       person, groupIds: recipient.groupIds === null ? null : new Set(recipient.groupIds ?? []), replyAddress: identity.replyTo, brandName: tenant.displayName,
       ...(input.files ? { files: input.files } : {}),
     };
-    const shownFiles = new Set(visibleBlocks(broadcast.design, ctx.groupIds).flatMap((b) => (b.type === 'file' ? [b.fileId] : [])));
-    const attachments = [...(input.attachmentByFile ?? new Map<string, OutboundAttachment>())].filter(([id]) => shownFiles.has(id)).map(([, a]) => a);
+    // By the name in the approved block: renaming the file later does not change a message that was already approved.
+    const shownFiles = new Map(visibleBlocks(broadcast.design, ctx.groupIds).flatMap((b) => (b.type === 'file' ? [[b.fileId, b.name] as const] : [])));
+    const attachments = [...(input.attachmentByFile ?? new Map<string, OutboundAttachment>())].flatMap(([id, a]) => { const name = shownFiles.get(id); return name === undefined ? [] : [{ ...a, filename: name }]; });
     // Only what THIS reader's blocks show, each picture once however often it appears.
     const shownPictures = picturesOf(broadcast.design, visibleBlocks(broadcast.design, ctx.groupIds)).filter((p) => p !== broadcast.design!.logo || tenant.displayName.trim() !== '');
     const inlinePictures = shownPictures.map((p, i): OutboundInlinePicture => {

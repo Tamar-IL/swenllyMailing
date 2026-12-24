@@ -147,7 +147,7 @@ export const rich = {
   underline: 'קו תחתון',
   italic: 'נטוי',
   accent: 'צבע',
-  name: 'הוספת שם',
+  name: 'הוספת שם או פרט',
   nameTitle: 'להוסיף את שם הנמען',
   nameFull: 'שם מלא',
   nameFirst: 'שם פרטי',

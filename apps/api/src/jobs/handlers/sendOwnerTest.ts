@@ -15,6 +15,7 @@
  * Failure: a retryable provider error is re-thrown (the queue backs off, bounded by the job's
  * attempts); anything else ends the test as `failed`, audited, with a fixed code and no provider text.
  */
+import { lookupForSubscriber } from '../../domain/people/fields.ts';
 import type { JobHandler } from '../worker.ts';
 import type { JobRecord } from '../queue.ts';
 import type { Db, Tx } from '../../db/pool.ts';
@@ -27,8 +28,8 @@ import { broadcastSettings } from '../../domain/tenant/settings.ts';
 import { applyAdvertisingLabel, findBroadcast, type ComposeConfig } from '../../domain/broadcast/compose.ts';
 import { buildBroadcastMessage } from '../../domain/broadcast/send.ts';
 import { resolveBroadcastPlaceholders } from '../../domain/broadcast/placeholders.ts';
-import { loadMessagePictures } from '../../domain/pictures/service.ts';
-import type { EmailDesign } from '../../domain/design/model.ts';
+import { loadMessagePictures, PictureMissing } from '../../domain/pictures/service.ts';
+import { pictureWeight, type EmailDesign } from '../../domain/design/model.ts';
 import { laneSettingsFor } from '../../domain/files/deliver.ts';
 import type { LaneRegistry } from '../../domain/delivery/lanes.ts';
 import { resolveTestRecipient, settleTestSendFailed } from '../../domain/testsend/service.ts';
@@ -79,8 +80,9 @@ function sendOnce(deps: SendOwnerTestDeps): JobHandler {
       if (!row || row.sent_at !== null || row.failed_at !== null) return null;       // gone, or already settled: at-least-once safe
       // The single recipient, decided now.
       const to = await resolveTestRecipient(tx, tenantId, row.requested_by_user_id, row.verified_address_id);
-      if (to === null) return { row, to: null, content: null };
-      return { row, to, content: await loadContent(tx, tenant, row) };
+      if (to === null) return { row, to: null, content: null, fields: undefined };
+      // A test reads as someone we know nothing about: every field shows its fallback, which is the reading worth checking.
+      return { row, to, content: await loadContent(tx, tenant, row), fields: await lookupForSubscriber(tx, tenantId, null) };
     });
     if (!plan) return;
     // CR-6: a previous attempt handed this message to the provider and never recorded the outcome. We cannot know
@@ -95,13 +97,17 @@ function sendOnce(deps: SendOwnerTestDeps): JobHandler {
     let files: Awaited<ReturnType<typeof resolveBroadcastPlaceholders>> | null = null;
     if (plan.row.source_kind === 'draft') {
       // ADV3 at send time, exactly as the broadcast sender does for each batch.
-      const lanes = laneSettingsFor(tenant, { attachmentMaxBytes: deps.compose.attachmentMaxBytes });
+      const lanes = { ...laneSettingsFor(tenant, { attachmentMaxBytes: deps.compose.attachmentMaxBytes }), carriedBytes: pictureWeight(plan.content.design) };
       const resolved = await deps.db.withTenant(tenantId, (tx) => resolveBroadcastPlaceholders(
         tx, tenantId, lanes, { registry: deps.lanes, blobStore: deps.blobStore }, bodyText, bodyHtml));
       bodyText = resolved.bodyText; bodyHtml = resolved.bodyHtml; files = resolved;
     }
 
-    const pictures = await deps.db.withTenant(tenantId, (tx) => loadMessagePictures(tx, deps.blobStore, tenantId, plan.content!.design));
+    let pictures: Awaited<ReturnType<typeof loadMessagePictures>>;
+    try { pictures = await deps.db.withTenant(tenantId, (tx) => loadMessagePictures(tx, deps.blobStore, tenantId, plan.content!.design)); } catch (err) {
+      if (!(err instanceof PictureMissing)) throw err;
+      await settleFailed(deps, tenantId, testSendId, 'picture_missing'); return;
+    }
     const message = buildBroadcastMessage({
       tenant, config: deps.compose,
       broadcast: { id: testSendId, subject: `${TEST_SUBJECT_PREFIX}${plan.content.subject}`, bodyText, design: plan.content.design,
@@ -111,7 +117,7 @@ function sendOnce(deps: SendOwnerTestDeps): JobHandler {
       pictures,
       // The owner sees every block: a test has no group membership to pick by.
       recipient: { id: testSendId, groupIds: null, subscriberId: '', email: plan.to, unsubscribeToken: TEST_UNSUBSCRIBE_TOKEN,
-        consentAt: null, consentRecordId: null, sendAttempts: 0 },
+        consentAt: null, consentRecordId: null, sendAttempts: 0, ...(plan.fields ? { fields: plan.fields } : {}) },
     });
     // m-5: a real List-Unsubscribe (mailto or https one-click) on a test mail would invite a mail client to "unsubscribe"
     // from nothing. The visible footer line stays, marked as a sample by its token and by the note above.

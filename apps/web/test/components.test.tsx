@@ -7,7 +7,7 @@
  *   §2.4  a status is WORD + SHAPE + colour. Remove the colour and the screen still works.
  *   §4.1  a disabled button states its reason; a bare greyed-out control is not permitted.
  *   §4.4  a stat tile without a meaning line throws — the `ממתינים` sub-line is AC-S4 in the UI.
- *   §4.12 exactly two lint severities, blocking sorts first, one acknowledgement for all warnings.
+ *   §4.12 a mention asks for nothing, blocking sorts first, one acknowledgement for all warnings.
  *   §4.13 the self-test narrates only what the backend reported: no synthesised step.
  *   §4.15 an empty state is a fact plus one move, and a positive one is marked as positive.
  */
@@ -176,7 +176,7 @@ describe('EmptyState', () => {
 });
 
 // ---------------------------------------------------------------------------------------------
-// §4.12 — two severities, and a third must be impossible
+// §4.12 — two severities that ask something, and a mention that does not
 // ---------------------------------------------------------------------------------------------
 
 describe('LintBar', () => {
@@ -215,9 +215,11 @@ describe('LintBar', () => {
     assert.match(html, /lint-bar__blocking/);
   });
 
-  it('has exactly two severities in its type — a third is unrepresentable', () => {
-    const severities: LintItem['severity'][] = ['block', 'warn'];
-    assert.equal(severities.length, 2);
+  it('a mention is not a warning: the bar still says it passed, counts nothing and asks for nothing', () => {
+    const info: LintItem = { id: 'L-01', severity: 'info', what: 'הלוגו שלכם בראש ההודעה.', why: '', fix: '' };
+    const text = textOf(render(<LintBar items={[info]} acknowledged={false} onAcknowledge={() => {}} />));
+    assert.ok(text.includes('עברה')); assert.doesNotMatch(text, /אזהרה|חסימה/); assert.ok(text.includes('הצגה'), 'it can be read');
+    assert.match(textOf(render(<LintBar items={[info, warning]} acknowledged={false} onAcknowledge={() => {}} />)), /אזהרה אחת/);
   });
 });
 

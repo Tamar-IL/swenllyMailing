@@ -234,7 +234,15 @@ export type SubscriberRow = {
   lastMessage: { status: string; at: string } | null;
 };
 
-export type SubscriberPage = { rows: SubscriberRow[]; nextCursor: string | null; total: number };
+/** A row of the list: the person, and what the owner keeps about them. */
+export type PeopleRow = SubscriberRow & { groups: { id: string; name: string }[]; fields: Record<string, string>; lastSentAt: string | null };
+/** `counts` per status under the same filter; `null` on a later page (the first one has said it). */
+export type SubscriberPage = { rows: PeopleRow[]; nextCursor: string | null; total: number; counts: Record<SubscriberStatus, number> | null };
+export type SubscriberProfile = {
+  groups: { id: string; name: string; smart: boolean }[]; fields: Record<string, string>; lastSentAt: string | null;
+  /** `null` also for a member: the note is the owner's own. */
+  note: string | null; noteAt: string | null;
+};
 
 export type ConsentProof = {
   subscriberId: string;
@@ -275,6 +283,7 @@ export type ConsentProof = {
 
 export type SubscriberDetail = {
   subscriber: SubscriberRow;
+  profile: SubscriberProfile;
   proof: ConsentProof | null;
   timeline: FeedEvent[];
 };
@@ -335,7 +344,7 @@ export type BroadcastReport = BroadcastSummary & {
 // The composer's write path (§2.4, AC-B4, AC-B6) — mirrors apps/api/src/domain/broadcast/**
 // ---------------------------------------------------------------------------------------------
 
-export type LintSeverity = 'block' | 'warn';
+export type LintSeverity = 'block' | 'warn' | 'info';
 
 /** One finding from the server-authoritative lint (`filterLint.ts`). `message` is the Hebrew
  * "what · why · fix" sentence, the three parts joined by ` · ` — see `splitLintMessage`. */
@@ -735,9 +744,15 @@ export type ConsentBasis = 'paper_form' | 'existing_customers' | 'event_signup' 
 
 export type ImportMapping = {
   email: number; name: number | null; group: number | null; groupName?: string | null;
+  /** Columns that go into the owner's own fields. */
+  fields?: { fieldId: string; column: number }[];
 };
 
 export type ImportBatch = {
+  /** {fieldId: cells that could not be read}. */
+  fieldIssues?: Record<string, number>;
+  /** When the owner put the file's details on people who were already on the list. */
+  fieldsUpdatedAt?: string | null;
   id: string;
   filename: string | null;
   sheetCount: number | null;
@@ -995,7 +1010,9 @@ export type RuleCondition =
   | { kind: 'broadcast'; op: 'received' | 'not_received'; broadcastId: string }
   | { kind: 'mailed'; op: 'within' | 'not_within'; days: number }
   | { kind: 'source'; op: 'is'; value: 'import' | 'inbound_email' }
-  | { kind: 'file'; op: 'requested' | 'not_requested'; fileId: string | null };
+  | { kind: 'file'; op: 'requested' | 'not_requested'; fileId: string | null }
+  | { kind: 'field'; op: string; fieldId: string; value?: string | number }
+  | { kind: 'activity'; op: 'silent'; days: number };
 export type GroupRule = { match: 'all' | 'any'; conditions: RuleCondition[] };
 
 export type TriggerKind = 'subscribed' | 'joined_group' | 'file_requested';

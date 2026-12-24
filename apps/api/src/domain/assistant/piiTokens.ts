@@ -13,7 +13,7 @@
  * (restored byte for byte): the model never sees a bracket it did not receive from us, and no owner text can forge a token.
  */
 import { inlineText } from '../design/markup.ts';
-import { personalise } from '../design/personalize.ts';
+import { NOBODY, personalise } from '../design/personalize.ts';
 import { normaliseForLint } from '../templates/templatesPure.ts';
 import { detectPii } from './piiDetect.ts';
 import type { PiiKind } from './piiDetect.ts';
@@ -86,7 +86,7 @@ const UNSEEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u{E0000}-\u{E01EF}]|(?<
  */
 export function readAs(text: string): { typed: string; nameless: string; named: string } {
   const typed = inlineText(normaliseForLint(text).replace(/[\u3002\uFF61\u06D4]/g, '.').replace(UNSEEN, '').replace(/\s+/g, ' '));
-  return { typed, nameless: inlineText(personalise(typed, { name: null })), named: inlineText(personalise(typed, { name: 'אבג' })) };
+  return { typed, nameless: inlineText(personalise(typed, NOBODY)), named: inlineText(personalise(typed, { name: 'אבג', fields: () => 'אבג' })) };
 }
 export function readings(text: string): string[] { return [...new Set(Object.values(readAs(text)))]; }
 function edgesOf(text: string): [string, Edge][] {

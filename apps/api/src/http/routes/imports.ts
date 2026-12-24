@@ -15,8 +15,11 @@ import { boundaryOf, parseMultipart } from '../../lib/multipart.ts';
 import { CONSENT_BASES, ATTESTATION_TEXT_HE, ATTESTATION_VERSION } from '../../domain/import/attestation.ts';
 import {
   ImportError, batchView, batchViewFull, cancelBatch, createFromBytes, groupPanel, listOpenBatches, listRows, loadBatch, manualAdd,
-  manualPreview, markReady, overrideEncoding, saveMapping, setRowExcluded, setSkippedGroups, startCommit, uploadWithBlobCleanup,
+  manualPreview, markReady, overrideEncoding, saveMapping, setRowExcluded, setSkippedGroups, startCommit, updateExisting, uploadWithBlobCleanup,
 } from '../../domain/import/service.ts';
+
+import { contentChanged, requireDigest } from '../reviewGuard.ts';
+import { requireOwner } from './ft2Shared.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const batchId = (ctx: Ctx): string => { const v = ctx.params['id'] ?? ''; if (!UUID.test(v)) throw notFound('import'); return v; };
@@ -135,6 +138,19 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
     handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => batchView(
       await saveMapping(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, batchId: batchId(ctx),
         mapping: ctx.body['mapping'] ?? ctx.body, ownerEmail: ctx.principal.user.email }), ctx.deps.imports))),
+  },
+  {
+    // Details of people already on the list, from this file. No status, consent, invitation or group changes.
+    method: 'POST', url: '/api/imports/:id/update-existing', auth: 'session', capability: 'owner_commit', review: 'digest', resourceParam: 'id', resource: 'import', ownIdProbe: { expectStatus: 400 },
+    handler: async (ctx) => {
+      requireOwner(ctx);
+      const id = batchId(ctx);
+      if (!(await ctx.tenant((tx) => loadBatch(tx, ctx.principal.tenantId, id)))) throw notFound('import');
+      const reviewDigest = requireDigest(ctx.body, 'reviewDigest');
+      const out = await guarded(() => ctx.tenant((tx) => updateExisting(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, batchId: id, reviewDigest })));
+      if (!out.ok) throw contentChanged('review_changed');
+      return { people: out.people };
+    },
   },
   {
     method: 'POST', url: '/api/imports/:id/ready', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'import', ownIdProbe: { expectStatus: 400 },

@@ -18,6 +18,7 @@ import { findPictures } from '../../domain/pictures/service.ts';
 import { renderDesignHtml } from '../../domain/design/render.ts';
 import { surroundingsOf } from '../../domain/design/service.ts';
 import { PALETTE_IDS, type PaletteId } from '../../domain/design/theme.ts';
+import { sampleLookup } from '../../domain/people/fields.ts';
 import { getTemplate } from '../../domain/templates/service.ts';
 import { withApprovedIdentity, type ApprovedIdentity } from '../../domain/tenant/approvedIdentity.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
@@ -56,10 +57,11 @@ async function render(ctx: Ctx, tx: Tx, design: EmailDesign, subject: string, sp
   if (group !== null && group !== 'none' && !isUuid(group)) throw badRequest('group must be an id or none');
   const pictures = one(ctx.query['pictures']) === 'off' ? new Map<string, string>() : await pictureData(ctx, tx, design);
   const around = surroundingsOf(tenant, ctx.deps.compose.platformMailDomain);
+  const name = one(ctx.query['name']) ?? SAMPLE_NAME;
   return renderDesignHtml({
     design, subject,
     ctx: {
-      ...around, person: { name: one(ctx.query['name']) ?? SAMPLE_NAME },
+      ...around, person: { name, fields: await sampleLookup(tx, ctx.principal.tenantId, name !== '') },
       groupIds: group === null ? null : new Set(group === 'none' ? [] : [group]),
       pictureSrc: (p) => pictures.get(p.pictureId) ?? null, ...(spots ? { spots } : {}),
       files: new Map(fileBlocksOf(design).map((b) => [b.fileId, 'כאן יופיע קישור הצפייה בקובץ, אישי לכל נמען'])),

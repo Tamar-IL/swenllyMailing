@@ -317,9 +317,11 @@ describe('FT-2 groups, group audiences and review-bound commits', () => {
         const missing = await api<Err>(t, s, r.method, url, {});
         assert.equal(missing.status, 400, `${r.method} ${r.url} without a digest`);
         assert.equal(missing.body.error, 'digest_required', `${r.method} ${r.url}`);
-        const wrong = await api<Err>(t, s, r.method, url, { ...(r.url.endsWith('/members') ? { add: [], remove: [], reviewDigest: '0'.repeat(64) } : r.resource === 'automation' ? { reviewDigest: '0'.repeat(64) } : { contentDigest: '0'.repeat(64) }) });
+        const wrong = await api<Err>(t, s, r.method, url, { ...(r.url.endsWith('/members') ? { add: [], remove: [], reviewDigest: '0'.repeat(64) } : r.resource === 'automation' || r.resource === 'import' ? { reviewDigest: '0'.repeat(64) } : { contentDigest: '0'.repeat(64) }) });
         assert.ok(wrong.status === 409 || wrong.status === 400, `${r.method} ${r.url} wrong digest -> ${wrong.status}`);
         assert.notEqual(wrong.status, 200, `${r.method} ${r.url} accepted a wrong digest`);
+        // The batch is in the right state, so only the digest can be the reason.
+        if (r.resource === 'import') assert.equal(wrong.body.error, 'review_changed', r.url);
       }
     });
 
@@ -335,6 +337,11 @@ describe('FT-2 groups, group audiences and review-bound commits', () => {
         const r = await api<{ automation: { id: string } }>(t, s, 'POST', '/api/automations', { name: `a-${Math.random().toString(36).slice(2, 8)}`, trigger: { kind: 'subscribed' } });
         assert.equal(r.status, 200, JSON.stringify(r.body));
         return r.body.automation.id;
+      }
+      if (kind === 'import') {
+        return (await t.db.withTenant(shop.id, (tx) => tx.query<{ id: string }>(
+          `INSERT INTO import_batches (tenant_id, source, status, mapping, staged_expires_at) VALUES ($1,'file_csv','mapped','{"email":0}', $2) RETURNING id`,
+          [shop.id, new Date(t.clock.now().getTime() + 86_400_000)]))).rows[0]!.id;
       }
       throw new Error(`no fixture for ${kind}`);
     }

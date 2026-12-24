@@ -5,12 +5,13 @@
  * user of the account that owns it. There is no public address for a picture: a message carries its own copy.
  */
 import type { Ctx, DashboardRoute } from '../kernel.ts';
-import { badRequest, notFound } from '../kernel.ts';
+import { badRequest, HttpError, notFound } from '../kernel.ts';
+import { createIpGate, type IpGate } from '../ipGate.ts';
 import { NotFoundError } from '../../lib/errors.ts';
 import { boundaryOf, parseMultipart } from '../../lib/multipart.ts';
 import { readBrand, saveBrand } from '../../domain/brand/service.ts';
 import { PICTURE_LIMITS } from '../../domain/pictures/inspect.ts';
-import { addPicture, findPicture, listPictures, readPicture, removePicture, updatePicture } from '../../domain/pictures/service.ts';
+import { addPicture, findPicture, listPictures, readPicture, removePicture, updatePicture, UPLOADS_PER_HOUR } from '../../domain/pictures/service.ts';
 import { idParam, requireOwner, toHttp, withRefusals } from './ft2Shared.ts';
 
 const one = (v: string | string[] | undefined): string => (Array.isArray(v) ? v[0] : v) ?? '';
@@ -20,6 +21,15 @@ const limits = (ctx: Ctx) => ({
   pictureBytes: PICTURE_LIMITS.bytes, messageBytes: PICTURE_LIMITS.messageBytes, perTenant: PICTURE_LIMITS.perTenant,
   sendable: ctx.deps.compose.picturesSupported !== false,
 });
+
+/** Per account, one counter per app: the same shape as the storage-connect gate in `dashboard.ts`. */
+const gates = new WeakMap<object, IpGate>();
+const uploadGate = (ctx: Ctx): IpGate => {
+  const key = ctx.deps.config as unknown as object;
+  let gate = gates.get(key);
+  if (!gate) gates.set(key, gate = createIpGate({ limit: UPLOADS_PER_HOUR, windowMs: 60 * 60_000 }));
+  return gate;
+};
 
 export const PICTURE_ROUTES: readonly DashboardRoute[] = [
   {
@@ -35,6 +45,7 @@ export const PICTURE_ROUTES: readonly DashboardRoute[] = [
     bodyLimit: () => PICTURE_LIMITS.bytes * 4,   // a phone photo sent without the browser's own shrinking gets a kind answer, not a cut line
     review: { none: 'the owner adds a picture they are looking at; nothing is sent' },
     handler: async (ctx) => {
+      if (!uploadGate(ctx).allow(ctx.principal.tenantId, ctx.now)) throw new HttpError(429, 'picture_uploads_paused', 'too many pictures in one hour');
       const header = ctx.request.headers['content-type'];
       const boundary = boundaryOf((Array.isArray(header) ? header[0] : header) ?? null);
       const raw = ctx.request.body;
@@ -66,6 +77,12 @@ export const PICTURE_ROUTES: readonly DashboardRoute[] = [
     handler: async (ctx) => {
       const row = await ctx.tenant((tx) => findPicture(tx, ctx.principal.tenantId, idParam(ctx, 'picture')));
       if (!row) throw notFound('picture');
+      // Kept by the browser, but asked for again every time: after signing out, a shared computer shows none of them.
+      const tag = `"${row.sha256}"`;
+      ctx.reply.header('cache-control', 'private, no-cache');
+      ctx.reply.header('etag', tag);
+      ctx.reply.header('vary', 'cookie');
+      if (one(ctx.request.headers['if-none-match']) === tag) { ctx.reply.code(304); return ''; }
       const bytes = await ctx.deps.ports.blobStore.get({ key: row.blobKey }).catch((err: unknown) => { if (err instanceof NotFoundError) throw notFound('picture'); throw err; });
       // The type is the one the server found in the bytes, never what was uploaded with them.
       ctx.reply.header('content-type', row.contentType);
@@ -73,7 +90,6 @@ export const PICTURE_ROUTES: readonly DashboardRoute[] = [
       ctx.reply.header('content-security-policy', "default-src 'none'; sandbox");
       ctx.reply.header('cross-origin-resource-policy', 'same-origin');
       ctx.reply.header('content-disposition', 'inline');
-      ctx.reply.header('cache-control', 'private, max-age=3600, immutable');   // an id never changes its bytes
       return bytes;
     },
   },

@@ -48,7 +48,7 @@ describe('arch: route capability tags (INV-AI-1)', () => {
 const FORBIDDEN = [
   'domain/import/', 'domain/broadcast/compose.ts', 'domain/broadcast/send.ts', 'domain/broadcast/materialize.ts', 'domain/broadcast/audience.ts',
   'domain/groups/service.ts', 'domain/templates/service.ts', 'domain/testsend/service.ts', 'domain/billing/', 'domain/mail/', 'domain/auth/',
-  'jobs/', 'http/', 'adapters/', 'composition.ts', 'app.ts',
+  'domain/people/', 'jobs/', 'http/', 'adapters/', 'composition.ts', 'app.ts',
 ];
 function closure(entries: string[]): Set<string> {
   const seen = new Set<string>(); const stack = [...entries];

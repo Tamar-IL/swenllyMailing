@@ -18,6 +18,8 @@ import {
   purgeRawInbound, purgeWebhookNonces,
 } from '../../domain/subscribe/purge.ts';
 import { purgeExpiredJobs, purgeOldRateCounters } from '../../domain/jobs/retention.ts';
+import type { BlobStorePort } from '../../ports/types.ts';
+import { purgeHiddenPicturesAllTenants } from '../../domain/pictures/service.ts';
 import { purgeAssistantConversationsAllTenants } from '../../domain/assistant/retention.ts';
 
 export function purgePendingSubscribersHandler(deps: { db: Db; logger: Logger; clock: Clock }): JobHandler {
@@ -40,14 +42,19 @@ export function purgeRawInboundHandler(deps: { db: Db; logger: Logger; clock: Cl
  * E4. Same family as `purge_raw_inbound`, one difference that matters: this sweep is TENANT-
  * scoped, because "is this row still consent evidence" is a question only the tenant's own role
  * can ask (`consent_records` is TENANT-class). See `0040`.
+ *
+ * The pictures nothing uses any more go in the same run: they are held by the messages this account keeps.
  */
 export function purgeOutboundSendsHandler(
-  deps: { db: Db; logger: Logger; ttlDays: number; clock: Clock },
+  deps: { db: Db; logger: Logger; ttlDays: number; clock: Clock; blobStore: BlobStorePort },
 ): JobHandler {
   return async () => {
     const results = await purgeOutboundSendsAllTenants(deps.db, deps.ttlDays, deps.clock.now());
     const purged = results.reduce((n, r) => n + r.sends, 0);
     deps.logger.info({ tenants: results.length, purged, ttlDays: deps.ttlDays }, 'purge.outbound_sends');
+    const pictures = await purgeHiddenPicturesAllTenants(deps.db, deps.blobStore, deps.clock.now(),
+      (tenantId, err) => deps.logger.error({ tenantId, err: err instanceof Error ? err.message : String(err) }, 'purge.hidden_pictures_failed'));
+    deps.logger.info({ purged: pictures }, 'purge.hidden_pictures');
   };
 }
 

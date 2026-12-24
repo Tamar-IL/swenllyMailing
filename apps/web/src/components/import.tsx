@@ -25,6 +25,7 @@ import { AssistantSkipLink } from './assistant.tsx';
 import { IconChevron, IconUpload } from './icons.tsx';
 import { StepNarration, type NarrationStep } from './narration.tsx';
 import * as he from '../i18n/he.ts';
+import * as hp from '../i18n/hePeople.ts';
 import { formatDateTime, formatNumber, formatTime, plural } from '../lib/format.ts';
 import { useOnline } from '../lib/hooks.tsx';
 import type { ConsentBasis, GroupEntry, ImportBatch, ImportConfig, ImportRow } from '../lib/api.ts';
@@ -204,12 +205,17 @@ export function ProcessingView({ pasted = false }: { pasted?: boolean }) {
 // Column mapping (doc 21 §7.2, visual 23 §6.2)
 // ---------------------------------------------------------------------------------------------
 
-const ROLE_ORDER: Role[] = ['email', 'name', 'group', 'skip'];
+const ROLE_ORDER = ['email', 'name', 'group', 'skip'] as const;
+const NEW_FIELD = 'new-field';
 
 export function MappingTable({
   headers, roles, autoDetected, error, onRole, groupName, onGroupName, hasGroupColumn,
-  busy, serverError, onContinue, sample, sheetCount, encoding, pasted = false,
+  busy, serverError, onContinue, sample, sheetCount, encoding, pasted = false, fields = [], onNewField,
 }: {
+  /** The owner's own fields, as more places a column can go. */
+  fields?: readonly { id: string; name: string }[] | undefined;
+  /** Offered to the owner only: makes a field for this column without leaving the import. */
+  onNewField?: ((column: number) => void) | undefined;
   headers: readonly string[];
   roles: readonly Role[];
   /** Roles the app chose from the header names: shown, never silent. */
@@ -266,9 +272,15 @@ export function MappingTable({
                   aria-required={roles[i] === 'email' || undefined}
                   aria-invalid={(error === 'no_email' || error === 'two_email') && roles[i] === 'email' ? true : undefined}
                   value={roles[i] ?? 'skip'}
-                  onChange={(e) => onRole(i, e.currentTarget.value as Role)}
+                  onChange={(e) => (e.currentTarget.value === NEW_FIELD ? onNewField?.(i) : onRole(i, e.currentTarget.value as Role))}
                 >
                   {ROLE_ORDER.map((role) => <option key={role} value={role}>{he.imports.roles[role]}</option>)}
+                  {fields.length > 0 || onNewField ? (
+                    <optgroup label={hp.importing.fieldsGroup}>
+                      {fields.map((f) => <option key={f.id} value={`field:${f.id}`}>{f.name}</option>)}
+                      {onNewField ? <option value={NEW_FIELD}>{hp.importing.newField}</option> : null}
+                    </optgroup>
+                  ) : null}
                 </select>
                 {autoDetected && roles[i] !== 'skip'
                   ? <span className="import-mapping__auto">{he.imports.autoDetected}</span> : null}

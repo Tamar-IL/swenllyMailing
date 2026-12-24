@@ -5,17 +5,25 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Button, Modal, TextArea, TextField } from '../primitives.tsx';
 import * as he from '../../i18n/heDesigner.ts';
-import { insertAt, nameToken, toggleMark, type Edit, type Mark } from '../../lib/design.ts';
+import { SelectField } from '../automation.tsx';
+import * as hp from '../../i18n/hePeople.ts';
+import { useQuery } from '../../lib/hooks.tsx';
+import type { FieldList } from '../../lib/people.ts';
+import { fieldToken, insertAt, nameToken, toggleMark, type Edit, type Mark } from '../../lib/design.ts';
 
 const SHORTCUT: Record<string, Mark> = { b: 'bold', u: 'underline', i: 'italic' };
 
 export function NameDialog({ open, onClose, onInsert }: { open: boolean; onClose: () => void; onInsert: (token: string) => void }) {
   const [kind, setKind] = useState<'full' | 'first'>('full');
   const [fallback, setFallback] = useState(he.rich.fallbackDefault);
-  const submit = () => onInsert(nameToken(kind, fallback));
+  /** The name of one of the owner's own fields; empty = the reader's name, by `kind`. */
+  const [field, setField] = useState('');
+  const own = useQuery<FieldList>(open ? '/api/subscriber-fields' : null).data?.fields ?? [];
+  useEffect(() => { if (open) { setField(''); setFallback(he.rich.fallbackDefault); } }, [open]);
+  const submit = () => onInsert(field ? fieldToken(field, fallback) : nameToken(kind, fallback));
   return (
     <Modal
-      open={open} title={he.rich.nameTitle} onClose={onClose}
+      open={open} title={own.length > 0 ? hp.insert.title : he.rich.nameTitle} onClose={onClose}
       footer={(
         <>
           <Button variant="secondary" onClick={onClose}>{he.rich.cancel}</Button>
@@ -28,12 +36,16 @@ export function NameDialog({ open, onClose, onInsert }: { open: boolean; onClose
           <legend>{he.rich.nameKind}</legend>
           {(['full', 'first'] as const).map((k) => (
             <label key={k} className="segmented__opt">
-              <input type="radio" name="name-kind" checked={kind === k} onChange={() => setKind(k)} />
+              <input type="radio" name="name-kind" checked={field === '' && kind === k} onChange={() => { setKind(k); setField(''); if (field) setFallback(he.rich.fallbackDefault); }} />
               <span>{k === 'full' ? he.rich.nameFull : he.rich.nameFirst}</span>
             </label>
           ))}
         </fieldset>
-        <TextField label={he.rich.fallback} value={fallback} maxLength={60} data-autofocus onChange={(e) => setFallback(e.currentTarget.value)} />
+        {own.length > 0 ? (
+          <SelectField label={hp.insert.orField} placeholder={hp.insert.noField} value={field} options={own.map((f) => ({ value: f.name, label: f.name }))}
+            onChange={(v) => { setField(v); setFallback(v ? '' : he.rich.fallbackDefault); }} />
+        ) : null}
+        <TextField label={field ? hp.insert.fallbackField : he.rich.fallback} help={field && fallback.trim() === '' ? hp.insert.noFallback : undefined} value={fallback} maxLength={60} data-autofocus onChange={(e) => setFallback(e.currentTarget.value)} />
       </form>
     </Modal>
   );

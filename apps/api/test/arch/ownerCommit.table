@@ -8,6 +8,7 @@ DELETE /api/imports/:id
 DELETE /api/pictures/:id
 DELETE /api/team/invites/:id
 DELETE /api/team/members/:id
+DELETE /api/subscriber-fields/:id
 DELETE /api/templates/:id
 PATCH /api/automations/:id
 PATCH /api/automations/:id/steps/:stepId
@@ -22,6 +23,8 @@ PATCH /api/settings
 PATCH /api/settings/assistant
 PATCH /api/setup/mode
 PATCH /api/team/members/:id
+PATCH /api/subscriber-fields/:id
+PATCH /api/subscribers/:id
 PATCH /api/templates/:id
 POST /api/automations
 POST /api/automations/:id/activate
@@ -43,6 +46,7 @@ POST /api/campaigns/bulk
 POST /api/design/from-text
 POST /api/files
 POST /api/group-rules/preview
+POST /api/group-suggestions
 POST /api/groups
 POST /api/groups/:id/archive
 POST /api/groups/:id/members
@@ -57,6 +61,7 @@ POST /api/imports/:id/exclude
 POST /api/imports/:id/groups
 POST /api/imports/:id/mapping
 POST /api/imports/:id/ready
+POST /api/imports/:id/update-existing
 POST /api/imports/paste
 POST /api/inbound/approvals/:id/approve
 POST /api/inbound/approvals/:id/reject
@@ -78,7 +83,11 @@ POST /api/setup/template/skip
 POST /api/setup/template/unskip
 POST /api/setup/test_email/skip
 POST /api/setup/test_email/unskip
+POST /api/subscriber-fields
 POST /api/subscribers/:id/unsubscribe
+POST /api/subscribers/bulk
+POST /api/subscribers/bulk/preview
+POST /api/subscribers/export
 POST /api/subscribers/manual
 POST /api/subscribers/manual/preview
 POST /api/team/invites

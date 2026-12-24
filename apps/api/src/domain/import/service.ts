@@ -36,6 +36,9 @@ import { decodeBytes, normaliseText } from './decode.ts';
 import { ImportParseError, parseCsvIsolated } from './parseCsv.ts';
 import { parseXlsxIsolated } from './parseXlsx.ts';
 import { classifyBatch, mapRow, ownerCounts, type ClassifyDeps, type Mapping } from './classify.ts';
+import type { FieldColumn } from './classify.ts';
+import { fieldDefs, MAX_FIELDS, writeValues, type FieldDef } from '../people/fields.ts';
+import { parseFieldValue } from '../people/values.ts';
 import { inviteDelayMs } from './waves.ts';
 import {
   ATTESTATION_TEXT_HE, ATTESTATION_VERSION, attestationRecordText, isConsentBasis, type ConsentBasis,
@@ -73,12 +76,14 @@ export type BatchRow = {
   rows_fingerprint: string | null; ready_reminder_at: Date | null; low_confirm_flagged_at: Date | null;
   staged_expires_at: Date; created_at: Date; rows_purged_at: Date | null; retain_until: Date | null;
   original_filename: string | null; encoding_override: string | null; sheet_count: number | null; last_invite_due_at: Date | null; decode_exact: boolean | null;
+  field_issues: Record<string, number>; fields_updated_at: Date | null;
 };
 const BATCH_COLS = `id, source::text, status::text, error_code::text, file_sha256, file_bytes, detected_encoding,
   row_count, counts, mapping, headers, consent_basis::text, consent_note, review_digest, created_by_user_id,
   owner_ready_at, ready_expires_at, committed_at, halted_at, halt_reason::text, invites_scheduled, invites_sent,
   bounces, complaints, not_requested, declined, confirmed, rows_fingerprint, ready_reminder_at, low_confirm_flagged_at,
-  staged_expires_at, created_at, rows_purged_at, retain_until, original_filename, encoding_override, sheet_count, last_invite_due_at, decode_exact`;
+  staged_expires_at, created_at, rows_purged_at, retain_until, original_filename, encoding_override, sheet_count, last_invite_due_at, decode_exact,
+  field_issues, fields_updated_at`;
 
 export async function loadBatch(tx: Tx, tenantId: string, id: string, forUpdate = false): Promise<BatchRow | null> {
   const r = await tx.query<BatchRow>(
@@ -122,6 +127,7 @@ export function batchView(b: BatchRow, deps: Pick<ImportDeps, 'cfg' | 'clock'>):
       objections: b.not_requested + b.declined + b.complaints, bounces: b.bounces,
       estimatedFinishAt: estimatedFinishAt(b, deps.clock.now()),
     },
+    fieldIssues: b.field_issues, fieldsUpdatedAt: b.fields_updated_at,
     commitEnabled: deps.cfg.commitEnabled, createdAt: b.created_at,
   };
 }
@@ -351,14 +357,22 @@ export function validateMapping(raw: unknown, headerCount: number): Mapping {
     return v as number;
   };
   const email = idx(o['email'], true)!; const name = idx(o['name'], false); const group = idx(o['group'], false);
-  const cols = [email, name, group].filter((c): c is number => c !== null);
+  const rawFields = o['fields'] ?? [];
+  if (!Array.isArray(rawFields) || rawFields.length > MAX_FIELDS) throw new ImportError(400, 'invalid_mapping');
+  const fields = rawFields.map((f: unknown): FieldColumn => {
+    const x = (f ?? {}) as Record<string, unknown>;
+    if (typeof x['fieldId'] !== 'string' || !/^[0-9a-f-]{36}$/i.test(x['fieldId'])) throw new ImportError(400, 'invalid_mapping');
+    return { fieldId: x['fieldId'].toLowerCase(), column: idx(x['column'], true)! };
+  });
+  if (new Set(fields.map((f) => f.fieldId)).size !== fields.length) throw new ImportError(400, 'invalid_mapping');
+  const cols = [email, name, group, ...fields.map((f) => f.column)].filter((c): c is number => c !== null);
   if (new Set(cols).size !== cols.length) throw new ImportError(400, 'invalid_mapping');
   let groupName: string | null = null;
   if (o['groupName'] !== undefined && o['groupName'] !== null) {
     if (typeof o['groupName'] !== 'string' || o['groupName'].trim().length < 1 || o['groupName'].trim().length > 40 || group !== null) throw new ImportError(400, 'invalid_mapping');
     groupName = o['groupName'].trim().normalize('NFC');
   }
-  return { email, name, group, groupName };
+  return { email, name, group, groupName, ...(fields.length > 0 ? { fields } : {}) };
 }
 
 export async function ownerAddressesFor(tx: Tx, tenantId: string, ownerEmail: string): Promise<string[]> {
@@ -374,6 +388,23 @@ export async function saveMapping(
   if (!b) throw new ImportError(404, 'not_found');
   if (b.status !== 'staged' && b.status !== 'mapped') throw new ImportError(409, 'wrong_state', 'wrong_state', { status: b.status });
   const mapping = validateMapping(input.mapping, (b.headers ?? []).length);
+  const defs = mapping.fields ? await fieldDefs(tx, input.tenantId) : [];
+  const columns = (mapping.fields ?? []).map((f) => {
+    const def = defs.find((d) => d.id === f.fieldId);
+    if (!def) throw new ImportError(400, 'field_not_found');
+    return { ...f, kind: def.kind };
+  });
+  // A cell that does not read as its field's kind is left out and counted; the owner sees the count before saving the list.
+  const issues: Record<string, number> = {};
+  const fieldValues = (raw: string[]): string | null => {
+    const out: Record<string, string> = {};
+    for (const c of columns) {
+      const v = parseFieldValue(c.kind, raw[c.column], { serial: b.source === 'file_xlsx' });
+      if (!v.ok) issues[c.fieldId] = (issues[c.fieldId] ?? 0) + 1;
+      else if (v.value !== null) out[c.fieldId] = v.value;
+    }
+    return Object.keys(out).length > 0 ? JSON.stringify(out) : null;
+  };
   let after = 0;
   for (;;) {
     const page = await tx.query<{ row_no: number; raw: string[] }>(
@@ -383,17 +414,17 @@ export async function saveMapping(
     after = page.rows[page.rows.length - 1]!.row_no;
     const mapped = page.rows.map((r) => mapRow(r.raw, mapping));
     await tx.query(
-      `UPDATE import_rows r SET email = u.email::citext, display_name = u.name, group_value = u.grp
-         FROM unnest($3::int[], $4::text[], $5::text[], $6::text[]) AS u(row_no, email, name, grp)
+      `UPDATE import_rows r SET email = u.email::citext, display_name = u.name, group_value = u.grp, field_values = u.fields::jsonb
+         FROM unnest($3::int[], $4::text[], $5::text[], $6::text[], $7::text[]) AS u(row_no, email, name, grp, fields)
         WHERE r.tenant_id = $1 AND r.batch_id = $2 AND r.row_no = u.row_no`,
-      [input.tenantId, input.batchId, page.rows.map((r) => r.row_no), mapped.map((m) => m.email), mapped.map((m) => m.name), mapped.map((m) => m.group)]);
+      [input.tenantId, input.batchId, page.rows.map((r) => r.row_no), mapped.map((m) => m.email), mapped.map((m) => m.name), mapped.map((m) => m.group), page.rows.map((r) => fieldValues(r.raw))]);
   }
   // M-2 (Critic 71): the excluded set is never trimmed here. An address the owner took out stays out for the life of the
   // batch, even while the mapping points elsewhere and when it comes back (an exclusion may only get stricter, never lapse).
   const counts = ownerCounts(await classifyBatch(tx, classifyDeps(deps), input.tenantId, input.batchId,
     await ownerAddressesFor(tx, input.tenantId, input.ownerEmail)));
-  await tx.query(`UPDATE import_batches SET status = 'mapped', mapping = $3::jsonb, counts = $4::jsonb, rows_fingerprint = $5 WHERE tenant_id = $1 AND id = $2`,
-    [input.tenantId, input.batchId, JSON.stringify(mapping), JSON.stringify(counts), await rowsFingerprint(tx, input.tenantId, input.batchId)]);
+  await tx.query(`UPDATE import_batches SET status = 'mapped', mapping = $3::jsonb, counts = $4::jsonb, rows_fingerprint = $5, field_issues = $6::jsonb, fields_updated_at = NULL WHERE tenant_id = $1 AND id = $2`,
+    [input.tenantId, input.batchId, JSON.stringify(mapping), JSON.stringify(counts), await rowsFingerprint(tx, input.tenantId, input.batchId), JSON.stringify(issues)]);
   await audit(tx, { tenantId: input.tenantId, action: 'import.mapped', decision: 'accepted', actorType: 'user', actorUserId: input.userId,
     subjectType: 'import_batch', subjectId: input.batchId, detail: { counts } });
   return (await loadBatch(tx, input.tenantId, input.batchId))!;
@@ -596,12 +627,45 @@ export async function commitBatchJob(db: Db, deps: ImportDeps, p: { tenantId: st
   });
 }
 
+/** A row's values as writes. A field deleted since the columns were mapped is simply no longer there to write to. */
+const rowValues = (defs: readonly FieldDef[], subscriberId: string, values: Record<string, string> | null) =>
+  Object.entries(values ?? {}).flatMap(([fieldId, value]) => { const d = defs.find((x) => x.id === fieldId); return d ? [{ subscriberId, fieldId, kind: d.kind, value }] : []; });
+
+/**
+ * People in the file who are ALREADY on the list: put the file's names and fields on them. A separate click from the
+ * import itself, bound to what the owner saw. It changes details only: no status, no consent, no invitation, no group.
+ * A value in the file replaces the one on record; an empty cell clears nothing; a name is only filled in where there is none.
+ */
+export async function updateExisting(
+  tx: Tx, deps: ImportDeps, input: { tenantId: string; userId: string; batchId: string; reviewDigest: string },
+): Promise<{ ok: true; people: number } | { ok: false }> {
+  const b = await loadBatch(tx, input.tenantId, input.batchId, true);
+  if (!b) throw new ImportError(404, 'not_found');
+  if (b.status !== 'mapped') throw new ImportError(409, 'wrong_state', 'wrong_state', { status: b.status });
+  if (input.reviewDigest !== batchDigest(b)) return { ok: false };
+  const now = deps.clock.now();
+  const defs = await fieldDefs(tx, input.tenantId);
+  const rows = (await tx.query<{ sid: string; name: string | null; values: Record<string, string> | null }>(
+    `SELECT s.id AS sid, r.display_name AS name, r.field_values AS values FROM import_rows r JOIN subscribers s ON s.tenant_id = r.tenant_id AND s.email = r.email
+      WHERE r.tenant_id = $1 AND r.batch_id = $2 AND r.class = 'already_on_list' AND NOT s.is_test AND (r.display_name IS NOT NULL OR r.field_values IS NOT NULL)`,
+    [input.tenantId, input.batchId])).rows;
+  if (rows.length === 0) throw new ImportError(409, 'nothing_to_update');
+  await writeValues(tx, input.tenantId, rows.flatMap((r) => rowValues(defs, r.sid, r.values)), now);
+  const named = rows.filter((r) => r.name !== null);
+  await tx.query(`UPDATE subscribers s SET display_name = x.name FROM unnest($2::uuid[], $3::text[]) AS x(id, name) WHERE s.tenant_id = $1 AND s.id = x.id AND s.display_name IS NULL`,
+    [input.tenantId, named.map((r) => r.sid), named.map((r) => r.name)]);
+  await tx.query(`UPDATE import_batches SET fields_updated_at = $3 WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.batchId, now]);
+  await audit(tx, { tenantId: input.tenantId, action: 'import.fields_updated', decision: 'accepted', actorType: 'user', actorUserId: input.userId,
+    subjectType: 'import_batch', subjectId: input.batchId, at: now, detail: { people: rows.length } });
+  return { ok: true, people: rows.length };
+}
+
 async function commitChunk(
   tx: Tx, deps: ImportDeps, p: { tenantId: string; batchId: string; ownerEmail: string }, b: BatchRow, firstImport: boolean, total: number,
 ): Promise<number> {
   const now = deps.clock.now();
-  const rows = await tx.query<{ row_no: number; email: string; display_name: string | null; group_value: string | null }>(
-    `SELECT row_no, email::text AS email, display_name, group_value FROM import_rows
+  const rows = await tx.query<{ row_no: number; email: string; display_name: string | null; group_value: string | null; field_values: Record<string, string> | null }>(
+    `SELECT row_no, email::text AS email, display_name, group_value, field_values FROM import_rows
       WHERE tenant_id = $1 AND batch_id = $2 AND class = 'new' AND subscriber_id IS NULL ORDER BY row_no LIMIT ${CHUNK} FOR UPDATE`,
     [p.tenantId, p.batchId]);
   if (rows.rows.length === 0) return 0;
@@ -620,6 +684,7 @@ async function commitChunk(
   const basis = b.consent_basis as ConsentBasis;
   const recordText = attestationRecordText(basis, b.consent_note, p.ownerEmail || attestedBy, p.batchId, b.file_sha256);
   const groupCache = new Map<string, string>();
+  const defs = rows.rows.some((r) => r.field_values !== null) ? await fieldDefs(tx, p.tenantId) : [];
   let scheduled = 0; let lastDue: Date | null = null;
 
   for (const r of rows.rows) {
@@ -641,6 +706,7 @@ async function commitChunk(
        VALUES ($1,$2,$3::citext,'pending','double_opt_in',$4,$5::citext,'absent',$6,$7,'dmarc_verified','owner_attestation',$8,$9,$10::import_consent_basis,$11)`,
       [p.tenantId, sid, r.email, now, p.ownerEmail || attestedBy, recordText, retainUntil(now, deps.consentRetentionYears),
        p.batchId, readyBy.rb, basis, Number(readyBy.ra)]);
+    await writeValues(tx, p.tenantId, rowValues(defs, sid, r.field_values), now);
     const h = hmacCurrent(deps.cfg.contactHmac, r.email);
     // The tombstone (contact_attempts) is written when the invite is actually SENT, not here: an address
     // a halted batch never mailed must stay re-importable.
@@ -842,8 +908,8 @@ export async function overrideEncoding(
       [input.tenantId, input.batchId, page.rows.map((r) => r.row_no), fixed]);
   }
   // Everything derived from the old reading is dropped: the owner maps again on the corrected text.
-  await tx.query(`UPDATE import_rows SET email = NULL, display_name = NULL, group_value = NULL, class = 'unclassified', dup_of_row = NULL WHERE tenant_id = $1 AND batch_id = $2`, [input.tenantId, input.batchId]);
-  await tx.query(`UPDATE import_batches SET status = 'staged', headers = $3::jsonb, detected_encoding = $4, encoding_override = $4, mapping = NULL, counts = '{}'::jsonb, rows_fingerprint = NULL, review_digest = NULL
+  await tx.query(`UPDATE import_rows SET email = NULL, display_name = NULL, group_value = NULL, field_values = NULL, class = 'unclassified', dup_of_row = NULL WHERE tenant_id = $1 AND batch_id = $2`, [input.tenantId, input.batchId]);
+  await tx.query(`UPDATE import_batches SET status = 'staged', headers = $3::jsonb, detected_encoding = $4, encoding_override = $4, mapping = NULL, counts = '{}'::jsonb, rows_fingerprint = NULL, review_digest = NULL, field_issues = '{}'::jsonb, fields_updated_at = NULL
                    WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.batchId, JSON.stringify(headers), to]);
   await audit(tx, { tenantId: input.tenantId, action: 'import.encoding_overridden', decision: 'accepted', actorType: 'user', actorUserId: input.userId,
     subjectType: 'import_batch', subjectId: input.batchId, detail: { from, to } });

@@ -59,6 +59,7 @@ export async function configureSender(
       commercialLabel: true,
       ...overrides,
     },
+    approvedMessages: 'update',   // some fixtures hold a message that is already on its way
     actorUserId: FIXTURE_ACTOR_USER_ID, actorEmail: FIXTURE_ACTOR_EMAIL,
   }, TEST_MAIL_DOMAIN, new Date()));
   // P2-4a: the send job refuses a tenant with no ACTIVE owner. Provisioning always creates one; a fixture that

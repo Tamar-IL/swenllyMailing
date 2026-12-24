@@ -240,7 +240,7 @@ describe('UX §2.4: the 60-second cancel window is a hard stop before the first 
 
     await clock.advance(61_000);
     await t.app.worker.drain();
-    assert.equal(t.outbound.sent.filter((m) => m.subject.includes('יצא')).length, 1);
+    assert.equal(t.outbound.sent.filter((m) => m.subject.includes('יצא') && !(m.fromAddress ?? '').startsWith('no-reply@')).length, 1);
     assert.equal((await broadcastById(t.db, shop.id, broadcast.id))?.status, 'sent');
   });
 });

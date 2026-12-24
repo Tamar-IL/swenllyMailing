@@ -368,9 +368,9 @@ describe('FT-2 assistant: a full conversation through the real routes', () => {
 
   it('INV-AI-1 and AI-2 over the WHOLE conversation: nothing committed by the assistant, no recipient canary in any request, row or log line', async () => {
     // Whole-conversation job audit: every job kind present is one the OWNER's routes or the platform queue make (the import the owner
-    // committed and its invitations, the queued self-test, the retention sweeps); never a broadcast send.
+    // committed, its invitations and the mail that tells the owner it is done, the queued self-test, the retention sweeps); never a broadcast send.
     const kinds = (await q<{ kind: string }>(`SELECT DISTINCT kind FROM jobs WHERE tenant_id = $1 OR tenant_id IS NULL`, [shop.id])).map((k) => k.kind);
-    assert.deepEqual(kinds.filter((k) => !k.startsWith('purge_') && !['import_parse', 'import_commit', 'send_mail', 'send_owner_test'].includes(k)), [], `unexpected job kinds: ${kinds}`);
+    assert.deepEqual(kinds.filter((k) => !k.startsWith('purge_') && !['import_parse', 'import_commit', 'send_mail', 'send_owner_test', 'send_dashboard_mail'].includes(k)), [], `unexpected job kinds: ${kinds}`);
     assert.ok(!kinds.includes('send_broadcast'), 'no broadcast was ever sent');
     await assertNeverCommitted(await lastJobId(), []);
     const rows = await q<{ t: string }>(`SELECT row_to_json(x)::text AS t FROM assistant_messages x WHERE tenant_id = $1

@@ -173,6 +173,6 @@ export function sitePreview(i: SnippetInput, embedded: string | null): string {
   const popup = embedded === null;
   const shade = i.content.place.kind === 'popup' ? '<div style="position:fixed;inset:0;background:rgba(13,15,20,.58)"></div>' : '';
   return `<!doctype html>
-<html lang="${i.words.lang}" dir="${i.words.dir}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(i.content.title)}</title><style>${SITE_CSS}${popup ? popupCss(i) : ''}</style></head>
+<html lang="${i.words.lang}" dir="${i.words.dir}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(i.content.title)}</title><style>${SITE_CSS}${popup ? `${popupCss(i)}*{animation:none!important}` : ''}</style></head>
 <body>${SITE.replace('@', () => (popup ? '' : `<div style="margin:0 0 20px">${embedded}</div>`))}${popup ? `${shade}${toHtml(popupTree(i)).replace(/^<dialog/, '<dialog open')}` : ''}</body></html>`;
 }

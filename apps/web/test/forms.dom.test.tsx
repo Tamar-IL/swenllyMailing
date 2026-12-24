@@ -17,10 +17,11 @@ const F1 = 'f0000000-0000-4000-8000-000000000001', F2 = 'f0000000-0000-4000-8000
 const group = (id: string, name: string) => ({ id, name, nameOrigin: 'owner_typed', createdByAssistant: false, ownerSaved: true, createdAt: '2026-12-01T09:00:00Z', archivedAt: null, members: 2, active: 2, pending: 0 });
 const content: FormContent = {
   title: 'הצטרפו', intro: 'עדכון בשבוע', button: 'שלחו לי', consent: 'אני מסכים לקבל הודעות', consentTick: false, thanksTitle: 'כמעט סיימנו', thanksText: 'השיבו כן',
-  look: { layout: 'card', big: false, brand: false, palette: 'navy', accent: null, font: 'modern', logo: false }, fields: [{ kind: 'name', label: 'שם', required: false }], groupIds: [G1], choice: null,
+  look: { layout: 'card', big: false, brand: false, palette: 'navy', accent: null, font: 'modern', logo: false, corners: 'soft', align: 'start', picture: null },
+  place: { kind: 'page', side: 'right', edge: 'bottom', after: 5, scroll: null, leave: false, again: 'days', days: 14, computer: true, phone: true, only: [], not: [], from: null, until: null }, fields: [{ kind: 'name', label: 'שם', required: false }], groupIds: [G1], choice: null,
 };
 const form = (over: Record<string, unknown> = {}) => ({
-  id: F1, name: 'באתר', status: 'active', token: 'tok', url: 'https://app.example/f/tok', version: 1, unpublishedChanges: false, createdAt: '2026-12-01T09:00:00Z', updatedAt: '2026-12-01T09:00:00Z', lastRequestAt: '2026-12-20T09:00:00Z',
+  id: F1, name: 'באתר', status: 'active', kind: 'page', token: 'tok', url: 'https://app.example/f/tok', version: 1, unpublishedChanges: false, createdAt: '2026-12-01T09:00:00Z', updatedAt: '2026-12-01T09:00:00Z', lastRequestAt: '2026-12-20T09:00:00Z',
   counts: { requests: 12, confirmed: 7, waiting: 3, declined: 1, expired: 1, notSent: 0, existing: 2 }, attention: [], ...over,
 });
 const full = (over: Record<string, unknown> = {}) => ({ form: { ...form(), content, rev: 4, missing: [], ...over } });
@@ -60,7 +61,7 @@ describe('the list of forms', () => {
   });
   it('makes one from a ready design, and shows a refused name beside the field', async () => {
     let taken = true;
-    const log = installFetch({ ...base, 'GET /api/forms': () => ({ json: { max: 50, mailAddress: 'a@b', forms: [] } }), 'GET /api/form-designs': () => ({ json: { designs: [{ id: 'simple', name: 'פשוט', about: 'א' }, { id: 'sale', name: 'מבצע', about: 'ב' }] } }),
+    const log = installFetch({ ...base, 'GET /api/forms': () => ({ json: { max: 50, mailAddress: 'a@b', forms: [] } }), 'GET /api/form-designs': () => ({ json: { designs: [{ id: 'simple', name: 'פשוט', about: 'א', kind: 'page', use: 'general' }, { id: 'sale', name: 'מבצע', about: 'ב', kind: 'page', use: 'shop' }] } }),
       'POST /api/forms': () => (taken ? { status: 409, json: { error: 'form_name_taken' } } : { json: full() }), [`GET /api/forms/${F1}`]: () => ({ json: full() }) });
     const ui = mount('/subscribers/forms');
     fireEvent.click(await ui.findByRole('button', { name: t.list.create }));
@@ -176,9 +177,93 @@ describe('writing a form', () => {
   });
 });
 
+describe('a form for the owner\'s own site', () => {
+  const popup: FormContent = { ...content, place: { ...content.place, kind: 'popup' } };
+  const D = (id: string, kind: string, use: string) => ({ id, name: id, about: id, kind, use });
+  const editing = (c: FormContent = content) => {
+    let rev = 4;
+    return installFetch({ ...base, [`GET /api/forms/${F1}`]: () => ({ json: full({ content: c, kind: c.place.kind }) }), [`POST /api/forms/${F1}/draft`]: () => ({ json: { rev: ++rev, missing: [] } }) });
+  };
+  const last = (log: ReturnType<typeof installFetch>) => drafts(log).at(-1)?.content.place;
+  const share = (over: Record<string, unknown> = {}) => ({ url: 'https://app.example/f/tok', mailAddress: 'a@m.example', business: 'מאפייה', title: 'הצטרפו', kind: 'popup', html: '<script>1</script>', mark: 'abcdef12', scriptHash: 'sha256-AAA=', leftOut: [], copied: null, ...over });
+
+  it('the gallery filters by place and by use, and makes only what is on the screen', async () => {
+    const log = installFetch({ ...base, 'GET /api/forms': () => ({ json: { max: 50, mailAddress: 'a@b', forms: [] } }), 'GET /api/form-designs': () => ({ json: { designs: [D('simple', 'page', 'general'), D('sale', 'page', 'shop'), D('welcome', 'popup', 'general'), D('gift', 'popup', 'shop')] } }),
+      'POST /api/forms': () => ({ json: full() }), [`GET /api/forms/${F1}`]: () => ({ json: full() }) });
+    const ui = mount('/subscribers/forms');
+    fireEvent.click(await ui.findByRole('button', { name: t.list.create }));
+    const dialog = within(await ui.findByRole('dialog'));
+    await dialog.findByText(t.create.found(4));
+    fireEvent.click(dialog.getByRole('radio', { name: new RegExp(t.designs['sale']!.name) }));
+    fireEvent.click(dialog.getByRole('tab', { name: t.kinds.popup.name }));
+    assert.equal(dialog.getAllByRole('radio').length, 2);
+    await axeOk(ui.getByRole('dialog'));
+    fireEvent.click(dialog.getByRole('tab', { name: t.uses.shop }));
+    assert.equal(dialog.getAllByRole('radio').length, 1);
+    fireEvent.click(dialog.getByRole('tab', { name: t.uses.event }));
+    assert.ok(dialog.getByText(t.create.none));
+    fireEvent.click(dialog.getByRole('tab', { name: t.uses.shop }));
+    fireEvent.change(dialog.getByLabelText(t.create.name), { target: { value: 'חלון' } });
+    fireEvent.click(dialog.getByRole('button', { name: t.create.go }));
+    await waitFor(() => assert.deepEqual(calls(log, 'POST', '/api/forms')[0]?.body, { name: 'חלון', design: 'gift' }));
+  });
+  it('becomes a pop-up, with when, how often, where and until when; what is not a number is not saved', async () => {
+    const log = editing();
+    const ui = mount(`/subscribers/forms/${F1}`), p = t.editor.place;
+    fireEvent.click(await ui.findByRole('radio', { name: new RegExp(t.kinds.popup.name) }));
+    assert.equal(ui.queryByText(p.never), null);
+    fireEvent.change(ui.getByLabelText(p.seconds), { target: { value: '12' } });
+    fireEvent.click(ui.getByRole('checkbox', { name: p.scroll }));
+    fireEvent.change(ui.getByLabelText(p.percent), { target: { value: '150' } });
+    assert.ok(ui.getByText(p.number(1, 100)));
+    fireEvent.click(ui.getByRole('checkbox', { name: new RegExp(p.leave) }));
+    fireEvent.change(ui.getByLabelText(p.days), { target: { value: '30' } });
+    fireEvent.click(ui.getByRole('checkbox', { name: p.phone }));
+    fireEvent.change(ui.getByLabelText(p.only), { target: { value: '/blog\n\n /sale ' } });
+    fireEvent.change(ui.getByLabelText(p.from), { target: { value: '2027-02-01' } });
+    await axeOk(ui.container);
+    await waitFor(() => assert.deepEqual(last(log), { ...content.place, kind: 'popup', after: 12, scroll: 50, leave: true, days: 30, phone: false, only: ['/blog', '/sale'], from: '2027-02-01' }));
+    // More lines than fit: said beside the field, and nothing of it is saved.
+    const n = drafts(log).length;
+    fireEvent.change(ui.getByLabelText(p.not), { target: { value: Array.from({ length: 11 }, (_, i) => `/${i}`).join('\n') } });
+    assert.ok(ui.getByText(p.addressesMany(10))); await wait(1000); assert.equal(drafts(log).length, n);
+  });
+  it('without any way to open says it waits for a link, and a page shows none of this', async () => {
+    editing({ ...popup, place: { ...popup.place, after: null } });
+    const ui = mount(`/subscribers/forms/${F1}`);
+    assert.ok(await ui.findByText(t.editor.place.never));
+    fireEvent.click(ui.getByRole('radio', { name: new RegExp(t.kinds.page.name) }));
+    assert.equal(ui.queryByText(t.editor.place.never), null); assert.equal(ui.queryByText(t.editor.place.again), null);
+  });
+  it('is seen on a site, on its own page and after sending, on a computer and on a phone', async () => {
+    editing(popup);
+    const ui = mount(`/subscribers/forms/${F1}`), v = t.editor.preview;
+    const src = () => ui.container.querySelector('iframe[data-state="current"], iframe[data-state="next"]:last-child')?.getAttribute('src');
+    await ui.findByRole('button', { name: v.site });
+    assert.match(src()!, /view=site/);
+    for (const [name, view] of [[v.page, 'page'], [v.thanks, 'thanks']] as const) { fireEvent.click(ui.getByRole('button', { name })); assert.ok([...ui.container.querySelectorAll('iframe')].some((f) => f.src.includes(`view=${view}`))); }
+    fireEvent.click(ui.getByRole('button', { name: v.site })); fireEvent.click(ui.getByRole('button', { name: v.phone }));
+    assert.ok([...ui.container.querySelectorAll('iframe')].some((f) => f.src.includes('view=site') && f.style.inlineSize === '390px'));
+  });
+  it('the code comes first, says plainly when it is older, and copying it is remembered by its own mark', async () => {
+    let copied: { at: string; same: boolean } | null = { at: '2026-12-01T09:00:00Z', same: false };
+    const log = installFetch({ ...base, [`GET /api/forms/${F1}`]: () => ({ json: full({ kind: 'popup', content: popup, unpublishedChanges: true }) }), [`GET /api/forms/${F1}/share`]: () => ({ json: share({ copied, leftOut: ['picture'] }) }),
+      [`POST /api/forms/${F1}/code-copied`]: () => { copied = { at: '2026-12-02T09:00:00Z', same: true }; return { json: { copied: { mark: 'abcdef12', at: copied.at } } }; } });
+    const ui = mount(`/subscribers/forms/${F1}?tab=share`);
+    const old = await ui.findByText(/הטופס השתנה מאז/);
+    assert.ok(old.closest('.info-strip--warn') && ui.getByText(t.share.leftOut.picture) && ui.getByText(t.share.notPublished) && ui.getByText(t.share.goodCount) && ui.getByText(t.share.goodPause));
+    assert.equal(ui.container.querySelector('.form-share h2')!.id, 'form-site');
+    assert.ok(ui.getByText(/script-src 'sha256-AAA='/).textContent!.includes('form-action https://app.example'));
+    await axeOk(ui.container);
+    fireEvent.click(ui.getByRole('button', { name: t.share.copyCode }));
+    await ui.findByText(/הוא אותו קוד שהעתקתם/);
+    assert.deepEqual(calls(log, 'POST', `/api/forms/${F1}/code-copied`).map((c) => c.body), [{ mark: 'abcdef12' }]);
+  });
+});
+
 describe('sharing, and who signed up', () => {
   it('hands out the link, both texts with the mail address, and the code for a site', async () => {
-    installFetch({ ...base, [`GET /api/forms/${F1}`]: () => ({ json: full({ status: 'paused' }) }), [`GET /api/forms/${F1}/share`]: () => ({ json: { url: 'https://app.example/f/tok', mailAddress: 'cust-x+subscribe@m.example', business: 'מאפייה', title: 'הצטרפו', html: '<form></form>' } }) });
+    installFetch({ ...base, [`GET /api/forms/${F1}`]: () => ({ json: full({ status: 'paused' }) }), [`GET /api/forms/${F1}/share`]: () => ({ json: { url: 'https://app.example/f/tok', mailAddress: 'cust-x+subscribe@m.example', business: 'מאפייה', title: 'הצטרפו', kind: 'page', html: '<form></form>', mark: 'abcdef12', scriptHash: null, leftOut: [], copied: null } }) });
     const ui = mount(`/subscribers/forms/${F1}?tab=share`);
     await ui.findByText(t.share.paused);
     assert.equal(ui.getAllByText('cust-x+subscribe@m.example').length, 2);

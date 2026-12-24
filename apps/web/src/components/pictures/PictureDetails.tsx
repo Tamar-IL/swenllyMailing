@@ -10,6 +10,7 @@ import { OwnerOnly, useQuery, useToast } from '../../lib/hooks.tsx';
 import { imageUrl, problemCode } from '../../lib/pictures.ts';
 
 const useLink = (u: PictureUse): string => (u.kind === 'brand' ? '/settings/brand' : u.kind === 'template' ? `/broadcasts/templates/${u.id}`
+  : u.kind === 'form' ? `/subscribers/forms/${u.id}`
   : u.status === 'draft' ? `/broadcasts/new?draft=${u.id}` : `/broadcasts/${u.id}`);
 
 export function PictureDetails({ picture, onClose, onChanged }: { picture: PictureView; onClose: () => void; onChanged: () => void }) {
@@ -33,7 +34,7 @@ export function PictureDetails({ picture, onClose, onChanged }: { picture: Pictu
   });
 
   if (asking) {
-    const inMessages = uses.some((u) => u.kind !== 'brand');
+    const inMessages = uses.some((u) => u.kind === 'broadcast' || u.kind === 'template');
     return (
       <Modal open title={hp.detail.removeTitle} onClose={() => setAsking(false)} footer={(
         <>
@@ -41,8 +42,9 @@ export function PictureDetails({ picture, onClose, onChanged }: { picture: Pictu
           <Button variant="destructive" loading={busy} onClick={() => void remove()}>{hp.detail.removeConfirm}</Button>
         </>
       )}>
-        <p>{inMessages ? hp.detail.removeUsed : hp.detail.removeUnused}</p>
+        {inMessages || uses.length === 0 || uses.every((u) => u.kind === 'brand') ? <p>{inMessages ? hp.detail.removeUsed : hp.detail.removeUnused}</p> : null}
         {uses.some((u) => u.kind === 'brand') ? <p>{hp.detail.removeLogo}</p> : null}
+        {uses.some((u) => u.kind === 'form') ? <p>{hp.detail.removeForm}</p> : null}
         {error ? <p className="field__error" role="alert">{error}</p> : null}
       </Modal>
     );

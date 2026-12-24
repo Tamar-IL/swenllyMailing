@@ -27,23 +27,26 @@
 .form-status--paused::before{ border-radius:1px; background:currentColor; }
 .form-status--draft::before{ border-style:dotted; }
 
-/* A 480px wide page drawn small, from its centre so it reads the same in either direction. */
-.form-thumb{ display:block; position:relative; inline-size:100%; block-size:140px; overflow:hidden; background:#fff; border:1px solid var(--border-default); border-radius:var(--radius-sm); }
-.form-thumb iframe{ position:absolute; inset-block-start:0; inset-inline-start:50%; inline-size:480px; block-size:760px; margin-inline-start:-240px; border:0; pointer-events:none; transform:scale(.275); transform-origin:50% 0; }
+/* A page or a whole screen drawn small: DesignFrame measures the box and lays the drawing in it. */
+.form-thumb{ display:block; overflow:hidden; inline-size:100%; aspect-ratio:480 / 420; border:1px solid var(--border-default); border-radius:var(--radius-sm); }
+.form-thumb--site{ aspect-ratio:960 / 620; }
+.form-thumb .dframe--thumb{ block-size:100%; }
 
 .form-create .form-designs{ border:0; margin:0; padding:0; min-inline-size:0; }
 .form-designs legend{ padding:0; font-size:var(--fs-300); font-weight:var(--fw-semibold); }
 .form-designs .footnote{ margin:0 0 var(--sp-3); }
-.form-designs__grid{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--sp-3); }
+.form-designs__filters{ display:flex; flex-direction:column; gap:var(--sp-2); margin-block-end:var(--sp-2); }
+.form-designs__filters .tabs{ flex-wrap:wrap; }
+.form-designs__filters .tab{ white-space:nowrap; }
+.form-designs__grid{ display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:var(--sp-3); }
 .form-design{ display:flex; flex-direction:column; gap:var(--sp-2); padding:var(--sp-2); cursor:pointer; background:var(--bg-surface); border:1px solid var(--border-default); border-radius:var(--radius-md); }
 .form-design:hover{ border-color:var(--c-accent-text); }
 .form-design.is-chosen{ border-color:var(--c-accent-text); background:var(--c-accent-tint); box-shadow:inset 0 0 0 1px var(--c-accent-text); }
 .form-design:has(input:focus-visible){ outline:2px solid var(--c-focus); outline-offset:2px; }
-.form-design .form-thumb{ block-size:124px; }
-.form-design .form-thumb iframe{ transform:scale(.36); }
 .form-design__text{ display:flex; flex-direction:column; gap:2px; padding-inline:var(--sp-1); }
 .form-design__name{ display:flex; align-items:center; gap:var(--sp-2); font-weight:var(--fw-semibold); font-size:var(--fs-300); }
 .form-design__name input{ accent-color:var(--c-accent); margin:0; }
+.form-design__kind{ font-size:var(--fs-200); color:var(--text-muted); }
 .form-design__about{ font-size:var(--fs-200); color:var(--text-secondary); line-height:var(--lh-micro); }
 .modal:has(.form-designs) .modal__body{ max-inline-size:none; }
 .form-remove p{ margin:0 0 var(--sp-3); }
@@ -61,6 +64,22 @@
 .form-tick{ align-items:flex-start; }
 .form-tick input{ margin-block-start:3px; }
 .form-tick__help{ display:block; font-size:var(--fs-200); color:var(--text-muted); }
+
+.form-under{ border:0; margin:0; padding:0; min-inline-size:0; display:flex; flex-direction:column; gap:var(--sp-3); }
+.form-under > legend{ padding:0; margin-block-end:var(--sp-2); font-size:var(--fs-300); font-weight:var(--fw-semibold); color:var(--text-secondary); }
+.form-pair{ display:flex; flex-wrap:wrap; gap:var(--sp-3) var(--sp-6); }
+.form-pair .field{ flex:1 1 12em; }
+.form-opener{ display:flex; flex-direction:column; gap:var(--sp-2); }
+.form-opener .field{ padding-inline-start:var(--sp-6); max-inline-size:18em; }
+.form-kinds{ border:0; margin:0; padding:0; min-inline-size:0; display:grid; grid-template-columns:repeat(auto-fill,minmax(14em,1fr)); gap:var(--sp-2); }
+.form-kind{ display:flex; align-items:flex-start; gap:var(--sp-2); padding:var(--sp-3); cursor:pointer; border:1px solid var(--border-default); border-radius:var(--radius-md); }
+.form-kind:hover{ border-color:var(--c-accent-text); }
+.form-kind.is-chosen{ border-color:var(--c-accent-text); background:var(--c-accent-tint); }
+.form-kind:has(input:focus-visible){ outline:2px solid var(--c-focus); outline-offset:2px; }
+.form-kind input{ accent-color:var(--c-accent); margin:4px 0 0; }
+.form-kind__text{ display:flex; flex-direction:column; gap:2px; font-size:var(--fs-200); color:var(--text-secondary); }
+.form-kind__text strong{ font-size:var(--fs-300); color:var(--text-primary); }
+.form-picture{ display:flex; flex-direction:column; gap:var(--sp-2); }
 
 .form-questions{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; }
 .form-question{ display:flex; flex-direction:column; gap:var(--sp-2); padding-block:var(--sp-4); border-block-start:1px solid var(--border-subtle); }
@@ -85,6 +104,13 @@
 .form-share .kit__text-head{ inline-size:100%; }
 .form-share__link{ display:flex; align-items:center; gap:var(--sp-2); inline-size:100%; padding:var(--sp-1) var(--sp-3); background:var(--bg-sunken); border-radius:var(--radius-md); }
 .form-share__link .ltr-machine{ min-inline-size:0; overflow-wrap:anywhere; flex:1; }
+.form-site__notes{ margin:0; padding-inline-start:var(--sp-5); display:flex; flex-direction:column; gap:var(--sp-1); }
+.form-site__link{ flex:1; min-inline-size:0; overflow-wrap:anywhere; font-family:var(--font-mono); font-size:var(--fs-300); }
+.form-site__builder{ inline-size:100%; }
+.form-site__builder summary{ cursor:pointer; font-weight:var(--fw-semibold); min-block-size:44px; display:list-item; line-height:44px; }
+.form-site__builder[open]{ display:flow-root; }
+.form-site__builder p{ margin-block:var(--sp-2); }
+.form-site__builder pre{ margin:0; overflow-x:auto; padding:var(--sp-3); background:var(--bg-sunken); border-radius:var(--radius-md); }
 .form-share__texts{ list-style:none; margin:var(--sp-3) 0 0; padding:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--sp-5); }
 .form-text bdi{ overflow-wrap:anywhere; }
 
@@ -99,8 +125,6 @@
 }
 @media (max-width:768px){
   .form-card{ grid-template-columns:72px minmax(0,1fr); gap:var(--sp-3); }
-  .form-card .form-thumb{ block-size:92px; }
-  .form-card .form-thumb iframe{ transform:scale(.15); }
   .form-card__actions{ grid-column:1 / -1; justify-content:flex-end; }
   .form-card__numbers{ gap:var(--sp-2) var(--sp-4); }
   .form-designs__grid{ grid-template-columns:repeat(2,minmax(0,1fr)); }

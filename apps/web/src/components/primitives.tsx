@@ -86,8 +86,8 @@ export function Button(props: ButtonProps) {
 // ---------------------------------------------------------------------------------------------
 
 export function CopyButton({
-  value, label, toastMessage, size = 28,
-}: { value: string; label: string; toastMessage: string; size?: number }) {
+  value, label, toastMessage, size = 28, onCopied,
+}: { value: string; label: string; toastMessage: string; size?: number; onCopied?: () => void }) {
   const [copied, setCopied] = useState(false);
   const toast = useToast();
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -114,9 +114,10 @@ export function CopyButton({
     setCopied(true);
     // Both signals, per §4.2: the icon swap for the eye, the toast for the screen reader.
     toast(toastMessage);
+    onCopied?.();
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => setCopied(false), 1600);
-  }, [value, toast, toastMessage]);
+  }, [value, toast, toastMessage, onCopied]);
 
   return (
     <button
@@ -266,7 +267,7 @@ export type ModalProps = {
   children: ReactNode;
   footer: ReactNode;
   /** 520px for a confirm, 640px for the send confirmation. */
-  width?: 520 | 640;
+  width?: 520 | 640 | 920;
 };
 
 /**

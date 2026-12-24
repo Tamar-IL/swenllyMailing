@@ -69,7 +69,7 @@ function blockText(b: Block, ctx: RenderContext): string {
     case 'file': return [
       RULE, `הקובץ: ${b.name} (${b.sizeText})`, '',
       `▪ ${AUDIENCE_LABEL['filtered-internet']}:`, `  ${ctx.files?.get(b.fileId) ?? lanePlaceholder(b.fileId, 'public-link')}`, '',
-      `▪ ${AUDIENCE_LABEL['email-only']}:`, '  השיבו להודעה הזו — והקובץ יישלח אליכם למייל.', '  אפשר גם לשלוח מייל ריק לכתובת:', `  ${b.requestAddress}`, RULE,
+      `▪ ${AUDIENCE_LABEL['email-only']}:`, '  שלחו מייל ריק לכתובת הזו, והקובץ יישלח אליכם:', `  ${b.requestAddress}`, RULE,
     ].join('\n');
   }
 }
@@ -126,10 +126,13 @@ function blockHtml(b: Block, h: H): string {
         `<div style="${size(20, 1.35)}font-weight:bold;margin-bottom:6px;">${p(b.title)}</div>`
         + line('תאריך', b.date) + line('שעה', b.time) + line('מקום', b.place) + para(p(b.note), `color:${t.muted};${size(14)}margin-top:6px;`))));
     }
-    case 'columns': return table(row(b.columns.map((c, i) =>
-      cell(h, `padding:0 ${i === 0 ? 0 : 10}px 0 ${i === b.columns.length - 1 ? 0 : 10}px;color:${t.ink};${size(15)}`,
-        para(p(c.title), `color:${t.accent};font-weight:bold;${size(16, 1.4)}margin-bottom:4px;`) + p(c.text),
-        `valign="top" width="${Math.floor(100 / b.columns.length)}%"`)).join('')));
+    case 'columns': {
+      // Side by side where there is room, one under the other on a phone. Outlook knows neither, so it gets real table cells.
+      const w = Math.floor(540 / b.columns.length);
+      return `<div style="font-size:0;text-align:right;"><!--[if mso]><table role="presentation" dir="rtl" cellpadding="0" cellspacing="0" border="0"><tr><![endif]-->${b.columns.map((c) =>
+        `<!--[if mso]><td width="${w}" valign="top"><![endif]--><div dir="rtl" style="display:inline-block;width:100%;max-width:${w}px;vertical-align:top;font-family:${h.font};color:${t.ink};${size(15)}text-align:right;"><div style="padding:0 0 10px 14px;">${
+          para(p(c.title), `color:${t.accent};font-weight:bold;${size(16, 1.4)}margin-bottom:4px;`)}${p(c.text)}</div></div><!--[if mso]></td><![endif]-->`).join('')}<!--[if mso]></tr></table><![endif]--></div>`;
+    }
     case 'quote': return table(row(cell(h, `border-right:3px solid ${t.accent};padding:4px 18px;color:${t.ink};${size(18)}`,
       `<em>${p(b.text)}</em>` + para(p(b.author), `color:${t.muted};${size(14)}margin-top:6px;`))));
     case 'divider': return table(row(cell(h, `border-top:1px solid ${t.line};${size(1, 1)}`, '&nbsp;')));
@@ -141,7 +144,7 @@ function blockHtml(b: Block, h: H): string {
       return table(row(cell(h, `border:1px solid ${t.line};border-radius:8px;padding:18px;color:${t.ink};${size(15)}`,
         `<div style="${size(17, 1.4)}font-weight:bold;">הקובץ: ${escapeHtml(b.name)} <span style="color:${t.muted};font-weight:normal;" dir="ltr">(${escapeHtml(b.sizeText)})</span></div>`
         + way(AUDIENCE_LABEL['filtered-internet'], /^https?:\/\//i.test(got) ? linkHtml(got, t.accent) : escapeHtml(got).replaceAll('\n', '<br>'))
-        + way(AUDIENCE_LABEL['email-only'], 'השיבו להודעה הזו — והקובץ יישלח אליכם למייל.<br>אפשר גם לשלוח מייל ריק לכתובת:<br>'
+        + way(AUDIENCE_LABEL['email-only'], 'שלחו מייל ריק לכתובת הזו, והקובץ יישלח אליכם:<br>'
           + mailHtml(b.requestAddress, '', t.accent)))));
     }
   }
@@ -161,7 +164,7 @@ function buttonHtml(b: Extract<Block, { type: 'button' }>, h: H): string {
   const label = inlineHtml(personalise(b.label, ctx.person), { accent: solid ? t.onAccent : t.accent });
   const beneath = b.action === 'link' ? linkHtml(b.url, t.muted) : `${REPLY_HINT}, או כתבו אל ${mailHtml(ctx.replyAddress, subject, t.muted)}`;
   return `<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin:0 auto;"><tr>`
-    + `<td align="center" bgcolor="${solid ? t.accent : t.card}" style="background-color:${solid ? t.accent : t.card};border:2px solid ${t.accent};border-radius:8px;">`
+    + `<td align="center" bgcolor="${solid ? t.accent : t.card}" style="background-color:${solid ? t.accent : t.card};border:2px solid ${t.accent};border-radius:8px;mso-padding-alt:12px 30px;">`
     + `<a href="${escapeHtml(href)}" style="display:inline-block;padding:12px 30px;font-family:${h.font};${size(17, 1.4)}font-weight:bold;color:${solid ? t.onAccent : t.accent};text-decoration:none;">${label}</a></td></tr></table>`
     + `<div style="text-align:center;color:${t.muted};${size(13, 1.5)}margin-top:8px;font-family:${h.font};">${beneath}</div>`;
 }
@@ -202,11 +205,13 @@ export function renderDesignHtml(input: RenderHtmlInput): string {
 <html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${escapeHtml(input.subject ?? '')}</title></head>
 <body dir="rtl" bgcolor="${t.page}" style="margin:0;padding:0;background-color:${t.page};">
 ${preheader === '' ? '' : `<div style="display:none;max-height:0;overflow:hidden;font-size:1px;line-height:1px;color:${t.page};">${escapeHtml(preheader)}</div>\n`}${table(row(`<td align="center" style="padding:20px 10px;">
+<!--[if mso]><table role="presentation" align="center" width="600" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
 <table role="presentation" dir="rtl" width="600" cellpadding="0" cellspacing="0" border="0" bgcolor="${t.card}" style="width:100%;max-width:600px;background-color:${t.card};border-radius:12px;border-collapse:separate;">
 ${masthead}
 ${notice}
 ${row(cell(h, 'padding:14px 28px 28px 28px;', table(body)))}
 ${footer}
-</table></td>`), `background-color:${t.page};`, `bgcolor="${t.page}"`)}
+</table>
+<!--[if mso]></td></tr></table><![endif]--></td>`), `background-color:${t.page};`, `bgcolor="${t.page}"`)}
 </body></html>`;
 }

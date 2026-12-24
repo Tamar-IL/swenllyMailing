@@ -71,8 +71,7 @@ describe('AC-F1: the two-button block', () => {
       `  ${url}`,
       '',
       '▪ למי שיש מייל בלבד:',
-      '  השיבו להודעה הזו — והקובץ יישלח אליכם למייל.',
-      '  אפשר גם לשלוח מייל ריק לכתובת:',
+      '  שלחו מייל ריק לכתובת הזו, והקובץ יישלח אליכם:',
       `  ${up.block.requestAddress}`,
       '──────────────────────────────',
     ].join('\n');
@@ -166,7 +165,7 @@ describe('ADV3: the public-link kill switch', () => {
 
     // The email-only path does not depend on that lane and is untouched.
     assert.ok(up.block.text.includes(up.block.requestAddress));
-    assert.ok(up.block.text.includes('השיבו להודעה הזו'));
+    assert.ok(!up.block.text.includes('השיבו להודעה הזו'));
   });
 
   it('a large file degrades to an HONEST unavailable state, not a 500 and not a lie', async () => {

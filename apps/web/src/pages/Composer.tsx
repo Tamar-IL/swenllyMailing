@@ -36,7 +36,7 @@
  * `BroadcastReport.tsx`. `sendAt` travels there as router state so the countdown starts from the
  * real value `scheduleSend` computed, not a client guess.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { UserText } from '../lib/bidi.tsx';
 import {
@@ -198,7 +198,6 @@ export function buildComposerFileBlock(file: {
     '',
     he.files.audienceEmailOnly,
     `  ${he.files.replyInstruction}`,
-    `  ${he.files.orSendBlank}`,
     `  ${file.requestAddress}`,
     rule,
   ].join('\n');
@@ -414,6 +413,13 @@ export function ComposerScreen() {
     return () => { if (saveTimerRef.current) clearTimeout(saveTimerRef.current); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [subject, body, subjectB, mode, design, audience.kind, audience.groupId]);
+
+  // Leaving by any other link inside the app: the edit that was still waiting for its pause is sent on the way out.
+  const pendingRef = useRef(false);
+  pendingRef.current = editPending && !lockedRef.current;
+  const persistRef = useRef(persist);
+  persistRef.current = persist;
+  useEffect(() => () => { if (pendingRef.current) void persistRef.current(); }, []);
 
   const runLintNow = () => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
@@ -678,6 +684,18 @@ export function ComposerScreen() {
   const readOnly = reopenedPaused || locked || stepActive;
   // Held back from the save, so it must hold the send and the test too.
   const incomplete = mode === 'designed' && design !== null && incompleteBlocks(design).length > 0;
+  // "Back to the automation" is how a message there is finished, so it saves first. What cannot be saved is said, not dropped.
+  const leaveStep = (e: MouseEvent) => {
+    if (readOnly || (!editPending && !incomplete && saveState !== 'error' && saveState !== 'saving')) return;
+    e.preventDefault();
+    if (incomplete) { toast(heD.issues.incompleteOne); return; }
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    void (async () => {
+      setEditPending(false);
+      if (await persist() === null) { toast(he.composer.draftSaveFailed); return; }
+      navigate(`/automations/${automationId}`);
+    })();
+  };
   const emptyMessage = mode === 'designed' && !(design?.blocks.some(isContentBlock) ?? false);
   const canSend = broadcastId !== null && serverLint !== null && serverLint.sendable
     && (serverLint.warnings.length === 0 || acknowledged)
@@ -798,7 +816,7 @@ export function ComposerScreen() {
 
   return (
     <>
-      {isStep ? <p><Link to={`/automations/${automationId}`} className="btn btn--text btn--sm">{heD.step.back}</Link></p> : null}
+      {isStep ? <p><Link to={`/automations/${automationId}`} onClick={leaveStep} className="btn btn--text btn--sm">{heD.step.back}</Link></p> : null}
       <ScreenHeader
         title={isStep ? heD.step.title : he.composer.title}
         chip={aiAssisted ? <span className="chip-neutral">{he.broadcasts.assistantChip}</span> : undefined}
@@ -941,7 +959,7 @@ export function ComposerScreen() {
           )}
         </div>
         <LintBar items={lintItems} acknowledged={acknowledged} onAcknowledge={setAcknowledged} />
-        {isStep ? <Link to={`/automations/${automationId}`} className="btn btn--primary btn--md composer__done">{heD.step.back}</Link> : canSend ? (
+        {isStep ? <Link to={`/automations/${automationId}`} onClick={leaveStep} className="btn btn--primary btn--md composer__done">{heD.step.back}</Link> : canSend ? (
           <Button variant="primary" onClick={() => setSendOpen(true)}>{he.composer.send}</Button>
         ) : (
           <Button variant="primary" disabled disabledReason={disabledReason}>{he.composer.send}</Button>

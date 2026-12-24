@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { designBodyText } from '../../design/content.ts';
 import type { Block, EmailDesign } from '../../design/model.ts';
 import { detectPii } from '../piiDetect.ts';
+import { readings } from '../piiTokens.ts';
 import { PALETTE_IDS } from '../../design/theme.ts';
 
 type Field = 's' | readonly string[] | 'items' | 'columns';
@@ -116,15 +117,24 @@ export function renderedText(m: ModelDesign): string {
   return designBodyText({ version: 1, palette: 'navy', accent: null, font: 'modern', masthead: false, preheader: '', blocks } as unknown as EmailDesign, { brandName: '', replyAddress: '' });
 }
 
+/** Complete things that are not part of a phone number: prices, decimals, percentages, dates, hours. */
+const UNITS = /\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d{1,2}(?![\d.])|₪\s*\d+|\d+\s*(?:₪|%|ש["״]ח|שקל)|\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{1,2}:\d{2}/g;
+/** An Israeli number, starting with a whole prefix in one field: 0 and 8 or 9 more digits, or 972 and as many. */
+const PHONE = /(?<!\d)(?:\+?972[\s\-.()]*\d{1,2}|0(?:5\d|7\d|[23489]))(?:[\s\-.()]*\d){6,8}(?!\d)/;
+
 /**
  * A contact detail cut in two: `חייגו 050` in one block and `7654321` in the next is a phone number to a reader, and to the
- * model. Each field was already scanned alone; here they are read together, as shown and end to end.
+ * model. Each field is scanned alone elsewhere; here they are read end to end, the subject and preheader included, since an inbox
+ * shows those side by side. Only a real phone shape counts: a price list is also digits in neighbouring fields.
  */
-export function hasSplitContact(m: ModelDesign): boolean {
-  const parts = Object.values(stringsOf(m)).filter((v) => v.trim() !== '');
-  return detectPii(renderedText(m)).length > 0
-    || detectPii(parts.join('\n')).some((p) => p.kind === 'phone' || p.kind === 'email')
-    || detectPii(parts.join('')).some((p) => p.kind === 'email');
+export function hasSplitContact(m: ModelDesign, subject: string): boolean {
+  const fields = [subject, ...Object.values(stringsOf(m))];
+  const typed = fields.map((f) => readings(f)[0]!), nameless = fields.map((f) => readings(f)[1] ?? readings(f)[0]!);
+  return [typed, nameless].some((all) => {
+    const parts = all.filter((v) => v.trim() !== '');
+    return PHONE.test(parts.map((v) => v.replace(UNITS, 'א')).join('\n'))
+      || [parts.join('\n'), parts.join('')].some((t) => detectPii(t).some((p) => p.kind === 'email'));
+  });
 }
 
 /** The hidden words of a message: not in the text part, and not on the page the owner looks at. */

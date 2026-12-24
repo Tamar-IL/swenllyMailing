@@ -186,7 +186,6 @@ export type Recipe = {
 /** Complete, sendable texts: nothing here is a placeholder that could reach a reader by mistake. */
 export const RECIPES: readonly Recipe[] = [
   { key: 'welcome', trigger: 'subscribed', name: 'ברוכים הבאים', steps: [
-    { delayMinutes: 0, subject: 'ברוכים הבאים', bodyText: 'שלום וברכה,\n\nתודה שהצטרפתם לרשימה. שמחים שאתם כאן.\nנשלח אליכם עדכונים כשיהיה לנו מה לספר.\n\nבברכה' },
     { delayMinutes: 3 * 1440, subject: 'מה תמצאו אצלנו', bodyText: 'שלום,\n\nכמה מילים עלינו: כאן תקבלו עדכונים, הודעות וקבצים, ישר לתיבה שלכם.\nאם יש נושא שמעניין אתכם במיוחד, השיבו למייל הזה וספרו לנו.\n\nבברכה' },
     { delayMinutes: 7 * 1440, subject: 'יש לכם שאלה? אנחנו כאן', bodyText: 'שלום,\n\nכל שאלה או בקשה, פשוט השיבו למייל הזה. התשובה מגיעה אלינו ישירות.\n\nבברכה' },
   ] },

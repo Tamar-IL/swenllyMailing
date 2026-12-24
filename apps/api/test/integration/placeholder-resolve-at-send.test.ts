@@ -96,7 +96,7 @@ describe('the placeholder hole: send_broadcast resolves {{swenlly:file:...}} bef
     assert.ok(!/https?:\/\//.test(body), 'no dangling link of any kind');
     assert.ok(body.includes('אין כרגע קישור זמין'), 'the UX-specified "no Button A" rendering');
     assert.ok(body.includes(up.block.requestAddress), 'Button B is completely untouched by the switch');
-    assert.ok(body.includes('השיבו להודעה הזו'), 'and still usable — the product still delivers');
+    assert.ok(body.includes('שלחו מייל ריק לכתובת הזו'), 'and still usable — the product still delivers');
     assert.deepEqual(mail[0]!.attachments ?? [], [], 'the attachment lane was disabled too — nothing was attached');
   });
 });

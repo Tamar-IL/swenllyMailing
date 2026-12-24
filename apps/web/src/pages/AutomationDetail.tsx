@@ -95,7 +95,8 @@ export function AutomationDetailScreen() {
         <div>
           <h2 id="trigger-h" className="trigger-card__title">{hg.auto.triggerTitle}</h2>
           <p className="trigger-card__sentence">{triggerSentence(a.trigger)}</p>
-          <p className="footnote">{hg.auto.onlyNew}</p>
+          <p className="footnote">{a.activatedAt === null ? hg.auto.onlyNew : hg.auto.onlyRecent}</p>
+          {a.trigger.kind === 'file_requested' ? <p className="footnote">{hg.auto.fileOnlySubscribers}</p> : null}
           {a.activatedAt !== null ? <p className="footnote">{hg.auto.triggerFixed}</p> : null}
         </div>
         {!active && a.activatedAt === null

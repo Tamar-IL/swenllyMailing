@@ -417,7 +417,7 @@ export const composer = {
     recipients: 'נמענים', excluded: 'לא ייכללו', sentAs: 'נשלח בשם',
     repliesTo: 'תשובות יגיעו אל', removal: 'הסרה', lint: 'בדיקת סינון',
   },
-  confirmRemoval: 'כל נמען יוכל להשיב "הסר" ויוסר מיד',
+  confirmRemoval: 'בתחתית כל הודעה יש כתובת להסרה, ומי שכותב אליה מוסר מיד. מי שמשיב לכם "הסר", הסירו אותו ידנית במסך הנרשמים',
   confirmLintPassed: '✔ עברה',
   confirmLintWarned: '✔ עברה עם אזהרות מאושרות',
   cancel: 'ביטול',
@@ -473,8 +473,7 @@ export const files = {
   fileLabel: 'הקובץ:',
   audienceFiltered: '▪ למי שיש אינטרנט מסונן (נטפרי / רימון / נטספארק):',
   audienceEmailOnly: '▪ למי שיש מייל בלבד:',
-  replyInstruction: 'השיבו להודעה הזו — והקובץ יישלח אליכם למייל.',
-  orSendBlank: 'אפשר גם לשלוח מייל ריק לכתובת:',
+  replyInstruction: 'שלחו מייל ריק לכתובת הזו, והקובץ יישלח אליכם:',
 
   howItArrives: 'איך הקובץ יגיע לנמענים',
   howFiltered: 'לוחץ על הקישור ורואה את הקובץ. בלי שום מייל נוסף.',

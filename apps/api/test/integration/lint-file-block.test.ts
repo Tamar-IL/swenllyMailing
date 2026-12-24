@@ -86,7 +86,7 @@ describe('L-05 re-check: a real two-button block is filter-safe; a pasted share 
     assert.ok(!ruleIds(base({ bodyText: storedBody })).includes('L-05'));
     // And it is the address that carries it: strip Button B and the same body is refused.
     const withoutButtonB = storedBody.split('\n')
-      .filter((l) => !l.includes(up.block.requestAddress) && !l.includes('השיבו להודעה הזו'))
+      .filter((l) => !l.includes(up.block.requestAddress) && !l.includes('שלחו מייל ריק לכתובת הזו'))
       .join('\n');
     assert.ok(ruleIds(base({ bodyText: withoutButtonB })).includes('L-05'),
       'a public-link offer with the email path removed is exactly what L-05 exists to block');

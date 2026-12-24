@@ -182,8 +182,8 @@ export async function addStep(
     tenant: input.tenant, subject: input.subject, bodyText: input.bodyText, createdBy: input.userId,
     platformMailDomain: input.platformMailDomain, ...(input.design === undefined ? {} : { design: input.design }),
   });
-  await tx.query(`UPDATE broadcasts SET automation_id = $3, step_position = $4, delay_minutes = $5 WHERE tenant_id = $1 AND id = $2`,
-    [input.tenant.id, draft.id, input.id, Math.max(0, ...a.steps.map((s) => s.position)) + 1, delay]);
+  await tx.query(`UPDATE broadcasts SET automation_id = $3, step_position = $4, delay_minutes = $5, step_since = $6 WHERE tenant_id = $1 AND id = $2`,
+    [input.tenant.id, draft.id, input.id, Math.max(0, ...a.steps.map((s) => s.position)) + 1, delay, input.at]);
   await log(tx, input, input.id, 'automation.changed', { what: 'step_added' });
   return (await getAutomation(tx, input.tenant.id, input.id))!;
 }
@@ -314,13 +314,17 @@ export async function enrolDue(tx: Tx, queue: Queue, tenantId: string, at: Date,
     `SELECT id, trigger_kind::text AS trigger_kind, coalesce(trigger_group_id, trigger_file_id) AS ref, activated_at
        FROM automations WHERE tenant_id = $1 AND status = 'active' ORDER BY id FOR SHARE`, [tenantId]);
   if (active.rows.length === 0) return 0;
+  // The groups a part of a message is shown to, as well: who sees it is decided when each person's turn comes.
+  const shown = await tx.query<{ id: string }>(
+    `SELECT DISTINCT b2 -> 'showTo' ->> 'groupId' AS id FROM broadcasts b, jsonb_array_elements(b.design -> 'blocks') b2
+      WHERE b.tenant_id = $1 AND b.automation_id = ANY($2::uuid[]) AND b.design IS NOT NULL AND jsonb_typeof(b2 -> 'showTo') = 'object'`, [tenantId, active.rows.map((a) => a.id)]);
   // Groups before the quota lock, the order a broadcast being scheduled takes them in.
-  for (const g of [...new Set(active.rows.filter((a) => a.trigger_kind === 'joined_group').map((a) => a.ref!))].sort()) await refreshSmartGroup(tx, tenantId, g, at);
+  for (const g of [...new Set(active.rows.filter((a) => a.trigger_kind === 'joined_group').map((a) => a.ref!).concat(shown.rows.map((x) => x.id)))].sort()) await refreshSmartGroup(tx, tenantId, g, at);
   let allowance = billingEnabled ? await automationAllowance(tx, tenantId) : 1_000_000;
   let total = 0;
   for (const a of active.rows) {
-    const steps = await tx.query<{ id: string; delay_minutes: number }>(
-      `SELECT id, delay_minutes FROM broadcasts WHERE tenant_id = $1 AND automation_id = $2 AND status = 'sending' ORDER BY step_position`, [tenantId, a.id]);
+    const steps = await tx.query<{ id: string; delay_minutes: number; step_since: Date }>(
+      `SELECT id, delay_minutes, step_since FROM broadcasts WHERE tenant_id = $1 AND automation_id = $2 AND status = 'sending' ORDER BY step_position`, [tenantId, a.id]);
     for (const step of steps.rows) {
       // The four conditions of a lawful send are stated here so a person who fails one is simply not selected; the
       // guard trigger on `broadcast_recipients` states them again, and is the one that makes them true.
@@ -336,7 +340,7 @@ export async function enrolDue(tx: Tx, queue: Queue, tenantId: string, at: Date,
             AND NOT EXISTS (SELECT 1 FROM broadcast_recipients br WHERE br.broadcast_id = $5 AND br.subscriber_id = s.id)
           ORDER BY e.at, s.id LIMIT $8
          ON CONFLICT (broadcast_id, subscriber_id) DO NOTHING`,
-        [tenantId, at, a.ref, a.activated_at, step.id, step.delay_minutes, LATE_DAYS, allowance]);
+        [tenantId, at, a.ref, new Date(Math.max(a.activated_at.getTime(), step.step_since.getTime())), step.id, step.delay_minutes, LATE_DAYS, allowance]);
       const added = r?.rowCount ?? 0;
       allowance -= added; total += added;
       if (added > 0) {

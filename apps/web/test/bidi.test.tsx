@@ -230,7 +230,7 @@ describe('bidi §6.4 r5 + §12.8 — the paste block', () => {
     assert.ok(text.includes(CORPUS.url), 'the URL is printed IN FULL, never as "לחצו כאן"');
     assert.ok(text.includes(CORPUS.addressWithPlusAndDigits),
       'the request address is printed as text, not only as a mailto:');
-    assert.ok(text.includes('השיבו להודעה הזו'),
+    assert.ok(text.includes('שלחו מייל ריק לכתובת הזו'),
       'Reply is the primary email-only affordance — the one control every client has');
   });
 

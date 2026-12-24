@@ -167,9 +167,9 @@ describe('FT-2 prompt: fixed replies pass the reply tripwires (AI-0, voice rules
   });
 });
 
-describe('FT-2 prompt ft2-6: eval round fixes (docs/review/90 F-2..F-5), pinned on the developer message text', () => {
+describe('FT-2 prompt ft2-7: eval round fixes (docs/review/90 F-2..F-5), pinned on the developer message text', () => {
   const m = DEVELOPER_MESSAGE;
-  it('version is ft2-6', () => assert.equal(PROMPT_VERSION, 'ft2-6'));
+  it('version is ft2-7', () => assert.equal(PROMPT_VERSION, 'ft2-7'));
   it('F-2: only offer what the tools can do, otherwise point to the "דיוורים" screen; no later-checking promise', () => {
     assert.match(m, /Offer only what your tools can do/);
     assert.match(m, /for sent mailings that is the "דיוורים" screen/);

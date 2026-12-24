@@ -871,8 +871,7 @@ processing. This is the artifact that must work.
        style="text-decoration:underline;">https://workdrive.zoho.com/external/9a3f7c21e8</a></span>
   </p>
   <p style="margin:0 0 4px;"><strong>▪ למי שיש מייל בלבד:</strong></p>
-  <p style="margin:0 0 4px;">השיבו להודעה הזו — והקובץ יישלח אליכם למייל.</p>
-  <p style="margin:0 0 4px;">אפשר גם לשלוח מייל ריק לכתובת:</p>
+  <p style="margin:0 0 4px;">שלחו מייל ריק לכתובת הזו, והקובץ יישלח אליכם:</p>
   <p style="margin:0 0 12px;">
     <span dir="ltr">&#x200F;<a href="mailto:cust-42+file-a7f3k9@swenlly.com"
        style="text-decoration:underline;">cust-42+file-a7f3k9@swenlly.com</a></span>

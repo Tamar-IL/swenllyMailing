@@ -91,7 +91,7 @@ describe('automations list', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: hg.auto.create }));
     await waitFor(() => assert.equal(ui.getByTestId('where').textContent, `/automations/${A1}`));
     assert.deepEqual(calls(log, 'POST', '/api/automations').map((c) => c.body!['name']), ['ברוכים הבאים', 'ברוכים הבאים (2)']);
-    assert.deepEqual(calls(log, 'POST', `/api/automations/${A1}/steps`).map((c) => c.body!['delayMinutes']), [0, 4320, 10080]);
+    assert.deepEqual(calls(log, 'POST', `/api/automations/${A1}/steps`).map((c) => c.body!['delayMinutes']), [4320, 10080]);
   });
 
   it('a file recipe asks which file before creating anything', async () => {

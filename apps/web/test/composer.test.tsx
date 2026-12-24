@@ -64,7 +64,7 @@ describe('buildComposerFileBlock: the STORED form, never a resolved URL', () => 
     const text = buildComposerFileBlock(file);
     assert.ok(text.includes(file.requestAddress),
       'Button B has no lane to resolve — the address is stable and must be the literal text');
-    assert.ok(text.includes('השיבו להודעה הזו'), 'Reply is the primary email-only affordance');
+    assert.ok(text.includes('שלחו מייל ריק לכתובת הזו'), 'Reply is the primary email-only affordance');
   });
 
   it('quotes the file name and size verbatim, including a straight quote in a Hebrew filename', () => {

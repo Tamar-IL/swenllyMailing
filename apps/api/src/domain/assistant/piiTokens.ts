@@ -12,6 +12,8 @@
  * `⟦` or `⟧` in owner text would look like the start of a placeholder, so each one is itself replaced by a `⟦סימן n⟧` token
  * (restored byte for byte): the model never sees a bracket it did not receive from us, and no owner text can forge a token.
  */
+import { inlineText } from '../design/markup.ts';
+import { personalise } from '../design/personalize.ts';
 import { detectPii } from './piiDetect.ts';
 import type { PiiKind } from './piiDetect.ts';
 
@@ -64,20 +66,35 @@ const wholeTokens = (text: string, cuts: Cut[]): Cut[] => {
 /**
  * What touches a placeholder. `⟦כתובת 1⟧.evil.example` restores to somebody else's address and `9⟦טלפון 1⟧` to somebody else's
  * number, so a letter, digit or address character may stand right beside one only where the owner's own text had it. The same goes
- * for the fallback of a merge field, which only people without a name ever read. Hebrew letters before are a prefix (`ל⟦טלפון 1⟧`).
+ * for the fallback of a merge field, which only people without a name ever read. Hebrew letters are a prefix (`ל⟦טלפון 1⟧`) or the
+ * next word, and extend an address only after a dot (`.ישראל` is a real ending).
+ *
+ * Judged on the text as it will be READ, not as it was typed: characters the parser strips, the marks of bold and highlight, and a
+ * merge field that turns into nothing or into its fallback all put new neighbours beside a placeholder.
  */
 type Edge = { before: string; after: string; fallback: boolean };
-const BEFORE = /(?:[^\P{L}\u05D0-\u05EA]|[\p{N}@⟧])[.\-_%+]*$|[@%+_]$/u;
-const AFTER = /^[.\-_%+]*[\p{L}\p{N}@⟦]/u;
+const BEFORE = /(?:[^\P{L}\u05D0-\u05EA]|[\p{N}@%+⟧])[.\-_%+]*$/u;
+const AFTER = /^(?:[.\-_%+]*(?:[^\P{L}\u05D0-\u05EA]|[\p{N}@⟦])|\.[\u05D0-\u05EA])/u;
+const PHONE_AFTER = /^[.\-_%+]*(?:[^\P{L}\u05D0-\u05EA]|[\p{N}@⟦])/u;
 const NEAR = 40;
+/** Everything invisible: what the parsers drop, and what a reader could not see standing between two characters. */
+const UNSEEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u034F\u061C\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFE00-\uFE0F\uFEFF\u{E0000}-\u{E01EF}]/gu;
+/** The ways one field can be read: as typed, by a reader with no name, and by one with a name. */
+export function readings(text: string): string[] {
+  const base = inlineText(text.replace(UNSEEN, '').replace(/\s+/g, ' '));
+  return [...new Set([base, inlineText(personalise(base, { name: null })), inlineText(personalise(base, { name: 'אבג' }))])];
+}
 function edgesOf(text: string): [string, Edge][] {
-  return [...text.matchAll(TOKEN)].filter((m) => !m[0].startsWith(`⟦${LABEL.mark}`)).map((m) => {
-    const left = text.slice(Math.max(0, m.index! - NEAR), m.index!), right = text.slice(m.index! + m[0].length, m.index! + m[0].length + NEAR);
-    return [m[0], { before: BEFORE.exec(left)?.[0] ?? '', after: AFTER.exec(right)?.[0] ?? '', fallback: /\{[^{}\n]*\|[^{}\n]*$/.test(text.slice(Math.max(0, m.index! - 80), m.index!)) }];
-  });
+  return readings(text).flatMap((t) => [...t.matchAll(TOKEN)].filter((m) => !m[0].startsWith(`⟦${LABEL.mark}`)).map((m): [string, Edge] => {
+    const left = t.slice(Math.max(0, m.index! - NEAR), m.index!), right = t.slice(m.index! + m[0].length, m.index! + m[0].length + NEAR);
+    const after = m[0].startsWith(`⟦${LABEL.email}`) ? AFTER : PHONE_AFTER;
+    return [m[0], { before: BEFORE.exec(left)?.[0] ?? '', after: after.exec(right)?.[0] ?? '', fallback: /\{[^{}]*\|[^{}]*$/.test(t.slice(Math.max(0, m.index! - 80), m.index!)) }];
+  }));
 }
 /** The edges the owner's text had, kept beside the map they belong to. */
-const SOURCE_EDGES = new WeakMap<TokenMap, Map<string, Edge>>();
+const SOURCE_EDGES = new WeakMap<TokenMap, [string, Edge][]>();
+/** The fields exactly as shown: sending one back unchanged is never a new contact. */
+const SOURCE_READS = new WeakMap<TokenMap, Readonly<Record<string, string>>>();
 
 const MAX_ROUNDS = 6;
 
@@ -124,7 +141,8 @@ export function tokeniseFields<K extends string>(fields: Record<K, string>): Tok
     }
     out[key] = text;
   }
-  SOURCE_EDGES.set(map, new Map((Object.keys(out) as K[]).flatMap((k) => edgesOf(out[k]))));
+  SOURCE_EDGES.set(map, (Object.keys(out) as K[]).flatMap((k) => edgesOf(out[k])));
+  SOURCE_READS.set(map, { ...out });
   return { fields: out, map };
 }
 
@@ -141,21 +159,27 @@ export type RestoreFieldsResult<K extends string> = { ok: true; fields: Record<K
  * Puts the values back across all the fields. `map` is the one re-derived from the stored text the model edited.
  * The text is scanned with the placeholders IN PLACE (what the request would carry), so a clean tokenised text always passes.
  */
-export function restoreFields<K extends string>(modelFields: Record<K, string>, map: TokenMap): RestoreFieldsResult<K> {
+export function restoreFields<K extends string>(
+  modelFields: Record<K, string>, map: TokenMap, opts: { optional?: ReadonlySet<string> } = {},
+): RestoreFieldsResult<K> {
   const used: string[] = [];
   for (const key of Object.keys(modelFields) as K[]) {
     const text = modelFields[key];
     if (detectPii(text).length > 0) return { ok: false, code: 'contact_detail_in_text' };
     for (const m of text.matchAll(TOKEN)) used.push(m[0]);
     if (/[⟦⟧]/.test(text.replace(TOKEN, ''))) return { ok: false, code: 'placeholder_changed' };   // almost a placeholder: it would be stored as literal text
+    // A merge field or a mark can hide the middle of a number from the scan above (`050{שם|123}4567`).
+    if (readings(text).some((t) => detectPii(t).length > 0) && !(Object.values(SOURCE_READS.get(map) ?? {}).includes(text))) return { ok: false, code: 'contact_detail_in_text' };
+    const was = (SOURCE_EDGES.get(map) ?? []);
     for (const [token, e] of edgesOf(text)) {
-      const was = SOURCE_EDGES.get(map)?.get(token);
-      if ((e.before !== '' && e.before !== was?.before) || (e.after !== '' && e.after !== was?.after) || (e.fallback && !was?.fallback)) {
+      const own = was.filter(([t]) => t === token).map(([, x]) => x);
+      if ((e.before !== '' && !own.some((x) => x.before === e.before)) || (e.after !== '' && !own.some((x) => x.after === e.after)) || (e.fallback && !own.some((x) => x.fallback))) {
         return { ok: false, code: 'placeholder_changed' };
       }
     }
   }
-  const want = [...map.keys()].sort();
+  // `optional`: placeholders no reader ever saw (a prepared reply subject), which may go with the part they were in.
+  const want = [...map.keys()].filter((t) => !opts.optional?.has(t) || used.includes(t)).sort();
   if (used.length !== want.length || [...used].sort().some((t, i) => t !== want[i])) return { ok: false, code: 'placeholder_changed' };
   const out = {} as Record<K, string>;
   for (const key of Object.keys(modelFields) as K[]) out[key] = modelFields[key].replace(TOKEN, (m) => map.get(m) ?? m);

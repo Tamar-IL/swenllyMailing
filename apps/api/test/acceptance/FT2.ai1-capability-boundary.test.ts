@@ -189,7 +189,7 @@ describe('AI-1 / FT2-AC-2: the assistant role is refused on every owner-commit o
     await su.query(`INSERT INTO groups (tenant_id, name, name_origin, owner_saved_at) VALUES ($1, 'owner group', 'owner_typed', now())`, [shop.id]);
     await su.query(`INSERT INTO templates (tenant_id, name, subject, body_text, created_by_actor, owner_saved_at, created_at, updated_at) VALUES ($1,'owner tpl','s','b','user', now(), now(), now())`, [shop.id]);
     await su.query(`WITH a AS (INSERT INTO automations (tenant_id, name, trigger_kind, created_at, updated_at) VALUES ($1,'סדרה','subscribed', now(), now()) RETURNING id)
-      INSERT INTO broadcasts (tenant_id, subject, body_text, audience_kind, automation_id, step_position, delay_minutes, has_advertising_label, has_sender_identification, has_optout_instructions, lint_status, lint_checked_at) SELECT $1, 'step', 'body', NULL, a.id, 1, 0, true, true, true, 'pass', now() FROM a`, [shop.id]);
+      INSERT INTO broadcasts (tenant_id, subject, body_text, audience_kind, automation_id, step_position, delay_minutes, step_since, has_advertising_label, has_sender_identification, has_optout_instructions, lint_status, lint_checked_at) SELECT $1, 'step', 'body', NULL, a.id, 1, 0, now(), true, true, true, 'pass', now() FROM a`, [shop.id]);
     await su.query(`INSERT INTO groups (tenant_id, name, name_origin) VALUES ($1, 'assistant proposal', 'assistant')`, [shop.id]);
     await su.query(`INSERT INTO templates (tenant_id, name, subject, body_text, created_by_actor, created_at, updated_at) VALUES ($1,'assistant tpl','s','b','assistant', now(), now())`, [shop.id]);
     await su.query(`INSERT INTO test_sends (tenant_id, source_kind, requested_by, requested_at) VALUES ($1,'neutral','user', now())`, [shop.id]);

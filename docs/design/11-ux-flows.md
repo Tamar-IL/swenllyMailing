@@ -807,8 +807,7 @@ text, because a real button is an image or a styled link and both die in the fil
   https://workdrive.zoho.com/external/9a3f7c21e8
 
 ▪ למי שיש מייל בלבד:
-  השיבו להודעה הזו — והקובץ יישלח אליכם למייל.
-  אפשר גם לשלוח מייל ריק לכתובת:
+  שלחו מייל ריק לכתובת הזו, והקובץ יישלח אליכם:
   cust-42+file-a7f3k9@swenlly.com
 ──────────────────────────────
 ```
@@ -817,7 +816,8 @@ text, because a real button is an image or a styled link and both die in the fil
 
 1. **The Zoho URL is printed in full, as visible text.** Never `[לחצו כאן]`. If the filter
    rewrites or strips the anchor, the human-readable URL survives and can be typed. (L-04.)
-2. **"השיבו להודעה הזו" is the primary email-only affordance,** because Reply is the one
+2. *(Replaced 2026-12-24: `Reply-To` of a broadcast is the owner's own mailbox, a locked decision, so a reply never fetched the
+   file. The block now asks for an empty mail to the request address.)* Was: **"השיבו להודעה הזו" is the primary email-only affordance,** because Reply is the one
    control that exists in every client and needs no domain. **[BE]** when a broadcast contains
    exactly one file block, the message's `Reply-To` is set to
    `cust-<id>+file-<token>@swenlly.com` (`research/06 §3.2`).

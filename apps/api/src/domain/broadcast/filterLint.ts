@@ -32,7 +32,7 @@ export type LintSeverity = 'block' | 'warn';
 
 export type LintRuleId =
   | 'L-01' | 'L-02' | 'L-03' | 'L-04' | 'L-05' | 'L-06'
-  | 'L-07' | 'L-08' | 'L-09' | 'L-10' | 'L-11' | 'L-12' | 'L-13' | 'L-14' | 'L-15';
+  | 'L-07' | 'L-08' | 'L-09' | 'L-10' | 'L-11' | 'L-12' | 'L-13' | 'L-14' | 'L-15' | 'L-16';
 
 export type LintFinding = {
   rule: LintRuleId;
@@ -495,6 +495,13 @@ const RULES: Rule[] = [
     check: (i) => { const found = i.designed ? sampleWordsIn(i.bodyText) : []; return found.length === 0 ? null : { samples: found }; },
     message: (d) => `נשארו בהודעה מילים לדוגמה מהעיצוב המוכן: "${(d['samples'] as string[])[0]}". · הנמענים יקבלו אותן כמו שהן. · החליפו אותן, או מחקו את הקטע.`,
   },
+  {
+    id: 'L-16',
+    // Gmail cuts a message at about 102 KB and hides the rest behind a link: the footer, and the way off the list, with it.
+    severity: 'warn',
+    check: (i) => { const bytes = Buffer.byteLength(i.bodyHtml ?? '', 'utf8'); return bytes > 90_000 ? { bytes } : null; },
+    message: () => 'ההודעה ארוכה מאוד. · חלק מתיבות הדואר חותכות אותה באמצע, ואז סוף ההודעה והוראות ההסרה לא נראים. · קצרו אותה, או חלקו לשתי הודעות.',
+  },
 ];
 
 const megabytes = (bytes: number): string => (bytes / 1_000_000).toFixed(bytes >= 10_000_000 ? 0 : 1);
@@ -529,7 +536,9 @@ export function lintBroadcast(input: LintInput): LintResult {
   const asRead: LintInput = { ...input, subject: nameless(input.subject), subjectB: input.subjectB ? nameless(input.subjectB) : null,
     bodyText: nameless(input.bodyText), bodyHtml: input.bodyHtml ? nameless(input.bodyHtml) : input.bodyHtml ?? null };
   for (const rule of RULES) {
-    const detail = rule.check(input) ?? rule.check(asRead);
+    const typed = rule.check(input), read = rule.check(asRead);
+    // Both readings are reported: a site named only in a fallback must not hide behind one that was typed openly.
+    const detail = typed && read ? Object.fromEntries(Object.entries(typed).map(([k, v]) => [k, Array.isArray(v) && Array.isArray(read[k]) ? [...new Set([...v, ...read[k]])] : v])) : typed ?? read;
     if (detail === null) continue;
     findings.push({ rule: rule.id, severity: rule.severity, message: rule.message(detail), detail });
   }

@@ -321,6 +321,35 @@ describe('review round: automations and groups', () => {
     } finally { await w.t.drop(); }
   });
 
+  it('a part for a smart group follows the rule on the day each person is reached', async () => {
+    const w = await world('rvshow', '2026-11-10T09:00:00.000Z');
+    try {
+      const g = await newGroup(w, 'במייל'); await post(w, `/api/groups/${g}/rule`, { rule: RULE('inbound_email') });
+      let a = await makeAutomation(w, []);
+      a = (await post<{ automation: Auto }>(w, `/api/automations/${a.id}/steps`, { subject: 'קבלה', delayMinutes: 0, bodyText: '', design: { blocks: [{ type: 'text', text: 'לכולם' },
+        { type: 'text', text: 'רק-לקבוצה', showTo: { groupId: g, mode: 'in' } }, { type: 'text', text: 'רק-לאחרים', showTo: { groupId: g, mode: 'not_in' } }] } })).body.automation;
+      assert.equal((await turnOn(w, a)).body.ok, true); await w.clock.advance(60_000);
+      await subscribeAndConfirm(w.t, w.shop, 'new@reader.example'); await tick(w);
+      const m = w.t.outbound.to('new@reader.example').find((x) => x.subject.includes('קבלה'))!;
+      assert.match(m.textBody, /רק-לקבוצה/); assert.doesNotMatch(m.textBody, /רק-לאחרים/);
+    } finally { await w.t.drop(); }
+  });
+
+  it('a message added after the first run greets only people who come after it', async () => {
+    const w = await world('rvadded', '2026-11-10T09:00:00.000Z');
+    try {
+      let a = await makeAutomation(w, [['ראשון', 0]]); assert.equal((await turnOn(w, a)).body.ok, true);
+      await w.clock.advance(60_000); await subscribeAndConfirm(w.t, w.shop, 'early@reader.example'); await tick(w);
+      await w.clock.advance(3 * DAY); w.s = await signIn(w.t, w.shop, { email: 'third@shop.example' });
+      await post(w, `/api/automations/${a.id}/pause`);
+      a = (await post<{ automation: Auto }>(w, `/api/automations/${a.id}/steps`, step('נוסף', 0))).body.automation;
+      assert.equal((await turnOn(w, a)).body.ok, true); await w.clock.advance(60_000); await tick(w);
+      assert.equal(got(w, 'early@reader.example', 'נוסף'), 0);
+      await subscribeAndConfirm(w.t, w.shop, 'late@reader.example'); await tick(w);
+      assert.equal(got(w, 'late@reader.example', 'נוסף'), 1);
+    } finally { await w.t.drop(); }
+  });
+
   it('"send to whoever missed it" works for a smart group, and counts a bounce as sent', async () => {
     const w = await world('rvmissed', '2026-11-10T09:00:00.000Z');
     try {

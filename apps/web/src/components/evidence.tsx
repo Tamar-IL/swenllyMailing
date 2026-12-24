@@ -298,7 +298,6 @@ export function buildPasteBlock(p: PasteBlockProps): string {
   if (p.requestAddress) {
     lines.push(he.files.audienceEmailOnly);
     lines.push(`  ${he.files.replyInstruction}`);
-    lines.push(`  ${he.files.orSendBlank}`);
     lines.push(`  ${p.requestAddress}`);
   }
   lines.push(rule);
@@ -325,7 +324,6 @@ export function PasteBlock(props: PasteBlockProps) {
         <>
           <span className="paste-block__label">{he.files.audienceEmailOnly}</span>{'\n  '}
           {he.files.replyInstruction}{'\n  '}
-          {he.files.orSendBlank}{'\n  '}
           <Prominent value={props.requestAddress} />{'\n'}
         </>
       ) : null}

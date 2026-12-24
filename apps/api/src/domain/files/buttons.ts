@@ -9,7 +9,8 @@
  *
  *   1. **The link is printed in full, as visible text.** Never `[לחצו כאן]`. If the filter
  *      rewrites or strips an anchor, a human-readable URL survives and can be typed (L-04).
- *   2. **"השיבו להודעה הזו" is the primary email-only affordance** — Reply is the one control
+ *   2. (CHANGED 2026-12-24: the block now tells the reader to WRITE to the request address. A broadcast's Reply-To is the
+ *      owner's own mailbox, so "reply and the file will be sent" was a promise nobody kept.) Was: **"השיבו להודעה הזו"** — Reply is the one control
  *      that exists in every client and needs no domain. The caller sets the message's `Reply-To`
  *      to the `+file-<token>@` address when a broadcast carries exactly one file block.
  *   3. **The request address is printed as text as well as being a `mailto:`.** A `mailto:` may
@@ -125,8 +126,7 @@ export async function buildFileBlock(registry: LaneRegistry, input: BlockInput):
     ...filteredLines,
     '',
     `▪ ${AUDIENCE_LABEL['email-only']}:`,
-    '  השיבו להודעה הזו — והקובץ יישלח אליכם למייל.',
-    '  אפשר גם לשלוח מייל ריק לכתובת:',
+    '  שלחו מייל ריק לכתובת הזו, והקובץ יישלח אליכם:',
     `  ${requestAddress}`,
     RULE,
   ].join('\n');

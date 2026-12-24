@@ -87,7 +87,8 @@ export function ActivateDialog({
       )}
     >
       <h4 className="dialog-sub">{hg.auto.activateWho}</h4>
-      <p><strong>{triggerSentence(automation.trigger)}</strong>. {hg.auto.onlyNew}</p>
+      <p><strong>{triggerSentence(automation.trigger)}</strong>. {automation.activatedAt === null ? hg.auto.onlyNew : hg.auto.onlyRecent}</p>
+      {automation.trigger.kind === 'file_requested' ? <p className="footnote">{hg.auto.fileOnlySubscribers}</p> : null}
       <h4 className="dialog-sub">{hg.auto.activateWhat}</h4>
       <ol className="activate-list">
         {steps.map((s) => (

@@ -63,7 +63,7 @@ const open = async (path = `/broadcasts/new?draft=${B}`) => {
   return ui;
 };
 const order = (ui: ReturnType<typeof render>) => [...ui.container.querySelectorAll('li.dblock')].map((li) => li.getAttribute('data-block'));
-const lastPatch = (log: ReturnType<typeof base>) => calls(log, 'PATCH', `/api/broadcasts/${B}`).at(-1)!.body as { design?: EmailDesign; bodyText?: string };
+const lastPatch = (log: ReturnType<typeof base>) => calls(log, 'PATCH', `/api/broadcasts/${B}`).at(-1)!.body as { design?: EmailDesign; bodyText?: string; subject?: string };
 const button = (ui: ReturnType<typeof render>, name: string) => ui.getByRole('button', { name });
 
 afterEach(() => cleanup());
@@ -257,6 +257,20 @@ describe('designer: an automation message', () => {
     await waitFor(() => assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).length, 1), { timeout: 3000 });
     const body = calls(log, 'PATCH', `/api/broadcasts/${B}`)[0]!.body!;
     assert.equal('audienceKind' in body || 'subjectB' in body, false);
+  });
+
+  it('going back right after typing saves first; leaving by another way sends the edit too', async () => {
+    const log = base({ [`/api/broadcasts/${B}/review`]: () => ({ json: review({ automationId: A }) }) });
+    const ui = await open(`/broadcasts/new?draft=${B}&automation=${A}`);
+    fireEvent.change(ui.getByLabelText(he.composer.subject), { target: { value: 'ברגע האחרון' } });
+    fireEvent.click(ui.getAllByRole('link', { name: heD.step.back })[0]!);
+    await waitFor(() => assert.equal(lastPatch(log)['subject'], 'ברגע האחרון'), { timeout: 600 });
+    cleanup();
+    const again = base({ [`/api/broadcasts/${B}/review`]: () => ({ json: review({ automationId: A }) }) });
+    const ui2 = await open(`/broadcasts/new?draft=${B}&automation=${A}`);
+    fireEvent.change(ui2.getByLabelText(he.composer.subject), { target: { value: 'ועוד אחד' } });
+    ui2.unmount();
+    await waitFor(() => assert.equal(lastPatch(again)['subject'], 'ועוד אחד'), { timeout: 600 });
   });
 
   it('a step of a running automation is read-only, not an error', async () => {

@@ -18,6 +18,7 @@ import { TestSendButton } from '../components/testSend.tsx';
 import {
   FindingList, LockedFooter, RefusalStrip, templateRefusal, type TemplateRefusal,
 } from '../components/templateParts.tsx';
+import { LeaveGuard } from '../components/LeaveGuard.tsx';
 import { DesignEditor } from '../components/designer/DesignEditor.tsx';
 import { designRefusal, type DesignRefusal } from '../components/designer/designErrors.ts';
 import { GalleryDialog } from '../components/designer/GalleryDialog.tsx';
@@ -93,13 +94,6 @@ export function TemplateEditorScreen() {
   const dirty = isNew
     ? (name !== '' || subject !== '' || contentDirty)
     : t !== null && (name !== t.name || subject !== t.subject || mode !== storedMode || contentDirty);
-
-  useEffect(() => {
-    if (!dirty) return undefined;
-    const guard = (e: BeforeUnloadEvent) => { e.preventDefault(); };
-    window.addEventListener('beforeunload', guard);
-    return () => window.removeEventListener('beforeunload', guard);
-  }, [dirty]);
 
   const afterSave = (saved: TemplateView, warnings: number, replaced = false) => {
     if (replaced) toast(he.interpolate(he.tmpl.replaced, { name: saved.name }).join(''));
@@ -191,6 +185,7 @@ export function TemplateEditorScreen() {
   const Wrap = mode === 'text' ? 'form' : 'div';
   return (
     <>
+      <LeaveGuard active={dirty} kept={false} />
       <p><Link to="/broadcasts/templates" className="btn btn--text btn--sm">{he.tmpl.back}</Link></p>
       <ScreenHeader
         title={isNew ? he.tmpl.titleNew : he.tmpl.titleEdit}

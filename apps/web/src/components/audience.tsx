@@ -78,6 +78,10 @@ export function AudiencePicker({
   );
 }
 
+/** With no group to choose from, "nothing chosen" goes to everyone: the send gate's own rule (`compose.ts`), said out loud. */
+export const whoGets = (a: { kind: 'all' | 'group' | null; choiceRequired: boolean; groupGone?: boolean }): 'all' | 'group' | null =>
+  a.kind ?? (a.choiceRequired || a.groupGone ? null : 'all');
+
 /** The recipients fact in the send modal: `קבוצת "{name}" — 80 נרשמים פעילים`. */
 export function RecipientsFact({
   kind, groupName, sendable,

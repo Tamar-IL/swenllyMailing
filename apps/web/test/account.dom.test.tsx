@@ -91,15 +91,14 @@ describe('the header', () => {
   });
 
   it('a problem in the system shows on the closed button, in its name as well as its picture', async () => {
-    const { ui } = mount('/files', { '/api/heartbeat': ok({ ...HEART, state: 'stale' }) });
-    const closed = await button(ui, ac.header.menuWithProblem(he.heartbeat.stale));
+    const { ui } = mount('/files', { '/api/heartbeat': () => ({ status: 500, json: { error: 'x' } }) });
+    const closed = await button(ui, ac.header.menuWithProblem(ac.header.cannotCheck));
     assert.ok(seen(closed.querySelector('.account-menu__problem')));
-    cleanup();
-    const down = mount('/files', { '/api/heartbeat': () => ({ status: 500, json: { error: 'x' } }) });
-    await button(down.ui, ac.header.menuWithProblem(he.heartbeat.unknown));
-    cleanup();
-    const fine = mount('/files');
-    assert.ok(!seen((await button(fine.ui, ac.header.menu)).querySelector('.account-menu__problem')));
+    for (const state of ['listening', 'stale', 'unknown']) {   // a quiet day, or a business that got no mail yet, is not a problem
+      cleanup();
+      const fine = mount('/files', { '/api/heartbeat': ok({ ...HEART, state }) });
+      assert.ok(!seen((await button(fine.ui, ac.header.menu)).querySelector('.account-menu__problem')), state);
+    }
   });
 
   it('phone: one row of 60px, no wrapping, 44px targets (measured in the browser too)', () => {

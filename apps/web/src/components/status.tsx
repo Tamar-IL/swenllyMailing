@@ -19,6 +19,7 @@ import { HeartbeatDisc, IconChevron, StatusGlyph, type StatusGlyphKind } from '.
 import { Button } from './primitives.tsx';
 import * as he from '../i18n/he.ts';
 import { cards as accountCards } from '../i18n/heAccount.ts';
+import * as hw from '../i18n/heWriting.ts';
 import { formatDateTime, formatNumber, formatRelative, plural } from '../lib/format.ts';
 import type { ActionStripCard as Card, Heartbeat as HeartbeatData } from '../lib/api.ts';
 
@@ -92,26 +93,20 @@ export function StatTile({ value, label, meaning, to }: StatTileProps) {
 
 export function Heartbeat({ data, now }: { data: HeartbeatData | null; now: Date }) {
   if (!data) return null;
-  const sentence = data.state === 'listening'
-    ? he.heartbeat.listening
-    : data.state === 'stale' ? he.heartbeat.stale : he.heartbeat.unknown;
-
-  const when = data.lastInboundAt ? formatRelative(data.lastInboundAt, now) : null;
+  const when = data.lastInboundAt ? hw.heartbeat.last(formatRelative(data.lastInboundAt, now)) : null;
 
   return (
     <span className={`heartbeat heartbeat--${data.state}`}>
       <HeartbeatDisc state={data.state} />
       <span className="heartbeat__text">
-        {sentence}
-        {when ? (
+        {/* What is known is when mail last reached us. A quiet hour is not a failure, and is not called one. */}
+        {when === null ? hw.heartbeat.nothingYet : (
           <>
-            {' · '}
+            {data.state === 'listening' ? `${he.heartbeat.listening} · ` : null}
             {/* Relative in the header, absolute always available (§6.3). */}
-            <span title={formatDateTime(data.lastInboundAt!)}>
-              {he.interpolate(he.heartbeat.lastCheck, { when }).join('')}
-            </span>
+            <span title={formatDateTime(data.lastInboundAt!)}>{when}</span>
           </>
-        ) : data.state === 'unknown' ? null : ` · ${he.heartbeat.neverYet}`}
+        )}
       </span>
     </span>
   );

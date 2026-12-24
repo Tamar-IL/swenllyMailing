@@ -22,8 +22,8 @@ export function AccountMenu({ heartbeat, unreachable, now, billing }: { heartbea
   const { signOut } = useAuth();
   const [theme, setTheme] = useTheme();
   const themeName = useId();
-  const state = heartbeat?.state ?? (unreachable ? 'unknown' : 'listening');
-  const problem = state === 'listening' ? null : he.heartbeat[state];
+  // Only a check that failed is a problem. A quiet hour (`stale`) is not, and is not called one.
+  const problem = heartbeat === null && unreachable ? ac.header.cannotCheck : null;
   const initial = [...(me.user.displayName.trim() || me.user.email)][0] ?? '';
   return (
     <Popover

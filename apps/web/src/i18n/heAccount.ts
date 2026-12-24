@@ -20,6 +20,7 @@ export const header = {
   switchFailed: 'לא הצלחנו לעבור לעסק הזה. נסו שוב.',
   loadFailed: 'לא הצלחנו לטעון את רשימת העסקים.',
   menu: 'תפריט החשבון',
+  cannotCheck: 'לא הצלחנו לבדוק את המערכת כרגע. אנחנו מנסים שוב.',
   menuWithProblem: (problem: string) => `תפריט החשבון. שימו לב: ${problem}`,
   address: 'הכתובת לקבלת הרשמות',
   settings: 'הגדרות',

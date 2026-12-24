@@ -11,6 +11,7 @@ export function RowMenu({ label, items }: { label: string; items: MenuItem[] }) 
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const start = useRef<'first' | 'last'>('first');
   const id = useId();
   const entries = (): HTMLElement[] => [...(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
@@ -18,7 +19,8 @@ export function RowMenu({ label, items }: { label: string; items: MenuItem[] }) 
   useEffect(() => {
     if (!open) return;
     const all = entries();
-    all[start.current === 'last' ? all.length - 1 : 0]?.focus();
+    all[start.current === 'last' ? all.length - 1 : 0]?.focus({ preventScroll: true });
+    list.current?.scrollIntoView?.({ block: 'nearest' });
     const outside = (e: Event) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
     document.addEventListener('mousedown', outside);
     return () => document.removeEventListener('mousedown', outside);
@@ -46,7 +48,7 @@ export function RowMenu({ label, items }: { label: string; items: MenuItem[] }) 
         <IconKebab size={20} />
       </button>
       {open ? (
-        <div id={id} role="menu" aria-label={label} className="row-menu__list">
+        <div ref={list} id={id} role="menu" aria-label={label} className="row-menu__list">
           {items.map((item) => (
             <button key={item.key} type="button" role="menuitem" tabIndex={-1} className={`row-menu__item${item.danger ? ' row-menu__item--danger' : ''}`}
               // Focus returns to the button first, so a dialog that opens gives it back there when it closes.

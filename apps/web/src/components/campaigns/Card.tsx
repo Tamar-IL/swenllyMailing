@@ -32,6 +32,8 @@ function whenOf(row: CampaignRow, now: Date): { text: string; at: string } {
   if (row.archivedAt) return { text: hc.list.archivedAt(formatDateTime(row.archivedAt)), at: row.archivedAt };
   if (row.status === 'cancelled' && !row.startedAt) { const at = row.cancelledAt ?? row.createdAt; return { text: hc.list.cancelledAt(formatDateTime(at)), at }; }
   if (row.status === 'scheduled' && row.scheduledAt) return { text: hc.list.scheduledFor(formatDateTime(row.scheduledAt)), at: row.scheduledAt };
+  // Paused before its first message: the time it had is a plan that did not happen, never "sent".
+  if (row.tab === 'outbox' && !row.startedAt) { const at = row.scheduledAt ?? row.createdAt; return { text: hc.list.plannedFor(formatDateTime(at)), at }; }
   const at = row.startedAt ?? row.scheduledAt ?? row.createdAt;
   return { text: row.tab === 'outbox' && row.startedAt ? hc.list.startedAt(formatDateTime(at)) : hc.list.sentAt(formatDateTime(at)), at };
 }

@@ -57,6 +57,7 @@ export const list = {
   edited: (when: string): string => `נערכה ${when}`,
   sentAt: (when: string): string => `נשלח ${when}`,
   scheduledFor: (when: string): string => `יישלח ${when}`,
+  plannedFor: (when: string): string => `תוכנן ל־${when}`,
   startedAt: (when: string): string => `התחיל לצאת ${when}`,
   cancelledAt: (when: string): string => `בוטל ${when}, לפני שנשלח`,
   archivedAt: (when: string): string => `הועבר לארכיון ${when}`,

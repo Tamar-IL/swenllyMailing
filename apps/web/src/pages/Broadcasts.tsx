@@ -135,13 +135,13 @@ export function BroadcastsScreen() {
       {/* A paused mailing waits for the owner, so it is said wherever they are. In its own tab its card says why. */}
       {page && page.paused > 0 && tab !== 'outbox' ? (
         <InfoStrip tone="warn">
-          <p role="status"><strong>{hc.paused.elsewhere(page.paused)}</strong>{' '}
+          <p role="status" className="campaign-strip"><strong>{hc.paused.elsewhere(page.paused)}</strong>{' '}
             <Link to={`/broadcasts?${viewQuery({ ...readView(new URLSearchParams()), tab: 'outbox' })}`}>{hc.paused.show}</Link></p>
         </InfoStrip>
       ) : null}
 
-      <Tabs<CampaignTab> ariaLabel={hc.tabs.label} active={tab} onSelect={openTab}
-        items={TABS.map((key) => ({ key, label: hc.tabs[key], count: page?.counts[key] }))} />
+      <div className="campaign-tabs"><Tabs<CampaignTab> ariaLabel={hc.tabs.label} active={tab} onSelect={openTab}
+        items={TABS.map((key) => ({ key, label: hc.tabs[key], count: page?.counts[key] }))} /></div>
 
       {page && (page.counts[tab] > 0 || narrowed) ? (
         <Toolbar view={view} tab={tab} groups={groups.data?.groups ?? []} folders={page.folders}
@@ -173,7 +173,7 @@ export function BroadcastsScreen() {
       ) : null}
 
       {rows.length > 0 && !list.error ? (
-        <>
+        <div className="campaign-results">
           {owner ? (
             <div className={`campaign-select${chosen.length > 0 ? ' is-active' : ''}`} role="group" aria-label={hc.bulk.label}>
               <label className="check-line">
@@ -209,7 +209,7 @@ export function BroadcastsScreen() {
             {list.moreFailed ? <p role="alert">{hc.list.moreFailed}</p> : null}
           </div>
           {tab === 'sent' ? <p className="footnote">{hc.numbers.note} {he.broadcasts.noOpens}</p> : null}
-        </>
+        </div>
       ) : null}
 
       {dialog?.kind === 'rename' ? <RenameDialog row={dialog.row} onClose={close} onDone={() => { close(); list.reload(); }} /> : null}

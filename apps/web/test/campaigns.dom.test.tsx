@@ -210,6 +210,15 @@ describe('acting on mailings', () => {
     assert.deepEqual(calls(log, 'POST', '/api/campaigns/bulk')[0]!.body, { action: 'archive', ids: [id(1)] });
   });
 
+  it('a mailing paused before its first message shows the planned time, never "sent"', async () => {
+    installFetch({ '/api/groups': () => ({ json: { groups: [] } }), '/api/campaigns': ({ path }) => ({ json: campaignPageFixture([
+      campaignFixture({ id: id(1), subject: 'א', status: 'paused', pausedReason: 'audience_changed', scheduledAt: '2027-01-30T10:00:00Z', startedAt: null })], path) }) });
+    const ui = mount('/broadcasts?tab=outbox');
+    await waitFor(() => assert.ok(ui.container.querySelector('.campaign__meta time')));
+    const text = ui.container.querySelector('.campaign__meta time')!.textContent!;
+    assert.ok(text.startsWith(hc.list.plannedFor('').trim()), text);
+  });
+
   it('cancel says what already went, and what never left can go on as a new draft', async () => {
     let sent = 0;
     const log = installFetch({

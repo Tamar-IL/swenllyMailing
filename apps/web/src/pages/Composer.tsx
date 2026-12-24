@@ -885,7 +885,7 @@ export function ComposerScreen() {
       {openFailed ? <InfoStrip tone="warn"><p role="alert">{he.composerFt2.openDraftFailed}</p></InfoStrip> : null}
       {isStep ? <InfoStrip tone={stepActive ? 'warn' : 'info'}><p>{stepActive ? heD.step.active : heD.step.note}</p></InfoStrip> : null}
 
-      <div className="step-target" id={stepAnchor('content')} tabIndex={-1} role="group" aria-label={he.composer.body}>
+      <div className="step-target" id={stepAnchor('content')} tabIndex={-1} role="group" aria-label={hc.steps.part(hc.steps.content)}>
         <ModeChoice value={mode} onChange={chooseMode} disabled={readOnly || converting} />
       </div>
 
@@ -982,7 +982,7 @@ export function ComposerScreen() {
       )}
 
       {/* Always visible, including clean (§4.12), and the disabled send states its reason. */}
-      <div className="composer__footer step-target" id={stepAnchor('send')} tabIndex={-1} role="group" aria-label={he.composer.send}>
+      <div className="composer__footer step-target" id={stepAnchor('send')} tabIndex={-1} role="group" aria-label={hc.steps.part(hc.steps.send)}>
         <div className="composer__lint-actions">
           {broadcastId === null ? (
             <Button variant="secondary" size="sm" disabled disabledReason={he.composer.emptyDisabledReason}>

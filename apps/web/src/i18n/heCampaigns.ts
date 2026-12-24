@@ -81,6 +81,8 @@ export const steps = {
   content: 'תוכן',
   audience: 'נמענים',
   send: 'שליחה',
+  /** The name of the composer's part that a step leads to. Not the bare step name: a field there is called that. */
+  part: (step: string): string => `שלב ${step}`,
   /** What a screen reader hears for one step. */
   aria: (step: string, state: string): string => `${step}: ${state}`,
   done: 'מוכן',

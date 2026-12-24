@@ -107,7 +107,7 @@ function MappingStep({ batch, sample, onBatch }: { batch: ImportBatch; sample: s
   const [encError, setEncError] = useState<string | null>(null);
   const headers = useMemo(() => batch.headers ?? [], [batch.headers]);
   const initial = batch.mapping ?? batch.suggestedMapping;
-  const [roles, setRoles] = useState<Role[]>(() => rolesFromMapping(headers.length, initial));
+  const [roles, setRoles] = useState<Role[]>(() => rolesFromMapping(headers.length, initial, batch.mapping ? [] : batch.suggestedFields));
   const [edited, setEdited] = useState(false);
   const [groupName, setGroupName] = useState(batch.mapping?.groupName ?? '');
   const [error, setError] = useState<MappingError | null>(null);

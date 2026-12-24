@@ -429,7 +429,7 @@ function AllTab({ rows }: { rows: InboundRow[] }) {
     {
       key: 'what', header: he.inbound.columns.what,
       cell: (row) => (row.intent
-        ? (he.inbound.intents[row.intent] ?? row.intent)
+        ? (he.inbound.intents[row.intent] ?? he.inbound.intents['unknown'])
         : <UserText value={row.subject} />),
     },
     {

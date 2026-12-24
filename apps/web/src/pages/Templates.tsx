@@ -105,7 +105,7 @@ export function TemplatesScreen() {
         <InfoStrip tone="warn">
           <p><strong>{he.tmpl.senderMissingTitle}</strong></p>
           <p>{he.tmpl.senderMissingBody}</p>
-          <p><Link to="/settings" className="btn btn--secondary btn--sm">{he.tmpl.senderMissingLink}</Link></p>
+          <p><Link to="/settings/business" className="btn btn--secondary btn--sm">{he.tmpl.senderMissingLink}</Link></p>
         </InfoStrip>
       ) : null}
 

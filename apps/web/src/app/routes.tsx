@@ -29,7 +29,8 @@ import { PicturesScreen } from '../pages/Pictures.tsx';
 import { FileDetailScreen } from '../pages/FileDetail.tsx';
 import { FileLogScreen } from '../pages/FileLog.tsx';
 import { InboundScreen } from '../pages/Inbound.tsx';
-import { SettingsScreen } from '../pages/Settings.tsx';
+import { SETTINGS_SECTIONS, SettingsScreen } from '../pages/Settings.tsx';
+import { HelpScreen } from '../pages/Help.tsx';
 import { ImportShell } from '../components/import.tsx';
 import { ImportUploadScreen } from '../pages/ImportUpload.tsx';
 import { ImportBatchScreen } from '../pages/ImportBatch.tsx';
@@ -69,6 +70,8 @@ export const SHELL_ROUTES: Entry[] = [
   { path: 'file-log', element: <FileLogScreen /> },
   { path: 'inbound', element: <InboundScreen /> },
   { path: 'settings', element: <SettingsScreen /> },
+  ...SETTINGS_SECTIONS.map((section) => ({ path: `settings/${section}`, element: <SettingsScreen section={section} /> })),
+  { path: 'help', element: <HelpScreen /> },
 ];
 
 /** Every path the signed-in app answers, `index` as '' (the walk test fills `:param`s itself). */

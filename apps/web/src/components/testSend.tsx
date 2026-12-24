@@ -142,7 +142,7 @@ export function TestSendDialog({
           {addresses && list.length === 0 ? (
             <InfoStrip tone="warn">
               <p>{he.testSend.unverified}</p>
-              <p><Link to="/settings">{he.testSend.unverifiedLink}</Link></p>
+              <p><Link to="/settings/sending">{he.testSend.unverifiedLink}</Link></p>
             </InfoStrip>
           ) : null}
           {addresses && list.length === 1 ? (
@@ -204,7 +204,7 @@ export function TestSendDialog({
               ) : tracking.notArrived ? (
                 <>
                   <p>{he.testSend.didNotArrive}</p>
-                  <p>{he.testSend.didNotArriveMore} <Link to="/settings">{he.testSend.myAddresses}</Link></p>
+                  <p>{he.testSend.didNotArriveMore} <Link to="/settings/sending">{he.testSend.myAddresses}</Link></p>
                   <div><Button variant="secondary" onClick={again}>{he.testSend.sendAgain}</Button></div>
                 </>
               ) : (

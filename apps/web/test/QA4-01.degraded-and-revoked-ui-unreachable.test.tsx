@@ -47,7 +47,7 @@ describe('QA4-01: the Home card is chosen from the status the API really sends',
 
 describe('QA4-01: Settings does not tell a degraded/revoked owner they are "not connected"', () => {
   it('the not-connected card is gated on more than !connected', () => {
-    const src = readFileSync(join(process.cwd(), 'apps/web/src/pages/Settings.tsx'), 'utf8');
+    const src = readFileSync(join(process.cwd(), 'apps/web/src/pages/settings/Connections.tsx'), 'utf8');
     const at = src.indexOf('<DriveNotConnectedCard');
     assert.ok(at > 0, 'DriveNotConnectedCard is no longer rendered by Settings — update this gate');
     const guard = src.slice(Math.max(0, at - 160), at);

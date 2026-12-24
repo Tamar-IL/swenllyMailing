@@ -182,8 +182,24 @@ const convMessage: Check = (v, at) => {
   else fail(at, `unknown role ${JSON.stringify(role)}`);
 };
 
+const settingsView = obj({
+  tenant: obj({ id: str, slug: str, displayName: str, ownerEmail: str, consentMode: oneOf(['double_opt_in', 'single_opt_in']), unknownRequesterPolicy: oneOf(['confirm', 'allow']) }, ['id', 'slug', 'displayName', 'ownerEmail', 'consentMode']),
+  settings: (v, at) => {
+    const text = ['senderIdentityLine', 'unsubscribeIntro', 'website', 'address', 'phone', 'contactPerson', 'timezone'];
+    const switches = ['commercialLabel', 'digestEnabled', 'notifyDone', 'notifyNewSubscribers', 'notifyImport', 'notifyTrouble', 'askReason'];
+    const fields: Record<string, Check> = { welcomeText: nullable(str), digestHourLocal: num, ...Object.fromEntries(text.map((k) => [k, str])), ...Object.fromEntries(switches.map((k) => [k, bool])) };
+    obj(fields, Object.keys(fields))(v, at);
+  },
+  consentModeEditable: bool, unsubscribeCore: str, addresses: arr(obj({ kind: oneOf(['subscribe', 'bare']), address: str }, ['kind', 'address'])),
+  pendingReplyTo: nullable(obj({ proposed: str, expiresAt: str }, ['proposed', 'expiresAt'])),
+}, ['tenant', 'settings', 'consentModeEditable', 'unsubscribeCore', 'addresses', 'pendingReplyTo']);
+const member = obj({ userId: str, email: str, displayName: str, role: oneOf(['owner', 'member']), joinedAt: str, you: bool }, ['userId', 'email', 'displayName', 'role', 'joinedAt', 'you']);
+const invite = obj({ id: str, email: str, role: oneOf(['owner', 'member']), invitedBy: nullable(str), lastSentAt: str, expiresAt: str, expired: bool }, ['id', 'email', 'role', 'invitedBy', 'lastSentAt', 'expiresAt', 'expired']);
+
 type Rule = { test: RegExp; method: string; check: Check };
 const RULES: Rule[] = [
+  { test: /^\/api\/settings$/, method: '*', check: settingsView },
+  { test: /^\/api\/team$/, method: 'GET', check: obj({ members: arr(member), invites: arr(invite) }, ['members', 'invites']) },
   { test: /^\/api\/setup(\/mode|\/[a-z_]+\/(skip|unskip))?$/, method: '*', check: (v, at) => obj({ setup: setupBody }, ['setup'])(v, at) },
   { test: /^\/api\/assistant\/config$/, method: 'GET', check: obj({ available: bool, ownerEnabled: bool, providerRetention: loose, messageMaxChars: nullable(num) }, ['available', 'ownerEnabled', 'providerRetention']) },
   { test: /^\/api\/assistant\/conversation$/, method: 'GET', check: obj({ messages: arr(convMessage), runningTurnId: nullable(str) }, ['messages', 'runningTurnId']) },
@@ -206,6 +222,19 @@ export function checkFixture(method: string, path: string, json: unknown): void 
 // ---------------------------------------------------------------------------------------------
 // Builders: complete, valid answers, so a test overrides only what it is about.
 // ---------------------------------------------------------------------------------------------
+
+/** `GET /api/settings`, complete. `over` replaces fields of `settings`. */
+export function settingsFixture(over: Record<string, unknown> = {}, outer: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    tenant: { id: 't1', slug: 'shop', displayName: 'חנות', ownerEmail: 'o@example.com', consentMode: 'double_opt_in', unknownRequesterPolicy: 'confirm' },
+    settings: {
+      senderIdentityLine: 'חנות', commercialLabel: true, unsubscribeIntro: '', welcomeText: null, digestEnabled: true, digestHourLocal: 8,
+      website: '', address: '', phone: '', contactPerson: '', timezone: 'Asia/Jerusalem',
+      notifyDone: true, notifyNewSubscribers: false, notifyImport: true, notifyTrouble: true, askReason: false, ...over,
+    },
+    consentModeEditable: false, unsubscribeCore: '', addresses: [], pendingReplyTo: null, ...outer,
+  };
+}
 
 export function broadcastSummaryFixture(over: Record<string, unknown> = {}): Record<string, unknown> {
   return {

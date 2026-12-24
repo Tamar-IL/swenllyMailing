@@ -206,7 +206,7 @@ describe('every Settings-screen state renders a real sentence, never a blank are
   it('the Home reconnect card links to Settings, one sentence and one action', () => {
     const html = render(<DriveHomeReconnectCard />);
     assert.ok(textOf(html).includes('הקבצים ממשיכים להישלח'));
-    assert.match(html, /href="\/settings"/);
+    assert.match(html, /href="\/settings\/connections"/);
   });
 
   it('the reconnect-needed status tag uses its OWN glyph, not BOUNCED\'s triangle or QUARANTINED\'s shield', () => {

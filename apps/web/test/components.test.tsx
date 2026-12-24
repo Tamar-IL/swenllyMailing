@@ -86,7 +86,7 @@ describe('ConsentModeChip is a SETTING, not a STATE', () => {
     assert.match(html, /class="chip-setting"/);
     assert.ok(!/class="chip chip--/.test(html),
       'a setting styled as a status chip enters the legal-status vocabulary');
-    assert.ok(html.includes('href="/settings"'));
+    assert.ok(html.includes('href="/settings/signup"'));
     assert.ok(textOf(html).includes('אישור כפול'));
     assert.ok(textOf(html).includes('(מומלץ)'));
   });

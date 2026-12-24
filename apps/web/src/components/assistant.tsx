@@ -224,7 +224,7 @@ export function AssistantNote({ kind }: { kind: NoteKind }) {
       <div>
         <p>{text}</p>
         {kind === 'down' ? <ManualSetupButton /> : null}
-        {kind === 'capUpgrade' ? <Link to="/settings" className="btn btn--secondary btn--sm">{a.note.plans}</Link> : null}
+        {kind === 'capUpgrade' ? <Link to="/settings/plan" className="btn btn--secondary btn--sm">{a.note.plans}</Link> : null}
       </div>
     </div>
   );

@@ -13,11 +13,12 @@ import { EmptyState, ErrorState, Loading } from '../components/primitives.tsx';
 import { DataTable, type Column } from '../components/data.tsx';
 import { InfoStrip, ScreenHeader } from '../components/status.tsx';
 import { BroadcastsSubnav } from '../components/subnav.tsx';
+import { reasons as why } from '../i18n/heAccount.ts';
 import * as he from '../i18n/he.ts';
 import * as hg from '../i18n/heGrowth.ts';
 import type { BroadcastResult, Reports } from '../lib/api.ts';
 import { formatDate, formatNumber } from '../lib/format.ts';
-import { useQuery } from '../lib/hooks.tsx';
+import { useIsOwner, useQuery } from '../lib/hooks.tsx';
 
 export const monthName = (key: string): string => `${hg.reports.months[Number(key.slice(5, 7)) - 1]} ${key.slice(0, 4)}`;
 
@@ -97,6 +98,29 @@ const resultColumns = <R extends BroadcastResult>(first: Column<R>): Column<R>[]
 
 type AutoResult = Reports['automations'][number];
 
+/** Shown when it was asked, or once anyone answered; otherwise the owner is told it can be asked. */
+export function Reasons({ data }: { data: NonNullable<Reports['reasons']> }) {
+  const owner = useIsOwner();
+  const total = data.counts.reduce((n, c) => n + c.count, 0);
+  const most = Math.max(1, ...data.counts.map((c) => c.count));
+  return (
+    <section className="section" id="reasons" aria-labelledby="why-h">
+      <h2 id="why-h" className="section__title">{why.title}</h2>
+      {total > 0 ? (
+        <>
+          <p className="section__description">{why.answered(total)}</p>
+          <dl className="reasons">
+            {data.counts.map((c) => (
+              <div key={c.reason}><dt>{why.words[c.reason] ?? c.reason}</dt><dd><span className="reasons__bar" aria-hidden><span style={{ inlineSize: `${(c.count / most) * 100}%` }} /></span><span className="num">{formatNumber(c.count)}</span></dd></div>
+            ))}
+          </dl>
+        </>
+      ) : <p className="muted">{data.asking ? why.none : why.off}</p>}
+      {!data.asking && owner ? <p><Link to="/settings/removal">{why.turnOn}</Link></p> : null}
+    </section>
+  );
+}
+
 export function ReportsScreen() {
   const q = useQuery<Reports>('/api/reports');
   const data = q.data;
@@ -138,6 +162,8 @@ export function ReportsScreen() {
               </>
             ) : <p className="muted">{hg.reports.noGrowth}</p>}
           </section>
+
+          {data.reasons ? <Reasons data={data.reasons} /> : null}
 
           <section className="section" aria-labelledby="bc-h">
             <h2 id="bc-h" className="section__title">{hg.reports.broadcastsTitle}</h2>

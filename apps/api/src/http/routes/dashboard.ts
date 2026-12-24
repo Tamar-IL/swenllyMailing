@@ -31,6 +31,7 @@ import { loadAccount } from '../../domain/billing/account.ts';
 import { readBillingView } from '../../domain/billing/view.ts';
 import { cancelAccount } from '../../domain/billing/renewal.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
+import { parseTenantSettings } from '../../domain/tenant/settings.ts';
 import {
   forRole, readActionStrip, readChecklist, readHeartbeat, readHomeCounters, readLastActivityAt,
 } from '../../domain/dashboard/home.ts';
@@ -207,6 +208,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
           id: tenant.id, slug: tenant.slug, displayName: tenant.displayName,
           ownerEmail: tenant.ownerEmail, consentMode: tenant.consentMode,
           assistantEnabled: Boolean(ctx.deps.assistant?.enabled) && ctx.principal.role === 'owner',
+          timezone: parseTenantSettings(tenant.settings).timezone,
         },
         // The header's subscribe address is the product's signup form (§1.1), so it ships with
         // identity rather than being fetched by the one screen that happens to need it.

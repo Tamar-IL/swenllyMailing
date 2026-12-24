@@ -9,7 +9,7 @@ import { formatBytes } from '../../lib/format.ts';
 import { useQuery, useToast } from '../../lib/hooks.tsx';
 import { imageUrl, problemCode } from '../../lib/pictures.ts';
 
-const useLink = (u: PictureUse): string => (u.kind === 'brand' ? '/settings#brand' : u.kind === 'template' ? `/broadcasts/templates/${u.id}`
+const useLink = (u: PictureUse): string => (u.kind === 'brand' ? '/settings/brand' : u.kind === 'template' ? `/broadcasts/templates/${u.id}`
   : u.status === 'draft' ? `/broadcasts/new?draft=${u.id}` : `/broadcasts/${u.id}`);
 
 export function PictureDetails({ picture, onClose, onChanged }: { picture: PictureView; onClose: () => void; onChanged: () => void }) {

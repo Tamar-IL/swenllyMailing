@@ -1,0 +1,63 @@
+/**
+ * The person's menu: who is signed in, the sign-up address and the system's state (which a wide screen also shows in the header
+ * itself), settings, help, the theme and signing out. A problem with the system shows on the closed button.
+ */
+import { useId } from 'react';
+import { Link } from 'react-router-dom';
+import { Machine } from '../../lib/bidi.tsx';
+import { CopyButton } from '../primitives.tsx';
+import { Heartbeat } from '../status.tsx';
+import { IconAlert, IconQuestion, IconSettings } from '../icons.tsx';
+import { UsageBar } from './UsageBar.tsx';
+import * as ac from '../../i18n/heAccount.ts';
+import * as he from '../../i18n/he.ts';
+import type { BillingView, Heartbeat as HeartbeatData } from '../../lib/api.ts';
+import { useAuth, useMe, useTheme, type ThemeChoice } from '../../lib/hooks.tsx';
+import { Popover } from './Popover.tsx';
+
+const THEMES: ThemeChoice[] = ['system', 'light', 'dark'];
+
+export function AccountMenu({ heartbeat, unreachable, now, billing }: { heartbeat: HeartbeatData | null; unreachable: boolean; now: Date; billing: BillingView | null }) {
+  const me = useMe();
+  const { signOut } = useAuth();
+  const [theme, setTheme] = useTheme();
+  const themeName = useId();
+  const state = heartbeat?.state ?? (unreachable ? 'unknown' : 'listening');
+  const problem = state === 'listening' ? null : he.heartbeat[state];
+  const initial = [...(me.user.displayName.trim() || me.user.email)][0] ?? '';
+  return (
+    <Popover
+      className={`account-menu${problem ? ' has-problem' : ''}`} label={problem ? ac.header.menuWithProblem(problem) : ac.header.menu}
+      button={<><span className="account-menu__initial" aria-hidden>{initial}</span>{problem ? <span className="account-menu__problem"><IconAlert size={14} /></span> : null}</>}
+    >
+      {(close) => (
+        <>
+          <div className="account-menu__who">
+            <strong><bdi dir="auto">{me.user.displayName}</bdi></strong>
+            <Machine value={me.user.email} />
+            <span className="footnote">{ac.role[me.user.role]}</span>
+          </div>
+          <div className="account-menu__part">
+            <p className="field__label">{ac.header.address}</p>
+            <span className="with-copy"><Machine value={me.addresses.subscribe} /><CopyButton value={me.addresses.subscribe} label={he.shell.copy} toastMessage={he.shell.copied} size={44} /></span>
+            <div className={problem ? 'account-menu__alarm' : undefined}>
+              <Heartbeat data={heartbeat ?? (unreachable ? { lastInboundAt: null, checkedAt: now.toISOString(), state: 'unknown' } : null)} now={now} />
+            </div>
+          </div>
+          {billing ? <div className="account-menu__part account-menu__usage"><UsageBar billing={billing} /></div> : null}
+          <ul className="account-menu__links">
+            {me.user.role === 'owner' ? <li><Link to="/settings" onClick={close}><IconSettings size={20} />{ac.header.settings}</Link></li> : null}
+            <li><Link to="/help" onClick={close}><IconQuestion size={20} />{ac.header.help}</Link></li>
+          </ul>
+          <fieldset className="account-menu__theme">
+            <legend>{ac.header.theme}</legend>
+            {THEMES.map((t) => (
+              <label key={t}><input type="radio" name={themeName} checked={theme === t} onChange={() => setTheme(t)} /><span>{ac.header.themes[t]}</span></label>
+            ))}
+          </fieldset>
+          <button type="button" className="account-menu__out" onClick={() => void signOut()}>{he.shell.signOut}</button>
+        </>
+      )}
+    </Popover>
+  );
+}

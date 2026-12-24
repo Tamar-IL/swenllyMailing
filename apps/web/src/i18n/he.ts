@@ -1214,7 +1214,7 @@ export const imports = {
   deleteConfirmTitle: 'למחוק את הקובץ?',
   deleteConfirmBody: 'הרשימה שנקראה תימחק ולא יישלח אף מייל.', // [new copy]
   deleteFailed: 'לא הצלחנו למחוק. אפשר לנסות שוב.', // [new copy]
-  uploadedAt: 'עלה ב-{when} (שעון ישראל)',
+  uploadedAt: 'עלה ב-{when}',
   fromRows: 'מתוך {n} שורות:',
   importedTab: 'ייובאו',
   notImportedTab: 'לא ייובאו',
@@ -1432,7 +1432,7 @@ export const imports = {
 export const importsPaste = {
   step1: 'הרשימה התקבלה', // [new copy]
   sampleHeader: 'דוגמה (מהרשימה)', // [new copy]
-  uploadedAt: 'הודבקה ב-{when} (שעון ישראל)', // [new copy]
+  uploadedAt: 'הודבקה ב-{when}', // [new copy]
   deleteFile: 'מחיקת הרשימה', // [new copy]
   deleteConfirmTitle: 'למחוק את הרשימה?', // [new copy]
   rowsCaption: 'שורות מהרשימה', // [new copy]

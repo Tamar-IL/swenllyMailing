@@ -4,7 +4,7 @@
  * It is made small HERE, on the device: a phone photo of 6 MB never travels. Drawing it on a canvas and saving it again
  * also leaves behind where and when it was taken; the server removes that once more (`domain/pictures/inspect.ts`).
  */
-import { ApiError, getCsrfToken, type EmailDesign, type DesignBlock, type PictureFacts, type PictureView } from './api.ts';
+import { ApiError, pageHeaders, refusal, type EmailDesign, type DesignBlock, type PictureFacts, type PictureView } from './api.ts';
 
 /** The widest a message is drawn is 600; twice that stays sharp on a good screen. */
 export const MAX_WIDTH = 1200, MAX_HEIGHT = 1600;
@@ -77,9 +77,10 @@ export async function addPicture(file: File): Promise<PictureView> {
   body.append('file', blob, blob.type === 'image/png' ? 'picture.png' : 'picture.jpg');
   let response: Response;
   try {
-    response = await fetch('/api/pictures', { method: 'POST', headers: { accept: 'application/json', 'x-swenlly-csrf': getCsrfToken() ?? 'bootstrap' }, credentials: 'same-origin', body });
+    response = await fetch('/api/pictures', { method: 'POST', headers: pageHeaders(true), credentials: 'same-origin', body });
   } catch { throw new PictureProblem('offline'); }
   const payload = await response.json().catch(() => null) as { picture?: PictureView; error?: string } | null;
+  if (!response.ok) refusal(response.status, payload ?? {}, '');   // a page whose business changed learns it here too
   if (!response.ok || !payload?.picture) throw new PictureProblem(payload?.error ?? 'other');
   return payload.picture;
 }

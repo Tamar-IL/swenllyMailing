@@ -19,9 +19,11 @@ import { useState, type FormEvent } from 'react';
 import { api, ApiError } from '../lib/api.ts';
 import { useAuth } from '../lib/hooks.tsx';
 import { Button, CodeField, EmailField, Field, TextField } from '../components/primitives.tsx';
+import { InvitePane } from '../components/shell/InvitePane.tsx';
+import { invite } from '../i18n/heAccount.ts';
 import * as he from '../i18n/he.ts';
 
-type Pane = 'signIn' | 'requestCode' | 'enterCode' | 'done';
+type Pane = 'signIn' | 'requestCode' | 'enterCode' | 'invite' | 'done';
 
 const MIN_PASSWORD_LENGTH = 10;
 
@@ -109,9 +111,12 @@ export function LoginScreen() {
               >
                 {he.login.forgot}
               </button>
+              <button type="button" className="btn btn--text btn--sm" onClick={() => { setPane('invite'); setError(null); setNotice(null); }}>{invite.open}</button>
             </div>
           </form>
         ) : null}
+
+        {pane === 'invite' ? <InvitePane onBack={() => setPane('signIn')} /> : null}
 
         {pane === 'requestCode' ? (
           <form onSubmit={submitRequestCode} noValidate>

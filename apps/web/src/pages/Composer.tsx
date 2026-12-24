@@ -912,7 +912,7 @@ export function ComposerScreen() {
             <div className="studio__edit">
               <DesignEditor history={history} groups={choosableGroups(groups)} errors={refused?.blocks ?? {}} disabled={readOnly} onOpenGallery={() => setGalleryOpen(true)} />
               {saveLine}
-              <Link to="/settings" className="btn btn--text btn--sm">{he.composer.editSignature}</Link>
+              <Link to="/settings/business" className="btn btn--text btn--sm">{he.composer.editSignature}</Link>
             </div>
             <div className="studio__preview">
               <PreviewPane
@@ -962,7 +962,7 @@ export function ComposerScreen() {
 
           <Section title={he.composer.footerPreview}>
             <pre className="paste-block paste-block--compact">{footer}</pre>
-            <Link to="/settings" className="btn btn--text btn--sm">{he.composer.editSignature}</Link>
+            <Link to="/settings/business" className="btn btn--text btn--sm">{he.composer.editSignature}</Link>
           </Section>
         </div>
 

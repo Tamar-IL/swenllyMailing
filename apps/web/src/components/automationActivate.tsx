@@ -110,7 +110,7 @@ export function ActivateDialog({
                   <p>{he.interpolate(hg.auto.stepNumber, { n: numberOf(p.broadcastId) || p.position }).join('')}: {hg.auto.problem[p.reason]}</p>
                   {p.findings.map((f) => <p key={f.rule} className="footnote">{findingText(f)}</p>)}
                   <Link to={composerLink(p.broadcastId, automation.id)}>{he.interpolate(hg.auto.fixStep, { n: numberOf(p.broadcastId) || p.position }).join('')}</Link>
-                  {p.reason === 'labelling_incomplete' ? <> · <Link to="/settings">{hg.auto.settingsLink}</Link></> : null}
+                  {p.reason === 'labelling_incomplete' ? <> · <Link to="/settings/business">{hg.auto.settingsLink}</Link></> : null}
                 </li>
               ))}
             </ul>

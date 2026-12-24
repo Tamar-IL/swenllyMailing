@@ -38,6 +38,7 @@ import {
 import * as he from '../i18n/he.ts';
 import { api, ApiError, type DriveConnectResponse, type DriveConnection, type SettingsView } from '../lib/api.ts';
 import { useQuery, useToast } from '../lib/hooks.tsx';
+import { BrandSection } from '../components/pictures/BrandSection.tsx';
 import { AssistantSettingsSection } from '../components/assistantSettings.tsx';
 
 const WELCOME_TEXT_MAX = 400;
@@ -263,6 +264,8 @@ export function SettingsScreen() {
       </Section>
 
       {/* B — consent mode (AC-S6, D8). Displayed and recorded; changed through support. */}
+      <BrandSection businessName={displayName} />
+
       <Section title={he.settings.sections.consent}>
         <p className="setting-current">
           {he.interpolate(he.settings.consentCurrent, {

@@ -55,6 +55,7 @@ import { fileFacts } from '../components/designer/fileFacts.ts';
 import { FilePickerDialog } from '../components/designer/FilePickerDialog.tsx';
 import { GalleryDialog } from '../components/designer/GalleryDialog.tsx';
 import { ModeChoice, type Mode } from '../components/designer/ModeChoice.tsx';
+import { useBrand } from '../components/designer/useBrand.ts';
 import { PreviewPane, Toggle } from '../components/designer/PreviewPane.tsx';
 import { NameDialog } from '../components/designer/RichTextField.tsx';
 import { useDesignHistory } from '../components/designer/useDesignHistory.ts';
@@ -224,6 +225,7 @@ export function ComposerScreen() {
   // A new message starts designed. An existing draft says what it is when it is read.
   const [mode, setMode] = useState<Mode>(draftParam ? 'text' : 'designed');
   const history = useDesignHistory();
+  const { look } = useBrand();
   const design = history.design;
   /** `null`: one subject. A string (even empty): the owner is testing two. */
   const [subjectB, setSubjectB] = useState<string | null>(null);
@@ -517,7 +519,7 @@ export function ComposerScreen() {
       if (latest.current.mode === 'designed') {
         const facts = await fileFacts(fileId);
         if (!facts) { toast(he.errors.generic); return; }
-        history.set(addBlock(history.designRef.current ?? emptyDesign(), newBlock('file', facts)));
+        history.set(addBlock(history.designRef.current ?? emptyDesign(look), newBlock('file', facts)));
       } else {
         const detail = await api<{ file: FileDetail }>(`/api/files/${fileId}`);
         const address = detail.file.paths.requestAddress?.address;
@@ -609,7 +611,7 @@ export function ComposerScreen() {
     if ((history.designRef.current?.blocks.length ?? 0) > 0) setToText({ replaceWith: t.bodyText });
     else { setBody(t.bodyText); setMode('text'); }
   };
-  const startBlank = () => applyDesign(emptyDesign(), subject);
+  const startBlank = () => applyDesign(emptyDesign(look), subject);
 
   const openName = (field: 'subject' | 'subjectB' | 'body', el: HTMLInputElement | HTMLTextAreaElement | null) => {
     const value = field === 'subject' ? subject : field === 'subjectB' ? subjectB ?? '' : body;

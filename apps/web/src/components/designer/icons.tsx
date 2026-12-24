@@ -21,6 +21,8 @@ const BLOCK_PATHS: Record<BlockType, ReactNode> = {
   quote: <path d="M9 7c-3 1-4 3-4 6h4v4H4M19 7c-3 1-4 3-4 6h4v4h-5" />,
   divider: <path d="M3 12h18" />,
   spacer: <path d="M5 4h14M5 20h14M12 8v8M9.5 10.5 12 8l2.5 2.5M9.5 13.5 12 16l2.5-2.5" />,
+  picture: <><rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="8.5" cy="10" r="1.6" /><path d="m4 17 5-4 3 2.5 4-4.5 4.5 5" /></>,
+  pictureText: <><rect x="12" y="6" width="9" height="12" rx="1.5" /><path d="m12.5 16 3-3 2 1.5 3-3" /><path d="M3 8h6M3 12h6M3 16h4" /></>,
   file: <><path d="M6 3h8l5 5v13H6V3Z" /><path d="M14 3v5h5M9 13h7M9 17h7" /></>,
 };
 export const BlockIcon = ({ type, size }: { type: BlockType; size?: number }) => <Svg {...(size ? { size } : {})}>{BLOCK_PATHS[type]}</Svg>;

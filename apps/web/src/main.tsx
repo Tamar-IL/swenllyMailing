@@ -18,6 +18,7 @@ import './styles/app.css';
 import './styles/setup.css';
 import './styles/assistant.css';
 import './styles/designer.css';
+import './styles/pictures.css';
 import './styles/growth.css';
 import './styles/print.css';
 

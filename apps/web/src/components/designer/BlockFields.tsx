@@ -2,8 +2,10 @@
 import { useState } from 'react';
 import { TextField } from '../primitives.tsx';
 import { RichTextField } from './RichTextField.tsx';
+import { PictureField } from '../pictures/PictureField.tsx';
+import * as hp from '../../i18n/hePictures.ts';
 import * as he from '../../i18n/heDesigner.ts';
-import type { DesignBlock, GroupView } from '../../lib/api.ts';
+import type { DesignBlock, GroupView, PictureRef } from '../../lib/api.ts';
 import { blockIssues, LIMITS, punycodeHost } from '../../lib/design.ts';
 
 /** A refusal the server gave for this block; `field` is the part after `blocks.N.`. */
@@ -55,12 +57,47 @@ export function BlockFields({ block, onChange, error }: { block: DesignBlock; on
     <RichTextField label={label} value={value} maxLength={max} rows={rows} error={err(field)} onBlur={leave(field)} onChange={(v) => set({ [field]: v })} />
   );
 
+  /** `picture` is left out, not set to null: that is how a design without one is stored. */
+  const picture = (value: PictureRef | undefined, optional: boolean) => (
+    <PictureField
+      picture={value ?? null} optional={optional} error={error?.field === 'picture' ? error.message : null}
+      altError={err('picture.alt') ? hp.field.altRequired : null} onAltBlur={leave('picture.alt')}
+      onChange={(next) => { const { picture: _was, ...rest } = block as DesignBlock & { picture?: PictureRef }; onChange((next ? { ...rest, picture: next } : rest) as DesignBlock); }}
+    />
+  );
+  const link = (value: string) => input('url', hp.field.url, value, LIMITS.url, { dir: 'ltr', help: punycodeHost(value) ? `${he.fields.urlPunycode} ${punycodeHost(value)}` : hp.field.urlHelp });
+
   switch (block.type) {
+    case 'picture': return (
+      <>
+        {picture(block.picture, false)}
+        <Choice legend={hp.field.size} value={block.size} options={[['full', hp.field.sizes.full], ['medium', hp.field.sizes.medium], ['small', hp.field.sizes.small]]} onChange={(size) => set({ size })} />
+        {input('caption', hp.field.caption, block.caption, 300)}
+        {link(block.url)}
+      </>
+    );
+    case 'pictureText': return (
+      <>
+        {picture(block.picture, false)}
+        {input('title', hp.field.sideTitle, block.title, LIMITS.short)}
+        {rich('text', he.fields.text, block.text, 2000)}
+        <div>
+          <Choice legend={hp.field.side} value={block.side} options={[['start', hp.field.sideStart], ['end', hp.field.sideEnd]]} onChange={(side) => set({ side })} />
+          <p className="footnote">{hp.field.sideHelp}</p>
+        </div>
+        {link(block.url)}
+      </>
+    );
     case 'hero': return (
       <>
         {input('title', he.fields.title, block.title, LIMITS.short)}
         {input('kicker', he.fields.kicker, block.kicker, LIMITS.label)}
         {rich('subtitle', he.fields.subtitle, block.subtitle, 400, 2)}
+        {picture(block.picture, true)}
+        <Choice
+          legend={hp.field.look} value={block.look ?? 'accent'} options={[['accent', hp.field.lookAccent], ['dark', hp.field.lookDark]]}
+          onChange={(look) => { const { look: _was, ...rest } = block; onChange(look === 'dark' ? { ...rest, look } : rest); }}
+        />
       </>
     );
     case 'heading': return (
@@ -118,6 +155,7 @@ export function BlockFields({ block, onChange, error }: { block: DesignBlock; on
           {input('oldPrice', he.fields.oldPrice, block.oldPrice, 40)}
         </div>
         {input('note', he.fields.note, block.note, LIMITS.short)}
+        {picture(block.picture, true)}
       </>
     );
     case 'coupon': return (

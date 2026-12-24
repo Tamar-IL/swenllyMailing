@@ -42,7 +42,7 @@ import { registerInboundWebhook } from './http/routes/webhooks.inbound.ts';
 import { registerDeliveryWebhook } from './http/routes/webhooks.delivery.ts';
 import { registerOneClickUnsubscribe } from './http/routes/unsubscribe.oneclick.ts';
 import { registerPublicForms } from './http/routes/forms.public.ts';
-import { joinFormGroupsHandler, processFormSignupHandler } from './jobs/handlers/forms.ts';
+import { creditFormYesHandler, joinFormGroupsHandler, processFormSignupHandler } from './jobs/handlers/forms.ts';
 import { isSecureOrigin } from './http/cookies.ts';
 import type { ComposeConfig } from './domain/broadcast/compose.ts';
 import { registerRoutes } from './http/kernel.ts';
@@ -181,6 +181,7 @@ export function createApp(options: CreateAppOptions): App {
     process_inbound: processInboundHandler(pipeline),
     process_form_signup: processFormSignupHandler({ db, queue, clock, logger, platformMailDomain: config.platformMailDomain, pendingTtlDays: config.limits.pendingSubscriberTtlDays }),
     join_form_groups: joinFormGroupsHandler({ db, queue, clock }),
+    credit_form_yes: creditFormYesHandler({ db, clock }),
     send_mail: sendMailHandler({
       db, clock, outboundMail: ports.outboundMail, platformMailDomain: config.platformMailDomain,
       blobStore: ports.blobStore,

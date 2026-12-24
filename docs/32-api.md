@@ -370,6 +370,20 @@ Owner routes (session; writes are owner-only and answer `{form}` unless noted):
 Public (no session, no cookie, no script; own CSP): `GET /f/:token`, `/f/:token/thanks`, `/f/:token/logo`, `POST /f/:token`
 (url-encoded, small body limit). It takes a cross-origin POST because it acts for nobody signed in; the CSRF rule of every other route is
 unchanged. A post without our signed stamp (a form pasted into another site) gets one more page with our own consent sentence and a button.
-Limits per address, network, form and account are counted in `rate_counters` (`domain/forms/limits.ts`).
+
+**Limits** (`domain/forms/limits.ts`, counted in `rate_counters`): per address (3 a day in an account, 6 anywhere), per network over all
+accounts (IPv4 300 a day; IPv6 100 per /64, 200 per /56, 300 per /48; a fifth of it an hour), per form (300 an hour), per account (100 a day,
+at most half from one network) and for the platform (5,000 a day). The room of a network and of an account grows with people who really
+answered "כן" (once a person, ten a private mail domain), up to 1,500 and 2,000. Over a limit the page answers `429` with the sign-up mail
+address; over the limit of an ADDRESS it answers as always and the job drops the request.
+
+**Who is not asked** (`submit.ts`): anybody who said they did not ask, left (180 days, whichever way), bounced or complained, or has three
+open questions, under any spelling of the address (`address_key`, 0403). That key only refuses; a subscriber is always the exact address.
+
+**A form closes itself** (`health.ts`) on few answers, objections, dead addresses or complaints: `pausedReason` in the form, a mail to the
+owner, alert `forms.auto_paused`. `forms.ceiling_reached` is the alert for a full account or platform. Opening it again starts a clean count.
+
+**What was typed** only fills empty details and is marked (`profile.fromForm`). The confirmation mail quotes the consent sentence; the
+evidence keeps page, mail and answer apart. A "yes" after the form was deleted joins the list without the form's groups.
 
 A smart group can use `{kind: 'form', op: 'joined' | 'not_joined', formId | null}`.

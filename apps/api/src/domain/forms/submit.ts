@@ -2,8 +2,8 @@
  * apps/api/src/domain/forms/submit.ts: from what a stranger typed on the web to one question by mail.
  *
  * A SUBMISSION NEVER MAKES ANYONE ACTIVE and changes nothing about anybody. It writes one row of its own and a job. The
- * page's answer is the same, and takes the same time, whether the address is known, unsubscribed, blocked or new, because
- * nothing about the address is looked up before the answer goes out. The job looks, and mails or drops. The person's own
+ * page's answer is the same, and takes the same time, whether the address is known, unsubscribed, blocked, asked too often or
+ * new, because nothing about the address decides anything before the answer goes out. The job looks, and mails or drops. The person's own
  * verified reply (`confirm.ts`) is what joins them, whatever this account does with MAILED sign-ups (single opt-in included).
  */
 import type { Tx } from '../../db/pool.ts';
@@ -14,8 +14,10 @@ import { isImportedUnconfirmed } from '../import/batches.ts';
 import { cleanName, normaliseEmail } from '../import/normalise.ts';
 import { enqueueMail } from '../mail/send.ts';
 import { parseFieldValue, type FieldKind } from '../people/values.ts';
-import { hasPermanentSuppression, isPlatformDomainAddress } from '../subscribe/subscribe.ts';
+import { isPlatformDomainAddress } from '../subscribe/subscribe.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
+import { closeIfUnwanted } from './health.ts';
+import { countedAddress } from './limits.ts';
 import type { FormContent } from './model.ts';
 import { choiceInput, fieldInput, type FormProblem } from './render.ts';
 import type { Typed } from './stamp.ts';
@@ -23,8 +25,14 @@ import type { Typed } from './stamp.ts';
 export const NAME_MAX = 100;
 /** How many unanswered questions one address may have from one account. After that it is asked nothing until they run out. */
 export const MAX_UNANSWERED = 3;
-/** Somebody who said "I did not ask" (or "remove me") is not asked again through a form for this long. Writing to us themselves still works. */
+/**
+ * For this long a form does not ask somebody who said "I did not ask", nor somebody who LEFT the list, whichever way (the word,
+ * one click, the owner's screen), under any spelling of their address. Writing to the sign-up address themselves always works.
+ */
 export const DECLINE_DAYS = 180;
+
+/** The consent sentence for the mail: without links, which no mail of ours carries. What this returns is what the evidence quotes. */
+export const mailedConsent = (c: FormContent): string => c.consent.replace(/https?:\/\/\S*/gi, '').replace(/[ \t]+/g, ' ').trim();
 
 export type ReadSubmission = { ok: true; typed: Typed } | { ok: false; problems: FormProblem[] };
 
@@ -57,7 +65,7 @@ export function readSubmission(body: URLSearchParams, c: FormContent, kinds: Rea
 }
 
 export async function storeSubmission(
-  tx: Tx, queue: Queue, input: { tenant: TenantRow; formId: string; version: number; typed: Typed; ip: string; at: Date; ttlDays: number },
+  tx: Tx, queue: Queue, input: { tenant: TenantRow; formId: string; version: number; typed: Typed; ip: string; at: Date; ttlDays: number; overAddress: boolean },
 ): Promise<string> {
   const { tenant, typed, at } = input;
   const r = await tx.query<{ id: string }>(
@@ -67,55 +75,67 @@ export async function storeSubmission(
      JSON.stringify({ fields: typed.fields, groups: typed.groups }), input.ip, mintToken(), at, new Date(at.getTime() + input.ttlDays * 86_400_000)]);
   const id = r.rows[0]!.id;
   // The id only: what was typed stays out of the queue.
-  await queue.enqueue(tx, { kind: 'process_form_signup', tenantId: tenant.id, payload: { submissionId: id }, idempotencyKey: `form-signup:${id}` });
+  await queue.enqueue(tx, { kind: 'process_form_signup', tenantId: tenant.id, payload: { submissionId: id, ...(input.overAddress ? { overAddress: true } : {}) }, idempotencyKey: `form-signup:${id}` });
   return id;
 }
 
-export type DropReason = 'suppressed' | 'bounced' | 'platform_domain' | 'declined_before' | 'already_invited' | 'too_many_unanswered' | 'form_closed';
+export type DropReason = 'suppressed' | 'bounced' | 'platform_domain' | 'declined_before' | 'left' | 'already_invited' | 'too_many_unanswered' | 'over_address' | 'form_closed';
 
 /** Everything recipient-typed goes; the row stays as a number in the owner's counts. */
 export const WIPE = `email = NULL, display_name = NULL, field_values = NULL, ip = NULL, confirm_token = NULL`;
 
-async function whyNot(tx: Tx, tenant: TenantRow, s: { id: string; email: string; formStatus: string }, platformMailDomain: string): Promise<DropReason | null> {
+/** Refusals look at every spelling of the address (`address_key`, 0403). A refusal is all it is used for. */
+async function whyNot(tx: Tx, tenant: TenantRow, s: { id: string; email: string; formStatus: string; at: Date }, platformMailDomain: string): Promise<DropReason | null> {
   if (s.formStatus !== 'active') return 'form_closed';
   if (isPlatformDomainAddress(s.email, platformMailDomain)) return 'platform_domain';
-  if (await hasPermanentSuppression(tx, tenant.id, s.email)) return 'suppressed';
-  const bounced = await tx.query(`SELECT 1 FROM suppressions WHERE tenant_id = $1 AND email = $2::citext AND reason = 'hard_bounce'`, [tenant.id, s.email]);
-  if ((bounced.rowCount ?? 0) > 0) return 'bounced';
+  const r = (await tx.query<{ suppressed: boolean; bounced: boolean; left: boolean; declined: boolean; mailed: number }>(
+    `SELECT EXISTS (SELECT 1 FROM suppressions WHERE tenant_id = $1 AND address_key = $2 AND permanent) AS suppressed,
+            EXISTS (SELECT 1 FROM suppressions WHERE tenant_id = $1 AND address_key = $2 AND reason = 'hard_bounce') AS bounced,
+            EXISTS (SELECT 1 FROM subscribers WHERE tenant_id = $1 AND address_key = $2 AND ((status <> 'ACTIVE' AND unsubscribed_at > $4) OR (status = 'UNSUBSCRIBED' AND unsubscribed_at IS NULL AND updated_at > $4)))
+              -- Left, asked by mail to come back, and never confirmed: the row was swept, and only this says that they had left.
+              OR EXISTS (SELECT 1 FROM suppressions x WHERE x.tenant_id = $1 AND x.address_key = $2 AND x.reason = 'unsubscribe'
+                   AND NOT EXISTS (SELECT 1 FROM subscribers p WHERE p.tenant_id = x.tenant_id AND p.email = x.email)) AS left,
+            EXISTS (SELECT 1 FROM signup_form_submissions WHERE tenant_id = $1 AND address_key = $2 AND id <> $3 AND state = 'declined') AS declined,
+            (SELECT count(*)::int FROM signup_form_submissions WHERE tenant_id = $1 AND address_key = $2 AND id <> $3 AND state = 'mailed') AS mailed`,
+    [tenant.id, countedAddress(s.email), s.id, new Date(s.at.getTime() - DECLINE_DAYS * 86_400_000)])).rows[0]!;
+  if (r.suppressed) return 'suppressed';
+  if (r.bounced) return 'bounced';
+  if (r.left) return 'left';
   // Somebody the owner brought from a file gets one mail and no second (`mail/send.ts` would refuse it and raise an alarm).
   if (await isImportedUnconfirmed(tx, tenant.id, s.email)) return 'already_invited';
-  const other = await tx.query<{ state: string; n: string }>(
-    `SELECT state::text AS state, count(*)::text AS n FROM signup_form_submissions
-      WHERE tenant_id = $1 AND email = $2::citext AND id <> $3 AND state IN ('declined', 'mailed') GROUP BY state`, [tenant.id, s.email, s.id]);
-  const n = (state: string): number => Number(other.rows.find((r) => r.state === state)?.n ?? 0);
-  if (n('declined') > 0) return 'declined_before';
-  if (n('mailed') >= MAX_UNANSWERED) return 'too_many_unanswered';
+  if (r.declined) return 'declined_before';
+  if (r.mailed >= MAX_UNANSWERED) return 'too_many_unanswered';
   return null;
 }
 
 /** The job. Runs once per submission: the row lock and the state decide. */
 export async function processSignup(
-  tx: Tx, queue: Queue, input: { tenant: TenantRow; submissionId: string; at: Date; platformMailDomain: string; ttlDays: number },
+  tx: Tx, queue: Queue, input: { tenant: TenantRow; submissionId: string; overAddress?: boolean; at: Date; platformMailDomain: string; ttlDays: number },
 ): Promise<'mailed' | DropReason | 'gone'> {
   const { tenant, at } = input;
-  const row = (await tx.query<{ id: string; email: string; confirm_token: string; form_id: string; submitted_at: Date }>(
-    `SELECT id, email::text AS email, confirm_token, form_id, submitted_at FROM signup_form_submissions
-      WHERE tenant_id = $1 AND id = $2 AND state = 'received' FOR UPDATE`, [tenant.id, input.submissionId])).rows[0];
+  const row = (await tx.query<{ id: string; email: string; confirm_token: string; form_id: string; submitted_at: Date; is_test: boolean; content: FormContent }>(
+    `SELECT s.id, s.email::text AS email, s.confirm_token, s.form_id, s.submitted_at, s.is_test, v.content FROM signup_form_submissions s
+       JOIN signup_form_versions v ON v.tenant_id = s.tenant_id AND v.form_id = s.form_id AND v.version = s.form_version
+      WHERE s.tenant_id = $1 AND s.id = $2 AND s.state = 'received' FOR UPDATE OF s`, [tenant.id, input.submissionId])).rows[0];
   if (!row) return 'gone';
-  // Two requests for one address at the same moment would each see no other: they take turns.
-  await tx.query(`SELECT pg_advisory_xact_lock(hashtext('form-signup:' || $1 || ':' || $2))`, [tenant.id, row.email]);
+  // Two requests for one person at the same moment would each see no other: they take turns.
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtext('form-signup:' || $1 || ':' || $2))`, [tenant.id, countedAddress(row.email)]);
   const form = (await tx.query<{ status: string }>(`SELECT status::text AS status FROM signup_forms WHERE tenant_id = $1 AND id = $2`, [tenant.id, row.form_id])).rows[0]!;
-  const reason = await whyNot(tx, tenant, { id: row.id, email: row.email, formStatus: form.status }, input.platformMailDomain);
+  const reason = await whyNot(tx, tenant, { id: row.id, email: row.email, formStatus: form.status, at }, input.platformMailDomain)
+    ?? (input.overAddress ? 'over_address' : null)
+    // Last: only a mail that would really go is a reason to look at how the ones before it were received.
+    ?? (!row.is_test && await closeIfUnwanted(tx, queue, tenant, row.form_id, at) ? 'form_closed' : null);
   const base = { tenantId: tenant.id, actorType: 'system' as const, subjectType: 'signup_form', subjectId: row.form_id, at };
   if (reason) {
     await tx.query(`UPDATE signup_form_submissions SET state = 'dropped', decided_at = $3, ${WIPE} WHERE tenant_id = $1 AND id = $2`, [tenant.id, row.id, at]);
     await audit(tx, { ...base, action: 'signup_form.request_dropped', decision: 'dropped', detail: { reason } });
     return reason;
   }
-  await tx.query(`UPDATE signup_form_submissions SET state = 'mailed', mailed_at = $3 WHERE tenant_id = $1 AND id = $2`, [tenant.id, row.id, at]);
+  const consentText = mailedConsent(row.content);
+  await tx.query(`UPDATE signup_form_submissions SET state = 'mailed', mailed_at = $3, mailed_consent = $4 WHERE tenant_id = $1 AND id = $2`, [tenant.id, row.id, at, consentText]);
   await enqueueMail(tx, queue, {
     templateId: 'form_confirmation', to: row.email, tenantId: tenant.id, replyTo: { kind: 'confirm', token: row.confirm_token },
-    at: row.submitted_at.toISOString(), params: { pendingTtlDays: input.ttlDays },
+    at: row.submitted_at.toISOString(), params: { pendingTtlDays: input.ttlDays, consentText },
   }, { idempotencyKey: `form-confirm:${row.id}` });
   await audit(tx, { ...base, action: 'signup_form.request_mailed', decision: 'accepted' });
   return 'mailed';

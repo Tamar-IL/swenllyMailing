@@ -78,6 +78,19 @@ describe('the list of forms', () => {
     await waitFor(() => assert.equal(ui.getByTestId('where').textContent, `/subscribers/forms/${F1}`));
     assert.deepEqual(calls(log, 'POST', '/api/forms').at(-1)!.body, { name: 'באתר', design: 'sale' });
   });
+  it('a form that closed itself says why, in the list and on its own page, with the way to open it again', async () => {
+    const paused = { status: 'paused', pausedReason: 'few_answers' };
+    const log = installFetch({ ...base, 'GET /api/forms': () => ({ json: { max: 50, mailAddress: 'a@b', forms: [form(paused), form({ id: F2, name: 'שלי', status: 'paused', pausedReason: null })] } }),
+      [`GET /api/forms/${F1}`]: () => ({ json: full(paused) }), [`POST /api/forms/${F1}/status`]: () => ({ json: full({ status: 'active', pausedReason: null }) }) });
+    const list = mount('/subscribers/forms');
+    assert.equal((await list.findAllByText(t.selfPaused.reason['few_answers']!)).length, 1);
+    list.unmount();
+    const ui = mount(`/subscribers/forms/${F1}`);
+    assert.ok(await ui.findByText(t.selfPaused.reason['few_answers']!) && ui.getByText(t.selfPaused.what));
+    await axeOk(ui.container);
+    fireEvent.click(ui.getByRole('button', { name: t.action.resume }));
+    await waitFor(() => assert.deepEqual(calls(log, 'POST', `/api/forms/${F1}/status`)[0]?.body, { change: 'resume' }));
+  });
   it('deleting asks first, and says what happens to the people and to the links', async () => {
     const log = installFetch({ ...base, 'GET /api/forms': () => ({ json: { max: 50, mailAddress: 'a@b', forms: [form()] } }), [`DELETE /api/forms/${F1}`]: () => ({ json: { ok: true } }) });
     const ui = mount('/subscribers/forms');

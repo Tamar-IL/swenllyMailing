@@ -233,6 +233,8 @@ export type PeopleRow = SubscriberRow & { groups: { id: string; name: string }[]
 export type SubscriberPage = { rows: PeopleRow[]; nextCursor: string | null; total: number; counts: Record<SubscriberStatus, number> | null };
 export type SubscriberProfile = {
   groups: { id: string; name: string; smart: boolean }[]; fields: Record<string, string>; lastSentAt: string | null;
+  /** Typed into a public form and not touched since: `name`, or a field's id. */
+  fromForm?: string[];
   /** `null` also for a member: the note is the owner's own. */
   note: string | null; noteAt: string | null;
 };

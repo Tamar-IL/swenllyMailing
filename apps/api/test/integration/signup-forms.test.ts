@@ -13,7 +13,8 @@ import { broadcastRecipients, configureSender, subscribeAndConfirm } from '../he
 import { deliverInbound } from '../helpers/inbound.ts';
 import { scenarios } from '../../src/adapters/fakes/scenarios.ts';
 import { sweepAutomations } from '../../src/domain/automations/sweep.ts';
-import { FORM_RATE, countedAddress, countedIp, takeAttempt } from '../../src/domain/forms/limits.ts';
+import { FORM_HEALTH, judge } from '../../src/domain/forms/health.ts';
+import { FORM_RATE, countedAddress, creditYes, networksOf, takeAttempt, yesFrom } from '../../src/domain/forms/limits.ts';
 import type { FormContent } from '../../src/domain/forms/model.ts';
 import type { FormView } from '../../src/domain/forms/service.ts';
 import { DECLINE_DAYS } from '../../src/domain/forms/submit.ts';
@@ -119,7 +120,11 @@ describe('a request through a form', () => {
               request_raw_text AS text, confirmation_raw_text AS answer, trust_basis::text AS basis FROM consent_records WHERE subscriber_id = $1`, [p.id]);
     const { text: evidence, ...rest } = c!;
     assert.deepEqual(rest, { state: 'confirmed', mode: 'double_opt_in', kind: 'web_form', form: form.id, version: 1, req: 'absent', conf: 'pass', answer: 'כן', basis: 'dmarc_verified' });
-    assert.ok(String(evidence).startsWith(form.content.consent), 'the sentence that was on the page');
+    const [onPage, inMail] = String(evidence).split('\n\n');
+    assert.ok(onPage!.includes(form.content.consent) && inMail!.includes(form.content.consent), 'the sentence, once as the page showed it and once as the mail did');
+    assert.ok(text.replace(/\\n/g, ' ').includes(form.content.consent), 'and the mail really had it');
+    assert.match(String(evidence), /הטופס לבדו אינו מוכיח מי מילא אותו/);
+    assert.ok(!String(evidence).includes('המצטרף'), 'nobody knows who filled the form in');
     assert.match(String(evidence), /הצטרפות רגילה \(גרסה 1\)/);
     assert.match(String(evidence), /10\.0\.\d+\.\d+/);
 
@@ -173,29 +178,127 @@ describe('a request through a form', () => {
     assert.equal(await valueOf(email), null);
 
     await reply(email, 'כן', mine);
-    assert.equal((await person(email))!.name, 'השם שלי');
-    assert.equal(await valueOf(email), 'צפת');
+    assert.equal((await person(email))!.name, 'שם ישן', 'what is known is not written over: the person never saw what was typed');
+    assert.equal(await valueOf(email), 'צפת', 'what was empty is filled');
     assert.deepEqual(await groupsOfPerson(email), [{ group_id: regulars, source: 'form' }]);
-    // An empty answer does not erase what is known.
-    await clock.advance(25 * 3_600_000);
-    await fill(form, { email });
+    const marks = async (): Promise<string[]> => (await api<{ profile: { fromForm: string[] } }>(t, s, 'GET', `/api/subscribers/${(await person(email))!.id}`)).body.profile.fromForm;
+    assert.deepEqual(await marks(), [field], 'and marked as typed into a form');
+    // Their next yes, to something else a stranger typed.
+    await clock.advance(25 * 3_600_000); await relogin();
+    await fill(form, { email, name: 'התקשרו 050', [`f_${field}`]: 'זר' });
     await reply(email);
-    assert.equal((await person(email))!.name, 'השם שלי');
-    assert.equal(await valueOf(email), 'צפת');
+    assert.deepEqual([(await person(email))!.name, await valueOf(email)], ['שם ישן', 'צפת']);
+    // The owner writes it themselves: it is theirs now.
+    const edit = await api(t, s, 'PATCH', `/api/subscribers/${(await person(email))!.id}`, { fields: { [field]: 'חיפה' } });
+    assert.equal(edit.status, 200, JSON.stringify(edit.body));
+    assert.deepEqual([await valueOf(email), await marks()], ['חיפה', []]);
   });
 
-  it('asks somebody who left, and they are back only by their own yes', async () => {
+  it('a name typed into the form of somebody new is marked, until the owner writes it', async () => {
+    const form = await makeForm('שם חדש', asking);
+    await fill(form, { email: 'fresh@mail.example', name: 'רות' }); await reply('fresh@mail.example');
+    const id = (await person('fresh@mail.example'))!.id;
+    const marks = async (): Promise<string[]> => (await api<{ profile: { fromForm: string[] } }>(t, s, 'GET', `/api/subscribers/${id}`)).body.profile.fromForm;
+    assert.deepEqual(await marks(), ['name']);
+    await api(t, s, 'PATCH', `/api/subscribers/${id}`, { name: 'רות כהן' });
+    assert.deepEqual(await marks(), []);
+  });
+
+  it('does not write to somebody who left, however they left and however they are spelled; writing in brings them back', async () => {
     const form = await makeForm('חזרה');
-    const email = 'left@mail.example';
-    await subscribeAndConfirm(t, shop, email).catch(() => undefined);
+    const leave: Record<string, (email: string, id: string) => Promise<unknown>> = {
+      word: (email) => deliverInbound(t, { to: shop.address(''), from: email, body: 'הסר', messageId: `<u-${++mailSeq}@x>` }),
+      click: async (_email, id) => {
+        const [row] = await sql<{ token: string }>(`SELECT unsubscribe_token AS token FROM subscribers WHERE id = $1`, [id]);
+        const res = await t.app.http.inject({ method: 'POST', url: `/u/${shop.slug}/${row!.token}`, headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: 'List-Unsubscribe=One-Click' });
+        assert.equal(res.statusCode, 200);
+      },
+      owner: (_email, id) => api(t, s, 'POST', `/api/subscribers/${id}/unsubscribe`, {}),
+    };
+    for (const [how, go] of Object.entries(leave)) {
+      await relogin();
+      // What is stored is the longer spelling: comparing the typed address, or the bare one, with it would not do.
+      const email = `left-${how}+list@mail.example`, alias = `left-${how}@mail.example`;
+      const id = await subscribeAndConfirm(t, shop, email).catch(async () => (await person(email))!.id);
+      await go(email, id);
+      await t.app.worker.drain();
+      assert.equal((await person(email))!.status, 'UNSUBSCRIBED', how);
+      const n = mailTo(email).length;
+      for (const days of [1, 30, DECLINE_DAYS - 32]) {
+        await clock.advance(days * 86_400_000);
+        for (const e of [email, alias]) assert.equal((await fill(form, { email: e })).status, 303);
+      }
+      assert.equal(mailTo(email).length + mailTo(alias).length, n, `${how}: nothing, for half a year`);
+      assert.deepEqual((await drops()).slice(-6), Array(6).fill('left'));
+      // Their own mail to the sign-up address works at any time.
+      if (how === 'word') {
+        await deliverInbound(t, { to: shop.address('+subscribe'), from: email, body: 'הצטרפות', messageId: `<b-${++mailSeq}@x>` });
+        await t.app.worker.drain();
+        assert.equal((await person(email))!.status, 'ACTIVE');
+      } else {
+        await clock.advance(2 * 86_400_000);
+        await fill(form, { email });
+        assert.equal(mailTo(email).length, n + 1, `${how}: after that, one question, and only their yes joins them`);
+        assert.equal((await person(email))!.status, 'UNSUBSCRIBED');
+        await reply(email);
+        assert.equal((await person(email))!.status, 'ACTIVE');
+      }
+    }
+  });
+
+  it('left, wrote in, never confirmed and was swept: still remembered as somebody who left', async () => {
+    const form = await makeForm('נשכח');
+    const email = 'swept-away@mail.example';
+    const id = await subscribeAndConfirm(t, shop, email).catch(async () => (await person(email))!.id);
     await deliverInbound(t, { to: shop.address(''), from: email, body: 'הסר', messageId: `<u-${++mailSeq}@x>` });
-    assert.equal((await person(email))!.status, 'UNSUBSCRIBED');
+    await t.app.worker.drain();
+    await sql(`UPDATE subscribers SET status = 'PENDING', pending_expires_at = $2 WHERE id = $1`, [id, new Date(clock.epochMs() + 1_000)]);
+    await clock.advance(10_000); await purgeAllTenants(t.db, clock.now());
+    assert.equal(await person(email), undefined);
+    const n = mailTo(email).length;
     await fill(form, { email });
-    assert.equal((await person(email))!.status, 'UNSUBSCRIBED', 'a stranger cannot undo it');
-    assert.equal((await sql(`SELECT 1 FROM suppressions WHERE email = $1::citext`, [email])).length, 1);
-    await reply(email);
-    assert.equal((await person(email))!.status, 'ACTIVE');
-    assert.equal((await sql(`SELECT 1 FROM suppressions WHERE email = $1::citext`, [email])).length, 0);
+    assert.equal(mailTo(email).length, n);
+  });
+
+  it('another spelling of an address is the same person when we refuse, and never when we join', async () => {
+    const form = await makeForm('כינויים');
+    const quiet = async (email: string, reason: string): Promise<void> => { await fill(form, { email }); assert.equal(mailTo(email).length, 0, email); assert.equal((await drops()).at(-1), reason, email); };
+    // Said "I did not ask", under one spelling, with a second request of another still open.
+    await fill(form, { email: 'vic+a@mail.example' }); await fill(form, { email: 'vic+0@mail.example' });
+    await reply('vic+a@mail.example', 'לא ביקשתי');
+    assert.deepEqual(await states(form), ['declined', 'declined'], 'the other open question ends too');
+    await clock.advance(86_400_000);
+    for (const e of ['vic@mail.example', 'VIC+2@mail.example']) await quiet(e, 'declined_before');
+    const block = (email: string, reason: string, permanent: boolean) => sql(`INSERT INTO suppressions (tenant_id, email, reason, permanent, source) VALUES ($1,$2::citext,$3::suppression_reason,$4,'test')`, [shop.id, email, reason, permanent]);
+    await block('cross.person+x@gmail.com', 'complaint', true); await block('ghost+1@mail.example', 'hard_bounce', false);
+    await quiet('crossperson@googlemail.com', 'suppressed'); await quiet('ghost@mail.example', 'bounced');
+    for (let i = 0; i < 3; i++) await fill(form, { email: `many+${i}@mail.example` });
+    await clock.advance(86_400_000);
+    await quiet('many+9@mail.example', 'too_many_unanswered');
+    // Joining: the exact address, and only it.
+    await fill(form, { email: 'me@mail.example' }); await reply('me@mail.example');
+    await fill(form, { email: 'me+shop@mail.example' });
+    assert.equal(await person('me+shop@mail.example'), undefined);
+    const token = lastToken('me+shop@mail.example');
+    await reply('me@mail.example', 'כן', token);
+    assert.equal(await person('me+shop@mail.example'), undefined, 'one spelling cannot say yes for the other');
+    // The database reads a spelling as the code does.
+    for (const e of ['A.b+x@GoogleMail.com', 'a.b+x@shop.example', '+a+b@shop.example', 'x@y.example', 'a++b@gmail.com']) {
+      assert.equal((await sql<{ k: string }>(`SELECT address_key($1) AS k`, [e]))[0]!.k, countedAddress(e), e);
+    }
+  });
+
+  it('a yes after the form was put away counts; after it was deleted it still joins the list, without its groups', async () => {
+    for (const [change, groups] of [['archive', 1], ['delete', 0]] as const) {
+      const form = await makeForm(`נסגר ${change}`, asking);
+      const email = `closed-${change}@mail.example`;
+      await fill(form, { email });
+      const res = change === 'delete' ? await api(t, s, 'DELETE', `/api/forms/${form.id}`) : await api(t, s, 'POST', `/api/forms/${form.id}/status`, { change });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      await reply(email);
+      assert.equal((await person(email))!.status, 'ACTIVE');
+      assert.equal((await groupsOfPerson(email)).length, groups, change);
+    }
   });
 
   it('never mails a blocked address, a dead one, one of ours, or one an import already wrote to; the owner sees a number', async () => {
@@ -351,7 +454,7 @@ describe('robots, hurry and forms on other sites', () => {
     await reply('open@mail.example');
     const [c] = await sql<{ v: number; text: string }>(`SELECT signup_form_version AS v, request_raw_text AS text FROM consent_records WHERE email = 'open@mail.example'`);
     assert.equal(c!.v, 1);
-    assert.ok(c!.text.startsWith(form.content.consent));
+    assert.ok(c!.text.includes(form.content.consent) && !c!.text.includes('נוסח חדש'));
   });
 });
 
@@ -371,36 +474,150 @@ describe('the limits', () => {
     assert.equal(mailTo('one@mail.example').length, 3);
   });
 
-  it('counts across accounts, per network, per form and per account, and a day is a day even after the counters are swept', async () => {
-    const at = clock.now();
-    const take = (o: Partial<Parameters<typeof takeAttempt>[1]>) => t.db.withSystem((tx) => takeAttempt(tx, { ip: newIp(), email: `x${++mailSeq}@mail.example`, formId: 'f', tenantId: `t${++mailSeq}`, at, ...o }));
-    const run = async (n: number, o: () => Partial<Parameters<typeof takeAttempt>[1]>): Promise<string[]> => { const out: string[] = []; for (let i = 0; i < n; i++) out.push(await take({ formId: `f${mailSeq}`, ...o() })); return out; };
-    const cut = (r: string[], max: number, word: string): void => { assert.ok(r.slice(0, max).every((x) => x === 'ok')); assert.ok(r.slice(max).every((x) => x === word) && r.length > max); };
-    cut(await run(FORM_RATE.addressAnywhere + 1, () => ({ email: 'everywhere@mail.example' })), FORM_RATE.addressAnywhere, 'address');
-    cut(await run(FORM_RATE.ip + 1, () => ({ ip: '192.0.2.7' })), FORM_RATE.ip, 'busy');
-    cut(await run(FORM_RATE.form + 1, () => ({ formId: 'one-form' })), FORM_RATE.form, 'busy');
-    cut(await run(FORM_RATE.tenant + 1, () => ({ tenantId: 'one-tenant' })), FORM_RATE.tenant, 'busy');
-
-    cut(await run(FORM_RATE.addressTenant, () => ({ email: 'swept@mail.example', tenantId: 'z' })).then((r) => [...r, 'address']), FORM_RATE.addressTenant, 'address');
-    await t.db.withSystem((tx) => purgeOldRateCounters(tx, 2, new Date(at.getTime() + 5 * 3_600_000)));
-    assert.equal(await take({ email: 'swept@mail.example', tenantId: 'z', formId: 'q', at: new Date(at.getTime() + 5 * 3_600_000) }), 'address', 'five hours later it is still the same day');
+  it('a request over the limit of its address goes the way of any other, and is dropped at its end', async () => {
+    const form = await makeForm('אותה דרך');
+    for (let i = 0; i < 4; i++) await fill(form, { email: 'same@mail.example' });
+    // The fourth was stored and queued like the first three; only the job knew.
+    assert.equal((await states(form)).length, 4);
+    assert.ok(['too_many_unanswered', 'over_address'].includes((await drops()).at(-1)!));
+    await sql(`UPDATE signup_form_submissions SET state = 'confirmed', decided_at = $2, email = NULL, confirm_token = NULL WHERE form_id = $1`, [form.id, clock.now()]);
+    await fill(form, { email: 'same@mail.example' });
+    assert.equal((await drops()).at(-1), 'over_address');
+    assert.equal(mailTo('same@mail.example').length, 3);
   });
 
-  it('a network over its limit is told, in words, and pointed to the mail address', async () => {
-    const form = await makeForm('רשת עמוסה');
-    await t.db.withSystem(async (tx) => { for (let i = 0; i <= FORM_RATE.ip; i++) await takeAttempt(tx, { ip: '192.0.2.99', email: `n${i}@mail.example`, formId: `g${i}`, tenantId: 'n', at: clock.now() }); });
-    const r = await fill(form, { email: 'neighbour@mail.example' }, { ip: '192.0.2.99' });
-    assert.equal(r.status, 429);
-    assert.ok(r.html.includes(shop.address('+subscribe')));
-    assert.deepEqual(await states(form), []);
+  type Try = Partial<Parameters<typeof takeAttempt>[1]>;
+  const day = (): Date => { const d = new Date(clock.epochMs() + 86_400_000); d.setUTCHours(0, 0, 1, 0); return d; };
+  const take = async (o: Try): Promise<string> => {
+    const r = await t.db.withSystem((tx) => takeAttempt(tx, { ip: newIp(), email: `x${++mailSeq}@mail.example`, formId: `f${++mailSeq}`, tenantId: `t${mailSeq}`, at: day(), ...o }));
+    return r.kind === 'busy' ? r.ceiling : r.kind;
+  };
+  /** How many pass before the first refusal, and what it says. Hours go by, so that an hour's limit does not answer for a day's. */
+  const until = async (o: (i: number) => Try, perHour = 15): Promise<[number, string]> => {
+    const at = day();
+    for (let i = 0; i < 3_000; i++) { const r = await take({ at: new Date(at.getTime() + Math.floor(i / perHour) * 3_600_000), ...o(i) }); if (r !== 'ok') return [i, r]; }
+    return [3_000, 'ok'];
+  };
+  const hex = (n: number): string => n.toString(16);
+
+  it('one network has a day of its own over all accounts, and changing the end of an IPv6 address buys nothing', async () => {
+    const { v4, v64, v56, v48 } = FORM_RATE.network;
+    assert.deepEqual(await until(() => ({ ip: '192.0.2.7' })), [v4.start, 'network']);
+    assert.deepEqual(await until((i) => ({ ip: `2001:db8:1:1:${hex(i)}::1` }), 5), [v64.start, 'network']);
+    assert.deepEqual(await until((i) => ({ ip: `2001:db8:2:${hex(i % 200)}::1` }), 9), [v56.start, 'network']);
+    assert.deepEqual(await until((i) => ({ ip: `2001:db8:3:${hex(i * 256)}::1` })), [v48.start, 'network']);
+    assert.deepEqual(await until(() => ({ ip: '192.0.2.8' }), 100), [v4.start / 5, 'network'], 'and an hour of its own');
+  });
+
+  it('an account starts low, one network gets at most half of it, and the platform has a ceiling', async () => {
+    assert.deepEqual(await until(() => ({ tenantId: 'one-tenant' })), [FORM_RATE.tenant.start, 'tenant']);
+    assert.deepEqual(await until(() => ({ tenantId: 'two-tenant', ip: '192.0.2.9' })), [FORM_RATE.tenant.start / 2, 'network']);
+    assert.deepEqual(await until(() => ({ formId: 'one-form' }), 1_000), [FORM_RATE.form, 'form']);
+    const at = day(), end = new Date(at.getTime() - 1_000 + 86_400_000);
+    await t.db.withSystem((tx) => tx.query(`INSERT INTO rate_counters (scope_key, window_start, count) VALUES ('form-platform', $1, $2) ON CONFLICT (scope_key, window_start) DO UPDATE SET count = $2`, [end, FORM_RATE.platform - 1]));
+    assert.deepEqual([await take({}), await take({})], ['ok', 'platform']);
+    await t.db.withSystem((tx) => tx.query(`DELETE FROM rate_counters WHERE scope_key = 'form-platform'`));
+  });
+
+  it('room grows with people who really joined, once for each, and not with one person of many names', async () => {
+    const credit = (tenantId: string, email: string, ip = '192.0.2.20'): Promise<void> => t.db.withSystem((tx) => creditYes(tx, tenantId, yesFrom(email, ip), day()));
+    for (let i = 0; i < 20; i++) await credit('grown', `reader${i}@gmail.com`);
+    assert.deepEqual(await until(() => ({ tenantId: 'grown' })), [FORM_RATE.tenant.start + 20 * FORM_RATE.tenantPerYes, 'tenant']);
+    assert.deepEqual(await until(() => ({ ip: '192.0.2.20' }), 20), [FORM_RATE.network.v4.start + 20 * FORM_RATE.networkPerYes, 'network'], 'a filtered provider earns its room too');
+    for (let i = 0; i < 20; i++) { await credit('farm', `me+${i}@gmail.com`, '192.0.2.21'); await credit('farm', `u${i}@catchall.example`, '192.0.2.21'); }
+    assert.deepEqual(await until(() => ({ tenantId: 'farm' })), [FORM_RATE.tenant.start + (1 + FORM_RATE.yesPerDomain) * FORM_RATE.tenantPerYes, 'tenant']);
+    // For real: the reply is what earns it.
+    const form = await makeForm('צומח');
+    const yes = async (): Promise<number> => Number((await t.db.withSystem((tx) => tx.query<{ n: string }>(`SELECT coalesce(sum(count), 0)::text AS n FROM rate_counters WHERE scope_key = $1`, [`form-yes:tenant:${shop.id}`]))).rows[0]!.n);
+    const before = await yes();
+    await fill(form, { email: 'grower@gmail.com' });
+    assert.equal(await yes(), before);
+    await reply('grower@gmail.com'); await t.app.worker.drain();
+    assert.equal(await yes(), before + 1);
+    const jobs = await t.db.withSystem((tx) => tx.query<{ p: string }>(`SELECT payload::text AS p FROM jobs WHERE kind = 'credit_form_yes'`));
+    assert.ok(jobs.rows.length > 0 && jobs.rows.every((j) => !/@|\d+\.\d+\.\d+/.test(j.p)), 'no address of any kind in the queue');
+  });
+
+  it('counts an address across accounts, and a day is a day even after the counters are swept', async () => {
+    assert.deepEqual(await until(() => ({ email: 'everywhere@mail.example' })), [FORM_RATE.addressAnywhere, 'over_address']);
+    const at = day(), later = new Date(at.getTime() + 5 * 3_600_000), one = { email: 'swept@mail.example', tenantId: 'z' };
+    for (let i = 0; i < FORM_RATE.addressTenant; i++) assert.equal(await take({ ...one, at }), 'ok');
+    await t.db.withSystem((tx) => purgeOldRateCounters(tx, 2, later));
+    assert.equal(await take({ ...one, at: later }), 'over_address', 'five hours later it is still the same day');
+  });
+
+  it('whoever meets a full account is told how to join by mail, and the operator hears once', async () => {
+    const other = await createTenant(t.db, 'busyshop', { displayName: 'חנות עמוסה' });
+    const theirs = await signIn(t, other, { email: other.ownerEmail });
+    const form = await makeForm('עמוס', () => ({}), theirs);
+    const end = new Date((Math.floor(clock.epochMs() / 86_400_000) + 1) * 86_400_000);
+    await t.db.withSystem((tx) => tx.query(`INSERT INTO rate_counters (scope_key, window_start, count) VALUES ($1, $2, $3)`, [`form-tenant:${other.id}`, end, FORM_RATE.tenant.start]));
+    for (const who of ['a', 'b']) {
+      const r = await fill(form, { email: `${who}-full@mail.example` });
+      assert.equal(r.status, 429);
+      assert.ok(r.html.includes(other.address('+subscribe')) && r.html.includes('אפשר להצטרף עכשיו במייל'));
+      assert.equal(mailTo(`${who}-full@mail.example`).length, 0);
+    }
+    const alerts = await t.db.withSystem((tx) => tx.query(`SELECT 1 FROM jobs WHERE kind = 'send_operator_alert' AND payload->>'class' = 'forms.ceiling_reached' AND tenant_id = $1`, [other.id]));
+    assert.equal(alerts.rowCount, 1);
   });
 
   it('reads one mailbox and one household as one', () => {
     assert.equal(countedAddress('A.b+x@GoogleMail.com'), 'ab@gmail.com');
     assert.equal(countedAddress('a.b+x@shop.example'), 'a.b@shop.example');
-    assert.equal(countedIp('::ffff:1.2.3.4'), '1.2.3.4');
-    assert.equal(countedIp('2001:db8:0:7::1'), countedIp('2001:db8:0:7:ffff:1:2:3'));
-    assert.notEqual(countedIp('2001:db8:0:7::1'), countedIp('2001:db8:0:8::1'));
+    const keys = (ip: string): string[] => networksOf(ip).map((n) => n.key);
+    assert.deepEqual(keys('::ffff:1.2.3.4'), keys('1.2.3.4'));
+    assert.deepEqual(keys('2001:db8:0:7::1'), keys('2001:db8:0:7:ffff:1:2:3'));
+    assert.deepEqual(keys('2001:db8:0:7::1').map((k, i) => k === keys('2001:db8:0:8::1')[i]), [false, true, true]);
+    assert.deepEqual(keys('2001:db8:0:7::1').map((k, i) => k === keys('2001:db8:0:107::1')[i]), [false, false, true]);
+  });
+});
+
+describe('a form whose mails are not wanted', () => {
+  /** Requests as a stranger's list leaves them: mailed two days ago. */
+  const flood = (form: Form, n: number, state: 'mailed' | 'confirmed' | 'declined', tag: string) => sql(
+    `INSERT INTO signup_form_submissions (tenant_id, form_id, form_version, state, email, confirm_token, submitted_at, expires_at, mailed_at, decided_at)
+     SELECT $1, $2::uuid, 1, $3::signup_state, ($4 || i || '@list.example')::citext, translate(lpad(i::text, 4, '0') || substr(md5($4 || $2::uuid::text || i), 1, 22), '0189', 'abcd'), $5, $6, $5, CASE WHEN $3 = 'mailed' THEN NULL ELSE $5::timestamptz END
+       FROM generate_series(1, $7::int) i`, [shop.id, form.id, state, tag, new Date(clock.epochMs() - 48 * 3_600_000), new Date(clock.epochMs() + 5 * 86_400_000), n]);
+  const statusOf = async (form: Form) => { const f = (await api<{ form: Form }>(t, s, 'GET', `/api/forms/${form.id}`)).body.form; return [f.status, f.pausedReason]; };
+  const notices = (): number => t.outbound.sent.filter((m) => m.tag === 'dashboard:form_paused_notice').length;
+
+  it('closes by itself when almost nobody answers; the owner and the operator hear, and the page still says how to join', async () => {
+    const form = await makeForm('רשימה של זר');
+    await flood(form, FORM_HEALTH.fewAnswers.atLeast, 'mailed', 'silent');
+    const n = notices();
+    await fill(form, { email: 'next@mail.example' });
+    assert.equal(mailTo('next@mail.example').length, 0, 'not even one more');
+    assert.deepEqual(await statusOf(form), ['paused', 'few_answers']);
+    assert.equal(notices(), n + 1);
+    const mail = t.outbound.sent.filter((m) => m.tag === 'dashboard:form_paused_notice').at(-1)!;
+    assert.ok(mail.to === shop.ownerEmail && mail.textBody.includes('רשימה של זר') && mail.textBody.includes('כמעט אף אחד לא ענה'));
+    assert.equal((await t.db.withSystem((tx) => tx.query(`SELECT 1 FROM jobs WHERE kind = 'send_operator_alert' AND payload->>'class' = 'forms.auto_paused' AND payload->'detail'->>'formId' = $1`, [form.id]))).rowCount, 1);
+    assert.ok((await get(`/f/${form.token}`)).html.includes(shop.address('+subscribe')));
+    // The owner opens it again, and the past does not close it a second time.
+    assert.equal((await api(t, s, 'POST', `/api/forms/${form.id}/status`, { change: 'resume' })).status, 200);
+    await fill(form, { email: 'next@mail.example' });
+    assert.equal(mailTo('next@mail.example').length, 1);
+    assert.deepEqual(await statusOf(form), ['active', null]);
+  });
+
+  it('closes on objections, dead addresses and complaints, and stays open for a form people answer', async () => {
+    const good = await makeForm('טופס טוב');
+    await flood(good, 60, 'mailed', 'slow'); await flood(good, 20, 'confirmed', 'yes'); await flood(good, 3, 'declined', 'no');
+    await fill(good, { email: 'good@mail.example' });
+    assert.deepEqual(await statusOf(good), ['active', null]);
+    for (const [name, reason, spoil] of [
+      ['מתנגדים', 'declines', (f: Form) => flood(f, 5, 'declined', 'objects')],
+      ['כתובות מתות', 'bounces', async (f: Form) => { await flood(f, 5, 'mailed', 'dead'); await sql(`INSERT INTO suppressions (tenant_id, email, reason, permanent, source) SELECT tenant_id, email, 'hard_bounce', false, 'test' FROM signup_form_submissions WHERE form_id = $1`, [f.id]); }],
+      ['תלונות', 'complaints', async (f: Form) => { await flood(f, 2, 'mailed', 'angry'); await sql(`INSERT INTO suppressions (tenant_id, email, reason, permanent, source) SELECT tenant_id, email, 'complaint', true, 'test' FROM signup_form_submissions WHERE form_id = $1`, [f.id]); }],
+    ] as const) {
+      const form = await makeForm(name);
+      await spoil(form);
+      await fill(form, { email: `after-${reason}@mail.example` });
+      assert.deepEqual(await statusOf(form), ['paused', reason]);
+      assert.equal(mailTo(`after-${reason}@mail.example`).length, 0);
+    }
+    assert.equal(judge({ mailed: 49, settled: 49, confirmed: 0, declined: 0, bounced: 0, complained: 0 }), null, 'too few to say');
   });
 });
 

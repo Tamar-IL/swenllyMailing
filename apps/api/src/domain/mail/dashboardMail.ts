@@ -19,7 +19,7 @@
  */
 import { formatIsraeliDateTime } from '../../lib/hebrew.ts';
 
-export type DashboardTemplateId = 'password_reset_code' | 'reply_to_verification_code' | 'broadcast_paused_notice' | 'automation_notice';
+export type DashboardTemplateId = 'password_reset_code' | 'reply_to_verification_code' | 'broadcast_paused_notice' | 'automation_notice' | 'form_paused_notice';
 
 /** Templates whose job payload carries a live code (and so must scrub it). */
 export const CODE_TEMPLATE_IDS: readonly DashboardTemplateId[] = ['password_reset_code', 'reply_to_verification_code'];
@@ -35,6 +35,8 @@ export type DashboardTemplateParams = {
   note?: string | null | undefined;
   peopleCount?: number | undefined;
   people?: readonly string[] | undefined;
+  /** form_paused_notice only (with `reason`). */
+  formName?: string | undefined;
   at: Date;
   /** The tenant's business name, when there is one. Absent for a pre-tenant password reset. */
   tenantName?: string | null;
@@ -159,11 +161,33 @@ function automationNotice(p: DashboardTemplateParams): RenderedMail {
   };
 }
 
+const FORM_PAUSE_COPY: Record<string, string> = {
+  few_answers: 'כמעט אף אחד לא ענה למיילי האישור',
+  declines: 'כמה אנשים ענו שהם לא ביקשו להירשם',
+  bounces: 'הרבה מהכתובות שהוקלדו לא קיימות',
+  complaints: 'אנשים סימנו את מייל האישור כדואר זבל',
+};
+/** A form closed itself (`domain/forms/health.ts`): what happened, what still works, and what to do. */
+function formPausedNotice(p: DashboardTemplateParams): RenderedMail {
+  return {
+    subject: 'טופס ההרשמה שלכם הושהה',
+    textBody: [
+      'שלום,', '',
+      ...wrap(`סגרנו לבינתיים את הטופס "${oneLine(p.formName ?? '', 40)}".`),
+      `הסיבה: ${FORM_PAUSE_COPY[p.reason ?? ''] ?? 'נדרשת בדיקה שלכם'}.`, '',
+      ...wrap('בדרך כלל זה אומר שמישהו מילא בטופס כתובות של אחרים. מי שכבר הצטרף נשאר ברשימה, ומי שרוצה להצטרף עדיין יכול לעשות את זה במייל.'), '',
+      ...wrap('כדי לפתוח את הטופס שוב, היכנסו ללוח הבקרה, לנרשמים ואז לטפסים. כדאי לבדוק קודם איפה הקישור מפורסם.'),
+      '',
+    ].join('\n'),
+  };
+}
+
 const TEMPLATES: Record<DashboardTemplateId, (p: DashboardTemplateParams) => RenderedMail> = {
   password_reset_code: passwordResetCode,
   reply_to_verification_code: replyToVerificationCode,
   broadcast_paused_notice: broadcastPausedNotice,
   automation_notice: automationNotice,
+  form_paused_notice: formPausedNotice,
 };
 
 export const DASHBOARD_TEMPLATE_IDS = Object.keys(TEMPLATES) as DashboardTemplateId[];
@@ -212,6 +236,7 @@ export type SendDashboardMailPayload = {
   note?: string | null | undefined;
   peopleCount?: number | undefined;
   people?: readonly string[] | undefined;
+  formName?: string | undefined;
   tenantId?: string | null;
   tenantName?: string | null;
 };

@@ -83,6 +83,8 @@ GRANT EXECUTE ON FUNCTION purge_old_rate_counters(interval, timestamptz) TO swen
 -- 0122/0140: jobs is DUAL-class (tenant_id nullable, swenlly_system sees every tenant's rows),
 -- which is exactly what a cross-tenant sweep of the queue table needs. `p_now` (0140): see above.
 GRANT EXECUTE ON FUNCTION purge_expired_jobs(interval, bigint, timestamptz)  TO swenlly_system;
+-- 0403: the generated `address_key` columns call it as whoever writes the row. Pure text in, text out.
+GRANT EXECUTE ON FUNCTION address_key(text) TO swenlly_app;
 
 DO $rls$
 DECLARE

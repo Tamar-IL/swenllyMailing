@@ -24,7 +24,7 @@ export const FORM_PAGE_HE = {
     text: 'הפרטים שמילאתם שמורים. נשאר לאשר שזה באמת אתם.',
   },
   paused: { title: 'ההרשמה בטופס הזה סגורה כרגע', text: (business: string) => `${business} לא מקבלים עכשיו הרשמות דרך הטופס. אפשר להצטרף במייל:` },
-  busy: { title: 'יש עכשיו הרבה פניות', text: 'נסו שוב בעוד שעה, או הצטרפו עכשיו במייל:' },
+  busy: { title: 'אפשר להצטרף עכשיו במייל', text: 'הטופס הגיע למספר ההרשמות שהוא יכול לקבל כרגע. בלי לחכות, שלחו מייל ריק לכתובת:' },
   missing: { title: 'הטופס הזה לא נמצא', text: 'ייתכן שהקישור השתנה. בקשו קישור חדש מבעל העסק.' },
   unreadable: { title: 'לא הצלחנו לקרוא את הטופס', text: 'חזרו אחורה ונסו שוב, או הצטרפו במייל:' },
   sampleBusiness: 'שם העסק',
@@ -45,14 +45,20 @@ export const FORM_DESIGN_TEXT_HE = {
   counter: { name: 'ליד הקופה', about: 'אותיות גדולות, לטאבלט או לקוד סריקה בחנות.', title: 'נשמח להישאר בקשר', intro: 'השאירו מייל ונעדכן אתכם כשיש משהו טוב.', button: 'הצטרפות', consent, ...thanks },
 };
 
-/** The request half of the consent record: what was shown, where, and what was recorded. Kept word for word as evidence. */
-export function consentEvidenceText(e: { consent: string; tick: boolean; form: string; version: number; when: string; ip: string | null }): string {
+/**
+ * The request half of the consent record, kept word for word. It says apart what stood on the page, what stood in the mail and
+ * what was answered, and claims nothing it does not know: whoever filled the form in may have been somebody else, and the
+ * person who said "yes" may have seen only the mail.
+ */
+export function consentEvidenceText(e: { consent: string; tick: boolean; form: string; version: number; sentAt: string; ip: string | null; mailedConsent: string | null; mailedAt: string | null }): string {
   return [
-    e.consent, '',
-    e.tick ? 'המשפט הופיע בטופס ההרשמה ליד סימון שהמצטרף סימן.' : 'המשפט הופיע בטופס ההרשמה מעל כפתור השליחה.',
-    `טופס: ${e.form} (גרסה ${e.version})`,
-    `נשלח: ${e.when}`,
-    ...(e.ip ? [`כתובת הרשת: ${e.ip}`] : []),
+    'בדף הטופס היה כתוב:', e.consent,
+    e.tick ? 'מי שמילא את הטופס סימן את התיבה שליד המשפט.' : 'המשפט עמד מעל כפתור השליחה.',
+    `הטופס: ${e.form} (גרסה ${e.version}). מולא ונשלח: ${e.sentAt}.`,
+    ...(e.ip ? [`כתובת הרשת שממנה מולא: ${e.ip}`] : []),
+    'הטופס לבדו אינו מוכיח מי מילא אותו.', '',
+    ...(e.mailedConsent ? [`במייל האישור לכתובת הזו (${e.mailedAt ?? ''}) היה כתוב:`, e.mailedConsent] : [`במייל האישור לכתובת הזו (${e.mailedAt ?? ''}) לא הופיע משפט ההסכמה, רק הבקשה לאשר את ההצטרפות.`]), '',
+    'התשובה הגיעה מהכתובת הזו, אל כתובת תשובה שנוצרה למייל הזה בלבד.',
   ].join('\n');
 }
 export const copyName = (name: string, n: number): string => (n === 1 ? `${name} - עותק` : `${name} - עותק ${n}`);

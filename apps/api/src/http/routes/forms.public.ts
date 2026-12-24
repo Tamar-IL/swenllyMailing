@@ -15,6 +15,7 @@ import type { Logger } from '../../lib/logger.ts';
 import type { BlobStorePort } from '../../ports/types.ts';
 import { FORM_PAGE_HE } from '../../i18n/forms.he.ts';
 import { correlationId, isToken } from '../../lib/ids.ts';
+import { raiseOperatorAlertStandalone } from '../../domain/alerts/alerts.ts';
 import { takeAttempt } from '../../domain/forms/limits.ts';
 import type { FormContent } from '../../domain/forms/model.ts';
 import { lookOf, surroundings, type Surroundings } from '../../domain/forms/page.ts';
@@ -136,11 +137,16 @@ export function registerPublicForms(app: AppServer, deps: PublicFormDeps): void 
 
     const sent = typed;
     const limit = await deps.db.withSystem((tx) => takeAttempt(tx, { ip: request.ip, email: sent.email, formId: f.id, tenantId: f.tenant.id, at }));
-    if (limit === 'busy') { log('busy', f.tenant.id); return notice(reply, W.busy, 429, f); }
-    if (limit === 'ok') {
-      await deps.db.withTenant(f.tenant.id, (tx) => storeSubmission(tx, deps.queue, { tenant: f.tenant, formId: f.id, version, typed: sent, ip: request.ip, at, ttlDays: f.tenant.pendingSubscriberTtlDays ?? deps.pendingTtlDays }));
+    if (limit.kind === 'busy') {
+      log(`busy_${limit.ceiling}`, f.tenant.id);
+      if (limit.ceiling === 'tenant' || limit.ceiling === 'platform') {
+        const tenantId = limit.ceiling === 'tenant' ? f.tenant.id : null;
+        await raiseOperatorAlertStandalone(deps.queue, { class: 'forms.ceiling_reached', tenantId, subject: `sign-up forms reached the daily ceiling (${limit.ceiling})`, detail: { ceiling: limit.ceiling } }, at, 86_400);
+      }
+      return notice(reply, W.busy, 429, f);
     }
-    log(limit === 'ok' ? 'stored' : 'limited', f.tenant.id);
+    await deps.db.withTenant(f.tenant.id, (tx) => storeSubmission(tx, deps.queue, { tenant: f.tenant, formId: f.id, version, typed: sent, ip: request.ip, at, ttlDays: f.tenant.pendingSubscriberTtlDays ?? deps.pendingTtlDays, overAddress: limit.kind === 'over_address' }));
+    log('stored', f.tenant.id);
     return thanks();
   });
 }

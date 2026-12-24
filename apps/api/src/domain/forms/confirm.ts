@@ -2,8 +2,10 @@
  * apps/api/src/domain/forms/confirm.ts: the reply to the mail a form request sent.
  *
  * The reply must be what a mailed sign-up's reply must be (`subscribe/confirm.ts`): from that very address, DMARC-verified,
- * and a clear "כן". Only then is a person written, or an existing one's details changed, and only with what THAT request
- * said: every request has its own token, so a stranger's later request cannot ride on a "כן" to an earlier one.
+ * and a clear "כן". Only then is a person written, and only with what THAT request said: every request has its own token.
+ *
+ * The "כן" is about JOINING. What else was typed never reached the person's eyes (the mail does not show it, or a stranger
+ * could put words in it), so it only fills what is still empty, and is marked as typed into a form.
  */
 import type { Tx } from '../../db/pool.ts';
 import type { Queue } from '../../jobs/queue.ts';
@@ -18,6 +20,7 @@ import { fieldDefs, writeValues } from '../people/fields.ts';
 import { activate, sendWelcome } from '../subscribe/confirm.ts';
 import { findSubscriberByEmail, hasPermanentSuppression } from '../subscribe/subscribe.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
+import { countedAddress, yesFrom } from './limits.ts';
 import type { FormContent } from './model.ts';
 import { DECLINE_DAYS, WIPE } from './submit.ts';
 
@@ -34,15 +37,15 @@ export type FormConfirmOutcome =
 
 type Row = {
   id: string; form_id: string; form_version: number; state: string; is_test: boolean; email: string; display_name: string | null;
-  field_values: { fields: Record<string, string>; groups: string[] } | null; ip: string | null; submitted_at: Date; expires_at: Date; clarified_at: Date | null;
-  content: FormContent; form_name: string;
+  field_values: { fields: Record<string, string>; groups: string[] } | null; ip: string | null; submitted_at: Date; expires_at: Date; clarified_at: Date | null; mailed_at: Date | null; mailed_consent: string | null;
+  content: FormContent; form_name: string; form_status: string;
 };
 
 export async function handleFormConfirm(tx: Tx, queue: Queue, input: FormConfirmInput): Promise<FormConfirmOutcome> {
   const { tenant, at } = input;
   const row = (await tx.query<Row>(
     `SELECT s.id, s.form_id, s.form_version, s.state::text AS state, s.is_test, s.email::text AS email, s.display_name, s.field_values, host(s.ip) AS ip,
-            s.submitted_at, s.expires_at, s.clarified_at, v.content, f.name::text AS form_name
+            s.submitted_at, s.expires_at, s.clarified_at, s.mailed_at, s.mailed_consent, v.content, f.name::text AS form_name, f.status::text AS form_status
        FROM signup_form_submissions s
        JOIN signup_form_versions v ON v.tenant_id = s.tenant_id AND v.form_id = s.form_id AND v.version = s.form_version
        JOIN signup_forms f ON f.tenant_id = s.tenant_id AND f.id = s.form_id
@@ -96,14 +99,17 @@ export async function handleFormConfirm(tx: Tx, queue: Queue, input: FormConfirm
     `UPDATE signup_form_submissions SET state = 'confirmed', decided_at = $3, subscriber_id = $4, waiting_groups = $5::uuid[], display_name = NULL, field_values = NULL, ip = NULL
       WHERE tenant_id = $1 AND id = $2`, [tenant.id, row.id, at, person!.id, waiting]);
   if (waiting.length > 0) await queue.enqueue(tx, { kind: 'join_form_groups', tenantId: tenant.id, payload: { submissionId: row.id }, delayMs: WAIT_MS });
+  // Hashes only, in a job: the counters belong to the platform, not to this account.
+  if (joining && !row.is_test) await queue.enqueue(tx, { kind: 'credit_form_yes', tenantId: tenant.id, payload: yesFrom(row.email, row.ip), idempotencyKey: `form-yes:${row.id}` });
   if (joining) await sendWelcome(tx, queue, tenant, person!, at);
   else await audit(tx, { ...from, action: 'signup_form.details_confirmed', decision: 'accepted', subscriberId: person!.id });
   return { kind: joining ? 'activated' : 'details_saved' };
 }
 
 async function recordFormConsent(tx: Tx, input: FormConfirmInput, row: Row, subscriberId: string): Promise<string | null> {
-  const { date, time } = formatIsraeliDateTime(row.submitted_at);
-  const text = consentEvidenceText({ consent: row.content.consent, tick: row.content.consentTick, form: row.form_name, version: row.form_version, when: `${date} ${time}`, ip: row.ip });
+  const when = (d: Date): string => { const { date, time } = formatIsraeliDateTime(d); return `${date} ${time}`; };
+  const text = consentEvidenceText({ consent: row.content.consent, tick: row.content.consentTick, form: row.form_name, version: row.form_version, sentAt: when(row.submitted_at), ip: row.ip,
+    mailedConsent: row.mailed_consent, mailedAt: row.mailed_at ? when(row.mailed_at) : null });
   const r = await tx.query<{ id: string }>(
     `INSERT INTO consent_records (tenant_id, subscriber_id, email, state, mode, request_kind, signup_form_id, signup_form_version,
         requested_at, request_from_address, request_dmarc, request_raw_text,
@@ -115,12 +121,16 @@ async function recordFormConsent(tx: Tx, input: FormConfirmInput, row: Row, subs
   return r.rows[0]?.id ?? null;
 }
 
-/** An empty answer leaves what is known alone. Returns the groups that have to wait. */
+/**
+ * Fills what is empty; what is known stays (see the header). Returns the groups that have to wait.
+ * A form that was DELETED since: the person's own "yes" still puts them on the list, but not in its groups, which the owner
+ * took away with it. An archived form only stopped asking, so its groups still count. */
 async function applyDetails(tx: Tx, tenantId: string, row: Row, subscriberId: string, at: Date): Promise<string[]> {
-  if (row.display_name !== null) await tx.query(`UPDATE subscribers SET display_name = $3 WHERE tenant_id = $1 AND id = $2`, [tenantId, subscriberId, row.display_name]);
+  if (row.display_name !== null) await tx.query(`UPDATE subscribers SET display_name = $3, name_from_form = true WHERE tenant_id = $1 AND id = $2 AND coalesce(display_name, '') = ''`, [tenantId, subscriberId, row.display_name]);
   const defs = new Map((await fieldDefs(tx, tenantId)).map((d) => [d.id, d.kind]));
   const values = Object.entries(row.field_values?.fields ?? {}).filter(([id]) => defs.has(id));
-  if (values.length > 0) await writeValues(tx, tenantId, values.map(([fieldId, value]) => ({ subscriberId, fieldId, kind: defs.get(fieldId)!, value })), at);
+  if (values.length > 0) await writeValues(tx, tenantId, values.map(([fieldId, value]) => ({ subscriberId, fieldId, kind: defs.get(fieldId)!, value })), at, { fromForm: true });
+  if (row.form_status === 'deleted') return [];
   return joinGroups(tx, tenantId, subscriberId, [...row.content.groupIds, ...(row.field_values?.groups ?? [])], row.form_id, at);
 }
 
@@ -147,22 +157,23 @@ async function joinGroups(tx: Tx, tenantId: string, subscriberId: string, ids: r
 
 export async function joinWaitingGroups(tx: Tx, queue: Queue, tenantId: string, submissionId: string, at: Date): Promise<void> {
   const row = (await tx.query<{ form_id: string; subscriber_id: string | null; waiting_groups: string[]; status: string | null }>(
-    `SELECT s.form_id, s.subscriber_id, s.waiting_groups, p.status::text AS status FROM signup_form_submissions s
+    `SELECT s.form_id, s.subscriber_id, s.waiting_groups, CASE WHEN f.status = 'deleted' THEN NULL ELSE p.status::text END AS status FROM signup_form_submissions s
+       JOIN signup_forms f ON f.tenant_id = s.tenant_id AND f.id = s.form_id
        LEFT JOIN subscribers p ON p.tenant_id = s.tenant_id AND p.id = s.subscriber_id
       WHERE s.tenant_id = $1 AND s.id = $2 AND cardinality(s.waiting_groups) > 0 FOR UPDATE OF s`, [tenantId, submissionId])).rows[0];
   if (!row) return;
-  // They left in the meantime: nothing to join.
+  // They left in the meantime, or the form was deleted: nothing to join.
   const still = row.subscriber_id && row.status === 'ACTIVE' ? await joinGroups(tx, tenantId, row.subscriber_id, row.waiting_groups, row.form_id, at) : [];
   await tx.query(`UPDATE signup_form_submissions SET waiting_groups = $3::uuid[] WHERE tenant_id = $1 AND id = $2`, [tenantId, submissionId, still]);
   if (still.length > 0) await queue.enqueue(tx, { kind: 'join_form_groups', tenantId, payload: { submissionId }, delayMs: WAIT_MS });
 }
 
-/** Every open request for this address ends. The address stays on the row until `DECLINE_DAYS`, which is what keeps the next form from asking again. */
+/** Every open request for this person ends, whichever way their address was spelled. The address stays on the row until `DECLINE_DAYS`, which is what keeps the next form from asking again. */
 export async function declineOpen(tx: Tx, tenantId: string, email: string, at: Date): Promise<number> {
   const r = await tx.query(
     `UPDATE signup_form_submissions SET state = 'declined', decided_at = $3, expires_at = $4, display_name = NULL, field_values = NULL, ip = NULL
-      WHERE tenant_id = $1 AND email = $2::citext AND state IN ('received', 'mailed')`,
-    [tenantId, email, at, new Date(at.getTime() + DECLINE_DAYS * 86_400_000)]);
+      WHERE tenant_id = $1 AND address_key = $2 AND state IN ('received', 'mailed')`,
+    [tenantId, countedAddress(email), at, new Date(at.getTime() + DECLINE_DAYS * 86_400_000)]);
   return r.rowCount ?? 0;
 }
 

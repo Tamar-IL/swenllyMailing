@@ -70,6 +70,8 @@ export type TemplateParams = {
    *  `tenant + at` the way every other template's params can, and so cannot follow `send.ts`'s
    *  usual "render at send time from an instant" rule. */
   digest?: DigestContent;
+  /** form_confirmation: the published consent sentence, as `mailedConsent` cleaned it. */
+  consentText?: string;
 };
 
 export type RenderedMail = { subject: string; textBody: string };
@@ -114,6 +116,7 @@ function formConfirmation(p: TemplateParams): RenderedMail {
     '',
     ...wrap72(`בטופס ההרשמה של ${p.ownerName} מילאו את הכתובת הזו וביקשו להצטרף לרשימת התפוצה.`),
     '',
+    ...(p.consentText ? ['למה אתם מסכימים אם תשיבו "כן":', '', ...p.consentText.split('\n').flatMap((l) => wrap72(l)), ''] : []),
     'כדי לאשר, השיבו להודעה הזו במילה:',
     '',
     'כן',

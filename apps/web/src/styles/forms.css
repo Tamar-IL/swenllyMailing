@@ -108,3 +108,4 @@
   .form-share .card.kit__qr{ flex-direction:column; align-items:flex-start; }
   .form-share .kit__qr-text{ flex:none; }
 }
+.from-form{ display:block; }

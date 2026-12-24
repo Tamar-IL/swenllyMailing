@@ -98,6 +98,7 @@ function FormPage({ start, reload }: { start: FormView; reload: () => void }) {
         ariaLabel={t.page.tabsLabel} active={tab} onSelect={show}
         items={[...(owner ? [{ key: 'edit' as const, label: t.page.tabs.edit }] : []), { key: 'share', label: t.page.tabs.share }, { key: 'people', label: t.page.tabs.people, count: form.counts.requests }]}
       />
+      {form.pausedReason ? <InfoStrip tone="warn"><p>{t.selfPaused.reason[form.pausedReason] ?? form.pausedReason}</p><p>{t.selfPaused.what}</p></InfoStrip> : null}
       {(tab === 'edit' && draft.rev !== start.rev ? [] : form.attention).map((a) => <InfoStrip key={a} tone="warn">{t.list.attention[a] ?? a}</InfoStrip>)}
       {error ? <p className="field__error" role="alert">{error}</p> : null}
       {tab === 'edit' ? (

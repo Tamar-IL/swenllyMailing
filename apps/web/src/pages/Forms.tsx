@@ -73,6 +73,7 @@ function FormCard({ form: f, owner, now, menu }: { form: FormSummary; owner: boo
         ) : <p className="form-card__none">{t.list.requests(0)}</p>}
         {f.lastRequestAt ? <p className="form-card__meta"><time dateTime={f.lastRequestAt} title={formatDateTime(f.lastRequestAt)}>{t.list.last(formatRelative(f.lastRequestAt, now))}</time></p> : null}
         {f.status !== 'draft' && f.unpublishedChanges ? <p className="form-card__meta">{t.list.unpublished}</p> : null}
+        {f.pausedReason ? <p className="form-card__attention">{t.selfPaused.reason[f.pausedReason] ?? f.pausedReason}</p> : null}
         {f.attention.map((a) => <p key={a} className="form-card__attention">{t.list.attention[a] ?? a}</p>)}
       </div>
       <div className="form-card__actions">

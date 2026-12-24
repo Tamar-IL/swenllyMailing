@@ -84,7 +84,8 @@ export type JobKind =
   | 'billing_renew'
   // Sign-up forms: decide about one request (mail it or drop it), and let a confirmed person into a group a scheduled mailing was holding.
   | 'process_form_signup'
-  | 'join_form_groups';
+  | 'join_form_groups'
+  | 'credit_form_yes';
 
 export type JobRecord = {
   id: string;

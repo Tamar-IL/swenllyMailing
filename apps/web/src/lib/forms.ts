@@ -14,6 +14,8 @@ export type FormContent = {
 export type FormSummary = {
   id: string; name: string; status: FormStatus; token: string; url: string; version: number | null; unpublishedChanges: boolean; createdAt: string; updatedAt: string; lastRequestAt: string | null;
   counts: { requests: number; confirmed: number; waiting: number; declined: number; expired: number; notSent: number }; attention: string[];
+  /** It closed itself, and why (`null`: the owner closed it, or it is open). */
+  pausedReason?: string | null;
 };
 export type FormView = FormSummary & { content: FormContent; rev: number; missing: string[] };
 export type FormList = { forms: FormSummary[]; max: number; mailAddress: string };

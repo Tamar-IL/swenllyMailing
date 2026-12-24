@@ -11,6 +11,7 @@ import { audit, type AuditAction } from '../audit/log.ts';
 import { readBrand } from '../brand/service.ts';
 import { GroupError } from '../groups/service.ts';
 import { fieldDefs } from '../people/fields.ts';
+import type { PauseReason } from './health.ts';
 import { contentFrom, isDesignId } from './designs.ts';
 import { fieldIdsOf, FORM_LIMITS, groupsOf, missingForPublish, parseContent, parseFormName, type FormContent } from './model.ts';
 
@@ -27,18 +28,20 @@ export type FormSummary = {
   createdAt: string; updatedAt: string; lastRequestAt: string | null; counts: FormCounts;
   /** Something readers are asked for, or a group they join, no longer exists (or cannot be joined). */
   attention: ('group_gone' | 'field_gone')[];
+  /** It closed itself (`health.ts`), and why. */
+  pausedReason: PauseReason | null;
 };
 export type FormView = FormSummary & { content: FormContent; rev: number; missing: string[] };
 
 type Row = {
   id: string; name: string; status: FormStatus; token: string; version: number | null; draft: FormContent; draft_rev: number; published_rev: number | null;
-  created_at: Date; updated_at: Date; content: FormContent | null; last_at: Date | null;
+  created_at: Date; updated_at: Date; paused_reason: PauseReason | null; content: FormContent | null; last_at: Date | null;
   requests: string; confirmed: string; waiting: string; declined: string; expired: string; dropped: string;
 };
 
 async function rows(tx: Tx, tenantId: string, id: string | null): Promise<Row[]> {
   return (await tx.query<Row>(
-    `SELECT f.id, f.name::text AS name, f.status::text AS status, f.token, f.version, f.draft, f.draft_rev, f.published_rev, f.created_at, f.updated_at, v.content,
+    `SELECT f.id, f.name::text AS name, f.status::text AS status, f.token, f.version, f.draft, f.draft_rev, f.published_rev, f.created_at, f.updated_at, f.paused_reason, v.content,
             max(s.submitted_at) AS last_at, count(s.id)::text AS requests,
             count(*) FILTER (WHERE s.state = 'confirmed')::text AS confirmed, count(*) FILTER (WHERE s.state IN ('received', 'mailed'))::text AS waiting,
             count(*) FILTER (WHERE s.state = 'declined')::text AS declined, count(*) FILTER (WHERE s.state = 'expired')::text AS expired,
@@ -66,7 +69,7 @@ const toSummary = (r: Row, u: Usable): FormSummary => ({
   id: r.id, name: r.name, status: r.status, token: r.token, version: r.version, unpublishedChanges: r.version !== null && r.published_rev !== r.draft_rev,
   createdAt: r.created_at.toISOString(), updatedAt: r.updated_at.toISOString(), lastRequestAt: r.last_at?.toISOString() ?? null,
   counts: { requests: Number(r.requests), confirmed: Number(r.confirmed), waiting: Number(r.waiting), declined: Number(r.declined), expired: Number(r.expired), notSent: Number(r.dropped) },
-  attention: attentionOf(r.content, u),
+  attention: attentionOf(r.content, u), pausedReason: r.paused_reason,
 });
 
 export async function listForms(tx: Tx, tenantId: string): Promise<FormSummary[]> {
@@ -184,16 +187,16 @@ export async function changeStatus(tx: Tx, w: Who, id: string, change: unknown):
     // Back from the archive it does not open by itself: the owner opens it.
     : change === 'restore' && f.status === 'archived' ? (f.version === null ? 'draft' : 'paused') : undefined;
   if (!to) throw new GroupError(409, 'form_status_unchanged', { status: f.status });
-  await tx.query(`UPDATE signup_forms SET status = $3::signup_form_status, updated_at = $4 WHERE tenant_id = $1 AND id = $2`, [w.tenantId, id, to, w.at]);
+  await tx.query(`UPDATE signup_forms SET status = $3::signup_form_status, paused_reason = NULL, health_since = CASE WHEN $3 = 'active' THEN $4 ELSE health_since END, updated_at = $4 WHERE tenant_id = $1 AND id = $2`, [w.tenantId, id, to, w.at]);
   await log(tx, w, 'signup_form.status_changed', id, { from: f.status, to });
   return to;
 }
 
-/** Hidden for good; the versions stay, because consent records point at them. People who joined stay too. Open requests are answered with "no longer". */
+/** Hidden for good; the versions stay, because consent records point at them. People who joined stay too, and a "yes" still on its way joins the list, without the form's groups. */
 export async function deleteForm(tx: Tx, w: Who, id: string): Promise<boolean> {
   const f = await lock(tx, w.tenantId, id);
   if (!f) return false;
-  await tx.query(`UPDATE signup_forms SET status = 'deleted', updated_at = $3 WHERE tenant_id = $1 AND id = $2`, [w.tenantId, id, w.at]);
+  await tx.query(`UPDATE signup_forms SET status = 'deleted', paused_reason = NULL, updated_at = $3 WHERE tenant_id = $1 AND id = $2`, [w.tenantId, id, w.at]);
   await log(tx, w, 'signup_form.deleted', id, { name: f.name });
   return true;
 }

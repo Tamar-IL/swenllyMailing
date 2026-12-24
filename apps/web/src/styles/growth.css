@@ -231,3 +231,6 @@
   .exit-row{ grid-template-columns:minmax(0,1fr); }
   .exit-row .btn{ justify-self:start; }
 }
+.group-uses{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--sp-2); }
+.group-uses li + li{ border-block-start:1px solid var(--border-subtle); padding-block-start:var(--sp-2); }
+.group-uses bdi{ overflow-wrap:anywhere; }

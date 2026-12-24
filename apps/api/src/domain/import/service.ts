@@ -417,6 +417,8 @@ export async function saveMapping(
   if (!b) throw new ImportError(404, 'not_found');
   if (b.status !== 'staged' && b.status !== 'mapped') throw new ImportError(409, 'wrong_state', 'wrong_state', { status: b.status });
   const mapping = validateMapping(input.mapping, (b.headers ?? []).length);
+  const shut = mapping.groupName ? (await closedGroups(tx, input.tenantId, [mapping.groupName])).get(mapping.groupName.toLowerCase()) : undefined;
+  if (shut) throw new ImportError(409, shut === 'archived' ? 'import_group_archived' : 'import_group_smart');
   const defs = mapping.fields ? await fieldDefs(tx, input.tenantId) : [];
   const columns = (mapping.fields ?? []).map((f) => {
     const def = defs.find((d) => d.id === f.fieldId);
@@ -612,15 +614,25 @@ export function resolveGroupName(value: string, reserved: readonly string[]): st
   return isReserved ? `${v.slice(0, 40 - RESERVED_SUFFIX.length)}${RESERVED_SUFFIX}` : v.slice(0, 40);
 }
 
-async function ensureGroup(tx: Tx, tenantId: string, name: string, origin: 'import_value' | 'owner_typed', now: Date): Promise<string> {
+/** The groups holding this name that a file cannot put people in: an archived one stays as it is, and a smart one is filled by its rule. */
+async function closedGroups(tx: Tx, tenantId: string, names: readonly string[]): Promise<Map<string, 'archived' | 'smart'>> {
+  if (names.length === 0) return new Map();
+  const r = await tx.query<{ name: string; archived: boolean; closed: boolean }>(
+    `SELECT DISTINCT ON (name) name::text AS name, archived_at IS NOT NULL AS archived, archived_at IS NOT NULL OR rule IS NOT NULL AS closed FROM groups
+      WHERE tenant_id = $1 AND name = ANY($2::text[]::citext[]) ORDER BY name, ${GROUP_RANK}`, [tenantId, names]);
+  return new Map(r.rows.filter((x) => x.closed).map((x) => [x.name.toLowerCase(), x.archived ? 'archived' : 'smart']));
+}
+const GROUP_RANK = `CASE WHEN name_origin <> 'import_value' AND owner_saved_at IS NOT NULL THEN 0 WHEN name_origin = 'import_value' THEN 1 ELSE 2 END, created_at, id`;
+
+/** `null` = the group is closed to a file (`closedGroups`): the person joins the list without it. */
+async function ensureGroup(tx: Tx, tenantId: string, name: string, origin: 'import_value' | 'owner_typed', now: Date): Promise<string | null> {
   // One group per name as far as an import is concerned, and the SAME one every time (critic 93 M-4): rank the groups holding the
   // name, owner-saved visible first (the owner confirmed it), then the hidden import-value group, then an unsaved assistant
   // proposal last (a proposal is not a commitment; the owner's save of it is refused while a twin exists). The order is a pure
   // function of the rows, so two imports can never pick different groups for one value.
-  const held = await tx.query<{ id: string }>(
-    `SELECT id FROM groups WHERE tenant_id = $1 AND name = $2
-      ORDER BY CASE WHEN name_origin <> 'import_value' AND owner_saved_at IS NOT NULL THEN 0 WHEN name_origin = 'import_value' THEN 1 ELSE 2 END, created_at, id LIMIT 1`, [tenantId, name]);
-  if (held.rows[0]) return held.rows[0].id;
+  const held = await tx.query<{ id: string; closed: boolean }>(
+    `SELECT id, archived_at IS NOT NULL OR rule IS NOT NULL AS closed FROM groups WHERE tenant_id = $1 AND name = $2 ORDER BY ${GROUP_RANK} LIMIT 1`, [tenantId, name]);
+  if (held.rows[0]) return held.rows[0].closed ? null : held.rows[0].id;
   // The unique indexes are per visibility class (migration 0347); a concurrent insert of the same origin lands on the matching one.
   const target = origin === 'import_value' ? `WHERE name_origin = 'import_value'` : `WHERE name_origin <> 'import_value'`;
   const r = await tx.query<{ id: string }>(
@@ -712,7 +724,7 @@ async function commitChunk(
   const readyBy = (await tx.query<{ rb: string; ra: string }>(`SELECT ready_by_user_id AS rb, attestation_version::text AS ra FROM import_batches WHERE tenant_id = $1 AND id = $2`, [p.tenantId, p.batchId])).rows[0]!;
   const basis = b.consent_basis as ConsentBasis;
   const recordText = attestationRecordText(basis, b.consent_note, p.ownerEmail || attestedBy, p.batchId, b.file_sha256);
-  const groupCache = new Map<string, string>();
+  const groupCache = new Map<string, string | null>();
   const defs = rows.rows.some((r) => r.field_values !== null) ? await fieldDefs(tx, p.tenantId) : [];
   let scheduled = 0; let lastDue: Date | null = null;
 
@@ -743,8 +755,8 @@ async function commitChunk(
     const groupName = mapping?.groupName ? mapping.groupName : r.group_value && !skipped ? resolveGroupName(r.group_value, deps.cfg.groupReservedWords) : null;
     if (groupName) {
       let gid = groupCache.get(groupName);
-      if (!gid) { gid = await ensureGroup(tx, p.tenantId, groupName, mapping?.groupName ? 'owner_typed' : 'import_value', now); groupCache.set(groupName, gid); }
-      await tx.query(`INSERT INTO group_members (tenant_id, group_id, subscriber_id, source, source_ref, added_at) VALUES ($1,$2,$3,'import',$4,$5) ON CONFLICT DO NOTHING`,
+      if (gid === undefined) { gid = await ensureGroup(tx, p.tenantId, groupName, mapping?.groupName ? 'owner_typed' : 'import_value', now); groupCache.set(groupName, gid); }
+      if (gid !== null) await tx.query(`INSERT INTO group_members (tenant_id, group_id, subscriber_id, source, source_ref, added_at) VALUES ($1,$2,$3,'import',$4,$5) ON CONFLICT DO NOTHING`,
         [p.tenantId, gid, sid, p.batchId, now]);
     }
     await enqueueMail(tx, deps.queue, {
@@ -882,7 +894,7 @@ export async function setRowExcluded(
 
 const addressHmacHex = (deps: ImportDeps, email: string): string => hmacCurrent(deps.cfg.contactHmac, email).hmac.toString('hex');
 
-export type GroupPanelEntry = { value: string; count: number; reserved: boolean; existing: boolean; skipped: boolean };
+export type GroupPanelEntry = { value: string; count: number; reserved: boolean; existing: boolean; skipped: boolean; /** People of this file will not be put in it. */ closed: 'archived' | 'smart' | null };
 
 /** The groups panel: the distinct group cells of the rows that WILL be imported, with the owner's unticks. */
 export async function groupPanel(tx: Tx, deps: ImportDeps, tenantId: string, batchId: string): Promise<GroupPanelEntry[]> {
@@ -893,9 +905,10 @@ export async function groupPanel(tx: Tx, deps: ImportDeps, tenantId: string, bat
     `SELECT group_value AS value, count(*)::text AS n FROM import_rows
       WHERE tenant_id = $1 AND batch_id = $2 AND class = 'new' AND group_value IS NOT NULL GROUP BY group_value ORDER BY count(*) DESC, group_value LIMIT 200`, [tenantId, batchId]);
   const names = g.rows.map((x) => resolveGroupName(x.value, deps.cfg.groupReservedWords));
-  const ex = names.length === 0 ? new Set<string>() : new Set((await tx.query<{ name: string }>(`SELECT name FROM groups WHERE tenant_id = $1 AND name = ANY($2::text[])`, [tenantId, names])).rows.map((x) => x.name));
+  const ex = names.length === 0 ? new Set<string>() : new Set((await tx.query<{ name: string }>(`SELECT name::text AS name FROM groups WHERE tenant_id = $1 AND name = ANY($2::text[]::citext[])`, [tenantId, names])).rows.map((x) => x.name.toLowerCase()));
+  const closed = await closedGroups(tx, tenantId, names);
   const skip = new Set(b.mapping.skipGroups ?? []);
-  return g.rows.map((x, i) => ({ value: x.value, count: Number(x.n), reserved: names[i] !== x.value.slice(0, 40), existing: ex.has(names[i]!), skipped: skip.has(x.value) }));
+  return g.rows.map((x, i) => ({ value: x.value, count: Number(x.n), reserved: names[i] !== x.value.slice(0, 40), existing: ex.has(names[i]!.toLowerCase()), skipped: skip.has(x.value), closed: closed.get(names[i]!.toLowerCase()) ?? null }));
 }
 
 export async function setSkippedGroups(

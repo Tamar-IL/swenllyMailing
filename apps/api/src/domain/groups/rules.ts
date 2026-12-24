@@ -256,18 +256,3 @@ export async function setRule(
     actorUserId: input.userId, subjectType: 'group', subjectId: input.groupId, at: input.at,
     detail: { removed: rule === null, conditions: rule?.conditions.map((c) => `${c.kind}:${c.op}`) ?? [] } });
 }
-
-/** Everything that still needs a group: why it cannot be deleted. */
-export async function groupDependants(tx: Tx, tenantId: string, groupId: string): Promise<'rule' | 'automation' | 'broadcast' | null> {
-  const r = await tx.query<{ rule: boolean; automation: boolean; broadcast: boolean }>(
-    `SELECT EXISTS (SELECT 1 FROM groups WHERE tenant_id = $1 AND jsonb_path_exists(rule, '$.conditions[*] ? (@.groupId == $g)', jsonb_build_object('g', $2::uuid::text))) AS rule,
-            EXISTS (SELECT 1 FROM automations WHERE tenant_id = $1 AND trigger_group_id = $2::uuid)
-              OR EXISTS (SELECT 1 FROM automation_steps WHERE tenant_id = $1 AND group_id = $2::uuid)
-              OR EXISTS (SELECT 1 FROM automation_exits WHERE tenant_id = $1 AND group_id = $2::uuid) AS automation,
-            EXISTS (SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND status IN ('scheduled', 'sending', 'paused')
-                       AND jsonb_path_exists(design, '$.blocks[*].showTo ? (@.groupId == $g)', jsonb_build_object('g', $2::uuid::text))) AS broadcast`,
-    [tenantId, groupId]);
-  const x = r.rows[0]!;
-  return x.broadcast ? 'broadcast' : x.automation ? 'automation' : x.rule ? 'rule' : null;
-}
-

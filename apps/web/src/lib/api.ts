@@ -849,7 +849,10 @@ export type ImportRow = {
 };
 export type ImportRowsPage = { rows: ImportRow[]; page: number; pageSize: number; total: number };
 
-export type GroupEntry = { value: string; count: number; reserved: boolean; existing: boolean; skipped: boolean };
+export type GroupEntry = { value: string; count: number; reserved: boolean; existing: boolean; skipped: boolean; closed?: 'archived' | 'smart' | null };
+
+export type GroupUse = { how: string; id: string; name: string | null; status: string | null; at: string | null; blocksDelete: boolean };
+export type GroupUses = { uses: GroupUse[]; sentTo: number; canDelete: boolean; digest: string };
 
 export type ManualPreview = { email: string; name: string | null; class: string; reviewDigest: string };
 

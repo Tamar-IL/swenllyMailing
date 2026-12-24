@@ -2,24 +2,24 @@
  * apps/web/src/pages/GroupDetail.tsx — `/subscribers/groups/:id` (doc 21 §8.4, visual 23 §7.3).
  *
  * Three destructive-ish actions, each with its own honest state:
- *  - delete: a group a sent/scheduled broadcast used answers 409 `group_in_use`; the dialog then
- *    says why and offers the archive instead (the history keeps the group's name);
- *  - archive: hides it from the audience choice, members stay on the list;
+ *  - archive and delete: `components/groupUses.tsx` shows what uses the group and what will happen to each first; a group
+ *    that cannot be deleted says why and offers the archive (the history keeps the group's name);
  *  - remove a member: leaves the group only, never unsubscribes (doc 21 §8.4).
  * Membership changes go through the preview -> commit dialog in `components/groups.tsx`.
  */
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Machine } from '../lib/bidi.tsx';
-import { Button, EmptyState, ErrorState, Loading, Modal } from '../components/primitives.tsx';
+import { Button, EmptyState, ErrorState, Loading } from '../components/primitives.tsx';
 import { DataTable, type Column } from '../components/data.tsx';
 import { InfoStrip, ScreenHeader, StatusChip } from '../components/status.tsx';
+import { GroupEndDialog, type GroupEnd } from '../components/groupUses.tsx';
 import { GroupNameDialog, MembershipDialog } from '../components/groups.tsx';
 import { SmartGroupPanel } from '../components/smartGroup.tsx';
 import * as hg from '../i18n/heGrowth.ts';
 import * as he from '../i18n/he.ts';
 import {
-  api, ApiError, type GroupMemberRow, type GroupMembersPage, type GroupView, type SubscriberStatus,
+  api, type GroupMemberRow, type GroupMembersPage, type GroupView, type SubscriberStatus,
 } from '../lib/api.ts';
 import { codeOf, fallbackMessage } from '../lib/ft2.ts';
 import { formatDate, formatNumber } from '../lib/format.ts';
@@ -37,9 +37,7 @@ export function GroupDetailScreen() {
   const [reloadKey, setReloadKey] = useState(0);
 
   const [renaming, setRenaming] = useState(false);
-  const [deleting, setDeleting] = useState<'confirm' | 'in_use' | null>(null);
-  const [usedBy, setUsedBy] = useState<string | null>(null);
-  const [archiving, setArchiving] = useState(false);
+  const [ending, setEnding] = useState<GroupEnd | null>(null);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<GroupMemberRow | null>(null);
   const [busy, setBusy] = useState(false);
@@ -73,29 +71,6 @@ export function GroupDetailScreen() {
     await api(`/api/groups/${id}`, { method: 'PATCH', body: { name } });
     setRenaming(false); toast(he.groups.renamed); group.refetch();
   };
-
-  const archive = () => run(async () => {
-    try { await api(`/api/groups/${id}/archive`, { method: 'POST' }); }
-    catch (err) { setArchiving(false); setDeleting(null); throw err; }
-    setArchiving(false); setDeleting(null); toast(he.groups.archived); refresh();
-  });
-
-  const remove = () => run(async () => {
-    let cleared = 0;
-    try {
-      const out = await api<{ deleted: true; draftsCleared?: number }>(`/api/groups/${id}`, { method: 'DELETE' });
-      cleared = out?.draftsCleared ?? 0;
-    } catch (err) {
-      if (codeOf(err) === 'group_in_use') {
-        setUsedBy(err instanceof ApiError ? String(err.detail['by'] ?? '') : '');
-        setDeleting('in_use'); return;
-      }
-      setDeleting(null);
-      throw err;
-    }
-    toast(cleared > 0 ? he.interpolate(he.groups.deletedWithDrafts, { n: cleared }).join('') : he.groups.deleted);
-    navigate('/subscribers/groups');
-  });
 
   const saveProposal = () => run(async () => {
     if (!g?.contentDigest) return;
@@ -167,8 +142,8 @@ export function GroupDetailScreen() {
           </>
         ) : null}
         <OwnerOnly><Button variant="quiet" onClick={() => setRenaming(true)}>{he.groups.rename}</Button>
-        {!archived ? <Button variant="quiet" onClick={() => setArchiving(true)}>{he.groups.archive}</Button> : null}
-        <Button variant="destructive" onClick={() => setDeleting('confirm')}>{he.groups.delete}</Button></OwnerOnly>
+        {!archived ? <Button variant="quiet" onClick={() => setEnding('archive')}>{he.groups.archive}</Button> : null}
+        <Button variant="destructive" onClick={() => setEnding('delete')}>{he.groups.delete}</Button></OwnerOnly>
       </div>
 
       <h2 className="section__title">{he.groups.membersTitle}</h2>
@@ -202,47 +177,15 @@ export function GroupDetailScreen() {
         onSubmit={rename} onClose={() => setRenaming(false)}
       />
 
-      <Modal
-        open={archiving} title={he.groups.archive} onClose={() => setArchiving(false)}
-        footer={(
-          <>
-            <Button variant="secondary" onClick={() => setArchiving(false)}>{he.groups.cancel}</Button>
-            <Button variant="primary" loading={busy} onClick={() => void archive()}>{he.groups.archive}</Button>
-          </>
-        )}
-      >
-        <p>{he.interpolate(he.groups.archiveConfirm, { name: g.name }).join('')}</p>
-      </Modal>
-
-      <Modal
-        open={deleting !== null}
-        title={deleting === 'in_use' ? he.groups.inUseTitle : he.groups.deleteTitle}
-        onClose={() => setDeleting(null)}
-        footer={deleting === 'in_use' ? (
-          <>
-            <Button variant="secondary" onClick={() => setDeleting(null)}>{he.groups.cancel}</Button>
-            {archived ? null : <Button variant="primary" loading={busy} onClick={() => void archive()}>{he.groups.archive}</Button>}
-          </>
-        ) : (
-          <>
-            <Button variant="secondary" onClick={() => setDeleting(null)}>{he.groups.cancel}</Button>
-            <Button variant="destructive" loading={busy} onClick={() => void remove()}>{he.groups.deleteAction}</Button>
-          </>
-        )}
-      >
-        {deleting === 'in_use'
-          ? <InfoStrip tone="warn"><p role="alert">{(usedBy && hg.rules.inUse[usedBy]) || he.interpolate(he.groups.inUseBody, { name: g.name }).join('')}</p></InfoStrip>
-          : (
-            <>
-              <p>{he.interpolate(he.groups.deleteConfirm, { name: g.name }).join('')}</p>
-              <p>
-                {g.draftsTargeting !== undefined && g.draftsTargeting > 0
-                  ? he.interpolate(he.groups.deleteDrafts, { n: g.draftsTargeting }).join('')
-                  : he.groups.deleteDraftsGeneric}
-              </p>
-            </>
-          )}
-      </Modal>
+      <GroupEndDialog
+        end={ending} group={g} onClose={() => setEnding(null)}
+        onDone={(end, cleared) => {
+          setEnding(null);
+          if (end === 'archive') { toast(he.groups.archived); refresh(); return; }
+          toast(cleared > 0 ? he.interpolate(he.groups.deletedWithDrafts, { n: cleared }).join('') : he.groups.deleted);
+          navigate('/subscribers/groups');
+        }}
+      />
 
       <MembershipDialog
         open={adding} mode="add" groupId={g.id} groupName={g.name}

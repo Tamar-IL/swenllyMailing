@@ -53,9 +53,9 @@ const withCursor = async <T>(run: () => Promise<T>): Promise<T> => {
   }
 };
 /** Who did it is a person (the key's owner); which key it was is written beside the domain's own row. */
-const note = (ctx: V1Ctx, operation: string, subjectType: string, subjectId: string | null): Promise<void> =>
+const note = (ctx: V1Ctx, operation: string, subjectType: string, subjectId: string | null, more: { groupId?: string } = {}): Promise<void> =>
   audit(ctx.tx, { tenantId: ctx.key.tenantId, action: 'api.write', decision: 'accepted', actorType: 'user', actorUserId: ctx.key.userId,
-    subjectType, subjectId, at: ctx.now, detail: { keyId: ctx.key.keyId, operation } });
+    subjectType, subjectId, at: ctx.now, detail: { keyId: ctx.key.keyId, operation, ...more } });
 
 const person = (r: PersonFacts | PeopleRow) => ({
   id: r.id, email: r.email, name: r.name, status: r.status.toLowerCase(), created_at: r.createdAt, joined_at: r.activatedAt, unsubscribed_at: r.unsubscribedAt,
@@ -108,10 +108,11 @@ export const V1_ROUTES: readonly V1Route[] = [
       const consent = c as Record<string, unknown>;
       const extra = Object.keys(consent).find((k) => !['attest', 'basis', 'note'].includes(k));
       if (extra !== undefined) throw new V1Error('unknown_property', { property: `consent.${extra.slice(0, 60)}` });
+      const groupId = uuidOrNull(ctx.body['group_id'], 'group_id');
       const out = await addPerson(ctx.tx, ctx.deps.imports, {
         tenantId: ctx.key.tenantId, userId: ctx.key.userId, ownerEmail: ctx.key.userEmail, email: ctx.body['email'], name: ctx.body['name'],
         consent: { attest: consent['attest'], basis: consent['basis'], note: consent['note'] },
-        fields: ctx.body['fields'], groupId: uuidOrNull(ctx.body['group_id'], 'group_id'),
+        fields: ctx.body['fields'], groupId,
         reserveAdd: async () => {
           const r = await ctx.deps.db.withSystem((tx) => countRequest(tx, `apiadd:${ctx.key.tenantId}`, ADDS_PER_HOUR, 3600, ctx.now));
           if (!r.allowed) throw new V1Error('rate_limited', { retry_after: r.retryAfterSeconds });
@@ -122,7 +123,7 @@ export const V1_ROUTES: readonly V1Route[] = [
       if (out.kind === 'left') return refuse('left_the_list', { subscriber_id: out.id, status: out.status.toLowerCase() });
       if (out.kind === 'refused') return refuse(out.code);
       if (out.kind === 'exists') return ok({ result: 'already_on_list', id: out.id, status: out.status.toLowerCase() });
-      await note(ctx, 'subscriber.invite', 'subscriber', null);
+      await note(ctx, 'subscriber.invite', 'subscriber', null, groupId === null ? {} : { groupId: groupId.toLowerCase() });
       return ok({ result: 'invited', email: out.email, status: 'pending' }, 202);
     },
   },

@@ -102,7 +102,8 @@ export function useCampaigns(query: string, pollMs?: number): Campaigns {
     try {
       const want = Math.max(PAGE, shown.current);
       let page = await api<CampaignPage>(`/api/campaigns?${query}&limit=${Math.min(want, 100)}`);
-      while (page.nextCursor !== null && page.rows.length < want && mine === latest.current) {
+      // The server gives at most 100 at a time; only a longer list than that needs more than one read.
+      while (want > 100 && page.nextCursor !== null && page.rows.length < want && mine === latest.current) {
         const next = await api<CampaignPage>(`/api/campaigns?${query}&limit=100&cursor=${encodeURIComponent(page.nextCursor)}`);
         page = { ...next, rows: merge(page.rows, next.rows) };
       }

@@ -179,8 +179,9 @@ export function BroadcastsScreen() {
               <label className="check-line">
                 <input type="checkbox" checked={chosen.length === rows.length} ref={(el) => { if (el) el.indeterminate = chosen.length > 0 && chosen.length < rows.length; }}
                   onChange={(e) => tick(rows.map((r) => r.id), e.currentTarget.checked)} />
-                <span role="status">{chosen.length > 0 ? hc.bulk.selected(chosen.length) : hc.list.selectAll(rows.length)}</span>
+                <span>{hc.list.selectAll(rows.length)}</span>
               </label>
+              <strong role="status">{chosen.length > 0 ? hc.bulk.selected(chosen.length) : null}</strong>
               {chosen.length > 0 ? (
                 <span className="campaign-select__actions">
                   {tab === 'drafts' ? <Button variant="destructive" size="sm" onClick={() => setDialog({ kind: 'delete', ids: chosen.map((r) => r.id) })}>{hc.menu.delete}</Button> : null}

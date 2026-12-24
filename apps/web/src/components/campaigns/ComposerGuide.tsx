@@ -34,7 +34,10 @@ export function ComposerGuide({ draftId, storedName, steps, goTo }: {
     } catch (err) { if (saved.current === value) saved.current = before; setNote({ error: campaignError(err) }); }
   };
   const now = useRef({ draftId, name }); now.current = { draftId, name };
+  // The words were kept as a new draft (the old one was deleted): that one has no name yet.
+  const named = useRef<string | null>(null);
   useEffect(() => {
+    if (draftId !== null) { if (named.current !== null && named.current !== draftId) saved.current = ''; named.current = draftId; }
     if (draftId === null || name === saved.current) return;
     setNote({});
     const timer = setTimeout(() => void save(draftId, name), 900);

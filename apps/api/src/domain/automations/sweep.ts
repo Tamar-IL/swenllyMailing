@@ -222,8 +222,9 @@ export async function sweepTenant(tx: Tx, queue: Queue, tenantId: string, at: Da
     await applyExits(tx, tenantId, a.id, at);
     await enter(tx, tenantId, a, steps, at, batch);
     let limited = false;
+    const ownMessages = new Set(steps.filter((x) => x.kind === 'message').map((x) => x.id));
     for (const step of steps) {
-      const run: Turn = { tx, tenantId, automationId: a.id, step, at, batch };
+      const run: Turn = { tx, tenantId, automationId: a.id, step, at, batch, ownMessages };
       await passBy(run);
       if (step.kind === 'message') {
         const added = await sendMessage(run, allowance);
@@ -264,7 +265,7 @@ async function lockGroups(tx: Tx, tenantId: string, active: readonly Active[], f
   return out;
 }
 
-type Turn = { tx: Tx; tenantId: string; automationId: string; step: FlowStep; at: Date; batch: number };
+type Turn = { tx: Tx; tenantId: string; automationId: string; step: FlowStep; at: Date; batch: number; ownMessages: ReadonlySet<string> };
 /** The runs standing in front of this step whose time has come. `$1` tenant, `$2` automation, `$3` step, `$4` now. */
 const DUE = `automation_runs r JOIN subscribers s ON s.tenant_id = r.tenant_id AND s.id = r.subscriber_id
   WHERE r.tenant_id = $1 AND r.automation_id = $2 AND r.next_step_id = $3 AND r.status = 'active' AND r.next_due_at <= $4`;
@@ -289,9 +290,10 @@ async function passBy(t: Turn): Promise<void> {
   await record(t, `CASE WHEN ${had} THEN 'already' WHEN r.started_at <= $5 THEN 'added_later' ELSE 'late' END`, `${had} OR r.started_at <= $5 OR ${late}`, [t.step.since]);
 }
 
-const THIS_GO = `(br.occurrence = r.occurrence OR NOT EXISTS (SELECT 1 FROM automation_steps own WHERE own.id = br.broadcast_id AND own.automation_id = $2))`;
 async function answer(t: Turn): Promise<void> {
-  await record(t, `CASE WHEN ${checkSql(t.step, '$5', THIS_GO)} THEN 'yes' ELSE 'no' END`, 'true', [checkRef(t.step)]);
+  // Ordinary mailings are always 0. Either way the whole unique key is given: with anything looser the planner walks everyone who got the message.
+  const thisGo = t.ownMessages.has(t.step.messageId ?? '') ? 'br.occurrence = r.occurrence' : 'br.occurrence = 0';
+  await record(t, `CASE WHEN ${checkSql(t.step, '$5', thisGo)} THEN 'yes' ELSE 'no' END`, 'true', [checkRef(t.step)]);
 }
 
 /** Put the message in the ordinary send queue, for as many as the plan allows. Whoever cannot be written to yet stays, up to the lateness limit. */

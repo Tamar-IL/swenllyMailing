@@ -44,7 +44,7 @@ it('fifty thousand people: each step reaches everyone once, in bounded sweeps', 
       const times: number[] = [];
       do { times.push(await sweep(at)); assert.ok(times.length <= 25, `${name}: no end in sight`); } while (!(await done()));
       t.diagnostic(`${name}: ${times.length} sweeps, longest ${Math.max(...times)} ms, together ${times.reduce((x, y) => x + y, 0)} ms`);
-      assert.ok(Math.max(...times) < 30_000, `${name}: a sweep must fit well inside a minute`);
+      assert.ok(Math.max(...times) < 12_000, `${name}: a sweep must fit well inside a minute, and 24 s was a real regression`);
     };
     await phase('entering and the first message', new Date(joined.getTime() + 60_000), async () => (await count(`broadcast_recipients WHERE broadcast_id = $1`, first)) === PEOPLE);
     await phase('condition, path and group', new Date(joined.getTime() + 3_600_000), async () => (await count(`group_members WHERE group_id = $1`, group)) === PEOPLE);

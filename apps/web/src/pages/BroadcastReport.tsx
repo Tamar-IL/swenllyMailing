@@ -29,6 +29,7 @@ import { Button, EmptyState, ErrorState, Loading } from '../components/primitive
 import { canResend, useCopies } from '../components/automationCopies.tsx';
 import * as hg from '../i18n/heGrowth.ts';
 import * as hs from '../i18n/heSending.ts';
+import * as hc from '../i18n/heCampaigns.ts';
 import { SendingUsage } from '../components/SendingUsage.tsx';
 import { DataTable, Pair, PairGrid, type Column } from '../components/data.tsx';
 import { InfoStrip, ScreenHeader, Section } from '../components/status.tsx';
@@ -196,6 +197,7 @@ export function BroadcastReportScreen() {
         />
       ) : null}
 
+      {data.status === 'sending' && !step && data.paced.nextWindowAt && !data.heldUntil ? <p className="footnote">{hc.list.nextWindow(formatDateTime(data.paced.nextWindowAt))}</p> : null}
       {(data.status === 'sending' || data.status === 'scheduled') ? <SendingUsage /> : null}
 
       {/* 2. Four outcome tiles, each with what it MEANS for the owner (L6). */}

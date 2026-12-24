@@ -212,8 +212,9 @@ export async function readBroadcastReport(tx: Tx, id: string): Promise<Broadcast
   const r = await tx.query<StatsRow & {
     body_text: string; body_html: string | null; design: EmailDesign | null; subject_b: string | null; lint_findings: unknown[];
     has_advertising_label: boolean; has_sender_identification: boolean; has_optout_instructions: boolean;
+    next_window_at: Date | null; estimated_completion_at: Date | null;
   }>(
-    `SELECT ${SUMMARY_COLUMNS},
+    `SELECT ${SUMMARY_COLUMNS}, b.next_window_at, b.estimated_completion_at,
             b.body_text, b.body_html, b.design, b.subject_b, b.lint_findings,
             b.has_advertising_label, b.has_sender_identification, b.has_optout_instructions
        ${SUMMARY_FROM}
@@ -253,8 +254,13 @@ export async function readBroadcastReport(tx: Tx, id: string): Promise<Broadcast
       ORDER BY s.unsubscribed_at DESC LIMIT 500`,
     [id, row.started_at]);
 
+  const summary = toSummary(row);
+  const sending = row.status === 'sending';
   return {
-    ...toSummary(row),
+    ...summary,
+    // When the next batch leaves and when it should end, as the send job last wrote them.
+    paced: { ...summary.paced, nextWindowAt: sending ? row.next_window_at?.toISOString() ?? null : null,
+      estimatedCompletionAt: sending ? row.estimated_completion_at?.toISOString() ?? null : null },
     bodyText: row.body_text,
     bodyHtml: row.body_html,
     design: row.design, subjectB: row.subject_b,

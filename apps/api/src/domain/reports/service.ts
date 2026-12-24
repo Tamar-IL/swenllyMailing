@@ -108,12 +108,15 @@ export function highlightsOf(rows: readonly MailingRow[]): Highlights {
   };
 }
 
-const MOVES = [['joined', 'activated_at'], ['left', 'unsubscribed_at'], ['bounced', 'bounced_at']] as const;
-
+/**
+ * Who came and went, from `subscriber_moves` (0408): a line for each time somebody became active and each time they stopped. So
+ * joined - left - bounced is exactly the change in the number of active people. Somebody who never answered the invitation is
+ * not "left", and somebody whose complaint also bounced stopped once.
+ */
 async function movesByDay(tx: Tx, tenantId: string, d: Days): Promise<Map<string, Moved>> {
-  const r = await tx.query<{ kind: keyof Moved; day: string; n: string }>(MOVES.map(([kind, col]) =>
-    `SELECT '${kind}' AS kind, to_char(${col} AT TIME ZONE 'Asia/Jerusalem', 'YYYY-MM-DD') AS day, count(*)::text AS n FROM subscribers
-      WHERE tenant_id = $1 AND NOT is_test AND ${col} >= ${start(2)} AND ${col} < ${end(3)} GROUP BY 2`).join(' UNION ALL '), [tenantId, d.from, d.to]);
+  const r = await tx.query<{ kind: keyof Moved; day: string; n: string }>(
+    `SELECT kind, to_char(at AT TIME ZONE 'Asia/Jerusalem', 'YYYY-MM-DD') AS day, count(*)::text AS n FROM subscriber_moves
+      WHERE tenant_id = $1 AND at >= ${start(2)} AND at < ${end(3)} GROUP BY 1, 2`, [tenantId, d.from, d.to]);
   const out = new Map<string, Moved>();
   for (const x of r.rows) { const m = out.get(x.day) ?? { joined: 0, left: 0, bounced: 0 }; m[x.kind] = Number(x.n); out.set(x.day, m); }
   return out;
@@ -125,13 +128,17 @@ const total = (days: Map<string, Moved>, within: (day: string) => boolean): Move
 };
 
 export async function groupsOf(tx: Tx, tenantId: string, d: Days, mailings: readonly { groupId: string | null }[], limit: number | null): Promise<{ rows: GroupRow[]; total: number }> {
-  const within = (col: string): string => `count(*) FILTER (WHERE s.${col} >= ${start(2)} AND s.${col} < ${end(3)})::text`;
+  const moved = (kind: keyof Moved): string => `count(*) FILTER (WHERE v.kind = '${kind}')::text`;
   const r = await tx.query<{ id: string; name: string; active: string; joined: string; left: string; bounced: string; total: string }>(
-    `SELECT g.id, g.name::text AS name, coalesce(m.active, '0') AS active, coalesce(m.joined, '0') AS joined, coalesce(m."left", '0') AS "left", coalesce(m.bounced, '0') AS bounced, count(*) OVER ()::text AS total
+    `SELECT g.id, g.name::text AS name, coalesce(m.active, '0') AS active, coalesce(w.joined, '0') AS joined, coalesce(w."left", '0') AS "left", coalesce(w.bounced, '0') AS bounced, count(*) OVER ()::text AS total
        FROM groups g LEFT JOIN (
-         SELECT gm.group_id, count(*) FILTER (WHERE s.status = 'ACTIVE')::text AS active, ${within('activated_at')} AS joined, ${within('unsubscribed_at')} AS "left", ${within('bounced_at')} AS bounced
+         SELECT gm.group_id, count(*) FILTER (WHERE s.status = 'ACTIVE')::text AS active
            FROM group_members gm JOIN subscribers s ON s.tenant_id = gm.tenant_id AND s.id = gm.subscriber_id
           WHERE gm.tenant_id = $1 AND NOT s.is_test GROUP BY gm.group_id) m ON m.group_id = g.id
+       LEFT JOIN (
+         SELECT gm.group_id, ${moved('joined')} AS joined, ${moved('left')} AS "left", ${moved('bounced')} AS bounced
+           FROM subscriber_moves v JOIN group_members gm ON gm.tenant_id = v.tenant_id AND gm.subscriber_id = v.subscriber_id
+          WHERE v.tenant_id = $1 AND v.at >= ${start(2)} AND v.at < ${end(3)} GROUP BY gm.group_id) w ON w.group_id = g.id
       WHERE g.tenant_id = $1 ORDER BY coalesce(m.active, '0')::bigint DESC, g.name LIMIT $4`, [tenantId, d.from, d.to, limit]);
   return {
     total: Number(r.rows[0]?.total ?? 0),

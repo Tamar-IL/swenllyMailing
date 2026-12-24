@@ -35,11 +35,11 @@ export async function deliverWebhook(deps: DeliverDeps, tenantId: string, delive
   const plan = await db.withTenant(tenantId, async (tx) => {
     const r = await tx.query<{
       endpoint_id: string; event_type: WebhookEvent; subject_id: string | null; occurred_at: Date; is_test: boolean; status: string; attempts: number;
-      url: string; endpoint_status: string; retry_not_before: Date | null; secret: unknown; previous_secret: unknown; previous_until: Date | null;
+      url: string; endpoint_status: string; tenant_status: string; retry_not_before: Date | null; secret: unknown; previous_secret: unknown; previous_until: Date | null;
     }>(
       `SELECT d.endpoint_id, d.event_type, d.subject_id, d.occurred_at, d.is_test, d.status, d.attempts,
-              e.url, e.status AS endpoint_status, e.retry_not_before, e.secret, e.previous_secret, e.previous_until
-         FROM webhook_deliveries d JOIN webhook_endpoints e ON e.tenant_id = d.tenant_id AND e.id = d.endpoint_id
+              e.url, e.status AS endpoint_status, t.status::text AS tenant_status, e.retry_not_before, e.secret, e.previous_secret, e.previous_until
+         FROM webhook_deliveries d JOIN webhook_endpoints e ON e.tenant_id = d.tenant_id AND e.id = d.endpoint_id JOIN tenants t ON t.id = d.tenant_id
         WHERE d.tenant_id = $1 AND d.id = $2 FOR UPDATE OF d`, [tenantId, deliveryId]);
     const d = r.rows[0];
     if (!d || d.status !== 'pending') return 'gone' as const;
@@ -47,6 +47,8 @@ export async function deliverWebhook(deps: DeliverDeps, tenantId: string, delive
       await tx.query(`UPDATE webhook_deliveries SET status = 'skipped', error_code = $3, next_attempt_at = NULL WHERE tenant_id = $1 AND id = $2`, [tenantId, deliveryId, code]);
       return 'skipped' as const;
     };
+    // An account that was stopped talks to nobody, not even for a test.
+    if (d.tenant_status !== 'active') return skip('account_inactive');
     if (!d.is_test && d.endpoint_status !== 'active') return skip('endpoint_paused');
     if (!d.is_test && d.retry_not_before && d.retry_not_before > startedAt) {
       await tx.query(`UPDATE webhook_deliveries SET next_attempt_at = $3 WHERE tenant_id = $1 AND id = $2`, [tenantId, deliveryId, d.retry_not_before]);
@@ -62,11 +64,11 @@ export async function deliverWebhook(deps: DeliverDeps, tenantId: string, delive
   if (typeof plan === 'string') return plan;
 
   let result: WebhookHttpResult | { status: null; error: 'secret_unreadable'; durationMs: number };
-  let secrets: string[] | null = null;
-  try {
-    secrets = [await openWebhookSecret(deps.kms, tenantId, plan.endpoint_id, plan.secret)];
-    if (plan.previous_until && plan.previous_until > startedAt) secrets.push(await openWebhookSecret(deps.kms, tenantId, plan.endpoint_id, plan.previous_secret));
-  } catch { secrets = null; }
+  // Each on its own: after our key changes, the previous secret never opens again, and must not take the new one down with it.
+  const open = (sealed: unknown): Promise<string | null> => openWebhookSecret(deps.kms, tenantId, plan.endpoint_id, sealed).catch(() => null);
+  const current = await open(plan.secret);
+  const previous = current !== null && plan.previous_until && plan.previous_until > startedAt ? await open(plan.previous_secret) : null;
+  const secrets = current === null ? null : previous === null ? [current] : [current, previous];
   // Never sent unsigned: a receiver that checks would reject it, and one that does not would learn not to.
   if (secrets === null) result = { status: null, error: 'secret_unreadable', durationMs: 0 };
   else result = await deps.http.post({

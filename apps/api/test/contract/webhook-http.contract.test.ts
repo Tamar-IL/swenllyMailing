@@ -11,6 +11,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:https';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { createSocket, type Socket } from 'node:dgram';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createWebhookHttp, type Resolve } from '../../src/adapters/webhook-http/client.ts';
@@ -104,5 +105,42 @@ describe('webhook HTTP client', () => {
     assert.deepEqual([big.status, big.error], [200, null]);
     assert.equal((await post({ ...reachable, timeoutMs: 300, resolve: () => { /* never */ } })).error, 'timeout');
     assert.ok(performance.now() - at < 1500);
+  });
+
+  describe('asks the name servers itself', () => {
+    /** The smallest name server there is: the addresses given, nothing for the other family, or silence. */
+    const serve = async (answer: { a?: number[]; aaaa?: 'none' | 'silent' } | 'silent'): Promise<{ at: string; asked: () => number; close: () => Promise<void> }> => {
+      const s: Socket = createSocket('udp4'); let n = 0;
+      s.on('message', (q, from) => {
+        n++; if (answer === 'silent') return;
+        let end = 12; while (q[end] !== 0) end += q[end]! + 1; end += 5;
+        const v4 = q.readUInt16BE(end - 4) === 1; if (!v4 && answer.aaaa === 'silent') return;
+        const a = v4 && answer.a ? Buffer.from([0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 1, 0, 4, ...answer.a]) : Buffer.alloc(0);
+        const head = Buffer.from(q.subarray(0, 12)); head.writeUInt16BE(0x8180, 2); head.writeUInt16BE(1, 4); head.writeUInt16BE(a.length ? 1 : 0, 6); head.writeUInt32BE(0, 8);
+        s.send(Buffer.concat([head, q.subarray(12, end), a]), from.port, from.address);
+      });
+      await new Promise<void>((r) => s.bind(0, '127.0.0.1', r));
+      return { at: `127.0.0.1:${s.address().port}`, asked: () => n, close: () => new Promise((r) => s.close(() => r())) };
+    };
+    const via = async (answer: Parameters<typeof serve>[0], o: Parameters<typeof createWebhookHttp>[0] = {}) => {
+      const s = await serve(answer), began = Date.now();
+      try { const r = await post({ dnsServers: [s.at], dnsTimeoutMs: 200, timeoutMs: 5000, ...o }); return { error: r.error, status: r.status, ms: Date.now() - began, asked: s.asked() }; } finally { await s.close(); }
+    };
+    it('one that never answers costs its own time limit and nothing more', async () => {
+      const r = await via('silent');
+      assert.equal(r.error, 'dns_failed'); assert.ok(r.asked >= 1 && r.ms < 2500, JSON.stringify(r));
+    });
+    it('a private answer is refused, whichever family it comes in', async () => {
+      const n = connections;
+      assert.equal((await via({ a: [127, 0, 0, 1] })).error, 'address_not_allowed');
+      assert.equal((await via({ a: [10, 0, 0, 5] })).error, 'address_not_allowed');
+      assert.equal(connections, n);
+    });
+    it('an answer for one family is enough, and no address at all is a failure of the name', async () => {
+      answer = (_q, res) => { res.end('ok'); };
+      const isAllowed = reachable.isAllowed;
+      assert.deepEqual([(await via({ a: [127, 0, 0, 1], aaaa: 'none' }, { isAllowed })).status, (await via({ a: [127, 0, 0, 1], aaaa: 'silent' }, { isAllowed })).status], [200, 200]);
+      assert.equal((await via({ aaaa: 'none' })).error, 'dns_failed');
+    });
   });
 });

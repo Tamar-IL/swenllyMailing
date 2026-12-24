@@ -125,9 +125,19 @@ export async function setEndpointPaused(tx: Tx, w: Who, id: string, paused: bool
 export async function rotateSecret(tx: Tx, kms: KeyManagementPort, w: Who, id: string): Promise<{ endpoint: EndpointView; secret: string } | null> {
   const row = await lockEndpoint(tx, w.tenantId, id);
   if (!row) return null;
-  const secret = mintWebhookSecret(), until = new Date(w.at.getTime() + ROTATION_HOURS * 3_600_000);
-  await tx.query(`UPDATE webhook_endpoints SET previous_secret = secret, previous_until = $4, secret = $3::jsonb, updated_at = $5 WHERE tenant_id = $1 AND id = $2`,
-    [w.tenantId, id, await sealWebhookSecret(kms, w.tenantId, id, secret), until, w.at]);
+  const secret = mintWebhookSecret();
+  // One that no longer opens (our key changed) signs nothing, so it is not kept, and the owner is not told that it still works.
+  const keep = await openWebhookSecret(kms, w.tenantId, id, row.secret).then(() => true, () => false);
+  // Failures that were about the secret are over: what waits goes out now, not at the end of a wait of hours.
+  await tx.query(
+    `UPDATE webhook_endpoints SET previous_secret = CASE WHEN $6 THEN secret END, previous_until = CASE WHEN $6 THEN $4::timestamptz END, secret = $3::jsonb, updated_at = $5,
+            retry_not_before = CASE WHEN last_error_code = 'secret_unreadable' THEN NULL ELSE retry_not_before END,
+            consecutive_failures = CASE WHEN last_error_code = 'secret_unreadable' THEN 0 ELSE consecutive_failures END
+      WHERE tenant_id = $1 AND id = $2`,
+    [w.tenantId, id, await sealWebhookSecret(kms, w.tenantId, id, secret), new Date(w.at.getTime() + ROTATION_HOURS * 3_600_000), w.at, keep]);
+  if (row.last_error_code === 'secret_unreadable') await tx.query(
+    `UPDATE jobs SET run_after = $2 WHERE tenant_id = $1 AND kind = 'deliver_webhook' AND state = 'queued' AND run_after > $2
+        AND payload->>'deliveryId' IN (SELECT id::text FROM webhook_deliveries WHERE tenant_id = $1 AND endpoint_id = $3 AND status = 'pending')`, [w.tenantId, w.at, id]);
   await log(tx, w, 'webhook_endpoint.secret_rotated', id, {});
   return { endpoint: await viewOf(tx, w.tenantId, id, w.at), secret };
 }

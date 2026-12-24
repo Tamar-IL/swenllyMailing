@@ -79,6 +79,28 @@ describe('public API v1', () => {
     assert.equal((await v1(t, drafts.secret, 'POST', '/groups', { name: 'חדשה' })).body['error'], 'scope_missing');
   });
 
+  it('no value in an address reaches the database unread: a NUL in any of them, on every route, and any cursor that is not ours', async () => {
+    nextMinute();
+    const k = await makeKey(t, sa, all), some = '00000000-0000-4000-8000-000000000000';
+    for (const r of V1_ROUTES) {
+      const path = r.url.replace('/api/v1', '');
+      if (path.includes(':id')) {
+        const res = await v1(t, k.secret, r.method, path.replace(':id', `${some}%00`), {});
+        assert.deepEqual([res.status, res.body['error'], res.body['property']], [400, 'invalid_parameter', 'id'], r.url);
+      }
+      for (const q of ['search', 'cursor', 'limit', 'status', 'group_id', 'anything']) {
+        const res = await v1(t, k.secret, r.method, `${path.replace(':id', some)}?${q}=a%00b`, {});
+        assert.deepEqual([res.status, res.body['error'], res.body['property']], [400, 'invalid_parameter', q], `${r.url} ${q}`);
+      }
+      nextMinute();
+    }
+    const c = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    for (const path of ['/subscribers', '/mailings', '/groups']) for (const cur of ['zz', c(['x', 'y']), c({ v: 'x', id: 'y' }), c({ v: '2026-01-01T00:00:00Z\0', id: some }), c({ v: '2026-01-01T00:00:00Z', id: `${some}\0` }), c({ v: null, id: some }), c(null)]) {
+      const res = await v1(t, k.secret, 'GET', `${path}?cursor=${cur}`);
+      assert.deepEqual([res.status, res.body['error']], [400, 'invalid_cursor'], `${path} ${cur}`);
+    }
+  });
+
   it('dies with its owner: a key stops when that person is no longer an active owner', async () => {
     const c = await createTenant(t.db, 'gamma'), sc = await signIn(t, c), k = await makeKey(t, sc, ['read']);
     assert.equal((await v1(t, k.secret, 'GET', '/account')).status, 200);

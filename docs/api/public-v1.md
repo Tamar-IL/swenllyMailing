@@ -137,6 +137,8 @@ After the owner makes a new secret, both sign for 24 hours, so there may be two 
 - Otherwise we try again after 1 and 5 minutes, 15 minutes, and 1, 3, 6 and 12 hours: 8 attempts. While an address is failing, newer events wait with it.
 - After 8 failures in a row the address is paused and the owner is told by mail. **Events that happen while it is paused are not kept.** After switching it on again,
   read the list through the API to catch up.
+- At most 4 calls to your account's addresses are open at once, and about 600 start in a minute. After a big change, such as removing thousands of people
+  at once, the events arrive as a steady stream and the last of them later. `occurred_at` says when each thing happened.
 - The same event can arrive twice, and events can arrive out of order. `id` (also `X-Swenlly-Delivery`) is the same on every attempt: keep it and ignore copies.
 - Addresses must be public, over `https`, on port 443 or 8443. This is checked again at every connection.
 

@@ -1,5 +1,5 @@
 /** Outgoing webhooks: recorded with the change, signed, retried, paused, and kept away from everybody else's work. */
-import { after, before, describe, it } from 'node:test';
+import { after, before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { createTenant, createTestApp, type TestApp, type TestTenant } from '../helpers/app.ts';
@@ -9,6 +9,11 @@ import { deliverInbound } from '../helpers/inbound.ts';
 import { scenarios } from '../../src/adapters/fakes/scenarios.ts';
 import { manualClock, type ManualClock } from '../../src/lib/clock.ts';
 import { BACKOFF_MS, MAX_ATTEMPTS } from '../../src/domain/webhooks/deliver.ts';
+import { randomBytes } from 'node:crypto';
+import { createLocalKms } from '../../src/adapters/kms-local/keyWrap.ts';
+import { sealWebhookSecret } from '../../src/domain/webhooks/service.ts';
+import { createWorker } from '../../src/jobs/worker.ts';
+import { silentLogger } from '../../src/lib/logger.ts';
 import type { WebhookHttpError, WebhookHttpPort } from '../../src/ports/webhookHttp.ts';
 
 const URL_A = 'https://crm.alpha.co.il/hook?token=abc';
@@ -183,6 +188,40 @@ describe('outgoing webhooks', () => {
     await drop(sa, hook.id);
   });
 
+  it('after our own key changed, a new secret repairs the address at once, and the old one neither signs nor blocks', async () => {
+    reset();
+    const hook = await add(sa, URL_A, ['subscriber.joined']);
+    const lost = await sealWebhookSecret(createLocalKms(randomBytes(32).toString('base64')), a.id, hook.id, 'whsec_old');
+    await t.db.withTenant(a.id, (tx) => tx.query(`UPDATE webhook_endpoints SET secret = $2::jsonb WHERE id = $1`, [hook.id, lost]));
+    await subscribeAndConfirm(t, a, 'lost1@reader.example'); await t.app.worker.drain();
+    assert.deepEqual([calls.length, (await endpoint(sa, hook.id)).lastError], [0, 'secret_unreadable']);
+    const made = (await api<{ secret: string; endpoint: Endpoint }>(t, sa, 'POST', `/api/webhooks/${hook.id}/secret`)).body;
+    assert.equal((await endpoint(sa, hook.id)).previousSecretUntil, null, 'the owner is not told that an unreadable secret still works');
+    await t.app.worker.drain();
+    assert.equal(calls.length, 1, 'what waited goes out without waiting for the next attempt');
+    assert.equal(calls[0]!.headers['x-swenlly-signature']!.split(',').length, 2);
+    assert.ok((await endpoint(sa, hook.id)).failing === false && made.secret.startsWith('whsec_'));
+    // The key may also change during the day in which both sign: the unreadable one is left out.
+    await t.db.withTenant(a.id, (tx) => tx.query(`UPDATE webhook_endpoints SET previous_secret = $2::jsonb, previous_until = $3 WHERE id = $1`, [hook.id, lost, new Date(clock.epochMs() + 3_600_000)]));
+    await subscribeAndConfirm(t, a, 'lost2@reader.example'); await t.app.worker.drain();
+    assert.deepEqual([calls.length, calls[1]!.headers['x-swenlly-signature']!.split(',').length], [2, 2]);
+    await drop(sa, hook.id);
+  });
+
+  it('a stopped account sends nothing, not even a test', async () => {
+    reset();
+    const hook = await add(sb, 'https://crm.beta.co.il/hook', ['subscriber.joined']);
+    const id = await subscribeAndConfirm(t, b, 'halt@reader.example'); await t.app.worker.drain(); calls.length = 0;
+    await t.db.withTenant(b.id, (tx) => tx.query(`SELECT record_webhook_event($1, 'subscriber.joined', $2, $3)`, [b.id, id, clock.now()]));
+    assert.equal((await api(t, sb, 'POST', `/api/webhooks/${hook.id}/test`)).status, 200);
+    const set = (status: string) => t.db.withSystem((tx) => tx.query(`UPDATE tenants SET status = $2 WHERE id = $1`, [b.id, status]));
+    await set('suspended');
+    try { await t.app.worker.drain(); } finally { await set('active'); }
+    assert.equal(calls.length, 0);
+    assert.deepEqual((await log(sb, hook.id)).map((d) => `${d.status} ${d.error}`).sort(), ['delivered null', 'skipped account_inactive', 'skipped account_inactive']);
+    await drop(sb, hook.id);
+  });
+
   it('a finished mailing and a spam complaint are told once each, with the numbers of the report', async () => {
     reset();
     const angry = await createTestApp({ label: 'hooksc', clock, scenario: scenarios.complaint(), webhookHttp: http });
@@ -243,6 +282,77 @@ describe('outgoing webhooks', () => {
     assert.ok(Number(left) >= 1 && calls.length === n, 'the main lane never claims a webhook');
     await t.app.worker.drain();
     await drop(sa, hook.id);
+  });
+
+  describe('accounts take turns', () => {
+    let one: string, two: string;
+    const jobs = (id: string, n: number) => t.db.withSystem(async (tx) => { for (let i = 0; i < n; i++) await t.app.queue.enqueue(tx, { kind: 'deliver_webhook', tenantId: id, payload: { deliveryId: '00000000-0000-4000-8000-000000000000' } }); });
+    const wipe = () => t.db.withSystem((tx) => tx.query(`DELETE FROM jobs WHERE kind = 'deliver_webhook'`));
+    const lane = { kind: 'deliver_webhook', size: 20, perTenant: 4, perMinute: 600 } as const;
+    const claim = (free: number, over = {}) => t.app.queue.claimFairly({ ...lane, free, ...over }, 'w');
+    const per = (list: { tenantId: string | null }[]) => [one, two].map((id) => list.filter((j) => j.tenantId === id).length);
+    before(() => { one = a.id; two = b.id; });
+    beforeEach(wipe); after(wipe);
+
+    it('never more than its share for one account, over all workers', async () => {
+      await jobs(one, 30); await jobs(two, 2);
+      assert.deepEqual(per(await claim(20)), [4, 2]);
+      assert.deepEqual(per(await claim(20)), [0, 0], 'a second worker counts what the first one holds');
+      for (let round = 0; round < 12; round++) {
+        await wipe(); await jobs(one, 20);
+        const got = await Promise.all(Array.from({ length: 5 }, () => claim(20)));
+        assert.equal(got.flat().length, 4, 'and so do workers that ask at the same moment');
+        await wipe(); await jobs(one, 8); await jobs(two, 8);
+        assert.deepEqual((await Promise.all([claim(2), claim(2), claim(2)])).map((g) => g.length), [2, 2, 2], 'and none of them comes back with nothing while there is work');
+      }
+    });
+    it('with few places free, one each before a second for anybody', async () => {
+      await jobs(one, 10); await jobs(two, 10);
+      assert.deepEqual(per(await claim(2)), [1, 1]);
+      assert.deepEqual(per(await claim(3)).reduce((p, n) => p + n), 3);
+    });
+    it('a bulk change goes out as a stream: so many a minute, then the rest', async () => {
+      await jobs(one, 9);
+      const now = clock.now();
+      const done = async (list: Awaited<ReturnType<typeof claim>>) => { for (const j of list) assert.ok(await t.app.queue.complete(j)); };
+      await done(await claim(20, { perMinute: 6 }));
+      const second = await claim(20, { perMinute: 6 });
+      assert.equal(second.length, 2, 'four went, two are left of six');
+      await done(second);
+      assert.equal((await claim(20, { perMinute: 6 })).length, 0);
+      await jobs(two, 1);
+      assert.deepEqual(per(await claim(20, { perMinute: 6 })), [0, 1], 'the other account does not wait');
+      await clock.advance(61_000);
+      assert.equal((await claim(20, { perMinute: 6 })).length, 3);
+      assert.ok(clock.now() > now);
+    });
+    it('the running worker serves another account while one hangs, and fills a place as soon as it is free', async () => {
+      await jobs(one, 8);
+      const held: { id: string; go: () => void }[] = []; const served: string[] = [];
+      const worker = createWorker({ queue: t.app.queue, logger: silentLogger(), workerId: 'lane', batchSize: 5, idleMs: 10, staleAfterMs: 900_000, sideLane: lane,
+        clock: { ...clock, now: () => clock.now(), epochMs: () => clock.epochMs(), sleep: (ms: number) => new Promise((r) => setTimeout(r, ms)) },
+        handlers: { deliver_webhook: async (job) => { if (job.tenantId === one) await new Promise<void>((go) => held.push({ id: job.id, go })); else served.push(job.id); } } });
+      const until = async (what: () => boolean) => { for (let i = 0; i < 400 && !what(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(what(), String(what)); };
+      worker.start();
+      try {
+        await until(() => held.length === 4);
+        await jobs(two, 3);
+        await until(() => served.length === 3);
+        assert.equal(held.length, 4, 'the slow account still holds four and no more');
+        held[0]!.go();
+        await until(() => held.length === 5);
+      } finally { const stopping = worker.stop(); for (let i = 0; i < 20; i++) { held.forEach((h) => h.go()); await new Promise((r) => setTimeout(r, 10)); } await stopping; }
+    });
+    it('asks the indexes made for it, however many finished jobs there are', async () => {
+      const seen: string[] = [];
+      await t.db.withSystem(async (tx) => {
+        await tx.query('SET LOCAL enable_seqscan = off');
+        const { createQueue } = await import('../../src/jobs/queue.ts');
+        const spy = { withSystem: (fn: (x: unknown) => unknown) => fn({ query: async (sql: string, args: unknown[]) => { if (/RECURSIVE/.test(sql)) seen.push((await tx.query<Record<string, string>>(`EXPLAIN ${sql}`, args)).rows.map((r) => r['QUERY PLAN']).join('\n')); return tx.query(sql, args); } }) };
+        await createQueue(spy as never, clock).claimFairly({ ...lane, free: 5 }, 'w');
+      });
+      assert.match(seen[0]!, /jobs_webhook_ready/); assert.match(seen[0]!, /jobs_webhook_recent/);
+    });
   });
 
   it('old log lines are swept by the injected clock', async () => {

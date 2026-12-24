@@ -9,7 +9,7 @@
  * Nothing is followed: a 3xx is a failure, because the place it names was never checked. No proxy, no shared agent, no
  * keep-alive, no reading of the body beyond a small cap that is thrown away.
  */
-import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
+import { Resolver, type LookupAddress } from 'node:dns';
 import { Agent, request as httpsRequest } from 'node:https';
 import { isIP, type LookupFunction, type Socket } from 'node:net';
 import { isPublicAddress, WEBHOOK_PORTS } from '../../lib/webAddress.ts';
@@ -24,17 +24,42 @@ export type WebhookHttpOptions = {
   /** Bytes of an answer we let arrive before hanging up. */
   maxResponseBytes?: number;
   resolve?: Resolve;
+  dnsTimeoutMs?: number;
+  /** Tests only: the name servers to ask instead of the machine's. */
+  dnsServers?: readonly string[];
   /** Tests only: the certificate of the server on this machine. */
   ca?: string;
 };
 
-const systemResolve: Resolve = (host, done) => dnsLookup(host, { all: true, verbatim: true }, (err, list) => done(err, list ?? []));
+/**
+ * Asks the name servers itself. `dns.lookup` runs in the process's small pool of threads with no deadline of its own: a few names
+ * whose servers never answer would hold every other look-up and file read of the worker. This holds nothing and gives up. It also
+ * reads no hosts file, so a name that only this machine knows is not found.
+ */
+function ownResolver(timeoutMs: number, servers: readonly string[] | undefined): Resolve {
+  return (host, done) => {
+    const r = new Resolver({ timeout: timeoutMs, tries: 1 });
+    if (servers) r.setServers(servers);
+    const found: LookupAddress[] = [];
+    let waiting = 2, failed: Error | null = null, over = false;
+    const settle = (): void => { if (over) return; over = true; clearTimeout(timer); done(found.length > 0 ? null : failed ?? new Error('no address'), found); };
+    const got = (family: 4 | 6) => (err: Error | null, list?: string[]): void => {
+      if (over) return;
+      if (err) failed = err; else found.push(...(list ?? []).map((address) => ({ address, family })));
+      if (--waiting === 0) { found.sort((a, b) => a.family - b.family); settle(); }
+    };
+    // With several name servers each gets the time above; this is the end for all of them. What came by then is used: every
+    // address in it is checked, and only an address that was checked is dialled.
+    const timer = setTimeout(() => { settle(); r.cancel(); }, timeoutMs * 2);
+    r.resolve4(host, got(4)); r.resolve6(host, got(6));
+  };
+}
 
 class Refused extends Error { constructor(readonly reason: WebhookHttpError) { super(reason); } }
 
 export function createWebhookHttp(options: WebhookHttpOptions = {}): WebhookHttpPort {
   const { isAllowed = isPublicAddress, ports = WEBHOOK_PORTS, timeoutMs = 8000, maxResponseBytes = 4096 } = options;
-  const resolve = options.resolve ?? systemResolve;
+  const resolve = options.resolve ?? ownResolver(options.dnsTimeoutMs ?? 2000, options.dnsServers);
 
   const guardedLookup: LookupFunction = (host, opts, done) => {
     resolve(host, (err, list) => {

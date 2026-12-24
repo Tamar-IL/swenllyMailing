@@ -3,6 +3,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTenant, createTestApp, type TestApp, type TestTenant } from '../helpers/app.ts';
 import { api, signIn, type Session } from '../helpers/dashboard.ts';
+import { readFileSync } from 'node:fs';
 import { connectSuperuser } from '../helpers/db.ts';
 import { manualClock } from '../../src/lib/clock.ts';
 import { buckets, readPeriod, type Period } from '../../src/domain/reports/period.ts';
@@ -52,6 +53,9 @@ describe('best and weakest', () => {
   });
 });
 
+/** The people here are written past the triggers, so their moves come from the statement that filled the table for the people there were. */
+const BACKFILL = /-- backfill:start([\s\S]*)-- backfill:end/.exec(readFileSync(new URL('../../../../db/migrations/0408_moves_and_fair_webhooks.sql', import.meta.url), 'utf8'))![1]!;
+
 /** People and mailings straight into the tables: only the reading is under test here. */
 async function seed(t: TestApp, tenant: TestTenant, people: number, mailings: { at: string; subject: string; group?: string }[]): Promise<string[]> {
   const c = await connectSuperuser(t.database);
@@ -91,6 +95,7 @@ describe('the reports', () => {
       await on(4, `status = 'BOUNCED', bounced_at = '2026-06-15T09:00:00Z'`);
       await out(0, 4, 'bounced'); await out(0, 5, 'complained'); await out(0, 6, 'sent'); await out(0, 7, 'skipped');
       await c.query(`INSERT INTO group_members (tenant_id, group_id, subscriber_id, source, added_at) SELECT tenant_id, $2, id, 'manual', $3 FROM subscribers WHERE tenant_id = $1 AND email IN ('p1@reader.example','p3@reader.example','p8@reader.example')`, [a.id, group, NOW]);
+      await c.query(`TRUNCATE subscriber_moves`); await c.query(BACKFILL);
     } finally { await c.end(); }
   });
   after(async () => { await t?.drop(); });
@@ -110,6 +115,41 @@ describe('the reports', () => {
     assert.deepEqual([r.growth.totals, r.growth.previous], [{ joined: 1, left: 1, bounced: 1 }, { joined: 0, left: 1, bounced: 0 }]);
     assert.deepEqual(r.growth.buckets.find((x) => x.joined), { from: '2026-06-11', to: '2026-06-11', joined: 1, left: 0, bounced: 0 });
     assert.equal(r.active, 57);
+  });
+
+  it('joined - left - bounced is the change in the number of active people, whatever each of them went through', async () => {
+    // Status changes as the product writes them, with the trigger; one line a step: [person, day, new status].
+    const c = await connectSuperuser(t.database), m = await createTenant(t.db, 'mixed'), sm = await signIn(t, m);
+    const active = async () => Number((await c.query<{ n: string }>(`SELECT count(*)::text AS n FROM subscribers WHERE tenant_id = $1 AND status = 'ACTIVE' AND NOT is_test`, [m.id])).rows[0]!.n);
+    const COL: Record<string, string> = { ACTIVE: 'activated_at', UNSUBSCRIBED: 'unsubscribed_at', BOUNCED: 'bounced_at' };
+    const steps: [string, string, string][] = [
+      ['stays', '05', 'ACTIVE'], ['returns', '05', 'ACTIVE'], ['bounces', '06', 'ACTIVE'], ['leaves', '06', 'ACTIVE'],        // before the period: 4 active
+      ['returns', '12', 'UNSUBSCRIBED'], ['returns', '13', 'PENDING'], ['returns', '14', 'ACTIVE'],                           // left and came back
+      ['never', '12', 'UNSUBSCRIBED'],                                                                                       // said no to the invitation
+      ['bounces', '12', 'BOUNCED'], ['bounces', '13', 'UNSUBSCRIBED'],                                                       // stopped once, though two dates say so
+      ['leaves', '14', 'UNSUBSCRIBED'], ['leaves', '15', 'BOUNCED'],
+      ['quick', '15', 'ACTIVE'], ['quick', '15', 'UNSUBSCRIBED'], ['quick', '15', 'ACTIVE'], ['quick', '16', 'UNSUBSCRIBED'],  // twice within the period
+      ['new', '16', 'ACTIVE'], ['waits', '16', 'PENDING'],
+    ];
+    try {
+      await c.query('ALTER TABLE subscribers DISABLE TRIGGER USER'); await c.query('ALTER TABLE subscribers ENABLE TRIGGER record_subscriber_move');
+      for (const [i, p] of [...new Set(steps.map((s) => s[0]))].entries()) await c.query(`INSERT INTO subscribers (tenant_id, email, status, consent_mode, unsubscribe_token, created_at, pending_expires_at) VALUES ($1, $2::text::citext, 'PENDING', 'double_opt_in', translate(rpad(md5($2::text), 26, 'a'), '0189', 'wxyz'), $3, '2027-01-01')`, [m.id, `${p}@mixed.example`, `2026-06-01T0${i}:00:00Z`]);
+      let start = -1;
+      for (const [p, day, status] of steps) {
+        if (start < 0 && Number(day) > 10) start = await active();
+        await c.query(`UPDATE subscribers SET status = $3::subscriber_status ${COL[status] ? `, ${COL[status]} = $4::timestamptz` : `, status_changed_at = $4::timestamptz`} WHERE tenant_id = $1 AND email = $2`, [m.id, `${p}@mixed.example`, status, `2026-06-${day}T08:00:00Z`]);
+      }
+      await c.query('ALTER TABLE subscribers ENABLE TRIGGER USER');
+      const check = async () => { const g = (await report('?range=7', sm)).growth.totals; assert.equal(g.joined - g.left - g.bounced, (await active()) - start, JSON.stringify(g)); return g; };
+      assert.equal(start, 4);
+      assert.deepEqual(await check(), { joined: 4, left: 4, bounced: 1 });
+      assert.deepEqual((await report('?range=7', sm)).growth.previous, { joined: 4, left: 0, bounced: 0 });
+      // What the filled-in history says of the same people: each one's last stay, ended once.
+      await c.query(`DELETE FROM subscriber_moves WHERE tenant_id = $1`, [m.id]);
+      await c.query(BACKFILL.replace(/;\s*$/, ` AND s.tenant_id = '${m.id}';`));
+      const kinds = await c.query<{ who: string; kinds: string }>(`SELECT split_part(s.email::text, '@', 1) AS who, string_agg(v.kind, ' ' ORDER BY v.at, v.id) AS kinds FROM subscriber_moves v JOIN subscribers s ON s.id = v.subscriber_id WHERE v.tenant_id = $1 GROUP BY 1 ORDER BY 1`, [m.id]);
+      assert.deepEqual(kinds.rows.map((r) => [r.who, r.kinds]), [['bounces', 'joined bounced'], ['leaves', 'joined left'], ['new', 'joined'], ['quick', 'joined left'], ['returns', 'joined'], ['stays', 'joined']]);
+    } finally { await c.end(); }
   });
 
   it('shows each group with what happened among its people', async () => {

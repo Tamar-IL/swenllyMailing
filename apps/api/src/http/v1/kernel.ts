@@ -65,6 +65,13 @@ function readBody(request: FastifyRequest, accepts: readonly string[]): { raw: s
   return { raw, body: body as Record<string, unknown> };
 }
 
+/** Every value in the address, whatever its name: a NUL cannot be stored or compared as text, and the database would answer with an error of its own. */
+function refuseNul(request: FastifyRequest): void {
+  for (const group of [request.params, request.query]) for (const [name, value] of Object.entries((group ?? {}) as Record<string, unknown>)) {
+    if ([name, ...(Array.isArray(value) ? value : [value])].some((v) => String(v).includes('\0'))) throw new V1Error('invalid_parameter', { property: name.replaceAll('\0', '').slice(0, 60) });
+  }
+}
+
 export function registerV1Routes(app: AppServer, deps: DashboardDeps, routes: readonly V1Route[]): void {
   for (const route of routes) {
     app.route({
@@ -87,6 +94,7 @@ export function registerV1Routes(app: AppServer, deps: DashboardDeps, routes: re
           if (!key.rate.allowed) throw new V1Error('rate_limited', { retry_after: key.rate.retryAfterSeconds });
           if (!key.principal.scopes.includes(route.scope)) throw new V1Error('scope_missing', { scope: route.scope });
 
+          refuseNul(request);
           const write = route.method !== 'GET';
           const { raw, body } = write ? readBody(request, route.accepts ?? []) : { raw: '', body: {} };
           const given = request.headers['idempotency-key'];

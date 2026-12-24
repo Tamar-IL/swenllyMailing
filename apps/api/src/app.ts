@@ -310,7 +310,8 @@ export function createApp(options: CreateAppOptions): App {
       'purge_assistant_conversations',
       'purge_api_records',
     ],
-    sideKinds: ['deliver_webhook'],
+    // An account may keep four of the twenty places busy, and start ten a second on average.
+    sideLane: { kind: 'deliver_webhook', size: 20, perTenant: 4, perMinute: 600 },
     // D9: same tick-driven-scheduler shape as the purge kinds above, but per-tenant local-hour
     // scheduling needs its own decision function rather than a shared window index — see
     // `domain/digest/schedule.ts`'s header.

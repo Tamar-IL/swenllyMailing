@@ -38,6 +38,16 @@
        }
       }
      },
+     "400": {
+      "description": "invalid_parameter",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
      "401": {
       "description": "key_missing, key_invalid, key_revoked, key_expired",
       "content": {
@@ -264,7 +274,7 @@
       }
      },
      "400": {
-      "description": "invalid_json, unknown_property, idempotency_key_invalid, consent_required, consent_note_required, invalid_email, field_not_found, field_value_invalid, invalid_parameter",
+      "description": "invalid_parameter, invalid_json, unknown_property, idempotency_key_invalid, consent_required, consent_note_required, invalid_email, field_not_found, field_value_invalid",
       "content": {
        "application/json": {
         "schema": {
@@ -358,6 +368,16 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/Subscriber"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "invalid_parameter",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
         }
        }
       }
@@ -462,7 +482,7 @@
       }
      },
      "400": {
-      "description": "invalid_json, unknown_property, idempotency_key_invalid, name_invalid, field_not_found, field_value_invalid",
+      "description": "invalid_parameter, invalid_json, unknown_property, idempotency_key_invalid, name_invalid, field_not_found, field_value_invalid",
       "content": {
        "application/json": {
         "schema": {
@@ -573,7 +593,7 @@
       }
      },
      "400": {
-      "description": "invalid_json, unknown_property, idempotency_key_invalid",
+      "description": "invalid_parameter, invalid_json, unknown_property, idempotency_key_invalid",
       "content": {
        "application/json": {
         "schema": {
@@ -773,7 +793,7 @@
       }
      },
      "400": {
-      "description": "invalid_json, unknown_property, idempotency_key_invalid, name_invalid",
+      "description": "invalid_parameter, invalid_json, unknown_property, idempotency_key_invalid, name_invalid",
       "content": {
        "application/json": {
         "schema": {
@@ -884,7 +904,7 @@
       }
      },
      "400": {
-      "description": "invalid_json, unknown_property, idempotency_key_invalid, invalid_parameter, unknown_subscribers",
+      "description": "invalid_parameter, invalid_json, unknown_property, idempotency_key_invalid, unknown_subscribers",
       "content": {
        "application/json": {
         "schema": {
@@ -968,6 +988,16 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/FieldPage"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "invalid_parameter",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
         }
        }
       }
@@ -1160,7 +1190,7 @@
       }
      },
      "400": {
-      "description": "invalid_json, unknown_property, idempotency_key_invalid, subject_required, content_required, content_too_long, invalid_parameter",
+      "description": "invalid_parameter, invalid_json, unknown_property, idempotency_key_invalid, subject_required, content_required, content_too_long",
       "content": {
        "application/json": {
         "schema": {
@@ -1254,6 +1284,16 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/Mailing"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "invalid_parameter",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
         }
        }
       }

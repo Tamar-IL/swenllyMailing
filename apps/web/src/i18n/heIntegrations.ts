@@ -80,7 +80,7 @@ export const hooks = {
   reason: {
     address_not_allowed: 'הכתובת מובילה למקום שאינו פתוח ברשת', dns_failed: 'לא מצאנו את הכתובת', connection_failed: 'לא הצלחנו להתחבר', tls_failed: 'תעודת האבטחה של האתר אינה תקינה',
     timeout: 'לא ענתה בזמן', redirect: 'הכתובת מפנה למקום אחר', http_error: 'המערכת ענתה בשגיאה', secret_unreadable: 'צריך ליצור סוד חדש',
-    endpoint_paused: 'הכתובת הייתה מושהית', subject_gone: 'האדם או הדיוור כבר נמחקו',
+    endpoint_paused: 'הכתובת הייתה מושהית', account_inactive: 'החשבון אינו פעיל', subject_gone: 'האדם או הדיוור כבר נמחקו',
   } as Record<string, string>,
   httpStatus: (n: number): string => `המערכת ענתה בשגיאה ${n}`,
 } as const;

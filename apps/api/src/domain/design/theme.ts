@@ -61,6 +61,9 @@ export function readableAccent(accent: string): string {
   return c;
 }
 
+/** The ground of a dark banner: almost black, with a breath of the message's own colour. White on it is above 13:1. */
+export const darkOf = (accent: string): string => mix('#0d0f14', accent, 0.16);
+
 export function themeFor(palette: PaletteId, customAccent: string | null): Theme {
   const base = PALETTES[palette];
   const accent = readableAccent(customAccent ?? base.accent);

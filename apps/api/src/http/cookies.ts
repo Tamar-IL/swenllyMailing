@@ -40,7 +40,8 @@ export function readCookie(header: string | undefined, name: string): string | n
     if (eq < 0) continue;
     if (part.slice(0, eq).trim() !== name) continue;
     const value = part.slice(eq + 1).trim();
-    return value.length > 0 ? decodeURIComponent(value) : null;
+    if (value.length === 0) return null;
+    try { return decodeURIComponent(value); } catch { return null; }   // not one of ours: the same as no cookie
   }
   return null;
 }

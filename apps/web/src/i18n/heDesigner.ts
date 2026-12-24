@@ -1,5 +1,6 @@
 /** apps/web/src/i18n/heDesigner.ts — every word of the email designer. Plain, respectful Hebrew. */
 import type { BlockType, PaletteId } from '../lib/api.ts';
+import { BLOCK_WORDS } from './hePictures.ts';
 
 export const mode = {
   legend: 'איך לכתוב את ההודעה?',
@@ -19,7 +20,8 @@ export const mode = {
 };
 
 export const BLOCKS: Record<BlockType, { name: string; purpose: string }> = {
-  hero: { name: 'פס פתיחה', purpose: 'כותרת גדולה על רקע צבעוני' },
+  ...BLOCK_WORDS,
+  hero: { name: 'פס פתיחה', purpose: 'כותרת גדולה, ואפשר גם תמונה' },
   heading: { name: 'כותרת', purpose: 'מפרידה בין נושאים' },
   text: { name: 'טקסט', purpose: 'פסקה רגילה' },
   list: { name: 'רשימה', purpose: 'נקודות, סימוני וי או מספרים' },
@@ -37,6 +39,7 @@ export const BLOCKS: Record<BlockType, { name: string; purpose: string }> = {
 export const MENU_GROUPS: { title: string; types: BlockType[] }[] = [
   { title: 'כתיבה', types: ['text', 'heading', 'list', 'quote'] },
   { title: 'בולט ופעולה', types: ['hero', 'button', 'callout'] },
+  { title: 'תמונות', types: ['picture', 'pictureText'] },
   { title: 'עסקים ואירועים', types: ['product', 'coupon', 'event', 'file'] },
   { title: 'סידור', types: ['columns', 'divider', 'spacer'] },
 ];
@@ -184,7 +187,7 @@ export const theme = {
   font: 'גופן',
   modern: 'מודרני',
   classic: 'קלאסי',
-  masthead: 'להציג את שם העסק בראש ההודעה',
+  masthead: 'להציג את הלוגו או את שם העסק בראש ההודעה',
   preheader: 'שורת הצצה',
   preheaderHelp: 'נראית בתיבת הדואר ליד הנושא. לא חובה.',
 };

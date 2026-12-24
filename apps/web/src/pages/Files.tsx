@@ -18,18 +18,21 @@
  * The file DETAIL screen (the two-button block, the audience explanation, the ledger) is the
  * substantive half of §2.6 and lives in `FileDetail.tsx`.
  */
-import { useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { UserText } from '../lib/bidi.tsx';
 import { Button, EmptyState, ErrorState, Loading } from '../components/primitives.tsx';
 import { DataTable, type Column } from '../components/data.tsx';
 import { ScreenHeader } from '../components/status.tsx';
+import { FilesSubnav } from '../components/subnav.tsx';
+import { FileListTools, FileRowActions } from '../components/fileActions.tsx';
 import { StepNarration, type NarrationStep } from '../components/narration.tsx';
 import { DriveSourceBadge, shouldShowDriveSourceBadge } from '../components/drive.tsx';
 import { IconUpload } from '../components/icons.tsx';
 import * as he from '../i18n/he.ts';
+import { files as hf } from '../i18n/hePictures.ts';
 import { formatBytes, formatDateTime, plural } from '../lib/format.ts';
-import { uploadFile, type FilesListResponse, type FileSummary, type UploadResult } from '../lib/api.ts';
+import { api, uploadFile, type FilesListResponse, type FileSummary, type UploadResult } from '../lib/api.ts';
 import { useQuery } from '../lib/hooks.tsx';
 
 type UploadState =
@@ -39,7 +42,23 @@ type UploadState =
   | { phase: 'error' };
 
 export function FilesScreen() {
-  const list = useQuery<FilesListResponse>('/api/files');
+  const [typed, setTyped] = useState('');
+  const [q, setQ] = useState('');
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setQ(typed.trim()), 250); return () => clearTimeout(t); }, [typed]);
+  const query = new URLSearchParams({ ...(q ? { q } : {}), ...(hidden ? { hidden: '1' } : {}) }).toString();
+  const list = useQuery<FilesListResponse>(`/api/files${query ? `?${query}` : ''}`);
+  const [extra, setExtra] = useState<FileSummary[]>([]);
+  const [moreBusy, setMoreBusy] = useState(false);
+  const [moreFailed, setMoreFailed] = useState(false);
+  useEffect(() => { setExtra([]); }, [list.data]);
+  const rows = [...new Map([...(list.data?.files ?? []), ...extra].map((f) => [f.id, f])).values()];
+  const total = list.data?.total ?? rows.length;
+  const loadMore = async () => {
+    setMoreBusy(true); setMoreFailed(false);
+    try { const next = await api<FilesListResponse>(`/api/files?${query ? `${query}&` : ''}offset=${rows.length}`); setExtra((x) => [...x, ...next.files]); }
+    catch { setMoreFailed(true); } finally { setMoreBusy(false); }
+  };
   const [upload, setUpload] = useState<UploadState>({ phase: 'idle' });
   const [dragOver, setDragOver] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -120,6 +139,8 @@ export function FilesScreen() {
         actions={<Link to="/file-log" className="btn btn--secondary btn--sm">{he.files.globalLogTitle}</Link>}
       />
 
+      <FilesSubnav />
+
       {upload.phase === 'idle' ? (
         <div
           className={`dropzone${dragOver ? ' is-active' : ''}`}
@@ -182,18 +203,29 @@ export function FilesScreen() {
         <ErrorState title={he.errors.loadFailed} onRetry={list.refetch} retryLabel={he.errors.retry} />
       ) : null}
 
-      {list.data && list.data.files.length === 0 ? (
-        <EmptyState title={he.empty.files.title} body={he.empty.files.body} />
+      {list.data && (total > 0 || q !== '' || hidden) ? <FileListTools typed={typed} onTyped={setTyped} hidden={hidden} onHidden={setHidden} /> : null}
+
+      {list.data && rows.length === 0 ? (
+        q !== '' ? <EmptyState title={hf.noMatch} /> : hidden ? <EmptyState title={hf.hiddenEmpty} />
+          : (
+            <EmptyState
+              title={he.empty.files.title} body={he.empty.files.body}
+              action={<Button variant="quiet" size="sm" onClick={() => setHidden(true)}>{hf.hidden}</Button>}
+            />
+          )
       ) : null}
 
-      {list.data && list.data.files.length > 0 ? (
+      {rows.length > 0 ? (
         <DataTable
           caption={he.files.title}
           columns={columns}
-          rows={list.data.files}
+          rows={rows}
           rowKey={(row) => row.id}
+          actions={(row) => <FileRowActions file={row} onChanged={list.refetch} />}
         />
       ) : null}
+      {rows.length < total ? <Button variant="secondary" loading={moreBusy} onClick={() => void loadMore()}>{hf.more}</Button> : null}
+      {moreFailed ? <p role="alert" className="field__error">{he.errors.loadFailed}</p> : null}
     </>
   );
 }

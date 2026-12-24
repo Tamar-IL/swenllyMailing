@@ -5,6 +5,7 @@ import { InfoStrip } from '../status.tsx';
 import { DesignFrame, estimateHeight } from './DesignFrame.tsx';
 import { Toggle } from './PreviewPane.tsx';
 import * as he from '../../i18n/heDesigner.ts';
+import * as hp from '../../i18n/hePictures.ts';
 import { shell } from '../../i18n/he.ts';
 import { UserText } from '../../lib/bidi.tsx';
 import type { GalleryItem, TemplateList, TemplateView } from '../../lib/api.ts';
@@ -35,6 +36,8 @@ function Contents({ onPick, onTemplate }: Pick<GalleryProps, 'onPick' | 'onTempl
   const gallery = useQuery<{ items: GalleryItem[] }>('/api/design-gallery');
   const mine = useQuery<TemplateList>(onTemplate ? '/api/templates' : null);
   const [category, setCategory] = useState<string>('all');
+  const [inBrand, setInBrand] = useState(true);
+  const branded = inBrand && (gallery.data?.items ?? []).some((i) => i.branded);
   const items = (gallery.data?.items ?? []).filter((i) => category === 'all' || i.category === category);
   const own = (mine.data?.templates ?? []).filter((t) => !t.assistantDraft);
   return (
@@ -43,11 +46,14 @@ function Contents({ onPick, onTemplate }: Pick<GalleryProps, 'onPick' | 'onTempl
         label={he.gallery.filter} value={category} onChange={setCategory}
         options={[['all', he.gallery.all], ...Object.entries(he.gallery.categories)]}
       />
+      {gallery.data?.items.some((i) => i.branded) ? (
+        <Toggle label={hp.brand.galleryLook} value={inBrand ? 'mine' : 'design'} onChange={(v) => setInBrand(v === 'mine')} options={[['mine', hp.brand.galleryMine], ['design', hp.brand.galleryOriginal]]} />
+      ) : null}
       {gallery.loading && !gallery.data ? <Loading label={shell.loading} /> : null}
       {gallery.error ? <InfoStrip tone="warn"><p role="alert">{he.gallery.loadFailed}</p></InfoStrip> : null}
       <ul className="gallery-grid">
         {items.map((i) => (
-          <Card key={i.key} name={i.name} height={estimateHeight(i.design, 600)} src={`/api/design-gallery/preview?key=${encodeURIComponent(i.key)}`} onUse={() => onPick(i)} />
+          <Card key={i.key} name={i.name} height={estimateHeight(i.design, 600)} src={`/api/design-gallery/preview?key=${encodeURIComponent(i.key)}${branded ? '&brand=1' : ''}`} onUse={() => onPick(branded && i.branded ? { ...i, design: i.branded } : i)} />
         ))}
       </ul>
       {onTemplate && own.length > 0 ? (

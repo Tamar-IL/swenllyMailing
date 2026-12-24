@@ -338,7 +338,7 @@ export async function processInbound(deps: PipelineDeps, inboundMessageId: strin
 
   // ---- ④ INTENT CLASSIFY ----------------------------------------------------------------
   const body = message.strippedText ?? message.textBody ?? '';
-  const intent = classify(resolution.slot, body);
+  const intent = classify(resolution.slot, body, message.subject);
 
   // ---- ⑤ DISPATCH -----------------------------------------------------------------------
   const detail = await dispatch(deps, { tenant, intent, message, body, at });

@@ -62,6 +62,9 @@ export const IconFile = (p: IconProps) => (
   <Svg {...p}><path d="M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7l-4-4Z" />
     <path d="M14 3v4h4" /></Svg>
 );
+export const IconPicture = (p: IconProps) => (
+  <Svg {...p}><rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="8.5" cy="10" r="1.6" /><path d="m4 17 5-4 3 2.5 4-4.5 4.5 5" /></Svg>
+);
 export const IconInbox = (p: IconProps) => (
   <Svg {...p}><path d="M3 13h4l1.5 3h7L17 13h4" />
     <path d="M5.5 5h13l2.5 8v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5l2.5-8Z" /></Svg>

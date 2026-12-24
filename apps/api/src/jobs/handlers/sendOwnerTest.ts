@@ -28,6 +28,7 @@ import { broadcastSettings } from '../../domain/tenant/settings.ts';
 import { applyAdvertisingLabel, findBroadcast, type ComposeConfig } from '../../domain/broadcast/compose.ts';
 import { buildBroadcastMessage } from '../../domain/broadcast/send.ts';
 import { resolveBroadcastPlaceholders } from '../../domain/broadcast/placeholders.ts';
+import { loadMessagePictures } from '../../domain/pictures/service.ts';
 import type { EmailDesign } from '../../domain/design/model.ts';
 import { laneSettingsFor } from '../../domain/files/deliver.ts';
 import type { LaneRegistry } from '../../domain/delivery/lanes.ts';
@@ -102,12 +103,14 @@ function sendOnce(deps: SendOwnerTestDeps): JobHandler {
       bodyText = resolved.bodyText; bodyHtml = resolved.bodyHtml; files = resolved;
     }
 
+    const pictures = await deps.db.withTenant(tenantId, (tx) => loadMessagePictures(tx, deps.blobStore, tenantId, plan.content!.design));
     const message = buildBroadcastMessage({
       tenant, config: deps.compose,
       broadcast: { id: testSendId, subject: `${TEST_SUBJECT_PREFIX}${plan.content.subject}`, bodyText, design: plan.content.design,
         bodyHtml: bodyHtml === null ? null : `<p dir="rtl">${TEST_NOTICE_HE}<br>${TEST_UNSUB_NOTE_HE}</p>\n${bodyHtml}` },
       notice: `${TEST_NOTICE_HE}\n${TEST_UNSUB_NOTE_HE}`,
       ...(files ? { files: files.files, attachmentByFile: files.attachmentByFile } : {}),
+      pictures,
       // The owner sees every block: a test has no group membership to pick by.
       recipient: { id: testSendId, groupIds: null, subscriberId: '', email: plan.to, unsubscribeToken: TEST_UNSUBSCRIBE_TOKEN,
         consentAt: null, consentRecordId: null, sendAttempts: 0, ...(plan.fields ? { fields: plan.fields } : {}) },

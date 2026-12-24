@@ -29,6 +29,7 @@ import { GroupDetailScreen } from '../pages/GroupDetail.tsx';
 import { TemplatesScreen } from '../pages/Templates.tsx';
 import { TemplateEditorScreen } from '../pages/TemplateEditor.tsx';
 import { FilesScreen } from '../pages/Files.tsx';
+import { PicturesScreen } from '../pages/Pictures.tsx';
 import { FileDetailScreen } from '../pages/FileDetail.tsx';
 import { FileLogScreen } from '../pages/FileLog.tsx';
 import { InboundScreen } from '../pages/Inbound.tsx';
@@ -70,6 +71,7 @@ export const SHELL_ROUTES: Entry[] = [
   { path: 'reports', element: <ReportsScreen /> },
   { path: 'signup-kit', element: <SignupKitScreen /> },
   { path: 'setup/test-email', element: <TestEmailScreen /> },
+  { path: 'pictures', element: <PicturesScreen /> },
   { path: 'files', element: <FilesScreen /> },
   { path: 'files/:id', element: <FileDetailScreen /> },
   { path: 'file-log', element: <FileLogScreen /> },

@@ -207,6 +207,8 @@ model; execution roles run on a balanced fast model. This is set per-agent in ea
 >   feature name on a list, and not what reviews say.
 > - "It exists" is not enough. A screen is done when a person who runs MailerLite today would not miss anything they use there,
 >   and finds something better for our audience. If we are behind on a screen, say so and put it on the build list.
+> - **Two languages: Hebrew and English** (founder, 2026-12-24; replaces "no English strings in the UI"). Every new user-facing word lives
+>   in a strings file, never inline; layout uses logical CSS so it works in both directions. Hebrew stays the default.
 > - The consent, privacy and filter-safety rules are part of the bar. Never trade them for parity.
 
 This repository builds **System 1 only: the filter-proof email-marketing platform** for the

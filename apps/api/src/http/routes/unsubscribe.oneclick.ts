@@ -57,7 +57,7 @@ export function registerOneClickUnsubscribe(app: AppServer, deps: OneClickUnsubs
 
     // A malformed token is answered exactly like an unknown one. The response must not tell a
     // caller whether a token is live — that is the same rule the confirm path obeys.
-    if (!token || !isToken(token)) {
+    if (!token || !isToken(token) || !/^[a-z0-9-]{1,63}$/i.test(slug ?? '')) {
       log.warn('oneclick.malformed_token');
       return reply.code(404).send({ error: 'not found' });
     }

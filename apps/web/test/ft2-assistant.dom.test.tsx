@@ -6,6 +6,7 @@
  */
 import { rtl, React, router, hooks, installFetch, calls, wait } from './helpers/dom.tsx';
 import { fakeAssistant, ok, err, turn, setupBody, type Fake } from './helpers/assistantApi.ts';
+import { campaignFixture, campaignPageFixture } from './helpers/contract.ts';
 import { describe, it, afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -1139,13 +1140,9 @@ describe('review 89 m9: the mobile sheet leaves the toast region live', () => {
 });
 
 describe('QA 88 D-4: an assistant-made broadcast draft is labelled', () => {
-  const row = (over: Record<string, unknown>) => ({
-    id: 'b1', subject: 'דיוור א', status: 'draft', createdAt: '2026-12-01T00:00:00Z', startedAt: null, completedAt: null, scheduledAt: null, recipientCount: 0,
-    lintStatus: 'unchecked', outcomes: { materialized: 0, queued: 0, sent: 0, delivered: 0, bounced: 0, complained: 0, skipped: 0, noLongerActive: 0 },
-    paced: { sent: 0, total: 0, nextWindowAt: null, estimatedCompletionAt: null }, resumable: false, alreadyReceived: 0, remaining: 0, ...over,
-  });
+  const row = (over: Record<string, unknown>) => campaignFixture({ subject: 'דיוור א', ...over });
   it('the list shows the chip for aiAssisted:true and none for false or an absent field', async () => {
-    const { ui } = mount({ path: '/broadcasts', extra: { '/api/broadcasts': () => ok({ rows: [row({ id: 'b1', aiAssisted: true }), row({ id: 'b2', subject: 'דיוור ב', aiAssisted: false }), row({ id: 'b3', subject: 'דיוור ג' })], nextCursor: null }) } });
+    const { ui } = mount({ path: '/broadcasts?tab=drafts', extra: { '/api/campaigns': ({ path }: { path: string }) => ok(campaignPageFixture([row({ id: 'b1', aiAssisted: true }), row({ id: 'b2', subject: 'דיוור ב', aiAssisted: false }), row({ id: 'b3', subject: 'דיוור ג' })], path)) } });
     await waitFor(() => assert.ok(ui.getAllByText('דיוור ב').length > 0));
     const he_ = await import('../src/i18n/he.ts');
     assert.equal(ui.getAllByText(he_.broadcasts.assistantChip).length, ui.getAllByText('דיוור א').length, 'one chip per rendering of the row of b1, none for b2 or b3');
@@ -1168,7 +1165,7 @@ describe('QA 88 D-4: the composer labels an assistant-made draft it opens', () =
         [`/api/broadcasts/${B}`]: () => ok({ id: B, subject: 'נושא', status: 'draft' }),
         '/api/files': () => ok({ files: [] }), '/api/groups': () => ok({ groups: [] }),
       } });
-      await waitFor(() => assert.equal((ui.container.querySelector('input[type="text"], input:not([type])') as HTMLInputElement | null)?.value, 'נושא'));
+      await waitFor(() => assert.equal((ui.container.querySelector('.composer__subject input') as HTMLInputElement | null)?.value, 'נושא'));
       assert.equal(ui.queryAllByText(he_.broadcasts.assistantChip).length > 0, shown);
     });
   }
@@ -1177,19 +1174,17 @@ describe('QA 88 D-4: the composer labels an assistant-made draft it opens', () =
 describe('QA 93 m-4: the "assistant draft" chip is for a draft, not for a mailing already sent', () => {
   const report = (over: Record<string, unknown>) => ({ ...JSON.parse(readFileSync(new URL('./fixtures/recorded/broadcast-report-paused.json', import.meta.url), 'utf8')), aiAssisted: true, ...over });
   const R = '5e40d401-92f2-48d0-b2fe-200cb25db77c';
-  const listRow = (over: Record<string, unknown>) => ({
-    id: 'b1', subject: 'דיוור א', status: 'draft', createdAt: '2026-12-01T00:00:00Z', startedAt: null, completedAt: null, scheduledAt: null, recipientCount: 0,
-    lintStatus: 'unchecked', outcomes: { materialized: 0, queued: 0, sent: 0, delivered: 0, bounced: 0, complained: 0, skipped: 0, noLongerActive: 0 },
-    paced: { sent: 0, total: 0, nextWindowAt: null, estimatedCompletionAt: null }, resumable: false, alreadyReceived: 0, remaining: 0, aiAssisted: true, ...over,
-  });
+  const listRow = (over: Record<string, unknown>) => campaignFixture({ aiAssisted: true, ...over });
   it('the list: chip on the draft row only; the sent, cancelled and failed rows of the same assistant origin carry none', async () => {
     const he_ = await import('../src/i18n/he.ts');
     const rows = [listRow({ id: 'b1', subject: 'דיוור טיוטה' }), listRow({ id: 'b2', subject: 'דיוור נשלח', status: 'sent' }), listRow({ id: 'b3', subject: 'דיוור בוטל', status: 'cancelled' }), listRow({ id: 'b4', subject: 'דיוור נכשל', status: 'failed' })];
-    const { ui } = mount({ path: '/broadcasts', extra: { '/api/broadcasts': () => ok({ rows, nextCursor: null }) } });
-    await waitFor(() => assert.ok(ui.getAllByText('דיוור נשלח').length > 0));
-    for (const name of ['דיוור טיוטה']) assert.ok(ui.getAllByText(name)[0]!.closest('td, li, div')!.textContent!.includes(he_.broadcasts.assistantChip));
-    for (const name of ['דיוור נשלח', 'דיוור בוטל', 'דיוור נכשל']) assert.ok(!ui.getAllByText(name)[0]!.closest('td, li, div')!.textContent!.includes(he_.broadcasts.assistantChip), name);
-    assert.equal(ui.getAllByText(he_.broadcasts.assistantChip).length, ui.getAllByText('דיוור טיוטה').length, 'only the draft row wears it');
+    const { ui } = mount({ path: '/broadcasts?tab=drafts', extra: { '/api/campaigns': ({ path }: { path: string }) => ok(campaignPageFixture(rows, path)) } });
+    await waitFor(() => assert.equal(ui.getAllByText('דיוור טיוטה').length, 1));
+    assert.equal(ui.getAllByText(he_.broadcasts.assistantChip).length, 1);
+    fireEvent.click(ui.getByRole('tab', { name: /נשלחו/ }));
+    await waitFor(() => assert.equal(ui.getAllByText('דיוור נכשל').length, 1));
+    for (const name of ['דיוור נשלח', 'דיוור בוטל']) assert.equal(ui.getAllByText(name).length, 1);
+    assert.equal(ui.queryAllByText(he_.broadcasts.assistantChip).length, 0);
   });
   for (const [status, shown] of [['sent', false], ['draft', true]] as const) {
     it(`the report of a ${status} mailing: chip ${shown ? 'shown' : 'not shown'}`, async () => {

@@ -7,9 +7,9 @@ anything the filtered-mail product rests on. Comparison and backlog: `docs/produ
 
 A message is either plain text (as before) or a **design**: typed blocks, never HTML (`domain/design/model.ts`).
 `bodyText` of a designed message is derived by the server; the HTML is rendered per recipient at send time by
-`domain/design/render.ts` from the same blocks, so text and HTML cannot disagree. No images: rule L-01 stands.
+`domain/design/render.ts` from the same blocks, so text and HTML cannot disagree. Pictures: section 9.
 
-- Blocks: hero, heading, text, list, button, callout, product, coupon, event, columns (2-3), quote, divider, spacer, file.
+- Blocks: hero, heading, text, list, button, callout, product, coupon, event, columns (2-3), quote, divider, spacer, file, picture, pictureText.
 - Theme: 8 palettes, optional `accent` (`#rrggbb`, darkened until readable), font `modern|classic`, `masthead`, `preheader`.
 - Limits: 60 blocks, 30 list items, text 5000, short fields 200, button label 60.
 - Inline marks in long text fields: `**bold**`, `__underline__`, `^^italic^^`, `==accent==`. URLs are linked automatically and stay visible.
@@ -104,3 +104,36 @@ both as typed and as a reader with no name gets them. L-04 accepts a button only
 
 Stop the worker, migrate (0351 to 0355), then start the new web and worker. An old worker running against new rows would mail `{שם}` as typed
 and show every reader the blocks meant for one group. 0351 checks the whole `broadcast_recipients` table once, under a lock.
+
+## 9. Pictures and brand
+
+**They travel inside the message.** Our readers' filters stop addresses, and a remote picture can follow the reader. So a picture is a part of the
+message (`multipart/related`, `cid:`), each one once, however many blocks show it. `OutboundMessage.inlinePictures` carries them. SES and the
+fake support it. Brevo documents no inline part, so its adapter refuses, the lint blocks before that (`picturesSupported`), and the screens say so.
+
+- Blocks: `picture {picture, size, caption, url}`, `pictureText {picture, side, title, text, url}`; `hero` and `product` take an optional `picture`;
+  `hero.look: 'dark'`; `design.logo` stands in the masthead, with the business name as its words.
+- `picture` = `{pictureId, sha256, width, height, bytes, kind, alt}`. The browser sends the id and the words; the server writes the rest.
+- Words are required (`alt`, 200 characters) and are in the text part. Text is never drawn onto a picture: it is live text on a solid colour beneath it.
+- Limits: 250 KB a picture, 600 KB a message, JPEG and PNG. The browser shrinks and re-encodes; the server checks the bytes and removes metadata again.
+- **Frozen.** Bytes behind an id never change and the digest covers `sha256`; the send refuses bytes that do not match. A picture in use that is
+  deleted leaves the library only. An unused one is deleted with its bytes.
+- `GET .../preview?pictures=off` is the message as a reader sees it when every picture is removed: the "כשהתמונות חסומות" button in the preview.
+- L-01 warns for our own pictures and blocks everything else. A message with only the logo warns too.
+
+| Route | Notes |
+|---|---|
+| `GET /api/pictures?q=&offset=` | `{pictures, total, hasMore, limits}` |
+| `POST /api/pictures` | multipart `file`, `name`, `altText` |
+| `GET/PATCH/DELETE /api/pictures/:id` | `{picture, uses, usesTotal}`; `{name?, altText?}`; `{removed, kept}` |
+| `GET /api/pictures/:id/image` | the bytes, owner session only |
+| `GET/PATCH /api/brand` | `{brand, saved}`; body `{palette, accent, font, masthead, logoPictureId}` |
+| `GET /api/files?q=&offset=&limit=&hidden=1`, `PATCH /api/files/:id` | `{name?, hidden?}`; hidden = off the list, sent links go on working |
+
+**Brand** is copied into a message when it is made. A later change of the brand never reaches a message that exists; the editor offers it.
+
+**The assistant** sees a picture as an opaque id and its words (`list_pictures`, tokenised, untrusted), never the bytes. It may place a library picture.
+It may not drop or invent one, and the logo and the look survive its edits.
+
+**English.** New blocks take side and alignment from one value (`Direction` in `render.ts`), and the words the renderer adds are in `design/words.ts`.
+Older blocks still have `text-align:right` and `dir="rtl"` written in them.

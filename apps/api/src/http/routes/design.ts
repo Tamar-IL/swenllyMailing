@@ -12,7 +12,9 @@ import type { Tx } from '../../db/pool.ts';
 import { findBroadcast, footerFor } from '../../domain/broadcast/compose.ts';
 import { designFromText } from '../../domain/design/fromText.ts';
 import { GALLERY, galleryItem } from '../../domain/design/gallery.ts';
-import { fileBlocksOf, parseDesign, type EmailDesign } from '../../domain/design/model.ts';
+import { fileBlocksOf, parseDesign, picturesOf, type EmailDesign } from '../../domain/design/model.ts';
+import { readBrand, withBrand } from '../../domain/brand/service.ts';
+import { findPictures } from '../../domain/pictures/service.ts';
 import { renderDesignHtml } from '../../domain/design/render.ts';
 import { surroundingsOf } from '../../domain/design/service.ts';
 import { PALETTE_IDS, type PaletteId } from '../../domain/design/theme.ts';
@@ -23,7 +25,7 @@ import { idParam, isUuid, requireOwner } from './ft2Shared.ts';
 
 const one = (v: string | string[] | undefined): string | null => (Array.isArray(v) ? v[0] : v) ?? null;
 
-export const PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox";
+export const PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox";
 const SAMPLE_NAME = 'ישראל ישראלי';
 
 function sendPreview(ctx: Ctx, html: string): string {
@@ -33,12 +35,24 @@ function sendPreview(ctx: Ctx, html: string): string {
   return html;
 }
 
-/** `?name=` (empty = a reader with no name) and `?group=<id>|none` choose the reader; without them, a named one who sees every block. */
-async function render(ctx: Ctx, tx: Tx, design: EmailDesign, subject: string): Promise<string> {
+/** The pictures of a design as `data:` addresses: a sandboxed frame has no session to fetch them with. A missing one is shown as its words. */
+async function pictureData(ctx: Ctx, tx: Tx, design: EmailDesign): Promise<Map<string, string>> {
+  const rows = await findPictures(tx, ctx.principal.tenantId, picturesOf(design).map((p) => p.pictureId));
+  const out = new Map<string, string>();
+  for (const row of rows.values()) {
+    const bytes = await ctx.deps.ports.blobStore.get({ key: row.blobKey }).catch(() => null);
+    if (bytes) out.set(row.id, `data:${row.contentType};base64,${bytes.toString('base64')}`);
+  }
+  return out;
+}
+
+/** `?pictures=off` shows the message as a reader whose filter removes every picture sees it. `?name=` (empty = a reader with no name) and `?group=<id>|none` choose the reader; without them, a named one who sees every block. */
+async function render(ctx: Ctx, tx: Tx, design: EmailDesign, subject: string, spots?: ReadonlySet<string>): Promise<string> {
   const tenant = await findTenantById(tx, ctx.principal.tenantId);
   if (!tenant) throw notFound('tenant');
   const group = one(ctx.query['group']);
   if (group !== null && group !== 'none' && !isUuid(group)) throw badRequest('group must be an id or none');
+  const pictures = one(ctx.query['pictures']) === 'off' ? new Map<string, string>() : await pictureData(ctx, tx, design);
   const around = surroundingsOf(tenant, ctx.deps.compose.platformMailDomain);
   const name = one(ctx.query['name']) ?? SAMPLE_NAME;
   return renderDesignHtml({
@@ -46,6 +60,7 @@ async function render(ctx: Ctx, tx: Tx, design: EmailDesign, subject: string): P
     ctx: {
       ...around, person: { name, fields: await sampleLookup(tx, ctx.principal.tenantId, name !== '') },
       groupIds: group === null ? null : new Set(group === 'none' ? [] : [group]),
+      pictureSrc: (p) => pictures.get(p.pictureId) ?? null, ...(spots ? { spots } : {}),
       files: new Map(fileBlocksOf(design).map((b) => [b.fileId, 'כאן יופיע קישור הצפייה בקובץ, אישי לכל נמען'])),
     },
     footerText: footerFor(tenant, ctx.deps.compose, { unsubscribeToken: 'a'.repeat(26), consentAt: null }),
@@ -55,14 +70,21 @@ async function render(ctx: Ctx, tx: Tx, design: EmailDesign, subject: string): P
 export const DESIGN_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'GET', url: '/api/design-gallery', auth: 'session', capability: 'read',
-    handler: async () => ({ items: GALLERY }),
+    // `branded`: the same design in the owner's own look, which is how it starts when they chose one.
+    handler: async (ctx) => {
+      const { brand, saved } = await ctx.tenant((tx) => readBrand(tx, ctx.principal.tenantId));
+      return { items: GALLERY.map((g) => ({ ...g, branded: saved ? withBrand(g.design, brand) : null })) };
+    },
   },
   {
     method: 'GET', url: '/api/design-gallery/preview', auth: 'session', capability: 'read',
     handler: async (ctx) => {
       const item = galleryItem(one(ctx.query['key']) ?? '');
       if (!item) throw notFound('design');
-      return sendPreview(ctx, await ctx.tenant((tx) => render(ctx, tx, item.design, item.subject)));
+      return sendPreview(ctx, await ctx.tenant(async (tx) => {
+        const { brand, saved } = await readBrand(tx, ctx.principal.tenantId);
+        return render(ctx, tx, saved && one(ctx.query['brand']) === '1' ? withBrand(item.design, brand) : item.design, item.subject, new Set(item.spots));
+      }));
     },
   },
   {
@@ -94,7 +116,9 @@ export const DESIGN_ROUTES: readonly DashboardRoute[] = [
       if (palette !== undefined && !(PALETTE_IDS as readonly unknown[]).includes(palette)) throw badRequest('unknown palette');
       const parsed = parseDesign(designFromText({ subject, bodyText, ...(palette === undefined ? {} : { palette: palette as PaletteId }) }));
       if (!parsed.ok) throw badRequest('the text cannot be designed automatically', { path: parsed.error.path, problem: parsed.error.code });
-      return { design: parsed.design };
+      // The owner's own look, unless they named colours for this one.
+      const { brand, saved } = await ctx.tenant((tx) => readBrand(tx, ctx.principal.tenantId));
+      return { design: saved && palette === undefined ? withBrand(parsed.design, brand) : parsed.design };
     },
   },
 ];

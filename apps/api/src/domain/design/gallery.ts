@@ -7,15 +7,39 @@
 import { parseDesign, type EmailDesign } from './model.ts';
 
 export type GalleryCategory = 'sale' | 'news' | 'event' | 'community' | 'service';
-export type GalleryItem = { key: string; name: string; category: GalleryCategory; subject: string; design: EmailDesign };
+export type GalleryItem = { key: string; name: string; category: GalleryCategory; subject: string; design: EmailDesign;
+  /** Blocks with an empty place for the owner's picture: drawn as a place in the gallery, simply absent in a message. */
+  spots: readonly string[] };
 
 const make = (key: string, name: string, category: GalleryCategory, subject: string, input: Record<string, unknown>): GalleryItem => {
   const r = parseDesign({ version: 1, masthead: true, font: 'modern', ...input });
   if (!r.ok) throw new Error(`gallery ${key}: ${r.error.path} ${r.error.code}`);
-  return { key, name, category, subject, design: r.design };
+  const spots = r.design.blocks.filter((_b, i) => (input['blocks'] as { spot?: boolean }[])[i]?.spot === true).map((b) => b.id);
+  return { key, name, category, subject, design: r.design, spots };
 };
 
 export const GALLERY: readonly GalleryItem[] = [
+  make('show', 'ערב מיוחד', 'event', 'הזמנה לערב מיוחד', { palette: 'gold', font: 'classic', preheader: 'כל הפרטים בפנים', blocks: [
+    { type: 'hero', look: 'dark', spot: true, kicker: 'ערב אחד בלבד', title: 'שם האירוע', subtitle: 'משפט אחד שאומר מה מחכה לכם' },
+    { type: 'text', text: 'שלום {שם|לכם},\nאנחנו שמחים להזמין אתכם לערב שהכנו זמן רב. הנה כל מה שצריך לדעת:' },
+    { type: 'event', title: 'מתי ואיפה', date: 'יום ותאריך', time: '20:00', place: 'כתובת מלאה', note: 'הדלתות נפתחות חצי שעה לפני' },
+    { type: 'pictureText', spot: true, side: 'start', title: 'מה מחכה לכם', text: 'כמה מילים על האירוע: מי מופיע, מה מיוחד בו, ולמי הוא מתאים.' },
+    { type: 'button', label: 'להזמנת מקומות', action: 'reply', replySubject: 'הזמנת מקומות לערב', style: 'solid' },
+  ] }),
+  make('collection', 'קולקציה חדשה', 'sale', 'הקולקציה החדשה הגיעה', { palette: 'plum', preheader: 'הצצה ראשונה למה שהגיע', blocks: [
+    { type: 'hero', spot: true, kicker: 'חדש בחנות', title: 'הקולקציה החדשה כאן', subtitle: 'הצצה ראשונה, לפני כולם' },
+    { type: 'text', text: 'שלום {שם|לכם},\nפתחנו את הארגזים. הנה הפריטים שאהבנו במיוחד:' },
+    { type: 'product', spot: true, title: 'שם המוצר הראשון', description: 'משפט קצר שמסביר למה כדאי.', price: '149 ₪', oldPrice: '', note: '' },
+    { type: 'product', spot: true, title: 'שם המוצר השני', description: 'משפט קצר שמסביר למה כדאי.', price: '189 ₪', oldPrice: '219 ₪', note: 'עד גמר המלאי' },
+    { type: 'button', label: 'לשאלות ולהזמנות', action: 'reply', replySubject: 'הקולקציה החדשה', style: 'solid' },
+  ] }),
+  make('story', 'סיפור עם תמונות', 'community', 'סיפור קטן מאצלנו', { palette: 'forest', font: 'classic', preheader: 'שתי דקות של קריאה', blocks: [
+    { type: 'heading', text: 'סיפור קטן מאצלנו', level: 1, align: 'center' },
+    { type: 'pictureText', spot: true, side: 'start', title: 'איך זה התחיל', text: 'כתבו כאן את תחילת הסיפור. שתיים או שלוש שורות מספיקות.' },
+    { type: 'pictureText', spot: true, side: 'end', title: 'מה קורה היום', text: 'כתבו כאן את ההמשך, ומה תרצו שהקוראים יזכרו.' },
+    { type: 'quote', text: 'כאן אפשר לצטט מילים טובות שקיבלתם.', author: 'שם הכותב' },
+    { type: 'button', label: 'כתבו לנו', action: 'reply', replySubject: 'הסיפור שלכם', style: 'outline' },
+  ] }),
   make('sale-week', 'מבצע השבוע', 'sale', 'מבצע השבוע מחכה לכם', { palette: 'wine', preheader: 'מחירים מיוחדים עד סוף השבוע', blocks: [
     { type: 'hero', kicker: 'רק השבוע', title: 'מבצע השבוע', subtitle: 'מחירים מיוחדים על מוצרים נבחרים' },
     { type: 'text', text: 'שלום {שם|לכם},\nבחרנו השבוע כמה מוצרים במחיר טוב במיוחד. המלאי מוגבל.' },

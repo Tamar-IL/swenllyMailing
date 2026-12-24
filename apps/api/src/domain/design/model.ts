@@ -7,8 +7,9 @@
  * rich email as safe to build as a plain one, and it is why the text part and the HTML part can never say
  * different things: both are rendered from this value.
  *
- * There is no image block. The filters this audience lives behind strip images (lint L-01), so a layout
- * that leans on one would arrive with holes in it.
+ * A PICTURE is named by id, never by address, and travels inside the message (`render.ts`). Filters may still remove it,
+ * so every picture carries its own words (`alt`), a title over one is live text, and the lint keeps refusing a message
+ * that has little to say without them (L-02).
  */
 import { inlineText } from './markup.ts';
 import { HEX, PALETTE_IDS, type PaletteId } from './theme.ts';
@@ -17,8 +18,13 @@ export type Align = 'start' | 'center';
 /** Dynamic content: who sees the block. `null` = everyone. */
 export type BlockAudience = { groupId: string; mode: 'in' | 'not_in' } | null;
 
+/** What the SERVER knows about a library picture. `sha256` is in the design so that approving a message approves these bytes. */
+export type PictureFacts = { pictureId: string; sha256: string; width: number; height: number; bytes: number; kind: 'jpeg' | 'png' };
+/** A picture as a block uses it. `alt` is required: it is what a reader whose pictures were removed gets instead. */
+export type PictureRef = PictureFacts & { alt: string };
+
 type Of<K extends string, F> = { id: string; type: K; showTo: BlockAudience } & F;
-export type HeroBlock = Of<'hero', { kicker: string; title: string; subtitle: string }>;
+export type HeroBlock = Of<'hero', { kicker: string; title: string; subtitle: string; picture?: PictureRef; look?: 'dark' }>;
 export type HeadingBlock = Of<'heading', { text: string; level: 1 | 2; align: Align }>;
 export type TextBlock = Of<'text', { text: string; align: Align; size: 'small' | 'normal' | 'large' }>;
 export type ListBlock = Of<'list', { style: 'bullet' | 'check' | 'number'; items: string[] }>;
@@ -28,7 +34,7 @@ export type ButtonBlock = Of<'button', {
   action: 'link' | 'reply'; url: string; replySubject: string; style: 'solid' | 'outline';
 }>;
 export type CalloutBlock = Of<'callout', { title: string; text: string; tone: 'accent' | 'success' | 'warning' | 'neutral' }>;
-export type ProductBlock = Of<'product', { title: string; description: string; price: string; oldPrice: string; note: string }>;
+export type ProductBlock = Of<'product', { title: string; description: string; price: string; oldPrice: string; note: string; picture?: PictureRef }>;
 export type CouponBlock = Of<'coupon', { title: string; code: string; note: string }>;
 export type EventBlock = Of<'event', { title: string; date: string; time: string; place: string; note: string }>;
 export type ColumnsBlock = Of<'columns', { columns: { title: string; text: string }[] }>;
@@ -37,11 +43,15 @@ export type DividerBlock = Of<'divider', object>;
 export type SpacerBlock = Of<'spacer', { size: 'small' | 'medium' | 'large' }>;
 /** `name`, `sizeText` and `requestAddress` are written by the SERVER (`service.ts`), whatever the client sent. */
 export type FileBlock = Of<'file', { fileId: string; name: string; sizeText: string; requestAddress: string }>;
+/** `url` is optional; when there is one it is also printed under the picture, like every link. */
+export type PictureBlock = Of<'picture', { picture: PictureRef; size: 'full' | 'medium' | 'small'; caption: string; url: string }>;
+export type PictureTextBlock = Of<'pictureText', { picture?: PictureRef; side: 'start' | 'end'; title: string; text: string; url: string }>;
 
 export type Block = HeroBlock | HeadingBlock | TextBlock | ListBlock | ButtonBlock | CalloutBlock | ProductBlock
-  | CouponBlock | EventBlock | ColumnsBlock | QuoteBlock | DividerBlock | SpacerBlock | FileBlock;
+  | CouponBlock | EventBlock | ColumnsBlock | QuoteBlock | DividerBlock | SpacerBlock | FileBlock
+  | PictureBlock | PictureTextBlock;
 export type BlockType = Block['type'];
-export const BLOCK_TYPES: readonly BlockType[] = ['hero', 'heading', 'text', 'list', 'button', 'callout', 'product', 'coupon', 'event', 'columns', 'quote', 'divider', 'spacer', 'file'];
+export const BLOCK_TYPES: readonly BlockType[] = ['hero', 'heading', 'text', 'list', 'button', 'callout', 'product', 'coupon', 'event', 'columns', 'quote', 'divider', 'spacer', 'file', 'picture', 'pictureText'];
 
 export type EmailDesign = {
   version: 1;
@@ -51,6 +61,8 @@ export type EmailDesign = {
   font: 'modern' | 'classic';
   /** Print the business name above the content: the brand line for mail that cannot carry a logo. */
   masthead: boolean;
+  /** Shown in place of the business name, which becomes its alternative text. */
+  logo?: PictureFacts;
   /** The line mail clients show beside the subject. */
   preheader: string;
   blocks: Block[];
@@ -120,6 +132,21 @@ function audience(v: unknown, path: string): BlockAudience {
   return { groupId: o['groupId'].toLowerCase(), mode: oneOf(o['mode'], ['in', 'not_in'] as const, 'in') };
 }
 
+function pictureFacts(v: unknown, path: string): PictureFacts {
+  const o = rec(v, path);
+  if (typeof o['pictureId'] !== 'string' || !UUID.test(o['pictureId'])) throw new Bad(`${path}.pictureId`, 'invalid');
+  // Carried so a STORED design parses back whole; `prepareDesign` overwrites all of it from the library on every save.
+  const n = (key: string): number => { const x = o[key]; return typeof x === 'number' && Number.isInteger(x) && x > 0 && x < 1e8 ? x : 1; };
+  return {
+    pictureId: o['pictureId'].toLowerCase(), sha256: typeof o['sha256'] === 'string' && /^[0-9a-f]{64}$/.test(o['sha256']) ? o['sha256'] : '',
+    width: n('width'), height: n('height'), bytes: n('bytes'), kind: oneOf(o['kind'], ['jpeg', 'png'] as const, 'jpeg'),
+  };
+}
+const pictureRef = (v: unknown, path: string): PictureRef => ({ ...pictureFacts(v, path), alt: text(rec(v, path), 'alt', path, DESIGN_LIMITS.short, { required: true }) });
+/** An absent picture stays absent (no `picture: null`), so a design saved before pictures existed parses back byte for byte. */
+const optionalPicture = (o: Rec, path: string): { picture?: PictureRef } =>
+  (o['picture'] === undefined || o['picture'] === null ? {} : { picture: pictureRef(o['picture'], `${path}.picture`) });
+
 function block(raw: unknown, index: number, ids: Set<string>): Block {
   const path = `blocks.${index}`;
   const o = rec(raw, path);
@@ -131,8 +158,14 @@ function block(raw: unknown, index: number, ids: Set<string>): Block {
   const L = DESIGN_LIMITS;
   const t = (key: string, max: number, opts?: { required?: boolean; multiline?: boolean }): string => text(o, key, path, max, opts);
   const align = oneOf(o['align'], ['start', 'center'] as const, 'start');
+  /** A link that may be left out, and must be a real one when it is not. */
+  const optionalUrl = (): string => {
+    const raw = t('url', L.url), url = raw === '' ? '' : safeUrl(raw);
+    if (url === null) throw new Bad(`${path}.url`, 'invalid');
+    return url;
+  };
   switch (o['type']) {
-    case 'hero': return { ...base, type: 'hero', kicker: t('kicker', L.label), title: t('title', L.short, { required: true }), subtitle: t('subtitle', 400, { multiline: true }) };
+    case 'hero': return { ...base, type: 'hero', kicker: t('kicker', L.label), title: t('title', L.short, { required: true }), subtitle: t('subtitle', 400, { multiline: true }), ...optionalPicture(o, path), ...(o['look'] === 'dark' ? { look: 'dark' as const } : {}) };
     case 'heading': return { ...base, type: 'heading', text: t('text', L.short, { required: true }), level: oneOf(o['level'], [1, 2] as const, 2), align };
     case 'text': return { ...base, type: 'text', text: t('text', L.text, { required: true, multiline: true }), align, size: oneOf(o['size'], ['small', 'normal', 'large'] as const, 'normal') };
     case 'list': {
@@ -153,7 +186,7 @@ function block(raw: unknown, index: number, ids: Set<string>): Block {
       return { ...base, type: 'button', label, action, url, replySubject: action === 'reply' ? t('replySubject', 120) : '', style: oneOf(o['style'], ['solid', 'outline'] as const, 'solid') };
     }
     case 'callout': return { ...base, type: 'callout', title: t('title', L.short), text: t('text', 2000, { required: true, multiline: true }), tone: oneOf(o['tone'], ['accent', 'success', 'warning', 'neutral'] as const, 'accent') };
-    case 'product': return { ...base, type: 'product', title: t('title', L.short, { required: true }), description: t('description', 1000, { multiline: true }), price: t('price', 40), oldPrice: t('oldPrice', 40), note: t('note', L.short) };
+    case 'product': return { ...base, type: 'product', title: t('title', L.short, { required: true }), description: t('description', 1000, { multiline: true }), price: t('price', 40), oldPrice: t('oldPrice', 40), note: t('note', L.short), ...optionalPicture(o, path) };
     case 'coupon': return { ...base, type: 'coupon', title: t('title', L.short), code: t('code', 40, { required: true }), note: t('note', L.short) };
     case 'event': return { ...base, type: 'event', title: t('title', L.short, { required: true }), date: t('date', 80, { required: true }), time: t('time', 80), place: t('place', L.short), note: t('note', 500, { multiline: true }) };
     case 'columns': {
@@ -174,6 +207,11 @@ function block(raw: unknown, index: number, ids: Set<string>): Block {
       // Carried so a STORED design parses back whole; `hydrateFiles` overwrites them on every save.
       return { ...base, type: 'file', fileId: fileId.toLowerCase(), name: t('name', 300), sizeText: t('sizeText', 40), requestAddress: t('requestAddress', 320) };
     }
+    case 'picture': {
+      if (o['picture'] === undefined || o['picture'] === null) throw new Bad(`${path}.picture`, 'required');
+      return { ...base, type: 'picture', picture: pictureRef(o['picture'], `${path}.picture`), size: oneOf(o['size'], ['full', 'medium', 'small'] as const, 'full'), caption: t('caption', 300, { multiline: true }), url: optionalUrl() };
+    }
+    case 'pictureText': return { ...base, type: 'pictureText', ...optionalPicture(o, path), side: oneOf(o['side'], ['start', 'end'] as const, 'start'), title: t('title', L.short), text: t('text', 2000, { required: true, multiline: true }), url: optionalUrl() };
     default: throw new Bad(`${path}.type`, 'unknown_block');
   }
 }
@@ -190,6 +228,7 @@ export function parseDesign(input: unknown): DesignParse {
     return { ok: true, design: {
       version: 1, palette: oneOf(o['palette'], PALETTE_IDS, 'navy'), accent,
       font: oneOf(o['font'], ['modern', 'classic'] as const, 'modern'), masthead: o['masthead'] !== false,
+      ...(o['logo'] === undefined || o['logo'] === null ? {} : { logo: pictureFacts(o['logo'], 'logo') }),
       preheader: text(o, 'preheader', 'design', 150),
       blocks: o['blocks'].map((b, i) => block(b, i, ids)),
     } };
@@ -200,6 +239,13 @@ export function parseDesign(input: unknown): DesignParse {
 }
 
 export const fileBlocksOf = (d: EmailDesign): FileBlock[] => d.blocks.filter((b): b is FileBlock => b.type === 'file');
+/** The picture of a block, if it has one. */
+export const pictureOf = (b: Block): PictureRef | null => ('picture' in b ? b.picture ?? null : null);
+/** Every distinct picture a design shows, the logo included: what is attached, each once, and what the budget counts. */
+export function picturesOf(d: EmailDesign, blocks: readonly Block[] = d.blocks): PictureFacts[] {
+  const all = [...(d.logo && d.masthead ? [d.logo] : []), ...blocks.map(pictureOf).filter((p): p is PictureRef => p !== null)];
+  return [...new Map(all.map((p) => [p.pictureId, p])).values()];
+}
 /** Every group a block is conditional on, de-duplicated. */
 export const groupsOf = (d: EmailDesign): string[] => [...new Set(d.blocks.flatMap((b) => (b.showTo ? [b.showTo.groupId] : [])))];
 /** Blocks that say something: a message made only of dividers, spacers and invisible characters is empty. */
@@ -207,10 +253,11 @@ export const isContentBlock = (b: Block): boolean => {
   switch (b.type) {
     case 'divider': case 'spacer': return false;
     case 'file': case 'button': return true;
+    case 'picture': return says(b.picture.alt) || says(b.caption);
     case 'list': return b.items.some(says);
     case 'columns': return b.columns.some((c) => says(c.title) || says(c.text));
     case 'coupon': return says(b.code) || says(b.title);
-    case 'hero': case 'heading': case 'text': case 'callout': case 'product': case 'event': case 'quote':
+    case 'hero': case 'heading': case 'text': case 'callout': case 'product': case 'event': case 'quote': case 'pictureText':
       return says('title' in b ? b.title : '') || says('text' in b ? b.text : '');
   }
 };

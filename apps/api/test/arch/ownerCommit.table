@@ -2,12 +2,15 @@ DELETE /api/assistant/conversation
 DELETE /api/automations/:id
 DELETE /api/automations/:id/steps/:stepId
 DELETE /api/broadcasts/:id/send-lock
+DELETE /api/campaign-folders/:id
 DELETE /api/groups/:id
 DELETE /api/imports/:id
 DELETE /api/templates/:id
 PATCH /api/automations/:id
 PATCH /api/automations/:id/steps/:stepId
 PATCH /api/broadcasts/:id
+PATCH /api/campaign-folders/:id
+PATCH /api/campaigns/:id
 PATCH /api/groups/:id
 PATCH /api/settings
 PATCH /api/settings/assistant
@@ -26,6 +29,8 @@ POST /api/broadcasts/:id/lint
 POST /api/broadcasts/:id/resend-missed
 POST /api/broadcasts/:id/schedule
 POST /api/broadcasts/:id/send-lock
+POST /api/campaign-folders
+POST /api/campaigns/bulk
 POST /api/design/from-text
 POST /api/files
 POST /api/group-rules/preview

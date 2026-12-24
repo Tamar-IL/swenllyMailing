@@ -16,7 +16,7 @@ import { API_ROUTES } from '../../src/http/routes.manifest.ts';
 import { REVIEW_NONE_ALLOWLIST } from '../../src/http/reviewNone.allowlist.ts';
 import type { AnyRoute, DashboardRoute } from '../../src/http/kernel.ts';
 
-const FAMILY = /^\/api\/(broadcasts|groups|templates|test-sends|imports|subscribers\/manual)(\/|$)/;
+const FAMILY = /^\/api\/(broadcasts|campaigns|campaign-folders|groups|templates|test-sends|imports|subscribers\/manual)(\/|$)/;
 const REVIEWED_KINDS = new Set(['broadcast', 'template', 'group', 'import']);
 const MUTATING = new Set(['POST', 'PATCH', 'DELETE']);
 

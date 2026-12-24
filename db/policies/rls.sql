@@ -116,6 +116,8 @@ DECLARE
     'templates', 'test_sends',
     -- 0353: automatic sequences. Written from the owner's session and the tenant-scoped sweep; swenlly_system gets nothing.
     'automations',
+    -- 0356: the owner's folders for mailings. Owner-session writes only; swenlly_system and swenlly_assistant get nothing.
+    'campaign_folders',
     -- 0330 (FT-2 Phase 3, docs/design/20-ft2-architecture.md section 5): the owner's per-step skip choice.
     'setup_step_skips',
     -- 0344: the owner's last chosen setup mode (`last_mode`). Owner-session writes only; swenlly_assistant gets nothing.
@@ -372,6 +374,7 @@ GRANT SELECT, INSERT, DELETE                 ON group_members        TO swenlly_
 GRANT SELECT, INSERT, UPDATE, DELETE         ON templates            TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE                 ON test_sends           TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON automations          TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON campaign_folders     TO swenlly_app;
 -- FT-2 Phase 3. A skip is inserted by the owner and deleted by an un-skip; it is never updated.
 GRANT SELECT, INSERT, DELETE                 ON setup_step_skips     TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE                 ON setup_preferences    TO swenlly_app;

@@ -126,7 +126,10 @@ async function seedResources(
     const auto = await tx.query<{ id: string }>(
       `INSERT INTO automations (tenant_id, name, trigger_kind, created_at, updated_at) VALUES ($1,$2,'subscribed', now(), now()) RETURNING id`, [tenant.id, `סדרה ${tenant.slug}`]);
 
+    const fold = await tx.query<{ id: string }>(`INSERT INTO campaign_folders (tenant_id, name, created_at) VALUES ($1,$2, now()) RETURNING id`, [tenant.id, `Folder ${tenant.slug}`]);
+
     return {
+      campaign_folder: fold.rows[0]!.id,
       automation: auto.rows[0]!.id,
       assistant_turn: trn.rows[0]!.id,
       group: grp.rows[0]!.id,

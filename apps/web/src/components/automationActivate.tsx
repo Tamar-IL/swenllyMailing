@@ -90,7 +90,8 @@ export function ActivateDialog({
         </>
       )}
     >
-      <h4 className="dialog-sub">{hg.auto.activateWho}</h4>
+      {/* The review starts being read at its top, not at the button under it. */}
+      <h4 className="dialog-sub" tabIndex={-1} data-autofocus>{hg.auto.activateWho}</h4>
       <p><strong>{triggerSentence(automation.trigger)}</strong>. {triggerWho(automation)}</p>
       {automation.trigger.kind === 'file_requested' || automation.trigger.kind === 'any_file_requested' ? <p className="footnote">{hg.auto.fileOnlySubscribers}</p> : null}
       {automation.trigger.kind === 'yearly_date' ? <p className="footnote">{hf.trigger.yearlyWho}</p> : null}

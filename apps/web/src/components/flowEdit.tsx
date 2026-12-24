@@ -7,7 +7,7 @@ import { Link } from 'react-router-dom';
 import { Button, TextArea, TextField } from './primitives.tsx';
 import { DelayInput, SelectField, delayLabel, useDelayInput, usableGroups } from './automation.tsx';
 import { EditDialog, saveAutomation, type FlowDialogProps } from './editDialog.tsx';
-import { StepIcon, pathWord, question } from './flowView.tsx';
+import { StepIcon, bareName, pathWord, question } from './flowView.tsx';
 import { useRuleRefs } from './ruleBuilder.tsx';
 import * as hg from '../i18n/heGrowth.ts';
 import * as hf from '../i18n/heFlows.ts';
@@ -70,7 +70,7 @@ export function StepDialog({ a, open, step, place, onClose, onSaved }: FlowDialo
   const c = step?.condition;
   const options = d.check === 'group' ? keep(usableGroups(refs.groups).map((g) => ({ value: g.id, label: g.name })), c?.groupId, c?.groupName)
     : d.check === 'file' ? keep(refs.files.map((f) => ({ value: f.id, label: f.name })), c?.fileId, c?.fileName)
-      : keep([...a.steps.filter((s) => s.kind === 'message').map((s) => ({ value: s.id, label: hf.check.ofThisFlow(s.number ?? 0, s.subject ?? '') })),
+      : keep([...a.steps.filter((s) => s.kind === 'message').map((s) => ({ value: s.id, label: hf.check.ofThisFlow(s.number ?? 0, bareName(s.subject)) })),
         ...refs.broadcasts.map((b) => ({ value: b.id, label: b.subject }))], c?.messageId, c?.messageSubject);
 
   return (

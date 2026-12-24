@@ -111,24 +111,25 @@ export function AutomationDetailScreen() {
           : null}
       </section>
 
-      <section className="card trigger-card" aria-labelledby="exits-h">
-        <div>
-          <h2 id="exits-h" className="trigger-card__title">{hf.exits.title}</h2>
-          <ExitList automation={a} />
-        </div>
-        {active ? null : <Button variant="quiet" aria-label={`${hf.exits.change}: ${hf.exits.title}`} onClick={() => show({ kind: 'exits' })}>{hf.exits.change}</Button>}
-      </section>
-
-      {repeats(a) ? (
-        <section className="card trigger-card" aria-labelledby="repeat-h">
+      <div className="trigger-row">
+        <section className="card trigger-card" aria-labelledby="exits-h">
           <div>
-            <h2 id="repeat-h" className="trigger-card__title">{hf.repeat.title}</h2>
-            <p>{hf.repeat.is(a.repeatMonths, a.trigger.kind)}</p>
-            {a.trigger.byDate && a.repeatMonths === null ? <InfoStrip tone="warn"><p>{hf.repeat.dateOnce}</p></InfoStrip> : null}
+            <h2 id="exits-h" className="trigger-card__title">{hf.exits.title}</h2>
+            <ExitList automation={a} />
           </div>
-          {active ? null : <Button variant="quiet" aria-label={`${hf.exits.change}: ${hf.repeat.title}`} onClick={() => show({ kind: 'repeat' })}>{hf.exits.change}</Button>}
+          {active ? null : <Button variant="quiet" aria-label={`${hf.exits.change}: ${hf.exits.title}`} onClick={() => show({ kind: 'exits' })}>{hf.exits.change}</Button>}
         </section>
-      ) : null}
+        {repeats(a) ? (
+          <section className="card trigger-card" aria-labelledby="repeat-h">
+            <div>
+              <h2 id="repeat-h" className="trigger-card__title">{hf.repeat.title}</h2>
+              <p>{hf.repeat.is(a.repeatMonths, a.trigger.kind)}</p>
+              {a.trigger.byDate && a.repeatMonths === null ? <InfoStrip tone="warn"><p>{hf.repeat.dateOnce}</p></InfoStrip> : null}
+            </div>
+            {active ? null : <Button variant="quiet" aria-label={`${hf.exits.change}: ${hf.repeat.title}`} onClick={() => show({ kind: 'repeat' })}>{hf.exits.change}</Button>}
+          </section>
+        ) : null}
+      </div>
 
       <section className="section" aria-labelledby="steps-h">
         <h2 id="steps-h" className="section__title">{hf.flow.title}</h2>

@@ -6,6 +6,7 @@
 import type { ReactNode } from 'react';
 import { UserText } from '../lib/bidi.tsx';
 import { delayLabel } from './automation.tsx';
+import { stripSubjectLabel } from '../lib/ft2.ts';
 import * as hf from '../i18n/heFlows.ts';
 import type { AutomationExit, AutomationStep, AutomationView } from '../lib/api.ts';
 
@@ -14,9 +15,11 @@ export function question(c: NonNullable<AutomationStep['condition']>): string {
   return c.kind === 'group' ? hf.check.group(c.groupName) : hf.check.message(c.messageSubject);
 }
 /** What a step does, in one line. */
+/** What the owner calls it. The advertising label is on every message, so on this screen it is only noise; the review before turning on shows it. */
+export const bareName = (subject: string | null): string => stripSubjectLabel(subject ?? '');
 export function stepTitle(s: AutomationStep): string {
   switch (s.kind) {
-    case 'message': return s.subject ?? '';
+    case 'message': return bareName(s.subject);
     case 'check': return question(s.condition!);
     case 'add_to_group': return hf.step.addTo(s.groupName);
     case 'remove_from_group': return hf.step.removeFrom(s.groupName);
@@ -79,7 +82,7 @@ function StepItem({ step: s, view }: { step: AutomationStep; view: FlowViewProps
         <StepIcon kind={s.kind} />
         <div className="flow-card__body">
           <p className="flow-card__when">{delayLabel(s.delayMinutes)}{s.number === null ? '' : ` · ${hf.flow.messageNumber(s.number)}`}</p>
-          <h3 className="flow-card__title">{s.kind === 'message' ? <UserText value={s.subject} /> : stepTitle(s)}</h3>
+          <h3 className="flow-card__title">{s.kind === 'message' ? <UserText value={bareName(s.subject)} /> : stepTitle(s)}</h3>
           {s.note ? <p className="flow-card__note">{hf.step.noteIs(s.note)}</p> : null}
           {view.details?.(s)}
           {view.numbers ? <StepNumbers step={s} /> : null}

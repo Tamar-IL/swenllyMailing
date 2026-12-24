@@ -10,7 +10,7 @@ import * as hg from '../i18n/heGrowth.ts';
 import * as hf from '../i18n/heFlows.ts';
 import { formatJerusalem, jerusalemToIso, jerusalemWall } from '../lib/design.ts';
 import { codeOf, fallbackMessage } from '../lib/ft2.ts';
-import { plural } from '../lib/format.ts';
+import { formatDateTime, plural } from '../lib/format.ts';
 import { useQuery } from '../lib/hooks.tsx';
 import type { AutomationView, DateFieldOption, FilesListResponse, GroupView, TriggerKind } from '../lib/api.ts';
 
@@ -151,7 +151,7 @@ export function TriggerPicker({ value, onChange, only, dateFields }: {
           <label className="field"><span className="field__label">{hf.trigger.timeLabel}</span>
             <input type="time" className="input" value={value.time} onChange={(e) => onChange({ ...value, time: e.currentTarget.value })} />
           </label>
-          <p className="footnote schedule__zone">{hf.trigger.zone}</p>
+          <p className="footnote schedule__zone">{triggerAt(value) ? `${formatDateTime(triggerAt(value)!)}. ` : ''}{hf.trigger.zone}</p>
         </div>
       ) : null}
       {value.kind === 'yearly_date' ? (

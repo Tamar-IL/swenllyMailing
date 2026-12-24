@@ -82,7 +82,7 @@ it: with one level there are at most two versions between any two points, and th
 `automation_steps` (kind `message | check | add_to_group | remove_from_group | notify_owner`; for a message the id IS the broadcast id),
 `automation_exits`, `automation_runs` (one person going through once; `next_step_id`, `next_due_at`), `automation_run_steps` (what happened to a
 person at a step). `broadcasts.step_position / delay_minutes / step_since` moved to `automation_steps` (0386 copies them, then drops them).
-`broadcast_recipients.occurrence` is 0, or the year for a yearly automation, so that "once" can mean "once a year".
+`broadcast_recipients.occurrence` is 0, the year for a yearly automation, or the number of the go when the owner chose "again".
 
 ### 4.3 The sweep (`domain/automations/sweep.ts`), once a minute
 
@@ -112,21 +112,27 @@ The send job repeats step 2 at the start of every batch, so a message held over 
   The limit of 5 rounds stands behind that check.
 - **Triggers**: subscribed, joined a group, asked for a file, asked for any file, a fixed date (everyone who is on the list at that moment), and a
   yearly date. A fixed date is the one trigger that mails people who are already on the list, so the review says how many. It must be in the future.
-- **Yearly date** is complete but hidden: `dateFields.ts` holds the port. The custom-fields module calls `provideDateFields({ list, valuesSql })` once at
-  start; until then `list` is empty and the screen does not offer the trigger. It starts at 09:00 Israel time on the day; 29 February is 28 February in a plain year.
+- **Yearly date** starts from one of the owner's date fields, at 09:00 Israel time on the day; 29 February is 28 February in a plain year. The field cannot
+  be deleted while an automation starts from it.
+- **Again** (0387, `automations.repeat_months`): once per person is the default. With N, somebody who comes back (rejoins the group or the list, asks again)
+  goes through again if their last go is over and at least N months, counted in days, passed since it began. Each go has its own `occurrence` (0, 1, 2),
+  so the unique key still holds each message to once per go. `repeat_since` keeps the choice from reaching back to returns from before it was approved.
+  A return that comes too early is not kept for later. For a group filled by a date the screen warns when "once" is chosen, and offers half a year at most:
+  the week can open a day earlier next year, and "12 months" would then miss it.
 
 ### 4.5 API
 
-`GET/POST /api/automations` (`GET` also returns `dateFields`), `GET/PATCH/DELETE /api/automations/:id` (`PATCH` takes `name`, `trigger`, `exits`),
+`GET/POST /api/automations` (`GET` also returns `dateFields`), `GET/PATCH/DELETE /api/automations/:id` (`PATCH` takes `name`, `trigger`, `exits`, `repeatMonths`),
 `POST …/steps {kind?, delayMinutes, parentId?, path?, …}`, `PATCH/DELETE …/steps/:stepId`, `POST …/activate {reviewDigest, acknowledgeWarnings}`,
 `POST …/pause`, `GET …/trial?subscriberId=&startAt=&yes=&no=`.
 
 `steps` is one flat list in the order things happen; a step inside a path has `parentId` and `path`. Per step: `sent`, `waiting` (in the send
 queue), `upcoming` (it is their next step), `left` (stopped just before it, by reason), `skipped`, and `answers` for a condition.
-The digest covers the trigger, the exits, every step with its time, place, condition and action, the content of every message, and the rule of
+The digest covers the trigger, the exits, the choice to go again, every step with its time, place, condition and action, the content of every message, and the rule of
 every smart group the flow reads.
 Activation answers `flow_refused {problems}` for a step that points at something gone, a loop, or a date that has passed; `trigger_busy` while a scheduled send
-holds its smart group still. Everything is edited while OFF (`409 automation_active`). Messages that reached people cannot be deleted. Once
+holds its smart group still. Everything is edited while OFF (`409 automation_active`). Messages that reached people cannot be deleted, and
+one that is on its way to somebody cannot be removed yet (`409 automation_still_sending`). Once
 activated, the trigger is fixed (`409 automation_trigger_fixed`).
 
 **The trial** walks the flow for one person, or for a made-up one whose answers the owner picks, and returns each step with its date, moved past Shabbat and

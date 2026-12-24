@@ -8,7 +8,7 @@
  * (tenant, mailing, status) alone, without opening the recipients' rows; who left and who asked for a file starts from the
  * few who did, not from everybody who was written to. And a period is read up to a fixed number of mailings and messages.
  */
-import { STEP_ORDER_SQL } from '../automations/flow.ts';
+import { STEP_ORDER_SQL, STEP_PARENTS_SQL } from '../automations/flow.ts';
 import type { Tx } from '../../db/pool.ts';
 import { HANDED_OVER_STATUSES } from '../broadcast/received.ts';
 import { countReasons, type UnsubscribeReason } from '../subscribe/reason.ts';
@@ -184,7 +184,7 @@ async function stepsOf(tx: Tx, tenantId: string): Promise<StepRow[]> {
     `SELECT b.id, b.subject, a.name::text AS automation, st.position FROM broadcasts b JOIN automations a ON a.tenant_id = b.tenant_id AND a.id = b.automation_id
        -- The number the automation's own screen shows: its messages, in the order they are sent.
        JOIN (SELECT x.id, row_number() OVER (PARTITION BY x.automation_id ORDER BY ${STEP_ORDER_SQL})::int AS position
-               FROM automation_steps x LEFT JOIN automation_steps p ON p.id = x.parent_id
+               FROM automation_steps x ${STEP_PARENTS_SQL}
               WHERE x.tenant_id = $1 AND x.kind = 'message') st ON st.id = b.id
       WHERE b.tenant_id = $1 AND b.recipient_count > 0 ORDER BY a.name, a.id, st.position LIMIT ${MAX_MAILINGS}`, [tenantId]);
   const n = await numbersOf(tx, tenantId, r.rows.map((x) => x.id));

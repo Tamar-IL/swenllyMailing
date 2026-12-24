@@ -12,7 +12,7 @@ import { activate, insertPlan } from '../helpers/billing.ts';
 import { api, signIn, type Session } from '../helpers/dashboard.ts';
 import { sweepAutomations, type AutomationStep, type AutomationView } from '../../src/domain/automations/service.ts';
 import { sweepTenant } from '../../src/domain/automations/sweep.ts';
-import { STEP_ORDER_SQL } from '../../src/domain/automations/flow.ts';
+import { STEP_ORDER_SQL, STEP_PARENTS_SQL } from '../../src/domain/automations/flow.ts';
 import type { Trial } from '../../src/domain/automations/trial.ts';
 
 const HOUR = 3_600_000, DAY = 24 * HOUR, D = 1440;
@@ -116,12 +116,14 @@ describe('flows: conditions', () => {
     });
   });
 
-  it('a path holds no condition, never starts before its condition, and a condition with steps is not removed', async () => {
+  it('a path holds one more condition and no deeper, never starts before its condition, and a condition with steps is not removed', async () => {
     await inWorld('flowplace', async (w) => {
       const a = await make(w); const file = await newFile(w);
       const check = await add(w, a, { kind: 'check', delayMinutes: 100, condition: { kind: 'file', fileId: null } });
       const url = `/api/automations/${a.id}/steps`;
-      assert.equal(errorOf(await post(w, url, { kind: 'check', delayMinutes: 200, parentId: check, path: 'yes', condition: { kind: 'file', fileId: file } })), 'automation_check_in_path');
+      const second = await add(w, a, { kind: 'check', delayMinutes: 200, parentId: check, path: 'yes', condition: { kind: 'file', fileId: file } });
+      assert.equal(errorOf(await post(w, url, { kind: 'check', delayMinutes: 200, parentId: second, path: 'yes', condition: { kind: 'file', fileId: file } })), 'automation_check_in_path');
+      assert.equal((await api(w.t, w.s, 'DELETE', `${url}/${second}`)).status, 200);
       assert.equal(errorOf(await post(w, url, message('x', 50, { parentId: check, path: 'yes' }))), 'automation_delay_order');
       assert.equal(errorOf(await post(w, url, message('x', 150, { parentId: check, path: 'maybe' }))), 'automation_place_invalid');
       const inside = await add(w, a, message('סדרה-בפנים', 150, { parentId: check, path: 'yes' }));
@@ -140,12 +142,12 @@ describe('flows: one order', () => {
   it('the order the screen shows is the order the sweep moves people in', async () => {
     await inWorld('floworder', async (w) => {
       const a = await make(w); const checks: string[] = [];
-      for (const [kind, delay, parent] of [['m', 60, -1], ['c', 30, -1], ['c', 60, -1], ['m', 60, 0], ['m', 60, 1], ['m', 30, 0], ['m', 60, -1], ['m', 90, 1], ['m', 90, 0], ['m', 90, -1]] as const) {
-        const id = await add(w, a, kind === 'c' ? { kind: 'check', delayMinutes: delay, condition: { kind: 'file', fileId: null } } : { kind: 'notify_owner', delayMinutes: delay, note: '', ...(parent >= 0 ? { parentId: checks[parent], path: 'yes' } : {}) });
+      for (const [kind, delay, parent] of [['m', 60, -1], ['c', 30, -1], ['c', 60, -1], ['m', 60, 0], ['m', 60, 1], ['m', 30, 0], ['m', 60, -1], ['m', 90, 1], ['m', 90, 0], ['m', 90, -1], ['c', 60, 1], ['m', 60, 2], ['m', 60, 1], ['m', 95, 2]] as const) {
+        const id = await add(w, a, kind === 'c' ? { kind: 'check', delayMinutes: delay, condition: { kind: 'file', fileId: null }, ...(parent >= 0 ? { parentId: checks[parent], path: 'no' } : {}) } : { kind: 'notify_owner', delayMinutes: delay, note: '', ...(parent >= 0 ? { parentId: checks[parent], path: 'yes' } : {}) });
         if (kind === 'c') checks.push(id);
       }
-      const inSql = (await sql<{ id: string }>(w, `SELECT x.id FROM automation_steps x LEFT JOIN automation_steps p ON p.id = x.parent_id ORDER BY ${STEP_ORDER_SQL}`)).rows.map((x) => x.id);
-      assert.deepEqual((await read(w, a.id)).steps.map((s) => s.id), inSql); assert.equal(inSql.length, 10);
+      const inSql = (await sql<{ id: string }>(w, `SELECT x.id FROM automation_steps x ${STEP_PARENTS_SQL} ORDER BY ${STEP_ORDER_SQL}`)).rows.map((x) => x.id);
+      assert.deepEqual((await read(w, a.id)).steps.map((s) => s.id), inSql); assert.equal(inSql.length, 14);
     });
   });
 });

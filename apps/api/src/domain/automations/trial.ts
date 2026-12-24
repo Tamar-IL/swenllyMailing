@@ -40,7 +40,8 @@ const nobody: Facts = { active: true, sendable: true, answers: new Map(), had: n
 export function walk(a: Pick<AutomationView, 'steps' | 'exits' | 'trigger'>, start: Date, facts: Facts, set: ReadonlyMap<string, boolean>, restPause: boolean): Pick<Trial, 'entries' | 'stoppedBy'> {
   const entries: TrialEntry[] = [];
   const groups = new Set(facts.groups);
-  if (a.trigger.groupId !== null) groups.add(a.trigger.groupId);
+  if (a.trigger.kind === 'joined_group') groups.add(a.trigger.groupId!);
+  if (a.trigger.kind === 'left_group') groups.delete(a.trigger.groupId!);
   const changed = new Set<string>();
   const got = new Set<string>();
   const taken = new Map<string, 'yes' | 'no'>();
@@ -63,7 +64,8 @@ export function walk(a: Pick<AutomationView, 'steps' | 'exits' | 'trigger'>, sta
       if (result !== 'not_now') got.add(s.id);
       entries.push({ ...entry, result, goesAt: ((result === 'happens' && restPause ? restUntil(at) : null) ?? at).toISOString() });
     } else {
-      if (s.kind === 'add_to_group') { groups.add(s.groupId!); changed.add(s.groupId!); }
+      if (s.kind === 'move_to_group') { groups.delete(s.fromGroupId!); changed.add(s.fromGroupId!); }
+      if (s.kind === 'add_to_group' || s.kind === 'move_to_group') { groups.add(s.groupId!); changed.add(s.groupId!); }
       if (s.kind === 'remove_from_group') { groups.delete(s.groupId!); changed.add(s.groupId!); }
       entries.push({ ...entry, result: 'happens' });
     }
@@ -77,7 +79,12 @@ export async function runTrial(
   const { tenantId, now } = input;
   const a = await getAutomation(tx, tenantId, input.id);
   if (!a) throw new AutomationError(404, 'not_found');
-  const wanted = input.startAt !== null ? new Date(input.startAt) : a.trigger.at !== null && new Date(a.trigger.at) > now ? new Date(a.trigger.at) : now;
+  // Unless the owner chose a moment: the fixed date, or the day this person's own date gives, when it is still ahead.
+  const own = input.startAt === null && a.trigger.kind === 'date_offset' && input.subscriberId !== null && UUID.test(input.subscriberId) ? (await tx.query<{ at: Date }>(
+    `SELECT ((v.value_date + $4::int) + time '09:00') AT TIME ZONE 'Asia/Jerusalem' AS at FROM subscriber_field_values v
+      WHERE v.tenant_id = $1 AND v.subscriber_id = $2 AND v.field_id = $3 AND v.value_date BETWEEN $5::timestamptz::date - 366 AND $5::timestamptz::date + 730`, [tenantId, input.subscriberId, a.trigger.fieldId, a.trigger.days, now])).rows[0]?.at : undefined;
+  const dated = own ?? (a.trigger.at === null ? undefined : new Date(a.trigger.at));
+  const wanted = input.startAt !== null ? new Date(input.startAt) : dated !== undefined && dated > now ? dated : now;
   if (Number.isNaN(wanted.getTime()) || Math.abs(wanted.getTime() - now.getTime()) > 2 * 366 * 86_400_000) throw new AutomationError(400, 'automation_date_invalid');
   const set = new Map<string, boolean>([...input.yes.map((x): [string, boolean] => [x, true]), ...input.no.map((x): [string, boolean] => [x, false])]);
   if (input.subscriberId === null) return { person: null, startsAt: wanted.toISOString(), ...walk(a, wanted, nobody, set, input.restPause) };
@@ -93,7 +100,7 @@ export async function runTrial(
     answers.set(step.id, (await tx.query<{ yes: boolean }>(`SELECT ${checkSql(c, '$3')} AS yes FROM subscribers s WHERE s.tenant_id = $1 AND s.id = $2`, [tenantId, s.id, checkRef(c)])).rows[0]!.yes);
   }
   // A go of its own: what they got last time does not count, and neither does a condition on a message of this same flow.
-  const anew = a.trigger.kind === 'yearly_date' || a.repeatMonths !== null;
+  const anew = a.trigger.kind === 'yearly_date' || a.trigger.kind === 'date_offset' || a.repeatMonths !== null;
   if (anew) for (const x of a.steps) if (a.steps.some((m) => m.id === x.condition?.messageId)) answers.set(x.id, false);
   const had = anew ? [] : (await tx.query<{ id: string }>(
     `SELECT br.broadcast_id AS id FROM broadcast_recipients br WHERE br.tenant_id = $1 AND br.subscriber_id = $2 AND br.broadcast_id = ANY($3::uuid[]) AND NOT ${neverWent('br')}`, [tenantId, s.id, a.steps.filter((x) => x.kind === 'message').map((x) => x.id)])).rows.map((x) => x.id);

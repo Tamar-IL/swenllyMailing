@@ -198,6 +198,9 @@ export async function changeStatus(tx: Tx, w: Who, id: string, change: unknown):
 export async function deleteForm(tx: Tx, w: Who, id: string): Promise<boolean> {
   const f = await lock(tx, w.tenantId, id);
   if (!f) return false;
+  // An automation that starts from this form would never start again, and nobody would be told.
+  const starts = await tx.query<{ id: string; name: string }>(`SELECT id, name::text AS name FROM automations WHERE tenant_id = $1 AND trigger_form_id = $2 ORDER BY name`, [w.tenantId, id]);
+  if (starts.rows.length > 0) throw new GroupError(409, 'form_in_use', { automations: starts.rows });
   await tx.query(`UPDATE signup_forms SET status = 'deleted', paused_reason = NULL, updated_at = $3 WHERE tenant_id = $1 AND id = $2`, [w.tenantId, id, w.at]);
   await log(tx, w, 'signup_form.deleted', id, { name: f.name });
   return true;

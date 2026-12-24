@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import axe from 'axe-core';
 import { editorMay, EDITOR_READS, EDITOR_WRITES } from '../../api/src/http/editorAccess.ts';
+import { readReply } from '../../api/src/lib/hebrew.ts';
 import { renderTemplate } from '../../api/src/domain/mail/templates.ts';
 
 const { render, cleanup, fireEvent, waitFor, within } = rtl;
@@ -283,6 +284,12 @@ describe('settings', () => {
   it('the sample of the question is what the server really writes', () => {
     const mail = renderTemplate('unsubscribe_ack', { ownerName: 'חנות', askReason: true, at: new Date('2026-12-24T10:00:00Z') } as never);
     assert.ok(mail.textBody.includes(ac.removal.sampleText), mail.textBody);
+  });
+});
+
+describe('the words that remove', () => {
+  it('every word the screen promises is one the server acts on', () => {
+    assert.deepEqual(ac.removal.words.filter((w) => readReply(w) !== 'unsubscribe'), []);
   });
 });
 

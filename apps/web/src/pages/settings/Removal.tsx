@@ -8,9 +8,6 @@ import * as he from '../../i18n/he.ts';
 import { FooterPreview } from './Business.tsx';
 import { useSettingsForm, type SectionProps } from './useSettingsForm.tsx';
 
-/** Read-only, so the owner knows what is recognised. Mirrors `apps/api/src/lib/hebrew.ts`. */
-const UNSUBSCRIBE_WORDS = ['הסר', 'הסרה', 'להסיר', 'הסירו', 'ביטול', 'unsubscribe', 'stop'];
-
 export function RemovalSection(props: SectionProps) {
   const { view } = props;
   const { v, set, error, footer } = useSettingsForm(props);
@@ -21,7 +18,7 @@ export function RemovalSection(props: SectionProps) {
         <Machine value={`cust-${view.tenant.slug}+unsub-…@${view.addresses[0]?.address.split('@')[1] ?? ''}`} />
         <p className="field__help">{he.settings.unsubscribeAddressHelp}</p>
         <p className="field__label">{he.settings.unsubscribeWords}</p>
-        <ul className="word-list">{UNSUBSCRIBE_WORDS.map((w) => <li key={w}>{w}</li>)}</ul>
+        <ul className="word-list">{ac.removal.words.map((w) => <li key={w}>{w}</li>)}</ul>
         <p className="field__help">{he.settings.unsubscribeWordsHelp}</p>
       </Section>
       <Section title={ac.business.footer}>

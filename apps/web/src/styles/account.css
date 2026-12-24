@@ -208,6 +208,9 @@ button.business-list__row:hover{ background:var(--bg-sunken); }
   .save-bar{ inset-block-end:calc(68px + env(safe-area-inset-bottom)); flex-wrap:wrap; }
   .save-bar__text{ flex-basis:100%; }
   .save-bar .btn{ flex:1; justify-content:center; min-block-size:44px; }
+}
+/* Two menus stand beside the page here, so an address needs the whole row before it needs breaking. */
+@media (max-width:1240px){
   .people__row{ grid-template-columns:minmax(0,1fr) 44px; }
   .people__role{ grid-row:2; max-inline-size:none; }
   .people__row:has(.people__actions){ grid-template-columns:1fr; }

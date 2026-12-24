@@ -341,6 +341,37 @@ the owner's real records (saved lists, groups, templates, confirmed test sends);
   false when `IMPORT_COMMIT_ENABLED` is off, when a trial list is held for operator review, when the account is suspended, or
   when the plan's recipient ceiling is already exceeded. The screen uses it to word an expired list honestly.
 
+## Account: team, businesses, notices, business details
+
+Source: `apps/api/src/http/routes/{team,account}.ts`, `domain/team/service.ts`.
+
+**Who may call what.** The kernel refuses an editor (`tenant_role` `member`) with `403 owner_only` on **every** session route, reads
+included, unless `apps/api/src/http/editorAccess.ts` names it. A new route is therefore the owner's until it is added there with a reason.
+
+**Which business.** The open business is on the session (`sessions.active_tenant_id`) and membership is checked on every request. A page
+sends `x-swenlly-business: <id it shows>`; if the session has moved, the answer is `409 business_changed` and nothing runs.
+
+| Method | Path | Request | Response | Notes |
+|---|---|---|---|---|
+| `POST` | `/api/auth/invite/check` | `{ email, code }` | `{ businessName, role, hasAccount }` | Public, rate limited. One answer, `400 invalid_code`, for every way a code can be wrong. |
+| `POST` | `/api/auth/invite/accept` | `{ email, code, password, displayName }` | `{ ok, csrfToken }` and the cookie | Public. An existing account joins with its own password. |
+| `GET` | `/api/businesses` | none | `{ businesses: { id, name, role, active }[] }` | The caller's own memberships. |
+| `POST` | `/api/businesses/switch` | `{ businessId }` | `{ ok }` | `404` for a business they do not belong to. |
+| `POST` | `/api/businesses/join` | `{ code }` | `{ ok, businessId }` | For a code sent to the caller's own address. |
+| `GET` | `/api/team` | none | `{ members, invites }` | Owner. |
+| `POST` | `/api/team/invites` | `{ email, role }` | `{ members, invites }` | Owner. Single use, 7 days, stored as a hash. 25 people, 20 mails a day. |
+| `POST` | `/api/team/invites/:id/resend` | none | as above | A new code; the old one stops working. One a minute, five in all. |
+| `DELETE` | `/api/team/invites/:id` | none | as above | |
+| `PATCH` / `DELETE` | `/api/team/members/:id` | `{ role }` / none | as above, and for a removal `sessionsEnded`, `stillReplyAddress` | `409 last_owner` when nobody would be left. |
+| `GET` | `/api/settings/footer` | query: `displayName`, `senderIdentityLine`, `unsubscribeIntro` | `{ footer }` | Owner. Written by the function that writes the real footer; saves nothing. |
+| `GET` | `/api/notices` | none | `{ items, unread }` | The home alerts, with `latestAt` and `unread`. |
+| `POST` | `/api/notices/seen` | `{ shown: { [kind]: latestAt } }` | `{ items, unread }` | What was on screen, so what arrived meanwhile stays unread. |
+
+`PATCH /api/settings` also takes `website`, `address`, `phone`, `contactPerson`, `timezone`, `notifyDone`, `notifyNewSubscribers`,
+`notifyImport`, `notifyTrouble` and `askReason`. When the name, identity line or footer words change while approved messages wait, it
+answers `409 approved_messages_affected` with `messages`, saves nothing, and is sent again with `approvedMessages: 'keep' | 'update'`.
+`digestHourLocal` is an hour in `timezone`.
+
 **Pictures and brand** (`/api/pictures/**`, `/api/brand`): routes, limits and rules in `docs/design/26` section 9.
 
 **Not yet documented here.** The other FT-2 routes (imports `/api/imports/**` and `/api/subscribers/manual*`, groups

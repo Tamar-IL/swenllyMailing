@@ -66,7 +66,7 @@ const step = (over: Record<string, unknown> = {}) => ({
   upcoming: 0, skipped: 0, left: {}, answers: null, ...over,
 });
 const automation = (over: Record<string, unknown> = {}) => ({
-  id: A1, name: 'קבלת פנים', status: 'draft', trigger: { kind: 'subscribed', groupId: null, groupName: null, fileId: null, fileName: null, at: null, fieldId: null, fieldName: null, people: null, byDate: false },
+  id: A1, name: 'קבלת פנים', status: 'draft', trigger: { kind: 'subscribed', groupId: null, groupName: null, fileId: null, fileName: null, at: null, fieldId: null, fieldName: null, people: null, byDate: false, maxRepeatMonths: 24 },
   exits: [], people: { active: 0, finished: 0, left: 0 }, planLimitedAt: null, repeatMonths: null,
   activatedAt: null, createdAt: '2026-12-01T10:00:00Z', reviewDigest: 'a'.repeat(64),
   steps: [step(), step({ broadcastId: B2, position: 2, delayMinutes: 4320, subject: 'מה תמצאו אצלנו' })], ...over,

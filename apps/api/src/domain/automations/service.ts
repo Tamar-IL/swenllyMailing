@@ -66,6 +66,8 @@ export type AutomationTrigger = {
   people: number | null;
   /** The group's rule follows a date ("birthday this week"), so the same people come back to it every year. */
   byDate: boolean;
+  /** The longest "again" that cannot lose a year here (`maxRepeatMonths`). */
+  maxRepeatMonths: number;
 };
 export type AutomationExit = FlowExit & { fileName: string | null; groupName: string | null };
 export type AutomationView = {
@@ -83,6 +85,16 @@ export type AutomationView = {
 
 export const MAX_AUTOMATIONS = 20;
 export const MAX_REPEAT_MONTHS = 24;
+/**
+ * A group by date opens to a person once a year, and stays open for the days in its rule. Somebody can begin on its last day,
+ * and next year it opens that many days earlier: the choice must be over by then, or the year is lost. N months are never
+ * more than 30.6 N days, rounded up, and one day is left for 29 February. A week and a month allow 11; 90 days allow 8.
+ */
+export function maxRepeatMonths(rule: GroupRule | undefined): number {
+  const open = (rule?.conditions ?? []).flatMap((c) => (c.kind !== 'field' ? [] : c.op === 'month' ? [28] : c.op === 'day_within' ? [Number(c.value)] : []));
+  return open.length === 0 ? MAX_REPEAT_MONTHS : Math.min(...open.map((days) => Math.max(1, Math.min(11, Math.floor((365 - days) / 30.6)))));
+}
+const isByDate = (rule: GroupRule | undefined): boolean => (rule?.conditions ?? []).some((c) => c.kind === 'field' && (c.op === 'day_within' || c.op === 'month'));
 const MAX_DELAY = 525_600;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isId = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
@@ -110,7 +122,11 @@ async function toViews(tx: Tx, tenantId: string, rows: readonly Raw[]): Promise<
     const wanted = [...new Set(of.filter((x): x is string => x !== null))];
     return new Map(wanted.length === 0 ? [] : (await tx.query<{ id: string; name: string }>(sql, [tenantId, wanted])).rows.map((x) => [x.id, x.name]));
   };
-  const groupIds = [...rows.map((r) => r.trigger_group_id), ...all.map((s) => s.groupId), ...exits.map((x) => x.group_id)];
+  // Groups a block of a message is shown to. Their rule decides who reads it, so it is approved with the rest.
+  const shown = (await tx.query<{ automation_id: string; group_id: string }>(
+    `SELECT DISTINCT b.automation_id, x -> 'showTo' ->> 'groupId' AS group_id FROM broadcasts b, jsonb_array_elements(b.design -> 'blocks') x
+      WHERE b.tenant_id = $1 AND b.automation_id = ANY($2::uuid[]) AND b.design IS NOT NULL AND jsonb_typeof(x -> 'showTo') = 'object'`, [tenantId, ids])).rows;
+  const groupIds = [...rows.map((r) => r.trigger_group_id), ...all.map((s) => s.groupId), ...exits.map((x) => x.group_id), ...shown.map((x) => x.group_id)];
   const groups = await names(`SELECT id, name::text AS name FROM groups WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, groupIds);
   const files = await names(`SELECT id, name FROM files WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, [...all.map((s) => s.fileId), ...exits.map((x) => x.file_id)]);
   const mailings = await names(`SELECT id, subject AS name FROM broadcasts WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, all.map((s) => s.messageId));
@@ -159,7 +175,7 @@ async function toViews(tx: Tx, tenantId: string, rows: readonly Raw[]): Promise<
       id: r.id, name: r.name, status: r.status,
       trigger: { kind: r.trigger_kind, groupId: r.trigger_group_id, groupName: r.group_name, fileId: r.trigger_file_id, fileName: r.file_name,
         at: r.trigger_at?.toISOString() ?? null, fieldId: r.trigger_field, fieldName: r.trigger_field && (fields.get(r.trigger_field) ?? null), people: null,
-        byDate: r.trigger_group_id !== null && (rules.get(r.trigger_group_id)?.conditions ?? []).some((c) => c.kind === 'field' && (c.op === 'day_within' || c.op === 'month')) },
+        byDate: isByDate(rules.get(r.trigger_group_id ?? '')), maxRepeatMonths: maxRepeatMonths(rules.get(r.trigger_group_id ?? '')) },
       exits: mine, repeatMonths: r.repeat_months, activatedAt: r.activated_at?.toISOString() ?? null, createdAt: r.created_at.toISOString(), steps,
       people: { active: sum((x) => x.automation_id === r.id && x.status === 'active'), finished: sum((x) => x.automation_id === r.id && x.status === 'finished'), left: sum((x) => x.automation_id === r.id && x.status === 'left') },
       planLimitedAt: r.status === 'active' ? r.plan_limited_at?.toISOString() ?? null : null,
@@ -169,7 +185,7 @@ async function toViews(tx: Tx, tenantId: string, rows: readonly Raw[]): Promise<
         steps: flow.map((s) => ({ id: s.id, kind: s.kind, position: s.position, delay: s.delayMinutes, parentId: s.parentId, path: s.path,
           check: s.checkKind, groupId: s.groupId, fileId: s.fileId, messageId: s.messageId, note: s.note, content: content.get(s.id) ?? null })),
         // Which people a smart group holds is decided by its rule, so the rule is part of what is approved.
-        rules: [r.trigger_group_id, ...flow.map((s) => s.groupId), ...mine.map((x) => x.groupId)].filter((g, i, l): g is string => g !== null && rules.has(g) && l.indexOf(g) === i).sort().map((g) => ({ id: g, rule: rules.get(g) })),
+        rules: [r.trigger_group_id, ...flow.map((s) => s.groupId), ...mine.map((x) => x.groupId), ...shown.filter((x) => x.automation_id === r.id).map((x) => x.group_id)].filter((g, i, l): g is string => g !== null && rules.has(g) && l.indexOf(g) === i).sort().map((g) => ({ id: g, rule: rules.get(g) })),
       }),
     });
   }
@@ -304,7 +320,8 @@ export async function updateAutomation(tx: Tx, input: Actor & { id: string; name
   const dated = t.kind === 'fixed_date' || t.kind === 'yearly_date';
   // A new start that is a date has its own answer to "again", so the old choice goes with the old start.
   const repeat = input.repeatMonths === undefined ? (dated ? null : a.repeatMonths) : input.repeatMonths;
-  if (repeat !== null && (dated || typeof repeat !== 'number' || !Number.isInteger(repeat) || repeat < 1 || repeat > MAX_REPEAT_MONTHS)) throw new AutomationError(400, 'automation_repeat_invalid', { max: MAX_REPEAT_MONTHS });
+  const max = maxRepeatMonths(t.groupId === null ? undefined : (await tx.query<{ rule: GroupRule | null }>(`SELECT rule FROM groups WHERE tenant_id = $1 AND id = $2`, [input.tenant.id, t.groupId])).rows[0]?.rule ?? undefined);
+  if (repeat !== null && (dated || typeof repeat !== 'number' || !Number.isInteger(repeat) || repeat < 1 || repeat > max)) throw new AutomationError(400, 'automation_repeat_invalid', { max });
   await withUniqueName(tx, () => tx.query(
     `UPDATE automations SET name = $3, trigger_kind = $4::automation_trigger, trigger_group_id = $5, trigger_file_id = $6, trigger_at = $7, trigger_field = $8, updated_at = $9, repeat_months = $10, repeat_since = CASE WHEN $10::int IS NULL THEN NULL ELSE repeat_since END WHERE tenant_id = $1 AND id = $2`,
     [input.tenant.id, input.id, name, t.kind, t.groupId, t.fileId, t.at, t.fieldId, input.at, repeat]));
@@ -438,7 +455,7 @@ export async function removeStep(tx: Tx, input: Actor & { id: string; stepId: st
 
 export type StepProblem = { broadcastId: string; position: number; reason: 'lint_blocking' | 'warnings_not_acknowledged' | 'labelling_incomplete'; findings: LintFinding[] };
 /** Something the flow points at is gone, or it could go round for ever. `stepId` null = the exits. */
-export type FlowProblem = { stepId: string | null; code: 'group_unusable' | 'file_unusable' | 'message_unusable' | 'loop'; through?: string[] };
+export type FlowProblem = { stepId: string | null; code: 'group_unusable' | 'file_unusable' | 'message_unusable' | 'loop' | 'repeat_too_long'; through?: string[]; max?: number };
 export type ActivateOutcome =
   | { ok: true; automation: AutomationView }
   | { ok: false; reason: 'content_changed' | 'no_steps' | 'trigger_unusable' | 'trigger_busy' | 'date_past' }
@@ -447,6 +464,8 @@ export type ActivateOutcome =
 
 async function flowProblems(tx: Tx, tenantId: string, a: AutomationView): Promise<FlowProblem[]> {
   const out: FlowProblem[] = [];
+  // The group's rule can become one by date after the choice was made.
+  if (a.repeatMonths !== null && a.repeatMonths > a.trigger.maxRepeatMonths) out.push({ stepId: null, code: 'repeat_too_long', max: a.trigger.maxRepeatMonths });
   for (const s of a.steps) {
     const c = s.condition;
     if (s.kind === 'add_to_group' || s.kind === 'remove_from_group') { if (!(await groupOk(tx, tenantId, s.groupId, true))) out.push({ stepId: s.id, code: 'group_unusable' }); }

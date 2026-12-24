@@ -5,6 +5,8 @@
  *   npm run db:migrate                       # migrate the dev database
  *   npm run db:migrate -- --database <name>  # migrate any other database
  *   npm run db:migrate -- --status           # report, change nothing
+ *   npm run db:migrate -- --status --pending-stop-first
+ *                                            # only the pending ones the old release cannot live with (release.sh asks)
  *
  * Properties that matter:
  *   - forward-only: files are applied once, in filename order, each in its own transaction;
@@ -19,9 +21,11 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
+import { parseReleaseNotes, releaseNoteOf } from './lib/releaseNotes.ts';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = join(repoRoot, 'db', 'migrations');
+const notesFile = join(repoRoot, 'db', 'release-notes.txt');
 const policiesFile = join(repoRoot, 'db', 'policies', 'rls.sql');
 
 const args = process.argv.slice(2);
@@ -62,6 +66,20 @@ async function main() {
 
     const files = readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')).sort();
     if (files.length === 0) throw new Error(`no migrations found in ${migrationsDir}`);
+
+    if (args.includes('--pending-stop-first')) {
+      const notes = parseReleaseNotes(readFileSync(notesFile, 'utf8'), files);
+      for (const f of files) {
+        const sql = readFileSync(join(migrationsDir, f), 'utf8');
+        const seen = applied.get(f);
+        // Found out here, while everything is still serving, and not after it was stopped.
+        if (seen !== undefined && seen !== sha256(sql)) throw new Error(`migration ${f} was edited after being applied (checksum drift)`);
+        if (seen === undefined && releaseNoteOf(f, sql, notes) === 'stop-first') console.log(`STOP-FIRST ${f}`);
+      }
+      // release.sh trusts the answer only with this line: an empty list and no answer must not look the same.
+      console.log('CHECKED');
+      return;
+    }
 
     if (args.includes('--status')) {
       for (const f of files) console.log(`${applied.has(f) ? 'applied ' : 'PENDING '} ${f}`);

@@ -156,6 +156,7 @@ export const repeat = {
   every,
   countedFrom: 'סופרים מהיום שבו התחיל בפעם הקודמת. מי שחזר מוקדם מדי לא יקבל את הסדרה גם אחר כך, עד שיחזור שוב.',
   dateNote: 'בקבוצה לפי תאריך מתאים לבחור חצי שנה: כך הברכה יוצאת כל שנה, גם כשהיום זז קצת.',
+  dateMax: (max: number): string => `הקבוצה הזו מתמלאת לפי תאריך. כדי שאף אחד לא יפספס שנה, בחרו לכל היותר פעם ב${/^\d/.test(every(max)) ? '־' : ''}${every(max)}.`,
 } as const;
 
 export const trial = {
@@ -209,7 +210,7 @@ export const errors: Record<string, string> = {
   automation_field_not_found: 'שדה התאריך כבר לא קיים. בחרו אחר.',
   automation_exit_invalid: 'אחת הסיבות לעצירה לא מלאה.',
   automation_exit_is_start: 'אי אפשר לעצור בגלל הקבוצה שממנה הסדרה מתחילה.',
-  automation_repeat_invalid: 'בחרו כל כמה זמן אפשר לעבור את הסדרה שוב.',
+  automation_repeat_invalid: 'בחרו כל כמה זמן אפשר לעבור את הסדרה שוב. בקבוצה שמתמלאת לפי תאריך זה צריך להיות פחות משנה.',
   automation_exits_limit: 'אפשר עד 5 סיבות לעצירה.',
   automation_step_invalid: 'בחרו מה קורה בשלב הזה.',
   automation_flow_limit: 'אפשר עד 30 שלבים באוטומציה.',

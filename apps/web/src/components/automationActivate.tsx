@@ -122,7 +122,7 @@ export function ActivateDialog({
             <ul className="problem-list">
               {flow.map((p) => {
                 const at = steps.find((s) => s.id === p.stepId);
-                return <li key={`${p.stepId}:${p.code}`}><strong>{at ? stepTitle(at) : hf.exits.title}</strong>: {p.code === 'loop' ? hf.activate.loop(p.through ?? []) : hf.activate.problem[p.code]}</li>;
+                return <li key={`${p.stepId}:${p.code}`}><strong>{at ? stepTitle(at) : p.code === 'repeat_too_long' ? hf.repeat.title : hf.exits.title}</strong>: {p.code === 'loop' ? hf.activate.loop(p.through ?? []) : p.code === 'repeat_too_long' ? hf.repeat.dateMax(p.max ?? 1) : hf.activate.problem[p.code]}</li>;
               })}
             </ul>
           </div>

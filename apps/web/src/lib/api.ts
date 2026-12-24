@@ -1035,7 +1035,7 @@ export type AutomationView = {
   id: string; name: string; status: 'draft' | 'active' | 'paused';
   trigger: {
     kind: TriggerKind; groupId: string | null; groupName: string | null; fileId: string | null; fileName: string | null;
-    at: string | null; fieldId: string | null; fieldName: string | null; people: number | null; byDate: boolean;
+    at: string | null; fieldId: string | null; fieldName: string | null; people: number | null; byDate: boolean; maxRepeatMonths: number;
   };
   /** `null`: once per person. N: again when they come back, at most once in N months. */
   repeatMonths: number | null;
@@ -1044,7 +1044,7 @@ export type AutomationView = {
 };
 export type DateFieldOption = { id: string; name: string };
 export type StepProblem = { broadcastId: string; position: number; reason: 'lint_blocking' | 'warnings_not_acknowledged' | 'labelling_incomplete'; findings: LintFinding[] };
-export type FlowProblem = { stepId: string | null; code: 'group_unusable' | 'file_unusable' | 'message_unusable' | 'loop'; through?: string[] };
+export type FlowProblem = { stepId: string | null; code: 'group_unusable' | 'file_unusable' | 'message_unusable' | 'loop' | 'repeat_too_long'; through?: string[]; max?: number };
 export type ActivateOutcome =
   | { ok: true; automation: AutomationView }
   | { ok: false; reason: 'no_steps' | 'trigger_unusable' | 'trigger_busy' | 'date_past' }

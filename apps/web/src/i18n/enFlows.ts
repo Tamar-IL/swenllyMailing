@@ -271,7 +271,7 @@ export const activate = {
     message_unusable: 'The email in the condition is no longer available. Choose another.',
   } as Record<string, string>,
   loop: (through: string[]): string => (through.length === 0
-    ? 'The path itself causes the thing it starts from, so people would go round in circles. Change the group or the detail in the step.'
+    ? 'The path itself causes the thing it starts from, so people would go round in circles. Change the group, its conditions or the detail in the step.'
     : `The path moves people to the automation ${through.map((x) => `“${x}”`).join(', and from there to ')}, which sends them back here. So they don’t go round in circles, change a group or a detail, or pause it.`),
   noSteps: 'Add at least one email or action.',
 } as const;

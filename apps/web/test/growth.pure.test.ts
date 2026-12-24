@@ -10,6 +10,7 @@ import { RECIPES } from '../src/i18n/heFlows.ts';
 import { droppedSentences } from '../src/components/automationCopies.tsx';
 import { kitTexts } from '../src/pages/SignupKit.tsx';
 import { QUIET, mailtoButtonHtml, mailtoLink, qrMatrix, qrSvg } from '../src/lib/qr.ts';
+import { newSet, type ConditionDraft, type RuleDraft } from '../src/lib/rules.ts';
 import type { GroupRule } from '../src/lib/api.ts';
 
 describe('delays', () => {
@@ -56,11 +57,12 @@ describe('delays', () => {
 });
 
 describe('smart group rules', () => {
+  const one = (c: ConditionDraft): RuleDraft => ({ match: 'any', sets: [newSet([c])] });
   it('is not a rule until every condition is filled', () => {
     assert.ok(toRule(emptyRule()));
-    for (const kind of ['group', 'broadcast'] as const) assert.equal(toRule({ match: 'all', conditions: [newCondition(kind)] }), null, kind);
-    assert.equal(toRule({ match: 'all', conditions: [{ ...newCondition('joined'), days: '0' }] }), null);
-    assert.equal(toRule({ match: 'all', conditions: [{ ...newCondition('mailed'), days: '3651' }] }), null);
+    for (const kind of ['group', 'broadcast'] as const) assert.equal(toRule(one(newCondition(kind))), null, kind);
+    assert.equal(toRule(one({ ...newCondition('joined'), days: '0' })), null);
+    assert.equal(toRule(one({ ...newCondition('mailed'), days: '3651' })), null);
   });
   it('a saved rule survives a round trip through the form, "any file" included', () => {
     const rule: GroupRule = { match: 'any', conditions: [

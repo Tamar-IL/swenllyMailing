@@ -23,7 +23,7 @@ export const topics: HelpTopic[] = [
     { q: 'Why do people I imported show as “Unconfirmed”?', a: 'Each person confirms for themselves that they want your emails. Those who reply “כן” (yes) join, and those who don’t reply get nothing.' },
     { q: 'Someone unsubscribed. Can I add them back?', a: 'Only they can. If they email your sign-up address again and confirm, they return to the list.' },
     { q: 'What does “Bounced” mean?', a: 'Mail to this address came back. We stopped sending to it, so your campaigns keep reaching everyone else.' },
-    { q: 'What is a smart group?', a: 'A group that fills itself by conditions you set, for example people who joined this month. Before every send you see how many people are in it.' },
+    { q: 'What is a smart group?', a: 'A group that fills itself by conditions you set, for example people who joined this month, or people from your town who asked for a file. Before every send you see how many people are in it.' },
     { q: 'How do I know who has stopped reading?', a: 'There is no way to know who opens an email. The “List cleanup” tab shows who hasn’t asked for a file or written to our address for a long time. That is a sign, not proof.' },
   ] },
   { id: 'broadcasts', title: 'Campaigns', to: '/broadcasts', needs: 'campaigns', items: [

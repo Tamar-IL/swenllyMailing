@@ -166,13 +166,7 @@ export const people = {
 
 export const kitLink = { title: 'Does your audience also have internet access?', body: 'You can add a sign-up form: a link, a QR code or code for your site.', go: 'Go to sign-up forms' };
 
-export const rules = {
-  kind: 'Joined through a form', label: 'Form', any: 'Any form', gone: 'The form you chose was deleted. Choose another.',
-  ops: { joined: 'Joined through the form', not_joined: 'Did not join through the form' },
-  describe: (op: 'joined' | 'not_joined', name: string | null) => (name === null
-    ? (op === 'joined' ? 'Joined through a sign-up form' : 'Did not join through a sign-up form')
-    : `${op === 'joined' ? 'Joined' : 'Did not join'} through ${name === '' ? 'a deleted form' : `the form “${name}”`}`),
-};
+export const rules = { gone: 'The form you chose was deleted. Choose another.' };
 
 export const certificate = { requestedBy: 'How they signed up', byForm: 'With a sign-up form, and confirmed by email', address: 'Address typed in', text: 'What the form and the confirmation email said' };
 

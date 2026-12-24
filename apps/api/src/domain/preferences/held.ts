@@ -17,12 +17,13 @@
  * Only answers given since the person last joined count: whoever left and came back starts clean.
  * Every `...Ref` is SQL written in this codebase (a parameter or a column), never a value. `s` is the subscriber row.
  */
-const answer = (until: string): string => `SELECT p.picked, p.offered, p.general, p.paused_until FROM preference_changes p
+/** The answer that holds, or held at `until`: no row when they never answered since joining. */
+export const answerSql = (until: string): string => `SELECT p.picked, p.offered, p.general, p.paused_until FROM preference_changes p
     WHERE p.tenant_id = s.tenant_id AND p.subscriber_id = s.id AND p.at >= s.activated_at AND ${until} ORDER BY p.seq DESC LIMIT 1`;
 
 const either = (approvedRef: string | null, where: string): string => {
-  const now = `EXISTS (SELECT 1 FROM (${answer('true')}) v WHERE ${where})`;
-  return approvedRef === null ? now : `(${now} OR EXISTS (SELECT 1 FROM (${answer(`p.at <= ${approvedRef}`)}) v WHERE ${where}))`;
+  const now = `EXISTS (SELECT 1 FROM (${answerSql('true')}) v WHERE ${where})`;
+  return approvedRef === null ? now : `(${now} OR EXISTS (SELECT 1 FROM (${answerSql(`p.at <= ${approvedRef}`)}) v WHERE ${where}))`;
 };
 
 export const pausedSql = (atRef: string, approvedRef: string | null = null): string => either(approvedRef, `v.paused_until > ${atRef}`);
@@ -38,7 +39,7 @@ const inNoTopic = (approvedRef: string | null): string => {
   const member = `EXISTS (SELECT 1 FROM group_members pm WHERE pm.tenant_id = s.tenant_id AND pm.subscriber_id = s.id AND pm.group_id = t.id
                 ${approvedRef === null ? '' : `AND (${approvedRef} IS NULL OR pm.added_at <= ${approvedRef})`})`;
   const none = (until: string): string => `NOT EXISTS (SELECT 1 FROM (${topicIds}) t(id) WHERE COALESCE(
-      (SELECT t.id = ANY(v.picked) OR (NOT t.id = ANY(v.offered) AND ${member}) FROM (${answer(until)}) v), ${member}))`;
+      (SELECT t.id = ANY(v.picked) OR (NOT t.id = ANY(v.offered) AND ${member}) FROM (${answerSql(until)}) v), ${member}))`;
   const then = approvedRef === null ? '' : ` OR (${approvedRef} IS NOT NULL AND ${none(`p.at <= ${approvedRef}`)})`;
   return `(COALESCE((${PREFS} ->> 'enabled')::boolean AND (${PREFS} ->> 'topicsOnly')::boolean, false) AND (${none('true')}${then}))`;
 };

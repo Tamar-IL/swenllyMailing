@@ -4,9 +4,9 @@
 import type { DashboardRoute } from '../kernel.ts';
 import { HttpError, notFound } from '../kernel.ts';
 import { duplicateBroadcast, resendToMissed } from '../../domain/broadcast/copy.ts';
-import { checkRuleRefs, countMatching, parseRule, refreshSmartGroup, setRule } from '../../domain/groups/rules.ts';
-import { getGroup, GroupError, sendableCount } from '../../domain/groups/service.ts';
-import { movedByAutomation } from '../../domain/groups/uses.ts';
+import { checkRuleRefs, countMatching, groupsRead, parseRule, previewMatching, refreshSmartGroup, setRule, type GroupRule } from '../../domain/groups/rules.ts';
+import { ruleOptions } from '../../domain/groups/options.ts';
+import { getGroup, sendableCount } from '../../domain/groups/service.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
 import { idParam, requireOwner, withRefusals } from './ft2Shared.ts';
 import { sendExport } from './people.ts';
@@ -19,10 +19,18 @@ export const GROWTH_ROUTES: readonly DashboardRoute[] = [
       requireOwner(ctx);
       return withRefusals(ctx, async (tx) => {
         const rule = parseRule(ctx.body['rule']);
-        await checkRuleRefs(tx, ctx.principal.tenantId, rule);
-        return { matching: await countMatching(tx, ctx.principal.tenantId, rule, ctx.now) };
+        // Edited, a rule may go on leaning on the smart group it already leaned on, as when it is saved.
+        const was = (await tx.query<{ rule: GroupRule | null }>(`SELECT rule FROM groups WHERE tenant_id = $1 AND id::text = $2`, [ctx.principal.tenantId, String(ctx.body['groupId'] ?? '').toLowerCase()])).rows[0]?.rule;
+        await checkRuleRefs(tx, ctx.principal.tenantId, rule, new Set(was ? groupsRead(was) : []));
+        return ctx.body['sample'] === true
+          ? previewMatching(tx, ctx.principal.tenantId, rule, ctx.now)
+          : { matching: await countMatching(tx, ctx.principal.tenantId, rule, ctx.now) };
       });
     },
+  },
+  {
+    method: 'GET', url: '/api/group-rules/options', auth: 'session', capability: 'read',
+    handler: (ctx) => ctx.tenant((tx) => ruleOptions(tx, ctx.principal.tenantId)),
   },
   {
     method: 'POST', url: '/api/groups/:id/rule', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'group',
@@ -33,7 +41,6 @@ export const GROWTH_ROUTES: readonly DashboardRoute[] = [
       requireOwner(ctx);
       const groupId = idParam(ctx, 'group');
       const group = await withRefusals(ctx, async (tx) => {
-        if (ctx.body['rule'] && await movedByAutomation(tx, ctx.principal.tenantId, groupId)) throw new GroupError(409, 'group_changed_by_automation');
         await setRule(tx, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, groupId, rule: ctx.body['rule'] ?? null, at: ctx.now });
         const g = (await getGroup(tx, ctx.principal.tenantId, groupId))!;
         return { ...g, sendable: await sendableCount(tx, ctx.principal.tenantId, groupId, ctx.now) };

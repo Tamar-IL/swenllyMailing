@@ -8,6 +8,7 @@
 import type { Tx } from '../../db/pool.ts';
 import { audit, auditRefusalThrottled } from '../audit/log.ts';
 import { FIELD_NAME_MAX, fieldKey, fieldKeysIn, isFieldName, RESERVED_FIELD_NAMES, type FieldLookup } from '../design/personalize.ts';
+import { ruleNamesSql } from '../groups/rules.ts';
 import { GroupError } from '../groups/service.ts';
 import { FIELD_KINDS, parseFieldValue, shownValue, type FieldKind } from './values.ts';
 
@@ -170,7 +171,7 @@ export async function fieldUse(tx: Tx, tenantId: string, id: string): Promise<(F
       WHERE v.tenant_id = $1 AND v.field_id = $2 AND NOT s.is_test`, [tenantId, id])).rows[0]!.n);
   const groups = await tx.query<{ id: string; name: string }>(
     `SELECT id, name::text AS name FROM groups WHERE tenant_id = $1
-        AND jsonb_path_exists(rule, '$.conditions[*] ? (@.fieldId == $f)', jsonb_build_object('f', $2::uuid::text)) ORDER BY name`, [tenantId, id]);
+        AND ${ruleNamesSql('rule', 'fieldId', '$2')} ORDER BY name`, [tenantId, id]);
   // "Every year on this date" starts from the field itself: without it nobody would ever get in again.
   // So does "when it is set", and a step that writes it would have nothing to write to.
   const starts = await tx.query<{ id: string; name: string }>(

@@ -169,7 +169,7 @@ describe('smart groups', () => {
 
   it('counts before it is set, and refuses what it cannot run', async () => {
     assert.deepEqual((await post(w, '/api/group-rules/preview', { rule: RECENT })).body, { matching: 1 });
-    for (const rule of [{ match: 'all', conditions: [] }, { match: 'x', conditions: RECENT.conditions }, { match: 'all', conditions: Array(6).fill(RECENT.conditions[0]) },
+    for (const rule of [{ match: 'all', conditions: [] }, { match: 'x', conditions: RECENT.conditions }, { match: 'all', conditions: Array(9).fill(RECENT.conditions[0]) },
       { match: 'all', conditions: [{ kind: 'joined', op: 'within', days: "1'; DROP TABLE x" }] }, { match: 'all', conditions: [{ kind: 'group', op: 'in', groupId: w.shop.id }] }]) {
       assert.equal((await post(w, '/api/group-rules/preview', { rule })).status, 400, JSON.stringify(rule));
     }

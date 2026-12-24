@@ -9,7 +9,8 @@
  * with its microseconds. A timestamp cut to milliseconds, or used alone, skips people.
  */
 import type { Tx } from '../../db/pool.ts';
-import { checkRuleRefs, compileRule, parseRule, type Condition } from '../groups/rules.ts';
+import { groupsOf, parseCondition, type Condition } from '../groups/conditions.ts';
+import { MAX_CONDITIONS, checkRuleRefs, compileRule } from '../groups/rules.ts';
 import { GroupError } from '../groups/service.ts';
 import { SUBSCRIBER_STATUSES, type SubscriberRow, type SubscriberStatus } from '../dashboard/subscribers.ts';
 import { valuesOf } from './fields.ts';
@@ -28,10 +29,12 @@ export async function readFilter(tx: Tx, tenantId: string, raw: unknown): Promis
   const q = typeof o['q'] === 'string' ? o['q'].normalize('NFC').replace(/\p{Cf}/gu, '').trim().slice(0, 200) : '';
   const list = o['conditions'];
   if (list !== undefined && list !== null && !Array.isArray(list)) throw new GroupError(400, 'filter_invalid', { field: 'conditions' });
-  const conditions = Array.isArray(list) && list.length > 0 ? parseRule({ match: 'all', conditions: list }).conditions : [];
+  if (Array.isArray(list) && list.length > MAX_CONDITIONS) throw new GroupError(400, 'rule_too_long', { max: MAX_CONDITIONS });
+  // One flat list, all of which hold. A set of conditions is a smart group's.
+  const conditions = ((list ?? []) as unknown[]).map((c, i) => parseCondition(c, `conditions.${i}`));
   if (conditions.length > 0) {
     // Unlike a rule, a filter may name a smart group: it is read once and nothing depends on it.
-    const smartOk = new Set(conditions.flatMap((c) => (c.kind === 'group' ? [c.groupId] : [])));
+    const smartOk = new Set(conditions.flatMap(groupsOf));
     await checkRuleRefs(tx, tenantId, { match: 'all', conditions }, smartOk);
   }
   return { status: status as SubscriberStatus | null, q, conditions };

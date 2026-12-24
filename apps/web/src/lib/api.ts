@@ -1084,17 +1084,35 @@ export type GallerySummary = { key: string; name: string; category: GalleryCateg
 export type GalleryList = { items: GallerySummary[]; branded: boolean };
 export type GalleryItem = GallerySummary & { design: EmailDesign; spots: string[]; branded: EmailDesign | null };
 
+/** What a smart group and the list's filter ask about a person. The server's list: apps/api/src/domain/groups/conditions.ts. */
+export type CountOp = 'at_least' | 'at_most' | 'exactly';
 export type RuleCondition =
-  | { kind: 'joined'; op: 'within' | 'before'; days: number }
+  | { kind: 'joined'; op: 'within' | 'before' | 'ago'; days: number }
+  | { kind: 'joined'; op: 'between'; from: string | null; to: string | null }
   | { kind: 'group'; op: 'in' | 'not_in'; groupId: string }
+  | { kind: 'groups'; op: 'any' | 'all' | 'none'; groupIds: string[] }
   | { kind: 'broadcast'; op: 'received' | 'not_received'; broadcastId: string }
-  | { kind: 'mailed'; op: 'within' | 'not_within'; days: number }
-  | { kind: 'source'; op: 'is'; value: 'import' | 'inbound_email' }
+  | { kind: 'mailed' | 'wrote'; op: 'within' | 'not_within'; days: number }
+  | { kind: 'mail_count' | 'file_count' | 'bounce_count'; op: CountOp; count: number; days: number | null }
+  | { kind: 'source'; op: 'is' | 'is_not'; value: 'inbound_email' | 'web_form' | 'import' | 'file' | 'hand' | 'api' }
+  | { kind: 'import'; op: 'from' | 'not_from'; batchId: string }
   | { kind: 'form'; op: 'joined' | 'not_joined'; formId: string | null }
-  | { kind: 'file'; op: 'requested' | 'not_requested'; fileId: string | null }
-  | { kind: 'field'; op: string; fieldId: string; value?: string | number }
+  | { kind: 'file'; op: 'requested' | 'not_requested'; fileId: string | null; days?: number }
+  | { kind: 'automation'; op: 'started' | 'not_started' | 'inside' | 'finished'; automationId: string }
+  | { kind: 'field'; op: string; fieldId: string; value?: string | number | string[] }
+  | { kind: 'address'; op: string; value: string }
+  | { kind: 'name'; op: string; value?: string }
+  | { kind: 'topic'; op: 'chosen' | 'not_chosen' | 'left_out'; groupId: string }
+  | { kind: 'choice'; op: 'paused' | 'not_paused' | 'general_off' | 'general_on' }
   | { kind: 'activity'; op: 'silent'; days: number };
-export type GroupRule = { match: 'all' | 'any'; conditions: RuleCondition[] };
+export type RuleSet = { match: 'all' | 'any'; conditions: RuleCondition[] };
+/** One set of conditions, written plainly; or several, each a set of its own. */
+export type GroupRule = RuleSet | { match: 'all' | 'any'; conditions: ({ kind: 'set' } & RuleSet)[] };
+export type RuleOption = { id: string; name: string; gone: boolean };
+export type RuleOptions = {
+  groups: (RuleOption & { smart: boolean })[]; broadcasts: RuleOption[]; files: RuleOption[]; forms: RuleOption[]; automations: RuleOption[];
+  imports: { id: string; name: string | null; at: string; people: number; gone: boolean }[]; topics: RuleOption[]; pause: boolean;
+};
 
 export type TriggerKind = 'subscribed' | 'joined_group' | 'file_requested' | 'any_file_requested' | 'fixed_date' | 'yearly_date'
   | 'left_group' | 'field_set' | 'form_confirmed' | 'date_offset' | 'quiet';

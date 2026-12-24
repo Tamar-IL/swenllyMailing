@@ -71,13 +71,13 @@ export type Signal = { kind: 'in' | 'out'; group: string } | { kind: 'field'; fi
 /** A change a flow makes. A field that is cleared starts nothing by itself, but a smart group may read it. */
 export type Act = Signal | { kind: 'cleared'; field: string };
 export type LoopNode = { id: string; name: string; starts: Signal | null; acts: readonly Act[] };
-/** For each smart group, the groups and fields its rule reads. */
+/** For each smart group, what its rule reads: groups, fields, and automations people went through. */
 export type SmartReads = ReadonlyMap<string, readonly string[]>;
 
 /** Everything that can happen when this automation acts: its own changes, and people moving in and out of smart groups built on them. */
 function reachOf(n: LoopNode, smart: SmartReads): Act[] {
   const out = [...n.acts];
-  const changed = new Set(n.acts.map((a) => ('group' in a ? a.group : a.field)));
+  const changed = new Set([n.id, ...n.acts.map((a) => ('group' in a ? a.group : a.field))]);
   for (let grew = true; grew;) {
     grew = false;
     for (const [g, reads] of smart) {

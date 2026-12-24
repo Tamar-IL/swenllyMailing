@@ -51,10 +51,13 @@ The preview answers carry their own CSP (sandbox, no script, no network, framed 
 
 ## 3. Smart groups
 
-`POST /api/group-rules/preview {rule}` returns `{matching}`; `POST /api/groups/:id/rule {rule|null}`; `POST /api/groups/:id/refresh`.
-Up to 5 conditions, match all or any. Members are ordinary rows refreshed when the owner opens the group or the send
+`POST /api/group-rules/preview {rule, sample?, groupId?}` returns `{matching}`, and with `sample: true` a few of the people; `POST /api/groups/:id/rule {rule|null}`; `POST /api/groups/:id/refresh`.
+A rule is up to 8 conditions, match all or any; or up to 5 such sets, themselves matched all or any (`{match, conditions:
+[{kind: 'set', match, conditions}]}`). The kinds are listed in `domain/groups/conditions.ts`, each a fact we hold: opens and clicks
+are never asked about. A "not" holds for a person who has no value. `GET /api/group-rules/options` names what a condition can point at,
+and what a saved one points at after it is gone. A refusal says where: `field: 'conditions.0.conditions.2'`. Members are ordinary rows refreshed when the owner opens the group or the send
 review, and frozen while a scheduled send points at the group, so what is reviewed is what is mailed (decision O6 holds).
-Errors: `rule_invalid`, `rule_group_is_smart`, `group_has_members` (a hand-picked list is never replaced), `group_used_in_rule`, `group_is_smart`,
+Errors: `rule_invalid`, `rule_too_long`, `rule_too_many_sets`, `rule_group_is_smart`, `automation_in_rule` (deleting an automation a rule asks about), `group_has_members` (a hand-picked list is never replaced), `group_used_in_rule`, `group_is_smart`,
 `group_triggers_automation` (once an automation that greets the group has been turned on, a new rule would mail people who were there all along).
 
 ## 4. Automations

@@ -11,7 +11,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, ErrorState, Loading, Modal, TextField } from './primitives.tsx';
-import { RuleBuilder, emptyRule, ruleMessage, toRule, type RuleDraft } from './ruleBuilder.tsx';
+import { RuleBuilder, draftFromRule, emptyRule, ruleMessage, toRule, type RuleDraft } from './ruleBuilder.tsx';
 import { useStable } from './automation.tsx';
 import { growth as hg } from '../i18n/index.ts';
 import { InfoStrip } from './status.tsx';
@@ -19,7 +19,7 @@ import { Machine, UserText } from '../lib/bidi.tsx';
 import { main as he } from '../i18n/index.ts';
 import { people as hp } from '../i18n/index.ts';
 import {
-  api, ApiError, type MembershipEffect, type MembershipPreview, type SubscriberPage,
+  api, ApiError, type GroupRule, type MembershipEffect, type MembershipPreview, type SubscriberPage,
 } from '../lib/api.ts';
 import { codeOf, fallbackMessage } from '../lib/ft2.ts';
 import { formatNumber } from '../lib/format.ts';
@@ -93,22 +93,24 @@ export function GroupNameDialog({
  * made is removed again, so a failed attempt leaves nothing behind.
  */
 export function CreateGroupDialog({
-  open, onCreated, onClose, startWith = 'plain',
-}: { open: boolean; startWith?: 'plain' | 'smart'; onCreated: (name: string, id: string) => void; onClose: () => void }) {
+  open, onCreated, onClose, startWith = 'plain', start,
+}: { open: boolean; startWith?: 'plain' | 'smart'; /** Conditions to go on from, and a name for them. */ start?: { name: string; rule: GroupRule } | null; onCreated: (name: string, id: string) => void; onClose: () => void }) {
   const [kind, setKind] = useState<'plain' | 'smart'>('plain');
   const [name, setName] = useState('');
   const [rule, setRule] = useState<RuleDraft>(emptyRule);
+  const [tried, setTried] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [nameError, setNameError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const close = useStable(onClose);
 
-  useEffect(() => { if (open) { setKind(startWith); setName(''); setRule(emptyRule()); setError(null); setNameError(null); } }, [open, startWith]);
+  useEffect(() => { if (open) { setKind(start ? 'smart' : startWith); setName(start?.name ?? ''); setRule(start ? draftFromRule(start.rule) : emptyRule()); setTried(false); setError(null); setNameError(null); } }, [open, startWith, start]);
 
   const submit = async () => {
     if (inFlight.current) return;
     if (name.trim() === '') { setNameError(he.groups.nameErrors['name_required']!); return; }
+    setTried(true);
     const smart = kind === 'smart' ? toRule(rule) : null;
     if (kind === 'smart' && !smart) { setError(hg.rules.errors['rule_invalid']!); return; }
     inFlight.current = true;
@@ -154,7 +156,7 @@ export function CreateGroupDialog({
           ))}
         </fieldset>
       </form>
-      {kind === 'smart' ? <RuleBuilder value={rule} onChange={(r) => { setRule(r); setError(null); }} /> : null}
+      {kind === 'smart' ? <RuleBuilder value={rule} onChange={(r) => { setRule(r); setError(null); }} examples={!start} onExample={(example) => { if (name.trim() === '') setName(example); }} showMissing={tried} /> : null}
       {error ? <InfoStrip tone="warn"><p role="alert">{error}</p></InfoStrip> : null}
     </Modal>
   );

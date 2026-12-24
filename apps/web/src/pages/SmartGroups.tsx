@@ -8,7 +8,7 @@ import { ScreenHeader } from '../components/status.tsx';
 import { SubscribersSubnav } from '../components/subnav.tsx';
 import { CreateGroupDialog } from '../components/groups.tsx';
 import { Suggestions } from '../components/people/Suggestions.tsx';
-import type { GroupView } from '../lib/api.ts';
+import type { GroupRule, GroupView } from '../lib/api.ts';
 import { formatDateTime, formatNumber } from '../lib/format.ts';
 import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
 import { main as he } from '../i18n/index.ts';
@@ -20,6 +20,8 @@ export function SmartGroupsScreen() {
   const toast = useToast();
   const list = useQuery<{ groups: GroupView[] }>('/api/groups');
   const [creating, setCreating] = useState(false);
+  const [start, setStart] = useState<{ name: string; rule: GroupRule } | null>(null);
+  const open = (from: typeof start) => { setStart(from); setCreating(true); };
   const groups = (list.data?.groups ?? []).filter((g) => g.rule);
   const columns: Column<GroupView>[] = [
     { key: 'name', header: he.groups.columns.name, primary: true, stackedAs: 'headline', cell: (g) => <Link to={`/subscribers/groups/${g.id}`} className="cell-link"><UserText value={g.name} /></Link> },
@@ -28,10 +30,10 @@ export function SmartGroupsScreen() {
   ];
   return (
     <>
-      <ScreenHeader title={he.subscribers.title} actions={owner ? <Button variant="primary" onClick={() => setCreating(true)}>{t.smart.newSmart}</Button> : undefined} />
+      <ScreenHeader title={he.subscribers.title} actions={owner ? <Button variant="primary" onClick={() => open(null)}>{t.smart.newSmart}</Button> : undefined} />
       <SubscribersSubnav />
       <p className="lead">{t.smart.lead}</p>
-      <Suggestions onCreated={list.refetch} />
+      <Suggestions onCreated={list.refetch} onAdapt={open} />
       <section aria-labelledby="my-smart">
         <h2 id="my-smart" className="page-sub">{t.smart.mine}</h2>
         {list.loading && !list.data ? <Loading label={he.shell.loading} /> : null}
@@ -39,7 +41,7 @@ export function SmartGroupsScreen() {
         {list.data && groups.length === 0 ? <EmptyState title={t.smart.none} body={t.smart.noneBody} /> : null}
         {groups.length > 0 ? <DataTable caption={t.smart.mine} columns={columns} rows={groups} rowKey={(g) => g.id} /> : null}
       </section>
-      <CreateGroupDialog open={creating} startWith="smart" onClose={() => setCreating(false)}
+      <CreateGroupDialog open={creating} startWith="smart" start={start} onClose={() => setCreating(false)}
         onCreated={(name, id) => { setCreating(false); toast(t.smart.created(name)); navigate(`/subscribers/groups/${id}`); }} />
     </>
   );

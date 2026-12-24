@@ -322,6 +322,7 @@ export type BroadcastSummary = {
 };
 
 export type BroadcastReport = BroadcastSummary & {
+  held?: { choice: number; pause: number };
   design?: EmailDesign | null;
   subjectB?: string | null;
   variants?: VariantResult[];
@@ -878,7 +879,7 @@ export type GroupView = {
 };
 
 export type GroupMemberRow = {
-  subscriberId: string; email: string; status: string; addedAt: string; source: 'import' | 'manual' | 'rule' | 'form';
+  subscriberId: string; email: string; status: string; addedAt: string; source: 'import' | 'manual' | 'rule' | 'form' | 'preference';
 };
 export type GroupMembersPage = { rows: GroupMemberRow[]; total: number; page: number };
 
@@ -959,7 +960,7 @@ export type BroadcastReview = {
     groupGone?: boolean;
     choiceRequired: boolean; sendable: number;
     /** Counts of people left out, by reason (an object, not a number). */
-    excluded: { pending: number; unsubscribed: number; bounced: number; suppressed: number; test: number };
+    excluded: { pending: number; unsubscribed: number; bounced: number; suppressed: number; test: number; notChosen?: number; paused?: number };
   };
 };
 

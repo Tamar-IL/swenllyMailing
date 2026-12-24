@@ -25,6 +25,7 @@ import { defaultSchedule, resolveSchedule, SchedulePicker } from './designer/Sch
 import * as heD from '../i18n/heDesigner.ts';
 import { Machine, UserText } from '../lib/bidi.tsx';
 import * as he from '../i18n/he.ts';
+import * as hp from '../i18n/hePreferences.ts';
 import {
   api, ApiError, type AudienceChoice, type BroadcastReview, type GroupView, type ScheduleOutcome,
 } from '../lib/api.ts';
@@ -244,6 +245,8 @@ export function SendModal(p: SendModalProps) {
                   ? he.interpolate(he.sendModal.excludedGroup, { k: formatNumber(review.audience.excluded.pending) }).join('')
                   : he.interpolate(he.composer.recipientsExcluded, { n: formatNumber(review.audience.excluded.pending) }).join('')}
               </div>
+              {review.audience.excluded.notChosen ? <div className="footnote">{hp.held.choice(review.audience.excluded.notChosen)}</div> : null}
+              {review.audience.excluded.paused ? <div className="footnote">{hp.held.pause(review.audience.excluded.paused)}</div> : null}
             </Pair>
             <Pair label={he.sendModal.subject}><UserText value={review.subject} /></Pair>
             {review.subjectB ? <Pair label={heD.schedule.subjectSecond}><UserText value={review.subjectB} /></Pair> : null}

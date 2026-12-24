@@ -188,6 +188,8 @@ const ROUTES: Record<string, (keyof typeof OPS)[]> = {
   'DELETE /api/campaign-folders/:id': ['campaignFolders'],
   'DELETE /api/pictures/:id': ['pictureChange'],
   'DELETE /api/subscriber-fields/:id': ['subscriberFields', 'subscriberValues'],
+  'POST /api/preferences': ['settings'],
+  'POST /api/preferences/preview': ['settings'],
   'PATCH /api/brand': ['brand'],
   'PATCH /api/campaign-folders/:id': ['campaignFolders'],
   'PATCH /api/campaigns/:id': ['campaignFiling'],

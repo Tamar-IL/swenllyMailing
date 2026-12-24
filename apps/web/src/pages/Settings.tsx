@@ -39,6 +39,7 @@ import * as he from '../i18n/he.ts';
 import { api, ApiError, type DriveConnectResponse, type DriveConnection, type SettingsView } from '../lib/api.ts';
 import { useQuery, useToast } from '../lib/hooks.tsx';
 import { BrandSection } from '../components/pictures/BrandSection.tsx';
+import { PreferencesSection } from '../components/preferences/PreferencesSection.tsx';
 import { IntegrationsSettingsSection } from '../components/integrations/shared.tsx';
 import { AssistantSettingsSection } from '../components/assistantSettings.tsx';
 
@@ -266,6 +267,8 @@ export function SettingsScreen() {
 
       {/* B — consent mode (AC-S6, D8). Displayed and recorded; changed through support. */}
       <BrandSection businessName={displayName} />
+
+      <PreferencesSection />
 
       <Section title={he.settings.sections.consent}>
         <p className="setting-current">

@@ -24,6 +24,7 @@ import { Button, ErrorState, Loading, Modal } from '../components/primitives.tsx
 import { ConsentCertificate } from '../components/evidence.tsx';
 import { FeedList } from '../components/narration.tsx';
 import { ScreenHeader, Section, StatusChip } from '../components/status.tsx';
+import { PreferenceHistory } from '../components/preferences/PreferenceHistory.tsx';
 import * as he from '../i18n/he.ts';
 import { formatDate } from '../lib/format.ts';
 import { api, type ConsentProofPage, type SubscriberDetail } from '../lib/api.ts';
@@ -118,6 +119,8 @@ export function SubscriberDetailScreen() {
       </Section>
 
       {/* Region 3 — the timeline, in the SAME sentence forms as the Home feed. */}
+      <PreferenceHistory subscriberId={id!} />
+
       <Section title={he.subscriberDetail.historyTitle}>
         {timeline.length > 0
           ? <FeedList events={timeline} now={now} />

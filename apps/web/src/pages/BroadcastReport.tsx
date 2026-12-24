@@ -37,6 +37,7 @@ import { MailPreview } from '../components/evidence.tsx';
 import { CancelWindow, PacedProgress } from '../components/narration.tsx';
 import { IconCheck } from '../components/icons.tsx';
 import * as he from '../i18n/he.ts';
+import * as hp from '../i18n/hePreferences.ts';
 import { formatDateTime, formatNumber, secondsUntil } from '../lib/format.ts';
 import { api, type BroadcastReport, type CancelOutcome } from '../lib/api.ts';
 import { useNow, useQuery, useToast } from '../lib/hooks.tsx';
@@ -125,7 +126,7 @@ export function BroadcastReportScreen() {
     },
     {
       key: 'reason', header: 'הסיבה',
-      cell: (row) => (row.reason ? <UserText value={row.reason} /> : <span className="muted">—</span>),
+      cell: (row) => (row.reason ? <UserText value={hp.held.reason[row.reason] ?? row.reason} /> : <span className="muted">—</span>),
     },
     {
       key: 'at', header: he.broadcasts.columns.sentAt,
@@ -207,6 +208,13 @@ export function BroadcastReportScreen() {
         <OutcomeTile value={o.complained} copy={he.broadcasts.outcomes.complained} />
         <OutcomeTile value={o.queued} copy={he.broadcasts.outcomes.queued} />
       </div>
+
+      {data.held && data.held.choice + data.held.pause > 0 ? (
+        <InfoStrip>
+          {data.held.choice > 0 ? <p>{hp.held.reportChoice(data.held.choice)}</p> : null}
+          {data.held.pause > 0 ? <p>{hp.held.reportPause(data.held.pause)}</p> : null}
+        </InfoStrip>
+      ) : null}
 
       {/* The absence, named. */}
       <InfoStrip>{he.broadcasts.noOpens}</InfoStrip>

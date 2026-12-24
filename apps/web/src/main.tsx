@@ -23,6 +23,7 @@ import './styles/growth.css';
 import './styles/campaigns.css';
 import './styles/people.css';
 import './styles/integrations.css';
+import './styles/preferences.css';
 import './styles/forms.css';
 import './styles/print.css';
 

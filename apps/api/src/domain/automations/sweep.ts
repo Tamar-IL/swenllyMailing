@@ -15,6 +15,7 @@ import type { Queue } from '../../jobs/queue.ts';
 import { restUntil } from '../../lib/restTimes.ts';
 import { audit } from '../audit/log.ts';
 import { automationAllowance } from '../billing/entitlements.ts';
+import { sendableSql } from '../broadcast/sendable.ts';
 import { groupHeld, refreshSmartGroup } from '../groups/rules.ts';
 import { findTenantById } from '../tenant/resolveAddress.ts';
 import { LATE_DAYS, MAX_ROUNDS, STEP_ORDER_SQL, orderSteps, type FlowStep, type LeftReason, type TriggerKind } from './flow.ts';
@@ -66,13 +67,6 @@ export function checkSql(step: Pick<FlowStep, 'checkKind' | 'fileId'>, ref: stri
 }
 export const checkRef = (s: Pick<FlowStep, 'checkKind' | 'groupId' | 'messageId' | 'fileId'>): string | null =>
   (s.checkKind === 'group' ? s.groupId : s.checkKind === 'message' ? s.messageId : s.fileId);
-
-/** The four conditions of a lawful send, stated so that a person who fails one is not selected. The guard trigger on
- *  `broadcast_recipients` states them again, and is the one that makes them true. */
-export const sendableSql = (at: string): string => `s.status = 'ACTIVE' AND NOT s.is_test
-  AND EXISTS (SELECT 1 FROM consent_records c WHERE c.tenant_id = s.tenant_id AND c.subscriber_id = s.id
-                 AND c.state = 'confirmed' AND c.revoked_at IS NULL AND c.trust_basis = 'dmarc_verified')
-  AND NOT EXISTS (SELECT 1 FROM suppressions sup WHERE sup.tenant_id = s.tenant_id AND sup.email = s.email AND (sup.permanent OR sup.expires_at > ${at}))`;
 
 // ---- entering -----------------------------------------------------------------------------------
 

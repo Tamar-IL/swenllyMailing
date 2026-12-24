@@ -32,11 +32,8 @@
  * (`trust_basis = 'operator_release'`) for a message the auth gate never verified; a forged
  * quarantine backlog, released in bulk on a single-opt-in tenant, materialised straight onto the
  * next `פרסומת`-labelled broadcast — nobody who wrote that consent record ever heard from this
- * tenant. **SENDABLE now additionally requires `trust_basis = 'dmarc_verified'`** — kept
- * byte-identical to the trigger's own copy of this predicate in migration `0192` (see that
- * migration's header for why the predicate is inline in both places rather than one shared
- * function: `db/policies/rls.sql`, the file every new grant lives in, is on a parallel worktree
- * this round does not touch). An `operator_release` leg unblocks a MESSAGE; it never manufactures
+ * tenant. **SENDABLE now additionally requires `trust_basis = 'dmarc_verified'`**
+ * (`sendable.ts` for the whole rule; the trigger in migration 0426 states it again). An `operator_release` leg unblocks a MESSAGE; it never manufactures
  * consent — the "כן" reply a released subscribe now always requires (`domain/subscribe/
  * confirm.ts`'s `recordVerifiedConfirmation`) is what actually earns a `dmarc_verified` row.
  * ---------------------------------------------------------------------------------------------
@@ -45,6 +42,7 @@ import type { FieldLookup } from '../design/personalize.ts';
 import { lookupForSubscriber } from '../people/fields.ts';
 import type { Tx } from '../../db/pool.ts';
 import { audit } from '../audit/log.ts';
+import { sendableSql, suppressedSql } from './sendable.ts';
 
 export type MaterializeInput = {
   tenantId: string;
@@ -62,7 +60,8 @@ export type MaterializeInput = {
 
 export type MaterializeOutcome = {
   recipientCount: number;
-  /** The counts UX §2.4's send-confirmation modal shows as "לא ייכללו". */
+  /** The counts UX §2.4's send-confirmation modal shows as "לא ייכללו". `suppressed` = active, and still may not be written to,
+   *  so that recipients + suppressed is always the number of active people. */
   excluded: { pending: number; unsubscribed: number; bounced: number; suppressed: number; test: number };
 };
 
@@ -84,19 +83,7 @@ export async function materializeRecipients(tx: Tx, input: MaterializeInput): Pr
        SELECT $1, $2, s.id
          FROM subscribers s
         WHERE s.tenant_id = $1
-          AND s.status = 'ACTIVE'
-          AND s.is_test = $3
-          -- RT4-01: SENDABLE consent only — kept identical to migration 0192's copy of this
-          -- predicate in broadcast_recipients_guard_insert (see that migration's header).
-          AND EXISTS (
-                SELECT 1 FROM consent_records c
-                 WHERE c.tenant_id = s.tenant_id AND c.subscriber_id = s.id
-                   AND c.state = 'confirmed' AND c.revoked_at IS NULL
-                   AND c.trust_basis = 'dmarc_verified')
-          AND NOT EXISTS (
-                SELECT 1 FROM suppressions sup
-                 WHERE sup.tenant_id = s.tenant_id AND sup.email = s.email
-                   AND (sup.permanent OR sup.expires_at > $4))
+          AND ${sendableSql('$4', '$3')}
           AND ($5::uuid IS NULL OR EXISTS (SELECT 1 FROM group_members gm
                 WHERE gm.tenant_id = s.tenant_id AND gm.subscriber_id = s.id AND gm.group_id = $5))
         ORDER BY s.created_at, s.id
@@ -140,26 +127,14 @@ export async function materializeRecipients(tx: Tx, input: MaterializeInput): Pr
 /**
  * How many recipients `materializeRecipients` WOULD insert for a real (non-self-test) broadcast
  * right now — the number the billing send gate reserves against the monthly quota
- * (`domain/billing/entitlements.ts`, §5.3). The WHERE clause is kept byte-identical to the one
- * above (and so to migration 0192's trigger copy): a count that disagreed with the set actually
- * materialized would reserve the wrong amount.
+ * (`domain/billing/entitlements.ts`, §5.3): the same rule, `sendable.ts`.
  */
 export async function countSendable(tx: Tx, tenantId: string, at: Date, audienceGroupId: string | null = null): Promise<number> {
   const r = await tx.query<{ n: string }>(
     `SELECT count(*)::text AS n
        FROM subscribers s
       WHERE s.tenant_id = $1
-        AND s.status = 'ACTIVE'
-        AND s.is_test = false
-        AND EXISTS (
-              SELECT 1 FROM consent_records c
-               WHERE c.tenant_id = s.tenant_id AND c.subscriber_id = s.id
-                 AND c.state = 'confirmed' AND c.revoked_at IS NULL
-                 AND c.trust_basis = 'dmarc_verified')
-        AND NOT EXISTS (
-              SELECT 1 FROM suppressions sup
-               WHERE sup.tenant_id = s.tenant_id AND sup.email = s.email
-                 AND (sup.permanent OR sup.expires_at > $2))
+        AND ${sendableSql('$2')}
         AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM group_members gm
               WHERE gm.tenant_id = s.tenant_id AND gm.subscriber_id = s.id AND gm.group_id = $3))`,
     [tenantId, at, audienceGroupId]);
@@ -181,10 +156,7 @@ export async function countExcluded(
        count(*) FILTER (WHERE s.status = 'PENDING'      AND NOT s.is_test)::text AS pending,
        count(*) FILTER (WHERE s.status = 'UNSUBSCRIBED' AND NOT s.is_test)::text AS unsubscribed,
        count(*) FILTER (WHERE s.status = 'BOUNCED'      AND NOT s.is_test)::text AS bounced,
-       count(*) FILTER (WHERE s.status = 'ACTIVE' AND NOT s.is_test AND EXISTS (
-                 SELECT 1 FROM suppressions sup
-                  WHERE sup.tenant_id = s.tenant_id AND sup.email = s.email
-                    AND (sup.permanent OR sup.expires_at > $2)))::text            AS suppressed,
+       count(*) FILTER (WHERE s.status = 'ACTIVE' AND NOT s.is_test AND NOT (${sendableSql('$2')}))::text AS suppressed,
        count(*) FILTER (WHERE s.is_test)::text                                    AS test
      FROM subscribers s WHERE s.tenant_id = $1
         AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM group_members gm
@@ -334,9 +306,7 @@ export async function skipSuppressedRecipients(
     `UPDATE broadcast_recipients r
         SET status = 'skipped', skip_reason = 'suppressed'
       WHERE r.tenant_id = $1 AND r.broadcast_id = $2 AND r.status IN ('queued','sending')
-        AND EXISTS (SELECT 1 FROM suppressions sup
-                     WHERE sup.tenant_id = r.tenant_id AND sup.email = r.email
-                       AND (sup.permanent OR sup.expires_at > $3))`,
+        AND ${suppressedSql('r.tenant_id', 'r.email', '$3')}`,
     [tenantId, broadcastId, at]);
   return r.rowCount ?? 0;
 }

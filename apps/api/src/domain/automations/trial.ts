@@ -9,7 +9,8 @@ import type { Tx } from '../../db/pool.ts';
 import { restUntil } from '../../lib/restTimes.ts';
 import { type LeftReason, type StepKind } from './flow.ts';
 import { AutomationError, getAutomation, type AutomationView } from './service.ts';
-import { checkRef, checkSql, neverWent, sendableSql } from './sweep.ts';
+import { sendableSql } from '../broadcast/sendable.ts';
+import { checkRef, checkSql, neverWent } from './sweep.ts';
 
 export type TrialEntry = {
   stepId: string; kind: StepKind;

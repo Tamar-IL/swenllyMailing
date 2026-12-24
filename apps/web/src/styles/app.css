@@ -166,7 +166,7 @@
   flex-wrap:wrap; }
 .screen-head__titles{ display:flex; align-items:center; gap:var(--sp-3); flex-wrap:wrap; }
 .screen-head__title{ font-size:var(--fs-700); }
-.screen-head__actions{ display:flex; gap:var(--sp-3); }
+.screen-head__actions{ display:flex; flex-wrap:wrap; gap:var(--sp-3); }
 
 .section{ display:flex; flex-direction:column; gap:var(--sp-3); }
 .section__head{ display:flex; align-items:center; justify-content:space-between; gap:var(--sp-3); }
@@ -918,6 +918,9 @@
   /* Tables become stacked lists; never a horizontal scroll on a phone (§4.9). */
   .table{ display:none; }
   .stacked-list{ display:block; }
+  /* A long address in a stacked row is shortened to the row, not the row stretched to the address. */
+  .stacked-row .truncate{ display:block; max-inline-size:100%; min-inline-size:0; }
+  .stacked-row__headline,.stacked-row__pair,.stacked-row__pair dd{ min-inline-size:0; }
 
   .certificate{ padding:var(--sp-5); }
   .pairs{ grid-template-columns:1fr; row-gap:var(--sp-1); }

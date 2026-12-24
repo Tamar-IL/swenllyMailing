@@ -189,6 +189,8 @@ button.business-list__row:hover{ background:var(--bg-sunken); }
   .app-header__brand{ display:none; }
   .app-header__account{ gap:0; }
   .app-header .setup-manual{ padding-inline:var(--sp-3); font-size:var(--fs-200); margin-inline-end:var(--sp-1); }
+  /* In English the header also has to fit the business's name beside it: two short lines, not one long one. */
+  html:lang(en) .app-header .setup-manual{ white-space:normal; max-inline-size:92px; line-height:1.15; }
   .business-menu{ flex:1 1 auto; }
   .business-menu .popover__button{ padding-inline:var(--sp-2); border-color:transparent; }
   .popover__panel{ position:fixed; inset-block-start:64px; inset-inline:12px; inline-size:auto; }

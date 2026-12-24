@@ -4,7 +4,7 @@
 import type { DashboardRoute } from '../kernel.ts';
 import { HttpError, notFound } from '../kernel.ts';
 import { duplicateBroadcast, resendToMissed } from '../../domain/broadcast/copy.ts';
-import { checkRuleRefs, countMatching, parseRule, previewMatching, refreshSmartGroup, setRule } from '../../domain/groups/rules.ts';
+import { checkRuleRefs, countMatching, groupsRead, parseRule, previewMatching, refreshSmartGroup, setRule, type GroupRule } from '../../domain/groups/rules.ts';
 import { ruleOptions } from '../../domain/groups/options.ts';
 import { getGroup, sendableCount } from '../../domain/groups/service.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
@@ -19,7 +19,9 @@ export const GROWTH_ROUTES: readonly DashboardRoute[] = [
       requireOwner(ctx);
       return withRefusals(ctx, async (tx) => {
         const rule = parseRule(ctx.body['rule']);
-        await checkRuleRefs(tx, ctx.principal.tenantId, rule);
+        // Edited, a rule may go on leaning on the smart group it already leaned on, as when it is saved.
+        const was = (await tx.query<{ rule: GroupRule | null }>(`SELECT rule FROM groups WHERE tenant_id = $1 AND id::text = $2`, [ctx.principal.tenantId, String(ctx.body['groupId'] ?? '').toLowerCase()])).rows[0]?.rule;
+        await checkRuleRefs(tx, ctx.principal.tenantId, rule, new Set(was ? groupsRead(was) : []));
         return ctx.body['sample'] === true
           ? previewMatching(tx, ctx.principal.tenantId, rule, ctx.now)
           : { matching: await countMatching(tx, ctx.principal.tenantId, rule, ctx.now) };

@@ -9,9 +9,9 @@ import { randomUUID } from 'node:crypto';
 import { createTenant, createTestApp, type TestApp, type TestTenant } from '../helpers/app.ts';
 import { configureSender, subscribeAndConfirm } from '../helpers/broadcast.ts';
 import { api, signIn, signInEditor, type Session } from '../helpers/dashboard.ts';
-import type { AutomationView } from '../../src/domain/automations/service.ts';
+import { maxRepeatMonths, type AutomationView } from '../../src/domain/automations/service.ts';
 import type { RuleOptions } from '../../src/domain/groups/options.ts';
-import { refreshSmartGroup, setRule } from '../../src/domain/groups/rules.ts';
+import { refreshSmartGroup, setRule, type GroupRule } from '../../src/domain/groups/rules.ts';
 import { manualClock, type ManualClock } from '../../src/lib/clock.ts';
 
 const DAY = 86_400_000;
@@ -76,6 +76,20 @@ describe('smart groups: rules', () => {
     const other = await createTenant(t.db, 'other'); await subscribeAndConfirm(t, other, 'theirs@reader.example');
     const seen = await ok<{ matching: number; sample: { id: string; email: string; name: string | null }[] }>('POST', '/api/group-rules/preview', { rule: all(at('reader.example')), sample: true });
     assert.equal(seen.matching, 2); assert.deepEqual(seen.sample.map((x) => x.email), ['new@reader.example', 'old@reader.example']);
+  });
+
+  it('a rule that already leans on a smart group is still counted while its other conditions are edited', async () => {
+    const [under, over] = [await newGroup('בסיס'), await newGroup('נשען')];
+    assert.equal((await save(under, all(RECENT))).status, 200);
+    const rule = all({ kind: 'group', op: 'not_in', groupId: under });
+    await own(`UPDATE groups SET rule = $2 WHERE id = $1`, [over, JSON.stringify(rule)]);   // as "resend to whoever missed it" makes one
+    assert.equal((await count(rule)).body.error, 'rule_group_is_smart');
+    assert.equal((await call<{ matching: number }>('POST', '/api/group-rules/preview', { rule, groupId: over })).body.matching, 1);
+  });
+
+  it('a yearly date inside a set limits how late an automation may repeat', () => {
+    const on = (value: string | number, op: string) => ({ match: 'any', conditions: [set('all', RECENT), set('all', { kind: 'field', op, fieldId: randomUUID(), value })] }) as unknown as GroupRule;
+    assert.deepEqual([maxRepeatMonths(on('12-03', 'day_on')), maxRepeatMonths(on(90, 'day_within')), maxRepeatMonths(all(RECENT) as GroupRule)], [11, 8, 24]);
   });
 
   it('a group a condition names inside a set is a group in use', async () => {

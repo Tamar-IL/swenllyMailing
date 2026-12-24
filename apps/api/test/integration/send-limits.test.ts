@@ -205,7 +205,6 @@ describe('the safety net', () => {
     const { broadcast } = await composeBroadcast(s.t, s.shop.id, { subject: 'תקוע' });
     // The job is gone: a crash that spent its attempts, or a bug.
     await s.t.db.withSystem((tx) => tx.query(`UPDATE jobs SET state = 'dead', completed_at = $1 WHERE kind = 'send_broadcast'`, [s.clock.now()]));
-    await s.t.db.withTenant(s.shop.id, (tx) => tx.query(`UPDATE broadcasts SET status = 'sending' WHERE id = $1`, [broadcast.id]));
     await s.t.app.worker.drain();
     assert.equal(mailingsTo(s.accepted(), 'תקוע').length, 0, 'without the net it stays stuck');
 
@@ -222,7 +221,6 @@ describe('the safety net', () => {
 
   it('a worker that crashes holding the job: the net stands back, the reaper returns it, then the net takes what the reaper buries', async () => {
     const { broadcast } = await composeBroadcast(s.t, s.shop.id, { subject: 'קריסה' });
-    await s.t.db.withTenant(s.shop.id, (tx) => tx.query(`UPDATE broadcasts SET status = 'sending' WHERE id = $1`, [broadcast.id]));
     const [held] = await s.t.app.queue.claim(1, 'crashed');
     assert.equal(held!.kind, 'send_broadcast');
     assert.equal(await rescue(), 0, 'a running job is live');
@@ -236,7 +234,6 @@ describe('the safety net', () => {
 
   it('a job that keeps dying is restarted less and less often', async () => {
     const { broadcast } = await composeBroadcast(s.t, s.shop.id, { subject: 'רעיל' });
-    await s.t.db.withTenant(s.shop.id, (tx) => tx.query(`UPDATE broadcasts SET status = 'sending' WHERE id = $1`, [broadcast.id]));
     const kill = () => s.t.db.withSystem((tx) => tx.query(`UPDATE jobs SET state = 'dead', completed_at = $1 WHERE kind = 'send_broadcast' AND state = 'queued'`, [s.clock.now()]));
     let restarts = 0;
     for (let minute = 0; minute < 60; minute++) { await kill(); restarts += await rescue(); await s.clock.advance(60_000); }

@@ -941,6 +941,8 @@ export type BroadcastReview = {
   restUntil?: string | null;
   sendLockedAt: string | null;
   fromTemplateId: string | null;
+  /** How long this send takes at today's limit. */
+  pace?: { days: number | null; today: number; perDay: number; ahead: number; people: number; dailyLimit: number; finishAt: string | null };
   audience: {
     kind: AudienceKind | null; groupId: string | null; groupName: string | null; groupArchived: boolean;
     /** The chosen group was deleted: the draft has NO audience and the owner must choose (S-3). */
@@ -1060,3 +1062,9 @@ export type Reports = {
   broadcasts: BroadcastResult[]; automations: (BroadcastResult & { automation: string; position: number })[];
 };
 export type CopyOutcome = { broadcast: DraftBroadcast; droppedFiles: number; droppedConditions: number; groupId?: string };
+
+/** `GET /api/sending-capacity`: today's use of the daily sending limit. */
+export type SendingCapacity = {
+  dailyLimit: number; reserved: number; usedToday: number; roomToday: number; perDay: number;
+  waitingMail: number; committed: number; windowEndsAt: string;
+};

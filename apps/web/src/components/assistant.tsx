@@ -13,7 +13,7 @@ import {
   useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode,
 } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Button, Modal } from './primitives.tsx';
+import { Button, Modal, useModalOpen } from './primitives.tsx';
 import { CardFor } from './assistantCards.tsx';
 import { IconAssistant, IconInfo, IconKebab, LintWarnGlyph } from './icons.tsx';
 import { ManualSetupButton } from './setup.tsx';
@@ -41,18 +41,6 @@ export function useIsMobile(): boolean {
     return () => m.removeEventListener?.('change', on);
   }, []);
   return mobile;
-}
-
-/** The bubble is hidden while any modal is open (the modal traps focus, doc 21 §4.1). */
-function useModalOpen(): boolean {
-  const probe = () => document.querySelector('[role="dialog"][aria-modal="true"]:not(.assistant-sheet)') !== null;
-  const [open, setOpen] = useState(probe);
-  useEffect(() => {
-    const obs = new MutationObserver(() => setOpen(probe()));
-    obs.observe(document.body, { childList: true, subtree: true });
-    return () => obs.disconnect();
-  }, []);
-  return open;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -356,7 +344,7 @@ export function AssistantDock() {
   const as = useAssistant();
   const { pathname } = useLocation();
   const mobile = useIsMobile();
-  const modal = useModalOpen();
+  const modal = useModalOpen();   // the pill is hidden while a dialog is open: the dialog keeps the focus (doc 21 §4.1)
   const pill = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const [privacy, setPrivacy] = useState(false);

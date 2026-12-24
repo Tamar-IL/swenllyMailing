@@ -17,7 +17,7 @@
  *    "אין נתונים", and it carries no illustration — §0 rule 3.
  */
 import {
-  useCallback, useEffect, useId, useRef, useState,
+  useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore,
   type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes,
 } from 'react';
 import { IconCheck, IconCopy } from './icons.tsx';
@@ -275,6 +275,17 @@ export type ModalProps = {
  * The dialog does not animate in from an EDGE: the inline axis is the one that mirrors under
  * RTL, and it is where RTL motion bugs live (§8). Fade plus a 4px rise on the block axis only.
  */
+/**
+ * How many dialogs are open now. A dialog counts itself in and out before the browser paints, so whatever hides behind one
+ * (the assistant's button) comes back in the same picture the dialog leaves in. Watching the page for it was up to 0.8 s late
+ * on a slow computer.
+ */
+let openModals = 0;
+const modalWatchers = new Set<() => void>();
+const countModal = (by: 1 | -1) => { openModals += by; for (const tell of [...modalWatchers]) tell(); };
+const watchModals = (tell: () => void) => { modalWatchers.add(tell); return () => { modalWatchers.delete(tell); }; };
+export const useModalOpen = (): boolean => useSyncExternalStore(watchModals, () => openModals > 0, () => false);
+
 export function Modal({ open, title, onClose, children, footer, width = 520 }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const invoker = useRef<Element | null>(null);
@@ -283,6 +294,7 @@ export function Modal({ open, title, onClose, children, footer, width = 520 }: M
   // focus to the first field while the owner types in another.
   const close = useRef(onClose);
   useEffect(() => { close.current = onClose; });
+  useLayoutEffect(() => { if (!open) return undefined; countModal(1); return () => countModal(-1); }, [open]);
 
   useEffect(() => {
     if (!open) return;

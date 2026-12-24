@@ -187,6 +187,8 @@
   background:var(--c-info-tint); color:var(--text-secondary);
   border-inline-start:3px solid var(--c-info);
 }
+.info-strip > p{ margin-block:0; }
+.info-strip > p + p{ margin-block-start:var(--sp-2); }
 .info-strip--warn{ background:var(--c-warning-tint); border-inline-start-color:var(--c-warning-border); }
 
 .detail-line{ font-size:var(--fs-300); color:var(--text-secondary); }

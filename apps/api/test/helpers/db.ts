@@ -6,6 +6,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import pg from 'pg';
+import { until } from './until.ts';
 import { createDb, type Db } from '../../src/db/pool.ts';
 
 export const PGHOST = process.env.PGHOST ?? '/tmp/pgsock';
@@ -184,6 +185,12 @@ export const token = (seed: string): string => {
  * columns code writes, so a test that back-dates `connected_at` cannot do it as the app role).
  * Never use it to exercise production code paths.
  */
+/** Resolves when some connection of this client's database is waiting for a lock: "it is blocked", as the server says it. */
+export async function untilLockWait(su: pg.Client): Promise<'blocked'> {
+  await until(async () => (await su.query(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`)).rowCount! > 0, 'a connection waiting for a lock');
+  return 'blocked';
+}
+
 export async function connectSuperuser(database: string): Promise<pg.Client> {
   const client = new pg.Client({ connectionString: url('postgres', database) });
   await client.connect();

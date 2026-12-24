@@ -4,6 +4,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { threadCpuMs } from '../helpers/cpu.ts';
 import { crc32, deflateSync } from 'node:zlib';
 import { lintBroadcast, type LintInput } from '../../src/domain/broadcast/filterLint.ts';
 import { designBodyText, designLintHtml } from '../../src/domain/design/content.ts';
@@ -82,8 +83,9 @@ describe('pictures: what the server accepts', () => {
   });
   it('does not hold up everybody else while it unpacks the largest one', async () => {
     const big = raw(1600, 1250, deflateSync(Buffer.alloc((1600 * 4 + 1) * 1250)), { type: 6 });
-    let longest = 0, last = performance.now(), on = true;
-    const beat = (): void => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; if (on) setImmediate(beat); };
+    // The longest the loop worked without a break, in this thread's own CPU time: waiting for a turn on a busy machine is not work.
+    let longest = 0, last = threadCpuMs(), on = true;
+    const beat = (): void => { const now = threadCpuMs(); longest = Math.max(longest, now - last); last = now; if (on) setImmediate(beat); };
     beat(); await new Promise((r) => setImmediate(r)); longest = 0;
     let ticks = 0; const count = (): void => { ticks++; if (on) setImmediate(count); }; count();
     const before = ticks; assert.equal(await problem(big), 'ok'); on = false;

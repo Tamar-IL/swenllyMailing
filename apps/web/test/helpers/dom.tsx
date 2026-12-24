@@ -13,6 +13,11 @@ Object.defineProperty(globalThis, 'requestAnimationFrame', { value: (f: () => vo
 (globalThis as Record<string, unknown>)['IS_REACT_ACT_ENVIRONMENT'] = true;
 
 export const rtl = await import('@testing-library/react');
+/**
+ * Tests wait for a state, and this is only how long until we say it will not come. The library's one second is less than the
+ * first drawing of the whole app takes on a busy machine; a longer limit changes no answer, it only makes a real failure slower.
+ */
+rtl.configure({ asyncUtilTimeout: 15_000 });
 export const React = await import('react');
 export const router = await import('react-router-dom');
 export const hooks = await import('../../src/lib/hooks.tsx');

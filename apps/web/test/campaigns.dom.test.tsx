@@ -165,8 +165,9 @@ describe('a settled screen is quiet', () => {
         campaignFixture({ id: id(1), subject: 'א', designed: true }), campaignFixture({ id: id(2), subject: 'ב', status: 'scheduled', scheduledAt: '2026-12-30T10:00:00Z' })], p, { nextCursor: 'more' }) }) });
       const ui = mount(path, () => { commits += 1; });
       await waitFor(() => assert.ok(ui.container.querySelectorAll('.campaign').length > 0));
-      await wait(400);
-      const before = [commits, log.length];
+      // Settled: nothing for 400 ms. One that feeds itself never gets here, and says so by the limit of the runs.
+      let before = [-1, -1];
+      for (let i = 0; i < 30 && (before[0] !== commits || before[1] !== log.length); i++) { before = [commits, log.length]; await wait(400); }
       await wait(800);
       assert.deepEqual([commits, log.length], before);
       assert.ok(commits < 25, `${commits} commits to settle`);
@@ -334,7 +335,7 @@ describe('the composer: steps, name, and a draft deleted under it', () => {
     ui.getByRole('button', { name: hc.steps.aria(hc.steps.content, hc.steps.done) });
     await noAxe(ui.container);
     fireEvent.change(name, { target: { value: 'עלון ניסן' } });
-    await waitFor(() => assert.deepEqual(calls(log, 'PATCH', `/api/campaigns/${D}`).map((c) => c.body), [{ name: 'עלון ניסן' }]), { timeout: 2500 });
+    await waitFor(() => assert.deepEqual(calls(log, 'PATCH', `/api/campaigns/${D}`).map((c) => c.body), [{ name: 'עלון ניסן' }]));
     assert.equal(calls(log, 'PATCH', `/api/broadcasts/${D}`).length, 0, 'naming is not an edit of the message');
   });
 
@@ -347,7 +348,7 @@ describe('the composer: steps, name, and a draft deleted under it', () => {
     const subject = await ui.findByLabelText(he.composer.subject) as HTMLInputElement;
     await waitFor(() => assert.equal(subject.value, 'נושא'));
     fireEvent.change(subject, { target: { value: 'נושא חדש' } });
-    await ui.findByText(hc.composerGone.title, {}, { timeout: 2500 });
+    await ui.findByText(hc.composerGone.title);
     fireEvent.change(subject, { target: { value: 'נושא חדש מאוד' } });
     await wait(1100);
     assert.equal(calls(log, 'POST', '/api/broadcasts').length, 0, 'a deleted draft does not come back by typing');
@@ -356,7 +357,7 @@ describe('the composer: steps, name, and a draft deleted under it', () => {
     await waitFor(() => assert.equal(calls(log, 'POST', '/api/broadcasts').length, 1));
     assert.equal(calls(log, 'POST', '/api/broadcasts')[0]!.body!['subject'], 'נושא חדש מאוד');
     await waitFor(() => assert.equal(ui.queryByText(hc.composerGone.title) === null, true));
-    await waitFor(() => assert.equal(ui.getByTestId('where').textContent, `/broadcasts/new?draft=${id(5)}`), { timeout: 2500 });   // a reload opens the new draft, not the deleted one
-    await waitFor(() => assert.deepEqual(calls(log, 'PATCH', `/api/campaigns/${id(5)}`).map((c) => c.body), [{ name: 'עלון' }]), { timeout: 2500 });
+    await waitFor(() => assert.equal(ui.getByTestId('where').textContent, `/broadcasts/new?draft=${id(5)}`));   // a reload opens the new draft, not the deleted one
+    await waitFor(() => assert.deepEqual(calls(log, 'PATCH', `/api/campaigns/${id(5)}`).map((c) => c.body), [{ name: 'עלון' }]));
   });
 });

@@ -4,6 +4,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { cpuTimer } from '../helpers/cpu.ts';
 import { createMailgunInbound } from '../../src/adapters/mailgun/inbound.ts';
 import { verifySender } from '../../src/adapters/mailgun/verifySender.ts';
 import { evaluateAuthGate } from '../../src/domain/inbound/authGate.ts';
@@ -105,9 +106,9 @@ describe('forgeries', () => {
   });
 
   it('a hostile HTML body costs little to read', async () => {
-    const start = performance.now();
+    const cost = cpuTimer();
     await receive({ signAs: null, type: 'text/html', body: '<style><'.repeat(400_000) });
-    assert.ok(performance.now() - start < 5_000);
+    const ms = cost(); assert.ok(ms < 5_000, `${ms} ms`);
   });
 
   it('identity comes from the signed bytes, never from the form', async () => {

@@ -32,7 +32,7 @@ export function SharePanel({ form }: { form: FormView }) {
   ];
   return (
     <div className="form-share">
-      {form.status === 'paused' ? <InfoStrip tone="warn">{t.share.paused}</InfoStrip> : null}
+      {form.status === 'paused' && !form.pausedReason ? <InfoStrip tone="warn">{t.share.paused}</InfoStrip> : null}
       <section className="card" aria-labelledby="form-link">
         <h2 id="form-link" className="kit__h">{t.share.link}</h2>
         <p className="form-share__link"><Machine value={s.url} /><CopyButton value={s.url} label={t.share.copy} toastMessage={t.share.copied} size={44} /></p>

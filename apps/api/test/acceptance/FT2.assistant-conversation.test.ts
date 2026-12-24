@@ -12,6 +12,7 @@
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { until } from '../helpers/until.ts';
 import { clusterIsUp, connectSuperuser } from '../helpers/db.ts';
 import { createTenant, createTestApp, type TestApp, type TestTenant } from '../helpers/app.ts';
 import { configureSender } from '../helpers/broadcast.ts';
@@ -273,8 +274,9 @@ describe('FT-2 assistant: a full conversation through the real routes', () => {
 
   it('CANCEL: the owner stops a running turn through the route; the model call is aborted, the turn is `cancelled`', async () => {
     script({ kind: 'hang' });
+    const asked = fake.requests.length;
     const turn = await say('תחשוב על זה הרבה זמן');
-    await sleep(60);
+    await until(() => fake.requests.length > asked, 'the model call');
     assert.equal((await convo()).runningTurnId, turn.turnId);
     const c = await api<{ cancelRequested: boolean }>(t, s, 'POST', `/api/assistant/turns/${turn.turnId}/cancel`, {});
     assert.deepEqual([c.status, c.body.cancelRequested], [200, true]);
@@ -310,8 +312,9 @@ describe('FT-2 assistant: a full conversation through the real routes', () => {
 
   it('while a turn runs: DELETE the conversation is refused (409), a diverted (phone) message is refused (409), and neither disturbs the turn', async () => {
     script({ kind: 'hang' });
+    const asked = fake.requests.length;
     const turn = await say('עוד שאלה ארוכה');
-    await sleep(40);
+    await until(() => fake.requests.length > asked, 'the model call');
     assert.equal((await api(t, s, 'DELETE', '/api/assistant/conversation')).status, 409, 'deleting would cascade the live turn and reset the hourly count');
     const diverted = await api(t, s, 'POST', '/api/assistant/messages', { text: 'המספר שלו 054-7765432' });
     assert.equal(diverted.status, 409, 'a gated message must not write into a conversation the loop is appending to');

@@ -130,7 +130,7 @@ describe('useQuery ordering (real hook)', () => {
       return <p data-testid="v">{q.data ? `n=${q.data.n}` : 'none'}</p>;
     }
     const ui = render(<Probe />);
-    await waitFor(() => assert.ok(gates.length >= 3), { timeout: 2000 });
+    await waitFor(() => assert.ok(gates.length >= 3));
     // Request 1 (slow, oldest), request 2 and 3 are in flight. 3 answers first, then 1 and 2 late.
     await act(async () => { gates[2]!({ n: 3 }); });
     await waitFor(() => ui.getByText('n=3'));
@@ -138,7 +138,7 @@ describe('useQuery ordering (real hook)', () => {
     assert.ok(ui.queryByText('n=3'), 'older answers must not roll the value back');
     // An action lands now: polls started before it must be ignored.
     const before = gates.length;
-    await waitFor(() => assert.ok(gates.length > before + 1), { timeout: 2000 });
+    await waitFor(() => assert.ok(gates.length > before + 1));
     act(() => supersede());
     await act(async () => { for (let i = before; i < gates.length; i += 1) gates[i]!({ n: 99 }); });
     assert.ok(ui.queryByText('n=3'), 'a poll in flight when an action answered must be dropped');

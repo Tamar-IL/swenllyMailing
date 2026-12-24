@@ -325,7 +325,7 @@ export type BroadcastSummary = {
     materialized: number; queued: number; sent: number; delivered: number;
     bounced: number; complained: number; skipped: number; noLongerActive: number;
   };
-  paced: { sent: number; total: number; nextWindowAt: string | null; estimatedCompletionAt: string | null };
+  paced: { sent: number; total: number; nextWindowAt: string | null; estimatedCompletionAt: string | null; waitingOnLimit?: boolean };
 };
 
 export type BroadcastReport = BroadcastSummary & {
@@ -758,6 +758,8 @@ export type ImportMapping = {
 };
 
 export type ImportBatch = {
+  /** It says "working" but no job is: it failed, and can be run again. */
+  stalled?: boolean;
   /** {fieldId: cells that could not be read}. */
   fieldIssues?: Record<string, number>;
   /** When the owner put the file's details on people who were already on the list. */

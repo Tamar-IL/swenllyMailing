@@ -76,7 +76,7 @@ export type AuditAction =
   | 'mail.expired_dropped'        // a code mail that could not leave before its code expired
   | 'mail.skipped_stale'          // the person's state changed while the mail waited
   | 'broadcast.waiting_limit'     // the provider said wait
-  | 'broadcast.rescued'           // the safety net restarted a mailing with no job
+  | 'broadcast.rescued' | 'import.retried'           // the safety net restarted a mailing with no job
   // broadcast (Phase 4)
   | 'broadcast.scheduled'
   | 'broadcast.send_refused'       // AC-B4 lint / AC-B6 labelling gate

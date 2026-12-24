@@ -8,6 +8,7 @@
  * them: `ready` (records the owner's attestation) then `commit`; they are one button while commit
  * is on, and the same button saves the list while it is off (doc 21 §7.7).
  */
+import { ImportStalled } from '../components/ImportStalled.tsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Button, EmptyState, ErrorState, Loading, Modal } from '../components/primitives.tsx';
@@ -72,6 +73,7 @@ export function ImportBatchScreen() {
   const cfg = config.data;
   const ctx = { maxRows: cfg?.maxRows ?? 0, maxBytes: cfg?.maxBytes ?? 0, xlsxEnabled: cfg?.xlsxEnabled ?? false };
 
+  if (batch.stalled) return <ImportStalled batch={batch} onBatch={applyBatch} />;
   switch (phaseOf(batch)) {
     case 'processing': return <ProcessingView pasted={isPasted(batch.source)} />;
     case 'failed': return <FailedAgain code={batch.errorCode} ctx={{ ...ctx, pasted: isPasted(batch.source) }} pasted={isPasted(batch.source)} />;

@@ -198,6 +198,7 @@ export function BroadcastReportScreen() {
         />
       ) : null}
 
+      {data.status === 'sending' && !step && data.paced.waitingOnLimit && !data.heldUntil ? <p className="footnote">{hs.waitingOnLimit}</p> : null}
       {data.status === 'sending' && !step && data.paced.nextWindowAt && !data.heldUntil ? <p className="footnote">{hc.list.nextWindow(formatDateTime(data.paced.nextWindowAt))}</p> : null}
       {(data.status === 'sending' || data.status === 'scheduled') ? <SendingUsage /> : null}
 

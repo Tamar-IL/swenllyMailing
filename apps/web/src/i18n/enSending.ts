@@ -48,3 +48,11 @@ export const failed: Record<string, string> = {
   confirmation_sent: 'We couldn’t send the confirmation request to {who}',
   welcome_sent: 'We couldn’t send the welcome email',
 };
+
+export const stalled = {
+  title: 'The import failed',
+  body: 'Something stopped on our side partway, not because of your file. What was already read is saved.',
+  again: 'Try again',
+  failedAgain: 'It couldn’t start this time either. Try again in a few minutes.',
+} as const;
+export const waitingOnLimit = 'Waiting for the sending limit. We’ll try again by ourselves.';

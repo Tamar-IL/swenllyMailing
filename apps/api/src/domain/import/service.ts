@@ -78,13 +78,19 @@ export type BatchRow = {
   staged_expires_at: Date; created_at: Date; rows_purged_at: Date | null; retain_until: Date | null;
   original_filename: string | null; encoding_override: string | null; sheet_count: number | null; last_invite_due_at: Date | null; decode_exact: boolean | null;
   field_issues: Record<string, number>; fields_updated_at: Date | null;
+  stalled: boolean;
 };
 const BATCH_COLS = `id, source::text, status::text, error_code::text, file_sha256, file_bytes, detected_encoding,
   row_count, counts, mapping, headers, consent_basis::text, consent_note, review_digest, created_by_user_id,
   owner_ready_at, ready_expires_at, committed_at, halted_at, halt_reason::text, invites_scheduled, invites_sent,
   bounces, complaints, not_requested, declined, confirmed, rows_fingerprint, ready_reminder_at, low_confirm_flagged_at,
   staged_expires_at, created_at, rows_purged_at, retain_until, original_filename, encoding_override, sheet_count, last_invite_due_at, decode_exact,
-  field_issues, fields_updated_at`;
+  field_issues, fields_updated_at,
+  -- "Working" with nothing left to do the work: the job gave up, or was lost.
+  (status::text IN ('uploaded', 'parsing', 'committing') AND NOT EXISTS (
+     SELECT 1 FROM jobs j WHERE j.tenant_id = import_batches.tenant_id AND j.state IN ('queued', 'running')
+        AND j.kind = CASE WHEN import_batches.status::text = 'committing' THEN 'import_commit' ELSE 'import_parse' END
+        AND j.payload ->> 'batchId' = import_batches.id::text)) AS stalled`;
 
 export async function loadBatch(tx: Tx, tenantId: string, id: string, forUpdate = false): Promise<BatchRow | null> {
   const r = await tx.query<BatchRow>(
@@ -116,7 +122,7 @@ export function estimatedFinishAt(b: Pick<BatchRow, 'status' | 'invites_schedule
 export function batchView(b: BatchRow, deps: Pick<ImportDeps, 'cfg' | 'clock'>): Record<string, unknown> {
   return {
     filename: b.original_filename, sheetCount: b.sheet_count, encodingOverride: b.encoding_override,
-    id: b.id, source: b.source, status: b.status, errorCode: b.error_code, rowCount: b.row_count,
+    id: b.id, source: b.source, status: b.status, stalled: b.stalled, errorCode: b.error_code, rowCount: b.row_count,
     detectedEncoding: b.detected_encoding, headers: b.headers, mapping: b.mapping, counts: b.counts,
     suggestedMapping: b.headers && !b.mapping ? suggestMapping(b.headers) : null,
     reviewDigest: b.mapping ? batchDigest(b) : null,
@@ -750,6 +756,29 @@ async function commitChunk(
     `UPDATE import_batches SET invites_scheduled = invites_scheduled + $3, last_invite_due_at = GREATEST(COALESCE(last_invite_due_at, $4), $4)
       WHERE tenant_id = $1 AND id = $2`, [p.tenantId, p.batchId, scheduled, lastDue ?? now]);
   return rows.rows.length;
+}
+
+/**
+ * Run the stopped step again. Both jobs carry on from where they were (the commit skips whoever is already in). A parse
+ * needs the uploaded copy named by the old job; without it the batch ends `failed` and the file is uploaded again.
+ */
+export async function retryStalled(tx: Tx, deps: ImportDeps, input: { tenantId: string; userId: string; batchId: string; ownerEmail: string }): Promise<BatchRow> {
+  const b = await loadBatch(tx, input.tenantId, input.batchId, true);
+  if (!b) throw new ImportError(404, 'not_found');
+  if (!b.stalled) throw new ImportError(409, 'wrong_state', 'wrong_state', { status: b.status });
+  const kind = b.status === 'committing' ? 'import_commit' : 'import_parse';
+  const old = (await tx.query<{ payload: { blobKey?: string; ownerEmail?: string } }>(
+    `SELECT payload FROM jobs WHERE tenant_id = $1 AND kind = $2 AND payload ->> 'batchId' = $3 ORDER BY created_at DESC LIMIT 1`,
+    [input.tenantId, kind, input.batchId])).rows[0]?.payload;
+  if (kind === 'import_parse' && !old?.blobKey) {
+    await tx.query(`UPDATE import_batches SET status = 'failed', error_code = 'blob_missing' WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.batchId]);
+  } else {
+    await deps.queue.enqueue(tx, { kind, tenantId: input.tenantId, idempotencyKey: kind === 'import_commit' ? `import-commit:${input.batchId}` : `import-parse:${input.batchId}`,
+      payload: kind === 'import_commit' ? { batchId: input.batchId, ownerEmail: old?.ownerEmail ?? input.ownerEmail } : { batchId: input.batchId, blobKey: old!.blobKey } });
+  }
+  await audit(tx, { tenantId: input.tenantId, action: 'import.retried', decision: 'accepted', actorType: 'user', actorUserId: input.userId,
+    subjectType: 'import_batch', subjectId: input.batchId, detail: { step: kind } });
+  return (await loadBatch(tx, input.tenantId, input.batchId))!;
 }
 
 // ---------------------------------------------------------------------------------------------

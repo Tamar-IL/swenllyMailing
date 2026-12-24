@@ -14,7 +14,7 @@ import { HttpError, badRequest, notFound } from '../kernel.ts';
 import { boundaryOf, parseMultipart } from '../../lib/multipart.ts';
 import { CONSENT_BASES, ATTESTATION_TEXT_HE, ATTESTATION_VERSION } from '../../domain/import/attestation.ts';
 import {
-  ImportError, batchView, batchViewFull, cancelBatch, createFromBytes, groupPanel, listOpenBatches, listRows, loadBatch, manualAdd,
+  ImportError, batchView, retryStalled, batchViewFull, cancelBatch, createFromBytes, groupPanel, listOpenBatches, listRows, loadBatch, manualAdd,
   manualPreview, markReady, overrideEncoding, saveMapping, setRowExcluded, setSkippedGroups, startCommit, updateExisting, uploadWithBlobCleanup,
 } from '../../domain/import/service.ts';
 
@@ -98,6 +98,12 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
       if (!b) throw notFound('import');
       return batchViewFull(tx, ctx.deps.imports, ctx.principal.tenantId, b);
     }),
+  },
+  {
+    method: 'POST', url: '/api/imports/:id/retry', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'import', ownIdProbe: { body: {}, expectStatus: 409 },
+    review: { none: 'runs again a step the owner already asked for, after its job stopped; nothing new is decided' },
+    handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => batchView(await retryStalled(tx, ctx.deps.imports,
+      { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, batchId: batchId(ctx), ownerEmail: ctx.principal.user.email }), ctx.deps.imports))),
   },
   {
     method: 'GET', url: '/api/imports/:id/groups', auth: 'session', capability: 'read', resourceParam: 'id', resource: 'import',

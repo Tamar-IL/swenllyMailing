@@ -1,6 +1,7 @@
 /**
  * The provider's limit: what a tester saw stop silently. Fake provider, manual clock, real database.
  */
+import type { Db } from '../../src/db/pool.ts';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { clusterIsUp } from '../helpers/db.ts';
@@ -55,6 +56,9 @@ async function testMail(s: Setup): Promise<void> {
     subject: 'בדיקה', textBody: 'x', meter: { tenantId: s.shop.id, mailing: false } });
 }
 
+const waitLeft = async (t: { db: Db }, shopId: string, id: string, now: number): Promise<number> =>
+  (await t.db.withTenant(shopId, (tx) => tx.query<{ w: Date }>('SELECT waiting_until AS w FROM broadcasts WHERE id = $1', [id]))).rows[0]!.w.getTime() - now;
+
 describe('a limit of 10 a day, two test mails, a mailing to 22', () => {
   let s: Setup;
   before(async () => { assert.ok(clusterIsUp()); s = await setup('limit22', 22, 10); });
@@ -87,7 +91,8 @@ describe('the provider answers 429 although our count has room', () => {
     const waits: number[] = [];
     for (let i = 0; i < 12; i++) {
       const b = await broadcastById(s.t.db, s.shop.id, broadcast.id);
-      waits.push(b!.nextWindowAt!.getTime() - s.clock.epochMs());
+      assert.equal(b!.nextWindowAt, null, 'a guess is not shown as the time of the next batch');
+      waits.push(await waitLeft(s.t, s.shop.id, broadcast.id, s.clock.epochMs()));
       await s.clock.advance(waits.at(-1)!); await s.t.app.worker.drain();
     }
     assert.equal(waits[0], 60_000, 'first the provider\'s own word');
@@ -109,7 +114,7 @@ describe('the provider answers 429 although our count has room', () => {
     s.refuse.on = true; s.refuse.retryAfterMs = 5 * HOUR;
     const { broadcast } = await composeBroadcast(s.t, s.shop.id, { subject: 'ארוך' });
     await s.t.app.worker.drain();
-    assert.equal((await broadcastById(s.t.db, s.shop.id, broadcast.id))!.nextWindowAt!.getTime() - s.clock.epochMs(), 5 * HOUR);
+    assert.equal(await waitLeft(s.t, s.shop.id, broadcast.id, s.clock.epochMs()), 5 * HOUR);
     s.refuse.on = false;
     await s.clock.advance(5 * HOUR); await s.t.app.worker.drain();
     assert.equal(mailingsTo(s.accepted(), 'ארוך').length, 3);
@@ -242,7 +247,7 @@ describe('the safety net', () => {
 });
 
 describe('what the owner is told before sending', () => {
-  const capacity = (over: Partial<Capacity>): Capacity => ({ dailyLimit: 300, reserved: 15, usedToday: 0, roomToday: 285, perDay: 285, waitingMail: 0, committed: 0, windowEndsAt: new Date('2026-09-09T05:00:00.000Z'), ...over });
+  const capacity = (over: Partial<Capacity>): Capacity => ({ held: 0, dailyLimit: 300, reserved: 15, usedToday: 0, roomToday: 285, perDay: 285, waitingMail: 0, committed: 0, windowEndsAt: new Date('2026-09-09T05:00:00.000Z'), ...over });
   const at = new Date(START);
 
   it('5,001 people at 300 a day is eighteen days, and says when it ends', () => {

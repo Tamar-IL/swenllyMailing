@@ -54,6 +54,7 @@ POST /api/groups/:id/members/preview
 POST /api/groups/:id/refresh
 POST /api/groups/:id/rule
 POST /api/groups/:id/save
+POST /api/account/language
 POST /api/imports
 POST /api/imports/:id/commit
 POST /api/imports/:id/encoding

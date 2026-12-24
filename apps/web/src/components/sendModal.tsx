@@ -21,9 +21,9 @@ import { InfoStrip } from './status.tsx';
 import { AudiencePicker, RecipientsFact, choosableGroups } from './audience.tsx';
 import { DesignFrame, estimateHeight } from './designer/DesignFrame.tsx';
 import { defaultSchedule, resolveSchedule, SchedulePicker } from './designer/SchedulePicker.tsx';
-import * as heD from '../i18n/heDesigner.ts';
+import { designer as heD } from '../i18n/index.ts';
 import { Machine, UserText } from '../lib/bidi.tsx';
-import * as he from '../i18n/he.ts';
+import { main as he } from '../i18n/index.ts';
 import {
   api, ApiError, type AudienceChoice, type BroadcastReview, type GroupView, type ScheduleOutcome,
 } from '../lib/api.ts';
@@ -260,7 +260,7 @@ export function SendModal(p: SendModalProps) {
                 width={600} height={estimateHeight(review.design, 600)} title={heD.preview.frame}
               />
             </div>
-          ) : <pre className="paste-block paste-block--compact review-body" dir="auto" aria-label={he.sendModal.body}>{review.bodyText}</pre>}
+          ) : <pre className="paste-block paste-block--compact review-body" dir="rtl" lang="he" aria-label={he.sendModal.body}>{review.bodyText}</pre>}
           <SchedulePicker value={schedule} onChange={(v) => { setSchedule(v); setRefusal(null); }} restUntil={review.restUntil ?? null} />
           {refusal ? <InfoStrip tone="warn"><p role="alert">{refusal}</p></InfoStrip> : null}
           {/* Critic m-3: the line promises the assistant is held off, so it exists only when there is one. */}

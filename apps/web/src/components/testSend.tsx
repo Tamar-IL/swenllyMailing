@@ -16,7 +16,7 @@ import { Button, ErrorState, Loading, Modal } from './primitives.tsx';
 import { InfoStrip } from './status.tsx';
 import { Machine } from '../lib/bidi.tsx';
 import { useIsOwner } from '../lib/hooks.tsx';
-import * as he from '../i18n/he.ts';
+import { main as he } from '../i18n/index.ts';
 import {
   api, ApiError, type TestAddress, type TestAddresses, type TestSendView, type TestSource,
 } from '../lib/api.ts';

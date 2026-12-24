@@ -5,6 +5,8 @@
  * The server owns the rules (`apps/api/src/domain/design/model.ts`). What is mirrored here is only what
  * lets the owner hear about a problem beside the field, before a save refuses it.
  */
+import * as message from '../i18n/message.he.ts';
+import { currentLang } from '../i18n/lang.ts';
 import { zoned } from './zone.ts';
 import type { BlockAudience, BlockType, Brand, DesignBlock, EmailDesign } from './api.ts';
 import { pictureOf } from './pictures.ts';
@@ -34,7 +36,7 @@ export function newBlock(type: BlockType, file?: FileFacts): DesignBlock {
     case 'heading': return { ...base, type, text: '', level: 2, align: 'start' };
     case 'text': return { ...base, type, text: '', align: 'start', size: 'normal' };
     case 'list': return { ...base, type, style: 'bullet', items: [''] };
-    case 'button': return { ...base, type, label: 'להזמנה במייל', action: 'reply', url: '', replySubject: '', style: 'solid' };
+    case 'button': return { ...base, type, label: message.replyButton, action: 'reply', url: '', replySubject: '', style: 'solid' };
     case 'callout': return { ...base, type, title: '', text: '', tone: 'accent' };
     case 'product': return { ...base, type, title: '', description: '', price: '', oldPrice: '', note: '' };
     case 'coupon': return { ...base, type, title: '', code: '', note: '' };
@@ -103,7 +105,7 @@ export const MARKS: Record<Mark, string> = { bold: '**', underline: '__', italic
 export type Edit = { value: string; start: number; end: number };
 
 /** Wrap the selection in the marker, or take the marker off when it is already there. */
-export function toggleMark(value: string, start: number, end: number, mark: Mark, placeholder = 'טקסט'): Edit {
+export function toggleMark(value: string, start: number, end: number, mark: Mark, placeholder: string = message.markPlaceholder): Edit {
   const m = MARKS[mark], n = m.length;
   let s = start, e = end;
   while (s < e && /\s/.test(value[s]!)) s++;
@@ -120,7 +122,7 @@ export function toggleMark(value: string, start: number, end: number, mark: Mark
   return { value: value.slice(0, s) + m + inner + m + value.slice(e), start: s + n, end: s + n + inner.length };
 }
 
-export const nameToken = (kind: 'full' | 'first', fallback: string): string => fieldToken(kind === 'first' ? 'שם פרטי' : 'שם', fallback);
+export const nameToken = (kind: 'full' | 'first', fallback: string): string => fieldToken(kind === 'first' ? message.firstName : message.name, fallback);
 /** `{field|fallback}`: the recipient's name, or one of the owner's own fields by its name. */
 export function fieldToken(field: string, fallback: string): string {
   const clean = fallback.replace(/[{}|\n]/g, '').trim().slice(0, 60);
@@ -132,7 +134,7 @@ export function insertAt(value: string, start: number, end: number, token: strin
 }
 
 /** As the server reads them (`domain/design/personalize.ts`); another language's word for a name is another entry here. */
-const NAME_KEYS: ReadonlySet<string> = new Set(['שם', 'שם פרטי']);
+const NAME_KEYS: ReadonlySet<string> = new Set([message.name, message.firstName]);
 export const fieldKey = (name: string): string => name.normalize('NFC').replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim().toLowerCase();
 const TOKEN = /\{([^{}|\n]{1,60})(?:\|([^{}\n]{0,60}))?\}/g;
 /** `known` = the keys of the owner's fields. Braces that name neither the reader nor a field are the owner's own text. */
@@ -315,8 +317,9 @@ export function wallToIso(date: string, time: string): string | null {
   return new Date(asUtc - offsets[1]!).toISOString();
 }
 
-const long = zoned('he-IL', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-export const formatWall = (iso: string): string => long().format(new Date(iso));
+const wall = (locale: string) => zoned(locale, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const WALL = { he: wall('he-IL'), en: wall('en-US') };
+export const formatWall = (iso: string): string => WALL[currentLang()]().format(new Date(iso));
 
 // ---- what the preview cannot show ----------------------------------------------------------------
 

@@ -3,10 +3,10 @@
  * `דיוורים · תבניות` (doc 21 §1, visual 23 §7.1). Two links, not a segmented control and not pills.
  */
 import { NavLink } from 'react-router-dom';
-import * as he from '../i18n/he.ts';
-import * as hpic from '../i18n/hePictures.ts';
-import * as hg from '../i18n/heGrowth.ts';
-import * as hp from '../i18n/hePeople.ts';
+import { main as he } from '../i18n/index.ts';
+import { pictures as hpic } from '../i18n/index.ts';
+import { growth as hg } from '../i18n/index.ts';
+import { people as hp } from '../i18n/index.ts';
 
 export type SubnavItem = { to: string; label: string; end?: boolean };
 

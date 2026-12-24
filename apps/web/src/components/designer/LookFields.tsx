@@ -2,8 +2,8 @@
 import { useId } from 'react';
 import { PictureSlot } from '../pictures/PictureField.tsx';
 import { Choice } from './BlockFields.tsx';
-import * as he from '../../i18n/heDesigner.ts';
-import * as hp from '../../i18n/hePictures.ts';
+import { designer as he } from '../../i18n/index.ts';
+import { pictures as hp } from '../../i18n/index.ts';
 import type { Brand, PaletteId } from '../../lib/api.ts';
 import { toFacts } from '../../lib/pictures.ts';
 

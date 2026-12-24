@@ -1,4 +1,5 @@
 /** apps/web/src/pages/PeopleHistory.tsx — `/subscribers/history`: what happened to the list as a whole, and by whom. */
+import type { HistoryKey } from '../i18n/hePeople.ts';
 import { useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { UserText } from '../lib/bidi.tsx';
@@ -10,16 +11,16 @@ import { api } from '../lib/api.ts';
 import type { HistoryItem } from '../lib/people.ts';
 import { formatDateTime } from '../lib/format.ts';
 import { useQuery } from '../lib/hooks.tsx';
-import * as he from '../i18n/he.ts';
-import * as t from '../i18n/hePeople.ts';
+import { main as he } from '../i18n/index.ts';
+import { people as t } from '../i18n/index.ts';
 
 type Page = { items: HistoryItem[]; nextCursor: string | null };
-const KEYS: t.HistoryKey[] = ['all', 'imports', 'exports', 'bulk', 'fields'];
+const KEYS: HistoryKey[] = ['all', 'imports', 'exports', 'bulk', 'fields'];
 
 export function PeopleHistoryScreen() {
   const [params, setParams] = useSearchParams();
-  const asked = params.get('kind') as t.HistoryKey | null;
-  const kind: t.HistoryKey = asked !== null && KEYS.includes(asked) ? asked : 'all';
+  const asked = params.get('kind') as HistoryKey | null;
+  const kind: HistoryKey = asked !== null && KEYS.includes(asked) ? asked : 'all';
   const path = `/api/subscribers/history${kind === 'all' ? '' : `?kind=${kind}`}`;
   const page = useQuery<Page>(path);
   const [more, setMore] = useState<{ of: Page; items: HistoryItem[]; next: string | null } | null>(null);
@@ -47,7 +48,7 @@ export function PeopleHistoryScreen() {
         <h2 className="page-sub">{t.history.title}</h2>
         <p className="lead">{t.history.lead}</p>
       </div>
-      <FilterChips<t.HistoryKey> ariaLabel={t.history.title} active={kind} items={KEYS.map((key) => ({ key, label: t.history.tabs[key] }))}
+      <FilterChips<HistoryKey> ariaLabel={t.history.title} active={kind} items={KEYS.map((key) => ({ key, label: t.history.tabs[key] }))}
         onSelect={(k) => setParams(k === 'all' ? {} : { kind: k }, { replace: true })} />
       {page.loading && !page.data ? <Loading label={he.shell.loading} /> : null}
       {page.error ? <ErrorState title={t.loadFailed} onRetry={page.refetch} retryLabel={t.retry} /> : null}

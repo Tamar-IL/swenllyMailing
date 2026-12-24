@@ -7,7 +7,7 @@ import { IconLock } from './icons.tsx';
 import { InfoStrip } from './status.tsx';
 import { findingToLintItem } from './narration.tsx';
 import { designRefusal } from './designer/designErrors.ts';
-import * as he from '../i18n/he.ts';
+import { main as he } from '../i18n/index.ts';
 import { ApiError, type LintFinding } from '../lib/api.ts';
 import { codeOf, fallbackMessage } from '../lib/ft2.ts';
 

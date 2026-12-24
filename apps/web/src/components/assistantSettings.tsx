@@ -11,7 +11,8 @@ import { ApiError } from '../lib/api.ts';
 import { deleteConversation, setOwnerEnabled } from '../lib/assistantApi.ts';
 import { useAssistantOptional } from '../lib/assistant.tsx';
 import { useToast } from '../lib/hooks.tsx';
-import { a } from '../i18n/heAssistant.ts';
+import { assistantWords } from '../i18n/index.ts';
+const a = assistantWords.a;
 
 export function AssistantSettingsSection() {
   const as = useAssistantOptional();

@@ -31,9 +31,11 @@ import {
 } from './assistantLog.ts';
 import { useSetupOptional, SETUP_STEPS, type SetupStep } from './setup.tsx';
 import { useAuth, useToast } from './hooks.tsx';
-import { a } from '../i18n/heAssistant.ts';
-import * as hs from '../i18n/heSetup.ts';
-import { interpolate } from '../i18n/he.ts';
+import { assistantWords } from '../i18n/index.ts';
+const a = assistantWords.a;
+import { setupWords as hs } from '../i18n/index.ts';
+import { main } from '../i18n/index.ts';
+const interpolate = main.interpolate;
 import { formatNumber } from './format.ts';
 
 /** Mutable so a test can run the poll in milliseconds. Production values are doc 23 §15.5. */

@@ -33,9 +33,9 @@ import { Bell } from '../components/shell/Bell.tsx';
 import { BusinessMenu } from '../components/shell/BusinessMenu.tsx';
 import { UsageBar } from '../components/shell/UsageBar.tsx';
 import { AppProviders } from './providers.tsx';
-import * as he from '../i18n/he.ts';
-import * as hg from '../i18n/heGrowth.ts';
-import * as hp from '../i18n/hePictures.ts';
+import { main as he } from '../i18n/index.ts';
+import { growth as hg } from '../i18n/index.ts';
+import { pictures as hp } from '../i18n/index.ts';
 import { useIsOwner, useMe, useNow, useOnline, useQuery } from '../lib/hooks.tsx';
 import type { BillingView, Heartbeat as HeartbeatData, InboundData } from '../lib/api.ts';
 

@@ -147,7 +147,7 @@ export type SubscriberStatus = 'ACTIVE' | 'PENDING' | 'UNSUBSCRIBED' | 'BOUNCED'
 
 export type Me = {
   /** `member` is an editor: prepares, never sends or changes who receives. */
-  user: { id: string; email: string; displayName: string; role: 'owner' | 'member' };
+  user: { id: string; email: string; displayName: string; role: 'owner' | 'member'; uiLang?: 'he' | 'en' | null };
   tenant: {
     id: string; slug: string; displayName: string; ownerEmail: string;
     consentMode: 'double_opt_in' | 'single_opt_in';

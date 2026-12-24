@@ -2,7 +2,7 @@
 import { Link } from 'react-router-dom';
 import { Button, EmptyState, Loading, Modal } from '../primitives.tsx';
 import { UserText } from '../../lib/bidi.tsx';
-import * as he from '../../i18n/he.ts';
+import { main as he } from '../../i18n/index.ts';
 import { formatBytes } from '../../lib/format.ts';
 import { useQuery } from '../../lib/hooks.tsx';
 import type { FileSummary } from '../../lib/api.ts';

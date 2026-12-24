@@ -22,6 +22,7 @@
  *
  * The Hebrew lives in the client. Nothing below returns a sentence.
  */
+import { readUiLang } from '../../domain/auth/uiLang.ts';
 import type { Ctx, DashboardRoute } from '../kernel.ts';
 import { HttpError, badRequest, notFound } from '../kernel.ts';
 import type { Tx } from '../../db/pool.ts';
@@ -206,6 +207,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
           email: ctx.principal.user.email,
           displayName: ctx.principal.user.displayName,
           role: ctx.principal.role,
+          uiLang: await readUiLang(ctx.deps.db, ctx.principal.user.id),
         },
         tenant: {
           id: tenant.id, slug: tenant.slug, displayName: tenant.displayName,

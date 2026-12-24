@@ -9,7 +9,7 @@ import { IconSearch } from '../icons.tsx';
 import { FieldConditionEditor, describeFilter, isComplete } from './FieldCondition.tsx';
 import type { GroupView } from '../../lib/api.ts';
 import { COLUMNS, DEFAULT_COLUMNS, SORTS, filtersOn, type FieldFilter, type FieldView, type ListState, type Sort } from '../../lib/people.ts';
-import * as t from '../../i18n/hePeople.ts';
+import { people as t } from '../../i18n/index.ts';
 
 export function ListTools({ state, onChange, groups, fields, onColumns }: {
   state: ListState; onChange: (patch: Partial<ListState>) => void; groups: readonly GroupView[]; fields: readonly FieldView[]; onColumns: () => void;

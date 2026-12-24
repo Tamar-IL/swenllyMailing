@@ -2,8 +2,8 @@
 import { useState } from 'react';
 import { Button } from '../primitives.tsx';
 import { IconCheck, IconChevron } from '../icons.tsx';
-import * as ac from '../../i18n/heAccount.ts';
-import * as he from '../../i18n/he.ts';
+import { account as ac } from '../../i18n/index.ts';
+import { main as he } from '../../i18n/index.ts';
 import { api, type Business } from '../../lib/api.ts';
 import { openBusiness } from '../../lib/business.ts';
 import { useMe, useQuery } from '../../lib/hooks.tsx';

@@ -12,8 +12,8 @@ import { Button, EmptyState, ErrorState, Loading } from '../components/primitive
 import { ScreenHeader, InfoStrip } from '../components/status.tsx';
 import { TestSendButton } from '../components/testSend.tsx';
 import { Machine } from '../lib/bidi.tsx';
-import * as he from '../i18n/he.ts';
-import * as hs from '../i18n/heSetup.ts';
+import { main as he } from '../i18n/index.ts';
+import { setupWords as hs } from '../i18n/index.ts';
 import { api } from '../lib/api.ts';
 import { codeOf, fallbackMessage } from '../lib/ft2.ts';
 import { useSetup } from '../lib/setup.tsx';

@@ -6,9 +6,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from './primitives.tsx';
 import { SelectField, usableGroups } from './automation.tsx';
-import * as he from '../i18n/he.ts';
-import * as hg from '../i18n/heGrowth.ts';
-import * as t from '../i18n/hePeople.ts';
+import { main as he } from '../i18n/index.ts';
+import { growth as hg } from '../i18n/index.ts';
+import { people as t } from '../i18n/index.ts';
 import { FieldConditionEditor, describeFilter, isComplete } from './people/FieldCondition.tsx';
 import { fieldCondition, type FieldFilter, type FieldList, type FieldView } from '../lib/people.ts';
 import { api, type BroadcastSummary, type FilesListResponse, type GroupRule, type GroupView, type RuleCondition } from '../lib/api.ts';
@@ -85,12 +85,12 @@ export function describeCondition(c: RuleCondition, names: { group: (id: string)
   const o = hg.rules.ops;
   const n = (days: number) => `${formatNumber(days)} ${hg.rules.daysSuffix}`;
   switch (c.kind) {
-    case 'joined': return c.op === 'within' ? `הצטרפו ב־${n(c.days)} האחרונים` : `הצטרפו לפני יותר מ־${n(c.days)}`;
-    case 'mailed': return c.op === 'within' ? `נשלח אליהם משהו ב־${n(c.days)} האחרונים` : `לא נשלח אליהם דבר ב־${n(c.days)} האחרונים`;
+    case 'joined': return c.op === 'within' ? hg.rules.said.joinedWithin(n(c.days)) : hg.rules.said.joinedBefore(n(c.days));
+    case 'mailed': return c.op === 'within' ? hg.rules.said.mailedWithin(n(c.days)) : hg.rules.said.mailedNotWithin(n(c.days));
     case 'group': return `${o.group[c.op]} "${names.group(c.groupId)}"`;
     case 'broadcast': return `${o.broadcast[c.op]} "${names.broadcast(c.broadcastId)}"`;
-    case 'source': return `הצטרפו ${hg.rules.sources[c.value]}`;
-    case 'file': return c.fileId === null ? (c.op === 'requested' ? 'ביקשו קובץ כלשהו' : 'לא ביקשו אף קובץ') : `${o.file[c.op]} "${names.file(c.fileId)}"`;
+    case 'source': return hg.rules.said.joinedBy(hg.rules.sources[c.value]);
+    case 'file': return c.fileId === null ? (c.op === 'requested' ? hg.rules.said.anyFile : hg.rules.said.noFile) : `${o.file[c.op]} "${names.file(c.fileId)}"`;
     case 'activity': return t.rules.describeSilent(c.days);
     case 'field': return describeFilter({ fieldId: c.fieldId, op: c.op, value: c.value === undefined ? '' : String(c.value) }, names.fields ?? []);
   }

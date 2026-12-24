@@ -4,9 +4,9 @@
  */
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Button, Modal, TextArea, TextField } from '../primitives.tsx';
-import * as he from '../../i18n/heDesigner.ts';
+import { designer as he } from '../../i18n/index.ts';
 import { SelectField } from '../automation.tsx';
-import * as hp from '../../i18n/hePeople.ts';
+import { people as hp } from '../../i18n/index.ts';
 import { useQuery } from '../../lib/hooks.tsx';
 import type { FieldList } from '../../lib/people.ts';
 import { fieldToken, insertAt, nameToken, toggleMark, type Edit, type Mark } from '../../lib/design.ts';

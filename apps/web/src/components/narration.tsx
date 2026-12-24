@@ -17,7 +17,7 @@ import {
   LintBlockGlyph, LintWarnGlyph, StepCheck, StepRing,
 } from './icons.tsx';
 import { Button, Checkbox } from './primitives.tsx';
-import * as he from '../i18n/he.ts';
+import { main as he } from '../i18n/index.ts';
 import {
   formatDateTime, formatDayHeader, formatNumber, formatRelative, formatSeconds, plural,
 } from '../lib/format.ts';
@@ -52,7 +52,7 @@ const detailNumber = (event: FeedEvent, key: string): string => {
 export function feedSentence(event: FeedEvent): ReactNode[] | null {
   const template = he.feed[event.type];
   if (!template) return null;
-  const who = <Machine key="who" value={event.actorEmail} fallback="כתובת לא ידועה" />;
+  const who = <Machine key="who" value={event.actorEmail} fallback={he.feedUnknownSender} />;
   const parts = he.interpolate(template, {
     who,
     fileName: detailString(event, 'fileName') || detailString(event, 'file_name'),

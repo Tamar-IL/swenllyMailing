@@ -14,6 +14,7 @@ import {
 } from 'react';
 import { api, ApiError, listenBusinessChanged, setBusiness, setCsrfToken, type Me } from './api.ts';
 import { setBusinessZone } from './zone.ts';
+import { followAccountLang } from './language.ts';
 import { clearAssistantBrowserState } from './assistantLog.ts';
 
 // ---------------------------------------------------------------------------------------------
@@ -50,6 +51,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setBusiness(me.tenant.id);
       setBusinessZone(me.tenant.timezone);
       setState({ status: 'signedIn', me });
+      followAccountLang(me.user.uiLang);
     } catch (err) {
       // Only a 401 means "not signed in". A network failure must NOT bounce the owner to the
       // login screen — that would discard whatever they were doing over a dropped packet.

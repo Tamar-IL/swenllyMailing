@@ -12,10 +12,10 @@ import { Link } from 'react-router-dom';
 import { Button, Modal, TextField } from './primitives.tsx';
 import { InfoStrip } from './status.tsx';
 import { RefusalStrip, templateRefusal, type TemplateRefusal } from './templateParts.tsx';
-import * as he from '../i18n/he.ts';
+import { main as he } from '../i18n/index.ts';
 import { api, type EmailDesign, type TemplateSaved } from '../lib/api.ts';
 import { reusableDesign } from '../lib/design.ts';
-import * as heD from '../i18n/heDesigner.ts';
+import { designer as heD } from '../i18n/index.ts';
 import { describeRemoved, removeFileBlocks } from '../lib/ft2.ts';
 import { useToast } from '../lib/hooks.tsx';
 

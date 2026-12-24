@@ -1,4 +1,5 @@
 /** apps/web/src/components/people/FieldDialogs.tsx — create, rename and delete a field of the owner's own. */
+import type { FieldKind } from '../../i18n/hePeople.ts';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, ErrorState, Loading, Modal, TextField } from '../primitives.tsx';
@@ -8,13 +9,13 @@ import { api } from '../../lib/api.ts';
 import { codeOf } from '../../lib/ft2.ts';
 import { peopleError, type FieldUse, type FieldView } from '../../lib/people.ts';
 import { useQuery } from '../../lib/hooks.tsx';
-import * as t from '../../i18n/hePeople.ts';
+import { people as t } from '../../i18n/index.ts';
 
-const KINDS: t.FieldKind[] = ['text', 'number', 'date'];
+const KINDS: FieldKind[] = ['text', 'number', 'date'];
 
 export function CreateFieldDialog({ open, suggested = '', onClose, onCreated }: { open: boolean; suggested?: string; onClose: () => void; onCreated: (field: FieldView) => void }) {
   const [name, setName] = useState('');
-  const [kind, setKind] = useState<t.FieldKind>('text');
+  const [kind, setKind] = useState<FieldKind>('text');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);

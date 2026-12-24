@@ -17,8 +17,9 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { HeartbeatDisc, IconChevron, StatusGlyph, type StatusGlyphKind } from './icons.tsx';
 import { Button } from './primitives.tsx';
-import * as he from '../i18n/he.ts';
-import { cards as accountCards } from '../i18n/heAccount.ts';
+import { main as he } from '../i18n/index.ts';
+import { account } from '../i18n/index.ts';
+const accountCards = account.cards;
 import { formatDateTime, formatNumber, formatRelative, plural } from '../lib/format.ts';
 import type { ActionStripCard as Card, Heartbeat as HeartbeatData } from '../lib/api.ts';
 

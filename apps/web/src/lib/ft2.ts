@@ -2,7 +2,7 @@
  * apps/web/src/lib/ft2.ts — the pure rules of the FT-2 Phase 2 screens (groups, templates, test
  * send, the review-bound send). No React, no fetch: each is tested on its own.
  */
-import * as he from '../i18n/he.ts';
+import { main as he } from '../i18n/index.ts';
 import { plural } from './format.ts';
 
 // ---------------------------------------------------------------------------------------------

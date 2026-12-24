@@ -10,7 +10,7 @@ import { InfoStrip, ScreenHeader } from '../components/status.tsx';
 import { FilterChips } from '../components/data.tsx';
 import { ErrorState } from '../components/primitives.tsx';
 import { FileLedgerTable } from './FileDetail.tsx';
-import * as he from '../i18n/he.ts';
+import { main as he } from '../i18n/index.ts';
 import { formatNumber } from '../lib/format.ts';
 import type { FileLedger } from '../lib/api.ts';
 import { useQuery } from '../lib/hooks.tsx';

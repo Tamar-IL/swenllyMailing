@@ -18,7 +18,7 @@ import {
 import { useLocation } from 'react-router-dom';
 import { api, ApiError } from './api.ts';
 import { useAuth, useToast } from './hooks.tsx';
-import * as heSetup from '../i18n/heSetup.ts';
+import { setupWords as heSetup } from '../i18n/index.ts';
 
 export const SETUP_STEPS = ['recipients', 'groups', 'template', 'test_email'] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];

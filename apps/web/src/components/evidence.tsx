@@ -12,7 +12,7 @@ import { Machine, Prominent, UserText, Verbatim } from '../lib/bidi.tsx';
 import { CopyButton, Button, Loading, ErrorState } from './primitives.tsx';
 import { PairGrid, Pair } from './data.tsx';
 import { IconCheck, IconPrinter, IconQuestion, IconShield, IconX } from './icons.tsx';
-import * as he from '../i18n/he.ts';
+import { main as he } from '../i18n/index.ts';
 import { formatBytes, formatDate, formatDateTime, formatEvidence } from '../lib/format.ts';
 import { useQuery } from '../lib/hooks.tsx';
 import type { ConsentProof, SentMessageBody } from '../lib/api.ts';
@@ -306,7 +306,7 @@ export function buildPasteBlock(p: PasteBlockProps): string {
 
 export function PasteBlock(props: PasteBlockProps) {
   return (
-    <div className="paste-block">
+    <div className="paste-block" dir="rtl" lang="he">
       <span className="paste-block__rule">{'─'.repeat(30)}</span>
       {'\n'}
       <strong>{he.files.fileLabel}</strong>{` ${props.fileName} (${formatBytes(props.sizeBytes)})`}
@@ -377,7 +377,7 @@ export function SentMessage({ auditId }: { auditId: string }) {
         <Verbatim text={data.textBody ?? ''} />
       </div>
       <button type="button" className="btn btn--text btn--sm" onClick={() => setFull((v) => !v)}>
-        {full ? he.home.hideSentMail : 'הצגה מלאה'}
+        {full ? he.home.hideSentMail : he.home.showFull}
       </button>
     </div>
   );

@@ -1,6 +1,6 @@
 /** How much of the plan is used, on every screen of the owner; the page behind it says the rest. With billing off there is no limit to show. */
 import { Link } from 'react-router-dom';
-import * as ac from '../../i18n/heAccount.ts';
+import { account as ac } from '../../i18n/index.ts';
 import { formatNumber } from '../../lib/format.ts';
 import type { BillingView } from '../../lib/api.ts';
 

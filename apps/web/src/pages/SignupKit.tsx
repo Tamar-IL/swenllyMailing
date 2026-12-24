@@ -7,8 +7,8 @@ import { Link } from 'react-router-dom';
 import { Machine } from '../lib/bidi.tsx';
 import { Button, CopyButton } from '../components/primitives.tsx';
 import { ScreenHeader } from '../components/status.tsx';
-import * as he from '../i18n/he.ts';
-import * as hg from '../i18n/heGrowth.ts';
+import { main as he } from '../i18n/index.ts';
+import { growth as hg } from '../i18n/index.ts';
 import { mailtoButtonHtml, mailtoLink, QUIET, qrMatrix, qrPath, qrSvg } from '../lib/qr.ts';
 import { useMe } from '../lib/hooks.tsx';
 

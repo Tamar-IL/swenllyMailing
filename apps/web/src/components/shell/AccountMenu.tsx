@@ -8,9 +8,10 @@ import { Machine } from '../../lib/bidi.tsx';
 import { CopyButton } from '../primitives.tsx';
 import { Heartbeat } from '../status.tsx';
 import { IconAlert, IconQuestion, IconSettings } from '../icons.tsx';
+import { LanguageSwitch } from '../LanguageSwitch.tsx';
 import { UsageBar } from './UsageBar.tsx';
-import * as ac from '../../i18n/heAccount.ts';
-import * as he from '../../i18n/he.ts';
+import { account as ac } from '../../i18n/index.ts';
+import { main as he } from '../../i18n/index.ts';
 import type { BillingView, Heartbeat as HeartbeatData } from '../../lib/api.ts';
 import { useAuth, useMe, useTheme, type ThemeChoice } from '../../lib/hooks.tsx';
 import { Popover } from './Popover.tsx';
@@ -55,6 +56,7 @@ export function AccountMenu({ heartbeat, unreachable, now, billing }: { heartbea
               <label key={t}><input type="radio" name={themeName} checked={theme === t} onChange={() => setTheme(t)} /><span>{ac.header.themes[t]}</span></label>
             ))}
           </fieldset>
+          <LanguageSwitch signedIn className="account-menu__theme" />
           <button type="button" className="account-menu__out" onClick={() => void signOut()}>{he.shell.signOut}</button>
         </>
       )}

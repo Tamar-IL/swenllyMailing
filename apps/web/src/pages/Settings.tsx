@@ -10,8 +10,9 @@ import { EmptyState, ErrorState, Loading } from '../components/primitives.tsx';
 import { ScreenHeader } from '../components/status.tsx';
 import { IconChevron } from '../components/icons.tsx';
 import { BrandSection } from '../components/pictures/BrandSection.tsx';
-import * as ac from '../i18n/heAccount.ts';
-import * as he from '../i18n/he.ts';
+import { LanguageSwitch } from '../components/LanguageSwitch.tsx';
+import { account as ac } from '../i18n/index.ts';
+import { main as he } from '../i18n/index.ts';
 import type { SettingsView } from '../lib/api.ts';
 import { useIsOwner, useMe, useQuery } from '../lib/hooks.tsx';
 import { BusinessSection } from './settings/Business.tsx';
@@ -62,9 +63,10 @@ export function SettingsScreen({ section = null }: { section?: SettingsSection |
             </li>
           ))}
         </ul>
+        <LanguageSwitch signedIn className="lang-switch lang-switch--settings" />
       </nav>
       <div className="settings__part">
-        <Link to="/settings" className="settings__back"><IconChevron size={16} />{ac.nav.back}</Link>
+        <Link to="/settings" className="settings__back"><IconChevron size={16} className="icon-back" />{ac.nav.back}</Link>
         <ScreenHeader title={ac.nav[shown]} />
         {FORMS[shown] ? <FormSection key={shown} section={shown} />
           : shown === 'brand' ? <BrandSection businessName={me.tenant.displayName} />

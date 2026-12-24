@@ -5,7 +5,8 @@
  */
 import type { ConversationMessage } from './assistantApi.ts';
 import { plural } from './format.ts';
-import { a } from '../i18n/heAssistant.ts';
+import { assistantWords } from '../i18n/index.ts';
+const a = assistantWords.a;
 
 // ---------------------------------------------------------------------------------------------
 // The log

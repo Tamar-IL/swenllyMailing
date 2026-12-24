@@ -102,6 +102,20 @@ describe('visual §12.4 — no physical properties in layout CSS', () => {
   });
 });
 
+describe('two directions — CSS follows `<html dir>`, never fixes one', () => {
+  const FIXED = /(^|[;{\s])direction\s*:\s*rtl|float\s*:\s*(left|right)|clear\s*:\s*(left|right)/;
+  it('no stylesheet forces right-to-left or floats to a side (it would beat the attribute in English)', () => {
+    const violations: string[] = [];
+    for (const file of filesUnder(SRC, ['.css'])) for (const { n, text } of codeLines(file)) if (FIXED.test(text)) violations.push(`${relative(WEB, file)}:${n}  ${text.trim()}`);
+    assert.deepEqual(violations, []);
+  });
+  it('a component fixes right-to-left only on what a reader gets, and says it is Hebrew', () => {
+    const violations: string[] = [];
+    for (const file of filesUnder(SRC, ['.tsx'])) for (const { n, text } of codeLines(file)) if (/dir="rtl"(?! lang="he")/.test(text)) violations.push(`${relative(WEB, file)}:${n}  ${text.trim()}`);
+    assert.deepEqual(violations, []);
+  });
+});
+
 describe('visual §12.5 — the type rules Hebrew forbids', () => {
   it('no text-transform anywhere', () => {
     const violations: string[] = [];

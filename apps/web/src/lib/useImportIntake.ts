@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { ApiError, uploadImportFile, type ImportBatch, type ImportConfig } from './api.ts';
 import { defaultPost, describeFailureCode, describeUploadError } from './importFlow.ts';
-import * as he from '../i18n/he.ts';
+import { main as he } from '../i18n/index.ts';
 
 export type IntakePhase = 'idle' | 'uploading' | 'error';
 

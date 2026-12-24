@@ -1,6 +1,6 @@
 /** A `design_*` refusal in plain Hebrew, and which block it belongs beside. */
-import * as he from '../../i18n/heDesigner.ts';
-import * as heP from '../../i18n/hePictures.ts';
+import { designer as he } from '../../i18n/index.ts';
+import { pictures as heP } from '../../i18n/index.ts';
 import { pictureOf } from '../../lib/pictures.ts';
 import { ApiError, type EmailDesign } from '../../lib/api.ts';
 import { parseDesignPath } from '../../lib/design.ts';

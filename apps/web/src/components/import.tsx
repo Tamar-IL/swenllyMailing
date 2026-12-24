@@ -24,8 +24,8 @@ import { AssistantSlot } from './assistantSlot.tsx';
 import { AssistantSkipLink } from './assistant.tsx';
 import { IconChevron, IconUpload } from './icons.tsx';
 import { StepNarration, type NarrationStep } from './narration.tsx';
-import * as he from '../i18n/he.ts';
-import * as hp from '../i18n/hePeople.ts';
+import { main as he } from '../i18n/index.ts';
+import { people as hp } from '../i18n/index.ts';
 import { formatDateTime, formatNumber, formatTime, plural } from '../lib/format.ts';
 import { useOnline } from '../lib/hooks.tsx';
 import type { ConsentBasis, GroupEntry, ImportBatch, ImportConfig, ImportRow } from '../lib/api.ts';
@@ -49,7 +49,7 @@ export function ImportShell() {
       <header className="import-shell__bar">
         {/* A back arrow: in RTL the unmirrored chevron points right, toward where "back" is. */}
         <Link to="/subscribers" className="btn btn--quiet btn--md">
-          <IconChevron size={16} />
+          <IconChevron size={16} className="icon-back" />
           <span className="btn__label">{he.imports.back}</span>
         </Link>
         {/* P3-M1: "on every screen" includes the screen where an owner is most likely to be stuck. */}
@@ -540,7 +540,7 @@ export function InviteQuote({ displayName }: { displayName: string }) {
       <div className="quote-frame__subject">
         {fill(he.imports.invite.subject, { displayName })}
       </div>
-      <div className="quote-frame__body font-mail" dir="rtl">
+      <div className="quote-frame__body font-mail" dir="rtl" lang="he">
         {he.imports.invite.body.map((para, i) => (
           <p key={i} className="import-invite__p">{fill(para, { displayName })}</p>
         ))}

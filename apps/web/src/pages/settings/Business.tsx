@@ -3,8 +3,8 @@ import { useEffect, useState } from 'react';
 import { Button, Field, TextField } from '../../components/primitives.tsx';
 import { Section } from '../../components/status.tsx';
 import { Machine } from '../../lib/bidi.tsx';
-import * as ac from '../../i18n/heAccount.ts';
-import * as he from '../../i18n/he.ts';
+import { account as ac } from '../../i18n/index.ts';
+import { main as he } from '../../i18n/index.ts';
 import { useQuery } from '../../lib/hooks.tsx';
 import { useSettingsForm, type Fields, type SectionProps } from './useSettingsForm.tsx';
 

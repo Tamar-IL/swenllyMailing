@@ -72,7 +72,9 @@ describe('the header', () => {
     assert.equal(within(panel).getByRole('link', { name: ac.header.settings }).getAttribute('href'), '/settings');
     assert.equal(within(panel).getByRole('link', { name: ac.header.help }).getAttribute('href'), '/help');
     assert.ok(within(panel).getByText('s@x'));
-    assert.equal(within(panel).getAllByRole('radio').length, 3);
+    // Three for the theme, two for the language.
+    assert.equal(within(within(panel).getByRole('group', { name: ac.header.theme })).getAllByRole('radio').length, 3);
+    assert.equal(within(within(panel).getByRole('group', { name: he.language.legend })).getAllByRole('radio').length, 2);
     await noAxe(header);
   });
 

@@ -16,8 +16,8 @@ import { DataTable, type Column } from '../components/data.tsx';
 import { InfoStrip, ScreenHeader, StatusChip } from '../components/status.tsx';
 import { GroupNameDialog, MembershipDialog } from '../components/groups.tsx';
 import { SmartGroupPanel } from '../components/smartGroup.tsx';
-import * as hg from '../i18n/heGrowth.ts';
-import * as he from '../i18n/he.ts';
+import { growth as hg } from '../i18n/index.ts';
+import { main as he } from '../i18n/index.ts';
 import {
   api, ApiError, type GroupMemberRow, type GroupMembersPage, type GroupView, type SubscriberStatus,
 } from '../lib/api.ts';

@@ -7,6 +7,7 @@
  * bordered `מהמערכת` cards. Nothing in here is `aria-live="assertive"` or `role="alert"`: an assertive
  * announcement would cut the owner off mid-typing (doc 23 §15.7).
  */
+import { currentLang, dirOf } from '../i18n/lang.ts';
 import {
   useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode,
 } from 'react';
@@ -19,7 +20,8 @@ import { helperText, useAssistant, type AssistantValue, type NoteKind } from '..
 import { type LogItem, type RowAction, type RowSpec } from '../lib/assistantLog.ts';
 import { plural } from '../lib/format.ts';
 import { IsolatedAddresses } from '../lib/bidi.tsx';
-import { a } from '../i18n/heAssistant.ts';
+import { assistantWords } from '../i18n/index.ts';
+const a = assistantWords.a;
 
 // ---------------------------------------------------------------------------------------------
 // environment hooks
@@ -409,7 +411,7 @@ export function AssistantDock() {
     <>
       {as.open ? (
         <div
-          id={panelId} ref={panelRef} dir="rtl" role={mobile ? 'dialog' : 'complementary'}
+          id={panelId} ref={panelRef} dir={dirOf(currentLang())} role={mobile ? 'dialog' : 'complementary'}
           aria-modal={mobile ? true : undefined} aria-label={a.panel.title}
           className={mobile ? 'assistant-sheet' : 'assistant-panel'} onKeyDown={onTrap}
         >

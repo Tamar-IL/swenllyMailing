@@ -362,7 +362,6 @@
   background:var(--bg-sunken); border:1px solid var(--border-default);
   border-radius:var(--radius-sm); padding:var(--sp-5);
   max-inline-size:var(--measure-prose); overflow-x:auto; margin:0;
-  direction:rtl;
 }
 .paste-block--compact{ padding:var(--sp-3) var(--sp-4); font-size:var(--fs-200); }
 .paste-block__rule{ color:var(--text-muted); }

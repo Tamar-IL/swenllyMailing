@@ -7,6 +7,8 @@ import { oneLine, SENDER_IDENTITY_MAX, UNSUBSCRIBE_INTRO_MAX } from '../../domai
 import { markNoticesSeen, readNotices } from '../../domain/dashboard/notices.ts';
 import { identityOf, withApprovedIdentity } from '../../domain/tenant/approvedIdentity.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
+import { writeUiLang } from '../../domain/auth/uiLang.ts';
+import { isLang } from '../../i18n/lang.ts';
 import { requireOwner } from './ft2Shared.ts';
 
 const q = (ctx: Ctx, key: string, max: number): string | null => {
@@ -18,6 +20,17 @@ const q = (ctx: Ctx, key: string, max: number): string | null => {
 const who = (ctx: Ctx) => ({ tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, role: ctx.principal.role });
 
 export const ACCOUNT_ROUTES: readonly AnyRoute[] = [
+  {
+    /** The person's own screen language, whichever business is open and whatever their role in it. */
+    method: 'POST', url: '/api/account/language', auth: 'session', capability: 'owner_commit',
+    review: { none: 'the signed-in person\'s own screen language; nothing anybody receives reads it' },
+    handler: async (ctx) => {
+      const lang = ctx.body['lang'];
+      if (!isLang(lang)) throw badRequest('lang must be he or en');
+      await writeUiLang(ctx.deps.db, ctx.principal.user.id, lang);
+      return { lang };
+    },
+  },
   {
     /** What is in the form now, through the function that writes the real footer: a preview that cannot disagree with it. Saves nothing. */
     method: 'GET', url: '/api/settings/footer', auth: 'session', capability: 'read',

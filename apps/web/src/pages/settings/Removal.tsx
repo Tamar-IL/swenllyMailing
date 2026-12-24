@@ -3,8 +3,8 @@ import { Link } from 'react-router-dom';
 import { Checkbox, TextArea } from '../../components/primitives.tsx';
 import { Section } from '../../components/status.tsx';
 import { Machine } from '../../lib/bidi.tsx';
-import * as ac from '../../i18n/heAccount.ts';
-import * as he from '../../i18n/he.ts';
+import { account as ac } from '../../i18n/index.ts';
+import { main as he } from '../../i18n/index.ts';
 import { FooterPreview } from './Business.tsx';
 import { useSettingsForm, type SectionProps } from './useSettingsForm.tsx';
 

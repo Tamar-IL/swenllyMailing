@@ -11,10 +11,12 @@ import { BroadcastsSubnav } from '../components/subnav.tsx';
 import {
   TriggerPicker, autoMessage, delayLabel, emptyTrigger, flowSize, triggerBody, triggerProblem, triggerSentence, useStable, type TriggerDraft,
 } from '../components/automation.tsx';
-import * as he from '../i18n/he.ts';
-import * as hf from '../i18n/heFlows.ts';
-import * as hg from '../i18n/heGrowth.ts';
-import { RECIPES, type Recipe, type RecipeStep } from '../i18n/heFlows.ts';
+import { main as he } from '../i18n/index.ts';
+import { flows as hf } from '../i18n/index.ts';
+import { growth as hg } from '../i18n/index.ts';
+import type { Recipe, RecipeStep } from '../i18n/heFlows.ts';
+import { flows } from '../i18n/index.ts';
+const RECIPES = flows.RECIPES;
 import { api, type AutomationView, type DateFieldOption } from '../lib/api.ts';
 import { codeOf } from '../lib/ft2.ts';
 import { formatNumber } from '../lib/format.ts';

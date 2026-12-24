@@ -14,7 +14,7 @@ describe('LANG: the screen language of an account', () => {
 
   before(async () => {
     assert.ok(clusterIsUp(), 'the PostgreSQL cluster must be running: bash scripts/db-up.sh');
-    t = await createTestApp({ label: 'uilang' });
+    t = await createTestApp({ label: 'uilang', assistant: true });
     const shop = await createTenant(t.db, 'langshop');
     owner = await signIn(t, shop); editor = await signInEditor(t, shop);
   });
@@ -55,5 +55,19 @@ describe('LANG: the screen language of an account', () => {
     assert.equal(await send((await emailOf(editor)).toUpperCase()), 'Your contact import has finished');
     assert.equal(await send(await emailOf(owner)), 'ייבוא אנשי הקשר הסתיים');
     assert.equal(await send('nobody@example.net'), 'ייבוא אנשי הקשר הסתיים');
+  });
+
+  it('tells the assistant the screen language of the person who is writing, and nothing when it is Hebrew', async () => {
+    const contextOf = async (s: Session) => {
+      assert.equal((await api(t, s, 'POST', '/api/assistant/messages', { text: 'hello' })).status, 200);
+      return JSON.stringify((await t.db.withTenant(s.tenantId, (tx) => tx.query(
+        `SELECT m.content FROM assistant_messages m JOIN assistant_conversations c ON c.id = m.conversation_id
+          WHERE c.user_id = $1 AND m.role = 'context'`, [s.userId]))).rows);
+    };
+    await api(t, owner, 'POST', '/api/account/language', { lang: 'en' });
+    assert.match(await contextOf(owner), /owner_screen_language: English/);
+    const other = await signIn(t, await createTenant(t.db, 'langshop2'));
+    await api(t, other, 'POST', '/api/account/language', { lang: 'he' });
+    assert.doesNotMatch(await contextOf(other), /owner_screen_language/);
   });
 });

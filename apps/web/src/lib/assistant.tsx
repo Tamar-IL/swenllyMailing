@@ -26,7 +26,7 @@ import {
   type AssistantConfig, type ConversationMessage, type TurnEvent, type TurnView,
 } from './assistantApi.ts';
 import {
-  cardKey, DRAFT_KEY, freezeLog, looksPersonal, mergeLog, outcomeLine, readStore, RESTART_KEY, retryAfterText,
+  cardKey, DRAFT_KEY, freezeLog, shownReply, looksPersonal, mergeLog, outcomeLine, readStore, RESTART_KEY, retryAfterText,
   terminalState, unansweredText, writeStore, type LogItem, type LocalItem, type RowSpec,
 } from './assistantLog.ts';
 import { useSetupOptional, SETUP_STEPS, type SetupStep } from './setup.tsx';
@@ -276,7 +276,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const restart = useCallback((line: string | null) => {
     const merged = freezeLog(mergeLog(frozenRef.current, serverRef.current, localsRef.current), ++generation.current);
     const rows: LogItem[] = [
-      { id: `r${++orderRef.current}`, type: 'row', row: { tone: 'error', text: line || a.restarted.line, note: a.restarted.note } },
+      { id: `r${++orderRef.current}`, type: 'row', row: { tone: 'error', text: line ? shownReply(line) : a.restarted.line, note: a.restarted.note } },
       { id: `r${++orderRef.current}`, type: 'divider', text: a.restarted.divider },
     ];
     setFrozen([...merged, ...rows]);

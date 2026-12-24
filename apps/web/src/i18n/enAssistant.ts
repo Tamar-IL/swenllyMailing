@@ -1,4 +1,6 @@
 /** English twin of `heAssistant.ts`. */
+import type * as he from './heAssistant.ts';
+
 export const a = {
   skipLink: 'Skip to the assistant chat',
   pill: {
@@ -217,3 +219,11 @@ export const a = {
 } as const;
 
 export type PluralSet = { one: string; two: string; many: string };
+
+export const fixedLines: typeof he.fixedLines = {
+  pasted: 'I got your message. I did not see the addresses: they are in the card above.\nTo add them to the list, check them and press "Check and continue".\nYou can always use the "Add subscribers" card to add more people.',
+  number: 'Your message held a run of digits that looks like a number we do not keep in chat, so the assistant did not see it.\nYou can write it again without the numbers, and put hours, dates and prices straight into the editor. Campaigns go out by email only.',
+  guard: 'We could not write an accurate answer to that. You can ask again, or carry on in the regular screens. You do the sending, on the send screen.',
+  restarted: 'We could not show the answer, so a new conversation was opened. You can keep writing here.',
+  tooLong: 'This conversation got too long, so a new one was opened. You can keep writing here.',
+};

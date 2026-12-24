@@ -9,6 +9,10 @@ import { join, relative, resolve } from 'node:path';
 import { lintWords } from '../src/i18n/en.ts';
 import * as heForms from '../src/i18n/heForms.ts';
 import * as enForms from '../src/i18n/enForms.ts';
+import { serverLines } from '../src/i18n/message.he.ts';
+import { shownReply } from '../src/lib/assistantLog.ts';
+import * as fixed from '../../api/src/domain/assistant/prompt/fixedReplies.ts';
+import { CONVERSATION_TOO_LONG_REPLY } from '../../api/src/domain/assistant/history.ts';
 import { FORM_DESIGN_TEXT_HE } from '../../api/src/i18n/forms.he.ts';
 
 const under = (dir: string): string[] => readdirSync(dir).flatMap((e) => {
@@ -80,5 +84,13 @@ describe('what the server says, in the screen’s words', () => {
     const server = Object.fromEntries(Object.entries(FORM_DESIGN_TEXT_HE).map(([id, d]) => [id, { name: d.name, about: d.about }]));
     assert.deepEqual(heForms.designs, server);
     assert.deepEqual(Object.keys(enForms.designs), Object.keys(server));
+  });
+
+  it('knows the chat lines the server writes itself, word for word', () => {
+    assert.deepEqual(serverLines, {
+      pasted: fixed.PASTE_DIVERSION_REPLY, number: fixed.PHONE_OR_ID_DIVERSION_REPLY, guard: fixed.REPLY_GUARD_REPLY,
+      restarted: fixed.CONVERSATION_RESTARTED_REPLY, tooLong: CONVERSATION_TOO_LONG_REPLY,
+    });
+    assert.equal(shownReply(serverLines.guard), serverLines.guard);
   });
 });

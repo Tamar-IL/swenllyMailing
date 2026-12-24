@@ -11,6 +11,8 @@
  * Plural helper forms are `{one, two, many}` (doc 11 §6.3); `{n}` is substituted by `plural()`.
  */
 
+import { serverLines } from './message.he.ts';
+
 export const a = {
   skipLink: 'מעבר לשיחה עם העוזר',
   pill: {
@@ -247,3 +249,6 @@ export const a = {
 } as const;
 
 export type PluralSet = { one: string; two: string; many: string };
+
+/** The lines the server writes itself, shown in the screen's language. */
+export const fixedLines: Record<keyof typeof serverLines, string> = serverLines;

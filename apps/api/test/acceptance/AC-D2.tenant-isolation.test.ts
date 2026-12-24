@@ -136,6 +136,13 @@ async function seedResources(
     const fld = await tx.query<{ id: string }>(
       `INSERT INTO subscriber_fields (tenant_id, name, kind, position, created_at) VALUES ($1,'עיר','text',0, now()) RETURNING id`, [tenant.id]);
 
+    const key = await tx.query<{ id: string }>(
+      `INSERT INTO api_keys (tenant_id, created_by_user_id, name, public_id, secret_hash, scopes, created_at) VALUES ($1,$2,'CRM',$3,$4,'{read}', now()) RETURNING id`,
+      [tenant.id, ownerUserId, token(`${tenant.slug}-key`).slice(0, 16), 'ab'.repeat(32)]);
+    const hook = await tx.query<{ id: string }>(
+      `INSERT INTO webhook_endpoints (tenant_id, url, events, secret, created_at, updated_at) VALUES ($1,$2,'{subscriber.joined}','{}', now(), now()) RETURNING id`,
+      [tenant.id, `https://${tenant.slug}.example.org/hook`]);
+
     // Sign-up forms: a published one, so its preview, its share panel and its people are real rows of B's.
     const content = JSON.stringify(contentFrom('simple', tenant.slug, false));
     const frm = await tx.query<{ id: string }>(
@@ -145,6 +152,8 @@ async function seedResources(
     await tx.query(`UPDATE signup_forms SET version = 1, published_rev = 1, status = 'active' WHERE id = $1`, [frm.rows[0]!.id]);
 
     return {
+      api_key: key.rows[0]!.id,
+      webhook: hook.rows[0]!.id,
       signup_form: frm.rows[0]!.id,
       picture: pic.rows[0]!.id,
       campaign_folder: fold.rows[0]!.id,

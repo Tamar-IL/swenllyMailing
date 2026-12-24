@@ -94,6 +94,9 @@ const OPS: Record<string, Op> = {
   billing: { kind: 'grant', tables: ['billing_accounts'], sql: `UPDATE billing_accounts SET cancel_at_period_end = true WHERE tenant_id = $1` },
   replyTo: { kind: 'grant', tables: ['contact_verifications'], sql: `UPDATE contact_verifications SET tenant_id = tenant_id` },
   quarantine: { kind: 'grant', tables: ['inbound_quarantine', 'inbound_messages'], sql: `UPDATE inbound_quarantine SET released_at = now() WHERE tenant_id = $1` },
+  apiInvites: { kind: 'grant', tables: ['api_invites'], sql: `UPDATE api_invites SET paused_at = NULL, paused_reason = NULL WHERE tenant_id = $1` },
+  apiKeys: { kind: 'grant', tables: ['api_keys', 'api_idempotency'], sql: `UPDATE api_keys SET revoked_at = now() WHERE tenant_id = $1` },
+  webhooks: { kind: 'grant', tables: ['webhook_endpoints', 'webhook_deliveries'], sql: `UPDATE webhook_endpoints SET status = 'paused' WHERE tenant_id = $1` },
   setupSkips: { kind: 'grant', tables: ['setup_step_skips'], sql: `INSERT INTO setup_step_skips (tenant_id, step) VALUES ($1, 'groups')` },
   setupMode: { kind: 'grant', tables: ['setup_preferences', 'setup_milestones'], sql: `INSERT INTO setup_preferences (tenant_id, mode) VALUES ($1, 'manual')` },
 };
@@ -201,6 +204,17 @@ const ROUTES: Record<string, (keyof typeof OPS)[]> = {
   'POST /api/subscribers/bulk': ['subscribers', 'suppressions', 'members'],
   'POST /api/subscribers/bulk/preview': ['subscribers'],
   'POST /api/subscribers/export': ['subscribers'],
+  // The owner's keys, and the addresses of the owner's own systems.
+  'DELETE /api/webhooks/:id': ['webhooks'],
+  'PATCH /api/webhooks/:id': ['webhooks'],
+  'POST /api/api-keys': ['apiKeys'],
+  'POST /api/api-keys/:id/revoke': ['apiKeys'],
+  'POST /api/api-keys/invites/resume': ['apiInvites'],
+  'POST /api/webhooks': ['webhooks'],
+  'POST /api/webhooks/:id/pause': ['webhooks'],
+  'POST /api/webhooks/:id/resume': ['webhooks'],
+  'POST /api/webhooks/:id/secret': ['webhooks'],
+  'POST /api/webhooks/:id/test': ['webhooks'],
 };
 
 describe('AI-1 / FT2-AC-2: the assistant role is refused on every owner-commit operation', () => {

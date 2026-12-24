@@ -39,6 +39,7 @@ import * as he from '../i18n/he.ts';
 import { api, ApiError, type DriveConnectResponse, type DriveConnection, type SettingsView } from '../lib/api.ts';
 import { useQuery, useToast } from '../lib/hooks.tsx';
 import { BrandSection } from '../components/pictures/BrandSection.tsx';
+import { IntegrationsSettingsSection } from '../components/integrations/shared.tsx';
 import { AssistantSettingsSection } from '../components/assistantSettings.tsx';
 
 const WELCOME_TEXT_MAX = 400;
@@ -344,6 +345,8 @@ export function SettingsScreen() {
           ))}
         </ul>
       </Section>
+
+      <IntegrationsSettingsSection />
 
       {/*
         F — the customer-connected Google Drive tier.

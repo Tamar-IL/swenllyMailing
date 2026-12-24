@@ -68,6 +68,21 @@ async function yesOf(tx: Tx, scope: string, at: Date): Promise<number> {
 const grown = (size: { start: number; max: number }, perYes: number, yes: number): number => Math.min(size.max, size.start + perYes * yes);
 
 /**
+ * The account's one day of confirmation mails to people who did not write first: its forms and its API keys (`publicapi/invites.ts`)
+ * spend it together, and a "yes" to either makes it grow.
+ */
+export type AccountPlace = { used: number; room: number; retryAfterSeconds: number };
+export async function accountPlace(tx: Tx, tenantId: string, at: Date): Promise<AccountPlace> {
+  const ends = windowEnd(at, DAY);
+  const r = await tx.query<{ count: number }>(`SELECT count FROM rate_counters WHERE scope_key = $1 AND window_start = $2`, [`form-tenant:${tenantId}`, new Date(ends)]);
+  return { used: r.rows[0]?.count ?? 0, room: grown(FORM_RATE.tenant, FORM_RATE.tenantPerYes, await yesOf(tx, `tenant:${tenantId}`, at)), retryAfterSeconds: Math.ceil((ends - at.getTime()) / 1000) };
+}
+export async function takeAccountPlace(tx: Tx, tenantId: string, at: Date): Promise<AccountPlace> {
+  await bump(tx, `form-tenant:${tenantId}`, DAY, at);
+  return accountPlace(tx, tenantId, at);
+}
+
+/**
  * `busy` is said out loud, with the way to join by mail. `over_address` never is, or a stranger could learn who was asked for
  * today: the request goes the whole way of any other (counted, stored, queued) and is dropped there.
  */
@@ -85,10 +100,10 @@ export async function takeAttempt(tx: Tx, input: { ip: string; email: string; fo
   const here = await bump(tx, `form-address:${input.tenantId}:${who}`, DAY, at);
   const anywhere = await bump(tx, `form-address:${who}`, DAY, at);
   if (await bump(tx, `form:${input.formId}`, HOUR, at) > FORM_RATE.form) return { kind: 'busy', ceiling: 'form' };
-  const room = grown(FORM_RATE.tenant, FORM_RATE.tenantPerYes, await yesOf(tx, `tenant:${input.tenantId}`, at));
+  const { room } = await accountPlace(tx, input.tenantId, at);
   // By the widest network: one place must not be able to use up the shop's day.
   if (await bump(tx, `form-tenant-net:${input.tenantId}:${nets.at(-1)!.key}`, DAY, at) > room / 2) return { kind: 'busy', ceiling: 'network' };
-  if (await bump(tx, `form-tenant:${input.tenantId}`, DAY, at) > room) return { kind: 'busy', ceiling: 'tenant' };
+  if ((await takeAccountPlace(tx, input.tenantId, at)).used > room) return { kind: 'busy', ceiling: 'tenant' };
   if (await bump(tx, 'form-platform', DAY, at) > FORM_RATE.platform) return { kind: 'busy', ceiling: 'platform' };
   return here > FORM_RATE.addressTenant || anywhere > FORM_RATE.addressAnywhere ? { kind: 'over_address' } : { kind: 'ok' };
 }

@@ -28,6 +28,7 @@ import type { Db, Tx } from '../db/pool.ts';
 import type { Clock } from '../lib/clock.ts';
 import type { Logger } from '../lib/logger.ts';
 import type { Queue } from '../jobs/queue.ts';
+import type { KeyManagementPort } from '../ports/kms.ts';
 import type { Ports } from '../ports/types.ts';
 import type { LaneRegistry } from '../domain/delivery/lanes.ts';
 import type { ComposeConfig } from '../domain/broadcast/compose.ts';
@@ -82,6 +83,8 @@ export type DashboardDeps = {
   driveConnect?: DriveConnectDeps;
   /** FT-2: the import service's dependencies (`domain/import/service.ts`). */
   imports: ImportDeps;
+  /** Seals the signing secrets of outgoing webhooks. */
+  webhookKms: KeyManagementPort;
   /** FT-2 Phase 4: the assistant runtime; `null` only in a hand-built test deps that never touches the assistant routes. */
   assistant?: AssistantRuntime | null;
 };
@@ -111,7 +114,8 @@ export type PublicCtx = Omit<Ctx, 'principal' | 'tenant'> & { principal: AuthPri
  */
 export type ResourceKind =
   | 'subscriber' | 'import' | 'broadcast' | 'file' | 'file_request' | 'audit' | 'quarantine' | 'quarantine_dismiss'
-  | 'group' | 'template' | 'test_send' | 'assistant_turn' | 'automation' | 'picture' | 'campaign_folder' | 'subscriber_field' | 'signup_form';
+  | 'group' | 'template' | 'test_send' | 'assistant_turn' | 'automation' | 'picture' | 'campaign_folder' | 'subscriber_field' | 'signup_form'
+  | 'api_key' | 'webhook';
 
 /**
  * Doc 20 section 4.1: how an owner-commit route proves the owner committed what they SAW.

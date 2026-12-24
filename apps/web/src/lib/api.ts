@@ -1066,12 +1066,7 @@ export type Trial = {
 };
 
 export type ResultNumbers = { sent: number; bounced: number; complained: number; unsubscribed: number; fileRequests: number };
-export type BroadcastResult = ResultNumbers & { id: string; subject: string; at: string | null };
 export type VariantResult = ResultNumbers & { variant: 'a' | 'b'; subject: string };
-export type Reports = {
-  active: number; months: { month: string; joined: number; left: number; bounced: number }[];
-  broadcasts: BroadcastResult[]; automations: (BroadcastResult & { automation: string; position: number })[];
-};
 export type CopyOutcome = { broadcast: DraftBroadcast; droppedFiles: number; droppedConditions: number; groupId?: string };
 
 /** `GET /api/sending-capacity`: today's use of the daily sending limit. */

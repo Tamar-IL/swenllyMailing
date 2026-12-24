@@ -187,7 +187,7 @@ function blockHtml(b: Block, h: H): string {
         + (b.url === '' ? '' : para(linkHtml(b.url, t.accent), `${size(14, 1.5)}margin-top:8px;`));
       const picture = b.picture ? linked(pictureHtml(b.picture, personalise(b.picture.alt, ctx.person), h, { width: 210, margin: '0' }), b.url)
         : ctx.spots?.has(b.id) ? spotHtml(h, false) : '';
-      return picture === '' ? table(row(cell(h, `color:${t.ink};${size(16)}`, words))) : besideHtml(h, b.side, picture, 210, words, 328);
+      return picture === '' ? table(row(cell(h, `color:${t.ink};${size(16)}`, words))) : besideHtml(h, b.side, picture, 210, words, 308);
     }
     case 'heading': return b.level === 1
       ? `<h1 style="margin:0;color:${t.accent};${size(26, 1.3)}font-weight:bold;${align(b.align)}">${p(b.text)}</h1>`
@@ -210,7 +210,7 @@ function blockHtml(b: Block, h: H): string {
       const picture = b.picture ? pictureHtml(b.picture, personalise(b.picture.alt, ctx.person), h, { width: 170, margin: '0' })
         : ctx.spots?.has(b.id) ? spotHtml(h, false) : '';
       return table(row(cell(h, `padding:16px 18px;border:1px solid ${t.line};border-radius:8px;color:${t.ink};${size(15)}`,
-        picture === '' ? words : besideHtml(h, 'start', picture, 170, words, 330))));
+        picture === '' ? words : besideHtml(h, 'start', picture, 170, words, 310))));
     }
     case 'coupon': return table(row(cell(h, `background-color:${t.tint};border:2px dashed ${t.accent};border-radius:8px;padding:18px;text-align:center;color:${t.ink};${size(15)}`,
       para(p(b.title), 'font-weight:bold;') + `<div style="color:${t.accent};${size(26, 1.4)}font-weight:bold;" dir="auto">${p(b.code)}</div>`

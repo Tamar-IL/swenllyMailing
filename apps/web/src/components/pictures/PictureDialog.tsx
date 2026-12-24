@@ -24,7 +24,7 @@ function Contents({ onPick }: { onPick: (p: PictureView) => void }) {
           <li key={p.id}>
             <button type="button" className="picture-tile" aria-label={hp.picker.choose(p.name)} onClick={() => onPick(p)}>
               <span className="picture-tile__shot"><img src={imageUrl(p.id)} alt="" loading="lazy" /></span>
-              <span className="picture-tile__name" dir="auto">{p.name}</span>
+              <span className="picture-tile__name"><bdi>{p.name}</bdi></span>
             </button>
           </li>
         ))}

@@ -7,7 +7,8 @@
 .picture-tile__shot img,.picture-slot__shot img,.picture-details__shot img{ display:block; max-inline-size:100%; max-block-size:100%; object-fit:contain; }
 
 /* ---------- adding -------------------------------------------------------------------------- */
-.picture-adder{ margin-block-end:var(--sp-4); }
+.picture-intro{ margin:0 0 var(--sp-3); }
+.picture-adder{ margin-block-end:0; }
 .picture-adder__zone{ padding:var(--sp-5) var(--sp-4); gap:var(--sp-2); }
 .picture-adder__line{ display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:var(--sp-3); margin:0; font-size:var(--fs-400); }
 .picture-adder__zone .footnote{ margin:0; max-inline-size:none; }
@@ -15,7 +16,7 @@
 .picture-adder__status:empty{ display:none; }
 
 /* ---------- library ------------------------------------------------------------------------- */
-.picture-search{ display:flex; flex-wrap:wrap; align-items:flex-end; justify-content:space-between; gap:var(--sp-3); margin-block:var(--sp-5) var(--sp-4); }
+.picture-search{ display:flex; flex-wrap:wrap; align-items:flex-end; justify-content:space-between; gap:var(--sp-3); margin-block:0 var(--sp-4); }
 .picture-search .field{ flex:1; min-inline-size:200px; max-inline-size:420px; }
 .picture-search .footnote{ margin:0; }
 .picture-grid{ list-style:none; margin:0 0 var(--sp-5); padding:0; display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:var(--sp-4); }
@@ -73,7 +74,7 @@
 .brand__shot .dframe--thumb{ block-size:420px; }
 
 /* ---------- a template at a glance ------------------------------------------------------------ */
-.tmpl-cell{ display:flex; align-items:center; gap:var(--sp-3); }
+.tmpl-cell{ display:flex; align-items:flex-start; gap:var(--sp-3); }
 .tmpl-thumb{ flex:none; inline-size:92px; block-size:112px; overflow:hidden; border:1px solid var(--border-default); border-radius:var(--radius-md); background:var(--bg-sunken); }
 .tmpl-thumb .dframe--thumb{ block-size:112px; }
 .tmpl-thumb__text{ display:block; padding:var(--sp-2); font-size:9px; line-height:1.5; color:var(--text-secondary); background:var(--bg-surface); block-size:100%; overflow:hidden; font-weight:var(--fw-regular); }
@@ -86,3 +87,4 @@
   .blocked-view .toggle{ inline-size:100%; }
   .blocked-view .toggle__opt{ flex:1; }
 }
+.modal__body > .toggle + .toggle{ margin-block-start:var(--sp-3); }

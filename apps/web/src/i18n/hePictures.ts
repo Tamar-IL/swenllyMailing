@@ -100,7 +100,6 @@ export const field = {
   lookAccent: 'צבע ההודעה',
   lookDark: 'כהה',
   needPicture: 'בחרו תמונה.',
-  tooHeavy: 'התמונות בהודעה כבדות מדי יחד. הסירו אחת, או בחרו תמונות קטנות יותר.',
   notFound: 'התמונה כבר לא קיימת. בחרו תמונה אחרת.',
 };
 export const weight = {
@@ -119,7 +118,6 @@ export const preview = {
   blocked: 'כשהתמונות חסומות',
   blockedNote: 'כך תיראה ההודעה אצל מי שהסינון שלו מסיר תמונות. כל המילים נשארות, והתיאור שכתבתם מופיע במקום התמונה.',
   invite: 'לא אצל כולם התמונות מוצגות.',
-  inviteAction: 'איך זה נראה בלעדיהן?',
 };
 
 export const brand = {

@@ -50,7 +50,7 @@ export function PickButton({ children, onFiles, multiple = false, variant = 'sec
     <>
       <Button variant={variant} size={size} loading={loading} onClick={() => input.current?.click()}>{children}</Button>
       <input
-        ref={input} type="file" accept="image/*" multiple={multiple} hidden data-picture-input
+        ref={input} type="file" accept="image/*" multiple={multiple} hidden data-picture-input aria-label={hp.library.pick}
         onChange={(e) => { const files = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ''; onFiles(files); }}
       />
     </>

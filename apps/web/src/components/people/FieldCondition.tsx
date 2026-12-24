@@ -22,6 +22,8 @@ export function isComplete(f: FieldFilter): boolean {
   if (!needsValue(f.op)) return true;
   if (f.op === 'day_within') return /^\d{1,3}$/.test(v) && Number(v) >= 1 && Number(v) <= 366;
   if (f.op === 'month') return /^\d{1,2}$/.test(v) && Number(v) >= 1 && Number(v) <= 12;
+  // A native date box shows month or day first by the BROWSER's language, so dates are typed, day first, as everywhere here.
+  if (DATE_OPS.has(f.op)) return /^\d{1,2}[./-]\d{1,2}[./-]\d{4}$|^\d{4}-\d{2}-\d{2}$/.test(v);
   return v !== '';
 }
 
@@ -48,9 +50,9 @@ export function FieldConditionEditor({ value, fields, onChange, placeholder = t.
               options={t.ops.months.map((label, i) => ({ value: String(i + 1), label }))} />
           ) : needsValue(value.op) ? (
             <TextField
-              label={value.op === 'day_within' ? t.ops.days : t.ops.value} value={value.value} maxLength={200}
-              type={DATE_OPS.has(value.op) ? 'date' : 'text'} aria-invalid={invalid || undefined}
-              {...(value.op === 'day_within' ? { inputMode: 'numeric' as const, dir: 'ltr' } : field.kind === 'number' ? { inputMode: 'decimal' as const, dir: 'ltr' } : {})}
+              label={value.op === 'day_within' ? t.ops.days : t.ops.value} value={DATE_OPS.has(value.op) ? formatIsoDay(value.value) : value.value} maxLength={200}
+              aria-invalid={invalid || undefined}
+              {...(DATE_OPS.has(value.op) ? { placeholder: t.profile.datePlaceholder, dir: 'ltr', inputMode: 'decimal' as const } : value.op === 'day_within' ? { inputMode: 'numeric' as const, dir: 'ltr' } : field.kind === 'number' ? { inputMode: 'decimal' as const, dir: 'ltr' } : {})}
               onChange={(e) => onChange({ ...value, value: e.currentTarget.value })}
             />
           ) : null}

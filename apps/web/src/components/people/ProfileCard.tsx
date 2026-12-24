@@ -41,17 +41,19 @@ export function ProfileCard({ detail, onChanged }: { detail: SubscriberDetail; o
 
 function EditDialog({ open, detail, fields, onClose, onSaved }: { open: boolean; detail: SubscriberDetail; fields: readonly FieldView[]; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
+  /** A date is typed as it is read, day first; a native date box would follow the browser's language instead. */
+  const shown: Record<string, string> = Object.fromEntries(fields.map((f) => [f.id, shownField(f.kind, detail.profile.fields[f.id]) ?? '']));
   const [name, setName] = useState('');
   const [values, setValues] = useState<Record<string, string>>({});
   const [error, setError] = useState<{ field: string | null; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const close = useStable(onClose);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { if (open) { setName(detail.subscriber.name ?? ''); setValues(detail.profile.fields); setError(null); } }, [open]);
+  useEffect(() => { if (open) { setName(detail.subscriber.name ?? ''); setValues(shown); setError(null); } }, [open]);
   const submit = async () => {
     if (busy) return;
     // Only what the owner changed: a colleague's edit of another field, made meanwhile, stays.
-    const changed = Object.fromEntries(fields.filter((f) => (values[f.id] ?? '') !== (detail.profile.fields[f.id] ?? '')).map((f) => [f.id, (values[f.id] ?? '').trim() || null]));
+    const changed = Object.fromEntries(fields.filter((f) => (values[f.id] ?? '') !== (shown[f.id] ?? '')).map((f) => [f.id, (values[f.id] ?? '').trim() || null]));
     const body = { ...(name.trim() !== (detail.subscriber.name ?? '') ? { name: name.trim() || null } : {}), ...(Object.keys(changed).length > 0 ? { fields: changed } : {}) };
     if (Object.keys(body).length === 0) { close(); return; }
     setBusy(true); setError(null);
@@ -77,7 +79,7 @@ function EditDialog({ open, detail, fields, onClose, onSaved }: { open: boolean;
         {fields.map((f) => (
           <TextField
             key={f.id} label={f.name} value={values[f.id] ?? ''} maxLength={200} error={errorOf(f.id)}
-            {...(f.kind === 'date' ? { type: 'date', min: '1900-01-01', max: '2199-12-31' } : f.kind === 'number' ? { inputMode: 'decimal' as const, dir: 'ltr' } : {})}
+            {...(f.kind === 'date' ? { placeholder: t.profile.datePlaceholder, inputMode: 'decimal' as const, dir: 'ltr' } : f.kind === 'number' ? { inputMode: 'decimal' as const, dir: 'ltr' } : {})}
             onChange={(e) => { const v = e.currentTarget.value; setValues((prev) => ({ ...prev, [f.id]: v })); }}
           />
         ))}

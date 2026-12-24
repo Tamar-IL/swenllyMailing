@@ -60,7 +60,7 @@ describe('the list', () => {
     fireEvent.click(ui.getByRole('button', { name: t.list.loadMore }));
     await ui.findAllByText('נרשם 3');
     assert.ok(ui.getByText(t.list.showing(3, 3)));
-    assert.equal(ui.queryByRole('button', { name: t.list.loadMore }), null);
+    assert.ok(ui.queryByRole('button', { name: t.list.loadMore }) === null);
     assert.deepEqual(calls(log, 'GET', '/api/subscribers').map((c) => c.path), ['/api/subscribers?q=x', '/api/subscribers?q=x&cursor=NEXT']);
     await axeOk(ui.container);
     fireEvent.click(ui.getByRole('tab', { name: /הוסרו/ }));
@@ -115,7 +115,7 @@ describe('bulk actions', () => {
     fireEvent.click(ui.getByRole('button', { name: t.bulk.confirm('unsubscribe', 892) }));
     await ui.findByText(t.bulk.done('unsubscribe', 892, ''));
     for (const c of [...calls(log, 'POST', '/api/subscribers/bulk/preview'), ...calls(log, 'POST', '/api/subscribers/bulk')]) assert.deepEqual(c.body!['selection'], { filter: { status: 'ACTIVE', q: '', conditions: [] } });
-    assert.equal(ui.queryByRole('region', { name: t.select.bar }), null, 'the selection is gone after the action');
+    assert.ok(ui.queryByRole('region', { name: t.select.bar }) === null, 'the selection is gone after the action');
   });
   it('hand-picked people go by id into a group; a new filter drops the selection', async () => {
     const log = installFetch({
@@ -134,7 +134,7 @@ describe('bulk actions', () => {
     fireEvent.click(await rowBox(ui, 1));
     assert.ok(ui.getByText(t.select.chosen(1)));
     fireEvent.click(ui.getByRole('tab', { name: /פעילים/ }));
-    await waitFor(() => assert.equal(ui.queryByText(t.select.chosen(1)), null));
+    await waitFor(() => assert.ok(ui.queryByText(t.select.chosen(1)) === null));
   });
 });
 
@@ -144,7 +144,7 @@ describe('fields', () => {
     const ui = mount('/subscribers/fields');
     fireEvent.click(await ui.findAllByRole('button', { name: t.fields.deleteOf('יום הולדת') }).then((x) => x[0]!));
     await ui.findByText(t.fields.deleteBlocked);
-    assert.equal(ui.queryByRole('button', { name: t.fields.deleteAnyway }), null);
+    assert.ok(ui.queryByRole('button', { name: t.fields.deleteAnyway }) === null);
     await axeOk(ui.container);
   });
   it('deletes with the count that was shown', async () => {
@@ -197,7 +197,7 @@ describe('the profile', () => {
     installFetch({ ...routes, '/api/auth/me': () => ({ json: { ...me, user: { ...me.user, role: 'member' } } }), [`GET /api/subscribers/${pid(1)}`]: () => ({ json: { ...detail, profile: { ...detail.profile, note: null, noteAt: null } } }) });
     const ui = mount(`/subscribers/${pid(1)}`);
     await ui.findByText(t.profile.noteHidden);
-    assert.equal(ui.queryByRole('button', { name: t.profile.edit }), null);
+    assert.ok(ui.queryByRole('button', { name: t.profile.edit }) === null);
   });
 });
 
@@ -225,7 +225,7 @@ describe('history, clean-up, smart groups', () => {
       'POST /api/groups': () => ({ json: { group } }), [`POST /api/groups/${G1}/rule`]: () => ({ json: { group } }) });
     const ui = mount('/subscribers/cleanup');
     await ui.findByText(t.cleanup.silentHonest); await axeOk(ui.container);
-    assert.equal(ui.queryByRole('button', { name: /הסר|מחיק/ }), null);
+    assert.ok(ui.queryByRole('button', { name: /הסר|מחיק/ }) === null);
     fireEvent.click(ui.getByRole('button', { name: t.cleanup.makeGroup }));
     await ui.findByRole('link', { name: t.cleanup.write });
     assert.deepEqual(calls(log, 'POST', `/api/groups/${G1}/rule`)[0]!.body, { rule: { match: 'all', conditions: [{ kind: 'activity', op: 'silent', days: 180 }] } });
@@ -238,7 +238,7 @@ describe('history, clean-up, smart groups', () => {
     fireEvent.click(await ui.findByRole('button', { name: t.smart.createOf('יום הולדת השבוע') }));
     await ui.findByRole('link', { name: t.smart.existsOf('יום הולדת השבוע') });
     assert.deepEqual(calls(log, 'POST', '/api/group-suggestions')[0]!.body, { key: `day_week:${BDAY}`, name: 'יום הולדת השבוע' });
-    assert.equal(ui.queryByText('from_the_future'), null);
+    assert.ok(ui.queryByText('from_the_future') === null);
     await axeOk(ui.container);
   });
 });

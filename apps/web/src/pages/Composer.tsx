@@ -71,7 +71,7 @@ import * as heD from '../i18n/heDesigner.ts';
 import * as hw from '../i18n/heWriting.ts';
 import { LeaveGuard } from '../components/LeaveGuard.tsx';
 import { SignInAgain } from '../components/SignInAgain.tsx';
-import { dropUnsaved, keepUnsaved, listUnsaved, newPageId, unsavedKey, type UnsavedEntry } from '../lib/unsaved.ts';
+import { dropUnsaved, keepUnsaved, listUnsaved, newClientKey, newPageId, SIGNED_OUT, unsavedKey, type UnsavedEntry } from '../lib/unsaved.ts';
 import {
   addBlock, designText, emptyDesign, fieldKey, fieldsWithoutFallback, hasOwnWords, incompleteBlocks, insertAt, isNameToken, isContentBlock, joinDesign, newBlock, onlyConditional, splitDesign,
 } from '../lib/design.ts';
@@ -86,7 +86,7 @@ import {
 import {
   assistantEnabled, audienceComplete, codeOf, pauseView, stripSubjectLabel, type PauseView,
 } from '../lib/ft2.ts';
-import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
+import { useMe, useQuery, useToast, whoIsSignedIn } from '../lib/hooks.tsx';
 
 type PreviewTab = 'filtered' | 'emailOnly' | 'plain';
 
@@ -220,10 +220,22 @@ export function buildComposerFileBlock(file: {
   ].join('\n');
 }
 
+/** A filter on the way can put its own page, with a 200, in the place of our answer: that is no answer. */
+function answered<T extends { id: string }>(d: T): T {
+  if (typeof (d as T | null | undefined)?.id !== 'string') throw new ApiError(0, 'offline', 'not an answer of the server');
+  return d;
+}
+
 /** Refusal reasons the SEND GATE can hand back — `compose.ts`'s closed set, restated for the UI. */
 const REFUSAL_TEXT: Record<string, string> = he.composer.scheduleRefusal;
 
+/** Another person, or another business, is another page: nothing of this one may be saved there. */
 export function ComposerScreen() {
+  const me = useMe(), who = `${me.user.id}/${me.tenant.id}`;
+  return <Composer key={who} who={who} />;
+}
+
+function Composer({ who }: { who: string }) {
   const me = useMe();
   const navigate = useNavigate();
   const toast = useToast();
@@ -257,7 +269,8 @@ export function ComposerScreen() {
   latest.current = { subject, body, mode, subjectB };
   /** Whether the stored draft is designed: a text save over one has to say `design: null`. */
   const serverDesignedRef = useRef(false);
-  const serverSubjectBRef = useRef<string | null>(null);
+  /** `undefined` = not known, so it is said again. */
+  const serverSubjectBRef = useRef<string | null | undefined>(null);
   const [serverText, setServerText] = useState('');
   const [previewVersion, setPreviewVersion] = useState(0);
   const [hasPreview, setHasPreview] = useState(false);
@@ -312,8 +325,8 @@ export function ComposerScreen() {
   const openedRef = useRef(false);
 
   // ---- what the server does not have yet ----
-  /** Why the last save did not arrive. `offline` tries again by itself; the other two wait for the owner. */
-  const [trouble, setTrouble] = useState<'offline' | 'expired' | 'conflict' | null>(null);
+  /** Why the last save did not arrive. `offline` tries again by itself; the others wait for the owner. */
+  const [trouble, setTrouble] = useState<'offline' | 'expired' | 'other' | 'conflict' | null>(null);
   const conflictRef = useRef(false);
   conflictRef.current = trouble === 'conflict';
   const [tries, setTries] = useState(0);
@@ -321,7 +334,14 @@ export function ComposerScreen() {
   /** The version on the server that the words on screen were written over. */
   const versionRef = useRef<number | null>(null);
   /** A save whose answer never came: it may have arrived, so it is sent again as it was before anything newer. */
-  const unansweredRef = useRef<{ id: string; key: string; body: object } | null>(null);
+  type Sent = { id: string; key: string; body: object; refusals?: number };
+  const unansweredRef = useRef<Sent | null>(null);
+  /** The one on its way now. */
+  const goingRef = useRef<Sent | null>(null);
+  /** The name of this message until the server has given it an id (`clientKey`). */
+  const clientKeyRef = useRef(newClientKey());
+  /** The draft in the address is on its way: nothing can be written before it is here, or it would be written over. */
+  const [opening, setOpening] = useState(draftParam !== null);
   const pageId = useRef(newPageId()).current;
   const [kept, setKept] = useState(true);
   const [found, setFound] = useState<UnsavedEntry[]>([]);
@@ -341,7 +361,9 @@ export function ComposerScreen() {
 
   // Single-flight (CR-4): every save is queued behind the one before it, and reads the draft id
   // WHEN IT RUNS, so two quick edits can never both POST and create two drafts. A save whose
-  // content is already what the server holds is skipped: no PATCH, and the lint result stays.
+  // content is already what the server holds is skipped: no PATCH, and the lint result stays. `lastSavedRef` is what the
+  // server is KNOWN to hold: from the moment a save goes out until it is answered it is null, so returning to the last
+  // saved words after a lost answer, a refusal or a conflict is a save like any other.
   const chainRef = useRef<Promise<unknown>>(Promise.resolve());
   const lastSavedRef = useRef<string | null>(null);
   const keyOf = (
@@ -355,14 +377,19 @@ export function ComposerScreen() {
     const v = latest.current, d = history.designRef.current;
     return v.subject.trim() !== '' || (v.mode === 'text' ? v.body.trim() !== '' : d !== null && d.blocks.some((b) => isContentBlock(b) || hasOwnWords(b)));
   };
-  /** The words on screen, into this browser, unless the server already has them. */
-  const stash = () => {
-    if (lockedRef.current || reopenedPaused || currentKey() === lastSavedRef.current || (idRef.current === null && !worthKeeping())) return;
-    const v = latest.current;
-    setKept(keepUnsaved(unsavedKey(me.user.id, idRef.current, pageId), {
+  /** The words on screen, into this browser, unless the server already has them. False: they are not kept. */
+  const stash = (): boolean => {
+    const stranded = lastSavedRef.current === null;   // locked with a save refused: these are not what is locked
+    if ((lockedRef.current && !stranded) || reopenedPaused || currentKey() === lastSavedRef.current || (idRef.current === null && !worthKeeping())) return true;
+    const v = latest.current, sent = unansweredRef.current ?? goingRef.current;
+    const ok = keepUnsaved(unsavedKey(me.user.id, idRef.current, pageId), {
       v: 1, at: Date.now(), baseVersion: idRef.current === null ? null : versionRef.current,
       subject: v.subject, body: v.body, mode: v.mode, subjectB: v.subjectB, design: history.designRef.current, audience: audienceRef.current,
-    }));
+      ...(idRef.current === null ? { clientKey: clientKeyRef.current } : { pending: sent && sent.id === idRef.current ? { key: sent.key, body: sent.body } : null }),
+    });
+    if (ok && idRef.current !== null) dropUnsaved(unsavedKey(me.user.id, null, pageId));
+    setKept(ok);
+    return ok;
   };
   const stashRef = useRef(stash);
   stashRef.current = stash;
@@ -386,37 +413,61 @@ export function ComposerScreen() {
     const payload = parts?.design ?? null;
     const key = keyOf(now, history.designRef.current, choice, reopenedPaused);
     // A locked draft refuses every PATCH (409 broadcast_locked), a no-op autosave included: never send one.
-    if (lockedRef.current) { setSaveState('saved'); return 'unchanged'; }
-    if (idRef.current && key === lastSavedRef.current) { setSaveState('saved'); return 'unchanged'; }
-    // A paused broadcast accepts only its audience (the text was reviewed and stays as it was).
-    if (reopenedPaused && idRef.current && Object.keys(audiencePart).length === 0) { setSaveState('saved'); return null; }
+    if (lockedRef.current) {
+      if (idRef.current && lastSavedRef.current === null) { stash(); setSaveState('error'); return null; }
+      setSaveState('saved'); return 'unchanged';
+    }
     // The stored draft moved on: nothing is written over it, and nothing here is thrown away, until the owner chooses.
     if (conflictRef.current) { stash(); setSaveState('error'); return null; }
+    if (idRef.current && key === lastSavedRef.current) { forget(); setSaveState('saved'); return 'unchanged'; }
+    // A paused broadcast accepts only its audience (the text was reviewed and stays as it was).
+    if (reopenedPaused && idRef.current && Object.keys(audiencePart).length === 0) { setSaveState('saved'); return null; }
+    // Signed out, or somebody else signed in, while this save waited its turn: it is not theirs to receive.
+    const session = whoIsSignedIn();
+    if (session !== who) { stash(); setSaveState('error'); setTrouble(session === null ? 'expired' : 'other'); return null; }
     const second = isStepRef.current ? null : now.subjectB?.trim() || null;
-    const content = {
+    const content = () => ({
       subject: now.subject,
       ...(now.mode === 'text'
         ? { bodyText: now.body, ...(serverDesignedRef.current ? { design: null, unfinished: null } : {}) }
         : payload === null ? { design: null, bodyText: '', unfinished: parts!.unfinished } : { design: payload, unfinished: parts!.unfinished }),
       ...(second !== serverSubjectBRef.current ? { subjectB: second } : {}),
-    };
+    });
     setSaveState('saving');
-    const sending = reopenedPaused ? audiencePart : { ...content, ...audiencePart };
-    const id = idRef.current;
+    const first = content();
+    lastSavedRef.current = null;
+    if (!reopenedPaused) { serverDesignedRef.current = true; serverSubjectBRef.current = undefined; }
+    const send = async (sent: Sent): Promise<DraftBroadcast> => {
+      goingRef.current = sent;
+      const d = answered(await patchDraft(sent.id, sent.body));
+      goingRef.current = null; unansweredRef.current = null;
+      versionRef.current = d.contentVersion ?? null;
+      return d;
+    };
     try {
       const lost = unansweredRef.current;
-      if (lost && lost.id === id) {
-        if (lost.key !== key) versionRef.current = (await patchDraft(id, lost.body)).contentVersion ?? null;
-        unansweredRef.current = null;
+      if (lost && lost.id === idRef.current && lost.key !== key) {
+        try { await send(lost); } catch (err) {
+          // Refused for what it says: then it never arrived, and what is on screen now is judged for itself.
+          if (!(err instanceof ApiError) || err.status !== 400) throw err;
+          unansweredRef.current = null;
+        }
       }
-      const draft = id
-        ? await patchDraft(id, sending)
-        : await api<DraftBroadcast>('/api/broadcasts', {
-          method: 'POST', body: { ...content, ...audiencePart },
-        });
-      idRef.current = draft.id;
+      let draft: DraftBroadcast | null = null, repeated = false;
+      if (idRef.current === null) {
+        const made = answered(await api<DraftBroadcast & { repeated?: true }>('/api/broadcasts', {
+          method: 'POST', body: { ...first, ...audiencePart, clientKey: clientKeyRef.current },
+        }));
+        idRef.current = made.id;
+        versionRef.current = made.contentVersion ?? null;
+        setBroadcastId(made.id);
+        // An earlier create did arrive. It holds what was written then; somebody may have opened and changed it since.
+        repeated = made.repeated === true;
+        if (repeated && made.contentVersion !== 1) throw new ApiError(409, 'draft_changed', 'the draft was changed since it was made');
+        if (!repeated) draft = made;
+      }
+      draft ??= await send({ id: idRef.current, key, body: reopenedPaused ? audiencePart : { ...(repeated ? content() : first), ...audiencePart } });
       lastSavedRef.current = key;
-      versionRef.current = draft.contentVersion ?? null;
       if (currentKey() === key) forget(); else stash();
       setTrouble(null); setTries(0);
       if (!reopenedPaused) {
@@ -433,21 +484,27 @@ export function ComposerScreen() {
       setSaveState('saved');
       return draft;
     } catch (err) {
-      // Locked in the meantime (the send modal, or another tab): not an error. Show the lock strip.
-      if (codeOf(err) === 'broadcast_locked') { setLockedAt((prev) => prev ?? new Date().toISOString()); setSaveState('idle'); return null; }
-      setSaveState('error');
+      const code = codeOf(err);
+      const noAnswer = err instanceof ApiError && (err.isOffline || err.status >= 500 || err.code === 'error');
+      const refusedAt = err instanceof ApiError && (err.isUnauthorized || code === 'signed_in_as_other');
+      if (noAnswer) {
+        const going = goingRef.current as Sent | null;
+        // A plain 500 is our own server saying it did nothing. One that keeps being refused so must not block what came after it.
+        if (going && err.status !== 500) unansweredRef.current ??= going;
+        else if (going && going === unansweredRef.current && (going.refusals = (going.refusals ?? 0) + 1) >= 3) unansweredRef.current = null;
+      } else if (!refusedAt) unansweredRef.current = null;
+      goingRef.current = null;
       stash();
-      if (err instanceof ApiError && (err.isOffline || err.status >= 500)) {
-        if (id) unansweredRef.current ??= { id, key, body: sending };
-        setTrouble('offline'); setTries((n) => n + 1); return null;
-      }
-      unansweredRef.current = null;
-      if (err instanceof ApiError && err.isUnauthorized) { setTrouble('expired'); setSigningIn(true); return null; }
-      if (codeOf(err) === 'draft_changed') { conflictRef.current = true; setTrouble('conflict'); return null; }
+      setSaveState('error');
+      // Locked in the meantime (the send modal, or another tab): the lock strip says so, and these words wait for the unlock.
+      if (code === 'broadcast_locked') { lockedRef.current = true; setLockedAt((prev) => prev ?? new Date().toISOString()); setTrouble(null); return null; }
+      if (noAnswer) { setTrouble('offline'); setTries((n) => n + 1); return null; }
+      if (refusedAt) { setTrouble(code === 'signed_in_as_other' ? 'other' : 'expired'); setSigningIn(true); return null; }
+      if (code === 'draft_changed') { conflictRef.current = true; setTrouble('conflict'); return null; }
       setTrouble(null);
-      if (codeOf(err) === 'not_found' && idRef.current && !isStepRef.current) { setGone(true); return null; }
+      if (code === 'not_found' && idRef.current && !isStepRef.current) { setGone(true); return null; }
       setRefused(designRefusal(err, payload));
-      if (codeOf(err) === 'owner_only') toast(he.sendModal.ownerOnly);
+      if (code === 'owner_only') toast(he.sendModal.ownerOnly);
       return null;
     }
   };
@@ -506,8 +563,10 @@ export function ComposerScreen() {
   }, [trouble, tries]);
   useEffect(() => {
     const keep = () => stashRef.current();
-    window.addEventListener('pagehide', keep);
-    return () => window.removeEventListener('pagehide', keep);
+    // Signed out in another tab: the copy is gone, and `stash` finds out and says so.
+    const out = (e: StorageEvent) => { if (e.key === SIGNED_OUT) keep(); };
+    window.addEventListener('pagehide', keep); window.addEventListener('storage', out);
+    return () => { window.removeEventListener('pagehide', keep); window.removeEventListener('storage', out); };
   }, []);
 
   // Leaving by any other link inside the app: the edit that was still waiting for its pause is sent on the way out.
@@ -526,13 +585,24 @@ export function ComposerScreen() {
   // Arriving with `?draft=<id>` (a template just used) or `?group=<id>` (written from a group page)
   // ---------------------------------------------------------------------------------------------
 
-  const openDraft = async (id: string) => {
+  /** `instead`: opened over words that are on screen now. They go only when the draft is here, and only if they are still the same. */
+  const openDraft = async (id: string, instead?: string): Promise<void> => {
     try {
-      const review = await api<BroadcastReview>(`/api/broadcasts/${id}/review`);
+      const review = answered(await api<BroadcastReview>(`/api/broadcasts/${id}/review`));
       const stepId = review.automationId ?? searchParams.get('automation');
       // A step of an automation that is running is shown, read-only, rather than refused.
       const running = Boolean(stepId) && review.status === 'sending';
-      if (review.status !== 'draft' && review.status !== 'paused' && !running) { setOpenFailed(true); return; }
+      if (review.status !== 'draft' && review.status !== 'paused' && !running) {
+        if (instead === undefined) { setOpenFailed(true); setOpening(false); } else toast(he.composerFt2.openDraftFailed);
+        return;
+      }
+      if (instead !== undefined) {
+        if (currentKey() !== instead) { toast(hw.conflict.movedOn); return; }
+        forget();
+        conflictRef.current = false; setTrouble(null); setSaveState('idle'); setEditPending(false);
+        if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      }
+      setOpening(false);
       setAutomationId(stepId ?? null);
       setStepActive(running);
       isStepRef.current = Boolean(stepId);
@@ -575,7 +645,9 @@ export function ComposerScreen() {
       }));
       void runServerLint(review.id);
     } catch (err) {
-      if (err instanceof ApiError && err.isUnauthorized) { openedRef.current = false; setTrouble('expired'); setSigningIn(true); } else setOpenFailed(true);
+      const expired = err instanceof ApiError && err.isUnauthorized;
+      if (instead !== undefined) { if (expired) setSigningIn(true); else toast(he.errors.generic); return; }
+      if (expired) { openedRef.current = false; setTrouble('expired'); setSigningIn(true); } else { setOpenFailed(true); setOpening(false); }
     }
   };
   useEffect(() => {
@@ -588,14 +660,24 @@ export function ComposerScreen() {
   // A message that never reached the server is offered where a new one is started.
   useEffect(() => { if (!draftParam) setFound(listUnsaved(me.user.id, null, Date.now())); /* once: what was left before this page */ // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const restoreFound = ({ key, value }: UnsavedEntry) => {
-    if (idRef.current !== null && value.baseVersion !== null) versionRef.current = value.baseVersion;
+  const restoreFound = async ({ key, value }: UnsavedEntry) => {
+    const id = idRef.current;
+    if (id === null) {
+      if (worthKeeping()) return;
+      if (value.clientKey) clientKeyRef.current = value.clientKey;
+    } else {
+      // What was written here since the page opened goes to the server first: putting back the old may then be a conflict, never a loss.
+      if (currentKey() !== lastSavedRef.current) await persist();
+      if (currentKey() !== lastSavedRef.current) return;
+      if (value.baseVersion !== null) versionRef.current = value.baseVersion;
+      unansweredRef.current = value.pending ? { id, ...value.pending } : null;
+      lastSavedRef.current = null;
+    }
     latest.current = { subject: value.subject, body: value.body, mode: value.mode, subjectB: value.subjectB };
     audienceRef.current = value.audience;
     history.set(value.design);
     setSubject(value.subject); setBody(value.body); setMode(value.mode); setSubjectB(value.subjectB); setAudience(value.audience);
-    stash();
-    dropUnsaved(key);
+    if (stash()) dropUnsaved(key);
     setFound((all) => all.filter((x) => x.key !== key));
     toast(hw.restore.done);
   };
@@ -627,7 +709,10 @@ export function ComposerScreen() {
   const unlock = async () => {
     if (!broadcastId || unlocking) return;
     setUnlocking(true);
-    try { await api(`/api/broadcasts/${broadcastId}/send-lock`, { method: 'DELETE' }); setLockedAt(null); toast(he.composerFt2.unlocked); }
+    try { await api(`/api/broadcasts/${broadcastId}/send-lock`, { method: 'DELETE' }); setLockedAt(null); toast(he.composerFt2.unlocked);
+      lockedRef.current = stepActive;
+      if (lastSavedRef.current === null) void saveAndLint();   // written before the lock was known here
+    }
     catch (err) { toast(codeOf(err) === 'owner_only' ? he.sendModal.ownerOnly : he.errors.generic); }
     finally { setUnlocking(false); }
   };
@@ -641,20 +726,16 @@ export function ComposerScreen() {
   }, [broadcastId]);
 
   const keepAsNew = () => {
-    forget();
+    if (idRef.current === null) return chainRef.current;   // already on its way
+    const old = unsavedKey(me.user.id, idRef.current, pageId);
     idRef.current = null; lastSavedRef.current = null; serverDesignedRef.current = false; serverSubjectBRef.current = null;
-    versionRef.current = null; unansweredRef.current = null; conflictRef.current = false;
+    versionRef.current = null; unansweredRef.current = null; conflictRef.current = false; clientKeyRef.current = newClientKey();
+    if (stash()) dropUnsaved(old);
     setBroadcastId(null); setServerLint(null); setHasPreview(false); setGone(false); setTrouble(null); setStoredName(null);
     return saveAndLint();
   };
   const keepCopy = async () => { await keepAsNew(); if (idRef.current) toast(hw.conflict.copied); };
-  const loadNewer = async () => {
-    const id = idRef.current;
-    if (!id) return;
-    forget();
-    conflictRef.current = false; setTrouble(null); setSaveState('idle'); setEditPending(false);
-    await openDraft(id);
-  };
+  const loadNewer = async () => { if (idRef.current) await openDraft(idRef.current, currentKey()); };
   /** A message of an automation has one place, so there is no copy to keep: the owner may put theirs over the newer one. */
   const putMineOver = async () => {
     try {
@@ -737,7 +818,13 @@ export function ComposerScreen() {
         try {
           await chainRef.current;
           if (lastSavedRef.current !== currentKey()) throw new Error('not saved');
-          const draft = await patchDraft(idRef.current, { design: null, unfinished: null, ...(target.replaceWith !== null || half ? { bodyText: words } : {}) });
+          const plain = { design: null, unfinished: null, ...(target.replaceWith !== null || half ? { bodyText: words } : {}) };
+          let draft: DraftBroadcast;
+          try { draft = answered(await patchDraft(idRef.current, plain)); } catch (err) {
+            // It may have arrived: the design on screen is saved over it, not taken for already saved.
+            unansweredRef.current = { id: idRef.current, key: 'plain', body: plain }; lastSavedRef.current = null;
+            throw err;
+          }
           words = draft.bodyText;
           versionRef.current = draft.contentVersion ?? null;
           serverDesignedRef.current = false;
@@ -832,7 +919,7 @@ export function ComposerScreen() {
   // local subset, which cannot see most of the rule set at all.
   const showPicker = !isStep && (hasGroups || serverGroupGone || groupGoneSeen);
   const audienceOk = !showPicker || (audienceComplete(audience) && !groupUnusable);
-  const readOnly = reopenedPaused || locked || stepActive;
+  const readOnly = reopenedPaused || locked || stepActive || opening;
   // Not in what is sent, so it holds the send and the test.
   const incomplete = mode === 'designed' && design !== null && incompleteBlocks(design).length > 0;
   // "Back to the automation" is how a message there is finished, so it saves first. What cannot be saved is said, not dropped.
@@ -856,7 +943,7 @@ export function ComposerScreen() {
     ? incomplete ? heD.issues.incompleteOne : he.composer.emptyDisabledReason
     : incomplete ? heD.issues.incompleteOne
     : emptyMessage ? heD.issues.emptyMessage
-    : trouble === 'conflict' ? hw.save.conflict : trouble === 'expired' ? hw.save.expired : saveState === 'error' ? he.composer.draftSaveFailed
+    : trouble === 'conflict' ? hw.save.conflict : trouble === 'expired' ? hw.save.expired : trouble === 'other' ? hw.save.other : saveState === 'error' ? he.composer.draftSaveFailed
     : !resumable ? (pause?.continuesSameList ? he.pausedBroadcast.ownerInactiveWaiting(pause.remaining) : he.pausedBroadcast.notResumable(pause?.received ?? 0))
     : saveState === 'saving' || editPending ? he.composer.draftSaving
       : !audienceOk ? he.audience.help
@@ -890,8 +977,9 @@ export function ComposerScreen() {
   const testReason = incomplete ? heD.issues.incompleteOne
     : broadcastId === null || editPending || saveState === 'saving' || emptyMessage ? he.composerFt2.saveBeforeTest : undefined;
   // Words the server does not have. Inside the app a save on its way is let finish; a failed one is asked about.
-  const failed = !readOnly && (saveState === 'error' || trouble !== null);
-  const atRisk = !readOnly && (editPending || saveState === 'saving' || saveState === 'error');
+  const mayLose = !readOnly || (locked && saveState === 'error');
+  const failed = mayLose && (saveState === 'error' || trouble !== null);
+  const atRisk = mayLose && (editPending || saveState === 'saving' || saveState === 'error');
   const trySave = async () => { await saveNow.current(); await chainRef.current; return lastSavedRef.current === currentKey(); };
 
   const steps: StepsView = {
@@ -969,6 +1057,7 @@ export function ComposerScreen() {
     <p className="footnote save-line" role={trouble === null ? "status" : undefined}>
       {trouble === 'offline' ? (kept ? hw.save.offline : hw.save.offlineOnly)
         : trouble === 'expired' ? hw.save.expired
+        : trouble === 'other' ? hw.save.other
         : trouble === 'conflict' ? hw.save.conflict
         : saveState === 'saving' ? he.composer.draftSaving
         : saveState === 'saved' ? (incomplete && design !== null ? hw.save.savedUnfinished(incompleteBlocks(design).length) : hw.save.saved)
@@ -986,9 +1075,9 @@ export function ComposerScreen() {
       </p>
       <p>{hw.conflict.loadNewerNote}</p>
     </InfoStrip>
-  ) : trouble === 'expired' ? (
+  ) : trouble === 'expired' || trouble === 'other' ? (
     <InfoStrip tone="warn">
-      <p role="alert">{hw.save.expired}</p>
+      <p role="alert">{trouble === 'other' ? hw.save.other : hw.save.expired}</p>
       <p><Button variant="secondary" size="sm" onClick={() => setSigningIn(true)}>{hw.signIn.open}</Button></p>
     </InfoStrip>
   ) : (
@@ -997,12 +1086,14 @@ export function ComposerScreen() {
       <p><Button variant="secondary" size="sm" loading={saveState === 'saving'} onClick={() => void saveNow.current()}>{hw.save.retry}</Button></p>
     </InfoStrip>
   );
-  const offer = readOnly || trouble !== null ? undefined : found[0];
+  // A message that was never saved is put back only into an empty page: into one with words, or into a draft, it would write over them.
+  const offer = readOnly || trouble !== null ? undefined
+    : found.find((f) => (broadcastId === null ? !worthKeeping() : f.value.baseVersion !== null));
 
   return (
     <>
       <LeaveGuard active={failed} closing={atRisk} kept={kept} trySave={trySave} />
-      <SignInAgain open={signingIn} onClose={() => setSigningIn(false)}
+      <SignInAgain open={signingIn} other={trouble === 'other'} onClose={() => setSigningIn(false)}
         onDone={() => { setSigningIn(false); setTrouble(null); if (openedRef.current || !draftParam) void saveNow.current(); }} />
       {isStep ? <p><Link to={`/automations/${automationId}`} onClick={leaveStep} className="btn btn--text btn--sm">{heD.step.back}</Link></p> : null}
       <ScreenHeader
@@ -1029,7 +1120,7 @@ export function ComposerScreen() {
         <InfoStrip tone="info">
           <p role="status">{(broadcastId === null ? hw.restore.foundNew : hw.restore.found)(formatDateTime(offer.value.at))}{offer.value.subject.trim() === '' ? null : <> <UserText value={hw.restore.subject(offer.value.subject)} /></>}</p>
           <p className="strip-actions">
-            <Button variant="secondary" size="sm" onClick={() => restoreFound(offer)}>{hw.restore.use}</Button>
+            <Button variant="secondary" size="sm" onClick={() => void restoreFound(offer)}>{hw.restore.use}</Button>
             <Button variant="text" size="sm" onClick={() => dropFound(offer.key)}>{hw.restore.drop}</Button>
           </p>
         </InfoStrip>

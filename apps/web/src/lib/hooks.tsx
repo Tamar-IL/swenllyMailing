@@ -12,9 +12,9 @@ import {
   createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
   type ReactNode,
 } from 'react';
-import { api, ApiError, setCsrfToken, type Me } from './api.ts';
+import { api, ApiError, setCsrfRenewal, setCsrfToken, type Me, type Renewed } from './api.ts';
 import { clearAssistantBrowserState } from './assistantLog.ts';
-import { dropAllUnsaved, maySignOut } from './unsaved.ts';
+import { dropAllUnsaved, markSignedOut, maySignOut, sessionLives, signOutMark } from './unsaved.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Session
@@ -25,8 +25,18 @@ export type AuthState =
   | { status: 'anonymous' }
   | { status: 'signedIn'; me: Me };
 
+/** Who the live session of this page belongs to: a person IN a business. Kept outside React, for a save made on the way out. */
+const whoOf = (me: Me): string => `${me.user.id}/${me.tenant.id}`;
+let signedInAs: string | null = null;
+export const whoIsSignedIn = (): string | null => signedInAs;
+
 type AuthContextValue = {
   state: AuthState;
+  /**
+   * Ask who the browser's session belongs to now, without leaving the page. It is taken up only for the same person in the
+   * same business; `csrf` is the token of whoever it is, for signing in over them.
+   */
+  renew: () => Promise<{ now: Renewed; csrf?: string }>;
   refresh: () => Promise<void>;
   signOut: () => Promise<void>;
 };
@@ -36,35 +46,58 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ status: 'loading' });
 
+  const takeUp = useCallback((me: Me, mark: string | null) => {
+    setCsrfToken(me.csrfToken);
+    sessionLives(mark);
+    signedInAs = whoOf(me);
+    setState({ status: 'signedIn', me });
+  }, []);
   const refresh = useCallback(async () => {
+    const mark = signOutMark();
     try {
       const me = await api<Me>('/api/auth/me');
       // The CSRF token is bound to the session, so it is refreshed with identity and never
       // separately — a stale token and a live cookie is the one combination that fails
       // confusingly (the request is rejected while the owner is plainly signed in).
-      setCsrfToken(me.csrfToken);
-      setState({ status: 'signedIn', me });
+      takeUp(me, mark);
     } catch (err) {
       setCsrfToken(null);
       // Only a 401 means "not signed in". A network failure must NOT bounce the owner to the
       // login screen — that would discard whatever they were doing over a dropped packet.
-      if (err instanceof ApiError && err.isUnauthorized) { clearAssistantBrowserState(); setState({ status: 'anonymous' }); }
+      if (err instanceof ApiError && err.isUnauthorized) { clearAssistantBrowserState(); signedInAs = null; setState({ status: 'anonymous' }); }
       else setState((prev) => (prev.status === 'signedIn' ? prev : { status: 'anonymous' }));
     }
-  }, []);
+  }, [takeUp]);
+
+  const asking = useRef<Promise<{ now: Renewed; csrf?: string }> | null>(null);
+  const renew = useCallback(() => {
+    asking.current ??= (async (): Promise<{ now: Renewed; csrf?: string }> => {
+      const mark = signOutMark();
+      try {
+        const me = await api<Me>('/api/auth/me');
+        if (signedInAs !== whoOf(me)) return { now: 'other', csrf: me.csrfToken };
+        takeUp(me, mark);
+        return { now: 'same' };
+      } catch (err) { return { now: err instanceof ApiError && err.isUnauthorized ? 'anonymous' : 'offline' }; }
+    })().finally(() => { asking.current = null; });
+    return asking.current;
+  }, [takeUp]);
+  useEffect(() => { setCsrfRenewal(async () => (await renew()).now); return () => setCsrfRenewal(null); }, [renew]);
 
   const signOut = useCallback(async () => {
-    if (!(await maySignOut())) return;
+    if (!(await maySignOut(signedInAs?.split('/')[0] ?? null))) return;
     try { await api('/api/auth/logout', { method: 'POST' }); } catch { /* sign out regardless */ }
     setCsrfToken(null);
     clearAssistantBrowserState();
+    signedInAs = null;
+    markSignedOut();
     dropAllUnsaved();
     setState({ status: 'anonymous' });
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
-  const value = useMemo(() => ({ state, refresh, signOut }), [state, refresh, signOut]);
+  const value = useMemo(() => ({ state, refresh, renew, signOut }), [state, refresh, renew, signOut]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

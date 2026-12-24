@@ -41,10 +41,20 @@ let csrfToken: string | null = null;
 export const setCsrfToken = (token: string | null): void => { csrfToken = token; };
 export const getCsrfToken = (): string | null => csrfToken;
 
+/**
+ * Signed in again in another tab: the cookie is new and the token here is old, so the server refuses with `csrf_invalid`
+ * BEFORE it does anything, and any request may be sent again. The auth provider says who the session belongs to now.
+ */
+export type Renewed = 'same' | 'other' | 'anonymous' | 'offline';
+let renewal: (() => Promise<Renewed>) | null = null;
+export const setCsrfRenewal = (fn: (() => Promise<Renewed>) | null): void => { renewal = fn; };
+
 type Options = {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   body?: unknown;
   signal?: AbortSignal;
+  /** The token to send instead of this page's own. */
+  csrf?: string;
 };
 
 export async function api<T>(path: string, options: Options = {}): Promise<T> {
@@ -55,7 +65,7 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
     // Before the first `/api/auth/me` there is no session-bound token; the server accepts any
     // non-empty value on a pre-session route (login, reset) because the defence there is that a
     // cross-site form cannot set a custom header at all. See http/kernel.ts.
-    headers['x-swenlly-csrf'] = csrfToken ?? 'bootstrap';
+    headers['x-swenlly-csrf'] = options.csrf ?? csrfToken ?? 'bootstrap';
   }
 
   let response: Response;
@@ -76,13 +86,20 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
   if (response.status === 204) return undefined as T;
 
   let payload: unknown = null;
-  const text = await response.text();
+  let text: string;
+  try { text = await response.text(); } catch (cause) { throw new ApiError(0, 'offline', 'the answer was cut off', { cause: String(cause) }); }
   if (text.length > 0) {
     try { payload = JSON.parse(text); } catch { payload = null; }
   }
 
   if (!response.ok) {
     const body = (payload ?? {}) as Record<string, unknown>;
+    if (response.status === 403 && body['error'] === 'csrf_invalid' && renewal && options.csrf === undefined) {
+      const now = await renewal();
+      if (now === 'same') return api<T>(path, { ...options, csrf: csrfToken ?? '' });
+      throw now === 'other' ? new ApiError(403, 'signed_in_as_other', 'the session belongs to somebody else')
+        : now === 'anonymous' ? new ApiError(401, 'unauthorized', 'not signed in') : new ApiError(0, 'offline', 'network request failed');
+    }
     throw new ApiError(
       response.status,
       typeof body['error'] === 'string' ? body['error'] : 'error',

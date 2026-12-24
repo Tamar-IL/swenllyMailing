@@ -78,6 +78,7 @@ function server(over: Record<string, unknown> = {}) {
   };
   const lint = (): { json: unknown } => ({ json: { status: 'pass', sendable: true, findings: [], blocking: [], warnings: [] } });
   const log = installFetch({
+    '/api/auth/me': () => (at.mode === 'expired' ? { status: 401, json: { error: 'unauthorized' } } : { json: me }),
     '/api/home': () => ({ json: { counters: { active: 7, pending: 0, unsubscribed: 0, groups: 0, broadcastsSent30d: 0, filesSent30d: 0 }, heartbeat: null, actionStrip: [], checklist: [], lastActivityAt: null } }),
     '/api/settings': () => ({ json: { settings: { commercialLabel: false, senderIdentityLine: 'חנות', unsubscribeIntro: '' }, unsubscribeCore: 'x' } }),
     '/api/groups': () => ({ json: { groups: [] } }), '/api/subscriber-fields': () => ({ json: { fields: [], max: 10 } }), '/api/brand': () => ({ json: { brand: null } }),

@@ -26,6 +26,7 @@ import './styles/print.css';
 
 import { AuthProvider, ToastProvider, useAuth } from './lib/hooks.tsx';
 import { Loading } from './components/primitives.tsx';
+import { SignOutGuard } from './components/LeaveGuard.tsx';
 import { AppRoutes } from './app/routes.tsx';
 import { LoginScreen } from './pages/Login.tsx';
 import * as he from './i18n/he.ts';
@@ -38,7 +39,7 @@ function App() {
   }
   if (state.status === 'anonymous') return <LoginScreen />;
 
-  return <AppRoutes />;
+  return <><AppRoutes /><SignOutGuard /></>;
 }
 
 const container = document.getElementById('root');

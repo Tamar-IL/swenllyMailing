@@ -81,6 +81,8 @@ describe('an automation message under a lasting 429', () => {
       assert.ok(await s.waitingJobs() <= 1, `one waiting job at minute ${step}`);
     }
     assert.ok(asked <= 5, `about one call an hour over four hours, saw ${asked}`);
+    const made = await s.t.db.withSystem(async (tx) => (await tx.query<{ n: number }>(`SELECT count(*)::int AS n FROM jobs WHERE kind = 'send_broadcast'`)).rows[0]!.n);
+    assert.ok(made <= 12, `the sweep adds no job of its own while one waits, saw ${made} jobs`);
     refuse = false;
     await s.clock.advance(HOUR); await s.t.app.worker.drain(1000);
     assert.deepEqual([s.to('AUTOSTEP').length, new Set(s.to('AUTOSTEP')).size], [3, 3]);
@@ -106,6 +108,7 @@ describe('two workers, two mailings, one limit', () => {
     assert.equal(first.n, 19);
     assert.equal((await reserveRoom(s.sending, s.shop.id, s.clock.now(), 50, 15 * 60_000)).n, 0, 'taken');
     await s.clock.advance(16 * 60_000);
+    assert.equal((await sendingCapacity(s.sending, s.shop.id, s.clock.now())).roomToday, 19, 'the screen sees the room back too');
     assert.equal((await reserveRoom(s.sending, s.shop.id, s.clock.now(), 50, 15 * 60_000)).n, 19);
   });
 });
@@ -131,6 +134,17 @@ describe('a worker that is slow, not dead, and loses its lease', () => {
 });
 
 describe('pause and cancel while waiting', () => {
+  it('a job that arrives during the wait (a resume, the safety net) does not ask the provider early', async () => {
+    const s = await setup('rv-early', 2);
+    s.ctl.fail = () => new RateLimitedError('fake-outbound', HOUR);
+    const { broadcast } = await composeBroadcast(s.t, s.shop.id, { subject: 'מוקדם' });
+    await s.t.app.worker.drain();
+    await s.t.app.queue.enqueueStandalone({ kind: 'send_broadcast', tenantId: s.shop.id, payload: { broadcastId: broadcast.id }, idempotencyKey: 'early' });
+    await s.t.app.worker.drain();
+    assert.equal(s.ctl.calls.length, 1);
+    assert.equal(await s.waitingJobs(), 1);
+  });
+
   it('a cancelled mailing never asks the provider again', async () => {
     const s = await setup('rv-cancel', 3);
     s.ctl.fail = () => new RateLimitedError('fake-outbound', HOUR);

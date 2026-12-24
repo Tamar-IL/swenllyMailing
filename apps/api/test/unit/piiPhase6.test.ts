@@ -97,7 +97,8 @@ describe('base64 rule: false positives over a large random sample of server-gene
 
 describe('linear time of the new rules (60,000 characters)', () => {
   const N = 60000; const BOUND = 250;
-  const ms = (fn: () => unknown): number => { let best = Infinity; for (let i = 0; i < 2; i++) { const t = process.hrtime.bigint(); fn(); best = Math.min(best, Number(process.hrtime.bigint() - t) / 1e6); } return best; };
+  // Processor time, not the clock on the wall: on a busy machine the wall clock measures the neighbours.
+  const ms = (fn: () => unknown): number => { let best = Infinity; for (let i = 0; i < 3; i++) { const t = process.cpuUsage(); fn(); const u = process.cpuUsage(t); best = Math.min(best, (u.user + u.system) / 1000); } return best; };
   const SHAPES: [string, string][] = [
     ["60,000 quotes", '"'.repeat(N)], ["quotes then spaces, no @", '"'.repeat(10) + ' '.repeat(N)], ["'(a) ' x 15,000", '(a) '.repeat(N / 4)], ["'\"@' x 30,000", '"@'.repeat(N / 2)],
     ["'a.at.' x 12,000", 'a.at.'.repeat(N / 5)], ["'.' x 60,000 after a letter", 'a' + '.'.repeat(N)], ["'a at b . ' x 7,500", 'a at b . '.repeat(N / 8)], ["'a  at ' x 10,000", 'a  at '.repeat(N / 6)],

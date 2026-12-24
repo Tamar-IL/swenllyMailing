@@ -132,7 +132,9 @@ export type RequestOutcome =
   | { ok: true; testSend: TestSendView }
   | { ok: false; reason: 'address_not_verified' }
   | { ok: false; reason: 'rate_limited'; limit: Extract<TestSendLimit, { limited: true }> }
-  | { ok: false; reason: 'source_not_found' };
+  | { ok: false; reason: 'source_not_found' }
+  /** The draft has parts that are not finished, or nothing in it: the test would arrive without them, and say nothing. */
+  | { ok: false; reason: 'draft_unfinished' };
 
 export async function requestTestSend(
   tx: Tx, queue: Queue,
@@ -149,6 +151,7 @@ export async function requestTestSend(
   });
 
   if (!(await sourceExists(tx, input.tenantId, input.sourceKind, input.sourceId))) return { ok: false, reason: 'source_not_found' };
+  if (input.sourceKind === 'draft' && await draftUnfinished(tx, input.tenantId, input.sourceId!)) return { ok: false, reason: 'draft_unfinished' };
 
   if (await resolveTestRecipient(tx, input.tenantId, input.userId, input.verifiedAddressId) === null) {
     await refuse('address_not_verified');
@@ -176,6 +179,11 @@ export async function requestTestSend(
     detail: { sourceKind: input.sourceKind, sourceId: input.sourceId, usedVerifiedAddress: input.verifiedAddressId !== null },
   });
   return { ok: true, testSend: toView(row) };
+}
+
+async function draftUnfinished(tx: Tx, tenantId: string, id: string): Promise<boolean> {
+  const r = await tx.query(`SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND unfinished_count IS NOT NULL`, [tenantId, id]);
+  return (r.rowCount ?? 0) > 0;
 }
 
 async function sourceExists(tx: Tx, tenantId: string, kind: TestSourceKind, id: string | null): Promise<boolean> {

@@ -56,15 +56,29 @@ export function refusal(status: number, body: Record<string, unknown>, fallback:
 export const setCsrfToken = (token: string | null): void => { csrfToken = token; };
 export const getCsrfToken = (): string | null => csrfToken;
 
+/**
+ * Signed in again in another tab: the cookie is new and the token here is old, so the server refuses with `csrf_invalid`
+ * BEFORE it does anything, and any request may be sent again. The auth provider says who the session belongs to now.
+ */
+export type Renewed = 'same' | 'otherBusiness' | 'other' | 'anonymous' | 'offline';
+let renewal: (() => Promise<Renewed>) | null = null;
+export const setCsrfRenewal = (fn: (() => Promise<Renewed>) | null): void => { renewal = fn; };
+
 type Options = {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   body?: unknown;
   signal?: AbortSignal;
+  /** The token to send instead of this page's own. */
+  csrf?: string;
+  /** Ask in whatever business the session is now: only to find out which, or to come back to this page's own. */
+  anyBusiness?: boolean;
 };
 
 export async function api<T>(path: string, options: Options = {}): Promise<T> {
   const method = options.method ?? 'GET';
   const headers = pageHeaders(method !== 'GET');
+  if (options.csrf !== undefined) headers['x-swenlly-csrf'] = options.csrf;
+  if (options.anyBusiness) delete headers['x-swenlly-business'];
   if (method !== 'GET') {
     headers['content-type'] = 'application/json';
     // Before the first `/api/auth/me` there is no session-bound token; the server accepts any
@@ -90,13 +104,27 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
   if (response.status === 204) return undefined as T;
 
   let payload: unknown = null;
-  const text = await response.text();
+  let text: string;
+  try { text = await response.text(); } catch (cause) { throw new ApiError(0, 'offline', 'the answer was cut off', { cause: String(cause) }); }
   if (text.length > 0) {
     try { payload = JSON.parse(text); } catch { payload = null; }
   }
 
   if (!response.ok) {
-    throw refusal(response.status, (payload ?? {}) as Record<string, unknown>, response.statusText);
+    const body = (payload ?? {}) as Record<string, unknown>;
+    if (response.status === 403 && renewal && options.csrf === undefined) {
+      if (body['error'] === 'csrf_invalid') {
+        const now = await renewal();
+        if (now === 'same') return api<T>(path, { ...options, csrf: csrfToken ?? '' });
+        // Told as the server tells it when only the page's business is out of date, so every screen hears of it.
+        if (now === 'otherBusiness') throw refusal(409, { error: 'business_changed' }, 'another business was opened in this browser');
+        throw now === 'other' ? new ApiError(403, 'signed_in_as_other', 'the session belongs to somebody else')
+          : now === 'anonymous' ? new ApiError(401, 'unauthorized', 'not signed in') : new ApiError(0, 'offline', 'network request failed');
+      }
+      // The owner became an editor while this page was open: what only an owner may do leaves the screen.
+      if (body['error'] === 'owner_only') void renewal();
+    }
+    throw refusal(response.status, body, response.statusText);
   }
   return payload as T;
 }

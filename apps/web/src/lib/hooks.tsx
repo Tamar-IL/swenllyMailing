@@ -12,10 +12,10 @@ import {
   createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
   type ReactNode,
 } from 'react';
-import { api, ApiError, listenBusinessChanged, setBusiness, setCsrfToken, type Me } from './api.ts';
+import { api, ApiError, getCsrfToken, listenBusinessChanged, setBusiness, setCsrfRenewal, setCsrfToken, type Me, type Renewed } from './api.ts';
 import { setBusinessZone } from './zone.ts';
 import { clearAssistantBrowserState } from './assistantLog.ts';
-import { dropAllUnsaved, maySignOut } from './unsaved.ts';
+import { dropAllUnsaved, markSignedOut, maySignOut, sessionLives, signOutMark } from './unsaved.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Session
@@ -26,8 +26,20 @@ export type AuthState =
   | { status: 'anonymous' }
   | { status: 'signedIn'; me: Me };
 
+/** Who the live session of this page belongs to: a person IN a business. Kept outside React, for a save made on the way out. */
+const whoOf = (me: Me): string => `${me.user.id}/${me.tenant.id}`;
+let signedInAs: string | null = null;
+export const whoIsSignedIn = (): string | null => signedInAs;
+
 type AuthContextValue = {
   state: AuthState;
+  /**
+   * Ask who the browser's session belongs to now, without leaving the page. It is taken up only for the same person in the
+   * same business; `csrf` is the token of whoever it is, for signing in over them.
+   */
+  renew: () => Promise<{ now: Renewed; csrf?: string }>;
+  /** The same person has another business open: open this page's own again, for the session. False: not possible. */
+  returnHere: () => Promise<boolean>;
   /** Another business was opened in this browser: nothing on this page can be saved or loaded any more. */
   businessChanged: boolean;
   refresh: () => Promise<void>;
@@ -41,28 +53,56 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [businessChanged, setBusinessChanged] = useState(false);
   useEffect(() => { listenBusinessChanged(() => setBusinessChanged(true)); return () => listenBusinessChanged(() => {}); }, []);
 
+  const takeUp = useCallback((me: Me, mark: string | null) => {
+    setCsrfToken(me.csrfToken);
+    setBusiness(me.tenant.id);
+    setBusinessZone(me.tenant.timezone);
+    setBusinessChanged(false);
+    sessionLives(mark);
+    signedInAs = whoOf(me);
+    setState({ status: 'signedIn', me });
+  }, []);
   const refresh = useCallback(async () => {
+    const mark = signOutMark();
     try {
       const me = await api<Me>('/api/auth/me');
       // The CSRF token is bound to the session, so it is refreshed with identity and never
       // separately — a stale token and a live cookie is the one combination that fails
       // confusingly (the request is rejected while the owner is plainly signed in).
-      setCsrfToken(me.csrfToken);
-      setBusiness(me.tenant.id);
-      setBusinessZone(me.tenant.timezone);
-      setState({ status: 'signedIn', me });
+      takeUp(me, mark);
     } catch (err) {
       // Only a 401 means "not signed in". A network failure must NOT bounce the owner to the
       // login screen — that would discard whatever they were doing over a dropped packet.
-      if (err instanceof ApiError && err.isUnauthorized) { setCsrfToken(null); setBusiness(null); clearAssistantBrowserState(); setState({ status: 'anonymous' }); }
+      if (err instanceof ApiError && err.isUnauthorized) { setCsrfToken(null); setBusiness(null); clearAssistantBrowserState(); signedInAs = null; setState({ status: 'anonymous' }); }
       else setState((prev) => (prev.status === 'signedIn' ? prev : { status: 'anonymous' }));
     }
-  }, []);
+  }, [takeUp]);
+
+  const asking = useRef<Promise<{ now: Renewed; csrf?: string }> | null>(null);
+  const renew = useCallback(() => {
+    asking.current ??= (async (): Promise<{ now: Renewed; csrf?: string }> => {
+      const mark = signOutMark();
+      try {
+        const me = await api<Me>('/api/auth/me', { anyBusiness: true });
+        if (signedInAs !== whoOf(me)) return { now: signedInAs?.split('/')[0] === me.user.id ? 'otherBusiness' : 'other', csrf: me.csrfToken };
+        takeUp(me, mark);
+        return { now: 'same' };
+      } catch (err) { return { now: err instanceof ApiError && err.isUnauthorized ? 'anonymous' : 'offline' }; }
+    })().finally(() => { asking.current = null; });
+    return asking.current;
+  }, [takeUp]);
+  const returnHere = useCallback(async () => {
+    const at = await renew(), businessId = signedInAs?.split('/')[1];
+    if (at.now !== 'otherBusiness') return at.now === 'same';
+    try { await api('/api/businesses/switch', { method: 'POST', body: { businessId }, csrf: at.csrf ?? '', anyBusiness: true }); } catch { return false; }
+    return (await renew()).now === 'same';
+  }, [renew]);
+  useEffect(() => { setCsrfRenewal(async () => (await renew()).now); return () => setCsrfRenewal(null); }, [renew]);
 
   const signOut = useCallback(async () => {
-    if (!(await maySignOut())) return;
+    if (!(await maySignOut(signedInAs))) return;
     setBusiness(null);   // signing out is for the person, whichever business this page still shows
-    const logout = () => api('/api/auth/logout', { method: 'POST' });
+    const logout = () => api('/api/auth/logout', { method: 'POST', csrf: getCsrfToken() ?? 'bootstrap' });
     try {
       await logout().catch(async (err: unknown) => {
         // The token of a page whose business changed since: take a fresh one, or the session would stay open behind the login screen.
@@ -73,13 +113,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch { /* sign out regardless */ }
     setCsrfToken(null);
     clearAssistantBrowserState();
+    signedInAs = null;
+    markSignedOut();
     dropAllUnsaved();
     setState({ status: 'anonymous' });
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
-  const value = useMemo(() => ({ state, businessChanged, refresh, signOut }), [state, businessChanged, refresh, signOut]);
+  const value = useMemo(() => ({ state, businessChanged, refresh, renew, returnHere, signOut }), [state, businessChanged, refresh, renew, returnHere, signOut]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

@@ -13,6 +13,7 @@ import { z } from 'zod';
 import type { Tx } from '../../../db/pool.ts';
 import { renderFooter } from '../../broadcast/footer.ts';
 import { designBodyText, designLintHtml } from '../../design/content.ts';
+import { checkTogether, UnfinishedRefused } from '../../design/unfinished.ts';
 import { isContentBlock, parseDesign, pictureWeight, type EmailDesign, type PictureFacts, type PictureRef } from '../../design/model.ts';
 import { PICTURE_LIMITS } from '../../pictures/inspect.ts';
 import { lockPictures } from '../../pictures/lock.ts';
@@ -89,12 +90,12 @@ async function tenantContext(ctx: ToolCtx) {
 const LINT_REPLY = (ctx: ToolCtx): string => `reply@${ctx.env.platformMailDomain}`;
 
 /** In-memory lint of what a draft would carry. The row's own lint_status stays `unchecked` until the owner's route re-lints. */
-async function lintOf(ctx: ToolCtx, subject: string, body: string, design: EmailDesign | null = null) {
+async function lintOf(ctx: ToolCtx, subject: string, body: string, design: EmailDesign | null = null, unfinished = 0) {
   const t = await tenantContext(ctx);
   const labelled = applyAdvertisingLabel(subject, t.settings.commercialLabel);
   const footer = renderFooter({ ownerName: t.displayName, ownerContact: t.settings.senderIdentityLine, tenantSlug: t.slug,
     platformMailDomain: ctx.env.platformMailDomain, unsubscribeToken: 'a'.repeat(26), consentAt: null, consentMode: t.consentMode, extraText: t.settings.unsubscribeIntro });
-  const r = lintBroadcast({ subject: labelled, bodyText: body, designed: design !== null, bodyHtml: design ? designLintHtml(design, { brandName: t.displayName, replyAddress: LINT_REPLY(ctx) }) : null, replyAddress: LINT_REPLY(ctx), attachmentBytes: [], advertisingLabelRequired: t.settings.commercialLabel,
+  const r = lintBroadcast({ subject: labelled, bodyText: body, designed: design !== null, unfinished: unfinished || null, bodyHtml: design ? designLintHtml(design, { brandName: t.displayName, replyAddress: LINT_REPLY(ctx) }) : null, replyAddress: LINT_REPLY(ctx), attachmentBytes: [], advertisingLabelRequired: t.settings.commercialLabel,
     senderIdentification: t.settings.senderIdentityLine, footerText: footer, linkAllowlist: ctx.env.linkAllowlist, attachmentMaxBytes: ctx.env.attachmentMaxBytes });
   return { t, r, summary: { block_count: r.blocking.length, warn_count: r.warnings.length, rule_ids: [...new Set(r.findings.map((f) => f.rule))] } };
 }
@@ -348,11 +349,12 @@ const updateDraft: ToolDef = {
   args: z.object({ id: uuid, based_on_version: z.number().int().min(0), subject: z.string().max(400).refine(noNul), body: z.string().max(60_000).refine(noNul) }).strict(),
   result: orFail(draftWritten),
   async run(ctx, a) {
-    const cur = await ctx.tx.query<{ subject: string; body_text: string; content_version: number; send_locked_at: Date | null; has_body_html: boolean; designed: boolean }>(
-      `SELECT subject, body_text, content_version, send_locked_at, has_body_html, design IS NOT NULL AS designed FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status = 'draft' AND automation_id IS NULL AND NOT is_self_test FOR UPDATE`, [ctx.tenantId, a.id]);
+    const cur = await ctx.tx.query<{ subject: string; body_text: string; content_version: number; send_locked_at: Date | null; has_body_html: boolean; designed: boolean; unfinished: number | null }>(
+      `SELECT subject, body_text, content_version, send_locked_at, has_body_html, design IS NOT NULL AS designed, unfinished_count AS unfinished FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status = 'draft' AND automation_id IS NULL AND NOT is_self_test FOR UPDATE`, [ctx.tenantId, a.id]);
     const d = cur.rows[0]; if (!d) return fail('not_found');
     const view = draftView(d);
-    if (d.send_locked_at || d.has_body_html || d.designed || LANE_TOKEN.test(d.body_text) || isCutView(view)) return fail('draft_not_editable');
+    // Parts the owner has begun belong to a designed message: plain text beside them would be lost at the owner's next save.
+    if (d.send_locked_at || d.has_body_html || d.designed || d.unfinished || LANE_TOKEN.test(d.body_text) || isCutView(view)) return fail('draft_not_editable');
     if (d.content_version !== a.based_on_version) return fail('draft_changed');
     const back = restoreFields({ subject: a.subject as string, body: a.body as string }, view.map);
     if (!back.ok) return fail(back.code);
@@ -410,10 +412,10 @@ const designDraft: ToolDef = {
   args: z.object({ id: nullable(uuid), based_on_version: z.number().int().min(0).nullable(), subject: z.string().max(400).refine(noNul), design: modelDesignSchema }).strict(),
   result: orFail(draftWritten),
   async run(ctx, a) {
-    let current: EmailDesign | null = null; let map: View['map'] = new Map(); let visible = new Set<string>(); let before = '';
+    let current: EmailDesign | null = null; let map: View['map'] = new Map(); let visible = new Set<string>(); let before = ''; let unfinished = 0;
     if (a.id !== null) {
-      const cur = await ctx.tx.query<{ subject: string; body_text: string; content_version: number; send_locked_at: Date | null; has_body_html: boolean; design: EmailDesign | null }>(
-        `SELECT subject, body_text, content_version, send_locked_at, has_body_html, design FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status = 'draft' AND automation_id IS NULL AND NOT is_self_test FOR UPDATE`, [ctx.tenantId, a.id]);
+      const cur = await ctx.tx.query<{ subject: string; body_text: string; content_version: number; send_locked_at: Date | null; has_body_html: boolean; design: EmailDesign | null; unfinished: number | null }>(
+        `SELECT subject, body_text, content_version, send_locked_at, has_body_html, design, unfinished_count AS unfinished FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status = 'draft' AND automation_id IS NULL AND NOT is_self_test FOR UPDATE`, [ctx.tenantId, a.id]);
       const d = cur.rows[0]; if (!d) return fail('not_found');
       // A plain draft with a file block is turned into a design by the owner's own button, which keeps the file.
       if (d.send_locked_at || d.has_body_html || (d.design === null && LANE_TOKEN.test(d.body_text))) return fail('draft_not_editable');
@@ -421,7 +423,7 @@ const designDraft: ToolDef = {
       const text = d.design ? null : draftView(d);
       const shown = d.design ? designView({ subject: d.subject, design: d.design }) : isCutView(text!) ? null : text;
       if (shown === null) return fail('draft_not_editable');
-      current = d.design; map = shown.map;
+      current = d.design; map = shown.map; unfinished = d.unfinished ?? 0;
       visible = 'design' in shown ? seenTokens(shown.subject, renderedText(shown.design), map) : new Set(map.keys());
       before = d.design ? `${renderedText(toModelDesign(d.design))}\n${hiddenText(toModelDesign(d.design))}` : d.body_text;
     }
@@ -438,6 +440,8 @@ const designDraft: ToolDef = {
     const parsed = parseDesign(input);
     if (!parsed.ok) return { llm: { ok: false as const, error: 'design_invalid' as const, at: parsed.error.path } };
     if (!parsed.design.blocks.some(isContentBlock)) return fail('body_required');
+    // The parts the owner has begun stay beside the new design: together they must still be a message the editor can open.
+    try { checkTogether(parsed.design, unfinished); } catch (err) { if (err instanceof UnfinishedRefused) return fail('too_long'); throw err; }
     if (pictureWeight(parsed.design) > PICTURE_LIMITS.messageBytes) return { llm: { ok: false as const, error: 'design_invalid' as const, at: 'pictures' } };
     // The same promise as every other text the assistant writes: the locked parts are the app's (footer, label, identity).
     const t = await tenantContext(ctx);
@@ -448,7 +452,7 @@ const designDraft: ToolDef = {
     const read = asRead(subject, renderedText(words));
     if ([...visible].some((k) => !stillShown(map.get(k)!, read))) return fail('placeholder_changed');
     const conflict = await imitatesLocked(ctx, `${renderedText(words)}\n${hiddenText(words)}`, before); if (conflict) return fail(conflict);
-    const lint = await lintOf(ctx, subject, body, parsed.design);
+    const lint = await lintOf(ctx, subject, body, parsed.design, unfinished);
     const stored = applyAdvertisingLabel(subject, t.settings.commercialLabel);
     const w = a.id === null
       ? await ctx.tx.query<{ id: string; content_version: number }>(`INSERT INTO broadcasts (tenant_id, subject, body_text, design) VALUES ($1,$2,$3,$4::jsonb) RETURNING id, content_version`, [ctx.tenantId, stored, body, JSON.stringify(parsed.design)])
@@ -580,6 +584,8 @@ const sendTestToOwner: ToolDef = {
     if (a.source !== 'neutral') {
       const r = await ctx.tx.query(a.source === 'draft' ? `SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status = 'draft'` : `SELECT 1 FROM templates WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.id]);
       if (r.rowCount === 0) return fail('not_found');
+      // Unfinished parts would be missing from the test and nothing would say so: the owner finishes them in the editor first.
+      if (a.source === 'draft' && (await ctx.tx.query(`SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND unfinished_count IS NOT NULL`, [ctx.tenantId, a.id])).rowCount) return fail('draft_not_editable');
     }
     const u = await ctx.tx.query<{ requested_at: Date }>(`SELECT requested_at FROM test_sends WHERE tenant_id = $1 AND requested_at >= $2 ORDER BY requested_at`, [ctx.tenantId, new Date(now.getTime() - 24 * 3_600_000)]);
     if (evaluateLimit({ requestedAt: u.rows.map((r) => r.requested_at) }, now).limited) return fail('rate_limited');

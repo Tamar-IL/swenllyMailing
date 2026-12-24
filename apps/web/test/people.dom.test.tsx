@@ -101,7 +101,7 @@ describe('bulk actions', () => {
     const log = installFetch({
       ...base, 'GET /api/subscribers': () => ({ json: page([person(1), person(2)], { total: 900, nextCursor: 'N' }) }),
       'POST /api/subscribers/bulk/preview': () => { digest++; return { json: { effect: { selected: 900, changed: 890 + digest, active: 880 }, reviewDigest: `d${digest}` } }; },
-      'POST /api/subscribers/bulk': ({ body }) => (body!['reviewDigest'] === 'd1' ? { status: 409, json: { error: 'review_changed' } } : { json: { effect: { selected: 900, changed: 892, active: 880 } } }),
+      'POST /api/subscribers/bulk': ({ body }) => (body!['reviewDigest'] === 'd1' ? { status: 409, json: { error: 'review_changed' } } : { json: { effect: { selected: 900, changed: 892, active: 880 }, remaining: 0 } }),
     });
     const ui = mount('/subscribers?status=ACTIVE');
     await rowBox(ui, 1);
@@ -114,14 +114,52 @@ describe('bulk actions', () => {
     const dialog = ui.getByRole('dialog'); assert.ok(within(dialog).getByText(t.bulk.unsubscribeNote)); await axeOk(dialog, false);
     fireEvent.click(ui.getByRole('button', { name: t.bulk.confirm('unsubscribe', 892) }));
     await ui.findByText(t.bulk.done('unsubscribe', 892, ''));
-    for (const c of [...calls(log, 'POST', '/api/subscribers/bulk/preview'), ...calls(log, 'POST', '/api/subscribers/bulk')]) assert.deepEqual(c.body!['selection'], { filter: { status: 'ACTIVE', q: '', conditions: [] } });
+    for (const c of [...calls(log, 'POST', '/api/subscribers/bulk/preview'), ...calls(log, 'POST', '/api/subscribers/bulk')]) assert.deepEqual(c.body!['selection'], { filter: { status: 'ACTIVE', q: '', conditions: [] }, except: [] });
     assert.ok(ui.queryByRole('region', { name: t.select.bar }) === null, 'the selection is gone after the action');
+  });
+  it('unticking one of "everyone who matches" takes out that one only: the count, the preview, the action and the file say so', async () => {
+    const log = installFetch({
+      ...base, 'GET /api/subscribers': () => ({ json: page([person(1), person(2)], { total: 50_000, nextCursor: 'N' }) }),
+      'POST /api/subscribers/bulk/preview': () => ({ json: { effect: { selected: 49_999, changed: 49_999, active: 49_999 }, reviewDigest: 'd' } }),
+      'POST /api/subscribers/bulk': () => ({ json: { effect: { selected: 49_999, changed: 49_999, active: 49_999 }, remaining: 0 } }),
+    });
+    const ui = mount('/subscribers'); await rowBox(ui, 1);
+    fireEvent.click(ui.getAllByRole('checkbox', { name: t.select.page })[0]!);
+    fireEvent.click(await ui.findByRole('button', { name: t.select.chooseAll(50_000) }));
+    fireEvent.click(await rowBox(ui, 2));
+    assert.ok(ui.getByText(t.select.allBut(49_999, 1)));
+    fireEvent.click(await rowBox(ui, 2)); assert.ok(ui.getByText(t.select.allChosen(50_000)), 'ticking again brings them back');
+    fireEvent.click(await rowBox(ui, 2));
+    fireEvent.click(ui.getByRole('button', { name: t.select.unsubscribe }));
+    fireEvent.click(await ui.findByRole('button', { name: t.bulk.confirm('unsubscribe', 49_999) }));
+    await ui.findByText(t.bulk.done('unsubscribe', 49_999, ''));
+    for (const c of [...calls(log, 'POST', '/api/subscribers/bulk/preview'), ...calls(log, 'POST', '/api/subscribers/bulk')]) {
+      assert.deepEqual(c.body!['selection'], { filter: { status: null, q: '', conditions: [] }, except: [pid(2)] });
+    }
+  });
+  it('stopped half way: says how many left and how many did not, offers the rest, and the list is read again', async () => {
+    let round = 0;
+    const log = installFetch({
+      ...base, 'GET /api/subscribers': () => ({ json: page([person(1), person(2)]) }),
+      'POST /api/subscribers/bulk/preview': () => ({ json: { effect: { selected: 2, changed: round === 0 ? 5000 : 3000, active: 1 }, reviewDigest: 'd' } }),
+      'POST /api/subscribers/bulk': () => { round++; return { json: { effect: { selected: 5000, changed: 2000, active: 1 }, remaining: 3000 } }; },
+    });
+    const ui = mount('/subscribers'); fireEvent.click(await rowBox(ui, 1));
+    fireEvent.click(ui.getByRole('button', { name: t.select.unsubscribe }));
+    assert.ok(await ui.findByText(t.bulk.takesTime));
+    fireEvent.click(ui.getByRole('button', { name: t.bulk.confirm('unsubscribe', 5000) }));
+    await ui.findByText(t.bulk.partial(2000, 3000));
+    assert.ok(await ui.findByRole('button', { name: t.bulk.confirm('unsubscribe', 3000) }));
+    const reads = calls(log, 'GET', '/api/subscribers').length;
+    fireEvent.click(ui.getByRole('button', { name: t.bulk.close }));
+    await ui.findByText(t.bulk.partial(2000, 3000));
+    await waitFor(() => assert.ok(calls(log, 'GET', '/api/subscribers').length > reads));
   });
   it('hand-picked people go by id into a group; a new filter drops the selection', async () => {
     const log = installFetch({
       ...base, 'GET /api/subscribers': () => ({ json: page([person(1), person(2)]) }),
       'POST /api/subscribers/bulk/preview': () => ({ json: { effect: { selected: 1, changed: 1, active: 1 }, reviewDigest: 'd' } }),
-      'POST /api/subscribers/bulk': () => ({ json: { effect: { selected: 1, changed: 1, active: 1 } } }),
+      'POST /api/subscribers/bulk': () => ({ json: { effect: { selected: 1, changed: 1, active: 1 }, remaining: 0 } }),
     });
     const ui = mount('/subscribers');
     fireEvent.click(await rowBox(ui, 2));

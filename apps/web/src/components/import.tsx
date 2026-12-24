@@ -576,17 +576,19 @@ export function AttestationFields({
   return (
     <>
       <div className="permission__declare">
+        {/* The declaration is consent wording: it is recorded in Hebrew whatever language the screens are in. */}
         <Checkbox
-          label={importText(pasted).declare}
+          label={<span dir="rtl" lang="he">{importText(pasted).declare}</span>}
           checked={attestation.attest}
           onChange={(attest) => onChange({ ...attestation, attest })}
         />
+        {importText(pasted).declareMeaning ? <p className="field__help">{importText(pasted).declareMeaning}</p> : null}
       </div>
       <div>
         <button type="button" className="btn btn--text btn--sm" aria-expanded={showFull} onClick={() => setShowFull((v) => !v)}>
           {showFull ? he.imports.hideFullDeclaration : he.imports.showFullDeclaration}
         </button>
-        {showFull ? <p className="permission__full">{fullDeclaration}</p> : null}
+        {showFull ? <p className="permission__full" dir="rtl" lang="he">{fullDeclaration}</p> : null}
       </div>
 
       <div className="permission__how">

@@ -1,4 +1,5 @@
 /** The plan and what was used of it. Numbers only from the server; no payment screen exists, and this says so instead of showing a button for one. */
+import { currentLang } from '../../i18n/lang.ts';
 import { useState } from 'react';
 import { Button, ErrorState, Loading, Modal } from '../../components/primitives.tsx';
 import { InfoStrip, Section } from '../../components/status.tsx';
@@ -10,7 +11,7 @@ import { formatBytes, formatDate, formatNumber } from '../../lib/format.ts';
 import { useQuery, useToast } from '../../lib/hooks.tsx';
 
 const t = ac.plan;
-const shekels = (agorot: number): string => new Intl.NumberFormat('he-IL', { minimumFractionDigits: agorot % 100 === 0 ? 0 : 2 }).format(agorot / 100);
+const shekels = (agorot: number): string => new Intl.NumberFormat(currentLang() === 'en' ? 'en-US' : 'he-IL', { minimumFractionDigits: agorot % 100 === 0 ? 0 : 2 }).format(agorot / 100);
 
 function Row({ label, used, reserved = 0, limit, show, limited }: { label: string; used: number; reserved?: number; limit: number; show: (n: number) => string; limited: boolean }) {
   const fill = fillOf(used + reserved, limit);

@@ -1257,6 +1257,8 @@ export const imports = {
   // permission block (F-A, B2)
   permissionTitle: 'הצהרה',
   declare: 'האנשים בקובץ הזה הסכימו בכתב לקבל ממני מייל.',
+  /** Only the other screen language needs to be told what the declaration says. */
+  declareMeaning: '',
   showFullDeclaration: 'הצגת נוסח ההצהרה שיישמר', // [new copy]
   hideFullDeclaration: 'הסתרת הנוסח', // [new copy]
   howLabel: 'איך הם הסכימו?',
@@ -1424,6 +1426,8 @@ export const importsPaste = {
   groupsReserved: 'השם הזה שמור למערכת. הקבוצה תיווצר עם התוספת "(מהרשימה)".', // [new copy]
   notInvitableFootnote: 'כתובות שהוסרו בעבר או שחזרו אף פעם לא מוזמנות מחדש — גם אם הן ברשימה. זה מגן עליכם.', // [new copy]
   declare: 'האנשים ברשימה הזו הסכימו בכתב לקבל ממני מייל.', // [new copy]
+  /** Only the other screen language needs to be told what the declaration says. */
+  declareMeaning: '',
   whatHappensList: [
     'כל אחד מ-{n} האנשים יקבל מייל הזמנה אחד, שמסביר מי הוסיף אותם ומבקש להשיב "כן" כדי להצטרף.',
     'רק מי שישיב "כן" יצטרף לרשימה ויקבל דיוורים. מי שלא ישיב לא יקבל כלום. מי שישיב "לא ביקשתי" לא ייפנו אליו שוב.',

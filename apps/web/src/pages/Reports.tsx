@@ -2,8 +2,8 @@
  * apps/web/src/pages/Reports.tsx — `/reports`: how the list moved over twelve months and how messages
  * compare. Facts only; the one thing we cannot measure is said out loud.
  *
- * The chart is two columns a month (joined, removed) on one axis. Time runs right to left like the rest of
- * the page. It is one tab stop: the arrows move between months and the line above reads the month out.
+ * The chart is two columns a month (joined, removed) on one axis. Time runs the way the
+ * page reads. It is one tab stop: the arrows move between months and the line above reads the month out.
  * Every number is also in the table below it.
  */
 import { useRef, useState, type KeyboardEvent } from 'react';
@@ -19,6 +19,7 @@ import { main as he } from '../i18n/index.ts';
 import { growth as hg } from '../i18n/index.ts';
 import type { BroadcastResult, Reports } from '../lib/api.ts';
 import { formatDate, formatNumber } from '../lib/format.ts';
+import { currentLang, dirOf } from '../i18n/lang.ts';
 import { useIsOwner, useQuery } from '../lib/hooks.tsx';
 
 export const monthName = (key: string): string => `${hg.reports.months[Number(key.slice(5, 7)) - 1]} ${key.slice(0, 4)}`;
@@ -41,8 +42,9 @@ export function GrowthChart({ months }: { months: Month[] }) {
     he.interpolate(hg.reports.readout, { month: monthName(m.month), joined: formatNumber(m.joined), left: formatNumber(m.left) }).join('');
 
   const onKey = (e: KeyboardEvent) => {
-    // Right-to-left time: the left arrow goes forward, to the newer month.
-    const step = e.key === 'ArrowLeft' ? 1 : e.key === 'ArrowRight' ? -1 : 0;
+    // Time runs the way the page reads: the arrow that points forward goes to the newer month.
+    const [forward, back] = dirOf(currentLang()) === 'rtl' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowLeft'];
+    const step = e.key === forward ? 1 : e.key === back ? -1 : 0;
     const next = e.key === 'Home' ? 0 : e.key === 'End' ? months.length - 1 : active + step;
     if (!step && e.key !== 'Home' && e.key !== 'End') return;
     e.preventDefault();

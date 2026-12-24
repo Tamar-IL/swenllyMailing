@@ -9,7 +9,7 @@ import { hebrew } from '../src/i18n/index.ts';
 import { english } from '../src/i18n/english.ts';
 
 /** Where English quotes Hebrew on purpose: mail text, consent words, and the words a reader replies with. */
-const HEBREW_AS_IS = /^(main\.(imports\.(declare|existingConditions|invite)|importsPaste\.declare|files\.(fileLabel|audienceFiltered|audienceEmailOnly|replyInstruction))|account\.removal\.(words|sampleText)|designer\.rich\.fallbackDefault|growth\.kit\.(adText|signatureText|noticeText|buttonLabel|mailSubject)|flows\.RECIPES\.\d+\.steps|assistantWords\.)/;
+const HEBREW_AS_IS = /^(main\.(imports\.(declare|invite)|importsPaste\.declare|files\.(fileLabel|audienceFiltered|audienceEmailOnly|replyInstruction))|account\.removal\.(words|sampleText)|designer\.rich\.fallbackDefault|growth\.kit\.(adText|signatureText|noticeText|buttonLabel|mailSubject)|flows\.RECIPES\.\d+\.steps|assistantWords\.)/;
 /** A Hebrew word quoted inside an English sentence: a reply word or the advertising label. */
 const QUOTED = /[“"]?\[?(כן|לא ביקשתי|פרסומת|הסר)\]?[”"]?/g;
 
@@ -55,8 +55,8 @@ describe('Hebrew and English say the same things', () => {
     const he = hebrew.main; const en = english.main;
     assert.deepEqual([en.files.fileLabel, en.files.audienceFiltered, en.files.audienceEmailOnly, en.files.replyInstruction],
       [he.files.fileLabel, he.files.audienceFiltered, he.files.audienceEmailOnly, he.files.replyInstruction]);
-    assert.deepEqual([en.imports.declare, en.importsPaste.declare, en.imports.existingConditions, en.imports.invite],
-      [he.imports.declare, he.importsPaste.declare, he.imports.existingConditions, he.imports.invite]);
+    assert.deepEqual([en.imports.declare, en.importsPaste.declare, en.imports.invite],
+      [he.imports.declare, he.importsPaste.declare, he.imports.invite]);
     assert.deepEqual(english.account.removal.words, hebrew.account.removal.words);
     assert.deepEqual(english.flows.RECIPES.map((r) => r.steps), hebrew.flows.RECIPES.map((r) => r.steps));
   });

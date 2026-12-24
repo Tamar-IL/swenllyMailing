@@ -293,22 +293,48 @@ export async function stats(tx: Tx, tenantId: string, at: Date): Promise<Prefere
   return { topics: Object.fromEntries(by.rows.map((x) => [x.id, Number(x.n)])), answered: Number(all.answered), noGeneral: Number(all.no_general), paused: Number(all.paused) };
 }
 
+/** What a form's mail named as coming back, and how far the reader's own answers had got when it was written. */
+export type ComingBack = { seq: string; topics: { groupId: string; name: string }[] };
+
+/** The topics a reader on the list had left out. */
+export async function leftOut(tx: Tx, tenantId: string, subscriberId: string): Promise<Set<string>> {
+  const answer = await currentAnswer(tx, tenantId, subscriberId);
+  return new Set((answer?.offered ?? []).filter((id) => !answer!.picked.includes(id)));
+}
+
+const lastSeq = async (tx: Tx, tenantId: string, subscriberId: string): Promise<string> => (await tx.query<{ seq: string }>(
+  `SELECT coalesce(max(seq), 0)::text AS seq FROM preference_changes WHERE tenant_id = $1 AND subscriber_id = $2`, [tenantId, subscriberId])).rows[0]!.seq;
+
+/** At send time: of what was ticked, the topics this person had left out. `null`: the mail names none, so none can come back. */
+export async function comingBack(tx: Tx, tenant: TenantRow, subscriberId: string, ticked: readonly string[]): Promise<ComingBack | null> {
+  const out = await leftOut(tx, tenant.id, subscriberId);
+  const topics = (await liveTopics(tx, tenant.id, readConfig(tenant))).filter((t) => ticked.includes(t.groupId) && out.has(t.groupId));
+  return topics.length === 0 ? null : { seq: await lastSeq(tx, tenant.id, subscriberId), topics: topics.map((t) => ({ groupId: t.groupId, name: t.name })) };
+}
+
 /**
- * A reader ticked a topic on a sign-up form and then confirmed by mail: that is an explicit, verified choice of it, so a
- * topic they had left out comes back. Their break and their general updates stay as they were.
+ * The reader said yes to a form's mail that NAMED topics they had left: an explicit, verified choice of those, and of nothing
+ * else. A topic renamed or removed since, or any answer of the reader's own since, and it does not come back. Their break and
+ * their general updates stay as they were.
  */
 export async function chooseAgain(tx: Tx, input: {
-  tenant: TenantRow; subscriberId: string; groupIds: readonly string[]; fromAddress: string; dmarc: Verdict; inboundMessageId: string | null; words: string; at: Date;
+  tenant: TenantRow; subscriberId: string; offer: ComingBack; fromAddress: string; dmarc: Verdict; inboundMessageId: string | null; words: string; at: Date;
 }): Promise<void> {
   const tenantId = input.tenant.id;
   await tx.query(`SELECT 1 FROM subscribers WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE`, [tenantId, input.subscriberId]);
   const before = await currentAnswer(tx, tenantId, input.subscriberId);
   if (!before) return;
-  const back = input.groupIds.filter((id) => before.offered.includes(id) && !before.picked.includes(id));
+  const since = await tx.query(`SELECT 1 FROM preference_changes WHERE tenant_id = $1 AND subscriber_id = $2 AND seq > $3 AND NOT from_form LIMIT 1`,
+    [tenantId, input.subscriberId, input.offer.seq]);
+  if (since.rows.length > 0) return;
+  const topics = await liveTopics(tx, tenantId, readConfig(input.tenant));
+  const back = input.offer.topics
+    .filter((n) => topics.some((t) => t.groupId === n.groupId && t.name === n.name) && before.offered.includes(n.groupId) && !before.picked.includes(n.groupId))
+    .map((n) => n.groupId);
   if (back.length === 0) return;
   await tx.query(
-    `INSERT INTO preference_changes (tenant_id, subscriber_id, at, offered, picked, general, paused_until, from_address, dmarc, inbound_message_id, their_words)
-     VALUES ($1,$2,$3,$4::uuid[],$5::uuid[],$6,$7,$8::citext,$9::auth_verdict,$10,$11)`,
+    `INSERT INTO preference_changes (tenant_id, subscriber_id, at, offered, picked, general, paused_until, from_address, dmarc, inbound_message_id, their_words, from_form)
+     VALUES ($1,$2,$3,$4::uuid[],$5::uuid[],$6,$7,$8::citext,$9::auth_verdict,$10,$11,true)`,
     [tenantId, input.subscriberId, input.at, before.offered, [...before.picked, ...back], before.general,
      before.pausedUntil && before.pausedUntil > input.at ? before.pausedUntil : null, input.fromAddress, input.dmarc, input.inboundMessageId, input.words.slice(0, 500)]);
   // A change still waiting for a mailing to leave must not take them out again.

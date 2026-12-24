@@ -383,7 +383,7 @@ export function createSesOutbound(config: SesConfig): OutboundMailPort & { verif
     },
 
     senderCapabilities() {
-      return { maxAttachmentBytes: config.maxAttachmentBytes, dailyBudget: config.dailyBudget, inlinePictures: true };
+      return { maxAttachmentBytes: config.maxAttachmentBytes, dailyBudget: config.dailyBudget, inlinePictures: true, quotaWindow: 'rolling_24h' as const };
     },
   };
 }

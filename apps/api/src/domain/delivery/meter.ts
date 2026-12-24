@@ -14,9 +14,13 @@ export function meteredOutbound(port: OutboundMailPort, deps: { db: Db; clock: C
       const result = await port.send(msg);
       // The message has left. A failure to count it must not look like a failure to send it: that would send it twice.
       try {
+        // One statement: the unit leaves the hold exactly as it enters the count.
+        const at = deps.clock.now();
         await deps.db.withSystem((tx) => tx.query(
-          `INSERT INTO outbound_handoffs (tenant_id, provider, mailing, at) VALUES ($1,$2,$3,$4)`,
-          [msg.meter?.tenantId ?? null, port.provider, msg.meter?.mailing ?? false, deps.clock.now()]));
+          `WITH held AS (UPDATE capacity_holds SET n = GREATEST(n - 1, 0), expires_at = GREATEST(expires_at, $6) WHERE id = $5::uuid)
+           INSERT INTO outbound_handoffs (tenant_id, provider, mailing, at) VALUES ($1,$2,$3,$4)`,
+          [msg.meter?.tenantId ?? null, port.provider, msg.meter?.mailing ?? false, at,
+            msg.meter?.holdId ?? null, new Date(at.getTime() + (msg.meter?.holdMs ?? 0))]));
       } catch (err) {
         deps.logger.error({ err: err instanceof Error ? err.message : String(err) }, 'meter.record_failed');
       }

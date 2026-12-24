@@ -123,7 +123,7 @@ export function createBrevoOutbound(config: BrevoConfig): OutboundMailPort {
     },
 
     senderCapabilities() {
-      return { maxAttachmentBytes: config.maxAttachmentBytes, dailyBudget: config.dailyBudget, inlinePictures: false };
+      return { maxAttachmentBytes: config.maxAttachmentBytes, dailyBudget: config.dailyBudget, inlinePictures: false, quotaWindow: 'calendar_day' as const };
     },
   };
 }

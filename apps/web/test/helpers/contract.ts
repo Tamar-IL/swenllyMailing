@@ -104,7 +104,7 @@ const pausedRule = (at: string, o: Record<string, unknown>): void => {
 const outcomes = obj(
   Object.fromEntries(['materialized', 'queued', 'sent', 'delivered', 'bounced', 'complained', 'skipped', 'noLongerActive'].map((k) => [k, num])),
   ['materialized', 'queued', 'sent', 'delivered', 'bounced', 'complained', 'skipped', 'noLongerActive']);
-const paced = obj({ sent: num, total: num, nextWindowAt: nullable(str), estimatedCompletionAt: nullable(str) }, ['sent', 'total']);
+const paced = obj({ sent: num, total: num, nextWindowAt: nullable(str), estimatedCompletionAt: nullable(str), waitingOnLimit: bool }, ['sent', 'total']);
 
 const summaryFields: Record<string, Check> = {
   id: str, subject: str, status: oneOf(BROADCAST_STATUS), createdAt: str, startedAt: nullable(str), completedAt: nullable(str),
@@ -212,7 +212,7 @@ export function broadcastSummaryFixture(over: Record<string, unknown> = {}): Rec
     id: 'b1', subject: 'נושא', status: 'draft', createdAt: '2026-12-01T10:00:00Z', startedAt: null, completedAt: null,
     scheduledAt: null, recipientCount: 0, pausedReason: null, resumable: false, alreadyReceived: 0, remaining: 0, lintStatus: 'pass',
     outcomes: { materialized: 0, queued: 0, sent: 0, delivered: 0, bounced: 0, complained: 0, skipped: 0, noLongerActive: 0 },
-    paced: { sent: 0, total: 0, nextWindowAt: null, estimatedCompletionAt: null },
+    paced: { sent: 0, total: 0, nextWindowAt: null, estimatedCompletionAt: null, waitingOnLimit: false },
     ...over,
   };
 }

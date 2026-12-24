@@ -55,3 +55,6 @@ export const failed: Record<string, string> = {
   confirmation_sent: 'לא הצלחנו לשלוח את בקשת האישור לכתובת {who}',
   welcome_sent: 'לא הצלחנו לשלוח את מייל ברוכים הבאים',
 };
+
+/** After a refusal: we do not know when, so no time is given. */
+export const waitingOnLimit = 'ממתינים למגבלת השליחה. ננסה שוב בעצמנו.';

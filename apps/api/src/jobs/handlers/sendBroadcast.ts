@@ -31,7 +31,7 @@ import type { Db, Tx } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
 import type { Logger } from '../../lib/logger.ts';
 import type { BlobStorePort, OutboundMailPort } from '../../ports/types.ts';
-import { isProviderError, ProviderSuspendedError, RateLimitedError } from '../../lib/errors.ts';
+import { isProviderError, ProviderSuspendedError, RateLimitedError, TransientError } from '../../lib/errors.ts';
 import { raiseOperatorAlertStandalone } from '../../domain/alerts/alerts.ts';
 import {
   BREAKER, evaluateBreaker, measureTenant, pauseTenantOutbound, readProviderHalt, recordProviderHalt,
@@ -46,7 +46,7 @@ import {
   claimNextRecipient, countRemaining, countSendable, failExhaustedRecipients, materializeRecipients,
   skipInactiveRecipients, skipSuppressedRecipients,
 } from '../../domain/broadcast/materialize.ts';
-import { estimateSend, sendingCapacity } from '../../domain/delivery/capacity.ts';
+import { estimateSend, releaseRoom, reserveRoom, sendingCapacity, type SendingDeps } from '../../domain/delivery/capacity.ts';
 import {
   buildBroadcastMessage, recordPaceState, recordSend, recordSendFailure,
 } from '../../domain/broadcast/send.ts';
@@ -138,6 +138,15 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
       return;
     }
 
+    // The provider said wait: a job that comes early (a sweep, a resume) waits too, without asking the provider.
+    const refusedUntil = await deps.db.withTenant(tenantId, async (tx) => (await tx.query<{ until: Date }>(
+      `SELECT waiting_until AS until FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND waiting_reason = 'refused' AND waiting_until > $3`,
+      [tenantId, payload.broadcastId, at])).rows[0]?.until ?? null);
+    if (refusedUntil !== null) {
+      await reEnqueue(deps, tenantId, payload.broadcastId, refusedUntil, `send_broadcast:${payload.broadcastId}:hold:${refusedUntil.toISOString()}`);
+      return;
+    }
+
     // ---- 0b. the stop switches (R20-5, R20-6) --------------------------------------------------
     // Before ANY side effect: a broadcast held here has not claimed, materialised or sent anything.
     if (await holdIfStopped(deps, tenant, payload.broadcastId, at, log)) return;
@@ -221,10 +230,11 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
 
     // ---- 3. this window's budget (F6) -------------------------------------------------------
     // Everything the provider was given counts, not only mailings (`domain/delivery/capacity.ts`).
-    const capacity = await sendingCapacity({
+    const sending: SendingDeps = {
       db: deps.db, outboundMail: deps.outboundMail, billingEnabled: deps.compose.billingEnabled ?? false, windowStartHour: deps.pace.windowStartHour,
       configDailyCap: deps.pace.configDailyCap, reservePercent: deps.pace.reservePercent,
-    }, tenantId, at, prepared.broadcast.id);
+    };
+    const capacity = await sendingCapacity(sending, tenantId, at, prepared.broadcast.id);
     const estimate = estimateSend(capacity, prepared.remaining, at, 0);
     const plan = { budget: capacity.roomToday, nextWindowAt: capacity.windowEndsAt };
 
@@ -240,6 +250,12 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
       estimatedCompletionAt: estimate.finishAt,
     }));
 
+    // Another batch holds the room right now and may give some back: look again soon, not tomorrow.
+    if (plan.budget === 0 && capacity.held > 0) {
+      await lookAgainSoon(deps, tenantId, prepared.broadcast.id);
+      return;
+    }
+
     if (plan.budget === 0) {
       await pauseUntilNextWindow(deps, tenantId, prepared.broadcast, plan.nextWindowAt, at, prepared.remaining);
       log.info({ nextWindowAt: plan.nextWindowAt.toISOString(), remaining: prepared.remaining }, 'broadcast.paced');
@@ -248,9 +264,18 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
 
     // ---- 4. send, up to the budget and the per-run batch -------------------------------------
     const staleAfter = new Date(at.getTime() - deps.pace.staleSendingMinutes * 60_000);
-    const allowance = Math.min(plan.budget, deps.pace.sendBatch);
+    const holdMs = deps.pace.staleSendingMinutes * 60_000;
+    // Taken BEFORE anyone is claimed, given back after the batch: two workers never spend the same room.
+    const hold = await reserveRoom(sending, tenantId, at, Math.min(plan.budget, deps.pace.sendBatch, prepared.remaining), holdMs);
+    if (hold.id === null) {
+      await lookAgainSoon(deps, tenantId, prepared.broadcast.id);
+      return;
+    }
+    const holdId = hold.id;
+    const allowance = hold.n;
     let sent = 0;
     let failed = 0;
+    try {
 
     // ADV3, at SEND time rather than at compose time: `buildBroadcastMessage` (send.ts) never
     // called `resolveLanePlaceholders`, so a stored `{{swenlly:file:...}}` token reached every
@@ -306,6 +331,7 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
       });
 
       try {
+        message.meter = { ...message.meter!, holdId, holdMs };
         const { providerMessageId } = await deps.outboundMail.send(message);
         await deps.db.withTenant(tenantId, (tx) => recordSend(tx, {
           tenantId, broadcastId: prepared.broadcast.id, recipient,
@@ -322,11 +348,17 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
           log.error({ sent, reason: err.detail['reason'] ?? null }, 'broadcast.provider_suspended');
           return;
         }
-        // "Too many for now" is nobody's failure: this person goes back untouched and the mailing waits.
-        if (err instanceof RateLimitedError) {
-          await deps.db.withTenant(tenantId, (tx) => releaseRecipient(tx, tenantId, recipient.id));
+        // "Too many for now", or the provider is down (5xx, timeout, no connection): nobody's failure. The person goes
+        // back untouched and the mailing waits. A refusal of this address is not this, and fails at once below.
+        if (err instanceof RateLimitedError || err instanceof TransientError) {
+          await deps.db.withTenant(tenantId, async (tx) => {
+            await releaseRecipient(tx, tenantId, recipient.id);
+            // A timeout may hide an accepted message, and one address may keep failing: it goes to the back of the line.
+            if (err instanceof TransientError) await tx.query(`UPDATE broadcast_recipients SET queued_at = $3 WHERE tenant_id = $1 AND id = $2`, [tenantId, recipient.id, deps.clock.now()]);
+          });
           await waitForProvider(deps, tenantId, prepared.broadcast.id, err, deps.clock.now(), sent > 0);
-          log.warn({ sent, retryAfterMs: err.retryAfterMs }, 'broadcast.rate_limited');
+          if (err instanceof TransientError) await raiseSendFailureAnomaly(deps, tenantId, prepared.broadcast.id, at, `${err.name}: ${err.message}`);
+          log.warn({ sent, retryAfterMs: err.retryAfterMs }, 'broadcast.provider_wait');
           return;
         }
         const retryable = isProviderError(err) && err.retryable;
@@ -349,9 +381,13 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
       }
     }
 
+    } finally {
+      await releaseRoom(deps.db, holdId);
+    }
+
     if (sent > 0) {
       await deps.db.withTenant(tenantId, (tx) => tx.query(
-        `UPDATE broadcasts SET limit_hits = 0, limit_since = NULL, rescues = 0, rescued_at = NULL WHERE tenant_id = $1 AND id = $2`,
+        `UPDATE broadcasts SET limit_hits = 0, limit_since = NULL, waiting_until = NULL, waiting_reason = NULL, rescues = 0, rescued_at = NULL WHERE tenant_id = $1 AND id = $2`,
         [tenantId, prepared.broadcast.id]));
     }
 
@@ -450,17 +486,18 @@ async function holdIfStopped(
  * day without a single message the operator hears of it.
  */
 async function waitForProvider(
-  deps: SendBroadcastDeps, tenantId: string, broadcastId: string, err: RateLimitedError, at: Date, progressed: boolean,
+  deps: SendBroadcastDeps, tenantId: string, broadcastId: string, err: RateLimitedError | TransientError, at: Date, progressed: boolean,
 ): Promise<void> {
   const { runAt, since, hits } = await deps.db.withTenant(tenantId, async (tx) => {
-    const r = (await tx.query<{ limit_hits: number; limit_since: Date | null }>(
-      `SELECT limit_hits, limit_since FROM broadcasts WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [tenantId, broadcastId])).rows[0]!;
+    const r = (await tx.query<{ limit_hits: number; limit_since: Date | null; waiting_until: Date | null }>(
+      `SELECT limit_hits, limit_since, waiting_until FROM broadcasts WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [tenantId, broadcastId])).rows[0]!;
     const hits = progressed ? 1 : r.limit_hits + 1;
-    const since = progressed ? at : r.limit_since ?? at;
+    // After a gap (paused, held for Shabbat, out of the day's room) nobody was trying: the clock starts again.
+    const since = progressed || r.waiting_until === null || at.getTime() - r.waiting_until.getTime() > 2 * 3_600_000 ? at : r.limit_since ?? at;
     const runAt = new Date(at.getTime() + deferDelayMs(err.retryAfterMs, hits));
     await tx.query(
-      `UPDATE broadcasts SET limit_hits = $3, limit_since = $4, next_window_at = $5,
-              estimated_completion_at = GREATEST(estimated_completion_at, $5)
+      `UPDATE broadcasts SET limit_hits = $3, limit_since = $4, waiting_until = $5, waiting_reason = 'refused',
+              next_window_at = NULL, estimated_completion_at = NULL
         WHERE tenant_id = $1 AND id = $2`, [tenantId, broadcastId, hits, since, runAt]);
     if (hits === 1) {
       await audit(tx, { tenantId, action: 'broadcast.waiting_limit', decision: 'noop', actorType: 'system', broadcastId,
@@ -510,6 +547,9 @@ async function holdUntil(
   deps: SendBroadcastDeps, tenantId: string, broadcastId: string, at: Date, ms: number,
 ): Promise<void> {
   const runAt = new Date(at.getTime() + ms);
+  await deps.db.withTenant(tenantId, (tx) => tx.query(
+    `UPDATE broadcasts SET limit_hits = 0, limit_since = NULL, waiting_until = NULL, waiting_reason = NULL WHERE tenant_id = $1 AND id = $2`,
+    [tenantId, broadcastId]));
   // A re-check has one key per time slot, so several jobs waiting on the same switch (an automation keeps making them)
   // fold into one. The next slot is always a later one, so a job never collides with its own key.
   const key = ms === HALT_RECHECK_MS || ms === TENANT_PAUSE_RECHECK_MS ? `slot${ms}:${Math.floor(runAt.getTime() / ms)}` : runAt.toISOString();
@@ -555,6 +595,9 @@ async function pauseUntilNextWindow(
   deps: SendBroadcastDeps, tenantId: string, broadcast: BroadcastRow,
   nextWindowAt: Date, at: Date, remaining: number,
 ): Promise<void> {
+  await deps.db.withTenant(tenantId, (tx) => tx.query(
+    `UPDATE broadcasts SET limit_hits = 0, limit_since = NULL, waiting_until = $3, waiting_reason = 'window', next_window_at = $3
+      WHERE tenant_id = $1 AND id = $2`, [tenantId, broadcast.id, nextWindowAt]));
   await deps.db.withTenant(tenantId, async (tx) => {
     await audit(tx, {
       tenantId, action: 'broadcast.paced', decision: 'accepted', actorType: 'system',
@@ -610,14 +653,22 @@ async function pauseForRefusal(
 async function reEnqueue(
   deps: SendBroadcastDeps, tenantId: string, broadcastId: string, runAt: Date, idempotencyKey: string,
 ): Promise<void> {
-  await deps.queue.enqueueStandalone({
-    kind: 'send_broadcast',
-    tenantId,
-    payload: { broadcastId },
-    idempotencyKey,
-    delayMs: Math.max(0, runAt.getTime() - deps.clock.epochMs()),
-    maxAttempts: 5,
+  // ONE waiting job per mailing: an earlier one already covers this wait, and replaces any later one.
+  await deps.db.withSystem(async (tx) => {
+    await tx.query(`SELECT pg_advisory_xact_lock(hashtext('next:' || $1))`, [broadcastId]);
+    const mine = `tenant_id = $1 AND kind = 'send_broadcast' AND state = 'queued' AND payload ->> 'broadcastId' = $2`;
+    if ((await tx.query(`SELECT 1 FROM jobs WHERE ${mine} AND run_after <= $3 LIMIT 1`, [tenantId, broadcastId, runAt])).rowCount) return;
+    await tx.query(`UPDATE jobs SET state = 'done', completed_at = $3 WHERE ${mine}`, [tenantId, broadcastId, deps.clock.now()]);
+    await deps.queue.enqueue(tx, {
+      kind: 'send_broadcast', tenantId, payload: { broadcastId }, idempotencyKey,
+      delayMs: Math.max(0, runAt.getTime() - deps.clock.epochMs()), maxAttempts: 5,
+    });
   });
+}
+
+async function lookAgainSoon(deps: SendBroadcastDeps, tenantId: string, broadcastId: string): Promise<void> {
+  const runAt = new Date(deps.clock.epochMs() + 60_000);
+  await reEnqueue(deps, tenantId, broadcastId, runAt, `send_broadcast:${broadcastId}:held:${runAt.toISOString()}`);
 }
 
 /**

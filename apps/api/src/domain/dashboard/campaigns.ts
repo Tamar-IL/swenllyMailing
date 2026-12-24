@@ -137,7 +137,7 @@ type Row = StatsRow & {
   tab: CampaignTab; k: string; rank: number; internal_name: string | null; folder_id: string | null; designed: boolean; body_text: string; blank: boolean; unfinished: boolean;
   content_version: number; edited_at: Date; cancelled_at: Date | null; archived_at: Date | null; send_locked_at: Date | null;
   audience_kind: 'all' | 'group' | null; audience_group_id: string | null; audience_group_gone: boolean; group_name: string | null; group_usable: boolean; group_smart: boolean;
-  lint_findings: LintFinding[]; lint_warnings_acknowledged: boolean; next_window_at: Date | null; estimated_completion_at: Date | null;
+  lint_findings: LintFinding[]; lint_warnings_acknowledged: boolean; next_window_at: Date | null; estimated_completion_at: Date | null; waiting_reason: string | null;
 };
 
 export async function listCampaigns(
@@ -177,7 +177,7 @@ export async function listCampaigns(
             coalesce(b.edited_at, b.created_at) AS edited_at, b.cancelled_at, b.archived_at, b.send_locked_at,
             b.audience_kind::text AS audience_kind, b.audience_group_id, b.audience_group_gone,
             g.name::text AS group_name, coalesce(g.owner_saved_at IS NOT NULL AND g.archived_at IS NULL, false) AS group_usable,
-            g.rule IS NOT NULL AS group_smart, b.lint_findings, b.lint_warnings_acknowledged, b.next_window_at, b.estimated_completion_at,
+            g.rule IS NOT NULL AS group_smart, b.lint_findings, b.lint_warnings_acknowledged, b.next_window_at, b.estimated_completion_at, b.waiting_reason,
             btrim(b.body_text, E' \\t\\r\\n') = '' AS blank
        FROM page p
        JOIN broadcasts b ON b.tenant_id = $1 AND b.id = p.id
@@ -210,7 +210,7 @@ function toRow(x: Row, choosable: boolean, sendable: Map<string | null, number>,
   const sending = x.status === 'sending';
   return {
     ...s,
-    paced: { ...s.paced, nextWindowAt: sending ? x.next_window_at?.toISOString() ?? null : null,
+    paced: { ...s.paced, waitingOnLimit: sending && x.waiting_reason === 'refused', nextWindowAt: sending ? x.next_window_at?.toISOString() ?? null : null,
       estimatedCompletionAt: sending ? x.estimated_completion_at?.toISOString() ?? null : null },
     tab: x.tab, internalName: x.internal_name, folderId: x.folder_id, designed: x.designed,
     snippet: x.designed ? null : readable(x.body_text),

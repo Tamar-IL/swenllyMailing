@@ -6,9 +6,9 @@ DELETE /api/campaign-folders/:id
 DELETE /api/groups/:id
 DELETE /api/imports/:id
 DELETE /api/pictures/:id
+DELETE /api/subscriber-fields/:id
 DELETE /api/team/invites/:id
 DELETE /api/team/members/:id
-DELETE /api/subscriber-fields/:id
 DELETE /api/templates/:id
 PATCH /api/automations/:id
 PATCH /api/automations/:id/steps/:stepId
@@ -22,9 +22,9 @@ PATCH /api/pictures/:id
 PATCH /api/settings
 PATCH /api/settings/assistant
 PATCH /api/setup/mode
-PATCH /api/team/members/:id
 PATCH /api/subscriber-fields/:id
 PATCH /api/subscribers/:id
+PATCH /api/team/members/:id
 PATCH /api/templates/:id
 POST /api/automations
 POST /api/automations/:id/activate

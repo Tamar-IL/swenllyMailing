@@ -134,7 +134,7 @@ function decode(raw: string, tab: CampaignTab, sort: CampaignSort): Cursor {
 }
 
 type Row = StatsRow & {
-  tab: CampaignTab; k: string; rank: number; internal_name: string | null; folder_id: string | null; designed: boolean; body_text: string; blank: boolean;
+  tab: CampaignTab; k: string; rank: number; internal_name: string | null; folder_id: string | null; designed: boolean; body_text: string; blank: boolean; unfinished: boolean;
   content_version: number; edited_at: Date; cancelled_at: Date | null; archived_at: Date | null; send_locked_at: Date | null;
   audience_kind: 'all' | 'group' | null; audience_group_id: string | null; audience_group_gone: boolean; group_name: string | null; group_usable: boolean; group_smart: boolean;
   lint_findings: LintFinding[]; lint_warnings_acknowledged: boolean; next_window_at: Date | null; estimated_completion_at: Date | null;
@@ -173,7 +173,7 @@ export async function listCampaigns(
         WHERE ${MAILINGS} AND ${TAB} = ${p(opts.tab)} AND ${where} AND ${after}
         ORDER BY 3, 2 ${dir}, 1 ${dir} LIMIT ${p(limit + 1)})
      SELECT ${SUMMARY_COLUMNS}, p.tab, p.rank, p.sort_key::text AS k,
-            b.internal_name, b.folder_id, b.design IS NOT NULL AS designed, left(b.body_text, 600) AS body_text, b.content_version,
+            b.internal_name, b.folder_id, b.design IS NOT NULL AS designed, coalesce(jsonb_array_length(b.unfinished -> 'blocks'), 0) > 0 AS unfinished, left(b.body_text, 600) AS body_text, b.content_version,
             coalesce(b.edited_at, b.created_at) AS edited_at, b.cancelled_at, b.archived_at, b.send_locked_at,
             b.audience_kind::text AS audience_kind, b.audience_group_id, b.audience_group_gone,
             g.name::text AS group_name, coalesce(g.owner_saved_at IS NOT NULL AND g.archived_at IS NULL, false) AS group_usable,
@@ -218,7 +218,7 @@ function toRow(x: Row, choosable: boolean, sendable: Map<string | null, number>,
     cancelledAt: x.cancelled_at?.toISOString() ?? null, archivedAt: x.archived_at?.toISOString() ?? null, underReview: x.send_locked_at !== null,
     audience: { kind: x.audience_kind, groupId: x.audience_group_id, groupName: x.group_name, groupGone: x.audience_group_gone },
     steps: x.status !== 'draft' ? null : draftSteps({
-      subject: x.subject, bodyText: x.blank ? '' : '.', lintFindings: x.lint_findings ?? [], acknowledged: x.lint_warnings_acknowledged,
+      subject: x.subject, bodyText: x.blank ? '' : '.', unfinished: x.unfinished, lintFindings: x.lint_findings ?? [], acknowledged: x.lint_warnings_acknowledged,
       audienceKind: x.audience_kind, groupGone: x.audience_group_gone, groupUsable: x.group_usable, hasChoosableGroups: choosable,
       sendable: x.group_smart ? null : sendable.get(x.audience_group_id) ?? null,
     }),

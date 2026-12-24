@@ -273,13 +273,14 @@ describe('designer: an automation message', () => {
     await waitFor(() => assert.equal(lastPatch(again)['subject'], 'ועוד אחד'), { timeout: 600 });
   });
 
-  it('emptying the message and going back stays on the page: the old words are still what would be sent', async () => {
-    base({ [`/api/broadcasts/${B}/review`]: () => ({ json: review({ automationId: A }) }) });
+  it('emptying the message is saved as empty before going back: the old words are not left behind to be sent', async () => {
+    const log = base({ [`/api/broadcasts/${B}/review`]: () => ({ json: review({ automationId: A }) }) });
     const ui = await open(`/broadcasts/new?draft=${B}&automation=${A}`);
     for (let n = order(ui).length; n > 0; n--) fireEvent.click(ui.getAllByRole('button', { name: new RegExp(`^${heD.editor.remove}: `) })[0]!);
     fireEvent.click(ui.getAllByRole('link', { name: heD.step.back })[0]!);
-    await wait(50);
-    assert.ok(ui.getByLabelText(he.composer.subject));
+    await waitFor(() => assert.equal(ui.queryByLabelText(he.composer.subject) === null, true));
+    const sent = calls(log, 'PATCH', `/api/broadcasts/${B}`).at(-1)!.body as { design: unknown; unfinished: { blocks: unknown[] } };
+    assert.deepEqual([sent.design, sent.unfinished.blocks], [null, []]);
   });
 
   it('a step of a running automation is read-only, not an error', async () => {

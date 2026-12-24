@@ -168,16 +168,16 @@ export async function fieldUse(tx: Tx, tenantId: string, id: string): Promise<(F
         AND jsonb_path_exists(rule, '$.conditions[*] ? (@.fieldId == $f)', jsonb_build_object('f', $2::uuid::text)) ORDER BY name`, [tenantId, id]);
   // "Every year on this date" starts from the field itself: without it nobody would ever get in again.
   const starts = await tx.query<{ id: string; name: string }>(`SELECT id, name::text AS name FROM automations WHERE tenant_id = $1 AND trigger_field = $2 ORDER BY name`, [tenantId, id]);
-  const b = await tx.query<{ id: string; status: string; subject: string; subject_b: string | null; body_text: string; design: unknown; automation_id: string | null; automation: string | null; automation_status: string | null }>(
-    `SELECT b.id, b.status::text AS status, b.subject, b.subject_b, b.body_text, b.design, a.id AS automation_id, a.name::text AS automation, a.status::text AS automation_status
+  const b = await tx.query<{ id: string; status: string; subject: string; subject_b: string | null; body_text: string; design: unknown; unfinished: unknown; automation_id: string | null; automation: string | null; automation_status: string | null }>(
+    `SELECT b.id, b.status::text AS status, b.subject, b.subject_b, b.body_text, b.design, b.unfinished, a.id AS automation_id, a.name::text AS automation, a.status::text AS automation_status
        FROM broadcasts b LEFT JOIN automations a ON a.tenant_id = b.tenant_id AND a.id = b.automation_id
       WHERE b.tenant_id = $1 AND (b.automation_id IS NOT NULL OR b.status IN ('draft', 'scheduled', 'sending', 'paused'))
-        AND (b.subject LIKE '%{%' OR b.subject_b LIKE '%{%' OR b.body_text LIKE '%{%' OR b.design IS NOT NULL) ORDER BY b.created_at DESC`, [tenantId]);
+        AND (b.subject LIKE '%{%' OR b.subject_b LIKE '%{%' OR b.body_text LIKE '%{%' OR b.design IS NOT NULL OR b.unfinished IS NOT NULL) ORDER BY b.created_at DESC`, [tenantId]);
   const t = await tx.query<{ id: string; name: string; subject: string; body_text: string; design: unknown }>(
     `SELECT id, name::text AS name, subject, body_text, design FROM templates WHERE tenant_id = $1 ORDER BY name`, [tenantId]);
   const out: FieldUse = { people, blocking: [...groups.rows.map((g) => ({ kind: 'group' as const, id: g.id, label: g.name })), ...starts.rows.map((a) => ({ kind: 'automation' as const, id: a.id, label: a.name }))], affected: [] };
   for (const x of b.rows) {
-    if (!names(x.subject, x.subject_b, x.body_text, x.design === null ? null : JSON.stringify(x.design))) continue;
+    if (!names(x.subject, x.subject_b, x.body_text, x.design === null ? null : JSON.stringify(x.design), x.unfinished === null ? null : JSON.stringify(x.unfinished))) continue;
     if (x.automation_id) {
       if (out.blocking.some((u) => u.id === x.automation_id)) continue;
       const to = x.automation_status === 'draft' ? out.affected : out.blocking;

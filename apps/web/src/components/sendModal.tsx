@@ -19,7 +19,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Modal, Loading } from './primitives.tsx';
 import { Pair, PairGrid } from './data.tsx';
 import { InfoStrip } from './status.tsx';
-import { AudiencePicker, RecipientsFact, choosableGroups } from './audience.tsx';
+import { AudiencePicker, RecipientsFact, choosableGroups, whoGets } from './audience.tsx';
 import { DesignFrame, estimateHeight } from './designer/DesignFrame.tsx';
 import { defaultSchedule, resolveSchedule, SchedulePicker } from './designer/SchedulePicker.tsx';
 import * as heD from '../i18n/heDesigner.ts';
@@ -238,7 +238,7 @@ export function SendModal(p: SendModalProps) {
           ) : null}
           <PairGrid>
             <Pair label={he.composer.confirmFields.recipients}>
-              <RecipientsFact kind={review.audience.kind} groupName={review.audience.groupName} sendable={review.audience.sendable} />
+              <RecipientsFact kind={whoGets(review.audience)} groupName={review.audience.groupName} sendable={review.audience.sendable} />
               <div className="footnote">
                 {review.audience.kind === 'group'
                   ? he.interpolate(he.sendModal.excludedGroup, { k: formatNumber(review.audience.excluded.pending) }).join('')

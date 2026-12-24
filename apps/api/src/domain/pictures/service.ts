@@ -46,6 +46,9 @@ const HOLDERS = `
   SELECT 'broadcast' AS kind, b.id AS holder, b.subject AS title, b.status::text AS status, b.updated_at AS at, p #>> '{}' AS picture
     FROM broadcasts b, jsonb_path_query(b.design, 'strict $.**.pictureId') p WHERE b.tenant_id = $1 AND b.design IS NOT NULL
   UNION ALL
+  SELECT 'broadcast', b.id, b.subject, b.status::text, b.updated_at, p #>> '{}'
+    FROM broadcasts b, jsonb_path_query(b.unfinished, 'strict $.**.pictureId') p WHERE b.tenant_id = $1 AND b.unfinished IS NOT NULL
+  UNION ALL
   SELECT 'template', t.id, t.name::text, NULL, t.updated_at, p #>> '{}'
     FROM templates t, jsonb_path_query(t.design, 'strict $.**.pictureId') p WHERE t.tenant_id = $1 AND t.design IS NOT NULL
   UNION ALL

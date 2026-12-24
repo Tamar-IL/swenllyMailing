@@ -263,8 +263,9 @@ export function findingToLintItem(finding: LintFinding): LintItem {
  * Blocking items always sort above warnings, and the panel opens scrolled to the first one.
  */
 export function LintBar({
-  items, acknowledged, onAcknowledge,
-}: { items: LintItem[]; acknowledged: boolean; onAcknowledge: (next: boolean) => void }) {
+  items, acknowledged, onAcknowledge, note = null,
+}: { items: LintItem[]; acknowledged: boolean; onAcknowledge: (next: boolean) => void;
+  /** Said instead of "passed" while nothing has been checked yet. */ note?: string | null }) {
   const [open, setOpen] = useState(false);
   const blocking = items.filter((i) => i.severity === 'block');
   const warnings = items.filter((i) => i.severity === 'warn');
@@ -274,7 +275,7 @@ export function LintBar({
     <div className="lint-bar">
       <div className="lint-bar__summary">
         {blocking.length + warnings.length === 0 ? (
-          <span className="lint-bar__clean"><IconCheck size={14} /> {he.composer.lintClean}</span>
+          note !== null ? <span>{note}</span> : <span className="lint-bar__clean"><IconCheck size={14} /> {he.composer.lintClean}</span>
         ) : (
           <>
             {blocking.length > 0 ? (
@@ -319,12 +320,12 @@ export function LintBar({
               </li>
             ))}
           </ul>
-          {warnings.length > 0 ? (
-            // ONE checkbox for all warnings — one per item is friction theatre (§4.12).
-            <div className="lint-panel__ack">
-              <Checkbox label={he.composer.lintAck} checked={acknowledged} onChange={onAcknowledge} />
-            </div>
-          ) : null}
+        </div>
+      ) : null}
+      {warnings.length > 0 && blocking.length === 0 ? (
+        // ONE checkbox for all warnings (§4.12), on screen whether or not they are open: the send waits for it.
+        <div className="lint-panel__ack">
+          <Checkbox label={he.composer.lintAck} checked={acknowledged} onChange={onAcknowledge} />
         </div>
       ) : null}
     </div>

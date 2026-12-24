@@ -131,7 +131,7 @@ export type PauseInput = {
 };
 
 /** The reasons the server can write (the DB CHECK). Anything else is a legacy or unknown pause. */
-const KNOWN_REASONS = ['owner_inactive', 'operator', 'unrecorded', ...RESUMABLE_PAUSES] as const;
+const KNOWN_REASONS = ['owner_inactive', 'picture_missing', 'operator', 'unrecorded', ...RESUMABLE_PAUSES] as const;
 export type PauseReason = (typeof KNOWN_REASONS)[number] | 'unknown';
 
 export type PauseView = {

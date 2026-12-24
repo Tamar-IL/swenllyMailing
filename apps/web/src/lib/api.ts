@@ -328,7 +328,7 @@ export type BroadcastReport = BroadcastSummary & {
 // The composer's write path (§2.4, AC-B4, AC-B6) — mirrors apps/api/src/domain/broadcast/**
 // ---------------------------------------------------------------------------------------------
 
-export type LintSeverity = 'block' | 'warn';
+export type LintSeverity = 'block' | 'warn' | 'info';
 
 /** One finding from the server-authoritative lint (`filterLint.ts`). `message` is the Hebrew
  * "what · why · fix" sentence, the three parts joined by ` · ` — see `splitLintMessage`. */

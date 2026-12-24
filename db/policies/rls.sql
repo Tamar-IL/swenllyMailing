@@ -586,6 +586,12 @@ GRANT SELECT (id, tenant_id, alt_text, sha256, width, height, size_bytes, conten
 DROP POLICY IF EXISTS assistant_select ON pictures;
 CREATE POLICY assistant_select ON pictures AS PERMISSIVE FOR SELECT TO swenlly_assistant
   USING (tenant_id = app_current_tenant());
+-- A row lock needs an UPDATE privilege on some column. This one buys the lock (`FOR KEY SHARE`, so a picture being placed in a
+-- draft cannot be deleted under it) and nothing else: `WITH CHECK (false)` refuses every actual write.
+GRANT UPDATE (updated_at) ON pictures TO swenlly_assistant;
+DROP POLICY IF EXISTS assistant_lock ON pictures;
+CREATE POLICY assistant_lock ON pictures AS PERMISSIVE FOR UPDATE TO swenlly_assistant
+  USING (tenant_id = app_current_tenant()) WITH CHECK (false);
 GRANT SELECT (tenant_id, palette, accent, font, masthead, logo_picture_id) ON brand_styles TO swenlly_assistant;
 DROP POLICY IF EXISTS assistant_select ON brand_styles;
 CREATE POLICY assistant_select ON brand_styles AS PERMISSIVE FOR SELECT TO swenlly_assistant

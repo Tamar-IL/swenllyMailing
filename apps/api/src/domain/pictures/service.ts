@@ -10,16 +10,17 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import type { Tx } from '../../db/pool.ts';
+import type { Db } from '../../db/pool.ts';
 import type { BlobStorePort } from '../../ports/types.ts';
-import { AppError } from '../../lib/errors.ts';
+import { AppError, NotFoundError } from '../../lib/errors.ts';
 import { audit } from '../audit/log.ts';
 import type { EmailDesign, PictureFacts } from '../design/model.ts';
-import { picturesOf } from '../design/model.ts';
+import { picturesOf, says } from '../design/model.ts';
 import { cleanPicture, PICTURE_LIMITS, type PictureProblem } from './inspect.ts';
 
 export class PictureError extends AppError {
   readonly status: number;
-  constructor(status: number, code: PictureProblem | 'picture_library_full' | 'picture_not_found' | 'picture_name', detail: Record<string, unknown> = {}) {
+  constructor(status: number, code: PictureProblem | 'picture_library_full' | 'picture_storage_full' | 'picture_not_found' | 'picture_name', detail: Record<string, unknown> = {}) {
     super(code, code, detail);
     this.status = status;
   }
@@ -34,6 +35,11 @@ export type PictureView = Omit<PictureRow, 'blobKey' | 'createdAt' | 'deletedAt'
 const COLUMNS = `id, name, alt_text AS "altText", content_type AS "contentType", width, height, size_bytes AS "sizeBytes",
   sha256, blob_key AS "blobKey", created_at AS "createdAt", deleted_at AS "deletedAt"`;
 
+/** How long a picture out of the library is kept after nothing uses it: a draft open in a browser may still bring it back. */
+export const HIDDEN_PICTURE_DAYS = 30;
+/** A whole catalogue goes in within the hour; a script that never stops does not. */
+export const UPLOADS_PER_HOUR = 200;
+
 /** One row per message, template or brand that carries a picture. `$1` is the account. */
 const HOLDERS = `
   SELECT 'broadcast' AS kind, b.id AS holder, b.subject AS title, b.status::text AS status, b.updated_at AS at, p #>> '{}' AS picture
@@ -47,6 +53,9 @@ const HOLDERS = `
 
 export const pictureFacts = (p: PictureRow): PictureFacts =>
   ({ pictureId: p.id, sha256: p.sha256, width: p.width, height: p.height, bytes: p.sizeBytes, kind: p.contentType === 'image/png' ? 'png' : 'jpeg' });
+
+/** A picture's own words: nothing at all when a reader would see nothing. */
+const cleanAlt = (raw: unknown): string => { const s = cleanLine(raw, 200); return says(s) ? s : ''; };
 
 /** One line, no control or direction characters, cut to length by whole characters. */
 export function cleanLine(raw: unknown, max: number): string {
@@ -64,7 +73,7 @@ export async function addPicture(
   tenant: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>, blobStore: BlobStorePort,
   input: { tenantId: string; userId: string; bytes: Buffer; name: string; altText: string; at: Date },
 ): Promise<PictureView> {
-  const clean = cleanPicture(input.bytes);
+  const clean = await cleanPicture(input.bytes);
   if (!clean.ok) throw new PictureError(clean.problem === 'picture_too_large' ? 413 : 400, clean.problem, { maxBytes: PICTURE_LIMITS.bytes, minSide: PICTURE_LIMITS.minSide, maxSide: PICTURE_LIMITS.maxSide });
   const p = clean.picture;
   const id = randomUUID();
@@ -76,12 +85,15 @@ export async function addPicture(
   try {
     return await tenant(async (tx) => {
       await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('swenlly.pictures:' || $1::text, 0))`, [input.tenantId]);
-      const n = Number((await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM pictures WHERE tenant_id = $1 AND deleted_at IS NULL`, [input.tenantId])).rows[0]!.n);
-      if (n >= PICTURE_LIMITS.perTenant) throw new PictureError(409, 'picture_library_full', { max: PICTURE_LIMITS.perTenant });
+      // The bytes of hidden pictures count: they are still kept, for the messages that carry them.
+      const held = (await tx.query<{ n: string; bytes: string }>(
+        `SELECT count(*) FILTER (WHERE deleted_at IS NULL)::text AS n, COALESCE(sum(size_bytes), 0)::text AS bytes FROM pictures WHERE tenant_id = $1`, [input.tenantId])).rows[0]!;
+      if (Number(held.bytes) + p.bytes.length > PICTURE_LIMITS.accountBytes) throw new PictureError(409, 'picture_storage_full', { maxBytes: PICTURE_LIMITS.accountBytes });
+      if (Number(held.n) >= PICTURE_LIMITS.perTenant) throw new PictureError(409, 'picture_library_full', { max: PICTURE_LIMITS.perTenant });
       const r = await tx.query<PictureRow>(
         `INSERT INTO pictures (id, tenant_id, name, alt_text, content_type, width, height, size_bytes, sha256, blob_key, created_by, created_at, updated_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12) RETURNING ${COLUMNS}`,
-        [id, input.tenantId, name, cleanLine(input.altText, 200), p.contentType, p.width, p.height, p.bytes.length, sha256, blob.key, input.userId, input.at]);
+        [id, input.tenantId, name, cleanAlt(input.altText), p.contentType, p.width, p.height, p.bytes.length, sha256, blob.key, input.userId, input.at]);
       await audit(tx, { tenantId: input.tenantId, action: 'picture.added', decision: 'accepted', actorType: 'user', actorUserId: input.userId, subjectType: 'picture', subjectId: id, at: input.at, detail: { bytes: p.bytes.length } });
       return view(r.rows[0]!, 0);
     });
@@ -112,7 +124,7 @@ export async function listPictures(
 /** In how many places each picture is used. */
 async function usage(tx: Tx, tenantId: string): Promise<Map<string, number>> {
   const r = await tx.query<{ picture: string; n: string }>(
-    `SELECT picture, count(DISTINCT holder)::text AS n FROM (${HOLDERS}) h GROUP BY picture`, [tenantId]);
+    `SELECT picture::uuid::text AS picture, count(DISTINCT holder)::text AS n FROM (${HOLDERS}) h GROUP BY 1`, [tenantId]);
   return new Map(r.rows.map((x) => [x.picture, Number(x.n)]));
 }
 
@@ -122,7 +134,7 @@ const USES_SHOWN = 50;
 export async function pictureUses(tx: Tx, tenantId: string, id: string): Promise<{ uses: PictureUse[]; total: number }> {
   const r = await tx.query<PictureUse & { total: string }>(
     `SELECT kind, holder AS id, title, status, count(*) OVER ()::text AS total
-       FROM (SELECT DISTINCT kind, holder, title, status, at FROM (${HOLDERS}) h WHERE picture = $2) d
+       FROM (SELECT DISTINCT kind, holder, title, status, at FROM (${HOLDERS}) h WHERE picture::uuid = $2::uuid) d
       ORDER BY at DESC, holder LIMIT ${USES_SHOWN}`, [tenantId, id]);
   return { uses: r.rows.map(({ kind, id: holder, title, status }) => ({ kind, id: holder, title, status })), total: Number(r.rows[0]?.total ?? 0) };
 }
@@ -134,7 +146,7 @@ export async function findPicture(tx: Tx, tenantId: string, id: string): Promise
 
 /**
  * The pictures of a design, by id. `hold` keeps each row from being deleted until this transaction ends, so a picture
- * removed at the same moment is either seen as used, or refused here. The assistant reads without it (it may not lock).
+ * removed at the same moment is either seen as used, or refused here.
  */
 export async function findPictures(tx: Tx, tenantId: string, ids: readonly string[], hold = false): Promise<Map<string, PictureRow>> {
   if (ids.length === 0) return new Map();
@@ -158,7 +170,7 @@ export async function updatePicture(
   if (!p || p.deletedAt !== null) throw new PictureError(404, 'picture_not_found');
   const name = input.name === undefined ? p.name : cleanLine(input.name, 120);
   if (name === '') throw new PictureError(400, 'picture_name');
-  const alt = input.altText === undefined ? p.altText : cleanLine(input.altText, 200);
+  const alt = input.altText === undefined ? p.altText : cleanAlt(input.altText);
   const r = await tx.query<PictureRow>(
     `UPDATE pictures SET name = $3, alt_text = $4, updated_at = $5 WHERE tenant_id = $1 AND id = $2 RETURNING ${COLUMNS}`,
     [input.tenantId, input.id, name, alt, input.at]);
@@ -183,11 +195,50 @@ export async function removePicture(
   return { kept, blobKey: kept ? null : p.blobKey };
 }
 
+/**
+ * The sweep behind `removePicture`: a hidden picture that nothing has carried for `HIDDEN_PICTURE_DAYS` is deleted, row and
+ * bytes. Each row is locked before it is counted again, so a message saved at the same moment keeps its picture.
+ */
+export async function purgeHiddenPictures(tx: Tx, tenantId: string, at: Date): Promise<string[]> {
+  const cutoff = new Date(at.getTime() - HIDDEN_PICTURE_DAYS * 24 * 60 * 60_000);
+  const unused = `NOT EXISTS (SELECT 1 FROM (${HOLDERS}) h WHERE h.picture::uuid = pictures.id)`;
+  const ids = (await tx.query<{ id: string }>(
+    `SELECT id FROM pictures WHERE tenant_id = $1 AND deleted_at < $2 AND ${unused} ORDER BY id LIMIT 200`, [tenantId, cutoff])).rows.map((r) => r.id);
+  if (ids.length === 0) return [];
+  await tx.query(`SELECT 1 FROM pictures WHERE tenant_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR UPDATE`, [tenantId, ids]);
+  return (await tx.query<{ blob_key: string }>(
+    `DELETE FROM pictures WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND ${unused} RETURNING blob_key`, [tenantId, ids])).rows.map((r) => r.blob_key);
+}
+
+/** One account after another, one failing account never stopping the rest. Bytes go after the commit. */
+export async function purgeHiddenPicturesAllTenants(
+  db: Db, blobStore: BlobStorePort, at: Date, onError: (tenantId: string, err: unknown) => void,
+): Promise<number> {
+  const tenants = await db.withSystem(async (tx) => (await tx.query<{ id: string }>(`SELECT id FROM tenants ORDER BY created_at`)).rows.map((r) => r.id));
+  let purged = 0;
+  for (const tenantId of tenants) {
+    try {
+      for (let more = true; more;) {
+        const keys = await db.withTenant(tenantId, (tx) => purgeHiddenPictures(tx, tenantId, at));
+        for (const key of keys) await blobStore.delete({ key }).catch((err: unknown) => onError(tenantId, err));
+        purged += keys.length; more = keys.length > 0;
+      }
+    } catch (err) { onError(tenantId, err); }
+  }
+  return purged;
+}
+
+/** A picture of an approved message is gone, or its bytes are not the approved ones. Final: trying again cannot help. */
+export class PictureMissing extends AppError {
+  constructor(pictureId: string, why: 'row' | 'bytes' | 'changed') { super('picture_missing', `picture ${pictureId} of an approved message cannot be sent: ${why}`, { pictureId, why }); }
+}
+
 export type MessagePicture = { contentType: string; content: Buffer };
 
 /**
- * The bytes of every picture in a design, checked against the digest the owner approved. Throws when one is missing or
- * different: a message that is not what was approved must not leave, and the job queue retries and then reports it.
+ * The bytes of every picture in a design, checked against the digest the owner approved. Throws `PictureMissing` when
+ * one is gone or different: a message that is not what was approved must not leave. A store that does not answer throws its own
+ * error, and the job tries again.
  */
 export async function loadMessagePictures(tx: Tx, blobStore: BlobStorePort, tenantId: string, design: EmailDesign | null): Promise<Map<string, MessagePicture>> {
   const out = new Map<string, MessagePicture>();
@@ -196,9 +247,9 @@ export async function loadMessagePictures(tx: Tx, blobStore: BlobStorePort, tena
   const rows = await findPictures(tx, tenantId, refs.map((r) => r.pictureId));
   for (const ref of refs) {
     const row = rows.get(ref.pictureId);
-    if (!row) throw new Error(`picture ${ref.pictureId} of an approved message no longer exists`);
-    const content = await blobStore.get({ key: row.blobKey });
-    if (createHash('sha256').update(content).digest('hex') !== ref.sha256) throw new Error(`picture ${ref.pictureId} is not the one that was approved`);
+    if (!row) throw new PictureMissing(ref.pictureId, 'row');
+    const content = await blobStore.get({ key: row.blobKey }).catch((err: unknown) => { throw err instanceof NotFoundError ? new PictureMissing(ref.pictureId, 'bytes') : err; });
+    if (createHash('sha256').update(content).digest('hex') !== ref.sha256) throw new PictureMissing(ref.pictureId, 'changed');
     out.set(ref.pictureId, { contentType: row.contentType, content });
   }
   return out;

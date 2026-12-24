@@ -98,6 +98,7 @@ const PAUSE_REASON_COPY: Record<string, string> = {
   audience_unchosen: 'צריך לבחור קהל לשליחה',
   plan_limit: 'המסלול שלכם לא כיסה את השליחה במועד הזה',
   owner_inactive: 'החשבון אינו פעיל',
+  picture_missing: 'אחת התמונות בהודעה חסרה, או שאינה התמונה שאישרתם',
   operator: 'השליחה הושהתה על ידי הצוות שלנו',
   unrecorded: 'הסיבה להשהיה לא נשמרה',
 };

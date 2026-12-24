@@ -4,6 +4,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { crc32, deflateSync } from 'node:zlib';
 import { lintBroadcast, type LintInput } from '../../src/domain/broadcast/filterLint.ts';
 import { designBodyText, designLintHtml } from '../../src/domain/design/content.ts';
 import { parseDesign, picturesOf, type EmailDesign, type PictureFacts } from '../../src/domain/design/model.ts';
@@ -32,26 +33,61 @@ const lintInput = (d: EmailDesign, over: Partial<LintInput> = {}): LintInput => 
 });
 const rule = (i: LintInput, id: string) => lintBroadcast(i).findings.find((f) => f.rule === id)?.severity ?? null;
 
+const problem = async (b: Buffer): Promise<string> => { const r = await cleanPicture(b); return r.ok ? 'ok' : r.problem; };
+const chunkOf = (type: string, data: Buffer): Buffer => {
+  const body = Buffer.concat([Buffer.from(type, 'latin1'), data]), len = Buffer.alloc(4), crc = Buffer.alloc(4);
+  len.writeUInt32BE(data.length); crc.writeUInt32BE(crc32(body)); return Buffer.concat([len, body, crc]);
+};
+/** A PNG around compressed bytes chosen by the test, right or wrong. */
+const raw = (width: number, height: number, idat: Buffer, o: { depth?: number; type?: number; interlace?: number; extra?: Buffer } = {}): Buffer => {
+  const head = Buffer.alloc(13); head.writeUInt32BE(width, 0); head.writeUInt32BE(height, 4); head.set([o.depth ?? 8, o.type ?? 2, 0, 0, o.interlace ?? 0], 8);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunkOf('IHDR', head), o.extra ?? Buffer.alloc(0), chunkOf('IDAT', idat), chunkOf('IEND', Buffer.alloc(0))]);
+};
+
 describe('pictures: what the server accepts', () => {
-  it('keeps the picture and nothing else: no place, no comment, nothing after the end', () => {
+  it('keeps the picture and nothing else: no place, no comment, nothing after the end', async () => {
     assert.ok(JPEG_WITH_PLACE.includes(GPS_WORDS), 'the control has something to remove');
-    const r = cleanPicture(JPEG_WITH_PLACE); assert.ok(r.ok);
+    const r = await cleanPicture(JPEG_WITH_PLACE); assert.ok(r.ok);
     assert.deepEqual([r.picture.width, r.picture.height, r.picture.contentType], [40, 30, 'image/jpeg']);
     for (const s of [GPS_WORDS, 'Exif', 'secret comment', 'trailing']) assert.ok(!r.picture.bytes.includes(s), s);
-    assert.deepEqual(r.picture.bytes, (cleanPicture(JPEG) as { picture: { bytes: Buffer } }).picture.bytes, 'the picture data itself is untouched');
-    const p = cleanPicture(Buffer.concat([png(40, 30, { text: 'where I live' }), Buffer.from('tail')])); assert.ok(p.ok);
+    assert.deepEqual(r.picture.bytes, (await cleanPicture(JPEG) as { picture: { bytes: Buffer } }).picture.bytes, 'the picture data itself is untouched');
+    const p = await cleanPicture(Buffer.concat([png(40, 30, { text: 'where I live' }), Buffer.from('tail')])); assert.ok(p.ok);
     assert.ok(!p.picture.bytes.includes('where I live') && !p.picture.bytes.includes('tail'));
     assert.deepEqual(p.picture.bytes, png(40, 30));
   });
-  it('refuses what is not a JPEG or PNG, is damaged, too big or too small', () => {
-    const problem = (b: Buffer): string => { const r = cleanPicture(b); return r.ok ? 'ok' : r.problem; };
-    assert.equal(problem(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>')), 'picture_type');
-    assert.equal(problem(Buffer.from('GIF89a........')), 'picture_type');
-    assert.equal(problem(Buffer.alloc(0)), 'picture_type');
-    assert.equal(problem(JPEG.subarray(0, 300)), 'picture_damaged');
-    const bent = png(40, 30); bent[bent.length - 20]! ^= 0xff; assert.equal(problem(bent), 'picture_damaged');
-    assert.equal(problem(png(8, 40)), 'picture_dimensions'); assert.equal(problem(png(2401, 20)), 'picture_dimensions');
-    const heavy = png(400, 300, { noise: true }); assert.ok(heavy.length > PICTURE_LIMITS.bytes); assert.equal(problem(heavy), 'picture_too_large');
+  it('refuses what is not a JPEG or PNG, is damaged, too big or too small', async () => {
+    
+    assert.equal(await problem(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>')), 'picture_type');
+    assert.equal(await problem(Buffer.from('GIF89a........')), 'picture_type');
+    assert.equal(await problem(Buffer.alloc(0)), 'picture_type');
+    assert.equal(await problem(JPEG.subarray(0, 300)), 'picture_damaged');
+    const bent = png(40, 30); bent[bent.length - 20]! ^= 0xff; assert.equal(await problem(bent), 'picture_damaged');
+    assert.equal(await problem(png(8, 40)), 'picture_dimensions'); assert.equal(await problem(png(2401, 20)), 'picture_dimensions'); assert.equal(await problem(png(1700, 1700)), 'picture_dimensions');
+    const heavy = png(400, 300, { noise: true }); assert.ok(heavy.length > PICTURE_LIMITS.bytes); assert.equal(await problem(heavy), 'picture_too_large');
+  });
+  it('unpacks to exactly the pixels it declares, with nothing hidden behind them', async () => {
+    const W = 40, H = 30, rows = Buffer.alloc((W * 3 + 1) * H), whole = deflateSync(rows);
+    assert.equal(await problem(raw(W, H, whole)), 'ok');
+    assert.equal(await problem(raw(W, H, deflateSync(Buffer.alloc(1)))), 'picture_damaged', 'one byte is not a picture');
+    assert.equal(await problem(raw(W, H, deflateSync(rows.subarray(1)))), 'picture_damaged', 'one byte short');
+    assert.equal(await problem(raw(W, H, deflateSync(Buffer.concat([rows, Buffer.from('x')])))), 'picture_damaged', 'one byte over');
+    assert.equal(await problem(raw(W, H, Buffer.concat([whole, Buffer.from('HIDDEN')]))), 'picture_damaged', 'words after the compressed pixels');
+    assert.equal(await problem(raw(W, H, deflateSync(Buffer.alloc((W * 6 + 1) * H)), { depth: 16 })), 'picture_type', '16 bits a colour');
+    assert.equal(await problem(raw(W, H, deflateSync(Buffer.alloc((W * 3 + 1) * H)), { type: 7 })), 'picture_damaged');
+    // Interlaced: seven smaller pictures, each with its own rows. 40x30 at three bytes a pixel.
+    const pass = [[5, 4], [5, 4], [10, 4], [10, 8], [20, 7], [20, 15], [40, 15]].reduce((n, [w, h]) => n + (w! * 3 + 1) * h!, 0);
+    assert.equal(await problem(raw(W, H, deflateSync(Buffer.alloc(pass)), { interlace: 1 })), 'ok');
+    assert.equal(await problem(raw(W, H, whole, { interlace: 1 })), 'picture_damaged');
+    assert.equal(await problem(raw(W, H, whole, { extra: chunkOf('gAMA', Buffer.from('a secret in a small part')) })), 'picture_damaged');
+  });
+  it('does not hold up everybody else while it unpacks the largest one', async () => {
+    const big = raw(1600, 1250, deflateSync(Buffer.alloc((1600 * 4 + 1) * 1250)), { type: 6 });
+    let longest = 0, last = performance.now(), on = true;
+    const beat = (): void => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; if (on) setImmediate(beat); };
+    beat(); await new Promise((r) => setImmediate(r)); longest = 0;
+    let ticks = 0; const count = (): void => { ticks++; if (on) setImmediate(count); }; count();
+    const before = ticks; assert.equal(await problem(big), 'ok'); on = false;
+    assert.ok(ticks - before > 1, 'other work ran in between'); assert.ok(longest < 200, `${longest} ms`);
   });
 });
 
@@ -75,6 +111,7 @@ describe('pictures: how the message reads', () => {
   it('needs a description, and refuses a picture that is not described as ours', () => {
     const err = (b: unknown): string => { const r = parseDesign({ blocks: [b] }); return r.ok ? 'ok' : `${r.error.path}:${r.error.code}`; };
     assert.match(err({ type: 'picture', picture: { ...facts(1), alt: ' ' } }), /alt:required$/);
+    for (const alt of ['\u200b', '\u2060\u00ad', '\u3164\u115f']) assert.match(err({ type: 'picture', picture: { ...facts(1), alt } }), /alt:required$/, JSON.stringify(alt));
     assert.match(err({ type: 'picture', picture: null }), /picture/);
     assert.match(err({ type: 'picture', picture: { ...facts(1), alt: 'א', pictureId: 'https://evil.example/x.png' } }), /pictureId:invalid$/);
     assert.match(err({ type: 'picture', picture: { ...facts(1), alt: 'א' }, url: 'javascript:alert(1)' }), /url:invalid$/);
@@ -95,6 +132,13 @@ describe('pictures: the filter check', () => {
       disguised: html.match(/<img src="cid:[^>]+>/)![0].replace('style="', 'onload="x" style="'),
     })) assert.equal(rule(lintInput(SHOW, { bodyHtml: html + bad }), 'L-01'), 'block', name);
     assert.equal(rule(lintInput(SHOW, { designed: false }), 'L-01'), 'block', 'the same HTML written by hand');
+  });
+  it('L-01 only mentions a logo: a warning on every message is a warning nobody reads', () => {
+    const logo = design([WORDS_ENOUGH], { logo: facts(2) }), r = lintBroadcast(lintInput(logo));
+    assert.equal(rule(lintInput(logo), 'L-01'), 'info'); assert.deepEqual([r.warnings.length, r.blocking.length, r.status, r.sendable], [0, 0, 'pass', true]);
+    assert.match(r.findings[0]!.message, /לוגו/);
+    assert.equal(rule(lintInput(logo, { picturesSupported: false }), 'L-01'), 'block');
+    assert.equal(rule(lintInput(design([WORDS_ENOUGH, { type: 'picture', picture: { ...facts(1), alt: 'במה' } }], { logo: facts(2) })), 'L-01'), 'warn');
   });
   it('L-01 refuses them before the send when the provider cannot carry them', () => {
     assert.equal(rule(lintInput(SHOW, { picturesSupported: false }), 'L-01'), 'block');

@@ -147,7 +147,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const uuidParam = (ctx: Ctx, name: string, what: string): string => {
   const v = ctx.params[name] ?? '';
   if (!UUID.test(v)) throw notFound(what);
-  return v;
+  return v.toLowerCase();   // one id, one spelling: ids are also compared as text (a design's pictures)
 };
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);

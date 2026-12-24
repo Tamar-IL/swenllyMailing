@@ -29,7 +29,8 @@ import { sampleWordsIn } from '../design/gallery.ts';
 import { PICTURE_WORDS, REPLY_LINE, WORDS } from '../design/words.ts';
 import { fieldsWithoutFallback, personalise } from '../design/personalize.ts';
 
-export type LintSeverity = 'block' | 'warn';
+/** `info` is said once and asks for nothing: it is in `findings`, never in `warnings` or `blocking`. */
+export type LintSeverity = 'block' | 'warn' | 'info';
 
 export type LintRuleId =
   | 'L-01' | 'L-02' | 'L-03' | 'L-04' | 'L-05' | 'L-06'
@@ -281,7 +282,8 @@ const RULES: Rule[] = [
     // PRD AC-B4: pictures are a product choice, so our own (inside the message, with their words beside them) are a
     // warning the owner acknowledges. Every other kind of image stays refused: it would not load for our readers, and a
     // remote one could follow them.
-    severity: (d) => (d['kind'] === 'own' ? 'warn' : 'block'),
+    // A logo alone is only mentioned: it is on every message, and a warning on every message teaches people to skip them all.
+    severity: (d) => (d['kind'] === 'logo' ? 'info' : d['kind'] === 'own' ? 'warn' : 'block'),
     check: (i) => {
       const all = i.bodyHtml ?? '';
       const own = i.designed ? [...all.matchAll(OWN_PICTURE)].length : 0;
@@ -290,10 +292,10 @@ const RULES: Rule[] = [
         + [...i.bodyText.matchAll(MARKDOWN_IMAGE)].length
         + [...html.matchAll(MARKDOWN_IMAGE)].length;
       const embedded = CSS_BACKGROUND_IMAGE.test(html) || CID_REFERENCE.test(html) || CID_REFERENCE.test(i.bodyText);
-      if (images === 0 && !embedded) return own === 0 ? null : i.picturesSupported === false ? { kind: 'unsupported', images: own } : { kind: 'own', images: own };
+      if (images === 0 && !embedded) return own === 0 ? null : i.picturesSupported === false ? { kind: 'unsupported', images: own } : { kind: all.replace(LOGO, '').match(HTML_IMG) ? 'own' : 'logo', images: own };
       return { images, embedded };
     },
-    message: (d) => (d['kind'] === 'own' ? PICTURE_WORDS.own : d['kind'] === 'unsupported' ? PICTURE_WORDS.unsupported :
+    message: (d) => (d['kind'] === 'own' ? PICTURE_WORDS.own : d['kind'] === 'logo' ? PICTURE_WORDS.logo : d['kind'] === 'unsupported' ? PICTURE_WORDS.unsupported :
       'יש בהודעה תמונה. · תוכנות הסינון מסירות תמונות — חלק מהנמענים יראו מלבן ריק. · '
       + 'הסירו את התמונה, או תארו את תוכנה במילים.'),
   },

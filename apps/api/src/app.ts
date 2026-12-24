@@ -220,7 +220,7 @@ export function createApp(options: CreateAppOptions): App {
       db, logger, clock, retentionSeconds: config.inbound.webhookNonceRetentionSeconds,
     }),
     purge_outbound_sends: purgeOutboundSendsHandler({
-      db, logger, clock, ttlDays: config.limits.outboundSendsTtlDays,
+      db, logger, clock, ttlDays: config.limits.outboundSendsTtlDays, blobStore: ports.blobStore,
     }),
     // D9: the owner's daily digest — see `jobs/handlers/digest.ts`'s header.
     send_owner_digest: sendOwnerDigestHandler({ db, queue, appBaseUrl: config.appBaseUrl }),

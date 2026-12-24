@@ -27,8 +27,8 @@ import { broadcastSettings } from '../../domain/tenant/settings.ts';
 import { applyAdvertisingLabel, findBroadcast, type ComposeConfig } from '../../domain/broadcast/compose.ts';
 import { buildBroadcastMessage } from '../../domain/broadcast/send.ts';
 import { resolveBroadcastPlaceholders } from '../../domain/broadcast/placeholders.ts';
-import { loadMessagePictures } from '../../domain/pictures/service.ts';
-import type { EmailDesign } from '../../domain/design/model.ts';
+import { loadMessagePictures, PictureMissing } from '../../domain/pictures/service.ts';
+import { pictureWeight, type EmailDesign } from '../../domain/design/model.ts';
 import { laneSettingsFor } from '../../domain/files/deliver.ts';
 import type { LaneRegistry } from '../../domain/delivery/lanes.ts';
 import { resolveTestRecipient, settleTestSendFailed } from '../../domain/testsend/service.ts';
@@ -95,13 +95,17 @@ function sendOnce(deps: SendOwnerTestDeps): JobHandler {
     let files: Awaited<ReturnType<typeof resolveBroadcastPlaceholders>> | null = null;
     if (plan.row.source_kind === 'draft') {
       // ADV3 at send time, exactly as the broadcast sender does for each batch.
-      const lanes = laneSettingsFor(tenant, { attachmentMaxBytes: deps.compose.attachmentMaxBytes });
+      const lanes = { ...laneSettingsFor(tenant, { attachmentMaxBytes: deps.compose.attachmentMaxBytes }), carriedBytes: pictureWeight(plan.content.design) };
       const resolved = await deps.db.withTenant(tenantId, (tx) => resolveBroadcastPlaceholders(
         tx, tenantId, lanes, { registry: deps.lanes, blobStore: deps.blobStore }, bodyText, bodyHtml));
       bodyText = resolved.bodyText; bodyHtml = resolved.bodyHtml; files = resolved;
     }
 
-    const pictures = await deps.db.withTenant(tenantId, (tx) => loadMessagePictures(tx, deps.blobStore, tenantId, plan.content!.design));
+    let pictures: Awaited<ReturnType<typeof loadMessagePictures>>;
+    try { pictures = await deps.db.withTenant(tenantId, (tx) => loadMessagePictures(tx, deps.blobStore, tenantId, plan.content!.design)); } catch (err) {
+      if (!(err instanceof PictureMissing)) throw err;
+      await settleFailed(deps, tenantId, testSendId, 'picture_missing'); return;
+    }
     const message = buildBroadcastMessage({
       tenant, config: deps.compose,
       broadcast: { id: testSendId, subject: `${TEST_SUBJECT_PREFIX}${plan.content.subject}`, bodyText, design: plan.content.design,

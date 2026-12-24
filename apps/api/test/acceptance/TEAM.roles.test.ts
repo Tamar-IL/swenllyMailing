@@ -130,6 +130,7 @@ describe('TEAM: the smaller roles', () => {
     assert.equal((await api(t, owner, 'PATCH', `/api/broadcasts/${draftId}`, { design: from.body.design })).status, 200);
     const picture = async (who: Session): Promise<number> => (await t.app.http.inject({ method: 'GET', url: `/api/broadcasts/${draftId}/preview`, headers: { cookie: who.cookie } })).statusCode;
     assert.deepEqual([await picture(owner), await picture(session.get('viewer')!), await picture(session.get('reports')!)], [200, 404, 404]);
+    assert.equal((await api(t, owner, 'PATCH', `/api/broadcasts/${draftId}`, { design: null })).status, 200);
   });
 
   it('writing: a mailing is for whoever has the campaigns, a step for whoever has the automations, and neither for the other', async () => {

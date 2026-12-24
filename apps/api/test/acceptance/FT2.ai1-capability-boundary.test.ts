@@ -37,12 +37,12 @@ const NO_TENANT_PARAM = (sql: string): boolean => !sql.includes('$1');
 /** The owner-commit operations, by the state they change. */
 const OPS: Record<string, Op> = {
   // ---- sending and scheduling (partial grants on broadcasts: the assistant owns drafts' subject/body only) ----
-  schedule: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET status = 'scheduled', scheduled_at = now() WHERE tenant_id = $1 AND status = 'draft'` },
-  cancel: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET status = 'cancelled', cancelled_at = now() WHERE tenant_id = $1 AND status = 'draft'` },
-  sendLock: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET send_locked_at = now() WHERE tenant_id = $1 AND status = 'draft'` },
-  ackWarnings: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET lint_warnings_acknowledged = true WHERE tenant_id = $1 AND status = 'draft'` },
-  lintVerdict: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET lint_status = 'pass', lint_checked_at = now() WHERE tenant_id = $1 AND status = 'draft'` },
-  audience: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET audience_kind = 'all' WHERE tenant_id = $1 AND status = 'draft'` },
+  schedule: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET status = 'scheduled', scheduled_at = now() WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
+  cancel: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET status = 'cancelled', cancelled_at = now() WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
+  sendLock: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET send_locked_at = now() WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
+  ackWarnings: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET lint_warnings_acknowledged = true WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
+  lintVerdict: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET lint_status = 'pass', lint_checked_at = now() WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
+  audience: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET audience_kind = 'all' WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
   insertScheduled: { kind: 'rows', tables: ['broadcasts'], sql: `INSERT INTO broadcasts (tenant_id, subject, body_text, status, scheduled_at, has_advertising_label, has_sender_identification, has_optout_instructions, lint_status, lint_checked_at) VALUES ($1, 'x', 'y', 'scheduled', now(), true, true, true, 'pass', now())` },
   enqueueSend: { kind: 'rows', tables: ['jobs'], sql: `INSERT INTO jobs (kind, tenant_id, payload, idempotency_key, run_after, max_attempts) VALUES ('send_broadcast', $1, '{}', 'k-ai1', now(), 1)` },
   // ---- groups (the assistant may INSERT an assistant-named group and nothing else) ----

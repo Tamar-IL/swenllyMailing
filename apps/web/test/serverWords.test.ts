@@ -87,7 +87,7 @@ describe('what the server says, in the screen’s words', () => {
 
   it('knows the chat lines the server writes itself, word for word', () => {
     assert.deepEqual(serverLines, {
-      pasted: fixed.PASTE_DIVERSION_REPLY, number: fixed.PHONE_OR_ID_DIVERSION_REPLY, guard: fixed.REPLY_GUARD_REPLY,
+      pasted: fixed.PASTE_DIVERSION_REPLY, number: fixed.PHONE_OR_ID_DIVERSION_REPLY, guard: fixed.REPLY_GUARD_REPLY, ruling: fixed.RULING_REPLY,
       restarted: fixed.CONVERSATION_RESTARTED_REPLY, tooLong: CONVERSATION_TOO_LONG_REPLY,
     });
     assert.equal(shownReply(serverLines.guard), serverLines.guard);

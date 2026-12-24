@@ -10,7 +10,7 @@ import type { Tx } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
 import { PHONE_OR_ID_DIVERSION_REPLY, PASTE_DIVERSION_REPLY, PROMPT_VERSION } from './prompt/index.ts';
 import { detectPii, detectAcross, stripUnpaired } from './piiDetect.ts';
-import { itemHits } from './egressGuard.ts';
+import { itemHits, seen, stripInvisible } from './egressGuard.ts';
 import { AssistantError } from './errors.ts';
 import { addMessage } from './loop.ts';
 import { contextItem, contextText, danglingCallIds, INTERRUPTED_OUTPUT } from './history.ts';
@@ -35,7 +35,7 @@ const DISPLAY_NAME_CAP = 60;
  * (empty), not redacted: the name is only a greeting label, and a name that is half a phone number is not worth a partial rendering.
  */
 export function safeDisplayName(raw: string): string {
-  const oneLine = stripUnpaired(raw).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const oneLine = stripInvisible(seen(stripUnpaired(raw))).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
   const cut = [...oneLine].slice(0, DISPLAY_NAME_CAP).join('').trim();
   return detectPii(cut).length > 0 ? '' : cut;
 }
@@ -88,7 +88,7 @@ export async function beginTurn(
     /** Injected by the route: stages the pasted addresses as a `chat_paste` import and returns its id. Never imported here. */
     stageAddresses: (text: string) => Promise<string | null> },
 ): Promise<BeginResult> {
-  const text = stripUnpaired(input.text);          // NUL and lone surrogates: Postgres refuses them in jsonb (84 N-6), so they are dropped, not stored
+  const text = seen(stripUnpaired(input.text));         // NUL and lone surrogates: Postgres refuses them in jsonb (84 N-6), so they are dropped, not stored
   // A UTF-16 length is at most twice the code-point count: refuse the obviously oversized before allocating an array of it.
   if (text.trim() === '' || text.length > cfg.ownerMessageMaxChars * 2 || [...text].length > cfg.ownerMessageMaxChars) throw new AssistantError('context_too_long');
   const now = clock.now();

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { contextItem, contextText, ENGLISH_ADDITION, rebuildInput } from '../../src/domain/assistant/history.ts';
 import { itemHits } from '../../src/domain/assistant/egressGuard.ts';
-import { claimMatches } from '../../src/domain/assistant/replyGuard.ts';
+import { claimMatches, guardReply } from '../../src/domain/assistant/replyGuard.ts';
 import { ASSISTANT_TOOLS, PROMPT_VERSION } from '../../src/domain/assistant/prompt/index.ts';
 
 describe('the assistant in English', () => {
@@ -39,7 +39,7 @@ describe('the assistant in English', () => {
   it('catches an English claim of something only the owner’s click does', () => {
     for (const s of ['I deleted the group.', 'I’ve removed them from your list.', "I've activated the automation.", 'We turned on the welcome emails.',
       '12 subscribers have been added.', 'The import was approved.', 'It has been sent.', 'Scheduled successfully.', 'I sent it to all 500.']) {
-      assert.ok(claimMatches(s.replace('’', "'")).length > 0, s);
+      assert.ok(guardReply(s).includes('claims_action'), s);
     }
   });
 

@@ -94,8 +94,8 @@ describe('the landing rule (doc 21 §2.1)', () => {
   it('owner switched it off: same as unavailable', async () => {
     const fake = fakeAssistant(); fake.config.ownerEnabled = false;
     const { ui } = mount({ fake, path: '/', setup: { lastMode: null, mode: 'manual' } });
+    await waitFor(() => assert.equal(ui.getByTestId('where').textContent, '/'));
     await wait(80);
-    assert.equal(ui.getByTestId('where').textContent, '/');
     assert.ok(pill(ui) === null);
   });
 
@@ -386,7 +386,7 @@ describe('resume (doc 21 §2.6)', () => {
     fake.turns['t1'] = turn({ events: [{ seq: 1, kind: 'card', effect: null, refId: null, cardKind: 'handoff_settings', code: null }] });
     const { ui } = mount({ fake });
     await openPanel(ui);
-    await waitFor(() => assert.ok(ui.getByRole('button', { name: a.stop })), { timeout: 2000 });
+    await waitFor(() => assert.ok(ui.getByRole('button', { name: a.stop })));
     assert.equal(ui.getAllByText(a.card.handoffSettings.title).length, 1);
     fake.messages.push({ seq: 3, role: 'assistant', text: 'סיימתי' });
     fake.runningTurnId = null;
@@ -435,7 +435,7 @@ describe('409 turn_in_progress: adopt, keep the typed text, never auto-send', ()
     assert.equal(box(ui).value, typed, 'byte-identical after the turn ended');
     assert.equal(sendBtn(ui).disabled, false);
     assert.deepEqual(fake.posted, [typed], 'only the one attempt: nothing was auto-sent');
-    await waitFor(() => assert.ok(ui.queryByText(a.busy.done) === null), { timeout: 2000 });
+    await waitFor(() => assert.ok(ui.queryByText(a.busy.done) === null));
   });
 });
 
@@ -780,8 +780,7 @@ describe('the setup-mode switch (doc 23 §15.6)', () => {
   it('with the assistant unavailable the button does not PATCH and nothing about modes renders', async () => {
     const fake = fakeAssistant(); fake.config.available = false;
     const { ui, log } = mount({ fake, path: '/files', setup: { mode: 'manual', lastMode: null } });
-    await wait(60);
-    fireEvent.click(ui.getByRole('link', { name: hs.setupNav.manualButton }));
+    fireEvent.click(await ui.findByRole('link', { name: hs.setupNav.manualButton }));
     await waitFor(() => assert.equal(ui.getByTestId('where').textContent, '/'));
     await wait(40);
     assert.equal(calls(log, 'PATCH', '/api/setup/mode').length, 0);
@@ -1057,6 +1056,18 @@ describe('review 89 M2: Settings "delete conversation" clears what is on screen 
   });
 });
 
+describe('the button behind a dialog', () => {
+  it('is gone the moment one opens and back the moment it closes, not a while after', async () => {
+    const { ui } = mount({ path: '/settings' });
+    await waitFor(() => assert.ok(pill(ui)));
+    fireEvent.click(await ui.findByRole('button', { name: a.settings.clear }));
+    assert.ok(ui.getByRole('dialog') && pill(ui) === null);
+    fireEvent.click(within(ui.getByRole('dialog')).getByRole('button', { name: a.settings.clearCancel }));
+    // No waiting here on purpose: a slow computer showed the page without the button for up to 0.8 s.
+    assert.ok(ui.queryByRole('dialog') === null && pill(ui) !== null);
+  });
+});
+
 describe('review 89 m2: a first conversation load that failed still adopts a running turn on retry', () => {
   it('the retry polls the running turn', async () => {
     const fake = fakeAssistant(); fake.runningTurnId = 't1'; fake.turns['t1'] = turn();
@@ -1069,7 +1080,7 @@ describe('review 89 m2: a first conversation load that failed still adopts a run
     await waitFor(() => assert.ok(ui.getByText(a.panel.loadFailed)));
     assert.equal(calls(log, 'GET', '/api/assistant/turns/t1').length, 0);
     fireEvent.click(inPanel(ui).getAllByRole('button', { name: a.panel.retry })[0]!);
-    await waitFor(() => assert.ok(calls(log, 'GET', '/api/assistant/turns/t1').length > 0), { timeout: 2000 });
+    await waitFor(() => assert.ok(calls(log, 'GET', '/api/assistant/turns/t1').length > 0));
     await waitFor(() => assert.ok(ui.getByText(a.thinking)));
   });
 });
@@ -1130,7 +1141,7 @@ describe('review 89 m9: the mobile sheet leaves the toast region live', () => {
     try {
       const { ui } = mount();
       await openPanel(ui);
-      await waitFor(() => assert.ok(ui.container.querySelector('[inert]')), { timeout: 1000 });
+      await waitFor(() => assert.ok(ui.container.querySelector('[inert]')));
       const host = ui.container.querySelector('.toast-region');
       assert.ok(host, 'the toast host exists');
       assert.equal(host!.hasAttribute('inert'), false);

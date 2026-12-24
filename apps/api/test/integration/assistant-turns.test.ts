@@ -4,6 +4,7 @@
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { until } from '../helpers/until.ts';
 import { clusterIsUp, connectSuperuser, createTestDatabase } from '../helpers/db.ts';
 import { seedStorageAccount, seedTenant } from '../helpers/seed.ts';
 import type { SeededTenant } from '../helpers/seed.ts';
@@ -103,7 +104,7 @@ describe('assistant: turns, tools, controls, canary', () => {
     script({ kind: 'hang' });
     const b = await begin('שלום'); if (b.kind !== 'turn') throw new Error('turn');
     const run = runTurn(deps, { tenantId: t.id, conversationId: b.conversationId, turnId: b.turnId });
-    await new Promise((r) => setTimeout(r, 60));
+    await until(() => fake.requests.length > 0, 'the model call');
     assert.ok(await ctx.db.withTenant(t.id, (tx) => requestCancel(tx, clock, t.id, b.turnId, t.userId)));
     assert.equal(await run, 'cancelled');
     assert.equal((await view(b.turnId))?.status, 'cancelled');

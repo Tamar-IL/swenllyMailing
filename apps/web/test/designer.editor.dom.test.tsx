@@ -59,7 +59,7 @@ const mount = (path = '/broadcasts/new') => render(
 );
 const open = async (path = `/broadcasts/new?draft=${B}`) => {
   const ui = mount(path);
-  await waitFor(() => assert.equal(ui.container.querySelectorAll('li.dblock').length, 2), { timeout: 3000 });
+  await waitFor(() => assert.equal(ui.container.querySelectorAll('li.dblock').length, 2));
   return ui;
 };
 const order = (ui: ReturnType<typeof render>) => [...ui.container.querySelectorAll('li.dblock')].map((li) => li.getAttribute('data-block'));
@@ -89,7 +89,7 @@ describe('designer: a new message', () => {
     await wait(1100);
     assert.equal(calls(log, 'POST', '/api/broadcasts').length, 0, 'an empty block is not sent to the server');
     fireEvent.change(document.activeElement!, { target: { value: 'שלום' } });
-    await waitFor(() => assert.equal(calls(log, 'POST', '/api/broadcasts').length, 1), { timeout: 3000 });
+    await waitFor(() => assert.equal(calls(log, 'POST', '/api/broadcasts').length, 1));
     const sent = calls(log, 'POST', '/api/broadcasts')[0]!.body as { design: EmailDesign; bodyText?: string };
     assert.equal(sent.bodyText, undefined);
     assert.equal(sent.design.blocks[0]!.type, 'text');
@@ -112,7 +112,7 @@ describe('designer: keyboard and undo', () => {
     fireEvent.keyDown(grip, { key: 'ArrowUp' });
     assert.deepEqual(order(ui), ['h', 't']);
     fireEvent.keyDown(grip, { key: 'ArrowDown' });
-    await waitFor(() => assert.deepEqual(lastPatch(log).design!.blocks.map((b) => b.id), ['t', 'h']), { timeout: 3000 });
+    await waitFor(() => assert.deepEqual(lastPatch(log).design!.blocks.map((b) => b.id), ['t', 'h']));
   });
 
   it('pointer drag on the handle drops the block where the pointer is, and Escape cancels', async () => {
@@ -198,12 +198,12 @@ describe('designer: autosave and server refusals', () => {
     fireEvent.click(ui.container.querySelector('[data-block="t"] [data-toggle]')!);
     const area = ui.getByLabelText(heD.fields.text);
     fireEvent.change(area, { target: { value: 'אחד' } });
-    await wait(1100);
+    await waitFor(() => assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).length, 1));
     fireEvent.change(area, { target: { value: 'שתיים' } });
     await wait(1100);
     assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).length, 1, 'the second waits for the first');
     release();
-    await waitFor(() => assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).length, 2), { timeout: 3000 });
+    await waitFor(() => assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).length, 2));
     assert.equal((lastPatch(log).design!.blocks[1] as { text: string }).text, 'שתיים');
   });
 
@@ -212,7 +212,7 @@ describe('designer: autosave and server refusals', () => {
     const ui = await open();
     fireEvent.click(ui.container.querySelector('[data-block="t"] [data-toggle]')!);
     fireEvent.change(ui.getByLabelText(heD.fields.text), { target: { value: 'x' } });
-    await ui.findByText(heD.issues.reserved_token, { selector: '.field__error' }, { timeout: 3000 });
+    await ui.findByText(heD.issues.reserved_token, { selector: '.field__error' });
     assert.ok(ui.container.querySelector('[data-block="t"]')!.classList.contains('has-error'));
     assert.equal(button(ui, he.composer.send).hasAttribute('disabled'), true);
   });
@@ -226,7 +226,7 @@ describe('designer: autosave and server refusals', () => {
     assert.equal(order(ui).length, 2);
     fireEvent.click(ui.getByRole('radio', { name: heD.mode.text }));
     fireEvent.click(button(ui, heD.mode.toTextConfirm));
-    await waitFor(() => assert.equal((ui.getByLabelText(he.composer.body) as HTMLTextAreaElement).value, 'המילים מהשרת'), { timeout: 3000 });
+    await waitFor(() => assert.equal((ui.getByLabelText(he.composer.body) as HTMLTextAreaElement).value, 'המילים מהשרת'));
     assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).find((c) => 'design' in c.body!)!.body!['design'], null);
   });
 
@@ -238,9 +238,9 @@ describe('designer: autosave and server refusals', () => {
     const ui = mount(`/broadcasts/new?draft=${B}`);
     await waitFor(() => assert.equal((ui.getByLabelText(he.composer.body) as HTMLTextAreaElement).value, 'גוף'));
     fireEvent.click(button(ui, heD.mode.convert));
-    await waitFor(() => assert.equal(order(ui).length, 2), { timeout: 3000 });
+    await waitFor(() => assert.equal(order(ui).length, 2));
     assert.equal(calls(log, 'POST', '/api/design/from-text')[0]!.body!['subject'], '[פרסומת] מבצע');
-    await waitFor(() => assert.ok(lastPatch(log).design), { timeout: 3000 });
+    await waitFor(() => assert.ok(lastPatch(log).design));
     assert.equal(lastPatch(log).bodyText, undefined);
   });
 });
@@ -254,7 +254,7 @@ describe('designer: an automation message', () => {
     assert.equal(ui.queryByRole('checkbox', { name: heD.subjectB.toggle }), null);
     assert.equal(ui.queryByText(he.composer.recipients), null);
     fireEvent.change(ui.getByLabelText(he.composer.subject), { target: { value: 'חדש' } });
-    await waitFor(() => assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).length, 1), { timeout: 3000 });
+    await waitFor(() => assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).length, 1));
     const body = calls(log, 'PATCH', `/api/broadcasts/${B}`)[0]!.body!;
     assert.equal('audienceKind' in body || 'subjectB' in body, false);
   });
@@ -264,13 +264,13 @@ describe('designer: an automation message', () => {
     const ui = await open(`/broadcasts/new?draft=${B}&automation=${A}`);
     fireEvent.change(ui.getByLabelText(he.composer.subject), { target: { value: 'ברגע האחרון' } });
     fireEvent.click(ui.getAllByRole('link', { name: heD.step.back })[0]!);
-    await waitFor(() => assert.equal(lastPatch(log)['subject'], 'ברגע האחרון'), { timeout: 600 });
+    await waitFor(() => assert.equal(lastPatch(log)['subject'], 'ברגע האחרון'));
     cleanup();
     const again = base({ [`/api/broadcasts/${B}/review`]: () => ({ json: review({ automationId: A }) }) });
     const ui2 = await open(`/broadcasts/new?draft=${B}&automation=${A}`);
     fireEvent.change(ui2.getByLabelText(he.composer.subject), { target: { value: 'ועוד אחד' } });
     ui2.unmount();
-    await waitFor(() => assert.equal(lastPatch(again)['subject'], 'ועוד אחד'), { timeout: 600 });
+    await waitFor(() => assert.equal(lastPatch(again)['subject'], 'ועוד אחד'));
   });
 
   it('emptying the message is saved as empty before going back: the old words are not left behind to be sent', async () => {
@@ -299,9 +299,9 @@ describe('designer: the second subject', () => {
     const ui = await open();
     fireEvent.click(ui.getByRole('checkbox', { name: heD.subjectB.toggle }));
     fireEvent.change(ui.getByLabelText(heD.subjectB.label), { target: { value: 'נושא אחר' } });
-    await waitFor(() => assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).at(-1)?.body!['subjectB'], 'נושא אחר'), { timeout: 3000 });
+    await waitFor(() => assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).at(-1)?.body!['subjectB'], 'נושא אחר'));
     fireEvent.click(ui.getByRole('checkbox', { name: heD.subjectB.toggle }));
-    await waitFor(() => assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).at(-1)?.body!['subjectB'], null), { timeout: 3000 });
+    await waitFor(() => assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).at(-1)?.body!['subjectB'], null));
   });
 });
 

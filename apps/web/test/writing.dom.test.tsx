@@ -94,7 +94,7 @@ function server(over: Record<string, unknown> = {}) {
 }
 const bodyField = (ui: Ui) => ui.getByLabelText(he.composer.body) as HTMLTextAreaElement;
 const type = (ui: Ui, v: string) => fireEvent.change(bodyField(ui), { target: { value: v } });
-const saved = (ui: Ui, v: string, s: ReturnType<typeof server>) => waitFor(() => { assert.equal(s.row['bodyText'], v); ui.getByText(hw.save.saved); }, { timeout: 4000 });
+const saved = (ui: Ui, v: string, s: ReturnType<typeof server>) => waitFor(() => { assert.equal(s.row['bodyText'], v); ui.getByText(hw.save.saved); });
 const open = async (ui: Ui, v = 'טקסט ראשון') => { await waitFor(() => assert.equal(bodyField(ui).value, v)); };
 
 const columns = (a: string, b: string) => ({ ...(d.newBlock('columns') as { columns: unknown[] }), id: 'c1', columns: [{ title: '', text: a }, { title: '', text: b }] }) as never;
@@ -116,7 +116,7 @@ describe('unfinished parts', () => {
     const ui = mount();
     await waitFor(() => assert.match(ui.container.textContent!, /טור ראשון/));
     fireEvent.change(ui.getByLabelText(he.composer.subject), { target: { value: 'נושא חדש' } });
-    await waitFor(() => assert.equal(s.patches().length, 1), { timeout: 4000 });
+    await waitFor(() => assert.equal(s.patches().length, 1));
     const sent = s.patches()[0]!.body as { unfinished: { blocks: { at: number }[] }; design: { blocks: unknown[] }; baseVersion: number };
     assert.deepEqual([sent.unfinished.blocks.map((x) => x.at), sent.design.blocks.length, sent.baseVersion], [[0], 1, 1]);
     await ui.findByText(hw.save.savedUnfinished(1));
@@ -128,7 +128,7 @@ describe('unfinished parts', () => {
     const s = server();
     const ui = mount('/broadcasts/new');
     fireEvent.change(await ui.findByLabelText(he.composer.subject), { target: { value: 'רק נושא' } });
-    await waitFor(() => assert.equal(s.at.created, 1), { timeout: 4000 });
+    await waitFor(() => assert.equal(s.at.created, 1));
     const body = calls(s.log, 'POST', '/api/broadcasts')[0]!.body as { unfinished: { frame: { palette: string }; blocks: unknown[] } };
     assert.equal(body.unfinished.blocks.length, 0); assert.ok(body.unfinished.frame.palette);
     await waitFor(() => assert.match(ui.getByTestId('where').textContent!, new RegExp(ID2)));
@@ -140,7 +140,7 @@ describe('no connection', () => {
     const s = server(); const ui = mount(); await open(ui);
     s.at.mode = 'offline';
     type(ui, 'נכתב בלי רשת');
-    await waitFor(() => ui.getAllByText(hw.save.offline), { timeout: 4000 });
+    await waitFor(() => ui.getAllByText(hw.save.offline));
     assert.equal(kept().length, 1); assert.match(window.localStorage.getItem(kept()[0]!)!, /נכתב בלי רשת/);
     await noAxe(ui.container);
     s.at.mode = 'ok';
@@ -153,7 +153,7 @@ describe('no connection', () => {
     const s = server(); const ui = mount(); await open(ui);
     s.at.mode = 'lostAnswer';
     type(ui, 'הגיע אבל לא ידענו');
-    await waitFor(() => ui.getAllByText(hw.save.offline), { timeout: 4000 });
+    await waitFor(() => ui.getAllByText(hw.save.offline));
     type(ui, 'והמשכנו לכתוב');
     await saved(ui, 'והמשכנו לכתוב', s);
     assert.equal(ui.queryByText(hw.conflict.title) === null, true);
@@ -188,7 +188,7 @@ describe('two windows', () => {
     const s = server(); const ui = mount(); await open(ui);
     s.row['bodyText'] = 'מהלשונית השנייה'; s.row.contentVersion = 2;
     type(ui, 'מהלשונית הראשונה');
-    await ui.findByText(hw.conflict.title, undefined, { timeout: 4000 });
+    await ui.findByText(hw.conflict.title);
     type(ui, 'מהלשונית הראשונה, ועוד');
     await wait(1100);
     assert.equal(s.patches().length, 1, 'nothing more is sent until the owner chooses'); assert.equal(s.row['bodyText'], 'מהלשונית השנייה');
@@ -204,7 +204,7 @@ describe('two windows', () => {
     const s = server(); const ui = mount(); await open(ui);
     s.row['bodyText'] = 'מהלשונית השנייה'; s.row.contentVersion = 2;
     type(ui, 'שלי');
-    fireEvent.click(await ui.findByRole('button', { name: hw.conflict.loadNewer }, { timeout: 4000 }));
+    fireEvent.click(await ui.findByRole('button', { name: hw.conflict.loadNewer }));
     await open(ui, 'מהלשונית השנייה');
     type(ui, 'מהלשונית השנייה, ותוספת');
     await saved(ui, 'מהלשונית השנייה, ותוספת', s);
@@ -216,7 +216,7 @@ describe('the session ended', () => {
     const s = server(); const ui = mount(); await open(ui);
     s.at.mode = 'expired';
     type(ui, 'נכתב אחרי שהכניסה פגה');
-    const pass = await ui.findByLabelText(he.login.password, undefined, { timeout: 4000 });
+    const pass = await ui.findByLabelText(he.login.password);
     ui.getByText(hw.signIn.as(me.user.email));
     fireEvent.change(pass, { target: { value: 'wrong' } }); fireEvent.submit(pass.closest('form')!);
     await ui.findByText(he.login.invalid);
@@ -231,7 +231,7 @@ describe('leaving', () => {
   const stuck = async () => {
     const s = server(); const ui = mount(); await open(ui);
     s.at.mode = 'offline'; type(ui, 'עוד לא נשמר');
-    await waitFor(() => ui.getAllByText(hw.save.offline), { timeout: 4000 });
+    await waitFor(() => ui.getAllByText(hw.save.offline));
     return { s, ui };
   };
   it('a link inside the app asks first; staying stays, going goes and the words wait', async () => {

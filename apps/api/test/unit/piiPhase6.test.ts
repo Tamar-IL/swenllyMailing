@@ -5,6 +5,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { cpuTimer } from '../helpers/cpu.ts';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -183,8 +184,8 @@ describe('detectAcross: a contact detail split over messages (documented residua
     assert.deepEqual(detectAcross(['050-1234567'], 'שלום'), []);
   });
   it('linear: 3 earlier messages of 60,000 characters and a 60,000-character message are read for 40 characters each', () => {
-    const big = '1 '.repeat(30000); const t = process.hrtime.bigint();
+    const big = '1 '.repeat(30000); const cost = cpuTimer();
     detectAcross([big, big, big], big);
-    assert.ok(Number(process.hrtime.bigint() - t) / 1e6 < 100);
+    assert.ok(cost() < 100);
   });
 });

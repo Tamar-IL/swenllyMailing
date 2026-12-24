@@ -4,7 +4,8 @@
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { clusterIsUp, connectSuperuser, createTestDatabase } from '../helpers/db.ts';
+import { until } from '../helpers/until.ts';
+import { clusterIsUp, connectSuperuser, untilLockWait, createTestDatabase } from '../helpers/db.ts';
 import { seedStorageAccount, seedTenant } from '../helpers/seed.ts';
 import type { SeededTenant } from '../helpers/seed.ts';
 import { manualClock } from '../../src/lib/clock.ts';
@@ -78,7 +79,8 @@ describe('assistant: turn lifecycle fixes (gates 79 and 81)', () => {
     const run = runTurn(mkDeps(g.llm), ids(t, b));
     await g.waitArrived();
     await clock.advance(40_000);                     // longer than the 30 s grace, inside the 90 s deadline
-    await sleep(120);                                // the poller beats at least once in the call
+    // The poller beats in the call: its heartbeat reaches the new time.
+    await until(async () => (await su.query(`SELECT 1 FROM assistant_turns WHERE id = $1 AND heartbeat_at >= $2`, [b.turnId, clock.now()])).rowCount === 1, 'a heartbeat');
     assert.equal(await ctx.db.withTenant(t.id, (tx) => reapStaleTurns(tx, clock, svcCfg, t.id, b.conversationId)), 0, 'a live turn is not reaped');
     g.release();
     assert.equal(await run, 'completed');
@@ -179,7 +181,8 @@ describe('assistant: turn lifecycle fixes (gates 79 and 81)', () => {
     await ctx.db.withTenant(t.id, (tx) => tx.query(`UPDATE assistant_conversations SET status = 'archived' WHERE id = $1`, [b.conversationId]));
     b = await turnOf(t); await runTurn(mkDeps(fake), ids(t, b));
     fake.script.push({ kind: 'hang' });
-    b = await turnOf(t); const run = runTurn(mkDeps(fake), ids(t, b)); await sleep(60);
+    const asked = fake.requests.length;
+    b = await turnOf(t); const run = runTurn(mkDeps(fake), ids(t, b)); await until(() => fake.requests.length > asked, 'the model call');   // the call is on its way
     await ctx.db.withTenant(t.id, (tx) => requestCancel(tx, clock, t.id, b.turnId, t.userId));
     assert.equal(await run, 'cancelled');
     const r = await rows();
@@ -203,7 +206,7 @@ describe('assistant: turn lifecycle fixes (gates 79 and 81)', () => {
     await gotLock;
     g.release();                                        // the model answers; the loop's guard now needs the conversation lock
     let settled = false; void run.then(() => { settled = true; });
-    await sleep(250);
+    await untilLockWait(su);
     assert.equal(settled, false, 'the loop is waiting on the reaper\'s lock, not racing past it');
     assert.equal(await msgCount(b.conversationId), before, 'nothing was written while the reaper held the lock');
     commit(); await reaper;
@@ -223,11 +226,11 @@ describe('assistant: turn lifecycle fixes (gates 79 and 81)', () => {
     await gotLock;
     const quick = await Promise.race([
       ctx.db.withTenant(t.id, (tx) => reapStaleTurns(tx, clock, svcCfg, t.id, b.conversationId)).then((n) => ({ n })),
-      sleep(400).then(() => 'blocked' as const)]);
+      untilLockWait(su)]);
     assert.deepEqual(quick, { n: 0 }, 'nothing stale: answered at once, without waiting for the lock');
     await clock.advance(200_000);                                                       // now the turn is past deadline + grace
     let done = false; const slow = ctx.db.withTenant(t.id, (tx) => reapStaleTurns(tx, clock, svcCfg, t.id, b.conversationId)).then((n) => { done = true; return n; });
-    await sleep(250);
+    await untilLockWait(su);
     assert.equal(done, false, 'a stale turn needs the conversation lock, so it waits for the loop\'s transaction');
     commit(); await loopTx;
     assert.equal(await slow, 1);
@@ -247,7 +250,7 @@ describe('assistant: turn lifecycle fixes (gates 79 and 81)', () => {
     } })) as any) } as unknown as Db;
     const g = gatedLlm(); g.state.next = text('סיימתי');
     const run = runTurn({ ...mkDeps(g.llm), db: slowDb }, ids(t, b)); await g.waitArrived();
-    await sleep(700);                                   // with a 20 ms interval and a 120 ms tick that is 30 attempts
+    await until(() => ticks >= 5, 'five ticks');             // a 20 ms interval against a 120 ms tick: six attempts for each
     g.release();
     assert.equal(await run, 'completed');
     assert.ok(ticks >= 3, `the poller ran (${ticks})`);

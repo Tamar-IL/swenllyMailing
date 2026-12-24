@@ -21,6 +21,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { cpuTimer } from '../../api/test/helpers/cpu.ts';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { IsolatedAddresses, splitAddresses, Machine, Prominent, RLM, rlmPrefixLines, UserText, Verbatim } from '../src/lib/bidi.tsx';
 import { feedSentence } from '../src/components/narration.tsx';
@@ -263,9 +264,9 @@ const escapeHtml = (value: string): string =>
 describe('IsolatedAddresses is linear (review 89 m7)', () => {
   it('a 64,000-character unbroken token is split in well under a second, and addresses are still isolated', () => {
     const long = 'a'.repeat(64_000);
-    const t0 = Date.now();
+    const cost = cpuTimer();       // CPU time: a busy machine is not a slow function
     const html = renderToStaticMarkup(<IsolatedAddresses text={long} />);
-    const dt = Date.now() - t0;
+    const dt = cost();
     assert.ok(dt < 100, `took ${dt} ms`);
     assert.equal(html.length, long.length);
     const mixed = renderToStaticMarkup(<IsolatedAddresses text={`${'x'.repeat(64_000)} כתבו ל-moshe@example.com, תודה. ${'@'.repeat(2000)}`} />);

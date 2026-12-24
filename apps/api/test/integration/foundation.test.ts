@@ -12,6 +12,7 @@
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { until } from '../helpers/until.ts';
 import { clusterIsUp } from '../helpers/db.ts';
 import { createTenant, createTestApp, type TestApp } from '../helpers/app.ts';
 import { deliverInbound } from '../helpers/inbound.ts';
@@ -106,10 +107,7 @@ describe('Phase 0: ROLE boot (§7.4)', () => {
       assert.equal(t.app.http.server.listening, false, 'a worker must not open a port');
       // The loop is running: a standalone enqueue is picked up without an explicit tick.
       await t.app.queue.enqueueStandalone({ kind: 'purge_webhook_nonces' });
-      const deadline = Date.now() + 4000;
-      while (await t.app.queue.readyCount() > 0 && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 25));
-      }
+      await until(async () => await t.app.queue.readyCount() === 0, 'the worker loop drains');
       assert.equal(await t.app.queue.readyCount(), 0, 'the worker loop drained it');
     } finally { await t.drop(); }
   });

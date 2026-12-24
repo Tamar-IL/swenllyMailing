@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { cpuTimer } from '../helpers/cpu.ts';
 import { decodeBytes, NulInTextError } from '../../src/domain/import/decode.ts';
 import { parseCsvText, parseCsvIsolated, sniffDelimiter, ImportParseError } from '../../src/domain/import/parseCsv.ts';
 import { normaliseEmail } from '../../src/domain/import/normalise.ts';
@@ -57,17 +58,17 @@ describe('parseCsv', () => {
   });
   it('EARLY CAP: 2.5M rows is refused fast and never fully materialised (AppSec H-2)', async () => {
     const big = `email\n${'a\n'.repeat(2_500_000)}`;
-    const t0 = Date.now();
+    const cost = cpuTimer();
     await assert.rejects(parseCsvText(big, { maxRows: 50_000, maxColumns: 20, maxCellChars: 320 }), { code: 'too_many_rows' });
     // Was `< 4000`: a whole-file chunk parsed every row first (2.6 s here, linear in the file) and the
-    // bound only looked flaky. Fed in slices the refusal takes ~75 ms whatever the size; 1500 ms leaves
-    // room for a loaded machine and still fails the old behaviour at 2.5M rows.
-    assert.ok(Date.now() - t0 < 1500, `took ${Date.now() - t0} ms`);
+    // bound only looked flaky. Fed in slices the refusal takes ~75 ms whatever the size; 1500 ms of
+    // CPU still fails the old behaviour at 2.5M rows, and a busy machine does not count.
+    const ms = cost(); assert.ok(ms < 1500, `cost ${ms} ms`);
   });
   it('EARLY CAP does not scale with the file: 10x the rows is not ~10x the time', async () => {
     const lim = { maxRows: 50_000, maxColumns: 20, maxCellChars: 320 };
-    const time = async (n: number) => { const t = `email\n${'a\n'.repeat(n)}`; const t0 = process.cpuUsage();
-      await assert.rejects(parseCsvText(t, lim), { code: 'too_many_rows' }); const u = process.cpuUsage(t0); return (u.user + u.system) / 1000; };
+    const time = async (n: number) => { const t = `email\n${'a\n'.repeat(n)}`; const cost = cpuTimer();
+      await assert.rejects(parseCsvText(t, lim), { code: 'too_many_rows' }); return cost(); };
     await time(60_000);                                    // warm-up
     const small = await time(500_000), large = await time(5_000_000);
     assert.ok(large < small * 4 + 200, `500k rows ${Math.round(small)} ms, 5M rows ${Math.round(large)} ms`);
@@ -92,9 +93,9 @@ describe('parseCsv', () => {
     // full suite's load that copy alone passed 1 s (3.4 s seen), so the bound measured the copy, not
     // the termination. Known limit: that copy is linear in the upload and bounded only by the upload cap.
     const hostile = `email\n${'x,'.repeat(2_000_000)}\n`.replace(/,/g, '\n');
-    const t0 = Date.now();
+    const cost = cpuTimer();
     await assert.rejects(parseCsvIsolated(hostile, { maxRows: 1e9, maxColumns: 20, maxCellChars: 320 }, 30), { code: 'parse_timeout' });
-    assert.ok(Date.now() - t0 < 1000, `took ${Date.now() - t0} ms`);
+    const ms = cost(); assert.ok(ms < 1000, `cost ${ms} ms`);   // the worker's own time is in it
   });
 });
 

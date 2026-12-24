@@ -348,19 +348,19 @@ describe('composer: audience and the review-bound send', () => {
     await writeAsText(ui);
     fireEvent.change(ui.getByLabelText(he.composer.body), { target: { value: 'תוכן' } });
     fireEvent.change(ui.getByLabelText(he.composer.subject), { target: { value: 'נושא' } });
-    await waitFor(() => assert.equal(calls(log, 'POST', '/api/broadcasts').length, 1), { timeout: 3000 });
-    await waitFor(() => assert.equal(calls(log, 'POST', `/api/broadcasts/${B}/lint`).length >= 1, true), { timeout: 3000 });
+    await waitFor(() => assert.equal(calls(log, 'POST', '/api/broadcasts').length, 1));
+    await waitFor(() => assert.equal(calls(log, 'POST', `/api/broadcasts/${B}/lint`).length >= 1, true));
     const send = ui.getByRole('button', { name: he.composer.send });
     assert.equal(send.hasAttribute('disabled'), true);
     assert.ok(ui.getAllByText(he.audience.help).length >= 1);
     assert.equal(calls(log, 'POST', '/api/broadcasts')[0]!.body!['audienceKind'], undefined, 'no choice, none sent');
 
     fireEvent.change(ui.getByLabelText(he.audience.selectLabel), { target: { value: G1 } });
-    await waitFor(() => assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).length >= 1, true), { timeout: 3000 });
+    await waitFor(() => assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).length >= 1, true));
     const patch = calls(log, 'PATCH', `/api/broadcasts/${B}`).at(-1)!;
     assert.equal(patch.body!['audienceKind'], 'group');
     assert.equal(patch.body!['audienceGroupId'], G1);
-    await waitFor(() => assert.equal(ui.getByRole('button', { name: he.composer.send }).hasAttribute('disabled'), false), { timeout: 3000 });
+    await waitFor(() => assert.equal(ui.getByRole('button', { name: he.composer.send }).hasAttribute('disabled'), false));
   });
 
   it('started from a group page: that group is preselected', async () => {
@@ -533,17 +533,20 @@ describe('composer: save is single-flight, the lock is visible, a deleted group 
   );
 
   it('CR-4: two quick edits while the first POST is still in flight create ONE draft, then PATCH', async () => {
+    let go!: () => void; const answer = new Promise<void>((r) => { go = r; });
     const log = base({
-      'POST /api/broadcasts': async () => { await wait(1200); return { json: { id: B, subject: 'x', bodyText: 'y', status: 'draft' } }; },
+      'POST /api/broadcasts': async () => { await answer; return { json: { id: B, subject: 'x', bodyText: 'y', status: 'draft' } }; },
       [`PATCH /api/broadcasts/${B}`]: () => ({ json: { id: B, subject: 'x', bodyText: 'y', status: 'draft' } }),
     });
     const ui = mount();
     await writeAsText(ui);
     fireEvent.change(await ui.findByLabelText(he.composer.subject), { target: { value: 'נושא' } });
     fireEvent.change(ui.getByLabelText(he.composer.body), { target: { value: 'תוכן' } });
-    await wait(1100); // the first save has started and is waiting on the server
+    await waitFor(() => assert.equal(calls(log, 'POST', '/api/broadcasts').length, 1));   // started, and waiting on the server
     fireEvent.change(ui.getByLabelText(he.composer.body), { target: { value: 'תוכן ארוך יותר' } });
-    await waitFor(() => assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).length, 1), { timeout: 6000 });
+    await wait(1100);                                  // past the pause of typing: a second save would have gone by now
+    go();
+    await waitFor(() => assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).length, 1));
     assert.equal(calls(log, 'POST', '/api/broadcasts').length, 1, 'never a second draft');
     assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`)[0]!.body!['bodyText'], 'תוכן ארוך יותר');
   });
@@ -558,9 +561,10 @@ describe('composer: save is single-flight, the lock is visible, a deleted group 
     await writeAsText(ui);
     fireEvent.change(ui.getByLabelText(he.composer.body), { target: { value: 'תוכן' } });
     fireEvent.change(ui.getByLabelText(he.composer.subject), { target: { value: 'נושא' } });
-    await waitFor(() => assert.equal(calls(log, 'POST', '/api/broadcasts').length, 1), { timeout: 3000 });
+    await waitFor(() => assert.equal(calls(log, 'POST', '/api/broadcasts').length, 1));
     fireEvent.change(ui.getByLabelText(he.audience.selectLabel), { target: { value: G1 } });
-    await wait(2200);
+    await waitFor(() => assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).length, 1));
+    await wait(1200);
     assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).length, 1);
   });
 
@@ -603,9 +607,9 @@ describe('composer: save is single-flight, the lock is visible, a deleted group 
     await writeAsText(ui);
     fireEvent.change(await ui.findByLabelText(he.composer.subject), { target: { value: 'נושא' } });
     fireEvent.change(ui.getByLabelText(he.composer.body), { target: { value: 'תוכן' } });
-    await waitFor(() => assert.equal(calls(log, 'POST', '/api/broadcasts').length, 1), { timeout: 3000 });
+    await waitFor(() => assert.equal(calls(log, 'POST', '/api/broadcasts').length, 1));
     fireEvent.change(ui.getByLabelText(he.composer.body), { target: { value: 'תוכן שונה' } });
-    await ui.findByText(he.composerFt2.locked, {}, { timeout: 4000 });
+    await ui.findByText(he.composerFt2.locked);
     assert.equal(ui.queryByText(he.composer.draftSaveFailed) === null, true);
     assert.equal(calls(log, 'PATCH', `/api/broadcasts/${B}`).length, 1);
   });

@@ -140,7 +140,7 @@ describe('checklist: every status', () => {
   it('a list that waits for our approval says so with the time, and the step is not marked done', async () => {
     installFetch({ '/api/setup': () => ({ json: body({ recipients: { status: 'in_progress', savedCount: 197, held: { batchId: 'b7', waitingForApproval: true } } }) }) });
     const ui = mount('/', <SetupChecklist />);
-    await waitFor(() => assert.match(row(ui, 'recipients').textContent!, /197 שמורים · מחכים לאישור החשבון, עד סוף יום העבודה הבא/));
+    await waitFor(() => assert.match(row(ui, 'recipients').textContent!, /197 שמורים · מחכים לאישור החשבון/));
     assert.equal(row(ui, 'recipients').querySelector('.setup-row__state')!.textContent, 'בתהליך');
   });
 

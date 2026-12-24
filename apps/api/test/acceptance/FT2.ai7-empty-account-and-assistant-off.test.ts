@@ -111,7 +111,7 @@ describe('AI-7: an empty account gets its test email in under 10 minutes; the pr
         const ready = await api<BatchView>(t, s, 'POST', `/api/imports/${batch.id}/ready`, readyBody(mapped));
         assert.equal(ready.status, 200, JSON.stringify(ready.body));
         const list = await api<{ setup: { steps: { step: string; status: string }[] } }>(t, s, 'GET', '/api/setup');
-        assert.equal(list.body.setup.steps.find((x) => x.step === 'recipients')!.status, 'done');
+        assert.equal(list.body.setup.steps.find((x) => x.step === 'recipients')!.status, 'in_progress', 'saved, and nobody was asked yet');
         assert.equal(fake.requests.length, calls, 'the model was never called while the switch was on');
       } finally { await su.query(sw.off, sw.name.includes('platform') ? [] : [shop.id]); }
       const back = await say('שלום שוב', { kind: 'text', text: 'כאן.' });

@@ -9,6 +9,7 @@
  */
 import type { DashboardRoute } from '../kernel.ts';
 import { HttpError, badRequest, notFound } from '../kernel.ts';
+import { findBroadcast } from '../../domain/broadcast/compose.ts';
 import {
   confirmTestSend, currentLimit, getTestSend, listTestAddresses, requestTestSend, type RequestOutcome, type TestSendView, type TestSourceKind,
 } from '../../domain/testsend/service.ts';
@@ -65,9 +66,13 @@ export const TEST_SEND_ROUTES: readonly DashboardRoute[] = [
     // nothing to choose, so the body must be empty. The same limits, counted together with the owner's.
     method: 'POST', url: '/api/broadcasts/:id/test-to-me', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'broadcast',
     review: { none: 'a test reaches only the address of the person who asked; nothing is committed to recipients' },
+    ownIdProbe: { body: { to: 'x' }, expectStatus: 400 },
     handler: async (ctx) => {
       const sourceId = idParam(ctx, 'draft');
-      if (Object.keys(ctx.body ?? {}).length > 0) throw badRequest('this test takes no address and no other field');
+      if (Object.keys(ctx.body ?? {}).length > 0) {
+        if (!(await ctx.tenant((tx) => findBroadcast(tx, ctx.principal.tenantId, sourceId)))) throw notFound('draft');
+        throw badRequest('this test takes no address and no other field');
+      }
       return { testSend: sent(await ctx.tenant((tx) => requestTestSend(tx, ctx.deps.queue, {
         tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, sourceKind: 'draft', sourceId, verifiedAddressId: null, at: ctx.now })), 'draft') };
     },

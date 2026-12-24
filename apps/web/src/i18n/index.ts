@@ -25,6 +25,7 @@ import * as heHelp from './heHelp.ts';
 import * as heIntegrations from './heIntegrations.ts';
 import * as hePeople from './hePeople.ts';
 import * as hePictures from './hePictures.ts';
+import * as hePreferences from './hePreferences.ts';
 import * as heReports from './heReports.ts';
 import * as heSending from './heSending.ts';
 import * as heSetup from './heSetup.ts';
@@ -34,14 +35,14 @@ import { applyLang, type Lang } from './lang.ts';
 export const hebrew = {
   main: heMain, account: heAccount, assistantWords: heAssistant, campaigns: heCampaigns, designer: heDesigner,
   flows: heFlows, growth: heGrowth, help: heHelp, people: hePeople, pictures: hePictures, setupWords: heSetup,
-  apiDocs: heApiDocs, forms: heForms, integrations: heIntegrations, reports: heReports, sending: heSending, writing: heWriting,
+  apiDocs: heApiDocs, forms: heForms, integrations: heIntegrations, reports: heReports, sending: heSending, writing: heWriting, preferences: hePreferences,
 };
 export type Dictionaries = typeof hebrew;
 
-export let { main, account, assistantWords, campaigns, designer, flows, growth, help, people, pictures, setupWords, apiDocs, forms, integrations, reports, sending, writing } = hebrew;
+export let { main, account, assistantWords, campaigns, designer, flows, growth, help, people, pictures, setupWords, apiDocs, forms, integrations, reports, sending, writing, preferences } = hebrew;
 
 export async function loadWords(lang: Lang): Promise<void> {
   applyLang(lang);
   const chosen = lang === 'en' ? { ...hebrew, ...(await import('./english.ts')).english as unknown as Dictionaries } : hebrew;
-  ({ main, account, assistantWords, campaigns, designer, flows, growth, help, people, pictures, setupWords, apiDocs, forms, integrations, reports, sending, writing } = chosen);
+  ({ main, account, assistantWords, campaigns, designer, flows, growth, help, people, pictures, setupWords, apiDocs, forms, integrations, reports, sending, writing, preferences } = chosen);
 }

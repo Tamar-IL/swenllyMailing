@@ -26,6 +26,7 @@ import { parseTenantSettings } from '../tenant/settings.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 import type { OutboundMessage } from '../../ports/types.ts';
 import { audit } from '../audit/log.ts';
+import type { PreferenceMail } from '../../i18n/preferences.he.ts';
 import { raiseOperatorAlert } from '../alerts/alerts.ts';
 import { isImportedUnconfirmed } from '../import/batches.ts';
 
@@ -52,6 +53,8 @@ export type SendMailPayload = {
     /** owner_digest only: the owner's saved screen language. */
     lang?: 'he' | 'en';
     consentText?: string;
+    /** The preference mails: the facts of the list; the words are in `i18n/preferences.he.ts`. */
+    preferences?: PreferenceMail;
   };
   /**
    * The attachment lane (AC-F4). A BLOB KEY, never the bytes: the same rule that keeps rendered
@@ -159,6 +162,7 @@ export function buildOutbound(
     ...(payload.params.digest !== undefined ? { digest: payload.params.digest } : {}),
     ...(payload.params.lang !== undefined ? { lang: payload.params.lang } : {}),
     ...(payload.params.consentText !== undefined ? { consentText: payload.params.consentText } : {}),
+    ...(payload.params.preferences !== undefined ? { preferences: payload.params.preferences } : {}),
   };
   const rendered = renderTemplate(payload.templateId, params);
   const identity = systemSender(tenant, platformDomain, payload.replyTo);

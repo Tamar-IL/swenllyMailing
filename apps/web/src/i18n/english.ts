@@ -11,6 +11,7 @@ import * as growth from './enGrowth.ts';
 import * as help from './enHelp.ts';
 import * as people from './enPeople.ts';
 import * as pictures from './enPictures.ts';
+import * as preferences from './enPreferences.ts';
 import * as setupWords from './enSetup.ts';
 import * as apiDocs from './enApiDocs.ts';
 import * as forms from './enForms.ts';
@@ -21,5 +22,5 @@ import * as writing from './enWriting.ts';
 
 export const english: { [K in keyof Dictionaries]: Words<Dictionaries[K]> } = {
   main, account, assistantWords, campaigns, designer, flows, growth, help, people, pictures, setupWords,
-  apiDocs, forms, integrations, reports, sending, writing,
+  apiDocs, forms, integrations, reports, sending, writing, preferences,
 };

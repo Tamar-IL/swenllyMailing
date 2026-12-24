@@ -10,6 +10,7 @@ import { EmptyState, ErrorState, Loading } from '../components/primitives.tsx';
 import { ScreenHeader } from '../components/status.tsx';
 import { IconChevron } from '../components/icons.tsx';
 import { BrandSection } from '../components/pictures/BrandSection.tsx';
+import { PreferencesSection } from '../components/preferences/PreferencesSection.tsx';
 import { LanguageSwitch } from '../components/LanguageSwitch.tsx';
 import { account as ac } from '../i18n/index.ts';
 import { main as he } from '../i18n/index.ts';
@@ -25,7 +26,7 @@ import { SignupSection } from './settings/Signup.tsx';
 import { TeamSection } from './settings/Team.tsx';
 import type { SectionProps } from './settings/useSettingsForm.tsx';
 
-export const SETTINGS_SECTIONS = ['business', 'sending', 'brand', 'signup', 'removal', 'notifications', 'team', 'plan', 'connections'] as const;
+export const SETTINGS_SECTIONS = ['business', 'sending', 'brand', 'signup', 'removal', 'preferences', 'notifications', 'team', 'plan', 'connections'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 /** The parts that edit the settings themselves; the others load what they need. */
@@ -70,6 +71,7 @@ export function SettingsScreen({ section = null }: { section?: SettingsSection |
         <ScreenHeader title={ac.nav[shown]} />
         {FORMS[shown] ? <FormSection key={shown} section={shown} />
           : shown === 'brand' ? <BrandSection businessName={me.tenant.displayName} />
+            : shown === 'preferences' ? <PreferencesSection />
             : shown === 'team' ? <TeamSection /> : shown === 'plan' ? <PlanSection /> : <ConnectionsSection />}
       </div>
     </div>

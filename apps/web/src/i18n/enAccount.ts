@@ -52,7 +52,7 @@ export const nav = {
   title: 'Settings',
   label: 'Settings sections',
   back: 'All settings',
-  business: 'Business details', sending: 'Sending', brand: 'Brand', signup: 'Sign-up', removal: 'Unsubscribe',
+  business: 'Business details', sending: 'Sending', brand: 'Brand', signup: 'Sign-up', removal: 'Unsubscribe', preferences: 'Subscriber choices',
   notifications: 'Email notifications', team: 'Team', plan: 'Plan & usage', connections: 'Connections & assistant',
   about: {
     business: 'Name, address, phone, time zone, and the details at the bottom of every campaign',
@@ -60,6 +60,7 @@ export const nav = {
     brand: 'Colours, font and logo for new campaigns',
     signup: 'How people join, your addresses and the welcome email',
     removal: 'How people leave the list, and the question why',
+    preferences: 'Which messages each person gets, by their own choice',
     notifications: 'Which emails you get from us',
     team: 'Who else can sign in to the business, and what they may do',
     plan: 'How much you’ve sent, how much is left, and what happens when it runs out',

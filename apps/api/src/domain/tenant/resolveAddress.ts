@@ -6,6 +6,8 @@
  *   cust-<tenantSlug>+confirm-<token>@     double-opt-in confirmation
  *   cust-<tenantSlug>+file-<token>@        file request
  *   cust-<tenantSlug>+unsub-<token>@       unsubscribe
+ *   cust-<tenantSlug>+prefs@               "let me choose what I get"
+ *   cust-<tenantSlug>+prefs-<token>@       the answer to the numbered list that was mailed
  *
  * Parsed case-insensitively, with `+` AND `-` both accepted as the separator (decision A13: a
  * client that mangles plus-addressing must still route). Anything else -> drop, audit, no reply
@@ -73,7 +75,8 @@ export type IntentSlot =
   | { kind: 'subscribe' }
   | { kind: 'confirm'; token: string }
   | { kind: 'file'; token: string }
-  | { kind: 'unsub'; token: string };
+  | { kind: 'unsub'; token: string }
+  | { kind: 'prefs'; token: string | null };
 
 export type AddressCandidate = {
   slug: string;
@@ -86,11 +89,12 @@ const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/;
 const PREFIX = 'cust-';
 
 /** Intents that carry a token, and the token's own grammar (26 chars of base32, §11). */
-const TOKEN_INTENTS = { confirm: 'confirm', file: 'file', unsub: 'unsub' } as const;
+const TOKEN_INTENTS = { confirm: 'confirm', file: 'file', unsub: 'unsub', prefs: 'prefs' } as const;
 
 function slotFor(rest: string): IntentSlot | null {
   const lower = rest.toLowerCase();
   if (lower === 'subscribe') return { kind: 'subscribe' };
+  if (lower === 'prefs') return { kind: 'prefs', token: null };
   for (const key of Object.values(TOKEN_INTENTS)) {
     if (!lower.startsWith(`${key}-`)) continue;
     const token = lower.slice(key.length + 1);

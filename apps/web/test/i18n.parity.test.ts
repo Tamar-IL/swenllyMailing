@@ -11,7 +11,7 @@ import { english } from '../src/i18n/english.ts';
 /** Where English quotes Hebrew on purpose: mail text, consent words, and the words a reader replies with. */
 const HEBREW_AS_IS = /^(main\.(imports\.(declare|invite)|importsPaste\.declare|files\.(fileLabel|audienceFiltered|audienceEmailOnly|replyInstruction))|account\.removal\.(words|sampleText)|designer\.rich\.fallbackDefault|growth\.kit\.(adText|signatureText|noticeText|buttonLabel|mailSubject)|forms\.(editor\.groups\.choiceDefault|share\.(whatsappText|printText))|writing\.preview\.sampleName|flows\.RECIPES\.\d+\.steps|assistantWords\.)/;
 /** A Hebrew word quoted inside an English sentence: a reply word or the advertising label. */
-const QUOTED = /[“"]?\[?(כן|לא ביקשתי|פרסומת|הסר)\]?[”"]?/g;
+const QUOTED = /[“"]?\[?(כן|לא ביקשתי|פרסומת|הסר|להסיר|ביטול|העדפות)\]?[”"]?/g;
 
 type Problem = string;
 const slots = (s: string): string => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!).sort().join(',');

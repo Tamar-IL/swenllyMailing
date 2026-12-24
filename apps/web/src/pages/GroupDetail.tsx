@@ -8,6 +8,7 @@
  *  - remove a member: leaves the group only, never unsubscribes (doc 21 §8.4).
  * Membership changes go through the preview -> commit dialog in `components/groups.tsx`.
  */
+import { preferences as hp } from '../i18n/index.ts';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Machine } from '../lib/bidi.tsx';
@@ -124,7 +125,7 @@ export function GroupDetailScreen() {
       <Link to={`/subscribers/${r.subscriberId}`} className="cell-link"><Machine value={r.email} truncate /></Link>
     ) },
     { key: 'status', header: he.groups.memberColumns.status, stackedAs: 'beneath', cell: (r) => <StatusChip status={r.status as SubscriberStatus} /> },
-    { key: 'source', header: he.groups.memberColumns.source, cell: (r) => (r.source === 'rule' ? hg.rules.badge : he.groups.memberSource[r.source] ?? r.source) },
+    { key: 'source', header: he.groups.memberColumns.source, cell: (r) => (r.source === 'rule' ? hg.rules.badge : r.source === 'preference' ? hp.held.memberSource : he.groups.memberSource[r.source] ?? r.source) },
     { key: 'added', header: he.groups.memberColumns.added, cell: (r) => <span className="num">{formatDate(r.addedAt)}</span> },
   ];
 

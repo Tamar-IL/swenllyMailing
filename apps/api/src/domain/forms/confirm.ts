@@ -7,6 +7,7 @@
  * The "כן" is about JOINING. What else was typed never reached the person's eyes (the mail does not show it, or a stranger
  * could put words in it), so it only fills what is still empty, and is marked as typed into a form.
  */
+import { chooseAgain } from '../preferences/service.ts';
 import type { Tx } from '../../db/pool.ts';
 import type { Queue } from '../../jobs/queue.ts';
 import type { Verdict } from '../../ports/types.ts';
@@ -101,6 +102,9 @@ export async function handleFormConfirm(tx: Tx, queue: Queue, input: FormConfirm
   if (waiting.length > 0) await queue.enqueue(tx, { kind: 'join_form_groups', tenantId: tenant.id, payload: { submissionId: row.id }, delayMs: WAIT_MS });
   // Hashes only, in a job: the counters belong to the platform, not to this account.
   if (joining && !row.is_test) await queue.enqueue(tx, { kind: 'credit_form_yes', tenantId: tenant.id, payload: yesFrom(row.email, row.ip), idempotencyKey: `form-yes:${row.id}` });
+  const ticked = row.field_values?.groups ?? [];
+  if (ticked.length > 0 && row.form_status !== 'deleted') await chooseAgain(tx, { tenant, subscriberId: person!.id, groupIds: ticked,
+    fromAddress: input.fromAddress.trim(), dmarc: input.dmarc, inboundMessageId: input.inboundMessageId, words: input.rawText, at });
   if (joining) await sendWelcome(tx, queue, tenant, person!, at);
   else await audit(tx, { ...from, action: 'signup_form.details_confirmed', decision: 'accepted', subscriberId: person!.id });
   return { kind: joining ? 'activated' : 'details_saved' };

@@ -40,5 +40,6 @@ export const REVIEW_NONE_ALLOWLIST: readonly ReviewNoneEntry[] = [
   { method: 'PATCH', url: '/api/pictures/:id', justification: 'renames the owner\'s own picture; messages keep the words they were written with' },
   { method: 'DELETE', url: '/api/pictures/:id', justification: 'takes a picture out of the library; every message that has it keeps it' },
   { method: 'PATCH', url: '/api/files/:id', justification: 'renames a file or moves it in or out of the list; links and request addresses are untouched' },
+  { method: 'POST', url: '/api/imports/:id/retry', justification: 'runs again a step whose job stopped; the commit it repeats was already reviewed' },
   { method: 'DELETE', url: '/api/imports/:id', justification: 'cancels a staging batch; no subscriber is added' },
 ];

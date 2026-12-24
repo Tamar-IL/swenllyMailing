@@ -35,6 +35,7 @@ export const OWNER_ONLY_ALLOWLIST: readonly OwnerOnlyExemption[] = [
   { method: 'POST', url: '/api/imports/:id/mapping', justification: PRE_FT2 },
   { method: 'POST', url: '/api/imports/:id/ready', justification: PRE_FT2 },
   { method: 'POST', url: '/api/imports/:id/commit', justification: PRE_FT2 },
+  { method: 'POST', url: '/api/imports/:id/retry', justification: 'as the other import steps: runs again what was already asked' },
   { method: 'DELETE', url: '/api/imports/:id', justification: PRE_FT2 },
   { method: 'POST', url: '/api/subscribers/manual/preview', justification: PRE_FT2 },
   { method: 'POST', url: '/api/subscribers/manual', justification: PRE_FT2 },

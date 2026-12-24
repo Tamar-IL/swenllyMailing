@@ -15,8 +15,9 @@ import { RuleBuilder, emptyRule, ruleMessage, toRule, type RuleDraft } from './r
 import { useStable } from './automation.tsx';
 import * as hg from '../i18n/heGrowth.ts';
 import { InfoStrip } from './status.tsx';
-import { Machine } from '../lib/bidi.tsx';
+import { Machine, UserText } from '../lib/bidi.tsx';
 import * as he from '../i18n/he.ts';
+import * as hp from '../i18n/hePeople.ts';
 import {
   api, ApiError, type MembershipEffect, type MembershipPreview, type SubscriberPage,
 } from '../lib/api.ts';
@@ -210,6 +211,8 @@ export function MembershipDialog({
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<Map<string, string>>(new Map());
   const [rows, setRows] = useState<SubscriberPage | null>(null);
+  /** The words the rows on screen answer: "more" continues those, not what is being typed. */
+  const [shownFor, setShownFor] = useState('');
   const [loadError, setLoadError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -218,12 +221,21 @@ export function MembershipDialog({
   const reset = () => { setPhase({ kind: 'pick' }); setQuery(''); setPicked(new Map()); setError(null); setRows(null); };
   const close = () => { reset(); onClose(); };
 
-  const search = async (q: string) => {
+  /** `after` = the next page of the list already shown; an answer for words the owner has since replaced is dropped. */
+  const asked = useRef(0);
+  const search = async (q: string, after: SubscriberPage | null = null) => {
+    const mine = ++asked.current;
     setLoadError(false);
+    const p = new URLSearchParams();
+    if (q.trim()) p.set('q', q.trim());
+    if (after?.nextCursor) p.set('cursor', after.nextCursor);
+    const qs = p.toString();
     try {
-      const qs = q.trim() ? `?q=${encodeURIComponent(q.trim())}` : '';
-      setRows(await api<SubscriberPage>(`/api/subscribers${qs}`));
-    } catch { setLoadError(true); }
+      const page = await api<SubscriberPage>(`/api/subscribers${qs ? `?${qs}` : ''}`);
+      if (mine !== asked.current) return;
+      setShownFor(q);
+      setRows(after ? { ...page, rows: [...after.rows, ...page.rows] } : page);
+    } catch { if (mine === asked.current) setLoadError(true); }
   };
 
   // Add mode opens on a picker; remove mode opens straight on its preview.
@@ -318,12 +330,13 @@ export function MembershipDialog({
                 <li key={r.id} className="pick-list__item">
                   <Checkbox
                     id={`pick-${r.id}`} checked={picked.has(r.id)} onChange={(on) => toggle(r.id, r.email, on)}
-                    label={<Machine value={r.email} truncate />}
+                    label={<><Machine value={r.email} truncate />{r.name ? <> <UserText value={r.name} className="muted" /></> : null}</>}
                   />
                 </li>
               ))}
             </ul>
           ) : null}
+          {rows && rows.nextCursor !== null ? <Button variant="quiet" size="sm" onClick={() => void search(shownFor, rows)}>{hp.list.loadMore}</Button> : null}
           <p className="footnote" aria-live="polite">{he.interpolate(he.groups.addSelected, { n: formatNumber(picked.size) }).join('')}</p>
         </>
       ) : null}

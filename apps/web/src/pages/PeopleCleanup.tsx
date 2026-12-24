@@ -56,8 +56,10 @@ export function PeopleCleanupScreen() {
     <>
       <ScreenHeader title={he.subscribers.title} />
       <SubscribersSubnav />
-      <h2 className="page-sub">{t.cleanup.title}</h2>
-      <p className="lead">{t.cleanup.lead}{c ? ` ${t.cleanup.active(c.active)}` : ''}</p>
+      <div className="people-intro">
+        <h2 className="page-sub">{t.cleanup.title}</h2>
+        <p className="lead">{t.cleanup.lead}{c ? ` ${t.cleanup.active(c.active)}` : ''}</p>
+      </div>
       {page.loading && !c ? <Loading label={he.shell.loading} /> : null}
       {page.error ? <ErrorState title={t.loadFailed} onRetry={page.refetch} retryLabel={t.retry} /> : null}
       {c && !page.error ? (

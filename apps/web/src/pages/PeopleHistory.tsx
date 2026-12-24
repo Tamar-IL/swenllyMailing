@@ -43,8 +43,10 @@ export function PeopleHistoryScreen() {
     <>
       <ScreenHeader title={he.subscribers.title} />
       <SubscribersSubnav />
-      <h2 className="page-sub">{t.history.title}</h2>
-      <p className="lead">{t.history.lead}</p>
+      <div className="people-intro">
+        <h2 className="page-sub">{t.history.title}</h2>
+        <p className="lead">{t.history.lead}</p>
+      </div>
       <FilterChips<t.HistoryKey> ariaLabel={t.history.title} active={kind} items={KEYS.map((key) => ({ key, label: t.history.tabs[key] }))}
         onSelect={(k) => setParams(k === 'all' ? {} : { kind: k }, { replace: true })} />
       {page.loading && !page.data ? <Loading label={he.shell.loading} /> : null}
@@ -103,7 +105,7 @@ function ImportLine({ i }: { i: HistoryItem }) {
       </p>
       {skippedRows > 0 ? (
         <details className="history-why">
-          <summary>{t.history.skippedTitle(skippedRows)}</summary>
+          <summary>{committed ? t.history.skippedTitle(skippedRows) : t.history.skippedLater(skippedRows)}</summary>
           <ul>{skipped.map(([k, v]) => <li key={k}>{t.history.skipped[k] ?? t.history.skippedOther}: <span className="num">{v}</span></li>)}</ul>
         </details>
       ) : null}

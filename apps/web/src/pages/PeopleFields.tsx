@@ -41,8 +41,10 @@ export function PeopleFieldsScreen() {
     <>
       <ScreenHeader title={he.subscribers.title} actions={owner && list.data && fields.length > 0 && !full ? create : undefined} />
       <SubscribersSubnav />
-      <h2 className="page-sub">{t.fields.title}</h2>
-      <p className="lead">{t.fields.lead}</p>
+      <div className="people-intro">
+        <h2 className="page-sub">{t.fields.title}</h2>
+        <p className="lead">{t.fields.lead}</p>
+      </div>
       {list.loading && !list.data ? <Loading label={he.shell.loading} /> : null}
       {list.error ? <ErrorState title={t.loadFailed} onRetry={list.refetch} retryLabel={t.retry} /> : null}
       {list.data && fields.length === 0 ? <EmptyState title={t.fields.empty} body={t.fields.emptyBody} action={owner ? create : undefined} /> : null}

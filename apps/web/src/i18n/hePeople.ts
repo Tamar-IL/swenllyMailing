@@ -181,6 +181,7 @@ export const history = {
     declined: (n: number) => count(n, 'אחד סירב', 'שניים סירבו', (x) => `${x} סירבו`),
   },
   skippedTitle: (n: number) => count(n, 'שורה אחת לא נכנסה', 'שתי שורות לא נכנסו', (x) => `${x} שורות לא נכנסו`),
+  skippedLater: (n: number) => count(n, 'שורה אחת לא תיכנס', 'שתי שורות לא ייכנסו', (x) => `${x} שורות לא ייכנסו`),
   skipped: {
     already_on_list: 'כבר ברשימה', duplicate_in_file: 'מופיעות פעמיים בקובץ', invalid_syntax: 'כתובת לא תקינה', role_address: 'כתובת כללית של ארגון', platform_domain: 'כתובת של המערכת',
     owner_address: 'הכתובת שלכם', not_invitable: 'לא ניתן להזמין', excluded: 'הוצאתם ביד',
@@ -232,7 +233,7 @@ export const smart = {
   } as Record<string, { name: string; why: string }>,
   dayWeek: (field: string, birthday: boolean) => (birthday
     ? { name: 'יום הולדת השבוע', why: 'חוגגים היום או בששת הימים הבאים. ברכה קטנה נזכרת.' }
-    : { name: `${field}: השבוע`, why: `"${field}" חל היום או בששת הימים הבאים, בכל שנה.` }),
+    : { name: `השבוע: ${field}`, why: `"${field}" חל היום או בששת הימים הבאים, בכל שנה.` }),
 };
 
 export const importing = {

@@ -17,6 +17,7 @@ import { createFakeSesOutbound, type FakeSesOutbound } from '../../src/adapters/
 import type { FakeInboundMail } from '../../src/adapters/fakes/fakeInbound.ts';
 import type { FakePrivateShare } from '../../src/adapters/fakes/fakePrivateShare.ts';
 import { createTestDatabase, url } from './db.ts';
+import type { WebhookHttpPort } from '../../src/ports/webhookHttp.ts';
 import type { InboundMailPort } from '../../src/ports/types.ts';
 import type { Db } from '../../src/db/pool.ts';
 
@@ -69,6 +70,8 @@ export type TestAppOptions = {
    * not a fake: build the payload with `helpers/signedMail.ts`.
    */
   inboundMail?: InboundMailPort;
+  /** Where outgoing webhooks go, instead of the internet. */
+  webhookHttp?: WebhookHttpPort;
 };
 
 export function testEnv(database: string, extra: Record<string, string> = {}): Record<string, string> {
@@ -131,7 +134,7 @@ export async function createTestApp(options: TestAppOptions): Promise<TestApp> {
     const ses = options.outbound === 'ses'
       ? createFakeSesOutbound({ clock, scenario, platformMailDomain: TEST_MAIL_DOMAIN })
       : null;
-    const withInbound = options.inboundMail ? { ...built, inboundMail: options.inboundMail } : built;
+    const withInbound = { ...built, ...(options.inboundMail ? { inboundMail: options.inboundMail } : {}), ...(options.webhookHttp ? { webhookHttp: options.webhookHttp } : {}) };
     const ports = ses
       ? { ...withInbound, outboundMail: ses, outboundProviders: { ses, brevo: fakeBrevo } }
       : withInbound;

@@ -81,7 +81,11 @@ export type JobKind =
   | 'purge_oauth_authorizations'
   // Subscription billing (`docs/06-prd-subscription-billing.md` §5.1): one tenant's due step —
   // renewal charge, dunning retry, trial expiry, or the 30-day → CANCELED step.
-  | 'billing_renew';
+  | 'billing_renew'
+  /** One outgoing webhook (`domain/webhooks/deliver.ts`). Runs in the worker's side lane. */
+  | 'deliver_webhook'
+  /** The webhook log past 30 days, and the API's stored answers past a day. */
+  | 'purge_api_records';
 
 export type JobRecord = {
   id: string;
@@ -136,7 +140,8 @@ export type Queue = {
   enqueue: (tx: Tx, spec: EnqueueSpec) => Promise<string | null>;
   /** Enqueue on its own system connection. Only for work that follows no state change. */
   enqueueStandalone: (spec: EnqueueSpec) => Promise<string | null>;
-  claim: (batchSize: number, workerId: string) => Promise<JobRecord[]>;
+  /** `only`/`except` keep the side lane's kinds and the main lane's apart; without them, everything. */
+  claim: (batchSize: number, workerId: string, kinds?: { only: readonly JobKind[] } | { except: readonly JobKind[] }) => Promise<JobRecord[]>;
   /** Returns false when the lease was already taken away — the write was fenced off, not applied. */
   complete: (job: JobRecord) => Promise<boolean>;
   fail: (job: JobRecord, error: unknown, retryAfterMs: number | null) => Promise<boolean>;
@@ -162,7 +167,7 @@ export function createQueue(db: Db, clock: Clock): Queue {
 
     enqueueStandalone: (spec) => db.withSystem((tx) => enqueue(tx, clock, spec)),
 
-    claim: (batchSize, workerId) => db.withSystem(async (tx) => {
+    claim: (batchSize, workerId, kinds) => db.withSystem(async (tx) => {
       const res = await tx.query<{
         id: string; kind: JobKind; tenant_id: string | null; payload: Record<string, unknown>;
         attempts: number; max_attempts: number; locked_by: string;
@@ -170,6 +175,7 @@ export function createQueue(db: Db, clock: Clock): Queue {
         `WITH claimed AS (
            SELECT id FROM jobs
             WHERE state = 'queued' AND run_after <= $1
+              AND ($4::text[] IS NULL OR kind = ANY($4::text[])) AND ($5::text[] IS NULL OR kind <> ALL($5::text[]))
             ORDER BY run_after, id
             FOR UPDATE SKIP LOCKED
             LIMIT $2
@@ -179,7 +185,7 @@ export function createQueue(db: Db, clock: Clock): Queue {
            FROM claimed c
           WHERE j.id = c.id
         RETURNING j.id, j.kind, j.tenant_id, j.payload, j.attempts, j.max_attempts, j.locked_by`,
-        [new Date(clock.epochMs()), batchSize, workerId],
+        [new Date(clock.epochMs()), batchSize, workerId, kinds && 'only' in kinds ? kinds.only : null, kinds && 'except' in kinds ? kinds.except : null],
       );
       return res.rows.map((r) => ({
         id: r.id, kind: r.kind, tenantId: r.tenant_id, payload: r.payload,

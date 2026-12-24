@@ -118,6 +118,8 @@ DECLARE
     'automations',
     -- 0365: the picture library and the brand styles. Owner-session writes only; swenlly_system gets nothing.
     'pictures', 'brand_styles',
+    -- 0405-0406: webhooks and the API's repeated-write record. Tenant session and tenant-scoped jobs only.
+    'api_idempotency', 'webhook_endpoints', 'webhook_deliveries',
     -- 0356: the owner's folders for mailings. Owner-session writes only; swenlly_system and swenlly_assistant get nothing.
     'campaign_folders',
     -- 0360: the owner's own fields and their values (recipient PII). Tenant session only; swenlly_system and swenlly_assistant get nothing.
@@ -144,7 +146,9 @@ DECLARE
     -- 0300: billing. DUAL because the renewal scheduler enumerates due accounts from the worker
     -- tick with no tenant context (the `jobs` reasoning), and because the tenants AFTER INSERT
     -- trigger opens the trial account as the PROVISIONING role, which is swenlly_system.
-    'billing_accounts', 'billing_charges'
+    'billing_accounts', 'billing_charges',
+    -- 0405: API keys. DUAL because a request arrives with a key and no tenant: the key is what names the tenant.
+    'api_keys'
   ];
   t text;
 BEGIN
@@ -386,6 +390,17 @@ GRANT SELECT, INSERT, DELETE                 ON pictures             TO swenlly_
 GRANT UPDATE (name, alt_text, updated_at, deleted_at) ON pictures    TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON brand_styles         TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON campaign_folders     TO swenlly_app;
+-- 0405: what a key may do is fixed when it is made. The app can only revoke it; the pre-tenant role can only find it and note its use.
+REVOKE ALL ON api_keys FROM swenlly_app, swenlly_system;
+GRANT SELECT, INSERT                         ON api_keys             TO swenlly_app;
+GRANT UPDATE (revoked_at, revoked_by_user_id) ON api_keys            TO swenlly_app;
+GRANT SELECT                                 ON api_keys             TO swenlly_system;
+GRANT UPDATE (last_used_at)                  ON api_keys             TO swenlly_system;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON api_idempotency      TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON webhook_endpoints    TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON webhook_deliveries   TO swenlly_app;
+-- The triggers of 0406 call it as the role that made the change. Without this every confirmation and unsubscribe would fail.
+GRANT EXECUTE ON FUNCTION record_webhook_event(uuid, text, uuid, timestamptz) TO swenlly_app;
 -- FT-2 Phase 3. A skip is inserted by the owner and deleted by an un-skip; it is never updated.
 GRANT SELECT, INSERT, DELETE                 ON setup_step_skips     TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE                 ON setup_preferences    TO swenlly_app;

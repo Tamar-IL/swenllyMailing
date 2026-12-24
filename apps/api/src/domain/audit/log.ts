@@ -177,6 +177,10 @@ export type AuditAction =
   | 'testsend.queued' | 'testsend.refused' | 'testsend.sent' | 'testsend.failed' | 'testsend.confirmed'
   // FT-2 Phase 3: the owner chose to skip a setup step, or took the choice back. Step name only.
   | 'setup.step_skipped' | 'setup.step_unskipped' | 'setup.mode_set'
+  // The public API and the outgoing webhooks. Names, scopes, hosts and ids only; never a key, a secret or an address of a person.
+  | 'api_key.created' | 'api_key.revoked' | 'api.write'
+  | 'webhook_endpoint.created' | 'webhook_endpoint.changed' | 'webhook_endpoint.deleted' | 'webhook_endpoint.secret_rotated'
+  | 'webhook_endpoint.paused' | 'webhook_endpoint.resumed' | 'webhook_endpoint.tested'
   // FT-2 Phase 4: the owner's own assistant off-switch, and clearing the conversation. No chat text in either.
   | 'assistant.owner_switch_set' | 'assistant.conversation_cleared';
 

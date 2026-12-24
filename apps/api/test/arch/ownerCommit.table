@@ -8,6 +8,7 @@ DELETE /api/imports/:id
 DELETE /api/pictures/:id
 DELETE /api/subscriber-fields/:id
 DELETE /api/templates/:id
+DELETE /api/webhooks/:id
 PATCH /api/automations/:id
 PATCH /api/automations/:id/steps/:stepId
 PATCH /api/brand
@@ -23,6 +24,9 @@ PATCH /api/setup/mode
 PATCH /api/subscriber-fields/:id
 PATCH /api/subscribers/:id
 PATCH /api/templates/:id
+PATCH /api/webhooks/:id
+POST /api/api-keys
+POST /api/api-keys/:id/revoke
 POST /api/automations
 POST /api/automations/:id/activate
 POST /api/automations/:id/pause
@@ -89,3 +93,8 @@ POST /api/templates/:id/save
 POST /api/templates/:id/use
 POST /api/test-sends
 POST /api/test-sends/:id/confirm
+POST /api/webhooks
+POST /api/webhooks/:id/pause
+POST /api/webhooks/:id/resume
+POST /api/webhooks/:id/secret
+POST /api/webhooks/:id/test

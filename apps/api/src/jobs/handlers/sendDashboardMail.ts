@@ -42,7 +42,7 @@ export function sendDashboardMailHandler(deps: {
     const at = Number.isNaN(Date.parse(payload.at)) ? deps.clock.now() : new Date(payload.at);
     const rendered = renderDashboardMail(payload.templateId, {
       code: payload.code ?? '', at, tenantName: payload.tenantName ?? null,
-      broadcastSubject: payload.broadcastSubject, sentCount: payload.sentCount, reason: payload.reason,
+      broadcastSubject: payload.broadcastSubject, sentCount: payload.sentCount, reason: payload.reason, webhookHost: payload.webhookHost,
     });
 
     const problems = assertDashboardMailRules(rendered);

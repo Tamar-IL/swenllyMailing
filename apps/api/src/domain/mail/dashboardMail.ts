@@ -19,7 +19,7 @@
  */
 import { formatIsraeliDateTime } from '../../lib/hebrew.ts';
 
-export type DashboardTemplateId = 'password_reset_code' | 'reply_to_verification_code' | 'broadcast_paused_notice';
+export type DashboardTemplateId = 'password_reset_code' | 'reply_to_verification_code' | 'broadcast_paused_notice' | 'webhook_paused_notice';
 
 /** Templates whose job payload carries a live code (and so must scrub it). */
 export const CODE_TEMPLATE_IDS: readonly DashboardTemplateId[] = ['password_reset_code', 'reply_to_verification_code'];
@@ -30,6 +30,8 @@ export type DashboardTemplateParams = {
   broadcastSubject?: string | undefined;
   sentCount?: number | undefined;
   reason?: string | undefined;
+  /** webhook_paused_notice only: the name of the server, never the whole address (it can hold a token). */
+  webhookHost?: string | undefined;
   at: Date;
   /** The tenant's business name, when there is one. Absent for a pre-tenant password reset. */
   tenantName?: string | null;
@@ -123,10 +125,37 @@ function broadcastPausedNotice(p: DashboardTemplateParams): RenderedMail {
   };
 }
 
+const WEBHOOK_REASON_COPY: Record<string, string> = {
+  timeout: 'המערכת לא ענתה בזמן', connection_failed: 'לא הצלחנו להתחבר למערכת', dns_failed: 'שם השרת לא נמצא',
+  tls_failed: 'תעודת האבטחה של השרת אינה תקינה', redirect: 'המערכת הפנתה אותנו לכתובת אחרת', http_error: 'המערכת ענתה בשגיאה',
+  address_not_allowed: 'הכתובת מובילה לרשת פנימית', secret_unreadable: 'צריך ליצור סוד חתימה חדש',
+};
+
+/** An address the owner's own system listens on stopped answering, and we stopped calling it. */
+function webhookPausedNotice(p: DashboardTemplateParams): RenderedMail {
+  return {
+    subject: 'הפסקנו לשלוח עדכונים למערכת שלכם',
+    textBody: [
+      'שלום,',
+      '',
+      'ניסינו שוב ושוב לשלוח עדכונים למערכת שחיברתם, ולא הצלחנו:',
+      (p.webhookHost ?? '').slice(0, 70),
+      '',
+      `הסיבה: ${WEBHOOK_REASON_COPY[p.reason ?? ''] ?? 'השליחה נכשלה'}.`,
+      '',
+      'הפסקנו לנסות. הדיוורים והנרשמים שלכם לא נפגעו.',
+      'כשהמערכת תחזור לעבוד, היכנסו ללוח הבקרה, לעמוד החיבורים,',
+      'שלחו בדיקה והפעילו שוב.',
+      '',
+    ].join('\n'),
+  };
+}
+
 const TEMPLATES: Record<DashboardTemplateId, (p: DashboardTemplateParams) => RenderedMail> = {
   password_reset_code: passwordResetCode,
   reply_to_verification_code: replyToVerificationCode,
   broadcast_paused_notice: broadcastPausedNotice,
+  webhook_paused_notice: webhookPausedNotice,
 };
 
 export const DASHBOARD_TEMPLATE_IDS = Object.keys(TEMPLATES) as DashboardTemplateId[];
@@ -171,6 +200,7 @@ export type SendDashboardMailPayload = {
   broadcastSubject?: string | undefined;
   sentCount?: number | undefined;
   reason?: string | undefined;
+  webhookHost?: string | undefined;
   tenantId?: string | null;
   tenantName?: string | null;
 };

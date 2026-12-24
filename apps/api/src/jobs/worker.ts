@@ -133,6 +133,12 @@ export function createWorker(options: {
    * entirely — this is a deploy-time concern, not a correctness one.
    */
   livenessFilePath?: string;
+  /**
+   * Kinds that talk to servers we do not run. They have a loop of their own, several at a time, so a customer's slow address
+   * (up to eight seconds each) can never hold back a mailing or an unsubscribe. `drain()` runs both, one after the other.
+   */
+  sideKinds?: readonly JobKind[];
+  sideBatchSize?: number;
 }): Worker {
   const { queue, handlers, logger, clock, workerId, batchSize, staleAfterMs } = options;
   const purgeIntervalMs = options.purgeIntervalMs ?? 0;
@@ -157,7 +163,9 @@ export function createWorker(options: {
         'worker.liveness_write_failed');
     }
   };
+  const sideKinds = options.sideKinds ?? [];
   let running = false;
+  let sideLoop: Promise<void> | null = null;
   let loop: Promise<void> | null = null;
   // The sweep is a cheap indexed UPDATE, but at `idleMs` = 250 an unthrottled one is four
   // pointless statements a second on an idle deployment. Quarter of the lease is soon enough:
@@ -311,12 +319,19 @@ export function createWorker(options: {
     await runBillingSchedule();
     await runAutomations();
     await scheduleCanaries();
-    const jobs = await queue.claim(batchSize, workerId);
+    const jobs = await (sideKinds.length > 0 ? queue.claim(batchSize, workerId, { except: sideKinds }) : queue.claim(batchSize, workerId));
     // Sequential on purpose: at MVP volume the queue is not the bottleneck, and serial execution
     // makes a failing acceptance test reproduce in the order the log shows.
     for (const job of jobs) await runOne(job);
     lastTickAt = clock.epochMs();
     await touchLiveness();
+    return jobs.length;
+  }
+
+  async function sideTick(): Promise<number> {
+    if (sideKinds.length === 0) return 0;
+    const jobs = await queue.claim(options.sideBatchSize ?? 10, workerId, { only: sideKinds });
+    await Promise.all(jobs.map(runOne));
     return jobs.length;
   }
 
@@ -327,7 +342,7 @@ export function createWorker(options: {
     async drain(maxPasses = 100) {
       let total = 0;
       for (let pass = 0; pass < maxPasses; pass++) {
-        const n = await tick();
+        const n = await tick() + await sideTick();
         if (n === 0) return total;
         total += n;
       }
@@ -337,6 +352,16 @@ export function createWorker(options: {
     start() {
       if (running) return;
       running = true;
+      if (sideKinds.length > 0) {
+        sideLoop = (async () => {
+          while (running) {
+            try { if (await sideTick() === 0) await clock.sleep(options.idleMs); } catch (err) {
+              logger.error({ err: err instanceof Error ? err.message : String(err) }, 'worker.side_tick_failed');
+              await clock.sleep(options.idleMs);
+            }
+          }
+        })();
+      }
       loop = (async () => {
         while (running) {
           try {
@@ -364,6 +389,8 @@ export function createWorker(options: {
     async stop() {
       running = false;
       await loop?.catch(() => {});
+      await sideLoop?.catch(() => {});
+      sideLoop = null;
       loop = null;
     },
   };

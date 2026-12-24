@@ -50,7 +50,8 @@ import { currentWindow, planPace } from '../../domain/broadcast/pace.ts';
 import {
   buildBroadcastMessage, recordPaceState, recordSend, recordSendFailure, sentInWindow,
 } from '../../domain/broadcast/send.ts';
-import { loadMessagePictures } from '../../domain/pictures/service.ts';
+import { pictureWeight } from '../../domain/design/model.ts';
+import { loadMessagePictures, PictureMissing } from '../../domain/pictures/service.ts';
 import { resolveBroadcastPlaceholders } from '../../domain/broadcast/placeholders.ts';
 import { laneSettingsFor } from '../../domain/files/deliver.ts';
 import { planDailySendCap } from '../../domain/billing/entitlements.ts';
@@ -262,7 +263,7 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
     // recipient: the placeholder text does not vary by recipient, only the footer does, and a
     // multi-day paced send (F6) re-resolves on its NEXT batch, so a kill switch flipped mid-send
     // is honoured within one window rather than needing the draft to be re-saved.
-    const tenantLanes = laneSettingsFor(tenant, { attachmentMaxBytes: deps.compose.attachmentMaxBytes });
+    const tenantLanes = { ...laneSettingsFor(tenant, { attachmentMaxBytes: deps.compose.attachmentMaxBytes }), carriedBytes: pictureWeight(prepared.broadcast.design) };
     const resolved = allowance > 0
       ? await deps.db.withTenant(tenantId, (tx) => resolveBroadcastPlaceholders(
           tx, tenantId, tenantLanes, { registry: deps.lanes, blobStore: deps.blobStore },
@@ -273,8 +274,23 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
     };
 
     // Before anyone is claimed: a picture that is missing or changed stops the whole batch, not one reader after another.
-    const pictures = allowance > 0
-      ? await deps.db.withTenant(tenantId, (tx) => loadMessagePictures(tx, deps.blobStore, tenantId, prepared.broadcast.design)) : undefined;
+    let pictures: Awaited<ReturnType<typeof loadMessagePictures>> | undefined;
+    if (allowance > 0) {
+      try {
+        pictures = await deps.db.withTenant(tenantId, (tx) => loadMessagePictures(tx, deps.blobStore, tenantId, prepared.broadcast.design));
+      } catch (err) {
+        // Trying again cannot bring it back, so the owner is told instead of a mailing that says "sending" for ever.
+        if (!(err instanceof PictureMissing)) throw err;
+        await deps.db.withTenant(tenantId, async (tx) => {
+          const now = await findBroadcast(tx, tenantId, prepared.broadcast.id, { forUpdate: true });
+          if (now?.status !== 'sending') return;   // cancelled or paused meanwhile: that decision stands
+          if (now.automationId !== null) await pauseAutomation(tx, { tenantId, id: now.automationId, at, actorUserId: null, reason: 'picture_missing' });
+          else await pauseForRefusal(deps, tx, tenant, now, 'picture_missing', at);
+        });
+        log.error({ ...err.detail }, 'broadcast.picture_missing');
+        return;
+      }
+    }
 
     for (let i = 0; i < allowance; i++) {
       const recipient = await deps.db.withTenant(tenantId, (tx) =>
@@ -538,13 +554,15 @@ async function pauseForRefusal(
   if (broadcast.materializedAt === null) {
     await tx.query(`UPDATE billing_send_reservations SET reserved = 0 WHERE tenant_id = $1 AND broadcast_id = $2`, [tenant.id, broadcast.id]);
   }
+  const handedOver = await countHandedOver(tx, tenant.id, broadcast.id);
+  // This one cannot go on, so it keeps only what it used of the plan.
+  if (refusal === 'picture_missing') await tx.query(`UPDATE billing_send_reservations SET reserved = LEAST(reserved, $3) WHERE tenant_id = $1 AND broadcast_id = $2`, [tenant.id, broadcast.id, handedOver]);
   await audit(tx, {
     tenantId: tenant.id, action: 'broadcast.send_refused', decision: 'denied', actorType: 'system', broadcastId: broadcast.id,
     at, detail: { reason: refusal, step: 'send_time' },
   });
   // A disabled owner is not mailed; the in-app state and the audit row carry it.
   if (refusal === 'owner_inactive') return;
-  const handedOver = await countHandedOver(tx, tenant.id, broadcast.id);
   await deps.queue.enqueue(tx, {
     kind: 'send_dashboard_mail', tenantId: tenant.id,
     payload: {

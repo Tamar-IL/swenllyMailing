@@ -188,18 +188,25 @@ fake support it. Brevo documents no inline part, so its adapter refuses, the lin
   `hero.look: 'dark'`; `design.logo` stands in the masthead, with the business name as its words.
 - `picture` = `{pictureId, sha256, width, height, bytes, kind, alt}`. The browser sends the id and the words; the server writes the rest.
 - Words are required (`alt`, 200 characters) and are in the text part. Text is never drawn onto a picture: it is live text on a solid colour beneath it.
-- Limits: 250 KB a picture, 600 KB a message, JPEG and PNG. The browser shrinks and re-encodes; the server checks the bytes and removes metadata again.
+- Words that show nothing (invisible characters only) are no words.
+- Limits: 250 KB a picture, 600 KB a message, 2 million pixels, JPEG and 8-bit PNG. An account keeps 500 pictures in its library and 150 MB in all, hidden
+  ones included (`picture_library_full`, `picture_storage_full`), and adds 200 an hour (`picture_uploads_paused`, 429).
+- The browser shrinks and re-encodes; the server checks the bytes and removes metadata again. A PNG must unpack to exactly the pixels it declares, with
+  nothing after them; it is unpacked in zlib's own thread.
 - **Frozen.** Bytes behind an id never change and the digest covers `sha256`; the send refuses bytes that do not match. A picture in use that is
-  deleted leaves the library only. An unused one is deleted with its bytes.
+  deleted leaves the library only. An unused one is deleted with its bytes, and a hidden one 30 days after it was hidden if nothing uses it by then
+  (`purge_outbound_sends`). If a picture is gone or changed when the message leaves, the mailing pauses with `picture_missing` and the owner is told.
+- **Files.** An attachment goes out under the name in the approved block. A plain message holds only the file's id, so renaming answers
+  `409 file_name_in_use` while one is scheduled, sending or paused. The pictures' weight counts when a file is attached.
 - `GET .../preview?pictures=off` is the message as a reader sees it when every picture is removed: the "כשהתמונות חסומות" button in the preview.
-- L-01 warns for our own pictures and blocks everything else. A message with only the logo warns too.
+- L-01 warns for our own pictures and blocks everything else. A logo alone is only mentioned (`info`): nothing to acknowledge.
 
 | Route | Notes |
 |---|---|
 | `GET /api/pictures?q=&offset=` | `{pictures, total, hasMore, limits}` |
 | `POST /api/pictures` | multipart `file`, `name`, `altText` |
 | `GET/PATCH/DELETE /api/pictures/:id` | `{picture, uses, usesTotal}`; `{name?, altText?}`; `{removed, kept}` |
-| `GET /api/pictures/:id/image` | the bytes, owner session only |
+| `GET /api/pictures/:id/image` | the bytes, owner session only; the browser asks again every time (`no-cache`, `ETag`) |
 | `GET/PATCH /api/brand` | `{brand, saved}`; body `{palette, accent, font, masthead, logoPictureId}` |
 | `GET /api/files?q=&offset=&limit=&hidden=1`, `PATCH /api/files/:id` | `{name?, hidden?}`; hidden = off the list, sent links go on working |
 

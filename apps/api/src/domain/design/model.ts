@@ -142,7 +142,11 @@ function pictureFacts(v: unknown, path: string): PictureFacts {
     width: n('width'), height: n('height'), bytes: n('bytes'), kind: oneOf(o['kind'], ['jpeg', 'png'] as const, 'jpeg'),
   };
 }
-const pictureRef = (v: unknown, path: string): PictureRef => ({ ...pictureFacts(v, path), alt: text(rec(v, path), 'alt', path, DESIGN_LIMITS.short, { required: true }) });
+function pictureRef(v: unknown, path: string): PictureRef {
+  const alt = text(rec(v, path), 'alt', path, DESIGN_LIMITS.short, { required: true });
+  if (!says(alt)) throw new Bad(`${path}.alt`, 'required');   // where pictures are blocked, these words are all there is
+  return { ...pictureFacts(v, path), alt };
+}
 /** An absent picture stays absent (no `picture: null`), so a design saved before pictures existed parses back byte for byte. */
 const optionalPicture = (o: Rec, path: string): { picture?: PictureRef } =>
   (o['picture'] === undefined || o['picture'] === null ? {} : { picture: pictureRef(o['picture'], `${path}.picture`) });
@@ -246,6 +250,8 @@ export function picturesOf(d: EmailDesign, blocks: readonly Block[] = d.blocks):
   const all = [...(d.logo && d.masthead ? [d.logo] : []), ...blocks.map(pictureOf).filter((p): p is PictureRef => p !== null)];
   return [...new Map(all.map((p) => [p.pictureId, p])).values()];
 }
+/** What the pictures of a message weigh together. */
+export const pictureWeight = (d: EmailDesign | null): number => (d === null ? 0 : picturesOf(d).reduce((n, p) => n + p.bytes, 0));
 /** Every group a block is conditional on, de-duplicated. */
 export const groupsOf = (d: EmailDesign): string[] => [...new Set(d.blocks.flatMap((b) => (b.showTo ? [b.showTo.groupId] : [])))];
 /** Blocks that say something: a message made only of dividers, spacers and invisible characters is empty. */
@@ -261,4 +267,5 @@ export const isContentBlock = (b: Block): boolean => {
       return says('title' in b ? b.title : '') || says('text' in b ? b.text : '');
   }
 };
-const says = (s: string): boolean => /[\p{L}\p{N}\p{P}\p{S}]/u.test(s);
+/** Something a reader sees. A few letters are drawn as nothing (Hangul fillers, the empty Braille cell), and they say nothing. */
+export const says = (s: string): boolean => /[\p{L}\p{N}\p{P}\p{S}]/u.test(s.replace(/[\p{Default_Ignorable_Code_Point}\u2800]/gu, ''));

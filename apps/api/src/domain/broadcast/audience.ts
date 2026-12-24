@@ -62,17 +62,18 @@ export async function hasChoosableGroups(tx: Tx, tenantId: string): Promise<bool
 
 /**
  * Every pause carries one of these codes (migrations 0328, 0334); a test asserts the list equals the database
- * CHECK. They fall in three groups, and this file is the one definition of them:
+ * CHECK. They fall in four groups, and this file is the one definition of them:
  *   - AUDIENCE reasons: the owner can re-review AND change who receives it (the content guard allows an audience edit).
  *   - `owner_inactive` (M-A): the owner can re-review and resume once active again. Nothing about the broadcast can be
  *     edited, and what resumes is only the remaining materialised recipients (see `scheduleSend`).
+ *   - `picture_missing`: not resumable. The content is frozen, and a picture of it is gone or is not the approved one.
  *   - `operator` and `unrecorded`: not resumable. `operator` is a hold an operator places (nothing in the product
  *     writes it today); `unrecorded` labels a legacy pause whose cause was never stored. Neither claims a cause we
  *     do not know.
  */
 export const AUDIENCE_PAUSE_REASONS = ['audience_changed', 'audience_empty', 'audience_group_unusable', 'audience_unchosen', 'plan_limit'] as const;
 export const RESUMABLE_PAUSE_REASONS = [...AUDIENCE_PAUSE_REASONS, 'owner_inactive'] as const;
-export const PAUSE_REASONS = [...RESUMABLE_PAUSE_REASONS, 'operator', 'unrecorded'] as const;
+export const PAUSE_REASONS = [...RESUMABLE_PAUSE_REASONS, 'picture_missing', 'operator', 'unrecorded'] as const;
 export type PauseReason = typeof PAUSE_REASONS[number];
 export const isResumablePause = (r: string | null): boolean => r !== null && (RESUMABLE_PAUSE_REASONS as readonly string[]).includes(r);
 /** A pause whose audience (never its text) the owner may change while re-reviewing. */
@@ -80,7 +81,7 @@ export const isAudiencePause = (r: string | null): boolean => r !== null && (AUD
 /** A SQL `IN` operand built from a reason list, so no query types the list again. */
 export const sqlReasonList = (reasons: readonly string[]): string => `(${reasons.map((x) => `'${x}'`).join(',')})`;
 
-export type SendTimeRefusal = 'owner_inactive' | 'audience_changed' | 'audience_unchosen' | 'audience_group_unusable' | 'audience_empty' | 'plan_limit';
+export type SendTimeRefusal = 'owner_inactive' | 'audience_changed' | 'audience_unchosen' | 'audience_group_unusable' | 'audience_empty' | 'plan_limit' | 'picture_missing';
 
 /**
  * P2-4a, the trust rule at every entrance: what the schedule gate checked is checked AGAIN when the

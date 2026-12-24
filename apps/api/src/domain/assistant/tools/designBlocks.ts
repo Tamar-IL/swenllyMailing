@@ -15,7 +15,7 @@
 import { z } from 'zod';
 import { designBodyText } from '../../design/content.ts';
 import type { Block, EmailDesign, PictureFacts, PictureRef } from '../../design/model.ts';
-import { pictureOf, picturesOf } from '../../design/model.ts';
+import { pictureOf } from '../../design/model.ts';
 import { detectPii } from '../piiDetect.ts';
 import { readAs } from '../piiTokens.ts';
 import { PALETTE_IDS } from '../../design/theme.ts';
@@ -146,7 +146,6 @@ export function toDesignInput(m: ModelDesign, current: EmailDesign | null, libra
 }
 /** The part of a design the brand decides (`domain/brand/service.ts`). */
 export type BrandLook = Pick<EmailDesign, 'palette' | 'accent' | 'font' | 'masthead'> & { logo?: PictureFacts };
-export const pictureWeight = (d: EmailDesign): number => picturesOf(d).reduce((n, p) => n + p.bytes, 0);
 
 /**
  * The words of a design as a reader meets them, with whatever placeholders it holds left in place. File blocks are left out:

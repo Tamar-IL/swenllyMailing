@@ -63,6 +63,8 @@ describe('words', () => {
     const say = (code: string, detail = {}) => peopleError(new ApiError(409, code, '', { error: code, ...detail }));
     assert.match(say('field_name_was', { field: 'עיר' }), /"עיר"/);
     assert.equal(say('field_value_invalid', { fieldId: F, problem: 'not_a_date' }), t.valueProblem['not_a_date']);
+    assert.match(say('too_many_exceptions', { max: 1000 }), /1,000/);
+    assert.match(t.history.bulk('unsubscribe', 2000, null, 3000), /2,000.*3,000/);
     assert.match(say('too_many_ids', { max: 1000 }), /1,000/);
     assert.equal(say('never_heard_of'), t.saveFailed);
   });

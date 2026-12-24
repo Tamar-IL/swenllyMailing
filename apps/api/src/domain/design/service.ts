@@ -14,7 +14,7 @@ import type { TenantRow } from '../tenant/resolveAddress.ts';
 import { broadcastSender } from '../tenant/senderIdentity.ts';
 import type { DesignSurroundings } from './content.ts';
 import { designBodyText, DESIGN_TEXT_MAX } from './content.ts';
-import { groupsOf, hasLaneToken, isContentBlock, parseDesign, pictureOf, picturesOf, type Block, type EmailDesign } from './model.ts';
+import { groupsOf, hasLaneToken, isContentBlock, parseDesign, pictureOf, pictureWeight, type Block, type EmailDesign } from './model.ts';
 import { PICTURE_LIMITS } from '../pictures/inspect.ts';
 import { findPictures, pictureFacts, type PictureRow } from '../pictures/service.ts';
 
@@ -95,7 +95,7 @@ export async function prepareDesign(
   const lost = [...(parsed.design.logo ? [parsed.design.logo] : []), ...parsed.design.blocks.flatMap((b) => pictureOf(b) ?? [])].find((p) => !pictures.has(p.pictureId));
   if (lost) throw new DesignRefused('design_picture_not_found', { pictureId: lost.pictureId });
   const pictured = withLibraryFacts(parsed.design, pictures);
-  const weight = picturesOf(pictured).reduce((n, p) => n + p.bytes, 0);
+  const weight = pictureWeight(pictured);
   if (weight > PICTURE_LIMITS.messageBytes) throw new DesignRefused('design_pictures_too_heavy', { bytes: weight, max: PICTURE_LIMITS.messageBytes });
 
   const blocks: Block[] = [];

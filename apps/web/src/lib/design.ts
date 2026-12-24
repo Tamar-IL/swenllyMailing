@@ -160,7 +160,7 @@ export function safeUrl(raw: string): boolean {
 
 export type Issue = { field: string; problem: 'required' | 'invalid' };
 /** The server's rule (`design/model.ts`): invisible characters and spaces are not words. */
-const says = (s: string): boolean => /[\p{L}\p{N}\p{P}\p{S}]/u.test(s);
+const says = (s: string): boolean => /[\p{L}\p{N}\p{P}\p{S}]/u.test(s.replace(/[\p{Default_Ignorable_Code_Point}\u2800]/gu, ''));
 const need = (field: string, value: string): Issue[] => (says(value) ? [] : [{ field, problem: 'required' }]);
 
 /** A block that says something. A message made only of dividers and spacers is empty. */

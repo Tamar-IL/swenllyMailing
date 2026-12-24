@@ -14,8 +14,8 @@
  * is saved as `design` alone, never with `bodyText`. A block that is missing something the server requires is
  * held back from the save (and blocks the send) rather than failing the whole save.
  *
- * THE DRAFT LIFECYCLE. There is no id in the URL (`/broadcasts/new` only) and no "resume a draft"
- * route yet, so the composer owns its own `broadcastId` in local state: the first edit that
+ * THE DRAFT LIFECYCLE. A draft is reopened with `?draft=<id>` (the drafts tab, `?step=` lands on a step); a new message has
+ * no id in its address, so the composer owns its own `broadcastId` in local state: the first edit that
  * leaves both fields non-empty debounces into a `POST /api/broadcasts` (create), and every edit
  * after that debounces into a `PATCH /api/broadcasts/:id`. Each successful save re-runs the
  * server lint, because `updateDraft` itself invalidates the previous result on every edit — the
@@ -45,6 +45,8 @@ import {
 import { Tabs } from '../components/data.tsx';
 import { InfoStrip, ScreenHeader, Section } from '../components/status.tsx';
 import { AudiencePicker, choosableGroups } from '../components/audience.tsx';
+import { ComposerGuide } from '../components/campaigns/ComposerGuide.tsx';
+import { stepAnchor, type StepsView } from '../components/campaigns/Steps.tsx';
 import { SendModal } from '../components/sendModal.tsx';
 import { SaveAsTemplateDialog } from '../components/saveAsTemplate.tsx';
 import { TestSendButton } from '../components/testSend.tsx';
@@ -58,6 +60,7 @@ import { ModeChoice, type Mode } from '../components/designer/ModeChoice.tsx';
 import { PreviewPane, Toggle } from '../components/designer/PreviewPane.tsx';
 import { NameDialog } from '../components/designer/RichTextField.tsx';
 import { useDesignHistory } from '../components/designer/useDesignHistory.ts';
+import * as hc from '../i18n/heCampaigns.ts';
 import * as heD from '../i18n/heDesigner.ts';
 import {
   addBlock, designText, emptyDesign, fieldsWithoutFallback, hasOwnWords, incompleteBlocks, insertAt, isContentBlock, newBlock, onlyConditional, saveable,
@@ -286,6 +289,9 @@ export function ComposerScreen() {
   // An edit is waiting for its debounce: the draft on the server is not yet what is on screen.
   const [editPending, setEditPending] = useState(false);
   const [openFailed, setOpenFailed] = useState(false);
+  const [storedName, setStoredName] = useState<string | null>(null);
+  /** The draft was deleted elsewhere. Nothing brings it back by itself; the owner may keep the words as a new one. */
+  const [gone, setGone] = useState(false);
   const openedRef = useRef(false);
 
   useEffect(() => { idRef.current = broadcastId; }, [broadcastId]);
@@ -366,6 +372,7 @@ export function ComposerScreen() {
       // Locked in the meantime (the send modal, or another tab): not an error. Show the lock strip.
       if (codeOf(err) === 'broadcast_locked') { setLockedAt((prev) => prev ?? new Date().toISOString()); setSaveState('idle'); return null; }
       setSaveState('error');
+      if (codeOf(err) === 'not_found' && idRef.current && !isStepRef.current) { setGone(true); return null; }
       setRefused(designRefusal(err, payload));
       if (codeOf(err) === 'owner_only') toast(he.sendModal.ownerOnly);
       return null;
@@ -448,6 +455,7 @@ export function ComposerScreen() {
         setPause(review.status === 'paused' ? pauseView(review) : null);
         setLockedAt(review.sendLockedAt);
         setAiAssisted(review.aiAssisted === true);
+        setStoredName(review.internalName ?? '');
         idRef.current = review.id;
         setBroadcastId(review.id);
         const openSubject = commercialLabel ? stripSubjectLabel(review.subject) : review.subject;
@@ -504,6 +512,12 @@ export function ComposerScreen() {
     try { await api(`/api/broadcasts/${broadcastId}/send-lock`, { method: 'DELETE' }); setLockedAt(null); toast(he.composerFt2.unlocked); }
     catch (err) { toast(codeOf(err) === 'owner_only' ? he.sendModal.ownerOnly : he.errors.generic); }
     finally { setUnlocking(false); }
+  };
+
+  const keepAsNew = () => {
+    idRef.current = null; lastSavedRef.current = null; serverDesignedRef.current = false; serverSubjectBRef.current = null;
+    setBroadcastId(null); setServerLint(null); setHasPreview(false); setGone(false);
+    void saveAndLint();
   };
 
   const changeAudience = (next: AudienceChoice) => setAudience(next);
@@ -702,7 +716,7 @@ export function ComposerScreen() {
   const emptyMessage = mode === 'designed' && !(design?.blocks.some(isContentBlock) ?? false);
   const canSend = broadcastId !== null && serverLint !== null && serverLint.sendable
     && (serverLint.warnings.length === 0 || acknowledged)
-    && saveState !== 'saving' && !lintBusy && !editPending && audienceOk && resumable
+    && !gone && saveState !== 'saving' && !lintBusy && !editPending && audienceOk && resumable
     && !incomplete && !emptyMessage && saveState !== 'error';
 
   const disabledReason = broadcastId === null
@@ -748,9 +762,19 @@ export function ComposerScreen() {
 
   atRiskRef.current = atRisk;
 
+  const steps: StepsView = {
+    content: ((missing: string | null) => ({ done: missing === null, missing }))(
+      subject.trim() === '' ? 'no_subject' : incomplete ? 'unfinished' : (mode === 'text' ? body.trim() === '' : emptyMessage) ? 'empty'
+        : lintItems.some((i) => i.severity === 'block') ? 'blocked' : null),
+    audience: ((missing: string | null) => ({ done: missing === null, missing }))(
+      showGroupGone ? 'group_gone' : groupUnusable ? 'group_unusable' : !audienceOk ? 'unchosen' : active === 0 ? 'nobody' : null),
+    send: { ready: false, warnings: acknowledged ? 0 : serverLint?.warnings.length ?? 0 },
+  };
+  steps.send.ready = steps.content.done && steps.audience.done;
+
   const audienceSection = isStep ? null : (
     /* AC-S4 / AC-B1 as UI: read-only, first thing on the screen, no control at all. */
-    <section className="section">
+    <section className="section step-target" id={stepAnchor('audience')} tabIndex={-1} aria-label={he.composer.recipients}>
       <h2 className="section__title">{he.composer.recipients}</h2>
       {showPicker ? (
         <AudiencePicker
@@ -832,6 +856,13 @@ export function ComposerScreen() {
           </>
         )}
       />
+      {isStep ? null : <ComposerGuide draftId={gone ? null : broadcastId} storedName={storedName} steps={steps} goTo={searchParams.get('step')} />}
+      {gone ? (
+        <InfoStrip tone="warn">
+          <p role="alert"><strong>{hc.composerGone.title}</strong> {hc.composerGone.body}</p>
+          <p><Button variant="secondary" size="sm" onClick={keepAsNew}>{hc.composerGone.keep}</Button></p>
+        </InfoStrip>
+      ) : null}
       {pause ? (
         <InfoStrip tone="warn">
           <p><strong>{he.pausedBroadcast.reopenedNotice}</strong></p>
@@ -854,7 +885,9 @@ export function ComposerScreen() {
       {openFailed ? <InfoStrip tone="warn"><p role="alert">{he.composerFt2.openDraftFailed}</p></InfoStrip> : null}
       {isStep ? <InfoStrip tone={stepActive ? 'warn' : 'info'}><p>{stepActive ? heD.step.active : heD.step.note}</p></InfoStrip> : null}
 
-      <ModeChoice value={mode} onChange={chooseMode} disabled={readOnly || converting} />
+      <div className="step-target" id={stepAnchor('content')} tabIndex={-1} role="group" aria-label={he.composer.body}>
+        <ModeChoice value={mode} onChange={chooseMode} disabled={readOnly || converting} />
+      </div>
 
       {mode === 'designed' ? (
         <>
@@ -949,7 +982,7 @@ export function ComposerScreen() {
       )}
 
       {/* Always visible, including clean (§4.12), and the disabled send states its reason. */}
-      <div className="composer__footer">
+      <div className="composer__footer step-target" id={stepAnchor('send')} tabIndex={-1} role="group" aria-label={he.composer.send}>
         <div className="composer__lint-actions">
           {broadcastId === null ? (
             <Button variant="secondary" size="sm" disabled disabledReason={he.composer.emptyDisabledReason}>

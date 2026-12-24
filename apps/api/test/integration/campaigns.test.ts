@@ -10,6 +10,7 @@ import { manualClock, type ManualClock } from '../../src/lib/clock.ts';
 import { broadcastById, configureSender, subscribeAndConfirm } from '../helpers/broadcast.ts';
 import { api, signIn, type Session } from '../helpers/dashboard.ts';
 import type { CampaignPage, CampaignRow } from '../../src/domain/dashboard/campaigns.ts';
+import { checkFixture } from '../../../web/test/helpers/contract.ts';
 import type { BulkResult } from '../../src/domain/broadcast/campaigns.ts';
 
 const BODY = 'שלום לכולם,\n\nפרטים על שעות הפתיחה החדשות בחנות.';
@@ -31,7 +32,9 @@ describe('campaigns', () => {
 
   const list = async (query = '', as = s): Promise<CampaignPage> => {
     const r = await api<CampaignPage>(t, as, 'GET', `/api/campaigns${query}`);
-    assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body;
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    checkFixture('GET', '/api/campaigns', r.body); // the screen's own fixtures are held to the same shape
+    return r.body;
   };
   const draft = async (subject: string, extra: Record<string, unknown> = {}, as = s): Promise<string> => {
     const r = await api<{ id: string }>(t, as, 'POST', '/api/broadcasts', { subject, bodyText: BODY, ...extra });
@@ -163,12 +166,15 @@ describe('campaigns', () => {
     const id = await draft('נעצר');
     assert.equal((await schedule(id, { at: '2026-11-20T09:00:00.000Z' })).status, 200);
     await t.db.withTenant(shop.id, (tx) => tx.query(`UPDATE broadcasts SET status='paused', paused_reason='plan_limit' WHERE id=$1`, [id]));
+    const third = await draft('עוד אחד');
+    assert.equal((await schedule(third, { at: '2026-11-13T09:00:00.000Z' })).status, 200);
     const p = await list('?tab=outbox');
     assert.equal(p.rows[0]!.id, id); assert.equal(p.rows[0]!.pausedReason, 'plan_limit'); assert.equal(p.paused, 1);
-    assert.ok(p.rows.length >= 2);
+    assert.equal(p.rows.length, 3);
     const q = await list('?tab=outbox&limit=1');
     assert.equal(q.rows[0]!.id, id, 'first on a short page too, although it is dated last');
     assert.notEqual((await list(`?tab=outbox&limit=1&cursor=${encodeURIComponent(q.nextCursor!)}`)).rows[0]!.id, id);
+    await api(t, s, 'POST', `/api/broadcasts/${third}/cancel`);
   });
 
   describe('delete and archive', () => {

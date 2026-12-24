@@ -917,6 +917,8 @@ export type BroadcastReview = {
   bodyHtml: string | null;
   design?: EmailDesign | null;
   subjectB?: string | null;
+  /** The owner's private name. Never sent to anyone. */
+  internalName?: string | null;
   automationId?: string | null;
   /** Now is Shabbat or a festival: a send confirmed now waits until this moment. */
   restUntil?: string | null;

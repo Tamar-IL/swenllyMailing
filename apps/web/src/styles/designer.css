@@ -170,6 +170,7 @@
 .dframe__stage{ position:relative; margin-inline:auto; overflow:hidden; }
 .dframe__frame{ position:absolute; inset-block-start:0; inset-inline-start:0; border:0; transform-origin:0 0; background:#fff; }
 .dframe__frame.is-loading{ visibility:hidden; }
+.dframe--screen{ block-size:auto; }
 .dframe--thumb{ block-size:200px; overflow:hidden; border:0; border-radius:0; pointer-events:none; }
 .review-preview .dframe{ block-size:min(46vh,480px); }
 .review-preview__title{ margin:var(--sp-4) 0 var(--sp-2); font-size:var(--fs-200); font-weight:var(--fw-semibold); color:var(--text-secondary); }

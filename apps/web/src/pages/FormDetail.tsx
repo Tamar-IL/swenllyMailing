@@ -68,7 +68,7 @@ function FormPage({ start, reload }: { start: FormView; reload: () => void }) {
       const wasDraft = form.status === 'draft';
       const { form: next } = await api<FormAnswer>(`/api/forms/${form.id}/publish`, { method: 'POST', body: { rev: draft.revOf() } });
       setForm(next);
-      toast(wasDraft ? t.done.published : t.done.updated);
+      toast(wasDraft ? t.done.published : next.kind === 'page' ? t.done.updated : t.done.updatedSite);
       if (wasDraft) setParams({ tab: 'share' });
     } catch (err) { setError(formError(err)); } finally { setPublishing(false); }
   };
@@ -108,7 +108,7 @@ function FormPage({ start, reload }: { start: FormView; reload: () => void }) {
           <div className="form-panes"><Toggle label={hd.preview.views} value={pane} onChange={setPane} options={[['edit', hd.preview.editTab], ['preview', hd.preview.previewTab]]} /></div>
           <FormEditor formId={form.id} draft={draft} pane={pane} />
         </>
-      ) : tab === 'share' ? <SharePanel form={form} /> : <SignupsPanel form={form} />}
+      ) : tab === 'share' ? <SharePanel form={form} owner={owner} /> : <SignupsPanel form={form} />}
       {dialogs}
     </>
   );

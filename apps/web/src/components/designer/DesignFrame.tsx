@@ -43,7 +43,7 @@ export function estimateHeight(design: EmailDesign | null | undefined, width: nu
 }
 
 export function DesignFrame({
-  src, width, title, height, thumb = false,
+  src, width, title, height, thumb = false, screen = false,
 }: {
   src: string;
   /** The width the message is laid out at; it is scaled down to fit the box. */
@@ -52,6 +52,8 @@ export function DesignFrame({
   height: number;
   /** A still picture for the gallery: no scrolling, not reachable by keyboard. */
   thumb?: boolean;
+  /** A whole screen, exactly `height` tall: what stands at its bottom edge must stay there. */
+  screen?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -70,10 +72,10 @@ export function DesignFrame({
   }, []);
 
   const scale = size.w > 0 ? Math.min(1, size.w / width) : 1;
-  const tall = Math.max(height, Math.ceil(size.h / scale));
+  const tall = screen ? height : Math.max(height, Math.ceil(size.h / scale));
   const frames = stale ? [shown, src] : [src];
   return (
-    <div className={`dframe${thumb ? ' dframe--thumb' : ''}`} ref={box} {...(thumb ? {} : { tabIndex: 0, role: 'group', 'aria-label': title })}>
+    <div className={`dframe${thumb ? ' dframe--thumb' : ''}${screen ? ' dframe--screen' : ''}`} ref={box} {...(thumb ? {} : { tabIndex: 0, role: 'group', 'aria-label': title })}>
       <div className="dframe__stage" style={{ inlineSize: `${width * scale}px`, blockSize: `${tall * scale}px` }}>
         {frames.map((url) => (
           <iframe

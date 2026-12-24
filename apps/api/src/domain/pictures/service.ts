@@ -41,7 +41,7 @@ export const HIDDEN_PICTURE_DAYS = 30;
 /** A whole catalogue goes in within the hour; a script that never stops does not. */
 export const UPLOADS_PER_HOUR = 200;
 
-/** One row per message, template or brand that carries a picture. `$1` is the account. */
+/** One row per message, template, form or brand that carries a picture. `$1` is the account. */
 const HOLDERS = `
   SELECT 'broadcast' AS kind, b.id AS holder, b.subject AS title, b.status::text AS status, b.updated_at AS at, p #>> '{}' AS picture
     FROM broadcasts b, jsonb_path_query(b.design, 'strict $.**.pictureId') p WHERE b.tenant_id = $1 AND b.design IS NOT NULL
@@ -51,6 +51,11 @@ const HOLDERS = `
   UNION ALL
   SELECT 'template', t.id, t.name::text, NULL, t.updated_at, p #>> '{}'
     FROM templates t, jsonb_path_query(t.design, 'strict $.**.pictureId') p WHERE t.tenant_id = $1 AND t.design IS NOT NULL
+  UNION ALL
+  SELECT 'form', f.id, f.name::text, f.status::text, f.updated_at, c.content #>> '{look,picture}'
+    FROM signup_forms f
+    CROSS JOIN LATERAL (SELECT f.draft AS content UNION ALL SELECT v.content FROM signup_form_versions v WHERE v.tenant_id = f.tenant_id AND v.form_id = f.id AND v.version = f.version) c
+   WHERE f.tenant_id = $1 AND f.status <> 'deleted' AND c.content #>> '{look,picture}' IS NOT NULL
   UNION ALL
   SELECT 'brand', s.tenant_id, '', NULL, s.updated_at, s.logo_picture_id::text
     FROM brand_styles s WHERE s.tenant_id = $1 AND s.logo_picture_id IS NOT NULL`;
@@ -132,7 +137,7 @@ async function usage(tx: Tx, tenantId: string): Promise<Map<string, number>> {
   return new Map(r.rows.map((x) => [x.picture, Number(x.n)]));
 }
 
-export type PictureUse = { kind: 'broadcast' | 'template' | 'brand'; id: string; title: string; status: string | null };
+export type PictureUse = { kind: 'broadcast' | 'template' | 'form' | 'brand'; id: string; title: string; status: string | null };
 const USES_SHOWN = 50;
 
 export async function pictureUses(tx: Tx, tenantId: string, id: string): Promise<{ uses: PictureUse[]; total: number }> {

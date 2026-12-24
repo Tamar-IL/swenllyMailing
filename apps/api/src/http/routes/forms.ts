@@ -10,12 +10,13 @@ import type { Tx } from '../../db/pool.ts';
 import { FORM_DESIGN_TEXT_HE, FORM_PAGE_HE } from '../../i18n/forms.he.ts';
 import { subscribeAddress } from '../../domain/forms/address.ts';
 import { readBrand } from '../../domain/brand/service.ts';
-import { contentFrom, FORM_DESIGN_IDS, isDesignId } from '../../domain/forms/designs.ts';
+import { contentFrom, designOf, FORM_DESIGN_IDS, isDesignId } from '../../domain/forms/designs.ts';
 import { embedHtml } from '../../domain/forms/embed.ts';
-import { FORM_LIMITS, type FormContent } from '../../domain/forms/model.ts';
-import { lookOf, surroundings } from '../../domain/forms/page.ts';
+import { appears, FORM_LIMITS, type FormContent } from '../../domain/forms/model.ts';
+import { lookOf, surroundings, type Surroundings } from '../../domain/forms/page.ts';
+import { codeMark, INLINE_PICTURE_MAX, popupCode, sitePreview, type SiteCode, type SnippetInput } from '../../domain/forms/popup.ts';
 import { renderFormPage } from '../../domain/forms/render.ts';
-import { changeStatus, createForm, deleteForm, duplicateForm, getForm, listForms, listSignups, MAX_FORMS, publicForm, publishForm, renameForm, saveDraft } from '../../domain/forms/service.ts';
+import { changeStatus, createForm, deleteForm, duplicateForm, getForm, lastCopied, listForms, listSignups, MAX_FORMS, publicForm, publishForm, rememberCopied, renameForm, saveDraft } from '../../domain/forms/service.ts';
 import { findPicture } from '../../domain/pictures/service.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
 import { PREVIEW_CSP } from './design.ts';
@@ -30,21 +31,47 @@ const tenantOf = async (ctx: Ctx, tx: Tx) => {
 };
 const urlOf = (ctx: Ctx, token: string): string => `${ctx.deps.config.appBaseUrl.replace(/\/+$/, '')}/f/${token}`;
 
+/** A picture as a `data:` address: a sandboxed frame may fetch nothing, and the code for a site must not fetch from us. */
+async function inline(ctx: Ctx, tx: Tx, id: string | null | undefined): Promise<{ src: string; bytes: number } | null> {
+  const row = id ? await findPicture(tx, ctx.principal.tenantId, id) : null;
+  const bytes = row ? await ctx.deps.ports.blobStore.get({ key: row.blobKey }).catch(() => null) : null;
+  return row && bytes ? { src: `data:${row.contentType};base64,${bytes.toString('base64')}`, bytes: bytes.length } : null;
+}
+
+type SiteForm = SiteCode & { mark: string; /** Too big to go inside the code: they stay on the form's own page. */ leftOut: ('logo' | 'picture')[]; input: SnippetInput };
+/** The code for the owner's site, of any kind. The preview and the thing copied come from here, so they cannot differ. */
+async function siteForm(ctx: Ctx, tx: Tx, content: FormContent, around: Surroundings, tenant: { displayName: string; slug: string }, token: string): Promise<SiteForm> {
+  const own = appears(content.place.kind);
+  const logo = own && content.look.logo && content.place.kind !== 'bar' ? await inline(ctx, tx, around.brand.logo?.pictureId) : null;
+  const picture = content.place.kind === 'popup' && content.look.layout === 'split' ? await inline(ctx, tx, content.look.picture) : null;
+  const fits = (p: { src: string; bytes: number } | null): string | null => (p && p.bytes <= INLINE_PICTURE_MAX ? p.src : null);
+  const input: SnippetInput = {
+    words: FORM_PAGE_HE, content, look: lookOf(content.look, around.brand, fits(logo), fits(picture)), business: tenant.displayName, fieldKinds: around.fieldKinds,
+    url: urlOf(ctx, token), mailAddress: subscribeAddress(tenant.slug, ctx.deps.compose.platformMailDomain), token,
+  };
+  const mark = codeMark(input);
+  return { ...(own ? popupCode(input, mark) : { html: embedHtml(input, mark), scriptHash: null }), mark, input,
+    leftOut: [...(logo && !fits(logo) ? ['logo' as const] : []), ...(picture && !fits(picture) ? ['picture' as const] : [])] };
+}
+
+/** `page` is the form's own page, `thanks` what comes after it, and `site` (what a form of the owner's site opens with) a drawing of a site with the form on it. */
 async function preview(ctx: Ctx, tx: Tx, content: FormContent): Promise<string> {
   const tenant = await tenantOf(ctx, tx);
   const around = await surroundings(tx, tenant.id);
-  // A sandboxed frame may fetch nothing, so the logo travels inside the page.
-  const row = around.brand.logo ? await findPicture(tx, tenant.id, around.brand.logo.pictureId) : null;
-  const bytes = row ? await ctx.deps.ports.blobStore.get({ key: row.blobKey }).catch(() => null) : null;
-  const common = {
-    words: FORM_PAGE_HE, business: tenant.displayName, mailAddress: subscribeAddress(tenant.slug, ctx.deps.compose.platformMailDomain), content,
-    look: lookOf(content.look, around.brand, row && bytes ? `data:${row.contentType};base64,${bytes.toString('base64')}` : null), fieldKinds: around.fieldKinds,
-  };
-  const page = renderFormPage(one(ctx.query['view']) === 'thanks' ? { ...common, view: 'thanks' } : { ...common, view: 'form', action: '#', stamp: '' });
+  const view = one(ctx.query['view']) ?? (content.place.kind === 'page' ? 'page' : 'site');
   ctx.reply.header('content-type', 'text/html; charset=utf-8');
   ctx.reply.header('content-security-policy', PREVIEW_CSP);
   ctx.reply.header('x-frame-options', 'SAMEORIGIN');
-  return page.html;
+  if (view === 'site' && content.place.kind !== 'page') {
+    const made = await siteForm(ctx, tx, content, around, tenant, '');
+    return sitePreview(made.input, appears(content.place.kind) ? null : made.html);
+  }
+  const [logo, picture] = [await inline(ctx, tx, around.brand.logo?.pictureId), await inline(ctx, tx, content.look.picture)];
+  const common = {
+    words: FORM_PAGE_HE, business: tenant.displayName, mailAddress: subscribeAddress(tenant.slug, ctx.deps.compose.platformMailDomain), content,
+    look: lookOf(content.look, around.brand, logo?.src ?? null, picture?.src ?? null), fieldKinds: around.fieldKinds,
+  };
+  return renderFormPage(view === 'thanks' ? { ...common, view: 'thanks' } : { ...common, view: 'form', action: '#', stamp: '' }).html;
 }
 
 /** The form as it is now: every change answers with it, so the screen never guesses. */
@@ -64,7 +91,7 @@ export const FORM_ROUTES: readonly DashboardRoute[] = [
   },
   {
     method: 'GET', url: '/api/form-designs', auth: 'session', capability: 'read',
-    handler: async () => ({ designs: FORM_DESIGN_IDS.map((id) => ({ id, name: FORM_DESIGN_TEXT_HE[id].name, about: FORM_DESIGN_TEXT_HE[id].about })) }),
+    handler: async () => ({ designs: FORM_DESIGN_IDS.map((id) => ({ id, name: FORM_DESIGN_TEXT_HE[id].name, about: FORM_DESIGN_TEXT_HE[id].about, ...designOf(id) })) }),
   },
   {
     method: 'GET', url: '/api/form-designs/preview', auth: 'session', capability: 'read',
@@ -175,10 +202,27 @@ export const FORM_ROUTES: readonly DashboardRoute[] = [
         const live = await publicForm(tx, ctx.principal.tenantId, id);
         if (!live) throw new HttpError(409, 'form_not_published', 'only an open form can be shared');
         const tenant = await tenantOf(ctx, tx);
-        const around = await surroundings(tx, tenant.id);
-        const mailAddress = subscribeAddress(tenant.slug, ctx.deps.compose.platformMailDomain), url = urlOf(ctx, form.token);
-        return { url, mailAddress, business: tenant.displayName, title: live.content.title,
-          html: embedHtml({ words: FORM_PAGE_HE, content: live.content, look: lookOf(live.content.look, around.brand, null), fieldKinds: around.fieldKinds, url, mailAddress }) };
+        const code = await siteForm(ctx, tx, live.content, await surroundings(tx, tenant.id), tenant, form.token);
+        const copied = await lastCopied(tx, tenant.id, id);
+        return { url: code.input.url, mailAddress: code.input.mailAddress, business: tenant.displayName, title: live.content.title, kind: live.content.place.kind,
+          html: code.html, mark: code.mark, scriptHash: code.scriptHash, leftOut: code.leftOut, copied: copied ? { at: copied.at, same: copied.mark === code.mark } : null };
+      });
+    },
+  },
+  {
+    method: 'POST', url: '/api/forms/:id/code-copied', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'signup_form',
+    review: { none: 'remembers which code for the site the owner just copied; nothing about the form or its readers changes' },
+    ownIdProbe: { body: { mark: '00000000' }, expectStatus: 200 },
+    handler: async (ctx) => {
+      requireOwner(ctx);
+      const id = idParam(ctx, 'form');
+      const mark = ctx.body['mark'];
+      return withRefusals(ctx, async (tx) => {
+        if (!(await getForm(tx, ctx.principal.tenantId, id))) throw notFound('form');
+        // The code that was on the screen, which may be older than the form by now: said by the screen, and only ever compared.
+        if (typeof mark !== 'string' || !/^[0-9a-f]{8}$/.test(mark)) throw badRequest('mark must be the code\'s own mark');
+        await rememberCopied(tx, who(ctx), id, mark);
+        return { copied: await lastCopied(tx, ctx.principal.tenantId, id) };
       });
     },
   },

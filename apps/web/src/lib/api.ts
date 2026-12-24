@@ -1037,7 +1037,7 @@ export type PictureView = {
   id: string; name: string; altText: string; contentType: string; width: number; height: number; sizeBytes: number; sha256: string; createdAt: string; usedIn: number;
 };
 export type PictureList = { pictures: PictureView[]; total: number; hasMore: boolean; limits: { pictureBytes: number; messageBytes: number; perTenant: number; sendable: boolean } };
-export type PictureUse = { kind: 'broadcast' | 'template' | 'brand'; id: string; title: string; status: string | null };
+export type PictureUse = { kind: 'broadcast' | 'template' | 'brand' | 'form'; id: string; title: string; status: string | null };
 export type PictureDetail = { picture: PictureView; uses: PictureUse[]; usesTotal: number };
 export type Brand = Pick<EmailDesign, 'palette' | 'accent' | 'font' | 'masthead'> & { logo: PictureFacts | null };
 export type BrandAnswer = { brand: Brand; saved: boolean };

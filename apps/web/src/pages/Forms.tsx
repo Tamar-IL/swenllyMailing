@@ -61,9 +61,10 @@ function FormCard({ form: f, owner, now, menu }: { form: FormSummary; owner: boo
   const c = f.counts;
   return (
     <li className="form-card">
-      <FormThumb src={`/api/forms/${f.id}/preview?v=${encodeURIComponent(f.updatedAt)}`} title={t.list.preview(f.name)} />
+      <FormThumb src={`/api/forms/${f.id}/preview?v=${encodeURIComponent(f.updatedAt)}`} title={t.list.preview(f.name)} kind={f.kind} />
       <div className="form-card__main">
         <h3 className="form-card__name"><Link to={formPath(f.id)} dir="auto">{f.name}</Link><FormStatus status={f.status} /></h3>
+        <p className="form-card__meta">{t.kinds[f.kind].name}</p>
         {c.requests > 0 ? (
           <dl className="form-card__numbers">
             <div><dt>{t.list.total}</dt><dd className="num"><Link to={formPath(f.id, 'people')}>{formatNumber(c.requests)}</Link></dd></div>

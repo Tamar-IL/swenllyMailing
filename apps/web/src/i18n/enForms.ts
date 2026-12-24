@@ -23,6 +23,15 @@ export const selfPaused = {
 };
 export const fromForm = { mark: 'Typed into a form', why: 'Anything marked “Typed into a form” was typed on the sign-up page, possibly not by the person. Once you change it, the mark goes away.' };
 
+export const kinds: typeof he.kinds = {
+  page: { name: 'Its own page', about: 'A link and a QR code. No website needed.' },
+  embedded: { name: 'Inside a page', about: 'Stands in a fixed place on a page you choose.' },
+  popup: { name: 'Pop-up', about: 'Opens in the middle of the screen, over the page.' },
+  corner: { name: 'Corner card', about: 'Slides into a corner while people keep reading.' },
+  bar: { name: 'Bar', about: 'A thin strip at the top or bottom.' },
+};
+export const uses: typeof he.uses = { general: 'General', shop: 'Shop and offers', letter: 'Newsletter', event: 'Event', service: 'Services' };
+
 export const list = {
   title: 'Sign-up forms',
   lead: 'A small page for anyone with internet access: on your site, on WhatsApp or as a QR code. Someone with email only signs up as usual, with an empty email to your sign-up address, which appears on every form too.',
@@ -50,11 +59,13 @@ export const done = {
   duplicated: (name: string) => `Copy created: ${name}. It stays a draft until you publish it.`,
   pause: 'The form is paused. Anyone who opens it sees that sign-up is closed for now.', resume: 'The form is open again.', archive: 'The form was archived and its page is closed.',
   restore: 'The form is back from the archive. It stays closed until you open it.', removed: 'The form was deleted.', renamed: 'Name saved.', published: 'The form is published. You can share it.', updated: 'Changes published.',
+  updatedSite: 'Changes published. Your site still shows the version you pasted: check the Share tab to see if you need to paste again.',
 };
 
 export const create = {
   title: 'New form', pick: 'Choose a design to start from', pickHelp: 'You can change every word and colour later.',
   name: 'Form name', nameHelp: 'Only you see it. For example: the website form.', go: 'Create and edit', cancel: 'Cancel', failed: 'We couldn’t load the designs.',
+  kinds: 'Filter by place', uses: 'Filter by use', all: 'All', anyUse: 'Any use', none: 'No design like that. Try another use.', found: (n: number) => count(n, '1 design', (x) => `${x} designs`),
 };
 export const dialog = {
   cancel: 'Cancel', save: 'Save',
@@ -75,9 +86,22 @@ export const editor = {
   publish: 'Publish form', publishChanges: 'Publish changes', upToDate: 'Everything is published',
   saving: 'Saving…', saved: 'Saved', savedLive: 'Saved. The changes are not published yet.', failed: 'Not saved. Trying again…',
   conflict: 'This form was changed in another window. Reload it to continue.', reload: 'Reload',
-  missing: { title: 'The title is missing', button: 'The button has no words', consent: 'The consent sentence is missing or too short', thanksTitle: 'The title after sending is missing', fields: 'A field has no question', choice: 'The topic choice is unfinished', choiceNone: 'Tick at least one topic' } as Record<string, string>,
+  missing: { title: 'The title is missing', button: 'The button has no words', consent: 'The consent sentence is missing or too short', thanksTitle: 'The title after sending is missing', fields: 'A field has no question', choice: 'The topic choice is unfinished', screens: 'You haven’t ticked computer or phone', dates: 'The end date is before the start date', choiceNone: 'Tick at least one topic' } as Record<string, string>,
   missingLead: 'Before publishing:',
   archived: 'This form is archived. Restore it to publish changes.',
+  place: {
+    legend: 'Where it appears', kind: 'Type of form', pageToo: 'Every form also has a page of its own, with a link.', needsCode: 'Copy the code for your site from the Share tab after publishing.',
+    side: 'Which side', sides: { right: 'Right', left: 'Left' }, edge: 'Where the bar goes', edges: { top: 'Top', bottom: 'Bottom' },
+    rules: 'When it opens, and for whom', when: 'When', whenHelp: 'Whichever happens first opens it.', after: 'After time on the page', seconds: 'How many seconds', scroll: 'After scrolling', percent: 'How much of the page (percent)',
+    leave: 'When the visitor is about to leave', leaveHelp: 'On a computer: when the mouse leaves through the top of the window. On a phone: when scrolling back up quickly.',
+    never: 'The form will open only from a link or button on your site.', link: 'Either way, a link or button on your site that points to the form’s address opens it at once.',
+    again: 'Someone who already saw it', agains: { always: 'Sees it again on every page', visit: 'Sees it again next visit', days: 'Sees it again after some days', once: 'Doesn’t see it again' }, days: 'How many days',
+    againHelp: 'Anyone who sent the form doesn’t see it again. This is kept only in the visitor’s own browser and never reaches us.',
+    screens: 'On which screens', computer: 'Computer', phone: 'Phone',
+    addresses: 'On which pages', only: 'Only on addresses containing', not: 'Not on addresses containing', addressesHelp: 'Part of the address is enough, for example /blog. One per line. Empty: the whole site.', notHelp: 'For example /checkout, so it doesn’t interrupt a purchase.',
+    addressesMany: (max: number) => `Up to ${num(max)} lines.`, addressLong: (max: number) => `One line is too long. Up to ${num(max)} characters.`,
+    dates: 'Between which dates', from: 'From', until: 'Until (inclusive)', datesHelp: 'Israel time. Empty: no limit.', number: (min: number, max: number) => `Enter a number from ${num(min)} to ${num(max)}.`,
+  },
   text: { legend: 'What it says', title: 'Title', intro: 'Short text', introHelp: 'Why join, and what they will get.', button: 'Button words' },
   ask: {
     legend: 'What you ask', email: 'Email address', always: 'Always', emailNote: 'The less you ask, the more people sign up. Answers only fill in details you don’t have, and never change details already on file.',
@@ -93,10 +117,13 @@ export const editor = {
     always: 'A confirmation email is always sent, and only people who reply “כן” join. That way nobody can sign up someone else.' },
   after: { legend: 'After sending', title: 'Title after sending', text: 'Text after sending', help: 'Remind them to open the email and reply “כן”.' },
   look: {
-    legend: 'Design', layout: 'Layout', layouts: { card: 'Card', band: 'Colour band', plain: 'Plain' }, brand: 'Your business look', brandHelp: 'The colours, font and logo you chose in settings. Change them there and the form changes too.', brandLink: 'Brand settings',
+    legend: 'Design', layout: 'Layout', layouts: { card: 'Card', band: 'Colour band', plain: 'Plain', split: 'Two parts', bold: 'Full colour', framed: 'Framed', minimal: 'Thin line', soft: 'Soft tint', dark: 'Dark' },
+    corners: 'Corners', cornerNames: { soft: 'Slightly rounded', square: 'Square', round: 'Round' }, align: 'Title alignment', aligns: { start: 'To the side', center: 'Centred' },
+    picture: 'Picture beside the form', pictureHelp: 'From your own pictures. It appears on the form’s page, and in a pop-up if it is small enough to fit inside the code.',
+    brand: 'Your business look', brandHelp: 'The colours, font and logo you chose in settings. Change them there and the form changes too.', brandLink: 'Brand settings',
     source: 'Colours', own: 'Colours for this form', logo: 'Show the logo', noLogo: 'No logo yet.', big: 'Large text', bigHelp: 'For a tablet at the counter, or an older audience.',
   },
-  preview: { title: 'Preview', widths: 'Width', computer: 'Computer', phone: 'Phone', views: 'What to show', form: 'The form', thanks: 'After sending', frame: 'The form as it will look', stale: 'The preview updates after saving.' },
+  preview: { title: 'Preview', widths: 'Width', computer: 'Computer', phone: 'Phone', views: 'What to show', form: 'The form', site: 'On a site', page: 'On its own page', thanks: 'After sending', frame: 'The form as it will look', stale: 'The preview updates after saving.', siteNote: 'A drawing of a sample site. On yours, your own page will be around the form.' },
   loading: 'Loading…', loadFailed: 'We couldn’t load the form.',
 };
 
@@ -110,7 +137,18 @@ export const share = {
   whatsappText: he.share.whatsappText,
   printText: he.share.printText,
   copyText: (what: string) => `Copy: ${what}`,
-  site: 'On your website', siteHelp: 'Paste the code where the form should appear. After sending, the person moves to our page, confirms with one click and gets a confirmation email.', siteVersion: 'Changed the form’s questions? Copy the code again.', code: 'Website code', copyCode: 'Copy code', failed: 'We couldn’t load the sharing options.',
+  site: 'On your website', siteHelp: 'Paste the code where the form should appear.', siteAfter: 'After sending, the person moves to our page, confirms with one click and gets a confirmation email.',
+  siteAppears: 'Paste the code once, in the place meant for code on the whole site (before the end of the page, </body>). Don’t paste it into a code box on a single page: some site builders show such a box inside a frame, and the form would be stuck in it.',
+  siteStands: 'The code stands on its own and loads nothing from us. So a change to the form does not reach your site by itself: after every published change, copy and paste it again.',
+  copiedSame: (when: string) => `This is the same code you copied on ${when}. If you pasted it, there’s no need to paste again.`,
+  copiedOld: (when: string) => `The form has changed since you copied the code on ${when}. If you pasted it, your site still shows the previous version. Copy the code and paste it in its place.`,
+  notPublished: 'There are changes that are not published yet, and they are not in this code.',
+  leftOut: { logo: 'The logo is too large for the code, so it appears only on the form’s own page.', picture: 'The picture is too large for the code, so it appears only on the form’s own page.' } as Record<'logo' | 'picture', string>,
+  byButton: 'Open it from a button', byButtonHelp: 'Any link or button on your site that points to the form’s address opens it in place. You can also copy a ready link:', byButtonCopy: 'Copy ready link',
+  good: 'Good to know', goodPause: 'Pausing the form doesn’t remove it from your site: it keeps appearing, and anyone who sends it sees that sign-up is closed. To stop it appearing, delete the code from your site.',
+  goodCount: 'We don’t know how many people saw the form on your site, because it sends us nothing until someone signs up. Sign-ups are counted as usual.',
+  goodAgain: 'Closed it and want to see it again? Open your site in a private window.',
+  builder: 'For whoever builds the site', builderNone: 'The code sets no cookies. It only remembers, in the visitor’s browser, when the form appeared.', builderCsp: 'If your site has a Content-Security-Policy, add to it:', builderPicture: 'And for the picture inside the code:', code: 'Website code', copyCode: 'Copy code', failed: 'We couldn’t load the sharing options.',
 };
 
 export const people = {
@@ -154,4 +192,30 @@ export const designs: typeof he.designs = {
   arrivals: { name: 'New arrivals', about: 'An update when new stock comes in.' },
   event: { name: 'Events and meetups', about: 'For lectures, workshops and sale days.' },
   counter: { name: 'At the counter', about: 'Large letters, for a tablet or a scan code in the shop.' },
+  panel: { name: 'Colour panel', about: 'The title beside the form. For a business with a story to tell.' },
+  lesson: { name: 'Class or series', about: 'A frame with a centred title. For classes and series.' },
+  invitation: { name: 'Invitation', about: 'Dark ground and book letters. For an evening, a conference or a launch.' },
+  fullcolour: { name: 'Full colour', about: 'A page in one strong colour with a big button. For a shop that wants to stand out.' },
+  clean: { name: 'Almost empty', about: 'Only the words and the button, on white.' },
+  service: { name: 'Services', about: 'A soft ground. For care, advice and repairs.' },
+  article: { name: 'After an article', about: 'Sits inside a text. For whoever read to the end.' },
+  sidebar: { name: 'Side column', about: 'Narrow, with a line on top. For the column beside the content.' },
+  columns: { name: 'Two columns', about: 'Wide: the title on one side, the form on the other.' },
+  footer: { name: 'Site footer', about: 'Dark, for the end of every page.' },
+  quietline: { name: 'Quiet line', about: 'No frame and no ground. For a clean site.' },
+  welcome: { name: 'Welcome', about: 'A window in the middle, a few seconds after they arrive.' },
+  gift: { name: 'A gift for joining', about: 'A window in full colour. For whoever gives something to start with.' },
+  leaving: { name: 'Before they go', about: 'Appears when the visitor is about to leave the site.' },
+  catalogue: { name: 'Catalogue', about: 'A wide window with room for a picture of yours.' },
+  reader: { name: 'Regular readers', about: 'A framed window, after they have read much of the page.' },
+  register: { name: 'Event list', about: 'Opens only from a button or link on the site.' },
+  quietwindow: { name: 'Quiet window', about: 'White and simple, once for each visitor.' },
+  cornernote: { name: 'Corner note', about: 'Small and soft, does not cover the page.' },
+  cornersale: { name: 'Corner sale', about: 'A coloured title, after a little scrolling.' },
+  cornerhelp: { name: 'Corner advice', about: 'Dark and rounded. For professionals.' },
+  cornernews: { name: 'Corner news', about: 'A line of colour and straight edges. For a bulletin or a content site.' },
+  topbar: { name: 'Sale bar', about: 'A bar in full colour at the top of the screen.' },
+  bottombar: { name: 'Bottom bar', about: 'Soft and low, stays while they read.' },
+  countbar: { name: 'Until the event', about: 'A dark bar, with first and last days.' },
+  whitebar: { name: 'White bar', about: 'A thin line and few words.' },
 };

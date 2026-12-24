@@ -12,7 +12,7 @@ export async function surroundings(tx: Tx, tenantId: string): Promise<Surroundin
   return { brand, fieldKinds: new Map((await fieldDefs(tx, tenantId)).map((d) => [d.id, d.kind])) };
 }
 
-export const lookOf = (look: FormContent['look'], brand: Brand, logoSrc: string | null): PageLook => ({
+export const lookOf = (look: FormContent['look'], brand: Brand, logoSrc: string | null, pictureSrc: string | null = null): PageLook => ({
   palette: look.brand ? brand.palette : look.palette, accent: look.brand ? brand.accent : look.accent, font: look.brand ? brand.font : look.font,
-  logoSrc: look.logo ? logoSrc : null,
+  logoSrc: look.logo ? logoSrc : null, pictureSrc,
 });

@@ -1,5 +1,6 @@
 /** Every way to hand the form out: the link, a code to scan, ready texts, and a piece of code for a site. */
 import { useMemo } from 'react';
+import { SiteCode } from './SiteCode.tsx';
 import { Link } from 'react-router-dom';
 import { Machine } from '../../lib/bidi.tsx';
 import { Button, CopyButton, ErrorState, Loading } from '../primitives.tsx';
@@ -15,7 +16,7 @@ const Lines = ({ text, machine }: { text: string; machine: readonly string[] }) 
   <p className="kit__pre form-text">{text.split('\n').map((line, i) => <span key={i}>{machine.includes(line) ? <bdi dir="ltr">{line}</bdi> : line === '' ? '\u00a0' : line}</span>)}</p>
 );
 
-export function SharePanel({ form }: { form: FormView }) {
+export function SharePanel({ form, owner }: { form: FormView; owner: boolean }) {
   const me = useMe();
   const open = form.status === 'active' || form.status === 'paused';
   const share = useQuery<FormShare>(open ? `/api/forms/${form.id}/share` : null);
@@ -30,9 +31,12 @@ export function SharePanel({ form }: { form: FormView }) {
     { key: 'whatsapp', title: t.share.whatsapp, text: t.share.whatsappText(s.business, s.title, s.url, s.mailAddress) },
     { key: 'print', title: t.share.print, text: t.share.printText(s.business, s.url, s.mailAddress) },
   ];
+  // For a form of the site the code is the way to hand it out; for a page it is one more way.
+  const site = <SiteCode form={form} share={s} owner={owner} onNoted={share.refetch} />;
   return (
     <div className="form-share">
       {form.status === 'paused' && !form.pausedReason ? <InfoStrip tone="warn">{t.share.paused}</InfoStrip> : null}
+      {s.kind === 'page' ? null : site}
       <section className="card" aria-labelledby="form-link">
         <h2 id="form-link" className="kit__h">{t.share.link}</h2>
         <p className="form-share__link"><Machine value={s.url} /><CopyButton value={s.url} label={t.share.copy} toastMessage={t.share.copied} size={44} /></p>
@@ -61,14 +65,7 @@ export function SharePanel({ form }: { form: FormView }) {
           ))}
         </ul>
       </section>
-      <section className="card form-share__wide" aria-labelledby="form-site">
-        <h2 id="form-site" className="kit__h">{t.share.site}</h2>
-        <p>{t.share.siteHelp}</p>
-        <label className="visually-hidden" htmlFor="form-html">{t.share.code}</label>
-        <textarea id="form-html" className="input textarea kit__html" dir="ltr" readOnly rows={9} value={s.html} onFocus={(e) => e.currentTarget.select()} />
-        <p className="with-copy"><CopyButton value={s.html} label={t.share.copyCode} toastMessage={t.share.copied} size={44} /><span>{t.share.copyCode}</span></p>
-        <p className="footnote">{t.share.siteVersion}</p>
-      </section>
+      {s.kind === 'page' ? site : null}
     </div>
   );
 }

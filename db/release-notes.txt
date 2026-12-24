@@ -42,3 +42,4 @@ compatible 0422_form_coming_back.sql        two new columns, empty or with a def
 compatible 0430_invite_not_sent_yet.sql       a new empty column: a person the old release adds is shown as already asked, as before
 compatible 0431_form_already_member.sql        a new column with a default; the old release goes on asking and counting everybody
 compatible 0432_draft_ready.sql               new empty columns and a trigger that only clears them
+compatible 0455_form_code_copied.sql          two new empty columns; the old release neither writes nor reads them

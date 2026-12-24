@@ -1,15 +1,19 @@
 /** Making a form from a ready design, renaming it, and deleting it for good. */
 import { useEffect, useRef, useState } from 'react';
+import { FilterChips } from '../data.tsx';
+import { DesignFrame } from '../designer/DesignFrame.tsx';
 import { Button, ErrorState, Loading, Modal, TextField } from '../primitives.tsx';
 import { useStable } from '../automation.tsx';
 import { api } from '../../lib/api.ts';
-import { formError, LIMITS, type FormAnswer, type FormDesign, type FormSummary } from '../../lib/forms.ts';
+import { appears, FORM_KINDS, FORM_USES, formError, LIMITS, type FormAnswer, type FormDesign, type FormKind, type FormSummary, type FormUse } from '../../lib/forms.ts';
 import { useQuery } from '../../lib/hooks.tsx';
 import { forms as t } from '../../i18n/index.ts';
 
 /** A small picture of a form, from the server's own page. A form never changes under the same version, so the address names it. */
-export function FormThumb({ src, title }: { src: string; title: string }) {
-  return <span className="form-thumb"><iframe src={src} title={title} sandbox="" loading="lazy" tabIndex={-1} aria-hidden /></span>;
+export function FormThumb({ src, title, kind }: { src: string; title: string; kind: FormKind }) {
+  // One that opens over a site is a whole screen, so the picture says where it stands. The others are a page, from its top.
+  const site = appears(kind);
+  return <span className={`form-thumb${site ? ' form-thumb--site' : ''}`} aria-hidden><DesignFrame thumb src={src} width={site ? 960 : 480} height={site ? 620 : 760} title={title} /></span>;
 }
 
 export function CreateFormDialog({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (id: string) => void }) {
@@ -21,8 +25,11 @@ export function CreateFormDialog({ open, onClose, onCreated }: { open: boolean; 
   const inFlight = useRef(false);
   const close = useStable(onClose);
   useEffect(() => { if (open) { setName(''); setError(null); } }, [open]);
-  const first = designs.data?.designs[0]?.id ?? '';
-  const chosen = design || first;
+  const [kind, setKind] = useState<FormKind | 'all'>('all');
+  const [use, setUse] = useState<FormUse | 'all'>('all');
+  const shown = (designs.data?.designs ?? []).filter((d) => (kind === 'all' || d.kind === kind) && (use === 'all' || d.use === use));
+  // What is made is always one that is on the screen.
+  const chosen = shown.some((d) => d.id === design) ? design : shown[0]?.id ?? '';
   const go = async () => {
     if (inFlight.current || chosen === '') return;
     if (name.trim() === '') { setError(t.errors['form_name_required']!); return; }
@@ -32,7 +39,7 @@ export function CreateFormDialog({ open, onClose, onCreated }: { open: boolean; 
   };
   return (
     <Modal
-      open={open} title={t.create.title} onClose={close} width={640}
+      open={open} title={t.create.title} onClose={close} width={920}
       footer={<><Button variant="secondary" onClick={close}>{t.create.cancel}</Button><Button variant="primary" loading={busy} onClick={() => void go()}>{t.create.go}</Button></>}
     >
       <form className="mini-form form-create" onSubmit={(e) => { e.preventDefault(); void go(); }}>
@@ -43,12 +50,18 @@ export function CreateFormDialog({ open, onClose, onCreated }: { open: boolean; 
           <fieldset className="form-designs">
             <legend>{t.create.pick}</legend>
             <p className="footnote">{t.create.pickHelp}</p>
+            <div className="form-designs__filters">
+              <FilterChips ariaLabel={t.create.kinds} active={kind} onSelect={setKind} items={[{ key: 'all' as const, label: t.create.all }, ...FORM_KINDS.map((k) => ({ key: k, label: t.kinds[k].name }))]} />
+              <FilterChips ariaLabel={t.create.uses} active={use} onSelect={setUse} items={[{ key: 'all' as const, label: t.create.anyUse }, ...FORM_USES.map((u) => ({ key: u, label: t.uses[u] }))]} />
+            </div>
+            <p className="footnote" role="status">{shown.length === 0 ? t.create.none : t.create.found(shown.length)}</p>
             <div className="form-designs__grid">
-              {designs.data.designs.map((server) => ({ ...server, ...t.designs[server.id] })).map((d) => (
+              {shown.map((server) => ({ ...server, ...t.designs[server.id] })).map((d) => (
                 <label key={d.id} className={`form-design${chosen === d.id ? ' is-chosen' : ''}`}>
-                  <FormThumb src={`/api/form-designs/preview?design=${d.id}`} title={d.name} />
+                  <FormThumb src={`/api/form-designs/preview?design=${d.id}`} title={d.name} kind={d.kind} />
                   <span className="form-design__text">
                     <span className="form-design__name"><input type="radio" name="form-design" checked={chosen === d.id} onChange={() => setDesign(d.id)} />{d.name}</span>
+                    <span className="form-design__kind">{t.kinds[d.kind].name}</span>
                     <span className="form-design__about">{d.about}</span>
                   </span>
                 </label>

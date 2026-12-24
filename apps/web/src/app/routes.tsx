@@ -20,6 +20,8 @@ import { Shell } from './Shell.tsx';
 import { HomeScreen } from '../pages/Home.tsx';
 import { SmartGroupsScreen } from '../pages/SmartGroups.tsx';
 import { PeopleFieldsScreen } from '../pages/PeopleFields.tsx';
+import { FormsScreen } from '../pages/Forms.tsx';
+import { FormDetailScreen } from '../pages/FormDetail.tsx';
 import { PeopleHistoryScreen } from '../pages/PeopleHistory.tsx';
 import { PeopleCleanupScreen } from '../pages/PeopleCleanup.tsx';
 import { SubscribersScreen } from '../pages/Subscribers.tsx';
@@ -44,6 +46,9 @@ import { ImportBatchScreen } from '../pages/ImportBatch.tsx';
 import { TestEmailScreen } from '../pages/TestEmail.tsx';
 import { AutomationsScreen } from '../pages/Automations.tsx';
 import { AutomationDetailScreen } from '../pages/AutomationDetail.tsx';
+import { IntegrationsScreen } from '../pages/Integrations.tsx';
+import { WebhooksScreen } from '../pages/Webhooks.tsx';
+import { ApiDocsScreen } from '../pages/ApiDocs.tsx';
 import { ReportsScreen } from '../pages/Reports.tsx';
 import { SignupKitScreen } from '../pages/SignupKit.tsx';
 
@@ -65,6 +70,8 @@ export const SHELL_ROUTES: Entry[] = [
   { path: 'subscribers/fields', element: <PeopleFieldsScreen /> },
   { path: 'subscribers/history', element: <PeopleHistoryScreen /> },
   { path: 'subscribers/cleanup', element: <PeopleCleanupScreen /> },
+  { path: 'subscribers/forms', element: <OwnerScreen><FormsScreen /></OwnerScreen> },
+  { path: 'subscribers/forms/:id', element: <OwnerScreen><FormDetailScreen /></OwnerScreen> },
   { path: 'subscribers/groups', element: <GroupsScreen /> },
   { path: 'subscribers/groups/:id', element: <GroupDetailScreen /> },
   { path: 'subscribers/:id', element: <SubscriberDetailScreen /> },
@@ -84,6 +91,9 @@ export const SHELL_ROUTES: Entry[] = [
   { path: 'files/:id', element: <FileDetailScreen /> },
   { path: 'file-log', element: <FileLogScreen /> },
   { path: 'inbound', element: <OwnerScreen><InboundScreen /></OwnerScreen> },
+  { path: 'integrations', element: <OwnerScreen><IntegrationsScreen /></OwnerScreen> },
+  { path: 'integrations/webhooks', element: <OwnerScreen><WebhooksScreen /></OwnerScreen> },
+  { path: 'integrations/api-docs', element: <OwnerScreen><ApiDocsScreen /></OwnerScreen> },
   { path: 'settings', element: <SettingsScreen /> },
   ...SETTINGS_SECTIONS.map((section) => ({ path: `settings/${section}`, element: <SettingsScreen section={section} /> })),
   { path: 'help', element: <HelpScreen /> },

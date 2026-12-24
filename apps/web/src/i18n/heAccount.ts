@@ -282,7 +282,7 @@ export const reasons = {
   title: 'למה הסירו את עצמם',
   words: { too_many: 'יותר מדי הודעות', not_relevant: 'התוכן לא מתאים לי', did_not_ask: 'לא ביקשתי להצטרף', other: 'סיבה אחרת' } as Record<string, string>,
   answered: (x: number) => `ענו ${people(x)}. לא כולם עונים.`,
-  none: 'עוד אף אחד לא ענה.',
+  none: 'אף אחד לא ענה בתקופה הזו.',
   off: 'אפשר לשאול את מי שהסיר את עצמו למה, במייל שמאשר את ההסרה.',
   turnOn: 'להפעלת השאלה',
 } as const;

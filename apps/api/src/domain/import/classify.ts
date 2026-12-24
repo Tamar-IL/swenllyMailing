@@ -3,7 +3,8 @@
  *
  * Precedence, first match wins:
  *   invalid_syntax, duplicate_in_file, owner_address, platform_domain, role_address,
- *   already_on_list (ANY subscribers row, whatever its status), suppressed (any suppression),
+ *   already_on_list (ANY subscribers row, whatever its status), suppressed (any suppression, of this
+ *   mailbox under ANY spelling: `a.b+7@gmail.com` is `ab@gmail.com`, see `address_key` in 0403; or an "I did not ask" to one of the account's forms),
  *   previously_invited (tombstone under ANY configured HMAC key), platform_blocked (global block
  *   list), otherwise new.
  *
@@ -67,7 +68,8 @@ export async function classifyBatch(
       emails.length === 0 ? [] : tx.query<{ e: string }>(
         `SELECT email::text AS e FROM subscribers WHERE tenant_id = $1 AND email = ANY($2::citext[])`, [tenantId, emails]).then((r) => r.rows.map((x) => x.e)),
       emails.length === 0 ? [] : tx.query<{ e: string }>(
-        `SELECT email::text AS e FROM suppressions WHERE tenant_id = $1 AND email = ANY($2::citext[])`, [tenantId, emails]).then((r) => r.rows.map((x) => x.e)),
+        `SELECT x.e FROM unnest($2::text[]) AS x(e) WHERE EXISTS (SELECT 1 FROM suppressions s WHERE s.tenant_id = $1 AND s.address_key = address_key(x.e))
+              OR EXISTS (SELECT 1 FROM signup_form_submissions f WHERE f.tenant_id = $1 AND f.address_key = address_key(x.e) AND f.state = 'declined')`, [tenantId, emails]).then((r) => r.rows.map((x) => x.e)),
       lookupHmacs(tx, 'contact_attempts', tenantId, deps.hmac, emails),
       lookupHmacs(tx, 'blocklist', tenantId, deps.hmac, emails),
     ]);

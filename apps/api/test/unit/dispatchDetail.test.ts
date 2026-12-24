@@ -61,6 +61,17 @@ const ALL_DISPATCH_DETAILS: Record<DispatchDetail, true> = {
   file_expired: true,
   file_wrong_sender: true,
   file_unreadable: true,
+  // forms/confirm.ts (FormConfirmOutcome), `form_`-prefixed; 'not_a_form' falls through
+  form_activated: true,
+  form_details_saved: true,
+  form_already_answered: true,
+  form_clarification_queued: true,
+  form_clarification_suppressed: true,
+  form_declined: true,
+  form_wrong_sender: true,
+  form_not_verified: true,
+  form_expired: true,
+  form_suppressed: true,
   // dispatch()'s own terminal case, the 'unknown' intent (never reaches a handler at all)
   unknown_intent: true,
   // subscribe/importReply.ts (FT-2)
@@ -82,9 +93,9 @@ describe('DispatchDetail (release-UI gap list item 4)', () => {
       `docs/32-api.md §8 is missing these dispatch detail codes (each must appear as \`code\`): ${missing.join(', ')}`);
   });
 
-  it('is a genuinely closed set — exactly 29 distinct codes today, not an open-ended string', () => {
+  it('is a genuinely closed set — exactly 39 distinct codes today, not an open-ended string', () => {
     // Not load-bearing on its own (the Record above is what actually enforces the union), but a
     // guard against someone widening the type back to `string` without touching this file at all.
-    assert.equal(Object.keys(ALL_DISPATCH_DETAILS).length, 29);
+    assert.equal(Object.keys(ALL_DISPATCH_DETAILS).length, 39);
   });
 });

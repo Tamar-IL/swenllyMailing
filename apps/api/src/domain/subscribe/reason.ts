@@ -47,9 +47,11 @@ export async function recordReason(
   return true;
 }
 
-export async function countReasons(tx: Tx, tenantId: string, since: Date): Promise<{ reason: UnsubscribeReason; count: number }[]> {
+/** Both days included, as the other numbers of a report (`domain/reports/service.ts`). */
+export async function countReasons(tx: Tx, tenantId: string, period: { from: string; to: string }): Promise<{ reason: UnsubscribeReason; count: number }[]> {
   const r = await tx.query<{ reason: UnsubscribeReason; n: string }>(
-    `SELECT reason, count(*)::text AS n FROM unsubscribe_reasons WHERE tenant_id = $1 AND at >= $2 GROUP BY reason`, [tenantId, since]);
+    `SELECT reason, count(*)::text AS n FROM unsubscribe_reasons WHERE tenant_id = $1
+        AND at >= (($2::date)::timestamp AT TIME ZONE 'Asia/Jerusalem') AND at < ((($3::date) + 1)::timestamp AT TIME ZONE 'Asia/Jerusalem') GROUP BY reason`, [tenantId, period.from, period.to]);
   const of = new Map(r.rows.map((x) => [x.reason, Number(x.n)]));
   return REASONS.map((reason) => ({ reason, count: of.get(reason) ?? 0 }));
 }

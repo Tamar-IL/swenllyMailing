@@ -20,7 +20,7 @@
 import { formatIsraeliDateTime } from '../../lib/hebrew.ts';
 
 export type DashboardTemplateId = 'password_reset_code' | 'reply_to_verification_code' | 'broadcast_paused_notice'
-  | 'automation_notice' | 'team_invite_code' | 'team_changed_notice'
+  | 'webhook_paused_notice' | 'api_invites_notice' | 'form_paused_notice' | 'automation_notice' | 'team_invite_code' | 'team_changed_notice'
   | 'broadcast_done_notice' | 'broadcast_failed_notice' | 'new_subscribers_notice' | 'import_done_notice' | 'trouble_notice';
 
 /** Templates whose job payload carries a live code (and so must scrub it). */
@@ -40,11 +40,15 @@ export type DashboardTemplateParams = {
   role?: 'owner' | 'member' | undefined;
   until?: Date | undefined;
   who?: string | undefined;
+  /** webhook_paused_notice only: the name of the server, never the whole address (it can hold a token). */
+  webhookHost?: string | undefined;
   /** automation_notice only. */
   automationName?: string | undefined;
   note?: string | null | undefined;
   peopleCount?: number | undefined;
   people?: readonly string[] | undefined;
+  /** form_paused_notice only (with `reason`). */
+  formName?: string | undefined;
   at: Date;
   /** The tenant's business name, when there is one. Absent for a pre-tenant password reset. */
   tenantName?: string | null;
@@ -155,7 +159,6 @@ function broadcastPausedNotice(p: DashboardTemplateParams): RenderedMail {
   };
 }
 
-
 /** To the invited address. A person who gets this by mistake must be able to see who asked, and that ignoring it is enough. */
 function teamInviteCode(p: DashboardTemplateParams): RenderedMail {
   const until = p.until ? formatIsraeliDateTime(p.until) : null;
@@ -180,6 +183,32 @@ function teamInviteCode(p: DashboardTemplateParams): RenderedMail {
   };
 }
 
+const WEBHOOK_REASON_COPY: Record<string, string> = {
+  timeout: 'המערכת לא ענתה בזמן', connection_failed: 'לא הצלחנו להתחבר למערכת', dns_failed: 'שם השרת לא נמצא',
+  tls_failed: 'תעודת האבטחה של השרת אינה תקינה', redirect: 'המערכת הפנתה אותנו לכתובת אחרת', http_error: 'המערכת ענתה בשגיאה',
+  address_not_allowed: 'הכתובת מובילה לרשת פנימית', secret_unreadable: 'צריך ליצור סוד חתימה חדש',
+};
+
+/** An address the owner's own system listens on stopped answering, and we stopped calling it. */
+function webhookPausedNotice(p: DashboardTemplateParams): RenderedMail {
+  return {
+    subject: 'הפסקנו לשלוח עדכונים למערכת שלכם',
+    textBody: [
+      'שלום,',
+      '',
+      'ניסינו שוב ושוב לשלוח עדכונים למערכת שחיברתם, ולא הצלחנו:',
+      (p.webhookHost ?? '').slice(0, 70),
+      '',
+      `הסיבה: ${WEBHOOK_REASON_COPY[p.reason ?? ''] ?? 'השליחה נכשלה'}.`,
+      '',
+      'הפסקנו לנסות. הדיוורים והנרשמים שלכם לא נפגעו.',
+      'כשהמערכת תחזור לעבוד, היכנסו ללוח הבקרה, לעמוד החיבורים,',
+      'שלחו בדיקה והפעילו שוב.',
+      '',
+    ].join('\n'),
+  };
+}
+
 /** One line of the owner's own words in our mail: no address to click, and short enough for the 72-character rule. */
 const oneLine = (v: string, max: number): string => { const t = v.replace(/https?:\/\/\S*/gi, '').replace(/\s+/g, ' ').trim(); return [...t].length > max ? `${[...t].slice(0, max - 1).join('')}…` : t; };
 function wrap(text: string, width = 66): string[] {
@@ -190,6 +219,25 @@ function wrap(text: string, width = 66): string[] {
     else lines.push(oneLine(word, width));
   }
   return lines;
+}
+
+const INVITES_PAUSE_COPY: Record<string, string> = {
+  few_answers: 'כמעט אף אחד לא אישר את ההזמנה', declines: 'כמה אנשים ענו שהם לא ביקשו להצטרף',
+  bounces: 'הרבה מהכתובות לא קיימות', complaints: 'אנשים סימנו את ההזמנה כדואר זבל',
+};
+/** Invitations that another system sends in the owner's name: near today's number, or stopped. */
+function apiInvitesNotice(p: DashboardTemplateParams): RenderedMail {
+  if (p.reason === 'near_limit') return {
+    subject: 'הזמנות מהמערכת שחיברתם: כמעט הגעתם למכסה היומית',
+    textBody: ['שלום,', '', ...wrap('המערכת שחיברתם וטפסי ההרשמה שלכם שלחו היום כמעט את כל מיילי האישור שאפשר לשלוח ביום. אחרי שהמכסה תיגמר, הזמנות נוספות יידחו עד מחר.'), '',
+      ...wrap('המכסה גדלה מעצמה ככל שיותר אנשים מאשרים שהם רוצים להצטרף. אם לא ציפיתם לכל כך הרבה הזמנות, בדקו בלוח הבקרה, בעמוד החיבורים, אילו מפתחות פעילים.'), ''].join('\n'),
+  };
+  return {
+    subject: 'הפסקנו את ההזמנות מהמערכת שחיברתם',
+    textBody: ['שלום,', '', ...wrap('המערכת שחיברתם לא תוכל בינתיים להזמין אנשים לרשימה.'), `הסיבה: ${INVITES_PAUSE_COPY[p.reason ?? ''] ?? 'נדרשת בדיקה שלכם'}.`, '',
+      ...wrap('בדרך כלל זה אומר שהוזמנו אנשים שלא ביקשו לשמוע מכם. מי שכבר הצטרף נשאר ברשימה, והדיוורים שלכם ממשיכים כרגיל.'), '',
+      ...wrap('בדקו מאיפה הגיעו הכתובות, ואז היכנסו ללוח הבקרה, לעמוד החיבורים, והפעילו את ההזמנות שוב.'), ''].join('\n'),
+  };
 }
 
 /** People reached a "tell me" step. The addresses are the owner's own subscribers, and are the point of the message. */
@@ -308,6 +356,27 @@ function troubleNotice(p: DashboardTemplateParams): RenderedMail {
   };
 }
 
+const FORM_PAUSE_COPY: Record<string, string> = {
+  few_answers: 'כמעט אף אחד לא ענה למיילי האישור',
+  declines: 'כמה אנשים ענו שהם לא ביקשו להירשם',
+  bounces: 'הרבה מהכתובות שהוקלדו לא קיימות',
+  complaints: 'אנשים סימנו את מייל האישור כדואר זבל',
+};
+/** A form closed itself (`domain/forms/health.ts`): what happened, what still works, and what to do. */
+function formPausedNotice(p: DashboardTemplateParams): RenderedMail {
+  return {
+    subject: 'טופס ההרשמה שלכם הושהה',
+    textBody: [
+      'שלום,', '',
+      ...wrap(`סגרנו לבינתיים את הטופס "${said(p.formName, 40)}".`),
+      `הסיבה: ${FORM_PAUSE_COPY[p.reason ?? ''] ?? 'נדרשת בדיקה שלכם'}.`, '',
+      ...wrap('בדרך כלל זה אומר שמישהו מילא בטופס כתובות של אחרים. מי שכבר הצטרף נשאר ברשימה, ומי שרוצה להצטרף עדיין יכול לעשות את זה במייל.'), '',
+      ...wrap('כדי לפתוח את הטופס שוב, היכנסו ללוח הבקרה, לנרשמים ואז לטפסים. כדאי לבדוק קודם איפה הקישור מפורסם.'),
+      '',
+    ].join('\n'),
+  };
+}
+
 const TEMPLATES: Record<DashboardTemplateId, (p: DashboardTemplateParams) => RenderedMail> = {
   password_reset_code: passwordResetCode,
   reply_to_verification_code: replyToVerificationCode,
@@ -319,7 +388,10 @@ const TEMPLATES: Record<DashboardTemplateId, (p: DashboardTemplateParams) => Ren
   new_subscribers_notice: newSubscribersNotice,
   import_done_notice: importDoneNotice,
   trouble_notice: troubleNotice,
+  webhook_paused_notice: webhookPausedNotice,
+  api_invites_notice: apiInvitesNotice,
   automation_notice: automationNotice,
+  form_paused_notice: formPausedNotice,
 };
 
 export const DASHBOARD_TEMPLATE_IDS = Object.keys(TEMPLATES) as DashboardTemplateId[];
@@ -370,10 +442,12 @@ export type SendDashboardMailPayload = {
   /** ISO instant an invitation ends. */
   until?: string | undefined;
   who?: string | undefined;
+  webhookHost?: string | undefined;
   automationName?: string | undefined;
   note?: string | null | undefined;
   peopleCount?: number | undefined;
   people?: readonly string[] | undefined;
+  formName?: string | undefined;
   tenantId?: string | null;
   tenantName?: string | null;
 };

@@ -20,6 +20,7 @@
  * from a released message does not touch the platform-wide block list (an operator, not the person,
  * vouched for the sender).
  */
+import { yesFrom } from '../forms/limits.ts';
 import type { Tx } from '../../db/pool.ts';
 import type { Queue } from '../../jobs/queue.ts';
 import { audit } from '../audit/log.ts';
@@ -111,6 +112,9 @@ export async function handleImportReply(
       await audit(tx, { ...base, action: 'import.confirmed', decision: 'granted', actorType: 'inbound',
         subjectType: 'import_batch', subjectId: batchId, detail: {} });
       await bumpAndEvaluate(tx, { ...deps, at }, tenant.id, batchId, 'confirmed');
+      // A "yes" to an invitation a program sent earns the account room, like a "yes" to its form. Hashes only: the counters are the platform's.
+      const byApi = await tx.query(`SELECT 1 FROM import_batches WHERE tenant_id = $1 AND id = $2 AND via_api`, [tenant.id, batchId]);
+      if ((byApi.rowCount ?? 0) > 0) await deps.queue.enqueue(tx, { kind: 'credit_form_yes', tenantId: tenant.id, payload: yesFrom(subscriber.email, null), idempotencyKey: `form-yes:${batchId}` });
     }
     return { handled: true, detail: r.kind === 'activated' || r.kind === 'already_active' || r.kind === 'suppressed'
       ? r.kind : 'unknown_token' };

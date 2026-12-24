@@ -199,28 +199,9 @@ export const rules = {
   } as Record<string, string>,
 } as const;
 
+/** The words of a comparison between the two subjects of one mailing. The reports screen has its own file, heReports.ts. */
 export const reports = {
-  title: 'דוחות',
-  why: 'אין כאן אחוזי פתיחה או הקלקה: דואר מסונן חוסם את המדידה, ומספר כזה היה מטעה. "ביקשו קובץ" הוא מספר האנשים שביקשו קובץ בתוך שבוע מקבלת ההודעה.',
-  activeNow: 'נרשמים פעילים כרגע',
-  growthTitle: 'הרשימה בשנה האחרונה',
-  joined: 'הצטרפו',
-  left: 'הוסרו',
-  bounced: 'כתובות שחזרו',
-  chartLabel: 'הצטרפויות והסרות בכל חודש. אפשר לעבור בין החודשים בחצים.',
-  chartHint: 'הזמן מתקדם מימין לשמאל.',
-  readout: '{month}: הצטרפו {joined} · הוסרו {left}',
-  tableTitle: 'המספרים לפי חודש',
-  month: 'חודש',
-  noGrowth: 'עדיין אין תנועה ברשימה בשנה האחרונה.',
-  broadcastsTitle: 'השוואת דיוורים',
-  broadcastsCaption: '20 הדיוורים האחרונים. הסרות ובקשות קבצים נספרות בתוך שבוע מהשליחה.',
-  noBroadcasts: 'עוד לא נשלחו דיוורים.',
-  automationsTitle: 'הודעות אוטומטיות',
-  noAutomations: 'עוד לא נשלחו הודעות אוטומטיות.',
   col: { subject: 'נושא', date: 'נשלח', sent: 'נשלחו', requests: 'ביקשו קובץ', left: 'הוסרו', bounced: 'חזרו', complained: 'תלונות', automation: 'אוטומציה' },
-  step: '{name}, הודעה {n}',
-  months: ['ינו׳', 'פבר׳', 'מרץ', 'אפר׳', 'מאי', 'יוני', 'יולי', 'אוג׳', 'ספט׳', 'אוק׳', 'נוב׳', 'דצמ׳'],
 } as const;
 
 export const copies = {

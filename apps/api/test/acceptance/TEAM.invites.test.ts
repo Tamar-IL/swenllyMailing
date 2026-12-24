@@ -211,8 +211,13 @@ describe('TEAM: invitations', () => {
     for (let i = 0; i < 6; i++) { clock.advance(61_000); seen.push(await ask()); }
     assert.deepEqual(seen, ['ok', 'ok', 'ok', 'ok', '429 too_many_sends', '429 too_many_sends']);
     await su.query(`INSERT INTO suppressions (tenant_id, email, reason, permanent, source) VALUES ($1, 'spam@inv.example', 'complaint', true, 'delivery_webhook')`, [shop.id]);
-    const no = await api<Err>(t, owner, 'POST', '/api/team/invites', { email: 'Spam@inv.example', role: 'member' });
-    assert.deepEqual([no.status, no.body.error], [409, 'address_complained']);
+    for (const email of ['Spam@inv.example', 'spam+again@inv.example']) {
+      const no = await api<Err>(t, owner, 'POST', '/api/team/invites', { email, role: 'member' });
+      assert.deepEqual([no.status, no.body.error], [409, 'address_complained'], email);
+    }
+    // The same mailbox under another spelling shares the same allowance.
+    const other = await api<Err>(t, owner, 'POST', '/api/team/invites', { email: 'bomb+1@inv.example', role: 'member' });
+    assert.equal(other.body.error, 'too_many_sends');
     const soon = await invited('later@inv.example'); clock.advance(61_000);
     await su.query(`INSERT INTO suppressions (tenant_id, email, reason, permanent, source) VALUES ($1, 'later@inv.example', 'complaint', true, 'delivery_webhook')`, [shop.id]);
     assert.equal((await api<Err>(t, owner, 'POST', `/api/team/invites/${soon.id}/resend`)).body.error, 'address_complained');

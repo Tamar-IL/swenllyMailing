@@ -58,7 +58,7 @@ export function sendDashboardMailHandler(deps: {
       broadcastSubject: payload.broadcastSubject, sentCount: payload.sentCount, reason: payload.reason,
       count: payload.count, automation: payload.automation,
       role: payload.role, who: payload.who, until: payload.until ? new Date(payload.until) : undefined,
-      automationName: payload.automationName, note: payload.note, peopleCount: payload.peopleCount, people: payload.people,
+      automationName: payload.automationName, note: payload.note, peopleCount: payload.peopleCount, people: payload.people, webhookHost: payload.webhookHost, formName: payload.formName,
     });
 
     const problems = assertDashboardMailRules(rendered);

@@ -41,6 +41,8 @@ import { createServer, type AppServer } from './http/server.ts';
 import { registerInboundWebhook } from './http/routes/webhooks.inbound.ts';
 import { registerDeliveryWebhook } from './http/routes/webhooks.delivery.ts';
 import { registerOneClickUnsubscribe } from './http/routes/unsubscribe.oneclick.ts';
+import { registerPublicForms } from './http/routes/forms.public.ts';
+import { creditFormYesHandler, joinFormGroupsHandler, processFormSignupHandler } from './jobs/handlers/forms.ts';
 import { isSecureOrigin } from './http/cookies.ts';
 import type { ComposeConfig } from './domain/broadcast/compose.ts';
 import { registerRoutes } from './http/kernel.ts';
@@ -59,6 +61,9 @@ import { scheduleBillingSteps } from './domain/billing/schedule.ts';
 import { billingRenewHandler } from './jobs/handlers/billingRenew.ts';
 import { sendOperatorAlertHandler } from './jobs/handlers/sendOperatorAlert.ts';
 import { postOperatorWebhookHandler } from './jobs/handlers/postOperatorWebhook.ts';
+import { deliverWebhookHandler, purgeApiRecordsHandler } from './jobs/handlers/webhooks.ts';
+import { registerV1Routes } from './http/v1/kernel.ts';
+import { V1_ROUTES } from './http/v1/routes.manifest.ts';
 import type { PipelineDeps } from './domain/inbound/pipeline.ts';
 import { isDatabaseUnreachable } from './db/pool.ts';
 import { hostname } from 'node:os';
@@ -182,6 +187,9 @@ export function createApp(options: CreateAppOptions): App {
       db, logger, clock, retentionDays: config.assistant.conversationRetentionDays,
     }),
     process_inbound: processInboundHandler(pipeline),
+    process_form_signup: processFormSignupHandler({ db, queue, clock, logger, platformMailDomain: config.platformMailDomain, pendingTtlDays: config.limits.pendingSubscriberTtlDays }),
+    join_form_groups: joinFormGroupsHandler({ db, queue, clock }),
+    credit_form_yes: creditFormYesHandler({ db, clock }),
     send_mail: sendMailHandler({
       db, clock, outboundMail: ports.outboundMail, platformMailDomain: config.platformMailDomain,
       blobStore: ports.blobStore,
@@ -277,6 +285,8 @@ export function createApp(options: CreateAppOptions): App {
       quota: ports.driveQuota, quotaHeadroomBytes: config.driveConnect.quotaHeadroomBytes,
       alertWindowSeconds: config.alerts.windowSeconds,
     }),
+    deliver_webhook: deliverWebhookHandler({ db, clock, queue, kms: ports.webhookKms, http: ports.webhookHttp }),
+    purge_api_records: purgeApiRecordsHandler({ db, clock, logger }),
     purge_oauth_authorizations: purgeOauthAuthorizationsHandler({ db, logger, clock }),
     // Subscription billing (§5.1). Registered only when billing is on: with BILLING_ENABLED=false
     // nothing may charge, so there is no handler for a stray job to reach.
@@ -311,7 +321,10 @@ export function createApp(options: CreateAppOptions): App {
       'purge_import_rows',
       // FT-2 Phase 4: assistant conversations past their retention (doc 20 §6.8).
       'purge_assistant_conversations',
+      'purge_api_records',
     ],
+    // An account may keep four of the twenty places busy, and start ten a second on average.
+    sideLane: { kind: 'deliver_webhook', size: 20, perTenant: 4, perMinute: 600 },
     // D9: same tick-driven-scheduler shape as the purge kinds above, but per-tenant local-hour
     // scheduling needs its own decision function rather than a shared window index — see
     // `domain/digest/schedule.ts`'s header.
@@ -378,6 +391,8 @@ export function createApp(options: CreateAppOptions): App {
     alertWindowSeconds: config.alerts.windowSeconds,
   });
   registerOneClickUnsubscribe(http, { db, queue, clock, logger });
+  registerPublicForms(http, { db, queue, clock, logger, blobStore: ports.blobStore, sessionSecret: config.sessionSecret,
+    platformMailDomain: config.platformMailDomain, pendingTtlDays: config.limits.pendingSubscriberTtlDays });
 
   // The dashboard API. Every entry comes from the manifest, which is what makes the AC-D2
   // isolation test table-driven and what makes `test/arch/routes.test.ts` able to fail the build
@@ -393,7 +408,9 @@ export function createApp(options: CreateAppOptions): App {
   };
 
   const assistant = createAssistantRuntime({ config, db, clock, llm: ports.llm, commitGate: makeCommitGate(db, imports), logger });
-  registerRoutes(http, { config, db, clock, logger, queue, ports, lanes, compose, pipeline, driveConnect, imports, assistant }, API_ROUTES);
+  registerRoutes(http, { config, db, clock, logger, queue, ports, lanes, compose, pipeline, driveConnect, imports, assistant, webhookKms: ports.webhookKms }, API_ROUTES);
+  // The public API: its own door, its own key, its own list (`http/v1/kernel.ts`).
+  registerV1Routes(http, { config, db, clock, logger, queue, ports, lanes, compose, pipeline, driveConnect, imports, assistant, webhookKms: ports.webhookKms }, V1_ROUTES);
 
   const NIL_UUID = '00000000-0000-0000-0000-000000000000';
   const ASSISTANT_ROLE = 'swenlly_assistant';

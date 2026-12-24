@@ -15,6 +15,7 @@ import { shownField } from '../../lib/peopleValues.ts';
 import { formatDateTime } from '../../lib/format.ts';
 import { useMe, useQuery, useToast } from '../../lib/hooks.tsx';
 import * as t from '../../i18n/hePeople.ts';
+import { fromForm } from '../../i18n/heForms.ts';
 
 export function ProfileCard({ detail, onChanged }: { detail: SubscriberDetail; onChanged: () => void }) {
   const owner = useMe().user.role === 'owner';
@@ -22,14 +23,16 @@ export function ProfileCard({ detail, onChanged }: { detail: SubscriberDetail; o
   const list = useQuery<FieldList>('/api/subscriber-fields');
   const fields = list.data?.fields ?? [];
   const [editing, setEditing] = useState(false);
+  const typed = (key: string) => (profile.fromForm?.includes(key) ? <span className="footnote from-form">{fromForm.mark}</span> : null);
   return (
     <div className="profile">
       <Section title={t.profile.title} action={owner && list.data ? <Button variant="secondary" size="sm" onClick={() => setEditing(true)}>{t.profile.edit}</Button> : undefined}>
         <PairGrid>
-          <Pair label={t.profile.name}><UserText value={subscriber.name} fallback={t.profile.noName} /></Pair>
-          {fields.map((f) => <Pair key={f.id} label={f.name}><UserText value={shownField(f.kind, profile.fields[f.id])} fallback={t.profile.empty} /></Pair>)}
+          <Pair label={t.profile.name}><UserText value={subscriber.name} fallback={t.profile.noName} />{typed('name')}</Pair>
+          {fields.map((f) => <Pair key={f.id} label={f.name}><UserText value={shownField(f.kind, profile.fields[f.id])} fallback={t.profile.empty} />{typed(f.id)}</Pair>)}
           <Pair label={t.profile.lastSent}>{profile.lastSentAt ? <span className="num">{formatDateTime(profile.lastSentAt)}</span> : <span className="muted">{t.profile.neverSent}</span>}</Pair>
         </PairGrid>
+        {(profile.fromForm ?? []).length > 0 ? <p className="footnote">{fromForm.why}</p> : null}
         {list.data && fields.length === 0 && owner ? <p className="footnote">{t.profile.noFields} <Link to="/subscribers/fields">{t.profile.toFields}</Link></p> : null}
       </Section>
       <GroupsPart subscriberId={subscriber.id} groups={profile.groups} owner={owner} onChanged={onChanged} />

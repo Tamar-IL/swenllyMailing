@@ -7,6 +7,7 @@ import { HttpError, notFound } from '../kernel.ts';
 import type { Tx } from '../../db/pool.ts';
 import { AudienceError } from '../../domain/broadcast/audience.ts';
 import { AutomationError } from '../../domain/automations/service.ts';
+import { CampaignError } from '../../domain/broadcast/campaigns.ts';
 import { DesignRefused } from '../../domain/design/service.ts';
 import { BrandError } from '../../domain/brand/service.ts';
 import { PictureError } from '../../domain/pictures/service.ts';
@@ -31,7 +32,7 @@ export function requireOwner(ctx: Ctx): void {
 
 /** A domain refusal as the HTTP error the contract names. Anything else is not ours to map. */
 export function toHttp(err: unknown): HttpError | null {
-  if (err instanceof GroupError || err instanceof TemplateError || err instanceof DesignRefused || err instanceof AutomationError || err instanceof PictureError || err instanceof BrandError) return new HttpError(err.status, err.code, err.code, { ...err.detail });
+  if (err instanceof GroupError || err instanceof TemplateError || err instanceof DesignRefused || err instanceof AutomationError || err instanceof PictureError || err instanceof BrandError || err instanceof CampaignError) return new HttpError(err.status, err.code, err.code, { ...err.detail });
   if (err instanceof AudienceError) {
     const status = err.code === 'audience_group_not_found' ? 404 : err.code === 'audience_invalid' ? 400 : 409;
     return new HttpError(status, err.code, err.code);

@@ -89,7 +89,7 @@ export type BroadcastSummary = {
   paced: PacedSend;
 };
 
-type StatsRow = {
+export type StatsRow = {
   broadcast_id: string; subject: string; status: string; started_at: Date | null;
   completed_at: Date | null; scheduled_at: Date | null; recipient_count: number; created_at: Date;
   lint_status: string; paused_reason: string | null; ai_assisted: boolean; held_until: Date | null; automation_id: string | null;
@@ -100,7 +100,7 @@ type StatsRow = {
 const n = (v: string | number | null | undefined): number => Number(v ?? 0);
 
 /** The summary columns, shared by the list and the report so the two can never disagree. */
-const SUMMARY_COLUMNS = `
+export const SUMMARY_COLUMNS = `
   v.broadcast_id, v.subject, v.status::text AS status, v.started_at, v.completed_at,
   b.scheduled_at,
   v.recipient_count, b.created_at, b.lint_status::text AS lint_status, b.paused_reason, b.ai_assisted, b.held_until, b.automation_id,
@@ -112,7 +112,7 @@ const SUMMARY_FROM = `
   FROM v_broadcast_stats v
   JOIN broadcasts b ON b.tenant_id = v.tenant_id AND b.id = v.broadcast_id`;
 
-const toSummary = (r: StatsRow): BroadcastSummary => ({
+export const toSummary = (r: StatsRow): BroadcastSummary => ({
   id: r.broadcast_id,
   subject: r.subject,
   status: r.status as BroadcastStatus,

@@ -119,6 +119,22 @@ const broadcastSummary: Check = (v, at) => {
   obj(summaryFields, ['id', 'status', 'resumable', 'alreadyReceived', 'remaining'])(v, at);
   pausedRule(at, v as Record<string, unknown>);
 };
+const TABS_ = ['sent', 'drafts', 'outbox', 'archive'];
+const perTab = obj({ sent: num, drafts: num, outbox: num, archive: num }, TABS_);
+const stepState = obj({ done: bool, missing: nullable(str) }, ['done', 'missing']);
+const campaignOnly = {
+  tab: oneOf(TABS_), internalName: nullable(str), folderId: nullable(str), designed: bool, snippet: nullable(str), contentVersion: num,
+  editedAt: str, cancelledAt: nullable(str), archivedAt: nullable(str), underReview: bool,
+  audience: obj({ kind: nullable(oneOf(['all', 'group'])), groupId: nullable(str), groupName: nullable(str), groupGone: bool }, ['kind', 'groupId', 'groupName', 'groupGone']),
+  steps: nullable(obj({ content: stepState, audience: stepState, send: obj({ ready: bool, warnings: num }, ['ready', 'warnings']) }, ['content', 'audience', 'send'])),
+  results: nullable(obj({ sent: num, bounced: num, complained: num, unsubscribed: num, fileRequests: num }, ['sent', 'bounced', 'complained', 'unsubscribed', 'fileRequests'])),
+};
+/** `GET /api/campaigns`. The API's own test runs this on real answers, so it cannot drift from the server. */
+const campaignPage: Check = (v, at) => {
+  const row: Check = (r, where) => { obj({ ...summaryFields, ...campaignOnly }, ['id', 'subject', 'status', ...Object.keys(campaignOnly)])(r, where); pausedRule(where, r as Record<string, unknown>); };
+  obj({ rows: arr(row), nextCursor: nullable(str), counts: perTab, matching: perTab, paused: num, folders: arr(obj({ id: str, name: str, campaigns: num }, ['id', 'name', 'campaigns'])) },
+    ['rows', 'nextCursor', 'counts', 'matching', 'paused', 'folders'])(v, at);
+};
 const broadcastReport: Check = (v, at) => {
   if (typeof v !== 'object' || v === null) return fail(at, 'expected an object');
   const o = v as Record<string, unknown>;
@@ -174,6 +190,7 @@ const RULES: Rule[] = [
   { test: /^\/api\/assistant\/messages$/, method: 'POST', check: obj({ turnId: str, diverted: bool }, ['turnId', 'diverted']) },
   { test: /^\/api\/assistant\/turns\/[^/]+$/, method: 'GET', check: turnBody },
   { test: /^\/api\/assistant\/turns\/[^/]+\/cancel$/, method: 'POST', check: obj({ cancelRequested: bool }, ['cancelRequested']) },
+  { test: /^\/api\/campaigns$/, method: 'GET', check: campaignPage },
   { test: /^\/api\/broadcasts$/, method: 'GET', check: (v, at) => obj({ rows: arr(broadcastSummary), nextCursor: loose, total: loose }, ['rows'])(v, at) },
   { test: /^\/api\/broadcasts\/[^/]+\/review$/, method: 'GET', check: broadcastReview },
   { test: /^\/api\/broadcasts\/[^/]+$/, method: 'GET', check: broadcastReport },
@@ -198,4 +215,22 @@ export function broadcastSummaryFixture(over: Record<string, unknown> = {}): Rec
     paced: { sent: 0, total: 0, nextWindowAt: null, estimatedCompletionAt: null },
     ...over,
   };
+}
+
+/** A row of the campaigns list, from the same summary the rest of the screens use. `tab` follows from the status unless given. */
+export function campaignFixture(over: Record<string, unknown>): Record<string, unknown> {
+  const base = broadcastSummaryFixture({}); const status = String(over['status'] ?? base['status']);
+  const tab = status === 'draft' ? 'drafts' : ['scheduled', 'sending', 'paused'].includes(status) ? 'outbox' : over['archivedAt'] ? 'archive' : 'sent';
+  return {
+    ...base, tab, internalName: null, folderId: null, designed: false, snippet: 'text', contentVersion: 1, editedAt: '2026-12-01T10:00:00Z',
+    cancelledAt: null, archivedAt: null, underReview: false, audience: { kind: 'all', groupId: null, groupName: null, groupGone: false },
+    steps: status === 'draft' ? { content: { done: true, missing: null }, audience: { done: true, missing: null }, send: { ready: true, warnings: 0 } } : null,
+    results: tab === 'sent' ? { sent: 0, bounced: 0, complained: 0, unsubscribed: 0, fileRequests: 0 } : null, ...over,
+  };
+}
+/** What the server answers for a set of rows: the tab asked for in the address, and the counts of all of them. */
+export function campaignPageFixture(rows: Record<string, unknown>[], path: string, over: Record<string, unknown> = {}): Record<string, unknown> {
+  const tab = new URLSearchParams(path.split('?')[1] ?? '').get('tab') ?? 'sent';
+  const counts = Object.fromEntries(TABS_.map((t) => [t, rows.filter((r) => r['tab'] === t).length]));
+  return { rows: rows.filter((r) => r['tab'] === tab), nextCursor: null, counts, matching: counts, paused: rows.filter((r) => r['status'] === 'paused').length, folders: [], ...over };
 }

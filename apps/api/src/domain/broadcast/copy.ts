@@ -17,6 +17,15 @@ import type { AudienceInput } from './audience.ts';
 import { createDraft, findBroadcast, type BroadcastRow } from './compose.ts';
 
 export type CopyInput = { tenant: TenantRow; userId: string; broadcastId: string; platformMailDomain: string; at: Date };
+/** `Name (2)`: the next free number, so two copies of one mailing can be told apart. Only a named mailing has one to number. */
+async function nextName(tx: Tx, tenantId: string, name: string): Promise<string> {
+  const stem = name.replace(/ \(\d{1,3}\)$/, '');
+  const taken = new Set((await tx.query<{ n: string }>(
+    `SELECT internal_name AS n FROM broadcasts WHERE tenant_id = $1 AND internal_name IS NOT NULL AND starts_with(internal_name, $2)`, [tenantId, [...stem].slice(0, 94).join('')])).rows.map((r) => r.n));
+  for (let i = 2; i < 1000; i++) { const n = `${[...stem].slice(0, 94).join('')} (${i})`; if (!taken.has(n)) return n; }
+  return name;
+}
+
 export type CopyOutcome = { broadcast: BroadcastRow; droppedFiles: number; droppedConditions: number };
 
 async function copyDraft(tx: Tx, input: CopyInput, src: BroadcastRow, audience: AudienceInput | null): Promise<CopyOutcome> {
@@ -32,6 +41,11 @@ async function copyDraft(tx: Tx, input: CopyInput, src: BroadcastRow, audience: 
     const reusable = await withoutGone(tx, input.tenant, input.platformMailDomain, src.design);
     if (reusable.design === null) throw err;
     out = { broadcast: await make(reusable.design), droppedFiles: reusable.droppedFiles, droppedConditions: reusable.droppedConditions };
+  }
+  if (src.internalName !== null || src.folderId !== null) {
+    const name = src.internalName === null ? null : await nextName(tx, input.tenant.id, src.internalName);
+    await tx.query(`UPDATE broadcasts SET internal_name = $3, folder_id = $4 WHERE tenant_id = $1 AND id = $2`, [input.tenant.id, out.broadcast.id, name, src.folderId]);
+    out.broadcast = { ...out.broadcast, internalName: name, folderId: src.folderId };
   }
   await audit(tx, { tenantId: input.tenant.id, action: 'broadcast.duplicated', decision: 'accepted', actorType: 'user', actorUserId: input.userId,
     broadcastId: out.broadcast.id, at: input.at, detail: { from: src.id, missedOnly: audience?.kind === 'group' } });

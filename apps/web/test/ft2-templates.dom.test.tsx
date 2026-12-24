@@ -5,6 +5,7 @@
  */
 import { rtl, React, router, hooks, he, installFetch, calls, wait } from './helpers/dom.tsx';
 import * as heD from '../src/i18n/heDesigner.ts';
+import { campaignFixture, campaignPageFixture } from './helpers/contract.ts';
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -481,17 +482,14 @@ describe('new template context from the list endpoint', () => {
 describe('broadcast list: paused reason per row', () => {
   it('names the reason, links to review again, and offers no link for owner_inactive', async () => {
     const { BroadcastsScreen } = await import('../src/pages/Broadcasts.tsx');
-    const row = (id: string, subject: string, pausedReason: string | null) => ({
-      id, subject, status: 'paused', createdAt: '2026-12-01T10:00:00Z', startedAt: null, completedAt: null, scheduledAt: null,
-      recipientCount: 3, pausedReason, resumable: pausedReason === 'audience_changed', alreadyReceived: 0, remaining: 3, lintStatus: 'pass',
-      outcomes: { materialized: 0, queued: 0, sent: 0, delivered: 0, bounced: 0, complained: 0, skipped: 0, noLongerActive: 0 },
-      paced: { sent: 0, total: 3, nextWindowAt: null, estimatedCompletionAt: null },
+    const row = (id: string, subject: string, pausedReason: string | null) => campaignFixture({
+      id, subject, status: 'paused', recipientCount: 3, pausedReason, resumable: pausedReason === 'audience_changed', remaining: 3,
     });
     installFetch({
       '/api/home': () => ({ json: { counters: { active: 3, pending: 0 } } }),
-      '/api/broadcasts': () => ({ json: { rows: [row('b1', 'א', 'audience_changed'), row('b2', 'ב', 'owner_inactive')] } }),
+      '/api/campaigns': ({ path }) => ({ json: campaignPageFixture([row('b1', 'א', 'audience_changed'), row('b2', 'ב', 'owner_inactive')], path) }),
     });
-    const ui = render(<hooks.ToastProvider><hooks.AuthProvider><MemoryRouter><BroadcastsScreen /></MemoryRouter></hooks.AuthProvider></hooks.ToastProvider>);
+    const ui = render(<hooks.ToastProvider><hooks.AuthProvider><MemoryRouter initialEntries={['/broadcasts?tab=outbox']}><BroadcastsScreen /></MemoryRouter></hooks.AuthProvider></hooks.ToastProvider>);
     const has = (t: string) => (_: string, el: Element | null) => el?.tagName === 'LI' && el.textContent!.includes(t);
     await ui.findByText(has(he.pausedBroadcast.reasons['audience_changed']!));
     ui.getByText(has(he.pausedBroadcast.reasons['owner_inactive']!));
@@ -500,30 +498,29 @@ describe('broadcast list: paused reason per row', () => {
 
   it('M-A and the one count: a resumable owner_inactive row continues to the remaining people; counts agree with the pause email', async () => {
     const { BroadcastsScreen } = await import('../src/pages/Broadcasts.tsx');
-    const { broadcastSummaryFixture } = await import('./helpers/contract.ts');
-    const row = (id: string, over: Record<string, unknown>) => broadcastSummaryFixture({
+    const row = (id: string, over: Record<string, unknown>) => campaignFixture({
       id, subject: id, status: 'paused', recipientCount: 5, ...over,
     });
     const outcomes = (sent: number, delivered: number, bounced: number, complained: number) =>
       ({ materialized: 5, queued: 5 - sent - delivered - bounced - complained, sent, delivered, bounced, complained, skipped: 0, noLongerActive: 0 });
     installFetch({
       '/api/home': () => ({ json: { counters: { active: 5, pending: 0 } } }),
-      '/api/broadcasts': () => ({ json: { rows: [
+      '/api/campaigns': ({ path }) => ({ json: campaignPageFixture([
         row('ידוע', { pausedReason: 'owner_inactive', resumable: true, alreadyReceived: 2, remaining: 3, outcomes: outcomes(1, 1, 0, 0), paced: { sent: 2, total: 5, nextWindowAt: null, estimatedCompletionAt: null } }),
         row('ממתין', { pausedReason: 'owner_inactive', resumable: false, alreadyReceived: 2, remaining: 3, outcomes: outcomes(0, 0, 1, 1), paced: { sent: 2, total: 5, nextWindowAt: null, estimatedCompletionAt: null } }),
         row('צוות', { pausedReason: 'operator', alreadyReceived: 0, remaining: 5 }),
-      ] } }),
+      ], path) }),
     });
-    const ui = render(<hooks.ToastProvider><hooks.AuthProvider><MemoryRouter><BroadcastsScreen /></MemoryRouter></hooks.AuthProvider></hooks.ToastProvider>);
-    const li = async (subject: string) => (await ui.findAllByText((_: string, el: Element | null) => el?.tagName === 'LI' && el.textContent!.startsWith(subject)))[0]!;
+    const ui = render(<hooks.ToastProvider><hooks.AuthProvider><MemoryRouter initialEntries={['/broadcasts?tab=outbox']}><BroadcastsScreen /></MemoryRouter></hooks.AuthProvider></hooks.ToastProvider>);
+    const li = async (subject: string) => (await ui.findAllByText((_: string, el: Element | null) => el?.tagName === 'LI' && el.querySelector('h2')?.textContent!.startsWith(subject) === true))[0]!;
     const resumable = await li('ידוע');
     assert.match(resumable.textContent!, new RegExp(he.pausedBroadcast.continueRemaining(3)));
-    assert.equal(resumable.querySelector('a')!.getAttribute('href'), '/broadcasts/new?draft=ידוע');
+    assert.equal(within(resumable).getByRole('link', { name: he.pausedBroadcast.continueRemaining(3) }).getAttribute('href'), '/broadcasts/new?draft=ידוע');
     // 2 bounced/complained people DID get the mail: "already received" is 2, never "nothing was sent"
     const waiting = await li('ממתין');
     assert.match(waiting.textContent!, new RegExp(he.pausedBroadcast.sentLine(2)));
     assert.match(waiting.textContent!, new RegExp(he.pausedBroadcast.ownerInactiveWaiting(3)));
-    assert.equal(waiting.querySelector('a'), null);
+    assert.equal(waiting.querySelector('.campaign__pause a'), null);
     // only an operator pause names the team
     const team = await li('צוות');
     assert.match(team.textContent!, /צוות Swenlly/);

@@ -33,4 +33,4 @@ doc (11, L-01), and the filter spike's result form has no picture result. Pictur
 | Help, notifications bell, business switcher | Missing | Wave 3 |
 | Products / e-commerce, Sites | Missing; outside the PRD | Founder's decision |
 | Link tracking, opens | None, a promise to the reader | Stays out |
-| Interface in other languages | Hebrew only, hard-wired | Founder's decision |
+| Interface and emails in other languages | Hebrew only, hard-wired | **Decided: English too.** Straight after wave 1 is merged |

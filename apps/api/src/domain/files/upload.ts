@@ -91,6 +91,23 @@ export async function uploadFile(deps: UploadDeps, input: UploadInput): Promise<
   const name = sanitizeFileName(input.name);
   const sha256 = createHash('sha256').update(input.bytes).digest('hex');
 
+  // 0. Refuse what is already over the limit before a byte is stored: refused bytes used to stay on the disk. The locked check
+  // below still decides; only uploads racing each other over the line can leave one behind.
+  const overLimit = (usage: { fileCount: number; bytesUsed: number }): void => {
+    if (usage.fileCount >= deps.quota.maxFiles) {
+      throw new UploadFileLimitExceededError(
+        `tenant already has ${usage.fileCount} active files, at or above the ${deps.quota.maxFiles} limit`,
+        { fileCount: usage.fileCount, maxFiles: deps.quota.maxFiles });
+    }
+    if (usage.bytesUsed + input.bytes.length > deps.quota.bytesQuota) {
+      throw new UploadQuotaExceededError(
+        `this upload (${input.bytes.length}B) would bring usage to ` +
+        `${usage.bytesUsed + input.bytes.length}B, above the ${deps.quota.bytesQuota}B quota`,
+        { bytesUsed: usage.bytesUsed, bytesQuota: deps.quota.bytesQuota, uploadBytes: input.bytes.length });
+    }
+  };
+  overLimit(await deps.db.withTenant(input.tenantId, (tx) => getTenantFileUsage(tx, input.tenantId)));
+
   // 1. Our canonical bytes first. Content-addressed, so this is cheap and idempotent even for a
   // request that step 0+2 below goes on to reject — no `files` row is ever created for it, so it
   // costs nothing beyond the store write itself (unchanged from the original design's step 1).
@@ -125,18 +142,7 @@ export async function uploadFile(deps: UploadDeps, input: UploadInput): Promise<
       `SELECT pg_advisory_xact_lock(hashtextextended('swenlly.upload_quota:' || $1::text, 0))`,
       [input.tenantId]);
 
-    const usage = await getTenantFileUsage(tx, input.tenantId);
-    if (usage.fileCount >= deps.quota.maxFiles) {
-      throw new UploadFileLimitExceededError(
-        `tenant already has ${usage.fileCount} active files, at or above the ${deps.quota.maxFiles} limit`,
-        { fileCount: usage.fileCount, maxFiles: deps.quota.maxFiles });
-    }
-    if (usage.bytesUsed + input.bytes.length > deps.quota.bytesQuota) {
-      throw new UploadQuotaExceededError(
-        `this upload (${input.bytes.length}B) would bring usage to ` +
-        `${usage.bytesUsed + input.bytes.length}B, above the ${deps.quota.bytesQuota}B quota`,
-        { bytesUsed: usage.bytesUsed, bytesQuota: deps.quota.bytesQuota, uploadBytes: input.bytes.length });
-    }
+    overLimit(await getTenantFileUsage(tx, input.tenantId));
 
     const row = await insertFile(tx, {
       tenantId: input.tenantId, name, sizeBytes: blob.sizeBytes, contentType: input.contentType,

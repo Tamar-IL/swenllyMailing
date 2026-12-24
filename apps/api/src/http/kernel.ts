@@ -39,6 +39,7 @@ import { resolveSession, type AuthPrincipal } from '../domain/auth/identity.ts';
 import { sessionKey as hashSession } from '../lib/secrets.ts';
 import type { FileDeliveryHook } from '../domain/dashboard/inbound.ts';
 import { csrfTokenFor, readCookie, SESSION_COOKIE } from './cookies.ts';
+import { editorMay } from './editorAccess.ts';
 
 export class HttpError extends AppError {
   readonly status: number;
@@ -111,7 +112,7 @@ export type PublicCtx = Omit<Ctx, 'principal' | 'tenant'> & { principal: AuthPri
  */
 export type ResourceKind =
   | 'subscriber' | 'import' | 'broadcast' | 'file' | 'file_request' | 'audit' | 'quarantine' | 'quarantine_dismiss'
-  | 'group' | 'template' | 'test_send' | 'assistant_turn' | 'automation' | 'picture' | 'campaign_folder' | 'subscriber_field';
+  | 'group' | 'template' | 'test_send' | 'assistant_turn' | 'automation' | 'team_member' | 'team_invite' | 'picture' | 'campaign_folder' | 'subscriber_field';
 
 /**
  * Doc 20 section 4.1: how an owner-commit route proves the owner committed what they SAW.
@@ -205,6 +206,15 @@ function parseJsonBody(request: FastifyRequest): Record<string, unknown> {
 }
 
 export const CSRF_HEADER = 'x-swenlly-csrf';
+/**
+ * The business the page believes it is showing. It can only REFUSE (409 `business_changed`), never choose: the business a
+ * request acts in comes from the session alone.
+ */
+export const BUSINESS_HEADER = 'x-swenlly-business';
+const header = (request: FastifyRequest, name: string): string | null => {
+  const v = request.headers[name];
+  return (Array.isArray(v) ? v[0] : v) || null;
+};
 
 /**
  * CSRF, architecture §7.1: `SameSite=Lax` plus a header a cross-site form cannot set.
@@ -216,14 +226,14 @@ export const CSRF_HEADER = 'x-swenlly-csrf';
  * `fetch` that tries is stopped by the preflight this server never answers (no CORS plugin is
  * registered, on purpose). That closes login-CSRF without inventing a pre-session token store.
  */
-function checkCsrf(request: FastifyRequest, sessionKey: string | null, secret: string): void {
+function checkCsrf(request: FastifyRequest, principal: AuthPrincipal | null, secret: string): void {
   if (request.method === 'GET' || request.method === 'HEAD' || request.method === 'OPTIONS') return;
-  const given = request.headers[CSRF_HEADER];
-  const token = Array.isArray(given) ? given[0] : given;
-  if (!token || token.length === 0) {
+  const token = header(request, CSRF_HEADER);
+  if (!token) {
     throw new HttpError(403, 'csrf_missing', 'missing CSRF header');
   }
-  if (sessionKey && token !== csrfTokenFor(sessionKey, secret)) {
+  // A page that names its business must hold the token of THAT business; whether it is still the active one is asked next.
+  if (principal && token !== csrfTokenFor(principal.sessionKey, secret, header(request, BUSINESS_HEADER) ?? principal.tenantId)) {
     throw new HttpError(403, 'csrf_invalid', 'invalid CSRF token');
   }
 }
@@ -252,7 +262,15 @@ export function registerRoutes(app: AppServer, deps: DashboardDeps, routes: read
             ? await resolveSession(deps.db, hashSession(rawSessionId), now)
             : null;
 
-          checkCsrf(request, principal?.sessionKey ?? null, deps.config.sessionSecret);
+          checkCsrf(request, principal, deps.config.sessionSecret);
+
+          if (route.auth === 'session') {
+            if (!principal) throw unauthorized();
+            const claimed = header(request, BUSINESS_HEADER);
+            if (claimed !== null && claimed !== principal.tenantId) throw new HttpError(409, 'business_changed', 'another business was opened in this browser');
+            // The one role check that covers every route, reads included: an editor reaches what `editorAccess.ts` names and nothing else.
+            if (principal.role !== 'owner' && !editorMay(route.method, route.url)) throw new HttpError(403, 'owner_only', 'only the account owner can do this');
+          }
 
           const base = {
             deps, request, reply, now,

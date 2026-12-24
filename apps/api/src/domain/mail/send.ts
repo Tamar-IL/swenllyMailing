@@ -22,6 +22,7 @@ import type { Queue } from '../../jobs/queue.ts';
 import { renderTemplate, type TemplateId, type TemplateParams } from './templates.ts';
 import type { DigestContent } from '../digest/compose.ts';
 import { systemSender, type MachineReplyTo } from '../tenant/senderIdentity.ts';
+import { parseTenantSettings } from '../tenant/settings.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 import type { OutboundMessage } from '../../ports/types.ts';
 import { audit } from '../audit/log.ts';
@@ -141,6 +142,7 @@ export function buildOutbound(
     ownerContact: tenant.ownerEmail,
     ownerWelcomeText: payload.params.ownerWelcomeText ?? null,
     at,
+    ...(payload.templateId === 'unsubscribe_ack' && parseTenantSettings(tenant.settings).askReason ? { askReason: true } : {}),
     ...(payload.params.pendingTtlDays !== undefined ? { pendingTtlDays: payload.params.pendingTtlDays } : {}),
     ...(payload.params.fileName !== undefined ? { fileName: payload.params.fileName } : {}),
     ...(payload.params.fileSize !== undefined ? { fileSize: payload.params.fileSize } : {}),

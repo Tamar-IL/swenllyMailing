@@ -5,6 +5,7 @@
  */
 import type { ReactNode } from 'react';
 import { Outlet } from 'react-router-dom';
+import { BusinessChanged } from '../components/shell/BusinessChanged.tsx';
 import { AssistantProvider, useAssistantOptional } from '../lib/assistant.tsx';
 import { SetupProvider, useSetupOptional } from '../lib/setup.tsx';
 
@@ -14,5 +15,5 @@ function WithAssistant({ children }: { children: ReactNode }) {
 
 export function AppProviders({ children }: { children?: ReactNode }) {
   const body = <WithAssistant>{children ?? <Outlet />}</WithAssistant>;
-  return useSetupOptional() ? body : <SetupProvider>{body}</SetupProvider>;
+  return useSetupOptional() ? body : <SetupProvider>{body}<BusinessChanged /></SetupProvider>;
 }

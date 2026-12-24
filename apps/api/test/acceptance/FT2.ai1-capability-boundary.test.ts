@@ -92,6 +92,12 @@ const OPS: Record<string, Op> = {
   replyTo: { kind: 'grant', tables: ['contact_verifications'], sql: `UPDATE contact_verifications SET tenant_id = tenant_id` },
   quarantine: { kind: 'grant', tables: ['inbound_quarantine', 'inbound_messages'], sql: `UPDATE inbound_quarantine SET released_at = now() WHERE tenant_id = $1` },
   setupSkips: { kind: 'grant', tables: ['setup_step_skips'], sql: `INSERT INTO setup_step_skips (tenant_id, step) VALUES ($1, 'groups')` },
+  // ---- the team, and which business a session works in: written by the system role only ----
+  teamInvites: { kind: 'grant', tables: ['team_invites'], sql: `UPDATE team_invites SET role = 'owner' WHERE tenant_id = $1` },
+  teamMembers: { kind: 'grant', tables: ['tenant_members'], sql: `DELETE FROM tenant_members WHERE tenant_id = $1` },
+  memberRole: { kind: 'grant', tables: ['tenant_members'], sql: `UPDATE tenant_members SET role = 'owner' WHERE tenant_id = $1` },
+  sessionBusiness: { kind: 'grant', tables: ['sessions'], sql: `UPDATE sessions SET active_tenant_id = $1` },
+  noticeSeen: { kind: 'grant', tables: ['notice_seen'], sql: `UPDATE notice_seen SET seen = '{}'::jsonb WHERE tenant_id = $1` },
   setupMode: { kind: 'grant', tables: ['setup_preferences', 'setup_milestones'], sql: `INSERT INTO setup_preferences (tenant_id, mode) VALUES ($1, 'manual')` },
 };
 
@@ -172,6 +178,15 @@ const ROUTES: Record<string, (keyof typeof OPS)[]> = {
   'POST /api/test-sends': ['testSendVerified'],
   'POST /api/test-sends/:id/confirm': ['testSendConfirm'],
   // Campaigns, pictures, brand and the owner's own fields.
+  // The team, the open business and the bell.
+  'DELETE /api/team/invites/:id': ['teamInvites'],
+  'DELETE /api/team/members/:id': ['teamMembers', 'teamInvites', 'sessionBusiness'],
+  'PATCH /api/team/members/:id': ['memberRole', 'teamInvites'],
+  'POST /api/businesses/join': ['memberRole', 'teamInvites', 'sessionBusiness'],
+  'POST /api/businesses/switch': ['sessionBusiness'],
+  'POST /api/notices/seen': ['noticeSeen'],
+  'POST /api/team/invites': ['teamInvites'],
+  'POST /api/team/invites/:id/resend': ['teamInvites'],
   'DELETE /api/campaign-folders/:id': ['campaignFolders'],
   'DELETE /api/pictures/:id': ['pictureChange'],
   'DELETE /api/subscriber-fields/:id': ['subscriberFields', 'subscriberValues'],

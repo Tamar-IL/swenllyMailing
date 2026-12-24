@@ -13,7 +13,7 @@ import { ErrorState, Loading } from './primitives.tsx';
 import * as he from '../i18n/he.ts';
 import * as hs from '../i18n/heSetup.ts';
 import { formatDate, formatNumber, plural } from '../lib/format.ts';
-import { useToast } from '../lib/hooks.tsx';
+import { useIsOwner, useToast } from '../lib/hooks.tsx';
 import { useAssistantOptional } from '../lib/assistant.tsx';
 import { a as ha } from '../i18n/heAssistant.ts';
 import {
@@ -35,6 +35,7 @@ export function ManualSetupButton({ className = '' }: { className?: string }) {
   const setup = useSetupOptional();
   const assistant = useAssistantOptional();
   const toast = useToast();
+  if (!useIsOwner()) return null;   // setting up belongs to the owner; an editor's request would be refused
   return (
     <Link
       to="/#setup" className={`btn btn--secondary btn--md setup-manual ${className}`.trim()}

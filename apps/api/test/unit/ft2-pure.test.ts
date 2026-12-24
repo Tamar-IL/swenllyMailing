@@ -93,13 +93,14 @@ describe('test-send caps (R3)', () => {
 });
 
 describe('review digests', () => {
-  const b = { id: 'i', contentVersion: 1, subject: 's', bodyText: 'b', bodyHtml: null, audienceKind: 'all' as const, audienceGroupId: null, audienceMembershipVersion: null as number | null };
+  const b = { id: 'i', contentVersion: 1, subject: 's', bodyText: 'b', bodyHtml: null, audienceKind: 'all' as const, audienceGroupId: null, audienceMembershipVersion: null as number | null, identity: { name: 'n', line: 'l', extra: '' } };
   it('every broadcast field moves the digest', () => {
     const base = broadcastSendDigest(b);
     const variants = [
       { ...b, id: 'j' }, { ...b, contentVersion: 2 }, { ...b, subject: 't' }, { ...b, bodyText: 'c' },
       { ...b, bodyHtml: 'h' }, { ...b, audienceKind: 'group' as const, audienceGroupId: 'g' }, { ...b, audienceKind: null }, { ...b, audienceKind: 'group' as const, audienceGroupId: 'g', audienceMembershipVersion: 3 },
       { ...b, audienceKind: 'group' as const, audienceGroupId: 'g', audienceMembershipVersion: 4 },
+      { ...b, identity: { ...b.identity, name: 'm' } }, { ...b, identity: { ...b.identity, line: 'k' } }, { ...b, identity: { ...b.identity, extra: 'e' } },
     ];
     for (const v of variants) assert.notEqual(broadcastSendDigest(v), base);
     assert.equal(broadcastSendDigest({ ...b }), base);

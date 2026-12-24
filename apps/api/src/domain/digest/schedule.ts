@@ -8,10 +8,10 @@
  * `worker.ts`'s own header), same idempotency-key discipline — but the KEY is per-tenant, not
  * global, because unlike the four purge kinds (one shared interval for the whole platform) D9's
  * "window" is `digest.hourLocal` (owner-configurable, `domain/tenant/settings.ts`), which is a
- * PER-TENANT wall-clock hour, Asia/Jerusalem. `Math.floor(now / interval)` has no meaning here —
+ * PER-TENANT wall-clock hour, in the tenant's own time zone (Asia/Jerusalem unless changed). `Math.floor(now / interval)` has no meaning here —
  * there is no single interval two tenants' digest jobs could share.
  *
- * THE KEY SHAPE: `digest-<tenantId>-<yyyy-mm-dd>`, the calendar date computed in Asia/Jerusalem at
+ * THE KEY SHAPE: `digest-<tenantId>-<yyyy-mm-dd>`, the calendar date in the tenant's time zone at
  * enqueue time. `jobs_idempotency_digest_forever` (migration 0130) is what makes this "at most
  * once, ever, per (tenant, local day)" a database property rather than a promise this function
  * keeps by being careful: a tick that runs the check twice, two worker processes racing the same
@@ -33,17 +33,17 @@ import type { Db, Tx } from '../../db/pool.ts';
 import type { Queue } from '../../jobs/queue.ts';
 import { parseTenantSettings } from '../tenant/settings.ts';
 
-/** Asia/Jerusalem local calendar date as `yyyy-mm-dd` — `en-CA` formats in that exact order. */
-function localDateKey(at: Date): string {
+/** The local calendar date in the owner's time zone as `yyyy-mm-dd`: `en-CA` formats in that exact order. */
+function localDateKey(at: Date, timeZone: string): string {
   return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit',
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
   }).format(at);
 }
 
-/** Asia/Jerusalem local wall-clock hour, 0-23. */
-function localHour(at: Date): number {
+/** The local wall-clock hour in the owner's time zone, 0-23. */
+function localHour(at: Date, timeZone: string): number {
   const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Jerusalem', hour: '2-digit', hourCycle: 'h23',
+    timeZone, hour: '2-digit', hourCycle: 'h23',
   }).formatToParts(at);
   return Number(parts.find((p) => p.type === 'hour')?.value ?? '0');
 }
@@ -70,7 +70,7 @@ function offsetMs(at: Date, timeZone: string): number {
   return asUtc - at.getTime();
 }
 
-/** `yyyy-mm-dd` + an hour, read as Asia/Jerusalem local time, returned as the UTC instant. */
+/** `yyyy-mm-dd` + an hour, read as local time in `timeZone`, returned as the UTC instant. */
 export function localHourToUtc(dateKey: string, hour: number, timeZone = 'Asia/Jerusalem'): Date {
   const [y, m, d] = dateKey.split('-').map(Number) as [number, number, number];
   let guess = Date.UTC(y, m - 1, d, hour, 0, 0);
@@ -82,8 +82,6 @@ export type DueDigest = { tenantId: string; dateKey: string; windowStart: Date; 
 
 /** Every ACTIVE tenant whose local clock has reached its configured digest hour today. */
 export async function findDueDigests(tx: Tx, now: Date): Promise<DueDigest[]> {
-  const dateKey = localDateKey(now);
-  const hourNow = localHour(now);
   const r = await tx.query<{ id: string; settings: Record<string, unknown> }>(
     `SELECT id, settings FROM tenants WHERE status = 'active'`);
 
@@ -91,8 +89,9 @@ export async function findDueDigests(tx: Tx, now: Date): Promise<DueDigest[]> {
   for (const row of r.rows) {
     const fields = parseTenantSettings(row.settings);
     if (!fields.digestEnabled) continue;
-    if (hourNow < fields.digestHourLocal) continue;
-    const windowEnd = localHourToUtc(dateKey, fields.digestHourLocal);
+    if (localHour(now, fields.timezone) < fields.digestHourLocal) continue;
+    const dateKey = localDateKey(now, fields.timezone);
+    const windowEnd = localHourToUtc(dateKey, fields.digestHourLocal, fields.timezone);
     const windowStart = new Date(windowEnd.getTime() - 24 * 3_600_000);
     due.push({ tenantId: row.id, dateKey, windowStart, windowEnd });
   }

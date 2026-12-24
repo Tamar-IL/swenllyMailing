@@ -37,6 +37,21 @@ export class ApiError extends Error {
 }
 
 let csrfToken: string | null = null;
+/** The business this page shows. The server refuses (409 `business_changed`) when another one was opened since, in any tab. */
+let businessId: string | null = null;
+let onBusinessChanged: () => void = () => {};
+export const setBusiness = (id: string | null): void => { businessId = id; };
+export const listenBusinessChanged = (fn: () => void): void => { onBusinessChanged = fn; };
+/** What every request carries, the uploads that do not go through `api()` included. */
+export const pageHeaders = (write: boolean): Record<string, string> => ({
+  accept: 'application/json', ...(write ? { 'x-swenlly-csrf': csrfToken ?? 'bootstrap' } : {}), ...(businessId === null ? {} : { 'x-swenlly-business': businessId }),
+});
+/** Every refused answer passes here, so no caller can forget to notice that the business changed. */
+export function refusal(status: number, body: Record<string, unknown>, fallback: string): ApiError {
+  const code = typeof body['error'] === 'string' ? body['error'] : 'error';
+  if (code === 'business_changed') onBusinessChanged();
+  return new ApiError(status, code, typeof body['message'] === 'string' ? body['message'] : fallback, body);
+}
 
 export const setCsrfToken = (token: string | null): void => { csrfToken = token; };
 export const getCsrfToken = (): string | null => csrfToken;
@@ -49,13 +64,12 @@ type Options = {
 
 export async function api<T>(path: string, options: Options = {}): Promise<T> {
   const method = options.method ?? 'GET';
-  const headers: Record<string, string> = { accept: 'application/json' };
+  const headers = pageHeaders(method !== 'GET');
   if (method !== 'GET') {
     headers['content-type'] = 'application/json';
     // Before the first `/api/auth/me` there is no session-bound token; the server accepts any
     // non-empty value on a pre-session route (login, reset) because the defence there is that a
-    // cross-site form cannot set a custom header at all. See http/kernel.ts.
-    headers['x-swenlly-csrf'] = csrfToken ?? 'bootstrap';
+    // cross-site form cannot set a custom header at all. See http/kernel.ts and `pageHeaders`.
   }
 
   let response: Response;
@@ -82,13 +96,7 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
   }
 
   if (!response.ok) {
-    const body = (payload ?? {}) as Record<string, unknown>;
-    throw new ApiError(
-      response.status,
-      typeof body['error'] === 'string' ? body['error'] : 'error',
-      typeof body['message'] === 'string' ? body['message'] : response.statusText,
-      body,
-    );
+    throw refusal(response.status, (payload ?? {}) as Record<string, unknown>, response.statusText);
   }
   return payload as T;
 }
@@ -107,7 +115,7 @@ export async function uploadFile(file: File): Promise<UploadResult> {
   try {
     response = await fetch('/api/files', {
       method: 'POST',
-      headers: { accept: 'application/json', 'x-swenlly-csrf': csrfToken ?? 'bootstrap' },
+      headers: pageHeaders(true),
       credentials: 'same-origin',
       body,
     });
@@ -122,12 +130,7 @@ export async function uploadFile(file: File): Promise<UploadResult> {
   }
   if (!response.ok) {
     const errBody = (payload ?? {}) as Record<string, unknown>;
-    throw new ApiError(
-      response.status,
-      typeof errBody['error'] === 'string' ? errBody['error'] : 'error',
-      typeof errBody['message'] === 'string' ? errBody['message'] : response.statusText,
-      errBody,
-    );
+    throw refusal(response.status, errBody, response.statusText);
   }
   return payload as UploadResult;
 }
@@ -143,12 +146,15 @@ export async function uploadFile(file: File): Promise<UploadResult> {
 export type SubscriberStatus = 'ACTIVE' | 'PENDING' | 'UNSUBSCRIBED' | 'BOUNCED';
 
 export type Me = {
+  /** `member` is an editor: prepares, never sends or changes who receives. */
   user: { id: string; email: string; displayName: string; role: 'owner' | 'member' };
   tenant: {
     id: string; slug: string; displayName: string; ownerEmail: string;
     consentMode: 'double_opt_in' | 'single_opt_in';
     /** Absent (false) until Phase 4: nothing that mentions the assistant is shown without it. */
     assistantEnabled: boolean;
+    /** The clock the business works by; Israel when absent. */
+    timezone?: string;
   };
   addresses: { subscribe: string; bare: string };
   csrfToken: string;
@@ -161,9 +167,10 @@ export type Heartbeat = {
 };
 
 export type ActionStripCard = {
-  kind: 'quarantine' | 'approvals' | 'bounces' | 'broadcast_failed' | 'rate_limited';
+  kind: 'sending_stopped' | 'broadcast_paused' | 'quarantine' | 'approvals' | 'bounces' | 'broadcast_failed' | 'rate_limited';
   severity: 'warn' | 'danger';
   count: number;
+  latestAt?: string;
   broadcastId?: string;
   subject?: string;
 };
@@ -634,6 +641,9 @@ export type SettingsView = {
     unsubscribeIntro: string; welcomeText: string | null;
     /** D9 — built. Asia/Jerusalem local hour, 0-23; default true / 8. */
     digestEnabled: boolean; digestHourLocal: number;
+    website: string; address: string; phone: string; contactPerson: string; timezone: string;
+    notifyDone: boolean; notifyNewSubscribers: boolean; notifyImport: boolean; notifyTrouble: boolean;
+    askReason: boolean;
   };
   consentModeEditable: false;
   unsubscribeCore: string;
@@ -816,7 +826,7 @@ export async function uploadImportFile(file: File): Promise<ImportBatch> {
   try {
     response = await fetch(`/api/imports?kind=${kind}`, {
       method: 'POST',
-      headers: { accept: 'application/json', 'x-swenlly-csrf': csrfToken ?? 'bootstrap' },
+      headers: pageHeaders(true),
       credentials: 'same-origin',
       body,
     });
@@ -831,12 +841,7 @@ export async function uploadImportFile(file: File): Promise<ImportBatch> {
   }
   if (!response.ok) {
     const errBody = (payload ?? {}) as Record<string, unknown>;
-    throw new ApiError(
-      response.status,
-      typeof errBody['error'] === 'string' ? errBody['error'] : 'error',
-      typeof errBody['message'] === 'string' ? errBody['message'] : response.statusText,
-      errBody,
-    );
+    throw refusal(response.status, errBody, response.statusText);
   }
   return payload as ImportBatch;
 }
@@ -1056,7 +1061,36 @@ export type ResultNumbers = { sent: number; bounced: number; complained: number;
 export type BroadcastResult = ResultNumbers & { id: string; subject: string; at: string | null };
 export type VariantResult = ResultNumbers & { variant: 'a' | 'b'; subject: string };
 export type Reports = {
+  /** Answers to "why did you leave": counts only, never who. */
+  reasons?: { asking: boolean; counts: { reason: string; count: number }[] };
   active: number; months: { month: string; joined: number; left: number; bounced: number }[];
   broadcasts: BroadcastResult[]; automations: (BroadcastResult & { automation: string; position: number })[];
 };
 export type CopyOutcome = { broadcast: DraftBroadcast; droppedFiles: number; droppedConditions: number; groupId?: string };
+
+// ---------------------------------------------------------------------------------------------
+// The account: businesses, team, plan and usage, the bell (apps/api/src/http/routes/{team,account}.ts)
+// ---------------------------------------------------------------------------------------------
+
+export type Role = Me['user']['role'];
+export type Business = { id: string; name: string; role: Role; active: boolean };
+export type TeamMember = { userId: string; email: string; displayName: string; role: Role; joinedAt: string; you: boolean };
+export type TeamInvite = { id: string; email: string; role: Role; invitedBy: string | null; lastSentAt: string; expiresAt: string; expired: boolean };
+export type TeamView = { members: TeamMember[]; invites: TeamInvite[] };
+export type InviteSeen = { businessName: string; role: Role; hasAccount: boolean };
+export type ApprovedMessage = { id: string; subject: string; kind: 'broadcast' | 'automation'; scheduledAt: string | null };
+export type Notice = ActionStripCard & { latestAt: string; unread: boolean };
+export type Notices = { items: Notice[]; unread: number };
+export type BillingView = {
+  enabled: boolean;
+  state: 'trialing' | 'active' | 'past_due' | 'trial_expired' | 'suspended' | 'canceled';
+  plan: { code: string; nameHe: string; priceAgorot: number; isTrial: boolean };
+  period: { start: string; end: string };
+  nextCharge: { at: string; amountAgorot: number; isRetry: boolean } | null;
+  cancelAtPeriodEnd: boolean; paymentMethodLabel: string | null; hasPaymentMethod: boolean; trialSendsApproved: boolean | null;
+  usage: {
+    sends: { used: number; sent: number; reserved: number; limit: number };
+    activeSubscribers: { count: number; limit: number; ceiling: number };
+    storage: { usedBytes: number; limitBytes: number };
+  };
+};

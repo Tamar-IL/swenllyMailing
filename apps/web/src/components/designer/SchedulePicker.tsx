@@ -1,17 +1,19 @@
-/** "Now, or at a date and time?" The clock is Jerusalem's, whatever zone this computer is in. */
+/** "Now, or at a date and time?" The clock is the business's, whatever zone this computer is in. */
 import { useId } from 'react';
 import * as he from '../../i18n/heDesigner.ts';
-import { formatJerusalem, jerusalemToIso, jerusalemWall } from '../../lib/design.ts';
+import { clockOf } from '../../i18n/heAccount.ts';
+import { businessZone } from '../../lib/zone.ts';
+import { formatWall, wallToIso, wallClock } from '../../lib/design.ts';
 
 export type Schedule = { later: boolean; date: string; time: string };
 
 export const defaultSchedule = (now = Date.now()): Schedule =>
-  ({ later: false, date: jerusalemWall(now + 86_400_000).date, time: '09:00' });
+  ({ later: false, date: wallClock(now + 86_400_000).date, time: '09:00' });
 
 /** `at` is `null` for "now"; `problem` says why a chosen moment cannot be used. */
 export function resolveSchedule(s: Schedule, now = Date.now()): { at: string | null; problem: string | null } {
   if (!s.later) return { at: null, problem: null };
-  const at = jerusalemToIso(s.date, s.time);
+  const at = wallToIso(s.date, s.time);
   if (at === null) return { at: null, problem: he.schedule.missing };
   if (Date.parse(at) <= now) return { at: null, problem: he.schedule.past };
   if (Date.parse(at) > now + 365 * 86_400_000) return { at: null, problem: he.schedule.tooFar };
@@ -33,17 +35,17 @@ export function SchedulePicker({ value, onChange, restUntil }: { value: Schedule
       {value.later ? (
         <div className="schedule__when">
           <label className="field"><span className="field__label">{he.schedule.date}</span>
-            <input type="date" className="input" value={value.date} min={jerusalemWall(Date.now()).date} onChange={(e) => onChange({ ...value, date: e.currentTarget.value })} />
+            <input type="date" className="input" value={value.date} min={wallClock(Date.now()).date} onChange={(e) => onChange({ ...value, date: e.currentTarget.value })} />
           </label>
           <label className="field"><span className="field__label">{he.schedule.time}</span>
             <input type="time" className="input" value={value.time} onChange={(e) => onChange({ ...value, time: e.currentTarget.value })} />
           </label>
-          <p className="footnote schedule__zone">{he.schedule.zone}</p>
+          <p className="footnote schedule__zone">{he.schedule.zone(clockOf(businessZone()))}</p>
           {problem ? <p className="field__error" role="alert">{problem}</p>
-            : at ? <p className="schedule__summary" role="status">{he.schedule.summary(formatJerusalem(at))}</p> : null}
+            : at ? <p className="schedule__summary" role="status">{he.schedule.summary(formatWall(at))}</p> : null}
           <p className="footnote">{he.schedule.restLater}</p>
         </div>
-      ) : restUntil ? <p className="schedule__rest" role="status">{he.schedule.restNow(formatJerusalem(restUntil))}</p> : null}
+      ) : restUntil ? <p className="schedule__rest" role="status">{he.schedule.restNow(formatWall(restUntil))}</p> : null}
     </fieldset>
   );
 }

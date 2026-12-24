@@ -208,3 +208,14 @@ export const SUBSCRIBER_SOFT_OVERAGE = 0.10;
 export function subscriberHardCeiling(plan: BillingPlan): number {
   return Math.floor(plan.maxActiveSubscribers * (1 + SUBSCRIBER_SOFT_OVERAGE));
 }
+
+/** Of the sends counted above, those already handed over. The rest are held for messages that are still going out. */
+export async function sendsHandedOverInPeriod(tx: Tx, tenantId: string, periodStart: Date): Promise<number> {
+  const r = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM broadcast_recipients br JOIN broadcasts b ON b.tenant_id = br.tenant_id AND b.id = br.broadcast_id
+      WHERE br.tenant_id = $1 AND br.status IN ${HANDED_OVER_SQL}
+        AND CASE WHEN b.automation_id IS NOT NULL THEN br.queued_at >= $2
+                 ELSE EXISTS (SELECT 1 FROM billing_send_reservations r WHERE r.tenant_id = b.tenant_id AND r.broadcast_id = b.id AND r.period_start = $2) END`,
+    [tenantId, periodStart]);
+  return Number(r.rows[0]?.n ?? '0');
+}

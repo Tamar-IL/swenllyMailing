@@ -16,6 +16,7 @@
  * becomes a bottom tab bar. No physical properties anywhere; `test/no-physical-css.test.ts`
  * fails the build on one.
  */
+import { useMemo } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { Machine } from '../lib/bidi.tsx';
 import { CopyButton, OfflineBar, Toast } from '../components/primitives.tsx';
@@ -27,12 +28,16 @@ import {
 import { ManualSetupButton, SetupStrip } from '../components/setup.tsx';
 import { AssistantSlot } from '../components/assistantSlot.tsx';
 import { AssistantSkipLink } from '../components/assistant.tsx';
+import { AccountMenu } from '../components/shell/AccountMenu.tsx';
+import { Bell } from '../components/shell/Bell.tsx';
+import { BusinessMenu } from '../components/shell/BusinessMenu.tsx';
+import { UsageBar } from '../components/shell/UsageBar.tsx';
 import { AppProviders } from './providers.tsx';
 import * as he from '../i18n/he.ts';
 import * as hg from '../i18n/heGrowth.ts';
 import * as hp from '../i18n/hePictures.ts';
-import { useAuth, useMe, useNow, useOnline, useQuery, useTheme } from '../lib/hooks.tsx';
-import type { Heartbeat as HeartbeatData, InboundData } from '../lib/api.ts';
+import { useIsOwner, useMe, useNow, useOnline, useQuery } from '../lib/hooks.tsx';
+import type { BillingView, Heartbeat as HeartbeatData, InboundData } from '../lib/api.ts';
 
 const NAV = [
   { to: '/', label: he.nav.home, icon: IconHome, end: true },
@@ -44,25 +49,27 @@ const NAV = [
   { to: '/reports', label: hg.nav.reports, icon: IconChart, end: false, phone: false },
   { to: '/files', label: he.nav.files, icon: IconFile, end: false, alsoOnPhone: ['/pictures'] },
   { to: '/pictures', label: hp.nav.pictures, icon: IconPicture, end: false, phone: false },
-  { to: '/inbound', label: he.nav.inbound, icon: IconInbox, end: false, badge: true },
-  { to: '/settings', label: he.nav.settings, icon: IconSettings, end: false },
+  { to: '/inbound', label: he.nav.inbound, icon: IconInbox, end: false, badge: true, owner: true },
+  { to: '/settings', label: he.nav.settings, icon: IconSettings, end: false, owner: true },
 ] as const;
 
 export function Shell() {
   const me = useMe();
-  const { signOut } = useAuth();
+  const owner = useIsOwner();
   const online = useOnline();
   const now = useNow();
   const location = useLocation();
-  const [theme, setTheme] = useTheme();
 
   // L7: polled, because its whole claim is "right now". Everything else in this app is fetched
   // once per navigation (see the note on `useQuery`).
   const heartbeat = useQuery<HeartbeatData>('/api/heartbeat', { pollMs: 30_000 });
   // The nav badge needs the approval count on every screen, so it rides along with the inbound
   // read rather than getting an endpoint of its own.
-  const inbound = useQuery<InboundData>('/api/inbound');
+  const inbound = useQuery<InboundData>(owner ? '/api/inbound' : null);
   const pending = inbound.data?.approvals.length ?? 0;
+  const billing = useQuery<BillingView>(owner ? '/api/billing' : null);
+  // A section of the settings is a part of one screen: the side menu stays, and only the part changes.
+  const screen = useMemo(() => (location.pathname.startsWith('/settings') ? '/settings' : location.pathname), [location.pathname]);
 
   return (
     <AppProviders>
@@ -70,39 +77,23 @@ export function Shell() {
       <a className="skip-link" href="#main">{he.shell.skipToContent}</a>
       <AssistantSkipLink />
 
+      {/* One row at every width. On a phone the address and the system's state are in the account menu; the business, the setup
+          button (founder: every screen, never in a menu) and the bell stay. */}
       <header className="app-header">
         <div className="app-header__brand">{he.shell.brand}</div>
-
+        <BusinessMenu />
         <div className="app-header__address">
           <span className="app-header__address-label">{he.shell.yourAddress}</span>
           <span className="with-copy">
             <Machine value={me.addresses.subscribe} />
-            <CopyButton
-              value={me.addresses.subscribe}
-              label={he.shell.copy}
-              toastMessage={he.shell.copied}
-            />
+            <CopyButton value={me.addresses.subscribe} label={he.shell.copy} toastMessage={he.shell.copied} />
           </span>
           <Heartbeat data={heartbeat.data} now={now} />
         </div>
-
         <div className="app-header__account">
-          {/* The founder's requirement: always visible, text label, never in a menu (doc 21 §2.2). */}
           <ManualSetupButton />
-          <label className="theme-select">
-            <span className="visually-hidden">{he.shell.themeSystem}</span>
-            <select
-              value={theme}
-              onChange={(e) => setTheme(e.currentTarget.value as 'system' | 'light' | 'dark')}
-            >
-              <option value="system">{he.shell.themeSystem}</option>
-              <option value="light">{he.shell.themeLight}</option>
-              <option value="dark">{he.shell.themeDark}</option>
-            </select>
-          </label>
-          <button type="button" className="btn btn--quiet btn--sm" onClick={() => void signOut()}>
-            {he.shell.signOut}
-          </button>
+          <Bell now={now} />
+          <AccountMenu heartbeat={heartbeat.data} unreachable={heartbeat.error !== null} now={now} billing={billing.data} />
         </div>
       </header>
 
@@ -113,7 +104,7 @@ export function Shell() {
       <div className="shell__body">
         <nav className="app-sidebar" aria-label={he.nav.home}>
           <ul className="app-nav">
-            {NAV.map((item) => (
+            {NAV.filter((item) => owner || !('owner' in item)).map((item) => (
               <li key={item.to} className={'phone' in item ? 'app-nav__wide' : undefined}>
                 <NavLink
                   to={item.to}
@@ -127,11 +118,12 @@ export function Shell() {
               </li>
             ))}
           </ul>
+          {billing.data ? <div className="app-sidebar__usage"><UsageBar billing={billing.data} /></div> : null}
         </nav>
 
         {/* `key` on the location so a screen remounts on navigation: no stale state carried
             between two subscriber details, which is where "wrong person's data" bugs live. */}
-        <main className="app-main" id="main" key={location.pathname}>
+        <main className="app-main" id="main" key={screen}>
           <Outlet />
         </main>
       </div>

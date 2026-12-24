@@ -59,6 +59,7 @@ export async function configureSender(
       commercialLabel: true,
       ...overrides,
     },
+    approvedMessages: 'update',   // some fixtures hold a message that is already on its way
     actorUserId: FIXTURE_ACTOR_USER_ID, actorEmail: FIXTURE_ACTOR_EMAIL,
   }, TEST_MAIL_DOMAIN, new Date()));
   // P2-4a: the send job refuses a tenant with no ACTIVE owner. Provisioning always creates one; a fixture that
@@ -73,7 +74,7 @@ export async function configureSender(
   });
   assert.ok(result.ok,
     `configureSender: patchSettings rejected the fixture's own settings: ${
-      result.ok ? '' : JSON.stringify(result.errors)}`);
+      result.ok ? '' : JSON.stringify(result)}`);
 }
 
 export const tenantRow = (db: Db, tenantId: string): Promise<TenantRow> =>

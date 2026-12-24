@@ -42,7 +42,6 @@ export const TEMPLATE_ROUTES: readonly DashboardRoute[] = [
     method: 'POST', url: '/api/templates', auth: 'session', capability: 'owner_commit',
     review: { none: 'the owner types the text and saves it in one step; lint runs at save' },
     handler: async (ctx) => {
-      requireOwner(ctx);
       return withRefusals(ctx, async (tx) => createTemplate(tx, {
         tenant: await tenantOr404(ctx, tx), config: ctx.deps.compose, userId: ctx.principal.user.id,
         name: ctx.body['name'], subject: ctx.body['subject'], bodyText: ctx.body['bodyText'], design: ctx.body['design'], at: ctx.now }));
@@ -62,7 +61,6 @@ export const TEMPLATE_ROUTES: readonly DashboardRoute[] = [
     review: { none: 'the owner edits their own template text; lint runs at save' },
     ownIdProbe: { body: { name: 'תבנית בדיקה' }, expectStatus: 200 },
     handler: async (ctx) => {
-      requireOwner(ctx);
       const id = idParam(ctx, 'template');
       const out = await withRefusals(ctx, async (tx) => updateTemplate(tx, {
         tenant: await tenantOr404(ctx, tx), config: ctx.deps.compose, userId: ctx.principal.user.id, id,
@@ -88,7 +86,6 @@ export const TEMPLATE_ROUTES: readonly DashboardRoute[] = [
     method: 'POST', url: '/api/templates/:id/use', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'template',
     review: { none: 'creates a new draft copy; nothing is sent and the template is untouched' },
     handler: async (ctx) => {
-      requireOwner(ctx);
       const id = idParam(ctx, 'template');
       const kind = ctx.body['audienceKind'];
       const draft = await withRefusals(ctx, async (tx) => useTemplate(tx, {

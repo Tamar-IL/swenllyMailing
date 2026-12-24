@@ -28,6 +28,7 @@ import {
   type CheckKind, type FlowExit, type FlowStep, type LeftReason, type LoopNode, type StepKind, type StepPath, type TriggerKind,
 } from './flow.ts';
 import { cleanLabel } from './name.ts';
+import { LIVE_IDENTITY_SQL } from '../tenant/approvedIdentity.ts';
 import { advance, applyExits, readSteps } from './sweep.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 
@@ -502,6 +503,8 @@ export async function activateAutomation(
     // and exits are only ever written under the automation's own lock.
     await tx.query(`SELECT 1 FROM automations WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [tenantId, input.id]);
     await tx.query(`SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND automation_id = $2 ORDER BY id FOR UPDATE`, [tenantId, input.id]);
+    // The sender details are part of the digest too (after the messages, the order every other path takes them in).
+    await tx.query(`SELECT 1 FROM tenants WHERE id = $1 FOR NO KEY UPDATE`, [tenantId]);
     // One activation at a time: two flows that make a circle only together must not both miss it.
     await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('swenlly.automation_activate:' || $1::text, 0))`, [tenantId]);
   }
@@ -545,7 +548,7 @@ export async function activateAutomation(
   await advance(tx, tenantId, { automationId: input.id });
 
   await tx.query(
-    `UPDATE broadcasts SET status = 'sending', lint_warnings_acknowledged = true, send_locked_at = NULL,
+    `UPDATE broadcasts SET status = 'sending', lint_warnings_acknowledged = true, send_locked_at = NULL, approved_identity = ${LIVE_IDENTITY_SQL},
             materialized_at = coalesce(materialized_at, $3), started_at = coalesce(started_at, $3)
       WHERE tenant_id = $1 AND automation_id = $2 AND status = 'draft'`, [tenantId, input.id, input.at]);
   await tx.query(`UPDATE automations SET status = 'active', activated_at = coalesce(activated_at, $3), repeat_since = CASE WHEN repeat_months IS NULL THEN NULL ELSE coalesce(repeat_since, $3) END, updated_at = $3 WHERE tenant_id = $1 AND id = $2`, [tenantId, input.id, input.at]);

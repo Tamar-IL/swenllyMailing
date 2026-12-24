@@ -68,6 +68,8 @@ const ALL_DISPATCH_DETAILS: Record<DispatchDetail, true> = {
   import_declined: true,
   import_reply_ignored: true,
   import_attestation_not_releasable: true,
+  // subscribe/reason.ts
+  unsubscribe_reason: true,
 };
 
 describe('DispatchDetail (release-UI gap list item 4)', () => {
@@ -80,9 +82,9 @@ describe('DispatchDetail (release-UI gap list item 4)', () => {
       `docs/32-api.md §8 is missing these dispatch detail codes (each must appear as \`code\`): ${missing.join(', ')}`);
   });
 
-  it('is a genuinely closed set — exactly 28 distinct codes today, not an open-ended string', () => {
+  it('is a genuinely closed set — exactly 29 distinct codes today, not an open-ended string', () => {
     // Not load-bearing on its own (the Record above is what actually enforces the union), but a
     // guard against someone widening the type back to `string` without touching this file at all.
-    assert.equal(Object.keys(ALL_DISPATCH_DETAILS).length, 28);
+    assert.equal(Object.keys(ALL_DISPATCH_DETAILS).length, 29);
   });
 });

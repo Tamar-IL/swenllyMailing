@@ -39,6 +39,8 @@ import {
 } from '../../domain/broadcast/outboundGate.ts';
 import { audit } from '../../domain/audit/log.ts';
 import { raiseAnomaly } from '../../domain/audit/anomalies.ts';
+import { noticeAutomationPaused, noticeBroadcastOver, noticeBroadcastStuck, noticeSendingStopped } from '../../domain/mail/ownerNotices.ts';
+import { withApprovedIdentity } from '../../domain/tenant/approvedIdentity.ts';
 import { findTenantById, type TenantRow } from '../../domain/tenant/resolveAddress.ts';
 import { sendTimeRefusal, type SendTimeRefusal } from '../../domain/broadcast/audience.ts';
 import { findBroadcast, type BroadcastRow, type ComposeConfig } from '../../domain/broadcast/compose.ts';
@@ -168,7 +170,11 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
         isSelfTest: broadcast.isSelfTest, materialized: broadcast.materializedAt !== null, at,
       }, countSendable);
       if (refusal && broadcast.automationId !== null) {
-        await pauseAutomation(tx, { tenantId, id: broadcast.automationId, at, actorUserId: null, reason: refusal });
+        const paused = await pauseAutomation(tx, { tenantId, id: broadcast.automationId, at, actorUserId: null, reason: refusal });
+        if (paused && refusal !== 'owner_inactive') {
+          const a = await tx.query<{ name: string }>(`SELECT name FROM automations WHERE tenant_id = $1 AND id = $2`, [tenantId, broadcast.automationId]);
+          await noticeAutomationPaused(tx, deps.queue, tenant, broadcast.automationId, a.rows[0]?.name ?? '', refusal, at);
+        }
         return { stopped: true as const, broadcast };
       }
       if (refusal) {
@@ -234,7 +240,7 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
     }));
 
     if (prepared.remaining === 0) {
-      await complete(deps, tenantId, prepared.broadcast, at);
+      await complete(deps, tenant, prepared.broadcast, at);
       log.info({ skipped: prepared.skippedInactive + prepared.skippedSuppressed }, 'broadcast.completed');
       return;
     }
@@ -273,6 +279,9 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
       ...prepared.broadcast, ...(resolved ? { bodyText: resolved.bodyText, bodyHtml: resolved.bodyHtml } : {}),
     };
 
+    // The sender details the owner approved this message with, not what the business has been renamed to since.
+    const sender = withApprovedIdentity(tenant, prepared.broadcast.approvedIdentity);
+
     // Before anyone is claimed: a picture that is missing or changed stops the whole batch, not one reader after another.
     let pictures: Awaited<ReturnType<typeof loadMessagePictures>> | undefined;
     if (allowance > 0) {
@@ -305,7 +314,7 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
       if (recipient === 'left') { i--; continue; }   // nothing was sent, and the row is no longer in the queue
 
       const message = buildBroadcastMessage({
-        tenant, broadcast: resolvedBroadcast, recipient, config: deps.compose,
+        tenant: sender, broadcast: resolvedBroadcast, recipient, config: deps.compose,
         ...(resolved ? { files: resolved.files, attachmentByFile: resolved.attachmentByFile } : {}),
         ...(pictures ? { pictures } : {}),
       });
@@ -342,6 +351,11 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
         // already knows how to wait, and the recipient is back in `queued` for the next pass.
         if (retryable) {
           await raiseSendFailureAnomaly(deps, tenantId, prepared.broadcast.id, at, reason);
+          // The last try: nothing will pick this send up again, so the owner has to hear it from us.
+          if (job.attempts >= job.maxAttempts) {
+            await deps.db.withTenant(tenantId, async (tx) =>
+              noticeBroadcastStuck(tx, deps.queue, tenant, prepared.broadcast, await countHandedOver(tx, tenantId, prepared.broadcast.id), at));
+          }
           throw err;
         }
       }
@@ -353,7 +367,7 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
     log.info({ sent, failed, remaining: remainingNow }, 'broadcast.batch_done');
 
     if (remainingNow === 0) {
-      await complete(deps, tenantId, prepared.broadcast, deps.clock.now());
+      await complete(deps, tenant, prepared.broadcast, deps.clock.now());
       return;
     }
 
@@ -422,6 +436,7 @@ async function holdIfStopped(
         detail: { metric: verdict.metric, rate: verdict.rate, threshold: verdict.threshold, reason: verdict.reason,
           minSample: BREAKER.minSample },
       });
+      await noticeSendingStopped(tx, deps.queue, tenant, verdict.metric, at);
     }
     return set;
   });
@@ -495,12 +510,13 @@ async function tenantDailyBudget(tx: Tx, tenantId: string): Promise<number | nul
 }
 
 async function complete(
-  deps: SendBroadcastDeps, tenantId: string, broadcast: BroadcastRow, at: Date,
+  deps: SendBroadcastDeps, tenant: TenantRow, broadcast: BroadcastRow, at: Date,
 ): Promise<void> {
+  const tenantId = tenant.id;
   // A step of an automation is never finished: more people become due.
   if (broadcast.automationId !== null) return;
   await deps.db.withTenant(tenantId, async (tx) => {
-    await tx.query(
+    const over = await tx.query(
       `UPDATE broadcasts SET status='sent', completed_at=$3, next_window_at=NULL,
               estimated_completion_at=$3
         WHERE tenant_id=$1 AND id=$2 AND status IN ('sending','scheduled')`,
@@ -520,6 +536,10 @@ async function complete(
         skipped: Number(counts.rows[0]?.skipped ?? '0'),
       },
     });
+    const n = counts.rows[0];
+    if (over.rowCount && !broadcast.isSelfTest) {
+      await noticeBroadcastOver(tx, deps.queue, tenant, broadcast, { sent: Number(n?.sent ?? '0'), failed: Number(n?.failed ?? '0'), skipped: Number(n?.skipped ?? '0') }, at);
+    }
   });
 }
 

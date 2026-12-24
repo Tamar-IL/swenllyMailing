@@ -5,6 +5,7 @@
  * The server owns the rules (`apps/api/src/domain/design/model.ts`). What is mirrored here is only what
  * lets the owner hear about a problem beside the field, before a save refuses it.
  */
+import { zoned } from './zone.ts';
 import type { BlockAudience, BlockType, Brand, DesignBlock, EmailDesign } from './api.ts';
 import { pictureOf } from './pictures.ts';
 
@@ -286,37 +287,36 @@ export function parseDesignPath(path: string, sentIds: readonly string[]): { blo
   return { blockId: sentIds[Number(m[1])] ?? null, field: m[2] ?? '' };
 }
 
-// ---- Jerusalem wall time --------------------------------------------------------------------------
+// ---- the wall clock of the business ---------------------------------------------------------------
 
-const ZONE = 'Asia/Jerusalem';
-const parts = new Intl.DateTimeFormat('en-US', {
-  timeZone: ZONE, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
-});
-/** The wall clock in Jerusalem at an instant, as `YYYY-MM-DD` and `HH:MM`, whatever zone the browser is in. */
-export function jerusalemWall(at: number | Date): { date: string; time: string } {
-  const p = Object.fromEntries(parts.formatToParts(at).map((x) => [x.type, x.value])) as Record<string, string>;
+const parts = zoned('en-US', { hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+/** The wall clock of the business at an instant, as `YYYY-MM-DD` and `HH:MM`, whatever zone the browser is in. */
+export function wallClock(at: number | Date): { date: string; time: string } {
+  const p = Object.fromEntries(parts().formatToParts(at).map((x) => [x.type, x.value])) as Record<string, string>;
   return { date: `${p['year']}-${p['month']}-${p['day']}`, time: `${p['hour']}:${p['minute']}` };
 }
 /**
- * `date` + `time` as read off a clock in Jerusalem, as an ISO instant. The hour that happens twice (autumn)
- * means the first of the two; an hour that does not exist (spring) means the same moment one hour later.
+ * `date` + `time` as read off that clock, as an ISO instant. The hour that happens twice (autumn) means the first of the two;
+ * an hour that does not exist (spring) means the same moment one hour later.
  */
-export function jerusalemToIso(date: string, time: string): string | null {
+export function wallToIso(date: string, time: string): string | null {
   const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date), t = /^(\d{2}):(\d{2})/.exec(time);
   if (!d || !t) return null;
   const asUtc = Date.UTC(Number(d[1]), Number(d[2]) - 1, Number(d[3]), Number(t[1]), Number(t[2]));
   if (Number.isNaN(asUtc) || Number(d[2]) > 12 || Number(t[1]) > 23 || Number(t[2]) > 59) return null;
   const wanted = `${d[0]} ${t[1]}:${t[2]}`;
-  for (const offset of [3, 2]) {
-    const at = asUtc - offset * 3_600_000;
-    const w = jerusalemWall(at);
-    if (`${w.date} ${w.time}` === wanted) return new Date(at).toISOString();
+  // What the clock is ahead of UTC by, a day before and a day after: the two differ only around a change of clock.
+  const ahead = (at: number): number => { const w = wallClock(at); return Date.parse(`${w.date}T${w.time}:00Z`) - at; };
+  const offsets = [ahead(asUtc - 86_400_000), ahead(asUtc + 86_400_000)].sort((x, y) => y - x);
+  for (const offset of offsets) {
+    const w = wallClock(asUtc - offset);
+    if (`${w.date} ${w.time}` === wanted) return new Date(asUtc - offset).toISOString();
   }
-  return new Date(asUtc - 2 * 3_600_000).toISOString();
+  return new Date(asUtc - offsets[1]!).toISOString();
 }
 
-const long = new Intl.DateTimeFormat('he-IL', { timeZone: ZONE, weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-export const formatJerusalem = (iso: string): string => long.format(new Date(iso));
+const long = zoned('he-IL', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+export const formatWall = (iso: string): string => long().format(new Date(iso));
 
 // ---- what the preview cannot show ----------------------------------------------------------------
 

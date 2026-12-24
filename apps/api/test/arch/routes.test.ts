@@ -8,7 +8,7 @@
  *   1. every `/api/**` route Fastify serves appears in the manifest, and vice versa;
  *   2. every route whose URL carries a `:param` declares that param and its resource kind, so
  *      the AC-D2 test knows what id of ANOTHER tenant to probe it with;
- *   3. no route under `/api/` is public except the four authentication endpoints, listed here by
+ *   3. no route under `/api/` is public except the six authentication endpoints, listed here by
  *      name — adding a fifth is a deliberate edit to this test, not an accident in a route file.
  *
  * It needs no database: it reads Fastify's own route table after `createApp`.
@@ -25,6 +25,9 @@ const PUBLIC_ALLOWLIST = [
   'POST /api/auth/logout',
   'POST /api/auth/reset/request',
   'POST /api/auth/reset/confirm',
+  // Holding an invitation's code is the proof here; both answer one refusal for every miss (`routes/team.ts`).
+  'POST /api/auth/invite/check',
+  'POST /api/auth/invite/accept',
 ];
 
 describe('arch: the route manifest (§5, §8)', () => {
@@ -74,7 +77,7 @@ describe('arch: the route manifest (§5, §8)', () => {
     assert.deepEqual(problems, []);
   });
 
-  it('only the four authentication endpoints are public', () => {
+  it('only the six authentication endpoints are public', () => {
     const publicRoutes = API_ROUTES
       .filter((r) => r.auth === 'public')
       .map((r) => `${r.method} ${r.url}`)

@@ -3,10 +3,10 @@
  *
  * Four rules, all from §6.3, and each one has a failure mode worth naming:
  *
- *  1. **Always Asia/Jerusalem, never the browser's zone.** A consent record read in a lawyer's
- *     office in New York must show the time the request actually arrived in Israel. The
- *     evidentiary screens additionally PRINT the zone (`(שעון ישראל)`), because those are the two
- *     screens whose timestamps may be read by a third party.
+ *  1. **The business's clock (Israel unless the owner chose another), never the browser's zone.** The
+ *     evidentiary screens are always on Israel's clock and PRINT it (`(שעון ישראל)`), because a
+ *     consent record read in a lawyer's office in New York must show the time the request actually
+ *     arrived in Israel.
  *  2. **`DD/MM/YYYY` and 24-hour `HH:MM`, never ISO.** ISO in front of a non-technical Hebrew
  *     reader is a machine string pretending to be a date.
  *  3. **Relative time is allowed only in the feed and the header**, and absolute is always
@@ -16,7 +16,9 @@
  *     Latin does not, so the string layer takes `one` / `two` / `many` forms.
  */
 
-export const TZ = 'Asia/Jerusalem';
+import { businessZone, ISRAEL, zoned } from './zone.ts';
+
+export const TZ = ISRAEL;
 
 /**
  * The parts, assembled by hand rather than taking `Intl`'s formatted string.
@@ -27,35 +29,35 @@ export const TZ = 'Asia/Jerusalem';
  * would mean the same consent date rendered one way on the certificate and another way in the
  * message quoted beside it. Assembling from parts also makes the format immune to an ICU update.
  */
-const datePartsFormatter = new Intl.DateTimeFormat('he-IL', {
-  timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric',
+const datePartsFormatter = zoned('he-IL', {
+  day: '2-digit', month: '2-digit', year: 'numeric',
 });
-const timeFormatter = new Intl.DateTimeFormat('he-IL', {
-  timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false,
+const timeFormatter = zoned('he-IL', {
+  hour: '2-digit', minute: '2-digit', hour12: false,
 });
-const secondsFormatter = new Intl.DateTimeFormat('he-IL', {
-  timeZone: TZ, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+const secondsFormatter = zoned('he-IL', {
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
 });
-const weekdayFormatter = new Intl.DateTimeFormat('he-IL', { timeZone: TZ, weekday: 'long' });
-const dayMonthFormatter = new Intl.DateTimeFormat('he-IL', { timeZone: TZ, day: 'numeric', month: 'long' });
+const weekdayFormatter = zoned('he-IL', { weekday: 'long' });
+const dayMonthFormatter = zoned('he-IL', { day: 'numeric', month: 'long' });
 
 const asDate = (value: Date | string | number): Date =>
   value instanceof Date ? value : new Date(value);
 
 /** `03/09/2026` */
-export function formatDate(value: Date | string | number): string {
-  const parts = datePartsFormatter.formatToParts(asDate(value));
+export function formatDate(value: Date | string | number, zone = businessZone()): string {
+  const parts = datePartsFormatter(zone).formatToParts(asDate(value));
   const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
   return `${get('day')}/${get('month')}/${get('year')}`;
 }
 
 /** `14:32` */
 export const formatTime = (value: Date | string | number): string =>
-  timeFormatter.format(asDate(value));
+  timeFormatter().format(asDate(value));
 
 /** `14:32:07` — the self-test narration, where the seconds ARE the point (visual §4.13). */
-export const formatSeconds = (value: Date | string | number): string =>
-  secondsFormatter.format(asDate(value));
+export const formatSeconds = (value: Date | string | number, zone = businessZone()): string =>
+  secondsFormatter(zone).format(asDate(value));
 
 /** `03/09/2026, 14:32` — the everyday absolute stamp. */
 export const formatDateTime = (value: Date | string | number): string =>
@@ -67,7 +69,7 @@ export const formatDateTime = (value: Date | string | number): string =>
  * has no way to know what zone an unlabelled time is in.
  */
 export const formatEvidence = (value: Date | string | number): string =>
-  `${formatDate(value)}, ${formatSeconds(value)} (שעון ישראל)`;
+  `${formatDate(value, ISRAEL)}, ${formatSeconds(value, ISRAEL)} (שעון ישראל)`;
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -102,7 +104,7 @@ export function formatDayHeader(value: Date | string | number, now: Date = new D
   const key = (x: Date) => formatDate(x);
   if (key(d) === key(now)) return 'היום';
   if (key(d) === key(new Date(now.getTime() - DAY))) return 'אתמול';
-  return `יום ${weekdayFormatter.format(d).replace(/^יום\s*/, '')}, ${dayMonthFormatter.format(d)}`;
+  return `יום ${weekdayFormatter().format(d).replace(/^יום\s*/, '')}, ${dayMonthFormatter().format(d)}`;
 }
 
 /**

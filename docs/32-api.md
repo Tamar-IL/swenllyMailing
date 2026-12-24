@@ -387,3 +387,16 @@ owner, alert `forms.auto_paused`. `forms.ceiling_reached` is the alert for a ful
 evidence keeps page, mail and answer apart. A "yes" after the form was deleted joins the list without the form's groups.
 
 A smart group can use `{kind: 'form', op: 'joined' | 'not_joined', formId | null}`.
+
+## 17. The preference centre by mail
+
+| Route | Who | What |
+|---|---|---|
+| `GET /api/preferences` | session, read | `{ config, groups, stats, address, limits }` |
+| `POST /api/preferences/preview` | owner | body = a config (not saved); `{ mail: { subject, textBody } }` |
+| `POST /api/preferences` | owner, audited | body = `{ enabled, pause, topicsOnly, topics: [{ groupId, name, about }] }`; returns the `GET` shape |
+| `GET /api/subscribers/:id/preferences` | session, read | that person's last 20 answers |
+
+Refusals are `400 { error }`: `topics_invalid`, `topics_too_many`, `topic_name`, `topic_about`, `topic_group`, `topic_twice`, `topics_required`.
+`GET /api/broadcasts/:id/review` adds `audience.excluded.notChosen` and `.paused`; the broadcast report adds `held: { choice, pause }`
+and the skip reasons `reader_choice`, `reader_pause`.

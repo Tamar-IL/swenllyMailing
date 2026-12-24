@@ -29,8 +29,9 @@ function list(s: PreferenceState): string[] {
 function howTo(s: PreferenceState): string[] {
   const n = s.topics.length + 1;
   return [
-    'איך עונים: משיבים להודעה הזו, ובתוכה כותבים רק את המספרים',
-    `שרוצים לקבל. למשל: 1, ${Math.min(n, 2)}`,
+    'איך עונים: משיבים להודעה הזו,',
+    'וכותבים בה רק את המספרים שרוצים.',
+    `למשל: 1, ${Math.min(n, 2)}`,
     'מה שלא כתבתם לא יישלח אליכם.',
     '',
     'אפשר לכתוב גם:',

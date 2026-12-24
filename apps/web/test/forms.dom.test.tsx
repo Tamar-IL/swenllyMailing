@@ -124,6 +124,19 @@ describe('writing a form', () => {
     fireEvent.click(ui.getByRole('button', { name: t.editor.reload }));
     await waitFor(() => assert.equal((ui.getByLabelText(t.editor.text.title) as HTMLInputElement).value, 'הצטרפו'));
   });
+  it('words typed while the refused save is on its way are not sent after it', async () => {
+    const log = installFetch({ ...base, [`GET /api/forms/${F1}`]: () => ({ json: full() }), [`POST /api/forms/${F1}/draft`]: () => ({ status: 409, json: { error: 'form_changed_elsewhere' } }) });
+    // A slow line: the refusal arrives after the next save is already waiting for it.
+    const quick = globalThis.fetch;
+    globalThis.fetch = (async (...a: Parameters<typeof fetch>) => { const res = await quick(...a); if (String(a[0]).endsWith('/draft')) await wait(1500); return res; }) as typeof fetch;
+    const ui = mount(`/subscribers/forms/${F1}`);
+    fireEvent.change(await ui.findByLabelText(t.editor.text.title), { target: { value: 'א' } });
+    await waitFor(() => assert.equal(drafts(log).length, 1), { timeout: 3000 });
+    fireEvent.change(ui.getByLabelText(t.editor.text.title), { target: { value: 'אב' } });
+    await ui.findByText(t.editor.conflict, {}, { timeout: 4000 });
+    await wait(300);
+    assert.equal(drafts(log).length, 1);
+  });
   it('leaving within the pause of typing still saves the last words', async () => {
     const log = installFetch({ ...base, [`GET /api/forms/${F1}`]: () => ({ json: full() }), [`POST /api/forms/${F1}/draft`]: () => ({ json: { rev: 5, missing: [] } }) });
     const ui = mount(`/subscribers/forms/${F1}`);

@@ -57,6 +57,7 @@
 .form-part__title{ float:inline-start; inline-size:100%; padding:0; margin:0; font-size:var(--fs-500); font-weight:var(--fw-semibold); }
 .form-part__title + *{ clear:both; }
 .form-part .footnote,.form-part p{ margin:0; }
+.form-part p a{ text-decoration:underline; }
 .form-tick{ align-items:flex-start; }
 .form-tick input{ margin-block-start:3px; }
 .form-tick__help{ display:block; font-size:var(--fs-200); color:var(--text-muted); }

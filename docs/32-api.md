@@ -346,3 +346,30 @@ the owner's real records (saved lists, groups, templates, confirmed test sends);
 **Not yet documented here.** The other FT-2 routes (imports `/api/imports/**` and `/api/subscribers/manual*`, groups
 `/api/groups/**`, templates `/api/templates/**`, test sends `/api/test-sends/**`) are in `apps/api/src/http/routes/{imports,groups,templates,testSends}.ts`
 and the route manifest, and are not written up in this file yet. The code is the contract until they are.
+
+## 16. Sign-up forms
+
+The rules live in `apps/api/src/domain/forms/`; the tables in migrations 0400-0402. A form never makes anybody active: a request waits in
+`signup_form_submissions` (no `subscribers` row is written) until a DMARC-verified "כן" comes from that very address, whatever the
+account's consent mode. The consent record then holds the form, its published version, the exact sentence and the time.
+
+Owner routes (session; writes are owner-only and answer `{form}` unless noted):
+
+| Route | What |
+|---|---|
+| `GET /api/forms` | `{forms, max, mailAddress}`, with counts per form (requests, confirmed, waiting, declined, expired, notSent) |
+| `POST /api/forms {name, design}` | A draft from a ready design. `GET /api/form-designs`, `GET /api/form-designs/preview?design=` |
+| `GET /api/forms/:id` · `PATCH {name}` · `DELETE` | One form; rename; close for good (people and their consent stay) |
+| `POST /api/forms/:id/draft {content, rev}` | Autosave → `{rev, missing}`; `409 form_changed_elsewhere` on an old `rev` |
+| `POST /api/forms/:id/publish {rev}` | Freezes a new version. `409 form_incomplete`, `group_gone`, `field_gone` |
+| `POST /api/forms/:id/status {change}` | `pause`, `resume`, `archive`, `restore` |
+| `POST /api/forms/:id/duplicate` | A draft copy under a free name |
+| `GET /api/forms/:id/signups?state=&after=` | 50 at a time, `next` for more |
+| `GET /api/forms/:id/preview?view=form\|thanks` · `/share` | The saved draft as HTML; link, mail address and the HTML to paste |
+
+Public (no session, no cookie, no script; own CSP): `GET /f/:token`, `/f/:token/thanks`, `/f/:token/logo`, `POST /f/:token`
+(url-encoded, small body limit). It takes a cross-origin POST because it acts for nobody signed in; the CSRF rule of every other route is
+unchanged. A post without our signed stamp (a form pasted into another site) gets one more page with our own consent sentence and a button.
+Limits per address, network, form and account are counted in `rate_counters` (`domain/forms/limits.ts`).
+
+A smart group can use `{kind: 'form', op: 'joined' | 'not_joined', formId | null}`.

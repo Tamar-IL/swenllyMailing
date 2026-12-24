@@ -85,3 +85,4 @@
 .sender-ask > *{ margin:0; }
 .sender-ask .field{ inline-size:100%; }
 .sender-ask__title{ font-size:var(--fs-400); font-weight:var(--fw-semibold); }
+.sender-ask.sys-card{ padding:var(--sp-4); border-block-end:1px solid var(--border-default); }

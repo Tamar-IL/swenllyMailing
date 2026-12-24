@@ -131,6 +131,8 @@ Row states — **word + shape + colour** (15 §0.2): `✔ הושלם` · `◐ ב
 
 ### 2.4 The first message (app-rendered, not model-generated)
 
+> Changed 2026-12-24 (decision ACC-10): the lines about the outside service, retention and the off-switch now appear above the box at its first use, before anything can be sent, and not in the opening.
+
 The opening turn is **fixed text rendered by the app**, so it appears instantly, costs nothing, and cannot be wrong. It is styled as the assistant's voice (label `העוזר`). The three disclosure lines (software not human, OpenAI/outside Israel with the provider's "up to 30 days", our 90 days + off-switch) are required text (advisor Q2); the register review (§13.4) may rephrase them, not drop them:
 
 ```

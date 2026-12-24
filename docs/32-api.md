@@ -433,3 +433,13 @@ A smart group can use `{kind: 'form', op: 'joined' | 'not_joined', formId | null
 Refusals are `400 { error }`: `topics_invalid`, `topics_too_many`, `topic_name`, `topic_about`, `topic_group`, `topic_twice`, `topics_required`.
 `GET /api/broadcasts/:id/review` adds `audience.excluded.notChosen` and `.paused`; the broadcast report adds `held: { choice, pause }`
 and the skip reasons `reader_choice`, `reader_pause`.
+
+## A draft between an editor and an owner (2026-12-24)
+
+| Route | Who | Body and answer |
+|---|---|---|
+| `POST /api/broadcasts/:id/ready` | session (an editor too), audited | `{ contentVersion }`; tells the owners by bell and mail. `409 content_changed`, `409 draft_unfinished`. Any later change of the words or the audience clears it (0432) |
+| `POST /api/broadcasts/:id/return` | owner, audited | `{ note }`; `409 not_ready` |
+| `POST /api/broadcasts/:id/test-to-me` | session (an editor too) | no body: the only recipient is the verified address of the person signed in; the test-send limits are shared |
+
+`GET /api/broadcasts/:id/review` adds `ready: { at, by }` and `returned: { at, by, note }`; the campaigns list adds `readyAt` and `returnedAt`.

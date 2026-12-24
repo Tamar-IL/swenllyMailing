@@ -202,6 +202,13 @@ model; execution roles run on a balanced fast model. This is set per-agent in ea
 
 ## 9. This project — Swenlly System 1 (Email-Marketing Platform)
 
+> **The bar (founder, 2026-12-24): international level, and more. It applies to every piece of work here, all the way.**
+> - The yardstick is the real product of the leading international platforms (MailerLite first), screen by screen. Not a
+>   feature name on a list, and not what reviews say.
+> - "It exists" is not enough. A screen is done when a person who runs MailerLite today would not miss anything they use there,
+>   and finds something better for our audience. If we are behind on a screen, say so and put it on the build list.
+> - The consent, privacy and filter-safety rules are part of the bar. Never trade them for parity.
+
 This repository builds **System 1 only: the filter-proof email-marketing platform** for the
 Israeli Haredi filtered-internet / email-only market. Read, in order, before doing anything:
 

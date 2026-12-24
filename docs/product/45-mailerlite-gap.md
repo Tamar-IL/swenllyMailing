@@ -1,5 +1,7 @@
 # 45. MailerLite against Swenlly: the 20 features that matter, and what we built
 
+**Replaced as the yardstick by `46-mailerlite-screen-by-screen.md`, which uses the real product. The statement below that pictures are a locked decision is wrong; see 46.**
+
 Date: 2026-12-24. Sources: MailerLite's [features](https://www.mailerlite.com/features), [automation](https://www.mailerlite.com/features/automation)
 and [pricing](https://www.mailerlite.com/pricing) pages, and reviews on [TechRadar](https://www.techradar.com/reviews/mailerlite),
 [G2](https://www.g2.com/products/mailerlite), [Capterra](https://www.capterra.com/p/136603/MailerLite/) and

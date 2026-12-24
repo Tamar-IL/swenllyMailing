@@ -241,6 +241,8 @@ export const gallery = {
   loadFailed: 'לא הצלחנו לטעון את העיצובים.',
   replaced: 'העיצוב הוחלף. אפשר לחזור לקודם בכפתור "ביטול".',
   open: 'עיצובים ותבניות',
+  /** The ready designs are named by the server in Hebrew; the English screen names them by key. */
+  itemName: (_key: string, name: string): string => name,
 };
 
 export const subjectB = {

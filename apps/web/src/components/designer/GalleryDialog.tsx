@@ -54,7 +54,7 @@ function Contents({ onPick, onTemplate }: Pick<GalleryProps, 'onPick' | 'onTempl
       {gallery.error ? <InfoStrip tone="warn"><p role="alert">{he.gallery.loadFailed}</p></InfoStrip> : null}
       <ul className="gallery-grid">
         {items.map((i) => (
-          <Card key={i.key} name={i.name} height={estimateHeight(i.design, 600)} src={`/api/design-gallery/preview?key=${encodeURIComponent(i.key)}${branded ? '&brand=1' : ''}`} onUse={() => onPick(branded && i.branded ? { ...i, design: i.branded } : i)} />
+          <Card key={i.key} name={he.gallery.itemName(i.key, i.name)} height={estimateHeight(i.design, 600)} src={`/api/design-gallery/preview?key=${encodeURIComponent(i.key)}${branded ? '&brand=1' : ''}`} onUse={() => onPick(branded && i.branded ? { ...i, design: i.branded } : i)} />
         ))}
       </ul>
       {onTemplate && own.length > 0 ? (

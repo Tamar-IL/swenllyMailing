@@ -35,6 +35,6 @@ export let { main, account, assistantWords, campaigns, designer, flows, growth, 
 
 export async function loadWords(lang: Lang): Promise<void> {
   applyLang(lang);
-  const chosen = lang === 'en' ? { ...hebrew, ...(await import('./english.ts')).english as unknown as Partial<Dictionaries> } : hebrew;
+  const chosen = lang === 'en' ? { ...hebrew, ...(await import('./english.ts')).english as unknown as Dictionaries } : hebrew;
   ({ main, account, assistantWords, campaigns, designer, flows, growth, help, people, pictures, setupWords } = chosen);
 }

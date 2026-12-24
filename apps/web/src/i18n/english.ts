@@ -2,6 +2,17 @@
 import type { Dictionaries } from './index.ts';
 import type { Words } from './words.ts';
 import * as main from './en.ts';
+import * as account from './enAccount.ts';
+import * as assistantWords from './enAssistant.ts';
+import * as campaigns from './enCampaigns.ts';
+import * as designer from './enDesigner.ts';
+import * as flows from './enFlows.ts';
+import * as growth from './enGrowth.ts';
+import * as help from './enHelp.ts';
+import * as people from './enPeople.ts';
+import * as pictures from './enPictures.ts';
 import * as setupWords from './enSetup.ts';
 
-export const english: Partial<{ [K in keyof Dictionaries]: Words<Dictionaries[K]> }> = { main, setupWords };
+export const english: { [K in keyof Dictionaries]: Words<Dictionaries[K]> } = {
+  main, account, assistantWords, campaigns, designer, flows, growth, help, people, pictures, setupWords,
+};

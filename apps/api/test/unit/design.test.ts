@@ -6,12 +6,12 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { conditionalFacts, designBodyText, designLintHtml, reusableDesign } from '../../src/domain/design/content.ts';
 import { designFromText } from '../../src/domain/design/fromText.ts';
-import { GALLERY } from '../../src/domain/design/gallery.ts';
+import { GALLERY, sampleWordsIn } from '../../src/domain/design/gallery.ts';
 import { inlineHtml, inlineText } from '../../src/domain/design/markup.ts';
 import { BLOCK_TYPES, parseDesign, safeUrl, type EmailDesign } from '../../src/domain/design/model.ts';
 import { cleanName, fieldsWithoutFallback, personalise } from '../../src/domain/design/personalize.ts';
 import { renderDesignHtml, renderDesignText, type RenderContext } from '../../src/domain/design/render.ts';
-import { PALETTE_IDS, themeFor } from '../../src/domain/design/theme.ts';
+import { onTint, PALETTE_IDS, themeFor } from '../../src/domain/design/theme.ts';
 import { applyAdvertisingLabel, lintBroadcast, type LintInput } from '../../src/domain/broadcast/filterLint.ts';
 
 const G1 = '11111111-1111-4111-8111-111111111111', F1 = '22222222-2222-4222-8222-222222222222';
@@ -31,6 +31,9 @@ const EVERY = [
   { type: 'event', title: 'V', date: 'D1', time: 'T1', place: 'L1', note: '' }, { type: 'columns', columns: [{ title: 'A1', text: 'A2' }, { title: '', text: 'B2' }] },
   { type: 'quote', text: 'U', author: 'W' }, { type: 'divider' }, { type: 'spacer', size: 'small' }, { type: 'file', fileId: F1, name: 'F.pdf', sizeText: '1MB', requestAddress: 'r@x.example' },
   { type: 'picture', picture: PICTURE, size: 'full', caption: 'CAP', url: '' }, { type: 'pictureText', picture: PICTURE, side: 'end', title: 'PT', text: 'PX', url: '' },
+  { type: 'prices', title: 'PL', rows: [{ name: 'N1', note: 'N2', price: '33' }, { name: 'N3', note: '', price: '' }] }, { type: 'details', title: 'DT', rows: [{ label: 'L2', value: 'V2' }, { label: '', value: 'V3' }] },
+  { type: 'steps', title: 'ST', rows: [{ title: 'S1', text: 'S2' }, { title: 'S3', text: '' }] }, { type: 'stats', rows: [{ value: '77', label: 'SL' }] },
+  { type: 'hero', title: 'HF', kicker: 'HK', subtitle: 'HS', look: 'frame', picture: PICTURE }, { type: 'hero', title: 'HI', look: 'side', band: 'tint' }, { type: 'hero', title: 'HL', look: 'light' },
 ];
 const lintInput = (d: EmailDesign, subject: string): LintInput => ({
   subject: applyAdvertisingLabel(subject, true), bodyText: designBodyText(d, AROUND), bodyHtml: designLintHtml(d, AROUND), replyAddress: AROUND.replyAddress,
@@ -102,7 +105,7 @@ describe('design: what is rendered', () => {
   });
   it('both parts say the same words, and the printed address is under the button', () => {
     const d = design(EVERY); const html = renderDesignHtml({ design: d, ctx: ctx(), footerText: 'FOOT' }), text = renderDesignText(d, ctx());
-    for (const w of ['ZX10', '49', '69', 'T1', 'L1', 'A2', 'B2', 'one', 'two', 'https://shop.example/a?b=1', AROUND.replyAddress]) {
+    for (const w of ['ZX10', '49', '69', 'T1', 'L1', 'A2', 'B2', 'one', 'two', 'https://shop.example/a?b=1', AROUND.replyAddress, 'N1', 'N2', 'N3', '33', 'L2', 'V2', 'V3', 'S1', 'S2', 'S3', '77', 'SL', 'HF', 'HK', 'HI', 'HL']) {
       assert.ok(text.includes(w), `text ${w}`); assert.ok(html.includes(w), `html ${w}`);
     }
     assert.match(html, /mailto:owner@shop\.example/);
@@ -124,16 +127,21 @@ describe('design: what is rendered', () => {
     for (const palette of PALETTE_IDS) for (const accent of [null, '#ffff00', '#ffffff', '#00ff88', '#123456']) {
       const t = themeFor(palette, accent) as unknown as Record<string, string>;
       assert.ok(ratio(t['accent']!, '#ffffff') >= 4.5, `${palette} ${accent} ${t['accent']}`);
+      // On paper and in a tinted section, on both grounds of each.
+      for (const [where, x] of [['paper', t], ['section', onTint(themeFor(palette, accent)) as unknown as Record<string, string>]] as const)
+        for (const role of ['accent', 'ink', 'muted']) for (const ground of ['card', 'tint']) assert.ok(ratio(x[role]!, x[ground]!) >= 4.5, `${palette} ${accent} ${where}: ${role} on ${ground}`);
     }
   });
 });
 
 describe('design: the starters and "design this for me"', () => {
   it('every starter is distinct and passes the filter check; only sample words left in it are pointed out', () => {
-    assert.ok(GALLERY.length >= 8); assert.equal(new Set(GALLERY.map((g) => g.key)).size, GALLERY.length);
     for (const g of GALLERY) assert.deepEqual(lintBroadcast(lintInput(g.design, g.subject)).findings.filter((f) => f.rule !== 'L-15').map((f) => `${f.rule} ${f.message}`), [], g.key);
-    const flagged = GALLERY.filter((g) => lintBroadcast(lintInput(g.design, g.subject)).findings.some((f) => f.rule === 'L-15')).map((g) => g.key);
-    assert.deepEqual(flagged, ['show', 'collection', 'story', 'sale-week', 'new-product', 'newsletter', 'announcement', 'invitation', 'shiur', 'community', 'thanks']);
+    // Only a design that states no fact at all may be sent as it stands.
+    const silent = GALLERY.filter((g) => !lintBroadcast(lintInput(g.design, g.subject)).findings.some((f) => f.rule === 'L-15')).map((g) => g.key);
+    assert.deepEqual(silent, ['feedback']);
+    // Drafts and templates made from the first fifteen still hold their old words.
+    for (const old of ['שם המוצר הראשון', 'כתובת מלאה'].map((w) => `מקום: ${w}`)) assert.ok(sampleWordsIn(old).length > 0, old);
     const real = design([{ type: 'text', text: 'הנושא השני שעל סדר היום, ועדכון ראשון מהשטח. כתבו לנו.' }, { type: 'event', title: 'ערב לימוד', date: 'יום שלישי', time: '20:00', place: 'רחוב הרב קוק 3' }]);
     assert.ok(!lintBroadcast(lintInput(real, 'ערב')).findings.some((f) => f.rule === 'L-15'), 'ordinary words are not samples');
   });

@@ -16,7 +16,7 @@ import { lanePlaceholder } from '../delivery/placeholder.ts';
 import { escapeHtml, inlineHtml, inlineText, linkHtml } from './markup.ts';
 import type { Block, EmailDesign, PictureFacts, PictureRef } from './model.ts';
 import { personalise, type Person } from './personalize.ts';
-import { darkOf, mix, themeFor, type Theme } from './theme.ts';
+import { darkOf, mix, onTint, themeFor, type Theme } from './theme.ts';
 import { HEBREW, WORDS, type Direction } from './words.ts';
 
 export type RenderContext = {
@@ -79,6 +79,10 @@ function blockText(b: Block, ctx: RenderContext): string {
     case 'event': return lines(`▪ ${p(b.title)}`, `תאריך: ${p(b.date)}`, b.time !== '' && `שעה: ${p(b.time)}`, b.place !== '' && `מקום: ${p(b.place)}`, p(b.note));
     case 'columns': return b.columns.map((c) => lines(c.title !== '' && `▪ ${p(c.title)}`, p(c.text))).join('\n\n');
     case 'quote': return lines(`"${p(b.text)}"`, b.author !== '' && `— ${p(b.author)}`);
+    case 'prices': return lines(b.title !== '' && `▪ ${p(b.title)}`, ...b.rows.map((r) => `• ${p(r.name)}${r.price === '' ? '' : `: ${p(r.price)}`}${r.note === '' ? '' : ` (${p(r.note)})`}`));
+    case 'details': return lines(b.title !== '' && `▪ ${p(b.title)}`, ...b.rows.map((r) => `${r.label === '' ? '' : `${p(r.label).replace(/:$/, '')}: `}${p(r.value)}`));
+    case 'steps': return lines(b.title !== '' && `▪ ${p(b.title)}`, ...b.rows.map((r, i) => lines(`${i + 1}. ${p(r.title)}`, p(r.text))));
+    case 'stats': return lines(...b.rows.map((r) => `${p(r.value)} ${p(r.label)}`));
     case 'divider': return RULE;
     case 'spacer': return '';
     case 'file': return [
@@ -94,7 +98,8 @@ export const renderDesignText = (d: EmailDesign, ctx: RenderContext): string =>
 
 // ---- the HTML part -----------------------------------------------------------------------------
 
-type H = { t: Theme; font: string; ctx: RenderContext; d: Direction };
+/** `band`: inside a tinted section, where `t` is already the section's own colours and a framed block needs paper under it. */
+type H = { t: Theme; font: string; ctx: RenderContext; d: Direction; band?: true };
 
 const cell = (h: H, style: string, inner: string, attrs = ''): string =>
   `<td dir="${h.d.dir}" ${attrs} style="font-family:${h.font};text-align:${h.d.start};${style}">${inner}</td>`;
@@ -125,9 +130,9 @@ function pictureHtml(p: PictureFacts, alt: string, h: H, look: PictureLook): str
   return `<img src="${escapeHtml(src)}" width="${w}" alt="${escapeHtml(alt)}" style="display:block;width:100%;max-width:${w}px;height:auto;margin:${margin};border:0;border-radius:${radius};${look.ground ? `background-color:${look.ground};` : ''}color:${ink};font-family:${h.font};${imageSize(15, 1.5)}text-align:center;">`;
 }
 /** An empty place for a picture, drawn only in the gallery. */
-const spotHtml = (h: H, dark: boolean): string => {
+const spotHtml = (h: H, dark: boolean, pad = 34): string => {
   const line = dark ? '#8f96a3' : h.t.accent;
-  return `<div style="padding:${dark ? 58 : 34}px 0;text-align:center;border:2px dashed ${line};border-radius:8px;${dark ? '' : `background-color:${h.t.tint};`}">`
+  return `<div style="padding:${pad}px 0;text-align:center;border:2px dashed ${line};border-radius:8px;${dark ? '' : `background-color:${h.t.tint};`}">`
     + `<svg width="56" height="44" viewBox="0 0 56 44" fill="none" stroke="${line}" stroke-width="2.5" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="52" height="40" rx="5"/><circle cx="16" cy="15" r="4.5"/><path d="M4 36l15-13 9 8 11-12 13 14"/></svg></div>`;
 };
 const linked = (inner: string, url: string): string =>
@@ -153,20 +158,79 @@ function besideHtml(h: H, side: 'start' | 'end', picture: string, pw: number, wo
 function heroHtml(b: Extract<Block, { type: 'hero' }>, h: H, edge: boolean): string {
   const { t, ctx } = h;
   const p = (s: string): string => inlineHtml(personalise(s, ctx.person), { accent: kicker });
-  const dark = b.look === 'dark';
-  const ground = dark ? darkOf(t.accent) : t.accent;
-  const ink = '#ffffff', kicker = dark ? mix(t.accent, '#ffffff', 0.72) : t.onAccent;
+  if (b.look === 'side' || b.look === 'frame') return quietHero(b, h);
+  const dark = b.look === 'dark', light = b.look === 'light';
+  const ground = dark ? darkOf(t.accent) : light ? t.tint : t.accent;
+  const ink = light ? t.accent : '#ffffff', kicker = dark ? mix(t.accent, '#ffffff', 0.72) : light ? t.muted : t.onAccent;
   const spot = !b.picture && ctx.spots?.has(b.id) === true;
   const tall = b.picture !== undefined || spot;
   const outer = edge ? '0' : '10px';
   const top = b.picture
     ? row(cell(h, `padding:0;background-color:${ground};border-radius:${edge ? 0 : '10px 10px 0 0'};`, pictureHtml(b.picture, personalise(b.picture.alt, ctx.person), h, { width: edge ? 600 : INNER, radius: edge ? '0' : '10px 10px 0 0', ink: kicker, ground, ...(ctx.pictureSrc?.(b.picture) === null ? { margin: '22px auto 0 auto' } : {}) }), `bgcolor="${ground}" align="center"`))
-    : spot ? row(cell(h, `padding:22px 22px 0 22px;background-color:${ground};`, spotHtml(h, true), `bgcolor="${ground}"`)) : '';
+    : spot ? row(cell(h, `padding:22px 22px 0 22px;background-color:${ground};`, spotHtml(h, !light, 58), `bgcolor="${ground}"`)) : '';
   const line = (html: string, style: string): string => (html === '' ? '' : `<div style="${style}">${html}</div>`);
   return table(top + row(cell(h, `background-color:${ground};padding:${tall ? '26px 26px 36px 26px' : '34px 26px'};text-align:center;border-radius:${tall && !edge ? '0 0 10px 10px' : outer};`,
     line(p(b.kicker), `color:${kicker};${size(14)}letter-spacing:0;margin-bottom:8px;`)
     + `<h1 style="margin:0;color:${ink};${size(tall ? 33 : 30, 1.25)}font-weight:bold;">${p(b.title)}</h1>`
-    + line(p(b.subtitle), `color:${ink};${size(17, 1.5)}margin-top:12px;`), `bgcolor="${ground}"`)), `background-color:${ground};border-radius:${outer};`);
+    + line(p(b.subtitle), `color:${light ? t.ink : ink};${size(17, 1.5)}margin-top:12px;`), `bgcolor="${ground}"`)), `background-color:${ground};border-radius:${outer};`);
+}
+
+/** The two openings without a coloured ground: `frame`, an invitation in a double line, and `side`, a title set like a newspaper's. */
+function quietHero(b: Extract<Block, { type: 'hero' }>, h: H): string {
+  const { t, ctx } = h;
+  const p = (s: string): string => inlineHtml(personalise(s, ctx.person), { accent: t.accent });
+  const frame = b.look === 'frame';
+  const line = (html: string, style: string): string => (html === '' ? '' : `<div style="${style}">${html}</div>`);
+  const spot = !b.picture && ctx.spots?.has(b.id) === true;
+  const picture = b.picture ? pictureHtml(b.picture, personalise(b.picture.alt, ctx.person), h, { width: frame ? INNER - 60 : INNER })
+    : spot ? spotHtml(h, false, 58) : '';
+  const words = line(picture, 'margin-bottom:20px;')
+    + line(p(b.kicker), `color:${frame ? t.muted : t.accent};${size(frame ? 15 : 14, 1.5)}${frame ? '' : 'font-weight:bold;'}margin-bottom:${frame ? 10 : 6}px;`)
+    + `<h1 style="margin:0;color:${frame ? t.accent : t.ink};${size(frame ? 34 : 36, 1.2)}font-weight:bold;">${p(b.title)}</h1>`
+    + line(p(b.subtitle), `color:${t.ink};${size(17, 1.5)}margin-top:12px;`);
+  if (!frame) return table(row(cell(h, `padding:6px 0 18px 0;border-bottom:4px solid ${t.accent};`, words)));
+  return table(row(cell(h, `background-color:${t.card};border:4px double ${t.accent};padding:34px 26px;text-align:center;`, words, `bgcolor="${t.card}"`)));
+}
+
+/** The title above a block's rows. */
+const rowsTitle = (h: H, html: string): string => (html === '' ? '' : `<div style="color:${h.t.accent};${size(19, 1.35)}font-weight:bold;margin-bottom:8px;">${html}</div>`);
+
+/** A price list as rows of words with the price at the far side: no dotted leaders, which a narrow screen breaks. */
+function pricesHtml(b: Extract<Block, { type: 'prices' }>, h: H, p: (s: string) => string): string {
+  const { t } = h;
+  return rowsTitle(h, p(b.title)) + table(b.rows.map((r, i) => {
+    const edge = `border-bottom:1px solid ${t.line};${i === 0 ? `border-top:2px solid ${t.accent};` : ''}`;
+    return row(cell(h, `padding:11px 0;${edge}color:${t.ink};${size(16, 1.45)}`,
+      `<strong>${p(r.name)}</strong>${r.note === '' ? '' : `<div style="color:${t.muted};${size(14, 1.5)}">${p(r.note)}</div>`}`, 'valign="top"')
+      + cell(h, `padding:11px ${h.d.start === 'right' ? '12px 11px 0' : '0 11px 12px'};${edge}color:${t.accent};${size(17, 1.4)}font-weight:bold;text-align:${h.d.end};${[...r.price].length <= 16 ? 'white-space:nowrap;' : ''}`, p(r.price) || '&nbsp;', 'valign="top"'));
+  }).join(''));
+}
+function detailsHtml(b: Extract<Block, { type: 'details' }>, h: H, p: (s: string) => string): string {
+  const { t } = h;
+  const labels = b.rows.some((r) => r.label !== '');
+  const inner = rowsTitle(h, p(b.title)) + table(b.rows.map((r, i) => {
+    const edge = i === 0 ? '' : `border-top:1px solid ${mix(t.line, t.accent, 0.12)};`;
+    return row((labels ? cell(h, `padding:8px 0;${edge}color:${t.accent};${size(15, 1.5)}font-weight:bold;width:36%;`, p(r.label) || '&nbsp;', 'valign="top" width="36%"') : '')
+      + cell(h, `padding:8px ${labels ? (h.d.start === 'right' ? '14px 8px 0' : '0 8px 14px') : '0'};${edge}color:${t.ink};${size(16, 1.5)}`, p(r.value), 'valign="top"'));
+  }).join(''));
+  return table(row(cell(h, `background-color:${t.tint};border-radius:10px;padding:16px 20px;`, inner, `bgcolor="${t.tint}"`)));
+}
+function stepsHtml(b: Extract<Block, { type: 'steps' }>, h: H, p: (s: string) => string): string {
+  const { t } = h;
+  return rowsTitle(h, p(b.title)) + table(b.rows.map((r, i) => {
+    const pad = i === b.rows.length - 1 ? 0 : 16;
+    return row(cell(h, `width:48px;padding:0 0 ${pad}px 0;`,
+      `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td width="34" align="center" bgcolor="${t.accent}" style="width:34px;padding:4px 0;background-color:${t.accent};border-radius:17px;color:${t.onAccent};font-family:${h.font};${size(17, 1.55)}font-weight:bold;text-align:center;">${i + 1}</td></tr></table>`, 'valign="top" width="48"')
+      + cell(h, `padding:4px 0 ${pad}px 0;color:${t.ink};${size(16, 1.55)}`, `<strong>${p(r.title)}</strong>${r.text === '' ? '' : `<div>${p(r.text)}</div>`}`, 'valign="top"'));
+  }).join(''));
+}
+/** Side by side where there is room, and two by two (or one by one) on a phone, like `columns`. */
+function statsHtml(b: Extract<Block, { type: 'stats' }>, h: H, p: (s: string) => string): string {
+  const { t, d } = h;
+  const w = Math.floor(540 / b.rows.length);
+  return `<div style="font-size:0;text-align:center;"><!--[if mso]><table role="presentation" align="center" dir="${d.dir}" cellpadding="0" cellspacing="0" border="0"><tr><![endif]-->${b.rows.map((r) =>
+    `<!--[if mso]><td width="${w}" valign="top"><![endif]--><div dir="${d.dir}" style="display:inline-block;width:100%;min-width:130px;max-width:${w}px;vertical-align:top;font-family:${h.font};text-align:center;"><div style="padding:6px 8px 10px 8px;"><div style="color:${t.accent};${size(36, 1.2)}font-weight:bold;">${
+      p(r.value)}</div><div style="color:${t.ink};${size(15, 1.4)}">${p(r.label)}</div></div></div><!--[if mso]></td><![endif]-->`).join('')}<!--[if mso]></tr></table><![endif]--></div>`;
 }
 
 function blockHtml(b: Block, h: H): string {
@@ -174,6 +238,8 @@ function blockHtml(b: Block, h: H): string {
   const p = (s: string, accent = t.accent): string => inlineHtml(personalise(s, ctx.person), { accent });
   const align = (a: 'start' | 'center'): string => `text-align:${a === 'center' ? 'center' : 'right'};`;
   const para = (html: string, style: string): string => (html === '' ? '' : `<div style="${style}">${html}</div>`);
+  /** Framed blocks have no ground of their own on paper; in a tinted section they get one. */
+  const paper = h.band ? `background-color:${t.tint};` : '';
   switch (b.type) {
     case 'hero': return heroHtml(b, h, false);
     case 'picture': {
@@ -190,13 +256,17 @@ function blockHtml(b: Block, h: H): string {
       return picture === '' ? table(row(cell(h, `color:${t.ink};${size(16)}`, words))) : besideHtml(h, b.side, picture, 210, words, 308);
     }
     case 'heading': return b.level === 1
-      ? `<h1 style="margin:0;color:${t.accent};${size(26, 1.3)}font-weight:bold;${align(b.align)}">${p(b.text)}</h1>`
-      : `<h2 style="margin:0;color:${t.accent};${size(20, 1.35)}font-weight:bold;${align(b.align)}">${p(b.text)}</h2>`;
+      ? `<h1 style="margin:0;color:${t.accent};${size(26, 1.3)}font-weight:bold;${align(b.align)}${b.look === 'rule' ? `border-bottom:3px solid ${t.accent};padding-bottom:8px;` : ''}">${p(b.text)}</h1>`
+      : `<h2 style="margin:0;color:${t.accent};${size(20, 1.35)}font-weight:bold;${align(b.align)}${b.look === 'rule' ? `border-bottom:2px solid ${t.accent};padding-bottom:6px;` : ''}">${p(b.text)}</h2>`;
     case 'text': return para(p(b.text), `color:${t.ink};${size({ small: 14, normal: 16, large: 19 }[b.size])}${align(b.align)}`);
     case 'list': return table(b.items.map((item, i) => row(
       cell(h, `color:${t.accent};${size(16)}font-weight:bold;width:26px;padding:0 0 8px 0;`, b.style === 'number' ? `${i + 1}.` : b.style === 'check' ? '✓' : '•', 'valign="top" width="26"')
       + cell(h, `color:${t.ink};${size(16)}padding:0 0 8px 0;`, p(item), 'valign="top"'))).join(''));
     case 'button': return buttonHtml(b, h);
+    case 'prices': return pricesHtml(b, h, p);
+    case 'details': return detailsHtml(b, h, p);
+    case 'steps': return stepsHtml(b, h, p);
+    case 'stats': return statsHtml(b, h, p);
     case 'callout': {
       const tone = b.tone === 'accent' ? { bg: t.tint, bar: t.accent } : TONES[b.tone];
       return table(row(cell(h, `background-color:${tone.bg};border-right:4px solid ${tone.bar};padding:16px 18px;border-radius:6px;color:${t.ink};${size(16)}`,
@@ -209,7 +279,7 @@ function blockHtml(b: Block, h: H): string {
         + para(p(b.note), `color:${t.muted};${size(14)}margin-top:4px;`);
       const picture = b.picture ? pictureHtml(b.picture, personalise(b.picture.alt, ctx.person), h, { width: 170, margin: '0' })
         : ctx.spots?.has(b.id) ? spotHtml(h, false) : '';
-      return table(row(cell(h, `padding:16px 18px;border:1px solid ${t.line};border-radius:8px;color:${t.ink};${size(15)}`,
+      return table(row(cell(h, `${paper}padding:16px 18px;border:1px solid ${t.line};border-radius:8px;color:${t.ink};${size(15)}`,
         picture === '' ? words : besideHtml(h, 'start', picture, 170, words, 310))));
     }
     case 'coupon': return table(row(cell(h, `background-color:${t.tint};border:2px dashed ${t.accent};border-radius:8px;padding:18px;text-align:center;color:${t.ink};${size(15)}`,
@@ -217,7 +287,7 @@ function blockHtml(b: Block, h: H): string {
       + para(p(b.note), `color:${t.muted};${size(14)}`), `bgcolor="${t.tint}"`)));
     case 'event': {
       const line = (label: string, v: string): string => (v === '' ? '' : `<div><strong style="color:${t.accent};">${label}:</strong> ${p(v)}</div>`);
-      return table(row(cell(h, `border:1px solid ${t.line};border-top:4px solid ${t.accent};border-radius:8px;padding:18px;color:${t.ink};${size(16, 1.7)}`,
+      return table(row(cell(h, `${paper}border:1px solid ${t.line};border-top:4px solid ${t.accent};border-radius:8px;padding:18px;color:${t.ink};${size(16, 1.7)}`,
         `<div style="${size(20, 1.35)}font-weight:bold;margin-bottom:6px;">${p(b.title)}</div>`
         + line('תאריך', b.date) + line('שעה', b.time) + line('מקום', b.place) + para(p(b.note), `color:${t.muted};${size(14)}margin-top:6px;`))));
     }
@@ -230,13 +300,15 @@ function blockHtml(b: Block, h: H): string {
     }
     case 'quote': return table(row(cell(h, `border-right:3px solid ${t.accent};padding:4px 18px;color:${t.ink};${size(18)}`,
       `<em>${p(b.text)}</em>` + para(p(b.author), `color:${t.muted};${size(14)}margin-top:6px;`))));
-    case 'divider': return table(row(cell(h, `border-top:1px solid ${t.line};${size(1, 1)}`, '&nbsp;')));
+    case 'divider': if (b.look === 'dots') return `<div style="color:${t.accent};${size(20, 1.4)}text-align:center;letter-spacing:0;">•&nbsp;&nbsp;&nbsp;•&nbsp;&nbsp;&nbsp;•</div>`;
+      if (b.look === 'short') return `<table role="presentation" align="center" width="72" cellpadding="0" cellspacing="0" border="0" style="margin:0 auto;"><tr><td width="72" style="border-top:4px solid ${t.accent};${size(1, 1)}">&nbsp;</td></tr></table>`;
+      return table(row(cell(h, `border-top:1px solid ${t.line};${size(1, 1)}`, '&nbsp;')));
     case 'spacer': return `<div style="height:${SPACE[b.size]}px;line-height:${SPACE[b.size]}px;font-size:1px;">&nbsp;</div>`;
     case 'file': {
       const got = ctx.files?.get(b.fileId) ?? lanePlaceholder(b.fileId, 'public-link');
       const way = (label: string, inner: string): string =>
         `<div style="margin-top:12px;"><strong style="color:${t.accent};">${escapeHtml(label)}:</strong><br>${inner}</div>`;
-      return table(row(cell(h, `border:1px solid ${t.line};border-radius:8px;padding:18px;color:${t.ink};${size(15)}`,
+      return table(row(cell(h, `${paper}border:1px solid ${t.line};border-radius:8px;padding:18px;color:${t.ink};${size(15)}`,
         `<div style="${size(17, 1.4)}font-weight:bold;">הקובץ: ${escapeHtml(b.name)} <span style="color:${t.muted};font-weight:normal;" dir="ltr">(${escapeHtml(b.sizeText)})</span></div>`
         + way(AUDIENCE_LABEL['filtered-internet'], /^https?:\/\//i.test(got) ? linkHtml(got, t.accent) : escapeHtml(got).replaceAll('\n', '<br>'))
         + way(AUDIENCE_LABEL['email-only'], 'שלחו מייל ריק לכתובת הזו, והקובץ יישלח אליכם:<br>'
@@ -258,9 +330,10 @@ function buttonHtml(b: Extract<Block, { type: 'button' }>, h: H): string {
   const solid = b.style === 'solid';
   const label = inlineHtml(personalise(b.label, ctx.person), { accent: solid ? t.onAccent : t.accent });
   const beneath = b.action === 'link' ? linkHtml(b.url, t.muted) : `${REPLY_HINT}, או כתבו אל ${mailHtml(ctx.replyAddress, subject, t.muted)}`;
-  return `<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin:0 auto;"><tr>`
-    + `<td align="center" bgcolor="${solid ? t.accent : t.card}" style="background-color:${solid ? t.accent : t.card};border:2px solid ${t.accent};border-radius:8px;mso-padding-alt:12px 30px;">`
-    + `<a href="${escapeHtml(href)}" style="display:inline-block;padding:12px 30px;font-family:${h.font};${size(17, 1.4)}font-weight:bold;color:${solid ? t.onAccent : t.accent};text-decoration:none;">${label}</a></td></tr></table>`
+  const wide = b.shape === 'wide';
+  return `<table role="presentation" align="center"${wide ? ' width="100%"' : ''} cellpadding="0" cellspacing="0" border="0" style="margin:0 auto;"><tr>`
+    + `<td align="center" bgcolor="${solid ? t.accent : t.card}" style="background-color:${solid ? t.accent : t.card};border:2px solid ${t.accent};border-radius:${b.shape === 'pill' ? 28 : wide ? 4 : 8}px;mso-padding-alt:12px 30px;">`
+    + `<a href="${escapeHtml(href)}" style="display:${wide ? 'block' : 'inline-block'};padding:12px 30px;font-family:${h.font};${size(17, 1.4)}font-weight:bold;color:${solid ? t.onAccent : t.accent};text-decoration:none;">${label}</a></td></tr></table>`
     + `<div style="text-align:center;color:${t.muted};${size(13, 1.5)}margin-top:8px;font-family:${h.font};">${beneath}</div>`;
 }
 
@@ -290,15 +363,25 @@ export type RenderHtmlInput = {
   subject?: string;
 };
 
+const runsToTheEdge = (b: Extract<Block, { type: 'hero' }>): boolean => b.look !== 'frame' && b.look !== 'side' && (b.picture !== undefined || b.look !== undefined);
+
 export function renderDesignHtml(input: RenderHtmlInput): string {
   const { design: d, ctx } = input;
   const h: H = { t: themeFor(d.palette, d.accent), font: FONTS[d.font], ctx, d: HEBREW };
   const { t } = h;
   const shown = visibleBlocks(d, ctx.groupIds);
   // An opening banner with a picture (or in the dark look) runs from side to side of the card, straight under the business name.
-  const opening = shown[0]?.type === 'hero' && (shown[0].picture || shown[0].look === 'dark') ? shown[0] : null;
+  const opening = shown[0]?.type === 'hero' && runsToTheEdge(shown[0]) ? shown[0] : null;
   const blocks = opening ? shown.slice(1) : shown;
-  const body = blocks.map((b, i) => row(cell(h, `padding:${i === 0 ? 0 : 18}px 0 0 0;`, blockHtml(b, h)))).join('\n');
+  /** Runs of neighbours on the same ground: a tinted run is a section from side to side of the card. */
+  const runs: { band: boolean; blocks: Block[] }[] = [];
+  for (const b of blocks) { const band = b.band === 'tint', last = runs.at(-1); if (last && last.band === band) last.blocks.push(b); else runs.push({ band, blocks: [b] }); }
+  const tinted: H = { ...h, t: onTint(t), band: true };
+  const section = (run: { band: boolean; blocks: Block[] }, i: number): string => {
+    const inner = table(run.blocks.map((b, n) => row(cell(h, `padding:${n === 0 ? 0 : 18}px 0 0 0;`, blockHtml(b, run.band ? tinted : h)))).join('\n'));
+    const top = i > 0 || run.band ? 24 : opening ? 24 : 14, bottom = i >= runs.length - 1 && !run.band ? 28 : 24;
+    return row(run.band ? cell(h, `padding:${top}px 28px ${bottom}px 28px;background-color:${t.tint};`, inner, `bgcolor="${t.tint}"`) : cell(h, `padding:${top}px 28px ${bottom}px 28px;`, inner));
+  };
   const preheader = personalise(d.preheader, ctx.person);
   const masthead = d.masthead && d.logo && ctx.brandName.trim() !== ''
     ? row(cell(h, `padding:20px 28px 16px 28px;border-top:5px solid ${t.accent};border-radius:12px 12px 0 0;text-align:center;`,
@@ -320,7 +403,7 @@ ${preheader === '' ? '' : `<div style="display:none;max-height:0;overflow:hidden
 ${masthead}
 ${notice}
 ${opening ? row(cell(h, 'padding:0;', heroHtml(opening, h, true))) : ''}
-${row(cell(h, `padding:${opening ? 24 : 14}px 28px 28px 28px;`, table(body)))}
+${runs.length === 0 ? section({ band: false, blocks: [] }, 0) : runs.map(section).join('\n')}
 ${footer}
 </table>
 <!--[if mso]></td></tr></table><![endif]--></td>`), `background-color:${t.page};`, `bgcolor="${t.page}"`)}

@@ -74,7 +74,7 @@ describe('TEAM: every route, as somebody who should not get through', () => {
       if (/\/api\/businesses\/(switch|join)/.test(r.url)) continue;                      // walked in TEAM.switch
       const res = await api<{ error?: string }>(t, editor, r.method, at(r));
       // The preview is asked for by a name in the query, which this walk does not give.
-      const expected = r.resourceParam || r.url === '/api/design-gallery/preview' ? [404] : [200, 400];
+      const expected = r.resourceParam || r.url === '/api/design-gallery/preview' || r.url === '/api/design-gallery/item' ? [404] : [200, 400];
       if (!expected.includes(res.status)) wrong.push(`${key(r)} -> ${res.status} ${JSON.stringify(res.body).slice(0, 160)}`);
     }
     assert.deepEqual(wrong, []);

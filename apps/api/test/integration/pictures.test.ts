@@ -147,8 +147,11 @@ describe('pictures, end to end', () => {
     assert.equal((await call('PATCH', '/api/brand', look)).status, 200);
     const made = (await call<{ design: { palette: string; logo: { sha256: string } } }>('POST', '/api/design/from-text', { subject: 'שלום', bodyText: 'גוף ההודעה' })).body.design;
     assert.equal(made.palette, 'wine'); assert.equal(made.logo.sha256, logo.sha256);
-    const items = (await call<{ items: { key: string; spots: string[]; branded: { palette: string } }[] }>('GET', '/api/design-gallery')).body.items;
-    assert.ok(items.every((i) => i.branded.palette === 'wine')); assert.ok(items.filter((i) => i.spots.length > 0).length >= 3);
+    const list = (await call<{ branded: boolean; items: { key: string; design?: unknown }[] }>('GET', '/api/design-gallery')).body;
+    assert.equal(list.branded, true); assert.ok(list.items.length >= 60); assert.ok(list.items.every((i) => i.design === undefined), 'the list is names; a design is asked for alone');
+    const item = (await call<{ item: { spots: string[]; branded: { palette: string } } }>('GET', '/api/design-gallery/item?key=show')).body.item;
+    assert.equal(item.branded.palette, 'wine'); assert.equal(item.spots.length, 2);
+    assert.equal((await call('GET', '/api/design-gallery/item?key=nothing')).status, 404);
     assert.match((await call<string>('GET', '/api/design-gallery/preview?key=show&brand=1')).body, /data-part="logo"/);
     assert.equal((await call<{ kept: boolean }>('DELETE', `/api/pictures/${logo.id}`)).body.kept, false);
     assert.equal((await call<{ brand: { logo: unknown } }>('GET', '/api/brand')).body.brand.logo, null);

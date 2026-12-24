@@ -23,15 +23,21 @@ export type PictureFacts = { pictureId: string; sha256: string; width: number; h
 /** A picture as a block uses it. `alt` is required: it is what a reader whose pictures were removed gets instead. */
 export type PictureRef = PictureFacts & { alt: string };
 
-type Of<K extends string, F> = { id: string; type: K; showTo: BlockAudience } & F;
-export type HeroBlock = Of<'hero', { kicker: string; title: string; subtitle: string; picture?: PictureRef; look?: 'dark' }>;
-export type HeadingBlock = Of<'heading', { text: string; level: 1 | 2; align: Align }>;
+/**
+ * A LOOK THAT IS THE ORDINARY ONE IS ABSENT, here and in every optional field below: a design saved before the field existed
+ * parses back byte for byte, so its digest and its approval still hold.
+ */
+export type HeroLook = 'dark' | 'light' | 'frame' | 'side';
+/** `band`: the block sits on a soft background from side to side; neighbours that have it share one. */
+type Of<K extends string, F> = { id: string; type: K; showTo: BlockAudience; band?: 'tint' } & F;
+export type HeroBlock = Of<'hero', { kicker: string; title: string; subtitle: string; picture?: PictureRef; look?: HeroLook }>;
+export type HeadingBlock = Of<'heading', { text: string; level: 1 | 2; align: Align; look?: 'rule' }>;
 export type TextBlock = Of<'text', { text: string; align: Align; size: 'small' | 'normal' | 'large' }>;
 export type ListBlock = Of<'list', { style: 'bullet' | 'check' | 'number'; items: string[] }>;
 export type ButtonBlock = Of<'button', {
   label: string;
   /** `reply` opens a mail to the owner: the call to action that works for a reader who has no browser at all. */
-  action: 'link' | 'reply'; url: string; replySubject: string; style: 'solid' | 'outline';
+  action: 'link' | 'reply'; url: string; replySubject: string; style: 'solid' | 'outline'; shape?: 'pill' | 'wide';
 }>;
 export type CalloutBlock = Of<'callout', { title: string; text: string; tone: 'accent' | 'success' | 'warning' | 'neutral' }>;
 export type ProductBlock = Of<'product', { title: string; description: string; price: string; oldPrice: string; note: string; picture?: PictureRef }>;
@@ -39,7 +45,7 @@ export type CouponBlock = Of<'coupon', { title: string; code: string; note: stri
 export type EventBlock = Of<'event', { title: string; date: string; time: string; place: string; note: string }>;
 export type ColumnsBlock = Of<'columns', { columns: { title: string; text: string }[] }>;
 export type QuoteBlock = Of<'quote', { text: string; author: string }>;
-export type DividerBlock = Of<'divider', object>;
+export type DividerBlock = Of<'divider', { look?: 'short' | 'dots' }>;
 export type SpacerBlock = Of<'spacer', { size: 'small' | 'medium' | 'large' }>;
 /** `name`, `sizeText` and `requestAddress` are written by the SERVER (`service.ts`), whatever the client sent. */
 export type FileBlock = Of<'file', { fileId: string; name: string; sizeText: string; requestAddress: string }>;
@@ -47,11 +53,19 @@ export type FileBlock = Of<'file', { fileId: string; name: string; sizeText: str
 export type PictureBlock = Of<'picture', { picture: PictureRef; size: 'full' | 'medium' | 'small'; caption: string; url: string }>;
 export type PictureTextBlock = Of<'pictureText', { picture?: PictureRef; side: 'start' | 'end'; title: string; text: string; url: string }>;
 
+/** A price list. `price` is words, not a number: "לפי הזמנה" is a price too. */
+export type PricesBlock = Of<'prices', { title: string; rows: { name: string; note: string; price: string }[] }>;
+/** Pairs: opening hours, ways to reach us, the facts of a flat. */
+export type DetailsBlock = Of<'details', { title: string; rows: { label: string; value: string }[] }>;
+export type StepsBlock = Of<'steps', { title: string; rows: { title: string; text: string }[] }>;
+/** Big numbers. The label goes on from the number ("12 סניפים"), because that is how the text part reads. */
+export type StatsBlock = Of<'stats', { rows: { value: string; label: string }[] }>;
+
 export type Block = HeroBlock | HeadingBlock | TextBlock | ListBlock | ButtonBlock | CalloutBlock | ProductBlock
   | CouponBlock | EventBlock | ColumnsBlock | QuoteBlock | DividerBlock | SpacerBlock | FileBlock
-  | PictureBlock | PictureTextBlock;
+  | PictureBlock | PictureTextBlock | PricesBlock | DetailsBlock | StepsBlock | StatsBlock;
 export type BlockType = Block['type'];
-export const BLOCK_TYPES: readonly BlockType[] = ['hero', 'heading', 'text', 'list', 'button', 'callout', 'product', 'coupon', 'event', 'columns', 'quote', 'divider', 'spacer', 'file', 'picture', 'pictureText'];
+export const BLOCK_TYPES: readonly BlockType[] = ['hero', 'heading', 'text', 'list', 'button', 'callout', 'product', 'coupon', 'event', 'columns', 'quote', 'divider', 'spacer', 'file', 'picture', 'pictureText', 'prices', 'details', 'steps', 'stats'];
 
 export type EmailDesign = {
   version: 1;
@@ -68,7 +82,7 @@ export type EmailDesign = {
   blocks: Block[];
 };
 
-export const DESIGN_LIMITS = { blocks: 60, items: 30, text: 5000, short: 200, label: 60, url: 2000, columns: 3 } as const;
+export const DESIGN_LIMITS = { blocks: 60, items: 30, text: 5000, short: 200, label: 60, url: 2000, columns: 3, steps: 12, stats: 4 } as const;
 
 export type DesignError = { path: string; code: 'required' | 'too_long' | 'invalid' | 'unknown_block' | 'too_many' | 'reserved_token' };
 export type DesignParse = { ok: true; design: EmailDesign } | { ok: false; error: DesignError };
@@ -158,7 +172,7 @@ function block(raw: unknown, index: number, ids: Set<string>): Block {
   let id = wanted;
   for (let n = 2; ids.has(id); n++) id = `${wanted.slice(0, 34)}-${n}`;
   ids.add(id);
-  const base = { id, showTo: audience(o['showTo'], `${path}.showTo`) };
+  const base = { id, showTo: audience(o['showTo'], `${path}.showTo`), ...(o['band'] === 'tint' ? { band: 'tint' as const } : {}) };
   const L = DESIGN_LIMITS;
   const t = (key: string, max: number, opts?: { required?: boolean; multiline?: boolean }): string => text(o, key, path, max, opts);
   const align = oneOf(o['align'], ['start', 'center'] as const, 'start');
@@ -168,9 +182,28 @@ function block(raw: unknown, index: number, ids: Set<string>): Block {
     if (url === null) throw new Bad(`${path}.url`, 'invalid');
     return url;
   };
+  /** One of the named looks, or nothing at all. */
+  const optional = <K extends string, V extends string>(key: K, allowed: readonly V[]): { [k in K]?: V } =>
+    (allowed.includes(o[key] as V) ? { [key]: o[key] } as { [k in K]: V } : {});
+  /** Rows of short fields. An empty row is a line nobody filled in, and goes; one with words must have the `required` ones. */
+  const rows = <K extends string>(fields: Record<K, { max: number; required?: boolean; multiline?: boolean }>, max: number): Record<K, string>[] => {
+    const given = o['rows'];
+    if (!Array.isArray(given)) throw new Bad(`${path}.rows`, 'required');
+    if (given.length > max) throw new Bad(`${path}.rows`, 'too_many');
+    const keys = Object.keys(fields) as K[];
+    const out = given.flatMap((raw, i): Record<K, string>[] => {
+      const p = `${path}.rows.${i}`, r = rec(raw, p);
+      const row = Object.fromEntries(keys.map((k) => [k, text(r, k, p, fields[k].max, { multiline: fields[k].multiline ?? false })])) as Record<K, string>;
+      if (keys.every((k) => row[k].trim() === '')) return [];
+      for (const k of keys) if (fields[k].required && row[k] === '') throw new Bad(`${p}.${k}`, 'required');
+      return [row];
+    });
+    if (out.length === 0) throw new Bad(`${path}.rows`, 'required');
+    return out;
+  };
   switch (o['type']) {
-    case 'hero': return { ...base, type: 'hero', kicker: t('kicker', L.label), title: t('title', L.short, { required: true }), subtitle: t('subtitle', 400, { multiline: true }), ...optionalPicture(o, path), ...(o['look'] === 'dark' ? { look: 'dark' as const } : {}) };
-    case 'heading': return { ...base, type: 'heading', text: t('text', L.short, { required: true }), level: oneOf(o['level'], [1, 2] as const, 2), align };
+    case 'hero': return { ...base, type: 'hero', kicker: t('kicker', L.label), title: t('title', L.short, { required: true }), subtitle: t('subtitle', 400, { multiline: true }), ...optionalPicture(o, path), ...optional('look', ['dark', 'light', 'frame', 'side'] as const) };
+    case 'heading': return { ...base, type: 'heading', text: t('text', L.short, { required: true }), level: oneOf(o['level'], [1, 2] as const, 2), align, ...optional('look', ['rule'] as const) };
     case 'text': return { ...base, type: 'text', text: t('text', L.text, { required: true, multiline: true }), align, size: oneOf(o['size'], ['small', 'normal', 'large'] as const, 'normal') };
     case 'list': {
       if (!Array.isArray(o['items'])) throw new Bad(`${path}.items`, 'required');
@@ -187,7 +220,7 @@ function block(raw: unknown, index: number, ids: Set<string>): Block {
       const label = t('label', L.label, { required: true });
       // The label would become a link of its own, inside the button's link, to somewhere else.
       if (/https?:\/\//i.test(label)) throw new Bad(`${path}.label`, 'invalid');
-      return { ...base, type: 'button', label, action, url, replySubject: action === 'reply' ? t('replySubject', 120) : '', style: oneOf(o['style'], ['solid', 'outline'] as const, 'solid') };
+      return { ...base, type: 'button', label, action, url, replySubject: action === 'reply' ? t('replySubject', 120) : '', style: oneOf(o['style'], ['solid', 'outline'] as const, 'solid'), ...optional('shape', ['pill', 'wide'] as const) };
     }
     case 'callout': return { ...base, type: 'callout', title: t('title', L.short), text: t('text', 2000, { required: true, multiline: true }), tone: oneOf(o['tone'], ['accent', 'success', 'warning', 'neutral'] as const, 'accent') };
     case 'product': return { ...base, type: 'product', title: t('title', L.short, { required: true }), description: t('description', 1000, { multiline: true }), price: t('price', 40), oldPrice: t('oldPrice', 40), note: t('note', L.short), ...optionalPicture(o, path) };
@@ -203,7 +236,7 @@ function block(raw: unknown, index: number, ids: Set<string>): Block {
       }) };
     }
     case 'quote': return { ...base, type: 'quote', text: t('text', 1000, { required: true, multiline: true }), author: t('author', 120) };
-    case 'divider': return { ...base, type: 'divider' };
+    case 'divider': return { ...base, type: 'divider', ...optional('look', ['short', 'dots'] as const) };
     case 'spacer': return { ...base, type: 'spacer', size: oneOf(o['size'], ['small', 'medium', 'large'] as const, 'medium') };
     case 'file': {
       const fileId = o['fileId'];
@@ -216,6 +249,10 @@ function block(raw: unknown, index: number, ids: Set<string>): Block {
       return { ...base, type: 'picture', picture: pictureRef(o['picture'], `${path}.picture`), size: oneOf(o['size'], ['full', 'medium', 'small'] as const, 'full'), caption: t('caption', 300, { multiline: true }), url: optionalUrl() };
     }
     case 'pictureText': return { ...base, type: 'pictureText', ...optionalPicture(o, path), side: oneOf(o['side'], ['start', 'end'] as const, 'start'), title: t('title', L.short), text: t('text', 2000, { required: true, multiline: true }), url: optionalUrl() };
+    case 'prices': return { ...base, type: 'prices', title: t('title', L.short), rows: rows({ name: { max: L.short, required: true }, note: { max: L.short }, price: { max: 40 } }, L.items) };
+    case 'details': return { ...base, type: 'details', title: t('title', L.short), rows: rows({ label: { max: 80 }, value: { max: 300, required: true } }, L.items) };
+    case 'steps': return { ...base, type: 'steps', title: t('title', L.short), rows: rows({ title: { max: L.short, required: true }, text: { max: 1000, multiline: true } }, L.steps) };
+    case 'stats': return { ...base, type: 'stats', rows: rows({ value: { max: 40, required: true }, label: { max: 80, required: true } }, L.stats) };
     default: throw new Bad(`${path}.type`, 'unknown_block');
   }
 }
@@ -263,6 +300,7 @@ export const isContentBlock = (b: Block): boolean => {
     case 'list': return b.items.some(says);
     case 'columns': return b.columns.some((c) => says(c.title) || says(c.text));
     case 'coupon': return says(b.code) || says(b.title);
+    case 'prices': case 'details': case 'steps': case 'stats': return b.rows.some((r) => Object.values(r).some(says));
     case 'hero': case 'heading': case 'text': case 'callout': case 'product': case 'event': case 'quote': case 'pictureText':
       return says('title' in b ? b.title : '') || says('text' in b ? b.text : '');
   }

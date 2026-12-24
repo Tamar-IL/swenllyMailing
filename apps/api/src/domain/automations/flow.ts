@@ -42,13 +42,13 @@ export function orderSteps<S extends Ordered>(steps: readonly S[]): S[] {
 // ---- circles ------------------------------------------------------------------------------------
 
 export type LoopNode = { id: string; name: string; startsOnGroup: string | null; adds: readonly string[]; removes: readonly string[] };
-/** For each smart group, the groups its rule reads. */
+/** For each smart group, what its rule reads: groups, and automations people went through. */
 export type SmartReads = ReadonlyMap<string, readonly string[]>;
 
 /** Every group whose members can move when this automation acts: the ones it changes, and smart groups built on them. */
 function moves(n: LoopNode, smart: SmartReads): Set<string> {
   const out = new Set(n.adds);
-  const changed = new Set([...n.adds, ...n.removes]);
+  const changed = new Set([...n.adds, ...n.removes, n.id]);
   for (let grew = true; grew;) {
     grew = false;
     for (const [g, reads] of smart) if (!changed.has(g) && reads.some((r) => changed.has(r))) { changed.add(g); out.add(g); grew = true; }

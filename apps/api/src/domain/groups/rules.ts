@@ -10,83 +10,68 @@
  * A rule only ever SELECTS among confirmed subscribers. It cannot add a person to the list, and every condition of a
  * lawful send is checked again when the recipients are materialised.
  *
- * Conditions are compiled from a closed set to SQL with bound parameters. No owner text reaches the statement.
+ * What can be asked, and the SQL it becomes, is `conditions.ts`. No owner text reaches a statement.
  */
-import { HANDED_OVER_SQL } from '../broadcast/received.ts';
 import type { Tx } from '../../db/pool.ts';
 import { audit } from '../audit/log.ts';
-import { parseFieldValue, type FieldKind } from '../people/values.ts';
-import { dayMonthsFrom } from '../people/days.ts';
+import type { FieldKind } from '../people/values.ts';
+import { FIELD_OPS, conditionSql, groupsOf, parseCondition, type Condition } from './conditions.ts';
 import { GroupError } from './service.ts';
 
-export type Condition =
-  | { kind: 'joined'; op: 'within' | 'before'; days: number }
-  | { kind: 'group'; op: 'in' | 'not_in'; groupId: string }
-  | { kind: 'broadcast'; op: 'received' | 'not_received'; broadcastId: string }
-  | { kind: 'mailed'; op: 'within' | 'not_within'; days: number }
-  | { kind: 'source'; op: 'is'; value: 'import' | 'inbound_email' }
-  | { kind: 'file'; op: 'requested' | 'not_requested'; fileId: string | null }
-  /** Confirmed a request made in that form; `null` = in any form. A form that was deleted since keeps its people. */
-  | { kind: 'form'; op: 'joined' | 'not_joined'; formId: string | null }
-  /** The owner's own field. The op belongs to the field's kind (`FIELD_OPS`); `value` is a string, a number, a date or a count of days. */
-  | { kind: 'field'; op: FieldOp; fieldId: string; value?: string | number }
-  /** No file request and no verified mail to one of our addresses for that long. Opens are not measured, so this is a hint. */
-  | { kind: 'activity'; op: 'silent'; days: number };
-export type FieldOp = 'is' | 'contains' | 'eq' | 'gt' | 'lt' | 'on' | 'before' | 'after' | 'day_within' | 'month' | 'empty' | 'not_empty';
-/** `day_within`: the day and month fall today or in the N-1 days after it, whatever the year. That is a birthday. */
-export const FIELD_OPS: Readonly<Record<FieldKind, readonly FieldOp[]>> = {
-  text: ['is', 'contains', 'empty', 'not_empty'],
-  number: ['eq', 'gt', 'lt', 'empty', 'not_empty'],
-  date: ['day_within', 'month', 'on', 'before', 'after', 'empty', 'not_empty'],
-};
-export type GroupRule = { match: 'all' | 'any'; conditions: Condition[] };
+/**
+ * Conditions joined by "and" (`all`) or by "or" (`any`). A rule with one set is written as that set alone, which is how
+ * every rule was written before there could be several; with more, each is a condition of kind `set`:
+ *   (A and B) or (C and D)  =  { match: 'any', conditions: [{ kind: 'set', match: 'all', conditions: [A, B] }, ...] }
+ * A set holds no sets, and a rule is either all conditions or all sets.
+ */
+export type RuleSet = { match: 'all' | 'any'; conditions: Condition[] };
+export type GroupRule = { match: 'all' | 'any'; conditions: (Condition | ({ kind: 'set' } & RuleSet))[] };
 
-export const MAX_CONDITIONS = 5;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const MAX_SETS = 5;
+/** In one set. */
+export const MAX_CONDITIONS = 8;
+
+export function setsOf(rule: GroupRule): RuleSet[] {
+  const sets = rule.conditions.filter((c) => c.kind === 'set');
+  return sets.length > 0 ? sets : [rule as RuleSet];
+}
+/** Every condition of the rule, whatever set it stands in. */
+export const conditionsOf = (rule: GroupRule): Condition[] => setsOf(rule).flatMap((x) => x.conditions);
+/** The groups whose members the rule reads. */
+export const groupsRead = (rule: GroupRule): string[] => [...new Set(conditionsOf(rule).flatMap(groupsOf))];
+
+/** SQL: does the rule in `column` name this thing? One key per kind of thing; `ref` is the parameter that holds its id. */
+export const ruleNamesSql = (column: string, key: 'groupId' | 'fieldId' | 'automationId', ref: string): string => {
+  const at = (path: string): string => `jsonb_path_exists(${column}, '${path}', jsonb_build_object('g', ${ref}::uuid::text))`;
+  return key === 'groupId' ? `(${at('$.**.groupId ? (@ == $g)')} OR ${at('$.**.groupIds[*] ? (@ == $g)')})` : at(`$.**.${key} ? (@ == $g)`);
+};
+
+/** Where a condition stands, as a refusal names it: `conditions.1`, or `conditions.0.conditions.1` inside a set. */
+const placeOf = (rule: GroupRule, set: number, i: number): string => (setsOf(rule).length > 1 ? `conditions.${set}.conditions.${i}` : `conditions.${i}`);
 
 export function parseRule(raw: unknown): GroupRule {
   const bad = (field: string): never => { throw new GroupError(400, 'rule_invalid', { field }); };
-  if (raw === null || typeof raw !== 'object') return bad('rule');
-  const o = raw as Record<string, unknown>;
-  const list = o['conditions'];
-  if (!Array.isArray(list) || list.length === 0) return bad('conditions');
-  if (list.length > MAX_CONDITIONS) throw new GroupError(400, 'rule_too_long', { max: MAX_CONDITIONS });
-  const pick = <T extends string>(v: unknown, allowed: readonly T[], f: string): T => (allowed.includes(v as T) ? v as T : bad(f));
-  const days = (v: unknown, f: string): number => (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 3650 ? v : bad(f));
-  const id = (v: unknown, f: string): string => (typeof v === 'string' && UUID.test(v) ? v.toLowerCase() : bad(f));
-  return {
-    match: pick(o['match'], ['all', 'any'] as const, 'match'),
-    conditions: list.map((c: unknown, i): Condition => {
-      const x = (c ?? {}) as Record<string, unknown>;
-      const f = `conditions.${i}`;
-      switch (x['kind']) {
-        case 'joined': return { kind: 'joined', op: pick(x['op'], ['within', 'before'] as const, f), days: days(x['days'], f) };
-        case 'group': return { kind: 'group', op: pick(x['op'], ['in', 'not_in'] as const, f), groupId: id(x['groupId'], f) };
-        case 'broadcast': return { kind: 'broadcast', op: pick(x['op'], ['received', 'not_received'] as const, f), broadcastId: id(x['broadcastId'], f) };
-        case 'mailed': return { kind: 'mailed', op: pick(x['op'], ['within', 'not_within'] as const, f), days: days(x['days'], f) };
-        case 'source': return { kind: 'source', op: 'is', value: pick(x['value'], ['import', 'inbound_email'] as const, f) };
-        case 'file': return { kind: 'file', op: pick(x['op'], ['requested', 'not_requested'] as const, f), fileId: x['fileId'] === null || x['fileId'] === undefined ? null : id(x['fileId'], f) };
-        case 'form': return { kind: 'form', op: pick(x['op'], ['joined', 'not_joined'] as const, f), formId: x['formId'] === null || x['formId'] === undefined ? null : id(x['formId'], f) };
-        case 'activity': return { kind: 'activity', op: pick(x['op'], ['silent'] as const, f), days: days(x['days'], f) };
-        case 'field': {
-          const fieldId = id(x['fieldId'], f), v = x['value'];
-          const as = (kind: FieldKind): string => { const r = parseFieldValue(kind, v); return r.ok && r.value !== null ? r.value : bad(f); };
-          const whole = (max: number): number => (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= max ? v : bad(f));
-          const op = pick(x['op'], [...new Set(Object.values(FIELD_OPS).flat())], f);
-          switch (op) {
-            case 'empty': case 'not_empty': return { kind: 'field', op, fieldId };
-            case 'is': case 'contains': return { kind: 'field', op, fieldId, value: as('text') };
-            case 'eq': case 'gt': case 'lt': return { kind: 'field', op, fieldId, value: as('number') };
-            case 'on': case 'before': case 'after': return { kind: 'field', op, fieldId, value: as('date') };
-            case 'day_within': return { kind: 'field', op, fieldId, value: whole(366) };
-            case 'month': return { kind: 'field', op, fieldId, value: whole(12) };
-          }
-        }
-        // eslint-disable-next-line no-fallthrough
-        default: return bad(f);
-      }
-    }),
+  const readSet = (v: unknown, at: string): { match: 'all' | 'any'; list: unknown[] } => {
+    if (v === null || typeof v !== 'object') return bad(at || 'rule');
+    const o = v as Record<string, unknown>;
+    const dot = at === '' ? '' : `${at}.`;
+    if (o['match'] !== 'all' && o['match'] !== 'any') return bad(`${dot}match`);
+    if (!Array.isArray(o['conditions']) || o['conditions'].length === 0) return bad(`${dot}conditions`);
+    return { match: o['match'], list: o['conditions'] };
   };
+  const conditions = (list: unknown[], at: string): Condition[] => {
+    if (list.length > MAX_CONDITIONS) throw new GroupError(400, 'rule_too_long', { max: MAX_CONDITIONS });
+    return list.map((c, i) => parseCondition(c, `${at}conditions.${i}`));
+  };
+  const top = readSet(raw, '');
+  if (!top.list.some((c) => (c as { kind?: unknown } | null)?.kind === 'set')) return { match: top.match, conditions: conditions(top.list, '') };
+  if (top.list.length > MAX_SETS) throw new GroupError(400, 'rule_too_many_sets', { max: MAX_SETS });
+  const sets = top.list.map((c, i) => {
+    if ((c as { kind?: unknown } | null)?.kind !== 'set') return bad(`conditions.${i}`);
+    const one = readSet(c, `conditions.${i}`);
+    return { kind: 'set' as const, match: one.match, conditions: conditions(one.list, `conditions.${i}.`) };
+  });
+  return sets.length === 1 ? { match: sets[0]!.match, conditions: sets[0]!.conditions } : { match: top.match, conditions: sets };
 }
 
 /**
@@ -95,78 +80,41 @@ export function parseRule(raw: unknown): GroupRule {
  * message to a smart group. That cannot cycle, because the group holding such a rule is always newer than the one it names.
  */
 export async function checkRuleRefs(tx: Tx, tenantId: string, rule: GroupRule, smartOk: ReadonlySet<string> = new Set()): Promise<void> {
-  for (const c of rule.conditions) {
-    if (c.kind === 'group') {
-      const r = await tx.query<{ smart: boolean }>(`SELECT rule IS NOT NULL AS smart FROM groups WHERE tenant_id = $1 AND id = $2`, [tenantId, c.groupId]);
-      if (!r.rows[0]) throw new GroupError(400, 'rule_group_not_found');
-      if (r.rows[0].smart && !smartOk.has(c.groupId)) throw new GroupError(400, 'rule_group_is_smart');
-    }
-    if (c.kind === 'broadcast') {
-      const r = await tx.query(`SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status <> 'draft'`, [tenantId, c.broadcastId]);
-      if ((r.rowCount ?? 0) === 0) throw new GroupError(400, 'rule_broadcast_not_found');
-    }
-    if (c.kind === 'field') {
-      // Held to the end of the transaction, so a field being deleted at this moment cannot leave a rule pointing at nothing.
-      const r = await tx.query<{ kind: FieldKind }>(`SELECT kind::text AS kind FROM subscriber_fields WHERE tenant_id = $1 AND id = $2 FOR SHARE`, [tenantId, c.fieldId]);
-      if (!r.rows[0]) throw new GroupError(400, 'rule_field_not_found');
-      if (!FIELD_OPS[r.rows[0].kind].includes(c.op)) throw new GroupError(400, 'rule_invalid', { field: 'op' });
-    }
-    if (c.kind === 'form' && c.formId !== null) {
-      const r = await tx.query(`SELECT 1 FROM signup_forms WHERE tenant_id = $1 AND id = $2 AND status <> 'deleted'`, [tenantId, c.formId]);
-      if ((r.rowCount ?? 0) === 0) throw new GroupError(400, 'rule_form_not_found');
-    }
-    if (c.kind === 'file' && c.fileId !== null) {
-      const r = await tx.query(`SELECT 1 FROM files WHERE tenant_id = $1 AND id = $2`, [tenantId, c.fileId]);
-      if ((r.rowCount ?? 0) === 0) throw new GroupError(400, 'rule_file_not_found');
-    }
-  }
+  for (const [s, set] of setsOf(rule).entries()) for (const [i, c] of set.conditions.entries()) await checkRef(tx, tenantId, c, placeOf(rule, s, i), smartOk);
 }
 
-/**
- * No sign of life since `cutoff`: they joined before it, and since then asked for no file and wrote to none of our addresses.
- * A reply to a broadcast goes to the OWNER's mailbox, which we do not see, and opens are never measured. Only mail that
- * passed DMARC counts: anyone can put a stranger's address in `From:`.
- */
-export const silentSql = (cutoff: string): string => `coalesce(s.activated_at < ${cutoff}, false)
-  AND NOT EXISTS (SELECT 1 FROM file_requests fr WHERE fr.tenant_id = s.tenant_id AND fr.requester_email = s.email AND fr.created_at >= ${cutoff})
-  AND NOT EXISTS (SELECT 1 FROM inbound_messages im WHERE im.tenant_id = s.tenant_id AND im.from_address = s.email AND im.dmarc = 'pass' AND im.received_at >= ${cutoff})`;
+async function checkRef(tx: Tx, tenantId: string, c: Condition, field: string, smartOk: ReadonlySet<string>): Promise<void> {
+  const refuse = (code: string): never => { throw new GroupError(400, code, { field }); };
+  const must = async (code: string, sql: string, id: string): Promise<void> => {
+    if (((await tx.query(sql, [tenantId, id])).rowCount ?? 0) === 0) refuse(code);
+  };
+  for (const g of groupsOf(c)) {
+    const r = await tx.query<{ smart: boolean }>(`SELECT rule IS NOT NULL AS smart FROM groups WHERE tenant_id = $1 AND id = $2`, [tenantId, g]);
+    if (!r.rows[0]) refuse('rule_group_not_found');
+    if (r.rows[0]!.smart && !smartOk.has(g)) refuse('rule_group_is_smart');
+  }
+  if (c.kind === 'topic') await must('rule_group_not_found', `SELECT 1 FROM groups WHERE tenant_id = $1 AND id = $2`, c.groupId);
+  if (c.kind === 'broadcast') await must('rule_broadcast_not_found', `SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status <> 'draft'`, c.broadcastId);
+  if (c.kind === 'field') {
+    // Held to the end of the transaction, so a field being deleted at this moment cannot leave a rule pointing at nothing.
+    const r = await tx.query<{ kind: FieldKind }>(`SELECT kind::text AS kind FROM subscriber_fields WHERE tenant_id = $1 AND id = $2 FOR SHARE`, [tenantId, c.fieldId]);
+    if (!r.rows[0]) refuse('rule_field_not_found');
+    if (!FIELD_OPS[r.rows[0]!.kind].includes(c.op)) refuse('rule_invalid');
+  }
+  if (c.kind === 'form' && c.formId !== null) await must('rule_form_not_found', `SELECT 1 FROM signup_forms WHERE tenant_id = $1 AND id = $2 AND status <> 'deleted'`, c.formId);
+  if (c.kind === 'file' && c.fileId !== null) await must('rule_file_not_found', `SELECT 1 FROM files WHERE tenant_id = $1 AND id = $2`, c.fileId);
+  // One that brought people in: it is kept for good. The rest are swept away.
+  if (c.kind === 'import') await must('rule_import_not_found', `SELECT 1 FROM import_batches WHERE tenant_id = $1 AND id = $2 AND status IN ('committing', 'committed', 'halted')`, c.batchId);
+  if (c.kind === 'automation') await must('rule_automation_not_found', `SELECT 1 FROM automations WHERE tenant_id = $1 AND id = $2 FOR SHARE`, c.automationId);
+}
 
 /** `$1` is the tenant and `$2` the injected clock in every fragment. */
 export function compileRule(rule: GroupRule, at: Date): { where: string; params: unknown[] } {
   const params: unknown[] = [];
   const p = (v: unknown): string => { params.push(v); return `$${params.length + 2}`; };
-  const parts = rule.conditions.map((c): string => {
-    switch (c.kind) {
-      case 'joined': return `s.activated_at ${c.op === 'within' ? '>=' : '<'} $2::timestamptz - make_interval(days => ${p(c.days)}::int)`;
-      case 'group': return `${c.op === 'in' ? '' : 'NOT '}EXISTS (SELECT 1 FROM group_members gm WHERE gm.tenant_id = s.tenant_id AND gm.subscriber_id = s.id AND gm.group_id = ${p(c.groupId)}::uuid)`;
-      case 'broadcast': return `${c.op === 'received' ? '' : 'NOT '}EXISTS (SELECT 1 FROM broadcast_recipients br WHERE br.tenant_id = s.tenant_id AND br.subscriber_id = s.id AND br.broadcast_id = ${p(c.broadcastId)}::uuid AND br.status IN ${HANDED_OVER_SQL})`;
-      case 'mailed': return c.op === 'within'
-        ? `coalesce(s.last_sent_at >= $2::timestamptz - make_interval(days => ${p(c.days)}::int), false)`
-        : `coalesce(s.last_sent_at < $2::timestamptz - make_interval(days => ${p(c.days)}::int), true)`;
-      case 'source': return `s.source = ${p(c.value)}::subscriber_source`;
-      case 'file': return `${c.op === 'requested' ? '' : 'NOT '}EXISTS (SELECT 1 FROM file_requests fr WHERE fr.tenant_id = s.tenant_id AND fr.requester_email = s.email AND fr.state = 'granted'${c.fileId === null ? '' : ` AND fr.file_id = ${p(c.fileId)}::uuid`})`;
-      case 'form': return `${c.op === 'joined' ? '' : 'NOT '}EXISTS (SELECT 1 FROM signup_form_submissions fs WHERE fs.tenant_id = s.tenant_id AND fs.subscriber_id = s.id AND fs.state = 'confirmed'${c.formId === null ? '' : ` AND fs.form_id = ${p(c.formId)}::uuid`})`;
-      case 'activity': return silentSql(`$2::timestamptz - make_interval(days => ${p(c.days)}::int)`);
-      case 'field': {
-        const has = (test: string): string => `EXISTS (SELECT 1 FROM subscriber_field_values v WHERE v.tenant_id = s.tenant_id AND v.subscriber_id = s.id AND v.field_id = ${p(c.fieldId)}::uuid${test})`;
-        switch (c.op) {
-          case 'not_empty': return has('');
-          case 'empty': return `NOT ${has('')}`;
-          case 'is': return has(` AND lower(v.value_text) = lower(${p(c.value)}::text)`);
-          case 'contains': return has(` AND position(lower(${p(c.value)}::text) in lower(v.value_text)) > 0`);
-          case 'eq': return has(` AND v.value_num = ${p(c.value)}::numeric`);
-          case 'gt': return has(` AND v.value_num > ${p(c.value)}::numeric`);
-          case 'lt': return has(` AND v.value_num < ${p(c.value)}::numeric`);
-          case 'on': return has(` AND v.value_date = ${p(c.value)}::date`);
-          case 'before': return has(` AND v.value_date < ${p(c.value)}::date`);
-          case 'after': return has(` AND v.value_date > ${p(c.value)}::date`);
-          case 'month': return has(` AND extract(month FROM v.value_date) = ${p(c.value)}::int`);
-          case 'day_within': return has(` AND (extract(month FROM v.value_date) * 100 + extract(day FROM v.value_date))::int = ANY(${p(dayMonthsFrom(at, Number(c.value)))}::int[])`);
-        }
-      }
-    }
-  });
-  return { where: parts.map((x) => `(${x})`).join(rule.match === 'all' ? ' AND ' : ' OR '), params };
+  const joined = (match: 'all' | 'any', parts: string[]): string => parts.map((x) => `(${x})`).join(match === 'all' ? ' AND ' : ' OR ');
+  const sets = setsOf(rule).map((x) => joined(x.match, x.conditions.map((c) => conditionSql(c, at, p))));
+  return { where: joined(rule.match, sets), params };
 }
 
 const MATCHING = `SELECT s.id FROM subscribers s WHERE s.tenant_id = $1 AND $2::timestamptz IS NOT NULL AND s.status = 'ACTIVE' AND NOT s.is_test`;
@@ -176,6 +124,18 @@ export async function countMatching(tx: Tx, tenantId: string, rule: GroupRule, a
   const c = compileRule(rule, at);
   const r = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM (${MATCHING} AND (${c.where})) m`, [tenantId, at, ...c.params]);
   return Number(r.rows[0]!.n);
+}
+
+export type Match = { id: string; email: string; name: string | null };
+/** The same number, with the few who joined last: an owner sees at once that a rule means somebody else. */
+export async function previewMatching(tx: Tx, tenantId: string, rule: GroupRule, at: Date, limit = 6): Promise<{ matching: number; sample: Match[] }> {
+  const c = compileRule(rule, at);
+  const r = await tx.query<{ n: string; sample: Match[] }>(
+    `WITH m AS MATERIALIZED (${MATCHING} AND (${c.where}))
+     SELECT (SELECT count(*) FROM m)::text AS n, coalesce((SELECT jsonb_agg(x) FROM (
+        SELECT s.id, s.email::text AS email, s.display_name AS name FROM m JOIN subscribers s ON s.id = m.id AND s.tenant_id = $1
+         ORDER BY s.activated_at DESC, s.id LIMIT ${limit}) x), '[]'::jsonb) AS sample`, [tenantId, at, ...c.params]);
+  return { matching: Number(r.rows[0]!.n), sample: r.rows[0]!.sample };
 }
 
 /** A waiting mailing is aimed at the group, or shows a block to it: the list the owner reviewed must not move under them. */
@@ -193,13 +153,14 @@ export async function groupHeld(tx: Tx, tenantId: string, groupId: string): Prom
  * block to it), and the list the owner reviewed must not move under them. `joinedAt` is the date newcomers get: an
  * automation being switched on passes a date in its past, so that whoever already matches is not taken for new.
  */
-export async function refreshSmartGroup(tx: Tx, tenantId: string, groupId: string, at: Date, joinedAt: Date = at): Promise<'refreshed' | 'busy' | 'not_smart'> {
+export async function refreshSmartGroup(tx: Tx, tenantId: string, groupId: string, at: Date, joinedAt: Date = at, above: readonly string[] = []): Promise<'refreshed' | 'busy' | 'not_smart'> {
   const g = await tx.query<{ rule: GroupRule | null }>(
     `SELECT rule FROM groups WHERE tenant_id = $1 AND id = $2 AND rule IS NOT NULL AND archived_at IS NULL AND owner_saved_at IS NOT NULL FOR UPDATE`, [tenantId, groupId]);
   const rule = g.rows[0]?.rule;
   if (!rule) return 'not_smart';
   if (await groupHeld(tx, tenantId, groupId)) return 'busy';
-  for (const c of rule.conditions) if (c.kind === 'group') await refreshSmartGroup(tx, tenantId, c.groupId, at);
+  // `setRule` lets no circle be saved. If one ever is, each group is brought up to date once and the work ends.
+  for (const g of groupsRead(rule).sort()) if (g !== groupId && !above.includes(g)) await refreshSmartGroup(tx, tenantId, g, at, at, [...above, groupId]);
 
   const c = compileRule(rule, at);
   const matching = `${MATCHING} AND (${c.where})`;
@@ -220,6 +181,10 @@ export async function setRule(
   tx: Tx, raw: { tenantId: string; userId: string; groupId: string; rule: unknown; at: Date; smartOk?: string },
 ): Promise<void> {
   const input = { ...raw, groupId: raw.groupId.toLowerCase() };   // ids inside a rule are compared as lower-case text
+  const rule = input.rule === null ? null : parseRule(input.rule);
+  // This group and those its rule reads, together and in one order (the sweep's). Two groups being pointed at each other at
+  // the same moment wait for one another here, and the second one then finds the first one smart.
+  await tx.query(`SELECT 1 FROM groups WHERE tenant_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR UPDATE`, [input.tenantId, [input.groupId, ...(rule ? groupsRead(rule) : [])]]);
   const g = await tx.query<{ archived_at: Date | null; owner_saved_at: Date | null; members: string; smart: boolean; rule: GroupRule | null }>(
     `SELECT archived_at, owner_saved_at, rule, rule IS NOT NULL AS smart,
             (SELECT count(*) FROM group_members m WHERE m.tenant_id = groups.tenant_id AND m.group_id = groups.id)::text AS members
@@ -232,21 +197,20 @@ export async function setRule(
   // with nobody having reviewed it, so the rule is fixed from the first activation on.
   const greets = await tx.query(`SELECT 1 FROM automations WHERE tenant_id = $1 AND trigger_group_id = $2 AND activated_at IS NOT NULL LIMIT 1`, [input.tenantId, input.groupId]);
   if ((greets.rowCount ?? 0) > 0) throw new GroupError(409, 'group_triggers_automation');
-  const rule = input.rule === null ? null : parseRule(input.rule);
   if (rule) {
     // An automation that adds people to this group, or takes them out, could no longer do it.
     const changedBy = await tx.query(`SELECT 1 FROM automation_steps WHERE tenant_id = $1 AND group_id = $2 AND kind IN ('add_to_group', 'remove_from_group') LIMIT 1`, [input.tenantId, input.groupId]);
     if ((changedBy.rowCount ?? 0) > 0) throw new GroupError(409, 'group_changed_by_automation');
     // A hand-picked list cannot be rebuilt once a rule has replaced it, so it is never silently replaced.
     if (!row.smart && Number(row.members) > 0) throw new GroupError(409, 'group_has_members', { members: Number(row.members) });
-    if (rule.conditions.some((c) => c.kind === 'group' && c.groupId === input.groupId)) throw new GroupError(400, 'rule_group_is_smart');
+    if (groupsRead(rule).includes(input.groupId)) throw new GroupError(400, 'rule_group_is_smart');
     // Only a plain group turning smart can close a loop; one that is already smart keeps the shape it had.
     const used = row.smart ? { rowCount: 0 } : await tx.query(
       `SELECT 1 FROM groups WHERE tenant_id = $1 AND rule IS NOT NULL
-          AND jsonb_path_exists(rule, '$.conditions[*] ? (@.groupId == $g)', jsonb_build_object('g', $2::text)) LIMIT 1`, [input.tenantId, input.groupId]);
+          AND ${ruleNamesSql('rule', 'groupId', '$2')} LIMIT 1`, [input.tenantId, input.groupId]);
     if ((used.rowCount ?? 0) > 0) throw new GroupError(409, 'group_used_in_rule');
     // What the group already leaned on stays allowed, so its other conditions can still be edited.
-    const smartOk = new Set([...(input.smartOk ? [input.smartOk] : []), ...(row.rule?.conditions ?? []).flatMap((c) => (c.kind === 'group' ? [c.groupId] : []))]);
+    const smartOk = new Set([...(input.smartOk ? [input.smartOk] : []), ...(row.rule ? groupsRead(row.rule) : [])]);
     await checkRuleRefs(tx, input.tenantId, rule, smartOk);
   }
   await tx.query(`UPDATE groups SET rule = $3::jsonb, rule_synced_at = NULL WHERE tenant_id = $1 AND id = $2`,
@@ -254,5 +218,5 @@ export async function setRule(
   if (rule) await refreshSmartGroup(tx, input.tenantId, input.groupId, input.at);
   await audit(tx, { tenantId: input.tenantId, action: 'group.rule_changed', decision: 'accepted', actorType: 'user',
     actorUserId: input.userId, subjectType: 'group', subjectId: input.groupId, at: input.at,
-    detail: { removed: rule === null, conditions: rule?.conditions.map((c) => `${c.kind}:${c.op}`) ?? [] } });
+    detail: { removed: rule === null, conditions: rule ? conditionsOf(rule).map((c) => `${c.kind}:${c.op}`) : [] } });
 }

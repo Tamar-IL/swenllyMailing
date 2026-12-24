@@ -34,6 +34,7 @@ export const EDITOR_READS: readonly EditorRoute[] = [
   { method: 'GET', url: '/api/groups', why: 'choosing the audience of a draft' },
   { method: 'GET', url: '/api/groups/:id', why: 'choosing the audience of a draft' },
   { method: 'GET', url: '/api/groups/:id/members', why: SEE },
+  { method: 'GET', url: '/api/group-rules/options', why: 'the names a smart group\'s conditions are said with; names only' },
   { method: 'GET', url: '/api/broadcasts', why: DRAFT },
   { method: 'GET', url: '/api/broadcasts/:id', why: DRAFT },
   { method: 'GET', url: '/api/broadcasts/:id/review', why: 'the editor loads a draft from here' },

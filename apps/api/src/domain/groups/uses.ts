@@ -21,6 +21,7 @@
 import type { Tx } from '../../db/pool.ts';
 import { digestMatches, reviewDigest } from '../../lib/reviewDigest.ts';
 import { groupsOf, type FormContent } from '../forms/model.ts';
+import { ruleNamesSql } from './rules.ts';
 import { readConfig } from '../preferences/config.ts';
 
 export type GroupUseHow =
@@ -73,7 +74,7 @@ export async function groupUses(tx: Tx, tenantId: string, groupId: string, now: 
       WHERE a.tenant_id = $1 ORDER BY a.name, a.id, x.k, x.how`, [tenantId, groupId])).rows, () => true);
   add((await tx.query<Row>(
     `SELECT 'rule' AS how, id, name::text AS name, NULL AS status, NULL::timestamptz AS at FROM groups
-      WHERE tenant_id = $1 AND archived_at IS NULL AND jsonb_path_exists(rule, '$.conditions[*] ? (@.groupId == $g)', jsonb_build_object('g', $2::uuid::text)) ORDER BY name, id`, [tenantId, groupId])).rows, () => true);
+      WHERE tenant_id = $1 AND archived_at IS NULL AND ${ruleNamesSql('rule', 'groupId', '$2')} ORDER BY name, id`, [tenantId, groupId])).rows, () => true);
 
   // What a form asks lives in its draft and in the version people see; the rule for reading it is the form's own.
   const forms = await tx.query<{ id: string; name: string; status: string; draft: FormContent; content: FormContent | null }>(

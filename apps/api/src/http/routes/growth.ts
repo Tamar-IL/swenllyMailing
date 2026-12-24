@@ -4,7 +4,8 @@
 import type { DashboardRoute } from '../kernel.ts';
 import { HttpError, notFound } from '../kernel.ts';
 import { duplicateBroadcast, resendToMissed } from '../../domain/broadcast/copy.ts';
-import { checkRuleRefs, countMatching, parseRule, refreshSmartGroup, setRule } from '../../domain/groups/rules.ts';
+import { checkRuleRefs, countMatching, parseRule, previewMatching, refreshSmartGroup, setRule } from '../../domain/groups/rules.ts';
+import { ruleOptions } from '../../domain/groups/options.ts';
 import { getGroup, sendableCount } from '../../domain/groups/service.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
 import { idParam, requireOwner, withRefusals } from './ft2Shared.ts';
@@ -19,9 +20,15 @@ export const GROWTH_ROUTES: readonly DashboardRoute[] = [
       return withRefusals(ctx, async (tx) => {
         const rule = parseRule(ctx.body['rule']);
         await checkRuleRefs(tx, ctx.principal.tenantId, rule);
-        return { matching: await countMatching(tx, ctx.principal.tenantId, rule, ctx.now) };
+        return ctx.body['sample'] === true
+          ? previewMatching(tx, ctx.principal.tenantId, rule, ctx.now)
+          : { matching: await countMatching(tx, ctx.principal.tenantId, rule, ctx.now) };
       });
     },
+  },
+  {
+    method: 'GET', url: '/api/group-rules/options', auth: 'session', capability: 'read',
+    handler: (ctx) => ctx.tenant((tx) => ruleOptions(tx, ctx.principal.tenantId)),
   },
   {
     method: 'POST', url: '/api/groups/:id/rule', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'group',

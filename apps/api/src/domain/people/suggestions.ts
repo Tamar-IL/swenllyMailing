@@ -6,7 +6,8 @@
  */
 import type { Tx } from '../../db/pool.ts';
 import { canonicalJson } from '../../lib/reviewDigest.ts';
-import { compileRule, setRule, type Condition, type GroupRule } from '../groups/rules.ts';
+import type { Condition } from '../groups/conditions.ts';
+import { countMatching, setRule, type GroupRule } from '../groups/rules.ts';
 import { createGroup, GroupError, type GroupView } from '../groups/service.ts';
 import { countByStatus } from './list.ts';
 import { fieldDefs, type FieldDef } from './fields.ts';
@@ -24,11 +25,16 @@ function offers(defs: readonly FieldDef[]): Offer[] {
     { key: 'new_month', rule: one({ kind: 'joined', op: 'within', days: 30 }) },
     { key: 'asked_files', rule: one({ kind: 'file', op: 'requested', fileId: null }) },
     { key: 'never_asked', rule: one({ kind: 'file', op: 'not_requested', fileId: null }) },
+    { key: 'active_quarter', rule: { match: 'any', conditions: [{ kind: 'file', op: 'requested', fileId: null, days: 90 }, { kind: 'wrote', op: 'within', days: 90 }] } },
+    { key: 'never_mailed', rule: one({ kind: 'mail_count', op: 'exactly', count: 0, days: null }) },
+    { key: 'not_mailed', rule: { match: 'all', conditions: [{ kind: 'joined', op: 'before', days: 60 }, { kind: 'mailed', op: 'not_within', days: 60 }] } },
+    { key: 'full_boxes', rule: one({ kind: 'bounce_count', op: 'at_least', count: 3, days: 90 }) },
     { key: 'silent', rule: one({ kind: 'activity', op: 'silent', days: 180 }) },
   ];
 }
 
-export type Suggestion = { key: string; matching: number; field: { name: string; birthday: boolean } | null; group: { id: string; name: string } | null };
+/** `rule` fills the builder, where the owner goes on from it. Making a group from a suggestion still names its key only. */
+export type Suggestion = { key: string; rule: GroupRule; matching: number; field: { name: string; birthday: boolean } | null; group: { id: string; name: string } | null };
 export async function listSuggestions(tx: Tx, tenantId: string, at: Date): Promise<Suggestion[]> {
   const list = offers(await fieldDefs(tx, tenantId));
   const smart = (await tx.query<{ id: string; name: string; rule: GroupRule }>(
@@ -36,10 +42,8 @@ export async function listSuggestions(tx: Tx, tenantId: string, at: Date): Promi
   const byRule = new Map(smart.map((g) => [canonicalJson(g.rule), { id: g.id, name: g.name }]));
   const out: Suggestion[] = [];
   for (const o of list) {
-    const c = compileRule(o.rule, at);
-    const r = await tx.query<{ n: string }>(
-      `SELECT count(*)::text AS n FROM subscribers s WHERE s.tenant_id = $1 AND $2::timestamptz IS NOT NULL AND s.status = 'ACTIVE' AND NOT s.is_test AND (${c.where})`, [tenantId, at, ...c.params]);
-    out.push({ key: o.key, matching: Number(r.rows[0]!.n), field: o.field ?? null, group: byRule.get(canonicalJson(o.rule)) ?? null });
+    const matching = await countMatching(tx, tenantId, o.rule, at);
+    out.push({ key: o.key, rule: o.rule, matching, field: o.field ?? null, group: byRule.get(canonicalJson(o.rule)) ?? null });
   }
   return out;
 }

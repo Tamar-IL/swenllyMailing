@@ -22,7 +22,7 @@ import { createDraft, findBroadcast, runLint, type BroadcastRow, type ComposeCon
 import { countSendable } from '../broadcast/materialize.ts';
 import type { LintFinding } from '../broadcast/filterLint.ts';
 import { HANDED_OVER_SQL } from '../broadcast/received.ts';
-import { refreshSmartGroup, type GroupRule } from '../groups/rules.ts';
+import { conditionsOf, groupsRead, refreshSmartGroup, ruleNamesSql, type GroupRule } from '../groups/rules.ts';
 import { holdDateField, listDateFields } from './dateFields.ts';
 import {
   LATE_DAYS, MAX_EXITS, MAX_FLOW_STEPS, MAX_STEPS, STEP_KINDS, findLoop,
@@ -86,16 +86,17 @@ export type AutomationView = {
 
 export const MAX_AUTOMATIONS = 20;
 export const MAX_REPEAT_MONTHS = 24;
+const conditionsIn = (rule: GroupRule | undefined) => (rule ? conditionsOf(rule) : []);
 /**
  * A group by date opens to a person once a year, and stays open for the days in its rule. Somebody can begin on its last day,
  * and next year it opens that many days earlier: the choice must be over by then, or the year is lost. N months are never
  * more than 30.6 N days, rounded up, and one day is left for 29 February. A week and a month allow 11; 90 days allow 8.
  */
 export function maxRepeatMonths(rule: GroupRule | undefined): number {
-  const open = (rule?.conditions ?? []).flatMap((c) => (c.kind !== 'field' ? [] : c.op === 'month' ? [28] : c.op === 'day_within' ? [Number(c.value)] : []));
+  const open = conditionsIn(rule).flatMap((c) => (c.kind !== 'field' ? [] : c.op === 'month' ? [28] : c.op === 'day_within' ? [Number(c.value)] : c.op === 'day_on' ? [1] : []));
   return open.length === 0 ? MAX_REPEAT_MONTHS : Math.min(...open.map((days) => Math.max(1, Math.min(11, Math.floor((365 - days) / 30.6)))));
 }
-const isByDate = (rule: GroupRule | undefined): boolean => (rule?.conditions ?? []).some((c) => c.kind === 'field' && (c.op === 'day_within' || c.op === 'month'));
+const isByDate = (rule: GroupRule | undefined): boolean => conditionsIn(rule).some((c) => c.kind === 'field' && (c.op === 'day_within' || c.op === 'day_on' || c.op === 'month'));
 const MAX_DELAY = 525_600;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isId = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
@@ -479,17 +480,18 @@ async function flowProblems(tx: Tx, tenantId: string, a: AutomationView): Promis
     if (x.kind === 'file' && x.fileId !== null && !(await fileOk(tx, tenantId, x.fileId))) out.push({ stepId: null, code: 'file_unusable' });
   }
   const acts = a.steps.filter((s) => s.kind === 'add_to_group' || s.kind === 'remove_from_group');
-  if (acts.length > 0 && a.trigger.groupId !== null) {
+  const smart = a.trigger.groupId === null ? new Map<string, string[]>() : new Map((await tx.query<{ id: string; rule: GroupRule }>(`SELECT id, rule FROM groups WHERE tenant_id = $1 AND rule IS NOT NULL`, [tenantId])).rows
+    // A rule can also ask who went through an automation, so an automation moves such a group by running at all.
+    .map((g) => [g.id, [...groupsRead(g.rule), ...conditionsOf(g.rule).flatMap((c) => (c.kind === 'automation' ? [c.automationId] : []))]]));
+  if (a.trigger.groupId !== null && (acts.length > 0 || smart.has(a.trigger.groupId))) {
     const nodes = (await tx.query<{ id: string; name: string; starts: string | null; adds: string[]; removes: string[] }>(
       `SELECT a.id, a.name::text AS name, a.trigger_group_id AS starts,
               ARRAY(SELECT x.group_id::text FROM automation_steps x WHERE x.automation_id = a.id AND x.kind = 'add_to_group') AS adds,
               ARRAY(SELECT x.group_id::text FROM automation_steps x WHERE x.automation_id = a.id AND x.kind = 'remove_from_group') AS removes
          FROM automations a WHERE a.tenant_id = $1 AND (a.status = 'active' OR a.id = $2) ORDER BY a.id`, [tenantId, a.id])).rows
       .map((n): LoopNode => ({ id: n.id, name: n.name, startsOnGroup: n.starts, adds: n.adds, removes: n.removes }));
-    const smart = new Map((await tx.query<{ id: string; rule: GroupRule }>(`SELECT id, rule FROM groups WHERE tenant_id = $1 AND rule IS NOT NULL`, [tenantId])).rows
-      .map((g) => [g.id, g.rule.conditions.flatMap((c) => (c.kind === 'group' ? [c.groupId] : []))]));
     const through = findLoop(nodes.find((n) => n.id === a.id)!, nodes.filter((n) => n.id !== a.id), smart);
-    if (through) out.push({ stepId: acts[0]!.id, code: 'loop', through });
+    if (through) out.push({ stepId: acts[0]?.id ?? null, code: 'loop', through });
   }
   return out;
 }
@@ -581,6 +583,9 @@ export async function deleteAutomation(tx: Tx, input: Actor & { id: string }): P
   const sent = a.steps.reduce((n, s) => (s.kind === 'message' ? n + s.sent : n), 0);
   if (sent > 0) throw new AutomationError(409, 'automation_has_history', { sent });
   await notGoingOut(tx, input.tenant.id, a.steps.flatMap((s) => (s.kind === 'message' ? [s.id] : [])));
+  // Without it a smart group that asks who went through it would quietly empty, or fill with everybody.
+  const asked = await tx.query<{ name: string }>(`SELECT name::text AS name FROM groups WHERE tenant_id = $1 AND ${ruleNamesSql('rule', 'automationId', '$2')} ORDER BY name`, [input.tenant.id, input.id]);
+  if (asked.rows.length > 0) throw new AutomationError(409, 'automation_in_rule', { groups: asked.rows.map((g) => g.name) });
   await tx.query(`DELETE FROM automations WHERE tenant_id = $1 AND id = $2`, [input.tenant.id, input.id]);
   await log(tx, input, input.id, 'automation.deleted', {});
 }

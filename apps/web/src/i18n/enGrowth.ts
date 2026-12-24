@@ -109,6 +109,7 @@ export const auto = {
     automation_steps_limit: 'Up to 10 emails in an automation.',
     automation_step_has_history: 'This email has already been sent to people, so it is kept for the record.',
     automation_has_history: 'Emails have already been sent from this automation, so it can’t be deleted. You can pause it.',
+    automation_in_rule: 'A smart group’s conditions ask who went through this automation. Change them first.',
     owner_only: 'Only the account owner can do this.',
     not_found: 'We couldn’t find what you were looking for. Refresh the page.',
   } as Record<string, string>,

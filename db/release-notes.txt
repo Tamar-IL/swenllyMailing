@@ -42,3 +42,4 @@ compatible 0422_form_coming_back.sql        two new columns, empty or with a def
 compatible 0430_invite_not_sent_yet.sql       a new empty column: a person the old release adds is shown as already asked, as before
 compatible 0431_form_already_member.sql        a new column with a default; the old release goes on asking and counting everybody
 compatible 0432_draft_ready.sql               new empty columns and a trigger that only clears them
+stop-first 0465_smart_group_conditions.sql    the old release cannot run a smart group saved with the new kinds of condition or with sets of them: its refresh and its sends would fail

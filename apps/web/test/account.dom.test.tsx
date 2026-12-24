@@ -433,6 +433,9 @@ describe('a file an editor added', () => {
     const dialog = await ui.findByRole('dialog', { name: ac.fileWaiting.approveTitle });
     await noAxe(dialog, { 'heading-order': { enabled: false } });   // every dialog's title is an h3, and this screen has no h2
     assert.equal(calls(log, 'POST', '/api/files/f1/approve').length, 0, 'nothing before the answer');
+    // What they are asked about can be read first: saved, not opened in the site.
+    const read = within(dialog).getByRole('link', { name: `${ac.fileWaiting.download}: ${F.name}` });
+    assert.deepEqual([read.getAttribute('href'), read.hasAttribute('download')], ['/api/files/f1/download', true]);
     fireEvent.click(within(dialog).getByRole('button', { name: ac.fileWaiting.approve }));
     await waitFor(() => assert.equal(calls(log, 'POST', '/api/files/f1/approve').length, 1));
   });
@@ -441,6 +444,7 @@ describe('a file an editor added', () => {
     const { ui } = mount('/files/f1', { ...routes, ...editor });
     assert.ok(seen(await ui.findByText(ac.fileWaiting.editor)));
     assert.ok(!seen(ui.queryByRole('button', { name: new RegExp(ac.fileWaiting.approve) })));
+    assert.equal(ui.queryAllByRole('link', { name: new RegExp(ac.fileWaiting.download) }).length, 0);
     assert.ok(!seen(ui.queryByRole('link', { name: he.files.addToBroadcast }))); assert.ok(!seen(ui.queryByText(he.files.blockTitle)));
   });
 });

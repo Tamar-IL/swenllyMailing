@@ -50,6 +50,7 @@ import { createAssistantRuntime } from './domain/assistant/runtime.ts';
 import type { AssistantRuntime } from './domain/assistant/runtime.ts';
 import { API_ROUTES } from './http/routes.manifest.ts';
 import { registerWebapp } from './http/routes/webapp.ts';
+import { newSubscribersNoticeHandler } from './jobs/handlers/newSubscribersNotice.ts';
 import { sendDashboardMailHandler } from './jobs/handlers/sendDashboardMail.ts';
 import { sendOwnerDigestHandler } from './jobs/handlers/digest.ts';
 import { scheduleOwnerDigests } from './domain/digest/schedule.ts';
@@ -228,6 +229,7 @@ export function createApp(options: CreateAppOptions): App {
     send_dashboard_mail: sendDashboardMailHandler({
       db, clock, outboundMail: ports.outboundMail, platformMailDomain: config.platformMailDomain,
     }),
+    new_subscribers_notice: newSubscribersNoticeHandler({ db, queue, clock }),
     purge_pending_subscribers: purgePendingSubscribersHandler({ db, logger, clock }),
     purge_raw_inbound: purgeRawInboundHandler({ db, logger, clock }),
     purge_webhook_nonces: purgeWebhookNoncesHandler({

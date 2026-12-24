@@ -29,7 +29,7 @@ import { useSetup } from '../lib/setup.tsx';
 import * as he from '../i18n/he.ts';
 import { daysUntil, formatDateTime, formatNumber, formatTime } from '../lib/format.ts';
 import { api } from '../lib/api.ts';
-import { useMe, useNow, useQuery } from '../lib/hooks.tsx';
+import { useIsOwner, useMe, useNow, useQuery } from '../lib/hooks.tsx';
 import type { DriveConnection, FeedPage, HomeData, SelfTestState } from '../lib/api.ts';
 
 type Category = 'all' | 'subscribe' | 'broadcast' | 'file' | 'blocked';
@@ -40,6 +40,7 @@ export function HomeScreen() {
   const [category, setCategory] = useState<Category>('all');
 
   const setup = useSetup();
+  const owner = useIsOwner();   // setting up, the self-test and Drive are the owner's
   const home = useQuery<HomeData>('/api/home');
   const feed = useQuery<FeedPage>(
     category === 'all' ? '/api/activity' : `/api/activity?category=${category}`);
@@ -48,7 +49,7 @@ export function HomeScreen() {
   // rather than inventing an additive `HomeData` field the architecture doc never named. A 404
   // (feature off) is silently absorbed — `driveStatus.data` simply stays `null`, same as any
   // tenant that has never connected, which is the correct rendering either way (nothing).
-  const driveStatus = useQuery<DriveConnection>('/api/integrations/drive');
+  const driveStatus = useQuery<DriveConnection>(owner ? '/api/integrations/drive' : null);
 
   const invitation = useMemo(() => [
     `רוצים לקבל את העדכונים של ${me.tenant.displayName} למייל?`,
@@ -83,7 +84,7 @@ export function HomeScreen() {
       {setup.status === 'loading' ? null
         : setup.status === 'error' || (setup.status === 'ready' && !setup.setup?.complete)
           ? <SetupChecklist />
-          : !checklist.complete ? <Checklist data={home.data} /> : null}
+          : owner && !checklist.complete ? <Checklist data={home.data} /> : null}
 
       {/* Region 2 — conditional cards, only when true. */}
       {actionStrip.length > 0 || driveCardKind !== null ? (
@@ -176,7 +177,7 @@ export function HomeScreen() {
             <pre className="paste-block paste-block--compact">{invitation}</pre>
           </Section>
 
-          <SelfTestPanel />
+          {owner ? <SelfTestPanel /> : null}
         </aside>
       </div>
     </>

@@ -7,6 +7,9 @@
  * and re-deliver. Attribution (`resolveAttribution`) runs on the SYSTEM pool because the tenant is
  * not known yet; the application runs inside `withTenant`, which is the first moment it is.
  */
+import { measureTenant } from '../../domain/broadcast/outboundGate.ts';
+import { noticeTrouble } from '../../domain/mail/ownerNotices.ts';
+import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
 import type { JobHandler } from '../worker.ts';
 import type { JobRecord } from '../queue.ts';
 import type { Db } from '../../db/pool.ts';
@@ -116,6 +119,15 @@ export function applyDeliveryEventHandler(deps: {
         bounceSuppressionDays: deps.bounceSuppressionDays,
         imports: { queue: deps.queue, thresholds: deps.breaker, alertWindowSeconds: deps.alertWindowSeconds },
       }));
+
+    // The owner hears about a bad run of bounces or complaints while it can still be mended, before the breaker stops them.
+    if (outcome.kind === 'applied' && (event.type === 'hard_bounce' || event.type === 'complaint')) {
+      const tenantId = resolution.attribution.tenantId;
+      await deps.db.withTenant(tenantId, async (tx) => {
+        const tenant = await findTenantById(tx, tenantId);
+        if (tenant && tenant.outboundPausedAt === null) await noticeTrouble(tx, deps.queue, tenant, await measureTenant(tx, tenantId, at, tenant.outboundResumedAt), at);
+      });
+    }
 
     log.info({
       tenantId: resolution.attribution.tenantId, type: event.type, outcome: outcome.kind,

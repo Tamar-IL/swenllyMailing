@@ -4,6 +4,7 @@
  * one that went. There is no opens number, because there is no honest one.
  */
 import * as hs from '../../i18n/heSending.ts';
+import { useIsOwner } from '../../lib/hooks.tsx';
 import { Link } from 'react-router-dom';
 import { UserText } from '../../lib/bidi.tsx';
 import { Button } from '../primitives.tsx';
@@ -51,7 +52,8 @@ export function CampaignCard({ row, folderName, now, menu, ticked, onTick, onPre
   const when = whenOf(row, now);
   const pause = row.status === 'paused' ? pauseView(row) : null;
   const r = row.results;
-  const cancellable = row.tab === 'outbox';
+  const owner = useIsOwner();
+  const cancellable = owner && row.tab === 'outbox';
   return (
     <li className={`campaign${ticked ? ' is-ticked' : ''}${pause ? ' campaign--paused' : ''}`}>
       {ticked === null ? null : (
@@ -85,7 +87,7 @@ export function CampaignCard({ row, folderName, now, menu, ticked, onTick, onPre
           <div className="campaign__pause">
             <p><strong>{pause.label}</strong></p>
             <p>{he.pausedBroadcast.sentLine(pause.received)}</p>
-            {pause.resumable
+            {!owner ? null : pause.resumable
               ? <Link to={draftHref(row.id)} className="btn btn--primary btn--sm">{pause.continuesSameList ? he.pausedBroadcast.continueRemaining(pause.remaining) : he.pausedBroadcast.reviewAgain}</Link>
               : <p>{pause.continuesSameList ? he.pausedBroadcast.ownerInactiveWaiting(pause.remaining) : he.pausedBroadcast.notResumable(pause.received)}</p>}
           </div>

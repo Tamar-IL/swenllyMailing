@@ -17,7 +17,7 @@ import {
 } from 'react';
 import { useLocation } from 'react-router-dom';
 import { api, ApiError } from './api.ts';
-import { useToast } from './hooks.tsx';
+import { useAuth, useToast } from './hooks.tsx';
 import * as heSetup from '../i18n/heSetup.ts';
 
 export const SETUP_STEPS = ['recipients', 'groups', 'template', 'test_email'] as const;
@@ -99,7 +99,9 @@ const readDismissed = (): boolean => {
 export function SetupProvider({ children }: { children: ReactNode }) {
   const location = useLocation();
   const toast = useToast();
-  const [status, setStatus] = useState<SetupContextValue['status']>('loading');
+  const auth = useAuth().state;
+  const mine = auth.status !== 'signedIn' || auth.me.user.role === 'owner';   // setting up is the owner's: an editor never asks
+  const [status, setStatus] = useState<SetupContextValue['status']>(mine ? 'loading' : 'forbidden');
   const [setup, setSetup] = useState<SetupState | null>(null);
   const [nonce, setNonce] = useState(0);
   const [busyStep, setBusyStep] = useState<SetupStep | null>(null);
@@ -116,6 +118,7 @@ export function SetupProvider({ children }: { children: ReactNode }) {
   }, [toast]);
 
   useEffect(() => {
+    if (!mine) return;
     const id = ++latest.current;
     const controller = new AbortController();
     api<{ setup: SetupState }>('/api/setup', { signal: controller.signal })
@@ -127,7 +130,7 @@ export function SetupProvider({ children }: { children: ReactNode }) {
         setStatus((prev) => (prev === 'ready' ? prev : 'error'));
       });
     return () => controller.abort();
-  }, [location.pathname, nonce, apply]);
+  }, [location.pathname, nonce, apply, mine]);
 
   const refetch = useCallback(() => setNonce((n) => n + 1), []);
 

@@ -110,6 +110,7 @@ import { handleConfirm, type ConfirmOutcome } from '../subscribe/confirm.ts';
 import { handleImportReply } from '../subscribe/importReply.ts';
 import type { BreakerThresholds } from '../import/breaker.ts';
 import type { ContactHmacRing } from '../../lib/contactHmac.ts';
+import { recordReason } from '../subscribe/reason.ts';
 import { handleUnsubscribe, type UnsubscribeOutcome } from '../subscribe/unsubscribe.ts';
 import { handleFileRequest, type FileRequestOutcome } from '../files/request.ts';
 import { handleFileRequestConfirm, type FileConfirmOutcome } from '../files/confirmRequest.ts';
@@ -141,6 +142,8 @@ export type DispatchDetail =
   // A reply to the mail a sign-up form sent (`domain/forms/confirm.ts`).
   | `form_${Exclude<FormConfirmOutcome['kind'], 'not_a_form'>}`
   | 'unknown_intent'
+  /** One word on why they left, from somebody already removed (`domain/subscribe/reason.ts`). */
+  | 'unsubscribe_reason'
   // FT-2: an imported, unconfirmed person's reply (`domain/subscribe/importReply.ts`).
   | 'import_not_requested' | 'import_declined' | 'import_reply_ignored' | 'import_attestation_not_releasable';
 
@@ -456,6 +459,8 @@ export async function dispatch(deps: PipelineDeps, input: DispatchInput): Promis
         return r.kind;
       }
       case 'unknown': {
+        // Only a genuine, verified reply is an answer: an operator's release unblocks a message, it does not vouch for its sender.
+        if (!operatorRelease && await recordReason(tx, { tenant, verifiedFrom: from, body, inboundMessageId: message.id, at })) return 'unsubscribe_reason';
         await audit(tx, {
           tenantId: tenant.id, action: 'inbound.unhandled', decision: 'noop', actorType: 'inbound',
           actorEmail: from, dmarcResult: message.auth.dmarc, inboundMessageId: message.id,

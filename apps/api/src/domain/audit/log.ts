@@ -57,6 +57,7 @@ export type AuditAction =
   // files, lanes and the Sharing Engine (Phases 5-7). AC-F7 reads this namespace.
   | 'file.uploaded'
   | 'file.lane_prepared'
+  | 'file.published'
   | 'file_request.received'
   | 'file_request.confirm_sent'          // A3: an unknown requester must confirm first
   | 'file_request.confirm_pending'
@@ -144,6 +145,8 @@ export type AuditAction =
   | 'outbound.provider_suspended'
   | 'outbound.provider_halt_cleared'
   | 'outbound.tenant_breaker_tripped'
+  /** A mail to the owner that is sent once in a while, not once for each event: this row is what the next one looks for. */
+  | 'owner.notice_sent'
   | 'outbound.tenant_resumed'
   // Subscription billing (`docs/06-prd-subscription-billing.md`, AC-A1). Every state change, every
   // charge attempt and every operator action on an account writes one of these. `detail` carries
@@ -190,7 +193,14 @@ export type AuditAction =
   | 'api_invites.paused' | 'api_invites.resumed'
   | 'webhook_endpoint.paused' | 'webhook_endpoint.resumed' | 'webhook_endpoint.tested'
   // FT-2 Phase 4: the owner's own assistant off-switch, and clearing the conversation. No chat text in either.
-  | 'assistant.owner_switch_set' | 'assistant.conversation_cleared';
+  | 'assistant.owner_switch_set' | 'assistant.conversation_cleared'
+  // The team, and one person in several businesses. No address in `detail`: the subject id is the person or the invitation.
+  | 'team.invited' | 'team.invite_resent' | 'team.invite_cancelled' | 'team.joined' | 'team.role_changed' | 'team.removed'
+  | 'auth.business_switched'
+  // What the owner chose for messages that were already approved when the sender details changed.
+  | 'broadcast.approved_identity_kept' | 'broadcast.approved_identity_updated'
+  // Somebody who had already been removed answered why, in one word. Changes nothing else.
+  | 'unsubscribe.reason_recorded';
 
 export type AuditDecision = 'granted' | 'denied' | 'quarantined' | 'dropped' | 'accepted' | 'noop';
 

@@ -49,8 +49,8 @@ export async function applyHardBounce(
   const expiresAt = new Date(input.at.getTime() + input.suppressForDays * 86_400_000);
 
   await tx.query(
-    `INSERT INTO suppressions (tenant_id, email, reason, permanent, expires_at, source, source_event_id, detail)
-     VALUES ($1,$2::citext,'hard_bounce',false,$3,'delivery_webhook',$4,$5::jsonb)
+    `INSERT INTO suppressions (tenant_id, email, reason, permanent, expires_at, source, source_event_id, detail, created_at)
+     VALUES ($1,$2::citext,'hard_bounce',false,$3,'delivery_webhook',$4,$5::jsonb,$6)
      ON CONFLICT (tenant_id, email) DO UPDATE
        SET expires_at = CASE WHEN suppressions.permanent THEN suppressions.expires_at
                              ELSE GREATEST(COALESCE(suppressions.expires_at, $3), $3) END,
@@ -59,7 +59,7 @@ export async function applyHardBounce(
                          ELSE 'hard_bounce'::suppression_reason END,
            source_event_id = COALESCE(excluded.source_event_id, suppressions.source_event_id)`,
     [input.tenantId, input.email, expiresAt, input.sourceEventId,
-     JSON.stringify({ reason: input.reasonDetail })]);
+     JSON.stringify({ reason: input.reasonDetail }), input.at]);
 
   const status = input.subscriberId
     ? await moveSubscriber(tx, input.tenantId, input.subscriberId, 'BOUNCED')
@@ -84,12 +84,12 @@ export async function applyComplaint(tx: Tx, input: SuppressionInput): Promise<S
     : null;
 
   await tx.query(
-    `INSERT INTO suppressions (tenant_id, email, reason, permanent, source, source_event_id, detail)
-     VALUES ($1,$2::citext,'complaint',true,'delivery_webhook',$3,$4::jsonb)
+    `INSERT INTO suppressions (tenant_id, email, reason, permanent, source, source_event_id, detail, created_at)
+     VALUES ($1,$2::citext,'complaint',true,'delivery_webhook',$3,$4::jsonb,$5)
      ON CONFLICT (tenant_id, email) DO UPDATE
        SET reason = 'complaint', permanent = true, expires_at = NULL,
            source_event_id = COALESCE(excluded.source_event_id, suppressions.source_event_id)`,
-    [input.tenantId, input.email, input.sourceEventId, JSON.stringify({ reason: input.reasonDetail })]);
+    [input.tenantId, input.email, input.sourceEventId, JSON.stringify({ reason: input.reasonDetail }), input.at]);
 
   // A complaint IS a withdrawal of consent, so the consent record is revoked exactly as an
   // inbound "הסר" would revoke it. The record itself is retained (AC-S3 / F4): the proof that

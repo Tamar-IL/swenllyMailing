@@ -34,7 +34,7 @@ import { ManualAddDialog } from '../components/manualAdd.tsx';
 import { ImportBanners } from '../components/import.tsx';
 import { ColumnsDialog, ListTools } from '../components/people/ListFilters.tsx';
 import { BulkDialog } from '../components/people/BulkDialog.tsx';
-import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
+import { useIsOwner, useMe, useQuery, useToast } from '../lib/hooks.tsx';
 
 type TabKey = SubscriberStatus | 'ALL';
 const TAB_ORDER: TabKey[] = ['ACTIVE', 'PENDING', 'UNSUBSCRIBED', 'BOUNCED', 'ALL'];
@@ -45,7 +45,7 @@ const NOBODY: Picked = { all: false, ids: new Set() };
 
 export function SubscribersScreen() {
   const me = useMe();
-  const owner = me.user.role === 'owner';
+  const owner = useIsOwner();   // adding, removing and downloading people are the owner's
   const toast = useToast();
   const [params, setParams] = useSearchParams();
   const state = useMemo(() => readState(params), [params]);
@@ -57,8 +57,8 @@ export function SubscribersScreen() {
   const [picked, setPicked] = useState<Picked>(NOBODY);
   const [action, setAction] = useState<t.BulkAction | null>(null);
   const [exporting, setExporting] = useState(false);
-  const importConfig = useQuery<ImportConfig>('/api/imports/config');
-  const openImports = useQuery<{ imports: ImportBatch[] }>('/api/imports');
+  const importConfig = useQuery<ImportConfig>(owner ? '/api/imports/config' : null);
+  const openImports = useQuery<{ imports: ImportBatch[] }>(owner ? '/api/imports' : null);
   const groups = useQuery<{ groups: GroupView[] }>('/api/groups');
   const fieldList = useQuery<FieldList>('/api/subscriber-fields');
   const fields = fieldList.data?.fields ?? [];
@@ -173,12 +173,12 @@ export function SubscribersScreen() {
       <ScreenHeader
         title={he.subscribers.title}
         chip={<ConsentModeChip mode={me.tenant.consentMode} />}
-        actions={(
+        actions={owner ? (
           <>
             <Button variant="secondary" onClick={() => setManualOpen(true)}>{he.imports.manualOpen}</Button>
             <Link to="/subscribers/import" className="btn btn--primary btn--md">{he.imports.openImport}</Link>
           </>
-        )}
+        ) : undefined}
       />
       <SubscribersSubnav />
       <div className="list-tools">
@@ -270,7 +270,7 @@ export function SubscribersScreen() {
             actions={(row) => (
               <div className="row-actions">
                 {/* F1's third leg: promoted out of the kebab, on ACTIVE rows only. */}
-                {row.status === 'ACTIVE' ? (
+                {owner && row.status === 'ACTIVE' ? (
                   <Button variant="quiet" size="sm" onClick={() => setConfirming(row)}>
                     {he.subscribers.markUnsubscribed}
                   </Button>

@@ -56,6 +56,8 @@ export type TemplateParams = {
   at: Date;
   /** Days a PENDING row survives — rendered to the recipient in §4.1. */
   pendingTtlDays?: number;
+  /** unsubscribe_ack only: the owner chose to ask why (`domain/subscribe/reason.ts`). */
+  askReason?: boolean;
   /** File-delivery parameters (UX §4.4 to §4.7). */
   fileName?: string;
   fileSize?: string;
@@ -223,6 +225,8 @@ function unsubscribeAck(p: TemplateParams): RenderedMail {
     `ב-${date} בשעה ${time}. לא יישלחו אליכם עוד הודעות.`,
     '',
     'אם זו הייתה טעות ותרצו לחזור, השיבו להודעה הזו במילה "הצטרפות".',
+    // After the fact and optional, and it says both: nobody may think the removal waits for an answer.
+    ...(p.askReason ? ['', 'ההסרה כבר בוצעה, ואין צורך לענות. אם תרצו לספר למה,', 'השיבו במספר אחד:', '', '1. יותר מדי הודעות', '2. התוכן לא מתאים לי', '3. לא ביקשתי להצטרף', '4. סיבה אחרת'] : []),
   ], p);
 }
 

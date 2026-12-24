@@ -27,6 +27,8 @@ import { audit } from '../audit/log.ts';
 import { raiseAnomaly } from '../audit/anomalies.ts';
 import { raiseOperatorAlert } from '../alerts/alerts.ts';
 import { enqueueMail } from '../mail/send.ts';
+import { noticeImportDone } from '../mail/ownerNotices.ts';
+import { findTenantById } from '../tenant/resolveAddress.ts';
 import { retainUntil } from '../consent/records.ts';
 import { loadAccount, subscriberHardCeiling } from '../billing/account.ts';
 import { SENDING_STATES } from '../billing/lifecycle.ts';
@@ -647,6 +649,8 @@ export async function commitBatchJob(db: Db, deps: ImportDeps, p: { tenantId: st
     if (u.rowCount === 0) return;                               // halted mid-commit: leave it halted
     await audit(tx, { tenantId: p.tenantId, action: 'import.invite_scheduled', decision: 'accepted', actorType: 'system',
       subjectType: 'import_batch', subjectId: p.batchId, detail: { total: meta.total } });
+    const tenant = await findTenantById(tx, p.tenantId);
+    if (tenant && meta.b.source !== 'manual_one') await noticeImportDone(tx, deps.queue, tenant, p.batchId, meta.total, now);
   });
 }
 

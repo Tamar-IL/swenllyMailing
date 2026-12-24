@@ -46,10 +46,12 @@ export type Heartbeat = {
 };
 
 export type ActionStripCard = {
-  kind: 'quarantine' | 'approvals' | 'bounces' | 'broadcast_failed' | 'rate_limited';
+  kind: 'sending_stopped' | 'broadcast_paused' | 'quarantine' | 'approvals' | 'bounces' | 'broadcast_failed' | 'rate_limited' | 'files_waiting';
   severity: 'warn' | 'danger';
   count: number;
-  /** Set only for `broadcast_failed`, so the card can link to the right report. */
+  /** When the latest thing it is about happened: what the bell compares with "already seen" (`notices.ts`). */
+  latestAt: string;
+  /** Set only for `broadcast_failed` and `broadcast_paused`, so the card can link to the right report. */
   broadcastId?: string;
   subject?: string;
 };
@@ -151,23 +153,40 @@ export async function readActionStrip(tx: Tx, now: Date): Promise<ActionStripCar
   const dayAgo = new Date(now.getTime() - 86_400_000);
   const weekAgo = new Date(now.getTime() - 7 * 86_400_000);
 
-  const quarantined = await tx.query<{ n: string }>(
-    `SELECT count(*)::text AS n FROM inbound_quarantine WHERE created_at >= $1`, [dayAgo]);
+  const stopped = (await tx.query<{ at: Date }>(`SELECT outbound_paused_at AS at FROM tenants WHERE id = app_current_tenant() AND outbound_paused_at IS NOT NULL`)).rows[0];
+  if (stopped) cards.push({ kind: 'sending_stopped', severity: 'danger', count: 1, latestAt: stopped.at.toISOString() });
+
+  // The job stopped a message and it waits for its owner. Nothing else on this screen says so.
+  const paused = (await tx.query<{ id: string; subject: string; at: Date | null; n: string }>(
+    `SELECT b.id, b.subject, count(*) OVER ()::text AS n,
+            coalesce((SELECT max(a.occurred_at) FROM audit_log a WHERE a.tenant_id = b.tenant_id AND a.broadcast_id = b.id AND a.action = 'broadcast.send_refused'), b.scheduled_at, b.created_at) AS at
+       FROM broadcasts b WHERE b.status = 'paused' AND b.automation_id IS NULL ORDER BY 4 DESC LIMIT 1`)).rows[0];
+  if (paused) cards.push({ kind: 'broadcast_paused', severity: 'danger', count: num(paused.n), broadcastId: paused.id, subject: paused.subject, latestAt: at(paused.at, now) });
+
+  const quarantined = await tx.query<{ n: string; at: Date | null }>(
+    `SELECT count(*)::text AS n, max(created_at) AS at FROM inbound_quarantine WHERE created_at >= $1`, [dayAgo]);
   if (num(quarantined.rows[0]?.n) > 0) {
-    cards.push({ kind: 'quarantine', severity: 'warn', count: num(quarantined.rows[0]?.n) });
+    cards.push({ kind: 'quarantine', severity: 'warn', count: num(quarantined.rows[0]?.n), latestAt: at(quarantined.rows[0]?.at, now) });
   }
 
-  const approvals = await tx.query<{ n: string }>(
-    `SELECT count(*)::text AS n FROM file_requests
+  const approvals = await tx.query<{ n: string; at: Date | null }>(
+    `SELECT count(*)::text AS n, max(created_at) AS at FROM file_requests
       WHERE state = 'pending_confirmation' AND trust_basis = 'unknown'`);
   if (num(approvals.rows[0]?.n) > 0) {
-    cards.push({ kind: 'approvals', severity: 'warn', count: num(approvals.rows[0]?.n) });
+    cards.push({ kind: 'approvals', severity: 'warn', count: num(approvals.rows[0]?.n), latestAt: at(approvals.rows[0]?.at, now) });
   }
+
+  const waiting = await tx.query<{ n: string; at: Date | null }>(
+    `SELECT count(*)::text AS n, max(waiting_since) AS at FROM files WHERE waiting_since IS NOT NULL AND status = 'active' AND archived_at IS NULL`);
+  if (num(waiting.rows[0]?.n) > 0) cards.push({ kind: 'files_waiting', severity: 'warn', count: num(waiting.rows[0]?.n), latestAt: at(waiting.rows[0]?.at, now) });
 
   // AC-B5's suppression, surfaced: without this card the owner watches their list shrink with no
   // explanation, which UX §2.5 names as a direct cause of distrust.
   const bounceCount = await countHardBounces(tx, weekAgo, now);
-  if (bounceCount > 0) cards.push({ kind: 'bounces', severity: 'warn', count: bounceCount });
+  if (bounceCount > 0) {
+    const last = await tx.query<{ at: Date | null }>(`SELECT max(created_at) AS at FROM suppressions WHERE reason = 'hard_bounce' AND created_at < $1`, [now]);
+    cards.push({ kind: 'bounces', severity: 'warn', count: bounceCount, latestAt: at(last.rows[0]?.at, now) });
+  }
 
   // Performance review, Fix 1 (`docs/review/27-performance.md`): `v_broadcast_stats` has no
   // WHERE of its own, so a filter/sort/limit on `broadcasts`' own columns (here: `b.status`,
@@ -182,7 +201,7 @@ export async function readActionStrip(tx: Tx, now: Date): Promise<ActionStripCar
   // sent/failed broadcasts for a failure, not its entire history — a failure that has scrolled
   // off the Broadcasts tab's own first page (same 50, `listBroadcasts` below) no longer surfaces
   // here either, which matches what an owner would expect from a "recent activity" card.
-  const failed = await tx.query<{ broadcast_id: string; subject: string; failed: string }>(
+  const failed = await tx.query<{ broadcast_id: string; subject: string; failed: string; at: Date | null }>(
     `WITH page AS (
        SELECT id, completed_at FROM broadcasts
         WHERE status IN ('sent', 'failed') AND automation_id IS NULL
@@ -190,7 +209,9 @@ export async function readActionStrip(tx: Tx, now: Date): Promise<ActionStripCar
         LIMIT 50
      )
      SELECT p.id AS broadcast_id, b.subject,
-            (v.bounced + v.complained)::text AS failed
+            (v.bounced + v.complained)::text AS failed,
+            greatest(p.completed_at, (SELECT max(e.received_at) FROM delivery_events e WHERE e.tenant_id = b.tenant_id AND e.broadcast_id = b.id
+                                       AND e.event_type IN ('hard_bounce', 'complaint'))) AS at
        FROM page p
        JOIN broadcasts b ON b.id = p.id
        ${STATS_OF_B}
@@ -200,19 +221,26 @@ export async function readActionStrip(tx: Tx, now: Date): Promise<ActionStripCar
   if (worst) {
     cards.push({
       kind: 'broadcast_failed', severity: 'danger', count: num(worst.failed),
-      broadcastId: worst.broadcast_id, subject: worst.subject,
+      broadcastId: worst.broadcast_id, subject: worst.subject, latestAt: at(worst.at, now),
     });
   }
 
-  const rateLimited = await tx.query<{ n: string }>(
-    `SELECT count(*)::text AS n FROM anomalies
+  const rateLimited = await tx.query<{ n: string; at: Date | null }>(
+    `SELECT count(*)::text AS n, max(last_seen_at) AS at FROM anomalies
       WHERE kind LIKE 'rate%' AND acknowledged_at IS NULL AND last_seen_at >= $1`, [dayAgo]);
   if (num(rateLimited.rows[0]?.n) > 0) {
-    cards.push({ kind: 'rate_limited', severity: 'warn', count: num(rateLimited.rows[0]?.n) });
+    cards.push({ kind: 'rate_limited', severity: 'warn', count: num(rateLimited.rows[0]?.n), latestAt: at(rateLimited.rows[0]?.at, now) });
   }
 
   return cards;
 }
+
+const at = (d: Date | null | undefined, now: Date): string => (d ?? now).toISOString();
+
+/** An editor is not shown an alert they cannot act on: three lead to the owner's inbox screen, and files wait for an owner (`http/editorAccess.ts`). */
+const OWNER_CARDS: ReadonlySet<ActionStripCard['kind']> = new Set(['quarantine', 'approvals', 'rate_limited', 'files_waiting']);
+export const forRole = (cards: ActionStripCard[], role: 'owner' | 'member'): ActionStripCard[] =>
+  (role === 'owner' ? cards : cards.filter((c) => !OWNER_CARDS.has(c.kind)));
 
 /**
  * §2.1A — the three-step first-run checklist. Step 2 is L2, the single highest-leverage

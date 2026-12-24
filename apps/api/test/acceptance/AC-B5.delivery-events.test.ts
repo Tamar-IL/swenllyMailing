@@ -42,7 +42,7 @@ describe('AC-B5: delivery, bounce and complaint signals, and what they suppress'
   it('a DELIVERED event lands on the broadcast and on the recipient row', async () => {
     const { broadcast } = await composeBroadcast(t, shop.id, { subject: 'דיוור מסירה' });
     await t.app.worker.drain();
-    assert.equal(await flushDeliveryEvents(t), 3, 'a confirmation, a welcome and the broadcast');
+    assert.equal(await flushDeliveryEvents(t), 4, 'a confirmation, a welcome, the broadcast, and the notice to the owner that it finished (which belongs to no business)');
 
     assert.deepEqual((await deliveryEvents(t.db, shop.id)).map((e) => e.type), ['delivered', 'delivered', 'delivered']);
     const recipients = await broadcastRecipients(t.db, shop.id, broadcast.id);

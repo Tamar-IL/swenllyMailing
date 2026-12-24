@@ -19,6 +19,8 @@ export type Report = {
   growth: { buckets: Bucket[]; totals: Moved; previous: Moved };
   groups: { rows: GroupRow[]; total: number };
   automations: StepRow[];
+  /** Answers to "why did you leave": counts only, never who. */
+  reasons?: { asking: boolean; counts: { reason: string; count: number }[] };
 };
 
 export const RANGES = ['7', '30', '90', 'year', 'custom'] as const;

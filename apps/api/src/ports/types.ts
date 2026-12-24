@@ -139,6 +139,8 @@ export type OutboundMessage = {
   headers?: Header[];
   attachments?: OutboundAttachment[];
   inlinePictures?: OutboundInlinePicture[];
+  /** For the daily-limit meter only, never sent: whose message this is (`null` = the platform's) and whether it is a mailing. */
+  meter?: { tenantId: string | null; mailing: boolean };
   /** Our own idempotency handle, echoed back on delivery events where the provider allows it. */
   tag?: string;
 };

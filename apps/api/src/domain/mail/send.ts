@@ -128,6 +128,9 @@ export async function enqueueMail(
     tenantId: payload.tenantId,
     payload: payload as unknown as Record<string, unknown>,
     idempotencyKey: opts.idempotencyKey ?? null,
+    // An outage of the provider must not lose a confirmation: with the 5 minute ceiling this is over two hours of tries.
+    // (A rate limit spends no attempt at all, see `jobs/worker.ts`.)
+    maxAttempts: 30,
     ...(opts.delayMs !== undefined ? { delayMs: opts.delayMs } : {}),
   });
 }
@@ -163,5 +166,6 @@ export function buildOutbound(
     subject: rendered.subject,
     textBody: rendered.textBody,
     tag: `${payload.templateId}:${tenant.slug}`,
+    meter: { tenantId: tenant.id, mailing: false },
   };
 }

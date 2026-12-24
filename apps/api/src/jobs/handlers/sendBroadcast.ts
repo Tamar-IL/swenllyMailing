@@ -26,12 +26,12 @@
 import { reserveBroadcastSends } from '../../domain/billing/entitlements.ts';
 import type { JobHandler } from '../worker.ts';
 import type { JobRecord } from '../queue.ts';
-import type { Queue } from '../queue.ts';
+import { deferDelayMs, type Queue } from '../queue.ts';
 import type { Db, Tx } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
 import type { Logger } from '../../lib/logger.ts';
 import type { BlobStorePort, OutboundMailPort } from '../../ports/types.ts';
-import { isProviderError, ProviderSuspendedError } from '../../lib/errors.ts';
+import { isProviderError, ProviderSuspendedError, RateLimitedError } from '../../lib/errors.ts';
 import { raiseOperatorAlertStandalone } from '../../domain/alerts/alerts.ts';
 import {
   BREAKER, evaluateBreaker, measureTenant, pauseTenantOutbound, readProviderHalt, recordProviderHalt,
@@ -48,15 +48,14 @@ import {
   claimNextRecipient, countRemaining, countSendable, failExhaustedRecipients, materializeRecipients,
   skipInactiveRecipients, skipSuppressedRecipients,
 } from '../../domain/broadcast/materialize.ts';
-import { currentWindow, planPace } from '../../domain/broadcast/pace.ts';
+import { estimateSend, sendingCapacity } from '../../domain/delivery/capacity.ts';
 import {
-  buildBroadcastMessage, recordPaceState, recordSend, recordSendFailure, sentInWindow,
+  buildBroadcastMessage, recordPaceState, recordSend, recordSendFailure,
 } from '../../domain/broadcast/send.ts';
 import { pictureWeight } from '../../domain/design/model.ts';
 import { loadMessagePictures, PictureMissing } from '../../domain/pictures/service.ts';
 import { resolveBroadcastPlaceholders } from '../../domain/broadcast/placeholders.ts';
 import { laneSettingsFor } from '../../domain/files/deliver.ts';
-import { planDailySendCap } from '../../domain/billing/entitlements.ts';
 import type { LaneRegistry } from '../../domain/delivery/lanes.ts';
 import { restUntil } from '../../lib/restTimes.ts';
 import { pauseAutomation } from '../../domain/automations/service.ts';
@@ -81,6 +80,7 @@ export type SendBroadcastDeps = {
     sendBatch: number;
     staleSendingMinutes: number;
     maxSendAttempts: number;
+    reservePercent: number;
   };
   /** `BROADCAST_REST_PAUSE`: wait out Shabbat and the festivals. */
   restPause: boolean;
@@ -226,18 +226,13 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
     }
 
     // ---- 3. this window's budget (F6) -------------------------------------------------------
-    const capabilities = deps.outboundMail.senderCapabilities();
-    const window = currentWindow(at, deps.pace.windowStartHour);
-    const plan = await deps.db.withTenant(tenantId, async (tx) => planPace({
-      at, startHour: deps.pace.windowStartHour,
-      tenantDailyBudget: await effectiveDailyBudget(tx, tenantId, deps),
-      configDailyCap: deps.pace.configDailyCap,
-      providerDailyBudget: capabilities.dailyBudget,
-      // Counted across ALL of this tenant's broadcasts: the cap is the tenant's reputation
-      // budget with the provider, not a per-broadcast allowance.
-      spentInWindow: await sentInWindow(tx, tenantId, window.start),
-      remaining: prepared.remaining,
-    }));
+    // Everything the provider was given counts, not only mailings (`domain/delivery/capacity.ts`).
+    const capacity = await sendingCapacity({
+      db: deps.db, outboundMail: deps.outboundMail, billingEnabled: deps.compose.billingEnabled ?? false, windowStartHour: deps.pace.windowStartHour,
+      configDailyCap: deps.pace.configDailyCap, reservePercent: deps.pace.reservePercent,
+    }, tenantId, at, prepared.broadcast.id);
+    const estimate = estimateSend(capacity, prepared.remaining, at, 0);
+    const plan = { budget: capacity.roomToday, nextWindowAt: capacity.windowEndsAt };
 
     if (prepared.remaining === 0) {
       await complete(deps, tenant, prepared.broadcast, at);
@@ -246,9 +241,9 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
     }
 
     await deps.db.withTenant(tenantId, (tx) => recordPaceState(tx, tenantId, prepared.broadcast.id, {
-      cap: plan.cap,
+      cap: capacity.dailyLimit,
       nextWindowAt: plan.nextWindowAt,
-      estimatedCompletionAt: Number.isFinite(plan.windowsRemaining) ? plan.estimatedCompletionAt : null,
+      estimatedCompletionAt: estimate.finishAt,
     }));
 
     if (plan.budget === 0) {
@@ -336,6 +331,13 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
           log.error({ sent, reason: err.detail['reason'] ?? null }, 'broadcast.provider_suspended');
           return;
         }
+        // "Too many for now" is nobody's failure: this person goes back untouched and the mailing waits.
+        if (err instanceof RateLimitedError) {
+          await deps.db.withTenant(tenantId, (tx) => releaseRecipient(tx, tenantId, recipient.id));
+          await waitForProvider(deps, tenantId, prepared.broadcast.id, err, deps.clock.now(), sent > 0);
+          log.warn({ sent, retryAfterMs: err.retryAfterMs }, 'broadcast.rate_limited');
+          return;
+        }
         const retryable = isProviderError(err) && err.retryable;
         const reason = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
         await deps.db.withTenant(tenantId, (tx) => recordSendFailure(tx, {
@@ -361,6 +363,12 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
       }
     }
 
+    if (sent > 0) {
+      await deps.db.withTenant(tenantId, (tx) => tx.query(
+        `UPDATE broadcasts SET limit_hits = 0, limit_since = NULL, rescues = 0, rescued_at = NULL WHERE tenant_id = $1 AND id = $2`,
+        [tenantId, prepared.broadcast.id]));
+    }
+
     // ---- 5. finished, or more to do ---------------------------------------------------------
     const remainingNow = await deps.db.withTenant(tenantId, (tx) =>
       countRemaining(tx, tenantId, prepared.broadcast.id));
@@ -373,8 +381,7 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
 
     // Still work to do. Out of budget ⇒ wait for the next window (F6). Otherwise this was only
     // the per-run batch limit, so continue immediately.
-    const spentNow = plan.spent + sent;
-    const budgetLeft = Math.max(0, plan.cap - spentNow);
+    const budgetLeft = Math.max(0, plan.budget - sent);
     if (budgetLeft === 0) {
       await pauseUntilNextWindow(deps, tenantId, prepared.broadcast, plan.nextWindowAt, at, remainingNow);
       return;
@@ -453,6 +460,39 @@ async function holdIfStopped(
 }
 
 /**
+ * The provider's limit, as the provider says it. Its real reset time is unknown, so: its own `retry-after` first, then
+ * longer and longer waits (up to an hour) for as long as nothing gets through. Never a loop, never a dead job, and after a
+ * day without a single message the operator hears of it.
+ */
+async function waitForProvider(
+  deps: SendBroadcastDeps, tenantId: string, broadcastId: string, err: RateLimitedError, at: Date, progressed: boolean,
+): Promise<void> {
+  const { runAt, since, hits } = await deps.db.withTenant(tenantId, async (tx) => {
+    const r = (await tx.query<{ limit_hits: number; limit_since: Date | null }>(
+      `SELECT limit_hits, limit_since FROM broadcasts WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [tenantId, broadcastId])).rows[0]!;
+    const hits = progressed ? 1 : r.limit_hits + 1;
+    const since = progressed ? at : r.limit_since ?? at;
+    const runAt = new Date(at.getTime() + deferDelayMs(err.retryAfterMs, hits));
+    await tx.query(
+      `UPDATE broadcasts SET limit_hits = $3, limit_since = $4, next_window_at = $5,
+              estimated_completion_at = GREATEST(estimated_completion_at, $5)
+        WHERE tenant_id = $1 AND id = $2`, [tenantId, broadcastId, hits, since, runAt]);
+    if (hits === 1) {
+      await audit(tx, { tenantId, action: 'broadcast.waiting_limit', decision: 'noop', actorType: 'system', broadcastId,
+        at, detail: { until: runAt.toISOString() } });
+    }
+    return { runAt, since, hits };
+  });
+  if (at.getTime() - since.getTime() >= 86_400_000) {
+    await raiseOperatorAlertStandalone(deps.queue, {
+      class: 'broadcast.stalled', tenantId, subject: 'a mailing has been refused by the provider\'s limit for over a day',
+      detail: { broadcastId, refusals: hits, since: since.toISOString() },
+    }, at, deps.alertWindowSeconds);
+  }
+  await reEnqueue(deps, tenantId, broadcastId, runAt, `send_broadcast:${broadcastId}:hold:${runAt.toISOString()}`);
+}
+
+/**
  * R20-5: record the platform halt and page the operator. The alert is deduped per window by the
  * alert chokepoint itself, so a second broadcast (or a second worker) hitting the same suspension
  * does not page twice; the halt row is `ON CONFLICT DO NOTHING` for the same reason.
@@ -489,24 +529,6 @@ async function holdUntil(
   // fold into one. The next slot is always a later one, so a job never collides with its own key.
   const key = ms === HALT_RECHECK_MS || ms === TENANT_PAUSE_RECHECK_MS ? `slot${ms}:${Math.floor(runAt.getTime() / ms)}` : runAt.toISOString();
   await reEnqueue(deps, tenantId, broadcastId, runAt, `send_broadcast:${broadcastId}:hold:${key}`);
-}
-
-/**
- * F6 + billing §5.4: the per-tenant daily cap planPace starts from. The plan's daily cap (the
- * trial's 500/day) can only LOWER what support or the config default allows — never raise it.
- */
-async function effectiveDailyBudget(tx: Tx, tenantId: string, deps: SendBroadcastDeps): Promise<number | null> {
-  const own = await tenantDailyBudget(tx, tenantId);
-  if (!deps.compose.billingEnabled) return own;
-  const planCap = await planDailySendCap(tx, tenantId);
-  return planCap === null ? own : Math.min(own ?? deps.pace.configDailyCap, planCap);
-}
-
-/** F6: the tenant's own cap, when support has set one. NULL means "use the config default". */
-async function tenantDailyBudget(tx: Tx, tenantId: string): Promise<number | null> {
-  const r = await tx.query<{ daily_send_budget: number | null }>(
-    `SELECT daily_send_budget FROM tenants WHERE id = $1`, [tenantId]);
-  return r.rows[0]?.daily_send_budget ?? null;
 }
 
 async function complete(

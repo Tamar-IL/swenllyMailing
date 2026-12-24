@@ -60,6 +60,7 @@
  */
 import type { Tx } from '../../db/pool.ts';
 import { audit } from '../audit/log.ts';
+import { unsentMail } from './feed.ts';
 
 /** The closed set of narration steps. The client owns the Hebrew sentence for each. */
 export type SelfTestStep =
@@ -248,6 +249,13 @@ export async function readSelfTest(
       sentMessageAuditId: send?.id ?? null, detail: d.detail ?? {},
     });
     if (step === 'rate_limited') blocked = true;
+  }
+
+  const unsent = await unsentMail(tx, [input.ownerEmail]);
+  for (const l of lines) {
+    const template = l.step === 'confirmation_sent' ? 'subscribe_confirmation' : l.step === 'welcome_sent' ? 'welcome' : null;
+    const state = template && !l.sentMessageAuditId ? unsent.get(`${template} ${input.ownerEmail.toLowerCase()}`) : undefined;
+    if (state) l.detail = { ...l.detail, mailState: state };
   }
 
   lines.sort((a, b) => a.at.localeCompare(b.at));

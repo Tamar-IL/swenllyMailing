@@ -56,6 +56,7 @@ export const EDITOR_READS: readonly EditorRoute[] = [
   { method: 'GET', url: '/api/files/:id/recipients', why: SEE },
   { method: 'GET', url: '/api/file-log', why: SEE },
   { method: 'GET', url: '/api/reports', why: 'results of what they wrote' },
+  { method: 'GET', url: '/api/sending-capacity', why: 'numbers only, on the report they may read' },
   { method: 'GET', url: '/api/settings', why: 'the footer and sender the draft is shown with' },
 ];
 

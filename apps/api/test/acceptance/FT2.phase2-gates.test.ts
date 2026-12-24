@@ -72,6 +72,8 @@ describe('Phase 2 gates: send-time pause, group gone, test send, membership prop
   });
 
   it('S-1/M-A: owner_inactive after materialisation is a labelled pause that keeps the reservation, mails nobody, and is resumable (see FT2.owner-inactive-resume)', async () => {
+    // The seeding's confirmations count against the limit (send-limits.test.ts); this walk starts from an unused day.
+    await t.db.withSystem((tx) => tx.query('DELETE FROM outbound_handoffs'));
     await t.db.withSystem((tx) => tx.query(`UPDATE tenants SET daily_send_budget = 2 WHERE id = $1`, [shop.id]));
     clock.set(new Date('2026-09-09T09:00:00.000Z'));
     const d = await mkDraft({ audienceKind: 'all' });

@@ -24,6 +24,7 @@ import type { JobHandler } from '../worker.ts';
 import type { JobRecord } from '../queue.ts';
 import type { Db } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
+import { CODE_TTL_MINUTES } from '../../domain/auth/login.ts';
 import type { OutboundMailPort } from '../../ports/types.ts';
 import { audit } from '../../domain/audit/log.ts';
 import {
@@ -40,6 +41,18 @@ export function sendDashboardMailHandler(deps: {
     }
 
     const at = Number.isNaN(Date.parse(payload.at)) ? deps.clock.now() : new Date(payload.at);
+    // A code that has expired is useless, and arriving late would only confuse. Dropped, with a record.
+    if (CODE_TEMPLATE_IDS.includes(payload.templateId) && deps.clock.epochMs() > at.getTime() + CODE_TTL_MINUTES * 60_000) {
+      await deps.db.withSystem(async (tx) => {
+        await tx.query(`UPDATE jobs SET payload = payload - 'code' WHERE id = $1`, [job.id]);
+        await audit(tx, {
+          tenantId: payload.tenantId ?? null, action: 'mail.expired_dropped', decision: 'denied', actorType: 'system',
+          actorEmail: payload.to, detail: { template: payload.templateId },
+        });
+      });
+      return;
+    }
+
     const rendered = renderDashboardMail(payload.templateId, {
       code: payload.code ?? '', at, tenantName: payload.tenantName ?? null,
       broadcastSubject: payload.broadcastSubject, sentCount: payload.sentCount, reason: payload.reason,
@@ -65,6 +78,7 @@ export function sendDashboardMailHandler(deps: {
         subject: rendered.subject,
         textBody: rendered.textBody,
         tag: `dashboard:${payload.templateId}`,
+        meter: { tenantId: payload.tenantId ?? null, mailing: false },
       });
 
       await deps.db.withSystem(async (tx) => {

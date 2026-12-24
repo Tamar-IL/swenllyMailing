@@ -53,6 +53,8 @@ import { sendDashboardMailHandler } from './jobs/handlers/sendDashboardMail.ts';
 import { sendOwnerDigestHandler } from './jobs/handlers/digest.ts';
 import { scheduleOwnerDigests } from './domain/digest/schedule.ts';
 import { sweepAutomations } from './domain/automations/service.ts';
+import { rescueStalled } from './domain/jobs/rescue.ts';
+import { meteredOutbound } from './domain/delivery/meter.ts';
 import { scheduleBillingSteps } from './domain/billing/schedule.ts';
 import { billingRenewHandler } from './jobs/handlers/billingRenew.ts';
 import { sendOperatorAlertHandler } from './jobs/handlers/sendOperatorAlert.ts';
@@ -112,12 +114,14 @@ export type ListenOptions = {
 };
 
 export function createApp(options: CreateAppOptions): App {
-  const { config, db, ports } = options;
+  const { config, db } = options;
   const clock = options.clock ?? systemClock;
   const logger = options.logger
     ?? (config.logLevel === 'silent' ? silentLogger() : createLogger({ level: config.logLevel }));
 
   const queue = createQueue(db, clock);
+  // Every sender below gets the metered port: the daily limit counts everything the provider is given.
+  const ports: BuiltPorts = { ...options.ports, outboundMail: meteredOutbound(options.ports.outboundMail, { db, clock, logger }) };
 
   const pipeline: PipelineDeps = {
     db, queue, clock, logger,
@@ -181,6 +185,7 @@ export function createApp(options: CreateAppOptions): App {
     send_mail: sendMailHandler({
       db, clock, outboundMail: ports.outboundMail, platformMailDomain: config.platformMailDomain,
       blobStore: ports.blobStore,
+      pendingTtlDays: config.limits.pendingSubscriberTtlDays,
       imports: {
         queue, commitEnabled: config.imports.commitEnabled, hmac: config.imports.contactHmac,
         thresholds: config.imports.breaker, alertWindowSeconds: config.alerts.windowSeconds,
@@ -201,6 +206,7 @@ export function createApp(options: CreateAppOptions): App {
       pace: {
         windowStartHour: config.broadcast.windowStartHour,
         configDailyCap: config.broadcast.dailyCap,
+        reservePercent: config.broadcast.reservePercent,
         sendBatch: config.broadcast.sendBatch,
         staleSendingMinutes: config.broadcast.staleSendingMinutes,
         maxSendAttempts: config.broadcast.maxSendAttempts,
@@ -312,6 +318,13 @@ export function createApp(options: CreateAppOptions): App {
     digestCheckIntervalMs: config.worker.digestCheckIntervalMs,
     scheduleDigests: (now) => scheduleOwnerDigests(db, queue, now),
     automationCheckIntervalMs: config.broadcast.automationCheckIntervalMs,
+    rescueCheckIntervalMs: config.broadcast.rescueCheckIntervalMs,
+    rescueStalled: async (now) => {
+      await rescueStalled(db, queue, now, {
+        alertWindowSeconds: config.alerts.windowSeconds,
+        onError: (tenantId, err) => logger.error({ tenantId, err: err instanceof Error ? err.message : String(err) }, 'rescue.failed'),
+      });
+    },
     sweepAutomations: (now) => sweepAutomations(db, queue, now, {
       billingEnabled: config.billing.enabled, restPause: config.broadcast.restPause,
       onError: (tenantId, err) => logger.error({ tenantId, err: err instanceof Error ? err.message : String(err) }, 'automations.sweep_failed'),

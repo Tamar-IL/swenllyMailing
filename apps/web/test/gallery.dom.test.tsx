@@ -72,7 +72,7 @@ describe('gallery: finding one design among many', () => {
     fireEvent.click(ui.getByRole('button', { name: he.preview.phone })); assert.equal(frame().style.inlineSize, '390px');
     await clean(ui.baseElement);
     fireEvent.keyDown(document, { key: 'Escape' });
-    assert.equal(ui.queryByRole('button', { name: he.gallery.useThis }), null); assert.equal(closed.length, 0);
+    assert.ok(ui.queryByRole('button', { name: he.gallery.useThis }) === null); assert.equal(closed.length, 0);
     assert.equal(document.activeElement?.getAttribute('data-open'), 'price-list');
     fireEvent.keyDown(document, { key: 'Escape' }); assert.equal(closed.length, 1);
     assert.equal(calls(log, 'GET', '/api/design-gallery/item').length, 0, 'a design is asked for only when it is chosen');
@@ -84,12 +84,12 @@ describe('gallery: finding one design among many', () => {
     const { ui, picked } = show({ fail: () => down });
     const use = await ui.findByRole('button', { name: he.gallery.useNamed('מחירון') });
     fireEvent.click(use); await ui.findByText(he.gallery.pickFailed); assert.equal(picked.length, 0);
-    down = false; fireEvent.click(use); await waitFor(() => assert.equal(picked.length, 1)); assert.equal(ui.queryByText(he.gallery.pickFailed), null);
+    down = false; fireEvent.click(use); await waitFor(() => assert.equal(picked.length, 1)); assert.ok(ui.queryByText(he.gallery.pickFailed) === null);
   });
   it('own templates come first, a few of them, and all of them under their own topic', async () => {
     const { ui } = show({ templates: [1, 2, 3, 4, 5, 6].map(template) });
     await ui.findByRole('button', { name: he.gallery.useNamed('תבנית 4') });
-    assert.equal(ui.queryByRole('button', { name: he.gallery.useNamed('תבנית 5') }), null);
+    assert.ok(ui.queryByRole('button', { name: he.gallery.useNamed('תבנית 5') }) === null);
     fireEvent.click(ui.getByRole('button', { name: he.gallery.mine }));
     ui.getByRole('button', { name: he.gallery.useNamed('תבנית 6') }); assert.equal(names(ui).length, 0);
   });

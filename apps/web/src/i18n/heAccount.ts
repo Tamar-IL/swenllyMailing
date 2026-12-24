@@ -20,6 +20,7 @@ export const header = {
   switchFailed: 'לא הצלחנו לעבור לעסק הזה. נסו שוב.',
   loadFailed: 'לא הצלחנו לטעון את רשימת העסקים.',
   menu: 'תפריט החשבון',
+  cannotCheck: 'לא הצלחנו לבדוק את המערכת כרגע. אנחנו מנסים שוב.',
   menuWithProblem: (problem: string) => `תפריט החשבון. שימו לב: ${problem}`,
   address: 'הכתובת לקבלת הרשמות',
   settings: 'הגדרות',
@@ -165,7 +166,7 @@ export const notifications = {
   trouble: 'הרבה כתובות שגויות או תלונות', troubleHelp: 'לפני שזה פוגע בשליחה. פעם בשבוע לכל היותר.',
   always: 'תמיד נשלח, בלי אפשרות לכבות',
   alwaysList: [
-    'דיוור או אוטומציה שנעצרו, או דיוור שלא יצא',
+    'דיוור או אוטומציה שנעצרו, ודיוור שלא יצא או יצא רק בחלקו',
     'השליחה של העסק נעצרה',
     'קודים לכניסה ולשינוי כתובת',
     'מישהו הצטרף לצוות, הוסר ממנו או נעשה בעלים',
@@ -209,7 +210,8 @@ export const teamErrors: Record<string, string> = {
   team_full: 'הצוות מלא.',
   too_many_invites: 'נשלחו היום יותר מדי הזמנות. נסו שוב מחר.',
   too_soon: 'ההזמנה נשלחה ממש עכשיו. המתינו דקה ונסו שוב.',
-  too_many_sends: 'ההזמנה הזו נשלחה יותר מדי פעמים. בטלו אותה והזמינו מחדש.',
+  too_many_sends: 'לכתובת הזו כבר נשלחו יותר מדי הזמנות. נסו שוב בעוד שבוע.',
+  address_complained: 'הכתובת הזו סימנה בעבר מייל שלכם כדואר זבל, ולכן אי אפשר לשלוח אליה הזמנה.',
   last_owner: 'לעסק חייב להישאר לפחות בעלים אחד.',
   invalid_address: 'זו לא כתובת מייל תקינה.',
   not_found: 'זה כבר לא קיים. רעננו את המסך.',
@@ -285,9 +287,29 @@ export const reasons = {
   turnOn: 'להפעלת השאלה',
 } as const;
 
-export const cards: Record<'sending_stopped' | 'broadcast_paused', { text: string; textOne: string; action: string }> = {
+export const cards: Record<'sending_stopped' | 'broadcast_paused' | 'files_waiting', { text: string; textOne: string; action: string }> = {
   sending_stopped: {
     text: 'השליחה של העסק נעצרה, כי יותר מדי הודעות חזרו או גררו תלונות.', textOne: 'השליחה של העסק נעצרה, כי יותר מדי הודעות חזרו או גררו תלונות.', action: 'הכתובות שחזרו',
   },
   broadcast_paused: { text: '{n} דיוורים נעצרו באמצע ומחכים לכם.', textOne: 'הדיוור "{subject}" נעצר ומחכה לכם.', action: 'להמשך הטיפול' },
+  files_waiting: { text: '{n} קבצים שעורך הוסיף מחכים לאישור שלכם.', textOne: 'קובץ שעורך הוסיף מחכה לאישור שלכם.', action: 'לקבצים' },
 };
+
+/** A file an editor added: nobody can get it until an owner approves it. */
+export const fileWaiting = {
+  chip: 'ממתין לבעלים',
+  owner: (name: string | null) => (name === null
+    ? 'עורך הוסיף את הקובץ הזה. עד שתאשרו אותו אין לו קישור ואין כתובת לבקשה, ואף אחד לא יכול לקבל אותו.'
+    : `${name} הוסיף את הקובץ הזה. עד שתאשרו אותו אין לו קישור ואין כתובת לבקשה, ואף אחד לא יכול לקבל אותו.`),
+  editor: 'הקובץ נשמר וממתין לבעלי העסק. אחרי שיאשרו אותו יהיו לו קישור וכתובת לבקשה, ואפשר יהיה להוסיף אותו לדיוור.',
+  uploaded: 'הקובץ נשמר, וממתין לאישור של בעלי העסק.',
+  link: 'קישור לנמענים עם אינטרנט מסונן',
+  address: 'כתובת לבקשה במייל',
+  later: 'אחרי שבעלי העסק יאשרו',
+  approve: 'אישור הקובץ',
+  approveTitle: 'לאשר את הקובץ?',
+  approveBody: 'יהיו לו קישור וכתובת לבקשה, וכל מי שיקבל אותם יוכל לקבל את הקובץ. ודאו שאתם יודעים מה יש בו.',
+  approved: 'הקובץ אושר.',
+  cancel: 'ביטול',
+  failed: 'לא הצלחנו לאשר. נסו שוב.',
+} as const;

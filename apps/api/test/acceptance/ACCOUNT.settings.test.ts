@@ -172,11 +172,13 @@ describe('ACCOUNT: the mails an owner gets', () => {
       await noticeTrouble(tx, q, tenant, { sends: 100, hardBounces: 50, complaints: 9 }, at);
       await noticeBroadcastOver(tx, q, tenant, { ...b, id: 'x2' }, { sent: 0, failed: 3, skipped: 0 }, at);
       await noticeBroadcastStuck(tx, q, tenant, { ...b, id: 'x3' }, 2, at);
+      await noticeBroadcastOver(tx, q, tenant, { ...b, id: 'x4' }, { sent: 5, failed: 2, skipped: 1 }, at);
+      await noticeBroadcastOver(tx, q, tenant, { ...b, id: 'x5' }, { sent: 5, failed: 0, skipped: 1 }, at);
       await noticeSendingStopped(tx, q, tenant, 'complaint_rate', at);
     });
     await w.t.app.worker.drain();
     const subjects = w.t.outbound.to(w.shop.ownerEmail).slice(before).map((m) => m.subject).sort();
-    assert.deepEqual(subjects, ['הדיוור שלכם לא הגיע ליעדו', 'הדיוור שלכם לא הגיע ליעדו', 'עצרנו את השליחה שלכם'].sort());
+    assert.deepEqual(subjects, ['הדיוור שלכם לא הגיע ליעדו', 'הדיוור שלכם לא הגיע ליעדו', 'עצרנו את השליחה שלכם', 'חלק מהדיוור שלכם לא נשלח'].sort());
   });
 
   it('a switch that does not exist cannot be invented: must-knows have no key', async () => {

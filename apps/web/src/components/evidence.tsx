@@ -12,7 +12,10 @@ import { Machine, Prominent, UserText, Verbatim } from '../lib/bidi.tsx';
 import { CopyButton, Button, Loading, ErrorState } from './primitives.tsx';
 import { PairGrid, Pair } from './data.tsx';
 import { IconCheck, IconPrinter, IconQuestion, IconShield, IconX } from './icons.tsx';
-import { main as he } from '../i18n/index.ts';
+import * as he from '../i18n/he.ts';
+import * as hw from '../i18n/heWriting.ts';
+import type { FieldList } from '../lib/people.ts';
+import { fieldKey, namesReader, sampleText } from '../lib/design.ts';
 import { formatBytes, formatDate, formatDateTime, formatEvidence } from '../lib/format.ts';
 import { useQuery } from '../lib/hooks.tsx';
 import type { ConsentProof, SentMessageBody } from '../lib/api.ts';
@@ -399,8 +402,13 @@ export function SentMessage({ auditId }: { auditId: string }) {
  * must obey (§6.4).
  */
 export function MailPreview({
-  mode, subject, body,
-}: { mode: 'rendered' | 'plain'; subject: string; body: string }) {
+  mode, subject: rawSubject, body: rawBody, fieldKeys,
+}: { mode: 'rendered' | 'plain'; subject: string; body: string; /** Keys of the owner's own fields, where they are known. */ fieldKeys?: ReadonlySet<string> }) {
+  // As a reader sees it, never the braces the owner typed. The own fields are asked for only when there are braces to read.
+  const asked = useQuery<FieldList>(fieldKeys === undefined && /\{/.test(rawSubject + rawBody) ? '/api/subscriber-fields' : null).data?.fields;
+  const known = fieldKeys ?? new Set((asked ?? []).map((f) => fieldKey(f.name)));
+  const subject = sampleText(rawSubject, hw.preview.sampleName, known);
+  const body = sampleText(rawBody, hw.preview.sampleName, known);
   if (mode === 'plain') {
     return (
       <div className="mail-preview mail-preview--plain">
@@ -410,11 +418,12 @@ export function MailPreview({
     );
   }
   return (
-    <div className="mail-preview" dir="rtl" lang="he">
+    <div className="mail-preview" dir="auto">
       <div className="mail-preview__subject">{subject}</div>
       {/* Images stripped and links unstyled, on white — both audiences see the same thing here,
           which is itself the point: under a filter there is no styled version. */}
       <pre className="mail-preview__body">{body}</pre>
+      {namesReader(rawSubject) || namesReader(rawBody) ? <p className="footnote">{hw.preview.sampleNote(hw.preview.sampleName)}</p> : null}
     </div>
   );
 }

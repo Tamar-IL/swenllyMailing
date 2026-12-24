@@ -61,8 +61,9 @@ export function pollMsFor(phase: Phase): number | undefined {
 /** `field:<id>`: the column goes into one of the owner's own fields. */
 export type Role = 'email' | 'name' | 'group' | 'skip' | `field:${string}`;
 
-export function rolesFromMapping(headerCount: number, mapping: ImportMapping | null): Role[] {
+export function rolesFromMapping(headerCount: number, mapping: ImportMapping | null, suggested: readonly { fieldId: string; column: number }[] = []): Role[] {
   const roles: Role[] = Array.from({ length: headerCount }, () => 'skip');
+  for (const f of suggested) if (f.column < headerCount) roles[f.column] = `field:${f.fieldId}`;
   if (!mapping) return roles;
   if (mapping.email < headerCount) roles[mapping.email] = 'email';
   if (mapping.name !== null && mapping.name < headerCount) roles[mapping.name] = 'name';

@@ -7,7 +7,7 @@ import { rtl, React, router, hooks, he, me, installFetch, calls, wait, type Hand
 import { settingsFixture } from './helpers/contract.ts';
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import axe from 'axe-core';
 import { editorMay, EDITOR_READS, EDITOR_WRITES } from '../../api/src/http/editorAccess.ts';
 import { readReply } from '../../api/src/lib/hebrew.ts';
@@ -21,7 +21,8 @@ const { LoginScreen } = await import('../src/pages/Login.tsx');
 const { findHelp } = await import('../src/pages/Help.tsx');
 const { Reasons } = await import('../src/pages/Reports.tsx');
 const { openBusiness } = await import('../src/lib/business.ts');
-const { uploadFile } = await import('../src/lib/api.ts');
+const { uploadFile, uploadImportFile } = await import('../src/lib/api.ts');
+const { downloadSelection } = await import('../src/lib/people.ts');
 const ac = await import('../src/i18n/heAccount.ts');
 const hh = await import('../src/i18n/heHelp.ts');
 const hs = await import('../src/i18n/heSetup.ts');
@@ -52,8 +53,8 @@ type Ui = ReturnType<typeof mount>['ui'];
 const editor = { '/api/auth/me': ok({ ...me, user: { ...me.user, role: 'member' } }) };
 const seen = (el: unknown): boolean => el !== null && el !== undefined;
 const button = (ui: Ui, name: string | RegExp) => ui.findByRole('button', { name });
-const noAxe = async (node: Element) => {
-  const out = await axe.run(node, { iframes: false, rules: { 'color-contrast': { enabled: false }, region: { enabled: false } } });
+const noAxe = async (node: Element, rules: Record<string, { enabled: boolean }> = {}) => {
+  const out = await axe.run(node, { iframes: false, rules: { ...rules, 'color-contrast': { enabled: false }, region: { enabled: false } } });
   assert.deepEqual(out.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(' | ').slice(0, 400)}`), []);
 };
 afterEach(() => { cleanup(); window.sessionStorage.clear(); });
@@ -92,15 +93,14 @@ describe('the header', () => {
   });
 
   it('a problem in the system shows on the closed button, in its name as well as its picture', async () => {
-    const { ui } = mount('/files', { '/api/heartbeat': ok({ ...HEART, state: 'stale' }) });
-    const closed = await button(ui, ac.header.menuWithProblem(he.heartbeat.stale));
+    const { ui } = mount('/files', { '/api/heartbeat': () => ({ status: 500, json: { error: 'x' } }) });
+    const closed = await button(ui, ac.header.menuWithProblem(ac.header.cannotCheck));
     assert.ok(seen(closed.querySelector('.account-menu__problem')));
-    cleanup();
-    const down = mount('/files', { '/api/heartbeat': () => ({ status: 500, json: { error: 'x' } }) });
-    await button(down.ui, ac.header.menuWithProblem(he.heartbeat.unknown));
-    cleanup();
-    const fine = mount('/files');
-    assert.ok(!seen((await button(fine.ui, ac.header.menu)).querySelector('.account-menu__problem')));
+    for (const state of ['listening', 'stale', 'unknown']) {   // a quiet day, or a business that got no mail yet, is not a problem
+      cleanup();
+      const fine = mount('/files', { '/api/heartbeat': ok({ ...HEART, state }) });
+      assert.ok(!seen((await button(fine.ui, ac.header.menu)).querySelector('.account-menu__problem')), state);
+    }
   });
 
   it('phone: one row of 60px, no wrapping, 44px targets (measured in the browser too)', () => {
@@ -158,9 +158,28 @@ describe('several businesses', () => {
     const { ui, log } = mount('/settings/business');
     await ui.findByLabelText(ac.business.phone);
     await uploadFile(new File(['x'], 'a.pdf')).catch(() => undefined);
+    // Every request the app writes by hand; a new one is found by the next test.
+    await uploadImportFile(new File(['x'], 'a.csv')).catch(() => undefined); await downloadSelection({ filter: {} }).catch(() => undefined);
+    for (const p of ['/api/imports?kind=csv', '/api/subscribers/export']) assert.ok(log.some((c) => c.method === 'POST' && c.path === p), p);
     const after = log.filter((c) => c.path !== '/api/auth/me');
     assert.ok(after.length > 5 && after.some((c) => c.path === '/api/files' && c.method === 'POST'));
     assert.deepEqual(after.filter((c) => c.headers['x-swenlly-business'] !== 't1').map((c) => c.path), []);
+  });
+
+  it('a file of people is not downloaded from another business: the export says that the business changed', async () => {
+    const { ui } = mount('/settings/business', { 'POST /api/subscribers/export': () => ({ status: 409, json: { error: 'business_changed' } }) });
+    await ui.findByLabelText(ac.business.phone);
+    await assert.rejects(downloadSelection({ filter: {} }));
+    assert.ok(seen(await ui.findByRole('dialog', { name: ac.changed.title })));
+  });
+
+  it('no request in the app is written by hand without the headers every request needs', () => {
+    const root = new URL('../src/', import.meta.url);
+    const bare = (readdirSync(root, { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f)).flatMap((f) => {
+      const text = readFileSync(new URL(f, root), 'utf8');
+      return [...text.matchAll(/(?<![\w.])fetch\(/g)].filter((m) => !/pageHeaders\(|\bheaders,/.test(text.slice(m.index, m.index + 260))).map(() => f);
+    });
+    assert.deepEqual(bare, []);
   });
 
   it('a page whose business changed says so whatever asked, and lets the words be copied first', async () => {
@@ -394,5 +413,30 @@ describe('help and reasons', () => {
     assert.ok(some.getByText(ac.reasons.answered(4)) && some.getByText(ac.reasons.words['too_many']!));
     cleanup();
     assert.equal(show({ asking: false, counts: [] }).getByRole('link', { name: ac.reasons.turnOn }).getAttribute('href'), '/settings/removal');
+  });
+});
+
+describe('a file an editor added', () => {
+  const F = { id: 'f1', name: 'קטלוג.pdf', sizeBytes: 10, contentType: null, createdAt: '2026-12-01T00:00:00Z', status: 'active', recipientCount: 0, hasPublicLink: false, driveSource: null, waiting: { addedBy: 'מרים' } };
+  const list = { files: [F], total: 1, usage: { bytesUsed: 0, bytesQuota: 1, fileCount: 1, fileCountLimit: 9 }, driveEverConnected: false };
+  const detail = { file: { ...F, paths: { publicLink: null, requestAddress: null }, readiness: 'none' }, summary: { recipients: 0, denied: 0, pending: 0 }, driveEverConnected: false };
+  const routes = { '/api/files': ok(list), '/api/files/f1': ok(detail), '/api/files/f1/recipients': ok({ summary: detail.summary, rows: [] }), 'POST /api/files/f1/approve': ok({ file: detail.file }) };
+
+  it('the owner sees that it waits and approves it, after a question', async () => {
+    const { ui, log } = mount('/files', routes);
+    assert.ok((await ui.findAllByText(ac.fileWaiting.chip)).length > 0);   // the table and the phone list
+    fireEvent.click(ui.getAllByRole('button', { name: `${ac.fileWaiting.approve}: ${F.name}` })[0]!);
+    const dialog = await ui.findByRole('dialog', { name: ac.fileWaiting.approveTitle });
+    await noAxe(dialog, { 'heading-order': { enabled: false } });   // every dialog's title is an h3, and this screen has no h2
+    assert.equal(calls(log, 'POST', '/api/files/f1/approve').length, 0, 'nothing before the answer');
+    fireEvent.click(within(dialog).getByRole('button', { name: ac.fileWaiting.approve }));
+    await waitFor(() => assert.equal(calls(log, 'POST', '/api/files/f1/approve').length, 1));
+  });
+
+  it('the editor sees why it cannot be used yet, with no approval, no address and no way into a message', async () => {
+    const { ui } = mount('/files/f1', { ...routes, ...editor });
+    assert.ok(seen(await ui.findByText(ac.fileWaiting.editor)));
+    assert.ok(!seen(ui.queryByRole('button', { name: new RegExp(ac.fileWaiting.approve) })));
+    assert.ok(!seen(ui.queryByRole('link', { name: he.files.addToBroadcast }))); assert.ok(!seen(ui.queryByText(he.files.blockTitle)));
   });
 });

@@ -419,7 +419,8 @@ describe('Heartbeat (L7)', () => {
         checkedAt: now.toISOString(), state,
       }} />)));
     assert.equal(new Set(sentences).size, 3, 'each state must read differently in plain text');
-    assert.ok(sentences[2]!.includes('לא הצלחנו לבדוק'));
+    assert.ok(sentences[2]!.includes('עוד לא הגיע אליה שום מייל'));
+    for (const x of sentences) assert.ok(!x.includes('לא הצלחנו'), 'nobody tried and failed');
   });
 
   it('renders nothing at all rather than a wrong state while loading', () => {

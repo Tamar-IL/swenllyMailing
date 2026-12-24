@@ -42,9 +42,12 @@
 import { writeFile } from 'node:fs/promises';
 import type { Logger } from '../lib/logger.ts';
 import type { Clock } from '../lib/clock.ts';
-import { isProviderError, PermanentError } from '../lib/errors.ts';
+import { isProviderError, PermanentError, ProviderSuspendedError, RateLimitedError } from '../lib/errors.ts';
+import { PacedShare } from '../domain/delivery/lanes.ts';
 import type { JobKind, JobRecord, Queue } from './queue.ts';
 import { raiseOperatorAlertStandalone } from '../domain/alerts/alerts.ts';
+
+const MAIL_KINDS: ReadonlySet<JobKind> = new Set<JobKind>(['send_mail', 'send_dashboard_mail', 'send_owner_test', 'send_operator_alert']);
 
 export type JobHandler = (job: JobRecord) => Promise<void>;
 export type JobHandlers = Partial<Record<JobKind, JobHandler>>;
@@ -94,6 +97,9 @@ export function createWorker(options: {
   sweepAutomations?: (now: Date) => Promise<void>;
   billingCheckIntervalMs?: number;
   scheduleBilling?: (now: Date) => Promise<void>;
+  /** Finds work that says it is going on but has no job, and restarts it. `0`/absent = never. */
+  rescueCheckIntervalMs?: number;
+  rescueStalled?: (now: Date) => Promise<void>;
   /**
    * S-6 (critic): the delivery-lane canary rides the IDENTICAL window-keyed mechanism as the
    * purges above (migration 0100's "claimed forever" index is what makes "once per window" a
@@ -183,6 +189,7 @@ export function createWorker(options: {
   const canaryCheckEveryMs = canaryIntervalMs > 0 ? Math.max(1000, Math.floor(canaryIntervalMs / 4)) : Infinity;
   let lastCanaryCheckAt = Number.NEGATIVE_INFINITY;
   let lastTickAt: number | null = null;
+  let lastRescueCheckAt = Number.NEGATIVE_INFINITY;
 
   async function runOne(job: JobRecord): Promise<void> {
     const log = logger.child({ jobId: job.id, jobKind: job.kind, tenantId: job.tenantId, attempt: job.attempts });
@@ -204,7 +211,17 @@ export function createWorker(options: {
       else log.debug('job.done');
     } catch (err) {
       const retryAfterMs = isProviderError(err) && err.retryable ? err.retryAfterMs : null;
+      // A rate limit on mail is not a failure of the job: it waits, and spends no attempt.
+      const paced = err instanceof PacedShare;
+      if (paced || (MAIL_KINDS.has(job.kind) && (err instanceof RateLimitedError || err instanceof ProviderSuspendedError))) {
+        const outcome = await queue.defer(job, err, paced ? err.retryAfterMs : retryAfterMs);
+        log.warn({ outcome }, 'job.deferred');
+        if (outcome === 'dead') await alertDead(job);
+        return;
+      }
       if (!(await queue.fail(job, err, retryAfterMs))) log.warn('job.lease_lost');
+      // A permanent error has its own alert (below, or a class-specific one): one failure pages once.
+      else if (job.attempts >= job.maxAttempts && !(err instanceof PermanentError)) await alertDead(job);
       log.warn({ err: err instanceof Error ? err.message : String(err) }, 'job.failed');
       // S-3: a PermanentError means an adapter has given up on this lane for good — a config or
       // account-level problem no retry will fix (§3.2's own vocabulary: "never to TransientError,
@@ -225,6 +242,26 @@ export function createWorker(options: {
         });
       }
     }
+  }
+
+  /** A job nobody will retry is told to the operator, not left in a table. */
+  async function alertDead(job: JobRecord): Promise<void> {
+    if (alertWindowSeconds === undefined || job.kind === 'send_operator_alert' || job.kind === 'post_operator_webhook') return;
+    await raiseOperatorAlertStandalone(queue, {
+      class: 'jobs.dead', tenantId: job.tenantId, subject: `a ${job.kind} job gave up and will not be retried`,
+      detail: { jobKind: job.kind, jobId: job.id },
+    }, new Date(clock.epochMs()), alertWindowSeconds).catch((err) => {
+      logger.warn({ err: err instanceof Error ? err.message : String(err) }, 'worker.alert_failed');
+    });
+  }
+
+  /** The safety net (`domain/jobs/rescue.ts`): same throttle as the automation sweep, and a failure must not stop the queue. */
+  async function runRescue(): Promise<void> {
+    const every = options.rescueCheckIntervalMs ?? 0;
+    if (!options.rescueStalled || every <= 0) return;
+    if (clock.epochMs() - lastRescueCheckAt < every) return;
+    lastRescueCheckAt = clock.epochMs();
+    await options.rescueStalled(new Date(clock.epochMs()));
   }
 
   /** Reclaim what a dead process left behind, at most once per `sweepEveryMs`. */
@@ -310,6 +347,7 @@ export function createWorker(options: {
     await runDigestSchedule();
     await runBillingSchedule();
     await runAutomations();
+    await runRescue();
     await scheduleCanaries();
     const jobs = await queue.claim(batchSize, workerId);
     // Sequential on purpose: at MVP volume the queue is not the bottleneck, and serial execution

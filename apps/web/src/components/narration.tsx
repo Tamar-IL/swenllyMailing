@@ -17,7 +17,8 @@ import {
   LintBlockGlyph, LintWarnGlyph, StepCheck, StepRing,
 } from './icons.tsx';
 import { Button, Checkbox } from './primitives.tsx';
-import { main as he } from '../i18n/index.ts';
+import * as he from '../i18n/he.ts';
+import * as hs from '../i18n/heSending.ts';
 import {
   formatDateTime, formatDayHeader, formatNumber, formatRelative, formatSeconds, plural,
 } from '../lib/format.ts';
@@ -50,7 +51,9 @@ const detailNumber = (event: FeedEvent, key: string): string => {
  * already refuses to send types it has no mapping for.
  */
 export function feedSentence(event: FeedEvent): ReactNode[] | null {
-  const template = he.feed[event.type];
+  // A mail that has not left is never described as sent.
+  const state = event.detail?.['mailState'];
+  const template = (state === 'waiting' ? hs.waiting[event.type] : state === 'failed' ? hs.failed[event.type] : undefined) ?? he.feed[event.type];
   if (!template) return null;
   const who = <Machine key="who" value={event.actorEmail} fallback={he.feedUnknownSender} />;
   const parts = he.interpolate(template, {
@@ -169,7 +172,8 @@ export function SelfTestNarration({
     <div className="narration">
       <ol className="narration__lines">
         {state.lines.map((line, index) => {
-          const template = he.selfTest.steps[line.step];
+          const state = line.detail['mailState'];
+          const template = (state === 'waiting' ? hs.waiting[line.step] : state === 'failed' ? hs.failed[line.step] : undefined) ?? he.selfTest.steps[line.step];
           if (!template) return null;
           const intent = typeof line.detail['intent'] === 'string'
             ? (he.inbound.intents[line.detail['intent']] ?? line.detail['intent'])
@@ -261,8 +265,9 @@ export function findingToLintItem(finding: LintFinding): LintItem {
  * Blocking items always sort above warnings, and the panel opens scrolled to the first one.
  */
 export function LintBar({
-  items, acknowledged, onAcknowledge,
-}: { items: LintItem[]; acknowledged: boolean; onAcknowledge: (next: boolean) => void }) {
+  items, acknowledged, onAcknowledge, note = null,
+}: { items: LintItem[]; acknowledged: boolean; onAcknowledge: (next: boolean) => void;
+  /** Said instead of "passed" while nothing has been checked yet. */ note?: string | null }) {
   const [open, setOpen] = useState(false);
   const blocking = items.filter((i) => i.severity === 'block');
   const warnings = items.filter((i) => i.severity === 'warn');
@@ -272,7 +277,7 @@ export function LintBar({
     <div className="lint-bar">
       <div className="lint-bar__summary">
         {blocking.length + warnings.length === 0 ? (
-          <span className="lint-bar__clean"><IconCheck size={14} /> {he.composer.lintClean}</span>
+          note !== null ? <span>{note}</span> : <span className="lint-bar__clean"><IconCheck size={14} /> {he.composer.lintClean}</span>
         ) : (
           <>
             {blocking.length > 0 ? (
@@ -317,12 +322,12 @@ export function LintBar({
               </li>
             ))}
           </ul>
-          {warnings.length > 0 ? (
-            // ONE checkbox for all warnings — one per item is friction theatre (§4.12).
-            <div className="lint-panel__ack">
-              <Checkbox label={he.composer.lintAck} checked={acknowledged} onChange={onAcknowledge} />
-            </div>
-          ) : null}
+        </div>
+      ) : null}
+      {warnings.length > 0 && blocking.length === 0 ? (
+        // ONE checkbox for all warnings (§4.12), on screen whether or not they are open: the send waits for it.
+        <div className="lint-panel__ack">
+          <Checkbox label={he.composer.lintAck} checked={acknowledged} onChange={onAcknowledge} />
         </div>
       ) : null}
     </div>

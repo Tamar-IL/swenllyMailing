@@ -5,6 +5,7 @@ import { UserText } from '../../lib/bidi.tsx';
 import { main as he } from '../../i18n/index.ts';
 import { formatBytes } from '../../lib/format.ts';
 import { useQuery } from '../../lib/hooks.tsx';
+import { WaitingChip } from '../fileApproval.tsx';
 import type { FileSummary } from '../../lib/api.ts';
 
 function List({ onPick }: { onPick: (fileId: string) => void }) {
@@ -19,7 +20,8 @@ function List({ onPick }: { onPick: (fileId: string) => void }) {
         <li key={f.id} className="file-picker__item">
           <span className="file-picker__name"><UserText value={f.name} /></span>
           <span className="file-picker__size num">{formatBytes(f.sizeBytes)}</span>
-          <Button variant="secondary" size="sm" onClick={() => onPick(f.id)}>{he.composer.insertFilePick}</Button>
+          {/* It has no address to print in the message yet. An owner approves it on its own screen. */}
+          {f.waiting ? <Link to={`/files/${f.id}`}><WaitingChip /></Link> : <Button variant="secondary" size="sm" onClick={() => onPick(f.id)}>{he.composer.insertFilePick}</Button>}
         </li>
       ))}
     </ul>

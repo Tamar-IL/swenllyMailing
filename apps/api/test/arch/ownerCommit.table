@@ -46,6 +46,7 @@ POST /api/campaign-folders
 POST /api/campaigns/bulk
 POST /api/design/from-text
 POST /api/files
+POST /api/files/:id/approve
 POST /api/group-rules/preview
 POST /api/group-suggestions
 POST /api/groups

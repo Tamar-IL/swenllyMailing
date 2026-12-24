@@ -36,6 +36,9 @@ describe('F6: a broadcast paced across daily send windows', () => {
     for (let i = 1; i <= 5; i++) {
       await subscribeAndConfirm(t, shop, `reader${i}@shop.example`, `r${i}`);
     }
+    // Their confirmations and welcomes count against the limit too (`send-limits.test.ts`). This file is about the
+    // mailing's own walk across windows, so the meter starts from zero.
+    await t.db.withSystem((tx) => tx.query(`DELETE FROM outbound_handoffs`));
     // Two a day, so five recipients is a three-day operation. Set on the tenant, which is where
     // support sets a real one.
     await t.db.withSystem((tx) => tx.query(

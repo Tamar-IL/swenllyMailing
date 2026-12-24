@@ -11,8 +11,12 @@
  *
  * TWO WAYS TO WRITE. A new message is DESIGNED (blocks, `components/designer`); "plain text" is one click
  * away, and a text draft opens as text. The server derives a designed message's words, so a designed draft
- * is saved as `design` alone, never with `bodyText`. A block that is missing something the server requires is
- * held back from the save (and blocks the send) rather than failing the whole save.
+ * is saved as `design` alone, never with `bodyText`. A block that is still missing something is saved beside it as
+ * `unfinished`, with its place: it holds the send, and nothing typed is lost.
+ *
+ * NOTHING IS LOST SILENTLY. An edit the server does not have yet is also in this browser (`lib/unsaved.ts`), per person
+ * and draft. A failed save tries again by itself; an ended session is signed into over the page; every save names the
+ * version it was made on, so a draft that moved on elsewhere refuses it and the owner chooses.
  *
  * THE DRAFT LIFECYCLE. A draft is reopened with `?draft=<id>` (the drafts tab, `?step=` lands on a step); a new message has
  * no id in its address, so the composer owns its own `broadcastId` in local state: the first edit that
@@ -21,8 +25,7 @@
  * server lint, because `updateDraft` itself invalidates the previous result on every edit — the
  * bar showing a stale "pass" after a change would be worse than a brief "בודקים…" (compose.ts's
  * own comment: "the whole point of AC-B4 is that the thing that goes out is the thing that was
- * checked"). A page reload before the first save loses the in-progress draft entirely; that gap
- * is a known, stated cut — see the handoff note in this phase's report.
+ * checked").
  *
  * INSERT-FILE (§2.4 item 4) builds the STORED form of the two-button block — the filtered-
  * internet line is a `{{swenlly:file:<id>:lane:public-link}}` placeholder, never a resolved URL
@@ -65,18 +68,21 @@ import { people as hp } from '../i18n/index.ts';
 import type { FieldList } from '../lib/people.ts';
 import { NameDialog } from '../components/designer/RichTextField.tsx';
 import { useDesignHistory } from '../components/designer/useDesignHistory.ts';
-import { campaigns as hc } from '../i18n/index.ts';
-import { designer as heD } from '../i18n/index.ts';
+import * as hc from '../i18n/heCampaigns.ts';
+import * as heD from '../i18n/heDesigner.ts';
+import * as hw from '../i18n/heWriting.ts';
+import { LeaveGuard } from '../components/LeaveGuard.tsx';
+import { SignInAgain } from '../components/SignInAgain.tsx';
+import { dropUnsaved, keepUnsaved, listUnsaved, newPageId, unsavedKey, type UnsavedEntry } from '../lib/unsaved.ts';
 import {
-  addBlock, designText, emptyDesign, fieldKey, fieldsWithoutFallback, hasOwnWords, incompleteBlocks, insertAt, isNameToken, isContentBlock, newBlock, onlyConditional, saveable,
+  addBlock, designText, emptyDesign, fieldKey, fieldsWithoutFallback, hasOwnWords, incompleteBlocks, insertAt, isNameToken, isContentBlock, joinDesign, newBlock, onlyConditional, splitDesign,
 } from '../lib/design.ts';
 import { LintBar, findingToLintItem, type LintItem } from '../components/narration.tsx';
-import { account } from '../i18n/index.ts';
-const ownerOnly = account.ownerOnly;
-import { main as he } from '../i18n/index.ts';
-import { formatBytes, formatNumber } from '../lib/format.ts';
+import { ownerOnly } from '../i18n/heAccount.ts';
+import * as he from '../i18n/he.ts';
+import { formatBytes, formatDateTime, formatNumber } from '../lib/format.ts';
 import {
-  api,
+  api, ApiError,
   type AudienceChoice, type BroadcastReview, type DraftBroadcast, type EmailDesign, type FileDetail, type GalleryItem,
   type GroupView, type HomeData, type LintOutcome, type ScheduleOutcome, type SettingsView, type TemplateView,
 } from '../lib/api.ts';
@@ -293,6 +299,21 @@ export function ComposerScreen() {
   const [gone, setGone] = useState(false);
   const openedRef = useRef(false);
 
+  // ---- what the server does not have yet ----
+  /** Why the last save did not arrive. `offline` tries again by itself; the other two wait for the owner. */
+  const [trouble, setTrouble] = useState<'offline' | 'expired' | 'conflict' | null>(null);
+  const conflictRef = useRef(false);
+  conflictRef.current = trouble === 'conflict';
+  const [tries, setTries] = useState(0);
+  const [signingIn, setSigningIn] = useState(false);
+  /** The version on the server that the words on screen were written over. */
+  const versionRef = useRef<number | null>(null);
+  /** A save whose answer never came: it may have arrived, so it is sent again as it was before anything newer. */
+  const unansweredRef = useRef<{ id: string; key: string; body: object } | null>(null);
+  const pageId = useRef(newPageId()).current;
+  const [kept, setKept] = useState(true);
+  const [found, setFound] = useState<UnsavedEntry[]>([]);
+
   useEffect(() => { idRef.current = broadcastId; }, [broadcastId]);
   useEffect(() => { audienceRef.current = audience; }, [audience]);
 
@@ -315,7 +336,29 @@ export function ComposerScreen() {
     v: { subject: string; body: string; mode: Mode; subjectB: string | null }, d: EmailDesign | null,
     choice: AudienceChoice, paused: boolean,
   ) => JSON.stringify(paused ? [choice.kind, choice.groupId]
-    : [v.subject, v.mode === 'designed' ? saveable(d) : v.body, v.subjectB?.trim() || null, choice.kind, choice.groupId]);
+    : [v.subject, v.mode === 'designed' ? (d ? splitDesign(d) : null) : v.body, v.subjectB?.trim() || null, choice.kind, choice.groupId]);
+
+  const currentKey = () => keyOf(latest.current, history.designRef.current, isStepRef.current ? { kind: null, groupId: null } : audienceRef.current, reopenedPaused);
+  const worthKeeping = () => {
+    const v = latest.current, d = history.designRef.current;
+    return v.subject.trim() !== '' || (v.mode === 'text' ? v.body.trim() !== '' : d !== null && d.blocks.some((b) => isContentBlock(b) || hasOwnWords(b)));
+  };
+  /** The words on screen, into this browser, unless the server already has them. */
+  const stash = () => {
+    if (lockedRef.current || reopenedPaused || currentKey() === lastSavedRef.current || (idRef.current === null && !worthKeeping())) return;
+    const v = latest.current;
+    setKept(keepUnsaved(unsavedKey(me.user.id, idRef.current, pageId), {
+      v: 1, at: Date.now(), baseVersion: idRef.current === null ? null : versionRef.current,
+      subject: v.subject, body: v.body, mode: v.mode, subjectB: v.subjectB, design: history.designRef.current, audience: audienceRef.current,
+    }));
+  };
+  const stashRef = useRef(stash);
+  stashRef.current = stash;
+  const forget = () => { dropUnsaved(unsavedKey(me.user.id, idRef.current, pageId)); dropUnsaved(unsavedKey(me.user.id, null, pageId)); };
+
+  const patchDraft = (id: string, content: object) => api<DraftBroadcast>(`/api/broadcasts/${id}`, {
+    method: 'PATCH', body: { ...content, ...(versionRef.current === null ? {} : { baseVersion: versionRef.current }) },
+  });
 
   const persistNow = async (audienceOverride?: AudienceChoice): Promise<DraftBroadcast | 'unchanged' | null> => {
     // The audience travels only when it is complete: a half-made choice is not sent, so the
@@ -326,42 +369,52 @@ export function ComposerScreen() {
       ? { audienceKind: choice.kind, audienceGroupId: choice.kind === 'group' ? choice.groupId : null }
       : {};
     const now = latest.current;
-    const payload = now.mode === 'designed' ? saveable(history.designRef.current) : null;
+    // A new message with a subject and no part yet has its look to keep.
+    const parts = now.mode === 'designed' ? splitDesign(history.designRef.current ?? emptyDesign(look)) : null;
+    const payload = parts?.design ?? null;
     const key = keyOf(now, history.designRef.current, choice, reopenedPaused);
     // A locked draft refuses every PATCH (409 broadcast_locked), a no-op autosave included: never send one.
     if (lockedRef.current) { setSaveState('saved'); return 'unchanged'; }
     if (idRef.current && key === lastSavedRef.current) { setSaveState('saved'); return 'unchanged'; }
     // A paused broadcast accepts only its audience (the text was reviewed and stays as it was).
     if (reopenedPaused && idRef.current && Object.keys(audiencePart).length === 0) { setSaveState('saved'); return null; }
-    // Nothing complete yet: there is no designed message to create.
-    if (now.mode === 'designed' && payload === null && !idRef.current) return null;
+    // The stored draft moved on: nothing is written over it, and nothing here is thrown away, until the owner chooses.
+    if (conflictRef.current) { stash(); setSaveState('error'); return null; }
     const second = isStepRef.current ? null : now.subjectB?.trim() || null;
     const content = {
       subject: now.subject,
       ...(now.mode === 'text'
-        ? { bodyText: now.body, ...(serverDesignedRef.current ? { design: null } : {}) }
-        : payload === null ? {} : { design: payload }),
+        ? { bodyText: now.body, ...(serverDesignedRef.current ? { design: null, unfinished: null } : {}) }
+        : payload === null ? { design: null, bodyText: '', unfinished: parts!.unfinished } : { design: payload, unfinished: parts!.unfinished }),
       ...(second !== serverSubjectBRef.current ? { subjectB: second } : {}),
     };
     setSaveState('saving');
+    const sending = reopenedPaused ? audiencePart : { ...content, ...audiencePart };
+    const id = idRef.current;
     try {
-      const draft = idRef.current
-        ? await api<DraftBroadcast>(`/api/broadcasts/${idRef.current}`, {
-          method: 'PATCH', body: reopenedPaused ? audiencePart : { ...content, ...audiencePart },
-        })
+      const lost = unansweredRef.current;
+      if (lost && lost.id === id) {
+        if (lost.key !== key) versionRef.current = (await patchDraft(id, lost.body)).contentVersion ?? null;
+        unansweredRef.current = null;
+      }
+      const draft = id
+        ? await patchDraft(id, sending)
         : await api<DraftBroadcast>('/api/broadcasts', {
           method: 'POST', body: { ...content, ...audiencePart },
         });
       idRef.current = draft.id;
       lastSavedRef.current = key;
+      versionRef.current = draft.contentVersion ?? null;
+      if (currentKey() === key) forget(); else stash();
+      setTrouble(null); setTries(0);
       if (!reopenedPaused) {
         if (now.mode === 'text') serverDesignedRef.current = false;
-        else if (payload !== null) serverDesignedRef.current = true;
+        else serverDesignedRef.current = true;
         serverSubjectBRef.current = second;
       }
       setBroadcastId(draft.id);
       setServerText(draft.bodyText ?? '');
-      setHasPreview(serverDesignedRef.current);
+      setHasPreview(payload !== null);
       setPreviewVersion((v) => v + 1);
       setRefused(null);
       if (draft.aiAssisted !== undefined) setAiAssisted(draft.aiAssisted === true);
@@ -371,6 +424,15 @@ export function ComposerScreen() {
       // Locked in the meantime (the send modal, or another tab): not an error. Show the lock strip.
       if (codeOf(err) === 'broadcast_locked') { setLockedAt((prev) => prev ?? new Date().toISOString()); setSaveState('idle'); return null; }
       setSaveState('error');
+      stash();
+      if (err instanceof ApiError && (err.isOffline || err.status >= 500)) {
+        if (id) unansweredRef.current ??= { id, key, body: sending };
+        setTrouble('offline'); setTries((n) => n + 1); return null;
+      }
+      unansweredRef.current = null;
+      if (err instanceof ApiError && err.isUnauthorized) { setTrouble('expired'); setSigningIn(true); return null; }
+      if (codeOf(err) === 'draft_changed') { conflictRef.current = true; setTrouble('conflict'); return null; }
+      setTrouble(null);
       if (codeOf(err) === 'not_found' && idRef.current && !isStepRef.current) { setGone(true); return null; }
       setRefused(designRefusal(err, payload));
       if (codeOf(err) === 'owner_only') toast(he.sendModal.ownerOnly);
@@ -409,16 +471,32 @@ export function ComposerScreen() {
   };
 
   useEffect(() => {
-    const nothing = mode === 'text' ? subject.trim() === '' && body.trim() === ''
-      : broadcastId === null && saveable(design) === null;
+    const nothing = broadcastId === null && !worthKeeping();
     if (nothing) { setEditPending(false); return undefined; }
     if (!openedRef.current && searchParams.get('draft')) return undefined;
     setEditPending(true);
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => { void saveAndLint(); }, 900);
-    return () => { if (saveTimerRef.current) clearTimeout(saveTimerRef.current); };
+    const keep = setTimeout(() => stashRef.current(), 250);
+    return () => { clearTimeout(keep); if (saveTimerRef.current) clearTimeout(saveTimerRef.current); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [subject, body, subjectB, mode, design, audience.kind, audience.groupId]);
+
+  // No connection, or a server that did not answer: again as soon as the browser says it is back, and every little while.
+  const saveNow = useRef(() => undefined as unknown);
+  saveNow.current = () => { if (saveTimerRef.current) clearTimeout(saveTimerRef.current); return saveAndLint(); };
+  useEffect(() => {
+    if (trouble !== 'offline') return undefined;
+    const again = () => { void saveNow.current(); };
+    const timer = setTimeout(again, [5, 10, 20, 30][Math.min(tries, 4) - 1]! * 1000);
+    window.addEventListener('online', again);
+    return () => { clearTimeout(timer); window.removeEventListener('online', again); };
+  }, [trouble, tries]);
+  useEffect(() => {
+    const keep = () => stashRef.current();
+    window.addEventListener('pagehide', keep);
+    return () => window.removeEventListener('pagehide', keep);
+  }, []);
 
   // Leaving by any other link inside the app: the edit that was still waiting for its pause is sent on the way out.
   const pendingRef = useRef(false);
@@ -427,6 +505,7 @@ export function ComposerScreen() {
   persistRef.current = persist;
   useFlushBeforeReload(async () => { if (pendingRef.current || atRiskRef.current) await persistRef.current(); });
   useEffect(() => () => { if (pendingRef.current) void persistRef.current(); }, []);
+  useEffect(() => () => { if (pendingRef.current) { stashRef.current(); void persistRef.current(); } }, []);
 
   const runLintNow = () => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
@@ -437,51 +516,80 @@ export function ComposerScreen() {
   // Arriving with `?draft=<id>` (a template just used) or `?group=<id>` (written from a group page)
   // ---------------------------------------------------------------------------------------------
 
+  const openDraft = async (id: string) => {
+    try {
+      const review = await api<BroadcastReview>(`/api/broadcasts/${id}/review`);
+      const stepId = review.automationId ?? searchParams.get('automation');
+      // A step of an automation that is running is shown, read-only, rather than refused.
+      const running = Boolean(stepId) && review.status === 'sending';
+      if (review.status !== 'draft' && review.status !== 'paused' && !running) { setOpenFailed(true); return; }
+      setAutomationId(stepId ?? null);
+      setStepActive(running);
+      isStepRef.current = Boolean(stepId);
+      lockedRef.current = running || review.sendLockedAt !== null;
+      // The review carries everything the pause needs: reason, `resumable`, `alreadyReceived`, `remaining`.
+      setPause(review.status === 'paused' ? pauseView(review) : null);
+      setLockedAt(review.sendLockedAt);
+      setAiAssisted(review.aiAssisted === true);
+      setStoredName(review.internalName ?? '');
+      idRef.current = review.id;
+      setBroadcastId(review.id);
+      const openSubject = commercialLabel ? stripSubjectLabel(review.subject) : review.subject;
+      const openAudience = stepId ? { kind: null, groupId: null } : { kind: review.audience.kind, groupId: review.audience.groupId };
+      const openSecond = review.subjectB ? (commercialLabel ? stripSubjectLabel(review.subjectB) : review.subjectB) : null;
+      const openDesign = joinDesign(review.design ?? null, review.unfinished ?? null);
+      const openMode: Mode = openDesign ? 'designed' : 'text';
+      const loaded = { subject: openSubject, body: openDesign ? '' : review.bodyText, mode: openMode, subjectB: openSecond };
+      latest.current = loaded;
+      lastSavedRef.current = keyOf(loaded, openDesign, openAudience, review.status === 'paused');
+      serverDesignedRef.current = openDesign !== null;
+      versionRef.current = review.contentVersion ?? null;
+      unansweredRef.current = null;
+      audienceRef.current = openAudience;
+      serverSubjectBRef.current = openSecond?.trim() || null;
+      history.reset(openDesign);
+      setMode(openMode);
+      setSubjectB(openSecond);
+      setServerText(review.bodyText);
+      setHasPreview(Boolean(review.design));
+      setSubject(openSubject);
+      setBody(loaded.body);
+      setAudience(openAudience);
+      setServerGroupGone(review.audience.groupGone === true);
+      setSentCount(review.status === 'paused' ? review.alreadyReceived : null);
+      // Words of this draft that never reached the server, unless they are what it already has.
+      setFound(review.status !== 'draft' || review.sendLockedAt !== null ? [] : listUnsaved(me.user.id, id, Date.now()).filter(({ key, value }) => {
+        if (key === unsavedKey(me.user.id, id, pageId)) return false;
+        if (keyOf(value, value.design, stepId ? { kind: null, groupId: null } : value.audience, false) !== lastSavedRef.current) return true;
+        dropUnsaved(key); return false;
+      }));
+      void runServerLint(review.id);
+    } catch (err) {
+      if (err instanceof ApiError && err.isUnauthorized) { openedRef.current = false; setTrouble('expired'); setSigningIn(true); } else setOpenFailed(true);
+    }
+  };
   useEffect(() => {
-    if (!draftParam || openedRef.current || settings.loading) return;
+    if (!draftParam || openedRef.current || settings.loading || trouble !== null) return;
     openedRef.current = true;
-    void (async () => {
-      try {
-        const review = await api<BroadcastReview>(`/api/broadcasts/${draftParam}/review`);
-        const stepId = review.automationId ?? searchParams.get('automation');
-        // A step of an automation that is running is shown, read-only, rather than refused.
-        const running = Boolean(stepId) && review.status === 'sending';
-        if (review.status !== 'draft' && review.status !== 'paused' && !running) { setOpenFailed(true); return; }
-        setAutomationId(stepId ?? null);
-        setStepActive(running);
-        isStepRef.current = Boolean(stepId);
-        lockedRef.current = running || review.sendLockedAt !== null;
-        // The review carries everything the pause needs: reason, `resumable`, `alreadyReceived`, `remaining`.
-        setPause(review.status === 'paused' ? pauseView(review) : null);
-        setLockedAt(review.sendLockedAt);
-        setAiAssisted(review.aiAssisted === true);
-        setStoredName(review.internalName ?? '');
-        idRef.current = review.id;
-        setBroadcastId(review.id);
-        const openSubject = commercialLabel ? stripSubjectLabel(review.subject) : review.subject;
-        const openAudience = stepId ? { kind: null, groupId: null } : { kind: review.audience.kind, groupId: review.audience.groupId };
-        const openSecond = review.subjectB ? (commercialLabel ? stripSubjectLabel(review.subjectB) : review.subjectB) : null;
-        const openMode: Mode = review.design ? 'designed' : 'text';
-        const loaded = { subject: openSubject, body: review.design ? '' : review.bodyText, mode: openMode, subjectB: openSecond };
-        latest.current = loaded;
-        lastSavedRef.current = keyOf(loaded, review.design ?? null, openAudience, review.status === 'paused');
-        serverDesignedRef.current = Boolean(review.design);
-        serverSubjectBRef.current = openSecond?.trim() || null;
-        history.reset(review.design ?? null);
-        setMode(openMode);
-        setSubjectB(openSecond);
-        setServerText(review.bodyText);
-        setHasPreview(Boolean(review.design));
-        setSubject(openSubject);
-        setBody(loaded.body);
-        setAudience(openAudience);
-        setServerGroupGone(review.audience.groupGone === true);
-        setSentCount(review.status === 'paused' ? review.alreadyReceived : null);
-        void runServerLint(review.id);
-      } catch { setOpenFailed(true); }
-    })();
+    void openDraft(draftParam);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftParam, settings.loading]);
+  }, [draftParam, settings.loading, trouble]);
+
+  // A message that never reached the server is offered where a new one is started.
+  useEffect(() => { if (!draftParam) setFound(listUnsaved(me.user.id, null, Date.now())); /* once: what was left before this page */ // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const restoreFound = ({ key, value }: UnsavedEntry) => {
+    if (idRef.current !== null && value.baseVersion !== null) versionRef.current = value.baseVersion;
+    latest.current = { subject: value.subject, body: value.body, mode: value.mode, subjectB: value.subjectB };
+    audienceRef.current = value.audience;
+    history.set(value.design);
+    setSubject(value.subject); setBody(value.body); setMode(value.mode); setSubjectB(value.subjectB); setAudience(value.audience);
+    stash();
+    dropUnsaved(key);
+    setFound((all) => all.filter((x) => x.key !== key));
+    toast(hw.restore.done);
+  };
+  const dropFound = (key: string) => { dropUnsaved(key); setFound((all) => all.filter((x) => x.key !== key)); };
 
   const groupParam = searchParams.get('group');
   const groupAppliedRef = useRef(false);
@@ -523,9 +631,27 @@ export function ComposerScreen() {
   }, [broadcastId]);
 
   const keepAsNew = () => {
+    forget();
     idRef.current = null; lastSavedRef.current = null; serverDesignedRef.current = false; serverSubjectBRef.current = null;
-    setBroadcastId(null); setServerLint(null); setHasPreview(false); setGone(false);
-    void saveAndLint();
+    versionRef.current = null; unansweredRef.current = null; conflictRef.current = false;
+    setBroadcastId(null); setServerLint(null); setHasPreview(false); setGone(false); setTrouble(null); setStoredName(null);
+    return saveAndLint();
+  };
+  const keepCopy = async () => { await keepAsNew(); if (idRef.current) toast(hw.conflict.copied); };
+  const loadNewer = async () => {
+    const id = idRef.current;
+    if (!id) return;
+    forget();
+    conflictRef.current = false; setTrouble(null); setSaveState('idle'); setEditPending(false);
+    await openDraft(id);
+  };
+  /** A message of an automation has one place, so there is no copy to keep: the owner may put theirs over the newer one. */
+  const putMineOver = async () => {
+    try {
+      versionRef.current = (await api<BroadcastReview>(`/api/broadcasts/${idRef.current}/review`)).contentVersion;
+      conflictRef.current = false; setTrouble(null);
+      await saveAndLint();
+    } catch { toast(he.errors.generic); }
   };
 
   const changeAudience = (next: AudienceChoice) => setAudience(next);
@@ -596,14 +722,14 @@ export function ComposerScreen() {
     if (idRef.current) {
       await saveAndLint();
       if (serverDesignedRef.current) {
-        // Half-written blocks were held back from the save, so their words come from here.
+        // The server's text has only the finished blocks, so with a half-written one the words come from here.
         const half = current !== null && incompleteBlocks(current).some(hasOwnWords);
         try {
           await chainRef.current;
-          const draft = await api<DraftBroadcast>(`/api/broadcasts/${idRef.current}`, {
-            method: 'PATCH', body: { design: null, ...(target.replaceWith !== null || half ? { bodyText: words } : {}) },
-          });
+          if (lastSavedRef.current !== currentKey()) throw new Error('not saved');
+          const draft = await patchDraft(idRef.current, { design: null, unfinished: null, ...(target.replaceWith !== null || half ? { bodyText: words } : {}) });
           words = draft.bodyText;
+          versionRef.current = draft.contentVersion ?? null;
           serverDesignedRef.current = false;
           setHasPreview(false);
         } catch { toast(heD.mode.toTextFailed); return; }
@@ -687,13 +813,6 @@ export function ComposerScreen() {
     ].filter(Boolean).join('\n');
   }, [settings.data, identityLine, me.tenant.slug]);
 
-  const atRiskRef = useRef(false);
-  useEffect(() => {
-    const guard = (e: BeforeUnloadEvent) => { if (atRiskRef.current) e.preventDefault(); };
-    window.addEventListener('beforeunload', guard);
-    return () => window.removeEventListener('beforeunload', guard);
-  }, []);
-
   if (home.loading && !home.data) return <Loading label={he.shell.loading} />;
 
   const active = home.data?.counters.active ?? 0;
@@ -704,16 +823,12 @@ export function ComposerScreen() {
   const showPicker = !isStep && (hasGroups || serverGroupGone || groupGoneSeen);
   const audienceOk = !showPicker || (audienceComplete(audience) && !groupUnusable);
   const readOnly = reopenedPaused || locked || stepActive;
-  // Held back from the save, so it must hold the send and the test too.
+  // Not in what is sent, so it holds the send and the test.
   const incomplete = mode === 'designed' && design !== null && incompleteBlocks(design).length > 0;
   // "Back to the automation" is how a message there is finished, so it saves first. What cannot be saved is said, not dropped.
   const leaveStep = (e: MouseEvent) => {
-    // Everything was deleted: there is nothing to save, and the server still holds (and would send) the old words.
-    const emptied = mode === 'designed' ? saveable(design) === null : subject.trim() === '' && body.trim() === '';
-    if (!readOnly && emptied && !incomplete) { e.preventDefault(); toast(heD.step.emptied); return; }
-    if (readOnly || (!editPending && !incomplete && saveState !== 'error' && saveState !== 'saving')) return;
+    if (readOnly || (!editPending && saveState !== 'error' && saveState !== 'saving')) return;
     e.preventDefault();
-    if (incomplete) { toast(heD.issues.incompleteOne); return; }
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     void (async () => {
       setEditPending(false);
@@ -731,14 +846,14 @@ export function ComposerScreen() {
     ? incomplete ? heD.issues.incompleteOne : he.composer.emptyDisabledReason
     : incomplete ? heD.issues.incompleteOne
     : emptyMessage ? heD.issues.emptyMessage
-    : saveState === 'error' ? he.composer.draftSaveFailed
+    : trouble === 'conflict' ? hw.save.conflict : trouble === 'expired' ? hw.save.expired : saveState === 'error' ? he.composer.draftSaveFailed
     : !resumable ? (pause?.continuesSameList ? he.pausedBroadcast.ownerInactiveWaiting(pause.remaining) : he.pausedBroadcast.notResumable(pause?.received ?? 0))
     : saveState === 'saving' || editPending ? he.composer.draftSaving
       : !audienceOk ? he.audience.help
         : lintBusy ? he.composer.lintChecking
         : serverLint === null ? he.composer.lintNotRunYet
           : serverLint.blocking.length > 0 ? he.composer.sendDisabledReason
-            : serverLint.warnings.length > 0 && !acknowledged ? he.composer.lintAck
+            : serverLint.warnings.length > 0 && !acknowledged ? hw.check.tick
               : he.composer.lintNotRunYet;
 
   const onScheduled = (outcome: Extract<ScheduleOutcome, { ok: true }>) => {
@@ -764,11 +879,10 @@ export function ComposerScreen() {
   const hasContent = mode === 'designed' ? (design?.blocks.length ?? 0) > 0 || subject.trim() !== '' : subject.trim() !== '' || body.trim() !== '';
   const testReason = incomplete ? heD.issues.incompleteOne
     : broadcastId === null || editPending || saveState === 'saving' || emptyMessage ? he.composerFt2.saveBeforeTest : undefined;
-  // Words held only in this tab: closing it now would lose them.
-  const atRisk = editPending || saveState === 'saving' || saveState === 'error'
-    || (incomplete && design !== null && incompleteBlocks(design).some(hasOwnWords));
-
-  atRiskRef.current = atRisk;
+  // Words the server does not have. Inside the app a save on its way is let finish; a failed one is asked about.
+  const failed = !readOnly && (saveState === 'error' || trouble !== null);
+  const atRisk = !readOnly && (editPending || saveState === 'saving' || saveState === 'error');
+  const trySave = async () => { await saveNow.current(); await chainRef.current; return lastSavedRef.current === currentKey(); };
 
   const steps: StepsView = {
     content: ((missing: string | null) => ({ done: missing === null, missing }))(
@@ -842,15 +956,44 @@ export function ComposerScreen() {
   );
 
   const saveLine = (
-    <p className="footnote save-line" role="status">
-      {saveState === 'saving' ? he.composer.draftSaving
-        : saveState === 'saved' ? he.composer.draftSaved
+    <p className="footnote save-line" role={trouble === null ? "status" : undefined}>
+      {trouble === 'offline' ? (kept ? hw.save.offline : hw.save.offlineOnly)
+        : trouble === 'expired' ? hw.save.expired
+        : trouble === 'conflict' ? hw.save.conflict
+        : saveState === 'saving' ? he.composer.draftSaving
+        : saveState === 'saved' ? (incomplete && design !== null ? hw.save.savedUnfinished(incompleteBlocks(design).length) : hw.save.saved)
           : saveState === 'error' ? `${he.composer.draftSaveFailed}${refused ? ` ${refused.message}` : ''}` : null}
     </p>
   );
 
+  const troubleStrip = trouble === null ? null : trouble === 'conflict' ? (
+    <InfoStrip tone="warn">
+      <p role="alert"><strong>{hw.conflict.title}</strong> {hw.conflict.body}</p>
+      <p className="strip-actions">
+        {isStep ? <Button variant="secondary" size="sm" onClick={() => void putMineOver()}>{hw.conflict.replace}</Button>
+          : <Button variant="secondary" size="sm" onClick={() => void keepCopy()}>{hw.conflict.keepCopy}</Button>}
+        <Button variant="secondary" size="sm" onClick={() => void loadNewer()}>{hw.conflict.loadNewer}</Button>
+      </p>
+      <p>{hw.conflict.loadNewerNote}</p>
+    </InfoStrip>
+  ) : trouble === 'expired' ? (
+    <InfoStrip tone="warn">
+      <p role="alert">{hw.save.expired}</p>
+      <p><Button variant="secondary" size="sm" onClick={() => setSigningIn(true)}>{hw.signIn.open}</Button></p>
+    </InfoStrip>
+  ) : (
+    <InfoStrip tone="warn">
+      <p role="status">{kept ? hw.save.offline : hw.save.offlineOnly}</p>
+      <p><Button variant="secondary" size="sm" loading={saveState === 'saving'} onClick={() => void saveNow.current()}>{hw.save.retry}</Button></p>
+    </InfoStrip>
+  );
+  const offer = readOnly || trouble !== null ? undefined : found[0];
+
   return (
     <>
+      <LeaveGuard active={failed} closing={atRisk} kept={kept} trySave={trySave} />
+      <SignInAgain open={signingIn} onClose={() => setSigningIn(false)}
+        onDone={() => { setSigningIn(false); setTrouble(null); if (openedRef.current || !draftParam) void saveNow.current(); }} />
       {isStep ? <p><Link to={`/automations/${automationId}`} onClick={leaveStep} className="btn btn--text btn--sm">{heD.step.back}</Link></p> : null}
       <ScreenHeader
         title={isStep ? heD.step.title : he.composer.title}
@@ -868,7 +1011,17 @@ export function ComposerScreen() {
       {gone ? (
         <InfoStrip tone="warn">
           <p role="alert"><strong>{hc.composerGone.title}</strong> {hc.composerGone.body}</p>
-          <p><Button variant="secondary" size="sm" onClick={keepAsNew}>{hc.composerGone.keep}</Button></p>
+          <p><Button variant="secondary" size="sm" onClick={() => void keepAsNew()}>{hc.composerGone.keep}</Button></p>
+        </InfoStrip>
+      ) : null}
+      {troubleStrip}
+      {offer ? (
+        <InfoStrip tone="info">
+          <p role="status">{(broadcastId === null ? hw.restore.foundNew : hw.restore.found)(formatDateTime(offer.value.at))}{offer.value.subject.trim() === '' ? null : <> <UserText value={hw.restore.subject(offer.value.subject)} /></>}</p>
+          <p className="strip-actions">
+            <Button variant="secondary" size="sm" onClick={() => restoreFound(offer)}>{hw.restore.use}</Button>
+            <Button variant="text" size="sm" onClick={() => dropFound(offer.key)}>{hw.restore.drop}</Button>
+          </p>
         </InfoStrip>
       ) : null}
       {pause ? (
@@ -890,7 +1043,7 @@ export function ComposerScreen() {
           <p hidden={!owner}><Button variant="secondary" size="sm" loading={unlocking} onClick={() => void unlock()}>{he.composerFt2.unlock}</Button></p>
         </InfoStrip>
       ) : null}
-      {openFailed ? <InfoStrip tone="warn"><p role="alert">{he.composerFt2.openDraftFailed}</p></InfoStrip> : null}
+      {openFailed && trouble !== 'expired' ? <InfoStrip tone="warn"><p role="alert">{he.composerFt2.openDraftFailed}</p></InfoStrip> : null}
       {isStep ? <InfoStrip tone={stepActive ? 'warn' : 'info'}><p>{stepActive ? heD.step.active : heD.step.note}</p></InfoStrip> : null}
 
       <div className="step-target" id={stepAnchor('content')} tabIndex={-1} role="group" aria-label={hc.steps.part(hc.steps.content)}>
@@ -983,6 +1136,7 @@ export function ComposerScreen() {
               mode={tab === 'plain' ? 'plain' : 'rendered'}
               subject={fullSubject}
               body={`${body}\n\n${footer}`}
+              fieldKeys={fieldKeys}
             />
           )}
         </div>
@@ -1002,7 +1156,7 @@ export function ComposerScreen() {
             </Button>
           )}
         </div>
-        <LintBar items={lintItems} acknowledged={acknowledged} onAcknowledge={setAcknowledged} />
+        <LintBar note={broadcastId === null && !hasContent ? hw.check.waiting : serverLint === null || lintBusy || editPending ? hw.check.running : null} items={hasContent || broadcastId !== null ? lintItems : []} acknowledged={acknowledged} onAcknowledge={setAcknowledged} />
         {isStep ? <Link to={`/automations/${automationId}`} onClick={leaveStep} className="btn btn--primary btn--md composer__done">{heD.step.back}</Link> : canSend && owner ? (
           <Button variant="primary" onClick={() => setSendOpen(true)}>{he.composer.send}</Button>
         ) : (

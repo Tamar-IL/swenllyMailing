@@ -29,12 +29,13 @@ async function send(
 const wants = (tenant: Owner, key: 'notifyDone' | 'notifyNewSubscribers' | 'notifyImport' | 'notifyTrouble'): boolean =>
   (parseTenantSettings(tenant.settings) as TenantSettingsFields)[key];
 
-/** A send is over. Nobody reached is a must-know; anything else is a notice. */
+/** A send is over. Nobody reached, or messages the mail service refused, is a must-know; anything else is a notice. */
 export async function noticeBroadcastOver(
   tx: Tx, queue: Queue, tenant: Owner, b: { id: string; subject: string }, n: { sent: number; failed: number; skipped: number }, at: Date,
 ): Promise<void> {
   if (n.sent === 0) return send(tx, queue, tenant, 'broadcast_failed_notice', at, b.id, { broadcastSubject: b.subject, sentCount: 0, count: n.failed, reason: n.failed > 0 ? 'refused' : 'nobody' });
-  if (wants(tenant, 'notifyDone')) await send(tx, queue, tenant, 'broadcast_done_notice', at, b.id, { broadcastSubject: b.subject, sentCount: n.sent, count: n.failed + n.skipped });
+  if (n.failed > 0) return send(tx, queue, tenant, 'broadcast_failed_notice', at, b.id, { broadcastSubject: b.subject, sentCount: n.sent, count: n.failed, reason: 'partly' });
+  if (wants(tenant, 'notifyDone')) await send(tx, queue, tenant, 'broadcast_done_notice', at, b.id, { broadcastSubject: b.subject, sentCount: n.sent, count: n.skipped });
 }
 
 /** The mail provider kept refusing until the retries ran out, in the middle of a send. */

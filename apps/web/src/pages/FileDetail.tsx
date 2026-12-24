@@ -26,6 +26,7 @@ import {
 import { DataTable, FilterChips, type Column } from '../components/data.tsx';
 import { InfoStrip, ScreenHeader, Section } from '../components/status.tsx';
 import { buildPasteBlock, PasteBlock, ReleaseVerdict, VerificationVerdict } from '../components/evidence.tsx';
+import { FileWaits, WaitingChip } from '../components/fileApproval.tsx';
 import { DriveSourceBadge, shouldShowDriveSourceBadge } from '../components/drive.tsx';
 import { main as he } from '../i18n/index.ts';
 import { formatBytes, formatDateTime, formatNumber } from '../lib/format.ts';
@@ -73,7 +74,7 @@ export function FileDetailScreen() {
     <>
       <ScreenHeader
         title={file.name}
-        chip={shouldShowDriveSourceBadge(detail.data.driveEverConnected) && file.driveSource
+        chip={file.waiting ? <WaitingChip /> : shouldShowDriveSourceBadge(detail.data.driveEverConnected) && file.driveSource
           ? <DriveSourceBadge source={file.driveSource} /> : undefined}
       />
       <p className="detail-line num">
@@ -81,10 +82,11 @@ export function FileDetailScreen() {
       </p>
 
       {/* Partial success stated as partial — never as failure and never as success (§2.6). */}
-      <InfoStrip tone={file.readiness === 'ready' ? 'info' : 'warn'}>{readinessCopy}</InfoStrip>
+      {file.waiting ? <FileWaits file={file} onChanged={detail.refetch} />
+        : <InfoStrip tone={file.readiness === 'ready' ? 'info' : 'warn'}>{readinessCopy}</InfoStrip>}
 
-      {/* Region 1 — the block. */}
-      <Section
+      {/* Region 1 — the block. Not there while the file waits: it would be a block with no way to get the file. */}
+      {file.waiting ? null : <Section
         title={he.files.blockTitle}
         action={(
           <>
@@ -119,7 +121,7 @@ export function FileDetailScreen() {
             </span>
           ) : null}
         </div>
-      </Section>
+      </Section>}
 
       {/* Region 2 — written for the owner so they can explain it on the phone (§3.3). */}
       <Section title={he.files.howItArrives}>

@@ -6,7 +6,9 @@
  * its first lines. The picture opens the preview; it adds nothing a screen reader needs, so it is one labelled button.
  */
 import { useEffect, useRef, useState } from 'react';
-import { campaigns as hc } from '../../i18n/index.ts';
+import * as hc from '../../i18n/heCampaigns.ts';
+import * as hw from '../../i18n/heWriting.ts';
+import { sampleText } from '../../lib/design.ts';
 import type { CampaignRow } from '../../lib/campaigns.ts';
 
 export function Thumbnail({ row, name, onOpen }: { row: CampaignRow; name: string; onOpen: () => void }) {
@@ -31,7 +33,7 @@ export function Thumbnail({ row, name, onOpen }: { row: CampaignRow; name: strin
               src={`/api/broadcasts/${row.id}/preview?v=${row.contentVersion}`} />
           ) : null}
         </span>
-      ) : <span className="thumb__text" dir="auto" aria-hidden>{row.snippet}</span>}
+      ) : <span className="thumb__text" dir="auto" aria-hidden>{sampleText(row.snippet ?? '', hw.preview.sampleName)}</span>}
     </button>
   );
 }

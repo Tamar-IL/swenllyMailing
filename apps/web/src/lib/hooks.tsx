@@ -16,6 +16,7 @@ import { api, ApiError, listenBusinessChanged, setBusiness, setCsrfToken, type M
 import { setBusinessZone } from './zone.ts';
 import { followAccountLang } from './language.ts';
 import { clearAssistantBrowserState } from './assistantLog.ts';
+import { dropAllUnsaved, maySignOut } from './unsaved.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Session
@@ -61,6 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
+    if (!(await maySignOut())) return;
     setBusiness(null);   // signing out is for the person, whichever business this page still shows
     const logout = () => api('/api/auth/logout', { method: 'POST' });
     try {
@@ -73,6 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch { /* sign out regardless */ }
     setCsrfToken(null);
     clearAssistantBrowserState();
+    dropAllUnsaved();
     setState({ status: 'anonymous' });
   }, []);
 

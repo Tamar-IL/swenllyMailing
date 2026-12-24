@@ -167,7 +167,7 @@ export type Heartbeat = {
 };
 
 export type ActionStripCard = {
-  kind: 'sending_stopped' | 'broadcast_paused' | 'quarantine' | 'approvals' | 'bounces' | 'broadcast_failed' | 'rate_limited';
+  kind: 'sending_stopped' | 'broadcast_paused' | 'quarantine' | 'approvals' | 'bounces' | 'broadcast_failed' | 'rate_limited' | 'files_waiting';
   severity: 'warn' | 'danger';
   count: number;
   latestAt?: string;
@@ -374,6 +374,9 @@ export type LintOutcome = {
 
 /** The draft row, as `POST /api/broadcasts`, `PATCH /api/broadcasts/:id` and the `broadcast` half
  * of a schedule outcome all return it — `domain/broadcast/compose.ts`'s `BroadcastRow`. */
+/** Parts of a designed draft that were begun and not finished, by their place in the whole message. Never sent. */
+export type Unfinished = { frame?: Omit<EmailDesign, 'blocks'>; blocks: { at: number; block: DesignBlock }[] };
+
 export type DraftBroadcast = {
   id: string;
   subject: string;
@@ -395,6 +398,8 @@ export type DraftBroadcast = {
   contentDigest?: string;
   /** Blocks. When present, `bodyText` is derived by the server and is never edited directly. */
   design?: EmailDesign | null;
+  unfinished?: Unfinished | null;
+  contentVersion?: number;
   subjectB?: string | null;
   automationId?: string | null;
   /** FT-2: made by the assistant. Absent = false. */
@@ -429,6 +434,8 @@ export type FileSummary = {
   createdAt: string; status: 'active' | 'deleted'; recipientCount: number; hasPublicLink: boolean;
   /** Off the owner's list; links and request addresses still work. */
   hidden?: boolean;
+  /** An editor added it and no owner approved it yet: it has no link and no request address. */
+  waiting?: { addedBy: string | null } | null;
   /**
    * Drive connection tier, UX §4.1 — additive. Which store the file's live copy actually lives in:
    * `'customer_drive'` / `'central'` for a private-share file, `null` for one that has only ever
@@ -466,7 +473,7 @@ export type FileDetail = FileSummary & {
 export type UploadResult = {
   file: FileDetail;
   summary: { recipients: number; denied: number; pending: number };
-  steps: { stored: 'ok'; publicLink: 'ok' | 'skipped_disabled' | 'failed'; requestAddress: 'ok' };
+  steps: { stored: 'ok'; publicLink: 'ok' | 'skipped_disabled' | 'failed' | 'waiting'; requestAddress: 'ok' | 'waiting' };
   publicLinkError: string | null;
 };
 
@@ -769,6 +776,8 @@ export type ImportBatch = {
   /** Owner-facing class counts. `not_invitable` is the merged R1 class. */
   counts: Record<string, number>;
   suggestedMapping: ImportMapping | null;
+  /** Columns whose heading is the name of an own field. Only while there is no mapping yet, and only from GET /:id. */
+  suggestedFields?: { fieldId: string; column: number }[];
   reviewDigest: string | null;
   consentBasis: ConsentBasis | null;
   readyAt: string | null;
@@ -938,6 +947,7 @@ export type BroadcastReview = {
   bodyText: string;
   bodyHtml: string | null;
   design?: EmailDesign | null;
+  unfinished?: Unfinished | null;
   subjectB?: string | null;
   /** The owner's private name. Never sent to anyone. */
   internalName?: string | null;
@@ -946,6 +956,8 @@ export type BroadcastReview = {
   restUntil?: string | null;
   sendLockedAt: string | null;
   fromTemplateId: string | null;
+  /** How long this send takes at today's limit. */
+  pace?: { days: number | null; today: number; perDay: number; ahead: number; people: number; dailyLimit: number; finishAt: string | null };
   audience: {
     kind: AudienceKind | null; groupId: string | null; groupName: string | null; groupArchived: boolean;
     /** The chosen group was deleted: the draft has NO audience and the owner must choose (S-3). */
@@ -1093,4 +1105,10 @@ export type BillingView = {
     activeSubscribers: { count: number; limit: number; ceiling: number };
     storage: { usedBytes: number; limitBytes: number };
   };
+};
+
+/** `GET /api/sending-capacity`: today's use of the daily sending limit. */
+export type SendingCapacity = {
+  dailyLimit: number; reserved: number; usedToday: number; roomToday: number; perDay: number;
+  waitingMail: number; committed: number; windowEndsAt: string;
 };

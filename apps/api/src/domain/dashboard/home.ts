@@ -46,7 +46,7 @@ export type Heartbeat = {
 };
 
 export type ActionStripCard = {
-  kind: 'sending_stopped' | 'broadcast_paused' | 'quarantine' | 'approvals' | 'bounces' | 'broadcast_failed' | 'rate_limited';
+  kind: 'sending_stopped' | 'broadcast_paused' | 'quarantine' | 'approvals' | 'bounces' | 'broadcast_failed' | 'rate_limited' | 'files_waiting';
   severity: 'warn' | 'danger';
   count: number;
   /** When the latest thing it is about happened: what the bell compares with "already seen" (`notices.ts`). */
@@ -176,6 +176,10 @@ export async function readActionStrip(tx: Tx, now: Date): Promise<ActionStripCar
     cards.push({ kind: 'approvals', severity: 'warn', count: num(approvals.rows[0]?.n), latestAt: at(approvals.rows[0]?.at, now) });
   }
 
+  const waiting = await tx.query<{ n: string; at: Date | null }>(
+    `SELECT count(*)::text AS n, max(waiting_since) AS at FROM files WHERE waiting_since IS NOT NULL AND status = 'active' AND archived_at IS NULL`);
+  if (num(waiting.rows[0]?.n) > 0) cards.push({ kind: 'files_waiting', severity: 'warn', count: num(waiting.rows[0]?.n), latestAt: at(waiting.rows[0]?.at, now) });
+
   // AC-B5's suppression, surfaced: without this card the owner watches their list shrink with no
   // explanation, which UX §2.5 names as a direct cause of distrust.
   const bounceCount = await countHardBounces(tx, weekAgo, now);
@@ -233,8 +237,8 @@ export async function readActionStrip(tx: Tx, now: Date): Promise<ActionStripCar
 
 const at = (d: Date | null | undefined, now: Date): string => (d ?? now).toISOString();
 
-/** An editor is not shown an alert they cannot open: these three lead to the owner's inbox screen (`http/editorAccess.ts`). */
-const OWNER_CARDS: ReadonlySet<ActionStripCard['kind']> = new Set(['quarantine', 'approvals', 'rate_limited']);
+/** An editor is not shown an alert they cannot act on: three lead to the owner's inbox screen, and files wait for an owner (`http/editorAccess.ts`). */
+const OWNER_CARDS: ReadonlySet<ActionStripCard['kind']> = new Set(['quarantine', 'approvals', 'rate_limited', 'files_waiting']);
 export const forRole = (cards: ActionStripCard[], role: 'owner' | 'member'): ActionStripCard[] =>
   (role === 'owner' ? cards : cards.filter((c) => !OWNER_CARDS.has(c.kind)));
 

@@ -1,0 +1,74 @@
+/**
+ * apps/web/src/i18n/heWriting.ts — keeping what is being written: saving, trying again, two windows, signing in again,
+ * leaving. A sentence that joins values is a FUNCTION here. [new copy] awaiting register review.
+ */
+export const save = {
+  saved: 'הטיוטה נשמרה',
+  savedUnfinished: (n: number): string => (n === 1 ? 'הטיוטה נשמרה, גם החלק שעוד לא הושלם.' : `הטיוטה נשמרה, גם ${n} החלקים שעוד לא הושלמו.`),
+  offline: 'אין חיבור לשרת. מה שכתבתם שמור בינתיים בדפדפן הזה, ונשמור את הטיוטה לבד כשהחיבור יחזור.',
+  offlineOnly: 'אין חיבור לשרת, והדפדפן הזה לא מאפשר לשמור עותק. אל תסגרו את העמוד. ננסה שוב לבד.',
+  retry: 'ניסיון נוסף עכשיו',
+  expired: 'הכניסה פגה, ולכן השינויים האחרונים עוד לא נשמרו.',
+  conflict: 'השמירה נעצרה: הטיוטה השתנתה במקום אחר.',
+  busy: 'ממתינים לשמירה',
+} as const;
+
+export const conflict = {
+  title: 'הטיוטה הזו השתנתה במקום אחר.',
+  body: 'אולי בלשונית אחרת, במכשיר אחר, או בעזרת העוזר. לא דרסנו כלום: הגרסה החדשה שמורה, ומה שכתבתם כאן עדיין על המסך.',
+  keepCopy: 'שמירת מה שכתבתי כטיוטה נפרדת',
+  loadNewer: 'פתיחת הגרסה החדשה',
+  loadNewerNote: 'פתיחת הגרסה החדשה מוחקת את מה שכתבתם כאן ולא נשמר.',
+  replace: 'שמירת מה שכתבתי במקום הגרסה החדשה',
+  copied: 'מה שכתבתם נשמר כטיוטה חדשה. הטיוטה הקודמת לא השתנתה.',
+} as const;
+
+export const restore = {
+  found: (when: string): string => `נשארו בדפדפן הזה שינויים שלא נשמרו, מ${when}.`,
+  foundNew: (when: string): string => `נשאר בדפדפן הזה דיוור שלא נשמר, מ${when}.`,
+  subject: (s: string): string => `נושא: ${s}`,
+  use: 'שחזור',
+  drop: 'מחיקה',
+  done: 'השינויים שוחזרו',
+} as const;
+
+export const signIn = {
+  title: 'הכניסה פגה',
+  body: 'מה שכתבתם עדיין כאן. הקלידו סיסמה כדי להמשיך מאותו מקום.',
+  as: (email: string): string => `כניסה בתור ${email}`,
+  submit: 'כניסה והמשך',
+  later: 'לא עכשיו',
+  open: 'כניסה מחדש',
+} as const;
+
+export const leave = {
+  title: 'לצאת בלי לשמור?',
+  kept: 'השינויים האחרונים עוד לא נשמרו בשרת. הם שמורים בדפדפן הזה, ונציע לשחזר אותם כשתחזרו.',
+  lost: 'השינויים האחרונים לא נשמרו. אם תצאו עכשיו הם יימחקו.',
+  signOut: 'השינויים האחרונים עוד לא נשמרו בשרת. ביציאה מהחשבון הם נמחקים מהדפדפן הזה.',
+  stay: 'להישאר כאן',
+  go: 'יציאה',
+} as const;
+
+export const check = {
+  waiting: 'בדיקת הסינון תרוץ כשתתחילו לכתוב.',
+  running: 'בודקים התאמה לסינון…',
+  tick: 'כדי לשלוח, סמנו שקראתם את האזהרות.',
+} as const;
+
+export const preview = {
+  sampleNote: (name: string): string => `במקום השם מוצג שם לדוגמה: ${name}.`,
+  sampleName: 'ישראל ישראלי',
+} as const;
+
+/** The mail that reached us, in the page header. */
+export const heartbeat = {
+  nothingYet: 'המערכת מוכנה. עוד לא הגיע אליה שום מייל.',
+  last: (when: string): string => `המייל האחרון הגיע ${when}`,
+} as const;
+
+export const sentArchived = {
+  title: 'אין כאן דיוורים שנשלחו',
+  body: (n: number): string => (n === 1 ? 'בארכיון יש דיוור אחד.' : `בארכיון יש ${n} דיוורים.`),
+  open: 'פתיחת הארכיון',
+} as const;

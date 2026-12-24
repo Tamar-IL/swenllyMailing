@@ -87,6 +87,7 @@ export function sendOperatorAlertHandler(deps: {
           subject: rendered.subject,
           textBody: rendered.textBody,
           tag: `alert:${payload.class}`,
+          meter: { tenantId: null, mailing: false },
         });
       } catch (err) { emailError = err; }
     }

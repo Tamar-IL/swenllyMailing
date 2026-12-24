@@ -21,9 +21,10 @@ import type { MenuItem } from '../components/campaigns/RowMenu.tsx';
 import {
   bulkRequest, campaignError, CancelDialog, DeleteDialog, FoldersDialog, MoveDialog, PreviewDialog, RefusedLines, RenameDialog, useReviewOf,
 } from '../components/campaigns/dialogs.tsx';
-import { campaigns as hc } from '../i18n/index.ts';
-import { growth as hg } from '../i18n/index.ts';
-import { main as he } from '../i18n/index.ts';
+import * as hc from '../i18n/heCampaigns.ts';
+import * as hw from '../i18n/heWriting.ts';
+import * as hg from '../i18n/heGrowth.ts';
+import * as he from '../i18n/he.ts';
 import type { GroupView } from '../lib/api.ts';
 import {
   defaultSort, firstTab, isNarrowed, readView, TABS, useCampaigns, viewQuery,
@@ -167,6 +168,9 @@ export function BroadcastsScreen() {
                 <Button variant="text" size="sm" onClick={() => change({ q: '', audience: '', folder: '', from: '', to: '' })}>{hc.toolbar.clear}</Button>
               </span>
             )} />
+        ) : tab === 'sent' && page.counts.archive > 0 ? (
+          <EmptyState title={hw.sentArchived.title} body={hw.sentArchived.body(page.counts.archive)}
+            action={<Button variant="secondary" size="sm" onClick={() => openTab('archive')}>{hw.sentArchived.open}</Button>} />
         ) : <EmptyState title={hc.empty[tab].title} body={hc.empty[tab].body} {...(tab === 'archive' ? {} : { action: write })} />
       ) : null}
 

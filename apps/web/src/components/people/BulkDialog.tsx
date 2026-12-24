@@ -1,7 +1,8 @@
 /**
  * apps/web/src/components/people/BulkDialog.tsx — one action on many people: choose (a group), see the server's own count,
  * confirm. The count is bound to what was shown: if the list moves in between, the server refuses and the new numbers are
- * shown instead. There is no action here that subscribes, confirms or brings anyone back.
+ * shown instead. A long removal goes in steps on the server; if it stops half way, the dialog says how many left and how
+ * many did not, and offers the rest. There is no action here that subscribes, confirms or brings anyone back.
  */
 import { useEffect, useRef, useState } from 'react';
 import { Button, Loading, Modal, TextField } from '../primitives.tsx';
@@ -14,6 +15,8 @@ import { peopleError } from '../../lib/people.ts';
 import * as t from '../../i18n/hePeople.ts';
 
 const NEW = 'new';
+/** The server removes this many at a time; above it the wait is long enough to mention. */
+const STEP = 1000;
 type Review = { group: { id: string; name: string } | null; effect: t.BulkEffect; reviewDigest: string; changed: boolean };
 
 export function BulkDialog({ action, selection, groups, onClose, onDone }: {
@@ -27,7 +30,9 @@ export function BulkDialog({ action, selection, groups, onClose, onDone }: {
   const inFlight = useRef(false);
   /** A group made on the way to the review is reused when the owner goes back and forth. */
   const made = useRef<{ id: string; name: string } | null>(null);
-  const close = useStable(onClose);
+  /** What a removal that stopped half way did so far. */
+  const [partial, setPartial] = useState<{ gone: number; left: number } | null>(null);
+  const close = useStable(() => { if (partial) onDone(t.bulk.partial(partial.gone, partial.left)); else onClose(); });
   const plain = usableGroups(groups).filter((g) => !g.rule);
 
   const guarded = async (fn: () => Promise<void>) => {
@@ -55,8 +60,11 @@ export function BulkDialog({ action, selection, groups, onClose, onDone }: {
   const commit = () => guarded(async () => {
     if (!review || !action) return;
     try {
-      const out = await api<{ effect: t.BulkEffect }>('/api/subscribers/bulk', { method: 'POST', body: { action, selection, reviewDigest: review.reviewDigest, ...(review.group ? { groupId: review.group.id } : {}) } });
-      onDone(t.bulk.done(action, out.effect.changed, review.group?.name ?? ''));
+      const out = await api<{ effect: t.BulkEffect; remaining: number }>('/api/subscribers/bulk', { method: 'POST', body: { action, selection, reviewDigest: review.reviewDigest, ...(review.group ? { groupId: review.group.id } : {}) } });
+      const gone = (partial?.gone ?? 0) + out.effect.changed;
+      if (out.remaining === 0) { onDone(t.bulk.done(action, gone, review.group?.name ?? '')); return; }
+      setPartial({ gone, left: out.remaining });
+      await preview(review.group);
     } catch (err) {
       if (codeOf(err) !== 'review_changed') throw err;
       await preview(review.group, true);
@@ -64,7 +72,7 @@ export function BulkDialog({ action, selection, groups, onClose, onDone }: {
   });
 
   useEffect(() => {
-    setGroupId(''); setNewName(''); setReview(null); setError(null); made.current = null;
+    setGroupId(''); setNewName(''); setReview(null); setError(null); setPartial(null); made.current = null;
     if (action === 'unsubscribe') void guarded(() => preview(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [action]);
@@ -84,7 +92,7 @@ export function BulkDialog({ action, selection, groups, onClose, onDone }: {
         </>
       ) : n === 0 ? <Button variant="secondary" onClick={close}>{t.bulk.close}</Button> : (
         <>
-          <Button variant="secondary" onClick={close}>{t.bulk.cancel}</Button>
+          <Button variant="secondary" onClick={close}>{partial ? t.bulk.close : t.bulk.cancel}</Button>
           {review.group ? <Button variant="quiet" onClick={() => { setReview(null); setError(null); }}>{t.bulk.back}</Button> : null}
           <Button variant={action === 'unsubscribe' ? 'destructive' : 'primary'} loading={busy} onClick={() => void commit()}>{t.bulk.confirm(action, n)}</Button>
         </>
@@ -101,11 +109,13 @@ export function BulkDialog({ action, selection, groups, onClose, onDone }: {
       {review === null && action === 'unsubscribe' && !error ? <Loading label={t.bulk.counting} /> : null}
       {review ? (
         <div className="bulk-review">
+          {partial ? <InfoStrip tone="warn"><p role="alert">{t.bulk.partial(partial.gone, partial.left)}</p>{n > 0 ? <p>{t.bulk.partialNext}</p> : null}</InfoStrip> : null}
           {review.changed ? <InfoStrip tone="warn"><p role="alert">{t.bulk.changed}</p></InfoStrip> : null}
           {n === 0 ? <p>{t.bulk.nothing[action]}</p> : (
             <>
               <p className="bulk-review__lead" role="status">{t.bulk.summary(action, review.effect, review.group?.name ?? '')}</p>
               <p className="footnote">{action === 'unsubscribe' ? t.bulk.unsubscribeNote : action === 'remove_from_group' ? t.bulk.stay : review.effect.active < n ? t.bulk.joinNote : t.bulk.stay}</p>
+              {action === 'unsubscribe' && n > STEP ? <p className="footnote">{t.bulk.takesTime}</p> : null}
               {action === 'add_to_group' ? <p className="footnote">{t.bulk.automationNote}</p> : null}
             </>
           )}

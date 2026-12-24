@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseFieldValue, shownValue } from '../../src/domain/people/values.ts';
 import { dayMonthsFrom } from '../../src/domain/people/days.ts';
-import { cleanValue, fieldKeysIn, fieldsWithoutFallback, isFieldName, personalise, unknownFields, type Person } from '../../src/domain/design/personalize.ts';
+import { cleanName, cleanValue, fieldKeysIn, fieldsWithoutFallback, isFieldName, personalise, unknownFields, type Person } from '../../src/domain/design/personalize.ts';
 import { lookupFrom } from '../../src/domain/people/fields.ts';
 import { lintBroadcast } from '../../src/domain/broadcast/filterLint.ts';
 import { readAs } from '../../src/domain/assistant/piiTokens.ts';
@@ -50,6 +50,25 @@ describe('fields in a message', () => {
     for (const ok of ['עיר', 'City', 'מס\' ילדים', 'שנה א']) assert.ok(isFieldName(ok), ok);
     for (const no of ['a.com', '123', '{x', 'a|b', 'a/b', '', 'x'.repeat(31)]) assert.ok(!isFieldName(no), no);
     assert.deepEqual(fieldKeysIn('{שם} {עיר|x} { City }'), ['עיר', 'city']);
+  });
+});
+
+describe('a value that is really an address is not a value', () => {
+  const both = (s: string): [string | null, string | null] => [cleanName(s), cleanValue(s)];
+  it('whatever dot, letters or hidden marks it is written with', () => {
+    for (const bad of ['דוגמה.ישראל', 'כנסו לדוגמה.ישראל עכשיו', 'דוגמה.ישראל.', 'דוגמה.ישראל/מבצע', 'בנק.קום', 'evil.קום', 'пример.рф', 'мир.рф', 'пример.онлайн', '例え.みんな', '中.中国', 'مثال.مصر', 'उदाहरण.भारत',
+      'evil。com', 'evil．com', 'evil｡com', 'evil․com', 'evil‧com', 'evilꓸcom', 'דוגמה。ישראל', 'ｅｖｉｌ．ｃｏｍ', 'ｗｗｗ．x', 'a＠b', 'https：／／x',
+      'evil.\u200Bcom', 'evil\u2060.com', 'evil.\u00ADcom', 'ev\u200Dil.\uFE0Fcom', 'evil.\u{E0061}com', 'דוגמה.\u200Fישראל', 'evil.*com', 'xn--4dbrk0ce.xn--4dbrk0ce', 'א.קום']) {
+      assert.deepEqual(both(bad), [null, null], JSON.stringify(bad));
+    }
+  });
+  it('and ordinary writing is left alone', () => {
+    for (const ok of ['ת.ז.', 'ב.ב.', 'י.כהן', 'י. כהן', 'א.ב. יהושע', 'י.ישראל', 'ח.פ. 5', 'בע.מ', 'עו״ד כהן', 'רח׳ הרב קוק 5', "רח' הרצל 5, חיפה", 'רח.הרצל', 'שד.רוטשילד 3', 'קומה 3.דירה 4', 'רגע...בסדר', 'שלום…ok',
+      '10.בינואר', 'ישראל', 'בית ישראל', 'И.И.Иванов', 'ул.Ленина', 'Gal·la', 'O’Brien', 'J. R. Smith', '北京。上海', 'משה\nכהן']) {
+      const want = ok.replace('\n', ' ');
+      assert.deepEqual(both(ok), [want, want], ok);
+    }
+    for (const ok of ['3.5', '3.12.1985', '12.30', '1.2', '1985-12-03', '3/12/1985', '5.חיפה']) assert.equal(cleanValue(ok), ok);
   });
 });
 

@@ -146,18 +146,26 @@ export async function listPeople(
 
 // ---- a selection: these people, or everyone the filter shows ------------------------------------------
 
-export type Selection = { ids: string[] } | { filter: PeopleFilter };
+/** `except`: people the owner unticked after choosing everyone. They are left out wherever the selection is read. */
+export type Selection = { ids: string[] } | { filter: PeopleFilter; except: string[] };
+const uuids = (list: unknown[]): string[] => {
+  if (!list.every((x): x is string => typeof x === 'string' && UUID.test(x))) throw new GroupError(400, 'invalid_ids');
+  return [...new Set(list.map((x) => x.toLowerCase()))];
+};
 export async function readSelection(tx: Tx, tenantId: string, raw: unknown): Promise<Selection> {
   const o = (raw ?? {}) as Record<string, unknown>;
   if (Array.isArray(o['ids'])) {
     const ids = o['ids'] as unknown[];
     if (ids.length === 0) throw new GroupError(400, 'nothing_selected');
     if (ids.length > MAX_IDS) throw new GroupError(400, 'too_many_ids', { max: MAX_IDS });
-    if (!ids.every((x): x is string => typeof x === 'string' && UUID.test(x))) throw new GroupError(400, 'invalid_ids');
-    return { ids: [...new Set(ids.map((x) => x.toLowerCase()))] };
+    return { ids: uuids(ids) };
   }
   if (o['filter'] === null || typeof o['filter'] !== 'object') throw new GroupError(400, 'nothing_selected');
-  return { filter: await readFilter(tx, tenantId, o['filter']) };
+  const except = o['except'] ?? [];
+  // Anything unreadable here is refused: guessing would put back someone the owner took out.
+  if (!Array.isArray(except)) throw new GroupError(400, 'invalid_ids');
+  if (except.length > MAX_IDS) throw new GroupError(400, 'too_many_exceptions', { max: MAX_IDS });
+  return { filter: await readFilter(tx, tenantId, o['filter']), except: uuids(except) };
 }
 
 /** The people a selection means at this moment, in a stable order. A named id that is not this tenant's is refused, not skipped. */
@@ -165,6 +173,7 @@ export async function resolveSelection(tx: Tx, tenantId: string, sel: Selection,
   const w: Sql = 'ids' in sel
     ? { where: 's.tenant_id = $1 AND NOT s.is_test AND s.id = ANY($2::uuid[])', params: [tenantId, sel.ids] }
     : filterSql(tenantId, sel.filter, at);
+  if ('except' in sel && sel.except.length > 0) { w.params.push(sel.except); w.where += ` AND NOT s.id = ANY($${w.params.length}::uuid[])`; }
   const r = await tx.query<{ id: string; status: SubscriberStatus }>(`SELECT s.id, s.status::text AS status FROM subscribers s WHERE ${w.where} ORDER BY s.id`, w.params);
   if ('ids' in sel && r.rows.length !== sel.ids.length) throw new GroupError(400, 'unknown_subscribers');
   if (r.rows.length === 0) throw new GroupError(400, 'nothing_selected');

@@ -220,7 +220,8 @@ export function createWorker(options: {
         return;
       }
       if (!(await queue.fail(job, err, retryAfterMs))) log.warn('job.lease_lost');
-      else if (job.attempts >= job.maxAttempts) await alertDead(job);
+      // A permanent error has its own alert (below, or a class-specific one): one failure pages once.
+      else if (job.attempts >= job.maxAttempts && !(err instanceof PermanentError)) await alertDead(job);
       log.warn({ err: err instanceof Error ? err.message : String(err) }, 'job.failed');
       // S-3: a PermanentError means an adapter has given up on this lane for good — a config or
       // account-level problem no retry will fix (§3.2's own vocabulary: "never to TransientError,

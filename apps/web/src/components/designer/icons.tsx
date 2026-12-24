@@ -23,6 +23,10 @@ const BLOCK_PATHS: Record<BlockType, ReactNode> = {
   spacer: <path d="M5 4h14M5 20h14M12 8v8M9.5 10.5 12 8l2.5 2.5M9.5 13.5 12 16l2.5-2.5" />,
   picture: <><rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="8.5" cy="10" r="1.6" /><path d="m4 17 5-4 3 2.5 4-4.5 4.5 5" /></>,
   pictureText: <><rect x="12" y="6" width="9" height="12" rx="1.5" /><path d="m12.5 16 3-3 2 1.5 3-3" /><path d="M3 8h6M3 12h6M3 16h4" /></>,
+  prices: <path d="M9 7h12M9 12h12M9 17h12M3 7h2M3 12h2M3 17h2" />,
+  details: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M16 9h1M7 9h5M16 14h1M7 14h5" /></>,
+  steps: <><circle cx="18" cy="6.5" r="2.5" /><circle cx="18" cy="17.5" r="2.5" /><path d="M18 9v6M4 6.5h8M4 17.5h8" /></>,
+  stats: <path d="M4 20V12h4v8M10 20V5h4v15M16 20V9h4v11M3 20h18" />,
   file: <><path d="M6 3h8l5 5v13H6V3Z" /><path d="M14 3v5h5M9 13h7M9 17h7" /></>,
 };
 export const BlockIcon = ({ type, size }: { type: BlockType; size?: number }) => <Svg {...(size ? { size } : {})}>{BLOCK_PATHS[type]}</Svg>;

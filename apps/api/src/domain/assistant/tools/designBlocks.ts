@@ -20,25 +20,35 @@ import { detectPii } from '../piiDetect.ts';
 import { readAs } from '../piiTokens.ts';
 import { PALETTE_IDS } from '../../design/theme.ts';
 
-type Field = 's' | readonly string[] | 'items' | 'columns' | 'picture';
+/** `{ rows }`: a list of small objects whose fields are all strings. */
+type Field = 's' | readonly string[] | 'items' | { readonly rows: readonly string[]; readonly max: number } | 'picture';
 const PICTURE = { picture_id: 'picture', picture_alt: 's' } as const;
-const SHAPES: Readonly<Record<Exclude<Block['type'], 'file'>, Readonly<Record<string, Field>>>> = {
-  hero: { ...PICTURE, kicker: 's', title: 's', subtitle: 's', look: ['accent', 'dark'] },
-  heading: { text: 's', level: ['1', '2'], align: ['start', 'center'] },
+/** Fields a stored design may leave out: the value the model sees in their place, and writes to mean "the ordinary look". */
+const ORDINARY: Readonly<Record<string, string>> = { band: 'none', shape: 'rounded', look: 'plain' };
+const ownOrdinary = (type: string, k: string): string | undefined => (type === 'hero' && k === 'look' ? 'accent' : ORDINARY[k]);
+const OWN_SHAPES: Readonly<Record<Exclude<Block['type'], 'file'>, Readonly<Record<string, Field>>>> = {
+  hero: { ...PICTURE, kicker: 's', title: 's', subtitle: 's', look: ['accent', 'dark', 'light', 'frame', 'side'] },
+  heading: { text: 's', level: ['1', '2'], align: ['start', 'center'], look: ['plain', 'rule'] },
   text: { text: 's', align: ['start', 'center'], size: ['small', 'normal', 'large'] },
   list: { style: ['bullet', 'check', 'number'], items: 'items' },
-  button: { label: 's', action: ['link', 'reply'], url: 's', replySubject: 's', style: ['solid', 'outline'] },
+  button: { label: 's', action: ['link', 'reply'], url: 's', replySubject: 's', style: ['solid', 'outline'], shape: ['rounded', 'pill', 'wide'] },
   callout: { title: 's', text: 's', tone: ['accent', 'success', 'warning', 'neutral'] },
   product: { ...PICTURE, title: 's', description: 's', price: 's', oldPrice: 's', note: 's' },
   picture: { ...PICTURE, size: ['full', 'medium', 'small'], caption: 's', url: 's' },
   pictureText: { ...PICTURE, side: ['start', 'end'], title: 's', text: 's', url: 's' },
   coupon: { title: 's', code: 's', note: 's' },
   event: { title: 's', date: 's', time: 's', place: 's', note: 's' },
-  columns: { columns: 'columns' },
+  columns: { columns: { rows: ['title', 'text'], max: 3 } },
   quote: { text: 's', author: 's' },
-  divider: {},
+  divider: { look: ['plain', 'short', 'dots'] },
   spacer: { size: ['small', 'medium', 'large'] },
+  prices: { title: 's', rows: { rows: ['name', 'note', 'price'], max: 30 } },
+  details: { title: 's', rows: { rows: ['label', 'value'], max: 30 } },
+  steps: { title: 's', rows: { rows: ['title', 'text'], max: 12 } },
+  stats: { rows: { rows: ['value', 'label'], max: 4 } },
 };
+/** Every block can sit in a tinted section; without this a draft would lose its sections when the assistant rewrites it. */
+const SHAPES = Object.fromEntries(Object.entries(OWN_SHAPES).map(([t, f]) => [t, { ...f, band: ['none', 'tint'] }])) as unknown as typeof OWN_SHAPES;
 const TYPES = Object.keys(SHAPES) as (keyof typeof SHAPES)[];
 
 // ---- for the model -------------------------------------------------------------------------------
@@ -46,7 +56,7 @@ type Json = { readonly [k: string]: unknown };
 const strict = (properties: Record<string, Json>): Json => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
 const str: Json = { type: 'string' };
 const jsonField = (f: Field): Json => (f === 'picture' ? { type: 'string', description: 'A picture_id from list_pictures or from this draft, or empty for no picture.' } : f === 's' ? str : f === 'items' ? { type: 'array', items: str }
-  : f === 'columns' ? { type: 'array', items: strict({ title: str, text: str }) } : { type: 'string', enum: [...f] });
+  : 'rows' in f ? { type: 'array', items: strict(Object.fromEntries(f.rows.map((k) => [k, str]))) } : { type: 'string', enum: [...f] });
 export const BLOCKS_JSON_SCHEMA: Json = {
   type: 'array', description: 'The message, top to bottom. An empty string means "leave this part out".',
   items: { anyOf: [
@@ -59,9 +69,9 @@ export const PALETTE_JSON_SCHEMA: Json = { type: 'string', enum: [...PALETTE_IDS
 // ---- the control ---------------------------------------------------------------------------------
 const s = z.string().max(5_000).refine((v) => !v.includes('\u0000'));
 const zodField = (f: Field): z.ZodTypeAny => (f === 'picture' ? z.union([z.string().uuid(), z.literal('')]).default('') : f === 's' ? s : f === 'items' ? z.array(s).max(30)
-  : f === 'columns' ? z.array(z.object({ title: s, text: s }).strict()).max(3) : z.enum(f as [string, ...string[]]));
+  : 'rows' in f ? z.array(z.object(Object.fromEntries(f.rows.map((k) => [k, s]))).strict()).max(f.max) : z.enum(f as [string, ...string[]]));
 const blockSchema = z.union([
-  ...TYPES.map((t) => z.object({ type: z.literal(t), ...Object.fromEntries(Object.entries(SHAPES[t]).map(([k, f]) => [k, k === 'picture_alt' ? s.default('') : k === 'look' ? zodField(f).default('accent') : zodField(f)])) }).strict()),
+  ...TYPES.map((t) => z.object({ type: z.literal(t), ...Object.fromEntries(Object.entries(SHAPES[t]).map(([k, f]) => [k, k === 'picture_alt' ? s.default('') : k in ORDINARY ? zodField(f).default(ownOrdinary(t, k)!) : zodField(f)])) }).strict()),
   z.object({ type: z.literal('file'), file_id: z.string().uuid() }).strict(),
 ] as unknown as [z.ZodTypeAny, z.ZodTypeAny]);
 export const modelDesignSchema = z.object({ palette: z.enum(PALETTE_IDS as unknown as [string, ...string[]]), preheader: s, blocks: z.array(blockSchema).min(1).max(60) }).strict();
@@ -80,7 +90,7 @@ function modelValue(b: Block, k: string): unknown {
   if (k === 'picture_id') return pictureOf(b)?.pictureId ?? '';
   if (k === 'picture_alt') return pictureOf(b)?.alt ?? '';
   const v = (b as unknown as Record<string, unknown>)[k];
-  return k === 'level' ? String(v) : k === 'look' ? v ?? 'accent' : structuredClone(v);
+  return k === 'level' ? String(v) : k in ORDINARY ? v ?? ownOrdinary(b.type, k) : structuredClone(v);
 }
 
 /** The pictures a written design names, in order, each once. */
@@ -117,7 +127,7 @@ function walk(d: ModelDesign, visit: (key: string, value: string) => string): vo
     for (const [k, f] of Object.entries(SHAPES[b.type as keyof typeof SHAPES])) {
       if (f === 's') b[k] = visit(`${i}.${k}`, b[k] as string);
       else if (f === 'items') b[k] = (b[k] as string[]).map((v, n) => visit(`${i}.${k}.${n}`, v));
-      else if (f === 'columns') b[k] = (b[k] as { title: string; text: string }[]).map((c, n) => ({ title: visit(`${i}.${k}.${n}.title`, c.title), text: visit(`${i}.${k}.${n}.text`, c.text) }));
+      else if (typeof f === 'object' && 'rows' in f) b[k] = (b[k] as Record<string, string>[]).map((r, n) => Object.fromEntries(f.rows.map((c) => [c, visit(`${i}.${k}.${n}.${c}`, r[c]!)])));
     }
   });
 }

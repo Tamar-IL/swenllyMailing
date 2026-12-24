@@ -1,5 +1,5 @@
 /** apps/web/src/i18n/heDesigner.ts — every word of the email designer. Plain, respectful Hebrew. */
-import type { BlockType, PaletteId } from '../lib/api.ts';
+import type { BlockType, GalleryCategory, PaletteId } from '../lib/api.ts';
 import { BLOCK_WORDS } from './hePictures.ts';
 
 export const mode = {
@@ -32,6 +32,10 @@ export const BLOCKS: Record<BlockType, { name: string; purpose: string }> = {
   event: { name: 'אירוע', purpose: 'תאריך, שעה ומקום' },
   columns: { name: 'טורים', purpose: 'שניים או שלושה דברים זה לצד זה' },
   quote: { name: 'ציטוט', purpose: 'מילים טובות ששמעתם' },
+  prices: { name: 'מחירון', purpose: 'רשימת פריטים ומחירים, או תפריט' },
+  details: { name: 'פרטים', purpose: 'שעות, כתובת, טלפון ועוד, שורה לכל פרט' },
+  steps: { name: 'שלבים', purpose: 'מה עושים קודם ומה אחר כך' },
+  stats: { name: 'מספרים גדולים', purpose: 'עד ארבעה מספרים בולטים' },
   divider: { name: 'קו מפריד', purpose: 'קו דק בין חלקים' },
   spacer: { name: 'רווח', purpose: 'אוויר בין חלקים' },
   file: { name: 'קובץ', purpose: 'קובץ שיגיע גם למי שיש לו מייל בלבד' },
@@ -40,9 +44,17 @@ export const MENU_GROUPS: { title: string; types: BlockType[] }[] = [
   { title: 'כתיבה', types: ['text', 'heading', 'list', 'quote'] },
   { title: 'בולט ופעולה', types: ['hero', 'button', 'callout'] },
   { title: 'תמונות', types: ['picture', 'pictureText'] },
-  { title: 'עסקים ואירועים', types: ['product', 'coupon', 'event', 'file'] },
+  { title: 'עסקים ואירועים', types: ['product', 'prices', 'coupon', 'event', 'details', 'steps', 'stats', 'file'] },
   { title: 'סידור', types: ['columns', 'divider', 'spacer'] },
 ];
+
+/** The blocks made of rows. */
+export const ROW_WORDS = {
+  prices: { row: (n: number) => `פריט ${n}`, add: 'הוספת פריט', fields: { name: 'שם הפריט', price: 'מחיר', note: 'הערה (לא חובה)' } },
+  details: { row: (n: number) => `פרט ${n}`, add: 'הוספת פרט', fields: { label: 'מה זה (לדוגמה: טלפון)', value: 'הפרט עצמו' } },
+  steps: { row: (n: number) => `שלב ${n}`, add: 'הוספת שלב', fields: { title: 'שם השלב', text: 'הסבר (לא חובה)' } },
+  stats: { row: (n: number) => `מספר ${n}`, add: 'הוספת מספר', fields: { value: 'המספר', label: 'מה הוא אומר' } },
+};
 
 export const editor = {
   region: 'חלקי ההודעה',
@@ -134,6 +146,18 @@ export const fields = {
   medium: 'בינוני',
   fileSize: 'גודל',
   fileNote: 'ההודעה תסביר לכל נמען איך לקבל את הקובץ, גם בלי אינטרנט.',
+  shape: 'צורה',
+  shapeRounded: 'רגילה',
+  shapePill: 'עגולה',
+  shapeWide: 'לכל הרוחב',
+  rule: 'קו מתחת לכותרת',
+  dividerPlain: 'קו מלא',
+  dividerShort: 'קו קצר',
+  dividerDots: 'שלוש נקודות',
+  band: 'רקע צבעוני עדין מאחורי החלק',
+  bandHelp: 'חלקים סמוכים עם רקע מתחברים לאזור אחד.',
+  rowsTitle: 'כותרת (לא חובה)',
+  rowsFull: (n: number) => `הגעתם למספר המרבי (${n}).`,
   audience: 'למי להציג את החלק',
   audienceAll: 'לכולם',
   audienceIn: 'רק למי שבקבוצה',
@@ -200,6 +224,12 @@ export const PALETTE: Record<PaletteId, { name: string; color: string }> = {
   plum: { name: 'שזיף', color: '#5b2a6e' },
   slate: { name: 'אפור', color: '#374151' },
   royal: { name: 'כחול מלכותי', color: '#2447b8' },
+  sky: { name: 'תכלת עמוק', color: '#14688f' },
+  olive: { name: 'זית', color: '#55601c' },
+  brick: { name: 'חמרה', color: '#a03d17' },
+  berry: { name: 'פטל', color: '#97205f' },
+  ink: { name: 'שחור דיו', color: '#23262d' },
+  cream: { name: 'שמנת וחום', color: '#74411a' },
 };
 
 export const preview = {
@@ -232,7 +262,24 @@ export const gallery = {
   title: 'עיצובים מוכנים',
   filter: 'סינון לפי נושא',
   all: 'הכול',
-  categories: { sale: 'מבצעים', news: 'עדכונים', event: 'אירועים', community: 'קהילה', service: 'שירות' } as Record<string, string>,
+  categories: {
+    sale: 'חנות ומבצעים', food: 'אוכל והסעדה', books: 'ספרים', event: 'אירועים', season: 'חגים ועונות', news: 'עדכונים ומכתבים',
+    community: 'קהילה וארגונים', giving: 'תרומות ותודות', learning: 'לימודים ומוסדות', service: 'שירות ותורים', welcome: 'הצטרפות וחזרה', work: 'דרושים, נדל״ן ועסקים',
+  } as Record<GalleryCategory, string>,
+  search: 'חיפוש עיצוב',
+  searchHelp: 'לפי שם או נושא, לדוגמה: מחירון, הזמנה, תודה',
+  sort: 'סדר',
+  sorts: { suggested: 'מומלצים קודם', name: 'לפי שם', short: 'הקצרים קודם' },
+  count: { one: 'עיצוב אחד', many: (n: number) => `${n} עיצובים` },
+  none: 'לא נמצא עיצוב כזה. נסו מילה אחרת או נושא אחר.',
+  clear: 'ניקוי החיפוש',
+  view: (n: string) => `תצוגה של ${n}`,
+  subject: 'נושא מוצע',
+  back: 'חזרה לכל העיצובים',
+  useThis: 'בחירה בעיצוב הזה',
+  pickFailed: 'לא הצלחנו לפתוח את העיצוב. נסו שוב.',
+  sampleNote: 'המילים והמחירים הם דוגמה. מחליפים אותם אחרי הבחירה.',
+  fromTemplates: 'תבנית מעיצוב מוכן',
   use: 'בחירה',
   useNamed: (n: string) => `בחירה בעיצוב ${n}`,
   blank: 'להתחיל ריק',
@@ -243,6 +290,8 @@ export const gallery = {
   open: 'עיצובים ותבניות',
   /** The ready designs are named by the server in Hebrew; the English screen names them by key. */
   itemName: (_key: string, name: string): string => name,
+  /** More words an item is found by, beside the server's own. */
+  itemWords: (_key: string): string => '',
 };
 
 export const subjectB = {

@@ -45,6 +45,7 @@ export const EDITOR_READS: readonly EditorRoute[] = [
   { method: 'GET', url: '/api/pictures/:id/image', why: 'choosing a picture for a draft' },
   { method: 'GET', url: '/api/brand', why: 'a new draft starts with the look of the business' },
   { method: 'GET', url: '/api/design-gallery', why: DRAFT },
+  { method: 'GET', url: '/api/design-gallery/item', why: DRAFT },
   { method: 'GET', url: '/api/design-gallery/preview', why: DRAFT },
   { method: 'GET', url: '/api/templates', why: DRAFT },
   { method: 'GET', url: '/api/templates/:id', why: DRAFT },

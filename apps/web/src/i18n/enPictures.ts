@@ -97,6 +97,9 @@ export const field = {
   look: 'Background',
   lookAccent: 'Email colour',
   lookDark: 'Dark',
+  lookLight: 'Light',
+  lookFrame: 'Frame',
+  lookSide: 'Big title, no background',
   needPicture: 'Choose a picture.',
   notFound: 'The picture no longer exists. Choose another one.',
 };

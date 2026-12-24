@@ -97,7 +97,12 @@ export function TemplatesScreen() {
     <>
       <ScreenHeader
         title={he.broadcasts.title}
-        actions={<Link to="/broadcasts/templates/new" className="btn btn--primary btn--md">{he.tmpl.newTemplate}</Link>}
+        actions={(
+          <>
+            <Link to="/broadcasts/templates/new?designs=1" className="btn btn--secondary btn--md">{heD.gallery.fromTemplates}</Link>
+            <Link to="/broadcasts/templates/new" className="btn btn--primary btn--md">{he.tmpl.newTemplate}</Link>
+          </>
+        )}
       />
       <BroadcastsSubnav />
       <p className="footnote">{he.tmpl.mentalModel}</p>

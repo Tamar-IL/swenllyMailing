@@ -165,14 +165,16 @@ export const ASSISTANT_TOOLS: readonly FunctionToolDefinition[] = [
     'New draft: id null and based_on_version null. Existing draft, plain or designed: its id and the content_version you last saw; send the whole message, not only the change. ' +
     'Returns draft_id, content_version, block_count, warn_count and rule_ids; design_invalid comes with "at", the block and field to fix. ' +
     'Blocks: hero (the opening: kicker is 1 to 3 words above the title), heading, text, list, button (action reply opens a mail to the owner and works for everyone, url empty; action link needs a web address the owner gave), ' +
-    'callout (one thing to notice), product (one item with its price), picture (one picture, caption and url optional), pictureText (a picture beside a short text), coupon, event (date, time, place), columns (2 or 3 short texts side by side), quote, divider, spacer. ' +
+    'callout (one thing to notice), product (one item with its price), picture (one picture, caption and url optional), pictureText (a picture beside a short text), coupon, event (date, time, place), columns (2 or 3 short texts side by side), quote, divider, spacer, ' +
+    'prices (a price list or menu, one row for each item), details (label and value pairs: opening hours, ways to reach the business, the facts of one thing), steps (what happens, in order), stats (1 to 4 big numbers, only ones the owner gave). ' +
     'file appears only in a draft that already has one: keep it once with its file_id, you may move it, never add or drop one. ' +
     'hero, product, picture and pictureText take picture_id: one from list_pictures, or one already in this draft; empty for none (picture must have one). ' +
     'picture_alt is the owner\'s description: keep it as it is for a picture that is already in the draft, and leave it empty for one you add (the app fills it in). ' +
-    'Never drop a picture that is in the draft: you may move it, and the owner removes it in the editor. look is accent, or dark for an evening or a performance. ' +
+    'Never drop a picture that is in the draft: you may move it, and the owner removes it in the editor. Hero look: accent, dark for an evening or a performance, light (soft background), frame (an invitation), side (a big plain title, like a newspaper). ' +
+    'band tint puts a block on a soft background, and neighbours that have it share one: at most one or two such sections in a message, otherwise none. When you rewrite a draft, keep each look, shape and band as it was unless the owner asked to change it. ' +
     'Many readers never see pictures, so every fact must also be written as text. ' +
     'Inside text you may use **bold** and ==accent== sparingly. {שם|לכם} is replaced by the reader\'s first name, or by the words after the bar when no name is known: use it at most once, in the greeting, always with the bar. ' +
-    'Palettes: navy, slate (business), forest, teal (calm, community), wine, plum (sale, celebration), gold (festive), royal (news). ' + TOKEN_NOTE + ' Same writing rules as create_draft.',
+    'Palettes: navy, slate (business), forest, teal (calm, community), wine, plum (sale, celebration), gold (festive), royal, sky (news, clear), olive, brick (food, home, nature), berry (gifts, giving), ink (plain, formal), cream (paper, warm). ' + TOKEN_NOTE + ' Same writing rules as create_draft.',
     {
       id: uuidOrNull('The draft to redesign, or null for a new one.'),
       based_on_version: { type: ['integer', 'null'], description: 'content_version you last saw, or null for a new draft.' },

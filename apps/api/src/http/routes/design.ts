@@ -11,7 +11,7 @@ import { badRequest, notFound } from '../kernel.ts';
 import type { Tx } from '../../db/pool.ts';
 import { findBroadcast, footerFor } from '../../domain/broadcast/compose.ts';
 import { designFromText } from '../../domain/design/fromText.ts';
-import { GALLERY, galleryItem } from '../../domain/design/gallery.ts';
+import { GALLERY, gallerySummary, galleryItem } from '../../domain/design/gallery.ts';
 import { fileBlocksOf, parseDesign, picturesOf, type EmailDesign } from '../../domain/design/model.ts';
 import { readBrand, withBrand } from '../../domain/brand/service.ts';
 import { findPictures } from '../../domain/pictures/service.ts';
@@ -73,10 +73,20 @@ async function render(ctx: Ctx, tx: Tx, design: EmailDesign, subject: string, sp
 export const DESIGN_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'GET', url: '/api/design-gallery', auth: 'session', capability: 'read',
+    // Names only: the designs together weigh ten times as much, and one is asked for when it is opened.
+    handler: async (ctx) => {
+      const { saved } = await ctx.tenant((tx) => readBrand(tx, ctx.principal.tenantId));
+      return { items: GALLERY.map(gallerySummary), branded: saved };
+    },
+  },
+  {
+    method: 'GET', url: '/api/design-gallery/item', auth: 'session', capability: 'read',
     // `branded`: the same design in the owner's own look, which is how it starts when they chose one.
     handler: async (ctx) => {
+      const g = galleryItem(one(ctx.query['key']) ?? '');
+      if (!g) throw notFound('design');
       const { brand, saved } = await ctx.tenant((tx) => readBrand(tx, ctx.principal.tenantId));
-      return { items: GALLERY.map((g) => ({ ...g, branded: saved ? withBrand(g.design, brand) : null })) };
+      return { item: { ...gallerySummary(g), design: g.design, spots: g.spots, branded: saved ? withBrand(g.design, brand) : null } };
     },
   },
   {

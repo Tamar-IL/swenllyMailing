@@ -33,11 +33,15 @@ export function estimateHeight(design: EmailDesign | null | undefined, width: nu
         case 'columns': return 60 + Math.max(...b.columns.map((c) => text(c.text) * (width < 500 ? 2 : b.columns.length / 1.5)));
         case 'quote': return 50 + text(b.text, 30);
         case 'file': return width < 500 ? 340 : 280;
-        case 'divider': return 4;
+        case 'prices': return 60 + b.rows.reduce((n, r) => n + 26 + text(r.name) + text(r.note, 22), 0);
+        case 'details': return 80 + b.rows.reduce((n, r) => n + 18 + text(r.value) * 1.5, 0);
+        case 'steps': return 50 + b.rows.reduce((n, r) => n + 24 + text(r.title) + text(r.text), 0);
+        case 'stats': return 90 * (width < 500 ? b.rows.length : 1);
+        case 'divider': return b.look === 'dots' ? 30 : 4;
         case 'spacer': return 40;
       }
     })();
-    return sum + h + 18;
+    return sum + h + (b.band ? 34 : 18);
   }, 0);
   return Math.round(blocks + (width < 500 ? 420 : 340));
 }

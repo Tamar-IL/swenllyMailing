@@ -1,12 +1,13 @@
 /** The form of one block, by its type. Every change hands the whole block back. */
 import { useState } from 'react';
-import { TextField } from '../primitives.tsx';
+import { Checkbox, TextField } from '../primitives.tsx';
 import { RichTextField } from './RichTextField.tsx';
+import { RowsFields } from './RowsFields.tsx';
 import { PictureField } from '../pictures/PictureField.tsx';
 import { pictures as hp } from '../../i18n/index.ts';
 import { designer as he } from '../../i18n/index.ts';
 import type { DesignBlock, GroupView, PictureRef } from '../../lib/api.ts';
-import { blockIssues, LIMITS, punycodeHost } from '../../lib/design.ts';
+import { blockIssues, hasRows, LIMITS, punycodeHost } from '../../lib/design.ts';
 
 /** A refusal the server gave for this block; `field` is the part after `blocks.N.`. */
 export type BlockError = { field: string; message: string };
@@ -30,7 +31,32 @@ export function Choice<V extends string | number>({
 
 const ALIGN = [['start', he.fields.alignStart], ['center', he.fields.alignCenter]] as const;
 
-export function BlockFields({ block, onChange, error }: { block: DesignBlock; onChange: (next: DesignBlock) => void; error: BlockError | null }) {
+type FieldsProps = { block: DesignBlock; onChange: (next: DesignBlock) => void; error: BlockError | null };
+
+/** An ordinary choice is left out of the block, not written as a word of its own: that is how it is stored. */
+const without = (b: DesignBlock, key: 'look' | 'shape' | 'band', value: string | null): DesignBlock => {
+  const { [key]: _was, ...rest } = b as DesignBlock & Record<typeof key, unknown>;
+  return (value === null ? rest : { ...rest, [key]: value }) as DesignBlock;
+};
+
+export function BlockFields(props: FieldsProps) {
+  const { block, onChange } = props;
+  // A banner has a ground of its own, except the one that is only a big title.
+  const canStandOnTint = block.type !== 'hero' || block.look === 'side' || block.band !== undefined;
+  return (
+    <>
+      {hasRows(block) ? <RowsFields block={block} onChange={onChange} error={props.error} /> : <OwnFields {...props} />}
+      {canStandOnTint ? (
+        <div>
+          <Checkbox label={he.fields.band} checked={block.band === 'tint'} onChange={(on) => onChange(without(block, 'band', on ? 'tint' : null))} />
+          <p className="footnote">{he.fields.bandHelp}</p>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function OwnFields({ block, onChange, error }: FieldsProps) {
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const issues = blockIssues(block);
   /** The message under one field: the server's, or ours once the owner has left the field empty. */
@@ -95,8 +121,9 @@ export function BlockFields({ block, onChange, error }: { block: DesignBlock; on
         {rich('subtitle', he.fields.subtitle, block.subtitle, 400, 2)}
         {picture(block.picture, true)}
         <Choice
-          legend={hp.field.look} value={block.look ?? 'accent'} options={[['accent', hp.field.lookAccent], ['dark', hp.field.lookDark]]}
-          onChange={(look) => { const { look: _was, ...rest } = block; onChange(look === 'dark' ? { ...rest, look } : rest); }}
+          legend={hp.field.look} value={block.look ?? 'accent'}
+          options={[['accent', hp.field.lookAccent], ['dark', hp.field.lookDark], ['light', hp.field.lookLight], ['frame', hp.field.lookFrame], ['side', hp.field.lookSide]]}
+          onChange={(look) => onChange(without(block, 'look', look === 'accent' ? null : look))}
         />
       </>
     );
@@ -107,6 +134,7 @@ export function BlockFields({ block, onChange, error }: { block: DesignBlock; on
           <Choice legend={he.fields.level} value={block.level} options={[[1, he.fields.levelBig], [2, he.fields.levelSmall]]} onChange={(level) => set({ level })} />
           <Choice legend={he.fields.align} value={block.align} options={ALIGN} onChange={(align) => set({ align })} />
         </div>
+        <Checkbox label={he.fields.rule} checked={block.look === 'rule'} onChange={(on) => onChange(without(block, 'look', on ? 'rule' : null))} />
       </>
     );
     case 'text': return (
@@ -137,6 +165,7 @@ export function BlockFields({ block, onChange, error }: { block: DesignBlock; on
             })
           : input('replySubject', he.fields.replySubject, block.replySubject, 120, { help: he.fields.replySubjectHelp })}
         <Choice legend={he.fields.buttonStyle} value={block.style} options={[['solid', he.fields.solid], ['outline', he.fields.outline]]} onChange={(style) => set({ style })} />
+        <Choice legend={he.fields.shape} value={block.shape ?? 'rounded'} options={[['rounded', he.fields.shapeRounded], ['pill', he.fields.shapePill], ['wide', he.fields.shapeWide]]} onChange={(shape) => onChange(without(block, 'shape', shape === 'rounded' ? null : shape))} />
       </>
     );
     case 'callout': return (
@@ -213,7 +242,10 @@ export function BlockFields({ block, onChange, error }: { block: DesignBlock; on
         {err('fileId') ? <p className="field__error" role="alert">{err('fileId')}</p> : null}
       </>
     );
-    case 'divider': return null;
+    case 'divider': return (
+      <Choice legend={he.fields.buttonStyle} value={block.look ?? 'plain'} options={[['plain', he.fields.dividerPlain], ['short', he.fields.dividerShort], ['dots', he.fields.dividerDots]]} onChange={(look) => onChange(without(block, 'look', look === 'plain' ? null : look))} />
+    );
+    default: return null;
   }
 }
 

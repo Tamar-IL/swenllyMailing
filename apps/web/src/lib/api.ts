@@ -1030,7 +1030,8 @@ export type TemplateList = { templates: TemplateView[]; footerPreview: string; s
 // Mirrors apps/api/src/domain/{design/model,groups/rules,automations/service,dashboard/reports}.ts.
 // ---------------------------------------------------------------------------------------------
 
-export type PaletteId = 'navy' | 'forest' | 'wine' | 'gold' | 'teal' | 'plum' | 'slate' | 'royal';
+export type PaletteId = 'navy' | 'forest' | 'wine' | 'gold' | 'teal' | 'plum' | 'slate' | 'royal'
+  | 'sky' | 'olive' | 'brick' | 'berry' | 'ink' | 'cream';
 export type PictureFacts = { pictureId: string; sha256: string; width: number; height: number; bytes: number; kind: 'jpeg' | 'png' };
 export type PictureRef = PictureFacts & { alt: string };
 export type PictureView = {
@@ -1042,20 +1043,26 @@ export type PictureDetail = { picture: PictureView; uses: PictureUse[]; usesTota
 export type Brand = Pick<EmailDesign, 'palette' | 'accent' | 'font' | 'masthead'> & { logo: PictureFacts | null };
 export type BrandAnswer = { brand: Brand; saved: boolean };
 export type BlockAudience = { groupId: string; mode: 'in' | 'not_in' } | null;
-type BlockOf<K extends string, F> = { id: string; type: K; showTo: BlockAudience } & F;
+export type HeroLook = 'dark' | 'light' | 'frame' | 'side';
+/** `band`, `look` and `shape` are left out where a block is ordinary, as it is stored. */
+type BlockOf<K extends string, F> = { id: string; type: K; showTo: BlockAudience; band?: 'tint' } & F;
 export type DesignBlock =
-  | BlockOf<'hero', { kicker: string; title: string; subtitle: string; picture?: PictureRef; look?: 'dark' }>
-  | BlockOf<'heading', { text: string; level: 1 | 2; align: 'start' | 'center' }>
+  | BlockOf<'hero', { kicker: string; title: string; subtitle: string; picture?: PictureRef; look?: HeroLook }>
+  | BlockOf<'heading', { text: string; level: 1 | 2; align: 'start' | 'center'; look?: 'rule' }>
   | BlockOf<'text', { text: string; align: 'start' | 'center'; size: 'small' | 'normal' | 'large' }>
   | BlockOf<'list', { style: 'bullet' | 'check' | 'number'; items: string[] }>
-  | BlockOf<'button', { label: string; action: 'link' | 'reply'; url: string; replySubject: string; style: 'solid' | 'outline' }>
+  | BlockOf<'button', { label: string; action: 'link' | 'reply'; url: string; replySubject: string; style: 'solid' | 'outline'; shape?: 'pill' | 'wide' }>
   | BlockOf<'callout', { title: string; text: string; tone: 'accent' | 'success' | 'warning' | 'neutral' }>
   | BlockOf<'product', { title: string; description: string; price: string; oldPrice: string; note: string; picture?: PictureRef }>
   | BlockOf<'coupon', { title: string; code: string; note: string }>
   | BlockOf<'event', { title: string; date: string; time: string; place: string; note: string }>
   | BlockOf<'columns', { columns: { title: string; text: string }[] }>
   | BlockOf<'quote', { text: string; author: string }>
-  | BlockOf<'divider', object>
+  | BlockOf<'divider', { look?: 'short' | 'dots' }>
+  | BlockOf<'prices', { title: string; rows: { name: string; note: string; price: string }[] }>
+  | BlockOf<'details', { title: string; rows: { label: string; value: string }[] }>
+  | BlockOf<'steps', { title: string; rows: { title: string; text: string }[] }>
+  | BlockOf<'stats', { rows: { value: string; label: string }[] }>
   | BlockOf<'spacer', { size: 'small' | 'medium' | 'large' }>
   | BlockOf<'file', { fileId: string; name: string; sizeText: string; requestAddress: string }>
   /** `picture` is absent only in the editor, until one is chosen; such a block is never sent. */
@@ -1065,7 +1072,11 @@ export type BlockType = DesignBlock['type'];
 export type EmailDesign = {
   version: 1; palette: PaletteId; accent: string | null; font: 'modern' | 'classic'; masthead: boolean; logo?: PictureFacts; preheader: string; blocks: DesignBlock[];
 };
-export type GalleryItem = { key: string; name: string; category: 'sale' | 'news' | 'event' | 'community' | 'service'; subject: string; design: EmailDesign; spots?: string[]; branded?: EmailDesign | null };
+export type GalleryCategory = 'sale' | 'food' | 'books' | 'event' | 'season' | 'news' | 'community' | 'giving' | 'learning' | 'service' | 'welcome' | 'work';
+/** `find`: more words a ready design is searched by. `blocks`: how many parts it has. */
+export type GallerySummary = { key: string; name: string; category: GalleryCategory; subject: string; find: string; blocks: number };
+export type GalleryList = { items: GallerySummary[]; branded: boolean };
+export type GalleryItem = GallerySummary & { design: EmailDesign; spots: string[]; branded: EmailDesign | null };
 
 export type RuleCondition =
   | { kind: 'joined'; op: 'within' | 'before'; days: number }

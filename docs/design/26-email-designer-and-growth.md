@@ -9,8 +9,11 @@ A message is either plain text (as before) or a **design**: typed blocks, never 
 `bodyText` of a designed message is derived by the server; the HTML is rendered per recipient at send time by
 `domain/design/render.ts` from the same blocks, so text and HTML cannot disagree. Pictures: section 9.
 
-- Blocks: hero, heading, text, list, button, callout, product, coupon, event, columns (2-3), quote, divider, spacer, file, picture, pictureText.
-- Theme: 8 palettes, optional `accent` (`#rrggbb`, darkened until readable), font `modern|classic`, `masthead`, `preheader`.
+- Blocks: hero, heading, text, list, button, callout, product, coupon, event, columns (2-3), quote, divider, spacer, file, picture, pictureText,
+  and four made of rows: prices (list or menu), details (label and value), steps (up to 12), stats (up to 4 numbers).
+- Looks: hero `dark|light|frame|side`, heading `rule`, button shape `pill|wide`, divider `short|dots`, and `band: tint` on any block
+  (neighbours that have it share one soft section). An ordinary look is left out of the block, so older designs keep their digest.
+- Theme: 14 palettes, optional `accent` (`#rrggbb`, darkened until readable), font `modern|classic`, `masthead`, `preheader`.
 - Limits: 60 blocks, 30 list items, text 5000, short fields 200, button label 60.
 - Inline marks in long text fields: `**bold**`, `__underline__`, `^^italic^^`, `==accent==`. URLs are linked automatically and stay visible.
 - Merge fields: `{שם}` and `{שם|fallback}`, `{שם פרטי|fallback}`, in subject and text. No fallback = warning L-13.
@@ -25,7 +28,9 @@ API (all session, writes owner only):
 | `POST /api/broadcasts` `{subject, design?, bodyText?, subjectB?, audienceKind?, audienceGroupId?}` | design or bodyText required |
 | `PATCH /api/broadcasts/:id` | same fields; `design: null` turns it into plain text keeping the derived words; `bodyText` on a designed draft is `409 draft_is_designed` |
 | `GET /api/broadcasts/:id/preview?name=&group=<id>\|none` | `text/html` for an iframe, 404 when not designed |
-| `GET /api/templates/:id/preview`, `GET /api/design-gallery`, `GET /api/design-gallery/preview?key=` | same document |
+| `GET /api/templates/:id/preview`, `GET /api/design-gallery/preview?key=` | same document |
+| `GET /api/design-gallery` | the ready designs as a list: name, topic, subject, search words, no design |
+| `GET /api/design-gallery/item?key=` | one of them with its design, also in the owner's brand when there is one |
 | `POST /api/design/from-text` `{subject, bodyText, palette?}` | `{design}`; deterministic, no model, stores nothing |
 | `POST/PATCH /api/templates` | accept `design` |
 | Errors 400 | `design_invalid {path, problem}`, `design_file_not_found`, `design_file_unavailable`, `design_group_not_found`, `design_too_long`, `template_has_file_block`, `template_has_condition` |

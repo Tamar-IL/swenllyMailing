@@ -9,14 +9,14 @@ and [pricing](https://www.mailerlite.com/pricing) pages, and reviews on [TechRad
 from what its own pages lead with and what reviewers talk about. It is not a measurement, and we did not test their product hands-on.
 
 **In one line:** we win on getting through the filters, on Hebrew, on consent, and on serving people who only have mail. We do not win on looks:
-a design without pictures or a logo is plainer than theirs, and they have more ready designs, integrations and automation logic.
+a design without pictures or a logo is plainer than theirs, and they have more integrations and automation logic.
 
 "Ahead" and "behind" are for OUR customer: a business whose readers sit behind filtered mail, mostly Hebrew, often mail-only.
 
 | # | Feature | Before | Now | For our customer |
 |---|---|---|---|---|
 | 1 | Block email editor | missing (plain text) | built: 14 block types, colours, fonts, live preview | Ahead on Hebrew, on filter safety and on the text copy every reader can open. **Behind on looks**: no pictures, no logo (see below) |
-| 2 | Template gallery | own text templates | built: ready designs in Hebrew, plus saving your own | Behind on quantity, ahead on fit |
+| 2 | Template gallery | own text templates | built: 92 ready designs in Hebrew by topic, with search and preview, plus saving your own | Close on quantity, ahead on fit; theirs come with photographs |
 | 3 | AI writing | existed | now also designs the message | Ahead on privacy: it never sees contact details and it cannot send. **Off by default** (`ASSISTANT_ENABLED`); its design skill has not been scored against a live model. "Design my message" in the composer works without AI: it arranges the text the owner wrote |
 | 4 | AI subject lines | missing | built: the assistant suggests, the owner picks | Even |
 | 5 | Personalisation | missing | built: reader's name with a fallback | Behind: name only, no custom fields |
@@ -49,5 +49,5 @@ a design without pictures or a logo is plainer than theirs, and they have more r
 3. A preference centre by email: "less often", "only this subject".
 4. Hosted signup form for businesses that do have a website.
 5. Public API and links to other systems; e-commerce.
-6. More ready designs, chosen by what customers actually use.
+6. ~~More ready designs~~ Built (92). Next: choose what to add by what customers actually use.
 7. RSS, landing pages and websites: not planned.

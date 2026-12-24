@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { clusterIsUp } from '../helpers/db.ts';
 import { createTenant, createTestApp, type TestApp, type TestTenant } from '../helpers/app.ts';
-import { api, signIn, type Session } from '../helpers/dashboard.ts';
+import { api, endGroup, signIn, type Session } from '../helpers/dashboard.ts';
 import { broadcastRecipients, configureSender, subscribeAndConfirm } from '../helpers/broadcast.ts';
 import { deliverInbound } from '../helpers/inbound.ts';
 import { scenarios } from '../../src/adapters/fakes/scenarios.ts';
@@ -752,7 +752,7 @@ describe('the owner\'s side', () => {
     assert.equal((await publish(r.rev)).body.error, 'form_incomplete');
     const g = (await api<{ group: { id: string } }>(t, s, 'POST', '/api/groups', { name: 'זמנית' })).body.group.id;
     r = await save({ groupIds: [g] }, r.rev);
-    await api(t, s, 'POST', `/api/groups/${g}/archive`);
+    assert.equal((await endGroup(t, s, g)).status, 200);
     assert.equal((await publish(r.rev)).body.error, 'group_gone');
     assert.equal((await save({ title: 'א'.repeat(81) }, r.rev)).error, 'form_text_too_long');
   });

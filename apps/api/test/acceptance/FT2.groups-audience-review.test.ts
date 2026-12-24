@@ -10,7 +10,7 @@ import { clusterIsUp, url as dbUrl } from '../helpers/db.ts';
 import { createTenant, createTestApp, type TestApp, type TestTenant } from '../helpers/app.ts';
 import { configureSender, subscribeAndConfirm, broadcastRecipients, outboundSends } from '../helpers/broadcast.ts';
 import { deliverInbound } from '../helpers/inbound.ts';
-import { api, signIn, type Session } from '../helpers/dashboard.ts';
+import { api, endGroup, signIn, type Session } from '../helpers/dashboard.ts';
 import type { DashboardRoute } from '../../src/http/kernel.ts';
 import { API_ROUTES } from '../../src/http/routes.manifest.ts';
 
@@ -218,11 +218,11 @@ describe('FT-2 groups, group audiences and review-bound commits', () => {
       const g2 = await mkGroup('לארכיון');
       await addMembers(g2.id, [subs['b']!]);
       const d2 = await mkDraft({ audienceKind: 'group', audienceGroupId: g2.id });
-      assert.equal((await api<Err>(t, s, 'POST', `/api/groups/${g2.id}/archive`)).status, 200);
+      assert.equal((await endGroup<Err>(t, s, g2.id)).status, 200);
       const r2 = await schedule(d2.id, d2.contentDigest);
       assert.equal(r2.body['ok'], false);
       assert.equal(r2.body['reason'], 'audience_group_unusable');
-      const del = await api<Err>(t, s, 'DELETE', `/api/groups/${empty.id}`);
+      const del = await endGroup<Err>(t, s, empty.id, 'delete');
       assert.equal(del.status, 200);
       const after = (await t.db.withTenant(shop.id, (tx) => tx.query<{ k: string | null; g: string | null }>(
         `SELECT audience_kind::text AS k, audience_group_id AS g FROM broadcasts WHERE id=$1`, [d.id]))).rows[0]!;

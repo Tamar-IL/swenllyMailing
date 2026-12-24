@@ -108,6 +108,9 @@ export type ComposeOptions = {
   bodyText?: string;
   bodyHtml?: string | null;
   isSelfTest?: boolean;
+  /** A group's id, or everyone said out loud (needed once there are groups to choose); without either, nothing is chosen. */
+  audienceGroupId?: string;
+  everyone?: boolean;
   acknowledgeWarnings?: boolean;
   attachmentBytes?: readonly number[];
   /** Skip the 60-second cancel window, for tests that are not about the window. */
@@ -139,6 +142,7 @@ export async function composeBroadcast(
       bodyText: options.bodyText ?? DEFAULT_BODY,
       bodyHtml: options.bodyHtml ?? null,
       isSelfTest: options.isSelfTest ?? false,
+      ...(options.audienceGroupId ? { audience: { kind: 'group' as const, groupId: options.audienceGroupId } } : options.everyone ? { audience: { kind: 'all' as const, groupId: null } } : {}),
     });
     if (options.acknowledgeWarnings) {
       // The composer's acknowledgement checkbox is of a SPECIFIC finding set, so it has to follow

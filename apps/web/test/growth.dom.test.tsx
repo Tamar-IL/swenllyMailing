@@ -265,18 +265,6 @@ describe('smart groups', () => {
     fireEvent.click(within(ui.getByRole('dialog')).getByRole('button', { name: hg.rules.toPlain }));
     await waitFor(() => assert.deepEqual(calls(log, 'POST', `/api/groups/${G1}/rule`)[0]!.body, { rule: null }));
   });
-
-  it('delete refused because an automation starts on the group says so', async () => {
-    installFetch({
-      [`/api/groups/${G1}`]: () => ({ json: { group: group() } }),
-      [`/api/groups/${G1}/members`]: () => ({ json: { rows: [], total: 0, page: 1 } }),
-      [`DELETE /api/groups/${G1}`]: () => ({ status: 409, json: { error: 'group_in_use', by: 'automation' } }),
-    });
-    const ui = mount(`/subscribers/groups/${G1}`);
-    fireEvent.click(await ui.findByRole('button', { name: he.groups.delete }));
-    fireEvent.click(within(ui.getByRole('dialog')).getByRole('button', { name: he.groups.deleteAction }));
-    await ui.findByText(hg.rules.inUse['automation']!);
-  });
 });
 
 describe('copies of a broadcast', () => {

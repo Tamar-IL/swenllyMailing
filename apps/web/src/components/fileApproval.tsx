@@ -10,6 +10,12 @@ import { useIsOwner, useToast } from '../lib/hooks.tsx';
 
 export const WaitingChip = () => <span className="chip-neutral chip-neutral--warn">{w.chip}</span>;
 
+/** The owner reads a file before saying yes to it. It is saved, never opened inside the site. */
+export function DownloadFile({ file }: { file: Pick<FileSummary, 'id' | 'name'> }) {
+  if (!useIsOwner()) return null;
+  return <a className="btn btn--text btn--sm" href={`/api/files/${file.id}/download`} download aria-label={`${w.download}: ${file.name}`}>{w.download}</a>;
+}
+
 export function ApproveFile({ file, onChanged, size = 'sm' }: { file: Pick<FileSummary, 'id' | 'name' | 'waiting'>; onChanged: () => void; size?: 'sm' | 'md' }) {
   const toast = useToast();
   const [open, setOpen] = useState(false);
@@ -32,6 +38,7 @@ export function ApproveFile({ file, onChanged, size = 'sm' }: { file: Pick<FileS
       )}>
         <p><strong><UserText value={file.name} /></strong></p>
         <p>{w.approveBody}</p>
+        <p><DownloadFile file={file} /></p>
         {failed ? <p className="field__error" role="alert">{w.failed}</p> : null}
       </Modal>
     </>
@@ -44,7 +51,7 @@ export function FileWaits({ file, onChanged }: { file: FileSummary; onChanged: (
   return (
     <InfoStrip tone="warn">
       <p>{owner ? w.owner(file.waiting.addedBy) : w.editor}</p>
-      <ApproveFile file={file} onChanged={onChanged} />
+      <div className="strip-actions"><DownloadFile file={file} /><ApproveFile file={file} onChanged={onChanged} /></div>
     </InfoStrip>
   );
 }

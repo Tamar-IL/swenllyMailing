@@ -67,6 +67,8 @@ import { boundaryOf, parseMultipart } from '../../lib/multipart.ts';
 import { preparePublicLink, UploadFileLimitExceededError, UploadQuotaExceededError, uploadFile } from '../../domain/files/upload.ts';
 import { approveFiles } from '../../domain/files/approve.ts';
 import { findFileById } from '../../db/repositories/files.ts';
+import { attachmentHeader } from '../../lib/attachmentName.ts';
+import { NotFoundError } from '../../lib/errors.ts';
 import { laneSettingsFor } from '../../domain/files/deliver.ts';
 import {
   BroadcastGateError, acknowledgeWarnings, cancelBroadcast, createDraft, findBroadcast,
@@ -248,7 +250,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
       // Sequential, not Promise.all: `tx` is ONE pooled client, and `pg` serialises concurrent
       // queries on a single client with a deprecation warning (removed in pg 9). Parallelism
       // here would buy nothing anyway — a single connection executes one statement at a time.
-      const counters = await readHomeCounters(tx, ctx.now);
+      const counters = await readHomeCounters(tx, ctx.principal.tenantId, ctx.now);
       const heartbeat = await readHeartbeat(tx, ctx.now);
       const actionStrip = forRole(await readActionStrip(tx, ctx.now), ctx.principal.role);
       const checklist = await readChecklist(tx, tenant.ownerEmail);
@@ -798,6 +800,27 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
         if (err instanceof FileChangeError) throw new HttpError(err.status, err.code, err.code);
         throw err;
       }
+    },
+  },
+
+  {
+    // The bytes, for an owner deciding about a file somebody else added: before this they could only approve it unseen. Always
+    // saved, never opened here: whatever is in it, it does not run as a page of ours. The type the uploader claimed is not repeated.
+    method: 'GET', url: '/api/files/:id/download', auth: 'session', capability: 'read', resourceParam: 'id', resource: 'file',
+    ownIdProbe: { expectStatus: 404 },   // the seeded row has no bytes; `integration/file-download.test.ts` reads a real one
+    handler: async (ctx) => {
+      requireOwner(ctx);
+      const id = uuidParam(ctx, 'id', 'file');
+      const file = await ctx.tenant((tx) => findFileById(tx, ctx.principal.tenantId, id));
+      if (!file || file.status !== 'active') throw notFound('file');
+      const bytes = await ctx.deps.ports.blobStore.get({ key: file.blobKey }).catch((err: unknown) => { if (err instanceof NotFoundError) throw notFound('file'); throw err; });
+      ctx.reply.header('content-type', 'application/octet-stream');
+      ctx.reply.header('content-disposition', attachmentHeader(file.name));
+      ctx.reply.header('x-content-type-options', 'nosniff');
+      ctx.reply.header('content-security-policy', "default-src 'none'; sandbox");
+      ctx.reply.header('cross-origin-resource-policy', 'same-origin');
+      ctx.reply.header('cache-control', 'no-store');
+      return bytes;
     },
   },
 

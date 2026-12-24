@@ -24,7 +24,7 @@ export const sent = {
   count: (n: number): string => (n === 1 ? '1 campaign sent' : `${n} campaigns sent`),
   messages: 'emails sent', delivered: 'Delivered', bounced: 'Bounced', complained: 'Marked as spam', unsubscribed: 'Removed', requests: 'Asked for a file',
   help: {
-    delivered: 'The recipient’s server confirmed receipt', bounced: 'The address did not accept the email', complained: 'The recipient marked it as spam', unsubscribed: 'Removed from the list within a week of the email', requests: 'Asked for a file within a week of the email',
+    delivered: 'The recipient’s server confirmed receipt', bounced: 'The address did not accept the email', complained: 'The recipient marked it as spam', unsubscribed: 'Removed from the list within a week of the email, including anyone who marked it as spam', requests: 'Asked for a file within a week of the email',
   } as Record<string, string>,
   before: 'In the previous period', same: (was: string): string => `Same as the previous period (${was})`, up: (was: string): string => `Up from ${was}`, down: (was: string): string => `Down from ${was}`, noBefore: 'Nothing was sent in the previous period',
   waiting: (n: string): string => `No delivery confirmation yet for ${n} emails.`,
@@ -35,7 +35,7 @@ export const sent = {
 
 export const best = {
   title: 'What stood out', requested: 'Most file requests after', left: 'Most removals after', bounced: 'Most bounced addresses after',
-  requestedOf: (share: string): string => `${share} of recipients asked for a file`, leftOf: (share: string): string => `${share} of recipients were removed or marked it as spam`, bouncedOf: (share: string): string => `${share} of addresses bounced`,
+  requestedOf: (share: string): string => `${share} of recipients asked for a file`, leftOf: (share: string): string => `${share} of recipients were removed`, bouncedOf: (share: string): string => `${share} of addresses bounced`,
   quiet: (n: number, of: number): string => (n === of ? `Nobody was removed after any of the ${of} campaigns.` : `Nobody was removed after ${mailings(n)} out of ${of}.`),
   nothing: 'No campaign stood out, good or bad.', few: (min: number): string => `Comparing needs at least two campaigns sent to ${min} people or more.`,
   how: 'The comparison is by share of recipients, not by count.',
@@ -51,10 +51,11 @@ export const growth = {
 
 export const list = {
   title: 'Campaign by campaign', col: { subject: 'Subject', date: 'Sent on', sent: 'Sent' }, more: (n: number): string => `Show ${n} more`,
-  note: 'Removals and file requests are counted within a week of the email.',
+  note: 'Removals and file requests are counted within a week of the email. Someone removed after two campaigns is listed beside both, but counted once in the totals above.',
 } as const;
 
 export const groups = {
+  archived: '(archived)',
   title: 'By group', none: 'No groups yet.', col: { name: 'Group', active: 'Active today', mailings: 'Campaigns to group' },
   note: 'Based on who is in the group today.', capped: (shown: number, total: number): string => `Showing the ${shown} largest of ${total} groups. The download includes all of them.`,
 } as const;

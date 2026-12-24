@@ -8,7 +8,7 @@ import pg from 'pg';
 import { clusterIsUp, url as dbUrl } from '../helpers/db.ts';
 import { createTenant, createTestApp, type TestApp, type TestTenant } from '../helpers/app.ts';
 import { broadcastRecipients, configureSender, subscribeAndConfirm } from '../helpers/broadcast.ts';
-import { api, signIn, type Session } from '../helpers/dashboard.ts';
+import { api, endGroup, signIn, type Session } from '../helpers/dashboard.ts';
 import { BILLING_ON, activate, insertPlan } from '../helpers/billing.ts';
 import { manualClock, type ManualClock } from '../../src/lib/clock.ts';
 import { materializeRecipients } from '../../src/domain/broadcast/materialize.ts';
@@ -112,7 +112,7 @@ describe('Phase 2 gates: send-time pause, group gone, test send, membership prop
     const d = await mkDraft({ audienceKind: 'group', audienceGroupId: g.id });
     const listed = (await call('GET', '/api/groups')).body['groups'].find((x: R) => x.id === g.id);
     assert.equal(listed.draftsTargeting, 1, 'the delete confirmation shows how many drafts it will clear');
-    const del = await call('DELETE', `/api/groups/${g.id}`);
+    const del = await endGroup<R>(t, s, g.id, 'delete');
     assert.equal(del.status, 200);
     assert.equal(del.body['draftsCleared'], 1);
     await admin(`DELETE FROM groups WHERE tenant_id=$1`, [shop.id]);

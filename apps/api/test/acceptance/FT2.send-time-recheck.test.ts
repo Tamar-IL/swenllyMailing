@@ -9,7 +9,7 @@ import pg from 'pg';
 import { clusterIsUp, url as dbUrl } from '../helpers/db.ts';
 import { createTenant, createTestApp, type TestApp, type TestTenant } from '../helpers/app.ts';
 import { broadcastRecipients, configureSender, subscribeAndConfirm } from '../helpers/broadcast.ts';
-import { api, signIn, type Session } from '../helpers/dashboard.ts';
+import { api, endGroup, signIn, type Session } from '../helpers/dashboard.ts';
 import { manualClock, type ManualClock } from '../../src/lib/clock.ts';
 import { BILLING_ON, activate, insertPlan } from '../helpers/billing.ts';
 import { baseScenario } from '../../src/adapters/fakes/scenarios.ts';
@@ -97,7 +97,7 @@ describe('FT-2 P2-4: send-time re-check, membership digest, exhausted test sends
       const g = await mkGroup('לארכיון', [a]);
       const d = await mkDraft({ audienceKind: 'group', audienceGroupId: g.id });
       const before = nonOwnerMail();
-      await scheduleThen(d, () => api(t, s, 'POST', `/api/groups/${g.id}/archive`));
+      await scheduleThen(d, () => endGroup(t, s, g.id));
       assert.equal(await status(d.id), 'paused');
       assert.equal(await refusal(d.id), 'audience_group_unusable');
       assert.equal(nonOwnerMail(), before);
@@ -198,7 +198,7 @@ describe('FT-2 P2-4: send-time re-check, membership digest, exhausted test sends
       const g = await mkGroup('ייארכב', [a]);
       const g2 = await mkGroup('חלופה', [b]);
       const d = await mkDraft({ audienceKind: 'group', audienceGroupId: g.id });
-      await pausedBy(d, () => api(t, s, 'POST', `/api/groups/${g.id}/archive`));
+      await pausedBy(d, () => endGroup(t, s, g.id));
       assert.equal((await review(d.id)).body.pausedReason, 'audience_group_unusable');
       assert.equal((await api(t, s, 'PATCH', `/api/broadcasts/${d.id}`, { subject: 'נושא אחר' })).status, 409, 'the text of a paused broadcast stays frozen');
       const patched = await api<Draft>(t, s, 'PATCH', `/api/broadcasts/${d.id}`, { audienceKind: 'group', audienceGroupId: g2.id });

@@ -154,6 +154,12 @@ describe('several businesses', () => {
     } finally { Object.defineProperty(window.location, 'assign', { value: original, configurable: true }); }
   });
 
+  it('the advertising label is shown as fixed, with the reason, and is nothing to switch', async () => {
+    const { ui } = mount('/settings/sending');
+    await ui.findByText(ac.sending.labelAlways); await ui.findByText(ac.sending.labelWhy);
+    assert.equal(ui.queryAllByRole('checkbox').length, 0);
+  });
+
   it('every request says which business the page shows, uploads too', async () => {
     const { ui, log } = mount('/settings/business');
     await ui.findByLabelText(ac.business.phone);
@@ -429,6 +435,9 @@ describe('a file an editor added', () => {
     const dialog = await ui.findByRole('dialog', { name: ac.fileWaiting.approveTitle });
     await noAxe(dialog, { 'heading-order': { enabled: false } });   // every dialog's title is an h3, and this screen has no h2
     assert.equal(calls(log, 'POST', '/api/files/f1/approve').length, 0, 'nothing before the answer');
+    // What they are asked about can be read first: saved, not opened in the site.
+    const read = within(dialog).getByRole('link', { name: `${ac.fileWaiting.download}: ${F.name}` });
+    assert.deepEqual([read.getAttribute('href'), read.hasAttribute('download')], ['/api/files/f1/download', true]);
     fireEvent.click(within(dialog).getByRole('button', { name: ac.fileWaiting.approve }));
     await waitFor(() => assert.equal(calls(log, 'POST', '/api/files/f1/approve').length, 1));
   });
@@ -437,6 +446,7 @@ describe('a file an editor added', () => {
     const { ui } = mount('/files/f1', { ...routes, ...editor });
     assert.ok(seen(await ui.findByText(ac.fileWaiting.editor)));
     assert.ok(!seen(ui.queryByRole('button', { name: new RegExp(ac.fileWaiting.approve) })));
+    assert.equal(ui.queryAllByRole('link', { name: new RegExp(ac.fileWaiting.download) }).length, 0);
     assert.ok(!seen(ui.queryByRole('link', { name: he.files.addToBroadcast }))); assert.ok(!seen(ui.queryByText(he.files.blockTitle)));
   });
 });

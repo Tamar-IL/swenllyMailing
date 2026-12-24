@@ -320,6 +320,8 @@ export function BroadcastReportScreen() {
             ))}
           </ul>
         )}
+        {data.unsubscribesTotal > data.unsubscribes.length ? <p className="footnote">{hc.report.firstOf(data.unsubscribes.length, data.unsubscribesTotal)}</p> : null}
+        <p className="footnote">{hc.report.leftNote}</p>
       </Section>
 
       <p className="detail-back">

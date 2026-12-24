@@ -8,7 +8,7 @@ import { connectSuperuser, clusterIsUp } from '../helpers/db.ts';
 import { createTenant, createTestApp, type TestApp, type TestTenant } from '../helpers/app.ts';
 import { manualClock, type ManualClock } from '../../src/lib/clock.ts';
 import { broadcastById, configureSender, subscribeAndConfirm } from '../helpers/broadcast.ts';
-import { api, signIn, type Session } from '../helpers/dashboard.ts';
+import { api, endGroup, signIn, type Session } from '../helpers/dashboard.ts';
 import { listCampaigns, type CampaignPage, type CampaignRow } from '../../src/domain/dashboard/campaigns.ts';
 import { checkFixture } from '../../../web/test/helpers/contract.ts';
 import type { BulkResult } from '../../src/domain/broadcast/campaigns.ts';
@@ -86,7 +86,7 @@ describe('campaigns', () => {
     assert.equal((await schedule(empty)).status >= 400, true, 'and the gate refuses it too');
     const row = (await list(`?tab=drafts&audience=${g}`)).rows;
     assert.deepEqual(row.map((x) => x.id), [empty]); assert.equal(row[0]!.audience.groupName, 'חברים');
-    assert.equal((await api(t, s, 'DELETE', `/api/groups/${g}`)).status, 200);
+    assert.equal((await endGroup(t, s, g, 'delete')).status, 200);
     assert.equal((await steps(empty)).audience.missing, 'group_gone');
     await bulk({ action: 'delete', ids: [ready, noSubject, empty] });
   });

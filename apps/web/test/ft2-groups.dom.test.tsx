@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 const { render, cleanup, fireEvent, waitFor, within } = rtl;
 const { MemoryRouter, Route, Routes } = router;
 const { Toast } = await import('../src/components/primitives.tsx');
+const hg = await import('../src/i18n/heGrowth.ts');
 const { GroupsScreen } = await import('../src/pages/Groups.tsx');
 const { GroupDetailScreen } = await import('../src/pages/GroupDetail.tsx');
 
@@ -105,44 +106,73 @@ describe('group detail: delete, archive', () => {
     ...extra as Record<string, never>,
   });
 
-  it('a group a broadcast already used: 409 group_in_use shows the designed state and offers the archive', async () => {
-    const log = base({
-      [`DELETE /api/groups/${G1}`]: () => ({ status: 409, json: { error: 'group_in_use', remedy: 'archive' } }),
-      [`POST /api/groups/${G1}/archive`]: () => ({ json: { group: group({ archivedAt: '2026-12-13T10:00:00Z' }) } }),
-    } as never);
+  const use = (how: string, name: string | null, over: Record<string, unknown> = {}) => ({ how, id: `${how}-1`, name, status: null, at: null, blocksDelete: false, ...over });
+  const uses = (list: unknown[] = [], over: Record<string, unknown> = {}) => ({ json: { uses: list, sentTo: 0, canDelete: true, digest: 'd'.repeat(64), ...over } });
+
+  it('archive shows what uses the group and what will happen to each, and sends back the list it showed', async () => {
+    const all = Object.keys(hg.uses.archived).map((how) => use(how, how === 'import' ? null : `שם ${how}`, how === 'import' || how === 'mailing' ? { at: '2026-12-13T10:00:00Z', status: how === 'mailing' ? 'scheduled' : null } : {}));
+    const log = base({ [`/api/groups/${G1}/uses`]: () => uses(all), [`POST /api/groups/${G1}/archive`]: () => ({ json: { group: group({ archivedAt: '2026-12-13T10:00:00Z' }) } }) } as never);
     const ui = mount(`/subscribers/groups/${G1}`);
-    await ui.findAllByText('a@example.com');
-    fireEvent.click(ui.getByRole('button', { name: he.groups.delete }));
-    fireEvent.click(await ui.findByRole('button', { name: he.groups.deleteAction }));
-    await ui.findByText(he.groups.inUseTitle);
-    const body = ui.getByRole('alert');
-    assert.ok(body.textContent!.includes('VIP לקוחות'));
-    assert.equal(ui.queryByRole('button', { name: he.groups.deleteAction }), null, 'delete is no longer offered');
-    fireEvent.click(within(ui.getByRole('dialog')).getByRole('button', { name: he.groups.archive }));
-    await waitFor(() => assert.equal(calls(log, 'POST', `/api/groups/${G1}/archive`).length, 1));
+    fireEvent.click(await ui.findByRole('button', { name: he.groups.archive }));
+    const dialog = within(ui.getByRole('dialog'));
+    await dialog.findByText(hg.uses.intro(all.length));
+    for (const [how, effect] of Object.entries(hg.uses.archived)) { dialog.getByText(effect); if (how !== 'import') dialog.getByText(`שם ${how}`); }
+    assert.equal(calls(log, 'POST', `/api/groups/${G1}/archive`).length, 0, 'nothing before the owner says so');
+    fireEvent.click(dialog.getByRole('button', { name: he.groups.archive }));
+    await waitFor(() => assert.deepEqual(calls(log, 'POST', `/api/groups/${G1}/archive`)[0]!.body, { usesDigest: 'd'.repeat(64) }));
+  });
+
+  it('something began to use it in between: the new list is shown and nothing is archived until it is confirmed', async () => {
+    let n = 0;
+    const log = base({ [`/api/groups/${G1}/uses`]: () => uses(), [`POST /api/groups/${G1}/archive`]: () => (n++ === 0
+      ? { status: 409, json: { error: 'group_uses_changed', ...uses([use('form', 'טופס חדש')], { digest: 'e'.repeat(64) }).json } } : { json: { group: group() } }) } as never);
+    const ui = mount(`/subscribers/groups/${G1}`);
+    fireEvent.click(await ui.findByRole('button', { name: he.groups.archive }));
+    const dialog = within(ui.getByRole('dialog'));
+    await dialog.findByText(hg.uses.none);
+    fireEvent.click(dialog.getByRole('button', { name: he.groups.archive }));
+    await dialog.findByText(hg.uses.changed); dialog.getByText('טופס חדש');
+    fireEvent.click(dialog.getByRole('button', { name: he.groups.archive }));
+    await waitFor(() => assert.equal((calls(log, 'POST', `/api/groups/${G1}/archive`)[1]!.body as { usesDigest: string }).usesDigest, 'e'.repeat(64)));
+  });
+
+  it('a group that cannot be deleted says what stops it and offers the archive; one only the history holds says that', async () => {
+    base({ [`/api/groups/${G1}/uses`]: () => uses([use('automation_starts', 'סדרה', { blocksDelete: true }), use('form', 'טופס')], { canDelete: false }) } as never);
+    const ui = mount(`/subscribers/groups/${G1}`);
+    fireEvent.click(await ui.findByRole('button', { name: he.groups.delete }));
+    const dialog = within(ui.getByRole('dialog'));
+    await dialog.findByText(hg.uses.stuck); dialog.getByText(hg.uses.blocks); dialog.getByText('סדרה');
+    assert.equal(dialog.queryAllByRole('button', { name: he.groups.deleteAction }).length, 0, 'delete is not offered');
+    fireEvent.click(dialog.getByRole('button', { name: hg.uses.archiveInstead }));
+    dialog.getByText(hg.uses.archived['automation_starts']!);
+    cleanup();
+    base({ [`/api/groups/${G1}/uses`]: () => uses([], { canDelete: false, sentTo: 2 }) } as never);
+    const again = mount(`/subscribers/groups/${G1}`);
+    fireEvent.click(await again.findByRole('button', { name: he.groups.delete }));
+    await again.findByText(he.interpolate(he.groups.inUseBody, { name: 'VIP לקוחות' }).join(''));
   });
 
   it('a plain delete goes back to the list and says members stayed', async () => {
-    const log = base({ [`DELETE /api/groups/${G1}`]: () => ({ json: { deleted: true, draftsCleared: 0 } }), '/api/groups': () => ({ json: { groups: [] } }) } as never);
+    const log = base({ [`/api/groups/${G1}/uses`]: () => uses(), [`DELETE /api/groups/${G1}`]: () => ({ json: { deleted: true, draftsCleared: 0 } }), '/api/groups': () => ({ json: { groups: [] } }) } as never);
     const ui = mount(`/subscribers/groups/${G1}`);
     await ui.findAllByText('a@example.com');
     fireEvent.click(ui.getByRole('button', { name: he.groups.delete }));
-    ui.getByText(he.interpolate(he.groups.deleteConfirm, { name: 'VIP לקוחות' }).join(''));
+    await ui.findByText(he.interpolate(he.groups.deleteConfirm, { name: 'VIP לקוחות' }).join(''));
     fireEvent.click(ui.getByRole('button', { name: he.groups.deleteAction }));
     await ui.findByText(he.groups.emptyTitle);
     assert.equal(calls(log, 'DELETE', `/api/groups/${G1}`).length, 1);
   });
 
-  it('S-3: the confirmation says drafts lose their audience (with the count when known) and the toast reports draftsCleared', async () => {
+  it('S-3: the confirmation names the drafts that lose their audience and the toast reports draftsCleared', async () => {
     base({
-      [`/api/groups/${G1}`]: () => ({ json: { group: group({ draftsTargeting: 3 }) } }),
+      [`/api/groups/${G1}/uses`]: () => uses([use('draft', 'טיוטה א', { status: 'draft' })]),
       [`DELETE /api/groups/${G1}`]: () => ({ json: { deleted: true, draftsCleared: 3 } }),
       '/api/groups': () => ({ json: { groups: [] } }),
     } as never);
     const ui = mount(`/subscribers/groups/${G1}`);
     await ui.findAllByText('a@example.com');
     fireEvent.click(ui.getByRole('button', { name: he.groups.delete }));
-    ui.getByText(he.interpolate(he.groups.deleteDrafts, { n: 3 }).join(''));
+    await ui.findByText('טיוטה א'); ui.getByText(hg.uses.deleted['draft']!);
     fireEvent.click(ui.getByRole('button', { name: he.groups.deleteAction }));
     await ui.findByText(he.interpolate(he.groups.deletedWithDrafts, { n: 3 }).join(''));
   });

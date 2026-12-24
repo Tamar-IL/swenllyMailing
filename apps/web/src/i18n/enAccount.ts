@@ -133,7 +133,8 @@ export const clockOf = (zone: string): string => `${zones[zone] ?? zone} time`;
 export const sending = {
   replies: 'Where replies go',
   label: 'Marketing emails',
-  labelToggle: 'Add “פרסומת” (advertisement) at the start of every campaign’s subject',
+  labelAlways: 'Every campaign goes out with [פרסומת] (advertisement) at the start of its subject. We add it for you.',
+  labelWhy: 'The law requires advertising emails to be marked this way, so it can’t be switched off.',
 } as const;
 
 export const signup = {
@@ -304,6 +305,7 @@ export const fileWaiting = {
   link: 'Link for recipients with filtered internet',
   address: 'Request address by email',
   later: 'After the business owner approves',
+  download: 'Download to check',
   approve: 'Approve file',
   approveTitle: 'Approve this file?',
   approveBody: 'It will get a link and a request address, and anyone who receives them can get the file. Make sure you know what is in it.',

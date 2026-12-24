@@ -8,6 +8,8 @@ import { createTenant, createTestApp, type TestApp, type TestTenant } from '../h
 import { deliverInbound } from '../helpers/inbound.ts';
 import { broadcastRecipients, composeBroadcast, configureSender, subscribeAndConfirm, tenantRow } from '../helpers/broadcast.ts';
 import { api, signIn } from '../helpers/dashboard.ts';
+import { activate, insertPlan } from '../helpers/billing.ts';
+import { baseScenario } from '../../src/adapters/fakes/scenarios.ts';
 import { manualClock } from '../../src/lib/clock.ts';
 import { resolveAudience } from '../../src/domain/broadcast/audience.ts';
 import { createDraft, scheduleSend, updateDraft } from '../../src/domain/broadcast/compose.ts';
@@ -43,13 +45,13 @@ describe('the preference centre by mail', { skip: !clusterIsUp() }, () => {
   const count = (groupId: string | null) => t.db.withTenant(shop.id, (tx) => countSendable(tx, shop.id, clock.now(), groupId));
 
   /** A mailing through the real gate, to a group or to everyone, not yet run. */
-  async function schedule(groupId: string | null): Promise<string> {
+  async function schedule(groupId: string | null, inDays = 0): Promise<string> {
     const tenant = await tenantRow(t.db, shop.id);
     const out = await t.db.withTenant(shop.id, async (tx) => {
       const draft = await createDraft(tx, { tenant, subject: 'עדכון', bodyText: 'שלום, יש לנו עדכון קטן לשתף אתכם.', bodyHtml: null, isSelfTest: false });
       const audience = await resolveAudience(tx, shop.id, groupId === null ? 'all' : 'group', groupId);
       const saved = await updateDraft(tx, { tenant, broadcastId: draft.id, subject: draft.subject, bodyText: draft.bodyText, bodyHtml: null, audience });
-      return scheduleSend(tx, t.app.queue, { tenant, broadcastId: saved.id, contentDigest: saved.contentDigest, at: clock.now(), config: t.app.compose, attachmentBytes: [], immediate: false });
+      return scheduleSend(tx, t.app.queue, { tenant, broadcastId: saved.id, contentDigest: saved.contentDigest, at: new Date(clock.now().getTime() + inDays * DAY), config: t.app.compose, attachmentBytes: [], immediate: false });
     });
     assert.ok(out.ok, JSON.stringify(out));
     return out.broadcast.id;
@@ -58,7 +60,9 @@ describe('the preference centre by mail', { skip: !clusterIsUp() }, () => {
   const got = async (id: string) => (await broadcastRecipients(t.db, shop.id, id)).filter((r) => r.status === 'sent').map((r) => r.email).sort();
 
   before(async () => {
-    t = await createTestApp({ label: 'prefs', clock });
+    // One file writes far more than the fake provider's default day of 300.
+    const base = baseScenario('default');
+    t = await createTestApp({ label: 'prefs', clock, scenario: { ...base, outbound: { ...base.outbound, dailyBudget: 100_000 } } });
     shop = await createTenant(t.db, 'shop');
     await configureSender(t.db, shop.id);
     torah = await group('תורה'); sales = await group('מבצעים'); plain = await group('ותיקים');
@@ -444,7 +448,6 @@ describe('the preference centre by mail', { skip: !clusterIsUp() }, () => {
     await say(who, shop.address(''), 'הסר');
     await clock.advance(DAY);
     await person(who);
-    await clock.advance(DAY); // the day's sending allowance of the mailings above is used up
     const m = await schedule(null); await run();
     assert.ok((await got(m)).includes(who));
   });
@@ -482,5 +485,37 @@ describe('the preference centre by mail', { skip: !clusterIsUp() }, () => {
     const seen = await t.db.withTenant(other.id, async (tx) => (await tx.query(`SELECT 1 FROM preference_changes UNION ALL SELECT 1 FROM preference_mails UNION ALL SELECT 1 FROM preference_group_waits`)).rowCount);
     assert.equal(seen, 0, 'row security');
     void composeBroadcast;
+  });
+
+  it('somebody who left out the topic is not reported as waiting for plan room', async () => {
+    // Its own business (a tiny plan stays on it), last in the file.
+    shop = await createTenant(t.db, 'room'); await configureSender(t.db, shop.id);
+    torah = await group('תורה ב'); sales = await group('מבצעים ב'); await config();
+    const [a, b] = ['room1@s.example', 'room2@s.example'];
+    const owner = await signIn(t, shop, { email: 'room@shop.example' });
+    const topic = sales;
+    const made = await api<{ automation: { id: string } }>(t, owner, 'POST', '/api/automations', { name: 'מקום', trigger: { kind: 'joined_group', groupId: topic } });
+    const aid = made.body.automation.id;
+    await api(t, owner, 'POST', `/api/automations/${aid}/steps`, { kind: 'message', subject: 'מבצע ראשון', delayMinutes: 1440, bodyText: 'שלום, יש מבצע.' });
+    const fresh = await api<{ automation: { reviewDigest: string } }>(t, owner, 'GET', `/api/automations/${aid}`);
+    const on = await api<{ ok: boolean }>(t, owner, 'POST', `/api/automations/${aid}/activate`, { reviewDigest: fresh.body.automation.reviewDigest, acknowledgeWarnings: true });
+    assert.equal(on.body.ok, true, JSON.stringify(on.body));
+    await clock.advance(60_000);
+    const sweep = async () => { await sweepAutomations(t.db, t.app.queue, clock.now(), { billingEnabled: true, restPause: false, onError: (_id, e) => { throw e; } }); await t.app.worker.drain(); };
+    await activate(t, shop.id, (await insertPlan(t, { periodBroadcastSends: 1, maxActiveSubscribers: 1000 })).id,
+      new Date(clock.now().getTime() - DAY), new Date(clock.now().getTime() + 30 * DAY));
+    await person(a); await person(b);
+    const ra = await ask(a); await say(a, ra, '2');
+    await clock.advance(1000);
+    const rb = await ask(b); await say(b, rb, '2');
+    await sweep();
+    // A mailing to the topic is scheduled, so b stays in the group (and in the run) until it has its list.
+    await schedule(sales, 10);
+    await say(b, rb, '1');
+    assert.ok((await groupsOf((await t.db.withTenant(shop.id, async (tx) => (await tx.query<{ id: string }>(`SELECT id FROM subscribers WHERE email = $1::citext`, [b])).rows[0]!.id)))).includes(sales));
+    await clock.advance(DAY + 60_000); await sweep(); await sweep();
+    const limited = await t.db.withTenant(shop.id, async (tx) => (await tx.query<{ at: Date | null }>(`SELECT plan_limited_at AS at FROM automations WHERE id = $1`, [aid])).rows[0]!.at);
+    assert.equal(mailsTo(a).filter((m) => m.subject.includes('מבצע ראשון')).length, 1);
+    assert.equal(limited, null, 'nobody is waiting for room: the other one left the topic out');
   });
 });

@@ -8,7 +8,7 @@ import { campaignFixture, campaignPageFixture } from './helpers/contract.ts';
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import axe from 'axe-core';
-import type { ReactNode } from 'react';
+import { Profiler, type ReactNode } from 'react';
 
 const { render, cleanup, fireEvent, waitFor, within } = rtl;
 const { MemoryRouter, Route, Routes, useLocation } = router;
@@ -22,8 +22,8 @@ const id = (n: number): string => `bbbbbbbb-0000-4000-8000-${String(n).padStart(
 const F1 = 'ffffffff-1111-4111-8111-111111111111';
 const Where = () => { const l = useLocation(); return <output data-testid="where">{l.pathname + l.search}</output>; };
 const Signed = ({ children }: { children: ReactNode }) => (hooks.useAuth().state.status === 'signedIn' ? <>{children}</> : null);
-const mount = (path: string) => render(
-  <hooks.ToastProvider><hooks.AuthProvider><Signed>
+const mount = (path: string, onCommit: () => void = () => undefined) => render(
+  <Profiler id="screen" onRender={onCommit}><hooks.ToastProvider><hooks.AuthProvider><Signed>
     <MemoryRouter initialEntries={[path]}>
       <main><Routes>
         <Route path="broadcasts" element={<BroadcastsScreen />} />
@@ -33,7 +33,7 @@ const mount = (path: string) => render(
       <Where />
     </MemoryRouter>
     <Toast />
-  </Signed></hooks.AuthProvider></hooks.ToastProvider>,
+  </Signed></hooks.AuthProvider></hooks.ToastProvider></Profiler>,
 );
 type Ui = ReturnType<typeof mount>;
 afterEach(() => cleanup());
@@ -151,6 +151,27 @@ describe('the campaigns list', () => {
     assert.equal((ui.getByRole('checkbox', { name: hc.list.select('ט3') }) as HTMLInputElement).checked, false, 'a row that came later is not ticked by itself');
     assert.ok(calls(log, 'GET', '/api/campaigns').some((c) => c.path.includes('cursor=c1')));
   });
+});
+
+describe('a settled screen is quiet', () => {
+  // An unstable effect dependency or a "load more" that feeds itself would freeze the owner's browser. Commits and requests
+  // are counted after the first answer: with nobody touching the screen there are none.
+  for (const [name, path] of [['list with more to load', '/broadcasts?tab=drafts'], ['first tab picked by the screen', '/broadcasts'],
+    ['search and filters', `/broadcasts?tab=drafts&q=x&folder=${F1}`], ['outbox (polls every 15 s, not sooner)', '/broadcasts?tab=outbox']] as const) {
+    it(name, async () => {
+      let commits = 0;
+      const log = installFetch({ '/api/groups': () => ({ json: { groups: [] } }), '/api/campaigns': ({ path: p }) => ({ json: campaignPageFixture([
+        campaignFixture({ id: id(1), subject: 'א', designed: true }), campaignFixture({ id: id(2), subject: 'ב', status: 'scheduled', scheduledAt: '2026-12-30T10:00:00Z' })], p, { nextCursor: 'more' }) }) });
+      const ui = mount(path, () => { commits += 1; });
+      await waitFor(() => assert.ok(ui.container.querySelectorAll('.campaign').length > 0));
+      await wait(400);
+      const before = [commits, log.length];
+      await wait(800);
+      assert.deepEqual([commits, log.length], before);
+      assert.ok(commits < 25, `${commits} commits to settle`);
+      assert.ok(calls(log, 'GET', '/api/campaigns').length <= 2);
+    });
+  }
 });
 
 describe('acting on mailings', () => {

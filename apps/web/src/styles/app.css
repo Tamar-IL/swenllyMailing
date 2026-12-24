@@ -980,6 +980,10 @@
   font-size:var(--fs-400); font-weight:var(--fw-semibold); line-height:var(--lh-dense); }
 .permission__declare .checkbox{ font-size:var(--fs-400); font-weight:var(--fw-semibold); align-items:center; }
 .permission__declare input{ inline-size:24px; block-size:24px; flex:none; accent-color:var(--c-accent); }
+.permission__declare{ flex-direction:column; gap:var(--sp-1); }
+.permission__declare .checkbox{ align-items:flex-start; }
+.permission__declare .field__help{ margin:0; }
+.permission .btn--text{ white-space:normal; text-align:start; block-size:auto; min-block-size:32px; padding-inline:0; }
 .permission__full{ font-size:var(--fs-200); color:var(--text-secondary); max-inline-size:var(--measure-prose); }
 .permission__how{ max-inline-size:360px; }
 .permission__how .input{ block-size:44px; }

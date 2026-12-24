@@ -56,7 +56,7 @@ export function BusinessMenu() {
     <>
       <Popover
         className="business-menu" align="start" label={ac.header.business(me.tenant.displayName)}
-        button={<><span className="business-menu__name"><bdi dir="auto">{me.tenant.displayName}</bdi></span><IconChevron size={16} className="business-menu__arrow" /></>}
+        button={<><span className="business-menu__name" dir="auto">{me.tenant.displayName}</span><IconChevron size={16} className="business-menu__arrow" /></>}
       >
         {(close) => <Businesses onJoin={() => { close(); setJoining(true); }} />}
       </Popover>

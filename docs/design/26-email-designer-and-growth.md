@@ -93,13 +93,16 @@ For each active automation, under a row lock that a second worker skips (`FOR NO
 4. **Move**: steps in order. A condition stores its answer. A message puts the person in the ordinary send queue, within the plan. An action runs once.
 5. **Finish**: nothing next and nothing waiting to go out.
 
-The send job repeats step 2 at the start of every batch, so a message held over Shabbat is checked again when it leaves.
+The send job repeats step 2 at the start of every batch and again for each person as their turn comes, so a message held over Shabbat, or a long batch, is checked when it leaves.
 
+- Who a step is for is part of the selection itself (`readyFor` in `sweep.ts`): not late, and not in the flow before the step was added. Marking the others is
+  bookkeeping, one batch at a time, and nothing depends on it having finished.
 - A message or action more than 7 days late is dropped; a condition is always answered, because the steps after it need the answer.
 - A step added while paused applies only to people who enter after it was added.
 - **People halfway through when 0386 runs** need no conversion: the first sweep opens their runs from the same events, and a message they
   already have is marked as such, never sent again.
 - Someone who leaves the list, or the trigger group, stops there. If they come back they go again, but never get the same message twice. At most 5 rounds.
+  A message that was still in the queue when they left (`automation_left`) never went out, so it goes back in the queue when they return.
 - `file_requests.created_at` comes from the database clock, so the file triggers read `resolved_at` (when the file was granted, injected clock).
 
 ### 4.4 Conditions, exits, actions, triggers
@@ -116,7 +119,8 @@ The send job repeats step 2 at the start of every batch, so a message held over 
   be deleted while an automation starts from it.
 - **Again** (0387, `automations.repeat_months`): once per person is the default. With N, somebody who comes back (rejoins the group or the list, asks again)
   goes through again if their last go is over and at least N months, counted in days, passed since it began. Each go has its own `occurrence` (0, 1, 2),
-  so the unique key still holds each message to once per go. `repeat_since` keeps the choice from reaching back to returns from before it was approved.
+  so the unique key still holds each message to once per go. A group by date ("birthday this week") takes at most 11 months, and fewer when its
+  rule spans many days (`maxRepeatMonths`): somebody can begin on the last of those days, and next year the group opens on the first. Refused on saving and on activation. `repeat_since` keeps the choice from reaching back to returns from before it was approved.
   A return that comes too early is not kept for later. For a group filled by a date the screen warns when "once" is chosen, and offers half a year at most:
   the week can open a day earlier next year, and "12 months" would then miss it.
 
@@ -175,8 +179,17 @@ both as typed and as a reader with no name gets them. L-04 accepts a button only
 
 ## 8. Rolling it out
 
-Stop the worker, migrate (0351 to 0355), then start the new web and worker. An old worker running against new rows would mail `{שם}` as typed
-and show every reader the blocks meant for one group. The same order holds for 0385 and 0386 (flows): the old sweep reads columns that 0386 drops. 0351 checks the whole `broadcast_recipients` table once, under a lock.
+`release.sh` decides the order, not the person at the keyboard. `db/release-notes.txt` says of every migration from 0351 on whether the release before
+it can keep running on the new schema, and why not. For these it cannot: 0351 (an old worker mails `{שם}` as typed and shows every reader the blocks meant
+for one group), 0353, 0355, 0360, 0365, 0386 (drops columns the old sweep reads, replaces the unique key it writes by) and 0387. When one of them is pending the
+script stops **web and worker**, dumps, migrates, and starts the new release. The old image is never started again after that; the way back is the dump,
+and the script prints the commands. All the others are applied while the old release serves.
+
+**A new migration must answer the question**: a line in the file, `-- release: stop-first` or `-- release: compatible`, or a line in `db/release-notes.txt`
+(the only choice once the file may have been applied somewhere, because files are checksummed). `release-notes.test.ts` fails without an answer. Ask it this way:
+if the release before this one runs for ten minutes on this schema, with rows the new release wrote, does it break, or mail something wrong?
+
+0351 checks the whole `broadcast_recipients` table once, under a lock.
 
 ## 9. Pictures and brand
 

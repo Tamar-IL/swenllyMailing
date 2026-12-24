@@ -168,7 +168,7 @@ describe('flows: leaving', () => {
       w.s = await signIn(w.t, w.shop, { email: 'later@shop.example' });
       const v = await read(w, a.id);
       assert.deepEqual(stepOf(v, second).left, { file: 1, group: 1, removed: 1 });
-      assert.equal(v.people.left, 2);
+      assert.equal(v.people.left, 3);
       // Asking again after a series that ended does not start it again.
       await w.clock.advance(HOUR); await tick(w); assert.deepEqual(subjects(w, 'asked@reader.example'), ['1']);
     });

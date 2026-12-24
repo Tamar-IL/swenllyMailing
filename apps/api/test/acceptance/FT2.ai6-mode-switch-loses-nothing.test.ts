@@ -96,7 +96,7 @@ describe('AI-6: switching between the assistant and manual setup loses nothing',
     const ready = await api<BatchView>(t, s, 'POST', `/api/imports/${batchId}/ready`, readyBody(mapped));
     assert.equal(ready.status, 200, JSON.stringify(ready.body));
     const st = await setup();
-    assert.deepEqual(st.steps.map((x) => [x.step, x.status]), [['recipients', 'done'], ['groups', 'done'], ['template', 'done'], ['test_email', 'not_started']]);
+    assert.deepEqual(st.steps.map((x) => [x.step, x.status]), [['recipients', 'in_progress' /* saved: nobody was asked yet */], ['groups', 'done'], ['template', 'done'], ['test_email', 'not_started']]);
     assert.equal(st.steps.find((x) => x.step === 'template')!.latestName, 'ברכה');
   });
 

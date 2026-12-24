@@ -46,8 +46,12 @@ export const noticeAutomationPaused = (tx: Tx, queue: Queue, tenant: Owner, auto
   send(tx, queue, tenant, 'broadcast_paused_notice', at, `automation:${automationId}`, { broadcastSubject: name, automation: true, reason });
 
 /** All sending of the business was stopped by the bounce and complaint limits. */
-export const noticeSendingStopped = (tx: Tx, queue: Queue, tenant: Owner, metric: string, at: Date): Promise<void> =>
-  send(tx, queue, tenant, 'trouble_notice', at, `stopped:${tenant.id}`, { reason: metric === 'complaint_rate' ? 'stopped_complaints' : 'stopped_bounces' });
+export const noticeSendingStopped = (
+  tx: Tx, queue: Queue, tenant: Owner, v: { metric: string; mail: 'mailings' | 'other'; count: number; sends: number }, at: Date,
+): Promise<void> =>
+  send(tx, queue, tenant, 'trouble_notice', at, `stopped:${tenant.id}`, {
+    reason: v.metric === 'complaint_rate' ? 'stopped_complaints' : 'stopped_bounces', count: v.count, sentCount: v.sends, automation: v.mail === 'other',
+  });
 
 /** Bounces or complaints above the ordinary, before anything is stopped. At most once a week. */
 export async function noticeTrouble(

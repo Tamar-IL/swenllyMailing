@@ -174,7 +174,7 @@ describe('ACCOUNT: the mails an owner gets', () => {
       await noticeBroadcastStuck(tx, q, tenant, { ...b, id: 'x3' }, 2, at);
       await noticeBroadcastOver(tx, q, tenant, { ...b, id: 'x4' }, { sent: 5, failed: 2, skipped: 1 }, at);
       await noticeBroadcastOver(tx, q, tenant, { ...b, id: 'x5' }, { sent: 5, failed: 0, skipped: 1 }, at);
-      await noticeSendingStopped(tx, q, tenant, 'complaint_rate', at);
+      await noticeSendingStopped(tx, q, tenant, { metric: 'complaint_rate', mail: 'mailings', count: 1, sends: 300 }, at);
     });
     await w.t.app.worker.drain();
     const subjects = w.t.outbound.to(w.shop.ownerEmail).slice(before).map((m) => m.subject).sort();

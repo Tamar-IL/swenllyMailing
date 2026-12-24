@@ -72,6 +72,8 @@ function sendOnce(deps: SendOwnerTestDeps): JobHandler {
 
     const tenant = await deps.db.withSystem((tx) => findTenantById(tx, tenantId));
     if (!tenant) throw new Error(`send_owner_test: tenant ${tenantId} no longer exists`);
+    // A suspended or closed business sends nothing, a test included.
+    if (tenant.status !== 'active') { await settleFailed(deps, tenantId, testSendId, 'business_inactive'); return; }
 
     const plan = await deps.db.withTenant(tenantId, async (tx) => {
       const r = await tx.query<Row>(

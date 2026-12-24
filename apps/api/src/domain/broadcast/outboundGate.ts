@@ -72,17 +72,22 @@ export const BREAKER = {
   minSample: 200,
 } as const;
 
-export type BreakerMeasurement = {
-  sends: number;
-  hardBounces: number;
-  complaints: number;
+export type ClassMeasurement = { sends: number; hardBounces: number; complaints: number };
+
+/**
+ * Bounces are compared like with like: the top numbers are MAILINGS' sends and bounces, `other` is the bounces of everything
+ * else (confirmations, welcomes, invitations) against its own sends. COMPLAINTS are not split: a person marking any mail of
+ * this business as spam counts against its mailings, so one complaint still stops a small sender.
+ */
+export type BreakerMeasurement = ClassMeasurement & {
+  other?: ClassMeasurement;
   /** Where the window actually started: `max(at - 24h, last operator resume)`. */
   since: Date;
 };
 
 export type BreakerVerdict =
   | { tripped: false }
-  | { tripped: true; metric: 'hard_bounce_rate' | 'complaint_rate'; rate: number; threshold: number; reason: string };
+  | { tripped: true; mail: 'mailings' | 'other'; count: number; sends: number; metric: 'hard_bounce_rate' | 'complaint_rate'; rate: number; threshold: number; reason: string };
 
 /**
  * Measure on a TENANT transaction (`delivery_events` is tenant-class: the system role cannot read
@@ -95,42 +100,57 @@ export async function measureTenant(
 ): Promise<BreakerMeasurement> {
   const cutoff = new Date(at.getTime() - BREAKER.windowMs);
   const since = resumedAt && resumedAt > cutoff ? resumedAt : cutoff;
-  const sends = await tx.query<{ n: string }>(
-    `SELECT count(*)::text AS n FROM outbound_sends
-      WHERE tenant_id = $1 AND message_class = 'broadcast' AND sent_at >= $2 AND sent_at <= $3`,
+  const sends = await tx.query<{ mailings: string; other: string }>(
+    `SELECT count(*) FILTER (WHERE message_class = 'broadcast')::text AS mailings,
+            count(*) FILTER (WHERE message_class <> 'broadcast')::text AS other
+       FROM outbound_sends WHERE tenant_id = $1 AND sent_at >= $2 AND sent_at <= $3`,
     [tenantId, since, at]);
-  const events = await tx.query<{ hard: string; complaints: string }>(
-    `SELECT count(DISTINCT email) FILTER (WHERE event_type = 'hard_bounce')::text AS hard,
-            count(DISTINCT email) FILTER (WHERE event_type = 'complaint')::text   AS complaints
-       FROM delivery_events
-      WHERE tenant_id = $1 AND received_at >= $2 AND received_at <= $3`,
+  // Each bounce is counted beside the kind of mail it is about. One we cannot attribute counts against the mailings.
+  const events = await tx.query<{ other: boolean; hard: string }>(
+    `SELECT COALESCE(e.broadcast_id IS NULL AND s.message_class <> 'broadcast', false) AS other,
+            count(DISTINCT e.email) FILTER (WHERE e.event_type = 'hard_bounce')::text AS hard
+       FROM delivery_events e
+       LEFT JOIN outbound_sends s ON s.tenant_id = e.tenant_id AND s.provider = e.provider AND s.provider_message_id = e.provider_message_id
+      WHERE e.tenant_id = $1 AND e.received_at >= $2 AND e.received_at <= $3
+      GROUP BY 1`,
     [tenantId, since, at]);
+  const bounces = (other: boolean): number => Number(events.rows.find((r) => r.other === other)?.hard ?? '0');
   return {
-    sends: Number(sends.rows[0]?.n ?? '0'),
-    hardBounces: Number(events.rows[0]?.hard ?? '0'),
-    complaints: Number(events.rows[0]?.complaints ?? '0'),
+    sends: Number(sends.rows[0]?.mailings ?? '0'), hardBounces: bounces(false),
+    // One person is one complaint, whichever mail they marked.
+    complaints: Number((await tx.query<{ n: string }>(
+      `SELECT count(DISTINCT email)::text AS n FROM delivery_events WHERE tenant_id = $1 AND event_type = 'complaint' AND received_at >= $2 AND received_at <= $3`,
+      [tenantId, since, at])).rows[0]?.n ?? '0'),
+    other: { sends: Number(sends.rows[0]?.other ?? '0'), hardBounces: bounces(true), complaints: 0 },
     since,
   };
 }
 
 /** Pure: the thresholds, strictly greater-than, over the minimum sample. */
-export function evaluateBreaker(m: BreakerMeasurement): BreakerVerdict {
+function judge(m: ClassMeasurement, mail: 'mailings' | 'other'): BreakerVerdict {
   if (m.sends < BREAKER.minSample) return { tripped: false };
+  const what = mail === 'mailings' ? '' : ' of other mail (confirmations, invitations)';
   const hard = m.hardBounces / m.sends;
   if (hard > BREAKER.hardBounceRate) {
     return {
-      tripped: true, metric: 'hard_bounce_rate', rate: hard, threshold: BREAKER.hardBounceRate,
-      reason: `hard-bounce rate ${(hard * 100).toFixed(2)}% (${m.hardBounces}/${m.sends}) over the last 24h exceeds ${BREAKER.hardBounceRate * 100}%`,
+      tripped: true, mail, count: m.hardBounces, sends: m.sends, metric: 'hard_bounce_rate', rate: hard, threshold: BREAKER.hardBounceRate,
+      reason: `hard-bounce rate${what} ${(hard * 100).toFixed(2)}% (${m.hardBounces}/${m.sends}) over the last 24h exceeds ${BREAKER.hardBounceRate * 100}%`,
     };
   }
   const complaint = m.complaints / m.sends;
   if (complaint > BREAKER.complaintRate) {
     return {
-      tripped: true, metric: 'complaint_rate', rate: complaint, threshold: BREAKER.complaintRate,
-      reason: `complaint rate ${(complaint * 100).toFixed(3)}% (${m.complaints}/${m.sends}) over the last 24h exceeds ${BREAKER.complaintRate * 100}%`,
+      tripped: true, mail, count: m.complaints, sends: m.sends, metric: 'complaint_rate', rate: complaint, threshold: BREAKER.complaintRate,
+      reason: `complaint rate${what} ${(complaint * 100).toFixed(3)}% (${m.complaints}/${m.sends}) over the last 24h exceeds ${BREAKER.complaintRate * 100}%`,
     };
   }
   return { tripped: false };
+}
+
+/** Mailings first, then everything else; each against its own sends. */
+export function evaluateBreaker(m: BreakerMeasurement): BreakerVerdict {
+  const mailings = judge(m, 'mailings');
+  return mailings.tripped || !m.other ? mailings : judge(m.other, 'other');
 }
 
 /** System pool. `true` when this call set the pause (it was not already set). */

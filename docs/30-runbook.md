@@ -491,9 +491,15 @@ Notes the build adds to those steps: set the SNS topic's `SignatureVersion` attr
 
     npx tsx scripts/tenant-settings.ts --operator "<you> (<ticket>)" --clear-provider-halt ses --reason "<what AWS said>"
 
-**The per-tenant breaker (R20-6).** A tenant whose rolling 24 h hard-bounce rate exceeds 3% or complaint rate exceeds 0.08% (at least 200 broadcast sends in the window; one complaint trips it below 1,250 sends) is paused: its broadcasts wait, other tenants send, the owner's next digest says so, and one `outbound.tenant_breaker` alert goes to the operator. The tenant cannot clear it (database trigger). Review the list with the owner (stale import? purchased list?), then:
+**The per-tenant breaker (R20-6).** A tenant whose rolling 24 h hard-bounce rate exceeds 3% or complaint rate exceeds 0.08% (at least 200 broadcast sends in the window; one complaint, on any mail, trips it below 1,250 sends; bounces of mailings are divided by mailings, and bounces of other mail by other mail, with their own 200) is paused: its broadcasts wait, other tenants send, the owner's next digest says so, and one `outbound.tenant_breaker` alert goes to the operator. The tenant cannot clear it (database trigger). Review the list with the owner (stale import? purchased list?), then:
 
     npx tsx scripts/tenant-settings.ts --operator "<you> (<ticket>)" --resume-outbound <slug> --reason "<what was fixed>"
+
+**Daily limit per business.** Each plan has a daily figure (`plan_daily_limits`; proposed, for the founder to confirm). To raise or lower one business (audited; `plan` returns it to the plan):
+
+    npx tsx scripts/tenant-settings.ts --operator "<you> (<ticket>)" --set-daily-limit <slug> --limit <number|plan> --reason "<why>"
+
+The provider quota still bounds it. `boot.provider_quota_cannot_carry_plans` in the log means: raise the quota with the provider.
 
 The breaker measures only from the resume instant on, so the same 24 hours do not re-trip it; held broadcasts continue on their next hourly re-check.
 

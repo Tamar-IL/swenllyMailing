@@ -233,10 +233,9 @@ export async function findTenantById(tx: Tx, id: string): Promise<TenantRow | nu
 
 export type Resolution =
   | { ok: true; tenant: TenantRow; slot: IntentSlot; candidate: AddressCandidate }
-  | {
-      ok: false;
-      reason: 'not_our_domain' | 'unparseable' | 'unknown_tenant' | 'tenant_inactive' | 'ambiguous';
-    };
+  | { ok: false; reason: 'not_our_domain' | 'unparseable' | 'unknown_tenant' | 'ambiguous' }
+  /** Suspended or closed. Named, because a request to LEAVE is still honoured (`pipeline.ts`); nothing else is. */
+  | { ok: false; reason: 'tenant_inactive'; tenant: TenantRow; slot: IntentSlot; candidate: AddressCandidate };
 
 
 /**
@@ -263,7 +262,7 @@ export async function resolveAddress(
     const tenant = await findTenantBySlug(tx, plusCandidate.slug);
     if (!tenant) return { ok: false, reason: 'unknown_tenant' };
     // RT2-05: decided on this tenant's status, whatever it is — there is no lower tier to fall to.
-    if (tenant.status !== 'active') return { ok: false, reason: 'tenant_inactive' };
+    if (tenant.status !== 'active') return { ok: false, reason: 'tenant_inactive', tenant, slot: plusCandidate.slot, candidate: plusCandidate };
     return { ok: true, tenant, slot: plusCandidate.slot, candidate: plusCandidate };
   }
 
@@ -289,11 +288,11 @@ export async function resolveAddress(
       // DOWNGRADED to a `bare` reading (see the file amendment): this shape is provably
       // ambiguous, so it no longer gets to assert an unconditional, body-independent intent.
       const downgraded: AddressCandidate = { slug: singleDash.candidate.slug, slot: { kind: 'bare' }, confidence: 'dash' };
-      if (singleDash.tenant.status !== 'active') return { ok: false, reason: 'tenant_inactive' };
+      if (singleDash.tenant.status !== 'active') return { ok: false, reason: 'tenant_inactive', tenant: singleDash.tenant, slot: downgraded.slot, candidate: downgraded };
       return { ok: true, tenant: singleDash.tenant, slot: downgraded.slot, candidate: downgraded };
     }
     // RT2-05: decided on the bare tenant's status, whatever it is — never fall through to dash.
-    if (bareTenant.status !== 'active') return { ok: false, reason: 'tenant_inactive' };
+    if (bareTenant.status !== 'active') return { ok: false, reason: 'tenant_inactive', tenant: bareTenant, slot: bareCandidate!.slot, candidate: bareCandidate! };
     return { ok: true, tenant: bareTenant, slot: bareCandidate!.slot, candidate: bareCandidate! };
   }
 
@@ -301,7 +300,7 @@ export async function resolveAddress(
   if (dashResolved.length > 1) return { ok: false, reason: 'ambiguous' };
   const dashPick = dashResolved[0];
   if (dashPick) {
-    if (dashPick.tenant.status !== 'active') return { ok: false, reason: 'tenant_inactive' };
+    if (dashPick.tenant.status !== 'active') return { ok: false, reason: 'tenant_inactive', tenant: dashPick.tenant, slot: dashPick.candidate.slot, candidate: dashPick.candidate };
     return { ok: true, tenant: dashPick.tenant, slot: dashPick.candidate.slot, candidate: dashPick.candidate };
   }
   return { ok: false, reason: 'unknown_tenant' };

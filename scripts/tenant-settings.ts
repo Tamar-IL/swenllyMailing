@@ -53,6 +53,10 @@
  *    on their next re-check (within 15 minutes). Audits `outbound.provider_halt_cleared`. Clear it
  *    only after the provider (AWS) has lifted the pause.
  *
+ * 6. **`--set-daily-limit <tenant-slug> --limit <number|plan> --reason "<text>"`.** How many mailing messages this business may
+ *    send in a day, above or below its plan's (`plan_daily_limits`); `plan` returns it to the plan's. The provider's own quota
+ *    still bounds it. Audited as `tenant.daily_limit_set` with the before and after.
+ *
  * At least one of `--consent-mode`/`--unknown-requester-policy` must be given; both may be given
  * in one call. Prints the before → after value(s) and exits non-zero on any refusal (unknown
  * slug, invalid value, or — matching `create-tenant.ts`'s N-6 fix — `--database` alongside a
@@ -99,9 +103,11 @@ async function main(): Promise<void> {
   const clearSlug = arg('clear-drive-degradation');
   const resumeSlug = arg('resume-outbound');
   const haltProvider = arg('clear-provider-halt');
+  const limitSlug = arg('set-daily-limit');
+  const limitArg = arg('limit');
   const clearReason = arg('reason');
   const operations = [['--clear-drive-degradation', clearSlug], ['--resume-outbound', resumeSlug],
-    ['--clear-provider-halt', haltProvider]].filter(([, v]) => v !== undefined) as [string, string][];
+    ['--clear-provider-halt', haltProvider], ['--set-daily-limit', limitSlug]].filter(([, v]) => v !== undefined) as [string, string][];
   if (operations.length > 1) usageAndExit(`${operations.map(([f]) => f).join(' and ')} cannot be combined`);
   const operation = operations[0];
   if (operation) {
@@ -114,6 +120,12 @@ async function main(): Promise<void> {
   }
   if (!operation && !consentModeArg && !requesterPolicyArg) {
     usageAndExit('nothing to change — pass --consent-mode and/or --unknown-requester-policy');
+  }
+
+  let dailyLimit: number | null = null;
+  if (limitSlug !== undefined && limitArg !== 'plan') {
+    dailyLimit = Number(limitArg);
+    if (!limitArg || !/^[0-9]{1,7}$/.test(limitArg) || dailyLimit < 1) usageAndExit('--limit must be a whole number from 1, or "plan"');
   }
 
   let consentMode: 'double_opt_in' | 'single_opt_in' | undefined;
@@ -163,6 +175,31 @@ async function main(): Promise<void> {
   }
 
   const db = createDb({ appUrl: config.db.appUrl, systemUrl: config.db.systemUrl });
+
+  if (limitSlug !== undefined) {
+    try {
+      const before = await db.withSystem(async (tx) => {
+        const tenant = (await tx.query<{ id: string; b: number | null }>(
+          `SELECT id, daily_send_budget AS b FROM tenants WHERE slug = $1::citext FOR UPDATE`, [limitSlug])).rows[0];
+        if (!tenant) return null;
+        await tx.query(`UPDATE tenants SET daily_send_budget = $2 WHERE id = $1`, [tenant.id, dailyLimit]);
+        await audit(tx, {
+          tenantId: tenant.id, action: 'tenant.daily_limit_set', decision: 'accepted', actorType: 'system',
+          detail: { operator, reason: clearReason, before: tenant.b, after: dailyLimit, resolvedDatabaseTarget },
+        });
+        return { b: tenant.b };
+      });
+      if (!before) {
+        process.stderr.write(`refused: no tenant with slug ${JSON.stringify(limitSlug)}\n`);
+        process.exitCode = 65;
+        return;
+      }
+      process.stdout.write(`tenant ${limitSlug}: daily limit ${before.b ?? 'plan'} -> ${dailyLimit ?? 'plan'} by ${operator}\n`);
+    } finally {
+      await db.close();
+    }
+    return;
+  }
 
   if (resumeSlug !== undefined || haltProvider !== undefined) {
     try {

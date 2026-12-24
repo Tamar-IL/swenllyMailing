@@ -98,7 +98,8 @@ export async function sendTimeRefusal(
 ): Promise<SendTimeRefusal | null> {
   const owner = await tx.query(
     `SELECT 1 FROM tenant_members m JOIN users u ON u.id = m.user_id
-      WHERE m.tenant_id = $1 AND m.role = 'owner' AND u.status = 'active' LIMIT 1`, [input.tenantId]);
+      WHERE m.tenant_id = $1 AND m.role = 'owner' AND u.status = 'active'
+        AND EXISTS (SELECT 1 FROM tenants t WHERE t.id = m.tenant_id AND t.status = 'active') LIMIT 1`, [input.tenantId]);
   if ((owner.rowCount ?? 0) === 0) return 'owner_inactive';
   if (input.isSelfTest) return null;
   // F-1 / CR-1: every audience check applies only BEFORE the first materialisation. Once the recipients are

@@ -8,7 +8,7 @@
  * not known yet; the application runs inside `withTenant`, which is the first moment it is.
  */
 import { measureTenant } from '../../domain/broadcast/outboundGate.ts';
-import { noticeTrouble } from '../../domain/mail/ownerNotices.ts';
+import { noticeTrouble, TROUBLE } from '../../domain/mail/ownerNotices.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
 import type { JobHandler } from '../worker.ts';
 import type { JobRecord } from '../queue.ts';
@@ -125,7 +125,18 @@ export function applyDeliveryEventHandler(deps: {
       const tenantId = resolution.attribution.tenantId;
       await deps.db.withTenant(tenantId, async (tx) => {
         const tenant = await findTenantById(tx, tenantId);
-        if (tenant && tenant.outboundPausedAt === null) await noticeTrouble(tx, deps.queue, tenant, await measureTenant(tx, tenantId, at, tenant.outboundResumedAt), at);
+        if (!tenant || tenant.outboundPausedAt !== null) return;
+        const m = await measureTenant(tx, tenantId, at, tenant.outboundResumedAt);
+        await noticeTrouble(tx, deps.queue, tenant, m, at);
+        // Mail that is not a mailing is measured apart and stops nothing below the sample, so the operator hears of it.
+        const other = m.other!;
+        if (other.hardBounces >= TROUBLE.minBounces) {
+          await raiseOperatorAlert(tx, deps.queue, {
+            class: 'outbound.other_mail_trouble', tenantId,
+            subject: `bounces on confirmations and invitations of tenant ${tenant.slug}`,
+            detail: { slug: tenant.slug, sends: other.sends, hardBounces: other.hardBounces },
+          }, at, deps.alertWindowSeconds);
+        }
       });
     }
 

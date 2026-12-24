@@ -100,6 +100,7 @@ export type AlertClass =
   | 'outbound.provider_suspended'
   // R20-6 (SES): one tenant's rolling hard-bounce or complaint rate crossed the breaker.
   | 'outbound.tenant_breaker'
+  | 'outbound.other_mail_trouble'
   // R21-2 (AS-02): delivery events naming a provider message id we never issued, at a rate that is
   // not a webhook-races-send blip. Once per window; carries counts only, never an address or an id.
   | 'delivery.unmatched_event'

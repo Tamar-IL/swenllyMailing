@@ -13,3 +13,15 @@ export function SendingUsage() {
     </div>
   );
 }
+
+/** On the plan screen: the daily figure and the longest a full-list mailing takes, the numbers the send dialog uses. */
+export function SendingLimit() {
+  const { data } = useQuery<SendingCapacity>('/api/sending-capacity');
+  if (!data) return null;
+  return (
+    <div className="footnote">
+      <p>{hs.dailyLimit(data.dailyLimit)}</p>
+      <p>{data.fullListDays === null ? hs.cannotSend : hs.fullList(data.fullListDays)}</p>
+    </div>
+  );
+}

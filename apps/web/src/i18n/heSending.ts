@@ -31,6 +31,10 @@ export function takesDays(e: { people: number; days: number; dailyLimit: number;
     ...(e.ahead > 0 ? [`לפניהן ממתינים עוד ${formatNumber(e.ahead)} נמענים מדיוורים אחרים.`] : []),
   ];
 }
+/** The plan screen. */
+export const dailyLimit = (n: number): string => `מגבלת השליחה: עד ${formatNumber(n)} הודעות ביום.`;
+export const fullList = (days: number): string => `דיוור לכל הרשימה, גם כשהיא בגודל המרבי, יוצא תוך ${daysText(days)} לכל היותר (כשאין דיוורים אחרים בתור).`;
+
 export const cannotSend = 'מגבלת השליחה היומית היא אפס, ולכן אי אפשר לדעת מתי ההודעה תצא. פנו אלינו.';
 
 export const usage = (used: number, limit: number): string => `היום נשלחו ${formatNumber(used)} מתוך ${formatNumber(limit)} ההודעות המותרות ביום.`;

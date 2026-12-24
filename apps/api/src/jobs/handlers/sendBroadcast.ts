@@ -42,6 +42,8 @@ import { raiseAnomaly } from '../../domain/audit/anomalies.ts';
 import { noticeAutomationPaused, noticeBroadcastOver, noticeBroadcastStuck, noticeSendingStopped } from '../../domain/mail/ownerNotices.ts';
 import { withApprovedIdentity } from '../../domain/tenant/approvedIdentity.ts';
 import { findTenantById, type TenantRow } from '../../domain/tenant/resolveAddress.ts';
+import { requireAccount } from '../../domain/billing/account.ts';
+import { SENDING_STATES } from '../../domain/billing/lifecycle.ts';
 import { sendTimeRefusal, type SendTimeRefusal } from '../../domain/broadcast/audience.ts';
 import { findBroadcast, type BroadcastRow, type ComposeConfig } from '../../domain/broadcast/compose.ts';
 import {
@@ -90,6 +92,7 @@ export type SendBroadcastPayload = { broadcastId: string };
 
 /** How long a broadcast waits before re-reading a stop switch. A halt is urgent to clear; a tenant
  *  pause needs an operator's review first, so it is re-read less often. */
+const LAPSED_RECHECK_MS = 3_600_000;
 const HALT_RECHECK_MS = 15 * 60_000;
 const TENANT_PAUSE_RECHECK_MS = 60 * 60_000;
 
@@ -164,6 +167,10 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
         if (broadcast.status !== 'sending') return { stopped: true as const, broadcast };
         // A message can wait a whole festival here. Whoever asked for the file, or joined the group that ends the series, in between gets nothing.
         await applyExits(tx, tenantId, broadcast.automationId!, at);
+        // A lapsed account sends nothing new, and an automation's queue is never "already sending": it waits for payment.
+        if (deps.compose.billingEnabled && !SENDING_STATES.includes((await requireAccount(tx, tenantId)).state)) {
+          return { stopped: true as const, broadcast, lapsed: true as const };
+        }
       }
       // CR-2: the group's membership is locked FOR SHARE for the rest of THIS transaction, so the check below
       // and the materialisation read one snapshot: a member change waits for it (its trigger needs the group row).
@@ -230,6 +237,7 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
     });
 
     if ('stopped' in prepared) {
+      if ('lapsed' in prepared) await holdUntil(deps, tenantId, payload.broadcastId, at, LAPSED_RECHECK_MS);
       log.info({ status: 'paused' }, 'broadcast.send_refused');
       return;
     }
@@ -479,7 +487,7 @@ async function holdIfStopped(
         detail: { metric: verdict.metric, rate: verdict.rate, threshold: verdict.threshold, reason: verdict.reason,
           minSample: BREAKER.minSample },
       });
-      await noticeSendingStopped(tx, deps.queue, tenant, verdict.metric, at);
+      await noticeSendingStopped(tx, deps.queue, tenant, verdict, at);
     }
     return set;
   });
@@ -487,7 +495,11 @@ async function holdIfStopped(
     await raiseOperatorAlertStandalone(deps.queue, {
       class: 'outbound.tenant_breaker', tenantId: tenant.id,
       subject: `outbound breaker tripped for tenant ${tenant.slug}: ${verdict.reason}`,
-      detail: { slug: tenant.slug, metric: verdict.metric, rate: verdict.rate, threshold: verdict.threshold },
+      detail: {
+        slug: tenant.slug, metric: verdict.metric, rate: verdict.rate, threshold: verdict.threshold, mail: verdict.mail,
+        count: verdict.count, sends: verdict.sends,
+        resume: `npx tsx scripts/tenant-settings.ts --resume-outbound ${tenant.slug} --operator "<name, ticket>" --reason "<what you checked>"`,
+      },
     }, at, deps.alertWindowSeconds);
   }
   log.warn({ metric: verdict.metric, rate: verdict.rate }, 'broadcast.breaker_tripped');

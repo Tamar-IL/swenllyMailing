@@ -166,14 +166,12 @@ export function estimateSend(capacity: Capacity, people: number, at: Date, ahead
 }
 
 /**
- * F6 + billing §5.4: the business's own daily cap, `null` = the config default. The plan's cap (the trial's) can only
- * LOWER what support or the config default allows, never raise it.
+ * F6: the business's daily limit, `null` = the config default. What an operator set for this business (up or down) wins;
+ * otherwise its plan's. `countRoom` bounds either by the provider's quota.
  */
-export async function tenantDailyCap(tx: Tx, tenantId: string, opts: { billingEnabled: boolean; configDailyCap: number }): Promise<number | null> {
+export async function tenantDailyCap(tx: Tx, tenantId: string, opts: { billingEnabled: boolean }): Promise<number | null> {
   const own = (await tx.query<{ daily_send_budget: number | null }>(`SELECT daily_send_budget FROM tenants WHERE id = $1`, [tenantId])).rows[0]?.daily_send_budget ?? null;
-  if (!opts.billingEnabled) return own;
-  const planCap = await planDailySendCap(tx, tenantId);
-  return planCap === null ? own : Math.min(own ?? opts.configDailyCap, planCap);
+  return own ?? (opts.billingEnabled ? planDailySendCap(tx, tenantId) : null);
 }
 
 export type SendingDeps = {

@@ -128,12 +128,15 @@ const CARD_TARGETS: Record<Card['kind'], string> = {
 };
 
 const cardWords = { ...he.actionStrip, ...accountCards };
-export const cardText = (card: Card): string => he.interpolate(card.count === 1 ? cardWords[card.kind].textOne : cardWords[card.kind].text, {
-  n: formatNumber(card.count), subject: card.subject ?? '',
-}).join('');
+const wordsOf = (card: Card) => cardWords[card.cause === 'complaint' ? 'sending_stopped_complaint' : card.kind];
+export const cardText = (card: Card): string => {
+  const words = wordsOf(card);
+  return he.interpolate(card.count === 1 ? words.textOne : words.text, { n: formatNumber(card.count), subject: card.subject ?? '' }).join('');
+};
 export const cardTarget = (card: Card): string => {
   // One message has a screen of its own; several stopped ones are a list.
   const one = card.kind === 'broadcast_failed' || (card.kind === 'broadcast_paused' && card.count === 1);
+  if (card.cause === 'complaint') return '/subscribers';
   return one && card.broadcastId ? `/broadcasts/${card.broadcastId}` : CARD_TARGETS[card.kind];
 };
 
@@ -143,7 +146,7 @@ export function ActionStripCard({ card }: { card: Card }) {
     // One sentence, one action. A second action means it should have been two cards (§4.16).
     <div className={`action-card action-card--${card.severity}`}>
       <p className="action-card__text">{cardText(card)}</p>
-      <Link to={cardTarget(card)} className="btn btn--secondary btn--sm">{cardWords[card.kind].action}</Link>
+      <Link to={cardTarget(card)} className="btn btn--secondary btn--sm">{wordsOf(card).action}</Link>
     </div>
   );
 }

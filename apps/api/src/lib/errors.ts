@@ -213,3 +213,9 @@ export class NotImplementedYetError extends AppError {
 
 export const isProviderError = (e: unknown): e is ProviderError => e instanceof ProviderError;
 export const isRetryable = (e: unknown): boolean => isProviderError(e) && e.retryable;
+
+/** Not a failure: this job has to wait until `until` (Shabbat, a festival). No attempt is spent. */
+export class HeldUntil extends Error {
+  readonly until: Date;
+  constructor(until: Date) { super(`held until ${until.toISOString()}`); this.name = 'HeldUntil'; this.until = until; }
+}

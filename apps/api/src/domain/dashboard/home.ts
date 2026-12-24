@@ -54,6 +54,8 @@ export type ActionStripCard = {
   /** Set only for `broadcast_failed` and `broadcast_paused`, so the card can link to the right report. */
   broadcastId?: string;
   subject?: string;
+  /** `sending_stopped` only: what stopped it. `count` is then how many people or addresses. */
+  cause?: 'complaint' | 'bounce';
 };
 
 export type ChecklistState = {
@@ -153,8 +155,12 @@ export async function readActionStrip(tx: Tx, now: Date): Promise<ActionStripCar
   const dayAgo = new Date(now.getTime() - 86_400_000);
   const weekAgo = new Date(now.getTime() - 7 * 86_400_000);
 
-  const stopped = (await tx.query<{ at: Date }>(`SELECT outbound_paused_at AS at FROM tenants WHERE id = app_current_tenant() AND outbound_paused_at IS NOT NULL`)).rows[0];
-  if (stopped) cards.push({ kind: 'sending_stopped', severity: 'danger', count: 1, latestAt: stopped.at.toISOString() });
+  const stopped = (await tx.query<{ at: Date; reason: string }>(`SELECT outbound_paused_at AS at, outbound_paused_reason AS reason FROM tenants WHERE id = app_current_tenant() AND outbound_paused_at IS NOT NULL`)).rows[0];
+  // The number in the breaker's own reason, "(1/299)", so the card says what happened and not "too many".
+  if (stopped) cards.push({
+    kind: 'sending_stopped', severity: 'danger', count: Number(/\((\d+)\//.exec(stopped.reason)?.[1] ?? 1), latestAt: stopped.at.toISOString(),
+    cause: stopped.reason.startsWith('complaint') ? 'complaint' : 'bounce',
+  });
 
   // The job stopped a message and it waits for its owner. Nothing else on this screen says so.
   const paused = (await tx.query<{ id: string; subject: string; at: Date | null; n: string }>(

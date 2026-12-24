@@ -121,8 +121,9 @@ export async function uploadEntitlement(tx: Tx, tenantId: string): Promise<Uploa
   return { ok: true, storageBytes: account.plan.storageBytes };
 }
 
-/** The plan-level daily broadcast cap (§5.4's trial 500/day), or null for none. Feeds F6 pacing. */
+/** The plan's daily limit (`plan_daily_limits`, else the plan row's own, as the trial's), or null for none. */
 export async function planDailySendCap(tx: Tx, tenantId: string): Promise<number | null> {
   const account = await requireAccount(tx, tenantId);
-  return account.plan.dailyBroadcastSends;
+  const set = await tx.query<{ n: number }>(`SELECT daily_sends AS n FROM plan_daily_limits WHERE plan_code = $1`, [account.plan.code]);
+  return set.rows[0]?.n ?? account.plan.dailyBroadcastSends;
 }

@@ -19,6 +19,7 @@ import type { DriveConnectDeps } from './domain/integrations/driveConnect.ts';
 import { revokeStorageCredentialHandler } from './jobs/handlers/revokeStorageCredential.ts';
 import { customerCredentialCheckHandler } from './jobs/handlers/customerCredentialCheck.ts';
 import { createQueue, type Queue } from './jobs/queue.ts';
+import { checkPlanCapacity } from './domain/delivery/planCapacity.ts';
 import { createWorker, type JobHandlers, type Worker } from './jobs/worker.ts';
 import { processInboundHandler } from './jobs/handlers/processInbound.ts';
 import { sendMailHandler } from './jobs/handlers/sendMail.ts';
@@ -194,6 +195,7 @@ export function createApp(options: CreateAppOptions): App {
       db, clock, outboundMail: ports.outboundMail, platformMailDomain: config.platformMailDomain,
       blobStore: ports.blobStore,
       pendingTtlDays: config.limits.pendingSubscriberTtlDays,
+      billingEnabled: config.billing.enabled, restPause: config.broadcast.restPause,
       imports: {
         queue, commitEnabled: config.imports.commitEnabled, hmac: config.imports.contactHmac,
         thresholds: config.imports.breaker, alertWindowSeconds: config.alerts.windowSeconds,
@@ -228,6 +230,7 @@ export function createApp(options: CreateAppOptions): App {
     // Platform-to-owner mail: the link-free reset and reply-to verification codes (Phase 3).
     send_dashboard_mail: sendDashboardMailHandler({
       db, clock, outboundMail: ports.outboundMail, platformMailDomain: config.platformMailDomain,
+      billingEnabled: config.billing.enabled, restPause: config.broadcast.restPause,
     }),
     new_subscribers_notice: newSubscribersNoticeHandler({ db, queue, clock }),
     purge_pending_subscribers: purgePendingSubscribersHandler({ db, logger, clock }),
@@ -450,7 +453,20 @@ export function createApp(options: CreateAppOptions): App {
     await bootPreflight();
   }
 
+  async function warnAboutPlanCapacity(): Promise<void> {
+    if (!config.billing.enabled) return;
+    try {
+      const quota = ports.outboundMail.senderCapabilities().dailyBudget;
+      for (const w of await checkPlanCapacity(db, { quota, reservePercent: config.broadcast.reservePercent })) {
+        logger.warn(w, 'boot.provider_quota_cannot_carry_plans');
+      }
+    } catch (err) {
+      logger.warn({ err: err instanceof Error ? err.message : String(err) }, 'boot.plan_capacity_check_failed');
+    }
+  }
+
   async function startRoles(): Promise<void> {
+    await warnAboutPlanCapacity();
     if (config.role === 'worker' || config.role === 'both') {
       worker.start();
       logger.info({ role: config.role }, 'worker.started');

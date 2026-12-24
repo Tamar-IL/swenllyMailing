@@ -32,6 +32,7 @@ import { findTenantById } from '../tenant/resolveAddress.ts';
 import { retainUntil } from '../consent/records.ts';
 import { loadAccount, subscriberHardCeiling } from '../billing/account.ts';
 import { SENDING_STATES } from '../billing/lifecycle.ts';
+import { tenantDailyCap } from '../delivery/capacity.ts';
 import { decodeBytes, normaliseText } from './decode.ts';
 import { ImportParseError, parseCsvIsolated } from './parseCsv.ts';
 import { parseXlsxIsolated } from './parseXlsx.ts';
@@ -705,8 +706,8 @@ async function commitChunk(
     [p.tenantId, p.batchId, rows.rows[0]!.row_no])).rows[0]?.n ?? '0');
   const mapping = b.mapping;
   const wave = { firstWaveMax: deps.cfg.firstWaveMax, firstWavePct: deps.cfg.firstWavePct, holdHours: deps.cfg.waveHoldHours, perDayCap: deps.cfg.invitesPerTenantPerDay, graceMs: deps.cfg.inviteGraceMinutes * 60_000 };
-  const budget = (await tx.query<{ b: number | null }>(`SELECT daily_send_budget AS b FROM tenants WHERE id = $1`, [p.tenantId])).rows[0]?.b ?? null;
-  if (budget !== null) wave.perDayCap = Math.min(wave.perDayCap, budget);       // never above the tenant's own budget
+  const budget = await tenantDailyCap(tx, p.tenantId, deps);
+  if (budget !== null) wave.perDayCap = Math.min(wave.perDayCap, budget);       // never above the business's daily limit
   const attestedBy = (await tx.query<{ email: string }>(`SELECT email::text AS email FROM users WHERE id = $1`, [b.created_by_user_id]))
     .rows[0]?.email ?? p.ownerEmail;
   const readyBy = (await tx.query<{ rb: string; ra: string }>(`SELECT ready_by_user_id AS rb, attestation_version::text AS ra FROM import_batches WHERE tenant_id = $1 AND id = $2`, [p.tenantId, p.batchId])).rows[0]!;

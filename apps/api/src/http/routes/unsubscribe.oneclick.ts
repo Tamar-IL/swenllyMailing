@@ -63,7 +63,8 @@ export function registerOneClickUnsubscribe(app: AppServer, deps: OneClickUnsubs
     }
 
     const tenant = await deps.db.withSystem((tx) => findTenantBySlug(tx, (slug ?? '').toLowerCase()));
-    if (!tenant || tenant.status !== 'active') {
+    // Whatever the business's status: suspended or closed, a person can still leave.
+    if (!tenant) {
       log.info('oneclick.unknown_tenant');
       return reply.code(404).send({ error: 'not found' });
     }

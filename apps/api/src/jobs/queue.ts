@@ -146,8 +146,10 @@ export type Queue = {
   enqueue: (tx: Tx, spec: EnqueueSpec) => Promise<string | null>;
   /** Enqueue on its own system connection. Only for work that follows no state change. */
   enqueueStandalone: (spec: EnqueueSpec) => Promise<string | null>;
-  /** `except` leaves out the kinds that have a lane of their own; without it, everything. */
-  claim: (batchSize: number, workerId: string, except?: readonly JobKind[]) => Promise<JobRecord[]>;
+  /** `except` leaves out the kinds that have a lane of their own, `only` takes just a lane's; without them, everything. */
+  claim: (batchSize: number, workerId: string, except?: readonly JobKind[], only?: readonly JobKind[]) => Promise<JobRecord[]>;
+  /** Back to `queued` until that time, without spending an attempt (Shabbat and festivals). */
+  hold: (job: JobRecord, until: Date) => Promise<boolean>;
   /** For the webhook lane: accounts take turns, and none holds more than its share. */
   claimFairly: (spec: FairClaim, workerId: string) => Promise<JobRecord[]>;
   /** Returns false when the lease was already taken away — the write was fenced off, not applied. */
@@ -201,12 +203,13 @@ export function createQueue(db: Db, clock: Clock): Queue {
 
     enqueueStandalone: (spec) => db.withSystem((tx) => enqueue(tx, clock, spec)),
 
-    claim: (batchSize, workerId, except) => db.withSystem(async (tx) => {
+    claim: (batchSize, workerId, except, only) => db.withSystem(async (tx) => {
       const res = await tx.query<ClaimedRow>(
         `WITH claimed AS (
            SELECT id FROM jobs
             WHERE state = 'queued' AND run_after <= $1
               AND ($4::text[] IS NULL OR kind <> ALL($4::text[]))
+              AND ($5::text[] IS NULL OR kind = ANY($5::text[]))
             -- Confirmations and notices go ahead of mailings: at a new window they take their share first.
             ORDER BY (kind = 'send_broadcast'), run_after, id
             FOR UPDATE SKIP LOCKED
@@ -217,10 +220,14 @@ export function createQueue(db: Db, clock: Clock): Queue {
            FROM claimed c
           WHERE j.id = c.id
         RETURNING j.id, j.kind, j.tenant_id, j.payload, j.attempts, j.max_attempts, j.locked_by`,
-        [new Date(clock.epochMs()), batchSize, workerId, except ?? null],
+        [new Date(clock.epochMs()), batchSize, workerId, except ?? null, only ?? null],
       );
       return res.rows.map(toRecord);
     }),
+
+    hold: (job, until) => db.withSystem(async (tx) => ((await tx.query(
+      `UPDATE jobs SET state = 'queued', run_after = $3, attempts = GREATEST(attempts - 1, 0), locked_at = NULL, locked_by = NULL
+        WHERE id = $1 AND locked_by = $2 AND state = 'running'`, [job.id, job.lockedBy, until])).rowCount ?? 0) > 0),
 
     claimFairly: ({ kind, free, perTenant, perMinute }, workerId) => db.withSystem(async (tx) => {
       const now = clock.epochMs();

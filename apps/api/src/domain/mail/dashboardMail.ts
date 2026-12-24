@@ -338,11 +338,17 @@ function importDoneNotice(p: DashboardTemplateParams): RenderedMail {
 function troubleNotice(p: DashboardTemplateParams): RenderedMail {
   const n = p.count ?? 0;
   if (p.reason === 'stopped_bounces' || p.reason === 'stopped_complaints') {
+    // Exactly what happened, with the number: one person is said as one person. `automation` = it was not a mailing.
+    const many = (p.sentCount ?? 0).toLocaleString('en-US');
+    const what = p.automation ? 'מיילים אוטומטיים (אישורים והזמנות)' : 'הדיוורים';
+    const happened = p.reason === 'stopped_complaints'
+      ? (n === 1 ? 'אדם אחד סימן הודעה שלכם כדואר זבל.' : `${n.toLocaleString('en-US')} אנשים סימנו הודעות שלכם כדואר זבל.`)
+      : `${n.toLocaleString('en-US')} הודעות מתוך ${what} שלכם חזרו מכתובות שלא קיימות.`;
     return {
       subject: 'עצרנו את השליחה שלכם',
-      textBody: ['שלום,', '', p.reason === 'stopped_complaints' ? 'יותר מדי נמענים סימנו את ההודעות שלכם כדואר זבל.' : 'יותר מדי הודעות שלכם חזרו מכתובות שלא קיימות.',
-        'כדי לשמור שההודעות שלכם ימשיכו להגיע, עצרנו את כל השליחות.', 'מה שכבר נשלח לא נפגע, ומה שממתין לא יאבד.', '',
-        'השיבו להודעה הזו, ונעבור יחד על הרשימה לפני שממשיכים.', ''].join('\n'),
+      textBody: ['שלום,', '', ...wrap(happened), ...wrap(`זה נמדד על ${many} הודעות מהיממה האחרונה. ספקיות הדואר מחמירות מאוד, ולכן עוצרים מוקדם.`), '',
+        ...wrap('מה עכשיו: הדיוורים והאוטומציות עצורים. אישורי הצטרפות, ברוכים הבאים ובקשות הסרה ממשיכים כרגיל. מה שכבר נשלח לא נפגע, ומה שממתין לא יאבד.'), '',
+        ...wrap('מי מחדש: צוות Swenlly. קיבלנו התראה על העצירה. השיבו להודעה הזו וספרו מאיפה הגיעו הכתובות, ואחרי הבדיקה נחדש את השליחה.'), ''].join('\n'),
     };
   }
   return {

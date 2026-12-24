@@ -66,8 +66,8 @@ export type DigestBroadcastOutcome = {
 /** R20-6: said in the owner's own digest, in plain Hebrew and without internals — their sending is
  *  paused until we have looked at the list; nothing is lost and nothing needs their action tonight. */
 const OUTBOUND_PAUSED_LINE =
-  'הדיוורים שלכם הושהו זמנית: שיעור הכתובות שחזרו או התלוננו עלה מעל הסף המותר, '
-  + 'ואנחנו בודקים את הרשימה. נחזור אליכם.';
+  'הדיוורים שלכם הושהו זמנית לבדיקה, בגלל סימון כדואר זבל או הודעות שחזרו (הפרטים במייל ששלחנו אז). '
+  + 'אישורים והצטרפויות ממשיכים כרגיל. צוות Swenlly יחדש את השליחה אחרי הבדיקה.';
 
 /** Everything `composeDigest` needs, already computed — see `domain/digest/read.ts`. */
 export type DigestInput = {

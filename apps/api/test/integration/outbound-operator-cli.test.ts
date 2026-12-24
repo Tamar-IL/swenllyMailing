@@ -61,6 +61,21 @@ describe('R20: outbound operator procedures (tenant-settings.ts)', () => {
     assert.equal(audit!.detail['reason'], 'owner cleaned the list, ticket #77');
   });
 
+  it('--set-daily-limit raises, lowers and returns to the plan, each audited with who and why', async () => {
+    const budget = async () => (await t.db.withSystem((tx) => tx.query<{ b: number | null }>(`SELECT daily_send_budget AS b FROM tenants WHERE id = $1`, [shop.id]))).rows[0]!.b;
+    assert.equal(run([...OP, '--set-daily-limit', 'shop', '--limit', '900'], t.database).status, 64, 'no reason');
+    assert.equal(run([...OP, '--set-daily-limit', 'shop', '--limit', '0', '--reason', 'x'], t.database).status, 64);
+    assert.equal(run([...OP, '--set-daily-limit', 'nosuchtenant', '--limit', '5', '--reason', 'x'], t.database).status, 65);
+    for (const [limit, want] of [['9000', 9000], ['50', 50], ['plan', null]] as const) {
+      const res = run([...OP, '--set-daily-limit', 'shop', '--limit', limit, '--reason', 'ticket #77'], t.database);
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(await budget(), want);
+    }
+    const rows = (await auditRows(t.db, shop.id)).filter((r) => r.action === 'tenant.daily_limit_set');
+    assert.equal(rows.length, 3);
+    assert.equal(rows[0]!.detail['operator'], 'dina (ticket #77)');
+  });
+
   it('--clear-provider-halt refuses without a reason and for a provider that is not halted', () => {
     assert.equal(run([...OP, '--clear-provider-halt', 'ses'], t.database).status, 64);
     const none = run([...OP, '--clear-provider-halt', 'ses', '--reason', 'AWS lifted it'], t.database);

@@ -148,6 +148,8 @@ export type AuditAction =
   /** A mail to the owner that is sent once in a while, not once for each event: this row is what the next one looks for. */
   | 'owner.notice_sent'
   | 'outbound.tenant_resumed'
+  | 'mail.refused_standing'
+  | 'tenant.daily_limit_set'
   // Subscription billing (`docs/06-prd-subscription-billing.md`, AC-A1). Every state change, every
   // charge attempt and every operator action on an account writes one of these. `detail` carries
   // states, plan codes, agorot amounts and the provider's charge REFERENCE — never card data (§8).

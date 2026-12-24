@@ -499,6 +499,8 @@ GRANT SELECT, INSERT, DELETE                 ON outbound_sends       TO swenlly_
 REVOKE INSERT, UPDATE, DELETE                ON billing_accounts     FROM swenlly_app;
 REVOKE INSERT, UPDATE, DELETE                ON billing_charges      FROM swenlly_app;
 GRANT SELECT                                 ON billing_plans        TO swenlly_app;
+-- 0413: GLOBAL plan data, no tenant in it. Changed by migration or by the database owner only.
+GRANT SELECT                                 ON plan_daily_limits    TO swenlly_app;
 GRANT SELECT                                 ON billing_accounts     TO swenlly_app;
 GRANT SELECT, INSERT                         ON billing_send_reservations TO swenlly_app;
 -- 0327: re-scheduling a job-paused broadcast re-sizes ITS reservation (and only these two columns).
@@ -557,6 +559,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE         ON password_reset_codes TO swenlly_
 -- account row the tenants trigger opens (INSERT) and every lifecycle step advances (UPDATE); the
 -- charge ledger (INSERT, and the one-way pending → settled UPDATE its trigger allows). No DELETE.
 GRANT SELECT                                 ON billing_plans        TO swenlly_system;
+GRANT SELECT                                 ON plan_daily_limits    TO swenlly_system;
 GRANT SELECT, INSERT, UPDATE                 ON billing_accounts     TO swenlly_system;
 GRANT SELECT, INSERT, UPDATE                 ON billing_charges      TO swenlly_system;
 GRANT EXECUTE ON FUNCTION billing_accounts_open_trial()             TO swenlly_system;

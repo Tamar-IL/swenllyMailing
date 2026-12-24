@@ -192,24 +192,29 @@ export async function processInbound(deps: PipelineDeps, inboundMessageId: strin
 
   // ---- ① TENANT RESOLVE -----------------------------------------------------------------
   const resolution = await db.withSystem((tx) => resolveAddress(tx, message.recipient, config.platformMailDomain));
-  if (!resolution.ok) {
+  // A suspended or closed business takes nothing in, except a request to leave: that one is honoured in every status.
+  const leaving = !resolution.ok && resolution.reason === 'tenant_inactive'
+    && classify(resolution.slot, message.strippedText ?? message.textBody ?? '', message.subject).kind === 'unsubscribe';
+  const found = resolution.ok || (resolution.reason === 'tenant_inactive' && leaving) ? resolution : null;
+  if (found === null) {
+    const reason = resolution.ok ? 'tenant_inactive' : resolution.reason;
     await db.withSystem(async (tx) => {
       await setInboundState(tx, inboundMessageId, { status: 'dropped' });
       await audit(tx, {
         tenantId: null, action: 'inbound.dropped', decision: 'dropped', actorType: 'inbound',
         actorEmail: message.fromAddress, dmarcResult: message.auth.dmarc,
-        inboundMessageId, detail: { reason: resolution.reason, recipient: message.recipient },
+        inboundMessageId, detail: { reason, recipient: message.recipient },
       });
       await raiseAnomaly(tx, {
         tenantId: null, kind: 'inbound.unresolvable', scopeKey: `recipient:${message.recipient}`,
-        severity: 'info', detail: { reason: resolution.reason },
+        severity: 'info', detail: { reason },
       }, at);
     });
-    log.info({ reason: resolution.reason }, 'inbound.dropped');
-    return { kind: 'dropped', reason: resolution.reason };
+    log.info({ reason }, 'inbound.dropped');
+    return { kind: 'dropped', reason };
   }
 
-  const tenant = resolution.tenant;
+  const tenant = found.tenant;
   const tenantLog = log.child({ tenantId: tenant.id });
 
   // ---- ①.5 PRE-AUTH METER (RT-04; must-fix 2 superseded RT2-03; RT3-04 removed the drop) ---
@@ -308,7 +313,7 @@ export async function processInbound(deps: PipelineDeps, inboundMessageId: strin
     // counter prettier would be a bad trade. The token maps 1:1 to a file, so the scope is
     // correct today; the residual gap (a file with SEVERAL live tokens gets one bucket per
     // token) is in the handoff note. Nothing in the MVP mints a second token for a file.
-    fileId: resolution.slot.kind === 'file' ? resolution.slot.token : null,
+    fileId: found.slot.kind === 'file' ? found.slot.token : null,
   }, config.rate, at));
 
   if (!rate.allowed) {
@@ -344,7 +349,7 @@ export async function processInbound(deps: PipelineDeps, inboundMessageId: strin
 
   // ---- ④ INTENT CLASSIFY ----------------------------------------------------------------
   const body = message.strippedText ?? message.textBody ?? '';
-  const intent = classify(resolution.slot, body, message.subject);
+  const intent = classify(found.slot, body, message.subject);
 
   // ---- ⑤ DISPATCH -----------------------------------------------------------------------
   const detail = await dispatch(deps, { tenant, intent, message, body, at });

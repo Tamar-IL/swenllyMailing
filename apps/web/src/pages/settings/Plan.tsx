@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Button, ErrorState, Loading, Modal } from '../../components/primitives.tsx';
 import { InfoStrip, Section } from '../../components/status.tsx';
 import { fillOf, Meter } from '../../components/shell/UsageBar.tsx';
+import { SendingLimit } from '../../components/SendingUsage.tsx';
 import * as ac from '../../i18n/heAccount.ts';
 import * as he from '../../i18n/he.ts';
 import { api, type BillingView } from '../../lib/api.ts';
@@ -69,6 +70,7 @@ export function PlanSection() {
           {b.enabled ? <div><dt>{t.left}</dt><dd className="num">{formatNumber(Math.max(0, s.limit - s.used))}</dd></div> : null}
         </dl>
         <p className="footnote">{t.reservedHelp}{b.enabled && !b.plan.isTrial && !b.cancelAtPeriodEnd ? ` ${t.resets(formatDate(b.period.end))}` : ''}</p>
+        <SendingLimit />
         <Row label={t.subscribers} used={b.usage.activeSubscribers.count} limit={b.usage.activeSubscribers.limit} show={formatNumber} limited={b.enabled} />
         <Row label={t.storage} used={b.usage.storage.usedBytes} limit={b.usage.storage.limitBytes} show={formatBytes} limited />
       </Section>

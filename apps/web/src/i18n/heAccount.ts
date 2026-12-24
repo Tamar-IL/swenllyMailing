@@ -287,9 +287,12 @@ export const reasons = {
   turnOn: 'להפעלת השאלה',
 } as const;
 
-export const cards: Record<'sending_stopped' | 'broadcast_paused' | 'files_waiting', { text: string; textOne: string; action: string }> = {
+export const cards: Record<'sending_stopped' | 'sending_stopped_complaint' | 'broadcast_paused' | 'files_waiting', { text: string; textOne: string; action: string }> = {
   sending_stopped: {
-    text: 'השליחה של העסק נעצרה, כי יותר מדי הודעות חזרו או גררו תלונות.', textOne: 'השליחה של העסק נעצרה, כי יותר מדי הודעות חזרו או גררו תלונות.', action: 'הכתובות שחזרו',
+    text: 'הדיוורים נעצרו לבדיקה: {n} הודעות חזרו מכתובות שלא קיימות. אנחנו בודקים ונחדש.', textOne: 'הדיוורים נעצרו לבדיקה: הודעה אחת חזרה מכתובת שלא קיימת. אנחנו בודקים ונחדש.', action: 'הכתובות שחזרו',
+  },
+  sending_stopped_complaint: {
+    text: 'הדיוורים נעצרו לבדיקה: {n} אנשים סימנו הודעה כדואר זבל. אנחנו בודקים ונחדש.', textOne: 'הדיוורים נעצרו לבדיקה: אדם אחד סימן הודעה כדואר זבל. אנחנו בודקים ונחדש.', action: 'לנרשמים',
   },
   broadcast_paused: { text: '{n} דיוורים נעצרו באמצע ומחכים לכם.', textOne: 'הדיוור "{subject}" נעצר ומחכה לכם.', action: 'להמשך הטיפול' },
   files_waiting: { text: '{n} קבצים שעורך הוסיף מחכים לאישור שלכם.', textOne: 'קובץ שעורך הוסיף מחכה לאישור שלכם.', action: 'לקבצים' },

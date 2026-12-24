@@ -27,12 +27,14 @@ import type { Clock } from '../../lib/clock.ts';
 import { CODE_TTL_MINUTES } from '../../domain/auth/login.ts';
 import type { OutboundMailPort } from '../../ports/types.ts';
 import { audit } from '../../domain/audit/log.ts';
+import { HeldUntil } from '../../lib/errors.ts';
+import { heldForRest, kindOfDashboard, readStanding, refusalFor } from '../../domain/mail/mayLeave.ts';
 import {
   assertDashboardMailRules, CODE_TEMPLATE_IDS, renderDashboardMail, type SendDashboardMailPayload,
 } from '../../domain/mail/dashboardMail.ts';
 
 export function sendDashboardMailHandler(deps: {
-  db: Db; clock: Clock; outboundMail: OutboundMailPort; platformMailDomain: string;
+  db: Db; clock: Clock; outboundMail: OutboundMailPort; platformMailDomain: string; billingEnabled: boolean; restPause: boolean;
 }): JobHandler {
   return async (job: JobRecord) => {
     const payload = job.payload as unknown as SendDashboardMailPayload;
@@ -52,6 +54,23 @@ export function sendDashboardMailHandler(deps: {
       });
       return;
     }
+
+    const kind = kindOfDashboard(payload.templateId);
+    if (payload.tenantId) {
+      const refused = refusalFor(await readStanding(deps.db, payload.tenantId, deps.billingEnabled), kind);
+      if (refused !== null) {
+        await deps.db.withSystem(async (tx) => {
+          await tx.query(`UPDATE jobs SET payload = payload - 'code' WHERE id = $1`, [job.id]);
+          await audit(tx, {
+            tenantId: payload.tenantId ?? null, action: 'mail.refused_standing', decision: 'denied', actorType: 'system',
+            actorEmail: payload.to, detail: { template: payload.templateId, reason: refused },
+          });
+        });
+        return;
+      }
+    }
+    const rest = heldForRest(kind, deps.restPause, deps.clock.now());
+    if (rest !== null) throw new HeldUntil(rest);
 
     const rendered = renderDashboardMail(payload.templateId, {
       code: payload.code ?? '', at, tenantName: payload.tenantName ?? null,

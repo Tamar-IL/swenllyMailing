@@ -195,6 +195,7 @@ export type Heartbeat = {
 };
 
 export type ActionStripCard = {
+  cause?: 'complaint' | 'bounce';
   kind: 'sending_stopped' | 'broadcast_paused' | 'quarantine' | 'approvals' | 'bounces' | 'broadcast_failed' | 'rate_limited' | 'files_waiting';
   severity: 'warn' | 'danger';
   count: number;
@@ -1137,4 +1138,6 @@ export type BillingView = {
 export type SendingCapacity = {
   dailyLimit: number; reserved: number; usedToday: number; roomToday: number; perDay: number;
   waitingMail: number; committed: number; windowEndsAt: string;
+  /** Days a mailing to the plan's largest list takes; `null` = the limit is zero. */
+  fullListDays: number | null;
 };

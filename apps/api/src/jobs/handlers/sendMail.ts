@@ -12,13 +12,14 @@
 import type { JobHandler } from '../worker.ts';
 import type { JobRecord } from '../queue.ts';
 import type { Db, Tx } from '../../db/pool.ts';
-import { ProviderSuspendedError, RateLimitedError, TransientError } from '../../lib/errors.ts';
+import { HeldUntil, ProviderSuspendedError, RateLimitedError, TransientError } from '../../lib/errors.ts';
 import type { Clock } from '../../lib/clock.ts';
 import type { BlobStorePort, OutboundMailPort } from '../../ports/types.ts';
 import { audit } from '../../domain/audit/log.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
 import { ALLOWED_TO_IMPORTED_UNCONFIRMED, buildOutbound, type SendMailPayload } from '../../domain/mail/send.ts';
 import { isImportedUnconfirmed } from '../../domain/import/batches.ts';
+import { heldForRest, kindOfTemplate, readStanding, refusalFor } from '../../domain/mail/mayLeave.ts';
 import { assertTemplateRules } from '../../domain/mail/templates.ts';
 import type { Queue } from '../queue.ts';
 import { byteaArrayLiteral, hmacAll, hmacCurrent, type ContactHmacRing } from '../../lib/contactHmac.ts';
@@ -93,6 +94,8 @@ export function sendMailHandler(deps: {
   enforceTemplateRules?: boolean;
   /** `PENDING_SUBSCRIBER_TTL_DAYS`: a pending person's deadline counts from when the confirmation really leaves. */
   pendingTtlDays?: number;
+  /** `BILLING_ENABLED` and `BROADCAST_REST_PAUSE`, for `domain/mail/mayLeave.ts`. */
+  billingEnabled: boolean; restPause: boolean;
   /** FT-2: required for `import_invite` to be sendable at all; absent, an invite is refused. */
   imports?: ImportSendDeps;
 }): JobHandler {
@@ -104,6 +107,22 @@ export function sendMailHandler(deps: {
 
     const tenant = await deps.db.withSystem((tx) => findTenantById(tx, payload.tenantId));
     if (!tenant) throw new Error(`send_mail: tenant ${payload.tenantId} no longer exists`);
+
+    const kind = kindOfTemplate(payload.templateId);
+    const refused = refusalFor(await readStanding(deps.db, tenant.id, deps.billingEnabled), kind);
+    if (refused !== null) {
+      await deps.db.withTenant(tenant.id, (tx) => audit(tx, {
+        tenantId: tenant.id, action: 'mail.refused_standing', decision: 'denied', actorType: 'system',
+        actorEmail: payload.to, detail: { template: payload.templateId, reason: refused },
+      }));
+      return;
+    }
+    const rest = heldForRest(kind, deps.restPause, deps.clock.now());
+    if (rest !== null) {
+      // The person must not be purged while their invitation waits for the week to start.
+      await keepPending(deps, tenant.id, payload);
+      throw new HeldUntil(rest);
+    }
 
     if (payload.templateId === 'import_invite') {
       const skip = deps.imports ? await inviteSkipReason(deps, deps.imports, payload) : 'not_composed';

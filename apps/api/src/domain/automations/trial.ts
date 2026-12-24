@@ -9,7 +9,7 @@ import type { Tx } from '../../db/pool.ts';
 import { restUntil } from '../../lib/restTimes.ts';
 import { type LeftReason, type StepKind } from './flow.ts';
 import { AutomationError, getAutomation, type AutomationView } from './service.ts';
-import { checkRef, checkSql, sendableSql } from './sweep.ts';
+import { checkRef, checkSql, neverWent, sendableSql } from './sweep.ts';
 
 export type TrialEntry = {
   stepId: string; kind: StepKind;
@@ -95,7 +95,7 @@ export async function runTrial(
   const anew = a.trigger.kind === 'yearly_date' || a.repeatMonths !== null;
   if (anew) for (const x of a.steps) if (a.steps.some((m) => m.id === x.condition?.messageId)) answers.set(x.id, false);
   const had = anew ? [] : (await tx.query<{ id: string }>(
-    `SELECT broadcast_id AS id FROM broadcast_recipients WHERE tenant_id = $1 AND subscriber_id = $2 AND broadcast_id = ANY($3::uuid[])`, [tenantId, s.id, a.steps.filter((x) => x.kind === 'message').map((x) => x.id)])).rows.map((x) => x.id);
+    `SELECT br.broadcast_id AS id FROM broadcast_recipients br WHERE br.tenant_id = $1 AND br.subscriber_id = $2 AND br.broadcast_id = ANY($3::uuid[]) AND NOT ${neverWent('br')}`, [tenantId, s.id, a.steps.filter((x) => x.kind === 'message').map((x) => x.id)])).rows.map((x) => x.id);
   const groups = (await tx.query<{ id: string }>(`SELECT group_id AS id FROM group_members WHERE tenant_id = $1 AND subscriber_id = $2`, [tenantId, s.id])).rows.map((x) => x.id);
   return {
     person: { subscriberId: s.id, email: s.email, name: s.name }, startsAt: wanted.toISOString(),

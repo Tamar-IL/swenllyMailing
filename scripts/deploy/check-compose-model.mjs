@@ -19,10 +19,14 @@ for (const [name, s] of Object.entries(svc)) {
 need(JSON.stringify(published(svc.caddy).sort()) === JSON.stringify(['443/tcp', '80/tcp']), `caddy must publish exactly 80/tcp and 443/tcp (got ${published(svc.caddy)})`);
 
 // Secret segregation. App containers must not receive anything that is not config.ts's.
-const FORBIDDEN_IN_APP = [/^POSTGRES_/, /^DB_OWNER_PASSWORD$/, /^BACKUP_/, /^AWS_/, /^PG(PASSWORD|USER|HOST)$/];
+// The two AWS names are config.ts's own (sending through Amazon SES); the backup container uses the same names for ITS
+// store, so what the app must never hold is the backup's values.
+const SES_KEYS = ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'];
+const FORBIDDEN_IN_APP = [/^POSTGRES_/, /^DB_OWNER_PASSWORD$/, /^BACKUP_/, /^AWS_(?!ACCESS_KEY_ID$|SECRET_ACCESS_KEY$)/, /^PG(PASSWORD|USER|HOST)$/];
 for (const name of ['web', 'worker']) {
   const e = svc[name]?.environment ?? {};
   for (const k of Object.keys(e)) need(!FORBIDDEN_IN_APP.some((re) => re.test(k)), `${name} receives ${k}`);
+  for (const k of SES_KEYS) need(!e[k] || e[k] !== svc.backup?.environment?.[k], `${name} receives the backup store's ${k}`);
   need((e.DATABASE_OWNER_URL ?? '') === '', `${name} has a non-blank DATABASE_OWNER_URL`);
   need(e.ROLE === name, `${name} must run ROLE=${name} (got ${e.ROLE})`);
   need(e.NODE_ENV === 'production', `${name}: NODE_ENV must be production in ${env}`);

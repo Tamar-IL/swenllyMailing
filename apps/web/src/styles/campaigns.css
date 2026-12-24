@@ -118,4 +118,6 @@
   .steps--compact .steps__state{ display:none; }
   .steps--compact .steps__item--missing .steps__state{ display:block; }
   .row-menu__item{ min-block-size:44px; }
+  /* Room under a short list, so an open menu can always scroll clear of the bottom bar. */
+  .campaign-results:has(.row-menu__list){ padding-block-end:380px; }
 }

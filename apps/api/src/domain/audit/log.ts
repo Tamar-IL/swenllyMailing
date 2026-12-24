@@ -164,7 +164,7 @@ export type AuditAction =
   // address or a subscriber list: counts and ids only.
   | 'group.created' | 'group.renamed' | 'group.saved' | 'group.archived' | 'group.deleted'
   | 'group.members_changed' | 'group.members_refused' | 'group.rule_changed'
-  | 'automation.created' | 'automation.changed' | 'automation.activated' | 'automation.refused' | 'automation.paused' | 'automation.deleted' | 'automation.enrolled'
+  | 'automation.created' | 'automation.changed' | 'automation.activated' | 'automation.refused' | 'automation.paused' | 'automation.deleted' | 'automation.enrolled' | 'automation.left' | 'automation.acted'
   | 'broadcast.duplicated' | 'subscribers.exported'
   | 'template.created' | 'template.updated' | 'template.saved' | 'template.deleted'
   | 'template.refused' | 'template.used'

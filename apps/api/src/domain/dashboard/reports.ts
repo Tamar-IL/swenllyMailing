@@ -6,6 +6,7 @@
  * signal of interest this audience does give: people who asked for a file within a week of getting the message.
  */
 import type { Tx } from '../../db/pool.ts';
+import { STEP_ORDER_SQL } from '../automations/flow.ts';
 import { HANDED_OVER_SQL } from '../broadcast/received.ts';
 
 export type GrowthMonth = { month: string; joined: number; left: number; bounced: number };
@@ -54,11 +55,15 @@ export async function readReports(tx: Tx, tenantId: string, now: Date, months = 
        JOIN subscribers s ON s.tenant_id = br.tenant_id AND s.id = br.subscriber_id
       GROUP BY p.id, p.subject, p.started_at ORDER BY p.started_at DESC`, [tenantId]);
   const a = await tx.query<Row & { automation: string; position: number }>(
-    `SELECT b.id, b.subject, max(br.sent_at) AS at, a.name::text AS automation, b.step_position AS position, ${RESULT}
+    `SELECT b.id, b.subject, max(br.sent_at) AS at, a.name::text AS automation, st.position, ${RESULT}
        FROM broadcasts b JOIN automations a ON a.tenant_id = b.tenant_id AND a.id = b.automation_id
+       -- The number the automation's own screen shows: its messages, in the order they are sent.
+       JOIN (SELECT x.id, row_number() OVER (PARTITION BY x.automation_id ORDER BY ${STEP_ORDER_SQL})::int AS position
+               FROM automation_steps x LEFT JOIN automation_steps p ON p.id = x.parent_id
+              WHERE x.tenant_id = $1 AND x.kind = 'message') st ON st.id = b.id
        JOIN broadcast_recipients br ON br.tenant_id = b.tenant_id AND br.broadcast_id = b.id
        JOIN subscribers s ON s.tenant_id = br.tenant_id AND s.id = br.subscriber_id
-      WHERE b.tenant_id = $1 GROUP BY b.id, b.subject, a.id, a.name, b.step_position ORDER BY a.name, b.step_position LIMIT 100`, [tenantId]);
+      WHERE b.tenant_id = $1 GROUP BY b.id, b.subject, a.id, a.name, st.position ORDER BY a.name, st.position LIMIT 100`, [tenantId]);
 
   return {
     active: Number(active.rows[0]!.n),

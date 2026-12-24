@@ -66,7 +66,7 @@ export type MaterializeOutcome = {
 
 /**
  * Insert one recipient row per eligible subscriber. Idempotent: `UNIQUE (broadcast_id,
- * subscriber_id)` plus `ON CONFLICT DO NOTHING` means a retried job re-materialises to exactly
+ * subscriber_id, occurrence)` plus `ON CONFLICT DO NOTHING` means a retried job re-materialises to exactly
  * the same set, and a subscriber who unsubscribed in between is simply no longer selected.
  *
  * `email` is deliberately NOT in the column list. The guard trigger copies it from the subscriber
@@ -98,7 +98,7 @@ export async function materializeRecipients(tx: Tx, input: MaterializeInput): Pr
           AND ($5::uuid IS NULL OR EXISTS (SELECT 1 FROM group_members gm
                 WHERE gm.tenant_id = s.tenant_id AND gm.subscriber_id = s.id AND gm.group_id = $5))
         ORDER BY s.created_at, s.id
-       ON CONFLICT (broadcast_id, subscriber_id) DO NOTHING
+       ON CONFLICT (broadcast_id, subscriber_id, occurrence) DO NOTHING
        RETURNING 1
      )
      SELECT count(*)::text AS n FROM eligible`,

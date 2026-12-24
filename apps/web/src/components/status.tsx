@@ -163,7 +163,7 @@ export function Section({
     <section className="section" id={id}>
       {title || action ? (
         <div className="section__head">
-          {title ? <h3 className="section__title">{title}</h3> : <span />}
+          {title ? <h2 className="section__title">{title}</h2> : <span />}
           {action ? <div className="section__action">{action}</div> : null}
         </div>
       ) : null}

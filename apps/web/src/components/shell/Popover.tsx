@@ -13,13 +13,15 @@ export function Popover({ label, button, className, align = 'end', onOpen, child
   onOpen?: () => void;
   children: (close: () => void) => ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  // Open for the address it was opened at: going anywhere else is closed, with no effect that could run late and undo a click.
+  const [openAt, setOpenAt] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const id = useId();
   const { pathname } = useLocation();
-  useEffect(() => setOpen(false), [pathname]);
+  const open = openAt === pathname;
+  const setOpen = (on: boolean) => setOpenAt(on ? pathname : null);
   useEffect(() => {
     if (!open) return;
     panel.current?.focus({ preventScroll: true });

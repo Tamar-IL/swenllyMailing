@@ -43,7 +43,24 @@ const STORAGE_KEY = {
    *  want this in their own morning", and that is a wall-clock hour, not an offset. */
   digestEnabled: 'digest_enabled',
   digestHourLocal: 'digest_hour_local',
+  /** Business details (0382 wave). Facts about the business; only `senderIdentityLine` is ever printed in a footer. */
+  website: 'website',
+  address: 'address',
+  phone: 'phone',
+  contactPerson: 'contact_person',
+  /** The clock the owner works by: the digest hour, and every time shown in the dashboard. Evidence stays on Israel time. */
+  timezone: 'timezone',
+  /** Which mails the owner gets. Paused, failed and security mails have no key here: they cannot be turned off. */
+  notifyDone: 'notify_done',
+  notifyNewSubscribers: 'notify_new_subscribers',
+  notifyImport: 'notify_import',
+  notifyTrouble: 'notify_trouble',
+  /** Ask a person who has already been removed for a one-word reason. */
+  askReason: 'ask_unsubscribe_reason',
 } as const;
+
+/** The two identity fields as `jsonb_build_object` arguments over `tenants t` (`approvedIdentity.ts`), trimmed like `str()`. */
+export const IDENTITY_SQL = `'line', btrim(coalesce(t.settings ->> '${STORAGE_KEY.senderIdentityLine}', '')), 'extra', btrim(coalesce(t.settings ->> '${STORAGE_KEY.unsubscribeIntro}', ''))`;
 
 const str = (settings: Record<string, unknown>, key: string): string => {
   const v = settings[key];
@@ -80,13 +97,33 @@ export type TenantSettingsFields = {
   digestEnabled: boolean;
   /** Asia/Jerusalem local hour, 0-23. UX §4.11's own example and PRD default: 08:00. */
   digestHourLocal: number;
+  website: string;
+  address: string;
+  phone: string;
+  contactPerson: string;
+  timezone: string;
+  notifyDone: boolean;
+  notifyNewSubscribers: boolean;
+  notifyImport: boolean;
+  notifyTrouble: boolean;
+  askReason: boolean;
 };
+
+export const DEFAULT_TIMEZONE = 'Asia/Jerusalem';
+/** A zone this server can really compute with. */
+export function isTimezone(v: unknown): v is string {
+  if (typeof v !== 'string' || v === '' || v.length > 60 || !/^[A-Za-z]/.test(v)) return false;
+  try { new Intl.DateTimeFormat('en-US', { timeZone: v }); return true; } catch { return false; }
+}
 
 export const DIGEST_HOUR_LOCAL_DEFAULT = 8;
 
 const DEFAULTS: TenantSettingsFields = {
   senderIdentityLine: '', commercialLabel: true, unsubscribeIntro: '', welcomeText: null,
   digestEnabled: true, digestHourLocal: DIGEST_HOUR_LOCAL_DEFAULT,
+  website: '', address: '', phone: '', contactPerson: '', timezone: DEFAULT_TIMEZONE,
+  // One mail per thing the owner started is on; a mail per new person is opt-in, and so is asking people who left anything.
+  notifyDone: true, notifyNewSubscribers: false, notifyImport: true, notifyTrouble: true, askReason: false,
 };
 
 /** Read every owner-editable field out of a tenant's raw `settings` jsonb. */
@@ -99,6 +136,14 @@ export function parseTenantSettings(raw: Record<string, unknown> | null | undefi
     welcomeText: typeof s[STORAGE_KEY.welcomeText] === 'string' ? (s[STORAGE_KEY.welcomeText] as string) : null,
     digestEnabled: bool(s, STORAGE_KEY.digestEnabled, DEFAULTS.digestEnabled),
     digestHourLocal: intInRange(s, STORAGE_KEY.digestHourLocal, DEFAULTS.digestHourLocal, 0, 23),
+    website: str(s, STORAGE_KEY.website), address: str(s, STORAGE_KEY.address), phone: str(s, STORAGE_KEY.phone),
+    contactPerson: str(s, STORAGE_KEY.contactPerson),
+    timezone: isTimezone(s[STORAGE_KEY.timezone]) ? s[STORAGE_KEY.timezone] as string : DEFAULT_TIMEZONE,
+    notifyDone: bool(s, STORAGE_KEY.notifyDone, DEFAULTS.notifyDone),
+    notifyNewSubscribers: bool(s, STORAGE_KEY.notifyNewSubscribers, DEFAULTS.notifyNewSubscribers),
+    notifyImport: bool(s, STORAGE_KEY.notifyImport, DEFAULTS.notifyImport),
+    notifyTrouble: bool(s, STORAGE_KEY.notifyTrouble, DEFAULTS.notifyTrouble),
+    askReason: bool(s, STORAGE_KEY.askReason, DEFAULTS.askReason),
   };
 }
 
@@ -110,12 +155,7 @@ export function parseTenantSettings(raw: Record<string, unknown> | null | undefi
  */
 export function tenantSettingsPatch(patch: Partial<TenantSettingsFields>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  if (patch.senderIdentityLine !== undefined) out[STORAGE_KEY.senderIdentityLine] = patch.senderIdentityLine;
-  if (patch.commercialLabel !== undefined) out[STORAGE_KEY.commercialLabel] = patch.commercialLabel;
-  if (patch.unsubscribeIntro !== undefined) out[STORAGE_KEY.unsubscribeIntro] = patch.unsubscribeIntro;
-  if (patch.welcomeText !== undefined) out[STORAGE_KEY.welcomeText] = patch.welcomeText;
-  if (patch.digestEnabled !== undefined) out[STORAGE_KEY.digestEnabled] = patch.digestEnabled;
-  if (patch.digestHourLocal !== undefined) out[STORAGE_KEY.digestHourLocal] = patch.digestHourLocal;
+  for (const key of Object.keys(STORAGE_KEY) as (keyof typeof STORAGE_KEY)[]) if (patch[key] !== undefined) out[STORAGE_KEY[key]] = patch[key];
   return out;
 }
 

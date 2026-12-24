@@ -6,13 +6,17 @@
  * signal of interest this audience does give: people who asked for a file within a week of getting the message.
  */
 import type { Tx } from '../../db/pool.ts';
+import { countReasons, type UnsubscribeReason } from '../subscribe/reason.ts';
+import { parseTenantSettings } from '../tenant/settings.ts';
 import { HANDED_OVER_SQL } from '../broadcast/received.ts';
 
 export type GrowthMonth = { month: string; joined: number; left: number; bounced: number };
 export type BroadcastResult = {
   id: string; subject: string; at: string | null; sent: number; bounced: number; complained: number; unsubscribed: number; fileRequests: number;
 };
-export type Reports = { active: number; months: GrowthMonth[]; broadcasts: BroadcastResult[]; automations: (BroadcastResult & { automation: string; position: number })[] };
+export type Reports = { active: number; months: GrowthMonth[]; broadcasts: BroadcastResult[]; automations: (BroadcastResult & { automation: string; position: number })[];
+  /** Why people left, in the last 12 months: only those who chose to answer. `asking` = the question is switched on now. */
+  reasons: { asking: boolean; counts: { reason: UnsubscribeReason; count: number }[] } };
 
 const WEEK = `interval '7 days'`;
 /** Per recipient set, one row: shared by the comparison and the two halves of an A/B test. */
@@ -60,7 +64,11 @@ export async function readReports(tx: Tx, tenantId: string, now: Date, months = 
        JOIN subscribers s ON s.tenant_id = br.tenant_id AND s.id = br.subscriber_id
       WHERE b.tenant_id = $1 GROUP BY b.id, b.subject, a.id, a.name, b.step_position ORDER BY a.name, b.step_position LIMIT 100`, [tenantId]);
 
+  const asking = await tx.query<{ settings: Record<string, unknown> }>(`SELECT settings FROM tenants WHERE id = $1`, [tenantId]);
+  const since = new Date(now); since.setUTCFullYear(since.getUTCFullYear() - 1);
+
   return {
+    reasons: { asking: parseTenantSettings(asking.rows[0]?.settings).askReason, counts: await countReasons(tx, tenantId, since) },
     active: Number(active.rows[0]!.n),
     months: keys.map((month) => ({ month, joined: at('joined', month), left: at('left', month), bounced: at('bounced', month) })),
     broadcasts: b.rows.map(result),

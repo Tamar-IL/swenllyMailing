@@ -82,13 +82,16 @@ describe('arch: row-level security coverage', () => {
       + 'what let swenlly_owner read the whole table unconditionally (RT4-05)');
   });
 
-  it('tenant_members: swenlly_app has no INSERT (RT4-05 — no invite route exists yet), and its ' +
+  it('tenant_members: swenlly_app can write nothing (RT4-05: the team is written by the system role only), and its ' +
      'tenant_isolation WITH CHECK requires the acting user to already be an owner', async () => {
-    const hasInsert = (await db.query(
-      `SELECT has_table_privilege('swenlly_app','tenant_members','INSERT') AS ok`))
-      .rows[0] as { ok: boolean };
-    assert.equal(hasInsert.ok, false,
-      'swenlly_app must not hold INSERT on tenant_members until an invite route exists (RT4-05)');
+    for (const table of ['tenant_members', 'team_invites']) {
+      const w = (await db.query(
+        `SELECT has_any_column_privilege('swenlly_app',$1,'INSERT') OR has_any_column_privilege('swenlly_app',$1,'UPDATE') OR has_table_privilege('swenlly_app',$1,'DELETE') AS ok`, [table]))
+        .rows[0] as { ok: boolean };
+      assert.equal(w.ok, false, `swenlly_app must hold no write on ${table}: a tenant-bound query could make itself an owner (RT4-05)`);
+    }
+    const code = (await db.query(`SELECT has_column_privilege('swenlly_app','team_invites','code_hash','SELECT') AS ok`)).rows[0] as { ok: boolean };
+    assert.equal(code.ok, false, "swenlly_app must not be able to read an invitation's code hash");
 
     const p = (await db.query(
       `SELECT with_check AS withcheck FROM pg_policies

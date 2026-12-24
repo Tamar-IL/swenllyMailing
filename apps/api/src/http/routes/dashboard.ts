@@ -32,7 +32,7 @@ import { readBillingView } from '../../domain/billing/view.ts';
 import { cancelAccount } from '../../domain/billing/renewal.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
 import {
-  readActionStrip, readChecklist, readHeartbeat, readHomeCounters, readLastActivityAt,
+  forRole, readActionStrip, readChecklist, readHeartbeat, readHomeCounters, readLastActivityAt,
 } from '../../domain/dashboard/home.ts';
 import { FEED_ACTIONS, findSentMessage, readFeed, readSubscriberTimeline, type FeedCategory } from '../../domain/dashboard/feed.ts';
 import {
@@ -49,7 +49,7 @@ import {
 } from '../../domain/dashboard/inbound.ts';
 import { bulkReleaseQuarantine, dismissQuarantine, releaseQuarantine } from '../../domain/inbound/release.ts';
 import {
-  confirmReplyToChange, patchSettings, readSettings, requestReplyToChange,
+  confirmReplyToChange, patchSettings, SWITCHES, TEXT_FIELDS, readSettings, requestReplyToChange,
 } from '../../domain/dashboard/settings.ts';
 import { readArmedAt, readSelfTest, startSelfTest } from '../../domain/dashboard/selfTest.ts';
 import { buildOutbound } from '../../domain/mail/send.ts';
@@ -132,6 +132,9 @@ async function uploadLimits(
   return { ...base, bytesQuota: Math.min(base.bytesQuota, entitlement.storageBytes) };
 }
 
+const pick = <K extends string>(b: Record<string, unknown>, keys: readonly K[], type: 'string' | 'boolean'): Partial<Record<K, never>> =>
+  Object.fromEntries(keys.filter((k) => typeof b[k] === type).map((k) => [k, b[k]])) as Partial<Record<K, never>>;
+
 const one = (v: string | string[] | undefined): string | null =>
   (Array.isArray(v) ? v[0] : v) ?? null;
 
@@ -201,7 +204,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
         tenant: {
           id: tenant.id, slug: tenant.slug, displayName: tenant.displayName,
           ownerEmail: tenant.ownerEmail, consentMode: tenant.consentMode,
-          assistantEnabled: Boolean(ctx.deps.assistant?.enabled),
+          assistantEnabled: Boolean(ctx.deps.assistant?.enabled) && ctx.principal.role === 'owner',
         },
         // The header's subscribe address is the product's signup form (§1.1), so it ships with
         // identity rather than being fetched by the one screen that happens to need it.
@@ -209,7 +212,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
           subscribe: `cust-${tenant.slug}+subscribe@${domain}`,
           bare: `cust-${tenant.slug}@${domain}`,
         },
-        csrfToken: csrfTokenFor(ctx.principal.sessionKey, ctx.deps.config.sessionSecret),
+        csrfToken: csrfTokenFor(ctx.principal.sessionKey, ctx.deps.config.sessionSecret, ctx.principal.tenantId),
       };
     },
   },
@@ -233,7 +236,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
       // here would buy nothing anyway — a single connection executes one statement at a time.
       const counters = await readHomeCounters(tx, ctx.now);
       const heartbeat = await readHeartbeat(tx, ctx.now);
-      const actionStrip = await readActionStrip(tx, ctx.now);
+      const actionStrip = forRole(await readActionStrip(tx, ctx.now), ctx.principal.role);
       const checklist = await readChecklist(tx, tenant.ownerEmail);
       const lastActivityAt = await readLastActivityAt(tx, FEED_ACTIONS);
       return { counters, heartbeat, actionStrip, checklist, lastActivityAt,
@@ -406,7 +409,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'POST', url: '/api/broadcasts', auth: 'session', capability: 'owner_commit',
     review: { none: 'creates a new draft the owner is typing; nothing is sent' },
-    handler: (ctx) => { requireOwner(ctx); return ctx.tenant(async (tx) => {
+    handler: (ctx) => { return ctx.tenant(async (tx) => {
       const tenant = await findTenantById(tx, ctx.principal.tenantId);
       if (!tenant) throw notFound('tenant');
       const bodyText = str(ctx.body['bodyText']) ?? '';
@@ -430,7 +433,6 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
     resourceParam: 'id', resource: 'broadcast',
     review: { none: 'the owner edits their own draft; the database bumps the version and drops lint, acknowledgement and lock' },
     handler: async (ctx) => {
-      requireOwner(ctx);
       const id = uuidParam(ctx, 'id', 'broadcast');
       return ctx.tenant(async (tx) => {
         const tenant = await findTenantById(tx, ctx.principal.tenantId);
@@ -922,9 +924,15 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'GET', url: '/api/billing', auth: 'session', capability: 'read',
     handler: async (ctx) => {
-      const view = await ctx.tenant((tx) => readBillingView(tx, ctx.principal.tenantId));
-      if (!view) throw notFound('billing account');
-      return { enabled: ctx.deps.config.billing.enabled, ...view };
+      const enabled = ctx.deps.config.billing.enabled;
+      return ctx.tenant(async (tx) => {
+        const view = await readBillingView(tx, ctx.principal.tenantId);
+        if (!view) throw notFound('billing account');
+        // The number the upload route measures against, and the limit it enforces (the plan's, under the platform's own ceiling).
+        const quota = ctx.deps.config.limits.uploadQuotaBytesPerTenant;
+        const files = await readFileUsage(tx, ctx.principal.tenantId, { bytesQuota: enabled ? Math.min(quota, view.usage.storage.limitBytes) : quota, fileCountLimit: ctx.deps.config.limits.uploadMaxFilesPerTenant });
+        return { enabled, ...view, usage: { ...view.usage, storage: { usedBytes: files.bytesUsed, limitBytes: files.bytesQuota } } };
+      });
     },
   },
 
@@ -977,9 +985,14 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
             ? { digestEnabled: b['digestEnabled'] } : {}),
           ...(typeof b['digestHourLocal'] === 'number'
             ? { digestHourLocal: b['digestHourLocal'] } : {}),
+          ...pick(b, TEXT_FIELDS, 'string'), ...pick(b, SWITCHES, 'boolean'),
         },
+        ...(b['approvedMessages'] === 'keep' || b['approvedMessages'] === 'update' ? { approvedMessages: b['approvedMessages'] } : {}),
         actorUserId: ctx.principal.user.id, actorEmail: ctx.principal.user.email,
       }, ctx.deps.config.platformMailDomain, ctx.now));
+      if (!result.ok && 'messages' in result) {
+        throw new HttpError(409, 'approved_messages_affected', 'messages you already approved carry the old details', { messages: result.messages });
+      }
       if (!result.ok) throw badRequest('invalid settings', { errors: result.errors });
       return result.settings;
     },

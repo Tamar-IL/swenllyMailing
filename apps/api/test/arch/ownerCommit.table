@@ -4,6 +4,8 @@ DELETE /api/automations/:id/steps/:stepId
 DELETE /api/broadcasts/:id/send-lock
 DELETE /api/groups/:id
 DELETE /api/imports/:id
+DELETE /api/team/invites/:id
+DELETE /api/team/members/:id
 DELETE /api/templates/:id
 PATCH /api/automations/:id
 PATCH /api/automations/:id/steps/:stepId
@@ -12,6 +14,7 @@ PATCH /api/groups/:id
 PATCH /api/settings
 PATCH /api/settings/assistant
 PATCH /api/setup/mode
+PATCH /api/team/members/:id
 PATCH /api/templates/:id
 POST /api/automations
 POST /api/automations/:id/activate
@@ -26,6 +29,8 @@ POST /api/broadcasts/:id/lint
 POST /api/broadcasts/:id/resend-missed
 POST /api/broadcasts/:id/schedule
 POST /api/broadcasts/:id/send-lock
+POST /api/businesses/join
+POST /api/businesses/switch
 POST /api/design/from-text
 POST /api/files
 POST /api/group-rules/preview
@@ -51,6 +56,7 @@ POST /api/inbound/quarantine/:id/release
 POST /api/inbound/quarantine/release
 POST /api/integrations/drive/connect
 POST /api/integrations/drive/disconnect
+POST /api/notices/seen
 POST /api/self-test
 POST /api/settings/reply-to/confirm
 POST /api/settings/reply-to/request
@@ -65,6 +71,8 @@ POST /api/setup/test_email/unskip
 POST /api/subscribers/:id/unsubscribe
 POST /api/subscribers/manual
 POST /api/subscribers/manual/preview
+POST /api/team/invites
+POST /api/team/invites/:id/resend
 POST /api/templates
 POST /api/templates/:id/save
 POST /api/templates/:id/use

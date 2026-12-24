@@ -45,6 +45,17 @@ async function seedResources(
      ON CONFLICT (provider, credential_ref) DO UPDATE SET display_name = excluded.display_name
      RETURNING id`)).rows[0]!.id);
 
+  // Another person on the team, and an open invitation sent long enough ago to be sent again. The system role writes both.
+  const team = await t.db.withSystem(async (tx) => {
+    const u = await tx.query<{ id: string }>(`INSERT INTO users (email, display_name, password_hash) VALUES ($1::citext, 'עורך', 'x') RETURNING id`, [`editor@${tenant.slug}.example`]);
+    await tx.query(`INSERT INTO tenant_members (tenant_id, user_id, role) VALUES ($1, $2, 'member')`, [tenant.id, u.rows[0]!.id]);
+    const i = await tx.query<{ id: string }>(
+      `INSERT INTO team_invites (tenant_id, email, role, code_hash, invited_by, created_at, last_sent_at, expires_at)
+       VALUES ($1, $2::citext, 'member', repeat('a', 64), $3, now() - interval '1 day', now() - interval '1 day', now() + interval '6 days') RETURNING id`,
+      [tenant.id, `invited@${tenant.slug}.example`, ownerUserId]);
+    return { team_member: u.rows[0]!.id, team_invite: i.rows[0]!.id };
+  });
+
   return t.db.withTenant(tenant.id, async (tx) => {
     const email = `reader@${tenant.slug}.example`;
     const sub = await tx.query<{ id: string }>(
@@ -127,6 +138,7 @@ async function seedResources(
       `INSERT INTO automations (tenant_id, name, trigger_kind, created_at, updated_at) VALUES ($1,$2,'subscribed', now(), now()) RETURNING id`, [tenant.id, `סדרה ${tenant.slug}`]);
 
     return {
+      ...team,
       automation: auto.rows[0]!.id,
       assistant_turn: trn.rows[0]!.id,
       group: grp.rows[0]!.id,

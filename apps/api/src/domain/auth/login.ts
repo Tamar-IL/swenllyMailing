@@ -22,14 +22,14 @@
  * leaving the attacker's cookie alive would defeat the point).
  */
 import { randomBytes } from 'node:crypto';
-import type { Db } from '../../db/pool.ts';
+import type { Db, Tx } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
 import {
   codeHash, digestsMatch, hashPassword, isCodeShaped, mintCode, mintSessionId, sessionKey,
   verifyPassword, MIN_PASSWORD_LENGTH,
 } from '../../lib/secrets.ts';
 import { audit } from '../audit/log.ts';
-import { createSession, findMembership, findUserByEmail, revokeAllSessions } from './identity.ts';
+import { createSession, findMembership, findUserByEmail, membershipIn, revokeAllSessions, type AuthUser } from './identity.ts';
 
 /** Progressive lock: this many consecutive failures, then a lockout that grows with the count. */
 export const LOCK_THRESHOLD = 5;
@@ -55,7 +55,14 @@ export type LoginInput = {
   userAgent?: string | null;
 };
 
-export async function login(db: Db, clock: Clock, input: LoginInput): Promise<LoginResult> {
+/**
+ * `join` runs after the password is proved and before the session exists, on the same transaction: accepting an invitation with
+ * an existing account IS a sign-in, so it goes through these three steps and not through a second copy of them. It returns the
+ * business to land in, or `null` to refuse (nothing is written for the invitation; the attempt count is still cleared).
+ */
+export async function login(
+  db: Db, clock: Clock, input: LoginInput, join?: (tx: Tx, user: AuthUser) => Promise<string | null>,
+): Promise<LoginResult> {
   const at = clock.now();
 
   // 1. Take an attempt BEFORE looking at the password. Counting after the check let any number of parallel guesses through on
@@ -109,15 +116,16 @@ export async function login(db: Db, clock: Clock, input: LoginInput): Promise<Lo
       return { ok: false, reason: 'invalid_credentials' };
     }
 
-    const membership = await findMembership(tx, user.id);
+    const joined = join ? await join(tx, user) : null;
+    const membership = join ? (joined === null ? null : await membershipIn(tx, user.id, joined)) : await findMembership(tx, user.id);
     if (!membership) {
-      await denied({ reason: 'no_active_tenant' });
+      await denied({ reason: join ? 'invite_not_usable' : 'no_active_tenant' });
       return { ok: false, reason: 'no_tenant' };
     }
 
     const sessionId = mintSessionId();
     await createSession(tx, {
-      sessionKey: sessionKey(sessionId), userId: user.id, at,
+      sessionKey: sessionKey(sessionId), userId: user.id, tenantId: membership.tenantId, at,
       ip: input.ip ?? null, userAgent: input.userAgent ?? null,
     });
     await tx.query(`UPDATE users SET last_login_at = $2 WHERE id = $1`, [user.id, at]);

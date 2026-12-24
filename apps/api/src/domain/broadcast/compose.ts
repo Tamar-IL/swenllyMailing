@@ -34,6 +34,7 @@ import {
 import { renderFooter, renderBroadcastBody } from './footer.ts';
 import { broadcastSendDigest, canonicalJson, digestMatches } from '../../lib/reviewDigest.ts';
 import { countSendable } from './materialize.ts';
+import { LIVE_IDENTITY_SQL, type ApprovedIdentity } from '../tenant/approvedIdentity.ts';
 import { countHandedOver } from './received.ts';
 import type { EmailDesign } from '../design/model.ts';
 import { conditionalFacts, designLintHtml } from '../design/content.ts';
@@ -94,6 +95,9 @@ export type BroadcastRow = {
   delayMinutes: number | null;
   /** The send job is waiting out Shabbat or a festival until this instant. */
   heldUntil: Date | null;
+  /** The sender details as they are now (what a review shows), and the copy taken when the message was approved. */
+  liveIdentity: ApprovedIdentity;
+  approvedIdentity: ApprovedIdentity | null;
   /** The digest of what the send modal renders (doc 20 section 4.1), always computed from this row. */
   contentDigest: string;
 };
@@ -108,7 +112,7 @@ const COLUMNS = `id, tenant_id, subject, body_text, body_html, status::text AS s
   is_self_test, materialized_at, scheduled_at, started_at, completed_at, recipient_count,
   daily_cap, next_window_at, estimated_completion_at, cancelled_at, failure_reason,
   audience_kind::text AS audience_kind, audience_group_id, content_version, send_locked_at, from_template_id, ai_assisted, paused_reason, audience_group_gone,
-  design, subject_b, automation_id, step_position, delay_minutes, held_until,
+  design, subject_b, automation_id, step_position, delay_minutes, held_until, approved_identity, ${LIVE_IDENTITY_SQL} AS live_identity,
   (SELECT g.membership_version::text FROM groups g
     WHERE g.tenant_id = broadcasts.tenant_id AND g.id = broadcasts.audience_group_id) AS audience_membership_version`;
 
@@ -125,6 +129,7 @@ type RawBroadcast = {
   audience_membership_version: string | null; paused_reason: string | null; audience_group_gone: boolean;
   design: EmailDesign | null; subject_b: string | null; automation_id: string | null;
   step_position: number | null; delay_minutes: number | null; held_until: Date | null;
+  approved_identity: ApprovedIdentity | null; live_identity: ApprovedIdentity;
 };
 
 const toBroadcast = (r: RawBroadcast): BroadcastRow => ({
@@ -147,12 +152,13 @@ const toBroadcast = (r: RawBroadcast): BroadcastRow => ({
   pausedReason: r.paused_reason, audienceGroupGone: r.audience_group_gone,
   audienceMembershipVersion: r.audience_membership_version === null ? null : Number(r.audience_membership_version),
   design: r.design, subjectB: r.subject_b, automationId: r.automation_id, stepPosition: r.step_position,
-  delayMinutes: r.delay_minutes, heldUntil: r.held_until,
+  delayMinutes: r.delay_minutes, heldUntil: r.held_until, approvedIdentity: r.approved_identity, liveIdentity: r.live_identity,
   contentDigest: broadcastSendDigest({
     id: r.id, contentVersion: r.content_version, subject: r.subject, bodyText: r.body_text,
     bodyHtml: r.body_html, audienceKind: r.audience_kind as BroadcastRow['audienceKind'],
     audienceGroupId: r.audience_group_id,
     audienceMembershipVersion: r.audience_membership_version === null ? null : Number(r.audience_membership_version),
+    identity: r.live_identity,
     ...(r.design === null ? {} : { design: r.design }), ...(r.subject_b === null ? {} : { subjectB: r.subject_b }),
   }),
 });
@@ -642,12 +648,14 @@ export async function scheduleSend(
 
   const updated = await tx.query<RawBroadcast>(
     `UPDATE broadcasts SET status = 'scheduled', scheduled_at = $3, send_locked_at = NULL, paused_reason = NULL,
+            -- The details the digest above was checked against, not whatever the business says a moment later.
+            approved_identity = $5::jsonb,
             -- M-1: the membership version the owner scheduled against; the send job compares it before materialising.
             -- A materialised send keeps the version it was scheduled with (its list is already fixed).
             scheduled_membership_version = CASE WHEN materialized_at IS NULL THEN $4 ELSE scheduled_membership_version END
       WHERE tenant_id = $1 AND id = $2 AND (status = 'draft' OR (status = 'paused' AND paused_reason IN ${sqlReasonList(RESUMABLE_PAUSE_REASONS)}))
       RETURNING ${COLUMNS}`,
-    [tenant.id, broadcast.id, sendAt, broadcast.audienceMembershipVersion]);
+    [tenant.id, broadcast.id, sendAt, broadcast.audienceMembershipVersion, JSON.stringify(broadcast.liveIdentity)]);
   const row = updated.rows[0];
   if (!row) throw new BroadcastGateError('broadcast changed state while being scheduled');
 

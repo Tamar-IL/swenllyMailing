@@ -68,6 +68,8 @@ const ALL_DISPATCH_DETAILS: Record<DispatchDetail, true> = {
   import_declined: true,
   import_reply_ignored: true,
   import_attestation_not_releasable: true,
+  // subscribe/reason.ts
+  unsubscribe_reason: true,
 };
 
 describe('DispatchDetail (release-UI gap list item 4)', () => {

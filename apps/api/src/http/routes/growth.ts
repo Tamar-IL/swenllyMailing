@@ -60,7 +60,6 @@ export const GROWTH_ROUTES: readonly DashboardRoute[] = [
     method: 'POST', url: '/api/broadcasts/:id/duplicate', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'broadcast',
     review: { none: 'creates a new DRAFT copy; nothing is sent and the original is untouched' },
     handler: async (ctx) => {
-      requireOwner(ctx);
       const broadcastId = idParam(ctx, 'broadcast');
       const out = await withRefusals(ctx, async (tx) => duplicateBroadcast(tx, { tenant: (await findTenantById(tx, ctx.principal.tenantId))!,
         userId: ctx.principal.user.id, broadcastId, platformMailDomain: ctx.deps.compose.platformMailDomain, at: ctx.now }));

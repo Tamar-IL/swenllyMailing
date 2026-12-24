@@ -29,7 +29,7 @@ export function FooterPreview({ v, replyTo }: { v: Pick<Fields, 'displayName' | 
       <figcaption className="field__label">{ac.business.preview}</figcaption>
       <p className="footer-preview__from"><bdi dir="auto">{he.interpolate(he.settings.displayNamePreview, { name: v.displayName.trim() || '…' }).join('')}</bdi> <Machine value={replyTo} /></p>
       {footer.error && !stale ? <p className="field__error" role="alert">{ac.business.previewFailed}</p>
-        : <pre className={`footer-preview__text${stale ? ' is-stale' : ''}`} dir="auto" aria-busy={stale}>{footer.data ? footer.data.footer.replace(/\+unsub-[a-z0-9]+@/g, '+unsub-…@') : ac.business.previewStale}</pre>}
+        : <pre className={`footer-preview__text${stale ? ' is-stale' : ''}`} dir="rtl" lang="he" aria-busy={stale}>{footer.data ? footer.data.footer.replace(/\+unsub-[a-z0-9]+@/g, '+unsub-…@') : ac.business.previewStale}</pre>}
     </figure>
   );
 }

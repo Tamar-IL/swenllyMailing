@@ -163,7 +163,7 @@ export const subscribers = {
   ttl: { one: 'Deleted tomorrow unless confirmed', two: 'Deleted in 2 days unless confirmed', many: 'Deleted in {n} days unless confirmed' },
   ttlToday: 'Deleted today unless confirmed',
   markUnsubscribed: 'Unsubscribe',
-  markUnsubscribedFull: 'Unsubscribe: they asked to be removed',
+  markUnsubscribedFull: 'Unsubscribe at their request',
   viewDetails: 'View details',
   confirmUnsubscribeTitle: 'Remove from the list?',
   confirmUnsubscribeBody: 'Remove {who} from the list? They won’t get any more campaigns. We’ll send them a confirmation.',

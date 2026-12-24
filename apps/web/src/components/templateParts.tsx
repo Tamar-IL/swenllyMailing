@@ -82,7 +82,7 @@ export function LockedFooter({ text }: { text: string | null }) {
     <div role="group" aria-label={he.tmpl.footerLabel}>
       <div className="locked-footer__label"><IconLock size={14} />{he.tmpl.footerLabel}</div>
       {text !== null
-        ? <pre className="locked-footer" aria-readonly="true" dir="auto">{text}</pre>
+        ? <pre className="locked-footer" aria-readonly="true" dir="rtl" lang="he">{text}</pre>
         : <p className="footnote">{he.tmpl.footerPending}</p>}
     </div>
   );

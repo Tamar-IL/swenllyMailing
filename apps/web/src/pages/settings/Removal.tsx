@@ -28,7 +28,7 @@ export function RemovalSection(props: SectionProps) {
       <Section title={ac.removal.why}>
         <Checkbox label={ac.removal.ask} checked={v.askReason} onChange={(x) => set('askReason', x)} />
         <p className="field__help">{ac.removal.askHelp}</p>
-        {v.askReason ? <figure className="footer-preview"><figcaption className="field__label">{ac.removal.sample}</figcaption><pre className="footer-preview__text">{ac.removal.sampleText}</pre></figure> : null}
+        {v.askReason ? <figure className="footer-preview"><figcaption className="field__label">{ac.removal.sample}</figcaption><pre className="footer-preview__text" dir="rtl" lang="he">{ac.removal.sampleText}</pre></figure> : null}
         <p><Link to="/reports#reasons">{ac.removal.report}</Link></p>
       </Section>
       {footer}

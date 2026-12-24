@@ -92,6 +92,8 @@ const broadcastConflict = (err: unknown): never => {
   const mapped = err instanceof AudienceError || err instanceof DesignRefused ? toHttp(err) : null;
   if (mapped) throw mapped;
   if (err instanceof BroadcastGateError) {
+    // Deleted between the lookup and the row lock.
+    if (err.message === 'broadcast not found') throw notFound('broadcast');
     // A locked draft has its own code so the composer can say what to do (release the lock) rather than "conflict".
     const code = { send_locked: 'broadcast_locked', draft_is_designed: 'draft_is_designed', automation_step: 'automation_step' }[String(err.detail['reason'])];
     throw new HttpError(409, code ?? 'broadcast_conflict', err.message, err.detail);
@@ -568,6 +570,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
           id: b.id, status: b.status, pausedReason: b.pausedReason, resumable: b.status === 'paused' && isResumablePause(b.pausedReason),
           alreadyReceived: await countHandedOver(tx, b.tenantId, b.id), remaining: await countQueued(tx, b.tenantId, b.id), contentVersion: b.contentVersion, contentDigest: b.contentDigest,
           subject: b.subject, bodyText: b.bodyText, bodyHtml: b.bodyHtml, design: b.design, subjectB: b.subjectB,
+          internalName: b.internalName,
           automationId: b.automationId, scheduledAt: b.scheduledAt?.toISOString() ?? null,
           restUntil: ctx.deps.config.broadcast.restPause ? restUntil(ctx.now)?.toISOString() ?? null : null,
           sendLockedAt: b.sendLockedAt?.toISOString() ?? null, fromTemplateId: b.fromTemplateId, aiAssisted: b.aiAssisted,

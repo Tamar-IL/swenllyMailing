@@ -30,6 +30,7 @@ export const REVIEW_NONE_ALLOWLIST: readonly ReviewNoneEntry[] = [
   { method: 'POST', url: '/api/groups/:id/refresh', justification: 're-applies a rule already set; the send review binds the resulting list' },
   { method: 'POST', url: '/api/broadcasts/:id/duplicate', justification: 'creates a new DRAFT copy; nothing is sent' },
   { method: 'POST', url: '/api/broadcasts/:id/resend-missed', justification: 'creates a new DRAFT; nothing is sent' },
+  { method: 'PATCH', url: '/api/campaigns/:id', justification: 'the private name and the folder; neither is content, and nothing the readers get changes' },
   { method: 'PATCH', url: '/api/automations/:id', justification: 'edits an automation that is OFF; turning it on is review-bound' },
   { method: 'POST', url: '/api/automations/:id/steps', justification: 'adds a draft message to an automation that is OFF; turning it on is review-bound' },
   { method: 'PATCH', url: '/api/automations/:id/steps/:stepId', justification: 'changes a delay on an automation that is OFF; turning it on is review-bound' },

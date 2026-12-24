@@ -111,7 +111,7 @@ export type PublicCtx = Omit<Ctx, 'principal' | 'tenant'> & { principal: AuthPri
  */
 export type ResourceKind =
   | 'subscriber' | 'import' | 'broadcast' | 'file' | 'file_request' | 'audit' | 'quarantine' | 'quarantine_dismiss'
-  | 'group' | 'template' | 'test_send' | 'assistant_turn' | 'automation';
+  | 'group' | 'template' | 'test_send' | 'assistant_turn' | 'automation' | 'campaign_folder';
 
 /**
  * Doc 20 section 4.1: how an owner-commit route proves the owner committed what they SAW.

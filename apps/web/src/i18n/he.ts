@@ -1537,7 +1537,7 @@ export const groups = {
   membersTitle: 'חברי הקבוצה', // [new copy]
   membersEmpty: 'אין עדיין אנשים בקבוצה הזו.',
   memberColumns: { email: 'כתובת', status: 'מצב', source: 'איך נוסף', added: 'נוסף ב-' }, // [new copy]
-  memberSource: { import: 'מקובץ שיובא', manual: 'ידנית' } as Record<string, string>, // [new copy]
+  memberSource: { import: 'מקובץ שיובא', manual: 'ידנית', automation: 'על ידי אוטומציה' } as Record<string, string>, // [new copy]
   memberCount: 'מוצגים {shown} מתוך {total}', // [new copy]
   loadMore: 'עוד חברים', // [new copy]
   writeToGroup: 'כתיבת דיוור לקבוצה',

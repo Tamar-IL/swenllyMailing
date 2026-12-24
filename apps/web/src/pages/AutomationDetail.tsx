@@ -1,28 +1,31 @@
 /**
- * apps/web/src/pages/AutomationDetail.tsx — `/automations/:id`: where it starts, the messages on a timeline
- * counted from that start, and on / off. Everything is edited while it is OFF (the server enforces it).
+ * apps/web/src/pages/AutomationDetail.tsx — `/automations/:id`: where it starts, what stops it, the path
+ * itself with its numbers, a trial run, and on / off. Everything is edited while it is OFF (the server enforces it).
  */
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { UserText } from '../lib/bidi.tsx';
-import { Button, EmptyState, ErrorState, Loading, Modal, TextArea, TextField } from '../components/primitives.tsx';
+import { Button, EmptyState, ErrorState, Loading, Modal, TextField } from '../components/primitives.tsx';
 import { InfoStrip, ScreenHeader } from '../components/status.tsx';
 import {
-  DelayInput, TriggerPicker, autoMessage, delayLabel, orderedSteps, triggerBody, triggerComplete, triggerSentence,
-  useDelayInput, useStable, type TriggerDraft,
+  TriggerPicker, autoMessage, repeats, triggerBody, triggerDraft, triggerProblem, triggerSentence, triggerWho, useStable, type TriggerDraft,
 } from '../components/automation.tsx';
+import { EditDialog, saveAutomation, type FlowDialogProps } from '../components/editDialog.tsx';
+import { ExitsDialog, RepeatDialog, StepDialog, type Place } from '../components/flowEdit.tsx';
+import { TrialDialog } from '../components/flowTrial.tsx';
+import { ExitList, FlowView, pathWord, stepTitle } from '../components/flowView.tsx';
 import { ActivateDialog, composerLink } from '../components/automationActivate.tsx';
 import { statusClass } from './Automations.tsx';
 import { ownerOnly } from '../i18n/heAccount.ts';
 import * as he from '../i18n/he.ts';
+import * as hf from '../i18n/heFlows.ts';
 import * as hg from '../i18n/heGrowth.ts';
-import { api, type AutomationStep, type AutomationView } from '../lib/api.ts';
-import { formatDateTime, formatNumber } from '../lib/format.ts';
+import { api, type AutomationStep, type AutomationView, type DateFieldOption } from '../lib/api.ts';
+import { formatDateTime } from '../lib/format.ts';
 import { useIsOwner, useQuery, useToast } from '../lib/hooks.tsx';
 
 type Dialog =
-  | { kind: 'activate' } | { kind: 'rename' } | { kind: 'delete' } | { kind: 'trigger' } | { kind: 'add' }
-  | { kind: 'delay'; step: AutomationStep } | { kind: 'remove'; step: AutomationStep } | null;
+  | { kind: 'activate' } | { kind: 'rename' } | { kind: 'delete' } | { kind: 'trigger' } | { kind: 'exits' } | { kind: 'repeat' } | { kind: 'trial' }
+  | { kind: 'step'; step: AutomationStep | null; place: Place } | { kind: 'remove'; step: AutomationStep } | null;
 
 export function AutomationDetailScreen() {
   const { id = '' } = useParams();
@@ -47,7 +50,9 @@ export function AutomationDetailScreen() {
   if (!a) return <ErrorState title={he.errors.loadFailed} onRetry={q.refetch} retryLabel={he.errors.retry} />;
 
   const active = a.status === 'active';
-  const steps = orderedSteps(a.steps);
+  const steps = a.steps;
+  const ran = a.activatedAt !== null;
+  const show = (d: Dialog) => { setError(null); setDialog(d); };
 
   /** One write at a time; a refusal stays in the open dialog, in words. */
   const run = async (fn: () => Promise<void>) => {
@@ -68,8 +73,8 @@ export function AutomationDetailScreen() {
     toast(hg.auto.deleted); navigate('/automations');
   });
   const removeStep = (step: AutomationStep) => run(async () => {
-    const out = await api<{ automation: AutomationView }>(`/api/automations/${a.id}/steps/${step.broadcastId}`, { method: 'DELETE' });
-    apply(out.automation); close(); toast(hg.auto.removed);
+    const out = await api<{ automation: AutomationView }>(`/api/automations/${a.id}/steps/${step.id}`, { method: 'DELETE' });
+    apply(out.automation); close(); toast(hf.step.removed);
   });
 
   return (
@@ -78,12 +83,13 @@ export function AutomationDetailScreen() {
       <ScreenHeader
         title={a.name}
         chip={<span className={statusClass(a.status)}>{hg.auto.status[a.status]}</span>}
-        actions={!owner ? (active ? undefined : <Button variant="primary" disabled disabledReason={ownerOnly.turnOn}>{hg.auto.turnOn}</Button>) : (
+        actions={(
           <>
-            {active
+            {steps.length > 0 ? <Button variant="secondary" onClick={() => show({ kind: 'trial' })}>{hf.trial.open}</Button> : null}
+            {!owner ? (active ? null : <Button variant="primary" disabled disabledReason={ownerOnly.turnOn}>{hg.auto.turnOn}</Button>) : active
               ? <Button variant="secondary" loading={busy} onClick={() => void pause()}>{hg.auto.pause}</Button>
-              : steps.length === 0
-                ? <Button variant="primary" disabled disabledReason={hg.auto.noStepsReason}>{hg.auto.turnOn}</Button>
+              : !steps.some((s) => s.kind !== 'check')
+                ? <Button variant="primary" disabled disabledReason={hf.activate.noSteps}>{hg.auto.turnOn}</Button>
                 : <Button variant="primary" onClick={() => { setError(null); setDialog({ kind: 'activate' }); q.refetch(); }}>
                     {a.status === 'paused' ? hg.auto.turnOnAgain : hg.auto.turnOn}
                   </Button>}
@@ -97,8 +103,9 @@ export function AutomationDetailScreen() {
         <div>
           <h2 id="trigger-h" className="trigger-card__title">{hg.auto.triggerTitle}</h2>
           <p className="trigger-card__sentence">{triggerSentence(a.trigger)}</p>
-          <p className="footnote">{a.activatedAt === null ? hg.auto.onlyNew : hg.auto.onlyRecent}</p>
-          {a.trigger.kind === 'file_requested' ? <p className="footnote">{hg.auto.fileOnlySubscribers}</p> : null}
+          <p className="footnote">{triggerWho(a)}</p>
+          {a.trigger.kind === 'yearly_date' ? <p className="footnote">{hf.trigger.yearlyWho}</p> : null}
+          {a.trigger.kind === 'file_requested' || a.trigger.kind === 'any_file_requested' ? <p className="footnote">{hg.auto.fileOnlySubscribers}</p> : null}
           {a.activatedAt !== null ? <p className="footnote">{hg.auto.triggerFixed}</p> : null}
         </div>
         {!active && a.activatedAt === null
@@ -106,46 +113,73 @@ export function AutomationDetailScreen() {
           : null}
       </section>
 
-      <section className="section" aria-labelledby="steps-h">
-        <h2 id="steps-h" className="section__title">{hg.auto.stepsTitle}</h2>
-        <p className="section__description">{active ? hg.auto.lockedActive : hg.auto.stepsHelp}</p>
+      <div className="trigger-row">
+        <section className="card trigger-card" aria-labelledby="exits-h">
+          <div>
+            <h2 id="exits-h" className="trigger-card__title">{hf.exits.title}</h2>
+            <ExitList automation={a} />
+          </div>
+          {active ? null : <Button variant="quiet" aria-label={`${hf.exits.change}: ${hf.exits.title}`} onClick={() => show({ kind: 'exits' })}>{hf.exits.change}</Button>}
+        </section>
+        {repeats(a) ? (
+          <section className="card trigger-card" aria-labelledby="repeat-h">
+            <div>
+              <h2 id="repeat-h" className="trigger-card__title">{hf.repeat.title}</h2>
+              <p>{hf.repeat.is(a.repeatMonths, a.trigger.kind)}</p>
+              {a.trigger.byDate && a.repeatMonths === null ? <InfoStrip tone="warn"><p>{hf.repeat.dateOnce}</p></InfoStrip> : null}
+            </div>
+            {active ? null : <Button variant="quiet" aria-label={`${hf.exits.change}: ${hf.repeat.title}`} onClick={() => show({ kind: 'repeat' })}>{hf.exits.change}</Button>}
+          </section>
+        ) : null}
+      </div>
 
-        {steps.length === 0 ? <p>{hg.auto.noSteps}</p> : (
-          <ol className="timeline">
-            {steps.map((s, i) => (
-              <li key={s.broadcastId} className="timeline__item">
-                <p className="timeline__when">{delayLabel(s.delayMinutes)}</p>
-                <div className="timeline__card">
-                  <p className="timeline__number">{he.interpolate(hg.auto.stepNumber, { n: i + 1 }).join('')}</p>
-                  <h3 className="timeline__subject"><UserText value={s.subject} /></h3>
-                  <p className="timeline__meta">
-                    {s.designed ? <span className="chip-neutral">{hg.auto.designed}</span> : null}
-                    {s.lintStatus === 'warn' ? <span className="chip-neutral chip-neutral--warn">{hg.auto.hasWarnings}</span> : null}
-                    {s.sent > 0 || s.waiting > 0 || a.activatedAt !== null ? (
-                      <>
-                        <span>{he.interpolate(hg.auto.sentCount, { n: formatNumber(s.sent) }).join('')}</span>
-                        <span>{he.interpolate(hg.auto.waitingCount, { n: formatNumber(s.waiting) }).join('')}</span>
-                      </>
-                    ) : null}
-                  </p>
-                  {s.heldUntil ? <p className="timeline__held">{he.interpolate(hg.auto.held, { when: formatDateTime(s.heldUntil) }).join('')}</p> : null}
-                  <div className="timeline__actions">
-                    {active ? null : <Link className="btn btn--secondary btn--sm" to={composerLink(s.broadcastId, a.id)}
-                      aria-label={`${hg.auto.edit}: ${s.subject}`}>{hg.auto.edit}</Link>}
-                    {s.sent > 0 || active ? <Link className="btn btn--quiet btn--sm" to={`/broadcasts/${s.broadcastId}`}>{hg.auto.report}</Link> : null}
-                    {active ? null : (
-                      <>
-                        <Button variant="quiet" size="sm" aria-label={`${hg.auto.changeDelay}: ${s.subject}`} onClick={() => { setError(null); setDialog({ kind: 'delay', step: s }); }}>{hg.auto.changeDelay}</Button>
-                        {s.sent === 0 ? <Button variant="quiet" size="sm" aria-label={`${hg.auto.remove}: ${s.subject}`} onClick={() => { setError(null); setDialog({ kind: 'remove', step: s }); }}>{hg.auto.remove}</Button> : null}
-                      </>
-                    )}
-                  </div>
-                </div>
-              </li>
-            ))}
-          </ol>
-        )}
-        {active ? null : <div><Button variant="secondary" onClick={() => { setError(null); setDialog({ kind: 'add' }); }}>{hg.auto.addStep}</Button></div>}
+      <section className="section" aria-labelledby="steps-h">
+        <h2 id="steps-h" className="section__title">{hf.flow.title}</h2>
+        <p className="section__description">{active ? hf.flow.locked : hf.flow.help}</p>
+        {a.planLimitedAt ? <InfoStrip tone="warn"><p>{hf.flow.planLimited}</p></InfoStrip> : null}
+        {ran ? (
+          <ul className="flow-people">
+            <li>{hf.flow.now(a.people.active)}</li><li>{hf.flow.finished(a.people.finished)}</li><li>{hf.flow.leftAll(a.people.left)}</li>
+          </ul>
+        ) : null}
+        <FlowView
+          automation={a} numbers={ran} start={triggerSentence(a.trigger)}
+          details={(s) => (s.kind !== 'message' ? null : (
+            <>
+              {s.designed || s.lintStatus === 'warn' ? (
+                <p className="timeline__meta">
+                  {s.designed ? <span className="chip-neutral">{hg.auto.designed}</span> : null}
+                  {s.lintStatus === 'warn' ? <span className="chip-neutral chip-neutral--warn">{hg.auto.hasWarnings}</span> : null}
+                </p>
+              ) : null}
+              {s.heldUntil ? <p className="timeline__held">{he.interpolate(hg.auto.held, { when: formatDateTime(s.heldUntil) }).join('')}</p> : null}
+            </>
+          ))}
+          actions={(s) => {
+            if (active && s.kind !== 'message') return null;
+            const title = stepTitle(s);
+            const isMessage = s.kind === 'message';
+            const removable = !(isMessage && s.sent > 0) && !steps.some((x) => x.parentId === s.id);
+            return (
+              <div className="timeline__actions">
+                {isMessage && !active ? <Link className="btn btn--secondary btn--sm" to={composerLink(s.id, a.id)} aria-label={`${hg.auto.edit}: ${title}`}>{hg.auto.edit}</Link> : null}
+                {isMessage && (s.sent > 0 || active) ? <Link className="btn btn--quiet btn--sm" to={`/broadcasts/${s.id}`} aria-label={`${hg.auto.report}: ${title}`}>{hg.auto.report}</Link> : null}
+                {active ? null : (
+                  <>
+                    <Button variant={isMessage ? 'quiet' : 'secondary'} size="sm" aria-label={`${isMessage ? hg.auto.changeDelay : hf.step.edit}: ${title}`}
+                      onClick={() => show({ kind: 'step', step: s, place: null })}>{isMessage ? hg.auto.changeDelay : hf.step.edit}</Button>
+                    {removable ? <Button variant="quiet" size="sm" aria-label={`${hf.step.remove}: ${title}`} onClick={() => show({ kind: 'remove', step: s })}>{hf.step.remove}</Button> : null}
+                  </>
+                )}
+              </div>
+            );
+          }}
+          {...(active ? {} : {
+            adder: (at: { parent: AutomationStep; path: 'yes' | 'no' } | null) => (at === null
+              ? <Button variant="secondary" onClick={() => show({ kind: 'step', step: null, place: null })}>{hf.step.add}</Button>
+              : <Button variant="quiet" size="sm" aria-label={hf.step.addInPath(pathWord(at.path), stepTitle(at.parent))} onClick={() => show({ kind: 'step', step: null, place: { parentId: at.parent.id, path: at.path } })}>{hf.step.add}</Button>),
+          })}
+        />
       </section>
 
       <div className="head-actions">
@@ -160,19 +194,22 @@ export function AutomationDetailScreen() {
       />
       <RenameDialog a={a} open={dialog?.kind === 'rename'} onClose={close} onSaved={(n) => { apply(n); setDialog(null); }} />
       <TriggerDialog a={a} open={dialog?.kind === 'trigger'} onClose={close} onSaved={(n) => { apply(n); setDialog(null); }} />
-      <AddStepDialog a={a} open={dialog?.kind === 'add'} onClose={close} onSaved={(n) => { apply(n); setDialog(null); toast(hg.auto.stepAdded); }} />
-      <DelayDialog a={a} step={dialog?.kind === 'delay' ? dialog.step : null} onClose={close} onSaved={(n) => { apply(n); setDialog(null); }} />
+      <StepDialog a={a} open={dialog?.kind === 'step'} step={dialog?.kind === 'step' ? dialog.step : null} place={dialog?.kind === 'step' ? dialog.place : null} onClose={close}
+        onSaved={(n) => { if (n.steps.length > steps.length) toast(hf.step.added); apply(n); setDialog(null); }} />
+      <ExitsDialog a={a} open={dialog?.kind === 'exits'} onClose={close} onSaved={(n) => { apply(n); setDialog(null); }} />
+      <RepeatDialog a={a} open={dialog?.kind === 'repeat'} onClose={close} onSaved={(n) => { apply(n); setDialog(null); }} />
+      <TrialDialog a={a} open={dialog?.kind === 'trial'} onClose={close} />
 
       <Modal
-        open={dialog?.kind === 'remove'} title={hg.auto.removeTitle} onClose={close}
+        open={dialog?.kind === 'remove'} title={hf.step.removeTitle} onClose={close}
         footer={(
           <>
             <Button variant="secondary" onClick={close}>{hg.auto.cancel}</Button>
-            <Button variant="destructive" loading={busy} onClick={() => { if (dialog?.kind === 'remove') void removeStep(dialog.step); }}>{hg.auto.remove}</Button>
+            <Button variant="destructive" loading={busy} onClick={() => { if (dialog?.kind === 'remove') void removeStep(dialog.step); }}>{hf.step.remove}</Button>
           </>
         )}
       >
-        {dialog?.kind === 'remove' ? <p>{he.interpolate(hg.auto.removeConfirm, { subject: dialog.step.subject }).join('')}</p> : null}
+        {dialog?.kind === 'remove' ? <p>{hf.step.removeConfirm(stepTitle(dialog.step))}</p> : null}
         {error ? <InfoStrip tone="warn"><p role="alert">{error}</p></InfoStrip> : null}
       </Modal>
 
@@ -192,106 +229,29 @@ export function AutomationDetailScreen() {
   );
 }
 
-/** The frame the four editing dialogs share: one request per click, the refusal inside the dialog. */
-function EditDialog({
-  open, title, submitLabel, onClose, onSubmit, children,
-}: {
-  open: boolean; title: string; submitLabel: string; onClose: () => void;
-  /** Returns a sentence when the input is not ready; otherwise does the write. */
-  onSubmit: () => Promise<string | void>;
-  children: React.ReactNode;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const inFlight = useRef(false);
-  useEffect(() => { if (open) setError(null); }, [open]);
-  const submit = async () => {
-    if (inFlight.current) return;
-    inFlight.current = true; setBusy(true); setError(null);
-    try { const refusal = await onSubmit(); if (refusal) setError(refusal); }
-    catch (err) { setError(autoMessage(err)); }
-    finally { inFlight.current = false; setBusy(false); }
-  };
-  return (
-    <Modal
-      open={open} title={title} onClose={onClose}
-      footer={(
-        <>
-          <Button variant="secondary" onClick={onClose}>{hg.auto.cancel}</Button>
-          <Button variant="primary" loading={busy} onClick={() => void submit()}>{submitLabel}</Button>
-        </>
-      )}
-    >
-      <form className="mini-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>{children}</form>
-      {error ? <InfoStrip tone="warn"><p role="alert">{error}</p></InfoStrip> : null}
-    </Modal>
-  );
-}
-
-type DialogProps = { a: AutomationView; onClose: () => void; onSaved: (next: AutomationView) => void };
-const patch = async (path: string, body: unknown, method: 'PATCH' | 'POST' = 'PATCH'): Promise<AutomationView> =>
-  (await api<{ automation: AutomationView }>(path, { method, body })).automation;
-
-function RenameDialog({ a, open, onClose, onSaved }: DialogProps & { open: boolean }) {
+function RenameDialog({ a, open, onClose, onSaved }: FlowDialogProps & { open: boolean }) {
   const [name, setName] = useState(a.name);
   useEffect(() => { if (open) setName(a.name); }, [open, a.name]);
   return (
     <EditDialog open={open} title={hg.auto.renameTitle} submitLabel={hg.auto.save} onClose={onClose}
-      onSubmit={async () => { onSaved(await patch(`/api/automations/${a.id}`, { name })); }}>
+      onSubmit={async () => { onSaved(await saveAutomation(`/api/automations/${a.id}`, { name })); }}>
       <TextField label={hg.auto.nameLabel} help={hg.auto.nameHelp} value={name} data-autofocus onChange={(e) => setName(e.currentTarget.value)} />
     </EditDialog>
   );
 }
 
-function TriggerDialog({ a, open, onClose, onSaved }: DialogProps & { open: boolean }) {
-  const from = (): TriggerDraft => ({ kind: a.trigger.kind, groupId: a.trigger.groupId ?? '', fileId: a.trigger.fileId ?? '' });
-  const [t, setT] = useState<TriggerDraft>(from);
-  useEffect(() => { if (open) setT(from()); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [open]);
+function TriggerDialog({ a, open, onClose, onSaved }: FlowDialogProps & { open: boolean }) {
+  const [t, setT] = useState<TriggerDraft>(() => triggerDraft(a.trigger));
+  const list = useQuery<{ dateFields?: DateFieldOption[] }>(open ? '/api/automations' : null);
+  useEffect(() => { if (open) setT(triggerDraft(a.trigger)); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [open]);
   return (
     <EditDialog open={open} title={hg.auto.triggerTitle} submitLabel={hg.auto.save} onClose={onClose}
       onSubmit={async () => {
-        if (!triggerComplete(t)) return hg.auto.errors['automation_trigger_invalid'];
-        onSaved(await patch(`/api/automations/${a.id}`, { trigger: triggerBody(t) }));
+        const missing = triggerProblem(t);
+        if (missing !== null) return missing;
+        onSaved(await saveAutomation(`/api/automations/${a.id}`, { trigger: triggerBody(t) }));
       }}>
-      <TriggerPicker value={t} onChange={setT} />
-    </EditDialog>
-  );
-}
-
-function AddStepDialog({ a, open, onClose, onSaved }: DialogProps & { open: boolean }) {
-  const [subject, setSubject] = useState('');
-  const [body, setBody] = useState('');
-  const delay = useDelayInput(0);
-  const last = a.steps.reduce((n, s) => Math.max(n, s.delayMinutes), 0);
-  useEffect(() => {
-    if (open) { setSubject(''); setBody(''); delay.reset(a.steps.length === 0 ? 0 : last + 3 * 1440); }
-    /* eslint-disable-next-line react-hooks/exhaustive-deps */
-  }, [open]);
-  return (
-    <EditDialog open={open} title={hg.auto.addStepTitle} submitLabel={hg.auto.add} onClose={onClose}
-      onSubmit={async () => {
-        if (subject.trim() === '') return hg.auto.needSubject;
-        if (body.trim() === '') return hg.auto.needBody;
-        if (delay.minutes === null) return hg.auto.delayBad;
-        onSaved(await patch(`/api/automations/${a.id}/steps`, { delayMinutes: delay.minutes, subject, bodyText: body }, 'POST'));
-      }}>
-      <TextField label={hg.auto.stepSubject} value={subject} data-autofocus onChange={(e) => setSubject(e.currentTarget.value)} />
-      <TextArea label={hg.auto.stepBody} help={hg.auto.stepBodyHelp} rows={6} value={body} onChange={(e) => setBody(e.currentTarget.value)} />
-      <DelayInput state={delay} />
-    </EditDialog>
-  );
-}
-
-function DelayDialog({ a, step, onClose, onSaved }: DialogProps & { step: AutomationStep | null }) {
-  const delay = useDelayInput(0);
-  useEffect(() => { if (step) delay.reset(step.delayMinutes); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [step?.broadcastId]);
-  return (
-    <EditDialog open={step !== null} title={hg.auto.delayTitle} submitLabel={hg.auto.save} onClose={onClose}
-      onSubmit={async () => {
-        if (delay.minutes === null) return hg.auto.delayBad;
-        onSaved(await patch(`/api/automations/${a.id}/steps/${step!.broadcastId}`, { delayMinutes: delay.minutes }));
-      }}>
-      <DelayInput state={delay} />
+      <TriggerPicker value={t} onChange={setT} dateFields={list.data?.dateFields ?? []} />
     </EditDialog>
   );
 }

@@ -60,6 +60,7 @@ import { planDailySendCap } from '../../domain/billing/entitlements.ts';
 import type { LaneRegistry } from '../../domain/delivery/lanes.ts';
 import { restUntil } from '../../lib/restTimes.ts';
 import { pauseAutomation } from '../../domain/automations/service.ts';
+import { applyExits } from '../../domain/automations/sweep.ts';
 import { HANDED_OVER_SQL, countHandedOver } from '../../domain/broadcast/received.ts';
 
 export type SendBroadcastDeps = {
@@ -147,7 +148,14 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
     const prepared = await deps.db.withTenant(tenantId, async (tx) => {
       let broadcast = (await findBroadcast(tx, tenantId, payload.broadcastId))!;
       if (['cancelled', 'sent', 'paused', 'failed'].includes(broadcast.status)) return { stopped: true as const, broadcast };
-      if (broadcast.automationId !== null && broadcast.status !== 'sending') return { stopped: true as const, broadcast };
+      if (broadcast.automationId !== null) {
+        // The automation's row lock first (the sweep and a pause take it too), then the row as it is under that lock.
+        await tx.query(`SELECT 1 FROM automations WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE`, [tenantId, broadcast.automationId]);
+        broadcast = (await findBroadcast(tx, tenantId, payload.broadcastId))!;
+        if (broadcast.status !== 'sending') return { stopped: true as const, broadcast };
+        // A message can wait a whole festival here. Whoever asked for the file, or joined the group that ends the series, in between gets nothing.
+        await applyExits(tx, tenantId, broadcast.automationId!, at);
+      }
       // CR-2: the group's membership is locked FOR SHARE for the rest of THIS transaction, so the check below
       // and the materialisation read one snapshot: a member change waits for it (its trigger needs the group row).
       if (broadcast.materializedAt === null && broadcast.audienceKind === 'group' && broadcast.audienceGroupId !== null) {

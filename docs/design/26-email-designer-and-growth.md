@@ -54,20 +54,93 @@ Errors: `rule_invalid`, `rule_group_is_smart`, `group_has_members` (a hand-picke
 
 ## 4. Automations
 
-`GET/POST /api/automations`, `GET/PATCH/DELETE /api/automations/:id`, `POST …/steps {delayMinutes, subject, bodyText|design}`,
-`PATCH/DELETE …/steps/:broadcastId`, `POST …/activate {reviewDigest, acknowledgeWarnings}`, `POST …/pause`.
+### 4.1 The model, and why it changed
 
-A step is a broadcast row, edited through the ordinary `/api/broadcasts/:id` routes, and sent through the same gates.
-Triggers: subscribed, joined a group, asked for a file. `delayMinutes` counts from the trigger, not from the previous step.
-Only events after activation count: turning it on never mails the existing list. A step more than 7 days late is dropped.
-Turning it off stops a batch before the next person. Whoever was waiting more than 7 days when it is turned on again is skipped.
-Activation answers `trigger_busy` while a scheduled send holds its smart group still. Everything is edited while OFF (`409 automation_active`). Steps or automations that reached people cannot be deleted.
-Once activated, the trigger is fixed (`409 automation_trigger_fixed`).
+Until migration 0385 an automation was **stateless**: one sweep asked, for every message, "whose trigger fell N minutes ago and who has not
+had this message". That is small and hard to break, but it cannot answer the questions a flow with conditions asks.
 
-**Who a message reaches when switched on again.** People whose message fell due in the last 7 days, pause included, and who have not received it. A step
-counts only events after both the first activation and the moment it was added (`broadcasts.step_since`, 0355). The screen says so: a different
-sentence before the first activation (`onlyNew`) and after it (`onlyRecent`). Groups named by a part's `showTo` are refreshed in the same sweep
-as trigger groups, except while a waiting or paused mailing uses the group: its reviewed list is held still, for automations too. The welcome recipe starts on day 3, because the confirmation mail already welcomes.
+| Question | Stateless sweep | A row per person ("run") |
+|---|---|---|
+| "If they asked for the file" | Re-asked every minute, so a person can take the yes path today and the no path tomorrow | Asked once, at its time; the answer is stored |
+| Add to a group, tell the owner | No memory that it was done, so done again each minute, or never | A log row per person and step: once |
+| "Stop when they ask for the file" | Only while the event is still true at the next look | The person's run is closed, with the reason and the place |
+| Numbers per step: waiting, left and why | Cannot be computed | A count over the runs |
+| Cost per minute | Every trigger event in the window, for every step | Only runs whose next step is due |
+| Risk | None new | State can drift from the edited flow, so it is recomputed at every activation |
+
+We took the row per person, and kept what made the old one safe: a message is still a broadcast row with its own gates, the unique key on
+`broadcast_recipients` is still what makes "at most once" true, and times still count **from the trigger**, not from the previous step.
+Counting from the trigger is also what makes branches simple: the yes and no paths rejoin by themselves, because the steps after them have
+times of their own.
+
+**One level of branching.** A condition has a yes path and a no path; a path holds messages and actions, not another condition. Conditions can
+follow one another on the main line. Deeper trees would add no new kind of send, but an owner approving the flow must be able to read all of
+it: with one level there are at most two versions between any two points, and the whole flow fits a plain list on a phone.
+
+### 4.2 Data
+
+`automation_steps` (kind `message | check | add_to_group | remove_from_group | notify_owner`; for a message the id IS the broadcast id),
+`automation_exits`, `automation_runs` (one person going through once; `next_step_id`, `next_due_at`), `automation_run_steps` (what happened to a
+person at a step). `broadcasts.step_position / delay_minutes / step_since` moved to `automation_steps` (0386 copies them, then drops them).
+`broadcast_recipients.occurrence` is 0, the year for a yearly automation, or the number of the go when the owner chose "again".
+
+### 4.3 The sweep (`domain/automations/sweep.ts`), once a minute
+
+For each active automation, under a row lock that a second worker skips (`FOR NO KEY UPDATE SKIP LOCKED`):
+1. Refresh the smart groups the flow reads.
+2. **Leave**: not active any more, left the trigger group, or an exit rule holds. Messages of theirs still waiting to go out are dropped too.
+3. **Enter**: one run per trigger event after the activation. Up to 5,000 people per step per minute; the rest in the next minute.
+4. **Move**: steps in order. A condition stores its answer. A message puts the person in the ordinary send queue, within the plan. An action runs once.
+5. **Finish**: nothing next and nothing waiting to go out.
+
+The send job repeats step 2 at the start of every batch, so a message held over Shabbat is checked again when it leaves.
+
+- A message or action more than 7 days late is dropped; a condition is always answered, because the steps after it need the answer.
+- A step added while paused applies only to people who enter after it was added.
+- **People halfway through when 0386 runs** need no conversion: the first sweep opens their runs from the same events, and a message they
+  already have is marked as such, never sent again.
+- Someone who leaves the list, or the trigger group, stops there. If they come back they go again, but never get the same message twice. At most 5 rounds.
+- `file_requests.created_at` comes from the database clock, so the file triggers read `resolved_at` (when the file was granted, injected clock).
+
+### 4.4 Conditions, exits, actions, triggers
+
+- **Conditions**: asked for a file (one, or any), is in a group, got a message (a mailing that went out, or an earlier message of this flow).
+- **Exits** (up to 5): asked for a file since entering; is in a group. Leaving the list is always an exit, and so is leaving the trigger group.
+- **Actions**: only plain groups can be changed. While a scheduled mailing holds a group still, the change waits for it, so the owner's reviewed
+  list does not move. The owner notice gathers people: at most one mail an hour per step, never on Shabbat or a festival.
+- **Loops**: turning on is refused when a change of group could lead, through other active automations or smart groups, back to this one.
+  The limit of 5 rounds stands behind that check.
+- **Triggers**: subscribed, joined a group, asked for a file, asked for any file, a fixed date (everyone who is on the list at that moment), and a
+  yearly date. A fixed date is the one trigger that mails people who are already on the list, so the review says how many. It must be in the future.
+- **Yearly date** starts from one of the owner's date fields, at 09:00 Israel time on the day; 29 February is 28 February in a plain year. The field cannot
+  be deleted while an automation starts from it.
+- **Again** (0387, `automations.repeat_months`): once per person is the default. With N, somebody who comes back (rejoins the group or the list, asks again)
+  goes through again if their last go is over and at least N months, counted in days, passed since it began. Each go has its own `occurrence` (0, 1, 2),
+  so the unique key still holds each message to once per go. `repeat_since` keeps the choice from reaching back to returns from before it was approved.
+  A return that comes too early is not kept for later. For a group filled by a date the screen warns when "once" is chosen, and offers half a year at most:
+  the week can open a day earlier next year, and "12 months" would then miss it.
+
+### 4.5 API
+
+`GET/POST /api/automations` (`GET` also returns `dateFields`), `GET/PATCH/DELETE /api/automations/:id` (`PATCH` takes `name`, `trigger`, `exits`, `repeatMonths`),
+`POST …/steps {kind?, delayMinutes, parentId?, path?, …}`, `PATCH/DELETE …/steps/:stepId`, `POST …/activate {reviewDigest, acknowledgeWarnings}`,
+`POST …/pause`, `GET …/trial?subscriberId=&startAt=&yes=&no=`.
+
+`steps` is one flat list in the order things happen; a step inside a path has `parentId` and `path`. Per step: `sent`, `waiting` (in the send
+queue), `upcoming` (it is their next step), `left` (stopped just before it, by reason), `skipped`, and `answers` for a condition.
+The digest covers the trigger, the exits, the choice to go again, every step with its time, place, condition and action, the content of every message, and the rule of
+every smart group the flow reads.
+Activation answers `flow_refused {problems}` for a step that points at something gone, a loop, or a date that has passed; `trigger_busy` while a scheduled send
+holds its smart group still. Everything is edited while OFF (`409 automation_active`). Messages that reached people cannot be deleted, and
+one that is on its way to somebody cannot be removed yet (`409 automation_still_sending`). Once
+activated, the trigger is fixed (`409 automation_trigger_fixed`).
+
+**The trial** walks the flow for one person, or for a made-up one whose answers the owner picks, and returns each step with its date, moved past Shabbat and
+festivals. It is a `GET`, runs the same ordering and the same conditions as the sweep, and writes nothing.
+
+**Who a message reaches when switched on again.** People whose message fell due in the last 7 days, pause included, and who have not received it.
+The screen says so: a different sentence before the first activation (`onlyNew`) and after it (`onlyRecent`). Groups named by a part's `showTo` are refreshed
+in the same sweep, except while a waiting or paused mailing uses the group. The welcome recipe starts on day 3, because the confirmation mail already welcomes.
 
 ## 5. Reports and export
 
@@ -103,7 +176,7 @@ both as typed and as a reader with no name gets them. L-04 accepts a button only
 ## 8. Rolling it out
 
 Stop the worker, migrate (0351 to 0355), then start the new web and worker. An old worker running against new rows would mail `{שם}` as typed
-and show every reader the blocks meant for one group. 0351 checks the whole `broadcast_recipients` table once, under a lock.
+and show every reader the blocks meant for one group. The same order holds for 0385 and 0386 (flows): the old sweep reads columns that 0386 drops. 0351 checks the whole `broadcast_recipients` table once, under a lock.
 
 ## 9. Pictures and brand
 

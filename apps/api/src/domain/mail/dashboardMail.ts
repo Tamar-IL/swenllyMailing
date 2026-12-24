@@ -20,7 +20,7 @@
 import { formatIsraeliDateTime } from '../../lib/hebrew.ts';
 
 export type DashboardTemplateId = 'password_reset_code' | 'reply_to_verification_code' | 'broadcast_paused_notice'
-  | 'team_invite_code' | 'team_changed_notice'
+  | 'automation_notice' | 'team_invite_code' | 'team_changed_notice'
   | 'broadcast_done_notice' | 'broadcast_failed_notice' | 'new_subscribers_notice' | 'import_done_notice' | 'trouble_notice';
 
 /** Templates whose job payload carries a live code (and so must scrub it). */
@@ -40,6 +40,11 @@ export type DashboardTemplateParams = {
   role?: 'owner' | 'member' | undefined;
   until?: Date | undefined;
   who?: string | undefined;
+  /** automation_notice only. */
+  automationName?: string | undefined;
+  note?: string | null | undefined;
+  peopleCount?: number | undefined;
+  people?: readonly string[] | undefined;
   at: Date;
   /** The tenant's business name, when there is one. Absent for a pre-tenant password reset. */
   tenantName?: string | null;
@@ -168,6 +173,37 @@ function teamInviteCode(p: DashboardTemplateParams): RenderedMail {
   };
 }
 
+/** One line of the owner's own words in our mail: no address to click, and short enough for the 72-character rule. */
+const oneLine = (v: string, max: number): string => { const t = v.replace(/https?:\/\/\S*/gi, '').replace(/\s+/g, ' ').trim(); return [...t].length > max ? `${[...t].slice(0, max - 1).join('')}…` : t; };
+function wrap(text: string, width = 66): string[] {
+  const lines: string[] = [];
+  for (const word of text.split(' ')) {
+    const last = lines.at(-1);
+    if (last !== undefined && last.length + 1 + word.length <= width) lines[lines.length - 1] = `${last} ${word}`;
+    else lines.push(oneLine(word, width));
+  }
+  return lines;
+}
+
+/** People reached a "tell me" step. The addresses are the owner's own subscribers, and are the point of the message. */
+function automationNotice(p: DashboardTemplateParams): RenderedMail {
+  const n = p.peopleCount ?? 0;
+  const people = p.people ?? [];
+  const note = oneLine(p.note ?? '', 200);
+  return {
+    subject: n === 1 ? 'אדם אחד הגיע לשלב באוטומציה שלכם' : `${n} אנשים הגיעו לשלב באוטומציה שלכם`,
+    textBody: [
+      'שלום,', '',
+      `האוטומציה "${oneLine(p.automationName ?? '', 40)}" ביקשה לעדכן אתכם.`,
+      ...(note === '' ? [] : ['', ...wrap(note)]),
+      '', n === 1 ? 'מי הגיע:' : 'מי הגיעו:',
+      ...people.map((x) => oneLine(x, 70)),
+      ...(n > people.length ? [`ועוד ${n - people.length}.`] : []),
+      '',
+    ].join('\n'),
+  };
+}
+
 const TEAM_CHANGE_COPY: Record<string, string> = {
   joined: 'נוסף איש צוות:', removed: 'הוסר איש צוות:', now_owner: 'איש צוות קיבל הרשאת בעלים:', now_editor: 'איש צוות הוגדר כעורך:',
 };
@@ -255,6 +291,7 @@ const TEMPLATES: Record<DashboardTemplateId, (p: DashboardTemplateParams) => Ren
   new_subscribers_notice: newSubscribersNotice,
   import_done_notice: importDoneNotice,
   trouble_notice: troubleNotice,
+  automation_notice: automationNotice,
 };
 
 export const DASHBOARD_TEMPLATE_IDS = Object.keys(TEMPLATES) as DashboardTemplateId[];
@@ -305,6 +342,10 @@ export type SendDashboardMailPayload = {
   /** ISO instant an invitation ends. */
   until?: string | undefined;
   who?: string | undefined;
+  automationName?: string | undefined;
+  note?: string | null | undefined;
+  peopleCount?: number | undefined;
+  people?: readonly string[] | undefined;
   tenantId?: string | null;
   tenantName?: string | null;
 };

@@ -50,6 +50,7 @@ export const EDITOR_READS: readonly EditorRoute[] = [
   { method: 'GET', url: '/api/templates/:id/preview', why: DRAFT },
   { method: 'GET', url: '/api/automations', why: DRAFT },
   { method: 'GET', url: '/api/automations/:id', why: DRAFT },
+  { method: 'GET', url: '/api/automations/:id/trial', why: 'shows what would happen to one person; writes and sends nothing' },
   { method: 'GET', url: '/api/files', why: 'choosing a file for a draft' },
   { method: 'GET', url: '/api/files/:id', why: 'choosing a file for a draft' },
   { method: 'GET', url: '/api/files/:id/recipients', why: SEE },

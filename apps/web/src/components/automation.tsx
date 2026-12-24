@@ -1,16 +1,18 @@
 /**
  * apps/web/src/components/automation.tsx — what both automation screens share: delays in human words,
- * the trigger sentence and picker, the refusal texts, and the three ready recipes.
+ * the trigger sentence and picker, and the refusal texts.
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Field } from './primitives.tsx';
 import * as he from '../i18n/he.ts';
 import * as hg from '../i18n/heGrowth.ts';
+import * as hf from '../i18n/heFlows.ts';
+import { formatWall, wallToIso, wallClock } from '../lib/design.ts';
 import { codeOf, fallbackMessage } from '../lib/ft2.ts';
-import { plural } from '../lib/format.ts';
+import { formatDateTime, plural } from '../lib/format.ts';
 import { useQuery } from '../lib/hooks.tsx';
-import type { AutomationView, FilesListResponse, GroupView, TriggerKind } from '../lib/api.ts';
+import type { AutomationView, DateFieldOption, FilesListResponse, GroupView, TriggerKind } from '../lib/api.ts';
 
 /** A stable identity for a callback. `Modal` re-runs its focus effect when `onClose` changes, which would
  * pull focus out of a field on every keystroke. */
@@ -40,53 +42,73 @@ export function joinDelay(amount: string, unit: DelayUnit): number | null {
   return n <= MAX_DELAY_MINUTES ? n : null;
 }
 
-const FORMS: Record<DelayUnit, { one: string; two: string; many: string }> = {
-  days: { one: 'יום', two: 'יומיים', many: '{n} ימים' },
-  hours: { one: 'שעה', two: 'שעתיים', many: '{n} שעות' },
-  minutes: { one: 'דקה', two: 'שתי דקות', many: '{n} דקות' },
-};
-
 /** "מיד", "אחרי יומיים", "אחרי יום ושעתיים" — counted from the trigger. */
 export function delayLabel(minutes: number): string {
   if (minutes <= 0) return hg.auto.immediately;
   const d = Math.floor(minutes / 1440);
   const h = Math.floor((minutes % 1440) / 60);
   const m = minutes % 60;
-  const parts = [d && plural(d, FORMS.days), h && plural(h, FORMS.hours), m && plural(m, FORMS.minutes)]
-    .filter((x): x is string => typeof x === 'string');
-  const joined = parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(', ')} ו${/^\d/.test(parts.at(-1)!) ? '־' : ''}${parts.at(-1)!}`;
-  return `אחרי ${joined}`;
+  return hf.afterDelay(d, h, m);
 }
-
-/** The order people receive the messages in: by delay, then by when they were added. */
-export const orderedSteps = <S extends { delayMinutes: number; position: number }>(steps: readonly S[]): S[] =>
-  [...steps].sort((a, b) => a.delayMinutes - b.delayMinutes || a.position - b.position);
 
 // ---- trigger ----------------------------------------------------------------------------------
 
 export function triggerSentence(t: AutomationView['trigger']): string {
-  if (t.kind === 'subscribed') return hg.auto.sentenceSubscribed;
-  if (t.kind === 'joined_group') return he.interpolate(hg.auto.sentenceGroup, { name: t.groupName ?? hg.auto.triggerGone }).join('');
-  return he.interpolate(hg.auto.sentenceFile, { name: t.fileName ?? hg.auto.triggerGone }).join('');
+  switch (t.kind) {
+    case 'subscribed': return hg.auto.sentenceSubscribed;
+    case 'joined_group': return he.interpolate(hg.auto.sentenceGroup, { name: t.groupName ?? hg.auto.triggerGone }).join('');
+    case 'file_requested': return he.interpolate(hg.auto.sentenceFile, { name: t.fileName ?? hg.auto.triggerGone }).join('');
+    case 'any_file_requested': return hf.trigger.sentenceAnyFile;
+    case 'fixed_date': return hf.trigger.sentenceDate(t.at === null ? null : formatWall(t.at));
+    case 'yearly_date': return hf.trigger.sentenceYearly(t.fieldName);
+  }
 }
+/** Who it reaches, under the sentence. */
+/** A start that is itself a date has its own answer to "again". */
+export const repeats = (a: AutomationView): boolean => a.trigger.kind !== 'fixed_date' && a.trigger.kind !== 'yearly_date';
+export const triggerWho = (a: AutomationView): string => (a.trigger.kind === 'fixed_date' ? hf.trigger.dateWho(a.activatedAt === null ? a.trigger.people : null)
+  : a.activatedAt === null ? hg.auto.onlyNew : hg.auto.onlyRecent);
 
 export function autoMessage(err: unknown): string {
   const code = codeOf(err);
-  return (code && hg.auto.errors[code]) || fallbackMessage(err, he.errors.saveFailed);
+  return (code && (hg.auto.errors[code] ?? hf.errors[code])) || fallbackMessage(err, he.errors.saveFailed);
 }
 
-export type TriggerDraft = { kind: TriggerKind; groupId: string; fileId: string };
-export const emptyTrigger: TriggerDraft = { kind: 'subscribed', groupId: '', fileId: '' };
-export const triggerComplete = (t: TriggerDraft): boolean =>
-  t.kind === 'subscribed' || (t.kind === 'joined_group' ? t.groupId !== '' : t.fileId !== '');
+export type TriggerDraft = { kind: TriggerKind; groupId: string; fileId: string; date: string; time: string; fieldId: string };
+export const emptyTrigger: TriggerDraft = { kind: 'subscribed', groupId: '', fileId: '', date: '', time: '09:00', fieldId: '' };
+const triggerAt = (t: TriggerDraft): string | null => wallToIso(t.date, t.time);
+/** `null` when complete; otherwise what is missing, in words. */
+export function triggerProblem(t: TriggerDraft, now = Date.now()): string | null {
+  switch (t.kind) {
+    case 'subscribed': case 'any_file_requested': return null;
+    case 'joined_group': return t.groupId === '' ? hg.auto.errors['automation_trigger_invalid']! : null;
+    case 'file_requested': return t.fileId === '' ? hg.auto.errors['automation_trigger_invalid']! : null;
+    case 'fixed_date': { const at = triggerAt(t); return at === null || Date.parse(at) <= now ? hf.trigger.dateNeeded : null; }
+    case 'yearly_date': return t.fieldId === '' ? hg.auto.errors['automation_trigger_invalid']! : null;
+  }
+}
 export const triggerBody = (t: TriggerDraft) => ({
   kind: t.kind, groupId: t.kind === 'joined_group' ? t.groupId : null, fileId: t.kind === 'file_requested' ? t.fileId : null,
+  ...(t.kind === 'fixed_date' ? { at: triggerAt(t) } : {}), ...(t.kind === 'yearly_date' ? { fieldId: t.fieldId } : {}),
 });
+export function triggerDraft(t: AutomationView['trigger']): TriggerDraft {
+  const wall = t.at === null ? { date: '', time: '09:00' } : wallClock(new Date(t.at));
+  return { kind: t.kind, groupId: t.groupId ?? '', fileId: t.fileId ?? '', date: wall.date, time: wall.time, fieldId: t.fieldId ?? '' };
+}
 
 export const usableGroups = (groups: readonly GroupView[]): GroupView[] => groups.filter((g) => g.ownerSaved && g.archivedAt === null);
 
 /** `only` fixes the kind (a recipe already decided it) and leaves just its target to choose. */
-export function TriggerPicker({ value, onChange, only }: { value: TriggerDraft; onChange: (t: TriggerDraft) => void; only?: boolean }) {
+export function TriggerPicker({ value, onChange, only, dateFields }: {
+  value: TriggerDraft; onChange: (t: TriggerDraft) => void; only?: boolean;
+  /** The yearly trigger is offered only when there is a date field to start from. */
+  dateFields: readonly DateFieldOption[];
+}) {
+  const kinds: { key: TriggerKind; label: string }[] = [
+    { key: 'subscribed', label: hg.auto.trigger.subscribed }, { key: 'joined_group', label: hg.auto.trigger.joined_group },
+    { key: 'file_requested', label: hg.auto.trigger.file_requested }, { key: 'any_file_requested', label: hf.trigger.any_file_requested },
+    { key: 'fixed_date', label: hf.trigger.fixed_date }, ...(dateFields.length > 0 ? [{ key: 'yearly_date' as const, label: hf.trigger.yearly_date }] : []),
+  ];
   const name = useId();
   const groups = useQuery<{ groups: GroupView[] }>(value.kind === 'joined_group' ? '/api/groups' : null);
   const files = useQuery<FilesListResponse>(value.kind === 'file_requested' ? '/api/files' : null);
@@ -98,12 +120,13 @@ export function TriggerPicker({ value, onChange, only }: { value: TriggerDraft; 
       {only ? null : (
         <fieldset className="choice-set">
           <legend>{hg.auto.triggerLegend}</legend>
-          {(['subscribed', 'joined_group', 'file_requested'] as const).map((k) => (
+          {kinds.map(({ key: k, label }) => (
             <label key={k} className={`choice${value.kind === k ? ' is-chosen' : ''}`}>
               <input type="radio" name={name} checked={value.kind === k} onChange={() => onChange({ ...emptyTrigger, kind: k })} />
-              <span>{hg.auto.trigger[k]}</span>
+              <span>{label}</span>
             </label>
           ))}
+          {dateFields.length === 0 ? <p className="footnote">{hf.trigger.noFields} <Link to="/subscribers/fields">{hf.trigger.goFields}</Link></p> : null}
         </fieldset>
       )}
       {value.kind === 'joined_group' ? (
@@ -119,6 +142,21 @@ export function TriggerPicker({ value, onChange, only }: { value: TriggerDraft; 
             options={fileList.map((f) => ({ value: f.id, label: f.name }))} />
           {files.data && fileList.length === 0 ? <p className="footnote">{hg.auto.noFiles} <Link to="/files">{hg.auto.goFiles}</Link></p> : null}
         </>
+      ) : null}
+      {value.kind === 'fixed_date' ? (
+        <div className="schedule__when">
+          <label className="field"><span className="field__label">{hf.trigger.dateLabel}</span>
+            <input type="date" className="input" value={value.date} min={wallClock(Date.now()).date} onChange={(e) => onChange({ ...value, date: e.currentTarget.value })} />
+          </label>
+          <label className="field"><span className="field__label">{hf.trigger.timeLabel}</span>
+            <input type="time" className="input" value={value.time} onChange={(e) => onChange({ ...value, time: e.currentTarget.value })} />
+          </label>
+          <p className="footnote schedule__zone">{triggerAt(value) ? `${formatDateTime(triggerAt(value)!)}. ` : ''}{hf.trigger.zone}</p>
+        </div>
+      ) : null}
+      {value.kind === 'yearly_date' ? (
+        <SelectField label={hf.trigger.fieldLabel} value={value.fieldId} onChange={(v) => onChange({ ...value, fieldId: v })}
+          options={dateFields.map((f) => ({ value: f.id, label: f.name }))} />
       ) : null}
     </div>
   );
@@ -174,29 +212,7 @@ export function DelayInput({ state }: { state: ReturnType<typeof useDelayInput> 
   );
 }
 
-// ---- recipes ----------------------------------------------------------------------------------
-
-export type Recipe = {
-  key: keyof typeof hg.auto.recipes;
-  trigger: TriggerKind;
-  name: string;
-  steps: { delayMinutes: number; subject: string; bodyText: string }[];
-};
-
-/** Complete, sendable texts: nothing here is a placeholder that could reach a reader by mistake. */
-export const RECIPES: readonly Recipe[] = [
-  { key: 'welcome', trigger: 'subscribed', name: 'ברוכים הבאים', steps: [
-    { delayMinutes: 3 * 1440, subject: 'מה תמצאו אצלנו', bodyText: 'שלום,\n\nכמה מילים עלינו: כאן תקבלו עדכונים, הודעות וקבצים, ישר לתיבה שלכם.\nאם יש נושא שמעניין אתכם במיוחד, השיבו למייל הזה וספרו לנו.\n\nבברכה' },
-    { delayMinutes: 7 * 1440, subject: 'יש לכם שאלה? אנחנו כאן', bodyText: 'שלום,\n\nכל שאלה או בקשה, פשוט השיבו למייל הזה. התשובה מגיעה אלינו ישירות.\n\nבברכה' },
-  ] },
-  { key: 'file', trigger: 'file_requested', name: 'מעקב אחרי בקשת קובץ', steps: [
-    { delayMinutes: 1440, subject: 'קיבלתם את הקובץ?', bodyText: 'שלום,\n\nביקשתם מאיתנו קובץ, ורצינו לוודא שהוא הגיע כמו שצריך.\nאם לא הגיע, או שלא נפתח, השיבו למייל הזה ונעזור.\n\nבברכה' },
-    { delayMinutes: 5 * 1440, subject: 'אפשר לעזור בעוד משהו?', bodyText: 'שלום,\n\nאם משהו בקובץ לא ברור, או שאתם מחפשים מידע נוסף, השיבו למייל הזה.\n\nבברכה' },
-  ] },
-  { key: 'group', trigger: 'joined_group', name: 'סדרה לקבוצה', steps: [
-    { delayMinutes: 0, subject: 'שמחים שהצטרפתם', bodyText: 'שלום,\n\nצירפנו אתכם לקבוצה, ומעתה תקבלו גם את ההודעות המיועדות לה.\n\nבברכה' },
-    { delayMinutes: 4 * 1440, subject: 'עוד משהו בשבילכם', bodyText: 'שלום,\n\nנשמח לדעת מה יועיל לכם. השיבו למייל הזה ונשתדל להתאים.\n\nבברכה' },
-  ] },
-];
-
 export const messageCount = (n: number): string => (n === 0 ? hg.auto.noMessages : plural(n, hg.auto.messages));
+/** What a list says about a flow: its messages, or its steps when it does more than send. */
+export const flowSize = (steps: readonly { kind: string }[]): string =>
+  (steps.every((s) => s.kind === 'message') ? messageCount(steps.length) : hf.flow.steps(steps.length));

@@ -170,6 +170,16 @@ export async function countMatching(tx: Tx, tenantId: string, rule: GroupRule, a
   return Number(r.rows[0]!.n);
 }
 
+/** A waiting mailing is aimed at the group, or shows a block to it: the list the owner reviewed must not move under them. */
+export async function groupHeld(tx: Tx, tenantId: string, groupId: string): Promise<boolean> {
+  const busy = await tx.query(
+    `SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND automation_id IS NULL
+        AND ((status = 'scheduled' AND materialized_at IS NULL AND audience_group_id = $2)
+          OR (status IN ('scheduled', 'sending', 'paused') AND jsonb_path_exists(design, '$.blocks[*].showTo ? (@.groupId == $g)', jsonb_build_object('g', $2::text))))
+      LIMIT 1`, [tenantId, groupId]);
+  return (busy.rowCount ?? 0) > 0;
+}
+
 /**
  * Bring the members in line with the rule. `busy` = left alone because a scheduled send is aimed at the group (or shows a
  * block to it), and the list the owner reviewed must not move under them. `joinedAt` is the date newcomers get: an
@@ -180,12 +190,7 @@ export async function refreshSmartGroup(tx: Tx, tenantId: string, groupId: strin
     `SELECT rule FROM groups WHERE tenant_id = $1 AND id = $2 AND rule IS NOT NULL AND archived_at IS NULL AND owner_saved_at IS NOT NULL FOR UPDATE`, [tenantId, groupId]);
   const rule = g.rows[0]?.rule;
   if (!rule) return 'not_smart';
-  const busy = await tx.query(
-    `SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND automation_id IS NULL
-        AND ((status = 'scheduled' AND materialized_at IS NULL AND audience_group_id = $2)
-          OR (status IN ('scheduled', 'sending', 'paused') AND jsonb_path_exists(design, '$.blocks[*].showTo ? (@.groupId == $g)', jsonb_build_object('g', $2::text))))
-      LIMIT 1`, [tenantId, groupId]);
-  if ((busy.rowCount ?? 0) > 0) return 'busy';
+  if (await groupHeld(tx, tenantId, groupId)) return 'busy';
   for (const c of rule.conditions) if (c.kind === 'group') await refreshSmartGroup(tx, tenantId, c.groupId, at);
 
   const c = compileRule(rule, at);
@@ -221,6 +226,9 @@ export async function setRule(
   if ((greets.rowCount ?? 0) > 0) throw new GroupError(409, 'group_triggers_automation');
   const rule = input.rule === null ? null : parseRule(input.rule);
   if (rule) {
+    // An automation that adds people to this group, or takes them out, could no longer do it.
+    const changedBy = await tx.query(`SELECT 1 FROM automation_steps WHERE tenant_id = $1 AND group_id = $2 AND kind IN ('add_to_group', 'remove_from_group') LIMIT 1`, [input.tenantId, input.groupId]);
+    if ((changedBy.rowCount ?? 0) > 0) throw new GroupError(409, 'group_changed_by_automation');
     // A hand-picked list cannot be rebuilt once a rule has replaced it, so it is never silently replaced.
     if (!row.smart && Number(row.members) > 0) throw new GroupError(409, 'group_has_members', { members: Number(row.members) });
     if (rule.conditions.some((c) => c.kind === 'group' && c.groupId === input.groupId)) throw new GroupError(400, 'rule_group_is_smart');
@@ -245,7 +253,9 @@ export async function setRule(
 export async function groupDependants(tx: Tx, tenantId: string, groupId: string): Promise<'rule' | 'automation' | 'broadcast' | null> {
   const r = await tx.query<{ rule: boolean; automation: boolean; broadcast: boolean }>(
     `SELECT EXISTS (SELECT 1 FROM groups WHERE tenant_id = $1 AND jsonb_path_exists(rule, '$.conditions[*] ? (@.groupId == $g)', jsonb_build_object('g', $2::uuid::text))) AS rule,
-            EXISTS (SELECT 1 FROM automations WHERE tenant_id = $1 AND trigger_group_id = $2::uuid) AS automation,
+            EXISTS (SELECT 1 FROM automations WHERE tenant_id = $1 AND trigger_group_id = $2::uuid)
+              OR EXISTS (SELECT 1 FROM automation_steps WHERE tenant_id = $1 AND group_id = $2::uuid)
+              OR EXISTS (SELECT 1 FROM automation_exits WHERE tenant_id = $1 AND group_id = $2::uuid) AS automation,
             EXISTS (SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND status IN ('scheduled', 'sending', 'paused')
                        AND jsonb_path_exists(design, '$.blocks[*].showTo ? (@.groupId == $g)', jsonb_build_object('g', $2::uuid::text))) AS broadcast`,
     [tenantId, groupId]);

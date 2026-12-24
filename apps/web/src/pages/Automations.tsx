@@ -1,5 +1,5 @@
 /**
- * apps/web/src/pages/Automations.tsx — `/automations`: the owner's automatic sequences and three ready
+ * apps/web/src/pages/Automations.tsx — `/automations`: the owner's automatic sequences and the ready
  * recipes. Everything is created OFF; turning on is a reviewed step on the detail screen.
  */
 import { useEffect, useRef, useState } from 'react';
@@ -9,19 +9,27 @@ import { Button, ErrorState, Loading, Modal, TextField } from '../components/pri
 import { InfoStrip, ScreenHeader } from '../components/status.tsx';
 import { BroadcastsSubnav } from '../components/subnav.tsx';
 import {
-  RECIPES, TriggerPicker, autoMessage, delayLabel, emptyTrigger, messageCount, triggerBody, triggerComplete,
-  triggerSentence, useStable, type Recipe, type TriggerDraft,
+  TriggerPicker, autoMessage, delayLabel, emptyTrigger, flowSize, triggerBody, triggerProblem, triggerSentence, useStable, type TriggerDraft,
 } from '../components/automation.tsx';
 import * as he from '../i18n/he.ts';
+import * as hf from '../i18n/heFlows.ts';
 import * as hg from '../i18n/heGrowth.ts';
-import { api, type AutomationView } from '../lib/api.ts';
+import { RECIPES, type Recipe, type RecipeStep } from '../i18n/heFlows.ts';
+import { api, type AutomationView, type DateFieldOption } from '../lib/api.ts';
 import { codeOf } from '../lib/ft2.ts';
 import { formatNumber } from '../lib/format.ts';
 import { useQuery, useToast } from '../lib/hooks.tsx';
 
 export const statusClass = (s: AutomationView['status']): string => `astatus astatus--${s}`;
 
-/** Create, then add the recipe's messages one by one. A taken name gets a number rather than an error. */
+const recipeBody = (s: RecipeStep, refs: ReadonlyMap<string, string>): Record<string, unknown> => ({
+  kind: s.kind, delayMinutes: s.delayMinutes,
+  ...(s.kind === 'message' ? { subject: s.subject, bodyText: s.bodyText } : s.kind === 'check' ? { condition: { kind: 'file', fileId: null } } : { note: s.note ?? '' }),
+  ...(s.in ? { parentId: refs.get(s.in.ref), path: s.in.path } : {}),
+});
+const recipeStepTitle = (s: RecipeStep): string => (s.kind === 'message' ? s.subject ?? '' : s.kind === 'check' ? hf.check.file(null, true) : hf.step.notify);
+
+/** Create, then add the recipe's steps one by one, and last what stops it. A taken name gets a number rather than an error. */
 export async function createFromRecipe(recipe: Recipe, trigger: TriggerDraft): Promise<{ id: string; complete: boolean }> {
   let created: AutomationView | null = null;
   for (let i = 1; !created; i += 1) {
@@ -34,15 +42,23 @@ export async function createFromRecipe(recipe: Recipe, trigger: TriggerDraft): P
     }
   }
   try {
-    for (const step of recipe.steps) await api(`/api/automations/${created.id}/steps`, { method: 'POST', body: step });
+    const refs = new Map<string, string>();
+    for (const step of recipe.steps) {
+      const out = await api<{ automation: AutomationView }>(`/api/automations/${created.id}/steps`, { method: 'POST', body: recipeBody(step, refs) });
+      // The steps inside a condition name it by its id; the step just added is the one with the highest position.
+      if (step.ref) refs.set(step.ref, out.automation.steps.reduce((x, y) => (y.position > x.position ? y : x)).id);
+    }
+    if (recipe.stopsOnFile) await api(`/api/automations/${created.id}`, { method: 'PATCH', body: { exits: [{ kind: 'file', fileId: null }] } });
   } catch { return { id: created.id, complete: false }; }
   return { id: created.id, complete: true };
 }
 
 export function AutomationsScreen() {
-  const list = useQuery<{ automations: AutomationView[] }>('/api/automations');
+  const list = useQuery<{ automations: AutomationView[]; dateFields?: DateFieldOption[] }>('/api/automations');
   const [creating, setCreating] = useState(false);
   const [recipe, setRecipe] = useState<Recipe | null>(null);
+  const dateFields = list.data?.dateFields ?? [];
+  const recipes = RECIPES.filter((x) => x.trigger !== 'yearly_date' || dateFields.length > 0);
   const items = list.data?.automations ?? [];
   const empty = list.data !== null && items.length === 0;
 
@@ -67,8 +83,7 @@ export function AutomationsScreen() {
           <h2 id="auto-list" className="visually-hidden">{hg.auto.listTitle}</h2>
           <ul className="auto-list">
             {items.map((a) => {
-              const sent = a.steps.reduce((n, s) => n + s.sent, 0);
-              const waiting = a.steps.reduce((n, s) => n + s.waiting, 0);
+              const sent = a.steps.reduce((n, s) => (s.kind === 'message' ? n + s.sent : n), 0);
               return (
                 <li key={a.id} className="auto-row">
                   <div className="auto-row__main">
@@ -76,8 +91,8 @@ export function AutomationsScreen() {
                     <span className="auto-row__when">{triggerSentence(a.trigger)}</span>
                   </div>
                   <span className={statusClass(a.status)}>{hg.auto.status[a.status]}</span>
-                  <span className="auto-row__meta">{messageCount(a.steps.length)}</span>
-                  <span className="auto-row__meta">{he.interpolate(hg.auto.totals, { sent: formatNumber(sent), waiting: formatNumber(waiting) }).join('')}</span>
+                  <span className="auto-row__meta">{flowSize(a.steps)}</span>
+                  <span className="auto-row__meta">{he.interpolate(hg.auto.totals, { sent: formatNumber(sent), waiting: formatNumber(a.people.active) }).join('')}</span>
                 </li>
               );
             })}
@@ -89,11 +104,11 @@ export function AutomationsScreen() {
         <section className="section" aria-labelledby="recipes">
           <h2 id="recipes" className="section__title">{hg.auto.recipesTitle}</h2>
           <ul className="recipe-list">
-            {RECIPES.map((r) => (
+            {recipes.map((r) => (
               <li key={r.key} className="recipe">
-                <h3 className="recipe__title">{hg.auto.recipes[r.key].title}</h3>
-                <p className="recipe__body">{hg.auto.recipes[r.key].body}</p>
-                <Button variant="secondary" onClick={() => setRecipe(r)} aria-label={`${hg.auto.useRecipe}: ${hg.auto.recipes[r.key].title}`}>
+                <h3 className="recipe__title">{r.title}</h3>
+                <p className="recipe__body">{r.body}</p>
+                <Button variant="secondary" onClick={() => setRecipe(r)} aria-label={`${hg.auto.useRecipe}: ${r.title}`}>
                   {hg.auto.useRecipe}
                 </Button>
               </li>
@@ -102,13 +117,13 @@ export function AutomationsScreen() {
         </section>
       ) : null}
 
-      <NewAutomationDialog open={creating} onClose={() => setCreating(false)} />
-      <RecipeDialog recipe={recipe} onClose={() => setRecipe(null)} />
+      <NewAutomationDialog dateFields={dateFields} open={creating} onClose={() => setCreating(false)} />
+      <RecipeDialog dateFields={dateFields} recipe={recipe} onClose={() => setRecipe(null)} />
     </>
   );
 }
 
-function NewAutomationDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+function NewAutomationDialog({ open, onClose, dateFields }: { dateFields: DateFieldOption[]; open: boolean; onClose: () => void }) {
   const navigate = useNavigate();
   const toast = useToast();
   const [name, setName] = useState('');
@@ -122,7 +137,8 @@ function NewAutomationDialog({ open, onClose }: { open: boolean; onClose: () => 
   const submit = async () => {
     if (inFlight.current) return;
     if (name.trim() === '') { setError(hg.auto.errors['automation_name_invalid']!); return; }
-    if (!triggerComplete(trigger)) { setError(hg.auto.errors['automation_trigger_invalid']!); return; }
+    const missing = triggerProblem(trigger);
+    if (missing !== null) { setError(missing); return; }
     inFlight.current = true; setBusy(true); setError(null);
     try {
       const out = await api<{ automation: AutomationView }>('/api/automations', { method: 'POST', body: { name, trigger: triggerBody(trigger) } });
@@ -144,14 +160,14 @@ function NewAutomationDialog({ open, onClose }: { open: boolean; onClose: () => 
     >
       <form className="mini-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         <TextField label={hg.auto.nameLabel} help={hg.auto.nameHelp} value={name} data-autofocus onChange={(e) => { setName(e.currentTarget.value); setError(null); }} />
-        <TriggerPicker value={trigger} onChange={(t) => { setTrigger(t); setError(null); }} />
+        <TriggerPicker dateFields={dateFields} value={trigger} onChange={(t) => { setTrigger(t); setError(null); }} />
       </form>
       {error ? <InfoStrip tone="warn"><p role="alert">{error}</p></InfoStrip> : null}
     </Modal>
   );
 }
 
-function RecipeDialog({ recipe, onClose }: { recipe: Recipe | null; onClose: () => void }) {
+function RecipeDialog({ recipe, onClose, dateFields }: { dateFields: DateFieldOption[]; recipe: Recipe | null; onClose: () => void }) {
   const navigate = useNavigate();
   const toast = useToast();
   const [trigger, setTrigger] = useState<TriggerDraft>(emptyTrigger);
@@ -164,7 +180,8 @@ function RecipeDialog({ recipe, onClose }: { recipe: Recipe | null; onClose: () 
 
   const submit = async () => {
     if (inFlight.current) return;
-    if (!triggerComplete(trigger)) { setError(hg.auto.errors['automation_trigger_invalid']!); return; }
+    const missing = triggerProblem(trigger);
+    if (missing !== null) { setError(missing); return; }
     inFlight.current = true; setBusy(true); setError(null);
     try {
       const out = await createFromRecipe(recipe, trigger);
@@ -176,7 +193,7 @@ function RecipeDialog({ recipe, onClose }: { recipe: Recipe | null; onClose: () 
 
   return (
     <Modal
-      open title={hg.auto.recipes[recipe.key].title} onClose={close}
+      open title={recipe.title} onClose={close}
       footer={(
         <>
           <Button variant="secondary" onClick={close}>{hg.auto.cancel}</Button>
@@ -187,10 +204,14 @@ function RecipeDialog({ recipe, onClose }: { recipe: Recipe | null; onClose: () 
       <p>{hg.auto.recipeWill}</p>
       <ul className="recipe-steps">
         {recipe.steps.map((s) => (
-          <li key={s.delayMinutes}><span className="recipe-steps__when">{delayLabel(s.delayMinutes)}</span> <span>{s.subject}</span></li>
+          <li key={`${s.delayMinutes}:${recipeStepTitle(s)}`}>
+            <span className="recipe-steps__when">{delayLabel(s.delayMinutes)}</span>{' '}
+            {s.in ? <span className="recipe-steps__path">{s.in.path === 'yes' ? hf.check.pathYes : hf.check.pathNo}: </span> : null}<span>{recipeStepTitle(s)}</span>
+          </li>
         ))}
       </ul>
-      {recipe.trigger === 'subscribed' ? null : <TriggerPicker only value={trigger} onChange={(t) => { setTrigger(t); setError(null); }} />}
+      {recipe.stopsOnFile ? <p className="footnote">{hf.exits.title}: {hf.exits.file(null, true)}</p> : null}
+      {recipe.trigger === 'subscribed' || recipe.trigger === 'any_file_requested' ? null : <TriggerPicker dateFields={dateFields} only value={trigger} onChange={(t) => { setTrigger(t); setError(null); }} />}
       {error ? <InfoStrip tone="warn"><p role="alert">{error}</p></InfoStrip> : null}
     </Modal>
   );

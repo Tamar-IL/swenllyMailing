@@ -13,6 +13,7 @@ const { render, cleanup, fireEvent, waitFor, within } = rtl;
 const { MemoryRouter, Route, Routes, useLocation } = router;
 const { Toast } = await import('../src/components/primitives.tsx');
 const hg = await import('../src/i18n/heGrowth.ts');
+const hf = await import('../src/i18n/heFlows.ts');
 const hc = await import('../src/i18n/heCampaigns.ts');
 const { AutomationsScreen } = await import('../src/pages/Automations.tsx');
 const { AutomationDetailScreen } = await import('../src/pages/AutomationDetail.tsx');
@@ -60,10 +61,13 @@ const noAxeViolations = async (node: Element) => {
 };
 
 const step = (over: Record<string, unknown> = {}) => ({
-  broadcastId: B1, position: 1, delayMinutes: 0, subject: 'ברוכים הבאים', designed: false, lintStatus: 'pass', sent: 0, waiting: 0, heldUntil: null, ...over,
+  id: over['broadcastId'] ?? B1, kind: 'message', number: over['position'] ?? 1, parentId: null, path: null, condition: null, groupId: null, groupName: null, note: null,
+  broadcastId: B1, position: 1, delayMinutes: 0, subject: 'ברוכים הבאים', designed: false, lintStatus: 'pass', sent: 0, waiting: 0, heldUntil: null,
+  upcoming: 0, skipped: 0, left: {}, answers: null, ...over,
 });
 const automation = (over: Record<string, unknown> = {}) => ({
-  id: A1, name: 'קבלת פנים', status: 'draft', trigger: { kind: 'subscribed', groupId: null, groupName: null, fileId: null, fileName: null },
+  id: A1, name: 'קבלת פנים', status: 'draft', trigger: { kind: 'subscribed', groupId: null, groupName: null, fileId: null, fileName: null, at: null, fieldId: null, fieldName: null, people: null, byDate: false },
+  exits: [], people: { active: 0, finished: 0, left: 0 }, planLimitedAt: null, repeatMonths: null,
   activatedAt: null, createdAt: '2026-12-01T10:00:00Z', reviewDigest: 'a'.repeat(64),
   steps: [step(), step({ broadcastId: B2, position: 2, delayMinutes: 4320, subject: 'מה תמצאו אצלנו' })], ...over,
 });
@@ -73,7 +77,7 @@ const report = (over: Record<string, unknown> = {}) => ({
 });
 
 describe('automations list', () => {
-  it('empty: three recipes, and using one creates the automation and then its messages', async () => {
+  it('empty: the recipes, and using one creates the automation and then its messages', async () => {
     const log = installFetch({
       '/api/automations': () => ({ json: { automations: [] } }),
       'POST /api/automations': ({ body }) => (body!['name'] === 'ברוכים הבאים'
@@ -84,9 +88,9 @@ describe('automations list', () => {
     });
     const ui = mount('/automations');
     await ui.findByText(hg.auto.emptyTitle);
-    assert.equal(ui.getAllByRole('button', { name: new RegExp(`^${hg.auto.useRecipe}`) }).length, 3);
+    assert.equal(ui.getAllByRole('button', { name: new RegExp(`^${hg.auto.useRecipe}`) }).length, hf.RECIPES.length - 1, 'all but the yearly one, which needs a date field');
     await noAxeViolations(ui.container);
-    fireEvent.click(ui.getByRole('button', { name: `${hg.auto.useRecipe}: ${hg.auto.recipes.welcome.title}` }));
+    fireEvent.click(ui.getByRole('button', { name: `${hg.auto.useRecipe}: ${hf.RECIPES.find((r) => r.key === 'welcome')!.title}` }));
     const dialog = ui.getByRole('dialog');
     within(dialog).getByText('אחרי 3 ימים');
     fireEvent.click(within(dialog).getByRole('button', { name: hg.auto.create }));
@@ -99,7 +103,7 @@ describe('automations list', () => {
     const log = installFetch({ '/api/automations': () => ({ json: { automations: [] } }), '/api/files': () => ({ json: { files: [], usage: {}, driveEverConnected: false } }) });
     const ui = mount('/automations');
     await ui.findByText(hg.auto.emptyTitle);
-    fireEvent.click(ui.getByRole('button', { name: `${hg.auto.useRecipe}: ${hg.auto.recipes.file.title}` }));
+    fireEvent.click(ui.getByRole('button', { name: `${hg.auto.useRecipe}: ${hf.RECIPES.find((r) => r.key === 'file')!.title}` }));
     await ui.findByText(hg.auto.noFiles, { exact: false });
     fireEvent.click(within(ui.getByRole('dialog')).getByRole('button', { name: hg.auto.create }));
     await ui.findByText(hg.auto.errors['automation_trigger_invalid']!);
@@ -122,7 +126,7 @@ describe('automation detail: turning on', () => {
     const ui = mount(`/automations/${A1}`);
     fireEvent.click(await ui.findByRole('button', { name: hg.auto.turnOn }));
     const dialog = ui.getByRole('dialog');
-    within(dialog).getByText(hg.auto.onlyNew, { exact: false });
+    assert.ok(within(dialog).getAllByText(hg.auto.onlyNew, { exact: false }).length > 0);
     within(dialog).getByText('ברוכים הבאים');
     within(dialog).getByText('אחרי 3 ימים');
     fireEvent.click(within(dialog).getByRole('button', { name: hg.auto.activateConfirm }));
@@ -135,7 +139,7 @@ describe('automation detail: turning on', () => {
     assert.equal(tries, 2);
     assert.equal(calls(log, 'POST', `/api/automations/${A1}/activate`)[1]!.body!['reviewDigest'], 'a'.repeat(64));
     // Active: nothing can be edited, and pause is offered.
-    assert.equal(ui.queryByRole('button', { name: hg.auto.addStep }), null);
+    assert.equal(ui.queryByRole('button', { name: hf.step.add }), null);
     assert.equal(ui.queryByRole('link', { name: new RegExp(hg.auto.edit) }), null);
     ui.getByRole('button', { name: hg.auto.pause });
   });
@@ -173,7 +177,7 @@ describe('automation detail: turning on', () => {
     const ui = mount(`/automations/${A1}`);
     await ui.findByText('ברוכים הבאים');
     await noAxeViolations(ui.container);
-    fireEvent.click(ui.getByRole('button', { name: hg.auto.addStep }));
+    fireEvent.click(ui.getByRole('button', { name: hf.step.add }));
     const dialog = ui.getByRole('dialog');
     const add = () => fireEvent.click(within(dialog).getByRole('button', { name: hg.auto.add }));
     add();

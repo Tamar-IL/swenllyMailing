@@ -138,7 +138,13 @@ describe('the reports', () => {
 
   it('counts outcomes from the index alone, and does not start from everybody who was written to', async () => {
     const c = await connectSuperuser(t.database);
-    try { await c.query('VACUUM ANALYZE broadcast_recipients'); await c.query('ANALYZE subscribers'); } finally { await c.end(); }
+    try {
+      // Years of older requests: with a handful of rows any index will do, and the choice says nothing.
+      await c.query('SET session_replication_role = replica');
+      await c.query(`INSERT INTO file_requests (tenant_id, file_id, token_id, requester_email, dmarc_result, trust_basis, state, lane_id, resolved_at, created_at)
+        SELECT $1, gen_random_uuid(), gen_random_uuid(), 'old'||i||'@reader.example', 'pass', 'subscriber', 'granted', 'public_link', d, d FROM generate_series(1, 5000) i, LATERAL (SELECT timestamptz '2023-01-01' + i * interval '3 hours' AS d) x`, [a.id]);
+      await c.query('VACUUM ANALYZE broadcast_recipients'); await c.query('ANALYZE subscribers'); await c.query('ANALYZE file_requests');
+    } finally { await c.end(); }
     const plans = await t.db.withTenant(a.id, async (tx) => {
       await tx.query('SET LOCAL enable_seqscan = off');
       const seen: string[] = [];

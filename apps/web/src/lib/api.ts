@@ -1010,21 +1010,47 @@ export type RuleCondition =
   | { kind: 'activity'; op: 'silent'; days: number };
 export type GroupRule = { match: 'all' | 'any'; conditions: RuleCondition[] };
 
-export type TriggerKind = 'subscribed' | 'joined_group' | 'file_requested';
-export type AutomationStep = {
-  broadcastId: string; position: number; delayMinutes: number; subject: string; designed: boolean;
-  lintStatus: 'unchecked' | 'warn' | 'pass'; sent: number; waiting: number; heldUntil: string | null;
+export type TriggerKind = 'subscribed' | 'joined_group' | 'file_requested' | 'any_file_requested' | 'fixed_date' | 'yearly_date';
+export type FlowStepKind = 'message' | 'check' | 'add_to_group' | 'remove_from_group' | 'notify_owner';
+export type LeftReason = 'removed' | 'left_group' | 'file' | 'group';
+export type FlowCondition = {
+  kind: 'file' | 'group' | 'message'; groupId: string | null; groupName: string | null; fileId: string | null; fileName: string | null;
+  messageId: string | null; messageSubject: string | null;
 };
+/** The list is flat and already in the order things happen; a step in a path names its condition in `parentId`. */
+export type AutomationStep = {
+  id: string; kind: FlowStepKind; position: number; delayMinutes: number; parentId: string | null; path: 'yes' | 'no' | null;
+  number: number | null; broadcastId: string | null; subject: string | null; designed: boolean;
+  lintStatus: 'unchecked' | 'warn' | 'pass' | null; heldUntil: string | null;
+  condition: FlowCondition | null; groupId: string | null; groupName: string | null; note: string | null;
+  sent: number; waiting: number; upcoming: number; skipped: number; left: Partial<Record<LeftReason, number>>; answers: { yes: number; no: number } | null;
+};
+export type AutomationExit = { kind: 'file' | 'group'; fileId: string | null; fileName: string | null; groupId: string | null; groupName: string | null };
 export type AutomationView = {
   id: string; name: string; status: 'draft' | 'active' | 'paused';
-  trigger: { kind: TriggerKind; groupId: string | null; groupName: string | null; fileId: string | null; fileName: string | null };
-  activatedAt: string | null; createdAt: string; steps: AutomationStep[]; reviewDigest: string;
+  trigger: {
+    kind: TriggerKind; groupId: string | null; groupName: string | null; fileId: string | null; fileName: string | null;
+    at: string | null; fieldId: string | null; fieldName: string | null; people: number | null; byDate: boolean; maxRepeatMonths: number;
+  };
+  /** `null`: once per person. N: again when they come back, at most once in N months. */
+  repeatMonths: number | null;
+  exits: AutomationExit[]; activatedAt: string | null; createdAt: string; steps: AutomationStep[];
+  people: { active: number; finished: number; left: number }; planLimitedAt: string | null; reviewDigest: string;
 };
+export type DateFieldOption = { id: string; name: string };
 export type StepProblem = { broadcastId: string; position: number; reason: 'lint_blocking' | 'warnings_not_acknowledged' | 'labelling_incomplete'; findings: LintFinding[] };
+export type FlowProblem = { stepId: string | null; code: 'group_unusable' | 'file_unusable' | 'message_unusable' | 'loop' | 'repeat_too_long'; through?: string[]; max?: number };
 export type ActivateOutcome =
   | { ok: true; automation: AutomationView }
-  | { ok: false; reason: 'no_steps' | 'trigger_unusable' | 'trigger_busy' }
-  | { ok: false; reason: 'steps_refused'; problems: StepProblem[] };
+  | { ok: false; reason: 'no_steps' | 'trigger_unusable' | 'trigger_busy' | 'date_past' }
+  | { ok: false; reason: 'steps_refused'; problems: StepProblem[] }
+  | { ok: false; reason: 'flow_refused'; problems: FlowProblem[] };
+export type TrialEntry = {
+  stepId: string; kind: FlowStepKind; at: string; goesAt: string; result: 'happens' | 'yes' | 'no' | 'already' | 'not_now'; chosen: boolean;
+};
+export type Trial = {
+  person: { subscriberId: string; email: string; name: string | null } | null; startsAt: string; entries: TrialEntry[]; stoppedBy: LeftReason | null;
+};
 
 export type ResultNumbers = { sent: number; bounced: number; complained: number; unsubscribed: number; fileRequests: number };
 export type VariantResult = ResultNumbers & { variant: 'a' | 'b'; subject: string };

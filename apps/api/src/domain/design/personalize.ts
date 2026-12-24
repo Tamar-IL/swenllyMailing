@@ -48,12 +48,45 @@ function tokensIn(text: string): Token[] {
 
 const INVISIBLE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028\u2029\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 const plainWords = (raw: string): string => raw.normalize('NFC').replace(INVISIBLE, ' ').replace(/[{}<>*_^=|[\]\\`"]/g, '').replace(/\s+/g, ' ').trim();
-const linkish = (s: string): boolean => /@|https?:|www\.|\/\//i.test(s) || /\.[a-z]{2,}\b/i.test(s);
+
+/** What a mail program, or a reader, may take for a full stop. Not the middle dot: it is a letter of names (`Gal·la`). */
+const DOTS = /[\u2024\u2027\u2219\u22C5\u3002\uFF0E\uFF61\uFE52\u06D4\u0701\u0702\uA4F8]/g;
+/** The text as a mail program would resolve it: one spelling per character, every dot a dot, nothing hidden. An ellipsis is not a dot. */
+const asResolved = (s: string): string => s.replace(/[\u2025\u2026]/g, ' ').normalize('NFKC').replace(DOTS, '.')
+  .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '');
+/** Top-level domains that exist in other scripts. One missing here is still caught when a word of four letters or more stands before it. */
+const ENDINGS: ReadonlySet<string> = new Set((
+  'ישראל קום рф рус москва дети онлайн сайт орг ком бел укр мкд срб бг қаз мон католик ею ευ ελ հայ გე '
+  + '中国 中國 香港 台湾 台灣 新加坡 澳門 澳门 公司 网络 網絡 网址 网店 网站 在线 中文网 集团 我爱你 商城 商店 商标 移动 手机 游戏 娱乐 信息 机构 政务 公益 慈善 '
+  + 'みんな コム ストア セール クラウド ポイント グーグル ファッション 한국 닷컴 닷넷 삼성 '
+  + 'امارات السعودية مصر قطر ایران ايران الاردن المغرب تونس فلسطين سورية سوريا عمان الجزائر العراق البحرين موريتانيا بھارت پاکستان پاكستان شبكة موقع كوم بازار بيتك همراه عرب '
+  + 'भारत भारतम् भारोत कॉम नेट संगठन இந்தியா இலங்கை சிங்கப்பூர் ভারত বাংলা ভাৰত భారత్ ಭಾರತ ഭാരതം ભારત ਭਾਰਤ ଭାରତ ไทย คอม ලංකා ລາວ'
+).split(' ').map((x) => x.normalize('NFKC')));
+
+/**
+ * An address in letters that are not Latin. A full stop inside a word is ordinary there too: initials (`י.כהן`, `И.Иванов`),
+ * abbreviations (`בע.מ`, `רח.הרצל`), a number (`קומה 3.דירה 4`), so only an ending that exists, or a whole word before the dot, counts.
+ * `י.ישראל` stays a name: Israel is a common surname, and it is an initial that stands before it.
+ */
+function foreignAddress(s: string): boolean {
+  for (const word of s.toLowerCase().split(/[^\p{L}\p{M}\p{N}.\-'\u05F3\u05F4]+/u)) {
+    const labels = word.replace(/\.+$/, '').split('.');
+    const ending = labels.pop()!, before = labels.slice(labels.lastIndexOf('') + 1);
+    if (before.length === 0 || !/\p{L}[\p{L}\p{M}]/u.test(ending)) continue;
+    if (ENDINGS.has(ending)) { if (ending === 'ישראל' && before.every((l) => /^[א-ת]$/.test(l))) continue; return true; }
+    if (before.some((l) => /\p{L}/u.test(l) && [...l].length >= 4)) return true;
+  }
+  return false;
+}
+const linkish = (raw: string): boolean => {
+  const s = asResolved(raw);
+  return /@|https?:|www\.|\/\//i.test(s) || /\.[a-z]{2,}\b/i.test(s) || foreignAddress(s);
+};
 
 export function cleanName(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const s = plainWords(raw);
-  if (s === '' || linkish(s) || !/\p{L}/u.test(s) || /\d{4,}/.test(s)) return null;
+  if (s === '' || linkish(raw) || linkish(s) || !/\p{L}/u.test(s) || /\d{4,}/.test(s)) return null;
   const cut = [...s].slice(0, 40).join('').trim();
   return cut === '' ? null : cut;
 }
@@ -62,7 +95,7 @@ export function cleanName(raw: string | null | undefined): string | null {
 export function cleanValue(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const s = plainWords(raw);
-  if (s === '' || linkish(s) || !/[\p{L}\p{N}]/u.test(s)) return null;
+  if (s === '' || linkish(raw) || linkish(s) || !/[\p{L}\p{N}]/u.test(s)) return null;
   return [...s].slice(0, 100).join('').trim();
 }
 

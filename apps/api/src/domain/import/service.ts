@@ -421,7 +421,7 @@ export async function saveMapping(
   // batch, even while the mapping points elsewhere and when it comes back (an exclusion may only get stricter, never lapse).
   const counts = ownerCounts(await classifyBatch(tx, classifyDeps(deps), input.tenantId, input.batchId,
     await ownerAddressesFor(tx, input.tenantId, input.ownerEmail)));
-  await tx.query(`UPDATE import_batches SET status = 'mapped', mapping = $3::jsonb, counts = $4::jsonb, rows_fingerprint = $5, field_issues = $6::jsonb WHERE tenant_id = $1 AND id = $2`,
+  await tx.query(`UPDATE import_batches SET status = 'mapped', mapping = $3::jsonb, counts = $4::jsonb, rows_fingerprint = $5, field_issues = $6::jsonb, fields_updated_at = NULL WHERE tenant_id = $1 AND id = $2`,
     [input.tenantId, input.batchId, JSON.stringify(mapping), JSON.stringify(counts), await rowsFingerprint(tx, input.tenantId, input.batchId), JSON.stringify(issues)]);
   await audit(tx, { tenantId: input.tenantId, action: 'import.mapped', decision: 'accepted', actorType: 'user', actorUserId: input.userId,
     subjectType: 'import_batch', subjectId: input.batchId, detail: { counts } });
@@ -905,7 +905,7 @@ export async function overrideEncoding(
   }
   // Everything derived from the old reading is dropped: the owner maps again on the corrected text.
   await tx.query(`UPDATE import_rows SET email = NULL, display_name = NULL, group_value = NULL, field_values = NULL, class = 'unclassified', dup_of_row = NULL WHERE tenant_id = $1 AND batch_id = $2`, [input.tenantId, input.batchId]);
-  await tx.query(`UPDATE import_batches SET status = 'staged', headers = $3::jsonb, detected_encoding = $4, encoding_override = $4, mapping = NULL, counts = '{}'::jsonb, rows_fingerprint = NULL, review_digest = NULL, field_issues = '{}'::jsonb
+  await tx.query(`UPDATE import_batches SET status = 'staged', headers = $3::jsonb, detected_encoding = $4, encoding_override = $4, mapping = NULL, counts = '{}'::jsonb, rows_fingerprint = NULL, review_digest = NULL, field_issues = '{}'::jsonb, fields_updated_at = NULL
                    WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.batchId, JSON.stringify(headers), to]);
   await audit(tx, { tenantId: input.tenantId, action: 'import.encoding_overridden', decision: 'accepted', actorType: 'user', actorUserId: input.userId,
     subjectType: 'import_batch', subjectId: input.batchId, detail: { from, to } });

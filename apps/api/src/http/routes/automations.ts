@@ -8,9 +8,10 @@ import type { Ctx, DashboardRoute } from '../kernel.ts';
 import { notFound } from '../kernel.ts';
 import type { Tx } from '../../db/pool.ts';
 import {
-  activateAutomation, addStep, createAutomation, deleteAutomation, getAutomation, listAutomations, pauseAutomation, removeStep,
-  setStepDelay, updateAutomation, type AutomationView,
+  activateAutomation, addStep, createAutomation, deleteAutomation, getAutomation, listAutomations, listDateFields, pauseAutomation, removeStep,
+  updateAutomation, updateStep, type AutomationView,
 } from '../../domain/automations/service.ts';
+import { runTrial } from '../../domain/automations/trial.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
 import { contentChanged, requireDigest } from '../reviewGuard.ts';
 import { idParam, isUuid, requireOwner, withRefusals } from './ft2Shared.ts';
@@ -21,12 +22,18 @@ const actor = async (ctx: Ctx, tx: Tx) => {
   return { tenant, userId: ctx.principal.user.id, at: ctx.now };
 };
 const text = (v: unknown): string => (typeof v === 'string' ? v : '');
-const trigger = (v: unknown) => { const o = (v ?? {}) as Record<string, unknown>; return { kind: o['kind'], groupId: o['groupId'] ?? null, fileId: o['fileId'] ?? null }; };
+const trigger = (v: unknown) => { const o = (v ?? {}) as Record<string, unknown>; return { kind: o['kind'], groupId: o['groupId'], fileId: o['fileId'], at: o['at'], fieldId: o['fieldId'] }; };
+/** Only what the request named: a missing key means "leave it". */
+const named = (body: Record<string, unknown>, keys: readonly string[]) => Object.fromEntries(keys.filter((k) => k in body).map((k) => [k, body[k]]));
+const STEP_KEYS = ['kind', 'parentId', 'path', 'condition', 'groupId', 'note'] as const;
+const listOf = (v: string | string[] | undefined): string[] => (typeof v === 'string' ? v.split(',').filter((x) => x !== '').slice(0, 30) : []);
 
 export const AUTOMATION_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'GET', url: '/api/automations', auth: 'session', capability: 'read',
-    handler: async (ctx) => ({ automations: await ctx.tenant((tx) => listAutomations(tx, ctx.principal.tenantId)) }),
+    handler: async (ctx) => ctx.tenant(async (tx) => ({
+      automations: await listAutomations(tx, ctx.principal.tenantId), dateFields: await listDateFields(tx, ctx.principal.tenantId),
+    })),
   },
   {
     method: 'POST', url: '/api/automations', auth: 'session', capability: 'owner_commit',
@@ -39,7 +46,7 @@ export const AUTOMATION_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'GET', url: '/api/automations/:id', auth: 'session', capability: 'read', resourceParam: 'id', resource: 'automation',
     handler: async (ctx) => {
-      const automation = await ctx.tenant((tx) => getAutomation(tx, ctx.principal.tenantId, idParam(ctx, 'automation')));
+      const automation = await ctx.tenant((tx) => getAutomation(tx, ctx.principal.tenantId, idParam(ctx, 'automation'), { countAt: ctx.now }));
       if (!automation) throw notFound('automation');
       return { automation };
     },
@@ -51,41 +58,52 @@ export const AUTOMATION_ROUTES: readonly DashboardRoute[] = [
       requireOwner(ctx);
       const id = idParam(ctx, 'automation');
       return { automation: await withRefusals(ctx, async (tx) => updateAutomation(tx, { ...await actor(ctx, tx), id,
-        ...('name' in ctx.body ? { name: ctx.body['name'] } : {}), ...('trigger' in ctx.body ? { trigger: trigger(ctx.body['trigger']) } : {}) })) };
+        ...('name' in ctx.body ? { name: ctx.body['name'] } : {}), ...('trigger' in ctx.body ? { trigger: trigger(ctx.body['trigger']) } : {}),
+        ...named(ctx.body, ['exits', 'repeatMonths']) })) };
+    },
+  },
+  {
+    // What would happen to one person. Reads only: it runs no sweep, writes no row and queues nothing.
+    method: 'GET', url: '/api/automations/:id/trial', auth: 'session', capability: 'read', resourceParam: 'id', resource: 'automation',
+    handler: async (ctx) => {
+      const id = idParam(ctx, 'automation'); const q = ctx.query;
+      return { trial: await withRefusals(ctx, (tx) => runTrial(tx, { tenantId: ctx.principal.tenantId, id, now: ctx.now, restPause: ctx.deps.config.broadcast.restPause,
+        subscriberId: typeof q['subscriberId'] === 'string' && q['subscriberId'] !== '' ? q['subscriberId'] : null,
+        startAt: typeof q['startAt'] === 'string' && q['startAt'] !== '' ? q['startAt'] : null, yes: listOf(q['yes']), no: listOf(q['no']) })) };
     },
   },
   {
     method: 'POST', url: '/api/automations/:id/steps', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'automation',
-    review: { none: 'adds a draft message to an automation that is OFF; turning it on is review-bound' },
+    review: { none: 'adds a step to an automation that is OFF; turning it on is review-bound' },
     ownIdProbe: { body: { delayMinutes: 0, subject: 'ברוכים הבאים', bodyText: 'שלום' }, expectStatus: 200 },
     handler: async (ctx) => {
       requireOwner(ctx);
       const id = idParam(ctx, 'automation');
-      return { automation: await withRefusals(ctx, async (tx): Promise<AutomationView> => addStep(tx, { ...await actor(ctx, tx), id, delayMinutes: ctx.body['delayMinutes'],
+      return { automation: await withRefusals(ctx, async (tx): Promise<AutomationView> => addStep(tx, { ...named(ctx.body, STEP_KEYS), ...await actor(ctx, tx), id, delayMinutes: ctx.body['delayMinutes'],
         subject: text(ctx.body['subject']), bodyText: text(ctx.body['bodyText']), platformMailDomain: ctx.deps.compose.platformMailDomain,
         ...(ctx.body['design'] === undefined || ctx.body['design'] === null ? {} : { design: ctx.body['design'] }) })) };
     },
   },
   {
     method: 'PATCH', url: '/api/automations/:id/steps/:stepId', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'automation',
-    review: { none: 'changes a delay on an automation that is OFF; turning it on is review-bound' },
+    review: { none: 'changes a step of an automation that is OFF; turning it on is review-bound' },
     ownIdProbe: { body: { delayMinutes: 5 }, expectStatus: 404 },
     handler: async (ctx) => {
       requireOwner(ctx);
-      const id = idParam(ctx, 'automation'); const broadcastId = ctx.params['stepId'] ?? '';
-      if (!isUuid(broadcastId)) throw notFound('step');
-      return { automation: await withRefusals(ctx, async (tx) => setStepDelay(tx, { ...await actor(ctx, tx), id, broadcastId, delayMinutes: ctx.body['delayMinutes'] })) };
+      const id = idParam(ctx, 'automation'); const stepId = ctx.params['stepId'] ?? '';
+      if (!isUuid(stepId)) throw notFound('step');
+      return { automation: await withRefusals(ctx, async (tx) => updateStep(tx, { ...named(ctx.body, ['delayMinutes', ...STEP_KEYS]), ...await actor(ctx, tx), id, stepId })) };
     },
   },
   {
     method: 'DELETE', url: '/api/automations/:id/steps/:stepId', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'automation',
-    review: { none: 'removes a draft message nobody received from an automation that is OFF' },
+    review: { none: 'removes a step nobody received from an automation that is OFF' },
     ownIdProbe: { expectStatus: 404 },
     handler: async (ctx) => {
       requireOwner(ctx);
-      const id = idParam(ctx, 'automation'); const broadcastId = ctx.params['stepId'] ?? '';
-      if (!isUuid(broadcastId)) throw notFound('step');
-      return { automation: await withRefusals(ctx, async (tx) => removeStep(tx, { ...await actor(ctx, tx), id, broadcastId })) };
+      const id = idParam(ctx, 'automation'); const stepId = ctx.params['stepId'] ?? '';
+      if (!isUuid(stepId)) throw notFound('step');
+      return { automation: await withRefusals(ctx, async (tx) => removeStep(tx, { ...await actor(ctx, tx), id, stepId })) };
     },
   },
   {

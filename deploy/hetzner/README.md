@@ -254,8 +254,8 @@ All scripts take the environment first and run on the server from `/opt/swenlly`
 
 | Task | Command |
 |---|---|
-| Deploy a new tag | `git fetch --tags && git checkout vX.Y.Z && scripts/deploy/release.sh production vX.Y.Z` (pre-release backup → pull → migrate → web → worker → public health check; **auto-restores the previous tag if the new one fails**) |
-| Roll back the image | `scripts/deploy/release.sh production --rollback` (no migration is run; see the caveat in the script header) |
+| Deploy a new tag | `git fetch --tags && git checkout vX.Y.Z && scripts/deploy/release.sh production vX.Y.Z` (pull → pre-release backup → migrate → web → worker → public health check; **auto-restores the previous tag if the new one fails**, except after a stop-first migration, below) |
+| Roll back the image | `scripts/deploy/release.sh production --rollback` (no migration is run). Refused after a stop-first migration: it prints how to go back instead |
 | Re-read an edited env file | `scripts/deploy/restart.sh production` |
 | What is running / backups | `scripts/deploy/status.sh production` |
 | Logs | `docker compose -p swenlly-production --env-file deploy/hetzner/env/production.compose.env -f deploy/hetzner/docker-compose.yml -f deploy/hetzner/docker-compose.production.yml logs -f web` |
@@ -263,6 +263,29 @@ All scripts take the environment first and run on the server from `/opt/swenlly`
 | Restore drill (monthly) | `scripts/deploy/restore.sh production` (restores into a new `swenlly_restored_<stamp>` database, leaves live untouched) |
 | Disaster recovery | `scripts/deploy/restore.sh production --promote` (stops web+worker, swaps the databases, keeps the old one as `…_pre_restore_<stamp>`) |
 | Re-check the deploy files | `bash scripts/deploy/check.sh` |
+
+**Stop-first migrations.** Some migrations leave a schema the running release cannot live with: it would break, or mail something wrong.
+`db/release-notes.txt` lists them with the reason, and `release.sh` asks the new image which of them are pending before it changes anything. If there is one:
+
+1. it stops web and worker, then takes the dump, then migrates. **The site is down from the stop until the new web is healthy** (the dump and the migration, usually minutes).
+   Inbound mail and delivery events are retried by their providers. Pick a quiet hour, not before Shabbat;
+2. if the migration fails before any of them is in, the old release is started again by itself;
+3. after that the old image is **never** started again: not when the new one is unhealthy, not on a second run, not by `--rollback`. Fix and run a newer tag, or go back.
+
+Going back means restoring the dump. The script prints these lines with the real names; `release.sh <env> --rollback` prints them again:
+
+```
+cd /opt/swenlly
+git checkout <old tag>
+sed -i 's/^IMAGE_TAG=.*/IMAGE_TAG=<old tag>/' deploy/hetzner/env/<env>.compose.env
+scripts/deploy/restore.sh <env> --from <the dump's name> --promote
+printf '%s\n' <old tag> > deploy/hetzner/.state/<env>.current_tag
+rm -f deploy/hetzner/.state/<env>.no_way_back deploy/hetzner/.state/<env>.restore_point
+```
+
+Set IMAGE_TAG **before** the restore: `--promote` migrates and starts whatever image it names, so with the new tag it would migrate forward again. What was
+written after the dump stays in `<db>_pre_restore_<stamp>`: look there for people who unsubscribed in between, **before** any mailing leaves. The bucket keeps
+the newest dumps only (`BACKUP_RETENTION_COUNT`): copy this one aside if you are not sure yet.
 
 `scripts/deploy/restore.sh` is the compose-topology variant of `docs/30-runbook.md` §7.1 and of `scripts/restore-drill.sh`:
 the same sequence (roles.sql only, restore as the superuser, `rls.sql` re-applied **as `swenlly_owner`**, `migrate --status`),
@@ -287,8 +310,8 @@ controls (per-account lockout, per-reset-code attempt burn) are IP-independent.
 | Failure | Effect | Recovery |
 |---|---|---|
 | Container crash | `restart: unless-stopped` brings it back; the job queue is leased, the stale-job reaper reclaims work after `JOB_STALE_AFTER_MS`, handlers are idempotent | none needed; look at `status.sh` |
-| Bad release | `release.sh` restores the previous tag automatically if web/worker/health fail; a failed migration leaves the old release serving | fix and re-release; `--rollback` for a bad release that passed health |
-| Bad **non-backward-compatible** migration | image rollback cannot undo it | `restore.sh --promote` from the pre-release dump (this is why `release.sh` takes one first) |
+| Bad release | `release.sh` restores the previous tag automatically if web/worker/health fail; a failed migration leaves the old release serving. After a stop-first migration nothing is restored by itself: see "Stop-first migrations" | fix and re-release; `--rollback` for a bad release that passed health |
+| Bad **non-backward-compatible** migration | image rollback cannot undo it, and `release.sh` refuses to try | the commands `release.sh <env> --rollback` prints: old tag, then `restore.sh --from <dump> --promote` |
 | Disk full / data volume lost / host dead | **total outage; data since the last nightly dump (up to 24 h) is lost** (RPO 24 h). The canonical file bytes survive in the blob bucket; Drive/Zoho copies are delivery channels | new server → Server setup → Configure (same env files, same `BACKUP_PASSPHRASE`) → `first-boot.sh` → `restore.sh --promote` |
 | Postgres corruption / bad data | same as above, from the last good dump | `restore.sh` into a scratch database first, inspect, then `--promote` |
 | Backup silently stops | the `backup` container turns **unhealthy** after 26 h without a success | `status.sh` shows it; check `logs backup` (key, passphrase, bucket) |

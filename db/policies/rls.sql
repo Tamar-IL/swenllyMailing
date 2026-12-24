@@ -116,6 +116,8 @@ DECLARE
     'templates', 'test_sends',
     -- 0353: automatic sequences. Written from the owner's session and the tenant-scoped sweep; swenlly_system gets nothing.
     'automations',
+    -- 0386: the steps, exits and per-person runs of a flow. Same writers as `automations`; swenlly_system gets nothing.
+    'automation_steps', 'automation_exits', 'automation_runs', 'automation_run_steps',
     -- 0365: the picture library and the brand styles. Owner-session writes only; swenlly_system gets nothing.
     'pictures', 'brand_styles',
     -- 0405-0406: webhooks and the API's repeated-write record. Tenant session and tenant-scoped jobs only.
@@ -384,6 +386,10 @@ GRANT SELECT, INSERT, UPDATE, DELETE         ON subscriber_field_values TO swenl
 GRANT SELECT, INSERT, UPDATE, DELETE         ON templates            TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE                 ON test_sends           TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON automations          TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON automation_steps     TO swenlly_app;
+GRANT SELECT, INSERT, DELETE                 ON automation_exits     TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE                 ON automation_runs      TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE                 ON automation_run_steps TO swenlly_app;
 -- 0365: no UPDATE on the columns that say what a picture IS (bytes, size, digest): an approved message must keep its picture.
 REVOKE UPDATE ON pictures FROM swenlly_app;
 GRANT SELECT, INSERT, DELETE                 ON pictures             TO swenlly_app;

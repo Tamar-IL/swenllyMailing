@@ -95,9 +95,10 @@ export const PEOPLE_ROUTES: readonly DashboardRoute[] = [
     handler: async (ctx) => {
       requireOwner(ctx);
       const reviewDigest = requireDigest(ctx.body, 'reviewDigest');
-      const out = await withRefusals(ctx, (tx) => commitBulk(tx, { ...who(ctx), userEmail: ctx.principal.user.email, body: ctx.body, reviewDigest }));
+      const out = await commitBulk((fn) => withRefusals(ctx, fn), { ...who(ctx), userEmail: ctx.principal.user.email, body: ctx.body, reviewDigest });
       if (!out.ok) throw contentChanged('review_changed');
-      return { effect: out.effect };
+      if (out.failure !== undefined) ctx.request.log.error({ err: out.failure, remaining: out.remaining }, 'subscribers.bulk_incomplete');
+      return { effect: out.effect, remaining: out.remaining };
     },
   },
   {

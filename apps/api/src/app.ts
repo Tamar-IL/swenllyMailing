@@ -318,7 +318,7 @@ export function createApp(options: CreateAppOptions): App {
     scheduleDigests: (now) => scheduleOwnerDigests(db, queue, now),
     automationCheckIntervalMs: config.broadcast.automationCheckIntervalMs,
     sweepAutomations: (now) => sweepAutomations(db, queue, now, {
-      billingEnabled: config.billing.enabled,
+      billingEnabled: config.billing.enabled, restPause: config.broadcast.restPause,
       onError: (tenantId, err) => logger.error({ tenantId, err: err instanceof Error ? err.message : String(err) }, 'automations.sweep_failed'),
     }),
     ...(config.billing.enabled ? {

@@ -103,9 +103,9 @@ describe('automations', () => {
     await w.t.db.withTenant(w.shop.id, (tx) => tx.query(`INSERT INTO group_members (tenant_id, group_id, subscriber_id, source, added_at) SELECT tenant_id, $1, id, 'manual', $2 FROM subscribers WHERE email = 'new@reader.example'`, [g, w.clock.now()]));
     await tick(w);
     assert.equal(got(w, 'new@reader.example', 'לעסקים'), 1); assert.equal(got(w, 'recent@reader.example', 'לעסקים'), 0);
-    const rep = (await api<{ automations: { automation: string; sent: number }[]; months: unknown[] }>(w.t, w.s, 'GET', '/api/reports')).body;
+    const rep = (await api<{ automations: { automation: string; sent: number }[]; growth: { buckets: unknown[] } }>(w.t, w.s, 'GET', '/api/reports')).body;
     assert.ok(rep.automations.some((x) => x.automation === 'הצטרפו לעסקים' && x.sent === 1), JSON.stringify(rep.automations));
-    assert.equal(rep.months.length, 12);
+    assert.equal(rep.growth.buckets.length, 30);
   });
 });
 describe('automations on a smart group, and people who come back', () => {

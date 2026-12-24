@@ -408,6 +408,8 @@ export function assertDashboardMailRules(mail: RenderedMail): string[] {
 
 /** The `send_dashboard_mail` job payload. No rendered text on the queue — only the inputs. */
 export type SendDashboardMailPayload = {
+  /** The inviter's screen language, for a recipient who has no account. */
+  lang?: Lang;
   templateId: DashboardTemplateId;
   to: string;
   /** ISO instant of the event, so a retry renders the time the owner would originally have seen. */

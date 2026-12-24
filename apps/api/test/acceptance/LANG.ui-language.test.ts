@@ -70,4 +70,27 @@ describe('LANG: the screen language of an account', () => {
     await api(t, other, 'POST', '/api/account/language', { lang: 'he' });
     assert.doesNotMatch(await contextOf(other), /owner_screen_language/);
   });
+
+  it('writes an invitation to somebody without an account in the inviter’s language', async () => {
+    const invited = async (lang: 'he' | 'en', email: string) => {
+      const inviter = await signIn(t, await createTenant(t.db, `inviter${lang}`));
+      await api(t, inviter, 'POST', '/api/account/language', { lang });
+      const res = await api(t, inviter, 'POST', '/api/team/invites', { email, role: 'member' });
+      assert.ok(res.status < 300, JSON.stringify(res.body));
+      await t.app.worker.drain();
+      return t.outbound.to(email).at(-1)!;
+    };
+    assert.doesNotMatch((await invited('en', 'new-en@example.net')).subject, /[א-ת]/);
+    assert.match((await invited('he', 'new-he@example.net')).subject, /[א-ת]/);
+  });
+
+  it('names the columns of the downloaded files in the screen language', async () => {
+    const who = await signIn(t, await createTenant(t.db, 'csvshop'));
+    const head = async (url: string) => (await t.app.http.inject({ method: 'GET', url, headers: { cookie: who.cookie } })).body.replace(/^\uFEFF/, '').split('\r\n')[0]!;
+    const both = async () => [await head('/api/subscribers/export.csv'), await head('/api/reports/export.csv?part=growth')];
+    await api(t, who, 'POST', '/api/account/language', { lang: 'en' });
+    for (const line of await both()) assert.match(line, /Email|Joined/), assert.doesNotMatch(line, /[א-ת]/);
+    await api(t, who, 'POST', '/api/account/language', { lang: 'he' });
+    for (const line of await both()) assert.match(line, /אימייל|הצטרפו/);
+  });
 });

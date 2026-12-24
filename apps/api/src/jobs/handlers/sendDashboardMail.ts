@@ -60,7 +60,7 @@ export function sendDashboardMailHandler(deps: {
       count: payload.count, automation: payload.automation,
       role: payload.role, who: payload.who, until: payload.until ? new Date(payload.until) : undefined,
       automationName: payload.automationName, note: payload.note, peopleCount: payload.peopleCount, people: payload.people, webhookHost: payload.webhookHost, formName: payload.formName,
-    }, await uiLangOfAddress(deps.db, payload.to));
+    }, await uiLangOfAddress(deps.db, payload.to, payload.lang));
 
     const problems = assertDashboardMailRules(rendered);
     if (problems.length > 0) {

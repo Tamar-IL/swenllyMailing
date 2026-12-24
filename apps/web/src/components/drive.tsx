@@ -271,7 +271,7 @@ export function DriveHomeReconnectCard() {
       {/* A `<Link>` to Settings, same convention as every other action-strip card
           (`components/status.tsx`'s `CARD_TARGETS`) — the actual reconnect click lives on the
           Settings screen that already owns the connect flow, not duplicated here. */}
-      <Link to="/settings" className="btn btn--secondary btn--sm">{he.drive.homeReconnectAction}</Link>
+      <Link to="/settings/connections" className="btn btn--secondary btn--sm">{he.drive.homeReconnectAction}</Link>
     </div>
   );
 }

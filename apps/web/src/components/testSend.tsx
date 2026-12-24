@@ -15,7 +15,9 @@ import { Link } from 'react-router-dom';
 import { Button, ErrorState, Loading, Modal } from './primitives.tsx';
 import { InfoStrip } from './status.tsx';
 import { Machine } from '../lib/bidi.tsx';
+import { useIsOwner } from '../lib/hooks.tsx';
 import * as he from '../i18n/he.ts';
+import * as hw from '../i18n/heWriting.ts';
 import {
   api, ApiError, type TestAddress, type TestAddresses, type TestSendView, type TestSource,
 } from '../lib/api.ts';
@@ -34,6 +36,7 @@ export function testSendMessage(err: unknown): string {
     return he.interpolate(err.detail['scope'] === 'day' ? he.testSend.rateDay : he.testSend.rateHour, { when }).join('');
   }
   if (code === 'address_not_verified') return he.testSend.addressNotVerified;
+  if (code === 'draft_unfinished') return hw.testSend.unfinished;
   if (code === 'owner_only') return he.testSend.ownerOnly;
   return fallbackMessage(err, he.testSend.sendFailed);
 }
@@ -142,7 +145,7 @@ export function TestSendDialog({
           {addresses && list.length === 0 ? (
             <InfoStrip tone="warn">
               <p>{he.testSend.unverified}</p>
-              <p><Link to="/settings">{he.testSend.unverifiedLink}</Link></p>
+              <p><Link to="/settings/sending">{he.testSend.unverifiedLink}</Link></p>
             </InfoStrip>
           ) : null}
           {addresses && list.length === 1 ? (
@@ -189,7 +192,8 @@ export function TestSendDialog({
             <>
               <p role="alert">{tracking.send.failureCode === 'retries_exhausted' ? he.testSend.failedExhausted
                 : tracking.send.failureCode === 'send_unconfirmed' ? he.testSend.failedUnconfirmed
-                : tracking.send.failureCode === 'picture_missing' ? he.testSend.failedPicture : he.testSend.failed}</p>
+                : tracking.send.failureCode === 'picture_missing' ? he.testSend.failedPicture
+                : tracking.send.failureCode === 'draft_unfinished' ? hw.testSend.unfinished : he.testSend.failed}</p>
               <div><Button variant="secondary" onClick={again}>{he.testSend.retry}</Button></div>
             </>
           ) : null}
@@ -205,7 +209,7 @@ export function TestSendDialog({
               ) : tracking.notArrived ? (
                 <>
                   <p>{he.testSend.didNotArrive}</p>
-                  <p>{he.testSend.didNotArriveMore} <Link to="/settings">{he.testSend.myAddresses}</Link></p>
+                  <p>{he.testSend.didNotArriveMore} <Link to="/settings/sending">{he.testSend.myAddresses}</Link></p>
                   <div><Button variant="secondary" onClick={again}>{he.testSend.sendAgain}</Button></div>
                 </>
               ) : (
@@ -232,6 +236,7 @@ export function TestSendButton({
   disabledReason?: string | undefined;
 }) {
   const [open, setOpen] = useState(false);
+  if (!useIsOwner()) return null;
   return (
     <>
       {disabledReason

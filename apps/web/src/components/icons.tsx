@@ -140,6 +140,9 @@ export const IconQuestion = (p: IconProps) => (
     <path d="M9.6 9.4a2.4 2.4 0 0 1 4.7.6c0 1.6-2.3 1.9-2.3 3.4" />
     <circle cx="12" cy="16.6" r=".9" fill="currentColor" stroke="none" /></Svg>
 );
+export const IconBell = (p: IconProps) => (
+  <Svg {...p}><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15l1.5-2Z" /><path d="M10 21h4" /></Svg>
+);
 export const IconLock = (p: IconProps) => (
   <Svg {...p}>
     <rect x="5" y="11" width="14" height="9" rx="2" />

@@ -42,7 +42,7 @@
 import { writeFile } from 'node:fs/promises';
 import type { Logger } from '../lib/logger.ts';
 import type { Clock } from '../lib/clock.ts';
-import { isProviderError, PermanentError, ProviderSuspendedError, RateLimitedError } from '../lib/errors.ts';
+import { isProviderError, PermanentError, ProviderSuspendedError, RateLimitedError, TransientError } from '../lib/errors.ts';
 import { PacedShare } from '../domain/delivery/lanes.ts';
 import type { FairClaim, JobKind, JobRecord, Queue } from './queue.ts';
 import { raiseOperatorAlertStandalone } from '../domain/alerts/alerts.ts';
@@ -221,7 +221,7 @@ export function createWorker(options: {
       const retryAfterMs = isProviderError(err) && err.retryable ? err.retryAfterMs : null;
       // A rate limit on mail is not a failure of the job: it waits, and spends no attempt.
       const paced = err instanceof PacedShare;
-      if (paced || (MAIL_KINDS.has(job.kind) && (err instanceof RateLimitedError || err instanceof ProviderSuspendedError))) {
+      if (paced || (MAIL_KINDS.has(job.kind) && (err instanceof RateLimitedError || err instanceof ProviderSuspendedError || err instanceof TransientError))) {
         const outcome = await queue.defer(job, err, paced ? err.retryAfterMs : retryAfterMs);
         log.warn({ outcome }, 'job.deferred');
         if (outcome === 'dead') await alertDead(job);

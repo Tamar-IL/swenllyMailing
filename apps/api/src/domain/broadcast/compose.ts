@@ -35,12 +35,14 @@ import { renderFooter, renderBroadcastBody } from './footer.ts';
 import { broadcastSendDigest, canonicalJson, digestMatches } from '../../lib/reviewDigest.ts';
 import { countSendable } from './materialize.ts';
 import { readConfig } from '../preferences/config.ts';
+import { LIVE_IDENTITY_SQL, type ApprovedIdentity } from '../tenant/approvedIdentity.ts';
 import { countHandedOver } from './received.ts';
 import type { EmailDesign } from '../design/model.ts';
 import { conditionalFacts, designLintHtml } from '../design/content.ts';
 import { knownGroups, prepareDesign, surroundingsOf } from '../design/service.ts';
 import { knownFieldKeys } from '../people/fields.ts';
-import { checkTogether, parseUnfinished, type Unfinished } from '../design/unfinished.ts';
+import { approveFiles, filesInMessage } from '../files/approve.ts';
+import { checkTogether, parseUnfinished, settleUnfinished, type Unfinished } from '../design/unfinished.ts';
 import { AudienceError, hasChoosableGroups, isAudiencePause, isResumablePause, resolveAudience, RESUMABLE_PAUSE_REASONS, sqlReasonList, type AudienceInput } from './audience.ts';
 
 export { applyAdvertisingLabel };
@@ -91,12 +93,17 @@ export type BroadcastRow = {
   design: EmailDesign | null;
   /** Blocks of a draft that are not finished: kept, never rendered, and the send waits for them. */
   unfinished: Unfinished | null;
+  /** How many of them. `null` = none; 0 = a designed message with nothing in it yet. */
+  unfinishedCount: number | null;
   /** The second subject of an A/B send, or `null`. */
   subjectB: string | null;
   /** Set on a step of an automation: such a row is edited here but turned on and off by its automation only. */
   automationId: string | null;
   /** The send job is waiting out Shabbat or a festival until this instant. */
   heldUntil: Date | null;
+  /** The sender details as they are now (what a review shows), and the copy taken when the message was approved. */
+  liveIdentity: ApprovedIdentity;
+  approvedIdentity: ApprovedIdentity | null;
   /** The owner's private name for this mailing. NOT content: not in the digest, never rendered. */
   internalName: string | null;
   folderId: string | null;
@@ -114,7 +121,7 @@ const COLUMNS = `id, tenant_id, subject, body_text, body_html, status::text AS s
   is_self_test, materialized_at, scheduled_at, started_at, completed_at, recipient_count,
   daily_cap, next_window_at, estimated_completion_at, cancelled_at, failure_reason,
   audience_kind::text AS audience_kind, audience_group_id, content_version, send_locked_at, from_template_id, ai_assisted, paused_reason, audience_group_gone,
-  design, unfinished, subject_b, automation_id, held_until, internal_name, folder_id,
+  design, unfinished, unfinished_count, subject_b, automation_id, held_until, internal_name, folder_id, approved_identity, ${LIVE_IDENTITY_SQL} AS live_identity,
   (SELECT g.membership_version::text FROM groups g
     WHERE g.tenant_id = broadcasts.tenant_id AND g.id = broadcasts.audience_group_id) AS audience_membership_version`;
 
@@ -129,8 +136,9 @@ type RawBroadcast = {
   audience_kind: string | null; audience_group_id: string | null; content_version: number;
   send_locked_at: Date | null; from_template_id: string | null; ai_assisted: boolean;
   audience_membership_version: string | null; paused_reason: string | null; audience_group_gone: boolean;
-  design: EmailDesign | null; unfinished: Unfinished | null; subject_b: string | null; automation_id: string | null;
+  design: EmailDesign | null; unfinished: Unfinished | null; unfinished_count: number | null; subject_b: string | null; automation_id: string | null;
   held_until: Date | null;
+  approved_identity: ApprovedIdentity | null; live_identity: ApprovedIdentity;
   internal_name: string | null; folder_id: string | null;
 };
 
@@ -153,13 +161,14 @@ const toBroadcast = (r: RawBroadcast): BroadcastRow => ({
   contentVersion: r.content_version, sendLockedAt: r.send_locked_at, fromTemplateId: r.from_template_id, aiAssisted: r.ai_assisted,
   pausedReason: r.paused_reason, audienceGroupGone: r.audience_group_gone,
   audienceMembershipVersion: r.audience_membership_version === null ? null : Number(r.audience_membership_version),
-  design: r.design, unfinished: r.unfinished, subjectB: r.subject_b, automationId: r.automation_id,
-  heldUntil: r.held_until, internalName: r.internal_name, folderId: r.folder_id,
+  design: r.design, unfinished: r.unfinished, unfinishedCount: r.unfinished_count, subjectB: r.subject_b, automationId: r.automation_id,
+  heldUntil: r.held_until, internalName: r.internal_name, folderId: r.folder_id, approvedIdentity: r.approved_identity, liveIdentity: r.live_identity,
   contentDigest: broadcastSendDigest({
     id: r.id, contentVersion: r.content_version, subject: r.subject, bodyText: r.body_text,
     bodyHtml: r.body_html, audienceKind: r.audience_kind as BroadcastRow['audienceKind'],
     audienceGroupId: r.audience_group_id,
     audienceMembershipVersion: r.audience_membership_version === null ? null : Number(r.audience_membership_version),
+    identity: r.live_identity,
     ...(r.design === null ? {} : { design: r.design }), ...(r.subject_b === null ? {} : { subjectB: r.subject_b }),
   }),
 });
@@ -222,12 +231,15 @@ export type CreateDraftInput = {
   unfinished?: unknown;
   platformMailDomain?: string;
   subjectB?: string | null;
+  /** The page's own name for this message. A second create with the same one returns the draft the first one made. */
+  clientKey?: string | null;
 };
 
 const labelledSubjectB = (raw: string | null | undefined, required: boolean): string | null =>
   (raw === null || raw === undefined || raw.trim() === '' ? null : applyAdvertisingLabel(raw, required).slice(0, 200));
 
-export async function createDraft(tx: Tx, input: CreateDraftInput): Promise<BroadcastRow> {
+/** `repeated`: the draft was there already and NOTHING of this request was written. */
+export async function createDraft(tx: Tx, input: CreateDraftInput): Promise<BroadcastRow & { repeated?: true }> {
   const settings = broadcastSettings(input.tenant);
   const subject = applyAdvertisingLabel(input.subject, settings.advertisingLabel);
   const audience = input.audience
@@ -235,17 +247,21 @@ export async function createDraft(tx: Tx, input: CreateDraftInput): Promise<Broa
     : { kind: null, groupId: null };
   const designed = input.design === undefined || input.design === null ? null
     : await prepareDesign(tx, input.tenant, input.platformMailDomain ?? '', input.design, 'broadcast');
-  const unfinished = parseUnfinished(input.unfinished, designed !== null);
+  const bodyText = designed?.bodyText ?? input.bodyText;
+  const unfinished = settleUnfinished(parseUnfinished(input.unfinished, designed !== null), designed?.design ?? null, bodyText);
   checkTogether(designed?.design ?? null, unfinished);
   const r = await tx.query<RawBroadcast>(
     `INSERT INTO broadcasts (tenant_id, subject, body_text, body_html, is_self_test, created_by,
-                             audience_kind, audience_group_id, from_template_id, design, subject_b, unfinished)
-     VALUES ($1,$2,$3,$4,$5,$6,$7::broadcast_audience_kind,$8,$9,$10::jsonb,$11,$12::jsonb) RETURNING ${COLUMNS}`,
-    [input.tenant.id, subject, designed?.bodyText ?? input.bodyText, designed ? null : input.bodyHtml ?? null,
+                             audience_kind, audience_group_id, from_template_id, design, subject_b, unfinished, client_key)
+     VALUES ($1,$2,$3,$4,$5,$6,$7::broadcast_audience_kind,$8,$9,$10::jsonb,$11,$12::jsonb,$13)
+     ON CONFLICT (tenant_id, client_key) DO NOTHING RETURNING ${COLUMNS}`,
+    [input.tenant.id, subject, bodyText, designed ? null : input.bodyHtml ?? null,
      input.isSelfTest ?? false, input.createdBy ?? null, audience.kind, audience.groupId,
      input.fromTemplateId ?? null, designed ? JSON.stringify(designed.design) : null, labelledSubjectB(input.subjectB, settings.advertisingLabel),
-     unfinished === null ? null : JSON.stringify(unfinished)]);
-  return toBroadcast(r.rows[0]!);
+     unfinished === null ? null : JSON.stringify(unfinished), input.clientKey ?? null]);
+  if (r.rows[0]) return toBroadcast(r.rows[0]);
+  const first = await tx.query<RawBroadcast>(`SELECT ${COLUMNS} FROM broadcasts WHERE tenant_id = $1 AND client_key = $2`, [input.tenant.id, input.clientKey]);
+  return { ...toBroadcast(first.rows[0]!), repeated: true };
 }
 
 export type UpdateDraftInput = {
@@ -264,6 +280,8 @@ export type UpdateDraftInput = {
   baseVersion?: number;
   platformMailDomain?: string;
   subjectB?: string | null;
+  /** An editor prepares drafts. Pointing a message the owner approved at other people is the owner's decision. */
+  draftOnly?: boolean;
 };
 
 /**
@@ -274,6 +292,7 @@ export type UpdateDraftInput = {
 export async function updateDraft(tx: Tx, input: UpdateDraftInput): Promise<BroadcastRow> {
   const current = await findBroadcast(tx, input.tenant.id, input.broadcastId, { forUpdate: true });
   if (!current) throw new BroadcastGateError('broadcast not found', { broadcastId: input.broadcastId });
+  if (input.draftOnly && current.status !== 'draft') throw new BroadcastGateError('only the owner can change this', { reason: 'owner_only' });
   const audienceOnly = input.subject === undefined && input.bodyText === undefined && input.bodyHtml === undefined
     && input.design === undefined && input.subjectB === undefined && input.unfinished === undefined;
   if (current.status !== 'draft' && !(current.status === 'paused' && isAudiencePause(current.pausedReason) && audienceOnly)) {
@@ -303,9 +322,10 @@ export async function updateDraft(tx: Tx, input: UpdateDraftInput): Promise<Broa
   const designed = input.design === undefined || input.design === null ? null
     : await prepareDesign(tx, input.tenant, input.platformMailDomain ?? '', input.design, 'broadcast');
   const design = input.design === undefined ? current.design : designed?.design ?? null;
-  const unfinished = input.unfinished !== undefined ? parseUnfinished(input.unfinished, design !== null) : input.design === null ? null : current.unfinished;
-  checkTogether(design, unfinished);
   const bodyText = designed?.bodyText ?? input.bodyText ?? current.bodyText;
+  const unfinished = settleUnfinished(
+    input.unfinished !== undefined ? parseUnfinished(input.unfinished, design !== null) : input.design === null ? null : current.unfinished, design, bodyText);
+  checkTogether(design, unfinished);
   const bodyHtml = design !== null ? null : input.bodyHtml === undefined ? current.bodyHtml : input.bodyHtml;
   const subjectB = input.subjectB === undefined ? current.subjectB : labelledSubjectB(input.subjectB, settings.advertisingLabel);
   if (current.automationId !== null && (subjectB !== null || audience.kind !== null)) {
@@ -401,7 +421,7 @@ export async function runLint(
     bodyText: broadcast.bodyText,
     // The HTML that will go out, not a stored copy of it: what is linted is what is rendered.
     designed: broadcast.design !== null,
-    unfinished: broadcast.unfinished?.blocks.length ?? (broadcast.bodyText.trim() === '' && broadcast.design === null ? 0 : null),
+    unfinished: broadcast.unfinishedCount || (broadcast.bodyText.trim() === '' && broadcast.design === null ? 0 : null),
     bodyHtml: broadcast.design ? designLintHtml(broadcast.design, around) : broadcast.bodyHtml,
     replyAddress: around.replyAddress,
     ...(broadcast.design ? { conditional: conditionalFacts(broadcast.design, await knownGroups(tx, tenant.id, broadcast.design)) } : {}),
@@ -671,16 +691,20 @@ export async function scheduleSend(
 
   const updated = await tx.query<RawBroadcast>(
     `UPDATE broadcasts SET status = 'scheduled', scheduled_at = $3, send_locked_at = NULL, paused_reason = NULL,
+            -- The details the digest above was checked against, not whatever the business says a moment later.
+            approved_identity = $5::jsonb,
             -- M-1: the membership version the owner scheduled against; the send job compares it before materialising.
             -- A materialised send keeps the version it was scheduled with (its list is already fixed).
             scheduled_membership_version = CASE WHEN materialized_at IS NULL THEN $4 ELSE scheduled_membership_version END,
             -- The list the owner approved now: an answer a reader gives after this can only take them out of it (preferences/held.ts).
-            approved_at = CASE WHEN materialized_at IS NULL THEN $5 ELSE approved_at END
+            approved_at = CASE WHEN materialized_at IS NULL THEN $6 ELSE approved_at END
       WHERE tenant_id = $1 AND id = $2 AND (status = 'draft' OR (status = 'paused' AND paused_reason IN ${sqlReasonList(RESUMABLE_PAUSE_REASONS)}))
       RETURNING ${COLUMNS}`,
-    [tenant.id, broadcast.id, sendAt, broadcast.audienceMembershipVersion, tx.now?.() ?? at]);
+    [tenant.id, broadcast.id, sendAt, broadcast.audienceMembershipVersion, JSON.stringify(broadcast.liveIdentity), tx.now?.() ?? at]);
   const row = updated.rows[0];
   if (!row) throw new BroadcastGateError('broadcast changed state while being scheduled');
+  // Sending a message with an editor's file is the owner's approval of that file.
+  await approveFiles(tx, { tenantId: tenant.id, userId: input.actorUserId ?? null, ids: filesInMessage(broadcast), at: tx.now?.() ?? at, by: 'broadcast' });
 
   const jobId = await queue.enqueue(tx, {
     kind: 'send_broadcast',

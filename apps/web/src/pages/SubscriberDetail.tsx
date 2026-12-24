@@ -28,18 +28,19 @@ import { PreferenceHistory } from '../components/preferences/PreferenceHistory.t
 import * as he from '../i18n/he.ts';
 import { formatDate } from '../lib/format.ts';
 import { api, type ConsentProofPage, type SubscriberDetail } from '../lib/api.ts';
-import { useMe, useNow, useQuery, useToast } from '../lib/hooks.tsx';
+import { useIsOwner, useMe, useNow, useQuery, useToast } from '../lib/hooks.tsx';
 
 export function SubscriberDetailScreen() {
   const { id } = useParams<{ id: string }>();
   const me = useMe();
+  const owner = useIsOwner();   // the consent certificate and removing a person are the owner's
   const now = useNow();
   const toast = useToast();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const detail = useQuery<SubscriberDetail>(id ? `/api/subscribers/${id}` : null);
-  const proofPage = useQuery<ConsentProofPage>(id ? `/api/subscribers/${id}/consent-proof` : null);
+  const proofPage = useQuery<ConsentProofPage>(id && owner ? `/api/subscribers/${id}/consent-proof` : null);
 
   if (detail.loading && !detail.data) return <Loading label={he.shell.loading} />;
   if (detail.error) {
@@ -70,7 +71,7 @@ export function SubscriberDetailScreen() {
       <ScreenHeader
         title={subscriber.email}
         chip={<StatusChip status={subscriber.status} />}
-        actions={subscriber.status === 'ACTIVE' ? (
+        actions={owner && subscriber.status === 'ACTIVE' ? (
           <Button variant="destructive" onClick={() => setConfirming(true)}>
             {he.subscribers.markUnsubscribedFull}
           </Button>
@@ -95,7 +96,7 @@ export function SubscriberDetailScreen() {
       <ProfileCard key={subscriber.id} detail={detail.data} onChanged={detail.refetch} />
 
       {/* Region 2 — the evidence object. */}
-      <Section>
+      {owner ? <Section>
         {proof && proof.complete && proofPage.data ? (
           <ConsentCertificate
             proof={proof}
@@ -116,7 +117,7 @@ export function SubscriberDetailScreen() {
             ) : null}
           </div>
         )}
-      </Section>
+      </Section> : null}
 
       {/* Region 3 — the timeline, in the SAME sentence forms as the Home feed. */}
       <PreferenceHistory subscriberId={id!} />

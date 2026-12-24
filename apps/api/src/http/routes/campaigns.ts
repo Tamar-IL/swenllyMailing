@@ -41,7 +41,6 @@ export const CAMPAIGN_ROUTES: readonly DashboardRoute[] = [
     method: 'PATCH', url: '/api/campaigns/:id', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'broadcast',
     review: { none: 'the private name and the folder; neither is content, and nothing the readers get changes' },
     handler: async (ctx) => {
-      requireOwner(ctx);
       const id = idParam(ctx, 'broadcast');
       const out = await withRefusals(ctx, (tx) => updateCampaign(tx, { ...actor(ctx), id,
         ...('name' in ctx.body ? { name: ctx.body['name'] } : {}), ...('folderId' in ctx.body ? { folderId: ctx.body['folderId'] } : {}) }));

@@ -39,10 +39,11 @@ describe('F6: a broadcast paced across daily send windows', () => {
     // Their confirmations and welcomes count against the limit too (`send-limits.test.ts`). This file is about the
     // mailing's own walk across windows, so the meter starts from zero.
     await t.db.withSystem((tx) => tx.query(`DELETE FROM outbound_handoffs`));
+    // The owner's "your mailing went out" counts too, so it is off here.
     // Two a day, so five recipients is a three-day operation. Set on the tenant, which is where
     // support sets a real one.
     await t.db.withSystem((tx) => tx.query(
-      `UPDATE tenants SET daily_send_budget = 2 WHERE id = $1`, [shop.id]));
+      `UPDATE tenants SET daily_send_budget = 2, settings = settings || '{"notify_done": false}'::jsonb WHERE id = $1`, [shop.id]));
   });
   after(async () => { await t?.drop(); });
 
@@ -243,7 +244,7 @@ describe('UX §2.4: the 60-second cancel window is a hard stop before the first 
 
     await clock.advance(61_000);
     await t.app.worker.drain();
-    assert.equal(t.outbound.sent.filter((m) => m.subject.includes('יצא')).length, 1);
+    assert.equal(t.outbound.sent.filter((m) => m.subject.includes('יצא') && !(m.fromAddress ?? '').startsWith('no-reply@')).length, 1);
     assert.equal((await broadcastById(t.db, shop.id, broadcast.id))?.status, 'sent');
   });
 });

@@ -98,6 +98,12 @@ const OPS: Record<string, Op> = {
   apiKeys: { kind: 'grant', tables: ['api_keys', 'api_idempotency'], sql: `UPDATE api_keys SET revoked_at = now() WHERE tenant_id = $1` },
   webhooks: { kind: 'grant', tables: ['webhook_endpoints', 'webhook_deliveries'], sql: `UPDATE webhook_endpoints SET status = 'paused' WHERE tenant_id = $1` },
   setupSkips: { kind: 'grant', tables: ['setup_step_skips'], sql: `INSERT INTO setup_step_skips (tenant_id, step) VALUES ($1, 'groups')` },
+  // ---- the team, and which business a session works in: written by the system role only ----
+  teamInvites: { kind: 'grant', tables: ['team_invites'], sql: `UPDATE team_invites SET role = 'owner' WHERE tenant_id = $1` },
+  teamMembers: { kind: 'grant', tables: ['tenant_members'], sql: `DELETE FROM tenant_members WHERE tenant_id = $1` },
+  memberRole: { kind: 'grant', tables: ['tenant_members'], sql: `UPDATE tenant_members SET role = 'owner' WHERE tenant_id = $1` },
+  sessionBusiness: { kind: 'grant', tables: ['sessions'], sql: `UPDATE sessions SET active_tenant_id = $1` },
+  noticeSeen: { kind: 'grant', tables: ['notice_seen'], sql: `UPDATE notice_seen SET seen = '{}'::jsonb WHERE tenant_id = $1` },
   setupMode: { kind: 'grant', tables: ['setup_preferences', 'setup_milestones'], sql: `INSERT INTO setup_preferences (tenant_id, mode) VALUES ($1, 'manual')` },
 };
 
@@ -135,6 +141,7 @@ const ROUTES: Record<string, (keyof typeof OPS)[]> = {
   // Writes nothing itself (it answers with blocks); the row its answer is saved to is the owner's draft.
   'POST /api/design/from-text': ['insertScheduled'],
   'POST /api/files': ['files'],
+  'POST /api/files/:id/approve': ['files'],
   'POST /api/group-rules/preview': ['groupRule'],
   'POST /api/groups': ['groupOwnerCreate'],
   'POST /api/groups/:id/archive': ['groupArchive'],
@@ -150,6 +157,7 @@ const ROUTES: Record<string, (keyof typeof OPS)[]> = {
   'POST /api/imports/:id/groups': ['importBatch'],
   'POST /api/imports/:id/mapping': ['importBatch'],
   'POST /api/imports/:id/ready': ['importBatch'],
+  'POST /api/imports/:id/retry': ['importBatch'],
   'POST /api/imports/paste': ['importBatch', 'importRows'],
   'POST /api/inbound/approvals/:id/approve': ['quarantine'],
   'POST /api/inbound/approvals/:id/reject': ['quarantine'],
@@ -185,6 +193,15 @@ const ROUTES: Record<string, (keyof typeof OPS)[]> = {
   'POST /api/forms/:id/publish': ['signupForms', 'signupFormPublish'],
   'POST /api/forms/:id/status': ['signupForms'],
   // Campaigns, pictures, brand and the owner's own fields.
+  // The team, the open business and the bell.
+  'DELETE /api/team/invites/:id': ['teamInvites'],
+  'DELETE /api/team/members/:id': ['teamMembers', 'teamInvites', 'sessionBusiness'],
+  'PATCH /api/team/members/:id': ['memberRole', 'teamInvites'],
+  'POST /api/businesses/join': ['memberRole', 'teamInvites', 'sessionBusiness'],
+  'POST /api/businesses/switch': ['sessionBusiness'],
+  'POST /api/notices/seen': ['noticeSeen'],
+  'POST /api/team/invites': ['teamInvites'],
+  'POST /api/team/invites/:id/resend': ['teamInvites'],
   'DELETE /api/campaign-folders/:id': ['campaignFolders'],
   'DELETE /api/pictures/:id': ['pictureChange'],
   'DELETE /api/subscriber-fields/:id': ['subscriberFields', 'subscriberValues'],

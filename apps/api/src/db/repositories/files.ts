@@ -14,11 +14,11 @@
 import type { Tx } from '../pool.ts';
 import type { FileRecord } from '../../domain/delivery/lane.ts';
 
-const FILE_COLUMNS = `id, tenant_id, name, size_bytes, content_type, sha256, blob_key, status::text AS status`;
+const FILE_COLUMNS = `id, tenant_id, name, size_bytes, content_type, sha256, blob_key, status::text AS status, (waiting_since IS NOT NULL) AS waiting`;
 
 type RawFile = {
   id: string; tenant_id: string; name: string; size_bytes: string; content_type: string | null;
-  sha256: string; blob_key: string; status: string;
+  sha256: string; blob_key: string; status: string; waiting: boolean;
 };
 
 export type FileRow = FileRecord & { status: 'active' | 'deleted' };
@@ -28,19 +28,19 @@ export type FileRow = FileRecord & { status: 'active' | 'deleted' };
 const toFile = (r: RawFile): FileRow => ({
   id: r.id, tenantId: r.tenant_id, name: r.name, sizeBytes: Number(r.size_bytes),
   contentType: r.content_type, sha256: r.sha256, blobKey: r.blob_key,
-  status: r.status as FileRow['status'],
+  status: r.status as FileRow['status'], waiting: r.waiting,
 });
 
 export async function insertFile(tx: Tx, input: {
   tenantId: string; name: string; sizeBytes: number; contentType: string | null;
-  sha256: string; blobKey: string; createdBy?: string | null;
+  sha256: string; blobKey: string; createdBy?: string | null; waitingSince?: Date | null;
 }): Promise<FileRow> {
   const r = await tx.query<RawFile>(
-    `INSERT INTO files (tenant_id, name, size_bytes, content_type, sha256, blob_key, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7)
+    `INSERT INTO files (tenant_id, name, size_bytes, content_type, sha256, blob_key, created_by, waiting_since)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
      RETURNING ${FILE_COLUMNS}`,
     [input.tenantId, input.name, input.sizeBytes, input.contentType, input.sha256, input.blobKey,
-     input.createdBy ?? null]);
+     input.createdBy ?? null, input.waitingSince ?? null]);
   return toFile(r.rows[0]!);
 }
 
@@ -108,7 +108,7 @@ export async function findFileByRequestToken(tx: Tx, tenantId: string, token: st
     `SELECT t.id AS token_id, t.tenant_id, t.file_id, t.token, t.purpose::text AS purpose,
             t.state::text AS state, t.expires_at,
             f.id AS file_row_id, f.name, f.size_bytes, f.content_type, f.sha256, f.blob_key,
-            f.status::text AS status
+            f.status::text AS status, (f.waiting_since IS NOT NULL) AS waiting
        FROM file_request_tokens t
        JOIN files f ON f.tenant_id = t.tenant_id AND f.id = t.file_id
       WHERE t.tenant_id = $1 AND t.token = $2`,

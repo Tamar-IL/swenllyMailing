@@ -84,7 +84,8 @@ GRANT EXECUTE ON FUNCTION purge_old_rate_counters(interval, timestamptz) TO swen
 -- which is exactly what a cross-tenant sweep of the queue table needs. `p_now` (0140): see above.
 GRANT EXECUTE ON FUNCTION purge_expired_jobs(interval, bigint, timestamptz)  TO swenlly_system;
 -- 0403: the generated `address_key` columns call it as whoever writes the row. Pure text in, text out.
-GRANT EXECUTE ON FUNCTION address_key(text) TO swenlly_app;
+-- swenlly_system counts the invitations sent to one mailbox with it (domain/team/service.ts).
+GRANT EXECUTE ON FUNCTION address_key(text) TO swenlly_app, swenlly_system;
 
 DO $rls$
 DECLARE
@@ -118,6 +119,8 @@ DECLARE
     'templates', 'test_sends',
     -- 0353: automatic sequences. Written from the owner's session and the tenant-scoped sweep; swenlly_system gets nothing.
     'automations',
+    -- 0382: why somebody left (a code, no text) and when each person last opened the bell. Tenant-scoped writes only.
+    'unsubscribe_reasons', 'notice_seen',
     -- 0386: the steps, exits and per-person runs of a flow. Same writers as `automations`; swenlly_system gets nothing.
     'automation_steps', 'automation_exits', 'automation_runs', 'automation_run_steps',
     -- 0365: the picture library and the brand styles. Owner-session writes only; swenlly_system gets nothing.
@@ -159,12 +162,15 @@ DECLARE
     -- tick with no tenant context (the `jobs` reasoning), and because the tenants AFTER INSERT
     -- trigger opens the trial account as the PROVISIONING role, which is swenlly_system.
     'billing_accounts', 'billing_charges',
+    -- 0380: invitations. DUAL because the person who accepts one has no business yet: the code is looked up before any
+    -- tenant is known, like a session cookie.
+    'team_invites',
     -- 0405: API keys. DUAL because a request arrives with a key and no tenant: the key is what names the tenant.
     'api_keys',
     -- 0401: `/f/<token>` arrives with no tenant. The grant below lets swenlly_system read three columns of this table, no more.
     'signup_forms',
     -- 0410: the handoff meter. DUAL because the provider's daily limit is shared by every tenant and the platform's own mail.
-    'outbound_handoffs'
+    'outbound_handoffs', 'capacity_holds'
   ];
   t text;
 BEGIN
@@ -381,8 +387,17 @@ GRANT SELECT, INSERT, UPDATE, DELETE         ON oauth_authorizations TO swenlly_
 -- REVOKE (not just a narrower GRANT line below) matters because this file is applied idempotently
 -- on EVERY run (this file's own header) — a GRANT never un-grants a PRIOR run's wider privilege,
 -- so a database migrated forward from before this fix would otherwise keep INSERT forever.
-REVOKE INSERT                                ON tenant_members  FROM swenlly_app;
-GRANT SELECT, DELETE                         ON tenant_members       TO swenlly_app;
+-- 0380: DELETE revoked too. Members are added, changed and removed by `domain/team/service.ts` on the system pool, keyed by the
+-- session's tenant and under a lock on the business row (last-owner protection), like billing. No tenant-bound query bug can
+-- remove an owner.
+REVOKE INSERT, UPDATE, DELETE                ON tenant_members  FROM swenlly_app;
+GRANT SELECT                                 ON tenant_members       TO swenlly_app;
+-- Everything an owner may see about an invitation. Never `code_hash`.
+REVOKE ALL                                   ON team_invites    FROM swenlly_app;
+GRANT SELECT (id, tenant_id, email, role, invited_by, created_at, last_sent_at, send_count, expires_at, accepted_at, cancelled_at)
+                                             ON team_invites         TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE                 ON unsubscribe_reasons  TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE                 ON notice_seen          TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON subscribers          TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON consent_records      TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON suppressions         TO swenlly_app;
@@ -522,7 +537,9 @@ GRANT SELECT, INSERT, UPDATE                 ON storage_accounts     TO swenlly_
 -- `tenant_isolation`'s owner-only WITH CHECK against, and swenlly_system's own `system_access`
 -- policy (USING/WITH CHECK true, DUAL-class) has no such requirement — it is the platform role,
 -- exactly like tenant creation itself two lines above.
-GRANT SELECT, INSERT                         ON tenant_members       TO swenlly_system;
+GRANT SELECT, INSERT, DELETE                 ON tenant_members       TO swenlly_system;
+GRANT UPDATE (role)                          ON tenant_members       TO swenlly_system;   -- 0380, domain/team/service.ts
+GRANT SELECT, INSERT, UPDATE                 ON team_invites         TO swenlly_system;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON inbound_messages     TO swenlly_system;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON inbound_quarantine   TO swenlly_system;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON webhook_nonces       TO swenlly_system;
@@ -535,6 +552,8 @@ GRANT SELECT, INSERT                         ON audit_log            TO swenlly_
 GRANT SELECT, INSERT                         ON outbound_sends       TO swenlly_system;
 GRANT SELECT                                 ON outbound_handoffs    TO swenlly_app;
 GRANT SELECT, INSERT, DELETE                 ON outbound_handoffs    TO swenlly_system;
+GRANT SELECT                                 ON capacity_holds       TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON capacity_holds       TO swenlly_system;
 -- Auth is pre-tenant by construction: a session cookie is resolved to a user before any tenant
 -- is known. These tables carry no tenant data (§7.1) — the tenant link is tenant_members.
 GRANT SELECT, INSERT, UPDATE, DELETE         ON users                TO swenlly_system;
@@ -610,7 +629,7 @@ CREATE POLICY assistant_select ON import_batches AS PERMISSIVE FOR SELECT TO swe
 -- broadcasts: read the draft text and its lint; INSERT a draft; UPDATE subject and body_text of an unlocked, plain-text draft.
 -- No body_html (only the generated has_body_html), no status, scheduled_at, audience_*, lint_warnings_acknowledged, failure_reason.
 GRANT SELECT (id, tenant_id, status, is_self_test, subject, body_text, has_body_html, content_version, send_locked_at,
-              lint_status, lint_findings, started_at, completed_at, recipient_count, created_at, design, automation_id)
+              lint_status, lint_findings, started_at, completed_at, recipient_count, created_at, design, automation_id, unfinished_count)
   ON broadcasts TO swenlly_assistant;
 -- 0351: `design` is block DATA the assistant may propose, like the text it already writes. It is parsed and rendered by
 -- the same code as an owner's, and the owner still reviews and sends it. No subject_b and no automation column.

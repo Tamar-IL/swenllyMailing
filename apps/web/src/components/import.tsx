@@ -13,6 +13,7 @@
  *  - **Nothing names a person who objected or a reason an address is blocked.** The merged R1
  *    class renders one neutral sentence (`reasonText`), and the halted strip carries no names.
  */
+import * as hr from '../i18n/heImportRetry.ts';
 import { useEffect, useRef, useState, type ChangeEvent, type RefObject } from 'react';
 import { Link, Outlet } from 'react-router-dom';
 import { Machine, UserText } from '../lib/bidi.tsx';
@@ -494,7 +495,8 @@ export function ImportBanners({
     <div className="import-banners">
       {imports.map((b) => {
         const n = formatNumber(b.counts['new'] ?? b.rowCount);
-        const text = b.status === 'committing' ? fill(he.imports.bannerSending, { n })
+        const text = b.stalled ? hr.title
+          : b.status === 'committing' ? fill(he.imports.bannerSending, { n })
           : b.status === 'ready'
             ? fill(liveCommit ? he.imports.bannerSavedLive : he.imports.bannerSaved, { n, when: b.readyExpiresAt ? formatDateTime(b.readyExpiresAt) : '' })
             : fill(he.imports.bannerWaiting, { n });

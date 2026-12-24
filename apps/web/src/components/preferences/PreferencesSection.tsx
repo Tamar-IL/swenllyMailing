@@ -33,7 +33,6 @@ export function PreferencesSection() {
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   useEffect(() => { if (stored.data) { setScreen(stored.data); setConfig(stored.data.config); } }, [stored.data]);
-  useEffect(() => { if (config && window.location.hash === '#preferences') document.getElementById('preferences')?.scrollIntoView(); }, [config !== null]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const change = (patch: Partial<Config>) => { setError(null); setConfig((c) => (c ? { ...c, ...patch } : c)); };
   const topic = (i: number, patch: Partial<Topic>) => change({ topics: config!.topics.map((t, j) => (j === i ? { ...t, ...patch } : t)) });
@@ -62,7 +61,7 @@ export function PreferencesSection() {
   const dirty = screen !== null && config !== null && JSON.stringify(config) !== JSON.stringify(screen.config);
 
   return (
-    <Section id="preferences" title={hp.section.title} description={hp.section.intro}>
+    <Section title={hp.section.title} description={hp.section.intro}>
       {stored.loading && !screen ? <Loading label={he.shell.loading} /> : null}
       {stored.error ? <ErrorState title={he.errors.loadFailed} onRetry={stored.refetch} retryLabel={he.errors.retry} /> : null}
       {screen && config ? (

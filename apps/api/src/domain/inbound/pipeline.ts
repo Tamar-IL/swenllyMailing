@@ -111,6 +111,7 @@ import { handlePreferences, type PreferenceOutcome } from '../preferences/servic
 import { handleImportReply } from '../subscribe/importReply.ts';
 import type { BreakerThresholds } from '../import/breaker.ts';
 import type { ContactHmacRing } from '../../lib/contactHmac.ts';
+import { recordReason } from '../subscribe/reason.ts';
 import { handleUnsubscribe, type UnsubscribeOutcome } from '../subscribe/unsubscribe.ts';
 import { handleFileRequest, type FileRequestOutcome } from '../files/request.ts';
 import { handleFileRequestConfirm, type FileConfirmOutcome } from '../files/confirmRequest.ts';
@@ -143,6 +144,8 @@ export type DispatchDetail =
   | `form_${Exclude<FormConfirmOutcome['kind'], 'not_a_form'>}`
   | PreferenceOutcome
   | 'unknown_intent'
+  /** One word on why they left, from somebody already removed (`domain/subscribe/reason.ts`). */
+  | 'unsubscribe_reason'
   // FT-2: an imported, unconfirmed person's reply (`domain/subscribe/importReply.ts`).
   | 'import_not_requested' | 'import_declined' | 'import_reply_ignored' | 'import_attestation_not_releasable';
 
@@ -470,6 +473,8 @@ export async function dispatch(deps: PipelineDeps, input: DispatchInput): Promis
       // Unreachable: replaced by `otherwise` above, which is never itself this.
       case 'preferences':
       case 'unknown': {
+        // Only a genuine, verified reply is an answer: an operator's release unblocks a message, it does not vouch for its sender.
+        if (!operatorRelease && await recordReason(tx, { tenant, verifiedFrom: from, body, inboundMessageId: message.id, at })) return 'unsubscribe_reason';
         await audit(tx, {
           tenantId: tenant.id, action: 'inbound.unhandled', decision: 'noop', actorType: 'inbound',
           actorEmail: from, dmarcResult: message.auth.dmarc, inboundMessageId: message.id,

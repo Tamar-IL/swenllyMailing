@@ -12,7 +12,7 @@
 import type { JobHandler } from '../worker.ts';
 import type { JobRecord } from '../queue.ts';
 import type { Db, Tx } from '../../db/pool.ts';
-import { ProviderSuspendedError, RateLimitedError } from '../../lib/errors.ts';
+import { ProviderSuspendedError, RateLimitedError, TransientError } from '../../lib/errors.ts';
 import type { Clock } from '../../lib/clock.ts';
 import type { BlobStorePort, OutboundMailPort } from '../../ports/types.ts';
 import { audit } from '../../domain/audit/log.ts';
@@ -195,7 +195,7 @@ export function sendMailHandler(deps: {
       });
     } catch (err) {
       // We are the ones who are late: the person must not be purged while their confirmation waits.
-      if (err instanceof RateLimitedError || err instanceof ProviderSuspendedError) await keepPending(deps, tenant.id, payload);
+      if (err instanceof RateLimitedError || err instanceof ProviderSuspendedError || err instanceof TransientError) await keepPending(deps, tenant.id, payload);
       await deps.db.withSystem((tx) => audit(tx, {
         tenantId: tenant.id, action: 'mail.failed', decision: 'denied', actorType: 'system',
         actorEmail: payload.to, subscriberId: payload.auditSubscriberId ?? null,

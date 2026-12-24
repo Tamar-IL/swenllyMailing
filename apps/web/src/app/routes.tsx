@@ -12,6 +12,9 @@ import { AppProviders } from './providers.tsx';
 import { StartScreen } from '../pages/Start.tsx';
 import { Loading } from '../components/primitives.tsx';
 import { useAssistantOptional } from '../lib/assistant.tsx';
+import { ScreenHeader } from '../components/status.tsx';
+import { OwnerOnly } from '../lib/hooks.tsx';
+import * as ac from '../i18n/heAccount.ts';
 import * as he from '../i18n/he.ts';
 import { Shell } from './Shell.tsx';
 import { HomeScreen } from '../pages/Home.tsx';
@@ -35,7 +38,8 @@ import { PicturesScreen } from '../pages/Pictures.tsx';
 import { FileDetailScreen } from '../pages/FileDetail.tsx';
 import { FileLogScreen } from '../pages/FileLog.tsx';
 import { InboundScreen } from '../pages/Inbound.tsx';
-import { SettingsScreen } from '../pages/Settings.tsx';
+import { SETTINGS_SECTIONS, SettingsScreen } from '../pages/Settings.tsx';
+import { HelpScreen } from '../pages/Help.tsx';
 import { ImportShell } from '../components/import.tsx';
 import { ImportUploadScreen } from '../pages/ImportUpload.tsx';
 import { ImportBatchScreen } from '../pages/ImportBatch.tsx';
@@ -48,12 +52,16 @@ import { ApiDocsScreen } from '../pages/ApiDocs.tsx';
 import { ReportsScreen } from '../pages/Reports.tsx';
 import { SignupKitScreen } from '../pages/SignupKit.tsx';
 
+/** A screen an editor has no use for: every request on it would be refused. */
+const OwnerScreen = ({ children }: { children: ReactElement }) =>
+  <OwnerOnly instead={<><ScreenHeader title={ac.ownerOnly.title} /><p>{ac.ownerOnly.body}</p></>}>{children}</OwnerOnly>;
+
 type Entry = { path: string; element: ReactElement };
 
 /** The import steps are a full-screen flow with no sidebar (visual 23 §6). */
 export const IMPORT_ROUTES: Entry[] = [
-  { path: 'subscribers/import', element: <ImportUploadScreen /> },
-  { path: 'subscribers/import/:importId', element: <ImportBatchScreen /> },
+  { path: 'subscribers/import', element: <OwnerScreen><ImportUploadScreen /></OwnerScreen> },
+  { path: 'subscribers/import/:importId', element: <OwnerScreen><ImportBatchScreen /></OwnerScreen> },
 ];
 
 export const SHELL_ROUTES: Entry[] = [
@@ -62,8 +70,8 @@ export const SHELL_ROUTES: Entry[] = [
   { path: 'subscribers/fields', element: <PeopleFieldsScreen /> },
   { path: 'subscribers/history', element: <PeopleHistoryScreen /> },
   { path: 'subscribers/cleanup', element: <PeopleCleanupScreen /> },
-  { path: 'subscribers/forms', element: <FormsScreen /> },
-  { path: 'subscribers/forms/:id', element: <FormDetailScreen /> },
+  { path: 'subscribers/forms', element: <OwnerScreen><FormsScreen /></OwnerScreen> },
+  { path: 'subscribers/forms/:id', element: <OwnerScreen><FormDetailScreen /></OwnerScreen> },
   { path: 'subscribers/groups', element: <GroupsScreen /> },
   { path: 'subscribers/groups/:id', element: <GroupDetailScreen /> },
   { path: 'subscribers/:id', element: <SubscriberDetailScreen /> },
@@ -77,16 +85,18 @@ export const SHELL_ROUTES: Entry[] = [
   { path: 'automations/:id', element: <AutomationDetailScreen /> },
   { path: 'reports', element: <ReportsScreen /> },
   { path: 'signup-kit', element: <SignupKitScreen /> },
-  { path: 'setup/test-email', element: <TestEmailScreen /> },
+  { path: 'setup/test-email', element: <OwnerScreen><TestEmailScreen /></OwnerScreen> },
   { path: 'pictures', element: <PicturesScreen /> },
   { path: 'files', element: <FilesScreen /> },
   { path: 'files/:id', element: <FileDetailScreen /> },
   { path: 'file-log', element: <FileLogScreen /> },
-  { path: 'inbound', element: <InboundScreen /> },
-  { path: 'integrations', element: <IntegrationsScreen /> },
-  { path: 'integrations/webhooks', element: <WebhooksScreen /> },
-  { path: 'integrations/api-docs', element: <ApiDocsScreen /> },
+  { path: 'inbound', element: <OwnerScreen><InboundScreen /></OwnerScreen> },
+  { path: 'integrations', element: <OwnerScreen><IntegrationsScreen /></OwnerScreen> },
+  { path: 'integrations/webhooks', element: <OwnerScreen><WebhooksScreen /></OwnerScreen> },
+  { path: 'integrations/api-docs', element: <OwnerScreen><ApiDocsScreen /></OwnerScreen> },
   { path: 'settings', element: <SettingsScreen /> },
+  ...SETTINGS_SECTIONS.map((section) => ({ path: `settings/${section}`, element: <SettingsScreen section={section} /> })),
+  { path: 'help', element: <HelpScreen /> },
 ];
 
 /** Every path the signed-in app answers, `index` as '' (the walk test fills `:param`s itself). */

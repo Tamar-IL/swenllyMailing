@@ -18,6 +18,12 @@ describe('a heading that is the name of an own field', () => {
     assert.deepEqual(at(['מס״ בית'], a, b), []);
     assert.deepEqual(at(['מס. בית', 'מס בית', 'מס בית'], b), ['b@1']);
   });
+  it('what a field is called today wins over what another was called before, even when only the earlier name is letter for letter', () => {
+    const now = f('now', 'עיר'), before = f('before', 'יישוב', 'עיר'), loose = f('loose', "מס' בית"), old = f('old', 'דירה', 'מס בית');
+    assert.deepEqual(at(['עיר'], before, now), ['now@0']);
+    assert.deepEqual(at(['מס בית'], old, loose), ['loose@0']);
+    assert.deepEqual(at(['עיר', 'יישוב', 'מס בית', 'דירה'], before, now, old, loose), ['now@0', 'before@1', 'loose@2', 'old@3']);
+  });
   it('an own field called like a built-in column is that field, and the address is looked for elsewhere', () => {
     const headers = ['כתובת', 'שם העסק', 'שם', 'אימייל'];
     const own = suggestFields(headers, [f('street', 'כתובת'), f('biz', 'שם העסק')]);

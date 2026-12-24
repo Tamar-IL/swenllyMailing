@@ -19,17 +19,27 @@
  */
 import { formatIsraeliDateTime } from '../../lib/hebrew.ts';
 
-export type DashboardTemplateId = 'password_reset_code' | 'reply_to_verification_code' | 'broadcast_paused_notice' | 'webhook_paused_notice' | 'api_invites_notice' | 'automation_notice' | 'form_paused_notice';
+export type DashboardTemplateId = 'password_reset_code' | 'reply_to_verification_code' | 'broadcast_paused_notice'
+  | 'webhook_paused_notice' | 'api_invites_notice' | 'form_paused_notice' | 'automation_notice' | 'team_invite_code' | 'team_changed_notice'
+  | 'broadcast_done_notice' | 'broadcast_failed_notice' | 'new_subscribers_notice' | 'import_done_notice' | 'trouble_notice';
 
 /** Templates whose job payload carries a live code (and so must scrub it). */
-export const CODE_TEMPLATE_IDS: readonly DashboardTemplateId[] = ['password_reset_code', 'reply_to_verification_code'];
+export const CODE_TEMPLATE_IDS: readonly DashboardTemplateId[] = ['password_reset_code', 'reply_to_verification_code', 'team_invite_code'];
 
 export type DashboardTemplateParams = {
   code: string;
   /** broadcast_paused_notice only. */
   broadcastSubject?: string | undefined;
   sentCount?: number | undefined;
+  /** How many: not reached, bounced, joined or invited, by template. */
+  count?: number | undefined;
+  /** broadcast_paused_notice: it is about an automation, and `broadcastSubject` is its name. */
+  automation?: boolean | undefined;
   reason?: string | undefined;
+  /** team_* only: the role offered, until when, and the person a change is about. */
+  role?: 'owner' | 'member' | undefined;
+  until?: Date | undefined;
+  who?: string | undefined;
   /** webhook_paused_notice only: the name of the server, never the whole address (it can hold a token). */
   webhookHost?: string | undefined;
   /** automation_notice only. */
@@ -84,8 +94,8 @@ function replyToVerificationCode(p: DashboardTemplateParams): RenderedMail {
     textBody: [
       'שלום,',
       '',
-      p.tenantName
-        ? `התבקשנו להפנות לכאן את התשובות של הנמענים של ${p.tenantName}.`
+      said(p.tenantName, 20)
+        ? `התבקשנו להפנות לכאן את התשובות של הנמענים של ${said(p.tenantName, 20)}.`
         : 'התבקשנו להפנות לכאן את התשובות של הנמענים שלכם.',
       '',
       'כדי לאשר, הזינו במסך ההגדרות את הקוד:',
@@ -98,6 +108,16 @@ function replyToVerificationCode(p: DashboardTemplateParams): RenderedMail {
     ].join('\n'),
   };
 }
+
+/**
+ * One line of a name somebody typed (a business, a person, a message) inside a mail of OURS: no links, no line breaks, short
+ * enough for a 72-character line. A mail program also turns a bare "example.com" into a link, so the dots that make a domain or
+ * an address become spaces: the name can still be recognised and there is nothing to press.
+ */
+const DOMAIN = /[\p{L}\p{N}_-]+(?:[.\u3002\uFF0E\uFF61][\p{L}\p{N}_-]+)*[.\u3002\uFF0E\uFF61]\p{L}[\p{L}\p{N}-]+(?:[/:?#]\S*)?/gu;
+const said = (v: string | null | undefined, max = 30): string =>
+  (v ?? '').normalize('NFC').replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').replace(/[a-z][a-z0-9+.-]*:\/\/\S*/gi, '')
+    .replace(DOMAIN, (d) => d.replace(/[/:?#].*$/u, '').replace(/[.\u3002\uFF0E\uFF61]/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, max);
 
 /** Why a broadcast stopped, in the owner's words (no internal codes). */
 const PAUSE_REASON_COPY: Record<string, string> = {
@@ -116,7 +136,14 @@ const PAUSE_REASON_COPY: Record<string, string> = {
 function broadcastPausedNotice(p: DashboardTemplateParams): RenderedMail {
   const sent = p.sentCount ?? 0;
   const reason = PAUSE_REASON_COPY[p.reason ?? ''] ?? 'נדרשת בדיקה שלכם';
-  const subject = (p.broadcastSubject ?? '').replace(/https?:\/\/\S*/gi, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  const subject = said(p.broadcastSubject, 40);
+  if (p.automation) {
+    return {
+      subject: 'אוטומציה הופסקה',
+      textBody: ['שלום,', '', subject ? `האוטומציה "${subject}" הופסקה.` : 'אחת האוטומציות שלכם הופסקה.', `הסיבה: ${reason}.`, '',
+        'עד שתפעילו אותה שוב, אף אחד לא יקבל ממנה הודעות.', 'כדי להמשיך, היכנסו ללוח הבקרה, למסך "אוטומציות".', ''].join('\n'),
+    };
+  }
   return {
     subject: 'השליחה שלכם הושהתה',
     textBody: [
@@ -127,6 +154,30 @@ function broadcastPausedNotice(p: DashboardTemplateParams): RenderedMail {
       sent > 0 ? `עד כה נשלחו ${sent} הודעות.` : 'עדיין לא נשלחו הודעות.',
       '',
       'כדי להמשיך, היכנסו ללוח הבקרה ובדקו את השליחה.',
+      '',
+    ].join('\n'),
+  };
+}
+
+/** To the invited address. A person who gets this by mistake must be able to see who asked, and that ignoring it is enough. */
+function teamInviteCode(p: DashboardTemplateParams): RenderedMail {
+  const until = p.until ? formatIsraeliDateTime(p.until) : null;
+  return {
+    subject: `הזמנה לצוות של ${said(p.tenantName, 40) || 'עסק'} ב-Swenlly`,
+    textBody: [
+      'שלום,',
+      '',
+      `הוזמנתם להצטרף לצוות של ${said(p.tenantName, 40) || 'עסק'} ב-Swenlly.`,
+      ROLE_COPY[p.role ?? 'member'],
+      '',
+      'הקוד שלכם:',
+      '',
+      p.code,
+      '',
+      'במסך הכניסה בחרו "קיבלתי הזמנה", והזינו את הכתובת הזו ואת הקוד.',
+      ...(until ? [`הקוד תקף עד ${until.date} בשעה ${until.time}, לשימוש אחד.`] : []),
+      '',
+      'לא מכירים את העסק? אפשר להתעלם. בלי הקוד לא קורה דבר.',
       '',
     ].join('\n'),
   };
@@ -198,13 +249,110 @@ function automationNotice(p: DashboardTemplateParams): RenderedMail {
     subject: n === 1 ? 'אדם אחד הגיע לשלב באוטומציה שלכם' : `${n} אנשים הגיעו לשלב באוטומציה שלכם`,
     textBody: [
       'שלום,', '',
-      `האוטומציה "${oneLine(p.automationName ?? '', 40)}" ביקשה לעדכן אתכם.`,
+      `האוטומציה "${said(p.automationName, 40)}" ביקשה לעדכן אתכם.`,
       ...(note === '' ? [] : ['', ...wrap(note)]),
       '', n === 1 ? 'מי הגיע:' : 'מי הגיעו:',
       ...people.map((x) => oneLine(x, 70)),
       ...(n > people.length ? [`ועוד ${n - people.length}.`] : []),
       '',
     ].join('\n'),
+  };
+}
+
+const TEAM_CHANGE_COPY: Record<string, string> = {
+  joined: 'נוסף איש צוות:', removed: 'הוסר איש צוות:', now_owner: 'איש צוות קיבל הרשאת בעלים:', now_editor: 'איש צוות הוגדר כעורך:',
+};
+const ROLE_COPY = { owner: 'התפקיד: בעלים, עם גישה מלאה.', member: 'התפקיד: עורך. הכנת דיוורים, בלי לשלוח.' } as const;
+/** To the person it happened to. */
+const YOU_COPY: Record<string, string> = {
+  you_removed: 'הוסרתם מהצוות. אין לכם יותר גישה לעסק הזה.', you_now_owner: 'קיבלתם הרשאת בעלים, עם גישה מלאה.',
+  you_now_editor: 'התפקיד שלכם שונה לעורך: הכנת דיוורים, בלי לשלוח.',
+};
+function teamChangedNotice(p: DashboardTemplateParams): RenderedMail {
+  const { date, time } = formatIsraeliDateTime(p.at);
+  const you = YOU_COPY[p.reason ?? ''];
+  if (you) {
+    return {
+      subject: `שינוי בגישה שלכם אל ${said(p.tenantName, 40) || 'עסק'}`,
+      textBody: ['שלום,', '', `זה נוגע לעסק ${said(p.tenantName, 40)} ב-Swenlly.`, you, '', `זה קרה ב-${date} בשעה ${time}.`,
+        'לא ציפיתם לזה? השיבו להודעה הזו, ונבדוק יחד.', ''].join('\n'),
+    };
+  }
+  return {
+    subject: `שינוי בצוות של ${said(p.tenantName, 40)}`,
+    textBody: ['שלום,', '', TEAM_CHANGE_COPY[p.reason ?? ''] ?? 'היה שינוי בצוות:', said(p.who, 60), ...(p.reason === 'joined' && p.role ? [ROLE_COPY[p.role]] : []), '', `זה קרה ב-${date} בשעה ${time}.`,
+      'אם לא ידעתם על כך, היכנסו למסך "צוות" ובדקו מי יכול להיכנס.', ''].join('\n'),
+  };
+}
+
+const people = (n: number, one: string, many: string): string => (n === 1 ? one : `${n.toLocaleString('en-US')} ${many}`);
+const quoted = (v: string | null | undefined): string => { const s = said(v); return s ? ` "${s}"` : ''; };
+
+function broadcastDoneNotice(p: DashboardTemplateParams): RenderedMail {
+  const missed = p.count ?? 0;
+  return {
+    subject: 'הדיוור שלכם יצא',
+    textBody: ['שלום,', '', `הדיוור${quoted(p.broadcastSubject)} נשלח.`, `נשלח אל ${people(p.sentCount ?? 0, 'נמען אחד', 'נמענים')}.`,
+      ...(missed > 0 ? [`לא נשלח אל ${people(missed, 'נמען אחד', 'נמענים')}. הפירוט מופיע בדוח.`] : []), '',
+      'הדוח המלא מחכה לכם בלוח הבקרה, במסך "דיוורים".', '', 'אפשר להפסיק את ההודעות האלה בהגדרות, תחת "התראות".', ''].join('\n'),
+  };
+}
+
+function broadcastFailedNotice(p: DashboardTemplateParams): RenderedMail {
+  const what = `הדיוור${quoted(p.broadcastSubject)}`;
+  const sent = p.sentCount ?? 0;
+  if (p.reason === 'partly') {
+    return {
+      subject: 'חלק מהדיוור שלכם לא נשלח',
+      textBody: ['שלום,', '', `${what} נשלח אל ${people(sent, 'נמען אחד', 'נמענים')}.`, `שירות הדואר דחה ${people(p.count ?? 0, 'הודעה אחת', 'הודעות')}.`, '',
+        'הסיבה לכל נמען מופיעה בדוח, במסך "דיוורים".', ''].join('\n'),
+    };
+  }
+  const lines = p.reason === 'stuck'
+    ? [`${what} נעצר לפני הסוף, בגלל תקלה בשירות הדואר.`, sent > 0 ? `עד כה נשלח אל ${people(sent, 'נמען אחד', 'נמענים')}.` : 'עדיין לא נשלחו הודעות.', '',
+      'השיבו להודעה הזו, ונעזור להשלים את השליחה.']
+    : p.reason === 'refused'
+      ? [`${what} לא הגיע לאף אחד.`, `שירות הדואר דחה ${people(p.count ?? 0, 'הודעה אחת', 'הודעות')}.`, '', 'הסיבה לכל נמען מופיעה בדוח, במסך "דיוורים".']
+      : [`${what} לא נשלח לאף אחד.`, 'כשהגיע מועד השליחה, לא היה ברשימה נמען שאפשר לשלוח אליו.', '', 'הפירוט מופיע בדוח, במסך "דיוורים".'];
+  return { subject: 'הדיוור שלכם לא הגיע ליעדו', textBody: ['שלום,', '', ...lines, ''].join('\n') };
+}
+
+function newSubscribersNotice(p: DashboardTemplateParams): RenderedMail {
+  const n = p.count ?? 0;
+  return {
+    subject: n === 1 ? 'נרשם חדש הצטרף לרשימה' : `${n.toLocaleString('en-US')} נרשמים חדשים הצטרפו לרשימה`,
+    textBody: ['שלום,', '', n === 1 ? 'בשעה האחרונה הצטרף לרשימה נרשם אחד.' : `בשעה האחרונה הצטרפו לרשימה ${n.toLocaleString('en-US')} נרשמים.`, '',
+      'השמות מופיעים בלוח הבקרה, במסך "נרשמים".', '', 'אפשר להפסיק את ההודעות האלה בהגדרות, תחת "התראות".', ''].join('\n'),
+  };
+}
+
+function importDoneNotice(p: DashboardTemplateParams): RenderedMail {
+  const n = p.count ?? 0;
+  return {
+    subject: 'ייבוא אנשי הקשר הסתיים',
+    textBody: ['שלום,', '', 'הייבוא שהתחלתם הסתיים.', n === 1 ? 'איש קשר אחד יקבל מייל עם בקשה לאשר הצטרפות.' : `${n.toLocaleString('en-US')} אנשי קשר יקבלו מייל עם בקשה לאשר הצטרפות.`,
+      'המיילים יוצאים בהדרגה. דיוורים יישלחו רק למי שאישר.', '', 'אפשר לעקוב במסך "נרשמים", תחת "ייבוא".', '', 'אפשר להפסיק את ההודעות האלה בהגדרות, תחת "התראות".', ''].join('\n'),
+  };
+}
+
+function troubleNotice(p: DashboardTemplateParams): RenderedMail {
+  const n = p.count ?? 0;
+  if (p.reason === 'stopped_bounces' || p.reason === 'stopped_complaints') {
+    return {
+      subject: 'עצרנו את השליחה שלכם',
+      textBody: ['שלום,', '', p.reason === 'stopped_complaints' ? 'יותר מדי נמענים סימנו את ההודעות שלכם כדואר זבל.' : 'יותר מדי הודעות שלכם חזרו מכתובות שלא קיימות.',
+        'כדי לשמור שההודעות שלכם ימשיכו להגיע, עצרנו את כל השליחות.', 'מה שכבר נשלח לא נפגע, ומה שממתין לא יאבד.', '',
+        'השיבו להודעה הזו, ונעבור יחד על הרשימה לפני שממשיכים.', ''].join('\n'),
+    };
+  }
+  return {
+    subject: p.reason === 'complaints' ? 'כמה נמענים סימנו אתכם כדואר זבל' : 'הרבה הודעות חזרו בלי להגיע',
+    textBody: ['שלום,', '',
+      ...(p.reason === 'complaints'
+        ? [`ביממה האחרונה ${n.toLocaleString('en-US')} נמענים סימנו את ההודעות שלכם כדואר זבל.`, 'הסרנו אותם מהרשימה, והם לא יקבלו מכם עוד הודעות.']
+        : [`ביממה האחרונה ${n.toLocaleString('en-US')} הודעות חזרו מכתובות שלא קיימות.`, 'הפסקנו לשלוח לכתובות האלה.']), '',
+      'כדאי לבדוק מאיפה הגיעו הכתובות. אם זה יימשך, נצטרך לעצור', 'את השליחה כדי לשמור שההודעות שלכם ימשיכו להגיע.', '',
+      'אפשר להפסיק את ההודעות האלה בהגדרות, תחת "התראות".', ''].join('\n'),
   };
 }
 
@@ -220,7 +368,7 @@ function formPausedNotice(p: DashboardTemplateParams): RenderedMail {
     subject: 'טופס ההרשמה שלכם הושהה',
     textBody: [
       'שלום,', '',
-      ...wrap(`סגרנו לבינתיים את הטופס "${oneLine(p.formName ?? '', 40)}".`),
+      ...wrap(`סגרנו לבינתיים את הטופס "${said(p.formName, 40)}".`),
       `הסיבה: ${FORM_PAUSE_COPY[p.reason ?? ''] ?? 'נדרשת בדיקה שלכם'}.`, '',
       ...wrap('בדרך כלל זה אומר שמישהו מילא בטופס כתובות של אחרים. מי שכבר הצטרף נשאר ברשימה, ומי שרוצה להצטרף עדיין יכול לעשות את זה במייל.'), '',
       ...wrap('כדי לפתוח את הטופס שוב, היכנסו ללוח הבקרה, לנרשמים ואז לטפסים. כדאי לבדוק קודם איפה הקישור מפורסם.'),
@@ -233,6 +381,13 @@ const TEMPLATES: Record<DashboardTemplateId, (p: DashboardTemplateParams) => Ren
   password_reset_code: passwordResetCode,
   reply_to_verification_code: replyToVerificationCode,
   broadcast_paused_notice: broadcastPausedNotice,
+  team_invite_code: teamInviteCode,
+  team_changed_notice: teamChangedNotice,
+  broadcast_done_notice: broadcastDoneNotice,
+  broadcast_failed_notice: broadcastFailedNotice,
+  new_subscribers_notice: newSubscribersNotice,
+  import_done_notice: importDoneNotice,
+  trouble_notice: troubleNotice,
   webhook_paused_notice: webhookPausedNotice,
   api_invites_notice: apiInvitesNotice,
   automation_notice: automationNotice,
@@ -280,7 +435,13 @@ export type SendDashboardMailPayload = {
   code?: string;
   broadcastSubject?: string | undefined;
   sentCount?: number | undefined;
+  count?: number | undefined;
+  automation?: boolean | undefined;
   reason?: string | undefined;
+  role?: 'owner' | 'member' | undefined;
+  /** ISO instant an invitation ends. */
+  until?: string | undefined;
+  who?: string | undefined;
   webhookHost?: string | undefined;
   automationName?: string | undefined;
   note?: string | null | undefined;

@@ -27,28 +27,29 @@ export const me = {
 import { checkFixture } from './contract.ts';
 
 export type Reply = { status?: number; json: unknown };
-export type Handler = (req: { method: string; body: Record<string, unknown> | undefined; path: string }) => Reply | Promise<Reply>;
-export type Call = { path: string; method: string; body: Record<string, unknown> | undefined };
+export type Handler = (req: { method: string; body: Record<string, unknown> | undefined; path: string; csrf: string | undefined; business?: string | undefined }) => Reply | Promise<Reply>;
+export type Call = { path: string; method: string; body: Record<string, unknown> | undefined; headers: Record<string, string> };
 
 /**
  * Routes are keyed `METHOD /path` (query ignored) or `/path` (any method). A request with no route
  * is a 404, so a screen that calls something unexpected fails loudly instead of silently.
  */
-export function installFetch(routes: Record<string, Handler>): Call[] {
+/** `live`: routes added to the object later are found too. */
+export function installFetch(routes: Record<string, Handler>, live = false): Call[] {
   const log: Call[] = [];
-  const all: Record<string, Handler> = { '/api/auth/me': () => ({ json: me }), ...routes };
-  (globalThis as Record<string, unknown>)['fetch'] = async (input: string, init?: { method?: string; body?: string }) => {
+  const all: Record<string, Handler> = live ? routes : { '/api/auth/me': () => ({ json: me }), ...routes };
+  (globalThis as Record<string, unknown>)['fetch'] = async (input: string, init?: { method?: string; body?: string; headers?: Record<string, string> }) => {
     const method = init?.method ?? 'GET';
-    const body = init?.body ? JSON.parse(init.body) as Record<string, unknown> : undefined;
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : undefined;
     const full = String(input);
     const path = full.split('?')[0]!;
-    log.push({ path: full, method, body });
+    log.push({ path: full, method, body, headers: init?.headers ?? {} });
     const handler = all[`${method} ${full}`] ?? all[`${method} ${path}`] ?? all[path];
     if (!handler) return new Response(JSON.stringify({ error: 'not_found' }), { status: 404 });
-    const out = await handler({ method, body, path: full });
+    const out = await handler({ method, body, path: full, csrf: init?.headers?.['x-swenlly-csrf'], business: init?.headers?.['x-swenlly-business'] });
     // Fixtures are checked against what the server really answers (helpers/contract.ts), but only
     // successful answers: an error body is a test of the error path.
-    if ((out.status ?? 200) < 400) checkFixture(method, path, out.json);
+    if ((out.status ?? 200) < 400 && typeof out.json !== 'string') checkFixture(method, path, out.json);
     return new Response(JSON.stringify(out.json), { status: out.status ?? 200, headers: { 'content-type': 'application/json' } });
   };
   return log;

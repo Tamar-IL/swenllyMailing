@@ -58,16 +58,19 @@ export type UploadInput = {
   contentType: string | null;
   createdBy?: string | null;
   tenant: TenantLaneSettings;
+  /** An editor's upload: stored, and published by nobody but an owner (`approve.ts`). */
+  waitsForOwner?: boolean;
 };
 
 export type UploadResult = {
   file: FileRow;
-  requestToken: string;
+  /** `null` while the file waits for an owner: the address does not exist yet. */
+  requestToken: string | null;
   /** UX §2.6's three-step narration, reported honestly: step 2 may be `failed` on a good upload. */
   steps: {
     stored: 'ok';
-    publicLink: 'ok' | 'skipped_disabled' | 'failed';
-    requestAddress: 'ok';
+    publicLink: 'ok' | 'skipped_disabled' | 'failed' | 'waiting';
+    requestAddress: 'ok' | 'waiting';
   };
   publicLinkError: string | null;
 };
@@ -136,7 +139,7 @@ export async function uploadFile(deps: UploadDeps, input: UploadInput): Promise<
   // codebase (`swenlly.tenant_provisioning`, `swenlly.share:<fileId>`) and from `scripts/
   // migrate.ts`'s literal `pg_advisory_lock(4113007001)` — same single-bigint key space, no
   // collision (`docs/review/28-red-team-pass3.md`'s "Advisory-lock key collision" audit).
-  const requestToken = mintToken();
+  const requestToken = input.waitsForOwner ? null : mintToken();
   const file = await deps.db.withTenant(input.tenantId, async (tx) => {
     await tx.query(
       `SELECT pg_advisory_xact_lock(hashtextextended('swenlly.upload_quota:' || $1::text, 0))`,
@@ -147,25 +150,36 @@ export async function uploadFile(deps: UploadDeps, input: UploadInput): Promise<
     const row = await insertFile(tx, {
       tenantId: input.tenantId, name, sizeBytes: blob.sizeBytes, contentType: input.contentType,
       sha256: blob.sha256, blobKey: blob.key, createdBy: input.createdBy ?? null,
+      waitingSince: input.waitsForOwner ? deps.clock.now() : null,
     });
-    await insertFileToken(tx, { tenantId: input.tenantId, fileId: row.id, token: requestToken, purpose: 'button_b' });
+    if (requestToken !== null) await insertFileToken(tx, { tenantId: input.tenantId, fileId: row.id, token: requestToken, purpose: 'button_b' });
     await audit(tx, {
       tenantId: input.tenantId, action: 'file.uploaded', decision: 'accepted', actorType: 'user',
       actorUserId: input.createdBy ?? null, fileId: row.id,
-      detail: { name, sizeBytes: blob.sizeBytes, sha256: blob.sha256 },
+      detail: { name, sizeBytes: blob.sizeBytes, sha256: blob.sha256, ...(input.waitsForOwner ? { waitsForOwner: true } : {}) },
     });
     return row;
   });
 
+  if (requestToken === null) return { file, requestToken, steps: { stored: 'ok', publicLink: 'waiting', requestAddress: 'waiting' }, publicLinkError: null };
+
   // 3. Best effort, and reported as such.
-  let publicLink: UploadResult['steps']['publicLink'] = 'ok';
+  const { publicLink, publicLinkError } = await preparePublicLink(deps, file, input.tenant);
+  return { file, requestToken, steps: { stored: 'ok', publicLink, requestAddress: 'ok' }, publicLinkError };
+}
+
+/** The filtered-internet link, best effort: a file without one is still a good file. Used by the upload and by an owner's approval. */
+export async function preparePublicLink(
+  deps: Pick<UploadDeps, 'db' | 'lanes'>, file: FileRow, tenant: TenantLaneSettings,
+): Promise<{ publicLink: 'ok' | 'skipped_disabled' | 'failed'; publicLinkError: string | null }> {
+  let publicLink: 'ok' | 'skipped_disabled' | 'failed' = 'ok';
   let publicLinkError: string | null = null;
   const lane = deps.lanes.get('public-link');
-  if (!lane.isEnabled(input.tenant)) {
+  if (!lane.isEnabled(tenant)) {
     publicLink = 'skipped_disabled';
   } else {
     try {
-      const prepared = await lane.prepare(file, input.tenant);
+      const prepared = await lane.prepare(file, tenant);
       if (!prepared.ok) {
         publicLink = 'failed';
         publicLinkError = prepared.reason;
@@ -176,16 +190,11 @@ export async function uploadFile(deps: UploadDeps, input: UploadInput): Promise<
     }
   }
 
-  await deps.db.withTenant(input.tenantId, (tx) => audit(tx, {
-    tenantId: input.tenantId, action: 'file.lane_prepared',
+  await deps.db.withTenant(file.tenantId, (tx) => audit(tx, {
+    tenantId: file.tenantId, action: 'file.lane_prepared',
     decision: publicLink === 'ok' ? 'accepted' : 'noop',
     actorType: 'system', fileId: file.id,
     detail: { lane: 'public-link', outcome: publicLink, error: publicLinkError },
   }));
-
-  return {
-    file, requestToken,
-    steps: { stored: 'ok', publicLink, requestAddress: 'ok' },
-    publicLinkError,
-  };
+  return { publicLink, publicLinkError };
 }

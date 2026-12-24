@@ -9,9 +9,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Modal } from './primitives.tsx';
 import * as hw from '../i18n/heWriting.ts';
-import { holdBack, holdSignOut } from '../lib/unsaved.ts';
+import { holdBack, holdCopies, holdSignOut } from '../lib/unsaved.ts';
 
-type Way = { kind: 'link'; to: string } | { kind: 'back' } | { kind: 'signOut'; answer: (go: boolean) => void };
+type Way = { kind: 'link'; to: string } | { kind: 'back' } | { kind: 'signOut'; answer: (said: 'go' | 'stay') => void };
 
 export function LeaveGuard({ active, closing = active, kept, trySave }: {
   active: boolean;
@@ -55,9 +55,9 @@ export function LeaveGuard({ active, closing = active, kept, trySave }: {
     const backAgain = holdBack(onPop);
     window.addEventListener('beforeunload', onClose);
     const release = holdSignOut(async () => {
-      if (!live.current.closing) return true;
-      if (live.current.trySave && await live.current.trySave()) return true;
-      return new Promise<boolean>((answer) => setWay({ kind: 'signOut', answer }));
+      if (!live.current.closing) return 'clean';
+      if (live.current.trySave && await live.current.trySave()) return 'clean';
+      return new Promise<'go' | 'stay'>((answer) => setWay({ kind: 'signOut', answer }));
     });
     return () => {
       document.removeEventListener('click', onClick, true); document.removeEventListener('keydown', remember, true);
@@ -66,15 +66,29 @@ export function LeaveGuard({ active, closing = active, kept, trySave }: {
   }, []);
 
   if (way === null) return null;
-  const stay = () => { if (way.kind === 'signOut') way.answer(false); setWay(null); };
+  const stay = () => { if (way.kind === 'signOut') way.answer('stay'); setWay(null); };
   const go = () => {
     setWay(null); letGo.current = true;
-    if (way.kind === 'link') navigate(way.to); else if (way.kind === 'back') window.history.back(); else way.answer(true);
+    if (way.kind === 'link') navigate(way.to); else if (way.kind === 'back') window.history.back(); else way.answer('go');
   };
   return (
     <Modal open title={hw.leave.title} onClose={stay}
       footer={<><Button variant="secondary" onClick={stay}>{hw.leave.stay}</Button><Button variant="destructive" onClick={go}>{hw.leave.go}</Button></>}>
       <p>{way.kind === 'signOut' ? hw.leave.signOut : kept ? hw.leave.kept : hw.leave.lost}</p>
+    </Modal>
+  );
+}
+
+/** Signing out deletes what is still kept in this browser from pages that were left. That is asked about, wherever the button is. */
+export function SignOutGuard() {
+  const [answer, setAnswer] = useState<((go: boolean) => void) | null>(null);
+  useEffect(() => holdCopies(() => new Promise<boolean>((yes) => setAnswer(() => yes))), []);
+  if (answer === null) return null;
+  const say = (go: boolean) => { setAnswer(null); answer(go); };
+  return (
+    <Modal open title={hw.leave.copiesTitle} onClose={() => say(false)}
+      footer={<><Button variant="secondary" onClick={() => say(false)}>{hw.leave.stay}</Button><Button variant="destructive" onClick={() => say(true)}>{hw.leave.go}</Button></>}>
+      <p>{hw.leave.copies}</p>
     </Modal>
   );
 }

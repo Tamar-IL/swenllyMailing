@@ -19,6 +19,10 @@ compatible 0361_import_fields.sql             new columns the old import never f
 compatible 0362_people_indexes.sql            indexes only
 stop-first 0365_pictures_brand.sql            the old worker cannot render a message with a picture
 compatible 0366_pause_picture_missing.sql     one more reason for a pause, as in 0354
+stop-first 0380_team_and_active_business.sql  the old web lets an invited editor export, change people and settings, and opens the oldest business whatever the session says
+stop-first 0381_approved_identity.sql         the old worker ignores the sender details a message was approved with and sends it with the live ones
+compatible 0382_unsubscribe_reasons_and_notices.sql  two new tables nothing old reads or writes
+compatible 0383_file_waits_for_owner.sql       new empty columns; the old release adds only files that wait for nobody, and the two rules touch only files that wait
 compatible 0385_automation_flow_values.sql    enum values that only the flows of 0386 write
 stop-first 0386_automation_flows.sql          drops columns the old sweep and screens read, and replaces the unique key the old sweep names in ON CONFLICT
 stop-first 0387_automation_repeat.sql         the release before it takes the second time round for the first, and would send again or not at all
@@ -29,5 +33,6 @@ compatible 0405_api_keys.sql                  two new tables nothing old reads
 stop-first 0406_webhooks.sql                  its triggers run on every confirmation and removal, and fail until the policies that follow the migrations are in place; the old worker cannot deliver either
 compatible 0407_report_indexes.sql            indexes only
 stop-first 0415_unfinished_blocks.sql         the old release does not know a draft can have unfinished parts: it would send the message without them, with no warning
+compatible 0416_draft_key_unfinished_rule.sql  a new empty column, a count the database fills itself, and a rule the old release's own writes already follow
 compatible 0420_preference_member_source.sql  one more value for where a member came from; only the new release writes it
 stop-first 0421_preferences.sql               the old release does not read what readers chose: run again after the new one, it would mail people who asked not to get that, and people on a break

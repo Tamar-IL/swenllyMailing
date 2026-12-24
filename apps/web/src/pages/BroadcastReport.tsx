@@ -40,7 +40,7 @@ import * as he from '../i18n/he.ts';
 import * as hp from '../i18n/hePreferences.ts';
 import { formatDateTime, formatNumber, secondsUntil } from '../lib/format.ts';
 import { api, type BroadcastReport, type CancelOutcome } from '../lib/api.ts';
-import { useNow, useQuery, useToast } from '../lib/hooks.tsx';
+import { OwnerOnly, useIsOwner, useNow, useQuery, useToast } from '../lib/hooks.tsx';
 
 type Failure = BroadcastReport['failures'][number];
 
@@ -53,6 +53,7 @@ export function BroadcastReportScreen() {
   const { id } = useParams<{ id: string }>();
   const location = useLocation();
   const toast = useToast();
+  const owner = useIsOwner();
   const copies = useCopies();
   // Present only when this screen was reached by the composer's own navigation right after
   // scheduling (`ComposerScreen`'s `doSchedule`) — see the file header.
@@ -111,7 +112,7 @@ export function BroadcastReportScreen() {
   const pending = data.status === 'scheduled' && secondsLeft !== null && secondsLeft > 0 && !justCancelled;
   // The countdown is for the last minute. A send set for later shows its date, with the same cancel.
   const later = pending && secondsLeft! > CANCEL_WINDOW_SECONDS * 2;
-  const showCancelWindow = pending && !later;
+  const showCancelWindow = owner && pending && !later;
   const step = Boolean(data.automationId);
   const designed = Boolean(data.design);
 
@@ -155,7 +156,7 @@ export function BroadcastReportScreen() {
         actions={(
           <>
             <Button variant="secondary" loading={copies.busy === `duplicate:${data.id}`} onClick={() => copies.duplicate(data.id)}>{hg.copies.duplicate}</Button>
-            {!step && canResend(data.status) ? <Button variant="secondary" onClick={() => copies.askResend(data.id)}>{hg.copies.resend}</Button> : null}
+            {owner && !step && canResend(data.status) ? <Button variant="secondary" onClick={() => copies.askResend(data.id)}>{hg.copies.resend}</Button> : null}
           </>
         )}
       />
@@ -170,7 +171,7 @@ export function BroadcastReportScreen() {
       {later ? (
         <div className="card scheduled-card">
           <p>{he.interpolate(hg.copies.scheduledTitle, { when: formatDateTime(sendAt!) }).join('')}</p>
-          <Button variant="secondary" loading={cancelBusy} onClick={() => void cancel()}>{he.broadcasts.cancelSend}</Button>
+          <OwnerOnly><Button variant="secondary" loading={cancelBusy} onClick={() => void cancel()}>{he.broadcasts.cancelSend}</Button></OwnerOnly>
         </div>
       ) : null}
 
@@ -198,6 +199,7 @@ export function BroadcastReportScreen() {
         />
       ) : null}
 
+      {data.status === 'sending' && !step && data.paced.waitingOnLimit && !data.heldUntil ? <p className="footnote">{hs.waitingOnLimit}</p> : null}
       {data.status === 'sending' && !step && data.paced.nextWindowAt && !data.heldUntil ? <p className="footnote">{hc.list.nextWindow(formatDateTime(data.paced.nextWindowAt))}</p> : null}
       {(data.status === 'sending' || data.status === 'scheduled') ? <SendingUsage /> : null}
 

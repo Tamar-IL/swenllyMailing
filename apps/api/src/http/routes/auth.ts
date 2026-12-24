@@ -96,7 +96,7 @@ export const AUTH_ROUTES: readonly PublicRoute[] = [
       const key = sessionKey(result.sessionId);
       ctx.reply.header('set-cookie',
         sessionCookieHeader(ctx.deps.config, result.sessionId, SESSION_MAX_AGE_SECONDS));
-      return { ok: true, csrfToken: csrfTokenFor(key, ctx.deps.config.sessionSecret) };
+      return { ok: true, csrfToken: csrfTokenFor(key, ctx.deps.config.sessionSecret, result.tenantId) };
     },
   },
 

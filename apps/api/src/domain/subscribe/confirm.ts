@@ -31,6 +31,7 @@ import { audit } from '../audit/log.ts';
 import { confirmRecord, findLiveConsent, recordVerifiedConfirmation } from '../consent/records.ts';
 import { enqueueMail } from '../mail/send.ts';
 import { findSubscriberByConfirmToken, hasPermanentSuppression, ownerWelcomeText } from './subscribe.ts';
+import { noticeNewSubscriber } from '../mail/ownerNotices.ts';
 import type { Queue } from '../../jobs/queue.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 import type { Verdict } from '../../ports/types.ts';
@@ -203,7 +204,7 @@ export async function activate(tx: Tx, tenantId: string, subscriber: { id: strin
   await tx.query(`UPDATE subscribers SET status='ACTIVE', activated_at=$3 WHERE tenant_id=$1 AND id=$2`, [tenantId, subscriber.id, tx.now?.() ?? null]);
 }
 
-export async function sendWelcome(tx: Tx, queue: Queue, tenant: TenantRow, subscriber: { id: string; email: string }, at: Date): Promise<void> {
+export async function sendWelcome(tx: Tx, queue: Queue, tenant: TenantRow, subscriber: { id: string; email: string; isTest?: boolean }, at: Date): Promise<void> {
   await enqueueMail(tx, queue, {
     templateId: 'welcome', to: subscriber.email, tenantId: tenant.id, replyTo: { kind: 'owner' },
     at: at.toISOString(), params: { ownerWelcomeText: ownerWelcomeText(tenant) },
@@ -213,6 +214,7 @@ export async function sendWelcome(tx: Tx, queue: Queue, tenant: TenantRow, subsc
     tenantId: tenant.id, action: 'subscribe.welcome_sent', decision: 'accepted', actorType: 'system',
     actorEmail: subscriber.email, subscriberId: subscriber.id,
   });
+  if (!subscriber.isTest) await noticeNewSubscriber(tx, queue, tenant, tx.now?.() ?? at);
 }
 
 /**

@@ -94,3 +94,15 @@ export function digestsMatch(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
   return timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
 }
+
+/**
+ * An invitation code: 12 characters, 60 random bits, as `ABCD-EFGH-JKLM`. Longer than a reset code because it lives for days
+ * and not for ten minutes. No 0/O, 1/I, so it can be read out over the phone.
+ */
+const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export function mintInviteCode(): string {
+  const c = Array.from({ length: 12 }, () => INVITE_ALPHABET[randomInt(0, 32)]).join('');
+  return `${c.slice(0, 4)}-${c.slice(4, 8)}-${c.slice(8)}`;
+}
+/** However it was typed: small letters, spaces and dashes do not matter. */
+export const normalizeInviteCode = (typed: string): string => typed.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 40);

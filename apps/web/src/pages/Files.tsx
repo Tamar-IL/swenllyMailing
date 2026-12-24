@@ -25,12 +25,14 @@ import { Button, EmptyState, ErrorState, Loading } from '../components/primitive
 import { DataTable, type Column } from '../components/data.tsx';
 import { ScreenHeader } from '../components/status.tsx';
 import { FilesSubnav } from '../components/subnav.tsx';
+import { ApproveFile, WaitingChip } from '../components/fileApproval.tsx';
 import { FileListTools, FileRowActions } from '../components/fileActions.tsx';
 import { StepNarration, type NarrationStep } from '../components/narration.tsx';
 import { DriveSourceBadge, shouldShowDriveSourceBadge } from '../components/drive.tsx';
 import { IconUpload } from '../components/icons.tsx';
 import * as he from '../i18n/he.ts';
 import { files as hf } from '../i18n/hePictures.ts';
+import { fileWaiting } from '../i18n/heAccount.ts';
 import { formatBytes, formatDateTime, plural } from '../lib/format.ts';
 import { api, uploadFile, type FilesListResponse, type FileSummary, type UploadResult } from '../lib/api.ts';
 import { useQuery } from '../lib/hooks.tsx';
@@ -89,12 +91,12 @@ export function FilesScreen() {
     {
       key: 'name', header: he.files.columns.name, primary: true, stackedAs: 'headline',
       cell: (row) => (
-        <Link to={`/files/${row.id}`} className="cell-link">
+        <><Link to={`/files/${row.id}`} className="cell-link">
           {/* A Hebrew filename can contain a straight `"` (`מערכת שעות תשפ"ז.pdf`) and can mix
               scripts; dir="auto" resolves each one, and no smart-quote transform runs anywhere
               in this app (visual §1.6) because it would corrupt a name we print as evidence. */}
           <UserText value={row.name} />
-        </Link>
+        </Link>{row.waiting ? <> <WaitingChip /></> : null}</>
       ),
     },
     ...(showDriveBadge ? [{
@@ -120,7 +122,11 @@ export function FilesScreen() {
     },
   ];
 
-  const uploadSteps = (result: UploadResult): NarrationStep[] => [
+  const uploadSteps = (result: UploadResult): NarrationStep[] => (result.steps.requestAddress === 'waiting' ? [
+    { key: 'stored', label: he.files.uploadStep1, state: 'done' },
+    { key: 'publicLink', label: fileWaiting.link, state: 'pending', note: fileWaiting.later },
+    { key: 'requestAddress', label: fileWaiting.address, state: 'pending', note: fileWaiting.later },
+  ] : [
     { key: 'stored', label: he.files.uploadStep1, state: 'done' },
     {
       key: 'publicLink', label: he.files.uploadStep2,
@@ -130,7 +136,7 @@ export function FilesScreen() {
       }),
     },
     { key: 'requestAddress', label: he.files.uploadStep3, state: 'done' },
-  ];
+  ]);
 
   return (
     <>
@@ -178,7 +184,7 @@ export function FilesScreen() {
       {upload.phase === 'done' ? (
         <div className="card">
           <StepNarration steps={uploadSteps(upload.result)} />
-          <p className="narration__done">{he.files.uploadDone}</p>
+          <p className="narration__done">{upload.result.steps.requestAddress === 'waiting' ? fileWaiting.uploaded : he.files.uploadDone}</p>
           <div className="row-actions">
             <Link to={`/files/${upload.result.file.id}`} className="btn btn--primary btn--sm">
               {he.files.viewFile}
@@ -221,7 +227,7 @@ export function FilesScreen() {
           columns={columns}
           rows={rows}
           rowKey={(row) => row.id}
-          actions={(row) => <FileRowActions file={row} onChanged={list.refetch} />}
+          actions={(row) => <><ApproveFile file={row} onChanged={list.refetch} /><FileRowActions file={row} onChanged={list.refetch} /></>}
         />
       ) : null}
       {rows.length < total ? <Button variant="secondary" loading={moreBusy} onClick={() => void loadMore()}>{hf.more}</Button> : null}

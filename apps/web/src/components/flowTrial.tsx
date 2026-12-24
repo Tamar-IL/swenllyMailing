@@ -11,7 +11,7 @@ import * as he from '../i18n/he.ts';
 import * as hg from '../i18n/heGrowth.ts';
 import * as hf from '../i18n/heFlows.ts';
 import type { AutomationView, SubscriberPage, SubscriberRow, Trial } from '../lib/api.ts';
-import { formatJerusalem, jerusalemToIso, jerusalemWall } from '../lib/design.ts';
+import { formatWall, wallToIso, wallClock } from '../lib/design.ts';
 import { useQuery } from '../lib/hooks.tsx';
 
 const SHOWN = 8;
@@ -48,9 +48,9 @@ export function TrialDialog({ a, open, onClose }: { a: AutomationView; open: boo
   useEffect(() => {
     if (!open) return;
     const at = a.trigger.at !== null && Date.parse(a.trigger.at) > Date.now() ? Date.parse(a.trigger.at) : Date.now();
-    setReal(false); setPerson(null); setSet({}); setWhen(jerusalemWall(at));
+    setReal(false); setPerson(null); setSet({}); setWhen(wallClock(at));
   }, [open, a.trigger.at]);
-  const startAt = jerusalemToIso(when.date, when.time);
+  const startAt = wallToIso(when.date, when.time);
   const query = new URLSearchParams();
   if (real && person) query.set('subscriberId', person.id);
   if (startAt) query.set('startAt', startAt);
@@ -95,7 +95,7 @@ export function TrialDialog({ a, open, onClose }: { a: AutomationView; open: boo
           {q.error ? <ErrorState title={hf.trial.failed} onRetry={q.refetch} retryLabel={he.errors.retry} /> : null}
           {t ? (
             <>
-              <p className="footnote">{hf.trial.starts(formatJerusalem(t.startsAt))}</p>
+              <p className="footnote">{hf.trial.starts(formatWall(t.startsAt))}</p>
               {t.entries.length === 0 && t.stoppedBy === null ? <p>{hf.trial.nothing}</p> : null}
               <ol className="trial-list">
                 {t.entries.map((e) => {
@@ -104,10 +104,10 @@ export function TrialDialog({ a, open, onClose }: { a: AutomationView; open: boo
                     <li key={e.stepId} className={`trial-entry trial-entry--${e.result}`}>
                       <StepIcon kind={e.kind} />
                       <div>
-                        <p className="trial-entry__when">{formatJerusalem(e.at)}</p>
+                        <p className="trial-entry__when">{formatWall(e.at)}</p>
                         <p className="trial-entry__what">{s ? stepTitle(s) : ''}</p>
                         <p className="trial-entry__result">{e.result === 'happens' ? hf.trial.result.happens[e.kind] : hf.trial.result[e.result]}{e.chosen ? ` ${hf.trial.assumed}` : ''}</p>
-                        {e.goesAt !== e.at ? <p className="trial-entry__rest">{hf.trial.rests(formatJerusalem(e.goesAt))}</p> : null}
+                        {e.goesAt !== e.at ? <p className="trial-entry__rest">{hf.trial.rests(formatWall(e.goesAt))}</p> : null}
                       </div>
                     </li>
                   );

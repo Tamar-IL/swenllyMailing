@@ -38,7 +38,9 @@ import type { Tx } from '../../db/pool.ts';
 import type { Queue } from '../../jobs/queue.ts';
 import { audit } from '../audit/log.ts';
 import { codeHash, digestsMatch, isCodeShaped, mintCode } from '../../lib/secrets.ts';
-import { parseTenantSettings, tenantSettingsPatch, type TenantSettingsFields } from '../tenant/settings.ts';
+import { identityOf, sameIdentity } from '../tenant/approvedIdentity.ts';
+import { findTenantById } from '../tenant/resolveAddress.ts';
+import { isTimezone, parseTenantSettings, tenantSettingsPatch, type TenantSettingsFields } from '../tenant/settings.ts';
 
 /** Owner-editable settings, all inside `tenants.settings` (jsonb). Absent keys use the defaults. */
 export type TenantSettings = TenantSettingsFields;
@@ -131,9 +133,28 @@ export type SettingsPatch = Partial<{
   digestEnabled: boolean;
   /** D9: Asia/Jerusalem local hour, 0-23. */
   digestHourLocal: number;
+  website: string; address: string; phone: string; contactPerson: string; timezone: string;
+  notifyDone: boolean; notifyNewSubscribers: boolean; notifyImport: boolean; notifyTrouble: boolean;
+  askReason: boolean;
 }>;
+export const TEXT_FIELDS = ['website', 'address', 'phone', 'contactPerson', 'timezone'] as const;
+export const SWITCHES = ['notifyDone', 'notifyNewSubscribers', 'notifyImport', 'notifyTrouble', 'askReason'] as const;
+const TEXT_MAX = { website: 200, address: 200, phone: 40, contactPerson: 120, timezone: 60 } as const;
 
-export type PatchResult = { ok: true; settings: SettingsView } | { ok: false; errors: string[] };
+/** One printed line: the footer's name and identity lines cannot grow extra lines that look like part of the locked text. */
+export const oneLine = (v: string): string => v.replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029\s]+/g, ' ').trim();
+
+/** A message the owner approved, that is still waiting or on its way, and that carries the sender details of that moment. */
+export type ApprovedMessage = { id: string; subject: string; kind: 'broadcast' | 'automation'; scheduledAt: string | null };
+export type PatchResult = { ok: true; settings: SettingsView } | { ok: false; errors: string[] } | { ok: false; messages: ApprovedMessage[] };
+
+async function approvedMessages(tx: Tx, tenantId: string): Promise<ApprovedMessage[]> {
+  const r = await tx.query<{ id: string; subject: string; automation: string | null; scheduled_at: Date | null }>(
+    `SELECT b.id, b.subject, a.name::text AS automation, b.scheduled_at FROM broadcasts b
+       LEFT JOIN automations a ON a.tenant_id = b.tenant_id AND a.id = b.automation_id
+      WHERE b.tenant_id = $1 AND b.status IN ('scheduled', 'sending') AND NOT b.is_self_test ORDER BY b.scheduled_at NULLS LAST, b.id FOR UPDATE OF b`, [tenantId]);
+  return r.rows.map((x) => ({ id: x.id, subject: x.subject, kind: x.automation === null ? 'broadcast' : 'automation', scheduledAt: x.scheduled_at?.toISOString() ?? null }));
+}
 
 /**
  * Apply the permitted edits. Validation is length-and-shape only; the WORDING is the owner's.
@@ -144,13 +165,15 @@ export type PatchResult = { ok: true; settings: SettingsView } | { ok: false; er
  */
 export async function patchSettings(
   tx: Tx,
-  input: { tenantId: string; patch: SettingsPatch; actorUserId: string; actorEmail: string },
+  input: { tenantId: string; patch: SettingsPatch; actorUserId: string; actorEmail: string;
+    /** The owner's answer when approved messages carry the old sender details: they keep them, or take the new ones. */
+    approvedMessages?: 'keep' | 'update' },
   platformMailDomain: string, now: Date,
 ): Promise<PatchResult> {
   const errors: string[] = [];
   const patch = input.patch;
 
-  if (patch.displayName !== undefined && patch.displayName.trim() === '') {
+  if (patch.displayName !== undefined && oneLine(patch.displayName) === '') {
     errors.push('displayName: must not be empty');
   }
   if (patch.displayName !== undefined && patch.displayName.trim().length > 120) {
@@ -167,7 +190,7 @@ export async function patchSettings(
   }
   if (patch.digestHourLocal !== undefined
     && (!Number.isInteger(patch.digestHourLocal) || patch.digestHourLocal < 0 || patch.digestHourLocal > 23)) {
-    errors.push('digestHourLocal: must be an integer from 0 to 23 (Asia/Jerusalem local hour)');
+    errors.push('digestHourLocal: must be an integer from 0 to 23');
   }
   // A9: nothing an owner writes may introduce a link into a message we send, because a link on
   // an unwhitelisted domain does not resolve for this audience — a "click here" in the welcome
@@ -181,20 +204,51 @@ export async function patchSettings(
       errors.push(`${field}: must not contain a link (decision A9)`);
     }
   }
+  for (const k of TEXT_FIELDS) if ((patch[k]?.length ?? 0) > TEXT_MAX[k]) errors.push(`${k}: at most ${TEXT_MAX[k]} characters`);
+  if (patch.timezone !== undefined && !isTimezone(patch.timezone)) errors.push('timezone: unknown time zone');
   if (errors.length > 0) return { ok: false, errors };
+
+  const row = await findTenantById(tx, input.tenantId);
+  if (!row) return { ok: false, errors: ['tenant vanished mid-update'] };
+  const old = identityOf(row);
+  const next = {
+    name: patch.displayName === undefined ? old.name : oneLine(patch.displayName),
+    line: patch.senderIdentityLine === undefined ? old.line : oneLine(patch.senderIdentityLine),
+    extra: patch.unsubscribeIntro === undefined ? old.extra : patch.unsubscribeIntro.trim(),
+  };
+  if (!sameIdentity(old, next)) {
+    // The messages are locked before the business row, the order the send and the schedule take them in.
+    const affected = await approvedMessages(tx, input.tenantId);
+    if (affected.length > 0) {
+      if (input.approvedMessages === undefined) return { ok: false, messages: affected };
+      // A message people are about to receive must say who it is from.
+      if (input.approvedMessages === 'update' && next.line === '') return { ok: false, errors: ['senderIdentityLine: approved messages need one'] };
+      await tx.query(
+        `UPDATE broadcasts SET approved_identity = CASE WHEN $3 THEN $2::jsonb ELSE coalesce(approved_identity, $2::jsonb) END
+          WHERE tenant_id = $1 AND status IN ('scheduled', 'sending', 'paused')`,
+        [input.tenantId, JSON.stringify(input.approvedMessages === 'update' ? next : old), input.approvedMessages === 'update']);
+      await audit(tx, {
+        tenantId: input.tenantId, action: input.approvedMessages === 'update' ? 'broadcast.approved_identity_updated' : 'broadcast.approved_identity_kept',
+        decision: 'accepted', actorType: 'user', actorUserId: input.actorUserId, actorEmail: input.actorEmail, at: now,
+        detail: { from: old, to: next, messages: affected.map((m) => m.id) },
+      });
+    }
+  }
 
   // QA-01: the fields the API accepts (camelCase, trimmed) are handed to `tenantSettingsPatch` —
   // the ONE function that knows which jsonb key each one is stored under. This file never spells
   // out a storage key again.
   const apiPatch: Partial<TenantSettingsFields> = {};
-  if (patch.senderIdentityLine !== undefined) apiPatch.senderIdentityLine = patch.senderIdentityLine.trim();
+  if (patch.senderIdentityLine !== undefined) apiPatch.senderIdentityLine = next.line;
   if (patch.commercialLabel !== undefined) apiPatch.commercialLabel = patch.commercialLabel;
-  if (patch.unsubscribeIntro !== undefined) apiPatch.unsubscribeIntro = patch.unsubscribeIntro.trim();
+  if (patch.unsubscribeIntro !== undefined) apiPatch.unsubscribeIntro = next.extra;
   if (patch.welcomeText !== undefined) {
     apiPatch.welcomeText = patch.welcomeText === null ? null : patch.welcomeText.trim();
   }
   if (patch.digestEnabled !== undefined) apiPatch.digestEnabled = patch.digestEnabled;
   if (patch.digestHourLocal !== undefined) apiPatch.digestHourLocal = patch.digestHourLocal;
+  for (const k of TEXT_FIELDS) if (patch[k] !== undefined) apiPatch[k] = oneLine(patch[k]!);
+  for (const k of SWITCHES) if (patch[k] !== undefined) apiPatch[k] = patch[k]!;
   const jsonPatch = tenantSettingsPatch(apiPatch);
 
   await tx.query(
@@ -202,7 +256,7 @@ export async function patchSettings(
         SET display_name = coalesce($2, display_name),
             settings = settings || $3::jsonb
       WHERE id = $1`,
-    [input.tenantId, patch.displayName?.trim() ?? null, JSON.stringify(jsonPatch)]);
+    [input.tenantId, patch.displayName === undefined ? null : next.name, JSON.stringify(jsonPatch)]);
 
   // §2.9: "every change writes to the audit log with actor + timestamp". The VALUES are recorded
   // too — a settings change that cannot be diffed later is not an audit trail, it is a timestamp.
@@ -211,7 +265,7 @@ export async function patchSettings(
   await audit(tx, {
     tenantId: input.tenantId, action: 'dashboard.settings_changed', decision: 'accepted',
     actorType: 'user', actorUserId: input.actorUserId, actorEmail: input.actorEmail,
-    detail: { fields: Object.keys(patch), values: { ...apiPatch, displayName: patch.displayName } },
+    detail: { fields: Object.keys(patch), values: { ...apiPatch, displayName: patch.displayName === undefined ? undefined : next.name } },
   });
 
   const view = await readSettings(tx, input.tenantId, platformMailDomain, now);

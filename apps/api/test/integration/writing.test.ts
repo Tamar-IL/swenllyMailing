@@ -102,6 +102,53 @@ describe('unfinished parts and stale saves', () => {
     assert.equal((await patch(d.id, { bodyText: 'גרסה חדשה', baseVersion: v + 1 })).status, 200);
   });
 
+  it('a create whose answer was lost is sent again and finds its draft; nothing of the second request is written', async () => {
+    const clientKey = '11111111-2222-4333-8444-555555555555';
+    type Made = Draft & { repeated?: boolean };
+    const first = await make({ bodyText: 'ראשון', clientKey }) as Made;
+    const again = await make({ bodyText: 'שני', clientKey }) as Made;
+    assert.deepEqual([again.id, again.bodyText, again.contentVersion, again.repeated, first.repeated], [first.id, 'ראשון', first.contentVersion, true, undefined]);
+    const both = await Promise.all([1, 2, 3].map((n) => make({ bodyText: `יחד ${n}`, clientKey: '11111111-2222-4333-8444-666666666666' })));
+    assert.equal(new Set(both.map((x) => x.id)).size, 1, 'even when they arrive together');
+    const theirs = await api<Made>(t, so, 'POST', '/api/broadcasts', { subject: 'x', bodyText: 'של אחר', clientKey });
+    assert.equal(theirs.status, 200); assert.notEqual(theirs.body.id, first.id); assert.equal(theirs.body.repeated, undefined);
+    assert.notEqual((await make({ bodyText: 'א' })).id, (await make({ bodyText: 'א' })).id, 'without a name, two are two');
+    assert.equal((await post('/api/broadcasts', { subject: 'x', bodyText: 'א', clientKey: "x' OR 1=1" })).status, 400);
+  });
+
+  it('words end the emptiness of an empty message, whoever writes them', async () => {
+    const sendable = async (id: string) => (await post<Lint>(`/api/broadcasts/${id}/lint`)).body.blocking.map((x) => x.rule);
+    const a = await make({ unfinished: { frame, blocks: [] } });
+    assert.deepEqual((await sendable(a.id)).filter((r) => r === 'L-18'), ['L-18']);
+    const r1 = await patch(a.id, { bodyText: 'יש מילים' });
+    assert.equal(r1.body.unfinished, null); assert.deepEqual(await sendable(a.id), []);
+    assert.equal((await patch(a.id, { bodyText: 'יש מילים', unfinished: { frame, blocks: [] }, baseVersion: r1.body.contentVersion })).body.contentVersion, r1.body.contentVersion, 'and saying it again changes nothing');
+    // By a path that does not know the column at all.
+    const b = await make({ unfinished: { frame, blocks: [] } });
+    await t.db.withTenant(shop.id, (tx) => tx.query(`UPDATE broadcasts SET body_text = 'מילים' WHERE id = $1`, [b.id]));
+    assert.equal((await review(b.id)).unfinished, null); assert.deepEqual(await sendable(b.id), []);
+    // A begun block is not emptiness: it stays, and only its look goes once a design carries that.
+    const c = await make({ unfinished: { frame, blocks: [half(0)] } });
+    await patch(c.id, { design: { blocks: [text('t1', 'שלום')] } });
+    assert.deepEqual((await review(c.id)).unfinished, { blocks: [half(0)] });
+  });
+
+  it('a test is refused while a part is unfinished, and again if it became so after the click', async () => {
+    const d = await make({ design: { blocks: [text('t1', 'שלום')] }, unfinished: { blocks: [half(1)] } });
+    const ask = (id: string) => post<Err & { testSend: { id: string } }>('/api/test-sends', { source: 'draft', id });
+    const no = await ask(d.id);
+    assert.deepEqual([no.status, no.body.error], [409, 'draft_unfinished']);
+    const empty = await ask((await make({ unfinished: { frame, blocks: [] } })).id);
+    assert.deepEqual([empty.status, empty.body.error], [409, 'draft_unfinished']);
+    await patch(d.id, { unfinished: null });
+    const yes = await ask(d.id); assert.equal(yes.status, 200, JSON.stringify(yes.body));
+    await patch(d.id, { unfinished: { blocks: [half(1)] } });
+    const before = t.outbound.to(shop.ownerEmail).length;
+    await t.app.worker.drain();
+    const now = (await api<{ testSend: { status: string; failureCode: string } }>(t, s, 'GET', `/api/test-sends/${yes.body.testSend.id}`)).body.testSend;
+    assert.deepEqual([now.status, now.failureCode, t.outbound.to(shop.ownerEmail).length], ['failed', 'draft_unfinished', before]);
+  });
+
   it('another business can neither read nor write them', async () => {
     const d = await make({ unfinished: { frame, blocks: [half(0)] } });
     assert.equal((await patch(d.id, { unfinished: null }, so)).status, 404);

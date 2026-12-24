@@ -4,7 +4,7 @@ import { Button, Modal, TextField } from './primitives.tsx';
 import { Toggle } from './designer/PreviewPane.tsx';
 import { files as hf } from '../i18n/hePictures.ts';
 import { api, ApiError, type FileSummary } from '../lib/api.ts';
-import { useToast } from '../lib/hooks.tsx';
+import { useIsOwner, useToast } from '../lib/hooks.tsx';
 
 export function FileListTools({ typed, onTyped, hidden, onHidden }: { typed: string; onTyped: (v: string) => void; hidden: boolean; onHidden: (v: boolean) => void }) {
   return (
@@ -34,6 +34,7 @@ export function FileRowActions({ file, onChanged }: { file: FileSummary; onChang
       if (dialog) setError(words); else toast(words);
     } finally { setBusy(false); }
   };
+  if (!useIsOwner()) return null;
   const open = (which: 'rename' | 'remove') => { setError(null); setName(split(file.name)[0]); setDialog(which); };
   const rename = () => (name.trim() === '' ? setError(hf.renameRequired) : void change({ name }, hf.renamed));
   return (

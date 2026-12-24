@@ -68,7 +68,14 @@ export function parseUnfinished(raw: unknown, hasDesign: boolean): Unfinished | 
   return out;
 }
 
+/** The rule of migration 0416, in the same words: a look is kept only while the message has nothing else to carry it. */
+export function settleUnfinished(unfinished: Unfinished | null, design: EmailDesign | null, bodyText: string): Unfinished | null {
+  if (unfinished === null) return null;
+  if (unfinished.blocks.length === 0 && (design !== null || /\S/.test(bodyText))) return null;
+  return design === null ? unfinished : { blocks: unfinished.blocks };
+}
+
 /** Whole message or nothing: together the two halves stay inside the block limit the editor has. */
-export function checkTogether(design: EmailDesign | null, unfinished: Unfinished | null): void {
-  if ((design?.blocks.length ?? 0) + (unfinished?.blocks.length ?? 0) > DESIGN_LIMITS.blocks) throw new UnfinishedRefused('too_many');
+export function checkTogether(design: EmailDesign | null, unfinished: Unfinished | number | null): void {
+  if ((design?.blocks.length ?? 0) + (typeof unfinished === 'number' ? unfinished : unfinished?.blocks.length ?? 0) > DESIGN_LIMITS.blocks) throw new UnfinishedRefused('too_many');
 }

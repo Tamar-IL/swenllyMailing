@@ -55,6 +55,8 @@ export type JobKind =
   | 'apply_delivery_event'
   /** Platform-to-owner mail: the link-free reset and verification codes (Phase 3). */
   | 'send_dashboard_mail'
+  /** "N people joined in the last hour": counted when the hour is over. */
+  | 'new_subscribers_notice'
   | 'purge_pending_subscribers'
   | 'purge_raw_inbound'
   | 'purge_webhook_nonces'

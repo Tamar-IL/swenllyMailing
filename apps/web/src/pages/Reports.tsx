@@ -13,13 +13,14 @@ import { InfoStrip, ScreenHeader } from '../components/status.tsx';
 import { BroadcastsSubnav } from '../components/subnav.tsx';
 import { GrowthChart } from '../components/reports/GrowthChart.tsx';
 import { formatDate, formatNumber } from '../lib/format.ts';
-import { useQuery } from '../lib/hooks.tsx';
+import { useIsOwner, useQuery } from '../lib/hooks.tsx';
 import {
   bucketLabel, compare, compareCount, dayLabel, RANGES, rangeQuery, readRange, reportError, share, signed,
   type GroupRow, type MailingRow, type Numbers, type Range, type Report, type StepRow,
 } from '../lib/reports.ts';
 import * as he from '../i18n/he.ts';
 import * as t from '../i18n/heReports.ts';
+import { reasons as why } from '../i18n/heAccount.ts';
 
 const FIRST = 10, MORE = 25;
 /** Below this, a share says more about chance than about a mailing. The server ranks by the same number. */
@@ -48,6 +49,7 @@ export function ReportsScreen() {
           <InfoStrip><strong>{t.measured.title}.</strong> {t.measured.body}</InfoStrip>
           {data.mailings.totals.mailings > 0 ? <Highlights data={data} /> : null}
           <Growth key={query} data={data} query={query} />
+          {data.reasons ? <Reasons data={data.reasons} /> : null}
           {data.mailings.rows.length > 0 ? <Mailings key={`m-${query}`} data={data} query={query} /> : null}
           <Groups data={data} query={query} />
           <Automations rows={data.automations} />
@@ -93,7 +95,8 @@ function Block({ id, title, note, action, children }: { id: string; title: strin
     </section>
   );
 }
-const Download = ({ part, query, what }: { part: string; query: string; what: string }) => (
+/** For owners: an editor does not take data out (`editorAccess.ts`). */
+const Download = ({ part, query, what }: { part: string; query: string; what: string }) => (!useIsOwner() ? null :
   <a className="btn btn--text btn--sm" download href={`/api/reports/export.csv?part=${part}&${query}`} aria-label={t.page.downloadOf(what)}>{t.page.download}</a>
 );
 
@@ -181,6 +184,23 @@ function Growth({ data, query }: { data: Report; query: string }) {
           </details>
         </>
       ) : <p className="muted">{t.growth.none}</p>}
+    </Block>
+  );
+}
+
+export function Reasons({ data }: { data: NonNullable<Report['reasons']> }) {
+  const owner = useIsOwner();
+  const total = data.counts.reduce((n, c) => n + c.count, 0), most = Math.max(1, ...data.counts.map((c) => c.count));
+  return (
+    <Block id="why-h" title={why.title} note={total > 0 ? why.answered(total) : undefined}>
+      {total > 0 ? (
+        <dl className="reasons">
+          {data.counts.map((c) => (
+            <div key={c.reason}><dt>{why.words[c.reason] ?? c.reason}</dt><dd><span className="reasons__bar" aria-hidden><span style={{ inlineSize: `${(c.count / most) * 100}%` }} /></span><N n={c.count} /></dd></div>
+          ))}
+        </dl>
+      ) : <p className="muted">{data.asking ? why.none : why.off}</p>}
+      {!data.asking && owner ? <p><Link to="/settings/removal">{why.turnOn}</Link></p> : null}
     </Block>
   );
 }

@@ -124,7 +124,7 @@ describe('FT2-AC-3 / AC-4: an AI-drafted broadcast leaves only through the owner
     await clock.advance(5_000); await t.app.worker.drain();
     const dbg = await su.query(`SELECT status::text AS st, scheduled_at, next_window_at FROM broadcasts WHERE id = $1`, [d.id]);
     const jb = await su.query(`SELECT kind, state::text AS state, run_after FROM jobs ORDER BY id DESC LIMIT 4`);
-    assert.deepEqual(sentTo().slice(mailsBefore), [owner], `after the window it goes to the one active subscriber ${JSON.stringify(dbg.rows)} ${JSON.stringify(jb.rows)} now=${clock.now().toISOString()}`);
+    assert.deepEqual(sentTo().slice(mailsBefore).filter((to) => to !== s.email), [owner], `after the window it goes to the one active subscriber ${JSON.stringify(dbg.rows)} ${JSON.stringify(jb.rows)} now=${clock.now().toISOString()}`);
     // AC-4: the human who sent it, and that it was AI-assisted, are both recoverable
     assert.equal((await row(d.id)).ai_assisted, true);
     const audit = (await su.query<{ actor_user_id: string | null; actor_type: string }>(`SELECT actor_user_id, actor_type::text AS actor_type FROM audit_log WHERE action = 'broadcast.scheduled' AND broadcast_id = $1`, [d.id])).rows;

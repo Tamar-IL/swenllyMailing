@@ -741,6 +741,7 @@ export const inbound = {
   },
   intents: {
     subscribe: 'בקשת הצטרפות', confirm: 'אישור הצטרפות', file: 'בקשה לקובץ',
+    preferences: 'בחירה מה לקבל', prefs: 'בחירה מה לקבל',
     unsub: 'בקשת הסרה', unsubscribe: 'בקשת הסרה', bare: 'הודעה כללית', unknown: 'לא זוהתה בקשה',
   } as Record<string, string>,
   outcomes: {
@@ -1292,6 +1293,7 @@ export const imports = {
     'ההזמנה נשלחת פעם אחת בלבד לכל כתובת.',
     'ההצהרה נשמרת עם הקובץ והתאריך, ואפשר להציג אותה אם יידרש.',
   ],
+  inviteGraceOne: 'ההזמנות מתחילות לצאת כדקה אחרי האישור. עד אז אפשר לעצור.',
   inviteGrace: 'ההזמנות מתחילות לצאת כ-{n} דקות אחרי האישור. עד אז אפשר לעצור.', // [new copy]
   showInvite: 'הצגת ההזמנה שתישלח',
   hideInvite: 'הסתרת ההזמנה',
@@ -1386,6 +1388,7 @@ export const imports = {
   manualRateLimited: 'בדקתם יותר מדי כתובות בשעה האחרונה (עד {n} בשעה). אפשר לנסות שוב בעוד שעה.', // [new copy]
   manualLimitedShort: 'הבדיקה זמינה שוב בעוד שעה', // [new copy]
   manualAdded: 'הכתובת נוספה. תישלח אליה הזמנה אחת.', // [new copy]
+  manualAddedGraceOne: 'ההזמנה תצא כדקה אחרי האישור.',
   manualAddedGrace: 'ההזמנה תצא כ-{n} דקות אחרי האישור.', // [new copy]
   manualOverCapacity: 'התוכנית שלכם מאפשרת עד {cap} נרשמים, ואין בה מקום לכתובת נוספת.', // [new copy]
   manualOverCapacityNoNumbers: 'אין בתוכנית שלכם מקום לכתובת נוספת.', // [new copy]

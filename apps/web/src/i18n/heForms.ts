@@ -78,7 +78,7 @@ export const editor = {
   publish: 'פרסום הטופס', publishChanges: 'פרסום השינויים', upToDate: 'הכול פורסם',
   saving: 'שומרים…', saved: 'נשמר', savedLive: 'נשמר. השינויים עוד לא פורסמו.', failed: 'לא נשמר. בודקים שוב…',
   conflict: 'הטופס שונה בחלון אחר. טענו אותו מחדש כדי להמשיך.', reload: 'טעינה מחדש',
-  missing: { title: 'חסרה כותרת', button: 'חסרות מילים על הכפתור', consent: 'משפט ההסכמה חסר או קצר מדי', thanksTitle: 'חסרה כותרת אחרי השליחה', fields: 'יש שדה בלי שאלה', choice: 'חסרות מילים בבחירת הנושאים' } as Record<string, string>,
+  missing: { title: 'חסרה כותרת', button: 'חסרות מילים על הכפתור', consent: 'משפט ההסכמה חסר או קצר מדי', thanksTitle: 'חסרה כותרת אחרי השליחה', fields: 'יש שדה בלי שאלה', choice: 'בחירת הנושאים לא הושלמה', choiceNone: 'סמנו לפחות נושא אחד' } as Record<string, string>,
   missingLead: 'לפני הפרסום:',
   archived: 'הטופס בארכיון. החזירו אותו כדי לפרסם שינויים.',
   text: { legend: 'מה כתוב', title: 'כותרת', intro: 'טקסט קצר', introHelp: 'למה כדאי להצטרף, ומה יגיע.', button: 'המילים על הכפתור' },

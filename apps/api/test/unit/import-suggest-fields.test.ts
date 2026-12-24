@@ -5,6 +5,15 @@ import { suggestFields, suggestMapping } from '../../src/domain/import/service.t
 const f = (id: string, name: string, ...aliases: string[]) => ({ id, name, kind: 'text' as const, aliases });
 const at = (headers: string[], ...defs: ReturnType<typeof f>[]) => suggestFields(headers, defs).map((x) => `${x.fieldId}@${x.column}`);
 
+describe('which column is the name', () => {
+  it('a full name first, else a first name; a last name alone is not guessed', () => {
+    const name = (...h: string[]) => suggestMapping(['email', ...h])?.name ?? null;
+    assert.deepEqual([name('Name'), name('First name'), name('first_name'), name('שם פרטי'), name('שם')], [1, 1, 1, 1, 1]);
+    assert.deepEqual([name('First name', 'Full name'), name('שם משפחה', 'שם פרטי'), name('שם פרטי', 'שם מלא')], [2, 2, 2]);
+    assert.deepEqual([name('Last name'), name('שם משפחה')], [null, null]);
+  });
+});
+
 describe('a heading that is the name of an own field', () => {
   it('is matched by name and by an earlier name, whatever the spaces, quotes and marks', () => {
     const city = f('city', 'עיר מגורים', 'יישוב'), born = f('born', 'תאריך לידה');

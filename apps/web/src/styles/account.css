@@ -6,7 +6,10 @@
 .app-header__brand{ font-weight:var(--fw-bold); font-size:var(--fs-500); }
 .app-header__address{ display:flex; align-items:center; gap:var(--sp-3); flex:1; min-inline-size:0; justify-content:center; font-size:var(--fs-200); white-space:nowrap; }
 .app-header__address .with-copy{ flex:none; }
-.app-header__address .heartbeat{ min-inline-size:0; overflow:hidden; text-overflow:ellipsis; }
+.app-header__address .heartbeat{ min-inline-size:0; overflow:hidden; }
+.app-header__address .heartbeat__text{ min-inline-size:0; overflow:hidden; text-overflow:ellipsis; }
+/* English is longer: the dot already says "listening", so the words give way before the time does. */
+@media (max-width:1599px){ :root[lang="en"] .app-header__address .heartbeat__lead{ display:none; } }
 .app-header__address-label{ font-size:var(--fs-200); color:var(--text-secondary); }
 .app-header__account{ display:flex; align-items:center; gap:var(--sp-2); margin-inline-start:auto; flex:none; }
 

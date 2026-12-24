@@ -175,7 +175,7 @@ export function ManualAddDialog({
     inFlight.current = false;
     setBusy(false);
     if (out.kind === 'added') {
-      setStep({ kind: 'done', message: `${he.imports.manualAdded} ${fill(he.imports.manualAddedGrace, { n: inviteGraceMinutes(config) })}` });
+      setStep({ kind: 'done', message: `${he.imports.manualAdded} ${inviteGraceMinutes(config) === 1 ? he.imports.manualAddedGraceOne : fill(he.imports.manualAddedGrace, { n: inviteGraceMinutes(config) })}` });
       onAdded?.();
     } else if (out.kind === 'refused') {
       // The server rolls a refused manual add back: nothing was kept. Leave the attestation behind and say why.

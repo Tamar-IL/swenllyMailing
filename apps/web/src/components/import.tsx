@@ -685,7 +685,7 @@ export function PermissionBlock({
             {importText(pasted).whatHappensList.map((item) => (
               <li key={item}>{fill(item, { n: formatNumber(count) })}</li>
             ))}
-            <li>{fill(he.imports.inviteGrace, { n: graceMinutes })}</li>
+            <li>{graceMinutes === 1 ? he.imports.inviteGraceOne : fill(he.imports.inviteGrace, { n: graceMinutes })}</li>
             {plan && plan.later > 0 ? <li>{firstHour.pace.before(plan.first, plan.later, plan.laterAfterHours)}</li> : null}
           </ul>
           <button type="button" className="btn btn--text btn--sm" aria-expanded={showInvite} onClick={() => setShowInvite((v) => !v)}>

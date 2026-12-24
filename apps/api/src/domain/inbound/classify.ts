@@ -46,8 +46,12 @@ export const intentLabel = (intent: Intent): string =>
  * ("ביטול") are not taken for leaving the list.
  */
 function subjectLeaves(subject: string | null | undefined, body: string, reading: ReplyReading): boolean {
-  if (reading !== 'unreadable' || readReply(subject) !== 'unsubscribe') return false;
-  return normalizeReply(body) === '' || !/^(?:ביטול|בטלו|לבטל|הפסיקו|להפסיק|stop)/.test(normalizeReply(subject));
+  if (reading !== 'unreadable') return false;
+  const blank = normalizeReply(body) === '';
+  // "לא רוצה, הסר" as a subject: the same short request that is read in a body. Above other words it must name the removal itself.
+  if (isPlainLeaveRequest(subject ?? '') && (blank || /ה?סיר|הסר|unsub|remove/i.test(subject ?? ''))) return true;
+  if (readReply(subject) !== 'unsubscribe') return false;
+  return blank || !/^(?:ביטול|בטלו|לבטל|הפסיקו|להפסיק|stop)/.test(normalizeReply(subject));
 }
 
 /** `sent`: the owner's own texts that our preference mails carry, so a quoted copy of one is not read as the reader's. */

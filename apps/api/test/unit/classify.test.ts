@@ -70,6 +70,19 @@ describe('D5: unsubscribe is honoured on EVERY tenant address', () => {
     }
   });
 
+  it('a sentence that only asks to leave, written in the subject', () => {
+    const signature = 'נשלח מהטלפון שלי';
+    for (const subject of ['לא רוצה, הסר', 'לא מעוניין, תסירו', 'לא רוצה לקבל יותר, הסירו אותי', 'Please remove me from your list']) {
+      for (const body of ['', signature]) for (const slot of [{ kind: 'bare' }, { kind: 'subscribe' }, { kind: 'file', token: TOKEN_A }] as const) {
+        assert.equal(classify(slot, body, subject).kind, 'unsubscribe', `${slot.kind} ${subject} / ${body}`);
+      }
+    }
+    assert.equal(classify({ kind: 'bare' }, '', 'לא מעוניין').kind, 'unsubscribe');
+    for (const [subject, body] of [['לא מעוניין', 'במשלוח לחנות, אבוא לקחת'], ['Re: הסירו אותי מהרשימה', ''], ['אל תסירו אותי', ''], ['איך מסירים כתמים', ''], ['קרם להסרה של כתמים', 'כמה עולה?']] as const) {
+      assert.equal(classify({ kind: 'bare' }, body, subject).kind, 'unknown', `${subject} / ${body}`);
+    }
+  });
+
   it('a subject never starts anything, and never overrules what the person wrote below it', () => {
     assert.deepEqual(classify({ kind: 'bare' }, '', 'הצטרפות'), { kind: 'unknown' });
     assert.deepEqual(classify({ kind: 'bare' }, '', 'כן'), { kind: 'unknown' });

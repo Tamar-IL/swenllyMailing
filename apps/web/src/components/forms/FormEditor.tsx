@@ -161,7 +161,7 @@ function Groups({ c, change, groups, need }: PartProps & { groups: GroupView[] |
       ) : null}
       {c.choice ? (
         <div className="form-choice">
-          <TextField label={e.groups.choiceLabel} value={c.choice.label} maxLength={LIMITS.label} error={need('choice', c.choice.label.trim() === '' || options.length === 0)} onChange={(ev) => setChoice({ label: ev.currentTarget.value, options })} />
+          <TextField label={e.groups.choiceLabel} value={c.choice.label} maxLength={LIMITS.label} error={need('choice', c.choice.label.trim() === '')} onChange={(ev) => setChoice({ label: ev.currentTarget.value, options })} />
           {(groups ?? []).filter((g) => !joined.has(g.id)).map((g) => {
             const o = options.find((x) => x.groupId === g.id);
             return (
@@ -171,6 +171,7 @@ function Groups({ c, change, groups, need }: PartProps & { groups: GroupView[] |
               </div>
             );
           })}
+          {options.length === 0 && need('choice', true) !== null ? <p className="form-gone" role="status">{e.missing.choiceNone}</p> : null}
           {optionGone.map((o) => <p key={o.groupId} className="form-gone">{e.groups.gone} {drop(o.groupId)}</p>)}
         </div>
       ) : null}

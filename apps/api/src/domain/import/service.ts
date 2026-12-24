@@ -144,14 +144,18 @@ export function batchView(b: BatchRow, deps: Pick<ImportDeps, 'cfg' | 'clock'>):
 }
 
 const EMAIL_HEADER = /^(e-?mail|email|mail|address|אימייל|דוא"?ל|דואר|מייל|כתובת)/i;
-const NAME_HEADER = /^(name|full ?name|שם)/i;
+const NAME_HEADER = /^(name|full ?name|שם(?!\s+(?:ה?משפחה|פרטי)))/i;
+/** Taken when the file has no full name: a first name is a name to greet by, a last name alone is not. */
+const FIRST_NAME_HEADER = /^(first[ _-]?name|given ?name|שם\s+פרטי)/i;
 const GROUP_HEADER = /^(group|קבוצה|קטגוריה|tag)/i;
 export function suggestMapping(headers: readonly string[], taken: readonly FieldColumn[] = []): Mapping | null {
   const own = new Set(taken.map((f) => f.column));
   const find = (re: RegExp, not: number[] = []) => headers.findIndex((h, i) => re.test(h.trim()) && !not.includes(i) && !own.has(i));
   const email = find(EMAIL_HEADER);
   if (email < 0) return null;
-  const name = find(NAME_HEADER, [email]); const group = find(GROUP_HEADER, [email, name]);
+  const full = find(NAME_HEADER, [email]);
+  const name = full >= 0 ? full : find(FIRST_NAME_HEADER, [email]);
+  const group = find(GROUP_HEADER, [email, name]);
   return { email, name: name >= 0 ? name : null, group: group >= 0 ? group : null };
 }
 

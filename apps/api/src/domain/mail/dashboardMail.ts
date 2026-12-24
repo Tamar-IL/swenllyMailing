@@ -338,7 +338,7 @@ function accountApprovedNotice(p: DashboardTemplateParams): RenderedMail {
 function draftReadyNotice(p: DashboardTemplateParams): RenderedMail {
   return {
     subject: 'דיוור מוכן ומחכה לאישור שלכם',
-    textBody: ['שלום,', '', ...wrap(`${said(p.who, 40) || 'עורך בצוות'} הכין דיוור וסימן שהוא מוכן.`), ...wrap(`הנושא: ${said(p.broadcastSubject, 60)}`), '',
+    textBody: ['שלום,', '', ...wrap(`דיוור מוכן ומחכה לאישור שלכם. הועבר על ידי ${said(p.who, 40) || 'עורך בצוות'}.`), ...wrap(`הנושא: ${said(p.broadcastSubject, 60)}`), '',
       'היכנסו ללוח הבקרה, למסך "דיוורים", ופתחו את הטיוטה. משם אפשר לבדוק', 'ולשלוח, או להחזיר אותה עם הערה.', '', 'שום דבר לא נשלח בלי אישור שלכם.', ''].join('\n'),
   };
 }

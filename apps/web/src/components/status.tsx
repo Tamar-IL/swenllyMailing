@@ -105,7 +105,7 @@ export function Heartbeat({ data, now }: { data: HeartbeatData | null; now: Date
         {/* What is known is when mail last reached us. A quiet hour is not a failure, and is not called one. */}
         {when === null ? hw.heartbeat.nothingYet : (
           <>
-            {data.state === 'listening' ? `${he.heartbeat.listening} · ` : null}
+            {data.state === 'listening' ? <span className="heartbeat__lead">{`${he.heartbeat.listening} · `}</span> : null}
             {/* Relative in the header, absolute always available (§6.3). */}
             <span title={formatDateTime(data.lastInboundAt!)}>{when}</span>
           </>

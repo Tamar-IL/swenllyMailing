@@ -75,7 +75,7 @@ export const editor = {
   publish: 'Publish form', publishChanges: 'Publish changes', upToDate: 'Everything is published',
   saving: 'Saving…', saved: 'Saved', savedLive: 'Saved. The changes are not published yet.', failed: 'Not saved. Trying again…',
   conflict: 'This form was changed in another window. Reload it to continue.', reload: 'Reload',
-  missing: { title: 'The title is missing', button: 'The button has no words', consent: 'The consent sentence is missing or too short', thanksTitle: 'The title after sending is missing', fields: 'A field has no question', choice: 'The topic choice is missing words' } as Record<string, string>,
+  missing: { title: 'The title is missing', button: 'The button has no words', consent: 'The consent sentence is missing or too short', thanksTitle: 'The title after sending is missing', fields: 'A field has no question', choice: 'The topic choice is unfinished', choiceNone: 'Tick at least one topic' } as Record<string, string>,
   missingLead: 'Before publishing:',
   archived: 'This form is archived. Restore it to publish changes.',
   text: { legend: 'What it says', title: 'Title', intro: 'Short text', introHelp: 'Why join, and what they will get.', button: 'Button words' },

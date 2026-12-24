@@ -383,7 +383,9 @@ export async function updateAutomation(tx: Tx, input: Actor & { id: string; name
 
 type StepInput = { parentId?: unknown; path?: unknown; condition?: unknown; groupId?: unknown; fromGroupId?: unknown; fieldId?: unknown; value?: unknown; note?: unknown;
   /** Which step it stands right after among those of its own time; `null` = before them all. Not named = where it is, or last. */
-  afterId?: unknown };
+  afterId?: unknown;
+  /** A new step only: the step it comes just before on the same line. When the new one is later, that one and all after it wait for it. */
+  beforeId?: unknown };
 
 /**
  * Where a step sits: on the main line, or on one path of a condition, and never before that condition. `self` is the step
@@ -470,6 +472,8 @@ export async function addStep(
   const delay = delayOf(input.delayMinutes);
   const place = placeOf(a, kind, input, delay);
   const target = await targetOf(tx, input.tenant.id, a, kind, input);
+  const next = input.beforeId === undefined || input.beforeId === null ? null : a.steps.find((s) => s.id === input.beforeId && s.parentId === place.parentId && s.path === place.path);
+  if (next === undefined) throw new AutomationError(400, 'automation_place_invalid');
   let id: string = randomUUID();
   if (kind === 'message') {
     id = (await createDraft(tx, {
@@ -483,7 +487,11 @@ export async function addStep(
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $4 = 'message' THEN $1::uuid END, $10, $11, $12, $13, $14, $15, $16, $17)`,
     [id, input.tenant.id, input.id, kind, Math.max(0, ...a.steps.map((s) => s.position)) + 1, delay, input.at, place.parentId, place.path,
       target.checkKind, target.groupId, target.fileId, target.messageId, target.note, target.fromGroupId, target.fieldId, target.fieldValue]);
-  await standAfter(tx, input.tenant.id, a, id, input.afterId);
+  const by = next === null ? 0 : delay - next.delayMinutes;
+  if (next !== null && by > 0) await shiftSteps(tx, input.tenant.id, [next, ...together(a, next, 'following')], by);
+  // At one time the place decides: right before `next`, which is right after whatever stands before it.
+  await standAfter(tx, input.tenant.id, a, id, next !== null && by >= 0
+    ? [...a.steps].sort((x, y) => y.position - x.position).find((s) => s.position < next.position)?.id ?? null : input.afterId);
   await log(tx, input, input.id, 'automation.changed', { what: 'step_added', kind });
   return (await getAutomation(tx, input.tenant.id, input.id))!;
 }
@@ -495,6 +503,12 @@ function together(a: AutomationView, step: AutomationStep, shift: unknown): Auto
   const from = a.steps.indexOf(step);
   const line = shift === 'inside' ? [] : a.steps.filter((s, i) => i > from && s.parentId === step.parentId && s.path === step.path);
   return [...line, ...[step, ...line].flatMap((s) => insideOf(a.steps, s.id))];
+}
+
+async function shiftSteps(tx: Tx, tenantId: string, steps: readonly AutomationStep[], by: number): Promise<void> {
+  if (by === 0 || steps.length === 0) return;
+  for (const s of steps) delayOf(s.delayMinutes + by);
+  await tx.query(`UPDATE automation_steps SET delay_minutes = delay_minutes + $3 WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, [tenantId, steps.map((s) => s.id), by]);
 }
 
 /**
@@ -515,7 +529,7 @@ export async function updateStep(tx: Tx, input: Actor & StepInput & { id: string
   const target = changesTarget ? await targetOf(tx, input.tenant.id, a, step.kind, input) : null;
   if (target?.messageId === step.id) throw new AutomationError(400, 'automation_message_not_found');
   await tx.query(`UPDATE automation_steps SET delay_minutes = $3, parent_id = $4, path = $5 WHERE tenant_id = $1 AND id = $2`, [input.tenant.id, step.id, delay, place.parentId, place.path]);
-  if (along.length > 0 && by !== 0) await tx.query(`UPDATE automation_steps SET delay_minutes = delay_minutes + $3 WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, [input.tenant.id, along.map((s) => s.id), by]);
+  await shiftSteps(tx, input.tenant.id, along, by);
   if (target) {
     await tx.query(`UPDATE automation_steps SET check_kind = $3, group_id = $4, file_id = $5, message_id = $6, note = $7, from_group_id = $8, field_id = $9, field_value = $10 WHERE tenant_id = $1 AND id = $2`,
       [input.tenant.id, step.id, target.checkKind, target.groupId, target.fileId, target.messageId, target.note, target.fromGroupId, target.fieldId, target.fieldValue]);

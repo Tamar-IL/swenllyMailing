@@ -25,7 +25,7 @@ const text = (v: unknown): string => (typeof v === 'string' ? v : '');
 const trigger = (v: unknown) => { const o = (v ?? {}) as Record<string, unknown>; return { kind: o['kind'], groupId: o['groupId'], fileId: o['fileId'], at: o['at'], fieldId: o['fieldId'], formId: o['formId'], value: o['value'], days: o['days'] }; };
 /** Only what the request named: a missing key means "leave it". */
 const named = (body: Record<string, unknown>, keys: readonly string[]) => Object.fromEntries(keys.filter((k) => k in body).map((k) => [k, body[k]]));
-const STEP_KEYS = ['kind', 'parentId', 'path', 'afterId', 'condition', 'groupId', 'fromGroupId', 'fieldId', 'value', 'note'] as const;
+const STEP_KEYS = ['kind', 'parentId', 'path', 'afterId', 'beforeId', 'condition', 'groupId', 'fromGroupId', 'fieldId', 'value', 'note'] as const;
 const listOf = (v: string | string[] | undefined): string[] => (typeof v === 'string' ? v.split(',').filter((x) => x !== '').slice(0, 30) : []);
 
 export const AUTOMATION_ROUTES: readonly DashboardRoute[] = [

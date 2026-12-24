@@ -325,6 +325,22 @@ describe('moving steps about', () => {
     });
   });
 
+  it('a new step comes before the one it was put before; when it is later, that one and all after it wait for it', async () => {
+    await inWorld('stepbefore', async (w) => {
+      const a = await make(w, { kind: 'subscribed' }); const url = `/api/automations/${a.id}/steps`;
+      const notify = (note: string, delayMinutes: number, more: object = {}) => add(w, a, { kind: 'notify_owner', note, delayMinutes, ...more });
+      const shown = async () => (await read(w, a.id)).steps.map((s) => `${s.note ?? '?'}:${s.delayMinutes / D}`);
+      // The later one was made first, so its number is the lower one.
+      const late = await notify('late', 3 * D), check = await add(w, a, { kind: 'check', delayMinutes: 4 * D, condition: { kind: 'file', fileId: null } });
+      const deep = await notify('in', 5 * D, { parentId: check, path: 'yes' }); await notify('first', 0);
+      await notify('same time', 3 * D, { beforeId: late });
+      assert.deepEqual(await shown(), ['first:0', 'same time:3', 'late:3', '?:4', 'in:5']);
+      await notify('between', D, { beforeId: late }); await notify('longer', 6 * D, { beforeId: late });
+      assert.deepEqual(await shown(), ['first:0', 'between:1', 'same time:3', 'longer:6', 'late:6', '?:7', 'in:8']);
+      assert.equal(await error(w, 'POST', url, { kind: 'notify_owner', delayMinutes: 0, beforeId: deep }), 'automation_place_invalid', 'another line');
+    });
+  });
+
   it('a condition is deleted with everything inside it only when asked to, and never with a message that went out', async () => {
     await inWorld('stepdelete', async (w) => {
       const a = await make(w, { kind: 'subscribed' }); const url = `/api/automations/${a.id}/steps`;

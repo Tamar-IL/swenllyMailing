@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isLang, LANGS } from '../../src/i18n/lang.ts';
-import { LANG_NAMES } from '../../../web/src/i18n/lang.ts';
+import { isLang, LANGS } from '../../api/src/i18n/lang.ts';
+import { LANG_NAMES } from '../src/i18n/lang.ts';
 
 test('the server accepts exactly the screen languages the web app offers', () => {
   assert.deepEqual(Object.keys(LANG_NAMES).sort(), [...LANGS].sort());

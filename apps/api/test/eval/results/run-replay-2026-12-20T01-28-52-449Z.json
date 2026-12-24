@@ -1,0 +1,13 @@
+{
+ "mode": "replay",
+ "model": "gpt-6.3-astra",
+ "effort": "low",
+ "judge": "gpt-6.3-astra",
+ "promptVersion": "ft2-3",
+ "promptSha": "5a6f057429363274",
+ "spentMicros": 0,
+ "notRun": [
+  "DR14"
+ ],
+ "results": []
+}

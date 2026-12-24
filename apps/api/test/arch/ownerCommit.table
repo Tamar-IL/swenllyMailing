@@ -26,6 +26,7 @@ PATCH /api/subscriber-fields/:id
 PATCH /api/subscribers/:id
 PATCH /api/team/members/:id
 PATCH /api/templates/:id
+POST /api/account/language
 POST /api/automations
 POST /api/automations/:id/activate
 POST /api/automations/:id/pause
@@ -54,7 +55,6 @@ POST /api/groups/:id/members/preview
 POST /api/groups/:id/refresh
 POST /api/groups/:id/rule
 POST /api/groups/:id/save
-POST /api/account/language
 POST /api/imports
 POST /api/imports/:id/commit
 POST /api/imports/:id/encoding

@@ -8,10 +8,12 @@ import { Link } from 'react-router-dom';
 import { Button, Checkbox, Loading, Modal } from './primitives.tsx';
 import { InfoStrip } from './status.tsx';
 import { UserText } from '../lib/bidi.tsx';
-import { autoMessage, delayLabel, orderedSteps, triggerSentence, useStable } from './automation.tsx';
+import { autoMessage, delayLabel, triggerSentence, repeats, triggerWho, useStable } from './automation.tsx';
+import { ExitList, StepIcon, pathWord, question, stepTitle } from './flowView.tsx';
+import * as hf from '../i18n/heFlows.ts';
 import * as hg from '../i18n/heGrowth.ts';
 import * as he from '../i18n/he.ts';
-import { api, type ActivateOutcome, type AutomationView, type BroadcastReport, type LintFinding, type StepProblem } from '../lib/api.ts';
+import { api, type ActivateOutcome, type AutomationView, type BroadcastReport, type FlowProblem, type LintFinding, type StepProblem } from '../lib/api.ts';
 import { codeOf } from '../lib/ft2.ts';
 import { useQuery } from '../lib/hooks.tsx';
 
@@ -44,30 +46,32 @@ export function ActivateDialog({
   /** The automation changed under the owner: fetch it again. Nothing was committed. */
   onStale: () => void;
 }) {
-  const steps = orderedSteps(automation.steps);
+  const steps = automation.steps;
   const [ack, setAck] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [problems, setProblems] = useState<StepProblem[]>([]);
+  const [flow, setFlow] = useState<FlowProblem[]>([]);
   const inFlight = useRef(false);
   const close = useStable(onClose);
-  useEffect(() => { if (open) { setAck(false); setError(null); setProblems([]); } }, [open]);
+  useEffect(() => { if (open) { setAck(false); setError(null); setProblems([]); setFlow([]); } }, [open]);
 
   const warned = problems.filter((p) => p.reason === 'warnings_not_acknowledged');
   const blocking = problems.filter((p) => p.reason !== 'warnings_not_acknowledged');
   const needsAck = warned.length > 0 || steps.some((s) => s.lintStatus === 'warn');
-  const numberOf = (id: string): number => steps.findIndex((s) => s.broadcastId === id) + 1;
+  const numberOf = (id: string): number => steps.find((s) => s.broadcastId === id)?.number ?? 0;
 
   const confirm = async () => {
     if (inFlight.current) return;
-    inFlight.current = true; setBusy(true); setError(null);
+    inFlight.current = true; setBusy(true); setError(null); setFlow([]);
     try {
       const out = await api<ActivateOutcome>(`/api/automations/${automation.id}/activate`, {
         method: 'POST', body: { reviewDigest: automation.reviewDigest, acknowledgeWarnings: needsAck && ack },
       });
       if (out.ok) { onDone(out.automation); return; }
       if (out.reason === 'steps_refused') setProblems(out.problems);
-      else setError(out.reason === 'no_steps' ? hg.auto.noStepsReason : out.reason === 'trigger_busy' ? hg.auto.triggerBusy : hg.auto.triggerUnusable);
+      else if (out.reason === 'flow_refused') setFlow(out.problems);
+      else setError(out.reason === 'no_steps' ? hf.activate.noSteps : out.reason === 'date_past' ? hf.trigger.datePast : out.reason === 'trigger_busy' ? hg.auto.triggerBusy : hg.auto.triggerUnusable);
     } catch (err) {
       if (codeOf(err) === 'review_changed') { setError(hg.auto.changed); setProblems([]); setAck(false); onStale(); }
       else setError(autoMessage(err));
@@ -86,20 +90,44 @@ export function ActivateDialog({
         </>
       )}
     >
-      <h4 className="dialog-sub">{hg.auto.activateWho}</h4>
-      <p><strong>{triggerSentence(automation.trigger)}</strong>. {automation.activatedAt === null ? hg.auto.onlyNew : hg.auto.onlyRecent}</p>
-      {automation.trigger.kind === 'file_requested' ? <p className="footnote">{hg.auto.fileOnlySubscribers}</p> : null}
-      <h4 className="dialog-sub">{hg.auto.activateWhat}</h4>
+      {/* The review starts being read at its top, not at the button under it. */}
+      <h4 className="dialog-sub" tabIndex={-1} data-autofocus>{hg.auto.activateWho}</h4>
+      <p><strong>{triggerSentence(automation.trigger)}</strong>. {triggerWho(automation)}</p>
+      {automation.trigger.kind === 'file_requested' || automation.trigger.kind === 'any_file_requested' ? <p className="footnote">{hg.auto.fileOnlySubscribers}</p> : null}
+      {automation.trigger.kind === 'yearly_date' ? <p className="footnote">{hf.trigger.yearlyWho}</p> : null}
+      <h4 className="dialog-sub">{hf.activate.what}</h4>
       <ol className="activate-list">
-        {steps.map((s) => (
-          <li key={s.broadcastId}>
-            <p className="activate-list__line"><span className="timeline__when">{delayLabel(s.delayMinutes)}</span> <UserText value={s.subject} /></p>
-            <StepContent broadcastId={s.broadcastId} />
-          </li>
-        ))}
+        {steps.map((s) => {
+          const parent = s.parentId === null ? undefined : steps.find((x) => x.id === s.parentId);
+          return (
+            <li key={s.id} className={parent ? 'activate-list__inner' : undefined}>
+              <p className="activate-list__line"><StepIcon kind={s.kind} /> <span className="timeline__when">{delayLabel(s.delayMinutes)}</span></p>
+              {parent?.condition ? <p className="footnote">{hf.step.placeIn(pathWord(s.path!), question(parent.condition))}</p> : null}
+              <p className="activate-list__what">{s.kind === 'message' ? <UserText value={s.subject} /> : stepTitle(s)}</p>
+              {s.note ? <p className="footnote">{hf.step.noteIs(s.note)}</p> : null}
+              {s.broadcastId ? <StepContent broadcastId={s.broadcastId} /> : null}
+            </li>
+          );
+        })}
       </ol>
+      <h4 className="dialog-sub">{hf.exits.title}</h4>
+      <ExitList automation={automation} />
+      {repeats(automation) ? <><h4 className="dialog-sub">{hf.repeat.title}</h4><p>{hf.repeat.is(automation.repeatMonths, automation.trigger.kind)}</p>{automation.trigger.byDate && automation.repeatMonths === null ? <InfoStrip tone="warn"><p>{hf.repeat.dateOnce}</p></InfoStrip> : null}</> : null}
       <p className="footnote">{hg.auto.activateRest}</p>
 
+      {flow.length > 0 ? (
+        <InfoStrip tone="warn">
+          <div role="alert">
+            <p><strong>{hg.auto.problemsTitle}</strong></p>
+            <ul className="problem-list">
+              {flow.map((p) => {
+                const at = steps.find((s) => s.id === p.stepId);
+                return <li key={`${p.stepId}:${p.code}`}><strong>{at ? stepTitle(at) : p.code === 'repeat_too_long' ? hf.repeat.title : hf.exits.title}</strong>: {p.code === 'loop' ? hf.activate.loop(p.through ?? []) : p.code === 'repeat_too_long' ? hf.repeat.dateMax(p.max ?? 1) : hf.activate.problem[p.code]}</li>;
+              })}
+            </ul>
+          </div>
+        </InfoStrip>
+      ) : null}
       {blocking.length > 0 ? (
         <InfoStrip tone="warn">
           <div role="alert">
@@ -130,8 +158,8 @@ export function ActivateDialog({
               </li>
             ))}
             {warned.length === 0 ? steps.filter((s) => s.lintStatus === 'warn').map((s) => (
-              <li key={s.broadcastId}>
-                <Link to={composerLink(s.broadcastId, automation.id)}>{he.interpolate(hg.auto.fixStep, { n: numberOf(s.broadcastId) }).join('')}</Link>
+              <li key={s.id}>
+                <Link to={composerLink(s.id, automation.id)}>{he.interpolate(hg.auto.fixStep, { n: s.number ?? 0 }).join('')}</Link>
               </li>
             )) : null}
           </ul>

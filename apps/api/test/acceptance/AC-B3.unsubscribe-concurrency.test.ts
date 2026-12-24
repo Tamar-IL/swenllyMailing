@@ -1,7 +1,7 @@
 /**
  * AC-B3 / code review M3's sibling finding — two concurrent unsubscribe triggers for the same
  * subscriber (e.g. a `+unsub-<token>@` reply landing at the same instant as an RFC 8058 one-click
- * POST) must produce exactly one acknowledgement mail, not two.
+ * POST) must never produce two acknowledgement mails: one if the mailed request won, none if the one-click did.
  *
  * Same class of bug as the confirm race (`AC-S2.confirm-concurrency.test.ts`), same fix shape: the
  * `status <> 'UNSUBSCRIBED'` guard in the UPDATE, checked by rowcount, is what actually decides
@@ -29,7 +29,7 @@ describe('AC-B3 / M3 sibling: two concurrent unsubscribe triggers for the same s
   });
   after(async () => { await t?.drop(); });
 
-  it('exactly one unsubscribe-ack, and the subscriber is UNSUBSCRIBED exactly once', async () => {
+  it('at most one unsubscribe-ack, and the subscriber is UNSUBSCRIBED exactly once', async () => {
     const email = 'racer@shop.example';
     const subscriberId = await subscribeAndConfirm(t, shop, email, 'racer');
     const token = (await subscribers(t.db, shop.id)).find((s) => s.email === email)!.unsubscribeToken;
@@ -58,9 +58,10 @@ describe('AC-B3 / M3 sibling: two concurrent unsubscribe triggers for the same s
     const row = (await subscribers(t.db, shop.id)).find((s) => s.email === email);
     assert.equal(row?.status, 'UNSUBSCRIBED');
 
+    // Either may win. A one-click POST proves no sender, so by rule (RT2-08) it is never acknowledged; the mailed request is, once.
     const acks = t.outbound.to(email);
-    assert.equal(acks.length, 1,
-      `expected exactly one unsubscribe-ack mail; the bug sends a second one from the loser. Got: ${acks.length}`);
+    const expected = outcomes[0]!.kind === 'unsubscribed' ? 1 : 0;   // [0] is the mailed request
+    assert.equal(acks.length, expected, `expected ${expected} unsubscribe-ack mail(s); the bug sends one from the loser too. Got: ${acks.length}`);
 
     const granted = (await auditRows(t.db, shop.id))
       .filter((r) => r.action === 'unsubscribe.applied' && r.decision === 'granted');

@@ -47,10 +47,13 @@ export const select = {
   bar: 'פעולות על הנבחרים',
   chosen: (n: number) => count(n, 'נבחר נרשם אחד', 'נבחרו שני נרשמים', (x) => `נבחרו ${x} נרשמים`),
   allChosen: (n: number) => count(n, 'נבחר הנרשם היחיד שמתאים', 'נבחרו שני הנרשמים שמתאימים', (x) => `נבחרו כל ${x} הנרשמים שמתאימים`),
+  /** Everyone who matches, less the ones the owner unticked. `n` = who is left. */
+  allBut: (n: number, out: number) => `${count(n, 'נבחר נרשם אחד', 'נבחרו שני נרשמים', (x) => `נבחרו ${x} נרשמים`)}: כל מי שמתאים, חוץ ${count(out, 'מאחד שהורדתם', 'משניים שהורדתם', (x) => `מ־${x} שהורדתם`)}`,
   chooseAll: (n: number) => `לבחור את כל ה־${num(n)} שמתאימים`,
   clear: 'ביטול הבחירה',
   addToGroup: 'הוספה לקבוצה', removeFromGroup: 'הסרה מקבוצה', export: 'ייצוא לקובץ', unsubscribe: 'הסרה מהרשימה',
   exported: 'הקובץ ירד למחשב.', exportFailed: 'לא הצלחנו להכין את הקובץ. נסו שוב.',
+  tooManyOut: (max: number) => `אפשר להוריד ביד עד ${num(max)} מתוך כולם. כדי להוריד יותר, סננו את הרשימה.`,
   tooMany: (max: number) => `אפשר לבחור ביד עד ${num(max)}. כדי לבחור יותר, סננו ובחרו את כל מי שמתאים.`,
 };
 
@@ -78,8 +81,12 @@ export const bulk = {
   nothing: { add_to_group: 'כולם כבר בקבוצה.', remove_from_group: 'אף אחד מהם לא בקבוצה.', unsubscribe: 'כולם כבר לא פעילים.' } as Record<BulkAction, string>,
   confirm: (a: BulkAction, n: number): string => (a === 'add_to_group' ? `הוספת ${people(n)}` : a === 'remove_from_group' ? `הוצאת ${people(n)}` : `הסרת ${people(n)}`),
   changed: 'הרשימה השתנתה בינתיים. אלה המספרים המעודכנים, אשרו שוב.',
-  done: (a: BulkAction, n: number, group: string): string => (a === 'add_to_group' ? `${people(n)} נוספו לקבוצה "${group}".`
-    : a === 'remove_from_group' ? `${people(n)} הוצאו מהקבוצה "${group}".` : `${people(n)} הוסרו מהרשימה.`),
+  takesTime: 'ברשימה גדולה זה לוקח כמה שניות. השאירו את החלון פתוח.',
+  /** The server stopped half way: who is off the list is fully off, and the rest were not touched. */
+  partial: (gone: number, left: number): string => `${count(gone, 'נרשם אחד הוסר', 'שני נרשמים הוסרו', (x) => `${x} נרשמים הוסרו`)}, ו${count(left, 'אחד עוד ברשימה', 'שניים עוד ברשימה', (x) => `־${x} עוד ברשימה`)}: הפעולה נעצרה באמצע.`,
+  partialNext: 'אפשר להמשיך מכאן.',
+  done: (a: BulkAction, n: number, group: string): string => (a === 'add_to_group' ? `${people(n)} ${n === 1 ? 'נוסף' : 'נוספו'} לקבוצה "${group}".`
+    : a === 'remove_from_group' ? `${people(n)} ${n === 1 ? 'הוצא' : 'הוצאו'} מהקבוצה "${group}".` : `${people(n)} ${n === 1 ? 'הוסר' : 'הוסרו'} מהרשימה.`),
 };
 
 const KIND: Record<FieldKind, string> = { text: 'טקסט', number: 'מספר', date: 'תאריך' };
@@ -188,9 +195,10 @@ export const history = {
   } as Record<string, string>,
   skippedOther: 'סיבה אחרת',
   exported: (rows: number, all: boolean) => (all ? `ייצוא של כל הרשימה: ${people(rows)}` : `ייצוא של ${people(rows)}`),
-  bulk: (action: string, n: number, group: string | null): string => {
+  bulk: (action: string, n: number, group: string | null, remaining = 0): string => {
+    if (remaining > 0) return bulk.partial(n, remaining);
     const g = group === null ? 'קבוצה שנמחקה' : `הקבוצה "${group}"`;
-    return action === 'add_to_group' ? `${people(n)} נוספו אל ${g}` : action === 'remove_from_group' ? `${people(n)} הוצאו מתוך ${g}` : `${people(n)} הוסרו מהרשימה`;
+    return action === 'add_to_group' ? `${people(n)} ${n === 1 ? 'נוסף' : 'נוספו'} אל ${g}` : action === 'remove_from_group' ? `${people(n)} ${n === 1 ? 'הוצא' : 'הוצאו'} מתוך ${g}` : `${people(n)} ${n === 1 ? 'הוסר' : 'הוסרו'} מהרשימה`;
   },
   fieldCreated: (n: string) => `נוצר השדה "${n}"`,
   fieldRenamed: (was: string, n: string) => `השדה "${was}" נקרא עכשיו "${n}"`,

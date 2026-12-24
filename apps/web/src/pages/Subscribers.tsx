@@ -39,8 +39,8 @@ import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
 type TabKey = SubscriberStatus | 'ALL';
 const TAB_ORDER: TabKey[] = ['ACTIVE', 'PENDING', 'UNSUBSCRIBED', 'BOUNCED', 'ALL'];
 const GROUPS_SHOWN = 3;
-/** Rows picked by hand, or everyone the filter matches: the server works that one out itself. */
-type Picked = { all: false; ids: ReadonlySet<string> } | { all: true };
+/** Rows picked by hand, or everyone the filter matches less the ones unticked (`except`): the server works that one out itself. */
+type Picked = { all: false; ids: ReadonlySet<string> } | { all: true; except: ReadonlySet<string> };
 const NOBODY: Picked = { all: false, ids: new Set() };
 
 export function SubscribersScreen() {
@@ -110,16 +110,16 @@ export function SubscribersScreen() {
     } finally { setBusy(false); }
   }, [toast, page]);
 
-  const selected = (row: PeopleRow): boolean => picked.all || picked.ids.has(row.id);
+  const selected = (row: PeopleRow): boolean => (picked.all ? !picked.except.has(row.id) : picked.ids.has(row.id));
   const toggle = (some: PeopleRow[], on: boolean) => setPicked((prev) => {
-    // Unticking one person of "everyone" leaves the others that are on the screen.
-    const next = new Set(prev.all ? rows.map((r) => r.id) : prev.ids);
-    for (const r of some) if (on) next.add(r.id); else next.delete(r.id);
-    return { all: false, ids: next };
+    // Unticking one person of "everyone" takes out that person. It never shrinks the selection to what is on the screen.
+    const next = new Set(prev.all ? prev.except : prev.ids);
+    for (const r of some) if (on !== prev.all) next.add(r.id); else next.delete(r.id);
+    return prev.all ? { all: true, except: next } : { all: false, ids: next };
   });
   const allShown = rows.length > 0 && rows.every(selected);
-  const pickedCount = picked.all ? total : picked.ids.size;
-  const selection = picked.all ? { filter: filterOf(state) } : { ids: [...picked.ids] };
+  const pickedCount = picked.all ? Math.max(total - picked.except.size, 0) : picked.ids.size;
+  const selection = picked.all ? { filter: filterOf(state), except: [...picked.except] } : { ids: [...picked.ids] };
   const exportPicked = async () => {
     setExporting(true);
     try { await downloadSelection(selection); toast(t.select.exported); }
@@ -245,9 +245,9 @@ export function SubscribersScreen() {
           {owner && pickedCount > 0 ? (
             <div className="bulk-bar" role="region" aria-label={t.select.bar}>
               <p className="bulk-bar__count" role="status">
-                <strong>{picked.all ? t.select.allChosen(total) : t.select.chosen(pickedCount)}</strong>
+                <strong>{picked.all ? (picked.except.size > 0 ? t.select.allBut(pickedCount, picked.except.size) : t.select.allChosen(total)) : t.select.chosen(pickedCount)}</strong>
                 {!picked.all && allShown && total > rows.length
-                  ? <Button variant="text" size="sm" onClick={() => setPicked({ all: true })}>{t.select.chooseAll(total)}</Button> : null}
+                  ? <Button variant="text" size="sm" onClick={() => setPicked({ all: true, except: new Set() })}>{t.select.chooseAll(total)}</Button> : null}
               </p>
               <div className="bulk-bar__actions">
                 <Button variant="secondary" size="sm" onClick={() => setAction('add_to_group')}>{t.select.addToGroup}</Button>

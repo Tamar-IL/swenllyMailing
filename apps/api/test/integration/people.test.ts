@@ -9,6 +9,7 @@ import { createTenant, createTestApp, type TestApp, type TestTenant } from '../h
 import { manualClock, type ManualClock } from '../../src/lib/clock.ts';
 import { composeBroadcast, configureSender, subscribeAndConfirm } from '../helpers/broadcast.ts';
 import { api, signIn, type Session } from '../helpers/dashboard.ts';
+import { commitBulk, previewBulk, type Run } from '../../src/domain/people/bulk.ts';
 import { readyBody, uploadCsv, type BatchView } from '../helpers/imports.ts';
 
 const DAY = 86_400_000;
@@ -185,6 +186,17 @@ describe('bulk actions', () => {
     await (await bulk({ action: 'add_to_group', groupId: id['big'], selection: { filter: {} } })).commit(); await (await bulk({ action: 'remove_from_group', groupId: id['big'], selection: { filter: {} } })).commit();
     assert.equal((await list({ status: 'ACTIVE' })).total, 2); assert.equal((await sql(`SELECT 1 FROM consent_records WHERE state <> 'revoked'`)).length, consents);
   });
+  it('everyone who matches except a few: they are left out of the count, of the action and of the file, and the review is bound to them', async () => {
+    const out = (await list({ q: 'p01' })).rows.map((r) => r.id).slice(0, 3), g = await newGroup('בלי שלושה');
+    const body = { action: 'add_to_group', groupId: g, selection: { filter: { q: 'p01' }, except: out } };
+    const b = await bulk(body); assert.equal(b.preview.effect.selected, 7);
+    const wider = await call<{ error: string }>('POST', '/api/subscribers/bulk', { ...body, selection: { filter: { q: 'p01' } }, reviewDigest: b.preview.reviewDigest }); assert.equal(wider.body.error, 'review_changed');
+    assert.equal((await b.commit()).body.effect.changed, 7);
+    assert.equal((await sql(`SELECT 1 FROM group_members WHERE group_id = $1 AND subscriber_id = ANY($2::uuid[])`, [g, out])).length, 0);
+    assert.equal((await call<string>('POST', '/api/subscribers/export', { selection: body.selection })).body.trim().split('\r\n').length, 8);
+    const refused = async (except: unknown) => (await call<{ error: string }>('POST', '/api/subscribers/bulk/preview', { ...body, selection: { filter: {}, except } })).body.error;
+    assert.equal(await refused(['x']), 'invalid_ids'); assert.equal(await refused('all'), 'invalid_ids'); assert.equal(await refused(Array(1001).fill(out[0])), 'too_many_exceptions');
+  });
   it('refuses another account\'s person, a smart group, an unknown action, and a commit with no digest', async () => {
     const code = async (body: object) => (await call<{ error: string }>('POST', '/api/subscribers/bulk/preview', body)).body.error;
     assert.equal(await code({ action: 'unsubscribe', selection: { ids: [id['foreign']] } }), 'unknown_subscribers');
@@ -206,11 +218,17 @@ describe('import into fields', () => {
   it('maps columns, counts cells it cannot read, updates people already here only when asked, and invites as before', async () => {
     const csv = 'email,name,town,born,skip\nnew1@lists.example,אבי,חיפה,3.4.1980,secret\nnew2@lists.example,,עכו,not a date,x\nron@reader.example,רון מהקובץ,טבריה,,y\ndina@reader.example,אחרת,,1.2.1970,z\n';
     const b = (await uploadCsv(t, s, Buffer.from(csv))).body; await t.app.worker.drain();
-    const map = (fields: unknown) => call<BatchView & { error?: string; fieldIssues: Record<string, number> }>('POST', `/api/imports/${b.id}/mapping`, { email: 0, name: 1, group: null, fields });
+    const map = (fields: unknown) => call<BatchView & { error?: string; fieldIssues: Record<string, number>; fieldsUpdatedAt: string | null }>('POST', `/api/imports/${b.id}/mapping`, { email: 0, name: 1, group: null, fields });
     assert.equal((await map([{ fieldId: field['city'], column: 0 }])).status, 400, 'one column, one use'); assert.equal((await map([{ fieldId: id['dina'], column: 2 }])).body.error, 'field_not_found');
     const m = await map([{ fieldId: field['city'], column: 2 }, { fieldId: field['bday'], column: 3 }]);
     assert.equal(m.status, 200, JSON.stringify(m.body)); assert.deepEqual(m.body.counts, { new: 2, already_on_list: 2 }); assert.deepEqual(m.body.fieldIssues, { [field['bday']!]: 1 });
     assert.equal((await call('POST', `/api/imports/${b.id}/update-existing`, { reviewDigest: 'f'.repeat(64) })).status, 409);
+    // Mapping again, or reading the file in another encoding, starts over: what was written came from the earlier mapping.
+    const updated = async () => (await call<{ fieldsUpdatedAt: string | null }>('GET', `/api/imports/${b.id}`)).body.fieldsUpdatedAt;
+    const first = await map([{ fieldId: field['bday'], column: 3 }]);
+    assert.equal((await call('POST', `/api/imports/${b.id}/update-existing`, { reviewDigest: first.body.reviewDigest })).status, 200); assert.ok(await updated());
+    m.body = (await map([{ fieldId: field['city'], column: 2 }, { fieldId: field['bday'], column: 3 }])).body;
+    assert.equal(m.body.fieldsUpdatedAt, null); assert.equal(await updated(), null);
     const before = await sql(`SELECT status, activated_at, source FROM subscribers WHERE id = $1`, [id['ron']]);
     assert.equal((await call<{ people: number }>('POST', `/api/imports/${b.id}/update-existing`, { reviewDigest: m.body.reviewDigest })).body.people, 2);
     assert.deepEqual(await sql(`SELECT status, activated_at, source FROM subscribers WHERE id = $1`, [id['ron']]), before);
@@ -257,5 +275,65 @@ describe('history, suggestions and clean-up', () => {
     const mail = (from: string, dmarc: string) => t.db.withSystem((tx) => tx.query(`INSERT INTO inbound_messages (provider_message_id, recipient, tenant_id, from_address, dmarc, auth_source, received_at, purge_after) VALUES ($1,'x',$2,$3::citext,$4::auth_verdict,'header',$5,$5::timestamptz + interval '14 days')`, [`m-${from}-${dmarc}`, shop.id, from, dmarc, clock.now()]));
     await mail('dina@reader.example', 'fail'); assert.equal((await clean()).silent, 2);
     await mail('dina@reader.example', 'pass'); assert.equal((await clean()).silent, 1);
+  });
+});
+
+describe('many people leaving at once', () => {
+  let user = ''; let n = 0;
+  const wave = async () => {
+    const tag = `wave${++n}`;
+    await sql(`INSERT INTO subscribers (tenant_id, email, consent_mode, unsubscribe_token, pending_expires_at) SELECT $1, $3 || '-' || i || '@many.example', 'double_opt_in',
+       translate(rpad(md5($3 || i::text), 26, 'a'), '01890', 'abcde'), $2::timestamptz + interval '7 days' FROM generate_series(1, 25) i`, [shop.id, clock.now(), tag]);
+    user ||= (await sql<{ id: string }>(`SELECT actor_user_id AS id FROM audit_log WHERE action = 'subscribers.exported' LIMIT 1`))[0]!.id;
+    const body = { action: 'unsubscribe', selection: { filter: { q: `${tag}-` } } };
+    const p = await t.db.withTenant(shop.id, (tx) => previewBulk(tx, shop.id, body, clock.now()));
+    const left = async () => (await sql<{ id: string }>(`SELECT id FROM subscribers WHERE email::text LIKE $1 AND status = 'PENDING' ORDER BY id`, [`${tag}-%`])).map((x) => x.id);
+    return { tag, body, left, input: { tenantId: shop.id, userId: user, userEmail: 'o@x.example', body, reviewDigest: p.reviewDigest, at: clock.now() } };
+  };
+  const run: Run = (fn) => t.db.withTenant(shop.id, fn);
+
+  it('goes in steps: while one person is busy elsewhere, the ones before are done and free', async () => {
+    const w = await wave(); const last = (await w.left()).at(-1)!;
+    const c = new pg.Client({ connectionString: dbUrl('postgres', t.database) }); await c.connect();
+    try {
+      await c.query('BEGIN'); await c.query('SELECT 1 FROM subscribers WHERE id = $1 FOR UPDATE', [last]);
+      const going = commitBulk(run, w.input, 10);
+      for (let i = 0; i < 60 && (await w.left()).length > 5; i++) await new Promise((r) => setTimeout(r, 25));
+      assert.equal((await w.left()).length, 5, 'two whole steps are already saved');
+      await c.query('ROLLBACK');
+      const out = await going; assert.ok(out.ok); assert.deepEqual([out.effect.changed, out.remaining], [25, 0]);
+    } finally { await c.end(); }
+    assert.equal((await w.left()).length, 0);
+  });
+  it('a step that lost a deadlock is repeated', async () => {
+    const w = await wave(); let calls = 0;
+    const out = await commitBulk((fn) => (++calls === 3 ? Promise.reject(Object.assign(new Error('deadlock'), { code: '40P01' })) : run(fn)), w.input, 10);
+    assert.ok(out.ok); assert.deepEqual([out.effect.changed, out.remaining], [25, 0]);
+  });
+  it('stopped half way: says how many remain, everyone who left is fully off, the log has the true number, and again takes the rest', async () => {
+    const w = await wave(); let calls = 0;
+    const out = await commitBulk((fn) => (++calls === 3 ? Promise.reject(new Error('connection lost')) : run(fn)), w.input, 10);
+    assert.ok(out.ok); assert.deepEqual([out.effect.changed, out.remaining, (await w.left()).length], [10, 15, 15]);
+    assert.equal((await sql(`SELECT 1 FROM subscribers s JOIN suppressions x ON x.tenant_id = s.tenant_id AND x.email = s.email WHERE s.email::text LIKE $1`, [`${w.tag}-%`])).length, 10);
+    assert.equal((await sql(`SELECT 1 FROM audit_log WHERE action = 'subscribers.bulk_action' AND detail->>'changed' = '10' AND detail->>'remaining' = '15'`)).length, 1);
+    const b = await bulk(w.body); assert.equal(b.preview.effect.changed, 15);
+    const done = await call<{ effect: Effect; remaining: number }>('POST', '/api/subscribers/bulk', { ...w.body, reviewDigest: b.preview.reviewDigest });
+    assert.deepEqual([done.body.effect.changed, done.body.remaining, (await w.left()).length], [15, 0, 0]);
+  });
+  it('nothing done at all is an error, not a result', async () => {
+    const w = await wave(); let calls = 0;
+    await assert.rejects(commitBulk((fn) => (++calls === 2 ? Promise.reject(new Error('connection lost')) : run(fn)), w.input, 10), /connection lost/);
+    assert.equal((await w.left()).length, 25);
+  });
+});
+
+describe('import: another reading of the same file', () => {
+  it('forgets that details were updated', async () => {
+    const b = (await uploadCsv(t, s, Buffer.from('email,name\nron@reader.example,Ron\n'))).body; await t.app.worker.drain();
+    const m = await call<BatchView>('POST', `/api/imports/${b.id}/mapping`, { email: 0, name: 1, group: null, fields: [] });
+    assert.equal((await call('POST', `/api/imports/${b.id}/update-existing`, { reviewDigest: m.body.reviewDigest })).status, 200);
+    const r = await call<{ fieldsUpdatedAt: string | null }>('POST', `/api/imports/${b.id}/encoding`, { encoding: 'windows-1255' }); assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.fieldsUpdatedAt, null);
+    assert.equal((await call('DELETE', `/api/imports/${b.id}`)).status, 200);
   });
 });

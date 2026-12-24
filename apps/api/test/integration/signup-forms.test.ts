@@ -12,6 +12,7 @@ import { api, signIn, type Session } from '../helpers/dashboard.ts';
 import { broadcastRecipients, configureSender, subscribeAndConfirm } from '../helpers/broadcast.ts';
 import { deliverInbound } from '../helpers/inbound.ts';
 import { scenarios } from '../../src/adapters/fakes/scenarios.ts';
+import { sweepAutomations } from '../../src/domain/automations/sweep.ts';
 import { FORM_RATE, countedAddress, countedIp, takeAttempt } from '../../src/domain/forms/limits.ts';
 import type { FormContent } from '../../src/domain/forms/model.ts';
 import type { FormView } from '../../src/domain/forms/service.ts';
@@ -583,5 +584,24 @@ describe('the owner\'s side', () => {
     const html = share.body.html;
     assert.ok(html.includes(`action="${form.url}"`) && !/<script|src=|@import|url\(/i.test(html));
     assert.ok(html.includes(`name="f_${field}"`) && html.includes('name="email"') && html.includes('name="website"'));
+  });
+
+  it('the answer, and not the request, starts the automations for a new subscriber and for a member of the form\'s group', async () => {
+    const form = await makeForm('מתחיל סדרה', asking);
+    type A = { automation: { id: string; reviewDigest: string } };
+    const ids: string[] = [];
+    for (const trigger of [{ kind: 'subscribed' }, { kind: 'joined_group', groupId: regulars }]) {
+      const a = (await api<A>(t, s, 'POST', '/api/automations', { name: `סדרה ${trigger.kind === 'subscribed' ? 'א' : 'ב'}`, trigger })).body.automation;
+      const v = (await api<A>(t, s, 'POST', `/api/automations/${a.id}/steps`, { kind: 'message', subject: `סדרה-${trigger.kind}`, delayMinutes: 0, bodyText: 'שלום' })).body.automation;
+      const on = await api<{ ok: boolean }>(t, s, 'POST', `/api/automations/${a.id}/activate`, { reviewDigest: v.reviewDigest, acknowledgeWarnings: true });
+      assert.equal(on.body.ok, true, JSON.stringify(on.body)); ids.push(a.id);
+    }
+    await clock.advance(60_000);
+    const sweep = () => sweepAutomations(t.db, t.app.queue, clock.now(), { billingEnabled: false, onError: (_id, e) => { throw e; } });
+    const runs = () => sql<{ id: string }>(`SELECT automation_id AS id FROM automation_runs ORDER BY 1`);
+    await fill(form, { email: 'series@mail.example' }); await sweep();
+    assert.deepEqual(await runs(), []);
+    await reply('series@mail.example'); await clock.advance(1_000); await sweep();
+    assert.deepEqual((await runs()).map((r) => r.id), [...ids].sort());
   });
 });

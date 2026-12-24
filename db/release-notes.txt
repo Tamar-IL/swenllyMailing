@@ -1,0 +1,27 @@
+# db/release-notes.txt - can the previous release keep running on the schema this migration leaves behind?
+# Read by scripts/migrate.ts --pending-stop-first, which scripts/deploy/release.sh asks before it touches anything.
+#
+#   stop-first  The previous release would break, or would send or show something wrong, on this schema or on rows the new
+#               release writes. release.sh stops web and worker, dumps, migrates, and never brings the old image back by itself.
+#   compatible  The previous release runs on it as before. release.sh migrates while it is serving, and may restore it.
+#
+# EVERY migration from 0351 on needs an answer: a line here, or in the file itself a line of its own that says
+# "-- release: stop-first" or "-- release: compatible". A migration that may already be applied somewhere is answered HERE:
+# migrations are checksummed, so its file must not change. apps/api/test/unit/release-notes.test.ts fails without an answer.
+stop-first 0351_email_design.sql              the old worker mails a designed message as plain text: names unfilled, and every group's private blocks to everyone
+compatible 0352_smart_group_source.sql        one more value for where a member came from; nothing old reads it to decide
+stop-first 0353_smart_groups_automations.sql  the old worker takes a step of an automation for an ordinary broadcast: no Shabbat hold, and it closes it when the queue is empty
+compatible 0354_pause_plan_limit.sql          one more reason for a pause; the old send job skips a paused broadcast whatever the reason
+stop-first 0355_step_since.sql                the old web cannot add a message to an automation any more: the row needs a value it does not write
+compatible 0356_campaigns.sql                 new empty columns, and a rule against deleting what was sent, which the old release never did
+stop-first 0360_subscriber_fields.sql         the old worker mails "{city}" as typed, and cannot read a group rule that asks about a field
+compatible 0361_import_fields.sql             new columns the old import never fills
+compatible 0362_people_indexes.sql            indexes only
+stop-first 0365_pictures_brand.sql            the old worker cannot render a message with a picture
+compatible 0366_pause_picture_missing.sql     one more reason for a pause, as in 0354
+compatible 0385_automation_flow_values.sql    enum values that only the flows of 0386 write
+stop-first 0386_automation_flows.sql          drops columns the old sweep and screens read, and replaces the unique key the old sweep names in ON CONFLICT
+stop-first 0387_automation_repeat.sql         the release before it takes the second time round for the first, and would send again or not at all
+compatible 0400_signup_form_enums.sql         enum values that only the forms of 0401 write
+stop-first 0401_signup_forms.sql              the old worker drops the "yes" of somebody who filled in a form, keeps what was typed past its time, and cannot read a group rule that asks about a form
+stop-first 0402_consent_records_web_form.sql  the old release shows a consent given through a form as an incomplete one that came by mail

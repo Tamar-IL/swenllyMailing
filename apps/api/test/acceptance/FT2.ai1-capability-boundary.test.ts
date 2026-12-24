@@ -54,6 +54,7 @@ const OPS: Record<string, Op> = {
   groupRule: { kind: 'rows', tables: ['groups'], sql: `UPDATE groups SET rule = '{"match":"all","conditions":[{"kind":"joined","op":"within","days":30}]}'::jsonb WHERE tenant_id = $1 AND name = 'owner group'` },
   // ---- automations (no grant at all; attaching a draft to one is a broadcasts column the assistant cannot write) ----
   automations: { kind: 'grant', tables: ['automations'], sql: `UPDATE automations SET status = 'active', activated_at = now() WHERE tenant_id = $1` },
+  automationFlow: { kind: 'grant', tables: ['automation_steps', 'automation_exits', 'automation_runs', 'automation_run_steps'], sql: `UPDATE automation_steps SET delay_minutes = 1 WHERE tenant_id = $1` },
   automationStep: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET body_text = 'tampered' WHERE tenant_id = $1 AND automation_id IS NOT NULL` },
   // ---- the owner's private filing of a mailing, and deleting one ----
   campaignFiling: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET internal_name = 'renamed', edited_at = now() WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
@@ -101,13 +102,13 @@ const OPS: Record<string, Op> = {
 const ROUTES: Record<string, (keyof typeof OPS)[]> = {
   'DELETE /api/assistant/conversation': ['deleteConversation'],
   'DELETE /api/automations/:id': ['automations'],
-  'DELETE /api/automations/:id/steps/:stepId': ['automationStep'],
+  'DELETE /api/automations/:id/steps/:stepId': ['automationStep', 'automationFlow'],
   'DELETE /api/broadcasts/:id/send-lock': ['sendLock'],
   'DELETE /api/groups/:id': ['groupDelete'],
   'DELETE /api/imports/:id': ['importBatch', 'importRows'],
   'DELETE /api/templates/:id': ['templateDelete'],
-  'PATCH /api/automations/:id': ['automations'],
-  'PATCH /api/automations/:id/steps/:stepId': ['automationStep'],
+  'PATCH /api/automations/:id': ['automations', 'automationFlow'],
+  'PATCH /api/automations/:id/steps/:stepId': ['automationStep', 'automationFlow'],
   'PATCH /api/broadcasts/:id': ['audience', 'lintVerdict'],
   'PATCH /api/groups/:id': ['groupRename'],
   'PATCH /api/settings': ['settings'],
@@ -117,7 +118,7 @@ const ROUTES: Record<string, (keyof typeof OPS)[]> = {
   'POST /api/automations': ['automations'],
   'POST /api/automations/:id/activate': ['automations', 'automationStep'],
   'POST /api/automations/:id/pause': ['automations'],
-  'POST /api/automations/:id/steps': ['automationStep'],
+  'POST /api/automations/:id/steps': ['automationStep', 'automationFlow'],
   'POST /api/billing/cancel': ['billing'],
   'POST /api/broadcasts': ['insertScheduled'],
   'POST /api/broadcasts/:id/acknowledge-warnings': ['ackWarnings'],
@@ -229,8 +230,9 @@ describe('AI-1 / FT2-AC-2: the assistant role is refused on every owner-commit o
     await su.query(`INSERT INTO broadcasts (tenant_id, subject, body_text, has_advertising_label, has_sender_identification, has_optout_instructions, lint_status, lint_checked_at) SELECT $1, 'draft', 'body', true, true, true, 'pass', now() WHERE NOT EXISTS (SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND status = 'draft')`, [shop.id]);
     await su.query(`INSERT INTO groups (tenant_id, name, name_origin, owner_saved_at) VALUES ($1, 'owner group', 'owner_typed', now())`, [shop.id]);
     await su.query(`INSERT INTO templates (tenant_id, name, subject, body_text, created_by_actor, owner_saved_at, created_at, updated_at) VALUES ($1,'owner tpl','s','b','user', now(), now(), now())`, [shop.id]);
-    await su.query(`WITH a AS (INSERT INTO automations (tenant_id, name, trigger_kind, created_at, updated_at) VALUES ($1,'סדרה','subscribed', now(), now()) RETURNING id)
-      INSERT INTO broadcasts (tenant_id, subject, body_text, audience_kind, automation_id, step_position, delay_minutes, step_since, has_advertising_label, has_sender_identification, has_optout_instructions, lint_status, lint_checked_at) SELECT $1, 'step', 'body', NULL, a.id, 1, 0, now(), true, true, true, 'pass', now() FROM a`, [shop.id]);
+    await su.query(`WITH a AS (INSERT INTO automations (tenant_id, name, trigger_kind, created_at, updated_at) VALUES ($1,'סדרה','subscribed', now(), now()) RETURNING id), b AS (
+      INSERT INTO broadcasts (tenant_id, subject, body_text, audience_kind, automation_id, has_advertising_label, has_sender_identification, has_optout_instructions, lint_status, lint_checked_at) SELECT $1, 'step', 'body', NULL, a.id, true, true, true, 'pass', now() FROM a RETURNING id, automation_id)
+      INSERT INTO automation_steps (id, tenant_id, automation_id, kind, position, delay_minutes, since, broadcast_id) SELECT id, $1, automation_id, 'message', 1, 0, now(), id FROM b`, [shop.id]);
     await su.query(`INSERT INTO groups (tenant_id, name, name_origin) VALUES ($1, 'assistant proposal', 'assistant')`, [shop.id]);
     await su.query(`INSERT INTO templates (tenant_id, name, subject, body_text, created_by_actor, created_at, updated_at) VALUES ($1,'assistant tpl','s','b','assistant', now(), now())`, [shop.id]);
     await su.query(`INSERT INTO test_sends (tenant_id, source_kind, requested_by, requested_at) VALUES ($1,'neutral','user', now())`, [shop.id]);

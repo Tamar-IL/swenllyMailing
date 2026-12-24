@@ -223,7 +223,7 @@ export async function deleteGroup(
   return { deleted: true, draftsCleared: cleared.rowCount ?? 0 };
 }
 
-export type MemberRow = { subscriberId: string; email: string; status: string; addedAt: string; source: 'import' | 'manual' | 'rule' };
+export type MemberRow = { subscriberId: string; email: string; status: string; addedAt: string; source: 'import' | 'manual' | 'rule' | 'automation' };
 
 export async function listMembers(
   tx: Tx, tenantId: string, groupId: string, page: number, pageSize = 50,

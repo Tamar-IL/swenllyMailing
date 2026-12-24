@@ -74,7 +74,7 @@ export function sentence(i: HistoryItem): string {
   const d = i.detail ?? {};
   switch (i.type) {
     case 'subscribers.exported': return t.history.exported(n(d['rows']), d['all'] !== false);
-    case 'subscribers.bulk_action': return t.history.bulk(s(d['kind']), n(d['changed']), i.groupName ?? null);
+    case 'subscribers.bulk_action': return t.history.bulk(s(d['kind']), n(d['changed']), i.groupName ?? null, n(d['remaining']));
     case 'subscriber_field.created': return t.history.fieldCreated(s(d['name']));
     case 'subscriber_field.renamed': return t.history.fieldRenamed(s(d['was']), s(d['name']));
     case 'subscriber_field.deleted': return t.history.fieldDeleted(s(d['name']), n(d['people']));

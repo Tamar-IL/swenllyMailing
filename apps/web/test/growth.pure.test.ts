@@ -3,9 +3,10 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_DELAY_MINUTES, delayLabel, joinDelay, orderedSteps, splitDelay, triggerComplete, RECIPES } from '../src/components/automation.tsx';
+import { MAX_DELAY_MINUTES, delayLabel, joinDelay, emptyTrigger, splitDelay, triggerProblem } from '../src/components/automation.tsx';
 import { draftFromRule, emptyRule, newCondition, toRule } from '../src/components/ruleBuilder.tsx';
 import { axisTop, monthName } from '../src/pages/Reports.tsx';
+import { RECIPES } from '../src/i18n/heFlows.ts';
 import { droppedSentences } from '../src/components/automationCopies.tsx';
 import { kitTexts } from '../src/pages/SignupKit.tsx';
 import { QUIET, mailtoButtonHtml, mailtoLink, qrMatrix, qrSvg } from '../src/lib/qr.ts';
@@ -32,22 +33,24 @@ describe('delays', () => {
     assert.equal(joinDelay('365', 'days'), MAX_DELAY_MINUTES);
     assert.equal(joinDelay('366', 'days'), null);
   });
-  it('orders the timeline by delay, then by when each was added', () => {
-    const steps = [{ delayMinutes: 100, position: 1 }, { delayMinutes: 0, position: 3 }, { delayMinutes: 0, position: 2 }];
-    assert.deepEqual(orderedSteps(steps).map((s) => s.position), [2, 3, 1]);
-  });
   it('a group or file trigger is complete only once its target is chosen', () => {
-    assert.ok(triggerComplete({ kind: 'subscribed', groupId: '', fileId: '' }));
-    assert.ok(!triggerComplete({ kind: 'joined_group', groupId: '', fileId: 'f' }));
-    assert.ok(!triggerComplete({ kind: 'file_requested', groupId: 'g', fileId: '' }));
+    assert.equal(triggerProblem({ ...emptyTrigger, kind: 'subscribed', groupId: '', fileId: '' }), null);
+    assert.notEqual(triggerProblem({ ...emptyTrigger, kind: 'joined_group', groupId: '', fileId: 'f' }), null);
+    assert.notEqual(triggerProblem({ ...emptyTrigger, kind: 'file_requested', groupId: 'g', fileId: '' }), null);
   });
-  it('the three recipes are complete messages, with nothing left to fill in', () => {
-    assert.equal(RECIPES.length, 3);
+  it('every recipe is complete: messages with nothing left to fill in, and paths that point at a condition before them', () => {
+    assert.equal(new Set(RECIPES.map((r) => r.key)).size, RECIPES.length);
     for (const r of RECIPES) {
+      const seen = new Set<string>();
       for (const s of r.steps) {
-        assert.ok(s.subject.trim() && s.bodyText.trim());
-        assert.doesNotMatch(`${s.subject}${s.bodyText}`, /[[\]{}]|כתבו כאן/);
+        if (s.kind === 'message') {
+          assert.ok(s.subject!.trim() && s.bodyText!.trim());
+          assert.doesNotMatch(`${s.subject}${s.bodyText}`, /[[\]{}]|כתבו כאן/);
+        }
+        if (s.in) assert.ok(seen.has(s.in.ref), r.key);
+        if (s.ref) seen.add(s.ref);
       }
+      assert.ok(r.steps.some((s) => s.kind !== 'check'));
     }
   });
 });

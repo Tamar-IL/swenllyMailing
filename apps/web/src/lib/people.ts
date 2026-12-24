@@ -102,6 +102,7 @@ export function peopleError(err: unknown, generic: string = t.saveFailed): strin
   if (!(err instanceof ApiError)) return generic;
   if (err.code === 'field_name_was') return t.takenBefore(String(err.detail['field'] ?? ''));
   if (err.code === 'field_value_invalid') return t.valueProblem[String(err.detail['problem'] ?? '')] ?? generic;
+  if (err.code === 'too_many_exceptions') return t.select.tooManyOut(Number(err.detail['max'] ?? 1000));
   if (err.code === 'too_many_ids') return t.select.tooMany(Number(err.detail['max'] ?? 1000));
   return t.errors[err.code] ?? fallbackMessage(err, generic);
 }

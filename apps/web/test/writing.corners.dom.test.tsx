@@ -16,7 +16,7 @@ const { ComposerScreen } = await import('../src/pages/Composer.tsx');
 const { SignOutGuard } = await import('../src/components/LeaveGuard.tsx');
 const { testSendMessage } = await import('../src/components/testSend.tsx');
 const { ApiError } = await import('../src/lib/api.ts');
-const { ownerOnly } = await import('../src/i18n/heAccount.ts');
+const { handover } = await import('../src/i18n/heFirstHour.ts');
 const u = await import('../src/lib/unsaved.ts');
 
 const Out = () => { const { signOut, state, businessChanged } = hooks.useAuth(); return businessChanged ? <p>business changed</p> : state.status === 'signedIn' ? <button type="button" onClick={() => void signOut()}>sign out</button> : <p>login page</p>; };
@@ -166,7 +166,7 @@ describe('another tab', () => {
     s.session = { who: editor, csrf: s.session!.csrf };   // the same session: only the role changed
     s.row.locked = true; s.unlockRefused = true; type(ui, 'אחרי');
     fireEvent.click(await ui.findByRole('button', { name: he.composerFt2.unlock }, L));
-    await waitFor(() => ui.getByText(ownerOnly.send), L); assert.equal(kept().length, 1);
+    await waitFor(() => ui.getByText(handover.help), L); assert.equal(kept().length, 1);
     s.row.locked = false; cleanup(); const again = mount(`/broadcasts/new?draft=${s.row.id}`);
     fireEvent.click(await again.findByRole('button', { name: hw.restore.use }));
     await waitFor(() => assert.equal(s.row.bodyText, 'אחרי'), L);

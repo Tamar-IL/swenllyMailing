@@ -18,6 +18,7 @@ const { AppRoutes, ALL_ROUTE_PATHS } = await import('../src/app/routes.tsx');
 const { assistantTiming } = await import('../src/lib/assistant.tsx');
 const { a } = await import('../src/i18n/heAssistant.ts');
 const hs = await import('../src/i18n/heSetup.ts');
+const { firstHour } = await import('../src/i18n/index.ts');
 const { CONVERSATION_RESTARTED_REPLY, PASTE_DIVERSION_REPLY } = await import('../../api/src/domain/assistant/prompt/fixedReplies.ts');
 
 const SignedIn = ({ children }: { children: React.ReactNode }) =>
@@ -835,11 +836,11 @@ describe('the setup-mode switch (doc 23 §15.6)', () => {
 });
 
 describe('/start', () => {
-  it('renders the fixed first message (provider, 30 and 90 days, off-switch), the add-recipients card, the three chips and the checklist rail; הגדרה ידנית in the bar AND the rail', async () => {
+  it('opens with a short first message, the add-recipients card, the three chips and the checklist rail; הגדרה ידנית in the bar AND the rail', async () => {
     const { ui } = mount({ path: '/start', setup: { lastMode: 'assistant', mode: 'assistant' } });
     await waitFor(() => assert.ok(ui.getByText(a.start.cta)));
     const msg = ui.container.querySelector('.msg--first')!.textContent!;
-    assert.match(msg, /תוכנה, לא אדם, וייתכן שאטעה/); assert.match(msg, /OpenAI/); assert.match(msg, /30 יום/); assert.match(msg, /90 יום/);
+    assert.match(msg, /תוכנה, לא אדם, וייתכן שאטעה/); assert.doesNotMatch(msg, /OpenAI/, 'where the words go is said where they are typed');
     assert.ok(ui.getAllByText(a.card.addTitle).length >= 1);
     for (const c of [a.start.chips.pending, a.start.chips.why, a.start.chips.noFile]) assert.ok(ui.getByRole('button', { name: c }));
     assert.ok(ui.container.querySelector('.start__rail .checklist'));
@@ -859,10 +860,41 @@ describe('/start', () => {
 
   it('a model chip sends its text as an owner message', async () => {
     const fake = fakeAssistant(); fake.turns['t1'] = turn({ status: 'completed', reply: 'ok' });
+    fake.onPost = (text) => { fake.messages.push({ seq: 1, role: 'owner', text }); return ok({ turnId: 't1', diverted: false }); };
     const { ui } = mount({ fake, path: '/start', setup: { lastMode: 'assistant', mode: 'assistant' } });
     await waitFor(() => assert.ok(ui.getByText(a.start.cta)));
     fireEvent.click(ui.getByRole('button', { name: a.start.chips.why }));
+    await waitFor(() => assert.ok(ui.container.querySelector('.assistant-disclosure')));
+    assert.deepEqual(fake.posted, [], 'nothing leaves before the owner has read where it goes');
+    fireEvent.click(sendBtn(ui));
     await waitFor(() => assert.deepEqual(fake.posted, [a.start.chips.why]));
+    await waitFor(() => assert.ok(ui.container.querySelector('.assistant-disclosure') === null, 'said once in a conversation'));
+  });
+
+  it('says who gets the words, for how long and how to turn it off, at the first touch of the box and before any can be sent; here and in the panel', async () => {
+    const said = (el: ParentNode) => { const d = el.querySelector('.assistant-disclosure')?.textContent ?? ''; for (const x of [/OpenAI/, /30 יום/, /90 יום/, /לכבות/]) assert.match(d, x); };
+    const { ui } = mount({ path: '/start', setup: { lastMode: 'assistant', mode: 'assistant' } });
+    await waitFor(() => assert.ok(ui.getByText(a.start.cta)));
+    assert.ok(ui.container.querySelector('.assistant-disclosure') === null);
+    fireEvent.focus(box(ui)); said(ui.container);
+    cleanup(); window.sessionStorage.clear();
+    const p = mount(); await openPanel(p.ui);
+    type(p.ui, 'שאלה'); said(p.ui.container);
+    assert.ok(box(p.ui).getAttribute('aria-describedby')!.includes(p.ui.container.querySelector('.assistant-disclosure')!.id));
+  });
+
+  it('asks for the sender details before anything else is written, once, and says so when they are there', async () => {
+    let line = '';
+    const settingsNow = () => { const f = settingsFixture() as { settings: object }; return ok({ ...f, settings: { ...f.settings, senderIdentityLine: line } }); };
+    const t = firstHour.senderAsk;
+    const { ui, log } = mount({ path: '/start', setup: { lastMode: 'assistant', mode: 'assistant' },
+      extra: { '/api/settings': settingsNow, 'PATCH /api/settings': (req) => { line = String(req.body!['senderIdentityLine']); return settingsNow(); } } });
+    const field = await ui.findByLabelText(t.label);
+    fireEvent.change(field, { target: { value: ' רחוב האלה 5 ' } });
+    fireEvent.click(ui.getByRole('button', { name: t.save }));
+    await waitFor(() => assert.ok(ui.getByText(t.ready)));
+    assert.deepEqual(calls(log, 'PATCH', '/api/settings')[0]!.body, { senderIdentityLine: 'רחוב האלה 5' });
+    assert.ok(ui.queryByLabelText(t.label) === null);
   });
 
   it('a checklist row click on /start appends the app turn and card in the same log', async () => {

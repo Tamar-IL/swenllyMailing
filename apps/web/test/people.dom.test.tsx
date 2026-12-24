@@ -56,7 +56,7 @@ describe('the list', () => {
     const log = installFetch({ ...base, 'GET /api/subscribers': ({ path }) => ({ json: path.includes('cursor=') ? page([person(3)], { total: 3, counts: null }) : page([person(1), person(2)], { total: 3, nextCursor: 'NEXT' }) }) });
     const ui = mount('/subscribers?q=x');
     await ui.findAllByText('נרשם 1');
-    assert.deepEqual(ui.getAllByRole('tab').map((x) => x.textContent), ['פעילים900', 'ממתינים לאישור40', 'הוסרו7', 'לא ניתן להשיג3', 'הכול950']);
+    assert.deepEqual(ui.getAllByRole('tab').map((x) => x.textContent), ['פעילים900', 'עוד לא אישרו40', 'הוסרו7', 'לא ניתן להשיג3', 'הכול950']);
     fireEvent.click(ui.getByRole('button', { name: t.list.loadMore }));
     await ui.findAllByText('נרשם 3');
     assert.ok(ui.getByText(t.list.showing(3, 3)));
@@ -65,6 +65,15 @@ describe('the list', () => {
     await axeOk(ui.container);
     fireEvent.click(ui.getByRole('tab', { name: /הוסרו/ }));
     await waitFor(() => assert.match(ui.getByTestId('where').textContent!, /status=UNSUBSCRIBED/));
+  });
+  it('a person an import added and nobody asked yet is not "waiting for confirmation, deleted in N days"', async () => {
+    const soon = new Date(Date.now() + 20 * 3_600_000).toISOString(); const later = new Date(Date.now() + 9 * 86_400_000).toISOString();
+    installFetch({ ...base, 'GET /api/subscribers': () => ({ json: page([{ ...person(1), status: 'PENDING', pendingExpiresAt: later, inviteDueAt: soon }, { ...person(2), status: 'PENDING', pendingExpiresAt: later, inviteDueAt: null }]) }) });
+    const ui = mount('/subscribers?status=PENDING');
+    await ui.findAllByText('נרשם 1');
+    const line = (n: number) => ui.getAllByText(`נרשם ${n}`)[0]!.closest('tr')!.textContent!;
+    assert.match(line(1), /עוד לא הוזמן/); assert.match(line(1), /ההזמנה תצא ב־/); assert.ok(!/יימחק|ממתין לאישור/.test(line(1)));
+    assert.match(line(2), /ממתין לאישור/); assert.match(line(2), /יימחק בעוד/);
   });
   it('filters by a field through the URL, says so in a chip, and shows a chosen field as a column', async () => {
     const log = installFetch({ ...base, 'GET /api/subscribers': () => ({ json: page([person(1)]) }) });

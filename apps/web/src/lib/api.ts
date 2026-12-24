@@ -195,7 +195,7 @@ export type Heartbeat = {
 };
 
 export type ActionStripCard = {
-  kind: 'sending_stopped' | 'broadcast_paused' | 'quarantine' | 'approvals' | 'bounces' | 'broadcast_failed' | 'rate_limited' | 'files_waiting';
+  kind: 'sending_stopped' | 'broadcast_paused' | 'quarantine' | 'approvals' | 'bounces' | 'broadcast_failed' | 'rate_limited' | 'files_waiting' | 'drafts_ready' | 'drafts_returned';
   severity: 'warn' | 'danger';
   count: number;
   latestAt?: string;
@@ -206,6 +206,8 @@ export type ActionStripCard = {
 export type HomeData = {
   counters: {
     active: number; pending: number; unsubscribed: number; bounced: number; total: number;
+    /** Among `pending`: added by an import, and their invitation did not leave yet. */
+    notInvited?: number;
     broadcastsSent30d: number; filesSent30d: number;
   };
   heartbeat: Heartbeat;
@@ -258,6 +260,8 @@ export type SubscriberRow = {
   activatedAt: string | null;
   unsubscribedAt: string | null;
   pendingExpiresAt: string | null;
+  /** An import added them and the invitation did not leave yet: when it is due. */
+  inviteDueAt?: string | null;
   createdAt: string;
   lastMessage: { status: string; at: string } | null;
 };
@@ -792,6 +796,10 @@ export type ImportBatch = {
   stalled?: boolean;
   /** {fieldId: cells that could not be read}. */
   fieldIssues?: Record<string, number>;
+  /** The owner clicked "import", and it waits for our approval of the account. It goes on by itself. */
+  waitingForApprovalSince?: string | null;
+  /** The pace of the invitations. Absent from a list of batches. */
+  invites?: { plan: { first: number; later: number; laterAfterHours: number } | null; notInvited: number; nextInviteAt: string | null };
   /** When the owner put the file's details on people who were already on the list. */
   fieldsUpdatedAt?: string | null;
   id: string;
@@ -960,7 +968,8 @@ export type TestSendView = {
 export type TestAddress = { id: string | null; email: string; kind: 'login' | 'verified' };
 export type TestAddresses = {
   addresses: TestAddress[];
-  limits: { perHour: number; perDay: number; hourRemaining: number; dayRemaining: number };
+  /** Not known for an editor: they are told when the limit is reached. */
+  limits: { perHour: number; perDay: number; hourRemaining: number; dayRemaining: number } | null;
 };
 
 export type AudienceKind = 'all' | 'group';
@@ -992,6 +1001,7 @@ export type BroadcastReview = {
   /** Now is Shabbat or a festival: a send confirmed now waits until this moment. */
   restUntil?: string | null;
   sendLockedAt: string | null;
+  ready?: Handover['ready']; returned?: Handover['returned'];
   fromTemplateId: string | null;
   /** How long this send takes at today's limit. */
   pace?: { days: number | null; today: number; perDay: number; ahead: number; people: number; dailyLimit: number; finishAt: string | null };
@@ -1007,6 +1017,9 @@ export type BroadcastReview = {
 
 /** The pre-lint refusals `schedule` returns as `{ ok: false, reason }` with no lint attached. */
 export type AudienceRefusalReason = 'audience_unchosen' | 'audience_group_unusable' | 'audience_empty';
+
+/** A draft an editor called ready for an owner, or one the owner gave back. */
+export type Handover = { ready: { at: string; by: string | null } | null; returned: { at: string; by: string | null; note: string | null } | null };
 
 /** `GET /api/templates`: the list plus what a NEW template is written around. */
 export type TemplateList = { templates: TemplateView[]; footerPreview: string; senderIdentificationConfigured: boolean };

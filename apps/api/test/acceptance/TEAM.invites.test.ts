@@ -43,6 +43,7 @@ describe('TEAM: invitations', () => {
 
   it('a new person joins with the code from the mail, as the role they were offered, and the code is spent', async () => {
     const { code } = await invited('new@inv.example');
+    assert.ok((await mails('new@inv.example')).at(-1)!.textBody!.includes(`\n${new URL(t.config.appBaseUrl).host}\n`), 'and the mail says which site to open');
     ip++;
     const seen = await publicCall('/api/auth/invite/check', { email: 'new@inv.example', code });
     assert.deepEqual(JSON.parse(seen.body), { businessName: shop.displayName, role: 'member', hasAccount: false });

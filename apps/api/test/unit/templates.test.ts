@@ -92,6 +92,10 @@ describe('the confirmation of a sign-up form', () => {
     assert.ok(mail.textBody.replace(/\s+/g, ' ').includes(consentText.replace(/\s+/g, ' ')));
     assert.ok(!renderTemplate('form_confirmation', params).textBody.includes('אתם מסכימים'));
   });
+  it('somebody on the list already is told so, and is asked for a yes only when it would add something', () => {
+    const asks = (reason: string) => { const m = renderTemplate('form_already_member', { ...params, reason }); assert.deepEqual(assertTemplateRules(m), []); assert.match(m.textBody, /כבר רשומה ומאושרת/); return /^כן$/m.test(m.textBody); };
+    assert.deepEqual(['nothing', 'topics', 'details'].map(asks), [false, true, true]);
+  });
   it('leaves out a link the owner wrote into the sentence, and the evidence quotes the same words', () => {
     assert.equal(mailedConsent({ consent: 'אני מסכים לתנאים https://x.example/t של החנות' } as FormContent), 'אני מסכים לתנאים של החנות');
   });

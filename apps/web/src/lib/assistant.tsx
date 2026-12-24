@@ -105,6 +105,10 @@ export type AssistantValue = {
   /** First-session landing (doc 21 §2.1). `pending` until config and setup both answered. */
   landing: 'pending' | 'start' | 'home';
   landed: () => void;
+  /** The owner has written in this conversation, so they have seen what happens to their words. */
+  ownerWrote: boolean;
+  /** A ready-made question: sent at once, or, before the first message, put in the box under the words about where it goes. */
+  offerText: (text: string) => void;
 };
 
 const Ctx = createContext<AssistantValue | null>(null);
@@ -543,6 +547,12 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const over = length > max || serverTooLong === draft;
   const restartedEmpty = restartFlag && items.length === 0;
 
+  const ownerWrote = useMemo(() => items.some((i) => i.type === 'owner' || i.type === 'withheld'), [items]);
+  const offerText = useCallback((text: string) => {
+    if (ownerWrote) { void sendText(text); return; }
+    setDraft(text); setTimeout(() => inputRef.current?.focus(), 0);
+  }, [ownerWrote, sendText, setDraft]);
+
   const value: AssistantValue = {
     configState, config, usable, bubbleVisible, reloadConfig,
     open, openPanel, closePanel, waiting,
@@ -551,7 +561,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     draft, setDraft, sending, max, length, over, send, sendText, retry, cancel, inputRef, focusInput,
     note, killed, helper, setHelper,
     appendStepTurn, appendOwnerText, appendAssistantText, markChipsDone, chipsDone, newConversation, dismissNote, signInAgain,
-    landing, landed,
+    landing, landed, ownerWrote, offerText,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

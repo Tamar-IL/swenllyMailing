@@ -43,7 +43,7 @@ export type AuditAction =
   // FT-2 Phase 1a — contact import. Every owner step and every automated decision about an
   // imported person leaves a row; none carries an address in `detail`.
   | 'import.uploaded' | 'import.parsed' | 'import.parse_failed' | 'import.mapped' | 'import.ready'
-  | 'import.committed' | 'import.invite_scheduled' | 'import.invite_skipped'
+  | 'import.commit_asked' | 'import.commit_ask_dropped' | 'import.committed' | 'import.invite_scheduled' | 'import.invite_skipped'
   | 'import.confirmed' | 'import.not_requested' | 'import.declined' | 'import.reply_ignored'
   | 'import.halted' | 'import.expired' | 'import.cancelled' | 'import.low_confirmation' | 'import.manual_previewed'
   | 'import.row_excluded' | 'import.row_restored' | 'import.groups_set' | 'import.encoding_overridden'
@@ -179,7 +179,7 @@ export type AuditAction =
   | 'group.members_changed' | 'group.members_refused' | 'group.rule_changed'
   | 'automation.created' | 'automation.changed' | 'automation.activated' | 'automation.refused' | 'automation.paused' | 'automation.deleted' | 'automation.enrolled' | 'automation.left' | 'automation.acted'
   | 'broadcast.duplicated' | 'subscribers.exported'
-  | 'broadcast.deleted' | 'broadcast.archived' | 'broadcast.unarchived' | 'broadcast.renamed' | 'broadcast.moved'
+  | 'broadcast.deleted' | 'broadcast.archived' | 'broadcast.unarchived' | 'broadcast.renamed' | 'broadcast.ready' | 'broadcast.returned' | 'broadcast.moved'
   | 'campaign_folder.created' | 'campaign_folder.renamed' | 'campaign_folder.deleted'
   | 'subscribers.bulk_action' | 'subscriber.edited'
   | 'subscriber_field.created' | 'subscriber_field.renamed' | 'subscriber_field.deleted' | 'subscriber_field.refused' | 'import.fields_updated'

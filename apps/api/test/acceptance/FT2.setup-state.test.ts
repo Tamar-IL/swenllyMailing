@@ -75,18 +75,18 @@ describe('FT-2 setup state', () => {
       assert.equal(await status('recipients'), 'in_progress');
       await api(t, s, 'DELETE', `/api/imports/${staged.id}`);
     });
-    it('"list ready" (owner_ready_at, status ready) is done and says when the held list is deleted', async () => {
+    it('"list ready" (owner_ready_at, status ready) is in_progress (nobody was asked yet) and says when the held list is deleted', async () => {
       const b = await savedList();
       const r = (await get()).steps[0]!;
-      assert.equal(r.status, 'done'); assert.equal(r.count, 1);
+      assert.equal(r.status, 'in_progress'); assert.equal(r.count, 0);
       assert.equal(r.readyExpiresAt, b.readyExpiresAt, 'the 30-day deletion date reaches the screen');
       assert.equal(await status('recipients', so), 'not_started', 'tenant isolation');
     });
-    it('the 30-day purge reverts it to expired on the INJECTED clock: day 29 still done, day 31 expired, never silently not_started', async () => {
-      await sweep(); assert.equal(await status('recipients'), 'done');
+    it('the 30-day purge reverts it to expired on the INJECTED clock: day 29 still held, day 31 expired, never silently not_started', async () => {
+      await sweep(); assert.equal(await status('recipients'), 'in_progress');
       await clock.advance(29 * DAY); await sweep();
       s = await relogin(shop); so = await relogin(other);
-      assert.equal(await status('recipients'), 'done', 'day 29');
+      assert.equal(await status('recipients'), 'in_progress', 'day 29');
       await clock.advance(2 * DAY); await sweep();
       s = await relogin(shop); so = await relogin(other);
       const r = (await get()).steps[0]!;
@@ -104,7 +104,7 @@ describe('FT-2 setup state', () => {
       assert.equal(await status('recipients', again), 'not_started', 'hour 73, no sweep yet: read against the injected clock');
       s = await relogin(shop); so = await relogin(other);
     });
-    it('P3-S1: an expired list can be skipped (a skip made after the expiry is honoured); a new saved list makes it done again', async () => {
+    it('P3-S1: an expired list can be skipped (a skip made after the expiry is honoured); a new saved list is in progress again', async () => {
       assert.equal(await status('recipients'), 'expired');
       const sk = await api<Setup>(t, s, 'POST', '/api/setup/recipients/skip');
       assert.equal(sk.status, 200);
@@ -113,12 +113,12 @@ describe('FT-2 setup state', () => {
       await api(t, s, 'POST', '/api/setup/recipients/unskip');
       assert.equal(await status('recipients'), 'expired', 'taking the skip back re-opens the expiry');
       await savedList();
-      assert.equal(await status('recipients'), 'done');
+      assert.equal(await status('recipients'), 'in_progress');
     });
     it('N6 still holds: a skip made BEFORE the list expired does not hide the expiry, and re-skipping afterwards is honoured', async () => {
       const lone = await createTenant(t.db, 'nsixth'); let sl = await signIn(t, lone);
       await savedList(sl, ['n6@lists.example']);
-      assert.equal((await api(t, sl, 'POST', '/api/setup/recipients/skip')).status, 200, 'skip while the list is still held (done wins)');
+      assert.equal((await api(t, sl, 'POST', '/api/setup/recipients/skip')).status, 200, 'skip while the list is still held');
       await clock.advance(31 * DAY); await sweep(); sl = await relogin(lone);
       assert.equal(await status('recipients', sl), 'expired', 'the old skip predates the expiry');
       const again = await api<Setup>(t, sl, 'POST', '/api/setup/recipients/skip');
@@ -129,7 +129,7 @@ describe('FT-2 setup state', () => {
     it('a cancelled saved list does not count (owner_ready_at alone is not enough: the status must qualify)', async () => {
       const lone = await createTenant(t.db, 'lone'); const sl = await signIn(t, lone);
       const b = await savedList(sl, ['c@lists.example']);
-      assert.equal(await status('recipients', sl), 'done');
+      assert.equal(await status('recipients', sl), 'in_progress');
       assert.equal((await api(t, sl, 'DELETE', `/api/imports/${b.id}`)).status, 200);
       assert.equal(await status('recipients', sl), 'not_started', 'cancelled is neither done nor expired');
     });

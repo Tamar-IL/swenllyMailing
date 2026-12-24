@@ -8,6 +8,7 @@
  * subscriber timeline and the self-test narration cannot describe the same event three different
  * ways. Flows §2.1D: "the feed API returns a typed event, the client renders the sentence".
  */
+import { Link } from 'react-router-dom';
 import { Fragment, useState, type ReactNode } from 'react';
 import { Machine } from '../lib/bidi.tsx';
 import { Disclosure } from './data.tsx';
@@ -227,12 +228,17 @@ export function SelfTestNarration({
 // The composer lint bar (AC-B4, visual §4.12)
 // ---------------------------------------------------------------------------------------------
 
+/** The one screen where the sender details are filled in. */
+export const SENDER_DETAILS = '/settings/business';
+
 export type LintItem = {
   id: string;
   severity: LintSeverity;
   what: string;
   why: string;
   fix: string;
+  /** Where the fix is made, when that is another screen. */
+  to?: string;
 };
 
 /**
@@ -244,7 +250,8 @@ export type LintItem = {
  */
 export function findingToLintItem(finding: LintFinding): LintItem {
   const own = he.lintWords(finding);
-  if (own) return { id: finding.rule, severity: finding.severity, ...own };
+  const at = finding.rule === 'L-10' ? { to: SENDER_DETAILS } : {};
+  if (own) return { id: finding.rule, severity: finding.severity, ...own, ...at };
   const parts = finding.message.split(' · ');
   return {
     id: finding.rule,
@@ -252,6 +259,7 @@ export function findingToLintItem(finding: LintFinding): LintItem {
     what: parts[0] ?? finding.message,
     why: parts[1] ?? '',
     fix: parts[2] ?? '',
+    ...at,
   };
 }
 
@@ -318,7 +326,7 @@ export function LintBar({
                   {' · '}{item.what}
                 </p>
                 <p className="lint-item__why">{item.why}</p>
-                <p className="lint-item__fix">{item.fix}</p>
+                <p className="lint-item__fix">{item.to ? <Link to={item.to}>{item.fix}</Link> : item.fix}</p>
               </li>
             ))}
           </ul>

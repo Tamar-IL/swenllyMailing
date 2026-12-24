@@ -5,7 +5,7 @@
 import type { JobHandler } from '../worker.ts';
 import type { Db } from '../../db/pool.ts';
 import type { Logger } from '../../lib/logger.ts';
-import { commitBatchJob, parseBatchJob, purgeImportsAllTenants, type ImportDeps } from '../../domain/import/service.ts';
+import { commitBatchJob, parseBatchJob, purgeImportsAllTenants, releaseHeldImports, type ImportDeps } from '../../domain/import/service.ts';
 
 type BatchPayload = { batchId: string; blobKey?: string; ownerEmail?: string };
 
@@ -22,6 +22,13 @@ export function importCommitHandler(deps: { db: Db; imports: ImportDeps }): JobH
     const p = job.payload as unknown as BatchPayload;
     if (!job.tenantId || !p?.batchId) throw new Error('import_commit: payload must carry tenant and batchId');
     await commitBatchJob(deps.db, deps.imports, { tenantId: job.tenantId, batchId: p.batchId, ownerEmail: p.ownerEmail ?? '' });
+  };
+}
+
+export function releaseHeldImportsHandler(deps: { db: Db; imports: ImportDeps }): JobHandler {
+  return async (job) => {
+    if (!job.tenantId) throw new Error('release_held_imports: the job must carry a tenant');
+    await releaseHeldImports(deps.db, deps.imports, { tenantId: job.tenantId, approved: job.payload['approved'] === true });
   };
 }
 

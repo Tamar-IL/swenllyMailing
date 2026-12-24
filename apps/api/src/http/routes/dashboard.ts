@@ -29,6 +29,7 @@ import type { Ctx, DashboardRoute } from '../kernel.ts';
 import { HttpError, badRequest, notFound } from '../kernel.ts';
 import type { Tx } from '../../db/pool.ts';
 import type { Config } from '../../config.ts';
+import { raiseApprovalWait } from '../../domain/alerts/alerts.ts';
 import { uploadEntitlement } from '../../domain/billing/entitlements.ts';
 import { loadAccount } from '../../domain/billing/account.ts';
 import { readBillingView } from '../../domain/billing/view.ts';
@@ -74,6 +75,7 @@ import {
   BroadcastGateError, acknowledgeWarnings, cancelBroadcast, createDraft, findBroadcast,
   lockForSend, runLint, scheduleSend, unlockSend, updateDraft,
 } from '../../domain/broadcast/compose.ts';
+import { handoverOf, markReady, returnDraft, RETURN_NOTE_MAX } from '../../domain/broadcast/ready.ts';
 import { DesignRefused } from '../../domain/design/service.ts';
 import { UnfinishedRefused } from '../../domain/design/unfinished.ts';
 import { groupsOf } from '../../domain/design/model.ts';
@@ -554,10 +556,12 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
         const tenant = await findTenantById(tx, ctx.principal.tenantId);
         if (!tenant) throw notFound('tenant');
         try {
-          return await scheduleSend(tx, ctx.deps.queue, {
+          const out = await scheduleSend(tx, ctx.deps.queue, {
             tenant, broadcastId: id, contentDigest, at, config: ctx.deps.compose,
             actorUserId: ctx.principal.user.id, immediate: bool(ctx.body['immediate']),
           });
+          if (!out.ok && out.reason === 'trial_review_pending') await raiseApprovalWait(tx, ctx.deps.queue, tenant.id, 'broadcast', ctx.now, ctx.deps.config.alerts.windowSeconds);
+          return out;
         } catch (err) {
           return broadcastConflict(err);
         }
@@ -600,7 +604,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
           internalName: b.internalName,
           automationId: b.automationId, scheduledAt: b.scheduledAt?.toISOString() ?? null,
           restUntil: ctx.deps.config.broadcast.restPause ? restUntil(ctx.now)?.toISOString() ?? null : null,
-          sendLockedAt: b.sendLockedAt?.toISOString() ?? null, fromTemplateId: b.fromTemplateId, aiAssisted: b.aiAssisted,
+          sendLockedAt: b.sendLockedAt?.toISOString() ?? null, ...(await handoverOf(tx, b.tenantId, b.id)), fromTemplateId: b.fromTemplateId, aiAssisted: b.aiAssisted,
           audience: {
             kind: b.audienceKind, groupId: b.audienceGroupId, groupName: group?.name ?? null,
             groupArchived: group?.archived_at != null,
@@ -635,6 +639,49 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
       if (outcome === 'not_draft') throw new HttpError(409, 'broadcast_conflict', 'only a draft can be locked');
       if (outcome === 'not_found') throw notFound('broadcast');
       return { ok: true, sendLockedAt: ctx.now.toISOString() };
+    },
+  },
+
+  /** "Ready for your approval" (`domain/broadcast/ready.ts`). A request to look: nothing about sending reads it. */
+  {
+    method: 'POST', url: '/api/broadcasts/:id/ready', auth: 'session', capability: 'owner_commit',
+    resourceParam: 'id', resource: 'broadcast',
+    review: { none: 'asks an owner to look at a draft; approves and sends nothing' },
+    handler: async (ctx) => {
+      const id = uuidParam(ctx, 'id', 'broadcast');
+      const version = ctx.body['contentVersion'];
+      const outcome = await ctx.tenant(async (tx) => {
+        const tenant = await findTenantById(tx, ctx.principal.tenantId);
+        if (!tenant || !(await findBroadcast(tx, tenant.id, id))) return 'not_found';
+        if (typeof version !== 'number' || !Number.isInteger(version)) throw badRequest('contentVersion must be the version on the screen');
+        return markReady(tx, ctx.deps.queue, { tenant, broadcastId: id, contentVersion: version, userId: ctx.principal.user.id, at: ctx.now });
+      });
+      if (outcome === 'not_found') throw notFound('broadcast');
+      if (outcome === 'content_changed') throw contentChanged();
+      if (outcome === 'draft_unfinished') throw new HttpError(409, 'draft_unfinished', 'draft_unfinished');
+      if (outcome === 'not_draft') throw new HttpError(409, 'broadcast_conflict', 'only a draft can be ready');
+      return ctx.tenant((tx) => handoverOf(tx, ctx.principal.tenantId, id));
+    },
+  },
+
+  {
+    method: 'POST', url: '/api/broadcasts/:id/return', auth: 'session', capability: 'owner_commit',
+    resourceParam: 'id', resource: 'broadcast',
+    review: { none: 'gives a draft back to whoever prepared it; commits no content' },
+    handler: async (ctx) => {
+      requireOwner(ctx);
+      const id = uuidParam(ctx, 'id', 'broadcast');
+      const raw = ctx.body['note'] ?? '';
+      const note = typeof raw === 'string' ? raw.normalize('NFC').replace(/[\p{Cc}\p{Cf}]/gu, (c) => (c === '\n' ? c : '')).trim() : null;
+      const outcome = await ctx.tenant(async (tx) => {
+        const tenant = await findTenantById(tx, ctx.principal.tenantId);
+        if (!tenant || !(await findBroadcast(tx, tenant.id, id))) return 'not_found';
+        if (note === null || note.length > RETURN_NOTE_MAX) throw badRequest(`note must be text of at most ${RETURN_NOTE_MAX} characters`);
+        return returnDraft(tx, ctx.deps.queue, { tenant, broadcastId: id, note, userId: ctx.principal.user.id, at: ctx.now });
+      });
+      if (outcome === 'not_found') throw notFound('broadcast');
+      if (outcome === 'not_ready') throw new HttpError(409, 'not_ready', 'not_ready');
+      return ctx.tenant((tx) => handoverOf(tx, ctx.principal.tenantId, id));
     },
   },
 

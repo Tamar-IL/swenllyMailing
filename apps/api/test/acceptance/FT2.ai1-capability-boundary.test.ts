@@ -40,6 +40,8 @@ const OPS: Record<string, Op> = {
   schedule: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET status = 'scheduled', scheduled_at = now() WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
   cancel: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET status = 'cancelled', cancelled_at = now() WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
   sendLock: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET send_locked_at = now() WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
+  draftReady: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET ready_at = now() WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
+  draftReturn: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET returned_at = now(), return_note = 'x' WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
   ackWarnings: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET lint_warnings_acknowledged = true WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
   lintVerdict: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET lint_status = 'pass', lint_checked_at = now() WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
   audience: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET audience_kind = 'all' WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
@@ -137,6 +139,9 @@ const ROUTES: Record<string, (keyof typeof OPS)[]> = {
   // Copies are drafts; what the owner's copy carries and a model's draft may not is the audience.
   'POST /api/broadcasts/:id/duplicate': ['audience'],
   'POST /api/broadcasts/:id/lint': ['lintVerdict'],
+  'POST /api/broadcasts/:id/ready': ['draftReady'],
+  'POST /api/broadcasts/:id/return': ['draftReturn'],
+  'POST /api/broadcasts/:id/test-to-me': ['testSendVerified'],
   'POST /api/broadcasts/:id/resend-missed': ['groupRule', 'audience'],
   'POST /api/broadcasts/:id/schedule': ['schedule', 'enqueueSend'],
   'POST /api/broadcasts/:id/send-lock': ['sendLock'],

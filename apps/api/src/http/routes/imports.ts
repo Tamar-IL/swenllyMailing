@@ -9,12 +9,13 @@
  *
  * A tenant id never comes from the request; `ctx.tenant()` closes over the session's.
  */
+import type { Tx } from '../../db/pool.ts';
 import type { Ctx, DashboardRoute } from '../kernel.ts';
 import { HttpError, badRequest, notFound } from '../kernel.ts';
 import { boundaryOf, parseMultipart } from '../../lib/multipart.ts';
 import { CONSENT_BASES, ATTESTATION_TEXT_HE, ATTESTATION_VERSION } from '../../domain/import/attestation.ts';
 import {
-  ImportError, batchView, retryStalled, batchViewFull, cancelBatch, createFromBytes, groupPanel, listOpenBatches, listRows, loadBatch, manualAdd,
+  ImportError, batchView, batchViewPlanned, type BatchRow, retryStalled, batchViewFull, cancelBatch, createFromBytes, groupPanel, listOpenBatches, listRows, loadBatch, manualAdd,
   manualPreview, markReady, overrideEncoding, saveMapping, setRowExcluded, setSkippedGroups, startCommit, updateExisting, uploadWithBlobCleanup,
 } from '../../domain/import/service.ts';
 
@@ -31,6 +32,9 @@ async function guarded<T>(fn: () => Promise<T>): Promise<T> {
     throw err;
   }
 }
+
+/** The batch with what it says about the pace of the invitations: every screen that shows a list reads this one. */
+const planned = (ctx: Ctx, tx: Tx, b: BatchRow) => batchViewPlanned(tx, ctx.deps.imports, ctx.principal.tenantId, b);
 
 const refusal = (reason: string, detail?: Record<string, unknown>): never => {
   throw new HttpError(409, reason, reason, detail ?? {});
@@ -112,15 +116,15 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'POST', url: '/api/imports/:id/groups', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'import', ownIdProbe: { body: { skip: [] }, expectStatus: 409 },
     review: { none: 'chooses which groups of a STAGED batch are skipped; the ready digest binds the result' },
-    handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => batchView(
-      await setSkippedGroups(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, batchId: batchId(ctx), skip: ctx.body['skip'] }), ctx.deps.imports))),
+    handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => planned(ctx, tx, 
+      await setSkippedGroups(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, batchId: batchId(ctx), skip: ctx.body['skip'] })))),
   },
   {
     method: 'POST', url: '/api/imports/:id/exclude', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'import', ownIdProbe: { body: { rowNo: 1, excluded: true }, expectStatus: 409 },
     review: { none: 'excludes a row of a STAGED batch; the ready digest binds the result' },
-    handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => batchView(
+    handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => planned(ctx, tx, 
       await setRowExcluded(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, batchId: batchId(ctx),
-        rowNo: ctx.body['rowNo'], excluded: ctx.body['excluded'], ownerEmail: ctx.principal.user.email }), ctx.deps.imports))),
+        rowNo: ctx.body['rowNo'], excluded: ctx.body['excluded'], ownerEmail: ctx.principal.user.email })))),
   },
   {
     method: 'POST', url: '/api/imports/:id/encoding', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'import', ownIdProbe: { body: { encoding: 'utf-8' }, expectStatus: 409 },
@@ -141,9 +145,9 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'POST', url: '/api/imports/:id/mapping', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'import', ownIdProbe: { expectStatus: 400 },
     review: { none: 'maps columns of a STAGED batch; the ready digest binds the result' },
-    handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => batchView(
+    handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => planned(ctx, tx, 
       await saveMapping(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, batchId: batchId(ctx),
-        mapping: ctx.body['mapping'] ?? ctx.body, ownerEmail: ctx.principal.user.email }), ctx.deps.imports))),
+        mapping: ctx.body['mapping'] ?? ctx.body, ownerEmail: ctx.principal.user.email })))),
   },
   {
     // Details of people already on the list, from this file. No status, consent, invitation or group changes.
@@ -164,7 +168,7 @@ export const IMPORT_ROUTES: readonly DashboardRoute[] = [
     handler: async (ctx) => guarded(() => ctx.tenant(async (tx) => {
       const r = await markReady(tx, ctx.deps.imports, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id,
         batchId: batchId(ctx), body: ctx.body, ownerEmail: ctx.principal.user.email });
-      return r.ok ? batchView(r.batch, ctx.deps.imports) : { reviewChanged: true, batch: batchView(r.batch, ctx.deps.imports) };
+      return r.ok ? planned(ctx, tx, r.batch) : { reviewChanged: true, batch: await planned(ctx, tx, r.batch) };
     })).then((out) => {
       if ((out as { reviewChanged?: boolean }).reviewChanged) throw new HttpError(409, 'review_changed', 'review_changed', { batch: (out as { batch: unknown }).batch as Record<string, unknown> });
       return out;

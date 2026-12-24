@@ -55,6 +55,9 @@ export type CampaignRow = BroadcastSummary & {
   archivedAt: string | null;
   /** The send confirmation is open on this draft. */
   underReview: boolean;
+  /** An editor called this draft ready; it waits for an owner. */
+  readyAt: string | null;
+  returnedAt: string | null;
   audience: { kind: 'all' | 'group' | null; groupId: string | null; groupName: string | null; groupGone: boolean };
   /** Only for a draft. */
   steps: DraftSteps | null;
@@ -135,9 +138,9 @@ function decode(raw: string, tab: CampaignTab, sort: CampaignSort): Cursor {
 
 type Row = StatsRow & {
   tab: CampaignTab; k: string; rank: number; internal_name: string | null; folder_id: string | null; designed: boolean; body_text: string; blank: boolean; unfinished: boolean;
-  content_version: number; edited_at: Date; cancelled_at: Date | null; archived_at: Date | null; send_locked_at: Date | null;
+  content_version: number; edited_at: Date; cancelled_at: Date | null; archived_at: Date | null; send_locked_at: Date | null; ready_at: Date | null; returned_at: Date | null;
   audience_kind: 'all' | 'group' | null; audience_group_id: string | null; audience_group_gone: boolean; group_name: string | null; group_usable: boolean; group_smart: boolean;
-  lint_findings: LintFinding[]; lint_warnings_acknowledged: boolean; next_window_at: Date | null; estimated_completion_at: Date | null; waiting_reason: string | null;
+  says_who: boolean; lint_findings: LintFinding[]; lint_warnings_acknowledged: boolean; next_window_at: Date | null; estimated_completion_at: Date | null; waiting_reason: string | null;
 };
 
 export async function listCampaigns(
@@ -174,10 +177,10 @@ export async function listCampaigns(
         ORDER BY 3, 2 ${dir}, 1 ${dir} LIMIT ${p(limit + 1)})
      SELECT ${SUMMARY_COLUMNS}, p.tab, p.rank, p.sort_key::text AS k,
             b.internal_name, b.folder_id, b.design IS NOT NULL AS designed, coalesce(jsonb_array_length(b.unfinished -> 'blocks'), 0) > 0 AS unfinished, left(b.body_text, 600) AS body_text, b.content_version,
-            coalesce(b.edited_at, b.created_at) AS edited_at, b.cancelled_at, b.archived_at, b.send_locked_at,
+            coalesce(b.edited_at, b.created_at) AS edited_at, b.cancelled_at, b.archived_at, b.send_locked_at, b.ready_at, b.returned_at,
             b.audience_kind::text AS audience_kind, b.audience_group_id, b.audience_group_gone,
             g.name::text AS group_name, coalesce(g.owner_saved_at IS NOT NULL AND g.archived_at IS NULL, false) AS group_usable,
-            g.rule IS NOT NULL AS group_smart, b.lint_findings, b.lint_warnings_acknowledged, b.next_window_at, b.estimated_completion_at, b.waiting_reason,
+            g.rule IS NOT NULL AS group_smart, (SELECT btrim(coalesce(t.settings ->> 'sender_identification', '')) <> '' FROM tenants t WHERE t.id = b.tenant_id) AS says_who, b.lint_findings, b.lint_warnings_acknowledged, b.next_window_at, b.estimated_completion_at, b.waiting_reason,
             btrim(b.body_text, E' \\t\\r\\n') = '' AS blank
        FROM page p
        JOIN broadcasts b ON b.tenant_id = $1 AND b.id = p.id
@@ -205,6 +208,9 @@ export async function listCampaigns(
 /** A file block's link token is ours, not words of the message. */
 const readable = (text: string): string => text.replace(/\{\{\s*swenlly\s*:[^}\n]*(\}\})?/gi, '').replace(/[─═]{5,}/g, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 400);
 
+/** The draft was checked before the sender details were filled in: nothing in the draft itself needs a hand. */
+const isMissingSender = (f: LintFinding): boolean => f.rule === 'L-10' && !((f.detail?.['missing'] ?? []) as string[]).includes('optout_instructions');
+
 function toRow(x: Row, choosable: boolean, sendable: Map<string | null, number>, results: Map<string, ResultNumbers>): CampaignRow {
   const s = toSummary(x);
   const sending = x.status === 'sending';
@@ -216,9 +222,10 @@ function toRow(x: Row, choosable: boolean, sendable: Map<string | null, number>,
     snippet: x.designed ? null : readable(x.body_text),
     contentVersion: x.content_version, editedAt: x.edited_at.toISOString(),
     cancelledAt: x.cancelled_at?.toISOString() ?? null, archivedAt: x.archived_at?.toISOString() ?? null, underReview: x.send_locked_at !== null,
+    readyAt: x.ready_at?.toISOString() ?? null, returnedAt: x.returned_at?.toISOString() ?? null,
     audience: { kind: x.audience_kind, groupId: x.audience_group_id, groupName: x.group_name, groupGone: x.audience_group_gone },
     steps: x.status !== 'draft' ? null : draftSteps({
-      subject: x.subject, bodyText: x.blank ? '' : '.', unfinished: x.unfinished, lintFindings: x.lint_findings ?? [], acknowledged: x.lint_warnings_acknowledged,
+      subject: x.subject, bodyText: x.blank ? '' : '.', unfinished: x.unfinished, lintFindings: (x.lint_findings ?? []).filter((f) => !(x.says_who && isMissingSender(f))), acknowledged: x.lint_warnings_acknowledged,
       audienceKind: x.audience_kind, groupGone: x.audience_group_gone, groupUsable: x.group_usable, hasChoosableGroups: choosable,
       sendable: x.group_smart ? null : sendable.get(x.audience_group_id) ?? null,
     }),

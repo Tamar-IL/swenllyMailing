@@ -16,7 +16,7 @@ export type CampaignRow = BroadcastSummary & {
   tab: CampaignTab;
   internalName: string | null; folderId: string | null;
   designed: boolean; snippet: string | null; contentVersion: number;
-  editedAt: string; cancelledAt: string | null; archivedAt: string | null; underReview: boolean;
+  editedAt: string; cancelledAt: string | null; archivedAt: string | null; underReview: boolean; readyAt?: string | null; returnedAt?: string | null;
   audience: { kind: 'all' | 'group' | null; groupId: string | null; groupName: string | null; groupGone: boolean };
   steps: { content: StepState; audience: StepState; send: { ready: boolean; warnings: number } } | null;
   results: { sent: number; bounced: number; complained: number; unsubscribed: number; fileRequests: number } | null;

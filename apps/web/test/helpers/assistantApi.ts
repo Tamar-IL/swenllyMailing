@@ -62,7 +62,7 @@ export function setupBody(over: { lastMode?: 'assistant' | 'manual' | null; mode
   const order = ['recipients', 'groups', 'template', 'test_email'];
   const steps = order.map((step) => ({
     step, status: over.steps?.[step] ?? 'not_started', count: 0, readyExpiresAt: null, expiredAt: null, savedCount: null, confirmedCount: null,
-    latestName: null, activeSubscribers: null, openBatchId: null, confirmedTo: null, pendingTest: null,
+    latestName: null, activeSubscribers: null, openBatchId: null, held: null, confirmedTo: null, pendingTest: null,
   }));
   const done = steps.filter((s) => s.status === 'done' || s.status === 'skipped').length;
   const next = steps.find((s) => s.status !== 'done' && s.status !== 'skipped');

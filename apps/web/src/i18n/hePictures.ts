@@ -101,6 +101,9 @@ export const field = {
   look: 'רקע',
   lookAccent: 'צבע ההודעה',
   lookDark: 'כהה',
+  lookLight: 'בהיר',
+  lookFrame: 'מסגרת',
+  lookSide: 'כותרת גדולה בלי רקע',
   needPicture: 'בחרו תמונה.',
   notFound: 'התמונה כבר לא קיימת. בחרו תמונה אחרת.',
 };

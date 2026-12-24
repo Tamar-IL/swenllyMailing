@@ -192,7 +192,7 @@ export const LEARNING: readonly GalleryItem[] = [
     divider('short'),
     event('‹נושא השיעור›', '‹יום בשבוע›', TIME, '‹מקום השיעור›'),
     text('‹למי השיעור מתאים, בכמה מילים›. נשמח לראותכם.', { align: 'center' }),
-    button('שלחו לי תזכורת', 'תזכורת לשיעור', { style: 'outline' }),
+    button('אישור הגעה', 'הגעה לשיעור', { style: 'outline' }),
   ]),
   make('lesson-series', 'סדרת מפגשים', 'learning', 'סדרה חדשה מתחילה', { palette: 'plum', font: 'classic', preheader: 'הנושאים והמועדים', find: 'סדרת שיעורים הרצאות קורס קצר' }, [
     hero('‹שם הסדרה›', { look: 'frame', kicker: 'סדרה חדשה', subtitle: '‹מאת שם המרצה›' }),

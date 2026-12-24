@@ -265,8 +265,8 @@ export type ModalProps = {
   onClose: () => void;
   children: ReactNode;
   footer: ReactNode;
-  /** 520px for a confirm, 640px for the send confirmation. */
-  width?: 520 | 640;
+  /** 520px for a confirm, 640px for the send confirmation, 1040px for choosing among many pictures. */
+  width?: 520 | 640 | 1040;
 };
 
 /**

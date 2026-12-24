@@ -2,6 +2,7 @@
 import { rtl, React, router, hooks, installFetch, calls, type Call, type Handler } from './helpers/dom.tsx';
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import * as heD from '../src/i18n/heDesigner.ts';
 import * as hp from '../src/i18n/hePictures.ts';
 import type { Brand, DesignBlock, EmailDesign, PictureView } from '../src/lib/api.ts';
 import { attempts, designPictures, fit, MAX_HEIGHT, MAX_WIDTH, toFacts } from '../src/lib/pictures.ts';
@@ -190,14 +191,15 @@ describe('brand', () => {
     assert.equal(ui.queryByRole('button', { name: hp.brand.apply }), null);
   });
   it('ready designs come in the brand unless the owner prefers the original colours', async () => {
-    const item = { key: 'show', category: 'event', name: 'ערב', summary: 's', subject: 'נושא', design: emptyDesign(), branded: { ...emptyDesign(), palette: 'gold' } };
-    routes({ '/api/design-gallery': () => ({ json: { items: [item] } }), '/api/templates': () => ({ json: { templates: [] } }) });
+    const item = { key: 'show', category: 'event', name: 'ערב', find: '', blocks: 0, subject: 'נושא' };
+    routes({ '/api/design-gallery': () => ({ json: { items: [item], branded: true } }), '/api/design-gallery/item': () => ({ json: { item: { ...item, spots: [], design: emptyDesign(), branded: { ...emptyDesign(), palette: 'gold' } } } }), '/api/templates': () => ({ json: { templates: [] } }) });
     const picked: string[] = [];
     const ui = inApp(<GalleryDialog open onClose={() => {}} onBlank={() => {}} onPick={(c) => picked.push(c.design!.palette)} />);
-    const use = await ui.findByRole('button', { name: /ערב/ });
-    fireEvent.click(use);
-    fireEvent.click(ui.getByRole('button', { name: hp.brand.galleryOriginal })); fireEvent.click(ui.getByRole('button', { name: /ערב/ }));
-    assert.deepEqual(picked, ['gold', 'navy']);
+    const choose = heD.gallery.useNamed('ערב');
+    fireEvent.click(await ui.findByRole('button', { name: choose }));
+    await waitFor(() => assert.deepEqual(picked, ['gold']));
+    fireEvent.click(ui.getByRole('button', { name: hp.brand.galleryOriginal })); fireEvent.click(await ui.findByRole('button', { name: choose }));
+    await waitFor(() => assert.deepEqual(picked, ['gold', 'navy']));
   });
 });
 

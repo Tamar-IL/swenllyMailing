@@ -11,7 +11,7 @@
  * screen from the server and says nothing was saved.
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Button, EmptyState, ErrorState, Loading, Modal, TextArea, TextField } from '../components/primitives.tsx';
 import { InfoStrip, ScreenHeader } from '../components/status.tsx';
 import { TestSendButton } from '../components/testSend.tsx';
@@ -51,7 +51,9 @@ export function TemplateEditorScreen() {
   const { look } = useBrand();
   const design = history.design;
   const [refused, setRefused] = useState<DesignRefusal | null>(null);
-  const [galleryOpen, setGalleryOpen] = useState(false);
+  // `?designs=1`: "a template from a ready design" on the list of templates.
+  const [params] = useSearchParams();
+  const [galleryOpen, setGalleryOpen] = useState(isNew && params.get('designs') !== null);
   const [dropping, setDropping] = useState(false);
   const [refusal, setRefusal] = useState<TemplateRefusal | null>(null);
   const [notice, setNotice] = useState<string | null>(null);

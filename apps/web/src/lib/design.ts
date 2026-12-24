@@ -11,7 +11,7 @@ import { zoned } from './zone.ts';
 import type { BlockAudience, BlockType, Brand, DesignBlock, EmailDesign, Unfinished } from './api.ts';
 import { pictureOf } from './pictures.ts';
 
-export const LIMITS = { blocks: 60, items: 30, text: 5000, short: 200, label: 60, url: 2000, columns: 3 } as const;
+export const LIMITS = { blocks: 60, items: 30, text: 5000, short: 200, label: 60, url: 2000, columns: 3, steps: 12, stats: 4 } as const;
 
 export const emptyDesign = (brand?: Brand | null): EmailDesign => {
   const plain: EmailDesign = { version: 1, palette: 'navy', accent: null, font: 'modern', masthead: true, preheader: '', blocks: [] };
@@ -29,6 +29,20 @@ export const newId = (): string => `b-${Math.random().toString(36).slice(2, 10)}
 
 export type FileFacts = { fileId: string; name: string; sizeText: string; requestAddress: string };
 
+export type RowsBlock = Extract<DesignBlock, { rows: unknown }>;
+/** The fields of one row, in the order they are filled in, and how many rows there may be. A row with nothing in it is not there. */
+export const ROWS = {
+  prices: { max: LIMITS.items, fields: [['name', LIMITS.short, true], ['price', 40, false], ['note', LIMITS.short, false]] },
+  details: { max: LIMITS.items, fields: [['label', 80, false], ['value', 300, true]] },
+  steps: { max: LIMITS.steps, fields: [['title', LIMITS.short, true], ['text', 1000, false]] },
+  stats: { max: LIMITS.stats, fields: [['value', 40, true], ['label', 80, true]] },
+} as const satisfies Record<RowsBlock['type'], { max: number; fields: readonly (readonly [string, number, boolean])[] }>;
+export const emptyRow = <T extends RowsBlock['type']>(type: T): Extract<DesignBlock, { type: T; rows: unknown }>['rows'][number] =>
+  Object.fromEntries(ROWS[type].fields.map(([k]) => [k, ''])) as never;
+const rowsOf = (b: RowsBlock): Record<string, string>[] => b.rows;
+export const hasRows = (b: DesignBlock): b is RowsBlock => 'rows' in b;
+export const rowSays = (r: Record<string, string>): boolean => Object.values(r).some((v) => v.trim() !== '');
+
 export function newBlock(type: BlockType, file?: FileFacts): DesignBlock {
   const base = { id: newId(), showTo: null as BlockAudience };
   switch (type) {
@@ -43,6 +57,10 @@ export function newBlock(type: BlockType, file?: FileFacts): DesignBlock {
     case 'event': return { ...base, type, title: '', date: '', time: '', place: '', note: '' };
     case 'columns': return { ...base, type, columns: [{ title: '', text: '' }, { title: '', text: '' }] };
     case 'quote': return { ...base, type, text: '', author: '' };
+    case 'prices': return { ...base, type, title: '', rows: Array.from({ length: 3 }, () => emptyRow('prices')) };
+    case 'details': return { ...base, type, title: '', rows: Array.from({ length: 3 }, () => emptyRow('details')) };
+    case 'steps': return { ...base, type, title: '', rows: Array.from({ length: 3 }, () => emptyRow('steps')) };
+    case 'stats': return { ...base, type, rows: Array.from({ length: 3 }, () => emptyRow('stats')) };
     case 'divider': return { ...base, type };
     case 'spacer': return { ...base, type, size: 'medium' };
     case 'picture': return { ...base, type, size: 'full', caption: '', url: '' };
@@ -216,13 +234,20 @@ function ownIssues(b: DesignBlock): Issue[] {
     case 'columns': return b.columns.flatMap((c, i) => need(`columns.${i}.text`, c.text));
     case 'quote': return need('text', b.text);
     case 'file': return need('fileId', b.fileId);
+    case 'prices': case 'details': case 'steps': case 'stats': {
+      const wanted = ROWS[b.type].fields.filter(([, , required]) => required).map(([k]) => k);
+      const rows = rowsOf(b);
+      // Nothing at all: said at the first row, where it is filled in.
+      if (!rows.some(rowSays)) return wanted.map((k) => ({ field: `rows.0.${k}`, problem: 'required' }));
+      return rows.flatMap((r, i) => (rowSays(r) ? wanted.flatMap((k) => need(`rows.${i}.${k}`, r[k]!)) : []));
+    }
     case 'divider': case 'spacer': return [];
   }
 }
 
 /** Whether the owner typed anything into a block: an incomplete block with words in it must not vanish silently. */
 export function hasOwnWords(b: DesignBlock): boolean {
-  const skip = new Set(['id', 'type', 'showTo', 'align', 'size', 'level', 'style', 'tone', 'action', 'side', 'look']);
+  const skip = new Set(['id', 'type', 'showTo', 'align', 'size', 'level', 'style', 'tone', 'action', 'side', 'look', 'shape', 'band']);
   const fresh = newBlock(b.type) as unknown as Record<string, unknown>;
   return Object.entries(b).some(([k, v]) => !skip.has(k) && JSON.stringify(v) !== JSON.stringify(fresh[k]));
 }
@@ -233,7 +258,7 @@ export const incompleteBlocks = (d: EmailDesign): DesignBlock[] => d.blocks.filt
 export function saveable(d: EmailDesign | null): EmailDesign | null {
   if (!d) return null;
   const blocks = d.blocks.filter((b) => blockIssues(b).length === 0)
-    .map((b) => (b.type === 'list' ? { ...b, items: b.items.filter((i) => i.trim() !== '') } : b));
+    .map((b) => (b.type === 'list' ? { ...b, items: b.items.filter((i) => i.trim() !== '') } : hasRows(b) ? { ...b, rows: rowsOf(b).filter(rowSays) } as DesignBlock : b));
   return blocks.length === 0 ? null : { ...d, blocks };
 }
 
@@ -269,6 +294,8 @@ export function blockSummary(b: DesignBlock): string {
       case 'product': case 'event': return b.title;
       case 'coupon': return b.code || b.title;
       case 'columns': return b.columns.map((c) => c.title || c.text).filter(Boolean).join(' · ');
+      case 'prices': case 'details': case 'steps': case 'stats':
+        return ('title' in b && b.title) || rowsOf(b).filter(rowSays).map((r) => (b.type === 'details' ? r['label'] || r['value'] : r[ROWS[b.type].fields[0][0]])).filter(Boolean).join(' · ');
       case 'file': return b.name;
       default: return '';
     }
@@ -293,6 +320,7 @@ export function designText(d: EmailDesign | null): string {
       case 'event': return [b.title, b.date, b.time, b.place, b.note];
       case 'columns': return b.columns.flatMap((c) => [c.title, c.text]);
       case 'quote': return [b.text, b.author];
+      case 'prices': case 'details': case 'steps': case 'stats': return ['title' in b ? b.title : '', ...rowsOf(b).flatMap((r) => Object.values(r))];
       default: return [];
     }
   }).map((parts) => parts.filter((s) => s.trim() !== '').join('\n')).filter(Boolean).join('\n\n');

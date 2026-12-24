@@ -5,6 +5,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { designBodyText } from '../../src/domain/design/content.ts';
 import { GALLERY, GALLERY_CATEGORIES, gallerySummary, sampleWordsIn } from '../../src/domain/design/gallery.ts';
 import { markedSamples } from '../../src/domain/design/gallery/build.ts';
@@ -109,6 +110,18 @@ describe('the blocks and looks added for it', () => {
   it('an ordinary look leaves no trace, so a stored design keeps its digest', () => {
     const r = parse([{ type: 'hero', title: 'a', look: 'accent', band: 'none' }, { type: 'button', label: 'a', action: 'reply', shape: 'rounded' }, { type: 'divider', look: 'x' }, { type: 'heading', text: 'a', look: null }]);
     assert.ok(r.ok); for (const b of r.design.blocks) for (const k of ['look', 'band', 'shape']) assert.equal(k in b, false, `${b.type}.${k}`);
+  });
+  it('a design stored before them is the same mail to the byte: an approval is bound to its digest', () => {
+    const picture = { pictureId: '33333333-3333-4333-8333-333333333333', sha256: 'a'.repeat(64), width: 800, height: 400, bytes: 9, kind: 'jpeg', alt: 'A' };
+    const r = parseDesign({ palette: 'wine', preheader: 'P', blocks: [
+      { id: 'a', type: 'hero', title: 'T', kicker: 'K', subtitle: 'S', picture }, { id: 'b', type: 'hero', title: 'T', look: 'dark' }, { id: 'c', type: 'heading', text: 'H', level: 1, align: 'center' }, { id: 'd', type: 'text', text: '**X**\nY' },
+      { id: 'e', type: 'list', style: 'check', items: ['1', '2'] }, { id: 'f', type: 'button', label: 'B', url: 'https://shop.example/a' }, { id: 'g', type: 'button', label: 'R', action: 'reply', style: 'outline' }, { id: 'h', type: 'callout', title: 'C', text: 'D', tone: 'warning' },
+      { id: 'i', type: 'product', title: 'P', description: 'E', price: '4', oldPrice: '6', note: 'N', picture }, { id: 'j', type: 'coupon', title: 'O', code: 'Z' }, { id: 'k', type: 'event', title: 'V', date: 'D', time: 'T', place: 'L' },
+      { id: 'l', type: 'columns', columns: [{ title: 'A', text: 'B' }, { title: '', text: 'C' }] }, { id: 'm', type: 'quote', text: 'U', author: 'W' }, { id: 'n', type: 'divider' }, { id: 'o', type: 'spacer' }, { id: 'p', type: 'pictureText', picture, side: 'end', title: 'PT', text: 'PX' }] });
+    assert.ok(r.ok);
+    const digest = createHash('sha256').update(JSON.stringify(r.design)).update(renderDesignHtml({ design: r.design, ctx, footerText: 'F' })).update(renderDesignText(r.design, ctx)).digest('hex');
+    // Taken from the renderer as it was before the new blocks. A deliberate change of the old mail changes this line, and unsent approvals with it.
+    assert.equal(digest, '2e0d23ca1c6018b462d218d7134b55addce7cc420536d013db298e1a3ba24195');
   });
   it('neighbours in a tinted section share one, and a hidden neighbour does not split it', () => {
     const G = '11111111-1111-4111-8111-111111111111';

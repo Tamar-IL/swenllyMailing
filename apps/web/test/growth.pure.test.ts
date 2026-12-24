@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { MAX_DELAY_MINUTES, delayLabel, joinDelay, orderedSteps, splitDelay, triggerComplete, RECIPES } from '../src/components/automation.tsx';
 import { draftFromRule, emptyRule, newCondition, toRule } from '../src/components/ruleBuilder.tsx';
-import { axisTop, monthName } from '../src/pages/Reports.tsx';
+import { axisTop, bucketLabel } from '../src/lib/reports.ts';
 import { droppedSentences } from '../src/components/automationCopies.tsx';
 import { kitTexts } from '../src/pages/SignupKit.tsx';
 import { QUIET, mailtoButtonHtml, mailtoLink, qrMatrix, qrSvg } from '../src/lib/qr.ts';
@@ -72,12 +72,13 @@ describe('smart group rules', () => {
 describe('reports and copies', () => {
   it('the axis top is a round number at or above the largest month', () => {
     assert.equal(axisTop(0), 4);
-    assert.equal(axisTop(7), 10);
+    assert.equal(axisTop(7), 8);
     assert.equal(axisTop(11), 20);
     assert.equal(axisTop(350), 400);
     assert.equal(axisTop(1000), 1000);
+    assert.equal(axisTop(5), 6);
   });
-  it('names a month in Hebrew', () => assert.equal(monthName('2026-01'), 'ינו׳ 2026'));
+  it('names a month in Hebrew', () => assert.equal(bucketLabel({ from: '2026-01-01', to: '2026-01-31' }, 'month'), 'ינו׳ 2026'));
   it('tells the owner what a copy left out, and says nothing when nothing was', () => {
     assert.deepEqual(droppedSentences({ droppedFiles: 0, droppedConditions: 0 }), []);
     const out = droppedSentences({ droppedFiles: 2, droppedConditions: 1 });

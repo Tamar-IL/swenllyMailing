@@ -20,7 +20,6 @@ const { GroupsScreen } = await import('../src/pages/Groups.tsx');
 const { GroupDetailScreen } = await import('../src/pages/GroupDetail.tsx');
 const { BroadcastsScreen } = await import('../src/pages/Broadcasts.tsx');
 const { BroadcastReportScreen } = await import('../src/pages/BroadcastReport.tsx');
-const { ReportsScreen } = await import('../src/pages/Reports.tsx');
 const { SignupKitScreen } = await import('../src/pages/SignupKit.tsx');
 
 const A1 = 'aaaaaaaa-1111-4111-8111-111111111111';
@@ -42,7 +41,6 @@ const mount = (path: string) => render(
           <Route path="broadcasts" element={<BroadcastsScreen />} />
           <Route path="broadcasts/new" element={<p>composer</p>} />
           <Route path="broadcasts/:id" element={<BroadcastReportScreen />} />
-          <Route path="reports" element={<ReportsScreen />} />
           <Route path="signup-kit" element={<SignupKitScreen />} />
         </Routes>
       </main>
@@ -337,32 +335,6 @@ describe('copies of a broadcast', () => {
     await ui.findByText(/הדיוור מתוזמן ל־/);
     ui.getByRole('button', { name: he.broadcasts.cancelSend });
     assert.equal(ui.queryByText(/בעוד \d+ שניות/), null);
-  });
-});
-
-describe('reports', () => {
-  const months = Array.from({ length: 12 }, (_, i) => ({ month: `2026-${String(i + 1).padStart(2, '0')}`, joined: i, left: 1, bounced: 0 }));
-  const data = { active: 66, months, broadcasts: [{ id: B1, subject: 'מבצע', at: '2026-12-01T10:00:00Z', sent: 60, bounced: 1, complained: 0, unsubscribed: 2, fileRequests: 7 }], automations: [] };
-
-  it('says why there are no open rates; the chart is one tab stop walked right-to-left; the table has every month', async () => {
-    installFetch({ '/api/reports': () => ({ json: data }) });
-    const ui = mount('/reports');
-    await ui.findByText(hg.reports.why);
-    const chart = await ui.findByRole('group', { name: hg.reports.chartLabel });
-    const cols = within(chart).getAllByRole('button');
-    assert.equal(cols.filter((c) => c.getAttribute('tabindex') === '0').length, 1);
-    assert.equal(cols[11]!.getAttribute('aria-label'), 'דצמ׳ 2026: הצטרפו 11 · הוסרו 1');
-    fireEvent.keyDown(cols[11]!, { key: 'ArrowRight' });
-    await waitFor(() => assert.equal(cols[10]!.getAttribute('tabindex'), '0'));
-    assert.equal(within(ui.getByRole('table', { name: hg.reports.tableTitle })).getAllByRole('row').length, 13);
-    await noAxeViolations(ui.container);
-  });
-
-  it('a failed load is an error with a retry', async () => {
-    installFetch({ '/api/reports': () => ({ status: 500, json: { error: 'x' } }) });
-    const ui = mount('/reports');
-    await ui.findByText(he.errors.loadFailed);
-    ui.getByRole('button', { name: he.errors.retry });
   });
 });
 

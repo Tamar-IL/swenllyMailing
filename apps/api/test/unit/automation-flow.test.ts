@@ -29,7 +29,7 @@ describe('circles', () => {
 
 describe('the walk of the trial', () => {
   const s = (o: Partial<AutomationStep> & { id: string; kind: AutomationStep['kind'] }): AutomationStep => ({ position: 1, delayMinutes: 0, parentId: null, path: null, number: null, broadcastId: null, subject: null, designed: false, lintStatus: null, heldUntil: null, condition: null, groupId: null, groupName: null, note: null, sent: 0, waiting: 0, upcoming: 0, skipped: 0, left: {}, answers: null, ...o });
-  const flow = (steps: AutomationStep[], exits: AutomationView['exits'] = []): Pick<AutomationView, 'steps' | 'exits' | 'trigger'> => ({ steps, exits, trigger: { kind: 'joined_group', groupId: 'start', groupName: null, fileId: null, fileName: null, at: null, fieldId: null, fieldName: null, people: null, byDate: false } });
+  const flow = (steps: AutomationStep[], exits: AutomationView['exits'] = []): Pick<AutomationView, 'steps' | 'exits' | 'trigger'> => ({ steps, exits, trigger: { kind: 'joined_group', groupId: 'start', groupName: null, fileId: null, fileName: null, at: null, fieldId: null, fieldName: null, people: null, byDate: false, maxRepeatMonths: 24 } });
   const facts = { active: true, sendable: true, answers: new Map<string, boolean>(), had: new Set<string>(), groups: new Set<string>() };
   const ask = (id: string, groupId: string) => s({ id, kind: 'check', condition: { kind: 'group', groupId, groupName: null, fileId: null, fileName: null, messageId: null, messageSubject: null } });
   const at = new Date('2026-11-10T09:00:00Z');

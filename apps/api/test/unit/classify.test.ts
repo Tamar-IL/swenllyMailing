@@ -62,4 +62,19 @@ describe('D5: unsubscribe is honoured on EVERY tenant address', () => {
   it('does not fire on a message that merely mentions removal', () => {
     assert.deepEqual(classify({ kind: 'bare' }, 'אל תסירו אותי בבקשה'), { kind: 'unknown' });
   });
+
+  it('in the subject of a mail with nothing (or nothing readable) below it, on every address', () => {
+    const slots = [{ kind: 'subscribe' }, { kind: 'bare' }, { kind: 'confirm', token: TOKEN_A }, { kind: 'file', token: TOKEN_A }] as const;
+    for (const slot of slots) for (const [subject, body] of [['הסר', ''], ['Unsubscribe', ''], ['הסירו אותי!', '\n> ציטוט'], ['ביטול', ''], ['הסר', 'שלום, יש לי כבר מספיק מיילים']] as const) {
+      assert.equal(classify(slot, body, subject).kind, 'unsubscribe', `${slot.kind} ${subject} ${body}`);
+    }
+  });
+
+  it('a subject never starts anything, and never overrules what the person wrote below it', () => {
+    assert.deepEqual(classify({ kind: 'bare' }, '', 'הצטרפות'), { kind: 'unknown' });
+    assert.deepEqual(classify({ kind: 'bare' }, '', 'כן'), { kind: 'unknown' });
+    assert.equal(classify({ kind: 'confirm', token: TOKEN_A }, 'כן', 'הסר').kind, 'confirm');
+    assert.equal(classify({ kind: 'bare' }, 'אני רוצה לבטל את ההזמנה', 'ביטול').kind, 'unknown');
+    assert.equal(classify({ kind: 'bare' }, '', 'אל תסירו אותי').kind, 'unknown');
+  });
 });

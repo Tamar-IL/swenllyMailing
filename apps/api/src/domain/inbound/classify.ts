@@ -5,7 +5,7 @@
  * never can**. A message to `+file-<tokenA>@` whose body says "send me file B" gets file A,
  * because the classifier never reads the body for a file identity at all.
  *
- * The body is consulted in exactly two places, and both are safe by construction:
+ * The body is consulted in exactly two places (and the subject in one, `subjectLeaves`), all safe by construction:
  *
  *   1. The BARE catch-all `cust-<slug>@` has no intent in its address, so a keyword is the only
  *      signal available. The strongest thing a keyword can produce there is a PENDING row and a
@@ -22,7 +22,7 @@
  * An `+unsub-<token>@` address unsubscribes on an EMPTY body, because the footer tells people to
  * send a blank mail there (UX §4.8) and the address is single-purpose.
  */
-import { readReply } from '../../lib/hebrew.ts';
+import { normalizeReply, readReply, type ReplyReading } from '../../lib/hebrew.ts';
 import type { IntentSlot } from '../tenant/resolveAddress.ts';
 
 export type Intent =
@@ -36,8 +36,19 @@ export type Intent =
 export const intentLabel = (intent: Intent): string =>
   intent.kind === 'unknown' ? 'unknown' : intent.kind;
 
-export function classify(slot: IntentSlot, body: string): Intent {
-  const reading = readReply(body);
+/**
+ * Many people write "הסר" in the subject and nothing below. Read only when their own words say nothing we understand, and it can only
+ * STOP mail: a subject never subscribes, confirms or fetches. With other words in the body, the ones that also cancel an order
+ * ("ביטול") are not taken for leaving the list.
+ */
+function subjectLeaves(subject: string | null | undefined, body: string, reading: ReplyReading): boolean {
+  if (reading !== 'unreadable' || readReply(subject) !== 'unsubscribe') return false;
+  return normalizeReply(body) === '' || !/^(?:ביטול|בטלו|לבטל|הפסיקו|להפסיק|stop)/.test(normalizeReply(subject));
+}
+
+export function classify(slot: IntentSlot, body: string, subject?: string | null): Intent {
+  const read = readReply(body);
+  const reading = subjectLeaves(subject, body, read) ? 'unsubscribe' : read;
 
   // D5 first: an unsubscribe keyword wins on ANY address. A person who replies "הסר" to a
   // confirmation mail is writing to an address we own and read.

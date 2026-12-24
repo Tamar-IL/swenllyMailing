@@ -444,6 +444,7 @@ describe('the preference centre by mail', { skip: !clusterIsUp() }, () => {
     await say(who, shop.address(''), 'הסר');
     await clock.advance(DAY);
     await person(who);
+    await clock.advance(DAY); // the day's sending allowance of the mailings above is used up
     const m = await schedule(null); await run();
     assert.ok((await got(m)).includes(who));
   });

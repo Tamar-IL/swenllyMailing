@@ -103,6 +103,7 @@ const OPS: Record<string, Op> = {
   teamMembers: { kind: 'grant', tables: ['tenant_members'], sql: `DELETE FROM tenant_members WHERE tenant_id = $1` },
   memberRole: { kind: 'grant', tables: ['tenant_members'], sql: `UPDATE tenant_members SET role = 'owner' WHERE tenant_id = $1` },
   sessionBusiness: { kind: 'grant', tables: ['sessions'], sql: `UPDATE sessions SET active_tenant_id = $1` },
+  screenLanguage: { kind: 'grant', tables: ['users'], sql: `UPDATE users SET ui_lang = 'en'` },
   noticeSeen: { kind: 'grant', tables: ['notice_seen'], sql: `UPDATE notice_seen SET seen = '{}'::jsonb WHERE tenant_id = $1` },
   setupMode: { kind: 'grant', tables: ['setup_preferences', 'setup_milestones'], sql: `INSERT INTO setup_preferences (tenant_id, mode) VALUES ($1, 'manual')` },
 };
@@ -110,6 +111,7 @@ const OPS: Record<string, Op> = {
 /** Every owner-commit route and the operation(s) it reaches. Add the route to the table first; this test names what it writes. */
 const ROUTES: Record<string, (keyof typeof OPS)[]> = {
   'DELETE /api/assistant/conversation': ['deleteConversation'],
+  'POST /api/account/language': ['screenLanguage'],
   'DELETE /api/automations/:id': ['automations'],
   'DELETE /api/automations/:id/steps/:stepId': ['automationStep', 'automationFlow'],
   'DELETE /api/broadcasts/:id/send-lock': ['sendLock'],

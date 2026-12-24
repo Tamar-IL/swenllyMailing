@@ -16,7 +16,7 @@ import { createFakeLlm } from '../../src/adapters/fakes/fakeLlm.ts';
 import { DRAFTING_TOOLS, routeResponse } from '../../src/domain/assistant/router.ts';
 import { claimsAction, guardReply } from '../../src/domain/assistant/replyGuard.ts';
 import { BIG_ACTION_REDIRECTS, REPLY_GUARD_REPLY, TOOL_NAMES, checkReplyText } from '../../src/domain/assistant/prompt/index.ts';
-import { TOOL_TIERS } from '../../src/domain/assistant/prompt/tools.ts';
+import { ASSISTANT_TOOLS, TOOL_TIERS } from '../../src/domain/assistant/prompt/tools.ts';
 import { paired } from './pairedFixtures.ts';
 import { compare } from '../eval/paired.ts';
 import { plan, project } from '../eval/projection.ts';
@@ -148,7 +148,10 @@ describe('routing: each ledger row is priced at its own model', () => {
 describe('routing: the router decides from the model\'s own tool calls only', () => {
   const call = (name: string) => ({ type: 'function_call', name, call_id: 'c', arguments: '{}' });
   it('drafting tools are exactly the prepare-tier writers of text, and all are real tools', () => {
-    assert.deepEqual([...DRAFTING_TOOLS].sort(), ['create_draft', 'save_template', 'update_draft', 'update_template']);
+    assert.deepEqual([...DRAFTING_TOOLS].sort(), ['create_draft', 'design_draft', 'save_template', 'update_draft', 'update_template']);
+    // Derived, so the next tool that writes text cannot be forgotten here: a prepare tool that takes a body or a design is drafting.
+    const writers = ASSISTANT_TOOLS.filter((x) => { const p = (x.parameters as { properties: Record<string, unknown> }).properties; return 'body' in p || 'design' in p; }).map((x) => x.name);
+    assert.deepEqual([...DRAFTING_TOOLS].sort(), writers.sort());
     for (const t of DRAFTING_TOOLS) assert.ok((TOOL_NAMES as readonly string[]).includes(t));
     assert.equal(TOOL_TIERS['create_group' as keyof typeof TOOL_TIERS] !== undefined, true);
   });

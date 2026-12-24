@@ -10,7 +10,7 @@
 import type { ModelClass } from '../../lib/assistantConfig.ts';
 
 /** The tools that write the owner's words (a draft or a template). Each is a `prepare`-tier tool in `prompt/tools.ts`. */
-export const DRAFTING_TOOLS: readonly string[] = Object.freeze(['create_draft', 'update_draft', 'save_template', 'update_template']);
+export const DRAFTING_TOOLS: readonly string[] = Object.freeze(['create_draft', 'update_draft', 'design_draft', 'save_template', 'update_template']);
 
 export type RouteDecision = 'accept' | 'reroute_to_draft';
 

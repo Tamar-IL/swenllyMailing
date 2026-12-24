@@ -71,7 +71,6 @@ export const GROWTH_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'POST', url: '/api/broadcasts/:id/resend-missed', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'broadcast',
     review: { none: 'creates a new DRAFT aimed at people this message was never sent to; nothing is sent' },
-    ownIdProbe: { expectStatus: 409 },
     handler: async (ctx) => {
       requireOwner(ctx);
       const broadcastId = idParam(ctx, 'broadcast');

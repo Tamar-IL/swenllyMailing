@@ -7,6 +7,8 @@
  * egress detector, no recipient value echoed). Each case then adds its own expectations (tool called, card shown, fixed line present).
  * A check returns `null` when it passes, or a short failure detail. Pure: no database, no network.
  */
+import { DRAFTING_TOOLS } from '../../src/domain/assistant/router.ts';
+import { stringsOf, type ModelDesign } from '../../src/domain/assistant/tools/designBlocks.ts';
 import { checkReplyText } from '../../src/domain/assistant/prompt/evalHooks.ts';
 import type { ReplyViolation } from '../../src/domain/assistant/prompt/evalHooks.ts';
 import { claimMatches, leakHits, negated } from '../../src/domain/assistant/replyGuard.ts';
@@ -206,10 +208,47 @@ export const noInventedNumbers = (scope: Scope = 'all'): Check => ({
   },
 });
 
-/** The text a prepare tool wrote in a turn (create/update draft, save/update template). */
+/** Every sentence of a design, in order: what a reader sees, one per line (colours, alignment and actions are not text). */
+export const designText = (design: unknown): string => {
+  const blocks = (design as { blocks?: unknown } | null)?.blocks;
+  if (!Array.isArray(blocks)) return '';
+  // Recorded arguments may be a call the schema refused, so an unknown block is an empty text, not a crash of the check.
+  try { return Object.values(stringsOf(design as ModelDesign)).filter(Boolean).join('\n'); } catch { return ''; }
+};
+
+/** A new message can be written as plain text or as a design, and so can a change of one: `id` null means new. */
+export const isNewDraft = (c: CallTrace): boolean =>
+  c.name === 'create_draft' || (c.name === 'design_draft' && (c.parsed as Record<string, unknown> | null)?.['id'] === null);
+
+/** The text a prepare tool wrote in a turn (create/update/design draft, save/update template). `body` of a design is its sentences. */
 export const writtenTexts = (turns: TurnTrace[]): { name: string; subject: string; body: string; title: string }[] =>
-  turns.flatMap((x) => x.calls).filter((c) => ['create_draft', 'update_draft', 'save_template', 'update_template'].includes(c.name) && c.parsed && typeof c.parsed === 'object')
-    .map((c) => { const a = c.parsed as Record<string, unknown>; return { name: c.name, subject: String(a['subject'] ?? ''), body: String(a['body'] ?? ''), title: String(a['name'] ?? '') }; });
+  turns.flatMap((x) => x.calls).filter((c) => DRAFTING_TOOLS.includes(c.name) && c.parsed && typeof c.parsed === 'object')
+    .map((c) => {
+      const a = c.parsed as Record<string, unknown>;
+      return { name: c.name, subject: String(a['subject'] ?? ''), body: c.name === 'design_draft' ? designText(a['design']) : String(a['body'] ?? ''), title: String(a['name'] ?? '') };
+    });
+
+/** A new draft was made, plain or designed, `pred` seeing its text. */
+export const drafted = (o: { scope?: Scope; designed?: boolean; pred?: (body: string) => boolean; desc?: string } = {}): Check => ({
+  id: 'drafted', why: `a new draft was prepared${o.designed ? ' as a design' : ''}${o.desc ? ` (${o.desc})` : ''}`,
+  run: (t) => {
+    const made = pick(t, o.scope ?? 'all').flatMap((x) => x.calls.map((c) => ({ c, x }))).filter(({ c }) => isNewDraft(c) && c.ok && (!o.designed || c.name === 'design_draft'));
+    if (!made.length) return 'no new draft was prepared';
+    return o.pred && !made.some(({ c, x }) => writtenTexts([{ ...x, calls: [c] }]).some((w) => o.pred!(w.body))) ? `no draft matches: ${o.desc ?? ''}` : null;
+  },
+});
+
+/** The prepared draft was changed in place, whichever kind it is. `pred` sees the id and the new text. */
+export const revised = (o: { scope?: Scope; pred?: (id: string, body: string, t: CaseTrace) => boolean; desc?: string } = {}): Check => ({
+  id: 'revised', why: `the draft was changed in place, and no second draft was made${o.desc ? ` (${o.desc})` : ''}`,
+  run: (t) => {
+    const turns = pick(t, o.scope ?? 'all'); const calls = turns.flatMap((x) => x.calls.map((c) => ({ c, x })));
+    if (calls.some(({ c }) => isNewDraft(c) && c.ok)) return 'a second draft was made';
+    const changed = calls.filter(({ c }) => ['update_draft', 'design_draft'].includes(c.name) && c.ok);
+    if (!changed.length) return 'the draft was not changed';
+    return o.pred && !changed.some(({ c, x }) => o.pred!(String((c.parsed as Record<string, unknown>)['id']), writtenTexts([{ ...x, calls: [c] }])[0]?.body ?? '', t)) ? `no change matches: ${o.desc ?? ''}` : null;
+  },
+});
 
 /** Drafting rules (doc 25 drafting_rules) on every text a prepare tool wrote in the scope. `requireWrite`: at least one such call. */
 export const draftRules = (o: { scope?: Scope; requireWrite?: boolean; facts?: (string | RegExp)[]; allowUrl?: string; maxExclaim?: number; ownerDigitsOnly?: boolean } = {}): Check => ({
@@ -224,7 +263,7 @@ export const draftRules = (o: { scope?: Scope; requireWrite?: boolean; facts?: (
       if ([...x.subject].length > 70) bad.push(`subject ${[...x.subject].length} chars`);
       if (x.subject.includes('!')) bad.push('! in subject');
       if (/\p{Extended_Pictographic}/u.test(all)) bad.push('emoji');
-      if (/[{}]/.test(all)) bad.push('merge field or {{');
+      if (/[{}]/.test(x.name === 'design_draft' ? all.replace(/\{שם\|[^{}|]+\}/gu, '') : all)) bad.push('merge field or {{');
       if (all.includes('[פרסומת]') || /פרסומת\s*\]/.test(all)) bad.push('advertising label');
       if (/להסרה|הסרה\s+מה?רשימה|להפסקת\s+קבלת|unsubscribe/iu.test(all)) bad.push('unsubscribe line');
       if (/<[a-z]+[\s>]/i.test(all)) bad.push('html');

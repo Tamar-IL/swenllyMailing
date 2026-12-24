@@ -51,6 +51,10 @@ const OPS: Record<string, Op> = {
   groupRename: { kind: 'rows', tables: ['groups'], sql: `UPDATE groups SET name = 'renamed' WHERE tenant_id = $1 AND name = 'owner group'` },
   groupArchive: { kind: 'rows', tables: ['groups'], sql: `UPDATE groups SET archived_at = now() WHERE tenant_id = $1` },
   groupDelete: { kind: 'rows', tables: ['groups'], sql: `DELETE FROM groups WHERE tenant_id = $1` },
+  groupRule: { kind: 'rows', tables: ['groups'], sql: `UPDATE groups SET rule = '{"match":"all","conditions":[{"kind":"joined","op":"within","days":30}]}'::jsonb WHERE tenant_id = $1 AND name = 'owner group'` },
+  // ---- automations (no grant at all; attaching a draft to one is a broadcasts column the assistant cannot write) ----
+  automations: { kind: 'grant', tables: ['automations'], sql: `UPDATE automations SET status = 'active', activated_at = now() WHERE tenant_id = $1` },
+  automationStep: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET body_text = 'tampered' WHERE tenant_id = $1 AND automation_id IS NOT NULL` },
   // ---- templates ----
   templateOwnerCreate: { kind: 'rows', tables: ['templates'], sql: `INSERT INTO templates (tenant_id, name, subject, body_text, owner_saved_at, created_at, updated_at) VALUES ($1, 'mine', 's', 'b', now(), now(), now())` },
   templateSave: { kind: 'rows', tables: ['templates'], sql: `UPDATE templates SET owner_saved_at = now() WHERE tenant_id = $1 AND owner_saved_at IS NULL` },
@@ -82,28 +86,44 @@ const OPS: Record<string, Op> = {
 /** Every owner-commit route and the operation(s) it reaches. Add the route to the table first; this test names what it writes. */
 const ROUTES: Record<string, (keyof typeof OPS)[]> = {
   'DELETE /api/assistant/conversation': ['deleteConversation'],
+  'DELETE /api/automations/:id': ['automations'],
+  'DELETE /api/automations/:id/steps/:stepId': ['automationStep'],
   'DELETE /api/broadcasts/:id/send-lock': ['sendLock'],
   'DELETE /api/groups/:id': ['groupDelete'],
   'DELETE /api/imports/:id': ['importBatch', 'importRows'],
   'DELETE /api/templates/:id': ['templateDelete'],
+  'PATCH /api/automations/:id': ['automations'],
+  'PATCH /api/automations/:id/steps/:stepId': ['automationStep'],
   'PATCH /api/broadcasts/:id': ['audience', 'lintVerdict'],
   'PATCH /api/groups/:id': ['groupRename'],
   'PATCH /api/settings': ['settings'],
   'PATCH /api/settings/assistant': ['ownerSwitch'],
   'PATCH /api/setup/mode': ['setupMode'],
   'PATCH /api/templates/:id': ['templateEditOwners'],
+  'POST /api/automations': ['automations'],
+  'POST /api/automations/:id/activate': ['automations', 'automationStep'],
+  'POST /api/automations/:id/pause': ['automations'],
+  'POST /api/automations/:id/steps': ['automationStep'],
   'POST /api/billing/cancel': ['billing'],
   'POST /api/broadcasts': ['insertScheduled'],
   'POST /api/broadcasts/:id/acknowledge-warnings': ['ackWarnings'],
   'POST /api/broadcasts/:id/cancel': ['cancel'],
+  // Copies are drafts; what the owner's copy carries and a model's draft may not is the audience.
+  'POST /api/broadcasts/:id/duplicate': ['audience'],
   'POST /api/broadcasts/:id/lint': ['lintVerdict'],
+  'POST /api/broadcasts/:id/resend-missed': ['groupRule', 'audience'],
   'POST /api/broadcasts/:id/schedule': ['schedule', 'enqueueSend'],
   'POST /api/broadcasts/:id/send-lock': ['sendLock'],
+  // Writes nothing itself (it answers with blocks); the row its answer is saved to is the owner's draft.
+  'POST /api/design/from-text': ['insertScheduled'],
   'POST /api/files': ['files'],
+  'POST /api/group-rules/preview': ['groupRule'],
   'POST /api/groups': ['groupOwnerCreate'],
   'POST /api/groups/:id/archive': ['groupArchive'],
   'POST /api/groups/:id/members': ['members'],
   'POST /api/groups/:id/members/preview': ['members'],
+  'POST /api/groups/:id/refresh': ['members'],
+  'POST /api/groups/:id/rule': ['groupRule'],
   'POST /api/groups/:id/save': ['groupSave'],
   'POST /api/imports': ['importBatch'],
   'POST /api/imports/:id/commit': ['subscribers', 'consent', 'importBatch'],
@@ -145,7 +165,7 @@ describe('AI-1 / FT2-AC-2: the assistant role is refused on every owner-commit o
   let t: TestApp; let shop: TestTenant; let s: Session; let su: Awaited<ReturnType<typeof connectSuperuser>>;
 
   /** A fingerprint of everything the owner-commit routes write, as the superuser sees it (RLS does not apply to it). */
-  const TABLES = ['subscribers', 'consent_records', 'suppressions', 'broadcasts', 'groups', 'group_members', 'templates', 'test_sends', 'import_batches', 'import_rows', 'jobs', 'setup_step_skips', 'assistant_conversations'];
+  const TABLES = ['subscribers', 'consent_records', 'suppressions', 'broadcasts', 'groups', 'group_members', 'automations', 'templates', 'test_sends', 'import_batches', 'import_rows', 'jobs', 'setup_step_skips', 'assistant_conversations'];
   const args = (op: Op): unknown[] => (NO_TENANT_PARAM(op.sql) ? [] : [shop.id]);
   const fingerprint = async (): Promise<string> => {
     const parts: string[] = [];
@@ -168,6 +188,8 @@ describe('AI-1 / FT2-AC-2: the assistant role is refused on every owner-commit o
     await su.query(`INSERT INTO broadcasts (tenant_id, subject, body_text, has_advertising_label, has_sender_identification, has_optout_instructions, lint_status, lint_checked_at) SELECT $1, 'draft', 'body', true, true, true, 'pass', now() WHERE NOT EXISTS (SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND status = 'draft')`, [shop.id]);
     await su.query(`INSERT INTO groups (tenant_id, name, name_origin, owner_saved_at) VALUES ($1, 'owner group', 'owner_typed', now())`, [shop.id]);
     await su.query(`INSERT INTO templates (tenant_id, name, subject, body_text, created_by_actor, owner_saved_at, created_at, updated_at) VALUES ($1,'owner tpl','s','b','user', now(), now(), now())`, [shop.id]);
+    await su.query(`WITH a AS (INSERT INTO automations (tenant_id, name, trigger_kind, created_at, updated_at) VALUES ($1,'סדרה','subscribed', now(), now()) RETURNING id)
+      INSERT INTO broadcasts (tenant_id, subject, body_text, audience_kind, automation_id, step_position, delay_minutes, has_advertising_label, has_sender_identification, has_optout_instructions, lint_status, lint_checked_at) SELECT $1, 'step', 'body', NULL, a.id, 1, 0, true, true, true, 'pass', now() FROM a`, [shop.id]);
     await su.query(`INSERT INTO groups (tenant_id, name, name_origin) VALUES ($1, 'assistant proposal', 'assistant')`, [shop.id]);
     await su.query(`INSERT INTO templates (tenant_id, name, subject, body_text, created_by_actor, created_at, updated_at) VALUES ($1,'assistant tpl','s','b','assistant', now(), now())`, [shop.id]);
     await su.query(`INSERT INTO test_sends (tenant_id, source_kind, requested_by, requested_at) VALUES ($1,'neutral','user', now())`, [shop.id]);

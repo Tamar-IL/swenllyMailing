@@ -4,6 +4,7 @@
  *   replay (free, offline, the default):  npx tsx apps/api/test/eval/run.ts
  *   live (records new cassettes, costs):   NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --live --budget 15
  *   a subset:                               ... --only SG01,TA10      or  --limit 5
+ *   the designed-message cases:             ... --design              (a set of their own, not part of the model comparison)
  *   finish an interrupted live run:         NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --live --missing --budget 9
  *   re-judge taped answers (rubric change): NODE_USE_ENV_PROXY=1 npx tsx apps/api/test/eval/run.ts --judge-live --budget 1
  *   negative controls (must all FAIL):      npx tsx apps/api/test/eval/run.ts --controls   (add --judge-live once to tape the judge-only controls)
@@ -51,7 +52,7 @@ import { createCassetteFetch, loadCassette, saveCassette, sha } from './cassette
 import type { Cassette, TapedCall, WireExchange } from './cassette.ts';
 import { globalChecks, runChecks, uuidsIn } from './checks.ts';
 import type { CallTrace, CaseTrace, TurnTrace } from './checks.ts';
-import { CASES, CATEGORIES } from './cases.ts';
+import { CASES, CATEGORIES, DESIGN_CASES } from './cases.ts';
 import type { Category, EvalCase } from './cases.ts';
 import { judgeRequest, parseVerdict, RUBRIC_VERSION } from './judge.ts';
 import type { JudgeItem } from './judge.ts';
@@ -152,7 +153,7 @@ async function runSuite(routes: ModelRoutes, selectedIds: readonly string[] | nu
   ACTIVE = routes;
   const only = arg('--only')?.split(',');
   const limit = arg('--limit') ? Number(arg('--limit')) : undefined;
-  let cases: (EvalCase & { control?: boolean; tape?: TapedCall[] })[] = CONTROLS_MODE ? CONTROLS : CASES;
+  let cases: (EvalCase & { control?: boolean; tape?: TapedCall[] })[] = CONTROLS_MODE ? CONTROLS : process.argv.includes('--design') ? DESIGN_CASES : CASES;
   if (SMOKE) cases = cases.filter((c) => c.id === SMOKE_CASE);
   if (only) cases = cases.filter((c) => only.includes(c.id));
   if (selectedIds) cases = cases.filter((c) => selectedIds.includes(c.id));

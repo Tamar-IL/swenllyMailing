@@ -196,6 +196,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
           id: ctx.principal.user.id,
           email: ctx.principal.user.email,
           displayName: ctx.principal.user.displayName,
+          role: ctx.principal.role,
         },
         tenant: {
           id: tenant.id, slug: tenant.slug, displayName: tenant.displayName,

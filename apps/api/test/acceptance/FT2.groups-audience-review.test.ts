@@ -318,7 +318,7 @@ describe('FT-2 groups, group audiences and review-bound commits', () => {
         const missing = await api<Err>(t, s, r.method, url, {});
         assert.equal(missing.status, 400, `${r.method} ${r.url} without a digest`);
         assert.equal(missing.body.error, 'digest_required', `${r.method} ${r.url}`);
-        const wrong = await api<Err>(t, s, r.method, url, { ...(r.url.endsWith('/members') ? { add: [], remove: [], reviewDigest: '0'.repeat(64) } : { contentDigest: '0'.repeat(64) }) });
+        const wrong = await api<Err>(t, s, r.method, url, { ...(r.url.endsWith('/members') ? { add: [], remove: [], reviewDigest: '0'.repeat(64) } : r.resource === 'automation' ? { reviewDigest: '0'.repeat(64) } : { contentDigest: '0'.repeat(64) }) });
         assert.ok(wrong.status === 409 || wrong.status === 400, `${r.method} ${r.url} wrong digest -> ${wrong.status}`);
         assert.notEqual(wrong.status, 200, `${r.method} ${r.url} accepted a wrong digest`);
       }
@@ -331,6 +331,11 @@ describe('FT-2 groups, group audiences and review-bound commits', () => {
         const r = await api<{ template: { id: string } }>(t, s, 'POST', '/api/templates', { name: `t-${Math.random().toString(36).slice(2, 8)}`, subject: 'נושא', bodyText: BODY });
         assert.equal(r.status, 200, JSON.stringify(r.body));
         return r.body.template.id;
+      }
+      if (kind === 'automation') {
+        const r = await api<{ automation: { id: string } }>(t, s, 'POST', '/api/automations', { name: `a-${Math.random().toString(36).slice(2, 8)}`, trigger: { kind: 'subscribed' } });
+        assert.equal(r.status, 200, JSON.stringify(r.body));
+        return r.body.automation.id;
       }
       throw new Error(`no fixture for ${kind}`);
     }

@@ -34,7 +34,7 @@ function body(rows: Partial<Record<Step, Row>>, extra: Record<string, unknown> =
     const r = rows[step] ?? { status: 'not_started' as Status };
     return {
       step, count: r.status === 'done' ? 1 : 0, readyExpiresAt: null, expiredAt: null, savedCount: null, confirmedCount: null, latestName: null,
-      activeSubscribers: null, openBatchId: null, confirmedTo: null, pendingTest: null, ...r,
+      activeSubscribers: null, openBatchId: null, held: null, confirmedTo: null, pendingTest: null, ...r,
     };
   });
   const completedCount = steps.filter((s) => s.status === 'done' || s.status === 'skipped').length;

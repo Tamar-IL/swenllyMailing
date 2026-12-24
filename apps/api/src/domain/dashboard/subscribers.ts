@@ -47,6 +47,8 @@ export type SubscriberRow = {
   activatedAt: string | null;
   unsubscribedAt: string | null;
   pendingExpiresAt: string | null;
+  /** Added by an import, and the invitation did not leave yet: when it is due. Null: they were asked. */
+  inviteDueAt: string | null;
   createdAt: string;
   /** §2.2's `הודעה אחרונה` column: the outcome of the most recent broadcast addressed to them. */
   lastMessage: { status: string; at: string } | null;
@@ -54,7 +56,7 @@ export type SubscriberRow = {
 
 type RawRow = {
   id: string; email: string; name: string | null; status: string; source: string; is_test: boolean;
-  activated_at: Date | null; unsubscribed_at: Date | null; pending_expires_at: Date | null;
+  activated_at: Date | null; unsubscribed_at: Date | null; pending_expires_at: Date | null; invite_due_at: Date | null;
   created_at: Date; last_status: string | null; last_at: Date | null;
 };
 
@@ -68,6 +70,7 @@ const toRow = (r: RawRow): SubscriberRow => ({
   activatedAt: r.activated_at?.toISOString() ?? null,
   unsubscribedAt: r.unsubscribed_at?.toISOString() ?? null,
   pendingExpiresAt: r.pending_expires_at?.toISOString() ?? null,
+  inviteDueAt: r.invite_due_at?.toISOString() ?? null,
   createdAt: r.created_at.toISOString(),
   lastMessage: r.last_status && r.last_at ? { status: r.last_status, at: r.last_at.toISOString() } : null,
 });
@@ -75,7 +78,7 @@ const toRow = (r: RawRow): SubscriberRow => ({
 export async function findSubscriber(tx: Tx, id: string): Promise<SubscriberRow | null> {
   const r = await tx.query<RawRow>(
     `SELECT s.id, s.email::text AS email, s.display_name AS name, s.status::text AS status, s.source::text AS source,
-            s.is_test, s.activated_at, s.unsubscribed_at, s.pending_expires_at, s.created_at,
+            s.is_test, s.activated_at, s.unsubscribed_at, s.pending_expires_at, s.invite_due_at, s.created_at,
             NULL::text AS last_status, NULL::timestamptz AS last_at
        FROM subscribers s WHERE s.id = $1`, [id]);
   const row = r.rows[0];

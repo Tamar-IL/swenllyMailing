@@ -20,6 +20,7 @@ type FactsRow = {
   recipients_saved_total: number; recipients_confirmed_total: number; recipients_expired_at: Date | null;
   templates_latest_name: string | null;
   active_subscribers_count: number; recipients_ready_count: number; recipients_open_batch_id: string | null;
+  recipients_held_batch_id: string | null; recipients_asked_count: number;
   test_pending_id: string | null; test_pending_sent: boolean | null; test_pending_sent_to: string | null; test_confirmed_to: string | null;
 };
 
@@ -33,6 +34,7 @@ const toFacts = (r: FactsRow): SetupFacts => ({
   recipientsExpiredAt: r.recipients_expired_at, templatesLatestName: r.templates_latest_name,
   activeSubscribersCount: r.active_subscribers_count, recipientsReadyCount: r.recipients_ready_count,
   recipientsOpenBatchId: r.recipients_open_batch_id, testPendingId: r.test_pending_id, testPendingSent: r.test_pending_sent,
+  recipientsHeldBatchId: r.recipients_held_batch_id, recipientsAskedCount: r.recipients_asked_count,
   testPendingSentTo: r.test_pending_sent_to, testConfirmedTo: r.test_confirmed_to,
 });
 

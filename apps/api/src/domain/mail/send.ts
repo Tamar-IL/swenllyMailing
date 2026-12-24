@@ -53,6 +53,7 @@ export type SendMailPayload = {
     /** owner_digest only: the owner's saved screen language. */
     lang?: 'he' | 'en';
     consentText?: string;
+    comingBack?: string[];
     /** The preference mails: the facts of the list; the words are in `i18n/preferences.he.ts`. */
     preferences?: PreferenceMail;
   };
@@ -162,6 +163,7 @@ export function buildOutbound(
     ...(payload.params.digest !== undefined ? { digest: payload.params.digest } : {}),
     ...(payload.params.lang !== undefined ? { lang: payload.params.lang } : {}),
     ...(payload.params.consentText !== undefined ? { consentText: payload.params.consentText } : {}),
+    ...(payload.params.comingBack !== undefined ? { comingBack: payload.params.comingBack } : {}),
     ...(payload.params.preferences !== undefined ? { preferences: payload.params.preferences } : {}),
   };
   const rendered = renderTemplate(payload.templateId, params);

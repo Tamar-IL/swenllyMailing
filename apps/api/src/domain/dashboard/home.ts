@@ -15,6 +15,7 @@
  * — which is why the counts come from `v_subscriber_counts`, the view that already excludes
  * D12's `is_test` rows, rather than from a `count(*)` written here that would drift from it.
  */
+import { stripAdvertisingLabel } from '../templates/templatesPure.ts';
 import type { Tx } from '../../db/pool.ts';
 import { STATS_OF_B } from './broadcasts.ts';
 import { addDays, dayOf } from '../reports/period.ts';
@@ -29,6 +30,8 @@ export type SubscriberCounters = {
 };
 
 export type HomeCounters = SubscriberCounters & {
+  /** Among `pending`: people an import added whose invitation did not leave yet. */
+  notInvited: number;
   /** Mailings that went out in the last 30 days: the number the reports open with (`countMailings`). */
   broadcastsSent30d: number;
   /** File deliveries granted in the window (AC-F7's ledger, counted). */
@@ -48,7 +51,9 @@ export type Heartbeat = {
 };
 
 export type ActionStripCard = {
-  kind: 'sending_stopped' | 'broadcast_paused' | 'quarantine' | 'approvals' | 'bounces' | 'broadcast_failed' | 'rate_limited' | 'files_waiting';
+  kind: 'sending_stopped' | 'broadcast_paused' | 'quarantine' | 'approvals' | 'bounces' | 'broadcast_failed' | 'rate_limited' | 'files_waiting'
+    /** For owners: a draft an editor called ready. For editors: a draft that came back. */
+    | 'drafts_ready' | 'drafts_returned';
   severity: 'warn' | 'danger';
   count: number;
   /** When the latest thing it is about happened: what the bell compares with "already seen" (`notices.ts`). */
@@ -117,8 +122,12 @@ export async function readHomeCounters(tx: Tx, tenantId: string, now: Date): Pro
     `SELECT count(*)::text AS n FROM file_shares
       WHERE granted_at >= $1 AND revoked_at IS NULL`, [since]);
 
+  const waiting = subscribers.pending === 0 ? null : (await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM subscribers WHERE status = 'PENDING' AND NOT is_test AND invite_due_at IS NOT NULL`)).rows[0];
+
   return {
     ...subscribers,
+    notInvited: num(waiting?.n),
     broadcastsSent30d: await countMailings(tx, tenantId, { from: addDays(dayOf(now), -29), to: dayOf(now) }),
     filesSent30d: num(f.rows[0]?.n),
   };
@@ -184,6 +193,12 @@ export async function readActionStrip(tx: Tx, now: Date): Promise<ActionStripCar
     `SELECT count(*)::text AS n, max(waiting_since) AS at FROM files WHERE waiting_since IS NOT NULL AND status = 'active' AND archived_at IS NULL`);
   if (num(waiting.rows[0]?.n) > 0) cards.push({ kind: 'files_waiting', severity: 'warn', count: num(waiting.rows[0]?.n), latestAt: at(waiting.rows[0]?.at, now) });
 
+  for (const [kind, col] of [['drafts_ready', 'ready_at'], ['drafts_returned', 'returned_at']] as const) {
+    const d = (await tx.query<{ id: string; subject: string; at: Date; n: string }>(
+      `SELECT id, subject, ${col} AS at, count(*) OVER ()::text AS n FROM broadcasts WHERE status = 'draft' AND ${col} IS NOT NULL ORDER BY ${col} DESC, id LIMIT 1`)).rows[0];
+    if (d) cards.push({ kind, severity: 'warn', count: num(d.n), broadcastId: d.id, subject: stripAdvertisingLabel(d.subject), latestAt: d.at.toISOString() });
+  }
+
   // AC-B5's suppression, surfaced: without this card the owner watches their list shrink with no
   // explanation, which UX §2.5 names as a direct cause of distrust.
   const bounceCount = await countHardBounces(tx, weekAgo, now);
@@ -242,9 +257,9 @@ export async function readActionStrip(tx: Tx, now: Date): Promise<ActionStripCar
 const at = (d: Date | null | undefined, now: Date): string => (d ?? now).toISOString();
 
 /** An editor is not shown an alert they cannot act on: three lead to the owner's inbox screen, and files wait for an owner (`http/editorAccess.ts`). */
-const OWNER_CARDS: ReadonlySet<ActionStripCard['kind']> = new Set(['quarantine', 'approvals', 'rate_limited', 'files_waiting']);
+const OWNER_CARDS: ReadonlySet<ActionStripCard['kind']> = new Set(['quarantine', 'approvals', 'rate_limited', 'files_waiting', 'drafts_ready']);
 export const forRole = (cards: ActionStripCard[], role: 'owner' | 'member'): ActionStripCard[] =>
-  (role === 'owner' ? cards : cards.filter((c) => !OWNER_CARDS.has(c.kind)));
+  (role === 'owner' ? cards.filter((c) => c.kind !== 'drafts_returned') : cards.filter((c) => !OWNER_CARDS.has(c.kind)));
 
 /**
  * §2.1A — the three-step first-run checklist. Step 2 is L2, the single highest-leverage

@@ -23,7 +23,7 @@ const ORDER: Step[] = ['recipients', 'groups', 'template', 'test_email'];
 /** The server's derivation of the summary fields from the four rows (state.ts `deriveSetupState`). */
 type Row = { status: Status; count?: number; readyExpiresAt?: string | null; expiredAt?: string | null;
   savedCount?: number | null; confirmedCount?: number | null; latestName?: string | null;
-  activeSubscribers?: number | null; openBatchId?: string | null; confirmedTo?: string | null;
+  activeSubscribers?: number | null; openBatchId?: string | null; held?: { batchId: string | null; waitingForApproval: boolean } | null; confirmedTo?: string | null;
   pendingTest?: { id: string; status: 'queued' | 'sent'; sentTo: string | null } | null };
 /** Complete, in the API's own key set: `helpers/contract.ts` refuses a key or value the server does not send. */
 function body(rows: Partial<Record<Step, Row>>, extra: { commitAvailable?: boolean } = {}) {
@@ -31,7 +31,7 @@ function body(rows: Partial<Record<Step, Row>>, extra: { commitAvailable?: boole
     const r = rows[step] ?? { status: 'not_started' as Status };
     return { step, status: r.status, count: r.count ?? (r.status === 'done' ? 1 : 0), readyExpiresAt: r.readyExpiresAt ?? null,
       expiredAt: r.expiredAt ?? null, savedCount: r.savedCount ?? null, confirmedCount: r.confirmedCount ?? null, latestName: r.latestName ?? null,
-      activeSubscribers: r.activeSubscribers ?? null, openBatchId: r.openBatchId ?? null, confirmedTo: r.confirmedTo ?? null,
+      activeSubscribers: r.activeSubscribers ?? null, openBatchId: r.openBatchId ?? null, held: r.held ?? null, confirmedTo: r.confirmedTo ?? null,
       pendingTest: r.pendingTest ?? null };
   });
   const completedCount = steps.filter((s) => s.status === 'done' || s.status === 'skipped').length;
@@ -120,10 +120,11 @@ describe('checklist: every status', () => {
 
   it('step 1 subtext comes from /api/setup alone: held list, sent list, expired with its date', async () => {
     const log = installFetch({
-      '/api/setup': () => ({ json: body({ recipients: { status: 'done', savedCount: 197, confirmedCount: 0, readyExpiresAt: '2027-01-09T10:00:00.000Z' } }) }),
+      '/api/setup': () => ({ json: body({ recipients: { status: 'in_progress', savedCount: 197, confirmedCount: 0, readyExpiresAt: '2027-01-09T10:00:00.000Z', held: { batchId: 'b7', waitingForApproval: false } } }) }),
     });
     const ui = mount('/', <SetupChecklist />);
-    await waitFor(() => assert.match(row(ui, 'recipients').textContent!, /197 נשמרו · שמורה עד 09\/01\/2027 · הזמנות יישלחו אחרי אישור/));
+    await waitFor(() => assert.match(row(ui, 'recipients').textContent!, /197 שמורים עד 09\/01\/2027 · עוד לא נשלחו הזמנות/));
+    assert.equal(row(ui, 'recipients').querySelector('a')!.getAttribute('href'), '/subscribers/import/b7', 'the row opens the saved list, not a new upload');
     assert.equal(log.filter((c) => c.path.startsWith('/api/imports')).length, 0, 'no imports call');
     cleanup();
     installFetch({ '/api/setup': () => ({ json: body({ recipients: { status: 'done', savedCount: 197, confirmedCount: 31 } }) }) });
@@ -134,6 +135,13 @@ describe('checklist: every status', () => {
     const ui3 = mount('/', <SetupChecklist />);
     await waitFor(() => assert.match(row(ui3, 'recipients').textContent!, /הרשימה נמחקה ב-01\/12\/2026 כי לא נשלחה בזמן/));
     assert.equal(row(ui3, 'recipients').querySelector('.setup-row__state')!.textContent, 'פג תוקף');
+  });
+
+  it('a list that waits for our approval says so with the time, and the step is not marked done', async () => {
+    installFetch({ '/api/setup': () => ({ json: body({ recipients: { status: 'in_progress', savedCount: 197, held: { batchId: 'b7', waitingForApproval: true } } }) }) });
+    const ui = mount('/', <SetupChecklist />);
+    await waitFor(() => assert.match(row(ui, 'recipients').textContent!, /197 שמורים · מחכים לאישור החשבון, עד סוף יום העבודה הבא/));
+    assert.equal(row(ui, 'recipients').querySelector('.setup-row__state')!.textContent, 'בתהליך');
   });
 
   it('step 3 shows the latest saved template name, isolated for bidi', async () => {

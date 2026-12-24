@@ -33,7 +33,7 @@ export function editorListViolations(routes: readonly AnyRoute[], list: readonly
 
 /** The task's own words: an editor may prepare, but not send, approve, export, or change consent, settings, money or the team. */
 const NEVER: { what: string; match: RegExp }[] = [
-  { what: 'send or stop a message', match: /^(POST|DELETE) \/api\/broadcasts\/:id\/(schedule|send-lock|acknowledge-warnings|cancel|resend-missed)$/ },
+  { what: 'send or stop a message', match: /^(POST|DELETE) \/api\/broadcasts\/:id\/(schedule|send-lock|return|acknowledge-warnings|cancel|resend-missed)$/ },
   { what: 'send a test', match: /^POST \/api\/(test-sends|self-test)/ },
   { what: 'switch an automation on or off, or delete it', match: /^(POST \/api\/automations\/:id\/(activate|pause)|DELETE \/api\/automations\/:id)$/ },
   { what: 'export', match: /export|consent-proof/ },

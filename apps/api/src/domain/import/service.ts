@@ -25,12 +25,12 @@ import { hmacCurrent } from '../../lib/contactHmac.ts';
 import { reviewDigest } from '../../lib/reviewDigest.ts';
 import { audit } from '../audit/log.ts';
 import { raiseAnomaly } from '../audit/anomalies.ts';
-import { raiseOperatorAlert } from '../alerts/alerts.ts';
+import { raiseApprovalWait, raiseOperatorAlert } from '../alerts/alerts.ts';
 import { enqueueMail } from '../mail/send.ts';
-import { noticeImportDone } from '../mail/ownerNotices.ts';
+import { noticeApproved, noticeImportDone } from '../mail/ownerNotices.ts';
 import { findTenantById } from '../tenant/resolveAddress.ts';
 import { retainUntil } from '../consent/records.ts';
-import { loadAccount, subscriberHardCeiling } from '../billing/account.ts';
+import { loadAccount, lockTrialReview, subscriberHardCeiling } from '../billing/account.ts';
 import { SENDING_STATES } from '../billing/lifecycle.ts';
 import { tenantDailyCap } from '../delivery/capacity.ts';
 import { decodeBytes, normaliseText } from './decode.ts';
@@ -41,7 +41,7 @@ import type { FieldColumn } from './classify.ts';
 import { fieldDefs, MAX_FIELDS, writeValues, type FieldDef } from '../people/fields.ts';
 import { parseFieldValue } from '../people/values.ts';
 import { fieldKey } from '../design/personalize.ts';
-import { inviteDelayMs } from './waves.ts';
+import { firstWaveSize, inviteDelayMs, type WaveConfig } from './waves.ts';
 import {
   ATTESTATION_TEXT_HE, ATTESTATION_VERSION, attestationRecordText, isConsentBasis, type ConsentBasis,
 } from './attestation.ts';
@@ -79,6 +79,8 @@ export type BatchRow = {
   staged_expires_at: Date; created_at: Date; rows_purged_at: Date | null; retain_until: Date | null;
   original_filename: string | null; encoding_override: string | null; sheet_count: number | null; last_invite_due_at: Date | null; decode_exact: boolean | null;
   field_issues: Record<string, number>; fields_updated_at: Date | null;
+  /** The owner clicked "import" while the account waits for our approval: their click, kept with the digest they saw. */
+  commit_asked_at: Date | null; commit_asked_digest: string | null;
   stalled: boolean;
 };
 const BATCH_COLS = `id, source::text, status::text, error_code::text, file_sha256, file_bytes, detected_encoding,
@@ -86,7 +88,7 @@ const BATCH_COLS = `id, source::text, status::text, error_code::text, file_sha25
   owner_ready_at, ready_expires_at, committed_at, halted_at, halt_reason::text, invites_scheduled, invites_sent,
   bounces, complaints, not_requested, declined, confirmed, rows_fingerprint, ready_reminder_at, low_confirm_flagged_at,
   staged_expires_at, created_at, rows_purged_at, retain_until, original_filename, encoding_override, sheet_count, last_invite_due_at, decode_exact,
-  field_issues, fields_updated_at,
+  field_issues, fields_updated_at, commit_asked_at, commit_asked_digest,
   -- "Working" with nothing left to do the work: the job gave up, or was lost.
   (status::text IN ('uploaded', 'parsing', 'committing') AND NOT EXISTS (
      SELECT 1 FROM jobs j WHERE j.tenant_id = import_batches.tenant_id AND j.state IN ('queued', 'running')
@@ -136,6 +138,7 @@ export function batchView(b: BatchRow, deps: Pick<ImportDeps, 'cfg' | 'clock'>):
       estimatedFinishAt: estimatedFinishAt(b, deps.clock.now()),
     },
     fieldIssues: b.field_issues, fieldsUpdatedAt: b.fields_updated_at,
+    waitingForApprovalSince: b.status === 'ready' ? b.commit_asked_at : null,
     commitEnabled: deps.cfg.commitEnabled, createdAt: b.created_at,
   };
 }
@@ -585,12 +588,19 @@ export async function startCommit(
   const b = await recount(tx, deps, input.tenantId, b0, input.ownerEmail);
   if (typeof input.reviewDigest !== 'string' || input.reviewDigest !== batchDigest(b)) return { ok: false, reason: 'review_changed', batch: b };
   const newRows = b.counts['new'] ?? 0;
+  // The approval takes the same lock, so it cannot slip in between "not approved yet" and the click being kept.
+  await lockTrialReview(tx, input.tenantId);
   const refusal = await checkCapacity(tx, deps, input.tenantId, newRows);
   if (refusal) {
     // `holdAlert: false` for a manual add: its refusal is rolled back, so there is no held list for the operator to approve.
     if (refusal.reason === 'trial_review_pending' && input.holdAlert !== false) {
+      // The click is kept, with exactly what it was about. `releaseHeldImports` runs this same function with it.
+      await tx.query(`UPDATE import_batches SET commit_asked_at = $3, commit_asked_by = $4, commit_asked_digest = $5 WHERE tenant_id = $1 AND id = $2`,
+        [input.tenantId, input.batchId, now, input.userId, input.reviewDigest]);
+      await audit(tx, { tenantId: input.tenantId, action: 'import.commit_asked', decision: 'accepted', actorType: 'user', actorUserId: input.userId,
+        subjectType: 'import_batch', subjectId: input.batchId, at: now, detail: { newRows } });
       await raiseOperatorAlert(tx, deps.queue, { class: 'import.awaiting_trial_approval', tenantId: input.tenantId,
-        subject: `trial tenant ${input.tenantId} has a held import awaiting approval`, detail: { batchId: b.id, newRows }, dedupeScope: `import:${b.id}` },
+        subject: `trial tenant ${input.tenantId} has a held import awaiting approval (scripts/billing.ts approve-trial)`, detail: { batchId: b.id, newRows }, dedupeScope: `import:${b.id}` },
         now, deps.alertWindowSeconds);
     }
     return { ok: false, ...refusal };
@@ -599,8 +609,40 @@ export async function startCommit(
     [input.tenantId, input.batchId, now, input.userId]);
   await deps.queue.enqueue(tx, { kind: 'import_commit', tenantId: input.tenantId, payload: { batchId: input.batchId, ownerEmail: input.ownerEmail }, idempotencyKey: `import-commit:${input.batchId}` });
   await audit(tx, { tenantId: input.tenantId, action: 'import.committed', decision: 'granted', actorType: 'user', actorUserId: input.userId,
-    subjectType: 'import_batch', subjectId: input.batchId, detail: { newRows } });
+    subjectType: 'import_batch', subjectId: input.batchId, detail: { newRows, ...(b.commit_asked_at ? { askedAt: b.commit_asked_at.toISOString() } : {}) } });
   return { ok: true, batch: (await loadBatch(tx, input.tenantId, input.batchId))! };
+}
+
+/**
+ * The account may now invite (we approved the trial, or it took a plan): run every import the owner already clicked, through
+ * the same `startCommit`, as the same person and with the digest of what they saw. A list that is no longer what they saw, no
+ * longer fits, ran out, or was clicked by somebody who is not an owner any more is NOT sent: the click is forgotten and the
+ * owner is asked again. One mail says what happened. `approved`: say so even when nothing was waiting.
+ */
+export async function releaseHeldImports(db: Db, deps: ImportDeps, p: { tenantId: string; approved: boolean }): Promise<{ started: number; again: number }> {
+  return db.withTenant(p.tenantId, async (tx) => {
+    const now = deps.clock.now();
+    const waiting = await tx.query<{ id: string; digest: string; user_id: string | null; email: string | null }>(
+      `SELECT b.id, b.commit_asked_digest AS digest, m.user_id, u.email::text AS email FROM import_batches b
+         LEFT JOIN tenant_members m ON m.tenant_id = b.tenant_id AND m.user_id = b.commit_asked_by AND m.role = 'owner'
+         LEFT JOIN users u ON u.id = m.user_id
+        WHERE b.tenant_id = $1 AND b.status = 'ready' AND b.commit_asked_at IS NOT NULL ORDER BY b.commit_asked_at, b.id`, [p.tenantId]);
+    let started = 0; let people = 0; let again = 0;
+    for (const w of waiting.rows) {
+      const out = w.user_id === null || w.email === null ? null : await startCommit(tx, deps, {
+        tenantId: p.tenantId, userId: w.user_id, batchId: w.id, reviewDigest: w.digest, ownerEmail: w.email, holdAlert: false,
+      }).catch((err: unknown) => { if (err instanceof ImportError) return null; throw err; });
+      if (out?.ok) { started++; people += out.batch.counts['new'] ?? 0; continue; }
+      if (out && out.reason === 'trial_review_pending') return { started, again };      // not approved after all: every click stays
+      again++;
+      await tx.query(`UPDATE import_batches SET commit_asked_at = NULL, commit_asked_by = NULL, commit_asked_digest = NULL WHERE tenant_id = $1 AND id = $2`, [p.tenantId, w.id]);
+      await audit(tx, { tenantId: p.tenantId, action: 'import.commit_ask_dropped', decision: 'denied', actorType: 'system', at: now,
+        subjectType: 'import_batch', subjectId: w.id, detail: { reason: out ? out.reason : w.user_id === null ? 'not_owner' : 'expired' } });
+    }
+    const tenant = await findTenantById(tx, p.tenantId);
+    if (tenant) await noticeApproved(tx, deps.queue, tenant, { approved: p.approved, people, again }, now);
+    return { started, again };
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -642,14 +684,45 @@ async function ensureGroup(tx: Tx, tenantId: string, name: string, origin: 'impo
   return r.rows[0]!.id;
 }
 
+async function waveConfig(tx: Tx, deps: Pick<ImportDeps, 'cfg' | 'billingEnabled'>, tenantId: string): Promise<WaveConfig> {
+  const budget = await tenantDailyCap(tx, tenantId, deps);
+  return { firstWaveMax: deps.cfg.firstWaveMax, firstWavePct: deps.cfg.firstWavePct, holdHours: deps.cfg.waveHoldHours, graceMs: deps.cfg.inviteGraceMinutes * 60_000,
+    perDayCap: Math.min(deps.cfg.invitesPerTenantPerDay, budget ?? Infinity) };                 // never above the business's daily limit
+}
+const isFirstImport = async (tx: Tx, tenantId: string, batchId: string): Promise<boolean> => (await tx.query(
+  `SELECT 1 FROM import_batches WHERE tenant_id = $1 AND id <> $2 AND committed_at IS NOT NULL AND source::text <> 'manual_one' AND status IN ('committing','committed','halted') LIMIT 1`,
+  [tenantId, batchId])).rows.length === 0;
+
+/** What the owner is told about the pace, from the same numbers the invitations are laid out with. */
+export type InvitePlan = {
+  /** Before the import: how many leave at once, how many later, and how many hours later that starts. */
+  plan: { first: number; later: number; laterAfterHours: number } | null;
+  /** After it: how many were not asked yet, and when the next of them leaves (null: overdue, or the import was stopped). */
+  notInvited: number; nextInviteAt: Date | null;
+};
+async function invitePlan(tx: Tx, deps: ImportDeps, tenantId: string, b: BatchRow): Promise<InvitePlan> {
+  if (b.status === 'mapped' || b.status === 'ready') {
+    const total = b.counts['new'] ?? 0;
+    const first = await isFirstImport(tx, tenantId, b.id);
+    const wave = await waveConfig(tx, deps, tenantId);
+    const now = first ? firstWaveSize(total, wave) : Math.min(total, wave.perDayCap);
+    return { plan: { first: now, later: total - now, laterAfterHours: first ? wave.holdHours : 24 }, notInvited: 0, nextInviteAt: null };
+  }
+  if (b.status !== 'committing' && b.status !== 'committed' && b.status !== 'halted') return { plan: null, notInvited: 0, nextInviteAt: null };
+  const r = (await tx.query<{ n: string; at: Date | null }>(
+    `SELECT count(*)::text AS n, min(invite_due_at) FILTER (WHERE invite_due_at > $3) AS at FROM subscribers
+      WHERE tenant_id = $1 AND import_batch_id = $2 AND status = 'PENDING' AND invite_due_at IS NOT NULL`, [tenantId, b.id, deps.clock.now()])).rows[0]!;
+  return { plan: null, notInvited: Number(r.n), nextInviteAt: b.status === 'halted' ? null : r.at };
+}
+export const batchViewPlanned = async (tx: Tx, deps: ImportDeps, tenantId: string, b: BatchRow): Promise<Record<string, unknown>> =>
+  ({ ...batchView(b, deps), invites: await invitePlan(tx, deps, tenantId, b) });
+
 export async function commitBatchJob(db: Db, deps: ImportDeps, p: { tenantId: string; batchId: string; ownerEmail: string }): Promise<void> {
   const meta = await db.withTenant(p.tenantId, async (tx) => {
     const b = await loadBatch(tx, p.tenantId, p.batchId);
     if (!b || b.status !== 'committing') return null;
-    const prior = await tx.query<{ n: string }>(
-      `SELECT count(*)::text AS n FROM import_batches WHERE tenant_id = $1 AND id <> $2 AND committed_at IS NOT NULL AND source::text <> 'manual_one' AND status IN ('committing','committed','halted')`, [p.tenantId, p.batchId]);
     const total = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM import_rows WHERE tenant_id = $1 AND batch_id = $2 AND class = 'new'`, [p.tenantId, p.batchId]);
-    return { b, firstImport: Number(prior.rows[0]?.n ?? '0') === 0, total: Number(total.rows[0]?.n ?? '0') };
+    return { b, firstImport: await isFirstImport(tx, p.tenantId, p.batchId), total: Number(total.rows[0]?.n ?? '0') };
   });
   if (!meta) return;
   for (;;) {
@@ -665,7 +738,7 @@ export async function commitBatchJob(db: Db, deps: ImportDeps, p: { tenantId: st
     await audit(tx, { tenantId: p.tenantId, action: 'import.invite_scheduled', decision: 'accepted', actorType: 'system',
       subjectType: 'import_batch', subjectId: p.batchId, detail: { total: meta.total } });
     const tenant = await findTenantById(tx, p.tenantId);
-    if (tenant && meta.b.source !== 'manual_one') await noticeImportDone(tx, deps.queue, tenant, p.batchId, meta.total, now);
+    if (tenant && meta.b.source !== 'manual_one' && !meta.b.commit_asked_at) await noticeImportDone(tx, deps.queue, tenant, p.batchId, meta.total, now);
   });
 }
 
@@ -717,9 +790,7 @@ async function commitChunk(
     `SELECT count(*)::text AS n FROM import_rows WHERE tenant_id = $1 AND batch_id = $2 AND class = 'new' AND row_no < $3`,
     [p.tenantId, p.batchId, rows.rows[0]!.row_no])).rows[0]?.n ?? '0');
   const mapping = b.mapping;
-  const wave = { firstWaveMax: deps.cfg.firstWaveMax, firstWavePct: deps.cfg.firstWavePct, holdHours: deps.cfg.waveHoldHours, perDayCap: deps.cfg.invitesPerTenantPerDay, graceMs: deps.cfg.inviteGraceMinutes * 60_000 };
-  const budget = await tenantDailyCap(tx, p.tenantId, deps);
-  if (budget !== null) wave.perDayCap = Math.min(wave.perDayCap, budget);       // never above the business's daily limit
+  const wave = await waveConfig(tx, deps, p.tenantId);
   const attestedBy = (await tx.query<{ email: string }>(`SELECT email::text AS email FROM users WHERE id = $1`, [b.created_by_user_id]))
     .rows[0]?.email ?? p.ownerEmail;
   const readyBy = (await tx.query<{ rb: string; ra: string }>(`SELECT ready_by_user_id AS rb, attestation_version::text AS ra FROM import_batches WHERE tenant_id = $1 AND id = $2`, [p.tenantId, p.batchId])).rows[0]!;
@@ -734,9 +805,9 @@ async function commitChunk(
     const due = addMs(now, delay);
     const confirmToken = mintToken();
     const ins = await tx.query<{ id: string }>(
-      `INSERT INTO subscribers (tenant_id, email, consent_mode, source, confirm_token, unsubscribe_token, pending_expires_at, display_name, import_batch_id)
-       VALUES ($1,$2::citext,'double_opt_in','import',$3,$4,$5,$6,$7) ON CONFLICT (tenant_id, email) DO NOTHING RETURNING id`,
-      [p.tenantId, r.email, confirmToken, mintToken(), addMs(due, deps.pendingTtlDays * DAY), r.display_name, p.batchId]);
+      `INSERT INTO subscribers (tenant_id, email, consent_mode, source, confirm_token, unsubscribe_token, pending_expires_at, display_name, import_batch_id, invite_due_at)
+       VALUES ($1,$2::citext,'double_opt_in','import',$3,$4,$5,$6,$7,$8) ON CONFLICT (tenant_id, email) DO NOTHING RETURNING id`,
+      [p.tenantId, r.email, confirmToken, mintToken(), addMs(due, deps.pendingTtlDays * DAY), r.display_name, p.batchId, due]);
     const sid = ins.rows[0]?.id;
     if (!sid) {                                                // someone subscribed them since classification
       await tx.query(`UPDATE import_rows SET class = 'already_on_list' WHERE tenant_id = $1 AND batch_id = $2 AND row_no = $3`, [p.tenantId, p.batchId, r.row_no]);
@@ -853,9 +924,10 @@ export async function sampleCells(tx: Tx, tenantId: string, batchId: string, n =
 /** The batch view the owner's own screens read: adds the mapping-step sample while the rows are still staged. */
 export async function batchViewFull(tx: Tx, deps: ImportDeps, tenantId: string, b: BatchRow): Promise<Record<string, unknown>> {
   const sample = b.status === 'staged' || b.status === 'mapped' ? await sampleCells(tx, tenantId, b.id) : [];
-  if (!b.headers || b.mapping || b.status !== 'staged') return { ...batchView(b, deps), sample };
+  const view = await batchViewPlanned(tx, deps, tenantId, b);
+  if (!b.headers || b.mapping || b.status !== 'staged') return { ...view, sample };
   const suggestedFields = suggestFields(b.headers, await fieldDefs(tx, tenantId));
-  return { ...batchView(b, deps), suggestedMapping: suggestMapping(b.headers, suggestedFields), suggestedFields, sample };
+  return { ...view, suggestedMapping: suggestMapping(b.headers, suggestedFields), suggestedFields, sample };
 }
 
 /** GET /api/imports: the owner's open lists, newest first (Subscribers banner: "a list is waiting"). */
@@ -1103,6 +1175,7 @@ export async function manualPreview(
 ): Promise<ManualPreview> {
   const m = readManualInput(input.body);
   const refusal = await checkCapacity(tx, deps, input.tenantId, 1);
+  if (refusal?.reason === 'trial_review_pending') await raiseApprovalWait(tx, deps.queue, input.tenantId, 'manual_add', deps.clock.now(), deps.alertWindowSeconds);
   if (refusal) return { commitAvailable: false, unavailable: { reason: refusal.reason, ...(refusal.detail ? { detail: refusal.detail } : {}) } };
   // The preview is a one-bit oracle for the platform block list: metered per tenant (AppSec M-3) and audited.
   await manualQuota(tx, deps, input.tenantId);

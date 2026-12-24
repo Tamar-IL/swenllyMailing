@@ -13,7 +13,7 @@ import { Navigate } from 'react-router-dom';
 import { AssistantComposer, AssistantLog, AssistantNote, QuickReplies } from '../components/assistant.tsx';
 import { AddRecipientsCard } from '../components/assistantCards.tsx';
 import { Loading } from '../components/primitives.tsx';
-import { ManualSetupButton, SetupChecklist } from '../components/setup.tsx';
+import { ManualSetupButton, SenderAsk, SetupChecklist } from '../components/setup.tsx';
 import { useAssistant } from '../lib/assistant.tsx';
 import { useAuth, useMe } from '../lib/hooks.tsx';
 import { SETUP_STEPS, useSetup } from '../lib/setup.tsx';
@@ -25,16 +25,16 @@ import { main as he } from '../i18n/index.ts';
 
 function FirstMessage({ name }: { name: string }) {
   const brand = <span lang="en">{a.start.brand}</span>;
-  const [first, ...rest] = a.start.lines;
+  // Who the assistant is comes first. What happens to words typed to it is said where they are typed, before any can be sent.
+  const [first] = a.start.lines; const plan = a.start.lines[3];
   return (
     <div className="msg msg--assistant msg--first">
       <span className="visually-hidden">{a.prefix.assistant}</span>
       <span className="msg__label" aria-hidden="true">{a.labels.assistant}</span>
       <p className="msg__text">{name ? a.start.greeting.replace('{name}', () => name) : a.start.greetingBare}</p>
       <p className="msg__text">{he.interpolate(first!, { brand }).map((p, i) => <span key={i}>{p as React.ReactNode}</span>)}</p>
-      {rest.map((l) => <p key={l} className="msg__text">{l}</p>)}
+      <p className="msg__text">{plan}</p>
       <p className="msg__text">{a.start.hands}</p>
-      <p className="msg__text">{a.start.hidden}</p>
       <p className="msg__text msg__text--cta">{a.start.cta}</p>
     </div>
   );
@@ -66,21 +66,21 @@ export function StartScreen() {
   const stripText = s && !s.complete && next
     ? he.interpolate(a.start.mobileStrip, { n: formatNumber(SETUP_STEPS.indexOf(next) + 1), total: formatNumber(s.total), name: hs.stepName[next] }).join('')
     : a.start.mobileStripDone;
-  const ownerSent = as.items.some((i) => i.type === 'owner' || i.type === 'withheld');
-  const showChips = !as.chipsDone && !ownerSent;
+  const showChips = !as.chipsDone && !as.ownerWrote;
 
   const pick = (label: string) => {
     as.markChipsDone();
     if (label === a.start.chips.noFile) {
       as.appendOwnerText(label);
       as.appendAssistantText(a.start.noFile.join('\n'), { kind: 'import_upload', refId: null, step: 'paste' });
-    } else void as.sendText(label);
+    } else as.offerText(label);
   };
 
   const lead = (
     <>
       <FirstMessage name={me.user.displayName} />
       <div className="msg msg--card"><span className="visually-hidden">{a.prefix.card}</span><AddRecipientsCard /></div>
+      <SenderAsk card />
       {showChips ? <QuickReplies labels={[a.start.chips.pending, a.start.chips.why, a.start.chips.noFile]} onPick={pick} /> : null}
     </>
   );

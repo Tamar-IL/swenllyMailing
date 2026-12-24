@@ -11,8 +11,9 @@
  * outranks a skip made BEFORE the expiry (the step is re-opened, doc 20 N6), but a skip the owner makes AFTER
  * the list expired is honoured (critic 77 P3-S1): the owner has seen the expiry and chose to move on.
  *
- * Step 1 (recipients) is done by ANY of: a saved list that is still held or sent, or any ACTIVE non-test
- * subscriber, however they joined (founder F-H: an email sign-up is a recipient the owner already has).
+ * Step 1 (recipients) is done by ANY of: a list whose invitations were started, or any ACTIVE non-test subscriber, however
+ * they joined (founder F-H: an email sign-up is a recipient the owner already has). A list that is only SAVED is `in_progress`:
+ * nobody on it was asked yet, and nobody can receive anything.
  * ONE CLOCK: a held list past its `ready_expires_at` is expired on the injected clock, before the sweep runs.
  */
 
@@ -44,6 +45,9 @@ export type SetupFacts = {
   /** Saved lists still in status `ready` (held); `recipientsReadyExpiresAt` is the latest of their deletion dates. */
   recipientsReadyCount: number;
   recipientsOpenBatchId: string | null;
+  /** The saved list that was not sent yet, and how many of those the owner already clicked and that wait for OUR approval. */
+  recipientsHeldBatchId?: string | null;
+  recipientsAskedCount?: number;
   testPendingId: string | null;
   testPendingSent: boolean | null;
   testPendingSentTo: string | null;
@@ -76,6 +80,8 @@ export type SetupStepState = {
   activeSubscribers: number | null;
   /** Recipients: the live staged batch the owner can continue (resume). Null when there is none. */
   openBatchId: string | null;
+  /** Recipients: a saved list whose invitations did not go out, and whether it waits for our approval of the account. */
+  held: { batchId: string | null; waitingForApproval: boolean } | null;
   /** Test email: a test that is queued or sent and not yet confirmed or failed (resume). Null otherwise. */
   pendingTest: { id: string; status: 'queued' | 'sent'; sentTo: string | null } | null;
   /** Test email, while done: the address the latest CONFIRMED test was sent to. Null when unknown. */
@@ -118,14 +124,15 @@ function rule(step: SetupStep, f: SetupFacts, now: Date): Rule {
       // answers 409), so on the injected clock it is expired, not done, whether or not the sweep has run.
       const lapsed = f.recipientsReadyCount > 0 && f.recipientsReadyExpiresAt !== null
         && f.recipientsReadyExpiresAt.getTime() <= now.getTime();
-      const lists = f.recipientsDoneCount - (lapsed ? f.recipientsReadyCount : 0);
+      const lists = f.recipientsDoneCount - f.recipientsReadyCount;
       return {
         // F-H: any active subscriber is a list the owner already has.
         done: lists + f.activeSubscribersCount, lists,
         // The only saved list having been purged leaves done = 0 and expired > 0: `expired`, never `not_started`.
-        expired: f.recipientsExpiredCount + (lapsed ? f.recipientsReadyCount : 0),
+        // A newer list that is still held is the answer to an older one that ran out.
+        expired: f.recipientsReadyCount > 0 && !lapsed ? 0 : f.recipientsExpiredCount + (lapsed ? f.recipientsReadyCount : 0),
         expiredAt: later(f.recipientsExpiredAt, lapsed ? f.recipientsReadyExpiresAt : null),
-        inProgress: f.recipientsStagedExpiresAt !== null && f.recipientsStagedExpiresAt.getTime() > now.getTime(),
+        inProgress: (f.recipientsReadyCount > 0 && !lapsed) || (f.recipientsStagedExpiresAt !== null && f.recipientsStagedExpiresAt.getTime() > now.getTime()),
       };
     }
     case 'groups':
@@ -151,8 +158,8 @@ export function deriveSetupState(facts: SetupFacts, ctx: { now: Date; skips: rea
       : r.inProgress ? 'in_progress'
       : 'not_started';
     const recipients = step === 'recipients';
-    const savedLists = recipients && status === 'done' && r.lists > 0;
-    const heldNow = savedLists && facts.recipientsReadyExpiresAt !== null && facts.recipientsReadyExpiresAt.getTime() > ctx.now.getTime();
+    const heldNow = recipients && facts.recipientsReadyCount > 0 && facts.recipientsReadyExpiresAt !== null && facts.recipientsReadyExpiresAt.getTime() > ctx.now.getTime();
+    const savedLists = recipients && ((status === 'done' && r.lists > 0) || (status === 'in_progress' && heldNow));
     return {
       step, status, count: r.done,
       readyExpiresAt: heldNow ? facts.recipientsReadyExpiresAt!.toISOString() : null,
@@ -163,6 +170,7 @@ export function deriveSetupState(facts: SetupFacts, ctx: { now: Date; skips: rea
       activeSubscribers: recipients && status === 'done' ? facts.activeSubscribersCount : null,
       openBatchId: recipients && facts.recipientsStagedExpiresAt !== null && facts.recipientsStagedExpiresAt.getTime() > ctx.now.getTime()
         ? facts.recipientsOpenBatchId : null,
+      held: heldNow ? { batchId: facts.recipientsHeldBatchId ?? null, waitingForApproval: (facts.recipientsAskedCount ?? 0) > 0 } : null,
       pendingTest: step === 'test_email' && facts.testPendingId !== null
         ? { id: facts.testPendingId, status: facts.testPendingSent ? 'sent' : 'queued', sentTo: facts.testPendingSentTo }
         : null,

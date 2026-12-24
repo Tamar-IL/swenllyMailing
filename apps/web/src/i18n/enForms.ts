@@ -121,6 +121,7 @@ export const people = {
   waitsForMailing: 'Will join the group after the campaign scheduled to it',
   more: 'Load more', moreFailed: 'We couldn’t load more. Try again.', caption: 'Who signed up with this form',
   expired: (n: number) => count(n, '1 person did not answer the confirmation email, and their details were deleted.', (x) => `${x} people did not answer the confirmation email, and their details were deleted.`),
+  existing: (n: number) => count(n, '1 sign-up was by someone already on the list. It is not counted.', (x) => `${x} sign-ups were by people already on the list. They are not counted.`),
   notSent: (n: number) => count(n, 'No confirmation email was sent for 1 sign-up', (x) => `No confirmation email was sent for ${x} sign-ups`) + ', because the address is blocked, inactive, removed on request, or we have already written to it.',
   waitingNote: 'People who are waiting get no campaigns until they reply “כן”. If they don’t reply, the request is deleted by itself.',
 };

@@ -35,7 +35,7 @@ import {
 import { uiLangOfAddress } from '../../domain/auth/uiLang.ts';
 
 export function sendDashboardMailHandler(deps: {
-  db: Db; clock: Clock; outboundMail: OutboundMailPort; platformMailDomain: string; billingEnabled: boolean; restPause: boolean;
+  db: Db; clock: Clock; outboundMail: OutboundMailPort; platformMailDomain: string; appBaseUrl: string; billingEnabled: boolean; restPause: boolean;
 }): JobHandler {
   return async (job: JobRecord) => {
     const payload = job.payload as unknown as SendDashboardMailPayload;
@@ -75,7 +75,7 @@ export function sendDashboardMailHandler(deps: {
 
     const rendered = renderDashboardMail(payload.templateId, {
       code: payload.code ?? '', at, tenantName: payload.tenantName ?? null,
-      broadcastSubject: payload.broadcastSubject, sentCount: payload.sentCount, reason: payload.reason,
+      site: deps.appBaseUrl.replace(/^https?:\/\//i, '').replace(/\/+$/, ''), broadcastSubject: payload.broadcastSubject, sentCount: payload.sentCount, reason: payload.reason,
       count: payload.count, automation: payload.automation,
       role: payload.role, who: payload.who, until: payload.until ? new Date(payload.until) : undefined,
       automationName: payload.automationName, note: payload.note, peopleCount: payload.peopleCount, people: payload.people, webhookHost: payload.webhookHost, formName: payload.formName,

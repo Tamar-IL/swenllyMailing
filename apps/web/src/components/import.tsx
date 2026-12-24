@@ -27,6 +27,7 @@ import { IconChevron, IconUpload } from './icons.tsx';
 import { StepNarration, type NarrationStep } from './narration.tsx';
 import { main as he } from '../i18n/index.ts';
 import { people as hp } from '../i18n/index.ts';
+import { firstHour } from '../i18n/index.ts';
 import { formatDateTime, formatNumber, formatTime, plural } from '../lib/format.ts';
 import { useOnline } from '../lib/hooks.tsx';
 import type { ConsentBasis, GroupEntry, ImportBatch, ImportConfig, ImportRow } from '../lib/api.ts';
@@ -496,6 +497,7 @@ export function ImportBanners({
       {imports.map((b) => {
         const n = formatNumber(b.counts['new'] ?? b.rowCount);
         const text = b.stalled ? sending.stalled.title
+          : b.waitingForApprovalSince ? firstHour.approval.banner(b.counts['new'] ?? b.rowCount)
           : b.status === 'committing' ? fill(he.imports.bannerSending, { n })
           : b.status === 'ready'
             ? fill(liveCommit ? he.imports.bannerSavedLive : he.imports.bannerSaved, { n, when: b.readyExpiresAt ? formatDateTime(b.readyExpiresAt) : '' })
@@ -505,7 +507,7 @@ export function ImportBanners({
             <p>{text}</p>
             <div className="import-actions">
               <Link to={`/subscribers/import/${b.id}`} className="btn btn--secondary btn--sm">
-                {b.status === 'committing' ? he.imports.bannerView : he.imports.bannerContinue}
+                {b.status === 'committing' || b.waitingForApprovalSince ? he.imports.bannerView : he.imports.bannerContinue}
               </Link>
               {b.status !== 'committing' ? <Button variant="destructive" size="sm" onClick={() => onDelete(b)}>{he.imports.bannerDelete}</Button> : null}
             </div>
@@ -630,7 +632,7 @@ export function AttestationFields({
 
 export function PermissionBlock({
   count, held, attestation, onChange, busy, failure, onSubmit, onCancel, onRetry,
-  displayName, fullDeclaration, graceMinutes, readyExpiresAt, blockRef, submitLabel, pasted = false,
+  displayName, fullDeclaration, graceMinutes, plan, readyExpiresAt, blockRef, submitLabel, pasted = false,
 }: {
   pasted?: boolean;
   count: number;
@@ -647,6 +649,7 @@ export function PermissionBlock({
   /** The versioned text the server stores verbatim with the attestation. */
   fullDeclaration: string;
   graceMinutes: number;
+  plan?: { first: number; later: number; laterAfterHours: number } | null;
   readyExpiresAt?: string | null;
   blockRef?: RefObject<HTMLDivElement | null>;
   submitLabel?: string;
@@ -683,6 +686,7 @@ export function PermissionBlock({
               <li key={item}>{fill(item, { n: formatNumber(count) })}</li>
             ))}
             <li>{fill(he.imports.inviteGrace, { n: graceMinutes })}</li>
+            {plan && plan.later > 0 ? <li>{firstHour.pace.before(plan.first, plan.later, plan.laterAfterHours)}</li> : null}
           </ul>
           <button type="button" className="btn btn--text btn--sm" aria-expanded={showInvite} onClick={() => setShowInvite((v) => !v)}>
             {showInvite ? he.imports.hideInvite : he.imports.showInvite}
@@ -760,6 +764,7 @@ export function ProgressView({
   const n = progressNumbers(batch);
   const halted = batch.status === 'halted';
   const committing = batch.status === 'committing';
+  const notInvited = committing ? 0 : batch.invites?.notInvited ?? 0;
   const when = batch.committedAt ? formatTime(batch.committedAt) : '';
   const lines: NarrationStep[] = [
     committing
@@ -768,7 +773,7 @@ export function ProgressView({
     ...(!committing && n.notAdded > 0
       ? [{ key: 'notAdded', label: plural(n.notAdded, he.imports.notAddedLine), state: 'done' as const }] : []),
     ...(!committing && !halted
-      ? [{ key: 'sending', label: he.imports.startedSending, state: 'done' as const }] : []),
+      ? [{ key: 'sending', label: firstHour.pace.sending, state: 'done' as const }] : []),
   ];
   return (
     <div className="section">
@@ -781,6 +786,7 @@ export function ProgressView({
           <span className="num">{fill(he.imports.sentOfValue, { a: formatNumber(n.sent), b: formatNumber(Math.max(n.scheduled, n.added)) })}</span>
         </Pair>
         <Pair label={he.imports.confirmedLabel}><span className="num">{formatNumber(n.confirmed)}</span></Pair>
+        {(batch.invites?.notInvited ?? 0) > 0 ? <Pair label={firstHour.pace.notInvitedLabel}><span className="num">{formatNumber(batch.invites!.notInvited)}</span></Pair> : null}
         <Pair label={he.imports.waitingLabel}><span className="num">{formatNumber(n.waiting)}</span></Pair>
         <Pair label={he.imports.objectionsLabel}><span className="num">{formatNumber(n.objections)}</span></Pair>
         <Pair label={he.imports.bouncesLabel}><span className="num">{formatNumber(n.bounces)}</span></Pair>
@@ -797,6 +803,7 @@ export function ProgressView({
       {!halted ? (
         <InfoStrip>
           <p className="import-strip__title">{he.imports.nowWhat}</p>
+          {notInvited > 0 ? <p>{batch.invites?.nextInviteAt ? firstHour.pace.next(notInvited, formatDateTime(batch.invites.nextInviteAt)) : firstHour.pace.late(notInvited)}</p> : null}
           <p>{fill(he.imports.nowWhatBody, { ttl: stagedTtlDays })}</p>
           <p>{he.imports.canClose}</p>
         </InfoStrip>
@@ -805,6 +812,25 @@ export function ProgressView({
       <div className="import-actions">
         <Link to="/subscribers" className="btn btn--primary btn--md">{he.imports.toSubscribers}</Link>
         <Button variant="secondary" disabled disabledReason={he.imports.composeDisabled}>{he.imports.toCompose}</Button>
+      </div>
+    </div>
+  );
+}
+
+/** The owner did their part. Who has to do theirs, by when, why, and that nothing more is asked of the owner. */
+export function ApprovalWaitView({ batch }: { batch: ImportBatch }) {
+  return (
+    <div className="section">
+      <h1 className="import-title">{firstHour.approval.title}</h1>
+      <InfoStrip>
+        <p>{firstHour.approval.counts(importedCount(batch.counts), notImportedCount(batch))}{batch.waitingForApprovalSince ? ` ${firstHour.approval.asked(formatDateTime(batch.waitingForApprovalSince))}` : ''}</p>
+        <p>{firstHour.approval.who}</p>
+        <p role="status">{firstHour.approval.then}</p>
+        {batch.readyExpiresAt ? <p>{fill(he.imports.heldRetention, { when: formatDateTime(batch.readyExpiresAt) })}</p> : null}
+      </InfoStrip>
+      <div className="import-actions">
+        <Link to="/broadcasts/new" className="btn btn--primary btn--md">{he.imports.toCompose}</Link>
+        <Link to="/subscribers" className="btn btn--secondary btn--md">{he.imports.toSubscribers}</Link>
       </div>
     </div>
   );

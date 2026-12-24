@@ -73,6 +73,17 @@ export async function noticeImportDone(tx: Tx, queue: Queue, tenant: Owner, batc
   if (wants(tenant, 'notifyImport')) await send(tx, queue, tenant, 'import_done_notice', at, batchId, { count: invited });
 }
 
+/** We approved the account, or it took a plan, while something waited for that. Once for the approval itself, whatever is run again. */
+export async function noticeApproved(tx: Tx, queue: Queue, tenant: Owner, n: { approved: boolean; people: number; again: number }, at: Date): Promise<void> {
+  if (n.people === 0 && n.again === 0) {
+    if (!n.approved) return;
+    const told = await tx.query(`SELECT 1 FROM audit_log WHERE tenant_id = $1 AND action = 'owner.notice_sent' AND detail ->> 'notice' = 'approved' LIMIT 1`, [tenant.id]);
+    if (told.rows.length > 0) return;
+  }
+  await audit(tx, { tenantId: tenant.id, action: 'owner.notice_sent', decision: 'accepted', actorType: 'system', at, detail: { notice: 'approved', people: n.people, again: n.again } });
+  await send(tx, queue, tenant, 'account_approved_notice', at, tenant.id, { peopleCount: n.people, count: n.again, reason: n.approved ? 'approved' : 'plan' });
+}
+
 /**
  * Somebody joined. One mail for each hour in which people joined, never one for each person: the job is keyed by the hour, runs
  * when the hour is over, and only then counts who joined in it.

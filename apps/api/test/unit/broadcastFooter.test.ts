@@ -47,6 +47,14 @@ describe('AC-B3 / F1: the broadcast footer', () => {
     assert.equal(containsOptOutInstruction(footer), true);
   });
 
+  it('does not say the business name twice when the owner\'s own line opens with it', () => {
+    const who = (ownerName: string, ownerContact: string) => renderFooter(footerInput({ ownerName, ownerContact })).split('\n')[2]!.replaceAll(RLM, '');
+    assert.equal(who('מאפיית הבית', 'מאפיית הבית, רחוב האלה 5, 03-0000000'), 'מאפיית הבית, רחוב האלה 5, 03-0000000');
+    assert.equal(who('מאפיית הבית', 'מאפיית הבית'), 'מאפיית הבית');
+    assert.equal(who('מאפיית הבית', 'רחוב האלה 5'), 'מאפיית הבית · רחוב האלה 5');
+    assert.equal(who('אור', 'אורית כהן, 03-0000000'), 'אור · אורית כהן, 03-0000000', 'another word that begins the same is not the name');
+  });
+
   it('prints the reply path honestly too, because recipients WILL hit Reply (F1 note 3)', () => {
     assert.match(renderFooter(footerInput()), /אפשר גם פשוט להשיב להודעה הזו במילה "הסר"/);
   });

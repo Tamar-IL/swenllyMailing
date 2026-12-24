@@ -40,9 +40,7 @@ export const stateWord: Record<SetupStatus, string> = {
 
 export const stepSub = {
   recipients: {
-    held: '{n} saved · kept until {when} · invitations go out after approval',
     sent: '{n} added · {m} already confirmed',
-    heldNoDate: '{n} saved · invitations go out after approval',
     expired: 'The list was deleted because it wasn’t sent in time. You can upload it again.',
     expiredOn: 'The list was deleted on {when} because it wasn’t sent in time. You can upload it again.',
     expiredHeld: 'The list was deleted because invitations aren’t available yet. You can skip this step, or upload the list again when they are.',

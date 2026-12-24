@@ -22,12 +22,14 @@
  */
 import { RLM, formatIsraeliDateTime } from '../../lib/hebrew.ts';
 import type { DigestContent } from '../digest/compose.ts';
-import { confirmMail, helpMail, menuMail, type PreferenceMail } from '../../i18n/preferences.he.ts';
+import { comingBackLines, confirmMail, helpMail, menuMail, type PreferenceMail } from '../../i18n/preferences.he.ts';
 
 export type TemplateId =
   | 'subscribe_confirmation'
   /** A sign-up form was filled in with this address (`domain/forms/submit.ts`). Says nothing of what was typed: a stranger may have typed it. */
   | 'form_confirmation'
+  /** The same, for an address that is already on the list. */
+  | 'form_already_member'
   | 'welcome'
   | 'subscribe_already_active'
   | 'unsubscribe_ack'
@@ -81,6 +83,8 @@ export type TemplateParams = {
   lang?: 'he' | 'en';
   /** form_confirmation: the published consent sentence, as `mailedConsent` cleaned it. */
   consentText?: string;
+  /** form_already_member: names of left-out topics that a "כן" brings back. */
+  comingBack?: string[];
   preferences?: PreferenceMail;
 };
 
@@ -138,6 +142,30 @@ function formConfirmation(p: TemplateParams): RenderedMail {
     'אפשר גם להשיב: לא ביקשתי. אז לא נשלח שוב אישור כזה.',
     '',
     `הבקשה התקבלה ב-${date} בשעה ${time}, ותימחק מעצמה בתוך ${ttl} ימים.`,
+  ], p);
+}
+
+/** They are on the list already. Nothing to do, unless they want what was ticked now. It goes to their own mailbox only; the page never says it. */
+function formAlreadyMember(p: TemplateParams): RenderedMail {
+  const { date, time } = formatIsraeliDateTime(p.at);
+  // `reason`: what a "כן" would still add. What was typed or ticked is not repeated: a stranger may have done it.
+  const back = p.comingBack ?? [];
+  const ask = back.length > 0 ? [...comingBackLines(back).flatMap((l) => wrap72(l)), 'כדי לאשר,']
+    : p.reason === 'topics' ? ['בטופס נבחרו גם נושאים שעוד לא קיבלתם. כדי להוסיף אותם,']
+    : p.reason === 'details' ? ['בטופס מולאו גם פרטים נוספים. כדי שנוסיף מה שעוד חסר,'] : [];
+  const more = ask.length > 0 ? [...ask, 'השיבו להודעה הזו במילה:', '', 'כן', ''] : [];
+  return render(`אתם כבר ברשימת התפוצה של ${p.ownerName}`, [
+    'שלום,',
+    '',
+    ...wrap72(`בטופס ההרשמה של ${p.ownerName} מילאו את הכתובת הזו.`),
+    'היא כבר רשומה ומאושרת, ותמשיכו לקבל את ההודעות כרגיל.',
+    ...(more.length > 0 ? [] : ['אין צורך לעשות דבר.']),
+    '',
+    ...more,
+    'לא אתם מילאתם את הטופס? אפשר להתעלם. שום דבר לא השתנה.',
+    'רוצים להפסיק לקבל הודעות? השיבו במילה: הסר',
+    '',
+    `הטופס מולא ב-${date} בשעה ${time}.`,
   ], p);
 }
 
@@ -491,6 +519,7 @@ const preference = (compose: typeof confirmMail) => (p: TemplateParams): Rendere
 const TEMPLATES: Record<TemplateId, (p: TemplateParams) => RenderedMail> = {
   subscribe_confirmation: subscribeConfirmation,
   form_confirmation: formConfirmation,
+  form_already_member: formAlreadyMember,
   welcome,
   subscribe_already_active: subscribeAlreadyActive,
   unsubscribe_ack: unsubscribeAck,

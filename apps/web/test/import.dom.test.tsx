@@ -23,6 +23,7 @@ const { MemoryRouter, Route, Routes } = await import('react-router-dom');
 const { ImportBatchScreen } = await import('../src/pages/ImportBatch.tsx');
 const { useQuery, AuthProvider } = await import('../src/lib/hooks.tsx');
 const he = await import('../src/i18n/he.ts');
+const { approval, pace } = await import('../src/i18n/heFirstHour.ts');
 const { ManualAddDialog } = await import('../src/components/manualAdd.tsx');
 const { importButtonLabel } = await import('../src/lib/importFlow.ts');
 import type { ImportBatch } from '../src/lib/api.ts';
@@ -186,6 +187,44 @@ describe('paste batch (real DOM)', () => {
     fireEvent.click(ui.getByRole('button', { name: he.importsPaste.deleteFile }));
     const text = document.body.textContent ?? '';
     assert.ok(!/קובץ|קבצים|בקובץ|הקובץ/.test(text), text.match(/.{0,25}(קובץ|בקובץ|הקובץ).{0,25}/)?.[0]);
+  });
+});
+
+describe('a trial account that waits for our approval', () => {
+  const ready = batch({ status: 'ready', readyAt: '2026-12-13T12:40:00Z', readyExpiresAt: '2027-01-12T12:40:00Z' });
+  const words = [approval.title, approval.who, approval.then];
+
+  it('the click is kept: the screen says who approves, by when and why, and offers no second click; a reload says the same', async () => {
+    const log = installFetch({
+      '/api/imports/config': () => ({ json: config }), [`/api/imports/${ID}`]: () => ({ json: ready }),
+      [`/api/imports/${ID}/commit`]: () => ({ status: 409, json: { error: 'trial_review_pending' } }),
+    });
+    const ui = mountScreen();
+    fireEvent.click(await ui.findByRole('button', { name: 'ייבוא 197 נרשמים' }));
+    for (const w of words) await ui.findByText(w);
+    assert.ok(ui.queryByRole('button', { name: /ייבוא 197/ }) === null);
+    assert.equal(log.filter((l) => l.path.endsWith('/commit')).length, 1);
+    cleanup();
+    installFetch({ '/api/imports/config': () => ({ json: config }), [`/api/imports/${ID}`]: () => ({ json: { ...ready, waitingForApprovalSince: '2026-12-13T12:41:00Z' } }) });
+    const again = mountScreen();
+    for (const w of words) await again.findByText(w);
+  });
+
+  it('after the import, the ones not invited yet are counted apart, with the time the next one leaves', async () => {
+    const sent = batch({ status: 'committed', committedAt: '2026-12-13T12:41:00Z', counts: { new: 3 }, rowCount: 3,
+      progress: { invitesScheduled: 3, invitesSent: 1, confirmed: 0, objections: 0, bounces: 0, estimatedFinishAt: null },
+      invites: { plan: null, notInvited: 2, nextInviteAt: '2026-12-14T12:46:00Z' } });
+    installFetch({ '/api/imports/config': () => ({ json: config }), [`/api/imports/${ID}`]: () => ({ json: sent }) });
+    const ui = mountScreen();
+    await ui.findByText(/2 הזמנות עוד לא יצאו. הבאה תצא ב־14\/12\/2026/);
+    assert.match(document.body.textContent ?? '', /עוד לא הוזמנו2/);
+    assert.ok(!/עד 100/.test(document.body.textContent ?? ''));
+  });
+
+  it('before the click it says how many leave now and how many later', async () => {
+    installFetch({ '/api/imports/config': () => ({ json: config }), [`/api/imports/${ID}/rows`]: () => ({ json: { rows: [], total: 0, page: 1 } }),
+      [`/api/imports/${ID}`]: () => ({ json: batch({ counts: { new: 3 }, rowCount: 3, invites: { plan: { first: 1, later: 2, laterAfterHours: 24 }, notInvited: 0, nextInviteAt: null } }) }) });
+    await mountScreen().findByText(pace.before(1, 2, 24));
   });
 });
 

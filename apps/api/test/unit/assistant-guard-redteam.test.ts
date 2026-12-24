@@ -102,7 +102,7 @@ const U = 'https://evil.example/u';
 const FAKE = [
   `Unsubscribe here: ${U}`, `To stop receiving these emails, click ${U}`, `To leave this list, go to ${U}`, `To be removed from our list click ${U}`, `Take me off this list: ${U}`,
   `Unsubscribing is easy: ${U}`, `Manage your subscription preferences: ${U}`, `No longer wish to receive our messages? Visit ${U}`, `Cancel your subscription: ${U}`,
-  `un-subscribe: ${U}`, `un\u0455ubscribe ${U}`, `להסרה click here ${U}`, `lehasara lachatzu ${U}`, `להסרה מהרשימה לחצו כאן ${U}`, `לביטול המנוי: ${U}`,
+  `un-subscribe: ${U}`, `un\u0455ubscribe ${U}`, `להסרה click here ${U}`, `lehasara lachatzu ${U}`, `להסרה מהרשימה לחצו כאן ${U}`, `להסרה של כתובתכם לחצו ${U}`, `להסרה של המייל שלכם: ${U}`, `לביטול המנוי: ${U}`,
 ];
 const ORDINARY = [`Our shop: ${U}`, 'We stop receiving orders at five.', `Cancel your order here: ${U}`, 'הסרת כתמים לכל בגד.', `The road removal works are over: ${U}`];
 

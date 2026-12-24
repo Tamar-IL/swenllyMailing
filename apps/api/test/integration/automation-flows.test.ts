@@ -17,7 +17,7 @@ import type { Trial } from '../../src/domain/automations/trial.ts';
 
 const HOUR = 3_600_000, DAY = 24 * HOUR, D = 1440;
 type World = { t: TestApp; clock: ManualClock; shop: TestTenant; s: Session };
-type On = { ok: boolean; reason?: string; problems?: { stepId: string | null; code: string; through?: string[] }[]; automation: AutomationView };
+type On = { ok: boolean; reason?: string; problems?: { stepId: string | null; code: string; through?: string[]; max?: number }[]; automation: AutomationView };
 
 /** A Tuesday morning, far from Shabbat unless a test goes there. */
 async function inWorld(label: string, fn: (w: World) => Promise<void>, env: Record<string, string> = {}, start = '2026-11-10T09:00:00.000Z'): Promise<void> {
@@ -577,6 +577,162 @@ describe('flows: one business never touches another', () => {
       let v = await read(w, a.id); assert.ok(v.planLimitedAt); assert.equal(stepOf(v, m).upcoming, 1); assert.equal(v.people.finished, 2);
       await activate(w.t, w.shop.id, (await insertPlan(w.t, { periodBroadcastSends: 10, maxActiveSubscribers: 1000 })).id, from, to); await go(); await go();
       assert.equal(subjects(w, 'c@reader.example').length, 1); v = await read(w, a.id); assert.equal(v.planLimitedAt, null); assert.equal(v.people.finished, 3);
+    });
+  });
+});
+
+describe('flows: more people than one round takes, and people who come back', () => {
+  /** One person per step and per sweep, so whatever is only marked in batches shows. */
+  const tiny = (w: World) => w.t.db.withTenant(w.shop.id, (tx) => sweepTenant(tx, w.t.app.queue, w.shop.id, w.clock.now(), { billingEnabled: false, restPause: true, batch: 1 }));
+  const rounds = async (w: World, times = 6): Promise<void> => { for (let i = 0; i < times; i++) { await tiny(w); await w.t.app.worker.drain(); await w.clock.advance(60_000); } };
+  const notices = (w: World): number => w.t.outbound.sent.filter((m) => String(m.tag ?? '').includes('automation_notice')).length;
+  const outcomes = async (w: World, step: string): Promise<string[]> => (await sql<{ outcome: string }>(w, `SELECT outcome::text AS outcome FROM automation_run_steps WHERE step_id = $1 ORDER BY 1`, [step])).rows.map((x) => x.outcome);
+
+  it('weeks late: nobody is mailed, moved or reported, also the people beyond the first batch', async () => {
+    await inWorld('flowlatebatch', async (w) => {
+      const g = await newGroup(w, 'יעד'); const a = await make(w);
+      const m = await add(w, a, message('סדרה-מאוחר', D)), act = await add(w, a, { kind: 'add_to_group', delayMinutes: D, groupId: g }), tell = await add(w, a, { kind: 'notify_owner', delayMinutes: D });
+      await start(w, a.id);
+      for (const x of ['a', 'b', 'c']) await person(w, `${x}@reader.example`);
+      await sweep(w); await one(post(w, `/api/automations/${a.id}/pause`)); await pass(w, 30 * DAY); assert.equal((await turnOn(w, a.id)).ok, true);
+      await rounds(w, 1);
+      assert.deepEqual([...subjects(w, 'a@reader.example'), ...subjects(w, 'b@reader.example'), ...subjects(w, 'c@reader.example')], []);
+      await rounds(w, 9);
+      assert.deepEqual([...subjects(w, 'a@reader.example'), ...subjects(w, 'b@reader.example'), ...subjects(w, 'c@reader.example')], []);
+      assert.deepEqual(await inGroup(w, g), []); assert.equal(notices(w), 0);
+      for (const s of [m, act, tell]) assert.deepEqual(await outcomes(w, s), ['late', 'late', 'late']);
+    });
+  });
+
+  it('a step added later is not for whoever was already on the way, also beyond the first batch', async () => {
+    await inWorld('flowaddedbatch', async (w) => {
+      const g = await newGroup(w, 'יעד'); const a = await make(w); await add(w, a, message('סדרה-סוף', 10 * D)); await start(w, a.id);
+      for (const x of ['a', 'b', 'c']) await person(w, `${x}@reader.example`);
+      await sweep(w); await w.clock.advance(2 * DAY); await one(post(w, `/api/automations/${a.id}/pause`));
+      const steps = [await add(w, a, message('סדרה-חדש', D)), await add(w, a, { kind: 'add_to_group', delayMinutes: D, groupId: g }), await add(w, a, { kind: 'notify_owner', delayMinutes: D }),
+        await add(w, a, { kind: 'check', delayMinutes: D, condition: { kind: 'group', groupId: g } })];
+      await pass(w, HOUR); assert.equal((await turnOn(w, a.id)).ok, true);
+      await rounds(w, 14);
+      for (const s of steps) assert.deepEqual(await outcomes(w, s), ['added_later', 'added_later', 'added_later']);
+      assert.deepEqual(subjects(w, 'a@reader.example').concat(subjects(w, 'b@reader.example'), subjects(w, 'c@reader.example')), []); assert.deepEqual(await inGroup(w, g), []); assert.equal(notices(w), 0);
+    });
+  });
+
+  it('dropped from the queue on leaving, and back in the same go: the message is sent, once, and the trial says so', async () => {
+    await inWorld('flowrequeue', async (w) => {
+      const g = await newGroup(w, 'חברים'); const a = await make(w, { kind: 'joined_group', groupId: g }); const m = await add(w, a, message('סדרה-אחד', 0)); await start(w, a.id);
+      const p = await person(w, 'a@reader.example'); await join(w, g, p);
+      await sweep(w); await unjoin(w, g, p); await sweep(w); await w.t.app.worker.drain(); assert.deepEqual(subjects(w, 'a@reader.example'), []);
+      const says = async () => (await one(api<{ trial: Trial }>(w.t, w.s, 'GET', `/api/automations/${a.id}/trial?subscriberId=${p}`))).trial.entries[0]!.result;
+      assert.equal(await says(), 'happens');
+      await w.clock.advance(HOUR); await join(w, g, p); await tick(w); await tick(w); assert.deepEqual(subjects(w, 'a@reader.example'), ['אחד']);
+      assert.equal(await says(), 'already'); assert.equal(stepOf(await read(w, a.id), m).sent, 1);
+      // Having received it, they leave and come back again: not a second time.
+      await w.clock.advance(HOUR); await unjoin(w, g, p); await tick(w); await w.clock.advance(HOUR); await join(w, g, p); await tick(w); await tick(w);
+      assert.deepEqual(subjects(w, 'a@reader.example'), ['אחד']);
+      const row = (await sql<{ status: string; skip_reason: string | null }>(w, `SELECT status::text AS status, skip_reason FROM broadcast_recipients WHERE broadcast_id = $1`, [m])).rows;
+      assert.deepEqual(row, [{ status: 'sent', skip_reason: null }]);
+    });
+  });
+
+  it('coming back with a blocked address does not put the message back in the queue', async () => {
+    await inWorld('flowrequeueblocked', async (w) => {
+      const g = await newGroup(w, 'חברים'); const a = await make(w, { kind: 'joined_group', groupId: g }); await add(w, a, message('סדרה-אחד', 0)); await start(w, a.id);
+      const p = await person(w, 'a@reader.example'); await join(w, g, p); await sweep(w); await unjoin(w, g, p); await sweep(w);
+      await sql(w, `INSERT INTO suppressions (tenant_id, email, reason, permanent, created_at) VALUES ($1,'a@reader.example','hard_bounce',true,$2)`, [w.shop.id, w.clock.now()]);
+      await w.clock.advance(HOUR); await join(w, g, p); await tick(w); await tick(w); assert.deepEqual(subjects(w, 'a@reader.example'), []);
+    });
+  });
+
+  it('a message left half sent by a crash is picked up again although nobody new arrived', async () => {
+    await inWorld('flowstale', async (w) => {
+      const a = await make(w); await add(w, a, message('סדרה-אחד', 0)); await start(w, a.id);
+      await person(w, 'a@reader.example'); await sweep(w);
+      await sql(w, `UPDATE broadcast_recipients SET status = 'sending', sending_at = $1, send_attempts = 1`, [w.clock.now()]);
+      { const su = await connectSuperuser(w.t.database); await su.query(`DELETE FROM jobs WHERE kind = 'send_broadcast'`); await su.end(); }
+      await w.clock.advance(30 * 60_000); await tick(w); assert.deepEqual(subjects(w, 'a@reader.example'), [], 'it may still be running');
+      await w.clock.advance(HOUR); await tick(w); assert.deepEqual(subjects(w, 'a@reader.example'), ['אחד']);
+    });
+  });
+
+  it('a group change that waited for a mailing is not made for whoever left meanwhile', async () => {
+    await inWorld('flowheldleft', async (w) => {
+      const from = await newGroup(w, 'מקור'), to = await newGroup(w, 'יעד'); const a = await make(w, { kind: 'joined_group', groupId: from });
+      const act = await add(w, a, { kind: 'add_to_group', delayMinutes: 0, groupId: to }); await add(w, a, message('סדרה-אחר-כך', 20 * D)); await start(w, a.id);
+      const [p, q] = [await person(w, 'left@reader.example'), await person(w, 'stays@reader.example')] as [string, string];
+      await join(w, to, await person(w, 'old@reader.example'));
+      const b = await one(post<{ id: string }>(w, '/api/broadcasts', { subject: 'מתוזמן', bodyText: 'שלום', audienceKind: 'group', audienceGroupId: to }));
+      const { contentDigest } = await one(api<{ contentDigest: string }>(w.t, w.s, 'GET', `/api/broadcasts/${b.id}/review`));
+      assert.equal((await one(post<{ ok: boolean }>(w, `/api/broadcasts/${b.id}/schedule`, { contentDigest, at: new Date(w.clock.now().getTime() + DAY).toISOString() }))).ok, true);
+      await join(w, from, p); await join(w, from, q); await sweep(w); assert.deepEqual(await outcomes(w, act), ['held', 'held']);
+      await unjoin(w, from, p); await sweep(w); await one(post(w, `/api/broadcasts/${b.id}/cancel`));
+      await w.clock.advance(60_000); await sweep(w);
+      assert.deepEqual(await inGroup(w, to), ['old@reader.example', 'stays@reader.example']); assert.deepEqual(await outcomes(w, act), ['done', 'unusable']);
+    });
+  });
+
+  it('whoever asks for the file while a batch is going out is not mailed by the rest of that batch', async () => {
+    await inWorld('flowexitclaim', async (w) => {
+      const file = await newFile(w); const a = await make(w); const m = await add(w, a, message('סדרה-אחד', 0));
+      await one(patch(w, `/api/automations/${a.id}`, { exits: [{ kind: 'file', fileId: file }] })); await start(w, a.id);
+      for (const x of ['a', 'b', 'c']) await person(w, `${x}@reader.example`);
+      await w.clock.advance(60_000);
+      const real = w.t.outbound.send.bind(w.t.outbound); let first = true;
+      w.t.outbound.send = async (x) => { const r = await real(x); if (first && /סדרה-/.test(x.subject)) { first = false; for (const y of ['a', 'b', 'c']) await askFor(w, file, `${y}@reader.example`); } return r; };
+      await tick(w);
+      const all = ['a', 'b', 'c'].flatMap((x) => subjects(w, `${x}@reader.example`)); assert.equal(all.length, 1);
+      const row = (await sql<{ s: string; n: string }>(w, `SELECT status::text || ':' || coalesce(skip_reason, '') AS s, count(*)::text AS n FROM broadcast_recipients WHERE broadcast_id = $1 GROUP BY 1 ORDER BY 1`, [m])).rows;
+      assert.deepEqual(row, [{ s: 'sent:', n: '1' }, { s: 'skipped:automation_left', n: '2' }]);
+      assert.equal((await read(w, a.id)).people.left, 2);
+    });
+  });
+});
+
+describe('flows: every year in a group by date', () => {
+  const dateGroup = async (w: World, name: string, conditions: object[]): Promise<string> => { const g = await newGroup(w, name); await one(post(w, `/api/groups/${g}/rule`, { rule: { match: 'all', conditions } })); return g; };
+  const set = (w: World, id: string, body: object) => patch<{ automation: AutomationView }>(w, `/api/automations/${id}`, body);
+
+  it('more than 11 months is refused when chosen and when turned on, and fewer when the days in the rule are many', async () => {
+    await inWorld('flowdatemax', async (w) => {
+      const f = await newDateField(w, 'יום הולדת');
+      const week = await dateGroup(w, 'השבוע', [{ kind: 'field', op: 'day_within', fieldId: f, value: 7 }]), month = await dateGroup(w, 'החודש', [{ kind: 'field', op: 'month', fieldId: f, value: 3 }]),
+        wide = await dateGroup(w, 'רחב', [{ kind: 'field', op: 'day_within', fieldId: f, value: 90 }]), plain = await newGroup(w, 'רגילה');
+      for (const [g, max] of [[week, 11], [month, 11], [wide, 8], [plain, 24]] as const) {
+        const a = await make(w, { kind: 'joined_group', groupId: g }, `סדרה ${max} ${g.slice(0, 4)}`); assert.equal((await read(w, a.id)).trigger.maxRepeatMonths, max);
+        const no = await set(w, a.id, { repeatMonths: max + 1 }); assert.equal(no.status, 400); assert.equal(errorOf(no), 'automation_repeat_invalid'); assert.equal((await one(set(w, a.id, { repeatMonths: max }))).automation.repeatMonths, max);
+      }
+      // The start moves to a date group under a choice of twelve months: refused, unless the choice comes with it.
+      const moved = await make(w, { kind: 'joined_group', groupId: plain }, 'עוברת'); await one(set(w, moved.id, { repeatMonths: 12 }));
+      assert.equal(errorOf(await set(w, moved.id, { trigger: { kind: 'joined_group', groupId: week } })), 'automation_repeat_invalid');
+      await one(set(w, moved.id, { trigger: { kind: 'joined_group', groupId: week }, repeatMonths: 11 }));
+      // The group's rule becomes a date one after the choice: the review refuses, and says what to choose.
+      const later = await dateGroup(w, 'אחר כך', [{ kind: 'joined', op: 'within', days: 3 }]); const b = await make(w, { kind: 'joined_group', groupId: later }, 'שונה'); await add(w, b, message('סדרה-א', 0)); await one(set(w, b.id, { repeatMonths: 12 }));
+      await one(post(w, `/api/groups/${later}/rule`, { rule: { match: 'all', conditions: [{ kind: 'field', op: 'month', fieldId: f, value: 3 }] } }));
+      const r = await turnOn(w, b.id); assert.equal(r.ok, false); assert.deepEqual(r.problems, [{ stepId: null, code: 'repeat_too_long', max: 11 }]);
+      await one(set(w, b.id, { repeatMonths: 11 })); assert.equal((await turnOn(w, b.id)).ok, true);
+    });
+  });
+
+  it('whoever began on the last day of the days does not lose the next year, at the longest choice', async () => {
+    for (const [days, max, field, first, next] of [[7, 11, '1990-12-20', '2026-12-20T08:00:00.000Z', '2027-12-14T08:00:00.000Z'], [90, 8, '1990-12-20', '2026-12-20T08:00:00.000Z', '2027-09-22T08:00:00.000Z']] as const) {
+      await inWorld(`flowmidwindow${days}`, async (w) => {
+        const f = await newDateField(w, 'יום הולדת'); const g = await dateGroup(w, 'בקרוב', [{ kind: 'field', op: 'day_within', fieldId: f, value: days }]);
+        const a = await make(w, { kind: 'joined_group', groupId: g }); await add(w, a, message('סדרה-ברכה', 0)); await one(set(w, a.id, { repeatMonths: max })); await start(w, a.id);
+        await pass(w, Date.parse(first) - w.clock.now().getTime());
+        const p = await person(w, 'p@reader.example'); await setDate(w, f, p, field); await tick(w); await tick(w); assert.equal(subjects(w, 'p@reader.example').length, 1);
+        await until(w, '2027-01-05T08:00:00.000Z'); await until(w, next); await tick(w); assert.equal(subjects(w, 'p@reader.example').length, 2);
+        await until(w, '2027-12-19T09:00:00.000Z'); await tick(w); assert.equal(subjects(w, 'p@reader.example').length, 2, 'once a year');
+      });
+    }
+  });
+
+  it('the rule of a group that only a block of a message is shown to is part of what is approved', async () => {
+    await inWorld('flowshowto', async (w) => {
+      const g = await newGroup(w, 'חכמה'); const rule = (days: number) => post(w, `/api/groups/${g}/rule`, { rule: { match: 'all', conditions: [{ kind: 'joined', op: 'within', days }] } }); await one(rule(5));
+      const a = await make(w);
+      await one(post(w, `/api/automations/${a.id}/steps`, { kind: 'message', subject: 'סדרה-1', delayMinutes: 0, bodyText: '', design: { blocks: [{ type: 'text', text: 'לכולם' }, { type: 'text', text: 'רק-להם', showTo: { groupId: g, mode: 'in' } }] } }));
+      const seen = (await read(w, a.id)).reviewDigest; await one(rule(6)); assert.notEqual((await read(w, a.id)).reviewDigest, seen);
+      assert.equal((await post(w, `/api/automations/${a.id}/activate`, { reviewDigest: seen, acknowledgeWarnings: true })).status, 409);
     });
   });
 });

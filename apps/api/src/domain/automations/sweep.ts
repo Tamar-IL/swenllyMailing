@@ -23,6 +23,9 @@ import { LATE_DAYS, MAX_ROUNDS, STEP_ORDER_SQL, orderSteps, type FlowStep, type 
 export const SWEEP_BATCH = 5_000;
 const NOTICE_EVERY_MS = 3_600_000;
 const NOTICE_NAMES = 20;
+/** Why a row in the send queue was dropped when its person left. It never went out, so it does not count as received. */
+const LEFT = 'automation_left';
+export const neverWent = (br: string): string => `(${br}.status = 'skipped' AND ${br}.skip_reason IS NOT DISTINCT FROM '${LEFT}')`;
 
 // ---- reading a flow -----------------------------------------------------------------------------
 
@@ -162,10 +165,10 @@ export async function advance(tx: Tx, tenantId: string, runs: readonly string[] 
 
 /**
  * Close the runs of whoever should not go on, and drop what of this automation is still waiting to be mailed to them.
- * Called by the sweep, by the send job before every batch, and when a paused automation is turned on again. The caller
- * holds the automation's row lock.
+ * Called by the sweep, by the send job before every batch and again for each person it is about to write to
+ * (`onlySubscriberId`), and when a paused automation is turned on again. The caller holds the automation's row lock.
  */
-export async function applyExits(tx: Tx, tenantId: string, automationId: string, at: Date): Promise<number> {
+export async function applyExits(tx: Tx, tenantId: string, automationId: string, at: Date, onlySubscriberId: string | null = null): Promise<number> {
   const exits = (await tx.query<{ kind: 'file' | 'group' }>(`SELECT DISTINCT kind FROM automation_exits WHERE tenant_id = $1 AND automation_id = $2`, [tenantId, automationId])).rows.map((x) => x.kind);
   const r = await tx.query<{ subscriber_id: string; occurrence: number; left_reason: LeftReason }>(
     `UPDATE automation_runs r SET status = 'left', left_reason = g.why, ended_at = $3
@@ -183,12 +186,12 @@ export async function applyExits(tx: Tx, tenantId: string, automationId: string,
               END AS why
                FROM automation_runs q JOIN automations a ON a.tenant_id = q.tenant_id AND a.id = q.automation_id
                JOIN subscribers s ON s.tenant_id = q.tenant_id AND s.id = q.subscriber_id
-              WHERE q.tenant_id = $1 AND q.automation_id = $2 AND q.status = 'active') g
+              WHERE q.tenant_id = $1 AND q.automation_id = $2 AND q.status = 'active'${onlySubscriberId === null ? '' : ' AND q.subscriber_id = $4::uuid'}) g
       WHERE r.tenant_id = $1 AND r.id = g.id AND g.why IS NOT NULL
-      RETURNING r.subscriber_id, r.occurrence, r.left_reason`, [tenantId, automationId, at]);
+      RETURNING r.subscriber_id, r.occurrence, r.left_reason`, onlySubscriberId === null ? [tenantId, automationId, at] : [tenantId, automationId, at, onlySubscriberId]);
   if (r.rows.length === 0) return 0;
   await tx.query(
-    `UPDATE broadcast_recipients br SET status = 'skipped', skip_reason = 'automation_left'
+    `UPDATE broadcast_recipients br SET status = 'skipped', skip_reason = '${LEFT}'
        FROM unnest($3::uuid[], $4::int[]) AS g(subscriber_id, occurrence), automation_steps x
       WHERE x.tenant_id = $1 AND x.automation_id = $2 AND x.kind = 'message' AND br.tenant_id = $1 AND br.broadcast_id = x.id
         AND br.subscriber_id = g.subscriber_id AND br.occurrence = g.occurrence AND br.status = 'queued'`,
@@ -197,6 +200,20 @@ export async function applyExits(tx: Tx, tenantId: string, automationId: string,
   for (const x of r.rows) why[x.left_reason] = (why[x.left_reason] ?? 0) + 1;
   await audit(tx, { tenantId, action: 'automation.left', decision: 'accepted', actorType: 'system', subjectType: 'automation', subjectId: automationId, at, detail: { ...why } });
   return r.rows.length;
+}
+
+/**
+ * The send job has just claimed this row. Between the start of its batch and this person's turn, minutes may have passed: the
+ * exits are asked again for this one person, and a row whose go has ended is dropped instead of sent. True = write to nobody.
+ */
+export async function droppedAtClaim(tx: Tx, tenantId: string, automationId: string, recipientId: string, subscriberId: string, at: Date): Promise<boolean> {
+  await applyExits(tx, tenantId, automationId, at, subscriberId);
+  const r = await tx.query(
+    `UPDATE broadcast_recipients br SET status = 'skipped', skip_reason = '${LEFT}', sending_at = NULL
+      WHERE br.tenant_id = $1 AND br.id = $2 AND br.status = 'sending'
+        AND 'left' = (SELECT q.status::text FROM automation_runs q WHERE q.automation_id = $3 AND q.subscriber_id = br.subscriber_id AND q.occurrence = br.occurrence
+                       ORDER BY q.round DESC LIMIT 1)`, [tenantId, recipientId, automationId]);
+  return (r.rowCount ?? 0) > 0;
 }
 
 // ---- one sweep ----------------------------------------------------------------------------------
@@ -266,34 +283,38 @@ async function lockGroups(tx: Tx, tenantId: string, active: readonly Active[], f
 }
 
 type Turn = { tx: Tx; tenantId: string; automationId: string; step: FlowStep; at: Date; batch: number; ownMessages: ReadonlySet<string> };
-/** The runs standing in front of this step whose time has come. `$1` tenant, `$2` automation, `$3` step, `$4` now. */
+/** The runs standing in front of this step whose time has come. `$1` tenant, `$2` automation, `$3` step, `$4` now, `$5` since when the step exists. */
 const DUE = `automation_runs r JOIN subscribers s ON s.tenant_id = r.tenant_id AND s.id = r.subscriber_id
   WHERE r.tenant_id = $1 AND r.automation_id = $2 AND r.next_step_id = $3 AND r.status = 'active' AND r.next_due_at <= $4`;
-const base = (t: Turn): unknown[] => [t.tenantId, t.automationId, t.step.id, t.at];
-const HAS_MESSAGE = `EXISTS (SELECT 1 FROM broadcast_recipients br WHERE br.broadcast_id = $3 AND br.subscriber_id = r.subscriber_id AND br.occurrence = r.occurrence)`;
+const base = (t: Turn): unknown[] => [t.tenantId, t.automationId, t.step.id, t.at, t.step.since];
+const HAS_MESSAGE = `EXISTS (SELECT 1 FROM broadcast_recipients br WHERE br.broadcast_id = $3 AND br.subscriber_id = r.subscriber_id AND br.occurrence = r.occurrence AND NOT ${neverWent('br')})`;
+const ADDED_LATER = 'r.started_at <= $5::timestamptz';
+const lateSql = (t: Turn): string => (t.step.kind === 'check' ? 'false' : `r.next_due_at <= $4::timestamptz - make_interval(days => ${LATE_DAYS})`);
+/** The due runs this step IS for. Everything that sends, moves, answers or reports selects from here, never from `DUE`:
+ *  `passBy` marks one batch at a time, and whoever it did not get to yet must not be taken for somebody on time. */
+const readyFor = (t: Turn): string => `${DUE} AND NOT (${ADDED_LATER}) AND NOT (${lateSql(t)})`;
 
 /** Record an outcome for some of the due runs and move them on. `outcome` and `where` are SQL written in this file. */
-async function record(t: Turn, outcome: string, where: string, params: readonly unknown[] = []): Promise<number> {
+async function record(t: Turn, from: string, outcome: string, where: string, params: readonly unknown[] = []): Promise<number> {
   const r = await t.tx.query<{ run_id: string }>(
     `INSERT INTO automation_run_steps (tenant_id, run_id, step_id, outcome, at)
-     SELECT $1, r.id, $3, ${outcome}, $4 FROM ${DUE} AND (${where}) ORDER BY r.next_due_at, r.id LIMIT ${t.batch}
+     SELECT $1, r.id, $3, ${outcome}, $4 FROM ${from} AND (${where}) ORDER BY r.next_due_at, r.id LIMIT ${t.batch}
      ON CONFLICT DO NOTHING RETURNING run_id`, [...base(t), ...params]);
   await advance(t.tx, t.tenantId, r.rows.map((x) => x.run_id));
   return r.rows.length;
 }
-const pass = (t: Turn, outcome: 'done' | 'held'): Promise<number> => record(t, `'${outcome}'`, 'true');
+const pass = (t: Turn, outcome: 'done' | 'held'): Promise<number> => record(t, readyFor(t), `'${outcome}'`, 'true');
 
 /** People this step is not for: they had it already, they entered before it was added, or it is long past its time. */
 async function passBy(t: Turn): Promise<void> {
-  const late = t.step.kind === 'check' ? 'false' : `r.next_due_at <= $4::timestamptz - make_interval(days => ${LATE_DAYS})`;
   const had = t.step.kind === 'message' ? HAS_MESSAGE : 'false';
-  await record(t, `CASE WHEN ${had} THEN 'already' WHEN r.started_at <= $5 THEN 'added_later' ELSE 'late' END`, `${had} OR r.started_at <= $5 OR ${late}`, [t.step.since]);
+  await record(t, DUE, `CASE WHEN ${had} THEN 'already' WHEN ${ADDED_LATER} THEN 'added_later' ELSE 'late' END`, `${had} OR ${ADDED_LATER} OR ${lateSql(t)}`);
 }
 
 async function answer(t: Turn): Promise<void> {
   // Ordinary mailings are always 0. Either way the whole unique key is given: with anything looser the planner walks everyone who got the message.
   const thisGo = t.ownMessages.has(t.step.messageId ?? '') ? 'br.occurrence = r.occurrence' : 'br.occurrence = 0';
-  await record(t, `CASE WHEN ${checkSql(t.step, '$5', thisGo)} THEN 'yes' ELSE 'no' END`, 'true', [checkRef(t.step)]);
+  await record(t, readyFor(t), `CASE WHEN ${checkSql(t.step, '$6', thisGo)} THEN 'yes' ELSE 'no' END`, 'true', [checkRef(t.step)]);
 }
 
 /** Put the message in the ordinary send queue, for as many as the plan allows. Whoever cannot be written to yet stays, up to the lateness limit. */
@@ -302,11 +323,14 @@ async function sendMessage(t: Turn, allowance: number): Promise<number> {
   if (allowance === 0) return 0;
   const r = await tx.query(
     `INSERT INTO broadcast_recipients (tenant_id, broadcast_id, subscriber_id, occurrence, queued_at)
-     SELECT $1, $3, r.subscriber_id, r.occurrence, $4 FROM ${DUE} AND ${sendableSql('$4')}
-      ORDER BY r.next_due_at, r.id LIMIT $5 ON CONFLICT (broadcast_id, subscriber_id, occurrence) DO NOTHING`, [...base(t), Math.min(allowance, t.batch)]);
+     SELECT $1, $3, r.subscriber_id, r.occurrence, $4 FROM ${readyFor(t)} AND ${sendableSql('$4')}
+      ORDER BY r.next_due_at, r.id LIMIT $6
+     -- Dropped when they left, and they came back into the same go: it never went out, so it goes back in the queue.
+     ON CONFLICT (broadcast_id, subscriber_id, occurrence) DO UPDATE SET status = 'queued', skip_reason = NULL, queued_at = $4, sending_at = NULL, send_attempts = 0
+       WHERE ${neverWent('broadcast_recipients')}`, [...base(t), Math.min(allowance, t.batch)]);
   const added = r.rowCount ?? 0;
   if (added === 0) return 0;
-  await record(t, `'done'`, HAS_MESSAGE);
+  await record(t, readyFor(t), `'done'`, HAS_MESSAGE);
   await tx.query(`UPDATE broadcasts SET recipient_count = (SELECT count(*) FROM broadcast_recipients WHERE tenant_id = $1 AND broadcast_id = $2) WHERE tenant_id = $1 AND id = $2`, [tenantId, step.id]);
   await audit(tx, { tenantId, action: 'automation.enrolled', decision: 'accepted', actorType: 'system', broadcastId: step.id,
     subjectType: 'automation', subjectId: t.automationId, at, detail: { people: added } });
@@ -314,14 +338,14 @@ async function sendMessage(t: Turn, allowance: number): Promise<number> {
 }
 
 const someoneIsStuck = async (t: Turn): Promise<boolean> =>
-  ((await t.tx.query(`SELECT 1 FROM ${DUE} AND ${sendableSql('$4')} LIMIT 1`, base(t))).rowCount ?? 0) > 0;
+  ((await t.tx.query(`SELECT 1 FROM ${readyFor(t)} AND ${sendableSql('$4')} LIMIT 1`, base(t))).rowCount ?? 0) > 0;
 
-/** Somebody new, or somebody waiting since before a pause: one job per message at a time (the key). The job itself knows about windows, holds and batches. */
+/** Somebody new, somebody waiting since before a pause, or a row a crash left half sent: one job per message at a time (the key). The job itself knows about windows, holds and batches. */
 async function wakeSender({ tx, tenantId, step, at }: Turn, queue: Queue, added: number): Promise<void> {
   const w = (await tx.query<{ since: Date | null; held: boolean }>(
-    `SELECT min(br.queued_at) AS since, coalesce(max(b.held_until) > $3, false) AS held
+    `SELECT min(CASE WHEN br.status = 'queued' THEN br.queued_at ELSE br.sending_at END) AS since, coalesce(max(b.held_until) > $3, false) AS held
        FROM broadcast_recipients br JOIN broadcasts b ON b.tenant_id = br.tenant_id AND b.id = br.broadcast_id
-      WHERE br.tenant_id = $1 AND br.broadcast_id = $2 AND br.status = 'queued' AND br.subscriber_is_active`, [tenantId, step.id, at])).rows[0];
+      WHERE br.tenant_id = $1 AND br.broadcast_id = $2 AND br.status IN ('queued', 'sending') AND br.subscriber_is_active`, [tenantId, step.id, at])).rows[0];
   if (!w?.since || w.held) return;
   if (added === 0 && at.getTime() - w.since.getTime() <= 3_600_000) return;
   // With nobody new, at most once an hour: a job lost to an outage is picked up, and a paced-out message is not hammered.
@@ -329,13 +353,13 @@ async function wakeSender({ tx, tenantId, step, at }: Turn, queue: Queue, added:
     idempotencyKey: added > 0 ? `send_broadcast:${step.id}:auto` : `send_broadcast:${step.id}:auto:${Math.floor(at.getTime() / 3_600_000)}` });
 }
 
-/** Everyone due is noted, then all who are noted are applied: at once, or when the mailing that holds the group has gone. */
+/** Everyone due is noted, then all who are noted are applied: at once, or when the mailing that holds the group has gone. Not to whoever left in between. */
 async function changeGroup(t: Turn, group: 'free' | 'held' | 'unusable'): Promise<void> {
   const { tx, tenantId, step, at } = t;
   await pass(t, 'held');
   if (group === 'held') return;
   const waiting = `SELECT r.subscriber_id FROM automation_run_steps l JOIN automation_runs r ON r.id = l.run_id JOIN subscribers s ON s.tenant_id = r.tenant_id AND s.id = r.subscriber_id
-                    WHERE l.step_id = $2 AND l.outcome = 'held' AND s.status = 'ACTIVE'`;
+                    WHERE l.step_id = $2 AND l.outcome = 'held' AND s.status = 'ACTIVE' AND r.status <> 'left'`;
   let people = 0;
   if (group === 'free') {
     const r = step.kind === 'add_to_group'
@@ -345,7 +369,7 @@ async function changeGroup(t: Turn, group: 'free' | 'held' | 'unusable'): Promis
     people = r.rowCount ?? 0;
   }
   await tx.query(
-    `UPDATE automation_run_steps l SET outcome = CASE WHEN $3 AND s.status = 'ACTIVE' THEN 'done' ELSE 'unusable' END
+    `UPDATE automation_run_steps l SET outcome = CASE WHEN $3 AND s.status = 'ACTIVE' AND r.status <> 'left' THEN 'done' ELSE 'unusable' END
        FROM automation_runs r JOIN subscribers s ON s.tenant_id = r.tenant_id AND s.id = r.subscriber_id
       WHERE l.tenant_id = $1 AND l.step_id = $2 AND l.outcome = 'held' AND r.id = l.run_id`, [tenantId, step.id, group === 'free']);
   if (people > 0) {

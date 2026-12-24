@@ -57,7 +57,7 @@ import { laneSettingsFor } from '../../domain/files/deliver.ts';
 import type { LaneRegistry } from '../../domain/delivery/lanes.ts';
 import { restUntil } from '../../lib/restTimes.ts';
 import { pauseAutomation } from '../../domain/automations/service.ts';
-import { applyExits } from '../../domain/automations/sweep.ts';
+import { applyExits, droppedAtClaim } from '../../domain/automations/sweep.ts';
 import { HANDED_OVER_SQL, countHandedOver } from '../../domain/broadcast/received.ts';
 
 export type SendBroadcastDeps = {
@@ -288,11 +288,16 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
     }
 
     for (let i = 0; i < allowance; i++) {
-      const recipient = await deps.db.withTenant(tenantId, (tx) =>
-        claimNextRecipient(tx, tenantId, prepared.broadcast.id, deps.clock.now(), {
-          staleAfter, maxAttempts: deps.pace.maxSendAttempts,
-        }));
+      const automationId = prepared.broadcast.automationId;
+      const recipient = await deps.db.withTenant(tenantId, async (tx) => {
+        // The same order of locks as above and as the sweep: the automation, then the row.
+        if (automationId !== null) await tx.query(`SELECT 1 FROM automations WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE`, [tenantId, automationId]);
+        const claimed = await claimNextRecipient(tx, tenantId, prepared.broadcast.id, deps.clock.now(), { staleAfter, maxAttempts: deps.pace.maxSendAttempts });
+        if (claimed === null || automationId === null) return claimed;
+        return await droppedAtClaim(tx, tenantId, automationId, claimed.id, claimed.subscriberId, deps.clock.now()) ? 'left' as const : claimed;
+      });
       if (!recipient) break;
+      if (recipient === 'left') { i--; continue; }   // nothing was sent, and the row is no longer in the queue
 
       const message = buildBroadcastMessage({
         tenant, broadcast: resolvedBroadcast, recipient, config: deps.compose,

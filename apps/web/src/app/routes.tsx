@@ -17,6 +17,8 @@ import { Shell } from './Shell.tsx';
 import { HomeScreen } from '../pages/Home.tsx';
 import { SmartGroupsScreen } from '../pages/SmartGroups.tsx';
 import { PeopleFieldsScreen } from '../pages/PeopleFields.tsx';
+import { FormsScreen } from '../pages/Forms.tsx';
+import { FormDetailScreen } from '../pages/FormDetail.tsx';
 import { PeopleHistoryScreen } from '../pages/PeopleHistory.tsx';
 import { PeopleCleanupScreen } from '../pages/PeopleCleanup.tsx';
 import { SubscribersScreen } from '../pages/Subscribers.tsx';
@@ -57,6 +59,8 @@ export const SHELL_ROUTES: Entry[] = [
   { path: 'subscribers/fields', element: <PeopleFieldsScreen /> },
   { path: 'subscribers/history', element: <PeopleHistoryScreen /> },
   { path: 'subscribers/cleanup', element: <PeopleCleanupScreen /> },
+  { path: 'subscribers/forms', element: <FormsScreen /> },
+  { path: 'subscribers/forms/:id', element: <FormDetailScreen /> },
   { path: 'subscribers/groups', element: <GroupsScreen /> },
   { path: 'subscribers/groups/:id', element: <GroupDetailScreen /> },
   { path: 'subscribers/:id', element: <SubscriberDetailScreen /> },

@@ -257,6 +257,7 @@ export const subscribers = {
     inbound_email: 'שלח מייל להרשמה',
     dashboard: 'הוסף ידנית',
     import: 'יובא',
+    web_form: 'נרשם בטופס',
     self_test: 'מייל בדיקה שלכם',
   } as Record<string, string>,
   lastMessage: { delivered: 'נמסרה', bounced: 'חזרה', complained: 'סומנה כספאם',
@@ -1537,7 +1538,7 @@ export const groups = {
   membersTitle: 'חברי הקבוצה', // [new copy]
   membersEmpty: 'אין עדיין אנשים בקבוצה הזו.',
   memberColumns: { email: 'כתובת', status: 'מצב', source: 'איך נוסף', added: 'נוסף ב-' }, // [new copy]
-  memberSource: { import: 'מקובץ שיובא', manual: 'ידנית' } as Record<string, string>, // [new copy]
+  memberSource: { import: 'מקובץ שיובא', manual: 'ידנית', form: 'בטופס הרשמה' } as Record<string, string>, // [new copy]
   memberCount: 'מוצגים {shown} מתוך {total}', // [new copy]
   loadMore: 'עוד חברים', // [new copy]
   writeToGroup: 'כתיבת דיוור לקבוצה',

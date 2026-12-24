@@ -22,7 +22,7 @@ import { CopyButton, OfflineBar, Toast } from '../components/primitives.tsx';
 import { NavBadge } from '../components/data.tsx';
 import { Heartbeat } from '../components/status.tsx';
 import {
-  IconChart, IconFile, IconHome, IconRepeat, IconInbox, IconMegaphone, IconSettings, IconUsers,
+  IconChart, IconFile, IconHome, IconRepeat, IconInbox, IconPicture, IconMegaphone, IconSettings, IconUsers,
 } from '../components/icons.tsx';
 import { ManualSetupButton, SetupStrip } from '../components/setup.tsx';
 import { AssistantSlot } from '../components/assistantSlot.tsx';
@@ -30,6 +30,7 @@ import { AssistantSkipLink } from '../components/assistant.tsx';
 import { AppProviders } from './providers.tsx';
 import * as he from '../i18n/he.ts';
 import * as hg from '../i18n/heGrowth.ts';
+import * as hp from '../i18n/hePictures.ts';
 import { useAuth, useMe, useNow, useOnline, useQuery, useTheme } from '../lib/hooks.tsx';
 import type { Heartbeat as HeartbeatData, InboundData } from '../lib/api.ts';
 
@@ -41,7 +42,8 @@ const NAV = [
   { to: '/broadcasts', label: he.nav.broadcasts, icon: IconMegaphone, end: false, alsoOnPhone: ['/automations', '/reports'] },
   { to: '/automations', label: hg.nav.automations, icon: IconRepeat, end: false, phone: false },
   { to: '/reports', label: hg.nav.reports, icon: IconChart, end: false, phone: false },
-  { to: '/files', label: he.nav.files, icon: IconFile, end: false },
+  { to: '/files', label: he.nav.files, icon: IconFile, end: false, alsoOnPhone: ['/pictures'] },
+  { to: '/pictures', label: hp.nav.pictures, icon: IconPicture, end: false, phone: false },
   { to: '/inbound', label: he.nav.inbound, icon: IconInbox, end: false, badge: true },
   { to: '/settings', label: he.nav.settings, icon: IconSettings, end: false },
 ] as const;

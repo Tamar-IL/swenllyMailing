@@ -4,7 +4,7 @@
  * and an axe pass over each screen.
  */
 import { rtl, React, router, hooks, he, installFetch, calls, wait } from './helpers/dom.tsx';
-import { broadcastSummaryFixture } from './helpers/contract.ts';
+import { broadcastSummaryFixture, campaignFixture, campaignPageFixture } from './helpers/contract.ts';
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import axe from 'axe-core';
@@ -13,6 +13,7 @@ const { render, cleanup, fireEvent, waitFor, within } = rtl;
 const { MemoryRouter, Route, Routes, useLocation } = router;
 const { Toast } = await import('../src/components/primitives.tsx');
 const hg = await import('../src/i18n/heGrowth.ts');
+const hc = await import('../src/i18n/heCampaigns.ts');
 const { AutomationsScreen } = await import('../src/pages/Automations.tsx');
 const { AutomationDetailScreen } = await import('../src/pages/AutomationDetail.tsx');
 const { GroupsScreen } = await import('../src/pages/Groups.tsx');
@@ -277,17 +278,26 @@ describe('smart groups', () => {
 });
 
 describe('copies of a broadcast', () => {
-  const sent = () => ({ json: { rows: [broadcastSummaryFixture({ id: B1, subject: 'מבצע', status: 'sent' }), broadcastSummaryFixture({ id: B2, subject: 'טיוטה' })], nextCursor: null } });
+  const sent = ({ path }: { path: string }) => ({ json: campaignPageFixture([campaignFixture({ id: B1, subject: 'מבצע', status: 'sent', startedAt: '2026-12-01T10:00:00Z' }), campaignFixture({ id: B2, subject: 'טיוטה' })], path) });
+  const choose = (ui: ReturnType<typeof mount>, name: string, item: string) => {
+    fireEvent.click(ui.getByRole('button', { name: hc.menu.open(name) }));
+    fireEvent.click(ui.getByRole('menuitem', { name: item }));
+  };
 
   it('duplicate tells what was left out before opening the draft; resend is offered only once sent', async () => {
     installFetch({
-      '/api/broadcasts': sent,
+      '/api/campaigns': sent,
       [`POST /api/broadcasts/${B1}/duplicate`]: () => ({ json: { broadcast: { id: 'new1' }, droppedFiles: 1, droppedConditions: 0 } }),
     });
     const ui = mount('/broadcasts');
     await ui.findAllByText('מבצע');
-    assert.equal(ui.queryAllByRole('button', { name: `${hg.copies.resend}: טיוטה` }).length, 0);
-    fireEvent.click(ui.getAllByRole('button', { name: `${hg.copies.duplicate}: מבצע` })[0]!);
+    fireEvent.click(ui.getByRole('tab', { name: new RegExp(hc.tabs.drafts) }));
+    await ui.findAllByText('טיוטה');
+    fireEvent.click(ui.getByRole('button', { name: hc.menu.open('טיוטה') }));
+    assert.equal(ui.queryByRole('menuitem', { name: hg.copies.resend }), null);
+    fireEvent.click(ui.getByRole('tab', { name: new RegExp(hc.tabs.sent) }));
+    await ui.findAllByText('מבצע');
+    choose(ui, 'מבצע', hg.copies.duplicate);
     await ui.findByText(hg.copies.droppedFiles.one);
     fireEvent.click(ui.getByRole('button', { name: hg.copies.openDraft }));
     await waitFor(() => assert.equal(ui.getByTestId('where').textContent, '/broadcasts/new?draft=new1'));
@@ -295,12 +305,12 @@ describe('copies of a broadcast', () => {
 
   it('send to those who missed it: asks first, then shows a refusal in words', async () => {
     const log = installFetch({
-      '/api/broadcasts': sent,
+      '/api/campaigns': sent,
       [`POST /api/broadcasts/${B1}/resend-missed`]: () => ({ status: 409, json: { error: 'broadcast_not_sent' } }),
     });
     const ui = mount('/broadcasts');
     await ui.findAllByText('מבצע');
-    fireEvent.click(ui.getAllByRole('button', { name: `${hg.copies.resend}: מבצע` })[0]!);
+    choose(ui, 'מבצע', hg.copies.resend);
     assert.equal(calls(log, 'POST', `/api/broadcasts/${B1}/resend-missed`).length, 0);
     fireEvent.click(within(ui.getByRole('dialog')).getByRole('button', { name: hg.copies.resendGo }));
     await ui.findByText(hg.copies.errors['broadcast_not_sent']!);

@@ -1,5 +1,7 @@
 /** A `design_*` refusal in plain Hebrew, and which block it belongs beside. */
 import * as he from '../../i18n/heDesigner.ts';
+import * as heP from '../../i18n/hePictures.ts';
+import { pictureOf } from '../../lib/pictures.ts';
 import { ApiError, type EmailDesign } from '../../lib/api.ts';
 import { parseDesignPath } from '../../lib/design.ts';
 import type { BlockError } from './BlockFields.tsx';
@@ -23,13 +25,15 @@ export function designRefusal(err: unknown, sent: EmailDesign | null): DesignRef
     case 'design_invalid': {
       const { blockId, field } = parseDesignPath(typeof d['path'] === 'string' ? d['path'] : '', ids);
       const problem = typeof d['problem'] === 'string' ? d['problem'] : 'invalid';
-      const message = field === 'url' && problem === 'invalid' ? he.issues.url
+      const message = field === 'picture.alt' ? heP.field.altRequired : field === 'picture' ? heP.field.needPicture : field === 'url' && problem === 'invalid' ? he.issues.url
         : field === 'label' && problem === 'invalid' ? he.issues.labelLink : PROBLEM[problem] ?? he.issues.invalid;
       return { message, blocks: blockId ? { [blockId]: { field, message } } : {} };
     }
     case 'design_file_not_found': return on((b) => b.type === 'file' && b.fileId === d['fileId'], he.issues.fileNotFound, 'fileId');
     case 'design_file_unavailable': return on((b) => b.type === 'file' && b.fileId === d['fileId'], he.issues.fileUnavailable, 'fileId');
     case 'design_group_not_found': return on((b) => b.showTo?.groupId === d['groupId'], he.issues.groupNotFound, 'showTo');
+    case 'design_picture_not_found': return on((b) => pictureOf(b)?.pictureId === d['pictureId'], heP.field.notFound, 'picture');
+    case 'design_pictures_too_heavy': return { message: heP.weight.over, blocks: {} };
     case 'design_too_long': return { message: he.issues.designTooLong, blocks: {} };
     case 'template_has_file_block': return on((b) => b.type === 'file', he.issues.templateFile, '');
     case 'template_has_condition': return on((b) => b.showTo !== null, he.issues.templateCondition, 'showTo');

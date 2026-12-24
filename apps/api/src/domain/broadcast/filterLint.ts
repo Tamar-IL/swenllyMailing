@@ -26,6 +26,7 @@ import {
   anySwenllyTokenPattern, findLanePlaceholders, isWellFormedPlaceholder, lanePlaceholderPattern,
 } from '../delivery/placeholder.ts';
 import { sampleWordsIn } from '../design/gallery.ts';
+import { PICTURE_WORDS, REPLY_LINE, WORDS } from '../design/words.ts';
 import { fieldsWithoutFallback, personalise } from '../design/personalize.ts';
 
 export type LintSeverity = 'block' | 'warn';
@@ -44,6 +45,8 @@ export type LintFinding = {
 };
 
 export type LintInput = {
+  /** The mail provider in use cannot carry a picture inside a message (only then `false`). */
+  picturesSupported?: boolean;
   subject: string;
   bodyText: string;
   bodyHtml?: string | null;
@@ -117,6 +120,12 @@ const MARKDOWN_IMAGE = /!\[[^\]]*\]\(([^)]+)\)/g;
 const MARKDOWN_LINK = /(?<!!)\[([^\]]*)\]\(([^)]+)\)/g;
 const CSS_BACKGROUND_IMAGE = /background(?:-image)?\s*:\s*url\s*\(/i;
 const CID_REFERENCE = /\bcid:[A-Za-z0-9._%-]+/i;
+/**
+ * A picture of our own: written by `design/render.ts`, carried inside the message, never an address. Anything else that
+ * looks like an image (a remote one, a `data:` one, a CSS background, one in hand-written HTML) is not this.
+ */
+const OWN_PICTURE = /<img src="cid:p[0-9a-f]{32}@pictures" (?:data-part="logo" )?width="\d+" alt="[^"<>]+" style="[^"<>]*">/g;
+const LOGO = /<img src="cid:p[0-9a-f]{32}@pictures" data-part="logo" [^<>]*>/g;
 const BARE_URL = /\bhttps?:\/\/[^\s<>"')\]]+/gi;
 
 /**
@@ -133,9 +142,12 @@ const decodeEntities = (s: string): string =>
 const stripPlaceholders = (text: string): string => text.replace(lanePlaceholderPattern(), ' ');
 
 /** Everything a recipient could actually read, HTML part included, placeholders removed. */
-function readableText(input: LintInput): string {
-  const fromHtml = input.bodyHtml ? stripTags(input.bodyHtml) : '';
-  return stripPlaceholders(`${input.bodyText}\n${fromHtml}`)
+function readableText(input: LintInput, withPictures: boolean): string {
+  // Beside a picture only the owner's own words count: not the picture's description, not the business name and inbox
+  // line the HTML adds around the blocks, not the renderer's sentence under a reply button.
+  const text = input.designed && withPictures ? input.bodyText.replace(WORDS.pictureLine, ' ').replace(REPLY_LINE, ' ')
+    : `${input.bodyText}\n${input.bodyHtml ? stripTags(input.bodyHtml) : ''}`;
+  return stripPlaceholders(text)
     .replace(BARE_URL, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -250,7 +262,7 @@ function malformedPlaceholders(input: LintInput): string[] {
 
 type Rule = {
   id: LintRuleId;
-  severity: LintSeverity;
+  severity: LintSeverity | ((detail: Record<string, unknown>) => LintSeverity);
   /** Return `null` for "clean", or the finding's detail object. */
   check: (input: LintInput) => Record<string, unknown> | null;
   /** The Hebrew message. A function where the rule interpolates a value the owner needs. */
@@ -266,19 +278,24 @@ const firstOf = (subjects: string[], check: (s: string) => Record<string, unknow
 const RULES: Rule[] = [
   {
     id: 'L-01',
-    severity: 'block',
+    // PRD AC-B4: pictures are a product choice, so our own (inside the message, with their words beside them) are a
+    // warning the owner acknowledges. Every other kind of image stays refused: it would not load for our readers, and a
+    // remote one could follow them.
+    severity: (d) => (d['kind'] === 'own' ? 'warn' : 'block'),
     check: (i) => {
-      const html = i.bodyHtml ?? '';
+      const all = i.bodyHtml ?? '';
+      const own = i.designed ? [...all.matchAll(OWN_PICTURE)].length : 0;
+      const html = i.designed ? all.replace(OWN_PICTURE, '') : all;
       const images = [...html.matchAll(HTML_IMG)].length
         + [...i.bodyText.matchAll(MARKDOWN_IMAGE)].length
         + [...html.matchAll(MARKDOWN_IMAGE)].length;
       const embedded = CSS_BACKGROUND_IMAGE.test(html) || CID_REFERENCE.test(html) || CID_REFERENCE.test(i.bodyText);
-      if (images === 0 && !embedded) return null;
+      if (images === 0 && !embedded) return own === 0 ? null : i.picturesSupported === false ? { kind: 'unsupported', images: own } : { kind: 'own', images: own };
       return { images, embedded };
     },
-    message: () =>
+    message: (d) => (d['kind'] === 'own' ? PICTURE_WORDS.own : d['kind'] === 'unsupported' ? PICTURE_WORDS.unsupported :
       'יש בהודעה תמונה. · תוכנות הסינון מסירות תמונות — חלק מהנמענים יראו מלבן ריק. · '
-      + 'הסירו את התמונה, או תארו את תוכנה במילים.',
+      + 'הסירו את התמונה, או תארו את תוכנה במילים.'),
   },
   {
     id: 'L-02',
@@ -289,8 +306,9 @@ const RULES: Rule[] = [
     // real message. The threshold is a judgement call, stated here rather than buried.
     severity: 'block',
     check: (i) => {
-      const text = readableText(i);
-      const hasImages = ((i.bodyHtml ?? '').match(HTML_IMG)?.length ?? 0) > 0;
+      // A logo is not content: a short note under one is still a short note.
+      const hasImages = ((i.designed ? (i.bodyHtml ?? '').replace(LOGO, '') : i.bodyHtml ?? '').match(HTML_IMG)?.length ?? 0) > 0;
+      const text = readableText(i, hasImages);
       if (text.length >= MEANINGFUL_TEXT_CHARS) return null;
       if (!hasImages && text.length > 0) return null;   // a short text-only note is fine
       return { textChars: text.length, minimum: MEANINGFUL_TEXT_CHARS, hasImages };
@@ -540,7 +558,7 @@ export function lintBroadcast(input: LintInput): LintResult {
     // Both readings are reported: a site named only in a fallback must not hide behind one that was typed openly.
     const detail = typed && read ? Object.fromEntries(Object.entries(typed).map(([k, v]) => [k, Array.isArray(v) && Array.isArray(read[k]) ? [...new Set([...v, ...read[k]])] : v])) : typed ?? read;
     if (detail === null) continue;
-    findings.push({ rule: rule.id, severity: rule.severity, message: rule.message(detail), detail });
+    findings.push({ rule: rule.id, severity: typeof rule.severity === 'string' ? rule.severity : rule.severity(detail), message: rule.message(detail), detail });
   }
   const blocking = findings.filter((f) => f.severity === 'block');
   const warnings = findings.filter((f) => f.severity === 'warn');

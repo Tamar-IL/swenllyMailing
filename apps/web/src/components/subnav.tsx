@@ -4,6 +4,7 @@
  */
 import { NavLink } from 'react-router-dom';
 import * as he from '../i18n/he.ts';
+import * as hp from '../i18n/hePictures.ts';
 import * as hg from '../i18n/heGrowth.ts';
 
 export type SubnavItem = { to: string; label: string; end?: boolean };
@@ -28,6 +29,10 @@ export const SubscribersSubnav = () => (
     { to: '/subscribers', label: he.subnav.subscribers },
     { to: '/subscribers/groups', label: he.subnav.groups, end: false },
   ]} />
+);
+
+export const FilesSubnav = () => (
+  <Subnav items={[{ to: '/files', label: hp.nav.files }, { to: '/pictures', label: hp.nav.pictures }]} />
 );
 
 export const BroadcastsSubnav = () => (

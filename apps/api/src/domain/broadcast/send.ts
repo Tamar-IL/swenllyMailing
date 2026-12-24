@@ -19,7 +19,9 @@
  * (F1), never this header.
  */
 import type { Tx } from '../../db/pool.ts';
-import type { OutboundAttachment, OutboundMessage } from '../../ports/types.ts';
+import type { OutboundAttachment, OutboundInlinePicture, OutboundMessage } from '../../ports/types.ts';
+import { picturesOf } from '../design/model.ts';
+import type { MessagePicture } from '../pictures/service.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 import { broadcastSender } from '../tenant/senderIdentity.ts';
 import { audit } from '../audit/log.ts';
@@ -27,7 +29,7 @@ import { broadcastSettings } from '../tenant/settings.ts';
 import { renderBroadcastBody, renderFooter, unsubscribeHeaders } from './footer.ts';
 import type { BroadcastRow, ComposeConfig } from './compose.ts';
 import type { SendableRecipient } from './materialize.ts';
-import { renderDesignHtml, renderDesignText, visibleBlocks, type RenderContext } from '../design/render.ts';
+import { cidOf, renderDesignHtml, renderDesignText, visibleBlocks, type RenderContext } from '../design/render.ts';
 import { personalise } from '../design/personalize.ts';
 
 export type BuildInput = {
@@ -39,6 +41,8 @@ export type BuildInput = {
   /** What every file block says right now (`resolveBroadcastPlaceholders`). A designed message renders from it. */
   files?: ReadonlyMap<string, string>;
   attachmentByFile?: ReadonlyMap<string, OutboundAttachment>;
+  /** The bytes of the design's pictures (`loadMessagePictures`), by id. Required as soon as the design shows one. */
+  pictures?: ReadonlyMap<string, MessagePicture>;
   /** A line above the content, in both parts (a test send's own notice). */
   notice?: string;
 };
@@ -71,7 +75,7 @@ export function buildBroadcastMessage(input: BuildInput): OutboundMessage {
   const subject = personalise(rawSubject, person).replace(/\s+/g, ' ').trim();
   const notice = input.notice ? `${input.notice}\n\n` : '';
 
-  let parts: { textBody: string; htmlBody?: string; attachments?: OutboundAttachment[] };
+  let parts: { textBody: string; htmlBody?: string; attachments?: OutboundAttachment[]; inlinePictures?: OutboundInlinePicture[] };
   if (broadcast.design) {
     // Both parts from the same blocks for the same person: they cannot disagree about what was said.
     const ctx: RenderContext = {
@@ -80,7 +84,15 @@ export function buildBroadcastMessage(input: BuildInput): OutboundMessage {
     };
     const shownFiles = new Set(visibleBlocks(broadcast.design, ctx.groupIds).flatMap((b) => (b.type === 'file' ? [b.fileId] : [])));
     const attachments = [...(input.attachmentByFile ?? new Map<string, OutboundAttachment>())].filter(([id]) => shownFiles.has(id)).map(([, a]) => a);
+    // Only what THIS reader's blocks show, each picture once however often it appears.
+    const shownPictures = picturesOf(broadcast.design, visibleBlocks(broadcast.design, ctx.groupIds)).filter((p) => p !== broadcast.design!.logo || tenant.displayName.trim() !== '');
+    const inlinePictures = shownPictures.map((p, i): OutboundInlinePicture => {
+      const bytes = input.pictures?.get(p.pictureId);
+      if (!bytes) throw new Error(`picture ${p.pictureId} was not loaded for this message`);
+      return { cid: cidOf(p.pictureId), filename: `picture-${i + 1}.${p.kind === 'png' ? 'png' : 'jpg'}`, contentType: bytes.contentType, content: bytes.content };
+    });
     parts = {
+      ...(inlinePictures.length > 0 ? { inlinePictures } : {}),
       textBody: renderBroadcastBody(`${notice}${renderDesignText(broadcast.design, ctx)}`, footer),
       htmlBody: renderDesignHtml({ design: broadcast.design, ctx, footerText: footer, subject, ...(input.notice ? { noticeText: input.notice } : {}) }),
       ...(attachments.length > 0 ? { attachments } : {}),

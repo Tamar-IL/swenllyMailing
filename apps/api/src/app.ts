@@ -160,6 +160,7 @@ export function createApp(options: CreateAppOptions): App {
     linkAllowlist: config.broadcast.linkAllowlist,
     cancelWindowSeconds: config.broadcast.cancelWindowSeconds,
     billingEnabled: config.billing.enabled,
+    picturesSupported: ports.outboundMail.senderCapabilities().inlinePictures === true,
   };
 
   const imports: ImportDeps = {

@@ -16,6 +16,7 @@
  * D12's `is_test` rows, rather than from a `count(*)` written here that would drift from it.
  */
 import type { Tx } from '../../db/pool.ts';
+import { STATS_OF_B } from './broadcasts.ts';
 
 export type SubscriberCounters = {
   active: number;
@@ -209,7 +210,7 @@ export async function readActionStrip(tx: Tx, now: Date): Promise<ActionStripCar
                                        AND e.event_type IN ('hard_bounce', 'complaint'))) AS at
        FROM page p
        JOIN broadcasts b ON b.id = p.id
-       JOIN v_broadcast_stats v ON v.tenant_id = b.tenant_id AND v.broadcast_id = b.id
+       ${STATS_OF_B}
       WHERE (v.bounced + v.complained) > 0
       ORDER BY p.completed_at DESC NULLS LAST LIMIT 1`);
   const worst = failed.rows[0];

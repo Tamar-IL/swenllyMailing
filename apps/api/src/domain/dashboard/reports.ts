@@ -76,6 +76,17 @@ export async function readReports(tx: Tx, tenantId: string, now: Date, months = 
   };
 }
 
+export type ResultNumbers = ReturnType<typeof numbers>;
+/** The same numbers for some mailings, by id. One with no recipients yet is absent. */
+export async function resultsOf(tx: Tx, tenantId: string, ids: readonly string[]): Promise<Map<string, ResultNumbers>> {
+  if (ids.length === 0) return new Map();
+  const r = await tx.query<Row>(
+    `SELECT br.broadcast_id AS id, '' AS subject, NULL::timestamptz AS at, ${RESULT}
+       FROM broadcast_recipients br JOIN subscribers s ON s.tenant_id = br.tenant_id AND s.id = br.subscriber_id
+      WHERE br.tenant_id = $1 AND br.broadcast_id = ANY($2::uuid[]) GROUP BY br.broadcast_id`, [tenantId, ids]);
+  return new Map(r.rows.map((x) => [x.id, numbers(x)]));
+}
+
 export type VariantResult = { variant: 'a' | 'b'; subject: string } & ReturnType<typeof numbers>;
 /** The two subjects side by side. Empty unless the broadcast had a second subject and was materialised. */
 export async function readVariants(tx: Tx, broadcastId: string): Promise<VariantResult[]> {

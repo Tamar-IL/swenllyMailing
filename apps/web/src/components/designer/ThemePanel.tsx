@@ -1,11 +1,17 @@
-/** The look of the whole message: eight palettes or a colour of one's own, the typeface, the top line. */
-import { TextField } from '../primitives.tsx';
-import { Choice } from './BlockFields.tsx';
+/** The look of the whole message: the owner's brand in one press, or colours, typeface and logo of its own. */
+import { Link } from 'react-router-dom';
+import { Button, TextField } from '../primitives.tsx';
 import { IconChevron } from './icons.tsx';
+import { LookFields } from './LookFields.tsx';
 import * as he from '../../i18n/heDesigner.ts';
-import type { EmailDesign, PaletteId } from '../../lib/api.ts';
+import * as hp from '../../i18n/hePictures.ts';
+import type { Brand, BrandAnswer, EmailDesign } from '../../lib/api.ts';
+import { wearsBrand, withBrand } from '../../lib/design.ts';
+import { useToast } from '../../lib/hooks.tsx';
 
-export function ThemePanel({ design, onChange }: { design: EmailDesign; onChange: (next: EmailDesign, key?: string) => void }) {
+export function ThemePanel({ design, onChange, brand }: { design: EmailDesign; onChange: (next: EmailDesign, key?: string) => void; brand: BrandAnswer | null }) {
+  const toast = useToast();
+  const look: Brand = { palette: design.palette, accent: design.accent, font: design.font, masthead: design.masthead, logo: design.logo ?? null };
   return (
     <details className="theme-panel">
       <summary>
@@ -14,35 +20,10 @@ export function ThemePanel({ design, onChange }: { design: EmailDesign; onChange
         <IconChevron />
       </summary>
       <div className="theme-panel__body">
-        <fieldset className="swatches">
-          <legend>{he.theme.palette}</legend>
-          {(Object.keys(he.PALETTE) as PaletteId[]).map((id) => (
-            <label key={id} className="swatch">
-              <input
-                type="radio" name="palette" checked={design.accent === null && design.palette === id}
-                onChange={() => onChange({ ...design, palette: id, accent: null })}
-              />
-              <span className="swatch__dot" style={{ background: he.PALETTE[id].color }} aria-hidden />
-              <span className="swatch__name">{he.PALETTE[id].name}</span>
-            </label>
-          ))}
-        </fieldset>
-        <div className="custom-colour">
-          <label className="custom-colour__pick">
-            <input
-              type="color" value={design.accent ?? he.PALETTE[design.palette].color}
-              onChange={(e) => onChange({ ...design, accent: e.currentTarget.value.toLowerCase() }, 'accent')}
-            />
-            <span>{he.theme.custom}</span>
-          </label>
-          {design.accent ? <button type="button" className="btn btn--text btn--sm" onClick={() => onChange({ ...design, accent: null })}>{he.theme.customClear}</button> : null}
-          <p className="footnote">{he.theme.customHelp}</p>
-        </div>
-        <Choice legend={he.theme.font} value={design.font} options={[['modern', he.theme.modern], ['classic', he.theme.classic]]} onChange={(font) => onChange({ ...design, font })} />
-        <label className="check-line">
-          <input type="checkbox" checked={design.masthead} onChange={(e) => onChange({ ...design, masthead: e.currentTarget.checked })} />
-          <span>{he.theme.masthead}</span>
-        </label>
+        {brand?.saved && !wearsBrand(design, brand.brand)
+          ? <div><Button variant="secondary" size="sm" onClick={() => { onChange(withBrand(design, brand.brand)); toast(hp.brand.applied); }}>{hp.brand.apply}</Button></div> : null}
+        {brand && !brand.saved ? <p className="footnote"><Link to="/settings#brand" target="_blank" rel="noopener">{hp.brand.setUp}</Link></p> : null}
+        <LookFields look={look} onChange={(next, key) => onChange(withBrand(design, next), key)} />
         <TextField
           label={he.theme.preheader} help={he.theme.preheaderHelp} value={design.preheader} maxLength={150}
           onChange={(e) => onChange({ ...design, preheader: e.currentTarget.value }, 'preheader')}

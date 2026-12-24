@@ -69,7 +69,7 @@ describe('AppSec L-3: the BYTE quota, enforced at POST /api/files', () => {
 
   it('a refused upload leaves nothing on the disk', async () => {
     const stored = (t.app.ports.blobStore as unknown as { store: Map<string, Buffer> }).store.size;
-    for (let i = 0; i < 3; i++) assert.equal((await upload(t, session, `big${i}.bin`, 1200 + i)).status, 409);
+    for (let i = 0; i < 3; i++) assert.equal((await upload(t, session, `big${i}.bin`, 1200 + i)).status, 413);
     assert.equal((t.app.ports.blobStore as unknown as { store: Map<string, Buffer> }).store.size, stored);
   });
 

@@ -2,7 +2,7 @@
  * apps/api/src/domain/dashboard/files.ts — the file list, the paste-ready block, and AC-F7's
  * "who has received this file" ledger (UX §2.6, §2.7).
  *
- * READ-ONLY, plus nothing. Upload, lane selection, token minting and delivery belong to Phases
+ * READ-ONLY, except the owner's own name for a file and whether it is on the list (`changeFile`). Upload, lane selection, token minting and delivery belong to Phases
  * 5–7 and to the engineer building them in a parallel worktree.
  *
  * THE ADV3 RULE, restated because this is exactly the file where it gets broken: **a provider
@@ -17,6 +17,10 @@
  * `file_shares` and losing every denial.
  */
 import type { Tx } from '../../db/pool.ts';
+import { AppError } from '../../lib/errors.ts';
+import { audit } from '../audit/log.ts';
+import { sanitizeFileName } from '../files/upload.ts';
+import { normaliseText } from '../import/decode.ts';
 import { getTenantFileUsage } from '../../db/repositories/files.ts';
 
 export type FileSummary = {
@@ -30,11 +34,13 @@ export type FileSummary = {
   recipientCount: number;
   /** Present only once a lane has produced one. `null` is a legitimate, renderable state. */
   hasPublicLink: boolean;
+  /** Taken off the list by the owner; every link and request address still works. */
+  hidden: boolean;
 };
 
 type FileRow = {
   id: string; name: string; size_bytes: string; content_type: string | null;
-  created_at: Date; status: string; recipient_count: string; has_public_link: boolean;
+  created_at: Date; status: string; recipient_count: string; has_public_link: boolean; hidden: boolean;
 };
 
 const toSummary = (r: FileRow): FileSummary => ({
@@ -46,6 +52,7 @@ const toSummary = (r: FileRow): FileSummary => ({
   status: r.status as FileSummary['status'],
   recipientCount: Number(r.recipient_count ?? 0),
   hasPublicLink: r.has_public_link,
+  hidden: r.hidden,
 });
 
 /**
@@ -64,18 +71,54 @@ const toSummary = (r: FileRow): FileSummary => ({
  */
 const FILE_COLUMNS = `
   f.id, f.name, f.size_bytes::text AS size_bytes, f.content_type, f.created_at,
-  f.status::text AS status,
+  f.status::text AS status, (f.archived_at IS NOT NULL) AS hidden,
   (SELECT count(DISTINCT v.recipient_email)::text FROM v_file_recipients v
     WHERE v.tenant_id = f.tenant_id AND v.file_id = f.id AND v.revoked_at IS NULL) AS recipient_count,
   EXISTS (SELECT 1 FROM public_links p
            WHERE p.tenant_id = f.tenant_id AND p.file_id = f.id AND p.state = 'active') AS has_public_link`;
 
-export async function listFiles(tx: Tx, limit = 100): Promise<FileSummary[]> {
+const like = (q: string): string => `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+/**
+ * The files on the screen. `hidden` lists the ones the owner took off it: they are still kept and still answer every
+ * link and request address that was already sent, which is why this is a flag on the list and never a status.
+ */
+export async function listFiles(tx: Tx, opts: { limit?: number; offset?: number; q?: string; hidden?: boolean } = {}): Promise<{ files: FileSummary[]; total: number }> {
+  const filter = `f.status = 'active' AND (f.archived_at IS NOT NULL) = $1 AND ($2 = '%%' OR f.name ILIKE $2)`;
+  const args = [opts.hidden ?? false, like((opts.q ?? '').trim().slice(0, 100))];
+  const total = Number((await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM files f WHERE ${filter}`, args)).rows[0]!.n);
   const r = await tx.query<FileRow>(
     `SELECT ${FILE_COLUMNS} FROM files f
-      WHERE f.status = 'active'
-      ORDER BY f.created_at DESC LIMIT $1`, [Math.min(Math.max(limit, 1), 500)]);
-  return r.rows.map(toSummary);
+      WHERE ${filter}
+      ORDER BY f.created_at DESC, f.id LIMIT $3 OFFSET $4`, [...args, Math.min(Math.max(opts.limit ?? 100, 1), 500), Math.max(opts.offset ?? 0, 0)]);
+  return { files: r.rows.map(toSummary), total };
+}
+
+/** A new name (the extension stays: it is how the reader's device opens the file), or in and out of the list. `null` = no such file. */
+export async function changeFile(
+  tx: Tx, input: { tenantId: string; userId: string; id: string; name?: string; hidden?: boolean; at: Date },
+): Promise<{ name: string; hidden: boolean } | null> {
+  const r = await tx.query<{ name: string; archived_at: Date | null }>(
+    `SELECT name, archived_at FROM files WHERE tenant_id = $1 AND id = $2 AND status = 'active' FOR UPDATE`, [input.tenantId, input.id]);
+  const f = r.rows[0];
+  if (!f) return null;
+  const extension = /\.[A-Za-z0-9]{1,8}$/.exec(f.name)?.[0] ?? '';
+  const typed = input.name === undefined ? null : normaliseText(input.name).replace(/\s+/g, ' ').trim();
+  const bare = typed === null ? null : typed.toLowerCase().endsWith(extension.toLowerCase()) ? typed.slice(0, typed.length - extension.length).trim() : typed;
+  if (bare === '') throw new FileChangeError();
+  const name = bare === null ? f.name : `${[...sanitizeFileName(bare)].slice(0, 200 - extension.length).join('')}${extension}`;
+  const hidden = input.hidden ?? f.archived_at !== null;
+  if (name === f.name && hidden === (f.archived_at !== null)) return { name, hidden };
+  await tx.query(`UPDATE files SET name = $3, archived_at = $4 WHERE tenant_id = $1 AND id = $2`,
+    [input.tenantId, input.id, name, hidden ? f.archived_at ?? input.at : null]);
+  const record = (action: 'file.renamed' | 'file.hidden' | 'file.restored'): Promise<unknown> =>
+    audit(tx, { tenantId: input.tenantId, action, decision: 'accepted', actorType: 'user', actorUserId: input.userId, subjectType: 'file', subjectId: input.id, at: input.at, detail: {} });
+  if (name !== f.name) await record('file.renamed');
+  if (hidden !== (f.archived_at !== null)) await record(hidden ? 'file.hidden' : 'file.restored');
+  return { name, hidden };
+}
+export class FileChangeError extends AppError {
+  readonly status = 400;
+  constructor() { super('file_name_required', 'file_name_required', {}); }
 }
 
 /**

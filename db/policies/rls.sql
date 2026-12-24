@@ -118,6 +118,10 @@ DECLARE
     'automations',
     -- 0382: why somebody left (a code, no text) and when each person last opened the bell. Tenant-scoped writes only.
     'unsubscribe_reasons', 'notice_seen',
+    -- 0365: the picture library and the brand styles. Owner-session writes only; swenlly_system gets nothing.
+    'pictures', 'brand_styles',
+    -- 0356: the owner's folders for mailings. Owner-session writes only; swenlly_system and swenlly_assistant get nothing.
+    'campaign_folders',
     -- 0330 (FT-2 Phase 3, docs/design/20-ft2-architecture.md section 5): the owner's per-step skip choice.
     'setup_step_skips',
     -- 0344: the owner's last chosen setup mode (`last_mode`). Owner-session writes only; swenlly_assistant gets nothing.
@@ -386,6 +390,12 @@ GRANT SELECT, INSERT, DELETE                 ON group_members        TO swenlly_
 GRANT SELECT, INSERT, UPDATE, DELETE         ON templates            TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE                 ON test_sends           TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON automations          TO swenlly_app;
+-- 0365: no UPDATE on the columns that say what a picture IS (bytes, size, digest): an approved message must keep its picture.
+REVOKE UPDATE ON pictures FROM swenlly_app;
+GRANT SELECT, INSERT, DELETE                 ON pictures             TO swenlly_app;
+GRANT UPDATE (name, alt_text, updated_at, deleted_at) ON pictures    TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON brand_styles         TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON campaign_folders     TO swenlly_app;
 -- FT-2 Phase 3. A skip is inserted by the owner and deleted by an un-skip; it is never updated.
 GRANT SELECT, INSERT, DELETE                 ON setup_step_skips     TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE                 ON setup_preferences    TO swenlly_app;
@@ -586,6 +596,16 @@ DROP POLICY IF EXISTS assistant_select ON broadcast_recipients;
 CREATE POLICY assistant_select ON broadcast_recipients AS PERMISSIVE FOR SELECT TO swenlly_assistant
   USING (tenant_id = app_current_tenant());
 
+-- 0365. pictures: the id, the owner's words for it (tokenised before they leave the process) and the facts a design carries.
+-- No file name, no blob key: the assistant can name a picture, never fetch one. brand_styles: the look of a new message.
+GRANT SELECT (id, tenant_id, alt_text, sha256, width, height, size_bytes, content_type, created_at, deleted_at) ON pictures TO swenlly_assistant;
+DROP POLICY IF EXISTS assistant_select ON pictures;
+CREATE POLICY assistant_select ON pictures AS PERMISSIVE FOR SELECT TO swenlly_assistant
+  USING (tenant_id = app_current_tenant());
+GRANT SELECT (tenant_id, palette, accent, font, masthead, logo_picture_id) ON brand_styles TO swenlly_assistant;
+DROP POLICY IF EXISTS assistant_select ON brand_styles;
+CREATE POLICY assistant_select ON brand_styles AS PERMISSIVE FOR SELECT TO swenlly_assistant
+  USING (tenant_id = app_current_tenant());
 -- templates: owner-authored text (tokenised before it leaves the process); UPDATE only an UNSAVED assistant template.
 -- `created_at` / `updated_at` are NOT NULL with no default (one clock), so the role must be able to write them
 -- (doc 20 §6.4 listed neither: filed as a design gap).

@@ -6,24 +6,32 @@
  *
  * Left out on purpose: `showTo` (which people see a block is the owner's choice, and a draft that has it is not the
  * assistant's to rewrite), theme details beyond the palette, and any fact about a file: the model gets `file_id` for a
- * block that is already there, may move it, and can neither add nor drop one. Pure.
+ * block that is already there, may move it, and can neither add nor drop one.
+ *
+ * PICTURES are an opaque `picture_id` and the words that describe it (`picture_alt`, tokenised like every other string).
+ * The model never sees a byte, a file name or an address. It may place a picture of the owner's library by id, and move one
+ * that is there; it cannot drop one, and the words of a newly placed one are the library's, not the model's. Pure.
  */
 import { z } from 'zod';
 import { designBodyText } from '../../design/content.ts';
-import type { Block, EmailDesign } from '../../design/model.ts';
+import type { Block, EmailDesign, PictureFacts, PictureRef } from '../../design/model.ts';
+import { pictureOf, picturesOf } from '../../design/model.ts';
 import { detectPii } from '../piiDetect.ts';
 import { readAs } from '../piiTokens.ts';
 import { PALETTE_IDS } from '../../design/theme.ts';
 
-type Field = 's' | readonly string[] | 'items' | 'columns';
+type Field = 's' | readonly string[] | 'items' | 'columns' | 'picture';
+const PICTURE = { picture_id: 'picture', picture_alt: 's' } as const;
 const SHAPES: Readonly<Record<Exclude<Block['type'], 'file'>, Readonly<Record<string, Field>>>> = {
-  hero: { kicker: 's', title: 's', subtitle: 's' },
+  hero: { ...PICTURE, kicker: 's', title: 's', subtitle: 's', look: ['accent', 'dark'] },
   heading: { text: 's', level: ['1', '2'], align: ['start', 'center'] },
   text: { text: 's', align: ['start', 'center'], size: ['small', 'normal', 'large'] },
   list: { style: ['bullet', 'check', 'number'], items: 'items' },
   button: { label: 's', action: ['link', 'reply'], url: 's', replySubject: 's', style: ['solid', 'outline'] },
   callout: { title: 's', text: 's', tone: ['accent', 'success', 'warning', 'neutral'] },
-  product: { title: 's', description: 's', price: 's', oldPrice: 's', note: 's' },
+  product: { ...PICTURE, title: 's', description: 's', price: 's', oldPrice: 's', note: 's' },
+  picture: { ...PICTURE, size: ['full', 'medium', 'small'], caption: 's', url: 's' },
+  pictureText: { ...PICTURE, side: ['start', 'end'], title: 's', text: 's', url: 's' },
   coupon: { title: 's', code: 's', note: 's' },
   event: { title: 's', date: 's', time: 's', place: 's', note: 's' },
   columns: { columns: 'columns' },
@@ -37,7 +45,7 @@ const TYPES = Object.keys(SHAPES) as (keyof typeof SHAPES)[];
 type Json = { readonly [k: string]: unknown };
 const strict = (properties: Record<string, Json>): Json => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
 const str: Json = { type: 'string' };
-const jsonField = (f: Field): Json => (f === 's' ? str : f === 'items' ? { type: 'array', items: str }
+const jsonField = (f: Field): Json => (f === 'picture' ? { type: 'string', description: 'A picture_id from list_pictures or from this draft, or empty for no picture.' } : f === 's' ? str : f === 'items' ? { type: 'array', items: str }
   : f === 'columns' ? { type: 'array', items: strict({ title: str, text: str }) } : { type: 'string', enum: [...f] });
 export const BLOCKS_JSON_SCHEMA: Json = {
   type: 'array', description: 'The message, top to bottom. An empty string means "leave this part out".',
@@ -50,10 +58,10 @@ export const PALETTE_JSON_SCHEMA: Json = { type: 'string', enum: [...PALETTE_IDS
 
 // ---- the control ---------------------------------------------------------------------------------
 const s = z.string().max(5_000).refine((v) => !v.includes('\u0000'));
-const zodField = (f: Field): z.ZodTypeAny => (f === 's' ? s : f === 'items' ? z.array(s).max(30)
+const zodField = (f: Field): z.ZodTypeAny => (f === 'picture' ? z.union([z.string().uuid(), z.literal('')]).default('') : f === 's' ? s : f === 'items' ? z.array(s).max(30)
   : f === 'columns' ? z.array(z.object({ title: s, text: s }).strict()).max(3) : z.enum(f as [string, ...string[]]));
 const blockSchema = z.union([
-  ...TYPES.map((t) => z.object({ type: z.literal(t), ...Object.fromEntries(Object.entries(SHAPES[t]).map(([k, f]) => [k, zodField(f)])) }).strict()),
+  ...TYPES.map((t) => z.object({ type: z.literal(t), ...Object.fromEntries(Object.entries(SHAPES[t]).map(([k, f]) => [k, k === 'picture_alt' ? s.default('') : k === 'look' ? zodField(f).default('accent') : zodField(f)])) }).strict()),
   z.object({ type: z.literal('file'), file_id: z.string().uuid() }).strict(),
 ] as unknown as [z.ZodTypeAny, z.ZodTypeAny]);
 export const modelDesignSchema = z.object({ palette: z.enum(PALETTE_IDS as unknown as [string, ...string[]]), preheader: s, blocks: z.array(blockSchema).min(1).max(60) }).strict();
@@ -66,8 +74,29 @@ export const isPlainDesign = (d: EmailDesign): boolean => d.blocks.every((b) => 
 export const toModelDesign = (d: EmailDesign): ModelDesign => ({
   palette: d.palette, preheader: d.preheader,
   blocks: d.blocks.map((b): ModelBlock => (b.type === 'file' ? { type: 'file', file_id: b.fileId }
-    : { type: b.type, ...Object.fromEntries(Object.keys(SHAPES[b.type]).map((k) => [k, k === 'level' ? String((b as unknown as Record<string, unknown>)[k]) : structuredClone((b as unknown as Record<string, unknown>)[k])])) })),
+    : { type: b.type, ...Object.fromEntries(Object.keys(SHAPES[b.type]).map((k) => [k, modelValue(b, k)])) })),
 });
+function modelValue(b: Block, k: string): unknown {
+  if (k === 'picture_id') return pictureOf(b)?.pictureId ?? '';
+  if (k === 'picture_alt') return pictureOf(b)?.alt ?? '';
+  const v = (b as unknown as Record<string, unknown>)[k];
+  return k === 'level' ? String(v) : k === 'look' ? v ?? 'accent' : structuredClone(v);
+}
+
+/** The pictures a written design names, in order, each once. */
+export const picturesNamed = (m: ModelDesign): string[] =>
+  [...new Set(m.blocks.flatMap((b) => (typeof b['picture_id'] === 'string' && b['picture_id'] !== '' ? [b['picture_id'].toLowerCase()] : [])))];
+/** A picture that was not in the draft takes its words from the library: what the model wrote for it is not used. */
+export const withoutNewAlts = (m: ModelDesign, current: EmailDesign | null): ModelDesign => {
+  const here = new Set(current ? current.blocks.flatMap((b) => pictureOf(b)?.pictureId ?? []) : []);
+  return { ...m, blocks: m.blocks.map((b) => ('picture_id' in b && !here.has(String(b['picture_id']).toLowerCase()) ? { ...b, picture_alt: '' } : b)) };
+};
+/** Block input again: `picture_id` and `picture_alt` back into one `picture`, or none. */
+function toBlockInput(b: ModelBlock, facts: ReadonlyMap<string, PictureRef>): Record<string, unknown> {
+  const { picture_id: id, picture_alt: alt, ...rest } = b;
+  const found = typeof id === 'string' ? facts.get(id.toLowerCase()) : undefined;
+  return { ...rest, ...(rest['level'] === undefined ? {} : { level: Number(rest['level']) }), ...(found ? { picture: { ...found, alt: alt === '' ? found.alt : alt } } : {}) };
+}
 
 /** Every free-text string of a design under a stable key, in reading order: the form `piiTokens.ts` works on. */
 export function stringsOf(d: ModelDesign): Record<string, string> {
@@ -95,25 +124,38 @@ function walk(d: ModelDesign, visit: (key: string, value: string) => string): vo
 
 /**
  * Back to design input. The owner's own theme details stay, and the file blocks must be exactly the ones that were
- * there: `null` when the model added or dropped one.
+ * there: `null` when the model added or dropped one. The pictures that were there must all still be there; `library` holds
+ * the owner's own ones the model may add (`null` as well when it named one that is in neither).
  */
-export function toDesignInput(m: ModelDesign, current: EmailDesign | null): unknown | null {
+export function toDesignInput(m: ModelDesign, current: EmailDesign | null, library: ReadonlyMap<string, PictureRef> = new Map(), brand: BrandLook | null = null): unknown | null {
+  const pictures = new Map<string, PictureRef>([...library, ...(current?.blocks ?? []).flatMap((b) => { const p = pictureOf(b); return p ? [[p.pictureId, p] as const] : []; })]);
+  const used = picturesNamed(m);
+  if (used.some((id) => !pictures.has(id)) || (current?.blocks ?? []).some((b) => { const p = pictureOf(b); return p !== null && !used.includes(p.pictureId); })) return null;
   const files = new Map((current?.blocks ?? []).flatMap((b) => (b.type === 'file' ? [[b.fileId, b] as const] : [])));
   const named = m.blocks.filter((b) => b.type === 'file').map((b) => String(b['file_id']).toLowerCase());
   if (named.length !== files.size || new Set(named).size !== named.length || named.some((id) => !files.has(id))) return null;
+  // A new message starts in the owner's own colours when they chose some; the palette the model named is for everybody else.
+  const look = current === null && brand ? brand : {
+    font: current?.font ?? 'modern', accent: m.palette === current?.palette ? current?.accent ?? null : null,
+    masthead: current?.masthead ?? true, palette: m.palette, ...(current?.logo ? { logo: current.logo } : {}),
+  };
   return {
-    version: 1, font: current?.font ?? 'modern', accent: m.palette === current?.palette ? current?.accent ?? null : null,
-    masthead: current?.masthead ?? true, palette: m.palette, preheader: m.preheader,
-    blocks: m.blocks.map((b) => (b.type === 'file' ? files.get(String(b['file_id']).toLowerCase()) : b['level'] === undefined ? b : { ...b, level: Number(b['level']) })),
+    version: 1, ...look, preheader: m.preheader,
+    blocks: m.blocks.map((b) => (b.type === 'file' ? files.get(String(b['file_id']).toLowerCase()) : toBlockInput(b, pictures))),
   };
 }
+/** The part of a design the brand decides (`domain/brand/service.ts`). */
+export type BrandLook = Pick<EmailDesign, 'palette' | 'accent' | 'font' | 'masthead'> & { logo?: PictureFacts };
+export const pictureWeight = (d: EmailDesign): number => picturesOf(d).reduce((n, p) => n + p.bytes, 0);
 
 /**
  * The words of a design as a reader meets them, with whatever placeholders it holds left in place. File blocks are left out:
  * they are the app's own text. For checks only, so a field the parser would refuse still shows up here.
  */
 export function renderedText(m: ModelDesign): string {
-  const blocks = m.blocks.filter((b) => b.type !== 'file').map((b, i) => ({ ...b, id: `b${i}`, showTo: null, ...(b['level'] === undefined ? {} : { level: Number(b['level']) }) }));
+  const blocks = m.blocks.filter((b) => b.type !== 'file').map((b, i) => ({ ...toBlockInput(b, new Map()), id: `b${i}`, showTo: null,
+    // Its words are text like any other here, whether or not the picture exists.
+    ...(b['picture_alt'] ? { picture: { alt: b['picture_alt'] } } : b.type === 'picture' ? { picture: { alt: '' } } : {}) }));
   return designBodyText({ version: 1, palette: 'navy', accent: null, font: 'modern', masthead: false, preheader: '', blocks } as unknown as EmailDesign, { brandName: '', replyAddress: '' });
 }
 

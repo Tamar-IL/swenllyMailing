@@ -7,6 +7,7 @@ import * as he from '../i18n/he.ts';
 import * as hpic from '../i18n/hePictures.ts';
 import * as hg from '../i18n/heGrowth.ts';
 import * as hp from '../i18n/hePeople.ts';
+import * as hf from '../i18n/heForms.ts';
 
 export type SubnavItem = { to: string; label: string; end?: boolean };
 
@@ -30,6 +31,7 @@ export const SubscribersSubnav = () => (
     { to: '/subscribers', label: hp.nav.all },
     { to: '/subscribers/smart', label: hp.nav.smart },
     { to: '/subscribers/groups', label: hp.nav.groups, end: false },
+    { to: '/subscribers/forms', label: hf.nav.forms, end: false },
     { to: '/subscribers/fields', label: hp.nav.fields },
     { to: '/subscribers/history', label: hp.nav.history },
     { to: '/subscribers/cleanup', label: hp.nav.cleanup },

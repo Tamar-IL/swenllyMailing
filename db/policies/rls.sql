@@ -83,6 +83,8 @@ GRANT EXECUTE ON FUNCTION purge_old_rate_counters(interval, timestamptz) TO swen
 -- 0122/0140: jobs is DUAL-class (tenant_id nullable, swenlly_system sees every tenant's rows),
 -- which is exactly what a cross-tenant sweep of the queue table needs. `p_now` (0140): see above.
 GRANT EXECUTE ON FUNCTION purge_expired_jobs(interval, bigint, timestamptz)  TO swenlly_system;
+-- 0403: the generated `address_key` columns call it as whoever writes the row. Pure text in, text out.
+GRANT EXECUTE ON FUNCTION address_key(text) TO swenlly_app;
 
 DO $rls$
 DECLARE
@@ -128,6 +130,8 @@ DECLARE
     'campaign_folders',
     -- 0360: the owner's own fields and their values (recipient PII). Tenant session only; swenlly_system and swenlly_assistant get nothing.
     'subscriber_fields', 'subscriber_field_values',
+    -- 0401: what a sign-up form said, and each request made through one (recipient PII). Tenant only; swenlly_system and swenlly_assistant get nothing.
+    'signup_form_versions', 'signup_form_submissions',
     -- 0330 (FT-2 Phase 3, docs/design/20-ft2-architecture.md section 5): the owner's per-step skip choice.
     'setup_step_skips',
     -- 0344: the owner's last chosen setup mode (`last_mode`). Owner-session writes only; swenlly_assistant gets nothing.
@@ -152,7 +156,9 @@ DECLARE
     -- trigger opens the trial account as the PROVISIONING role, which is swenlly_system.
     'billing_accounts', 'billing_charges',
     -- 0405: API keys. DUAL because a request arrives with a key and no tenant: the key is what names the tenant.
-    'api_keys'
+    'api_keys',
+    -- 0401: `/f/<token>` arrives with no tenant. The grant below lets swenlly_system read three columns of this table, no more.
+    'signup_forms'
   ];
   t text;
 BEGIN
@@ -384,6 +390,12 @@ GRANT SELECT, INSERT, UPDATE, DELETE         ON groups               TO swenlly_
 GRANT SELECT, INSERT, DELETE                 ON group_members        TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON subscriber_fields       TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON subscriber_field_values TO swenlly_app;
+-- 0401: a version is evidence (no UPDATE, no DELETE); a form is hidden, never deleted.
+GRANT SELECT, INSERT, UPDATE                 ON signup_forms            TO swenlly_app;
+GRANT SELECT, INSERT                         ON signup_form_versions    TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE                 ON signup_form_submissions TO swenlly_app;
+REVOKE ALL                                   ON signup_forms            FROM swenlly_system;
+GRANT SELECT (id, tenant_id, token)          ON signup_forms            TO swenlly_system;
 -- FT-2 Phase 2. A test send is never deleted by the app (its rows are the rate-limit ledger).
 GRANT SELECT, INSERT, UPDATE, DELETE         ON templates            TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE                 ON test_sends           TO swenlly_app;

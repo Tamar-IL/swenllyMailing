@@ -66,8 +66,8 @@ describe('parseCsv', () => {
   });
   it('EARLY CAP does not scale with the file: 10x the rows is not ~10x the time', async () => {
     const lim = { maxRows: 50_000, maxColumns: 20, maxCellChars: 320 };
-    const time = async (n: number) => { const t = `email\n${'a\n'.repeat(n)}`; const t0 = performance.now();
-      await assert.rejects(parseCsvText(t, lim), { code: 'too_many_rows' }); return performance.now() - t0; };
+    const time = async (n: number) => { const t = `email\n${'a\n'.repeat(n)}`; const t0 = process.cpuUsage();
+      await assert.rejects(parseCsvText(t, lim), { code: 'too_many_rows' }); const u = process.cpuUsage(t0); return (u.user + u.system) / 1000; };
     await time(60_000);                                    // warm-up
     const small = await time(500_000), large = await time(5_000_000);
     assert.ok(large < small * 4 + 200, `500k rows ${Math.round(small)} ms, 5M rows ${Math.round(large)} ms`);

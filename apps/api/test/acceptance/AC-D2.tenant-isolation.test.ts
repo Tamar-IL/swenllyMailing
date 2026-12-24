@@ -31,6 +31,7 @@ import { API_ROUTES } from '../../src/http/routes.manifest.ts';
 import type { DashboardRoute, ResourceKind } from '../../src/http/kernel.ts';
 import { token } from '../helpers/db.ts';
 import { configureSender } from '../helpers/broadcast.ts';
+import { contentFrom } from '../../src/domain/forms/designs.ts';
 import { listQuarantine } from '../../src/domain/dashboard/inbound.ts';
 
 /** Rows of every kind a route can name, all belonging to ONE tenant. */
@@ -142,9 +143,18 @@ async function seedResources(
       `INSERT INTO webhook_endpoints (tenant_id, url, events, secret, created_at, updated_at) VALUES ($1,$2,'{subscriber.joined}','{}', now(), now()) RETURNING id`,
       [tenant.id, `https://${tenant.slug}.example.org/hook`]);
 
+    // Sign-up forms: a published one, so its preview, its share panel and its people are real rows of B's.
+    const content = JSON.stringify(contentFrom('simple', tenant.slug, false));
+    const frm = await tx.query<{ id: string }>(
+      `INSERT INTO signup_forms (tenant_id, name, token, draft, version, published_rev, created_at, updated_at) VALUES ($1,$2,$3,$4::jsonb,NULL,NULL, now(), now()) RETURNING id`,
+      [tenant.id, `טופס ${tenant.slug}`, token(`${tenant.slug}-form`), content]);
+    await tx.query(`INSERT INTO signup_form_versions (tenant_id, form_id, version, content, created_at) VALUES ($1,$2,1,$3::jsonb, now())`, [tenant.id, frm.rows[0]!.id, content]);
+    await tx.query(`UPDATE signup_forms SET version = 1, published_rev = 1, status = 'active' WHERE id = $1`, [frm.rows[0]!.id]);
+
     return {
       api_key: key.rows[0]!.id,
       webhook: hook.rows[0]!.id,
+      signup_form: frm.rows[0]!.id,
       picture: pic.rows[0]!.id,
       campaign_folder: fold.rows[0]!.id,
       subscriber_field: fld.rows[0]!.id,

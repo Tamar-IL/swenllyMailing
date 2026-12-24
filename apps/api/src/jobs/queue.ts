@@ -85,7 +85,11 @@ export type JobKind =
   /** One outgoing webhook (`domain/webhooks/deliver.ts`). Runs in the worker's side lane. */
   | 'deliver_webhook'
   /** The webhook log past 30 days, and the API's stored answers past a day. */
-  | 'purge_api_records';
+  | 'purge_api_records'
+  // Sign-up forms: decide about one request (mail it or drop it), and let a confirmed person into a group a scheduled mailing was holding.
+  | 'process_form_signup'
+  | 'join_form_groups'
+  | 'credit_form_yes';
 
 export type JobRecord = {
   id: string;

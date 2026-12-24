@@ -24,6 +24,7 @@ import { SETUP_ROUTES } from './routes/setup.ts';
 import { DESIGN_ROUTES } from './routes/design.ts';
 import { PICTURE_ROUTES } from './routes/pictures.ts';
 import { AUTOMATION_ROUTES } from './routes/automations.ts';
+import { FORM_ROUTES } from './routes/forms.ts';
 import { GROWTH_ROUTES } from './routes/growth.ts';
 import { CAMPAIGN_ROUTES } from './routes/campaigns.ts';
 import { PEOPLE_ROUTES } from './routes/people.ts';
@@ -34,7 +35,7 @@ import { WEBHOOK_ROUTES } from './routes/webhooksOut.ts';
 import { ASSISTANT_ROUTES } from './routes/assistant.ts';
 
 export const API_ROUTES: readonly AnyRoute[] = [
-  ...AUTH_ROUTES, ...DASHBOARD_ROUTES, ...IMPORT_ROUTES, ...DESIGN_ROUTES, ...PICTURE_ROUTES, ...GROWTH_ROUTES, ...PEOPLE_ROUTES, ...CAMPAIGN_ROUTES, ...AUTOMATION_ROUTES, ...GROUP_ROUTES, ...TEMPLATE_ROUTES, ...TEST_SEND_ROUTES, ...SETUP_ROUTES, ...ASSISTANT_ROUTES,
+  ...AUTH_ROUTES, ...DASHBOARD_ROUTES, ...IMPORT_ROUTES, ...DESIGN_ROUTES, ...PICTURE_ROUTES, ...GROWTH_ROUTES, ...FORM_ROUTES, ...PEOPLE_ROUTES, ...CAMPAIGN_ROUTES, ...AUTOMATION_ROUTES, ...GROUP_ROUTES, ...TEMPLATE_ROUTES, ...TEST_SEND_ROUTES, ...SETUP_ROUTES, ...ASSISTANT_ROUTES,
   ...API_KEY_ROUTES, ...WEBHOOK_ROUTES, ...REPORT_ROUTES,
 ];
 

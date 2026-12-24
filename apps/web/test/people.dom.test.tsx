@@ -231,6 +231,13 @@ describe('the profile', () => {
     await ui.findByText(t.profile.saved);
     assert.deepEqual(calls(log, 'PATCH', `/api/subscribers/${pid(1)}`).at(-1)!.body, { fields: { [CITY]: null } });
   });
+  it('says which detail came from a public form, beside that detail and no other', async () => {
+    installFetch({ ...routes, [`GET /api/subscribers/${pid(1)}`]: () => ({ json: { ...detail, profile: { ...detail.profile, fromForm: [CITY] } } }) });
+    const ui = mount(`/subscribers/${pid(1)}`);
+    const marks = await ui.findAllByText('נכתב בטופס');
+    assert.equal(marks.length, 1);
+    assert.ok(marks[0]!.closest('dd,div')!.textContent!.includes('צפת'));
+  });
   it('a member is told the note is not shown, and gets no edit', async () => {
     installFetch({ ...routes, '/api/auth/me': () => ({ json: { ...me, user: { ...me.user, role: 'member' } } }), [`GET /api/subscribers/${pid(1)}`]: () => ({ json: { ...detail, profile: { ...detail.profile, note: null, noteAt: null } } }) });
     const ui = mount(`/subscribers/${pid(1)}`);

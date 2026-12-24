@@ -26,6 +26,8 @@ export type Condition =
   | { kind: 'mailed'; op: 'within' | 'not_within'; days: number }
   | { kind: 'source'; op: 'is'; value: 'import' | 'inbound_email' }
   | { kind: 'file'; op: 'requested' | 'not_requested'; fileId: string | null }
+  /** Confirmed a request made in that form; `null` = in any form. A form that was deleted since keeps its people. */
+  | { kind: 'form'; op: 'joined' | 'not_joined'; formId: string | null }
   /** The owner's own field. The op belongs to the field's kind (`FIELD_OPS`); `value` is a string, a number, a date or a count of days. */
   | { kind: 'field'; op: FieldOp; fieldId: string; value?: string | number }
   /** No file request and no verified mail to one of our addresses for that long. Opens are not measured, so this is a hint. */
@@ -64,6 +66,7 @@ export function parseRule(raw: unknown): GroupRule {
         case 'mailed': return { kind: 'mailed', op: pick(x['op'], ['within', 'not_within'] as const, f), days: days(x['days'], f) };
         case 'source': return { kind: 'source', op: 'is', value: pick(x['value'], ['import', 'inbound_email'] as const, f) };
         case 'file': return { kind: 'file', op: pick(x['op'], ['requested', 'not_requested'] as const, f), fileId: x['fileId'] === null || x['fileId'] === undefined ? null : id(x['fileId'], f) };
+        case 'form': return { kind: 'form', op: pick(x['op'], ['joined', 'not_joined'] as const, f), formId: x['formId'] === null || x['formId'] === undefined ? null : id(x['formId'], f) };
         case 'activity': return { kind: 'activity', op: pick(x['op'], ['silent'] as const, f), days: days(x['days'], f) };
         case 'field': {
           const fieldId = id(x['fieldId'], f), v = x['value'];
@@ -108,6 +111,10 @@ export async function checkRuleRefs(tx: Tx, tenantId: string, rule: GroupRule, s
       if (!r.rows[0]) throw new GroupError(400, 'rule_field_not_found');
       if (!FIELD_OPS[r.rows[0].kind].includes(c.op)) throw new GroupError(400, 'rule_invalid', { field: 'op' });
     }
+    if (c.kind === 'form' && c.formId !== null) {
+      const r = await tx.query(`SELECT 1 FROM signup_forms WHERE tenant_id = $1 AND id = $2 AND status <> 'deleted'`, [tenantId, c.formId]);
+      if ((r.rowCount ?? 0) === 0) throw new GroupError(400, 'rule_form_not_found');
+    }
     if (c.kind === 'file' && c.fileId !== null) {
       const r = await tx.query(`SELECT 1 FROM files WHERE tenant_id = $1 AND id = $2`, [tenantId, c.fileId]);
       if ((r.rowCount ?? 0) === 0) throw new GroupError(400, 'rule_file_not_found');
@@ -138,6 +145,7 @@ export function compileRule(rule: GroupRule, at: Date): { where: string; params:
         : `coalesce(s.last_sent_at < $2::timestamptz - make_interval(days => ${p(c.days)}::int), true)`;
       case 'source': return `s.source = ${p(c.value)}::subscriber_source`;
       case 'file': return `${c.op === 'requested' ? '' : 'NOT '}EXISTS (SELECT 1 FROM file_requests fr WHERE fr.tenant_id = s.tenant_id AND fr.requester_email = s.email AND fr.state = 'granted'${c.fileId === null ? '' : ` AND fr.file_id = ${p(c.fileId)}::uuid`})`;
+      case 'form': return `${c.op === 'joined' ? '' : 'NOT '}EXISTS (SELECT 1 FROM signup_form_submissions fs WHERE fs.tenant_id = s.tenant_id AND fs.subscriber_id = s.id AND fs.state = 'confirmed'${c.formId === null ? '' : ` AND fs.form_id = ${p(c.formId)}::uuid`})`;
       case 'activity': return silentSql(`$2::timestamptz - make_interval(days => ${p(c.days)}::int)`);
       case 'field': {
         const has = (test: string): string => `EXISTS (SELECT 1 FROM subscriber_field_values v WHERE v.tenant_id = s.tenant_id AND v.subscriber_id = s.id AND v.field_id = ${p(c.fieldId)}::uuid${test})`;

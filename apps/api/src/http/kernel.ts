@@ -114,7 +114,7 @@ export type PublicCtx = Omit<Ctx, 'principal' | 'tenant'> & { principal: AuthPri
  */
 export type ResourceKind =
   | 'subscriber' | 'import' | 'broadcast' | 'file' | 'file_request' | 'audit' | 'quarantine' | 'quarantine_dismiss'
-  | 'group' | 'template' | 'test_send' | 'assistant_turn' | 'automation' | 'picture' | 'campaign_folder' | 'subscriber_field'
+  | 'group' | 'template' | 'test_send' | 'assistant_turn' | 'automation' | 'picture' | 'campaign_folder' | 'subscriber_field' | 'signup_form'
   | 'api_key' | 'webhook';
 
 /**

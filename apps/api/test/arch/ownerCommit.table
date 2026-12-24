@@ -3,6 +3,7 @@ DELETE /api/automations/:id
 DELETE /api/automations/:id/steps/:stepId
 DELETE /api/broadcasts/:id/send-lock
 DELETE /api/campaign-folders/:id
+DELETE /api/forms/:id
 DELETE /api/groups/:id
 DELETE /api/imports/:id
 DELETE /api/pictures/:id
@@ -16,6 +17,7 @@ PATCH /api/broadcasts/:id
 PATCH /api/campaign-folders/:id
 PATCH /api/campaigns/:id
 PATCH /api/files/:id
+PATCH /api/forms/:id
 PATCH /api/groups/:id
 PATCH /api/pictures/:id
 PATCH /api/settings
@@ -44,6 +46,11 @@ POST /api/campaign-folders
 POST /api/campaigns/bulk
 POST /api/design/from-text
 POST /api/files
+POST /api/forms
+POST /api/forms/:id/draft
+POST /api/forms/:id/duplicate
+POST /api/forms/:id/publish
+POST /api/forms/:id/status
 POST /api/group-rules/preview
 POST /api/group-suggestions
 POST /api/groups

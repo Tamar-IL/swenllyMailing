@@ -8,6 +8,8 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import type { FormContent } from '../../src/domain/forms/model.ts';
+import { mailedConsent } from '../../src/domain/forms/submit.ts';
 import { TEMPLATE_IDS, assertTemplateRules, renderTemplate } from '../../src/domain/mail/templates.ts';
 
 const params = {
@@ -79,6 +81,19 @@ describe('UX §4.2: the welcome', () => {
     const without = renderTemplate('welcome', { ...params, ownerWelcomeText: null });
     assert.deepEqual(assertTemplateRules(without), []);
     assert.match(without.textBody, /ההצטרפות שלכם אושרה/);
+  });
+});
+
+describe('the confirmation of a sign-up form', () => {
+  it('quotes the consent sentence, wrapped, and without it says nothing about one', () => {
+    const consentText = `${'אני מבקש לקבל הודעות ודברי פרסומת מהחנות. '.repeat(6).trim()}\nאפשר להפסיק בכל רגע.`;
+    const mail = renderTemplate('form_confirmation', { ...params, consentText });
+    assert.deepEqual(assertTemplateRules(mail), []);
+    assert.ok(mail.textBody.replace(/\s+/g, ' ').includes(consentText.replace(/\s+/g, ' ')));
+    assert.ok(!renderTemplate('form_confirmation', params).textBody.includes('אתם מסכימים'));
+  });
+  it('leaves out a link the owner wrote into the sentence, and the evidence quotes the same words', () => {
+    assert.equal(mailedConsent({ consent: 'אני מסכים לתנאים https://x.example/t של החנות' } as FormContent), 'אני מסכים לתנאים של החנות');
   });
 });
 

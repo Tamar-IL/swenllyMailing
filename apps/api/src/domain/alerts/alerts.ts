@@ -103,6 +103,9 @@ export type AlertClass =
   // R21-6: the SNS signing-certificate host has been failing; complaints/bounces are being 503'd
   // and SNS's retry budget is finite. Once per window.
   | 'outbound.sns_cert_unavailable'
+  // Sign-up forms: one closed itself (few answers, objections, bounces, complaints); an account or the platform met its daily ceiling.
+  | 'forms.auto_paused'
+  | 'forms.ceiling_reached'
   // FT-2 Phase 1a: an import tripped its halt rule (bounces or objections); the owner is told too.
   | 'import.halted'
   // FT-2: a tenant on a trial committed-import request that needs a human approval.

@@ -69,3 +69,15 @@ export const handover = {
   },
   errors: { content_changed: 'הדיוור השתנה בינתיים. בדקו אותו וסמנו שוב.', draft_unfinished: 'חסר נושא או תוכן, או שחלק מהדיוור לא הושלם.', not_ready: 'הדיוור כבר לא מחכה לאישור.', other: 'זה לא הצליח. נסו שוב.' },
 } as const;
+
+/** Asked during setup, so the first send is not where the owner hears about it. */
+export const senderAsk = {
+  title: 'איך הנמענים ידעו מי שלח להם?',
+  about: 'החוק מחייב לכתוב בתחתית כל דיוור מי שלח אותו ואיך ליצור קשר. כותבים פעם אחת, וזה מתווסף לבד.',
+  label: 'שם, כתובת ודרך ליצור קשר',
+  example: 'לדוגמה: מאפיית הבית, רחוב האלה 5, בני ברק, 03-0000000',
+  save: 'שמירה',
+  saved: 'פרטי השולח נשמרו.',
+  ready: 'פרטי השולח בתחתית הדיוור מוכנים',
+  failed: 'לא הצלחנו לשמור. בדקו שאין בשורה קישור, ונסו שוב.',
+} as const;

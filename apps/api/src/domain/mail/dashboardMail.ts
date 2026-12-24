@@ -32,6 +32,8 @@ export const CODE_TEMPLATE_IDS: readonly DashboardTemplateId[] = ['password_rese
 
 export type DashboardTemplateParams = {
   code: string;
+  /** Where to sign in, without a scheme: a mail of ours carries no link. */
+  site?: string | undefined;
   /** broadcast_paused_notice only. */
   broadcastSubject?: string | undefined;
   sentCount?: number | undefined;
@@ -168,6 +170,7 @@ function teamInviteCode(p: DashboardTemplateParams): RenderedMail {
       '',
       p.code,
       '',
+      ...(p.site ? ['כתובת האתר, להקלדה בדפדפן:', p.site, ''] : []),
       'במסך הכניסה בחרו "קיבלתי הזמנה", והזינו את הכתובת הזו ואת הקוד.',
       ...(until ? [`הקוד תקף עד ${until.date} בשעה ${until.time}, לשימוש אחד.`] : []),
       '',

@@ -188,7 +188,7 @@ export function AssistantLog({ lead, scroll = true }: { lead?: ReactNode; scroll
       {empty && !restartedEmpty && !lead ? (
         <div className="assistant-empty">
           <p>{a.empty.text}</p>
-          <QuickReplies labels={a.empty.chips} onPick={(t) => void sendText(t)} />
+          <QuickReplies labels={a.empty.chips} onPick={as.offerText} />
         </div>
       ) : null}
       {unanswered ? (
@@ -229,15 +229,19 @@ export function AssistantComposer({ large = false }: { large?: boolean }) {
   const as = useAssistant();
   const { draft, setDraft, send, sending, turn, over, length, max, note, killed, inputRef } = as;
   const mobile = useIsMobile();
-  const ids = { helper: useId(), count: useId(), error: useId() };
+  const ids = { helper: useId(), count: useId(), error: useId(), disclosure: useId() };
   const disabledInput = note !== null;
+  // Nothing is sent to the outside service before this was on screen: it opens with the first use of a conversation and stays
+  // until the owner has sent something in it. The same words are always behind "what does the assistant see".
+  const [used, setUsed] = useState(false);
+  const disclose = !as.ownerWrote && as.convState !== 'loading' && (used || draft !== '');
   const near = length >= Math.ceil(max * 0.9);
   const state: 'quiet' | 'near' | 'over' = over ? 'over' : near ? 'near' : 'quiet';
   const left = max - length;
   const counter = state === 'over'
     ? plural(Math.max(1, length - max), a.count.over)
     : state === 'near' ? plural(left, a.count.left) : null;
-  const canSend = !disabledInput && !turn && !sending && draft.trim() !== '' && !over;
+  const canSend = !disabledInput && as.convState !== 'loading' && !turn && !sending && draft.trim() !== '' && !over;
 
   // A hidden polite status that changes only when the STATE changes, never per keystroke (doc 23 §15.4).
   const [announce, setAnnounce] = useState('');
@@ -264,15 +268,20 @@ export function AssistantComposer({ large = false }: { large?: boolean }) {
       if (canSend) void send();
     }
   };
-  const describedBy = [ids.helper, counter ? ids.count : null, over ? ids.error : null].filter(Boolean).join(' ');
+  const describedBy = [disclose ? ids.disclosure : null, ids.helper, counter ? ids.count : null, over ? ids.error : null].filter(Boolean).join(' ');
   return (
     <form className={`assistant-footer${large ? ' assistant-footer--large' : ''}`} onSubmit={(e) => { e.preventDefault(); if (canSend) { inputRef.current?.focus(); void send(); } }}>
+      {disclose ? (
+        <div className="assistant-disclosure" id={ids.disclosure}>
+          <p>{a.start.lines[1]}</p><p>{a.start.hidden}</p><p>{a.start.lines[2]}</p>
+        </div>
+      ) : null}
       <div className="assistant-input">
         <textarea
           ref={inputRef} dir="auto" rows={1} value={draft} disabled={disabledInput}
           aria-label={a.input.label} aria-invalid={over || undefined} aria-describedby={describedBy}
           placeholder={disabledInput ? a.input.unavailable : a.input.placeholder}
-          onChange={(e) => setDraft(e.currentTarget.value)} onKeyDown={onKey}
+          onFocus={() => setUsed(true)} onChange={(e) => setDraft(e.currentTarget.value)} onKeyDown={onKey}
         />
         <button type="submit" className="btn btn--primary btn--md" disabled={!canSend} aria-describedby={over ? ids.error : undefined}>
           {sending ? a.input.sending : a.input.send}

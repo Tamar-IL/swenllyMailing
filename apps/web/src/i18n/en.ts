@@ -221,7 +221,7 @@ export const broadcasts = {
   newBroadcast: 'New campaign',
   writeFirst: 'Write your first campaign',
   columns: { subject: 'Subject', sentAt: 'Sent', recipients: 'Recipients', delivered: 'Delivered', bounced: 'Bounced', complained: 'Spam complaints', status: 'Status' },
-  statuses: { draft: 'Draft', scheduled: 'Scheduled', sending: 'Sending', paused: 'Paused', sent: 'Sent', cancelled: 'Cancelled', failed: 'Failed' },
+  statuses: { draft: 'Draft', scheduled: 'Scheduled', sending: 'Sending', paused: 'Paused', sent: 'Sent', cancelled: 'Cancelled', failed: 'Failed', leaving: 'Sending now' },
   sendingProgress: '{sent} of {total} sent.',
   sendingEta: 'Sending is under way and will finish around {when}.',
   sendingNoEta: 'Sending continues in the background. We’ll update this page when it’s done.',
@@ -302,6 +302,7 @@ export const composer = {
   insertFilePick: 'Add',
   insertFileClose: 'Close',
   scheduled: 'The campaign is scheduled.',
+  leaving: 'The campaign is on its way. You can still stop it in the next minute.',
   scheduleFailed: 'We couldn’t schedule the campaign. Try again.',
   scheduleRefusal: {
     lint_blocking: 'Can’t send: the filter check found a blocker. Fix it and try again.',
@@ -336,7 +337,7 @@ export const lintWords = (f: { rule: string; detail?: Record<string, unknown> })
     case 'L-09': return own(lint.label.what);
     case 'L-10': return list('missing').includes('optout_instructions')
       ? own('The unsubscribe instructions are missing from the footer.', 'A campaign can’t be sent without a way to unsubscribe.', 'Fill them in under Settings.')
-      : own('The sender details are missing from the footer.', 'By law the reader must know who sent the email and how to get in touch.', 'Fill in “Sender details” under Settings.');
+      : own('The sender details are missing from the footer.', 'By law the reader must know who sent the email and how to get in touch.', 'Fill in the sender details under Settings, “Business details”.');
     case 'L-11': return own('The email contains a tracking element.', 'It won’t work for your readers and only hurts delivery.', 'Remove it.');
     case 'L-12': return own('The email contains a broken file block.', 'It would reach readers as raw text, with no link and no button.', 'Remove it and add the file again with “Add file”.');
     case 'L-13': {

@@ -125,7 +125,7 @@ const perTab = obj({ sent: num, drafts: num, outbox: num, archive: num }, TABS_)
 const stepState = obj({ done: bool, missing: nullable(str) }, ['done', 'missing']);
 const campaignOnly = {
   tab: oneOf(TABS_), internalName: nullable(str), folderId: nullable(str), designed: bool, snippet: nullable(str), contentVersion: num,
-  editedAt: str, cancelledAt: nullable(str), archivedAt: nullable(str), underReview: bool,
+  editedAt: str, cancelledAt: nullable(str), archivedAt: nullable(str), underReview: bool, readyAt: nullable(str), returnedAt: nullable(str),
   audience: obj({ kind: nullable(oneOf(['all', 'group'])), groupId: nullable(str), groupName: nullable(str), groupGone: bool }, ['kind', 'groupId', 'groupName', 'groupGone']),
   steps: nullable(obj({ content: stepState, audience: stepState, send: obj({ ready: bool, warnings: num }, ['ready', 'warnings']) }, ['content', 'audience', 'send'])),
   results: nullable(obj({ sent: num, bounced: num, complained: num, unsubscribed: num, fileRequests: num }, ['sent', 'bounced', 'complained', 'unsubscribed', 'fileRequests'])),
@@ -253,7 +253,7 @@ export function campaignFixture(over: Record<string, unknown>): Record<string, u
   const tab = status === 'draft' ? 'drafts' : ['scheduled', 'sending', 'paused'].includes(status) ? 'outbox' : over['archivedAt'] ? 'archive' : 'sent';
   return {
     ...base, tab, internalName: null, folderId: null, designed: false, snippet: 'text', contentVersion: 1, editedAt: '2026-12-01T10:00:00Z',
-    cancelledAt: null, archivedAt: null, underReview: false, audience: { kind: 'all', groupId: null, groupName: null, groupGone: false },
+    cancelledAt: null, archivedAt: null, underReview: false, readyAt: null, returnedAt: null, audience: { kind: 'all', groupId: null, groupName: null, groupGone: false },
     steps: status === 'draft' ? { content: { done: true, missing: null }, audience: { done: true, missing: null }, send: { ready: true, warnings: 0 } } : null,
     results: tab === 'sent' ? { sent: 0, bounced: 0, complained: 0, unsubscribed: 0, fileRequests: 0 } : null, ...over,
   };

@@ -50,6 +50,16 @@ describe('campaigns', () => {
   const audits = (id: string) => t.db.withTenant(shop.id, async (tx) => (await tx.query<{ action: string; detail: string }>(
     `SELECT action, detail::text AS detail FROM audit_log WHERE broadcast_id = $1 ORDER BY id`, [id])).rows);
 
+  it('a draft checked before the sender details were filled in needs no fixing once they are', async () => {
+    const bare = await createTenant(t.db, 'bare'); const own = await signIn(t, bare);
+    const id = await draft('חסר שולח', {}, own);
+    await api(t, own, 'POST', `/api/broadcasts/${id}/lint`);
+    const content = async () => (await list('?tab=drafts', own)).rows.find((x) => x.id === id)!.steps!.content;
+    assert.equal((await content()).missing, 'blocked');
+    assert.equal((await api(t, own, 'PATCH', '/api/settings', { senderIdentityLine: 'רחוב האלה 5, 03-0000000' })).status, 200);
+    assert.equal((await content()).done, true);
+  });
+
   it('every mailing is in exactly one tab, and the counts say so', async () => {
     const d = await draft('טיוטה');
     const later = await draft('מתוזמן');

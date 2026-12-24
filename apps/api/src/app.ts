@@ -230,7 +230,7 @@ export function createApp(options: CreateAppOptions): App {
     }),
     // Platform-to-owner mail: the link-free reset and reply-to verification codes (Phase 3).
     send_dashboard_mail: sendDashboardMailHandler({
-      db, clock, outboundMail: ports.outboundMail, platformMailDomain: config.platformMailDomain,
+      appBaseUrl: config.appBaseUrl, db, clock, outboundMail: ports.outboundMail, platformMailDomain: config.platformMailDomain,
     }),
     new_subscribers_notice: newSubscribersNoticeHandler({ db, queue, clock }),
     purge_pending_subscribers: purgePendingSubscribersHandler({ db, logger, clock }),

@@ -38,7 +38,7 @@ import { CancelWindow, PacedProgress } from '../components/narration.tsx';
 import { IconCheck } from '../components/icons.tsx';
 import { main as he } from '../i18n/index.ts';
 import { preferences as hp } from '../i18n/index.ts';
-import { formatDateTime, formatNumber, secondsUntil } from '../lib/format.ts';
+import { formatDateTime, formatNumber, isLeaving, secondsUntil } from '../lib/format.ts';
 import { api, type BroadcastReport, type CancelOutcome } from '../lib/api.ts';
 import { OwnerOnly, useIsOwner, useNow, useQuery, useToast } from '../lib/hooks.tsx';
 
@@ -147,7 +147,7 @@ export function BroadcastReportScreen() {
               ? <span className="chip-neutral">{hg.copies.stepChip}</span>
               : (
                 <span className={`bstatus bstatus--${data.status}`}>
-                  {he.broadcasts.statuses[data.status] ?? data.status}
+                  {he.broadcasts.statuses[isLeaving(data.status, data.scheduledAt, now) ? 'leaving' : data.status] ?? data.status}
                 </span>
               )}
             {data.aiAssisted === true && data.status === 'draft' && !step ? <span className="chip-neutral">{he.broadcasts.assistantChip}</span> : null}

@@ -94,3 +94,16 @@ describe('the owner', () => {
     assert.equal(s.row.returned!.note, 'חסרה השעה'); assert.equal(ui.queryAllByRole('button', { name: t.review }).length, 0);
   });
 });
+
+describe('sender details that are missing', () => {
+  const missing = { rule: 'L-10', severity: 'block', message: 'חסרים פרטי השולח בתחתית ההודעה. · החוק. · השלימו.', detail: { missing: ['sender_identification'] } };
+  for (const [who, name, links] of [[me, 'the owner is taken to the field itself', ['/settings/business']], [editor, 'an editor, who cannot open the settings, only reads it', []]] as const) {
+    it(name, async () => {
+      const s = draftServer(); s.signIn(who);
+      s.routes[`POST /api/broadcasts/${s.row.id}/lint`] = () => ({ json: { status: 'fail', sendable: false, findings: [missing], blocking: [missing], warnings: [] } });
+      const ui = render(<hooks.ToastProvider><hooks.AuthProvider><MemoryRouter initialEntries={[`/broadcasts/new?draft=${s.row.id}`]}><Signed /></MemoryRouter></hooks.AuthProvider></hooks.ToastProvider>);
+      fireEvent.click(await ui.findByRole('button', { name: he.composer.lintShow }));
+      assert.deepEqual([...ui.container.querySelectorAll('.lint-item__fix a')].map((x) => x.getAttribute('href')), links);
+    });
+  }
+});

@@ -129,6 +129,11 @@ export function secondsUntil(value: Date | string | number, now: Date = new Date
   return Math.max(0, Math.ceil((asDate(value).getTime() - now.getTime()) / 1000));
 }
 
+/** "Send now" waits a minute so it can be stopped. Around that minute it is on its way, not scheduled. */
+export const LEAVING_SECONDS = 120;
+export const isLeaving = (status: string, at: string | null | undefined, now: Date = new Date()): boolean =>
+  status === 'scheduled' && at != null && Math.abs(asDate(at).getTime() - now.getTime()) <= LEAVING_SECONDS * 1000;
+
 export type PluralForms = { one: string; two: string; many: string };
 
 /**

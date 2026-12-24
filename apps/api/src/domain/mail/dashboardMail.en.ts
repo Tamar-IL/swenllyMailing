@@ -74,6 +74,7 @@ export const ENGLISH_TEMPLATES: Record<DashboardTemplateId, (p: P) => RenderedMa
   team_invite_code: (p) => {
     const business = said(p.tenantName, 40) || 'a business';
     return codeMail(`Invitation to the team of ${business} on Swenlly`, `You are invited to join the team of ${business} on Swenlly. ${ROLE[p.role ?? 'member']} Your code:`, p.code, [
+      ...(p.site ? ['The site address, to type in a browser:', p.site, ''] : []),
       'On the sign-in screen choose "I got an invitation", and type this address and the code.',
       ...(p.until ? [`The code works once, until ${formatIsraeliDateTime(p.until).date} at ${formatIsraeliDateTime(p.until).time} (Israel time).`] : []), '',
       'Don’t know this business? You can ignore this. Without the code nothing happens.',

@@ -61,3 +61,14 @@ export const handover = {
   },
   errors: { content_changed: 'The campaign has changed since. Check it and mark it again.', draft_unfinished: 'A subject or content is missing, or part of the campaign is unfinished.', not_ready: 'The campaign is no longer waiting for approval.', other: 'That did not work. Try again.' },
 } as const;
+
+export const senderAsk = {
+  title: 'How will readers know who wrote to them?',
+  about: 'By law, every campaign says at the bottom who sent it and how to get in touch. Write it once and it is added for you.',
+  label: 'Name, address and a way to contact you',
+  example: 'For example: Home Bakery, 5 HaEla St, Bnei Brak, 03-0000000',
+  save: 'Save',
+  saved: 'The sender details are saved.',
+  ready: 'The sender details at the bottom of your campaigns are ready',
+  failed: 'We couldn’t save it. Check that the line has no link, and try again.',
+} as const;

@@ -17,7 +17,7 @@ import { firstHour } from '../../i18n/index.ts';
 import { main as he } from '../../i18n/index.ts';
 import { bareSubject, rowName, type CampaignRow } from '../../lib/campaigns.ts';
 import { pauseView } from '../../lib/ft2.ts';
-import { formatDateTime, formatNumber, formatRelative } from '../../lib/format.ts';
+import { formatDateTime, formatNumber, formatRelative, isLeaving } from '../../lib/format.ts';
 
 export const draftHref = (id: string, step?: string): string => `/broadcasts/new?draft=${id}${step ? `&step=${step}` : ''}`;
 export const hrefOf = (row: CampaignRow): string => (row.status === 'draft' ? draftHref(row.id) : `/broadcasts/${row.id}`);
@@ -64,7 +64,7 @@ export function CampaignCard({ row, folderName, now, menu, ticked, onTick, onPre
       <div className="campaign__main">
         <h2 className="campaign__name">
           <Link to={hrefOf(row)}><UserText value={name} /></Link>
-          {row.status === 'draft' || row.status === 'sent' ? null : <span className={`bstatus bstatus--${row.status} campaign__status`}>{he.broadcasts.statuses[row.status] ?? row.status}</span>}
+          {row.status === 'draft' || row.status === 'sent' ? null : <span className={`bstatus bstatus--${row.status} campaign__status`}>{he.broadcasts.statuses[isLeaving(row.status, row.scheduledAt, now) ? 'leaving' : row.status] ?? row.status}</span>}
           {row.aiAssisted === true && row.status === 'draft' ? <span className="chip-neutral">{he.broadcasts.assistantChip}</span> : null}
           {row.underReview && row.status === 'draft' ? <span className="chip-neutral chip-neutral--warn">{hc.list.underReview}</span> : null}
           {row.readyAt && row.status === 'draft' ? <span className="chip-neutral chip-neutral--warn">{firstHour.handover.chip}</span> : null}

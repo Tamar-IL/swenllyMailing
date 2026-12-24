@@ -71,6 +71,13 @@ describe('owner mail by language', () => {
     }
   });
 
+  it('says in an invitation where to sign in, as an address to type and never a link', () => {
+    for (const lang of ['he', 'en'] as const) {
+      const m = renderDashboardMail('team_invite_code', { ...base, site: 'app.swenlly.test' }, lang);
+      assert.match(m.textBody, /^app\.swenlly\.test$/m); assert.deepEqual(assertDashboardMailRules(m), []);
+    }
+  });
+
   it('writes the digest in English, identity block and rules included', () => {
     for (const m of digestMails('en')) {
       assert.doesNotMatch(`${m.subject}\n${m.textBody}`, HEBREW);

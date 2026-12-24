@@ -9,12 +9,13 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Machine } from '../lib/bidi.tsx';
 import { StepCheck, StepRing } from './icons.tsx';
-import { ErrorState, Loading } from './primitives.tsx';
+import { Button, ErrorState, Field, Loading } from './primitives.tsx';
+import { api } from '../lib/api.ts';
 import { main as he } from '../i18n/index.ts';
 import { setupWords as hs } from '../i18n/index.ts';
 import { firstHour } from '../i18n/index.ts';
 import { formatDate, formatNumber, plural } from '../lib/format.ts';
-import { useIsOwner, useToast } from '../lib/hooks.tsx';
+import { useIsOwner, useQuery, useToast } from '../lib/hooks.tsx';
 import { useAssistantOptional } from '../lib/assistant.tsx';
 import { assistantWords } from '../i18n/index.ts';
 const ha = assistantWords.a;
@@ -260,6 +261,7 @@ export function SetupChecklist() {
         <span className="setup-glyph setup-glyph--done"><StepCheck size={16} /></span>
         {hs.setupList.addressReady}
       </p>
+      <SenderAsk />
       <ol className="setup-rows" aria-label={hs.setupList.regionLabel}>
         {setup.steps.map((s, i) => (
           <StepRow
@@ -270,6 +272,59 @@ export function SetupChecklist() {
         ))}
       </ol>
     </section>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// The sender details: the law wants them under every campaign, so they are asked for before the first one is written
+// ---------------------------------------------------------------------------------------------
+
+const SENDER_SAVED = 'swenlly:sender-saved';
+
+/** `card`: in the assistant's opening, where it goes away once answered. Otherwise a line of the checklist. */
+export function SenderAsk({ card = false }: { card?: boolean }) {
+  const { pathname } = useLocation();
+  const toast = useToast();
+  const settings = useQuery<{ settings: { senderIdentityLine: string } }>('/api/settings');
+  const [line, setLine] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const box = useRef<HTMLInputElement>(null);
+  const refetch = useRef(settings.refetch); refetch.current = settings.refetch;
+  useEffect(() => {
+    const on = () => refetch.current();
+    window.addEventListener(SENDER_SAVED, on);
+    return () => window.removeEventListener(SENDER_SAVED, on);
+  }, []);
+  const saved = settings.data?.settings?.senderIdentityLine;
+  if (saved === undefined) return null;
+  const t = firstHour.senderAsk;
+  if (saved.trim() !== '') {
+    return card ? null : <p className="setup-list__address"><span className="setup-glyph setup-glyph--done"><StepCheck size={16} /></span>{t.ready}</p>;
+  }
+  if (!card && pathname === '/start') return null;   // asked once, in the conversation itself
+
+  const save = async () => {
+    if (busy) return;
+    if (line.trim() === '') { box.current?.focus(); return; }
+    setBusy(true); setFailed(false);
+    try {
+      await api('/api/settings', { method: 'PATCH', body: { senderIdentityLine: line.trim() } });
+      toast(t.saved);
+      window.dispatchEvent(new Event(SENDER_SAVED));
+    } catch { setFailed(true); } finally { setBusy(false); }
+  };
+  return (
+    <form className={`sender-ask${card ? ' msg msg--card sys-card' : ''}`} onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <p className="sender-ask__title">{t.title}</p>
+      <p className="footnote">{t.about}</p>
+      <Field label={t.label} help={t.example} error={failed ? t.failed : null}>
+        {({ id, describedBy, invalid }) => (
+          <input ref={box} id={id} className="input" dir="auto" maxLength={200} value={line} aria-describedby={describedBy} aria-invalid={invalid || undefined} onChange={(e) => setLine(e.currentTarget.value)} />
+        )}
+      </Field>
+      <Button variant="secondary" loading={busy} onClick={() => void save()}>{t.save}</Button>
+    </form>
   );
 }
 

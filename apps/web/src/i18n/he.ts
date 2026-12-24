@@ -338,7 +338,7 @@ export const broadcasts = {
   },
   statuses: {
     draft: 'טיוטה', scheduled: 'מתוזמן', sending: 'בשליחה', paused: 'מושהה',
-    sent: 'נשלח', cancelled: 'בוטל', failed: 'נכשל',
+    sent: 'נשלח', cancelled: 'בוטל', failed: 'נכשל', leaving: 'יוצא עכשיו',
   } as Record<string, string>,
   sendingProgress: 'נשלחו {sent} מתוך {total}.',
   sendingEta: 'השליחה נמשכת ותסתיים בערך ב-{when}.',
@@ -405,7 +405,7 @@ export const composer = {
   localLint: {
     subject: { what: 'הנושא ארוך מדי או חסר.', why: 'בטלפון רואים רק את ההתחלה.', fix: 'קצרו ל-6–8 מילים.' },
     label: { what: 'חסר הסימון "פרסומת" בנושא.', why: 'החוק מחייב לסמן הודעה פרסומית, ובלי הסימון אסור לשלוח.', fix: 'השאירו את הסימון בתחילת הנושא.' },
-    identity: { what: 'חסרים פרטי הזיהוי בתחתית ההודעה.', why: 'אסור לשלוח דיוור פרסומי בלי לזהות את השולח ובלי דרך להסיר.', fix: 'השלימו בהגדרות, במקטע "זהות השולח".' },
+    identity: { what: 'חסרים פרטי הזיהוי בתחתית ההודעה.', why: 'אסור לשלוח דיוור פרסומי בלי לזהות את השולח ובלי דרך להסיר.', fix: 'השלימו את "פרטי הזיהוי" בהגדרות, במקטע "פרטי העסק".' },
     hiddenLink: { what: 'הקישור מוסתר מאחורי מילים.', why: 'אם הקישור לא נפתח, הנמען לא יידע לאן היה אמור להגיע.', fix: 'הדביקו את הכתובת המלאה כטקסט גלוי.' },
     externalLink: { what: 'יש קישור לאתר חיצוני.', why: 'אצל נמענים עם אינטרנט מסונן הקישור פשוט לא ייפתח.', fix: 'אם זה קובץ — העלו אותו לכאן והוסיפו אותו כקובץ; כך הוא יגיע לכולם.' },
     emptyName: (token: string) => ({ what: `השדה ${token} נשאר ריק אצל נמען שאין לנו את שמו.`, why: 'הפנייה אליו תיראה חסרה.', fix: 'הוסיפו מילה חלופית אחרי קו מפריד, למשל {שם|לקוחות יקרים}.' }),
@@ -433,6 +433,7 @@ export const composer = {
   insertFilePick: 'הוספה',
   insertFileClose: 'סגירה',
   scheduled: 'הדיוור תוזמן.',
+  leaving: 'הדיוור יוצא לדרך. בדקה הקרובה אפשר עוד לעצור אותו.',
   scheduleFailed: 'לא הצלחנו לתזמן את הדיוור. נסו שוב.',
   // AC-B4/AC-B6 refusals: `schedule` returns these as a plain value, not an HTTP error, so the
   // composer can name exactly what stopped the send (never a generic "something went wrong").
@@ -1183,7 +1184,7 @@ export const imports = {
   twoName: 'יש שתי עמודות של שם. בחרו אחת.', // [new copy]
   twoGroup: 'יש שתי עמודות של קבוצה. בחרו אחת.', // [new copy]
   addToGroup: 'הוספת כולם גם לקבוצה (לא חובה)', // [new copy]
-  addToGroupHelp: 'שם קבוצה עד 40 תווים. קבוצה בשם הזה כבר קיימת — הנרשמים יתווספו אליה.',
+  addToGroupHelp: 'שם קבוצה עד 40 תווים. קבוצה חדשה תיווצר, ולקבוצה שכבר קיימת הנרשמים יתווספו.',
   groupNameTooLong: 'שם הקבוצה ארוך מדי. עד 40 תווים.', // [new copy]
   continueToReview: 'המשך לבדיקה',
   mappingFailed: 'לא הצלחנו לשמור את המיפוי. לא השתנה כלום. אפשר לנסות שוב.', // [new copy]

@@ -163,6 +163,8 @@
 
 /* ---------- composer ---------- */
 .assistant-footer{ flex:none; padding:var(--sp-3) var(--sp-4) calc(var(--sp-3) + env(safe-area-inset-bottom)); }
+.assistant-disclosure{ font-size:var(--fs-200); line-height:var(--lh-body); color:var(--text-secondary); max-block-size:30vh; overflow:auto; }
+.assistant-disclosure p{ margin:0 0 var(--sp-2); }
 .assistant-input{ display:flex; align-items:flex-end; gap:var(--sp-2); }
 .assistant-input textarea{
   flex:1; min-inline-size:0; min-block-size:44px; max-block-size:calc(5 * 1.65em + 2 * var(--sp-2) + 2px);

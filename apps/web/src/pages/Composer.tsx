@@ -78,10 +78,10 @@ import { dropUnsaved, keepUnsaved, listUnsaved, newClientKey, newPageId, SIGNED_
 import {
   addBlock, designText, emptyDesign, fieldKey, fieldsWithoutFallback, hasOwnWords, incompleteBlocks, insertAt, isNameToken, isContentBlock, joinDesign, newBlock, onlyConditional, splitDesign,
 } from '../lib/design.ts';
-import { LintBar, findingToLintItem, type LintItem } from '../components/narration.tsx';
+import { LintBar, SENDER_DETAILS, findingToLintItem, type LintItem } from '../components/narration.tsx';
 import { firstHour } from '../i18n/index.ts';
 import { main as he } from '../i18n/index.ts';
-import { formatBytes, formatDateTime, formatNumber } from '../lib/format.ts';
+import { LEAVING_SECONDS, formatBytes, formatDateTime, formatNumber, secondsUntil } from '../lib/format.ts';
 import {
   api, ApiError,
   type AudienceChoice, type BroadcastReview, type DraftBroadcast, type EmailDesign, type FileDetail, type GalleryItem,
@@ -133,7 +133,7 @@ export function localLint(input: {
   if (input.senderIdentityLine.trim() === '') {
     items.push({
       id: 'L-10', severity: 'block',
-      ...he.composer.localLint.identity,
+      ...he.composer.localLint.identity, to: SENDER_DETAILS,
     });
   }
 
@@ -900,7 +900,8 @@ function Composer({ who }: { who: string }) {
     ...(conditional ? { conditional } : {}),
   });
 
-  const lintItems: LintItem[] = serverLint ? serverLint.findings.map(findingToLintItem) : localItems;
+  // An editor cannot open the settings, so they get the words without the link.
+  const lintItems: LintItem[] = (serverLint ? serverLint.findings.map(findingToLintItem) : localItems).map(({ to, ...i }) => (to && owner ? { ...i, to } : i));
 
   const footer = useMemo(() => {
     const core = (settings.data?.unsubscribeCore ?? '')
@@ -969,7 +970,7 @@ function Composer({ who }: { who: string }) {
               : he.composer.lintNotRunYet;
 
   const onScheduled = (outcome: Extract<ScheduleOutcome, { ok: true }>) => {
-    toast(he.composer.scheduled);
+    toast(secondsUntil(outcome.sendAt) <= LEAVING_SECONDS ? he.composer.leaving : he.composer.scheduled);
     navigate(`/broadcasts/${idRef.current}`, { state: { sendAt: outcome.sendAt } });
   };
 

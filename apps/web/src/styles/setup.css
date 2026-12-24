@@ -79,3 +79,9 @@
 @media (max-width: 380px) {
   html:lang(en) .app-nav__item{ font-size:10px; padding-inline:0; }
 }
+
+/* The sender details, asked in setup. */
+.sender-ask{ padding-block:var(--sp-3); border-block-end:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:var(--sp-2); align-items:flex-start; }
+.sender-ask > *{ margin:0; }
+.sender-ask .field{ inline-size:100%; }
+.sender-ask__title{ font-size:var(--fs-400); font-weight:var(--fw-semibold); }

@@ -37,6 +37,7 @@ import { classifyBatch, mapRow, ownerCounts, type ClassifyDeps, type Mapping } f
 import type { FieldColumn } from './classify.ts';
 import { fieldDefs, MAX_FIELDS, writeValues, type FieldDef } from '../people/fields.ts';
 import { parseFieldValue } from '../people/values.ts';
+import { fieldKey } from '../design/personalize.ts';
 import { inviteDelayMs } from './waves.ts';
 import {
   ATTESTATION_TEXT_HE, ATTESTATION_VERSION, attestationRecordText, isConsentBasis, type ConsentBasis,
@@ -133,12 +134,32 @@ export function batchView(b: BatchRow, deps: Pick<ImportDeps, 'cfg' | 'clock'>):
 const EMAIL_HEADER = /^(e-?mail|email|mail|address|אימייל|דוא"?ל|דואר|מייל|כתובת)/i;
 const NAME_HEADER = /^(name|full ?name|שם)/i;
 const GROUP_HEADER = /^(group|קבוצה|קטגוריה|tag)/i;
-export function suggestMapping(headers: readonly string[]): Mapping | null {
-  const find = (re: RegExp, not: number[] = []) => headers.findIndex((h, i) => re.test(h.trim()) && !not.includes(i));
+export function suggestMapping(headers: readonly string[], taken: readonly FieldColumn[] = []): Mapping | null {
+  const own = new Set(taken.map((f) => f.column));
+  const find = (re: RegExp, not: number[] = []) => headers.findIndex((h, i) => re.test(h.trim()) && !not.includes(i) && !own.has(i));
   const email = find(EMAIL_HEADER);
   if (email < 0) return null;
   const name = find(NAME_HEADER, [email]); const group = find(GROUP_HEADER, [email, name]);
   return { email, name: name >= 0 ? name : null, group: group >= 0 ? group : null };
+}
+
+/** As people type a heading: quotes, colons, stars, points and accents apart, it is the same name. */
+const looseKey = (s: string): string => fieldKey(s.normalize('NFKD').replace(/[\p{M}\p{P}\p{S}]/gu, ' ')).replace(/ /g, '');
+/**
+ * The columns whose heading is the name of one of the owner's own fields, or a name it had before. The exact name wins;
+ * one that only looks alike counts when it can mean a single field. A field takes one column, the first.
+ */
+export function suggestFields(headers: readonly string[], defs: readonly FieldDef[]): FieldColumn[] {
+  const names = (d: FieldDef): string[] => [d.name, ...d.aliases];
+  const out: FieldColumn[] = [];
+  const pick = (match: (header: string) => FieldDef[]): void => headers.forEach((h, column) => {
+    const hit = h.trim() === '' ? [] : match(h);
+    if (hit.length !== 1 || out.some((f) => f.column === column || f.fieldId === hit[0]!.id)) return;
+    out.push({ fieldId: hit[0]!.id, column });
+  });
+  pick((h) => defs.filter((d) => names(d).some((n) => fieldKey(n) === fieldKey(h))));
+  pick((h) => (looseKey(h) === '' ? [] : defs.filter((d) => names(d).some((n) => looseKey(n) === looseKey(h)))));
+  return out.sort((a, b) => a.column - b.column);
 }
 
 /** The owner's own file name for the review screen: no path, no controls or bidi marks, at most 255 characters. */
@@ -784,7 +805,9 @@ export async function sampleCells(tx: Tx, tenantId: string, batchId: string, n =
 /** The batch view the owner's own screens read: adds the mapping-step sample while the rows are still staged. */
 export async function batchViewFull(tx: Tx, deps: ImportDeps, tenantId: string, b: BatchRow): Promise<Record<string, unknown>> {
   const sample = b.status === 'staged' || b.status === 'mapped' ? await sampleCells(tx, tenantId, b.id) : [];
-  return { ...batchView(b, deps), sample };
+  if (!b.headers || b.mapping || b.status !== 'staged') return { ...batchView(b, deps), sample };
+  const suggestedFields = suggestFields(b.headers, await fieldDefs(tx, tenantId));
+  return { ...batchView(b, deps), suggestedMapping: suggestMapping(b.headers, suggestedFields), suggestedFields, sample };
 }
 
 /** GET /api/imports: the owner's open lists, newest first (Subscribers banner: "a list is waiting"). */

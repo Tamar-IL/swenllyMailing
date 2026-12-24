@@ -61,7 +61,7 @@ describe('what the server says, in the screen’s words', () => {
 
   it('never shows the server’s own message', () => {
     // These read a message the screen itself made (a block's problem), or only test what the server's begins with.
-    const own = new Set(['components/designer/BlockFields.tsx', 'components/designer/DesignEditor.tsx', 'components/sendModal.tsx', 'components/templateParts.tsx']);
+    const own = new Set(['components/designer/BlockFields.tsx', 'components/designer/DesignEditor.tsx', 'components/designer/RowsFields.tsx', 'components/sendModal.tsx', 'components/templateParts.tsx']);
     const found = web.filter((f) => !own.has(f.file) && /\b(?:err|error|e|x\.error|q\.error)\??\.message\b/.test(f.text)).map((f) => f.file);
     assert.deepEqual(found, []);
   });

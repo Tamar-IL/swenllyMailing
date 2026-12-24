@@ -210,6 +210,8 @@
 .gallery-look{ display:flex; flex-direction:column; gap:var(--sp-3); }
 .gallery-look__head{ display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:var(--sp-3); }
 .gallery-look__head p{ margin:0; }
+/* Where reading starts, not a control: focus is put there, never reached by Tab. */
+.gallery-look [data-look]:focus{ outline:none; }
 .gallery-look .dframe{ block-size:clamp(300px, calc(90vh - 290px), 900px); }
 .gallery-look__screen--phone{ inline-size:100%; max-inline-size:392px; margin-inline:auto; }
 .gallery-mine{ margin:var(--sp-6) 0 0; font-size:var(--fs-400); }

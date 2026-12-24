@@ -258,7 +258,7 @@ export const preview = {
 };
 
 /** Names of the ready designs and more words to find each by, by the server's key. Their content is Hebrew mail and stays so. */
-export const galleryNames: Record<string, readonly [name: string, words: string]> = {
+const galleryNames: Record<string, readonly [name: string, words: string]> = {
   'sale-week': ['Weekly sale', 'discount shop products'],
   newsletter: ['Weekly newsletter', 'magazine news'],
   invitation: ['Event invitation', 'party celebration rsvp'],

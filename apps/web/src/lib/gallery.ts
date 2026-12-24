@@ -6,7 +6,7 @@ export type DesignSort = 'suggested' | 'name' | 'short';
 
 /** The words of a search, or of what is searched: quotes and marks aside, so `נדל"ן` and `נדלן` are one word. */
 export const searchKey = (s: string): string[] =>
-  s.normalize('NFKC').toLowerCase().replace(/["'`´’‘“”׳״\p{Cf}\p{Mn}]/gu, '').split(/[^\p{L}\p{N}]+/u).filter((w) => w !== '');
+  s.normalize('NFKC').toLowerCase().replace(/["'`´’‘“”\u05F3\u05F4\p{Cf}\p{Mn}]/gu, '').split(/[^\p{L}\p{N}]+/u).filter((w) => w !== '');
 
 /** Every word of the search is in the text, from its beginning or inside a word. An empty search finds everything. */
 export function matches(search: string, text: string): boolean {

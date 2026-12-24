@@ -43,8 +43,9 @@ const names = (ui: ReturnType<typeof render>): string[] => [...ui.baseElement.qu
 
 describe('gallery: finding one design among many', () => {
   it('every design and topic of the server has its words in both languages', () => {
-    assert.deepEqual(Object.keys(en.galleryNames).sort(), items.map((i) => i.key).sort());
-    assert.equal(new Set(Object.values(en.galleryNames).map(([n]) => n)).size, items.length);
+    const english = items.map((i) => en.gallery.itemName(i.key, ''));
+    assert.deepEqual(items.filter((i) => !/^[A-Z]/.test(en.gallery.itemName(i.key, '')) || en.gallery.itemWords(i.key) === '').map((i) => i.key), []);
+    assert.equal(new Set(english).size, items.length);
     for (const w of [he, en]) assert.deepEqual(Object.keys(w.gallery.categories).sort(), [...GALLERY_CATEGORIES].sort());
   });
   it('a topic, a search with any quote mark, and an order; the count is said', async () => {

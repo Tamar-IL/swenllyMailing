@@ -3,14 +3,13 @@
  */
 import type { DashboardRoute } from '../kernel.ts';
 import { HttpError, notFound } from '../kernel.ts';
-import { audit } from '../../domain/audit/log.ts';
 import { duplicateBroadcast, resendToMissed } from '../../domain/broadcast/copy.ts';
-import { EXPORT_HEADER, exportRows, readReports } from '../../domain/dashboard/reports.ts';
+import { readReports } from '../../domain/dashboard/reports.ts';
 import { checkRuleRefs, countMatching, parseRule, refreshSmartGroup, setRule } from '../../domain/groups/rules.ts';
 import { getGroup, sendableCount } from '../../domain/groups/service.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
-import { toCsv } from '../../lib/csvExport.ts';
 import { idParam, requireOwner, withRefusals } from './ft2Shared.ts';
+import { sendExport } from './people.ts';
 
 export const GROWTH_ROUTES: readonly DashboardRoute[] = [
   {
@@ -88,18 +87,6 @@ export const GROWTH_ROUTES: readonly DashboardRoute[] = [
   },
   {
     method: 'GET', url: '/api/subscribers/export.csv', auth: 'session', capability: 'read',
-    handler: async (ctx) => {
-      requireOwner(ctx);
-      const rows = await ctx.tenant(async (tx) => {
-        const out = await exportRows(tx, ctx.principal.tenantId);
-        // The whole list leaving the system is worth a line in the log.
-        await audit(tx, { tenantId: ctx.principal.tenantId, action: 'subscribers.exported', decision: 'accepted', actorType: 'user',
-          actorUserId: ctx.principal.user.id, at: ctx.now, detail: { rows: out.length } });
-        return out;
-      });
-      ctx.reply.header('content-type', 'text/csv; charset=utf-8');
-      ctx.reply.header('content-disposition', 'attachment; filename="subscribers.csv"');
-      return toCsv(EXPORT_HEADER, rows);
-    },
+    handler: (ctx) => sendExport(ctx, null),
   },
 ];

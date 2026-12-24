@@ -286,7 +286,8 @@ async function resolveMembership(
   return { add, remove, effect, toAdd, toRemove };
 }
 
-async function lockUsableGroup(tx: Tx, tenantId: string, groupId: string): Promise<void> {
+/** Refuses a group people cannot be put into or taken out of by hand, and holds it for the rest of the transaction. */
+export async function lockUsableGroup(tx: Tx, tenantId: string, groupId: string): Promise<void> {
   const g = await tx.query<{ archived_at: Date | null; owner_saved_at: Date | null; smart: boolean }>(
     `SELECT archived_at, owner_saved_at, rule IS NOT NULL AS smart FROM groups WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [tenantId, groupId]);
   const row = g.rows[0];

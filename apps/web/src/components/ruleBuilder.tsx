@@ -8,6 +8,9 @@ import { Button } from './primitives.tsx';
 import { SelectField, usableGroups } from './automation.tsx';
 import * as he from '../i18n/he.ts';
 import * as hg from '../i18n/heGrowth.ts';
+import * as t from '../i18n/hePeople.ts';
+import { FieldConditionEditor, describeFilter, isComplete } from './people/FieldCondition.tsx';
+import { fieldCondition, type FieldFilter, type FieldList, type FieldView } from '../lib/people.ts';
 import { api, type BroadcastSummary, type FilesListResponse, type GroupRule, type GroupView, type RuleCondition } from '../lib/api.ts';
 import { codeOf, fallbackMessage } from '../lib/ft2.ts';
 import { formatNumber } from '../lib/format.ts';
@@ -16,7 +19,9 @@ import { useQuery } from '../lib/hooks.tsx';
 export const MAX_CONDITIONS = 5;
 type Kind = RuleCondition['kind'];
 /** A condition while it is being typed: days and ids may still be empty. */
-export type ConditionDraft = { key: number; kind: Kind; op: string; days: string; ref: string };
+export type ConditionDraft = { key: number; kind: Kind; op: string; days: string; ref: string;
+  /** For `field`: the whole condition, edited by the same control the list's filter uses. */
+  field: FieldFilter | null };
 
 let nextKey = 1;
 const DEFAULTS: Record<Kind, { op: string; days: string; ref: string }> = {
@@ -26,8 +31,11 @@ const DEFAULTS: Record<Kind, { op: string; days: string; ref: string }> = {
   mailed: { op: 'not_within', days: '30', ref: '' },
   source: { op: 'is', days: '', ref: 'inbound_email' },
   file: { op: 'requested', days: '', ref: '' },
+  field: { op: '', days: '', ref: '' },
+  activity: { op: 'silent', days: '180', ref: '' },
 };
-export const newCondition = (kind: Kind = 'joined'): ConditionDraft => ({ key: nextKey++, kind, ...DEFAULTS[kind] });
+const KINDS: Record<Kind, string> = { ...hg.rules.kinds, field: t.rules.kindField, activity: t.rules.kindActivity };
+export const newCondition = (kind: Kind = 'joined'): ConditionDraft => ({ key: nextKey++, kind, field: null, ...DEFAULTS[kind] });
 
 export type RuleDraft = { match: 'all' | 'any'; conditions: ConditionDraft[] };
 export const emptyRule = (): RuleDraft => ({ match: 'all', conditions: [newCondition()] });
@@ -39,6 +47,7 @@ export function draftFromRule(rule: GroupRule): RuleDraft {
       ...newCondition(c.kind), op: c.op,
       days: 'days' in c ? String(c.days) : '',
       ref: c.kind === 'group' ? c.groupId : c.kind === 'broadcast' ? c.broadcastId : c.kind === 'source' ? c.value : c.kind === 'file' ? c.fileId ?? '' : '',
+      field: c.kind === 'field' ? { fieldId: c.fieldId, op: c.op, value: c.value === undefined ? '' : String(c.value) } : null,
     })),
   };
 }
@@ -53,6 +62,8 @@ function toCondition(c: ConditionDraft): RuleCondition | null {
     case 'broadcast': return c.ref ? { kind: 'broadcast', op: c.op as 'received' | 'not_received', broadcastId: c.ref } : null;
     case 'source': return { kind: 'source', op: 'is', value: c.ref as 'import' | 'inbound_email' };
     case 'file': return { kind: 'file', op: c.op as 'requested' | 'not_requested', fileId: c.ref || null };
+    case 'activity': return goodDays ? { kind: 'activity', op: 'silent', days } : null;
+    case 'field': return c.field && isComplete(c.field) ? fieldCondition(c.field) : null;
   }
 }
 
@@ -65,11 +76,12 @@ export function toRule(draft: RuleDraft): GroupRule | null {
 
 export function ruleMessage(err: unknown): string {
   const code = codeOf(err);
+  if (code === 'rule_field_not_found') return t.rules.fieldGone;
   return (code && hg.rules.errors[code]) || fallbackMessage(err, he.errors.saveFailed);
 }
 
 /** The rule as words, for a group that already has one. */
-export function describeCondition(c: RuleCondition, names: { group: (id: string) => string; broadcast: (id: string) => string; file: (id: string) => string }): string {
+export function describeCondition(c: RuleCondition, names: { group: (id: string) => string; broadcast: (id: string) => string; file: (id: string) => string; fields?: readonly FieldView[] }): string {
   const o = hg.rules.ops;
   const n = (days: number) => `${formatNumber(days)} ${hg.rules.daysSuffix}`;
   switch (c.kind) {
@@ -79,15 +91,19 @@ export function describeCondition(c: RuleCondition, names: { group: (id: string)
     case 'broadcast': return `${o.broadcast[c.op]} "${names.broadcast(c.broadcastId)}"`;
     case 'source': return `הצטרפו ${hg.rules.sources[c.value]}`;
     case 'file': return c.fileId === null ? (c.op === 'requested' ? 'ביקשו קובץ כלשהו' : 'לא ביקשו אף קובץ') : `${o.file[c.op]} "${names.file(c.fileId)}"`;
+    case 'activity': return t.rules.describeSilent(c.days);
+    case 'field': return describeFilter({ fieldId: c.fieldId, op: c.op, value: c.value === undefined ? '' : String(c.value) }, names.fields ?? []);
   }
 }
 
-/** The three lists a condition can point at. */
+/** The lists a condition can point at. */
 export function useRuleRefs(enabled: boolean) {
   const groups = useQuery<{ groups: GroupView[] }>(enabled ? '/api/groups' : null);
   const broadcasts = useQuery<{ rows: BroadcastSummary[] }>(enabled ? '/api/broadcasts' : null);
   const files = useQuery<FilesListResponse>(enabled ? '/api/files' : null);
+  const fields = useQuery<FieldList>(enabled ? '/api/subscriber-fields' : null);
   return {
+    fields: fields.data?.fields ?? [],
     groups: groups.data?.groups ?? [],
     broadcasts: (broadcasts.data?.rows ?? []).filter((b) => b.status !== 'draft'),
     files: (files.data?.files ?? []).filter((f) => f.status === 'active'),
@@ -111,7 +127,7 @@ export function useRuleCount(rule: GroupRule | null): Count {
       void api<{ matching: number }>('/api/group-rules/preview', { method: 'POST', body: { rule: JSON.parse(key) as GroupRule } })
         // An answer for a rule the owner has since changed is not shown.
         .then((r) => { if (mine === latest.current) setCount({ state: 'ok', n: r.matching }); })
-        .catch((err) => { if (mine === latest.current) setCount({ state: 'failed', message: codeOf(err) && hg.rules.errors[codeOf(err)!] ? ruleMessage(err) : hg.rules.countFailed }); });
+        .catch((err) => { if (mine === latest.current) setCount({ state: 'failed', message: codeOf(err) && (hg.rules.errors[codeOf(err)!] || codeOf(err) === 'rule_field_not_found') ? ruleMessage(err) : hg.rules.countFailed }); });
     }, COUNT_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [key]);
@@ -156,16 +172,23 @@ export function RuleBuilder({
             <fieldset className="rule-row">
               <legend className="visually-hidden">{he.interpolate(hg.rules.condition, { n: i + 1 }).join('')}</legend>
               <SelectField label={hg.rules.kindLabel} placeholder={null} value={c.kind}
-                onChange={(k) => set(c.key, { kind: k as Kind, ...DEFAULTS[k as Kind] })}
-                options={Object.entries(hg.rules.kinds).map(([v, label]) => ({ value: v, label }))} />
-              {c.kind !== 'source' ? (
+                onChange={(k) => set(c.key, { kind: k as Kind, field: null, ...DEFAULTS[k as Kind] })}
+                options={Object.entries(KINDS).map(([v, label]) => ({ value: v, label }))} />
+              {c.kind === 'field' ? (
+                <>
+                  <FieldConditionEditor value={c.field} fields={refs.fields} onChange={(field) => set(c.key, { field })} />
+                  {refs.loaded && refs.fields.length === 0 ? <p className="footnote">{t.ops.noFields}</p> : null}
+                </>
+              ) : c.kind === 'activity' ? (
+                <p className="rule-says">{t.rules.silentOp}</p>
+              ) : c.kind !== 'source' ? (
                 <SelectField label={hg.rules.opLabel} placeholder={null} value={c.op} onChange={(op) => set(c.key, { op })}
                   options={Object.entries(hg.rules.ops[c.kind]).map(([v, label]) => ({ value: v, label }))} />
               ) : (
                 <SelectField label={hg.rules.sourceLabel} placeholder={null} value={c.ref} onChange={(ref) => set(c.key, { ref })}
                   options={Object.entries(hg.rules.sources).map(([v, label]) => ({ value: v, label }))} />
               )}
-              {c.kind === 'joined' || c.kind === 'mailed' ? (
+              {c.kind === 'joined' || c.kind === 'mailed' || c.kind === 'activity' ? (
                 <label className="field rule-days">
                   <span className="field__label">{hg.rules.days}</span>
                   <span className="rule-days__row">

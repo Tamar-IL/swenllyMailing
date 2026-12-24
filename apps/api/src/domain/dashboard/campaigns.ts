@@ -21,7 +21,7 @@ import { CampaignError, listFolders, type Folder } from '../broadcast/campaigns.
 import { draftSteps, type DraftSteps } from '../broadcast/draftSteps.ts';
 import { ADVERTISING_LABEL, type LintFinding } from '../broadcast/filterLint.ts';
 import { countSendable } from '../broadcast/materialize.ts';
-import { SUMMARY_COLUMNS, toSummary, type BroadcastSummary, type StatsRow } from './broadcasts.ts';
+import { STATS_OF_B, SUMMARY_COLUMNS, toSummary, type BroadcastSummary, type StatsRow } from './broadcasts.ts';
 import { resultsOf, type ResultNumbers } from './reports.ts';
 
 export const TABS = ['sent', 'drafts', 'outbox', 'archive'] as const;
@@ -98,7 +98,7 @@ const isDay = (v: string): boolean => {
 const bad = (field: string): never => { throw new CampaignError(400, 'filter_invalid', { field }); };
 
 /** `$1` is the tenant; every other value is a parameter. */
-function filterSql(f: CampaignFilters, params: unknown[]): string {
+function filterSql(f: CampaignFilters, choosable: boolean, params: unknown[]): string {
   const p = (v: unknown): string => `$${params.push(v)}`;
   const out: string[] = [];
   const q = f.q?.normalize('NFC').replace(/\s+/g, ' ').trim() ?? '';
@@ -107,8 +107,10 @@ function filterSql(f: CampaignFilters, params: unknown[]): string {
     const like = p(`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
     out.push(`(b.internal_name ILIKE ${like} OR ${bare('b.subject')} ILIKE ${like} OR ${bare('b.subject_b')} ILIKE ${like})`);
   }
-  if (f.audience === 'all') out.push(`(b.audience_kind = 'all' OR (b.audience_kind IS NULL AND b.status <> 'draft'))`);
-  else if (f.audience === 'unchosen') out.push(`(b.audience_kind IS NULL AND b.status = 'draft')`);
+  // With no group to choose from, a draft is to everybody without being asked (the send gate's rule), unless its group was deleted.
+  const unchosen = `(b.audience_kind IS NULL AND b.status = 'draft' AND (${choosable ? 'true' : 'b.audience_group_gone'}))`;
+  if (f.audience === 'all') out.push(`(b.audience_kind = 'all' OR (b.audience_kind IS NULL AND NOT ${unchosen}))`);
+  else if (f.audience === 'unchosen') out.push(unchosen);
   else if (f.audience !== null) { if (!UUID.test(f.audience)) bad('audience'); out.push(`b.audience_group_id = ${p(f.audience)}`); }
   if (f.folder === 'none') out.push('b.folder_id IS NULL');
   else if (f.folder !== null) { if (!UUID.test(f.folder)) bad('folder'); out.push(`b.folder_id = ${p(f.folder)}`); }
@@ -144,7 +146,8 @@ export async function listCampaigns(
 ): Promise<CampaignPage> {
   const limit = Math.min(Math.max(opts.limit, 1), 100);
   const params: unknown[] = [tenantId];
-  const where = filterSql(opts.filters, params);
+  const choosable = await hasChoosableGroups(tx, tenantId);
+  const where = filterSql(opts.filters, choosable, params);
 
   const c = await tx.query<{ tab: CampaignTab; total: string; matching: string; paused: string }>(
     `SELECT ${TAB} AS tab, count(*)::text AS total, count(*) FILTER (WHERE ${where})::text AS matching,
@@ -163,7 +166,7 @@ export async function listCampaigns(
     const [r, k, i] = [p(cur.r), p(cur.k), p(cur.i)];
     after = `(${RANK} > ${r}::int OR (${RANK} = ${r}::int AND (${key}, b.id) ${dir === 'DESC' ? '<' : '>'} (${k}::${type}, ${i}::uuid)))`;
   }
-  // The page of ids first, the aggregate only over that page (`listBroadcasts` explains the cost of the other order).
+  // The page of ids first, the aggregate only over that page (`STATS_OF_B` explains the cost of the other order).
   const r = await tx.query<Row>(
     `WITH page AS (
        SELECT b.id, ${key} AS sort_key, ${RANK} AS rank, ${TAB} AS tab FROM broadcasts b
@@ -178,14 +181,13 @@ export async function listCampaigns(
             btrim(b.body_text, E' \\t\\r\\n') = '' AS blank
        FROM page p
        JOIN broadcasts b ON b.tenant_id = $1 AND b.id = p.id
-       JOIN v_broadcast_stats v ON v.tenant_id = b.tenant_id AND v.broadcast_id = b.id
+       ${STATS_OF_B}
        LEFT JOIN groups g ON g.tenant_id = b.tenant_id AND g.id = b.audience_group_id
       ORDER BY p.rank, p.sort_key ${dir}, p.id ${dir}`, params);
   const page = r.rows.slice(0, limit);
   const last = page[page.length - 1];
 
   // Facts shared by the drafts on this page, each asked once.
-  const choosable = opts.tab === 'drafts' && page.length > 0 && await hasChoosableGroups(tx, tenantId);
   const sendable = new Map<string | null, number>();
   if (opts.tab === 'drafts') {
     for (const g of new Set(page.filter((x) => !x.group_smart).map((x) => x.audience_group_id))) sendable.set(g, await countSendable(tx, tenantId, at, g));

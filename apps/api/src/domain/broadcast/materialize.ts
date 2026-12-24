@@ -41,6 +41,8 @@
  * confirm.ts`'s `recordVerifiedConfirmation`) is what actually earns a `dmarc_verified` row.
  * ---------------------------------------------------------------------------------------------
  */
+import type { FieldLookup } from '../design/personalize.ts';
+import { lookupForSubscriber } from '../people/fields.ts';
 import type { Tx } from '../../db/pool.ts';
 import { audit } from '../audit/log.ts';
 
@@ -208,6 +210,8 @@ export type SendableRecipient = {
   sendAttempts: number;
   /** Untrusted: from the subscriber's own `From:` header or an import. Only ever read through `cleanName`. */
   displayName?: string | null;
+  /** The owner's own fields for this person. Untrusted the same way: only ever read through `personalise`. */
+  fields?: FieldLookup;
   /** For blocks shown to one group. */
   groupIds?: readonly string[] | null;
   subjectVariant?: 'a' | 'b' | null;
@@ -264,8 +268,10 @@ export async function claimNextRecipient(
     [tenantId, id, at]);
   const row = r.rows[0];
   if (!row) return null;
+  const fields = await lookupForSubscriber(tx, tenantId, row.subscriber_id);
 
   return {
+    ...(fields ? { fields } : {}),
     id: row.id, subscriberId: row.subscriber_id, email: row.email,
     unsubscribeToken: row.unsubscribe_token, consentAt: row.consent_at,
     consentRecordId: row.consent_id, sendAttempts: row.send_attempts,

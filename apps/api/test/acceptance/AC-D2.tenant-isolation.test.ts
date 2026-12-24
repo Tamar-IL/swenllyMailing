@@ -132,9 +132,13 @@ async function seedResources(
 
     const fold = await tx.query<{ id: string }>(`INSERT INTO campaign_folders (tenant_id, name, created_at) VALUES ($1,$2, now()) RETURNING id`, [tenant.id, `Folder ${tenant.slug}`]);
 
+    const fld = await tx.query<{ id: string }>(
+      `INSERT INTO subscriber_fields (tenant_id, name, kind, position, created_at) VALUES ($1,'עיר','text',0, now()) RETURNING id`, [tenant.id]);
+
     return {
       picture: pic.rows[0]!.id,
       campaign_folder: fold.rows[0]!.id,
+      subscriber_field: fld.rows[0]!.id,
       automation: auto.rows[0]!.id,
       assistant_turn: trn.rows[0]!.id,
       group: grp.rows[0]!.id,

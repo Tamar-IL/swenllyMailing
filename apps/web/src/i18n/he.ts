@@ -223,6 +223,7 @@ export const feed: Record<string, string> = {
   // PRD §8's auto-duplication: naming it in plain Hebrew turns a scary event into evidence of
   // competence. Left unexplained it is exactly the invisible machinery that erodes trust.
   'file.copy_rotated': '"{fileName}" הגיע למכסת השיתופים של גוגל. יצרנו עותק חדש אוטומטית — הנמענים לא הרגישו בכלום.',
+  'subscriber.edited': 'עדכנתם את הפרטים בכרטיס.',
   'file.approved': 'אישרתם את הבקשה של {who} לקבל את "{fileName}".',
   'file.rejected': 'דחיתם את הבקשה של {who} לקבל את "{fileName}".',
 };
@@ -1545,7 +1546,7 @@ export const groups = {
   // Manual add / remove: preview first, nothing changes until the owner commits.
   addMembers: 'בחירה ידנית',
   addTitle: 'הוספת נרשמים לקבוצה', // [new copy]
-  addSearch: 'חיפוש לפי כתובת', // [new copy]
+  addSearch: 'חיפוש לפי שם או כתובת', // [new copy]
   addSearchGo: 'חיפוש', // [new copy]
   addPick: 'בחירת {email}', // [new copy]
   addSelected: 'נבחרו {n} נרשמים', // [new copy]

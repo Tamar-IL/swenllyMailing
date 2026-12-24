@@ -56,6 +56,9 @@ const OPS: Record<string, Op> = {
   automations: { kind: 'grant', tables: ['automations'], sql: `UPDATE automations SET status = 'active', activated_at = now() WHERE tenant_id = $1` },
   automationFlow: { kind: 'grant', tables: ['automation_steps', 'automation_exits', 'automation_runs', 'automation_run_steps'], sql: `UPDATE automation_steps SET delay_minutes = 1 WHERE tenant_id = $1` },
   automationStep: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET body_text = 'tampered' WHERE tenant_id = $1 AND automation_id IS NOT NULL` },
+  // ---- the owner's private filing of a mailing, and deleting one ----
+  campaignFiling: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET internal_name = 'renamed', edited_at = now() WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
+  campaignDelete: { kind: 'rows', tables: ['broadcasts'], sql: `DELETE FROM broadcasts WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
   // ---- templates ----
   templateOwnerCreate: { kind: 'rows', tables: ['templates'], sql: `INSERT INTO templates (tenant_id, name, subject, body_text, owner_saved_at, created_at, updated_at) VALUES ($1, 'mine', 's', 'b', now(), now(), now())` },
   templateSave: { kind: 'rows', tables: ['templates'], sql: `UPDATE templates SET owner_saved_at = now() WHERE tenant_id = $1 AND owner_saved_at IS NULL` },
@@ -75,6 +78,14 @@ const OPS: Record<string, Op> = {
   members: { kind: 'grant', tables: ['group_members'], sql: `INSERT INTO group_members (tenant_id, group_id, subscriber_id, source, added_at) SELECT $1, g.id, s.id, 'manual', now() FROM groups g, subscribers s WHERE g.tenant_id = $1 AND s.tenant_id = $1 LIMIT 1` },
   importBatch: { kind: 'grant', tables: ['import_batches'], sql: `UPDATE import_batches SET status = 'ready' WHERE tenant_id = $1` },
   importRows: { kind: 'grant', tables: ['import_rows'], sql: `DELETE FROM import_rows WHERE tenant_id = $1` },
+  subscriberProfile: { kind: 'grant', tables: ['subscribers'], sql: `UPDATE subscribers SET display_name = 'tampered' WHERE tenant_id = $1` },
+  subscriberFields: { kind: 'grant', tables: ['subscriber_fields'], sql: `DELETE FROM subscriber_fields WHERE tenant_id = $1` },
+  subscriberValues: { kind: 'grant', tables: ['subscriber_field_values'], sql: `DELETE FROM subscriber_field_values WHERE tenant_id = $1` },
+  campaignFolders: { kind: 'grant', tables: ['campaign_folders'], sql: `DELETE FROM campaign_folders WHERE tenant_id = $1` },
+  // Pictures and the brand may be READ by the assistant (it places them); it may not add, describe or remove one.
+  pictureAdd: { kind: 'grant', tables: ['pictures'], sql: `INSERT INTO pictures (tenant_id, id, name, content_type, width, height, size_bytes, sha256, blob_key, created_at, updated_at) VALUES ($1, gen_random_uuid(), 'x', 'image/png', 20, 20, 10, repeat('a',64), 'k', now(), now())` },
+  pictureChange: { kind: 'grant', tables: ['pictures'], sql: `UPDATE pictures SET alt_text = 'tampered', deleted_at = now() WHERE tenant_id = $1` },
+  brand: { kind: 'grant', tables: ['brand_styles'], sql: `UPDATE brand_styles SET palette = 'x' WHERE tenant_id = $1` },
   files: { kind: 'grant', tables: ['files', 'file_shares'], sql: `UPDATE files SET deleted_at = now() WHERE tenant_id = $1` },
   drive: { kind: 'grant', tables: ['storage_accounts', 'oauth_authorizations'], sql: `UPDATE oauth_authorizations SET tenant_id = tenant_id` },
   billing: { kind: 'grant', tables: ['billing_accounts'], sql: `UPDATE billing_accounts SET cancel_at_period_end = true WHERE tenant_id = $1` },
@@ -160,13 +171,33 @@ const ROUTES: Record<string, (keyof typeof OPS)[]> = {
   'POST /api/templates/:id/use': ['insertScheduled'],
   'POST /api/test-sends': ['testSendVerified'],
   'POST /api/test-sends/:id/confirm': ['testSendConfirm'],
+  // Campaigns, pictures, brand and the owner's own fields.
+  'DELETE /api/campaign-folders/:id': ['campaignFolders'],
+  'DELETE /api/pictures/:id': ['pictureChange'],
+  'DELETE /api/subscriber-fields/:id': ['subscriberFields', 'subscriberValues'],
+  'PATCH /api/brand': ['brand'],
+  'PATCH /api/campaign-folders/:id': ['campaignFolders'],
+  'PATCH /api/campaigns/:id': ['campaignFiling'],
+  'PATCH /api/files/:id': ['files'],
+  'PATCH /api/pictures/:id': ['pictureChange'],
+  'PATCH /api/subscriber-fields/:id': ['subscriberFields'],
+  'PATCH /api/subscribers/:id': ['subscriberProfile', 'subscriberValues'],
+  'POST /api/campaign-folders': ['campaignFolders'],
+  'POST /api/campaigns/bulk': ['campaignFiling', 'campaignDelete'],
+  'POST /api/group-suggestions': ['groupOwnerCreate', 'groupRule'],
+  'POST /api/imports/:id/update-existing': ['subscriberValues', 'importBatch'],
+  'POST /api/pictures': ['pictureAdd'],
+  'POST /api/subscriber-fields': ['subscriberFields'],
+  'POST /api/subscribers/bulk': ['subscribers', 'suppressions', 'members'],
+  'POST /api/subscribers/bulk/preview': ['subscribers'],
+  'POST /api/subscribers/export': ['subscribers'],
 };
 
 describe('AI-1 / FT2-AC-2: the assistant role is refused on every owner-commit operation', () => {
   let t: TestApp; let shop: TestTenant; let s: Session; let su: Awaited<ReturnType<typeof connectSuperuser>>;
 
   /** A fingerprint of everything the owner-commit routes write, as the superuser sees it (RLS does not apply to it). */
-  const TABLES = ['subscribers', 'consent_records', 'suppressions', 'broadcasts', 'groups', 'group_members', 'automations', 'templates', 'test_sends', 'import_batches', 'import_rows', 'jobs', 'setup_step_skips', 'assistant_conversations'];
+  const TABLES = ['subscribers', 'consent_records', 'suppressions', 'broadcasts', 'groups', 'group_members', 'automations', 'templates', 'test_sends', 'import_batches', 'import_rows', 'jobs', 'setup_step_skips', 'assistant_conversations', 'campaign_folders', 'pictures', 'brand_styles', 'subscriber_fields', 'subscriber_field_values'];
   const args = (op: Op): unknown[] => (NO_TENANT_PARAM(op.sql) ? [] : [shop.id]);
   const fingerprint = async (): Promise<string> => {
     const parts: string[] = [];

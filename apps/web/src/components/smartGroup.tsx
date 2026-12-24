@@ -67,7 +67,7 @@ export function SmartGroupPanel({ group, onChanged }: { group: GroupView; onChan
           <ul className="rule-read">
             {rule.conditions.map((c, i) => (
               // eslint-disable-next-line react/no-array-index-key
-              <li key={i}>{describeCondition(c, { group: name(refs.groups), broadcast: name(refs.broadcasts), file: name(refs.files) })}</li>
+              <li key={i}>{describeCondition(c, { group: name(refs.groups), broadcast: name(refs.broadcasts), file: name(refs.files), fields: refs.fields })}</li>
             ))}
           </ul>
           <p className="footnote">

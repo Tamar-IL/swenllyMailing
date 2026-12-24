@@ -168,6 +168,8 @@ export type AuditAction =
   | 'broadcast.duplicated' | 'subscribers.exported'
   | 'broadcast.deleted' | 'broadcast.archived' | 'broadcast.unarchived' | 'broadcast.renamed' | 'broadcast.moved'
   | 'campaign_folder.created' | 'campaign_folder.renamed' | 'campaign_folder.deleted'
+  | 'subscribers.bulk_action' | 'subscriber.edited'
+  | 'subscriber_field.created' | 'subscriber_field.renamed' | 'subscriber_field.deleted' | 'subscriber_field.refused' | 'import.fields_updated'
   | 'template.created' | 'template.updated' | 'template.saved' | 'template.deleted'
   | 'picture.added' | 'picture.changed' | 'picture.removed' | 'brand.changed' | 'file.renamed' | 'file.hidden' | 'file.restored'
   | 'template.refused' | 'template.used'

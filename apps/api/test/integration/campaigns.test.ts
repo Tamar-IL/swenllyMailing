@@ -9,7 +9,7 @@ import { createTenant, createTestApp, type TestApp, type TestTenant } from '../h
 import { manualClock, type ManualClock } from '../../src/lib/clock.ts';
 import { broadcastById, configureSender, subscribeAndConfirm } from '../helpers/broadcast.ts';
 import { api, signIn, type Session } from '../helpers/dashboard.ts';
-import type { CampaignPage, CampaignRow } from '../../src/domain/dashboard/campaigns.ts';
+import { listCampaigns, type CampaignPage, type CampaignRow } from '../../src/domain/dashboard/campaigns.ts';
 import { checkFixture } from '../../../web/test/helpers/contract.ts';
 import type { BulkResult } from '../../src/domain/broadcast/campaigns.ts';
 
@@ -74,10 +74,13 @@ describe('campaigns', () => {
     const steps = async (id: string) => (await list('?tab=drafts&limit=100')).rows.find((x) => x.id === id)!.steps!;
     const ready = await draft('מוכן');
     assert.deepEqual(await steps(ready), { content: { done: true, missing: null }, audience: { done: true, missing: null }, send: { ready: true, warnings: 0 } });
+    const under = async (a: string) => (await list(`?tab=drafts&limit=100&audience=${a}`)).rows.map((x) => x.id);
+    assert.deepEqual([(await under('all')).includes(ready), (await under('unchosen')).includes(ready)], [true, false], 'no groups: the card says "everyone", and so does the filter');
     const noSubject = await draft('[פרסומת]');
     assert.equal((await steps(noSubject)).content.missing, 'no_subject');
     const g = (await api<{ group: { id: string } }>(t, s, 'POST', '/api/groups', { name: 'חברים' })).body.group.id;
     assert.deepEqual((await steps(ready)).audience, { done: false, missing: 'unchosen' }, 'with groups, "everyone" is a choice to make');
+    assert.deepEqual([(await under('all')).includes(ready), (await under('unchosen')).includes(ready)], [false, true]);
     const empty = await draft('לקבוצה', { audienceKind: 'group', audienceGroupId: g });
     assert.equal((await steps(empty)).audience.missing, 'group_empty');
     assert.equal((await schedule(empty)).status >= 400, true, 'and the gate refuses it too');
@@ -151,6 +154,18 @@ describe('campaigns', () => {
     assert.equal((await api(t, s, 'GET', '/api/campaigns?tab=nope')).status, 400);
     const r = await bulk({ action: 'delete', ids });
     assert.equal(r.body.done.length, 23);
+  });
+
+  it('the page asks for its own rows\' numbers, not for every recipient the business ever had', async () => {
+    const seen: { q: string; p: unknown[] }[] = [];
+    await t.db.withTenant(shop.id, async (tx) => {
+      const spy = { query: (q: string, p: unknown[]) => { seen.push({ q, p }); return tx.query(q, p); } } as unknown as typeof tx;
+      await listCampaigns(spy, shop.id, clock.now(), { tab: 'sent', sort: 'newest', cursor: null, limit: 20, filters: { q: null, audience: null, folder: null, from: null, to: null } });
+      const main = seen.find((x) => x.q.startsWith('WITH page'))!;
+      const plan = JSON.stringify((await tx.query(`EXPLAIN (FORMAT JSON) ${main.q}`, main.p)).rows);
+      // The inner count is asked per outer row (`b`), which is what bounds it; a plain join shows only the business's id here.
+      assert.match(plan, /= b\.tenant_id\)/);
+    });
   });
 
   it('dates are days in Israel', async () => {

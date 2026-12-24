@@ -94,18 +94,3 @@ export async function readVariants(tx: Tx, broadcastId: string): Promise<Variant
       WHERE b.id = $1 AND b.subject_b IS NOT NULL GROUP BY b.id, br.subject_variant, b.subject, b.subject_b ORDER BY 3`, [broadcastId]);
   return r.rows.map((x) => ({ variant: x.variant, subject: x.subject, ...numbers(x) }));
 }
-
-const STATUS_HE: Record<string, string> = { ACTIVE: 'פעיל', PENDING: 'ממתין לאישור', UNSUBSCRIBED: 'הוסר', BOUNCED: 'כתובת לא תקינה' };
-const SOURCE_HE: Record<string, string> = { import: 'ייבוא', inbound_email: 'הצטרפות במייל', dashboard: 'הוספה ידנית', self_test: 'בדיקה' };
-export const EXPORT_HEADER = ['אימייל', 'שם', 'סטטוס', 'מקור', 'הצטרפות', 'הסרה', 'קבוצות'] as const;
-/** The owner's own list, to keep or take elsewhere. No token and no internal id is in it. */
-export async function exportRows(tx: Tx, tenantId: string): Promise<string[][]> {
-  const r = await tx.query<{ email: string; name: string | null; status: string; source: string; joined: string | null; left_on: string | null; groups: string | null }>(
-    `SELECT s.email::text AS email, s.display_name AS name, s.status::text AS status, s.source::text AS source,
-            to_char(s.activated_at AT TIME ZONE 'Asia/Jerusalem', 'YYYY-MM-DD') AS joined,
-            to_char(s.unsubscribed_at AT TIME ZONE 'Asia/Jerusalem', 'YYYY-MM-DD') AS left_on,
-            (SELECT string_agg(g.name::text, ' | ' ORDER BY g.name) FROM group_members gm JOIN groups g ON g.tenant_id = gm.tenant_id AND g.id = gm.group_id
-              WHERE gm.tenant_id = s.tenant_id AND gm.subscriber_id = s.id AND g.owner_saved_at IS NOT NULL) AS groups
-       FROM subscribers s WHERE s.tenant_id = $1 AND NOT s.is_test ORDER BY s.email`, [tenantId]);
-  return r.rows.map((x) => [x.email, x.name ?? '', STATUS_HE[x.status] ?? x.status, SOURCE_HE[x.source] ?? x.source, x.joined ?? '', x.left_on ?? '', x.groups ?? '']);
-}

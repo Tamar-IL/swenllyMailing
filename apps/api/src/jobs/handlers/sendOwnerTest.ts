@@ -15,6 +15,7 @@
  * Failure: a retryable provider error is re-thrown (the queue backs off, bounded by the job's
  * attempts); anything else ends the test as `failed`, audited, with a fixed code and no provider text.
  */
+import { lookupForSubscriber } from '../../domain/people/fields.ts';
 import type { JobHandler } from '../worker.ts';
 import type { JobRecord } from '../queue.ts';
 import type { Db, Tx } from '../../db/pool.ts';
@@ -79,8 +80,9 @@ function sendOnce(deps: SendOwnerTestDeps): JobHandler {
       if (!row || row.sent_at !== null || row.failed_at !== null) return null;       // gone, or already settled: at-least-once safe
       // The single recipient, decided now.
       const to = await resolveTestRecipient(tx, tenantId, row.requested_by_user_id, row.verified_address_id);
-      if (to === null) return { row, to: null, content: null };
-      return { row, to, content: await loadContent(tx, tenant, row) };
+      if (to === null) return { row, to: null, content: null, fields: undefined };
+      // A test reads as someone we know nothing about: every field shows its fallback, which is the reading worth checking.
+      return { row, to, content: await loadContent(tx, tenant, row), fields: await lookupForSubscriber(tx, tenantId, null) };
     });
     if (!plan) return;
     // CR-6: a previous attempt handed this message to the provider and never recorded the outcome. We cannot know
@@ -111,7 +113,7 @@ function sendOnce(deps: SendOwnerTestDeps): JobHandler {
       pictures,
       // The owner sees every block: a test has no group membership to pick by.
       recipient: { id: testSendId, groupIds: null, subscriberId: '', email: plan.to, unsubscribeToken: TEST_UNSUBSCRIBE_TOKEN,
-        consentAt: null, consentRecordId: null, sendAttempts: 0 },
+        consentAt: null, consentRecordId: null, sendAttempts: 0, ...(plan.fields ? { fields: plan.fields } : {}) },
     });
     // m-5: a real List-Unsubscribe (mailto or https one-click) on a test mail would invite a mail client to "unsubscribe"
     // from nothing. The visible footer line stays, marked as a sample by its token and by the note above.

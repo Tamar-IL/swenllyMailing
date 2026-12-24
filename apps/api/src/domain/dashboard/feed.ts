@@ -49,6 +49,8 @@ export type FeedEventType =
   | 'subscribe.confirmed'
   | 'subscribe.expired'
   | 'subscribe.clarification_sent'
+  /** The owner changed a person's name, a field or the private note. In the person's own timeline only. */
+  | 'subscriber.edited'
   | 'unsubscribe'
   | 'inbound.quarantined'
   | 'inbound.rate_limited'
@@ -88,6 +90,7 @@ const ACTION_MAP: Record<string, Mapping> = {
   'subscribe.clarification_sent': { type: 'subscribe.clarification_sent', category: 'subscribe' },
   'unsubscribe.applied': { type: 'unsubscribe', category: 'subscribe' },
   'dashboard.subscriber_unsubscribed': { type: 'unsubscribe', category: 'subscribe' },
+  'subscriber.edited': { type: 'subscriber.edited', category: 'subscribe' },
   'inbound.quarantined': { type: 'inbound.quarantined', category: 'blocked' },
   'inbound.rate_limited': { type: 'inbound.rate_limited', category: 'blocked' },
   // ---- Phase 4 (broadcast engineer) ----
@@ -187,6 +190,9 @@ export async function readFeed(
   const r = await tx.query<Row>(
     `SELECT ${SELECT} FROM audit_log
       WHERE action = ANY($1::text[])
+        -- One bulk action on 2,000 people is one line of the history tab, not 2,000 lines here. An edit of a person's
+        -- details is news in their own timeline only.
+        AND action <> 'subscriber.edited' AND NOT (action = 'dashboard.subscriber_unsubscribed' AND detail ? 'bulk')
         -- A "noop" is a decision the system took that changed nothing (a duplicate delivery, an
         -- already-unsubscribed address). It belongs in the audit trail; putting it in the feed
         -- would tell the owner something happened when nothing did.

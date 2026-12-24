@@ -27,13 +27,14 @@ import {
 } from '../delivery/placeholder.ts';
 import { sampleWordsIn } from '../design/gallery.ts';
 import { PICTURE_WORDS, REPLY_LINE, WORDS } from '../design/words.ts';
-import { fieldsWithoutFallback, personalise } from '../design/personalize.ts';
+import { fieldsWithoutFallback, NOBODY, personalise, unknownFields } from '../design/personalize.ts';
+import { LINT_FIELDS_HE } from '../../i18n/people.he.ts';
 
 export type LintSeverity = 'block' | 'warn';
 
 export type LintRuleId =
   | 'L-01' | 'L-02' | 'L-03' | 'L-04' | 'L-05' | 'L-06'
-  | 'L-07' | 'L-08' | 'L-09' | 'L-10' | 'L-11' | 'L-12' | 'L-13' | 'L-14' | 'L-15' | 'L-16';
+  | 'L-07' | 'L-08' | 'L-09' | 'L-10' | 'L-11' | 'L-12' | 'L-13' | 'L-14' | 'L-15' | 'L-16' | 'L-17';
 
 export type LintFinding = {
   rule: LintRuleId;
@@ -73,6 +74,8 @@ export type LintInput = {
   replyAddress?: string;
   /** L-14, for a designed message: blocks shown to one group only. */
   conditional?: { onlyConditional: boolean; missingGroups: readonly string[] };
+  /** L-13, L-17: the keys (`fieldKey`) of the owner's own fields. Left out = not known here, and L-17 stays quiet. */
+  fieldKeys?: ReadonlySet<string>;
 };
 
 export type LintResult = {
@@ -487,11 +490,11 @@ const RULES: Rule[] = [
     // Most of a list built by e-mail has no name on record, so a bare `{שם}` reads as a gap for many readers.
     severity: 'warn',
     check: (i) => {
-      const fields = [...new Set([i.subject, i.subjectB ?? '', i.bodyText].flatMap(fieldsWithoutFallback))];
+      const fields = [...new Set([i.subject, i.subjectB ?? '', i.bodyText].flatMap((t) => fieldsWithoutFallback(t, i.fieldKeys)))];
       return fields.length === 0 ? null : { fields };
     },
-    message: (d) => `השדה ${(d['fields'] as string[])[0]} נשאר ריק אצל נמען שאין לנו את שמו. · הפנייה אליו תיראה חסרה. · `
-      + 'הוסיפו מילה חלופית אחרי קו מפריד, למשל {שם|לקוחות יקרים}.',
+    message: (d) => (!/^\{\s*שם/.test((d['fields'] as string[])[0]!) ? LINT_FIELDS_HE.noFallback((d['fields'] as string[])[0]!) : `השדה ${(d['fields'] as string[])[0]} נשאר ריק אצל נמען שאין לנו את שמו. · הפנייה אליו תיראה חסרה. · `
+      + 'הוסיפו מילה חלופית אחרי קו מפריד, למשל {שם|לקוחות יקרים}.'),
   },
   {
     id: 'L-14',
@@ -519,6 +522,16 @@ const RULES: Rule[] = [
     severity: 'warn',
     check: (i) => { const bytes = Buffer.byteLength(i.bodyHtml ?? '', 'utf8'); return bytes > 90_000 ? { bytes } : null; },
     message: () => 'ההודעה ארוכה מאוד. · חלק מתיבות הדואר חותכות אותה באמצע, ואז סוף ההודעה והוראות ההסרה לא נראים. · קצרו אותה, או חלקו לשתי הודעות.',
+  },
+  {
+    id: 'L-17',
+    severity: 'warn',
+    check: (i) => {
+      const known = i.fieldKeys;
+      const fields = known ? [...new Set([i.subject, i.subjectB ?? '', i.bodyText].flatMap((t) => unknownFields(t, known)))] : [];
+      return fields.length === 0 ? null : { fields };
+    },
+    message: (d) => LINT_FIELDS_HE.unknown((d['fields'] as string[])[0]!),
   },
 ];
 
@@ -550,7 +563,7 @@ export function lintBroadcast(input: LintInput): LintResult {
   const findings: LintFinding[] = [];
   // A merge field is read both as typed and as a reader with no name gets it: the fallback is text of the message, and
   // `https://{שם|drive.google.com/x}` is a link for them.
-  const nameless = (s: string): string => personalise(s, { name: null });
+  const nameless = (s: string): string => personalise(s, NOBODY);
   const asRead: LintInput = { ...input, subject: nameless(input.subject), subjectB: input.subjectB ? nameless(input.subjectB) : null,
     bodyText: nameless(input.bodyText), bodyHtml: input.bodyHtml ? nameless(input.bodyHtml) : input.bodyHtml ?? null };
   for (const rule of RULES) {

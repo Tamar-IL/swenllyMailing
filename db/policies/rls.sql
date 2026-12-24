@@ -122,6 +122,8 @@ DECLARE
     'pictures', 'brand_styles',
     -- 0356: the owner's folders for mailings. Owner-session writes only; swenlly_system and swenlly_assistant get nothing.
     'campaign_folders',
+    -- 0360: the owner's own fields and their values (recipient PII). Tenant session only; swenlly_system and swenlly_assistant get nothing.
+    'subscriber_fields', 'subscriber_field_values',
     -- 0330 (FT-2 Phase 3, docs/design/20-ft2-architecture.md section 5): the owner's per-step skip choice.
     'setup_step_skips',
     -- 0344: the owner's last chosen setup mode (`last_mode`). Owner-session writes only; swenlly_assistant gets nothing.
@@ -374,6 +376,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE         ON import_rows          TO swenlly_
 GRANT SELECT, INSERT, DELETE                 ON contact_attempts     TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON groups               TO swenlly_app;
 GRANT SELECT, INSERT, DELETE                 ON group_members        TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON subscriber_fields       TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON subscriber_field_values TO swenlly_app;
 -- FT-2 Phase 2. A test send is never deleted by the app (its rows are the rate-limit ledger).
 GRANT SELECT, INSERT, UPDATE, DELETE         ON templates            TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE                 ON test_sends           TO swenlly_app;

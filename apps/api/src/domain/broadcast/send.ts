@@ -29,8 +29,8 @@ import { broadcastSettings } from '../tenant/settings.ts';
 import { renderBroadcastBody, renderFooter, unsubscribeHeaders } from './footer.ts';
 import type { BroadcastRow, ComposeConfig } from './compose.ts';
 import type { SendableRecipient } from './materialize.ts';
-import { cidOf, renderDesignHtml, renderDesignText, visibleBlocks, type RenderContext } from '../design/render.ts';
-import { personalise } from '../design/personalize.ts';
+import { cidOf, type RenderContext, renderDesignHtml, renderDesignText, visibleBlocks } from '../design/render.ts';
+import { type Person, personalise } from '../design/personalize.ts';
 
 export type BuildInput = {
   tenant: TenantRow;
@@ -68,7 +68,7 @@ export function buildBroadcastMessage(input: BuildInput): OutboundMessage {
     extraText: settings.unsubscribeExtraText,
   };
 
-  const person = { name: recipient.displayName ?? null };
+  const person: Person = { name: recipient.displayName ?? null, ...(recipient.fields ? { fields: recipient.fields } : {}) };
   const footer = renderFooter(footerInput);
   // One line, whatever a merge field resolved to: a subject is a header.
   const rawSubject = recipient.subjectVariant === 'b' && broadcast.subjectB ? broadcast.subjectB : broadcast.subject;

@@ -119,8 +119,9 @@ export function toggleMark(value: string, start: number, end: number, mark: Mark
   return { value: value.slice(0, s) + m + inner + m + value.slice(e), start: s + n, end: s + n + inner.length };
 }
 
-export function nameToken(kind: 'full' | 'first', fallback: string): string {
-  const field = kind === 'first' ? 'שם פרטי' : 'שם';
+export const nameToken = (kind: 'full' | 'first', fallback: string): string => fieldToken(kind === 'first' ? 'שם פרטי' : 'שם', fallback);
+/** `{field|fallback}`: the recipient's name, or one of the owner's own fields by its name. */
+export function fieldToken(field: string, fallback: string): string {
   const clean = fallback.replace(/[{}|\n]/g, '').trim().slice(0, 60);
   return clean === '' ? `{${field}}` : `{${field}|${clean}}`;
 }
@@ -129,10 +130,21 @@ export function insertAt(value: string, start: number, end: number, token: strin
   return { value: next, start: start + token.length, end: start + token.length };
 }
 
-const TOKEN = /\{\s*(?:שם פרטי|שם)\s*(?:\|([^{}\n]{0,60}))?\}/g;
-/** Merge fields with no fallback word: they leave a gap for every reader whose name is unknown (L-13). */
-export const fieldsWithoutFallback = (text: string): string[] =>
-  [...text.matchAll(TOKEN)].filter((m) => (m[1] ?? '').trim() === '').map((m) => m[0]);
+/** As the server reads them (`domain/design/personalize.ts`); another language's word for a name is another entry here. */
+const NAME_KEYS: ReadonlySet<string> = new Set(['שם', 'שם פרטי']);
+export const fieldKey = (name: string): string => name.normalize('NFC').replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim().toLowerCase();
+const TOKEN = /\{([^{}|\n]{1,60})(?:\|([^{}\n]{0,60}))?\}/g;
+/** `known` = the keys of the owner's fields. Braces that name neither the reader nor a field are the owner's own text. */
+const tokensIn = (text: string, known: ReadonlySet<string>): { text: string; fallback: string; isName: boolean }[] =>
+  [...text.matchAll(TOKEN)].flatMap((m) => {
+    const key = fieldKey(m[1]!), isName = NAME_KEYS.has(key);
+    return isName || known.has(key) ? [{ text: m[0], fallback: (m[2] ?? '').trim(), isName }] : [];
+  });
+const NONE: ReadonlySet<string> = new Set();
+/** Merge fields with no fallback word: they leave a gap for every reader whose name, or detail, is unknown (L-13). */
+export const fieldsWithoutFallback = (text: string, known: ReadonlySet<string> = NONE): string[] =>
+  tokensIn(text, known).filter((x) => x.fallback === '').map((x) => x.text);
+export const isNameToken = (token: string): boolean => tokensIn(token, NONE).length > 0;
 
 // ---- what a block still needs, and what is sent --------------------------------------------------
 
@@ -317,7 +329,7 @@ export function unseenWords(m: { subject: string; subjectB?: string | null; body
 } {
   const d = m.design ?? null;
   const everything = [m.subject, m.subjectB ?? '', ...(d ? [d.preheader, designText(d)] : [m.bodyText])];
-  const fallbacks = everything.flatMap((t) => [...t.matchAll(TOKEN)].map((x) => (x[1] ?? '').trim()));
+  const fallbacks = everything.flatMap((t) => [...t.matchAll(TOKEN)].map((x) => (x[2] ?? '').trim()));
   return {
     preheader: d?.preheader.trim() ?? '',
     replies: (d?.blocks ?? []).flatMap((b) => (b.type === 'button' && b.action === 'reply' && b.replySubject.trim() !== ''

@@ -127,11 +127,14 @@ export async function advance(tx: Tx, tenantId: string, runs: readonly string[] 
   if (Array.isArray(runs) && runs.length === 0) return;
   await tx.query(
     `UPDATE automation_runs r SET next_step_id = n.id, next_due_at = r.started_at + make_interval(mins => n.delay_minutes)
-       FROM (SELECT q.id AS run_id, x.* FROM automation_runs q LEFT JOIN LATERAL (
+       FROM (SELECT q.id AS run_id, x.* FROM automation_runs q
+              -- What this run has behind it, read once by its own key. Asking per step let the planner walk everybody who passed that step.
+              CROSS JOIN LATERAL (SELECT coalesce(array_agg(l.step_id), '{}') AS passed, coalesce(array_agg(l.step_id::text || ':' || l.outcome), '{}') AS answers
+                                    FROM automation_run_steps l WHERE l.run_id = q.id) d
+              LEFT JOIN LATERAL (
                SELECT x.id, x.delay_minutes FROM automation_steps x LEFT JOIN automation_steps p ON p.id = x.parent_id
-                WHERE x.automation_id = q.automation_id
-                  AND NOT EXISTS (SELECT 1 FROM automation_run_steps l WHERE l.run_id = q.id AND l.step_id = x.id)
-                  AND (x.parent_id IS NULL OR EXISTS (SELECT 1 FROM automation_run_steps l WHERE l.run_id = q.id AND l.step_id = x.parent_id AND l.outcome = x.path))
+                WHERE x.automation_id = q.automation_id AND NOT (x.id = ANY(d.passed))
+                  AND (x.parent_id IS NULL OR x.parent_id::text || ':' || x.path = ANY(d.answers))
                 ORDER BY ${STEP_ORDER_SQL} LIMIT 1) x ON true
               WHERE q.tenant_id = $1 AND q.status = 'active' AND ${Array.isArray(runs) ? 'q.id = ANY($2::uuid[])' : 'q.automation_id = $2::uuid'}) n
       WHERE r.tenant_id = $1 AND r.id = n.run_id`, [tenantId, Array.isArray(runs) ? runs : (runs as { automationId: string }).automationId]);

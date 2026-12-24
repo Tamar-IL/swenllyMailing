@@ -12,8 +12,10 @@ import { Machine, Prominent, UserText, Verbatim } from '../lib/bidi.tsx';
 import { CopyButton, Button, Loading, ErrorState } from './primitives.tsx';
 import { PairGrid, Pair } from './data.tsx';
 import { IconCheck, IconPrinter, IconQuestion, IconShield, IconX } from './icons.tsx';
-import * as he from '../i18n/he.ts';
-import * as hw from '../i18n/heWriting.ts';
+import { main as he } from '../i18n/index.ts';
+import { forms as formsWords_ } from '../i18n/index.ts';
+const { certificate: hf } = formsWords_;
+import { writing as hw } from '../i18n/index.ts';
 import type { FieldList } from '../lib/people.ts';
 import { fieldKey, namesReader, sampleText } from '../lib/design.ts';
 import { formatBytes, formatDate, formatDateTime, formatEvidence } from '../lib/format.ts';
@@ -60,6 +62,8 @@ export function ConsentCertificate({
   proof, tenantName, producedAt, onPrint, viewerUserId,
 }: ConsentCertificateProps) {
   const f = he.subscriberDetail.fields;
+  /** Typed into a form: nobody's identity was checked at that point, and the certificate does not pretend it was. */
+  const byForm = proof.requestKind === 'web_form';
   const singleOptIn = proof.mode === 'single_opt_in';
   // RT3-02/RT3-03: a per-RECORD fact. Once true, no identity-check line on this certificate may
   // render the ordinary `VerificationVerdict` — see `ReleaseVerdict` below and its own comment.
@@ -98,16 +102,16 @@ export function ConsentCertificate({
           <Pair label={f.requestReceived}>
             {proof.requestedAt ? formatEvidence(proof.requestedAt) : '—'}
           </Pair>
-          <Pair label={f.requestFrom}><Machine value={proof.requestFromAddress} /></Pair>
-          <Pair label={f.identityCheck}>
+          <Pair label={byForm ? hf.address : f.requestFrom}><Machine value={proof.requestFromAddress} /></Pair>
+          {byForm ? <Pair label={hf.requestedBy}>{hf.byForm}</Pair> : <Pair label={f.identityCheck}>
             {released
               ? <ReleaseVerdict verdict={proof.requestDmarc} />
               : <VerificationVerdict verdict={proof.requestDmarc} />}
-          </Pair>
+          </Pair>}
         </PairGrid>
         {proof.requestRawText ? (
           <>
-            <p className="certificate__quote-label">{f.requestText}</p>
+            <p className="certificate__quote-label">{byForm ? hf.text : f.requestText}</p>
             <Verbatim text={proof.requestRawText} />
           </>
         ) : null}

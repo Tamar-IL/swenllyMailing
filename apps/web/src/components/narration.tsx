@@ -17,8 +17,8 @@ import {
   LintBlockGlyph, LintWarnGlyph, StepCheck, StepRing,
 } from './icons.tsx';
 import { Button, Checkbox } from './primitives.tsx';
-import * as he from '../i18n/he.ts';
-import * as hs from '../i18n/heSending.ts';
+import { main as he } from '../i18n/index.ts';
+import { sending as hs } from '../i18n/index.ts';
 import {
   formatDateTime, formatDayHeader, formatNumber, formatRelative, formatSeconds, plural,
 } from '../lib/format.ts';

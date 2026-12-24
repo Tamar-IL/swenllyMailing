@@ -177,6 +177,9 @@ export type AuditAction =
   | 'campaign_folder.created' | 'campaign_folder.renamed' | 'campaign_folder.deleted'
   | 'subscribers.bulk_action' | 'subscriber.edited'
   | 'subscriber_field.created' | 'subscriber_field.renamed' | 'subscriber_field.deleted' | 'subscriber_field.refused' | 'import.fields_updated'
+  // Sign-up forms. A dropped request carries its reason and never the address: nobody has shown it is theirs.
+  | 'signup_form.created' | 'signup_form.published' | 'signup_form.renamed' | 'signup_form.status_changed' | 'signup_form.deleted'
+  | 'signup_form.request_mailed' | 'signup_form.request_dropped' | 'signup_form.request_declined' | 'signup_form.details_confirmed'
   | 'template.created' | 'template.updated' | 'template.saved' | 'template.deleted'
   | 'picture.added' | 'picture.changed' | 'picture.removed' | 'brand.changed' | 'file.renamed' | 'file.hidden' | 'file.restored'
   | 'template.refused' | 'template.used'
@@ -184,6 +187,11 @@ export type AuditAction =
   | 'testsend.queued' | 'testsend.refused' | 'testsend.sent' | 'testsend.failed' | 'testsend.confirmed'
   // FT-2 Phase 3: the owner chose to skip a setup step, or took the choice back. Step name only.
   | 'setup.step_skipped' | 'setup.step_unskipped' | 'setup.mode_set'
+  // The public API and the outgoing webhooks. Names, scopes, hosts and ids only; never a key, a secret or an address of a person.
+  | 'api_key.created' | 'api_key.revoked' | 'api.write'
+  | 'webhook_endpoint.created' | 'webhook_endpoint.changed' | 'webhook_endpoint.deleted' | 'webhook_endpoint.secret_rotated'
+  | 'api_invites.paused' | 'api_invites.resumed'
+  | 'webhook_endpoint.paused' | 'webhook_endpoint.resumed' | 'webhook_endpoint.tested'
   // FT-2 Phase 4: the owner's own assistant off-switch, and clearing the conversation. No chat text in either.
   | 'assistant.owner_switch_set' | 'assistant.conversation_cleared'
   // The team, and one person in several businesses. No address in `detail`: the subject id is the person or the invitation.

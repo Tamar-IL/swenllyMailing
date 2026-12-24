@@ -25,6 +25,8 @@ import type { DigestContent } from '../digest/compose.ts';
 
 export type TemplateId =
   | 'subscribe_confirmation'
+  /** A sign-up form was filled in with this address (`domain/forms/submit.ts`). Says nothing of what was typed: a stranger may have typed it. */
+  | 'form_confirmation'
   | 'welcome'
   | 'subscribe_already_active'
   | 'unsubscribe_ack'
@@ -70,6 +72,8 @@ export type TemplateParams = {
    *  `tenant + at` the way every other template's params can, and so cannot follow `send.ts`'s
    *  usual "render at send time from an instant" rule. */
   digest?: DigestContent;
+  /** form_confirmation: the published consent sentence, as `mailedConsent` cleaned it. */
+  consentText?: string;
 };
 
 export type RenderedMail = { subject: string; textBody: string };
@@ -102,6 +106,30 @@ function subscribeConfirmation(p: TemplateParams): RenderedMail {
     `והבקשה תימחק מעצמה בתוך ${ttl} ימים.`,
     '',
     `הבקשה התקבלה ב-${date} בשעה ${time}.`,
+  ], p);
+}
+
+/** The same question as `subscribeConfirmation`, for somebody who may not have asked: it names the form, and "לא ביקשתי" ends it. */
+function formConfirmation(p: TemplateParams): RenderedMail {
+  const { date, time } = formatIsraeliDateTime(p.at);
+  const ttl = p.pendingTtlDays ?? 7;
+  return render(`אישור הצטרפות לרשימת התפוצה של ${p.ownerName}`, [
+    'שלום,',
+    '',
+    ...wrap72(`בטופס ההרשמה של ${p.ownerName} מילאו את הכתובת הזו וביקשו להצטרף לרשימת התפוצה.`),
+    '',
+    ...(p.consentText ? ['למה אתם מסכימים אם תשיבו "כן":', '', ...p.consentText.split('\n').flatMap((l) => wrap72(l)), ''] : []),
+    'כדי לאשר, השיבו להודעה הזו במילה:',
+    '',
+    'כן',
+    '',
+    'זה הכול. אין צורך ללחוץ על שום קישור. רק אחרי התשובה תצטרפו,',
+    'והפרטים שמולאו בטופס יישמרו.',
+    '',
+    'לא אתם ביקשתם? אל תעשו כלום, ולא תקבלו שום הודעה.',
+    'אפשר גם להשיב: לא ביקשתי. אז לא נשלח שוב אישור כזה.',
+    '',
+    `הבקשה התקבלה ב-${date} בשעה ${time}, ותימחק מעצמה בתוך ${ttl} ימים.`,
   ], p);
 }
 
@@ -442,6 +470,7 @@ function ownerDigest(p: TemplateParams): RenderedMail {
 
 const TEMPLATES: Record<TemplateId, (p: TemplateParams) => RenderedMail> = {
   subscribe_confirmation: subscribeConfirmation,
+  form_confirmation: formConfirmation,
   welcome,
   subscribe_already_active: subscribeAlreadyActive,
   unsubscribe_ack: unsubscribeAck,

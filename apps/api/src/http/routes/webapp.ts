@@ -61,7 +61,8 @@ export async function registerWebapp(app: AppServer, options: WebappOptions): Pr
   // rather than per-route so it holds for `/`, `/index.html` and the SPA fallback alike.
   app.addHook('onSend', async (_request, reply, payload) => {
     const type = reply.getHeader('content-type');
-    if (typeof type === 'string' && type.startsWith('text/html')) {
+    // A page that said `no-store` (a sign-up form, `forms.public.ts`) asked for more than this, not less.
+    if (typeof type === 'string' && type.startsWith('text/html') && reply.getHeader('cache-control') !== 'no-store') {
       reply.header('cache-control', 'no-cache');
     }
     return payload;

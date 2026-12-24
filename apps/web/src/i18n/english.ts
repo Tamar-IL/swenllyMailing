@@ -12,7 +12,14 @@ import * as help from './enHelp.ts';
 import * as people from './enPeople.ts';
 import * as pictures from './enPictures.ts';
 import * as setupWords from './enSetup.ts';
+import * as apiDocs from './enApiDocs.ts';
+import * as forms from './enForms.ts';
+import * as integrations from './enIntegrations.ts';
+import * as reports from './enReports.ts';
+import * as sending from './enSending.ts';
+import * as writing from './enWriting.ts';
 
 export const english: { [K in keyof Dictionaries]: Words<Dictionaries[K]> } = {
   main, account, assistantWords, campaigns, designer, flows, growth, help, people, pictures, setupWords,
+  apiDocs, forms, integrations, reports, sending, writing,
 };

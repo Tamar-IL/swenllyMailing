@@ -7,6 +7,8 @@ import { main as he } from '../i18n/index.ts';
 import { pictures as hpic } from '../i18n/index.ts';
 import { growth as hg } from '../i18n/index.ts';
 import { people as hp } from '../i18n/index.ts';
+import { forms as hf } from '../i18n/index.ts';
+import { useIsOwner } from '../lib/hooks.tsx';
 
 export type SubnavItem = { to: string; label: string; end?: boolean };
 
@@ -25,16 +27,18 @@ export function Subnav({ items }: { items: SubnavItem[] }) {
   );
 }
 
-export const SubscribersSubnav = () => (
-  <Subnav items={[
+export const SubscribersSubnav = () => {
+  const owner = useIsOwner();
+  return <Subnav items={[
     { to: '/subscribers', label: hp.nav.all },
     { to: '/subscribers/smart', label: hp.nav.smart },
     { to: '/subscribers/groups', label: hp.nav.groups, end: false },
+    ...(owner ? [{ to: '/subscribers/forms', label: hf.nav.forms, end: false }] : []),
     { to: '/subscribers/fields', label: hp.nav.fields },
     { to: '/subscribers/history', label: hp.nav.history },
     { to: '/subscribers/cleanup', label: hp.nav.cleanup },
-  ]} />
-);
+  ]} />;
+};
 
 export const FilesSubnav = () => (
   <Subnav items={[{ to: '/files', label: hpic.nav.files }, { to: '/pictures', label: hpic.nav.pictures }]} />

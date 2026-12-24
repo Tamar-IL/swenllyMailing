@@ -6,8 +6,8 @@ import { useId, useState, type FormEvent } from 'react';
 import { Button, Field, Modal } from './primitives.tsx';
 import { api, ApiError } from '../lib/api.ts';
 import { useAuth, useMe } from '../lib/hooks.tsx';
-import * as he from '../i18n/he.ts';
-import * as hw from '../i18n/heWriting.ts';
+import { main as he } from '../i18n/index.ts';
+import { writing as hw } from '../i18n/index.ts';
 
 export function SignInAgain({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: () => void }) {
   const { refresh } = useAuth();

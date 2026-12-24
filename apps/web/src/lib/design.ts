@@ -154,7 +154,7 @@ export const fieldsWithoutFallback = (text: string, known: ReadonlySet<string> =
 export function sampleText(text: string, sampleName: string, known: ReadonlySet<string> = NONE): string {
   return text.replace(new RegExp(` ?${TOKEN.source}`, 'g'), (whole, name: string, fallback: string | undefined) => {
     const key = fieldKey(name), isName = NAME_KEYS.has(key), lead = whole.startsWith(' ') ? ' ' : '';
-    const shown = key === 'שם פרטי' ? sampleName.split(' ')[0]! : isName ? sampleName : (fallback ?? '').trim();
+    const shown = key === message.firstName ? sampleName.split(' ')[0]! : isName ? sampleName : (fallback ?? '').trim();
     if (!isName && !known.has(key) && fallback === undefined) return whole;
     return shown === '' ? '' : lead + shown;
   });

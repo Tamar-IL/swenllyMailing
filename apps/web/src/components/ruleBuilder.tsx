@@ -9,6 +9,8 @@ import { SelectField, usableGroups } from './automation.tsx';
 import { main as he } from '../i18n/index.ts';
 import { growth as hg } from '../i18n/index.ts';
 import { people as t } from '../i18n/index.ts';
+import { forms } from '../i18n/index.ts';
+import type { FormList } from '../lib/forms.ts';
 import { FieldConditionEditor, describeFilter, isComplete } from './people/FieldCondition.tsx';
 import { fieldCondition, type FieldFilter, type FieldList, type FieldView } from '../lib/people.ts';
 import { api, type BroadcastSummary, type FilesListResponse, type GroupRule, type GroupView, type RuleCondition } from '../lib/api.ts';
@@ -31,10 +33,12 @@ const DEFAULTS: Record<Kind, { op: string; days: string; ref: string }> = {
   mailed: { op: 'not_within', days: '30', ref: '' },
   source: { op: 'is', days: '', ref: 'inbound_email' },
   file: { op: 'requested', days: '', ref: '' },
+  form: { op: 'joined', days: '', ref: '' },
   field: { op: '', days: '', ref: '' },
   activity: { op: 'silent', days: '180', ref: '' },
 };
-const KINDS: Record<Kind, string> = { ...hg.rules.kinds, field: t.rules.kindField, activity: t.rules.kindActivity };
+const KINDS: Record<Kind, string> = { ...hg.rules.kinds, form: forms.rules.kind, field: t.rules.kindField, activity: t.rules.kindActivity };
+const OPS = { ...hg.rules.ops, form: forms.rules.ops };
 export const newCondition = (kind: Kind = 'joined'): ConditionDraft => ({ key: nextKey++, kind, field: null, ...DEFAULTS[kind] });
 
 export type RuleDraft = { match: 'all' | 'any'; conditions: ConditionDraft[] };
@@ -46,7 +50,7 @@ export function draftFromRule(rule: GroupRule): RuleDraft {
     conditions: rule.conditions.map((c) => ({
       ...newCondition(c.kind), op: c.op,
       days: 'days' in c ? String(c.days) : '',
-      ref: c.kind === 'group' ? c.groupId : c.kind === 'broadcast' ? c.broadcastId : c.kind === 'source' ? c.value : c.kind === 'file' ? c.fileId ?? '' : '',
+      ref: c.kind === 'group' ? c.groupId : c.kind === 'broadcast' ? c.broadcastId : c.kind === 'source' ? c.value : c.kind === 'file' ? c.fileId ?? '' : c.kind === 'form' ? c.formId ?? '' : '',
       field: c.kind === 'field' ? { fieldId: c.fieldId, op: c.op, value: c.value === undefined ? '' : String(c.value) } : null,
     })),
   };
@@ -62,6 +66,7 @@ function toCondition(c: ConditionDraft): RuleCondition | null {
     case 'broadcast': return c.ref ? { kind: 'broadcast', op: c.op as 'received' | 'not_received', broadcastId: c.ref } : null;
     case 'source': return { kind: 'source', op: 'is', value: c.ref as 'import' | 'inbound_email' };
     case 'file': return { kind: 'file', op: c.op as 'requested' | 'not_requested', fileId: c.ref || null };
+    case 'form': return { kind: 'form', op: c.op as 'joined' | 'not_joined', formId: c.ref || null };
     case 'activity': return goodDays ? { kind: 'activity', op: 'silent', days } : null;
     case 'field': return c.field && isComplete(c.field) ? fieldCondition(c.field) : null;
   }
@@ -77,11 +82,12 @@ export function toRule(draft: RuleDraft): GroupRule | null {
 export function ruleMessage(err: unknown): string {
   const code = codeOf(err);
   if (code === 'rule_field_not_found') return t.rules.fieldGone;
+  if (code === 'rule_form_not_found') return forms.rules.gone;
   return (code && hg.rules.errors[code]) || fallbackMessage(err, he.errors.saveFailed);
 }
 
 /** The rule as words, for a group that already has one. */
-export function describeCondition(c: RuleCondition, names: { group: (id: string) => string; broadcast: (id: string) => string; file: (id: string) => string; fields?: readonly FieldView[] }): string {
+export function describeCondition(c: RuleCondition, names: { group: (id: string) => string; broadcast: (id: string) => string; file: (id: string) => string; form?: (id: string) => string; fields?: readonly FieldView[] }): string {
   const o = hg.rules.ops;
   const n = (days: number) => `${formatNumber(days)} ${hg.rules.daysSuffix}`;
   switch (c.kind) {
@@ -91,6 +97,7 @@ export function describeCondition(c: RuleCondition, names: { group: (id: string)
     case 'broadcast': return `${o.broadcast[c.op]} "${names.broadcast(c.broadcastId)}"`;
     case 'source': return hg.rules.said.joinedBy(hg.rules.sources[c.value]);
     case 'file': return c.fileId === null ? (c.op === 'requested' ? hg.rules.said.anyFile : hg.rules.said.noFile) : `${o.file[c.op]} "${names.file(c.fileId)}"`;
+    case 'form': return forms.rules.describe(c.op, c.formId === null ? null : names.form?.(c.formId) ?? '');
     case 'activity': return t.rules.describeSilent(c.days);
     case 'field': return describeFilter({ fieldId: c.fieldId, op: c.op, value: c.value === undefined ? '' : String(c.value) }, names.fields ?? []);
   }
@@ -102,8 +109,10 @@ export function useRuleRefs(enabled: boolean) {
   const broadcasts = useQuery<{ rows: BroadcastSummary[] }>(enabled ? '/api/broadcasts' : null);
   const files = useQuery<FilesListResponse>(enabled ? '/api/files' : null);
   const fields = useQuery<FieldList>(enabled ? '/api/subscriber-fields' : null);
+  const forms = useQuery<FormList>(enabled ? '/api/forms' : null);
   return {
     fields: fields.data?.fields ?? [],
+    forms: (forms.data?.forms ?? []).filter((f) => f.status !== 'draft'),
     groups: groups.data?.groups ?? [],
     broadcasts: (broadcasts.data?.rows ?? []).filter((b) => b.status !== 'draft'),
     files: (files.data?.files ?? []).filter((f) => f.status === 'active'),
@@ -127,7 +136,7 @@ export function useRuleCount(rule: GroupRule | null): Count {
       void api<{ matching: number }>('/api/group-rules/preview', { method: 'POST', body: { rule: JSON.parse(key) as GroupRule } })
         // An answer for a rule the owner has since changed is not shown.
         .then((r) => { if (mine === latest.current) setCount({ state: 'ok', n: r.matching }); })
-        .catch((err) => { if (mine === latest.current) setCount({ state: 'failed', message: codeOf(err) && (hg.rules.errors[codeOf(err)!] || codeOf(err) === 'rule_field_not_found') ? ruleMessage(err) : hg.rules.countFailed }); });
+        .catch((err) => { if (mine === latest.current) setCount({ state: 'failed', message: codeOf(err) && (hg.rules.errors[codeOf(err)!] || codeOf(err) === 'rule_field_not_found' || codeOf(err) === 'rule_form_not_found') ? ruleMessage(err) : hg.rules.countFailed }); });
     }, COUNT_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [key]);
@@ -183,7 +192,7 @@ export function RuleBuilder({
                 <p className="rule-says">{t.rules.silentOp}</p>
               ) : c.kind !== 'source' ? (
                 <SelectField label={hg.rules.opLabel} placeholder={null} value={c.op} onChange={(op) => set(c.key, { op })}
-                  options={Object.entries(hg.rules.ops[c.kind]).map(([v, label]) => ({ value: v, label }))} />
+                  options={Object.entries(OPS[c.kind]).map(([v, label]) => ({ value: v, label }))} />
               ) : (
                 <SelectField label={hg.rules.sourceLabel} placeholder={null} value={c.ref} onChange={(ref) => set(c.key, { ref })}
                   options={Object.entries(hg.rules.sources).map(([v, label]) => ({ value: v, label }))} />
@@ -210,6 +219,9 @@ export function RuleBuilder({
                     options={refs.broadcasts.map((b) => ({ value: b.id, label: b.subject }))} />
                   {refs.loaded && refs.broadcasts.length === 0 ? <p className="footnote">{hg.rules.noBroadcasts}</p> : null}
                 </div>
+              ) : null}
+              {c.kind === 'form' ? (
+                <SelectField label={forms.rules.label} placeholder={forms.rules.any} value={c.ref} onChange={(ref) => set(c.key, { ref })} options={refs.forms.map((f) => ({ value: f.id, label: f.name }))} />
               ) : null}
               {c.kind === 'file' ? (
                 <SelectField label={hg.rules.fileLabel} placeholder={hg.rules.anyFile} value={c.ref} onChange={(ref) => set(c.key, { ref })}

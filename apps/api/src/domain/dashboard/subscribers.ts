@@ -117,7 +117,7 @@ export type ConsentProof = {
    * `'absent'` by constraint. The CONFIRMATION leg of such a record is still the person's own
    * DMARC-verified "כן". `consentBasis` is the owner's stated basis (paper form, ...).
    */
-  requestKind: 'inbound_email' | 'owner_attestation';
+  requestKind: 'inbound_email' | 'owner_attestation' | 'web_form';
   consentBasis: string | null;
   releasedByUserId: string | null;
   releasedAt: string | null;
@@ -185,7 +185,7 @@ export async function readConsentProof(tx: Tx, subscriberId: string): Promise<Co
     confirmationRawText: row.confirmation_raw_text,
     retainUntil: row.retain_until?.toISOString() ?? null,
     trustBasis,
-    requestKind: row.request_kind === 'owner_attestation' ? 'owner_attestation' : 'inbound_email',
+    requestKind: row.request_kind === 'owner_attestation' || row.request_kind === 'web_form' ? row.request_kind : 'inbound_email',
     consentBasis: row.consent_basis,
     releasedByUserId: row.released_by_user_id,
     releasedAt: row.released_at?.toISOString() ?? null,
@@ -205,7 +205,7 @@ export async function readConsentProof(tx: Tx, subscriberId: string): Promise<Co
     // AC-S3 names is incomplete.
     complete: row.consent_state === 'confirmed'
       && row.request_raw_text !== null
-      && (row.request_dmarc === 'pass' || releasedByOperator || row.request_kind === 'owner_attestation')
+      && (row.request_dmarc === 'pass' || releasedByOperator || row.request_kind === 'owner_attestation' || row.request_kind === 'web_form')
       && (singleOptIn
         || (row.confirmation_raw_text !== null && (row.confirmation_dmarc === 'pass' || releasedByOperator))),
   };

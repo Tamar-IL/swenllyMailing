@@ -23,7 +23,7 @@ import { CopyButton, OfflineBar, Toast } from '../components/primitives.tsx';
 import { NavBadge } from '../components/data.tsx';
 import { Heartbeat } from '../components/status.tsx';
 import {
-  IconChart, IconFile, IconHome, IconRepeat, IconInbox, IconPicture, IconMegaphone, IconSettings, IconUsers,
+  IconChart, IconFile, IconHome, IconRepeat, IconInbox, IconPicture, IconMegaphone, IconSettings, IconUsers, IconPlug,
 } from '../components/icons.tsx';
 import { ManualSetupButton, SetupStrip } from '../components/setup.tsx';
 import { AssistantSlot } from '../components/assistantSlot.tsx';
@@ -36,6 +36,7 @@ import { AppProviders } from './providers.tsx';
 import { main as he } from '../i18n/index.ts';
 import { growth as hg } from '../i18n/index.ts';
 import { pictures as hp } from '../i18n/index.ts';
+import { integrations as hin } from '../i18n/index.ts';
 import { useIsOwner, useMe, useNow, useOnline, useQuery } from '../lib/hooks.tsx';
 import type { BillingView, Heartbeat as HeartbeatData, InboundData } from '../lib/api.ts';
 
@@ -49,8 +50,10 @@ const NAV = [
   { to: '/reports', label: hg.nav.reports, icon: IconChart, end: false, phone: false },
   { to: '/files', label: he.nav.files, icon: IconFile, end: false, alsoOnPhone: ['/pictures'] },
   { to: '/pictures', label: hp.nav.pictures, icon: IconPicture, end: false, phone: false },
-  { to: '/inbound', label: he.nav.inbound, icon: IconInbox, end: false, badge: true, owner: true },
-  { to: '/settings', label: he.nav.settings, icon: IconSettings, end: false, owner: true },
+  { to: '/inbound', label: he.nav.inbound, short: he.nav.inboundShort, icon: IconInbox, end: false, badge: true, owner: true },
+  // On a phone Settings leads here.
+  { to: '/integrations', label: hin.nav.title, icon: IconPlug, end: false, phone: false, owner: true },
+  { to: '/settings', label: he.nav.settings, icon: IconSettings, end: false, owner: true, alsoOnPhone: ['/integrations'] },
 ] as const;
 
 export function Shell() {

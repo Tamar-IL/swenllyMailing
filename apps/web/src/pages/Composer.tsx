@@ -68,9 +68,9 @@ import { people as hp } from '../i18n/index.ts';
 import type { FieldList } from '../lib/people.ts';
 import { NameDialog } from '../components/designer/RichTextField.tsx';
 import { useDesignHistory } from '../components/designer/useDesignHistory.ts';
-import * as hc from '../i18n/heCampaigns.ts';
-import * as heD from '../i18n/heDesigner.ts';
-import * as hw from '../i18n/heWriting.ts';
+import { campaigns as hc } from '../i18n/index.ts';
+import { designer as heD } from '../i18n/index.ts';
+import { writing as hw } from '../i18n/index.ts';
 import { LeaveGuard } from '../components/LeaveGuard.tsx';
 import { SignInAgain } from '../components/SignInAgain.tsx';
 import { dropUnsaved, keepUnsaved, listUnsaved, newPageId, unsavedKey, type UnsavedEntry } from '../lib/unsaved.ts';
@@ -78,8 +78,9 @@ import {
   addBlock, designText, emptyDesign, fieldKey, fieldsWithoutFallback, hasOwnWords, incompleteBlocks, insertAt, isNameToken, isContentBlock, joinDesign, newBlock, onlyConditional, splitDesign,
 } from '../lib/design.ts';
 import { LintBar, findingToLintItem, type LintItem } from '../components/narration.tsx';
-import { ownerOnly } from '../i18n/heAccount.ts';
-import * as he from '../i18n/he.ts';
+import { account as accountWords_ } from '../i18n/index.ts';
+const { ownerOnly } = accountWords_;
+import { main as he } from '../i18n/index.ts';
 import { formatBytes, formatDateTime, formatNumber } from '../lib/format.ts';
 import {
   api, ApiError,
@@ -503,8 +504,8 @@ export function ComposerScreen() {
   pendingRef.current = editPending && !lockedRef.current;
   const persistRef = useRef(persist);
   persistRef.current = persist;
-  useFlushBeforeReload(async () => { if (pendingRef.current || atRiskRef.current) await persistRef.current(); });
-  useEffect(() => () => { if (pendingRef.current) void persistRef.current(); }, []);
+  const atRiskRef = useRef(false);
+  useFlushBeforeReload(async () => { if (pendingRef.current || atRiskRef.current) { stashRef.current(); await persistRef.current(); } });
   useEffect(() => () => { if (pendingRef.current) { stashRef.current(); void persistRef.current(); } }, []);
 
   const runLintNow = () => {
@@ -882,6 +883,7 @@ export function ComposerScreen() {
   // Words the server does not have. Inside the app a save on its way is let finish; a failed one is asked about.
   const failed = !readOnly && (saveState === 'error' || trouble !== null);
   const atRisk = !readOnly && (editPending || saveState === 'saving' || saveState === 'error');
+  atRiskRef.current = atRisk;
   const trySave = async () => { await saveNow.current(); await chainRef.current; return lastSavedRef.current === currentKey(); };
 
   const steps: StepsView = {

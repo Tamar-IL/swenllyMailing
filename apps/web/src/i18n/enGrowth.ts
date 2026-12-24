@@ -199,27 +199,7 @@ export const rules = {
 } as const;
 
 export const reports = {
-  title: 'Reports',
-  why: 'There are no open or click rates here: filtered email blocks that measurement, and such a number would mislead. “Asked for a file” is the number of people who asked for a file within a week of getting the email.',
-  activeNow: 'Active subscribers now',
-  growthTitle: 'Your list over the past year',
-  joined: 'Joined',
-  left: 'Unsubscribed',
-  bounced: 'Bounced',
-  chartLabel: 'Sign-ups and unsubscribes each month. Use the arrow keys to move between months.',
-  chartHint: 'Time runs from left to right.',
-  readout: '{month}: joined {joined} · unsubscribed {left}',
-  tableTitle: 'Figures by month',
-  month: 'Month',
-  noGrowth: 'No list activity in the past year yet.',
-  broadcastsTitle: 'Campaign comparison',
-  broadcastsCaption: 'The last 20 campaigns. Unsubscribes and file requests are counted for a week after sending.',
-  noBroadcasts: 'No campaigns sent yet.',
-  automationsTitle: 'Automated emails',
-  noAutomations: 'No automated emails sent yet.',
-  col: { subject: 'Subject', date: 'Sent on', sent: 'Sent', requests: 'Asked for a file', left: 'Unsubscribed', bounced: 'Bounced', complained: 'Complaints', automation: 'Automation' },
-  step: '{name}, email {n}',
-  months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+  col: { subject: 'Subject', date: 'Sent on', sent: 'Sent', requests: 'Asked for a file', left: 'Removed', bounced: 'Bounced', complained: 'Complaints', automation: 'Automation' },
 } as const;
 
 export const copies = {

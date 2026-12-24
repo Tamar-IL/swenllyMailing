@@ -16,13 +16,17 @@ export type Profile = {
   groups: { id: string; name: string; smart: boolean }[];
   fields: Record<string, string>;
   lastSentAt: string | null;
+  /** Details typed into a public form and not touched since: `name`, or a field's id. */
+  fromForm: string[];
   /** `null` also for a member: the note is the owner's own, and a member is told only that it is not shown to them. */
   note: string | null; noteAt: string | null;
 };
 
 export async function readProfile(tx: Tx, tenantId: string, id: string, owner: boolean): Promise<Profile | null> {
-  const r = await tx.query<{ owner_note: string | null; owner_note_at: Date | null; last_sent_at: Date | null; groups: Profile['groups'] }>(
+  const r = await tx.query<{ owner_note: string | null; owner_note_at: Date | null; last_sent_at: Date | null; from_form: string[]; groups: Profile['groups'] }>(
     `SELECT s.owner_note, s.owner_note_at, s.last_sent_at,
+            CASE WHEN s.name_from_form THEN ARRAY['name'] ELSE '{}'::text[] END
+              || ARRAY(SELECT v.field_id::text FROM subscriber_field_values v WHERE v.tenant_id = s.tenant_id AND v.subscriber_id = s.id AND v.from_form) AS from_form,
             coalesce((SELECT jsonb_agg(jsonb_build_object('id', g.id, 'name', g.name, 'smart', g.rule IS NOT NULL) ORDER BY g.name)
                FROM group_members m JOIN groups g ON g.tenant_id = m.tenant_id AND g.id = m.group_id
               WHERE m.tenant_id = s.tenant_id AND m.subscriber_id = s.id AND g.owner_saved_at IS NOT NULL AND g.archived_at IS NULL), '[]'::jsonb) AS groups
@@ -30,7 +34,7 @@ export async function readProfile(tx: Tx, tenantId: string, id: string, owner: b
   const row = r.rows[0];
   if (!row) return null;
   return {
-    groups: row.groups, fields: (await valuesOf(tx, tenantId, [id])).get(id) ?? {}, lastSentAt: row.last_sent_at?.toISOString() ?? null,
+    groups: row.groups, fields: (await valuesOf(tx, tenantId, [id])).get(id) ?? {}, fromForm: row.from_form, lastSentAt: row.last_sent_at?.toISOString() ?? null,
     note: owner ? row.owner_note : null, noteAt: owner ? row.owner_note_at?.toISOString() ?? null : null,
   };
 }

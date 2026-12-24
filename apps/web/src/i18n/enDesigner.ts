@@ -261,7 +261,6 @@ export const subjectB = {
 export const step = {
   title: 'Automation email',
   back: 'Back to the automation',
-  emptied: 'The email is empty, so the deletion wasn’t saved. Write new content, or remove the whole email on the automation screen.',
   note: 'This is one email in an automated series. Recipients and timing are set on the automation screen.',
   active: 'The automation is running, so the email can’t be changed. To edit it, pause the automation.',
 };

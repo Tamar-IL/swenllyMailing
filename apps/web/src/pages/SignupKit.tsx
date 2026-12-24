@@ -9,6 +9,8 @@ import { Button, CopyButton } from '../components/primitives.tsx';
 import { ScreenHeader } from '../components/status.tsx';
 import { main as he } from '../i18n/index.ts';
 import { growth as hg } from '../i18n/index.ts';
+import { forms } from '../i18n/index.ts';
+const kitLink = forms.kitLink;
 import { mailtoButtonHtml, mailtoLink, QUIET, qrMatrix, qrPath, qrSvg } from '../lib/qr.ts';
 import { useMe } from '../lib/hooks.tsx';
 
@@ -64,6 +66,12 @@ export function SignupKitScreen() {
             <Button variant="secondary" onClick={() => window.print()}>{hg.kit.print}</Button>
           </div>
         </div>
+      </section>
+
+      <section className="card kit__screen" aria-labelledby="kit-forms">
+        <h2 id="kit-forms" className="kit__h">{kitLink.title}</h2>
+        <p>{kitLink.body}</p>
+        <p><Link to="/subscribers/forms" className="btn btn--secondary btn--md">{kitLink.go}</Link></p>
       </section>
 
       <section className="section kit__screen" aria-labelledby="kit-texts">

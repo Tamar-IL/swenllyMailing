@@ -12,6 +12,7 @@ export const roleExplained = {
 } as const;
 
 export const header = {
+  cannotCheck: 'We can’t check the system right now. We’re trying again.',
   business: (name: string) => `Business: ${name}. Switch business`,
   businessesTitle: 'Your businesses',
   openNow: 'Open now',
@@ -165,7 +166,7 @@ export const notifications = {
   trouble: 'Many bad addresses or complaints', troubleHelp: 'Before it hurts your sending. Once a week at most.',
   always: 'Always sent, can’t be turned off',
   alwaysList: [
-    'A campaign or automation that stopped, or a campaign that didn’t go out',
+    'A campaign or automation that stopped, and a campaign that didn’t go out or went out only in part',
     'Sending for the business was stopped',
     'Codes for signing in and changing an address',
     'Someone joined the team, was removed or became an owner',
@@ -209,7 +210,8 @@ export const teamErrors: Record<string, string> = {
   team_full: 'The team is full.',
   too_many_invites: 'Too many invitations sent today. Try again tomorrow.',
   too_soon: 'The invitation was just sent. Wait a minute and try again.',
-  too_many_sends: 'This invitation was sent too many times. Cancel it and invite again.',
+  too_many_sends: 'Too many invitations have already been sent to this address. Try again in a week.',
+  address_complained: 'This address once marked an email of yours as spam, so an invitation can’t be sent to it.',
   last_owner: 'A business must keep at least one owner.',
   invalid_address: 'That isn’t a valid email address.',
   not_found: 'This no longer exists. Refresh the screen.',
@@ -285,9 +287,26 @@ export const reasons = {
   turnOn: 'Turn on the question',
 } as const;
 
-export const cards: Record<'sending_stopped' | 'broadcast_paused', { text: string; textOne: string; action: string }> = {
+export const cards: Record<'sending_stopped' | 'broadcast_paused' | 'files_waiting', { text: string; textOne: string; action: string }> = {
   sending_stopped: {
     text: 'Sending for your business was stopped because too many emails bounced or drew complaints.', textOne: 'Sending for your business was stopped because too many emails bounced or drew complaints.', action: 'Bounced addresses',
   },
   broadcast_paused: { text: '{n} campaigns stopped partway and are waiting for you.', textOne: 'The campaign “{subject}” stopped and is waiting for you.', action: 'Take care of it' },
+  files_waiting: { text: '{n} files added by an editor are waiting for your approval.', textOne: 'A file added by an editor is waiting for your approval.', action: 'Go to files' },
 };
+
+export const fileWaiting = {
+  chip: 'Waiting for owner',
+  owner: (name: string | null) => `${name === null ? 'An editor' : name} added this file. Until you approve it, it has no link and no request address, and nobody can get it.`,
+  editor: 'The file is saved and waiting for the business owner. Once approved it will have a link and a request address, and you can add it to a campaign.',
+  uploaded: 'The file is saved and waiting for the business owner’s approval.',
+  link: 'Link for recipients with filtered internet',
+  address: 'Request address by email',
+  later: 'After the business owner approves',
+  approve: 'Approve file',
+  approveTitle: 'Approve this file?',
+  approveBody: 'It will get a link and a request address, and anyone who receives them can get the file. Make sure you know what is in it.',
+  approved: 'File approved.',
+  cancel: 'Cancel',
+  failed: 'We couldn’t approve it. Try again.',
+} as const;

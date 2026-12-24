@@ -240,6 +240,8 @@ export type PeopleRow = SubscriberRow & { groups: { id: string; name: string }[]
 export type SubscriberPage = { rows: PeopleRow[]; nextCursor: string | null; total: number; counts: Record<SubscriberStatus, number> | null };
 export type SubscriberProfile = {
   groups: { id: string; name: string; smart: boolean }[]; fields: Record<string, string>; lastSentAt: string | null;
+  /** Typed into a public form and not touched since: `name`, or a field's id. */
+  fromForm?: string[];
   /** `null` also for a member: the note is the owner's own. */
   note: string | null; noteAt: string | null;
 };
@@ -277,7 +279,7 @@ export type ConsentProof = {
   releasedBy: { userId: string; displayName: string; email: string } | null;
   /** FT-2: `owner_attestation` = the owner's own statement (no verified request leg); the web
    *  certificate must not render a verified-request badge for it. Optional for older payloads. */
-  requestKind?: 'inbound_email' | 'owner_attestation';
+  requestKind?: 'inbound_email' | 'owner_attestation' | 'web_form';
   consentBasis?: string | null;
 };
 
@@ -883,7 +885,7 @@ export type GroupView = {
 };
 
 export type GroupMemberRow = {
-  subscriberId: string; email: string; status: string; addedAt: string; source: 'import' | 'manual' | 'rule';
+  subscriberId: string; email: string; status: string; addedAt: string; source: 'import' | 'manual' | 'rule' | 'form';
 };
 export type GroupMembersPage = { rows: GroupMemberRow[]; total: number; page: number };
 
@@ -1022,6 +1024,7 @@ export type RuleCondition =
   | { kind: 'broadcast'; op: 'received' | 'not_received'; broadcastId: string }
   | { kind: 'mailed'; op: 'within' | 'not_within'; days: number }
   | { kind: 'source'; op: 'is'; value: 'import' | 'inbound_email' }
+  | { kind: 'form'; op: 'joined' | 'not_joined'; formId: string | null }
   | { kind: 'file'; op: 'requested' | 'not_requested'; fileId: string | null }
   | { kind: 'field'; op: string; fieldId: string; value?: string | number }
   | { kind: 'activity'; op: 'silent'; days: number };
@@ -1070,14 +1073,7 @@ export type Trial = {
 };
 
 export type ResultNumbers = { sent: number; bounced: number; complained: number; unsubscribed: number; fileRequests: number };
-export type BroadcastResult = ResultNumbers & { id: string; subject: string; at: string | null };
 export type VariantResult = ResultNumbers & { variant: 'a' | 'b'; subject: string };
-export type Reports = {
-  /** Answers to "why did you leave": counts only, never who. */
-  reasons?: { asking: boolean; counts: { reason: string; count: number }[] };
-  active: number; months: { month: string; joined: number; left: number; bounced: number }[];
-  broadcasts: BroadcastResult[]; automations: (BroadcastResult & { automation: string; position: number })[];
-};
 export type CopyOutcome = { broadcast: DraftBroadcast; droppedFiles: number; droppedConditions: number; groupId?: string };
 
 // ---------------------------------------------------------------------------------------------

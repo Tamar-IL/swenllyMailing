@@ -15,6 +15,7 @@ export const nav = {
   broadcasts: 'Campaigns',
   files: 'Files',
   inbound: 'Inbound log',
+  inboundShort: 'Inbox log',
   settings: 'Settings',
 } as const;
 
@@ -36,15 +37,11 @@ export const shell = {
 
 export const heartbeat = {
   listening: 'Listening for mail',
-  stale: 'Last checked a while ago',
-  unknown: 'We can’t check right now. Trying again.',
-  lastCheck: 'Last checked {when}',
-  neverYet: 'No email has arrived yet',
 } as const;
 
 export const status = {
   ACTIVE: { word: 'Active', meaning: 'Confirmed and receives your campaigns.' },
-  PENDING: { word: 'Unconfirmed', meaning: 'Got a confirmation request and hasn’t replied “כן” (yes) yet. Gets no campaigns.' },
+  PENDING: { word: 'Unconfirmed', meaning: 'Asked to join and hasn’t confirmed yet. Gets no campaigns.' },
   UNSUBSCRIBED: { word: 'Unsubscribed', meaning: 'Asked to be removed. Gets no campaigns.' },
   BOUNCED: { word: 'Bounced', meaning: 'Mail came back. Removed automatically to protect your delivery.' },
   QUARANTINED: { word: 'Blocked', meaning: 'We couldn’t verify that the email really came from the address shown. Nothing was done.' },
@@ -70,7 +67,7 @@ export const home = {
   checklistDone: 'All set. Everything is running.',
   tiles: {
     active: { label: 'Active subscribers', meaning: 'Receive your campaigns' },
-    pending: { label: 'Unconfirmed', meaning: 'Got a confirmation request and haven’t replied yet. They get no campaigns.' },
+    pending: { label: 'Unconfirmed', meaning: 'Asked to join and haven’t confirmed yet. They get no campaigns.' },
     broadcasts: { label: 'Campaigns sent', meaning: 'In the last 30 days' },
     files: { label: 'Files sent', meaning: 'Requested by email, in the last 30 days' },
   },
@@ -158,7 +155,7 @@ export const subscribers = {
   searchPlaceholder: 'Paste an address here',
   clearSearch: 'Clear search',
   columns: { email: 'Email', name: 'Name', status: 'Status', source: 'Joined by', activatedAt: 'Confirmed', lastMessage: 'Last email' },
-  source: { inbound_email: 'Sign-up email', dashboard: 'Added by hand', import: 'Imported', self_test: 'Your test email' },
+  source: { inbound_email: 'Sign-up email', dashboard: 'Added by hand', import: 'Imported', web_form: 'Signed up with a form', self_test: 'Your test email' },
   lastMessage: { delivered: 'Delivered', bounced: 'Bounced', complained: 'Marked as spam', sent: 'Sent', queued: 'On its way', failed: 'Not sent', skipped: 'Skipped' },
   ttl: { one: 'Deleted tomorrow unless confirmed', two: 'Deleted in 2 days unless confirmed', many: 'Deleted in {n} days unless confirmed' },
   ttlToday: 'Deleted today unless confirmed',
@@ -228,7 +225,6 @@ export const broadcasts = {
   sendingEta: 'Sending is under way and will finish around {when}.',
   sendingNoEta: 'Sending continues in the background. We’ll update this page when it’s done.',
   reportNotYet: 'This campaign hasn’t been sent yet.',
-  reportHeadline: 'Sent to {n} subscribers. {delivered} were delivered.',
   outcomes: {
     delivered: { label: 'Delivered', meaning: 'The reader’s mail server accepted the email.' },
     bounced: { label: 'Bounced', meaning: 'The address doesn’t exist or the inbox is full. Removed from the list automatically.' },
@@ -499,7 +495,7 @@ export const inbound = {
   title: 'Inbound log',
   tabs: { all: 'All', approvals: 'Waiting for you', quarantine: 'Blocked' },
   columns: { at: 'When', from: 'From (as shown)', to: 'To our address', what: 'What they asked', did: 'What we did' },
-  intents: { subscribe: 'Request to join', confirm: 'Sign-up confirmation', file: 'File request', unsub: 'Unsubscribe request', bare: 'General email' },
+  intents: { subscribe: 'Request to join', confirm: 'Sign-up confirmation', file: 'File request', unsub: 'Unsubscribe request', unsubscribe: 'Unsubscribe request', bare: 'General email', unknown: 'No request recognised' },
   outcomes: { processed: 'Handled', quarantined: 'Blocked', dropped: 'Not handled', received: 'Received', processing: 'In progress' },
   bodyPurged: 'The content of this email was deleted under the retention policy.',
   quarantineExplainerTitle: 'Why are emails blocked?',
@@ -837,7 +833,7 @@ export const imports = {
     invalid_syntax: { chip: 'Invalid address', text: 'The address isn’t valid: the @ or the ending is missing.' },
     role_address: { chip: 'Role address', text: 'An address of a role (such as info@), not of a person. We don’t write to it.' },
     duplicate_in_file: { chip: 'Duplicate in file', text: 'Already appears in the file.' },
-    already_on_list: { chip: 'Already on the list', text: 'Already on your list (active or unconfirmed).' },
+    already_on_list: { chip: 'Already on the list', text: 'Already on your list. Their status doesn’t change: anyone who was removed stays removed.' },
     not_invitable: { chip: 'Removed before', text: 'Asked to be removed in the past. We won’t contact them again.' },
     platform_domain: { chip: 'Service address', text: 'An address of this service itself. We don’t write to it.' },
     owner_address: { chip: 'Your address', text: 'This is your own address. We don’t write to it.' },
@@ -1091,7 +1087,7 @@ export const groups = {
   membersTitle: 'Members',
   membersEmpty: 'No one is in this group yet.',
   memberColumns: { email: 'Address', status: 'Status', source: 'How they were added', added: 'Added' },
-  memberSource: { import: 'From an imported file', manual: 'By hand', automation: 'By an automation' },
+  memberSource: { import: 'From an imported file', manual: 'By hand', form: 'With a sign-up form', automation: 'By an automation' },
   memberCount: 'Showing {shown} of {total}',
   loadMore: 'More members',
   writeToGroup: 'Write a campaign to this group',

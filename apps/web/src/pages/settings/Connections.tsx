@@ -14,6 +14,7 @@ import {
 import { main as he } from '../../i18n/index.ts';
 import { api, ApiError, type DriveConnectResponse, type DriveConnection } from '../../lib/api.ts';
 import { useQuery, useToast } from '../../lib/hooks.tsx';
+import { IntegrationsSettingsSection } from '../../components/integrations/shared.tsx';
 import { AssistantSettingsSection } from '../../components/assistantSettings.tsx';
 
 export function ConnectionsSection() {
@@ -136,6 +137,7 @@ export function ConnectionsSection() {
         </Section>
       ) : null}
 
+      <IntegrationsSettingsSection />
       <AssistantSettingsSection />
 
       <Modal

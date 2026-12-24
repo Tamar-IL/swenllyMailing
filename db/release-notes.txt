@@ -27,4 +27,10 @@ compatible 0385_automation_flow_values.sql    enum values that only the flows of
 stop-first 0386_automation_flows.sql          drops columns the old sweep and screens read, and replaces the unique key the old sweep names in ON CONFLICT
 stop-first 0387_automation_repeat.sql         the release before it takes the second time round for the first, and would send again or not at all
 compatible 0390_user_ui_language.sql          one new nullable column nothing old reads or writes
+compatible 0400_signup_form_enums.sql         enum values that only the forms of 0401 write
+stop-first 0401_signup_forms.sql              the old worker drops the "yes" of somebody who filled in a form, keeps what was typed past its time, and cannot read a group rule that asks about a form
+stop-first 0402_consent_records_web_form.sql  the old release shows a consent given through a form as an incomplete one that came by mail
+compatible 0405_api_keys.sql                  two new tables nothing old reads
+stop-first 0406_webhooks.sql                  its triggers run on every confirmation and removal, and fail until the policies that follow the migrations are in place; the old worker cannot deliver either
+compatible 0407_report_indexes.sql            indexes only
 stop-first 0415_unfinished_blocks.sql         the old release does not know a draft can have unfinished parts: it would send the message without them, with no warning

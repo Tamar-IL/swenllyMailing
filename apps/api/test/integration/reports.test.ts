@@ -172,7 +172,7 @@ describe('the reports', () => {
 
   it('shows each group with what happened among its people', async () => {
     const r = await report('?range=7');
-    assert.deepEqual(r.groups, { total: 1, rows: [{ id: group, name: 'צפת', active: 2, joined: 1, left: 1, bounced: 0, mailings: 1 }] });
+    assert.deepEqual(r.groups, { total: 1, rows: [{ id: group, name: 'צפת', archived: false, active: 2, joined: 1, left: 1, bounced: 0, mailings: 1 }] });
   });
 
   it('keeps to its own account, and refuses a period that is not one', async () => {

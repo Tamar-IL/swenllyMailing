@@ -105,7 +105,8 @@ describe('R20-6: the outbound breaker', () => {
     const bad = await tenantWithHistory('stale', { sends: 200, hard: 7 });
     const sentBefore = t.ses!.client.sends.length;
     const rows = await sendTo(bad, 'דיוור לרשימה ישנה');
-    assert.equal(t.ses!.client.sends.length, sentBefore, 'not one message left');
+    await t.app.worker.drain();
+    assert.equal(t.ses!.client.sends.length, sentBefore + 1, 'not one message left; the one mail is the notice to the owner that sending stopped');
     assert.ok(rows.every((r) => r.status !== 'sent'));
 
     const row = await tenantRowOf(bad.id);

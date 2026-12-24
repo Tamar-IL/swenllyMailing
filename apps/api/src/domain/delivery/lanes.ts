@@ -69,11 +69,13 @@ function publicLinkLane(deps: LaneDeps): DeliveryLane {
     audience: 'filtered-internet',
 
     isEnabled: (t) => deps.lanes.publicLink && t.publicLinkEnabled,
-    canCarry: () => true,     // one link, unlimited openers; no per-recipient cost at all
+    // One link, unlimited openers; no per-recipient cost at all. A file that waits for the owner is not published.
+    canCarry: (file) => file.waiting !== true,
 
     async prepare(file, tenant): Promise<LaneOutcome<LaneArtifact>> {
       if (!deps.lanes.publicLink) return disabled('global');
       if (!tenant.publicLinkEnabled) return disabled('tenant');
+      if (file.waiting) return { ok: false, reason: 'not_provisioned' };
 
       const existing = await deps.db.withTenant(file.tenantId, (tx) => findActivePublicLink(tx, file.tenantId, file.id));
       if (existing?.url && existing.linkId) {

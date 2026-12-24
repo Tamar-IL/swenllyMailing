@@ -139,6 +139,8 @@ export type OutboundMessage = {
   headers?: Header[];
   attachments?: OutboundAttachment[];
   inlinePictures?: OutboundInlinePicture[];
+  /** For the daily-limit meter only, never sent: whose message this is (`null` = the platform's) and whether it is a mailing. */
+  meter?: { holdId?: string; holdMs?: number; tenantId: string | null; mailing: boolean };
   /** Our own idempotency handle, echoed back on delivery events where the provider allows it. */
   tag?: string;
 };
@@ -163,7 +165,8 @@ export interface OutboundMailPort {
   verifyEventSignature(req: RawRequest): Promise<SignatureResult>;
   parseEvent(req: RawRequest): DeliveryEvent[];
   /** `inlinePictures`: this provider can carry `OutboundMessage.inlinePictures`. Absent = it cannot, and `send` refuses them. */
-  senderCapabilities(): { maxAttachmentBytes: number; dailyBudget: number; inlinePictures?: boolean };
+  /** `quotaWindow`: how the provider counts `dailyBudget`. Absent = `calendar_day`. */
+  senderCapabilities(): { maxAttachmentBytes: number; dailyBudget: number; inlinePictures?: boolean; quotaWindow?: 'calendar_day' | 'rolling_24h' };
   /**
    * OPTIONAL, called by the delivery route AFTER `verifyEventSignature` succeeded: a provider
    * control message that is not an event (SNS `SubscriptionConfirmation`). `handled: true` means

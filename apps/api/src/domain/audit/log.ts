@@ -57,6 +57,7 @@ export type AuditAction =
   // files, lanes and the Sharing Engine (Phases 5-7). AC-F7 reads this namespace.
   | 'file.uploaded'
   | 'file.lane_prepared'
+  | 'file.published'
   | 'file_request.received'
   | 'file_request.confirm_sent'          // A3: an unknown requester must confirm first
   | 'file_request.confirm_pending'
@@ -72,6 +73,10 @@ export type AuditAction =
   // outbound
   | 'mail.sent'
   | 'mail.failed'
+  | 'mail.expired_dropped'        // a code mail that could not leave before its code expired
+  | 'mail.skipped_stale'          // the person's state changed while the mail waited
+  | 'broadcast.waiting_limit'     // the provider said wait
+  | 'broadcast.rescued' | 'import.retried'           // the safety net restarted a mailing with no job
   // broadcast (Phase 4)
   | 'broadcast.scheduled'
   | 'broadcast.send_refused'       // AC-B4 lint / AC-B6 labelling gate
@@ -140,6 +145,8 @@ export type AuditAction =
   | 'outbound.provider_suspended'
   | 'outbound.provider_halt_cleared'
   | 'outbound.tenant_breaker_tripped'
+  /** A mail to the owner that is sent once in a while, not once for each event: this row is what the next one looks for. */
+  | 'owner.notice_sent'
   | 'outbound.tenant_resumed'
   // Subscription billing (`docs/06-prd-subscription-billing.md`, AC-A1). Every state change, every
   // charge attempt and every operator action on an account writes one of these. `detail` carries
@@ -170,6 +177,9 @@ export type AuditAction =
   | 'campaign_folder.created' | 'campaign_folder.renamed' | 'campaign_folder.deleted'
   | 'subscribers.bulk_action' | 'subscriber.edited'
   | 'subscriber_field.created' | 'subscriber_field.renamed' | 'subscriber_field.deleted' | 'subscriber_field.refused' | 'import.fields_updated'
+  // Sign-up forms. A dropped request carries its reason and never the address: nobody has shown it is theirs.
+  | 'signup_form.created' | 'signup_form.published' | 'signup_form.renamed' | 'signup_form.status_changed' | 'signup_form.deleted'
+  | 'signup_form.request_mailed' | 'signup_form.request_dropped' | 'signup_form.request_declined' | 'signup_form.details_confirmed'
   | 'template.created' | 'template.updated' | 'template.saved' | 'template.deleted'
   | 'picture.added' | 'picture.changed' | 'picture.removed' | 'brand.changed' | 'file.renamed' | 'file.hidden' | 'file.restored'
   | 'template.refused' | 'template.used'
@@ -177,8 +187,20 @@ export type AuditAction =
   | 'testsend.queued' | 'testsend.refused' | 'testsend.sent' | 'testsend.failed' | 'testsend.confirmed'
   // FT-2 Phase 3: the owner chose to skip a setup step, or took the choice back. Step name only.
   | 'setup.step_skipped' | 'setup.step_unskipped' | 'setup.mode_set'
+  // The public API and the outgoing webhooks. Names, scopes, hosts and ids only; never a key, a secret or an address of a person.
+  | 'api_key.created' | 'api_key.revoked' | 'api.write'
+  | 'webhook_endpoint.created' | 'webhook_endpoint.changed' | 'webhook_endpoint.deleted' | 'webhook_endpoint.secret_rotated'
+  | 'api_invites.paused' | 'api_invites.resumed'
+  | 'webhook_endpoint.paused' | 'webhook_endpoint.resumed' | 'webhook_endpoint.tested'
   // FT-2 Phase 4: the owner's own assistant off-switch, and clearing the conversation. No chat text in either.
-  | 'assistant.owner_switch_set' | 'assistant.conversation_cleared';
+  | 'assistant.owner_switch_set' | 'assistant.conversation_cleared'
+  // The team, and one person in several businesses. No address in `detail`: the subject id is the person or the invitation.
+  | 'team.invited' | 'team.invite_resent' | 'team.invite_cancelled' | 'team.joined' | 'team.role_changed' | 'team.removed'
+  | 'auth.business_switched'
+  // What the owner chose for messages that were already approved when the sender details changed.
+  | 'broadcast.approved_identity_kept' | 'broadcast.approved_identity_updated'
+  // Somebody who had already been removed answered why, in one word. Changes nothing else.
+  | 'unsubscribe.reason_recorded';
 
 export type AuditDecision = 'granted' | 'denied' | 'quarantined' | 'dropped' | 'accepted' | 'noop';
 

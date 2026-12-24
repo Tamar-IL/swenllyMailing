@@ -10,7 +10,7 @@
  *   WRITING_SEED=123 WRITING_GAMES=1   plays one game again, step by step
  */
 import { rtl, router, hooks, he, me } from './helpers/dom.tsx';
-import { draftServer, other, type Fate } from './helpers/draftServer.ts';
+import { draftServer, elsewhereMe, other, type Fate } from './helpers/draftServer.ts';
 import { describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate as soon } from 'node:timers/promises';
@@ -43,15 +43,15 @@ async function play(seed: number, say: (line: string) => void): Promise<void> {
   const box = (label: string) => (ui?.queryByLabelText(label) ?? null) as HTMLInputElement | null;
   const screen = () => `${box(he.composer.subject)?.value ?? ''}|${box(he.composer.body)?.value ?? ''}`;
   const button = (name: string) => (ui?.queryAllByRole('button', { name }) ?? []).find((b) => !(b as HTMLButtonElement).disabled) ?? null;
-  const copies = () => Array.from({ length: window.localStorage.length }, (_, i) => window.localStorage.key(i)!).filter((k) => k.startsWith('swenlly.unsaved.v1.u1.'))
+  const copies = () => Array.from({ length: window.localStorage.length }, (_, i) => window.localStorage.key(i)!).filter((k) => k.startsWith('swenlly.unsaved.v1.u1/t1.'))
     .map((k) => { const v = JSON.parse(window.localStorage.getItem(k)!) as { subject: string; body: string; mode: string }; return `${v.subject}|${v.mode === 'text' ? v.body : ''}`; });
   const safe = (t: string | null) => t === null || s.has(t) || copies().includes(t);
   /** The owner is told, in one of these sentences, that what is on the screen is not saved. */
-  const told = new RegExp([hw.save.offlineOnly, hw.save.expired, hw.save.other, hw.conflict.title, he.composer.draftSaveFailed].map((x) => x.slice(0, 20)).join('|'));
+  const told = new RegExp([hw.save.offlineOnly, hw.save.expired, hw.save.other, hw.save.business, hw.save.locked, hw.conflict.title, he.composer.draftSaveFailed].map((x) => x.slice(0, 20)).join('|'));
   const onScreen = () => ui !== null && screen() === newest;
   const check = async (when: string) => {
     assert.ok(s.wrong.length === 0, `${when}: ${s.wrong.join("; ")} ${JSON.stringify(s.writes)}`);
-    assert.ok([...s.rows.values()].every((r) => r.owner === 'u1'), `${when}: a draft was made in another account`);
+    assert.ok([...s.rows.values()].every((r) => r.owner === 't1'), `${when}: a draft was made in another account`);
     assert.ok(s.rows.size <= 1 + messages, `${when}: ${s.rows.size - 1} drafts for ${messages} messages`);
     if (safe(newest)) return;
     // Signed out in another tab: the browser may not keep them. They are still in front of the owner, and by the time a
@@ -104,7 +104,9 @@ async function play(seed: number, say: (line: string) => void): Promise<void> {
     [3, 'locked elsewhere', () => true, async () => { s.rows.get(pick([...s.rows.keys()]))!.locked = true; }],
     [3, 'the session ended', () => s.session !== null, async () => s.signOut()],
     [3, 'signed in again elsewhere', () => true, async () => { s.signIn(me); window.dispatchEvent(new Event('focus')); await flush(); }],
-    [2, 'somebody else signed in elsewhere', () => true, async () => s.signIn(other)],
+    [2, 'somebody else signed in elsewhere', () => true, async () => s.signIn(rnd() < 0.5 ? other : { ...other, tenant: me.tenant })],
+    [3, 'another business opened elsewhere', () => true, async () => s.signIn(elsewhereMe)],
+    [8, 'back to this business', () => button(hw.business.back) !== null, () => click(hw.business.back)],
     [2, 'signed out in another tab', () => true, async () => {
       s.signOut(); u.markSignedOut(); u.dropAllUnsaved();
       window.dispatchEvent(Object.assign(new Event('storage'), { key: u.SIGNED_OUT })); await flush();
@@ -112,6 +114,7 @@ async function play(seed: number, say: (line: string) => void): Promise<void> {
     }],
     [4, 'reload', () => ui !== null, async () => { await leave(); if (s.session === null || s.session.who !== me) s.signIn(me); await load(address()); }],
     [8, 'sign in over the page', () => box(he.login.password) !== null, async () => {
+      s.landsIn = rnd() < 0.3 ? elsewhereMe : me;
       const pass = box(he.login.password)!; fireEvent.change(pass, { target: { value: rnd() < 0.8 ? 'right' : 'wrong' } });
       fireEvent.submit(pass.closest('form')!); await flush();
     }],
@@ -153,6 +156,7 @@ async function play(seed: number, say: (line: string) => void): Promise<void> {
     if (box(he.login.password)) { fireEvent.change(box(he.login.password)!, { target: { value: 'right' } }); fireEvent.submit(box(he.login.password)!.closest('form')!); await flush(); }
     if (button(he.composerFt2.unlock)) await click(he.composerFt2.unlock);
     if (button(hw.conflict.keepCopy)) { messages += 1; await click(hw.conflict.keepCopy); }
+    if (button(hw.business.back)) await click(hw.business.back);
     if (button(hw.signIn.open)) await click(hw.signIn.open);
     if (button(hw.save.retry)) await click(hw.save.retry);
     await flush(31_000);

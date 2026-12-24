@@ -27,8 +27,8 @@ export const me = {
 import { checkFixture } from './contract.ts';
 
 export type Reply = { status?: number; json: unknown };
-export type Handler = (req: { method: string; body: Record<string, unknown> | undefined; path: string; csrf: string | undefined }) => Reply | Promise<Reply>;
-export type Call = { path: string; method: string; body: Record<string, unknown> | undefined };
+export type Handler = (req: { method: string; body: Record<string, unknown> | undefined; path: string; csrf: string | undefined; business?: string | undefined }) => Reply | Promise<Reply>;
+export type Call = { path: string; method: string; body: Record<string, unknown> | undefined; headers: Record<string, string> };
 
 /**
  * Routes are keyed `METHOD /path` (query ignored) or `/path` (any method). A request with no route
@@ -40,13 +40,13 @@ export function installFetch(routes: Record<string, Handler>, live = false): Cal
   const all: Record<string, Handler> = live ? routes : { '/api/auth/me': () => ({ json: me }), ...routes };
   (globalThis as Record<string, unknown>)['fetch'] = async (input: string, init?: { method?: string; body?: string; headers?: Record<string, string> }) => {
     const method = init?.method ?? 'GET';
-    const body = init?.body ? JSON.parse(init.body) as Record<string, unknown> : undefined;
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : undefined;
     const full = String(input);
     const path = full.split('?')[0]!;
-    log.push({ path: full, method, body });
+    log.push({ path: full, method, body, headers: init?.headers ?? {} });
     const handler = all[`${method} ${full}`] ?? all[`${method} ${path}`] ?? all[path];
     if (!handler) return new Response(JSON.stringify({ error: 'not_found' }), { status: 404 });
-    const out = await handler({ method, body, path: full, csrf: init?.headers?.['x-swenlly-csrf'] });
+    const out = await handler({ method, body, path: full, csrf: init?.headers?.['x-swenlly-csrf'], business: init?.headers?.['x-swenlly-business'] });
     // Fixtures are checked against what the server really answers (helpers/contract.ts), but only
     // successful answers: an error body is a test of the error path.
     if ((out.status ?? 200) < 400 && typeof out.json !== 'string') checkFixture(method, path, out.json);

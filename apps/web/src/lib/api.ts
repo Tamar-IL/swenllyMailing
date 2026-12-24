@@ -37,6 +37,21 @@ export class ApiError extends Error {
 }
 
 let csrfToken: string | null = null;
+/** The business this page shows. The server refuses (409 `business_changed`) when another one was opened since, in any tab. */
+let businessId: string | null = null;
+let onBusinessChanged: () => void = () => {};
+export const setBusiness = (id: string | null): void => { businessId = id; };
+export const listenBusinessChanged = (fn: () => void): void => { onBusinessChanged = fn; };
+/** What every request carries, the uploads that do not go through `api()` included. */
+export const pageHeaders = (write: boolean): Record<string, string> => ({
+  accept: 'application/json', ...(write ? { 'x-swenlly-csrf': csrfToken ?? 'bootstrap' } : {}), ...(businessId === null ? {} : { 'x-swenlly-business': businessId }),
+});
+/** Every refused answer passes here, so no caller can forget to notice that the business changed. */
+export function refusal(status: number, body: Record<string, unknown>, fallback: string): ApiError {
+  const code = typeof body['error'] === 'string' ? body['error'] : 'error';
+  if (code === 'business_changed') onBusinessChanged();
+  return new ApiError(status, code, typeof body['message'] === 'string' ? body['message'] : fallback, body);
+}
 
 export const setCsrfToken = (token: string | null): void => { csrfToken = token; };
 export const getCsrfToken = (): string | null => csrfToken;
@@ -45,7 +60,7 @@ export const getCsrfToken = (): string | null => csrfToken;
  * Signed in again in another tab: the cookie is new and the token here is old, so the server refuses with `csrf_invalid`
  * BEFORE it does anything, and any request may be sent again. The auth provider says who the session belongs to now.
  */
-export type Renewed = 'same' | 'other' | 'anonymous' | 'offline';
+export type Renewed = 'same' | 'otherBusiness' | 'other' | 'anonymous' | 'offline';
 let renewal: (() => Promise<Renewed>) | null = null;
 export const setCsrfRenewal = (fn: (() => Promise<Renewed>) | null): void => { renewal = fn; };
 
@@ -55,17 +70,20 @@ type Options = {
   signal?: AbortSignal;
   /** The token to send instead of this page's own. */
   csrf?: string;
+  /** Ask in whatever business the session is now: only to find out which, or to come back to this page's own. */
+  anyBusiness?: boolean;
 };
 
 export async function api<T>(path: string, options: Options = {}): Promise<T> {
   const method = options.method ?? 'GET';
-  const headers: Record<string, string> = { accept: 'application/json' };
+  const headers = pageHeaders(method !== 'GET');
+  if (options.csrf !== undefined) headers['x-swenlly-csrf'] = options.csrf;
+  if (options.anyBusiness) delete headers['x-swenlly-business'];
   if (method !== 'GET') {
     headers['content-type'] = 'application/json';
     // Before the first `/api/auth/me` there is no session-bound token; the server accepts any
     // non-empty value on a pre-session route (login, reset) because the defence there is that a
-    // cross-site form cannot set a custom header at all. See http/kernel.ts.
-    headers['x-swenlly-csrf'] = options.csrf ?? csrfToken ?? 'bootstrap';
+    // cross-site form cannot set a custom header at all. See http/kernel.ts and `pageHeaders`.
   }
 
   let response: Response;
@@ -94,18 +112,19 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
 
   if (!response.ok) {
     const body = (payload ?? {}) as Record<string, unknown>;
-    if (response.status === 403 && body['error'] === 'csrf_invalid' && renewal && options.csrf === undefined) {
-      const now = await renewal();
-      if (now === 'same') return api<T>(path, { ...options, csrf: csrfToken ?? '' });
-      throw now === 'other' ? new ApiError(403, 'signed_in_as_other', 'the session belongs to somebody else')
-        : now === 'anonymous' ? new ApiError(401, 'unauthorized', 'not signed in') : new ApiError(0, 'offline', 'network request failed');
+    if (response.status === 403 && renewal && options.csrf === undefined) {
+      if (body['error'] === 'csrf_invalid') {
+        const now = await renewal();
+        if (now === 'same') return api<T>(path, { ...options, csrf: csrfToken ?? '' });
+        // Told as the server tells it when only the page's business is out of date, so every screen hears of it.
+        if (now === 'otherBusiness') throw refusal(409, { error: 'business_changed' }, 'another business was opened in this browser');
+        throw now === 'other' ? new ApiError(403, 'signed_in_as_other', 'the session belongs to somebody else')
+          : now === 'anonymous' ? new ApiError(401, 'unauthorized', 'not signed in') : new ApiError(0, 'offline', 'network request failed');
+      }
+      // The owner became an editor while this page was open: what only an owner may do leaves the screen.
+      if (body['error'] === 'owner_only') void renewal();
     }
-    throw new ApiError(
-      response.status,
-      typeof body['error'] === 'string' ? body['error'] : 'error',
-      typeof body['message'] === 'string' ? body['message'] : response.statusText,
-      body,
-    );
+    throw refusal(response.status, body, response.statusText);
   }
   return payload as T;
 }
@@ -124,7 +143,7 @@ export async function uploadFile(file: File): Promise<UploadResult> {
   try {
     response = await fetch('/api/files', {
       method: 'POST',
-      headers: { accept: 'application/json', 'x-swenlly-csrf': csrfToken ?? 'bootstrap' },
+      headers: pageHeaders(true),
       credentials: 'same-origin',
       body,
     });
@@ -139,12 +158,7 @@ export async function uploadFile(file: File): Promise<UploadResult> {
   }
   if (!response.ok) {
     const errBody = (payload ?? {}) as Record<string, unknown>;
-    throw new ApiError(
-      response.status,
-      typeof errBody['error'] === 'string' ? errBody['error'] : 'error',
-      typeof errBody['message'] === 'string' ? errBody['message'] : response.statusText,
-      errBody,
-    );
+    throw refusal(response.status, errBody, response.statusText);
   }
   return payload as UploadResult;
 }
@@ -160,12 +174,15 @@ export async function uploadFile(file: File): Promise<UploadResult> {
 export type SubscriberStatus = 'ACTIVE' | 'PENDING' | 'UNSUBSCRIBED' | 'BOUNCED';
 
 export type Me = {
+  /** `member` is an editor: prepares, never sends or changes who receives. */
   user: { id: string; email: string; displayName: string; role: 'owner' | 'member' };
   tenant: {
     id: string; slug: string; displayName: string; ownerEmail: string;
     consentMode: 'double_opt_in' | 'single_opt_in';
     /** Absent (false) until Phase 4: nothing that mentions the assistant is shown without it. */
     assistantEnabled: boolean;
+    /** The clock the business works by; Israel when absent. */
+    timezone?: string;
   };
   addresses: { subscribe: string; bare: string };
   csrfToken: string;
@@ -178,9 +195,10 @@ export type Heartbeat = {
 };
 
 export type ActionStripCard = {
-  kind: 'quarantine' | 'approvals' | 'bounces' | 'broadcast_failed' | 'rate_limited';
+  kind: 'sending_stopped' | 'broadcast_paused' | 'quarantine' | 'approvals' | 'bounces' | 'broadcast_failed' | 'rate_limited' | 'files_waiting';
   severity: 'warn' | 'danger';
   count: number;
+  latestAt?: string;
   broadcastId?: string;
   subject?: string;
 };
@@ -250,6 +268,8 @@ export type PeopleRow = SubscriberRow & { groups: { id: string; name: string }[]
 export type SubscriberPage = { rows: PeopleRow[]; nextCursor: string | null; total: number; counts: Record<SubscriberStatus, number> | null };
 export type SubscriberProfile = {
   groups: { id: string; name: string; smart: boolean }[]; fields: Record<string, string>; lastSentAt: string | null;
+  /** Typed into a public form and not touched since: `name`, or a field's id. */
+  fromForm?: string[];
   /** `null` also for a member: the note is the owner's own. */
   note: string | null; noteAt: string | null;
 };
@@ -287,7 +307,7 @@ export type ConsentProof = {
   releasedBy: { userId: string; displayName: string; email: string } | null;
   /** FT-2: `owner_attestation` = the owner's own statement (no verified request leg); the web
    *  certificate must not render a verified-request badge for it. Optional for older payloads. */
-  requestKind?: 'inbound_email' | 'owner_attestation';
+  requestKind?: 'inbound_email' | 'owner_attestation' | 'web_form';
   consentBasis?: string | null;
 };
 
@@ -333,7 +353,7 @@ export type BroadcastSummary = {
     materialized: number; queued: number; sent: number; delivered: number;
     bounced: number; complained: number; skipped: number; noLongerActive: number;
   };
-  paced: { sent: number; total: number; nextWindowAt: string | null; estimatedCompletionAt: string | null };
+  paced: { sent: number; total: number; nextWindowAt: string | null; estimatedCompletionAt: string | null; waitingOnLimit?: boolean };
 };
 
 export type BroadcastReport = BroadcastSummary & {
@@ -444,6 +464,8 @@ export type FileSummary = {
   createdAt: string; status: 'active' | 'deleted'; recipientCount: number; hasPublicLink: boolean;
   /** Off the owner's list; links and request addresses still work. */
   hidden?: boolean;
+  /** An editor added it and no owner approved it yet: it has no link and no request address. */
+  waiting?: { addedBy: string | null } | null;
   /**
    * Drive connection tier, UX §4.1 — additive. Which store the file's live copy actually lives in:
    * `'customer_drive'` / `'central'` for a private-share file, `null` for one that has only ever
@@ -481,7 +503,7 @@ export type FileDetail = FileSummary & {
 export type UploadResult = {
   file: FileDetail;
   summary: { recipients: number; denied: number; pending: number };
-  steps: { stored: 'ok'; publicLink: 'ok' | 'skipped_disabled' | 'failed'; requestAddress: 'ok' };
+  steps: { stored: 'ok'; publicLink: 'ok' | 'skipped_disabled' | 'failed' | 'waiting'; requestAddress: 'ok' | 'waiting' };
   publicLinkError: string | null;
 };
 
@@ -656,6 +678,9 @@ export type SettingsView = {
     unsubscribeIntro: string; welcomeText: string | null;
     /** D9 — built. Asia/Jerusalem local hour, 0-23; default true / 8. */
     digestEnabled: boolean; digestHourLocal: number;
+    website: string; address: string; phone: string; contactPerson: string; timezone: string;
+    notifyDone: boolean; notifyNewSubscribers: boolean; notifyImport: boolean; notifyTrouble: boolean;
+    askReason: boolean;
   };
   consentModeEditable: false;
   unsubscribeCore: string;
@@ -761,6 +786,8 @@ export type ImportMapping = {
 };
 
 export type ImportBatch = {
+  /** It says "working" but no job is: it failed, and can be run again. */
+  stalled?: boolean;
   /** {fieldId: cells that could not be read}. */
   fieldIssues?: Record<string, number>;
   /** When the owner put the file's details on people who were already on the list. */
@@ -840,7 +867,7 @@ export async function uploadImportFile(file: File): Promise<ImportBatch> {
   try {
     response = await fetch(`/api/imports?kind=${kind}`, {
       method: 'POST',
-      headers: { accept: 'application/json', 'x-swenlly-csrf': csrfToken ?? 'bootstrap' },
+      headers: pageHeaders(true),
       credentials: 'same-origin',
       body,
     });
@@ -855,12 +882,7 @@ export async function uploadImportFile(file: File): Promise<ImportBatch> {
   }
   if (!response.ok) {
     const errBody = (payload ?? {}) as Record<string, unknown>;
-    throw new ApiError(
-      response.status,
-      typeof errBody['error'] === 'string' ? errBody['error'] : 'error',
-      typeof errBody['message'] === 'string' ? errBody['message'] : response.statusText,
-      errBody,
-    );
+    throw refusal(response.status, errBody, response.statusText);
   }
   return payload as ImportBatch;
 }
@@ -893,7 +915,7 @@ export type GroupView = {
 };
 
 export type GroupMemberRow = {
-  subscriberId: string; email: string; status: string; addedAt: string; source: 'import' | 'manual' | 'rule';
+  subscriberId: string; email: string; status: string; addedAt: string; source: 'import' | 'manual' | 'rule' | 'form';
 };
 export type GroupMembersPage = { rows: GroupMemberRow[]; total: number; page: number };
 
@@ -966,6 +988,8 @@ export type BroadcastReview = {
   restUntil?: string | null;
   sendLockedAt: string | null;
   fromTemplateId: string | null;
+  /** How long this send takes at today's limit. */
+  pace?: { days: number | null; today: number; perDay: number; ahead: number; people: number; dailyLimit: number; finishAt: string | null };
   audience: {
     kind: AudienceKind | null; groupId: string | null; groupName: string | null; groupArchived: boolean;
     /** The chosen group was deleted: the draft has NO audience and the owner must choose (S-3). */
@@ -1030,6 +1054,7 @@ export type RuleCondition =
   | { kind: 'broadcast'; op: 'received' | 'not_received'; broadcastId: string }
   | { kind: 'mailed'; op: 'within' | 'not_within'; days: number }
   | { kind: 'source'; op: 'is'; value: 'import' | 'inbound_email' }
+  | { kind: 'form'; op: 'joined' | 'not_joined'; formId: string | null }
   | { kind: 'file'; op: 'requested' | 'not_requested'; fileId: string | null }
   | { kind: 'field'; op: string; fieldId: string; value?: string | number }
   | { kind: 'activity'; op: 'silent'; days: number };
@@ -1078,10 +1103,38 @@ export type Trial = {
 };
 
 export type ResultNumbers = { sent: number; bounced: number; complained: number; unsubscribed: number; fileRequests: number };
-export type BroadcastResult = ResultNumbers & { id: string; subject: string; at: string | null };
 export type VariantResult = ResultNumbers & { variant: 'a' | 'b'; subject: string };
-export type Reports = {
-  active: number; months: { month: string; joined: number; left: number; bounced: number }[];
-  broadcasts: BroadcastResult[]; automations: (BroadcastResult & { automation: string; position: number })[];
-};
 export type CopyOutcome = { broadcast: DraftBroadcast; droppedFiles: number; droppedConditions: number; groupId?: string };
+
+// ---------------------------------------------------------------------------------------------
+// The account: businesses, team, plan and usage, the bell (apps/api/src/http/routes/{team,account}.ts)
+// ---------------------------------------------------------------------------------------------
+
+export type Role = Me['user']['role'];
+export type Business = { id: string; name: string; role: Role; active: boolean };
+export type TeamMember = { userId: string; email: string; displayName: string; role: Role; joinedAt: string; you: boolean };
+export type TeamInvite = { id: string; email: string; role: Role; invitedBy: string | null; lastSentAt: string; expiresAt: string; expired: boolean };
+export type TeamView = { members: TeamMember[]; invites: TeamInvite[] };
+export type InviteSeen = { businessName: string; role: Role; hasAccount: boolean };
+export type ApprovedMessage = { id: string; subject: string; kind: 'broadcast' | 'automation'; scheduledAt: string | null };
+export type Notice = ActionStripCard & { latestAt: string; unread: boolean };
+export type Notices = { items: Notice[]; unread: number };
+export type BillingView = {
+  enabled: boolean;
+  state: 'trialing' | 'active' | 'past_due' | 'trial_expired' | 'suspended' | 'canceled';
+  plan: { code: string; nameHe: string; priceAgorot: number; isTrial: boolean };
+  period: { start: string; end: string };
+  nextCharge: { at: string; amountAgorot: number; isRetry: boolean } | null;
+  cancelAtPeriodEnd: boolean; paymentMethodLabel: string | null; hasPaymentMethod: boolean; trialSendsApproved: boolean | null;
+  usage: {
+    sends: { used: number; sent: number; reserved: number; limit: number };
+    activeSubscribers: { count: number; limit: number; ceiling: number };
+    storage: { usedBytes: number; limitBytes: number };
+  };
+};
+
+/** `GET /api/sending-capacity`: today's use of the daily sending limit. */
+export type SendingCapacity = {
+  dailyLimit: number; reserved: number; usedToday: number; roomToday: number; perDay: number;
+  waitingMail: number; committed: number; windowEndsAt: string;
+};

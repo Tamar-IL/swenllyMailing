@@ -15,5 +15,5 @@ export const LINT_FIELDS_HE = {
 export const EXPORT_HE = {
   header: { email: 'אימייל', name: 'שם', status: 'סטטוס', source: 'מקור', joined: 'הצטרפות', left: 'הסרה', groups: 'קבוצות' },
   status: { ACTIVE: 'פעיל', PENDING: 'ממתין לאישור', UNSUBSCRIBED: 'הוסר', BOUNCED: 'כתובת לא תקינה' } as Record<string, string>,
-  source: { import: 'ייבוא', inbound_email: 'הצטרפות במייל', dashboard: 'הוספה ידנית', self_test: 'בדיקה' } as Record<string, string>,
+  source: { import: 'ייבוא', inbound_email: 'הצטרפות במייל', dashboard: 'הוספה ידנית', web_form: 'טופס הרשמה', self_test: 'בדיקה' } as Record<string, string>,
 };

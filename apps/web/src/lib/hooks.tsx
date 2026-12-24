@@ -12,7 +12,8 @@ import {
   createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
   type ReactNode,
 } from 'react';
-import { api, ApiError, setCsrfRenewal, setCsrfToken, type Me, type Renewed } from './api.ts';
+import { api, ApiError, getCsrfToken, listenBusinessChanged, setBusiness, setCsrfRenewal, setCsrfToken, type Me, type Renewed } from './api.ts';
+import { setBusinessZone } from './zone.ts';
 import { clearAssistantBrowserState } from './assistantLog.ts';
 import { dropAllUnsaved, markSignedOut, maySignOut, sessionLives, signOutMark } from './unsaved.ts';
 
@@ -37,6 +38,10 @@ type AuthContextValue = {
    * same business; `csrf` is the token of whoever it is, for signing in over them.
    */
   renew: () => Promise<{ now: Renewed; csrf?: string }>;
+  /** The same person has another business open: open this page's own again, for the session. False: not possible. */
+  returnHere: () => Promise<boolean>;
+  /** Another business was opened in this browser: nothing on this page can be saved or loaded any more. */
+  businessChanged: boolean;
   refresh: () => Promise<void>;
   signOut: () => Promise<void>;
 };
@@ -45,9 +50,14 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ status: 'loading' });
+  const [businessChanged, setBusinessChanged] = useState(false);
+  useEffect(() => { listenBusinessChanged(() => setBusinessChanged(true)); return () => listenBusinessChanged(() => {}); }, []);
 
   const takeUp = useCallback((me: Me, mark: string | null) => {
     setCsrfToken(me.csrfToken);
+    setBusiness(me.tenant.id);
+    setBusinessZone(me.tenant.timezone);
+    setBusinessChanged(false);
     sessionLives(mark);
     signedInAs = whoOf(me);
     setState({ status: 'signedIn', me });
@@ -61,10 +71,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // confusingly (the request is rejected while the owner is plainly signed in).
       takeUp(me, mark);
     } catch (err) {
-      setCsrfToken(null);
       // Only a 401 means "not signed in". A network failure must NOT bounce the owner to the
       // login screen — that would discard whatever they were doing over a dropped packet.
-      if (err instanceof ApiError && err.isUnauthorized) { clearAssistantBrowserState(); signedInAs = null; setState({ status: 'anonymous' }); }
+      if (err instanceof ApiError && err.isUnauthorized) { setCsrfToken(null); setBusiness(null); clearAssistantBrowserState(); signedInAs = null; setState({ status: 'anonymous' }); }
       else setState((prev) => (prev.status === 'signedIn' ? prev : { status: 'anonymous' }));
     }
   }, [takeUp]);
@@ -74,19 +83,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     asking.current ??= (async (): Promise<{ now: Renewed; csrf?: string }> => {
       const mark = signOutMark();
       try {
-        const me = await api<Me>('/api/auth/me');
-        if (signedInAs !== whoOf(me)) return { now: 'other', csrf: me.csrfToken };
+        const me = await api<Me>('/api/auth/me', { anyBusiness: true });
+        if (signedInAs !== whoOf(me)) return { now: signedInAs?.split('/')[0] === me.user.id ? 'otherBusiness' : 'other', csrf: me.csrfToken };
         takeUp(me, mark);
         return { now: 'same' };
       } catch (err) { return { now: err instanceof ApiError && err.isUnauthorized ? 'anonymous' : 'offline' }; }
     })().finally(() => { asking.current = null; });
     return asking.current;
   }, [takeUp]);
+  const returnHere = useCallback(async () => {
+    const at = await renew(), businessId = signedInAs?.split('/')[1];
+    if (at.now !== 'otherBusiness') return at.now === 'same';
+    try { await api('/api/businesses/switch', { method: 'POST', body: { businessId }, csrf: at.csrf ?? '', anyBusiness: true }); } catch { return false; }
+    return (await renew()).now === 'same';
+  }, [renew]);
   useEffect(() => { setCsrfRenewal(async () => (await renew()).now); return () => setCsrfRenewal(null); }, [renew]);
 
   const signOut = useCallback(async () => {
-    if (!(await maySignOut(signedInAs?.split('/')[0] ?? null))) return;
-    try { await api('/api/auth/logout', { method: 'POST' }); } catch { /* sign out regardless */ }
+    if (!(await maySignOut(signedInAs))) return;
+    setBusiness(null);   // signing out is for the person, whichever business this page still shows
+    const logout = () => api('/api/auth/logout', { method: 'POST', csrf: getCsrfToken() ?? 'bootstrap' });
+    try {
+      await logout().catch(async (err: unknown) => {
+        // The token of a page whose business changed since: take a fresh one, or the session would stay open behind the login screen.
+        if (!(err instanceof ApiError) || err.status !== 403) throw err;
+        setCsrfToken((await api<Me>('/api/auth/me')).csrfToken);
+        await logout();
+      });
+    } catch { /* sign out regardless */ }
     setCsrfToken(null);
     clearAssistantBrowserState();
     signedInAs = null;
@@ -97,7 +121,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => { void refresh(); }, [refresh]);
 
-  const value = useMemo(() => ({ state, refresh, renew, signOut }), [state, refresh, renew, signOut]);
+  const value = useMemo(() => ({ state, businessChanged, refresh, renew, returnHere, signOut }), [state, businessChanged, refresh, renew, returnHere, signOut]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
@@ -113,6 +137,14 @@ export function useMe(): Me {
   if (state.status !== 'signedIn') throw new Error('useMe called while not signed in');
   return state.me;
 }
+
+/** Whether the signed-in person owns the open business. An editor prepares; the server refuses the rest (`editorAccess.ts`). */
+export function useIsOwner(): boolean {
+  const state = useContext(AuthContext)?.state;
+  return state?.status !== 'signedIn' || state.me.user.role === 'owner';
+}
+/** What only the owner may do is left out for an editor. The server refuses it either way. */
+export function OwnerOnly({ children, instead = null }: { children: ReactNode; instead?: ReactNode }) { return useIsOwner() ? <>{children}</> : <>{instead}</>; }
 
 // ---------------------------------------------------------------------------------------------
 // Data

@@ -39,7 +39,6 @@ export const AUTOMATION_ROUTES: readonly DashboardRoute[] = [
     method: 'POST', url: '/api/automations', auth: 'session', capability: 'owner_commit',
     review: { none: 'creates an automation that is OFF and has no messages; nothing is sent' },
     handler: async (ctx) => {
-      requireOwner(ctx);
       return { automation: await withRefusals(ctx, async (tx) => createAutomation(tx, { ...await actor(ctx, tx), name: ctx.body['name'], trigger: trigger(ctx.body['trigger']) })) };
     },
   },
@@ -55,7 +54,6 @@ export const AUTOMATION_ROUTES: readonly DashboardRoute[] = [
     method: 'PATCH', url: '/api/automations/:id', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'automation',
     review: { none: 'edits an automation that is OFF; turning it on is review-bound' },
     handler: async (ctx) => {
-      requireOwner(ctx);
       const id = idParam(ctx, 'automation');
       return { automation: await withRefusals(ctx, async (tx) => updateAutomation(tx, { ...await actor(ctx, tx), id,
         ...('name' in ctx.body ? { name: ctx.body['name'] } : {}), ...('trigger' in ctx.body ? { trigger: trigger(ctx.body['trigger']) } : {}),
@@ -77,7 +75,6 @@ export const AUTOMATION_ROUTES: readonly DashboardRoute[] = [
     review: { none: 'adds a step to an automation that is OFF; turning it on is review-bound' },
     ownIdProbe: { body: { delayMinutes: 0, subject: 'ברוכים הבאים', bodyText: 'שלום' }, expectStatus: 200 },
     handler: async (ctx) => {
-      requireOwner(ctx);
       const id = idParam(ctx, 'automation');
       return { automation: await withRefusals(ctx, async (tx): Promise<AutomationView> => addStep(tx, { ...named(ctx.body, STEP_KEYS), ...await actor(ctx, tx), id, delayMinutes: ctx.body['delayMinutes'],
         subject: text(ctx.body['subject']), bodyText: text(ctx.body['bodyText']), platformMailDomain: ctx.deps.compose.platformMailDomain,
@@ -89,7 +86,6 @@ export const AUTOMATION_ROUTES: readonly DashboardRoute[] = [
     review: { none: 'changes a step of an automation that is OFF; turning it on is review-bound' },
     ownIdProbe: { body: { delayMinutes: 5 }, expectStatus: 404 },
     handler: async (ctx) => {
-      requireOwner(ctx);
       const id = idParam(ctx, 'automation'); const stepId = ctx.params['stepId'] ?? '';
       if (!isUuid(stepId)) throw notFound('step');
       return { automation: await withRefusals(ctx, async (tx) => updateStep(tx, { ...named(ctx.body, ['delayMinutes', ...STEP_KEYS]), ...await actor(ctx, tx), id, stepId })) };
@@ -100,7 +96,6 @@ export const AUTOMATION_ROUTES: readonly DashboardRoute[] = [
     review: { none: 'removes a step nobody received from an automation that is OFF' },
     ownIdProbe: { expectStatus: 404 },
     handler: async (ctx) => {
-      requireOwner(ctx);
       const id = idParam(ctx, 'automation'); const stepId = ctx.params['stepId'] ?? '';
       if (!isUuid(stepId)) throw notFound('step');
       return { automation: await withRefusals(ctx, async (tx) => removeStep(tx, { ...await actor(ctx, tx), id, stepId })) };

@@ -36,11 +36,13 @@ export type FileSummary = {
   hasPublicLink: boolean;
   /** Taken off the list by the owner; every link and request address still works. */
   hidden: boolean;
+  /** Set while an editor's file waits for an owner: it has no link and no address, and who added it (null: no longer in the team). */
+  waiting: { addedBy: string | null } | null;
 };
 
 type FileRow = {
   id: string; name: string; size_bytes: string; content_type: string | null;
-  created_at: Date; status: string; recipient_count: string; has_public_link: boolean; hidden: boolean;
+  created_at: Date; status: string; recipient_count: string; has_public_link: boolean; hidden: boolean; waiting: boolean; added_by: string | null;
 };
 
 const toSummary = (r: FileRow): FileSummary => ({
@@ -53,6 +55,7 @@ const toSummary = (r: FileRow): FileSummary => ({
   recipientCount: Number(r.recipient_count ?? 0),
   hasPublicLink: r.has_public_link,
   hidden: r.hidden,
+  waiting: r.waiting ? { addedBy: r.added_by } : null,
 });
 
 /**
@@ -72,6 +75,7 @@ const toSummary = (r: FileRow): FileSummary => ({
 const FILE_COLUMNS = `
   f.id, f.name, f.size_bytes::text AS size_bytes, f.content_type, f.created_at,
   f.status::text AS status, (f.archived_at IS NOT NULL) AS hidden,
+  (f.waiting_since IS NOT NULL) AS waiting, (SELECT u.display_name FROM users u WHERE u.id = f.created_by) AS added_by,
   (SELECT count(DISTINCT v.recipient_email)::text FROM v_file_recipients v
     WHERE v.tenant_id = f.tenant_id AND v.file_id = f.id AND v.revoked_at IS NULL) AS recipient_count,
   EXISTS (SELECT 1 FROM public_links p
@@ -89,7 +93,7 @@ export async function listFiles(tx: Tx, opts: { limit?: number; offset?: number;
   const r = await tx.query<FileRow>(
     `SELECT ${FILE_COLUMNS} FROM files f
       WHERE ${filter}
-      ORDER BY f.created_at DESC, f.id LIMIT $3 OFFSET $4`, [...args, Math.min(Math.max(opts.limit ?? 100, 1), 500), Math.max(opts.offset ?? 0, 0)]);
+      ORDER BY (f.waiting_since IS NOT NULL) DESC, f.created_at DESC, f.id LIMIT $3 OFFSET $4`, [...args, Math.min(Math.max(opts.limit ?? 100, 1), 500), Math.max(opts.offset ?? 0, 0)]);
   return { files: r.rows.map(toSummary), total };
 }
 

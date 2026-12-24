@@ -22,6 +22,7 @@ import type { Queue } from '../../jobs/queue.ts';
 import { renderTemplate, type TemplateId, type TemplateParams } from './templates.ts';
 import type { DigestContent } from '../digest/compose.ts';
 import { systemSender, type MachineReplyTo } from '../tenant/senderIdentity.ts';
+import { parseTenantSettings } from '../tenant/settings.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 import type { OutboundMessage } from '../../ports/types.ts';
 import { audit } from '../audit/log.ts';
@@ -48,6 +49,7 @@ export type SendMailPayload = {
     /** D9 — see `templates.ts`'s `TemplateParams.digest` and `jobs/handlers/digest.ts`'s header
      *  for why this is the one payload that carries already-rendered content, not raw facts. */
     digest?: DigestContent;
+    consentText?: string;
   };
   /**
    * The attachment lane (AC-F4). A BLOB KEY, never the bytes: the same rule that keeps rendered
@@ -127,6 +129,9 @@ export async function enqueueMail(
     tenantId: payload.tenantId,
     payload: payload as unknown as Record<string, unknown>,
     idempotencyKey: opts.idempotencyKey ?? null,
+    // An outage of the provider must not lose a confirmation: with the 5 minute ceiling this is over two hours of tries.
+    // (A rate limit spends no attempt at all, see `jobs/worker.ts`.)
+    maxAttempts: 30,
     ...(opts.delayMs !== undefined ? { delayMs: opts.delayMs } : {}),
   });
 }
@@ -141,6 +146,7 @@ export function buildOutbound(
     ownerContact: tenant.ownerEmail,
     ownerWelcomeText: payload.params.ownerWelcomeText ?? null,
     at,
+    ...(payload.templateId === 'unsubscribe_ack' && parseTenantSettings(tenant.settings).askReason ? { askReason: true } : {}),
     ...(payload.params.pendingTtlDays !== undefined ? { pendingTtlDays: payload.params.pendingTtlDays } : {}),
     ...(payload.params.fileName !== undefined ? { fileName: payload.params.fileName } : {}),
     ...(payload.params.fileSize !== undefined ? { fileSize: payload.params.fileSize } : {}),
@@ -149,6 +155,7 @@ export function buildOutbound(
     ...(payload.params.reason !== undefined ? { reason: payload.params.reason } : {}),
     ...(payload.params.remedy !== undefined ? { remedy: payload.params.remedy } : {}),
     ...(payload.params.digest !== undefined ? { digest: payload.params.digest } : {}),
+    ...(payload.params.consentText !== undefined ? { consentText: payload.params.consentText } : {}),
   };
   const rendered = renderTemplate(payload.templateId, params);
   const identity = systemSender(tenant, platformDomain, payload.replyTo);
@@ -161,5 +168,6 @@ export function buildOutbound(
     subject: rendered.subject,
     textBody: rendered.textBody,
     tag: `${payload.templateId}:${tenant.slug}`,
+    meter: { tenantId: tenant.id, mailing: false },
   };
 }

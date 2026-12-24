@@ -21,6 +21,7 @@
  * this follows.
  */
 import type { Db, Tx } from '../../db/pool.ts';
+import { sweepSubmissions } from '../forms/confirm.ts';
 
 /** AC-S5: forged / never-confirmed sign-ups do not accumulate. */
 export async function purgePendingSubscribers(tx: Tx, at?: Date): Promise<number> {
@@ -97,6 +98,8 @@ export async function purgeAllTenants(
 
   const out: { tenantId: string; subscribers: number; consent: number }[] = [];
   for (const tenantId of tenants) {
+    // Sign-up form requests nobody answered: what a stranger typed goes with the same sweep, on the same clock.
+    if (at) await db.withTenant(tenantId, (tx) => sweepSubmissions(tx, tenantId, at));
     const result = await db.withTenant(tenantId, async (tx) => ({
       subscribers: await purgePendingSubscribers(tx, at),
       consent: await purgeConsentRecords(tx, at),

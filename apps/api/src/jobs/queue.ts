@@ -55,6 +55,8 @@ export type JobKind =
   | 'apply_delivery_event'
   /** Platform-to-owner mail: the link-free reset and verification codes (Phase 3). */
   | 'send_dashboard_mail'
+  /** "N people joined in the last hour": counted when the hour is over. */
+  | 'new_subscribers_notice'
   | 'purge_pending_subscribers'
   | 'purge_raw_inbound'
   | 'purge_webhook_nonces'
@@ -81,7 +83,15 @@ export type JobKind =
   | 'purge_oauth_authorizations'
   // Subscription billing (`docs/06-prd-subscription-billing.md` §5.1): one tenant's due step —
   // renewal charge, dunning retry, trial expiry, or the 30-day → CANCELED step.
-  | 'billing_renew';
+  | 'billing_renew'
+  /** One outgoing webhook (`domain/webhooks/deliver.ts`). Runs in the worker's side lane. */
+  | 'deliver_webhook'
+  /** The webhook log past 30 days, and the API's stored answers past a day. */
+  | 'purge_api_records'
+  // Sign-up forms: decide about one request (mail it or drop it), and let a confirmed person into a group a scheduled mailing was holding.
+  | 'process_form_signup'
+  | 'join_form_groups'
+  | 'credit_form_yes';
 
 export type JobRecord = {
   id: string;
@@ -136,10 +146,18 @@ export type Queue = {
   enqueue: (tx: Tx, spec: EnqueueSpec) => Promise<string | null>;
   /** Enqueue on its own system connection. Only for work that follows no state change. */
   enqueueStandalone: (spec: EnqueueSpec) => Promise<string | null>;
-  claim: (batchSize: number, workerId: string) => Promise<JobRecord[]>;
+  /** `except` leaves out the kinds that have a lane of their own; without it, everything. */
+  claim: (batchSize: number, workerId: string, except?: readonly JobKind[]) => Promise<JobRecord[]>;
+  /** For the webhook lane: accounts take turns, and none holds more than its share. */
+  claimFairly: (spec: FairClaim, workerId: string) => Promise<JobRecord[]>;
   /** Returns false when the lease was already taken away — the write was fenced off, not applied. */
   complete: (job: JobRecord) => Promise<boolean>;
   fail: (job: JobRecord, error: unknown, retryAfterMs: number | null) => Promise<boolean>;
+  /**
+   * The provider said wait: back to `queued` WITHOUT spending an attempt. The wait grows with each refusal (up to an hour,
+   * or the provider's own `retry-after` when longer), and after `DEFER_LIMIT_MS` of refusals the job is `dead`, not looping.
+   */
+  defer: (job: JobRecord, error: unknown, retryAfterMs: number | null) => Promise<'deferred' | 'dead' | 'lost'>;
   /**
    * E2: return every `running` job whose lease is older than `staleAfterMs` to `queued`, and
    * retire the ones that have no attempts left. Safe to call from any worker at any time.
@@ -150,11 +168,32 @@ export type Queue = {
   stats: () => Promise<Record<string, number>>;
 };
 
+const DEFER_LIMIT_MS = 14 * 86_400_000;
+
+/** How long to wait after the `n`th refusal in a row. The first one is the provider's own word. */
+export function deferDelayMs(retryAfterMs: number | null, n: number): number {
+  const asked = Math.max(1000, retryAfterMs ?? 60_000);
+  const floor = n <= 1 ? 0 : Math.min(60_000 * 2 ** (n - 2), 3_600_000);
+  return Math.min(Math.max(asked, floor), 86_400_000);
+}
+
+/**
+ * The accounts with something ready take turns: each account's oldest, then each account's second. One account never has more
+ * than `perTenant` running, over all workers, nor starts more than `perMinute` in a minute, so ten thousand people removed in
+ * one click arrive at the owner's server as a stream and not as a wall, and nobody else waits for them.
+ */
+export type FairClaim = { kind: 'deliver_webhook'; free: number; perTenant: number; perMinute: number };
+
 /** What one sweep did. `dead` are the stale jobs whose attempt budget was already spent. */
 export type ReapResult = { requeued: number; dead: number };
 
 /** The reason string a reclaimed job carries in `last_error`, so the dashboard can say why. */
 export const STALE_LEASE_ERROR = 'StaleLease: the worker holding this job stopped reporting';
+
+type ClaimedRow = {
+  id: string; kind: JobKind; tenant_id: string | null; payload: Record<string, unknown>; attempts: number; max_attempts: number; locked_by: string;
+};
+const toRecord = (r: ClaimedRow): JobRecord => ({ id: r.id, kind: r.kind, tenantId: r.tenant_id, payload: r.payload, attempts: r.attempts, maxAttempts: r.max_attempts, lockedBy: r.locked_by });
 
 export function createQueue(db: Db, clock: Clock): Queue {
   return {
@@ -162,15 +201,14 @@ export function createQueue(db: Db, clock: Clock): Queue {
 
     enqueueStandalone: (spec) => db.withSystem((tx) => enqueue(tx, clock, spec)),
 
-    claim: (batchSize, workerId) => db.withSystem(async (tx) => {
-      const res = await tx.query<{
-        id: string; kind: JobKind; tenant_id: string | null; payload: Record<string, unknown>;
-        attempts: number; max_attempts: number; locked_by: string;
-      }>(
+    claim: (batchSize, workerId, except) => db.withSystem(async (tx) => {
+      const res = await tx.query<ClaimedRow>(
         `WITH claimed AS (
            SELECT id FROM jobs
             WHERE state = 'queued' AND run_after <= $1
-            ORDER BY run_after, id
+              AND ($4::text[] IS NULL OR kind <> ALL($4::text[]))
+            -- Confirmations and notices go ahead of mailings: at a new window they take their share first.
+            ORDER BY (kind = 'send_broadcast'), run_after, id
             FOR UPDATE SKIP LOCKED
             LIMIT $2
          )
@@ -179,12 +217,36 @@ export function createQueue(db: Db, clock: Clock): Queue {
            FROM claimed c
           WHERE j.id = c.id
         RETURNING j.id, j.kind, j.tenant_id, j.payload, j.attempts, j.max_attempts, j.locked_by`,
-        [new Date(clock.epochMs()), batchSize, workerId],
+        [new Date(clock.epochMs()), batchSize, workerId, except ?? null],
       );
-      return res.rows.map((r) => ({
-        id: r.id, kind: r.kind, tenantId: r.tenant_id, payload: r.payload,
-        attempts: r.attempts, maxAttempts: r.max_attempts, lockedBy: r.locked_by,
-      }));
+      return res.rows.map(toRecord);
+    }),
+
+    claimFairly: ({ kind, free, perTenant, perMinute }, workerId) => db.withSystem(async (tx) => {
+      const now = clock.epochMs();
+      // One claimer at a time: two that look together choose the same jobs, and the second gets nothing while there is work.
+      await tx.query(`SELECT pg_advisory_xact_lock(hashtext('jobs:fair:' || $1))`, [kind]);
+      // The kind is written into the text, not passed: the partial indexes of 0408 are found by it.
+      const mine = `kind = '${kind}'`;
+      const res = await tx.query<ClaimedRow>(
+        `WITH RECURSIVE t AS (
+           (SELECT tenant_id FROM jobs WHERE ${mine} AND state = 'queued' ORDER BY tenant_id LIMIT 1)
+           UNION ALL
+           SELECT (SELECT j.tenant_id FROM jobs j WHERE j.${mine} AND j.state = 'queued' AND j.tenant_id > t.tenant_id ORDER BY j.tenant_id LIMIT 1) FROM t WHERE t.tenant_id IS NOT NULL
+         ), busy AS (SELECT tenant_id, count(*) AS n FROM jobs WHERE ${mine} AND state = 'running' GROUP BY tenant_id),
+         next AS (
+           SELECT q.id FROM t LEFT JOIN busy b ON b.tenant_id = t.tenant_id
+             CROSS JOIN LATERAL (SELECT count(*) AS n FROM (SELECT 1 FROM jobs d WHERE d.${mine} AND d.tenant_id = t.tenant_id AND d.completed_at > $4 LIMIT $6) x) done
+             CROSS JOIN LATERAL (
+               SELECT w.id, w.run_after, coalesce(b.n, 0) + row_number() OVER (ORDER BY w.run_after, w.id) AS turn
+                 FROM (SELECT j.id, j.run_after FROM jobs j WHERE j.${mine} AND j.state = 'queued' AND j.tenant_id = t.tenant_id AND j.run_after <= $1
+                        ORDER BY j.run_after, j.id LIMIT greatest(0, least($5, $6 - done.n) - coalesce(b.n, 0))) w) q
+            WHERE t.tenant_id IS NOT NULL ORDER BY q.turn, q.run_after, q.id LIMIT $2)
+         UPDATE jobs j SET state = 'running', attempts = j.attempts + 1, locked_at = $1, locked_by = $3
+           FROM next WHERE j.id = next.id AND j.state = 'queued'
+        RETURNING j.id, j.kind, j.tenant_id, j.payload, j.attempts, j.max_attempts, j.locked_by`,
+        [new Date(now), free, workerId, new Date(now - 60_000), perTenant, perMinute]);
+      return res.rows.map(toRecord);
     }),
 
     // `AND state='running' AND locked_by=$n` is the fence. Without it, a worker the reaper gave up
@@ -216,6 +278,27 @@ export function createQueue(db: Db, clock: Clock): Queue {
           WHERE id=$1 AND state='running' AND locked_by=$4`,
         [job.id, message.slice(0, 2000), new Date(clock.epochMs() + delay), job.lockedBy]);
       return (r.rowCount ?? 0) > 0;
+    }),
+
+    defer: (job, error, retryAfterMs) => db.withSystem(async (tx) => {
+      const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+      const now = new Date(clock.epochMs());
+      const row = (await tx.query<{ deferrals: number; deferred_since: Date | null }>(
+        `SELECT deferrals, deferred_since FROM jobs WHERE id = $1 AND state = 'running' AND locked_by = $2 FOR UPDATE`,
+        [job.id, job.lockedBy])).rows[0];
+      if (!row) return 'lost';
+      const since = row.deferred_since ?? now;
+      if (now.getTime() - since.getTime() > DEFER_LIMIT_MS) {
+        await tx.query(`UPDATE jobs SET state='dead', last_error=$2, locked_at=NULL, locked_by=NULL, completed_at=$3 WHERE id=$1`,
+          [job.id, message.slice(0, 2000), now]);
+        return 'dead';
+      }
+      const n = row.deferrals + 1;
+      await tx.query(
+        `UPDATE jobs SET state='queued', last_error=$2, run_after=$3, locked_at=NULL, locked_by=NULL,
+                attempts = GREATEST(attempts - 1, 0), deferrals = $4, deferred_since = $5 WHERE id=$1`,
+        [job.id, message.slice(0, 2000), new Date(now.getTime() + deferDelayMs(retryAfterMs, n)), n, since]);
+      return 'deferred';
     }),
 
     /**

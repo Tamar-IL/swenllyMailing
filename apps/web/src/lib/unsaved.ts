@@ -1,7 +1,7 @@
 /**
  * apps/web/src/lib/unsaved.ts — words the server does not have yet, kept in this browser.
  *
- * One entry per person, per draft and per open page, so two windows never write over each other. It is written while an
+ * One entry per person IN a business (`who`, as `whoIsSignedIn` says it), per draft and per open page, so two windows never write over each other. It is written while an
  * edit waits to be saved and removed when the save arrives; signing out removes every entry on this computer. An
  * expired session does not: the same person signs in again and is offered it, and nobody else is ever shown it.
  * A page that is still open in another tab must not write them back after a sign-out: see `markSignedOut`.
@@ -33,7 +33,7 @@ export function newClientKey(): string {
 }
 /** This page load. Two tabs, and a tab and its duplicate, are different pages. */
 export const newPageId = (): string => Math.random().toString(36).slice(2, 12);
-export const unsavedKey = (userId: string, draftId: string | null, pageId: string): string => `${PREFIX}${userId}.${draftId ?? 'new'}.${pageId}`;
+export const unsavedKey = (who: string, draftId: string | null, pageId: string): string => `${PREFIX}${who}.${draftId ?? 'new'}.${pageId}`;
 
 const store = (): Storage | null => { try { return globalThis.window?.localStorage ?? null; } catch { return null; } };
 const keys = (s: Storage): string[] => Array.from({ length: s.length }, (_, i) => s.key(i)).filter((k): k is string => k !== null && k.startsWith(PREFIX));
@@ -64,10 +64,10 @@ const readable = (raw: string | null): Unsaved | null => {
   } catch { return null; }
 };
 /** What this person left unsaved in this draft, newest first. Old and unreadable entries of anyone are removed on the way. */
-export function listUnsaved(userId: string, draftId: string | null, now: number): UnsavedEntry[] {
+export function listUnsaved(who: string, draftId: string | null, now: number): UnsavedEntry[] {
   try {
     const s = store(); if (!s) return [];
-    const theirs = `${PREFIX}${userId}.${draftId ?? 'new'}.`, out: UnsavedEntry[] = [];
+    const theirs = `${PREFIX}${who}.${draftId ?? 'new'}.`, out: UnsavedEntry[] = [];
     for (const key of keys(s)) {
       const value = readable(s.getItem(key));
       if (!value || now - value.at > KEEP_MS) { s.removeItem(key); continue; }
@@ -84,12 +84,12 @@ let ask: Ask | null = null;
 /** Asked when nothing is open and there are still copies in this browser: signing out deletes them. */
 let askCopies: (() => Promise<boolean>) | null = null;
 export function holdCopies(fn: () => Promise<boolean>): () => void { askCopies = fn; return () => { if (askCopies === fn) askCopies = null; }; }
-const hasCopies = (userId: string): boolean => { try { const s = store(); return s !== null && keys(s).some((k) => k.startsWith(`${PREFIX}${userId}.`)); } catch { return false; } };
+const hasCopies = (userId: string): boolean => { try { const s = store(); return s !== null && keys(s).some((k) => k.startsWith(`${PREFIX}${userId}/`)); } catch { return false; } };
 /** The open page may hold a sign-out until its words are saved, or the owner says to go. Returns the way to let go. */
 export function holdSignOut(fn: Ask): () => void { ask = fn; return () => { if (ask === fn) ask = null; }; }
-export const maySignOut = async (userId: string | null): Promise<boolean> => {
+export const maySignOut = async (who: string | null): Promise<boolean> => {
   const said = ask ? await ask() : 'clean';
-  return said === 'clean' ? userId === null || !askCopies || !hasCopies(userId) || askCopies() : said === 'go';
+  return said === 'clean' ? who === null || !askCopies || !hasCopies(who.split('/')[0]!) || askCopies() : said === 'go';
 };
 
 // ---- the Back button while something is unsaved -----------------------------------------------------

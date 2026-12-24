@@ -348,6 +348,11 @@ async function wakeSender({ tx, tenantId, step, at }: Turn, queue: Queue, added:
       WHERE br.tenant_id = $1 AND br.broadcast_id = $2 AND br.status IN ('queued', 'sending') AND br.subscriber_is_active`, [tenantId, step.id, at])).rows[0];
   if (!w?.since || w.held) return;
   if (added === 0 && at.getTime() - w.since.getTime() <= 3_600_000) return;
+  // Never a second chain: a job that is queued or running covers these people, and so does a wait the job recorded.
+  const covered = await tx.query(
+    `SELECT 1 WHERE EXISTS (SELECT 1 FROM jobs WHERE tenant_id = $1 AND kind = 'send_broadcast' AND state IN ('queued', 'running') AND payload ->> 'broadcastId' = $2::text)
+                 OR EXISTS (SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND id = $2::uuid AND waiting_until > $3)`, [tenantId, step.id, at]);
+  if (covered.rowCount) return;
   // With nobody new, at most once an hour: a job lost to an outage is picked up, and a paced-out message is not hammered.
   await queue.enqueue(tx, { kind: 'send_broadcast', tenantId, payload: { broadcastId: step.id }, maxAttempts: 5,
     idempotencyKey: added > 0 ? `send_broadcast:${step.id}:auto` : `send_broadcast:${step.id}:auto:${Math.floor(at.getTime() / 3_600_000)}` });

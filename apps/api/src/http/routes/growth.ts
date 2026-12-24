@@ -4,7 +4,6 @@
 import type { DashboardRoute } from '../kernel.ts';
 import { HttpError, notFound } from '../kernel.ts';
 import { duplicateBroadcast, resendToMissed } from '../../domain/broadcast/copy.ts';
-import { readReports } from '../../domain/dashboard/reports.ts';
 import { checkRuleRefs, countMatching, parseRule, refreshSmartGroup, setRule } from '../../domain/groups/rules.ts';
 import { getGroup, sendableCount } from '../../domain/groups/service.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
@@ -59,7 +58,6 @@ export const GROWTH_ROUTES: readonly DashboardRoute[] = [
     method: 'POST', url: '/api/broadcasts/:id/duplicate', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'broadcast',
     review: { none: 'creates a new DRAFT copy; nothing is sent and the original is untouched' },
     handler: async (ctx) => {
-      requireOwner(ctx);
       const broadcastId = idParam(ctx, 'broadcast');
       const out = await withRefusals(ctx, async (tx) => duplicateBroadcast(tx, { tenant: (await findTenantById(tx, ctx.principal.tenantId))!,
         userId: ctx.principal.user.id, broadcastId, platformMailDomain: ctx.deps.compose.platformMailDomain, at: ctx.now }));
@@ -80,10 +78,6 @@ export const GROWTH_ROUTES: readonly DashboardRoute[] = [
       if (out === 'not_sent') throw new HttpError(409, 'broadcast_not_sent', 'only a finished broadcast has people who missed it');
       return out;
     },
-  },
-  {
-    method: 'GET', url: '/api/reports', auth: 'session', capability: 'read',
-    handler: async (ctx) => ctx.tenant((tx) => readReports(tx, ctx.principal.tenantId, ctx.now)),
   },
   {
     method: 'GET', url: '/api/subscribers/export.csv', auth: 'session', capability: 'read',

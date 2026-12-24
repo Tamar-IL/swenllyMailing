@@ -12,6 +12,9 @@
 import type { Config } from './config.ts';
 import type { Clock } from './lib/clock.ts';
 import type { DriveQuotaPort, OutboundMailPort, Ports } from './ports/types.ts';
+import { hkdfSync } from 'node:crypto';
+import type { WebhookHttpPort } from './ports/webhookHttp.ts';
+import { createWebhookHttp } from './adapters/webhook-http/client.ts';
 import type { KeyManagementPort } from './ports/kms.ts';
 import type { OAuthClientPort } from './ports/oauth.ts';
 import type { PaymentPort } from './ports/payment.ts';
@@ -99,6 +102,9 @@ export type BuiltPorts = Ports & {
   payment: PaymentPort;
   /** FT-2 Phase 4: the model. `fake` is scripted and refuses to boot on a live deployment with the assistant on (config.ts). */
   llm: LlmPort;
+  /** Outgoing webhooks: the one client that may call an address an owner typed, and the key their signing secrets are sealed with. */
+  webhookHttp: WebhookHttpPort;
+  webhookKms: KeyManagementPort;
 };
 
 export function buildPorts(options: BuildPortsOptions): BuiltPorts {
@@ -224,5 +230,9 @@ export function buildPorts(options: BuildPortsOptions): BuiltPorts {
       })
     : createFakeLlm();
 
-  return { inboundMail, outboundMail, privateShare, publicLink, blobStore, kms, driveOAuth, driveQuota, outboundProviders, payment, llm, fileScanner: createStructuralScanner() };
+  // A key of its own, derived, so an account without Drive has one too. Changing SESSION_SECRET makes the
+  // sealed signing secrets unreadable: those webhooks then say so and the owner makes a new secret. Nothing is ever sent unsigned.
+  const webhookKms = createLocalKms(Buffer.from(hkdfSync('sha256', config.sessionSecret, '', 'swenlly webhook secrets v1', 32)).toString('base64'));
+
+  return { webhookHttp: createWebhookHttp(), webhookKms, inboundMail, outboundMail, privateShare, publicLink, blobStore, kms, driveOAuth, driveQuota, outboundProviders, payment, llm, fileScanner: createStructuralScanner() };
 }

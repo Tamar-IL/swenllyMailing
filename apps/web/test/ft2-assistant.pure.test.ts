@@ -134,9 +134,11 @@ describe('QA 86 R2: file names', () => {
 
 describe('QA 86 M1/T1: stylesheet guards (geometry itself is re-verified in the browser harness)', () => {
   const app = readFileSync(new URL('../src/styles/app.css', import.meta.url), 'utf8');
-  it('the header account row wraps, and the header condenses on a phone', () => {
-    assert.match(app, /\.app-header__account\{[^}]*flex-wrap:wrap/);
-    assert.match(app, /@media \(max-width:768px\)\{[^}]*\.app-header\{[^}]*padding-inline/);
+  it('the header is one row of a fixed height at every width, and its address leaves before it can crowd', () => {
+    const account = readFileSync(new URL('../src/styles/account.css', import.meta.url), 'utf8');
+    assert.match(account, /\.app-header\{[^}]*block-size:60px[^}]*\}/);
+    assert.ok(!/\.app-header[^{]*\{[^}]*flex-wrap/.test(account + app), 'nothing in the header may wrap to a second row');
+    assert.match(account, /@media \(max-width:1180px\)\{[^}]*\.app-header__address\{ display:none/);
   });
   it('the pill and sheet are bounded to the viewport and the assistant targets are 44px', () => {
     const as = readFileSync(new URL('../src/styles/assistant.css', import.meta.url), 'utf8');

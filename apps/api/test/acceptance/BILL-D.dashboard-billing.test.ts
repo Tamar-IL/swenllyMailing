@@ -51,7 +51,7 @@ describe('BILL-D: GET /api/billing and POST /api/billing/cancel (billing ON)', (
     assert.equal(v.state, 'active');
     assert.equal(v.plan.priceAgorot, 17900);
     assert.deepEqual(v.nextCharge, { at: end.toISOString(), amountAgorot: 17900, isRetry: false });
-    assert.deepEqual(v.usage.sends, { used: 2, limit: 50 });
+    assert.deepEqual(v.usage.sends, { used: 2, sent: 2, reserved: 0, limit: 50 });
     assert.deepEqual(v.usage.activeSubscribers, { count: 2, limit: 20, ceiling: 22 });
     assert.equal(v.paymentMethodLabel, 'Visa ····4242');
     assert.equal(v.hasPaymentMethod, true);
@@ -63,7 +63,7 @@ describe('BILL-D: GET /api/billing and POST /api/billing/cancel (billing ON)', (
     assert.equal(res.status, 200);
     assert.equal(res.body.state, 'trialing');
     assert.equal(res.body.plan.code, 'trial');
-    assert.deepEqual(res.body.usage.sends, { used: 0, limit: 2500 });
+    assert.deepEqual(res.body.usage.sends, { used: 0, sent: 0, reserved: 0, limit: 2500 });
   });
 
   it('AC-X3: cancel needs an explicit confirm, then takes effect at period end with access kept', async () => {

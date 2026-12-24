@@ -73,6 +73,9 @@ export type AlertClass =
   | 'provider.permanent_error'
   | 'canary.failed'
   | 'jobs.reaper_reclaimed'
+  | 'jobs.dead'                     // a job nobody will retry
+  | 'broadcast.stalled'             // a mailing with no job, restarted; or waiting on the provider for a day
+
   | 'worker.healthz_db_failure'
   // Drive connection tier (architecture §2.5/§3.4).
   | 'integration.drive_unavailable'   // a delivery fell back off a customer's dead/absent Drive
@@ -103,6 +106,12 @@ export type AlertClass =
   // R21-6: the SNS signing-certificate host has been failing; complaints/bounces are being 503'd
   // and SNS's retry budget is finite. Once per window.
   | 'outbound.sns_cert_unavailable'
+  // Sign-up forms: one closed itself (few answers, objections, bounces, complaints); an account or the platform met its daily ceiling.
+  | 'forms.auto_paused'
+  | 'forms.ceiling_reached'
+  // Invitations by API: close to the account's daily ceiling; stopped because of how they were received.
+  | 'api.invites_near_limit'
+  | 'api.invites_paused'
   // FT-2 Phase 1a: an import tripped its halt rule (bounces or objections); the owner is told too.
   | 'import.halted'
   // FT-2: a tenant on a trial committed-import request that needs a human approval.

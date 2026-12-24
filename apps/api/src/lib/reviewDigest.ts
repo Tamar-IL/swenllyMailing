@@ -44,6 +44,8 @@ export type BroadcastDigestFields = {
   audienceMembershipVersion: number | null;
   /** Hashed as data (the HTML is a pure function of it). Absent on a plain broadcast. */
   design?: unknown; subjectB?: string;
+  /** Who the message says it is from: it is in the message the owner read (`tenant/approvedIdentity.ts`). */
+  identity: { name: string; line: string; extra: string };
 };
 export const broadcastSendDigest = (f: BroadcastDigestFields): string =>
   reviewDigest('broadcast_send', { ...f });

@@ -31,7 +31,7 @@ import {
   type BulkResult, type CampaignRow, type CampaignTab, type CampaignView,
 } from '../lib/campaigns.ts';
 import { stripSubjectLabel } from '../lib/ft2.ts';
-import { useAuth, useNow, useQuery, useToast } from '../lib/hooks.tsx';
+import { useIsOwner, useNow, useQuery, useToast } from '../lib/hooks.tsx';
 
 type Dialog =
   | { kind: 'rename' | 'cancel' | 'preview' | 'test' | 'template'; row: CampaignRow }
@@ -42,9 +42,7 @@ type Dialog =
 const NONE: ReadonlySet<string> = new Set();
 
 export function BroadcastsScreen() {
-  const auth = useAuth();
-  // The server decides; this only leaves out what a member would be refused.
-  const owner = auth.state.status !== 'signedIn' || auth.state.me.user.role === 'owner';
+  const owner = useIsOwner();   // an editor prepares, copies and names; sending, stopping, sorting away and deleting are the owner's
   const navigate = useNavigate();
   const toast = useToast();
   const now = useNow();
@@ -103,17 +101,17 @@ export function BroadcastsScreen() {
     const act = (key: keyof typeof hc.menu & string, onSelect: () => void, danger = false): MenuItem => ({ key, label: hc.menu[key] as string, onSelect, danger });
     const draft = row.status === 'draft';
     const items: (MenuItem | false)[] = [
-      draft && owner ? act('edit', () => navigate(hrefOf(row))) : !draft && act('report', () => navigate(hrefOf(row))),
+      draft ? act('edit', () => navigate(hrefOf(row))) : !draft && act('report', () => navigate(hrefOf(row))),
       act('preview', () => setDialog({ kind: 'preview', row })),
       draft && owner && act('test', () => setDialog({ kind: 'test', row })),
-      owner && { key: 'duplicate', label: hg.copies.duplicate, onSelect: () => copies.duplicate(row.id) },
+      { key: 'duplicate', label: hg.copies.duplicate, onSelect: () => copies.duplicate(row.id) },
       owner && canResend(row.status) && row.startedAt !== null && { key: 'resend', label: hg.copies.resend, onSelect: () => copies.askResend(row.id) },
-      owner && act('rename', () => setDialog({ kind: 'rename', row })),
+      act('rename', () => setDialog({ kind: 'rename', row })),
       owner && act('move', () => setDialog({ kind: 'move', ids: [row.id], current: row.folderId })),
-      owner && act('template', () => setDialog({ kind: 'template', row })),
+      act('template', () => setDialog({ kind: 'template', row })),
       owner && row.tab === 'sent' && act('archive', () => void put('archive', [row.id])),
       owner && row.archivedAt !== null && act('unarchive', () => void put('unarchive', [row.id])),
-      row.tab === 'outbox' && act('cancel', () => setDialog({ kind: 'cancel', row }), true),
+      owner && row.tab === 'outbox' && act('cancel', () => setDialog({ kind: 'cancel', row }), true),
       draft && owner && act('delete', () => setDialog({ kind: 'delete', ids: [row.id] }), true),
     ];
     return items.filter((x): x is MenuItem => x !== false);

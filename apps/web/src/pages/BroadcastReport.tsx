@@ -28,6 +28,9 @@ import { Machine, UserText } from '../lib/bidi.tsx';
 import { Button, EmptyState, ErrorState, Loading } from '../components/primitives.tsx';
 import { canResend, useCopies } from '../components/automationCopies.tsx';
 import * as hg from '../i18n/heGrowth.ts';
+import * as hs from '../i18n/heSending.ts';
+import * as hc from '../i18n/heCampaigns.ts';
+import { SendingUsage } from '../components/SendingUsage.tsx';
 import { DataTable, Pair, PairGrid, type Column } from '../components/data.tsx';
 import { InfoStrip, ScreenHeader, Section } from '../components/status.tsx';
 import { MailPreview } from '../components/evidence.tsx';
@@ -36,7 +39,7 @@ import { IconCheck } from '../components/icons.tsx';
 import * as he from '../i18n/he.ts';
 import { formatDateTime, formatNumber, secondsUntil } from '../lib/format.ts';
 import { api, type BroadcastReport, type CancelOutcome } from '../lib/api.ts';
-import { useNow, useQuery, useToast } from '../lib/hooks.tsx';
+import { OwnerOnly, useIsOwner, useNow, useQuery, useToast } from '../lib/hooks.tsx';
 
 type Failure = BroadcastReport['failures'][number];
 
@@ -49,6 +52,7 @@ export function BroadcastReportScreen() {
   const { id } = useParams<{ id: string }>();
   const location = useLocation();
   const toast = useToast();
+  const owner = useIsOwner();
   const copies = useCopies();
   // Present only when this screen was reached by the composer's own navigation right after
   // scheduling (`ComposerScreen`'s `doSchedule`) — see the file header.
@@ -107,7 +111,7 @@ export function BroadcastReportScreen() {
   const pending = data.status === 'scheduled' && secondsLeft !== null && secondsLeft > 0 && !justCancelled;
   // The countdown is for the last minute. A send set for later shows its date, with the same cancel.
   const later = pending && secondsLeft! > CANCEL_WINDOW_SECONDS * 2;
-  const showCancelWindow = pending && !later;
+  const showCancelWindow = owner && pending && !later;
   const step = Boolean(data.automationId);
   const designed = Boolean(data.design);
 
@@ -151,7 +155,7 @@ export function BroadcastReportScreen() {
         actions={(
           <>
             <Button variant="secondary" loading={copies.busy === `duplicate:${data.id}`} onClick={() => copies.duplicate(data.id)}>{hg.copies.duplicate}</Button>
-            {!step && canResend(data.status) ? <Button variant="secondary" onClick={() => copies.askResend(data.id)}>{hg.copies.resend}</Button> : null}
+            {owner && !step && canResend(data.status) ? <Button variant="secondary" onClick={() => copies.askResend(data.id)}>{hg.copies.resend}</Button> : null}
           </>
         )}
       />
@@ -166,7 +170,7 @@ export function BroadcastReportScreen() {
       {later ? (
         <div className="card scheduled-card">
           <p>{he.interpolate(hg.copies.scheduledTitle, { when: formatDateTime(sendAt!) }).join('')}</p>
-          <Button variant="secondary" loading={cancelBusy} onClick={() => void cancel()}>{he.broadcasts.cancelSend}</Button>
+          <OwnerOnly><Button variant="secondary" loading={cancelBusy} onClick={() => void cancel()}>{he.broadcasts.cancelSend}</Button></OwnerOnly>
         </div>
       ) : null}
 
@@ -182,10 +186,9 @@ export function BroadcastReportScreen() {
 
       {/* 1. A headline SENTENCE, not a chart. */}
       <p className="report-headline">
-        {data.status === 'scheduled' || data.status === 'draft' ? he.broadcasts.reportNotYet : he.interpolate(he.broadcasts.reportHeadline, {
-          n: formatNumber(data.paced.total),
-          delivered: formatNumber(o.delivered),
-        }).join('')}
+        {data.status === 'scheduled' || data.status === 'draft' ? he.broadcasts.reportNotYet : hs.headline({
+          total: data.paced.total, sent: data.paced.sent, delivered: o.delivered, queued: o.queued, cancelled: data.status === 'cancelled',
+        })}
       </p>
 
       {(data.status === 'sending' || data.status === 'paused') && !step ? (
@@ -194,6 +197,10 @@ export function BroadcastReportScreen() {
           estimatedCompletionAt={data.paced.estimatedCompletionAt}
         />
       ) : null}
+
+      {data.status === 'sending' && !step && data.paced.waitingOnLimit && !data.heldUntil ? <p className="footnote">{hs.waitingOnLimit}</p> : null}
+      {data.status === 'sending' && !step && data.paced.nextWindowAt && !data.heldUntil ? <p className="footnote">{hc.list.nextWindow(formatDateTime(data.paced.nextWindowAt))}</p> : null}
+      {(data.status === 'sending' || data.status === 'scheduled') ? <SendingUsage /> : null}
 
       {/* 2. Four outcome tiles, each with what it MEANS for the owner (L6). */}
       <div className="tiles tiles--outcomes">
@@ -254,7 +261,7 @@ export function BroadcastReportScreen() {
       {/* 4. Who did not get it, and why — with AC-B5's suppression explained. */}
       <Section title={he.broadcasts.whoDidntGet}>
         {data.failures.length === 0 ? (
-          <EmptyState title={he.empty.broadcastFailures.title} positive />
+          <EmptyState title={o.queued === 0 && o.delivered >= data.paced.total && data.paced.total > 0 ? he.empty.broadcastFailures.title : hs.noFailuresSoFar} positive />
         ) : (
           <>
             <InfoStrip tone="warn">{he.broadcasts.suppressionNote}</InfoStrip>

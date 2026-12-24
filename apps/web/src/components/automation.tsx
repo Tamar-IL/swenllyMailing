@@ -8,7 +8,7 @@ import { Field } from './primitives.tsx';
 import * as he from '../i18n/he.ts';
 import * as hg from '../i18n/heGrowth.ts';
 import * as hf from '../i18n/heFlows.ts';
-import { formatJerusalem, jerusalemToIso, jerusalemWall } from '../lib/design.ts';
+import { formatWall, wallToIso, wallClock } from '../lib/design.ts';
 import { codeOf, fallbackMessage } from '../lib/ft2.ts';
 import { formatDateTime, plural } from '../lib/format.ts';
 import { useQuery } from '../lib/hooks.tsx';
@@ -59,7 +59,7 @@ export function triggerSentence(t: AutomationView['trigger']): string {
     case 'joined_group': return he.interpolate(hg.auto.sentenceGroup, { name: t.groupName ?? hg.auto.triggerGone }).join('');
     case 'file_requested': return he.interpolate(hg.auto.sentenceFile, { name: t.fileName ?? hg.auto.triggerGone }).join('');
     case 'any_file_requested': return hf.trigger.sentenceAnyFile;
-    case 'fixed_date': return hf.trigger.sentenceDate(t.at === null ? null : formatJerusalem(t.at));
+    case 'fixed_date': return hf.trigger.sentenceDate(t.at === null ? null : formatWall(t.at));
     case 'yearly_date': return hf.trigger.sentenceYearly(t.fieldName);
   }
 }
@@ -76,7 +76,7 @@ export function autoMessage(err: unknown): string {
 
 export type TriggerDraft = { kind: TriggerKind; groupId: string; fileId: string; date: string; time: string; fieldId: string };
 export const emptyTrigger: TriggerDraft = { kind: 'subscribed', groupId: '', fileId: '', date: '', time: '09:00', fieldId: '' };
-const triggerAt = (t: TriggerDraft): string | null => jerusalemToIso(t.date, t.time);
+const triggerAt = (t: TriggerDraft): string | null => wallToIso(t.date, t.time);
 /** `null` when complete; otherwise what is missing, in words. */
 export function triggerProblem(t: TriggerDraft, now = Date.now()): string | null {
   switch (t.kind) {
@@ -92,7 +92,7 @@ export const triggerBody = (t: TriggerDraft) => ({
   ...(t.kind === 'fixed_date' ? { at: triggerAt(t) } : {}), ...(t.kind === 'yearly_date' ? { fieldId: t.fieldId } : {}),
 });
 export function triggerDraft(t: AutomationView['trigger']): TriggerDraft {
-  const wall = t.at === null ? { date: '', time: '09:00' } : jerusalemWall(new Date(t.at));
+  const wall = t.at === null ? { date: '', time: '09:00' } : wallClock(new Date(t.at));
   return { kind: t.kind, groupId: t.groupId ?? '', fileId: t.fileId ?? '', date: wall.date, time: wall.time, fieldId: t.fieldId ?? '' };
 }
 
@@ -146,7 +146,7 @@ export function TriggerPicker({ value, onChange, only, dateFields }: {
       {value.kind === 'fixed_date' ? (
         <div className="schedule__when">
           <label className="field"><span className="field__label">{hf.trigger.dateLabel}</span>
-            <input type="date" className="input" value={value.date} min={jerusalemWall(Date.now()).date} onChange={(e) => onChange({ ...value, date: e.currentTarget.value })} />
+            <input type="date" className="input" value={value.date} min={wallClock(Date.now()).date} onChange={(e) => onChange({ ...value, date: e.currentTarget.value })} />
           </label>
           <label className="field"><span className="field__label">{hf.trigger.timeLabel}</span>
             <input type="time" className="input" value={value.time} onChange={(e) => onChange({ ...value, time: e.currentTarget.value })} />

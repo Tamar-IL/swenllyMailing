@@ -80,6 +80,9 @@ export const IconRepeat = (p: IconProps) => (
 export const IconChart = (p: IconProps) => (
   <Svg {...p}><path d="M4 20h16" /><path d="M7 20v-7M12 20V5M17 20v-10" /></Svg>
 );
+export const IconPlug = (p: IconProps) => (
+  <Svg {...p}><path d="M9 3v5M15 3v5" /><path d="M6 8h12v3a6 6 0 0 1-12 0V8Z" /><path d="M12 17v4" /></Svg>
+);
 
 // ---- actions ---------------------------------------------------------------------------------
 export const IconCopy = (p: IconProps) => (
@@ -136,6 +139,9 @@ export const IconQuestion = (p: IconProps) => (
   <Svg {...p}><circle cx="12" cy="12" r="8.5" />
     <path d="M9.6 9.4a2.4 2.4 0 0 1 4.7.6c0 1.6-2.3 1.9-2.3 3.4" />
     <circle cx="12" cy="16.6" r=".9" fill="currentColor" stroke="none" /></Svg>
+);
+export const IconBell = (p: IconProps) => (
+  <Svg {...p}><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15l1.5-2Z" /><path d="M10 21h4" /></Svg>
 );
 export const IconLock = (p: IconProps) => (
   <Svg {...p}>

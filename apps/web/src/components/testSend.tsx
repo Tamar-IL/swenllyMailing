@@ -15,6 +15,7 @@ import { Link } from 'react-router-dom';
 import { Button, ErrorState, Loading, Modal } from './primitives.tsx';
 import { InfoStrip } from './status.tsx';
 import { Machine } from '../lib/bidi.tsx';
+import { useIsOwner } from '../lib/hooks.tsx';
 import * as he from '../i18n/he.ts';
 import * as hw from '../i18n/heWriting.ts';
 import {
@@ -144,7 +145,7 @@ export function TestSendDialog({
           {addresses && list.length === 0 ? (
             <InfoStrip tone="warn">
               <p>{he.testSend.unverified}</p>
-              <p><Link to="/settings">{he.testSend.unverifiedLink}</Link></p>
+              <p><Link to="/settings/sending">{he.testSend.unverifiedLink}</Link></p>
             </InfoStrip>
           ) : null}
           {addresses && list.length === 1 ? (
@@ -208,7 +209,7 @@ export function TestSendDialog({
               ) : tracking.notArrived ? (
                 <>
                   <p>{he.testSend.didNotArrive}</p>
-                  <p>{he.testSend.didNotArriveMore} <Link to="/settings">{he.testSend.myAddresses}</Link></p>
+                  <p>{he.testSend.didNotArriveMore} <Link to="/settings/sending">{he.testSend.myAddresses}</Link></p>
                   <div><Button variant="secondary" onClick={again}>{he.testSend.sendAgain}</Button></div>
                 </>
               ) : (
@@ -235,6 +236,7 @@ export function TestSendButton({
   disabledReason?: string | undefined;
 }) {
   const [open, setOpen] = useState(false);
+  if (!useIsOwner()) return null;
   return (
     <>
       {disabledReason

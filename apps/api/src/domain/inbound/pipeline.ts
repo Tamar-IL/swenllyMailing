@@ -105,10 +105,12 @@ import { diagnoseQuarantine } from './diagnostics.ts';
 import { checkPreAuthRate, checkQuarantineCeiling, checkRate, windowStart, type RateLimits } from './rateGate.ts';
 import { classify, intentLabel, type Intent } from './classify.ts';
 import { handleSubscribe, type SubscribeOutcome } from '../subscribe/subscribe.ts';
+import { declineOpen, handleFormConfirm, type FormConfirmOutcome } from '../forms/confirm.ts';
 import { handleConfirm, type ConfirmOutcome } from '../subscribe/confirm.ts';
 import { handleImportReply } from '../subscribe/importReply.ts';
 import type { BreakerThresholds } from '../import/breaker.ts';
 import type { ContactHmacRing } from '../../lib/contactHmac.ts';
+import { recordReason } from '../subscribe/reason.ts';
 import { handleUnsubscribe, type UnsubscribeOutcome } from '../subscribe/unsubscribe.ts';
 import { handleFileRequest, type FileRequestOutcome } from '../files/request.ts';
 import { handleFileRequestConfirm, type FileConfirmOutcome } from '../files/confirmRequest.ts';
@@ -137,7 +139,11 @@ export type DispatchDetail =
   | UnsubscribeOutcome['kind']
   | FileRequestOutcome['kind']
   | `file_${Exclude<FileConfirmOutcome['kind'], 'not_a_file_request'>}`
+  // A reply to the mail a sign-up form sent (`domain/forms/confirm.ts`).
+  | `form_${Exclude<FormConfirmOutcome['kind'], 'not_a_form'>}`
   | 'unknown_intent'
+  /** One word on why they left, from somebody already removed (`domain/subscribe/reason.ts`). */
+  | 'unsubscribe_reason'
   // FT-2: an imported, unconfirmed person's reply (`domain/subscribe/importReply.ts`).
   | 'import_not_requested' | 'import_declined' | 'import_reply_ignored' | 'import_attestation_not_releasable';
 
@@ -415,6 +421,12 @@ export async function dispatch(deps: PipelineDeps, input: DispatchInput): Promis
           dmarc: message.auth.dmarc, inboundMessageId: message.id, at, operatorRelease,
         });
         if (fileConfirm.kind !== 'not_a_file_request') return `file_${fileConfirm.kind}`;
+        // The third namespace, for the same reason before the subscriber's own.
+        const formConfirm = await handleFormConfirm(tx, queue, {
+          tenant, token: intent.token, fromAddress: from, rawText: body, dmarc: message.auth.dmarc, inboundMessageId: message.id, at,
+          operatorRelease, consentRetentionYears: retentionYears, pendingTtlDays: ttlDays,
+        });
+        if (formConfirm.kind !== 'not_a_form') return `form_${formConfirm.kind}`;
 
         const r = await handleConfirm(tx, queue, {
           tenant, token: intent.token, fromAddress: from, rawText: body,
@@ -430,6 +442,8 @@ export async function dispatch(deps: PipelineDeps, input: DispatchInput): Promis
           tenant, token: intent.token, fromAddress: from, dmarc: message.auth.dmarc,
           inboundMessageId: message.id, at, source: intent.source, operatorRelease,
         });
+        // "הסר" from somebody a form asked a question: no form asks them again.
+        await declineOpen(tx, tenant.id, from, at);
         return r.kind;
       }
       case 'file': {
@@ -445,6 +459,8 @@ export async function dispatch(deps: PipelineDeps, input: DispatchInput): Promis
         return r.kind;
       }
       case 'unknown': {
+        // Only a genuine, verified reply is an answer: an operator's release unblocks a message, it does not vouch for its sender.
+        if (!operatorRelease && await recordReason(tx, { tenant, verifiedFrom: from, body, inboundMessageId: message.id, at })) return 'unsubscribe_reason';
         await audit(tx, {
           tenantId: tenant.id, action: 'inbound.unhandled', decision: 'noop', actorType: 'inbound',
           actorEmail: from, dmarcResult: message.auth.dmarc, inboundMessageId: message.id,

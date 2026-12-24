@@ -83,6 +83,9 @@ GRANT EXECUTE ON FUNCTION purge_old_rate_counters(interval, timestamptz) TO swen
 -- 0122/0140: jobs is DUAL-class (tenant_id nullable, swenlly_system sees every tenant's rows),
 -- which is exactly what a cross-tenant sweep of the queue table needs. `p_now` (0140): see above.
 GRANT EXECUTE ON FUNCTION purge_expired_jobs(interval, bigint, timestamptz)  TO swenlly_system;
+-- 0403: the generated `address_key` columns call it as whoever writes the row. Pure text in, text out.
+-- swenlly_system counts the invitations sent to one mailbox with it (domain/team/service.ts).
+GRANT EXECUTE ON FUNCTION address_key(text) TO swenlly_app, swenlly_system;
 
 DO $rls$
 DECLARE
@@ -116,14 +119,24 @@ DECLARE
     'templates', 'test_sends',
     -- 0353: automatic sequences. Written from the owner's session and the tenant-scoped sweep; swenlly_system gets nothing.
     'automations',
+    -- 0382: why somebody left (a code, no text) and when each person last opened the bell. Tenant-scoped writes only.
+    'unsubscribe_reasons', 'notice_seen',
     -- 0386: the steps, exits and per-person runs of a flow. Same writers as `automations`; swenlly_system gets nothing.
     'automation_steps', 'automation_exits', 'automation_runs', 'automation_run_steps',
     -- 0365: the picture library and the brand styles. Owner-session writes only; swenlly_system gets nothing.
     'pictures', 'brand_styles',
+    -- 0405-0406: webhooks and the API's repeated-write record. Tenant session and tenant-scoped jobs only.
+    'api_idempotency', 'webhook_endpoints', 'webhook_deliveries',
+    -- 0408: when each person became active and stopped. Written by a trigger only, as the role that made the change.
+    'subscriber_moves',
+    -- 0409: whether the account's keys may invite.
+    'api_invites',
     -- 0356: the owner's folders for mailings. Owner-session writes only; swenlly_system and swenlly_assistant get nothing.
     'campaign_folders',
     -- 0360: the owner's own fields and their values (recipient PII). Tenant session only; swenlly_system and swenlly_assistant get nothing.
     'subscriber_fields', 'subscriber_field_values',
+    -- 0401: what a sign-up form said, and each request made through one (recipient PII). Tenant only; swenlly_system and swenlly_assistant get nothing.
+    'signup_form_versions', 'signup_form_submissions',
     -- 0330 (FT-2 Phase 3, docs/design/20-ft2-architecture.md section 5): the owner's per-step skip choice.
     'setup_step_skips',
     -- 0344: the owner's last chosen setup mode (`last_mode`). Owner-session writes only; swenlly_assistant gets nothing.
@@ -146,7 +159,16 @@ DECLARE
     -- 0300: billing. DUAL because the renewal scheduler enumerates due accounts from the worker
     -- tick with no tenant context (the `jobs` reasoning), and because the tenants AFTER INSERT
     -- trigger opens the trial account as the PROVISIONING role, which is swenlly_system.
-    'billing_accounts', 'billing_charges'
+    'billing_accounts', 'billing_charges',
+    -- 0380: invitations. DUAL because the person who accepts one has no business yet: the code is looked up before any
+    -- tenant is known, like a session cookie.
+    'team_invites',
+    -- 0405: API keys. DUAL because a request arrives with a key and no tenant: the key is what names the tenant.
+    'api_keys',
+    -- 0401: `/f/<token>` arrives with no tenant. The grant below lets swenlly_system read three columns of this table, no more.
+    'signup_forms',
+    -- 0410: the handoff meter. DUAL because the provider's daily limit is shared by every tenant and the platform's own mail.
+    'outbound_handoffs', 'capacity_holds'
   ];
   t text;
 BEGIN
@@ -363,8 +385,17 @@ GRANT SELECT, INSERT, UPDATE, DELETE         ON oauth_authorizations TO swenlly_
 -- REVOKE (not just a narrower GRANT line below) matters because this file is applied idempotently
 -- on EVERY run (this file's own header) — a GRANT never un-grants a PRIOR run's wider privilege,
 -- so a database migrated forward from before this fix would otherwise keep INSERT forever.
-REVOKE INSERT                                ON tenant_members  FROM swenlly_app;
-GRANT SELECT, DELETE                         ON tenant_members       TO swenlly_app;
+-- 0380: DELETE revoked too. Members are added, changed and removed by `domain/team/service.ts` on the system pool, keyed by the
+-- session's tenant and under a lock on the business row (last-owner protection), like billing. No tenant-bound query bug can
+-- remove an owner.
+REVOKE INSERT, UPDATE, DELETE                ON tenant_members  FROM swenlly_app;
+GRANT SELECT                                 ON tenant_members       TO swenlly_app;
+-- Everything an owner may see about an invitation. Never `code_hash`.
+REVOKE ALL                                   ON team_invites    FROM swenlly_app;
+GRANT SELECT (id, tenant_id, email, role, invited_by, created_at, last_sent_at, send_count, expires_at, accepted_at, cancelled_at)
+                                             ON team_invites         TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE                 ON unsubscribe_reasons  TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE                 ON notice_seen          TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON subscribers          TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON consent_records      TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON suppressions         TO swenlly_app;
@@ -378,6 +409,12 @@ GRANT SELECT, INSERT, UPDATE, DELETE         ON groups               TO swenlly_
 GRANT SELECT, INSERT, DELETE                 ON group_members        TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON subscriber_fields       TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON subscriber_field_values TO swenlly_app;
+-- 0401: a version is evidence (no UPDATE, no DELETE); a form is hidden, never deleted.
+GRANT SELECT, INSERT, UPDATE                 ON signup_forms            TO swenlly_app;
+GRANT SELECT, INSERT                         ON signup_form_versions    TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE                 ON signup_form_submissions TO swenlly_app;
+REVOKE ALL                                   ON signup_forms            FROM swenlly_system;
+GRANT SELECT (id, tenant_id, token)          ON signup_forms            TO swenlly_system;
 -- FT-2 Phase 2. A test send is never deleted by the app (its rows are the rate-limit ledger).
 GRANT SELECT, INSERT, UPDATE, DELETE         ON templates            TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE                 ON test_sends           TO swenlly_app;
@@ -392,6 +429,20 @@ GRANT SELECT, INSERT, DELETE                 ON pictures             TO swenlly_
 GRANT UPDATE (name, alt_text, updated_at, deleted_at) ON pictures    TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON brand_styles         TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON campaign_folders     TO swenlly_app;
+-- 0405: what a key may do is fixed when it is made. The app can only revoke it; the pre-tenant role can only find it and note its use.
+REVOKE ALL ON api_keys FROM swenlly_app, swenlly_system;
+GRANT SELECT, INSERT                         ON api_keys             TO swenlly_app;
+GRANT UPDATE (revoked_at, revoked_by_user_id) ON api_keys            TO swenlly_app;
+GRANT SELECT                                 ON api_keys             TO swenlly_system;
+GRANT UPDATE (last_used_at)                  ON api_keys             TO swenlly_system;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON api_idempotency      TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON webhook_endpoints    TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON webhook_deliveries   TO swenlly_app;
+-- 0408: a record. The app adds to it (through the trigger) and reads it; nothing changes a line.
+GRANT SELECT, INSERT                         ON subscriber_moves     TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE                 ON api_invites          TO swenlly_app;
+-- The triggers of 0406 call it as the role that made the change. Without this every confirmation and unsubscribe would fail.
+GRANT EXECUTE ON FUNCTION record_webhook_event(uuid, text, uuid, timestamptz) TO swenlly_app;
 -- FT-2 Phase 3. A skip is inserted by the owner and deleted by an un-skip; it is never updated.
 GRANT SELECT, INSERT, DELETE                 ON setup_step_skips     TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE                 ON setup_preferences    TO swenlly_app;
@@ -480,7 +531,9 @@ GRANT SELECT, INSERT, UPDATE                 ON storage_accounts     TO swenlly_
 -- `tenant_isolation`'s owner-only WITH CHECK against, and swenlly_system's own `system_access`
 -- policy (USING/WITH CHECK true, DUAL-class) has no such requirement — it is the platform role,
 -- exactly like tenant creation itself two lines above.
-GRANT SELECT, INSERT                         ON tenant_members       TO swenlly_system;
+GRANT SELECT, INSERT, DELETE                 ON tenant_members       TO swenlly_system;
+GRANT UPDATE (role)                          ON tenant_members       TO swenlly_system;   -- 0380, domain/team/service.ts
+GRANT SELECT, INSERT, UPDATE                 ON team_invites         TO swenlly_system;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON inbound_messages     TO swenlly_system;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON inbound_quarantine   TO swenlly_system;
 GRANT SELECT, INSERT, UPDATE, DELETE         ON webhook_nonces       TO swenlly_system;
@@ -491,6 +544,10 @@ GRANT SELECT, INSERT                         ON audit_log            TO swenlly_
 -- Read: resolve a delivery event to its tenant. Insert: system/transactional mail is sent by
 -- the send_mail handler, which runs pre-tenant on the system pool (0010).
 GRANT SELECT, INSERT                         ON outbound_sends       TO swenlly_system;
+GRANT SELECT                                 ON outbound_handoffs    TO swenlly_app;
+GRANT SELECT, INSERT, DELETE                 ON outbound_handoffs    TO swenlly_system;
+GRANT SELECT                                 ON capacity_holds       TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON capacity_holds       TO swenlly_system;
 -- Auth is pre-tenant by construction: a session cookie is resolved to a user before any tenant
 -- is known. These tables carry no tenant data (§7.1) — the tenant link is tenant_members.
 GRANT SELECT, INSERT, UPDATE, DELETE         ON users                TO swenlly_system;

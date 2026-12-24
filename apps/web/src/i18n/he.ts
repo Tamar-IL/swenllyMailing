@@ -90,7 +90,7 @@ export const status: Record<StatusKey, { word: string; meaning: string }> = {
   ACTIVE: { word: 'פעיל', meaning: 'אישר הצטרפות ומקבל דיוורים.' },
   PENDING: {
     word: 'ממתין לאישור',
-    meaning: 'קיבל בקשת אישור ועדיין לא השיב "כן". לא יקבל דיוורים.',
+    meaning: 'ביקש להצטרף ועדיין לא אישר. לא יקבל דיוורים.',
   },
   UNSUBSCRIBED: { word: 'הוסר לבקשתו', meaning: 'ביקש להסיר את עצמו. לא יקבל דיוורים.' },
   BOUNCED: {
@@ -132,7 +132,7 @@ export const home = {
     // This sub-line is doing legal work: it states AC-S4 as a promise in the UI (§2.1C).
     pending: {
       label: 'ממתינים לאישור',
-      meaning: 'קיבלו בקשת אישור ועדיין לא השיבו "כן". לא יקבלו דיוור.',
+      meaning: 'ביקשו להצטרף ועדיין לא אישרו. לא יקבלו דיוור.',
     },
     broadcasts: { label: 'דיוורים שנשלחו', meaning: 'ב-30 הימים האחרונים' },
     files: { label: 'קבצים שנשלחו', meaning: 'לפי בקשה במייל, ב-30 הימים האחרונים' },
@@ -253,6 +253,7 @@ export const subscribers = {
     inbound_email: 'שלח מייל להרשמה',
     dashboard: 'הוסף ידנית',
     import: 'יובא',
+    web_form: 'נרשם בטופס',
     self_test: 'מייל בדיקה שלכם',
   } as Record<string, string>,
   lastMessage: { delivered: 'נמסרה', bounced: 'חזרה', complained: 'סומנה כספאם',
@@ -355,7 +356,6 @@ export const broadcasts = {
   sendingNoEta: 'השליחה ממשיכה ברקע. נעדכן כאן כשתסתיים.',
 
   reportNotYet: 'הדיוור עוד לא נשלח.',
-  reportHeadline: 'הדיוור נשלח ל-{n} נרשמים. {delivered} הגיעו ליעדם.',
   outcomes: {
     delivered: { label: 'נמסרו', meaning: 'שרת הדואר של הנמען קיבל את ההודעה.' },
     bounced: { label: 'חזרו', meaning: 'הכתובת לא קיימת או התיבה מלאה. הוסרו אוטומטית מהרשימה.' },
@@ -966,18 +966,12 @@ export const settings = {
   replyToChanged: 'כתובת התשובות עודכנה.',
   replyToBadCode: 'הקוד אינו נכון או שפג תוקפו. אפשר לבקש קוד חדש.',
   identityLine: 'פרטי הזיהוי שיופיעו בתחתית כל דיוור',
-  identityLineHelp: 'החוק מחייב שכל דיוור פרסומי יזהה את השולח ויכלול דרך יצירת קשר.',
-  identityLineRequired: 'בלי הפרטים האלה לא ניתן לשלוח דיוור.',
   commercialLabel: 'סימון הודעות פרסומיות',
-  commercialLabelHelp: 'יוסיף "פרסומת" בתחילת הנושא של כל דיוור.',
   commercialLabelNote:
     'ארגונים ללא כוונת רווח ששולחים תוכן שאינו פרסומי עשויים לנהוג אחרת. במקרה של ספק — '
     + 'התייעצו עם עורך דין.',
   welcomeText: 'פסקה אישית במייל ברוכים הבאים',
   welcomeTextHelp: 'עד {n} תווים. בלי קישורים — אצל חלק מהנמענים הם לא ייפתחו.',
-  ownDomain: 'דומיין משלכם',
-  comingSoon: 'בקרוב',
-
   consentCurrent: 'מצב נוכחי: {mode}',
   consentDouble:
     'מי שמבקש להצטרף מקבל מייל ומתבקש להשיב "כן". רק אחרי התשובה הוא נוסף לרשימה. '
@@ -1001,21 +995,8 @@ export const settings = {
     + 'שלנו, ובכל מקרה תוכלו להסיר נרשם בלחיצה אחת מתוך המערכת.',
   unsubscribeIntro: 'משפט משלכם לפני הוראת ההסרה',
   unsubscribeIntroHelp: 'ההוראה עצמה קבועה ולא ניתנת לשינוי — בלעדיה אסור לשלוח דיוור.',
-  footerPreview: 'כך תיראה תחתית הדיוור',
-
-  // D9 — built. A real toggle, same pattern as commercialLabel above.
-  digestEnabledLabel: 'סיכום יומי במייל',
-  digestEnabledHelp:
-    'מייל יומי עם מה שקרה ב-24 השעות האחרונות: הרשמות חדשות, דיוורים שנשלחו, בקשות לקבצים '
-    + 'והודעות שנחסמו. שימושי במיוחד אם אין גישה נוחה למסך הבית.',
-  digestHourLabel: 'שעת השליחה (שעון ישראל)',
-  digestHourHelp: 'שעה עגולה, 0 עד 23. ברירת המחדל: 08:00.',
-
   addressSubscribe: 'לקבלת הרשמות. אפשר לפרסם אותה בכל מקום.',
   addressBare: 'כתובת כללית. גם בקשות הסרה שמגיעות אליה מטופלות.',
-  accountEmail: 'כתובת הכניסה שלכם',
-  saved: 'השינויים נשמרו.',
-  save: 'שמירה',
 } as const;
 
 // ---------------------------------------------------------------------------------------------
@@ -1211,7 +1192,7 @@ export const imports = {
   deleteConfirmTitle: 'למחוק את הקובץ?',
   deleteConfirmBody: 'הרשימה שנקראה תימחק ולא יישלח אף מייל.', // [new copy]
   deleteFailed: 'לא הצלחנו למחוק. אפשר לנסות שוב.', // [new copy]
-  uploadedAt: 'עלה ב-{when} (שעון ישראל)',
+  uploadedAt: 'עלה ב-{when}',
   fromRows: 'מתוך {n} שורות:',
   importedTab: 'ייובאו',
   notImportedTab: 'לא ייובאו',
@@ -1429,7 +1410,7 @@ export const imports = {
 export const importsPaste = {
   step1: 'הרשימה התקבלה', // [new copy]
   sampleHeader: 'דוגמה (מהרשימה)', // [new copy]
-  uploadedAt: 'הודבקה ב-{when} (שעון ישראל)', // [new copy]
+  uploadedAt: 'הודבקה ב-{when}', // [new copy]
   deleteFile: 'מחיקת הרשימה', // [new copy]
   deleteConfirmTitle: 'למחוק את הרשימה?', // [new copy]
   rowsCaption: 'שורות מהרשימה', // [new copy]
@@ -1533,7 +1514,7 @@ export const groups = {
   membersTitle: 'חברי הקבוצה', // [new copy]
   membersEmpty: 'אין עדיין אנשים בקבוצה הזו.',
   memberColumns: { email: 'כתובת', status: 'מצב', source: 'איך נוסף', added: 'נוסף ב-' }, // [new copy]
-  memberSource: { import: 'מקובץ שיובא', manual: 'ידנית', automation: 'על ידי אוטומציה' } as Record<string, string>, // [new copy]
+  memberSource: { import: 'מקובץ שיובא', manual: 'ידנית', form: 'בטופס הרשמה', automation: 'על ידי אוטומציה' } as Record<string, string>, // [new copy]
   memberCount: 'מוצגים {shown} מתוך {total}', // [new copy]
   loadMore: 'עוד חברים', // [new copy]
   writeToGroup: 'כתיבת דיוור לקבוצה',

@@ -31,6 +31,7 @@ import { API_ROUTES } from '../../src/http/routes.manifest.ts';
 import type { DashboardRoute, ResourceKind } from '../../src/http/kernel.ts';
 import { token } from '../helpers/db.ts';
 import { configureSender } from '../helpers/broadcast.ts';
+import { contentFrom } from '../../src/domain/forms/designs.ts';
 import { listQuarantine } from '../../src/domain/dashboard/inbound.ts';
 
 /** Rows of every kind a route can name, all belonging to ONE tenant. */
@@ -44,6 +45,17 @@ async function seedResources(
      VALUES ('gdrive','private_share','central','GOOGLE_OAUTH_REFRESH_TOKEN','root')
      ON CONFLICT (provider, credential_ref) DO UPDATE SET display_name = excluded.display_name
      RETURNING id`)).rows[0]!.id);
+
+  // Another person on the team, and an open invitation sent long enough ago to be sent again. The system role writes both.
+  const team = await t.db.withSystem(async (tx) => {
+    const u = await tx.query<{ id: string }>(`INSERT INTO users (email, display_name, password_hash) VALUES ($1::citext, 'עורך', 'x') RETURNING id`, [`editor@${tenant.slug}.example`]);
+    await tx.query(`INSERT INTO tenant_members (tenant_id, user_id, role) VALUES ($1, $2, 'member')`, [tenant.id, u.rows[0]!.id]);
+    const i = await tx.query<{ id: string }>(
+      `INSERT INTO team_invites (tenant_id, email, role, code_hash, invited_by, created_at, last_sent_at, expires_at)
+       VALUES ($1, $2::citext, 'member', repeat('a', 64), $3, now() - interval '1 day', now() - interval '1 day', now() + interval '6 days') RETURNING id`,
+      [tenant.id, `invited@${tenant.slug}.example`, ownerUserId]);
+    return { team_member: u.rows[0]!.id, team_invite: i.rows[0]!.id };
+  });
 
   return t.db.withTenant(tenant.id, async (tx) => {
     const email = `reader@${tenant.slug}.example`;
@@ -135,7 +147,26 @@ async function seedResources(
     const fld = await tx.query<{ id: string }>(
       `INSERT INTO subscriber_fields (tenant_id, name, kind, position, created_at) VALUES ($1,'עיר','text',0, now()) RETURNING id`, [tenant.id]);
 
+    const key = await tx.query<{ id: string }>(
+      `INSERT INTO api_keys (tenant_id, created_by_user_id, name, public_id, secret_hash, scopes, created_at) VALUES ($1,$2,'CRM',$3,$4,'{read}', now()) RETURNING id`,
+      [tenant.id, ownerUserId, token(`${tenant.slug}-key`).slice(0, 16), 'ab'.repeat(32)]);
+    const hook = await tx.query<{ id: string }>(
+      `INSERT INTO webhook_endpoints (tenant_id, url, events, secret, created_at, updated_at) VALUES ($1,$2,'{subscriber.joined}','{}', now(), now()) RETURNING id`,
+      [tenant.id, `https://${tenant.slug}.example.org/hook`]);
+
+    // Sign-up forms: a published one, so its preview, its share panel and its people are real rows of B's.
+    const content = JSON.stringify(contentFrom('simple', tenant.slug, false));
+    const frm = await tx.query<{ id: string }>(
+      `INSERT INTO signup_forms (tenant_id, name, token, draft, version, published_rev, created_at, updated_at) VALUES ($1,$2,$3,$4::jsonb,NULL,NULL, now(), now()) RETURNING id`,
+      [tenant.id, `טופס ${tenant.slug}`, token(`${tenant.slug}-form`), content]);
+    await tx.query(`INSERT INTO signup_form_versions (tenant_id, form_id, version, content, created_at) VALUES ($1,$2,1,$3::jsonb, now())`, [tenant.id, frm.rows[0]!.id, content]);
+    await tx.query(`UPDATE signup_forms SET version = 1, published_rev = 1, status = 'active' WHERE id = $1`, [frm.rows[0]!.id]);
+
     return {
+      ...team,
+      api_key: key.rows[0]!.id,
+      webhook: hook.rows[0]!.id,
+      signup_form: frm.rows[0]!.id,
       picture: pic.rows[0]!.id,
       campaign_folder: fold.rows[0]!.id,
       subscriber_field: fld.rows[0]!.id,

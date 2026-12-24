@@ -6,6 +6,7 @@
  */
 import { rtl, React, router, hooks, installFetch, calls, wait } from './helpers/dom.tsx';
 import { fakeAssistant, ok, err, turn, setupBody, type Fake } from './helpers/assistantApi.ts';
+import { settingsFixture } from './helpers/contract.ts';
 import { campaignFixture, campaignPageFixture } from './helpers/contract.ts';
 import { describe, it, afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -31,9 +32,7 @@ function mount(o: Opts = {}) {
     '/api/home': () => ok({ counters: { active: 0, pending: 0, unsubscribed: 0, bounced: 0, total: 0, broadcastsSent30d: 0, filesSent30d: 0 },
       heartbeat: { lastInboundAt: null, checkedAt: new Date().toISOString(), state: 'unknown' }, actionStrip: [],
       checklist: { addressReady: false, selfTestPassed: false, selfTestAt: null, firstBroadcastSent: false, complete: false }, lastActivityAt: null, consentMode: 'double_opt_in' }),
-    '/api/settings': () => ok({ tenant: { id: 't', slug: 's', displayName: 'חנות', ownerEmail: 'o@example.com', consentMode: 'double_opt_in', unknownRequesterPolicy: 'confirm' },
-      settings: { senderIdentityLine: 'חנות', commercialLabel: true, unsubscribeIntro: '', welcomeText: null, digestEnabled: true, digestHourLocal: 8 },
-      consentModeEditable: false, unsubscribeCore: '', addresses: [], pendingReplyTo: null }),
+    '/api/settings': () => ok(settingsFixture()),
     '/api/imports/config': () => ok(IMPORT_CONFIG),
     '/api/setup': () => ok(setupBody(o.setup)),
     'PATCH /api/setup/mode': (req) => ok(setupBody({ ...o.setup, lastMode: req.body?.['mode'] as 'assistant' | 'manual', mode: req.body?.['mode'] as 'assistant' | 'manual' })),
@@ -880,7 +879,7 @@ describe('the owner off-switch (Settings, doc 21 §4.6)', () => {
   const settings = {};
   it('switching off PATCHes {enabled:false}, toasts, and the bubble disappears; switching on brings it back', async () => {
     const fake = fakeAssistant();
-    const { ui, log } = mount({ fake, path: '/settings', extra: settings });
+    const { ui, log } = mount({ fake, path: '/settings/connections', extra: settings });
     await waitFor(() => assert.ok(ui.getByRole('radio', { name: a.settings.off })));
     await waitFor(() => assert.ok(pill(ui)));
     fireEvent.click(ui.getByRole('radio', { name: a.settings.off }));
@@ -893,7 +892,7 @@ describe('the owner off-switch (Settings, doc 21 §4.6)', () => {
 
   it('the section is not there when the assistant does not exist for this deployment', async () => {
     const fake = fakeAssistant(); fake.config.available = false;
-    const { ui } = mount({ fake, path: '/settings', extra: settings });
+    const { ui } = mount({ fake, path: '/settings/connections', extra: settings });
     await wait(80);
     assert.ok(ui.queryByRole('radio', { name: a.settings.off }) === null);
   });
@@ -1039,7 +1038,7 @@ describe('review 89 M2: Settings "delete conversation" clears what is on screen 
   it('after an egress restart, deleting from Settings leaves an empty log (frozen rows, restart flag and all)', async () => {
     const fake = fakeAssistant({ messages: [{ seq: 1, role: 'owner', text: 'ישן' }, { seq: 2, role: 'assistant', text: 'תשובה ישנה' }] });
     fake.turns['t1'] = turn({ status: 'failed', code: 'egress_blocked', reply: CONVERSATION_RESTARTED_REPLY });
-    const { ui } = mount({ fake, path: '/settings' });
+    const { ui } = mount({ fake, path: '/settings/connections' });
     await openPanel(ui);
     await waitFor(() => assert.ok(ui.getByText('תשובה ישנה')));
     type(ui, 'חדש'); fake.messages = [];

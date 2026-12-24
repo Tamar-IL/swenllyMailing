@@ -19,7 +19,7 @@ import * as he from '../i18n/he.ts';
 import * as heD from '../i18n/heDesigner.ts';
 import { api, type DraftBroadcast, type TemplateList, type TemplateView } from '../lib/api.ts';
 import { formatDate, plural } from '../lib/format.ts';
-import { useQuery, useToast } from '../lib/hooks.tsx';
+import { OwnerOnly, useQuery, useToast } from '../lib/hooks.tsx';
 
 function LintCell({ t }: { t: TemplateView }) {
   if (t.lintStatus === 'pass') return <span className="lint-cell lint-cell--pass">{he.tmpl.lintPass}</span>;
@@ -105,7 +105,7 @@ export function TemplatesScreen() {
         <InfoStrip tone="warn">
           <p><strong>{he.tmpl.senderMissingTitle}</strong></p>
           <p>{he.tmpl.senderMissingBody}</p>
-          <p><Link to="/settings" className="btn btn--secondary btn--sm">{he.tmpl.senderMissingLink}</Link></p>
+          <p><Link to="/settings/business" className="btn btn--secondary btn--sm">{he.tmpl.senderMissingLink}</Link></p>
         </InfoStrip>
       ) : null}
 
@@ -136,7 +136,7 @@ export function TemplatesScreen() {
               {t.design ? <Button variant="quiet" size="sm" onClick={() => setViewing(t)}>{heD.templates.view}</Button> : null}
               <Link to={`/broadcasts/templates/${t.id}`} className="btn btn--quiet btn--sm">{he.tmpl.edit}</Link>
               <TestSendButton source="template" sourceId={t.id} size="sm" label={he.tmpl.test} />
-              <Button variant="quiet" size="sm" onClick={() => setDeleting(t)}>{he.tmpl.delete}</Button>
+              <OwnerOnly><Button variant="quiet" size="sm" onClick={() => setDeleting(t)}>{he.tmpl.delete}</Button></OwnerOnly>
             </div>
           )}
         />
@@ -144,8 +144,8 @@ export function TemplatesScreen() {
 
       {list.data ? (
         <div className="head-actions">
-          <TestSendButton source="neutral" label={he.tmpl.neutralTest} />
-          <span className="footnote">{he.tmpl.neutralTestNote}</span>
+          <OwnerOnly><TestSendButton source="neutral" label={he.tmpl.neutralTest} />
+          <span className="footnote">{he.tmpl.neutralTestNote}</span></OwnerOnly>
         </div>
       ) : null}
 

@@ -16,7 +16,7 @@ export function SignInAgain({ open, other = false, onClose, onDone }: {
   other?: boolean;
   onClose: () => void; onDone: () => void;
 }) {
-  const { renew } = useAuth();
+  const { renew, returnHere } = useAuth();
   const email = useMe().user.email;
   const formId = useId();
   const [password, setPassword] = useState('');
@@ -40,10 +40,10 @@ export function SignInAgain({ open, other = false, onClose, onDone }: {
       // Another tab may have signed in already. If it is somebody else there, the server wants that session's token.
       const before = await renew();
       if (before.now === 'offline') { setError(he.login.networkError); return; }
-      if (before.now !== 'same') {
+      if (before.now !== 'same' && !(before.now === 'otherBusiness' && await returnHere())) {
         await api('/api/auth/login', { method: 'POST', body: { email, password }, csrf: before.csrf ?? 'bootstrap' });
-        const after = await renew();
-        if (after.now !== 'same') { setError(after.now === 'other' ? hw.signIn.notHere : he.login.networkError); return; }
+        // Signing in lands in the business used last, which another tab may have changed: this page goes back to its own.
+        if (!(await returnHere())) { setError((await renew()).now === 'offline' ? he.login.networkError : hw.signIn.notHere); return; }
       }
       setPassword('');
       onDone();

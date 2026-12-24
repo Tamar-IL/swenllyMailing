@@ -1,19 +1,13 @@
 /**
- * apps/api/src/domain/dashboard/reports.ts — how the list grows, and how messages compare.
+ * apps/api/src/domain/dashboard/reports.ts — what came of some mailings, by id. The reports of a period are in domain/reports/.
  *
  * Facts we have, not estimates: joined, left, handed over, bounced, complained, and file requests. There is no open
  * or click rate, because filtered mail blocks the pixel and any number would be false. `fileRequests` is the honest
  * signal of interest this audience does give: people who asked for a file within a week of getting the message.
  */
 import type { Tx } from '../../db/pool.ts';
-import { STEP_ORDER_SQL } from '../automations/flow.ts';
 import { HANDED_OVER_SQL } from '../broadcast/received.ts';
-
-export type GrowthMonth = { month: string; joined: number; left: number; bounced: number };
-export type BroadcastResult = {
-  id: string; subject: string; at: string | null; sent: number; bounced: number; complained: number; unsubscribed: number; fileRequests: number;
-};
-export type Reports = { active: number; months: GrowthMonth[]; broadcasts: BroadcastResult[]; automations: (BroadcastResult & { automation: string; position: number })[] };
+import { numbersOf } from '../reports/service.ts';
 
 const WEEK = `interval '7 days'`;
 /** Per recipient set, one row: shared by the comparison and the two halves of an A/B test. */
@@ -26,62 +20,12 @@ const RESULT = `
                       AND fr.state = 'granted' AND fr.created_at >= br.sent_at AND fr.created_at < br.sent_at + ${WEEK}))::text AS file_requests`;
 type Row = { id: string; subject: string; at: Date | null; sent: string; bounced: string; complained: string; unsubscribed: string; file_requests: string };
 const numbers = (r: Row) => ({ sent: Number(r.sent), bounced: Number(r.bounced), complained: Number(r.complained), unsubscribed: Number(r.unsubscribed), fileRequests: Number(r.file_requests) });
-const result = (r: Row): BroadcastResult => ({ id: r.id, subject: r.subject, at: r.at?.toISOString() ?? null, ...numbers(r) });
-
-const monthOf = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit' });
-/** The last `n` calendar months in Israel, oldest first, the current one included. */
-export function monthsBack(now: Date, n: number): string[] {
-  const [y, m] = monthOf.format(now).split('-').map(Number) as [number, number];
-  return Array.from({ length: n }, (_, i) => { const d = new Date(Date.UTC(y, m - 1 - (n - 1 - i), 1)); return d.toISOString().slice(0, 7); });
-}
-
-export async function readReports(tx: Tx, tenantId: string, now: Date, months = 12): Promise<Reports> {
-  const keys = monthsBack(now, months);
-  const bucket = (col: string): string => `to_char(${col} AT TIME ZONE 'Asia/Jerusalem', 'YYYY-MM')`;
-  const g = await tx.query<{ kind: 'joined' | 'left' | 'bounced'; month: string; n: string }>(
-    ['activated_at:joined', 'unsubscribed_at:left', 'bounced_at:bounced'].map((x) => {
-      const [col, kind] = x.split(':') as [string, string];
-      return `SELECT '${kind}' AS kind, ${bucket(col)} AS month, count(*)::text AS n FROM subscribers
-               WHERE tenant_id = $1 AND NOT is_test AND ${col} IS NOT NULL AND ${bucket(col)} >= $2 GROUP BY 2`;
-    }).join(' UNION ALL '), [tenantId, keys[0]]);
-  const active = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM subscribers WHERE tenant_id = $1 AND status = 'ACTIVE' AND NOT is_test`, [tenantId]);
-  const at = (kind: string, month: string): number => Number(g.rows.find((r) => r.kind === kind && r.month === month)?.n ?? 0);
-
-  const b = await tx.query<Row>(
-    `WITH page AS (SELECT id, tenant_id, subject, started_at FROM broadcasts
-                    WHERE tenant_id = $1 AND automation_id IS NULL AND NOT is_self_test AND started_at IS NOT NULL ORDER BY started_at DESC LIMIT 20)
-     SELECT p.id, p.subject, p.started_at AS at, ${RESULT}
-       FROM page p JOIN broadcast_recipients br ON br.tenant_id = p.tenant_id AND br.broadcast_id = p.id
-       JOIN subscribers s ON s.tenant_id = br.tenant_id AND s.id = br.subscriber_id
-      GROUP BY p.id, p.subject, p.started_at ORDER BY p.started_at DESC`, [tenantId]);
-  const a = await tx.query<Row & { automation: string; position: number }>(
-    `SELECT b.id, b.subject, max(br.sent_at) AS at, a.name::text AS automation, st.position, ${RESULT}
-       FROM broadcasts b JOIN automations a ON a.tenant_id = b.tenant_id AND a.id = b.automation_id
-       -- The number the automation's own screen shows: its messages, in the order they are sent.
-       JOIN (SELECT x.id, row_number() OVER (PARTITION BY x.automation_id ORDER BY ${STEP_ORDER_SQL})::int AS position
-               FROM automation_steps x LEFT JOIN automation_steps p ON p.id = x.parent_id
-              WHERE x.tenant_id = $1 AND x.kind = 'message') st ON st.id = b.id
-       JOIN broadcast_recipients br ON br.tenant_id = b.tenant_id AND br.broadcast_id = b.id
-       JOIN subscribers s ON s.tenant_id = br.tenant_id AND s.id = br.subscriber_id
-      WHERE b.tenant_id = $1 GROUP BY b.id, b.subject, a.id, a.name, st.position ORDER BY a.name, st.position LIMIT 100`, [tenantId]);
-
-  return {
-    active: Number(active.rows[0]!.n),
-    months: keys.map((month) => ({ month, joined: at('joined', month), left: at('left', month), bounced: at('bounced', month) })),
-    broadcasts: b.rows.map(result),
-    automations: a.rows.map((r) => ({ ...result(r), automation: r.automation, position: r.position })),
-  };
-}
 
 export type ResultNumbers = ReturnType<typeof numbers>;
-/** The same numbers for some mailings, by id. One with no recipients yet is absent. */
+/** The numbers of some mailings, by id, as the reports count them. One with no recipients yet is absent. */
 export async function resultsOf(tx: Tx, tenantId: string, ids: readonly string[]): Promise<Map<string, ResultNumbers>> {
-  if (ids.length === 0) return new Map();
-  const r = await tx.query<Row>(
-    `SELECT br.broadcast_id AS id, '' AS subject, NULL::timestamptz AS at, ${RESULT}
-       FROM broadcast_recipients br JOIN subscribers s ON s.tenant_id = br.tenant_id AND s.id = br.subscriber_id
-      WHERE br.tenant_id = $1 AND br.broadcast_id = ANY($2::uuid[]) GROUP BY br.broadcast_id`, [tenantId, ids]);
-  return new Map(r.rows.map((x) => [x.id, numbers(x)]));
+  const all = await numbersOf(tx, tenantId, ids);
+  return new Map([...all].filter(([, n]) => n.recipients > 0).map(([id, { delivered: _d, recipients: _r, ...n }]) => [id, n]));
 }
 
 export type VariantResult = { variant: 'a' | 'b'; subject: string } & ReturnType<typeof numbers>;

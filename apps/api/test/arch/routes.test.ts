@@ -8,7 +8,7 @@
  *   1. every `/api/**` route Fastify serves appears in the manifest, and vice versa;
  *   2. every route whose URL carries a `:param` declares that param and its resource kind, so
  *      the AC-D2 test knows what id of ANOTHER tenant to probe it with;
- *   3. no route under `/api/` is public except the four authentication endpoints, listed here by
+ *   3. no route under `/api/` is public except the six authentication endpoints, listed here by
  *      name — adding a fifth is a deliberate edit to this test, not an accident in a route file.
  *
  * It needs no database: it reads Fastify's own route table after `createApp`.
@@ -18,6 +18,7 @@ import assert from 'node:assert/strict';
 import { clusterIsUp } from '../helpers/db.ts';
 import { createTestApp, type TestApp } from '../helpers/app.ts';
 import { API_ROUTES, routeKeys } from '../../src/http/routes.manifest.ts';
+import { V1_ROUTES, v1RouteKeys } from '../../src/http/v1/routes.manifest.ts';
 
 /** The only endpoints under /api/ that may be reached without a session. */
 const PUBLIC_ALLOWLIST = [
@@ -25,6 +26,9 @@ const PUBLIC_ALLOWLIST = [
   'POST /api/auth/logout',
   'POST /api/auth/reset/request',
   'POST /api/auth/reset/confirm',
+  // Holding an invitation's code is the proof here; both answer one refusal for every miss (`routes/team.ts`).
+  'POST /api/auth/invite/check',
+  'POST /api/auth/invite/accept',
 ];
 
 describe('arch: the route manifest (§5, §8)', () => {
@@ -44,7 +48,9 @@ describe('arch: the route manifest (§5, §8)', () => {
       t.app.http.registeredRoutes
         .filter((r) => r.url.startsWith('/api/') && r.method !== 'HEAD' && r.method !== 'OPTIONS')
         .map((r) => `${r.method} ${r.url}`));
-    const declared = new Set(routeKeys());
+    // Two lists, two doors: signed-in screens, and API keys. `/api/v1` is only ever the second.
+    assert.deepEqual(routeKeys().filter((r) => r.includes(' /api/v1')), []);
+    const declared = new Set([...routeKeys(), ...v1RouteKeys()]);
 
     const undeclared = [...served].filter((r) => !declared.has(r));
     assert.deepEqual(undeclared, [],
@@ -74,7 +80,18 @@ describe('arch: the route manifest (§5, §8)', () => {
     assert.deepEqual(problems, []);
   });
 
-  it('only the four authentication endpoints are public', () => {
+  it('an API key route names its permission, only reads or prepares, and its resource', () => {
+    for (const r of V1_ROUTES) {
+      const at = `${r.method} ${r.url}`;
+      assert.ok(r.url.startsWith('/api/v1/') && r.auth === 'key', at);
+      assert.equal(r.capability, r.method === 'GET' ? 'read' : 'prepare', at);
+      assert.equal(r.scope === 'read', r.method === 'GET', `${at}: a write needs a write permission`);
+      if (r.url.includes(':')) assert.ok(r.resourceParam && r.resource, at);
+      assert.doesNotMatch(r.url, /send|schedule|activate|approve|resume|suppress|import|key|webhook|settings/, `${at}: the owner commits, in the dashboard`);
+    }
+  });
+
+  it('only the six authentication endpoints are public', () => {
     const publicRoutes = API_ROUTES
       .filter((r) => r.auth === 'public')
       .map((r) => `${r.method} ${r.url}`)

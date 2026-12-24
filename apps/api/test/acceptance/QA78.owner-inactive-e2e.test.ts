@@ -36,6 +36,8 @@ describe('QA78: owner_inactive mid-send, review + /lint + schedule, remaining re
     await configureSender(t.db, shop.id);
     for (const [i, e] of emails.entries()) await subscribeAndConfirm(t, shop, e, `q${i}`);
     s = await signIn(t, shop);
+    // The seeding's confirmations count against the limit (send-limits.test.ts); this walk starts from an unused day.
+    await t.db.withSystem((tx) => tx.query('DELETE FROM outbound_handoffs'));
     await t.db.withSystem((tx) => tx.query(`UPDATE tenants SET daily_send_budget = 2 WHERE id = $1`, [shop.id]));
   });
   after(async () => { await t?.drop(); });

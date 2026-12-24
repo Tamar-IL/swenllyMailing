@@ -19,6 +19,7 @@ import { mintToken } from '../../lib/ids.ts';
 import { audit, countAudit } from '../audit/log.ts';
 import { recordRequest, findLiveConsent, confirmSingleOptIn } from '../consent/records.ts';
 import { enqueueMail } from '../mail/send.ts';
+import { noticeNewSubscriber } from '../mail/ownerNotices.ts';
 import type { Queue } from '../../jobs/queue.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 import type { Verdict } from '../../ports/types.ts';
@@ -274,6 +275,7 @@ export async function handleSubscribe(
       tenantId: tenant.id, action: 'subscribe.welcome_sent', decision: 'accepted', actorType: 'system',
       actorEmail: email, subscriberId: subscriber.id,
     });
+    if (!isTest) await noticeNewSubscriber(tx, queue, tenant, tx.now?.() ?? at);
     return { kind: 'activated_single_opt_in', subscriberId: subscriber.id };
   }
 

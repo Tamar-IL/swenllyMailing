@@ -113,6 +113,7 @@ export function buildBroadcastMessage(input: BuildInput): OutboundMessage {
     fromAddress: identity.fromAddress,
     replyTo: identity.replyTo,
     subject,
+    meter: { tenantId: tenant.id, mailing: true },
     ...parts,
     headers: unsubscribeHeaders({ ...footerInput, appBaseUrl: config.appBaseUrl }),
     // Our own handle. Brevo echoes tags on delivery events where it can; the send log is what we

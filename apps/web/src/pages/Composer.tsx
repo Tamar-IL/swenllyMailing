@@ -76,6 +76,7 @@ import {
   addBlock, designText, emptyDesign, fieldKey, fieldsWithoutFallback, hasOwnWords, incompleteBlocks, insertAt, isNameToken, isContentBlock, joinDesign, newBlock, onlyConditional, splitDesign,
 } from '../lib/design.ts';
 import { LintBar, findingToLintItem, type LintItem } from '../components/narration.tsx';
+import { ownerOnly } from '../i18n/heAccount.ts';
 import * as he from '../i18n/he.ts';
 import { formatBytes, formatDateTime, formatNumber } from '../lib/format.ts';
 import {
@@ -86,7 +87,7 @@ import {
 import {
   assistantEnabled, audienceComplete, codeOf, pauseView, stripSubjectLabel, type PauseView,
 } from '../lib/ft2.ts';
-import { useMe, useQuery, useToast, whoIsSignedIn } from '../lib/hooks.tsx';
+import { useAuth, useIsOwner, useMe, useQuery, useToast, whoIsSignedIn } from '../lib/hooks.tsx';
 
 type PreviewTab = 'filtered' | 'emailOnly' | 'plain';
 
@@ -237,6 +238,8 @@ export function ComposerScreen() {
 
 function Composer({ who }: { who: string }) {
   const me = useMe();
+  const owner = useIsOwner();
+  const { returnHere } = useAuth();
   const navigate = useNavigate();
   const toast = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -326,7 +329,7 @@ function Composer({ who }: { who: string }) {
 
   // ---- what the server does not have yet ----
   /** Why the last save did not arrive. `offline` tries again by itself; the others wait for the owner. */
-  const [trouble, setTrouble] = useState<'offline' | 'expired' | 'other' | 'conflict' | null>(null);
+  const [trouble, setTrouble] = useState<'offline' | 'expired' | 'other' | 'business' | 'conflict' | null>(null);
   const conflictRef = useRef(false);
   conflictRef.current = trouble === 'conflict';
   const [tries, setTries] = useState(0);
@@ -382,18 +385,18 @@ function Composer({ who }: { who: string }) {
     const stranded = lastSavedRef.current === null;   // locked with a save refused: these are not what is locked
     if ((lockedRef.current && !stranded) || reopenedPaused || currentKey() === lastSavedRef.current || (idRef.current === null && !worthKeeping())) return true;
     const v = latest.current, sent = unansweredRef.current ?? goingRef.current;
-    const ok = keepUnsaved(unsavedKey(me.user.id, idRef.current, pageId), {
+    const ok = keepUnsaved(unsavedKey(who, idRef.current, pageId), {
       v: 1, at: Date.now(), baseVersion: idRef.current === null ? null : versionRef.current,
       subject: v.subject, body: v.body, mode: v.mode, subjectB: v.subjectB, design: history.designRef.current, audience: audienceRef.current,
       ...(idRef.current === null ? { clientKey: clientKeyRef.current } : { pending: sent && sent.id === idRef.current ? { key: sent.key, body: sent.body } : null }),
     });
-    if (ok && idRef.current !== null) dropUnsaved(unsavedKey(me.user.id, null, pageId));
+    if (ok && idRef.current !== null) dropUnsaved(unsavedKey(who, null, pageId));
     setKept(ok);
     return ok;
   };
   const stashRef = useRef(stash);
   stashRef.current = stash;
-  const forget = () => { dropUnsaved(unsavedKey(me.user.id, idRef.current, pageId)); dropUnsaved(unsavedKey(me.user.id, null, pageId)); };
+  const forget = () => { dropUnsaved(unsavedKey(who, idRef.current, pageId)); dropUnsaved(unsavedKey(who, null, pageId)); };
 
   const patchDraft = (id: string, content: object) => api<DraftBroadcast>(`/api/broadcasts/${id}`, {
     method: 'PATCH', body: { ...content, ...(versionRef.current === null ? {} : { baseVersion: versionRef.current }) },
@@ -424,7 +427,7 @@ function Composer({ who }: { who: string }) {
     if (reopenedPaused && idRef.current && Object.keys(audiencePart).length === 0) { setSaveState('saved'); return null; }
     // Signed out, or somebody else signed in, while this save waited its turn: it is not theirs to receive.
     const session = whoIsSignedIn();
-    if (session !== who) { stash(); setSaveState('error'); setTrouble(session === null ? 'expired' : 'other'); return null; }
+    if (session !== who) { stash(); setSaveState('error'); setTrouble(session === null ? 'expired' : session.split('/')[0] === me.user.id ? 'business' : 'other'); return null; }
     const second = isStepRef.current ? null : now.subjectB?.trim() || null;
     const content = () => ({
       subject: now.subject,
@@ -486,7 +489,7 @@ function Composer({ who }: { who: string }) {
     } catch (err) {
       const code = codeOf(err);
       const noAnswer = err instanceof ApiError && (err.isOffline || err.status >= 500 || err.code === 'error');
-      const refusedAt = err instanceof ApiError && (err.isUnauthorized || code === 'signed_in_as_other');
+      const refusedAt = err instanceof ApiError && (err.isUnauthorized || code === 'business_changed' || code === 'signed_in_as_other');
       if (noAnswer) {
         const going = goingRef.current as Sent | null;
         // A plain 500 is our own server saying it did nothing. One that keeps being refused so must not block what came after it.
@@ -499,6 +502,7 @@ function Composer({ who }: { who: string }) {
       // Locked in the meantime (the send modal, or another tab): the lock strip says so, and these words wait for the unlock.
       if (code === 'broadcast_locked') { lockedRef.current = true; setLockedAt((prev) => prev ?? new Date().toISOString()); setTrouble(null); return null; }
       if (noAnswer) { setTrouble('offline'); setTries((n) => n + 1); return null; }
+      if (code === 'business_changed') { setTrouble('business'); return null; }   // the app says it over the page; the way back is on the strip
       if (refusedAt) { setTrouble(code === 'signed_in_as_other' ? 'other' : 'expired'); setSigningIn(true); return null; }
       if (code === 'draft_changed') { conflictRef.current = true; setTrouble('conflict'); return null; }
       setTrouble(null);
@@ -638,8 +642,8 @@ function Composer({ who }: { who: string }) {
       setServerGroupGone(review.audience.groupGone === true);
       setSentCount(review.status === 'paused' ? review.alreadyReceived : null);
       // Words of this draft that never reached the server, unless they are what it already has.
-      setFound(review.status !== 'draft' || review.sendLockedAt !== null ? [] : listUnsaved(me.user.id, id, Date.now()).filter(({ key, value }) => {
-        if (key === unsavedKey(me.user.id, id, pageId)) return false;
+      setFound(review.status !== 'draft' || review.sendLockedAt !== null ? [] : listUnsaved(who, id, Date.now()).filter(({ key, value }) => {
+        if (key === unsavedKey(who, id, pageId)) return false;
         if (keyOf(value, value.design, stepId ? { kind: null, groupId: null } : value.audience, false) !== lastSavedRef.current) return true;
         dropUnsaved(key); return false;
       }));
@@ -647,7 +651,8 @@ function Composer({ who }: { who: string }) {
     } catch (err) {
       const expired = err instanceof ApiError && err.isUnauthorized;
       if (instead !== undefined) { if (expired) setSigningIn(true); else toast(he.errors.generic); return; }
-      if (expired) { openedRef.current = false; setTrouble('expired'); setSigningIn(true); } else { setOpenFailed(true); setOpening(false); }
+      if (codeOf(err) === 'business_changed') { openedRef.current = false; setTrouble('business'); }
+      else if (expired) { openedRef.current = false; setTrouble('expired'); setSigningIn(true); } else { setOpenFailed(true); setOpening(false); }
     }
   };
   useEffect(() => {
@@ -658,7 +663,7 @@ function Composer({ who }: { who: string }) {
   }, [draftParam, settings.loading, trouble]);
 
   // A message that never reached the server is offered where a new one is started.
-  useEffect(() => { if (!draftParam) setFound(listUnsaved(me.user.id, null, Date.now())); /* once: what was left before this page */ // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!draftParam) setFound(listUnsaved(who, null, Date.now())); /* once: what was left before this page */ // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const restoreFound = async ({ key, value }: UnsavedEntry) => {
     const id = idRef.current;
@@ -727,7 +732,7 @@ function Composer({ who }: { who: string }) {
 
   const keepAsNew = () => {
     if (idRef.current === null) return chainRef.current;   // already on its way
-    const old = unsavedKey(me.user.id, idRef.current, pageId);
+    const old = unsavedKey(who, idRef.current, pageId);
     idRef.current = null; lastSavedRef.current = null; serverDesignedRef.current = false; serverSubjectBRef.current = null;
     versionRef.current = null; unansweredRef.current = null; conflictRef.current = false; clientKeyRef.current = newClientKey();
     if (stash()) dropUnsaved(old);
@@ -736,6 +741,9 @@ function Composer({ who }: { who: string }) {
   };
   const keepCopy = async () => { await keepAsNew(); if (idRef.current) toast(hw.conflict.copied); };
   const loadNewer = async () => { if (idRef.current) await openDraft(idRef.current, currentKey()); };
+  /** Signed in again, or back in this business: what waited is saved. */
+  const goOn = () => { setSigningIn(false); setTrouble(null); if (openedRef.current || !draftParam) void saveNow.current(); };
+  const comeBack = async () => { if (await returnHere()) goOn(); else toast(hw.business.failed); };
   /** A message of an automation has one place, so there is no copy to keep: the owner may put theirs over the newer one. */
   const putMineOver = async () => {
     try {
@@ -943,7 +951,7 @@ function Composer({ who }: { who: string }) {
     ? incomplete ? heD.issues.incompleteOne : he.composer.emptyDisabledReason
     : incomplete ? heD.issues.incompleteOne
     : emptyMessage ? heD.issues.emptyMessage
-    : trouble === 'conflict' ? hw.save.conflict : trouble === 'expired' ? hw.save.expired : trouble === 'other' ? hw.save.other : saveState === 'error' ? he.composer.draftSaveFailed
+    : trouble === 'conflict' ? hw.save.conflict : trouble === 'expired' ? hw.save.expired : trouble === 'other' ? hw.save.other : trouble === 'business' ? hw.save.business : saveState === 'error' ? (locked ? hw.save.locked : he.composer.draftSaveFailed)
     : !resumable ? (pause?.continuesSameList ? he.pausedBroadcast.ownerInactiveWaiting(pause.remaining) : he.pausedBroadcast.notResumable(pause?.received ?? 0))
     : saveState === 'saving' || editPending ? he.composer.draftSaving
       : !audienceOk ? he.audience.help
@@ -1058,9 +1066,11 @@ function Composer({ who }: { who: string }) {
       {trouble === 'offline' ? (kept ? hw.save.offline : hw.save.offlineOnly)
         : trouble === 'expired' ? hw.save.expired
         : trouble === 'other' ? hw.save.other
+        : trouble === 'business' ? hw.save.business
         : trouble === 'conflict' ? hw.save.conflict
         : saveState === 'saving' ? he.composer.draftSaving
         : saveState === 'saved' ? (incomplete && design !== null ? hw.save.savedUnfinished(incompleteBlocks(design).length) : hw.save.saved)
+          : saveState === 'error' && locked ? hw.save.locked
           : saveState === 'error' ? `${he.composer.draftSaveFailed}${refused ? ` ${refused.message}` : ''}` : null}
       {/* Refused, and nothing tries again by itself: the way to is here. */}
       {saveState === 'error' && trouble === null && !readOnly && !gone
@@ -1077,6 +1087,11 @@ function Composer({ who }: { who: string }) {
         <Button variant="secondary" size="sm" onClick={() => void loadNewer()}>{hw.conflict.loadNewer}</Button>
       </p>
       <p>{hw.conflict.loadNewerNote}</p>
+    </InfoStrip>
+  ) : trouble === 'business' ? (
+    <InfoStrip tone="warn">
+      <p role="alert">{kept ? hw.business.kept : hw.save.business}</p>
+      <p><Button variant="secondary" size="sm" onClick={() => void comeBack()}>{hw.business.back}</Button></p>
     </InfoStrip>
   ) : trouble === 'expired' || trouble === 'other' ? (
     <InfoStrip tone="warn">
@@ -1097,7 +1112,7 @@ function Composer({ who }: { who: string }) {
     <>
       <LeaveGuard active={failed} closing={atRisk} kept={kept} trySave={trySave} />
       <SignInAgain open={signingIn} other={trouble === 'other'} onClose={() => setSigningIn(false)}
-        onDone={() => { setSigningIn(false); setTrouble(null); if (openedRef.current || !draftParam) void saveNow.current(); }} />
+        onDone={goOn} />
       {isStep ? <p><Link to={`/automations/${automationId}`} onClick={leaveStep} className="btn btn--text btn--sm">{heD.step.back}</Link></p> : null}
       <ScreenHeader
         title={isStep ? heD.step.title : he.composer.title}
@@ -1144,7 +1159,7 @@ function Composer({ who }: { who: string }) {
       {locked ? (
         <InfoStrip tone="warn">
           <p role="status">{he.composerFt2.locked}</p>
-          <p><Button variant="secondary" size="sm" loading={unlocking} onClick={() => void unlock()}>{he.composerFt2.unlock}</Button></p>
+          <p hidden={!owner}><Button variant="secondary" size="sm" loading={unlocking} onClick={() => void unlock()}>{he.composerFt2.unlock}</Button></p>
         </InfoStrip>
       ) : null}
       {openFailed && trouble !== 'expired' ? <InfoStrip tone="warn"><p role="alert">{he.composerFt2.openDraftFailed}</p></InfoStrip> : null}
@@ -1167,7 +1182,7 @@ function Composer({ who }: { who: string }) {
             <div className="studio__edit">
               <DesignEditor history={history} groups={choosableGroups(groups)} errors={refused?.blocks ?? {}} disabled={readOnly} onOpenGallery={() => setGalleryOpen(true)} />
               {saveLine}
-              <Link to="/settings" className="btn btn--text btn--sm">{he.composer.editSignature}</Link>
+              <Link to="/settings/business" className="btn btn--text btn--sm">{he.composer.editSignature}</Link>
             </div>
             <div className="studio__preview">
               <PreviewPane
@@ -1217,7 +1232,7 @@ function Composer({ who }: { who: string }) {
 
           <Section title={he.composer.footerPreview}>
             <pre className="paste-block paste-block--compact">{footer}</pre>
-            <Link to="/settings" className="btn btn--text btn--sm">{he.composer.editSignature}</Link>
+            <Link to="/settings/business" className="btn btn--text btn--sm">{he.composer.editSignature}</Link>
           </Section>
         </div>
 
@@ -1261,10 +1276,10 @@ function Composer({ who }: { who: string }) {
           )}
         </div>
         <LintBar note={broadcastId === null && !hasContent ? hw.check.waiting : serverLint === null || lintBusy || editPending ? hw.check.running : null} items={hasContent || broadcastId !== null ? lintItems : []} acknowledged={acknowledged} onAcknowledge={setAcknowledged} />
-        {isStep ? <Link to={`/automations/${automationId}`} onClick={leaveStep} className="btn btn--primary btn--md composer__done">{heD.step.back}</Link> : canSend ? (
+        {isStep ? <Link to={`/automations/${automationId}`} onClick={leaveStep} className="btn btn--primary btn--md composer__done">{heD.step.back}</Link> : canSend && owner ? (
           <Button variant="primary" onClick={() => setSendOpen(true)}>{he.composer.send}</Button>
         ) : (
-          <Button variant="primary" disabled disabledReason={disabledReason}>{he.composer.send}</Button>
+          <Button variant="primary" disabled disabledReason={owner ? disabledReason : ownerOnly.send}>{he.composer.send}</Button>
         )}
       </div>
 

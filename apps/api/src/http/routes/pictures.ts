@@ -45,7 +45,6 @@ export const PICTURE_ROUTES: readonly DashboardRoute[] = [
     bodyLimit: () => PICTURE_LIMITS.bytes * 4,   // a phone photo sent without the browser's own shrinking gets a kind answer, not a cut line
     review: { none: 'the owner adds a picture they are looking at; nothing is sent' },
     handler: async (ctx) => {
-      requireOwner(ctx);
       if (!uploadGate(ctx).allow(ctx.principal.tenantId, ctx.now)) throw new HttpError(429, 'picture_uploads_paused', 'too many pictures in one hour');
       const header = ctx.request.headers['content-type'];
       const boundary = boundaryOf((Array.isArray(header) ? header[0] : header) ?? null);
@@ -98,7 +97,6 @@ export const PICTURE_ROUTES: readonly DashboardRoute[] = [
     method: 'PATCH', url: '/api/pictures/:id', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'picture',
     review: { none: 'the library name and default words of the owner\'s own picture; messages keep the words they were written with' },
     handler: async (ctx) => {
-      requireOwner(ctx);
       const id = idParam(ctx, 'picture');
       return { picture: await withRefusals(ctx, (tx) => updatePicture(tx, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, id, name: ctx.body['name'], altText: ctx.body['altText'], at: ctx.now })) };
     },

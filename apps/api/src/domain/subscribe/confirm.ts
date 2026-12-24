@@ -31,6 +31,7 @@ import { audit } from '../audit/log.ts';
 import { confirmRecord, findLiveConsent, recordVerifiedConfirmation } from '../consent/records.ts';
 import { enqueueMail } from '../mail/send.ts';
 import { findSubscriberByConfirmToken, hasPermanentSuppression, ownerWelcomeText } from './subscribe.ts';
+import { noticeNewSubscriber } from '../mail/ownerNotices.ts';
 import type { Queue } from '../../jobs/queue.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 import type { Verdict } from '../../ports/types.ts';
@@ -162,22 +163,7 @@ export async function handleConfirm(tx: Tx, queue: Queue, input: ConfirmInput): 
     return { kind: 'already_active', subscriberId: subscriber.id };
   }
 
-  // A previous unsubscribe leaves a NON-permanent suppression row (see unsubscribe.ts), and so
-  // does a hard bounce (Phase 4, `deliveryevents/suppression.ts`). Either must go now, or the
-  // broadcast materialisation would silently skip someone who just re-consented — and in the
-  // bounce case the DMARC-verified reply we are reading IS the evidence that the mailbox works
-  // again. A PERMANENT row (a complaint, A7) is deliberately not touched.
-  await tx.query(
-    `DELETE FROM suppressions
-      WHERE tenant_id=$1 AND email=$2::citext AND NOT permanent
-        AND reason IN ('unsubscribe','hard_bounce')`,
-    [tenant.id, subscriber.email]);
-
-  // The database re-checks everything: a live confirmed consent record, and no permanent
-  // suppression. If either is missing this raises, and the whole transaction — activation,
-  // audit and welcome job — rolls back together.
-  // One clock, and THIS joining: the trigger's own default would keep the date of an earlier one.
-  await tx.query(`UPDATE subscribers SET status='ACTIVE', activated_at=$3 WHERE tenant_id=$1 AND id=$2`, [tenant.id, subscriber.id, tx.now?.() ?? null]);
+  await activate(tx, tenant.id, subscriber);
 
   const releaseAnnotation = input.operatorRelease
     ? { trustBasis: 'operator_release' as const, actorUserId: input.operatorRelease.actorUserId }
@@ -193,6 +179,32 @@ export async function handleConfirm(tx: Tx, queue: Queue, input: ConfirmInput): 
     subjectId: confirmedConsentId, ...releaseAnnotation,
   });
 
+  await sendWelcome(tx, queue, tenant, subscriber, at);
+
+  return { kind: 'activated', subscriberId: subscriber.id };
+}
+
+/** The two writes of a joining, for a mailed request and for a form (`domain/forms/confirm.ts`): the consent record is already confirmed. */
+export async function activate(tx: Tx, tenantId: string, subscriber: { id: string; email: string }): Promise<void> {
+  // A previous unsubscribe leaves a NON-permanent suppression row (see unsubscribe.ts), and so
+  // does a hard bounce (Phase 4, `deliveryevents/suppression.ts`). Either must go now, or the
+  // broadcast materialisation would silently skip someone who just re-consented — and in the
+  // bounce case the DMARC-verified reply we are reading IS the evidence that the mailbox works
+  // again. A PERMANENT row (a complaint, A7) is deliberately not touched.
+  await tx.query(
+    `DELETE FROM suppressions
+      WHERE tenant_id=$1 AND email=$2::citext AND NOT permanent
+        AND reason IN ('unsubscribe','hard_bounce')`,
+    [tenantId, subscriber.email]);
+
+  // The database re-checks everything: a live confirmed consent record, and no permanent
+  // suppression. If either is missing this raises, and the whole transaction — activation,
+  // audit and welcome job — rolls back together.
+  // One clock, and THIS joining: the trigger's own default would keep the date of an earlier one.
+  await tx.query(`UPDATE subscribers SET status='ACTIVE', activated_at=$3 WHERE tenant_id=$1 AND id=$2`, [tenantId, subscriber.id, tx.now?.() ?? null]);
+}
+
+export async function sendWelcome(tx: Tx, queue: Queue, tenant: TenantRow, subscriber: { id: string; email: string; isTest?: boolean }, at: Date): Promise<void> {
   await enqueueMail(tx, queue, {
     templateId: 'welcome', to: subscriber.email, tenantId: tenant.id, replyTo: { kind: 'owner' },
     at: at.toISOString(), params: { ownerWelcomeText: ownerWelcomeText(tenant) },
@@ -202,8 +214,7 @@ export async function handleConfirm(tx: Tx, queue: Queue, input: ConfirmInput): 
     tenantId: tenant.id, action: 'subscribe.welcome_sent', decision: 'accepted', actorType: 'system',
     actorEmail: subscriber.email, subscriberId: subscriber.id,
   });
-
-  return { kind: 'activated', subscriberId: subscriber.id };
+  if (!subscriber.isTest) await noticeNewSubscriber(tx, queue, tenant, tx.now?.() ?? at);
 }
 
 /**

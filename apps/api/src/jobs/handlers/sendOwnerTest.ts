@@ -21,7 +21,7 @@ import type { JobRecord } from '../queue.ts';
 import type { Db, Tx } from '../../db/pool.ts';
 import type { Clock } from '../../lib/clock.ts';
 import type { BlobStorePort, OutboundMailPort } from '../../ports/types.ts';
-import { isProviderError } from '../../lib/errors.ts';
+import { isProviderError, RateLimitedError, TransientError } from '../../lib/errors.ts';
 import { audit } from '../../domain/audit/log.ts';
 import { findTenantById, type TenantRow } from '../../domain/tenant/resolveAddress.ts';
 import { broadcastSettings } from '../../domain/tenant/settings.ts';
@@ -54,7 +54,8 @@ export function sendOwnerTestHandler(deps: SendOwnerTestDeps): JobHandler {
     } catch (err) {
       // P2-4c: on the LAST attempt the queue would retire the job to `dead` and the row would stay
       // `queued` for ever. End it as `failed` instead, and let the job complete.
-      if (job.attempts >= job.maxAttempts && job.tenantId) {
+      // A rate limit spends no attempt: the test waits with the rest of the mail.
+      if (job.attempts >= job.maxAttempts && job.tenantId && !(err instanceof RateLimitedError || err instanceof TransientError)) {
         const id = (job.payload as { testSendId?: unknown })?.testSendId;
         if (typeof id === 'string') { await settleFailed(deps, job.tenantId, id, 'retries_exhausted'); return; }
       }
@@ -125,6 +126,7 @@ function sendOnce(deps: SendOwnerTestDeps): JobHandler {
     // from nothing. The visible footer line stays, marked as a sample by its token and by the note above.
     message.headers = (message.headers ?? []).filter((h) => !/^list-unsubscribe(-post)?$/i.test(h.name));
     message.tag = `test:${tenant.slug}`;
+    message.meter = { tenantId, mailing: false };
 
     // CR-6: the provider send and the database write are separate steps. `dispatched_at` is committed BEFORE the
     // provider is called, so a failure after the send (the write below) can never lead to a second send.

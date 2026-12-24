@@ -11,7 +11,8 @@
  */
 import type { JobHandler } from '../worker.ts';
 import type { JobRecord } from '../queue.ts';
-import type { Db } from '../../db/pool.ts';
+import type { Db, Tx } from '../../db/pool.ts';
+import { ProviderSuspendedError, RateLimitedError, TransientError } from '../../lib/errors.ts';
 import type { Clock } from '../../lib/clock.ts';
 import type { BlobStorePort, OutboundMailPort } from '../../ports/types.ts';
 import { audit } from '../../domain/audit/log.ts';
@@ -59,6 +60,27 @@ async function inviteSkipReason(deps: { db: Db; clock: Clock }, imp: ImportSendD
   return reason;
 }
 
+/** The status that makes a waiting mail wrong to send now, or `null`. */
+async function staleReason(tx: Tx, tenantId: string, payload: SendMailPayload): Promise<string | null> {
+  const wanted = payload.templateId === 'subscribe_confirmation' || payload.templateId === 'confirm_clarification' ? 'PENDING'
+    : payload.templateId === 'welcome' ? 'ACTIVE' : null;
+  if (wanted === null) return null;
+  const r = await tx.query<{ status: string }>(
+    `SELECT status::text AS status FROM subscribers WHERE tenant_id = $1 AND email = $2::citext`, [tenantId, payload.to]);
+  const status = r.rows[0]?.status;
+  return status === undefined || status === wanted ? null : status;
+}
+
+/** AC-S5's clock starts when the confirmation leaves (or is still waiting on us), never earlier. Only ever extends. */
+async function keepPending(deps: { db: Db; clock: Clock; pendingTtlDays?: number }, tenantId: string, payload: SendMailPayload): Promise<void> {
+  if (payload.templateId !== 'subscribe_confirmation' && payload.templateId !== 'import_invite') return;
+  const days = payload.params.pendingTtlDays ?? deps.pendingTtlDays ?? 7;
+  await deps.db.withTenant(tenantId, (tx) => tx.query(
+    `UPDATE subscribers SET pending_expires_at = GREATEST(pending_expires_at, $3)
+      WHERE tenant_id = $1 AND email = $2::citext AND status = 'PENDING'`,
+    [tenantId, payload.to, new Date(deps.clock.epochMs() + days * 86_400_000)]));
+}
+
 export function sendMailHandler(deps: {
   db: Db; clock: Clock; outboundMail: OutboundMailPort; platformMailDomain: string;
   /**
@@ -69,6 +91,8 @@ export function sendMailHandler(deps: {
   blobStore?: BlobStorePort;
   /** Refuse to send a message that breaks the §4.0 rules. Off only if a template must ship broken. */
   enforceTemplateRules?: boolean;
+  /** `PENDING_SUBSCRIBER_TTL_DAYS`: a pending person's deadline counts from when the confirmation really leaves. */
+  pendingTtlDays?: number;
   /** FT-2: required for `import_invite` to be sendable at all; absent, an invite is refused. */
   imports?: ImportSendDeps;
 }): JobHandler {
@@ -105,6 +129,16 @@ export function sendMailHandler(deps: {
       return;
     }
 
+    // This mail may have waited hours for the provider's limit. Whoever unsubscribed meanwhile does not get it.
+    const stale = await deps.db.withTenant(tenant.id, (tx) => staleReason(tx, tenant.id, payload));
+    if (stale !== null) {
+      await deps.db.withTenant(tenant.id, (tx) => audit(tx, {
+        tenantId: tenant.id, action: 'mail.skipped_stale', decision: 'noop', actorType: 'system',
+        actorEmail: payload.to, detail: { template: payload.templateId, status: stale },
+      }));
+      return;
+    }
+
     const message = buildOutbound(tenant, deps.platformMailDomain, payload, deps.clock);
 
     if (payload.attachment) {
@@ -129,6 +163,7 @@ export function sendMailHandler(deps: {
 
     try {
       const { providerMessageId } = await deps.outboundMail.send(message);
+      await keepPending(deps, tenant.id, payload);
       await deps.db.withSystem(async (tx) => {
         // Phase 4: system mail lands in the SEND LOG too, and not for symmetry. A hard bounce or
         // a complaint on a confirmation mail arrives at the delivery webhook carrying nothing but
@@ -159,6 +194,8 @@ export function sendMailHandler(deps: {
         });
       });
     } catch (err) {
+      // We are the ones who are late: the person must not be purged while their confirmation waits.
+      if (err instanceof RateLimitedError || err instanceof ProviderSuspendedError || err instanceof TransientError) await keepPending(deps, tenant.id, payload);
       await deps.db.withSystem((tx) => audit(tx, {
         tenantId: tenant.id, action: 'mail.failed', decision: 'denied', actorType: 'system',
         actorEmail: payload.to, subscriberId: payload.auditSubscriberId ?? null,

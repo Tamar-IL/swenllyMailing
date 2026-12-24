@@ -1,10 +1,12 @@
 /** Making a form from a ready design, renaming it, and deleting it for good. */
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { FilterChips } from '../data.tsx';
 import { DesignFrame } from '../designer/DesignFrame.tsx';
 import { Button, ErrorState, Loading, Modal, TextField } from '../primitives.tsx';
 import { useStable } from '../automation.tsx';
-import { api } from '../../lib/api.ts';
+import { ApiError, api } from '../../lib/api.ts';
+import { UserText } from '../../lib/bidi.tsx';
 import { appears, FORM_KINDS, FORM_USES, formError, LIMITS, type FormAnswer, type FormDesign, type FormKind, type FormSummary, type FormUse } from '../../lib/forms.ts';
 import { useQuery } from '../../lib/hooks.tsx';
 import { forms as t } from '../../i18n/index.ts';
@@ -100,14 +102,18 @@ export function RenameFormDialog({ form, onClose, onDone }: { form: { id: string
 
 export function DeleteFormDialog({ form, onClose, onDone }: { form: FormSummary | null; onClose: () => void; onDone: () => void }) {
   const [error, setError] = useState<string | null>(null);
+  const [users, setUsers] = useState<{ id: string; name: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const close = useStable(onClose);
-  useEffect(() => { setError(null); }, [form?.id]);
+  useEffect(() => { setError(null); setUsers([]); }, [form?.id]);
   const go = async () => {
     if (!form || busy) return;
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setUsers([]);
     try { await api(`/api/forms/${form.id}`, { method: 'DELETE' }); onDone(); }
-    catch (err) { setError(formError(err)); } finally { setBusy(false); }
+    catch (err) {
+      setError(formError(err));
+      if (err instanceof ApiError && err.code === 'form_in_use' && Array.isArray(err.detail['automations'])) setUsers(err.detail['automations'] as { id: string; name: string }[]);
+    } finally { setBusy(false); }
   };
   return (
     <Modal
@@ -121,6 +127,7 @@ export function DeleteFormDialog({ form, onClose, onDone }: { form: FormSummary 
           {form.counts.waiting > 0 ? <p>{t.dialog.removeWaiting(form.counts.waiting)}</p> : null}
           {form.status === 'active' || form.status === 'paused' ? <p className="footnote">{t.dialog.archiveInstead}</p> : null}
           {error ? <p className="field__error" role="alert">{error}</p> : null}
+          {users.length > 0 ? <ul>{users.map((u) => <li key={u.id}><Link to={`/automations/${u.id}`}><UserText value={u.name} /></Link></li>)}</ul> : null}
         </div>
       ) : null}
     </Modal>

@@ -180,7 +180,7 @@ export const errors: Record<string, string> = {
   form_name_required: 'Give the form a name.', form_name_taken: 'You already have a form with this name. Choose another.', form_changed_elsewhere: 'This form was changed in another window. Reload it to continue.',
   form_incomplete: 'Some details are missing before you can publish.', group_gone: 'A group you chose was deleted or archived. Remove it and try again.', field_gone: 'A field the form asks about was deleted. Remove it and try again.',
   form_archived: 'This form is archived. Restore it first.', form_limit: 'You’ve reached the maximum number of forms. Delete one you no longer need.', form_text_too_long: 'The text is too long.', form_status_unchanged: 'The form’s status has already changed. Reload the page.', form_not_published: 'To share the form, publish it first.',
-  owner_only: 'Only the account owner can do this.',
+  owner_only: 'Only the account owner can do this.', form_in_use: 'An automation starts from this form, so it can’t be deleted. Change or delete the automation first, or archive the form.',
 };
 export const saveFailed = 'We couldn’t save. Try again.';
 

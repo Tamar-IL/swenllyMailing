@@ -5,7 +5,8 @@ import type { DashboardRoute } from '../kernel.ts';
 import { HttpError, notFound } from '../kernel.ts';
 import { duplicateBroadcast, resendToMissed } from '../../domain/broadcast/copy.ts';
 import { checkRuleRefs, countMatching, parseRule, refreshSmartGroup, setRule } from '../../domain/groups/rules.ts';
-import { getGroup, sendableCount } from '../../domain/groups/service.ts';
+import { getGroup, GroupError, sendableCount } from '../../domain/groups/service.ts';
+import { movedByAutomation } from '../../domain/groups/uses.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
 import { idParam, requireOwner, withRefusals } from './ft2Shared.ts';
 import { sendExport } from './people.ts';
@@ -32,6 +33,7 @@ export const GROWTH_ROUTES: readonly DashboardRoute[] = [
       requireOwner(ctx);
       const groupId = idParam(ctx, 'group');
       const group = await withRefusals(ctx, async (tx) => {
+        if (ctx.body['rule'] && await movedByAutomation(tx, ctx.principal.tenantId, groupId)) throw new GroupError(409, 'group_changed_by_automation');
         await setRule(tx, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, groupId, rule: ctx.body['rule'] ?? null, at: ctx.now });
         const g = (await getGroup(tx, ctx.principal.tenantId, groupId))!;
         return { ...g, sendable: await sendableCount(tx, ctx.principal.tenantId, groupId, ctx.now) };

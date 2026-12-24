@@ -42,7 +42,8 @@ export function lookupFrom(defs: readonly FieldDef[], values: Readonly<Record<st
   return (key) => map.get(key);
 }
 
-const VALUE_SQL = `coalesce(v.value_text, trim_scale(v.value_num)::text, v.value_date::text)`;
+/** One value row `v` in its canonical text. */
+export const VALUE_SQL = `coalesce(v.value_text, trim_scale(v.value_num)::text, v.value_date::text)`;
 /** Canonical values by subscriber, then by field. Only for the people named. */
 export async function valuesOf(tx: Tx, tenantId: string, subscriberIds: readonly string[]): Promise<Map<string, Record<string, string>>> {
   const out = new Map<string, Record<string, string>>();
@@ -84,11 +85,13 @@ export async function writeValues(
     `DELETE FROM subscriber_field_values v USING unnest($2::uuid[], $3::uuid[]) AS x(s, f)
       WHERE v.tenant_id = $1 AND v.subscriber_id = x.s AND v.field_id = x.f`, [tenantId, gone.map((r) => r.subscriberId), gone.map((r) => r.fieldId)]);
   if (set.length > 0) await tx.query(
-    `INSERT INTO subscriber_field_values (tenant_id, subscriber_id, field_id, value_text, value_num, value_date, updated_at, from_form)
+    `INSERT INTO subscriber_field_values AS v (tenant_id, subscriber_id, field_id, value_text, value_num, value_date, updated_at, from_form)
      SELECT $1, x.s, x.f, CASE WHEN x.k = 'text' THEN x.v END, CASE WHEN x.k = 'number' THEN x.v::numeric END, CASE WHEN x.k = 'date' THEN x.v::date END, $6, $7
        FROM unnest($2::uuid[], $3::uuid[], $4::text[], $5::text[]) AS x(s, f, k, v)
      ON CONFLICT (tenant_id, subscriber_id, field_id) ${opts.fromForm ? 'DO NOTHING' : `DO UPDATE
-        SET value_text = EXCLUDED.value_text, value_num = EXCLUDED.value_num, value_date = EXCLUDED.value_date, updated_at = EXCLUDED.updated_at`}`,
+        SET value_text = EXCLUDED.value_text, value_num = EXCLUDED.value_num, value_date = EXCLUDED.value_date,
+            -- The same value again is no change: an automation that starts when the field is set goes by this time.
+            updated_at = CASE WHEN (v.value_text, v.value_num, v.value_date) IS DISTINCT FROM (EXCLUDED.value_text, EXCLUDED.value_num, EXCLUDED.value_date) THEN EXCLUDED.updated_at ELSE v.updated_at END`}`,
     [tenantId, set.map((r) => r.subscriberId), set.map((r) => r.fieldId), set.map((r) => r.kind), set.map((r) => r.value), at, opts.fromForm ?? false]);
 }
 
@@ -169,7 +172,10 @@ export async function fieldUse(tx: Tx, tenantId: string, id: string): Promise<(F
     `SELECT id, name::text AS name FROM groups WHERE tenant_id = $1
         AND jsonb_path_exists(rule, '$.conditions[*] ? (@.fieldId == $f)', jsonb_build_object('f', $2::uuid::text)) ORDER BY name`, [tenantId, id]);
   // "Every year on this date" starts from the field itself: without it nobody would ever get in again.
-  const starts = await tx.query<{ id: string; name: string }>(`SELECT id, name::text AS name FROM automations WHERE tenant_id = $1 AND trigger_field = $2 ORDER BY name`, [tenantId, id]);
+  // So does "when it is set", and a step that writes it would have nothing to write to.
+  const starts = await tx.query<{ id: string; name: string }>(
+    `SELECT a.id, a.name::text AS name FROM automations a WHERE a.tenant_id = $1
+        AND (a.trigger_field = $2 OR EXISTS (SELECT 1 FROM automation_steps x WHERE x.tenant_id = $1 AND x.automation_id = a.id AND x.field_id = $2::text::uuid)) ORDER BY a.name`, [tenantId, id]);
   const b = await tx.query<{ id: string; status: string; subject: string; subject_b: string | null; body_text: string; design: unknown; unfinished: unknown; automation_id: string | null; automation: string | null; automation_status: string | null }>(
     `SELECT b.id, b.status::text AS status, b.subject, b.subject_b, b.body_text, b.design, b.unfinished, a.id AS automation_id, a.name::text AS automation, a.status::text AS automation_status
        FROM broadcasts b LEFT JOIN automations a ON a.tenant_id = b.tenant_id AND a.id = b.automation_id

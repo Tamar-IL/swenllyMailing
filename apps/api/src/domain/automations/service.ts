@@ -9,9 +9,11 @@
  *   - Turning on is an owner commit of a review: the digest covers the trigger, the exits, every step with its place,
  *     condition and action, and every message's text. The send gate's own checks run on every message first.
  *   - Only events AFTER the activation let anyone in. A fixed date is the one trigger that reaches people already on the
- *     list, and it must still be ahead when the owner approves it.
+ *     list at once, and it must still be ahead when the owner approves it. Dates of their own (every year, or N days from one)
+ *     and "quiet for N days" reach people already on the list too, when their day comes; the screen says so.
  *   - Everything is edited while the flow is OFF. People halfway through are placed again, by the edited flow, when it goes on.
  */
+import { randomUUID } from 'node:crypto';
 import { approveFiles, filesInMessage } from '../files/approve.ts';
 import type { Tx } from '../../db/pool.ts';
 import { isUniqueViolation } from '../../db/pgErrors.ts';
@@ -23,14 +25,16 @@ import { countSendable } from '../broadcast/materialize.ts';
 import type { LintFinding } from '../broadcast/filterLint.ts';
 import { HANDED_OVER_SQL } from '../broadcast/received.ts';
 import { refreshSmartGroup, type GroupRule } from '../groups/rules.ts';
-import { holdDateField, listDateFields } from './dateFields.ts';
+import { fieldDefs } from '../people/fields.ts';
+import { parseFieldValue, type FieldKind } from '../people/values.ts';
+import { holdField } from './dateFields.ts';
 import {
-  LATE_DAYS, MAX_EXITS, MAX_FLOW_STEPS, MAX_STEPS, STEP_KINDS, findLoop,
-  type CheckKind, type FlowExit, type FlowStep, type LeftReason, type LoopNode, type StepKind, type StepPath, type TriggerKind,
+  LATE_DAYS, MAX_DEPTH, MAX_EXITS, MAX_FLOW_STEPS, MAX_STEPS, STEP_KINDS, findLoop, insideOf, parentsOf,
+  type Act, type CheckKind, type FlowExit, type FlowStep, type LeftReason, type LoopNode, type Signal, type StepKind, type StepPath, type TriggerKind,
 } from './flow.ts';
 import { cleanLabel } from './name.ts';
 import { LIVE_IDENTITY_SQL } from '../tenant/approvedIdentity.ts';
-import { advance, applyExits, readSteps } from './sweep.ts';
+import { advance, applyExits, readSteps, useClock } from './sweep.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 
 export { sweepAutomations } from './sweep.ts';
@@ -49,12 +53,14 @@ export type AutomationStep = {
   /** Message steps. The id is the step's own. */
   broadcastId: string | null; subject: string | null; designed: boolean; lintStatus: BroadcastRow['lintStatus'] | null; heldUntil: string | null;
   condition: { kind: CheckKind; groupId: string | null; groupName: string | null; fileId: string | null; fileName: string | null; messageId: string | null; messageSubject: string | null } | null;
-  /** Actions on a group. */
-  groupId: string | null; groupName: string | null;
+  /** Actions on a group. A move goes from the second to the first. */
+  groupId: string | null; groupName: string | null; fromGroupId: string | null; fromGroupName: string | null;
+  /** Actions on one of the owner's own fields. The value is canonical. */
+  fieldId: string | null; fieldName: string | null; fieldKind: FieldKind | null; fieldValue: string | null;
   note: string | null;
   /** `sent`: it reached them (or the action ran). `waiting`: in the send queue. `upcoming`: this is what they get next. */
   sent: number; waiting: number; upcoming: number;
-  /** Too late, or the group could no longer be changed. */
+  /** Too late, or the group or field could no longer be changed. */
   skipped: number;
   /** Stopped just before this step, and why. */
   left: Partial<Record<LeftReason, number>>;
@@ -62,7 +68,12 @@ export type AutomationStep = {
 };
 export type AutomationTrigger = {
   kind: TriggerKind; groupId: string | null; groupName: string | null; fileId: string | null; fileName: string | null;
-  at: string | null; fieldId: string | null; fieldName: string | null;
+  at: string | null; fieldId: string | null; fieldName: string | null; fieldKind: FieldKind | null;
+  formId: string | null; formName: string | null;
+  /** A field that was set: to this value, or to any (`null`). */
+  value: string | null;
+  /** From a date: how many days after it, or before it when negative. Quiet: how many days. */
+  days: number | null;
   /** A fixed date only, and only on the automation's own page: how many people are on the list for it now. */
   people: number | null;
   /** The group's rule follows a date ("birthday this week"), so the same people come back to it every year. */
@@ -103,12 +114,14 @@ const isId = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
 type Raw = {
   id: string; name: string; status: AutomationView['status']; trigger_kind: TriggerKind; trigger_group_id: string | null; group_name: string | null;
   trigger_file_id: string | null; file_name: string | null; trigger_at: Date | null; trigger_field: string | null;
+  trigger_form_id: string | null; form_name: string | null; trigger_value: string | null; trigger_days: number | null;
   repeat_months: number | null; plan_limited_at: Date | null; activated_at: Date | null; created_at: Date;
 };
 const SELECT = `SELECT a.id, a.name::text AS name, a.status::text AS status, a.trigger_kind::text AS trigger_kind, a.trigger_group_id, a.trigger_file_id,
-    a.trigger_at, a.trigger_field, a.repeat_months, a.plan_limited_at, a.activated_at, a.created_at,
+    a.trigger_at, a.trigger_field, a.trigger_form_id, a.trigger_value, a.trigger_days, a.repeat_months, a.plan_limited_at, a.activated_at, a.created_at,
     (SELECT g.name::text FROM groups g WHERE g.tenant_id = a.tenant_id AND g.id = a.trigger_group_id) AS group_name,
-    (SELECT f.name FROM files f WHERE f.tenant_id = a.tenant_id AND f.id = a.trigger_file_id) AS file_name
+    (SELECT f.name FROM files f WHERE f.tenant_id = a.tenant_id AND f.id = a.trigger_file_id) AS file_name,
+    (SELECT f.name::text FROM signup_forms f WHERE f.tenant_id = a.tenant_id AND f.id = a.trigger_form_id AND f.status <> 'deleted') AS form_name
   FROM automations a`;
 
 async function toViews(tx: Tx, tenantId: string, rows: readonly Raw[]): Promise<AutomationView[]> {
@@ -127,13 +140,13 @@ async function toViews(tx: Tx, tenantId: string, rows: readonly Raw[]): Promise<
   const shown = (await tx.query<{ automation_id: string; group_id: string }>(
     `SELECT DISTINCT b.automation_id, x -> 'showTo' ->> 'groupId' AS group_id FROM broadcasts b, jsonb_array_elements(b.design -> 'blocks') x
       WHERE b.tenant_id = $1 AND b.automation_id = ANY($2::uuid[]) AND b.design IS NOT NULL AND jsonb_typeof(x -> 'showTo') = 'object'`, [tenantId, ids])).rows;
-  const groupIds = [...rows.map((r) => r.trigger_group_id), ...all.map((s) => s.groupId), ...exits.map((x) => x.group_id), ...shown.map((x) => x.group_id)];
+  const groupIds = [...rows.map((r) => r.trigger_group_id), ...all.flatMap((s) => [s.groupId, s.fromGroupId]), ...exits.map((x) => x.group_id), ...shown.map((x) => x.group_id)];
   const groups = await names(`SELECT id, name::text AS name FROM groups WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, groupIds);
   const files = await names(`SELECT id, name FROM files WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, [...all.map((s) => s.fileId), ...exits.map((x) => x.file_id)]);
   const mailings = await names(`SELECT id, subject AS name FROM broadcasts WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, all.map((s) => s.messageId));
   const rules = new Map((await tx.query<{ id: string; rule: GroupRule }>(
     `SELECT id, rule FROM groups WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND rule IS NOT NULL ORDER BY id`, [tenantId, groupIds.filter((x) => x !== null)])).rows.map((x) => [x.id, x.rule]));
-  const fields = rows.some((r) => r.trigger_kind === 'yearly_date') ? new Map((await listDateFields(tx, tenantId)).map((f) => [f.id, f.name])) : new Map<string, string>();
+  const fields = new Map(rows.some((r) => r.trigger_field !== null) || all.some((s) => s.fieldId !== null) ? (await fieldDefs(tx, tenantId)).map((f) => [f.id, f]) : []);
 
   const mail = new Map((await tx.query<{ id: string; sent: string; waiting: string }>(
     `SELECT br.broadcast_id AS id, count(*) FILTER (WHERE br.status IN ${HANDED_OVER_SQL})::text AS sent,
@@ -165,7 +178,9 @@ async function toViews(tx: Tx, tenantId: string, rows: readonly Raw[]): Promise<
         broadcastId: b?.id ?? null, subject: b?.subject ?? null, designed: b !== null && b.design !== null, lintStatus: b?.lintStatus ?? null, heldUntil: b?.heldUntil?.toISOString() ?? null,
         condition: s.checkKind === null ? null : { kind: s.checkKind, groupId: s.groupId, groupName: s.groupId && (groups.get(s.groupId) ?? null), fileId: s.fileId, fileName: s.fileId && (files.get(s.fileId) ?? null),
           messageId: s.messageId, messageSubject: s.messageId && (mailings.get(s.messageId) ?? null) },
-        groupId: s.checkKind === null ? s.groupId : null, groupName: s.checkKind === null && s.groupId ? groups.get(s.groupId) ?? null : null, note: s.note,
+        groupId: s.checkKind === null ? s.groupId : null, groupName: s.checkKind === null && s.groupId ? groups.get(s.groupId) ?? null : null,
+        fromGroupId: s.fromGroupId, fromGroupName: s.fromGroupId && (groups.get(s.fromGroupId) ?? null), note: s.note,
+        fieldId: s.fieldId, fieldName: s.fieldId && (fields.get(s.fieldId)?.name ?? null), fieldKind: fields.get(s.fieldId ?? '')?.kind ?? null, fieldValue: s.fieldValue,
         sent: b ? Number(mail.get(s.id)?.sent ?? 0) : s.kind === 'check' ? 0 : outcome(s.id, 'done'),
         waiting: b ? Number(mail.get(s.id)?.waiting ?? 0) : outcome(s.id, 'held'),
         upcoming: sum((x) => x.status === 'active' && x.step === s.id), skipped: outcome(s.id, 'late', 'unusable'), left,
@@ -175,16 +190,17 @@ async function toViews(tx: Tx, tenantId: string, rows: readonly Raw[]): Promise<
     out.push({
       id: r.id, name: r.name, status: r.status,
       trigger: { kind: r.trigger_kind, groupId: r.trigger_group_id, groupName: r.group_name, fileId: r.trigger_file_id, fileName: r.file_name,
-        at: r.trigger_at?.toISOString() ?? null, fieldId: r.trigger_field, fieldName: r.trigger_field && (fields.get(r.trigger_field) ?? null), people: null,
+        at: r.trigger_at?.toISOString() ?? null, fieldId: r.trigger_field, fieldName: r.trigger_field && (fields.get(r.trigger_field)?.name ?? null), fieldKind: fields.get(r.trigger_field ?? '')?.kind ?? null,
+        formId: r.trigger_form_id, formName: r.form_name, value: r.trigger_value, days: r.trigger_days, people: null,
         byDate: isByDate(rules.get(r.trigger_group_id ?? '')), maxRepeatMonths: maxRepeatMonths(rules.get(r.trigger_group_id ?? '')) },
       exits: mine, repeatMonths: r.repeat_months, activatedAt: r.activated_at?.toISOString() ?? null, createdAt: r.created_at.toISOString(), steps,
       people: { active: sum((x) => x.automation_id === r.id && x.status === 'active'), finished: sum((x) => x.automation_id === r.id && x.status === 'finished'), left: sum((x) => x.automation_id === r.id && x.status === 'left') },
       planLimitedAt: r.status === 'active' ? r.plan_limited_at?.toISOString() ?? null : null,
       reviewDigest: reviewDigest('automation_activate', {
-        id: r.id, name: r.name, trigger: r.trigger_kind, groupId: r.trigger_group_id, fileId: r.trigger_file_id, at: r.trigger_at?.toISOString() ?? null, field: r.trigger_field, repeatMonths: r.repeat_months,
+        id: r.id, name: r.name, trigger: r.trigger_kind, groupId: r.trigger_group_id, fileId: r.trigger_file_id, at: r.trigger_at?.toISOString() ?? null, field: r.trigger_field, form: r.trigger_form_id, value: r.trigger_value, days: r.trigger_days, repeatMonths: r.repeat_months,
         exits: mine.map((x) => ({ kind: x.kind, fileId: x.fileId, groupId: x.groupId })),
         steps: flow.map((s) => ({ id: s.id, kind: s.kind, position: s.position, delay: s.delayMinutes, parentId: s.parentId, path: s.path,
-          check: s.checkKind, groupId: s.groupId, fileId: s.fileId, messageId: s.messageId, note: s.note, content: content.get(s.id) ?? null })),
+          check: s.checkKind, groupId: s.groupId, fromGroupId: s.fromGroupId, fieldId: s.fieldId, fieldValue: s.fieldValue, fileId: s.fileId, messageId: s.messageId, note: s.note, content: content.get(s.id) ?? null })),
         // Which people a smart group holds is decided by its rule, so the rule is part of what is approved.
         rules: [r.trigger_group_id, ...flow.map((s) => s.groupId), ...mine.map((x) => x.groupId), ...shown.filter((x) => x.automation_id === r.id).map((x) => x.group_id)].filter((g, i, l): g is string => g !== null && rules.has(g) && l.indexOf(g) === i).sort().map((g) => ({ id: g, rule: rules.get(g) })),
       }),
@@ -221,14 +237,36 @@ const messageOk = async (tx: Tx, tenantId: string, automationId: string, id: unk
   isId(id) && ((await tx.query(
     `SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND NOT is_self_test AND (automation_id = $3 OR (automation_id IS NULL AND status IN ('sending', 'sent', 'paused', 'cancelled')))`, [tenantId, id, automationId])).rowCount ?? 0) > 0;
 
-type TriggerInput = { kind: unknown; groupId?: unknown; fileId?: unknown; at?: unknown; fieldId?: unknown };
-type Trigger = { kind: TriggerKind; groupId: string | null; fileId: string | null; at: string | null; fieldId: string | null };
+/** Held, so a form being deleted at this moment is seen here, or sees this automation. */
+const formOk = async (tx: Tx, tenantId: string, id: unknown): Promise<boolean> =>
+  isId(id) && ((await tx.query(`SELECT 1 FROM signup_forms WHERE tenant_id = $1 AND id = $2 AND status <> 'deleted' FOR SHARE`, [tenantId, id])).rowCount ?? 0) > 0;
+
+type TriggerInput = { kind: unknown; groupId?: unknown; fileId?: unknown; at?: unknown; fieldId?: unknown; formId?: unknown; value?: unknown; days?: unknown };
+type Trigger = { kind: TriggerKind; groupId: string | null; fileId: string | null; at: string | null; fieldId: string | null; formId: string | null; value: string | null; days: number | null };
+export const MAX_OFFSET_DAYS = 365;
+export const QUIET_DAYS = { min: 7, max: 730 } as const;
+const wholeDays = (v: unknown, min: number, max: number): number => {
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) throw new AutomationError(400, 'automation_days_invalid', { min, max });
+  return v;
+};
+/** What the owner typed, as the field keeps it. */
+function valueFor(kind: FieldKind, raw: unknown): string {
+  const v = parseFieldValue(kind, raw);
+  if (!v.ok || v.value === null) throw new AutomationError(400, 'automation_value_invalid');
+  return v.value;
+}
 /** `now`: a fixed date must still be ahead of it. `null` when it already began, and is only being switched on again. */
 async function checkTrigger(tx: Tx, tenantId: string, t: TriggerInput, now: Date | null): Promise<Trigger> {
-  const empty = { groupId: null, fileId: null, at: null, fieldId: null };
+  const empty = { groupId: null, fileId: null, at: null, fieldId: null, formId: null, value: null, days: null };
+  const field = async (): Promise<{ id: string; kind: FieldKind }> => {
+    const kind = isId(t.fieldId) ? await holdField(tx, tenantId, t.fieldId) : null;
+    if (kind === null) throw new AutomationError(400, 'automation_field_not_found');
+    return { id: (t.fieldId as string).toLowerCase(), kind };
+  };
+  const dateField = async (): Promise<string> => { const f = await field(); if (f.kind !== 'date') throw new AutomationError(400, 'automation_field_not_found'); return f.id; };
   switch (t.kind) {
     case 'subscribed': case 'any_file_requested': return { ...empty, kind: t.kind };
-    case 'joined_group':
+    case 'joined_group': case 'left_group':
       if (!(await groupOk(tx, tenantId, t.groupId))) throw new AutomationError(400, 'automation_group_not_found');
       return { ...empty, kind: t.kind, groupId: (t.groupId as string).toLowerCase() };
     case 'file_requested':
@@ -241,9 +279,16 @@ async function checkTrigger(tx: Tx, tenantId: string, t: TriggerInput, now: Date
       if (now !== null && at.getTime() > now.getTime() + MAX_DELAY * 60_000) throw new AutomationError(400, 'automation_date_invalid');
       return { ...empty, kind: t.kind, at: at.toISOString() };
     }
-    case 'yearly_date':
-      if (!isId(t.fieldId) || !(await holdDateField(tx, tenantId, t.fieldId))) throw new AutomationError(400, 'automation_field_not_found');
-      return { ...empty, kind: t.kind, fieldId: t.fieldId.toLowerCase() };
+    case 'yearly_date': return { ...empty, kind: t.kind, fieldId: await dateField() };
+    case 'date_offset': return { ...empty, kind: t.kind, fieldId: await dateField(), days: wholeDays(t.days, -MAX_OFFSET_DAYS, MAX_OFFSET_DAYS) };
+    case 'quiet': return { ...empty, kind: t.kind, days: wholeDays(t.days, QUIET_DAYS.min, QUIET_DAYS.max) };
+    case 'field_set': {
+      const f = await field();
+      return { ...empty, kind: t.kind, fieldId: f.id, value: t.value === undefined || t.value === null || t.value === '' ? null : valueFor(f.kind, t.value) };
+    }
+    case 'form_confirmed':
+      if (!(await formOk(tx, tenantId, t.formId))) throw new AutomationError(400, 'automation_form_not_found');
+      return { ...empty, kind: t.kind, formId: (t.formId as string).toLowerCase() };
     default: throw new AutomationError(400, 'automation_trigger_invalid');
   }
 }
@@ -293,9 +338,9 @@ export async function createAutomation(tx: Tx, input: Actor & { name: unknown; t
   const n = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM automations WHERE tenant_id = $1`, [input.tenant.id]);
   if (Number(n.rows[0]!.n) >= MAX_AUTOMATIONS) throw new AutomationError(409, 'automation_limit', { max: MAX_AUTOMATIONS });
   const id = await withUniqueName(tx, async () => (await tx.query<{ id: string }>(
-    `INSERT INTO automations (tenant_id, name, trigger_kind, trigger_group_id, trigger_file_id, trigger_at, trigger_field, created_by, created_at, updated_at)
-     VALUES ($1,$2,$3::automation_trigger,$4,$5,$6,$7,$8,$9,$9) RETURNING id`,
-    [input.tenant.id, name, t.kind, t.groupId, t.fileId, t.at, t.fieldId, input.userId, input.at])).rows[0]!.id);
+    `INSERT INTO automations (tenant_id, name, trigger_kind, trigger_group_id, trigger_file_id, trigger_at, trigger_field, created_by, created_at, updated_at, trigger_form_id, trigger_value, trigger_days)
+     VALUES ($1,$2,$3::automation_trigger,$4,$5,$6,$7,$8,$9,$9,$10,$11,$12) RETURNING id`,
+    [input.tenant.id, name, t.kind, t.groupId, t.fileId, t.at, t.fieldId, input.userId, input.at, t.formId, t.value, t.days])).rows[0]!.id);
   await log(tx, input, id, 'automation.created', { trigger: t.kind });
   return (await getAutomation(tx, input.tenant.id, id))!;
 }
@@ -312,20 +357,20 @@ export async function updateAutomation(tx: Tx, input: Actor & { id: string; name
   const a = await editable(tx, input.tenant.id, input.id);
   const name = input.name === undefined ? a.name : cleanLabel(input.name);
   if (name === null) throw new AutomationError(400, 'automation_name_invalid');
-  const was: Trigger = { kind: a.trigger.kind, groupId: a.trigger.groupId, fileId: a.trigger.fileId, at: a.trigger.at, fieldId: a.trigger.fieldId };
+  const was: Trigger = { kind: a.trigger.kind, groupId: a.trigger.groupId, fileId: a.trigger.fileId, at: a.trigger.at, fieldId: a.trigger.fieldId, formId: a.trigger.formId, value: a.trigger.value, days: a.trigger.days };
   const t = input.trigger === undefined ? was : await checkTrigger(tx, input.tenant.id, input.trigger, a.activatedAt === null ? input.at : null);
   // After it has run, a new trigger would re-count everyone by a different event: people would get a sequence twice or never.
   if (a.activatedAt !== null && (Object.keys(was) as (keyof Trigger)[]).some((k) => was[k] !== t[k])) throw new AutomationError(409, 'automation_trigger_fixed');
-  if (a.exits.some((x) => x.groupId !== null && x.groupId === t.groupId) && input.exits === undefined) throw new AutomationError(400, 'automation_exit_is_start');
-  const exits = input.exits === undefined ? null : await checkExits(tx, input.tenant.id, input.exits, t.groupId);
-  const dated = t.kind === 'fixed_date' || t.kind === 'yearly_date';
+  if (t.kind === 'joined_group' && a.exits.some((x) => x.groupId !== null && x.groupId === t.groupId) && input.exits === undefined) throw new AutomationError(400, 'automation_exit_is_start');
+  const exits = input.exits === undefined ? null : await checkExits(tx, input.tenant.id, input.exits, t.kind === 'joined_group' ? t.groupId : null);
+  const dated = t.kind === 'fixed_date' || t.kind === 'yearly_date' || t.kind === 'date_offset';
   // A new start that is a date has its own answer to "again", so the old choice goes with the old start.
   const repeat = input.repeatMonths === undefined ? (dated ? null : a.repeatMonths) : input.repeatMonths;
   const max = maxRepeatMonths(t.groupId === null ? undefined : (await tx.query<{ rule: GroupRule | null }>(`SELECT rule FROM groups WHERE tenant_id = $1 AND id = $2`, [input.tenant.id, t.groupId])).rows[0]?.rule ?? undefined);
   if (repeat !== null && (dated || typeof repeat !== 'number' || !Number.isInteger(repeat) || repeat < 1 || repeat > max)) throw new AutomationError(400, 'automation_repeat_invalid', { max });
   await withUniqueName(tx, () => tx.query(
-    `UPDATE automations SET name = $3, trigger_kind = $4::automation_trigger, trigger_group_id = $5, trigger_file_id = $6, trigger_at = $7, trigger_field = $8, updated_at = $9, repeat_months = $10, repeat_since = CASE WHEN $10::int IS NULL THEN NULL ELSE repeat_since END WHERE tenant_id = $1 AND id = $2`,
-    [input.tenant.id, input.id, name, t.kind, t.groupId, t.fileId, t.at, t.fieldId, input.at, repeat]));
+    `UPDATE automations SET name = $3, trigger_kind = $4::automation_trigger, trigger_group_id = $5, trigger_file_id = $6, trigger_at = $7, trigger_field = $8, trigger_form_id = $11, trigger_value = $12, trigger_days = $13, updated_at = $9, repeat_months = $10, repeat_since = CASE WHEN $10::int IS NULL THEN NULL ELSE repeat_since END WHERE tenant_id = $1 AND id = $2`,
+    [input.tenant.id, input.id, name, t.kind, t.groupId, t.fileId, t.at, t.fieldId, input.at, repeat, t.formId, t.value, t.days]));
   if (exits !== null) {
     await tx.query(`DELETE FROM automation_exits WHERE tenant_id = $1 AND automation_id = $2`, [input.tenant.id, input.id]);
     for (const x of exits) await tx.query(`INSERT INTO automation_exits (tenant_id, automation_id, kind, file_id, group_id) VALUES ($1,$2,$3,$4,$5)`, [input.tenant.id, input.id, x.kind, x.fileId, x.groupId]);
@@ -336,21 +381,45 @@ export async function updateAutomation(tx: Tx, input: Actor & { id: string; name
 
 // ---- steps --------------------------------------------------------------------------------------
 
-type StepInput = { parentId?: unknown; path?: unknown; condition?: unknown; groupId?: unknown; note?: unknown };
+type StepInput = { parentId?: unknown; path?: unknown; condition?: unknown; groupId?: unknown; fromGroupId?: unknown; fieldId?: unknown; value?: unknown; note?: unknown;
+  /** Which step it stands right after among those of its own time; `null` = before them all. Not named = where it is, or last. */
+  afterId?: unknown;
+  /** A new step only: the step it comes just before on the same line. When the new one is later, that one and all after it wait for it. */
+  beforeId?: unknown };
 
-/** Where a step sits: on the main line, or on one path of a condition, and never before that condition. */
-function placeOf(a: AutomationView, kind: StepKind, raw: StepInput, delay: number): { parentId: string | null; path: StepPath | null } {
+/**
+ * Where a step sits: on the main line, or on one path of a condition, and never before that condition. `self` is the step
+ * when it exists: a condition takes what is inside it along, so its own depth counts, and it cannot stand inside itself.
+ */
+function placeOf(a: AutomationView, kind: StepKind, raw: StepInput, delay: number, self: AutomationStep | null = null): { parentId: string | null; path: StepPath | null } {
   if (raw.parentId === undefined || raw.parentId === null) return { parentId: null, path: null };
   const parent = a.steps.find((s) => s.id === raw.parentId && s.kind === 'check');
   if (!parent || (raw.path !== 'yes' && raw.path !== 'no')) throw new AutomationError(400, 'automation_place_invalid');
-  if (kind === 'check') throw new AutomationError(400, 'automation_check_in_path');
+  const above = [...parentsOf(a.steps, parent), parent];
+  if (self && above.some((s) => s.id === self.id)) throw new AutomationError(400, 'automation_place_invalid');
+  if (kind === 'check') {
+    const inner = self ? insideOf(a.steps, self.id).filter((s) => s.kind === 'check').map((s) => parentsOf(a.steps, s).filter((p) => insideOf(a.steps, self.id).includes(p) || p.id === self.id).length) : [];
+    if (above.length + 1 + Math.max(0, ...inner) > MAX_DEPTH) throw new AutomationError(400, 'automation_check_in_path', { max: MAX_DEPTH });
+  }
   if (delay < parent.delayMinutes) throw new AutomationError(400, 'automation_delay_order');
   return { parentId: parent.id, path: raw.path };
 }
 
-type Target = { checkKind: CheckKind | null; groupId: string | null; fileId: string | null; messageId: string | null; note: string | null };
+/** Put a step right after another. Positions only decide between steps of one time, and are numbered from 1 again each time. */
+async function standAfter(tx: Tx, tenantId: string, a: AutomationView, stepId: string, afterId: unknown): Promise<void> {
+  if (afterId === undefined) return;
+  const line = [...a.steps].sort((x, y) => x.position - y.position).map((s) => s.id).filter((id) => id !== stepId);
+  const at = afterId === null ? 0 : line.indexOf(typeof afterId === 'string' ? afterId.toLowerCase() : '') + 1;
+  if (afterId !== null && at === 0) throw new AutomationError(400, 'automation_place_invalid');
+  line.splice(at, 0, stepId);
+  // Two passes: the numbers are unique at every moment.
+  for (const base of [100_000, 0]) await tx.query(
+    `UPDATE automation_steps x SET position = $4::int + o.n FROM unnest($3::uuid[]) WITH ORDINALITY AS o(id, n) WHERE x.tenant_id = $1 AND x.automation_id = $2 AND x.id = o.id`, [tenantId, a.id, line, base]);
+}
+
+type Target = { checkKind: CheckKind | null; groupId: string | null; fileId: string | null; messageId: string | null; note: string | null; fromGroupId: string | null; fieldId: string | null; fieldValue: string | null };
 async function targetOf(tx: Tx, tenantId: string, a: AutomationView, kind: StepKind, raw: StepInput): Promise<Target> {
-  const none: Target = { checkKind: null, groupId: null, fileId: null, messageId: null, note: null };
+  const none: Target = { checkKind: null, groupId: null, fileId: null, messageId: null, note: null, fromGroupId: null, fieldId: null, fieldValue: null };
   switch (kind) {
     case 'message': return none;
     case 'notify_owner': {
@@ -362,6 +431,15 @@ async function targetOf(tx: Tx, tenantId: string, a: AutomationView, kind: StepK
     case 'add_to_group': case 'remove_from_group':
       if (!(await groupOk(tx, tenantId, raw.groupId, true))) throw new AutomationError(400, 'automation_action_group_invalid');
       return { ...none, groupId: (raw.groupId as string).toLowerCase() };
+    case 'move_to_group':
+      for (const g of [raw.groupId, raw.fromGroupId]) if (!(await groupOk(tx, tenantId, g, true))) throw new AutomationError(400, 'automation_action_group_invalid');
+      if ((raw.groupId as string).toLowerCase() === (raw.fromGroupId as string).toLowerCase()) throw new AutomationError(400, 'automation_move_same_group');
+      return { ...none, groupId: (raw.groupId as string).toLowerCase(), fromGroupId: (raw.fromGroupId as string).toLowerCase() };
+    case 'set_field': case 'clear_field': {
+      const field = isId(raw.fieldId) ? await holdField(tx, tenantId, raw.fieldId) : null;
+      if (field === null) throw new AutomationError(400, 'automation_field_not_found');
+      return { ...none, fieldId: (raw.fieldId as string).toLowerCase(), fieldValue: kind === 'set_field' ? valueFor(field, raw.value) : null };
+    }
     case 'check': {
       const c = (raw.condition ?? {}) as Record<string, unknown>;
       if (c['kind'] === 'group') {
@@ -394,7 +472,9 @@ export async function addStep(
   const delay = delayOf(input.delayMinutes);
   const place = placeOf(a, kind, input, delay);
   const target = await targetOf(tx, input.tenant.id, a, kind, input);
-  let id: string | null = null;
+  const next = input.beforeId === undefined || input.beforeId === null ? null : a.steps.find((s) => s.id === input.beforeId && s.parentId === place.parentId && s.path === place.path);
+  if (next === undefined) throw new AutomationError(400, 'automation_place_invalid');
+  let id: string = randomUUID();
   if (kind === 'message') {
     id = (await createDraft(tx, {
       tenant: input.tenant, subject: input.subject, bodyText: input.bodyText, createdBy: input.userId,
@@ -403,30 +483,58 @@ export async function addStep(
     await tx.query(`UPDATE broadcasts SET automation_id = $3 WHERE tenant_id = $1 AND id = $2`, [input.tenant.id, id, input.id]);
   }
   await tx.query(
-    `INSERT INTO automation_steps (id, tenant_id, automation_id, kind, position, delay_minutes, since, parent_id, path, broadcast_id, check_kind, group_id, file_id, message_id, note)
-     VALUES (coalesce($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9, $1::uuid, $10, $11, $12, $13, $14)`,
+    `INSERT INTO automation_steps (id, tenant_id, automation_id, kind, position, delay_minutes, since, parent_id, path, broadcast_id, check_kind, group_id, file_id, message_id, note, from_group_id, field_id, field_value)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $4 = 'message' THEN $1::uuid END, $10, $11, $12, $13, $14, $15, $16, $17)`,
     [id, input.tenant.id, input.id, kind, Math.max(0, ...a.steps.map((s) => s.position)) + 1, delay, input.at, place.parentId, place.path,
-      target.checkKind, target.groupId, target.fileId, target.messageId, target.note]);
+      target.checkKind, target.groupId, target.fileId, target.messageId, target.note, target.fromGroupId, target.fieldId, target.fieldValue]);
+  const by = next === null ? 0 : delay - next.delayMinutes;
+  if (next !== null && by > 0) await shiftSteps(tx, input.tenant.id, [next, ...together(a, next, 'following')], by);
+  // At one time the place decides: right before `next`, which is right after whatever stands before it.
+  await standAfter(tx, input.tenant.id, a, id, next !== null && by >= 0
+    ? [...a.steps].sort((x, y) => y.position - x.position).find((s) => s.position < next.position)?.id ?? null : input.afterId);
   await log(tx, input, input.id, 'automation.changed', { what: 'step_added', kind });
   return (await getAutomation(tx, input.tenant.id, input.id))!;
 }
 
-/** Change when, where or what. What is not named stays. */
-export async function updateStep(tx: Tx, input: Actor & StepInput & { id: string; stepId: string; delayMinutes?: unknown }): Promise<AutomationView> {
+/** The steps that move in time together with this one: what is inside it; and with `following`, everything after it on its own line, with what is inside that. */
+function together(a: AutomationView, step: AutomationStep, shift: unknown): AutomationStep[] {
+  if (shift === undefined || shift === null) return [];
+  if (shift !== 'inside' && shift !== 'following') throw new AutomationError(400, 'automation_place_invalid');
+  const from = a.steps.indexOf(step);
+  const line = shift === 'inside' ? [] : a.steps.filter((s, i) => i > from && s.parentId === step.parentId && s.path === step.path);
+  return [...line, ...[step, ...line].flatMap((s) => insideOf(a.steps, s.id))];
+}
+
+async function shiftSteps(tx: Tx, tenantId: string, steps: readonly AutomationStep[], by: number): Promise<void> {
+  if (by === 0 || steps.length === 0) return;
+  for (const s of steps) delayOf(s.delayMinutes + by);
+  await tx.query(`UPDATE automation_steps SET delay_minutes = delay_minutes + $3 WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, [tenantId, steps.map((s) => s.id), by]);
+}
+
+/**
+ * Change when, where or what. What is not named stays. `shift` moves other steps by the same time: `inside` = the steps of a
+ * condition go with it; `following` = so does everything after it, which is what "wait longer here" means to a person.
+ */
+export async function updateStep(tx: Tx, input: Actor & StepInput & { id: string; stepId: string; delayMinutes?: unknown; shift?: unknown }): Promise<AutomationView> {
   const a = await editable(tx, input.tenant.id, input.id);
   const step = a.steps.find((s) => s.id === input.stepId.toLowerCase());
   if (!step) throw new AutomationError(404, 'not_found');
   const delay = input.delayMinutes === undefined ? step.delayMinutes : delayOf(input.delayMinutes);
-  if (step.kind === 'check' && a.steps.some((s) => s.parentId === step.id && s.delayMinutes < delay)) throw new AutomationError(400, 'automation_delay_order');
-  const place = placeOf(a, step.kind, input.parentId === undefined ? { parentId: step.parentId, path: step.path } : input, delay);
-  const changesTarget = input.condition !== undefined || input.groupId !== undefined || input.note !== undefined;
+  const by = delay - step.delayMinutes;
+  const along = together(a, step, input.shift);
+  for (const s of along) delayOf(s.delayMinutes + by);
+  if (a.steps.some((s) => s.parentId === step.id && s.delayMinutes + (along.includes(s) ? by : 0) < delay)) throw new AutomationError(400, 'automation_delay_order');
+  const place = placeOf(a, step.kind, input.parentId === undefined ? { parentId: step.parentId, path: step.path } : input, delay, step);
+  const changesTarget = (['condition', 'groupId', 'fromGroupId', 'fieldId', 'value', 'note'] as const).some((k) => input[k] !== undefined);
   const target = changesTarget ? await targetOf(tx, input.tenant.id, a, step.kind, input) : null;
   if (target?.messageId === step.id) throw new AutomationError(400, 'automation_message_not_found');
   await tx.query(`UPDATE automation_steps SET delay_minutes = $3, parent_id = $4, path = $5 WHERE tenant_id = $1 AND id = $2`, [input.tenant.id, step.id, delay, place.parentId, place.path]);
+  await shiftSteps(tx, input.tenant.id, along, by);
   if (target) {
-    await tx.query(`UPDATE automation_steps SET check_kind = $3, group_id = $4, file_id = $5, message_id = $6, note = $7 WHERE tenant_id = $1 AND id = $2`,
-      [input.tenant.id, step.id, target.checkKind, target.groupId, target.fileId, target.messageId, target.note]);
+    await tx.query(`UPDATE automation_steps SET check_kind = $3, group_id = $4, file_id = $5, message_id = $6, note = $7, from_group_id = $8, field_id = $9, field_value = $10 WHERE tenant_id = $1 AND id = $2`,
+      [input.tenant.id, step.id, target.checkKind, target.groupId, target.fileId, target.messageId, target.note, target.fromGroupId, target.fieldId, target.fieldValue]);
   }
+  await standAfter(tx, input.tenant.id, a, step.id, input.afterId);
   await log(tx, input, input.id, 'automation.changed', { what: 'step_changed', kind: step.kind });
   return (await getAutomation(tx, input.tenant.id, input.id))!;
 }
@@ -437,18 +545,27 @@ async function notGoingOut(tx: Tx, tenantId: string, messageIds: readonly string
   if ((r.rowCount ?? 0) > 0) throw new AutomationError(409, 'automation_still_sending');
 }
 
-export async function removeStep(tx: Tx, input: Actor & { id: string; stepId: string }): Promise<AutomationView> {
+/** `inside`: a condition goes with everything on its paths. Without it a condition that has steps is refused. */
+export async function removeStep(tx: Tx, input: Actor & { id: string; stepId: string; inside?: boolean }): Promise<AutomationView> {
   const a = await editable(tx, input.tenant.id, input.id);
   const step = a.steps.find((s) => s.id === input.stepId.toLowerCase());
   if (!step) throw new AutomationError(404, 'not_found');
+  const inside = insideOf(a.steps, step.id);
+  if (inside.length > 0 && input.inside !== true) throw new AutomationError(409, 'automation_check_has_steps');
+  const gone = [step, ...inside], messages = gone.filter((s) => s.kind === 'message');
   // A message that reached people is evidence of what they were sent.
-  if (step.kind === 'message' && step.sent > 0) throw new AutomationError(409, 'automation_step_has_history', { sent: step.sent });
-  if (step.kind === 'message') await notGoingOut(tx, input.tenant.id, [step.id]);
-  if (a.steps.some((s) => s.parentId === step.id)) throw new AutomationError(409, 'automation_check_has_steps');
-  if (a.steps.some((s) => s.condition?.messageId === step.id)) throw new AutomationError(409, 'automation_step_in_condition');
-  if (step.kind === 'message') await tx.query(`DELETE FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND automation_id = $3 AND status = 'draft'`, [input.tenant.id, step.id, input.id]);
-  else await tx.query(`DELETE FROM automation_steps WHERE tenant_id = $1 AND id = $2 AND automation_id = $3`, [input.tenant.id, step.id, input.id]);
-  await log(tx, input, input.id, 'automation.changed', { what: 'step_removed', kind: step.kind });
+  const kept = messages.find((s) => s.sent > 0);
+  if (kept) throw new AutomationError(409, 'automation_step_has_history', { sent: kept.sent });
+  await notGoingOut(tx, input.tenant.id, messages.map((s) => s.id));
+  if (a.steps.some((s) => !gone.includes(s) && gone.some((g) => g.id === s.condition?.messageId))) throw new AutomationError(409, 'automation_step_in_condition');
+  if (messages.length > 0) {
+    // A condition that goes too may ask about a message that goes: it lets go of it first.
+    await tx.query(`UPDATE automation_steps SET check_kind = 'file', message_id = NULL WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND message_id IS NOT NULL`, [input.tenant.id, gone.map((s) => s.id)]);
+    await tx.query(`DELETE FROM broadcasts WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND automation_id = $3 AND status = 'draft'`, [input.tenant.id, messages.map((s) => s.id), input.id]);
+  }
+  // In one statement, so a condition and what stands in it can go together.
+  await tx.query(`DELETE FROM automation_steps WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND automation_id = $3`, [input.tenant.id, gone.filter((s) => s.kind !== 'message').map((s) => s.id), input.id]);
+  await log(tx, input, input.id, 'automation.changed', { what: 'step_removed', kind: step.kind, ...(inside.length > 0 ? { inside: inside.length } : {}) });
   return (await getAutomation(tx, input.tenant.id, input.id))!;
 }
 
@@ -463,13 +580,21 @@ export type ActivateOutcome =
   | { ok: false; reason: 'steps_refused'; problems: StepProblem[] }
   | { ok: false; reason: 'flow_refused'; problems: FlowProblem[] };
 
+const ACTS: readonly StepKind[] = ['add_to_group', 'remove_from_group', 'move_to_group', 'set_field', 'clear_field'];
+/** What starts it, among the things a flow can itself make happen. A date field that is written is a new date. */
+function startOf(kind: TriggerKind, group: string | null, field: string | null, value: string | null): Signal | null {
+  return kind === 'joined_group' ? { kind: 'in', group: group! } : kind === 'left_group' ? { kind: 'out', group: group! }
+    : kind === 'field_set' || kind === 'yearly_date' || kind === 'date_offset' ? { kind: 'field', field: field!, value } : null;
+}
+
 async function flowProblems(tx: Tx, tenantId: string, a: AutomationView): Promise<FlowProblem[]> {
   const out: FlowProblem[] = [];
   // The group's rule can become one by date after the choice was made.
   if (a.repeatMonths !== null && a.repeatMonths > a.trigger.maxRepeatMonths) out.push({ stepId: null, code: 'repeat_too_long', max: a.trigger.maxRepeatMonths });
   for (const s of a.steps) {
     const c = s.condition;
-    if (s.kind === 'add_to_group' || s.kind === 'remove_from_group') { if (!(await groupOk(tx, tenantId, s.groupId, true))) out.push({ stepId: s.id, code: 'group_unusable' }); }
+    if (s.kind === 'move_to_group') { if (!(await groupOk(tx, tenantId, s.groupId, true)) || !(await groupOk(tx, tenantId, s.fromGroupId, true))) out.push({ stepId: s.id, code: 'group_unusable' }); }
+    else if (s.kind === 'add_to_group' || s.kind === 'remove_from_group') { if (!(await groupOk(tx, tenantId, s.groupId, true))) out.push({ stepId: s.id, code: 'group_unusable' }); }
     else if (c?.kind === 'group') { if (!(await groupOk(tx, tenantId, c.groupId))) out.push({ stepId: s.id, code: 'group_unusable' }); }
     else if (c?.kind === 'file' && c.fileId !== null) { if (!(await fileOk(tx, tenantId, c.fileId))) out.push({ stepId: s.id, code: 'file_unusable' }); }
     else if (c?.kind === 'message') { if (!(await messageOk(tx, tenantId, a.id, c.messageId))) out.push({ stepId: s.id, code: 'message_unusable' }); }
@@ -478,16 +603,22 @@ async function flowProblems(tx: Tx, tenantId: string, a: AutomationView): Promis
     if (x.kind === 'group' && !(await groupOk(tx, tenantId, x.groupId))) out.push({ stepId: null, code: 'group_unusable' });
     if (x.kind === 'file' && x.fileId !== null && !(await fileOk(tx, tenantId, x.fileId))) out.push({ stepId: null, code: 'file_unusable' });
   }
-  const acts = a.steps.filter((s) => s.kind === 'add_to_group' || s.kind === 'remove_from_group');
-  if (acts.length > 0 && a.trigger.groupId !== null) {
-    const nodes = (await tx.query<{ id: string; name: string; starts: string | null; adds: string[]; removes: string[] }>(
-      `SELECT a.id, a.name::text AS name, a.trigger_group_id AS starts,
-              ARRAY(SELECT x.group_id::text FROM automation_steps x WHERE x.automation_id = a.id AND x.kind = 'add_to_group') AS adds,
-              ARRAY(SELECT x.group_id::text FROM automation_steps x WHERE x.automation_id = a.id AND x.kind = 'remove_from_group') AS removes
-         FROM automations a WHERE a.tenant_id = $1 AND (a.status = 'active' OR a.id = $2) ORDER BY a.id`, [tenantId, a.id])).rows
-      .map((n): LoopNode => ({ id: n.id, name: n.name, startsOnGroup: n.starts, adds: n.adds, removes: n.removes }));
-    const smart = new Map((await tx.query<{ id: string; rule: GroupRule }>(`SELECT id, rule FROM groups WHERE tenant_id = $1 AND rule IS NOT NULL`, [tenantId])).rows
-      .map((g) => [g.id, g.rule.conditions.flatMap((c) => (c.kind === 'group' ? [c.groupId] : []))]));
+  const acts = a.steps.filter((s) => ACTS.includes(s.kind));
+  if (acts.length > 0 && startOf(a.trigger.kind, a.trigger.groupId, a.trigger.fieldId, a.trigger.value) !== null) {
+    type StepOf = { kind: StepKind; group: string | null; from: string | null; field: string | null; value: string | null };
+    const nodes = (await tx.query<{ id: string; name: string; kind: TriggerKind; group: string | null; field: string | null; value: string | null; steps: StepOf[] }>(
+      `SELECT a.id, a.name::text AS name, a.trigger_kind::text AS kind, a.trigger_group_id AS "group", a.trigger_field AS field, a.trigger_value AS value,
+              coalesce((SELECT jsonb_agg(jsonb_build_object('kind', x.kind, 'group', x.group_id, 'from', x.from_group_id, 'field', x.field_id, 'value', x.field_value))
+                          FROM automation_steps x WHERE x.automation_id = a.id AND x.kind = ANY($3::text[])), '[]'::jsonb) AS steps
+         FROM automations a WHERE a.tenant_id = $1 AND (a.status = 'active' OR a.id = $2) ORDER BY a.id`, [tenantId, a.id, ACTS])).rows
+      .map((n): LoopNode => ({ id: n.id, name: n.name, starts: startOf(n.kind, n.group, n.field, n.value), acts: n.steps.flatMap((x): Act[] => [
+        ...(x.kind === 'add_to_group' || x.kind === 'move_to_group' ? [{ kind: 'in' as const, group: x.group! }] : []),
+        ...(x.kind === 'remove_from_group' ? [{ kind: 'out' as const, group: x.group! }] : x.kind === 'move_to_group' ? [{ kind: 'out' as const, group: x.from! }] : []),
+        ...(x.kind === 'set_field' ? [{ kind: 'field' as const, field: x.field!, value: x.value }] : x.kind === 'clear_field' ? [{ kind: 'cleared' as const, field: x.field! }] : []),
+      ]) }));
+    // Every id a rule names, wherever in it: a group's and a field's never meet a file's or a mailing's.
+    const smart = new Map((await tx.query<{ id: string; rule: unknown }>(`SELECT id, rule FROM groups WHERE tenant_id = $1 AND rule IS NOT NULL`, [tenantId])).rows
+      .map((g) => [g.id, JSON.stringify(g.rule).toLowerCase().match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g) ?? []]));
     const through = findLoop(nodes.find((n) => n.id === a.id)!, nodes.filter((n) => n.id !== a.id), smart);
     if (through) out.push({ stepId: acts[0]!.id, code: 'loop', through });
   }
@@ -512,6 +643,8 @@ export async function activateAutomation(
   const a = await getAutomation(tx, tenantId, input.id);
   if (!a) throw new AutomationError(404, 'not_found');
   if (a.status === 'active') return { ok: true, automation: a };
+  // Groups brought up to date below may lose people; what the database notes about that carries this same time.
+  await useClock(tx, input.at);
   const refuse = async (o: Extract<ActivateOutcome, { ok: false }>): Promise<ActivateOutcome> => { await log(tx, input, input.id, 'automation.refused', { reason: o.reason }); return o; };
   if (!digestMatches(input.reviewDigest, a.reviewDigest)) return refuse({ ok: false, reason: 'content_changed' });
   if (!a.steps.some((s) => s.kind !== 'check')) return refuse({ ok: false, reason: 'no_steps' });

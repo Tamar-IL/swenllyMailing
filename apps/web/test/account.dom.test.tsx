@@ -26,6 +26,8 @@ const { uploadFile, uploadImportFile } = await import('../src/lib/api.ts');
 const { downloadSelection } = await import('../src/lib/people.ts');
 const ac = await import('../src/i18n/heAccount.ts');
 const hh = await import('../src/i18n/heHelp.ts');
+const hf = await import('../src/i18n/heFlows.ts');
+const hg = await import('../src/i18n/heGrowth.ts');
 const hs = await import('../src/i18n/heSetup.ts');
 
 const ok = (json: unknown): Handler => () => ({ json });
@@ -263,6 +265,14 @@ describe('what each role sees', () => {
     });
   }
 
+  it('a start by a sign-up form is offered to the owner alone, who alone may see the forms', async () => {
+    for (const role of ['owner', 'member'] as const) {
+      const { ui, log } = mount('/automations', as({ role, areas: null }));
+      fireEvent.click(await ui.findByRole('button', { name: hg.auto.newOne }));
+      assert.equal(ui.queryByRole('radio', { name: hf.trigger.form_confirmed }) !== null, role === 'owner', role);
+      assert.ok(log.every((c) => c.path !== '/api/forms')); cleanup();
+    }
+  });
   it('the step of an automation opens in the editor of messages for whoever has the automations, and a mailing does not', async () => {
     const p = as({ role: 'member', areas: ['automations'] });
     const step = mount('/broadcasts/new?draft=abc&automation=a1', p).ui; await waitFor(() => assert.ok(step.container.querySelector('main'))); await wait(20);

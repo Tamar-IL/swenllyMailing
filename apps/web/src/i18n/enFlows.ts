@@ -15,14 +15,48 @@ const UNITS = {
   hours: { one: '1 hour', two: '2 hours', many: '{n} hours' },
   minutes: { one: '1 minute', two: '2 minutes', many: '{n} minutes' },
 };
-/** "After 1 day and 2 hours". */
-export function afterDelay(days: number, hours: number, minutes: number): string {
+/** "1 day and 2 hours". */
+export function duration(days: number, hours: number, minutes: number): string {
   const parts = [days && plural(days, UNITS.days), hours && plural(hours, UNITS.hours), minutes && plural(minutes, UNITS.minutes)].filter((x): x is string => typeof x === 'string');
   const last = parts.at(-1)!;
-  return `After ${parts.length === 1 ? last : `${parts.slice(0, -1).join(', ')} and ${last}`}`;
+  return parts.length === 1 ? last : `${parts.slice(0, -1).join(', ')} and ${last}`;
 }
+/** "After 1 day and 2 hours". */
+export const afterDelay = (days: number, hours: number, minutes: number): string => `After ${duration(days, hours, minutes)}`;
+const fromStart = (time: string | null): string => (time === null ? 'right at the start' : `${time} after the start`);
 
+const days = (n: number): string => plural(n, UNITS.days);
 export const trigger = {
+  left_group: 'Leaves a group',
+  field_set: 'A subscriber’s detail is filled in or changes',
+  form_confirmed: 'Confirms joining through a particular form',
+  date_offset: 'Days before a personal date, or after it',
+  quiet: 'We haven’t heard from them for a while',
+  sections: { people: 'Joining and leaving', details: 'Files and details', dates: 'Dates and time' },
+  valueLabel: 'To which value (optional)',
+  valueHelp: 'Empty means any new value. Deleting the detail starts nothing.',
+  anyFieldLabel: 'Which detail',
+  noAnyFields: 'You have no fields of your own yet.',
+  formLabel: 'Which form',
+  noForms: 'No forms yet.', goForms: 'Go to sign-up forms',
+  daysLabel: 'How many days',
+  sideLabel: 'Before the date or after it',
+  sides: { before: 'Days before the date', on: 'On the day itself', after: 'Days after the date' } as Record<string, string>,
+  quietLabel: 'After how many days without a sign',
+  daysNeeded: (min: number, max: number): string => `Enter a number of days, from ${formatNumber(min)} to ${formatNumber(max)}.`,
+  sentenceLeft: (group: string | null): string => `When someone leaves the group ${q(group)}`,
+  sentenceField: (field: string | null, value: string | null): string => (value === null ? `When the detail ${q(field)} is filled in or changes` : `When the detail ${q(field)} is set to “${value}”`),
+  sentenceForm: (form: string | null): string => `When someone confirms joining through the form ${q(form)}`,
+  sentenceOffset: (field: string | null, n: number): string => (n === 0 ? `On the date of ${q(field)}` : `${days(Math.abs(n))} ${n < 0 ? 'before' : 'after'} ${q(field)}`),
+  sentenceQuiet: (n: number): string => `When ${days(n)} pass without a sign of life`,
+  leftWho: 'Both people you took out and people who left by themselves. Someone who stopped the topic of the group gets no emails from here, but an alert to you still goes out.',
+  fieldWho: 'It doesn’t matter how the detail changed: a form, an import, by hand or a step of another automation. Saving the same value again doesn’t count.',
+  formOwner: 'Only an owner can choose which form.',
+  formWho: 'Also people who were already on the list and confirmed again through this form.',
+  offsetWho: 'Also people on the list today, if their day hasn’t passed yet. It starts at 9:00 in the morning, once for each date. If a person’s date changes, we count from the new one.',
+  offsetRest: 'Sending waits on Shabbat and holidays, so an email set for a day before the date can also go out after it. Leave a few days to spare.',
+  quietWho: 'A sign of life is a file request, joining, or an email to your system address. Replies people write to your own mailbox aren’t seen here, and we don’t track who opens emails.',
+  quietNew: 'Only people who reach this number of days after you turn it on. Anyone already quiet for longer today gets nothing.',
   any_file_requested: 'Someone asks for any file',
   fixed_date: 'A date you set arrives, for everyone on the list',
   yearly_date: 'A personal date arrives, every year',
@@ -42,9 +76,11 @@ export const trigger = {
 } as const;
 
 export const step = {
-  kinds: { message: 'Email', check: 'Condition', add_to_group: 'Add to group', remove_from_group: 'Remove from group', notify_owner: 'Alert you' } as Record<string, string>,
+  kinds: { message: 'Email', check: 'Condition', add_to_group: 'Add to group', remove_from_group: 'Remove from group', move_to_group: 'Move between groups',
+    set_field: 'Fill in a detail', clear_field: 'Clear a detail', notify_owner: 'Alert you' } as Record<string, string>,
   kindHelp: {
-    message: 'Write it here, design it later.', check: 'Ask a question and take a different path for yes and no.', add_to_group: 'The person joins the group you choose.',
+    message: 'Write it here, design it later.', check: 'Ask a question and take a different path for yes and no.', add_to_group: 'The person joins the group you choose, and stays in the groups they are already in.',
+    move_to_group: 'The person leaves one group and joins another.', set_field: 'Writes a value in one of your fields.', clear_field: 'Deletes the value from one of your fields.',
     remove_from_group: 'The person leaves the group you choose. They stay on the list.', notify_owner: 'You get an email with the addresses of the people who reached this step. At most one email an hour.',
   } as Record<string, string>,
   add: 'Add step',
@@ -67,6 +103,12 @@ export const step = {
   placeIn: (path: string, question: string): string => `Only if ${path}: ${question}`,
   placeAt: (path: string, question: string, when: string): string => `Only if ${path}: ${question} (${when})`,
   chooseGroup: 'Choose a group.',
+  fromLabel: 'From which group', toLabel: 'To which group',
+  sameGroup: 'Choose two different groups.',
+  fieldLabel: 'Which detail', valueLabel: 'Which value to write', chooseField: 'Choose a detail.', needValue: 'Write a value.',
+  moveTo: (from: string | null, to: string | null): string => `Move from group ${q(from)} to group ${q(to)}`,
+  setTo: (field: string | null, value: string): string => `${field === null ? GONE : field}: write “${value}”`,
+  clearOf: (field: string | null): string => `Clear the detail ${q(field)}`,
   addTo: (group: string | null): string => `Add to group ${q(group)}`,
   removeFrom: (group: string | null): string => `Remove from group ${q(group)}`,
   notify: 'We email you an alert',
@@ -90,6 +132,32 @@ export const check = {
   asked: 'We check once, when the time comes. Later changes don’t move a person to the other path.',
 } as const;
 
+export const map = {
+  viewLabel: 'How to show the path', asMap: 'Map', asList: 'List',
+  label: 'Map of the path. You can scroll in every direction.',
+  help: 'Click a step to edit it, or a plus to add a step in that place.',
+  watch: 'Click a step to see its details.',
+  zoomIn: 'Zoom in', zoomOut: 'Zoom out', fit: 'Fit to screen', zoom: (percent: number): string => `${percent}%`,
+  wait: (time: string): string => `Wait ${time}`,
+  sinceCheck: (time: string): string => `${time} since the condition`,
+  waitEdit: (what: string, step: string): string => `${what}, before the step: ${step}. Change`,
+  meanwhile: (time: string | null): string => `This happens ${fromStart(time)}, even if one of the ways above still has steps left.`,
+  addFirst: 'Add a step at the beginning', addAfter: (what: string): string => `Add a step after: ${what}`,
+  addInWay: (path: string, question: string): string => `Add a first step for those who answer ${path}: ${question}`,
+  move: 'Move somewhere else', moving: (what: string): string => `Moving “${what}”. Choose a place on the map.`,
+  movingInside: 'Everything inside the condition moves with it.',
+  hereFirst: 'Move to the beginning', hereAfter: (what: string): string => `Move to after: ${what}`,
+  hereInWay: (path: string, question: string): string => `Move to the way for ${path}: ${question}`,
+  here: 'Here', stopMoving: 'Cancel the move', nowhere: 'There is no other place on the path for this step.',
+  moved: (time: string | null): string => `Step moved. It happens ${fromStart(time)}.`, undo: 'Undo', undone: 'The step is back in its place.',
+  removeWay: (n: number): string => `Everything inside the condition goes too: ${plural(n, { one: '1 step', two: '2 steps', many: '{n} steps' })}, including the text of the emails. This can’t be undone.`,
+  removeMessage: 'The text of the email is deleted, and can’t be brought back.',
+  keptSent: 'An email that already went to someone isn’t removed, so there is a record of what was sent.',
+  waitTitle: 'How long to wait here', waitLabel: 'How long to wait before the step', waitHelp: 'What comes after it on the same way moves along with it.',
+  total: (time: string | null): string => `That is: ${fromStart(time)}.`,
+  writeMail: 'Edit the email', details: 'Step details',
+} as const;
+
 export const flow = {
   title: 'Path',
   help: 'Every time is counted from the start, not from the previous step.',
@@ -111,6 +179,10 @@ export const flow = {
   skipped: (n: number): string => `Skipped because the time had passed: ${formatNumber(n)}`,
   stopped: (parts: string[]): string => `Stopped before this step: ${parts.join(', ')}`,
   why: {
+    came_back: (n: number): string => `${formatNumber(n)} came back to the group`,
+    field_changed: (n: number): string => `the detail changed for ${people(n)}`,
+    date_changed: (n: number): string => `the date changed for ${people(n)}`,
+    active_again: (n: number): string => `${formatNumber(n)} got in touch`,
     removed: (n: number): string => `${formatNumber(n)} removed from the list`,
     left_group: (n: number): string => `${formatNumber(n)} left the group`,
     file: (n: number): string => `${formatNumber(n)} asked for a file`,
@@ -123,6 +195,7 @@ export const exits = {
   title: 'When to stop partway',
   always: 'Anyone removed from the list, always.',
   leftGroup: 'Anyone who leaves the group they started from.',
+  cameBack: 'Anyone who comes back to the group.', fieldChanged: 'Anyone whose detail changes to another value.', dateChanged: 'Anyone whose date changes.', activeAgain: 'Anyone who asks for a file or writes to us.',
   file: (name: string | null, any: boolean): string => (any ? 'Anyone who asked for any file.' : `Anyone who asked for the file ${q(name)}.`),
   group: (name: string | null): string => `Anyone in the group ${q(name)}.`,
   change: 'Change',
@@ -140,6 +213,7 @@ const MONTHS = { one: '1 month', two: '2 months', many: '{n} months' };
 const every = (n: number): string => (n === 12 ? 'year' : n === 24 ? '2 years' : n === 1 ? 'month' : plural(n, MONTHS));
 const BACK: Record<string, string> = {
   subscribed: 'left the list and joined again', joined_group: 'left the group and joined it again', file_requested: 'asked for the file again', any_file_requested: 'asked for a file again',
+  left_group: 'came back to the group and left it again', field_set: 'had the detail change again', form_confirmed: 'confirmed through the form again', quiet: 'got in touch and then went quiet again',
 };
 export const repeat = {
   title: 'And people who come back?',
@@ -176,7 +250,7 @@ export const trial = {
   resultTitle: 'What will happen',
   starts: (when: string): string => `Start: ${when}`,
   result: {
-    happens: { message: 'The email is sent', add_to_group: 'Joins the group', remove_from_group: 'Leaves the group', notify_owner: 'You get an alert', check: '' } as Record<string, string>,
+    happens: { message: 'The email is sent', add_to_group: 'Joins the group', remove_from_group: 'Leaves the group', move_to_group: 'Moves to the other group', set_field: 'The detail is filled in', clear_field: 'The detail is cleared', notify_owner: 'You get an alert', check: '' } as Record<string, string>,
     yes: 'Answer: yes', no: 'Answer: no',
     already: 'Already got this email, and won’t get it again', not_now: 'Can’t be sent to right now, for example because they haven’t confirmed yet or the address is blocked',
   },
@@ -184,7 +258,8 @@ export const trial = {
   rests: (when: string): string => `Sending waits until after Shabbat or the holiday: ${when}`,
   ends: 'End of series.',
   nothing: 'This path has no steps that would happen to them.',
-  stopped: { removed: 'They aren’t on the active list, so they get nothing.', group: 'The series stops here: they are in a group that stops it.', file: 'The series stops here.', left_group: 'The series stops here.' } as Record<string, string>,
+  stopped: { removed: 'They aren’t on the active list, so they get nothing.', group: 'The series stops here: they are in a group that stops it.', file: 'The series stops here.', left_group: 'The series stops here.',
+    came_back: 'The series stops here: they are in the group.', field_changed: 'The series stops here: their detail is different.', date_changed: 'The series stops here: their date is different.', active_again: 'The series stops here: they got in touch.' } as Record<string, string>,
   failed: 'We couldn’t run the test. Try again.',
 } as const;
 
@@ -196,15 +271,19 @@ export const activate = {
     message_unusable: 'The email in the condition is no longer available. Choose another.',
   } as Record<string, string>,
   loop: (through: string[]): string => (through.length === 0
-    ? 'The path adds people to the group it starts from, so they would go round in circles. Change the group.'
-    : `The path moves people to the automation ${through.map((x) => `“${x}”`).join(', and from there to ')}, which sends them back here. So they don’t go round in circles, change a group or pause it.`),
+    ? 'The path itself causes the thing it starts from, so people would go round in circles. Change the group or the detail in the step.'
+    : `The path moves people to the automation ${through.map((x) => `“${x}”`).join(', and from there to ')}, which sends them back here. So they don’t go round in circles, change a group or a detail, or pause it.`),
   noSteps: 'Add at least one email or action.',
 } as const;
 
 export const errors: Record<string, string> = {
   automation_date_invalid: 'Choose a date and time, up to a year ahead.',
   automation_date_past: 'That date has already passed.',
-  automation_field_not_found: 'The date field no longer exists. Choose another.',
+  automation_field_not_found: 'Choose a field. The one that was here may have been deleted.',
+  automation_form_not_found: 'Choose a form. The one that was here may have been deleted.',
+  automation_days_invalid: 'The number of days doesn’t fit. Up to a year before or after a date, and between 7 and 730 days without a sign.',
+  automation_value_invalid: 'The value doesn’t fit this field. In a date write day, month and year, and in a number field write a number.',
+  automation_move_same_group: 'Choose two different groups.',
   automation_exit_invalid: 'One of the reasons to stop isn’t complete.',
   automation_exit_is_start: 'You can’t stop because of the group the series starts from.',
   automation_repeat_invalid: 'Choose how often someone can go through the series again. For a group that fills by date it must be less than a year.',
@@ -212,7 +291,7 @@ export const errors: Record<string, string> = {
   automation_step_invalid: 'Choose what happens in this step.',
   automation_flow_limit: 'Up to 30 steps in an automation.',
   automation_place_invalid: 'Choose where the step goes on the path.',
-  automation_check_in_path: 'You can’t put a condition inside a condition. Add it after the paths join.',
+  automation_check_in_path: 'You can put a condition inside a condition, but not another one inside that. Add it after the paths join.',
   automation_delay_order: 'A step inside a condition can’t happen before the condition. Change its time.',
   automation_note_invalid: 'The note is too long. Up to 200 characters.',
   automation_action_group_invalid: 'Choose a group you manage by hand. A smart group or an archived group won’t do here.',
@@ -235,6 +314,10 @@ const WORDS: Record<string, { name: string; body: string }> = {
   reminders: { name: 'Reminders until they ask', body: 'Three reminders to group members over ten days. Anyone who asks for a file stops getting them at once.' },
   date: { name: 'Email on a date you set', body: 'A thank-you email to the whole list on the date you choose, and a week later an invitation to write to you. Good for a holiday, an anniversary or the end of a season.' },
   halfyear: { name: 'Six months together', body: 'One email, six months after joining: thank you, and a question whether the emails are useful.' },
+  form: { name: 'Form follow-up', body: 'Two emails for people who confirm joining through a particular form: at once and after 4 days. That way each form can have its own follow-up.' },
+  before: { name: 'Reminder before a date', body: 'A personal email a week before a date you keep for each subscriber, such as the end of a subscription or an appointment.' },
+  quiet: { name: 'We haven’t heard from you', body: 'One email to people who haven’t asked for a file or written for half a year, and a week later an alert to you with their addresses, so you can call.' },
+  left: { name: 'Who left a group', body: 'When someone leaves an important group, for example customers, you get an alert. Nothing is sent to the person.' },
   yearly: { name: 'Yearly personal greeting', body: 'A greeting to each person on their date, every year. For example a birthday or anniversary.' },
 };
 

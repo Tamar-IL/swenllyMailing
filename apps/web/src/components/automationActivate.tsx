@@ -8,13 +8,14 @@ import { Link } from 'react-router-dom';
 import { Button, Checkbox, Loading, Modal } from './primitives.tsx';
 import { InfoStrip } from './status.tsx';
 import { UserText } from '../lib/bidi.tsx';
-import { autoMessage, delayLabel, triggerSentence, repeats, triggerWho, useStable } from './automation.tsx';
+import { autoMessage, delayLabel, triggerSentence, repeats, triggerNotes, triggerWho, useStable } from './automation.tsx';
 import { ExitList, StepIcon, pathWord, question, stepTitle } from './flowView.tsx';
 import { flows as hf } from '../i18n/index.ts';
 import { growth as hg } from '../i18n/index.ts';
 import { main as he } from '../i18n/index.ts';
 import { api, type ActivateOutcome, type AutomationView, type BroadcastReport, type FlowProblem, type LintFinding, type StepProblem } from '../lib/api.ts';
 import { codeOf } from '../lib/ft2.ts';
+import { parentsOf } from '../lib/flow.ts';
 import { useQuery } from '../lib/hooks.tsx';
 
 export const composerLink = (broadcastId: string, automationId: string): string =>
@@ -26,7 +27,7 @@ const findingText = (f: LintFinding): string => {
   return own ? [own.what, own.why, own.fix].filter(Boolean).join(' ') : f.message.split(' · ').join('. ');
 };
 
-function StepContent({ broadcastId }: { broadcastId: string }) {
+export function StepContent({ broadcastId }: { broadcastId: string }) {
   const [open, setOpen] = useState(false);
   const q = useQuery<BroadcastReport>(open ? `/api/broadcasts/${broadcastId}` : null);
   return (
@@ -96,8 +97,7 @@ export function ActivateDialog({
       {/* The review starts being read at its top, not at the button under it. */}
       <h4 className="dialog-sub" tabIndex={-1} data-autofocus>{hg.auto.activateWho}</h4>
       <p><strong>{triggerSentence(automation.trigger)}</strong>. {triggerWho(automation)}</p>
-      {automation.trigger.kind === 'file_requested' || automation.trigger.kind === 'any_file_requested' ? <p className="footnote">{hg.auto.fileOnlySubscribers}</p> : null}
-      {automation.trigger.kind === 'yearly_date' ? <p className="footnote">{hf.trigger.yearlyWho}</p> : null}
+      {triggerNotes(automation).map((n) => <p key={n} className="footnote">{n}</p>)}
       <h4 className="dialog-sub">{hf.activate.what}</h4>
       <ol className="activate-list">
         {steps.map((s) => {
@@ -105,7 +105,7 @@ export function ActivateDialog({
           return (
             <li key={s.id} className={parent ? 'activate-list__inner' : undefined}>
               <p className="activate-list__line"><StepIcon kind={s.kind} /> <span className="timeline__when">{delayLabel(s.delayMinutes)}</span></p>
-              {parent?.condition ? <p className="footnote">{hf.step.placeIn(pathWord(s.path!), question(parent.condition))}</p> : null}
+              {parent ? <p className="footnote">{[...parentsOf(steps, s.parentId), s].flatMap((x, i, all) => (i === 0 ? [] : [hf.step.placeIn(pathWord(x.path!), question(all[i - 1]!.condition!))])).join(' · ')}</p> : null}
               <p className="activate-list__what">{s.kind === 'message' ? <UserText value={s.subject} /> : stepTitle(s)}</p>
               {s.note ? <p className="footnote">{hf.step.noteIs(s.note)}</p> : null}
               {s.broadcastId ? <StepContent broadcastId={s.broadcastId} /> : null}

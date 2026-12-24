@@ -5,7 +5,8 @@
  *   - a scheduled mailing to it does not go out: at its time it is paused as `audience_group_unusable`, and the owner is told;
  *   - a draft to it cannot be sent until another audience is chosen;
  *   - a part of a mailing shown only to the group is shown to whoever is in it;
- *   - an automation it starts takes nobody new; whoever is inside goes on. A step that adds to it or takes out of it is
+ *   - an automation it starts (by joining it or by leaving it) takes nobody new; whoever is inside goes on. A step that adds
+ *     to it, takes out of it or moves people between it and another is
  *     passed by (`unusable`). A condition or an exit that asks about it goes by its members as they are;
  *   - a form still puts people on the list, not in the group, and is marked as needing attention;
  *   - a smart group whose rule names it goes by its members as they are;
@@ -67,7 +68,7 @@ export async function groupUses(tx: Tx, tenantId: string, groupId: string, now: 
   add((await tx.query<Row>(
     `SELECT x.how, a.id, a.name::text AS name, a.status::text AS status, NULL::timestamptz AS at FROM automations a JOIN (
          SELECT id, 'automation_starts' AS how, 0 AS k FROM automations WHERE tenant_id = $1 AND trigger_group_id = $2::uuid
-         UNION SELECT automation_id, CASE WHEN kind IN ('add_to_group', 'remove_from_group') THEN 'automation_changes' ELSE 'automation_asks' END, 1 FROM automation_steps WHERE tenant_id = $1 AND group_id = $2::uuid
+         UNION SELECT automation_id, CASE WHEN kind IN ('add_to_group', 'remove_from_group', 'move_to_group') THEN 'automation_changes' ELSE 'automation_asks' END, 1 FROM automation_steps WHERE tenant_id = $1 AND (group_id = $2::uuid OR from_group_id = $2::uuid)
          UNION SELECT automation_id, 'automation_ends', 2 FROM automation_exits WHERE tenant_id = $1 AND group_id = $2::uuid
          UNION SELECT automation_id, 'automation_part', 3 FROM broadcasts WHERE tenant_id = $1 AND automation_id IS NOT NULL AND ${shown('design')}) x ON x.id = a.id
       WHERE a.tenant_id = $1 ORDER BY a.name, a.id, x.k, x.how`, [tenantId, groupId])).rows, () => true);
@@ -107,3 +108,7 @@ export async function groupUses(tx: Tx, tenantId: string, groupId: string, now: 
 
 /** `null` = go on: nothing uses it, or the owner confirmed exactly this list. Otherwise the list to look at. */
 export const unconfirmed = (u: GroupUses, echoed: unknown): GroupUses | null => (u.uses.length === 0 || digestMatches(echoed, u.digest) ? null : u);
+
+/** A flow moves people into this group or out of it by hand-picked membership, which a rule would take over (`setRule` asks the same about "add" and "take out"). */
+export const movedByAutomation = async (tx: Tx, tenantId: string, groupId: string): Promise<boolean> =>
+  ((await tx.query(`SELECT 1 FROM automation_steps WHERE tenant_id = $1 AND kind = 'move_to_group' AND (group_id = $2 OR from_group_id = $2) LIMIT 1`, [tenantId, groupId])).rowCount ?? 0) > 0;

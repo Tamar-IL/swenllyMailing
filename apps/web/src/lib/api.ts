@@ -1096,9 +1096,10 @@ export type RuleCondition =
   | { kind: 'activity'; op: 'silent'; days: number };
 export type GroupRule = { match: 'all' | 'any'; conditions: RuleCondition[] };
 
-export type TriggerKind = 'subscribed' | 'joined_group' | 'file_requested' | 'any_file_requested' | 'fixed_date' | 'yearly_date';
-export type FlowStepKind = 'message' | 'check' | 'add_to_group' | 'remove_from_group' | 'notify_owner';
-export type LeftReason = 'removed' | 'left_group' | 'file' | 'group';
+export type TriggerKind = 'subscribed' | 'joined_group' | 'file_requested' | 'any_file_requested' | 'fixed_date' | 'yearly_date'
+  | 'left_group' | 'field_set' | 'form_confirmed' | 'date_offset' | 'quiet';
+export type FlowStepKind = 'message' | 'check' | 'add_to_group' | 'remove_from_group' | 'move_to_group' | 'set_field' | 'clear_field' | 'notify_owner';
+export type LeftReason = 'removed' | 'left_group' | 'file' | 'group' | 'came_back' | 'field_changed' | 'date_changed' | 'active_again';
 export type FlowCondition = {
   kind: 'file' | 'group' | 'message'; groupId: string | null; groupName: string | null; fileId: string | null; fileName: string | null;
   messageId: string | null; messageSubject: string | null;
@@ -1109,6 +1110,10 @@ export type AutomationStep = {
   number: number | null; broadcastId: string | null; subject: string | null; designed: boolean;
   lintStatus: 'unchecked' | 'warn' | 'pass' | null; heldUntil: string | null;
   condition: FlowCondition | null; groupId: string | null; groupName: string | null; note: string | null;
+  /** A move: out of this group, into `groupId`. */
+  fromGroupId: string | null; fromGroupName: string | null;
+  /** A step that sets or clears one of the owner's own fields. The value is as the field keeps it. */
+  fieldId: string | null; fieldName: string | null; fieldKind: 'text' | 'date' | 'number' | null; fieldValue: string | null;
   sent: number; waiting: number; upcoming: number; skipped: number; left: Partial<Record<LeftReason, number>>; answers: { yes: number; no: number } | null;
 };
 export type AutomationExit = { kind: 'file' | 'group'; fileId: string | null; fileName: string | null; groupId: string | null; groupName: string | null };
@@ -1117,6 +1122,9 @@ export type AutomationView = {
   trigger: {
     kind: TriggerKind; groupId: string | null; groupName: string | null; fileId: string | null; fileName: string | null;
     at: string | null; fieldId: string | null; fieldName: string | null; people: number | null; byDate: boolean; maxRepeatMonths: number;
+    fieldKind: 'text' | 'date' | 'number' | null; formId: string | null; formName: string | null;
+    /** `field_set`: the value it was set to, `null` = any. `days`: after the date (before it when negative), or without a sign of life. */
+    value: string | null; days: number | null;
   };
   /** `null`: once per person. N: again when they come back, at most once in N months. */
   repeatMonths: number | null;

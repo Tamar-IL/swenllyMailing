@@ -14,14 +14,49 @@ const UNITS = {
   hours: { one: 'שעה', two: 'שעתיים', many: '{n} שעות' },
   minutes: { one: 'דקה', two: 'שתי דקות', many: '{n} דקות' },
 };
-/** "אחרי יום ושעתיים". */
-export function afterDelay(days: number, hours: number, minutes: number): string {
+/** "יום ושעתיים". */
+export function duration(days: number, hours: number, minutes: number): string {
   const parts = [days && plural(days, UNITS.days), hours && plural(hours, UNITS.hours), minutes && plural(minutes, UNITS.minutes)].filter((x): x is string => typeof x === 'string');
   const last = parts.at(-1)!;
-  return `אחרי ${parts.length === 1 ? last : `${parts.slice(0, -1).join(', ')} ו${/^\d/.test(last) ? '־' : ''}${last}`}`;
+  return parts.length === 1 ? last : `${parts.slice(0, -1).join(', ')} ו${/^\d/.test(last) ? '־' : ''}${last}`;
 }
+/** "אחרי יום ושעתיים". */
+export const afterDelay = (days: number, hours: number, minutes: number): string => `אחרי ${duration(days, hours, minutes)}`;
+/** `null` = no wait at all. */
+const fromStart = (time: string | null): string => (time === null ? 'מיד בהתחלה' : `${time} אחרי ההתחלה`);
 
+const days = (n: number): string => plural(n, UNITS.days);
 export const trigger = {
+  left_group: 'יוצאים מקבוצה',
+  field_set: 'פרט של נרשם מתמלא או משתנה',
+  form_confirmed: 'מאשרים הצטרפות דרך טופס מסוים',
+  date_offset: 'ימים לפני תאריך אישי, או אחריו',
+  quiet: 'לא שומעים מהם זמן מה',
+  sections: { people: 'הצטרפות ועזיבה', details: 'קבצים ופרטים', dates: 'תאריכים וזמן' },
+  valueLabel: 'לאיזה ערך (לא חובה)',
+  valueHelp: 'ריק פירושו כל ערך חדש. מחיקה של הפרט לא מתחילה כלום.',
+  anyFieldLabel: 'איזה פרט',
+  noAnyFields: 'אין עדיין שדות משלכם.',
+  formLabel: 'איזה טופס',
+  noForms: 'אין עדיין טפסים.', goForms: 'לטופסי ההצטרפות',
+  daysLabel: 'כמה ימים',
+  sideLabel: 'לפני התאריך או אחריו',
+  sides: { before: 'ימים לפני התאריך', on: 'ביום עצמו', after: 'ימים אחרי התאריך' } as Record<string, string>,
+  quietLabel: 'אחרי כמה ימים בלי סימן',
+  daysNeeded: (min: number, max: number): string => `הזינו מספר ימים, מ־${formatNumber(min)} עד ${formatNumber(max)}.`,
+  sentenceLeft: (group: string | null): string => `כשמישהו יוצא מהקבוצה ${q(group)}`,
+  sentenceField: (field: string | null, value: string | null): string => (value === null ? `כשהפרט ${q(field)} מתמלא או משתנה` : `כשהפרט ${q(field)} נקבע ל־"${value}"`),
+  sentenceForm: (form: string | null): string => `כשמישהו מאשר הצטרפות דרך הטופס ${q(form)}`,
+  sentenceOffset: (field: string | null, n: number): string => (n === 0 ? `ביום של ${q(field)}` : `${days(Math.abs(n))} ${n < 0 ? 'לפני' : 'אחרי'} ${q(field)}`),
+  sentenceQuiet: (n: number): string => `כשעברו ${days(n)} בלי סימן חיים`,
+  leftWho: 'גם מי שאתם הוצאתם, וגם מי שיצא בעצמו. מי שהפסיק לקבל את הנושא של הקבוצה לא יקבל מכאן הודעות, אבל עדכון אליכם כן יישלח.',
+  fieldWho: 'לא משנה איך הפרט השתנה: בטופס, בייבוא, ביד או בשלב של אוטומציה אחרת. שמירה של אותו ערך שוב לא נחשבת.',
+  formOwner: 'רק הבעלים בוחרים באיזה טופס מדובר.',
+  formWho: 'גם מי שכבר היה ברשימה ואישר שוב דרך הטופס הזה.',
+  offsetWho: 'גם מי שכבר ברשימה היום, אם היום שלו עוד לא עבר. מתחיל ב־9:00 בבוקר, פעם אחת לכל תאריך. אם התאריך של אדם משתנה, סופרים מהתאריך החדש.',
+  offsetRest: 'בשבתות ובחגים השליחה ממתינה, ולכן הודעה שנקבעה ליום לפני התאריך יכולה לצאת גם אחריו. כדאי להשאיר כמה ימים.',
+  quietWho: 'סימן חיים הוא בקשת קובץ, הצטרפות, או מייל לכתובת המערכת שלכם. תשובות שאנשים כותבים לתיבה הפרטית שלכם לא נראות כאן, ואנחנו לא עוקבים אחרי פתיחת הודעות.',
+  quietNew: 'רק מי שיגיע למספר הימים הזה אחרי ההפעלה. מי שכבר שקט יותר מזה היום לא יקבל דבר.',
   any_file_requested: 'מבקשים קובץ כלשהו',
   fixed_date: 'מגיע תאריך שקבעתם, לכל מי שברשימה',
   yearly_date: 'מגיע תאריך אישי, כל שנה מחדש',
@@ -42,10 +77,12 @@ export const trigger = {
 
 export const step = {
   kinds: {
-    message: 'הודעה במייל', check: 'תנאי', add_to_group: 'הוספה לקבוצה', remove_from_group: 'הוצאה מקבוצה', notify_owner: 'עדכון אליכם',
+    message: 'הודעה במייל', check: 'תנאי', add_to_group: 'הוספה לקבוצה', remove_from_group: 'הוצאה מקבוצה', move_to_group: 'העברה בין קבוצות',
+    set_field: 'מילוי פרט', clear_field: 'ניקוי פרט', notify_owner: 'עדכון אליכם',
   } as Record<string, string>,
   kindHelp: {
-    message: 'כותבים כאן, ומעצבים אחר כך.', check: 'שואלים שאלה, וממשיכים בדרך אחרת לכן וללא.', add_to_group: 'האדם מצטרף לקבוצה שתבחרו.',
+    message: 'כותבים כאן, ומעצבים אחר כך.', check: 'שואלים שאלה, וממשיכים בדרך אחרת לכן וללא.', add_to_group: 'האדם מצטרף לקבוצה שתבחרו, ונשאר גם בקבוצות שבהן הוא כבר נמצא.',
+    move_to_group: 'האדם יוצא מקבוצה אחת ומצטרף לאחרת.', set_field: 'כותבים ערך באחד השדות שלכם.', clear_field: 'מוחקים את הערך מאחד השדות שלכם.',
     remove_from_group: 'האדם יוצא מקבוצה שתבחרו. הוא נשאר ברשימה.', notify_owner: 'תקבלו מייל עם הכתובות של מי שהגיע לכאן. לכל היותר מייל אחד בשעה.',
   } as Record<string, string>,
   add: 'הוספת שלב',
@@ -68,6 +105,12 @@ export const step = {
   placeIn: (path: string, question: string): string => `רק אם ${path}: ${question}`,
   placeAt: (path: string, question: string, when: string): string => `רק אם ${path}: ${question} (${when})`,
   chooseGroup: 'בחרו קבוצה.',
+  fromLabel: 'מאיזו קבוצה', toLabel: 'לאיזו קבוצה',
+  sameGroup: 'בחרו שתי קבוצות שונות.',
+  fieldLabel: 'איזה פרט', valueLabel: 'איזה ערך לכתוב', chooseField: 'בחרו פרט.', needValue: 'כתבו ערך.',
+  moveTo: (from: string | null, to: string | null): string => `העברה מהקבוצה ${q(from)} לקבוצה ${q(to)}`,
+  setTo: (field: string | null, value: string): string => `${field === null ? GONE : field}: כותבים "${value}"`,
+  clearOf: (field: string | null): string => `מנקים את הפרט ${q(field)}`,
   addTo: (group: string | null): string => `הוספה לקבוצה ${q(group)}`,
   removeFrom: (group: string | null): string => `הוצאה מהקבוצה ${q(group)}`,
   notify: 'שולחים אליכם מייל עדכון',
@@ -91,6 +134,32 @@ export const check = {
   asked: 'בודקים פעם אחת, כשמגיע הזמן. מה שמשתנה אחר כך לא מעביר אדם לדרך השנייה.',
 } as const;
 
+export const map = {
+  viewLabel: 'איך להציג את המסלול', asMap: 'מפה', asList: 'רשימה',
+  label: 'מפת המסלול. אפשר לגלול לכל הכיוונים.',
+  help: 'לחצו על שלב כדי לערוך אותו, או על הפלוס כדי להוסיף שלב במקום הזה.',
+  watch: 'לחצו על שלב כדי לראות פרטים.',
+  zoomIn: 'הגדלה', zoomOut: 'הקטנה', fit: 'התאמה למסך', zoom: (percent: number): string => `${percent}%`,
+  wait: (time: string): string => `מחכים ${time}`,
+  sinceCheck: (time: string): string => `${time} מאז התנאי`,
+  waitEdit: (what: string, step: string): string => `${what}, לפני השלב: ${step}. שינוי`,
+  meanwhile: (time: string | null): string => `זה קורה ${fromStart(time)}, גם אם למעלה עוד נשארו שלבים לאחת הדרכים.`,
+  addFirst: 'הוספת שלב בהתחלה', addAfter: (what: string): string => `הוספת שלב אחרי: ${what}`,
+  addInWay: (path: string, question: string): string => `הוספת שלב ראשון למי שהתשובה שלו ${path}: ${question}`,
+  move: 'העברה למקום אחר', moving: (what: string): string => `מעבירים את "${what}". בחרו מקום על המפה.`,
+  movingInside: 'גם מה שבתוך התנאי עובר איתו.',
+  hereFirst: 'להעביר להתחלה', hereAfter: (what: string): string => `להעביר לאחרי: ${what}`,
+  hereInWay: (path: string, question: string): string => `להעביר לדרך ${path}: ${question}`,
+  here: 'לכאן', stopMoving: 'ביטול ההעברה', nowhere: 'אין לשלב הזה מקום אחר במסלול.',
+  moved: (time: string | null): string => `השלב הועבר, ויקרה ${fromStart(time)}.`, undo: 'ביטול הפעולה', undone: 'השלב חזר למקומו.',
+  removeWay: (n: number): string => `יוסר גם מה שבתוך התנאי: ${plural(n, { one: 'שלב אחד', two: 'שני שלבים', many: '{n} שלבים' })}, כולל הטקסט של ההודעות. אי אפשר לשחזר.`,
+  removeMessage: 'הטקסט של ההודעה יימחק, ואי אפשר לשחזר אותו.',
+  keptSent: 'הודעה שכבר נשלחה למישהו לא מסירים, כדי שיישאר תיעוד של מה שנשלח.',
+  waitTitle: 'כמה מחכים כאן', waitLabel: 'כמה זמן מחכים לפני השלב', waitHelp: 'גם מה שבא אחריו באותה דרך זז יחד איתו.',
+  total: (time: string | null): string => `כלומר: ${fromStart(time)}.`,
+  writeMail: 'לעריכת ההודעה', details: 'פרטי השלב',
+} as const;
+
 export const flow = {
   title: 'המסלול',
   help: 'כל מועד נספר מנקודת ההתחלה, לא מהשלב הקודם.',
@@ -112,6 +181,10 @@ export const flow = {
   skipped: (n: number): string => `דילגנו, כי עבר הזמן: ${formatNumber(n)}`,
   stopped: (parts: string[]): string => `עצרו לפני השלב הזה: ${parts.join(', ')}`,
   why: {
+    came_back: (n: number): string => plural(n, { one: 'אחד חזר לקבוצה', two: 'שניים חזרו לקבוצה', many: '{n} חזרו לקבוצה' }),
+    field_changed: (n: number): string => `אצל ${people(n)} הפרט השתנה`,
+    date_changed: (n: number): string => `אצל ${people(n)} התאריך השתנה`,
+    active_again: (n: number): string => plural(n, { one: 'אחד יצר קשר', two: 'שניים יצרו קשר', many: '{n} יצרו קשר' }),
     removed: (n: number): string => plural(n, { one: 'אחד הוסר מהרשימה', two: 'שניים הוסרו מהרשימה', many: '{n} הוסרו מהרשימה' }),
     left_group: (n: number): string => plural(n, { one: 'אחד יצא מהקבוצה', two: 'שניים יצאו מהקבוצה', many: '{n} יצאו מהקבוצה' }),
     file: (n: number): string => plural(n, { one: 'אחד ביקש קובץ', two: 'שניים ביקשו קובץ', many: '{n} ביקשו קובץ' }),
@@ -124,6 +197,7 @@ export const exits = {
   title: 'מתי עוצרים באמצע',
   always: 'מי שהוסר מהרשימה, תמיד.',
   leftGroup: 'מי שיצא מהקבוצה שממנה התחיל.',
+  cameBack: 'מי שחזר לקבוצה.', fieldChanged: 'מי שהפרט שלו השתנה לערך אחר.', dateChanged: 'מי שהתאריך שלו השתנה.', activeAgain: 'מי שביקש קובץ או כתב לנו.',
   file: (name: string | null, any: boolean): string => (any ? 'מי שביקש קובץ כלשהו.' : `מי שביקש את הקובץ ${q(name)}.`),
   group: (name: string | null): string => `מי שנמצא בקבוצה ${q(name)}.`,
   change: 'שינוי',
@@ -142,6 +216,7 @@ const every = (n: number): string => (n === 6 ? 'חצי שנה' : n === 12 ? 'ש
 /** What "comes back" means depends on where the automation starts. */
 const BACK: Record<string, string> = {
   subscribed: 'ירד מהרשימה והצטרף שוב', joined_group: 'יצא מהקבוצה ונכנס אליה שוב', file_requested: 'ביקש את הקובץ שוב', any_file_requested: 'ביקש שוב קובץ',
+  left_group: 'חזר לקבוצה ויצא ממנה שוב', field_set: 'הפרט שלו השתנה שוב', form_confirmed: 'אישר שוב דרך הטופס', quiet: 'יצר קשר ואחר כך השתתק שוב',
 };
 export const repeat = {
   title: 'ומי שחוזר?',
@@ -179,7 +254,7 @@ export const trial = {
   resultTitle: 'מה יקרה',
   starts: (when: string): string => `התחלה: ${when}`,
   result: {
-    happens: { message: 'ההודעה תישלח', add_to_group: 'יצטרף לקבוצה', remove_from_group: 'ייצא מהקבוצה', notify_owner: 'תקבלו עדכון', check: '' } as Record<string, string>,
+    happens: { message: 'ההודעה תישלח', add_to_group: 'יצטרף לקבוצה', remove_from_group: 'ייצא מהקבוצה', move_to_group: 'יעבור לקבוצה האחרת', set_field: 'הפרט ייכתב אצלו', clear_field: 'הפרט יימחק אצלו', notify_owner: 'תקבלו עדכון', check: '' } as Record<string, string>,
     yes: 'התשובה: כן', no: 'התשובה: לא',
     already: 'כבר קיבל את ההודעה הזו, ולא יקבל אותה שוב', not_now: 'אי אפשר לשלוח אליו כרגע, למשל כי עוד לא אישר או שהכתובת חסומה',
   },
@@ -187,7 +262,8 @@ export const trial = {
   rests: (when: string): string => `השליחה תחכה לצאת שבת או חג: ${when}`,
   ends: 'סוף הסדרה.',
   nothing: 'במסלול הזה אין שלבים שיקרו לו.',
-  stopped: { removed: 'הוא לא ברשימה הפעילה, ולכן לא יקבל כלום.', group: 'כאן הסדרה נעצרת: הוא נמצא בקבוצה שעוצרת אותה.', file: 'כאן הסדרה נעצרת.', left_group: 'כאן הסדרה נעצרת.' } as Record<string, string>,
+  stopped: { removed: 'הוא לא ברשימה הפעילה, ולכן לא יקבל כלום.', group: 'כאן הסדרה נעצרת: הוא נמצא בקבוצה שעוצרת אותה.', file: 'כאן הסדרה נעצרת.', left_group: 'כאן הסדרה נעצרת.',
+    came_back: 'כאן הסדרה נעצרת: הוא בקבוצה.', field_changed: 'כאן הסדרה נעצרת: הפרט שלו אחר.', date_changed: 'כאן הסדרה נעצרת: התאריך שלו אחר.', active_again: 'כאן הסדרה נעצרת: הוא יצר קשר.' } as Record<string, string>,
   failed: 'לא הצלחנו להריץ את הניסיון. נסו שוב.',
 } as const;
 
@@ -199,15 +275,19 @@ export const activate = {
     message_unusable: 'ההודעה שבתנאי כבר לא זמינה. בחרו הודעה אחרת.',
   } as Record<string, string>,
   loop: (through: string[]): string => (through.length === 0
-    ? 'המסלול מצרף אנשים לקבוצה שממנה הוא עצמו מתחיל, והם היו מסתובבים במעגל. שנו את הקבוצה.'
-    : `המסלול מעביר אנשים לאוטומציה ${through.map((x) => `"${x}"`).join(', ומשם ל־')}, והיא מחזירה אותם לכאן. כדי שלא יסתובבו במעגל, שנו קבוצה או השהו אותה.`),
+    ? 'המסלול עצמו גורם לדבר שממנו הוא מתחיל, ואנשים היו מסתובבים במעגל. שנו את הקבוצה או את הפרט שבשלב.'
+    : `המסלול מעביר אנשים לאוטומציה ${through.map((x) => `"${x}"`).join(', ומשם ל־')}, והיא מחזירה אותם לכאן. כדי שלא יסתובבו במעגל, שנו קבוצה או פרט, או השהו אותה.`),
   noSteps: 'הוסיפו הודעה או פעולה אחת לפחות.',
 } as const;
 
 export const errors: Record<string, string> = {
   automation_date_invalid: 'בחרו תאריך ושעה, עד שנה קדימה.',
   automation_date_past: 'התאריך הזה כבר עבר.',
-  automation_field_not_found: 'שדה התאריך כבר לא קיים. בחרו אחר.',
+  automation_field_not_found: 'בחרו שדה. אולי השדה שהיה כאן נמחק.',
+  automation_form_not_found: 'בחרו טופס. אולי הטופס שהיה כאן נמחק.',
+  automation_days_invalid: 'מספר הימים לא מתאים. עד שנה לפני תאריך או אחריו, ובין 7 ל־730 ימים בלי סימן.',
+  automation_value_invalid: 'הערך לא מתאים לשדה הזה. בתאריך כותבים יום, חודש ושנה, ובשדה של מספר כותבים מספר.',
+  automation_move_same_group: 'בחרו שתי קבוצות שונות.',
   automation_exit_invalid: 'אחת הסיבות לעצירה לא מלאה.',
   automation_exit_is_start: 'אי אפשר לעצור בגלל הקבוצה שממנה הסדרה מתחילה.',
   automation_repeat_invalid: 'בחרו כל כמה זמן אפשר לעבור את הסדרה שוב. בקבוצה שמתמלאת לפי תאריך זה צריך להיות פחות משנה.',
@@ -215,7 +295,7 @@ export const errors: Record<string, string> = {
   automation_step_invalid: 'בחרו מה קורה בשלב הזה.',
   automation_flow_limit: 'אפשר עד 30 שלבים באוטומציה.',
   automation_place_invalid: 'בחרו איפה השלב נמצא במסלול.',
-  automation_check_in_path: 'אי אפשר לשים תנאי בתוך תנאי. הוסיפו אותו אחרי שהדרכים מתחברות.',
+  automation_check_in_path: 'אפשר לשים תנאי בתוך תנאי, אבל לא עוד אחד בתוכו. הוסיפו אותו אחרי שהדרכים מתחברות.',
   automation_delay_order: 'שלב שבתוך תנאי לא יכול לקרות לפני התנאי. שנו את המועד.',
   automation_note_invalid: 'ההערה ארוכה מדי. אפשר עד 200 תווים.',
   automation_action_group_invalid: 'בחרו קבוצה שאתם מנהלים ידנית. קבוצה חכמה או קבוצה בארכיון לא מתאימות כאן.',
@@ -236,7 +316,9 @@ export type RecipeStep = {
   ref?: string; in?: { ref: string; path: 'yes' | 'no' };
 };
 export type Recipe = {
-  key: string; trigger: 'subscribed' | 'joined_group' | 'file_requested' | 'any_file_requested' | 'fixed_date' | 'yearly_date';
+  key: string; trigger: 'subscribed' | 'joined_group' | 'file_requested' | 'any_file_requested' | 'fixed_date' | 'yearly_date' | 'left_group' | 'form_confirmed' | 'date_offset' | 'quiet';
+  /** The days a `date_offset` or `quiet` recipe starts with. The owner can change them. */
+  days?: number;
   title: string; body: string; name: string; steps: RecipeStep[]; stopsOnFile?: boolean;
 };
 const DAY = 1440;
@@ -294,4 +376,22 @@ export const RECIPES: readonly Recipe[] = [
   { key: 'yearly', trigger: 'yearly_date', name: 'ברכה אישית כל שנה', title: 'ברכה אישית כל שנה',
     body: 'ברכה לכל אדם ביום שלו, כל שנה מחדש. למשל ביום הולדת או ביום נישואין.',
     steps: [mail(0, 'ברכות ליום המיוחד שלכם', ['היום הוא יום מיוחד בשבילכם, ורצינו לברך.', 'שתהיה לכם שנה טובה ומלאה שמחה.'])] },
+  { key: 'form', trigger: 'form_confirmed', name: 'המשך לטופס', title: 'המשך לטופס',
+    body: 'שתי הודעות למי שאישר הצטרפות דרך טופס מסוים: מיד ואחרי 4 ימים. כך כל טופס יכול לקבל המשך משלו.',
+    steps: [
+      mail(0, 'תודה שנרשמתם', ['קיבלנו את ההרשמה שלכם, ושמחים שאתם איתנו.', 'אם יש משהו שחשוב לכם שנדע, השיבו למייל הזה.']),
+      mail(4 * DAY, 'נשמח להכיר', ['מה הביא אתכם להירשם? השיבו בכמה מילים, וכך נדע מה לשלוח לכם.']),
+    ] },
+  { key: 'before', trigger: 'date_offset', days: -7, name: 'תזכורת לפני תאריך', title: 'תזכורת לפני תאריך',
+    body: 'הודעה אישית שבוע לפני תאריך ששמור אצל כל נרשם, למשל סוף מנוי או מועד פגישה.',
+    steps: [mail(0, 'תזכורת: התאריך מתקרב', ['התאריך ששמור אצלנו בשבילכם מתקרב, ורצינו להזכיר.', 'יש שאלה, או שהתאריך השתנה? השיבו למייל הזה.'])] },
+  { key: 'quiet', trigger: 'quiet', days: 180, name: 'מזמן לא שמענו מכם', title: 'מזמן לא שמענו מכם',
+    body: 'הודעה אחת למי שחצי שנה לא ביקש קובץ ולא כתב, ואחרי שבוע עדכון אליכם עם הכתובות, כדי שתוכלו להתקשר.',
+    steps: [
+      mail(0, 'מזמן לא שמענו מכם', ['עבר זמן מאז ששמענו מכם, ורצינו לבדוק שההודעות שלנו עדיין מתאימות לכם.', 'רוצים לקבל דברים אחרים? השיבו למייל הזה. וכדי להפסיק לקבל, פועלים לפי ההסבר שבסוף ההודעה.']),
+      { kind: 'notify_owner', delayMinutes: 7 * DAY, note: 'לא שמענו מהם זמן רב. אולי כדאי להתקשר.' },
+    ] },
+  { key: 'left', trigger: 'left_group', name: 'מי יצא מקבוצה', title: 'מי יצא מקבוצה',
+    body: 'כשמישהו יוצא מקבוצה חשובה, למשל לקוחות, תקבלו על כך עדכון. לאדם עצמו לא נשלח דבר.',
+    steps: [{ kind: 'notify_owner', delayMinutes: 0, note: 'יצאו מהקבוצה.' }] },
 ];

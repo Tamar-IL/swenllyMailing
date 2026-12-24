@@ -33,8 +33,9 @@ export const topics: HelpTopic[] = [
     { q: 'Why can’t I delete the unsubscribe line?', a: 'The law requires a way to unsubscribe in every campaign. You can add a sentence before it, in Settings.' },
   ] },
   { id: 'automations', title: 'Automations', to: '/automations', needs: 'automations', items: [
-    { q: 'Who gets the emails?', a: 'Only people it happens to after you turn it on. People already on the list get nothing.' },
+    { q: 'Who gets the emails?', a: 'Only people it happens to after you turn it on. The exception is a start that follows a date: it also covers people already on the list, and the screen says so before you turn it on.' },
     { q: 'How do I change an email in a running automation?', a: 'Pause it, make the change and turn it on again. An email more than seven days late isn’t sent.' },
+    { q: 'How do I edit the path?', a: 'On the map, click a step to edit it, or a plus to add one in that place. If you prefer, switch to the list: it is exactly the same path.' },
   ] },
   { id: 'reports', title: 'Reports', to: '/reports', needs: 'reports', items: [
     { q: 'Why are there no open rates?', a: 'We don’t track who opened or clicked. For filtered readers the number wouldn’t be true either.' },

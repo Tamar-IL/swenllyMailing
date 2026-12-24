@@ -9,7 +9,7 @@ import { Button, ErrorState, Loading, Modal, TextField } from '../components/pri
 import { InfoStrip, ScreenHeader } from '../components/status.tsx';
 import { BroadcastsSubnav } from '../components/subnav.tsx';
 import {
-  TriggerPicker, autoMessage, delayLabel, emptyTrigger, flowSize, triggerBody, triggerProblem, triggerSentence, useStable, type TriggerDraft,
+  TriggerPicker, autoMessage, delayLabel, emptyTrigger, flowSize, startWith, triggerBody, triggerProblem, triggerSentence, useStable, type TriggerDraft,
 } from '../components/automation.tsx';
 import { main as he } from '../i18n/index.ts';
 import { flows as hf } from '../i18n/index.ts';
@@ -20,7 +20,7 @@ const RECIPES = flows.RECIPES;
 import { api, type AutomationView, type DateFieldOption } from '../lib/api.ts';
 import { codeOf } from '../lib/ft2.ts';
 import { formatNumber } from '../lib/format.ts';
-import { useQuery, useToast } from '../lib/hooks.tsx';
+import { useIsOwner, useQuery, useToast } from '../lib/hooks.tsx';
 
 export const statusClass = (s: AutomationView['status']): string => `astatus astatus--${s}`;
 
@@ -56,11 +56,13 @@ export async function createFromRecipe(recipe: Recipe, trigger: TriggerDraft): P
 }
 
 export function AutomationsScreen() {
+  const owner = useIsOwner();
   const list = useQuery<{ automations: AutomationView[]; dateFields?: DateFieldOption[] }>('/api/automations');
   const [creating, setCreating] = useState(false);
   const [recipe, setRecipe] = useState<Recipe | null>(null);
   const dateFields = list.data?.dateFields ?? [];
-  const recipes = RECIPES.filter((x) => x.trigger !== 'yearly_date' || dateFields.length > 0);
+  // The forms are the owner's to see (`TriggerPicker`), so a series that starts from one is theirs to begin.
+  const recipes = RECIPES.filter((x) => (owner || x.trigger !== 'form_confirmed') && ((x.trigger !== 'yearly_date' && x.trigger !== 'date_offset') || dateFields.length > 0));
   const items = list.data?.automations ?? [];
   const empty = list.data !== null && items.length === 0;
 
@@ -177,7 +179,7 @@ function RecipeDialog({ recipe, onClose, dateFields }: { dateFields: DateFieldOp
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const close = useStable(onClose);
-  useEffect(() => { if (recipe) { setTrigger({ ...emptyTrigger, kind: recipe.trigger }); setError(null); } }, [recipe]);
+  useEffect(() => { if (recipe) { setTrigger(startWith(recipe.trigger, recipe.days)); setError(null); } }, [recipe]);
   if (!recipe) return null;
 
   const submit = async () => {

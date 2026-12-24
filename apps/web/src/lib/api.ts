@@ -369,6 +369,9 @@ export type LintOutcome = {
 
 /** The draft row, as `POST /api/broadcasts`, `PATCH /api/broadcasts/:id` and the `broadcast` half
  * of a schedule outcome all return it — `domain/broadcast/compose.ts`'s `BroadcastRow`. */
+/** Parts of a designed draft that were begun and not finished, by their place in the whole message. Never sent. */
+export type Unfinished = { frame?: Omit<EmailDesign, 'blocks'>; blocks: { at: number; block: DesignBlock }[] };
+
 export type DraftBroadcast = {
   id: string;
   subject: string;
@@ -390,6 +393,8 @@ export type DraftBroadcast = {
   contentDigest?: string;
   /** Blocks. When present, `bodyText` is derived by the server and is never edited directly. */
   design?: EmailDesign | null;
+  unfinished?: Unfinished | null;
+  contentVersion?: number;
   subjectB?: string | null;
   automationId?: string | null;
   /** FT-2: made by the assistant. Absent = false. */
@@ -761,6 +766,8 @@ export type ImportBatch = {
   /** Owner-facing class counts. `not_invitable` is the merged R1 class. */
   counts: Record<string, number>;
   suggestedMapping: ImportMapping | null;
+  /** Columns whose heading is the name of an own field. Only while there is no mapping yet, and only from GET /:id. */
+  suggestedFields?: { fieldId: string; column: number }[];
   reviewDigest: string | null;
   consentBasis: ConsentBasis | null;
   readyAt: string | null;
@@ -935,6 +942,7 @@ export type BroadcastReview = {
   bodyText: string;
   bodyHtml: string | null;
   design?: EmailDesign | null;
+  unfinished?: Unfinished | null;
   subjectB?: string | null;
   /** The owner's private name. Never sent to anyone. */
   internalName?: string | null;

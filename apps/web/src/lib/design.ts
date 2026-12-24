@@ -5,7 +5,7 @@
  * The server owns the rules (`apps/api/src/domain/design/model.ts`). What is mirrored here is only what
  * lets the owner hear about a problem beside the field, before a save refuses it.
  */
-import type { BlockAudience, BlockType, Brand, DesignBlock, EmailDesign } from './api.ts';
+import type { BlockAudience, BlockType, Brand, DesignBlock, EmailDesign, Unfinished } from './api.ts';
 import { pictureOf } from './pictures.ts';
 
 export const LIMITS = { blocks: 60, items: 30, text: 5000, short: 200, label: 60, url: 2000, columns: 3 } as const;
@@ -144,6 +144,19 @@ const NONE: ReadonlySet<string> = new Set();
 /** Merge fields with no fallback word: they leave a gap for every reader whose name, or detail, is unknown (L-13). */
 export const fieldsWithoutFallback = (text: string, known: ReadonlySet<string> = NONE): string[] =>
   tokensIn(text, known).filter((x) => x.fallback === '').map((x) => x.text);
+/**
+ * A text as its reader sees it: a sample name, and for an own field the fallback the owner chose (nothing when there is none).
+ * Never for sending, only for looking. Braces that name nothing stay as typed, as they do in the mail.
+ */
+export function sampleText(text: string, sampleName: string, known: ReadonlySet<string> = NONE): string {
+  return text.replace(new RegExp(` ?${TOKEN.source}`, 'g'), (whole, name: string, fallback: string | undefined) => {
+    const key = fieldKey(name), isName = NAME_KEYS.has(key), lead = whole.startsWith(' ') ? ' ' : '';
+    const shown = key === 'שם פרטי' ? sampleName.split(' ')[0]! : isName ? sampleName : (fallback ?? '').trim();
+    if (!isName && !known.has(key) && fallback === undefined) return whole;
+    return shown === '' ? '' : lead + shown;
+  });
+}
+export const namesReader = (text: string): boolean => tokensIn(text, NONE).length > 0;
 export const isNameToken = (token: string): boolean => tokensIn(token, NONE).length > 0;
 
 // ---- what a block still needs, and what is sent --------------------------------------------------
@@ -219,6 +232,24 @@ export function saveable(d: EmailDesign | null): EmailDesign | null {
   const blocks = d.blocks.filter((b) => blockIssues(b).length === 0)
     .map((b) => (b.type === 'list' ? { ...b, items: b.items.filter((i) => i.trim() !== '') } : b));
   return blocks.length === 0 ? null : { ...d, blocks };
+}
+
+/**
+ * How a draft is stored: `design` is what can be sent, and the blocks that are still missing something travel beside it,
+ * each with its place. Nothing complete yet: the look goes with them, so the message comes back as it was left.
+ */
+export function splitDesign(d: EmailDesign): { design: EmailDesign | null; unfinished: Unfinished | null } {
+  const design = saveable(d);
+  const held = d.blocks.flatMap((block, at) => (blockIssues(block).length > 0 ? [{ at, block }] : []));
+  const { blocks: _all, ...frame } = d;
+  return { design, unfinished: design === null ? { frame, blocks: held } : held.length > 0 ? { blocks: held } : null };
+}
+/** The message as the owner left it. A stored block is laid over an empty one of its kind, so a field added since is there. */
+export function joinDesign(design: EmailDesign | null, unfinished: Unfinished | null): EmailDesign | null {
+  if (unfinished === null) return design;
+  const blocks = [...(design?.blocks ?? [])];
+  for (const { at, block } of unfinished.blocks) blocks.splice(Math.min(at, blocks.length), 0, { ...newBlock(block.type), ...block } as DesignBlock);
+  return { ...(design ?? { ...emptyDesign(), ...unfinished.frame }), blocks };
 }
 
 /** A block in one line, for its collapsed row. Marks are removed. */

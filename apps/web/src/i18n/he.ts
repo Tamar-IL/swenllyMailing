@@ -78,10 +78,6 @@ export const shell = {
 /** L7 — the heartbeat (visual §4.14). Three states, three sentences, never colour alone. */
 export const heartbeat = {
   listening: 'המערכת מאזינה',
-  stale: 'בדיקה אחרונה לפני זמן מה',
-  unknown: 'לא הצלחנו לבדוק כרגע. אנחנו מנסים שוב.',
-  lastCheck: 'בדיקה אחרונה {when}',
-  neverYet: 'עוד לא הגיעה שום הודעה',
 } as const;
 
 // ---------------------------------------------------------------------------------------------
@@ -742,7 +738,7 @@ export const inbound = {
   },
   intents: {
     subscribe: 'בקשת הצטרפות', confirm: 'אישור הצטרפות', file: 'בקשה לקובץ',
-    unsub: 'בקשת הסרה', bare: 'הודעה כללית',
+    unsub: 'בקשת הסרה', unsubscribe: 'בקשת הסרה', bare: 'הודעה כללית', unknown: 'לא זוהתה בקשה',
   } as Record<string, string>,
   outcomes: {
     processed: 'טופלה', quarantined: 'נחסמה', dropped: 'לא טופלה', received: 'התקבלה',
@@ -1155,7 +1151,7 @@ export const imports = {
 
   // doc 21 §7.6
   uploadFailed: 'העלאת הקובץ נכשלה באמצע. לא נשמר כלום.',
-  wrongType: 'אפשר להעלות רק קבצי {fileKindsPlural}.',
+  wrongType: 'אפשר להעלות רק {fileKindsPlural}.',
   legacyExcel: 'קובץ xls ישן: שמרו אותו מחדש מאקסל כ-xlsx או CSV והעלו שוב.',
   tooLarge: 'הקובץ גדול מדי. המקסימום {max}MB. אפשר לפצל אותו לכמה קבצים.',
   tooManyRows: 'יש בקובץ יותר מ-{maxRows} שורות. פצלו אותו לכמה קבצים.',
@@ -1238,7 +1234,7 @@ export const imports = {
     invalid_syntax: { chip: 'כתובת לא תקינה', text: 'הכתובת לא תקינה — חסרה @ או סיומת.' },
     role_address: { chip: 'כתובת תפקיד', text: 'כתובת של תפקיד (כמו info@) ולא של אדם. לא שולחים אליה.' },
     duplicate_in_file: { chip: 'כפולה בקובץ', text: 'מופיעה כבר בקובץ.' }, // fallback when the row number is not known
-    already_on_list: { chip: 'כבר ברשימה', text: 'כבר ברשימה שלכם (פעיל או ממתין לאישור).' },
+    already_on_list: { chip: 'כבר ברשימה', text: 'כבר ברשימה שלכם. המצב לא משתנה: מי שהוסר נשאר מוסר.' },
     // R1 (doc 24): ONE neutral sentence for unsubscribed, declined and platform-blocked.
     not_invitable: { chip: 'הוסרו בעבר', text: 'ביקש להסיר את עצמו בעבר. לא פונים אליו שוב.' },
     platform_domain: { chip: 'כתובת של השירות', text: 'כתובת של השירות עצמו. לא שולחים אליה.' }, // [new copy]

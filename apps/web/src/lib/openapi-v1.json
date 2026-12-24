@@ -1,0 +1,2066 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "Swenlly public API",
+  "version": "1",
+  "description": "See docs/api/public-v1.md. A key prepares; the owner commits: no request sends, schedules, approves or switches on anything."
+ },
+ "servers": [
+  {
+   "url": "https://{host}/api/v1",
+   "variables": {
+    "host": {
+     "default": "app.example.com",
+     "description": "The address where you use the product."
+    }
+   }
+  }
+ ],
+ "security": [
+  {
+   "key": []
+  }
+ ],
+ "paths": {
+  "/account": {
+   "get": {
+    "summary": "Which account this key belongs to, and what it may do",
+    "x-permission": "read",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "The account",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Account"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "key_missing, key_invalid, key_revoked, key_expired",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "account_inactive, scope_missing",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "rate_limited",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "server_error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/subscribers": {
+   "get": {
+    "summary": "List people, newest first",
+    "x-permission": "read",
+    "parameters": [
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "active",
+        "pending",
+        "unsubscribed",
+        "bounced"
+       ]
+      },
+      "description": "Only this status."
+     },
+     {
+      "name": "group_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      },
+      "description": "Only the people of this group."
+     },
+     {
+      "name": "search",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Part of an address or a name."
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 100,
+       "default": 50
+      },
+      "description": "How many to return."
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "next_cursor of the page before."
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "A page of people",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SubscriberPage"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "invalid_parameter, invalid_cursor",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "key_missing, key_invalid, key_revoked, key_expired",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "account_inactive, scope_missing",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "not_found",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "rate_limited",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "server_error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "summary": "Invite a person to the list",
+    "x-permission": "subscribers",
+    "parameters": [
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 100
+      },
+      "description": "Send the same value when you repeat a write. It then happens once, for 24 hours."
+     }
+    ],
+    "description": "The person gets one confirmation mail and becomes active only by answering it. There is no way to add somebody as already confirmed. Whoever left the list is never invited again.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewSubscriber"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "A confirmation mail will be sent. The person joins only when they confirm.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Invited"
+        }
+       }
+      }
+     },
+     "200": {
+      "description": "Already on the list. Nothing was sent and nothing changed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AlreadyOnList"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "invalid_json, unknown_property, idempotency_key_invalid, consent_required, consent_note_required, invalid_email, field_not_found, field_value_invalid, invalid_parameter",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "key_missing, key_invalid, key_revoked, key_expired",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "account_inactive, scope_missing",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "not_found",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "idempotency_mismatch, not_invitable, left_the_list, account_not_ready, trial_review_pending, plan_limit, group_not_editable",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "rate_limited",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "server_error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/subscribers/{id}": {
+   "get": {
+    "summary": "Read one person",
+    "x-permission": "read",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The person",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Subscriber"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "key_missing, key_invalid, key_revoked, key_expired",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "account_inactive, scope_missing",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "not_found",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "rate_limited",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "server_error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "patch": {
+    "summary": "Change a name or own fields",
+    "x-permission": "subscribers",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 100
+      },
+      "description": "Send the same value when you repeat a write. It then happens once, for 24 hours."
+     }
+    ],
+    "description": "Fields that are not named stay as they are; an empty text clears one. The address and the status cannot be changed.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SubscriberChange"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "The person",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Subscriber"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "invalid_json, unknown_property, idempotency_key_invalid, name_invalid, field_not_found, field_value_invalid",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "key_missing, key_invalid, key_revoked, key_expired",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "account_inactive, scope_missing",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "not_found",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "idempotency_mismatch",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "rate_limited",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "server_error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/subscribers/{id}/unsubscribe": {
+   "post": {
+    "summary": "Take a person off the list",
+    "x-permission": "subscribers",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 100
+      },
+      "description": "Send the same value when you repeat a write. It then happens once, for 24 hours."
+     }
+    ],
+    "description": "It cannot be undone through the API: only the person can come back. Repeating it changes nothing.",
+    "responses": {
+     "200": {
+      "description": "The person",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Subscriber"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "invalid_json, unknown_property, idempotency_key_invalid",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "key_missing, key_invalid, key_revoked, key_expired",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "account_inactive, scope_missing",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "not_found",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "idempotency_mismatch",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "rate_limited",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "server_error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/groups": {
+   "get": {
+    "summary": "List groups",
+    "x-permission": "read",
+    "parameters": [
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 100,
+       "default": 50
+      },
+      "description": "How many to return."
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "next_cursor of the page before."
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "A page of groups",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GroupPage"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "invalid_parameter, invalid_cursor",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "key_missing, key_invalid, key_revoked, key_expired",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "account_inactive, scope_missing",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "rate_limited",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "server_error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "summary": "Create a group",
+    "x-permission": "subscribers",
+    "parameters": [
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 100
+      },
+      "description": "Send the same value when you repeat a write. It then happens once, for 24 hours."
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewGroup"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "The group",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Group"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "invalid_json, unknown_property, idempotency_key_invalid, name_invalid",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "key_missing, key_invalid, key_revoked, key_expired",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "account_inactive, scope_missing",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "idempotency_mismatch, name_taken, group_limit",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "rate_limited",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "server_error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/groups/{id}/people": {
+   "post": {
+    "summary": "Put people into a group, or take them out",
+    "x-permission": "subscribers",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 100
+      },
+      "description": "Send the same value when you repeat a write. It then happens once, for 24 hours."
+     }
+    ],
+    "description": "If the owner has switched on an automation for this group, its messages will go to the people who were added.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/GroupPeopleChange"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "What changed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GroupPeopleResult"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "invalid_json, unknown_property, idempotency_key_invalid, invalid_parameter, unknown_subscribers",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "key_missing, key_invalid, key_revoked, key_expired",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "account_inactive, scope_missing",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "not_found",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "idempotency_mismatch, group_not_editable",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "rate_limited",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "server_error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/fields": {
+   "get": {
+    "summary": "List the account's own fields",
+    "x-permission": "read",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "All fields",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FieldPage"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "key_missing, key_invalid, key_revoked, key_expired",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "account_inactive, scope_missing",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "rate_limited",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "server_error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/mailings": {
+   "get": {
+    "summary": "List mailings and their numbers, newest first",
+    "x-permission": "read",
+    "parameters": [
+     {
+      "name": "state",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "sent",
+        "draft",
+        "outbox",
+        "archived"
+       ],
+       "default": "sent"
+      },
+      "description": "Which list."
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 100,
+       "default": 50
+      },
+      "description": "How many to return."
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "next_cursor of the page before."
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "A page of mailings",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MailingPage"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "invalid_parameter, invalid_cursor",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "key_missing, key_invalid, key_revoked, key_expired",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "account_inactive, scope_missing",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "rate_limited",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "server_error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "summary": "Prepare a draft",
+    "x-permission": "drafts",
+    "parameters": [
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 100
+      },
+      "description": "Send the same value when you repeat a write. It then happens once, for 24 hours."
+     }
+    ],
+    "description": "Always a draft. Only the owner can send it, from the product. The mark that the law requires for advertising is added to the subject, and the sender's details and the way to unsubscribe to the text.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewMailing"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "The draft",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Mailing"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "invalid_json, unknown_property, idempotency_key_invalid, subject_required, content_required, content_too_long, invalid_parameter",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "key_missing, key_invalid, key_revoked, key_expired",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "account_inactive, scope_missing",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "not_found",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "idempotency_mismatch, group_not_editable",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "rate_limited",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "server_error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/mailings/{id}": {
+   "get": {
+    "summary": "Read one mailing and its numbers",
+    "x-permission": "read",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The mailing",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Mailing"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "key_missing, key_invalid, key_revoked, key_expired",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "account_inactive, scope_missing",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "not_found",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "rate_limited",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "server_error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "key": {
+    "type": "http",
+    "scheme": "bearer",
+    "description": "A key from the Integrations screen: swk_..."
+   }
+  },
+  "schemas": {
+   "Error": {
+    "type": "object",
+    "required": [
+     "error",
+     "message"
+    ],
+    "properties": {
+     "error": {
+      "type": "string",
+      "enum": [
+       "key_missing",
+       "key_invalid",
+       "key_revoked",
+       "key_expired",
+       "account_inactive",
+       "scope_missing",
+       "rate_limited",
+       "invalid_json",
+       "unknown_property",
+       "invalid_parameter",
+       "invalid_cursor",
+       "not_found",
+       "idempotency_key_invalid",
+       "idempotency_mismatch",
+       "consent_required",
+       "consent_note_required",
+       "invalid_email",
+       "not_invitable",
+       "left_the_list",
+       "account_not_ready",
+       "trial_review_pending",
+       "plan_limit",
+       "field_not_found",
+       "field_value_invalid",
+       "name_invalid",
+       "name_taken",
+       "group_limit",
+       "group_not_editable",
+       "unknown_subscribers",
+       "subject_required",
+       "content_required",
+       "content_too_long",
+       "server_error"
+      ]
+     },
+     "message": {
+      "type": "string",
+      "description": "For the developer. Do not branch on it."
+     },
+     "property": {
+      "type": "string"
+     },
+     "scope": {
+      "type": "string"
+     },
+     "retry_after": {
+      "type": "integer"
+     },
+     "subscriber_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "status": {
+      "type": "string"
+     }
+    }
+   },
+   "Account": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "name",
+     "permissions"
+    ],
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "permissions": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "enum": [
+        "read",
+        "subscribers",
+        "drafts"
+       ]
+      }
+     }
+    }
+   },
+   "GroupRef": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "name"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     }
+    }
+   },
+   "Subscriber": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "email",
+     "name",
+     "status",
+     "created_at",
+     "joined_at",
+     "unsubscribed_at",
+     "groups",
+     "fields"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "email": {
+      "type": "string"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "active",
+       "pending",
+       "unsubscribed",
+       "bounced"
+      ]
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "joined_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "unsubscribed_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "groups": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/GroupRef"
+      }
+     },
+     "fields": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string"
+      },
+      "description": "The account's own fields, by field id. Numbers and dates are written as text; a date is YYYY-MM-DD."
+     }
+    }
+   },
+   "SubscriberPage": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "data",
+     "next_cursor"
+    ],
+    "properties": {
+     "data": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Subscriber"
+      }
+     },
+     "next_cursor": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    }
+   },
+   "Consent": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "attest",
+     "basis"
+    ],
+    "properties": {
+     "attest": {
+      "type": "boolean",
+      "const": true,
+      "description": "You state that this person asked to hear from the business."
+     },
+     "basis": {
+      "type": "string",
+      "enum": [
+       "paper_form",
+       "existing_customers",
+       "event_signup",
+       "other"
+      ]
+     },
+     "note": {
+      "type": "string",
+      "description": "Required when the basis is \"other\"."
+     }
+    },
+    "description": "Where the address came from. It is kept as a record. It does not replace the confirmation mail: nothing does."
+   },
+   "NewSubscriber": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "email",
+     "consent"
+    ],
+    "properties": {
+     "email": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "consent": {
+      "$ref": "#/components/schemas/Consent"
+     },
+     "fields": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string"
+      },
+      "description": "The account's own fields, by field id. Numbers and dates are written as text; a date is YYYY-MM-DD."
+     },
+     "group_id": {
+      "type": "string",
+      "format": "uuid"
+     }
+    }
+   },
+   "Invited": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "result",
+     "email",
+     "status"
+    ],
+    "properties": {
+     "result": {
+      "const": "invited"
+     },
+     "email": {
+      "type": "string"
+     },
+     "status": {
+      "const": "pending"
+     }
+    }
+   },
+   "AlreadyOnList": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "result",
+     "id",
+     "status"
+    ],
+    "properties": {
+     "result": {
+      "const": "already_on_list"
+     },
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "active",
+       "pending"
+      ]
+     }
+    }
+   },
+   "SubscriberChange": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "fields": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string"
+      },
+      "description": "The account's own fields, by field id. Numbers and dates are written as text; a date is YYYY-MM-DD."
+     }
+    }
+   },
+   "Group": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "name",
+     "automatic",
+     "people",
+     "active",
+     "pending",
+     "created_at"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "automatic": {
+      "type": "boolean",
+      "description": "Filled by a rule. People cannot be put into it by hand."
+     },
+     "people": {
+      "type": "integer"
+     },
+     "active": {
+      "type": "integer"
+     },
+     "pending": {
+      "type": "integer"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    }
+   },
+   "GroupPage": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "data",
+     "next_cursor"
+    ],
+    "properties": {
+     "data": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Group"
+      }
+     },
+     "next_cursor": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    }
+   },
+   "NewGroup": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "name"
+    ],
+    "properties": {
+     "name": {
+      "type": "string"
+     }
+    }
+   },
+   "GroupPeopleChange": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {
+     "add": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     "remove": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    },
+    "description": "Up to 1000 ids in all. Only people who are already on the list."
+   },
+   "GroupPeopleResult": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "added",
+     "already_in",
+     "removed",
+     "not_in"
+    ],
+    "properties": {
+     "added": {
+      "type": "integer"
+     },
+     "already_in": {
+      "type": "integer"
+     },
+     "removed": {
+      "type": "integer"
+     },
+     "not_in": {
+      "type": "integer"
+     }
+    }
+   },
+   "Field": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "name",
+     "kind",
+     "created_at"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "text",
+       "number",
+       "date"
+      ]
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    }
+   },
+   "FieldPage": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "data",
+     "next_cursor"
+    ],
+    "properties": {
+     "data": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Field"
+      }
+     },
+     "next_cursor": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    }
+   },
+   "Numbers": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "sent",
+     "bounced",
+     "complained",
+     "unsubscribed_within_7_days",
+     "file_requests_within_7_days"
+    ],
+    "properties": {
+     "sent": {
+      "type": "integer"
+     },
+     "bounced": {
+      "type": "integer"
+     },
+     "complained": {
+      "type": "integer"
+     },
+     "unsubscribed_within_7_days": {
+      "type": "integer"
+     },
+     "file_requests_within_7_days": {
+      "type": "integer"
+     }
+    },
+    "description": "There is no number of opens or clicks. The product does not measure them."
+   },
+   "Audience": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "kind",
+     "group_id"
+    ],
+    "properties": {
+     "kind": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "all",
+         "group"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "group_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    }
+   },
+   "Mailing": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "subject",
+     "name",
+     "status",
+     "created_at",
+     "scheduled_at",
+     "started_at",
+     "finished_at",
+     "audience",
+     "numbers"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "subject": {
+      "type": "string"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "status": {
+      "type": "string"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "scheduled_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "started_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "finished_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "audience": {
+      "$ref": "#/components/schemas/Audience"
+     },
+     "numbers": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Numbers"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    }
+   },
+   "MailingPage": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "data",
+     "next_cursor"
+    ],
+    "properties": {
+     "data": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Mailing"
+      }
+     },
+     "next_cursor": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    }
+   },
+   "NewMailing": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "subject",
+     "text"
+    ],
+    "properties": {
+     "subject": {
+      "type": "string",
+      "maxLength": 200
+     },
+     "text": {
+      "type": "string",
+      "maxLength": 100000
+     },
+     "audience": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "kind"
+      ],
+      "properties": {
+       "kind": {
+        "type": "string",
+        "enum": [
+         "all",
+         "group"
+        ]
+       },
+       "group_id": {
+        "type": "string",
+        "format": "uuid"
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

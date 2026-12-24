@@ -80,6 +80,9 @@ export const IconRepeat = (p: IconProps) => (
 export const IconChart = (p: IconProps) => (
   <Svg {...p}><path d="M4 20h16" /><path d="M7 20v-7M12 20V5M17 20v-10" /></Svg>
 );
+export const IconPlug = (p: IconProps) => (
+  <Svg {...p}><path d="M9 3v5M15 3v5" /><path d="M6 8h12v3a6 6 0 0 1-12 0V8Z" /><path d="M12 17v4" /></Svg>
+);
 
 // ---- actions ---------------------------------------------------------------------------------
 export const IconCopy = (p: IconProps) => (

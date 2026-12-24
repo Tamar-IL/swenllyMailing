@@ -40,6 +40,9 @@ import { ImportBatchScreen } from '../pages/ImportBatch.tsx';
 import { TestEmailScreen } from '../pages/TestEmail.tsx';
 import { AutomationsScreen } from '../pages/Automations.tsx';
 import { AutomationDetailScreen } from '../pages/AutomationDetail.tsx';
+import { IntegrationsScreen } from '../pages/Integrations.tsx';
+import { WebhooksScreen } from '../pages/Webhooks.tsx';
+import { ApiDocsScreen } from '../pages/ApiDocs.tsx';
 import { ReportsScreen } from '../pages/Reports.tsx';
 import { SignupKitScreen } from '../pages/SignupKit.tsx';
 
@@ -76,6 +79,9 @@ export const SHELL_ROUTES: Entry[] = [
   { path: 'files/:id', element: <FileDetailScreen /> },
   { path: 'file-log', element: <FileLogScreen /> },
   { path: 'inbound', element: <InboundScreen /> },
+  { path: 'integrations', element: <IntegrationsScreen /> },
+  { path: 'integrations/webhooks', element: <WebhooksScreen /> },
+  { path: 'integrations/api-docs', element: <ApiDocsScreen /> },
   { path: 'settings', element: <SettingsScreen /> },
 ];
 

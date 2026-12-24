@@ -23,6 +23,9 @@ describe('the public API and its documentation', () => {
     const table = [...guide.matchAll(/^\| `((?:GET|POST|PATCH) \S+)` \| `(\w+)` \|$/gm)].map((m) => `${m[1]} ${m[2]}`);
     assert.deepEqual(table.sort(), V1_ROUTES.map((r) => `${r.method} ${r.url} ${r.scope}`).sort());
   });
+  it('ship one document: the copy built into the guide is the file in docs/', () => {
+    assert.equal(readFileSync(new URL('../../../web/src/lib/openapi-v1.json', import.meta.url), 'utf8'), readFileSync(at('openapi-v1.json'), 'utf8'));
+  });
   it('take the same body', () => {
     for (const r of V1_ROUTES) {
       const op = ops.find((o) => o.key === `${r.method} ${r.url}`)!.op;

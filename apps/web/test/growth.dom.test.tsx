@@ -195,7 +195,8 @@ const group = (over: Record<string, unknown> = {}) => ({
   id: G1, name: 'חדשים', nameOrigin: 'owner_typed', createdByAssistant: false, ownerSaved: true,
   createdAt: '2026-12-01T10:00:00Z', archivedAt: null, members: 0, active: 0, pending: 0, sendable: 0, rule: null, ruleSyncedAt: null, ...over,
 });
-const lists = { '/api/broadcasts': () => ({ json: { rows: [], nextCursor: null } }), '/api/files': () => ({ json: { files: [] } }) };
+const lists = { '/api/group-rules/options': () => ({ json: { groups: [], broadcasts: [], files: [], forms: [], automations: [], imports: [], topics: [], pause: false } }), '/api/subscriber-fields': () => ({ json: { fields: [], max: 20 } }), '/api/group-suggestions': () => ({ json: { suggestions: [] } }),
+  '/api/broadcasts': () => ({ json: { rows: [], nextCursor: null } }), '/api/files': () => ({ json: { files: [] } }) };
 
 describe('smart groups', () => {
   it('counts while the rule is built (debounced, announced politely) and creates group then rule', async () => {
@@ -253,7 +254,7 @@ describe('smart groups', () => {
       [`POST /api/groups/${G1}/rule`]: () => ({ json: { group: group() } }),
     });
     const ui = mount(`/subscribers/groups/${G1}`);
-    await ui.findByText('הצטרפו ב־30 ימים האחרונים');
+    await ui.findByText('הצטרפו ב־30 הימים האחרונים');
     await ui.findAllByText('a@x.example');
     assert.equal(ui.queryByRole('button', { name: he.groups.addMembers }), null);
     assert.equal(ui.queryByRole('button', { name: he.groups.removeFromGroup }), null);

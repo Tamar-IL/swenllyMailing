@@ -121,20 +121,32 @@ export const fields = {
 };
 
 export const ops = {
-  label: 'תנאי', value: 'ערך', days: 'בכמה ימים', month: 'חודש',
-  text: { is: 'הוא', contains: 'מכיל', not_empty: 'מלא', empty: 'ריק' } as Record<string, string>,
-  number: { eq: 'שווה ל־', gt: 'גדול מ־', lt: 'קטן מ־', not_empty: 'מלא', empty: 'ריק' } as Record<string, string>,
-  date: { day_within: 'היום והחודש חלים בימים הקרובים', month: 'חל בחודש', on: 'הוא התאריך', before: 'לפני', after: 'אחרי', not_empty: 'מלא', empty: 'ריק' } as Record<string, string>,
+  label: 'תנאי', value: 'ערך', days: 'מספר ימים', month: 'חודש',
+  list: 'ערכים, אחד בכל שורה', from: 'מ־', to: 'עד', dayMonth: 'יום וחודש', dayMonthPlaceholder: '3.12',
+  text: { is: 'הוא', is_not: 'הוא לא', any_of: 'הוא אחד מאלה', none_of: 'הוא אף אחד מאלה', contains: 'מכיל', not_contains: 'לא מכיל', starts: 'מתחיל ב־', not_starts: 'לא מתחיל ב־', not_empty: 'מלא', empty: 'ריק' } as Record<string, string>,
+  number: { eq: 'שווה ל־', ne: 'שונה מ־', gt: 'גדול מ־', lt: 'קטן מ־', range: 'בין', not_empty: 'מלא', empty: 'ריק' } as Record<string, string>,
+  date: { day_within: 'היום והחודש חלים בימים הקרובים', day_on: 'חל ביום מסוים בשנה', month: 'חל בחודש', on: 'הוא התאריך', before: 'לפני', after: 'אחרי', between: 'בין תאריכים', last_days: 'היה בימים האחרונים', next_days: 'יהיה בימים הקרובים', ago: 'היה בדיוק לפני', not_empty: 'מלא', empty: 'ריק' } as Record<string, string>,
   months: ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'],
   incomplete: 'השלימו את הערך כדי לסנן.',
   noFields: 'אין עדיין שדות. צרו שדה בלשונית "שדות".',
   apply: 'סינון',
 };
 /** One field condition, in words: a filter chip, or a line of a smart group. */
-export function describeField(field: string, op: string, value: string): string {
+export function describeField(field: string, op: string, value: string, to = ''): string {
   switch (op) {
     case 'is': case 'eq': return `${field}: ${value}`;
+    case 'is_not': case 'ne': return `${field} לא ${value}`;
+    case 'any_of': return `${field}: אחד מאלה: ${value}`;
+    case 'none_of': return `${field}: אף אחד מאלה: ${value}`;
     case 'contains': return `${field} מכיל "${value}"`;
+    case 'not_contains': return `${field} לא מכיל "${value}"`;
+    case 'starts': return `${field} מתחיל ב־"${value}"`;
+    case 'not_starts': return `${field} לא מתחיל ב־"${value}"`;
+    case 'range': case 'between': return `${field} בין ${value} ל־${to}`;
+    case 'last_days': return `${field} היה ב־${days(Number(value))} האחרונים`;
+    case 'next_days': return `${field} יהיה ב־${days(Number(value))} הקרובים`;
+    case 'ago': return `${field} היה בדיוק לפני ${days(Number(value))}`;
+    case 'day_on': return `${field} חל ב־${value}, בכל שנה`;
     case 'gt': return `${field} גדול מ־${value}`;
     case 'lt': return `${field} קטן מ־${value}`;
     case 'on': return `${field} ב־${value}`;
@@ -149,9 +161,7 @@ export function describeField(field: string, op: string, value: string): string 
 export const missingField = 'שדה שנמחק';
 
 export const rules = {
-  kindField: 'ערך בשדה', kindActivity: 'סימן חיים', fieldLabel: 'שדה', chooseField: 'בחרו שדה…',
-  silentOp: 'לא ביקשו קובץ ולא כתבו לנו בימים האחרונים',
-  describeSilent: (n: number) => `לא ביקשו קובץ ולא שלחו מייל לכתובת שלנו ב־${days(n)} האחרונים`,
+  fieldLabel: 'שדה', chooseField: 'בחרו שדה…',
   fieldGone: 'השדה שבתנאי כבר לא קיים. בחרו שדה אחר.',
 };
 
@@ -228,7 +238,8 @@ export const cleanup = {
 
 export const smart = {
   lead: 'קבוצה חכמה מתעדכנת לבד: מי שמתאים לתנאים נכנס, ומי שכבר לא מתאים יוצא.',
-  suggestionsTitle: 'קבוצות מוכנות', suggestionsHelp: 'לחיצה אחת, והקבוצה נוצרת. אפשר לשנות את התנאים אחר כך.',
+  suggestionsTitle: 'קבוצות מוכנות', suggestionsHelp: 'לחיצה אחת, והקבוצה נוצרת. אפשר גם לשנות את התנאים לפני כן, או אחר כך.',
+  adapt: 'התאמה', adaptOf: (n: string) => `התאמה של ${n} לפני היצירה`,
   mine: 'הקבוצות החכמות שלכם', none: 'עוד אין קבוצות חכמות', noneBody: 'התחילו מאחת הקבוצות המוכנות, או בנו תנאים משלכם.',
   synced: 'עודכנה לאחרונה', newSmart: 'קבוצה חכמה חדשה', create: 'יצירה', created: (n: string) => `הקבוצה "${n}" נוצרה.`, createOf: (n: string) => `יצירת הקבוצה ${n}`, exists: 'כבר יצרתם', existsOf: (n: string) => `כבר יצרתם. פתיחת הקבוצה ${n}`,
   matching: (n: number) => (n === 0 ? 'אף אחד כרגע' : people(n)),
@@ -237,6 +248,10 @@ export const smart = {
     new_month: { name: 'חדשים החודש', why: 'הצטרפו ב־30 הימים האחרונים. זמן טוב להציג את עצמכם.' },
     asked_files: { name: 'ביקשו קבצים', why: 'ביקשו מכם לפחות קובץ אחד. הם קוראים ומגיבים.' },
     never_asked: { name: 'עוד לא ביקשו קובץ', why: 'אולי לא ידעו שאפשר. ספרו להם איך מבקשים.' },
+    active_quarter: { name: 'פעילים ברבעון האחרון', why: 'ביקשו קובץ או כתבו לכתובות שלנו ב־90 הימים האחרונים.' },
+    never_mailed: { name: 'עוד לא קיבלו כלום', why: 'הצטרפו, ועדיין לא נשלחה אליהם אף הודעה. שווה להתחיל.' },
+    not_mailed: { name: 'מחכים לשמוע מכם', why: 'ברשימה כבר חודשיים, ולא נשלח אליהם דבר ב־60 הימים האחרונים.' },
+    full_boxes: { name: 'תיבות מלאות', why: 'הודעות אליהם לא התקבלו לפחות שלוש פעמים ב־90 הימים האחרונים. כדאי לברר איתם בדרך אחרת.' },
     silent: { name: 'בלי סימן חיים חצי שנה', why: 'לא ביקשו קובץ ולא כתבו לכתובות שלנו. ייתכן שהם קוראים בשקט.' },
   } as Record<string, { name: string; why: string }>,
   dayWeek: (field: string, birthday: boolean) => (birthday

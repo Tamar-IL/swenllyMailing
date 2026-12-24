@@ -3,7 +3,7 @@
  * filter it sends, and error codes turned into words. Pure, so it is tested without a DOM.
  */
 import type { FieldKind } from '../i18n/hePeople.ts';
-import { ApiError, pageHeaders, refusal, type RuleCondition, type SubscriberStatus } from './api.ts';
+import { ApiError, pageHeaders, refusal, type GroupRule, type RuleCondition, type SubscriberStatus } from './api.ts';
 import { fallbackMessage } from './ft2.ts';
 import { people as t } from '../i18n/index.ts';
 
@@ -13,7 +13,7 @@ export type FieldUse = {
   name: string; people: number;
   blocking: { kind: string; id: string; label: string }[]; affected: { kind: string; id: string; label: string }[];
 };
-export type Suggestion = { key: string; matching: number; field: { name: string; birthday: boolean } | null; group: { id: string; name: string } | null };
+export type Suggestion = { key: string; matching: number; rule?: GroupRule; field: { name: string; birthday: boolean } | null; group: { id: string; name: string } | null };
 export type Cleanup = { active: number; pending: number; nextExpiry: string | null; bounced: number; silent: number; days: number };
 export type HistoryItem = {
   id: string; at: string; who: string | null; type: string;
@@ -54,11 +54,24 @@ export function writeState(s: ListState, keep: URLSearchParams = new URLSearchPa
   return p;
 }
 
-/** A value as the rule wants it: counts as numbers, the rest as typed. */
-export const fieldCondition = (f: FieldFilter): RuleCondition => ({
-  kind: 'field', op: f.op, fieldId: f.fieldId,
-  ...(needsValue(f.op) ? { value: f.op === 'day_within' || f.op === 'month' ? Number(f.value) : f.value.trim() } : {}),
-});
+/** What takes a number, two values, or several: each is typed as text here, and kept apart by a new line. */
+const COUNTS = new Set(['day_within', 'last_days', 'next_days', 'ago', 'month']);
+export const PAIRS = new Set(['between', 'range']);
+export const LISTS = new Set(['any_of', 'none_of']);
+export const partsOf = (value: string): string[] => value.split('\n').map((x) => x.trim());
+/** Typed day first, as everywhere here (3.12); kept month first (12-03). */
+const dayMonth = (typed: string): string => { const m = /^(\d{1,2})[./-](\d{1,2})$/.exec(typed.trim()); return m ? `${m[2]!.padStart(2, '0')}-${m[1]!.padStart(2, '0')}` : typed; };
+const typedDay = (kept: string): string => { const m = /^(\d{2})-(\d{2})$/.exec(kept); return m ? `${Number(m[2])}.${Number(m[1])}` : kept; };
+
+/** A value as the rule wants it: counts as numbers, several as a list, the rest as typed. */
+export function fieldCondition(f: FieldFilter): RuleCondition {
+  const base = { kind: 'field' as const, op: f.op, fieldId: f.fieldId };
+  if (!needsValue(f.op)) return base;
+  return { ...base, value: COUNTS.has(f.op) ? Number(f.value) : PAIRS.has(f.op) || LISTS.has(f.op) ? partsOf(f.value).filter(Boolean) : f.op === 'day_on' ? dayMonth(f.value) : f.value.trim() };
+}
+/** And back, to be edited or said. */
+export const filterFrom = (c: Extract<RuleCondition, { kind: 'field' }>): FieldFilter =>
+  ({ fieldId: c.fieldId, op: c.op, value: c.value === undefined ? '' : Array.isArray(c.value) ? c.value.join('\n') : c.op === 'day_on' ? typedDay(String(c.value)) : String(c.value) });
 export function conditionsOf(s: ListState): RuleCondition[] {
   return [
     ...(s.group ? [{ kind: 'group' as const, op: 'in' as const, groupId: s.group }] : []),

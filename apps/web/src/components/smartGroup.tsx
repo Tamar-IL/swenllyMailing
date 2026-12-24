@@ -6,27 +6,29 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Modal } from './primitives.tsx';
 import { InfoStrip } from './status.tsx';
-import { RuleBuilder, describeCondition, draftFromRule, emptyRule, ruleMessage, toRule, useRuleRefs, type RuleDraft } from './ruleBuilder.tsx';
+import { RuleBuilder, draftFromRule, emptyRule, ruleMessage, toRule, useRuleNames, type RuleDraft } from './ruleBuilder.tsx';
 import { useStable } from './automation.tsx';
 import { main as he } from '../i18n/index.ts';
-import { growth as hg } from '../i18n/index.ts';
+import { conditions as t, growth as hg } from '../i18n/index.ts';
+import { sayCondition, setsOf } from '../lib/rules.ts';
 import { api, type GroupView } from '../lib/api.ts';
 import { formatDateTime } from '../lib/format.ts';
 import { useToast } from '../lib/hooks.tsx';
 
 export function SmartGroupPanel({ group, onChanged }: { group: GroupView; onChanged: () => void }) {
   const toast = useToast();
-  const refs = useRuleRefs(Boolean(group.rule));
+  const names = useRuleNames(Boolean(group.rule));
   const [editing, setEditing] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [draft, setDraft] = useState<RuleDraft>(emptyRule);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [tried, setTried] = useState(false);
   const inFlight = useRef(false);
   const close = useStable(() => { setEditing(false); setLeaving(false); setError(null); });
   const rule = group.rule ?? null;
 
-  useEffect(() => { if (editing) { setDraft(rule ? draftFromRule(rule) : emptyRule()); setError(null); } /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [editing]);
+  useEffect(() => { if (editing) { setDraft(rule ? draftFromRule(rule) : emptyRule()); setError(null); setTried(false); } /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [editing]);
 
   const run = async (fn: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -38,6 +40,7 @@ export function SmartGroupPanel({ group, onChanged }: { group: GroupView; onChan
 
   const save = () => run(async () => {
     const next = toRule(draft);
+    setTried(true);
     if (!next) { setError(hg.rules.errors['rule_invalid']!); return; }
     await api(`/api/groups/${group.id}/rule`, { method: 'POST', body: { rule: next } });
     setEditing(false); toast(hg.rules.ruleSaved); onChanged();
@@ -53,23 +56,24 @@ export function SmartGroupPanel({ group, onChanged }: { group: GroupView; onChan
     setLeaving(false); toast(hg.rules.toPlainDone); onChanged();
   });
 
-  const name = (list: { id: string; name?: string; subject?: string }[]) => (id: string) => {
-    const x = list.find((i) => i.id === id);
-    return x?.name ?? x?.subject ?? '…';
-  };
+  const sets = rule ? setsOf(rule) : [];
 
   return (
     <>
       {rule ? (
         <section className="card rule-card" aria-labelledby="rule-h">
           <h2 id="rule-h" className="rule-card__title">{hg.rules.rulesTitle}</h2>
-          <p>{hg.rules.matchLead} <strong>{hg.rules.match[rule.match]}</strong>:</p>
-          <ul className="rule-read">
-            {rule.conditions.map((c, i) => (
-              // eslint-disable-next-line react/no-array-index-key
-              <li key={i}>{describeCondition(c, { group: name(refs.groups), broadcast: name(refs.broadcasts), file: name(refs.files), form: name(refs.forms), fields: refs.fields })}</li>
-            ))}
-          </ul>
+          {sets.length > 1 ? <p>{t.builder.matchSetsLead} <strong>{t.builder.matchSets[rule.match]}</strong>:</p> : null}
+          {sets.map((set, s) => (
+            // eslint-disable-next-line react/no-array-index-key
+            <div key={s} className={sets.length > 1 ? 'rule-read-set' : undefined}>
+              <p>{sets.length > 1 ? `${t.builder.set(s + 1)}: ${t.builder.setLead}` : t.builder.matchLead} <strong>{hg.rules.match[set.match]}</strong>:</p>
+              <ul className="rule-read">
+                {/* eslint-disable-next-line react/no-array-index-key */}
+                {set.conditions.map((c, i) => <li key={i}>{sayCondition(c, names)}</li>)}
+              </ul>
+            </div>
+          ))}
           <p className="footnote">
             {hg.rules.membersNote}{' '}
             {group.ruleSyncedAt ? he.interpolate(hg.rules.synced, { when: formatDateTime(group.ruleSyncedAt) }).join('') : null}
@@ -94,7 +98,7 @@ export function SmartGroupPanel({ group, onChanged }: { group: GroupView; onChan
           </>
         )}
       >
-        <RuleBuilder value={draft} onChange={(d) => { setDraft(d); setError(null); }} excludeGroupId={group.id} />
+        <RuleBuilder value={draft} onChange={(d) => { setDraft(d); setError(null); }} groupId={group.id} examples={!rule} showMissing={tried} />
         {error ? <InfoStrip tone="warn"><p role="alert">{error}</p></InfoStrip> : null}
       </Modal>
 

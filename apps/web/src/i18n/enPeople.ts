@@ -112,19 +112,31 @@ export const fields = {
 };
 
 export const ops = {
-  label: 'Condition', value: 'Value', days: 'Within how many days', month: 'Month',
-  text: { is: 'is', contains: 'contains', not_empty: 'is filled in', empty: 'is empty' } as Record<string, string>,
-  number: { eq: 'equals', gt: 'is more than', lt: 'is less than', not_empty: 'is filled in', empty: 'is empty' } as Record<string, string>,
-  date: { day_within: 'day and month fall in the coming days', month: 'falls in the month', on: 'is the date', before: 'is before', after: 'is after', not_empty: 'is filled in', empty: 'is empty' } as Record<string, string>,
+  label: 'Condition', value: 'Value', days: 'Number of days', month: 'Month',
+  list: 'Values, one on each line', from: 'From', to: 'To', dayMonth: 'Day and month', dayMonthPlaceholder: '3.12',
+  text: { is: 'is', is_not: 'is not', any_of: 'is one of these', none_of: 'is none of these', contains: 'contains', not_contains: 'does not contain', starts: 'starts with', not_starts: 'does not start with', not_empty: 'is filled in', empty: 'is empty' } as Record<string, string>,
+  number: { eq: 'equals', ne: 'is not equal to', gt: 'is more than', lt: 'is less than', range: 'is between', not_empty: 'is filled in', empty: 'is empty' } as Record<string, string>,
+  date: { day_within: 'day and month fall in the coming days', day_on: 'falls on a day of the year', month: 'falls in the month', on: 'is the date', before: 'is before', after: 'is after', between: 'is between dates', last_days: 'was in the last days', next_days: 'is in the coming days', ago: 'was exactly … ago', not_empty: 'is filled in', empty: 'is empty' } as Record<string, string>,
   months: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
   incomplete: 'Complete the value to filter.',
   noFields: 'No fields yet. Create one on the “Fields” tab.',
   apply: 'Filter',
 };
-export function describeField(field: string, op: string, value: string): string {
+export function describeField(field: string, op: string, value: string, to = ''): string {
   switch (op) {
     case 'is': case 'eq': return `${field}: ${value}`;
+    case 'is_not': case 'ne': return `${field} is not ${value}`;
+    case 'any_of': return `${field} is one of: ${value}`;
+    case 'none_of': return `${field} is none of: ${value}`;
     case 'contains': return `${field} contains “${value}”`;
+    case 'not_contains': return `${field} doesn’t contain “${value}”`;
+    case 'starts': return `${field} starts with “${value}”`;
+    case 'not_starts': return `${field} doesn’t start with “${value}”`;
+    case 'range': case 'between': return `${field} between ${value} and ${to}`;
+    case 'last_days': return `${field} is a date in the last ${days(Number(value))}`;
+    case 'next_days': return `${field} is a date in the next ${days(Number(value))}`;
+    case 'ago': return `${field} exactly ${days(Number(value))} ago`;
+    case 'day_on': return `${field} falls on ${value}, every year`;
     case 'gt': return `${field} over ${value}`;
     case 'lt': return `${field} under ${value}`;
     case 'on': return `${field} on ${value}`;
@@ -139,9 +151,7 @@ export function describeField(field: string, op: string, value: string): string 
 export const missingField = 'a deleted field';
 
 export const rules = {
-  kindField: 'Field value', kindActivity: 'Sign of life', fieldLabel: 'Field', chooseField: 'Choose a field…',
-  silentOp: 'Haven’t asked for a file or written to us in the last days',
-  describeSilent: (n: number) => `haven’t asked for a file or emailed our address in the last ${days(n)}`,
+  fieldLabel: 'Field', chooseField: 'Choose a field…',
   fieldGone: 'The field in the condition no longer exists. Choose another.',
 };
 
@@ -217,7 +227,8 @@ export const cleanup = {
 
 export const smart = {
   lead: 'A smart group updates itself: whoever matches the conditions comes in, and whoever no longer matches goes out.',
-  suggestionsTitle: 'Ready-made groups', suggestionsHelp: 'One click creates the group. You can change the conditions later.',
+  suggestionsTitle: 'Ready-made groups', suggestionsHelp: 'One click creates the group. You can also change the conditions first, or later.',
+  adapt: 'Adapt', adaptOf: (n: string) => `Adapt ${n} before creating it`,
   mine: 'Your smart groups', none: 'No smart groups yet', noneBody: 'Start from a ready-made group, or build your own conditions.',
   synced: 'Last updated', newSmart: 'New smart group', create: 'Create', created: (n: string) => `Group “${n}” created.`, createOf: (n: string) => `Create the group ${n}`, exists: 'Already created', existsOf: (n: string) => `Already created. Open the group ${n}`,
   matching: (n: number) => (n === 0 ? 'No one right now' : people(n)),
@@ -225,6 +236,10 @@ export const smart = {
     new_month: { name: 'New this month', why: 'Joined in the last 30 days. A good time to introduce yourself.' },
     asked_files: { name: 'Asked for files', why: 'Asked you for at least one file. They read and respond.' },
     never_asked: { name: 'Haven’t asked for a file yet', why: 'They may not know they can. Tell them how to ask.' },
+    active_quarter: { name: 'Active in the last quarter', why: 'Asked for a file or wrote to our addresses in the last 90 days.' },
+    never_mailed: { name: 'Haven’t received anything yet', why: 'They joined and have not been sent a single email. A good place to start.' },
+    not_mailed: { name: 'Waiting to hear from you', why: 'On the list for two months, and sent nothing in the last 60 days.' },
+    full_boxes: { name: 'Full mailboxes', why: 'Emails to them were not accepted at least three times in the last 90 days. Worth checking with them another way.' },
     silent: { name: 'No sign of life for six months', why: 'Haven’t asked for a file or written to our addresses. They may be reading quietly.' },
   } as Record<string, { name: string; why: string }>,
   dayWeek: (field: string, birthday: boolean) => (birthday

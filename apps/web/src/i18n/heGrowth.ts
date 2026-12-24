@@ -122,12 +122,6 @@ export const auto = {
 } as const;
 
 export const rules = {
-  /** A saved condition read back as a sentence. `span` is "30 days". */
-  said: {
-    joinedWithin: (span: string) => `הצטרפו ב־${span} האחרונים`, joinedBefore: (span: string) => `הצטרפו לפני יותר מ־${span}`,
-    mailedWithin: (span: string) => `נשלח אליהם משהו ב־${span} האחרונים`, mailedNotWithin: (span: string) => `לא נשלח אליהם דבר ב־${span} האחרונים`,
-    joinedBy: (source: string) => `הצטרפו ${source}`, anyFile: 'ביקשו קובץ כלשהו', noFile: 'לא ביקשו אף קובץ',
-  },
   kindLegend: 'סוג הקבוצה',
   plain: 'קבוצה רגילה',
   plainHelp: 'אתם בוחרים מי בקבוצה.',
@@ -138,28 +132,17 @@ export const rules = {
   match: { all: 'כל התנאים', any: 'לפחות אחד מהתנאים' },
   condition: 'תנאי {n}',
   kindLabel: 'תנאי',
-  kinds: { joined: 'מתי הצטרפו', group: 'חברות בקבוצה', broadcast: 'דיוור שנשלח אליהם', mailed: 'שליחה אחרונה', source: 'איך הצטרפו', file: 'בקשת קובץ' },
   opLabel: 'איך',
-  ops: {
-    joined: { within: 'הצטרפו בימים האחרונים', before: 'הצטרפו לפני יותר מ־' },
-    group: { in: 'שייכים לקבוצה', not_in: 'לא שייכים לקבוצה' },
-    broadcast: { received: 'קיבלו את הדיוור', not_received: 'לא קיבלו את הדיוור' },
-    mailed: { within: 'נשלח אליהם משהו בימים האחרונים', not_within: 'לא נשלח אליהם דבר בימים האחרונים' },
-    file: { requested: 'ביקשו את הקובץ', not_requested: 'לא ביקשו את הקובץ' },
-  },
   days: 'מספר ימים',
   daysSuffix: 'ימים',
   groupLabel: 'קבוצה',
   broadcastLabel: 'דיוור',
   fileLabel: 'קובץ',
   anyFile: 'כל קובץ',
-  sourceLabel: 'דרך ההצטרפות',
-  sources: { import: 'מקובץ שיובא', inbound_email: 'ששלחו מייל' },
   choose: 'בחרו…',
   noGroups: 'אין קבוצות רגילות לבחור מהן.',
   noBroadcasts: 'אין עדיין דיוור שנשלח.',
   add: 'הוספת תנאי',
-  maxReached: 'אפשר עד 5 תנאים.',
   removeCondition: 'הסרה: תנאי {n}',
   remove: 'הסרה',
   counting: 'סופרים…',
@@ -186,7 +169,10 @@ export const rules = {
   joinAny: 'או',
   errors: {
     rule_invalid: 'אחד התנאים לא מלא או לא תקין.',
-    rule_too_long: 'אפשר עד 5 תנאים.',
+    rule_too_long: 'יש יותר מדי תנאים בסט אחד.',
+    rule_too_many_sets: 'יש יותר מדי סטים.',
+    rule_import_not_found: 'הייבוא שבתנאי לא קיים.',
+    rule_automation_not_found: 'האוטומציה שבתנאי לא קיימת.',
     rule_group_not_found: 'אחת הקבוצות בתנאים כבר לא קיימת.',
     rule_group_is_smart: 'תנאי יכול להתבסס רק על קבוצה רגילה, לא על קבוצה חכמה או על עצמה.',
     rule_broadcast_not_found: 'הדיוור שבתנאי עדיין לא נשלח או לא קיים.',

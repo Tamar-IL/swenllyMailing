@@ -131,14 +131,7 @@ export const people = {
 
 export const kitLink = { title: 'יש לקהל שלכם גם אינטרנט?', body: 'אפשר להוסיף טופס הרשמה: קישור, קוד סריקה או קוד לאתר.', go: 'לטפסי ההרשמה' };
 
-export const rules = {
-  kind: 'הצטרפות בטופס', label: 'טופס', any: 'כל טופס', gone: 'הטופס שבחרתם נמחק. בחרו טופס אחר.',
-  ops: { joined: 'הצטרפו דרך הטופס', not_joined: 'לא הצטרפו דרך הטופס' },
-  /** `null`: any form at all. */
-  describe: (op: 'joined' | 'not_joined', name: string | null) => (name === null
-    ? (op === 'joined' ? 'הצטרפו דרך טופס הרשמה' : 'לא הצטרפו דרך טופס הרשמה')
-    : `${op === 'joined' ? 'הצטרפו' : 'לא הצטרפו'} דרך הטופס ${name === '' ? 'שנמחק' : `"${name}"`}`),
-};
+export const rules = { gone: 'הטופס שבחרתם נמחק. בחרו טופס אחר.' };
 
 export const certificate = { requestedBy: 'איך נרשמו', byForm: 'בטופס הרשמה, ואישרו במייל', address: 'הכתובת שהוקלדה', text: 'מה היה כתוב בטופס ובמייל האישור' };
 

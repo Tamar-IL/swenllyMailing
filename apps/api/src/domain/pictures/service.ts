@@ -8,6 +8,7 @@
  *   2. Removing a picture never breaks a message. One that some draft, template or sent message uses is only hidden from
  *      the library; one that nothing uses is deleted, row and bytes.
  */
+import { lockPictures } from './lock.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Tx } from '../../db/pool.ts';
 import type { Db } from '../../db/pool.ts';
@@ -145,13 +146,14 @@ export async function findPicture(tx: Tx, tenantId: string, id: string): Promise
 }
 
 /**
- * The pictures of a design, by id. `hold` keeps each row from being deleted until this transaction ends, so a picture
+ * The pictures of a design, by id. `hold` keeps each one from being deleted until this transaction ends, so a picture
  * removed at the same moment is either seen as used, or refused here.
  */
 export async function findPictures(tx: Tx, tenantId: string, ids: readonly string[], hold = false): Promise<Map<string, PictureRow>> {
   if (ids.length === 0) return new Map();
+  if (hold) await lockPictures(tx, ids, 'shared');
   const r = await tx.query<PictureRow>(
-    `SELECT ${COLUMNS} FROM pictures WHERE tenant_id = $1 AND id = ANY($2::uuid[]) ORDER BY id${hold ? ' FOR KEY SHARE' : ''}`, [tenantId, ids]);
+    `SELECT ${COLUMNS} FROM pictures WHERE tenant_id = $1 AND id = ANY($2::uuid[]) ORDER BY id`, [tenantId, ids]);
   return new Map(r.rows.map((x) => [x.id, x]));
 }
 
@@ -182,7 +184,7 @@ export async function updatePicture(
 export async function removePicture(
   tx: Tx, input: { tenantId: string; userId: string; id: string; at: Date },
 ): Promise<{ kept: boolean; blobKey: string | null }> {
-  await tx.query(`SELECT 1 FROM pictures WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [input.tenantId, input.id]);
+  await lockPictures(tx, [input.id], 'exclusive');
   const p = await findPicture(tx, input.tenantId, input.id);
   if (!p || p.deletedAt !== null) throw new PictureError(404, 'picture_not_found');
   // The logo is the brand's, not a message's: removing the picture takes it off the brand, and messages keep theirs.
@@ -197,7 +199,7 @@ export async function removePicture(
 
 /**
  * The sweep behind `removePicture`: a hidden picture that nothing has carried for `HIDDEN_PICTURE_DAYS` is deleted, row and
- * bytes. Each row is locked before it is counted again, so a message saved at the same moment keeps its picture.
+ * bytes. Each picture is locked before it is counted again, so a message saved at the same moment keeps its picture.
  */
 export async function purgeHiddenPictures(tx: Tx, tenantId: string, at: Date): Promise<string[]> {
   const cutoff = new Date(at.getTime() - HIDDEN_PICTURE_DAYS * 24 * 60 * 60_000);
@@ -205,7 +207,7 @@ export async function purgeHiddenPictures(tx: Tx, tenantId: string, at: Date): P
   const ids = (await tx.query<{ id: string }>(
     `SELECT id FROM pictures WHERE tenant_id = $1 AND deleted_at < $2 AND ${unused} ORDER BY id LIMIT 200`, [tenantId, cutoff])).rows.map((r) => r.id);
   if (ids.length === 0) return [];
-  await tx.query(`SELECT 1 FROM pictures WHERE tenant_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR UPDATE`, [tenantId, ids]);
+  await lockPictures(tx, ids, 'exclusive');
   return (await tx.query<{ blob_key: string }>(
     `DELETE FROM pictures WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND ${unused} RETURNING blob_key`, [tenantId, ids])).rows.map((r) => r.blob_key);
 }

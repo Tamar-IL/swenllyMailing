@@ -15,6 +15,7 @@ import { renderFooter } from '../../broadcast/footer.ts';
 import { designBodyText, designLintHtml } from '../../design/content.ts';
 import { isContentBlock, parseDesign, pictureWeight, type EmailDesign, type PictureFacts, type PictureRef } from '../../design/model.ts';
 import { PICTURE_LIMITS } from '../../pictures/inspect.ts';
+import { lockPictures } from '../../pictures/lock.ts';
 import { isPlainDesign, modelDesignSchema, picturesNamed, withoutNewAlts, type BrandLook, stringsOf, toDesignInput, toModelDesign, withStrings, type ModelDesign, hasSplitContact, hiddenText, renderedText } from './designBlocks.ts';
 import { DESIGN_TEXT_MAX } from '../../design/content.ts';
 import { applyAdvertisingLabel, lintBroadcast } from '../../broadcast/filterLint.ts';
@@ -385,16 +386,18 @@ const listPictures: ToolDef = {
 /** Held until the draft is stored, as the owner's own save does (`findPictures`): a picture cannot be deleted while it is being placed. */
 async function libraryPictures(ctx: ToolCtx, ids: string[]): Promise<Map<string, PictureRef>> {
   if (ids.length === 0) return new Map();
+  await lockPictures(ctx.tx, ids, 'shared');
   const r = await ctx.tx.query<AssistantPicture>(
-    `SELECT ${PICTURE_COLUMNS} FROM pictures WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL AND alt_text <> '' ORDER BY id FOR KEY SHARE`, [ctx.tenantId, ids]);
+    `SELECT ${PICTURE_COLUMNS} FROM pictures WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL AND alt_text <> '' ORDER BY id`, [ctx.tenantId, ids]);
   return new Map(r.rows.map((p) => [p.id, { ...factsOf(p), alt: seen(p.alt) }]));
 }
 async function brandOf(ctx: ToolCtx): Promise<BrandLook | null> {
   const r = await ctx.tx.query<{ palette: BrandLook['palette']; accent: string | null; font: BrandLook['font']; masthead: boolean; logo_picture_id: string | null }>(
     `SELECT palette, accent, font, masthead, logo_picture_id FROM brand_styles WHERE tenant_id = $1`, [ctx.tenantId]);
   const b = r.rows[0]; if (!b) return null;
+  if (b.logo_picture_id !== null) await lockPictures(ctx.tx, [b.logo_picture_id], 'shared');
   const logo = b.logo_picture_id === null ? undefined
-    : (await ctx.tx.query<AssistantPicture>(`SELECT ${PICTURE_COLUMNS} FROM pictures WHERE tenant_id = $1 AND id = $2 FOR KEY SHARE`, [ctx.tenantId, b.logo_picture_id])).rows[0];
+    : (await ctx.tx.query<AssistantPicture>(`SELECT ${PICTURE_COLUMNS} FROM pictures WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, b.logo_picture_id])).rows[0];
   return { palette: b.palette, accent: b.accent, font: b.font, masthead: b.masthead, ...(logo ? { logo: factsOf(logo) } : {}) };
 }
 

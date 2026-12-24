@@ -143,7 +143,6 @@ column | pictures | id | SELECT
 column | pictures | sha256 | SELECT
 column | pictures | size_bytes | SELECT
 column | pictures | tenant_id | SELECT
-column | pictures | updated_at | UPDATE
 column | pictures | width | SELECT
 column | platform_flags | assistant_enabled | SELECT
 column | setup_step_skips | skipped_at | SELECT

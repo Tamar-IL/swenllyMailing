@@ -41,6 +41,8 @@ import { createServer, type AppServer } from './http/server.ts';
 import { registerInboundWebhook } from './http/routes/webhooks.inbound.ts';
 import { registerDeliveryWebhook } from './http/routes/webhooks.delivery.ts';
 import { registerOneClickUnsubscribe } from './http/routes/unsubscribe.oneclick.ts';
+import { registerPublicForms } from './http/routes/forms.public.ts';
+import { joinFormGroupsHandler, processFormSignupHandler } from './jobs/handlers/forms.ts';
 import { isSecureOrigin } from './http/cookies.ts';
 import type { ComposeConfig } from './domain/broadcast/compose.ts';
 import { registerRoutes } from './http/kernel.ts';
@@ -177,6 +179,8 @@ export function createApp(options: CreateAppOptions): App {
       db, logger, clock, retentionDays: config.assistant.conversationRetentionDays,
     }),
     process_inbound: processInboundHandler(pipeline),
+    process_form_signup: processFormSignupHandler({ db, queue, clock, logger, platformMailDomain: config.platformMailDomain, pendingTtlDays: config.limits.pendingSubscriberTtlDays }),
+    join_form_groups: joinFormGroupsHandler({ db, queue, clock }),
     send_mail: sendMailHandler({
       db, clock, outboundMail: ports.outboundMail, platformMailDomain: config.platformMailDomain,
       blobStore: ports.blobStore,
@@ -363,6 +367,8 @@ export function createApp(options: CreateAppOptions): App {
     alertWindowSeconds: config.alerts.windowSeconds,
   });
   registerOneClickUnsubscribe(http, { db, queue, clock, logger });
+  registerPublicForms(http, { db, queue, clock, logger, blobStore: ports.blobStore, sessionSecret: config.sessionSecret,
+    platformMailDomain: config.platformMailDomain, pendingTtlDays: config.limits.pendingSubscriberTtlDays });
 
   // The dashboard API. Every entry comes from the manifest, which is what makes the AC-D2
   // isolation test table-driven and what makes `test/arch/routes.test.ts` able to fail the build

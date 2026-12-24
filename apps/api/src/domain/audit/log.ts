@@ -170,6 +170,9 @@ export type AuditAction =
   | 'campaign_folder.created' | 'campaign_folder.renamed' | 'campaign_folder.deleted'
   | 'subscribers.bulk_action' | 'subscriber.edited'
   | 'subscriber_field.created' | 'subscriber_field.renamed' | 'subscriber_field.deleted' | 'subscriber_field.refused' | 'import.fields_updated'
+  // Sign-up forms. A dropped request carries its reason and never the address: nobody has shown it is theirs.
+  | 'signup_form.created' | 'signup_form.published' | 'signup_form.renamed' | 'signup_form.status_changed' | 'signup_form.deleted'
+  | 'signup_form.request_mailed' | 'signup_form.request_dropped' | 'signup_form.request_declined' | 'signup_form.details_confirmed'
   | 'template.created' | 'template.updated' | 'template.saved' | 'template.deleted'
   | 'picture.added' | 'picture.changed' | 'picture.removed' | 'brand.changed' | 'file.renamed' | 'file.hidden' | 'file.restored'
   | 'template.refused' | 'template.used'

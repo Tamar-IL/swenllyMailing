@@ -1,0 +1,193 @@
+/**
+ * apps/api/src/http/routes/forms.ts: the owner's screens of sign-up forms. The page itself is `forms.public.ts`.
+ *
+ * A PREVIEW IS THE REAL PAGE, built by the same renderer from the saved working copy, in a sandboxed frame with a policy of
+ * its own (as `design.ts` does for a message).
+ */
+import type { Ctx, DashboardRoute } from '../kernel.ts';
+import { badRequest, HttpError, notFound } from '../kernel.ts';
+import type { Tx } from '../../db/pool.ts';
+import { FORM_DESIGN_TEXT_HE, FORM_PAGE_HE } from '../../i18n/forms.he.ts';
+import { subscribeAddress } from '../../domain/forms/address.ts';
+import { contentFrom, FORM_DESIGN_IDS, isDesignId } from '../../domain/forms/designs.ts';
+import { embedHtml } from '../../domain/forms/embed.ts';
+import { FORM_LIMITS, type FormContent } from '../../domain/forms/model.ts';
+import { lookOf, surroundings } from '../../domain/forms/page.ts';
+import { renderFormPage } from '../../domain/forms/render.ts';
+import { changeStatus, createForm, deleteForm, duplicateForm, getForm, listForms, listSignups, MAX_FORMS, publicForm, publishForm, renameForm, saveDraft } from '../../domain/forms/service.ts';
+import { findPicture } from '../../domain/pictures/service.ts';
+import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
+import { PREVIEW_CSP } from './design.ts';
+import { idParam, requireOwner, withRefusals } from './ft2Shared.ts';
+
+const one = (v: string | string[] | undefined): string | null => (Array.isArray(v) ? v[0] : v) ?? null;
+const who = (ctx: Ctx) => ({ tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, at: ctx.now });
+const tenantOf = async (ctx: Ctx, tx: Tx) => {
+  const t = await findTenantById(tx, ctx.principal.tenantId);
+  if (!t) throw notFound('tenant');
+  return t;
+};
+const urlOf = (ctx: Ctx, token: string): string => `${ctx.deps.config.appBaseUrl.replace(/\/+$/, '')}/f/${token}`;
+
+async function preview(ctx: Ctx, tx: Tx, content: FormContent): Promise<string> {
+  const tenant = await tenantOf(ctx, tx);
+  const around = await surroundings(tx, tenant.id);
+  // A sandboxed frame may fetch nothing, so the logo travels inside the page.
+  const row = around.brand.logo ? await findPicture(tx, tenant.id, around.brand.logo.pictureId) : null;
+  const bytes = row ? await ctx.deps.ports.blobStore.get({ key: row.blobKey }).catch(() => null) : null;
+  const common = {
+    words: FORM_PAGE_HE, business: tenant.displayName, mailAddress: subscribeAddress(tenant.slug, ctx.deps.compose.platformMailDomain), content,
+    look: lookOf(content.look, around.brand, row && bytes ? `data:${row.contentType};base64,${bytes.toString('base64')}` : null), fieldKinds: around.fieldKinds,
+  };
+  const page = renderFormPage(one(ctx.query['view']) === 'thanks' ? { ...common, view: 'thanks' } : { ...common, view: 'form', action: '#', stamp: '' });
+  ctx.reply.header('content-type', 'text/html; charset=utf-8');
+  ctx.reply.header('content-security-policy', PREVIEW_CSP);
+  ctx.reply.header('x-frame-options', 'SAMEORIGIN');
+  return page.html;
+}
+
+/** The form as it is now: every change answers with it, so the screen never guesses. */
+async function answer(ctx: Ctx, tx: Tx, id: string) {
+  const form = await getForm(tx, ctx.principal.tenantId, id);
+  if (!form) throw notFound('form');
+  return { form: { ...form, url: urlOf(ctx, form.token) } };
+}
+
+export const FORM_ROUTES: readonly DashboardRoute[] = [
+  {
+    method: 'GET', url: '/api/forms', auth: 'session', capability: 'read',
+    handler: async (ctx) => ctx.tenant(async (tx) => ({
+      forms: (await listForms(tx, ctx.principal.tenantId)).map((f) => ({ ...f, url: urlOf(ctx, f.token) })), max: MAX_FORMS,
+      mailAddress: subscribeAddress((await tenantOf(ctx, tx)).slug, ctx.deps.compose.platformMailDomain),
+    })),
+  },
+  {
+    method: 'GET', url: '/api/form-designs', auth: 'session', capability: 'read',
+    handler: async () => ({ designs: FORM_DESIGN_IDS.map((id) => ({ id, name: FORM_DESIGN_TEXT_HE[id].name, about: FORM_DESIGN_TEXT_HE[id].about })) }),
+  },
+  {
+    method: 'GET', url: '/api/form-designs/preview', auth: 'session', capability: 'read',
+    handler: async (ctx) => {
+      const design = one(ctx.query['design']);
+      if (!isDesignId(design)) throw notFound('design');
+      return ctx.tenant(async (tx) => preview(ctx, tx, contentFrom(design, (await tenantOf(ctx, tx)).displayName, false)));
+    },
+  },
+  {
+    method: 'POST', url: '/api/forms', auth: 'session', capability: 'owner_commit',
+    review: { none: 'creates an unpublished form; no reader can open it' },
+    handler: async (ctx) => {
+      requireOwner(ctx);
+      return withRefusals(ctx, async (tx) => answer(ctx, tx, await createForm(tx, { ...who(ctx), business: (await tenantOf(ctx, tx)).displayName }, { name: ctx.body['name'], design: ctx.body['design'] })));
+    },
+  },
+  {
+    method: 'GET', url: '/api/forms/:id', auth: 'session', capability: 'read', resourceParam: 'id', resource: 'signup_form',
+    handler: async (ctx) => { const id = idParam(ctx, 'form'); return ctx.tenant(async (tx) => ({ ...(await answer(ctx, tx, id)), limits: FORM_LIMITS })); },
+  },
+  {
+    method: 'PATCH', url: '/api/forms/:id', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'signup_form',
+    review: { none: 'renames the owner\'s own form; readers never see the name' },
+    ownIdProbe: { body: { name: 'שם חדש לטופס' }, expectStatus: 200 },
+    handler: async (ctx) => {
+      requireOwner(ctx);
+      const id = idParam(ctx, 'form');
+      return withRefusals(ctx, async (tx) => { if (!(await renameForm(tx, who(ctx), id, ctx.body['name']))) throw notFound('form'); return answer(ctx, tx, id); });
+    },
+  },
+  {
+    method: 'POST', url: '/api/forms/:id/draft', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'signup_form',
+    review: { none: 'saves the working copy; readers keep seeing the published version' },
+    ownIdProbe: { body: {}, expectStatus: 400 },
+    handler: async (ctx) => {
+      requireOwner(ctx);
+      const id = idParam(ctx, 'form');
+      const saved = await withRefusals(ctx, async (tx) => {
+        // Before the content is read: another account's id is "no such form", whatever is sent with it.
+        if (!(await getForm(tx, ctx.principal.tenantId, id))) return null;
+        return saveDraft(tx, who(ctx), id, ctx.body['content'], ctx.body['rev']);
+      });
+      if (!saved) throw notFound('form');
+      return saved;
+    },
+  },
+  {
+    method: 'POST', url: '/api/forms/:id/publish', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'signup_form',
+    review: { none: 'names the exact saved copy the owner was looking at (`rev`); a newer one is refused with 409' },
+    ownIdProbe: { body: { rev: 0 }, expectStatus: 409 },
+    handler: async (ctx) => {
+      requireOwner(ctx);
+      const id = idParam(ctx, 'form');
+      return withRefusals(ctx, async (tx) => { if (!(await publishForm(tx, who(ctx), id, ctx.body['rev']))) throw notFound('form'); return answer(ctx, tx, id); });
+    },
+  },
+  {
+    method: 'POST', url: '/api/forms/:id/status', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'signup_form',
+    review: { none: 'pauses, opens, archives or brings back a form; what it says does not change' },
+    ownIdProbe: { body: { change: 'pause' }, expectStatus: 200 },
+    handler: async (ctx) => {
+      requireOwner(ctx);
+      const id = idParam(ctx, 'form');
+      return withRefusals(ctx, async (tx) => { if (!(await changeStatus(tx, who(ctx), id, ctx.body['change']))) throw notFound('form'); return answer(ctx, tx, id); });
+    },
+  },
+  {
+    method: 'POST', url: '/api/forms/:id/duplicate', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'signup_form',
+    review: { none: 'creates an unpublished copy' },
+    handler: async (ctx) => {
+      requireOwner(ctx);
+      const id = idParam(ctx, 'form');
+      return withRefusals(ctx, async (tx) => { const copy = await duplicateForm(tx, who(ctx), id); if (!copy) throw notFound('form'); return answer(ctx, tx, copy); });
+    },
+  },
+  {
+    method: 'GET', url: '/api/forms/:id/signups', auth: 'session', capability: 'read', resourceParam: 'id', resource: 'signup_form',
+    handler: async (ctx) => {
+      const id = idParam(ctx, 'form');
+      const state = one(ctx.query['state']);
+      if (state !== null && !['waiting', 'confirmed', 'declined'].includes(state)) throw badRequest('state must be waiting, confirmed or declined');
+      return ctx.tenant(async (tx) => {
+        if (!(await getForm(tx, ctx.principal.tenantId, id))) throw notFound('form');
+        return listSignups(tx, ctx.principal.tenantId, id, { state, after: one(ctx.query['after']) });
+      });
+    },
+  },
+  {
+    method: 'GET', url: '/api/forms/:id/preview', auth: 'session', capability: 'read', resourceParam: 'id', resource: 'signup_form',
+    handler: async (ctx) => {
+      const id = idParam(ctx, 'form');
+      return ctx.tenant(async (tx) => {
+        const form = await getForm(tx, ctx.principal.tenantId, id);
+        if (!form) throw notFound('form');
+        return preview(ctx, tx, form.content);
+      });
+    },
+  },
+  {
+    method: 'GET', url: '/api/forms/:id/share', auth: 'session', capability: 'read', resourceParam: 'id', resource: 'signup_form',
+    handler: async (ctx) => {
+      const id = idParam(ctx, 'form');
+      return ctx.tenant(async (tx) => {
+        const form = await getForm(tx, ctx.principal.tenantId, id);
+        if (!form) throw notFound('form');
+        const live = await publicForm(tx, ctx.principal.tenantId, id);
+        if (!live) throw new HttpError(409, 'form_not_published', 'only an open form can be shared');
+        const tenant = await tenantOf(ctx, tx);
+        const around = await surroundings(tx, tenant.id);
+        const mailAddress = subscribeAddress(tenant.slug, ctx.deps.compose.platformMailDomain), url = urlOf(ctx, form.token);
+        return { url, mailAddress, business: tenant.displayName, title: live.content.title,
+          html: embedHtml({ words: FORM_PAGE_HE, content: live.content, look: lookOf(live.content.look, around.brand, null), fieldKinds: around.fieldKinds, url, mailAddress }) };
+      });
+    },
+  },
+  {
+    method: 'DELETE', url: '/api/forms/:id', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'signup_form',
+    review: { none: 'closes the page for good after the owner confirmed; the people who joined, and their consent, stay' },
+    handler: async (ctx) => {
+      requireOwner(ctx);
+      const id = idParam(ctx, 'form');
+      if (!(await withRefusals(ctx, (tx) => deleteForm(tx, who(ctx), id)))) throw notFound('form');
+      return { ok: true };
+    },
+  },
+];

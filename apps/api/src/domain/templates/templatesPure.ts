@@ -88,7 +88,8 @@ const LEAVE_PHRASES: readonly RegExp[] = [
   /\b(?:take|get)\s+(?:me\s+|yourself\s+)?off\s+(?:this|the|our)\s+(?:mailing\s+)?list\b/gi,
   /\bcancel\s+(?:your\s+|my\s+|this\s+|the\s+)?subscription\b/gi, /\b(?:manage|update|change)\s+(?:your\s+)?(?:subscription|e-?mail|mailing)\s+preferences\b/gi,
   /\b(?:le)?hasara\b/gi,
-  /(?<![\u05D0-\u05EA])(?:להסרה|הסרה)(?![\u05D0-\u05EA])/g,
+  // "להסרה של כתמים" removes stains; "להסרה של כתובתכם" removes a reader, and so does the word alone.
+  /(?<![\u05D0-\u05EA])(?:להסרה|הסרה)(?![\u05D0-\u05EA])(?!\s+של\s+(?!\S*(?:כתובת|מייל|דוא|רשימ|תפוצה|דיוור|הודע|מנוי|פרטי|שמ|עצמ)))/g,
   /(?:להפסיק|להפסקת|הפסקת)\s+(?:את\s+)?(?:ה)?(?:קבלת|לקבל)/g,
   /(?:לצאת|לרדת|לעזוב|להימחק)\s+(?:מה?|את\s+ה?)(?:רשימת\s+ה?(?:תפוצה|דיוור)|רשימה|תפוצה|דיוור)/g,
   /(?:לביטול|לבטל|ביטול)(?:\s+את)?\s+(?:ה)?(?:מנוי|דיוור|הרשמה\s+לדיוור)/g,

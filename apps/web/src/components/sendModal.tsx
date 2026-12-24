@@ -22,7 +22,7 @@ import { InfoStrip } from './status.tsx';
 import { AudiencePicker, RecipientsFact, choosableGroups, whoGets } from './audience.tsx';
 import { DesignFrame, estimateHeight } from './designer/DesignFrame.tsx';
 import { defaultSchedule, resolveSchedule, SchedulePicker } from './designer/SchedulePicker.tsx';
-import { designer as heD } from '../i18n/index.ts';
+import { campaigns as hc, designer as heD } from '../i18n/index.ts';
 import { Machine, UserText } from '../lib/bidi.tsx';
 import { main as he } from '../i18n/index.ts';
 import { preferences as hp } from '../i18n/index.ts';
@@ -245,6 +245,7 @@ export function SendModal(p: SendModalProps) {
                   ? he.interpolate(he.sendModal.excludedGroup, { k: formatNumber(review.audience.excluded.pending) }).join('')
                   : he.interpolate(he.composer.recipientsExcluded, { n: formatNumber(review.audience.excluded.pending) }).join('')}
               </div>
+              {review.audience.excluded.suppressed > 0 ? <div className="footnote">{hc.review.blocked(review.audience.excluded.suppressed)}</div> : null}
               {review.audience.excluded.notChosen ? <div className="footnote">{hp.held.choice(review.audience.excluded.notChosen)}</div> : null}
               {review.audience.excluded.paused ? <div className="footnote">{hp.held.pause(review.audience.excluded.paused)}</div> : null}
             </Pair>

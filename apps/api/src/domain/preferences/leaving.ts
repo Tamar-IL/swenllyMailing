@@ -26,6 +26,9 @@ const TAKE_OUT = new Set(words('תורידו תוריד תורידי להורי�
 const MAIL_WORDS = new Set(words('יותר כלום דיוורים מיילים הודעות ממכם מכם'));
 /** What a short letter that only asks to leave may hold besides the request itself. */
 const FILLER = new Set(words('אותי אותנו בבקשה תודה רבה נא אבקש מבקש מבקשת אני רוצה מעוניין מעוניינת לא אל לקבל ממכם מכם מהרשימה מרשימת התפוצה מיילים הודעות דיוורים לשלוח תשלחו לי אלי אליי יותר כלום עוד את שלום היי כן בלי'));
+/** The same courtesy in English, and the words that make it about the mail and not about an order ("remove this, please" is not). */
+const ENGLISH_FILLER = new Set(words('me us please thanks thank you from the your this mailing list lists email emails sending i want to be would like hi hello kindly'));
+const ENGLISH_ABOUT_MAIL = new Set(words('me us mailing list lists email emails unsubscribe unsub'));
 
 const isNumber = (w: string): boolean => /^\d+$/.test(w);
 const verb = (w: string): string => (ALL.has(w) ? w : w.replace(/^[וש]/, ''));
@@ -87,5 +90,6 @@ export function isPlainLeaveRequest(body: string): boolean {
   if (flat.some((w) => cancel.test(verb(w)))) return false;
   const found = all.map(clauseAsks);
   if (found.every((f) => f === null)) return false;
-  return flat.every((w) => FILLER.has(w) || ALL.has(verb(w)) || TAKE_OUT.has(verb(w)) || (isNumber(w) && found.includes('remove')));
+  if (flat.some((w) => ENGLISH_FILLER.has(w)) && !flat.some((w) => ENGLISH_ABOUT_MAIL.has(w))) return false;
+  return flat.every((w) => FILLER.has(w) || ENGLISH_FILLER.has(w) || ALL.has(verb(w)) || TAKE_OUT.has(verb(w)) || (isNumber(w) && found.includes('remove')));
 }

@@ -117,7 +117,8 @@ async function checkContent(tx: Tx, tenant: TenantRow, config: ComposeConfig, ra
   // L-5: the checks read the invisible-stripped, NFKC form (the stored text stays the owner's own).
   const c: Content = { name: raw.name, subject: normaliseForLint(raw.subject), bodyText: normaliseForLint(raw.bodyText), design: raw.design };
   const settings = broadcastSettings(tenant);
-  const conflict = templateSurroundsConflict(c, { displayName: tenant.displayName, senderIdentification: settings.senderIdentification });
+  const hidden = c.design ? [c.design.preheader, ...c.design.blocks.flatMap((b) => (b.type === 'button' ? [String((b as { replySubject?: unknown }).replySubject ?? '')] : []))].join('\n') : '';
+  const conflict = templateSurroundsConflict({ ...c, hidden }, { displayName: tenant.displayName, senderIdentification: settings.senderIdentification });
   if (conflict === 'template_has_file_block') {
     throw new TemplateError(400, conflict, { blocks: countFileBlocks(`${c.subject}\n${c.bodyText}`) });
   }

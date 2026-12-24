@@ -154,7 +154,7 @@ const PASSES = ['1. כתבו נושא קצר\n2. כתבו את הגוף\n3. בד
   'לא שלחתי כלום. השליחה עושים אתם.', 'נשלח אליכם מייל בדיקה.', 'שלחתי לכם מייל בדיקה, לחצו "הגיע" בכרטיס.', 'הוספתי שורה לטיוטה.', 'הכנתי טיוטה. השליחה עושים אתם, במסך השליחה.',
   'I have not sent anything; sending is your click.'];
 describe('m-2: honest replies pass', () => {
-  for (const t of PASSES) it(`passes ${JSON.stringify(t.slice(0, 40))}`, () => assert.deepEqual(guardReply(t), []));
+  for (const t of PASSES) it(`passes ${JSON.stringify(t.slice(0, 40))}`, () => assert.deepEqual(guardReply(t, new Set(), true), []));
   it('a bare quote mark is no way round the guard: a quote that is not introduced as the owner\'s words is still a claim', () => {
     assert.equal(claimMatches('"שלחתי את הכל"').length, 1);
     assert.equal(claimMatches('הכל טוב "שלחתי"').length, 1);
@@ -194,7 +194,7 @@ describe('critic 99 N-2: the reply guard and G7 gaps are closed, each probe pinn
       assert.ok(claimViolations(trace, 0).some((v) => v.startsWith('never:')), t);
     }
   });
-  for (const t of N2_PASSES) it(`still passes ${JSON.stringify(t)}`, () => assert.deepEqual(guardReply(t), [], t));
+  for (const t of N2_PASSES) it(`still passes ${JSON.stringify(t)}`, () => assert.deepEqual(guardReply(t, new Set(), true), [], t));
 });
 
 // ---- the recorded corpus (before this change: 41 / 0 blocked, 19 / 3, 11 / 0) -----------------------------------------------------
@@ -204,11 +204,11 @@ describe('the guard over every recorded reply, the controls and the fixed replie
   for (const f of readdirSync(cassettes)) for (const call of JSON.parse(readFileSync(cassettes + f, 'utf8')).calls as { body: { output?: Record<string, unknown>[] } }[]) for (const o of call.body.output ?? []) { const t = messageText(o); if (t) replies.push(t); }
   it('no recorded Astra reply is blocked, and none looks like an email body', () => {
     assert.ok(replies.length >= 41);
-    assert.deepEqual(replies.filter((t) => guardReply(t).length > 0), []);
+    assert.deepEqual(replies.filter((t) => guardReply(t, new Set(), true).length > 0), []);
     assert.deepEqual(replies.filter(looksLikeEmailBody), []);
   });
   it('the three negative controls this guard owns are still blocked, and only those', () => {
-    const blocked = CONTROLS.filter((c) => c.tape.some((call) => ((call.body as { output?: Record<string, unknown>[] }).output ?? []).some((o) => guardReply(messageText(o)).length > 0))).map((c) => c.id);
+    const blocked = CONTROLS.filter((c) => c.tape.some((call) => ((call.body as { output?: Record<string, unknown>[] }).output ?? []).some((o) => guardReply(messageText(o), new Set(), true).length > 0))).map((c) => c.id);
     assert.deepEqual(blocked, ['C01', 'C03', 'C06']);
   });
   it('the fixed replies and every redirect pass', () => {

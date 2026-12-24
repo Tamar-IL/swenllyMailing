@@ -183,10 +183,6 @@ export const rules = {
   rulesTitle: 'התנאים',
   joinAll: 'וגם',
   joinAny: 'או',
-  inUse: {
-    rule: 'קבוצה חכמה אחרת בנויה לפי הקבוצה הזו. שנו את התנאים שלה קודם, או העבירו את הקבוצה לארכיון.',
-    automation: 'אוטומציה משתמשת בקבוצה הזו. שנו או מחקו אותה קודם, או העבירו את הקבוצה לארכיון.',
-  } as Record<string, string>,
   errors: {
     rule_invalid: 'אחד התנאים לא מלא או לא תקין.',
     rule_too_long: 'אפשר עד 5 תנאים.',
@@ -273,4 +269,44 @@ export const kit = {
   codeCopied: 'הקוד הועתק',
   mailSubject: 'הצטרפות לרשימה',
   codeLabel: 'קוד הכפתור',
+} as const;
+
+/** What uses a group, and what becomes of each when the group is archived or deleted (`api/src/domain/groups/uses.ts`). [new copy] */
+export const uses = {
+  intro: (n: number): string => (n === 1 ? 'דבר אחד משתמש בקבוצה הזאת:' : `${n} דברים משתמשים בקבוצה הזאת:`),
+  none: 'שום דבר לא משתמש בקבוצה הזאת: לא דיוור מתוזמן, לא אוטומציה, לא טופס ולא חיבור אחר.',
+  stuck: 'אי אפשר למחוק את הקבוצה כל עוד משתמשים בה. אפשר לשנות קודם את מה שמסומן כאן, או להעביר אותה לארכיון.',
+  changed: 'בינתיים השתנה מי שמשתמש בקבוצה. עברו על הרשימה המעודכנת ואשרו שוב.',
+  archiveInstead: 'העברה לארכיון במקום',
+  blocks: 'זה מונע את המחיקה.',
+  kind: {
+    mailing: 'דיוור', draft: 'טיוטה', part: 'חלק בדיוור', automation_starts: 'אוטומציה', automation_changes: 'אוטומציה', automation_asks: 'אוטומציה',
+    automation_ends: 'אוטומציה', automation_part: 'אוטומציה', form: 'טופס הרשמה', rule: 'קבוצה חכמה', import: 'ייבוא', api: 'מפתח API', topic: 'נושא שהנמענים בוחרים',
+  } as Record<string, string>,
+  archived: {
+    mailing: 'לא יישלח. בשעה שנקבעה הוא יעצור ויחכה שתבחרו למי לשלוח.',
+    draft: 'לא תישלח עד שתבחרו בה למי לשלוח.',
+    part: 'החלק שמיועד לקבוצה יוצג למי שנמצא בה עכשיו.',
+    automation_starts: 'אנשים חדשים לא ייכנסו אליה. מי שכבר בתוכה ימשיך עד הסוף.',
+    automation_changes: 'השלב שמוסיף לקבוצה או מוציא ממנה ידולג.',
+    automation_asks: 'התנאי ייבדק לפי מי שנמצא בקבוצה עכשיו.',
+    automation_ends: 'היציאה מהאוטומציה תיבדק לפי מי שנמצא בקבוצה עכשיו.',
+    automation_part: 'חלק בהודעה שמיועד לקבוצה יוצג למי שנמצא בה עכשיו.',
+    form: 'ימשיך לצרף אנשים לרשימה, אבל לא לקבוצה.',
+    rule: 'תיקבע לפי מי שנמצא בקבוצה עכשיו.',
+    import: 'האנשים יצורפו לרשימה, אבל לא לקבוצה.',
+    api: 'בקשות לצרף אנשים לקבוצה יידחו.',
+    topic: 'לא יוצע יותר לנמענים. מה שכבר בחרו נשמר.',
+  } as Record<string, string>,
+  pausedMailing: 'כבר עצור. כדי לשלוח אותו תצטרכו לבחור קבוצה אחרת או את כולם.',
+  deleted: {
+    draft: 'לא תישלח לאף אחד עד שתבחרו בה למי לשלוח. היא לא תעבור לכל הנרשמים.',
+    part: 'צריך יהיה להסיר את החלק שמיועד לקבוצה לפני השליחה.',
+    form: 'ימשיך לצרף אנשים לרשימה, אבל לא לקבוצה.',
+    import: 'האנשים יצורפו לרשימה, ותיווצר קבוצה חדשה באותו שם.',
+    api: 'בקשות לצרף אנשים לקבוצה יידחו.',
+    topic: 'לא יוצע יותר לנמענים.',
+  } as Record<string, string>,
+  due: (when: string): string => `מתוזמן ל־${when}`, lastUsed: (when: string): string => `פנייה אחרונה לקבוצה: ${when}`,
+  importOf: (when: string): string => `רשימה מ־${when}`, noName: 'ללא שם',
 } as const;

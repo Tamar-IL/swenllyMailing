@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { clusterIsUp } from '../helpers/db.ts';
 import { createTenant, createTestApp, type TestApp, type TestTenant } from '../helpers/app.ts';
 import { broadcastRecipients, configureSender, subscribeAndConfirm } from '../helpers/broadcast.ts';
-import { api, signIn, type Session } from '../helpers/dashboard.ts';
+import { api, endGroup, signIn, type Session } from '../helpers/dashboard.ts';
 import { manualClock, type ManualClock } from '../../src/lib/clock.ts';
 
 type R = Record<string, any>;
@@ -53,7 +53,7 @@ describe('QA73 reproductions', () => {
     await t.db.withTenant(shop.id, (tx) => tx.query(`UPDATE groups SET owner_saved_at = COALESCE(owner_saved_at, $2) WHERE id=$1`, [g.id, clock.now()]));
     const d = (await call('POST', '/api/broadcasts', { subject: 'לקבוצה', bodyText: BODY, audienceKind: 'group', audienceGroupId: g.id })).body as R;
     assert.equal(d['audienceKind'] ?? 'group', 'group');
-    const del = await call('DELETE', `/api/groups/${g.id}`);
+    const del = await endGroup<R>(t, s, g.id, 'delete');
     assert.equal(del.status, 200, JSON.stringify(del.body));
     // other groups may exist from earlier tests; remove them so NULL reads as "all"
     await t.db.withTenant(shop.id, (tx) => tx.query(`DELETE FROM groups WHERE tenant_id=$1 AND id NOT IN (SELECT audience_group_id FROM broadcasts WHERE audience_group_id IS NOT NULL)`, [shop.id]));

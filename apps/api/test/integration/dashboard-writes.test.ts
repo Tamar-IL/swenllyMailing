@@ -112,13 +112,12 @@ describe('the dashboard write paths', () => {
       t, session, 'PATCH', '/api/settings', {
         displayName: 'ישראל כהן',
         senderIdentityLine: 'ישראל כהן · 03-1234567',
-        commercialLabel: false,
         welcomeText: 'תודה שהצטרפתם. נשלח עדכון פעם בשבוע.',
       });
     assert.equal(res.status, 200);
     assert.equal(res.body.tenant.displayName, 'ישראל כהן');
     assert.equal(res.body.settings.senderIdentityLine, 'ישראל כהן · 03-1234567');
-    assert.equal(res.body.settings.commercialLabel, false);
+    assert.equal(res.body.settings.commercialLabel, true);
 
     const trail = await t.db.withTenant(shop.id, async (tx) => (await tx.query<{
       actor_user_id: string | null; detail: Record<string, unknown> }>(

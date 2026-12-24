@@ -176,10 +176,6 @@ export const rules = {
   rulesTitle: 'Conditions',
   joinAll: 'and',
   joinAny: 'or',
-  inUse: {
-    rule: 'Another smart group is built on this group. Change its conditions first, or archive this group.',
-    automation: 'An automation uses this group. Change or delete it first, or archive this group.',
-  } as Record<string, string>,
   errors: {
     rule_invalid: 'One of the conditions is incomplete or not valid.',
     rule_too_long: 'Up to 5 conditions.',
@@ -265,4 +261,43 @@ export const kit = {
   codeCopied: 'Code copied',
   mailSubject: he.kit.mailSubject,
   codeLabel: 'Button code',
+} as const;
+
+export const uses = {
+  intro: (n: number): string => (n === 1 ? '1 thing uses this group:' : `${n} things use this group:`),
+  none: 'Nothing uses this group: no scheduled campaign, automation, form or other connection.',
+  stuck: 'This group can’t be deleted while it is in use. First change what is marked here, or archive the group.',
+  changed: 'What uses the group has changed in the meantime. Go over the updated list and confirm again.',
+  archiveInstead: 'Archive instead',
+  blocks: 'This prevents deleting.',
+  kind: {
+    mailing: 'Campaign', draft: 'Draft', part: 'Part of a campaign', automation_starts: 'Automation', automation_changes: 'Automation', automation_asks: 'Automation',
+    automation_ends: 'Automation', automation_part: 'Automation', form: 'Sign-up form', rule: 'Smart group', import: 'Import', api: 'API key', topic: 'Topic readers choose',
+  } as Record<string, string>,
+  archived: {
+    mailing: 'Won’t be sent. At its scheduled time it will pause and wait for you to choose who to send it to.',
+    draft: 'Can’t be sent until you choose who to send it to.',
+    part: 'The part meant for the group will be shown to whoever is in it now.',
+    automation_starts: 'Nobody new will enter it. Whoever is already inside will go on to the end.',
+    automation_changes: 'The step that adds to the group or removes from it will be skipped.',
+    automation_asks: 'The condition will go by who is in the group now.',
+    automation_ends: 'Leaving the automation will go by who is in the group now.',
+    automation_part: 'A part of an email meant for the group will be shown to whoever is in it now.',
+    form: 'Will keep adding people to your list, but not to the group.',
+    rule: 'Will go by who is in the group now.',
+    import: 'The people will join your list, but not the group.',
+    api: 'Requests to add people to the group will be refused.',
+    topic: 'Readers will no longer be offered it. What they already chose is kept.',
+  } as Record<string, string>,
+  pausedMailing: 'Already paused. To send it, you’ll need to choose another group or everyone.',
+  deleted: {
+    draft: 'Won’t go to anyone until you choose who to send it to. It won’t move to all subscribers.',
+    part: 'The part meant for the group will have to be removed before sending.',
+    form: 'Will keep adding people to your list, but not to the group.',
+    import: 'The people will join your list, and a new group with the same name will be created.',
+    api: 'Requests to add people to the group will be refused.',
+    topic: 'Readers will no longer be offered it.',
+  } as Record<string, string>,
+  due: (when: string): string => `Scheduled for ${when}`, lastUsed: (when: string): string => `Last request for the group: ${when}`,
+  importOf: (when: string): string => `List from ${when}`, noName: 'No name',
 } as const;

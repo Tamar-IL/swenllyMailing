@@ -9,7 +9,8 @@ import type { Tx } from '../../db/pool.ts';
 import { restUntil } from '../../lib/restTimes.ts';
 import { type LeftReason, type StepKind } from './flow.ts';
 import { AutomationError, getAutomation, type AutomationView } from './service.ts';
-import { checkRef, checkSql, neverWent, sendableSql } from './sweep.ts';
+import { automationWritesSql } from '../broadcast/sendable.ts';
+import { checkRef, checkSql, neverWent } from './sweep.ts';
 
 export type TrialEntry = {
   stepId: string; kind: StepKind;
@@ -82,8 +83,8 @@ export async function runTrial(
   if (input.subscriberId === null) return { person: null, startsAt: wanted.toISOString(), ...walk(a, wanted, nobody, set, input.restPause) };
 
   const s = UUID.test(input.subscriberId) ? (await tx.query<{ id: string; email: string; name: string | null; active: boolean; sendable: boolean }>(
-    `SELECT s.id, s.email::text AS email, s.display_name AS name, s.status = 'ACTIVE' AS active, (${sendableSql('$3')}) AS sendable
-       FROM subscribers s WHERE s.tenant_id = $1 AND s.id = $2 AND NOT s.is_test`, [tenantId, input.subscriberId, now])).rows[0] : undefined;
+    `SELECT s.id, s.email::text AS email, s.display_name AS name, s.status = 'ACTIVE' AS active, (${automationWritesSql('$3', '$4')}) AS sendable
+       FROM subscribers s WHERE s.tenant_id = $1 AND s.id = $2 AND NOT s.is_test`, [tenantId, input.subscriberId, now, a.id])).rows[0] : undefined;
   if (!s) throw new AutomationError(404, 'subscriber_not_found');
   const answers = new Map<string, boolean>();
   for (const step of a.steps) {

@@ -228,6 +228,18 @@ export const composerGone = {
   keep: 'שמירה כטיוטה חדשה',
 } as const;
 
+/** The page of one mailing: who left after it. */
+export const report = {
+  leftNote: 'מי שהוסר תוך שבוע מרגע שקיבל את הדיוור. מי שהוסר אחרי כמה דיוורים מופיע בכל אחד מהם.',
+  firstOf: (shown: number, all: number): string => `מוצגים ${formatNumber(shown)} האחרונים מתוך ${formatNumber(all)}.`,
+};
+
+/** In the send dialog: active people this mailing will not reach. */
+export const review = {
+  blocked: (n: number): string => plural(n, { one: 'נרשם פעיל אחד לא יקבל: הכתובת חסומה לשליחה, או שאין לה אישור הצטרפות תקף.', two: 'שני נרשמים פעילים לא יקבלו: הכתובות חסומות לשליחה, או שאין להן אישור הצטרפות תקף.',
+    many: '{n} נרשמים פעילים לא יקבלו: הכתובות חסומות לשליחה, או שאין להן אישור הצטרפות תקף.' }),
+};
+
 export const common = { cancel: 'ביטול', close: 'סגירה' } as const;
 
 export const errors = {

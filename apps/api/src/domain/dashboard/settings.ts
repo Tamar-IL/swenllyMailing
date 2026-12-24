@@ -205,6 +205,8 @@ export async function patchSettings(
     }
   }
   for (const k of TEXT_FIELDS) if ((patch[k]?.length ?? 0) > TEXT_MAX[k]) errors.push(`${k}: at most ${TEXT_MAX[k]} characters`);
+  // The law's, not the owner's (0425). Said out loud, so nobody believes they turned it off.
+  if (patch.commercialLabel === false) errors.push('commercialLabel: required by law, cannot be switched off');
   if (patch.timezone !== undefined && !isTimezone(patch.timezone)) errors.push('timezone: unknown time zone');
   if (errors.length > 0) return { ok: false, errors };
 
@@ -240,7 +242,6 @@ export async function patchSettings(
   // out a storage key again.
   const apiPatch: Partial<TenantSettingsFields> = {};
   if (patch.senderIdentityLine !== undefined) apiPatch.senderIdentityLine = next.line;
-  if (patch.commercialLabel !== undefined) apiPatch.commercialLabel = patch.commercialLabel;
   if (patch.unsubscribeIntro !== undefined) apiPatch.unsubscribeIntro = next.extra;
   if (patch.welcomeText !== undefined) {
     apiPatch.welcomeText = patch.welcomeText === null ? null : patch.welcomeText.trim();

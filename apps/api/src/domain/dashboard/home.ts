@@ -17,6 +17,8 @@
  */
 import type { Tx } from '../../db/pool.ts';
 import { STATS_OF_B } from './broadcasts.ts';
+import { addDays, dayOf } from '../reports/period.ts';
+import { countMailings } from '../reports/service.ts';
 
 export type SubscriberCounters = {
   active: number;
@@ -27,7 +29,7 @@ export type SubscriberCounters = {
 };
 
 export type HomeCounters = SubscriberCounters & {
-  /** Broadcasts that actually went out in the window — `sent`, not `draft` and not `cancelled`. */
+  /** Mailings that went out in the last 30 days: the number the reports open with (`countMailings`). */
   broadcastsSent30d: number;
   /** File deliveries granted in the window (AC-F7's ledger, counted). */
   filesSent30d: number;
@@ -104,13 +106,9 @@ export async function readSubscriberCounters(tx: Tx): Promise<SubscriberCounters
   return counts;
 }
 
-export async function readHomeCounters(tx: Tx, now: Date): Promise<HomeCounters> {
+export async function readHomeCounters(tx: Tx, tenantId: string, now: Date): Promise<HomeCounters> {
   const since = new Date(now.getTime() - 30 * 86_400_000);
   const subscribers = await readSubscriberCounters(tx);
-
-  const b = await tx.query<{ n: string }>(
-    `SELECT count(*)::text AS n FROM broadcasts
-      WHERE status = 'sent' AND completed_at >= $1`, [since]);
 
   // "Files sent" is a count of GRANTS, not of requests: a denied or still-pending request did
   // not send anybody a file, and the tile's sub-line ("by email request, in the last 30 days")
@@ -121,7 +119,7 @@ export async function readHomeCounters(tx: Tx, now: Date): Promise<HomeCounters>
 
   return {
     ...subscribers,
-    broadcastsSent30d: num(b.rows[0]?.n),
+    broadcastsSent30d: await countMailings(tx, tenantId, { from: addDays(dayOf(now), -29), to: dayOf(now) }),
     filesSent30d: num(f.rows[0]?.n),
   };
 }
@@ -166,7 +164,7 @@ export async function readActionStrip(tx: Tx, now: Date): Promise<ActionStripCar
   const paused = (await tx.query<{ id: string; subject: string; at: Date | null; n: string }>(
     `SELECT b.id, b.subject, count(*) OVER ()::text AS n,
             coalesce((SELECT max(a.occurred_at) FROM audit_log a WHERE a.tenant_id = b.tenant_id AND a.broadcast_id = b.id AND a.action = 'broadcast.send_refused'), b.scheduled_at, b.created_at) AS at
-       FROM broadcasts b WHERE b.status = 'paused' AND b.automation_id IS NULL ORDER BY 4 DESC LIMIT 1`)).rows[0];
+       FROM broadcasts b WHERE b.status = 'paused' AND b.automation_id IS NULL AND NOT b.is_self_test ORDER BY 4 DESC LIMIT 1`)).rows[0];
   if (paused) cards.push({ kind: 'broadcast_paused', severity: 'danger', count: num(paused.n), broadcastId: paused.id, subject: paused.subject, latestAt: at(paused.at, now) });
 
   const quarantined = await tx.query<{ n: string; at: Date | null }>(
@@ -210,7 +208,7 @@ export async function readActionStrip(tx: Tx, now: Date): Promise<ActionStripCar
   const failed = await tx.query<{ broadcast_id: string; subject: string; failed: string; at: Date | null }>(
     `WITH page AS (
        SELECT id, completed_at FROM broadcasts
-        WHERE status IN ('sent', 'failed') AND automation_id IS NULL
+        WHERE status IN ('sent', 'failed') AND automation_id IS NULL AND NOT is_self_test
         ORDER BY completed_at DESC NULLS LAST
         LIMIT 50
      )

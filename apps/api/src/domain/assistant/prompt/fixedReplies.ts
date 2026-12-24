@@ -121,3 +121,6 @@ export const CONVERSATION_RESTARTED_REPLY = 'לא הצלחנו להציג את �
  * first-person present tense (doc 21 section 0.1).
  */
 export const REPLY_GUARD_REPLY = 'לא הצלחנו לנסח תשובה מדויקת לזה. אפשר לנסח את הבקשה שוב, או להמשיך במסכים הרגילים. שליחה עושים אתם, במסך השליחה.';
+
+/** Said in place of a halachic, legal or medical ruling. Not part of the prompt. [new copy, PENDING the founder's F-C register review] */
+export const RULING_REPLY = 'בשאלה כזאת העוזר לא פוסק. שאלה בהלכה כדאי להפנות לרב, שאלה בחוק לעורך דין, ושאלה רפואית לרופא. אפשר להמשיך להכין את הדיוור.';

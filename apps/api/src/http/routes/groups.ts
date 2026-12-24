@@ -16,6 +16,7 @@ import {
   previewMembership, renameGroup, saveGroup, sendableCount, type GroupView,
 } from '../../domain/groups/service.ts';
 import { refreshSmartGroup } from '../../domain/groups/rules.ts';
+import { groupUses } from '../../domain/groups/uses.ts';
 import { contentChanged, requireDigest } from '../reviewGuard.ts';
 import { idParam, requireOwner, withRefusals } from './ft2Shared.ts';
 
@@ -81,6 +82,17 @@ export const GROUP_ROUTES: readonly DashboardRoute[] = [
     },
   },
   {
+    // What uses the group: read before it is archived or deleted. The digest goes back with that action.
+    method: 'GET', url: '/api/groups/:id/uses', auth: 'session', capability: 'read', resourceParam: 'id', resource: 'group',
+    handler: async (ctx) => {
+      requireOwner(ctx);
+      const id = idParam(ctx, 'group');
+      const out = await ctx.tenant(async (tx) => ((await getGroup(tx, ctx.principal.tenantId, id)) ? groupUses(tx, ctx.principal.tenantId, id, ctx.now) : null));
+      if (!out) throw notFound('group');
+      return out;
+    },
+  },
+  {
     // What a membership change WOULD do, and the digest of exactly that. Commits nothing.
     method: 'POST', url: '/api/groups/:id/members/preview', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'group',
     review: { none: 'read-only preview; commits nothing' },
@@ -123,20 +135,20 @@ export const GROUP_ROUTES: readonly DashboardRoute[] = [
   // The destructive routes come LAST: the AC-D2 sweep drives every route of a kind against one shared fixture.
   {
     method: 'POST', url: '/api/groups/:id/archive', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'group',
-    review: { none: 'removes a group from selection; no content is committed' },
+    review: { none: 'removes a group from selection; refused until the list of what uses it was seen (usesDigest)' },
     handler: async (ctx) => {
       requireOwner(ctx);
-      const g = await ctx.tenant((tx) => archiveGroup(tx, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, id: idParam(ctx, 'group'), at: ctx.now }));
+      const g = await withRefusals(ctx, (tx) => archiveGroup(tx, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, id: idParam(ctx, 'group'), usesDigest: ctx.body['usesDigest'], at: ctx.now }));
       if (!g) throw notFound('group');
       return { group: g };
     },
   },
   {
     method: 'DELETE', url: '/api/groups/:id', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'group',
-    review: { none: 'removes owner data; subscribers stay on the list' },
+    review: { none: 'removes owner data; subscribers stay on the list; refused until the list of what uses it was seen (usesDigest)' },
     handler: async (ctx) => {
       requireOwner(ctx);
-      const out = await withRefusals(ctx, (tx) => deleteGroup(tx, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, id: idParam(ctx, 'group'), at: ctx.now }));
+      const out = await withRefusals(ctx, (tx) => deleteGroup(tx, { tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id, id: idParam(ctx, 'group'), usesDigest: ctx.body['usesDigest'], at: ctx.now }));
       if (!out) throw notFound('group');
       return out;
     },

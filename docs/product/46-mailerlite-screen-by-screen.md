@@ -7,30 +7,30 @@ that was not opened in the screenshots is not known from them.
 **Correction to 45.** Pictures are not blocked by a locked founder decision. The PRD asks for a warning (AC-B4); the hard block came from the UX
 doc (11, L-01), and the filter spike's result form has no picture result. Pictures are a product choice and become allowed, with rules (wave 1C).
 
-| MailerLite screen or tab | Us on 2026-12-24 | Plan |
-|---|---|---|
-| Campaigns: Sent / Drafts / Outbox with counts, search, filter, sort, thumbnails, bulk, row menu, step progress, folders | One list, newest 50; a draft cannot be reopened from it | **1A** |
-| Subscribers: list | Newest 50 only, name always "—", one count, no bulk, no sort | **1B** |
-| Subscribers: Fields | Missing | **1B** |
-| Subscribers: Segments, suggested segments | Smart groups; no field conditions, no suggestions | **1B** |
-| Subscribers: History | Finished imports are stored but not listed | **1B** |
-| Subscribers: Clean up inactive | Missing. Here "inactive" cannot mean "did not open" | **1B**, by requests and replies, with an honest explanation |
-| Subscribers: Stats | Reports page, 12 months | Wave 2: ranges, rates |
-| Pictures and logo in the message | Missing | **1C** |
-| File manager | Files for sharing; no picture library, search or delete | **1C** |
-| Account: Brand styles | Chosen again in every message | **1C** |
-| My templates | Exists, no thumbnails | **1C** |
-| Account: Company profile | Name, reply address, one identity line | Wave 2 |
-| Plan usage, Plan and billing | Backend only, no screen | Wave 2 |
-| Account: Users | Roles in the database, no screen | Wave 2 |
-| Email notifications | Daily digest only | Wave 2 |
-| Unsubscribe / Subscribe settings | Intro texts | Wave 2: reasons, by mail |
-| Preference center | Missing; a hosted page does not load for our readers | Wave 2, by mail |
-| Automations: conditions and branches | Missing | Wave 2 |
-| Forms (hosted, embedded) | Sign-up kit only | Wave 3 |
-| Domains (own sending domain) | Backend seam | Wave 3, needs the founder's mail provider account |
-| Integrations, public API, webhooks | Missing | Wave 3 |
-| Help, notifications bell, business switcher | Missing | Wave 3 |
-| Products / e-commerce, Sites | Missing; outside the PRD | Founder's decision |
-| Link tracking, opens | None, a promise to the reader | Stays out |
-| Interface and emails in other languages | Hebrew only, hard-wired | **Decided: English too.** Straight after wave 1 is merged |
+**State at the end of the first build night.** "Ahead" and "behind" are for our customer: a business whose readers sit behind filtered mail,
+mostly Hebrew, often mail-only. This compares screens we saw in four screenshots; nobody has yet run both products side by side.
+
+| MailerLite screen or tab | Us at the start | Us now | Against them |
+|---|---|---|---|
+| Campaigns: tabs, counts, search, filter, sort, thumbnails, bulk, row menu, folders | One list, newest 50 | Built | Even |
+| Subscribers: list, bulk, sort | Newest 50 | Built | Even |
+| Fields | Missing | Built | Even |
+| Segments, suggested segments | Smart groups only | Field conditions and suggestions | Even on use, fewer kinds of condition |
+| History | Not listed | Built | Even |
+| Clean up inactive | Missing | Built, by requests and replies | Different: we do not guess from opens |
+| Stats and reports | One page, 12 months | Dates, comparison, CSV | Behind on opens and clicks, by choice |
+| Pictures, logo, brand styles, file manager | Missing | Built; pictures need Amazon SES | Even once SES is connected. No design tool or stock pictures |
+| My templates | No thumbnails | Built | Behind on quantity |
+| Company profile, plan usage, users, notifications | Mostly missing | Built. No real payment provider | Behind on payment and on roles (owner and editor only) |
+| Unsubscribe page, preference centre | Intro texts | Reasons and topics, all by mail | Ahead for mail-only readers |
+| Automations with conditions | Missing | Conditions, exit, yearly dates, trial run | Behind: no drawn canvas, fewer triggers |
+| Forms | Sign-up kit | Hosted and embedded forms | Behind: no pop-up, fewer designs |
+| Integrations, API, webhooks | Missing | API and signed webhooks | Behind: no ready connections to shops |
+| Help, notifications bell, business switcher | Missing | Built | Even |
+| Owner interface in other languages | Hebrew | Hebrew and English. Readers' mail is Hebrew | Behind on number of languages |
+| Domains (own sending domain) | Backend seam | Still a seam | **Behind. Needs the founder's mail provider account** |
+| Products, Sites | Outside the PRD | Not built | Founder's decision |
+| Link tracking, opens | A promise to the reader | Stays out | Different on purpose |
+
+**Not proven, whatever the table says:** real mail clients and filters, a live assistant eval, a delivery through a real provider, a release on a
+real server, and English wording read by a native speaker.

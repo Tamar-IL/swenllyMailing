@@ -25,7 +25,7 @@ import type { ToolEnv } from './tools/registry.ts';
 import type { SetupMode } from '../setup/state.ts';
 import { auditAssistant } from './auditAssistant.ts';
 import { issuedIds, scrubItem } from './egressGuard.ts';
-import { CONVERSATION_RESTARTED_REPLY, REPLY_GUARD_REPLY } from './prompt/index.ts';
+import { CONVERSATION_RESTARTED_REPLY, REPLY_GUARD_REPLY, RULING_REPLY } from './prompt/index.ts';
 import { routeResponse } from './router.ts';
 import { guardReply, messageText } from './replyGuard.ts';
 import type { ModelClass } from '../../lib/assistantConfig.ts';
@@ -167,7 +167,7 @@ async function runTurnUnsafe(deps: LoopDeps, ids: TurnIds): Promise<AssistantErr
   };
 
   try {
-    let rejected = 0;
+    let rejected = 0, testQueued = false;
     for (let call = 0; call < cfg.maxLlmCalls; call++) {
       const w = why(); if (w === 'lost') return 'internal';
       if (w) return await finish(w);
@@ -236,12 +236,12 @@ async function runTurnUnsafe(deps: LoopDeps, ids: TurnIds): Promise<AssistantErr
       // (the scrub only removes contact details). Tool calls in the same response are untouched: they pass their own allow-list.
       const blocked = new Set<string>(); let replaced = false;
       const written = stored.flatMap((item, i) => {
-        const why = guardReply(messageText(res.output[i]!), issued);
+        const why = guardReply(messageText(res.output[i]!), issued, testQueued);
         if (why.length === 0) return [item];
         why.forEach((w) => blocked.add(w));
         if (replaced) return [];
         replaced = true;
-        return [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: REPLY_GUARD_REPLY }] }];
+        return [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: why.join() === 'ruling' ? RULING_REPLY : REPLY_GUARD_REPLY }] }];
       });
       // A replaced message leaves its reasoning item with no item to precede, and a function call of the same response with a reasoning
       // item that is no longer there: under `store: false` the provider refuses both pairs on every later turn (critic 98 S-4). The whole
@@ -265,6 +265,8 @@ async function runTurnUnsafe(deps: LoopDeps, ids: TurnIds): Promise<AssistantErr
       if (calls.length === 0) return await finish(null);
 
       for (const c of calls) {
+        // The role is read again before every tool: an owner who was demoted while the model was thinking has no tools left.
+        if (!(await db.withSystem(async (tx) => ((await tx.query(`SELECT 1 FROM tenant_members WHERE tenant_id = $1 AND user_id = $2 AND role = 'owner'`, [tenantId, turn.user_id])).rowCount ?? 0) > 0))) return await finish('cancelled');
         // One transaction: the guard (so a cancel or deadline stops us BEFORE the tool runs), the tool's own effects, its
         // tool_result and its events. A crash can no longer leave an effect with no recorded result (79 m3).
         const step = await A(async (tx) => {
@@ -283,9 +285,10 @@ async function runTurnUnsafe(deps: LoopDeps, ids: TurnIds): Promise<AssistantErr
           for (const k of cards) { await addEvent(tx, clock, tenantId, turnId, { kind: 'card', cardKind: k.kind, refId: k.id });
             await addMessage(tx, clock, tenantId, conversationId, 'card', { kind: k.kind, id: k.id }); }
           await tx.query(`UPDATE assistant_turns SET tool_calls = tool_calls + 1 WHERE id = $1`, [turnId]);
-          return { g, verdict };
+          return { g, verdict, queuedTest: effects.some((e) => e.effect === 'test_queued') };
         });
         if (step.g !== 'ok') return await stopped(step.g);
+        testQueued ||= step.queuedTest === true;
         rejected = step.verdict === 'ok' ? 0 : step.verdict === 'rejected' ? rejected + 1 : rejected;
         if (rejected >= 3) return await finish('result_rejected');
       }

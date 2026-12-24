@@ -94,3 +94,10 @@ export function sessionFrom(res: { headers: Record<string, unknown>; body: strin
   const cookie = String(Array.isArray(raw) ? raw[0] : raw).split(';')[0]!;
   return { cookie, csrfToken: (JSON.parse(res.body) as { csrfToken: string }).csrfToken };
 }
+
+/** Archive or delete a group the way the screen does: read what uses it, and send that back with the action. */
+export async function endGroup<T = unknown>(t: TestApp, session: Session, id: string, end: 'archive' | 'delete' = 'archive'): Promise<ApiResponse<T>> {
+  const uses = await api<{ digest: string }>(t, session, 'GET', `/api/groups/${id}/uses`);
+  const body = { usesDigest: uses.body.digest };
+  return end === 'archive' ? api<T>(t, session, 'POST', `/api/groups/${id}/archive`, body) : api<T>(t, session, 'DELETE', `/api/groups/${id}`, body);
+}

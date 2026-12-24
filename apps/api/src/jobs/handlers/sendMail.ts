@@ -16,6 +16,7 @@ import { HeldUntil, ProviderSuspendedError, RateLimitedError, TransientError } f
 import type { Clock } from '../../lib/clock.ts';
 import type { BlobStorePort, OutboundMailPort } from '../../ports/types.ts';
 import { audit } from '../../domain/audit/log.ts';
+import { suppressedSql } from '../../domain/broadcast/sendable.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
 import { ALLOWED_TO_IMPORTED_UNCONFIRMED, buildOutbound, type SendMailPayload } from '../../domain/mail/send.ts';
 import { isImportedUnconfirmed } from '../../domain/import/batches.ts';
@@ -49,10 +50,9 @@ async function inviteSkipReason(deps: { db: Db; clock: Clock }, imp: ImportSendD
       `SELECT status::text AS status FROM subscribers WHERE tenant_id = $1 AND id = $2 AND email = $3::citext`,
       [payload.tenantId, payload.auditSubscriberId, payload.to]);
     if (s.rows[0]?.status !== 'PENDING') return 'not_pending';
-    const sup = await tx.query(
-      `SELECT 1 FROM suppressions WHERE tenant_id = $1 AND email = $2::citext
-          AND (permanent OR expires_at IS NULL OR expires_at > $3)`, [payload.tenantId, payload.to, deps.clock.now()]);
-    if ((sup.rowCount ?? 0) > 0) return 'suppressed';
+    const sup = await tx.query<{ yes: boolean }>(
+      `SELECT ${suppressedSql('$1', '$2::citext', '$3')} AS yes`, [payload.tenantId, payload.to, deps.clock.now()]);
+    if (sup.rows[0]!.yes) return 'suppressed';
     const blocked = await tx.query<{ blocked: boolean }>(
       `SELECT is_import_blocked($1::bytea[]) AS blocked`,
       [byteaArrayLiteral(hmacAll(imp.hmac, payload.to).map((h) => h.hmac))]);

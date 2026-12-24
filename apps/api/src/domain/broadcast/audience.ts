@@ -11,6 +11,7 @@
  */
 import type { Tx } from '../../db/pool.ts';
 import { AppError } from '../../lib/errors.ts';
+import { businessStanding } from '../mail/mayLeave.ts';
 
 export type AudienceKind = 'all' | 'group';
 export type AudienceInput = { kind: AudienceKind | null; groupId: string | null };
@@ -96,11 +97,8 @@ export async function sendTimeRefusal(
   tx: Tx, input: { tenantId: string; broadcastId: string; audienceKind: AudienceKind | null; audienceGroupId: string | null; isSelfTest: boolean; materialized: boolean; at: Date },
   countSendable: (tx: Tx, tenantId: string, at: Date, groupId: string | null) => Promise<number>,
 ): Promise<SendTimeRefusal | null> {
-  const owner = await tx.query(
-    `SELECT 1 FROM tenant_members m JOIN users u ON u.id = m.user_id
-      WHERE m.tenant_id = $1 AND m.role = 'owner' AND u.status = 'active'
-        AND EXISTS (SELECT 1 FROM tenants t WHERE t.id = m.tenant_id AND t.status = 'active') LIMIT 1`, [input.tenantId]);
-  if ((owner.rowCount ?? 0) === 0) return 'owner_inactive';
+  const standing = await businessStanding(tx, input.tenantId);
+  if (!standing.active || !standing.ownerActive) return 'owner_inactive';
   if (input.isSelfTest) return null;
   // F-1 / CR-1: every audience check applies only BEFORE the first materialisation. Once the recipients are
   // materialised the send continues to that fixed list, whatever groups are created or changed later.

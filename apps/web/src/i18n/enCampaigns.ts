@@ -213,6 +213,17 @@ export const composerGone = {
   keep: 'Save as a new draft',
 } as const;
 
+export const report = {
+  leftNote: 'Anyone removed within a week of getting this campaign. Someone removed after several campaigns is listed under each.',
+  firstOf: (shown: number, all: number): string => `Showing the latest ${formatNumber(shown)} of ${formatNumber(all)}.`,
+};
+
+export const review = {
+  blocked: (n: number): string => plural(n, { one: '1 active subscriber won’t get this: the address is blocked from sending, or has no valid sign-up confirmation.',
+    two: '2 active subscribers won’t get this: the addresses are blocked from sending, or have no valid sign-up confirmation.',
+    many: '{n} active subscribers won’t get this: the addresses are blocked from sending, or have no valid sign-up confirmation.' }),
+};
+
 export const common = { cancel: 'Cancel', close: 'Close' } as const;
 
 export const errors = {

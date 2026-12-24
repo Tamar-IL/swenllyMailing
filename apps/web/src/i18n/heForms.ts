@@ -103,8 +103,8 @@ export const editor = {
     againHelp: 'מי ששלח את הטופס לא יראה אותו שוב. זה נשמר רק בדפדפן של המבקר, ולא מגיע אלינו.',
     screens: 'על איזה מסך', computer: 'מחשב', phone: 'טלפון',
     addresses: 'באילו עמודים', only: 'רק בכתובות שיש בהן', not: 'לא בכתובות שיש בהן', addressesHelp: 'חלק מהכתובת מספיק, למשל \u2066/blog\u2069. כל אחד בשורה משלו. ריק: בכל האתר.', notHelp: 'למשל \u2066/checkout\u2069, כדי לא להפריע באמצע קנייה.',
-    addressesMany: (max: number) => `עד ${num(max)} שורות.`, addressLong: (max: number) => `שורה אחת ארוכה מדי. עד ${num(max)} תווים.`,
-    dates: 'בין אילו תאריכים', from: 'מתאריך', until: 'עד תאריך (כולל)', datesHelp: 'לפי שעון ישראל. ריק: בלי הגבלה.', number: (min: number, max: number) => `כתבו מספר מ־${num(min)} עד ${num(max)}.`,
+    addressesMany: (max: number) => `עד ${num(max)} שורות.`, addressLong: (max: number) => `שורה אחת ארוכה מדי. עד ${num(max)} תווים.`, addressHash: 'אי אפשר לבחור עמוד לפי מה שבא אחרי הסימן #. מחקו את הסימן ואת מה שאחריו.',
+    dates: 'בין אילו תאריכים', from: 'מתאריך', until: 'עד תאריך (כולל)', datesHelp: 'לפי שעון ישראל. ריק: בלי הגבלה. התאריכים קובעים רק מתי הטופס נפתח מעצמו. קישור, כפתור והעמוד של הטופס ממשיכים לקבל הרשמות. כדי לסגור את ההרשמה, השהו את הטופס.', number: (min: number, max: number) => `כתבו מספר מ־${num(min)} עד ${num(max)}.`,
   },
   text: { legend: 'מה כתוב', title: 'כותרת', intro: 'טקסט קצר', introHelp: 'למה כדאי להצטרף, ומה יגיע.', button: 'המילים על הכפתור' },
   ask: {

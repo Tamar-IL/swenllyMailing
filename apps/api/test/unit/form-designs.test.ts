@@ -136,7 +136,9 @@ describe('what may be stored about where a form appears', () => {
     assert.equal(parseContent({ ...base(), look: { ...popup().look, picture: P } }).look.picture, P);
   });
   it('keeps an address as the visitor’s browser will compare it', () => {
-    assert.deepEqual(place({ only: ['  https://Shop.example/%D7%9E%D7%91%D7%A6%D7%A2%D7%99%D7%9D#top ', '/A', '/a', '#x', '100%'], not: [] }).only, ['https://shop.example/מבצעים', '/a', '100%']);
+    assert.deepEqual(place({ only: ['  https://Shop.example/%D7%9E%D7%91%D7%A6%D7%A2%D7%99%D7%9D ', '/A', '/a', ' ', '100%'], not: [] }).only, ['https://shop.example/מבצעים', '/a', '100%']);
+    // Cut at the `#`, '/#/cart' would be '/': every page of the site.
+    for (const piece of ['/#/cart', '#/members', 'https://shop.example/#top']) assert.throws(() => place({ not: [piece] }), /form_invalid/, piece);
   });
   it('says what is missing before it may go out', () => {
     const missing = (over: Partial<FormContent['place']>): string[] => missingForPublish(popup(over));

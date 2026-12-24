@@ -25,7 +25,7 @@ function NumberField({ label, value, min, max, onChange }: { label: string; valu
 function Addresses({ label, help, value, onChange }: { label: string; help: string; value: string[]; onChange: (next: string[]) => void }) {
   const [text, setText] = useState(value.join('\n'));
   const linesOf = (s: string): string[] => s.split('\n').map((l) => l.trim()).filter((l) => l !== '');
-  const wrong = (lines: string[]): string | null => (lines.length > LIMITS.addresses ? p.addressesMany(LIMITS.addresses) : lines.some((l) => l.length > LIMITS.address) ? p.addressLong(LIMITS.address) : null);
+  const wrong = (lines: string[]): string | null => (lines.length > LIMITS.addresses ? p.addressesMany(LIMITS.addresses) : lines.some((l) => l.length > LIMITS.address) ? p.addressLong(LIMITS.address) : lines.some((l) => l.includes('#')) ? p.addressHash : null);
   return (
     <TextArea
       label={label} help={help} rows={2} dir="ltr" value={text} error={wrong(linesOf(text))}

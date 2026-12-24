@@ -93,7 +93,7 @@ export function registerPublicForms(app: AppServer, deps: PublicFormDeps): void 
     });
   };
   picture('logo', (f) => f.around.brand.logo?.pictureId);
-  picture('picture', (f) => f.content.look.picture);
+  picture('picture', (f) => (f.content.look.layout === 'split' ? f.content.look.picture : null));
 
   app.post('/f/:token', {
     bodyLimit: FORM_BODY_LIMIT,

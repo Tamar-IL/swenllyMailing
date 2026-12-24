@@ -99,8 +99,8 @@ export const editor = {
     againHelp: 'Anyone who sent the form doesn’t see it again. This is kept only in the visitor’s own browser and never reaches us.',
     screens: 'On which screens', computer: 'Computer', phone: 'Phone',
     addresses: 'On which pages', only: 'Only on addresses containing', not: 'Not on addresses containing', addressesHelp: 'Part of the address is enough, for example /blog. One per line. Empty: the whole site.', notHelp: 'For example /checkout, so it doesn’t interrupt a purchase.',
-    addressesMany: (max: number) => `Up to ${num(max)} lines.`, addressLong: (max: number) => `One line is too long. Up to ${num(max)} characters.`,
-    dates: 'Between which dates', from: 'From', until: 'Until (inclusive)', datesHelp: 'Israel time. Empty: no limit.', number: (min: number, max: number) => `Enter a number from ${num(min)} to ${num(max)}.`,
+    addressesMany: (max: number) => `Up to ${num(max)} lines.`, addressLong: (max: number) => `One line is too long. Up to ${num(max)} characters.`, addressHash: 'A page can’t be chosen by what comes after the # sign. Remove the sign and everything after it.',
+    dates: 'Between which dates', from: 'From', until: 'Until (inclusive)', datesHelp: 'Israel time. Empty: no limit. The dates only decide when the form opens by itself. A link, a button and the form’s own page keep taking sign-ups. To close sign-up, pause the form.', number: (min: number, max: number) => `Enter a number from ${num(min)} to ${num(max)}.`,
   },
   text: { legend: 'What it says', title: 'Title', intro: 'Short text', introHelp: 'Why join, and what they will get.', button: 'Button words' },
   ask: {

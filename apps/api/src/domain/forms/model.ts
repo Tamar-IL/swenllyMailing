@@ -68,9 +68,9 @@ export function complete(c: FormContent): FormContent {
   return { ...c, look: { ...c.look, corners: c.look.corners ?? 'soft', align: c.look.align ?? 'start', picture: c.look.picture ?? null }, place: { ...DEFAULT_PLACE, ...c.place } };
 }
 
-/** An address or a piece of one, as the visitor's browser will compare it: readable letters, small, without what follows a `#`. */
+/** An address or a piece of one, as the visitor's browser will compare it: readable letters, small. */
 export function addressPiece(raw: string): string {
-  const s = raw.split('#')[0]!.trim();
+  const s = raw.trim();
   let out = s;
   try { out = decodeURI(s); } catch { /* a lone "%": compared as written */ }
   return cleanText(out).toLowerCase();
@@ -93,6 +93,8 @@ function parsePlace(raw: unknown): FormPlace {
     return [...new Set(list.map((x: unknown) => {
       if (typeof x !== 'string') return bad('form_invalid', { field: `place.${key}` });
       if (x.length > FORM_LIMITS.address) bad('form_text_too_long', { field: `place.${key}`, max: FORM_LIMITS.address });
+      // The browser compares without what follows a `#`. Cut, `/#/cart` would be `/`: every page of the site.
+      if (x.includes('#')) bad('form_invalid', { field: `place.${key}` });
       return addressPiece(x);
     }).filter((x) => x !== ''))];
   };

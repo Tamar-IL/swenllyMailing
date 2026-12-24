@@ -135,6 +135,12 @@ describe('a picture beside the form', () => {
     const page = await t.app.http.inject({ method: 'GET', url: `/f/${f.token}` });
     assert.ok(page.body.includes(`src="/f/${f.token}/picture"`)); assert.match(String(page.headers['content-security-policy']), /img-src 'self'/);
     assert.equal((await pic()).statusCode, 200); assert.match(String((await pic()).headers['content-type']), /^image\/jpeg$/);
+    const live = f; f = await save(f, { look: { ...f.content.look, layout: 'card' } }); assert.equal((await pic()).statusCode, 404, 'a layout that shows no picture opens none');
+    f = await save(f, { look: live.content.look }); assert.equal((await pic()).statusCode, 200);
+    for (const piece of ['/#/cart', '#/members']) for (const key of ['only', 'not']) {
+      const r = await api<{ error: string }>(t, s, 'POST', `/api/forms/${f.id}/draft`, { content: { ...f.content, place: { ...f.content.place, [key]: [piece] } }, rev: f.rev });
+      assert.deepEqual([r.status, r.body.error], [400, 'form_invalid'], `${key} ${piece}`);
+    }
     // Taken out of the library while a form shows it: still there, and the library says where it is used.
     const uses = (await api<{ uses: { kind: string; id: string }[] }>(t, s, 'GET', `/api/pictures/${id}`)).body.uses;
     assert.deepEqual(uses.map((u) => [u.kind, u.id]), [['form', f.id]]);

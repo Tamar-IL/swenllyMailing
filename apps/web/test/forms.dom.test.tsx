@@ -227,6 +227,8 @@ describe('a form for the owner\'s own site', () => {
     const n = drafts(log).length;
     fireEvent.change(ui.getByLabelText(p.not), { target: { value: Array.from({ length: 11 }, (_, i) => `/${i}`).join('\n') } });
     assert.ok(ui.getByText(p.addressesMany(10))); await wait(1000); assert.equal(drafts(log).length, n);
+    fireEvent.change(ui.getByLabelText(p.not), { target: { value: '/#/cart' } });
+    assert.ok(ui.getByText(p.addressHash)); await wait(1000); assert.equal(drafts(log).length, n);
   });
   it('without any way to open says it waits for a link, and a page shows none of this', async () => {
     editing({ ...popup, place: { ...popup.place, after: null } });

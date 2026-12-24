@@ -131,7 +131,8 @@ export const clockOf = (zone: string): string => `שעון ${zones[zone] ?? zone
 export const sending = {
   replies: 'לאן מגיעות התשובות',
   label: 'הודעות פרסומיות',
-  labelToggle: 'להוסיף "פרסומת" בתחילת הנושא של כל דיוור',
+  labelAlways: 'כל דיוור יוצא עם המילה [פרסומת] בתחילת הנושא. אנחנו מוסיפים אותה בעצמנו.',
+  labelWhy: 'החוק מחייב לסמן כך הודעות פרסומת, ולכן אי אפשר לכבות את הסימון.',
 } as const;
 
 export const signup = {

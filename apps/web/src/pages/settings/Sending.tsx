@@ -1,13 +1,13 @@
 /** Where the replies go (behind a code mailed to the new address), and the label of commercial messages. */
 import { useState, type ReactNode } from 'react';
-import { Button, Checkbox, CodeField, EmailField } from '../../components/primitives.tsx';
+import { Button, CodeField, EmailField } from '../../components/primitives.tsx';
 import { Section } from '../../components/status.tsx';
 import { Machine } from '../../lib/bidi.tsx';
 import * as ac from '../../i18n/heAccount.ts';
 import * as he from '../../i18n/he.ts';
 import { api, ApiError } from '../../lib/api.ts';
 import { useAuth, useToast } from '../../lib/hooks.tsx';
-import { useSettingsForm, type SectionProps } from './useSettingsForm.tsx';
+import type { SectionProps } from './useSettingsForm.tsx';
 
 function ReplyTo({ view, onChanged }: { view: SectionProps['view']; onChanged: () => void }) {
   const toast = useToast();
@@ -44,15 +44,13 @@ function ReplyTo({ view, onChanged }: { view: SectionProps['view']; onChanged: (
 }
 
 export function SendingSection(props: SectionProps & { reload: () => void }) {
-  const { v, set, footer } = useSettingsForm(props);
   return (
     <>
       <Section title={ac.sending.replies}><ReplyTo view={props.view} onChanged={props.reload} /></Section>
       <Section title={ac.sending.label}>
-        <Checkbox label={ac.sending.labelToggle} checked={v.commercialLabel} onChange={(x) => set('commercialLabel', x)} />
-        <p className="field__help">{he.settings.commercialLabelNote}</p>
+        <p>{ac.sending.labelAlways}</p>
+        <p className="field__help">{ac.sending.labelWhy}</p>
       </Section>
-      {footer}
     </>
   );
 }

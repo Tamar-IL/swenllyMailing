@@ -152,6 +152,12 @@ describe('several businesses', () => {
     } finally { Object.defineProperty(window.location, 'assign', { value: original, configurable: true }); }
   });
 
+  it('the advertising label is shown as fixed, with the reason, and is nothing to switch', async () => {
+    const { ui } = mount('/settings/sending');
+    await ui.findByText(ac.sending.labelAlways); await ui.findByText(ac.sending.labelWhy);
+    assert.equal(ui.queryAllByRole('checkbox').length, 0);
+  });
+
   it('every request says which business the page shows, uploads too', async () => {
     const { ui, log } = mount('/settings/business');
     await ui.findByLabelText(ac.business.phone);

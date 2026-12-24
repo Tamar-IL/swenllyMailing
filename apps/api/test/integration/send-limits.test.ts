@@ -55,16 +55,16 @@ async function testMail(s: Setup): Promise<void> {
     subject: 'בדיקה', textBody: 'x', meter: { tenantId: s.shop.id, mailing: false } });
 }
 
-describe('a limit of 10 a day, one test mail, a mailing to 22', () => {
+describe('a limit of 10 a day, two test mails, a mailing to 22', () => {
   let s: Setup;
   before(async () => { assert.ok(clusterIsUp()); s = await setup('limit22', 22, 10); });
   after(async () => { await s?.t.drop(); });
 
-  it('counts the test mail, sends 9, and finishes on the third day with nobody failed', async () => {
-    await testMail(s);
+  it('counts the test mails, sends 8, and finishes on the third day with nobody failed', async () => {
+    await testMail(s); await testMail(s);
     const { broadcast } = await composeBroadcast(s.t, s.shop.id, { subject: 'עדכון' });
     await s.t.app.worker.drain();
-    assert.equal(mailingsTo(s.accepted(), 'עדכון').length, 9, 'the test took one of the ten');
+    assert.equal(mailingsTo(s.accepted(), 'עדכון').length, 8, 'the two tests took two of the ten');
     await s.clock.advance(DAY); await s.t.app.worker.drain();
     await s.clock.advance(DAY); await s.t.app.worker.drain();
     const to = mailingsTo(s.accepted(), 'עדכון');

@@ -4,9 +4,10 @@ import { Button, Loading, Modal } from '../primitives.tsx';
 import { InfoStrip } from '../status.tsx';
 import { DesignFrame, estimateHeight } from './DesignFrame.tsx';
 import { Toggle } from './PreviewPane.tsx';
-import * as he from '../../i18n/heDesigner.ts';
-import * as hp from '../../i18n/hePictures.ts';
-import { shell } from '../../i18n/he.ts';
+import { designer as he } from '../../i18n/index.ts';
+import { pictures as hp } from '../../i18n/index.ts';
+import { main } from '../../i18n/index.ts';
+const shell = main.shell;
 import { UserText } from '../../lib/bidi.tsx';
 import type { GalleryItem, TemplateList, TemplateView } from '../../lib/api.ts';
 import { useQuery } from '../../lib/hooks.tsx';
@@ -53,7 +54,7 @@ function Contents({ onPick, onTemplate }: Pick<GalleryProps, 'onPick' | 'onTempl
       {gallery.error ? <InfoStrip tone="warn"><p role="alert">{he.gallery.loadFailed}</p></InfoStrip> : null}
       <ul className="gallery-grid">
         {items.map((i) => (
-          <Card key={i.key} name={i.name} height={estimateHeight(i.design, 600)} src={`/api/design-gallery/preview?key=${encodeURIComponent(i.key)}${branded ? '&brand=1' : ''}`} onUse={() => onPick(branded && i.branded ? { ...i, design: i.branded } : i)} />
+          <Card key={i.key} name={he.gallery.itemName(i.key, i.name)} height={estimateHeight(i.design, 600)} src={`/api/design-gallery/preview?key=${encodeURIComponent(i.key)}${branded ? '&brand=1' : ''}`} onUse={() => onPick(branded && i.branded ? { ...i, design: i.branded } : i)} />
         ))}
       </ul>
       {onTemplate && own.length > 0 ? (

@@ -45,7 +45,7 @@ import { findTenantById, type TenantRow } from '../../domain/tenant/resolveAddre
 import { sendTimeRefusal, type SendTimeRefusal } from '../../domain/broadcast/audience.ts';
 import { findBroadcast, type BroadcastRow, type ComposeConfig } from '../../domain/broadcast/compose.ts';
 import {
-  claimNextRecipient, countRemaining, countSendable, failExhaustedRecipients, materializeRecipients,
+  claimNextRecipient, countRemaining, countSendable, failExhaustedRecipients, heldAtClaim, materializeRecipients,
   skipInactiveRecipients, skipSuppressedRecipients,
 } from '../../domain/broadcast/materialize.ts';
 import { estimateSend, releaseRoom, reserveRoom, sendingCapacity, type SendingDeps } from '../../domain/delivery/capacity.ts';
@@ -327,8 +327,9 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
         // The same order of locks as above and as the sweep: the automation, then the row.
         if (automationId !== null) await tx.query(`SELECT 1 FROM automations WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE`, [tenantId, automationId]);
         const claimed = await claimNextRecipient(tx, tenantId, prepared.broadcast.id, deps.clock.now(), { staleAfter, maxAttempts: deps.pace.maxSendAttempts });
-        if (claimed === null || automationId === null) return claimed;
-        return await droppedAtClaim(tx, tenantId, automationId, claimed.id, claimed.subscriberId, deps.clock.now()) ? 'left' as const : claimed;
+        if (claimed === null) return null;
+        if (automationId !== null && await droppedAtClaim(tx, tenantId, automationId, claimed.id, claimed.subscriberId, deps.clock.now())) return 'left' as const;
+        return await heldAtClaim(tx, tenantId, claimed.id, deps.clock.now()) ? 'left' as const : claimed;
       });
       if (!recipient) break;
       if (recipient === 'left') { i--; continue; }   // nothing was sent, and the row is no longer in the queue

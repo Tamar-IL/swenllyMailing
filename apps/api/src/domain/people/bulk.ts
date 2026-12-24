@@ -17,7 +17,9 @@ import type { Tx } from '../../db/pool.ts';
 import { digestMatches, reviewDigest } from '../../lib/reviewDigest.ts';
 import { audit, auditRefusalThrottled } from '../audit/log.ts';
 import { GroupError, lockUsableGroup } from '../groups/service.ts';
+import { EXPORT_EN } from '../../i18n/people.en.ts';
 import { EXPORT_HE } from '../../i18n/people.he.ts';
+import type { Lang } from '../../i18n/lang.ts';
 import { fieldDefs } from './fields.ts';
 import { readSelection, resolveSelection } from './list.ts';
 import type { SubscriberStatus } from '../dashboard/subscribers.ts';
@@ -153,7 +155,7 @@ async function unsubscribeMany(tx: Tx, input: { tenantId: string; userId: string
 // ---- the file -------------------------------------------------------------------------------------------
 
 /** The owner's own list, to keep or take elsewhere. No token, no internal id and no private note is in it. */
-export async function exportPeople(tx: Tx, input: { tenantId: string; userId: string; selection: unknown; at: Date }): Promise<{ header: string[]; rows: string[][] }> {
+export async function exportPeople(tx: Tx, input: { tenantId: string; userId: string; selection: unknown; at: Date; lang?: Lang }): Promise<{ header: string[]; rows: string[][] }> {
   const all = input.selection === null;
   const ids = all ? null : (await resolveSelection(tx, input.tenantId, await readSelection(tx, input.tenantId, input.selection), input.at)).map((p) => p.id);
   const defs = await fieldDefs(tx, input.tenantId);
@@ -169,10 +171,10 @@ export async function exportPeople(tx: Tx, input: { tenantId: string; userId: st
       WHERE s.tenant_id = $1 AND NOT s.is_test AND ($2::uuid[] IS NULL OR s.id = ANY($2::uuid[])) ORDER BY s.email`, [input.tenantId, ids]);
   await audit(tx, { tenantId: input.tenantId, action: 'subscribers.exported', decision: 'accepted', actorType: 'user', actorUserId: input.userId, at: input.at,
     detail: { rows: r.rows.length, all } });
-  const h = EXPORT_HE.header;
+  const words = input.lang === 'en' ? EXPORT_EN : EXPORT_HE, h = words.header;
   return {
     header: [h.email, h.name, h.status, h.source, h.joined, h.left, h.groups, ...defs.map((d) => d.name)],
-    rows: r.rows.map((x) => [x.email, x.name ?? '', EXPORT_HE.status[x.status] ?? x.status, EXPORT_HE.source[x.source] ?? x.source, x.joined ?? '', x.left_on ?? '', x.groups ?? '',
+    rows: r.rows.map((x) => [x.email, x.name ?? '', words.status[x.status] ?? x.status, words.source[x.source] ?? x.source, x.joined ?? '', x.left_on ?? '', x.groups ?? '',
       ...defs.map((d) => x.fields?.[d.id] ?? '')]),
   };
 }

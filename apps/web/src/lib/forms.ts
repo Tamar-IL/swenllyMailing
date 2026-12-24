@@ -2,7 +2,7 @@
 import type { PaletteId } from './api.ts';
 import { ApiError } from './api.ts';
 import { fallbackMessage } from './ft2.ts';
-import * as t from '../i18n/heForms.ts';
+import { forms as t } from '../i18n/index.ts';
 
 export type FormStatus = 'draft' | 'active' | 'paused' | 'archived';
 export type FormField = { kind: 'name'; label: string; required: boolean } | { kind: 'field'; fieldId: string; label: string; required: boolean };

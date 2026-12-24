@@ -10,7 +10,7 @@ import { LoadError, UploadPanel } from '../components/import.tsx';
 import type { ImportConfig } from '../lib/api.ts';
 import { useImportIntake } from '../lib/useImportIntake.ts';
 import { useQuery } from '../lib/hooks.tsx';
-import * as he from '../i18n/he.ts';
+import { main as he } from '../i18n/index.ts';
 
 export function ImportUploadScreen() {
   const config = useQuery<ImportConfig>('/api/imports/config');

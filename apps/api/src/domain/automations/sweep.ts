@@ -16,6 +16,7 @@ import { restUntil } from '../../lib/restTimes.ts';
 import { audit } from '../audit/log.ts';
 import { automationAllowance } from '../billing/entitlements.ts';
 import { groupHeld, refreshSmartGroup } from '../groups/rules.ts';
+import { leftOutSql, pausedSql } from '../preferences/held.ts';
 import { findTenantById } from '../tenant/resolveAddress.ts';
 import { LATE_DAYS, MAX_ROUNDS, STEP_ORDER_SQL, orderSteps, type FlowStep, type LeftReason, type TriggerKind } from './flow.ts';
 
@@ -72,7 +73,9 @@ export const checkRef = (s: Pick<FlowStep, 'checkKind' | 'groupId' | 'messageId'
 export const sendableSql = (at: string): string => `s.status = 'ACTIVE' AND NOT s.is_test
   AND EXISTS (SELECT 1 FROM consent_records c WHERE c.tenant_id = s.tenant_id AND c.subscriber_id = s.id
                  AND c.state = 'confirmed' AND c.revoked_at IS NULL AND c.trust_basis = 'dmarc_verified')
-  AND NOT EXISTS (SELECT 1 FROM suppressions sup WHERE sup.tenant_id = s.tenant_id AND sup.email = s.email AND (sup.permanent OR sup.expires_at > ${at}))`;
+  AND NOT EXISTS (SELECT 1 FROM suppressions sup WHERE sup.tenant_id = s.tenant_id AND sup.email = s.email AND (sup.permanent OR sup.expires_at > ${at}))
+  -- A break they asked for: they wait in front of the step; the lateness limit then drops what is long past.
+  AND NOT ${pausedSql(at)}`;
 
 // ---- entering -----------------------------------------------------------------------------------
 
@@ -317,13 +320,16 @@ async function answer(t: Turn): Promise<void> {
   await record(t, readyFor(t), `CASE WHEN ${checkSql(t.step, '$6', thisGo)} THEN 'yes' ELSE 'no' END`, 'true', [checkRef(t.step)]);
 }
 
+/** Not somebody who left out the topic the automation starts from: they are neither written to nor "waiting for room". */
+const TOPIC_KEPT = `NOT EXISTS (SELECT 1 FROM automations au WHERE au.tenant_id = r.tenant_id AND au.id = r.automation_id AND au.trigger_group_id IS NOT NULL AND ${leftOutSql('au.trigger_group_id')})`;
+
 /** Put the message in the ordinary send queue, for as many as the plan allows. Whoever cannot be written to yet stays, up to the lateness limit. */
 async function sendMessage(t: Turn, allowance: number): Promise<number> {
   const { tx, tenantId, step, at } = t;
   if (allowance === 0) return 0;
   const r = await tx.query(
     `INSERT INTO broadcast_recipients (tenant_id, broadcast_id, subscriber_id, occurrence, queued_at)
-     SELECT $1, $3, r.subscriber_id, r.occurrence, $4 FROM ${readyFor(t)} AND ${sendableSql('$4')}
+     SELECT $1, $3, r.subscriber_id, r.occurrence, $4 FROM ${readyFor(t)} AND ${sendableSql('$4')} AND ${TOPIC_KEPT}
       ORDER BY r.next_due_at, r.id LIMIT $6
      -- Dropped when they left, and they came back into the same go: it never went out, so it goes back in the queue.
      ON CONFLICT (broadcast_id, subscriber_id, occurrence) DO UPDATE SET status = 'queued', skip_reason = NULL, queued_at = $4, sending_at = NULL, send_attempts = 0
@@ -338,7 +344,7 @@ async function sendMessage(t: Turn, allowance: number): Promise<number> {
 }
 
 const someoneIsStuck = async (t: Turn): Promise<boolean> =>
-  ((await t.tx.query(`SELECT 1 FROM ${readyFor(t)} AND ${sendableSql('$4')} LIMIT 1`, base(t))).rowCount ?? 0) > 0;
+  ((await t.tx.query(`SELECT 1 FROM ${readyFor(t)} AND ${sendableSql('$4')} AND ${TOPIC_KEPT} LIMIT 1`, base(t))).rowCount ?? 0) > 0;
 
 /** Somebody new, somebody waiting since before a pause, or a row a crash left half sent: one job per message at a time (the key). The job itself knows about windows, holds and batches. */
 async function wakeSender({ tx, tenantId, step, at }: Turn, queue: Queue, added: number): Promise<void> {

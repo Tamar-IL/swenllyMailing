@@ -22,9 +22,10 @@ import { InfoStrip } from './status.tsx';
 import { AudiencePicker, RecipientsFact, choosableGroups, whoGets } from './audience.tsx';
 import { DesignFrame, estimateHeight } from './designer/DesignFrame.tsx';
 import { defaultSchedule, resolveSchedule, SchedulePicker } from './designer/SchedulePicker.tsx';
-import * as heD from '../i18n/heDesigner.ts';
+import { designer as heD } from '../i18n/index.ts';
 import { Machine, UserText } from '../lib/bidi.tsx';
-import * as he from '../i18n/he.ts';
+import { main as he } from '../i18n/index.ts';
+import { preferences as hp } from '../i18n/index.ts';
 import {
   api, ApiError, type AudienceChoice, type BroadcastReview, type GroupView, type ScheduleOutcome,
 } from '../lib/api.ts';
@@ -244,6 +245,8 @@ export function SendModal(p: SendModalProps) {
                   ? he.interpolate(he.sendModal.excludedGroup, { k: formatNumber(review.audience.excluded.pending) }).join('')
                   : he.interpolate(he.composer.recipientsExcluded, { n: formatNumber(review.audience.excluded.pending) }).join('')}
               </div>
+              {review.audience.excluded.notChosen ? <div className="footnote">{hp.held.choice(review.audience.excluded.notChosen)}</div> : null}
+              {review.audience.excluded.paused ? <div className="footnote">{hp.held.pause(review.audience.excluded.paused)}</div> : null}
             </Pair>
             <Pair label={he.sendModal.subject}><UserText value={review.subject} /></Pair>
             {review.subjectB ? <Pair label={heD.schedule.subjectSecond}><UserText value={review.subjectB} /></Pair> : null}
@@ -262,7 +265,7 @@ export function SendModal(p: SendModalProps) {
                 width={600} height={estimateHeight(review.design, 600)} title={heD.preview.frame}
               />
             </div>
-          ) : <pre className="paste-block paste-block--compact review-body" dir="auto" aria-label={he.sendModal.body}>{review.bodyText}</pre>}
+          ) : <pre className="paste-block paste-block--compact review-body" dir="rtl" lang="he" aria-label={he.sendModal.body}>{review.bodyText}</pre>}
           <SchedulePicker value={schedule} onChange={(v) => { setSchedule(v); setRefusal(null); }} restUntil={review.restUntil ?? null} />
           {refusal ? <InfoStrip tone="warn"><p role="alert">{refusal}</p></InfoStrip> : null}
           {/* Critic m-3: the line promises the assistant is held off, so it exists only when there is one. */}

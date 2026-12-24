@@ -175,7 +175,7 @@ export type SubscriberStatus = 'ACTIVE' | 'PENDING' | 'UNSUBSCRIBED' | 'BOUNCED'
 
 export type Me = {
   /** `member` is an editor: prepares, never sends or changes who receives. */
-  user: { id: string; email: string; displayName: string; role: 'owner' | 'member' };
+  user: { id: string; email: string; displayName: string; role: 'owner' | 'member'; uiLang?: 'he' | 'en' | null };
   tenant: {
     id: string; slug: string; displayName: string; ownerEmail: string;
     consentMode: 'double_opt_in' | 'single_opt_in';
@@ -195,7 +195,7 @@ export type Heartbeat = {
 };
 
 export type ActionStripCard = {
-  kind: 'sending_stopped' | 'broadcast_paused' | 'quarantine' | 'approvals' | 'bounces' | 'broadcast_failed' | 'rate_limited' | 'files_waiting';
+  kind: 'sending_stopped' | 'broadcast_paused' | 'quarantine' | 'approvals' | 'bounces' | 'broadcast_failed' | 'rate_limited' | 'files_waiting' | 'drafts_ready' | 'drafts_returned';
   severity: 'warn' | 'danger';
   count: number;
   latestAt?: string;
@@ -361,6 +361,7 @@ export type BroadcastSummary = {
 };
 
 export type BroadcastReport = BroadcastSummary & {
+  held?: { choice: number; pause: number };
   design?: EmailDesign | null;
   subjectB?: string | null;
   variants?: VariantResult[];
@@ -923,7 +924,7 @@ export type GroupView = {
 };
 
 export type GroupMemberRow = {
-  subscriberId: string; email: string; status: string; addedAt: string; source: 'import' | 'manual' | 'rule' | 'form';
+  subscriberId: string; email: string; status: string; addedAt: string; source: 'import' | 'manual' | 'rule' | 'form' | 'preference';
 };
 export type GroupMembersPage = { rows: GroupMemberRow[]; total: number; page: number };
 
@@ -963,7 +964,8 @@ export type TestSendView = {
 export type TestAddress = { id: string | null; email: string; kind: 'login' | 'verified' };
 export type TestAddresses = {
   addresses: TestAddress[];
-  limits: { perHour: number; perDay: number; hourRemaining: number; dayRemaining: number };
+  /** Not known for an editor: they are told when the limit is reached. */
+  limits: { perHour: number; perDay: number; hourRemaining: number; dayRemaining: number } | null;
 };
 
 export type AudienceKind = 'all' | 'group';
@@ -995,6 +997,7 @@ export type BroadcastReview = {
   /** Now is Shabbat or a festival: a send confirmed now waits until this moment. */
   restUntil?: string | null;
   sendLockedAt: string | null;
+  ready?: Handover['ready']; returned?: Handover['returned'];
   fromTemplateId: string | null;
   /** How long this send takes at today's limit. */
   pace?: { days: number | null; today: number; perDay: number; ahead: number; people: number; dailyLimit: number; finishAt: string | null };
@@ -1004,12 +1007,15 @@ export type BroadcastReview = {
     groupGone?: boolean;
     choiceRequired: boolean; sendable: number;
     /** Counts of people left out, by reason (an object, not a number). */
-    excluded: { pending: number; unsubscribed: number; bounced: number; suppressed: number; test: number };
+    excluded: { pending: number; unsubscribed: number; bounced: number; suppressed: number; test: number; notChosen?: number; paused?: number };
   };
 };
 
 /** The pre-lint refusals `schedule` returns as `{ ok: false, reason }` with no lint attached. */
 export type AudienceRefusalReason = 'audience_unchosen' | 'audience_group_unusable' | 'audience_empty';
+
+/** A draft an editor called ready for an owner, or one the owner gave back. */
+export type Handover = { ready: { at: string; by: string | null } | null; returned: { at: string; by: string | null; note: string | null } | null };
 
 /** `GET /api/templates`: the list plus what a NEW template is written around. */
 export type TemplateList = { templates: TemplateView[]; footerPreview: string; senderIdentificationConfigured: boolean };

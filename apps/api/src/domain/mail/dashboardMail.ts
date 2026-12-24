@@ -18,10 +18,14 @@
  * opening the message. On a restricted device that is the shortest path there is.
  */
 import { formatIsraeliDateTime } from '../../lib/hebrew.ts';
+import type { Lang } from '../../i18n/lang.ts';
+import { ENGLISH_TEMPLATES } from './dashboardMail.en.ts';
+import { oneLine, said, wrap } from './ownerMailText.ts';
 
 export type DashboardTemplateId = 'password_reset_code' | 'reply_to_verification_code' | 'broadcast_paused_notice'
-  | 'webhook_paused_notice' | 'api_invites_notice' | 'form_paused_notice' | 'automation_notice' | 'team_invite_code' | 'team_changed_notice'
-  | 'broadcast_done_notice' | 'broadcast_failed_notice' | 'new_subscribers_notice' | 'import_done_notice' | 'trouble_notice' | 'account_approved_notice';
+  | 'automation_notice' | 'team_invite_code' | 'team_changed_notice' | 'webhook_paused_notice' | 'api_invites_notice' | 'form_paused_notice'
+  | 'broadcast_done_notice' | 'broadcast_failed_notice' | 'new_subscribers_notice' | 'import_done_notice' | 'trouble_notice' | 'account_approved_notice'
+  | 'draft_ready_notice' | 'draft_returned_notice';
 
 /** Templates whose job payload carries a live code (and so must scrub it). */
 export const CODE_TEMPLATE_IDS: readonly DashboardTemplateId[] = ['password_reset_code', 'reply_to_verification_code', 'team_invite_code'];
@@ -108,16 +112,6 @@ function replyToVerificationCode(p: DashboardTemplateParams): RenderedMail {
     ].join('\n'),
   };
 }
-
-/**
- * One line of a name somebody typed (a business, a person, a message) inside a mail of OURS: no links, no line breaks, short
- * enough for a 72-character line. A mail program also turns a bare "example.com" into a link, so the dots that make a domain or
- * an address become spaces: the name can still be recognised and there is nothing to press.
- */
-const DOMAIN = /[\p{L}\p{N}_-]+(?:[.\u3002\uFF0E\uFF61][\p{L}\p{N}_-]+)*[.\u3002\uFF0E\uFF61]\p{L}[\p{L}\p{N}-]+(?:[/:?#]\S*)?/gu;
-const said = (v: string | null | undefined, max = 30): string =>
-  (v ?? '').normalize('NFC').replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').replace(/[a-z][a-z0-9+.-]*:\/\/\S*/gi, '')
-    .replace(DOMAIN, (d) => d.replace(/[/:?#].*$/u, '').replace(/[.\u3002\uFF0E\uFF61]/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, max);
 
 /** Why a broadcast stopped, in the owner's words (no internal codes). */
 const PAUSE_REASON_COPY: Record<string, string> = {
@@ -207,18 +201,6 @@ function webhookPausedNotice(p: DashboardTemplateParams): RenderedMail {
       '',
     ].join('\n'),
   };
-}
-
-/** One line of the owner's own words in our mail: no address to click, and short enough for the 72-character rule. */
-const oneLine = (v: string, max: number): string => { const t = v.replace(/https?:\/\/\S*/gi, '').replace(/\s+/g, ' ').trim(); return [...t].length > max ? `${[...t].slice(0, max - 1).join('')}…` : t; };
-function wrap(text: string, width = 66): string[] {
-  const lines: string[] = [];
-  for (const word of text.split(' ')) {
-    const last = lines.at(-1);
-    if (last !== undefined && last.length + 1 + word.length <= width) lines[lines.length - 1] = `${last} ${word}`;
-    else lines.push(oneLine(word, width));
-  }
-  return lines;
 }
 
 const INVITES_PAUSE_COPY: Record<string, string> = {
@@ -349,6 +331,24 @@ function accountApprovedNotice(p: DashboardTemplateParams): RenderedMail {
   };
 }
 
+/** To each owner. The words in quotes were typed by a person, so they go through `said`, like the subject. */
+function draftReadyNotice(p: DashboardTemplateParams): RenderedMail {
+  return {
+    subject: 'דיוור מוכן ומחכה לאישור שלכם',
+    textBody: ['שלום,', '', ...wrap(`${said(p.who, 40) || 'עורך בצוות'} הכין דיוור וסימן שהוא מוכן.`), ...wrap(`הנושא: ${said(p.broadcastSubject, 60)}`), '',
+      'היכנסו ללוח הבקרה, למסך "דיוורים", ופתחו את הטיוטה. משם אפשר לבדוק', 'ולשלוח, או להחזיר אותה עם הערה.', '', 'שום דבר לא נשלח בלי אישור שלכם.', ''].join('\n'),
+  };
+}
+
+function draftReturnedNotice(p: DashboardTemplateParams): RenderedMail {
+  const note = said(p.note, 500);
+  return {
+    subject: 'דיוור שהכנתם חזר אליכם לתיקון',
+    textBody: ['שלום,', '', ...wrap(`${said(p.who, 40) || 'בעל העסק'} בדק את הדיוור והחזיר אותו אליכם.`), ...wrap(`הנושא: ${said(p.broadcastSubject, 60)}`), '',
+      ...(note === '' ? [] : ['ההערה:', ...wrap(note), '']), 'תקנו את הטיוטה במסך "דיוורים", וסמנו שוב שהיא מוכנה.', ''].join('\n'),
+  };
+}
+
 function troubleNotice(p: DashboardTemplateParams): RenderedMail {
   const n = p.count ?? 0;
   if (p.reason === 'stopped_bounces' || p.reason === 'stopped_complaints') {
@@ -403,6 +403,8 @@ const TEMPLATES: Record<DashboardTemplateId, (p: DashboardTemplateParams) => Ren
   import_done_notice: importDoneNotice,
   trouble_notice: troubleNotice,
   account_approved_notice: accountApprovedNotice,
+  draft_ready_notice: draftReadyNotice,
+  draft_returned_notice: draftReturnedNotice,
   webhook_paused_notice: webhookPausedNotice,
   api_invites_notice: apiInvitesNotice,
   automation_notice: automationNotice,
@@ -412,9 +414,9 @@ const TEMPLATES: Record<DashboardTemplateId, (p: DashboardTemplateParams) => Ren
 export const DASHBOARD_TEMPLATE_IDS = Object.keys(TEMPLATES) as DashboardTemplateId[];
 
 export function renderDashboardMail(
-  id: DashboardTemplateId, params: DashboardTemplateParams,
+  id: DashboardTemplateId, params: DashboardTemplateParams, lang: Lang = 'he',
 ): RenderedMail {
-  const fn = TEMPLATES[id];
+  const fn = (lang === 'en' ? ENGLISH_TEMPLATES : TEMPLATES)[id];
   if (!fn) throw new Error(`unknown dashboard mail template: ${id}`);
   return fn(params);
 }
@@ -442,6 +444,8 @@ export function assertDashboardMailRules(mail: RenderedMail): string[] {
 
 /** The `send_dashboard_mail` job payload. No rendered text on the queue — only the inputs. */
 export type SendDashboardMailPayload = {
+  /** The inviter's screen language, for a recipient who has no account. */
+  lang?: Lang;
   templateId: DashboardTemplateId;
   to: string;
   /** ISO instant of the event, so a retry renders the time the owner would originally have seen. */

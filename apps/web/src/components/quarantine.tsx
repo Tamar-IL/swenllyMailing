@@ -17,7 +17,7 @@ import { Machine } from '../lib/bidi.tsx';
 import { LintBlockGlyph } from './icons.tsx';
 import { Checkbox, TextField } from './primitives.tsx';
 import { InfoStrip } from './status.tsx';
-import * as he from '../i18n/he.ts';
+import { main as he } from '../i18n/index.ts';
 import { formatNumber } from '../lib/format.ts';
 import { ApiError, type QuarantineDiagnostics } from '../lib/api.ts';
 

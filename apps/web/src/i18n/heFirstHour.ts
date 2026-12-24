@@ -40,3 +40,32 @@ export const pace = {
   overdue: 'ההזמנה עוד לא יצאה',
   tile: (n: number) => `${n === 1 ? 'אחד מהם' : `${formatNumber(n)} מהם`} עוד לא הוזמנו.`,
 } as const;
+
+/** An editor hands a draft to the owner, and may get it back. */
+export const handover = {
+  ready: 'מוכן לאישור הבעלים',
+  readyBusy: 'הדיוור עוד נשמר.',
+  help: 'רק בעלי העסק שולחים. הם יקבלו התראה ומייל, ויוכלו לבדוק ולשלוח.',
+  readyDone: 'הדיוור הועבר לאישור. בעלי העסק קיבלו התראה.',
+  waiting: (when: string) => `הדיוור מחכה לאישור הבעלים מאז ${when}.`,
+  waitingChange: 'אפשר עדיין לתקן. אחרי שינוי צריך לסמן שוב שהוא מוכן.',
+  forOwner: (who: string) => (who === '' ? 'הדיוור הזה מוכן ומחכה לאישור שלכם.' : `${who} סיים להכין את הדיוור, והוא מחכה לאישור שלכם.`),
+  review: 'לבדיקה ולשליחה',
+  giveBack: 'החזרה לתיקון',
+  giveBackTitle: 'להחזיר את הדיוור לתיקון?',
+  note: 'מה צריך לתקן',
+  noteHelp: 'לא חובה. מי שהכין את הדיוור יראה את ההערה כאן ובמייל.',
+  confirm: 'החזרה',
+  cancel: 'ביטול',
+  givenBack: 'הדיוור הוחזר לתיקון.',
+  returned: (who: string) => (who === '' ? 'הדיוור חזר לתיקון.' : `${who} החזיר את הדיוור לתיקון.`),
+  chip: 'מחכה לאישור',
+  chipReturned: 'חזר לתיקון',
+  step: 'אפשר להעביר לאישור',
+  stepName: 'אישור',
+  cards: {
+    drafts_ready: { text: '{n} דיוורים מוכנים ומחכים לאישור שלכם.', textOne: 'הדיוור "{subject}" מוכן ומחכה לאישור שלכם.', action: 'לבדיקה' },
+    drafts_returned: { text: '{n} דיוורים חזרו לתיקון.', textOne: 'הדיוור "{subject}" חזר לתיקון.', action: 'לתיקון' },
+  },
+  errors: { content_changed: 'הדיוור השתנה בינתיים. בדקו אותו וסמנו שוב.', draft_unfinished: 'חסר נושא או תוכן, או שחלק מהדיוור לא הושלם.', not_ready: 'הדיוור כבר לא מחכה לאישור.', other: 'זה לא הצליח. נסו שוב.' },
+} as const;

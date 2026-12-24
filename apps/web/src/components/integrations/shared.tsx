@@ -6,7 +6,7 @@ import { InfoStrip, ScreenHeader, Section } from '../status.tsx';
 import { Subnav } from '../subnav.tsx';
 import { Machine } from '../../lib/bidi.tsx';
 import { useMe } from '../../lib/hooks.tsx';
-import * as t from '../../i18n/heIntegrations.ts';
+import { integrations as t } from '../../i18n/index.ts';
 
 export function IntegrationsHeader({ actions }: { actions?: ReactNode }) {
   return (

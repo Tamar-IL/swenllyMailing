@@ -30,6 +30,7 @@ PATCH /api/subscribers/:id
 PATCH /api/team/members/:id
 PATCH /api/templates/:id
 PATCH /api/webhooks/:id
+POST /api/account/language
 POST /api/api-keys
 POST /api/api-keys/:id/revoke
 POST /api/api-keys/invites/resume
@@ -43,9 +44,12 @@ POST /api/broadcasts/:id/acknowledge-warnings
 POST /api/broadcasts/:id/cancel
 POST /api/broadcasts/:id/duplicate
 POST /api/broadcasts/:id/lint
+POST /api/broadcasts/:id/ready
 POST /api/broadcasts/:id/resend-missed
+POST /api/broadcasts/:id/return
 POST /api/broadcasts/:id/schedule
 POST /api/broadcasts/:id/send-lock
+POST /api/broadcasts/:id/test-to-me
 POST /api/businesses/join
 POST /api/businesses/switch
 POST /api/campaign-folders
@@ -86,6 +90,8 @@ POST /api/integrations/drive/connect
 POST /api/integrations/drive/disconnect
 POST /api/notices/seen
 POST /api/pictures
+POST /api/preferences
+POST /api/preferences/preview
 POST /api/self-test
 POST /api/settings/reply-to/confirm
 POST /api/settings/reply-to/request

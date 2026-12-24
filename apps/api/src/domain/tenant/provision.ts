@@ -22,11 +22,11 @@ import { createOwnerUser } from '../auth/login.ts';
 /** Migration 0002's own CHECK, restated here so the CLI can refuse BEFORE the insert (§ task: "validates the slug against migration 0060's reserved rules before insert") rather than surface a raw constraint-violation message. The DB constraints (0002, 0060) remain the actual source of truth and enforce this regardless of whether this function is ever bypassed. */
 const SLUG_SHAPE = /^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/;
 /** Migration 0060: the five intent words as a COMPLETE slug match. */
-const RESERVED_WORD = /^(subscribe|confirm|file|unsub)$/;
+const RESERVED_WORD = /^(subscribe|confirm|file|unsub|prefs)$/;
 /** Migration 0060: defence in depth against a future token-length change. */
-const RESERVED_TOKEN_SUFFIX = /-(confirm|file|unsub)-[a-z2-7]{10,}$/;
+const RESERVED_TOKEN_SUFFIX = /-(confirm|file|unsub|prefs)-[a-z2-7]{10,}$/;
 /** `resolveAddress.ts`'s intent words — the exact set a `dash`-tier suffix can name. */
-const INTENT_WORDS = ['subscribe', 'confirm', 'file', 'unsub'] as const;
+const INTENT_WORDS = ['subscribe', 'confirm', 'file', 'unsub', 'prefs'] as const;
 
 export class InvalidSlugError extends Error {
   constructor(message: string) {
@@ -83,7 +83,7 @@ export function validateSlug(slug: string): void {
   }
   if (RESERVED_WORD.test(slug)) {
     throw new InvalidSlugError(
-      `slug ${JSON.stringify(slug)} is a reserved intent word — subscribe/confirm/file/unsub are `
+      `slug ${JSON.stringify(slug)} is a reserved intent word — subscribe/confirm/file/unsub/prefs are `
       + 'reachable in the address grammar and reserved by migration 0060');
   }
   if (RESERVED_TOKEN_SUFFIX.test(slug)) {

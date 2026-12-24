@@ -3,8 +3,8 @@ import { Link } from 'react-router-dom';
 import { CopyButton, TextArea } from '../../components/primitives.tsx';
 import { InfoStrip, Section } from '../../components/status.tsx';
 import { Machine } from '../../lib/bidi.tsx';
-import * as ac from '../../i18n/heAccount.ts';
-import * as he from '../../i18n/he.ts';
+import { account as ac } from '../../i18n/index.ts';
+import { main as he } from '../../i18n/index.ts';
 import { useSettingsForm, type SectionProps } from './useSettingsForm.tsx';
 
 const WELCOME_TEXT_MAX = 400;

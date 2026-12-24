@@ -39,6 +39,8 @@
  * `BroadcastReport.tsx`. `sendAt` travels there as router state so the countdown starts from the
  * real value `scheduleSend` computed, not a client guess.
  */
+import { useFlushBeforeReload } from '../lib/language.ts';
+import * as message from '../i18n/message.he.ts';
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { UserText } from '../lib/bidi.tsx';
@@ -52,6 +54,7 @@ import { ComposerGuide } from '../components/campaigns/ComposerGuide.tsx';
 import { stepAnchor, type StepsView } from '../components/campaigns/Steps.tsx';
 import { SendModal } from '../components/sendModal.tsx';
 import { SaveAsTemplateDialog } from '../components/saveAsTemplate.tsx';
+import { HandoverStrip, ReadyButton } from '../components/campaigns/Handover.tsx';
 import { TestSendButton } from '../components/testSend.tsx';
 import { MailPreview } from '../components/evidence.tsx';
 import { DesignEditor } from '../components/designer/DesignEditor.tsx';
@@ -62,13 +65,13 @@ import { GalleryDialog } from '../components/designer/GalleryDialog.tsx';
 import { ModeChoice, type Mode } from '../components/designer/ModeChoice.tsx';
 import { useBrand } from '../components/designer/useBrand.ts';
 import { PreviewPane, Toggle } from '../components/designer/PreviewPane.tsx';
-import * as hp from '../i18n/hePeople.ts';
+import { people as hp } from '../i18n/index.ts';
 import type { FieldList } from '../lib/people.ts';
 import { NameDialog } from '../components/designer/RichTextField.tsx';
 import { useDesignHistory } from '../components/designer/useDesignHistory.ts';
-import * as hc from '../i18n/heCampaigns.ts';
-import * as heD from '../i18n/heDesigner.ts';
-import * as hw from '../i18n/heWriting.ts';
+import { campaigns as hc } from '../i18n/index.ts';
+import { designer as heD } from '../i18n/index.ts';
+import { writing as hw } from '../i18n/index.ts';
 import { LeaveGuard } from '../components/LeaveGuard.tsx';
 import { SignInAgain } from '../components/SignInAgain.tsx';
 import { dropUnsaved, keepUnsaved, listUnsaved, newClientKey, newPageId, SIGNED_OUT, unsavedKey, type UnsavedEntry } from '../lib/unsaved.ts';
@@ -76,13 +79,13 @@ import {
   addBlock, designText, emptyDesign, fieldKey, fieldsWithoutFallback, hasOwnWords, incompleteBlocks, insertAt, isNameToken, isContentBlock, joinDesign, newBlock, onlyConditional, splitDesign,
 } from '../lib/design.ts';
 import { LintBar, findingToLintItem, type LintItem } from '../components/narration.tsx';
-import { ownerOnly } from '../i18n/heAccount.ts';
-import * as he from '../i18n/he.ts';
+import { firstHour } from '../i18n/index.ts';
+import { main as he } from '../i18n/index.ts';
 import { formatBytes, formatDateTime, formatNumber } from '../lib/format.ts';
 import {
   api, ApiError,
   type AudienceChoice, type BroadcastReview, type DraftBroadcast, type EmailDesign, type FileDetail, type GalleryItem,
-  type GroupView, type HomeData, type LintOutcome, type ScheduleOutcome, type SettingsView, type TemplateView,
+  type GroupView, type Handover, type HomeData, type LintOutcome, type ScheduleOutcome, type SettingsView, type TemplateView,
 } from '../lib/api.ts';
 import {
   assistantEnabled, audienceComplete, codeOf, pauseView, stripSubjectLabel, type PauseView,
@@ -114,9 +117,7 @@ export function localLint(input: {
   if (input.subject.trim() === '' || input.subject.length > 70) {
     items.push({
       id: 'L-08', severity: 'warn',
-      what: 'הנושא ארוך מדי או חסר.',
-      why: 'בטלפון רואים רק את ההתחלה.',
-      fix: 'קצרו ל-6–8 מילים.',
+      ...he.composer.localLint.subject,
     });
   }
 
@@ -124,9 +125,7 @@ export function localLint(input: {
   if (input.commercialLabel && !input.subject.startsWith(`[${he.composer.advertisingPrefix}]`)) {
     items.push({
       id: 'L-09', severity: 'block',
-      what: 'חסר הסימון "פרסומת" בנושא.',
-      why: 'החוק מחייב לסמן הודעה פרסומית, ובלי הסימון אסור לשלוח.',
-      fix: 'השאירו את הסימון בתחילת הנושא.',
+      ...he.composer.localLint.label,
     });
   }
 
@@ -134,9 +133,7 @@ export function localLint(input: {
   if (input.senderIdentityLine.trim() === '') {
     items.push({
       id: 'L-10', severity: 'block',
-      what: 'חסרים פרטי הזיהוי בתחתית ההודעה.',
-      why: 'אסור לשלוח דיוור פרסומי בלי לזהות את השולח ובלי דרך להסיר.',
-      fix: 'השלימו בהגדרות, במקטע "זהות השולח".',
+      ...he.composer.localLint.identity,
     });
   }
 
@@ -145,9 +142,7 @@ export function localLint(input: {
   if (markdownLink) {
     items.push({
       id: 'L-04', severity: 'block',
-      what: 'הקישור מוסתר מאחורי מילים.',
-      why: 'אם הקישור לא נפתח, הנמען לא יידע לאן היה אמור להגיע.',
-      fix: 'הדביקו את הכתובת המלאה כטקסט גלוי.',
+      ...he.composer.localLint.hiddenLink,
     });
   }
 
@@ -157,9 +152,7 @@ export function localLint(input: {
   if (bareLink && !markdownLink) {
     items.push({
       id: 'L-03', severity: 'warn',
-      what: `יש קישור לאתר חיצוני.`,
-      why: 'אצל נמענים עם אינטרנט מסונן הקישור פשוט לא ייפתח.',
-      fix: 'אם זה קובץ — העלו אותו לכאן והוסיפו אותו כקובץ; כך הוא יגיע לכולם.',
+      ...he.composer.localLint.externalLink,
     });
   }
 
@@ -169,9 +162,7 @@ export function localLint(input: {
     items.push({
       id: 'L-13', severity: 'warn',
       ...(isNameToken(bare) ? {
-        what: `השדה ${bare} נשאר ריק אצל נמען שאין לנו את שמו.`,
-        why: 'הפנייה אליו תיראה חסרה.',
-        fix: 'הוסיפו מילה חלופית אחרי קו מפריד, למשל {שם|לקוחות יקרים}.',
+        ...he.composer.localLint.emptyName(bare),
       } : hp.lint.noFallback(bare)),
     });
   }
@@ -180,16 +171,12 @@ export function localLint(input: {
   if (input.conditional?.missingGroup) {
     items.push({
       id: 'L-14', severity: 'block',
-      what: 'יש חלק בהודעה שמיועד לקבוצה שכבר אינה קיימת.',
-      why: 'אי אפשר לדעת מי אמור לראות אותו.',
-      fix: 'בחרו לו קבוצה אחרת, או הציגו אותו לכולם.',
+      ...he.composer.localLint.groupGone,
     });
   } else if (input.conditional?.onlyConditional) {
     items.push({
       id: 'L-14', severity: 'block',
-      what: 'כל חלקי ההודעה מיועדים לקבוצות מסוימות.',
-      why: 'נמען שאינו בהן יקבל הודעה ריקה.',
-      fix: 'השאירו לפחות חלק אחד שמוצג לכולם.',
+      ...he.composer.localLint.onlyConditional,
     });
   }
 
@@ -290,6 +277,11 @@ function Composer({ who }: { who: string }) {
 
   const [broadcastId, setBroadcastId] = useState<string | null>(null);
   const [aiAssisted, setAiAssisted] = useState(false);
+  /** Between an editor and an owner; true of the version it was read for, because any change ends it. */
+  const [handed, setHanded] = useState<Handover & { version: number | null }>({ ready: null, returned: null, version: null });
+  const openedReview = useRef(false);
+  const straightRef = useRef(false);
+  useEffect(() => { if (straightRef.current && !openedReview.current) { openedReview.current = true; setSendOpen(true); } });
   const idRef = useRef<string | null>(null);
   const [pause, setPause] = useState<PauseView | null>(null);
   const reopenedPaused = pause !== null;
@@ -578,6 +570,8 @@ function Composer({ who }: { who: string }) {
   pendingRef.current = editPending && !lockedRef.current;
   const persistRef = useRef(persist);
   persistRef.current = persist;
+  const atRiskRef = useRef(false);
+  useFlushBeforeReload(async () => { if (pendingRef.current || atRiskRef.current) { stashRef.current(); await persistRef.current(); } });
   useEffect(() => () => { if (pendingRef.current) { stashRef.current(); void persistRef.current(); } }, []);
 
   const runLintNow = () => {
@@ -615,6 +609,7 @@ function Composer({ who }: { who: string }) {
       setPause(review.status === 'paused' ? pauseView(review) : null);
       setLockedAt(review.sendLockedAt);
       setAiAssisted(review.aiAssisted === true);
+      setHanded({ ready: review.ready ?? null, returned: review.returned ?? null, version: review.contentVersion ?? null });
       setStoredName(review.internalName ?? '');
       idRef.current = review.id;
       setBroadcastId(review.id);
@@ -909,7 +904,7 @@ function Composer({ who }: { who: string }) {
 
   const footer = useMemo(() => {
     const core = (settings.data?.unsubscribeCore ?? '')
-      .replace('{unsubscribeAddress}', `cust-${me.tenant.slug}+unsub-<אישי לכל נמען>@…`);
+      .replace('{unsubscribeAddress}', `cust-${me.tenant.slug}+unsub-<${message.eachRecipient}>@…`);
     return [
       '--',
       identityLine || '…',
@@ -946,6 +941,18 @@ function Composer({ who }: { who: string }) {
     && (serverLint.warnings.length === 0 || acknowledged)
     && !gone && saveState !== 'saving' && !lintBusy && !editPending && audienceOk && resumable
     && !incomplete && !emptyMessage && saveState !== 'error';
+
+  const handover: Handover = { ready: handed.version === versionRef.current && lastSavedRef.current === currentKey() ? handed.ready : null, returned: handed.returned };
+  const onHandover = (next: Handover) => setHanded({ ...next, version: versionRef.current });
+  // From the bell: the owner lands in the review itself, once the check says it can be sent.
+  const straight = owner && canSend && handover.ready !== null && searchParams.get('review') === '1';
+  straightRef.current = straight;
+  const readyReason = broadcastId === null ? (incomplete ? heD.issues.incompleteOne : he.composer.emptyDisabledReason)
+    : incomplete ? heD.issues.incompleteOne : emptyMessage ? heD.issues.emptyMessage
+    : subject.trim() === '' || (mode === 'text' && body.trim() === '') ? firstHour.handover.errors.draft_unfinished
+    : saveState === 'saving' || editPending ? he.composer.draftSaving
+    : gone || trouble !== null || saveState === 'error' ? he.composer.draftSaveFailed : locked ? he.composerFt2.locked
+    : lintBusy || serverLint === null ? he.composer.lintChecking : null;
 
   const disabledReason = broadcastId === null
     ? incomplete ? heD.issues.incompleteOne : he.composer.emptyDisabledReason
@@ -988,6 +995,7 @@ function Composer({ who }: { who: string }) {
   const mayLose = !readOnly || (locked && saveState === 'error');
   const failed = mayLose && (saveState === 'error' || trouble !== null);
   const atRisk = mayLose && (editPending || saveState === 'saving' || saveState === 'error');
+  atRiskRef.current = atRisk;
   const trySave = async () => { await saveNow.current(); await chainRef.current; return lastSavedRef.current === currentKey(); };
 
   const steps: StepsView = {
@@ -1134,6 +1142,7 @@ function Composer({ who }: { who: string }) {
         </InfoStrip>
       ) : null}
       {troubleStrip}
+      {broadcastId !== null && !isStep && !gone ? <HandoverStrip id={broadcastId} handover={handover} owner={owner} onReview={canSend ? () => setSendOpen(true) : null} onChange={onHandover} /> : null}
       {offer ? (
         <InfoStrip tone="info">
           <p role="status">{(broadcastId === null ? hw.restore.foundNew : hw.restore.found)(formatDateTime(offer.value.at))}{offer.value.subject.trim() === '' ? null : <> <UserText value={hw.restore.subject(offer.value.subject)} /></>}</p>
@@ -1231,7 +1240,7 @@ function Composer({ who }: { who: string }) {
           {saveLine}
 
           <Section title={he.composer.footerPreview}>
-            <pre className="paste-block paste-block--compact">{footer}</pre>
+            <pre className="paste-block paste-block--compact" dir="rtl" lang="he">{footer}</pre>
             <Link to="/settings/business" className="btn btn--text btn--sm">{he.composer.editSignature}</Link>
           </Section>
         </div>
@@ -1276,10 +1285,16 @@ function Composer({ who }: { who: string }) {
           )}
         </div>
         <LintBar note={broadcastId === null && !hasContent ? hw.check.waiting : serverLint === null || lintBusy || editPending ? hw.check.running : null} items={hasContent || broadcastId !== null ? lintItems : []} acknowledged={acknowledged} onAcknowledge={setAcknowledged} />
-        {isStep ? <Link to={`/automations/${automationId}`} onClick={leaveStep} className="btn btn--primary btn--md composer__done">{heD.step.back}</Link> : canSend && owner ? (
+        {isStep ? <Link to={`/automations/${automationId}`} onClick={leaveStep} className="btn btn--primary btn--md composer__done">{heD.step.back}</Link> : !owner ? (
+          <div className="composer__handover">
+            {handover.ready ? <span className="chip-neutral chip-neutral--warn">{firstHour.handover.chip}</span>
+              : <ReadyButton id={broadcastId} version={versionRef.current} reason={readyReason} onChange={onHandover} />}
+            <p className="footnote">{firstHour.handover.help}</p>
+          </div>
+        ) : canSend ? (
           <Button variant="primary" onClick={() => setSendOpen(true)}>{he.composer.send}</Button>
         ) : (
-          <Button variant="primary" disabled disabledReason={owner ? disabledReason : ownerOnly.send}>{he.composer.send}</Button>
+          <Button variant="primary" disabled disabledReason={disabledReason}>{he.composer.send}</Button>
         )}
       </div>
 

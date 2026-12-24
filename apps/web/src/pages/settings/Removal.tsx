@@ -3,8 +3,8 @@ import { Link } from 'react-router-dom';
 import { Checkbox, TextArea } from '../../components/primitives.tsx';
 import { Section } from '../../components/status.tsx';
 import { Machine } from '../../lib/bidi.tsx';
-import * as ac from '../../i18n/heAccount.ts';
-import * as he from '../../i18n/he.ts';
+import { account as ac } from '../../i18n/index.ts';
+import { main as he } from '../../i18n/index.ts';
 import { FooterPreview } from './Business.tsx';
 import { useSettingsForm, type SectionProps } from './useSettingsForm.tsx';
 
@@ -28,7 +28,7 @@ export function RemovalSection(props: SectionProps) {
       <Section title={ac.removal.why}>
         <Checkbox label={ac.removal.ask} checked={v.askReason} onChange={(x) => set('askReason', x)} />
         <p className="field__help">{ac.removal.askHelp}</p>
-        {v.askReason ? <figure className="footer-preview"><figcaption className="field__label">{ac.removal.sample}</figcaption><pre className="footer-preview__text">{ac.removal.sampleText}</pre></figure> : null}
+        {v.askReason ? <figure className="footer-preview"><figcaption className="field__label">{ac.removal.sample}</figcaption><pre className="footer-preview__text" dir="rtl" lang="he">{ac.removal.sampleText}</pre></figure> : null}
         <p><Link to="/reports#reasons">{ac.removal.report}</Link></p>
       </Section>
       {footer}

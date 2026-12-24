@@ -13,7 +13,7 @@
  *  - **Nothing names a person who objected or a reason an address is blocked.** The merged R1
  *    class renders one neutral sentence (`reasonText`), and the halted strip carries no names.
  */
-import * as hr from '../i18n/heImportRetry.ts';
+import { sending } from '../i18n/index.ts';
 import { useEffect, useRef, useState, type ChangeEvent, type RefObject } from 'react';
 import { Link, Outlet } from 'react-router-dom';
 import { Machine, UserText } from '../lib/bidi.tsx';
@@ -25,9 +25,9 @@ import { AssistantSlot } from './assistantSlot.tsx';
 import { AssistantSkipLink } from './assistant.tsx';
 import { IconChevron, IconUpload } from './icons.tsx';
 import { StepNarration, type NarrationStep } from './narration.tsx';
-import * as he from '../i18n/he.ts';
-import { approval, pace } from '../i18n/heFirstHour.ts';
-import * as hp from '../i18n/hePeople.ts';
+import { main as he } from '../i18n/index.ts';
+import { people as hp } from '../i18n/index.ts';
+import { firstHour } from '../i18n/index.ts';
 import { formatDateTime, formatNumber, formatTime, plural } from '../lib/format.ts';
 import { useOnline } from '../lib/hooks.tsx';
 import type { ConsentBasis, GroupEntry, ImportBatch, ImportConfig, ImportRow } from '../lib/api.ts';
@@ -51,7 +51,7 @@ export function ImportShell() {
       <header className="import-shell__bar">
         {/* A back arrow: in RTL the unmirrored chevron points right, toward where "back" is. */}
         <Link to="/subscribers" className="btn btn--quiet btn--md">
-          <IconChevron size={16} />
+          <IconChevron size={16} className="icon-back" />
           <span className="btn__label">{he.imports.back}</span>
         </Link>
         {/* P3-M1: "on every screen" includes the screen where an owner is most likely to be stuck. */}
@@ -496,8 +496,8 @@ export function ImportBanners({
     <div className="import-banners">
       {imports.map((b) => {
         const n = formatNumber(b.counts['new'] ?? b.rowCount);
-        const text = b.stalled ? hr.title
-          : b.waitingForApprovalSince ? approval.banner(b.counts['new'] ?? b.rowCount)
+        const text = b.stalled ? sending.stalled.title
+          : b.waitingForApprovalSince ? firstHour.approval.banner(b.counts['new'] ?? b.rowCount)
           : b.status === 'committing' ? fill(he.imports.bannerSending, { n })
           : b.status === 'ready'
             ? fill(liveCommit ? he.imports.bannerSavedLive : he.imports.bannerSaved, { n, when: b.readyExpiresAt ? formatDateTime(b.readyExpiresAt) : '' })
@@ -544,7 +544,7 @@ export function InviteQuote({ displayName }: { displayName: string }) {
       <div className="quote-frame__subject">
         {fill(he.imports.invite.subject, { displayName })}
       </div>
-      <div className="quote-frame__body font-mail" dir="rtl">
+      <div className="quote-frame__body font-mail" dir="rtl" lang="he">
         {he.imports.invite.body.map((para, i) => (
           <p key={i} className="import-invite__p">{fill(para, { displayName })}</p>
         ))}
@@ -580,17 +580,19 @@ export function AttestationFields({
   return (
     <>
       <div className="permission__declare">
+        {/* The declaration is consent wording: it is recorded in Hebrew whatever language the screens are in. */}
         <Checkbox
-          label={importText(pasted).declare}
+          label={<span dir="rtl" lang="he">{importText(pasted).declare}</span>}
           checked={attestation.attest}
           onChange={(attest) => onChange({ ...attestation, attest })}
         />
+        {importText(pasted).declareMeaning ? <p className="field__help">{importText(pasted).declareMeaning}</p> : null}
       </div>
       <div>
         <button type="button" className="btn btn--text btn--sm" aria-expanded={showFull} onClick={() => setShowFull((v) => !v)}>
           {showFull ? he.imports.hideFullDeclaration : he.imports.showFullDeclaration}
         </button>
-        {showFull ? <p className="permission__full">{fullDeclaration}</p> : null}
+        {showFull ? <p className="permission__full" dir="rtl" lang="he">{fullDeclaration}</p> : null}
       </div>
 
       <div className="permission__how">
@@ -684,7 +686,7 @@ export function PermissionBlock({
               <li key={item}>{fill(item, { n: formatNumber(count) })}</li>
             ))}
             <li>{fill(he.imports.inviteGrace, { n: graceMinutes })}</li>
-            {plan && plan.later > 0 ? <li>{pace.before(plan.first, plan.later, plan.laterAfterHours)}</li> : null}
+            {plan && plan.later > 0 ? <li>{firstHour.pace.before(plan.first, plan.later, plan.laterAfterHours)}</li> : null}
           </ul>
           <button type="button" className="btn btn--text btn--sm" aria-expanded={showInvite} onClick={() => setShowInvite((v) => !v)}>
             {showInvite ? he.imports.hideInvite : he.imports.showInvite}
@@ -771,7 +773,7 @@ export function ProgressView({
     ...(!committing && n.notAdded > 0
       ? [{ key: 'notAdded', label: plural(n.notAdded, he.imports.notAddedLine), state: 'done' as const }] : []),
     ...(!committing && !halted
-      ? [{ key: 'sending', label: pace.sending, state: 'done' as const }] : []),
+      ? [{ key: 'sending', label: firstHour.pace.sending, state: 'done' as const }] : []),
   ];
   return (
     <div className="section">
@@ -784,7 +786,7 @@ export function ProgressView({
           <span className="num">{fill(he.imports.sentOfValue, { a: formatNumber(n.sent), b: formatNumber(Math.max(n.scheduled, n.added)) })}</span>
         </Pair>
         <Pair label={he.imports.confirmedLabel}><span className="num">{formatNumber(n.confirmed)}</span></Pair>
-        {(batch.invites?.notInvited ?? 0) > 0 ? <Pair label={pace.notInvitedLabel}><span className="num">{formatNumber(batch.invites!.notInvited)}</span></Pair> : null}
+        {(batch.invites?.notInvited ?? 0) > 0 ? <Pair label={firstHour.pace.notInvitedLabel}><span className="num">{formatNumber(batch.invites!.notInvited)}</span></Pair> : null}
         <Pair label={he.imports.waitingLabel}><span className="num">{formatNumber(n.waiting)}</span></Pair>
         <Pair label={he.imports.objectionsLabel}><span className="num">{formatNumber(n.objections)}</span></Pair>
         <Pair label={he.imports.bouncesLabel}><span className="num">{formatNumber(n.bounces)}</span></Pair>
@@ -801,7 +803,7 @@ export function ProgressView({
       {!halted ? (
         <InfoStrip>
           <p className="import-strip__title">{he.imports.nowWhat}</p>
-          {notInvited > 0 ? <p>{batch.invites?.nextInviteAt ? pace.next(notInvited, formatDateTime(batch.invites.nextInviteAt)) : pace.late(notInvited)}</p> : null}
+          {notInvited > 0 ? <p>{batch.invites?.nextInviteAt ? firstHour.pace.next(notInvited, formatDateTime(batch.invites.nextInviteAt)) : firstHour.pace.late(notInvited)}</p> : null}
           <p>{fill(he.imports.nowWhatBody, { ttl: stagedTtlDays })}</p>
           <p>{he.imports.canClose}</p>
         </InfoStrip>
@@ -819,11 +821,11 @@ export function ProgressView({
 export function ApprovalWaitView({ batch }: { batch: ImportBatch }) {
   return (
     <div className="section">
-      <h1 className="import-title">{approval.title}</h1>
+      <h1 className="import-title">{firstHour.approval.title}</h1>
       <InfoStrip>
-        <p>{approval.counts(importedCount(batch.counts), notImportedCount(batch))}{batch.waitingForApprovalSince ? ` ${approval.asked(formatDateTime(batch.waitingForApprovalSince))}` : ''}</p>
-        <p>{approval.who}</p>
-        <p role="status">{approval.then}</p>
+        <p>{firstHour.approval.counts(importedCount(batch.counts), notImportedCount(batch))}{batch.waitingForApprovalSince ? ` ${firstHour.approval.asked(formatDateTime(batch.waitingForApprovalSince))}` : ''}</p>
+        <p>{firstHour.approval.who}</p>
+        <p role="status">{firstHour.approval.then}</p>
         {batch.readyExpiresAt ? <p>{fill(he.imports.heldRetention, { when: formatDateTime(batch.readyExpiresAt) })}</p> : null}
       </InfoStrip>
       <div className="import-actions">

@@ -22,7 +22,7 @@ import { Button, CopyButton } from './primitives.tsx';
 import { InfoStrip } from './status.tsx';
 import { Disclosure } from './data.tsx';
 import { IconDrive, IconDriveDisconnected } from './icons.tsx';
-import * as he from '../i18n/he.ts';
+import { main as he } from '../i18n/index.ts';
 import { formatDateTime, plural } from '../lib/format.ts';
 import { ApiError, type DriveAccountStatus, type DriveAccountType, type DriveConnectOutcome } from '../lib/api.ts';
 

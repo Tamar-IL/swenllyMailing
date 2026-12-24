@@ -2,8 +2,8 @@
 import { Link } from 'react-router-dom';
 import { cardText, cardTarget } from '../status.tsx';
 import { IconBell } from '../icons.tsx';
-import * as ac from '../../i18n/heAccount.ts';
-import * as he from '../../i18n/he.ts';
+import { account as ac } from '../../i18n/index.ts';
+import { main as he } from '../../i18n/index.ts';
 import { api, type Notices } from '../../lib/api.ts';
 import { formatDateTime, formatNumber, formatRelative } from '../../lib/format.ts';
 import { useMe, useQuery } from '../../lib/hooks.tsx';

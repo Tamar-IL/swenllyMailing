@@ -73,7 +73,9 @@ describe('the header', () => {
     assert.equal(within(panel).getByRole('link', { name: ac.header.settings }).getAttribute('href'), '/settings');
     assert.equal(within(panel).getByRole('link', { name: ac.header.help }).getAttribute('href'), '/help');
     assert.ok(within(panel).getByText('s@x'));
-    assert.equal(within(panel).getAllByRole('radio').length, 3);
+    // Three for the theme, two for the language.
+    assert.equal(within(within(panel).getByRole('group', { name: ac.header.theme })).getAllByRole('radio').length, 3);
+    assert.equal(within(within(panel).getByRole('group', { name: he.language.legend })).getAllByRole('radio').length, 2);
     await noAxe(header);
   });
 
@@ -201,7 +203,7 @@ describe('what an editor sees', () => {
   for (const path of ['', ...ALL_ROUTE_PATHS].filter((p, i, all) => all.indexOf(p) === i)) {
     it(`/${path}: asks the server for nothing an editor is refused`, async () => {
       const { ui, log } = mount(`/${path.replace(/:[A-Za-z]+/g, 'abc')}`, editor);
-      await button(ui, ac.header.menu).catch(() => undefined);
+      await waitFor(() => assert.ok(ui.container.querySelector('main')));   // drawn: not every page has the account menu
       await wait(30);
       const refused = log.filter((c) => c.path !== '/api/auth/me' && !patterns.some((p) => p.method === c.method && p.re.test(c.path.split('?')[0]!)));
       assert.deepEqual(refused.map((c) => `${c.method} ${c.path}`), []);

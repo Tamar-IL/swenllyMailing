@@ -40,6 +40,8 @@ const OPS: Record<string, Op> = {
   schedule: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET status = 'scheduled', scheduled_at = now() WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
   cancel: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET status = 'cancelled', cancelled_at = now() WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
   sendLock: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET send_locked_at = now() WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
+  draftReady: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET ready_at = now() WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
+  draftReturn: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET returned_at = now(), return_note = 'x' WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
   ackWarnings: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET lint_warnings_acknowledged = true WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
   lintVerdict: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET lint_status = 'pass', lint_checked_at = now() WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
   audience: { kind: 'rows', tables: ['broadcasts'], sql: `UPDATE broadcasts SET audience_kind = 'all' WHERE tenant_id = $1 AND automation_id IS NULL AND status = 'draft'` },
@@ -103,6 +105,7 @@ const OPS: Record<string, Op> = {
   teamMembers: { kind: 'grant', tables: ['tenant_members'], sql: `DELETE FROM tenant_members WHERE tenant_id = $1` },
   memberRole: { kind: 'grant', tables: ['tenant_members'], sql: `UPDATE tenant_members SET role = 'owner' WHERE tenant_id = $1` },
   sessionBusiness: { kind: 'grant', tables: ['sessions'], sql: `UPDATE sessions SET active_tenant_id = $1` },
+  screenLanguage: { kind: 'grant', tables: ['users'], sql: `UPDATE users SET ui_lang = 'en'` },
   noticeSeen: { kind: 'grant', tables: ['notice_seen'], sql: `UPDATE notice_seen SET seen = '{}'::jsonb WHERE tenant_id = $1` },
   setupMode: { kind: 'grant', tables: ['setup_preferences', 'setup_milestones'], sql: `INSERT INTO setup_preferences (tenant_id, mode) VALUES ($1, 'manual')` },
 };
@@ -110,6 +113,7 @@ const OPS: Record<string, Op> = {
 /** Every owner-commit route and the operation(s) it reaches. Add the route to the table first; this test names what it writes. */
 const ROUTES: Record<string, (keyof typeof OPS)[]> = {
   'DELETE /api/assistant/conversation': ['deleteConversation'],
+  'POST /api/account/language': ['screenLanguage'],
   'DELETE /api/automations/:id': ['automations'],
   'DELETE /api/automations/:id/steps/:stepId': ['automationStep', 'automationFlow'],
   'DELETE /api/broadcasts/:id/send-lock': ['sendLock'],
@@ -135,6 +139,9 @@ const ROUTES: Record<string, (keyof typeof OPS)[]> = {
   // Copies are drafts; what the owner's copy carries and a model's draft may not is the audience.
   'POST /api/broadcasts/:id/duplicate': ['audience'],
   'POST /api/broadcasts/:id/lint': ['lintVerdict'],
+  'POST /api/broadcasts/:id/ready': ['draftReady'],
+  'POST /api/broadcasts/:id/return': ['draftReturn'],
+  'POST /api/broadcasts/:id/test-to-me': ['testSendVerified'],
   'POST /api/broadcasts/:id/resend-missed': ['groupRule', 'audience'],
   'POST /api/broadcasts/:id/schedule': ['schedule', 'enqueueSend'],
   'POST /api/broadcasts/:id/send-lock': ['sendLock'],
@@ -205,6 +212,8 @@ const ROUTES: Record<string, (keyof typeof OPS)[]> = {
   'DELETE /api/campaign-folders/:id': ['campaignFolders'],
   'DELETE /api/pictures/:id': ['pictureChange'],
   'DELETE /api/subscriber-fields/:id': ['subscriberFields', 'subscriberValues'],
+  'POST /api/preferences': ['settings'],
+  'POST /api/preferences/preview': ['settings'],
   'PATCH /api/brand': ['brand'],
   'PATCH /api/campaign-folders/:id': ['campaignFolders'],
   'PATCH /api/campaigns/:id': ['campaignFiling'],

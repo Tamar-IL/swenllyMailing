@@ -166,7 +166,7 @@
   flex-wrap:wrap; }
 .screen-head__titles{ display:flex; align-items:center; gap:var(--sp-3); flex-wrap:wrap; }
 .screen-head__title{ font-size:var(--fs-700); }
-.screen-head__actions{ display:flex; gap:var(--sp-3); }
+.screen-head__actions{ display:flex; flex-wrap:wrap; gap:var(--sp-3); }
 
 .section{ display:flex; flex-direction:column; gap:var(--sp-3); }
 .section__head{ display:flex; align-items:center; justify-content:space-between; gap:var(--sp-3); }
@@ -364,7 +364,6 @@
   background:var(--bg-sunken); border:1px solid var(--border-default);
   border-radius:var(--radius-sm); padding:var(--sp-5);
   max-inline-size:var(--measure-prose); overflow-x:auto; margin:0;
-  direction:rtl;
 }
 .paste-block--compact{ padding:var(--sp-3) var(--sp-4); font-size:var(--fs-200); }
 .paste-block__rule{ color:var(--text-muted); }
@@ -860,6 +859,9 @@
 }
 .composer__inserts{ display:flex; gap:var(--sp-2); }
 .composer__footer{ display:flex; flex-direction:column; gap:var(--sp-3); }
+.composer__handover{ display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp-3); }
+.composer__handover .footnote{ margin:0; }
+.handover__note{ white-space:pre-line; overflow-wrap:anywhere; }
 .composer__lint-actions{ display:flex; justify-content:flex-end; }
 
 .file-picker{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column;
@@ -921,6 +923,9 @@
   /* Tables become stacked lists; never a horizontal scroll on a phone (§4.9). */
   .table{ display:none; }
   .stacked-list{ display:block; }
+  /* A long address in a stacked row is shortened to the row, not the row stretched to the address. */
+  .stacked-row .truncate{ display:block; max-inline-size:100%; min-inline-size:0; }
+  .stacked-row__headline,.stacked-row__pair,.stacked-row__pair dd{ min-inline-size:0; }
 
   .certificate{ padding:var(--sp-5); }
   .pairs{ grid-template-columns:1fr; row-gap:var(--sp-1); }
@@ -930,6 +935,15 @@
   .btn--sm{ block-size:44px; }
   .copy-btn{ inline-size:44px !important; block-size:44px !important; }
 }
+
+/* A shorter word for the phone's bottom bar, where the full one would take two lines. */
+.app-nav__label--short{ display:none; }
+@media (max-width:768px){ .app-nav__label--full{ display:none; } .app-nav__label--short{ display:inline; } }
+
+/* An address breaks only after @, + or a dot, never inside a word. */
+.address-list .with-copy .ltr-machine,.account-menu__part .ltr-machine{ overflow-wrap:normal; word-break:normal; min-inline-size:0; }
+.address-list .with-copy > .ltr-machine{ font-size:var(--fs-200); }
+.address-part{ white-space:nowrap; }
 
 /* ============================================================
    FT-2 import (docs/design/23-ft2-visual-spec.md §6). Logical properties only.
@@ -971,6 +985,10 @@
   font-size:var(--fs-400); font-weight:var(--fw-semibold); line-height:var(--lh-dense); }
 .permission__declare .checkbox{ font-size:var(--fs-400); font-weight:var(--fw-semibold); align-items:center; }
 .permission__declare input{ inline-size:24px; block-size:24px; flex:none; accent-color:var(--c-accent); }
+.permission__declare{ flex-direction:column; gap:var(--sp-1); }
+.permission__declare .checkbox{ align-items:flex-start; }
+.permission__declare .field__help{ margin:0; }
+.permission .btn--text{ white-space:normal; text-align:start; block-size:auto; min-block-size:32px; padding-inline:0; }
 .permission__full{ font-size:var(--fs-200); color:var(--text-secondary); max-inline-size:var(--measure-prose); }
 .permission__how{ max-inline-size:360px; }
 .permission__how .input{ block-size:44px; }

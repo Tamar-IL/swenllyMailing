@@ -26,8 +26,8 @@ import {
 } from '../lib/importFlow.ts';
 import { formatDateTime } from '../lib/format.ts';
 import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
-import * as he from '../i18n/he.ts';
-import * as hp from '../i18n/hePeople.ts';
+import { main as he } from '../i18n/index.ts';
+import { people as hp } from '../i18n/index.ts';
 import { CreateFieldDialog } from '../components/people/FieldDialogs.tsx';
 import { ImportFieldsPanel } from '../components/people/ImportFieldsPanel.tsx';
 import type { FieldList } from '../lib/people.ts';

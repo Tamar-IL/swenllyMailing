@@ -14,7 +14,7 @@ import { Button, EmailField, Modal, TextField } from './primitives.tsx';
 import { AttestationFields } from './import.tsx';
 import { InfoStrip } from './status.tsx';
 import { Machine } from '../lib/bidi.tsx';
-import * as he from '../i18n/he.ts';
+import { main as he } from '../i18n/index.ts';
 import {
   EMPTY_ATTESTATION, addManual, attestationReason, defaultPost, fill, inviteGraceMinutes,
   previewManual, type Attestation, type ManualCause, type ManualAddOutcome, type ManualPreviewOutcome, type Post,

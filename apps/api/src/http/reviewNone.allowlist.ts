@@ -29,6 +29,9 @@ export const REVIEW_NONE_ALLOWLIST: readonly ReviewNoneEntry[] = [
   { method: 'POST', url: '/api/imports/:id/retry', justification: 'only a STALLED batch: runs again the step the owner already approved, on the same digest; nothing new is decided' },
   { method: 'POST', url: '/api/groups/:id/rule', justification: 'sets the rule of the owner\'s own group; the send review shows and binds the resulting list' },
   { method: 'POST', url: '/api/groups/:id/refresh', justification: 're-applies a rule already set; the send review binds the resulting list' },
+  { method: 'POST', url: '/api/broadcasts/:id/ready', justification: 'asks an owner to look at a draft; approves and sends nothing' },
+  { method: 'POST', url: '/api/broadcasts/:id/return', justification: 'gives a draft back to whoever prepared it; commits no content' },
+  { method: 'POST', url: '/api/broadcasts/:id/test-to-me', justification: 'a test reaches only the address of the person who asked; nothing is committed to recipients' },
   { method: 'POST', url: '/api/broadcasts/:id/duplicate', justification: 'creates a new DRAFT copy; nothing is sent' },
   { method: 'POST', url: '/api/broadcasts/:id/resend-missed', justification: 'creates a new DRAFT; nothing is sent' },
   { method: 'PATCH', url: '/api/campaigns/:id', justification: 'the private name and the folder; neither is content, and nothing the readers get changes' },
@@ -42,5 +45,6 @@ export const REVIEW_NONE_ALLOWLIST: readonly ReviewNoneEntry[] = [
   { method: 'DELETE', url: '/api/pictures/:id', justification: 'takes a picture out of the library; every message that has it keeps it' },
   { method: 'PATCH', url: '/api/files/:id', justification: 'renames a file or moves it in or out of the list; links and request addresses are untouched' },
   { method: 'POST', url: '/api/files/:id/approve', justification: 'publishes one file whose bytes cannot change after the upload; only its name and place on the list can, and only by an owner' },
+  { method: 'POST', url: '/api/imports/:id/retry', justification: 'runs again a step the owner already asked for, after its job stopped; nothing new is decided' },
   { method: 'DELETE', url: '/api/imports/:id', justification: 'cancels a staging batch; no subscriber is added' },
 ];

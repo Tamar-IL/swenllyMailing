@@ -8,8 +8,8 @@ import { api } from '../../lib/api.ts';
 import { codeOf } from '../../lib/ft2.ts';
 import type { Suggestion } from '../../lib/people.ts';
 import { useMe, useQuery, useToast } from '../../lib/hooks.tsx';
-import * as he from '../../i18n/he.ts';
-import * as t from '../../i18n/hePeople.ts';
+import { main as he } from '../../i18n/index.ts';
+import { people as t } from '../../i18n/index.ts';
 
 export const suggestionText = (s: Suggestion): { name: string; why: string } | null =>
   (s.field ? t.smart.dayWeek(s.field.name, s.field.birthday) : t.smart.items[s.key] ?? null);

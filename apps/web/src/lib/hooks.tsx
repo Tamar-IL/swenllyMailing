@@ -14,6 +14,7 @@ import {
 } from 'react';
 import { api, ApiError, getCsrfToken, listenBusinessChanged, setBusiness, setCsrfRenewal, setCsrfToken, type Me, type Renewed } from './api.ts';
 import { setBusinessZone } from './zone.ts';
+import { followAccountLang } from './language.ts';
 import { clearAssistantBrowserState } from './assistantLog.ts';
 import { dropAllUnsaved, markSignedOut, maySignOut, sessionLives, signOutMark } from './unsaved.ts';
 
@@ -61,6 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     sessionLives(mark);
     signedInAs = whoOf(me);
     setState({ status: 'signedIn', me });
+    followAccountLang(me.user.uiLang);
   }, []);
   const refresh = useCallback(async () => {
     const mark = signOutMark();

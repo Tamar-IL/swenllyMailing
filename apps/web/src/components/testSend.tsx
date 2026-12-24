@@ -15,9 +15,9 @@ import { Link } from 'react-router-dom';
 import { Button, ErrorState, Loading, Modal } from './primitives.tsx';
 import { InfoStrip } from './status.tsx';
 import { Machine } from '../lib/bidi.tsx';
-import { useIsOwner } from '../lib/hooks.tsx';
-import * as he from '../i18n/he.ts';
-import * as hw from '../i18n/heWriting.ts';
+import { useIsOwner, useMe } from '../lib/hooks.tsx';
+import { main as he } from '../i18n/index.ts';
+import { writing as hw } from '../i18n/index.ts';
 import {
   api, ApiError, type TestAddress, type TestAddresses, type TestSendView, type TestSource,
 } from '../lib/api.ts';
@@ -50,6 +50,9 @@ type Result =
 export function TestSendDialog({
   open, source, sourceId = null, onClose, pollMs = POLL_MS,
 }: { open: boolean; source: TestSource; sourceId?: string | null; onClose: () => void; pollMs?: number }) {
+  // An editor has one address, their own, and nothing to choose: a route that takes none.
+  const owner = useIsOwner();
+  const mine = useMe().user.email;
   const [addresses, setAddresses] = useState<TestAddresses | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [chosen, setChosen] = useState<string>('login');
@@ -60,6 +63,7 @@ export function TestSendDialog({
 
   const loadAddresses = async () => {
     setLoadError(false);
+    if (!owner) { setAddresses({ addresses: [{ id: null, email: mine, kind: 'login' }], limits: null }); return; }
     try {
       const out = await api<TestAddresses>('/api/test-sends/addresses');
       setAddresses(out);
@@ -104,7 +108,7 @@ export function TestSendDialog({
     if (inFlight.current || !selected) return;
     inFlight.current = true; setBusy(true); setError(null);
     try {
-      const out = await api<{ testSend: TestSendView }>('/api/test-sends', {
+      const out = !owner ? await api<{ testSend: TestSendView }>(`/api/broadcasts/${sourceId}/test-to-me`, { method: 'POST' }) : await api<{ testSend: TestSendView }>('/api/test-sends', {
         method: 'POST',
         body: {
           source,
@@ -163,7 +167,7 @@ export function TestSendDialog({
               ))}
             </fieldset>
           ) : null}
-          {addresses ? (
+          {addresses?.limits ? (
             <p className="footnote">
               {he.interpolate(he.testSend.remaining, {
                 h: formatNumber(addresses.limits.hourRemaining), d: formatNumber(addresses.limits.dayRemaining),
@@ -206,7 +210,7 @@ export function TestSendDialog({
               }).map((part, i) => <span key={i}>{part as React.ReactNode}</span>)}</p>
               {tracking.send.confirmedAt ? (
                 <p role="status">{he.testSend.confirmed}</p>
-              ) : tracking.notArrived ? (
+              ) : !owner ? null : tracking.notArrived ? (
                 <>
                   <p>{he.testSend.didNotArrive}</p>
                   <p>{he.testSend.didNotArriveMore} <Link to="/settings/sending">{he.testSend.myAddresses}</Link></p>
@@ -236,7 +240,7 @@ export function TestSendButton({
   disabledReason?: string | undefined;
 }) {
   const [open, setOpen] = useState(false);
-  if (!useIsOwner()) return null;
+  if (!useIsOwner() && source !== 'draft') return null;
   return (
     <>
       {disabledReason

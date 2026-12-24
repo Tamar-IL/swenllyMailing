@@ -7,9 +7,10 @@ import { Link } from 'react-router-dom';
 import { Machine } from '../lib/bidi.tsx';
 import { Button, CopyButton } from '../components/primitives.tsx';
 import { ScreenHeader } from '../components/status.tsx';
-import * as he from '../i18n/he.ts';
-import * as hg from '../i18n/heGrowth.ts';
-import { kitLink } from '../i18n/heForms.ts';
+import { main as he } from '../i18n/index.ts';
+import { growth as hg } from '../i18n/index.ts';
+import { forms } from '../i18n/index.ts';
+const kitLink = forms.kitLink;
 import { mailtoButtonHtml, mailtoLink, QUIET, qrMatrix, qrPath, qrSvg } from '../lib/qr.ts';
 import { useIsOwner, useMe } from '../lib/hooks.tsx';
 
@@ -85,7 +86,7 @@ export function SignupKitScreen() {
                 <h3 className="kit__h">{t.title}</h3>
                 <CopyButton value={t.text} label={`${hg.kit.copyText}: ${t.title}`} toastMessage={hg.kit.textCopied} size={44} />
               </div>
-              <p className="kit__pre">
+              <p className="kit__pre" dir="rtl" lang="he">
                 {t.text.split('\n').map((line, i) => (
                   // eslint-disable-next-line react/no-array-index-key
                   <span key={i}>{line.includes(address) ? <>{line.split(address)[0]}<bdi dir="ltr">{address}</bdi>{line.split(address)[1]}</> : line}</span>
@@ -99,7 +100,7 @@ export function SignupKitScreen() {
       <section className="card kit__screen" aria-labelledby="kit-button">
         <h2 id="kit-button" className="kit__h">{hg.kit.buttonTitle}</h2>
         <p>{hg.kit.buttonHelp}</p>
-        <p><a className="kit__sample" href={link}>{hg.kit.buttonLabel}</a></p>
+        <p><a className="kit__sample" href={link} lang="he">{hg.kit.buttonLabel}</a></p>
         <label className="visually-hidden" htmlFor="kit-html">{hg.kit.codeLabel}</label>
         <textarea id="kit-html" className="input textarea kit__html" dir="ltr" readOnly rows={4} value={html} onFocus={(e) => e.currentTarget.select()} />
         <p className="with-copy"><CopyButton value={html} label={hg.kit.copyCode} toastMessage={hg.kit.codeCopied} size={44} /><span>{hg.kit.copyCode}</span></p>

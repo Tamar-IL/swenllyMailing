@@ -12,6 +12,7 @@
 import type { DashboardRoute } from '../kernel.ts';
 import { HttpError, badRequest, notFound } from '../kernel.ts';
 import { AssistantError } from '../../domain/assistant/errors.ts';
+import { readUiLang } from '../../domain/auth/uiLang.ts';
 import { beginTurn, clearConversation, readTurn, reapStaleTurns, requestCancel } from '../../domain/assistant/service.ts';
 import { runTurn } from '../../domain/assistant/loop.ts';
 import { readEffectiveSetupMode } from '../../domain/setup/service.ts';
@@ -41,6 +42,7 @@ export const ASSISTANT_ROUTES: readonly DashboardRoute[] = [
       const rt = ctx.deps.assistant; if (!rt) throw new HttpError(503, 'disabled', 'disabled');
       const text = ctx.body['text']; if (typeof text !== 'string') throw badRequest('text is required');
       const p = ctx.principal;
+      const lang = (await readUiLang(ctx.deps.db, p.user.id)) ?? 'he';
       let setupMode: SetupMode = 'assistant';
       const res = await ctx.tenant(async (tx) => {
         const info = await tx.query<{ off: Date | null; disabled: Date | null; created_at: Date; plan: string | null }>(
@@ -53,7 +55,7 @@ export const ASSISTANT_ROUTES: readonly DashboardRoute[] = [
         // The owner's effective setup mode, handed to the turn: `get_setup_state` must not report a constant (QA 88 D-1) and the assistant role cannot read the preference.
         setupMode = await readEffectiveSetupMode(tx, { enabled: rt.enabled }, p.tenantId);
         if (conv.rows[0]) await reapStaleTurns(tx, ctx.deps.clock, rt.service, p.tenantId, conv.rows[0].id);
-        return beginTurn(tx, ctx.deps.clock, rt.service, { tenantId: p.tenantId, userId: p.user.id, displayName: p.user.displayName ?? '', plan: i.plan ?? 'trial',
+        return beginTurn(tx, ctx.deps.clock, rt.service, { tenantId: p.tenantId, userId: p.user.id, displayName: p.user.displayName ?? '', plan: i.plan ?? 'trial', lang,
           text, inSetupWindow: ctx.now.getTime() - i.created_at.getTime() < 24 * 3_600_000,
           // Pasted addresses become a chat_paste import the owner reviews on the card; the model never sees them.
           stageAddresses: async () => (await createFromBytes(tx, ctx.deps.imports, { tenantId: p.tenantId, userId: p.user.id, source: 'chat_paste', filename: null, bytes: Buffer.from(text, 'utf8') })).id });

@@ -16,7 +16,7 @@ const { ComposerScreen } = await import('../src/pages/Composer.tsx');
 const { SignOutGuard } = await import('../src/components/LeaveGuard.tsx');
 const { testSendMessage } = await import('../src/components/testSend.tsx');
 const { ApiError } = await import('../src/lib/api.ts');
-const { ownerOnly } = await import('../src/i18n/heAccount.ts');
+const { handover } = await import('../src/i18n/heFirstHour.ts');
 const u = await import('../src/lib/unsaved.ts');
 
 const Out = () => { const { signOut, state, businessChanged } = hooks.useAuth(); return businessChanged ? <p>business changed</p> : state.status === 'signedIn' ? <button type="button" onClick={() => void signOut()}>sign out</button> : <p>login page</p>; };
@@ -29,12 +29,14 @@ const mount = (path: string) => {
 type Ui = ReturnType<typeof mount>;
 afterEach(() => { cleanup(); window.localStorage.clear(); });
 const kept = (): string[] => Array.from({ length: window.localStorage.length }, (_, i) => window.localStorage.key(i)!).filter((k) => k.startsWith('swenlly.unsaved.'));
+/** The browser holds its own copy of these words: a reload now loses nothing. */
+const keptWords = (words: string) => waitFor(() => assert.ok(kept().some((k) => window.localStorage.getItem(k)!.includes(words)), words));
 const field = (ui: Ui) => ui.getByLabelText(he.composer.body) as HTMLTextAreaElement;
 const subject = (ui: Ui) => ui.getByLabelText(he.composer.subject) as HTMLInputElement;
 const type = (ui: Ui, v: string) => fireEvent.change(field(ui), { target: { value: v } });
 const title = (ui: Ui, v: string) => fireEvent.change(subject(ui), { target: { value: v } });
 const WHO = `${me.user.id}/${me.tenant.id}`;
-const L = { timeout: 9000 };
+const L = {};   // how long is one number for every test: helpers/dom.tsx
 const open = async (s: ReturnType<typeof draftServer>) => { const ui = mount(`/broadcasts/new?draft=${s.row.id}`); await waitFor(() => { assert.equal(field(ui).value, 'ראשון'); assert.equal(field(ui).readOnly, false); }); return ui; };
 const fresh = async () => { const ui = mount('/broadcasts/new'); await ui.findByLabelText(he.composer.subject); return ui; };
 const settled = (ui: Ui) => waitFor(() => ui.getByText(new RegExp(`^${hw.save.saved}`)), L);
@@ -68,7 +70,7 @@ describe('an answer that never came', () => {
     const s = draftServer(); let ui = await fresh();
     s.fate = 'lost'; title(ui, 'נושא א');
     await waitFor(() => assert.equal(s.rows.size, 2), L); await ui.findAllByText(hw.save.offline);
-    title(ui, 'נושא אב'); await wait(400);
+    title(ui, 'נושא אב'); await keptWords('נושא אב');
     s.fate = 'dropped'; await act(async () => { cleanup(); }); s.fate = 'ok';
     ui = await fresh();
     fireEvent.click(await ui.findByRole('button', { name: hw.restore.use }));
@@ -85,7 +87,7 @@ describe('an answer that never came', () => {
   it('a reload between the lost answer and the next save is not somebody else', async () => {
     const s = draftServer(); let ui = await open(s);
     s.fate = 'lost'; type(ui, 'הגיע'); await waitFor(() => assert.equal(s.row.bodyText, 'הגיע'), L); await ui.findAllByText(hw.save.offline);
-    type(ui, 'הגיע, ועוד'); await wait(400);
+    type(ui, 'הגיע, ועוד'); await keptWords('הגיע, ועוד');
     s.fate = 'dropped'; await act(async () => { cleanup(); }); s.fate = 'ok';
     ui = mount(`/broadcasts/new?draft=${s.row.id}`);
     fireEvent.click(await ui.findByRole('button', { name: hw.restore.use }));
@@ -164,7 +166,7 @@ describe('another tab', () => {
     s.session = { who: editor, csrf: s.session!.csrf };   // the same session: only the role changed
     s.row.locked = true; s.unlockRefused = true; type(ui, 'אחרי');
     fireEvent.click(await ui.findByRole('button', { name: he.composerFt2.unlock }, L));
-    await waitFor(() => ui.getByText(ownerOnly.send), L); assert.equal(kept().length, 1);
+    await waitFor(() => ui.getByText(handover.help), L); assert.equal(kept().length, 1);
     s.row.locked = false; cleanup(); const again = mount(`/broadcasts/new?draft=${s.row.id}`);
     fireEvent.click(await again.findByRole('button', { name: hw.restore.use }));
     await waitFor(() => assert.equal(s.row.bodyText, 'אחרי'), L);

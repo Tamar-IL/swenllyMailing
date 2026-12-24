@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, Modal, TextArea, TextField } from '../primitives.tsx';
 import { problemWords } from './PictureAdder.tsx';
-import * as hp from '../../i18n/hePictures.ts';
+import { pictures as hp } from '../../i18n/index.ts';
 import { api, type PictureDetail, type PictureUse, type PictureView } from '../../lib/api.ts';
 import { formatBytes } from '../../lib/format.ts';
 import { OwnerOnly, useQuery, useToast } from '../../lib/hooks.tsx';

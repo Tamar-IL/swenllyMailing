@@ -3,8 +3,8 @@ import { Button, ErrorState, Loading, Modal, TextField } from '../primitives.tsx
 import { InfoStrip } from '../status.tsx';
 import { PictureAdder, useAddPictures } from './PictureAdder.tsx';
 import { usePictures } from './usePictures.ts';
-import * as he from '../../i18n/he.ts';
-import * as hp from '../../i18n/hePictures.ts';
+import { main as he } from '../../i18n/index.ts';
+import { pictures as hp } from '../../i18n/index.ts';
 import type { PictureView } from '../../lib/api.ts';
 import { imageUrl } from '../../lib/pictures.ts';
 

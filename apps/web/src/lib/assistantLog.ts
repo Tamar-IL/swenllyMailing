@@ -5,7 +5,9 @@
  */
 import type { ConversationMessage } from './assistantApi.ts';
 import { plural } from './format.ts';
-import { a } from '../i18n/heAssistant.ts';
+import { assistantWords } from '../i18n/index.ts';
+import { serverLines } from '../i18n/message.he.ts';
+const a = assistantWords.a;
 
 // ---------------------------------------------------------------------------------------------
 // The log
@@ -33,6 +35,12 @@ export type LogItem =
 /** An item the app added itself. `anchor` = the highest stored `seq` when it was added; it sorts just after it. */
 export type LocalItem = { item: LogItem; anchor: number; order: number; transient?: boolean };
 
+/** A line the server wrote itself, in the screen's language; anything the model wrote is shown as it came. */
+export function shownReply(text: string): string {
+  const key = (Object.keys(serverLines) as (keyof typeof serverLines)[]).find((k) => serverLines[k] === text);
+  return key ? assistantWords.fixedLines[key] : text;
+}
+
 /** Stored rows render in `seq` order and nothing here reorders them (the backend owns the order). */
 export function fromServer(messages: readonly ConversationMessage[]): { key: number; item: LogItem }[] {
   const out: { key: number; item: LogItem }[] = [];
@@ -41,7 +49,7 @@ export function fromServer(messages: readonly ConversationMessage[]): { key: num
     if (m.role === 'owner') {
       if (m.diverted === true) out.push({ key: m.seq, item: { id, type: 'withheld', removedLines: m.removedLines } });
       else out.push({ key: m.seq, item: { id, type: 'owner', text: m.text } });
-    } else if (m.role === 'assistant') out.push({ key: m.seq, item: { id, type: 'assistant', text: m.text } });
+    } else if (m.role === 'assistant') out.push({ key: m.seq, item: { id, type: 'assistant', text: shownReply(m.text) } });
     else if (m.role === 'card') out.push({ key: m.seq, item: { id, type: 'card', kind: m.kind, refId: m.id } });
     else if (m.role === 'notice' && Array.isArray(m.effects) && m.effects.length > 0) {
       out.push({ key: m.seq, item: { id, type: 'notice', effects: m.effects } });

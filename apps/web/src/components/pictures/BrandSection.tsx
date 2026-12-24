@@ -4,8 +4,8 @@ import { Button, ErrorState, Loading } from '../primitives.tsx';
 import { Section } from '../status.tsx';
 import { DesignFrame } from '../designer/DesignFrame.tsx';
 import { LookFields } from '../designer/LookFields.tsx';
-import * as he from '../../i18n/he.ts';
-import * as hp from '../../i18n/hePictures.ts';
+import { main as he } from '../../i18n/index.ts';
+import { pictures as hp } from '../../i18n/index.ts';
 import { api, type Brand, type BrandAnswer } from '../../lib/api.ts';
 import { useQuery, useToast } from '../../lib/hooks.tsx';
 

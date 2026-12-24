@@ -15,16 +15,17 @@
  * The tabs ARE the status filter, and their counts are part of the labels (§4.6). Everything the owner chose (tab, words,
  * order, group, field, columns) is in the URL, so a filtered list can be bookmarked, shared with a colleague and returned to.
  */
+import type { BulkAction } from '../i18n/hePeople.ts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Machine, UserText } from '../lib/bidi.tsx';
 import { Button, EmptyState, ErrorState, Loading, Modal } from '../components/primitives.tsx';
 import { DataTable, Tabs, type Column } from '../components/data.tsx';
 import { ConsentModeChip, ScreenHeader, StatusChip } from '../components/status.tsx';
-import * as he from '../i18n/he.ts';
-import { pace } from '../i18n/heFirstHour.ts';
-import * as hg from '../i18n/heGrowth.ts';
-import * as t from '../i18n/hePeople.ts';
+import { main as he } from '../i18n/index.ts';
+import { growth as hg } from '../i18n/index.ts';
+import { people as t } from '../i18n/index.ts';
+import { firstHour } from '../i18n/index.ts';
 import { daysUntil, formatDate, formatDateTime, plural } from '../lib/format.ts';
 import { api, type GroupView, type ImportBatch, type ImportConfig, type PeopleRow, type SubscriberPage, type SubscriberStatus } from '../lib/api.ts';
 import { downloadSelection, filterOf, filtersOn, listPath, peopleError, readColumns, readState, rememberColumns, writeState, type FieldList, type ListState } from '../lib/people.ts';
@@ -56,7 +57,7 @@ export function SubscribersScreen() {
   const [manualOpen, setManualOpen] = useState(false);
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [picked, setPicked] = useState<Picked>(NOBODY);
-  const [action, setAction] = useState<t.BulkAction | null>(null);
+  const [action, setAction] = useState<BulkAction | null>(null);
   const [exporting, setExporting] = useState(false);
   const importConfig = useQuery<ImportConfig>(owner ? '/api/imports/config' : null);
   const openImports = useQuery<{ imports: ImportBatch[] }>(owner ? '/api/imports' : null);
@@ -136,7 +137,7 @@ export function SubscribersScreen() {
       <span className="cell-status">
         <StatusChip status={row.status} notInvited={Boolean(row.inviteDueAt)} />
         {row.status === 'PENDING' && row.inviteDueAt ? (
-          <span className="cell-ttl">{new Date(row.inviteDueAt) > new Date() ? pace.due(formatDateTime(row.inviteDueAt)) : pace.overdue}</span>
+          <span className="cell-ttl">{new Date(row.inviteDueAt) > new Date() ? firstHour.pace.due(formatDateTime(row.inviteDueAt)) : firstHour.pace.overdue}</span>
         ) : row.status === 'PENDING' && row.pendingExpiresAt ? (
           <span className="cell-ttl" title={formatDateTime(row.pendingExpiresAt)}>{ttlSentence(row.pendingExpiresAt)}</span>
         ) : null}

@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Modal } from './primitives.tsx';
-import * as hw from '../i18n/heWriting.ts';
+import { writing as hw } from '../i18n/index.ts';
 import { holdBack, holdCopies, holdSignOut } from '../lib/unsaved.ts';
 
 type Way = { kind: 'link'; to: string } | { kind: 'back' } | { kind: 'signOut'; answer: (said: 'go' | 'stay') => void };

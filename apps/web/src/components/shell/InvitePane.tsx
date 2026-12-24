@@ -4,8 +4,8 @@
  */
 import { useState, type FormEvent } from 'react';
 import { Button, EmailField, Field, TextField } from '../primitives.tsx';
-import * as ac from '../../i18n/heAccount.ts';
-import * as he from '../../i18n/he.ts';
+import { account as ac } from '../../i18n/index.ts';
+import { main as he } from '../../i18n/index.ts';
 import { api, ApiError, type InviteSeen } from '../../lib/api.ts';
 import { useAuth } from '../../lib/hooks.tsx';
 import { InviteCodeField } from './InviteCodeField.tsx';

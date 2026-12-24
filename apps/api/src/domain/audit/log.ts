@@ -54,6 +54,12 @@ export type AuditAction =
   | 'unsubscribe.unknown'
   | 'unsubscribe.test_link'          // the placeholder removal address of a test mail was used: nothing changes
   | 'unsubscribe.token_sender_mismatch'
+  // the preference centre by mail (`domain/preferences/`)
+  | 'preference.settings_changed'
+  | 'preference.menu_sent'
+  | 'preference.changed'
+  | 'preference.unclear'
+  | 'preference.ignored'
   // files, lanes and the Sharing Engine (Phases 5-7). AC-F7 reads this namespace.
   | 'file.uploaded'
   | 'file.lane_prepared'
@@ -173,7 +179,7 @@ export type AuditAction =
   | 'group.members_changed' | 'group.members_refused' | 'group.rule_changed'
   | 'automation.created' | 'automation.changed' | 'automation.activated' | 'automation.refused' | 'automation.paused' | 'automation.deleted' | 'automation.enrolled' | 'automation.left' | 'automation.acted'
   | 'broadcast.duplicated' | 'subscribers.exported'
-  | 'broadcast.deleted' | 'broadcast.archived' | 'broadcast.unarchived' | 'broadcast.renamed' | 'broadcast.moved'
+  | 'broadcast.deleted' | 'broadcast.archived' | 'broadcast.unarchived' | 'broadcast.renamed' | 'broadcast.ready' | 'broadcast.returned' | 'broadcast.moved'
   | 'campaign_folder.created' | 'campaign_folder.renamed' | 'campaign_folder.deleted'
   | 'subscribers.bulk_action' | 'subscriber.edited'
   | 'subscriber_field.created' | 'subscriber_field.renamed' | 'subscriber_field.deleted' | 'subscriber_field.refused' | 'import.fields_updated'

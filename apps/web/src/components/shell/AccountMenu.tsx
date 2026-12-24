@@ -7,10 +7,11 @@ import { Link } from 'react-router-dom';
 import { Machine } from '../../lib/bidi.tsx';
 import { CopyButton } from '../primitives.tsx';
 import { Heartbeat } from '../status.tsx';
-import { IconAlert, IconQuestion, IconSettings } from '../icons.tsx';
+import { IconAlert, IconQuestion, IconSettings, IconPerson } from '../icons.tsx';
+import { LanguageSwitch } from '../LanguageSwitch.tsx';
 import { UsageBar } from './UsageBar.tsx';
-import * as ac from '../../i18n/heAccount.ts';
-import * as he from '../../i18n/he.ts';
+import { account as ac } from '../../i18n/index.ts';
+import { main as he } from '../../i18n/index.ts';
 import type { BillingView, Heartbeat as HeartbeatData } from '../../lib/api.ts';
 import { useAuth, useMe, useTheme, type ThemeChoice } from '../../lib/hooks.tsx';
 import { Popover } from './Popover.tsx';
@@ -24,11 +25,12 @@ export function AccountMenu({ heartbeat, unreachable, now, billing }: { heartbea
   const themeName = useId();
   // Only a check that failed is a problem. A quiet hour (`stale`) is not, and is not called one.
   const problem = heartbeat === null && unreachable ? ac.header.cannotCheck : null;
-  const initial = [...(me.user.displayName.trim() || me.user.email)][0] ?? '';
+  // The first letter that reads as a mark on its own: a yod, a vav or a final nun is a small stroke in an empty circle.
+  const initial = (me.user.displayName.trim() || me.user.email).split(/\s+/).map((w) => [...w][0] ?? '').find((c) => c !== '' && !/^[\u05D5\u05D9\u05DF]$/.test(c));
   return (
     <Popover
       className={`account-menu${problem ? ' has-problem' : ''}`} label={problem ? ac.header.menuWithProblem(problem) : ac.header.menu}
-      button={<><span className="account-menu__initial" aria-hidden>{initial}</span>{problem ? <span className="account-menu__problem"><IconAlert size={14} /></span> : null}</>}
+      button={<><span className="account-menu__initial" aria-hidden>{initial ?? <IconPerson size={18} />}</span>{problem ? <span className="account-menu__problem"><IconAlert size={14} /></span> : null}</>}
     >
       {(close) => (
         <>
@@ -55,6 +57,7 @@ export function AccountMenu({ heartbeat, unreachable, now, billing }: { heartbea
               <label key={t}><input type="radio" name={themeName} checked={theme === t} onChange={() => setTheme(t)} /><span>{ac.header.themes[t]}</span></label>
             ))}
           </fieldset>
+          <LanguageSwitch signedIn className="account-menu__theme" />
           <button type="button" className="account-menu__out" onClick={() => void signOut()}>{he.shell.signOut}</button>
         </>
       )}

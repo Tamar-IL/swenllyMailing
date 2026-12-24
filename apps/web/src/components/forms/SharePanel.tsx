@@ -8,7 +8,7 @@ import { downloadSvg } from '../../pages/SignupKit.tsx';
 import { QUIET, qrMatrix, qrPath } from '../../lib/qr.ts';
 import { formPath, type FormShare, type FormView } from '../../lib/forms.ts';
 import { useMe, useQuery } from '../../lib/hooks.tsx';
-import * as t from '../../i18n/heForms.ts';
+import { forms as t } from '../../i18n/index.ts';
 
 /** A ready text keeps its lines, and an address in it is not bent by the Hebrew around it. */
 const Lines = ({ text, machine }: { text: string; machine: readonly string[] }) => (

@@ -1,6 +1,6 @@
 /** "A designed message or plain text?" The first decision, stated plainly. */
 import { useId } from 'react';
-import * as he from '../../i18n/heDesigner.ts';
+import { designer as he } from '../../i18n/index.ts';
 
 export type Mode = 'designed' | 'text';
 

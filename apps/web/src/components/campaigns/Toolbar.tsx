@@ -5,7 +5,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '../primitives.tsx';
 import { IconSearch, IconX } from '../icons.tsx';
-import * as hc from '../../i18n/heCampaigns.ts';
+import { campaigns as hc } from '../../i18n/index.ts';
 import type { GroupView } from '../../lib/api.ts';
 import { activeFilters, defaultSort, type CampaignFolder, type CampaignSort, type CampaignTab, type CampaignView } from '../../lib/campaigns.ts';
 

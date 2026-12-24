@@ -14,8 +14,9 @@ import { peopleError, type FieldList, type FieldView } from '../../lib/people.ts
 import { shownField } from '../../lib/peopleValues.ts';
 import { formatDateTime } from '../../lib/format.ts';
 import { useMe, useQuery, useToast } from '../../lib/hooks.tsx';
-import * as t from '../../i18n/hePeople.ts';
-import { fromForm } from '../../i18n/heForms.ts';
+import { people as t } from '../../i18n/index.ts';
+import { forms } from '../../i18n/index.ts';
+const fromForm = forms.fromForm;
 
 export function ProfileCard({ detail, onChanged }: { detail: SubscriberDetail; onChanged: () => void }) {
   const owner = useMe().user.role === 'owner';

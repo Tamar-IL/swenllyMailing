@@ -10,13 +10,14 @@ import { Link, useLocation } from 'react-router-dom';
 import { Machine } from '../lib/bidi.tsx';
 import { StepCheck, StepRing } from './icons.tsx';
 import { ErrorState, Loading } from './primitives.tsx';
-import * as he from '../i18n/he.ts';
-import * as hs from '../i18n/heSetup.ts';
-import { approval } from '../i18n/heFirstHour.ts';
+import { main as he } from '../i18n/index.ts';
+import { setupWords as hs } from '../i18n/index.ts';
+import { firstHour } from '../i18n/index.ts';
 import { formatDate, formatNumber, plural } from '../lib/format.ts';
 import { useIsOwner, useToast } from '../lib/hooks.tsx';
 import { useAssistantOptional } from '../lib/assistant.tsx';
-import { a as ha } from '../i18n/heAssistant.ts';
+import { assistantWords } from '../i18n/index.ts';
+const ha = assistantWords.a;
 import {
   isFinished, SETUP_STEPS, stepHref, stepsForPath, useSetup, useSetupOptional,
   type SetupState, type SetupStatus, type SetupStep, type SetupStepState,
@@ -97,7 +98,7 @@ function recipientsSub(s: SetupStepState, commitAvailable: boolean): string | nu
     // A staged list waits for the owner, and its row opens it; otherwise the held one.
     if (s.openBatchId || !s.held) return t.waitingNoCount;
     const saved = s.savedCount ?? 0;
-    return s.held.waitingForApproval ? approval.setup(saved) : approval.setupYours(saved, s.readyExpiresAt ? formatDate(s.readyExpiresAt) : '');
+    return s.held.waitingForApproval ? firstHour.approval.setup(saved) : firstHour.approval.setupYours(saved, s.readyExpiresAt ? formatDate(s.readyExpiresAt) : '');
   }
   const n = formatNumber(s.savedCount ?? 0);
   // Founder F-H: people who signed up by email are a list the owner already has.

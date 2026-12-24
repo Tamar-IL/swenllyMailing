@@ -5,17 +5,19 @@
  * The routes, permissions and codes come from the OpenAPI file, which the server's own tests hold to what is served. It is a copy of
  * docs/api/openapi-v1.json, because the image is built without docs/; the same tests keep the two identical.
  */
+import { currentLang, dirOf } from '../i18n/lang.ts';
 import spec from '../lib/openapi-v1.json';
 import { CodeBlock, IntegrationsHeader, OwnerOnly } from '../components/integrations/shared.tsx';
 import { useQuery } from '../lib/hooks.tsx';
 import type { KeyList } from '../lib/integrations.ts';
 import * as ex from '../lib/apiExamples.ts';
-import * as d from '../i18n/heApiDocs.ts';
-import * as t from '../i18n/heIntegrations.ts';
+import { apiDocs as d } from '../i18n/index.ts';
+import { integrations as t } from '../i18n/index.ts';
+import type { Scope } from '../i18n/heIntegrations.ts';
 
 type Op = { 'x-permission': string; responses: Record<string, { description: string }> };
 export const ROUTES = Object.entries(spec.paths as unknown as Record<string, Record<string, Op>>)
-  .flatMap(([path, methods]) => Object.entries(methods).map(([method, op]) => ({ key: `${method.toUpperCase()} ${path}`, method: method.toUpperCase(), path, scope: op['x-permission'] as t.Scope, op })));
+  .flatMap(([path, methods]) => Object.entries(methods).map(([method, op]) => ({ key: `${method.toUpperCase()} ${path}`, method: method.toUpperCase(), path, scope: op['x-permission'] as Scope, op })));
 const STATUS = new Map(ROUTES.flatMap((r) => Object.entries(r.op.responses).filter(([s]) => Number(s) >= 400).flatMap(([s, x]) => x.description.split(', ').map((c) => [c, s] as const))));
 export const CODES = spec.components.schemas.Error.properties.error.enum;
 const SECTIONS = Object.keys(d.page.sections) as (keyof typeof d.page.sections)[];
@@ -23,9 +25,11 @@ const SECTIONS = Object.keys(d.page.sections) as (keyof typeof d.page.sections)[
 export function ApiDocsScreen() { return <OwnerOnly><Docs /></OwnerOnly>; }
 
 const Code = ({ code, label = d.page.example }: { code: string; label?: string }) => <CodeBlock code={code} label={label} copyLabel={`${d.page.copy}: ${label}`} copied={d.page.copied} />;
+/** What is code inside a sentence: in Hebrew, every Latin word; in English, what the dictionary marks with backticks. */
+const CODE_IN = { rtl: /([A-Za-z][\w.-]*(?:-[\w]+)*)/, ltr: /`([^`]+)`/ } as const;
 /** The names of properties inside a Hebrew sentence each keep their own direction. */
 const Prose = ({ text }: { text: string }) => (
-  <p>{text.split(/([A-Za-z][\w.-]*(?:-[\w]+)*)/).map((part, i) => (i % 2 ? <code key={i} dir="ltr" className="word-code">{part}</code> : part))}</p>
+  <p>{text.split(CODE_IN[dirOf(currentLang())]).map((part, i) => (i % 2 ? <code key={i} dir="ltr" className="word-code">{part}</code> : part))}</p>
 );
 
 function Docs() {

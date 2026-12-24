@@ -1,6 +1,8 @@
 /** apps/api/src/http/routes/reports.ts — the reports of a period, and the same numbers as a spreadsheet. Read only; no reader is named. */
 import type { DashboardRoute, Ctx } from '../kernel.ts';
 import { HttpError } from '../kernel.ts';
+import { readUiLang } from '../../domain/auth/uiLang.ts';
+import { REPORT_CSV_EN } from '../../i18n/reports.en.ts';
 import { REPORT_CSV_HE } from '../../i18n/reports.he.ts';
 import { toCsv } from '../../lib/csvExport.ts';
 import { readPeriod, type Period } from '../../domain/reports/period.ts';
@@ -22,7 +24,8 @@ export const REPORT_ROUTES: readonly DashboardRoute[] = [
       const rows = await ctx.tenant((tx) => reportRows(tx, ctx.principal.tenantId, p, part));
       ctx.reply.header('content-type', 'text/csv; charset=utf-8');
       ctx.reply.header('content-disposition', `attachment; filename="report-${part}-${p.from}-${p.to}.csv"`);
-      return toCsv(REPORT_CSV_HE[part], rows);
+      const english = await readUiLang(ctx.deps.db, ctx.principal.user.id) === 'en';
+      return toCsv((english ? REPORT_CSV_EN : REPORT_CSV_HE)[part], rows);
     },
   },
 ];

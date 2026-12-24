@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Modal } from './primitives.tsx';
 import { InfoStrip } from './status.tsx';
 import { autoMessage } from './automation.tsx';
-import * as hg from '../i18n/heGrowth.ts';
+import { growth as hg } from '../i18n/index.ts';
 import { api, type AutomationView } from '../lib/api.ts';
 
 export function EditDialog({ open, title, submitLabel, onClose, onSubmit, children, width }: {

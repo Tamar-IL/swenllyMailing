@@ -13,6 +13,7 @@
  * L2 lives here and is a PERMANENT feature, not onboarding scaffolding: the quiet-state card
  * re-opens it at any time (§2.1F).
  */
+import * as message from '../i18n/message.he.ts';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Machine } from '../lib/bidi.tsx';
@@ -26,8 +27,8 @@ import { DriveHomeDegradedCard, DriveHomeReconnectCard, driveHomeCardKind } from
 import { IconCheck, IconMail, IconPlus } from '../components/icons.tsx';
 import { SetupChecklist } from '../components/setup.tsx';
 import { useSetup } from '../lib/setup.tsx';
-import * as he from '../i18n/he.ts';
-import { pace } from '../i18n/heFirstHour.ts';
+import { main as he } from '../i18n/index.ts';
+import { firstHour } from '../i18n/index.ts';
 import { daysUntil, formatDateTime, formatNumber, formatTime } from '../lib/format.ts';
 import { api } from '../lib/api.ts';
 import { useIsOwner, useMe, useNow, useQuery } from '../lib/hooks.tsx';
@@ -52,12 +53,8 @@ export function HomeScreen() {
   // tenant that has never connected, which is the correct rendering either way (nothing).
   const driveStatus = useQuery<DriveConnection>(owner ? '/api/integrations/drive' : null);
 
-  const invitation = useMemo(() => [
-    `רוצים לקבל את העדכונים של ${me.tenant.displayName} למייל?`,
-    'שלחו מייל ריק לכתובת:',
-    me.addresses.subscribe,
-    'תקבלו הודעת אישור — השיבו לה "כן" וזהו.',
-  ].join('\n'), [me.tenant.displayName, me.addresses.subscribe]);
+  const invitation = useMemo(() => message.signupInvitation(me.tenant.displayName, me.addresses.subscribe),
+    [me.tenant.displayName, me.addresses.subscribe]);
 
   if (home.loading && !home.data) return <Loading label={he.shell.loading} />;
   if (home.error && !home.data) {
@@ -109,7 +106,7 @@ export function HomeScreen() {
         />
         <StatTile
           value={counters.pending} to="/subscribers?status=PENDING"
-          label={he.home.tiles.pending.label} meaning={counters.notInvited ? `${he.home.tiles.pending.meaning} ${pace.tile(counters.notInvited)}` : he.home.tiles.pending.meaning}
+          label={he.home.tiles.pending.label} meaning={counters.notInvited ? `${he.home.tiles.pending.meaning} ${firstHour.pace.tile(counters.notInvited)}` : he.home.tiles.pending.meaning}
         />
         <StatTile
           value={counters.broadcastsSent30d} to="/broadcasts"
@@ -151,7 +148,7 @@ export function HomeScreen() {
               <li>
                 <span className="address-list__purpose">{he.home.railAddressSubscribe}</span>
                 <span className="with-copy">
-                  <Machine value={me.addresses.subscribe} />
+                  <Machine value={me.addresses.subscribe} wrapAtMarks />
                   <CopyButton value={me.addresses.subscribe} label={he.shell.copy}
                     toastMessage={he.shell.copied} />
                 </span>
@@ -159,7 +156,7 @@ export function HomeScreen() {
               <li>
                 <span className="address-list__purpose">{he.home.railAddressBare}</span>
                 <span className="with-copy">
-                  <Machine value={me.addresses.bare} />
+                  <Machine value={me.addresses.bare} wrapAtMarks />
                   <CopyButton value={me.addresses.bare} label={he.shell.copy}
                     toastMessage={he.shell.copied} />
                 </span>
@@ -175,7 +172,7 @@ export function HomeScreen() {
             action={<CopyButton value={invitation} label={he.home.copyBlock}
               toastMessage={he.shell.blockCopied} />}
           >
-            <pre className="paste-block paste-block--compact">{invitation}</pre>
+            <pre className="paste-block paste-block--compact" dir="rtl" lang="he">{invitation}</pre>
           </Section>
 
           {owner ? <SelfTestPanel /> : null}
@@ -228,7 +225,7 @@ function Checklist({ data }: { data: HomeData }) {
             <p className="checklist__step-body">{he.home.step2Body}</p>
             {data.checklist.selfTestAt ? (
               <p className="checklist__step-result">
-                ← {he.interpolate(he.selfTest.steps.received!, {
+                {he.home.then} {he.interpolate(he.selfTest.steps.received!, {
                   who: <Machine key="who" value={me.tenant.ownerEmail} />,
                 }).map((part, i) => <span key={i}>{part as React.ReactNode}</span>)}
                 {' '}<time dateTime={data.checklist.selfTestAt}>

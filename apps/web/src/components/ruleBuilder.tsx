@@ -6,10 +6,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from './primitives.tsx';
 import { SelectField, usableGroups } from './automation.tsx';
-import * as he from '../i18n/he.ts';
-import * as hg from '../i18n/heGrowth.ts';
-import * as t from '../i18n/hePeople.ts';
-import { rules as hf } from '../i18n/heForms.ts';
+import { main as he } from '../i18n/index.ts';
+import { growth as hg } from '../i18n/index.ts';
+import { people as t } from '../i18n/index.ts';
+import { forms } from '../i18n/index.ts';
 import type { FormList } from '../lib/forms.ts';
 import { FieldConditionEditor, describeFilter, isComplete } from './people/FieldCondition.tsx';
 import { fieldCondition, type FieldFilter, type FieldList, type FieldView } from '../lib/people.ts';
@@ -37,8 +37,8 @@ const DEFAULTS: Record<Kind, { op: string; days: string; ref: string }> = {
   field: { op: '', days: '', ref: '' },
   activity: { op: 'silent', days: '180', ref: '' },
 };
-const KINDS: Record<Kind, string> = { ...hg.rules.kinds, form: hf.kind, field: t.rules.kindField, activity: t.rules.kindActivity };
-const OPS = { ...hg.rules.ops, form: hf.ops };
+const KINDS: Record<Kind, string> = { ...hg.rules.kinds, form: forms.rules.kind, field: t.rules.kindField, activity: t.rules.kindActivity };
+const OPS = { ...hg.rules.ops, form: forms.rules.ops };
 export const newCondition = (kind: Kind = 'joined'): ConditionDraft => ({ key: nextKey++, kind, field: null, ...DEFAULTS[kind] });
 
 export type RuleDraft = { match: 'all' | 'any'; conditions: ConditionDraft[] };
@@ -82,7 +82,7 @@ export function toRule(draft: RuleDraft): GroupRule | null {
 export function ruleMessage(err: unknown): string {
   const code = codeOf(err);
   if (code === 'rule_field_not_found') return t.rules.fieldGone;
-  if (code === 'rule_form_not_found') return hf.gone;
+  if (code === 'rule_form_not_found') return forms.rules.gone;
   return (code && hg.rules.errors[code]) || fallbackMessage(err, he.errors.saveFailed);
 }
 
@@ -91,13 +91,13 @@ export function describeCondition(c: RuleCondition, names: { group: (id: string)
   const o = hg.rules.ops;
   const n = (days: number) => `${formatNumber(days)} ${hg.rules.daysSuffix}`;
   switch (c.kind) {
-    case 'joined': return c.op === 'within' ? `הצטרפו ב־${n(c.days)} האחרונים` : `הצטרפו לפני יותר מ־${n(c.days)}`;
-    case 'mailed': return c.op === 'within' ? `נשלח אליהם משהו ב־${n(c.days)} האחרונים` : `לא נשלח אליהם דבר ב־${n(c.days)} האחרונים`;
+    case 'joined': return c.op === 'within' ? hg.rules.said.joinedWithin(n(c.days)) : hg.rules.said.joinedBefore(n(c.days));
+    case 'mailed': return c.op === 'within' ? hg.rules.said.mailedWithin(n(c.days)) : hg.rules.said.mailedNotWithin(n(c.days));
     case 'group': return `${o.group[c.op]} "${names.group(c.groupId)}"`;
     case 'broadcast': return `${o.broadcast[c.op]} "${names.broadcast(c.broadcastId)}"`;
-    case 'source': return `הצטרפו ${hg.rules.sources[c.value]}`;
-    case 'file': return c.fileId === null ? (c.op === 'requested' ? 'ביקשו קובץ כלשהו' : 'לא ביקשו אף קובץ') : `${o.file[c.op]} "${names.file(c.fileId)}"`;
-    case 'form': return hf.describe(c.op, c.formId === null ? null : names.form?.(c.formId) ?? '');
+    case 'source': return hg.rules.said.joinedBy(hg.rules.sources[c.value]);
+    case 'file': return c.fileId === null ? (c.op === 'requested' ? hg.rules.said.anyFile : hg.rules.said.noFile) : `${o.file[c.op]} "${names.file(c.fileId)}"`;
+    case 'form': return forms.rules.describe(c.op, c.formId === null ? null : names.form?.(c.formId) ?? '');
     case 'activity': return t.rules.describeSilent(c.days);
     case 'field': return describeFilter({ fieldId: c.fieldId, op: c.op, value: c.value === undefined ? '' : String(c.value) }, names.fields ?? []);
   }
@@ -221,7 +221,7 @@ export function RuleBuilder({
                 </div>
               ) : null}
               {c.kind === 'form' ? (
-                <SelectField label={hf.label} placeholder={hf.any} value={c.ref} onChange={(ref) => set(c.key, { ref })} options={refs.forms.map((f) => ({ value: f.id, label: f.name }))} />
+                <SelectField label={forms.rules.label} placeholder={forms.rules.any} value={c.ref} onChange={(ref) => set(c.key, { ref })} options={refs.forms.map((f) => ({ value: f.id, label: f.name }))} />
               ) : null}
               {c.kind === 'file' ? (
                 <SelectField label={hg.rules.fileLabel} placeholder={hg.rules.anyFile} value={c.ref} onChange={(ref) => set(c.key, { ref })}

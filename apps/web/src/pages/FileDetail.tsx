@@ -28,7 +28,7 @@ import { InfoStrip, ScreenHeader, Section } from '../components/status.tsx';
 import { buildPasteBlock, PasteBlock, ReleaseVerdict, VerificationVerdict } from '../components/evidence.tsx';
 import { FileWaits, WaitingChip } from '../components/fileApproval.tsx';
 import { DriveSourceBadge, shouldShowDriveSourceBadge } from '../components/drive.tsx';
-import * as he from '../i18n/he.ts';
+import { main as he } from '../i18n/index.ts';
 import { formatBytes, formatDateTime, formatNumber } from '../lib/format.ts';
 import type { FileDetail, FileLedger, FileLedgerRow } from '../lib/api.ts';
 import { useQuery } from '../lib/hooks.tsx';

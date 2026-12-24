@@ -126,6 +126,8 @@ DECLARE
     'api_idempotency', 'webhook_endpoints', 'webhook_deliveries',
     -- 0408: when each person became active and stopped. Written by a trigger only, as the role that made the change.
     'subscriber_moves',
+    -- 0409: whether the account's keys may invite.
+    'api_invites',
     -- 0356: the owner's folders for mailings. Owner-session writes only; swenlly_system and swenlly_assistant get nothing.
     'campaign_folders',
     -- 0360: the owner's own fields and their values (recipient PII). Tenant session only; swenlly_system and swenlly_assistant get nothing.
@@ -421,6 +423,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE         ON webhook_endpoints    TO swenlly_
 GRANT SELECT, INSERT, UPDATE, DELETE         ON webhook_deliveries   TO swenlly_app;
 -- 0408: a record. The app adds to it (through the trigger) and reads it; nothing changes a line.
 GRANT SELECT, INSERT                         ON subscriber_moves     TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE                 ON api_invites          TO swenlly_app;
 -- The triggers of 0406 call it as the role that made the change. Without this every confirmation and unsubscribe would fail.
 GRANT EXECUTE ON FUNCTION record_webhook_event(uuid, text, uuid, timestamptz) TO swenlly_app;
 -- FT-2 Phase 3. A skip is inserted by the owner and deleted by an un-skip; it is never updated.

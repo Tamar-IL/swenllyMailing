@@ -37,6 +37,10 @@ A list answers `{"data": [...], "next_cursor": "..."}`. Send `cursor=<next_curso
 ### Limits
 
 - 120 requests a minute for each key. `X-RateLimit-Limit` and `X-RateLimit-Remaining` are on every answer; a 429 carries `Retry-After` in seconds.
+- Confirmation mails: 100 a day for the whole account to begin with, shared with its sign-up forms. The number grows with people who confirm, up to 2,000
+  a day. Past it the answer is 429 `invite_limit`. The owner is told by mail when it is nearly used up.
+- When the people who are invited do not answer, object, bounce or complain, invitations by API stop: 409 `invites_paused`, until the owner switches them on again.
+- One open invitation for each mailbox, however the address is spelled. Whoever left is refused under every spelling: `ruth+1@gmail.com` is `ruth@gmail.com`.
 - 200 invitations an hour for the whole account, and the limits the product itself has on checking addresses that cannot be invited.
 - The plan's number of people.
 
@@ -166,6 +170,8 @@ After the owner makes a new secret, both sign for 24 hours, so there may be two 
 | `consent_note_required` | 400 | The basis "other" needs a note. |
 | `invalid_email` | 400 | This is not an email address we can write to. |
 | `not_invitable` | 409 | This address cannot be invited. |
+| `invites_paused` | 409 | Invitations by API are paused, because of how the last ones were received. The owner was told, and can switch them on again. |
+| `invite_limit` | 429 | The account has sent the confirmation mails it can send today. The number grows as people confirm. |
 | `left_the_list` | 409 | This person left the list or their address stopped working. Only they can come back. |
 | `account_not_ready` | 409 | The account cannot invite people yet. |
 | `trial_review_pending` | 409 | The trial account is waiting for approval. |

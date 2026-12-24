@@ -24,6 +24,8 @@ export const V1_ERRORS = {
   consent_note_required: [400, 'The basis "other" needs a note.'],
   invalid_email: [400, 'This is not an email address we can write to.'],
   not_invitable: [409, 'This address cannot be invited.'],
+  invites_paused: [409, 'Invitations by API are paused, because of how the last ones were received. The owner was told, and can switch them on again.'],
+  invite_limit: [429, 'The account has sent the confirmation mails it can send today. The number grows as people confirm.'],
   left_the_list: [409, 'This person left the list or their address stopped working. Only they can come back.'],
   account_not_ready: [409, 'The account cannot invite people yet.'],
   trial_review_pending: [409, 'The trial account is waiting for approval.'],

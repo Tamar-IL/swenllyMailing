@@ -2,6 +2,7 @@
 import type { Ctx, DashboardRoute } from '../kernel.ts';
 import { HttpError, notFound } from '../kernel.ts';
 import { ApiKeyError, createApiKey, EXPIRY_DAYS, listApiKeys, MAX_LIVE_KEYS, revokeApiKey } from '../../domain/apikeys/service.ts';
+import { readInvites, resumeInvites } from '../../domain/publicapi/invites.ts';
 import { idParam, requireOwner } from './ft2Shared.ts';
 
 const guarded = async <T>(run: () => Promise<T>): Promise<T> => {
@@ -18,7 +19,7 @@ export const API_KEY_ROUTES: readonly DashboardRoute[] = [
     handler: async (ctx) => {
       requireOwner(ctx);
       return { keys: await ctx.tenant((tx) => listApiKeys(tx, ctx.principal.tenantId, ctx.now)), max: MAX_LIVE_KEYS, expiryDays: EXPIRY_DAYS,
-        baseUrl: new URL('/api/v1', ctx.deps.config.appBaseUrl).toString() };
+        invites: await ctx.tenant((own) => ctx.deps.db.withSystem((system) => readInvites(own, system, ctx.principal.tenantId, ctx.now))), baseUrl: new URL('/api/v1', ctx.deps.config.appBaseUrl).toString() };
     },
   },
   {
@@ -32,6 +33,15 @@ export const API_KEY_ROUTES: readonly DashboardRoute[] = [
     handler: async (ctx) => {
       requireOwner(ctx);
       if (!(await ctx.tenant((tx) => revokeApiKey(tx, { ...who(ctx), id: idParam(ctx, 'api key') })))) throw notFound('api key');
+      return { ok: true };
+    },
+  },
+  {
+    method: 'POST', url: '/api/api-keys/invites/resume', auth: 'session', capability: 'owner_commit',
+    review: { none: 'lets keys invite again; the notice says why they were stopped' },
+    handler: async (ctx) => {
+      requireOwner(ctx);
+      if (!(await ctx.tenant((tx) => resumeInvites(tx, who(ctx))))) throw notFound('pause');
       return { ok: true };
     },
   },

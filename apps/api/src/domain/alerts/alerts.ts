@@ -106,6 +106,9 @@ export type AlertClass =
   // Sign-up forms: one closed itself (few answers, objections, bounces, complaints); an account or the platform met its daily ceiling.
   | 'forms.auto_paused'
   | 'forms.ceiling_reached'
+  // Invitations by API: close to the account's daily ceiling; stopped because of how they were received.
+  | 'api.invites_near_limit'
+  | 'api.invites_paused'
   // FT-2 Phase 1a: an import tripped its halt rule (bounces or objections); the owner is told too.
   | 'import.halted'
   // FT-2: a tenant on a trial committed-import request that needs a human approval.

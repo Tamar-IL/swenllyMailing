@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import { Button, EmptyState, ErrorState, Loading, Modal, TextField } from '../components/primitives.tsx';
 import { DataTable, Disclosure, type Column } from '../components/data.tsx';
 import { IntegrationsHeader, OwnerOnly, SecretOnce, StateMark } from '../components/integrations/shared.tsx';
+import { InfoStrip } from '../components/status.tsx';
 import { Machine } from '../lib/bidi.tsx';
 import { api } from '../lib/api.ts';
 import { formatDate, formatDateTime } from '../lib/format.ts';
@@ -20,6 +21,12 @@ function Keys() {
   const toast = useToast();
   const [creating, setCreating] = useState(false), [secret, setSecret] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<KeyView | null>(null), [ended, setEnded] = useState(false);
+  const [resuming, setResuming] = useState(false);
+  const resume = async () => {
+    if (resuming) return;
+    setResuming(true);
+    try { await api('/api/api-keys/invites/resume', { method: 'POST' }); toast(t.keys.invitesResumed); } catch (err) { toast(integrationError(err)); } finally { setResuming(false); list.refetch(); }
+  };
   const all = list.data?.keys ?? [], live = all.filter((k) => k.state === 'active'), old = all.filter((k) => k.state !== 'active');
   const full = list.data !== null && live.length >= list.data.max;
 
@@ -39,6 +46,12 @@ function Keys() {
       <p className="lead integrations-lead">{t.keys.lead}</p>
       {list.loading && !list.data ? <Loading label={he.shell.loading} /> : null}
       {list.error ? <ErrorState title={t.common.loadFailed} onRetry={list.refetch} retryLabel={t.common.retry} /> : null}
+      {list.data?.invites.pausedAt ? (
+        <InfoStrip tone="warn">
+          <p>{t.keys.invitesPaused(t.keys.invitesWhy[list.data.invites.pausedReason ?? ''] ?? t.keys.invitesWhyOther)} {t.keys.invitesCheck}</p>
+          <Button variant="secondary" size="sm" loading={resuming} onClick={() => void resume()}>{t.keys.invitesResume}</Button>
+        </InfoStrip>
+      ) : null}
       {list.data && live.length === 0 ? <EmptyState title={t.keys.emptyTitle} body={t.keys.emptyBody} action={create} /> : null}
       {list.data && live.length > 0 ? (
         <>
@@ -47,6 +60,7 @@ function Keys() {
             actions={(k) => <Button variant="quiet" size="sm" aria-label={t.keys.revokeOf(k.name)} onClick={() => setRevoking(k)}>{t.keys.revoke}</Button>}
           />
           <p className="footnote">{full ? t.keys.full(list.data.max) : t.keys.count(live.length, list.data.max)}</p>
+          {live.some((k) => k.scopes.includes('subscribers')) ? <p className="footnote">{t.keys.invitesToday(list.data.invites.usedToday, list.data.invites.roomToday)}</p> : null}
         </>
       ) : null}
       {old.length > 0 ? (

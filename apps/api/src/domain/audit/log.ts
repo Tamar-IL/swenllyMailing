@@ -183,6 +183,7 @@ export type AuditAction =
   // The public API and the outgoing webhooks. Names, scopes, hosts and ids only; never a key, a secret or an address of a person.
   | 'api_key.created' | 'api_key.revoked' | 'api.write'
   | 'webhook_endpoint.created' | 'webhook_endpoint.changed' | 'webhook_endpoint.deleted' | 'webhook_endpoint.secret_rotated'
+  | 'api_invites.paused' | 'api_invites.resumed'
   | 'webhook_endpoint.paused' | 'webhook_endpoint.resumed' | 'webhook_endpoint.tested'
   // FT-2 Phase 4: the owner's own assistant off-switch, and clearing the conversation. No chat text in either.
   | 'assistant.owner_switch_set' | 'assistant.conversation_cleared';

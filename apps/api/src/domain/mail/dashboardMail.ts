@@ -19,7 +19,7 @@
  */
 import { formatIsraeliDateTime } from '../../lib/hebrew.ts';
 
-export type DashboardTemplateId = 'password_reset_code' | 'reply_to_verification_code' | 'broadcast_paused_notice' | 'webhook_paused_notice' | 'automation_notice' | 'form_paused_notice';
+export type DashboardTemplateId = 'password_reset_code' | 'reply_to_verification_code' | 'broadcast_paused_notice' | 'webhook_paused_notice' | 'api_invites_notice' | 'automation_notice' | 'form_paused_notice';
 
 /** Templates whose job payload carries a live code (and so must scrub it). */
 export const CODE_TEMPLATE_IDS: readonly DashboardTemplateId[] = ['password_reset_code', 'reply_to_verification_code'];
@@ -170,6 +170,25 @@ function wrap(text: string, width = 66): string[] {
   return lines;
 }
 
+const INVITES_PAUSE_COPY: Record<string, string> = {
+  few_answers: 'כמעט אף אחד לא אישר את ההזמנה', declines: 'כמה אנשים ענו שהם לא ביקשו להצטרף',
+  bounces: 'הרבה מהכתובות לא קיימות', complaints: 'אנשים סימנו את ההזמנה כדואר זבל',
+};
+/** Invitations that another system sends in the owner's name: near today's number, or stopped. */
+function apiInvitesNotice(p: DashboardTemplateParams): RenderedMail {
+  if (p.reason === 'near_limit') return {
+    subject: 'הזמנות מהמערכת שחיברתם: כמעט הגעתם למכסה היומית',
+    textBody: ['שלום,', '', ...wrap('המערכת שחיברתם וטפסי ההרשמה שלכם שלחו היום כמעט את כל מיילי האישור שאפשר לשלוח ביום. אחרי שהמכסה תיגמר, הזמנות נוספות יידחו עד מחר.'), '',
+      ...wrap('המכסה גדלה מעצמה ככל שיותר אנשים מאשרים שהם רוצים להצטרף. אם לא ציפיתם לכל כך הרבה הזמנות, בדקו בלוח הבקרה, בעמוד החיבורים, אילו מפתחות פעילים.'), ''].join('\n'),
+  };
+  return {
+    subject: 'הפסקנו את ההזמנות מהמערכת שחיברתם',
+    textBody: ['שלום,', '', ...wrap('המערכת שחיברתם לא תוכל בינתיים להזמין אנשים לרשימה.'), `הסיבה: ${INVITES_PAUSE_COPY[p.reason ?? ''] ?? 'נדרשת בדיקה שלכם'}.`, '',
+      ...wrap('בדרך כלל זה אומר שהוזמנו אנשים שלא ביקשו לשמוע מכם. מי שכבר הצטרף נשאר ברשימה, והדיוורים שלכם ממשיכים כרגיל.'), '',
+      ...wrap('בדקו מאיפה הגיעו הכתובות, ואז היכנסו ללוח הבקרה, לעמוד החיבורים, והפעילו את ההזמנות שוב.'), ''].join('\n'),
+  };
+}
+
 /** People reached a "tell me" step. The addresses are the owner's own subscribers, and are the point of the message. */
 function automationNotice(p: DashboardTemplateParams): RenderedMail {
   const n = p.peopleCount ?? 0;
@@ -215,6 +234,7 @@ const TEMPLATES: Record<DashboardTemplateId, (p: DashboardTemplateParams) => Ren
   reply_to_verification_code: replyToVerificationCode,
   broadcast_paused_notice: broadcastPausedNotice,
   webhook_paused_notice: webhookPausedNotice,
+  api_invites_notice: apiInvitesNotice,
   automation_notice: automationNotice,
   form_paused_notice: formPausedNotice,
 };

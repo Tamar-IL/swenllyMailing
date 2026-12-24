@@ -47,7 +47,7 @@ export const mailing = { body: ['הדיוור נשמר תמיד כטיוטה, ו
 export const paging = { body: 'רשימה ארוכה מגיעה בחלקים. שלחו את next_cursor בתור cursor כדי לקבל את החלק הבא, עד שהוא null. ‏limit הוא מ־1 עד 100.' } as const;
 export const repeat = { body: 'אם התשובה אבדה בדרך, שלחו שוב את אותה בקשה עם אותו ערך בכותרת Idempotency-Key. היא תבוצע פעם אחת, ותקבלו את התשובה הראשונה. הערך נשמר 24 שעות.' } as const;
 export const rate = {
-  items: ['120 בקשות בדקה לכל מפתח.', '200 הזמנות בשעה לכל החשבון.', 'מספר הנרשמים שבמסלול.'],
+  items: ['120 בקשות בדקה לכל מפתח.', '200 הזמנות בשעה לכל החשבון.', '100 מיילי אישור ביום בהתחלה, יחד עם טפסי ההרשמה. המספר גדל ככל שאנשים מאשרים, עד 2,000.', 'מספר הנרשמים שבמסלול.'],
   after: 'כשעוברים מגבלה מתקבלת התשובה 429, ובכותרת Retry-After כתוב בעוד כמה שניות לנסות שוב.',
 } as const;
 export const webhooks = {
@@ -71,7 +71,7 @@ export const errors: Record<string, string> = {
   scope_missing: 'למפתח אין ההרשאה הדרושה', rate_limited: 'יותר מדי בקשות. חכו לפי Retry-After', invalid_json: 'הגוף אינו JSON תקין', unknown_property: 'נשלח מאפיין שאינו מוכר',
   invalid_parameter: 'פרמטר חסר או אינו תקין', invalid_cursor: 'cursor אינו תקין. התחילו בלעדיו', not_found: 'אין דבר כזה בחשבון', idempotency_key_invalid: 'Idempotency-Key אינו תקין',
   idempotency_mismatch: 'אותו Idempotency-Key כבר שימש לבקשה אחרת', consent_required: 'חסר consent, או שאינו תקין', consent_note_required: 'basis הוא other וחסר הסבר', invalid_email: 'הכתובת אינה תקינה',
-  not_invitable: 'אי אפשר להזמין את הכתובת הזאת', left_the_list: 'האדם הוסר או שהכתובת הפסיקה לעבוד. רק הוא יכול לחזור', account_not_ready: 'החשבון עוד לא יכול להזמין אנשים',
+  not_invitable: 'אי אפשר להזמין את הכתובת הזאת', invites_paused: 'ההזמנות דרך הממשק הופסקו בגלל התגובות לקודמות. בעל החשבון יכול להפעיל שוב', invite_limit: 'נשלחו היום כל מיילי האישור האפשריים. המספר גדל כשאנשים מאשרים', left_the_list: 'האדם הוסר או שהכתובת הפסיקה לעבוד. רק הוא יכול לחזור', account_not_ready: 'החשבון עוד לא יכול להזמין אנשים',
   trial_review_pending: 'חשבון הניסיון ממתין לאישור', plan_limit: 'אין מקום במסלול לאנשים נוספים', field_not_found: 'אין שדה כזה', field_value_invalid: 'הערך אינו מתאים לסוג השדה',
   name_invalid: 'השם חסר, ארוך מדי או אסור לשימוש', name_taken: 'כבר יש קבוצה בשם הזה', group_limit: 'הגעתם למספר הקבוצות המרבי', group_not_editable: 'אי אפשר להכניס לקבוצה הזאת אנשים ידנית',
   unknown_subscribers: 'אחד המזהים אינו של נרשם בחשבון', subject_required: 'חסר נושא', content_required: 'חסר טקסט', content_too_long: 'הנושא או הטקסט ארוכים מדי', server_error: 'תקלה אצלנו. נסו שוב',

@@ -32,7 +32,8 @@ afterEach(() => cleanup());
 const none = (x: Element | null, why: string) => assert.equal(x === null, true, why);
 
 const KEY = { id: 'k1', name: 'החנות', hint: 'swk_abcd…', scopes: ['read', 'subscribers'], state: 'active', createdAt: '2026-06-01T08:00:00Z', createdBy: 'רבקה', expiresAt: null, lastUsedAt: null, revokedAt: null };
-const keyList = (keys: unknown[]) => ({ keys, max: 10, expiryDays: [30, 90, 365], baseUrl: 'https://app.example/api/v1' });
+const OPEN = { pausedAt: null, pausedReason: null, usedToday: 12, roomToday: 140 };
+const keyList = (keys: unknown[], invites: unknown = OPEN) => ({ keys, max: 10, expiryDays: [30, 90, 365], baseUrl: 'https://app.example/api/v1', invites });
 const SECRET = 'swk_abcdefghijklmnop_SECRETSECRETSECRET';
 
 describe('API keys', () => {
@@ -59,6 +60,18 @@ describe('API keys', () => {
     fireEvent.click(within(once).getByRole('button', { name: t.keys.secretDone }));
     await waitFor(() => none(ui.queryByRole('dialog'), 'the dialog is still open'));
     assert.ok(!ui.container.textContent!.includes(SECRET));
+  });
+
+  it('says why invitations were stopped, and lets the owner start them again', async () => {
+    let paused = true;
+    const log = installFetch({ 'GET /api/api-keys': () => ({ json: keyList([KEY], paused ? { ...OPEN, pausedAt: '2026-06-02T09:00:00Z', pausedReason: 'complaints' } : OPEN) }), 'POST /api/api-keys/invites/resume': () => { paused = false; return { json: { ok: true } }; } });
+    const ui = mount('/integrations');
+    const go = await ui.findByRole('button', { name: t.keys.invitesResume });
+    assert.ok(ui.container.textContent!.includes(t.keys.invitesWhy['complaints']!) && ui.container.textContent!.includes(t.keys.invitesToday(12, 140)));
+    await noAxeViolations(ui.container);
+    fireEvent.click(go);
+    await waitFor(() => none(ui.queryByRole('button', { name: t.keys.invitesResume }), 'the notice is gone'));
+    assert.equal(calls(log, 'POST', '/api/api-keys/invites/resume').length, 1);
   });
 
   it('revokes only after a question that names the key, and lists ended keys apart', async () => {

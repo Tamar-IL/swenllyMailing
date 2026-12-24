@@ -29,6 +29,7 @@ PATCH /api/templates/:id
 PATCH /api/webhooks/:id
 POST /api/api-keys
 POST /api/api-keys/:id/revoke
+POST /api/api-keys/invites/resume
 POST /api/automations
 POST /api/automations/:id/activate
 POST /api/automations/:id/pause

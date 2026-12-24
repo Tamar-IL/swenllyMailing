@@ -14,6 +14,7 @@ import { changeMembership, createGroup, listGroups, previewMembership, type Grou
 import { listFields } from '../../domain/people/fields.ts';
 import { listPeople, readFilter, type PeopleRow } from '../../domain/people/list.ts';
 import { editSubscriber } from '../../domain/people/profile.ts';
+import { takeInvitePlace } from '../../domain/publicapi/invites.ts';
 import { addPerson } from '../../domain/publicapi/add.ts';
 import { ADDS_PER_HOUR, countRequest } from '../../domain/publicapi/limits.ts';
 import { readPerson, type PersonFacts } from '../../domain/publicapi/people.ts';
@@ -114,6 +115,8 @@ export const V1_ROUTES: readonly V1Route[] = [
         reserveAdd: async () => {
           const r = await ctx.deps.db.withSystem((tx) => countRequest(tx, `apiadd:${ctx.key.tenantId}`, ADDS_PER_HOUR, 3600, ctx.now));
           if (!r.allowed) throw new V1Error('rate_limited', { retry_after: r.retryAfterSeconds });
+          const day = await ctx.deps.db.withSystem((tx) => takeInvitePlace(tx, ctx.deps.imports.queue, ctx.key.tenantId, ctx.now));
+          if (day.used > day.room) throw new V1Error('invite_limit', { retry_after: day.retryAfterSeconds });
         },
       });
       if (out.kind === 'left') return refuse('left_the_list', { subscriber_id: out.id, status: out.status.toLowerCase() });

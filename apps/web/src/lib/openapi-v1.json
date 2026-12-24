@@ -314,7 +314,7 @@
       }
      },
      "409": {
-      "description": "idempotency_mismatch, not_invitable, left_the_list, account_not_ready, trial_review_pending, plan_limit, group_not_editable",
+      "description": "idempotency_mismatch, not_invitable, invites_paused, left_the_list, account_not_ready, trial_review_pending, plan_limit, group_not_editable",
       "content": {
        "application/json": {
         "schema": {
@@ -324,7 +324,7 @@
       }
      },
      "429": {
-      "description": "rate_limited",
+      "description": "rate_limited, invite_limit",
       "content": {
        "application/json": {
         "schema": {
@@ -1389,6 +1389,8 @@
        "consent_note_required",
        "invalid_email",
        "not_invitable",
+       "invites_paused",
+       "invite_limit",
        "left_the_list",
        "account_not_ready",
        "trial_review_pending",

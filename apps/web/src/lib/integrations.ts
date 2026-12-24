@@ -6,7 +6,9 @@ export type KeyView = {
   id: string; name: string; hint: string; scopes: t.Scope[]; state: 'active' | 'expired' | 'revoked' | 'owner_gone';
   createdAt: string; createdBy: string | null; expiresAt: string | null; lastUsedAt: string | null; revokedAt: string | null;
 };
-export type KeyList = { keys: KeyView[]; max: number; expiryDays: number[]; baseUrl: string };
+export type KeyList = { keys: KeyView[]; max: number; expiryDays: number[]; baseUrl: string; invites: InvitesView };
+/** Confirmation mails of the account's keys and forms today, and whether the keys were stopped. */
+export type InvitesView = { pausedAt: string | null; pausedReason: string | null; usedToday: number; roomToday: number };
 export type EndpointView = {
   id: string; url: string; events: string[]; status: 'active' | 'paused'; pausedReason: 'owner' | 'failures' | null; pausedAt: string | null;
   failing: boolean; lastSuccessAt: string | null; lastFailureAt: string | null; lastError: string | null; createdAt: string; previousSecretUntil: string | null;

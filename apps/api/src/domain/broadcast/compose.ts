@@ -40,6 +40,7 @@ import type { EmailDesign } from '../design/model.ts';
 import { conditionalFacts, designLintHtml } from '../design/content.ts';
 import { knownGroups, prepareDesign, surroundingsOf } from '../design/service.ts';
 import { knownFieldKeys } from '../people/fields.ts';
+import { approveFiles, filesInMessage } from '../files/approve.ts';
 import { AudienceError, hasChoosableGroups, isAudiencePause, isResumablePause, resolveAudience, RESUMABLE_PAUSE_REASONS, sqlReasonList, type AudienceInput } from './audience.ts';
 
 export { applyAdvertisingLabel };
@@ -257,6 +258,8 @@ export type UpdateDraftInput = {
   design?: unknown;
   platformMailDomain?: string;
   subjectB?: string | null;
+  /** An editor prepares drafts. Pointing a message the owner approved at other people is the owner's decision. */
+  draftOnly?: boolean;
 };
 
 /**
@@ -267,6 +270,7 @@ export type UpdateDraftInput = {
 export async function updateDraft(tx: Tx, input: UpdateDraftInput): Promise<BroadcastRow> {
   const current = await findBroadcast(tx, input.tenant.id, input.broadcastId, { forUpdate: true });
   if (!current) throw new BroadcastGateError('broadcast not found', { broadcastId: input.broadcastId });
+  if (input.draftOnly && current.status !== 'draft') throw new BroadcastGateError('only the owner can change this', { reason: 'owner_only' });
   const audienceOnly = input.subject === undefined && input.bodyText === undefined && input.bodyHtml === undefined
     && input.design === undefined && input.subjectB === undefined;
   if (current.status !== 'draft' && !(current.status === 'paused' && isAudiencePause(current.pausedReason) && audienceOnly)) {
@@ -665,6 +669,8 @@ export async function scheduleSend(
     [tenant.id, broadcast.id, sendAt, broadcast.audienceMembershipVersion, JSON.stringify(broadcast.liveIdentity)]);
   const row = updated.rows[0];
   if (!row) throw new BroadcastGateError('broadcast changed state while being scheduled');
+  // Sending a message with an editor's file is the owner's approval of that file.
+  await approveFiles(tx, { tenantId: tenant.id, userId: input.actorUserId ?? null, ids: filesInMessage(broadcast), at: tx.now?.() ?? at, by: 'broadcast' });
 
   const jobId = await queue.enqueue(tx, {
     kind: 'send_broadcast',

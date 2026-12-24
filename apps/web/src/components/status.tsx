@@ -129,6 +129,7 @@ const CARD_TARGETS: Record<Card['kind'], string> = {
   bounces: '/subscribers?status=BOUNCED',
   broadcast_failed: '/broadcasts',
   rate_limited: '/inbound?tab=all',
+  files_waiting: '/files',
 };
 
 const cardWords = { ...he.actionStrip, ...accountCards };

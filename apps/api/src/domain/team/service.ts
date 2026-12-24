@@ -26,7 +26,8 @@ import type { SendDashboardMailPayload } from '../mail/dashboardMail.ts';
 
 export const INVITE_TTL_DAYS = 7;
 export const RESEND_MIN_INTERVAL_SECONDS = 60;
-export const MAX_SENDS_PER_INVITE = 5;
+/** For one address in one business, in the days an invitation lives. */
+export const MAX_SENDS_PER_ADDRESS = 5;
 /** Mails this business may cause to addresses it typed, per day. */
 export const INVITE_MAILS_PER_DAY = 20;
 /** Members and open invitations together. A sanity limit, not a plan limit. */
@@ -37,7 +38,7 @@ export const isRole = (v: unknown): v is Role => v === 'owner' || v === 'member'
 
 export type TeamRefusal =
   | 'already_member' | 'already_invited' | 'team_full' | 'too_many_invites' | 'too_soon' | 'too_many_sends'
-  | 'not_found' | 'last_owner' | 'owner_only';
+  | 'address_complained' | 'not_found' | 'last_owner' | 'owner_only';
 export class TeamError extends Error {
   constructor(readonly code: TeamRefusal, readonly detail: Record<string, unknown> = {}) { super(code); }
 }
@@ -83,15 +84,49 @@ async function mailInvite(tx: Tx, queue: Queue, p: { to: string; code: string; t
   await queue.enqueue(tx, { kind: 'send_dashboard_mail', payload, maxAttempts: 3 });
 }
 
-/** Tell every owner except the one who did it. Who can get into a business is never a notice they can switch off. */
-async function tellOwners(tx: Tx, queue: Queue, p: { tenantId: string; tenantName: string; except: string | null; event: 'joined' | 'removed' | 'now_owner' | 'now_editor'; who: string; at: Date }): Promise<void> {
+type TeamEvent = 'joined' | 'removed' | 'now_owner' | 'now_editor';
+/**
+ * Who can get into a business is never a notice anybody can switch off. Told: the person it happened to (`target`, whose address
+ * the caller read BEFORE the change, because afterwards they are no longer in the list), the other owners, and the address the
+ * business was opened with, which hears of it even when that person did it: their session may not be in their hands. One mail
+ * for each address.
+ */
+async function tellTeam(tx: Tx, queue: Queue, p: { tenantId: string; tenantName: string; actor: string | null; target?: string; event: TeamEvent; role?: Role; who: string; at: Date }): Promise<void> {
   const owners = await tx.query<{ email: string }>(
     `SELECT u.email::text AS email FROM tenant_members m JOIN users u ON u.id = m.user_id
-      WHERE m.tenant_id = $1 AND m.role = 'owner' AND u.status = 'active' AND m.user_id IS DISTINCT FROM $2`, [p.tenantId, p.except]);
-  for (const o of owners.rows) {
-    const payload: SendDashboardMailPayload = { templateId: 'team_changed_notice', to: o.email, at: p.at.toISOString(), tenantId: p.tenantId, tenantName: p.tenantName, reason: p.event, who: p.who };
+      WHERE m.tenant_id = $1 AND m.role = 'owner' AND u.status = 'active' AND m.user_id IS DISTINCT FROM $2
+      UNION ALL SELECT owner_email::text FROM tenants WHERE id = $1`, [p.tenantId, p.actor]);
+  const to = new Map<string, { to: string; reason: string }>();
+  if (p.target !== undefined) to.set(p.target.toLowerCase(), { to: p.target, reason: `you_${p.event}` });
+  for (const o of owners.rows) if (!to.has(o.email.toLowerCase())) to.set(o.email.toLowerCase(), { to: o.email, reason: p.event });
+  for (const m of to.values()) {
+    const payload: SendDashboardMailPayload = { templateId: 'team_changed_notice', ...m, at: p.at.toISOString(), tenantId: p.tenantId, tenantName: p.tenantName, who: p.who, ...(p.role ? { role: p.role } : {}) };
     await queue.enqueue(tx, { kind: 'send_dashboard_mail', tenantId: p.tenantId, payload, maxAttempts: 3 });
   }
+}
+
+/**
+ * Counted for the ADDRESS, over all its invitations here: cancelling one and inviting again must not give back the wait or the
+ * cap. An accepted invitation does not count; its owner wanted it. */
+async function roomForAddress(tx: Tx, tenantId: string, email: string, at: Date): Promise<void> {
+  const r = (await tx.query<{ n: string; last: Date | null }>(
+    `SELECT coalesce(sum(send_count) FILTER (WHERE last_sent_at > $3), 0)::text AS n, max(last_sent_at) AS last
+       FROM team_invites WHERE tenant_id = $1 AND email = $2::citext AND accepted_at IS NULL`, [tenantId, email, new Date(at.getTime() - INVITE_TTL_DAYS * DAY)])).rows[0]!;
+  const waited = r.last === null ? Infinity : Math.floor((at.getTime() - r.last.getTime()) / 1000);
+  if (waited < RESEND_MIN_INTERVAL_SECONDS) throw new TeamError('too_soon', { retryAfterSeconds: RESEND_MIN_INTERVAL_SECONDS - Math.max(0, waited) });
+  if (Number(r.n) >= MAX_SENDS_PER_ADDRESS) throw new TeamError('too_many_sends', { max: MAX_SENDS_PER_ADDRESS });
+}
+
+/**
+ * An address that marked this business's mail as spam gets no more of it, invitations included. Read as the business: the system
+ * role has no access to suppressions, on purpose (`arch/rls.test.ts`).
+ */
+async function refuseComplained(db: Db, tenantId: string, to: { email: string } | { inviteId: string }): Promise<void> {
+  const r = await db.withTenant(tenantId, (tx) => tx.query(
+    `SELECT 1 FROM suppressions WHERE tenant_id = $1 AND reason = 'complaint'
+        AND email = coalesce($2::citext, (SELECT email FROM team_invites WHERE tenant_id = $1 AND id = $3)) LIMIT 1`,
+    [tenantId, 'email' in to ? to.email : null, 'inviteId' in to ? to.inviteId : null]));
+  if ((r.rowCount ?? 0) > 0) throw new TeamError('address_complained');
 }
 
 async function roomForMail(tx: Tx, tenantId: string, at: Date): Promise<void> {
@@ -101,6 +136,7 @@ async function roomForMail(tx: Tx, tenantId: string, at: Date): Promise<void> {
 }
 
 export async function invite(db: Db, queue: Queue, clock: Clock, actor: Actor, input: { email: string; role: Role }): Promise<{ id: string }> {
+  await refuseComplained(db, actor.tenantId, input);
   const at = clock.now(); const code = mintInviteCode(); const expiresAt = new Date(at.getTime() + INVITE_TTL_DAYS * DAY);
   return locked(db, actor, async (tx, tenantName) => {
     const member = await tx.query(`SELECT 1 FROM tenant_members m JOIN users u ON u.id = m.user_id WHERE m.tenant_id = $1 AND u.email = $2::citext`, [actor.tenantId, input.email]);
@@ -113,6 +149,7 @@ export async function invite(db: Db, queue: Queue, clock: Clock, actor: Actor, i
       `SELECT ((SELECT count(*) FROM tenant_members WHERE tenant_id = $1)
              + (SELECT count(*) FROM team_invites WHERE tenant_id = $1 AND accepted_at IS NULL AND cancelled_at IS NULL AND expires_at > $2))::text AS n`, [actor.tenantId, at]);
     if (Number(size.rows[0]!.n) >= MAX_TEAM) throw new TeamError('team_full', { max: MAX_TEAM });
+    await roomForAddress(tx, actor.tenantId, input.email, at);
     await roomForMail(tx, actor.tenantId, at);
     const r = await tx.query<{ id: string }>(
       `INSERT INTO team_invites (tenant_id, email, role, code_hash, invited_by, created_at, last_sent_at, expires_at)
@@ -125,18 +162,17 @@ export async function invite(db: Db, queue: Queue, clock: Clock, actor: Actor, i
   });
 }
 
-const openInvite = async (tx: Tx, tenantId: string, id: string) => (await tx.query<{ email: string; role: Role; last_sent_at: Date; send_count: number }>(
-  `SELECT email::text AS email, role::text AS role, last_sent_at, send_count FROM team_invites
+const openInvite = async (tx: Tx, tenantId: string, id: string) => (await tx.query<{ email: string; role: Role }>(
+  `SELECT email::text AS email, role::text AS role FROM team_invites
     WHERE tenant_id = $1 AND id = $2 AND accepted_at IS NULL AND cancelled_at IS NULL FOR UPDATE`, [tenantId, id])).rows[0] ?? null;
 
 export async function resendInvite(db: Db, queue: Queue, clock: Clock, actor: Actor, id: string): Promise<void> {
+  await refuseComplained(db, actor.tenantId, { inviteId: id });
   const at = clock.now(); const code = mintInviteCode(); const expiresAt = new Date(at.getTime() + INVITE_TTL_DAYS * DAY);
   await locked(db, actor, async (tx, tenantName) => {
     const i = await openInvite(tx, actor.tenantId, id);
     if (!i) throw new TeamError('not_found');
-    const waited = Math.floor((at.getTime() - i.last_sent_at.getTime()) / 1000);
-    if (waited < RESEND_MIN_INTERVAL_SECONDS) throw new TeamError('too_soon', { retryAfterSeconds: RESEND_MIN_INTERVAL_SECONDS - Math.max(0, waited) });
-    if (i.send_count >= MAX_SENDS_PER_INVITE) throw new TeamError('too_many_sends', { max: MAX_SENDS_PER_INVITE });
+    await roomForAddress(tx, actor.tenantId, i.email, at);
     await roomForMail(tx, actor.tenantId, at);
     await tx.query(`UPDATE team_invites SET code_hash = $3, last_sent_at = $4, send_count = send_count + 1, expires_at = $5 WHERE tenant_id = $1 AND id = $2`,
       [actor.tenantId, id, sha256Hex(normalizeInviteCode(code)), at, expiresAt]);
@@ -180,7 +216,7 @@ export async function changeRole(db: Db, queue: Queue, clock: Clock, actor: Acto
     }
     await tx.query(`UPDATE tenant_members SET role = $3::tenant_role WHERE tenant_id = $1 AND user_id = $2`, [actor.tenantId, userId, role]);
     await record(tx, { ...actor, at }, 'team.role_changed', userId, { from: m.role, to: role });
-    await tellOwners(tx, queue, { tenantId: actor.tenantId, tenantName, except: actor.userId, event: role === 'owner' ? 'now_owner' : 'now_editor', who: m.display_name, at });
+    await tellTeam(tx, queue, { tenantId: actor.tenantId, tenantName, actor: actor.userId, target: m.email, event: role === 'owner' ? 'now_owner' : 'now_editor', who: m.display_name, at });
   });
 }
 
@@ -196,7 +232,7 @@ export async function removeMember(db: Db, queue: Queue, clock: Clock, actor: Ac
     const s = await tx.query(`UPDATE sessions SET revoked_at = $3 WHERE user_id = $2 AND active_tenant_id = $1 AND revoked_at IS NULL`, [actor.tenantId, userId, at]);
     const reply = await tx.query(`SELECT 1 FROM tenants WHERE id = $1 AND owner_email = $2::citext`, [actor.tenantId, m.email]);
     await record(tx, { ...actor, at }, 'team.removed', userId, { role: m.role, sessionsEnded: s.rowCount ?? 0 });
-    await tellOwners(tx, queue, { tenantId: actor.tenantId, tenantName, except: actor.userId, event: 'removed', who: m.display_name, at });
+    await tellTeam(tx, queue, { tenantId: actor.tenantId, tenantName, actor: actor.userId, target: m.email, event: 'removed', who: m.display_name, at });
     return { sessionsEnded: s.rowCount ?? 0, stillReplyAddress: (reply.rowCount ?? 0) > 0 };
   });
 }
@@ -221,7 +257,7 @@ async function consume(tx: Tx, queue: Queue, i: Usable, user: { id: string; disp
   await tx.query(`UPDATE team_invites SET accepted_at = $2, accepted_by = $3 WHERE id = $1`, [i.id, at, user.id]);
   await tx.query(`INSERT INTO tenant_members (tenant_id, user_id, role, created_at) VALUES ($1,$2,$3::tenant_role,$4) ON CONFLICT DO NOTHING`, [i.tenantId, user.id, i.role, at]);
   await record(tx, { tenantId: i.tenantId, userId: user.id, at }, 'team.joined', user.id, { role: i.role, inviteId: i.id });
-  await tellOwners(tx, queue, { tenantId: i.tenantId, tenantName: i.tenantName, except: user.id, event: 'joined', who: user.displayName, at });
+  await tellTeam(tx, queue, { tenantId: i.tenantId, tenantName: i.tenantName, actor: user.id, event: 'joined', role: i.role, who: user.displayName, at });
 }
 
 /** What the acceptance screen shows. Only somebody who read the invited mailbox gets past `null`. */

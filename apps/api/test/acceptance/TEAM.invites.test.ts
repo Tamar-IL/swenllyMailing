@@ -8,6 +8,7 @@ import { createTenant, createTestApp, type TestApp, type TestTenant } from '../h
 import { api, OWNER_PASSWORD, sessionFrom, signIn, signInEditor, type Session } from '../helpers/dashboard.ts';
 import { manualClock } from '../../src/lib/clock.ts';
 import { sha256Hex, normalizeInviteCode } from '../../src/lib/secrets.ts';
+import { cancelInvite, joinBusiness, resendInvite } from '../../src/domain/team/service.ts';
 
 type Team = { members: { userId: string; email: string; role: string; you: boolean }[]; invites: { id: string; email: string; role: string; expired: boolean }[] };
 type Err = { error: string };
@@ -170,12 +171,82 @@ describe('TEAM: invitations', () => {
     for (const a of ['team.invited', 'team.invite_resent', 'team.invite_cancelled', 'team.joined', 'team.role_changed', 'team.removed']) assert.ok(seen.has(a), a);
   });
 
-  it('the other owners are told by mail when somebody becomes an owner, and the one who did it is not', async () => {
+  it('EVERY change of access is told to the person, the other owners and the address the business was opened with, once each', async () => {
+    clock.advance(25 * 3_600_000);   // a new day's worth of invitation mails
+    await api(t, owner, 'DELETE', `/api/team/members/${otherOwner.userId}`);   // an owner here since an earlier test
+    const second = await signIn(t, shop, { email: 'told2@inv.example' });
+    const victim = await signIn(t, shop, { email: 'victim@inv.example' });
+    const heard = async (fn: () => Promise<{ status: number }>): Promise<Record<string, string>> => {
+      await t.app.worker.drain(); const from = t.outbound.sent.length;
+      assert.equal((await fn()).status, 200); await t.app.worker.drain();
+      const sent = t.outbound.sent.slice(from);
+      assert.equal(new Set(sent.map((m) => m.to)).size, sent.length, 'one mail for each address');
+      return Object.fromEntries(sent.map((m) => [m.to, m.textBody!]));
+    };
+    const others = [shop.ownerEmail, owner.email].filter((x, i, a) => a.indexOf(x) === i);
+    const down = await heard(() => api(t, second, 'PATCH', `/api/team/members/${victim.userId}`, { role: 'member' }));
+    assert.deepEqual(Object.keys(down).sort(), [victim.email, ...others].sort(), 'an owner made an editor hears of it');
+    assert.match(down[victim.email]!, /שונה לעורך/); assert.match(down[owner.email]!, /הוגדר כעורך/);
+    const up = await heard(() => api(t, second, 'PATCH', `/api/team/members/${victim.userId}`, { role: 'owner' }));
+    assert.match(up[victim.email]!, /הרשאת בעלים/);
+    const out = await heard(() => api(t, second, 'DELETE', `/api/team/members/${victim.userId}`));
+    assert.deepEqual(Object.keys(out).sort(), [victim.email, ...others].sort(), 'an owner who was removed hears of it');
+    assert.match(out[victim.email]!, /הוסרתם מהצוות/);
+    // The address the business was opened with hears of it even when nobody in the team has it any more.
+    await su.query(`UPDATE tenants SET owner_email = 'founder@inv.example' WHERE id = $1`, [shop.id]);
+    const { code } = await invited('role@inv.example', 'owner', second); const p = await signIn(t, other, { email: 'role@inv.example' });
+    const joined = await heard(() => api(t, p, 'POST', '/api/businesses/join', { code }));
+    assert.deepEqual(Object.keys(joined).sort(), ['founder@inv.example', owner.email, second.email].sort());
+    assert.match(joined['founder@inv.example']!, /התפקיד: בעלים/, 'as what they joined');
+    await su.query(`UPDATE tenants SET owner_email = $2 WHERE id = $1`, [shop.id, shop.ownerEmail]);
+    for (const id of [p.userId, second.userId]) await api(t, owner, 'DELETE', `/api/team/members/${id}`);
+  });
+
+  it('cancelling and inviting again gives back neither the wait nor the cap, and an address that complained gets no invitation', async () => {
+    const ask = async () => { const r = await api<Team & Err>(t, owner, 'POST', '/api/team/invites', { email: 'bomb@inv.example', role: 'member' });
+      if (r.status === 200) await api(t, owner, 'DELETE', `/api/team/invites/${inviteId(r.body, 'bomb@inv.example')}`);
+      return r.status === 200 ? 'ok' : `${r.status} ${r.body.error}`; };
+    assert.equal(await ask(), 'ok'); assert.equal(await ask(), '429 too_soon');
+    const seen: string[] = [];
+    for (let i = 0; i < 6; i++) { clock.advance(61_000); seen.push(await ask()); }
+    assert.deepEqual(seen, ['ok', 'ok', 'ok', 'ok', '429 too_many_sends', '429 too_many_sends']);
+    await su.query(`INSERT INTO suppressions (tenant_id, email, reason, permanent, source) VALUES ($1, 'spam@inv.example', 'complaint', true, 'delivery_webhook')`, [shop.id]);
+    const no = await api<Err>(t, owner, 'POST', '/api/team/invites', { email: 'Spam@inv.example', role: 'member' });
+    assert.deepEqual([no.status, no.body.error], [409, 'address_complained']);
+    const soon = await invited('later@inv.example'); clock.advance(61_000);
+    await su.query(`INSERT INTO suppressions (tenant_id, email, reason, permanent, source) VALUES ($1, 'later@inv.example', 'complaint', true, 'delivery_webhook')`, [shop.id]);
+    assert.equal((await api<Err>(t, owner, 'POST', `/api/team/invites/${soon.id}/resend`)).body.error, 'address_complained');
+  });
+
+  it('LOCK: a resend or a cancel that lands while the code is being used waits for it, and changes nothing afterwards', async () => {
+    clock.advance(25 * 3_600_000);
+    for (const act of ['resend', 'cancel'] as const) {
+      const p = await signIn(t, other, { email: `lock-${act}@inv.example` });
+      const { id, code } = await invited(p.email); clock.advance(61_000);
+      const actor = { tenantId: shop.id, userId: owner.userId };
+      let state = 'waits'; let during = ''; let settled: Promise<unknown> = Promise.resolve();
+      // The real service on a database that stops for a moment right after the invitation was read and locked.
+      const db = { ...t.db, withSystem: ((fn: (tx: unknown) => Promise<unknown>) => t.db.withSystem((tx) => fn({ ...tx, query: async (q: string, v?: unknown[]) => {
+        const r = await tx.query(q, v);
+        if (/FROM team_invites i JOIN tenants/.test(q)) {
+          settled = (act === 'resend' ? resendInvite(t.db, t.app.queue, clock, actor, id) : cancelInvite(t.db, clock, actor, id)).then(() => { state = 'went through'; }, (e: Error) => { state = e.message; });
+          await new Promise((done) => { setTimeout(done, 500); }); during = state;
+        }
+        return r;
+      } }))) as typeof t.db.withSystem };
+      const joined = await joinBusiness(db, t.app.queue, clock, { id: p.userId, email: p.email, displayName: 'מ' }, code);
+      await settled;
+      assert.equal(during, 'waits', `${act} did not wait for the person who is joining`);
+      assert.equal(joined?.tenantId, shop.id); assert.equal(state, 'not_found', `${act} touched an invitation that was used`);
+    }
+  });
+
+  it('the other owners are told by mail when somebody becomes an owner', async () => {
     const second = await signIn(t, shop, { email: 'second@inv.example' });
     const third = await signInEditor(t, shop, 'third@inv.example');
     t.outbound.sent.length = 0;
     await api(t, owner, 'PATCH', `/api/team/members/${third.userId}`, { role: 'owner' });
-    assert.equal((await mails(second.email)).length, 1); assert.equal((await mails(owner.email)).length, 0);
+    assert.equal((await mails(second.email)).length, 1);
     await api(t, owner, 'DELETE', `/api/team/members/${third.userId}`); await api(t, owner, 'DELETE', `/api/team/members/${second.userId}`);
     await api(t, owner, 'DELETE', `/api/team/members/${otherOwner.userId}`);
   });

@@ -12,6 +12,7 @@
  *     list, and it must still be ahead when the owner approves it.
  *   - Everything is edited while the flow is OFF. People halfway through are placed again, by the edited flow, when it goes on.
  */
+import { approveFiles, filesInMessage } from '../files/approve.ts';
 import type { Tx } from '../../db/pool.ts';
 import { isUniqueViolation } from '../../db/pgErrors.ts';
 import { AppError } from '../../lib/errors.ts';
@@ -551,6 +552,8 @@ export async function activateAutomation(
     `UPDATE broadcasts SET status = 'sending', lint_warnings_acknowledged = true, send_locked_at = NULL, approved_identity = ${LIVE_IDENTITY_SQL},
             materialized_at = coalesce(materialized_at, $3), started_at = coalesce(started_at, $3)
       WHERE tenant_id = $1 AND automation_id = $2 AND status = 'draft'`, [tenantId, input.id, input.at]);
+  const carried = await tx.query<{ bodyText: string; bodyHtml: string | null }>(`SELECT body_text AS "bodyText", body_html AS "bodyHtml" FROM broadcasts WHERE tenant_id = $1 AND automation_id = $2`, [tenantId, input.id]);
+  await approveFiles(tx, { tenantId, userId: input.userId, ids: carried.rows.flatMap(filesInMessage), at: input.at, by: 'automation' });
   await tx.query(`UPDATE automations SET status = 'active', activated_at = coalesce(activated_at, $3), repeat_since = CASE WHEN repeat_months IS NULL THEN NULL ELSE coalesce(repeat_since, $3) END, updated_at = $3 WHERE tenant_id = $1 AND id = $2`, [tenantId, input.id, input.at]);
   await tx.query(`UPDATE tenants SET has_active_automations = true WHERE id = $1`, [tenantId]);
   await log(tx, input, input.id, 'automation.activated', { steps: a.steps.length, exits: a.exits.length, warningsAcknowledged: input.acknowledgeWarnings });

@@ -90,8 +90,8 @@ function replyToVerificationCode(p: DashboardTemplateParams): RenderedMail {
     textBody: [
       'שלום,',
       '',
-      p.tenantName
-        ? `התבקשנו להפנות לכאן את התשובות של הנמענים של ${p.tenantName}.`
+      said(p.tenantName, 20)
+        ? `התבקשנו להפנות לכאן את התשובות של הנמענים של ${said(p.tenantName, 20)}.`
         : 'התבקשנו להפנות לכאן את התשובות של הנמענים שלכם.',
       '',
       'כדי לאשר, הזינו במסך ההגדרות את הקוד:',
@@ -104,6 +104,16 @@ function replyToVerificationCode(p: DashboardTemplateParams): RenderedMail {
     ].join('\n'),
   };
 }
+
+/**
+ * One line of a name somebody typed (a business, a person, a message) inside a mail of OURS: no links, no line breaks, short
+ * enough for a 72-character line. A mail program also turns a bare "example.com" into a link, so the dots that make a domain or
+ * an address become spaces: the name can still be recognised and there is nothing to press.
+ */
+const DOMAIN = /[\p{L}\p{N}_-]+(?:[.\u3002\uFF0E\uFF61][\p{L}\p{N}_-]+)*[.\u3002\uFF0E\uFF61]\p{L}[\p{L}\p{N}-]+(?:[/:?#]\S*)?/gu;
+const said = (v: string | null | undefined, max = 30): string =>
+  (v ?? '').normalize('NFC').replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').replace(/[a-z][a-z0-9+.-]*:\/\/\S*/gi, '')
+    .replace(DOMAIN, (d) => d.replace(/[/:?#].*$/u, '').replace(/[.\u3002\uFF0E\uFF61]/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, max);
 
 /** Why a broadcast stopped, in the owner's words (no internal codes). */
 const PAUSE_REASON_COPY: Record<string, string> = {
@@ -122,7 +132,7 @@ const PAUSE_REASON_COPY: Record<string, string> = {
 function broadcastPausedNotice(p: DashboardTemplateParams): RenderedMail {
   const sent = p.sentCount ?? 0;
   const reason = PAUSE_REASON_COPY[p.reason ?? ''] ?? 'נדרשת בדיקה שלכם';
-  const subject = (p.broadcastSubject ?? '').replace(/https?:\/\/\S*/gi, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  const subject = said(p.broadcastSubject, 40);
   if (p.automation) {
     return {
       subject: 'אוטומציה הופסקה',
@@ -145,9 +155,6 @@ function broadcastPausedNotice(p: DashboardTemplateParams): RenderedMail {
   };
 }
 
-/** One line of somebody else's words inside a mail of ours: no links, no line breaks, short enough for a 72-character line. */
-const said = (v: string | null | undefined, max = 30): string =>
-  (v ?? '').replace(/https?:\/\/\S*/gi, '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 /** To the invited address. A person who gets this by mistake must be able to see who asked, and that ignoring it is enough. */
 function teamInviteCode(p: DashboardTemplateParams): RenderedMail {
@@ -158,7 +165,7 @@ function teamInviteCode(p: DashboardTemplateParams): RenderedMail {
       'שלום,',
       '',
       `הוזמנתם להצטרף לצוות של ${said(p.tenantName, 40) || 'עסק'} ב-Swenlly.`,
-      p.role === 'owner' ? 'התפקיד: בעלים, עם גישה מלאה.' : 'התפקיד: עורך. הכנת דיוורים, בלי לשלוח.',
+      ROLE_COPY[p.role ?? 'member'],
       '',
       'הקוד שלכם:',
       '',
@@ -194,7 +201,7 @@ function automationNotice(p: DashboardTemplateParams): RenderedMail {
     subject: n === 1 ? 'אדם אחד הגיע לשלב באוטומציה שלכם' : `${n} אנשים הגיעו לשלב באוטומציה שלכם`,
     textBody: [
       'שלום,', '',
-      `האוטומציה "${oneLine(p.automationName ?? '', 40)}" ביקשה לעדכן אתכם.`,
+      `האוטומציה "${said(p.automationName, 40)}" ביקשה לעדכן אתכם.`,
       ...(note === '' ? [] : ['', ...wrap(note)]),
       '', n === 1 ? 'מי הגיע:' : 'מי הגיעו:',
       ...people.map((x) => oneLine(x, 70)),
@@ -207,11 +214,25 @@ function automationNotice(p: DashboardTemplateParams): RenderedMail {
 const TEAM_CHANGE_COPY: Record<string, string> = {
   joined: 'נוסף איש צוות:', removed: 'הוסר איש צוות:', now_owner: 'איש צוות קיבל הרשאת בעלים:', now_editor: 'איש צוות הוגדר כעורך:',
 };
+const ROLE_COPY = { owner: 'התפקיד: בעלים, עם גישה מלאה.', member: 'התפקיד: עורך. הכנת דיוורים, בלי לשלוח.' } as const;
+/** To the person it happened to. */
+const YOU_COPY: Record<string, string> = {
+  you_removed: 'הוסרתם מהצוות. אין לכם יותר גישה לעסק הזה.', you_now_owner: 'קיבלתם הרשאת בעלים, עם גישה מלאה.',
+  you_now_editor: 'התפקיד שלכם שונה לעורך: הכנת דיוורים, בלי לשלוח.',
+};
 function teamChangedNotice(p: DashboardTemplateParams): RenderedMail {
   const { date, time } = formatIsraeliDateTime(p.at);
+  const you = YOU_COPY[p.reason ?? ''];
+  if (you) {
+    return {
+      subject: `שינוי בגישה שלכם אל ${said(p.tenantName, 40) || 'עסק'}`,
+      textBody: ['שלום,', '', `זה נוגע לעסק ${said(p.tenantName, 40)} ב-Swenlly.`, you, '', `זה קרה ב-${date} בשעה ${time}.`,
+        'לא ציפיתם לזה? השיבו להודעה הזו, ונבדוק יחד.', ''].join('\n'),
+    };
+  }
   return {
     subject: `שינוי בצוות של ${said(p.tenantName, 40)}`,
-    textBody: ['שלום,', '', TEAM_CHANGE_COPY[p.reason ?? ''] ?? 'היה שינוי בצוות:', said(p.who, 60), '', `זה קרה ב-${date} בשעה ${time}.`,
+    textBody: ['שלום,', '', TEAM_CHANGE_COPY[p.reason ?? ''] ?? 'היה שינוי בצוות:', said(p.who, 60), ...(p.reason === 'joined' && p.role ? [ROLE_COPY[p.role]] : []), '', `זה קרה ב-${date} בשעה ${time}.`,
       'אם לא ידעתם על כך, היכנסו למסך "צוות" ובדקו מי יכול להיכנס.', ''].join('\n'),
   };
 }
@@ -232,6 +253,13 @@ function broadcastDoneNotice(p: DashboardTemplateParams): RenderedMail {
 function broadcastFailedNotice(p: DashboardTemplateParams): RenderedMail {
   const what = `הדיוור${quoted(p.broadcastSubject)}`;
   const sent = p.sentCount ?? 0;
+  if (p.reason === 'partly') {
+    return {
+      subject: 'חלק מהדיוור שלכם לא נשלח',
+      textBody: ['שלום,', '', `${what} נשלח אל ${people(sent, 'נמען אחד', 'נמענים')}.`, `שירות הדואר דחה ${people(p.count ?? 0, 'הודעה אחת', 'הודעות')}.`, '',
+        'הסיבה לכל נמען מופיעה בדוח, במסך "דיוורים".', ''].join('\n'),
+    };
+  }
   const lines = p.reason === 'stuck'
     ? [`${what} נעצר לפני הסוף, בגלל תקלה בשירות הדואר.`, sent > 0 ? `עד כה נשלח אל ${people(sent, 'נמען אחד', 'נמענים')}.` : 'עדיין לא נשלחו הודעות.', '',
       'השיבו להודעה הזו, ונעזור להשלים את השליחה.']

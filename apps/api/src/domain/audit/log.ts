@@ -57,6 +57,7 @@ export type AuditAction =
   // files, lanes and the Sharing Engine (Phases 5-7). AC-F7 reads this namespace.
   | 'file.uploaded'
   | 'file.lane_prepared'
+  | 'file.published'
   | 'file_request.received'
   | 'file_request.confirm_sent'          // A3: an unknown requester must confirm first
   | 'file_request.confirm_pending'

@@ -61,7 +61,9 @@ import type { TemplateId } from '../../domain/mail/templates.ts';
 import { TEMPLATE_IDS } from '../../domain/mail/templates.ts';
 import { csrfTokenFor } from '../cookies.ts';
 import { boundaryOf, parseMultipart } from '../../lib/multipart.ts';
-import { UploadFileLimitExceededError, UploadQuotaExceededError, uploadFile } from '../../domain/files/upload.ts';
+import { preparePublicLink, UploadFileLimitExceededError, UploadQuotaExceededError, uploadFile } from '../../domain/files/upload.ts';
+import { approveFiles } from '../../domain/files/approve.ts';
+import { findFileById } from '../../db/repositories/files.ts';
 import { laneSettingsFor } from '../../domain/files/deliver.ts';
 import {
   BroadcastGateError, acknowledgeWarnings, cancelBroadcast, createDraft, findBroadcast,
@@ -458,9 +460,11 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
             ...('design' in ctx.body ? { design: ctx.body['design'] ?? null } : {}),
             ...('subjectB' in ctx.body ? { subjectB: str(ctx.body['subjectB']) ?? null } : {}),
             platformMailDomain: ctx.deps.compose.platformMailDomain,
+            draftOnly: ctx.principal.role !== 'owner',
             ...audienceFrom(ctx.body),
           });
         } catch (err) {
+          if (err instanceof BroadcastGateError && err.detail['reason'] === 'owner_only') throw new HttpError(403, 'owner_only', 'only the account owner can do this');
           return broadcastConflict(err);
         }
       });
@@ -729,6 +733,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
         {
           tenantId: tenant.id, name: uploaded.filename, bytes: uploaded.content,
           contentType: uploaded.contentType || null, createdBy: ctx.principal.user.id, tenant: settings,
+          waitsForOwner: ctx.principal.role !== 'owner',
         },
       ).catch(uploadQuotaConflict);
 
@@ -778,6 +783,26 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
         if (err instanceof FileChangeError) throw new HttpError(err.status, err.code, err.code);
         throw err;
       }
+    },
+  },
+
+  {
+    // A file an editor added gets its request address and, best effort, its link. Approving one that is already published changes nothing.
+    method: 'POST', url: '/api/files/:id/approve', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'file',
+    review: { none: 'publishes one file whose bytes cannot change after the upload; only its name and place on the list can, and only by an owner' },
+    handler: async (ctx) => {
+      requireOwner(ctx);
+      const id = uuidParam(ctx, 'id', 'file');
+      const tenantId = ctx.principal.tenantId;
+      const { file, tenant, approved } = await ctx.tenant(async (tx) => {
+        const approved = await approveFiles(tx, { tenantId, userId: ctx.principal.user.id, ids: [id], at: ctx.now, by: 'file' });
+        return { approved, file: await findFileById(tx, tenantId, id), tenant: await findTenantById(tx, tenantId) };
+      });
+      if (!file || file.status !== 'active' || !tenant) throw notFound('file');
+      if (approved.length > 0) {
+        await preparePublicLink({ db: ctx.deps.db, lanes: ctx.deps.lanes }, file, laneSettingsFor(tenant, { attachmentMaxBytes: ctx.deps.config.limits.attachmentMaxBytes }));
+      }
+      return { file: await ctx.tenant((tx) => readFileDetail(tx, id, ctx.principal.tenantSlug, ctx.deps.config.platformMailDomain)) };
     },
   },
 

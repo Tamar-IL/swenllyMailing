@@ -230,3 +230,4 @@ same as above. "Founder" rows are the founder's own decisions; the rest were tak
 | ACC-4 | Which clock? | Screens, scheduling and the digest hour: the business's zone. Consent evidence: Israel time. Shabbat and holidays: Jerusalem. | BUILT | `domain/tenant/settings.ts` |
 | ACC-5 | Which owner mails cannot be turned off? | A send that stopped, failed or reached nobody; the business being stopped; sign-in codes; team changes. | BUILT | `domain/mail/ownerNotices.ts` |
 | ACC-6 | Asking why people leave. | Off by default; asked only in the mail that says the removal is done; answered by one reply; counted without names. No path from it to a person's status. | BUILT | `domain/subscribe/reason.ts` |
+| ACC-7 | May an editor's upload be received by anybody? | Not until an owner approves the file, or sends a message that carries it. Until then it has no request address and no link; the database refuses both. | BUILT | `domain/files/approve.ts`, 0383 |

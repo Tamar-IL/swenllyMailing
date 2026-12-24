@@ -167,7 +167,7 @@ export type Heartbeat = {
 };
 
 export type ActionStripCard = {
-  kind: 'sending_stopped' | 'broadcast_paused' | 'quarantine' | 'approvals' | 'bounces' | 'broadcast_failed' | 'rate_limited';
+  kind: 'sending_stopped' | 'broadcast_paused' | 'quarantine' | 'approvals' | 'bounces' | 'broadcast_failed' | 'rate_limited' | 'files_waiting';
   severity: 'warn' | 'danger';
   count: number;
   latestAt?: string;
@@ -429,6 +429,8 @@ export type FileSummary = {
   createdAt: string; status: 'active' | 'deleted'; recipientCount: number; hasPublicLink: boolean;
   /** Off the owner's list; links and request addresses still work. */
   hidden?: boolean;
+  /** An editor added it and no owner approved it yet: it has no link and no request address. */
+  waiting?: { addedBy: string | null } | null;
   /**
    * Drive connection tier, UX §4.1 — additive. Which store the file's live copy actually lives in:
    * `'customer_drive'` / `'central'` for a private-share file, `null` for one that has only ever
@@ -466,7 +468,7 @@ export type FileDetail = FileSummary & {
 export type UploadResult = {
   file: FileDetail;
   summary: { recipients: number; denied: number; pending: number };
-  steps: { stored: 'ok'; publicLink: 'ok' | 'skipped_disabled' | 'failed'; requestAddress: 'ok' };
+  steps: { stored: 'ok'; publicLink: 'ok' | 'skipped_disabled' | 'failed' | 'waiting'; requestAddress: 'ok' | 'waiting' };
   publicLinkError: string | null;
 };
 

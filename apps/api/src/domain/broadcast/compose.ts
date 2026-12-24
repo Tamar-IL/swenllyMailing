@@ -399,7 +399,7 @@ export async function runLint(
     bodyText: broadcast.bodyText,
     // The HTML that will go out, not a stored copy of it: what is linted is what is rendered.
     designed: broadcast.design !== null,
-    unfinished: broadcast.unfinished?.blocks.length ?? null,
+    unfinished: broadcast.unfinished?.blocks.length ?? (broadcast.bodyText.trim() === '' && broadcast.design === null ? 0 : null),
     bodyHtml: broadcast.design ? designLintHtml(broadcast.design, around) : broadcast.bodyHtml,
     replyAddress: around.replyAddress,
     ...(broadcast.design ? { conditional: conditionalFacts(broadcast.design, await knownGroups(tx, tenant.id, broadcast.design)) } : {}),

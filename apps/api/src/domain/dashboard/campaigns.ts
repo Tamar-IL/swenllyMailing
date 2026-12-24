@@ -173,7 +173,7 @@ export async function listCampaigns(
         WHERE ${MAILINGS} AND ${TAB} = ${p(opts.tab)} AND ${where} AND ${after}
         ORDER BY 3, 2 ${dir}, 1 ${dir} LIMIT ${p(limit + 1)})
      SELECT ${SUMMARY_COLUMNS}, p.tab, p.rank, p.sort_key::text AS k,
-            b.internal_name, b.folder_id, (b.design IS NOT NULL OR b.unfinished IS NOT NULL) AS designed, coalesce(jsonb_array_length(b.unfinished -> 'blocks'), 0) > 0 AS unfinished, left(b.body_text, 600) AS body_text, b.content_version,
+            b.internal_name, b.folder_id, b.design IS NOT NULL AS designed, coalesce(jsonb_array_length(b.unfinished -> 'blocks'), 0) > 0 AS unfinished, left(b.body_text, 600) AS body_text, b.content_version,
             coalesce(b.edited_at, b.created_at) AS edited_at, b.cancelled_at, b.archived_at, b.send_locked_at,
             b.audience_kind::text AS audience_kind, b.audience_group_id, b.audience_group_gone,
             g.name::text AS group_name, coalesce(g.owner_saved_at IS NOT NULL AND g.archived_at IS NULL, false) AS group_usable,

@@ -22,6 +22,8 @@
  *
  * The Hebrew lives in the client. Nothing below returns a sentence.
  */
+import { estimateSend, sendingCapacity } from '../../domain/delivery/capacity.ts';
+import { sendingDeps } from './sending.ts';
 import type { Ctx, DashboardRoute } from '../kernel.ts';
 import { HttpError, badRequest, notFound } from '../kernel.ts';
 import type { Tx } from '../../db/pool.ts';
@@ -67,6 +69,7 @@ import {
   lockForSend, runLint, scheduleSend, unlockSend, updateDraft,
 } from '../../domain/broadcast/compose.ts';
 import { DesignRefused } from '../../domain/design/service.ts';
+import { UnfinishedRefused } from '../../domain/design/unfinished.ts';
 import { groupsOf } from '../../domain/design/model.ts';
 import { refreshSmartGroup } from '../../domain/groups/rules.ts';
 import { restUntil } from '../../lib/restTimes.ts';
@@ -92,13 +95,13 @@ import { createIpGate, type IpGate } from '../ipGate.ts';
  * `{ kind: 'not_found' }`-shaped results rather than an HTTP error for an ordinary outcome.
  */
 const broadcastConflict = (err: unknown): never => {
-  const mapped = err instanceof AudienceError || err instanceof DesignRefused ? toHttp(err) : null;
+  const mapped = err instanceof AudienceError || err instanceof DesignRefused || err instanceof UnfinishedRefused ? toHttp(err) : null;
   if (mapped) throw mapped;
   if (err instanceof BroadcastGateError) {
     // Deleted between the lookup and the row lock.
     if (err.message === 'broadcast not found') throw notFound('broadcast');
     // A locked draft has its own code so the composer can say what to do (release the lock) rather than "conflict".
-    const code = { send_locked: 'broadcast_locked', draft_is_designed: 'draft_is_designed', automation_step: 'automation_step' }[String(err.detail['reason'])];
+    const code = { send_locked: 'broadcast_locked', draft_is_designed: 'draft_is_designed', draft_changed: 'draft_changed', automation_step: 'automation_step' }[String(err.detail['reason'])];
     throw new HttpError(409, code ?? 'broadcast_conflict', err.message, err.detail);
   }
   throw err;
@@ -420,13 +423,14 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
       if (!tenant) throw notFound('tenant');
       const bodyText = str(ctx.body['bodyText']) ?? '';
       const design = ctx.body['design'] ?? null;
-      if (bodyText.trim() === '' && design === null) throw badRequest('bodyText is required');
+      const unfinished = ctx.body['unfinished'] ?? null;
+      if (bodyText.trim() === '' && design === null && unfinished === null) throw badRequest('bodyText is required');
       try {
         return await createDraft(tx, {
           tenant, subject: str(ctx.body['subject']) ?? '', bodyText,
           bodyHtml: str(ctx.body['bodyHtml']) ?? null,
           isSelfTest: bool(ctx.body['isSelfTest']), createdBy: ctx.principal.user.id,
-          design, subjectB: str(ctx.body['subjectB']) ?? null, platformMailDomain: ctx.deps.compose.platformMailDomain,
+          design, unfinished, subjectB: str(ctx.body['subjectB']) ?? null, platformMailDomain: ctx.deps.compose.platformMailDomain,
           ...audienceFrom(ctx.body),
         });
       } catch (err) { return broadcastConflict(err); }
@@ -452,6 +456,8 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
             ...('bodyText' in ctx.body ? { bodyText: str(ctx.body['bodyText']) ?? '' } : {}),
             ...('bodyHtml' in ctx.body ? { bodyHtml: str(ctx.body['bodyHtml']) ?? null } : {}),
             ...('design' in ctx.body ? { design: ctx.body['design'] ?? null } : {}),
+            ...('unfinished' in ctx.body ? { unfinished: ctx.body['unfinished'] ?? null } : {}),
+            ...(typeof ctx.body['baseVersion'] === 'number' ? { baseVersion: ctx.body['baseVersion'] } : {}),
             ...('subjectB' in ctx.body ? { subjectB: str(ctx.body['subjectB']) ?? null } : {}),
             platformMailDomain: ctx.deps.compose.platformMailDomain,
             ...audienceFrom(ctx.body),
@@ -558,7 +564,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
     resourceParam: 'id', resource: 'broadcast',
     handler: async (ctx) => {
       const id = uuidParam(ctx, 'id', 'broadcast');
-      return ctx.tenant(async (tx) => {
+      const review = await ctx.tenant(async (tx) => {
         let b = await findBroadcast(tx, ctx.principal.tenantId, id);
         if (!b) throw notFound('broadcast');
         // Smart groups are brought up to date HERE, before the digest is read: the owner reviews today's list, and the
@@ -576,7 +582,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
         return {
           id: b.id, status: b.status, pausedReason: b.pausedReason, resumable: b.status === 'paused' && isResumablePause(b.pausedReason),
           alreadyReceived: await countHandedOver(tx, b.tenantId, b.id), remaining: await countQueued(tx, b.tenantId, b.id), contentVersion: b.contentVersion, contentDigest: b.contentDigest,
-          subject: b.subject, bodyText: b.bodyText, bodyHtml: b.bodyHtml, design: b.design, subjectB: b.subjectB,
+          subject: b.subject, bodyText: b.bodyText, bodyHtml: b.bodyHtml, design: b.design, unfinished: b.unfinished, subjectB: b.subjectB,
           internalName: b.internalName,
           automationId: b.automationId, scheduledAt: b.scheduledAt?.toISOString() ?? null,
           restUntil: ctx.deps.config.broadcast.restPause ? restUntil(ctx.now)?.toISOString() ?? null : null,
@@ -592,6 +598,11 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
           },
         };
       });
+      // How long this send will take at today's limit, said BEFORE the owner commits. A test send is one message.
+      const capacity = await sendingCapacity(sendingDeps(ctx), ctx.principal.tenantId, ctx.now, id);
+      const people = review.status === 'draft' ? review.audience.sendable : review.remaining;
+      const estimate = estimateSend(capacity, people, ctx.now);
+      return { ...review, pace: { ...estimate, people, finishAt: estimate.finishAt?.toISOString() ?? null, dailyLimit: capacity.dailyLimit } };
     },
   },
 

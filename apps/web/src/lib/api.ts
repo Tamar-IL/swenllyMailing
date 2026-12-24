@@ -369,6 +369,9 @@ export type LintOutcome = {
 
 /** The draft row, as `POST /api/broadcasts`, `PATCH /api/broadcasts/:id` and the `broadcast` half
  * of a schedule outcome all return it — `domain/broadcast/compose.ts`'s `BroadcastRow`. */
+/** Parts of a designed draft that were begun and not finished, by their place in the whole message. Never sent. */
+export type Unfinished = { frame?: Omit<EmailDesign, 'blocks'>; blocks: { at: number; block: DesignBlock }[] };
+
 export type DraftBroadcast = {
   id: string;
   subject: string;
@@ -390,6 +393,8 @@ export type DraftBroadcast = {
   contentDigest?: string;
   /** Blocks. When present, `bodyText` is derived by the server and is never edited directly. */
   design?: EmailDesign | null;
+  unfinished?: Unfinished | null;
+  contentVersion?: number;
   subjectB?: string | null;
   automationId?: string | null;
   /** FT-2: made by the assistant. Absent = false. */
@@ -761,6 +766,8 @@ export type ImportBatch = {
   /** Owner-facing class counts. `not_invitable` is the merged R1 class. */
   counts: Record<string, number>;
   suggestedMapping: ImportMapping | null;
+  /** Columns whose heading is the name of an own field. Only while there is no mapping yet, and only from GET /:id. */
+  suggestedFields?: { fieldId: string; column: number }[];
   reviewDigest: string | null;
   consentBasis: ConsentBasis | null;
   readyAt: string | null;
@@ -935,6 +942,7 @@ export type BroadcastReview = {
   bodyText: string;
   bodyHtml: string | null;
   design?: EmailDesign | null;
+  unfinished?: Unfinished | null;
   subjectB?: string | null;
   /** The owner's private name. Never sent to anyone. */
   internalName?: string | null;
@@ -943,6 +951,8 @@ export type BroadcastReview = {
   restUntil?: string | null;
   sendLockedAt: string | null;
   fromTemplateId: string | null;
+  /** How long this send takes at today's limit. */
+  pace?: { days: number | null; today: number; perDay: number; ahead: number; people: number; dailyLimit: number; finishAt: string | null };
   audience: {
     kind: AudienceKind | null; groupId: string | null; groupName: string | null; groupArchived: boolean;
     /** The chosen group was deleted: the draft has NO audience and the owner must choose (S-3). */
@@ -1058,3 +1068,9 @@ export type Trial = {
 export type ResultNumbers = { sent: number; bounced: number; complained: number; unsubscribed: number; fileRequests: number };
 export type VariantResult = ResultNumbers & { variant: 'a' | 'b'; subject: string };
 export type CopyOutcome = { broadcast: DraftBroadcast; droppedFiles: number; droppedConditions: number; groupId?: string };
+
+/** `GET /api/sending-capacity`: today's use of the daily sending limit. */
+export type SendingCapacity = {
+  dailyLimit: number; reserved: number; usedToday: number; roomToday: number; perDay: number;
+  waitingMail: number; committed: number; windowEndsAt: string;
+};

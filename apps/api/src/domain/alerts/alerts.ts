@@ -73,6 +73,9 @@ export type AlertClass =
   | 'provider.permanent_error'
   | 'canary.failed'
   | 'jobs.reaper_reclaimed'
+  | 'jobs.dead'                     // a job nobody will retry
+  | 'broadcast.stalled'             // a mailing with no job, restarted; or waiting on the provider for a day
+
   | 'worker.healthz_db_failure'
   // Drive connection tier (architecture §2.5/§3.4).
   | 'integration.drive_unavailable'   // a delivery fell back off a customer's dead/absent Drive

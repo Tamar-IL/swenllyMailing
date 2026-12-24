@@ -70,6 +70,8 @@
 .row-menu__button:hover, .row-menu__button[aria-expanded="true"]{ background:var(--bg-sunken); color:var(--text-primary); }
 .row-menu__list{ scroll-margin-block-end:88px; position:absolute; z-index:5; inset-block-start:calc(100% + 4px); inset-inline-end:0; min-inline-size:200px; padding-block:var(--sp-1);
   background:var(--bg-surface); border-radius:var(--radius-md); box-shadow:var(--shadow-pop); }
+/* An open menu may reach the corner where the assistant's button floats: the button steps aside, or it would cover the last item. */
+body:has(.row-menu__list) .assistant-pill{ visibility:hidden; }
 .row-menu__item{ display:block; inline-size:100%; padding:var(--sp-2) var(--sp-4); border:none; background:none; color:var(--text-primary); font:inherit; font-size:var(--fs-300); text-align:start; cursor:pointer; }
 .row-menu__item:hover, .row-menu__item:focus-visible{ background:var(--bg-sunken); }
 .row-menu__item--danger{ color:var(--c-danger); }

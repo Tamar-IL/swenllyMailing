@@ -7,7 +7,7 @@
 import { stripAdvertisingLabel } from '../templates/templatesPure.ts';
 import type { LintFinding } from './filterLint.ts';
 
-export type ContentMissing = 'no_subject' | 'empty' | 'blocked';
+export type ContentMissing = 'no_subject' | 'unfinished' | 'empty' | 'blocked';
 export type AudienceMissing = 'unchosen' | 'group_gone' | 'group_unusable' | 'group_empty' | 'nobody';
 export type DraftSteps = {
   content: { done: boolean; missing: ContentMissing | null };
@@ -17,7 +17,7 @@ export type DraftSteps = {
 };
 
 export type DraftFacts = {
-  subject: string; bodyText: string; lintFindings: readonly Pick<LintFinding, 'severity'>[]; acknowledged: boolean;
+  subject: string; bodyText: string; /** Blocks were begun and not finished. */ unfinished: boolean; lintFindings: readonly Pick<LintFinding, 'severity'>[]; acknowledged: boolean;
   audienceKind: 'all' | 'group' | null; groupGone: boolean;
   /** The chosen group can receive mail: saved by the owner and not archived. */
   groupUsable: boolean;
@@ -28,6 +28,7 @@ export type DraftFacts = {
 
 export function draftSteps(f: DraftFacts): DraftSteps {
   const content: ContentMissing | null = stripAdvertisingLabel(f.subject) === '' ? 'no_subject'
+    : f.unfinished ? 'unfinished'
     : f.bodyText.trim() === '' ? 'empty'
       : f.lintFindings.some((x) => x.severity === 'block') ? 'blocked' : null;
   const audience: AudienceMissing | null = f.audienceKind === null && f.groupGone ? 'group_gone'

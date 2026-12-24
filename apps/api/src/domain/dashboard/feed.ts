@@ -230,6 +230,7 @@ export async function readFeed(
   });
 
   await attachSentMessages(tx, events);
+  await attachMailState(tx, events);
   return { events, nextCursor };
 }
 
@@ -283,6 +284,39 @@ async function attachSentMessages(tx: Tx, events: FeedEvent[]): Promise<void> {
   }
 }
 
+/** The mail each of these events speaks of. */
+const MAIL_OF: Partial<Record<FeedEventType, string>> = {
+  'subscribe.requested': 'subscribe_confirmation', 'subscribe.confirmed': 'welcome', unsubscribe: 'unsubscribe_ack',
+  'file.confirm_sent': 'file_request_confirm', 'subscribe.clarification_sent': 'confirm_clarification',
+};
+
+/**
+ * Mails that have NOT left: `waiting` (queued, or the provider said wait) or `failed` (given up), by `template address`.
+ * The decision is audited when it is taken, so without this the screen would say "sent" about a mail still in the queue.
+ */
+export async function unsentMail(tx: Tx, addresses: readonly string[]): Promise<Map<string, 'waiting' | 'failed'>> {
+  const out = new Map<string, 'waiting' | 'failed'>();
+  if (addresses.length === 0) return out;
+  const r = await tx.query<{ template: string; to: string; state: string }>(
+    `SELECT payload ->> 'templateId' AS template, lower(payload ->> 'to') AS to, state::text AS state FROM jobs
+      WHERE kind = 'send_mail' AND state IN ('queued', 'running', 'dead') AND lower(payload ->> 'to') = ANY($1::text[])
+      ORDER BY (state = 'dead') DESC`, [addresses.map((a) => a.toLowerCase())]);
+  for (const j of r.rows) out.set(`${j.template} ${j.to}`, j.state === 'dead' ? 'failed' : 'waiting');
+  return out;
+}
+
+/** Marks the NEWEST event of each address and kind whose mail has not left. */
+async function attachMailState(tx: Tx, events: FeedEvent[]): Promise<void> {
+  const unsent = await unsentMail(tx, events.flatMap((e) => (e.actorEmail && MAIL_OF[e.type] ? [e.actorEmail] : [])));
+  for (const e of events) {
+    const template = MAIL_OF[e.type];
+    if (!template || !e.actorEmail || e.sentMessages.some((m) => m.template === template)) continue;
+    const key = `${template} ${e.actorEmail.toLowerCase()}`;
+    const state = unsent.get(key);
+    if (state) { e.detail = { ...e.detail, mailState: state }; unsent.delete(key); }
+  }
+}
+
 /** The per-subscriber timeline of UX §2.3 region 3 — the same event vocabulary, one person. */
 export async function readSubscriberTimeline(
   tx: Tx, subscriberId: string, limit = 100,
@@ -304,7 +338,7 @@ export async function readSubscriberTimeline(
       detail: row.detail ?? {}, sentMessages: [] as SentMessageRef[],
     };
   });
-  if (events.length > 0) await attachSentMessages(tx, events);
+  if (events.length > 0) { await attachSentMessages(tx, events); await attachMailState(tx, events); }
   return events;
 }
 

@@ -14,6 +14,7 @@ import {
 } from 'react';
 import { api, ApiError, setCsrfToken, type Me } from './api.ts';
 import { clearAssistantBrowserState } from './assistantLog.ts';
+import { dropAllUnsaved, maySignOut } from './unsaved.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Session
@@ -53,9 +54,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
+    if (!(await maySignOut())) return;
     try { await api('/api/auth/logout', { method: 'POST' }); } catch { /* sign out regardless */ }
     setCsrfToken(null);
     clearAssistantBrowserState();
+    dropAllUnsaved();
     setState({ status: 'anonymous' });
   }, []);
 

@@ -28,6 +28,9 @@ import { Machine, UserText } from '../lib/bidi.tsx';
 import { Button, EmptyState, ErrorState, Loading } from '../components/primitives.tsx';
 import { canResend, useCopies } from '../components/automationCopies.tsx';
 import * as hg from '../i18n/heGrowth.ts';
+import * as hs from '../i18n/heSending.ts';
+import * as hc from '../i18n/heCampaigns.ts';
+import { SendingUsage } from '../components/SendingUsage.tsx';
 import { DataTable, Pair, PairGrid, type Column } from '../components/data.tsx';
 import { InfoStrip, ScreenHeader, Section } from '../components/status.tsx';
 import { MailPreview } from '../components/evidence.tsx';
@@ -182,10 +185,9 @@ export function BroadcastReportScreen() {
 
       {/* 1. A headline SENTENCE, not a chart. */}
       <p className="report-headline">
-        {data.status === 'scheduled' || data.status === 'draft' ? he.broadcasts.reportNotYet : he.interpolate(he.broadcasts.reportHeadline, {
-          n: formatNumber(data.paced.total),
-          delivered: formatNumber(o.delivered),
-        }).join('')}
+        {data.status === 'scheduled' || data.status === 'draft' ? he.broadcasts.reportNotYet : hs.headline({
+          total: data.paced.total, sent: data.paced.sent, delivered: o.delivered, queued: o.queued, cancelled: data.status === 'cancelled',
+        })}
       </p>
 
       {(data.status === 'sending' || data.status === 'paused') && !step ? (
@@ -194,6 +196,9 @@ export function BroadcastReportScreen() {
           estimatedCompletionAt={data.paced.estimatedCompletionAt}
         />
       ) : null}
+
+      {data.status === 'sending' && !step && data.paced.nextWindowAt && !data.heldUntil ? <p className="footnote">{hc.list.nextWindow(formatDateTime(data.paced.nextWindowAt))}</p> : null}
+      {(data.status === 'sending' || data.status === 'scheduled') ? <SendingUsage /> : null}
 
       {/* 2. Four outcome tiles, each with what it MEANS for the owner (L6). */}
       <div className="tiles tiles--outcomes">
@@ -254,7 +259,7 @@ export function BroadcastReportScreen() {
       {/* 4. Who did not get it, and why — with AC-B5's suppression explained. */}
       <Section title={he.broadcasts.whoDidntGet}>
         {data.failures.length === 0 ? (
-          <EmptyState title={he.empty.broadcastFailures.title} positive />
+          <EmptyState title={o.queued === 0 && o.delivered >= data.paced.total && data.paced.total > 0 ? he.empty.broadcastFailures.title : hs.noFailuresSoFar} positive />
         ) : (
           <>
             <InfoStrip tone="warn">{he.broadcasts.suppressionNote}</InfoStrip>

@@ -26,6 +26,8 @@ describe('QA73 reproductions', () => {
     shop = await createTenant(t.db, 'shop');
     await configureSender(t.db, shop.id);
     for (let i = 1; i <= 5; i++) await subscribeAndConfirm(t, shop, `r${i}@shop.example`, `r${i}`);
+    // The seeding's confirmations count against the limit (send-limits.test.ts); this walk starts from an unused day.
+    await t.db.withSystem((tx) => tx.query('DELETE FROM outbound_handoffs'));
     await t.db.withSystem((tx) => tx.query(`UPDATE tenants SET daily_send_budget = 2 WHERE id = $1`, [shop.id]));
     s = await signIn(t, shop);
   });

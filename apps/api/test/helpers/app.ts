@@ -112,6 +112,8 @@ export function testEnv(database: string, extra: Record<string, string> = {}): R
     // manual clock must not stall because its date is a festival. `broadcast-rest-pause.test.ts` opts in.
     BROADCAST_REST_PAUSE: 'false',
     AUTOMATION_CHECK_INTERVAL_MS: '0',
+    // On in production; `send-limits.test.ts` opts in.
+    RESCUE_CHECK_INTERVAL_MS: '0',
     ...extra,
   };
 }

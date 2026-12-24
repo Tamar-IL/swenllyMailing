@@ -29,9 +29,10 @@ async function nextName(tx: Tx, tenantId: string, name: string): Promise<string>
 export type CopyOutcome = { broadcast: BroadcastRow; droppedFiles: number; droppedConditions: number };
 
 async function copyDraft(tx: Tx, input: CopyInput, src: BroadcastRow, audience: AudienceInput | null): Promise<CopyOutcome> {
+  // A picture or a group that is gone is caught when the block is finished, so what was begun is copied as it is.
   const make = (design: unknown): Promise<BroadcastRow> => createDraft(tx, {
     tenant: input.tenant, subject: src.subject, bodyText: src.bodyText, bodyHtml: src.bodyHtml, createdBy: input.userId,
-    platformMailDomain: input.platformMailDomain, design, subjectB: src.subjectB, ...(audience ? { audience } : {}),
+    platformMailDomain: input.platformMailDomain, design, unfinished: src.unfinished, subjectB: src.subjectB, ...(audience ? { audience } : {}),
   });
   let out: CopyOutcome;
   try { out = { broadcast: await make(src.design), droppedFiles: 0, droppedConditions: 0 }; }

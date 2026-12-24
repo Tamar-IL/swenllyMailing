@@ -90,7 +90,7 @@ export const status: Record<StatusKey, { word: string; meaning: string }> = {
   ACTIVE: { word: 'פעיל', meaning: 'אישר הצטרפות ומקבל דיוורים.' },
   PENDING: {
     word: 'ממתין לאישור',
-    meaning: 'קיבל בקשת אישור ועדיין לא השיב "כן". לא יקבל דיוורים.',
+    meaning: 'ביקש להצטרף ועדיין לא אישר. לא יקבל דיוורים.',
   },
   UNSUBSCRIBED: { word: 'הוסר לבקשתו', meaning: 'ביקש להסיר את עצמו. לא יקבל דיוורים.' },
   BOUNCED: {
@@ -132,7 +132,7 @@ export const home = {
     // This sub-line is doing legal work: it states AC-S4 as a promise in the UI (§2.1C).
     pending: {
       label: 'ממתינים לאישור',
-      meaning: 'קיבלו בקשת אישור ועדיין לא השיבו "כן". לא יקבלו דיוור.',
+      meaning: 'ביקשו להצטרף ועדיין לא אישרו. לא יקבלו דיוור.',
     },
     broadcasts: { label: 'דיוורים שנשלחו', meaning: 'ב-30 הימים האחרונים' },
     files: { label: 'קבצים שנשלחו', meaning: 'לפי בקשה במייל, ב-30 הימים האחרונים' },
@@ -356,7 +356,6 @@ export const broadcasts = {
   sendingNoEta: 'השליחה ממשיכה ברקע. נעדכן כאן כשתסתיים.',
 
   reportNotYet: 'הדיוור עוד לא נשלח.',
-  reportHeadline: 'הדיוור נשלח ל-{n} נרשמים. {delivered} הגיעו ליעדם.',
   outcomes: {
     delivered: { label: 'נמסרו', meaning: 'שרת הדואר של הנמען קיבל את ההודעה.' },
     bounced: { label: 'חזרו', meaning: 'הכתובת לא קיימת או התיבה מלאה. הוסרו אוטומטית מהרשימה.' },

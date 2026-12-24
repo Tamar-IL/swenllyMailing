@@ -113,6 +113,8 @@ const ENTRIES: Entry[] = [
   { key: 'SHARE_PACE_PER_MINUTE', comment: 'paces re-sharing onto a freshly rotated Drive copy' },
   { key: 'PENDING_SUBSCRIBER_TTL_DAYS', comment: 'AC-S5 — how long an unconfirmed double-opt-in row survives before purge' },
   { key: 'BROADCAST_DAILY_CAP', comment: 'fallback daily marketing cap when a tenant has no daily_send_budget set (F6)' },
+  { key: 'BROADCAST_TRANSACTIONAL_RESERVE_PERCENT', comment: 'part of the daily limit kept for confirmations, welcomes and owner notices, so a mailing cannot starve sign-ups' },
+  { key: 'RESCUE_CHECK_INTERVAL_MS', comment: 'how often the worker looks for a mailing that says sending and has no job, and restarts it; 0 = never' },
   { key: 'BROADCAST_WINDOW_START_HOUR', comment: 'Israel-local hour a new daily send window opens (UX §2.5)' },
   { key: 'BROADCAST_SEND_BATCH', comment: 'recipients one send_broadcast job run attempts before yielding the worker' },
   { key: 'BROADCAST_CANCEL_WINDOW_SECONDS', comment: 'UX §2.4 — the visible countdown before the first message leaves; a hard stop, not a hint' },

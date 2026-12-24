@@ -152,7 +152,9 @@ DECLARE
     -- trigger opens the trial account as the PROVISIONING role, which is swenlly_system.
     'billing_accounts', 'billing_charges',
     -- 0401: `/f/<token>` arrives with no tenant. The grant below lets swenlly_system read three columns of this table, no more.
-    'signup_forms'
+    'signup_forms',
+    -- 0410: the handoff meter. DUAL because the provider's daily limit is shared by every tenant and the platform's own mail.
+    'outbound_handoffs'
   ];
   t text;
 BEGIN
@@ -503,6 +505,8 @@ GRANT SELECT, INSERT                         ON audit_log            TO swenlly_
 -- Read: resolve a delivery event to its tenant. Insert: system/transactional mail is sent by
 -- the send_mail handler, which runs pre-tenant on the system pool (0010).
 GRANT SELECT, INSERT                         ON outbound_sends       TO swenlly_system;
+GRANT SELECT                                 ON outbound_handoffs    TO swenlly_app;
+GRANT SELECT, INSERT, DELETE                 ON outbound_handoffs    TO swenlly_system;
 -- Auth is pre-tenant by construction: a session cookie is resolved to a user before any tenant
 -- is known. These tables carry no tenant data (§7.1) — the tenant link is tenant_members.
 GRANT SELECT, INSERT, UPDATE, DELETE         ON users                TO swenlly_system;

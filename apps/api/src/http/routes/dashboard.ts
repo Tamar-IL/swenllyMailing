@@ -22,6 +22,8 @@
  *
  * The Hebrew lives in the client. Nothing below returns a sentence.
  */
+import { estimateSend, sendingCapacity } from '../../domain/delivery/capacity.ts';
+import { sendingDeps } from './sending.ts';
 import type { Ctx, DashboardRoute } from '../kernel.ts';
 import { HttpError, badRequest, notFound } from '../kernel.ts';
 import type { Tx } from '../../db/pool.ts';
@@ -562,7 +564,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
     resourceParam: 'id', resource: 'broadcast',
     handler: async (ctx) => {
       const id = uuidParam(ctx, 'id', 'broadcast');
-      return ctx.tenant(async (tx) => {
+      const review = await ctx.tenant(async (tx) => {
         let b = await findBroadcast(tx, ctx.principal.tenantId, id);
         if (!b) throw notFound('broadcast');
         // Smart groups are brought up to date HERE, before the digest is read: the owner reviews today's list, and the
@@ -596,6 +598,11 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
           },
         };
       });
+      // How long this send will take at today's limit, said BEFORE the owner commits. A test send is one message.
+      const capacity = await sendingCapacity(sendingDeps(ctx), ctx.principal.tenantId, ctx.now, id);
+      const people = review.status === 'draft' ? review.audience.sendable : review.remaining;
+      const estimate = estimateSend(capacity, people, ctx.now);
+      return { ...review, pace: { ...estimate, people, finishAt: estimate.finishAt?.toISOString() ?? null, dailyLimit: capacity.dailyLimit } };
     },
   },
 

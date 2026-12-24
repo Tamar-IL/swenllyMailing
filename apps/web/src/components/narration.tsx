@@ -18,6 +18,7 @@ import {
 } from './icons.tsx';
 import { Button, Checkbox } from './primitives.tsx';
 import * as he from '../i18n/he.ts';
+import * as hs from '../i18n/heSending.ts';
 import {
   formatDateTime, formatDayHeader, formatNumber, formatRelative, formatSeconds, plural,
 } from '../lib/format.ts';
@@ -50,7 +51,9 @@ const detailNumber = (event: FeedEvent, key: string): string => {
  * already refuses to send types it has no mapping for.
  */
 export function feedSentence(event: FeedEvent): ReactNode[] | null {
-  const template = he.feed[event.type];
+  // A mail that has not left is never described as sent.
+  const state = event.detail?.['mailState'];
+  const template = (state === 'waiting' ? hs.waiting[event.type] : state === 'failed' ? hs.failed[event.type] : undefined) ?? he.feed[event.type];
   if (!template) return null;
   const who = <Machine key="who" value={event.actorEmail} fallback="כתובת לא ידועה" />;
   const parts = he.interpolate(template, {
@@ -169,7 +172,8 @@ export function SelfTestNarration({
     <div className="narration">
       <ol className="narration__lines">
         {state.lines.map((line, index) => {
-          const template = he.selfTest.steps[line.step];
+          const state = line.detail['mailState'];
+          const template = (state === 'waiting' ? hs.waiting[line.step] : state === 'failed' ? hs.failed[line.step] : undefined) ?? he.selfTest.steps[line.step];
           if (!template) return null;
           const intent = typeof line.detail['intent'] === 'string'
             ? (he.inbound.intents[line.detail['intent']] ?? line.detail['intent'])

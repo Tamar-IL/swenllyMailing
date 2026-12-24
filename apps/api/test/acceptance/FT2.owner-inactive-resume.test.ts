@@ -43,6 +43,8 @@ describe('M-A: owner_inactive is resumable, to the remaining recipients only', (
     const plan = await insertPlan(t, { periodBroadcastSends: 1000, maxActiveSubscribers: 100 });
     await activate(t, shop.id, plan.id, new Date('2026-09-01T00:00:00Z'), new Date('2026-12-01T00:00:00Z'));
     s = await signIn(t, shop);
+    // The seeding's confirmations count against the limit (send-limits.test.ts); this walk starts from an unused day.
+    await t.db.withSystem((tx) => tx.query('DELETE FROM outbound_handoffs'));
     await t.db.withSystem((tx) => tx.query(`UPDATE tenants SET daily_send_budget = 2 WHERE id = $1`, [shop.id]));
   });
   after(async () => { await t?.drop(); });

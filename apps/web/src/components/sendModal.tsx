@@ -14,6 +14,7 @@
  *
  * Closing the modal (or leaving the screen) releases the lock (`DELETE /send-lock`, idempotent).
  */
+import { SendingPace } from './SendingPace.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Modal, Loading } from './primitives.tsx';
 import { Pair, PairGrid } from './data.tsx';
@@ -251,6 +252,7 @@ export function SendModal(p: SendModalProps) {
             <Pair label={he.composer.confirmFields.removal}>{he.composer.confirmRemoval}</Pair>
             <Pair label={he.composer.confirmFields.lint}>{p.lintWarned ? he.composer.confirmLintWarned : he.composer.confirmLintPassed}</Pair>
           </PairGrid>
+          <SendingPace pace={review.pace} />
           <Unseen review={review} />
           {review.design ? (
             <div className="review-preview">

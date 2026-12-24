@@ -13,6 +13,7 @@
  */
 import { api, ApiError, type ConsentBasis, type ImportBatch, type ImportConfig, type ImportMapping } from './api.ts';
 import { formatNumber, plural } from './format.ts';
+import * as hp from '../i18n/hePeople.ts';
 import * as he from '../i18n/he.ts';
 
 /** The doc 21 §7.4 default for IMPORT_INVITE_GRACE_MINUTES, used until the config route serves it. */
@@ -57,7 +58,8 @@ export function pollMsFor(phase: Phase): number | undefined {
 // Mapping
 // ---------------------------------------------------------------------------------------------
 
-export type Role = 'email' | 'name' | 'group' | 'skip';
+/** `field:<id>`: the column goes into one of the owner's own fields. */
+export type Role = 'email' | 'name' | 'group' | 'skip' | `field:${string}`;
 
 export function rolesFromMapping(headerCount: number, mapping: ImportMapping | null): Role[] {
   const roles: Role[] = Array.from({ length: headerCount }, () => 'skip');
@@ -65,10 +67,11 @@ export function rolesFromMapping(headerCount: number, mapping: ImportMapping | n
   if (mapping.email < headerCount) roles[mapping.email] = 'email';
   if (mapping.name !== null && mapping.name < headerCount) roles[mapping.name] = 'name';
   if (mapping.group !== null && mapping.group < headerCount) roles[mapping.group] = 'group';
+  for (const f of mapping.fields ?? []) if (f.column < headerCount) roles[f.column] = `field:${f.fieldId}`;
   return roles;
 }
 
-export type MappingError = 'no_email' | 'two_email' | 'two_name' | 'two_group' | 'group_name_too_long';
+export type MappingError = 'no_email' | 'two_email' | 'two_name' | 'two_group' | 'two_field' | 'group_name_too_long';
 export type MappingResult = { ok: true; mapping: ImportMapping } | { ok: false; error: MappingError };
 
 export function mappingFromRoles(roles: readonly Role[], groupName: string): MappingResult {
@@ -78,9 +81,11 @@ export function mappingFromRoles(roles: readonly Role[], groupName: string): Map
   if (email.length > 1) return { ok: false, error: 'two_email' };
   if (name.length > 1) return { ok: false, error: 'two_name' };
   if (group.length > 1) return { ok: false, error: 'two_group' };
+  const fields = roles.flatMap((r, column) => (r.startsWith('field:') ? [{ fieldId: r.slice(6), column }] : []));
+  if (new Set(fields.map((f) => f.fieldId)).size < fields.length) return { ok: false, error: 'two_field' };
   const trimmed = groupName.trim();
   if (trimmed.length > 40) return { ok: false, error: 'group_name_too_long' };
-  const mapping: ImportMapping = { email: email[0]!, name: name[0] ?? null, group: group[0] ?? null };
+  const mapping: ImportMapping = { email: email[0]!, name: name[0] ?? null, group: group[0] ?? null, ...(fields.length > 0 ? { fields } : {}) };
   // The server refuses a fixed group name alongside a group column, so it is only sent without one.
   if (trimmed !== '' && mapping.group === null) mapping.groupName = trimmed;
   return { ok: true, mapping };
@@ -88,7 +93,7 @@ export function mappingFromRoles(roles: readonly Role[], groupName: string): Map
 
 export const mappingErrorText = (e: MappingError): string => ({
   no_email: he.imports.noEmail, two_email: he.imports.twoEmail, two_name: he.imports.twoName,
-  two_group: he.imports.twoGroup, group_name_too_long: he.imports.groupNameTooLong,
+  two_group: he.imports.twoGroup, two_field: hp.importing.twoField, group_name_too_long: he.imports.groupNameTooLong,
 }[e]);
 
 // ---------------------------------------------------------------------------------------------

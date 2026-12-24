@@ -12,80 +12,92 @@
  *  2. **The pending row shows its TTL countdown.** AC-S5 deletes unconfirmed rows after seven
  *     days; showing the deadline turns a silent data loss into a stated promise (L4).
  *
- * The status tabs ARE the filter — there is no separate status column filter — and the counts
- * are part of the tab labels, because `פעילים (128)` reads as one thing (§4.6).
+ * The tabs ARE the status filter, and their counts are part of the labels (§4.6). Everything the owner chose (tab, words,
+ * order, group, field, columns) is in the URL, so a filtered list can be bookmarked, shared with a colleague and returned to.
  */
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Machine, UserText } from '../lib/bidi.tsx';
-import {
-  Button, EmptyState, ErrorState, Loading, Modal, TextField,
-} from '../components/primitives.tsx';
+import { Button, EmptyState, ErrorState, Loading, Modal } from '../components/primitives.tsx';
 import { DataTable, Tabs, type Column } from '../components/data.tsx';
 import { ConsentModeChip, ScreenHeader, StatusChip } from '../components/status.tsx';
-import { IconSearch } from '../components/icons.tsx';
 import * as he from '../i18n/he.ts';
 import * as hg from '../i18n/heGrowth.ts';
-import { daysUntil, formatDateTime, plural } from '../lib/format.ts';
-import { api, type ImportBatch, type ImportConfig, type SubscriberPage, type SubscriberRow, type SubscriberStatus } from '../lib/api.ts';
+import * as t from '../i18n/hePeople.ts';
+import { daysUntil, formatDate, formatDateTime, plural } from '../lib/format.ts';
+import { api, type GroupView, type ImportBatch, type ImportConfig, type PeopleRow, type SubscriberPage, type SubscriberStatus } from '../lib/api.ts';
+import { downloadSelection, filterOf, filtersOn, listPath, peopleError, readColumns, readState, rememberColumns, writeState, type FieldList, type ListState } from '../lib/people.ts';
+import { shownField } from '../lib/peopleValues.ts';
 import { importText, isPasted } from '../lib/importFlow.ts';
 import { SubscribersSubnav } from '../components/subnav.tsx';
 import { ManualAddDialog } from '../components/manualAdd.tsx';
 import { ImportBanners } from '../components/import.tsx';
+import { ColumnsDialog, ListTools } from '../components/people/ListFilters.tsx';
+import { BulkDialog } from '../components/people/BulkDialog.tsx';
 import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
 
 type TabKey = SubscriberStatus | 'ALL';
 const TAB_ORDER: TabKey[] = ['ACTIVE', 'PENDING', 'UNSUBSCRIBED', 'BOUNCED', 'ALL'];
+const GROUPS_SHOWN = 3;
+/** Rows picked by hand, or everyone the filter matches: the server works that one out itself. */
+type Picked = { all: false; ids: ReadonlySet<string> } | { all: true };
+const NOBODY: Picked = { all: false, ids: new Set() };
 
 export function SubscribersScreen() {
   const me = useMe();
+  const owner = me.user.role === 'owner';
   const toast = useToast();
   const [params, setParams] = useSearchParams();
-  const [search, setSearch] = useState(params.get('q') ?? '');
-  const [confirming, setConfirming] = useState<SubscriberRow | null>(null);
+  const state = useMemo(() => readState(params), [params]);
+  const columns = useMemo(() => readColumns(params), [params]);
+  const [confirming, setConfirming] = useState<PeopleRow | null>(null);
   const [busy, setBusy] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
+  const [columnsOpen, setColumnsOpen] = useState(false);
+  const [picked, setPicked] = useState<Picked>(NOBODY);
+  const [action, setAction] = useState<t.BulkAction | null>(null);
+  const [exporting, setExporting] = useState(false);
   const importConfig = useQuery<ImportConfig>('/api/imports/config');
   const openImports = useQuery<{ imports: ImportBatch[] }>('/api/imports');
+  const groups = useQuery<{ groups: GroupView[] }>('/api/groups');
+  const fieldList = useQuery<FieldList>('/api/subscriber-fields');
+  const fields = fieldList.data?.fields ?? [];
   const [deleting, setDeleting] = useState<ImportBatch | null>(null);
 
-  const tab = (params.get('status') as TabKey | null) ?? 'ALL';
-  const query = params.get('q') ?? '';
-
-  const path = useMemo(() => {
-    const search = new URLSearchParams();
-    if (tab !== 'ALL') search.set('status', tab);
-    if (query) search.set('q', query);
-    const qs = search.toString();
-    return `/api/subscribers${qs ? `?${qs}` : ''}`;
-  }, [tab, query]);
-
+  const path = listPath(state);
   const page = useQuery<SubscriberPage>(path);
-  // The tab counts have to agree with the rows behind them, so they come from the same endpoint
-  // rather than from the Home counters, which exclude test rows on a different basis.
-  const counts = useQuery<SubscriberPage>('/api/subscribers?limit=1');
+  /** What "load more" added, and for which list: rows of another filter are never shown under this one. */
+  const [more, setMore] = useState<{ of: SubscriberPage; rows: PeopleRow[]; next: string | null } | null>(null);
+  const [moreBusy, setMoreBusy] = useState(false);
+  const [moreError, setMoreError] = useState(false);
+  const current = useRef(page.data);
+  current.current = page.data;
+  const extra = more !== null && more.of === page.data ? more : null;
+  const rows = useMemo(() => [...(page.data?.rows ?? []), ...(extra?.rows ?? [])], [page.data, extra]);
+  const nextCursor = extra ? extra.next : page.data?.nextCursor ?? null;
+  const counts = page.data?.counts ?? null;
+  const total = page.data?.total ?? 0;
 
-  const setTab = (next: TabKey) => {
-    const updated = new URLSearchParams(params);
-    if (next === 'ALL') updated.delete('status'); else updated.set('status', next);
-    setParams(updated, { replace: true });
+  useEffect(() => { setPicked(NOBODY); setMoreError(false); }, [path]);
+
+  const change = (patch: Partial<ListState>) => setParams(writeState({ ...state, ...patch }, params), { replace: true });
+  const chooseColumns = (next: string[]) => {
+    const p = writeState(state, params);
+    p.set('cols', next.join(','));
+    rememberColumns(next);
+    setParams(p, { replace: true });
+  };
+  const loadMore = async () => {
+    const of = page.data;
+    if (!of || nextCursor === null || moreBusy) return;
+    setMoreBusy(true); setMoreError(false);
+    try {
+      const next = await api<SubscriberPage>(listPath(state, nextCursor));
+      if (current.current === of) setMore({ of, rows: [...(extra?.rows ?? []), ...next.rows], next: next.nextCursor });
+    } catch { setMoreError(true); } finally { setMoreBusy(false); }
   };
 
-  const submitSearch = (event: React.FormEvent) => {
-    event.preventDefault();
-    const updated = new URLSearchParams(params);
-    if (search.trim()) updated.set('q', search.trim()); else updated.delete('q');
-    setParams(updated, { replace: true });
-  };
-
-  const clearSearch = () => {
-    setSearch('');
-    const updated = new URLSearchParams(params);
-    updated.delete('q');
-    setParams(updated, { replace: true });
-  };
-
-  const markUnsubscribed = useCallback(async (row: SubscriberRow) => {
+  const markUnsubscribed = useCallback(async (row: PeopleRow) => {
     setBusy(true);
     try {
       const result = await api<{ kind: string }>(
@@ -93,62 +105,68 @@ export function SubscribersScreen() {
       toast(result.kind === 'unsubscribed' ? he.subscribers.unsubscribed : he.subscribers.alreadyUnsubscribed);
       setConfirming(null);
       page.refetch();
-      counts.refetch();
     } catch {
       toast(he.errors.saveFailed);
     } finally { setBusy(false); }
-  }, [toast, page, counts]);
+  }, [toast, page]);
 
-  const columns: Column<SubscriberRow>[] = [
+  const selected = (row: PeopleRow): boolean => picked.all || picked.ids.has(row.id);
+  const toggle = (some: PeopleRow[], on: boolean) => setPicked((prev) => {
+    // Unticking one person of "everyone" leaves the others that are on the screen.
+    const next = new Set(prev.all ? rows.map((r) => r.id) : prev.ids);
+    for (const r of some) if (on) next.add(r.id); else next.delete(r.id);
+    return { all: false, ids: next };
+  });
+  const allShown = rows.length > 0 && rows.every(selected);
+  const pickedCount = picked.all ? total : picked.ids.size;
+  const selection = picked.all ? { filter: filterOf(state) } : { ids: [...picked.ids] };
+  const exportPicked = async () => {
+    setExporting(true);
+    try { await downloadSelection(selection); toast(t.select.exported); }
+    catch (err) { toast(peopleError(err, t.select.exportFailed)); }
+    finally { setExporting(false); }
+  };
+
+  const dash = <span className="muted">—</span>;
+  const day = (at: string | null) => (at ? <span className="num" title={formatDateTime(at)}>{formatDate(at)}</span> : dash);
+  const cells: Record<string, (row: PeopleRow) => React.ReactNode> = {
+    name: (row) => <UserText value={row.name} />,
+    status: (row) => (
+      <span className="cell-status">
+        <StatusChip status={row.status} />
+        {row.status === 'PENDING' && row.pendingExpiresAt ? (
+          <span className="cell-ttl" title={formatDateTime(row.pendingExpiresAt)}>{ttlSentence(row.pendingExpiresAt)}</span>
+        ) : null}
+      </span>
+    ),
+    groups: (row) => (row.groups.length === 0 ? dash : (
+      <span className="cell-groups">
+        {row.groups.slice(0, GROUPS_SHOWN).map((g) => <span key={g.id} className="chip-neutral" dir="auto">{g.name}</span>)}
+        {row.groups.length > GROUPS_SHOWN ? <span className="cell-sub">{t.list.moreGroups(row.groups.length - GROUPS_SHOWN)}</span> : null}
+      </span>
+    )),
+    source: (row) => he.subscribers.source[row.source] ?? dash,
+    joined: (row) => day(row.createdAt),
+    confirmed: (row) => day(row.activatedAt),
+    last_sent: (row) => day(row.lastSentAt),
+    last_message: (row) => (row.lastMessage
+      ? <span className="num" title={formatDateTime(row.lastMessage.at)}>{he.subscribers.lastMessage[row.lastMessage.status] ?? dash}</span> : dash),
+  };
+  const shownColumns: Column<PeopleRow>[] = [
     {
-      key: 'email', header: he.subscribers.columns.email, primary: true, stackedAs: 'headline',
-      cell: (row) => (
-        <Link to={`/subscribers/${row.id}`} className="cell-link">
-          <Machine value={row.email} truncate />
-        </Link>
-      ),
+      key: 'email', header: t.list.column['email']!, primary: true, stackedAs: 'headline',
+      cell: (row) => <Link to={`/subscribers/${row.id}`} className="cell-link"><Machine value={row.email} truncate /></Link>,
     },
-    {
-      key: 'name', header: he.subscribers.columns.name,
-      // Always `—`: we never invent a name from an attacker-controllable display name (§8 c11).
-      cell: (row) => <UserText value={row.name} />,
-    },
-    {
-      key: 'status', header: he.subscribers.columns.status, stackedAs: 'beneath',
-      cell: (row) => (
-        <span className="cell-status">
-          <StatusChip status={row.status} />
-          {row.status === 'PENDING' && row.pendingExpiresAt ? (
-            <span className="cell-ttl" title={formatDateTime(row.pendingExpiresAt)}>
-              {ttlSentence(row.pendingExpiresAt)}
-            </span>
-          ) : null}
-        </span>
-      ),
-    },
-    {
-      key: 'source', header: he.subscribers.columns.source,
-      cell: (row) => he.subscribers.source[row.source] ?? row.source,
-    },
-    {
-      key: 'activatedAt', header: he.subscribers.columns.activatedAt,
-      cell: (row) => (row.activatedAt
-        ? <span className="num">{formatDateTime(row.activatedAt)}</span>
-        : <span className="muted">—</span>),
-    },
-    {
-      key: 'lastMessage', header: he.subscribers.columns.lastMessage,
-      cell: (row) => (row.lastMessage
-        ? (
-          <span className="num" title={formatDateTime(row.lastMessage.at)}>
-            {he.subscribers.lastMessage[row.lastMessage.status] ?? row.lastMessage.status}
-          </span>
-        )
-        : <span className="muted">—</span>),
-    },
+    ...columns.flatMap((key): Column<PeopleRow>[] => {
+      if (key.startsWith('f:')) {
+        const f = fields.find((x) => `f:${x.id}` === key);
+        return f ? [{ key, header: f.name, cell: (row) => <UserText value={shownField(f.kind, row.fields[f.id])} /> }] : [];
+      }
+      return [{ key, header: t.list.column[key]!, cell: cells[key]!, ...(key === 'status' ? { stackedAs: 'beneath' as const } : {}) }];
+    }),
   ];
-
-  const totals = counts.data?.total ?? 0;
+  const tab: TabKey = state.status ?? 'ALL';
+  const filtered = state.q !== '' || filtersOn(state) > 0;
 
   return (
     <>
@@ -166,7 +184,7 @@ export function SubscribersScreen() {
       <div className="list-tools">
         <Link to="/signup-kit" className="btn btn--text btn--sm">{hg.kit.link}</Link>
         {/* A plain link, so the browser saves the file itself; the server allows the owner only and logs it. */}
-        {me.user.role === 'owner' ? <a href="/api/subscribers/export.csv" download className="btn btn--text btn--sm">{hg.kit.download}</a> : null}
+        {owner ? <a href="/api/subscribers/export.csv" download className="btn btn--text btn--sm">{hg.kit.download}</a> : null}
       </div>
       <ImportBanners imports={openImports.data?.imports ?? []} liveCommit={importConfig.data?.commitEnabled ?? false} onDelete={setDeleting} />
       <Modal
@@ -193,70 +211,86 @@ export function SubscribersScreen() {
       </Modal>
       <ManualAddDialog
         open={manualOpen} onClose={() => setManualOpen(false)} config={importConfig.data}
-        onAdded={() => { page.refetch(); counts.refetch(); }}
+        onAdded={page.refetch}
       />
 
       <Tabs<TabKey>
         ariaLabel={he.subscribers.title}
         active={tab}
-        onSelect={setTab}
+        onSelect={(next) => change({ status: next === 'ALL' ? null : next })}
         items={TAB_ORDER.map((key) => ({
-          key,
-          label: he.subscribers.tabs[key],
-          // Only the active tab's count is known without four more round-trips; the "all" count
-          // is always shown. Showing a stale number on the others would be worse than none.
-          ...(key === 'ALL' ? { count: totals } : key === tab ? { count: page.data?.total } : {}),
+          key, label: he.subscribers.tabs[key],
+          count: counts === null ? undefined : key === 'ALL' ? Object.values(counts).reduce((a, b) => a + b, 0) : counts[key],
         }))}
       />
-
-      <form className="search" onSubmit={submitSearch} role="search">
-        <TextField
-          label={he.subscribers.searchLabel}
-          placeholder={he.subscribers.searchPlaceholder}
-          value={search}
-          dir="ltr"
-          onChange={(e) => setSearch(e.currentTarget.value)}
-        />
-        <Button type="submit" variant="secondary" icon={<IconSearch size={18} />}>
-          {he.subscribers.searchLabel}
-        </Button>
-        {query ? (
-          <Button variant="quiet" size="sm" onClick={clearSearch}>{he.subscribers.clearSearch}</Button>
-        ) : null}
-      </form>
+      <ListTools state={state} onChange={change} groups={groups.data?.groups ?? []} fields={fields} onColumns={() => setColumnsOpen(true)} />
+      <ColumnsDialog open={columnsOpen} columns={columns} fields={fields} onChange={chooseColumns} onClose={() => setColumnsOpen(false)} />
 
       {page.loading && !page.data ? <Loading label={he.shell.loading} /> : null}
       {page.error ? (
-        <ErrorState title={he.errors.loadFailed} onRetry={page.refetch} retryLabel={he.errors.retry} />
+        page.error.status === 400
+          ? <ErrorState title={t.list.filterBroken} onRetry={() => change({ status: null, q: '', group: '', field: null, silent: 0 })} retryLabel={t.list.clearAll} />
+          : <ErrorState title={he.errors.loadFailed} onRetry={page.refetch} retryLabel={he.errors.retry} />
       ) : null}
 
-      {page.data && page.data.rows.length === 0 ? (
-        <SubscribersEmpty tab={tab} query={query} subscribeAddress={me.addresses.subscribe}
-          onClear={clearSearch} />
+      {page.data && !page.error && rows.length === 0 ? (
+        filtered ? (
+          <EmptyState title={t.list.emptyFilter} body={t.list.emptyFilterBody}
+            action={<Button variant="secondary" size="sm" onClick={() => change({ q: '', group: '', field: null, silent: 0 })}>{t.list.clearAll}</Button>} />
+        ) : <SubscribersEmpty tab={tab} subscribeAddress={me.addresses.subscribe} />
       ) : null}
 
-      {page.data && page.data.rows.length > 0 ? (
-        <DataTable
-          caption={he.subscribers.title}
-          columns={columns}
-          rows={page.data.rows}
-          rowKey={(row) => row.id}
-          actions={(row) => (
-            <div className="row-actions">
-              <Link to={`/subscribers/${row.id}`} className="btn btn--quiet btn--sm">
-                {he.subscribers.viewDetails}
-              </Link>
-              {/* F1's third leg: promoted out of the kebab, on ACTIVE rows only. */}
-              {row.status === 'ACTIVE' ? (
-                <Button variant="quiet" size="sm" onClick={() => setConfirming(row)}>
-                  {he.subscribers.markUnsubscribed}
-                </Button>
-              ) : null}
+      {page.data && !page.error && rows.length > 0 ? (
+        <div className={`people-list${page.loading ? ' is-stale' : ''}`} aria-busy={page.loading || undefined}>
+          {owner && pickedCount > 0 ? (
+            <div className="bulk-bar" role="region" aria-label={t.select.bar}>
+              <p className="bulk-bar__count" role="status">
+                <strong>{picked.all ? t.select.allChosen(total) : t.select.chosen(pickedCount)}</strong>
+                {!picked.all && allShown && total > rows.length
+                  ? <Button variant="text" size="sm" onClick={() => setPicked({ all: true })}>{t.select.chooseAll(total)}</Button> : null}
+              </p>
+              <div className="bulk-bar__actions">
+                <Button variant="secondary" size="sm" onClick={() => setAction('add_to_group')}>{t.select.addToGroup}</Button>
+                <Button variant="secondary" size="sm" onClick={() => setAction('remove_from_group')}>{t.select.removeFromGroup}</Button>
+                <Button variant="secondary" size="sm" loading={exporting} onClick={() => void exportPicked()}>{t.select.export}</Button>
+                <Button variant="destructive" size="sm" onClick={() => setAction('unsubscribe')}>{t.select.unsubscribe}</Button>
+                <Button variant="quiet" size="sm" onClick={() => setPicked(NOBODY)}>{t.select.clear}</Button>
+              </div>
             </div>
-          )}
-        />
+          ) : null}
+          <DataTable
+            caption={he.subscribers.title}
+            columns={shownColumns}
+            rows={rows}
+            rowKey={(row) => row.id}
+            selection={owner ? {
+              isSelected: selected, onToggle: (row, on) => toggle([row], on), label: (row) => t.select.one(row.name ?? row.email),
+              allSelected: allShown, onToggleAll: (on) => (on ? toggle(rows, true) : setPicked(NOBODY)), allLabel: t.select.page,
+            } : undefined}
+            actions={(row) => (
+              <div className="row-actions">
+                {/* F1's third leg: promoted out of the kebab, on ACTIVE rows only. */}
+                {row.status === 'ACTIVE' ? (
+                  <Button variant="quiet" size="sm" onClick={() => setConfirming(row)}>
+                    {he.subscribers.markUnsubscribed}
+                  </Button>
+                ) : null}
+              </div>
+            )}
+          />
+          <div className="list-foot">
+            <p className="footnote" role="status">{t.list.showing(rows.length, total)}</p>
+            {nextCursor !== null ? <Button variant="secondary" loading={moreBusy} onClick={() => void loadMore()}>{t.list.loadMore}</Button> : null}
+            {moreError ? <p className="field__error" role="alert">{t.list.moreFailed}</p> : null}
+          </div>
+        </div>
       ) : null}
 
+      <BulkDialog
+        action={action} selection={selection} groups={groups.data?.groups ?? []}
+        onClose={() => { setAction(null); groups.refetch(); }}
+        onDone={(message) => { setAction(null); setPicked(NOBODY); toast(message); page.refetch(); groups.refetch(); }}
+      />
       <Modal
         open={confirming !== null}
         title={he.subscribers.confirmUnsubscribeTitle}
@@ -292,17 +326,7 @@ function ttlSentence(pendingExpiresAt: string): string {
   return plural(days, he.subscribers.ttl);
 }
 
-function SubscribersEmpty({
-  tab, query, subscribeAddress, onClear,
-}: { tab: TabKey; query: string; subscribeAddress: string; onClear: () => void }) {
-  if (query) {
-    return (
-      <EmptyState
-        title={he.interpolate(he.empty.search.title, { q: query }).join('')}
-        action={<Button variant="secondary" size="sm" onClick={onClear}>{he.subscribers.clearSearch}</Button>}
-      />
-    );
-  }
+function SubscribersEmpty({ tab, subscribeAddress }: { tab: TabKey; subscribeAddress: string }) {
   if (tab === 'PENDING') {
     // A positive fact, plainly stated — no illustration needed (§2.2).
     return <EmptyState title={he.empty.subscribersPending.title} positive />;

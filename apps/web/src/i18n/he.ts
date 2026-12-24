@@ -223,6 +223,7 @@ export const feed: Record<string, string> = {
   // PRD §8's auto-duplication: naming it in plain Hebrew turns a scary event into evidence of
   // competence. Left unexplained it is exactly the invisible machinery that erodes trust.
   'file.copy_rotated': '"{fileName}" הגיע למכסת השיתופים של גוגל. יצרנו עותק חדש אוטומטית — הנמענים לא הרגישו בכלום.',
+  'subscriber.edited': 'עדכנתם פרטים של {who}.',
   'file.approved': 'אישרתם את הבקשה של {who} לקבל את "{fileName}".',
   'file.rejected': 'דחיתם את הבקשה של {who} לקבל את "{fileName}".',
 };

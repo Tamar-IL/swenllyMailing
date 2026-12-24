@@ -56,11 +56,13 @@ import { FilePickerDialog } from '../components/designer/FilePickerDialog.tsx';
 import { GalleryDialog } from '../components/designer/GalleryDialog.tsx';
 import { ModeChoice, type Mode } from '../components/designer/ModeChoice.tsx';
 import { PreviewPane, Toggle } from '../components/designer/PreviewPane.tsx';
+import * as hp from '../i18n/hePeople.ts';
+import type { FieldList } from '../lib/people.ts';
 import { NameDialog } from '../components/designer/RichTextField.tsx';
 import { useDesignHistory } from '../components/designer/useDesignHistory.ts';
 import * as heD from '../i18n/heDesigner.ts';
 import {
-  addBlock, designText, emptyDesign, fieldsWithoutFallback, hasOwnWords, incompleteBlocks, insertAt, isContentBlock, newBlock, onlyConditional, saveable,
+  addBlock, designText, emptyDesign, fieldKey, fieldsWithoutFallback, hasOwnWords, incompleteBlocks, insertAt, isNameToken, isContentBlock, newBlock, onlyConditional, saveable,
 } from '../lib/design.ts';
 import { LintBar, findingToLintItem, type LintItem } from '../components/narration.tsx';
 import * as he from '../i18n/he.ts';
@@ -89,6 +91,8 @@ type PreviewTab = 'filtered' | 'emailOnly' | 'plain';
 export function localLint(input: {
   subject: string; body: string; commercialLabel: boolean; senderIdentityLine: string;
   subjectB?: string | null;
+  /** Keys of the owner's own fields, so that `{עיר}` with no fallback is pointed at as `{שם}` is. */
+  fieldKeys?: ReadonlySet<string>;
   /** A designed message: facts about its group-conditional blocks (L-14). */
   conditional?: { onlyConditional: boolean; missingGroup: boolean };
 }): LintItem[] {
@@ -148,13 +152,15 @@ export function localLint(input: {
   }
 
   // L-13 — a name with no fallback word leaves a gap for every reader whose name is unknown.
-  const bare = [input.subject, input.subjectB ?? '', input.body].flatMap(fieldsWithoutFallback)[0];
+  const bare = [input.subject, input.subjectB ?? '', input.body].flatMap((x) => fieldsWithoutFallback(x, input.fieldKeys))[0];
   if (bare !== undefined) {
     items.push({
       id: 'L-13', severity: 'warn',
-      what: `השדה ${bare} נשאר ריק אצל נמען שאין לנו את שמו.`,
-      why: 'הפנייה אליו תיראה חסרה.',
-      fix: 'הוסיפו מילה חלופית אחרי קו מפריד, למשל {שם|לקוחות יקרים}.',
+      ...(isNameToken(bare) ? {
+        what: `השדה ${bare} נשאר ריק אצל נמען שאין לנו את שמו.`,
+        why: 'הפנייה אליו תיראה חסרה.',
+        fix: 'הוסיפו מילה חלופית אחרי קו מפריד, למשל {שם|לקוחות יקרים}.',
+      } : hp.lint.noFallback(bare)),
     });
   }
 
@@ -215,6 +221,8 @@ export function ComposerScreen() {
   const home = useQuery<HomeData>('/api/home');
   const settings = useQuery<SettingsView>('/api/settings');
   const groupsQuery = useQuery<{ groups: GroupView[] }>('/api/groups');
+  const ownFields = useQuery<FieldList>('/api/subscriber-fields').data?.fields;
+  const fieldKeys = useMemo(() => new Set((ownFields ?? []).map((f) => fieldKey(f.name))), [ownFields]);
   const groups = groupsQuery.data?.groups ?? [];
   const hasGroups = choosableGroups(groups).length > 0;
 
@@ -648,7 +656,7 @@ export function ComposerScreen() {
     missingGroup: groupsQuery.data !== null && design.blocks.some((b) => b.showTo !== null && !groups.some((g) => g.id === b.showTo!.groupId)),
   } : undefined;
   const localItems = localLint({
-    subject: fullSubject, body: designWords, commercialLabel, senderIdentityLine: identityLine, subjectB,
+    subject: fullSubject, body: designWords, commercialLabel, senderIdentityLine: identityLine, subjectB, fieldKeys,
     ...(conditional ? { conditional } : {}),
   });
 

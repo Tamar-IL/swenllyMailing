@@ -107,11 +107,25 @@ export type DataTableProps<Row> = {
   actions?: (row: Row) => ReactNode;
   onRowClick?: (row: Row) => void;
   caption: string;
+  /** A checkbox per row, and one for every row shown. Its state lives with the caller. */
+  selection?: RowSelection<Row> | undefined;
+};
+export type RowSelection<Row> = {
+  isSelected: (row: Row) => boolean; onToggle: (row: Row, on: boolean) => void; label: (row: Row) => string;
+  allSelected: boolean; onToggleAll: (on: boolean) => void; allLabel: string;
 };
 
 export function DataTable<Row>({
-  columns, rows, rowKey, actions, onRowClick, caption,
+  columns, rows, rowKey, actions, onRowClick, caption, selection,
 }: DataTableProps<Row>) {
+  const box = (row: Row) => (selection ? (
+    <label className="row-check">
+      <input type="checkbox" checked={selection.isSelected(row)} aria-label={selection.label(row)} onChange={(e) => selection.onToggle(row, e.currentTarget.checked)} />
+    </label>
+  ) : null);
+  const allBox = selection ? (
+    <input type="checkbox" checked={selection.allSelected} aria-label={selection.allLabel} onChange={(e) => selection.onToggleAll(e.currentTarget.checked)} />
+  ) : null;
   const headline = columns.find((c) => c.stackedAs === 'headline') ?? columns.find((c) => c.primary) ?? columns[0]!;
   const beneath = columns.filter((c) => c.stackedAs === 'beneath');
   const pairs = columns.filter(
@@ -123,6 +137,7 @@ export function DataTable<Row>({
         <caption className="visually-hidden">{caption}</caption>
         <thead>
           <tr>
+            {selection ? <td className="table__check"><label className="row-check">{allBox}</label></td> : null}
             {columns.map((c) => <th key={c.key} scope="col">{c.header}</th>)}
             {actions ? <th scope="col"><span className="visually-hidden">{caption}</span></th> : null}
           </tr>
@@ -131,9 +146,10 @@ export function DataTable<Row>({
           {rows.map((row) => (
             <tr
               key={rowKey(row)}
-              className={onRowClick ? 'is-clickable' : undefined}
+              className={[onRowClick ? 'is-clickable' : null, selection?.isSelected(row) ? 'is-selected' : null].filter(Boolean).join(' ') || undefined}
               onClick={onRowClick ? () => onRowClick(row) : undefined}
             >
+              {selection ? <td className="table__check" onClick={(e) => e.stopPropagation()}>{box(row)}</td> : null}
               {columns.map((c) => <td key={c.key}>{c.cell(row)}</td>)}
               {actions ? (
                 // `stopPropagation` so a row action does not also navigate.
@@ -146,8 +162,10 @@ export function DataTable<Row>({
 
       {/* The same rows, stacked. Column headers disappear; the labels come with the values. */}
       <ul className="stacked-list">
+        {selection ? <li className="stacked-row stacked-row--all"><label className="row-check row-check--text">{allBox}<span aria-hidden>{selection.allLabel}</span></label></li> : null}
         {rows.map((row) => (
-          <li key={rowKey(row)} className="stacked-row">
+          <li key={rowKey(row)} className={`stacked-row${selection ? ' stacked-row--check' : ''}${selection?.isSelected(row) ? ' is-selected' : ''}`}>
+            {box(row)}
             <div className="stacked-row__headline">{headline.cell(row)}</div>
             {beneath.map((c) => <div key={c.key} className="stacked-row__beneath">{c.cell(row)}</div>)}
             <dl className="stacked-row__pairs">

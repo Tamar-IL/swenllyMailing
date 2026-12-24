@@ -92,8 +92,8 @@ export function GroupNameDialog({
  * made is removed again, so a failed attempt leaves nothing behind.
  */
 export function CreateGroupDialog({
-  open, onCreated, onClose,
-}: { open: boolean; onCreated: (name: string, id: string) => void; onClose: () => void }) {
+  open, onCreated, onClose, startWith = 'plain',
+}: { open: boolean; startWith?: 'plain' | 'smart'; onCreated: (name: string, id: string) => void; onClose: () => void }) {
   const [kind, setKind] = useState<'plain' | 'smart'>('plain');
   const [name, setName] = useState('');
   const [rule, setRule] = useState<RuleDraft>(emptyRule);
@@ -103,7 +103,7 @@ export function CreateGroupDialog({
   const inFlight = useRef(false);
   const close = useStable(onClose);
 
-  useEffect(() => { if (open) { setKind('plain'); setName(''); setRule(emptyRule()); setError(null); setNameError(null); } }, [open]);
+  useEffect(() => { if (open) { setKind(startWith); setName(''); setRule(emptyRule()); setError(null); setNameError(null); } }, [open, startWith]);
 
   const submit = async () => {
     if (inFlight.current) return;

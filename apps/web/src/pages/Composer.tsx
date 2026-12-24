@@ -214,7 +214,7 @@ export function ComposerScreen() {
   const me = useMe();
   const navigate = useNavigate();
   const toast = useToast();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const home = useQuery<HomeData>('/api/home');
   const settings = useQuery<SettingsView>('/api/settings');
@@ -515,6 +515,14 @@ export function ComposerScreen() {
     catch (err) { toast(codeOf(err) === 'owner_only' ? he.sendModal.ownerOnly : he.errors.generic); }
     finally { setUnlocking(false); }
   };
+
+  // The address names the draft that is open, so a reload (or "back") finds these words and not an empty page or a deleted draft.
+  useEffect(() => {
+    if (broadcastId === null || isStep || searchParams.get('draft') === broadcastId) return;
+    openedRef.current = true;
+    setSearchParams((p) => { const n = new URLSearchParams(p); n.set('draft', broadcastId); return n; }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [broadcastId]);
 
   const keepAsNew = () => {
     idRef.current = null; lastSavedRef.current = null; serverDesignedRef.current = false; serverSubjectBRef.current = null;

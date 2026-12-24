@@ -11,9 +11,10 @@ import { audit, type AuditAction } from '../audit/log.ts';
 import { readBrand } from '../brand/service.ts';
 import { GroupError } from '../groups/service.ts';
 import { fieldDefs } from '../people/fields.ts';
+import { findPictures } from '../pictures/service.ts';
 import type { PauseReason } from './health.ts';
 import { contentFrom, isDesignId } from './designs.ts';
-import { fieldIdsOf, FORM_LIMITS, groupsOf, missingForPublish, parseContent, parseFormName, type FormContent } from './model.ts';
+import { complete, fieldIdsOf, FORM_LIMITS, groupsOf, missingForPublish, parseContent, parseFormName, type FormContent, type FormKind } from './model.ts';
 
 export const MAX_FORMS = 50;
 export type FormStatus = 'draft' | 'active' | 'paused' | 'archived';
@@ -32,6 +33,8 @@ export type FormSummary = {
   attention: ('group_gone' | 'field_gone')[];
   /** It closed itself (`health.ts`), and why. */
   pausedReason: PauseReason | null;
+  /** Of the working copy: what the owner is making. */
+  kind: FormKind;
 };
 export type FormView = FormSummary & { content: FormContent; rev: number; missing: string[] };
 
@@ -52,7 +55,8 @@ async function rows(tx: Tx, tenantId: string, id: string | null): Promise<Row[]>
        LEFT JOIN signup_form_versions v ON v.tenant_id = f.tenant_id AND v.form_id = f.id AND v.version = f.version
        LEFT JOIN signup_form_submissions s ON s.tenant_id = f.tenant_id AND s.form_id = f.id AND NOT s.is_test
       WHERE f.tenant_id = $1 AND f.status <> 'deleted' AND ($2::uuid IS NULL OR f.id = $2::uuid)
-      GROUP BY f.id, v.tenant_id, v.form_id, v.version ORDER BY f.created_at DESC, f.id`, [tenantId, id])).rows;
+      GROUP BY f.id, v.tenant_id, v.form_id, v.version ORDER BY f.created_at DESC, f.id`, [tenantId, id])).rows
+    .map((r) => ({ ...r, draft: complete(r.draft), content: r.content ? complete(r.content) : null }));
 }
 
 type Usable = { groups: ReadonlySet<string>; fields: ReadonlySet<string> };
@@ -71,7 +75,7 @@ const toSummary = (r: Row, u: Usable): FormSummary => ({
   id: r.id, name: r.name, status: r.status, token: r.token, version: r.version, unpublishedChanges: r.version !== null && r.published_rev !== r.draft_rev,
   createdAt: r.created_at.toISOString(), updatedAt: r.updated_at.toISOString(), lastRequestAt: r.last_at?.toISOString() ?? null,
   counts: { requests: Number(r.requests), confirmed: Number(r.confirmed), waiting: Number(r.waiting), declined: Number(r.declined), expired: Number(r.expired), notSent: Number(r.dropped), existing: Number(r.existing) },
-  attention: attentionOf(r.content, u), pausedReason: r.paused_reason,
+  attention: attentionOf(r.content, u), pausedReason: r.paused_reason, kind: r.draft.place.kind,
 });
 
 export async function listForms(tx: Tx, tenantId: string): Promise<FormSummary[]> {
@@ -95,7 +99,7 @@ const log = (tx: Tx, w: Who, action: AuditAction, id: string, detail: Record<str
 /** `false` = no such form. */
 const lock = async (tx: Tx, tenantId: string, id: string): Promise<{ status: FormStatus; name: string; version: number | null; draft: FormContent; draft_rev: number; published_rev: number | null } | null> =>
   (await tx.query<{ status: FormStatus; name: string; version: number | null; draft: FormContent; draft_rev: number; published_rev: number | null }>(
-    `SELECT status::text AS status, name::text AS name, version, draft, draft_rev, published_rev FROM signup_forms WHERE tenant_id = $1 AND id = $2 AND status <> 'deleted' FOR UPDATE`, [tenantId, id])).rows[0] ?? null;
+    `SELECT status::text AS status, name::text AS name, version, draft, draft_rev, published_rev FROM signup_forms WHERE tenant_id = $1 AND id = $2 AND status <> 'deleted' FOR UPDATE`, [tenantId, id])).rows.map((r) => ({ ...r, draft: complete(r.draft) }))[0] ?? null;
 
 /** Two tabs giving one name at once take turns, instead of the second meeting the unique index as an error page. */
 const namesLock = (tx: Tx, tenantId: string): Promise<unknown> => tx.query(`SELECT pg_advisory_xact_lock(hashtext('signup_forms:' || $1))`, [tenantId]);
@@ -154,6 +158,12 @@ export async function saveDraft(tx: Tx, w: Who, id: string, raw: unknown, rev: u
   const f = await lock(tx, w.tenantId, id);
   if (!f) return null;
   if (rev !== f.draft_rev) throw new GroupError(409, 'form_changed_elsewhere');
+  // The same lock a removal takes (`pictures/service.ts`): the picture is refused here, or it is seen as used there. One the form already had may stay.
+  const picture = content.look.picture;
+  if (picture !== null && picture !== f.draft.look.picture) {
+    const row = (await findPictures(tx, w.tenantId, [picture], true)).get(picture);
+    if (!row || row.deletedAt !== null) throw new GroupError(400, 'picture_not_found', { field: 'look.picture' });
+  }
   const r = await tx.query<{ draft_rev: number }>(
     `UPDATE signup_forms SET draft = $3::jsonb, draft_rev = draft_rev + 1, updated_at = $4 WHERE tenant_id = $1 AND id = $2 RETURNING draft_rev`, [w.tenantId, id, JSON.stringify(content), w.at]);
   return { rev: r.rows[0]!.draft_rev, missing: missingForPublish(content) };
@@ -228,6 +238,21 @@ export async function listSignups(tx: Tx, tenantId: string, formId: string, opts
   };
 }
 
+// ---- the code for the owner's site ---------------------------------------------------------------
+
+/**
+ * What stands on the owner's site nobody here can know: it is pasted there by hand and tells us nothing. What is known is which
+ * code was last copied HERE, so that is all the screen says.
+ */
+export type CodeCopy = { mark: string; at: string };
+export async function lastCopied(tx: Tx, tenantId: string, id: string): Promise<CodeCopy | null> {
+  const r = (await tx.query<{ mark: string | null; at: Date | null }>(`SELECT code_copied_mark AS mark, code_copied_at AS at FROM signup_forms WHERE tenant_id = $1 AND id = $2`, [tenantId, id])).rows[0];
+  return r?.mark && r.at ? { mark: r.mark, at: r.at.toISOString() } : null;
+}
+export async function rememberCopied(tx: Tx, w: Who, id: string, mark: string): Promise<void> {
+  await tx.query(`UPDATE signup_forms SET code_copied_mark = $3, code_copied_at = $4 WHERE tenant_id = $1 AND id = $2`, [w.tenantId, id, mark, w.at]);
+}
+
 // ---- the public side -----------------------------------------------------------------------------
 
 /** The only question asked without a tenant: whose form is this? (`swenlly_system` can read these three columns and no others.) */
@@ -240,5 +265,5 @@ export async function publicForm(tx: Tx, tenantId: string, id: string, version: 
   return (await tx.query<{ status: string; version: number; content: FormContent }>(
     `SELECT f.status::text AS status, v.version, v.content FROM signup_forms f
        JOIN signup_form_versions v ON v.tenant_id = f.tenant_id AND v.form_id = f.id AND v.version = coalesce($3::int, f.version)
-      WHERE f.tenant_id = $1 AND f.id = $2 AND f.status IN ('active', 'paused')`, [tenantId, id, version])).rows[0] ?? null;
+      WHERE f.tenant_id = $1 AND f.id = $2 AND f.status IN ('active', 'paused')`, [tenantId, id, version])).rows.map((r) => ({ ...r, content: complete(r.content) }))[0] ?? null;
 }

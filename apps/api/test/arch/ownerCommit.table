@@ -58,6 +58,7 @@ POST /api/design/from-text
 POST /api/files
 POST /api/files/:id/approve
 POST /api/forms
+POST /api/forms/:id/code-copied
 POST /api/forms/:id/draft
 POST /api/forms/:id/duplicate
 POST /api/forms/:id/publish

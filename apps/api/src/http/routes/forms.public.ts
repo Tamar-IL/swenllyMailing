@@ -3,7 +3,7 @@
  *
  * It lives on the dashboard's own origin, so it is built to be worth nothing to an attacker there: it sets no cookie and
  * reads none, has no script, repeats nothing that was sent to it, and answers under a policy of its own that allows one
- * style, one logo and one form target. The POST is open to other origins (the owner pastes the form into their own site)
+ * style, one logo, one picture and one form target. The POST is open to other origins (the owner pastes the form into their own site)
  * and that weakens nothing: there is no session behind this route for a foreign page to borrow, and every
  * `/api` route still asks for its token (`kernel.ts`).
  */
@@ -33,7 +33,7 @@ export type PublicFormDeps = {
 };
 /** Ten long answers in percent-encoded Hebrew are under 20 KB. */
 export const FORM_BODY_LIMIT = 32 * 1024;
-const PLAIN: PageLook = { palette: 'navy', accent: null, font: 'modern', logoSrc: null };
+const PLAIN: PageLook = { palette: 'navy', accent: null, font: 'modern', logoSrc: null, pictureSrc: null };
 const W = FORM_PAGE_HE;
 
 type Open = { id: string; tenant: TenantRow; status: string; version: number; content: FormContent; around: Surroundings };
@@ -61,7 +61,7 @@ export function registerPublicForms(app: AppServer, deps: PublicFormDeps): void 
   }
   const common = (f: Open, token: string, content = f.content) => ({
     words: W, business: f.tenant.displayName, mailAddress: subscribeAddress(f.tenant.slug, deps.platformMailDomain),
-    look: lookOf(content.look, f.around.brand, logoSrc(f, token)), content, fieldKinds: f.around.fieldKinds,
+    look: lookOf(content.look, f.around.brand, logoSrc(f, token), content.look.picture ? `/f/${token}/picture` : null), content, fieldKinds: f.around.fieldKinds,
   });
   const tokenOf = (request: FastifyRequest): string => (request.params as { token: string }).token ?? '';
   const paused = (reply: FastifyReply, f: Open): FastifyReply => notice(reply, { title: W.paused.title, text: W.paused.text(f.tenant.displayName) }, 200, f);
@@ -81,14 +81,19 @@ export function registerPublicForms(app: AppServer, deps: PublicFormDeps): void 
     return f ? send(reply, renderFormPage({ ...common(f, token), view: 'thanks' })) : notice(reply, W.missing, 404);
   });
 
-  app.get('/f/:token/logo', async (request, reply) => {
-    const f = await open(tokenOf(request));
-    const logo = f?.around.brand.logo;
-    const row = f && logo ? await deps.db.withTenant(f.tenant.id, (tx) => findPicture(tx, f.tenant.id, logo.pictureId)) : null;
-    const bytes = row ? await deps.blobStore.get({ key: row.blobKey }).catch(() => null) : null;
-    if (!row || !bytes) return reply.code(404).send({ error: 'not_found' });
-    return reply.header('content-type', row.contentType).header('cache-control', 'public, max-age=3600').send(bytes);
-  });
+  /** Only what the published form shows: the token opens these two pictures and no other of the account's. */
+  const picture = (path: string, idOf: (f: Open) => string | null | undefined): void => {
+    app.get(`/f/:token/${path}`, async (request, reply) => {
+      const f = await open(tokenOf(request));
+      const id = f ? idOf(f) : null;
+      const row = f && id ? await deps.db.withTenant(f.tenant.id, (tx) => findPicture(tx, f.tenant.id, id)) : null;
+      const bytes = row ? await deps.blobStore.get({ key: row.blobKey }).catch(() => null) : null;
+      if (!row || !bytes) return reply.code(404).send({ error: 'not_found' });
+      return reply.header('content-type', row.contentType).header('cache-control', 'public, max-age=3600').send(bytes);
+    });
+  };
+  picture('logo', (f) => f.around.brand.logo?.pictureId);
+  picture('picture', (f) => f.content.look.picture);
 
   app.post('/f/:token', {
     bodyLimit: FORM_BODY_LIMIT,

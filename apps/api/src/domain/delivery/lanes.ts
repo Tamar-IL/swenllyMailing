@@ -238,7 +238,7 @@ function attachmentLane(deps: LaneDeps): DeliveryLane {
  * 20 MB "limit" from turning into a `PayloadTooLargeError` at send time.
  */
 export function effectiveAttachmentLimit(deps: LaneDeps, tenant: TenantLaneSettings): number {
-  return Math.min(tenant.attachmentMaxBytes, deps.outboundMail.senderCapabilities().maxAttachmentBytes);
+  return Math.min(tenant.attachmentMaxBytes, deps.outboundMail.senderCapabilities().maxAttachmentBytes - (tenant.carriedBytes ?? 0));
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -104,8 +104,12 @@ export async function changeFile(
   const extension = /\.[A-Za-z0-9]{1,8}$/.exec(f.name)?.[0] ?? '';
   const typed = input.name === undefined ? null : normaliseText(input.name).replace(/\s+/g, ' ').trim();
   const bare = typed === null ? null : typed.toLowerCase().endsWith(extension.toLowerCase()) ? typed.slice(0, typed.length - extension.length).trim() : typed;
-  if (bare === '') throw new FileChangeError();
+  if (bare === '') throw new FileChangeError(400, 'file_name_required');
   const name = bare === null ? f.name : `${[...sanitizeFileName(bare)].slice(0, 200 - extension.length).join('')}${extension}`;
+  // A plain message holds only the file's id, so its attachment would go out under a name nobody approved.
+  if (name !== f.name && (await tx.query(
+    `SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND status IN ('scheduled', 'sending', 'paused') AND design IS NULL
+        AND (body_text ILIKE $2 OR body_html ILIKE $2) LIMIT 1`, [input.tenantId, `%swenlly%file:${input.id}%`])).rows.length > 0) throw new FileChangeError(409, 'file_name_in_use');
   const hidden = input.hidden ?? f.archived_at !== null;
   if (name === f.name && hidden === (f.archived_at !== null)) return { name, hidden };
   await tx.query(`UPDATE files SET name = $3, archived_at = $4 WHERE tenant_id = $1 AND id = $2`,
@@ -117,8 +121,8 @@ export async function changeFile(
   return { name, hidden };
 }
 export class FileChangeError extends AppError {
-  readonly status = 400;
-  constructor() { super('file_name_required', 'file_name_required', {}); }
+  readonly status: number;
+  constructor(status: 400 | 409, code: 'file_name_required' | 'file_name_in_use') { super(code, code, {}); this.status = status; }
 }
 
 /**

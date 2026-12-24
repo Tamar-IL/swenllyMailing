@@ -30,7 +30,7 @@ export function FileRowActions({ file, onChanged }: { file: FileSummary; onChang
     setBusy(true); setError(null);
     try { await api(`/api/files/${file.id}`, { method: 'PATCH', body }); toast(done); setDialog(null); onChanged(); }
     catch (err) {
-      const words = err instanceof ApiError && err.code === 'file_name_required' ? hf.renameRequired : hf.failed;
+      const words = err instanceof ApiError && err.code === 'file_name_required' ? hf.renameRequired : err instanceof ApiError && err.code === 'file_name_in_use' ? hf.renameInUse : hf.failed;
       if (dialog) setError(words); else toast(words);
     } finally { setBusy(false); }
   };

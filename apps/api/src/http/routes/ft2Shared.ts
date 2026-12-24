@@ -20,7 +20,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const idParam = (ctx: Ctx, what: string, name = 'id'): string => {
   const v = ctx.params[name] ?? '';
   if (!UUID.test(v)) throw notFound(what);
-  return v;
+  return v.toLowerCase();   // one id, one spelling: ids are also compared as text (a design's pictures)
 };
 
 export const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);

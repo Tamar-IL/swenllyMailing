@@ -4,18 +4,22 @@
  * The file name and the declared content type are never read: a picture is a JPEG or a PNG because its structure says so.
  * `cleanPicture` REBUILDS the file from the parts a picture needs, so everything else is gone by construction: EXIF
  * (with the place the photo was taken), XMP, comments, embedded thumbnails, animation, and anything appended after the
- * end marker. SVG, GIF and the rest are refused: they are documents, or they move. Pure; no decoder, no dependency.
+ * end marker. SVG, GIF and the rest are refused: they are documents, or they move. No decoder, no dependency.
+ *
+ * A PNG's pixels are unpacked once, off the event loop, to prove that they are exactly the pixels the file declares.
  */
-import { inflateSync } from 'node:zlib';
+import { crc32, inflate } from 'node:zlib';
 
 export const PICTURE_LIMITS = {
   /** One picture. The browser re-encodes to fit well below it. */
   bytes: 250_000,
   /** All pictures of one message together, the logo included. */
   messageBytes: 600_000,
-  minSide: 16, maxSide: 2400, maxPixels: 4_000_000,
+  minSide: 16, maxSide: 2400, maxPixels: 2_000_000,   // the browser sends at most 1200 x 1600
   /** Rows in one account's library. */
   perTenant: 500,
+  /** Bytes one account keeps, pictures out of the library that some message still carries included. */
+  accountBytes: 150_000_000,
 } as const;
 
 export type PictureProblem = 'picture_type' | 'picture_damaged' | 'picture_too_large' | 'picture_dimensions';
@@ -29,11 +33,11 @@ class Refuse extends Error {
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-export function cleanPicture(input: Buffer, maxBytes: number = PICTURE_LIMITS.bytes): CleanResult {
+export async function cleanPicture(input: Buffer, maxBytes: number = PICTURE_LIMITS.bytes): Promise<CleanResult> {
   try {
     const kind = input.subarray(0, 8).equals(PNG_SIGNATURE) ? 'png' : input[0] === 0xff && input[1] === 0xd8 && input[2] === 0xff ? 'jpeg' : null;
     if (kind === null) return { ok: false, problem: 'picture_type' };
-    const out = kind === 'png' ? cleanPng(input) : cleanJpeg(input);
+    const out = kind === 'png' ? await cleanPng(input, maxBytes) : cleanJpeg(input);
     if (out.bytes.length > maxBytes) return { ok: false, problem: 'picture_too_large' };
     return { ok: true, picture: { ...out, contentType: kind === 'png' ? 'image/png' : 'image/jpeg' } };
   } catch (err) {
@@ -102,23 +106,33 @@ function cleanJpeg(b: Buffer): { bytes: Buffer; width: number; height: number } 
 
 // ---- PNG ---------------------------------------------------------------------------------------
 
-const PNG_KEEP = new Set(['IHDR', 'PLTE', 'tRNS', 'gAMA', 'sRGB', 'IDAT', 'IEND']);
 const CHANNELS: Record<number, number> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+/** The parts kept, and the only lengths each may have: a part that says more than the format needs is not kept as it is. */
+const PNG_KEEP: Record<string, (length: number) => boolean> = {
+  IHDR: (n) => n === 13, PLTE: (n) => n > 0 && n <= 768 && n % 3 === 0, tRNS: (n) => n > 0 && n <= 256,
+  gAMA: (n) => n === 4, sRGB: (n) => n === 1, IDAT: () => true, IEND: (n) => n === 0,
+};
+/** Interlaced files hold seven smaller pictures: first column and row of each, and the steps between. */
+const PASSES = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]] as const;
 
-const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
-  let c = n;
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  return c >>> 0;
-});
-function crc32(b: Buffer): number {
-  let c = 0xffffffff;
-  for (const byte of b) c = CRC_TABLE[(c ^ byte) & 0xff]! ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
+/** Every row is one filter byte and its pixels, rounded up to whole bytes. */
+function unpackedLength(width: number, height: number, bitsPerPixel: number, interlaced: boolean): number {
+  const rows = (w: number, h: number): number => (w <= 0 || h <= 0 ? 0 : (Math.ceil((w * bitsPerPixel) / 8) + 1) * h);
+  return interlaced ? PASSES.reduce((n, [x, y, dx, dy]) => n + rows(Math.ceil((width - x) / dx), Math.ceil((height - y) / dy)), 0) : rows(width, height);
 }
 
-function cleanPng(b: Buffer): { bytes: Buffer; width: number; height: number } {
-  const parts: Buffer[] = [PNG_SIGNATURE], pixels: Buffer[] = [];
-  let at = 8, size: { width: number; height: number } | null = null, rawMax = 0;
+/** Exactly `expected` bytes, from all of the input. Bounded, so a small file cannot unpack into a large one; in zlib's own thread. */
+const unpacksTo = (packed: Buffer, expected: number): Promise<boolean> => new Promise((done) => {
+  inflate(packed, { maxOutputLength: expected, chunkSize: 256 * 1024, info: true }, (err, result) => {
+    if (err) { done(false); return; }
+    const { buffer, engine } = result as unknown as { buffer: Buffer; engine: { bytesWritten: number } };
+    done(buffer.length === expected && engine.bytesWritten === packed.length);
+  });
+});
+
+async function cleanPng(b: Buffer, maxBytes: number): Promise<{ bytes: Buffer; width: number; height: number }> {
+  const parts: Buffer[] = [PNG_SIGNATURE], pixels: Buffer[] = [], once = new Set<string>();
+  let at = 8, size: { width: number; height: number } | null = null, expected = 0, kept = 0;
   for (;;) {
     const length = b.readUInt32BE(at);
     const chunk = b.subarray(at, at + 12 + length);
@@ -126,23 +140,24 @@ function cleanPng(b: Buffer): { bytes: Buffer; width: number; height: number } {
     const type = chunk.toString('latin1', 4, 8);
     if (crc32(chunk.subarray(4, 8 + length)) !== chunk.readUInt32BE(8 + length)) throw new Refuse('picture_damaged');
     if ((size === null) !== (type === 'IHDR')) throw new Refuse('picture_damaged');   // first, and once
+    const fits = PNG_KEEP[type];
+    if (fits) {
+      if (!fits(length) || (type !== 'IDAT' && once.has(type))) throw new Refuse('picture_damaged');
+      once.add(type); parts.push(chunk);
+      if ((kept += chunk.length) > maxBytes) throw new Refuse('picture_too_large');   // before anything is unpacked
+    } else if (type[0] === type[0]!.toUpperCase()) throw new Refuse('picture_damaged');  // an unknown chunk the format says cannot be skipped
     if (type === 'IHDR') {
-      if (length !== 13) throw new Refuse('picture_damaged');
       size = { width: chunk.readUInt32BE(8), height: chunk.readUInt32BE(12) };
       checkSize(size.width, size.height);
-      const depth = chunk[16]!, channels = CHANNELS[chunk[17]!];
-      if (channels === undefined || ![1, 2, 4, 8, 16].includes(depth)) throw new Refuse('picture_damaged');
-      // One filter byte a row, doubled for the extra rows an interlaced file has.
-      rawMax = 2 * (Math.ceil((size.width * channels * depth) / 8) + 1) * size.height;
+      const depth = chunk[16]!, colour = chunk[17]!, channels = CHANNELS[colour], interlace = chunk[20]!;
+      if (depth === 16) throw new Refuse('picture_type');   // twice the bytes for colours no mail shows; browsers never write it
+      if (channels === undefined || ![1, 2, 4, 8].includes(depth) || (depth < 8 && channels > 1) || chunk[18] !== 0 || chunk[19] !== 0 || interlace > 1) throw new Refuse('picture_damaged');
+      expected = unpackedLength(size.width, size.height, channels * depth, interlace === 1);
     }
     if (type === 'IDAT') pixels.push(chunk.subarray(8, 8 + length));
-    if (PNG_KEEP.has(type)) parts.push(chunk);
-    else if (type[0] === type[0]!.toUpperCase()) throw new Refuse('picture_damaged');  // an unknown chunk the format says cannot be skipped
     at += 12 + length;
     if (type === 'IEND') break;
   }
-  if (pixels.length === 0) throw new Refuse('picture_damaged');
-  // The one part that expands: bounded by what the declared size can hold, so a small file cannot unpack into a large one.
-  try { inflateSync(Buffer.concat(pixels), { maxOutputLength: rawMax }); } catch { throw new Refuse('picture_damaged'); }
+  if (pixels.length === 0 || !(await unpacksTo(Buffer.concat(pixels), expected))) throw new Refuse('picture_damaged');
   return { bytes: Buffer.concat(parts), ...size! };
 }

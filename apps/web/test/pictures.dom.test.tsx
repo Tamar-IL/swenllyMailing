@@ -228,4 +228,11 @@ describe('files: search, rename, off the list', () => {
     fireEvent.click(ui.getByRole('button', { name: hp.files.hidden }));
     assert.ok((await ui.findAllByRole('button', { name: `${hp.files.restore}: ${file.name}` })).length > 0); ui.getByText(hp.files.hiddenNote);
   });
+  it('says why a name is held: a message on its way carries it', async () => {
+    routes({ '/api/files': () => list([file]), 'PATCH /api/files/f1': () => ({ status: 409, json: { error: 'file_name_in_use' } }) });
+    const ui = inApp(<FilesScreen />);
+    fireEvent.click((await ui.findAllByRole('button', { name: `${hp.files.rename}: ${file.name}` }))[0]!);
+    fireEvent.change(ui.getByLabelText(hp.files.renameLabel), { target: { value: 'חדש' } }); fireEvent.click(ui.getByRole('button', { name: hp.files.save }));
+    await ui.findByText(hp.files.renameInUse);
+  });
 });

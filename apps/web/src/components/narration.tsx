@@ -21,7 +21,7 @@ import * as he from '../i18n/he.ts';
 import {
   formatDateTime, formatDayHeader, formatNumber, formatRelative, formatSeconds, plural,
 } from '../lib/format.ts';
-import type { FeedEvent, LintFinding, SelfTestState } from '../lib/api.ts';
+import type { FeedEvent, LintFinding, LintSeverity, SelfTestState } from '../lib/api.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Feed sentences (L1)
@@ -225,7 +225,7 @@ export function SelfTestNarration({
 
 export type LintItem = {
   id: string;
-  severity: 'block' | 'warn';
+  severity: LintSeverity;
   what: string;
   why: string;
   fix: string;
@@ -250,8 +250,8 @@ export function findingToLintItem(finding: LintFinding): LintItem {
 }
 
 /**
- * Two severities, and the component makes a third impossible — `severity` is a union of exactly
- * two values (§4.12).
+ * Two severities ask something of the owner (§4.12). The third, `info`, only says something: it is
+ * listed last, never counted, and never asks for the acknowledgement.
  *
  * The bar is ALWAYS visible, including in the clean state: "a validation surface that appears
  * only on failure teaches the owner that its absence means 'not checked yet'".
@@ -264,12 +264,12 @@ export function LintBar({
   const [open, setOpen] = useState(false);
   const blocking = items.filter((i) => i.severity === 'block');
   const warnings = items.filter((i) => i.severity === 'warn');
-  const sorted = [...blocking, ...warnings];
+  const sorted = [...blocking, ...warnings, ...items.filter((i) => i.severity === 'info')];
 
   return (
     <div className="lint-bar">
       <div className="lint-bar__summary">
-        {items.length === 0 ? (
+        {blocking.length + warnings.length === 0 ? (
           <span className="lint-bar__clean"><IconCheck size={14} /> {he.composer.lintClean}</span>
         ) : (
           <>
@@ -303,10 +303,10 @@ export function LintBar({
               <li key={item.id} className={`lint-item lint-item--${item.severity}`}>
                 <p className="lint-item__what">
                   <span className="lint-item__glyph">
-                    {item.severity === 'block' ? <LintBlockGlyph /> : <LintWarnGlyph />}
+                    {item.severity === 'block' ? <LintBlockGlyph /> : item.severity === 'warn' ? <LintWarnGlyph /> : <IconCheck size={14} />}
                   </span>
                   <span className="lint-item__severity">
-                    {item.severity === 'block' ? he.composer.severity.block : he.composer.severity.warn}
+                    {he.composer.severity[item.severity]}
                   </span>
                   {' · '}{item.what}
                 </p>

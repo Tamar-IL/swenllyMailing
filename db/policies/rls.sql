@@ -590,6 +590,7 @@ GRANT SELECT (id, tenant_id, alt_text, sha256, width, height, size_bytes, conten
 DROP POLICY IF EXISTS assistant_select ON pictures;
 CREATE POLICY assistant_select ON pictures AS PERMISSIVE FOR SELECT TO swenlly_assistant
   USING (tenant_id = app_current_tenant());
+DROP POLICY IF EXISTS assistant_lock ON pictures;
 GRANT SELECT (tenant_id, palette, accent, font, masthead, logo_picture_id) ON brand_styles TO swenlly_assistant;
 DROP POLICY IF EXISTS assistant_select ON brand_styles;
 CREATE POLICY assistant_select ON brand_styles AS PERMISSIVE FOR SELECT TO swenlly_assistant

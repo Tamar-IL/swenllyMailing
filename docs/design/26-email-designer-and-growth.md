@@ -64,10 +64,10 @@ Turning it off stops a batch before the next person. Whoever was waiting more th
 Activation answers `trigger_busy` while a scheduled send holds its smart group still. Everything is edited while OFF (`409 automation_active`). Steps or automations that reached people cannot be deleted.
 Once activated, the trigger is fixed (`409 automation_trigger_fixed`).
 
-**Who a message reaches when switched on again.** People who had the event in the last 7 days, pause included, and have not received it. A step
+**Who a message reaches when switched on again.** People whose message fell due in the last 7 days, pause included, and who have not received it. A step
 counts only events after both the first activation and the moment it was added (`broadcasts.step_since`, 0355). The screen says so: a different
 sentence before the first activation (`onlyNew`) and after it (`onlyRecent`). Groups named by a part's `showTo` are refreshed in the same sweep
-as trigger groups. The welcome recipe starts on day 3, because the confirmation mail already welcomes.
+as trigger groups, except while a waiting or paused mailing uses the group: its reviewed list is held still, for automations too. The welcome recipe starts on day 3, because the confirmation mail already welcomes.
 
 ## 5. Reports and export
 
@@ -86,10 +86,14 @@ table (`tools/designBlocks.ts`); `parseDesign` is the control. Rules, each with 
 - It cannot add or drop a file block, choose who sees a block, or write an unsubscribe line, a label or a sender identity.
 - Automation steps are not its drafts, in the tools and in the database policy.
 
-**Checks read the final text.** `readings()` gives each field as a reader gets it: invisible characters and marks removed, spaces collapsed, with
+**Checks read the final text.** `readAs()` gives each field as a reader gets it: folded (NFKC), invisible characters and marks removed, spaces collapsed, with
 a name and without one. Token edges, the PII scan, the split-phone check and the "still visible" check run on those, the last after `parseDesign`.
-`lockedWords.ts` lists every opt-out, label or identity phrase; only phrases that were not there before are refused. The split-phone check
+`lockedWords.ts` lists every opt-out, label or identity phrase; only phrases that were not there before are refused, and a link beside the phrase counts as part of it. The split-phone check
 needs a real Israeli prefix and length and ignores prices, dates and hours: "must pass" cases sit beside the attacks in `RT-designer`.
+
+**Known limit, for the founder.** The contact detector (`piiDetect.ts`) still reads some lists of numbers inside ONE field as an identity or
+phone number: `180 ₪, 360 ₪, 1,800 ₪`. The assistant is told `contact_detail_in_text` and has to put them on separate list lines, which passes.
+Loosening the detector means accepting that a number written as prices could pass to the model; earlier such holes were founder decisions.
 
 ## 7. Lint added here
 
@@ -98,5 +102,5 @@ both as typed and as a reader with no name gets them. L-04 accepts a button only
 
 ## 8. Rolling it out
 
-Stop the worker, migrate (0351 to 0354), then start the new web and worker. An old worker running against new rows would mail `{שם}` as typed
+Stop the worker, migrate (0351 to 0355), then start the new web and worker. An old worker running against new rows would mail `{שם}` as typed
 and show every reader the blocks meant for one group. 0351 checks the whole `broadcast_recipients` table once, under a lock.

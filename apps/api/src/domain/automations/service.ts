@@ -315,6 +315,7 @@ export async function enrolDue(tx: Tx, queue: Queue, tenantId: string, at: Date,
        FROM automations WHERE tenant_id = $1 AND status = 'active' ORDER BY id FOR SHARE`, [tenantId]);
   if (active.rows.length === 0) return 0;
   // The groups a part of a message is shown to, as well: who sees it is decided when each person's turn comes.
+  // (A group held still by a waiting or paused mailing stays as that mailing was reviewed.)
   const shown = await tx.query<{ id: string }>(
     `SELECT DISTINCT b2 -> 'showTo' ->> 'groupId' AS id FROM broadcasts b, jsonb_array_elements(b.design -> 'blocks') b2
       WHERE b.tenant_id = $1 AND b.automation_id = ANY($2::uuid[]) AND b.design IS NOT NULL AND jsonb_typeof(b2 -> 'showTo') = 'object'`, [tenantId, active.rows.map((a) => a.id)]);

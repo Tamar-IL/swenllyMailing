@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { designBodyText } from '../../design/content.ts';
 import type { Block, EmailDesign } from '../../design/model.ts';
 import { detectPii } from '../piiDetect.ts';
-import { readings } from '../piiTokens.ts';
+import { readAs } from '../piiTokens.ts';
 import { PALETTE_IDS } from '../../design/theme.ts';
 
 type Field = 's' | readonly string[] | 'items' | 'columns';
@@ -118,7 +118,9 @@ export function renderedText(m: ModelDesign): string {
 }
 
 /** Complete things that are not part of a phone number: prices, decimals, percentages, dates, hours. */
-const UNITS = /\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d{1,2}(?![\d.])|₪\s*\d+|\d+\s*(?:₪|%|ש["״]ח|שקל)|\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{1,2}:\d{2}/g;
+const UNITS = /(?<![\d\-.:,/])(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d{1,2}|₪\s*\d+|\d+\s*(?:₪|%|ש["״]ח|שקל)|\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{1,2}:\d{2})(?![\-.:,/]?\d)/g;
+/** A mobile prefix standing alone and seven more digits, whatever symbols stand between: no price list begins with `050`. */
+const MOBILE = /(?<![\d.,:/\-])0[57]\n?\d(?:[^\d\p{L}]*\d){7}(?!\d)/u;
 /** An Israeli number, starting with a whole prefix in one field: 0 and 8 or 9 more digits, or 972 and as many. */
 const PHONE = /(?<!\d)(?:\+?972[\s\-.()]*\d{1,2}|0(?:5\d|7\d|[23489]))(?:[\s\-.()]*\d){6,8}(?!\d)/;
 
@@ -129,11 +131,11 @@ const PHONE = /(?<!\d)(?:\+?972[\s\-.()]*\d{1,2}|0(?:5\d|7\d|[23489]))(?:[\s\-.(
  */
 export function hasSplitContact(m: ModelDesign, subject: string): boolean {
   const fields = [subject, ...Object.values(stringsOf(m))];
-  const typed = fields.map((f) => readings(f)[0]!), nameless = fields.map((f) => readings(f)[1] ?? readings(f)[0]!);
+  const typed = fields.map((f) => readAs(f).typed), nameless = fields.map((f) => readAs(f).nameless);
   return [typed, nameless].some((all) => {
     const parts = all.filter((v) => v.trim() !== '');
     return PHONE.test(parts.map((v) => v.replace(UNITS, 'א')).join('\n'))
-      || [parts.join('\n'), parts.join('')].some((t) => detectPii(t).some((p) => p.kind === 'email'));
+      || MOBILE.test(parts.join('\n')) || [parts.join('\n'), parts.join('')].some((t) => detectPii(t).some((p) => p.kind === 'email'));
   });
 }
 

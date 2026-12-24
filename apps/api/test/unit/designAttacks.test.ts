@@ -54,6 +54,13 @@ describe('lint: what the reader gets, not what was typed', () => {
   });
 });
 
+describe('L-16: a message mail apps would cut', () => {
+  it('is reported over 90,000 bytes (Hebrew counts double), and not under', () => {
+    assert.ok(rules({ designed: true, bodyHtml: 'א'.repeat(45_001) }).includes('L-16'));
+    assert.ok(!rules({ designed: true, bodyHtml: 'א'.repeat(44_000) }).includes('L-16'));
+  });
+});
+
 describe('placeholders: nothing may be glued to one', () => {
   const t = tokeniseFields({ body: 'כתבו orders@shop.example או חייגו 050-7654321.' });
   const code = (body: string): string => { const r = restoreFields({ body }, t.map); return r.ok ? 'ok' : r.code; };

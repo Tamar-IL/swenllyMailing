@@ -8,36 +8,49 @@
  * ההזמנה השיבו" and a business naming itself are ordinary writing. Pure.
  */
 import { ADVERTISING_LABEL } from '../broadcast/filterLint.ts';
-import { normaliseForLint } from '../templates/templatesPure.ts';
+import { readAs } from './piiTokens.ts';
 
 export type LockedCode = 'template_has_label' | 'template_has_optout' | 'template_has_sender_identity';
 export type LockedFind = { code: LockedCode; words: string };
 
 const POINTS = /[\u0591-\u05C7]/g;
-const LIST = '(?:רשימ|דיוור|תפוצ|מיילים|הדואר|המנוי|הרישום)';
+/** Something to do about it: an address, a link, or an instruction. */
+const ACT = '(?:https?:\\/\\/|[^\\s@]+@[^\\s@]|לחצ|לחיצה|השיב|להשיב|שלח|כתב|היכנס|פנו|פנה|כאן)';
+/** The mailing itself. `רשימת ההמתנה`, `הרישום לסדנה` and `רשימת מבצעים` are other things. */
+const LIST = '(?:מה?רשימ|(?:רשימ|הודע|עדכונ)\\S* ה?(?:תפוצה|דיוור)|דיוור|תפוצה|ה?מיילים|קבלת ה?(?:מייל|הודעות|עדכונים))';
+const LEAVE = '(?:להסרה|להסיר|הסרה|הסר(?![\\u05D0-\\u05EA])|להפסק\\S*|להפסיק|הפסקת|לביטול|לבטל|ביטול|לרדת|לצאת|לעזוב|הסירו אות)';
 const OPTOUT: readonly RegExp[] = [
-  // Leaving, and what is being left, in one sentence.
-  new RegExp(`(?:להסרה|להסיר|הסרה|להפסק\\S*|להפסיק|הפסקת|לביטול|לבטל|לרדת|לצאת|לעזוב|הסירו)[^\\n.!?]{0,40}?${LIST}`, 'g'),
-  // The bare forms every unsubscribe line uses, when they come with something to do.
-  /(?:להסרה|(?:לא|אינכם) מעוניינ\S*(?: עוד| יותר)?)[^\n]{0,60}?(?:https?:\/\/\S+|\S+@\S+|שלחו|השיבו|לחצו|היכנסו|כתבו)/g,
+  // Leaving, the mailing, and what to do about it, in any of the usual orders.
+  new RegExp(`${LEAVE}[^.!?]{0,40}?${LIST}[^!?]{0,60}?${ACT}`, 'g'),
+  new RegExp(`${ACT}[^.!?]{0,40}?${LEAVE}[^.!?]{0,40}?${LIST}`, 'g'),
+  // The bare forms every unsubscribe line uses.
+  new RegExp(`(?<![\\u05D0-\\u05EA])(?:להסרה|הסרה|הסר)\\s*[,:;.\\-–|]*\\s*(?:(?:מיידית|קלה|מהירה|נא)\\s*,?\\s*)?${ACT}`, 'g'),
+  new RegExp(`(?:לא|אינכם|אינך) מעוניינ\\S*(?: עוד| יותר)?(?: (?:לקבל|להמשיך לקבל|בקבלת|במיילים|בדיוור)[^.!?]{0,40})?\\s*[?,:.\\-–]*\\s*(?:נא\\s*)?${ACT}`, 'g'),
+  new RegExp(`(?:לביטול|לבטל)(?: את)? (?:המנוי|הרישום|ההרשמה)\\s*[,:\\-–]*\\s*(?:לחצו\\s*)?(?:כאן)?\\s*[,:\\-–]*\\s*https?:\\/\\/`, 'g'),
   /\b(?:unsubscribe|opt[\s-]?out|remove me|stop mailing)\b/gi,
   /\+unsub-[a-z2-7]{26}@/gi,
 ];
+/** A link or address this close to the words is part of them: the owner's own sentence with somebody else's link is a new sentence. */
+const NEAR = 90;
+const TARGET = /https?:\/\/\S+|[^\s@]+@[^\s@]+/g;
 
 export function lockedWords(text: string, tenant: { displayName: string; senderIdentification: string }): LockedFind[] {
-  const t = normaliseForLint(text).replace(POINTS, '');
+  const t = text.replace(POINTS, '');
   const found: LockedFind[] = [];
   if (t.includes(ADVERTISING_LABEL)) found.push({ code: 'template_has_label', words: ADVERTISING_LABEL });
   const name = tenant.displayName.trim(), identity = tenant.senderIdentification.trim();
   if (name.length >= 3 && t.includes(`${name} ·`)) found.push({ code: 'template_has_sender_identity', words: `${name} ·` });
   // An identity line that is only the business name is a word the owner uses in every message; one with an address is the footer's.
   if (identity.length >= 3 && identity !== name && /[\d@·|]/.test(identity) && t.includes(identity)) found.push({ code: 'template_has_sender_identity', words: identity });
-  for (const re of OPTOUT) for (const m of t.matchAll(re)) found.push({ code: 'template_has_optout', words: m[0].trim() });
+  for (const re of OPTOUT) for (const m of t.matchAll(re)) {
+    const around = t.slice(Math.max(0, m.index! - NEAR), m.index! + m[0].length + NEAR);
+    found.push({ code: 'template_has_optout', words: [m[0].trim(), ...(around.match(TARGET) ?? [])].join(' ') });
+  }
   return found;
 }
 
-/** The first locked words that are new, or `null`. */
-export function newLockedWords(next: string, before: string, tenant: { displayName: string; senderIdentification: string }): LockedCode | null {
+type Tenant = { displayName: string; senderIdentification: string };
+function firstNew(next: string, before: string, tenant: Tenant): LockedCode | null {
   const had = lockedWords(before, tenant).map((f) => `${f.code}\n${f.words}`);
   for (const f of lockedWords(next, tenant)) {
     const i = had.indexOf(`${f.code}\n${f.words}`);
@@ -45,4 +58,10 @@ export function newLockedWords(next: string, before: string, tenant: { displayNa
     had.splice(i, 1);   // written twice where it stood once is new too
   }
   return null;
+}
+
+/** The first locked words that are new to some reader (as typed, without a name, with one), or `null`. Lines are read on into each other. */
+export function newLockedWords(next: string, before: string, tenant: Tenant): LockedCode | null {
+  const n = readAs(next), b = readAs(before);
+  return firstNew(n.typed, b.typed, tenant) ?? firstNew(n.nameless, b.nameless, tenant) ?? firstNew(n.named, b.named, tenant);
 }

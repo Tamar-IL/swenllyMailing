@@ -14,6 +14,7 @@
  */
 import { inlineText } from '../design/markup.ts';
 import { personalise } from '../design/personalize.ts';
+import { normaliseForLint } from '../templates/templatesPure.ts';
 import { detectPii } from './piiDetect.ts';
 import type { PiiKind } from './piiDetect.ts';
 
@@ -78,12 +79,16 @@ const AFTER = /^(?:[.\-_%+]*(?:[^\P{L}\u05D0-\u05EA]|[\p{N}@⟦])|\.[\u05D0-\u05
 const PHONE_AFTER = /^[.\-_%+]*(?:[^\P{L}\u05D0-\u05EA]|[\p{N}@⟦])/u;
 const NEAR = 40;
 /** Everything invisible: what the parsers drop, and what a reader could not see standing between two characters. */
-const UNSEEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u034F\u061C\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFE00-\uFE0F\uFEFF\u{E0000}-\u{E01EF}]/gu;
-/** The ways one field can be read: as typed, by a reader with no name, and by one with a name. */
-export function readings(text: string): string[] {
-  const base = inlineText(text.replace(UNSEEN, '').replace(/\s+/g, ' '));
-  return [...new Set([base, inlineText(personalise(base, { name: null })), inlineText(personalise(base, { name: 'אבג' }))])];
+const UNSEEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u{E0000}-\u{E01EF}]|(?<![\u05D0-\u05EA\u0591-\u05C7])\p{M}|(?![\u0591-\u05C7])\p{M}/gu;
+/**
+ * One field as typed, by a reader with no name, and by one with a name. Folded the way a subject is stored (NFKC: `．` and `․` become
+ * a plain dot), so a character that turns into another after the check is already the other one here.
+ */
+export function readAs(text: string): { typed: string; nameless: string; named: string } {
+  const typed = inlineText(normaliseForLint(text).replace(/[\u3002\uFF61\u06D4]/g, '.').replace(UNSEEN, '').replace(/\s+/g, ' '));
+  return { typed, nameless: inlineText(personalise(typed, { name: null })), named: inlineText(personalise(typed, { name: 'אבג' })) };
 }
+export function readings(text: string): string[] { return [...new Set(Object.values(readAs(text)))]; }
 function edgesOf(text: string): [string, Edge][] {
   return readings(text).flatMap((t) => [...t.matchAll(TOKEN)].filter((m) => !m[0].startsWith(`⟦${LABEL.mark}`)).map((m): [string, Edge] => {
     const left = t.slice(Math.max(0, m.index! - NEAR), m.index!), right = t.slice(m.index! + m[0].length, m.index! + m[0].length + NEAR);

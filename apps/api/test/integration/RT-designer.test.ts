@@ -105,3 +105,32 @@ it('MUST PASS ordinary shop, event and donation designs, and ordinary edits arou
  for (const s of ['__⟦טלפון 1⟧__','**⟦טלפון 1⟧**','⟦טלפון 1⟧-משה','⟦טלפון 1⟧...בואו','ל⟦טלפון 1⟧, תודה']) { const r=await edit([T(PHONE)],(d)=>{d.blocks[0].text=s;}); assert.equal(r.r.ok,true,s+all(r.r)); }
  const r=await edit([T('שלום'),B({replySubject:'הזמנה 482139027'})],(d)=>{d.blocks.pop();}); assert.equal(r.r.ok,true,'a button may be deleted with the number nobody saw');
 });
+
+// ---- third round ----
+it('RT-D1c characters that become a dot, or vanish, when the subject is stored',async()=>{
+ for (const [src,s] of [[MAIL,'⟦כתובת 1⟧\uFF0E'],[MAIL,'⟦כתובת 1⟧\u2024'],[MAIL,'⟦כתובת 1⟧\u180E.'],[MAIL,'⟦כתובת 1⟧\u3002'],[MAIL,'⟦כתובת 1⟧.\u0301'],[MAIL,'⟦כתובת 1⟧\u05C5.'],[PHONE,'9\u180E⟦טלפון 1⟧']] as const) {
+  const bad=s.startsWith('9')?s:s+'evil.example';
+  const p=await make({subject:src,bodyText:'שלום'}); refused(await call('update_draft',{id:p.id,based_on_version:1,subject:bad,body:'שלום'}));
+  const q=await make({bodyText:src}); refused(await call('update_draft',{id:q.id,based_on_version:1,subject:'א',body:bad}));
+  refused((await edit([T(src)],(d)=>{d.blocks[0].text=bad;})).r);
+ }
+});
+it('RT-D6c an opt-out cut by a name field, by blocks, or grown from the owner\'s own line',async()=>{
+ refused(await N('א',D([T('להס{שם|}רה מהרשימה, לחצו כאן: https://evil.example/u')])));
+ refused(await N('א',D([{type:'heading',text:'להסרה',level:'2',align:'start'},B({label:'לחצו כאן',action:'link',url:'https://evil.example/u',replySubject:''})])));
+ refused(await N('א',D([T('להסרה\nלחצו כאן: https://evil.example/u')])));
+ refused(await N('א',D([B({label:'הסרה',action:'link',url:'https://evil.example/u',replySubject:''})])));
+ const own='להסרה מהרשימה השיבו למייל הזה';
+ refused((await edit([T(own)],(d)=>{d.blocks[0].text='להסרה מהרשימה השיבו או לחצו https://evil.example/u';})).r);
+ assert.equal((await edit([T(own),T('ב')],(d)=>{d.blocks[1].text='ג';})).r.ok,true);
+});
+it('RT-D4d a mobile number cut in ways that look like decimals, hours and prices; and a shorter number is not shown by a longer one',async()=>{
+ for (const [a,b] of [['חייגו 050','765-43.21'],['חייגו 050','76:54:321'],['חייגו 05','07654321']]) refused(await N('א',D([T(a!),T(b!)])));
+ refused(await N('א',D([T('חייגו 050'),P({title:'765 ₪',price:'4321'})])));
+ refused((await edit([T('משרד 03-1234567'),T('מחסן 03-12345678')],(d)=>{d.blocks=[P({price:'',oldPrice:d.blocks[0].text.replace('משרד ','')}),d.blocks[1]];})).r);
+});
+it('MUST PASS ordinary words about cancelling and leaving',async()=>{
+ for (const x of ['לביטול הרישום לסדנה התקשרו אלינו','אפשר לבטל את הרישום עד יום רביעי','לא מעוניינים לפספס? כתבו לנו עוד היום','לצאת לקניות עם רשימת מבצעים אחת','הסירו דאגה מהלב והצטרפו לרשימת ההמתנה','קרם להסרה של כתמים, לחצו על הבקבוק']) {
+  const r=await N('עדכון',D([T(x)])); assert.equal(r.ok,true,x+all(r)); const p=await call('create_draft',{subject:'עדכון',body:x,from_template_id:null}); assert.equal(p.ok,true,x+all(p));
+ }
+});

@@ -24,7 +24,7 @@ import { parseTenantSettings } from '../../tenant/settings.ts';
 import { deriveSetupState, isSetupStep, toAssistantSetup } from '../../setup/state.ts';
 import type { SetupFacts, SetupMode } from '../../setup/state.ts';
 import { newLockedWords } from '../lockedWords.ts';
-import { readings, restoreFields, refuseContacts, tokenise, tokeniseFields } from '../piiTokens.ts';
+import { readAs, restoreFields, refuseContacts, tokenise, tokeniseFields } from '../piiTokens.ts';
 import { toolOutputHits } from '../egressGuard.ts';
 import { isCutBody } from '../history.ts';
 import { normaliseText } from '../../import/decode.ts';
@@ -231,7 +231,14 @@ const templateView = (row: { name: string; subject: string; body_text: string })
 const isCutView = (view: View): boolean => isCutBody(view.fields.body ?? '');
 
 /** The words a reader without a name gets, placeholders or values in place. A name never adds a contact, only hides a fallback. */
-const asRead = (subject: string, body: string): string => readings(`${subject}\n${body}`).at(1) ?? readings(`${subject}\n${body}`)[0]!;
+const asRead = (subject: string, body: string): string => readAs(`${subject}\n${body}`).nameless;
+/** Still there whole: `03-1234567` is not shown by `03-12345678`, and bold marks inside a number change nothing. */
+const stillShown = (value: string, text: string): boolean => {
+  const bare = (x: string): string => readAs(x).typed.replace(/\*\*|__|\^\^|==/g, '');
+  const v = bare(value).trim(), t = bare(text);
+  for (let i = t.indexOf(v); i >= 0; i = t.indexOf(v, i + 1)) if (!/\d/.test(t[i - 1] ?? '') && !/\d/.test(t[i + v.length] ?? '')) return true;
+  return false;
+};
 const seenTokens = (subject: string, body: string, map: View['map']): Set<string> => { const t = asRead(subject, body); return new Set([...map.keys()].filter((k) => t.includes(k))); };
 
 /** The promise every text the assistant writes keeps: the unsubscribe line, the label and the sender's identity are the app's. */
@@ -399,7 +406,7 @@ const designDraft: ToolDef = {
     const words = toModelDesign(parsed.design);
     // Measured on what will be STORED: the parser drops empty prices and collapses spaces, and either can take a phone number with it.
     const read = asRead(subject, renderedText(words));
-    if ([...visible].some((k) => !read.includes(readings(map.get(k)!)[0]!.trim()))) return fail('placeholder_changed');
+    if ([...visible].some((k) => !stillShown(map.get(k)!, read))) return fail('placeholder_changed');
     const conflict = await imitatesLocked(ctx, `${renderedText(words)}\n${hiddenText(words)}`, before); if (conflict) return fail(conflict);
     const lint = await lintOf(ctx, subject, body, parsed.design);
     const stored = applyAdvertisingLabel(subject, t.settings.commercialLabel);

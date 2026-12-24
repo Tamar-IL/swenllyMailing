@@ -686,6 +686,9 @@ export function ComposerScreen() {
   const incomplete = mode === 'designed' && design !== null && incompleteBlocks(design).length > 0;
   // "Back to the automation" is how a message there is finished, so it saves first. What cannot be saved is said, not dropped.
   const leaveStep = (e: MouseEvent) => {
+    // Everything was deleted: there is nothing to save, and the server still holds (and would send) the old words.
+    const emptied = mode === 'designed' ? saveable(design) === null : subject.trim() === '' && body.trim() === '';
+    if (!readOnly && emptied && !incomplete) { e.preventDefault(); toast(heD.step.emptied); return; }
     if (readOnly || (!editPending && !incomplete && saveState !== 'error' && saveState !== 'saving')) return;
     e.preventDefault();
     if (incomplete) { toast(heD.issues.incompleteOne); return; }

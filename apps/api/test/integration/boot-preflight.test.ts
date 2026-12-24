@@ -10,7 +10,7 @@
 import { after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
-import { clusterIsUp, createTestDatabase, TEMPLATE, url } from '../helpers/db.ts';
+import { clusterIsUp, createTestDatabase, dropDatabase, endOrDestroy, TEMPLATE, url } from '../helpers/db.ts';
 import { createTestApp, type TestApp } from '../helpers/app.ts';
 import { createApp, type App } from '../../src/app.ts';
 import { createDb } from '../../src/db/pool.ts';
@@ -24,6 +24,12 @@ async function until(pred: () => Promise<boolean> | boolean, what: string, ms = 
   while (Date.now() < end) { if (await pred()) return; await sleep(25); }
   assert.fail(`timed out waiting for ${what}`);
 }
+/** Bounded like every other drop: this file's own unbounded one hung a whole run for 15 minutes (lost wake-up, see helpers/db.ts). */
+const dropBounded = async (c: pg.Client, database: string): Promise<void> => {
+  const r = await dropDatabase(c, database, 5_000);
+  await endOrDestroy(c, `admin client dropping ${database}`);
+  if (r.kind === 'error') throw r.error;
+};
 const admin = async () => { const c = new pg.Client({ connectionString: url('swenlly_owner', 'postgres') }); await c.connect(); return c; };
 
 describe('boot preflight: unreachable database vs failed interlock', () => {
@@ -80,7 +86,7 @@ describe('boot preflight: unreachable database vs failed interlock', () => {
     assert.equal(logs.some((l) => l.msg === 'worker.started'), false, 'the worker must not run before the interlocks pass');
 
     const a = await admin();
-    cleanup.push(async () => { const c = await admin(); await c.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`); await c.end(); });
+    cleanup.push(async () => { const c = await admin(); await dropBounded(c, database); });
     await a.query(`CREATE DATABASE "${database}" TEMPLATE "${TEMPLATE}"`); await a.end();
     await until(async () => (await get(port, '/healthz')).status === 200, '/healthz to become 200');
     assert.equal((await get(port, '/api/home')).status, 401, 'now routed (anonymous => 401, not the 503 gate)');
@@ -103,13 +109,13 @@ describe('boot preflight: unreachable database vs failed interlock', () => {
     await app.listen({ retry: { initialMs: 20, maxMs: 40 }, onFatal: (e) => { fatal = e; } });
     assert.equal((await get(port, '/healthz')).status, 503);
     const a = await admin();
-    cleanup.push(async () => { const c = await admin(); await c.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`); await c.end(); });
+    cleanup.push(async () => { const c = await admin(); await dropBounded(c, database); });
     // Build the database complete under another name, then RENAME it into place, so it appears to the
     // retrying preflight already holding the ghost row. Creating it under its final name and inserting
     // afterwards raced: a retry that landed in between saw a clean database, booted ready (correctly),
     // and onFatal never fired (failed about 1 run in 3).
     const staging = `${database}_stg`;
-    cleanup.push(async () => { const c = await admin(); await c.query(`DROP DATABASE IF EXISTS "${staging}" WITH (FORCE)`); await c.end(); });
+    cleanup.push(async () => { const c = await admin(); await dropBounded(c, staging); });
     await a.query(`CREATE DATABASE "${staging}" TEMPLATE "${TEMPLATE}"`);
     const owner = new pg.Client({ connectionString: url('swenlly_owner', staging) }); await owner.connect();
     await owner.query(`INSERT INTO import_invite_blocklist (email_hmac, key_id, created_at) VALUES (decode(repeat('cd', 32), 'hex'), 'ghost', now())`); await owner.end();

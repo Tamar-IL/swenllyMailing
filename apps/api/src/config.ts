@@ -302,6 +302,10 @@ export const envSchema = z.object({
   BROADCAST_STALE_SENDING_MINUTES: int(15),
   /** Attempts per recipient before the row is marked failed rather than retried forever. */
   BROADCAST_MAX_SEND_ATTEMPTS: int(3),
+  /** Broadcasts wait out Shabbat and the festivals, Jerusalem time (`lib/restTimes.ts`). Replies to a person's own mail do not. */
+  BROADCAST_REST_PAUSE: bool(true),
+  /** How often the worker looks for people due an automation step. `0` = never. */
+  AUTOMATION_CHECK_INTERVAL_MS: int(60_000, 0),
   /** L-03: domains a broadcast may link to without a warning, comma-separated. */
   BROADCAST_LINK_ALLOWLIST: z.string().trim().default(''),
   /** AC-B5: how long a hard bounce suppresses an address. NOT permanent — see A7. */
@@ -719,6 +723,8 @@ export type Config = Readonly<{
     maxSendAttempts: number;
     linkAllowlist: readonly string[];
     bounceSuppressionDays: number;
+    restPause: boolean;
+    automationCheckIntervalMs: number;
   };
   delivery: { webhookPathSecret: string };
   canary: {
@@ -1426,6 +1432,8 @@ export function parseConfig(raw: NodeJS.ProcessEnv | Record<string, unknown>): C
       linkAllowlist: Object.freeze(
         e.BROADCAST_LINK_ALLOWLIST.split(',').map((d) => d.trim().toLowerCase()).filter(Boolean)),
       bounceSuppressionDays: e.BOUNCE_SUPPRESSION_DAYS,
+      restPause: e.BROADCAST_REST_PAUSE,
+      automationCheckIntervalMs: e.AUTOMATION_CHECK_INTERVAL_MS,
     },
     delivery: { webhookPathSecret: e.DELIVERY_WEBHOOK_PATH_SECRET },
     canary: {

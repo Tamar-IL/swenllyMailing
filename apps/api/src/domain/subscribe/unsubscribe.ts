@@ -154,8 +154,8 @@ export async function handleUnsubscribe(
   // "already unsubscribed" instead of re-running the suppression insert, the revoke, and — the
   // part that actually mattered — a second acknowledgement enqueue past the day-scoped key.
   const applied = await tx.query(
-    `UPDATE subscribers SET status='UNSUBSCRIBED' WHERE tenant_id=$1 AND id=$2 AND status <> 'UNSUBSCRIBED'`,
-    [tenant.id, subscriber.id]);
+    `UPDATE subscribers SET status='UNSUBSCRIBED', unsubscribed_at=$3 WHERE tenant_id=$1 AND id=$2 AND status <> 'UNSUBSCRIBED'`,
+    [tenant.id, subscriber.id, tx.now?.() ?? null]);
   if ((applied.rowCount ?? 0) === 0) {
     await audit(tx, {
       tenantId: tenant.id, action: 'unsubscribe.applied', decision: 'noop', actorType: 'inbound',

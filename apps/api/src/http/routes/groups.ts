@@ -1,7 +1,8 @@
 /**
  * apps/api/src/http/routes/groups.ts — FT-2 Phase 2 groups API (doc 20 section 3, doc 21 section 8).
  *
- * Membership is a fixed set the owner chose; there is no rule endpoint (decision O6). The two
+ * Membership is a fixed set the owner chose (decision O6); a smart group's rule is set in `growth.ts` and brought up
+ * to date when this file's detail route is read. The two
  * membership routes are review-bound: `POST .../members/preview` returns the effect and a
  * `reviewDigest`, and `POST .../members` must echo it (a stale one is `409 review_changed`).
  * Every route resolves the group under RLS first, so another tenant's id is a plain 404 whatever
@@ -14,6 +15,7 @@ import {
   archiveGroup, changeMembership, createGroup, deleteGroup, getGroup, groupSaveDigestFor, listGroups, listMembers,
   previewMembership, renameGroup, saveGroup, sendableCount, type GroupView,
 } from '../../domain/groups/service.ts';
+import { refreshSmartGroup } from '../../domain/groups/rules.ts';
 import { contentChanged, requireDigest } from '../reviewGuard.ts';
 import { idParam, requireOwner, withRefusals } from './ft2Shared.ts';
 
@@ -44,7 +46,11 @@ export const GROUP_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'GET', url: '/api/groups/:id', auth: 'session', capability: 'read', resourceParam: 'id', resource: 'group',
     handler: async (ctx) => {
-      const g = await ctx.tenant((tx) => getGroup(tx, ctx.principal.tenantId, idParam(ctx, 'group')));
+      const g = await ctx.tenant(async (tx) => {
+        const id = idParam(ctx, 'group');
+        await refreshSmartGroup(tx, ctx.principal.tenantId, id, ctx.now);
+        return getGroup(tx, ctx.principal.tenantId, id);
+      });
       if (!g) throw notFound('group');
       return detail(ctx, g);
     },

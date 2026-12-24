@@ -1,7 +1,7 @@
 /**
- * apps/api/src/http/routes/templates.ts — FT-2 Phase 2 text-only templates (doc 20 section 4, doc 21 section 9).
+ * apps/api/src/http/routes/templates.ts — FT-2 Phase 2 templates (doc 20 section 4, doc 21 section 9).
  *
- * Text only: a body or subject carrying a `{{swenlly:...}}` file block is `400 template_has_file_block`
+ * Plain text or designed blocks (`design`). A body or subject carrying a `{{swenlly:...}}` file block is `400 template_has_file_block`
  * (no silent stripping: the screen removes the block and says so). The locked footer, the label, the
  * unsubscribe line and the sender identity are never part of a template (`template_has_optout`,
  * `template_has_label`, `template_has_sender_identity`). A lint `block` refuses the save
@@ -45,7 +45,7 @@ export const TEMPLATE_ROUTES: readonly DashboardRoute[] = [
       requireOwner(ctx);
       return withRefusals(ctx, async (tx) => createTemplate(tx, {
         tenant: await tenantOr404(ctx, tx), config: ctx.deps.compose, userId: ctx.principal.user.id,
-        name: ctx.body['name'], subject: ctx.body['subject'], bodyText: ctx.body['bodyText'], at: ctx.now }));
+        name: ctx.body['name'], subject: ctx.body['subject'], bodyText: ctx.body['bodyText'], design: ctx.body['design'], at: ctx.now }));
     },
   },
   {
@@ -66,7 +66,7 @@ export const TEMPLATE_ROUTES: readonly DashboardRoute[] = [
       const id = idParam(ctx, 'template');
       const out = await withRefusals(ctx, async (tx) => updateTemplate(tx, {
         tenant: await tenantOr404(ctx, tx), config: ctx.deps.compose, userId: ctx.principal.user.id, id,
-        name: ctx.body['name'], subject: ctx.body['subject'], bodyText: ctx.body['bodyText'], at: ctx.now }));
+        name: ctx.body['name'], subject: ctx.body['subject'], bodyText: ctx.body['bodyText'], design: ctx.body['design'], at: ctx.now }));
       if (!out) throw notFound('template');
       return out;
     },
@@ -92,7 +92,7 @@ export const TEMPLATE_ROUTES: readonly DashboardRoute[] = [
       const id = idParam(ctx, 'template');
       const kind = ctx.body['audienceKind'];
       const draft = await withRefusals(ctx, async (tx) => useTemplate(tx, {
-        tenant: await tenantOr404(ctx, tx), userId: ctx.principal.user.id, id, at: ctx.now,
+        tenant: await tenantOr404(ctx, tx), userId: ctx.principal.user.id, id, at: ctx.now, platformMailDomain: ctx.deps.compose.platformMailDomain,
         ...(kind !== undefined && kind !== null ? { audience: { kind: kind as 'all' | 'group', groupId: (ctx.body['audienceGroupId'] as string | null | undefined) ?? null } } : {}),
       }));
       if (!draft) throw notFound('template');

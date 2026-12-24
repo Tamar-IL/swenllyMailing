@@ -20,7 +20,7 @@ export const url = (role: string, database: string) =>
  * connection that will not close politely can never be the handle that keeps the process alive.
  * See the note above `raceWithDeadline` for the failure this whole pair of helpers exists to bound.
  */
-async function endOrDestroy(client: pg.Client, label: string, ms = 5000): Promise<void> {
+export async function endOrDestroy(client: pg.Client, label: string, ms = 5000): Promise<void> {
   const stream = (client as unknown as { connection?: { stream?: { destroy: () => void } } }).connection?.stream;
   let timer: NodeJS.Timeout | undefined;
   const bail = new Promise<void>((resolve) => {

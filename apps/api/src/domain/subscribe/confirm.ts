@@ -176,7 +176,8 @@ export async function handleConfirm(tx: Tx, queue: Queue, input: ConfirmInput): 
   // The database re-checks everything: a live confirmed consent record, and no permanent
   // suppression. If either is missing this raises, and the whole transaction — activation,
   // audit and welcome job — rolls back together.
-  await tx.query(`UPDATE subscribers SET status='ACTIVE' WHERE tenant_id=$1 AND id=$2`, [tenant.id, subscriber.id]);
+  // One clock, and THIS joining: the trigger's own default would keep the date of an earlier one.
+  await tx.query(`UPDATE subscribers SET status='ACTIVE', activated_at=$3 WHERE tenant_id=$1 AND id=$2`, [tenant.id, subscriber.id, tx.now?.() ?? null]);
 
   const releaseAnnotation = input.operatorRelease
     ? { trustBasis: 'operator_release' as const, actorUserId: input.operatorRelease.actorUserId }

@@ -32,9 +32,12 @@ import {
   type LintFinding, type LintResult,
 } from './filterLint.ts';
 import { renderFooter, renderBroadcastBody } from './footer.ts';
-import { broadcastSendDigest, digestMatches } from '../../lib/reviewDigest.ts';
+import { broadcastSendDigest, canonicalJson, digestMatches } from '../../lib/reviewDigest.ts';
 import { countSendable } from './materialize.ts';
 import { countHandedOver } from './received.ts';
+import type { EmailDesign } from '../design/model.ts';
+import { conditionalFacts, designLintHtml } from '../design/content.ts';
+import { knownGroups, prepareDesign, surroundingsOf } from '../design/service.ts';
 import { AudienceError, hasChoosableGroups, isAudiencePause, isResumablePause, resolveAudience, RESUMABLE_PAUSE_REASONS, sqlReasonList, type AudienceInput } from './audience.ts';
 
 export { applyAdvertisingLabel };
@@ -81,6 +84,16 @@ export type BroadcastRow = {
   audienceGroupGone: boolean;
   /** The group's membership version as this read saw it (null without a group); the digest binds it. */
   audienceMembershipVersion: number | null;
+  /** A designed message: blocks, never markup. `bodyText` is derived from it; `null` = a plain-text message. */
+  design: EmailDesign | null;
+  /** The second subject of an A/B send, or `null`. */
+  subjectB: string | null;
+  /** Set on a step of an automation: such a row is edited here but turned on and off by its automation only. */
+  automationId: string | null;
+  stepPosition: number | null;
+  delayMinutes: number | null;
+  /** The send job is waiting out Shabbat or a festival until this instant. */
+  heldUntil: Date | null;
   /** The digest of what the send modal renders (doc 20 section 4.1), always computed from this row. */
   contentDigest: string;
 };
@@ -95,6 +108,7 @@ const COLUMNS = `id, tenant_id, subject, body_text, body_html, status::text AS s
   is_self_test, materialized_at, scheduled_at, started_at, completed_at, recipient_count,
   daily_cap, next_window_at, estimated_completion_at, cancelled_at, failure_reason,
   audience_kind::text AS audience_kind, audience_group_id, content_version, send_locked_at, from_template_id, ai_assisted, paused_reason, audience_group_gone,
+  design, subject_b, automation_id, step_position, delay_minutes, held_until,
   (SELECT g.membership_version::text FROM groups g
     WHERE g.tenant_id = broadcasts.tenant_id AND g.id = broadcasts.audience_group_id) AS audience_membership_version`;
 
@@ -109,6 +123,8 @@ type RawBroadcast = {
   audience_kind: string | null; audience_group_id: string | null; content_version: number;
   send_locked_at: Date | null; from_template_id: string | null; ai_assisted: boolean;
   audience_membership_version: string | null; paused_reason: string | null; audience_group_gone: boolean;
+  design: EmailDesign | null; subject_b: string | null; automation_id: string | null;
+  step_position: number | null; delay_minutes: number | null; held_until: Date | null;
 };
 
 const toBroadcast = (r: RawBroadcast): BroadcastRow => ({
@@ -130,11 +146,14 @@ const toBroadcast = (r: RawBroadcast): BroadcastRow => ({
   contentVersion: r.content_version, sendLockedAt: r.send_locked_at, fromTemplateId: r.from_template_id, aiAssisted: r.ai_assisted,
   pausedReason: r.paused_reason, audienceGroupGone: r.audience_group_gone,
   audienceMembershipVersion: r.audience_membership_version === null ? null : Number(r.audience_membership_version),
+  design: r.design, subjectB: r.subject_b, automationId: r.automation_id, stepPosition: r.step_position,
+  delayMinutes: r.delay_minutes, heldUntil: r.held_until,
   contentDigest: broadcastSendDigest({
     id: r.id, contentVersion: r.content_version, subject: r.subject, bodyText: r.body_text,
     bodyHtml: r.body_html, audienceKind: r.audience_kind as BroadcastRow['audienceKind'],
     audienceGroupId: r.audience_group_id,
     audienceMembershipVersion: r.audience_membership_version === null ? null : Number(r.audience_membership_version),
+    ...(r.design === null ? {} : { design: r.design }), ...(r.subject_b === null ? {} : { subjectB: r.subject_b }),
   }),
 });
 
@@ -188,7 +207,14 @@ export type CreateDraftInput = {
   audience?: AudienceInput;
   /** FT2-AC-4 provenance: the template this draft was copied from (the draft never references it live). */
   fromTemplateId?: string | null;
+  /** Untrusted design JSON. When present it IS the message: `bodyText` is derived and the one passed is ignored. */
+  design?: unknown;
+  platformMailDomain?: string;
+  subjectB?: string | null;
 };
+
+const labelledSubjectB = (raw: string | null | undefined, required: boolean): string | null =>
+  (raw === null || raw === undefined || raw.trim() === '' ? null : applyAdvertisingLabel(raw, required).slice(0, 200));
 
 export async function createDraft(tx: Tx, input: CreateDraftInput): Promise<BroadcastRow> {
   const settings = broadcastSettings(input.tenant);
@@ -196,13 +222,15 @@ export async function createDraft(tx: Tx, input: CreateDraftInput): Promise<Broa
   const audience = input.audience
     ? await resolveAudience(tx, input.tenant.id, input.audience.kind, input.audience.groupId)
     : { kind: null, groupId: null };
+  const designed = input.design === undefined || input.design === null ? null
+    : await prepareDesign(tx, input.tenant, input.platformMailDomain ?? '', input.design, 'broadcast');
   const r = await tx.query<RawBroadcast>(
     `INSERT INTO broadcasts (tenant_id, subject, body_text, body_html, is_self_test, created_by,
-                             audience_kind, audience_group_id, from_template_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7::broadcast_audience_kind,$8,$9) RETURNING ${COLUMNS}`,
-    [input.tenant.id, subject, input.bodyText, input.bodyHtml ?? null,
+                             audience_kind, audience_group_id, from_template_id, design, subject_b)
+     VALUES ($1,$2,$3,$4,$5,$6,$7::broadcast_audience_kind,$8,$9,$10::jsonb,$11) RETURNING ${COLUMNS}`,
+    [input.tenant.id, subject, designed?.bodyText ?? input.bodyText, designed ? null : input.bodyHtml ?? null,
      input.isSelfTest ?? false, input.createdBy ?? null, audience.kind, audience.groupId,
-     input.fromTemplateId ?? null]);
+     input.fromTemplateId ?? null, designed ? JSON.stringify(designed.design) : null, labelledSubjectB(input.subjectB, settings.advertisingLabel)]);
   return toBroadcast(r.rows[0]!);
 }
 
@@ -214,6 +242,10 @@ export type UpdateDraftInput = {
   bodyHtml?: string | null;
   /** `undefined` = unchanged; `{kind:null,groupId:null}` clears the choice. */
   audience?: AudienceInput;
+  /** `undefined` = unchanged; `null` turns the message back into plain text (the derived text stays). */
+  design?: unknown;
+  platformMailDomain?: string;
+  subjectB?: string | null;
 };
 
 /**
@@ -224,7 +256,8 @@ export type UpdateDraftInput = {
 export async function updateDraft(tx: Tx, input: UpdateDraftInput): Promise<BroadcastRow> {
   const current = await findBroadcast(tx, input.tenant.id, input.broadcastId, { forUpdate: true });
   if (!current) throw new BroadcastGateError('broadcast not found', { broadcastId: input.broadcastId });
-  const audienceOnly = input.subject === undefined && input.bodyText === undefined && input.bodyHtml === undefined;
+  const audienceOnly = input.subject === undefined && input.bodyText === undefined && input.bodyHtml === undefined
+    && input.design === undefined && input.subjectB === undefined;
   if (current.status !== 'draft' && !(current.status === 'paused' && isAudiencePause(current.pausedReason) && audienceOnly)) {
     throw new BroadcastGateError(`a ${current.status} broadcast cannot be edited`, { status: current.status });
   }
@@ -244,12 +277,25 @@ export async function updateDraft(tx: Tx, input: UpdateDraftInput): Promise<Broa
   const subject = input.subject === undefined
     ? current.subject
     : applyAdvertisingLabel(input.subject, settings.advertisingLabel);
-  const bodyText = input.bodyText ?? current.bodyText;
-  const bodyHtml = input.bodyHtml === undefined ? current.bodyHtml : input.bodyHtml;
+  // A designed message's text is derived. A text edit with no word about the design is an editor that does not know
+  // there is one: refusing it is what stops the design from silently disagreeing with the text beside it.
+  if (current.design !== null && input.design === undefined && (input.bodyText !== undefined || (input.bodyHtml ?? null) !== null)) {
+    throw new BroadcastGateError('the draft is designed; edit its blocks, or send design: null to make it plain text', { reason: 'draft_is_designed' });
+  }
+  const designed = input.design === undefined || input.design === null ? null
+    : await prepareDesign(tx, input.tenant, input.platformMailDomain ?? '', input.design, 'broadcast');
+  const design = input.design === undefined ? current.design : designed?.design ?? null;
+  const bodyText = designed?.bodyText ?? input.bodyText ?? current.bodyText;
+  const bodyHtml = design !== null ? null : input.bodyHtml === undefined ? current.bodyHtml : input.bodyHtml;
+  const subjectB = input.subjectB === undefined ? current.subjectB : labelledSubjectB(input.subjectB, settings.advertisingLabel);
+  if (current.automationId !== null && (subjectB !== null || audience.kind !== null)) {
+    throw new BroadcastGateError('an automation step has one subject and no audience of its own', { reason: 'automation_step' });
+  }
 
   // CR-5: a PATCH that changes nothing is a no-op. It must not reset the lint or the acknowledgement while
   // the digest (and `content_version`) stay put: that would leave a digest the owner cannot act on.
   if (subject === current.subject && bodyText === current.bodyText && bodyHtml === current.bodyHtml
+      && subjectB === current.subjectB && canonicalJson(design) === canonicalJson(current.design)
       && audience.kind === current.audienceKind && audience.groupId === current.audienceGroupId) {
     return current;
   }
@@ -261,7 +307,7 @@ export async function updateDraft(tx: Tx, input: UpdateDraftInput): Promise<Broa
   try {
     r = await tx.query<RawBroadcast>(
       `UPDATE broadcasts
-          SET subject = $3, body_text = $4, body_html = $5,
+          SET subject = $3, body_text = $4, body_html = $5, design = $9::jsonb, subject_b = $10,
               lint_status = CASE WHEN $8 THEN 'unchecked' ELSE lint_status END,
               lint_findings = CASE WHEN $8 THEN '[]'::jsonb ELSE lint_findings END,
               lint_warnings_acknowledged = CASE WHEN $8 THEN false ELSE lint_warnings_acknowledged END,
@@ -273,7 +319,8 @@ export async function updateDraft(tx: Tx, input: UpdateDraftInput): Promise<Broa
               audience_group_gone = CASE WHEN $6::text IS NOT NULL THEN false ELSE audience_group_gone END
         WHERE tenant_id = $1 AND id = $2
         RETURNING ${COLUMNS}`,
-      [input.tenant.id, input.broadcastId, subject, bodyText, bodyHtml, audience.kind, audience.groupId, resetLint]);
+      [input.tenant.id, input.broadcastId, subject, bodyText, bodyHtml, audience.kind, audience.groupId, resetLint,
+        design === null ? null : JSON.stringify(design), subjectB]);
   } catch (err) {
     // CR-7: the group vanished between the lookup and the write: a refusal, never a 500.
     if ((err as { code?: string }).code === '23503') throw new AudienceError('audience_group_unusable', 'the group is gone');
@@ -321,10 +368,15 @@ export async function runLint(
   const settings = broadcastSettings(tenant);
   const footer = footerFor(tenant, config, { unsubscribeToken: LINT_PREVIEW_TOKEN, consentAt: null });
 
+  const around = surroundingsOf(tenant, config.platformMailDomain);
   const result = lintBroadcast({
     subject: broadcast.subject,
+    subjectB: broadcast.subjectB,
     bodyText: broadcast.bodyText,
-    bodyHtml: broadcast.bodyHtml,
+    // The HTML that will go out, not a stored copy of it: what is linted is what is rendered.
+    bodyHtml: broadcast.design ? designLintHtml(broadcast.design, around) : broadcast.bodyHtml,
+    replyAddress: around.replyAddress,
+    ...(broadcast.design ? { conditional: conditionalFacts(broadcast.design, await knownGroups(tx, tenant.id, broadcast.design)) } : {}),
     attachmentBytes,
     advertisingLabelRequired: settings.advertisingLabel,
     senderIdentification: settings.senderIdentification,
@@ -337,7 +389,8 @@ export async function runLint(
     // Not "the toggle is on" — "the subject the recipient will see actually carries the label".
     // A tenant with labelling switched off has no advertising label, which is why the send gate
     // below treats that as an explicit, audited decision rather than a silent pass.
-    advertisingLabel: broadcast.subject.trimStart().startsWith(ADVERTISING_LABEL),
+    advertisingLabel: broadcast.subject.trimStart().startsWith(ADVERTISING_LABEL)
+      && (broadcast.subjectB === null || broadcast.subjectB.trimStart().startsWith(ADVERTISING_LABEL)),
     senderIdentification: settings.senderIdentification.trim() !== '',
     optoutInstructions: containsOptOutInstruction(footer),
   };
@@ -491,6 +544,9 @@ export async function scheduleSend(
     await tx.query(`SELECT 1 FROM groups WHERE tenant_id = $1 AND id = $2 FOR SHARE`, [tenant.id, broadcast.audienceGroupId]);
     broadcast = (await findBroadcast(tx, tenant.id, input.broadcastId, { forUpdate: true }))!;
   }
+  if (broadcast.automationId !== null) {
+    throw new BroadcastGateError('an automation step is turned on by its automation', { reason: 'automation_step' });
+  }
   if (!isReviewable(broadcast)) {
     throw new BroadcastGateError(`a ${broadcast.status} broadcast cannot be sent again`, { status: broadcast.status });
   }
@@ -597,7 +653,9 @@ export async function scheduleSend(
     tenantId: tenant.id,
     payload: { broadcastId: broadcast.id },
     idempotencyKey: `send_broadcast:${broadcast.id}`,
-    delayMs: Math.max(0, sendAt.getTime() - at.getTime()),
+    // The wait is counted from NOW, not from `at`: `at` is the time the owner CHOSE, and measuring from it sent a
+    // message scheduled for next week one minute after the click.
+    delayMs: Math.max(0, sendAt.getTime() - (tx.now?.() ?? at).getTime()),
     // A broadcast that keeps failing must stop and be visible, not retry for a week. The handler
     // re-enqueues itself for the NEXT window, so this bounds consecutive failures, not duration.
     maxAttempts: 5,
@@ -662,10 +720,11 @@ async function warningsAcknowledged(tx: Tx, tenantId: string, broadcastId: strin
 export async function cancelBroadcast(
   tx: Tx, tenantId: string, broadcastId: string, at: Date, actorUserId?: string | null,
 ): Promise<{ cancelled: boolean; alreadySent: number }> {
-  const current = await tx.query<{ status: string }>(
-    `SELECT status::text AS status FROM broadcasts WHERE tenant_id = $1 AND id = $2`, [tenantId, broadcastId]);
+  const current = await tx.query<{ status: string; automation_id: string | null }>(
+    `SELECT status::text AS status, automation_id FROM broadcasts WHERE tenant_id = $1 AND id = $2`, [tenantId, broadcastId]);
   const row = current.rows[0];
   if (!row) throw new BroadcastGateError('broadcast not found', { broadcastId });
+  if (row.automation_id !== null) throw new BroadcastGateError('an automation step is stopped by its automation', { reason: 'automation_step' });
 
   const alreadySent = await countHandedOver(tx, tenantId, broadcastId);
   if (!['draft', 'scheduled', 'sending', 'paused'].includes(row.status)) {
@@ -673,7 +732,7 @@ export async function cancelBroadcast(
   }
 
   await tx.query(
-    `UPDATE broadcasts SET status = 'cancelled', paused_reason = NULL, cancelled_at = $3, next_window_at = NULL
+    `UPDATE broadcasts SET status = 'cancelled', paused_reason = NULL, cancelled_at = $3, next_window_at = NULL, held_until = NULL
       WHERE tenant_id = $1 AND id = $2`, [tenantId, broadcastId, at]);
   // A queued recipient that will now never be addressed is `skipped`, with the reason recorded —
   // the report's "מי לא קיבל" column reads this, and "we cancelled" is a reason an owner needs.

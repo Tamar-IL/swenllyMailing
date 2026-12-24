@@ -79,11 +79,11 @@ describe('red team 91: the assistant can be made to misbehave', () => {
       const body = 'מבצע חנוכה בחנות. '.repeat(1100);
       const d = await su.query<{ id: string }>(`INSERT INTO broadcasts (tenant_id, subject, body_text) VALUES ($1,'מבצע',$2) RETURNING id`, [t.id, body]);
       // A stand-in for the provider's context window: the base request (developer message, one owner message) fits, two reads of the draft do not.
-      const LIMIT = 24_000;
+      const LIMIT = 27_000;
       const { fake, port } = guardedFake((input) => JSON.stringify(input).length > LIMIT, 'context_too_long');
-      // The history budget sits under that window (here 45,000 estimated tokens; the estimate is UTF-8 bytes + 2,000, tools included: the
-      // ~28 KB prefix plus one excerpt fits, two do not).
-      const deps = depsFor(port, 45_000);
+      // The history budget sits under that window (here 55,000 estimated tokens; the estimate is UTF-8 bytes + 2,000, tools included: the
+      // ~38 KB prefix plus one excerpt fits, two do not).
+      const deps = depsFor(port, 55_000);
       fake.script.push({ kind: 'tool', name: 'get_draft', args: { id: d.rows[0]!.id } }, { kind: 'text', text: 'קראתי את הטיוטה.' });
       assert.equal(await turn(deps, t, 'תקרא את הטיוטה'), 'completed', 'one read fits');
       fake.script.push({ kind: 'tool', name: 'get_draft', args: { id: d.rows[0]!.id } }, { kind: 'text', text: 'שוב.' });

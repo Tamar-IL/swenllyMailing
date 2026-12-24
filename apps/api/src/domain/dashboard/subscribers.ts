@@ -308,8 +308,8 @@ export async function markUnsubscribed(
   // race; the loser must take the "already unsubscribed" path, not re-run the suppression insert,
   // the revoke, and a second acknowledgement enqueue past the day-scoped idempotency key.
   const applied = await tx.query(
-    `UPDATE subscribers SET status = 'UNSUBSCRIBED' WHERE id = $1 AND status <> 'UNSUBSCRIBED'`,
-    [subscriber.id]);
+    `UPDATE subscribers SET status = 'UNSUBSCRIBED', unsubscribed_at = $2 WHERE id = $1 AND status <> 'UNSUBSCRIBED'`,
+    [subscriber.id, tx.now?.() ?? null]);
   if ((applied.rowCount ?? 0) === 0) {
     await audit(tx, {
       tenantId: input.tenantId, action: 'dashboard.subscriber_unsubscribed', decision: 'noop',

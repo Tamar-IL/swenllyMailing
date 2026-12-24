@@ -20,6 +20,8 @@
  *     progress WITHOUT an ETA rather than inventing one.
  */
 import type { Tx } from '../../db/pool.ts';
+import type { EmailDesign } from '../design/model.ts';
+import { readVariants, type VariantResult } from './reports.ts';
 import { handedOverCount } from '../broadcast/received.ts';
 import { isResumablePause } from '../broadcast/audience.ts';
 
@@ -77,6 +79,10 @@ export type BroadcastSummary = {
   resumable: boolean;
   /** People the message already left us for: the ONE definition shared with the pause email (`received.ts`). */
   alreadyReceived: number;
+  /** Waiting out Shabbat or a festival until this moment. */
+  heldUntil: string | null;
+  /** This row is one message of an automation, not a broadcast of its own. */
+  automationId: string | null;
   /** Recipients still queued. */
   remaining: number;
   outcomes: BroadcastOutcomes;
@@ -86,7 +92,7 @@ export type BroadcastSummary = {
 type StatsRow = {
   broadcast_id: string; subject: string; status: string; started_at: Date | null;
   completed_at: Date | null; scheduled_at: Date | null; recipient_count: number; created_at: Date;
-  lint_status: string; paused_reason: string | null; ai_assisted: boolean;
+  lint_status: string; paused_reason: string | null; ai_assisted: boolean; held_until: Date | null; automation_id: string | null;
   materialized: string; queued: string; sent: string; delivered: string; bounced: string;
   complained: string; skipped: string; no_longer_active: string;
 };
@@ -97,7 +103,7 @@ const n = (v: string | number | null | undefined): number => Number(v ?? 0);
 const SUMMARY_COLUMNS = `
   v.broadcast_id, v.subject, v.status::text AS status, v.started_at, v.completed_at,
   b.scheduled_at,
-  v.recipient_count, b.created_at, b.lint_status::text AS lint_status, b.paused_reason, b.ai_assisted,
+  v.recipient_count, b.created_at, b.lint_status::text AS lint_status, b.paused_reason, b.ai_assisted, b.held_until, b.automation_id,
   v.materialized::text AS materialized, v.queued::text AS queued, v.sent::text AS sent,
   v.delivered::text AS delivered, v.bounced::text AS bounced, v.complained::text AS complained,
   v.skipped::text AS skipped, v.no_longer_active::text AS no_longer_active`;
@@ -120,6 +126,7 @@ const toSummary = (r: StatsRow): BroadcastSummary => ({
   pausedReason: r.paused_reason,
   resumable: r.status === 'paused' && isResumablePause(r.paused_reason),
   alreadyReceived: handedOverCount({ sent: n(r.sent), bounced: n(r.bounced), complained: n(r.complained) }),
+  heldUntil: r.held_until?.toISOString() ?? null, automationId: r.automation_id,
   remaining: n(r.queued),
   outcomes: {
     materialized: n(r.materialized), queued: n(r.queued), sent: n(r.sent),
@@ -154,7 +161,7 @@ export async function listBroadcasts(
   const r = await tx.query<StatsRow>(
     `WITH page AS (
        SELECT id, created_at FROM broadcasts
-        WHERE ($1::timestamptz IS NULL OR created_at < $1::timestamptz)
+        WHERE automation_id IS NULL AND ($1::timestamptz IS NULL OR created_at < $1::timestamptz)
         ORDER BY created_at DESC, id DESC LIMIT $2
      )
      SELECT ${SUMMARY_COLUMNS}
@@ -181,6 +188,10 @@ export type FailedRecipient = {
 export type BroadcastReport = BroadcastSummary & {
   bodyText: string;
   bodyHtml: string | null;
+  design: EmailDesign | null;
+  subjectB: string | null;
+  /** The two subjects side by side, once sent. */
+  variants: VariantResult[];
   hasAdvertisingLabel: boolean;
   hasSenderIdentification: boolean;
   hasOptoutInstructions: boolean;
@@ -193,11 +204,11 @@ export type BroadcastReport = BroadcastSummary & {
 
 export async function readBroadcastReport(tx: Tx, id: string): Promise<BroadcastReport | null> {
   const r = await tx.query<StatsRow & {
-    body_text: string; body_html: string | null; lint_findings: unknown[];
+    body_text: string; body_html: string | null; design: EmailDesign | null; subject_b: string | null; lint_findings: unknown[];
     has_advertising_label: boolean; has_sender_identification: boolean; has_optout_instructions: boolean;
   }>(
     `SELECT ${SUMMARY_COLUMNS},
-            b.body_text, b.body_html, b.lint_findings,
+            b.body_text, b.body_html, b.design, b.subject_b, b.lint_findings,
             b.has_advertising_label, b.has_sender_identification, b.has_optout_instructions
        ${SUMMARY_FROM}
       WHERE v.broadcast_id = $1`,
@@ -240,6 +251,8 @@ export async function readBroadcastReport(tx: Tx, id: string): Promise<Broadcast
     ...toSummary(row),
     bodyText: row.body_text,
     bodyHtml: row.body_html,
+    design: row.design, subjectB: row.subject_b,
+    variants: row.subject_b === null ? [] : await readVariants(tx, id),
     hasAdvertisingLabel: row.has_advertising_label,
     hasSenderIdentification: row.has_sender_identification,
     hasOptoutInstructions: row.has_optout_instructions,

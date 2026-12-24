@@ -42,11 +42,13 @@ export type BroadcastDigestFields = {
   audienceKind: 'all' | 'group' | null; audienceGroupId: string | null;
   /** P2-4b: the chosen group's membership version (null for no group): a member change moves the digest. */
   audienceMembershipVersion: number | null;
+  /** Hashed as data (the HTML is a pure function of it). Absent on a plain broadcast. */
+  design?: unknown; subjectB?: string;
 };
 export const broadcastSendDigest = (f: BroadcastDigestFields): string =>
   reviewDigest('broadcast_send', { ...f });
 
-export type TemplateDigestFields = { id: string; contentVersion: number; name: string; subject: string; bodyText: string };
+export type TemplateDigestFields = { id: string; contentVersion: number; name: string; subject: string; bodyText: string; design?: unknown };
 export const templateSaveDigest = (f: TemplateDigestFields): string => reviewDigest('template_save', { ...f });
 
 export const groupSaveDigest = (f: { id: string; name: string }): string => reviewDigest('group_save', { ...f });

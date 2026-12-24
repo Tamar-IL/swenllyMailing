@@ -53,6 +53,8 @@ import { resolveBroadcastPlaceholders } from '../../domain/broadcast/placeholder
 import { laneSettingsFor } from '../../domain/files/deliver.ts';
 import { planDailySendCap } from '../../domain/billing/entitlements.ts';
 import type { LaneRegistry } from '../../domain/delivery/lanes.ts';
+import { restUntil } from '../../lib/restTimes.ts';
+import { pauseAutomation } from '../../domain/automations/service.ts';
 import { HANDED_OVER_SQL, countHandedOver } from '../../domain/broadcast/received.ts';
 
 export type SendBroadcastDeps = {
@@ -74,6 +76,8 @@ export type SendBroadcastDeps = {
     staleSendingMinutes: number;
     maxSendAttempts: number;
   };
+  /** `BROADCAST_REST_PAUSE`: wait out Shabbat and the festivals. */
+  restPause: boolean;
 };
 
 export type SendBroadcastPayload = { broadcastId: string };
@@ -102,11 +106,31 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
       const broadcast = await findBroadcast(tx, tenantId, payload.broadcastId);
       if (!broadcast) return null;
       if (['cancelled', 'sent', 'paused', 'failed'].includes(broadcast.status)) return { broadcast, go: false };
+      // A step whose automation was paused is a draft again: people already queued wait for the automation to resume.
+      if (broadcast.automationId !== null && broadcast.status !== 'sending') return { broadcast, go: false };
       return { broadcast, go: true };
     });
     if (!start) throw new Error(`send_broadcast: broadcast ${payload.broadcastId} no longer exists`);
     if (!start.go) {
       log.info({ status: start.broadcast.status }, 'broadcast.not_sendable');
+      return;
+    }
+
+    // The owner chose a time: a job that arrives early (a redelivery, a clock step) waits for it.
+    if (start.broadcast.status === 'scheduled' && start.broadcast.scheduledAt !== null && start.broadcast.scheduledAt > at) {
+      await holdUntil(deps, tenantId, payload.broadcastId, at, start.broadcast.scheduledAt.getTime() - at.getTime());
+      return;
+    }
+
+    // Shabbat and festivals. Checked before every batch, so a paced send stops for it midway and picks up after it.
+    const rest = deps.restPause ? restUntil(at) : null;
+    if (rest !== null || start.broadcast.heldUntil !== null) {
+      await deps.db.withTenant(tenantId, (tx) => tx.query(
+        `UPDATE broadcasts SET held_until = $3 WHERE tenant_id = $1 AND id = $2`, [tenantId, payload.broadcastId, rest]));
+    }
+    if (rest !== null) {
+      log.info({ until: rest.toISOString() }, 'broadcast.held_rest');
+      await holdUntil(deps, tenantId, payload.broadcastId, at, rest.getTime() - at.getTime());
       return;
     }
 
@@ -131,6 +155,10 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
         tenantId, broadcastId: broadcast.id, audienceKind: broadcast.audienceKind, audienceGroupId: broadcast.audienceGroupId,
         isSelfTest: broadcast.isSelfTest, materialized: broadcast.materializedAt !== null, at,
       }, countSendable);
+      if (refusal && broadcast.automationId !== null) {
+        await pauseAutomation(tx, { tenantId, id: broadcast.automationId, at, actorUserId: null, reason: refusal });
+        return { stopped: true as const, broadcast };
+      }
       if (refusal) {
         await pauseForRefusal(deps, tx, tenant, broadcast, refusal, at);
         return { stopped: true as const, broadcast };
@@ -219,9 +247,9 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
       ? await deps.db.withTenant(tenantId, (tx) => resolveBroadcastPlaceholders(
           tx, tenantId, tenantLanes, { registry: deps.lanes, blobStore: deps.blobStore },
           prepared.broadcast.bodyText, prepared.broadcast.bodyHtml))
-      : { bodyText: prepared.broadcast.bodyText, bodyHtml: prepared.broadcast.bodyHtml, attachments: [] };
+      : null;
     const resolvedBroadcast: BroadcastRow = {
-      ...prepared.broadcast, bodyText: resolved.bodyText, bodyHtml: resolved.bodyHtml,
+      ...prepared.broadcast, ...(resolved ? { bodyText: resolved.bodyText, bodyHtml: resolved.bodyHtml } : {}),
     };
 
     for (let i = 0; i < allowance; i++) {
@@ -233,8 +261,8 @@ export function sendBroadcastHandler(deps: SendBroadcastDeps): JobHandler {
 
       const message = buildBroadcastMessage({
         tenant, broadcast: resolvedBroadcast, recipient, config: deps.compose,
+        ...(resolved ? { files: resolved.files, attachmentByFile: resolved.attachmentByFile } : {}),
       });
-      if (resolved.attachments.length > 0) message.attachments = resolved.attachments;
 
       try {
         const { providerMessageId } = await deps.outboundMail.send(message);
@@ -420,6 +448,8 @@ async function tenantDailyBudget(tx: Tx, tenantId: string): Promise<number | nul
 async function complete(
   deps: SendBroadcastDeps, tenantId: string, broadcast: BroadcastRow, at: Date,
 ): Promise<void> {
+  // A step of an automation is never finished: more people become due.
+  if (broadcast.automationId !== null) return;
   await deps.db.withTenant(tenantId, async (tx) => {
     await tx.query(
       `UPDATE broadcasts SET status='sent', completed_at=$3, next_window_at=NULL,

@@ -39,6 +39,10 @@ export type ResolvedBroadcastBody = {
   bodyHtml: string | null;
   /** Populated only when a placeholder degraded to the attachment lane (ADV3). */
   attachments: OutboundAttachment[];
+  /** What each file's line says right now: what a designed message renders its file blocks from. */
+  files: ReadonlyMap<string, string>;
+  /** The same attachments by file: a file block shown to one group must not ride along to everybody else. */
+  attachmentByFile: ReadonlyMap<string, OutboundAttachment>;
 };
 
 export type ResolvePlaceholdersDeps = {
@@ -60,9 +64,9 @@ export async function resolveBroadcastPlaceholders(
     ...findLanePlaceholders(bodyText),
     ...(bodyHtml ? findLanePlaceholders(bodyHtml) : []),
   ];
-  if (found.length === 0) return { bodyText, bodyHtml, attachments: [] };
+  if (found.length === 0) return { bodyText, bodyHtml, attachments: [], files: new Map(), attachmentByFile: new Map() };
 
-  const attachments: OutboundAttachment[] = [];
+  const attachmentByFile = new Map<string, OutboundAttachment>();
   // raw placeholder text -> its replacement. Resolved once per UNIQUE (fileId) even when the same
   // file is referenced more than once, since `chooseForBroadcast` is a pure function of the file
   // and the tenant's current settings and would only ever answer the same way twice.
@@ -76,7 +80,7 @@ export async function resolveBroadcastPlaceholders(
       replacementByRaw.set(p.raw, cached);
       continue;
     }
-    const replacement = await resolveOne(tx, tenantId, tenant, deps, p.fileId, attachments);
+    const replacement = await resolveOne(tx, tenantId, tenant, deps, p.fileId, attachmentByFile);
     replacementByFileId.set(p.fileId, replacement);
     replacementByRaw.set(p.raw, replacement);
   }
@@ -90,13 +94,13 @@ export async function resolveBroadcastPlaceholders(
   return {
     bodyText: resolveLanePlaceholders(bodyText, resolve),
     bodyHtml: bodyHtml ? resolveLanePlaceholders(bodyHtml, resolve) : null,
-    attachments,
+    attachments: [...attachmentByFile.values()], files: replacementByFileId, attachmentByFile,
   };
 }
 
 async function resolveOne(
   tx: Tx, tenantId: string, tenant: TenantLaneSettings, deps: ResolvePlaceholdersDeps,
-  fileId: string, attachments: OutboundAttachment[],
+  fileId: string, attachments: Map<string, OutboundAttachment>,
 ): Promise<string> {
   const file = await findFileById(tx, tenantId, fileId);
   if (!file || file.status !== 'active') return UNAVAILABLE_TEXT;
@@ -117,7 +121,7 @@ async function resolveOne(
   }
   if (choice.lane.id === 'attachment' && prepared.value.laneId === 'attachment') {
     const content = await deps.blobStore.get({ key: prepared.value.blob.key });
-    attachments.push({
+    attachments.set(fileId, {
       filename: file.name,
       contentType: file.contentType ?? 'application/octet-stream',
       content,

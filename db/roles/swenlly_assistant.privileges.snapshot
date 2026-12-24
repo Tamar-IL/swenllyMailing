@@ -80,10 +80,12 @@ column | broadcast_recipients | id | SELECT
 column | broadcast_recipients | status | SELECT
 column | broadcast_recipients | subscriber_is_active | SELECT
 column | broadcast_recipients | tenant_id | SELECT
+column | broadcasts | automation_id | SELECT
 column | broadcasts | body_text | INSERT,SELECT,UPDATE
 column | broadcasts | completed_at | SELECT
 column | broadcasts | content_version | SELECT
 column | broadcasts | created_at | SELECT
+column | broadcasts | design | INSERT,SELECT,UPDATE
 column | broadcasts | from_template_id | INSERT
 column | broadcasts | has_body_html | SELECT
 column | broadcasts | id | SELECT
@@ -138,6 +140,7 @@ column | templates | content_version | SELECT
 column | templates | created_at | INSERT,SELECT
 column | templates | created_by_actor | SELECT
 column | templates | derived_from_template_id | INSERT
+column | templates | design | SELECT
 column | templates | id | SELECT
 column | templates | lint_findings | SELECT
 column | templates | lint_status | SELECT

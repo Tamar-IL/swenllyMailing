@@ -123,7 +123,11 @@ async function seedResources(
       `INSERT INTO assistant_turns (tenant_id, conversation_id, status, started_at, deadline_at, heartbeat_at, finished_at, cap_daily_microusd, cap_monthly_microusd, upgrade_available)
        VALUES ($1,$2,'completed', now(), now(), now(), now(), 1, 1, false) RETURNING id`, [tenant.id, conv.rows[0]!.id]);
 
+    const auto = await tx.query<{ id: string }>(
+      `INSERT INTO automations (tenant_id, name, trigger_kind, created_at, updated_at) VALUES ($1,$2,'subscribed', now(), now()) RETURNING id`, [tenant.id, `סדרה ${tenant.slug}`]);
+
     return {
+      automation: auto.rows[0]!.id,
       assistant_turn: trn.rows[0]!.id,
       group: grp.rows[0]!.id,
       template: tpl.rows[0]!.id,

@@ -51,6 +51,7 @@ import { registerWebapp } from './http/routes/webapp.ts';
 import { sendDashboardMailHandler } from './jobs/handlers/sendDashboardMail.ts';
 import { sendOwnerDigestHandler } from './jobs/handlers/digest.ts';
 import { scheduleOwnerDigests } from './domain/digest/schedule.ts';
+import { sweepAutomations } from './domain/automations/service.ts';
 import { scheduleBillingSteps } from './domain/billing/schedule.ts';
 import { billingRenewHandler } from './jobs/handlers/billingRenew.ts';
 import { sendOperatorAlertHandler } from './jobs/handlers/sendOperatorAlert.ts';
@@ -202,6 +203,7 @@ export function createApp(options: CreateAppOptions): App {
         staleSendingMinutes: config.broadcast.staleSendingMinutes,
         maxSendAttempts: config.broadcast.maxSendAttempts,
       },
+      restPause: config.broadcast.restPause,
     }),
     apply_delivery_event: applyDeliveryEventHandler({
       db, clock, logger, bounceSuppressionDays: config.broadcast.bounceSuppressionDays,
@@ -306,6 +308,11 @@ export function createApp(options: CreateAppOptions): App {
     // `domain/digest/schedule.ts`'s header.
     digestCheckIntervalMs: config.worker.digestCheckIntervalMs,
     scheduleDigests: (now) => scheduleOwnerDigests(db, queue, now),
+    automationCheckIntervalMs: config.broadcast.automationCheckIntervalMs,
+    sweepAutomations: (now) => sweepAutomations(db, queue, now, {
+      billingEnabled: config.billing.enabled,
+      onError: (tenantId, err) => logger.error({ tenantId, err: err instanceof Error ? err.message : String(err) }, 'automations.sweep_failed'),
+    }),
     ...(config.billing.enabled ? {
       billingCheckIntervalMs: config.billing.checkIntervalMs,
       scheduleBilling: async (now: Date) => { await scheduleBillingSteps(db, queue, now); },

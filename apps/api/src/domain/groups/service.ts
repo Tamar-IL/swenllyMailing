@@ -1,8 +1,8 @@
 /**
  * apps/api/src/domain/groups/service.ts — groups and manual membership (FT-2 Phase 2, doc 20 section 3).
  *
- * Membership is a FIXED SET the owner chose, not a live rule (decision O6): nothing here adds a
- * person because of a predicate that may change later. Every membership change is an owner commit,
+ * Membership HERE is a fixed set the owner chose by hand (decision O6). A group whose members follow a rule is
+ * `rules.ts`, which refuses manual edits and freezes the list for a scheduled send. Every membership change is an owner commit,
  * review-bound: the owner previews the effect (counts), the preview returns a digest of the request
  * AND what it resolved to, and the commit recomputes it under the group's row lock and refuses a
  * mismatch (`409 review_changed`). A group never carries an address or a name out of this module:
@@ -16,6 +16,8 @@ import { AppError } from '../../lib/errors.ts';
 import { digestMatches, groupMembershipDigest, groupSaveDigest, type GroupMembershipDigestFields } from '../../lib/reviewDigest.ts';
 import { audit, auditRefusalThrottled } from '../audit/log.ts';
 import { countSendable } from '../broadcast/materialize.ts';
+import type { GroupRule } from './rules.ts';
+import { groupDependants } from './rules.ts';
 import { MAX_GROUPS_PER_TENANT, MAX_MEMBERSHIP_IDS, checkGroupName } from './groupsPure.ts';
 
 /** A refusal with the HTTP status the contract names. The route turns it into an `HttpError`. */
@@ -45,11 +47,15 @@ export type GroupView = {
   pending: number;
   /** Drafts aimed at this group: deleting the group clears their audience (the delete confirmation shows it). */
   draftsTargeting: number;
+  /** Smart group: the rule that decides the members (`rules.ts`). Such a group is never edited by hand. */
+  rule: GroupRule | null;
+  ruleSyncedAt: string | null;
 };
 
 type GroupRow = {
   id: string; name: string; name_origin: string; owner_saved_at: Date | null; created_at: Date;
   archived_at: Date | null; members: string; active: string; pending: string; drafts: string;
+  rule: GroupRule | null; rule_synced_at: Date | null;
 };
 
 const toView = (r: GroupRow): GroupView => ({
@@ -57,11 +63,11 @@ const toView = (r: GroupRow): GroupView => ({
   createdByAssistant: r.name_origin === 'assistant', ownerSaved: r.owner_saved_at !== null,
   createdAt: r.created_at.toISOString(), archivedAt: r.archived_at?.toISOString() ?? null,
   members: Number(r.members), active: Number(r.active), pending: Number(r.pending),
-  draftsTargeting: Number(r.drafts),
+  draftsTargeting: Number(r.drafts), rule: r.rule, ruleSyncedAt: r.rule_synced_at?.toISOString() ?? null,
 });
 
 const SELECT_VIEW = `
-  SELECT g.id, g.name::text AS name, g.name_origin::text AS name_origin, g.owner_saved_at, g.created_at, g.archived_at,
+  SELECT g.id, g.name::text AS name, g.name_origin::text AS name_origin, g.owner_saved_at, g.created_at, g.archived_at, g.rule, g.rule_synced_at,
          count(m.subscriber_id)::text AS members,
          count(*) FILTER (WHERE s.status = 'ACTIVE' AND NOT s.is_test)::text AS active,
          count(*) FILTER (WHERE s.status = 'PENDING' AND NOT s.is_test)::text AS pending,
@@ -206,6 +212,8 @@ export async function deleteGroup(
   const used = await tx.query(
     `SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND audience_group_id = $2 AND status <> 'draft' LIMIT 1`, [input.tenantId, input.id]);
   if ((used.rowCount ?? 0) > 0) throw new GroupError(409, 'group_in_use', { remedy: 'archive' });
+  const dependant = await groupDependants(tx, input.tenantId, input.id);
+  if (dependant) throw new GroupError(409, 'group_in_use', { remedy: 'archive', by: dependant });
   const cleared = await tx.query(
     `UPDATE broadcasts SET audience_kind = NULL, audience_group_id = NULL, audience_group_gone = true
       WHERE tenant_id = $1 AND audience_group_id = $2 AND status = 'draft'`, [input.tenantId, input.id]);
@@ -215,7 +223,7 @@ export async function deleteGroup(
   return { deleted: true, draftsCleared: cleared.rowCount ?? 0 };
 }
 
-export type MemberRow = { subscriberId: string; email: string; status: string; addedAt: string; source: 'import' | 'manual' };
+export type MemberRow = { subscriberId: string; email: string; status: string; addedAt: string; source: 'import' | 'manual' | 'rule' };
 
 export async function listMembers(
   tx: Tx, tenantId: string, groupId: string, page: number, pageSize = 50,
@@ -279,12 +287,13 @@ async function resolveMembership(
 }
 
 async function lockUsableGroup(tx: Tx, tenantId: string, groupId: string): Promise<void> {
-  const g = await tx.query<{ archived_at: Date | null; owner_saved_at: Date | null }>(
-    `SELECT archived_at, owner_saved_at FROM groups WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [tenantId, groupId]);
+  const g = await tx.query<{ archived_at: Date | null; owner_saved_at: Date | null; smart: boolean }>(
+    `SELECT archived_at, owner_saved_at, rule IS NOT NULL AS smart FROM groups WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [tenantId, groupId]);
   const row = g.rows[0];
   if (!row) throw new GroupError(404, 'not_found');
   if (row.archived_at !== null) throw new GroupError(409, 'group_archived');
   if (row.owner_saved_at === null) throw new GroupError(409, 'group_not_saved');
+  if (row.smart) throw new GroupError(409, 'group_is_smart');
 }
 
 export async function previewMembership(

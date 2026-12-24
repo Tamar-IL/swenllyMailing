@@ -256,7 +256,8 @@ export async function handleSubscribe(
     // AC-S6. The request IS the consent; the schema's evidence CHECK permits a confirmed record
     // with no confirmation text only in this mode. D8 keeps the mode itself support-assisted.
     await confirmSingleOptIn(tx, tenant.id, consentId, at);
-    await tx.query(`UPDATE subscribers SET status='ACTIVE' WHERE tenant_id=$1 AND id=$2`, [tenant.id, subscriber.id]);
+    // One clock, and THIS joining: the trigger's own default would keep the date of an earlier one.
+    await tx.query(`UPDATE subscribers SET status='ACTIVE', activated_at=$3 WHERE tenant_id=$1 AND id=$2`, [tenant.id, subscriber.id, tx.now?.() ?? null]);
     // RT4-01 rule 1: this branch is unreachable for a release (guarded above), so it can no
     // longer produce a `trustBasis: 'operator_release'` audit row — that annotation moved to the
     // confirmation-required path below, where a release actually lands now.

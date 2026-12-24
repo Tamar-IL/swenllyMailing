@@ -12,6 +12,9 @@
 import { z } from 'zod';
 import type { Tx } from '../../../db/pool.ts';
 import { renderFooter } from '../../broadcast/footer.ts';
+import { designBodyText, designLintHtml } from '../../design/content.ts';
+import { isContentBlock, parseDesign, type EmailDesign } from '../../design/model.ts';
+import { isPlainDesign, modelDesignSchema, stringsOf, toDesignInput, toModelDesign, withStrings, type ModelDesign } from './designBlocks.ts';
 import { applyAdvertisingLabel, lintBroadcast } from '../../broadcast/filterLint.ts';
 import { checkGroupName, MAX_GROUPS_PER_TENANT } from '../../groups/groupsPure.ts';
 import { TEMPLATE_BODY_MAX, TEMPLATE_NAME_MAX, TEMPLATE_SUBJECT_MAX, stripAdvertisingLabel, templateSurroundsConflict, normaliseForLint } from '../../templates/templatesPure.ts';
@@ -31,7 +34,7 @@ import type { Clock } from '../../../lib/clock.ts';
 
 /** The columns the assistant role can write, per table (mirrors db/policies/rls.sql; a test pins the two together). */
 export const WRITE_COLUMNS = Object.freeze({
-  broadcasts: ['subject', 'body_text', 'from_template_id'],
+  broadcasts: ['subject', 'body_text', 'from_template_id', 'design'],
   templates: ['name', 'subject', 'body_text', 'derived_from_template_id'],
   groups: ['name'],
   test_sends: ['source_kind', 'source_id'],
@@ -59,13 +62,14 @@ const uuid = z.string().uuid();
 const nullable = <T extends z.ZodTypeAny>(t: T) => t.nullable();
 const ERR = ['not_found', 'draft_changed', 'draft_not_editable', 'conflict_duplicate', 'reserved_group_name', 'name_required', 'name_invalid',
   'name_too_long', 'too_many_groups', 'rate_limited', 'lint_blocked', 'placeholder_changed', 'contact_detail_in_text', 'invalid_args',
-  'template_has_file_block', 'template_has_optout', 'template_has_label', 'template_has_sender_identity', 'subject_required', 'body_required', 'too_long'] as const;
+  'template_has_file_block', 'template_has_optout', 'template_has_label', 'template_has_sender_identity', 'subject_required', 'body_required', 'too_long', 'design_invalid'] as const;
 /** Every error code a tool can hand the model: the tools' own `ERR` plus the three the runner/loop adds (`runToolWith`, loop.ts, history.ts). The prompt must name exactly these (RT91-08 arch test). */
 export const TOOL_ERR_CODES: readonly string[] = ERR;
 export const MODEL_ERROR_CODES: readonly string[] = [...new Set([...ERR, 'unknown_tool', 'result_rejected', 'interrupted', 'internal'])];
-const failure = z.object({ ok: z.literal(false), error: z.enum(ERR) }).strict();
+/** `at` names the block and field of a refused design (`blocks.2.title`): positions and our own field names, never text. */
+const failure = z.object({ ok: z.literal(false), error: z.enum(ERR), at: z.string().regex(/^[A-Za-z0-9.]{1,60}$/).optional() }).strict();
 const fail = (error: (typeof ERR)[number]) => ({ llm: { ok: false as const, error } });
-const lintShape = { block_count: z.number().int().min(0), warn_count: z.number().int().min(0), rule_ids: z.array(z.string().regex(/^L-\d\d$/)).max(12) };
+const lintShape = { block_count: z.number().int().min(0), warn_count: z.number().int().min(0), rule_ids: z.array(z.string().regex(/^L-\d\d$/)).max(14) };
 const ownerText = z.string().max(60_000);
 const orFail = <S extends z.ZodRawShape>(shape: S) => z.union([z.object({ ok: z.literal(true), ...shape }).strict(), failure]);
 const ok = <T extends object>(v: T) => ({ ok: true as const, ...v });
@@ -77,13 +81,16 @@ async function tenantContext(ctx: ToolCtx) {
   return { slug: t.slug, displayName: t.display_name, consentMode: t.consent_mode, settings: parseTenantSettings(t.settings) };
 }
 
+/** The owner's own address is not the assistant's to read: a reply button is linted with a stand-in, and the real one is filled at send. */
+const LINT_REPLY = (ctx: ToolCtx): string => `reply@${ctx.env.platformMailDomain}`;
+
 /** In-memory lint of what a draft would carry. The row's own lint_status stays `unchecked` until the owner's route re-lints. */
-async function lintOf(ctx: ToolCtx, subject: string, body: string) {
+async function lintOf(ctx: ToolCtx, subject: string, body: string, design: EmailDesign | null = null) {
   const t = await tenantContext(ctx);
   const labelled = applyAdvertisingLabel(subject, t.settings.commercialLabel);
   const footer = renderFooter({ ownerName: t.displayName, ownerContact: t.settings.senderIdentityLine, tenantSlug: t.slug,
     platformMailDomain: ctx.env.platformMailDomain, unsubscribeToken: 'a'.repeat(26), consentAt: null, consentMode: t.consentMode, extraText: t.settings.unsubscribeIntro });
-  const r = lintBroadcast({ subject: labelled, bodyText: body, bodyHtml: null, attachmentBytes: [], advertisingLabelRequired: t.settings.commercialLabel,
+  const r = lintBroadcast({ subject: labelled, bodyText: body, bodyHtml: design ? designLintHtml(design, { brandName: t.displayName, replyAddress: LINT_REPLY(ctx) }) : null, replyAddress: LINT_REPLY(ctx), attachmentBytes: [], advertisingLabelRequired: t.settings.commercialLabel,
     senderIdentification: t.settings.senderIdentityLine, footerText: footer, linkAllowlist: ctx.env.linkAllowlist, attachmentMaxBytes: ctx.env.attachmentMaxBytes });
   return { t, r, summary: { block_count: r.blocking.length, warn_count: r.warnings.length, rule_ids: [...new Set(r.findings.map((f) => f.rule))] } };
 }
@@ -203,7 +210,7 @@ const listTemplates: ToolDef = {
 };
 
 const textResult = { subject: ownerText, body: ownerText, content_version: z.number().int().min(1), lint_status: z.enum(['unchecked', 'warn', 'pass']),
-  rule_ids: z.array(z.string().regex(/^L-\d\d$/)).max(12), has_rich_body: z.boolean() };
+  rule_ids: z.array(z.string().regex(/^L-\d\d$/)).max(14), has_rich_body: z.boolean(), design: modelDesignSchema.nullable() };
 const ruleIds = (f: unknown): string[] => (Array.isArray(f) ? [...new Set(f.flatMap((x) => (x && typeof x === 'object' && typeof (x as { rule?: unknown }).rule === 'string' ? [(x as { rule: string }).rule] : [])))] : []);
 
 /**
@@ -218,25 +225,55 @@ const draftView = (row: { subject: string; body_text: string }): View => tokenis
 const templateView = (row: { name: string; subject: string; body_text: string }): View => tokeniseFields({ name: row.name, subject: row.subject, body: row.body_text });
 const isCutView = (view: View): boolean => isCutBody(view.fields.body ?? '');
 
+/**
+ * A designed message, for the model: the blocks tokenised with ONE map (subject first, then reading order), or `null` when it is
+ * not the assistant's to rewrite (a block only some people see, or a design too long to be shown whole). The read tools and
+ * `design_draft` both call this, so what is written back is measured against exactly what was shown.
+ */
+function designView(row: { subject: string; design: EmailDesign }): { subject: string; design: ModelDesign; map: View['map'] } | null {
+  if (!isPlainDesign(row.design)) return null;
+  const model = toModelDesign(row.design);
+  const tk = tokeniseFields({ subject: row.subject, ...stringsOf(model) } as Record<string, string>);
+  const design = withStrings(model, tk.fields);
+  return isCutBody(JSON.stringify(design)) ? null : { subject: tk.fields['subject']!, design, map: tk.map };
+}
+
+const listDrafts: ToolDef = {
+  name: 'list_drafts', tier: 'read', args: z.object({}).strict(),
+  result: z.object({ ok: z.literal(true), drafts: z.array(z.object({ draft_id: uuid, subject: ownerText, designed: z.boolean() }).strict()).max(10) }).strict(),
+  async run(ctx) {
+    const r = await ctx.tx.query<{ id: string; subject: string; designed: boolean }>(
+      `SELECT id, subject, design IS NOT NULL AS designed FROM broadcasts
+        WHERE tenant_id = $1 AND status = 'draft' AND NOT is_self_test AND automation_id IS NULL ORDER BY created_at DESC, id LIMIT 10`, [ctx.tenantId]);
+    return { llm: ok({ drafts: r.rows.map((d) => ({ draft_id: d.id, subject: tokenise(d.subject).text, designed: d.designed })) }) };
+  },
+};
+
 const getDraft: ToolDef = {
   name: 'get_draft', tier: 'read', args: z.object({ id: uuid }).strict(), result: orFail(textResult),
   async run(ctx, a) {
-    const r = await ctx.tx.query<{ subject: string; body_text: string; content_version: number; lint_status: any; lint_findings: unknown; has_body_html: boolean }>(
-      `SELECT subject, body_text, content_version, lint_status::text AS lint_status, lint_findings, has_body_html FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status = 'draft'`, [ctx.tenantId, a.id]);
+    const r = await ctx.tx.query<{ subject: string; body_text: string; content_version: number; lint_status: any; lint_findings: unknown; has_body_html: boolean; design: EmailDesign | null }>(
+      `SELECT subject, body_text, design, content_version, lint_status::text AS lint_status, lint_findings, has_body_html FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status = 'draft' AND automation_id IS NULL`, [ctx.tenantId, a.id]);
     const d = r.rows[0]; if (!d) return fail('not_found');
+    const facts = { content_version: d.content_version, lint_status: d.lint_status, rule_ids: ruleIds(d.lint_findings) };
+    const dv = d.design ? designView({ subject: d.subject, design: d.design }) : null;
+    if (dv) return { llm: ok({ subject: dv.subject, body: '', ...facts, has_rich_body: false, design: dv.design }) };
     const tk = draftView(d);
-    return { llm: ok({ subject: tk.fields.subject, body: tk.fields.body, content_version: d.content_version, lint_status: d.lint_status, rule_ids: ruleIds(d.lint_findings), has_rich_body: d.has_body_html }) };
+    return { llm: ok({ subject: tk.fields.subject, body: tk.fields.body, ...facts, has_rich_body: d.has_body_html || d.design !== null, design: null }) };
   },
 };
 
 const getTemplate: ToolDef = {
   name: 'get_template', tier: 'read', args: z.object({ id: uuid }).strict(), result: orFail({ name: ownerText, ...textResult }),
   async run(ctx, a) {
-    const r = await ctx.tx.query<{ name: string; subject: string; body_text: string; content_version: number; lint_status: any; lint_findings: unknown }>(
-      `SELECT name, subject, body_text, content_version, lint_status::text AS lint_status, lint_findings FROM templates WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.id]);
+    const r = await ctx.tx.query<{ name: string; subject: string; body_text: string; content_version: number; lint_status: any; lint_findings: unknown; design: EmailDesign | null }>(
+      `SELECT name, subject, body_text, design, content_version, lint_status::text AS lint_status, lint_findings FROM templates WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.id]);
     const t = r.rows[0]; if (!t) return fail('not_found');
+    const facts = { content_version: t.content_version, lint_status: t.lint_status, rule_ids: ruleIds(t.lint_findings) };
+    const dv = t.design ? designView({ subject: t.subject, design: t.design }) : null;
+    if (dv) return { llm: ok({ name: tokenise(t.name).text, subject: dv.subject, body: '', ...facts, has_rich_body: false, design: dv.design }) };
     const tk = templateView(t);
-    return { llm: ok({ name: tk.fields.name, subject: tk.fields.subject, body: tk.fields.body, content_version: t.content_version, lint_status: t.lint_status, rule_ids: ruleIds(t.lint_findings), has_rich_body: false }) };
+    return { llm: ok({ name: tk.fields.name, subject: tk.fields.subject, body: tk.fields.body, ...facts, has_rich_body: t.design !== null, design: null }) };
   },
 };
 
@@ -263,9 +300,9 @@ const createDraft: ToolDef = {
     if (subject === '') return fail('subject_required'); if (body.trim() === '') return fail('body_required');
     for (const t of [subject, body]) { const c = refuseContacts(t); if (!c.ok) return fail(c.code); }
     if (a.from_template_id) {   // a draft derived from a template the model saw only as an excerpt would be a truncated copy (critic 95 N-2)
-      const src = await ctx.tx.query<{ name: string; subject: string; body_text: string }>(`SELECT name, subject, body_text FROM templates WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.from_template_id]);
+      const src = await ctx.tx.query<{ name: string; subject: string; body_text: string; designed: boolean }>(`SELECT name, subject, body_text, design IS NOT NULL AS designed FROM templates WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.from_template_id]);
       if (!src.rows[0]) return fail('not_found');
-      if (isCutView(templateView(src.rows[0]))) return fail('draft_not_editable');
+      if (src.rows[0].designed || isCutView(templateView(src.rows[0]))) return fail('draft_not_editable');   // a designed one is copied with design_draft
     }
     const lint = await lintOf(ctx, subject, body);
     // D-3: stored exactly as the owner's own composer stores it (the shared pure `applyAdvertisingLabel`), so lint L-09 passes.
@@ -282,11 +319,11 @@ const updateDraft: ToolDef = {
   args: z.object({ id: uuid, based_on_version: z.number().int().min(0), subject: z.string().max(400).refine(noNul), body: z.string().max(60_000).refine(noNul) }).strict(),
   result: orFail(draftWritten),
   async run(ctx, a) {
-    const cur = await ctx.tx.query<{ subject: string; body_text: string; content_version: number; send_locked_at: Date | null; has_body_html: boolean }>(
-      `SELECT subject, body_text, content_version, send_locked_at, has_body_html FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status = 'draft' AND NOT is_self_test FOR UPDATE`, [ctx.tenantId, a.id]);
+    const cur = await ctx.tx.query<{ subject: string; body_text: string; content_version: number; send_locked_at: Date | null; has_body_html: boolean; designed: boolean }>(
+      `SELECT subject, body_text, content_version, send_locked_at, has_body_html, design IS NOT NULL AS designed FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status = 'draft' AND automation_id IS NULL AND NOT is_self_test FOR UPDATE`, [ctx.tenantId, a.id]);
     const d = cur.rows[0]; if (!d) return fail('not_found');
     const view = draftView(d);
-    if (d.send_locked_at || d.has_body_html || isCutView(view)) return fail('draft_not_editable');
+    if (d.send_locked_at || d.has_body_html || d.designed || isCutView(view)) return fail('draft_not_editable');
     if (d.content_version !== a.based_on_version) return fail('draft_changed');
     const back = restoreFields({ subject: a.subject as string, body: a.body as string }, view.map);
     if (!back.ok) return fail(back.code);
@@ -298,6 +335,50 @@ const updateDraft: ToolDef = {
     return { llm: ok({ draft_id: a.id, content_version: up.rows[0].content_version, ...lint.summary }), cards: [{ kind: 'composer', id: a.id }], effects: [{ effect: 'draft_updated', refId: a.id }] };
   },
 };
+
+/**
+ * A new designed draft (`id` null), or the whole design of an existing one, plain or designed. The blocks go through the same
+ * `parseDesign` as the owner's editor, so nothing the assistant can write is something the owner could not have built by hand.
+ */
+const designDraft: ToolDef = {
+  name: 'design_draft', tier: 'prepare',
+  args: z.object({ id: nullable(uuid), based_on_version: z.number().int().min(0).nullable(), subject: z.string().max(400).refine(noNul), design: modelDesignSchema }).strict(),
+  result: orFail(draftWritten),
+  async run(ctx, a) {
+    let current: EmailDesign | null = null; let map: View['map'] = new Map();
+    if (a.id !== null) {
+      const cur = await ctx.tx.query<{ subject: string; body_text: string; content_version: number; send_locked_at: Date | null; has_body_html: boolean; design: EmailDesign | null }>(
+        `SELECT subject, body_text, content_version, send_locked_at, has_body_html, design FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status = 'draft' AND automation_id IS NULL AND NOT is_self_test FOR UPDATE`, [ctx.tenantId, a.id]);
+      const d = cur.rows[0]; if (!d) return fail('not_found');
+      // A plain draft with a file block is turned into a design by the owner's own button, which keeps the file.
+      if (d.send_locked_at || d.has_body_html || (d.design === null && LANE_TOKEN.test(d.body_text))) return fail('draft_not_editable');
+      if (d.content_version !== a.based_on_version) return fail('draft_changed');
+      const text = d.design ? null : draftView(d);
+      const shown = d.design ? designView({ subject: d.subject, design: d.design }) : isCutView(text!) ? null : text;
+      if (shown === null) return fail('draft_not_editable');
+      current = d.design; map = shown.map;
+    }
+    const model = a.design as ModelDesign;
+    const back = restoreFields({ subject: a.subject as string, ...stringsOf(model) } as Record<string, string>, map);
+    if (!back.ok) return fail(back.code);
+    const subject = cleanSubject(back.fields['subject']!); if (subject === '') return fail('subject_required');
+    const input = toDesignInput(withStrings(model, back.fields), current); if (input === null) return fail('placeholder_changed');
+    const parsed = parseDesign(input);
+    if (!parsed.ok) return { llm: { ok: false as const, error: 'design_invalid' as const, at: parsed.error.path } };
+    if (!parsed.design.blocks.some(isContentBlock)) return fail('body_required');
+    // The same promise as every other text the assistant writes: the locked parts are the app's (footer, label, identity).
+    const t = await tenantContext(ctx);
+    const body = designBodyText(parsed.design, { brandName: t.displayName, replyAddress: '' });
+    const lint = await lintOf(ctx, subject, body, parsed.design);
+    const stored = applyAdvertisingLabel(subject, t.settings.commercialLabel);
+    const w = a.id === null
+      ? await ctx.tx.query<{ id: string; content_version: number }>(`INSERT INTO broadcasts (tenant_id, subject, body_text, design) VALUES ($1,$2,$3,$4::jsonb) RETURNING id, content_version`, [ctx.tenantId, stored, body, JSON.stringify(parsed.design)])
+      : await ctx.tx.query<{ id: string; content_version: number }>(`UPDATE broadcasts SET subject = $3, body_text = $4, design = $5::jsonb WHERE tenant_id = $1 AND id = $2 RETURNING id, content_version`, [ctx.tenantId, a.id, stored, body, JSON.stringify(parsed.design)]);
+    const row = w.rows[0]; if (!row) return fail('draft_not_editable');
+    return { llm: ok({ draft_id: row.id, content_version: row.content_version, ...lint.summary }), cards: [{ kind: 'composer', id: row.id }], effects: [{ effect: a.id === null ? 'draft_created' : 'draft_updated', refId: row.id }] };
+  },
+};
+const LANE_TOKEN = /\{\{\s*swenlly\s*:/i;
 
 async function templateChecks(ctx: ToolCtx, name: string, subject: string, body: string) {
   if (name === '') return 'name_required' as const; if ([...name].length > TEMPLATE_NAME_MAX) return 'name_too_long' as const;
@@ -321,10 +402,10 @@ const saveTemplate: ToolDef = {
     // literal contact detail or a placeholder-shaped token the model writes is refused by restoreFields.
     let map: ReturnType<typeof tokeniseFields>['map'] = new Map();
     if (a.derived_from_template_id) {
-      const src = await ctx.tx.query<{ name: string; subject: string; body_text: string }>(`SELECT name, subject, body_text FROM templates WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.derived_from_template_id]);
+      const src = await ctx.tx.query<{ name: string; subject: string; body_text: string; designed: boolean }>(`SELECT name, subject, body_text, design IS NOT NULL AS designed FROM templates WHERE tenant_id = $1 AND id = $2`, [ctx.tenantId, a.derived_from_template_id]);
       if (!src.rows[0]) return fail('not_found');
       const tk = templateView(src.rows[0]);
-      if (isCutView(tk)) return fail('draft_not_editable');
+      if (src.rows[0].designed || isCutView(tk)) return fail('draft_not_editable');
       map = tk.map;
     }
     const back = restoreFields({ name: a.name as string, subject: a.subject as string, body: a.body as string }, map);
@@ -432,8 +513,8 @@ const sendTestToOwner: ToolDef = {
 
 export const TOOL_REGISTRY: Readonly<Record<ToolName, ToolDef>> = Object.freeze({
   get_setup_state: getSetupState, get_list_summary: getListSummary, get_import_status: getImportStatus, list_groups: listGroups, list_templates: listTemplates,
-  get_draft: getDraft, get_template: getTemplate, get_broadcast_report: getBroadcastReport,
-  create_draft: createDraft, update_draft: updateDraft, save_template: saveTemplate, update_template: updateTemplate,
+  list_drafts: listDrafts, get_draft: getDraft, get_template: getTemplate, get_broadcast_report: getBroadcastReport,
+  create_draft: createDraft, update_draft: updateDraft, design_draft: designDraft, save_template: saveTemplate, update_template: updateTemplate,
   create_group: createGroup, show_card: showCard, send_test_to_owner: sendTestToOwner,
 });
 

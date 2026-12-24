@@ -27,6 +27,7 @@ import { broadcastSettings } from '../../domain/tenant/settings.ts';
 import { applyAdvertisingLabel, findBroadcast, type ComposeConfig } from '../../domain/broadcast/compose.ts';
 import { buildBroadcastMessage } from '../../domain/broadcast/send.ts';
 import { resolveBroadcastPlaceholders } from '../../domain/broadcast/placeholders.ts';
+import { groupsOf, type EmailDesign } from '../../domain/design/model.ts';
 import { laneSettingsFor } from '../../domain/files/deliver.ts';
 import type { LaneRegistry } from '../../domain/delivery/lanes.ts';
 import { resolveTestRecipient, settleTestSendFailed } from '../../domain/testsend/service.ts';
@@ -90,27 +91,29 @@ function sendOnce(deps: SendOwnerTestDeps): JobHandler {
     }
 
     let { bodyText, bodyHtml } = plan.content;
-    let attachments: Awaited<ReturnType<typeof resolveBroadcastPlaceholders>>['attachments'] = [];
+    let files: Awaited<ReturnType<typeof resolveBroadcastPlaceholders>> | null = null;
     if (plan.row.source_kind === 'draft') {
       // ADV3 at send time, exactly as the broadcast sender does for each batch.
       const lanes = laneSettingsFor(tenant, { attachmentMaxBytes: deps.compose.attachmentMaxBytes });
       const resolved = await deps.db.withTenant(tenantId, (tx) => resolveBroadcastPlaceholders(
         tx, tenantId, lanes, { registry: deps.lanes, blobStore: deps.blobStore }, bodyText, bodyHtml));
-      bodyText = resolved.bodyText; bodyHtml = resolved.bodyHtml; attachments = resolved.attachments;
+      bodyText = resolved.bodyText; bodyHtml = resolved.bodyHtml; files = resolved;
     }
 
     const message = buildBroadcastMessage({
       tenant, config: deps.compose,
-      broadcast: { id: testSendId, subject: `${TEST_SUBJECT_PREFIX}${plan.content.subject}`, bodyText: `${TEST_NOTICE_HE}\n${TEST_UNSUB_NOTE_HE}\n\n${bodyText}`,
+      broadcast: { id: testSendId, subject: `${TEST_SUBJECT_PREFIX}${plan.content.subject}`, bodyText, design: plan.content.design,
         bodyHtml: bodyHtml === null ? null : `<p dir="rtl">${TEST_NOTICE_HE}<br>${TEST_UNSUB_NOTE_HE}</p>\n${bodyHtml}` },
-      recipient: { id: testSendId, subscriberId: '', email: plan.to, unsubscribeToken: TEST_UNSUBSCRIBE_TOKEN,
+      notice: `${TEST_NOTICE_HE}\n${TEST_UNSUB_NOTE_HE}`,
+      ...(files ? { files: files.files, attachmentByFile: files.attachmentByFile } : {}),
+      // The owner sees every block: a test has no group membership to pick by.
+      recipient: { id: testSendId, groupIds: plan.content.design ? groupsOf(plan.content.design) : [], subscriberId: '', email: plan.to, unsubscribeToken: TEST_UNSUBSCRIBE_TOKEN,
         consentAt: null, consentRecordId: null, sendAttempts: 0 },
     });
     // m-5: a real List-Unsubscribe (mailto or https one-click) on a test mail would invite a mail client to "unsubscribe"
     // from nothing. The visible footer line stays, marked as a sample by its token and by the note above.
     message.headers = (message.headers ?? []).filter((h) => !/^list-unsubscribe(-post)?$/i.test(h.name));
     message.tag = `test:${tenant.slug}`;
-    if (attachments.length > 0) message.attachments = attachments;
 
     // CR-6: the provider send and the database write are separate steps. `dispatched_at` is committed BEFORE the
     // provider is called, so a failure after the send (the write below) can never lead to a second send.
@@ -150,21 +153,21 @@ function sendOnce(deps: SendOwnerTestDeps): JobHandler {
   };
 }
 
-type Content = { subject: string; bodyText: string; bodyHtml: string | null };
+type Content = { subject: string; bodyText: string; bodyHtml: string | null; design: EmailDesign | null };
 
 async function loadContent(tx: Tx, tenant: TenantRow, row: Row): Promise<Content | null> {
   if (row.source_kind === 'neutral') {
-    return { subject: applyAdvertisingLabel(NEUTRAL_TEST_SUBJECT, broadcastSettings(tenant).advertisingLabel), bodyText: NEUTRAL_TEST_BODY, bodyHtml: null };
+    return { subject: applyAdvertisingLabel(NEUTRAL_TEST_SUBJECT, broadcastSettings(tenant).advertisingLabel), bodyText: NEUTRAL_TEST_BODY, bodyHtml: null, design: null };
   }
   if (row.source_id === null) return null;
   if (row.source_kind === 'draft') {
     const b = await findBroadcast(tx, tenant.id, row.source_id);
-    return b ? { subject: b.subject, bodyText: b.bodyText, bodyHtml: b.bodyHtml } : null;
+    return b ? { subject: b.subject, bodyText: b.bodyText, bodyHtml: b.bodyHtml, design: b.design } : null;
   }
-  const t = await tx.query<{ subject: string; body_text: string }>(
-    `SELECT subject, body_text FROM templates WHERE tenant_id = $1 AND id = $2`, [tenant.id, row.source_id]);
+  const t = await tx.query<{ subject: string; body_text: string; design: EmailDesign | null }>(
+    `SELECT subject, body_text, design FROM templates WHERE tenant_id = $1 AND id = $2`, [tenant.id, row.source_id]);
   const r = t.rows[0];
-  return r ? { subject: applyAdvertisingLabel(r.subject, broadcastSettings(tenant).advertisingLabel), bodyText: r.body_text, bodyHtml: null } : null;
+  return r ? { subject: applyAdvertisingLabel(r.subject, broadcastSettings(tenant).advertisingLabel), bodyText: r.body_text, bodyHtml: null, design: r.design } : null;
 }
 
 /** A fixed code, never the provider's words: a raw error string is not something we store or show. */

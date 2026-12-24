@@ -1,0 +1,212 @@
+/**
+ * apps/api/src/domain/design/render.ts — the ONE place a design becomes a message: a text part and an HTML
+ * part, from the same blocks, for one recipient. Pure: no database, no clock, no network.
+ *
+ * HOW THE HTML IS BUILT, and why. Table layout, inline styles, `bgcolor` beside every CSS background, no
+ * `<style>`, no class, no image, no remote reference of any kind: what a filter strips out cannot be missed,
+ * and what a strict mail client drops leaves readable text behind. Buttons are padded table cells, and under
+ * each one the full address is printed: a link the reader's filter will not open can still be read (L-04).
+ *
+ * The unsubscribe footer is appended HERE, from the very same `renderFooter` text the plain part carries,
+ * so no block and no design can replace, restyle away or precede it.
+ */
+import { AUDIENCE_LABEL } from '../delivery/lanes.ts';
+import { lanePlaceholder } from '../delivery/placeholder.ts';
+import { escapeHtml, inlineHtml, inlineText, linkHtml } from './markup.ts';
+import type { Block, EmailDesign } from './model.ts';
+import { personalise, type Person } from './personalize.ts';
+import { mix, themeFor, type Theme } from './theme.ts';
+
+export type RenderContext = {
+  /** `null` keeps the merge fields as typed: the form stored in `body_text` and read by the lint. */
+  person: Person | null;
+  /** The groups this recipient is in; `null` = show every conditional block (the lint and the owner's full view). */
+  groupIds: ReadonlySet<string> | null;
+  /** The owner's own mailbox: where a `reply` button writes to. */
+  replyAddress: string;
+  brandName: string;
+  /** fileId → what the lane says right now (a URL, or an honest sentence). Absent = keep the placeholder. */
+  files?: ReadonlyMap<string, string>;
+};
+
+const RULE = '─'.repeat(30);
+const FONTS = {
+  modern: "'Assistant','Heebo',Arial,'Helvetica Neue',Helvetica,sans-serif",
+  classic: "'Frank Ruhl Libre','David Libre',David,'Times New Roman',Georgia,serif",
+};
+const TONES = {
+  success: { bg: '#edf7f0', bar: '#1f6b3f' },
+  warning: { bg: '#fdf5e4', bar: '#8a5a00' },
+  neutral: { bg: '#f4f5f7', bar: '#59606e' },
+};
+const SPACE = { small: 8, medium: 20, large: 40 };
+const REPLY_HINT = 'או פשוט השיבו להודעה הזו';
+
+export const visibleBlocks = (d: EmailDesign, groupIds: ReadonlySet<string> | null): Block[] =>
+  groupIds === null ? d.blocks
+    : d.blocks.filter((b) => b.showTo === null || groupIds.has(b.showTo.groupId) === (b.showTo.mode === 'in'));
+
+// ---- the text part -----------------------------------------------------------------------------
+
+function blockText(b: Block, ctx: RenderContext): string {
+  const p = (s: string): string => inlineText(personalise(s, ctx.person));
+  const lines = (...xs: (string | false)[]): string => xs.filter((x): x is string => x !== false && x !== '').join('\n');
+  switch (b.type) {
+    case 'hero': return lines(p(b.kicker), `*** ${p(b.title)} ***`, p(b.subtitle));
+    case 'heading': return b.level === 1 ? `=== ${p(b.text)} ===` : `▪ ${p(b.text)}`;
+    case 'text': return p(b.text);
+    case 'list': return b.items.map((item, i) => `${b.style === 'number' ? `${i + 1}.` : b.style === 'check' ? '✓' : '•'} ${p(item)}`).join('\n');
+    case 'button': return b.action === 'link' ? `${p(b.label)}:\n${b.url}` : ctx.replyAddress === '' ? `${p(b.label)}:\nהשיבו להודעה הזו.` : `${p(b.label)}:\nשלחו מייל לכתובת ${ctx.replyAddress}, ${REPLY_HINT}.`;
+    case 'callout': return lines(b.title !== '' && `▪ ${p(b.title)}`, p(b.text));
+    case 'product': return lines(`▪ ${p(b.title)}`, p(b.description),
+      b.price !== '' && `מחיר: ${p(b.price)}${b.oldPrice === '' ? '' : ` (במקום ${p(b.oldPrice)})`}`, p(b.note));
+    case 'coupon': return lines(p(b.title), `קוד הטבה: ${p(b.code)}`, p(b.note));
+    case 'event': return lines(`▪ ${p(b.title)}`, `תאריך: ${p(b.date)}`, b.time !== '' && `שעה: ${p(b.time)}`, b.place !== '' && `מקום: ${p(b.place)}`, p(b.note));
+    case 'columns': return b.columns.map((c) => lines(c.title !== '' && `▪ ${p(c.title)}`, p(c.text))).join('\n\n');
+    case 'quote': return lines(`"${p(b.text)}"`, b.author !== '' && `— ${p(b.author)}`);
+    case 'divider': return RULE;
+    case 'spacer': return '';
+    case 'file': return [
+      RULE, `הקובץ: ${b.name} (${b.sizeText})`, '',
+      `▪ ${AUDIENCE_LABEL['filtered-internet']}:`, `  ${ctx.files?.get(b.fileId) ?? lanePlaceholder(b.fileId, 'public-link')}`, '',
+      `▪ ${AUDIENCE_LABEL['email-only']}:`, '  השיבו להודעה הזו — והקובץ יישלח אליכם למייל.', '  אפשר גם לשלוח מייל ריק לכתובת:', `  ${b.requestAddress}`, RULE,
+    ].join('\n');
+  }
+}
+
+export const renderDesignText = (d: EmailDesign, ctx: RenderContext): string =>
+  visibleBlocks(d, ctx.groupIds).map((b) => blockText(b, ctx)).filter((s) => s !== '').join('\n\n');
+
+// ---- the HTML part -----------------------------------------------------------------------------
+
+type H = { t: Theme; font: string; ctx: RenderContext };
+
+const cell = (h: H, style: string, inner: string, attrs = ''): string =>
+  `<td dir="rtl" ${attrs} style="font-family:${h.font};text-align:right;${style}">${inner}</td>`;
+const table = (inner: string, style = '', attrs = ''): string =>
+  `<table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" ${attrs} style="border-collapse:separate;${style}">${inner}</table>`;
+const row = (inner: string): string => `<tr>${inner}</tr>`;
+const size = (px: number, lh = 1.6): string => `font-size:${px}px;line-height:${lh};`;
+
+function blockHtml(b: Block, h: H): string {
+  const { t, ctx } = h;
+  const p = (s: string, accent = t.accent): string => inlineHtml(personalise(s, ctx.person), { accent });
+  const align = (a: 'start' | 'center'): string => `text-align:${a === 'center' ? 'center' : 'right'};`;
+  const para = (html: string, style: string): string => (html === '' ? '' : `<div style="${style}">${html}</div>`);
+  switch (b.type) {
+    case 'hero': return table(row(cell(h, `background-color:${t.accent};padding:34px 26px;text-align:center;border-radius:10px;`,
+      para(p(b.kicker, t.onAccent), `color:${t.onAccent};${size(14)}letter-spacing:0;margin-bottom:8px;`)
+      + `<h1 style="margin:0;color:${t.onAccent};${size(30, 1.25)}font-weight:bold;">${p(b.title, t.onAccent)}</h1>`
+      + para(p(b.subtitle, t.onAccent), `color:${t.onAccent};${size(17, 1.5)}margin-top:12px;`), `bgcolor="${t.accent}"`)));
+    case 'heading': return b.level === 1
+      ? `<h1 style="margin:0;color:${t.accent};${size(26, 1.3)}font-weight:bold;${align(b.align)}">${p(b.text)}</h1>`
+      : `<h2 style="margin:0;color:${t.accent};${size(20, 1.35)}font-weight:bold;${align(b.align)}">${p(b.text)}</h2>`;
+    case 'text': return para(p(b.text), `color:${t.ink};${size({ small: 14, normal: 16, large: 19 }[b.size])}${align(b.align)}`);
+    case 'list': return table(b.items.map((item, i) => row(
+      cell(h, `color:${t.accent};${size(16)}font-weight:bold;width:26px;padding:0 0 8px 0;`, b.style === 'number' ? `${i + 1}.` : b.style === 'check' ? '✓' : '•', 'valign="top" width="26"')
+      + cell(h, `color:${t.ink};${size(16)}padding:0 0 8px 0;`, p(item), 'valign="top"'))).join(''));
+    case 'button': return buttonHtml(b, h);
+    case 'callout': {
+      const tone = b.tone === 'accent' ? { bg: t.tint, bar: t.accent } : TONES[b.tone];
+      return table(row(cell(h, `background-color:${tone.bg};border-right:4px solid ${tone.bar};padding:16px 18px;border-radius:6px;color:${t.ink};${size(16)}`,
+        para(p(b.title, tone.bar), `color:${tone.bar};font-weight:bold;${size(17, 1.4)}margin-bottom:4px;`) + p(b.text, tone.bar), `bgcolor="${tone.bg}"`)));
+    }
+    case 'product': return table(row(
+      cell(h, `padding:16px 18px;border:1px solid ${t.line};border-radius:8px;color:${t.ink};${size(15)}`,
+        `<div style="${size(18, 1.4)}font-weight:bold;">${p(b.title)}</div>` + para(p(b.description), 'margin-top:4px;')
+        + (b.price === '' ? '' : `<div style="margin-top:8px;"><span style="color:${t.accent};${size(20, 1.3)}font-weight:bold;">${p(b.price)}</span>`
+          + `${b.oldPrice === '' ? '' : ` <span style="color:${t.muted};${size(14)}">במקום <s>${p(b.oldPrice)}</s></span>`}</div>`)
+        + para(p(b.note), `color:${t.muted};${size(14)}margin-top:4px;`))));
+    case 'coupon': return table(row(cell(h, `background-color:${t.tint};border:2px dashed ${t.accent};border-radius:8px;padding:18px;text-align:center;color:${t.ink};${size(15)}`,
+      para(p(b.title), 'font-weight:bold;') + `<div style="color:${t.accent};${size(26, 1.4)}font-weight:bold;" dir="auto">${p(b.code)}</div>`
+      + para(p(b.note), `color:${t.muted};${size(14)}`), `bgcolor="${t.tint}"`)));
+    case 'event': {
+      const line = (label: string, v: string): string => (v === '' ? '' : `<div><strong style="color:${t.accent};">${label}:</strong> ${p(v)}</div>`);
+      return table(row(cell(h, `border:1px solid ${t.line};border-top:4px solid ${t.accent};border-radius:8px;padding:18px;color:${t.ink};${size(16, 1.7)}`,
+        `<div style="${size(20, 1.35)}font-weight:bold;margin-bottom:6px;">${p(b.title)}</div>`
+        + line('תאריך', b.date) + line('שעה', b.time) + line('מקום', b.place) + para(p(b.note), `color:${t.muted};${size(14)}margin-top:6px;`))));
+    }
+    case 'columns': return table(row(b.columns.map((c, i) =>
+      cell(h, `padding:0 ${i === 0 ? 0 : 10}px 0 ${i === b.columns.length - 1 ? 0 : 10}px;color:${t.ink};${size(15)}`,
+        para(p(c.title), `color:${t.accent};font-weight:bold;${size(16, 1.4)}margin-bottom:4px;`) + p(c.text),
+        `valign="top" width="${Math.floor(100 / b.columns.length)}%"`)).join('')));
+    case 'quote': return table(row(cell(h, `border-right:3px solid ${t.accent};padding:4px 18px;color:${t.ink};${size(18)}`,
+      `<em>${p(b.text)}</em>` + para(p(b.author), `color:${t.muted};${size(14)}margin-top:6px;`))));
+    case 'divider': return table(row(cell(h, `border-top:1px solid ${t.line};${size(1, 1)}`, '&nbsp;')));
+    case 'spacer': return `<div style="height:${SPACE[b.size]}px;line-height:${SPACE[b.size]}px;font-size:1px;">&nbsp;</div>`;
+    case 'file': {
+      const got = ctx.files?.get(b.fileId) ?? lanePlaceholder(b.fileId, 'public-link');
+      const way = (label: string, inner: string): string =>
+        `<div style="margin-top:12px;"><strong style="color:${t.accent};">${escapeHtml(label)}:</strong><br>${inner}</div>`;
+      return table(row(cell(h, `border:1px solid ${t.line};border-radius:8px;padding:18px;color:${t.ink};${size(15)}`,
+        `<div style="${size(17, 1.4)}font-weight:bold;">הקובץ: ${escapeHtml(b.name)} <span style="color:${t.muted};font-weight:normal;" dir="ltr">(${escapeHtml(b.sizeText)})</span></div>`
+        + way(AUDIENCE_LABEL['filtered-internet'], /^https?:\/\//i.test(got) ? linkHtml(got, t.accent) : escapeHtml(got).replaceAll('\n', '<br>'))
+        + way(AUDIENCE_LABEL['email-only'], 'השיבו להודעה הזו — והקובץ יישלח אליכם למייל.<br>אפשר גם לשלוח מייל ריק לכתובת:<br>'
+          + mailHtml(b.requestAddress, '', t.accent)))));
+    }
+  }
+}
+
+/** A mail link whose visible text is the address itself. */
+const mailHtml = (address: string, subject: string, color: string): string =>
+  `<a href="${escapeHtml(mailto(address, subject))}" dir="ltr" style="color:${color};text-decoration:underline;word-break:break-all;">${escapeHtml(address)}</a>`;
+const mailto = (address: string, subject: string): string =>
+  `mailto:${address}${subject === '' ? '' : `?subject=${encodeURIComponent(subject)}`}`;
+
+function buttonHtml(b: Extract<Block, { type: 'button' }>, h: H): string {
+  const { t, ctx } = h;
+  const subject = personalise(b.replySubject, ctx.person);
+  const href = b.action === 'link' ? b.url : mailto(ctx.replyAddress, subject);
+  const solid = b.style === 'solid';
+  const label = inlineHtml(personalise(b.label, ctx.person), { accent: solid ? t.onAccent : t.accent });
+  const beneath = b.action === 'link' ? linkHtml(b.url, t.muted) : `${REPLY_HINT}, או כתבו אל ${mailHtml(ctx.replyAddress, subject, t.muted)}`;
+  return `<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin:0 auto;"><tr>`
+    + `<td align="center" bgcolor="${solid ? t.accent : t.card}" style="background-color:${solid ? t.accent : t.card};border:2px solid ${t.accent};border-radius:8px;">`
+    + `<a href="${escapeHtml(href)}" style="display:inline-block;padding:12px 30px;font-family:${h.font};${size(17, 1.4)}font-weight:bold;color:${solid ? t.onAccent : t.accent};text-decoration:none;">${label}</a></td></tr></table>`
+    + `<div style="text-align:center;color:${t.muted};${size(13, 1.5)}margin-top:8px;font-family:${h.font};">${beneath}</div>`;
+}
+
+/** The same footer text every plain message carries, line for line, with its address made tappable. */
+function footerHtml(footerText: string, h: H): string {
+  const lines = footerText.replace(/^\s*--\s*\n/, '').trim().split('\n').map((line) => {
+    const address = line.replace(/[\u200e\u200f]/g, '').trim();
+    return /^[^\s@<>"]+@[^\s@<>"]+$/.test(address) ? mailHtml(address, '', h.t.muted) : escapeHtml(line);
+  });
+  return lines.join('<br>');
+}
+
+export type RenderHtmlInput = {
+  design: EmailDesign; ctx: RenderContext;
+  /** The exact `renderFooter` output. `null` only for the lint, which reads the body and the footer apart. */
+  footerText: string | null;
+  /** Shown above everything, inside the card (a test send's own notice). */
+  noticeText?: string;
+  subject?: string;
+};
+
+export function renderDesignHtml(input: RenderHtmlInput): string {
+  const { design: d, ctx } = input;
+  const h: H = { t: themeFor(d.palette, d.accent), font: FONTS[d.font], ctx };
+  const { t } = h;
+  const blocks = visibleBlocks(d, ctx.groupIds);
+  const body = blocks.map((b, i) => row(cell(h, `padding:${i === 0 ? 0 : 18}px 0 0 0;`, blockHtml(b, h)))).join('\n');
+  const preheader = personalise(d.preheader, ctx.person);
+  const masthead = d.masthead && ctx.brandName.trim() !== ''
+    ? row(cell(h, `padding:20px 28px 14px 28px;border-top:5px solid ${t.accent};border-radius:12px 12px 0 0;text-align:center;color:${t.accent};${size(20, 1.4)}font-weight:bold;`, escapeHtml(ctx.brandName)))
+    : row(cell(h, `border-top:5px solid ${t.accent};border-radius:12px 12px 0 0;${size(8, 1)}`, '&nbsp;'));
+  const notice = input.noticeText
+    ? row(cell(h, `padding:12px 28px;background-color:#fdf5e4;color:#5c3d00;${size(14)}`, escapeHtml(input.noticeText).replaceAll('\n', '<br>'), 'bgcolor="#fdf5e4"')) : '';
+  const footer = input.footerText === null ? ''
+    : row(cell(h, `padding:18px 28px 24px 28px;background-color:${mix(t.page, '#ffffff', 0.45)};border-top:1px solid ${t.line};border-radius:0 0 12px 12px;color:${t.muted};${size(13)}`, footerHtml(input.footerText, h), `bgcolor="${mix(t.page, '#ffffff', 0.45)}"`));
+  return `<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${escapeHtml(input.subject ?? '')}</title></head>
+<body dir="rtl" bgcolor="${t.page}" style="margin:0;padding:0;background-color:${t.page};">
+${preheader === '' ? '' : `<div style="display:none;max-height:0;overflow:hidden;font-size:1px;line-height:1px;color:${t.page};">${escapeHtml(preheader)}</div>\n`}${table(row(`<td align="center" style="padding:20px 10px;">
+<table role="presentation" dir="rtl" width="600" cellpadding="0" cellspacing="0" border="0" bgcolor="${t.card}" style="width:100%;max-width:600px;background-color:${t.card};border-radius:12px;border-collapse:separate;">
+${masthead}
+${notice}
+${row(cell(h, 'padding:14px 28px 28px 28px;', table(body)))}
+${footer}
+</table></td>`), `background-color:${t.page};`, `bgcolor="${t.page}"`)}
+</body></html>`;
+}

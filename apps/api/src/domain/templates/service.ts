@@ -1,5 +1,5 @@
 /**
- * apps/api/src/domain/templates/service.ts — text-only templates (FT-2 Phase 2, doc 20 section 4).
+ * apps/api/src/domain/templates/service.ts — templates: plain text or designed blocks (FT-2 Phase 2, doc 20 section 4).
  *
  * LINT AT SAVE. The full lint runs with the REAL locked footer rendered exactly as `compose.ts`
  * renders it, and a `block` finding refuses the save (warnings are stored and shown). The template
@@ -21,6 +21,9 @@ import { audit, auditRefusalThrottled } from '../audit/log.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 import { broadcastSettings } from '../tenant/settings.ts';
 import { applyAdvertisingLabel, createDraft, footerFor, type BroadcastRow, type ComposeConfig } from '../broadcast/compose.ts';
+import { designLintHtml } from '../design/content.ts';
+import type { EmailDesign } from '../design/model.ts';
+import { prepareDesign, surroundingsOf } from '../design/service.ts';
 import { lintBroadcast, type LintFinding, type LintResult } from '../broadcast/filterLint.ts';
 import { resolveAudience, type AudienceInput } from '../broadcast/audience.ts';
 import {
@@ -44,6 +47,8 @@ export type TemplateView = {
   name: string;
   subject: string;
   bodyText: string;
+  /** Blocks, for a designed template: `bodyText` is then derived from them. */
+  design: EmailDesign | null;
   contentVersion: number;
   lintStatus: 'unchecked' | 'warn' | 'pass';
   lintFindings: LintFinding[];
@@ -59,23 +64,23 @@ export type TemplateView = {
 };
 
 type Raw = {
-  id: string; name: string; subject: string; body_text: string; content_version: number; lint_status: string;
+  id: string; name: string; subject: string; body_text: string; design: EmailDesign | null; content_version: number; lint_status: string;
   lint_findings: LintFinding[]; created_by_actor: string; owner_saved_at: Date | null;
   derived_from_template_id: string | null; created_at: Date; updated_at: Date; last_used_at: Date | null;
 };
 
-const COLUMNS = `t.id, t.name::text AS name, t.subject, t.body_text, t.content_version, t.lint_status::text AS lint_status,
+const COLUMNS = `t.id, t.name::text AS name, t.subject, t.body_text, t.design, t.content_version, t.lint_status::text AS lint_status,
   t.lint_findings, t.created_by_actor::text AS created_by_actor, t.owner_saved_at, t.derived_from_template_id,
   t.created_at, t.updated_at,
   (SELECT max(b.created_at) FROM broadcasts b WHERE b.tenant_id = t.tenant_id AND b.from_template_id = t.id) AS last_used_at`;
 
 const toView = (r: Raw): TemplateView => ({
-  id: r.id, name: r.name, subject: r.subject, bodyText: r.body_text, contentVersion: r.content_version,
+  id: r.id, name: r.name, subject: r.subject, bodyText: r.body_text, design: r.design, contentVersion: r.content_version,
   lintStatus: r.lint_status as TemplateView['lintStatus'], lintFindings: r.lint_findings ?? [],
   assistantDraft: r.owner_saved_at === null, createdByAssistant: r.created_by_actor === 'assistant',
   derivedFromTemplateId: r.derived_from_template_id, createdAt: r.created_at.toISOString(),
   updatedAt: r.updated_at.toISOString(), lastUsedAt: r.last_used_at?.toISOString() ?? null,
-  contentDigest: templateSaveDigest({ id: r.id, contentVersion: r.content_version, name: r.name, subject: r.subject, bodyText: r.body_text }),
+  contentDigest: templateSaveDigest({ id: r.id, contentVersion: r.content_version, name: r.name, subject: r.subject, bodyText: r.body_text, ...(r.design === null ? {} : { design: r.design }) }),
 });
 
 export async function listTemplates(tx: Tx, tenantId: string): Promise<TemplateView[]> {
@@ -104,21 +109,23 @@ function cleanText(v: unknown, field: string, max: number, opts: { trim: boolean
   return s;
 }
 
-type Content = { name: string; subject: string; bodyText: string };
+type Content = { name: string; subject: string; bodyText: string; design: EmailDesign | null };
 
 /** Validate and lint. Returns the lint to store; throws a refusal otherwise. */
 function checkContent(tenant: TenantRow, config: ComposeConfig, raw: Content): LintResult {
   // L-5: the checks read the invisible-stripped, NFKC form (the stored text stays the owner's own).
-  const c: Content = { name: raw.name, subject: normaliseForLint(raw.subject), bodyText: normaliseForLint(raw.bodyText) };
+  const c: Content = { name: raw.name, subject: normaliseForLint(raw.subject), bodyText: normaliseForLint(raw.bodyText), design: raw.design };
   const settings = broadcastSettings(tenant);
   const conflict = templateSurroundsConflict(c, { displayName: tenant.displayName, senderIdentification: settings.senderIdentification });
   if (conflict === 'template_has_file_block') {
     throw new TemplateError(400, conflict, { blocks: countFileBlocks(`${c.subject}\n${c.bodyText}`) });
   }
   if (conflict) throw new TemplateError(400, conflict);
+  const around = surroundingsOf(tenant, config.platformMailDomain);
   const result = lintBroadcast({
     // The composer applies the advertising label to a draft's subject; lint what a draft would carry.
-    subject: applyAdvertisingLabel(c.subject, settings.advertisingLabel), bodyText: c.bodyText, bodyHtml: null,
+    subject: applyAdvertisingLabel(c.subject, settings.advertisingLabel), bodyText: c.bodyText,
+    bodyHtml: c.design ? designLintHtml(c.design, around) : null, replyAddress: around.replyAddress,
     attachmentBytes: [], advertisingLabelRequired: settings.advertisingLabel,
     senderIdentification: settings.senderIdentification, footerText: footerPreview(tenant, config),
     linkAllowlist: config.linkAllowlist, attachmentMaxBytes: config.attachmentMaxBytes,
@@ -129,18 +136,22 @@ function checkContent(tenant: TenantRow, config: ComposeConfig, raw: Content): L
   return result;
 }
 
-function readContent(input: { name: unknown; subject: unknown; bodyText: unknown }): Content {
+type RawContent = { name: unknown; subject: unknown; bodyText: unknown; design: unknown };
+async function readContent(tx: Tx, tenant: TenantRow, config: ComposeConfig, input: RawContent): Promise<Content> {
+  const designed = input.design === undefined || input.design === null ? null
+    : await prepareDesign(tx, tenant, config.platformMailDomain, input.design, 'template');
   return {
+    design: designed?.design ?? null,
     name: cleanText(input.name, 'name', TEMPLATE_NAME_MAX, { trim: true }),
     subject: stripAdvertisingLabel(cleanText(input.subject, 'subject', TEMPLATE_SUBJECT_MAX, { trim: true })),
-    bodyText: cleanText(input.bodyText, 'bodyText', TEMPLATE_BODY_MAX, { trim: false }),
+    bodyText: cleanText(designed?.bodyText ?? input.bodyText, 'bodyText', TEMPLATE_BODY_MAX, { trim: false }),
   };
 }
 
 export async function createTemplate(
-  tx: Tx, input: { tenant: TenantRow; config: ComposeConfig; userId: string; name: unknown; subject: unknown; bodyText: unknown; at: Date },
+  tx: Tx, input: { tenant: TenantRow; config: ComposeConfig; userId: string; name: unknown; subject: unknown; bodyText: unknown; design?: unknown; at: Date },
 ): Promise<{ template: TemplateView; warnings: LintFinding[] }> {
-  const c = readContent(input);
+  const c = await readContent(tx, input.tenant, input.config, { ...input, design: input.design });
   let lint: LintResult;
   try { lint = checkContent(input.tenant, input.config, c); }
   catch (err) { await auditRefusal(tx, input.tenant.id, input.userId, null, err, input.at); throw err; }
@@ -149,9 +160,9 @@ export async function createTemplate(
     await tx.query('SAVEPOINT template_create');
     const r = await tx.query<{ id: string }>(
       `INSERT INTO templates (tenant_id, name, subject, body_text, lint_status, lint_findings, lint_checked_at,
-                              created_by_actor, created_by_user_id, owner_saved_at, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5::broadcast_lint_status,$6::jsonb,$7,'user',$8,$7,$7,$7) RETURNING id`,
-      [input.tenant.id, c.name, c.subject, c.bodyText, lint.status, JSON.stringify(lint.findings), input.at, input.userId]);
+                              created_by_actor, created_by_user_id, owner_saved_at, created_at, updated_at, design)
+       VALUES ($1,$2,$3,$4,$5::broadcast_lint_status,$6::jsonb,$7,'user',$8,$7,$7,$7,$9::jsonb) RETURNING id`,
+      [input.tenant.id, c.name, c.subject, c.bodyText, lint.status, JSON.stringify(lint.findings), input.at, input.userId, c.design ? JSON.stringify(c.design) : null]);
     id = r.rows[0]!.id;
     await tx.query('RELEASE SAVEPOINT template_create');
   } catch (err) {
@@ -169,13 +180,15 @@ export async function createTemplate(
 
 /** Edit: the owner sends whole content (name, subject, body); each field defaults to the stored one. */
 export async function updateTemplate(
-  tx: Tx, input: { tenant: TenantRow; config: ComposeConfig; userId: string; id: string; name?: unknown; subject?: unknown; bodyText?: unknown; at: Date },
+  tx: Tx, input: { tenant: TenantRow; config: ComposeConfig; userId: string; id: string; name?: unknown; subject?: unknown; bodyText?: unknown; design?: unknown; at: Date },
 ): Promise<{ template: TemplateView; warnings: LintFinding[] } | null> {
   const current = await getTemplate(tx, input.tenant.id, input.id, { forUpdate: true });
   if (!current) return null;
-  if (input.name === undefined && input.subject === undefined && input.bodyText === undefined) throw new TemplateError(400, 'nothing_to_change');
-  const c = readContent({
+  if (input.name === undefined && input.subject === undefined && input.bodyText === undefined && input.design === undefined) throw new TemplateError(400, 'nothing_to_change');
+  if (current.design !== null && input.design === undefined && input.bodyText !== undefined) throw new TemplateError(409, 'template_is_designed');
+  const c = await readContent(tx, input.tenant, input.config, {
     name: input.name ?? current.name, subject: input.subject ?? current.subject, bodyText: input.bodyText ?? current.bodyText,
+    design: input.design === undefined ? current.design : input.design,
   });
   let lint: LintResult;
   try { lint = checkContent(input.tenant, input.config, c); }
@@ -184,9 +197,9 @@ export async function updateTemplate(
     await tx.query('SAVEPOINT template_update');
     await tx.query(
       `UPDATE templates SET name = $3, subject = $4, body_text = $5, lint_status = $6::broadcast_lint_status,
-              lint_findings = $7::jsonb, lint_checked_at = $8, updated_at = $8
+              lint_findings = $7::jsonb, lint_checked_at = $8, updated_at = $8, design = $9::jsonb
         WHERE tenant_id = $1 AND id = $2`,
-      [input.tenant.id, input.id, c.name, c.subject, c.bodyText, lint.status, JSON.stringify(lint.findings), input.at]);
+      [input.tenant.id, input.id, c.name, c.subject, c.bodyText, lint.status, JSON.stringify(lint.findings), input.at, c.design ? JSON.stringify(c.design) : null]);
     await tx.query('RELEASE SAVEPOINT template_update');
   } catch (err) {
     if (isUniqueViolation(err, 'templates_tenant_id_name_key')) {
@@ -217,7 +230,7 @@ export async function saveTemplate(
     // M-3: the owner's save is a commit like any other. The content is checked AGAIN here (an assistant row
     // reached the table without the owner's checks), and only then does `owner_saved_at` move.
     let lint: LintResult;
-    try { lint = checkContent(input.tenant, input.config, { name: current.name, subject: current.subject, bodyText: current.bodyText }); }
+    try { lint = checkContent(input.tenant, input.config, { name: current.name, subject: current.subject, bodyText: current.bodyText, design: current.design }); }
     catch (err) { await auditRefusal(tx, tenantId, input.userId, input.id, err, input.at); throw err; }
     await tx.query(
       `UPDATE templates SET owner_saved_at = $3, updated_at = $3, lint_status = $4::broadcast_lint_status,
@@ -242,7 +255,7 @@ export async function deleteTemplate(
 
 /** "Use template": a NEW draft copy. The template is untouched; an unsaved assistant draft cannot be used. */
 export async function useTemplate(
-  tx: Tx, input: { tenant: TenantRow; userId: string; id: string; audience?: AudienceInput; at: Date },
+  tx: Tx, input: { tenant: TenantRow; userId: string; id: string; audience?: AudienceInput; platformMailDomain: string; at: Date },
 ): Promise<BroadcastRow | null> {
   const t = await getTemplate(tx, input.tenant.id, input.id);
   if (!t) return null;
@@ -252,7 +265,7 @@ export async function useTemplate(
     : { kind: null, groupId: null };
   const draft = await createDraft(tx, {
     tenant: input.tenant, subject: t.subject, bodyText: t.bodyText, createdBy: input.userId,
-    audience, fromTemplateId: t.id,
+    audience, fromTemplateId: t.id, design: t.design, platformMailDomain: input.platformMailDomain,
   });
   await audit(tx, { tenantId: input.tenant.id, action: 'template.used', decision: 'accepted', actorType: 'user',
     actorUserId: input.userId, subjectType: 'template', subjectId: input.id, broadcastId: draft.id, at: input.at, detail: {} });

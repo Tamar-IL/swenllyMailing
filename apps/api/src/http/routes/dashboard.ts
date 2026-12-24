@@ -63,6 +63,10 @@ import {
   BroadcastGateError, acknowledgeWarnings, cancelBroadcast, createDraft, findBroadcast,
   lockForSend, runLint, scheduleSend, unlockSend, updateDraft,
 } from '../../domain/broadcast/compose.ts';
+import { DesignRefused } from '../../domain/design/service.ts';
+import { groupsOf } from '../../domain/design/model.ts';
+import { refreshSmartGroup } from '../../domain/groups/rules.ts';
+import { restUntil } from '../../lib/restTimes.ts';
 import { AudienceError, hasChoosableGroups, isResumablePause, type AudienceInput } from '../../domain/broadcast/audience.ts';
 import { countHandedOver, countQueued } from '../../domain/broadcast/received.ts';
 import { countExcluded, countSendable } from '../../domain/broadcast/materialize.ts';
@@ -85,11 +89,12 @@ import { createIpGate, type IpGate } from '../ipGate.ts';
  * `{ kind: 'not_found' }`-shaped results rather than an HTTP error for an ordinary outcome.
  */
 const broadcastConflict = (err: unknown): never => {
-  const mapped = err instanceof AudienceError ? toHttp(err) : null;
+  const mapped = err instanceof AudienceError || err instanceof DesignRefused ? toHttp(err) : null;
   if (mapped) throw mapped;
   if (err instanceof BroadcastGateError) {
     // A locked draft has its own code so the composer can say what to do (release the lock) rather than "conflict".
-    throw new HttpError(409, err.detail['reason'] === 'send_locked' ? 'broadcast_locked' : 'broadcast_conflict', err.message, err.detail);
+    const code = { send_locked: 'broadcast_locked', draft_is_designed: 'draft_is_designed', automation_step: 'automation_step' }[String(err.detail['reason'])];
+    throw new HttpError(409, code ?? 'broadcast_conflict', err.message, err.detail);
   }
   throw err;
 };
@@ -404,12 +409,14 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
       const tenant = await findTenantById(tx, ctx.principal.tenantId);
       if (!tenant) throw notFound('tenant');
       const bodyText = str(ctx.body['bodyText']) ?? '';
-      if (bodyText.trim() === '') throw badRequest('bodyText is required');
+      const design = ctx.body['design'] ?? null;
+      if (bodyText.trim() === '' && design === null) throw badRequest('bodyText is required');
       try {
         return await createDraft(tx, {
           tenant, subject: str(ctx.body['subject']) ?? '', bodyText,
           bodyHtml: str(ctx.body['bodyHtml']) ?? null,
           isSelfTest: bool(ctx.body['isSelfTest']), createdBy: ctx.principal.user.id,
+          design, subjectB: str(ctx.body['subjectB']) ?? null, platformMailDomain: ctx.deps.compose.platformMailDomain,
           ...audienceFrom(ctx.body),
         });
       } catch (err) { return broadcastConflict(err); }
@@ -434,6 +441,9 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
             ...('subject' in ctx.body ? { subject: str(ctx.body['subject']) ?? '' } : {}),
             ...('bodyText' in ctx.body ? { bodyText: str(ctx.body['bodyText']) ?? '' } : {}),
             ...('bodyHtml' in ctx.body ? { bodyHtml: str(ctx.body['bodyHtml']) ?? null } : {}),
+            ...('design' in ctx.body ? { design: ctx.body['design'] ?? null } : {}),
+            ...('subjectB' in ctx.body ? { subjectB: str(ctx.body['subjectB']) ?? null } : {}),
+            platformMailDomain: ctx.deps.compose.platformMailDomain,
             ...audienceFrom(ctx.body),
           });
         } catch (err) {
@@ -507,6 +517,8 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
       const atRaw = str(ctx.body['at']);
       const at = atRaw ? new Date(atRaw) : ctx.now;
       if (Number.isNaN(at.getTime())) throw badRequest('at must be a valid date');
+      if (at.getTime() < ctx.now.getTime() - 5 * 60_000) throw badRequest('at is in the past');
+      if (at.getTime() > ctx.now.getTime() + 366 * 86_400_000) throw badRequest('at is more than a year away');
 
       const outcome = await ctx.tenant(async (tx) => {
         const tenant = await findTenantById(tx, ctx.principal.tenantId);
@@ -537,8 +549,15 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
     handler: async (ctx) => {
       const id = uuidParam(ctx, 'id', 'broadcast');
       return ctx.tenant(async (tx) => {
-        const b = await findBroadcast(tx, ctx.principal.tenantId, id);
+        let b = await findBroadcast(tx, ctx.principal.tenantId, id);
         if (!b) throw notFound('broadcast');
+        // Smart groups are brought up to date HERE, before the digest is read: the owner reviews today's list, and the
+        // digest then binds exactly that list.
+        const smart = [...(b.audienceGroupId ? [b.audienceGroupId] : []), ...(b.design ? groupsOf(b.design) : [])];
+        if (b.status === 'draft' && b.sendLockedAt === null && smart.length > 0) {
+          for (const g of [...new Set(smart)].sort()) await refreshSmartGroup(tx, b.tenantId, g, ctx.now);
+          b = (await findBroadcast(tx, b.tenantId, id))!;
+        }
         const group = b.audienceGroupId
           ? (await tx.query<{ name: string; archived_at: Date | null }>(
               `SELECT name::text AS name, archived_at FROM groups WHERE tenant_id = $1 AND id = $2`, [b.tenantId, b.audienceGroupId])).rows[0] ?? null
@@ -547,7 +566,9 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
         return {
           id: b.id, status: b.status, pausedReason: b.pausedReason, resumable: b.status === 'paused' && isResumablePause(b.pausedReason),
           alreadyReceived: await countHandedOver(tx, b.tenantId, b.id), remaining: await countQueued(tx, b.tenantId, b.id), contentVersion: b.contentVersion, contentDigest: b.contentDigest,
-          subject: b.subject, bodyText: b.bodyText, bodyHtml: b.bodyHtml,
+          subject: b.subject, bodyText: b.bodyText, bodyHtml: b.bodyHtml, design: b.design, subjectB: b.subjectB,
+          automationId: b.automationId, scheduledAt: b.scheduledAt?.toISOString() ?? null,
+          restUntil: ctx.deps.config.broadcast.restPause ? restUntil(ctx.now)?.toISOString() ?? null : null,
           sendLockedAt: b.sendLockedAt?.toISOString() ?? null, fromTemplateId: b.fromTemplateId, aiAssisted: b.aiAssisted,
           audience: {
             kind: b.audienceKind, groupId: b.audienceGroupId, groupName: group?.name ?? null,
@@ -604,7 +625,8 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
       const id = uuidParam(ctx, 'id', 'broadcast');
       return ctx.tenant(async (tx) => {
         if (!(await findBroadcast(tx, ctx.principal.tenantId, id))) throw notFound('broadcast');
-        return cancelBroadcast(tx, ctx.principal.tenantId, id, ctx.now, ctx.principal.user.id);
+        try { return await cancelBroadcast(tx, ctx.principal.tenantId, id, ctx.now, ctx.principal.user.id); }
+        catch (err) { return broadcastConflict(err); }
       });
     },
   },

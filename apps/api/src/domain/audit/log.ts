@@ -163,7 +163,9 @@ export type AuditAction =
   // FT-2 Phase 2: groups, templates, the send-modal lock and the test send. No row carries an
   // address or a subscriber list: counts and ids only.
   | 'group.created' | 'group.renamed' | 'group.saved' | 'group.archived' | 'group.deleted'
-  | 'group.members_changed' | 'group.members_refused'
+  | 'group.members_changed' | 'group.members_refused' | 'group.rule_changed'
+  | 'automation.created' | 'automation.changed' | 'automation.activated' | 'automation.refused' | 'automation.paused' | 'automation.deleted' | 'automation.enrolled'
+  | 'broadcast.duplicated' | 'subscribers.exported'
   | 'template.created' | 'template.updated' | 'template.saved' | 'template.deleted'
   | 'template.refused' | 'template.used'
   | 'broadcast.send_locked' | 'broadcast.send_unlocked' | 'broadcast.acknowledged'

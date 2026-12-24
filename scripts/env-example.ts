@@ -118,6 +118,8 @@ const ENTRIES: Entry[] = [
   { key: 'BROADCAST_CANCEL_WINDOW_SECONDS', comment: 'UX §2.4 — the visible countdown before the first message leaves; a hard stop, not a hint' },
   { key: 'BROADCAST_STALE_SENDING_MINUTES', comment: 'a recipient stuck in "sending" this long is presumed crashed and may be retried once more' },
   { key: 'BROADCAST_MAX_SEND_ATTEMPTS', comment: 'attempts per recipient before the row is marked failed rather than retried forever' },
+  { key: 'BROADCAST_REST_PAUSE', comment: 'broadcasts and automations wait out Shabbat and the festivals (Jerusalem time); replies to a person\'s own mail do not' },
+  { key: 'AUTOMATION_CHECK_INTERVAL_MS', comment: 'how often the worker looks for people due an automation step; 0 = never' },
   { key: 'BROADCAST_LINK_ALLOWLIST', comment: 'domains a broadcast may link to without the filter-safety lint warning firing (comma-separated)' },
   { key: 'BOUNCE_SUPPRESSION_DAYS', comment: 'AC-B5 — NOT permanent (decision E6): a hard bounce suppresses this long, then a fresh confirmation can re-add the address' },
   { key: 'RAW_INBOUND_TTL_DAYS', comment: 'A4\'s short clock — raw inbound bodies are nulled after this; the row skeleton survives' },

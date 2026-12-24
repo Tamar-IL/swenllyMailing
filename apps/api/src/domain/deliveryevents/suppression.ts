@@ -121,9 +121,11 @@ async function moveSubscriber(
   tx: Tx, tenantId: string, subscriberId: string, to: 'BOUNCED' | 'UNSUBSCRIBED',
 ): Promise<string | null> {
   await tx.query(
-    `UPDATE subscribers SET status = $3::subscriber_status
+    `UPDATE subscribers SET status = $3::subscriber_status,
+            unsubscribed_at = CASE WHEN $3 = 'UNSUBSCRIBED' THEN $4::timestamptz ELSE unsubscribed_at END,
+            bounced_at = CASE WHEN $3 = 'BOUNCED' THEN $4::timestamptz ELSE bounced_at END
       WHERE tenant_id = $1 AND id = $2 AND status <> $3::subscriber_status`,
-    [tenantId, subscriberId, to]);
+    [tenantId, subscriberId, to, tx.now?.() ?? null]);
   const current = await tx.query<{ status: string }>(
     `SELECT status::text AS status FROM subscribers WHERE tenant_id=$1 AND id=$2`, [tenantId, subscriberId]);
   return current.rows[0]?.status ?? null;

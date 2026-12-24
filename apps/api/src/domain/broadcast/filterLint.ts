@@ -25,12 +25,13 @@
 import {
   anySwenllyTokenPattern, findLanePlaceholders, isWellFormedPlaceholder, lanePlaceholderPattern,
 } from '../delivery/placeholder.ts';
+import { fieldsWithoutFallback } from '../design/personalize.ts';
 
 export type LintSeverity = 'block' | 'warn';
 
 export type LintRuleId =
   | 'L-01' | 'L-02' | 'L-03' | 'L-04' | 'L-05' | 'L-06'
-  | 'L-07' | 'L-08' | 'L-09' | 'L-10' | 'L-11' | 'L-12';
+  | 'L-07' | 'L-08' | 'L-09' | 'L-10' | 'L-11' | 'L-12' | 'L-13' | 'L-14';
 
 export type LintFinding = {
   rule: LintRuleId;
@@ -57,6 +58,15 @@ export type LintInput = {
   linkAllowlist: readonly string[];
   /** L-07: A6 — the threshold is config, never a constant. */
   attachmentMaxBytes: number;
+  /** The second subject of an A/B send. Held to every rule the first one is. */
+  subjectB?: string | null;
+  /**
+   * The owner's own mailbox, when the body offers it as a "reply" button. Writing to the owner is not a way to get
+   * a FILE, so L-05 must not count this address as the email path a download link needs beside it.
+   */
+  replyAddress?: string;
+  /** L-14, for a designed message: blocks shown to one group only. */
+  conditional?: { onlyConditional: boolean; missingGroups: readonly string[] };
 };
 
 export type LintResult = {
@@ -114,6 +124,9 @@ const BARE_URL = /\bhttps?:\/\/[^\s<>"')\]]+/gi;
 const MEANINGFUL_TEXT_CHARS = 40;
 
 const stripTags = (html: string): string => html.replace(/<[^>]*>/g, ' ');
+/** The entities our own renderer writes. A URL is compared as an address, not as its escaped spelling. */
+const decodeEntities = (s: string): string =>
+  s.replaceAll('&quot;', '"').replaceAll('&#39;', "'").replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&nbsp;', ' ').replaceAll('&amp;', '&');
 const stripPlaceholders = (text: string): string => text.replace(lanePlaceholderPattern(), ' ');
 
 /** Everything a recipient could actually read, HTML part included, placeholders removed. */
@@ -140,7 +153,7 @@ function linksIn(input: LintInput): LinkOccurrence[] {
   const links: LinkOccurrence[] = [];
   const html = input.bodyHtml ?? '';
   for (const m of html.matchAll(HTML_ANCHOR)) {
-    links.push({ href: m[2] ?? '', visibleText: stripTags(m[3] ?? '').trim() });
+    links.push({ href: decodeEntities(m[2] ?? ''), visibleText: decodeEntities(stripTags(m[3] ?? '')).trim() });
   }
   for (const m of input.bodyText.matchAll(MARKDOWN_LINK)) {
     links.push({ href: m[2] ?? '', visibleText: (m[1] ?? '').trim() });
@@ -148,7 +161,7 @@ function linksIn(input: LintInput): LinkOccurrence[] {
   // A bare URL printed as text is the SHAPE WE WANT (L-04's fix), so it is still recorded — L-03
   // cares about the destination whatever the shape — but its visible text equals its href.
   const alreadySeen = new Set(links.map((l) => l.href));
-  for (const source of [stripPlaceholders(input.bodyText), stripTags(html)]) {
+  for (const source of [stripPlaceholders(input.bodyText), decodeEntities(stripTags(html))]) {
     for (const m of source.matchAll(BARE_URL)) {
       const href = m[0];
       if (!alreadySeen.has(href)) links.push({ href, visibleText: href });
@@ -171,7 +184,9 @@ const MAILTO = /\bmailto:/i;
 const FILE_REQUEST_ADDRESS = /\+file-[a-z2-7]{26}@/i;
 
 function hasEmailRequestPath(input: LintInput): boolean {
-  const both = `${input.bodyText}\n${input.bodyHtml ?? ''}`;
+  const own = input.replyAddress ? `mailto:${input.replyAddress}` : null;
+  const html = own === null ? input.bodyHtml ?? '' : (input.bodyHtml ?? '').replaceAll(own, '');
+  const both = `${input.bodyText}\n${html}`;
   return MAILTO.test(both) || FILE_REQUEST_ADDRESS.test(both);
 }
 
@@ -217,7 +232,7 @@ function filePlaceholders(input: LintInput): Map<string, Set<string>> {
  */
 function malformedPlaceholders(input: LintInput): string[] {
   const bad = new Set<string>();
-  for (const source of [input.subject, input.bodyText, input.bodyHtml ?? '']) {
+  for (const source of [input.subject, input.subjectB ?? '', input.bodyText, input.bodyHtml ?? '']) {
     for (const m of source.matchAll(anySwenllyTokenPattern())) {
       if (!isWellFormedPlaceholder(m[0])) bad.add(m[0]);
     }
@@ -236,6 +251,12 @@ type Rule = {
   check: (input: LintInput) => Record<string, unknown> | null;
   /** The Hebrew message. A function where the rule interpolates a value the owner needs. */
   message: (detail: Record<string, unknown>) => string;
+};
+
+/** The first subject that breaks a rule: an A/B send is only as compliant as its worse half. */
+const firstOf = (subjects: string[], check: (s: string) => Record<string, unknown> | null): Record<string, unknown> | null => {
+  for (const s of subjects) { const d = check(s); if (d) return d; }
+  return null;
 };
 
 const RULES: Rule[] = [
@@ -292,8 +313,11 @@ const RULES: Rule[] = [
     id: 'L-04',
     severity: 'block',
     check: (i) => {
+      // A button whose full address is ALSO printed in the same HTML hides nothing: the reader sees where it goes
+      // whether or not it opens. Only the HTML's own visible text counts, never the plain part the reader is not shown.
+      const printed = decodeEntities(stripTags(i.bodyHtml ?? ''));
       const hidden = linksIn(i)
-        .filter((l) => l.visibleText !== '' && l.visibleText.trim() !== l.href.trim())
+        .filter((l) => l.visibleText !== '' && l.visibleText.trim() !== l.href.trim() && !printed.includes(l.href.trim()))
         .map((l) => l.visibleText);
       return hidden.length === 0 ? null : { texts: hidden };
     },
@@ -372,8 +396,8 @@ const RULES: Rule[] = [
   {
     id: 'L-08',
     severity: 'warn',
-    check: (i) => {
-      const subject = i.subject.trim();
+    check: (i) => firstOf([i.subject, ...(i.subjectB ? [i.subjectB] : [])], (raw) => {
+      const subject = raw.trim();
       // "Empty" means the OWNER typed nothing. The `[פרסומת]` chip is prepended by the composer
       // and satisfies the database's `btrim(subject) <> ''` on its own, so measuring the raw
       // string would let a subject that reads only "[פרסומת]" through unremarked.
@@ -384,15 +408,15 @@ const RULES: Rule[] = [
       // a phone, and the chip occupies that space too.
       if (subject.length > SUBJECT_MAX_CHARS) return { reason: 'too_long', chars: subject.length };
       return null;
-    },
+    }),
     message: () => 'הנושא ארוך מדי / חסר. · בטלפון רואים רק את ההתחלה. · קצרו ל-6–8 מילים.',
   },
   {
     id: 'L-09',
     severity: 'block',
     check: (i) =>
-      i.advertisingLabelRequired && !i.subject.trimStart().startsWith(ADVERTISING_LABEL)
-        ? { subject: i.subject } : null,
+      (i.advertisingLabelRequired
+        ? firstOf([i.subject, ...(i.subjectB ? [i.subjectB] : [])], (s) => (s.trimStart().startsWith(ADVERTISING_LABEL) ? null : { subject: s })) : null),
     message: () => 'חסר הסימון "פרסומת" בנושא.',
   },
   {
@@ -432,6 +456,30 @@ const RULES: Rule[] = [
     message: () =>
       'יש בהודעה קטע קובץ פגום. · קטע שלא בתבנית הנכונה יישלח כטקסט גולמי לנמענים, בלי קישור ובלי כפתור. · '
       + 'הסירו את הקטע והוסיפו את הקובץ מחדש דרך "הוספת קובץ".',
+  },
+  {
+    id: 'L-13',
+    // Most of a list built by e-mail has no name on record, so a bare `{שם}` reads as a gap for many readers.
+    severity: 'warn',
+    check: (i) => {
+      const fields = [...new Set([i.subject, i.subjectB ?? '', i.bodyText].flatMap(fieldsWithoutFallback))];
+      return fields.length === 0 ? null : { fields };
+    },
+    message: (d) => `השדה ${(d['fields'] as string[])[0]} נשאר ריק אצל נמען שאין לנו את שמו. · הפנייה אליו תיראה חסרה. · `
+      + 'הוסיפו מילה חלופית אחרי קו מפריד, למשל {שם|לקוחות יקרים}.',
+  },
+  {
+    id: 'L-14',
+    severity: 'block',
+    check: (i) => {
+      const c = i.conditional;
+      if (!c) return null;
+      if (c.missingGroups.length > 0) return { reason: 'group_missing', groups: [...c.missingGroups] };
+      return c.onlyConditional ? { reason: 'nothing_for_everyone' } : null;
+    },
+    message: (d) => (d['reason'] === 'group_missing'
+      ? 'יש חלק בהודעה שמיועד לקבוצה שכבר אינה קיימת. · אי אפשר לדעת מי אמור לראות אותו. · בחרו לו קבוצה אחרת, או הציגו אותו לכולם.'
+      : 'כל חלקי ההודעה מיועדים לקבוצות מסוימות. · נמען שאינו בהן יקבל הודעה ריקה. · השאירו לפחות חלק אחד שמוצג לכולם.'),
   },
 ];
 

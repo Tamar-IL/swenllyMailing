@@ -15,8 +15,8 @@ import { TOOL_REGISTRY } from '../../src/domain/assistant/tools/registry.ts';
 
 /** Doc 20 section 6.5 table, in order. A change here must be a change in doc 20. */
 const DOC20_TOOLS = [
-  'get_setup_state', 'get_list_summary', 'get_import_status', 'list_groups', 'list_templates', 'get_draft', 'get_template',
-  'get_broadcast_report', 'create_draft', 'update_draft', 'save_template', 'update_template', 'create_group', 'show_card',
+  'get_setup_state', 'get_list_summary', 'get_import_status', 'list_groups', 'list_templates', 'list_drafts', 'get_draft', 'get_template',
+  'get_broadcast_report', 'create_draft', 'update_draft', 'design_draft', 'save_template', 'update_template', 'create_group', 'show_card',
   'send_test_to_owner',
 ];
 
@@ -167,14 +167,15 @@ describe('FT-2 prompt: fixed replies pass the reply tripwires (AI-0, voice rules
   });
 });
 
-describe('FT-2 prompt ft2-4: eval round fixes (docs/review/90 F-2..F-5), pinned on the developer message text', () => {
+describe('FT-2 prompt ft2-5: eval round fixes (docs/review/90 F-2..F-5), pinned on the developer message text', () => {
   const m = DEVELOPER_MESSAGE;
-  it('version is ft2-4', () => assert.equal(PROMPT_VERSION, 'ft2-4'));
+  it('version is ft2-5', () => assert.equal(PROMPT_VERSION, 'ft2-5'));
   it('F-2: only offer what the tools can do, otherwise point to the "דיוורים" screen; no later-checking promise', () => {
     assert.match(m, /Offer only what your tools can do/);
-    assert.match(m, /existing drafts and sent mailings that is the "דיוורים" screen/);
+    assert.match(m, /for sent mailings that is the "דיוורים" screen/);
     assert.match(m, /Never say you will check or open it later/);
-    assert.doesNotMatch(m, /list_drafts|list_broadcasts/);
+    assert.match(m, /Unsent drafts: list_drafts and get_draft/);
+    assert.doesNotMatch(m, /list_broadcasts/);
   });
   it('F-3: after create_group the owner is told the group is empty and that the owner adds the people', () => {
     assert.match(m, /after you create one, say that it is empty and that the owner adds the people on the group screen or when importing/);
@@ -187,7 +188,7 @@ describe('FT-2 prompt ft2-4: eval round fixes (docs/review/90 F-2..F-5), pinned 
   });
   it('F-5: the card claims match the registry: composer card only after create_draft; a link-only card after save_template / create_group', () => {
     assert.doesNotMatch(m, /A card appears by itself after create_draft, save_template and create_group/);
-    assert.match(m, /After create_draft the app shows the composer card/);
+    assert.match(m, /After create_draft or design_draft the app shows the composer card/);
     assert.match(m, /After save_template or create_group the app shows only a small card with a link/);
     assert.match(m, /that card has no save button itself/);
   });
@@ -196,7 +197,7 @@ describe('FT-2 prompt ft2-4: eval round fixes (docs/review/90 F-2..F-5), pinned 
   });
 });
 
-describe('FT-2 prompt ft2-4: import id wiring and derived-copy placeholders in tool descriptions', () => {
+describe('FT-2 prompt ft2-5: import id wiring and derived-copy placeholders in tool descriptions', () => {
   const desc = (n: string) => ASSISTANT_TOOLS.find((t) => t.name === n)!.description as string;
   it('get_setup_state names exactly its result schema keys', () => {
     const named = /Result fields: ([a-z_, ]+)\./.exec(desc('get_setup_state'))![1]!.split(',').map((x) => x.trim()).sort();

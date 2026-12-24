@@ -114,6 +114,8 @@ DECLARE
     -- 0322-0324 (FT-2 Phase 2, docs/design/20-ft2-architecture.md §4): text-only templates and the
     -- test-send record. Owner-session writes only; swenlly_system gets nothing.
     'templates', 'test_sends',
+    -- 0353: automatic sequences. Written from the owner's session and the tenant-scoped sweep; swenlly_system gets nothing.
+    'automations',
     -- 0330 (FT-2 Phase 3, docs/design/20-ft2-architecture.md section 5): the owner's per-step skip choice.
     'setup_step_skips',
     -- 0344: the owner's last chosen setup mode (`last_mode`). Owner-session writes only; swenlly_assistant gets nothing.
@@ -369,6 +371,7 @@ GRANT SELECT, INSERT, DELETE                 ON group_members        TO swenlly_
 -- FT-2 Phase 2. A test send is never deleted by the app (its rows are the rate-limit ledger).
 GRANT SELECT, INSERT, UPDATE, DELETE         ON templates            TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE                 ON test_sends           TO swenlly_app;
+GRANT SELECT, INSERT, UPDATE, DELETE         ON automations          TO swenlly_app;
 -- FT-2 Phase 3. A skip is inserted by the owner and deleted by an un-skip; it is never updated.
 GRANT SELECT, INSERT, DELETE                 ON setup_step_skips     TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE                 ON setup_preferences    TO swenlly_app;
@@ -543,10 +546,12 @@ CREATE POLICY assistant_select ON import_batches AS PERMISSIVE FOR SELECT TO swe
 -- broadcasts: read the draft text and its lint; INSERT a draft; UPDATE subject and body_text of an unlocked, plain-text draft.
 -- No body_html (only the generated has_body_html), no status, scheduled_at, audience_*, lint_warnings_acknowledged, failure_reason.
 GRANT SELECT (id, tenant_id, status, is_self_test, subject, body_text, has_body_html, content_version, send_locked_at,
-              lint_status, lint_findings, started_at, completed_at, recipient_count, created_at)
+              lint_status, lint_findings, started_at, completed_at, recipient_count, created_at, design, automation_id)
   ON broadcasts TO swenlly_assistant;
-GRANT INSERT (tenant_id, subject, body_text, from_template_id) ON broadcasts TO swenlly_assistant;
-GRANT UPDATE (subject, body_text) ON broadcasts TO swenlly_assistant;
+-- 0351: `design` is block DATA the assistant may propose, like the text it already writes. It is parsed and rendered by
+-- the same code as an owner's, and the owner still reviews and sends it. No subject_b and no automation column.
+GRANT INSERT (tenant_id, subject, body_text, design, from_template_id) ON broadcasts TO swenlly_assistant;
+GRANT UPDATE (subject, body_text, design) ON broadcasts TO swenlly_assistant;
 DROP POLICY IF EXISTS assistant_select ON broadcasts;
 CREATE POLICY assistant_select ON broadcasts AS PERMISSIVE FOR SELECT TO swenlly_assistant
   USING (tenant_id = app_current_tenant());
@@ -555,7 +560,8 @@ CREATE POLICY assistant_insert ON broadcasts AS PERMISSIVE FOR INSERT TO swenlly
   WITH CHECK (tenant_id = app_current_tenant() AND status = 'draft' AND NOT is_self_test);
 DROP POLICY IF EXISTS assistant_update ON broadcasts;
 CREATE POLICY assistant_update ON broadcasts AS PERMISSIVE FOR UPDATE TO swenlly_assistant
-  USING (tenant_id = app_current_tenant() AND status = 'draft' AND send_locked_at IS NULL AND NOT is_self_test AND NOT has_body_html)
+  USING (tenant_id = app_current_tenant() AND status = 'draft' AND send_locked_at IS NULL AND NOT is_self_test AND NOT has_body_html
+         AND automation_id IS NULL)
   WITH CHECK (tenant_id = app_current_tenant() AND status = 'draft');
 
 -- broadcast_recipients: counts through v_broadcast_stats. NO email, subscriber_id, skip_reason.
@@ -568,7 +574,7 @@ CREATE POLICY assistant_select ON broadcast_recipients AS PERMISSIVE FOR SELECT 
 -- `created_at` / `updated_at` are NOT NULL with no default (one clock), so the role must be able to write them
 -- (doc 20 §6.4 listed neither: filed as a design gap).
 GRANT SELECT (id, tenant_id, name, subject, body_text, content_version, lint_status, lint_findings, created_by_actor,
-              owner_saved_at, created_at)
+              owner_saved_at, created_at, design)
   ON templates TO swenlly_assistant;
 GRANT INSERT (tenant_id, name, subject, body_text, derived_from_template_id, created_at, updated_at) ON templates TO swenlly_assistant;
 GRANT UPDATE (name, subject, body_text, updated_at) ON templates TO swenlly_assistant;

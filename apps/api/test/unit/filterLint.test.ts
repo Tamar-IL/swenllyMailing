@@ -62,7 +62,7 @@ describe('AC-B4: the filter-safety lint', () => {
 
   it('implements every rule the UX table names, L-01 to L-11, plus L-12 (the malformed-placeholder guard)', () => {
     assert.deepEqual([...LINT_RULE_IDS], [
-      'L-01', 'L-02', 'L-03', 'L-04', 'L-05', 'L-06', 'L-07', 'L-08', 'L-09', 'L-10', 'L-11', 'L-12',
+      'L-01', 'L-02', 'L-03', 'L-04', 'L-05', 'L-06', 'L-07', 'L-08', 'L-09', 'L-10', 'L-11', 'L-12', 'L-13', 'L-14',
     ]);
   });
 

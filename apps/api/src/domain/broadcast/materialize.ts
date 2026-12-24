@@ -104,6 +104,16 @@ export async function materializeRecipients(tx: Tx, input: MaterializeInput): Pr
      SELECT count(*)::text AS n FROM eligible`,
     [input.tenantId, input.broadcastId, input.isSelfTest, input.at, audienceGroupId]);
 
+  // A/B subject: an exact half each, in an order nobody chose (a hash, not sign-up date: the oldest half of a list
+  // is not a fair sample of it). Assigned once, with the list, so a retry can never move anyone between halves.
+  await tx.query(
+    `UPDATE broadcast_recipients r SET subject_variant = CASE WHEN x.k % 2 = 0 THEN 'a' ELSE 'b' END
+       FROM (SELECT id, row_number() OVER (ORDER BY md5(broadcast_id::text || subscriber_id::text), id) AS k
+               FROM broadcast_recipients WHERE tenant_id = $1 AND broadcast_id = $2) x
+      WHERE r.id = x.id AND r.tenant_id = $1 AND r.subject_variant IS NULL
+        AND EXISTS (SELECT 1 FROM broadcasts b WHERE b.tenant_id = $1 AND b.id = $2 AND b.subject_b IS NOT NULL)`,
+    [input.tenantId, input.broadcastId]);
+
   const total = await tx.query<{ n: string }>(
     `SELECT count(*)::text AS n FROM broadcast_recipients WHERE tenant_id=$1 AND broadcast_id=$2`,
     [input.tenantId, input.broadcastId]);
@@ -196,6 +206,11 @@ export type SendableRecipient = {
   consentAt: Date | null;
   consentRecordId: string | null;
   sendAttempts: number;
+  /** Untrusted: from the subscriber's own `From:` header or an import. Only ever read through `cleanName`. */
+  displayName?: string | null;
+  /** For blocks shown to one group. */
+  groupIds?: readonly string[];
+  subjectVariant?: 'a' | 'b' | null;
 };
 
 /**
@@ -227,6 +242,7 @@ export async function claimNextRecipient(
   const r = await tx.query<{
     id: string; subscriber_id: string; email: string; unsubscribe_token: string;
     consent_at: Date | null; consent_id: string | null; send_attempts: number;
+    display_name: string | null; group_ids: string[]; subject_variant: 'a' | 'b' | null;
   }>(
     `UPDATE broadcast_recipients r
         SET status = 'sending', sending_at = $3, send_attempts = r.send_attempts + 1
@@ -234,7 +250,9 @@ export async function claimNextRecipient(
       WHERE r.tenant_id = $1 AND r.id = $2
         AND s.tenant_id = r.tenant_id AND s.id = r.subscriber_id
       RETURNING r.id, r.subscriber_id, r.email::text AS email, s.unsubscribe_token,
-                r.send_attempts,
+                r.send_attempts, s.display_name, r.subject_variant,
+                ARRAY(SELECT gm.group_id::text FROM group_members gm
+                       WHERE gm.tenant_id = r.tenant_id AND gm.subscriber_id = r.subscriber_id) AS group_ids,
                 (SELECT c.confirmed_at FROM consent_records c
                   WHERE c.tenant_id = r.tenant_id AND c.subscriber_id = r.subscriber_id
                     AND c.state = 'confirmed' AND c.revoked_at IS NULL LIMIT 1) AS consent_at,
@@ -249,6 +267,7 @@ export async function claimNextRecipient(
     id: row.id, subscriberId: row.subscriber_id, email: row.email,
     unsubscribeToken: row.unsubscribe_token, consentAt: row.consent_at,
     consentRecordId: row.consent_id, sendAttempts: row.send_attempts,
+    displayName: row.display_name, groupIds: row.group_ids, subjectVariant: row.subject_variant,
   };
 }
 

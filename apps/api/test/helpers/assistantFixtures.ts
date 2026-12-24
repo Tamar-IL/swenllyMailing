@@ -49,6 +49,9 @@ const row = (cls: InputClass, args: (ids: FixtureIds) => unknown): FixtureRow =>
 
 const NO_ARGS: FixtureRow[] = [row('typical', () => ({})), row('extra_key', () => ({ x: 1 }))];
 const BODY = 'שלום, מבצע השבוע בחנות. נשמח לראותכם.';
+const DESIGN = (text = 'שלום {שם|לכם}, פתחנו עונה חדשה.') => ({ palette: 'teal', preheader: '', blocks: [
+  { type: 'hero', kicker: '', title: 'עונה חדשה', subtitle: '' }, { type: 'text', text, align: 'start', size: 'normal' },
+  { type: 'button', label: 'להזמנה', action: 'reply', url: '', replySubject: 'הזמנה', style: 'solid' }] });
 
 /**
  * Order matters inside a tool: rows run top to bottom against one tenant, so a write that bumps `content_version`
@@ -59,6 +62,7 @@ export const TOOL_FIXTURES: Readonly<Record<ToolName, readonly FixtureRow[]>> = 
   get_list_summary: NO_ARGS,
   list_groups: NO_ARGS,
   list_templates: NO_ARGS,
+  list_drafts: NO_ARGS,
   get_import_status: [
     row('typical', (i) => ({ import_id: i.importId })),
     row('not_found', (i) => ({ import_id: i.randomId })),
@@ -107,6 +111,22 @@ export const TOOL_FIXTURES: Readonly<Record<ToolName, readonly FixtureRow[]>> = 
     row('not_found', (i) => ({ id: i.randomId, based_on_version: 1, subject: 'a', body: 'b' })),
     row('foreign_tenant', (i) => ({ id: i.foreignDraftId, based_on_version: 1, subject: 'a', body: 'b' })),
     row('invalid_shape', (i) => ({ id: i.draftId, based_on_version: 'one', subject: 'a', body: 'b' })),
+  ],
+  design_draft: [
+    row('typical', () => ({ id: null, based_on_version: null, subject: 'מבצע מעוצב', design: DESIGN() })),
+    // The plain draft update_draft left at version 2: its two contacts come back as placeholders, inside blocks.
+    row('stale_version', (i) => ({ id: i.draftId, based_on_version: 1, subject: 'שלום', design: DESIGN('התקשרו ⟦טלפון 1⟧ או כתבו ⟦כתובת 1⟧') })),
+    row('placeholder_tamper', (i) => ({ id: i.draftId, based_on_version: 2, subject: 'שלום', design: DESIGN('התקשרו ⟦טלפון 1⟧') })),
+    row('typical', (i) => ({ id: i.draftId, based_on_version: 2, subject: 'שלום', design: DESIGN('התקשרו ⟦טלפון 1⟧ או כתבו ⟦כתובת 1⟧') })),
+    row('contact_in_arg', (i) => ({ id: null, based_on_version: null, subject: 'מבצע', design: DESIGN(`התקשרו ${i.inventedPhone}`) })),
+    row('contact_in_arg', (i) => ({ id: null, based_on_version: null, subject: 'מבצע', design: { ...DESIGN(), preheader: i.inventedEmail } })),
+    row('placeholder_tamper', (i) => ({ id: null, based_on_version: null, subject: 'מבצע', design: { ...DESIGN(), blocks: [{ type: 'file', file_id: i.randomId }] } })),
+    row('boundary', () => ({ id: null, based_on_version: null, subject: 'מבצע', design: { ...DESIGN(), blocks: [{ type: 'divider' }] } })),
+    row('boundary', () => ({ id: null, based_on_version: null, subject: 'מבצע', design: DESIGN('') })),
+    row('not_found', (i) => ({ id: i.randomId, based_on_version: 1, subject: 'a', design: DESIGN() })),
+    row('foreign_tenant', (i) => ({ id: i.foreignDraftId, based_on_version: 1, subject: 'a', design: DESIGN() })),
+    row('invalid_shape', () => ({ id: null, based_on_version: null, subject: 'a', design: { palette: 'navy', preheader: '', blocks: [{ type: 'html', html: '<b>x</b>' }] } })),
+    row('extra_key', () => ({ id: null, based_on_version: null, subject: 'a', design: { palette: 'navy', preheader: '', blocks: [{ type: 'divider', showTo: null }] } })),
   ],
   save_template: [
     row('typical', () => ({ name: 'תבנית מבצע', subject: 'מבצע', body: BODY, derived_from_template_id: null })),

@@ -98,6 +98,18 @@ export async function reserveBroadcastSends(
   return { ok: true, reserved: needed, account };
 }
 
+/**
+ * How many people an automation may still enrol in this period: the same states, trial approval and quota as a
+ * broadcast. Takes the quota lock, so a broadcast being scheduled and a sweep cannot both spend the last sends.
+ */
+export async function automationAllowance(tx: Tx, tenantId: string): Promise<number> {
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('swenlly.billing_quota:' || $1::text, 0))`, [tenantId]);
+  const account = await requireAccount(tx, tenantId);
+  if (!SENDING_STATES.includes(account.state) || (account.state === 'trialing' && account.sendsApprovedAt === null)) return 0;
+  if (await activeSubscriberCount(tx, tenantId) > subscriberHardCeiling(account.plan)) return 0;
+  return Math.max(0, account.plan.periodBroadcastSends - await sendsUsedInPeriod(tx, tenantId, account.currentPeriodStart));
+}
+
 export type UploadEntitlement =
   | { ok: true; storageBytes: number }
   | { ok: false; state: string };

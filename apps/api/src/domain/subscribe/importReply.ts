@@ -119,8 +119,8 @@ export async function handleImportReply(
   if (reading === 'not_requested' || reading === 'unsubscribe') {
     const notRequested = reading === 'not_requested';
     const applied = await tx.query(
-      `UPDATE subscribers SET status = 'UNSUBSCRIBED'
-        WHERE tenant_id = $1 AND id = $2 AND status = 'PENDING'`, [tenant.id, subscriber.id]);
+      `UPDATE subscribers SET status = 'UNSUBSCRIBED', unsubscribed_at = $3
+        WHERE tenant_id = $1 AND id = $2 AND status = 'PENDING'`, [tenant.id, subscriber.id, tx.now?.() ?? null]);
     if ((applied.rowCount ?? 0) === 0) return { handled: true, detail: 'import_reply_ignored' };   // lost a race
     await tx.query(
       `INSERT INTO suppressions (tenant_id, email, reason, permanent, source, detail)

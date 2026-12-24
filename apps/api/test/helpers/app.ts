@@ -105,6 +105,10 @@ export function testEnv(database: string, extra: Record<string, string> = {}): R
     // (`acceptance/BILL-*.test.ts`) opt back in explicitly with BILLING_ENABLED=true.
     BILLING_ENABLED: 'false',
     BILLING_CHECK_INTERVAL_MS: '0',
+    // Default-ON in production. OFF here: a suite that sends on the real clock must not fail on Shabbat, and one on a
+    // manual clock must not stall because its date is a festival. `broadcast-rest-pause.test.ts` opts in.
+    BROADCAST_REST_PAUSE: 'false',
+    AUTOMATION_CHECK_INTERVAL_MS: '0',
     ...extra,
   };
 }

@@ -19,7 +19,7 @@
  * (F1), never this header.
  */
 import type { Tx } from '../../db/pool.ts';
-import type { OutboundMessage } from '../../ports/types.ts';
+import type { OutboundAttachment, OutboundMessage } from '../../ports/types.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 import { broadcastSender } from '../tenant/senderIdentity.ts';
 import { audit } from '../audit/log.ts';
@@ -27,13 +27,20 @@ import { broadcastSettings } from '../tenant/settings.ts';
 import { renderBroadcastBody, renderFooter, unsubscribeHeaders } from './footer.ts';
 import type { BroadcastRow, ComposeConfig } from './compose.ts';
 import type { SendableRecipient } from './materialize.ts';
+import { renderDesignHtml, renderDesignText, visibleBlocks, type RenderContext } from '../design/render.ts';
+import { personalise } from '../design/personalize.ts';
 
 export type BuildInput = {
   tenant: TenantRow;
   /** Only what the message is built from: a test send builds one from a template, which has no row. */
-  broadcast: Pick<BroadcastRow, 'id' | 'subject' | 'bodyText' | 'bodyHtml'>;
+  broadcast: Pick<BroadcastRow, 'id' | 'subject' | 'bodyText' | 'bodyHtml'> & Partial<Pick<BroadcastRow, 'design' | 'subjectB'>>;
   recipient: SendableRecipient;
   config: ComposeConfig;
+  /** What every file block says right now (`resolveBroadcastPlaceholders`). A designed message renders from it. */
+  files?: ReadonlyMap<string, string>;
+  attachmentByFile?: ReadonlyMap<string, OutboundAttachment>;
+  /** A line above the content, in both parts (a test send's own notice). */
+  notice?: string;
 };
 
 /**
@@ -57,16 +64,43 @@ export function buildBroadcastMessage(input: BuildInput): OutboundMessage {
     extraText: settings.unsubscribeExtraText,
   };
 
+  const person = { name: recipient.displayName ?? null };
+  const footer = renderFooter(footerInput);
+  // One line, whatever a merge field resolved to: a subject is a header.
+  const rawSubject = recipient.subjectVariant === 'b' && broadcast.subjectB ? broadcast.subjectB : broadcast.subject;
+  const subject = personalise(rawSubject, person).replace(/\s+/g, ' ').trim();
+  const notice = input.notice ? `${input.notice}\n\n` : '';
+
+  let parts: { textBody: string; htmlBody?: string; attachments?: OutboundAttachment[] };
+  if (broadcast.design) {
+    // Both parts from the same blocks for the same person: they cannot disagree about what was said.
+    const ctx: RenderContext = {
+      person, groupIds: new Set(recipient.groupIds ?? []), replyAddress: identity.replyTo, brandName: tenant.displayName,
+      ...(input.files ? { files: input.files } : {}),
+    };
+    const shownFiles = new Set(visibleBlocks(broadcast.design, ctx.groupIds).flatMap((b) => (b.type === 'file' ? [b.fileId] : [])));
+    const attachments = [...(input.attachmentByFile ?? new Map<string, OutboundAttachment>())].filter(([id]) => shownFiles.has(id)).map(([, a]) => a);
+    parts = {
+      textBody: renderBroadcastBody(`${notice}${renderDesignText(broadcast.design, ctx)}`, footer),
+      htmlBody: renderDesignHtml({ design: broadcast.design, ctx, footerText: footer, subject, ...(input.notice ? { noticeText: input.notice } : {}) }),
+      ...(attachments.length > 0 ? { attachments } : {}),
+    };
+  } else {
+    const attachments = [...(input.attachmentByFile?.values() ?? [])];
+    parts = {
+      textBody: renderBroadcastBody(`${notice}${personalise(broadcast.bodyText, person)}`, footer),
+      ...(broadcast.bodyHtml ? { htmlBody: renderBroadcastBody(broadcast.bodyHtml, footer) } : {}),
+      ...(attachments.length > 0 ? { attachments } : {}),
+    };
+  }
+
   return {
     to: recipient.email,
     fromName: identity.fromName,
     fromAddress: identity.fromAddress,
     replyTo: identity.replyTo,
-    subject: broadcast.subject,
-    textBody: renderBroadcastBody(broadcast.bodyText, renderFooter(footerInput)),
-    ...(broadcast.bodyHtml
-      ? { htmlBody: renderBroadcastBody(broadcast.bodyHtml, renderFooter(footerInput)) }
-      : {}),
+    subject,
+    ...parts,
     headers: unsubscribeHeaders({ ...footerInput, appBaseUrl: config.appBaseUrl }),
     // Our own handle. Brevo echoes tags on delivery events where it can; the send log is what we
     // actually resolve against, so this is a debugging aid and never an authority.

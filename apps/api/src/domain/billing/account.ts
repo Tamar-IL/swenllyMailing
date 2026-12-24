@@ -184,7 +184,14 @@ export async function sendsUsedInPeriod(tx: Tx, tenantId: string, periodStart: D
        JOIN broadcasts b ON b.tenant_id = r.tenant_id AND b.id = r.broadcast_id
       WHERE r.tenant_id = $1 AND r.period_start = $2 AND ($3::uuid IS NULL OR r.broadcast_id <> $3)`,
     [tenantId, periodStart, excludeBroadcastId]);
-  return Number(r.rows[0]?.n ?? '0');
+  // An automation step has no reservation (its audience is not known in advance): each person it enrols counts in the
+  // period they were enrolled in.
+  const automated = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM broadcast_recipients br
+       JOIN broadcasts b ON b.tenant_id = br.tenant_id AND b.id = br.broadcast_id
+      WHERE br.tenant_id = $1 AND b.automation_id IS NOT NULL AND br.queued_at >= $2 AND br.status NOT IN ('failed', 'skipped')`,
+    [tenantId, periodStart]);
+  return Number(r.rows[0]?.n ?? '0') + Number(automated.rows[0]?.n ?? '0');
 }
 
 /** §4: only ACTIVE, non-test subscribers count — never PENDING (forged sign-ups must cost nothing). */

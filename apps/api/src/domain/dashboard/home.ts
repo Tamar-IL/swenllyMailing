@@ -184,7 +184,7 @@ export async function readActionStrip(tx: Tx, now: Date): Promise<ActionStripCar
   const failed = await tx.query<{ broadcast_id: string; subject: string; failed: string }>(
     `WITH page AS (
        SELECT id, completed_at FROM broadcasts
-        WHERE status IN ('sent', 'failed')
+        WHERE status IN ('sent', 'failed') AND automation_id IS NULL
         ORDER BY completed_at DESC NULLS LAST
         LIMIT 50
      )

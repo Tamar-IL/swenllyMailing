@@ -89,6 +89,9 @@ export function createWorker(options: {
   /** Subscription billing: the same tick-driven throttle as the digest, its own interval
    *  (`BILLING_CHECK_INTERVAL_MS`). Omit/`0` schedules none — and `app.ts` omits it entirely
    *  when `BILLING_ENABLED=false`, so a deployment that does not bill never charges. */
+  /** Automation sweep; `0`/absent = never. */
+  automationCheckIntervalMs?: number;
+  sweepAutomations?: (now: Date) => Promise<void>;
   billingCheckIntervalMs?: number;
   scheduleBilling?: (now: Date) => Promise<void>;
   /**
@@ -172,6 +175,8 @@ export function createWorker(options: {
   // less often just delays a digest by up to this many minutes past its configured hour.
   const digestCheckEveryMs = digestCheckIntervalMs > 0 ? digestCheckIntervalMs : Infinity;
   let lastDigestCheckAt = Number.NEGATIVE_INFINITY;
+  const automationCheckIntervalMs = options.automationCheckIntervalMs ?? 0;
+  let lastAutomationCheckAt = Number.NEGATIVE_INFINITY;
   const billingCheckIntervalMs = options.billingCheckIntervalMs ?? 0;
   let lastBillingCheckAt = Number.NEGATIVE_INFINITY;
   // S-6: same reasoning, independent clock — see the `canaryIntervalMs` option comment above.
@@ -277,6 +282,14 @@ export function createWorker(options: {
     await options.scheduleBilling(new Date(clock.epochMs()));
   }
 
+  /** Automations: who is due a step now (`domain/automations/service.ts`). A failed sweep must not stop the queue. */
+  async function runAutomations(): Promise<void> {
+    if (!options.sweepAutomations || automationCheckIntervalMs <= 0) return;
+    if (clock.epochMs() - lastAutomationCheckAt < automationCheckIntervalMs) return;
+    lastAutomationCheckAt = clock.epochMs();
+    await options.sweepAutomations(new Date(clock.epochMs()));
+  }
+
   /** S-6: identical mechanism to `schedulePurges`, own interval, own default-off switch — see
    *  the `canaryIntervalMs` option comment above for why this is not just `purgeKinds` with an
    *  extra entry. */
@@ -296,6 +309,7 @@ export function createWorker(options: {
     await schedulePurges();
     await runDigestSchedule();
     await runBillingSchedule();
+    await runAutomations();
     await scheduleCanaries();
     const jobs = await queue.claim(batchSize, workerId);
     // Sequential on purpose: at MVP volume the queue is not the bottleneck, and serial execution

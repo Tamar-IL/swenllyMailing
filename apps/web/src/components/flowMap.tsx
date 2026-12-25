@@ -8,7 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { Button } from './primitives.tsx';
 import { UserText } from '../lib/bidi.tsx';
 import { lasting } from './automation.tsx';
-import { StepIcon, StepNumbers, bareName, pathWord, question, stepTitle } from './flowView.tsx';
+import { BrokenNote, StepIcon, StepNumbers, bareName, pathWord, question, stepTitle } from './flowView.tsx';
 import { flows as hf } from '../i18n/index.ts';
 import type { AutomationStep, AutomationView } from '../lib/api.ts';
 import { MAIN, canStand, duringWays, insideOf, isHere, onLine, slotOf, waitBefore, type Line, type Slot } from '../lib/flow.ts';
@@ -73,6 +73,7 @@ function StepCard({ map, step: s }: { map: FlowMapProps; step: AutomationStep })
         </button>
       </h3>
       {s.note ? <p className="map-card__note">{hf.step.noteIs(s.note)}</p> : null}
+      <BrokenNote step={s} />
       {map.details?.(s)}
       {map.numbers ? <StepNumbers step={s} /> : null}
     </div>

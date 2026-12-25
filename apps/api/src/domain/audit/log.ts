@@ -180,7 +180,7 @@ export type AuditAction =
   | 'group.created' | 'group.renamed' | 'group.saved' | 'group.archived' | 'group.deleted'
   | 'group.members_changed' | 'group.members_refused' | 'group.rule_changed'
   | 'automation.created' | 'automation.changed' | 'automation.activated' | 'automation.refused' | 'automation.paused' | 'automation.deleted' | 'automation.enrolled' | 'automation.left' | 'automation.acted'
-  | 'broadcast.duplicated' | 'subscribers.exported'
+  | 'broadcast.duplicated' | 'automation.duplicated' | 'subscribers.exported'
   | 'broadcast.deleted' | 'broadcast.archived' | 'broadcast.unarchived' | 'broadcast.renamed' | 'broadcast.ready' | 'broadcast.returned' | 'broadcast.moved'
   | 'campaign_folder.created' | 'campaign_folder.renamed' | 'campaign_folder.deleted'
   | 'subscribers.bulk_action' | 'subscriber.edited'

@@ -7,12 +7,14 @@ import { describe, it, afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import axe from 'axe-core';
+import { broadcastSummaryFixture } from './helpers/contract.ts';
 import type { AutomationStep, AutomationView } from '../src/lib/api.ts';
 
 const { render, cleanup, fireEvent, waitFor, within } = rtl;
 const { MemoryRouter, Route, Routes } = router;
 const { Toast } = await import('../src/components/primitives.tsx');
 const hg = await import('../src/i18n/heGrowth.ts');
+const hw = (await import('../src/i18n/heWriting.ts'));
 const hf = await import('../src/i18n/heFlows.ts');
 const { AutomationsScreen } = await import('../src/pages/Automations.tsx');
 const { AutomationDetailScreen } = await import('../src/pages/AutomationDetail.tsx');
@@ -38,12 +40,12 @@ const clean = async (node: Element) => {
 
 const step = (o: Partial<AutomationStep> & { id: string }): AutomationStep => ({
   kind: 'message', position: 1, delayMinutes: 0, parentId: null, path: null, number: null, broadcastId: null, subject: null, designed: false, lintStatus: null, heldUntil: null,
-  condition: null, groupId: null, groupName: null, fromGroupId: null, fromGroupName: null, fieldId: null, fieldName: null, fieldKind: null, fieldValue: null, note: null, sent: 0, waiting: 0, upcoming: 0, skipped: 0, left: {}, answers: null, ...o });
+  condition: null, groupId: null, groupName: null, fromGroupId: null, fromGroupName: null, fieldId: null, fieldName: null, fieldKind: null, fieldValue: null, note: null, sent: 0, waiting: 0, upcoming: 0, skipped: 0, left: {}, answers: null, broken: null, ...o });
 const mail = (id: string, number: number, subject: string, o: Partial<AutomationStep> = {}) => step({ id, broadcastId: id, number, subject, lintStatus: 'pass', position: number, ...o });
 const flow = (o: Partial<AutomationView> = {}): AutomationView => ({
   id: A, name: 'סדרה', status: 'draft', createdAt: '2026-12-01T10:00:00Z', activatedAt: null, planLimitedAt: null, repeatMonths: null, reviewDigest: 'a'.repeat(64), people: { active: 0, finished: 0, left: 0 },
-  trigger: { kind: 'subscribed', groupId: null, groupName: null, fileId: null, fileName: null, at: null, fieldId: null, fieldName: null, people: null, byDate: false, maxRepeatMonths: 24, fieldKind: null, formId: null, formName: null, value: null, days: null },
-  exits: [{ kind: 'file', fileId: F, fileName: 'מחירון', groupId: null, groupName: null }],
+  trigger: { kind: 'subscribed', groupId: null, groupName: null, fileId: null, fileName: null, at: null, fieldId: null, fieldName: null, people: null, byDate: false, maxRepeatMonths: 24, broken: false, fieldKind: null, formId: null, formName: null, value: null, days: null },
+  exits: [{ kind: 'file', fileId: F, fileName: 'מחירון', groupId: null, groupName: null, broken: false }],
   steps: [
     mail(M1, 1, 'פתיחה'),
     step({ id: C1, kind: 'check', position: 2, delayMinutes: 1440, condition: { kind: 'file', fileId: null, fileName: null, groupId: null, groupName: null, messageId: null, messageSubject: null } }),
@@ -76,7 +78,7 @@ describe('the path on the screen', () => {
     a.steps[0] = { ...a.steps[0]!, sent: 14, waiting: 2 }; a.steps[1] = { ...a.steps[1]!, answers: { yes: 5, no: 6 }, upcoming: 4, left: { file: 2, removed: 1 } };
     installFetch(base(a));
     const ui = mount(); await ui.findByText('נשלחו 14');
-    for (const t of ['בדרך לצאת: 2', 'כן: 5 · לא: 6', 'ממתינים למועד: 4', 'עצרו לפני השלב הזה: שניים ביקשו קובץ, אחד הוסר מהרשימה', 'באמצע הדרך: 4', 'הגיעו לסוף: 7', 'עצרו באמצע: 3', hf.flow.planLimited]) ui.getByText(t);
+    for (const t of ['בדרך לצאת: 2', 'כן: 5 · לא: 6', 'ממתינים למועד: 4', 'עצרו לפני השלב הזה: שניים ביקשו קובץ, אחד הוסר מהרשימה', 'באמצע הדרך: 4', 'הגיעו לסוף: 7', 'עצרו באמצע: 3', `${hf.flow.halted["quota"]} ${hf.flow.meanwhile}`]) ui.getByText(t);
     assert.ok(ui.queryByRole('button', { name: new RegExp(`^${hf.step.add}`) }) === null); assert.ok(ui.queryByRole('button', { name: new RegExp(`^${hf.step.edit}`) }) === null);
     await clean(ui.container);
   });
@@ -377,4 +379,85 @@ it('every refusal the server can give about an automation has words', () => {
   const server = readFileSync(new URL('../../api/src/domain/automations/service.ts', import.meta.url), 'utf8') + readFileSync(new URL('../../api/src/domain/automations/trial.ts', import.meta.url), 'utf8');
   const codes = [...new Set([...server.matchAll(/AutomationError\(\d+, '([a-z_]+)'/g)].map((m) => m[1]!))];
   assert.ok(codes.length > 25); assert.deepEqual(codes.filter((c) => !hg.auto.errors[c] && !hf.errors[c]), []);
+});
+
+describe('typed words are not lost', () => {
+  const typing = async () => {
+    const a = flow(); installFetch({ ...base(a), [`PATCH /api/automations/${A}/steps/${N1}`]: () => ({ json: { automation: a } }) });
+    const ui = mount(); await ui.findByText('פתיחה');
+    fireEvent.click(ui.getByRole('button', { name: `${hf.step.edit}: ${hf.step.notify}` }));
+    const note = () => within(ui.getByRole('dialog')).getByLabelText(hf.step.noteLabel) as HTMLInputElement;
+    return { ui, note, dialog: () => ui.queryByRole('dialog'), ask: () => ui.queryByRole('alertdialog', { name: hw.leave.title }) };
+  };
+  const escape = () => fireEvent.keyDown(document, { key: 'Escape' });
+  it('nothing typed: Escape closes at once', async () => {
+    const { dialog } = await typing(); escape(); await waitFor(() => assert.ok(dialog() === null));
+  });
+  it('typed: Escape, the backdrop and Cancel ask; staying keeps the words, leaving is a choice', async () => {
+    const { ui, note, dialog, ask } = await typing(); fireEvent.change(note(), { target: { value: 'מילים חדשות' } });
+    const ways = [escape, () => fireEvent.mouseDown(document.querySelector('.modal-backdrop')!), () => fireEvent.click(within(dialog()!).getByRole('button', { name: hg.auto.cancel }))];
+    for (const way of ways) {
+      way(); assert.ok(ask() !== null); await clean(ui.getByRole('dialog'));
+      await waitFor(() => assert.equal(document.activeElement?.textContent, hw.leave.stay));
+      fireEvent.click(within(ask()!).getByRole('button', { name: hw.leave.stay })); assert.ok(ask() === null); assert.equal(note().value, 'מילים חדשות');
+    }
+    escape(); escape(); assert.ok(ask() === null && dialog() !== null, 'a second Escape goes back to the words');
+    escape(); fireEvent.click(within(ask()!).getByRole('button', { name: hw.leave.go })); await waitFor(() => assert.ok(dialog() === null));
+  });
+  it('closing the page asks too, and not once the words are saved', async () => {
+    const { ui, note, dialog } = await typing();
+    const closing = () => { const e = new window.Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
+    assert.equal(closing(), false); fireEvent.change(note(), { target: { value: 'מילים' } }); assert.equal(closing(), true);
+    fireEvent.click(within(ui.getByRole('dialog')).getByRole('button', { name: hg.auto.save })); await waitFor(() => assert.ok(dialog() === null)); assert.equal(closing(), false);
+  });
+  it('moving from the panel does not throw them away either', async () => {
+    window.localStorage.setItem('swenlly.flow.view', 'map'); installFetch(base(flow())); const ui = mount(); await ui.findByRole('region', { name: hf.map.label });
+    fireEvent.click(ui.getByRole('button', { name: hf.step.notify })); const d = within(ui.getByRole('dialog'));
+    fireEvent.change(d.getByLabelText(hf.step.noteLabel), { target: { value: 'מילים' } }); fireEvent.click(d.getByRole('button', { name: hf.map.move }));
+    ui.getByRole('alertdialog', { name: hw.leave.title }); assert.equal((d.getByLabelText(hf.step.noteLabel) as HTMLInputElement).value, 'מילים');
+  });
+});
+
+describe('what the owner is told', () => {
+  const waiting = (a: AutomationView, sendingStopped: string | null) => ({ ...base(a), [`/api/automations/${A}`]: () => ({ json: { automation: a, sendingStopped } }) });
+  it('waiting for approval is said before turning on and while on, and never as a used-up quota', async () => {
+    const says = `${hf.flow.halted['approval']} ${hf.flow.meanwhile}`;
+    installFetch(waiting(flow(), 'approval')); const ui = mount(); await ui.findByText('פתיחה'); assert.ok(ui.queryByText(says) === null);
+    fireEvent.click(ui.getByRole('button', { name: hg.auto.turnOn })); await within(ui.getByRole('dialog')).findByText(says); await clean(ui.getByRole('dialog')); cleanup();
+    installFetch(waiting(flow({ status: 'active', activatedAt: '2026-12-02T10:00:00Z', planLimitedAt: '2026-12-20T10:00:00Z' }), 'approval'));
+    const on = mount(); await on.findByText(says); assert.ok(on.queryByText(new RegExp(hf.flow.halted['quota']!)) === null);
+  });
+  it('an archived group is marked on the step, in the list and on the map, at the start and in the ways out', async () => {
+    const a = flow({ trigger: { ...flow().trigger, kind: 'joined_group', groupId: G, groupName: 'לקוחות', broken: true }, exits: [{ kind: 'group', groupId: G, groupName: 'לקוחות', fileId: null, fileName: null, broken: true }] });
+    a.steps[4] = { ...a.steps[4]!, broken: 'group' };
+    for (const view of ['list', 'map']) {
+      window.localStorage.setItem('swenlly.flow.view', view); installFetch(base(a)); const ui = mount();
+      await ui.findByText(hf.step.broken['group']!); ui.getByText(hf.copy.startGone); assert.ok(ui.getAllByText(hf.exits.gone).length > 0); await clean(ui.container); cleanup();
+    }
+  });
+  it('a message is named without the advertising label, in a condition and in the list to choose from', async () => {
+    const a = flow(); a.steps[0] = { ...a.steps[0]!, subject: '[פרסומת] פתיחה' };
+    a.steps[1] = { ...a.steps[1]!, condition: { kind: 'message', messageId: M1, messageSubject: '[פרסומת] פתיחה', fileId: null, fileName: null, groupId: null, groupName: null } };
+    installFetch({ ...base(a), '/api/broadcasts': () => ({ json: { rows: [broadcastSummaryFixture({ id: P, subject: '[פרסומת] מבצע', status: 'sent' })], nextCursor: null } }) });
+    const ui = mount(); await ui.findByRole('heading', { level: 3, name: hf.check.message('פתיחה') });
+    fireEvent.click(ui.getByRole('button', { name: `${hf.step.edit}: ${hf.check.message('פתיחה')}` }));
+    await within(ui.getByRole('dialog')).findByRole('option', { name: /מבצע/ }); assert.ok(!within(ui.getByRole('dialog')).getAllByRole('option').some((o) => /\[/.test(o.textContent ?? '')));
+  });
+});
+
+describe('copies', () => {
+  it('a step is copied and its wait is asked at once; the whole automation opens as its copy, and what was left out is said', async () => {
+    const a = flow(), dup = { ...a, steps: [a.steps[0]!, mail(P, 2, 'פתיחה'), ...a.steps.slice(1)] }, B = 'aaaaaaaa-2222-4111-8111-111111111111';
+    const log = installFetch({ ...base(a), [`POST /api/automations/${A}/steps/${M1}/duplicate`]: () => ({ json: { automation: dup, stepId: P, droppedFiles: 1, droppedConditions: 0 } }),
+      [`POST /api/automations/${A}/duplicate`]: () => ({ json: { automation: { ...a, id: B, name: 'סדרה (2)' }, droppedFiles: 0, droppedConditions: 0 } }), [`/api/automations/${B}`]: () => ({ json: { automation: { ...a, id: B, name: 'סדרה (2)' } } }) });
+    const ui = mount(); await ui.findByText('פתיחה');
+    fireEvent.click(ui.getByRole('button', { name: `${hf.step.duplicate}: פתיחה` })); await ui.findByRole('dialog');
+    ui.getByText(new RegExp(hf.step.duplicated)); assert.equal(calls(log, 'POST', `/api/automations/${A}/steps/${M1}/duplicate`).length, 1);
+    fireEvent.click(within(ui.getByRole('dialog')).getByRole('button', { name: hg.auto.cancel }));
+    fireEvent.click(ui.getByRole('button', { name: hf.copy.open })); await ui.findByText('סדרה (2)'); ui.getByText(hf.copy.done);
+  });
+  it('while it is on a step is not copied, and the whole automation is', async () => {
+    installFetch(base(flow({ status: 'active', activatedAt: '2026-12-02T10:00:00Z' }))); const ui = mount(); await ui.findByText('פתיחה');
+    ui.getByRole('button', { name: hf.copy.open }); assert.ok(ui.queryByRole('button', { name: new RegExp(`^${hf.step.duplicate}:`) }) === null);
+  });
 });

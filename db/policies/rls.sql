@@ -451,8 +451,8 @@ GRANT SELECT, INSERT                         ON subscriber_moves     TO swenlly_
 GRANT SELECT, INSERT, UPDATE                 ON api_invites          TO swenlly_app;
 -- The triggers of 0406 call it as the role that made the change. Without this every confirmation and unsubscribe would fail.
 GRANT EXECUTE ON FUNCTION record_webhook_event(uuid, text, uuid, timestamptz) TO swenlly_app;
--- 0441: the trigger inserts a departure, or moves its date on.
-GRANT SELECT, INSERT, UPDATE                 ON group_departures     TO swenlly_app;
+-- 0441: the trigger inserts a departure, or moves its date on. The retention sweep deletes it.
+GRANT SELECT, INSERT, UPDATE, DELETE         ON group_departures     TO swenlly_app;
 -- FT-2 Phase 3. A skip is inserted by the owner and deleted by an un-skip; it is never updated.
 GRANT SELECT, INSERT, DELETE                 ON setup_step_skips     TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE                 ON setup_preferences    TO swenlly_app;

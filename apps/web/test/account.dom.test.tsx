@@ -296,9 +296,9 @@ const as = (p: { role: string; areas: string[] | null }) => ({ '/api/auth/me': o
 const PERSON = { '/api/subscribers/abc': ok({ subscriber: { id: 'abc', email: 'dan@example.com', name: null, status: 'ACTIVE', source: 'inbound_email', isTest: false, activatedAt: '2026-12-02T08:00:00Z', unsubscribedAt: null, pendingExpiresAt: null, inviteDueAt: null, createdAt: '2026-12-01T08:00:00Z', lastMessage: null },
   proof: null, timeline: [], profile: { groups: [], fields: {}, fromForm: [], lastSentAt: null, note: null, noteAt: null } }), '/api/automations/abc': () => ({ json: { automation: FLOW } }) };
 const FLOW = { id: 'abc', name: 'סדרה', status: 'draft', createdAt: '2026-12-01T10:00:00Z', activatedAt: null, planLimitedAt: null, repeatMonths: null, reviewDigest: 'a'.repeat(64), people: { active: 2, finished: 0, left: 0 },
-  trigger: { kind: 'form_confirmed', groupId: null, groupName: null, fileId: null, fileName: null, at: null, fieldId: null, fieldName: null, people: null, byDate: false, maxRepeatMonths: 24, fieldKind: null, formId: 'f1', formName: 'טופס', value: null, days: null }, exits: [],
+  trigger: { kind: 'form_confirmed', groupId: null, groupName: null, fileId: null, fileName: null, at: null, fieldId: null, fieldName: null, people: null, byDate: false, maxRepeatMonths: 24, broken: false, fieldKind: null, formId: 'f1', formName: 'טופס', value: null, days: null }, exits: [],
   steps: ['notify_owner', 'set_field'].map((kind, i) => ({ id: `s${i}`, kind, position: i + 1, delayMinutes: 0, parentId: null, path: null, number: null, broadcastId: null, subject: null, designed: false, lintStatus: null, heldUntil: null, condition: null, groupId: null, groupName: null,
-    fromGroupId: null, fromGroupName: null, fieldId: 'x1', fieldName: 'עיר', fieldKind: 'text', fieldValue: 'א', note: 'להתקשר', sent: 2, waiting: 0, upcoming: 0, skipped: 0, left: {}, answers: null })) };
+    fromGroupId: null, fromGroupName: null, fieldId: 'x1', fieldName: 'עיר', fieldKind: 'text', fieldValue: 'א', note: 'להתקשר', sent: 2, waiting: 0, upcoming: 0, skipped: 0, left: {}, answers: null, broken: null })) };
 const PATHS = ['', ...ALL_ROUTE_PATHS].filter((p, i, all) => all.indexOf(p) === i);
 const filled = (path: string): string => `/${path.replace(/:[A-Za-z]+/g, 'abc')}`;
 

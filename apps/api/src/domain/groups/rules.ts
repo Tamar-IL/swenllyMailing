@@ -14,6 +14,7 @@
  */
 import type { Tx } from '../../db/pool.ts';
 import { audit } from '../audit/log.ts';
+import { LATE_DAYS } from '../automations/flow.ts';
 import type { FieldKind } from '../people/values.ts';
 import { FIELD_OPS, conditionSql, groupsOf, parseCondition, type Condition } from './conditions.ts';
 import { GroupError } from './service.ts';
@@ -39,6 +40,20 @@ export function setsOf(rule: GroupRule): RuleSet[] {
 }
 /** Every condition of the rule, whatever set it stands in. */
 export const conditionsOf = (rule: GroupRule): Condition[] => setsOf(rule).flatMap((x) => x.conditions);
+/**
+ * What can move people in and out of the group: groups, fields and automations. A topic a reader chose, a form, a file or a
+ * mailing is named by an id too, and is none of these. A kind this list does not know counts with every id in it, so that a circle is never missed.
+ */
+export function movedBy(rule: GroupRule): string[] {
+  const own: Record<Condition['kind'], (c: never) => string[]> = {
+    group: groupsOf, groups: groupsOf, field: (c: { fieldId: string }) => [c.fieldId], automation: (c: { automationId: string }) => [c.automationId],
+    joined: none, broadcast: none, mailed: none, mail_count: none, source: none, import: none, file: none, file_count: none, form: none,
+    address: none, name: none, wrote: none, activity: none, topic: none, choice: none, bounce_count: none,
+  };
+  return [...new Set(conditionsOf(rule).flatMap((c) => (Object.hasOwn(own, c.kind) ? own[c.kind](c as never)
+    : JSON.stringify(c).match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi) ?? [])).map((id) => id.toLowerCase()))];
+}
+const none = (): string[] => [];
 /** The groups whose members the rule reads. */
 export const groupsRead = (rule: GroupRule): string[] => [...new Set(conditionsOf(rule).flatMap(groupsOf))];
 
@@ -169,16 +184,31 @@ export async function groupHeld(tx: Tx, tenantId: string, groupId: string): Prom
  * Bring the members in line with the rule. `busy` = left alone because a scheduled send is aimed at the group (or shows a
  * block to it), and the list the owner reviewed must not move under them. `joinedAt` is the date newcomers get: an
  * automation being switched on passes a date in its past, so that whoever already matches is not taken for new.
+ *
+ * WHEN DID IT HAPPEN? All that is known is "since the last time we looked". While an automation runs that is a minute ago. After
+ * it was off for months it is anybody's guess, and an automation that starts from this group would write to everyone who moved
+ * in or out in the meantime as if it were today. So after more than `LATE_DAYS` (what an automation itself calls too late) the
+ * move is dated where it starts nothing: a newcomer before the automation was on, a leaving in the distant past.
  */
 export async function refreshSmartGroup(tx: Tx, tenantId: string, groupId: string, at: Date, joinedAt: Date = at): Promise<Refreshed> {
   return refresh(tx, tenantId, groupId, at, joinedAt, await lockGroups(tx, tenantId, [groupId]));
 }
 type Refreshed = 'refreshed' | 'busy' | 'not_smart';
 
-/** Several in one transaction. One call for each would take their locks in an order of its own. */
-export async function refreshSmartGroups(tx: Tx, tenantId: string, groupIds: readonly string[], at: Date): Promise<void> {
-  const left = await lockGroups(tx, tenantId, groupIds);
-  for (const g of [...groupIds].sort()) if (left.has(g)) await refresh(tx, tenantId, g, at, at, left);
+/**
+ * Several in one transaction. One call for each would take their locks in an order of its own. `also` are plain groups to hold
+ * with them; `joinedAt` is `refreshSmartGroup`'s, for the group it belongs to, which goes first so that no other group's rule
+ * brings it up to date without that date. Returns the asked ones a waiting mailing holds still.
+ */
+export async function refreshSmartGroups(
+  tx: Tx, tenantId: string, groupIds: readonly string[], at: Date, opts: { also?: readonly string[]; joinedAt?: { groupId: string; at: Date } } = {},
+): Promise<Set<string>> {
+  const left = await lockGroups(tx, tenantId, groupIds, opts.also);
+  const first = opts.joinedAt?.groupId, busy = new Set<string>();
+  for (const g of [...new Set(groupIds)].sort((a, b) => Number(b === first) - Number(a === first) || (a < b ? -1 : 1))) {
+    if (left.has(g) && await refresh(tx, tenantId, g, at, g === first ? opts.joinedAt!.at : at, left) === 'busy') busy.add(g);
+  }
+  return busy;
 }
 
 /**
@@ -201,8 +231,8 @@ export async function lockGroups(tx: Tx, tenantId: string, groupIds: readonly st
 /** `left` are the groups held and not yet done. One a rule came to name while we waited is not held: saving that rule refreshed it. */
 async function refresh(tx: Tx, tenantId: string, groupId: string, at: Date, joinedAt: Date, left: Set<string>): Promise<Refreshed> {
   left.delete(groupId);
-  const g = await tx.query<{ rule: GroupRule | null }>(
-    `SELECT rule FROM groups WHERE tenant_id = $1 AND id = $2 AND rule IS NOT NULL AND archived_at IS NULL AND owner_saved_at IS NOT NULL`, [tenantId, groupId]);
+  const g = await tx.query<{ rule: GroupRule | null; rule_synced_at: Date | null }>(
+    `SELECT rule, rule_synced_at FROM groups WHERE tenant_id = $1 AND id = $2 AND rule IS NOT NULL AND archived_at IS NULL AND owner_saved_at IS NOT NULL`, [tenantId, groupId]);
   const rule = g.rows[0]?.rule;
   if (!rule) return 'not_smart';
   if (await groupHeld(tx, tenantId, groupId)) return 'busy';
@@ -213,13 +243,20 @@ async function refresh(tx: Tx, tenantId: string, groupId: string, at: Date, join
   const matching = `${MATCHING} AND (${c.where})`;
   const n = c.params.length + 3;
   await roomForSets(tx);
+  const last = g.rows[0]!.rule_synced_at;
+  const known = last !== null && at.getTime() - last.getTime() <= LATE_DAYS * 86_400_000;
+  // `app.now` is what the database dates a leaving with (0441).
+  if (!known) await tx.query(`SELECT set_config('app.now', $1, true)`, [new Date(0).toISOString()]);
   await tx.query(
     `DELETE FROM group_members gm WHERE gm.tenant_id = $1 AND gm.group_id = $${n} AND gm.subscriber_id NOT IN (${matching})`,
     [tenantId, at, ...c.params, groupId]);
+  if (!known) await tx.query(`SELECT set_config('app.now', $1, true)`, [at.toISOString()]);
+  const since = known ? joinedAt : (await tx.query<{ at: Date }>(
+    `SELECT least($3::timestamptz, min(activated_at)) AS at FROM automations WHERE tenant_id = $1 AND trigger_group_id = $2 AND trigger_kind::text = 'joined_group'`, [tenantId, groupId, joinedAt])).rows[0]!.at;
   await tx.query(
     `INSERT INTO group_members (tenant_id, group_id, subscriber_id, source, added_at)
      SELECT $1, $${n}, m.id, 'rule', $${n + 1}::timestamptz FROM (${matching}) m ON CONFLICT DO NOTHING`,
-    [tenantId, at, ...c.params, groupId, joinedAt]);
+    [tenantId, at, ...c.params, groupId, since]);
   await tx.query(`UPDATE groups SET rule_synced_at = $3 WHERE tenant_id = $1 AND id = $2`, [tenantId, groupId, at]);
   return 'refreshed';
 }

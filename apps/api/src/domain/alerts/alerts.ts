@@ -75,7 +75,7 @@ export type AlertClass =
   | 'jobs.reaper_reclaimed'
   | 'jobs.dead'                     // a job nobody will retry
   | 'broadcast.stalled'             // a mailing with no job, restarted; or waiting on the provider for a day
-
+  | 'automation.failing'            // one automation cannot be moved on; the others go on
   | 'worker.healthz_db_failure'
   // Drive connection tier (architecture §2.5/§3.4).
   | 'integration.drive_unavailable'   // a delivery fell back off a customer's dead/absent Drive
@@ -231,7 +231,7 @@ export async function raiseOperatorAlert(
 }
 
 /** An owner met "waiting for our approval": whoever approves accounts hears about it, once in a window for the account. */
-export const raiseApprovalWait = (tx: Tx, queue: Queue, tenantId: string, what: 'broadcast' | 'manual_add', at: Date, windowSeconds: number): Promise<RaiseResult> =>
+export const raiseApprovalWait = (tx: Tx, queue: Queue, tenantId: string, what: 'broadcast' | 'manual_add' | 'automation', at: Date, windowSeconds: number): Promise<RaiseResult> =>
   raiseOperatorAlert(tx, queue, { class: 'account.awaiting_trial_approval', tenantId,
     subject: `trial tenant ${tenantId} is waiting for approval (scripts/billing.ts approve-trial)`, detail: { what } }, at, windowSeconds);
 

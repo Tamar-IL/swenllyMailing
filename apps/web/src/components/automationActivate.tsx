@@ -13,7 +13,7 @@ import { ExitList, StepIcon, pathWord, question, stepTitle } from './flowView.ts
 import { flows as hf } from '../i18n/index.ts';
 import { growth as hg } from '../i18n/index.ts';
 import { main as he } from '../i18n/index.ts';
-import { api, type ActivateOutcome, type AutomationView, type BroadcastReport, type FlowProblem, type LintFinding, type StepProblem } from '../lib/api.ts';
+import { api, type ActivateOutcome, type AutomationView, type BroadcastReport, type FlowProblem, type LintFinding, type SendingStop, type StepProblem } from '../lib/api.ts';
 import { codeOf } from '../lib/ft2.ts';
 import { parentsOf } from '../lib/flow.ts';
 import { useQuery } from '../lib/hooks.tsx';
@@ -42,9 +42,14 @@ export function StepContent({ broadcastId }: { broadcastId: string }) {
   );
 }
 
+/** Why nothing goes out, in the dialog that turns it on and on the page once it is on. */
+export const StoppedNote = ({ why }: { why: SendingStop }) => <InfoStrip tone="warn"><p>{hf.flow.halted[why]} {hf.flow.meanwhile}</p></InfoStrip>;
+
 export function ActivateDialog({
-  automation, open, onClose, onDone, onStale,
+  automation, open, onClose, onDone, onStale, stopped,
 }: {
+  /** Why its messages would wait if it were on now. */
+  stopped: SendingStop | null;
   automation: AutomationView; open: boolean; onClose: () => void;
   onDone: (a: AutomationView) => void;
   /** The automation changed under the owner: fetch it again. Nothing was committed. */
@@ -98,6 +103,7 @@ export function ActivateDialog({
       <h4 className="dialog-sub" tabIndex={-1} data-autofocus>{hg.auto.activateWho}</h4>
       <p><strong>{triggerSentence(automation.trigger)}</strong>. {triggerWho(automation)}</p>
       {triggerNotes(automation).map((n) => <p key={n} className="footnote">{n}</p>)}
+      {stopped ? <StoppedNote why={stopped} /> : null}
       <h4 className="dialog-sub">{hf.activate.what}</h4>
       <ol className="activate-list">
         {steps.map((s) => {

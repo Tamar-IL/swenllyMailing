@@ -63,7 +63,7 @@ const noAxeViolations = async (node: Element) => {
 const step = (over: Record<string, unknown> = {}) => ({
   id: over['broadcastId'] ?? B1, kind: 'message', number: over['position'] ?? 1, parentId: null, path: null, condition: null, groupId: null, groupName: null, note: null,
   broadcastId: B1, position: 1, delayMinutes: 0, subject: 'ברוכים הבאים', designed: false, lintStatus: 'pass', sent: 0, waiting: 0, heldUntil: null,
-  upcoming: 0, skipped: 0, left: {}, answers: null, ...over,
+  upcoming: 0, skipped: 0, left: {}, answers: null, broken: null, ...over,
 });
 const automation = (over: Record<string, unknown> = {}) => ({
   id: A1, name: 'קבלת פנים', status: 'draft', trigger: { kind: 'subscribed', groupId: null, groupName: null, fileId: null, fileName: null, at: null, fieldId: null, fieldName: null, people: null, byDate: false, maxRepeatMonths: 24 },

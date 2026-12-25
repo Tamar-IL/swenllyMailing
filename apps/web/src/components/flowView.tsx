@@ -13,11 +13,11 @@ import type { AutomationExit, AutomationStep, AutomationView } from '../lib/api.
 
 export function question(c: NonNullable<AutomationStep['condition']>): string {
   if (c.kind === 'file') return hf.check.file(c.fileName, c.fileId === null);
-  return c.kind === 'group' ? hf.check.group(c.groupName) : hf.check.message(c.messageSubject);
+  return c.kind === 'group' ? hf.check.group(c.groupName) : hf.check.message(c.messageSubject === null ? null : bareName(c.messageSubject));
 }
-/** What a step does, in one line. */
 /** What the owner calls it. The advertising label is on every message, so on this screen it is only noise; the review before turning on shows it. */
 export const bareName = (subject: string | null): string => stripSubjectLabel(subject ?? '');
+/** What a step does, in one line. */
 export function stepTitle(s: AutomationStep): string {
   switch (s.kind) {
     case 'message': return bareName(s.subject);
@@ -50,7 +50,7 @@ export function ExitList({ automation: a }: { automation: AutomationView }) {
     <ul className="exit-list">
       <li>{hf.exits.always}</li>
       {ownExit(a) ? <li>{ownExit(a)}</li> : null}
-      {a.exits.map((x) => <li key={`${x.kind}:${x.fileId ?? x.groupId ?? ''}`}>{exitText(x)}</li>)}
+      {a.exits.map((x) => <li key={`${x.kind}:${x.fileId ?? x.groupId ?? ''}`}>{exitText(x)}{x.broken ? <strong> {hf.exits.gone}</strong> : null}</li>)}
     </ul>
   );
 }
@@ -84,6 +84,9 @@ export const StepIcon = ({ kind }: { kind: AutomationStep['kind'] }) => (
   <svg className={`flow-icon flow-icon--${kind}`} viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{ICONS[kind]}</svg>
 );
 
+/** What it points at is gone, said on the step itself: turning on is refused for it. */
+export const BrokenNote = ({ step: s }: { step: AutomationStep }) => (s.broken === null ? null : <p className="timeline__held">{hf.step.broken[s.broken]}</p>);
+
 export type FlowViewProps = {
   automation: AutomationView;
   /** Buttons under a step, extra facts inside it, and "add here" at the foot of a path (`null` = the main line). */
@@ -103,6 +106,7 @@ function StepItem({ step: s, view }: { step: AutomationStep; view: FlowViewProps
           <p className="flow-card__when">{delayLabel(s.delayMinutes)}{s.number === null ? '' : ` · ${hf.flow.messageNumber(s.number)}`}</p>
           <h3 className="flow-card__title">{s.kind === 'message' ? <UserText value={bareName(s.subject)} /> : stepTitle(s)}</h3>
           {s.note ? <p className="flow-card__note">{hf.step.noteIs(s.note)}</p> : null}
+          <BrokenNote step={s} />
           {view.details?.(s)}
           {view.numbers ? <StepNumbers step={s} /> : null}
           {view.actions?.(s)}

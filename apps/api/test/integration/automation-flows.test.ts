@@ -58,7 +58,12 @@ const stepOf = (a: AutomationView, id: string): AutomationStep => a.steps.find((
 const newDateField = async (w: World, name: string): Promise<string> => (await sql<{ id: string }>(w, `INSERT INTO subscriber_fields (tenant_id, name, kind, position, created_at) VALUES ($1,$2,'date',0,$3) RETURNING id`, [w.shop.id, name, w.clock.now()])).rows[0]!.id;
 const setDate = (w: World, field: string, id: string, value: string) => sql(w, `INSERT INTO subscriber_field_values (tenant_id, subscriber_id, field_id, value_date, updated_at) VALUES ($1,$2,$3,$4,$5)`, [w.shop.id, id, field, value, w.clock.now()]);
 const person = async (w: World, email: string): Promise<string> => { await subscribeAndConfirm(w.t, w.shop, email); return (await sql<{ id: string }>(w, `SELECT id FROM subscribers WHERE email = $1`, [email])).rows[0]!.id; };
-const until = async (w: World, iso: string): Promise<void> => { const ms = Date.parse(iso) - w.clock.now().getTime(); assert.ok(ms > 0, iso); await pass(w, ms); await tick(w); };
+/** To that moment. The worker was awake on the way: after a long jump it also looks a day before, as it does every minute. */
+const until = async (w: World, iso: string): Promise<void> => {
+  const left = (): number => Date.parse(iso) - w.clock.now().getTime(); assert.ok(left() > 0, iso);
+  if (left() > 6 * DAY) { await pass(w, left() - DAY); await tick(w); }
+  await pass(w, left()); await tick(w);
+};
 
 let n = 0;
 async function newFile(w: World, name = 'מחירון.pdf'): Promise<string> {

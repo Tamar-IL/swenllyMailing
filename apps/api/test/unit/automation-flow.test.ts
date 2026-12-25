@@ -46,8 +46,8 @@ describe('circles', () => {
 });
 
 describe('the walk of the trial', () => {
-  const s = (o: Partial<AutomationStep> & { id: string; kind: AutomationStep['kind'] }): AutomationStep => ({ position: 1, delayMinutes: 0, parentId: null, path: null, number: null, broadcastId: null, subject: null, designed: false, lintStatus: null, heldUntil: null, condition: null, groupId: null, groupName: null, fromGroupId: null, fromGroupName: null, fieldId: null, fieldName: null, fieldKind: null, fieldValue: null, note: null, sent: 0, waiting: 0, upcoming: 0, skipped: 0, left: {}, answers: null, ...o });
-  const flow = (steps: AutomationStep[], exits: AutomationView['exits'] = []): Pick<AutomationView, 'steps' | 'exits' | 'trigger'> => ({ steps, exits, trigger: { kind: 'joined_group', groupId: 'start', groupName: null, fileId: null, fileName: null, at: null, fieldId: null, fieldName: null, fieldKind: null, formId: null, formName: null, value: null, days: null, people: null, byDate: false, maxRepeatMonths: 24 } });
+  const s = (o: Partial<AutomationStep> & { id: string; kind: AutomationStep['kind'] }): AutomationStep => ({ position: 1, delayMinutes: 0, parentId: null, path: null, number: null, broadcastId: null, subject: null, designed: false, lintStatus: null, heldUntil: null, condition: null, groupId: null, groupName: null, fromGroupId: null, fromGroupName: null, fieldId: null, fieldName: null, fieldKind: null, fieldValue: null, note: null, sent: 0, waiting: 0, upcoming: 0, skipped: 0, left: {}, answers: null, broken: null, ...o });
+  const flow = (steps: AutomationStep[], exits: AutomationView['exits'] = []): Pick<AutomationView, 'steps' | 'exits' | 'trigger'> => ({ steps, exits, trigger: { kind: 'joined_group', groupId: 'start', groupName: null, fileId: null, fileName: null, at: null, fieldId: null, fieldName: null, fieldKind: null, formId: null, formName: null, value: null, days: null, people: null, byDate: false, maxRepeatMonths: 24, broken: false } });
   const facts = { active: true, sendable: true, answers: new Map<string, boolean>(), had: new Set<string>(), groups: new Set<string>() };
   const ask = (id: string, groupId: string) => s({ id, kind: 'check', condition: { kind: 'group', groupId, groupName: null, fileId: null, fileName: null, messageId: null, messageSubject: null } });
   const at = new Date('2026-11-10T09:00:00Z');
@@ -62,7 +62,7 @@ describe('the walk of the trial', () => {
     assert.equal(walk(left, at, { ...facts, groups: new Set(['start']) }, new Map(), true).entries[0]!.result, 'no');
   });
   it('adding someone to an exit group ends their series; so does being off the list', () => {
-    const exits = [{ kind: 'group' as const, groupId: 'g', fileId: null, groupName: null, fileName: null }];
+    const exits = [{ kind: 'group' as const, groupId: 'g', fileId: null, groupName: null, fileName: null, broken: false }];
     const r = walk(flow([s({ id: 'add', kind: 'add_to_group', groupId: 'g' }), s({ id: 'm', kind: 'message' })], exits), at, facts, new Map(), true);
     assert.deepEqual([r.stoppedBy, r.entries.length], ['group', 1]);
     assert.deepEqual(walk(flow([s({ id: 'm', kind: 'message' })]), at, { ...facts, active: false }, new Map(), true), { entries: [], stoppedBy: 'removed' });

@@ -13,6 +13,7 @@ import { api, signIn, signInEditor, type Session } from '../helpers/dashboard.ts
 import { maxRepeatMonths, type AutomationView } from '../../src/domain/automations/service.ts';
 import type { RuleOptions } from '../../src/domain/groups/options.ts';
 import { refreshSmartGroup, refreshSmartGroups, setRule, type GroupRule } from '../../src/domain/groups/rules.ts';
+import { sweepTenant } from '../../src/domain/automations/sweep.ts';
 import { manualClock, type ManualClock } from '../../src/lib/clock.ts';
 
 const DAY = 86_400_000;
@@ -165,6 +166,25 @@ describe('smart groups: rules', () => {
       () => t.db.withTenant(shop.id, (tx) => refreshSmartGroups(tx, shop.id, [b, a], now)),
       () => t.db.withTenant(shop.id, (tx) => setRule(tx, { tenantId: shop.id, userId: user, groupId: d, rule, at: now }))), ['done', 'done']);
     assert.deepEqual(await members(d), ['moshe@other.example', 'new@reader.example']);
+  });
+
+  it('a sweep takes every group its flow reads in that order too, and so does turning an automation on', async () => {
+    for (const how of ['sweep', 'activate'] as const) {
+      const [a, b, c, d] = await chain([2], [], [], []) as [string, string, string, string];
+      const [user, now] = [await userId(), clock.now()];
+      const rule = all({ kind: 'groups', op: 'all', groupIds: [b, c] }, RECENT);
+      await own(`UPDATE groups SET rule = $2 WHERE id = $1`, [d, JSON.stringify(rule)]);
+      const flow = (await ok<{ automation: AutomationView }>('POST', '/api/automations', { name: `סדר ${how}`, trigger: { kind: 'joined_group', groupId: a } })).automation;
+      await ok('POST', `/api/automations/${flow.id}/steps`, { kind: 'notify_owner', note: 'x', delayMinutes: 0 });
+      const made = (await ok<{ automation: AutomationView }>('PATCH', `/api/automations/${flow.id}`, { exits: [{ kind: 'group', groupId: b }] })).automation;
+      const on = () => ok<{ ok: boolean }>('POST', `/api/automations/${flow.id}/activate`, { reviewDigest: made.reviewDigest, acknowledgeWarnings: true }).then((r) => assert.equal(r.ok, true, JSON.stringify(r)));
+      if (how === 'sweep') await on();
+      // Straight to the sweep of one business: the turn of the worker would try again, and hide it.
+      const first = how === 'activate' ? on : () => t.db.withTenant(shop.id, (tx) => sweepTenant(tx, t.app.queue, shop.id, clock.now(), { billingEnabled: false, only: flow.id }));
+      assert.deepEqual(await race(`SELECT 1 FROM groups WHERE id = '${c}' FOR UPDATE`, first,
+        () => t.db.withTenant(shop.id, (tx) => setRule(tx, { tenantId: shop.id, userId: user, groupId: d, rule, at: now }))), ['done', 'done'], how);
+      await ok('POST', `/api/automations/${flow.id}/pause`);
+    }
   });
 
   it('a rule that asks about an automation waits for it before it holds a group, as turning the automation on does', async () => {

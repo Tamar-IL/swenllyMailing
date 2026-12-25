@@ -8,21 +8,30 @@
  * (one per run and step), written in the same transaction as its effect. A message is also held by
  * UNIQUE (broadcast_id, subscriber_id, occurrence), whatever this file does.
  *
+ * WHO IS LEFT ALONE WHEN IN DOUBT. A message to somebody it is not for cannot be taken back, a missed one can be made up for.
+ * So an event whose time is not known, or that is from before the automation was on, starts nothing.
+ *
+ * ONE AT A TIME. Each automation is moved in a transaction of its own (`sweepAutomations`): what one cannot do is undone for
+ * it alone, tried again after a while, and told to the operator. The others go on.
+ *
  * ONE CLOCK: `at` is the caller's. No statement here reads the database clock.
  */
 import type { Db, Tx } from '../../db/pool.ts';
 import type { Queue } from '../../jobs/queue.ts';
 import { restUntil } from '../../lib/restTimes.ts';
+import { raiseOperatorAlert } from '../alerts/alerts.ts';
 import { audit } from '../audit/log.ts';
 import { automationAllowance } from '../billing/entitlements.ts';
 import { automationWritesSql } from '../broadcast/sendable.ts';
-import { groupHeld, refreshSmartGroup } from '../groups/rules.ts';
+import { lastSignsSql } from '../groups/conditions.ts';
+import { groupHeld, refreshSmartGroups } from '../groups/rules.ts';
 import { findTenantById } from '../tenant/resolveAddress.ts';
 import { VALUE_SQL, fieldDefs, writeValues } from '../people/fields.ts';
 import { LATE_DAYS, MAX_ROUNDS, STEP_ORDER_SQL, STEP_PARENTS_SQL, orderSteps, type FlowStep, type LeftReason, type TriggerKind } from './flow.ts';
 
 /** People moved per step, and let in per automation, in one sweep. The rest wait a minute; the transaction stays short. */
 export const SWEEP_BATCH = 5_000;
+const DAY_MS = 86_400_000;
 const NOTICE_EVERY_MS = 3_600_000;
 const NOTICE_NAMES = 20;
 /** Why a row in the send queue was dropped when its person left. It never went out, so it does not count as received. */
@@ -76,23 +85,25 @@ export const checkRef = (s: Pick<FlowStep, 'checkKind' | 'groupId' | 'messageId'
 const DAY_ZERO = `DATE '2000-01-01'`;
 /** Does the value row `v` say what the automation `a` waits for? A text is compared as in a smart group: without regard to capitals. */
 const SAYS = `(a.trigger_value IS NULL OR lower(${VALUE_SQL}) = lower(a.trigger_value))`;
-/**
- * The last time we know this person did something: joined, was given a file they asked for, or wrote to one of our addresses
- * (DMARC-verified, or a stranger could write it for them). The same signs as "no sign of life" in a smart group. An answer
- * to a mailing goes to the owner's own mailbox and is not seen here; opens are never measured.
- */
-const LAST_SIGN = `greatest(s.activated_at,
-     (SELECT max(fr.resolved_at) FROM file_requests fr WHERE fr.tenant_id = s.tenant_id AND fr.requester_email = s.email AND fr.state = 'granted'),
-     (SELECT max(im.received_at) FROM inbound_messages im WHERE im.tenant_id = s.tenant_id AND im.from_address = s.email AND im.dmarc = 'pass'))`;
 /** Whole days of 24 hours: a change of the clock in between moves nobody. */
 const QUIET_FOR = `make_interval(hours => 24 * a.trigger_days)`;
+
+/** Has this person been on the list before the stay they are in now? */
+const CAME_BACK = `EXISTS (SELECT 1 FROM subscriber_moves m WHERE m.tenant_id = s.tenant_id AND m.subscriber_id = s.id AND m.kind = 'joined' AND m.at < s.activated_at)`;
+/** This automation already went to its end for them since `then`: coming back to the list does not make the same event a new one.
+ *  A value and not an EXISTS: as a join, one person's runs were compared with everybody's (24 s for 50,000). */
+const HAD_IT = (who: string, then: string): string => `coalesce((SELECT max(q.started_at) FROM automation_runs q WHERE q.automation_id = $5 AND q.subscriber_id = ${who} AND q.status = 'finished') >= ${then}, false)`;
+/** A correction of a date is not another event: this close to a day they already got something for, nothing starts again. */
+const SAME_DAY_NEARLY = 7;
 
 /** When each person's clock started. `$1` tenant, `$3` the trigger's group, file, date, field or form, `$4` nobody before this, `$2` now, `$5` the automation. */
 const EVENTS: Record<TriggerKind, () => string> = {
   subscribed: () => `SELECT s.id AS subscriber_id, s.activated_at AS at, 0 AS occurrence FROM subscribers s WHERE s.tenant_id = $1 AND $3::text IS NULL AND s.activated_at > $4`,
   // An imported person is in the group before they have confirmed; their clock starts when they can first be written to.
+  // Whoever was in the group before it was on, left the list and came back is not new in it.
   joined_group: () => `SELECT gm.subscriber_id, greatest(gm.added_at, s.activated_at) AS at, 0 AS occurrence FROM group_members gm JOIN subscribers s ON s.tenant_id = gm.tenant_id AND s.id = gm.subscriber_id
-     WHERE gm.tenant_id = $1 AND gm.group_id = $3::text::uuid AND greatest(gm.added_at, s.activated_at) > $4`,
+     WHERE gm.tenant_id = $1 AND gm.group_id = $3::text::uuid AND greatest(gm.added_at, s.activated_at) > $4 AND NOT ${HAD_IT('gm.subscriber_id', 'gm.added_at')}
+       AND (gm.added_at > $4 OR NOT ${CAME_BACK} OR EXISTS (SELECT 1 FROM automation_runs q WHERE q.automation_id = $5 AND q.subscriber_id = gm.subscriber_id))`,
   // `resolved_at`, not `created_at`: the latter is written by the database's own clock.
   file_requested: () => `SELECT s.id AS subscriber_id, min(fr.resolved_at) AS at, 0 AS occurrence FROM file_requests fr JOIN subscribers s ON s.tenant_id = fr.tenant_id AND s.email = fr.requester_email
      WHERE fr.tenant_id = $1 AND fr.file_id = $3::text::uuid AND fr.state = 'granted' AND fr.resolved_at > $4 GROUP BY s.id`,
@@ -109,31 +120,34 @@ const EVENTS: Record<TriggerKind, () => string> = {
      CROSS JOIN LATERAL (SELECT ((m.m + (least(extract(day FROM v.value)::int, extract(day FROM m.m + interval '1 month - 1 day')::int) - 1)) + time '09:00') AT TIME ZONE 'Asia/Jerusalem' AS at) d
      JOIN subscribers s ON s.tenant_id = $1 AND s.id = v.subscriber_id
      WHERE v.value IS NOT NULL AND d.at > $4 AND s.activated_at <= d.at`,
-  // Only while they are still out: whoever is back has nothing to be told.
-  left_group: () => `SELECT d.subscriber_id, d.left_at AS at, 0 AS occurrence FROM group_departures d WHERE d.tenant_id = $1 AND d.group_id = $3::text::uuid AND d.left_at > $4
+  // Only while they are still out: whoever is back has nothing to be told. And only as a reader: not somebody who was off the
+  // list at the time, whose present stay began later.
+  left_group: () => `SELECT d.subscriber_id, d.left_at AS at, 0 AS occurrence FROM group_departures d JOIN subscribers s ON s.tenant_id = d.tenant_id AND s.id = d.subscriber_id AND s.activated_at <= d.left_at WHERE d.tenant_id = $1 AND d.group_id = $3::text::uuid AND d.left_at > $4
      AND NOT EXISTS (SELECT 1 FROM group_members gm WHERE gm.tenant_id = d.tenant_id AND gm.group_id = d.group_id AND gm.subscriber_id = d.subscriber_id)`,
-  // `updated_at` moves only when the value does (`writeValues`). A value that came with an import counts from when they can first be written to.
+  // `updated_at` moves only when the value does (`writeValues`). A value that came with an import counts from when they can
+  // first be written to. One from before the automation was on never counts, whatever happens to the person later.
   field_set: () => `SELECT v.subscriber_id, greatest(v.updated_at, s.activated_at) AS at, 0 AS occurrence FROM automations a
      JOIN subscriber_field_values v ON v.tenant_id = a.tenant_id AND v.field_id = $3::text::uuid JOIN subscribers s ON s.tenant_id = v.tenant_id AND s.id = v.subscriber_id
-     WHERE a.tenant_id = $1 AND a.id = $5 AND ${SAYS} AND greatest(v.updated_at, s.activated_at) > $4`,
+     WHERE a.tenant_id = $1 AND a.id = $5 AND ${SAYS} AND v.updated_at > $4 AND NOT ${HAD_IT('v.subscriber_id', 'v.updated_at')}`,
   // Every "yes", in order: the first lets them in, a later one only after they had left.
   form_confirmed: () => `SELECT f.subscriber_id, f.decided_at AS at, 0 AS occurrence FROM signup_form_submissions f
      WHERE f.tenant_id = $1 AND f.form_id = $3::text::uuid AND f.state = 'confirmed' AND NOT f.is_test AND f.subscriber_id IS NOT NULL AND f.decided_at > $4`,
-  // 09:00 in Israel, that many days from each person's own date. "Before" is over once the day itself is.
+  // 09:00 in Israel, that many days from each person's own date. "Before" is over once the day itself is. A date close to one
+  // they already got a message for is that same event, corrected.
   date_offset: () => `SELECT v.subscriber_id, d.at, v.value_date - ${DAY_ZERO} AS occurrence FROM automations a
      JOIN subscriber_field_values v ON v.tenant_id = a.tenant_id AND v.field_id = $3::text::uuid AND v.value_date >= ${DAY_ZERO} AND v.value_date BETWEEN $2::timestamptz::date - 800 AND $2::timestamptz::date + 400
      CROSS JOIN LATERAL (SELECT ((v.value_date + a.trigger_days) + time '09:00') AT TIME ZONE 'Asia/Jerusalem' AS at) d
      JOIN subscribers s ON s.tenant_id = v.tenant_id AND s.id = v.subscriber_id
-     WHERE a.tenant_id = $1 AND a.id = $5 AND d.at > $4 AND s.activated_at <= d.at AND (a.trigger_days >= 0 OR ($2::timestamptz AT TIME ZONE 'Asia/Jerusalem')::date <= v.value_date)`,
-  // Whoever became quiet since it was switched on. First whoever did something in the days that count, then whether it was the last thing.
+     WHERE a.tenant_id = $1 AND a.id = $5 AND d.at > $4 AND s.activated_at <= d.at AND (a.trigger_days >= 0 OR ($2::timestamptz AT TIME ZONE 'Asia/Jerusalem')::date <= v.value_date)
+       AND 0 = (SELECT count(*) FROM automation_runs q JOIN automation_steps x ON x.automation_id = q.automation_id AND x.kind = 'message'
+                         JOIN broadcast_recipients br ON br.broadcast_id = x.id AND br.subscriber_id = q.subscriber_id AND br.occurrence = q.occurrence AND br.status NOT IN ('failed', 'skipped')
+                        WHERE q.automation_id = $5 AND q.subscriber_id = v.subscriber_id AND q.occurrence <> v.value_date - ${DAY_ZERO}
+                          AND abs(q.occurrence - (v.value_date - ${DAY_ZERO})) <= greatest(abs(a.trigger_days), ${SAME_DAY_NEARLY}))`,
+  // Whoever became quiet since it was switched on, by the same signs as "no sign of life" in a smart group: their last one is in the days that count, `$13` to `$14`.
   quiet: () => `SELECT s.id AS subscriber_id, q.at, 0 AS occurrence FROM automations a
-     CROSS JOIN LATERAL (SELECT greatest($4::timestamptz, $2::timestamptz - make_interval(mins => $6::int, days => $7::int)) - ${QUIET_FOR} AS since, $2::timestamptz - ${QUIET_FOR} AS until) w
-     JOIN subscribers s ON s.tenant_id = a.tenant_id AND s.status = 'ACTIVE' AND s.id IN (
-       SELECT x.id FROM subscribers x WHERE x.tenant_id = $1 AND x.activated_at > w.since AND x.activated_at <= w.until
-       UNION SELECT x.id FROM file_requests fr JOIN subscribers x ON x.tenant_id = fr.tenant_id AND x.email = fr.requester_email WHERE fr.tenant_id = $1 AND fr.state = 'granted' AND fr.resolved_at > w.since AND fr.resolved_at <= w.until
-       UNION SELECT x.id FROM inbound_messages im JOIN subscribers x ON x.tenant_id = im.tenant_id AND x.email = im.from_address WHERE im.tenant_id = $1 AND im.dmarc = 'pass' AND im.received_at > w.since AND im.received_at <= w.until)
-     CROSS JOIN LATERAL (SELECT ${LAST_SIGN} + ${QUIET_FOR} AS at) q
-     WHERE a.tenant_id = $1 AND a.id = $5 AND $3::text IS NULL AND q.at > $4`,
+     JOIN subscribers s ON s.tenant_id = a.tenant_id AND s.status = 'ACTIVE' LEFT JOIN ${lastSignsSql('$13::timestamptz')} w ON w.who = s.email
+     CROSS JOIN LATERAL (SELECT greatest(s.activated_at, w.at) + ${QUIET_FOR} AS at) q
+     WHERE a.tenant_id = $1 AND a.id = $5 AND $3::text IS NULL AND q.at > $4 AND greatest(s.activated_at, w.at) > $13 AND greatest(s.activated_at, w.at) < $14::timestamptz`,
 };
 /** Triggers whose events are told apart by a date, and not by "the first time". */
 const BY_DATE: readonly TriggerKind[] = ['yearly_date', 'date_offset'];
@@ -144,7 +158,7 @@ const eventsOf = (a: Active): string => (a.repeat_months === null ? EVENTS[a.tri
   : a.trigger_kind === 'file_requested' ? EVERY_REQUEST('fr.file_id = $3::text::uuid')
     : a.trigger_kind === 'any_file_requested' ? EVERY_REQUEST('$3::text IS NULL') : EVENTS[a.trigger_kind]());
 
-type Active = { id: string; trigger_kind: TriggerKind; ref: string | null; activated_at: Date; trigger_group_id: string | null; plan_limited_at: Date | null; repeat_months: number | null; repeat_since: Date | null };
+type Active = { id: string; trigger_kind: TriggerKind; trigger_days: number | null; ref: string | null; activated_at: Date; trigger_group_id: string | null; plan_limited_at: Date | null; repeat_months: number | null; repeat_since: Date | null };
 
 const AGAIN = `$11::int IS NOT NULL AND p.status <> 'active' AND e.at > $12::timestamptz AND e.at > p.started_at
   AND (e.at AT TIME ZONE 'Asia/Jerusalem')::date >= ((p.started_at AT TIME ZONE 'Asia/Jerusalem')::date + make_interval(months => $11::int))::date`;
@@ -164,6 +178,8 @@ const NEXT_GO = `SELECT e.occurrence, 1 AS round WHERE p.round IS NULL
 async function enter(tx: Tx, tenantId: string, a: Active, steps: readonly FlowStep[], at: Date, batch: number): Promise<void> {
   if (steps.length === 0) return;
   const longest = Math.max(...steps.map((s) => s.delayMinutes));
+  const quiet = (a.trigger_days ?? 0) * DAY_MS;
+  const window = a.trigger_kind !== 'quiet' ? [] : [new Date(Math.max(a.activated_at.getTime(), at.getTime() - longest * 60_000 - LATE_DAYS * DAY_MS) - quiet), new Date(at.getTime() - quiet)];
   const r = await tx.query<{ id: string }>(
     `INSERT INTO automation_runs (tenant_id, automation_id, subscriber_id, occurrence, round, started_at, created_at)
      SELECT DISTINCT ON (e.at, e.subscriber_id) $1::uuid, $5::uuid, e.subscriber_id, g.occurrence, g.round, e.at, $2::timestamptz
@@ -176,13 +192,15 @@ async function enter(tx: Tx, tenantId: string, a: Active, steps: readonly FlowSt
         AND s.status = 'ACTIVE' AND NOT s.is_test
       ORDER BY e.at, e.subscriber_id LIMIT $9
      ON CONFLICT DO NOTHING RETURNING id`,
-    [tenantId, at, a.ref, a.activated_at, a.id, longest, LATE_DAYS, MAX_ROUNDS, batch, BY_DATE.includes(a.trigger_kind), a.repeat_months, a.repeat_since]);
+    [tenantId, at, a.ref, a.activated_at, a.id, longest, LATE_DAYS, MAX_ROUNDS, batch, BY_DATE.includes(a.trigger_kind), a.repeat_months, a.repeat_since, ...window]);
   await advance(tx, tenantId, r.rows.map((x) => x.id));
 }
 
 /**
  * Put each run in front of its next step: the first, in THE order, that it has not passed and that is on its path.
- * Always computed from the flow as it is, so an edit made while paused is picked up by calling this again for everyone.
+ * Always computed from the flow as it is, so an edit made while paused is picked up by calling this again for everyone. "On its
+ * path" is asked of every condition the step stands in, not of the nearest alone: a condition that was answered on the main line
+ * and then moved into another one keeps its answer, and the person may have gone the other way there.
  */
 export async function advance(tx: Tx, tenantId: string, runs: readonly string[] | { automationId: string }): Promise<void> {
   if (Array.isArray(runs) && runs.length === 0) return;
@@ -196,6 +214,7 @@ export async function advance(tx: Tx, tenantId: string, runs: readonly string[] 
                SELECT x.id, x.delay_minutes FROM automation_steps x ${STEP_PARENTS_SQL}
                 WHERE x.automation_id = q.automation_id AND NOT (x.id = ANY(d.passed))
                   AND (x.parent_id IS NULL OR x.parent_id::text || ':' || x.path = ANY(d.answers))
+                  AND (p.parent_id IS NULL OR p.parent_id::text || ':' || p.path = ANY(d.answers))
                 ORDER BY ${STEP_ORDER_SQL} LIMIT 1) x ON true
               WHERE q.tenant_id = $1 AND q.status = 'active' AND ${Array.isArray(runs) ? 'q.id = ANY($2::uuid[])' : 'q.automation_id = $2::uuid'}) n
       WHERE r.tenant_id = $1 AND r.id = n.run_id`, [tenantId, Array.isArray(runs) ? runs : (runs as { automationId: string }).automationId]);
@@ -206,7 +225,9 @@ export async function advance(tx: Tx, tenantId: string, runs: readonly string[] 
 const IN_TRIGGER_GROUP = `EXISTS (SELECT 1 FROM group_members gm WHERE gm.tenant_id = q.tenant_id AND gm.group_id = a.trigger_group_id AND gm.subscriber_id = q.subscriber_id)`;
 /** This run has passed a step that did it. */
 const didItself = (what: string): string => `EXISTS (SELECT 1 FROM automation_run_steps l JOIN automation_steps x ON x.id = l.step_id WHERE l.run_id = q.id AND l.outcome = 'done' AND (${what}))`;
-const WROTE_FIELD = didItself(`x.field_id = a.trigger_field::uuid`);
+/** The field is as this run left it. Once anybody writes it again, what started the run is over like for everybody else. */
+const VALUE_NOW = `EXISTS (SELECT 1 FROM subscriber_field_values v WHERE v.tenant_id = q.tenant_id AND v.subscriber_id = q.subscriber_id AND v.field_id = x.field_id`;
+const WROTE_FIELD = didItself(`x.field_id = a.trigger_field::uuid AND CASE WHEN x.kind = 'clear_field' THEN NOT ${VALUE_NOW}) ELSE ${VALUE_NOW} AND ${VALUE_SQL} = x.field_value) END`);
 
 /**
  * Close the runs of whoever should not go on, and drop what of this automation is still waiting to be mailed to them.
@@ -214,7 +235,9 @@ const WROTE_FIELD = didItself(`x.field_id = a.trigger_field::uuid`);
  * (`onlySubscriberId`), and when a paused automation is turned on again. The caller holds the automation's row lock.
  */
 export async function applyExits(tx: Tx, tenantId: string, automationId: string, at: Date, onlySubscriberId: string | null = null): Promise<number> {
-  const exits = (await tx.query<{ kind: 'file' | 'group' }>(`SELECT DISTINCT kind FROM automation_exits WHERE tenant_id = $1 AND automation_id = $2`, [tenantId, automationId])).rows.map((x) => x.kind);
+  const { exits, quiet } = (await tx.query<{ exits: ('file' | 'group')[]; quiet: boolean }>(
+    `SELECT ARRAY(SELECT DISTINCT x.kind FROM automation_exits x WHERE x.tenant_id = $1 AND x.automation_id = $2) AS exits,
+            EXISTS (SELECT 1 FROM automations a WHERE a.tenant_id = $1 AND a.id = $2 AND a.trigger_kind = 'quiet') AS quiet`, [tenantId, automationId])).rows[0]!;
   const r = await tx.query<{ subscriber_id: string; occurrence: number; left_reason: LeftReason }>(
     `UPDATE automation_runs r SET status = 'left', left_reason = g.why, ended_at = $3
        FROM (SELECT q.id, CASE
@@ -230,14 +253,17 @@ export async function applyExits(tx: Tx, tenantId: string, automationId: string,
                 WHEN a.trigger_kind = 'date_offset'
                   AND NOT EXISTS (SELECT 1 FROM subscriber_field_values v WHERE v.tenant_id = q.tenant_id AND v.subscriber_id = q.subscriber_id AND v.field_id = a.trigger_field::uuid AND v.value_date = ${DAY_ZERO} + q.occurrence)
                   AND NOT ${WROTE_FIELD} THEN 'date_changed'
-                WHEN a.trigger_kind = 'quiet' AND ${LAST_SIGN} > q.started_at - ${QUIET_FOR} THEN 'active_again'
-                ${exits.includes('file') ? `WHEN EXISTS (SELECT 1 FROM automation_exits x JOIN file_requests fr ON fr.tenant_id = x.tenant_id AND (x.file_id IS NULL OR fr.file_id = x.file_id)
-                                   WHERE x.automation_id = a.id AND x.kind = 'file' AND fr.requester_email = s.email AND fr.state = 'granted' AND fr.resolved_at > q.started_at) THEN 'file'` : ''}
+                ${quiet ? `WHEN greatest(s.activated_at, w.at) > q.started_at - ${QUIET_FOR} THEN 'active_again'` : ''}
+                ${exits.includes('file') ? `WHEN f.at > q.started_at THEN 'file'` : ''}
                 ${exits.includes('group') ? `WHEN EXISTS (SELECT 1 FROM automation_exits x JOIN group_members gm ON gm.tenant_id = x.tenant_id AND gm.group_id = x.group_id
                                    WHERE x.automation_id = a.id AND x.kind = 'group' AND gm.subscriber_id = q.subscriber_id) THEN 'group'` : ''}
               END AS why
                FROM automation_runs q JOIN automations a ON a.tenant_id = q.tenant_id AND a.id = q.automation_id
                JOIN subscribers s ON s.tenant_id = q.tenant_id AND s.id = q.subscriber_id
+               ${quiet ? `LEFT JOIN ${lastSignsSql(`(SELECT min(m.started_at) - (SELECT ${QUIET_FOR} FROM automations a WHERE a.id = $2) FROM automation_runs m WHERE m.tenant_id = $1 AND m.automation_id = $2 AND m.status = 'active')`, onlySubscriberId === null ? null : '$4::uuid')} w ON w.who = s.email` : ''}
+               ${exits.includes('file') ? `LEFT JOIN (SELECT fr.requester_email AS who, max(fr.resolved_at) AS at FROM file_requests fr WHERE fr.tenant_id = $1 AND fr.state = 'granted'
+                      AND EXISTS (SELECT 1 FROM automation_exits x WHERE x.automation_id = $2 AND x.kind = 'file' AND (x.file_id IS NULL OR x.file_id = fr.file_id))
+                      ${onlySubscriberId === null ? '' : 'AND fr.requester_email = (SELECT o.email FROM subscribers o WHERE o.tenant_id = $1 AND o.id = $4::uuid)'} GROUP BY 1) f ON f.who = s.email` : ''}
               WHERE q.tenant_id = $1 AND q.automation_id = $2 AND q.status = 'active'${onlySubscriberId === null ? '' : ' AND q.subscriber_id = $4::uuid'}) g
       WHERE r.tenant_id = $1 AND r.id = g.id AND g.why IS NOT NULL
       RETURNING r.subscriber_id, r.occurrence, r.left_reason`, onlySubscriberId === null ? [tenantId, automationId, at] : [tenantId, automationId, at, onlySubscriberId]);
@@ -271,19 +297,21 @@ export async function droppedAtClaim(tx: Tx, tenantId: string, automationId: str
 // ---- one sweep ----------------------------------------------------------------------------------
 
 export type SweepOptions = { billingEnabled: boolean; restPause?: boolean; batch?: number };
+/** `only`: one automation. `fresh`: smart groups another transaction of this same tick already brought up to date. */
+type Within = { only?: string; fresh?: ReadonlySet<string>; refreshed?: Set<string> };
 
-/** Everything due for one tenant. Safe to repeat. Returns how many people got a message put in the queue. */
-export async function sweepTenant(tx: Tx, queue: Queue, tenantId: string, at: Date, opts: SweepOptions): Promise<number> {
+/** Everything due for one tenant, or for one of its automations. Safe to repeat. Returns how many people got a message put in the queue. */
+export async function sweepTenant(tx: Tx, queue: Queue, tenantId: string, at: Date, opts: SweepOptions & Within): Promise<number> {
   const batch = opts.batch ?? SWEEP_BATCH;
   await useClock(tx, at);
   const active = (await tx.query<Active>(
-    `SELECT id, trigger_kind::text AS trigger_kind, activated_at, trigger_group_id, plan_limited_at, repeat_months, repeat_since,
+    `SELECT id, trigger_kind::text AS trigger_kind, trigger_days, activated_at, trigger_group_id, plan_limited_at, repeat_months, repeat_since,
             coalesce(trigger_group_id::text, trigger_file_id::text, trigger_at::text, trigger_field, trigger_form_id::text) AS ref
-       FROM automations WHERE tenant_id = $1 AND status = 'active' ORDER BY id FOR NO KEY UPDATE SKIP LOCKED`, [tenantId])).rows;
+       FROM automations WHERE tenant_id = $1 AND status = 'active' AND ($2::uuid IS NULL OR id = $2) ORDER BY id FOR NO KEY UPDATE SKIP LOCKED`, [tenantId, opts.only ?? null])).rows;
   if (active.length === 0) return 0;
   const ids = active.map((a) => a.id);
   const flows = await readSteps(tx, tenantId, ids);
-  const groups = await lockGroups(tx, tenantId, active, flows, at);
+  const groups = await holdGroups(tx, tenantId, active, flows, at, opts);
 
   let allowance = opts.billingEnabled ? await automationAllowance(tx, tenantId) : 1_000_000;
   let total = 0;
@@ -292,9 +320,9 @@ export async function sweepTenant(tx: Tx, queue: Queue, tenantId: string, at: Da
     await applyExits(tx, tenantId, a.id, at);
     await enter(tx, tenantId, a, steps, at, batch);
     let limited = false;
-    const ownMessages = new Set(steps.filter((x) => x.kind === 'message').map((x) => x.id));
+    const messages = steps.filter((x) => x.kind === 'message'); const ownMessages = new Set(messages.map((x) => x.id));
     for (const step of steps) {
-      const run: Turn = { tx, tenantId, automationId: a.id, step, at, batch, ownMessages };
+      const run: Turn = { tx, tenantId, automationId: a.id, step, at, batch, messages, ownMessages };
       await passBy(run);
       if (step.kind === 'message') {
         const added = await sendMessage(run, allowance);
@@ -321,10 +349,10 @@ const worst = (of: readonly GroupState[]): GroupState => (of.includes('unusable'
 export const useClock = (tx: Tx, at: Date): Promise<unknown> => tx.query(`SELECT set_config('app.now', $1, true)`, [at.toISOString()]);
 
 /**
- * Every group the flows read or change, in one order and before the quota lock: the order a broadcast being scheduled takes
- * them in. Smart ones are brought up to date (one held still by a waiting mailing stays as it was reviewed).
+ * Every group the flows read or change, taken in one statement (`lockGroups` in groups/rules.ts) and before the quota lock: the
+ * order a broadcast being scheduled takes them in. Smart ones are brought up to date (one held still by a waiting mailing stays as it was reviewed).
  */
-async function lockGroups(tx: Tx, tenantId: string, active: readonly Active[], flows: Map<string, FlowStep[]>, at: Date): Promise<Map<string, GroupState>> {
+async function holdGroups(tx: Tx, tenantId: string, active: readonly Active[], flows: Map<string, FlowStep[]>, at: Date, within: Within): Promise<Map<string, GroupState>> {
   const ids = active.map((a) => a.id);
   const shown = await tx.query<{ id: string }>(
     `SELECT DISTINCT b2 -> 'showTo' ->> 'groupId' AS id FROM broadcasts b, jsonb_array_elements(b.design -> 'blocks') b2
@@ -334,15 +362,18 @@ async function lockGroups(tx: Tx, tenantId: string, active: readonly Active[], f
   const changed = new Set(all.flatMap((s) => (s.kind === 'add_to_group' || s.kind === 'remove_from_group' ? [s.groupId!] : s.kind === 'move_to_group' ? [s.groupId!, s.fromGroupId!] : [])));
   const read = [...active.map((a) => a.trigger_group_id), ...all.flatMap((s) => [s.groupId, s.fromGroupId]), ...shown.rows.map((x) => x.id)].filter((x): x is string => x !== null);
   const out = new Map<string, GroupState>();
-  for (const g of [...new Set(read)].sort()) {
-    if (!changed.has(g)) { await refreshSmartGroup(tx, tenantId, g, at); continue; }
-    const row = await tx.query(`SELECT 1 FROM groups WHERE tenant_id = $1 AND id = $2 AND rule IS NULL AND archived_at IS NULL AND owner_saved_at IS NOT NULL FOR UPDATE`, [tenantId, g]);
-    out.set(g, (row.rowCount ?? 0) === 0 ? 'unusable' : await groupHeld(tx, tenantId, g) ? 'held' : 'free');
+  const stale = [...new Set(read)].filter((g) => !changed.has(g) && !within.fresh?.has(g));
+  await refreshSmartGroups(tx, tenantId, stale, at, { also: [...changed] });
+  for (const g of stale) within.refreshed?.add(g);
+  const usable = new Set((await tx.query<{ id: string }>(
+    `SELECT id FROM groups WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND rule IS NULL AND archived_at IS NULL AND owner_saved_at IS NOT NULL`, [tenantId, [...changed]])).rows.map((x) => x.id));
+  for (const g of changed) {
+    out.set(g, !usable.has(g) ? 'unusable' : await groupHeld(tx, tenantId, g) ? 'held' : 'free');
   }
   return out;
 }
 
-type Turn = { tx: Tx; tenantId: string; automationId: string; step: FlowStep; at: Date; batch: number; ownMessages: ReadonlySet<string> };
+type Turn = { tx: Tx; tenantId: string; automationId: string; step: FlowStep; at: Date; batch: number; messages: readonly FlowStep[]; ownMessages: ReadonlySet<string> };
 /** The runs standing in front of this step whose time has come. `$1` tenant, `$2` automation, `$3` step, `$4` now, `$5` since when the step exists. */
 const DUE = `automation_runs r JOIN subscribers s ON s.tenant_id = r.tenant_id AND s.id = r.subscriber_id
   WHERE r.tenant_id = $1 AND r.automation_id = $2 AND r.next_step_id = $3 AND r.status = 'active' AND r.next_due_at <= $4`;
@@ -383,11 +414,11 @@ async function sendMessage(t: Turn, allowance: number): Promise<number> {
   if (allowance === 0) return 0;
   const r = await tx.query(
     `INSERT INTO broadcast_recipients (tenant_id, broadcast_id, subscriber_id, occurrence, queued_at)
-     SELECT $1, $3, r.subscriber_id, r.occurrence, $4 FROM ${readyFor(t)} AND ${automationWritesSql('$4', 'r.automation_id')}
+     SELECT $1, $3, r.subscriber_id, r.occurrence, $4 FROM ${readyFor(t)} AND ${NOT_ON_THE_HEELS} AND ${automationWritesSql('$4', 'r.automation_id')}
       ORDER BY r.next_due_at, r.id LIMIT $6
      -- Dropped when they left, and they came back into the same go: it never went out, so it goes back in the queue.
      ON CONFLICT (broadcast_id, subscriber_id, occurrence) DO UPDATE SET status = 'queued', skip_reason = NULL, queued_at = $4, sending_at = NULL, send_attempts = 0
-       WHERE ${neverWent('broadcast_recipients')}`, [...base(t), Math.min(allowance, t.batch)]);
+       WHERE ${neverWent('broadcast_recipients')}`, [...base(t), Math.min(allowance, t.batch), JSON.stringify(spacing(t))]);
   const added = r.rowCount ?? 0;
   if (added === 0) return 0;
   await record(t, readyFor(t), `'done'`, HAS_MESSAGE);
@@ -396,6 +427,16 @@ async function sendMessage(t: Turn, allowance: number): Promise<number> {
     subjectType: 'automation', subjectId: t.automationId, at, detail: { people: added } });
   return added;
 }
+
+/**
+ * Mail that piled up while nothing could go out (off, waiting for approval, no allowance left) does not reach a person all at
+ * once: after one message of the flow the next one waits half of the time that was planned between them, at most half a day.
+ * On an ordinary day the planned time is longer than that, so this moves nothing. `$7`: the minutes to wait after each earlier
+ * message. Only the run is looked up; joined to the steps, the planner walked the steps of everybody (17 s for 50,000 people).
+ */
+const NOT_ON_THE_HEELS = `coalesce((SELECT max(l.at + make_interval(mins => ($7::jsonb ->> l.step_id::text)::int)) FROM automation_run_steps l WHERE l.run_id = r.id AND l.outcome = 'done') <= $4::timestamptz, true)`;
+const spacing = (t: Turn): Record<string, number> => Object.fromEntries(t.messages.filter((m) => m.delayMinutes < t.step.delayMinutes)
+  .map((m) => [m.id, Math.floor(Math.min(t.step.delayMinutes - m.delayMinutes, 1440) / 2)]));
 
 const someoneIsStuck = async (t: Turn): Promise<boolean> =>
   ((await t.tx.query(`SELECT 1 FROM ${readyFor(t)} AND ${automationWritesSql('$4', 'r.automation_id')} LIMIT 1`, base(t))).rowCount ?? 0) > 0;
@@ -488,14 +529,61 @@ const finish = (tx: Tx, tenantId: string, automationId: string, at: Date): Promi
                        WHERE x.automation_id = $2 AND x.kind = 'message' AND br.subscriber_id = r.subscriber_id AND br.occurrence = r.occurrence AND br.status IN ('queued', 'sending'))`,
   [tenantId, automationId, at]);
 
-/** One worker tick: every tenant with something switched on. One tenant's failure never stops the next. */
+/** Deadlock, lock wait, serialization: somebody else was writing the same people. Nothing was kept, so it is simply done again. */
+const BUSY = new Set(['40P01', '55P03', '40001']);
+const TRIES = 3;
+/** What went wrong, for a log line and an alert: the database's code, never its words, which can hold an address. */
+const codeOf = (err: unknown): string => String((err as { code?: unknown } | null)?.code ?? (err instanceof Error ? err.name : 'unknown'));
+type Due = { tenant: string; id: string; failures: number };
+
+/**
+ * One worker tick. Every automation in a transaction of its own, so one that fails takes nothing with it. First those that
+ * worked last time, of every business; then the ones in trouble, which wait longer after each failure (a statement that runs
+ * into its time limit must not hold up everybody's next minute). `onError` is called for each failure, the operator gets one alert per window.
+ */
 export async function sweepAutomations(
-  db: Db, queue: Queue, at: Date, opts: SweepOptions & { onError: (tenantId: string, err: unknown) => void },
+  db: Db, queue: Queue, at: Date, opts: SweepOptions & { alertWindowSeconds?: number; onError: (tenantId: string, err: unknown, automationId?: string) => void },
 ): Promise<void> {
   const tenants = await db.withSystem((tx) => tx.query<{ id: string }>(
     `SELECT id FROM tenants WHERE has_active_automations AND status = 'active' ORDER BY id`));
+  const troubled: Due[] = [];
+  const fresh = new Map<string, Set<string>>();
+  const one = async ({ tenant, id, failures }: Due): Promise<void> => {
+    const done = fresh.get(tenant) ?? fresh.set(tenant, new Set()).get(tenant)!;
+    for (let i = 1; ; i++) {
+      const refreshed = new Set<string>();
+      try {
+        await db.withTenant(tenant, (tx) => sweepTenant(tx, queue, tenant, at, { ...opts, only: id, fresh: done, refreshed }));
+        for (const g of refreshed) done.add(g);
+        if (failures > 0) await db.withTenant(tenant, (tx) => tx.query(`UPDATE automations SET sweep_failures = 0, sweep_retry_at = NULL WHERE tenant_id = $1 AND id = $2`, [tenant, id]));
+        return;
+      } catch (err) {
+        if (i < TRIES && BUSY.has(codeOf(err))) continue;
+        try { await db.withTenant(tenant, (tx) => noteFailure(tx, queue, tenant, id, err, at, opts.alertWindowSeconds ?? 3600)); }
+        catch (second) { opts.onError(tenant, second, id); }
+        opts.onError(tenant, err, id);
+        return;
+      }
+    }
+  };
   for (const t of tenants.rows) {
-    try { await db.withTenant(t.id, (tx) => sweepTenant(tx, queue, t.id, at, opts)); }
-    catch (err) { opts.onError(t.id, err); }
+    let rows: { id: string; failures: number }[] = [];
+    try {
+      rows = (await db.withTenant(t.id, (tx) => tx.query<{ id: string; failures: number }>(
+        `SELECT id, sweep_failures AS failures FROM automations WHERE tenant_id = $1 AND status = 'active' AND (sweep_retry_at IS NULL OR sweep_retry_at <= $2) ORDER BY id`, [t.id, at]))).rows;
+    } catch (err) { opts.onError(t.id, err); }
+    for (const a of rows) { if (a.failures > 0) troubled.push({ tenant: t.id, ...a }); else await one({ tenant: t.id, ...a }); }
   }
+  for (const a of troubled) await one(a);
+}
+
+/** Tried again at the next tick, then after 5, 10, 20 ... minutes, at most 6 hours. */
+async function noteFailure(tx: Tx, queue: Queue, tenantId: string, id: string, err: unknown, at: Date, windowSeconds: number): Promise<void> {
+  const r = await tx.query<{ failures: number }>(
+    `UPDATE automations SET sweep_failures = least(sweep_failures + 1, 100),
+            sweep_retry_at = CASE WHEN sweep_failures = 0 THEN NULL ELSE $3::timestamptz + make_interval(mins => least(5 * 2 ^ least(sweep_failures - 1, 10), 360)::int) END
+      WHERE tenant_id = $1 AND id = $2 AND status = 'active' RETURNING sweep_failures AS failures`, [tenantId, id, at]);
+  if (r.rows.length === 0) return;
+  await raiseOperatorAlert(tx, queue, { class: 'automation.failing', tenantId, subject: 'an automation could not be moved on and is tried again later',
+    detail: { automationId: id, code: codeOf(err), times: r.rows[0]!.failures }, dedupeScope: `automation:${id}` }, at, windowSeconds);
 }

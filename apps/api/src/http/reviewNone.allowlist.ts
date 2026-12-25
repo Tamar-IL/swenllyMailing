@@ -37,6 +37,8 @@ export const REVIEW_NONE_ALLOWLIST: readonly ReviewNoneEntry[] = [
   { method: 'PATCH', url: '/api/campaigns/:id', justification: 'the private name and the folder; neither is content, and nothing the readers get changes' },
   { method: 'PATCH', url: '/api/automations/:id', justification: 'edits an automation that is OFF; turning it on is review-bound' },
   { method: 'POST', url: '/api/automations/:id/steps', justification: 'adds a step to an automation that is OFF; turning it on is review-bound' },
+  { method: 'POST', url: '/api/automations/:id/duplicate', justification: 'creates a copy that is OFF and has nobody in it; the original is only read' },
+  { method: 'POST', url: '/api/automations/:id/steps/:stepId/duplicate', justification: 'adds a copy of a step to an automation that is OFF; turning it on is review-bound' },
   { method: 'PATCH', url: '/api/automations/:id/steps/:stepId', justification: 'changes a step of an automation that is OFF; turning it on is review-bound' },
   { method: 'DELETE', url: '/api/automations/:id/steps/:stepId', justification: 'removes a step nobody received from an automation that is OFF' },
   { method: 'POST', url: '/api/automations/:id/pause', justification: 'stops mail; nothing was reviewed' },

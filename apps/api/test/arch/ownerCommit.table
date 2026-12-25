@@ -36,8 +36,10 @@ POST /api/api-keys/:id/revoke
 POST /api/api-keys/invites/resume
 POST /api/automations
 POST /api/automations/:id/activate
+POST /api/automations/:id/duplicate
 POST /api/automations/:id/pause
 POST /api/automations/:id/steps
+POST /api/automations/:id/steps/:stepId/duplicate
 POST /api/billing/cancel
 POST /api/broadcasts
 POST /api/broadcasts/:id/acknowledge-warnings

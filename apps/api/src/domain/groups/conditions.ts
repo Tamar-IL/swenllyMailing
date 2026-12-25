@@ -189,8 +189,9 @@ export const groupsOf = (c: Condition): string[] => (c.kind === 'group' ? [c.gro
  */
 const byAddress = (address: string, from: string, having = ''): string => `s.email IN (SELECT ${address} FROM ${from} GROUP BY ${address}${having && ` HAVING ${having}`})`;
 /** Wrote to one of our addresses. Only mail that passed DMARC, since anyone can put a stranger's address in `From:`, and nothing a program sent for them. */
+const BY_HAND = `im.dmarc = 'pass' AND NOT im.automated`;
 const wroteSql = (when: string): string => `s.id IN (SELECT w.id FROM subscribers w JOIN inbound_messages im ON im.tenant_id = w.tenant_id AND im.from_address = w.email
-  WHERE w.tenant_id = $1 AND im.dmarc = 'pass' AND NOT im.automated${when} GROUP BY w.id)`;
+  WHERE w.tenant_id = $1 AND ${BY_HAND}${when} GROUP BY w.id)`;
 
 /**
  * No sign of life since `cutoff`: they joined before it, and since then asked for no file (whatever came of it) and wrote to
@@ -199,6 +200,17 @@ const wroteSql = (when: string): string => `s.id IN (SELECT w.id FROM subscriber
 const silentSql = (cutoff: string): string => `coalesce(s.activated_at < ${cutoff}, false)
   AND NOT ${byAddress('fr.requester_email', `file_requests fr WHERE fr.tenant_id = $1 AND fr.created_at >= ${cutoff}`)}
   AND NOT ${wroteSql(` AND im.received_at >= ${cutoff}`)}`;
+
+/**
+ * The same signs as a table (`who`, `at`): the last one of each address, later than `after`. An automation that starts from
+ * "quiet for N days" needs the moment and not only a yes or no. `one` names a subscriber when only they are asked about.
+ */
+export const lastSignsSql = (after: string, one: string | null = null): string => {
+  const only = (address: string): string => (one === null ? '' : ` AND ${address} = (SELECT o.email FROM subscribers o WHERE o.tenant_id = $1 AND o.id = ${one})`);
+  return `(SELECT x.who, max(x.at) AS at FROM (
+       SELECT fr.requester_email AS who, fr.created_at AS at FROM file_requests fr WHERE fr.tenant_id = $1 AND fr.created_at > ${after}${only('fr.requester_email')}
+       UNION ALL SELECT im.from_address, im.received_at FROM inbound_messages im WHERE im.tenant_id = $1 AND ${BY_HAND} AND im.received_at > ${after}${only('im.from_address')}) x GROUP BY x.who)`;
+};
 
 /** `p` binds a value and returns its placeholder. The fragment is a complete boolean: the caller puts it in brackets. */
 export function conditionSql(c: Condition, at: Date, p: (v: unknown) => string): string {

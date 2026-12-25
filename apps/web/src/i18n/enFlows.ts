@@ -53,9 +53,9 @@ export const trigger = {
   fieldWho: 'It doesn’t matter how the detail changed: a form, an import, by hand or a step of another automation. Saving the same value again doesn’t count.',
   formOwner: 'Only an owner can choose which form.',
   formWho: 'Also people who were already on the list and confirmed again through this form.',
-  offsetWho: 'Also people on the list today, if their day hasn’t passed yet. It starts at 9:00 in the morning, once for each date. If a person’s date changes, we count from the new one.',
+  offsetWho: 'Also people on the list today, if their day hasn’t passed yet. It starts at 9:00 in the morning, once for each date. If a person’s date changes, we count from the new one. But once an email has gone to them, moving the date by up to a week (or by the number of days you set, if that is more) starts nothing again.',
   offsetRest: 'Sending waits on Shabbat and holidays, so an email set for a day before the date can also go out after it. Leave a few days to spare.',
-  quietWho: 'A sign of life is a file request, joining, or an email to your system address. Replies people write to your own mailbox aren’t seen here, and we don’t track who opens emails.',
+  quietWho: 'A sign of life is a file request, joining, or an email to your system address. An automatic reply doesn’t count. Replies people write to your own mailbox aren’t seen here, and we don’t track who opens emails.',
   quietNew: 'Only people who reach this number of days after you turn it on. Anyone already quiet for longer today gets nothing.',
   any_file_requested: 'Someone asks for any file',
   fixed_date: 'A date you set arrives, for everyone on the list',
@@ -89,6 +89,9 @@ export const step = {
   editTitle: 'Edit step',
   kindLegend: 'What happens in this step',
   added: 'Step added.',
+  duplicate: 'Duplicate', duplicated: 'Step duplicated. Set how long to wait before it.',
+  duplicatedWay: 'Condition duplicated with everything inside it. Set how long to wait before it.',
+  broken: { group: 'The group was archived, deleted or made smart. Choose another group.', file: 'The file no longer exists. Choose another file.', field: 'The field no longer exists. Choose another field.', message: 'The email no longer exists. Choose another email.' } as Record<string, string>,
   edit: 'Edit',
   remove: 'Remove',
   removeTitle: 'Remove step',
@@ -188,11 +191,26 @@ export const flow = {
     file: (n: number): string => `${formatNumber(n)} asked for a file`,
     group: (n: number): string => `${formatNumber(n)} joined the group`,
   } as Record<string, (n: number) => string>,
-  planLimited: 'Your plan’s email allowance is used up. People whose turn has come are waiting, and carry on when the allowance renews or you upgrade. An email more than 7 days late isn’t sent.',
+  /** Why nothing goes out now, and what happens to the people meanwhile. The same words before turning on and after. */
+  halted: {
+    approval: 'Your account is still waiting for our approval, and until then this automation’s emails don’t go out. There is nothing you need to do, and we’ll email you when we approve.',
+    inactive: 'Your plan isn’t active right now, so the emails don’t go out. They carry on when the plan is active again.',
+    people: 'Your list has more people than your plan allows, so the emails don’t go out. They carry on when you upgrade or the list gets smaller.',
+    quota: 'Your plan’s email allowance is used up. The emails carry on when the allowance renews or you upgrade.',
+  } as Record<string, string>,
+  meanwhile: 'People whose turn has come are waiting. An email more than 7 days late isn’t sent at all, and if several piled up for one person they go out one by one, not together.',
+} as const;
+
+/** The whole automation once more. */
+export const copy = {
+  open: 'Duplicate automation', done: 'A copy was made, turned off. Nobody is in it, and nothing is sent from it until you turn it on.',
+  startGone: 'What this automation starts from no longer exists or was archived. Choose another start.',
+  startGoneFixed: 'What this automation starts from no longer exists or was archived, and it can’t be turned on like this. Duplicate it, and choose another start in the copy.',
 } as const;
 
 export const exits = {
   title: 'When to stop partway',
+  gone: '(no longer in use. Remove it or choose another)',
   always: 'Anyone removed from the list, always.',
   leftGroup: 'Anyone who leaves the group they started from.',
   cameBack: 'Anyone who comes back to the group.', fieldChanged: 'Anyone whose detail changes to another value.', dateChanged: 'Anyone whose date changes.', activeAgain: 'Anyone who asks for a file or writes to us.',

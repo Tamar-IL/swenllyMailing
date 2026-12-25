@@ -9,12 +9,14 @@ import { notFound, roleRefused } from '../kernel.ts';
 import { seesPeople } from '../editorAccess.ts';
 import type { Tx } from '../../db/pool.ts';
 import {
-  activateAutomation, addStep, createAutomation, deleteAutomation, getAutomation, listAutomations, listDateFields, pauseAutomation, removeStep,
+  activateAutomation, addStep, createAutomation, deleteAutomation, duplicateAutomation, duplicateStep, getAutomation, listAutomations, listDateFields, pauseAutomation, removeStep,
   updateAutomation, updateStep, type AutomationView,
 } from '../../domain/automations/service.ts';
 import { runTrial } from '../../domain/automations/trial.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
 import { contentChanged, requireDigest } from '../reviewGuard.ts';
+import { automationStanding } from '../../domain/billing/entitlements.ts';
+import { raiseApprovalWait } from '../../domain/alerts/alerts.ts';
 import { idParam, isUuid, requireOwner, withRefusals } from './ft2Shared.ts';
 
 const actor = async (ctx: Ctx, tx: Tx) => {
@@ -46,9 +48,12 @@ export const AUTOMATION_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'GET', url: '/api/automations/:id', auth: 'session', capability: 'read', resourceParam: 'id', resource: 'automation',
     handler: async (ctx) => {
-      const automation = await ctx.tenant((tx) => getAutomation(tx, ctx.principal.tenantId, idParam(ctx, 'automation'), { countAt: ctx.now }));
-      if (!automation) throw notFound('automation');
-      return { automation };
+      return ctx.tenant(async (tx) => {
+        const automation = await getAutomation(tx, ctx.principal.tenantId, idParam(ctx, 'automation'), { countAt: ctx.now });
+        if (!automation) throw notFound('automation');
+        // Why its messages would wait if it were on now, so that turning it on says so before and not after.
+        return { automation, sendingStopped: ctx.deps.config.billing.enabled ? (await automationStanding(tx, ctx.principal.tenantId)).stopped : null };
+      });
     },
   },
   {
@@ -59,6 +64,14 @@ export const AUTOMATION_ROUTES: readonly DashboardRoute[] = [
       return { automation: await withRefusals(ctx, async (tx) => updateAutomation(tx, { ...await actor(ctx, tx), id,
         ...('name' in ctx.body ? { name: ctx.body['name'] } : {}), ...('trigger' in ctx.body ? { trigger: trigger(ctx.body['trigger']) } : {}),
         ...named(ctx.body, ['exits', 'repeatMonths']) })) };
+    },
+  },
+  {
+    method: 'POST', url: '/api/automations/:id/duplicate', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'automation',
+    review: { none: 'creates a copy that is OFF and has nobody in it; the original is only read' },
+    handler: async (ctx) => {
+      const id = idParam(ctx, 'automation');
+      return withRefusals(ctx, async (tx) => duplicateAutomation(tx, { ...await actor(ctx, tx), id, platformMailDomain: ctx.deps.compose.platformMailDomain }));
     },
   },
   {
@@ -94,6 +107,16 @@ export const AUTOMATION_ROUTES: readonly DashboardRoute[] = [
     },
   },
   {
+    method: 'POST', url: '/api/automations/:id/steps/:stepId/duplicate', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'automation',
+    review: { none: 'adds a copy of a step to an automation that is OFF; turning it on is review-bound' },
+    ownIdProbe: { expectStatus: 404 },
+    handler: async (ctx) => {
+      const id = idParam(ctx, 'automation'); const stepId = ctx.params['stepId'] ?? '';
+      if (!isUuid(stepId)) throw notFound('step');
+      return withRefusals(ctx, async (tx) => duplicateStep(tx, { ...await actor(ctx, tx), id, stepId, platformMailDomain: ctx.deps.compose.platformMailDomain }));
+    },
+  },
+  {
     method: 'DELETE', url: '/api/automations/:id/steps/:stepId', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'automation',
     review: { none: 'removes a step nobody received from an automation that is OFF' },
     ownIdProbe: { expectStatus: 404 },
@@ -111,8 +134,13 @@ export const AUTOMATION_ROUTES: readonly DashboardRoute[] = [
       const id = idParam(ctx, 'automation');
       if (!(await ctx.tenant((tx) => getAutomation(tx, ctx.principal.tenantId, id)))) throw notFound('automation');
       const reviewDigest = requireDigest(ctx.body, 'reviewDigest');
-      const out = await withRefusals(ctx, async (tx) => activateAutomation(tx, { ...await actor(ctx, tx), id, reviewDigest,
-        acknowledgeWarnings: ctx.body['acknowledgeWarnings'] === true, config: ctx.deps.compose }));
+      const out = await withRefusals(ctx, async (tx) => {
+        const done = await activateAutomation(tx, { ...await actor(ctx, tx), id, reviewDigest, acknowledgeWarnings: ctx.body['acknowledgeWarnings'] === true, config: ctx.deps.compose });
+        if (done.ok && ctx.deps.config.billing.enabled && (await automationStanding(tx, ctx.principal.tenantId)).stopped === 'approval') {
+          await raiseApprovalWait(tx, ctx.deps.queue, ctx.principal.tenantId, 'automation', ctx.now, ctx.deps.config.alerts.windowSeconds);
+        }
+        return done;
+      });
       if (!out.ok && out.reason === 'content_changed') throw contentChanged('review_changed');
       return out;
     },

@@ -40,16 +40,20 @@ let csrfToken: string | null = null;
 /** The business this page shows. The server refuses (409 `business_changed`) when another one was opened since, in any tab. */
 let businessId: string | null = null;
 let onBusinessChanged: () => void = () => {};
+let onSessionEnded: () => void = () => {};
 export const setBusiness = (id: string | null): void => { businessId = id; };
 export const listenBusinessChanged = (fn: () => void): void => { onBusinessChanged = fn; };
+export const listenSessionEnded = (fn: () => void): void => { onSessionEnded = fn; };
 /** What every request carries, the uploads that do not go through `api()` included. */
 export const pageHeaders = (write: boolean): Record<string, string> => ({
   accept: 'application/json', ...(write ? { 'x-swenlly-csrf': csrfToken ?? 'bootstrap' } : {}), ...(businessId === null ? {} : { 'x-swenlly-business': businessId }),
 });
-/** Every refused answer passes here, so no caller can forget to notice that the business changed. */
+/** Every refused answer passes here, so no caller can forget to notice that the business changed or the session ended. */
 export function refusal(status: number, body: Record<string, unknown>, fallback: string): ApiError {
   const code = typeof body['error'] === 'string' ? body['error'] : 'error';
   if (code === 'business_changed') onBusinessChanged();
+  // A wrong password is a 401 too, with a code of its own.
+  if (status === 401 && code === 'unauthorized') onSessionEnded();
   return new ApiError(status, code, typeof body['message'] === 'string' ? body['message'] : fallback, body);
 }
 

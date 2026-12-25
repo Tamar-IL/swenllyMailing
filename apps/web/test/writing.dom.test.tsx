@@ -219,7 +219,7 @@ describe('the session ended', () => {
     const pass = await ui.findByLabelText(he.login.password);
     ui.getByText(hw.signIn.as(me.user.email));
     fireEvent.change(pass, { target: { value: 'wrong' } }); fireEvent.submit(pass.closest('form')!);
-    await ui.findByText(he.login.invalid);
+    await ui.findByText(hw.signIn.refused(me.tenant.displayName));
     await noAxe(ui.container);
     fireEvent.change(pass, { target: { value: 'right' } }); fireEvent.submit(pass.closest('form')!);
     await saved(ui, 'נכתב אחרי שהכניסה פגה', s);

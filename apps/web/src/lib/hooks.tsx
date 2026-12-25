@@ -12,7 +12,7 @@ import {
   createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
   type ReactNode,
 } from 'react';
-import { api, ApiError, getCsrfToken, listenBusinessChanged, setBusiness, setCsrfRenewal, setCsrfToken, type Me, type Renewed } from './api.ts';
+import { api, ApiError, getCsrfToken, listenBusinessChanged, listenSessionEnded, setBusiness, setCsrfRenewal, setCsrfToken, type Me, type Renewed } from './api.ts';
 import { setBusinessZone } from './zone.ts';
 import { followAccountLang } from './language.ts';
 import { clearAssistantBrowserState } from './assistantLog.ts';
@@ -43,9 +43,19 @@ type AuthContextValue = {
   returnHere: () => Promise<boolean>;
   /** Another business was opened in this browser: nothing on this page can be saved or loaded any more. */
   businessChanged: boolean;
+  /**
+   * The session of this page ended: it ran out, they signed out elsewhere, or they were removed from the business. 0 = it lives.
+   * It grows when somebody asks again. The page stays as it is, because it may hold words that were not saved.
+   */
+  sessionEnded: number;
+  /** Leave this page for the sign-in screen. What is kept in this browser stays kept. */
+  toSignIn: () => void;
   refresh: () => Promise<void>;
   signOut: () => Promise<void>;
 };
+
+/** What to load again once the session lives: every request that was refused because it did not. */
+const waiting = new Set<() => void>();
 
 export const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -53,16 +63,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ status: 'loading' });
   const [businessChanged, setBusinessChanged] = useState(false);
   useEffect(() => { listenBusinessChanged(() => setBusinessChanged(true)); return () => listenBusinessChanged(() => {}); }, []);
+  const [sessionEnded, setSessionEnded] = useState(0);
+  useEffect(() => { listenSessionEnded(() => { if (signedInAs !== null) setSessionEnded((n) => n || 1); }); return () => listenSessionEnded(() => {}); }, []);
 
   const takeUp = useCallback((me: Me, mark: string | null) => {
     setCsrfToken(me.csrfToken);
     setBusiness(me.tenant.id);
     setBusinessZone(me.tenant.timezone);
     setBusinessChanged(false);
+    setSessionEnded(0);
     sessionLives(mark);
     signedInAs = whoOf(me);
     setState({ status: 'signedIn', me });
     followAccountLang(me.user.uiLang);
+    const again = [...waiting]; waiting.clear(); for (const load of again) load();
+  }, []);
+  const toSignIn = useCallback(() => {
+    setCsrfToken(null); setBusiness(null); clearAssistantBrowserState(); signedInAs = null; waiting.clear();
+    setSessionEnded(0); setBusinessChanged(false); setState({ status: 'anonymous' });
   }, []);
   const refresh = useCallback(async () => {
     const mark = signOutMark();
@@ -75,10 +93,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       // Only a 401 means "not signed in". A network failure must NOT bounce the owner to the
       // login screen — that would discard whatever they were doing over a dropped packet.
-      if (err instanceof ApiError && err.isUnauthorized) { setCsrfToken(null); setBusiness(null); clearAssistantBrowserState(); signedInAs = null; setState({ status: 'anonymous' }); }
+      // Somebody who was signed in is asked over the page, so nothing on it is lost.
+      if (err instanceof ApiError && err.isUnauthorized) { if (signedInAs === null) toSignIn(); else setSessionEnded((n) => n + 1); }
       else setState((prev) => (prev.status === 'signedIn' ? prev : { status: 'anonymous' }));
     }
-  }, [takeUp]);
+  }, [takeUp, toSignIn]);
 
   const asking = useRef<Promise<{ now: Renewed; csrf?: string }> | null>(null);
   const renew = useCallback(() => {
@@ -123,7 +142,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => { void refresh(); }, [refresh]);
 
-  const value = useMemo(() => ({ state, businessChanged, refresh, renew, returnHere, signOut }), [state, businessChanged, refresh, renew, returnHere, signOut]);
+  const value = useMemo(() => ({ state, businessChanged, sessionEnded, toSignIn, refresh, renew, returnHere, signOut }), [state, businessChanged, sessionEnded, toSignIn, refresh, renew, returnHere, signOut]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
@@ -208,6 +227,7 @@ export function useQuery<T>(path: string | null, opts: { pollMs?: number } = {})
         setError(null);
       } catch (err) {
         if (requestId !== latest.current) return;
+        if (err instanceof ApiError && err.isUnauthorized) waiting.add(refetch);
         if (err instanceof ApiError) setError(err);
         else if ((err as { name?: string }).name !== 'AbortError') {
           setError(new ApiError(0, 'error', String(err)));
@@ -222,8 +242,8 @@ export function useQuery<T>(path: string | null, opts: { pollMs?: number } = {})
     // working system look unstable, which is the exact opposite of L7's job.
     if (opts.pollMs) timer = setInterval(() => void run(false), opts.pollMs);
 
-    return () => { controller.abort(); if (timer) clearInterval(timer); };
-  }, [path, nonce, opts.pollMs, sequencer]);
+    return () => { controller.abort(); waiting.delete(refetch); if (timer) clearInterval(timer); };
+  }, [path, nonce, opts.pollMs, sequencer, refetch]);
 
   return { data, error, loading, refetch, supersede };
 }

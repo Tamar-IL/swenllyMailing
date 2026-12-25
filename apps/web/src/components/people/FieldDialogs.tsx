@@ -1,7 +1,6 @@
 /** apps/web/src/components/people/FieldDialogs.tsx — create, rename and delete a field of the owner's own. */
 import type { FieldKind } from '../../i18n/hePeople.ts';
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { Button, ErrorState, Loading, Modal, TextField } from '../primitives.tsx';
 import { InfoStrip } from '../status.tsx';
 import { useStable } from '../automation.tsx';
@@ -10,6 +9,7 @@ import { codeOf } from '../../lib/ft2.ts';
 import { peopleError, type FieldUse, type FieldView } from '../../lib/people.ts';
 import { useQuery } from '../../lib/hooks.tsx';
 import { people as t } from '../../i18n/index.ts';
+import { ScreenLink } from '../refused.tsx';
 
 const KINDS: FieldKind[] = ['text', 'number', 'date'];
 
@@ -93,7 +93,7 @@ function Uses({ items }: { items: FieldUse['blocking'] }) {
     <ul className="use-list">
       {items.map((u) => {
         const to = linkTo(u.kind, u.id), label = <span dir="auto">{u.label || t.fields.untitled}</span>;
-        return <li key={`${u.kind}:${u.id}`}><span className="muted">{t.fields.useKinds[u.kind]}</span> {to ? <Link to={to}>{label}</Link> : label}</li>;
+        return <li key={`${u.kind}:${u.id}`}><span className="muted">{t.fields.useKinds[u.kind]}</span> {to ? <ScreenLink to={to} instead={label}>{label}</ScreenLink> : label}</li>;
       })}
     </ul>
   );

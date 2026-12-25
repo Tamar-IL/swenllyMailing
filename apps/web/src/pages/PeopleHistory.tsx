@@ -1,7 +1,7 @@
 /** apps/web/src/pages/PeopleHistory.tsx — `/subscribers/history`: what happened to the list as a whole, and by whom. */
 import type { HistoryKey } from '../i18n/hePeople.ts';
 import { useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { UserText } from '../lib/bidi.tsx';
 import { Button, EmptyState, ErrorState, Loading } from '../components/primitives.tsx';
 import { FilterChips } from '../components/data.tsx';
@@ -13,6 +13,7 @@ import { formatDateTime } from '../lib/format.ts';
 import { useQuery } from '../lib/hooks.tsx';
 import { main as he } from '../i18n/index.ts';
 import { people as t } from '../i18n/index.ts';
+import { ScreenLink } from '../components/refused.tsx';
 
 type Page = { items: HistoryItem[]; nextCursor: string | null };
 const KEYS: HistoryKey[] = ['all', 'imports', 'exports', 'bulk', 'fields'];
@@ -110,7 +111,7 @@ function ImportLine({ i }: { i: HistoryItem }) {
           <ul>{skipped.map(([k, v]) => <li key={k}>{t.history.skipped[k] ?? t.history.skippedOther}: <span className="num">{v}</span></li>)}</ul>
         </details>
       ) : null}
-      {i.openable && i.batchId ? <Link to={`/subscribers/import/${i.batchId}`} className="btn btn--text btn--sm">{t.history.open}</Link> : null}
+      {i.openable && i.batchId ? <ScreenLink to={`/subscribers/import/${i.batchId}`} className="btn btn--text btn--sm">{t.history.open}</ScreenLink> : null}
     </>
   );
 }

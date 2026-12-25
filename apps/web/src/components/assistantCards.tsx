@@ -19,7 +19,7 @@ import { ManualAddDialog } from './manualAdd.tsx';
 import { IconArrow, IconRows } from './icons.tsx';
 import { ManualSetupButton } from './setup.tsx';
 import { api, ApiError, type GroupView, type ImportBatch, type ImportConfig } from '../lib/api.ts';
-import { importedCount, isPasted, notImportedCount, ttlLabel } from '../lib/importFlow.ts';
+import { fill, importedCount, isPasted, notImportedCount, ttlLabel } from '../lib/importFlow.ts';
 import { useImportIntake } from '../lib/useImportIntake.ts';
 import { useQuery, useToast } from '../lib/hooks.tsx';
 import { formatNumber } from '../lib/format.ts';
@@ -158,7 +158,7 @@ export function ImportReviewCard({ id }: { id: string }) {
       )}
     >
       {b.filename && !pasted ? <p className="sys-card__meta"><FileName name={b.filename} className="fname" /></p> : null}
-      <p>{a.card.reviewOf.replace('{n}', formatNumber(b.rowCount))}</p>
+      <p>{fill(a.card.reviewOf, { n: formatNumber(b.rowCount) })}</p>
       <div className="sys-stats">
         <div><span className="sys-stat__n">{formatNumber(importedCount(b.counts))}</span><span className="sys-stat__l">{a.card.imported}</span></div>
         <div><span className="sys-stat__n">{formatNumber(notImportedCount(b))}</span><span className="sys-stat__l">{a.card.notImported}</span></div>
@@ -212,7 +212,7 @@ function GroupById({ id }: { id: string }) {
       tags={g.createdByAssistant ? <Chip>{a.card.assistantChip}</Chip> : null}
       actions={<Link to={`/subscribers/groups/${id}`} className="btn btn--secondary btn--md">{a.card.open}</Link>}
     >
-      <p>{a.card.counts.replace('{m}', formatNumber(g.members)).replace('{a}', formatNumber(g.active)).replace('{p}', formatNumber(g.pending))}</p>
+      <p>{fill(a.card.counts, { m: formatNumber(g.members), a: formatNumber(g.active), p: formatNumber(g.pending) })}</p>
       <p className="sys-card__meta"><strong>{a.card.joinLabel}</strong> {a.card.joinValue}</p>
       {!g.ownerSaved ? <p className="sys-card__meta">{a.card.unsaved}</p> : null}
     </SysCard>

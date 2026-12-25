@@ -11,7 +11,6 @@
  * "הגיע"; that click is the evidence, stored by `POST /api/test-sends/:id/confirm`.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { Button, ErrorState, Loading, Modal } from './primitives.tsx';
 import { InfoStrip } from './status.tsx';
 import { Machine } from '../lib/bidi.tsx';
@@ -23,6 +22,7 @@ import {
 } from '../lib/api.ts';
 import { codeOf, fallbackMessage, waitText } from '../lib/ft2.ts';
 import { formatNumber, formatTime } from '../lib/format.ts';
+import { ScreenLink } from './refused.tsx';
 
 const POLL_MS = 2500;
 /** A test that is still queued after this long stops being polled; the owner can refresh. */
@@ -149,7 +149,7 @@ export function TestSendDialog({
           {addresses && list.length === 0 ? (
             <InfoStrip tone="warn">
               <p>{he.testSend.unverified}</p>
-              <p><Link to="/settings/sending">{he.testSend.unverifiedLink}</Link></p>
+              <p><ScreenLink to="/settings/sending">{he.testSend.unverifiedLink}</ScreenLink></p>
             </InfoStrip>
           ) : null}
           {addresses && list.length === 1 ? (
@@ -213,7 +213,7 @@ export function TestSendDialog({
               ) : !owner ? null : tracking.notArrived ? (
                 <>
                   <p>{he.testSend.didNotArrive}</p>
-                  <p>{he.testSend.didNotArriveMore} <Link to="/settings/sending">{he.testSend.myAddresses}</Link></p>
+                  <p>{he.testSend.didNotArriveMore} <ScreenLink to="/settings/sending">{he.testSend.myAddresses}</ScreenLink></p>
                   <div><Button variant="secondary" onClick={again}>{he.testSend.sendAgain}</Button></div>
                 </>
               ) : (

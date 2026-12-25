@@ -8,7 +8,6 @@
  * subscriber timeline and the self-test narration cannot describe the same event three different
  * ways. Flows §2.1D: "the feed API returns a typed event, the client renders the sentence".
  */
-import { Link } from 'react-router-dom';
 import { Fragment, useState, type ReactNode } from 'react';
 import { Machine } from '../lib/bidi.tsx';
 import { Disclosure } from './data.tsx';
@@ -24,6 +23,7 @@ import {
   formatDateTime, formatDayHeader, formatNumber, formatRelative, formatSeconds, plural,
 } from '../lib/format.ts';
 import type { FeedEvent, LintFinding, LintSeverity, SelfTestState } from '../lib/api.ts';
+import { ScreenLink } from './refused.tsx';
 
 // ---------------------------------------------------------------------------------------------
 // Feed sentences (L1)
@@ -339,7 +339,7 @@ export function LintBar({
                   {' · '}{item.what}
                 </p>
                 <p className="lint-item__why">{item.why}</p>
-                <p className="lint-item__fix">{item.to ? <Link to={item.to}>{item.fix}</Link> : item.fix}</p>
+                <p className="lint-item__fix">{item.to ? <ScreenLink to={item.to} instead={item.fix}>{item.fix}</ScreenLink> : item.fix}</p>
                 {item.samples && onSample ? <SampleLinks samples={item.samples} onSample={onSample} /> : null}
               </li>
             ))}

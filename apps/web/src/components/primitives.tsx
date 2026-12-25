@@ -22,6 +22,7 @@ import {
 } from 'react';
 import { IconCheck, IconCopy } from './icons.tsx';
 import { useToast, useToastValue } from '../lib/hooks.tsx';
+import { followErrors } from '../lib/errorFocus.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Button (§4.1)
@@ -289,6 +290,9 @@ const countModal = (by: 1 | -1) => { openModals += by; for (const tell of [...mo
 const watchModals = (tell: () => void) => { modalWatchers.add(tell); return () => { modalWatchers.delete(tell); }; };
 export const useModalOpen = (): boolean => useSyncExternalStore(watchModals, () => openModals > 0, () => false);
 
+/** The open dialogs, newest last. Only the newest answers the keyboard: Escape on a question must not also close the form under it. */
+const stack: object[] = [];
+
 export function Modal({ open, title, onClose, children, footer, width = 520, side = false }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const invoker = useRef<Element | null>(null);
@@ -305,7 +309,10 @@ export function Modal({ open, title, onClose, children, footer, width = 520, sid
     const node = dialogRef.current;
     node?.querySelector<HTMLElement>('[data-autofocus], button, input, textarea, a[href]')?.focus();
 
+    const me = {};
+    stack.push(me);
     const onKey = (event: KeyboardEvent) => {
+      if (stack.at(-1) !== me) return;
       if (event.key === 'Escape') { event.preventDefault(); close.current(); return; }
       if (event.key !== 'Tab' || !node) return;
       const focusable = node.querySelectorAll<HTMLElement>(
@@ -317,10 +324,13 @@ export function Modal({ open, title, onClose, children, footer, width = 520, sid
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     };
 
+    const unfollow = node ? followErrors(node) : undefined;
     document.addEventListener('keydown', onKey);
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
+      unfollow?.();
+      stack.splice(stack.indexOf(me), 1);
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = previousOverflow;
       (invoker.current as HTMLElement | null)?.focus?.();

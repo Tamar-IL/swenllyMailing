@@ -38,3 +38,19 @@ export function useAccess(): Access {
   const state = useContext(AuthContext)?.state;
   return state?.status === 'signedIn' ? accessOf(state.me.user) : EVERYTHING;
 }
+
+/** Which of those opens each address, the first that matches. A test opens every address of the app as every role and compares. */
+const SCREENS: readonly (readonly [RegExp, keyof Access | null])[] = [
+  [/^\/(help)?$/, null], [/^\/settings\/plan$/, 'plan'],
+  [/^\/(settings|integrations|inbound|setup|start|subscribers\/(import|forms))(\/|$)/, 'owner'],
+  [/^\/(subscribers|signup-kit)(\/|$)/, 'people'], [/^\/broadcasts(\/templates.*)?$/, 'campaigns'], [/^\/broadcasts\//, 'results'],
+  [/^\/automations(\/|$)/, 'automations'], [/^\/reports$/, 'reports'], [/^\/pictures$/, 'pictures'], [/^\/files(\/|$)/, 'files'], [/^\/file-log$/, 'fileLog'],
+];
+/** Whether an address of the app opens a screen for this person, and not only the words that it is not theirs. */
+export function opens(to: string, may: Access): boolean {
+  const path = to.replace(/[?#].*$/, '');
+  // The editor of messages: a mailing, or a step reached from its automation.
+  if (path === '/broadcasts/new') return may[/[?&]automation=/.test(to) ? 'automations' : 'campaigns'];
+  const found = SCREENS.find(([re]) => re.test(path));
+  return found !== undefined && (found[1] === null || may[found[1]]);
+}

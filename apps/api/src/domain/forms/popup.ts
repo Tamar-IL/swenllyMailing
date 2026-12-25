@@ -83,7 +83,7 @@ export function popupCss(i: Pick<SnippetInput, 'content' | 'look'>): string {
     `.c{display:flex;align-items:flex-start;gap:10px;padding:4px 0;font-weight:400;cursor:pointer}.c input{flex:none;width:20px;height:20px;margin:2px 0 0;accent-color:${t.accent}}`,
     `.n{margin:0 0 12px;padding:10px 12px;border-radius:${Math.min(c.field, 12)}px;background:${k.note};font-size:${s - 2}px}.n .c{padding:0;font-size:inherit}`,
     `.go{display:block;width:100%;min-height:${L.big ? 56 : 48}px;padding:8px 18px;border:0;border-radius:${c.field}px;background:${k.button};color:${k.buttonInk};font:inherit;font-weight:700;cursor:pointer}.go:hover{background:${k.hover}${k.button === '#ffffff' || L.layout === 'dark' ? '' : ';color:#fff'}}`,
-    `.m{margin:14px 0 0;font-size:${s - 2}px;color:${k.muted}}.m a{color:${k.link};font-weight:600;overflow-wrap:anywhere}`,
+    `.m{margin:14px 0 0;font-size:${s - 2}px;color:${k.muted}}.m a{color:${k.link};font-weight:600;overflow-wrap:anywhere;display:inline-block}`,
     // Over the head: it takes the colour of what is behind it. 44px, for a thumb.
     `.x{position:absolute;inset-block-start:4px;inset-inline-end:4px;z-index:1;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:none;color:${ground ? ground.ink : k.ink};font:26px/1 Arial,sans-serif;cursor:pointer}`,
     `:is(input,button,a):focus-visible{outline:3px solid ${k.focus};outline-offset:2px}.x:focus-visible{outline-color:${ground ? ground.ink : k.focus};outline-offset:-4px}`,

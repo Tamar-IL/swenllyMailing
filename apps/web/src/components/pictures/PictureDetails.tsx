@@ -1,6 +1,5 @@
 /** One picture of the library: its name, its words, where it appears, and taking it out. */
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import { Button, Modal, TextArea, TextField } from '../primitives.tsx';
 import { problemWords } from './PictureAdder.tsx';
 import { pictures as hp } from '../../i18n/index.ts';
@@ -8,6 +7,7 @@ import { api, type PictureDetail, type PictureUse, type PictureView } from '../.
 import { formatBytes } from '../../lib/format.ts';
 import { OwnerOnly, useQuery, useToast } from '../../lib/hooks.tsx';
 import { imageUrl, problemCode } from '../../lib/pictures.ts';
+import { ScreenLink } from '../refused.tsx';
 
 const useLink = (u: PictureUse): string => (u.kind === 'brand' ? '/settings/brand' : u.kind === 'template' ? `/broadcasts/templates/${u.id}`
   : u.kind === 'form' ? `/subscribers/forms/${u.id}`
@@ -72,7 +72,7 @@ export function PictureDetails({ picture, onClose, onChanged }: { picture: Pictu
       {more.data && uses.length === 0 ? <p className="muted">{hp.detail.usesNone}</p> : null}
       <ul className="picture-uses">
         {uses.map((u) => (
-          <li key={`${u.kind}${u.id}`}><span className="chip-neutral">{hp.detail.use[u.kind]}</span>{u.kind === 'brand' ? null : <Link to={useLink(u)} dir="auto">{u.title || hp.detail.untitled}</Link>}</li>
+          <li key={`${u.kind}${u.id}`}><span className="chip-neutral">{hp.detail.use[u.kind]}</span>{u.kind === 'brand' ? null : <ScreenLink to={useLink(u)} dir="auto" instead={<bdi>{u.title || hp.detail.untitled}</bdi>}>{u.title || hp.detail.untitled}</ScreenLink>}</li>
         ))}
       </ul>
       {more.data && more.data.usesTotal > uses.length ? <p className="muted">{hp.detail.usesMore(more.data.usesTotal - uses.length)}</p> : null}

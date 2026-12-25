@@ -15,6 +15,7 @@ import { api, ApiError, type ConsentBasis, type ImportBatch, type ImportConfig, 
 import { formatNumber, plural } from './format.ts';
 import { people as hp } from '../i18n/index.ts';
 import { main as he } from '../i18n/index.ts';
+import { interpolate } from '../i18n/interpolate.ts';
 
 /** The doc 21 §7.4 default for IMPORT_INVITE_GRACE_MINUTES, used until the config route serves it. */
 export const DEFAULT_INVITE_GRACE_MINUTES = 15;
@@ -24,7 +25,7 @@ export const inviteGraceMinutes = (config: Pick<ImportConfig, 'inviteGraceMinute
 export const DEFAULT_PENDING_TTL_DAYS = 7;
 
 export const fill = (template: string, values: Record<string, string | number>): string =>
-  template.replace(/\{(\w+)\}/g, (_m, key: string) => String(values[key] ?? ''));
+  interpolate(template, values).join('');
 
 // ---------------------------------------------------------------------------------------------
 // Phases

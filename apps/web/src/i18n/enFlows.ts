@@ -48,7 +48,7 @@ export const trigger = {
   sentenceField: (field: string | null, value: string | null): string => (value === null ? `When the detail ${q(field)} is filled in or changes` : `When the detail ${q(field)} is set to “${value}”`),
   sentenceForm: (form: string | null): string => `When someone confirms joining through the form ${q(form)}`,
   sentenceOffset: (field: string | null, n: number): string => (n === 0 ? `On the date of ${q(field)}` : `${days(Math.abs(n))} ${n < 0 ? 'before' : 'after'} ${q(field)}`),
-  sentenceQuiet: (n: number): string => `When ${days(n)} pass without a sign of life`,
+  sentenceQuiet: (n: number): string => `When ${days(n)} ${n === 1 ? 'passes' : 'pass'} without a sign of life`,
   leftWho: 'Both people you took out and people who left by themselves. Someone who stopped the topic of the group gets no emails from here, but an alert to you still goes out.',
   fieldWho: 'It doesn’t matter how the detail changed: a form, an import, by hand or a step of another automation. Saving the same value again doesn’t count.',
   formOwner: 'Only an owner can choose which form.',

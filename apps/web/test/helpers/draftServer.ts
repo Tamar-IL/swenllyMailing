@@ -85,6 +85,7 @@ export function draftServer(first: Partial<Row> = {}) {
       if (api.removed || st.session!.who.user.id !== me.user.id || body!['businessId'] !== me.tenant.id) return no(404, 'not_found');
       api.signIn(me); return { json: { ok: true } };
     },
+    '/api/businesses': () => ({ json: { businesses: [...(api.removed ? [] : [{ id: me.tenant.id, name: 'חנות', role: 'owner', active: false }]), { id: elsewhereMe.tenant.id, name: 'ספרייה', role: 'member', active: true }] } }),
     '/api/home': () => ({ json: { counters: { active: 7, pending: 0, unsubscribed: 0, groups: 0, broadcastsSent30d: 0, filesSent30d: 0 }, heartbeat: null, actionStrip: [], checklist: [], lastActivityAt: null } }),
     '/api/settings': () => ({ json: { settings: { commercialLabel: false, senderIdentityLine: 'חנות', unsubscribeIntro: '' }, unsubscribeCore: 'x' } }),
     '/api/groups': () => ({ json: { groups: [] } }), '/api/subscriber-fields': () => ({ json: { fields: [], max: 10 } }), '/api/brand': () => ({ json: { brand: null } }),

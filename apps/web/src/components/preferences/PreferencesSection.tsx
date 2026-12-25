@@ -98,7 +98,7 @@ export function PreferencesSection() {
             </ol>
           )}
           {full ? <p className="footnote">{hp.section.full(screen.limits.topics)}</p>
-            : screen.groups.length === 0 ? <p className="footnote">{hp.section.noGroups} <Link to="/groups">{hp.section.toGroups}</Link></p>
+            : screen.groups.length === 0 ? <p className="footnote">{hp.section.noGroups} <Link to="/subscribers/groups">{hp.section.toGroups}</Link></p>
               : free.length > 0 ? (
                 <div className="prefs__add">
                   <label className="field__label" htmlFor="prefs-add">{hp.section.addFrom}</label>

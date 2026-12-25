@@ -28,7 +28,7 @@ export const topics: HelpTopic[] = [
   ] },
   { id: 'broadcasts', title: 'Campaigns', to: '/broadcasts', needs: 'campaigns', items: [
     { q: 'Why doesn’t my campaign go out on Shabbat?', a: 'On Shabbat and holidays sending waits, then carries on. Times follow Jerusalem.' },
-    { q: 'What does the filter check look for?', a: 'Things that make an email get blocked or arrive empty for readers with filtered internet. A blocking finding must be fixed before sending. A warning can be approved and sent.' },
+    { q: 'What does the filter check look for?', a: 'Things that make an email get blocked or arrive empty for readers with filtered internet. Something that would be blocked must be fixed before sending. A warning can be approved and sent.' },
     { q: 'I changed my business details. What happens to a campaign I already approved?', a: 'When you save, we show which approved emails are affected, and you choose whether they go out with the previous details or the new ones.' },
     { q: 'Why can’t I delete the unsubscribe line?', a: 'The law requires a way to unsubscribe in every campaign. You can add a sentence before it, in Settings.' },
   ] },

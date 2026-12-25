@@ -25,6 +25,7 @@ import {
 import { codeOf, fallbackMessage } from '../lib/ft2.ts';
 import { formatDate, formatNumber } from '../lib/format.ts';
 import { OwnerOnly, useIsOwner, useQuery, useToast } from '../lib/hooks.tsx';
+import { ScreenLink } from '../components/refused.tsx';
 
 export function GroupDetailScreen() {
   const { id = '' } = useParams();
@@ -139,7 +140,7 @@ export function GroupDetailScreen() {
         {!archived && g.ownerSaved ? (
           <>
             {g.rule || !owner ? null : <Button variant="secondary" onClick={() => setAdding(true)}>{he.groups.addMembers}</Button>}
-            <Link to={`/broadcasts/new?group=${g.id}`} className="btn btn--secondary btn--md">{he.groups.writeToGroup}</Link>
+            <ScreenLink to={`/broadcasts/new?group=${g.id}`} className="btn btn--secondary btn--md">{he.groups.writeToGroup}</ScreenLink>
           </>
         ) : null}
         <OwnerOnly><Button variant="quiet" onClick={() => setRenaming(true)}>{he.groups.rename}</Button>

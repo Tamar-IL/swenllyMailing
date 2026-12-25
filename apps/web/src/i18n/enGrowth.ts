@@ -140,7 +140,7 @@ export const rules = {
   removeCondition: 'Remove condition {n}',
   remove: 'Remove',
   counting: 'Counting…',
-  matching: 'Matching now: {n} active subscribers',
+  matching: 'Matching now: {n:1 active subscriber|# active subscribers}',
   matchingNone: 'No one matches right now',
   incomplete: 'Complete the conditions to see how many match.',
   countFailed: 'We couldn’t count.',
@@ -261,6 +261,12 @@ export const uses = {
   kind: {
     mailing: 'Campaign', draft: 'Draft', part: 'Part of a campaign', automation_starts: 'Automation', automation_changes: 'Automation', automation_asks: 'Automation',
     automation_ends: 'Automation', automation_part: 'Automation', form: 'Sign-up form', rule: 'Smart group', import: 'Import', api: 'API key', topic: 'Topic readers choose',
+  } as Record<string, string>,
+  /** What the thing does with the group, for the list before deleting: which place to change. */
+  place: {
+    mailing: 'The group is who the campaign goes to.', part: 'Part of the content is meant for the group.',
+    automation_starts: 'Joining or leaving the group starts it.', automation_changes: 'It has a step that adds to the group or removes from it.', automation_asks: 'It has a condition that checks who is in the group.',
+    automation_ends: 'It has an exit rule that depends on the group.', automation_part: 'It has an email with a part meant for the group.', rule: 'It has a condition that checks who is in this group.',
   } as Record<string, string>,
   archived: {
     mailing: 'Won’t be sent. At its scheduled time it will pause and wait for you to choose who to send it to.',

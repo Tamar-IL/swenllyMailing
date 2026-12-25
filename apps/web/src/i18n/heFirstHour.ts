@@ -10,13 +10,13 @@ const why = 'הצוות של Swenlly בודק כל חשבון חדש פעם אח
 
 export const approval = {
   title: 'הרשימה שמורה ומחכה לאישור החשבון',
-  counts: (n: number, m: number) => (m > 0 ? `${formatNumber(n)} כתובות מוכנות, ${formatNumber(m)} לא נוספו.` : `${formatNumber(n)} כתובות מוכנות.`),
+  counts: (n: number, m: number) => `${n === 1 ? 'כתובת אחת מוכנה' : `${formatNumber(n)} כתובות מוכנות`}${m > 0 ? `, ${m === 1 ? 'אחת לא נוספה' : `${formatNumber(m)} לא נוספו`}` : ''}.`,
   who: `${why} כשהבדיקה תסתיים נודיע לכם במייל.`,
   then: 'אין צורך לעשות דבר. ברגע שנאשר, ההזמנות שאישרתם יֵצאו מעצמן ונודיע לכם במייל. עד אז אף אחד מהרשימה לא יקבל כלום.',
   asked: (when: string) => `אישרתם את הייבוא ב־${when}.`,
-  banner: (n: number) => `${formatNumber(n)} כתובות מחכות לאישור החשבון. הצוות שלנו בודק, ואחרי האישור ההזמנות יֵצאו מעצמן.`,
-  setup: (n: number) => `${formatNumber(n)} שמורים · מחכים לאישור החשבון`,
-  setupYours: (n: number, when: string) => `${formatNumber(n)} שמורים עד ${when} · עוד לא נשלחו הזמנות`,
+  banner: (n: number) => `${n === 1 ? 'כתובת אחת מחכה' : `${formatNumber(n)} כתובות מחכות`} לאישור החשבון. הצוות שלנו בודק, ואחרי האישור ההזמנות יֵצאו מעצמן.`,
+  setup: (n: number) => `${n === 1 ? 'אחד שמור' : `${formatNumber(n)} שמורים`} · מחכים לאישור החשבון`,
+  setupYours: (n: number, when: string) => `${n === 1 ? 'אחד שמור' : `${formatNumber(n)} שמורים`} עד ${when} · עוד לא נשלחו הזמנות`,
   broadcast: `${why} ברגע שנאשר נודיע לכם במייל, ואז תוכלו לשלוח מכאן. הטיוטה נשמרה.`,
   manual: `${why} כשהבדיקה תסתיים נודיע לכם במייל.`,
 } as const;

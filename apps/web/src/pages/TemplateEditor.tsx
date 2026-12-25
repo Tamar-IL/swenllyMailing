@@ -12,6 +12,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { ScreenLink } from '../components/refused.tsx';
 import { Button, EmptyState, ErrorState, Loading, Modal, TextArea, TextField } from '../components/primitives.tsx';
 import { InfoStrip, ScreenHeader } from '../components/status.tsx';
 import { TestSendButton } from '../components/testSend.tsx';
@@ -198,7 +199,7 @@ export function TemplateEditorScreen() {
         <InfoStrip tone="warn">
           <p><strong>{he.tmpl.senderMissingTitle}</strong></p>
           <p>{he.tmpl.senderMissingBody}</p>
-          <p><Link to="/settings/business" className="btn btn--secondary btn--sm">{he.tmpl.senderMissingLink}</Link></p>
+          <p><ScreenLink to="/settings/business" className="btn btn--secondary btn--sm">{he.tmpl.senderMissingLink}</ScreenLink></p>
         </InfoStrip>
       ) : null}
       <InfoStrip><p>{he.tmpl.mentalModel}</p></InfoStrip>

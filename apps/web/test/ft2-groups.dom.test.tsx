@@ -109,6 +109,16 @@ describe('group detail: delete, archive', () => {
   const use = (how: string, name: string | null, over: Record<string, unknown> = {}) => ({ how, id: `${how}-1`, name, status: null, at: null, blocksDelete: false, ...over });
   const uses = (list: unknown[] = [], over: Record<string, unknown> = {}) => ({ json: { uses: list, sentTo: 0, canDelete: true, digest: 'd'.repeat(64), ...over } });
 
+  it('one line for each thing that uses the group, saying every place in it, and the number above counts the lines', async () => {
+    const twice = ['automation_starts', 'automation_changes', 'automation_asks'].map((how) => use(how, 'סדרת פתיחה', { id: 'a1', blocksDelete: true }));
+    base({ [`/api/groups/${G1}/uses`]: () => uses([...twice, use('rule', 'בני ברק', { id: 'g9', blocksDelete: true }), use('topic', 'עלונים', { id: G1 }), use('topic', 'מבצעים', { id: G1 })], { canDelete: false }) } as never);
+    const ui = mount(`/subscribers/groups/${G1}`);
+    fireEvent.click(await ui.findByRole('button', { name: he.groups.delete }));
+    const dialog = within(await ui.findByRole('dialog'));
+    await dialog.findByText(hg.uses.intro(4));
+    assert.equal(dialog.getAllByRole('listitem').length, 4); assert.equal(dialog.getAllByText('סדרת פתיחה').length, 1);
+    dialog.getByText(twice.map((u) => hg.uses.place[u.how]).join(' '));
+  });
   it('archive shows what uses the group and what will happen to each, and sends back the list it showed', async () => {
     const all = Object.keys(hg.uses.archived).map((how) => use(how, how === 'import' ? null : `שם ${how}`, how === 'import' || how === 'mailing' ? { at: '2026-12-13T10:00:00Z', status: how === 'mailing' ? 'scheduled' : null } : {}));
     const log = base({ [`/api/groups/${G1}/uses`]: () => uses(all), [`POST /api/groups/${G1}/archive`]: () => ({ json: { group: group({ archivedAt: '2026-12-13T10:00:00Z' }) } }) } as never);

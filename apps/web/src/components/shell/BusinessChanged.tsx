@@ -6,9 +6,10 @@ import { openBusiness } from '../../lib/business.ts';
 import { useAuth } from '../../lib/hooks.tsx';
 
 export function BusinessChanged() {
-  const { businessChanged } = useAuth();
+  const { businessChanged, sessionEnded } = useAuth();
   const [copying, setCopying] = useState(false);
-  if (!businessChanged) return null;
+  // Signing in again may land in another business: that question is already on screen, and says more.
+  if (!businessChanged || sessionEnded > 0) return null;
   if (copying) {
     return <div className="offline-bar business-changed" role="status"><span>{ac.changed.title}</span><Button variant="secondary" size="sm" onClick={() => openBusiness()}>{ac.changed.go}</Button></div>;
   }

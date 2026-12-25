@@ -34,6 +34,7 @@ import { api } from '../lib/api.ts';
 import { useAccess } from '../lib/access.ts';
 import { useMe, useNow, useQuery } from '../lib/hooks.tsx';
 import type { DriveConnection, FeedPage, HomeData, SelfTestState } from '../lib/api.ts';
+import { ScreenLink } from '../components/refused.tsx';
 
 type Category = 'all' | 'subscribe' | 'broadcast' | 'file' | 'blocked';
 
@@ -245,9 +246,9 @@ function Checklist({ data }: { data: HomeData }) {
           <div>
             <p className="checklist__step-title">{he.home.step3}</p>
             {!data.checklist.firstBroadcastSent ? (
-              <Link to="/broadcasts/new" className="btn btn--primary btn--sm">
+              <ScreenLink to="/broadcasts/new" className="btn btn--primary btn--sm">
                 <IconPlus size={16} />{he.home.step3Action}
-              </Link>
+              </ScreenLink>
             ) : null}
           </div>
         </li>

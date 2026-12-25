@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { hebrew } from '../src/i18n/index.ts';
 import { english } from '../src/i18n/english.ts';
+import { interpolate } from '../src/i18n/interpolate.ts';
 
 /** Where English quotes Hebrew on purpose: mail text, consent words, and the words a reader replies with. */
 const HEBREW_AS_IS = /^(main\.(imports\.(declare|invite)|importsPaste\.declare|files\.(fileLabel|audienceFiltered|audienceEmailOnly|replyInstruction))|account\.removal\.(words|sampleText)|designer\.rich\.fallbackDefault|growth\.kit\.(adText|signatureText|noticeText|buttonLabel|mailSubject)|forms\.(editor\.groups\.choiceDefault|share\.(whatsappText|printText))|writing\.preview\.sampleName|flows\.RECIPES\.\d+\.steps|assistantWords\.)/;
@@ -14,7 +15,7 @@ const HEBREW_AS_IS = /^(main\.(imports\.(declare|invite)|importsPaste\.declare|f
 const QUOTED = /[“"]?\[?(כן|לא ביקשתי|פרסומת|הסר|להסיר|ביטול|העדפות)\]?[”"]?/g;
 
 type Problem = string;
-const slots = (s: string): string => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!).sort().join(',');
+const slots = (s: string): string => [...s.matchAll(/\{(\w+)(?::[^{}|]*\|[^{}|]*)?\}/g)].map((m) => m[1]!).sort().join(',');
 
 function compare(he: unknown, en: unknown, path: string, out: Problem[]): void {
   if (typeof he === 'string') {
@@ -68,4 +69,48 @@ describe('Hebrew and English say the same things', () => {
     compare({ a: 'שלום {name}', b: { c: 'כן' }, d: ['א'] }, { a: 'Hello', b: {}, d: ['שלום'] }, 'x', out);
     assert.equal(out.length, 3, out.join('\n'));
   });
+});
+
+/** `1 warnings`, `1 אזהרות`: a number that counts one thing and a word that says several. */
+describe('one thing is said as one, in both languages', () => {
+  const MANY = { en: /(?<![\d.,:] ?|\d)\b1 (?:[a-z]+ )?(?!(?:is|was|has|uses|passes|this|less|yes|address|status|business|access)\b)[a-z]+s\b/, he: /(?<![\d.,/])\b1 [א-ת]+(?:ים|ות)(?![א-ת])/ };
+  /** Not a count: the form for many, the plural of a pair (`textOne`), a limit or a setting that is never one, and "the last N of M", said only from two up. */
+  const NOT_A_COUNT = new RegExp([
+    'two|many|\\w+Many|text|full|limits|limit|limitReached|dailyLimit|max\\w+|tooMany\\w+|\\w*[oO]verCapacity|\\w+TooLong|\\w+_too_long|addressLong|capped|firstOf|expiry',
+    'sheetNote|inviteGrace|manualAddedGrace|nowWhatBody|footnote|resetPasswordHelp|welcomeTextHelp|dimensions|usage|invitesToday|chooseAll|requestedOf|leftOf|bouncedOf|quiet|few',
+  ].map((names) => `\\.(?:${names})$`).join('|') + '|\\.(?:removeTitle|whatsappText|expiredHeldOn)$|\\.integrations\\.\\w+\\.count$');
+  type Found = { path: string; text: string };
+  const say = (v: unknown, path: string, lang: 'he' | 'en', out: Found[]): void => {
+    const check = (text: unknown) => { if (typeof text === 'string' && MANY[lang].test(text)) out.push({ path, text }); };
+    if (NOT_A_COUNT.test(path)) return;
+    if (typeof v === 'string') {
+      const slots = Object.fromEntries([...v.matchAll(/\{(\w+)/g)].map((m) => [m[1]!, 1]));
+      if (Object.keys(slots).length > 0) check(interpolate(v, slots).join(''));
+    } else if (typeof v === 'function') { try { check((v as (...a: number[]) => unknown)(...Array.from({ length: Math.max(1, v.length) }, () => 1))); } catch { /* it wants something other than numbers */ } }
+    else if (Array.isArray(v)) v.forEach((x, i) => say(x, `${path}.${i}`, lang, out));
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) say(x, `${path}.${k}`, lang, out);
+  };
+  test('no sentence of the app counts one of anything in the plural', () => {
+    const out: Found[] = [];
+    say(hebrew, 'he', 'he', out); say(english, 'en', 'en', out);
+    assert.deepEqual(out.map((x) => `${x.path}: ${x.text.slice(0, 120)}`), []);
+  });
+  test('the check does catch both languages, in a template and in a function', () => {
+    const out: Found[] = [];
+    say({ a: 'saved, with {n} warnings.', b: 'saved, with {n:1 warning|# warnings}.', c: (n: number) => `${n} pictures` }, 'x', 'en', out);
+    say({ a: 'עם {n} אזהרות.', b: 'עם {n:אזהרה אחת|# אזהרות}.' }, 'y', 'he', out);
+    assert.deepEqual(out.map((x) => x.path), ['x.a', 'x.c', 'y.a']);
+    assert.equal(interpolate('with {n:1 warning|# warnings}.', { n: 12 }).join(''), 'with 12 warnings.');
+  });
+});
+
+test('undoing a step is never said with the word that closes a dialog', () => {
+  const undo: string[] = [], cancel = new Set<unknown>();
+  const walk = (v: unknown, key: string): void => {
+    if (/^undo$/i.test(key)) undo.push(String(v));
+    if (/^cancel$/i.test(key)) cancel.add(v);
+    if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, k);
+  };
+  walk(hebrew, ''); walk(english, '');
+  assert.ok(undo.length >= 4); assert.deepEqual(undo.filter((u) => cancel.has(u)), []);
 });

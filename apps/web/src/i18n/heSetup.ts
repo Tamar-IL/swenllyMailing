@@ -56,15 +56,15 @@ export const stateWord: Record<SetupStatus, string> = {
 
 export const stepSub = {
   recipients: {
-    sent: '{n} נוספו · {m} כבר אישרו',
+    sent: '{n:אחד נוסף|# נוספו} · {m:אחד כבר אישר|# כבר אישרו}',
     expired: 'הרשימה נמחקה כי לא נשלחה בזמן. אפשר להעלות אותה שוב.',
     expiredOn: 'הרשימה נמחקה ב-{when} כי לא נשלחה בזמן. אפשר להעלות אותה שוב.', // [new copy]
     // While commit is unavailable the hold is ours, not the owner's: say so, and offer the skip.
     expiredHeld: 'הרשימה נמחקה כי ההזמנות עוד לא זמינות. אפשר לדלג על הצעד הזה, או להעלות אותה שוב כשיהיה אפשר.', // [new copy]
     expiredHeldOn: 'הרשימה נמחקה ב-{when} כי ההזמנות עוד לא זמינות. אפשר לדלג על הצעד הזה, או להעלות אותה שוב כשיהיה אפשר.', // [new copy]
-    waiting: 'יש ייבוא שמחכה לאישור שלכם: {n} כתובות.',
+    waiting: 'יש ייבוא שמחכה לאישור שלכם: {n:כתובת אחת|# כתובות}.',
     waitingNoCount: 'יש ייבוא שמחכה לאישור שלכם.', // [new copy]
-    signedUp: '{n} נרשמים פעילים כבר ברשימה.', // [new copy]
+    signedUp: '{n:נרשם פעיל אחד|# נרשמים פעילים} כבר ברשימה.', // [new copy]
     savedNoDetail: 'הרשימה נשמרה.', // [new copy]
     skipped: 'דולג. אפשר לאסוף נרשמים דרך הכתובת שלכם.', // [new copy]
     notStarted: 'אפשר להעלות קובץ או להוסיף כתובת אחת.', // [new copy]

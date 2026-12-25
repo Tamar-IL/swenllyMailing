@@ -10,7 +10,7 @@
  */
 import type { Tx } from '../../db/pool.ts';
 import { groupsOf, parseCondition, type Condition } from '../groups/conditions.ts';
-import { MAX_CONDITIONS, checkRuleRefs, compileRule } from '../groups/rules.ts';
+import { MAX_CONDITIONS, checkRuleRefs, compileRule, roomForSets } from '../groups/rules.ts';
 import { GroupError } from '../groups/service.ts';
 import { SUBSCRIBER_STATUSES, type SubscriberRow, type SubscriberStatus } from '../dashboard/subscribers.ts';
 import { valuesOf } from './fields.ts';
@@ -83,6 +83,7 @@ export type PeoplePage = {
 
 export async function countByStatus(tx: Tx, tenantId: string, f: PeopleFilter, at: Date): Promise<StatusCounts> {
   const w = filterSql(tenantId, f, at, false);
+  await roomForSets(tx);
   const r = await tx.query<{ status: SubscriberStatus; n: string }>(`SELECT s.status::text AS status, count(*)::text AS n FROM subscribers s WHERE ${w.where} GROUP BY s.status`, w.params);
   const out: StatusCounts = { ACTIVE: 0, PENDING: 0, UNSUBSCRIBED: 0, BOUNCED: 0 };
   for (const x of r.rows) out[x.status] = Number(x.n);
@@ -96,6 +97,7 @@ export async function listPeople(
 ): Promise<PeoplePage> {
   const limit = Math.min(Math.max(opts.limit, 1), 200);
   const w = filterSql(tenantId, f, opts.at);
+  await roomForSets(tx);
   const { key, type, dir } = KEYS[opts.sort];
   const params = [...w.params];
   let after = '';

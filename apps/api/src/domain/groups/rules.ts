@@ -94,7 +94,8 @@ async function checkRef(tx: Tx, tenantId: string, c: Condition, field: string, s
     if (r.rows[0]!.smart && !smartOk.has(g)) refuse('rule_group_is_smart');
   }
   if (c.kind === 'topic') await must('rule_group_not_found', `SELECT 1 FROM groups WHERE tenant_id = $1 AND id = $2`, c.groupId);
-  if (c.kind === 'broadcast') await must('rule_broadcast_not_found', `SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status <> 'draft'`, c.broadcastId);
+  // A mailing. Messages of an automation are asked about as the automation, and a trial send reached nobody on the list.
+  if (c.kind === 'broadcast') await must('rule_broadcast_not_found', `SELECT 1 FROM broadcasts WHERE tenant_id = $1 AND id = $2 AND status <> 'draft' AND automation_id IS NULL AND NOT is_self_test`, c.broadcastId);
   if (c.kind === 'field') {
     // Held to the end of the transaction, so a field being deleted at this moment cannot leave a rule pointing at nothing.
     const r = await tx.query<{ kind: FieldKind }>(`SELECT kind::text AS kind FROM subscriber_fields WHERE tenant_id = $1 AND id = $2 FOR SHARE`, [tenantId, c.fieldId]);
@@ -117,11 +118,20 @@ export function compileRule(rule: GroupRule, at: Date): { where: string; params:
   return { where: joined(rule.match, sets), params };
 }
 
+/**
+ * A set of addresses a rule asks about is looked up in memory, and past what the server allows by default (about 170,000 of
+ * them) it would be read through again for every person instead. For the rest of this transaction only.
+ */
+export async function roomForSets(tx: Tx): Promise<void> {
+  await tx.query(`SELECT set_config('hash_mem_multiplier', '32', true)`);
+}
+
 const MATCHING = `SELECT s.id FROM subscribers s WHERE s.tenant_id = $1 AND $2::timestamptz IS NOT NULL AND s.status = 'ACTIVE' AND NOT s.is_test`;
 
 /** How many people match right now. Changes nothing: the number beside the rule while the owner builds it. */
 export async function countMatching(tx: Tx, tenantId: string, rule: GroupRule, at: Date): Promise<number> {
   const c = compileRule(rule, at);
+  await roomForSets(tx);
   const r = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM (${MATCHING} AND (${c.where})) m`, [tenantId, at, ...c.params]);
   return Number(r.rows[0]!.n);
 }
@@ -130,6 +140,7 @@ export type Match = { id: string; email: string; name: string | null };
 /** The same number, with the few who joined last: an owner sees at once that a rule means somebody else. */
 export async function previewMatching(tx: Tx, tenantId: string, rule: GroupRule, at: Date, limit = 6): Promise<{ matching: number; sample: Match[] }> {
   const c = compileRule(rule, at);
+  await roomForSets(tx);
   const r = await tx.query<{ n: string; sample: Match[] }>(
     `WITH m AS MATERIALIZED (${MATCHING} AND (${c.where}))
      SELECT (SELECT count(*) FROM m)::text AS n, coalesce((SELECT jsonb_agg(x) FROM (
@@ -153,18 +164,49 @@ export async function groupHeld(tx: Tx, tenantId: string, groupId: string): Prom
  * block to it), and the list the owner reviewed must not move under them. `joinedAt` is the date newcomers get: an
  * automation being switched on passes a date in its past, so that whoever already matches is not taken for new.
  */
-export async function refreshSmartGroup(tx: Tx, tenantId: string, groupId: string, at: Date, joinedAt: Date = at, above: readonly string[] = []): Promise<'refreshed' | 'busy' | 'not_smart'> {
+export async function refreshSmartGroup(tx: Tx, tenantId: string, groupId: string, at: Date, joinedAt: Date = at): Promise<Refreshed> {
+  return refresh(tx, tenantId, groupId, at, joinedAt, await lockGroups(tx, tenantId, [groupId]));
+}
+type Refreshed = 'refreshed' | 'busy' | 'not_smart';
+
+/** Several in one transaction. One call for each would take their locks in an order of its own. */
+export async function refreshSmartGroups(tx: Tx, tenantId: string, groupIds: readonly string[], at: Date): Promise<void> {
+  const left = await lockGroups(tx, tenantId, groupIds);
+  for (const g of [...groupIds].sort()) if (left.has(g)) await refresh(tx, tenantId, g, at, at, left);
+}
+
+/**
+ * ONE ORDER OF LOCKS: automations, then groups by id. Whoever changes a group or brings one up to date takes that group, and
+ * every smart group its rule reads however far down, in one statement; taken one inside another, a refresh from above and a
+ * rule being saved below would each hold what the other waits for, and the database would throw one of them out. `also` are
+ * plain groups to hold with them. Returns the smart ones: they are the ones a refresh may touch.
+ */
+export async function lockGroups(tx: Tx, tenantId: string, groupIds: readonly string[], also: readonly string[] = []): Promise<Set<string>> {
+  const smart = new Set<string>();
+  for (let next = [...new Set(groupIds)]; next.length > 0;) {
+    const r = await tx.query<{ id: string; rule: GroupRule }>(`SELECT id, rule FROM groups WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND rule IS NOT NULL`, [tenantId, next]);
+    for (const g of r.rows) smart.add(g.id);
+    next = [...new Set(r.rows.flatMap((g) => groupsRead(g.rule)))].filter((g) => !smart.has(g));
+  }
+  await tx.query(`SELECT 1 FROM groups WHERE tenant_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR UPDATE`, [tenantId, [...new Set([...smart, ...also])]]);
+  return smart;
+}
+
+/** `left` are the groups held and not yet done. One a rule came to name while we waited is not held: saving that rule refreshed it. */
+async function refresh(tx: Tx, tenantId: string, groupId: string, at: Date, joinedAt: Date, left: Set<string>): Promise<Refreshed> {
+  left.delete(groupId);
   const g = await tx.query<{ rule: GroupRule | null }>(
-    `SELECT rule FROM groups WHERE tenant_id = $1 AND id = $2 AND rule IS NOT NULL AND archived_at IS NULL AND owner_saved_at IS NOT NULL FOR UPDATE`, [tenantId, groupId]);
+    `SELECT rule FROM groups WHERE tenant_id = $1 AND id = $2 AND rule IS NOT NULL AND archived_at IS NULL AND owner_saved_at IS NOT NULL`, [tenantId, groupId]);
   const rule = g.rows[0]?.rule;
   if (!rule) return 'not_smart';
   if (await groupHeld(tx, tenantId, groupId)) return 'busy';
   // `setRule` lets no circle be saved. If one ever is, each group is brought up to date once and the work ends.
-  for (const g of groupsRead(rule).sort()) if (g !== groupId && !above.includes(g)) await refreshSmartGroup(tx, tenantId, g, at, at, [...above, groupId]);
+  for (const g of groupsRead(rule).sort()) if (left.has(g)) await refresh(tx, tenantId, g, at, at, left);
 
   const c = compileRule(rule, at);
   const matching = `${MATCHING} AND (${c.where})`;
   const n = c.params.length + 3;
+  await roomForSets(tx);
   await tx.query(
     `DELETE FROM group_members gm WHERE gm.tenant_id = $1 AND gm.group_id = $${n} AND gm.subscriber_id NOT IN (${matching})`,
     [tenantId, at, ...c.params, groupId]);
@@ -182,9 +224,13 @@ export async function setRule(
 ): Promise<void> {
   const input = { ...raw, groupId: raw.groupId.toLowerCase() };   // ids inside a rule are compared as lower-case text
   const rule = input.rule === null ? null : parseRule(input.rule);
-  // This group and those its rule reads, together and in one order (the sweep's). Two groups being pointed at each other at
-  // the same moment wait for one another here, and the second one then finds the first one smart.
-  await tx.query(`SELECT 1 FROM groups WHERE tenant_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR UPDATE`, [input.tenantId, [input.groupId, ...(rule ? groupsRead(rule) : [])]]);
+  // An automation being turned on holds itself and then its groups, so the ones a rule asks about are held first here too.
+  const automations = rule ? conditionsOf(rule).flatMap((c) => (c.kind === 'automation' ? [c.automationId] : [])) : [];
+  if (automations.length > 0) await tx.query(`SELECT 1 FROM automations WHERE tenant_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR SHARE`, [input.tenantId, automations]);
+  // Two groups being pointed at each other at the same moment wait for one another here, and the second one then finds the
+  // first one smart.
+  const named = [input.groupId, ...(rule ? groupsRead(rule) : [])];
+  await lockGroups(tx, input.tenantId, named, named);
   const g = await tx.query<{ archived_at: Date | null; owner_saved_at: Date | null; members: string; smart: boolean; rule: GroupRule | null }>(
     `SELECT archived_at, owner_saved_at, rule, rule IS NOT NULL AS smart,
             (SELECT count(*) FROM group_members m WHERE m.tenant_id = groups.tenant_id AND m.group_id = groups.id)::text AS members

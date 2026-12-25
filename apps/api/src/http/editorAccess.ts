@@ -52,7 +52,7 @@ export const EDITOR_READS: readonly EditorRoute[] = [
   { method: 'GET', url: '/api/subscribers/cleanup', area: ['subscribers'], why: 'numbers only' },
   { method: 'GET', url: '/api/subscriber-fields', area: WRITING_OR_PEOPLE, why: 'the owner\'s fields can be used in the words of a draft' },
   { method: 'GET', url: '/api/group-suggestions', area: ['subscribers'], why: 'numbers only; making a group of one is the owner\'s' },
-  { method: 'GET', url: '/api/group-rules/options', area: ['subscribers'], why: 'the names a smart group\'s conditions are said with; names only' },
+  { method: 'GET', url: '/api/group-rules/options', area: ['subscribers'], why: 'the names a smart group\'s conditions are said with; names only, and not of the files that were imported' },
   { method: 'GET', url: '/api/groups', area: WRITING_OR_PEOPLE, why: 'choosing the audience of a draft' },
   { method: 'GET', url: '/api/groups/:id', area: WRITING_OR_PEOPLE, why: 'choosing the audience of a draft' },
   { method: 'GET', url: '/api/groups/:id/members', area: ['subscribers'], why: SEE },

@@ -80,7 +80,7 @@ import { handoverOf, markReady, returnDraft, RETURN_NOTE_MAX } from '../../domai
 import { DesignRefused } from '../../domain/design/service.ts';
 import { UnfinishedRefused } from '../../domain/design/unfinished.ts';
 import { groupsOf } from '../../domain/design/model.ts';
-import { refreshSmartGroup } from '../../domain/groups/rules.ts';
+import { refreshSmartGroups } from '../../domain/groups/rules.ts';
 import { restUntil } from '../../lib/restTimes.ts';
 import { AudienceError, hasChoosableGroups, isResumablePause, type AudienceInput } from '../../domain/broadcast/audience.ts';
 import { countHandedOver, countQueued } from '../../domain/broadcast/received.ts';
@@ -598,7 +598,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
         // digest then binds exactly that list.
         const smart = [...(b.audienceGroupId ? [b.audienceGroupId] : []), ...(b.design ? groupsOf(b.design) : [])];
         if (b.status === 'draft' && b.sendLockedAt === null && smart.length > 0) {
-          for (const g of [...new Set(smart)].sort()) await refreshSmartGroup(tx, b.tenantId, g, ctx.now);
+          await refreshSmartGroups(tx, b.tenantId, [...new Set(smart)], ctx.now);
           b = (await findBroadcast(tx, b.tenantId, id))!;
         }
         const group = b.audienceGroupId

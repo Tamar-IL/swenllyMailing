@@ -22,7 +22,7 @@ export const builder = {
   matchSets: { any: 'לפחות לאחד מהסטים', all: 'לכל הסטים' },
   set: (n: number) => `סט ${n}`,
   joinSets: { any: 'או', all: 'וגם' },
-  addSet: 'הוספת סט תנאים', addSetHelp: 'סט נוסף מאפשר לומר "או אלה, או אלה". למשל: תושבי צפת שביקשו קובץ, או מי שהצטרף החודש.',
+  addSet: 'הוספת סט תנאים', addSetHelp: 'סט נוסף מאפשר לומר "או אלה, או אלה". למשל: תושבי צפת שקיבלו קובץ, או מי שהצטרף החודש.',
   duplicateSet: 'שכפול הסט', removeSet: 'הסרת הסט', removeSetOf: (n: number) => `הסרת הסט: סט ${n}`, duplicateSetOf: (n: number) => `שכפול הסט: סט ${n}`,
   maxConditions: (n: number) => `אפשר עד ${n} תנאים בסט.`, maxSets: (n: number) => `אפשר עד ${n} סטים.`,
   up: 'הזזה למעלה', down: 'הזזה למטה', duplicate: 'שכפול',
@@ -40,27 +40,27 @@ export const builder = {
 
 export const kindGroups = { who: 'מי הם', choice: 'קבוצות ובחירות', sent: 'מה נשלח אליהם', did: 'מה הם עשו' };
 export const kinds = {
-  joined: 'מתי הצטרפו', source: 'איך הצטרפו', import: 'ייבוא מסוים', form: 'הצטרפות בטופס', address: 'כתובת המייל', name: 'שם', field: 'ערך בשדה',
+  joined: 'מתי הצטרפו', source: 'איך הצטרפו', import: 'ייבוא מסוים', form: 'טופס הרשמה', address: 'כתובת המייל', name: 'שם', field: 'ערך בשדה',
   group: 'חברות בקבוצות', topic: 'נושא שבחרו', choice: 'הפסקה ועדכונים כלליים',
-  broadcast: 'דיוור מסוים', mailed: 'שליחה אחרונה', mail_count: 'כמה הודעות נשלחו', automation: 'אוטומציה', bounce_count: 'הודעות שלא התקבלו זמנית',
-  file: 'בקשת קובץ', file_count: 'כמה פעמים ביקשו קבצים', wrote: 'כתבו לכתובות שלנו', activity: 'בלי סימן חיים',
+  broadcast: 'דיוור מסוים', mailed: 'דיוור או אוטומציה לאחרונה', mail_count: 'כמה הודעות נשלחו', automation: 'אוטומציה', bounce_count: 'הודעות שלא התקבלו זמנית',
+  file: 'קובץ שביקשו וקיבלו', file_count: 'כמה פעמים קיבלו קבצים', wrote: 'כתבו לכתובות שלנו', activity: 'בלי סימן חיים',
 };
 const COUNT_OPS = { at_least: 'לפחות', at_most: 'לכל היותר', exactly: 'בדיוק' };
 export const ops = {
   joined: { within: 'בימים האחרונים', before: 'לפני יותר מ־', ago: 'בדיוק לפני', between: 'בין תאריכים' },
   source: { is: 'הצטרפו', is_not: 'לא הצטרפו' },
   import: { from: 'נוספו בייבוא', not_from: 'לא נוספו בייבוא' },
-  form: { joined: 'הצטרפו דרך הטופס', not_joined: 'לא הצטרפו דרך הטופס' },
+  form: { joined: 'אישרו הרשמה דרך הטופס', not_joined: 'לא אישרו הרשמה דרך הטופס' },
   address: { domain: 'נגמרת בדומיין', not_domain: 'לא נגמרת בדומיין', contains: 'מכילה', not_contains: 'לא מכילה' },
   name: { is: 'הוא', is_not: 'הוא לא', contains: 'מכיל', not_contains: 'לא מכיל', starts: 'מתחיל ב־', not_starts: 'לא מתחיל ב־', not_empty: 'יש להם שם', empty: 'אין להם שם' },
   group: { any: 'שייכים לאחת הקבוצות', all: 'שייכים לכל הקבוצות', none: 'לא שייכים לאף אחת' },
   topic: { chosen: 'בחרו בנושא', not_chosen: 'לא בחרו בנושא', left_out: 'ענו על המייל ולא בחרו בו' },
   choice: { paused: 'בהפסקה עכשיו', not_paused: 'לא בהפסקה', general_off: 'ביקשו בלי עדכונים כלליים', general_on: 'לא ביטלו עדכונים כלליים' },
   broadcast: { received: 'נשלח אליהם', not_received: 'לא נשלח אליהם' },
-  mailed: { within: 'נשלח אליהם משהו בימים האחרונים', not_within: 'לא נשלח אליהם דבר בימים האחרונים' },
+  mailed: { within: 'נשלחו בימים האחרונים', not_within: 'לא נשלחו בימים האחרונים' },
   mail_count: COUNT_OPS, file_count: COUNT_OPS, bounce_count: COUNT_OPS,
   automation: { started: 'התחילו אותה', not_started: 'לא התחילו אותה', inside: 'נמצאים בה עכשיו', finished: 'סיימו אותה' },
-  file: { requested: 'ביקשו', not_requested: 'לא ביקשו' },
+  file: { requested: 'קיבלו', not_requested: 'לא קיבלו' },
   wrote: { within: 'כתבו בימים האחרונים', not_within: 'לא כתבו בימים האחרונים' },
 };
 export const sources = {
@@ -73,15 +73,18 @@ export const labels = {
   domain: 'דומיין', domainPlaceholder: 'gmail.com', text: 'טקסט', from: 'מתאריך', to: 'עד תאריך', openEnd: 'אפשר להשאיר אחד מהם ריק.',
   count: 'כמה', withinDays: 'בכמה ימים אחרונים', ever: 'ריק: מאז ומעולם',
   noImports: 'עוד לא ייבאתם רשימה.', noAutomations: 'עוד אין לכם אוטומציות.', noForms: 'עוד אין לכם טפסים.', noTopics: 'עוד לא הגדרתם נושאים בדף ההעדפות.',
-  importOf: (name: string | null, when: string, people: number) => `${name ?? 'רשימה שהודבקה'} · ${when} · ${count(people, 'אדם אחד', 'שני אנשים', (x) => `${x} אנשים`)}`,
+  /** `null`: the names were pasted. `undefined`: an editor is not told the file's name. */
+  importOf: (name: string | null | undefined, when: string, people: number) => `${name === undefined ? '' : `${name ?? 'רשימה שהודבקה'} · `}${when} · ${count(people, 'אדם אחד', 'שני אנשים', (x) => `${x} אנשים`)}`,
 };
 /** What a kind counts, where it is easy to think otherwise. */
 export const hints: Record<string, string> = {
-  wrote: 'מייל לאחת הכתובות שקיבלתם כאן. תשובות לדיוורים מגיעות ישר לתיבה שלכם, ולכן הן לא נספרות.',
-  activity: 'לא ביקשו קובץ ולא כתבו לכתובות שלנו. אנחנו לא בודקים מי פתח מייל, ולכן ייתכן שהם קוראים.',
+  wrote: 'מייל לאחת הכתובות שקיבלתם כאן. תשובות לדיוורים מגיעות ישר לתיבה שלכם, ולכן הן לא נספרות. גם מענה אוטומטי לא נספר, וגם לא מייל שאי אפשר לוודא מי שלח אותו.',
+  activity: 'רק מי שברשימה כבר כל הזמן הזה. מענה אוטומטי לא נחשב סימן חיים. אנחנו לא בודקים מי פתח מייל, ולכן ייתכן שהם קוראים.',
   import: 'רק מי שהייבוא הזה הוסיף לרשימה. מי שכבר היה בה לא נכלל.',
-  mail_count: 'דיוורים והודעות של אוטומציות.',
-  bounce_count: 'התיבה הייתה מלאה או לא ענתה. תיבה שלא קיימת יוצאת מהרשימה מעצמה.',
+  mailed: 'דיוורים והודעות של אוטומציות. מיילים של הרשמה וקבצים שביקשו לא נספרים.', mail_count: 'דיוורים והודעות של אוטומציות. מיילים של הרשמה וקבצים שביקשו לא נספרים.',
+  file: 'קובץ ששלחנו כי ביקשו אותו. בקשה שנדחתה או שעוד מחכה לא נספרת.', file_count: 'קבצים ששלחנו כי ביקשו אותם. בקשה שנדחתה או שעוד מחכה לא נספרת.',
+  form: 'מי שמילא את הטופס ואישר במייל. גם מי שכבר היה ברשימה כשמילא.',
+  bounce_count: 'התיבה הייתה מלאה או לא ענתה. כל הודעה נספרת פעם אחת, גם אם התקבלה בניסיון הבא. תיבה שלא קיימת יוצאת מהרשימה מעצמה.',
   automation: 'גם מי שיצא באמצע נחשב כמי שהתחיל.',
   choice: 'לפי מה שענו למייל ההעדפות.', topic: 'לפי מה שענו למייל ההעדפות.',
 };
@@ -90,19 +93,19 @@ export const hints: Record<string, string> = {
 export const said = {
   joinedWithin: (n: number) => `הצטרפו ${last(n)}`, joinedBefore: (n: number) => `הצטרפו לפני יותר ${over(n)}`, joinedAgo: (n: number) => `הצטרפו בדיוק לפני ${days(n)}`,
   joinedBetween: (from: string | null, to: string | null) => (from === null ? `הצטרפו עד ${to}` : to === null ? `הצטרפו מ־${from} והלאה` : `הצטרפו בין ${from} ל־${to}`),
-  mailedWithin: (n: number) => `נשלח אליהם משהו ${last(n)}`, mailedNotWithin: (n: number) => `לא נשלח אליהם דבר ${last(n)}`,
+  mailedWithin: (n: number) => `נשלח אליהם דיוור או מייל של אוטומציה ${last(n)}`, mailedNotWithin: (n: number) => `לא נשלח אליהם דיוור או מייל של אוטומציה ${last(n)}`,
   source: (value: keyof typeof SOURCE_SAID, not: boolean) => `${not ? 'לא ' : ''}${SOURCE_SAID[value]}`,
   import: (name: string, not: boolean) => `${not ? 'לא נוספו' : 'נוספו'} בייבוא ${name}`,
-  anyFile: 'ביקשו קובץ כלשהו', noFile: 'לא ביקשו אף קובץ', file: (name: string, not: boolean) => `${not ? 'לא ביקשו' : 'ביקשו'} את הקובץ ${name}`,
+  anyFile: 'קיבלו קובץ שביקשו', noFile: 'לא קיבלו אף קובץ שביקשו', file: (name: string, not: boolean) => `${not ? 'לא קיבלו' : 'קיבלו'} את הקובץ ${name} לפי בקשתם`,
   /** Added to a sentence about something that happened. */
   since,
-  mailCount: (op: string, n: number, d: number | null) => (never(op, n) ? `לא נשלחה אליהם אף הודעה${since(d)}` : `נשלחו אליהם ${HOW[op]} ${messages(n)}${since(d)}`),
-  fileCount: (op: string, n: number, d: number | null) => (never(op, n) ? `לא ביקשו אף קובץ${since(d)}` : `ביקשו קבצים ${HOW[op]} ${times(n)}${since(d)}`),
-  bounceCount: (op: string, n: number, d: number | null) => (never(op, n) ? `כל ההודעות אליהם התקבלו${since(d)}` : `הודעה אליהם לא התקבלה זמנית ${HOW[op]} ${times(n)}${since(d)}`),
+  mailCount: (op: string, n: number, d: number | null) => (never(op, n) ? `לא נשלחה אליהם אף הודעה של דיוור או אוטומציה${since(d)}` : `נשלחו אליהם ${HOW[op]} ${messages(n)} של דיוור או אוטומציה${since(d)}`),
+  fileCount: (op: string, n: number, d: number | null) => (never(op, n) ? `לא קיבלו אף קובץ שביקשו${since(d)}` : `קיבלו קבצים שביקשו ${HOW[op]} ${times(n)}${since(d)}`),
+  bounceCount: (op: string, n: number, d: number | null) => (never(op, n) ? `אף הודעה אליהם לא נדחתה זמנית${since(d)}` : `מההודעות אליהם נדחו זמנית ${HOW[op]} ${messages(n)}${since(d)}`),
   group: (op: string, names: string[]) => (names.length === 1 ? `${op === 'none' ? 'לא שייכים' : 'שייכים'} לקבוצה ${names[0]}`
     : `${op === 'any' ? 'שייכים לאחת הקבוצות' : op === 'all' ? 'שייכים לכל הקבוצות' : 'לא שייכים לאף אחת מהקבוצות'} ${names.join(', ')}`),
-  form: (name: string | null, not: boolean) => `${not ? 'לא הצטרפו' : 'הצטרפו'} דרך ${name === null ? 'טופס הרשמה' : `הטופס ${name}`}`,
-  silent: (n: number) => `לא ביקשו קובץ ולא כתבו לכתובות שלנו ${last(n)}`,
+  form: (name: string | null, not: boolean) => `${not ? 'לא אישרו' : 'אישרו'} הרשמה דרך ${name === null ? (not ? 'אף טופס' : 'טופס כלשהו') : `הטופס ${name}`}`,
+  silent: (n: number) => `הצטרפו לפני יותר ${over(n)} ולא ביקשו קובץ ולא כתבו לכתובות שלנו ${last(n)}`,
   broadcast: (name: string, not: boolean) => `${not ? 'לא נשלח' : 'נשלח'} אליהם הדיוור ${name}`,
   automation: (op: string, name: string) => `${({ started: 'התחילו את האוטומציה', not_started: 'לא התחילו את האוטומציה', inside: 'נמצאים עכשיו באוטומציה', finished: 'סיימו את האוטומציה' } as Record<string, string>)[op]} ${name}`,
   address: (op: string, v: string) => `הכתובת שלהם ${({ domain: 'נגמרת ב־', not_domain: 'לא נגמרת ב־', contains: 'מכילה ', not_contains: 'לא מכילה ' } as Record<string, string>)[op]}${v}`,

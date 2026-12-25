@@ -8,10 +8,11 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createTenant, createTestApp, type TestApp, type TestTenant } from '../helpers/app.ts';
 import { configureSender, subscribeAndConfirm } from '../helpers/broadcast.ts';
+import { deliverInbound } from '../helpers/inbound.ts';
 import { api, signIn, signInEditor, type Session } from '../helpers/dashboard.ts';
 import { maxRepeatMonths, type AutomationView } from '../../src/domain/automations/service.ts';
 import type { RuleOptions } from '../../src/domain/groups/options.ts';
-import { refreshSmartGroup, setRule, type GroupRule } from '../../src/domain/groups/rules.ts';
+import { refreshSmartGroup, refreshSmartGroups, setRule, type GroupRule } from '../../src/domain/groups/rules.ts';
 import { manualClock, type ManualClock } from '../../src/lib/clock.ts';
 
 const DAY = 86_400_000;
@@ -116,6 +117,85 @@ describe('smart groups: rules', () => {
     }
   });
 
+  // One transaction holds the last lock both need, so that the two that follow stand in a known order when it lets go.
+  const race = async (gate: string, first: () => Promise<unknown>, second: () => Promise<unknown>): Promise<string[]> => {
+    let open = (): void => {}; const opened = new Promise<void>((r) => { open = r; });
+    let held = (): void => {}; const holding = new Promise<void>((r) => { held = r; });
+    const blocker = t.db.withTenant(shop.id, async (tx) => { await tx.query(gate); held(); await opened; });
+    await holding;
+    const waiting = async (n: number): Promise<void> => {
+      for (let i = 0; i < 200; i++) {
+        const w = await t.db.withSystem((tx) => tx.query<{ n: number }>(`SELECT count(DISTINCT pid)::int AS n FROM pg_locks WHERE NOT granted`));
+        if (w.rows[0]!.n >= n) return;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error(`${n} transactions never came to wait`);
+    };
+    const one = first(); one.catch(() => {}); await waiting(1);
+    const two = second(); two.catch(() => {}); await waiting(2);
+    open(); await blocker;
+    return (await Promise.allSettled([one, two])).map((x) => (x.status === 'fulfilled' ? 'done' : `${(x.reason as { code?: string }).code}: ${String(x.reason)}`));
+  };
+  const userId = async (): Promise<string> => (await own<{ id: string }>(`SELECT user_id AS id FROM tenant_members LIMIT 1`))[0]!.id;
+  /** Smart groups with ids in a known order, each leaning on the ones named: as "resend to whoever missed it" makes them. */
+  const chain = async (...leansOn: number[][]): Promise<string[]> => {
+    const made = (await Promise.all(leansOn.map((_x, i) => newGroup(`סדר ${randomUUID().slice(0, 8)} ${i}`)))).sort();
+    for (const [i, on] of leansOn.entries()) await own(`UPDATE groups SET rule = $2 WHERE id = $1`, [made[i], JSON.stringify(on.length === 0 ? all(RECENT) : all(...on.map((x) => ({ kind: 'group', op: 'in', groupId: made[x] }))))]);
+    return made;
+  };
+
+  it('a refresh and an owner saving a rule take the same groups in the same order, and neither is thrown out', async () => {
+    const [low, high] = await chain([], [0]) as [string, string];
+    const [user, now] = [await userId(), clock.now()];
+    const rule = all({ kind: 'group', op: 'in', groupId: low }, RECENT);
+    assert.deepEqual(await race(`SELECT 1 FROM groups WHERE id = '${low}' FOR UPDATE`,
+      () => t.db.withTenant(shop.id, (tx) => setRule(tx, { tenantId: shop.id, userId: user, groupId: high, rule, at: now })),
+      () => t.db.withTenant(shop.id, (tx) => refreshSmartGroup(tx, shop.id, high, now))), ['done', 'done']);
+    assert.deepEqual(await members(high), ['moshe@other.example', 'new@reader.example']);
+  });
+
+  it('several groups brought up to date together are taken in that order too, with what each of them reads', async () => {
+    // The first leans on the third, so one after the other they would be taken first, third, second.
+    const [a, b, c, d] = await chain([2], [], [], []) as [string, string, string, string];
+    const [user, now] = [await userId(), clock.now()];
+    const rule = all({ kind: 'groups', op: 'all', groupIds: [b, c] }, RECENT);
+    await own(`UPDATE groups SET rule = $2 WHERE id = $1`, [d, JSON.stringify(rule)]);
+    assert.deepEqual(await race(`SELECT 1 FROM groups WHERE id = '${c}' FOR UPDATE`,
+      () => t.db.withTenant(shop.id, (tx) => refreshSmartGroups(tx, shop.id, [b, a], now)),
+      () => t.db.withTenant(shop.id, (tx) => setRule(tx, { tenantId: shop.id, userId: user, groupId: d, rule, at: now }))), ['done', 'done']);
+    assert.deepEqual(await members(d), ['moshe@other.example', 'new@reader.example']);
+  });
+
+  it('a rule that asks about an automation waits for it before it holds a group, as turning the automation on does', async () => {
+    const a = (await ok<{ automation: AutomationView }>('POST', '/api/automations', { name: 'סדר', trigger: { kind: 'subscribed' } })).automation;
+    const [g] = await chain([]) as [string];
+    const [user, now] = [await userId(), clock.now()];
+    assert.deepEqual(await race(`SELECT 1 FROM automations WHERE id = '${a.id}' FOR UPDATE`,
+      () => t.db.withTenant(shop.id, async (tx) => { await tx.query(`SELECT 1 FROM automations WHERE id = $1 FOR UPDATE`, [a.id]); await refreshSmartGroup(tx, shop.id, g, now); }),
+      () => t.db.withTenant(shop.id, (tx) => setRule(tx, { tenantId: shop.id, userId: user, groupId: g, rule: all({ kind: 'automation', op: 'not_started', automationId: a.id }), at: now }))), ['done', 'done']);
+  });
+
+  it('a message of an automation is not a campaign a rule can ask about', async () => {
+    const a = (await ok<{ automation: AutomationView }>('POST', '/api/automations', { name: 'סדרה', trigger: { kind: 'subscribed' } })).automation;
+    const made = (await ok<{ automation: AutomationView }>('POST', `/api/automations/${a.id}/steps`, { subject: 'שלום', delayMinutes: 0, bodyText: 'שלום' })).automation, step = made.steps[0]!.id;
+    assert.equal((await ok<{ ok: boolean }>('POST', `/api/automations/${a.id}/activate`, { reviewDigest: made.reviewDigest, acknowledgeWarnings: true })).ok, true);
+    assert.notEqual((await own<{ status: string }>(`SELECT status FROM broadcasts WHERE id = $1`, [step]))[0]!.status, 'draft');
+    const r = await count(all({ kind: 'broadcast', op: 'received', broadcastId: step }));
+    assert.deepEqual([r.status, r.body.error, r.body.field], [400, 'rule_broadcast_not_found', 'conditions.0']);
+  });
+
+  it('an automatic reply is not somebody writing to us, and is still told apart when its headers are gone', async () => {
+    const wrote = { match: 'any', conditions: [{ kind: 'wrote', op: 'within', days: 1 }] };
+    const say = (from: string, headers: [string, string][], subject = 'שלום') => deliverInbound(t, { to: shop.address('+subscribe'), from, subject, body: 'אני לא במשרד', messageId: `<${randomUUID()}>`, headers });
+    await clock.advance(2 * DAY); s = await signIn(t, shop, { email: 'third@shop.example' });
+    await say('new@reader.example', [['Auto-Submitted', 'auto-replied']]); await say('old@reader.example', [], 'מענה אוטומטי: שלום');
+    assert.equal((await count(wrote)).body.matching, 0);
+    await t.db.withSystem((tx) => tx.query(`UPDATE inbound_messages SET headers = '[]', subject = NULL`));   // what the purge does
+    assert.equal((await count(wrote)).body.matching, 0);
+    await say('new@reader.example', []);
+    assert.equal((await count(wrote)).body.matching, 1);
+  });
+
   it('a circle that got into the tables all the same does not keep a refresh going for ever', async () => {
     const [a, b] = [await newGroup('סיבוב א'), await newGroup('סיבוב ב')];
     for (const [g, to] of [[a, b], [b, a]]) await own(`UPDATE groups SET rule = $2 WHERE id = $1`, [g, JSON.stringify({ match: 'any', conditions: [RECENT, { kind: 'group', op: 'in', groupId: to }] })]);
@@ -159,7 +239,12 @@ describe('smart groups: rules', () => {
     assert.deepEqual(o.groups.find((x) => x.id === plain), { id: plain, name: 'בארכיון', gone: true, smart: false });
     assert.equal(o.groups.some((x) => x.id === unused), false); assert.equal(o.groups.find((x) => x.id === smart)!.smart, true);
     const editor = await signInEditor(t, shop);
-    assert.equal((await api(t, editor, 'GET', '/api/group-rules/options')).status, 200);
+    // The name of a file somebody imported can say who is in it. An editor reads when and how many.
+    await own(`INSERT INTO import_batches (tenant_id, source, status, original_filename, committed_at, committed_by_user_id, invites_scheduled, staged_expires_at, owner_ready_at, ready_by_user_id, consent_basis, attestation_version, attestation_text, ready_expires_at, review_digest)
+      VALUES ($1, 'file_csv', 'committed', 'חולים.csv', $2, $3, 40, $2, $2, $3, (enum_range(NULL::import_consent_basis))[1], '1', 'x', $2, 'x')`, [shop.id, clock.now(), await userId()]);
+    const seen = await api<RuleOptions>(t, editor, 'GET', '/api/group-rules/options');
+    assert.equal(seen.status, 200); assert.deepEqual(seen.body.imports.map((x) => [x.people, 'name' in x]), [[40, false]]); assert.ok(!JSON.stringify(seen.body).includes('חולים'));
+    assert.equal((await ok<RuleOptions>('GET', '/api/group-rules/options')).imports[0]!.name, 'חולים.csv');
     assert.equal((await api(t, editor, 'POST', '/api/group-rules/preview', { rule: all(RECENT), sample: true })).status, 403);
   });
 

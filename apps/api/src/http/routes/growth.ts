@@ -30,7 +30,7 @@ export const GROWTH_ROUTES: readonly DashboardRoute[] = [
   },
   {
     method: 'GET', url: '/api/group-rules/options', auth: 'session', capability: 'read',
-    handler: (ctx) => ctx.tenant((tx) => ruleOptions(tx, ctx.principal.tenantId)),
+    handler: (ctx) => ctx.tenant((tx) => ruleOptions(tx, ctx.principal.tenantId, ctx.principal.role === 'owner')),
   },
   {
     method: 'POST', url: '/api/groups/:id/rule', auth: 'session', capability: 'owner_commit', resourceParam: 'id', resource: 'group',

@@ -123,8 +123,9 @@ export function draftServer(first: Partial<Row> = {}) {
     elsewhere(id: string, bodyText: string) { const r = rows.get(id)!; r.bodyText = bodyText; r.design = null; r.unfinished = null; r.contentVersion += 1; r.locked = false; put(r, 'elsewhere'); },
     /** These words are what the draft says, or what it said to somebody who has not saved since it was changed elsewhere. */
     says(text: string) { return [...rows.keys()].some((id) => { const w = writes.filter((x) => x.row === id); return w.slice(w.findLastIndex((x) => x.by === 'page' && !x.late)).some((x) => x.text === text); }); },
-    /** The server has these words, or had them until somebody else changed the draft. */
-    has(text: string) { return [...rows.keys()].some((id) => writes.filter((w) => w.row === id && w.by === 'page').at(-1)?.text === text); },
+    /** The server has these words, or had them until somebody else changed the draft. Words typed back to exactly what somebody
+     *  else's change made of the draft are there too, and need no save (seed 30920102). */
+    has(text: string) { return api.says(text) || [...rows.keys()].some((id) => writes.filter((w) => w.row === id && w.by === 'page').at(-1)?.text === text); },
   };
   for (const k of ['session', 'held', 'fate', 'seen'] as const) Object.defineProperty(api, k, { get: () => st[k], set: (v) => { (st as Record<string, unknown>)[k] = v; } });
   addRoutes(row.id);

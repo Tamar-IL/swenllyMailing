@@ -15,7 +15,7 @@ import { themeFor } from '../design/theme.ts';
 import type { FieldKind } from '../people/values.ts';
 import { appears, type FormContent } from './model.ts';
 import { POPUP_RUNTIME } from './popup.runtime.ts';
-import { choiceInput, esc, fieldInput, type PageLook } from './render.ts';
+import { choiceInput, esc, fieldInput, isLatin, type PageLook } from './render.ts';
 import { CORNERS, FONTS, skinOf } from './skin.ts';
 
 /** A logo or a picture up to this size goes inside the code. A bigger one stays on the form's page: loading it from us would show us who visits the site. */
@@ -31,11 +31,12 @@ export type SnippetInput = {
 /** The form as data. `bar` puts the consent sentence before the inputs, which stand in one row with the button. */
 export function popupTree(i: SnippetInput): Node {
   const { words: w, content: c } = i, kind = c.place.kind;
+  const say = (s: string): Node => (isLatin(s) ? ['bdi', { dir: 'ltr' }, s] : s);
   const input = (name: string, label: string, required: boolean, attrs: Record<string, string>): Node =>
-    ['label', { class: 'f' }, ['span', {}, label, ...(required ? [] : [` ${w.optional}`])], ['input', { name, ...attrs, ...(required ? { required: '' } : {}) }]];
+    ['label', { class: 'f' }, ['span', {}, say(label), ...(required ? [] : [` ${w.optional}`])], ['input', { name, ...attrs, ...(required ? { required: '' } : {}) }]];
   const tick = (name: string, text: string, required = false): Node =>
-    ['label', { class: 'c' }, ['input', { type: 'checkbox', name, value: '1', ...(required ? { required: '' } : {}) }], ['span', {}, text]];
-  const consent: Node = c.consentTick ? ['div', { class: 'n' }, tick('consent', c.consent, true)] : ['p', { class: 'n' }, c.consent];
+    ['label', { class: 'c' }, ['input', { type: 'checkbox', name, value: '1', ...(required ? { required: '' } : {}) }], ['span', {}, say(text)]];
+  const consent: Node = c.consentTick ? ['div', { class: 'n' }, tick('consent', c.consent, true)] : ['p', { class: 'n' }, say(c.consent)];
   const fields: Node[] = [
     input('email', w.email, true, { type: 'email', maxlength: '254', autocomplete: 'email' }),
     ...c.fields.flatMap((f): Node[] => {
@@ -43,9 +44,9 @@ export function popupTree(i: SnippetInput): Node {
       const k = i.fieldKinds.get(f.fieldId);
       return k ? [input(fieldInput(f.fieldId), f.label, f.required, k === 'date' ? { type: 'date' } : { type: 'text', maxlength: '200' })] : [];
     }),
-    ...(c.choice && c.choice.options.length > 0 ? [['fieldset', { class: 'g' }, ['legend', {}, c.choice.label], ...c.choice.options.map((o) => tick(choiceInput(o.groupId), o.label))] satisfies Node] : []),
+    ...(c.choice && c.choice.options.length > 0 ? [['fieldset', { class: 'g' }, ['legend', {}, say(c.choice.label)], ...c.choice.options.map((o) => tick(choiceInput(o.groupId), o.label))] satisfies Node] : []),
   ];
-  const last: Node[] = [['div', { class: 'hp', 'aria-hidden': 'true' }, ['label', {}, w.honeypot, ['input', { name: 'website', tabindex: '-1', autocomplete: 'off' }]]], ['button', { class: 'go', type: 'submit' }, c.button]];
+  const last: Node[] = [['div', { class: 'hp', 'aria-hidden': 'true' }, ['label', {}, w.honeypot, ['input', { name: 'website', tabindex: '-1', autocomplete: 'off' }]]], ['button', { class: 'go', type: 'submit' }, say(c.button)]];
   const picture = c.look.layout === 'split' && kind === 'popup' ? i.look.pictureSrc : null;
   return [kind === 'popup' ? 'dialog' : 'section', { class: `o k-${kind} l-${c.look.layout}${picture ? ' has-pic' : ''}`, dir: w.dir, lang: w.lang, 'aria-labelledby': 't', ...(kind === 'popup' ? { 'aria-modal': 'true' } : {}) },
     ['button', { class: 'x', type: 'button', 'aria-label': w.close, title: w.close }, '\u00d7'],
@@ -54,7 +55,7 @@ export function popupTree(i: SnippetInput): Node {
       ...(i.look.logoSrc && kind !== 'bar' ? [['img', { class: 'lg', src: i.look.logoSrc, alt: i.business }] satisfies Node] : []),
       // Said once by a screen reader when a form that takes no focus appears (the runtime writes the title into it).
       ...(kind === 'popup' ? [] : [['div', { class: 'hp', role: 'status' }] satisfies Node]),
-      ['h2', { id: 't', tabindex: '-1' }, c.title], ...(c.intro ? [['p', { class: 'i' }, c.intro] satisfies Node] : [])],
+      ['h2', { id: 't', tabindex: '-1' }, say(c.title)], ...(c.intro ? [['p', { class: 'i' }, say(c.intro)] satisfies Node] : [])],
     ['div', { class: 'bd' },
       ['form', { action: i.url, method: 'post', 'accept-charset': 'utf-8' }, ...(kind === 'bar' ? [consent, ...fields, ...last] : [...fields, consent, ...last])],
       ...(kind === 'bar' ? [] : [['p', { class: 'm' }, `${w.mailRoute} `, ['a', { href: `mailto:${i.mailAddress}`, dir: 'ltr' }, i.mailAddress]] satisfies Node])]];

@@ -117,6 +117,15 @@ describe('the code for a site', () => {
       assert.match(trap, /display:none!important"/);
     }
   });
+  it('in English the full stop stands where English has it: on the page, in the plain HTML and in the window', () => {
+    const E = 'New stories, weekly.', both = 'מבצע ב-Shop.', on = { title: E, intro: `${E}\n${E}`, button: E, consent: E, fields: [{ kind: 'name' as const, label: E, required: true }], choice: { label: E, options: [{ groupId: G, label: E }] } };
+    const say = (c: FormContent): string[] => { const i = input(c); return [renderFormPage({ words: FORM_PAGE_HE, business: SHOP, mailAddress: i.mailAddress, look: i.look, content: c, fieldKinds: new Map(), view: 'form', action: '/f/x', stamp: 's' }).html.replace(/<title>.*<\/title>/, ''), embedHtml({ ...i }, 'abcdef12'), sitePreview(i, null).replace(/<title>.*<\/title>/, '')]; };
+    for (const html of say({ ...popup(), ...on })) {
+      const at = [...html.matchAll(/New stories, weekly\./g)]; assert.ok(at.length >= 7);
+      for (const m of at) assert.match(html.slice(0, m.index), /<bdi dir="ltr"[^>]*>(New stories, weekly\.(<br[^>]*>|\n))?$/, html.slice(m.index - 80, m.index));
+    }
+    for (const html of say({ ...popup(), title: both, button: both })) assert.ok(html.includes(both) && !html.includes('<bdi'), 'one Hebrew letter, and the line is Hebrew');
+  });
   it('the preview is the same form, as text, on a drawing of a site', () => {
     const evil = '</title><script>1</script>';
     for (const id of kinds) assert.ok(!/<script|undefined/.test(sitePreview(input({ ...contentFrom(id, SHOP, false), title: evil, consent: evil }), null)), id);

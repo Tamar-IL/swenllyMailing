@@ -63,6 +63,7 @@ export const groups = {
 } as const;
 
 export const automations = {
+    unnamed: 'הודעה בעריכה',
   title: 'הודעות אוטומטיות', none: 'עוד לא נשלחו הודעות אוטומטיות.', note: 'הודעות אוטומטיות נשלחות כל הזמן, ולכן המספרים כאן הם מאז שהופעלו ולא רק מהתקופה.',
   step: (name: string, n: number): string => `${name}, הודעה ${n}`,
 } as const;

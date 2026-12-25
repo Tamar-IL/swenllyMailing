@@ -253,7 +253,7 @@ function Automations({ rows }: { rows: StepRow[] }) {
       {rows.length === 0 ? <p className="muted">{t.automations.none}</p> : (
         <DataTable<StepRow> caption={t.automations.title} rows={rows} rowKey={(r) => r.id} columns={[
           { key: 'subject', header: t.list.col.subject, primary: true, stackedAs: 'headline',
-            cell: (r) => <><Link to={`/broadcasts/${r.id}`} className="cell-link"><UserText value={r.subject} /></Link><span className="cell-sub">{t.automations.step(r.automation, r.position)}</span></> },
+            cell: (r) => <><Link to={`/broadcasts/${r.id}`} className="cell-link">{r.subject === '' ? t.automations.unnamed : <UserText value={r.subject} />}</Link><span className="cell-sub">{t.automations.step(r.automation, r.position)}</span></> },
           ...numberColumns<StepRow>(),
         ]} />
       )}

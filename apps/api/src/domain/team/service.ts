@@ -41,7 +41,7 @@ const same = (a: Access, b: Access): boolean => a.role === b.role && JSON.string
 
 export type TeamRefusal =
   | 'already_member' | 'already_invited' | 'team_full' | 'too_many_invites' | 'too_soon' | 'too_many_sends'
-  | 'address_complained' | 'not_found' | 'last_owner' | 'owner_only';
+  | 'address_complained' | 'not_found' | 'last_owner' | 'owner_only' | 'owner_address';
 export class TeamError extends Error {
   constructor(readonly code: TeamRefusal, readonly detail: Record<string, unknown> = {}) { super(code); }
 }
@@ -50,7 +50,7 @@ export type TeamMember = { userId: string; email: string; displayName: string; r
 export type TeamInvite = { id: string; email: string; role: Role; areas: Area[] | null; invitedBy: string | null; lastSentAt: string; expiresAt: string; expired: boolean };
 
 /** Read inside the tenant's own transaction: RLS decides which people and which invitations exist. */
-export async function readTeam(tx: Tx, input: { tenantId: string; userId: string; at: Date }): Promise<{ members: TeamMember[]; invites: TeamInvite[] }> {
+export async function readTeam(tx: Tx, input: { tenantId: string; userId: string; at: Date }): Promise<{ members: TeamMember[]; invites: TeamInvite[]; ownerAddress: string }> {
   const m = await tx.query<{ user_id: string; email: string; display_name: string; role: Role; areas: Area[] | null; created_at: Date }>(
     `SELECT m.user_id, u.email::text AS email, u.display_name, m.role::text AS role, m.areas, m.created_at
        FROM tenant_members m JOIN users u ON u.id = m.user_id WHERE m.tenant_id = $1 ORDER BY m.role, m.created_at, m.user_id`, [input.tenantId]);
@@ -58,7 +58,9 @@ export async function readTeam(tx: Tx, input: { tenantId: string; userId: string
     `SELECT i.id, i.email::text AS email, i.role::text AS role, i.areas, u.display_name AS by, i.last_sent_at, i.expires_at
        FROM team_invites i LEFT JOIN users u ON u.id = i.invited_by
       WHERE i.tenant_id = $1 AND i.accepted_at IS NULL AND i.cancelled_at IS NULL ORDER BY i.created_at DESC, i.id`, [input.tenantId]);
+  const t = await tx.query<{ email: string }>(`SELECT owner_email::text AS email FROM tenants WHERE id = $1`, [input.tenantId]);
   return {
+    ownerAddress: t.rows[0]?.email ?? '',   // where the business's own mail goes: the screen says when that is not an owner
     members: m.rows.map((r) => ({ userId: r.user_id, email: r.email, displayName: r.display_name, role: r.role, areas: r.areas, joinedAt: r.created_at.toISOString(), you: r.user_id === input.userId })),
     invites: i.rows.map((r) => ({ id: r.id, email: r.email, role: r.role, areas: r.areas, invitedBy: r.by, lastSentAt: r.last_sent_at.toISOString(),
       expiresAt: r.expires_at.toISOString(), expired: r.expires_at <= input.at })),
@@ -80,6 +82,17 @@ async function locked<T>(db: Db, actor: Actor, fn: (tx: Tx, businessName: string
 
 const record = (tx: Tx, a: { tenantId: string; userId: string | null; at: Date }, action: 'team.invited' | 'team.invite_resent' | 'team.invite_cancelled' | 'team.joined' | 'team.role_changed' | 'team.removed', subjectId: string, detail: Record<string, unknown>) =>
   audit(tx, { tenantId: a.tenantId, action, decision: 'accepted', actorType: 'user', actorUserId: a.userId, subjectType: 'team', subjectId, at: a.at, detail });
+
+/**
+ * `tenants.owner_email` is where the business's own mail goes, and some of it names subscribers (an automation's notice, a
+ * reader's reply). So nobody but an owner may be the person behind it: not by a smaller role, not by leaving, not by an
+ * invitation. It moves first, in the settings, with a code sent to the new address. The caller holds the lock on the business,
+ * which moving it takes too (`dashboard/settings.ts`). An address of nobody in the team is the owner's own proven choice.
+ */
+async function notTheOwnerAddress(tx: Tx, tenantId: string, email: string): Promise<void> {
+  const r = await tx.query(`SELECT 1 FROM tenants WHERE id = $1 AND address_key(owner_email::text) = address_key($2)`, [tenantId, email]);
+  if ((r.rowCount ?? 0) > 0) throw new TeamError('owner_address');
+}
 
 async function mailInvite(tx: Tx, queue: Queue, p: { to: string; code: string; tenantName: string; role: Role; at: Date; expiresAt: Date; inviter: string }): Promise<void> {
   // Somebody without an account has chosen no language yet, so the invitation is written in the inviter's.
@@ -147,6 +160,7 @@ export async function invite(db: Db, queue: Queue, clock: Clock, actor: Actor, i
   return locked(db, actor, async (tx, tenantName) => {
     const member = await tx.query(`SELECT 1 FROM tenant_members m JOIN users u ON u.id = m.user_id WHERE m.tenant_id = $1 AND u.email = $2::citext`, [actor.tenantId, input.email]);
     if ((member.rowCount ?? 0) > 0) throw new TeamError('already_member');
+    if (input.role !== 'owner') await notTheOwnerAddress(tx, actor.tenantId, input.email);
     // One that ran out makes room for a new one; one that is still good is resent, not doubled.
     await tx.query(`UPDATE team_invites SET cancelled_at = $3 WHERE tenant_id = $1 AND email = $2::citext AND accepted_at IS NULL AND cancelled_at IS NULL AND expires_at <= $3`, [actor.tenantId, input.email, at]);
     const open = await tx.query(`SELECT 1 FROM team_invites WHERE tenant_id = $1 AND email = $2::citext AND accepted_at IS NULL AND cancelled_at IS NULL`, [actor.tenantId, input.email]);
@@ -220,26 +234,26 @@ export async function changeRole(db: Db, queue: Queue, clock: Clock, actor: Acto
       if (!(await anotherOwner(tx, actor.tenantId, userId))) throw new TeamError('last_owner');
       await cancelInvitesOf(tx, actor.tenantId, userId, at);
     }
+    if (to.role !== 'owner') await notTheOwnerAddress(tx, actor.tenantId, m.email);
     await tx.query(`UPDATE tenant_members SET role = $3::tenant_role, areas = $4 WHERE tenant_id = $1 AND user_id = $2`, [actor.tenantId, userId, to.role, to.areas]);
     await record(tx, { ...actor, at }, 'team.role_changed', userId, { from: m.role, to: to.role, ...(m.areas ? { fromAreas: m.areas } : {}), ...(to.areas ? { toAreas: to.areas } : {}) });
     await tellTeam(tx, queue, { tenantId: actor.tenantId, tenantName, actor: actor.userId, target: m.email, event: m.role === to.role ? 'areas_changed' : NOW[to.role], who: m.display_name, at });
   });
 }
 
-/** `stillReplyAddress`: replies and notices still go to the mailbox of the person who just left. The screen says so. */
-export async function removeMember(db: Db, queue: Queue, clock: Clock, actor: Actor, userId: string): Promise<{ sessionsEnded: number; stillReplyAddress: boolean }> {
+export async function removeMember(db: Db, queue: Queue, clock: Clock, actor: Actor, userId: string): Promise<{ sessionsEnded: number }> {
   const at = clock.now();
   return locked(db, actor, async (tx, tenantName) => {
     const m = await memberRow(tx, actor.tenantId, userId);
     if (!m) throw new TeamError('not_found');
     if (m.role === 'owner' && !(await anotherOwner(tx, actor.tenantId, userId))) throw new TeamError('last_owner');
+    await notTheOwnerAddress(tx, actor.tenantId, m.email);
     await cancelInvitesOf(tx, actor.tenantId, userId, at);
     await tx.query(`DELETE FROM tenant_members WHERE tenant_id = $1 AND user_id = $2`, [actor.tenantId, userId]);
     const s = await tx.query(`UPDATE sessions SET revoked_at = $3 WHERE user_id = $2 AND active_tenant_id = $1 AND revoked_at IS NULL`, [actor.tenantId, userId, at]);
-    const reply = await tx.query(`SELECT 1 FROM tenants WHERE id = $1 AND owner_email = $2::citext`, [actor.tenantId, m.email]);
     await record(tx, { ...actor, at }, 'team.removed', userId, { role: m.role, sessionsEnded: s.rowCount ?? 0 });
     await tellTeam(tx, queue, { tenantId: actor.tenantId, tenantName, actor: actor.userId, target: m.email, event: 'removed', who: m.display_name, at });
-    return { sessionsEnded: s.rowCount ?? 0, stillReplyAddress: (reply.rowCount ?? 0) > 0 };
+    return { sessionsEnded: s.rowCount ?? 0 };
   });
 }
 
@@ -258,8 +272,14 @@ async function usable(tx: Tx, input: { email: string; code: string; at: Date }):
   return row ? { id: row.id, tenantId: row.tenant_id, tenantName: row.display_name, role: row.role, areas: row.areas } : null;
 }
 
-/** Uses the invitation up and creates the membership, on the caller's transaction. */
-async function consume(tx: Tx, queue: Queue, i: Usable, user: { id: string; displayName: string }, at: Date): Promise<void> {
+/** Locks the businesses that invited this address: before the invitation itself, in the order `locked` takes them. */
+const lockInviting = (tx: Tx, email: string) => tx.query(
+  `SELECT 1 FROM tenants t WHERE t.id IN (SELECT tenant_id FROM team_invites WHERE email = $1::citext AND accepted_at IS NULL AND cancelled_at IS NULL)
+    ORDER BY t.id FOR NO KEY UPDATE`, [email]);
+
+/** Uses the invitation up and creates the membership, on the caller's transaction. A refusal leaves the invitation good. */
+async function consume(tx: Tx, queue: Queue, i: Usable, user: { id: string; email: string; displayName: string }, at: Date): Promise<void> {
+  if (i.role !== 'owner') await notTheOwnerAddress(tx, i.tenantId, user.email);
   await tx.query(`UPDATE team_invites SET accepted_at = $2, accepted_by = $3 WHERE id = $1`, [i.id, at, user.id]);
   await tx.query(`INSERT INTO tenant_members (tenant_id, user_id, role, areas, created_at) VALUES ($1,$2,$3::tenant_role,$4,$5) ON CONFLICT DO NOTHING`, [i.tenantId, user.id, i.role, i.areas, at]);
   await record(tx, { tenantId: i.tenantId, userId: user.id, at }, 'team.joined', user.id, { role: i.role, ...(i.areas ? { areas: i.areas } : {}), inviteId: i.id });
@@ -271,6 +291,7 @@ export async function checkInvite(db: Db, clock: Clock, input: { email: string; 
   return db.withSystem(async (tx) => {
     const i = await usable(tx, { ...input, at: clock.now() });
     if (!i) return null;
+    if (i.role !== 'owner') await notTheOwnerAddress(tx, i.tenantId, input.email);   // said before they choose a password
     const u = await tx.query(`SELECT 1 FROM users WHERE email = $1::citext`, [input.email]);
     return { businessName: i.tenantName, role: i.role, ...(i.areas ? { areas: i.areas } : {}), hasAccount: (u.rowCount ?? 0) > 0 };
   });
@@ -289,9 +310,10 @@ export async function acceptInvite(
 
   if (known.hasAccount) {
     const r = await login(db, clock, input, async (tx, user) => {
+      await lockInviting(tx, input.email);
       const i = await usable(tx, { ...input, at });
       if (!i) return null;
-      await consume(tx, queue, i, user, at);
+      await consume(tx, queue, i, { ...user, email: input.email }, at);
       return i.tenantId;
     });
     if (r.ok) return { ok: true, sessionId: r.sessionId, tenantId: r.tenantId };
@@ -303,6 +325,7 @@ export async function acceptInvite(
   if (input.password.length < MIN_PASSWORD_LENGTH) return { ok: false, reason: 'weak_password' };
   const passwordHash = await hashPassword(input.password);   // slow by design: before the transaction
   return db.withSystem(async (tx): Promise<AcceptResult> => {
+    await lockInviting(tx, input.email);
     const i = await usable(tx, { ...input, at });
     if (!i) return { ok: false, reason: 'invalid_code' };
     // DO NOTHING, never DO UPDATE: if the account appeared meanwhile, its password is not ours to set.
@@ -311,7 +334,7 @@ export async function acceptInvite(
       [input.email.trim(), passwordHash, displayName, at]);
     if (!u.rows[0]) return { ok: false, reason: 'invalid_credentials' };
     const userId = u.rows[0].id;
-    await consume(tx, queue, i, { id: userId, displayName }, at);
+    await consume(tx, queue, i, { id: userId, email: input.email, displayName }, at);
     const sessionId = mintSessionId();
     await createSession(tx, { sessionKey: sessionKey(sessionId), userId, tenantId: i.tenantId, at, ip: input.ip ?? null, userAgent: input.userAgent ?? null });
     await audit(tx, { tenantId: i.tenantId, action: 'auth.login', decision: 'accepted', actorType: 'user', actorUserId: userId, actorEmail: input.email.trim(), detail: { via: 'invite' } });
@@ -323,6 +346,7 @@ export async function acceptInvite(
 export async function joinBusiness(db: Db, queue: Queue, clock: Clock, user: { id: string; email: string; displayName: string }, code: string): Promise<{ tenantId: string } | null> {
   const at = clock.now();
   return db.withSystem(async (tx) => {
+    await lockInviting(tx, user.email);
     const i = await usable(tx, { email: user.email, code, at });
     if (!i) return null;
     await consume(tx, queue, i, user, at);

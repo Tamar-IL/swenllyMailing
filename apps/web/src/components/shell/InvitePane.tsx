@@ -10,7 +10,7 @@ import { api, ApiError, type InviteSeen } from '../../lib/api.ts';
 import { useAuth } from '../../lib/hooks.tsx';
 import { roleName, roleSentence } from '../refused.tsx';
 import { InviteCodeField } from './InviteCodeField.tsx';
-import { teamError } from './JoinDialog.tsx';
+import { joinError } from './JoinDialog.tsx';
 
 const t = ac.invite;
 
@@ -29,7 +29,7 @@ export function InvitePane({ onBack }: { onBack: () => void }) {
     try {
       if (!seen) setSeen(await api<InviteSeen>('/api/auth/invite/check', { method: 'POST', body: { email, code } }));
       else { await api('/api/auth/invite/accept', { method: 'POST', body: { email, code, password, displayName: name } }); await refresh(); }
-    } catch (err) { setError(err instanceof ApiError && err.isOffline ? he.login.networkError : teamError(err)); } finally { setBusy(false); }
+    } catch (err) { setError(err instanceof ApiError && err.isOffline ? he.login.networkError : joinError(err)); } finally { setBusy(false); }
   };
 
   return (

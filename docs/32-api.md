@@ -353,7 +353,7 @@ reason, and a role value the code does not know gets nothing.
 
 - `member` (editor): the editor's list. `403 owner_only` for anything else.
 - `member` with `areas` (any of `campaigns`, `automations`, `subscribers`, `files`, `reports`): the same list, cut to those areas.
-- `viewer`: home figures, reports and sent campaign reports, with `peopleHidden: true` and nobody named. A draft is `404`.
+- `viewer`: home figures, reports and sent campaign reports, with `peopleHidden: true` and nobody named. A draft is `404`; a switched-off automation's message keeps its numbers, `wordsHidden: true`.
 - `bookkeeper`: plan and usage.
 
 The last three get `403 role_refused`. Everybody has their own login details. Only an owner sends, whatever the list says.
@@ -368,11 +368,11 @@ sends `x-swenlly-business: <id it shows>`; if the session has moved, the answer 
 | `GET` | `/api/businesses` | none | `{ businesses: { id, name, role, active }[] }` | The caller's own memberships. |
 | `POST` | `/api/businesses/switch` | `{ businessId }` | `{ ok }` | `404` for a business they do not belong to. |
 | `POST` | `/api/businesses/join` | `{ code }` | `{ ok, businessId }` | For a code sent to the caller's own address. |
-| `GET` | `/api/team` | none | `{ members, invites }` | Owner. |
+| `GET` | `/api/team` | none | `{ members, invites, ownerAddress }` | Owner. |
 | `POST` | `/api/team/invites` | `{ email, role, areas? }` | `{ members, invites }` | Owner. Single use, 7 days, stored as a hash. 25 people, 20 mails a day. `areas` only with `member`, never empty: `400 areas_invalid`. |
 | `POST` | `/api/team/invites/:id/resend` | none | as above | A new code; the old one stops working. One a minute, five in all. |
 | `DELETE` | `/api/team/invites/:id` | none | as above | |
-| `PATCH` / `DELETE` | `/api/team/members/:id` | `{ role, areas? }` / none | as above, and for a removal `sessionsEnded`, `stillReplyAddress` | `409 last_owner` when nobody would be left. Sending no `areas` lifts the limit. Felt on the next request. |
+| `PATCH` / `DELETE` | `/api/team/members/:id` | `{ role, areas? }` / none | as above, and for a removal `sessionsEnded` | `409 last_owner` when nobody would be left. `409 owner_address` for a smaller role or a removal of whoever holds the business's own address (`ownerAddress`): it moves first, with `reply-to/request` and `confirm`, which refuse an address of a non-owner of the team with `409 address_not_an_owner`. Inviting, checking and accepting answer the same. Sending no `areas` lifts the limit. Felt on the next request. |
 | `GET` | `/api/settings/footer` | query: `displayName`, `senderIdentityLine`, `unsubscribeIntro` | `{ footer }` | Owner. Written by the function that writes the real footer; saves nothing. |
 | `GET` | `/api/notices` | none | `{ items, unread }` | The home alerts, with `latestAt` and `unread`. |
 | `POST` | `/api/notices/seen` | `{ shown: { [kind]: latestAt } }` | `{ items, unread }` | What was on screen, so what arrived meanwhile stays unread. |

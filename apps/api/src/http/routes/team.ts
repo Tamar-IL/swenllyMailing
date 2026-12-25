@@ -65,7 +65,7 @@ export const TEAM_ROUTES: readonly AnyRoute[] = [
   {
     method: 'POST', url: '/api/auth/invite/check', auth: 'public',
     handler: async (ctx) => {
-      const found = await checkInvite(ctx.deps.db, ctx.deps.clock, codeAttempt(ctx));
+      const found = await team(() => checkInvite(ctx.deps.db, ctx.deps.clock, codeAttempt(ctx)));
       if (!found) throw badCode();
       gate(ctx).refund(ctx.request.ip ?? 'unknown');
       return found;
@@ -77,8 +77,8 @@ export const TEAM_ROUTES: readonly AnyRoute[] = [
       const attempt = codeAttempt(ctx);
       const password = typeof ctx.body['password'] === 'string' ? ctx.body['password'] : '';
       const ua = ctx.request.headers['user-agent'];
-      const r = await acceptInvite(ctx.deps.db, ctx.deps.queue, ctx.deps.clock, { ...attempt, password, displayName: ctx.body['displayName'],
-        ip: ctx.request.ip ?? null, userAgent: typeof ua === 'string' ? ua : null });
+      const r = await team(() => acceptInvite(ctx.deps.db, ctx.deps.queue, ctx.deps.clock, { ...attempt, password, displayName: ctx.body['displayName'],
+        ip: ctx.request.ip ?? null, userAgent: typeof ua === 'string' ? ua : null }));
       if (!r.ok) {
         if (r.reason === 'invalid_code') throw badCode();
         // The rest is said only to somebody holding a valid code for this address.
@@ -115,7 +115,7 @@ export const TEAM_ROUTES: readonly AnyRoute[] = [
       if (code === '') throw badRequest('code is required');
       if (!gate(ctx).allow(`user:${ctx.principal.user.id}`, ctx.now)) throw new HttpError(429, 'too_many_attempts', 'too many attempts');
       const { id, email, displayName } = ctx.principal.user;
-      const joined = await joinBusiness(ctx.deps.db, ctx.deps.queue, ctx.deps.clock, { id, email, displayName }, code);
+      const joined = await team(() => joinBusiness(ctx.deps.db, ctx.deps.queue, ctx.deps.clock, { id, email, displayName }, code));
       if (!joined) throw badCode();
       return { ok: true, businessId: joined.tenantId };
     },

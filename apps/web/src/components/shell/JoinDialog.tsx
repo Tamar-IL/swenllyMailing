@@ -9,6 +9,9 @@ import { InviteCodeField } from './InviteCodeField.tsx';
 
 export const teamError = (err: unknown): string => (err instanceof ApiError ? ac.teamErrors[err.code] : undefined) ?? ac.teamErrors['failed']!;
 
+/** The same, for the person who was invited: they cannot open the business's settings. */
+export const joinError = (err: unknown): string => (err instanceof ApiError && err.code === 'owner_address' ? ac.invite.ownerAddress : teamError(err));
+
 export function JoinDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const me = useMe();
   const [code, setCode] = useState('');
@@ -20,7 +23,7 @@ export function JoinDialog({ open, onClose }: { open: boolean; onClose: () => vo
       const { businessId } = await api<{ businessId: string }>('/api/businesses/join', { method: 'POST', body: { code } });
       await api('/api/businesses/switch', { method: 'POST', body: { businessId } });
       openBusiness();
-    } catch (err) { setError(teamError(err)); setBusy(false); }
+    } catch (err) { setError(joinError(err)); setBusy(false); }
   };
   return (
     <Modal

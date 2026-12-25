@@ -1,3 +1,4 @@
+import { byLaiby } from '../shell/router'
 import { useEffect, useLayoutEffect } from 'react'
 import { when } from '../data/calendar'
 import { hasEdits } from '../data/content'
@@ -101,7 +102,7 @@ function BlockTools() {
         <IconButton icon="copy" label="שכפול" onClick={duplicateBlock} />
         <IconButton icon="trash" label="מחיקה" cls="del" onClick={deleteBlock} />
         {(rich || b.type === 'html') && <IconButton icon="code" label={ws.codeBlock === b ? 'הצגת התוצאה' : 'קוד HTML'} cls={ws.codeBlock === b ? 'lit' : ''} onClick={sourceMode} />}
-        <IconButton icon="bubble" label="בקשו מלייבי לשנות" cls="ask" onClick={askBlock} />
+        <IconButton icon="bubble" label="בקשו מלייבי לשנות" cls="ask" onClick={() => { askBlock(); if (!byLaiby()) { ws.bubble = true; emit(); requestAnimationFrame(() => $('.laiby textarea')?.focus()) } }} />
         <i />
         <IconButton icon="plus" label="הוספת בלוק" cls="addBtn" aria-expanded={ws.shelfOpen} aria-controls="blockShelf" onClick={toggleShelf} />
       </div>
@@ -113,7 +114,8 @@ function BlockTools() {
   </>
 }
 
-export function Artifact() {
+/** `hands` replaces the parts of the header that belong to the conversation, when the mail is written alone. */
+export function Artifact({ hands }: { hands?: { head: React.ReactNode; tail: React.ReactNode } }) {
   const s = useWorkspace(), cur = s.current!, flow = cur.kind === 'flow', live = editing(), list = blocks(), job = s.job
   useLayoutEffect(() => { positionTools(); refreshSoon() })
   useEffect(() => onLayout(positionTools), [])
@@ -132,16 +134,18 @@ export function Artifact() {
   return (
     <div className={'art ' + (live ? 'designing' : '') + (job ? ' reveal' : '')}>
       <header>
-        <div className="row"><IconButton icon="back" label="חזרה לשיחה" cls="mini" onClick={() => panel(0)} />
-          <div className="caption8"><b>{labelFor(cur.kind)}</b><MailState doc={cur}><button type="button" className={'saveMark ' + (s.storageOK ? '' : 'fail')} data-tip={s.storageOK ? 'נשמר בדפדפן במכשיר הזה' : 'השינויים בזיכרון בלבד. לחצי לניסיון נוסף'} onClick={() => { save(); emit() }}>{s.savedOnce || !s.storageOK ? saveWords : 'טיוטה מקומית'}</button></MailState></div></div>
+        <div className="row">{hands ? hands.head : <IconButton icon="back" label="חזרה לשיחה" cls="mini" onClick={() => panel(0)} />}
+          <div className="caption8">{!hands && <b>{labelFor(cur.kind)}</b>}<MailState doc={cur}><button type="button" className={'saveMark ' + (s.storageOK ? '' : 'fail')} data-tip={s.storageOK ? 'נשמר בדפדפן במכשיר הזה' : 'השינויים בזיכרון בלבד. לחצי לניסיון נוסף'} onClick={() => { save(); emit() }}>{s.savedOnce || !s.storageOK ? saveWords : 'טיוטה מקומית'}</button></MailState></div></div>
         <div className="row act">
           {!flow && <><IconButton icon="pc" label="מחשב" cls={s.phone ? '' : 'active'} onClick={frame(false)} /><IconButton icon="phone" label="נייד" cls={s.phone ? 'active' : ''} onClick={frame(true)} /></>}
           <IconButton icon="star" label={isFavorite() ? 'עדכון המועדף' : 'שמירה במועדפים'} cls={isFavorite() ? 'favStar on' : 'favStar'} onClick={favoriteNow} />
           {!cur.kind && <IconButton icon="envelope" label="שליחת טסט" cls="testBtn" onClick={testOpen} />}
           <IconButton icon="clock" label="היסטוריית גרסאות" cls="historyBtn" onClick={historyOpen} />
           <IconButton icon="draft" label={live ? 'סיום עריכה' : 'עריכת תוכן'} cls={live ? 'currentTool' : ''} onClick={() => (live ? finishEdit() : edit())} />
+          {hands ? hands.tail : <>
           <IconButton icon={s.layout === 'focus' ? 'restore' : 'expand'} label={s.layout === 'focus' ? 'חזרה לפיצול' : 'הרחבת התוצר'} cls="wide" onClick={() => panel(s.layout === 'focus' ? 1 : 2)} />
           <IconButton icon="x" label="כיווץ התוצר" cls="wide" onClick={() => panel(0)} />
+          </>}
         </div>
       </header>
       {live && <BlockTools />}

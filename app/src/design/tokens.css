@@ -40,6 +40,7 @@
   --fill-quote: #003e3509;
   --fill-off: #d6e0d9;
   --fill-inverse: #ffffff10;
+  --fill-inverse-on: #ffffff21;
 
   /* Lines */
   --line: #003e351c;
@@ -52,6 +53,7 @@
   --line-focus: #70968a;
   --line-quote: #679282;
   --line-flow: #95b2a5;
+  --line-inverse: #ffffff24;
   --line-lime: #dcfa4733;
 
   /* State */
@@ -125,13 +127,15 @@
   --ease: cubic-bezier(.22, .75, .2, 1);
 
   /* Layers */
-  --z-divider: 2; --z-tool: 6; --z-overlay: 8; --z-thumb: 10; --z-toast: 60; --z-menu: 42; --z-float: 55; --z-tip: 9999;
+  --z-divider: 2; --z-tool: 6; --z-overlay: 8; --z-laiby: 7; --z-thumb: 10; --z-toast: 60; --z-menu: 42; --z-float: 55; --z-tip: 9999;
   /* Workspace canvas */
   --dot: #003e3514;
   --e-composer-docked: 0 9px 32px #003e350d, 0 2px 4px #003e3507;
   --fill-caret: #a8c9ab1a;
   --poster-shade: linear-gradient(270deg, #002f2beb 2%, #002f2b80 45%, transparent 88%);
   --e-node: 0 5px 12px #003e3510;
+  --desk-shade: linear-gradient(#002f2b00 30%, #002f2bd9);
+  --e-laiby: 0 6px 20px #00261c33, 0 1px 3px #00261c26;
   --e-wait: 0 2px 6px #003e3506;
   --scrim-inspector: #00241d40;
 }

@@ -1,0 +1,32 @@
+/** What Laiby can answer from the owner's own data. Every figure is counted here and now; nothing is guessed. */
+import * as ops from './ops'
+import type { Db } from './types'
+
+export type Answer = { text: string; to?: string; action?: string }
+export const QUESTIONS = { next: 'מתי הדיוור הבא?', last: 'איך היה הדיוור האחרון?', month: 'כמה הצטרפו החודש?', typos: 'יש כתובות שגויות?', biggest: 'איזו קבוצה הכי גדולה?' } as const
+export type Topic = keyof typeof QUESTIONS
+/** What is worth asking on each screen. */
+export const topicsFor = (path: string): Topic[] => (path === 'subscribers' || path === 'import' ? ['month', 'typos'] : path === 'groups' ? ['biggest', 'month'] : ['next', 'last'])
+export function topicOf(t: string): Topic | undefined {
+  if (/(?:מתי|מה).*(?:הבא|מתוזמ)/.test(t)) return 'next'
+  if (/(?:איך|מה|כמה).*(?:אחרון|תשובות|תוצאות)/.test(t)) return 'last'
+  if (/כמה.*(?:הצטרפ|מנוי|חדשים)/.test(t)) return 'month'
+  if (/שגוי|שגיא|הקלדה/.test(t)) return 'typos'
+  if (/קבוצה.*גדול/.test(t)) return 'biggest'
+}
+const pct = (n: number) => n.toLocaleString('he-IL', { maximumFractionDigits: 1 }) + '%'
+export function answer(db: Db, topic: Topic, now = new Date()): Answer {
+  if (topic === 'next') {
+    const c = db.campaigns.filter((x) => x.status === 'scheduled').sort((a, b) => a.at!.localeCompare(b.at!))[0]
+    return c ? { text: `״${c.title}״ יישלח ${ops.until(c.at!, now)}, ב${ops.fullDate(new Date(c.at!))} בשעה ${ops.hour(c.at!)}, ל־${ops.num(ops.recipients(db, c.audience).length)} נמענים.`, to: 'campaigns/' + c.id, action: 'פתיחת הדיוור' } : { text: 'אין כרגע דיוור מתוזמן.', to: 'campaigns', action: 'לדיוורים' }
+  }
+  if (topic === 'last') {
+    const c = db.campaigns.filter((x) => x.status === 'sent').sort((a, b) => b.at!.localeCompare(a.at!))[0]
+    if (!c) return { text: 'עוד לא נשלח דיוור.' }
+    const r = c.results!; return { text: `״${c.title}״ נמסר ל־${ops.num(r.delivered)} נמענים, ו־${ops.num(r.replies)} מהם השיבו (${pct(ops.replyRate(c))}).`, to: 'campaigns/' + c.id, action: 'לתוצאות' }
+  }
+  if (topic === 'month') { const [before, today] = ops.growth(db, 2, now).map((x) => x.n), joined = db.subscribers.filter((s) => ops.month(s.joined) === ops.month(now.toISOString())).length; return { text: `${ops.num(joined)} הצטרפו מתחילת החודש. ברשימה יש עכשיו ${ops.num(today)} מנויים פעילים, לעומת ${ops.num(before)} בסוף החודש הקודם.`, to: 'subscribers', action: 'למנויים' } }
+  if (topic === 'typos') { const l = ops.suspicious(db); return l.length ? { text: l.length === 1 ? 'בכתובת אחת יש כנראה שגיאת הקלדה.' : `ב־${l.length} כתובות יש כנראה שגיאת הקלדה.`, to: 'subscribers/' + l[0].id, action: 'לכתובת הראשונה' } : { text: 'לא מצאתי כתובות שנראות שגויות.' } }
+  const g = [...db.groups].sort((a, b) => ops.recipients(db, b.id).length - ops.recipients(db, a.id).length)[0]
+  return g ? { text: `״${g.name}״, עם ${ops.num(ops.recipients(db, g.id).length)} מנויים.`, to: 'groups/' + g.id, action: 'לקבוצה' } : { text: 'עוד אין קבוצות.' }
+}

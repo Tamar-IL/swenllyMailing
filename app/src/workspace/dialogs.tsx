@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { Button, Icon, IconButton } from '../ui/core'
 import { Select, Switch, Tabs } from '../ui/controls'
 import { closeDialog, copyString, openDialog, toast } from '../ui/overlay'
+import { byLaiby } from '../shell/router'
 import { connected } from '../data/api'
 import { contentError } from '../data/campaign'
 import { liveContent, withPictures } from '../data/content'
@@ -32,9 +33,9 @@ export function rename(doc: Doc) {
   const Body = () => {
     const ref = useRef<HTMLInputElement>(null)
     const commit = () => { const v = ref.current!.value.trim(); if (!v) return ref.current!.focus(); doc.title = v; save(); closeDialog(); emit() }
-    return <><input id="newTitle" data-autofocus="" ref={ref} aria-label="שם השיחה" maxLength={90} defaultValue={doc.title} onKeyDown={(e) => { if (e.key === 'Enter') commit() }} /><Button cls="dark" id="saveName" onClick={commit}>שמירה</Button></>
+    return <><input id="newTitle" data-autofocus="" ref={ref} aria-label={byLaiby() ? 'שם השיחה' : 'שם הדיוור'} maxLength={90} defaultValue={doc.title} onKeyDown={(e) => { if (e.key === 'Enter') commit() }} /><Button cls="dark" id="saveName" onClick={commit}>שמירה</Button></>
   }
-  openDialog({ title: 'שינוי שם השיחה', body: <Body /> })
+  openDialog({ title: byLaiby() ? 'שינוי שם השיחה' : 'שם הדיוור', body: <Body /> })
 }
 
 /* Search */

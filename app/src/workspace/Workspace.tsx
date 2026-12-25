@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AppShell, Divider, MenuButton } from '../shell/AppShell'
+import { byLaiby } from '../shell/router'
 import { sideFits } from './store'
 import { Button, Icon, IconButton, Logo, Signature } from '../ui/core'
 import type { IconName } from '../ui/icons'
@@ -98,6 +99,18 @@ function Chips() {
   return <><Button onClick={() => change(0)}>קצרי את המייל</Button><Button onClick={() => change(1)}>שני נושא</Button><Button onClick={() => change(2)}>נימה אישית</Button></>
 }
 
+/** The conversation itself, shared by the workspace and by the bubble beside a mail. */
+export function ChatBody() {
+  const s = useWorkspace(), c = s.current
+  if (s.job?.waiting) return <><div className="messages"><div className="message user">{s.job.d.msgs.at(-2)}</div><div className="message busy" role="status"><Signature /><span>{s.job.paused ? 'ממתינה להמשך' : s.job.status}</span></div></div><div className="bottom">{s.job.paused ? <ResumeBox /> : <div className="stopline"><span>מכינה טיוטה לדוגמה</span><button type="button" data-tip="עצירה" aria-label="עצירה" onClick={pauseWork} /></div>}</div></>
+  if (!c) return null
+  return <>
+      <div className="messages" aria-live="polite" key={c.id}>{c.msgs.map((_, i) => <Message key={i} c={c} i={i} />)}</div>
+      <div className="bottom">{s.job?.paused ? <ResumeBox /> : s.job
+        ? <><div className="prompt" style={{ visibility: 'hidden' }}><Chips /></div><div className="composer"><textarea aria-label="בקשה לסוכן" disabled /><div className="tools"><small role="status">כותבת טיוטה…</small><Button cls="pauseIt" onClick={pauseWork}>השהיה</Button><Button cls="dark" onClick={() => stopWork(true)}>הצגת הכול</Button></div></div></>
+        : <><div className="prompt"><Chips /></div><Composer /></>}</div>
+  </>
+}
 function Chat() {
   const s = useWorkspace(), c = s.current!, narrow = !sideFits(), solo = s.layout === 'solo'
   return (
@@ -106,10 +119,7 @@ function Chat() {
         {narrow && <IconButton icon="compose" label="שיחה חדשה" onClick={() => newSession()} />}
         {c.kind !== 'talk' && <><IconButton icon="split" label="פתיחת התוצר" cls="mini" onClick={() => panel(1)} /><IconButton icon={solo ? 'restore' : 'expand'} label={solo ? 'חזרה לפיצול' : 'הרחבת השיחה'} cls="wide" onClick={() => panel(solo ? 1 : 0)} /></>}
       </div></header>
-      <div className="messages" aria-live="polite" key={c.id}>{c.msgs.map((_, i) => <Message key={i} c={c} i={i} />)}</div>
-      <div className="bottom">{s.job?.paused ? <ResumeBox /> : s.job
-        ? <><div className="prompt" style={{ visibility: 'hidden' }}><Chips /></div><div className="composer"><textarea aria-label="בקשה לסוכן" disabled /><div className="tools"><small role="status">כותבת טיוטה…</small><Button cls="pauseIt" onClick={pauseWork}>השהיה</Button><Button cls="dark" onClick={() => stopWork(true)}>הצגת הכול</Button></div></div></>
-        : <><div className="prompt"><Chips /></div><Composer /></>}</div>
+      <ChatBody />
     </div>
   )
 }
@@ -137,11 +147,11 @@ function Home() {
   )
 }
 
-export function Workspace() {
-  const s = useWorkspace(), waiting = s.job?.waiting
+/** Keyboard and selection behaviour of the workspace, wherever a mail is open. */
+export function useKeys() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) { if (dialogOpen()) return; if (ws.overlay) { ws.overlay = false; emit() } else if (ws.job) stopWork(true); else if (ws.view) panel(0); else if (ws.layout === 'focus') panel(1) }
+      if (e.key === 'Escape' && !e.defaultPrevented) { if (dialogOpen()) return; if (ws.overlay) { ws.overlay = false; emit() } else if (ws.job) stopWork(true); else if (!byLaiby()) return; else if (ws.view) panel(0); else if (ws.layout === 'focus') panel(1) }
       if (!dialogOpen()) undoKeys(e)
     }
     // Selecting text inside one message offers quote and copy next to the selection.
@@ -155,6 +165,10 @@ export function Workspace() {
     document.addEventListener('keydown', key); document.addEventListener('selectionchange', select); document.addEventListener('pointerdown', away, true)
     return () => { document.removeEventListener('keydown', key); document.removeEventListener('selectionchange', select); document.removeEventListener('pointerdown', away, true) }
   }, [])
+}
+export function Workspace() {
+  const s = useWorkspace(), waiting = s.job?.waiting
+  useKeys()
   const c = s.current
   return (
     <AppShell cls={waiting ? 'activeChat solo loading' : (c ? 'activeChat ' : '') + s.layout + (s.view ? ' view' : '')}>

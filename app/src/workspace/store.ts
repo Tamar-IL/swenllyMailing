@@ -18,7 +18,7 @@ export const ws = {
   storageOK: true, savedOnce: false, savedItems: [] as Favorite[],
   drafts: {} as Record<string, string>, quoted: {} as Record<string, string>, editIndex: -1,
   ed: null as number | null, ix: 0, past: [] as Block[][], next: [] as Block[][], typing: false, formatOpen: false, shelfOpen: false, codeBlock: null as Block | null,
-  target: null as Block | null, updated: -1, job: null as Job | null, doneMsg: -1, fresh: false, slash: -1, n: 0,
+  target: null as Block | null, updated: -1, job: null as Job | null, bubble: false, bubbleDraft: '', doneMsg: -1, fresh: false, slash: -1, n: 0,
 }
 const read = <T,>(k: string): T | null => { try { return JSON.parse(localStorage.getItem(k) || 'null') as T } catch { return null } }
 ws.data = read<Doc[]>(KEY) ?? (connected ? [] : SAMPLES).map((s, i) => makeDoc(s, i, ['היום', 'היום', 'אתמול', 'אתמול', 'השבוע', 'השבוע'][i]))
@@ -79,15 +79,25 @@ export function highlight() { ws.fresh = true; setTimeout(() => { ws.fresh = fal
 export function scrollEnd() { const l = $('.messages'); if (l) l.scrollTop = l.scrollHeight }
 
 /* Conversations */
-export function openChat(id?: number) {
+export function openChat(id?: number, to = '') {
   if (ws.current?.pending) { checkpoint(); save() }
   ws.target = null; leaveEditor(); ws.zoom = 100; stopWork(false); ws.editIndex = -1; ws.doneMsg = -1; ws.updated = -1
   ws.current = ws.data.find((d) => d.id === id) ?? null
   if (ws.current?.unread) { ws.current.unread = false; save() }
   ws.phone = ws.view = false; ws.layout = 'split'; ws.overlay = false; ws.slash = -1
   closeDialog(); closePop()
-  if (location.hash.replace(/^#\/?/, '')) location.hash = '#/'
+  if (location.hash.replace(/^#\/?/, '') !== to) location.hash = '#/' + to
   emit(); scrollEnd()
+}
+/** Opens a mail in the full editor, for writing by hand. */
+export const writeDoc = (id: number) => openChat(id, 'write/' + id)
+/** A mail that begins without a request to Laiby. */
+export function byHand(title: string, blocks: Block[]) {
+  // The parts Laiby knows how to change are marked, so a request really changes this mail.
+  const list = structuredClone(blocks), mark = (slot: number, ...types: BlockType[]) => { const b = list.find((x) => types.includes(x.type)); if (b) b.slot = slot; return b?.text ?? '' }
+  const d: Doc = { ...makeDoc([title, `התחלתי את ״${title}״ בעצמי`, mark(0, 'subject'), mark(1, 'cover', 'heading') || title, mark(2, 'text'), mark(3, 'cta')], ws.seq++, 'היום'), pin: false, blocks: list }
+  d.msgs[1] = 'אפשר לכתוב ישירות במייל. אם צריך עזרה, אפשר לבקש ממני שינוי במייל כולו או בבלוק אחד.'
+  ws.data.unshift(d); save(); writeDoc(d.id); edit()
 }
 export function newSession(draft?: string) {
   openChat()
@@ -118,17 +128,18 @@ export function update(v: string[], t: string, a: string) {
   ;(c.notes ??= {})[c.versions.length + 1] = { title: 'עדכון בשיחה', at: Date.now() }
   if (c.blocks) {
     ;(c.designHistory ??= {})[c.versions.length + 1] = snapshot()
-    for (const b of c.blocks) if (b.slot != null && v[b.slot] !== version()[b.slot]) b.text = v[b.slot]
+    for (const b of c.blocks) if (b.slot != null && v[b.slot] !== version()[b.slot]) { b.text = v[b.slot]; delete b.rich; delete b.plain }
   }
   c.versions.push(v); c.msgs.push(t, a); bumpDoc(); save(); closeDialog(); highlight(); emit(); scrollEnd()
 }
 export function change(i: number, t?: string) {
   const c = ws.current!, v = version().slice(), base = c.versions[0]
+  if (!blocks().some((b) => b.slot === [2, 0, 2, 3][i])) return toast(i === 3 ? 'אין במייל הזה שורת סיום. אפשר להוסיף אותה בעורך.' : 'החלק הזה הוסר מהמייל. אפשר להוסיף אותו בעורך.')
   if (i === 0) { v[2] = v[2].split('\n\n').at(-1)!.split('. ')[0].replace(/\.$/, '') + '.'; if (v[2] === version()[2]) return toast('הטיוטה כבר קצרה. אפשר לערוך אותה ידנית.') }
   if (i === 1) v[0] = v[0] === base[0] ? 'סטודיו אגוז | ' + v[1].replace(/\.$/, '') : base[0]
   if (i === 2) v[2] = v[2].startsWith('היי {{שם}}') ? base[2] : 'היי {{שם}}, שמחה שאנחנו בקשר!\n\n' + v[2].split('\n\n').at(-1)
   if (i === 3) v[3] = v[3] === base[3] ? 'יש לכם שאלה? כתבו לי בחזרה, אשמח לעזור.' : base[3]
-  update(v, t || ['קצרי את המייל', 'שני את שורת הנושא', 'שני את הטון האישי', 'הציעי סיום אחר'][i], ['קיצרתי את הטקסט והשארתי את ההזמנה לתגובה.', 'עדכנתי את שורת הנושא. גוף המייל נשאר כפי שהיה.', 'עדכנתי את הפתיחה של המייל.', 'עדכנתי את השורה האחרונה.'][i])
+  update(v, t || ['קצרי את המייל', 'שני את שורת הנושא', 'שני את הטון האישי', 'הציעי סיום אחר'][i], [blocks().some((b) => b.slot === 3) ? 'קיצרתי את הטקסט והשארתי את ההזמנה לתגובה.' : 'קיצרתי את הטקסט.', 'עדכנתי את שורת הנושא. גוף המייל נשאר כפי שהיה.', 'עדכנתי את הפתיחה של המייל.', 'עדכנתי את השורה האחרונה.'][i])
 }
 export function quick() {
   const f = ws.current!.kind === 'flow', v = version().slice(), j = f ? 2 : 3
@@ -406,16 +417,16 @@ export function favoriteNow() {
   checkpoint(); save()
   if (storeItems([{ origin: c.id, title: c.title, kind: c.kind, blocks: snapshot(), v: version().slice(), num: c.versions.length }, ...ws.savedItems.filter((f) => f.origin !== c.id)])) { emit(); toast('עותק נשמר במועדפים') }
 }
-export function copyFavorite(i: number) {
+export function copyFavorite(i: number, hands = false) {
   const f = ws.savedItems[i]
   const d: Doc = { id: ws.seq++, day: 'היום', title: f.title + ' · עותק', kind: f.kind, blocks: structuredClone(f.blocks), versions: [f.v.slice()], msgs: ['התחלה מהמועדפים · ' + f.title, 'פתחתי עותק לעריכה. התבנית שבמועדפים נשארה כפי שהייתה.'] }
-  ws.data.unshift(d); save(); openChat(d.id)
+  ws.data.unshift(d); save(); if (hands) { writeDoc(d.id); return edit() } openChat(d.id)
   if (innerWidth <= 850) { ws.view = true; emit() }
 }
 export function removeDoc(d: Doc) {
   const at = ws.data.indexOf(d)
   ws.data = ws.data.filter((x) => x !== d)
-  if (d === ws.current) openChat(); else { save(); emit() }
+  if (d === ws.current) openChat(undefined, location.hash.replace(/^#\/?/, '')); else { save(); emit() }
   save()
   return () => { ws.data.splice(Math.min(at, ws.data.length), 0, d); save(); emit() }
 }

@@ -14,6 +14,8 @@ For any AI agent that touches Laiby's interface. Read `DESIGN_SYSTEM.md` first; 
 - Import from `src/ui` and use tokens. If something is missing, add it to the library and the showcase first, then use it.
 - One dark button per view. Lists are flat rows with hairlines.
 - Structure lists and data with underlined tabs and collapsible groups. Keep filter, sort and search as minimal icons, not labelled buttons or open fields. Group names use one quiet green, never a different colour for each group.
+- Know which side a screen belongs to: conversations with Laiby (light menu), or doing it alone (pine menu, Laiby as a bubble). A new screen goes into the pine menu only once it works.
+- Use the brand materials listed in DESIGN_SYSTEM.md on pine and mint surfaces: one material and one element for each.
 - Show the mail itself (`MailArt`) wherever a campaign appears, never an icon in its place.
 - Design loading, empty, no result, error and populated before calling a screen finished.
 - Offer undo for reversible changes; confirm only what cannot be undone or reaches other people.
@@ -26,7 +28,8 @@ For any AI agent that touches Laiby's interface. Read `DESIGN_SYSTEM.md` first; 
 - Redesign the workspace, redraw the logo, or replace its icons.
 - Add a component library, icon package, chart library or new font.
 - Put a card in a card, build a grid of statistic cards, or show more than one large figure in a view.
-- Add gradients, glass, glow, sparkles, emoji, or a colour that is not a token.
+- Add gradients (apart from the shade tokens over a brand picture), glass, glow, sparkles, emoji, or a colour that is not a token.
+- Put anything interactive where the bubble floats, or let the bubble cover a button.
 - Use lime as a background, for text on white, or for more than one thing in a view.
 - Use native select, date, colour, `alert`, `confirm` or `title` tooltips.
 - Use weight 500 or 600, text above `--text-21` outside the workspace greeting, a pine panel and the one `--text-28` figure, or `left` / `right` in new CSS.

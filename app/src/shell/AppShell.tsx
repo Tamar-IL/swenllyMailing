@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
-import { Button, IconButton, Logo } from '../ui/core'
+import { Button, Icon, IconButton, Logo } from '../ui/core'
+import type { IconName } from '../ui/icons'
 import { openMenu, confirmDialog, toast, closeDialog, onDialogOpen, openDialog } from '../ui/overlay'
 import * as d from '../workspace/dialogs'
 import type { Doc } from '../workspace/model'
@@ -7,9 +8,16 @@ import { fullDate, hour } from '../data/calendar'
 import { api, connected } from '../data/api'
 import { db, useData } from '../data/db'
 import { emit, newSession, openChat, removeDoc, save, sideFits, shell, SPLIT, toggleSide, useWorkspace, ws } from '../workspace/store'
-import { navigate, useRoute } from './router'
+import { addressOf } from '../data/join'
+import { copyString } from '../ui/overlay'
+import { Bubble } from './Bubble'
+import { byLaiby, navigate, useRoute } from './router'
 
-const NAV = [{ to: 'campaigns', label: 'דיוורים', icon: 'mail' }, { to: 'subscribers', label: 'מנויים', icon: 'contacts' }, { to: 'groups', label: 'קבוצות', icon: 'tag' }] as const
+type Place = { to: string; label: string; icon: IconName; also?: string }
+const MAIN: Place[] = [{ to: 'home', label: 'סקירה', icon: 'reports' }, { to: 'campaigns', label: 'דיוורים', icon: 'mail', also: 'write' }, { to: 'subscribers', label: 'מנויים', icon: 'contacts' }, { to: 'groups', label: 'קבוצות', icon: 'tag' }]
+const TOOLS: Place[] = [{ to: 'templates', label: 'תבניות', icon: 'template' }, { to: 'import', label: 'ייבוא רשימה', icon: 'import' }]
+/** Where the owner last worked alone, so switching back returns there. */
+let lastPlace = 'home'
 export const REFERENCE = location.hash.includes('reference') // hides the added links, for overlay comparison with the prototype
 const go = (to: string) => { ws.overlay = false; navigate(to) }
 
@@ -45,22 +53,47 @@ function History() {
   ])
 }
 
-const Nav = ({ compact }: { compact?: boolean }) => {
-  const route = useRoute()
+/** Two ways to work, one click apart. A mail that is open stays open on the other side. */
+function Ways() {
+  const hands = !byLaiby(), { path, id } = useRoute()
   if (REFERENCE) return null
-  return NAV.map((n) => <Button key={n.to} icon={n.icon} aria-label={compact ? n.label : undefined} tip={compact ? n.label : undefined} aria-current={route.path === n.to || (n.to === 'subscribers' && route.path === 'import') ? 'page' : undefined} onClick={() => go(n.to)}>{!compact && n.label}</Button>)
+  if (hands) lastPlace = path === 'import' ? 'import' : path + (path === 'write' && id ? '/' + id : '')
+  const alone = () => go(ws.current && !ws.current.kind && !ws.job ? 'write/' + ws.current.id : lastPlace.startsWith('write') ? 'campaigns' : lastPlace)
+  return <div className="ways" role="group" aria-label="אופן העבודה"><button type="button" aria-pressed={!hands} onClick={() => { if (hands) { if (path !== 'write') openChat(); else go('') } }}>עם לייבי</button><button type="button" aria-pressed={hands} onClick={() => { if (!hands) alone() }}>בעצמי</button></div>
 }
-
-export function Sidebar() {
+const Places = ({ list, compact }: { list: Place[]; compact?: boolean }) => {
+  const { path } = useRoute()
+  return list.map((n) => <Button key={n.to} icon={n.icon} aria-label={compact ? n.label : undefined} tip={compact ? n.label : undefined} aria-current={path === n.to || path === n.also ? 'page' : undefined} onClick={() => go(n.to)}>{!compact && n.label}</Button>)
+}
+function Sidebar() {
+  useRoute()
+  return byLaiby() || REFERENCE ? <Conversations /> : <Desk />
+}
+/** With Laiby: conversations. */
+function Conversations() {
   return (
     <aside aria-label="ניווט והיסטוריה">
       <div className="bar"><Logo /><div className="row"><IconButton icon="find" label="חיפוש בשיחות" onClick={d.finder} /><IconButton icon="menu" label="כיווץ סרגל הצד" onClick={toggleSide} /></div></div>
+      <Ways />
       <nav className="actions" aria-label="ראשי">
         <Button icon="compose" onClick={() => newSession()}>שיחה חדשה</Button>
-        <Nav />
         <Button icon="star" aria-label="מועדפים" onClick={d.favorites}>מועדפים</Button>
       </nav>
       <div className="list"><History /></div>
+      <Profile />
+    </aside>
+  )
+}
+/** Alone: the whole product. */
+function Desk() {
+  const { db } = useData(), address = addressOf(db.studio, '')
+  return (
+    <aside className="desk" aria-label="ניווט">
+      <div className="bar"><Logo /><IconButton icon="menu" label="כיווץ סרגל הצד" onClick={toggleSide} /></div>
+      <Ways />
+      <nav className="places" aria-label="ראשי"><Places list={MAIN} /></nav>
+      <nav className="places" aria-label="כלים"><Places list={TOOLS} /></nav>
+      {!!db.studio.handle && <button type="button" className="joinTag" aria-label={`העתקת כתובת ההצטרפות ${address}`} data-tip="העתקה" onClick={() => void copyString(address)}><small>כתובת ההצטרפות</small><bdi dir="ltr">{address}</bdi><Icon name="copy" /></button>}
       <Profile />
     </aside>
   )
@@ -71,10 +104,19 @@ function Profile() {
   return <div className="profile"><div className="avatar">{db.studio.name[0]}</div><b className="grow">{db.studio.name}</b><Button cls="link" onClick={() => void api.leave().finally(() => location.reload())}>יציאה</Button></div>
 }
 function SlimSidebar() {
+  useRoute()
+  if (!byLaiby() && !REFERENCE) return (
+    <aside className="slim desk" aria-label="ניווט">
+      <IconButton icon="menu" label="הרחבת סרגל הצד" onClick={toggleSide} />
+      <nav className="places" aria-label="ראשי"><Places list={MAIN} compact /></nav>
+      <nav className="places" aria-label="כלים"><Places list={TOOLS} compact /></nav>
+      <IconButton icon="bubble" label="מעבר לעבודה עם לייבי" cls="toLaiby" onClick={() => openChat()} />
+    </aside>
+  )
   return (
     <aside className="slim" aria-label="ניווט">
       <IconButton icon="menu" label="הרחבת סרגל הצד" onClick={toggleSide} />
-      <nav className="actions" aria-label="ראשי"><IconButton icon="compose" label="שיחה חדשה" onClick={() => newSession()} /><IconButton icon="find" label="חיפוש בשיחות" onClick={d.finder} /><Nav compact /></nav>
+      <nav className="actions" aria-label="ראשי"><IconButton icon="compose" label="שיחה חדשה" onClick={() => newSession()} /><IconButton icon="find" label="חיפוש בשיחות" onClick={d.finder} />{!REFERENCE && <IconButton icon="reports" label="מעבר לעבודה בעצמי" onClick={() => go('home')} />}</nav>
       <IconButton icon="star" label="מועדפים" onClick={d.favorites} />
       <div className="avatar">תא</div>
     </aside>
@@ -139,8 +181,9 @@ export function AppShell({ cls = '', children }: { cls?: string; children: React
         {children}
       </main>
       {overlay && <div className="overlay" onClick={(e) => { if ((e.target as Element).className === 'overlay') toggleSide() }}><Sidebar /></div>}
+      {!byLaiby() && !REFERENCE && <Bubble />}
     </>
   )
 }
-export const MenuButton = () => (sideFits() ? null : <IconButton icon="menu" label="היסטוריית שיחות" onClick={toggleSide} />)
+export const MenuButton = () => (sideFits() ? null : <IconButton icon="menu" label={byLaiby() ? 'היסטוריית שיחות' : 'תפריט'} onClick={toggleSide} />)
 export const DemoBadge = ({ children, text = 'מצב הדגמה' }: { children: ReactNode; text?: string }) => <button type="button" className="demo" onClick={() => openDialog({ title: text, body: <>{children}<Button cls="dark" onClick={closeDialog}>הבנתי</Button></> })}>{text}</button>

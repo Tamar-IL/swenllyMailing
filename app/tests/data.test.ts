@@ -9,6 +9,8 @@ import { apply, inverse } from '../src/data/actions'
 import { contentError, withExit } from '../src/data/campaign'
 import { fill, freeSlug, safeName, wantsOut } from '../src/data/join'
 import type { Db } from '../src/data/types'
+import { answer, QUESTIONS, topicOf } from '../src/data/ask'
+import { blank, TEMPLATES } from '../src/data/templates'
 import { revert } from '../src/data/undo'
 import type { Block } from '../src/workspace/model'
 
@@ -314,4 +316,21 @@ describe('what the lists show', () => {
     const c = d.campaigns.find((x) => x.title === 'ניוזלטר אוקטובר')!, h = ops.replyHistory(d, c); expect(h.at(-1)).toBe(c); expect(h.every((x) => x.audience === 'all' && x.at! <= c.at!)).toBe(true)
   })
   it('days are counted on the calendar in Israel', () => { expect(ops.until('2026-12-25T21:00:00Z', now)).toBe('היום'); expect(ops.until('2026-12-25T23:00:00Z', now)).toBe('מחר'); expect(ops.until('2026-12-27T16:00:00Z', now)).toBe('בעוד יומיים') })
+})
+
+describe('writing alone', () => {
+  it('every template is a complete mail', () => {
+    for (const t of TEMPLATES) { expect(contentError(t.blocks()), t.id).toBeUndefined(); expect(t.blocks().at(-1)!.text).toContain('הסרה') }
+    expect(contentError(blank())).toBe('חסרה שורת נושא')
+  })
+  it('a question is understood, and a request to write is not one', () => {
+    expect(topicOf('מתי הדיוור הבא?')).toBe('next'); expect(topicOf('כמה הצטרפו החודש?')).toBe('month'); expect(topicOf('כתבי הזמנה לערב עיון')).toBeUndefined()
+    for (const [k, q] of Object.entries(QUESTIONS)) expect(topicOf(q)).toBe(k)
+  })
+  it('answers are counted from the data, and say so when there is none', () => {
+    const now = new Date(NOW), a = answer(db, 'next', now)
+    expect(a.to).toMatch(/^campaigns\//); expect(answer(db, 'last', now).text).toMatch(/\d/); expect(answer(db, 'typos', now).text).toContain('2')
+    const none = { ...db, campaigns: [], subscribers: [], groups: [] }
+    expect(answer(none, 'next', now).text).toContain('אין כרגע'); expect(answer(none, 'last', now).to).toBeUndefined(); expect(answer(none, 'biggest', now).text).toContain('עוד אין')
+  })
 })

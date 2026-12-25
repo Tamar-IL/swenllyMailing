@@ -53,6 +53,18 @@ All tokens live in `app/src/design/tokens.css`, the only file allowed to hold ra
 sidebar 226 (215–390, or 60 slim) | list or conversation | detail or mail canvas
 ```
 
+**Two ways to work, two side menus.** A switch at the top of both moves between them, and an open mail stays open.
+
+| | With Laiby (`#/`) | Alone (every other address) |
+|---|---|---|
+| Side menu | Light: new conversation, favourites, conversation history | Pine (`.desk`): overview, campaigns, subscribers, groups; then templates and import; the joining address at the end |
+| A mail | Conversation beside the mail | The same editor across the screen (`#/write/<id>`), with planning and sending in its header |
+| Laiby | The whole workspace | A bubble, closed until asked |
+
+The pine menu lists only screens that exist. History never appears in it, and product screens never appear in the light menu.
+
+**The bubble** (`shell/Bubble.tsx`) sits at the end of the screen, above any bottom bar, and never over an action. Beside an open mail it is that mail's conversation. Elsewhere it answers a few questions from the owner's own data (`data/ask.ts`); each figure is counted, and anything else gets an honest "no answer yet". `openBubble(words)` opens it with a request ready.
+
 The sidebar starts at the right in Hebrew. Dividers can be dragged, moved with the arrow keys and reset with a double click. Each kind of screen remembers its own split.
 
 | Width | What happens |
@@ -73,6 +85,19 @@ New list pages respond to the width of **their own region** (`@container page`, 
 - **Show the mail, not an icon:** wherever a campaign appears, `MailArt` draws the real mail, small. A dialog that sends it shows it whole beside the choices.
 - **What happens next leads:** `NextUp` opens the campaign list with the coming send, and becomes the live progress while it goes out. It steps aside for a search, a filter or another tab.
 - **Workspace:** conversation beside a mail canvas. It is approved; do not redesign it.
+
+### Brand materials
+
+From `design/brand`, made smaller in `app/src/assets`. One material and one element for each surface, never behind small text on white.
+
+| Asset | Where |
+|---|---|
+| `pine-cotton` | The pine menu, pine panels, the bubble |
+| `engraved-loop` (mint line, 17%) | The foot of the pine menu |
+| `return` | The bubble's header |
+| `orbit` (pine line, 10%) | Behind Laiby's greeting in the bubble |
+| `mint-layers` | The panel above the templates |
+| `pine-layers` | Mail covers, the panel when nothing is scheduled, sign-in |
 
 ## 4. Components
 
@@ -158,6 +183,8 @@ Known exception: two approved prototype greys fall slightly short of the 4.5:1 t
 | Workspace editing, undo, versions, image, forms, flows | Ported | | Runs fully in the browser |
 | Laiby's answers and generation | Scripted | Scripted | No |
 | Publishing a form or flow | Simulated | Simulated | No |
+| Templates, a blank mail, writing alone | | | Runs fully in the browser |
+| Laiby's answers in the bubble | | Without a server: from the invented data | Counted from the real lists. No language model: it knows five questions |
 | Subscribers, groups, consent records | | Without a server: invented people, saved in this browser | Yes, through `server/` |
 | Joining by mail, the automatic reply, leaving, sign-in | | Without a server: "הדמיית הצטרפות" | Yes, through `server/`. The mail providers have not been tried live |
 | Scheduling, sending, results, test mail | | Without a server: simulated by a timer; no mail leaves | Yes, through `server/`. The mail provider has not been tried live |

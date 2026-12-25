@@ -9,7 +9,8 @@ import type { Campaign, Db } from '../data/types'
 import { navigate, useRoute } from '../shell/router'
 import { Bars, Button, Calendar, Chip, closeDialog, confirmDialog, Count, Field, Fold, FoldAll, groupBy, Icon, IconButton, LaibyNote, openDialog, openMenu, openPop, closePop, Progress, Radio, SearchTool, Select, SkeletonRows, StateMessage, Status, Tabs, toast, ToolButton, useFolds, type MenuItem, type Tone } from '../ui'
 import { BlockView } from '../workspace/Blocks'
-import { panel, newSession, openChat, removeDoc, useWorkspace } from '../workspace/store'
+import { openBubble } from '../shell/Bubble'
+import { edit as editMail, removeDoc, useWorkspace, writeDoc } from '../workspace/store'
 import { MailArt, MailNow, Turn } from './MailArt'
 import { ListFrame, LoadError, PanelHead, rowKeys } from './frame'
 
@@ -23,10 +24,10 @@ const to = (n: number) => (n === 1 ? 'נמען אחד' : `${ops.num(n)} נמענ
 const matches = (c: Campaign, v: View) => (v === 'archive' ? !!c.archived : !c.archived && (v === 'all' || c.status === v || (v === 'sent' && c.status === 'sending')))
 
 /* Commands */
-const edit = (c: Campaign) => { const id = (docOf(c) ?? link(c)).id; openChat(id); if (innerWidth <= 850) panel(1) }
+const edit = (c: Campaign) => { writeDoc((docOf(c) ?? link(c)).id); editMail() }
 /** A mail that has no conversation in this browser gets one before it is edited. */
 const link = (c: Campaign) => reopen(c, (docId) => commit({ ...current(), campaigns: current().campaigns.map((x) => (x.id === c.id ? { ...x, docId } : x)) }))
-async function duplicate(c: Campaign) { let content; try { content = await wholeContent(c) } catch (e) { return toast((e as Error).message) } const d = copyToDraft(c, content); commit(ops.syncDrafts(current(), [d, ...docs()])); openChat(d.id); toast('נוצרה טיוטה חדשה') }
+async function duplicate(c: Campaign) { let content; try { content = await wholeContent(c) } catch (e) { return toast((e as Error).message) } const d = copyToDraft(c, content); commit(ops.syncDrafts(current(), [d, ...docs()])); writeDoc(d.id); editMail(); toast('נוצרה טיוטה חדשה') }
 /** Applies a send transition, or says why it is no longer possible. */
 const attempt = (a: Action, message: string, undo = true) => { const why = act(a, message, undo); if (why) toast(why); return !why }
 const cancelPlan = (c: Campaign) => attempt({ do: 'unplan', id: c.id }, 'התזמון בוטל והדיוור חזר לטיוטות')
@@ -40,12 +41,12 @@ function remove(c: Campaign) {
     act({ do: 'discard', id: c.id }, 'הטיוטה נמחקה'); navigate('campaigns')
   } })
 }
-const followUp = (c: Campaign) => newSession(`לכתוב דיוור המשך ל״${c.title}״`)
+const followUp = (c: Campaign) => openBubble(`לכתוב דיוור המשך ל״${c.title}״`)
 let docs = () => [] as { id: number; kind?: string; title: string }[]
 
 function rowMenu(c: Campaign, el: HTMLElement) {
-  const items: MenuItem[] = c.status === 'draft' ? [{ icon: 'draft', label: 'עריכה עם לייבי', run: () => edit(c) }, { icon: 'schedule', label: 'תזמון', run: () => plan(c) }]
-    : c.status === 'scheduled' ? [{ icon: 'draft', label: 'עריכה עם לייבי', run: () => edit(c) }, { icon: 'schedule', label: 'שינוי המועד', run: () => plan(c) }, { icon: 'undo', label: 'ביטול התזמון', run: () => cancelPlan(c) }]
+  const items: MenuItem[] = c.status === 'draft' ? [{ icon: 'draft', label: 'עריכה', run: () => edit(c) }, { icon: 'schedule', label: 'תזמון', run: () => plan(c) }]
+    : c.status === 'scheduled' ? [{ icon: 'draft', label: 'עריכה', run: () => edit(c) }, { icon: 'schedule', label: 'שינוי המועד', run: () => plan(c) }, { icon: 'undo', label: 'ביטול התזמון', run: () => cancelPlan(c) }]
       : c.status === 'sent' ? [{ icon: 'bubble', label: 'דיוור המשך', run: () => followUp(c) }, { icon: 'archive', label: c.archived ? 'החזרה מהארכיון' : 'העברה לארכיון', run: () => setArchived(c, !c.archived) }] : []
   openMenu(el, [...items, ...(c.status === 'sending' ? [] : [{ icon: 'copy' as const, label: 'שכפול', run: () => duplicate(c) }]), ...(c.status === 'draft' ? [null, { icon: 'trash' as const, label: 'מחיקה', danger: true, run: () => remove(c) }] : [])])
 }
@@ -86,7 +87,7 @@ function Plan({ c: { id } }: { c: Campaign }) {
     </Outbox>
   )
 }
-const plan = (c: Campaign) => openDialog({ title: c.status === 'scheduled' ? 'שינוי המועד' : 'תזמון הדיוור', cls: 'planDlg', body: <Plan c={c} /> })
+export const plan = (c: Campaign) => openDialog({ title: c.status === 'scheduled' ? 'שינוי המועד' : 'תזמון הדיוור', cls: 'planDlg', body: <Plan c={c} /> })
 const Gone = () => <><p>השליחה כבר התחילה, ולכן אי אפשר לשנות את הדיוור.</p><Button cls="dark" onClick={closeDialog}>סגירה</Button></>
 function SendNow({ c: { id } }: { c: Campaign }) {
   const { db } = useData(), c = db.campaigns.find((x) => x.id === id), [audience, setAudience] = useState(c?.audience ?? ''), [, recheck] = useState(0), [busy, setBusy] = useState(false), open = useOpen()
@@ -108,19 +109,27 @@ function SendNow({ c: { id } }: { c: Campaign }) {
     </Outbox>
   )
 }
-const send = (c: Campaign) => openDialog({ title: 'שליחה עכשיו', cls: 'planDlg', body: <SendNow c={c} /> })
+export const send = (c: Campaign) => openDialog({ title: 'שליחה עכשיו', cls: 'planDlg', body: <SendNow c={c} /> })
 const Warnings = ({ list }: { list: ops.Warning[] }) => <div className="warnings"><Icon name="alert" /><div><b>ייתכן שהסינון יחסום חלק מהתוכן</b><ul>{[...new Set(list.map((w) => w.text))].map((t) => <li key={t}>{t}</li>)}</ul></div></div>
 
 /** The seeded schedule has no frozen content yet; it gets the conversation as it is now. */
 const freeze = (db: Db) => db.campaigns.reduce((d, c) => (c.status === 'scheduled' && !c.content && docOf(c) ? ops.updateContent(d, c.id, liveContent(c)) : d), db)
 
-/* List */
-export function Campaigns() {
-  const { status, db } = useData(), w = useWorkspace(), { id } = useRoute(), [view, setView] = useState(kept.view), [q, setQ] = useState(kept.q), [audience, setA] = useState(kept.audience), [order, setO] = useState(kept.order)
+/** Every mail written here is a draft in the list. Each screen that shows campaigns keeps the two in step. */
+export function useDrafts() {
+  const { status, db } = useData(), w = useWorkspace()
   docs = () => w.data
   useEffect(() => { if (status !== 'ready') return; const next = db.campaigns.length || !location.hash.includes('state=empty') ? freeze(ops.syncDrafts(db, w.data)) : db
     if (next !== db) { const left = new Set(next.campaigns.map((c) => c.id)); for (const c of db.campaigns) if (c.stored && !left.has(c.id)) void tell({ do: 'discard', id: c.id }); commit(next) }
      if (!connected) runSender() }, [status, db, w.n])
+}
+/** What goes out next, or is going out now. */
+export const nextOf = (db: Db) => db.campaigns.filter((c) => !c.archived && (c.status === 'sending' || c.status === 'scheduled')).sort((a, b) => Number(b.status === 'sending') - Number(a.status === 'sending') || a.at!.localeCompare(b.at!))[0] as Campaign | undefined
+
+/* List */
+export function Campaigns() {
+  const { status, db } = useData(), w = useWorkspace(), { id } = useRoute(), [view, setView] = useState(kept.view), [q, setQ] = useState(kept.q), [audience, setA] = useState(kept.audience), [order, setO] = useState(kept.order)
+  useDrafts()
   const ready = status === 'ready', open = db.campaigns.find((c) => c.id === id)
   const found = useMemo(() => { const s = q.trim().toLowerCase(); return db.campaigns.filter((c) => (!audience || c.audience === audience) && (!s || (c.title + ' ' + subjectOf(c)).toLowerCase().includes(s))) }, [db, q, audience, w.n])
   const list = found.filter((c) => matches(c, view)), narrowed = !!(q || audience)
@@ -131,15 +140,15 @@ export function Campaigns() {
   const filterPop = (el: HTMLElement) => (el.getAttribute('aria-expanded') === 'true' ? closePop() : openPop({ anchor: el, owner: el, cls: 'pickerPop', focus: true, body: <AudienceFilter db={db} value={audience} onChange={(v) => { kept.audience = v; setA(v) }} /> }))
   const sortMenu = (el: HTMLElement) => openMenu(el, ([['date', 'לפי מועד'], ['name', 'לפי שם']] as const).map(([k, label]) => ({ label, checked: order === k, run: () => { kept.order = k; setO(k) } })))
   const clear = () => { kept.q = kept.audience = ''; setQ(''); setA('') }
-  const none = ready && !db.campaigns.length, create = <Button cls="dark" icon="plus" onClick={() => newSession()}><span className="wideLabel">דיוור חדש</span></Button>
+  const none = ready && !db.campaigns.length, create = <Button cls="dark" icon="plus" onClick={() => navigate('templates')}><span className="wideLabel">דיוור חדש</span></Button>
 
-  const next = view === 'all' && !narrowed && ready ? db.campaigns.filter((c) => !c.archived && (c.status === 'sending' || c.status === 'scheduled')).sort((a, b) => Number(b.status === 'sending') - Number(a.status === 'sending') || a.at!.localeCompare(b.at!))[0] : undefined
+  const next = view === 'all' && !narrowed && ready ? nextOf(db) : undefined
 
   let body
   if (status === 'error') body = <LoadError retry={load} />
   else if (!ready) body = <SkeletonRows rows={9} />
-  else if (none) body = <StateMessage icon="mail" title="הדיוור הראשון מתחיל בשיחה" action={create}>מספרים ללייבי מה רוצים לשלוח ולמי, והטיוטה תופיע כאן.</StateMessage>
-  else if (!list.length) body = <StateMessage icon={narrowed ? 'find' : view === 'archive' ? 'archive' : 'mail'} title={narrowed ? 'לא נמצאו דיוורים' : view === 'archive' ? 'הארכיון ריק' : `אין ${VIEWS[view]}`} action={narrowed ? <Button cls="line" onClick={clear}>ניקוי החיפוש והסינון</Button> : view === 'draft' ? create : undefined}>{audience && !q ? 'אין דיוורים לקהל הזה בתצוגה הזאת.' : q ? <>אין תוצאה עבור ״{q}״{view !== 'all' && ` תחת ״${VIEWS[view]}״`}.</> : { all: '', draft: 'כל מייל שנכתב עם לייבי יופיע כאן.', scheduled: 'דיוור שנקבע לו מועד יופיע כאן עד לשליחה.', sent: 'דיוורים שנשלחו יופיעו כאן עם התוצאות.', archive: 'דיוורים ישנים אפשר להעביר לכאן מתפריט הפעולות.' }[view]}</StateMessage>
+  else if (none) body = <StateMessage icon="mail" title="הדיוור הראשון מחכה לך" action={create}>מתחילים מתבנית או מדף ריק. אפשר גם לבקש מלייבי לכתוב.</StateMessage>
+  else if (!list.length) body = <StateMessage icon={narrowed ? 'find' : view === 'archive' ? 'archive' : 'mail'} title={narrowed ? 'לא נמצאו דיוורים' : view === 'archive' ? 'הארכיון ריק' : `אין ${VIEWS[view]}`} action={narrowed ? <Button cls="line" onClick={clear}>ניקוי החיפוש והסינון</Button> : view === 'draft' ? create : undefined}>{audience && !q ? 'אין דיוורים לקהל הזה בתצוגה הזאת.' : q ? <>אין תוצאה עבור ״{q}״{view !== 'all' && ` תחת ״${VIEWS[view]}״`}.</> : { all: '', draft: 'כל מייל שנכתב יופיע כאן.', scheduled: 'דיוור שנקבע לו מועד יופיע כאן עד לשליחה.', sent: 'דיוורים שנשלחו יופיעו כאן עם התוצאות.', archive: 'דיוורים ישנים אפשר להעביר לכאן מתפריט הפעולות.' }[view]}</StateMessage>
   else body = <div className="table mails" onKeyDown={rowKeys}>{groups.map((g) => { const rows = g.rows.map((c) => <Row key={c.id} c={c} db={db} selected={c.id === id} />); return headed ? <Fold key={g.key} label={g.label} count={g.rows.length} open={folds.isOpen(g.key)} onToggle={() => folds.toggle(g.key)}>{rows}</Fold> : <section key={g.key} aria-label={g.label}>{rows}</section> })}</div>
   return (
     <ListFrame title="דיוורים" pane="mail" onClose={() => navigate('campaigns')} actions={!none && create} detail={open && <Detail key={open.id} c={open} />}>
@@ -163,7 +172,7 @@ function AudienceFilter({ db, value, onChange }: { db: Db; value: string; onChan
   return <div className="filterPop"><fieldset><legend>קהל</legend>{[['', 'הכול'], ['all', 'כל המנויים'], ...db.groups.map((g) => [g.id, g.name])].map(([k, l]) => <Radio key={k} name="fa" checked={v === k} onChange={() => { set(k); onChange(k) }}>{l}</Radio>)}</fieldset></div>
 }
 /** What goes out next, with the mail itself. While it is being sent, this is where it is seen happening. */
-function NextUp({ c, db }: { c: Campaign; db: Db }) {
+export function NextUp({ c, db }: { c: Campaign; db: Db }) {
   const sending = c.status === 'sending', r = c.results, out = r ? r.out ?? r.delivered : 0, later = sending ? ops.resumesAt(new Date()) : undefined
   const sign = c.id + c.status + c.at, was = useRef(sign), [beat, setBeat] = useState(0)
   useEffect(() => { if (was.current !== sign) { was.current = sign; setBeat((n) => n + 1) } }, [sign])
@@ -182,7 +191,7 @@ function NextUp({ c, db }: { c: Campaign; db: Db }) {
   )
 }
 const Nums = ({ list }: { list: [n: string, label: string][] }) => <span className="nums">{list.map(([n, label]) => <span key={label}><b>{n}</b><small>{label}</small></span>)}</span>
-const percent = (n: number) => n.toLocaleString('he-IL', { maximumFractionDigits: 1 }) + '%'
+export const percent = (n: number) => n.toLocaleString('he-IL', { maximumFractionDigits: 1 }) + '%'
 function Row({ c, db, selected }: { c: Campaign; db: Db; selected: boolean }) {
   const r = c.results, go = () => navigate('campaigns/' + c.id)
   return (
@@ -211,7 +220,7 @@ function Detail({ c }: { c: Campaign }) {
   return (
     <section className="art detail mailDetail" aria-label="פרטי הדיוור">
       <PanelHead title={c.title} onClose={() => navigate('campaigns')} meta={<Status tone={TONE[c.status]}>{STATUS[c.status]}</Status>}>
-        {ops.canPlan(c) && <IconButton icon="draft" label="עריכה עם לייבי" onClick={() => edit(c)} />}
+        {ops.canPlan(c) && <IconButton icon="draft" label="עריכה" onClick={() => edit(c)} />}
         {c.status !== 'sending' && <IconButton icon="copy" label="שכפול" onClick={() => duplicate(c)} />}
         {c.status === 'sent' && <IconButton icon="archive" label={c.archived ? 'החזרה מהארכיון' : 'העברה לארכיון'} onClick={() => setArchived(c, !c.archived)} />}
         {c.status === 'draft' && <IconButton icon="trash" label="מחיקת הטיוטה" onClick={() => remove(c)} />}

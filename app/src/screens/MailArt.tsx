@@ -20,6 +20,8 @@ export function MailArt({ c, width, blocks = 3, cls = '' }: { c: Campaign; width
   useEffect(() => { const o = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) { setNear(true); o.disconnect() } }, { rootMargin: '200px' }); o.observe(box.current!); return () => o.disconnect() }, [])
   return <span ref={box} className={'mailArt ' + cls} style={{ '--w': width, '--k': width / WIDTH } as never}>{near && <Read c={c} blocks={blocks} />}</span>
 }
+/** Any list of blocks, small. */
+export const Art = ({ list, width, blocks = 6 }: { list: Block[]; width: number; blocks?: number }) => <span className="mailArt" style={{ '--w': width, '--k': width / WIDTH } as never}><Sheet list={list} blocks={blocks} /></span>
 /** The mail as it is now in its conversation, for the dialogs that send it. */
 export function MailNow({ c, width }: { c: Campaign; width: number }) {
   const list = useMemo(() => contentOf(c), [c])

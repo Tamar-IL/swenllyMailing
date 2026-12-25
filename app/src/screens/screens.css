@@ -412,3 +412,53 @@ dialog.planDlg { width: min(800px, 94vw); padding: 22px 26px 26px; }
 .onPine:hover { background: var(--pine-hover); }
 @container page (max-width: 700px) { .nextUp .mailArt { display: none; } .nextUp { min-height: 0; } }
 @media (prefers-reduced-motion: reduce) { .bars i { animation: none; } }
+
+/* Texture: brand materials on pine and mint surfaces, one element for each */
+.joinHero { background: var(--pine) url('../assets/pine-cotton.webp') center/620px; }
+
+/* Overview */
+.overview { container: page / inline-size; padding-top: 6px; }
+.hello { margin: 6px 0 18px; font-size: var(--text-28); letter-spacing: var(--track-title); }
+.startHero { min-height: 236px; padding-inline: 34px; margin-bottom: 26px; }
+.startHero::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--poster-shade), url('../assets/pine-layers.webp') center/cover; }
+.duo { display: grid; grid-template-columns: 1fr 1fr; gap: 24px 48px; padding: 8px 0 30px; }
+.duo > section { min-width: 0; }
+.overview h3 { margin: 0 0 4px; font-size: var(--text-14); font-weight: 400; color: var(--text-muted); }
+.overview .lead { display: flex; align-items: baseline; gap: 10px; margin: 0 0 14px; font-size: var(--text-13); color: var(--text-muted); }
+.overview .lead b { color: var(--text); }
+.overview .lead span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo { border-top: 1px solid var(--line); padding-top: 24px; }
+.todo li + li { border-top: 1px solid var(--line-soft); }
+.todo li button { width: 100%; min-height: 54px; justify-content: start; gap: 14px; padding: 0 8px; border-radius: var(--r-control); text-align: start; font-size: var(--text-14); }
+.todo li .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container page (max-width: 700px) { .duo { grid-template-columns: 1fr; gap: 34px; } }
+
+/* Templates */
+.gallery { container: page / inline-size; }
+.mintHero { display: flex; align-items: center; min-height: 188px; padding: 26px 34px; margin: 6px 0 28px; border-radius: var(--r-dialog); background: var(--paper) url('../assets/mint-layers.webp') center/cover; }
+.mintHero h2 { margin: 0 0 6px; font-size: clamp(25px, 4cqi, 38px); letter-spacing: var(--track-title); }
+.mintHero p { margin: 0; max-width: 34ch; color: var(--text-muted); font-size: var(--text-15); }
+.gallery h3 { margin: 38px 0 14px; font-size: var(--text-17); }
+.choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 28px 22px; }
+.choice { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 2px; width: 100%; padding: 0; text-align: start; white-space: normal; }
+.choice:hover { background: none; }
+.choice b { margin-top: 10px; font-size: var(--text-14); }
+.choice small { font-size: var(--text-13); }
+.choiceArt { display: grid; place-items: start center; width: 100%; height: 218px; padding-top: 18px; border-radius: var(--r-card); background: var(--surface-sunken); overflow: hidden; transition: background var(--t); }
+.choiceArt .mailArt { width: 164px; height: 240px; --w: 164 !important; --k: .3727 !important; transition: transform var(--t) var(--ease); }
+.choice:hover .choiceArt { background: var(--mint); }
+.choice:hover .mailArt { transform: translateY(-5px); }
+.choiceArt > svg { align-self: center; width: 30px; height: 30px; stroke-width: 1.3; }
+.ownChoice { position: relative; }
+.ownChoice > button:last-child { position: absolute; inset: 8px auto auto 8px; inset-inline: auto 8px; background: var(--surface); }
+@container page (max-width: 700px) { .choices { grid-template-columns: 1fr 1fr; gap: 22px 14px; } .choiceArt .mailArt { width: 126px; --w: 126 !important; --k: .2864 !important; } .choiceArt { height: 176px; } .mintHero { min-height: 128px; padding: 20px; background-size: auto 118%; background-position: -84px 50%; background-repeat: no-repeat; } .mintHero p { max-width: 22ch; } }
+
+/* Writing by hand */
+.writing .pair .art { flex: 1; }
+.writing .art > header { min-height: var(--head-page); padding-inline: 26px; }
+.docName { min-width: 0; flex: 0 1 auto; max-width: 34cqi; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; font-size: var(--text-15); font-weight: 700; }
+.writing .art > header button.docName { flex: 0 1 auto; }
+.writing .act .goes { gap: 8px; margin-inline-start: 10px; }
+.goes button { height: 36px; padding-inline: 14px; }
+@media (max-width: 850px) { .writing .art > header { padding-inline: 12px; flex-wrap: wrap; padding-block: 8px; row-gap: 4px; } .docName { max-width: 42cqi; } }

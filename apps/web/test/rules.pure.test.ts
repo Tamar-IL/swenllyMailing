@@ -79,9 +79,25 @@ describe('a rule in the builder', () => {
     assert.equal(includesUnknown({ ...newCondition('field'), field: { fieldId: 'c1', op: 'none_of', value: 'x' } }), true); assert.equal(includesUnknown(newCondition('group')), false);
   });
 
+  it('the words say what is counted: a file that was sent, campaigns and automations only, messages and not tries', async () => {
+    const say = (c: object) => sayRule(all(c as RuleCondition), names).replace(/^[^:]+: /, '');
+    const asked = [{ kind: 'file', op: 'not_requested', fileId: null }, { kind: 'mailed', op: 'not_within', days: 30 }, { kind: 'mail_count', op: 'exactly', count: 0, days: null }, { kind: 'bounce_count', op: 'at_most', count: 0, days: null }, { kind: 'activity', op: 'silent', days: 90 }];
+    assert.deepEqual(asked.map(say), ['לא קיבלו אף קובץ שביקשו.', 'לא נשלח אליהם דיוור או מייל של אוטומציה ב־30 הימים האחרונים.', 'לא נשלחה אליהם אף הודעה של דיוור או אוטומציה.', 'אף הודעה אליהם לא נדחתה זמנית.', 'הצטרפו לפני יותר מ־90 ימים ולא ביקשו קובץ ולא כתבו לכתובות שלנו ב־90 הימים האחרונים.']);
+    await loadWords('en');
+    assert.deepEqual(asked.map(say), ['received no file they asked for.', 'weren’t sent any campaign or automation email in the last 30 days.', 'weren’t sent any campaign or automation emails.', 'had no email temporarily refused.', 'joined more than 90 days ago and asked for no file and didn’t write to our addresses in the last 90 days.']);
+    await loadWords('he');
+  });
+
+  it('an editor, who is not told a file\'s name, reads when the import was and how many it brought', () => {
+    const { name: _name, ...unnamed } = names.options!.imports[0]!;
+    const said = sayRule(all({ kind: 'import', op: 'from', batchId: 'i1' }), { ...names, options: { ...names.options!, imports: [unnamed] } });
+    assert.match(said, /נוספו בייבוא "[\d/]+ · 40 אנשים"/);
+    assert.match(sayRule(all({ kind: 'import', op: 'from', batchId: 'i1' }), { ...names, options: { ...names.options!, imports: [{ ...unnamed, name: null }] } }), /"רשימה שהודבקה · /);
+  });
+
   it('a rule is a sentence, in Hebrew and in English, with nothing left out', async () => {
     const nested: GroupRule = { match: 'any', conditions: [{ kind: 'set', match: 'all', conditions: [EVERY[0]!, { kind: 'file', op: 'requested', fileId: 'f1' }] }, { kind: 'set', match: 'any', conditions: [{ kind: 'group', op: 'in', groupId: 'g2' }] }] };
-    assert.equal(sayRule(nested, names), 'מי ייכנס לקבוצה: (הצטרפו ב־30 הימים האחרונים, וגם ביקשו את הקובץ "לוח.pdf") או (שייכים לקבוצה "ישנה" (כבר לא בשימוש)).');
+    assert.equal(sayRule(nested, names), 'מי ייכנס לקבוצה: (הצטרפו ב־30 הימים האחרונים, וגם קיבלו את הקובץ "לוח.pdf" לפי בקשתם) או (שייכים לקבוצה "ישנה" (כבר לא בשימוש)).');
     for (const lang of ['he', 'en'] as const) {
       await loadWords(lang);
       const said = EVERY.map((c) => sayRule(all(c), names));
@@ -90,6 +106,6 @@ describe('a rule in the builder', () => {
       }
       assert.deepEqual(said.filter((x, i) => said.indexOf(x) !== i), [], 'two different conditions never read the same');
     }
-    assert.equal(sayRule(nested, names), 'Who is in the group: (joined in the last 30 days, and asked for the file “לוח.pdf”) or (are in the group “ישנה” (no longer in use)).');
+    assert.equal(sayRule(nested, names), 'Who is in the group: (joined in the last 30 days, and received the file “לוח.pdf” at their request) or (are in the group “ישנה” (no longer in use)).');
   });
 });

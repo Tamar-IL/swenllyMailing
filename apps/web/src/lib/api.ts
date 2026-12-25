@@ -1111,7 +1111,7 @@ export type GroupRule = RuleSet | { match: 'all' | 'any'; conditions: ({ kind: '
 export type RuleOption = { id: string; name: string; gone: boolean };
 export type RuleOptions = {
   groups: (RuleOption & { smart: boolean })[]; broadcasts: RuleOption[]; files: RuleOption[]; forms: RuleOption[]; automations: RuleOption[];
-  imports: { id: string; name: string | null; at: string; people: number; gone: boolean }[]; topics: RuleOption[]; pause: boolean;
+  imports: { id: string; name?: string | null; at: string; people: number; gone: boolean }[]; topics: RuleOption[]; pause: boolean;
 };
 
 export type TriggerKind = 'subscribed' | 'joined_group' | 'file_requested' | 'any_file_requested' | 'fixed_date' | 'yearly_date'

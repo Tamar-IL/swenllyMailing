@@ -1,0 +1,141 @@
+/** What the owner sees and does. Every rule the screen applies is applied again here, against the stored data. */
+import type { Action } from '../../app/src/data/actions.ts'
+import { addressError, clean } from '../../app/src/data/email.ts'
+import { cleanSlug, defaultJoin, localPart, replyError, slugError } from '../../app/src/data/join.ts'
+import type { Q, Row } from './db.ts'
+import { join, studio, welcome } from './inbound.ts'
+
+export class Problem extends Error { status: number; constructor(message: string, status = 422) { super(message); this.status = status } }
+const iso = (d: Date) => d.toISOString()
+
+export async function state(q: Q, tenant: string, domain: string) {
+  const s = await studio(q, tenant, domain), joins = new Map((await q('select audience, slug, subject, body as text from joins')).map(({ audience, ...j }) => [audience as string, j]))
+  const groups = await q('select id, name from groups where deleted_at is null order by created_at, id'), proof = new Map<string, Row[]>(), in_ = new Map<string, string[]>()
+  for (const c of await q('select subscriber_id, email, at, body from consents order by id')) { const l = proof.get(c.subscriber_id); if (l) l.push(c); else proof.set(c.subscriber_id, [c]) }
+  for (const m of await q('select m.subscriber_id, m.group_id from memberships m join groups g on g.tenant_id = m.tenant_id and g.id = m.group_id where g.deleted_at is null')) { const l = in_.get(m.subscriber_id); if (l) l.push(m.group_id); else in_.set(m.subscriber_id, [m.group_id]) }
+  const subscribers = (await q('select * from subscribers order by joined_at desc, id')).map((p) => {
+    const all = (proof.get(p.id) ?? []).map((c) => ({ email: c.email, request: { at: iso(c.at), text: c.body } })), last = all.pop()
+    return { id: p.id, email: p.email, name: p.name, status: p.status, groups: in_.get(p.id) ?? [], source: p.source, joined: iso(p.joined_at), consent: { request: last?.request ?? { at: iso(p.joined_at), text: '' }, ...(all.length ? { past: all } : {}) }, ...(p.ended_at ? { ended: { at: iso(p.ended_at), reason: p.ended_reason ?? '' } } : {}) }
+  })
+  const held = (await q("select id, sender, name, audience, at, body, reason from inbound where outcome = 'held' order by at desc limit 200")).map((h) => ({ id: h.id, email: h.sender, name: h.name, group: h.audience, at: iso(h.at), text: h.body ?? '', reason: h.reason ?? '' }))
+  return { owner: s.owner, studio: { name: s.name, handle: s.handle, domain, join: joins.get('all') }, groups: groups.map((g) => ({ ...g, join: joins.get(g.id) })), subscribers, held }
+}
+
+/* Input from outside is checked for shape before anything else looks at it. */
+const text = (v: unknown, max: number, what = 'ערך') => { if (typeof v !== 'string' || v.length > max) throw new Problem(`${what} לא תקין`, 400); return v.replace(/\u0000/g, '') }
+const id = (v: unknown) => { const s = text(v, 80, 'מזהה'); if (!/^[\w.@+-]+$/.test(s)) throw new Problem('מזהה לא תקין', 400); return s }
+const ids = (v: unknown, max = 100_000) => { if (!Array.isArray(v) || v.length > max) throw new Problem('רשימה לא תקינה', 400); return v.map(id) }
+const name = (v: unknown) => text(v, 120, 'השם').replace(/\s+/g, ' ').trim()
+
+async function groupName(q: Q, raw: unknown, except = '') {
+  const n = text(raw, 40, 'שם הקבוצה').trim()
+  if (!n) throw new Problem('חסר שם לקבוצה')
+  if ((await q('select 1 from groups where name = $1 and id <> $2 and deleted_at is null', [n, except])).length) throw new Problem('כבר יש קבוצה בשם הזה')
+  return n
+}
+const group = async (q: Q, raw: unknown) => { const g = id(raw); if (!(await q('select 1 from groups where id = $1 and deleted_at is null', [g])).length) throw new Problem('הקבוצה לא נמצאה', 404); return g }
+/** Reserves an address for a group. An address that once belonged to another group is never handed over: old mail would reach the wrong list. */
+async function reserve(q: Q, tenant: string, handle: string, g: string, raw: unknown) {
+  const slug = cleanSlug(text(raw, 40, 'הכתובת')), bad = slugError(slug, [])
+  if (bad) throw new Problem(bad)
+  const local = localPart(handle, slug)
+  await q('insert into addresses values ($1, $2, $3) on conflict do nothing', [local, tenant, g])
+  if (!(await q('select 1 from addresses where local_part = $1 and audience = $2', [local, g])).length) throw new Problem('הכתובת הזאת כבר בשימוש בקבוצה אחרת')
+  return slug
+}
+
+export async function perform(q: Q, d: { tenant: string; domain: string; now: Date }, a: Action): Promise<void> {
+  const { tenant, now } = d
+  switch (a.do) {
+    case 'add': {
+      const email = clean(text(a.email, 300)), bad = addressError(email), groups = ids(a.groups, 100)
+      if (bad) throw new Problem(bad)
+      const [old] = await q('select status from subscribers where email = $1', [email])
+      if (old) throw new Problem(old.status === 'active' ? 'הכתובת כבר ברשימה' : 'הכתובת הוסרה או נחסמה. רק מייל חדש מהנמען יחזיר אותה')
+      const s = id(a.id)
+      await q("insert into subscribers (tenant_id, id, email, name, status, source, joined_at) values ($1, $2, $3, $4, 'active', 'manual', $5)", [tenant, s, email, name(a.name), now])
+      for (const g of groups) await q('insert into memberships values ($1, $2, $3) on conflict do nothing', [tenant, s, await group(q, g)])
+      await q("insert into consents (tenant_id, subscriber_id, email, at, source, body) values ($1, $2, $3, $4, 'manual', 'הוספה ידנית, לבקשת הנמען')", [tenant, s, email, now])
+      break
+    }
+    case 'rename': await q('update subscribers set name = $2 where id = $1', [id(a.id), name(a.name)]); break
+    case 'address': {
+      const email = clean(text(a.email, 300)), bad = addressError(email), s = id(a.id)
+      if (bad) throw new Problem(bad)
+      if ((await q('select 1 from subscribers where email = $1 and id <> $2', [email, s])).length) throw new Problem('הכתובת כבר קיימת ברשימה')
+      if ((await q("update subscribers set email = $2 where id = $1 and status = 'active' and email <> $2 returning 1", [s, email])).length) await q("insert into consents (tenant_id, subscriber_id, email, at, source, body) values ($1, $2, $3, $4, 'manual', 'הכתובת עודכנה על ידי הסטודיו')", [tenant, s, email, now])
+      break
+    }
+    case 'group': {
+      const list = ids(a.ids)
+      if (a.on) await q('insert into memberships select $1, id, $2 from subscribers where id = any($3) on conflict do nothing', [tenant, await group(q, a.group), list])
+      else await q('delete from memberships where group_id = $1 and subscriber_id = any($2)', [id(a.group), list])
+      break
+    }
+    case 'remove': await q("update subscribers set status = 'removed', ended_at = $2, ended_by = 'owner', ended_reason = 'הוסרו על ידי הסטודיו' where id = any($1) and status = 'active'", [ids(a.ids), now]); break
+    // Undo, and only undo: the owner's own removal, within the hour. A person who asked to leave is never restored.
+    case 'restore': await q("update subscribers set status = 'active', ended_at = null, ended_by = null, ended_reason = null where id = any($1) and status = 'removed' and ended_by = 'owner' and ended_at > $2", [ids(a.ids), new Date(now.getTime() - 36e5)]); break
+    case 'createGroup': {
+      const g = id(a.id), n = await groupName(q, a.name), s = await studio(q, tenant, d.domain)
+      if (g === 'all') throw new Problem('מזהה לא תקין', 400)
+      await q('insert into groups (tenant_id, id, name, created_at) values ($1, $2, $3, $4)', [tenant, g, n, now])
+      const slug = await reserve(q, tenant, s.handle, g, a.slug), j = defaultJoin(s.name, n, slug)
+      await q('insert into joins values ($1, $2, $3, $4, $5)', [tenant, g, slug, j.subject, j.text])
+      break
+    }
+    case 'renameGroup': { const g = await group(q, a.id); await q('update groups set name = $2 where id = $1', [g, await groupName(q, a.name, g)]); break }
+    case 'deleteGroup': await q('update groups set deleted_at = $2 where id = $1 and deleted_at is null', [id(a.id), now]); break
+    case 'restoreGroup': { const g = id(a.id), [was] = await q('select name from groups where id = $1 and deleted_at > $2', [g, new Date(now.getTime() - 36e5)]); if (was) { await groupName(q, was.name, g); await q('update groups set deleted_at = null where id = $1', [g]) } break }
+    case 'join': {
+      const g = a.group === 'all' ? 'all' : await group(q, a.group), [was] = await q('select slug, subject, body from joins where audience = $1', [g]), set = a.set ?? {}
+      const next = { subject: set.subject === undefined ? was.subject : text(set.subject, 500), text: set.text === undefined ? was.body : text(set.text, 10_000) }, bad = replyError(next)
+      if (bad) throw new Problem(bad)
+      const slug = set.slug === undefined || g === 'all' ? was.slug : await reserve(q, tenant, (await studio(q, tenant, d.domain)).handle, g, set.slug)
+      await q('update joins set slug = $2, subject = $3, body = $4 where audience = $1', [g, slug, next.subject, next.text])
+      break
+    }
+    case 'admit': {
+      const [h] = await q("select id, sender, name, body, case when audience in (select id from groups where deleted_at is null) then audience else 'all' end as audience from inbound where id = $1 and outcome = 'held' for update", [id(a.id)])
+      if (!h) throw new Problem('הפנייה כבר טופלה', 404)
+      await join(q, d, { id: h.id, email: h.sender, name: h.name, audience: h.audience, text: h.body ?? '' })
+      await q("update inbound set outcome = 'joined' where id = $1", [h.id])
+      break
+    }
+    case 'dismiss': await q("update inbound set outcome = 'dismissed' where id = $1 and outcome = 'held'", [id(a.id)]); break
+    case 'import': {
+      if (!Array.isArray(a.people) || a.people.length > 2000) throw new Problem('יותר מדי שורות בבת אחת', 400)
+      const source = text(a.source, 300).trim(), g = a.group ? await group(q, a.group) : ''
+      if (!source) throw new Problem('חסר מקור הרשימה')
+      const people = new Map<string, { id: string; name: string }>()
+      for (const p of a.people) { const email = clean(text(p?.email, 300)); if (addressError(email)) throw new Problem(`הכתובת ${email} אינה תקינה`); people.set(email, { id: id(p.id), name: name(p.name) }) }
+      const emails = [...people.keys()], rows = [...people.values()]
+      // People who left or were blocked already have a row, so they are skipped here and keep their status.
+      const added = await q("insert into subscribers (tenant_id, id, email, name, status, source, joined_at) select $1, i, e, n, 'active', 'import', $5 from unnest($2::text[], $3::text[], $4::text[]) as x(i, e, n) on conflict do nothing returning id, email", [tenant, rows.map((p) => p.id), emails, rows.map((p) => p.name), now])
+      if (added.length) await q("insert into consents (tenant_id, subscriber_id, email, at, source, body) select $1, i, e, $4, 'import', $5 from unnest($2::text[], $3::text[]) as x(i, e)", [tenant, added.map((r) => r.id), added.map((r) => r.email), now, source])
+      if (g) await q("insert into memberships select $1, id, $2 from subscribers where email = any($3) and status = 'active' on conflict do nothing", [tenant, g, emails])
+      break
+    }
+    case 'test': {
+      const [n] = await q("select count(*)::int as n from audit where action = 'test' and at > $1", [new Date(now.getTime() - 36e5)])
+      if (n.n >= 20) throw new Problem('נשלחו הרבה ניסיונות. אפשר לנסות שוב בעוד שעה', 429)
+      const s = await studio(q, tenant, d.domain)
+      await welcome(q, d, a.group === 'all' ? 'all' : await group(q, a.group), { email: s.owner, name: '' }, undefined, 'test')
+      break
+    }
+    default: throw new Problem('פעולה לא מוכרת', 400)
+  }
+  const detail = a.do === 'import' ? { count: a.people.length, group: a.group, source: a.source } : 'ids' in a ? { count: a.ids.length, ids: a.ids.slice(0, 50), ...('group' in a ? { group: a.group } : {}) } : a
+  await q("insert into audit (tenant_id, at, actor, action, detail) values ($1, $2, 'owner', $3, $4)", [tenant, now, a.do, JSON.stringify(detail)])
+}
+
+/** Opens a studio. Run by the operator; there is no public sign-up yet. */
+export async function createStudio(q: Q, s: { name: string; handle: string; owner: string }) {
+  const owner = clean(s.owner), handle = cleanSlug(s.handle), bad = addressError(owner)
+  if (bad) throw new Problem(bad)
+  if (!s.name.trim() || slugError(handle, []) || handle.length < 2) throw new Problem('a studio needs a name and a handle of 2 to 30 letters, digits or hyphens')
+  if (['laiby', 'admin', 'postmaster', 'abuse', 'support', 'info', 'security', 'hostmaster', 'webmaster', 'login', 'billing'].includes(handle)) throw new Problem('this handle is reserved')
+  const tenant = 't-' + handle, j = defaultJoin(s.name.trim(), '', '')
+  await q('insert into tenants (id, name, handle, owner_email) values ($1, $2, $3, $4)', [tenant, s.name.trim(), handle, owner])
+  await q("insert into joins values ($1, 'all', '', $2, $3)", [tenant, j.subject, j.text]); await q("insert into addresses values ($1, $2, 'all')", [handle, tenant])
+  return tenant
+}

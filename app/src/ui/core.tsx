@@ -1,5 +1,5 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
-import { useId } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import { BRAND, LINE, type IconName } from './icons'
 
 export function Icon({ name }: { name: IconName }) {
@@ -40,3 +40,10 @@ export function Signature() {
 }
 
 export const Logo = () => <div className="logo" role="img" aria-label="Laiby" />
+
+/** A number that ticks when it changes while the owner is looking. It never moves on first sight. */
+export function Count({ n }: { n: number }) {
+  const was = useRef(n), changed = was.current !== n
+  useEffect(() => { was.current = n }, [n])
+  return <span key={n} className={'num' + (changed ? (n > was.current ? ' up' : ' down') : '')}>{n.toLocaleString('he-IL')}</span>
+}

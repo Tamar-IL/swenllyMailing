@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "target": "ES2023", "lib": ["ES2023", "DOM"], "module": "ESNext", "moduleResolution": "bundler", "types": ["node"],
+    "strict": true, "noEmit": true, "skipLibCheck": true, "isolatedModules": true, "allowImportingTsExtensions": true, "erasableSyntaxOnly": true,
+    "noUnusedLocals": true, "noFallthroughCasesInSwitch": true
+  },
+  "include": ["src", "test"]
+}

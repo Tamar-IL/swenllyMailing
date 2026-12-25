@@ -58,6 +58,7 @@ export function toast(text: string, action?: ToastSpec['action']) {
   state.toast = { text, action }; emit()
   timer = window.setTimeout(dismissToast, action ? 6000 : 2500)
 }
+export const toastOpen = () => !!state.toast
 export function dismissToast() { clearTimeout(timer); if (state.toast) { state.toast = null; emit() } }
 
 /** Confirmation for actions that cannot be undone. Anything reversible gets a toast with "ביטול" instead. */

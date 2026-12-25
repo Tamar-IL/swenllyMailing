@@ -4,11 +4,12 @@ import { openMenu, confirmDialog, toast, closeDialog, onDialogOpen, openDialog }
 import * as d from '../workspace/dialogs'
 import type { Doc } from '../workspace/model'
 import { fullDate, hour } from '../data/calendar'
+import { api, connected } from '../data/api'
 import { db, useData } from '../data/db'
 import { emit, newSession, openChat, removeDoc, save, sideFits, shell, SPLIT, toggleSide, useWorkspace, ws } from '../workspace/store'
 import { navigate, useRoute } from './router'
 
-const NAV = [{ to: 'campaigns', label: 'דיוורים', icon: 'mail' }, { to: 'subscribers', label: 'מנויים', icon: 'contacts' }] as const
+const NAV = [{ to: 'campaigns', label: 'דיוורים', icon: 'mail' }, { to: 'subscribers', label: 'מנויים', icon: 'contacts' }, { to: 'groups', label: 'קבוצות', icon: 'tag' }] as const
 export const REFERENCE = location.hash.includes('reference') // hides the added links, for overlay comparison with the prototype
 const go = (to: string) => { ws.overlay = false; navigate(to) }
 
@@ -60,9 +61,14 @@ export function Sidebar() {
         <Button icon="star" aria-label="מועדפים" onClick={d.favorites}>מועדפים</Button>
       </nav>
       <div className="list"><History /></div>
-      <div className="profile"><div className="avatar">תא</div><div><b>תמר אביטן</b><small>סטודיו אגוז · חשבון הדגמה</small></div></div>
+      <Profile />
     </aside>
   )
+}
+function Profile() {
+  const { db } = useData()
+  if (!connected) return <div className="profile"><div className="avatar">תא</div><div><b>תמר אביטן</b><small>סטודיו אגוז · חשבון הדגמה</small></div></div>
+  return <div className="profile"><div className="avatar">{db.studio.name[0]}</div><b className="grow">{db.studio.name}</b><Button cls="link" onClick={() => void api.leave().finally(() => location.reload())}>יציאה</Button></div>
 }
 function SlimSidebar() {
   return (
@@ -137,4 +143,4 @@ export function AppShell({ cls = '', children }: { cls?: string; children: React
   )
 }
 export const MenuButton = () => (sideFits() ? null : <IconButton icon="menu" label="היסטוריית שיחות" onClick={toggleSide} />)
-export const DemoBadge = ({ children }: { children: ReactNode }) => <button type="button" className="demo" onClick={() => openDialog({ title: 'מצב הדגמה', body: <>{children}<Button cls="dark" onClick={closeDialog}>הבנתי</Button></> })}>מצב הדגמה</button>
+export const DemoBadge = ({ children, text = 'מצב הדגמה' }: { children: ReactNode; text?: string }) => <button type="button" className="demo" onClick={() => openDialog({ title: text, body: <>{children}<Button cls="dark" onClick={closeDialog}>הבנתי</Button></> })}>{text}</button>

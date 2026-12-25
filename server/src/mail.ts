@@ -1,0 +1,54 @@
+/** Building outgoing mail, the queue that sends it, and the providers that carry it. */
+import { EXIT, fill } from '../../app/src/data/join.ts'
+import type { Database, Q } from './db.ts'
+
+export type Mail = { from: { name: string; email: string }; to: string; replyTo?: { name?: string; email: string }; subject: string; text: string; html: string; headers?: Record<string, string> }
+/** Sends one mail and returns the provider's id for it. `Refused` means that trying again cannot help. */
+export type Provider = (m: Mail) => Promise<string>
+export class Refused extends Error {}
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+const oneLine = (s: string) => s.replace(/[\r\n]+/g, ' ').trim()
+/** Plain and light on purpose: no images, no links, nothing a filtered connection could block. */
+const page = (body: string, foot: string) => `<!doctype html><html lang="he" dir="rtl"><meta charset="utf-8"><body style="margin:0;padding:24px 16px;font-family:Arial,sans-serif;font-size:16px;line-height:1.75;color:#003e35"><div style="max-width:560px;margin:0 auto"><div style="white-space:pre-line">${esc(body)}</div>${foot ? `<p style="margin:28px 0 0;padding-top:14px;border-top:1px solid #dce6df;font-size:13px;color:#536b64">${esc(foot)}</p>` : ''}</div></body></html>`
+
+/** Every mail to a subscriber is built here, so none can leave without the way out. */
+export function toSubscriber(m: { studio: string; address: string; to: string; name: string; subject: string; text: string; messageId?: string }): Mail {
+  const body = fill(m.text, m.name).trim(), foot = `${m.studio} · ${EXIT}`
+  return {
+    from: { name: oneLine(m.studio), email: m.address }, to: m.to, replyTo: { name: oneLine(m.studio), email: m.address }, subject: oneLine(fill(m.subject, m.name)),
+    text: `${body}\n\n--\n${foot}`, html: page(body, foot),
+    headers: { 'List-Unsubscribe': `<mailto:${m.address}?subject=${encodeURIComponent('הסרה')}>`, 'Auto-Submitted': 'auto-replied', ...(m.messageId ? { 'In-Reply-To': m.messageId, References: m.messageId } : {}) },
+  }
+}
+export const toOwner = (from: Mail['from'], to: string, subject: string, text: string, replyTo?: Mail['replyTo']): Mail => ({ from, to, replyTo, subject: oneLine(subject).slice(0, 200), text, html: page(text, ''), headers: { 'Auto-Submitted': 'auto-generated' } })
+
+export const enqueue = (q: Q, tenant: string | null, kind: string, mail: Mail, now: Date, subscriber?: string) => q('insert into outbox (tenant_id, subscriber_id, kind, mail, next_at) values ($1, $2, $3, $4, $5)', [tenant, subscriber ?? null, kind, JSON.stringify(mail), now])
+
+const TRIES = 6, LEASE = 2 * 6e4
+/** Sends what is due. A row is claimed before the provider is called, so two workers never take the same one.
+    If the process dies during a send, the row is tried again after the lease: a rare second copy is better than a lost reply. */
+export async function flush(db: Database, send: Provider, now = new Date()): Promise<number> {
+  const due = await db.system((q) => q(`update outbox set status = 'sending', tries = tries + 1, next_at = $2 where id in (select id from outbox where status in ('queued', 'sending') and next_at <= $1 order by id limit 20 for update skip locked) returning id, tenant_id, subscriber_id, kind, mail, tries`, [now, new Date(now.getTime() + LEASE)]))
+  await Promise.all(due.map(async (m) => {
+    const done = (status: string, extra: { id?: string; error?: string; at?: Date } = {}) => db.system((q) => q('update outbox set status = $2, provider_id = $3, error = $4, next_at = coalesce($5, next_at) where id = $1', [m.id, status, extra.id ?? null, extra.error ?? null, extra.at ?? null]))
+    // Someone who left between the queue and the send gets nothing.
+    if (m.subscriber_id && !(await db.system((q) => q("select 1 from subscribers where tenant_id = $1 and id = $2 and status = 'active'", [m.tenant_id, m.subscriber_id]))).length) return done('cancelled')
+    try { await done('sent', { id: await send(m.mail as Mail) }) } catch (e) {
+      const error = (e as Error).message.slice(0, 300), last = e instanceof Refused || m.tries >= TRIES
+      if (last) console.error(`mail ${m.id} (${m.kind}) was not sent: ${error}`)
+      await done(last ? 'failed' : 'queued', { error, at: new Date(now.getTime() + 15e3 * 4 ** (m.tries - 1)) })
+    }
+  }))
+  return due.length
+}
+
+export const brevo = (key: string): Provider => async (m) => {
+  const r = await fetch('https://api.brevo.com/v3/smtp/email', { method: 'POST', signal: AbortSignal.timeout(15e3), headers: { 'api-key': key, 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({ sender: m.from, to: [{ email: m.to }], replyTo: m.replyTo, subject: m.subject, htmlContent: m.html, textContent: m.text, headers: m.headers }) })
+  if (r.ok) return ((await r.json()) as { messageId: string }).messageId
+  const why = `Brevo ${r.status}: ${(await r.text()).slice(0, 200)}`
+  throw r.status >= 400 && r.status < 500 && ![401, 402, 403, 408, 429].includes(r.status) ? new Refused(why) : new Error(why)
+}
+/** For development: prints the mail instead of sending it. */
+export const printer: Provider = async (m) => { console.log(`\n--- mail to ${m.to} (not sent) ---\n${m.subject}\n\n${m.text}\n---`); return 'printed-' + Date.now() }

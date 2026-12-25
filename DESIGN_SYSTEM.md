@@ -67,6 +67,8 @@ New list pages respond to the width of **their own region** (`@container page`, 
 
 - **List screen:** `ListFrame` from `screens/frame.tsx`: header (title, quiet actions, one dark action), underlined tabs with counts, a row of icon tools, collapsible groups of flat rows, and a detail panel. This is the founder's stated preference for all lists and data. `Subscribers.tsx` is the model.
 - **Step flow:** a centred `--measure` column, one decision per step, the steps in the header and actions in a bottom bar. `Import.tsx` is the model.
+- **Live header:** one pine panel per screen at most, with the one thing worth copying and a brand line that runs when something really happens. `Groups.tsx` is the model.
+- **Edit in the result:** the reply is edited inside the mail itself, never in a form beside a preview. What cannot change is shown in place with a lock.
 - **Workspace:** conversation beside a mail canvas. It is approved; do not redesign it.
 
 ## 4. Components
@@ -85,6 +87,8 @@ Import only from `app/src/ui`.
 | `ToolButton`, `SearchTool` | Filter, sort and search are icons only, each with a tooltip. A dot marks an active filter, and a removable chip names it. Search opens from its icon and folds back when empty |
 | `SearchField` | Filters as you type. Escape clears |
 | `InlineEdit` | Click, type, Enter to save, Escape to cancel. The error appears in place |
+| `Count` | A number that ticks when it changes while the owner is looking, never on first sight |
+| `arrived(id)`, `onArrival` | A person who joined just now: the row flashes mint once, and one toast says who. Never for the owner's own actions |
 | `Status` | Dot plus word. The shape differs too, so colour is never the only signal |
 | `Chip` | A group or an active filter, removable in place |
 | `LaibyNote` | One finding by Laiby with one action. At most one per view, and it can be dismissed |
@@ -150,11 +154,12 @@ Known exception: two approved prototype greys fall slightly short of the 4.5:1 t
 | Workspace editing, undo, versions, image, forms, flows | Ported | | Runs fully in the browser |
 | Laiby's answers and generation | Scripted | Scripted | No |
 | Test mail, publishing | Simulated | Simulated | No |
-| Subscribers, groups, consent records | | Invented people, saved in this browser | No |
+| Subscribers, groups, consent records | | Without a server: invented people, saved in this browser | Yes, through `server/` |
+| Joining by mail, the automatic reply, leaving, sign-in | | Without a server: "הדמיית הצטרפות" | Yes, through `server/`. The mail providers have not been tried live |
 | Scheduling and sending | | Simulated by a timer; no mail leaves | No |
-| Import: reading CSV and XLSX, checking, fixing | | Reading and checking are real, in the browser | Saving and confirmation mails: no |
+| Import: reading CSV and XLSX, checking, fixing | | Reading and checking are real, in the browser | Saving: yes, through `server/` |
 
-**Nothing is connected to production.** The replacement point is the `Repository` interface in `app/src/data/types.ts`, plus `sender.ts` and `importJob.ts`. The rules in `ops.ts` and `importer.ts` must also be enforced on the server; the interface alone is not a safeguard.
+**Two modes, one interface.** When `server/` delivers the app, it adds `<meta name="laiby-api">` and the lists come from the server; otherwise the app is a demo. Every change is an `Action` (`app/src/data/actions.ts`), applied on screen at once and checked again in `server/src/people.ts`. A new rule belongs in both. Campaigns are not on the server yet: in connected mode they are labelled as samples and cannot be sent.
 
 Not designed yet: a dark theme (the approved prototype is light only).
 

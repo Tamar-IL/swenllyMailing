@@ -199,3 +199,10 @@ legend, h3 { font-size: var(--text-12); font-weight: 400; color: var(--text-subt
   .days button { width: 42px; height: 40px; }
   .picker .check, .filterPop .radio { min-height: 42px; }
 }
+
+/* A count that changed while it was on screen */
+.num { display: inline-block; font-variant-numeric: tabular-nums; }
+.num.up { animation: tickUp .45s var(--ease); }
+.num.down { animation: tickDown .45s var(--ease); }
+@keyframes tickUp { from { transform: translateY(.7em); opacity: 0; } }
+@keyframes tickDown { from { transform: translateY(-.7em); opacity: 0; } }

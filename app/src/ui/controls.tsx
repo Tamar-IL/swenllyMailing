@@ -1,6 +1,6 @@
 /** Form controls and data-display patterns shared by all screens. */
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, Icon, IconButton, Signature } from './core'
+import { Button, Count, Icon, IconButton, Signature } from './core'
 import type { IconName } from './icons'
 import { closePop, openPop } from './overlay'
 
@@ -73,7 +73,7 @@ export function Tabs({ items, value, onChange, cls = 'views', label }: { items: 
       const a = [...e.currentTarget.querySelectorAll('button')], i = a.indexOf(document.activeElement as HTMLButtonElement), n = a[(i + (e.key === 'ArrowLeft' ? 1 : -1) + a.length) % a.length]
       n.focus(); n.click()
     }}>
-      {items.map((t) => <button type="button" key={t.value} aria-pressed={t.value === value} onClick={() => onChange(t.value)}>{t.label}{t.count != null && <small>{t.count.toLocaleString('he-IL')}</small>}</button>)}
+      {items.map((t) => <button type="button" key={t.value} aria-pressed={t.value === value} onClick={() => onChange(t.value)}>{t.label}{t.count != null && <small><Count n={t.count} /></small>}</button>)}
     </div>
   )
 }

@@ -1,0 +1,62 @@
+-- One database, many studios. Every table that belongs to a studio carries tenant_id, and row-level security
+-- hides every other studio's rows from the role the application works as. Safe to run again.
+do $$ begin
+  if not exists (select from pg_roles where rolname = 'laiby_app') then create role laiby_app nologin; end if;
+  execute format('grant laiby_app to %I', current_user);
+end $$;
+
+create table if not exists tenants (
+  id text primary key, name text not null, handle text not null unique check (handle ~ '^[a-z0-9][a-z0-9-]{0,28}[a-z0-9]$'),
+  owner_email text not null unique, created_at timestamptz not null default now());
+
+-- A code belongs to the browser that asked for it, so a stranger cannot use up the owner's tries.
+create table if not exists login_codes (browser text primary key, email text not null, ip text not null, hash text not null, tries int not null default 0, created_at timestamptz not null, expires_at timestamptz not null);
+create index if not exists login_codes_email on login_codes (email, created_at);
+create table if not exists sessions (hash text primary key, tenant_id text not null references tenants on delete cascade, expires_at timestamptz not null);
+
+create table if not exists groups (tenant_id text not null references tenants on delete cascade, id text not null, name text not null, created_at timestamptz not null default now(), deleted_at timestamptz, primary key (tenant_id, id));
+create unique index if not exists groups_name on groups (tenant_id, name) where deleted_at is null;
+
+-- The reply to each address. audience is 'all' or a group id.
+create table if not exists joins (tenant_id text not null references tenants on delete cascade, audience text not null, slug text not null, subject text not null, body text not null, primary key (tenant_id, audience));
+-- Every address ever given out. An old one keeps working after a change, because it may be printed somewhere.
+create table if not exists addresses (local_part text primary key, tenant_id text not null references tenants on delete cascade, audience text not null);
+
+create table if not exists subscribers (
+  tenant_id text not null references tenants on delete cascade, id text not null, email text not null, name text not null default '',
+  status text not null check (status in ('active', 'removed', 'blocked')), source text not null check (source in ('mail', 'form', 'import', 'manual')),
+  joined_at timestamptz not null, ended_at timestamptz, ended_by text, ended_reason text, primary key (tenant_id, id), unique (tenant_id, email));
+create table if not exists memberships (tenant_id text not null, subscriber_id text not null, group_id text not null, primary key (tenant_id, subscriber_id, group_id),
+  foreign key (tenant_id, subscriber_id) references subscribers on delete cascade, foreign key (tenant_id, group_id) references groups on delete cascade);
+
+-- Proof of consent. The application can add and read, never change or delete.
+create table if not exists consents (id bigint generated always as identity primary key, tenant_id text not null, subscriber_id text not null, email text not null, at timestamptz not null, source text not null, body text not null, message_id text,
+  foreign key (tenant_id, subscriber_id) references subscribers on delete cascade);
+create index if not exists consents_person on consents (tenant_id, subscriber_id, id);
+
+create table if not exists inbound (tenant_id text not null references tenants on delete cascade, id text not null, at timestamptz not null, sender text not null, name text not null default '', audience text not null, body text, outcome text not null, reason text, verified boolean not null default false, primary key (tenant_id, id));
+create index if not exists inbound_recent on inbound (tenant_id, at);
+
+create table if not exists outbox (
+  id bigint generated always as identity primary key, tenant_id text references tenants on delete cascade, subscriber_id text, kind text not null,
+  mail jsonb not null, status text not null default 'queued' check (status in ('queued', 'sending', 'sent', 'failed', 'cancelled')),
+  tries int not null default 0, next_at timestamptz not null, provider_id text, error text, created_at timestamptz not null default now());
+create index if not exists outbox_due on outbox (next_at) where status in ('queued', 'sending');
+create index if not exists outbox_provider on outbox (provider_id) where provider_id is not null;
+
+create table if not exists audit (id bigint generated always as identity primary key, tenant_id text not null references tenants on delete cascade, at timestamptz not null default now(), actor text not null, action text not null, detail jsonb not null default '{}');
+
+do $$ declare t text; begin
+  foreach t in array array['groups', 'joins', 'addresses', 'subscribers', 'memberships', 'consents', 'inbound', 'outbox', 'audit'] loop
+    execute format('alter table %I enable row level security', t);
+    execute format('drop policy if exists own on %I', t);
+    execute format('create policy own on %I to laiby_app using (tenant_id = current_setting(''app.tenant'', true)) with check (tenant_id = current_setting(''app.tenant'', true))', t);
+  end loop;
+end $$;
+alter table tenants enable row level security;
+drop policy if exists own on tenants;
+create policy own on tenants to laiby_app using (id = current_setting('app.tenant', true));
+grant usage on schema public to laiby_app;
+grant select on tenants to laiby_app;
+grant select, insert, update, delete on groups, joins, addresses, subscribers, memberships, inbound to laiby_app;
+grant select, insert on consents, audit, outbox to laiby_app;

@@ -34,10 +34,13 @@ For any AI agent that touches Laiby's interface. Read `DESIGN_SYSTEM.md` first; 
 
 ## Consent rules the interface must never bend
 
-- Nobody becomes active without their own "כן". Added, imported and changed addresses are pending.
-- Pending, removed and blocked people are never counted as recipients or mailed.
+- A mail to a join address is the request. It joins at once and gets one reply. There is no confirmation step.
+- A sender who could not be verified waits for the owner and gets no mail until then.
+- Manual entry and import always record a source, and the owner declares that people asked for mail.
+- Every mail ends with the way out. The interface shows that line as locked.
+- Removed and blocked people are never counted as recipients or mailed.
 - A removed or blocked person cannot be restored by the owner, by import, or by undoing something else.
-- The detail view shows what was asked, what was answered, and when.
+- The detail view shows the person's words or the stated source, and when.
 - Every mail carries the line that tells people how to leave. If it was deleted, it is added back.
 - A missed send waits for the owner. It never goes out late by itself.
 - No sending on Shabbat or festivals, or from 14:00 the day before.

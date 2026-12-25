@@ -29,7 +29,7 @@ export function assign(roles: Role[], at: number, role: Role): Role[] {
   return roles.map((r, i) => (i === at ? role : role !== 'skip' && (r === role || (role === 'name' && (r === 'first' || r === 'last')) || ((role === 'first' || role === 'last') && r === 'name')) ? 'skip' : r))
 }
 
-const REASON: Record<Subscriber['status'], string> = { active: 'כבר ברשימה', pending: 'כבר ממתינה לאישור', removed: 'הוסרו בעבר', blocked: 'הכתובת חסומה' }
+const REASON: Record<Subscriber['status'], string> = { active: 'כבר ברשימה', removed: 'הוסרו בעבר', blocked: 'הכתובת חסומה' }
 /** `fixes` maps a line number to a corrected address, or to null when the row is dropped.
     People who left or were blocked are skipped with no override (consent invariant). */
 export function review(sheet: string[][], header: boolean, roles: Role[], fixes: Record<number, string | null>, db: Db, kept: number[] = [], top = 0): Row[] {
@@ -42,7 +42,7 @@ export function review(sheet: string[][], header: boolean, roles: Role[], fixes:
     const row: Row = { line, email, name: name || cell.name, verdict: 'new' }
     if (bad) Object.assign(row, { verdict: 'invalid', reason: bad })
     else if (seen.has(email)) Object.assign(row, { verdict: 'repeat', reason: `זהה לשורה ${seen.get(email)}` })
-    else if (found) Object.assign(row, { verdict: found.status === 'active' || found.status === 'pending' ? 'known' : 'left', reason: REASON[found.status], existing: found.id })
+    else if (found) Object.assign(row, { verdict: found.status === 'active' ? 'known' : 'left', reason: REASON[found.status], existing: found.id })
     const hint = suggestion(email)
     if (hint && !addressError(hint) && (row.verdict === 'invalid' || row.verdict === 'new')) {
       row.hint = hint
@@ -55,10 +55,10 @@ export function review(sheet: string[][], header: boolean, roles: Role[], fixes:
 }
 export const tally = (rows: Row[]) => rows.reduce((n, r) => { n[r.verdict]++; return n }, { new: 0, known: 0, invalid: 0, repeat: 0, left: 0 } as Record<Verdict, number>)
 
-/** Everyone enters as pending. Known subscribers only gain the chosen group; their status never changes. */
+/** Everyone enters as active, on the owner's recorded statement of consent. Known subscribers only gain the chosen group; their status never changes. */
 export function importBatch(db: Db, rows: Row[], group: string, source: string, at = new Date().toISOString()): Db {
   const fresh = rows.filter((r) => r.verdict === 'new' && !db.subscribers.some((s) => s.email === r.email)), known = new Set(rows.filter((r) => r.verdict === 'known').map((r) => r.existing))
-  const added = fresh.map((r, i): Subscriber => ({ id: `i${at.replace(/\D/g, '')}-${r.line}-${i}`, email: r.email, name: r.name, status: 'pending', groups: group ? [group] : [], source: 'import', joined: at, consent: { request: { at, text: source } } }))
+  const added = fresh.map((r, i): Subscriber => ({ id: `i${at.replace(/\D/g, '')}-${r.line}-${i}`, email: r.email, name: r.name, status: 'active', groups: group ? [group] : [], source: 'import', joined: at, consent: { request: { at, text: source } } }))
   const existing = group && known.size ? db.subscribers.map((s) => (known.has(s.id) && !s.groups.includes(group) ? { ...s, groups: [...s.groups, group] } : s)) : db.subscribers
   return { ...db, subscribers: [...added, ...existing] }
 }

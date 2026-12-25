@@ -12,6 +12,6 @@ export function sampleSheet(db: Db): Sheet {
   at(9, 'contact108@example.con'); at(23, 'contact122@example.cmo'); at(38, 'contact 137@example.com'); at(57, 'contact156example.com'); at(74, 'contact173@@example.com'); at(91, ''); at(112, 'contact211@example,com')
   at(130, 'contact109@example.com'); at(131, 'contact112@example.com')
   const of = (s: string, n: number) => db.subscribers.filter((x) => x.status === s).slice(0, n)
-  for (const s of [...of('active', 6), ...of('pending', 1), ...of('removed', 2), ...of('blocked', 1)]) line(s.name, s.email)
+  for (const s of [...of('active', 7), ...of('removed', 2), ...of('blocked', 1)]) line(s.name, s.email)
   return { rows, name: 'רשימה לדוגמה.csv' }
 }

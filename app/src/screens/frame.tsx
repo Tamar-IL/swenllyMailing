@@ -1,6 +1,7 @@
 /** The frame every list screen shares: header, body, and a detail panel in the workspace's split pane. */
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { AppShell, DemoBadge, Divider, MenuButton } from '../shell/AppShell'
+import { connected } from '../data/api'
 import { resetDemo } from '../data/db'
 import { Button, closeDialog, confirmDialog, IconButton, StateMessage, toast } from '../ui'
 import { dialogOpen, popOpen } from '../ui/overlay'
@@ -26,7 +27,7 @@ export function ListFrame({ title, actions, children, detail, pane = 'detail', o
     <AppShell cls={detail ? 'split view' : 'solo'}>
       <div className="pair" ref={frame}>
         <section className="chat page" aria-label={title}>
-          <header><div className="row"><MenuButton /><b role="heading" aria-level={1}>{title}</b><MockBadge /></div><div className="row">{actions}</div></header>
+          <header><div className="row"><MenuButton /><b role="heading" aria-level={1}>{title}</b>{!connected ? <MockBadge /> : title === 'דיוורים' && <LocalBadge />}</div><div className="row">{actions}</div></header>
           {children}
         </section>
         {detail && <><Divider />{detail}</>}
@@ -34,6 +35,8 @@ export function ListFrame({ title, actions, children, detail, pane = 'detail', o
     </AppShell>
   )
 }
+/** Signed in, but campaigns are not on the server yet: say so instead of letting samples look real. */
+const LocalBadge = () => <DemoBadge text="דוגמאות"><p>רשימת הדיוורים עוד לא מחוברת לשרת. הדיוורים כאן הם דוגמאות וטיוטות שנשמרות בדפדפן הזה בלבד, ושום דיוור לא נשלח.</p></DemoBadge>
 export const MockBadge = () => (
   <DemoBadge>
     <p>האנשים, הדיוורים והמספרים במסכים האלה הם נתוני דוגמה. הם נשמרים בדפדפן הזה בלבד, ולא נשלח שום מייל.</p>

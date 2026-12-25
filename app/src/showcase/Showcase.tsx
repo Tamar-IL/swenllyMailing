@@ -58,7 +58,7 @@ function Controls() {
           <Spec label="בחירה יחידה"><Radio name="r" checked={radio === 'a'} onChange={() => setRadio('a')}>כל המנויים</Radio><Radio name="r" checked={radio === 'b'} onChange={() => setRadio('b')}>קבוצה</Radio></Spec>
           <Spec label="מתג"><Switch label="שדה חובה" checked={on} onChange={setOn} /><Switch label="כבוי" checked={!on} onChange={(v) => setOn(!v)} /><Switch label="מושבת" checked disabled onChange={setOn} /></Spec>
           <Spec label="מצבים"><Tabs cls="sTabs" label="מצב" value={tab} onChange={setTab} items={[{ value: 'a', label: 'תוכן' }, { value: 'b', label: 'עיצוב' }, { value: 'c', label: 'מרווחים' }]} /></Spec>
-          <Spec label="תצוגות" wide><Tabs label="תצוגה" value={tab} onChange={setTab} items={[{ value: 'a', label: 'פעילים', count: 1248 }, { value: 'b', label: 'ממתינים לאישור', count: 31 }, { value: 'c', label: 'הוסרו', count: 0 }]} /></Spec>
+          <Spec label="תצוגות" wide><Tabs label="תצוגה" value={tab} onChange={setTab} items={[{ value: 'a', label: 'פעילים', count: 1248 }, { value: 'b', label: 'הוסרו', count: 19 }, { value: 'c', label: 'הוסרו', count: 0 }]} /></Spec>
           <Spec label="לוח שנה"><Calendar value={day} onChange={setDay} min={new Date()} blocked={dayClosed} /></Spec>
         </div>
       </Part>

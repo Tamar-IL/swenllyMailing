@@ -1,12 +1,16 @@
-/** Client store over a Repository, with loading and error states and one-step undo. */
+/** Client store over a Repository, with loading and error states, one-step undo and live arrivals. */
 import { useEffect, useSyncExternalStore } from 'react'
 import { toast } from '../ui/overlay'
-import { seed } from './seed'
-import type { Db, Repository } from './types'
+import { apply, inverse, type Action } from './actions'
+import { api, ApiError, connected } from './api'
+import { joinByMail } from './ops'
+import { seed, STUDIO } from './seed'
+import type { Campaign, Db, Repository } from './types'
 import { revert } from './undo'
 
-const KEY = 'laiby.demo.v1', wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
-const flag = () => new URLSearchParams(location.hash.split('?')[1] ?? '').get('state')
+const KEY = 'laiby.demo.v2', MAILS = 'laiby.mails.v1', wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const flag = () => (connected ? null : new URLSearchParams(location.hash.split('?')[1] ?? '').get('state'))
+const EMPTY: Db = { studio: STUDIO, held: [], subscribers: [], groups: [], campaigns: [] }
 
 /** MOCK. Data lives in this browser only. `?state=loading|error|empty` forces a state for review. */
 export const mockRepository: Repository = {
@@ -15,40 +19,108 @@ export const mockRepository: Repository = {
     await wait(280)
     if (flag() === 'loading') await new Promise(() => {})
     if (flag() === 'error') throw new Error('demo')
-    if (flag() === 'empty') return { subscribers: [], groups: [], campaigns: [] }
+    if (flag() === 'empty') return EMPTY
     try { const s = localStorage.getItem(KEY); if (s) return JSON.parse(s) as Db } catch { /* unreadable copy: start from the seed */ }
     return seed()
   },
   async save(db) { if (flag() !== 'empty') localStorage.setItem(KEY, JSON.stringify(db)) },
   reset() { localStorage.removeItem(KEY) },
 }
-const repo = mockRepository
-export type Store = { status: 'idle' | 'loading' | 'error' | 'ready'; db: Db }
-let store: Store = { status: 'idle', db: { subscribers: [], groups: [], campaigns: [] } }
+/** People, groups and join addresses come from the server. Mail drafts still live in this browser until sending is connected. */
+export const apiRepository: Repository = {
+  mock: false,
+  async load() {
+    const { owner: _, ...people } = await api.state()
+    let campaigns: Campaign[] = []
+    try { campaigns = JSON.parse(localStorage.getItem(MAILS) ?? '[]') as Campaign[] } catch { /* start without drafts */ }
+    return { ...people, campaigns }
+  },
+  async save(db) { localStorage.setItem(MAILS, JSON.stringify(db.campaigns)) },
+  reset() {},
+}
+const repo = connected ? apiRepository : mockRepository
+export type Store = { status: 'idle' | 'loading' | 'error' | 'ready' | 'signedOut'; db: Db }
+let store: Store = { status: 'idle', db: EMPTY }
 const listeners = new Set<() => void>()
 const set = (s: Store) => { store = s; listeners.forEach((l) => l()) }
 export const db = () => store.db
 
+/* Arrivals: people who joined while the owner was looking. Their rows light up once. */
+const fresh = new Map<string, number>()
+export const arrived = (id: string) => Date.now() - (fresh.get(id) ?? 0) < 4000
+const live = new Set<(ids: string[]) => void>()
+export const onArrival = (f: (ids: string[]) => void) => { live.add(f); return () => { live.delete(f) } }
+function noteArrivals(before: Db, next: Db) {
+  if (before === next || before.subscribers === next.subscribers) return
+  const was = new Map(before.subscribers.map((s) => [s.id, s])), ids = next.subscribers.filter((s) => { const o = was.get(s.id); return s.source === 'mail' && s.status === 'active' && (!o || o.status !== 'active' || s.groups.length > o.groups.length) && Date.now() - Date.parse(s.joined) < 9e4 }).map((s) => s.id)
+  if (!ids.length) return
+  for (const id of ids) fresh.set(id, Date.now())
+  live.forEach((f) => f(ids))
+}
+
 let run = 0, warned = false
-export async function load() {
+export async function load(quiet = false) {
   const me = ++run
-  set({ ...store, status: 'loading' })
-  try { const db = await repo.load(); if (me === run) set({ status: 'ready', db }) } catch { if (me === run) set({ ...store, status: 'error' }) }
+  if (!quiet) set({ ...store, status: 'loading' })
+  try {
+    const db = await repo.load()
+    if (me !== run) return
+    const before = store.db
+    const seen = quiet && store.status === 'ready'
+    set({ status: 'ready', db })
+    if (seen) noteArrivals(before, db)
+  } catch (e) { if (me === run) { if (e instanceof ApiError && e.status === 401) set({ ...store, status: 'signedOut' }); else if (!quiet) set({ ...store, status: 'error' }) } }
 }
 /** Saves the new state. With `message` it also shows a toast; `undo` adds the way back. */
-export function commit(next: Db, message?: string, undo = false) {
+export function commit(next: Db, message?: string, undo = false, onUndo?: () => void) {
   const before = store.db
   set({ ...store, db: next })
   repo.save(next).then(() => { warned = false }, () => { if (!warned) toast('אין מקום לשמירה במכשיר. השינויים יישמרו רק עד לסגירת העמוד'); warned = true })
-  if (message) toast(message, undo ? { label: 'ביטול', run: () => { const back = revert(store.db, before, next); if (back === store.db) toast('הנתונים השתנו מאז, ולכן אי אפשר לבטל'); else commit(back, 'השינוי בוטל') } } : undefined)
+  if (message) toast(message, undo ? { label: 'ביטול', run: () => { const back = revert(store.db, before, next); if (back === store.db) toast('הנתונים השתנו מאז, ולכן אי אפשר לבטל'); else { onUndo?.(); commit(back, 'השינוי בוטל') } } } : undefined)
 }
+
+let line: Promise<unknown> = Promise.resolve(), waiting = 0, stale = false
+/** Sends actions one after another, so the server sees them in the order they were made. */
+export function send(a: Action): Promise<boolean> {
+  if (!connected) return Promise.resolve(true)
+  waiting++; run++; stale = true // a list that is on its way was read before this change
+  const turn = line.then(async () => {
+    try { await api.act(a); return true } catch (e) { stale = true; if (e instanceof ApiError && e.status === 401) set({ ...store, status: 'signedOut' }); else toast((e as Error).message); return false } finally { if (!--waiting && stale) { stale = false; void load(true) } }
+  })
+  line = turn
+  return turn
+}
+/** Applies an action here and on the server. Returns the reason when the rules refuse it. */
+export function act(a: Action, message?: string, undo = false): string | undefined {
+  const before = store.db, next = apply(before, a)
+  if ('error' in next) return next.error
+  const back = undo ? inverse(before, a) : []
+  commit(next, message, undo, () => back.forEach((b) => void send(b)))
+  void send(a)
+}
+/** DEMO only: a mail arrives at a join address, exactly as the server would handle it. */
+export function simulateJoin(m: { email: string; name: string; group: string; text: string }) {
+  if (connected) return
+  const before = store.db, r = joinByMail(before, m)
+  commit(r.db); noteArrivals(before, r.db)
+  return r.id
+}
+export const newId = (p: string) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
+
 export function resetDemo() { repo.reset(); void load() }
 export function useData(): Store {
   const s = useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l) }, () => store)
   useEffect(() => { if (store.status === 'idle') void load() }, [])
   return s
 }
-// Another tab changed the demo data. The real API must save single changes, not the whole database as this mock does.
-window.addEventListener('storage', (e) => { if (e.key !== KEY || store.status !== 'ready') return; if (e.newValue) set({ ...store, db: JSON.parse(e.newValue) as Db }); else void load() })
-let forced = flag()
-window.addEventListener('hashchange', () => { if (forced !== flag()) { forced = flag(); if (store.status !== 'idle') void load() } })
+if (connected) {
+  // Changes made elsewhere, above all people joining by mail. A reload waits until our own changes were stored.
+  let stop: (() => void) | undefined, timer = 0
+  const refresh = () => { clearTimeout(timer); timer = window.setTimeout(() => { if (waiting) stale = true; else void load(true) }, 120) }
+  listeners.add(() => { if (store.status === 'ready' && !stop) stop = api.listen(refresh); if (store.status === 'signedOut' && stop) { stop(); stop = undefined } })
+} else {
+  // Another tab changed the demo data.
+  window.addEventListener('storage', (e) => { if (e.key !== KEY || store.status !== 'ready') return; if (e.newValue) { const next = JSON.parse(e.newValue) as Db; const before = store.db; set({ ...store, db: next }); noteArrivals(before, next) } else void load() })
+  let forced = flag()
+  window.addEventListener('hashchange', () => { if (forced !== flag()) { forced = flag(); if (store.status !== 'idle') void load() } })
+}

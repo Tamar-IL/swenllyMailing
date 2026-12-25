@@ -25,7 +25,7 @@ inbound-email attack surface, critic).
 - **Architecture:** one platform domain + per-customer inbound addresses (Mailgun); files in the
   platform's central Google Drive + Zoho WorkDrive; **no per-customer OAuth by default**;
   reactive auto-duplication past the Drive share cap. See `docs/research/06`, `07`.
-- **Consent:** double opt-in (reply **"כן"**) is the default; ₪1,000/msg law. Safety invariants
+- **Consent:** one verified mail joins, with an editable reply and a way out in every mail (founder, 2026-12-25); ₪1,000/msg law. Safety invariants
   in `docs/research/03` may only be made stricter.
 - **Sending model (founder, 2026-09-07 — resolves PRD 01 §11 Q1):** send from the **platform
   domain**, with the `From` showing the **owner's name** and `Reply-To` = the owner's email

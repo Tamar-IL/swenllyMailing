@@ -5,6 +5,8 @@ import * as ops from '../src/data/ops'
 import { check, decode, parsePaste, parseText, readFile } from '../src/data/parse'
 import { COUNTS, seed } from '../src/data/seed'
 import { groupBy, openAtFirst } from '../src/ui/lists'
+import { apply, inverse } from '../src/data/actions'
+import { fill, freeSlug, safeName, wantsOut } from '../src/data/join'
 import type { Db } from '../src/data/types'
 import { revert } from '../src/data/undo'
 import type { Block } from '../src/workspace/model'
@@ -31,7 +33,7 @@ describe('seed', () => {
     expect(new Set(db.subscribers.map((s) => s.email)).size).toBe(db.subscribers.length)
     for (const [k, n] of Object.entries(COUNTS)) expect(db.subscribers.filter((s) => s.status === k)).toHaveLength(n)
     for (const s of db.subscribers) expect(s.email).toMatch(/@(example\.(com|org|net)|example\.con|exmaple\.con)$/)
-    expect(db.subscribers.filter((s) => s.status === 'pending').every((s) => !s.consent.confirm)).toBe(true)
+    expect(ops.suspicious(db)).toHaveLength(2)
   })
   it('never schedules or sends on Friday or Saturday', () => { for (const c of db.campaigns) if (c.at) expect(new Date(c.at!).getDay()).toBeLessThan(5) })
 })
@@ -87,13 +89,13 @@ describe('import', () => {
     // Correcting an address to one that left the list must not bring that person back.
     expect(review(sheet, header, roles, { 7: removed.email }, db)[5].verdict).not.toBe('new')
   })
-  it('imports as pending and never revives people who left', () => {
+  it('imports as active, with the stated source, and never revives people who left', () => {
     const next = importBatch(db, rows, 'g1', 'טופס בכנס')
     expect(next.subscribers).toHaveLength(db.subscribers.length + 1)
-    expect(next.subscribers[0]).toMatchObject({ email: 'new@example.com', status: 'pending', groups: ['g1'], name: 'שרה לוי', consent: { request: { text: 'טופס בכנס' } } })
+    expect(next.subscribers[0]).toMatchObject({ email: 'new@example.com', status: 'active', groups: ['g1'], name: 'שרה לוי', consent: { request: { text: 'טופס בכנס' } } })
     expect(next.subscribers.find((s) => s.id === active.id)!.groups).toContain('g1')
     expect(next.subscribers.find((s) => s.id === removed.id)).toEqual(removed)
-    expect(ops.recipients(next, 'all')).toHaveLength(COUNTS.active)
+    expect(ops.recipients(next, 'all')).toHaveLength(COUNTS.active + 1)
     expect(tally(rows)).toEqual({ new: 1, known: 1, invalid: 1, repeat: 1, left: 2 })
   })
   it('neutralises spreadsheet formulas in the leftover file', () => { expect(leftoverCsv([{ line: 1, email: '=1+1', name: '', verdict: 'invalid', reason: 'x' }])).toContain(`"'=1+1"`) })
@@ -127,7 +129,54 @@ describe('sending', () => {
     expect(ops.deliveries(d, d.subscribers.find((x) => x.id === s.id)!)).toHaveLength(n)
   })
 })
+describe('joining by mail', () => {
+  const mail = (email: string, group = 'all') => ({ email, name: 'מרים', group, text: 'שלום, אשמח להצטרף' })
+  const by = (d: Db, status: string) => d.subscribers.find((s) => s.status === status)!
+  it('one mail is enough, and the words are kept as proof', () => {
+    const r = ops.joinByMail(db, mail('New@Example.com', 'g2'))
+    expect(r.outcome).toBe('joined'); expect(r.db.subscribers[0]).toMatchObject({ email: 'new@example.com', status: 'active', groups: ['g2'], source: 'mail', consent: { request: { text: 'שלום, אשמח להצטרף' } } })
+    expect(ops.joinByMail(r.db, mail('new@example.com', 'g2'))).toMatchObject({ outcome: 'known', db: r.db })
+    expect(ops.joinByMail(r.db, mail('new@example.com', 'g3'))).toMatchObject({ outcome: 'grouped' })
+  })
+  it('brings back only a person who writes again, and keeps the earlier record', () => {
+    const gone = by(db, 'removed'), r = ops.joinByMail(db, mail(gone.email)), s = r.db.subscribers.find((x) => x.id === gone.id)!
+    expect(r.outcome).toBe('returned'); expect(s.status).toBe('active'); expect(s.ended).toBeUndefined(); expect(s.consent.past!.at(-1)!.request).toEqual(gone.consent.request)
+  })
+  it('adds an unverified sender only when the owner agrees', () => {
+    expect(db.subscribers.some((s) => s.email === db.held[0].email)).toBe(false)
+    const yes = ops.admit(db, 'h1'); expect(yes.held).toHaveLength(0); expect(yes.subscribers[0]).toMatchObject({ email: db.held[0].email, status: 'active', groups: ['g2'] })
+    expect(ops.dismissHeld(db, 'h1').subscribers).toBe(db.subscribers)
+  })
+  it('gives each group an address nobody else uses', () => {
+    const g = ops.createGroup(db, 'חדשה', 'gx').db; expect(ops.joinOf(g, 'gx')!.slug).toBe('1'); expect(freeSlug(['1', '2', '4'])).toBe('3')
+    expect(ops.joinSlugError(db, 'g1', 'sadna')).toContain('בשימוש'); expect(ops.joinSlugError(db, 'g2', 'sadna')).toBeUndefined(); for (const bad of ['', 'סדנה', 'a.b', 'a b', '-a']) expect(ops.joinSlugError(db, 'g1', bad)).toBeTruthy()
+  })
+  it('fills the name, or closes the gap', () => { expect(fill('שלום {שם},\nא', 'מרים')).toBe('שלום מרים,\nא'); expect(fill('שלום {שם},\nא', '')).toBe('שלום,\nא'); expect(fill('{שם}, שלום', '')).toBe('שלום') })
+  it('drops names that carry links or tricks', () => { expect(safeName(' "שרה לוי" ')).toBe('שרה לוי'); for (const bad of ['לחצו www.a.com', 'a@b.com', 'evil.co.il', '<b>x</b>', 'x'.repeat(61)]) expect(safeName(bad)).toBe('') })
+  it('recognises a request to leave, and nothing else', () => {
+    for (const t of ['הסרה', 'הסר', 'נא הסירו אותי', '״הסרה״', 'Unsubscribe', 'שלום, תורידו אותי בבקשה מהרשימה', 'הסרה תודה', 'הסרה בבקשה, תודה', 'שלום,\nהסרה', 'שלום רב\nנא להסיר אותי מרשימת התפוצה. תודה, שרה', 'לא מעוניין לקבל יותר מיילים', 'אני לא מעוניינת לקבל דיוורים', 'תפסיקו לשלוח לי', 'אל תשלחו לי יותר', 'תסירו אותי!', 'אבקש להסיר את המייל שלי מהרשימה', 'Please remove me from this list', 'הסרה\n\nבתאריך יום ה׳, 24 בדצמ׳ 2026 ב-10:00 מאת סטודיו <a@b.co>:\n> שלום']) expect(wantsOut('Re: עדכון', t), t).toBe(true)
+    expect(wantsOut('הסרה', '')).toBe(true)
+    for (const t of ['אשמח להצטרף', 'בבקשה אל תסירו אותי מהרשימה!', 'איך להסיר אותי מהתמונה?', 'אפשר להוריד את המייל עם הקובץ?', 'תוכלו להוריד את הכתובת הישנה ולעדכן?', 'למה הסרתם אותי? אשמח לחזור', 'לא רוצה את התמונה הזאת, אפשר אחרת?', 'שלום רב, אשמח לפרטים', 'תוכלו להוריד אותי בתחנה?', 'כמה עולה הסרה של כתם בצילום?', 'תודה!\n\nOn Thu, Dec 24 Studio wrote:\n> להסרה מהרשימה השיבו הסרה', '']) expect(wantsOut('Re: עדכון', t), t).toBe(false)
+  })
+})
+describe('actions', () => {
+  it('undo asks the server for exactly what changed', () => {
+    const [a, b] = db.subscribers.filter((s) => s.status === 'active' && !s.groups.includes('g4')), left = by('removed')
+    const on = apply(db, { do: 'group', ids: [a.id], group: 'g4', on: true }) as Db
+    expect(inverse(on, { do: 'group', ids: [a.id, b.id], group: 'g4', on: true })).toEqual([{ do: 'group', ids: [b.id], group: 'g4', on: false }])
+    expect(inverse(db, { do: 'remove', ids: [a.id, left.id] })).toEqual([{ do: 'restore', ids: [a.id] }])
+    expect(inverse(db, { do: 'join', group: 'g2', set: { subject: 'x' } })).toEqual([{ do: 'join', group: 'g2', set: { subject: db.groups[1].join.subject } }])
+    expect(apply(db, { do: 'renameGroup', id: 'g1', name: 'סדנת צילום' })).toHaveProperty('error')
+  })
+  const by = (status: string) => db.subscribers.find((s) => s.status === status)!
+})
 describe('undo', () => {
+  it('works after a refresh from the server replaced every object and stamped its own time', () => {
+    const p = db.subscribers.find((s) => s.status === 'active')!, refreshed = (d: Db) => { const c = JSON.parse(JSON.stringify(d)) as Db; c.subscribers.forEach((s) => { if (s.ended) s.ended.at = '2026-12-25T10:00:00.000Z'; s.groups.reverse() }); return c }
+    const gone = ops.removeSubscribers(db, [p.id]), back = revert(refreshed(gone), db, gone).subscribers.find((s) => s.id === p.id)!; expect(back.status).toBe('active'); expect(back.ended).toBeUndefined()
+    for (const g of ['g2', 'all']) { const set = ops.setJoin(db, g, { subject: 'חדש' }); expect(ops.joinOf(revert(refreshed(set), db, set), g)!.subject).toBe(ops.joinOf(db, g)!.subject) }
+    const left = refreshed(gone); left.subscribers.find((s) => s.id === p.id)!.ended!.reason = 'ביקשו הסרה במייל'; expect(revert(left, db, gone)).toBe(left)
+  })
   it('reverses only its own change', () => {
     const [a, b] = db.subscribers.filter((s) => s.status === 'active'), removed = ops.removeSubscribers(db, [a.id]), later = importBatch(ops.renameSubscriber(removed, b.id, 'אחר'), [{ line: 1, email: 'late@example.com', name: '', verdict: 'new' }], '', 'x')
     const back = revert(later, db, removed), get = (id: string) => back.subscribers.find((s) => s.id === id)!
@@ -149,7 +198,7 @@ describe('list groups', () => {
   })
 })
 describe('messy lists', () => {
-  const read = (rows: string[][]) => { const s = check({ rows, name: 'x' }), g = guess(s.rows); return review(s.rows, g.header, g.roles, {}, { subscribers: [], groups: [], campaigns: [] }, [], s.top).map((r) => [r.line, r.email, r.name, r.verdict]) }
+  const read = (rows: string[][]) => { const s = check({ rows, name: 'x' }), g = guess(s.rows); return review(s.rows, g.header, g.roles, {}, { ...db, subscribers: [], groups: [], campaigns: [] }, [], s.top).map((r) => [r.line, r.email, r.name, r.verdict]) }
   it('reads Outlook recipients and copied CSV', () => {
     expect(read(parsePaste('"Levi, Dana" <dana@example.com>; "Cohen, Sara" <sara@example.com>'))).toEqual([[1, 'dana@example.com', 'Levi, Dana', 'new'], [2, 'sara@example.com', 'Cohen, Sara', 'new']])
     expect(read(parsePaste('שם,מייל,עיר\nדנה,dana@example.com,אלעד\nשרה,sara@example.com,צפת'))).toEqual([[2, 'dana@example.com', 'דנה', 'new'], [3, 'sara@example.com', 'שרה', 'new']])
@@ -158,22 +207,20 @@ describe('messy lists', () => {
   it('skips a title line above the table', () => { expect(read(parseText('רשימת לקוחות, דצמבר\nשם;מייל\nדנה;dana@example.com\nשרה;sara@example.com'))).toEqual([[3, 'dana@example.com', 'דנה', 'new'], [4, 'sara@example.com', 'שרה', 'new']]) })
   it('does not let a stray quote swallow people', () => { expect(read(parseText('שם,מייל\n"דנה,a@example.com\nשרה,b@example.com\n"לאה, כהן",c@example.com')).map((r) => r[1])).toEqual(['a@example.com', 'b@example.com', 'c@example.com']); expect(parseText('"a ""b"" c","x\ny"')).toEqual([['a "b" c', 'x\ny']]) })
   it('does not mistake a person without an address for a header', () => { expect(read([['דנה לוי', ''], ['שרה כהן', 'sara@example.com']])[0]).toEqual([1, '', 'דנה לוי', 'invalid']) })
-  it('holds a suspected typo until the owner decides', () => { const rows = [['a@example.con']], e = { subscribers: [], groups: [], campaigns: [] }; expect(review(rows, false, ['email'], {}, e)[0]).toMatchObject({ verdict: 'invalid', soft: true }); expect(review(rows, false, ['email'], {}, e, [1])[0].verdict).toBe('new') })
+  it('holds a suspected typo until the owner decides', () => { const rows = [['a@example.con']], e = { ...db, subscribers: [], groups: [], campaigns: [] }; expect(review(rows, false, ['email'], {}, e)[0]).toMatchObject({ verdict: 'invalid', soft: true }); expect(review(rows, false, ['email'], {}, e, [1])[0].verdict).toBe('new') })
 })
 
 describe('rules', () => {
-  it('sends only to confirmed subscribers', () => { expect(ops.recipients(db, 'g2').every((s) => s.status === 'active' && s.groups.includes('g2'))).toBe(true) })
-  it('adds as pending and refuses known addresses', () => {
+  it('sends only to active subscribers', () => { expect(ops.recipients(db, 'g2').every((s) => s.status === 'active' && s.groups.includes('g2'))).toBe(true) })
+  it('adds at once and refuses known addresses', () => {
     const r = ops.addSubscriber(db, { email: 'Fresh@example.com', name: ' א ', groups: [] })
-    expect('id' in r && r.db.subscribers[0]).toMatchObject({ email: 'fresh@example.com', status: 'pending', name: 'א' })
-    for (const s of ['active', 'pending', 'removed', 'blocked']) expect(ops.addSubscriber(db, { email: db.subscribers.find((x) => x.status === s)!.email, name: '', groups: [] })).toHaveProperty('error')
+    expect('id' in r && r.db.subscribers[0]).toMatchObject({ email: 'fresh@example.com', status: 'active', name: 'א' })
+    for (const s of ['active', 'removed', 'blocked']) expect(ops.addSubscriber(db, { email: db.subscribers.find((x) => x.status === s)!.email, name: '', groups: [] })).toHaveProperty('error')
   })
-  it('asks for a new confirmation when an address changes', () => {
-    const id = db.subscribers.find((s) => s.status === 'active')!.id, r = ops.changeAddress(db, id, 'moved@example.com')
-    const s = 'db' in r && r.db.subscribers.find((x) => x.id === id)!
-    expect(s).toMatchObject({ status: 'pending' }); expect(s && s.consent.confirm).toBeUndefined()
-    expect(s && s.consent.past![0]).toMatchObject({ confirm: { text: 'כן' } })
-    expect(ops.changeAddress(db, id, db.subscribers.find((x) => x.id === id)!.email.toUpperCase())).toEqual({ db })
+  it('keeps the proof of the old address when it changes', () => {
+    const old = db.subscribers.find((s) => s.status === 'active')!, r = ops.changeAddress(db, old.id, 'moved@example.com'), s = 'db' in r && r.db.subscribers.find((x) => x.id === old.id)!
+    expect(s).toMatchObject({ status: 'active', email: 'moved@example.com', consent: { past: [{ email: old.email, request: old.consent.request }] } })
+    expect(ops.changeAddress(db, old.id, old.email.toUpperCase())).toEqual({ db })
   })
   it('returns a scheduled campaign to draft when its group is deleted', () => {
     const next = ops.deleteGroup(db, 'g2')

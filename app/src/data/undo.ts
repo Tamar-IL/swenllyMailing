@@ -1,5 +1,9 @@
 import type { Db } from './types'
 
+/** Compared by content, not identity: with a server, every refresh replaces all objects, orders keys and groups its own way and stamps its own time. */
+const canon = (v: unknown): unknown => (Array.isArray(v) ? (v.every((x) => typeof x === 'string') ? [...v].sort() : v.map(canon)) : v && typeof v === 'object' ? Object.entries(v).filter(([, x]) => x !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, canon(x)]) : v ?? null)
+const same = (a: unknown, b: unknown) => a === b || JSON.stringify(canon(a)) === JSON.stringify(canon(b))
+const why = (x: { ended?: unknown }) => (x.ended as { reason?: string } | undefined)?.reason
 type Item = { id: string; status?: string; ended?: unknown }
 /** Reverses one change (before -> next) on top of the current state, record by record and field by field.
     Whatever happened to a record since then stays: a send that started or a person who left is never rolled back. */
@@ -10,9 +14,9 @@ export function revert(cur: Db, before: Db, next: Db): Db {
     let changed = false
     const out = cur.flatMap((c) => {
       const was = b.get(c.id), then = n.get(c.id)
-      if (was === then || !then || c.status !== then.status || c.ended !== then.ended) return [c]
+      if (was === then || !then || c.status !== then.status || why(c) !== why(then)) return [c]
       if (!was) { changed = true; return [] }
-      const fields = ([...new Set([...Object.keys(was), ...Object.keys(then)])] as (keyof T)[]).filter((k) => was[k] !== then[k] && c[k] === then[k])
+      const fields = ([...new Set([...Object.keys(was), ...Object.keys(then)])] as (keyof T)[]).filter((k) => !same(was[k], then[k]) && (k === 'ended' || same(c[k], then[k])))
       if (!fields.length) return [c]
       changed = true
       return [{ ...c, ...Object.fromEntries(fields.map((k) => [k, was[k]])) }]
@@ -20,6 +24,7 @@ export function revert(cur: Db, before: Db, next: Db): Db {
     before.forEach((x, i) => { if (!n.has(x.id) && !have.has(x.id)) { changed = true; out.splice(Math.min(i, out.length), 0, x) } })
     return changed ? out : cur
   }
-  const r = { subscribers: one(cur.subscribers, before.subscribers, next.subscribers), groups: one(cur.groups, before.groups, next.groups), campaigns: one(cur.campaigns, before.campaigns, next.campaigns) }
-  return r.subscribers === cur.subscribers && r.groups === cur.groups && r.campaigns === cur.campaigns ? cur : r
+  const studio = same(before.studio, next.studio) || !same(cur.studio, next.studio) ? cur.studio : before.studio
+  const r = { ...cur, studio, held: one(cur.held, before.held, next.held), subscribers: one(cur.subscribers, before.subscribers, next.subscribers), groups: one(cur.groups, before.groups, next.groups), campaigns: one(cur.campaigns, before.campaigns, next.campaigns) }
+  return studio === cur.studio && r.subscribers === cur.subscribers && r.groups === cur.groups && r.campaigns === cur.campaigns && r.held === cur.held ? cur : r
 }

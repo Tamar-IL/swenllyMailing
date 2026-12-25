@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { contentOf, copyToDraft, docOf, hasEdits, liveContent, subjectOf } from '../data/content'
+import { connected } from '../data/api'
 import { commit, db as current, load, useData } from '../data/db'
 import * as ops from '../data/ops'
 import { runSender } from '../data/sender'
@@ -49,8 +50,7 @@ function rowMenu(c: Campaign, el: HTMLElement) {
 /* Audience, time and the final confirmation */
 const audienceOptions = (db: Db) => [{ value: 'all', label: 'כל המנויים', hint: ops.num(ops.recipients(db, 'all').length) }, ...db.groups.map((g) => ({ value: g.id, label: g.name, hint: ops.num(ops.recipients(db, g.id).length) }))]
 function Audience({ value, onChange, db }: { value: string; onChange: (v: string) => void; db: Db }) {
-  const wait = ops.waitingIn(db, value)
-  return <Field label="קהל" hint={wait ? `${wait === 1 ? 'מנוי אחד שממתין' : `${ops.num(wait)} שממתינים`} לאישור לא ${wait === 1 ? 'יקבל' : 'יקבלו'} את הדיוור` : undefined}>{(id) => <Select id={id} labelledBy={id + 'l'} value={value} onChange={onChange} placeholder="בחירת קהל" options={audienceOptions(db)} />}</Field>
+  return <Field label="קהל">{(id) => <Select id={id} labelledBy={id + 'l'} value={value} onChange={onChange} placeholder="בחירת קהל" options={audienceOptions(db)} />}</Field>
 }
 const HOURS = Array.from({ length: 28 }, (_, i) => { const h = 8 + Math.floor(i / 2); return { value: `${h}:${i % 2 ? '30' : '00'}`, label: `${h}:${i % 2 ? '30' : '00'}` } })
 const at = (day: Date, hour: string) => { const [h, m] = hour.split(':').map(Number), d = new Date(day); d.setHours(h, m, 0, 0); return d }
@@ -72,7 +72,9 @@ function Plan({ c: { id } }: { c: Campaign }) {
     </div>
   )
 }
-const plan = (c: Campaign) => openDialog({ title: c.status === 'scheduled' ? 'שינוי המועד' : 'תזמון הדיוור', cls: 'planDlg', body: <Plan c={c} /> })
+/** With a server, mail that looks sent but was not would mislead, so sending waits until it is connected. */
+const notYet = () => openDialog({ title: 'השליחה עוד לא מחוברת', body: <><p>המנויים וההצטרפות כבר פועלים על השרת. הטיוטות נשמרות במכשיר הזה, ושליחת דיוורים תתחבר בשלב הבא.</p><Button cls="dark" onClick={closeDialog}>הבנתי</Button></> })
+const plan = (c: Campaign) => connected ? notYet() : openDialog({ title: c.status === 'scheduled' ? 'שינוי המועד' : 'תזמון הדיוור', cls: 'planDlg', body: <Plan c={c} /> })
 const Gone = () => <><p>השליחה כבר התחילה, ולכן אי אפשר לשנות את הדיוור.</p><Button cls="dark" onClick={closeDialog}>סגירה</Button></>
 function SendNow({ c: { id } }: { c: Campaign }) {
   const { db } = useData(), c = db.campaigns.find((x) => x.id === id), [audience, setAudience] = useState(c?.audience ?? ''), [, recheck] = useState(0)
@@ -90,7 +92,7 @@ function SendNow({ c: { id } }: { c: Campaign }) {
     </div>
   )
 }
-const send = (c: Campaign) => openDialog({ title: 'שליחה עכשיו', body: <SendNow c={c} /> })
+const send = (c: Campaign) => connected ? notYet() : openDialog({ title: 'שליחה עכשיו', body: <SendNow c={c} /> })
 const Warnings = ({ list }: { list: ops.Warning[] }) => <div className="warnings"><Icon name="alert" /><div><b>ייתכן שהסינון יחסום חלק מהתוכן</b><ul>{[...new Set(list.map((w) => w.text))].map((t) => <li key={t}>{t}</li>)}</ul></div></div>
 
 /** The seeded schedule has no frozen content yet; it gets the conversation as it is now. */
@@ -100,7 +102,7 @@ const freeze = (db: Db) => db.campaigns.reduce((d, c) => (c.status === 'schedule
 export function Campaigns() {
   const { status, db } = useData(), w = useWorkspace(), { id } = useRoute(), [view, setView] = useState(kept.view), [q, setQ] = useState(kept.q), [audience, setA] = useState(kept.audience), [order, setO] = useState(kept.order)
   docs = () => w.data
-  useEffect(() => { if (status !== 'ready') return; const next = db.campaigns.length || !location.hash.includes('state=empty') ? freeze(ops.syncDrafts(db, w.data)) : db; if (next !== db) commit(next); runSender() }, [status, db, w.n])
+  useEffect(() => { if (status !== 'ready') return; const next = db.campaigns.length || !location.hash.includes('state=empty') ? freeze(ops.syncDrafts(db, w.data)) : db; if (next !== db) commit(next); if (!connected) runSender() }, [status, db, w.n])
   const ready = status === 'ready', open = db.campaigns.find((c) => c.id === id)
   const found = useMemo(() => { const s = q.trim().toLowerCase(); return db.campaigns.filter((c) => (!audience || c.audience === audience) && (!s || (c.title + ' ' + subjectOf(c)).toLowerCase().includes(s))) }, [db, q, audience, w.n])
   const list = found.filter((c) => matches(c, view)), narrowed = !!(q || audience)

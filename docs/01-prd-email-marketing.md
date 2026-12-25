@@ -56,7 +56,7 @@ domain or touching Make."*
 ## 3. Goals & non-goals
 
 **Goals**
-1. Grow a subscriber list from **inbound email**, lawfully (double opt-in + consent log).
+1. Grow a subscriber list from **inbound email**, lawfully (one verified mail + consent log).
 2. Send **filter-safe broadcasts** (image-light / link-light) that land in the inbox.
 3. Distribute a file to **both** recipient audiences from one upload, via the two-button pattern.
 4. Make the "invisible" inbox automations **legible and trustworthy** to a non-technical owner.
@@ -83,10 +83,10 @@ domain or touching Make."*
 - SPF/DKIM/DMARC on the platform sending domain (via Brevo domain authentication).
 - A legibility-first dashboard: subscribers, consent status, sends, delivery/bounce signals.
 
-### 4b. Differentiator 1 — Inbox-driven subscribe (double opt-in)
+### 4b. Differentiator 1 — Inbox-driven subscribe (one mail)
 Someone emails the customer's dedicated address with the subscribe intent → system sends a
-confirmation → on confirm, they are added, a consent record is written, and a welcome is sent.
-The *inbound email is the express consent*; the confirmation reply is the audit-grade proof.
+reply → they are added at once, a consent record is written, and the owner's reply is sent.
+The *verified inbound email is the express consent* and the proof.
 
 ### 4c. Differentiator 2 — Two-button file auto-share
 The customer uploads a file inside the platform; the system auto-generates **two buttons** to
@@ -104,25 +104,23 @@ put in a broadcast:
 
 ## 5. User flows
 
-### Flow A — Inbound subscribe with double opt-in
+### Flow A — Joining by mail (founder decision, 2026-12-25; replaces double opt-in)
 ```
-1. Recipient emails  cust-<id>+subscribe@<platform-domain>   (or the bare cust-<id>@ with
-   the subscribe keyword "הצטרפות")  ──▶  Mailgun Route  ──▶  inbound webhook
-2. AUTH GATE: require DMARC pass (from Mailgun's auth-results payload). Fail/absent → quarantine,
-   no action.  RATE GATE: per-sender / per-customer caps; over limit → drop + dashboard anomaly.
-3. INTENT = subscribe.  Write a PENDING subscriber row + a pending consent record.
-   (NEVER add to the sendable list yet.)
-4. Send a confirmation email: "reply כן to confirm."  [reply-based, because a link may not load]
-5. Recipient replies "כן"  ──▶  inbound webhook  ──▶  match to the pending row.
-6. Activate subscriber (status=active); write the confirmed consent record (sender, timestamp,
-   raw inbound text of both the request and the confirmation); send the welcome email.
-7. Unconfirmed rows expire on a short TTL (purge forged/never-confirmed sign-ups).
+1. A person mails  <studio>@<domain>  or a group's own address  <studio>.<group>@<domain>
+2. AUTH GATE: signed webhook; DMARC checked by us on the raw message; our address must be in a line
+   the signature covers. Anything else is HELD: no mail goes out until the owner adds the person.
+   RATE GATE: per sender and per studio.
+3. The person is ACTIVE at once. Their words, the time and the message id are the consent record.
+4. One reply goes out, in the owner's own words. Every address has its own subject and text.
+5. The reply, like every mail, ends with "להסרה מהרשימה השיבו ״הסרה״". The owner cannot remove it.
 ```
-- **Default = double opt-in.** Configurable down to single confirmed opt-in (auto-add + immediate
-  confirmation + reply-to-opt-out) per customer, but **double is the shipped default** given the
-  ₪1,000/msg exposure (`research/01 §4`, `research/03 §3`).
-- Subscribe-by-keyword to the bare catch-all is allowed **into the pending/confirm flow only** —
-  double opt-in is the real gate, so a mis-parse cannot produce a non-consented send.
+- **Why one step is enough:** the person writes first, so their mail is the express request. A
+  second "כן" adds a step that loses people and proves little more once the sender is verified.
+- **What this does not change:** the DMARC gate, rate limits, consent log, audit log, isolation.
+- **Someone who left** returns only by a new mail to the address. An answer such as "thank you" is not one.
+- **Import and manual entry** also make people active at once. The owner states the source and declares
+  that the people asked for mail; both are stored per person. With ₪1,000 per message at stake, that
+  declaration is the owner's proof, and it is weaker than a mail from the person.
 
 ### Flow B — Filter-safe broadcast
 ```
@@ -165,7 +163,7 @@ REQUEST (email-only recipient clicks Button B, sends the pre-filled email):
 **MVP — IN (prove the whole seam end-to-end for one real customer):**
 1. Platform domain + a per-customer inbound address provisioned via **Mailgun Routes**
    (`cust-<id>+subscribe@`, `cust-<id>+file-<token>@`, bare `cust-<id>@` catch-all).
-2. **Inbound subscribe → double opt-in (reply "כן") → consent log → welcome.**
+2. **Inbound subscribe → verified → active → consent log → reply.**
 3. **One filter-safe broadcast** to active subscribers, sent from the platform domain via Brevo.
 4. **Two-button file auto-share:** Button A (Zoho public link) + Button B (email-request →
    DMARC-verify → Drive private share **or** ≤20 MB attachment → reply), with **reactive
@@ -200,22 +198,15 @@ Each is written as a user-visible, verifiable outcome. IDs are stable for regres
 - **AC-I4** Rate limits are enforced per sender, per customer, and per file; exceeding a limit
   drops further messages and raises a dashboard anomaly, without affecting other tenants.
 
-### AC-SUBSCRIBE (double opt-in + consent)
-- **AC-S1** A valid subscribe email creates a subscriber in **PENDING** state and sends a
-  confirmation; the subscriber is **NOT** on the sendable list at this point (assert no broadcast
-  can reach a pending subscriber).
-- **AC-S2** Replying **"כן"** to the confirmation moves the subscriber to **ACTIVE** and sends a
-  welcome; any other/absent reply leaves them PENDING.
-- **AC-S3** A confirmed subscription writes a consent record containing: sender address,
-  request timestamp + raw request text, confirmation timestamp + raw confirmation text. This
-  record is retrievable from the dashboard as proof of consent.
-- **AC-S4** No marketing/broadcast message is ever sent to a PENDING or unconfirmed address —
-  provable from the send log against the consent log (zero sends without a matching confirmed
-  consent record).
-- **AC-S5** Unconfirmed PENDING rows are purged after the configured TTL (forged/never-confirmed
-  sign-ups do not accumulate).
-- **AC-S6** The consent default is **double opt-in**; a customer may switch to single confirmed
-  opt-in, and the active mode is recorded per customer and shown in the dashboard.
+### AC-SUBSCRIBE (joining by mail + consent) — revised 2026-12-25
+- **AC-S1** One verified mail to a join address makes the sender ACTIVE and queues exactly one reply.
+- **AC-S2** Every group has its own address and its own editable reply. An address that was changed keeps
+  working and is never given to another group.
+- **AC-S3** Every person has a consent record: address, time, and their words (or the owner's stated
+  source). The application can add and read these records, not change them. Shown in the dashboard.
+- **AC-S4** Nothing is sent to a held, removed or blocked address. This is checked again when a mail leaves the queue.
+- **AC-S5** Held requests expire after 30 days, and the words of old inbound mail are erased (the consent record stays).
+- **AC-S6** Every mail to a subscriber carries the way out, and one word in reply removes them, verified or not.
 
 ### AC-BROADCAST
 - **AC-B1** A broadcast can only be addressed to `subscribers WHERE tenant_id = self`; there is
@@ -288,7 +279,7 @@ From `research/03` and `research/06 §4`; **none may be relaxed**:
 | Control | Where | Invariant |
 |---|---|---|
 | **DMARC pass required on inbound** | Auth gate | No subscribe and no file share ever acts on a DMARC-fail/absent message. |
-| **Double opt-in before any send** | Subscribe action | Auto-add = auto-send-confirmation only; ACTIVE only on confirmation. Consent logged. |
+| **A verified request before any send** | Subscribe action | ACTIVE only by a verified mail from the person, or by the owner's recorded declaration. Consent logged. |
 | **File identity from token, not body** | File-request | The `+file-<token>` address selects the file; body text never does. |
 | **Share to the requester's own address** | File-request | The file goes only to the DMARC-verified From; forged requests can't redirect it. |
 | **Rate limits + anomaly alerting** | Rate gate | Per sender / customer / file; surfaces on the dashboard. |
@@ -310,8 +301,8 @@ Flag to advisor before launch.
    positive in the founder's spike, but if it changes, that lane collapses to attachment-only.
    *Mitigate:* keep the delivery lane **pluggable**; re-verify and monitor continuously.
 2. **Legal exposure under the ₪1,000/msg opt-in regime.** One misclassified "subscribe" or a
-   bulk import = statutory damages. *Mitigate:* double opt-in as a shipped default and a product
-   invariant, hard consent log, zero pre-confirmation sends (AC-S4).
+   bulk import = statutory damages. *Mitigate:* verified senders only, a hard consent log, a recorded source for every import, and a way out
+   in every mail (AC-S3, S4, S6).
 3. **Usability of invisible automation** (Cagan "usable?" — the top design risk in
    `research/01 §1`). If owners don't trust the magic happened, or recipients don't understand
    "reply to get the file," adoption stalls regardless of engineering. *Mitigate:* obsessive
@@ -335,7 +326,7 @@ platform-wide outage; `research/06 §7.7`); shared sending reputation once on pl
    account uses and that a single self-owned account stays outside external-user CASA — advisor
    consult + a documented citation before locking (`research/06 §2`, `§7.4`).
 4. **Non-profit campaigning mode.** A meaningful slice of the market are amutot with a lawful
-   no-prior-consent path (`research/01 §4`). Ship the double-opt-in default now and add this as a
+   no-prior-consent path (`research/01 §4`). Ship joining by mail now and add this as a
    fast-follow toggle, or is it needed at launch?
 5. **Beachhead buyer.** Which incumbent are we displacing first — Shlach Meser, פרוג-listed
    systems, or Gmail+Make hand-rollers — and is the first buyer a business, an org, or a creator

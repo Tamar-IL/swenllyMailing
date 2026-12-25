@@ -1,5 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
-import { commit, db as current, load, useData } from '../data/db'
+import { connected } from '../data/api'
+import { act, db as current, load, newId, useData } from '../data/db'
+import { freeSlug } from '../data/join'
 import { addressError } from '../data/email'
 import { begin, pause, put, restart, resume, useImport, type Job, type Step } from '../data/importJob'
 import { assign, guess, leftoverCsv, review, ROLES, tally, type Role, type Row } from '../data/importer'
@@ -10,7 +12,7 @@ import { navigate } from '../shell/router'
 import { AppShell, MenuButton } from '../shell/AppShell'
 import { Button, Checkbox, Dropzone, Field, Icon, IconButton, LaibyNote, Progress, Radio, Select, SkeletonRows, StateMessage, Switch, Tabs, toast } from '../ui'
 import { LoadError, MockBadge } from './frame'
-import { showPending } from './Subscribers'
+import { showGroup } from './Subscribers'
 
 const STEPS: [Step, string][] = [['file', 'רשימה'], ['columns', 'עמודות'], ['review', 'בדיקה'], ['confirm', 'אישור']]
 const count = (n: number) => (n === 1 ? 'כתובת אחת' : `${ops.num(n)} כתובות`)
@@ -32,7 +34,7 @@ export function Import() {
   return (
     <AppShell cls="solo">
       <div className="pair"><section className="chat page import" aria-label="ייבוא מנויים">
-        <header><div className="row"><MenuButton /><IconButton icon="back" label="חזרה למנויים" onClick={() => navigate('subscribers')} /><b role="heading" aria-level={1}>ייבוא מנויים</b><MockBadge /></div>
+        <header><div className="row"><MenuButton /><IconButton icon="back" label="חזרה למנויים" onClick={() => navigate('subscribers')} /><b role="heading" aria-level={1}>ייבוא מנויים</b>{!connected && <MockBadge />}</div>
           {at >= 0 && <ol className="steps" aria-label="שלבי הייבוא">{STEPS.map(([s, label], i) => <li key={s} aria-current={i === at ? 'step' : undefined} className={i < at ? 'past' : ''}><button type="button" disabled={i >= at} onClick={() => put({ step: s })}>{label}</button></li>)}</ol>}
         </header>
         <div className="scroll" data-scroll="" key={job.step}><div className="flow1">
@@ -67,7 +69,7 @@ function FileStep({ onSheet, sample }: { onSheet: (s: Sheet) => void; sample: ()
           </form>
         : <Dropzone accept=".csv,.tsv,.txt,.xlsx" title="אפשר לגרור לכאן קובץ" hint="CSV, ‏XLSX או TXT, עד 10MB. הקובץ נקרא במכשיר הזה ואינו נשלח." error={error} onFile={(f) => void attempt(f.name, () => readFile(f))} />}
       <div className="tryRow"><span>אין רשימה בהישג יד?</span><Button cls="link" onClick={sample}>ניסיון עם רשימה לדוגמה</Button></div>
-      <ul className="promise"><li>אחרי הבדיקה כל נמען יקבל בקשת אישור אחת.</li><li>דיוורים יישלחו רק למי שיענו ״כן״.</li><li>מי שהוסרו בעבר לא יתווספו שוב.</li></ul>
+      <ul className="promise"><li>מייבאים רק מי שביקשו לקבל דיוורים.</li><li>בזמן הייבוא לא נשלח שום מייל.</li><li>מי שהוסרו בעבר לא יתווספו שוב.</li></ul>
     </>
   )
 }
@@ -122,10 +124,10 @@ function FixRow({ r, onFix, onKeep, onDrop }: { r: Row; onFix: (v: string) => vo
 
 function Confirm({ rows, job, problem }: { rows: Row[]; job: Job; problem: string }) {
   const { db } = useData(), n = tally(rows), [name, setName] = useState<string | null>(null), [bad, setBad] = useState<string>()
-  const create = () => { const e = ops.nameError(current(), name ?? ''); if (e) return setBad(e); const g = ops.createGroup(current(), name!); commit(g.db); put({ group: g.id }); setName(null) }
+  const create = () => { const e = ops.nameError(current(), name ?? ''); if (e) return setBad(e); const id = newId('g'); act({ do: 'createGroup', id, name: name!, slug: freeSlug(ops.slugs(current())) }); put({ group: id }); setName(null) }
   return (
     <div className="stack confirm">
-      <div className="stepHead"><h2>{n.new === 1 ? 'כתובת אחת תקבל בקשת אישור' : `${count(n.new)} יקבלו בקשת אישור`}</h2><p>הן יופיעו כ״ממתינים לאישור״ ויצטרפו לרשימה רק אחרי תשובת ״כן״.</p></div>
+      <div className="stepHead"><h2>{n.new === 1 ? 'כתובת אחת תצטרף לרשימה' : `${count(n.new)} יצטרפו לרשימה`}</h2><p>הן יקבלו את הדיוור הבא. בכל דיוור יש דרך פשוטה להסרה.</p></div>
       <Field label="צירוף לקבוצה (לא חובה)" error={bad}>{(id) => name == null
         ? <Select id={id} labelledBy={id + 'l'} value={job.group} onChange={(v) => (v === '+' ? setName('') : put({ group: v }))} options={[{ value: '', label: 'ללא קבוצה' }, ...db.groups.map((g) => ({ value: g.id, label: g.name })), { value: '+', label: 'קבוצה חדשה', icon: 'plus' }]} />
         : <form className="addLine" onSubmit={(e) => { e.preventDefault(); create() }}><input id={id} autoFocus value={name} placeholder="שם הקבוצה" maxLength={40} aria-invalid={!!bad} onChange={(e) => { setName(e.target.value); setBad(undefined) }} /><Button type="submit" cls="line">יצירה</Button><Button onClick={() => { setName(null); setBad(undefined) }}>ביטול</Button></form>}</Field>
@@ -133,7 +135,7 @@ function Confirm({ rows, job, problem }: { rows: Row[]; job: Job; problem: strin
         {job.origin === 'other' && <input className="otherInput" value={job.note} aria-label="תיאור המקור" placeholder="למשל, כרטיסי ביקור מתערוכה" maxLength={120} onChange={(e) => put({ note: e.target.value })} />}</fieldset>
       <Checkbox checked={job.agreed} onChange={(agreed) => put({ agreed })}>הנמענים ברשימה ביקשו לקבל דיוורים מהסטודיו</Checkbox>
       {problem && <small className="error" role="alert">{problem}</small>}
-      <p className="quiet">המקור והאישור יישמרו בפרטי כל מנוי, לצד התשובה שלו.</p>
+      <p className="quiet">המקור והאישור יישמרו בפרטי כל מנוי, עם תאריך הייבוא.</p>
     </div>
   )
 }
@@ -156,9 +158,9 @@ function Running() {
   const skipped = tally(r.skipped), fresh = total - r.known
   return (
     <div className="running done">
-      <Icon name="check" /><h2>{count(fresh)} {fresh === 1 ? 'נוספה' : 'נוספו'} לרשימת הממתינים</h2>
-      <p>{r.group && <>צורפו לקבוצה ״{ops.groupName(db, r.group)}״{r.known > 0 && `, יחד עם ${r.known === 1 ? 'מנוי אחד שכבר היה' : `${ops.num(r.known)} שכבר היו`} ברשימה`}. </>}בהדגמה לא נשלחות בקשות אישור.</p>
-      <div className="row"><Button cls="dark" onClick={() => { restart(); showPending() }}>לרשימת הממתינים</Button><Button onClick={restart}>ייבוא נוסף</Button></div>
+      <Icon name="check" /><h2>{count(fresh)} {fresh === 1 ? 'נוספה' : 'נוספו'} לרשימה</h2>
+      <p>{r.group && <>צורפו לקבוצה ״{ops.groupName(db, r.group)}״{r.known > 0 && `, יחד עם ${r.known === 1 ? 'מנוי אחד שכבר היה' : `${ops.num(r.known)} שכבר היו`} ברשימה`}. </>}לא נשלח אליהן מייל.</p>
+      <div className="row"><Button cls="dark" onClick={() => { restart(); showGroup(r.group) }}>למנויים</Button><Button onClick={restart}>ייבוא נוסף</Button></div>
       {!!r.skipped.length && <section><h3>לא יובאו</h3><dl className="facts">{([['invalid', 'לא תוקנו'], ['repeat', 'כפולות'], ['known', 'כבר ברשימה'], ['left', 'הוסרו או נחסמו בעבר']] as const).filter(([k]) => skipped[k]).map(([k, l]) => <div key={k}><dt>{l}</dt><dd>{ops.num(skipped[k])}</dd></div>)}</dl><Button cls="link" onClick={() => download(r.skipped)}>הורדת השורות שלא יובאו</Button></section>}
     </div>
   )

@@ -2,6 +2,7 @@
 import type { Block } from '../workspace/model'
 import { clean, addressError, suggestion } from './email'
 import { slotError } from './calendar'
+import { cleanSlug, defaultJoin, freeSlug, slugError, type Join } from './join'
 import { FOOT, REQUEST_TEXT } from './seed'
 import type { Campaign, Db, Source, Subscriber } from './types'
 
@@ -9,49 +10,68 @@ const iso = () => new Date().toISOString()
 const uid = (p: string) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
 const patch = (db: Db, ids: Iterable<string>, f: (s: Subscriber) => Subscriber): Db => { const set = new Set(ids); return { ...db, subscribers: db.subscribers.map((s) => (set.has(s.id) ? f(s) : s)) } }
 
-/** Only confirmed subscribers can ever receive a campaign (AC-S4). There is no parameter that widens this. */
+/** Only active subscribers can ever receive a campaign (AC-S4). There is no parameter that widens this. */
 export const recipients = (db: Db, audience: string) => db.subscribers.filter((s) => s.status === 'active' && (audience === 'all' || s.groups.includes(audience)))
-export const waitingIn = (db: Db, audience: string) => db.subscribers.filter((s) => s.status === 'pending' && (audience === 'all' || s.groups.includes(audience))).length
 export const groupName = (db: Db, id: string) => (id === 'all' ? 'כל המנויים' : !id ? 'לא נבחר קהל' : db.groups.find((g) => g.id === id)?.name ?? 'קבוצה שנמחקה')
 
 /* Subscribers */
-export function addSubscriber(db: Db, input: { email: string; name: string; groups: string[]; source?: Source }): { db: Db; id: string } | { error: string } {
+export function addSubscriber(db: Db, input: { email: string; name: string; groups: string[]; source?: Source; id?: string }): { db: Db; id: string } | { error: string } {
   const email = clean(input.email), bad = addressError(email)
   if (bad) return { error: bad }
   const found = db.subscribers.find((s) => s.email === email)
-  if (found) return { error: { active: 'הכתובת כבר ברשימה', pending: 'הכתובת כבר ממתינה לאישור', removed: 'הכתובת הוסרה מהרשימה. רק בקשה חדשה מהנמען תחזיר אותה', blocked: 'הכתובת חסומה ולא ניתן להוסיף אותה' }[found.status] }
-  const source = input.source ?? 'manual', id = uid('s'), at = iso()
-  return { id, db: { ...db, subscribers: [{ id, email, name: input.name.trim(), status: 'pending', groups: input.groups, source, joined: at, consent: { request: { at, text: REQUEST_TEXT[source] } } }, ...db.subscribers] } }
+  if (found) return { error: { active: 'הכתובת כבר ברשימה', removed: 'הכתובת הוסרה מהרשימה. רק בקשה חדשה מהנמען תחזיר אותה', blocked: 'הכתובת חסומה ולא ניתן להוסיף אותה' }[found.status] }
+  const source = input.source ?? 'manual', id = input.id ?? uid('s'), at = iso()
+  return { id, db: { ...db, subscribers: [{ id, email, name: input.name.trim(), status: 'active', groups: input.groups, source, joined: at, consent: { request: { at, text: REQUEST_TEXT[source] } } }, ...db.subscribers] } }
 }
 export const renameSubscriber = (db: Db, id: string, name: string) => patch(db, [id], (s) => ({ ...s, name }))
-/** A new address was never confirmed, so the subscriber goes back to pending until it answers "כן". */
+/** The proof of the old address is kept beside it. */
 export function changeAddress(db: Db, id: string, raw: string): { db: Db } | { error: string } {
   const email = clean(raw), bad = addressError(email)
   if (bad) return { error: bad }
   if (db.subscribers.some((s) => s.email === email && s.id !== id)) return { error: 'הכתובת כבר קיימת ברשימה' }
   // The same address in other letters is not a change, and a person who left cannot come back this way.
   if (db.subscribers.some((s) => s.id === id && (s.email === email || s.status === 'removed' || s.status === 'blocked'))) return { db }
-  return { db: patch(db, [id], (s) => ({ ...s, email, status: 'pending', consent: { past: [...(s.consent.past ?? []), { email: s.email, request: s.consent.request, confirm: s.consent.confirm }], request: { at: iso(), text: 'שינוי כתובת. נשלחה בקשת אישור לכתובת החדשה' } } })) }
+  return { db: patch(db, [id], (s) => ({ ...s, email, consent: { past: [...(s.consent.past ?? []), { email: s.email, request: s.consent.request }], request: { at: iso(), text: 'הכתובת עודכנה על ידי הסטודיו' } } })) }
 }
 export const setGroup = (db: Db, ids: Iterable<string>, group: string, on: boolean) => patch(db, ids, (s) => (s.groups.includes(group) === on ? s : { ...s, groups: on ? [...s.groups, group] : s.groups.filter((g) => g !== group) }))
 /** Leaving is always allowed; rejoining needs a new request from the subscriber, so there is no inverse operation. */
-export const removeSubscribers = (db: Db, ids: Iterable<string>) => patch(db, ids, (s) => (s.status === 'active' || s.status === 'pending' ? { ...s, status: 'removed', ended: { at: iso(), reason: 'הוסרו על ידי הסטודיו' } } : s))
-export const createGroup = (db: Db, name: string) => { const id = uid('g'); return { id, db: { ...db, groups: [...db.groups, { id, name: name.trim() }] } } }
+export const removeSubscribers = (db: Db, ids: Iterable<string>) => patch(db, ids, (s) => (s.status === 'active' ? { ...s, status: 'removed', ended: { at: iso(), reason: 'הוסרו על ידי הסטודיו' } } : s))
+export const slugs = (db: Db, except?: string) => db.groups.filter((g) => g.id !== except).map((g) => g.join.slug)
+export const createGroup = (db: Db, name: string, id = uid('g'), slug = freeSlug(slugs(db))) => ({ id, db: { ...db, groups: [...db.groups, { id, name: name.trim(), join: defaultJoin(db.studio.name, name.trim(), slug) }] } })
 export const renameGroup = (db: Db, id: string, name: string): Db => ({ ...db, groups: db.groups.map((g) => (g.id === id ? { ...g, name } : g)) })
 /** Deleting a group keeps its people. A scheduled campaign aimed at it returns to draft instead of widening to everyone. */
 export const deleteGroup = (db: Db, id: string): Db => ({ // mail already sent keeps the name of its audience
+  ...db,
   groups: db.groups.filter((g) => g.id !== id), subscribers: db.subscribers.map((s) => (s.groups.includes(id) ? { ...s, groups: s.groups.filter((g) => g !== id) } : s)),
   campaigns: db.campaigns.map((c) => (c.audience !== id ? c : c.status === 'sent' || c.status === 'sending' ? { ...c, audienceName: groupName(db, id) } : { ...c, audience: '', status: 'draft', at: undefined, content: undefined })),
 })
-export const nameError = (db: Db, name: string, except?: string) => (!name.trim() ? 'חסר שם לקבוצה' : db.groups.some((g) => g.id !== except && g.name === name.trim()) ? 'כבר יש קבוצה בשם הזה' : undefined)
+export const nameError = (db: Db, name: string, except?: string) => (!name.trim() ? 'חסר שם לקבוצה' : name.trim().length > 40 ? 'השם ארוך מדי. אפשר עד 40 תווים' : db.groups.some((g) => g.id !== except && g.name === name.trim()) ? 'כבר יש קבוצה בשם הזה' : undefined)
+
+/* Joining by mail */
+export const joinOf = (db: Db, group: string) => (group === 'all' ? db.studio.join : db.groups.find((g) => g.id === group)?.join)
+export const setJoin = (db: Db, group: string, p: Partial<Join>): Db => (group === 'all' ? { ...db, studio: { ...db.studio, join: { ...db.studio.join, ...p, slug: '' } } } : { ...db, groups: db.groups.map((g) => (g.id === group ? { ...g, join: { ...g.join, ...p, ...(p.slug == null ? {} : { slug: cleanSlug(p.slug) }) } } : g)) })
+export const joinSlugError = (db: Db, group: string, slug: string) => slugError(slug, slugs(db, group))
+/** One mail to a join address is the whole process: the sender is on the list. Someone who had left returns the same way,
+    because writing again is a new request. The server applies the same rule in server/src/inbound.ts. */
+export function joinByMail(db: Db, m: { email: string; name: string; group: string; text: string; at?: string }): { db: Db; id: string; outcome: 'joined' | 'returned' | 'grouped' | 'known' } {
+  const email = clean(m.email), at = m.at ?? iso(), groups = m.group === 'all' ? [] : [m.group], old = db.subscribers.find((s) => s.email === email), request = { at, text: m.text }
+  if (!old) { const id = uid('s'); return { id, outcome: 'joined', db: { ...db, subscribers: [{ id, email, name: m.name, status: 'active', groups, source: 'mail', joined: at, consent: { request } }, ...db.subscribers] } } }
+  const missing = groups.filter((g) => !old.groups.includes(g))
+  if (old.status === 'active') return missing.length ? { id: old.id, outcome: 'grouped', db: patch(db, [old.id], (s) => ({ ...s, groups: [...s.groups, ...missing] })) } : { id: old.id, outcome: 'known', db }
+  return { id: old.id, outcome: 'returned', db: patch(db, [old.id], ({ ended: _, ...s }) => ({ ...s, name: s.name || m.name, status: 'active', groups: [...s.groups, ...missing], source: 'mail', joined: at, consent: { past: [...(s.consent.past ?? []), { email: s.email, request: s.consent.request }], request } })) }
+}
+/** The owner accepts a mail whose sender could not be verified, or drops it. */
+export const admit = (db: Db, id: string): Db => { const h = db.held.find((x) => x.id === id); return h ? { ...joinByMail(db, h).db, held: db.held.filter((x) => x.id !== id) } : db }
+export const dismissHeld = (db: Db, id: string): Db => ({ ...db, held: db.held.filter((x) => x.id !== id) })
+export const joinedIn = (db: Db, group: string, days: number, now = Date.now()) => { const from = new Date(now - days * 864e5).toISOString(); return recipients(db, group).filter((s) => s.joined > from).length }
 
 export type Filter = { view: SubscriberView; q: string; group: string; source: string }
-export type SubscriberView = 'active' | 'pending' | 'removed' | 'blocked' | 'all'
+export type SubscriberView = 'active' | 'removed' | 'blocked' | 'all'
 export function filterSubscribers(db: Db, f: Filter) {
   const q = f.q.trim().toLowerCase()
   return db.subscribers.filter((s) => (f.view === 'all' || s.status === f.view) && (!f.group || (f.group === 'none' ? !s.groups.length : s.groups.includes(f.group))) && (!f.source || s.source === f.source) && (!q || s.email.includes(q) || s.name.toLowerCase().includes(q)))
 }
-export const suspicious = (db: Db) => db.subscribers.filter((s) => s.status === 'pending' && suggestion(s.email))
+export const suspicious = (db: Db) => db.subscribers.filter((s) => s.status === 'active' && suggestion(s.email))
 /** What was sent to one person, from the recipient list saved with each send. Group changes later do not rewrite it. */
 export const deliveries = (db: Db, s: Subscriber) => db.campaigns.filter((c) => c.status === 'sent' && c.to?.includes(s.id)).sort((a, b) => b.at!.localeCompare(a.at!))
 

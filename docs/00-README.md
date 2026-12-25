@@ -15,8 +15,8 @@ mechanics — **email-only** users (Google services only → private Google Driv
 account needed via email-OTP) and **filtered-internet** users (NetFree etc. → a Zoho WorkDrive
 public link, the one public-link type that passes) — from a single platform-owned domain with
 per-customer inbound addresses, and a *central* platform-owned Google Drive + Zoho WorkDrive
-(no per-customer OAuth by default). Double opt-in is the default because Israel's anti-spam law
-carries ₪1,000-per-message statutory damages.
+(no per-customer OAuth by default). A person joins with one verified mail (founder, 2026-12-25), and every
+mail carries a way out, because Israel's anti-spam law carries ₪1,000-per-message statutory damages.
 
 ---
 
@@ -24,7 +24,7 @@ carries ₪1,000-per-message statutory damages.
 
 1. **`00-README.md`** (this file) — product summary, reading order, precedence rules.
 2. **`01-prd-email-marketing.md`** — the email-marketing platform PRD: the subscriber list, the
-   double-opt-in auto-subscribe automation, filter-safe broadcasts, and the two-button file
+   joining by mail automation, filter-safe broadcasts, and the two-button file
    auto-share automation. This is the flagship product.
 3. **System 2 (standalone file-sharing)** now lives in the separate **`swenllyShare`** repo
    (built on the same filter-proof principle; shares this discovery record).
@@ -44,8 +44,8 @@ the **higher** rule here wins:
 2. **Founder decisions locked on/after 2026-09-07 win over any research doc.** Specifically:
    the platform owns one domain with per-customer inbound addresses (Mailgun); files live in
    the platform's central Google Drive + Zoho WorkDrive; **no per-customer OAuth by default**;
-   outbound sends from the platform domain via **Brevo** for the MVP; double opt-in (reply
-   **"כן"**) is the default consent flow; the founder holds a **paid Zoho plan** (WorkDrive API
+   outbound sends from the platform domain via **Brevo** for the MVP; one
+   verified mail is the consent (founder, 2026-12-25; no "כן" step); the founder holds a **paid Zoho plan** (WorkDrive API
    available). These supersede the earlier "connect your own Google account" assumption in
    `04 §Auto-join`. **Sending model (founder 2026-09-07, final):** send from the platform
    domain with `From` = owner's name and `Reply-To` = owner's email; **if the customer added
@@ -57,7 +57,7 @@ the **higher** rule here wins:
    (the two-audience split and the two-button file-share pattern come from the founder's real
    filter spike).
 5. **`03-security-privacy-risks.md` is authoritative for the safety/consent controls** (DMARC
-   gate, double opt-in, allowlist-or-confirm, rate limits, audit log). No PRD may relax these;
+   gate, verified consent (the double opt-in step was dropped by the founder on 2026-12-25), allowlist-or-confirm, rate limits, audit log). No PRD may relax these;
    a PRD may only make them stricter.
 
 **Unresolved items are carried as Open Questions inside each PRD, never silently resolved.**

@@ -1,0 +1,27 @@
+{
+  "name": "laiby-server",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "tenant": "node src/tenant.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "check": "npm run typecheck && npm run test"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "mailauth": "^8.2.3",
+    "pg": "^8.23.1",
+    "postal-mime": "^4.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
+    "typescript": "^7.1.2"
+  }
+}

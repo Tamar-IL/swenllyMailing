@@ -20,6 +20,7 @@ import { isUniqueViolation } from '../../db/pgErrors.ts';
 import { AppError } from '../../lib/errors.ts';
 import { digestMatches, reviewDigest } from '../../lib/reviewDigest.ts';
 import { audit } from '../audit/log.ts';
+import { copyContent } from '../broadcast/copy.ts';
 import { createDraft, findBroadcast, runLint, type BroadcastRow, type ComposeConfig } from '../broadcast/compose.ts';
 import { countSendable } from '../broadcast/materialize.ts';
 import type { LintFinding } from '../broadcast/filterLint.ts';
@@ -62,6 +63,8 @@ export type AutomationStep = {
   sent: number; waiting: number; upcoming: number;
   /** Too late, or the group or field could no longer be changed. */
   skipped: number;
+  /** What it points at is gone, archived, or can no longer be changed by an automation: it cannot be turned on like this. */
+  broken: 'group' | 'file' | 'field' | 'message' | null;
   /** Stopped just before this step, and why. */
   left: Partial<Record<LeftReason, number>>;
   answers: { yes: number; no: number } | null;
@@ -80,8 +83,10 @@ export type AutomationTrigger = {
   byDate: boolean;
   /** The longest "again" that cannot lose a year here (`maxRepeatMonths`). */
   maxRepeatMonths: number;
+  /** The group, file, form or field it starts from is archived or gone. */
+  broken: boolean;
 };
-export type AutomationExit = FlowExit & { fileName: string | null; groupName: string | null };
+export type AutomationExit = FlowExit & { fileName: string | null; groupName: string | null; broken: boolean };
 export type AutomationView = {
   id: string; name: string; status: 'draft' | 'active' | 'paused'; trigger: AutomationTrigger; exits: AutomationExit[];
   /** `null`: each person goes through once. N: again when they come back, at most once in N months. */
@@ -143,7 +148,11 @@ async function toViews(tx: Tx, tenantId: string, rows: readonly Raw[]): Promise<
       WHERE b.tenant_id = $1 AND b.automation_id = ANY($2::uuid[]) AND b.design IS NOT NULL AND jsonb_typeof(x -> 'showTo') = 'object'`, [tenantId, ids])).rows;
   const groupIds = [...rows.map((r) => r.trigger_group_id), ...all.flatMap((s) => [s.groupId, s.fromGroupId]), ...exits.map((x) => x.group_id), ...shown.map((x) => x.group_id)];
   const groups = await names(`SELECT id, name::text AS name FROM groups WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, groupIds);
-  const files = await names(`SELECT id, name FROM files WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, [...all.map((s) => s.fileId), ...exits.map((x) => x.file_id)]);
+  const fileIds = [...rows.map((r) => r.trigger_file_id), ...all.map((s) => s.fileId), ...exits.map((x) => x.file_id)];
+  const files = await names(`SELECT id, name FROM files WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, fileIds);
+  // The same questions `groupOk` and `fileOk` ask when it is turned on, so the drawing marks what turning on would refuse.
+  const goodGroups = await names(`SELECT id, CASE WHEN rule IS NULL THEN 'plain' ELSE 'smart' END AS name FROM groups WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND owner_saved_at IS NOT NULL AND archived_at IS NULL`, groupIds);
+  const goodFiles = await names(`SELECT id, name FROM files WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND status = 'active'`, fileIds);
   const mailings = await names(`SELECT id, subject AS name FROM broadcasts WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, all.map((s) => s.messageId));
   const rules = new Map((await tx.query<{ id: string; rule: GroupRule }>(
     `SELECT id, rule FROM groups WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND rule IS NOT NULL ORDER BY id`, [tenantId, groupIds.filter((x) => x !== null)])).rows.map((x) => [x.id, x.rule]));
@@ -165,7 +174,8 @@ async function toViews(tx: Tx, tenantId: string, rows: readonly Raw[]): Promise<
   for (const r of rows) {
     const flow = flows.get(r.id)!;
     const mine = exits.filter((x) => x.automation_id === r.id).map((x): AutomationExit => ({
-      kind: x.kind, fileId: x.file_id, groupId: x.group_id, fileName: x.file_id && (files.get(x.file_id) ?? null), groupName: x.group_id && (groups.get(x.group_id) ?? null) }));
+      kind: x.kind, fileId: x.file_id, groupId: x.group_id, fileName: x.file_id && (files.get(x.file_id) ?? null), groupName: x.group_id && (groups.get(x.group_id) ?? null),
+      broken: (x.group_id !== null && !goodGroups.has(x.group_id)) || (x.file_id !== null && !goodFiles.has(x.file_id)) }));
     const steps: AutomationStep[] = [];
     const content = new Map<string, string>();
     let number = 0;
@@ -184,6 +194,8 @@ async function toViews(tx: Tx, tenantId: string, rows: readonly Raw[]): Promise<
         fieldId: s.fieldId, fieldName: s.fieldId && (fields.get(s.fieldId)?.name ?? null), fieldKind: fields.get(s.fieldId ?? '')?.kind ?? null, fieldValue: s.fieldValue,
         sent: b ? Number(mail.get(s.id)?.sent ?? 0) : s.kind === 'check' ? 0 : outcome(s.id, 'done'),
         waiting: b ? Number(mail.get(s.id)?.waiting ?? 0) : outcome(s.id, 'held'),
+        broken: [s.groupId, s.fromGroupId].some((g) => g !== null && (s.checkKind === null ? goodGroups.get(g) !== 'plain' : !goodGroups.has(g))) ? 'group'
+          : s.fileId !== null && !goodFiles.has(s.fileId) ? 'file' : s.fieldId !== null && !fields.has(s.fieldId) ? 'field' : s.messageId !== null && !mailings.has(s.messageId) ? 'message' : null,
         upcoming: sum((x) => x.status === 'active' && x.step === s.id), skipped: outcome(s.id, 'late', 'unusable'), left,
         answers: s.kind === 'check' ? { yes: outcome(s.id, 'yes'), no: outcome(s.id, 'no') } : null,
       });
@@ -193,7 +205,9 @@ async function toViews(tx: Tx, tenantId: string, rows: readonly Raw[]): Promise<
       trigger: { kind: r.trigger_kind, groupId: r.trigger_group_id, groupName: r.group_name, fileId: r.trigger_file_id, fileName: r.file_name,
         at: r.trigger_at?.toISOString() ?? null, fieldId: r.trigger_field, fieldName: r.trigger_field && (fields.get(r.trigger_field)?.name ?? null), fieldKind: fields.get(r.trigger_field ?? '')?.kind ?? null,
         formId: r.trigger_form_id, formName: r.form_name, value: r.trigger_value, days: r.trigger_days, people: null,
-        byDate: isByDate(rules.get(r.trigger_group_id ?? '')), maxRepeatMonths: maxRepeatMonths(rules.get(r.trigger_group_id ?? '')) },
+        byDate: isByDate(rules.get(r.trigger_group_id ?? '')), maxRepeatMonths: maxRepeatMonths(rules.get(r.trigger_group_id ?? '')),
+        broken: (r.trigger_group_id !== null && !goodGroups.has(r.trigger_group_id)) || (r.trigger_file_id !== null && !goodFiles.has(r.trigger_file_id))
+          || (r.trigger_form_id !== null && r.form_name === null) || (r.trigger_field !== null && !fields.has(r.trigger_field)) },
       exits: mine, repeatMonths: r.repeat_months, activatedAt: r.activated_at?.toISOString() ?? null, createdAt: r.created_at.toISOString(), steps,
       people: { active: sum((x) => x.automation_id === r.id && x.status === 'active'), finished: sum((x) => x.automation_id === r.id && x.status === 'finished'), left: sum((x) => x.automation_id === r.id && x.status === 'left') },
       planLimitedAt: r.status === 'active' ? r.plan_limited_at?.toISOString() ?? null : null,
@@ -331,13 +345,16 @@ async function withUniqueName<T>(tx: Tx, fn: () => Promise<T>): Promise<T> {
 }
 
 type Actor = { tenant: TenantRow; userId: string; at: Date };
+async function room(tx: Tx, tenantId: string): Promise<void> {
+  const n = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM automations WHERE tenant_id = $1`, [tenantId]);
+  if (Number(n.rows[0]!.n) >= MAX_AUTOMATIONS) throw new AutomationError(409, 'automation_limit', { max: MAX_AUTOMATIONS });
+}
 
 export async function createAutomation(tx: Tx, input: Actor & { name: unknown; trigger: TriggerInput }): Promise<AutomationView> {
   const name = cleanLabel(input.name);
   if (name === null) throw new AutomationError(400, 'automation_name_invalid');
   const t = await checkTrigger(tx, input.tenant.id, input.trigger, input.at);
-  const n = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM automations WHERE tenant_id = $1`, [input.tenant.id]);
-  if (Number(n.rows[0]!.n) >= MAX_AUTOMATIONS) throw new AutomationError(409, 'automation_limit', { max: MAX_AUTOMATIONS });
+  await room(tx, input.tenant.id);
   const id = await withUniqueName(tx, async () => (await tx.query<{ id: string }>(
     `INSERT INTO automations (tenant_id, name, trigger_kind, trigger_group_id, trigger_file_id, trigger_at, trigger_field, created_by, created_at, updated_at, trigger_form_id, trigger_value, trigger_days)
      VALUES ($1,$2,$3::automation_trigger,$4,$5,$6,$7,$8,$9,$9,$10,$11,$12) RETURNING id`,
@@ -495,6 +512,76 @@ export async function addStep(
     ? [...a.steps].sort((x, y) => y.position - x.position).find((s) => s.position < next.position)?.id ?? null : input.afterId);
   await log(tx, input, input.id, 'automation.changed', { what: 'step_added', kind });
   return (await getAutomation(tx, input.tenant.id, input.id))!;
+}
+
+type Copied = { automation: AutomationView; droppedFiles: number; droppedConditions: number };
+/**
+ * Put copies of `steps` into automation `to`. Messages first, so a condition that asks about one of them asks about its copy.
+ * A step whose own condition is not copied along stays in that condition. Only what the steps ARE is read, never who passed them.
+ */
+async function copySteps(tx: Tx, input: Actor & { platformMailDomain: string }, to: string, steps: readonly AutomationStep[], firstPosition: number): Promise<{ ids: Map<string, string>; droppedFiles: number; droppedConditions: number }> {
+  const tenantId = input.tenant.id;
+  const ids = new Map<string, string>(); let droppedFiles = 0, droppedConditions = 0;
+  for (const s of steps) {
+    if (s.kind !== 'message') { ids.set(s.id, randomUUID()); continue; }
+    const out = await copyContent(tx, input, (await findBroadcast(tx, tenantId, s.id))!, null);
+    ids.set(s.id, out.broadcast.id); droppedFiles += out.droppedFiles; droppedConditions += out.droppedConditions;
+    await tx.query(`UPDATE broadcasts SET automation_id = $3 WHERE tenant_id = $1 AND id = $2`, [tenantId, out.broadcast.id, to]);
+  }
+  const order = [...steps].sort((x, y) => x.position - y.position);
+  // `steps` is in the order things happen, so a condition is written before what stands in it.
+  for (const s of steps) {
+    await tx.query(
+      `INSERT INTO automation_steps (id, tenant_id, automation_id, kind, position, delay_minutes, since, parent_id, path, broadcast_id, check_kind, group_id, file_id, message_id, note, from_group_id, field_id, field_value)
+       SELECT $3, tenant_id, $4, kind, $5, delay_minutes, $6, $7, path, CASE WHEN kind = 'message' THEN $3::uuid END, check_kind, group_id, file_id, $8, note, from_group_id, field_id, field_value
+         FROM automation_steps WHERE tenant_id = $1 AND id = $2`,
+      [tenantId, s.id, ids.get(s.id), to, firstPosition + order.indexOf(s), input.at, s.parentId === null ? null : ids.get(s.parentId) ?? s.parentId,
+        s.condition?.messageId ? ids.get(s.condition.messageId) ?? s.condition.messageId : null]);
+  }
+  return { ids, droppedFiles, droppedConditions };
+}
+
+/** The same step once more, right after it and at the same time; a condition with everything on its paths. */
+export async function duplicateStep(tx: Tx, input: Actor & { id: string; stepId: string; platformMailDomain: string }): Promise<Copied & { stepId: string }> {
+  const a = await editable(tx, input.tenant.id, input.id);
+  const step = a.steps.find((s) => s.id === input.stepId.toLowerCase());
+  if (!step) throw new AutomationError(404, 'not_found');
+  const inside = insideOf(a.steps, step.id), steps = a.steps.filter((s) => s === step || inside.includes(s));
+  if (a.steps.length + steps.length > MAX_FLOW_STEPS) throw new AutomationError(409, 'automation_flow_limit', { max: MAX_FLOW_STEPS });
+  if ([...a.steps, ...steps].filter((s) => s.kind === 'message').length > MAX_STEPS) throw new AutomationError(409, 'automation_steps_limit', { max: MAX_STEPS });
+  const { ids, ...dropped } = await copySteps(tx, input, a.id, steps, Math.max(...a.steps.map((s) => s.position)) + 1);
+  const stepId = ids.get(step.id)!;
+  const next = (await getAutomation(tx, input.tenant.id, a.id))!;
+  await standAfter(tx, input.tenant.id, next, stepId, step.id);
+  await log(tx, input, a.id, 'automation.changed', { what: 'step_duplicated', kind: step.kind, steps: steps.length });
+  return { automation: (await getAutomation(tx, input.tenant.id, a.id))!, stepId, ...dropped };
+}
+
+/** `Name (2)`: the next free number. */
+async function nextName(tx: Tx, tenantId: string, name: string): Promise<string> {
+  const stem = [...name.replace(/ \(\d{1,3}\)$/, '')].slice(0, 54).join('');
+  const taken = new Set((await tx.query<{ n: string }>(`SELECT lower(name::text) AS n FROM automations WHERE tenant_id = $1`, [tenantId])).rows.map((r) => r.n));
+  let i = 2; while (taken.has(`${stem} (${i})`.toLowerCase())) i++;
+  return `${stem} (${i})`;
+}
+
+/**
+ * The whole flow in a new automation: off, never on before, with nobody in it and no numbers. It can be made from one that is
+ * running, which is not touched. What no longer exists is copied as it stands, and turning the copy on is refused for it.
+ */
+export async function duplicateAutomation(tx: Tx, input: Actor & { id: string; platformMailDomain: string }): Promise<Copied> {
+  const tenantId = input.tenant.id;
+  const a = await getAutomation(tx, tenantId, input.id);
+  if (!a) throw new AutomationError(404, 'not_found');
+  await room(tx, tenantId);
+  const id = await withUniqueName(tx, async () => (await tx.query<{ id: string }>(
+    `INSERT INTO automations (tenant_id, name, trigger_kind, trigger_group_id, trigger_file_id, trigger_at, trigger_field, trigger_form_id, trigger_value, trigger_days, repeat_months, created_by, created_at, updated_at)
+     SELECT tenant_id, $3, trigger_kind, trigger_group_id, trigger_file_id, trigger_at, trigger_field, trigger_form_id, trigger_value, trigger_days, repeat_months, $4, $5, $5 FROM automations WHERE tenant_id = $1 AND id = $2 RETURNING id`,
+    [tenantId, a.id, await nextName(tx, tenantId, a.name), input.userId, input.at])).rows[0]!.id);
+  await tx.query(`INSERT INTO automation_exits (tenant_id, automation_id, kind, file_id, group_id) SELECT tenant_id, $3, kind, file_id, group_id FROM automation_exits WHERE tenant_id = $1 AND automation_id = $2`, [tenantId, a.id, id]);
+  const { ids, ...dropped } = await copySteps(tx, input, id, a.steps, 1);
+  await log(tx, input, id, 'automation.duplicated', { from: a.id, steps: ids.size });
+  return { automation: (await getAutomation(tx, tenantId, id))!, ...dropped };
 }
 
 /** The steps that move in time together with this one: what is inside it; and with `following`, everything after it on its own line, with what is inside that. */
@@ -720,6 +807,6 @@ export async function deleteAutomation(tx: Tx, input: Actor & { id: string }): P
   await log(tx, input, input.id, 'automation.deleted', {});
 }
 
-const log = (tx: Tx, a: Actor, id: string, action: 'automation.created' | 'automation.changed' | 'automation.activated' | 'automation.refused' | 'automation.deleted', detail: Record<string, unknown>): Promise<unknown> =>
+const log = (tx: Tx, a: Actor, id: string, action: 'automation.created' | 'automation.duplicated' | 'automation.changed' | 'automation.activated' | 'automation.refused' | 'automation.deleted', detail: Record<string, unknown>): Promise<unknown> =>
   audit(tx, { tenantId: a.tenant.id, action, decision: action === 'automation.refused' ? 'denied' : 'accepted', actorType: 'user', actorUserId: a.userId,
     subjectType: 'automation', subjectId: id, at: a.at, detail });

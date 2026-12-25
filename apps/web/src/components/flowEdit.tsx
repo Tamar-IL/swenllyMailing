@@ -69,6 +69,9 @@ export function StepDialog({ a, open, step, place, slot = null, side = false, mo
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
   }, [open, step?.id, placeKey(place), slotKey]);
   const set = (p: Partial<Draft>) => setD((x) => ({ ...x, ...p }));
+  /** Words the owner typed and has not saved. A choice from a list is made again in a second, and is not asked about. */
+  const was = step ? fromStep(step) : blank(place);
+  const typed = (['subject', 'body', 'note', 'value'] as const).some((k) => d[k].trim() !== was[k].trim());
 
   const submit = async (): Promise<string | void> => {
     if (!step && d.kind === 'message') {
@@ -100,7 +103,7 @@ export function StepDialog({ a, open, step, place, slot = null, side = false, mo
   const options = d.check === 'group' ? keep(usableGroups(refs.groups).map((g) => ({ value: g.id, label: g.name })), c?.groupId, c?.groupName)
     : d.check === 'file' ? keep(refs.files.map((f) => ({ value: f.id, label: f.name })), c?.fileId, c?.fileName)
       : keep([...a.steps.filter((s) => s.kind === 'message').map((s) => ({ value: s.id, label: hf.check.ofThisFlow(s.number ?? 0, bareName(s.subject)) })),
-        ...refs.broadcasts.map((b) => ({ value: b.id, label: b.subject }))], c?.messageId, c?.messageSubject);
+        ...refs.broadcasts.map((b) => ({ value: b.id, label: bareName(b.subject) }))], c?.messageId, c?.messageSubject && bareName(c.messageSubject));
   const places = checks.flatMap((s) => (['yes', 'no'] as const).flatMap((p) => {
     const at: Line = { parentId: s.id, path: p };
     if (step ? !canStand(a.steps, step, at) : d.kind === 'check' && !takesCheck(a.steps, at)) return [];
@@ -109,7 +112,7 @@ export function StepDialog({ a, open, step, place, slot = null, side = false, mo
   }));
 
   return (
-    <EditDialog open={open} width={640} side={side} more={more} title={step ? hf.step.editTitle : hf.step.dialogTitle} submitLabel={step ? hg.auto.save : hg.auto.add} onClose={onClose} onSubmit={submit}>
+    <EditDialog open={open} width={640} side={side} more={more} unsaved={open && typed} title={step ? hf.step.editTitle : hf.step.dialogTitle} submitLabel={step ? hg.auto.save : hg.auto.add} onClose={onClose} onSubmit={submit}>
       {step ? null : (
         <fieldset className="choice-set choice-set--two">
           <legend>{hf.step.kindLegend}</legend>

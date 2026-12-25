@@ -28,21 +28,25 @@ async function nextName(tx: Tx, tenantId: string, name: string): Promise<string>
 
 export type CopyOutcome = { broadcast: BroadcastRow; droppedFiles: number; droppedConditions: number };
 
-async function copyDraft(tx: Tx, input: CopyInput, src: BroadcastRow, audience: AudienceInput | null): Promise<CopyOutcome> {
+/** The words and the design of a message in a new draft, and nothing else of it: no name, no numbers, no approval. */
+export async function copyContent(tx: Tx, input: Omit<CopyInput, 'broadcastId' | 'at'>, src: BroadcastRow, audience: AudienceInput | null): Promise<CopyOutcome> {
   // A picture or a group that is gone is caught when the block is finished, so what was begun is copied as it is.
   const make = (design: unknown): Promise<BroadcastRow> => createDraft(tx, {
     tenant: input.tenant, subject: src.subject, bodyText: src.bodyText, bodyHtml: src.bodyHtml, createdBy: input.userId,
     platformMailDomain: input.platformMailDomain, design, unfinished: src.unfinished, subjectB: src.subjectB, ...(audience ? { audience } : {}),
   });
-  let out: CopyOutcome;
-  try { out = { broadcast: await make(src.design), droppedFiles: 0, droppedConditions: 0 }; }
+  try { return { broadcast: await make(src.design), droppedFiles: 0, droppedConditions: 0 }; }
   catch (err) {
     // The file was removed since, or a group is gone: copy the rest and say what was left out.
     if (!(err instanceof DesignRefused) || src.design === null) throw err;
     const reusable = await withoutGone(tx, input.tenant, input.platformMailDomain, src.design);
     if (reusable.design === null) throw err;
-    out = { broadcast: await make(reusable.design), droppedFiles: reusable.droppedFiles, droppedConditions: reusable.droppedConditions };
+    return { broadcast: await make(reusable.design), droppedFiles: reusable.droppedFiles, droppedConditions: reusable.droppedConditions };
   }
+}
+
+async function copyDraft(tx: Tx, input: CopyInput, src: BroadcastRow, audience: AudienceInput | null): Promise<CopyOutcome> {
+  const out = await copyContent(tx, input, src, audience);
   if (src.internalName !== null || src.folderId !== null) {
     const name = src.internalName === null ? null : await nextName(tx, input.tenant.id, src.internalName);
     await tx.query(`UPDATE broadcasts SET internal_name = $3, folder_id = $4 WHERE tenant_id = $1 AND id = $2`, [input.tenant.id, out.broadcast.id, name, src.folderId]);

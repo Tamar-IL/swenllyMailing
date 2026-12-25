@@ -103,6 +103,8 @@ export const EDITOR_WRITES: readonly EditorRoute[] = [
   { method: 'PATCH', url: '/api/automations/:id', area: ['automations'], why: 'refused while it is on; switching on needs a fresh review by the owner' },
   { method: 'POST', url: '/api/automations/:id/steps', area: ['automations'], why: 'refused while it is on; switching on needs a fresh review by the owner' },
   { method: 'PATCH', url: '/api/automations/:id/steps/:stepId', area: ['automations'], why: 'refused while it is on; switching on needs a fresh review by the owner' },
+  { method: 'POST', url: '/api/automations/:id/duplicate', area: ['automations'], why: 'reads one automation, which they may, and makes a copy that is off; only the owner switches it on' },
+  { method: 'POST', url: '/api/automations/:id/steps/:stepId/duplicate', area: ['automations'], why: 'refused while it is on; switching on needs a fresh review by the owner' },
   { method: 'DELETE', url: '/api/automations/:id/steps/:stepId', area: ['automations'], why: 'refused while it is on, and for a message anybody received' },
   { method: 'POST', url: '/api/account/language', area: 'everyone', why: 'their own screen language' },
   { method: 'POST', url: '/api/businesses/switch', area: 'everyone', why: 'moves their own session between their own businesses' },

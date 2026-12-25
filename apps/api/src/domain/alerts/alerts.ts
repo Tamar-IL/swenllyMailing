@@ -231,7 +231,7 @@ export async function raiseOperatorAlert(
 }
 
 /** An owner met "waiting for our approval": whoever approves accounts hears about it, once in a window for the account. */
-export const raiseApprovalWait = (tx: Tx, queue: Queue, tenantId: string, what: 'broadcast' | 'manual_add', at: Date, windowSeconds: number): Promise<RaiseResult> =>
+export const raiseApprovalWait = (tx: Tx, queue: Queue, tenantId: string, what: 'broadcast' | 'manual_add' | 'automation', at: Date, windowSeconds: number): Promise<RaiseResult> =>
   raiseOperatorAlert(tx, queue, { class: 'account.awaiting_trial_approval', tenantId,
     subject: `trial tenant ${tenantId} is waiting for approval (scripts/billing.ts approve-trial)`, detail: { what } }, at, windowSeconds);
 

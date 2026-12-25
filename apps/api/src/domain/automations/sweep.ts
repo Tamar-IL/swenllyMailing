@@ -414,7 +414,7 @@ async function sendMessage(t: Turn, allowance: number): Promise<number> {
   if (allowance === 0) return 0;
   const r = await tx.query(
     `INSERT INTO broadcast_recipients (tenant_id, broadcast_id, subscriber_id, occurrence, queued_at)
-     SELECT $1, $3, r.subscriber_id, r.occurrence, $4 FROM ${readyFor(t)} AND ${automationWritesSql('$4', 'r.automation_id')}
+     SELECT $1, $3, r.subscriber_id, r.occurrence, $4 FROM ${readyFor(t)} AND ${NOT_ON_THE_HEELS} AND ${automationWritesSql('$4', 'r.automation_id')}
       ORDER BY r.next_due_at, r.id LIMIT $6
      -- Dropped when they left, and they came back into the same go: it never went out, so it goes back in the queue.
      ON CONFLICT (broadcast_id, subscriber_id, occurrence) DO UPDATE SET status = 'queued', skip_reason = NULL, queued_at = $4, sending_at = NULL, send_attempts = 0
@@ -427,6 +427,14 @@ async function sendMessage(t: Turn, allowance: number): Promise<number> {
     subjectType: 'automation', subjectId: t.automationId, at, detail: { people: added } });
   return added;
 }
+
+/**
+ * Mail that piled up while nothing could go out (off, waiting for approval, no allowance left) does not reach a person all at
+ * once: after one message of the flow the next one waits half of the time that was planned between them, at most half a day.
+ * On an ordinary day the planned time is longer than that, so this moves nothing.
+ */
+const NOT_ON_THE_HEELS = `NOT EXISTS (SELECT 1 FROM automation_run_steps l JOIN automation_steps m ON m.id = l.step_id AND m.kind = 'message' JOIN automation_steps me ON me.id = $3
+    WHERE l.run_id = r.id AND l.outcome = 'done' AND l.at > $4::timestamptz - make_interval(mins => least(greatest(me.delay_minutes - m.delay_minutes, 0), 1440)) / 2)`;
 
 const someoneIsStuck = async (t: Turn): Promise<boolean> =>
   ((await t.tx.query(`SELECT 1 FROM ${readyFor(t)} AND ${automationWritesSql('$4', 'r.automation_id')} LIMIT 1`, base(t))).rowCount ?? 0) > 0;

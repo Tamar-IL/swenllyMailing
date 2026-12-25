@@ -104,10 +104,20 @@ export async function reserveBroadcastSends(
  */
 export async function automationAllowance(tx: Tx, tenantId: string): Promise<number> {
   await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('swenlly.billing_quota:' || $1::text, 0))`, [tenantId]);
+  const s = await automationStanding(tx, tenantId);
+  return s.stopped === null ? s.left : 0;
+}
+
+/** Why the messages of automations wait, when they do. `quota` is the only one a new period ends by itself. */
+export type SendingStop = 'approval' | 'inactive' | 'people' | 'quota';
+/** Why nothing of an automation goes out now, for the owner's screen. The same questions, in the same order, as the allowance itself. */
+export async function automationStanding(tx: Tx, tenantId: string): Promise<{ stopped: SendingStop | null; left: number }> {
   const account = await requireAccount(tx, tenantId);
-  if (!SENDING_STATES.includes(account.state) || (account.state === 'trialing' && account.sendsApprovedAt === null)) return 0;
-  if (await activeSubscriberCount(tx, tenantId) > subscriberHardCeiling(account.plan)) return 0;
-  return Math.max(0, account.plan.periodBroadcastSends - await sendsUsedInPeriod(tx, tenantId, account.currentPeriodStart));
+  if (!SENDING_STATES.includes(account.state)) return { stopped: 'inactive', left: 0 };
+  if (account.state === 'trialing' && account.sendsApprovedAt === null) return { stopped: 'approval', left: 0 };
+  if (await activeSubscriberCount(tx, tenantId) > subscriberHardCeiling(account.plan)) return { stopped: 'people', left: 0 };
+  const left = Math.max(0, account.plan.periodBroadcastSends - await sendsUsedInPeriod(tx, tenantId, account.currentPeriodStart));
+  return { stopped: left === 0 ? 'quota' : null, left };
 }
 
 export type UploadEntitlement =

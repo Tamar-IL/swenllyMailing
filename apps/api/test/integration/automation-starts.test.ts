@@ -111,6 +111,10 @@ describe('start: a sign-up form', () => {
       await add(w, a, message('1', 0)); await start(w, a.id);
       await signUp(one, 'dana'); await signUp(two, 'avi'); await person(w, 'mail'); await w.clock.advance(MIN); await tick(w); await tick(w);
       assert.deepEqual(['early', 'dana', 'avi', 'mail'].map((x) => got(w, x)), [[], ['1'], [], []]);
+      // Off for a month: whoever confirmed on its first day does not hear about it now, and whoever confirms after it is on again does.
+      await ok(w, 'POST', `/api/automations/${a.id}/pause`); await signUp(one, 'while'); await pass(w, 30 * DAY);
+      const back = await turnOn(w, a.id); assert.equal(back.ok, true); await tick(w); await signUp(one, 'then'); await w.clock.advance(MIN); await tick(w); await tick(w);
+      assert.deepEqual([got(w, 'while'), got(w, 'then')], [[], ['1']]);
       const refused = await call(w, 'DELETE', `/api/forms/${one.id}`);
       assert.deepEqual([refused.status, refused.body['error']], [409, 'form_in_use']); assert.match(JSON.stringify(refused.body), /סדרה/);
       await ok(w, 'DELETE', `/api/forms/${two.id}`);

@@ -1135,8 +1135,12 @@ export type AutomationStep = {
   /** A step that sets or clears one of the owner's own fields. The value is as the field keeps it. */
   fieldId: string | null; fieldName: string | null; fieldKind: 'text' | 'date' | 'number' | null; fieldValue: string | null;
   sent: number; waiting: number; upcoming: number; skipped: number; left: Partial<Record<LeftReason, number>>; answers: { yes: number; no: number } | null;
+  /** What it points at is archived or gone: the automation cannot be turned on like this. */
+  broken: 'group' | 'file' | 'field' | 'message' | null;
 };
-export type AutomationExit = { kind: 'file' | 'group'; fileId: string | null; fileName: string | null; groupId: string | null; groupName: string | null };
+export type AutomationExit = { kind: 'file' | 'group'; fileId: string | null; fileName: string | null; groupId: string | null; groupName: string | null; broken: boolean };
+/** Why the messages of automations wait, when they do. */
+export type SendingStop = 'approval' | 'inactive' | 'people' | 'quota';
 export type AutomationView = {
   id: string; name: string; status: 'draft' | 'active' | 'paused';
   trigger: {
@@ -1144,7 +1148,7 @@ export type AutomationView = {
     at: string | null; fieldId: string | null; fieldName: string | null; people: number | null; byDate: boolean; maxRepeatMonths: number;
     fieldKind: 'text' | 'date' | 'number' | null; formId: string | null; formName: string | null;
     /** `field_set`: the value it was set to, `null` = any. `days`: after the date (before it when negative), or without a sign of life. */
-    value: string | null; days: number | null;
+    value: string | null; days: number | null; broken: boolean;
   };
   /** `null`: once per person. N: again when they come back, at most once in N months. */
   repeatMonths: number | null;

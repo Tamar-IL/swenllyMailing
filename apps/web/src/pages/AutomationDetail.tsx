@@ -14,18 +14,20 @@ import { ExitsDialog, RepeatDialog, StepDialog, WaitDialog, type Place } from '.
 import { TrialDialog } from '../components/flowTrial.tsx';
 import { ExitList, FlowView, StepNumbers, pathWord, stepTitle } from '../components/flowView.tsx';
 import { FlowMap, MapNode } from '../components/flowMap.tsx';
-import { ActivateDialog, StepContent, composerLink } from '../components/automationActivate.tsx';
+import { ActivateDialog, StepContent, StoppedNote, composerLink } from '../components/automationActivate.tsx';
+import { droppedSentences } from '../components/automationCopies.tsx';
 import { statusClass } from './Automations.tsx';
 import { account } from '../i18n/index.ts';
 const ownerOnly = account.ownerOnly;
 import { main as he } from '../i18n/index.ts';
 import { flows as hf } from '../i18n/index.ts';
 import { growth as hg } from '../i18n/index.ts';
-import { api, type AutomationStep, type AutomationView, type DateFieldOption } from '../lib/api.ts';
+import { api, type AutomationStep, type AutomationView, type CopyOutcome, type DateFieldOption, type SendingStop } from '../lib/api.ts';
 import { insideOf, moveBody, placeBody, type MoveBody, type Slot } from '../lib/flow.ts';
 import { formatDateTime } from '../lib/format.ts';
 import { useIsOwner, useQuery, useToast } from '../lib/hooks.tsx';
 
+type Dropped = Pick<CopyOutcome, 'droppedFiles' | 'droppedConditions'>;
 type Dialog =
   | { kind: 'activate' } | { kind: 'rename' } | { kind: 'delete' } | { kind: 'trigger' } | { kind: 'exits' } | { kind: 'repeat' } | { kind: 'trial' }
   | { kind: 'step'; step: AutomationStep | null; place: Place; slot?: Slot; side?: boolean } | { kind: 'wait'; step: AutomationStep }
@@ -46,7 +48,7 @@ export function AutomationDetailScreen() {
   const navigate = useNavigate();
   const owner = useIsOwner();
   const toast = useToast();
-  const q = useQuery<{ automation: AutomationView }>(`/api/automations/${id}`);
+  const q = useQuery<{ automation: AutomationView; sendingStopped?: SendingStop | null }>(`/api/automations/${id}`);
   const [local, setLocal] = useState<AutomationView | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [busy, setBusy] = useState(false);
@@ -75,6 +77,8 @@ export function AutomationDetailScreen() {
 
   const active = a.status === 'active';
   const steps = a.steps;
+  /** The allowance can run out between two looks at it, and then only the last sweep knows. */
+  const stopped: SendingStop | null = q.data?.sendingStopped ?? (a.planLimitedAt ? 'quota' : null);
   const ran = a.activatedAt !== null;
   const show = (d: Dialog) => { setError(null); setDialog(d); };
 
@@ -100,6 +104,18 @@ export function AutomationDetailScreen() {
   const removeStep = (step: AutomationStep) => run(async () => {
     const out = await api<{ automation: AutomationView }>(`/api/automations/${a.id}/steps/${step.id}${insideOf(steps, step.id).length > 0 ? '?inside=1' : ''}`, { method: 'DELETE' });
     apply(out.automation); close(); toast(hf.step.removed);
+  });
+  /** What could not be copied is said with it. */
+  const copied = (said: string, out: Pick<CopyOutcome, 'droppedFiles' | 'droppedConditions'>) => toast([said, ...droppedSentences(out)].join(' '));
+  const duplicate = () => run(async () => {
+    const out = await api<Dropped & { automation: AutomationView }>(`/api/automations/${a.id}/duplicate`, { method: 'POST' });
+    copied(hf.copy.done, out); navigate(`/automations/${out.automation.id}`);
+  });
+  /** The copy happens at the same moment as the step itself, so how long to wait before it is asked at once. */
+  const duplicateStep = (step: AutomationStep) => run(async () => {
+    const out = await api<Dropped & { automation: AutomationView; stepId: string }>(`/api/automations/${a.id}/steps/${step.id}/duplicate`, { method: 'POST' });
+    apply(out.automation); copied(step.kind === 'check' && insideOf(steps, step.id).length > 0 ? hf.step.duplicatedWay : hf.step.duplicated, out);
+    show({ kind: 'wait', step: out.automation.steps.find((s) => s.id === out.stepId)! });
   });
   const place = (stepId: string, body: MoveBody, then: (next: AutomationView) => void) => run(async () => {
     const next = await saveAutomation(`/api/automations/${a.id}/steps/${stepId}`, body);
@@ -202,7 +218,8 @@ export function AutomationDetailScreen() {
             </div>
           </InfoStrip>
         ) : null}
-        {a.planLimitedAt ? <InfoStrip tone="warn"><p>{hf.flow.planLimited}</p></InfoStrip> : null}
+        {active && stopped ? <StoppedNote why={stopped} /> : null}
+        {a.trigger.broken ? <InfoStrip tone="warn"><p>{a.activatedAt === null ? hf.copy.startGone : hf.copy.startGoneFixed}</p></InfoStrip> : null}
         {ran ? (
           <ul className="flow-people">
             <li>{hf.flow.now(a.people.active)}</li><li>{hf.flow.finished(a.people.finished)}</li><li>{hf.flow.leftAll(a.people.left)}</li>
@@ -250,6 +267,7 @@ export function AutomationDetailScreen() {
                     <>
                       <Button variant={isMessage ? 'quiet' : 'secondary'} size="sm" aria-label={`${isMessage ? hg.auto.changeDelay : hf.step.edit}: ${title}`}
                         onClick={() => show({ kind: 'step', step: s, place: null })}>{isMessage ? hg.auto.changeDelay : hf.step.edit}</Button>
+                      <Button variant="quiet" size="sm" aria-label={`${hf.step.duplicate}: ${title}`} onClick={() => void duplicateStep(s)}>{hf.step.duplicate}</Button>
                       {removable(s) ? <Button variant="quiet" size="sm" aria-label={`${hf.step.remove}: ${title}`} onClick={() => show({ kind: 'remove', step: s })}>{hf.step.remove}</Button> : null}
                     </>
                   )}
@@ -267,11 +285,12 @@ export function AutomationDetailScreen() {
 
       <div className="head-actions">
         <Button variant="quiet" onClick={() => { setError(null); setDialog({ kind: 'rename' }); }}>{hg.auto.rename}</Button>
+        <Button variant="quiet" loading={busy} onClick={() => void duplicate()}>{hf.copy.open}</Button>
         {active || !owner ? null : <Button variant="destructive" onClick={() => { setError(null); setDialog({ kind: 'delete' }); }}>{hg.auto.delete}</Button>}
       </div>
 
       <ActivateDialog
-        automation={a} open={dialog?.kind === 'activate'} onClose={close}
+        automation={a} stopped={stopped} open={dialog?.kind === 'activate'} onClose={close}
         onDone={(next) => { apply(next); setDialog(null); toast(hg.auto.activated); }}
         onStale={q.refetch}
       />
@@ -279,7 +298,7 @@ export function AutomationDetailScreen() {
       <TriggerDialog a={a} open={dialog?.kind === 'trigger'} onClose={close} onSaved={(n) => { apply(n); setDialog(null); }} />
       <StepDialog a={a} open={dialog?.kind === 'step'} step={dialog?.kind === 'step' ? dialog.step : null} place={dialog?.kind === 'step' ? dialog.place : null} onClose={close}
         slot={dialog?.kind === 'step' ? dialog.slot ?? null : null} side={dialog?.kind === 'step' && dialog.side === true}
-        more={dialog?.kind === 'step' && dialog.side && dialog.step ? <StepMore a={a} step={dialog.step} removable={removable(dialog.step)} onMove={(s) => { close(); setMoving(s.id); }} onRemove={(s) => show({ kind: 'remove', step: s })} /> : null}
+        more={dialog?.kind === 'step' && dialog.side && dialog.step ? <StepMore a={a} step={dialog.step} removable={removable(dialog.step)} onMove={(s) => { close(); setMoving(s.id); }} onDuplicate={(s) => void duplicateStep(s)} onRemove={(s) => show({ kind: 'remove', step: s })} /> : null}
         onSaved={(n) => { if (n.steps.length > steps.length) toast(hf.step.added); apply(n); setDialog(null); }} />
       <WaitDialog a={a} step={dialog?.kind === 'wait' ? dialog.step : null} onClose={close} onSaved={(n) => { apply(n); setDialog(null); }} />
       <Modal open={dialog?.kind === 'read'} side title={hf.map.details} onClose={close} footer={<Button variant="secondary" onClick={close}>{hg.auto.close}</Button>}>
@@ -324,14 +343,15 @@ export function AutomationDetailScreen() {
 }
 
 /** Under the form in the panel: things done at once. */
-function StepMore({ a, step: s, removable, onMove, onRemove }: { a: AutomationView; step: AutomationStep; removable: boolean; onMove: (s: AutomationStep) => void; onRemove: (s: AutomationStep) => void }) {
+function StepMore({ a, step: s, removable, onMove, onDuplicate, onRemove }: { onDuplicate: (s: AutomationStep) => void; a: AutomationView; step: AutomationStep; removable: boolean; onMove: (s: AutomationStep) => void; onRemove: (s: AutomationStep) => void }) {
   return (
     <>
       {s.broadcastId ? <StepContent broadcastId={s.broadcastId} /> : null}
-      <div className="panel-actions">
+      <div className="panel-actions" data-leaves>
         {s.kind === 'message' ? <Link className="btn btn--secondary btn--sm" to={composerLink(s.id, a.id)}>{hf.map.writeMail}</Link> : null}
         {s.kind === 'message' && s.sent > 0 ? <Link className="btn btn--quiet btn--sm" to={`/broadcasts/${s.id}`}>{hg.auto.report}</Link> : null}
         {a.steps.length > 1 ? <Button variant="secondary" size="sm" type="button" onClick={() => onMove(s)}>{hf.map.move}</Button> : null}
+        <Button variant="secondary" size="sm" type="button" onClick={() => onDuplicate(s)}>{hf.step.duplicate}</Button>
         {removable ? <Button variant="quiet" size="sm" type="button" onClick={() => onRemove(s)}>{hf.step.remove}</Button> : <p className="footnote">{hf.map.keptSent}</p>}
       </div>
     </>

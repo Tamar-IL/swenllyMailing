@@ -56,7 +56,7 @@ export const auto = {
   triggerTitle: 'When it starts',
   changeTrigger: 'Change',
   triggerFixed: 'Once an automation has been turned on, you can’t change its starting point.',
-  onlyRecent: 'An email that came due in the last week, including while paused, is sent now to people who haven’t had it. An email you added after first turning it on goes only to people this happens to from when you added it.',
+  onlyRecent: 'An email that came due in the last week, including while paused, is sent now to people who haven’t had it, and if several piled up for one person they go out one by one. An email you added after first turning it on goes only to people this happens to from when you added it.',
   onlyNew: 'Only people this happens to from the moment you turn it on. People already on the list get nothing.',
   stepSubject: 'Email subject',
   stepBody: 'Email content',

@@ -1,0 +1,45 @@
+/* Element defaults: a bare control is already a Laiby control. */
+* { box-sizing: border-box; scrollbar-width: none; }
+*::-webkit-scrollbar { display: none; }
+body { margin: 0; background: var(--surface); color: var(--text); font: var(--text-15)/var(--leading) var(--font); letter-spacing: var(--track); -webkit-font-smoothing: antialiased; }
+#root { display: contents; }
+button, input, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
+button { display: inline-flex; align-items: center; justify-content: center; gap: 9px; border: 0; padding: 8px 10px; cursor: pointer; background: none; border-radius: var(--r-control); transition: var(--t); -webkit-touch-callout: none; }
+button:hover { background: var(--fill-hover); }
+button:active { transform: scale(.97); }
+button:disabled { opacity: .4; cursor: default; }
+:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+::selection { background: var(--selection); }
+h1, h2, h3, p { margin: 0; }
+h2 { font-size: var(--text-21); letter-spacing: var(--track-title); }
+small { font-size: var(--text-13); color: var(--text-muted); }
+svg { width: var(--icon); height: var(--icon); flex: none; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+textarea { resize: none; border: 0; width: 100%; height: 67px; outline: none; font-size: var(--text-17); background: none; padding: 3px 6px; }
+textarea::placeholder { color: var(--text-placeholder); opacity: 1; }
+input { width: 100%; border: 1px solid var(--line-input); padding: 10px; border-radius: var(--r-control); margin: 5px 0 15px; font-size: var(--text-15); }
+input::placeholder { color: var(--text-placeholder); opacity: 1; }
+input[type=search]::-webkit-search-cancel-button { display: none; }
+
+.row, .bar { display: flex; align-items: center; gap: 12px; }
+.bar { justify-content: space-between; }
+
+/* Button hierarchy: one .dark per view, .line for alternatives, bare for everything else. */
+.dark { background: var(--pine); color: var(--text-inverse); }
+.dark:hover { background: var(--pine-hover); }
+.line { border: 1px solid var(--line); background: var(--surface); }
+.line:hover { background: var(--paper); }
+.danger { color: var(--danger); }
+.danger:hover { background: var(--danger-soft); }
+.red { background: var(--danger-fill); color: var(--text-inverse); }
+.red:hover { background: var(--danger-fill-hover); }
+
+@keyframes rise { from { opacity: 0; translate: 0 9px; } }
+@keyframes slidein { from { opacity: 0; transform: translateY(11px); } }
+@keyframes enter { from { opacity: 0; translate: -12px 0; } }
+@keyframes unfold { from { opacity: 0; clip-path: inset(0 0 0 35%); } to { opacity: 1; clip-path: inset(0); } }
+@keyframes tipIn { from { opacity: 0; translate: 0 2px; } }
+@keyframes weave { 0%, 100% { transform: scaleX(0); opacity: .06; } 21%, 61% { transform: scaleX(1); opacity: 1; } 89% { transform: scaleX(0); opacity: .06; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  ::view-transition-group(*), ::view-transition-new(*), ::view-transition-old(*) { animation: none !important; }
+}

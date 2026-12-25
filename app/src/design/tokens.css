@@ -1,0 +1,137 @@
+/* Laiby design tokens. Every value is measured from design/reference/laiby-workspace-v12.html.
+   This is the only stylesheet allowed to contain raw colour literals (npm run lint:design). */
+:root {
+  /* Brand primitives. Use the semantic roles below in components. */
+  --pine: #003e35;
+  --pine-hover: #07594c;
+  --pine-deep: #002f2b;
+  --lime: #dcfa47;
+  --lime-hover: #d1ee39;
+  --mint: #cae6d8;
+  --paper: #f4f7f0;
+  --white: #fff;
+
+  /* Text */
+  --text: var(--pine);
+  --text-nav: #153f38;
+  --text-icon: #23493f;
+  --text-label: #416057;
+  --text-muted: #536b64;
+  --text-subtle: #65786f;
+  --text-placeholder: #74857f;
+  --text-inverse: var(--white);
+
+  /* Surfaces, from the page down to sunken panels */
+  --surface: var(--white);
+  --surface-raised: #fbfcf9;
+  --surface-side: #f7f9f6;
+  --surface-sunken: #f0f4ef;
+  --surface-avatar: #dbe7de;
+  --surface-code: #102e2b;
+  --text-code: #ecf8ed;
+
+  /* Interaction fills */
+  --fill-hover: #748f8120;
+  --fill-row: #003e350e;
+  --fill-soft: #edf4ee;
+  --fill-lit: #e5f0e8;
+  --fill-selected: #e0ebe2;
+  --fill-active: #d4e5dc;
+  --fill-quote: #003e3509;
+  --fill-off: #d6e0d9;
+  --fill-inverse: #ffffff10;
+
+  /* Lines */
+  --line: #003e351c;
+  --line-soft: #003e3510;
+  --line-solid: #dce6df;
+  --line-card: #d4e3da;
+  --line-control: #bfcec8;
+  --line-input: #adc3b8;
+  --line-hover: #8faea2;
+  --line-focus: #70968a;
+  --line-quote: #679282;
+  --line-flow: #95b2a5;
+  --line-lime: #dcfa4733;
+
+  /* State */
+  --select: #19725d;
+  --select-soft: #5a9b7f22;
+  --focus-ring: #479986;
+  --focus-halo: #e3eee8;
+  --status-live: #649778;
+  --danger: #ab282a;
+  --danger-fill: #aa2424;
+  --danger-fill-hover: #922020;
+  --danger-soft: #fff2f2;
+  --thumb: #153c323b;
+  --thumb-hover: #153c3275;
+  --selection: #d6efd9;
+  --selection-dark: #2c6756;
+  --scrim: #00282166;
+  --scrim-light: #05201a4d;
+  --scrim-panel: #002a2655;
+
+  /* Type */
+  --font: "DM Sans", D, "Noto Sans Hebrew", H, Arial, sans-serif;
+  --font-code: Consolas, monospace;
+  --text-10: 11px;   /* save state, version mark */
+  --text-12: 12px;   /* group headings, hints, table heads */
+  --text-13: 13px;   /* meta, chips, secondary buttons */
+  --text-14: 14px;   /* controls, navigation, table rows */
+  --text-15: 15px;   /* body, screen titles */
+  --text-16: 16px;   /* conversation, search */
+  --text-17: 17px;   /* composer, compact dialog title */
+  --text-21: 21px;   /* dialog title */
+  --text-hero: clamp(35px, 3.2vw, 53px); /* one per product: the workspace greeting */
+  --leading: 1.55;
+  --leading-read: 1.78;
+  --track: -.012em;
+  --track-title: -.035em;
+  --track-hero: -.045em;
+
+  /* Space: the steps that recur in the reference */
+  --s-1: 2px;  --s-2: 4px;  --s-3: 7px;  --s-4: 9px;  --s-5: 12px;
+  --s-6: 15px; --s-7: 18px; --s-8: 24px; --s-9: 30px; --s-10: 42px;
+
+  /* Size */
+  --icon: 19px; --icon-s: 16px; --icon-xs: 14px;
+  --control: 40px; --control-s: 36px; --control-xs: 31px;
+  --head: 65px; --head-page: 73px;
+  --side: 226px; --side-min: 215px; --side-max: 390px; --slim: 60px;
+  --measure: 715px; --detail: 400px;
+
+  /* Radius grows with the size of the object */
+  --r-tag: 5px; --r-s: 7px; --r-field: 8px; --r-control: 9px; --r-pop: 12px;
+  --r-float: 13px; --r-card: 14px; --r-bubble: 17px; --r-dialog: 18px; --r-composer: 21px; --r-pill: 40px;
+
+  /* Elevation */
+  --e-object: 0 2px 3px #003e3505, 0 5px 14px #003e3506;
+  --e-object-hover: 0 4px 18px #003e3513;
+  --e-composer: 0 4px 10px #003e3505, 0 15px 42px #003e350b;
+  --e-composer-focus: 0 0 0 3px var(--focus-halo), 0 10px 34px #003e3510;
+  --e-tool: 0 3px 14px #00261c13, 0 1px 2px #00261c09;
+  --e-float: 0 4px 12px #001a140a, 0 12px 38px #001a1417;
+  --e-menu: 0 12px 36px #00261c1a, 0 2px 5px #00261c09;
+  --e-dialog: 0 20px 100px #003e3526;
+  --e-finder: 0 22px 85px #001d1733;
+  --e-inspector: 0 25px 90px #00251f30;
+  --e-tip: 0 4px 14px #003e351f, 0 1px 3px #003e351a;
+  --e-mail: 0 8px 24px #003e350c;
+
+  /* Motion */
+  --t-fast: .14s; --t: .2s; --t-panel: .32s; --t-object: .38s;
+  --ease: cubic-bezier(.22, .75, .2, 1);
+
+  /* Layers */
+  --z-divider: 2; --z-tool: 6; --z-overlay: 8; --z-thumb: 10; --z-toast: 60; --z-menu: 42; --z-float: 55; --z-tip: 9999;
+  /* Workspace canvas */
+  --dot: #003e3514;
+  --e-composer-docked: 0 9px 32px #003e350d, 0 2px 4px #003e3507;
+  --fill-caret: #a8c9ab1a;
+  --poster-shade: linear-gradient(270deg, #002f2beb 2%, #002f2b80 45%, transparent 88%);
+  --e-node: 0 5px 12px #003e3510;
+  --e-wait: 0 2px 6px #003e3506;
+  --scrim-inspector: #00241d40;
+}
+/* Breakpoints (CSS cannot read variables in media queries): 390 / 450 / 680 / 850 / 1130. */

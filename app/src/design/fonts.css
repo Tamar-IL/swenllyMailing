@@ -1,0 +1,6 @@
+/* Embedded subsets shipped with the approved prototype (SIL OFL, see assets/fonts/OFL.txt).
+   Only weights 400 and 700 exist. Never ask for 500 or 600. */
+@font-face { font-family: H; unicode-range: U+0590-05FF; src: url('../assets/fonts/noto-sans-hebrew-400.woff') format('woff'); font-display: swap; }
+@font-face { font-family: H; unicode-range: U+0590-05FF; font-weight: 700; src: url('../assets/fonts/noto-sans-hebrew-700.woff') format('woff'); font-display: swap; }
+@font-face { font-family: D; unicode-range: U+0000-00FF; src: url('../assets/fonts/dm-sans-400.woff') format('woff'); font-display: swap; }
+@font-face { font-family: D; unicode-range: U+0000-00FF; font-weight: 700; src: url('../assets/fonts/dm-sans-700.woff') format('woff'); font-display: swap; }

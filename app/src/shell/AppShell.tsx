@@ -1,0 +1,129 @@
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { Button, IconButton, Logo } from '../ui/core'
+import { openMenu, confirmDialog, toast, closeDialog, onDialogOpen, openDialog } from '../ui/overlay'
+import * as d from '../workspace/dialogs'
+import type { Doc } from '../workspace/model'
+import { emit, newSession, openChat, removeDoc, save, sideFits, toggleSide, useWorkspace, ws } from '../workspace/store'
+import { navigate, useRoute } from './router'
+
+const NAV = [{ to: 'campaigns', label: 'דיוורים', icon: 'mail' }, { to: 'subscribers', label: 'מנויים', icon: 'contacts' }] as const
+const REFERENCE = location.hash.includes('reference') // hides the added links, for overlay comparison with the prototype
+const go = (to: string) => { ws.overlay = false; navigate(to) }
+
+function chatMenu(doc: Doc, el: HTMLElement) {
+  openMenu(el, [
+    { icon: 'pencil', label: 'שינוי שם', run: () => d.rename(doc) },
+    { icon: doc.unread ? 'check' : 'envelope', label: doc.unread ? 'סימון כנקראה' : 'סימון כלא נקראה', run: () => { doc.unread = !doc.unread; save(); emit() } },
+    { icon: 'pin', label: doc.pin ? 'ביטול נעיצה' : 'נעיצה', run: () => { doc.pin = !doc.pin; save(); emit() } },
+    { icon: 'trash', label: 'מחיקה', danger: true, run: () => confirmDialog({ title: 'למחוק את השיחה?', text: `השיחה ״${doc.title}״ תימחק מההיסטוריה במכשיר הזה.`, action: 'מחיקת השיחה', run: () => { removeDoc(doc); toast('השיחה נמחקה') } }) },
+  ])
+}
+
+function History() {
+  const { data, current } = useWorkspace(), route = useRoute()
+  const groups = ['נעוצות', 'היום', 'אתמול', 'השבוע'].map((day) => ({ day, docs: data.filter((x) => (x.pin ? 'נעוצות' : x.day) === day) })).filter((g) => g.docs.length)
+  if (!groups.length) return <small>השיחות שלך יופיעו כאן</small>
+  return groups.flatMap((g) => [
+    <div className="group" key={g.day}>{g.day}</div>,
+    ...g.docs.map((x) => (
+      <div key={x.id} className={'hist' + (current === x && route.path === '' ? ' selected' : '') + (x.unread ? ' unread' : '')}>
+        <button type="button" onClick={() => openChat(x.id)} data-tip={x.title} data-tip-overflow=""><span>{x.title}</span></button>
+        <IconButton icon="dots" label="אפשרויות שיחה" cls="dots" aria-haspopup="menu" onClick={(e) => chatMenu(x, e.currentTarget)} />
+      </div>
+    )),
+  ])
+}
+
+const Nav = ({ compact }: { compact?: boolean }) => {
+  const route = useRoute()
+  if (REFERENCE) return null
+  return NAV.map((n) => <Button key={n.to} icon={n.icon} aria-label={compact ? n.label : undefined} tip={compact ? n.label : undefined} aria-current={route.path === n.to || (n.to === 'subscribers' && route.path === 'import') ? 'page' : undefined} onClick={() => go(n.to)}>{!compact && n.label}</Button>)
+}
+
+export function Sidebar() {
+  return (
+    <aside aria-label="ניווט והיסטוריה">
+      <div className="bar"><Logo /><div className="row"><IconButton icon="find" label="חיפוש בשיחות" onClick={d.finder} /><IconButton icon="menu" label="כיווץ סרגל הצד" onClick={toggleSide} /></div></div>
+      <nav className="actions" aria-label="ראשי">
+        <Button icon="compose" onClick={() => newSession()}>שיחה חדשה</Button>
+        <Nav />
+        <Button icon="star" aria-label="מועדפים" onClick={d.favorites}>מועדפים</Button>
+      </nav>
+      <div className="list"><History /></div>
+      <div className="profile"><div className="avatar">תא</div><div><b>תמר אביטן</b><small>סטודיו אגוז · חשבון הדגמה</small></div></div>
+    </aside>
+  )
+}
+function SlimSidebar() {
+  return (
+    <aside className="slim" aria-label="ניווט">
+      <IconButton icon="menu" label="הרחבת סרגל הצד" onClick={toggleSide} />
+      <nav className="actions" aria-label="ראשי"><IconButton icon="compose" label="שיחה חדשה" onClick={() => newSession()} /><IconButton icon="find" label="חיפוש בשיחות" onClick={d.finder} /><Nav compact /></nav>
+      <IconButton icon="star" label="מועדפים" onClick={d.favorites} />
+      <div className="avatar">תא</div>
+    </aside>
+  )
+}
+
+/* Pane sizes live on <main> as --sw and --pct, exactly as in the prototype. */
+function sizes(main: HTMLElement) {
+  const pair = () => main.querySelector<HTMLElement>('.pair')?.offsetWidth || 0
+  const split = !!main.querySelector('.divide')
+  if (sideFits()) ws.sw = Math.min(Math.max(ws.sw, 215), Math.min(390, innerWidth - (split || pair() ? 790 : 520)))
+  main.style.setProperty('--sw', ws.sw + 'px')
+  const w = pair(), min = w ? Math.min(49, 37000 / w) : 30
+  ws.pct = Math.max(min, Math.min(100 - min, ws.pct))
+  main.style.setProperty('--pct', ws.pct + '%')
+  main.querySelectorAll('.divider').forEach((el) => {
+    const s = el.classList.contains('historybar')
+    el.setAttribute('aria-valuenow', String(Math.round(s ? ws.sw : ws.pct)))
+    el.setAttribute('aria-valuemin', String(s ? 215 : Math.ceil(min))); el.setAttribute('aria-valuemax', String(s ? 390 : Math.round(100 - min)))
+  })
+}
+export function Divider({ side }: { side?: boolean }) {
+  const main = (el: Element) => el.closest('main')!
+  const reset = (el: Element) => { if (side) ws.sw = 226; else ws.pct = 53; sizes(main(el)) }
+  return (
+    <div
+      tabIndex={0} role="separator" aria-orientation="vertical" aria-label={side ? 'רוחב ההיסטוריה' : 'רוחב התוצר'} data-tip="גרירה לשינוי רוחב · לחיצה כפולה לאיפוס"
+      className={'divider ' + (side ? 'historybar' : 'divide')} onDoubleClick={(e) => reset(e.currentTarget)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') return reset(e.currentTarget)
+        if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return
+        e.preventDefault(); const n = e.key === 'ArrowLeft' ? 1 : -1
+        if (side) ws.sw += n * 16; else ws.pct -= n * 3
+        sizes(main(e.currentTarget))
+      }}
+      onPointerDown={(e) => {
+        const el = e.currentTarget, m = main(el)
+        el.setPointerCapture(e.pointerId); m.classList.add('drag')
+        el.onpointermove = (p) => { if (side) ws.sw = innerWidth - p.clientX; else ws.pct = p.clientX / m.querySelector<HTMLElement>('.pair')!.offsetWidth * 100; sizes(m) }
+        el.onlostpointercapture = () => { m.classList.remove('drag'); el.onpointermove = null }
+      }}
+    />
+  )
+}
+
+/** Every screen renders inside this shell. `cls` carries the pane layout (split, solo, focus, view). */
+export function AppShell({ cls = '', children }: { cls?: string; children: ReactNode }) {
+  const { collapsed, overlay } = useWorkspace(), ref = useRef<HTMLElement>(null)
+  useLayoutEffect(() => sizes(ref.current!))
+  useEffect(() => {
+    let last = innerWidth
+    const f = () => { if (innerWidth === last) return; last = innerWidth; if (innerWidth <= 850 && ws.layout === 'focus') { ws.view = true; ws.layout = 'split' } if (sideFits()) ws.overlay = false; emit() }
+    window.addEventListener('resize', f)
+    return () => window.removeEventListener('resize', f)
+  }, [])
+  useEffect(() => onDialogOpen(() => { if (ws.overlay) { ws.overlay = false; emit() } }), [])
+  return (
+    <>
+      <main ref={ref} className={cls}>
+        {sideFits() && (collapsed ? <SlimSidebar /> : <><Sidebar /><Divider side /></>)}
+        {children}
+      </main>
+      {overlay && <div className="overlay" onClick={(e) => { if ((e.target as Element).className === 'overlay') toggleSide() }}><Sidebar /></div>}
+    </>
+  )
+}
+export const MenuButton = () => (sideFits() ? null : <IconButton icon="menu" label="היסטוריית שיחות" onClick={toggleSide} />)
+export const DemoBadge = ({ children }: { children: ReactNode }) => <button type="button" className="demo" onClick={() => openDialog({ title: 'מצב הדגמה', body: <>{children}<Button cls="dark" onClick={closeDialog}>הבנתי</Button></> })}>מצב הדגמה</button>

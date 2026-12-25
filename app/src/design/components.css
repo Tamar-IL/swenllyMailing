@@ -1,0 +1,40 @@
+/* Controls and data display. New patterns are composed from tokens and the reference's own controls. */
+.grow { flex: 1; min-width: 0; text-align: start; }
+.placeholder { color: var(--text-placeholder); }
+.error { color: var(--danger); }
+.link { padding: 4px 8px; font-weight: 700; font-size: var(--text-13); white-space: nowrap; }
+
+.select { width: 100%; justify-content: space-between; background: var(--surface); border: 1px solid var(--line-control); border-radius: var(--r-field); padding: 9px 12px; font-size: var(--text-14); line-height: 1.5; min-width: 0; }
+.select:hover { background: var(--surface); border-color: var(--line-hover); }
+.select:active { transform: none; }
+.select[aria-expanded=true] { border-color: var(--line-focus); box-shadow: 0 0 0 2px var(--focus-halo); }
+.select[aria-invalid=true] { border-color: var(--danger); }
+.select .grow { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.select .grow[dir=ltr] { text-align: right; }
+.select svg { width: 15px; height: 15px; color: var(--text-subtle); transition: transform var(--t); }
+.select[aria-expanded=true] svg { transform: rotate(180deg); }
+.sBody .select { height: var(--control-s); padding: 6px 10px; border-color: var(--line-solid); }
+.sBody .fieldLabel { display: grid; gap: 5px; font-size: var(--text-12); color: var(--text-label); min-width: 0; }
+.listbox { outline: 0; display: flex; flex-direction: column; }
+.float.menuSelect { overflow: hidden; }
+.options { max-height: min(264px, 46dvh); overflow: auto; display: grid; gap: 1px; }
+.options button { width: 100%; justify-content: flex-start; padding: 8px 10px; border-radius: var(--r-field); }
+.options button:hover { background: none; }
+.options button.on { background: var(--fill-soft); }
+.options button:active { transform: none; }
+.options .grow[dir=ltr] { text-align: right; }
+.options small { font-size: var(--text-12); }
+.options svg { width: 15px; height: 15px; }
+.options .none { font-size: var(--text-13); padding: 12px 10px; color: var(--text-subtle); }
+.searchline { display: flex; align-items: center; gap: 9px; padding: 5px 10px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line-soft); }
+.searchline input { margin: 0; border: 0; padding: 3px 0; outline: 0; font-size: var(--text-14); }
+
+.sw { display: flex; align-items: center; gap: 9px; width: fit-content; cursor: pointer; font-size: var(--text-13); }
+.sBody .sw { font-size: var(--text-12); color: var(--text-label); }
+input[role=switch] { appearance: none; flex: none; width: 31px; height: 18px; margin: 0; padding: 0; background: var(--fill-off); border: 0; border-radius: var(--r-pop); position: relative; cursor: pointer; transition: background .18s; }
+input[role=switch]:checked { background: var(--pine); }
+input[role=switch]::before { content: ''; width: 12px; height: 12px; border-radius: 50%; background: var(--white); position: absolute; right: 3px; top: 3px; transition: .18s; }
+input[role=switch]:checked::before { transform: translateX(-13px); background: var(--lime); }
+.sTabs { display: flex; gap: 3px; padding: 3px; background: var(--surface-sunken); border-radius: 10px; }
+.sTabs button { flex: 1; font-size: var(--text-13); padding: 6px 3px; color: var(--text-muted); border-radius: var(--r-s); }
+.sTabs [aria-pressed=true] { background: var(--surface); color: var(--text); font-weight: 700; box-shadow: 0 1px 4px var(--line-soft); }

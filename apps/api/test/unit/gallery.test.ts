@@ -6,8 +6,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { designBodyText } from '../../src/domain/design/content.ts';
-import { GALLERY, GALLERY_CATEGORIES, gallerySummary, sampleWordsIn } from '../../src/domain/design/gallery.ts';
+import { GALLERY, GALLERY_CATEGORIES, gallerySummary, sampleWordsIn, type GalleryItem } from '../../src/domain/design/gallery.ts';
 import { markedSamples } from '../../src/domain/design/gallery/build.ts';
 import { parseDesign, type Block, type EmailDesign } from '../../src/domain/design/model.ts';
 import { NOBODY } from '../../src/domain/design/personalize.ts';
@@ -39,6 +40,23 @@ function tooAlike(items: readonly { key: string; design: EmailDesign }[]): strin
   return out.map((k) => `${k.a} ~ ${k.b} (${k.built.toFixed(2)})`);
 }
 
+/** Every word a design brings with it, line by line, except the samples: those the send check points at by itself. */
+function ownWords(g: GalleryItem): string[] {
+  const out = [`subject: ${g.subject}`, `preheader: ${g.design.preheader}`];
+  const walk = (v: unknown): void => {
+    if (typeof v === 'object' && v !== null) { Object.values(v).forEach(walk); return; }
+    if (typeof v !== 'string') return;
+    for (const line of v.replaceAll('**', '').split('\n')) {
+      let left = line;
+      for (const s of sampleWordsIn(line).sort((a, b) => b.length - a.length)) left = left.replaceAll(s, '…');
+      if (/[א-ת]/.test(left)) out.push(left.trim());
+    }
+  };
+  walk(g.design.blocks);
+  return [...new Set(out)].map((l) => `${g.key} | ${l}`);
+}
+const REVIEWED = new URL('../golden/gallery-own-words.he.txt', import.meta.url);
+
 describe('the gallery', () => {
   it('holds at least sixty, in every category, each found by its key', () => {
     assert.ok(GALLERY.length >= 60, String(GALLERY.length));
@@ -68,6 +86,41 @@ describe('the gallery', () => {
       assert.doesNotMatch(t, /[‹›]/, g.key);
     }
     assert.deepEqual(loose, []);
+  });
+  it('nobody but a person decides that an unmarked sentence is safe to send: each one is in the reviewed list', () => {
+    // A failure here is a question, not an update to make: could these words be untrue for some business? A fact, an offer or
+    // a promise goes between ‹ › in the design. Only a line that is true for everybody is added to the list, by hand.
+    const reviewed = new Set(readFileSync(REVIEWED, 'utf8').split('\n').filter((l) => l !== '' && !l.startsWith('#')));
+    const now = new Set(GALLERY.flatMap(ownWords));
+    assert.deepEqual([...now].filter((l) => !reviewed.has(l)), [], 'unmarked and not reviewed');
+    assert.deepEqual([...reviewed].filter((l) => !now.has(l)), [], 'reviewed, but no longer in a design');
+  });
+  it('the last sample left in a design is still pointed at, with everything around it filled in', () => {
+    const { loose, whole } = markedSamples(), missed: string[] = [];
+    const longest = [...loose].sort((a, b) => b.length - a.length);
+    /** Each place a sample stands, and the design with that one kept and the others written over. */
+    const only = (g: GalleryItem, keep: number, filler: string): { d: EmailDesign; kept: string | null } => {
+      let n = 0, kept: string | null = null;
+      const fill = (s: string): string => { if (n++ === keep) { kept = s; return s; } return filler; };
+      const line = (l: string): string => {
+        const bare = l.replace(/^\*\*|\*\*$/g, '');
+        if (whole.has(bare)) return l.replace(bare, fill(bare));
+        let out = '', i = 0;
+        while (i < l.length) { const s = longest.find((x) => l.startsWith(x, i)); if (s) { out += fill(s); i += s.length; } else out += l[i++]; }
+        return out;
+      };
+      const walk = (v: unknown): unknown => (typeof v === 'string' ? v.split('\n').map(line).join('\n') : Array.isArray(v) ? v.map(walk)
+        : v !== null && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)])) : v);
+      return { d: { ...g.design, blocks: walk(g.design.blocks) as Block[] }, kept };
+    };
+    let places = 0;
+    for (const g of GALLERY) for (const filler of ['7', 'מילים אחרות']) for (let i = 0; ; i++) {
+      const { d, kept } = only(g, i, filler);
+      if (kept === null) break;
+      places++;
+      if (!sampleWordsIn(designBodyText(d, AROUND)).some((s) => s.includes(kept))) missed.push(`${g.key}: ${kept}`);
+    }
+    assert.ok(places > 1000, String(places)); assert.deepEqual([...new Set(missed)], []);
   });
   it('a sample is never also a word some design means', () => {
     const { whole, meant } = markedSamples();
@@ -129,6 +182,20 @@ describe('the blocks and looks added for it', () => {
     assert.ok(r.ok);
     const sections = (groupIds: ReadonlySet<string>): number => renderDesignHtml({ design: r.design, ctx: { ...ctx, groupIds }, footerText: 'F' }).match(/padding:24px 28px 24px 28px;background-color:/g)!.length;
     assert.equal(sections(new Set([G])), 2); assert.equal(sections(new Set()), 1);
+  });
+  it('the longest price lists there can be are one whole message, footer included', () => {
+    for (const font of ['modern', 'classic']) {
+      const rows = Array(30).fill({ name: 'שם המוצר שלנו כאן', note: 'גודל, כמות או הערה קצרה', price: '120 ₪' });
+      const r = parseDesign({ font, blocks: Array(6).fill({ type: 'prices', band: 'tint', rows }) });
+      assert.ok(r.ok); const bytes = Buffer.byteLength(renderDesignHtml({ design: r.design, ctx, footerText: 'שורה של כותרת תחתונה.\n'.repeat(12) }));
+      assert.ok(bytes < 94_000, `${font} ${bytes}`);
+    }
+  });
+  it('numbers share a row on a phone, and a long one gets the room it needs', () => {
+    const html = (...values: string[]): string => { const r = parse([{ type: 'stats', rows: values.map((value) => ({ value, label: 'א' })) }]); assert.ok(r.ok); return renderDesignHtml({ design: r.design, ctx, footerText: 'F' }); };
+    // 320 wide leaves 244 inside the card: two of the least width fit.
+    assert.match(html('1', '2', '3'), /width:32%;min-width:120px;/); assert.match(html('1', '2', '3', '4'), /width:24%;min-width:120px;/);
+    const long = Number(/min-width:(\d+)px/.exec(html('1,250,000 ₪', '2'))![1]); assert.ok(long > 150 && long <= 240, String(long));
   });
   it('the reader\'s name and the owner\'s fields work inside rows, in both parts', () => {
     const r = parse([{ type: 'details', rows: [{ label: 'לכבוד', value: '{שם|לקוח יקר}' }] }, { type: 'steps', rows: [{ title: '{שם|לכם}', text: '**ב** <i>' }] }]);

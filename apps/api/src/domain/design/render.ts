@@ -106,6 +106,15 @@ const cell = (h: H, style: string, inner: string, attrs = ''): string =>
 const table = (inner: string, style = '', attrs = ''): string =>
   `<table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" ${attrs} style="border-collapse:separate;${style}">${inner}</table>`;
 const row = (inner: string): string => `<tr>${inner}</tr>`;
+/** The same fonts in the fewest letters, for a list whose every cell has to name them (Outlook takes no font from a table). */
+const ROW_FONTS = { [FONTS.modern]: 'Assistant,Heebo,Arial,sans-serif', [FONTS.classic]: "'Frank Ruhl Libre',David,serif" };
+/**
+ * A long list. Its direction, start side, ink and line height are said once, on the table, so a row carries only what a mail
+ * program will not take from there: thirty rows, six times, have to stay under the size at which one cuts the message (L-16).
+ */
+const rowsTable = (h: H, inner: string): string => table(inner, `color:${h.t.ink};line-height:1.45;text-align:${h.d.start};`);
+const rowCell = (h: H, style: string, inner: string, attrs = ''): string => `<td${attrs} style="font-family:${ROW_FONTS[h.font]};${style}">${inner}</td>`;
+const rowTop = (inner: string): string => `<tr valign="top">${inner}</tr>`;
 /** On a picture the line height is in pixels: L-11 reads any `height` of 1 as a hidden tracking pixel, and it should. */
 const imageSize = (px: number, lh: number): string => `font-size:${px}px;line-height:${Math.round(px * lh)}px;`;
 const size = (px: number, lh = 1.6): string => `font-size:${px}px;line-height:${lh};`;
@@ -198,38 +207,44 @@ const rowsTitle = (h: H, html: string): string => (html === '' ? '' : `<div styl
 /** A price list as rows of words with the price at the far side: no dotted leaders, which a narrow screen breaks. */
 function pricesHtml(b: Extract<Block, { type: 'prices' }>, h: H, p: (s: string) => string): string {
   const { t } = h;
-  return rowsTitle(h, p(b.title)) + table(b.rows.map((r, i) => {
+  return rowsTitle(h, p(b.title)) + rowsTable(h, b.rows.map((r, i) => {
     const edge = `border-bottom:1px solid ${t.line};${i === 0 ? `border-top:2px solid ${t.accent};` : ''}`;
-    return row(cell(h, `padding:11px 0;${edge}color:${t.ink};${size(16, 1.45)}`,
-      `<strong>${p(r.name)}</strong>${r.note === '' ? '' : `<div style="color:${t.muted};${size(14, 1.5)}">${p(r.note)}</div>`}`, 'valign="top"')
-      + cell(h, `padding:11px ${h.d.start === 'right' ? '12px 11px 0' : '0 11px 12px'};${edge}color:${t.accent};${size(17, 1.4)}font-weight:bold;text-align:${h.d.end};${[...r.price].length <= 16 ? 'white-space:nowrap;' : ''}`, p(r.price) || '&nbsp;', 'valign="top"'));
+    return rowTop(rowCell(h, `padding:11px 0;${edge}font-size:16px;`,
+      `<strong>${p(r.name)}</strong>${r.note === '' ? '' : `<div style="color:${t.muted};font-size:14px;">${p(r.note)}</div>`}`)
+      + rowCell(h, `padding:11px ${h.d.start === 'right' ? '12px 11px 0' : '0 11px 12px'};${edge}color:${t.accent};font-size:17px;font-weight:bold;`, p(r.price) || '&nbsp;', ` align="${h.d.end}"${[...r.price].length <= 16 ? ' nowrap' : ''}`));
   }).join(''));
 }
 function detailsHtml(b: Extract<Block, { type: 'details' }>, h: H, p: (s: string) => string): string {
   const { t } = h;
   const labels = b.rows.some((r) => r.label !== '');
-  const inner = rowsTitle(h, p(b.title)) + table(b.rows.map((r, i) => {
+  const inner = rowsTitle(h, p(b.title)) + rowsTable(h, b.rows.map((r, i) => {
     const edge = i === 0 ? '' : `border-top:1px solid ${mix(t.line, t.accent, 0.12)};`;
-    return row((labels ? cell(h, `padding:8px 0;${edge}color:${t.accent};${size(15, 1.5)}font-weight:bold;width:36%;`, p(r.label) || '&nbsp;', 'valign="top" width="36%"') : '')
-      + cell(h, `padding:8px ${labels ? (h.d.start === 'right' ? '14px 8px 0' : '0 8px 14px') : '0'};${edge}color:${t.ink};${size(16, 1.5)}`, p(r.value), 'valign="top"'));
+    return rowTop((labels ? rowCell(h, `padding:8px 0;${edge}color:${t.accent};font-size:15px;font-weight:bold;`, p(r.label) || '&nbsp;', ' width="36%"') : '')
+      + rowCell(h, `padding:8px ${labels ? (h.d.start === 'right' ? '14px 8px 0' : '0 8px 14px') : '0'};${edge}font-size:16px;`, p(r.value)));
   }).join(''));
   return table(row(cell(h, `background-color:${t.tint};border-radius:10px;padding:16px 20px;`, inner, `bgcolor="${t.tint}"`)));
 }
 function stepsHtml(b: Extract<Block, { type: 'steps' }>, h: H, p: (s: string) => string): string {
   const { t } = h;
-  return rowsTitle(h, p(b.title)) + table(b.rows.map((r, i) => {
+  return rowsTitle(h, p(b.title)) + rowsTable(h, b.rows.map((r, i) => {
     const pad = i === b.rows.length - 1 ? 0 : 16;
-    return row(cell(h, `width:48px;padding:0 0 ${pad}px 0;`,
-      `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td width="34" align="center" bgcolor="${t.accent}" style="width:34px;padding:4px 0;background-color:${t.accent};border-radius:17px;color:${t.onAccent};font-family:${h.font};${size(17, 1.55)}font-weight:bold;text-align:center;">${i + 1}</td></tr></table>`, 'valign="top" width="48"')
-      + cell(h, `padding:4px 0 ${pad}px 0;color:${t.ink};${size(16, 1.55)}`, `<strong>${p(r.title)}</strong>${r.text === '' ? '' : `<div>${p(r.text)}</div>`}`, 'valign="top"'));
+    return rowTop(rowCell(h, `padding:0 0 ${pad}px 0;`,
+      `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td width="34" align="center" bgcolor="${t.accent}" style="width:34px;padding:4px 0;background-color:${t.accent};border-radius:17px;color:${t.onAccent};font-family:${h.font};${size(17, 1.55)}font-weight:bold;text-align:center;">${i + 1}</td></tr></table>`, ' width="48"')
+      + rowCell(h, `padding:4px 0 ${pad}px 0;font-size:16px;`, `<strong>${p(r.title)}</strong>${r.text === '' ? '' : `<div>${p(r.text)}</div>`}`));
   }).join(''));
 }
-/** Side by side where there is room, and two by two (or one by one) on a phone, like `columns`. */
+/**
+ * Side by side where there is room, and two by two on a phone. The share of the width is what puts them in one row; the least
+ * width is what sends them to the next. It grows with the longest number, so a long one never runs into its neighbour.
+ */
 function statsHtml(b: Extract<Block, { type: 'stats' }>, h: H, p: (s: string) => string): string {
   const { t, d } = h;
-  const w = Math.floor(540 / b.rows.length);
+  const n = b.rows.length, w = Math.floor(520 / n);
+  const values = b.rows.map((r) => personalise(r.value, h.ctx.person).replaceAll('**', ''));
+  const px = Math.max(...values.map((v) => [...v].length)) <= 6 ? 36 : 28;
+  const least = Math.min(240, Math.max(120, 16 + Math.ceil(0.6 * px * Math.max(...values.flatMap((v) => v.split(/\s+/)).map((v) => [...v].length)))));
   return `<div style="font-size:0;text-align:center;"><!--[if mso]><table role="presentation" align="center" dir="${d.dir}" cellpadding="0" cellspacing="0" border="0"><tr><![endif]-->${b.rows.map((r) =>
-    `<!--[if mso]><td width="${w}" valign="top"><![endif]--><div dir="${d.dir}" style="display:inline-block;width:100%;min-width:130px;max-width:${w}px;vertical-align:top;font-family:${h.font};text-align:center;"><div style="padding:6px 8px 10px 8px;"><div style="color:${t.accent};${size(36, 1.2)}font-weight:bold;">${
+    `<!--[if mso]><td width="${w}" valign="top"><![endif]--><div dir="${d.dir}" style="display:inline-block;width:${Math.floor(98 / n)}%;min-width:${least}px;vertical-align:top;font-family:${h.font};text-align:center;"><div style="padding:6px 8px 10px 8px;"><div style="color:${t.accent};${size(px, 1.2)}font-weight:bold;">${
       p(r.value)}</div><div style="color:${t.ink};${size(15, 1.4)}">${p(r.label)}</div></div></div><!--[if mso]></td><![endif]-->`).join('')}<!--[if mso]></tr></table><![endif]--></div>`;
 }
 

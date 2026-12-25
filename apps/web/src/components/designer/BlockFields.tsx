@@ -41,8 +41,8 @@ const without = (b: DesignBlock, key: 'look' | 'shape' | 'band', value: string |
 
 export function BlockFields(props: FieldsProps) {
   const { block, onChange } = props;
-  // A banner has a ground of its own, except the one that is only a big title.
-  const canStandOnTint = block.type !== 'hero' || block.look === 'side' || block.band !== undefined;
+  // A banner has a ground of its own, except the one that is only a big title: nothing would show behind the others.
+  const canStandOnTint = block.type !== 'hero' || block.look === 'side';
   return (
     <>
       {hasRows(block) ? <RowsFields block={block} onChange={onChange} error={props.error} /> : <OwnFields {...props} />}
@@ -123,7 +123,7 @@ function OwnFields({ block, onChange, error }: FieldsProps) {
         <Choice
           legend={hp.field.look} value={block.look ?? 'accent'}
           options={[['accent', hp.field.lookAccent], ['dark', hp.field.lookDark], ['light', hp.field.lookLight], ['frame', hp.field.lookFrame], ['side', hp.field.lookSide]]}
-          onChange={(look) => onChange(without(block, 'look', look === 'accent' ? null : look))}
+          onChange={(look) => { const next = without(block, 'look', look === 'accent' ? null : look); onChange(look === 'side' ? next : without(next, 'band', null)); }}
         />
       </>
     );

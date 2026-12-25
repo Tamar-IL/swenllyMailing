@@ -36,7 +36,7 @@ export function estimateHeight(design: EmailDesign | null | undefined, width: nu
         case 'prices': return 60 + b.rows.reduce((n, r) => n + 26 + text(r.name) + text(r.note, 22), 0);
         case 'details': return 80 + b.rows.reduce((n, r) => n + 18 + text(r.value) * 1.5, 0);
         case 'steps': return 50 + b.rows.reduce((n, r) => n + 24 + text(r.title) + text(r.text), 0);
-        case 'stats': return 90 * (width < 500 ? b.rows.length : 1);
+        case 'stats': return 90 * (width < 500 ? Math.ceil(b.rows.length / 2) : 1);
         case 'divider': return b.look === 'dots' ? 30 : 4;
         case 'spacer': return 40;
       }

@@ -1,0 +1,753 @@
+# Every sentence the ready designs bring with them that is NOT a marked sample (`design/gallery/*.ts`), read by a person.
+# Nothing warns an owner about these words: they reach the readers as they stand. So a line belongs here only when it is true
+# for any business that picks that design. A fact, an offer or a promise is written between ‹ › in the design instead.
+# Kept by hand, on purpose: `test/unit/gallery.test.ts` names a line that is missing, and somebody decides. `…` is a sample.
+sale-week | subject: מבצע השבוע מחכה לכם
+sale-week | preheader: מחירים מיוחדים על מוצרים נבחרים
+sale-week | מבצע השבוע
+sale-week | כמה מוצרים שבחרנו בשבילכם
+sale-week | שלום {שם|לכם},
+sale-week | אלה המוצרים והמחירים השבוע:
+sale-week | להזמנה במייל
+sale-week | הזמנה ממבצע השבוע
+sale-week | שעות פתיחה
+newsletter | subject: העדכון השבועי שלנו
+newsletter | preheader: מה שכדאי לדעת השבוע
+newsletter | העלון השבועי
+newsletter | מה חדש השבוע
+newsletter | שלום {שם|לכולם},
+newsletter | ריכזנו עבורכם את עיקרי הדברים מהשבוע האחרון.
+newsletter | בקצרה
+newsletter | לתשומת לבכם
+newsletter | יש לי שאלה
+newsletter | שאלה על העלון
+invitation | subject: אתם מוזמנים
+invitation | preheader: שמרו את התאריך
+invitation | בשמחה רבה
+invitation | אתם מוזמנים
+invitation | נשמח לראותכם איתנו
+invitation | אישור הגעה במייל
+invitation | אישור הגעה
+price-list | subject: המחירון המעודכן שלנו
+price-list | preheader: כל המחירים במקום אחד
+price-list | מעודכן
+price-list | המחירון שלנו
+price-list | להזמנות
+price-list | טלפון
+price-list | שעות מענה
+price-list | הזמנה במייל
+price-list | הזמנה מהמחירון
+welcome | subject: ברוכים הבאים
+welcome | preheader: טוב שהצטרפתם
+welcome | ברוכים הבאים
+welcome | טוב שהצטרפתם
+welcome | שלום {שם|וברכה},
+welcome | תודה שהצטרפתם לרשימה שלנו. הנה מה שתקבלו:
+welcome | לשאלות
+welcome | שאלה
+campaign | subject: יחד נגיע ליעד
+campaign | preheader: מה כל תרומה מאפשרת
+campaign | מגייסים יחד
+campaign | היעד שלנו
+campaign | כבר גויסו
+campaign | ימים נשארו
+campaign | מה התרומה מאפשרת
+campaign | אני רוצה לתרום
+campaign | תרומה
+campaign | דרכים נוספות לתרום
+campaign | בטלפון
+campaign | בהעברה
+menu-week | subject: התפריט של השבוע
+menu-week | preheader: מה מבשלים השבוע
+menu-week | מהמטבח שלנו
+menu-week | התפריט השבועי
+menu-week | ראשונות
+menu-week | עיקריות
+menu-week | קינוחים
+menu-week | להזמנה
+menu-week | הזמנה מהתפריט
+letter-personal | subject: כמה מילים ממני
+letter-personal | preheader: מכתב קצר
+letter-personal | שלום {שם|וברכה},
+letter-personal | אשמח לשמוע מה דעתכם. פשוט השיבו למייל הזה.
+course-open | subject: ההרשמה נפתחה
+course-open | preheader: מה לומדים, מתי ובכמה
+course-open | ההרשמה נפתחה
+course-open | מה לומדים
+course-open | פרטי הקורס
+course-open | מתחילים
+course-open | משך
+course-open | שעות
+course-open | מקום
+course-open | שכר לימוד
+course-open | הרשמה מוקדמת
+course-open | הרשמה רגילה
+course-open | שלחו לי פרטים
+course-open | פרטים על הקורס
+holiday-hours | subject: שעות הפתיחה לקראת החג
+holiday-hours | preheader: מתי אנחנו פתוחים
+holiday-hours | אלה השעות בימים הקרובים
+holiday-hours | כדאי להקדים
+new-product | subject: הגיע משהו חדש
+new-product | preheader: הכירו את המוצר החדש
+new-product | חדש אצלנו
+new-product | למה תאהבו אותו
+new-product | אני רוצה להזמין
+new-product | הזמנת המוצר החדש
+appointment | subject: תזכורת: התור שלכם מתקרב
+appointment | preheader: מתי, איפה ומה להביא
+appointment | התור שלכם מתקרב
+appointment | מתי
+appointment | שעה
+appointment | אצל
+appointment | כתובת
+appointment | אני רוצה לשנות את המועד
+appointment | שינוי תור
+appointment | אם לא תוכלו להגיע, הודיעו לנו מוקדם ככל האפשר, כדי שנוכל לתת את התור למישהו אחר.
+collection | subject: הקולקציה החדשה הגיעה
+collection | preheader: הצצה ראשונה למה שהגיע
+collection | חדש בחנות
+collection | הקולקציה החדשה כאן
+collection | הנה מה שהגיע
+collection | כמה מהפריטים החדשים:
+collection | מידות וצבעים
+collection | מדידה והחלפה
+collection | לשאלות ולהזמנות
+collection | הקולקציה החדשה
+coupon | subject: הטבה מיוחדת בשבילכם
+coupon | preheader: קוד הטבה בפנים
+coupon | תודה שאתם איתנו
+coupon | הטבה בשבילכם
+coupon | {שם|לקוחות יקרים}, רצינו לומר תודה.
+coupon | הציגו את הקוד בקנייה הבאה:
+coupon | …, בקנייה מעל …
+clearance | subject: מפנים מדפים: המחירים ירדו
+clearance | preheader: מה נשאר, ובאיזה מחיר
+clearance | סוף מלאי
+clearance | מפנים מדפים
+clearance | מה שנשאר, במחירי סוף מלאי
+clearance | הנחה
+clearance | פריטים במבצע
+clearance | ימים בלבד
+clearance | מה תמצאו על השולחנות:
+clearance | שימו לב
+clearance | יש לי שאלה על פריט
+clearance | שאלה על חיסול המלאי
+gift-guide | subject: רעיונות למתנה, לפי תקציב
+gift-guide | preheader: מחפשים מתנה? הנה כמה רעיונות
+gift-guide | המדריך הקצר
+gift-guide | מה מביאים במתנה?
+gift-guide | כמה רעיונות, מסודרים לפי תקציב
+gift-guide | עד …
+gift-guide | אריזת מתנה
+gift-guide | עזרו לי לבחור
+gift-guide | עזרה בבחירת מתנה
+new-branch | subject: פותחים סניף חדש, ואתם מוזמנים
+new-branch | preheader: הכתובת, השעות ומתי פותחים
+new-branch | שמחים לבשר
+new-branch | סניף חדש נפתח
+new-branch | שלום {שם|לכם},
+new-branch | אנחנו פותחים סניף נוסף. בואו להכיר.
+new-branch | איפה ומתי
+new-branch | כתובת
+new-branch | פותחים
+new-branch | שעות
+new-branch | חניה
+club-day | subject: יום מיוחד לחברי המועדון
+club-day | preheader: מתי, איפה ומה מחכה לכם
+club-day | לחברי המועדון
+club-day | יום אחד, רק בשבילכם
+club-day | יום המכירה הפרטי
+club-day | כתבו לנו באיזו שעה נוח לכם לבוא.
+club-day | שמרו לי שעה
+club-day | יום חברי המועדון
+back-in-stock | subject: המוצר חזר למלאי
+back-in-stock | preheader: אפשר להזמין שוב
+back-in-stock | חזר למלאי
+back-in-stock | אפשר להזמין שוב.
+back-in-stock | שמרו לי אחד
+back-in-stock | שמירת מוצר
+bundle | subject: הכול יחד, במחיר אחד
+bundle | preheader: מה יש בחבילה
+bundle | מארז
+bundle | הכול בחבילה אחת
+bundle | במקום לאסוף אחד אחד
+bundle | מחיר החבילה
+bundle | אם קונים בנפרד
+bundle | להזמנת חבילה
+bundle | הזמנת חבילה
+catalogue-by-mail | subject: הקטלוג החדש מוכן
+catalogue-by-mail | preheader: כך מבקשים אותו במייל
+catalogue-by-mail | הקטלוג החדש מוכן
+catalogue-by-mail | כותבים לנו, ונשלח אותו אליכם
+catalogue-by-mail | איך מקבלים אותו
+catalogue-by-mail | לוחצים על הכפתור
+catalogue-by-mail | נפתח מייל אלינו, מוכן לשליחה.
+catalogue-by-mail | שולחים
+catalogue-by-mail | לא צריך לכתוב כלום.
+catalogue-by-mail | מקבלים את הקטלוג
+catalogue-by-mail | מה יש בו
+catalogue-by-mail | בשביל מי
+catalogue-by-mail | שלחו לי את הקטלוג
+catalogue-by-mail | בקשת קטלוג
+price-update | subject: עדכון מחירים: מה משתנה
+price-update | preheader: ההסבר והמחירים החדשים
+price-update | עדכון מחירים
+price-update | שלום {שם|לכם},
+price-update | אנחנו רוצים שתדעו מראש, ומאיתנו. … יתעדכנו כמה מהמחירים.
+price-update | המחירים החדשים
+price-update | מי שמזמין לפני כן
+price-update | תודה על ההבנה. נשמח לענות על כל שאלה.
+catering | subject: האירוע שלכם, האוכל שלנו
+catering | preheader: תפריט והצעת מחיר לפי בקשה
+catering | קייטרינג
+catering | האירוע שלכם, האוכל שלנו
+catering | ספרו לנו מתי, איפה וכמה אורחים, ונחזור עם תפריט ומחיר.
+catering | אירוע קטן
+catering | אירוע גדול
+catering | מגשים
+catering | בקשת הצעת מחיר
+catering | הצעת מחיר לקייטרינג
+bakery-orders | subject: נפתחו ההזמנות למאפייה
+bakery-orders | preheader: מה אופים, ועד מתי מזמינים
+bakery-orders | מזמינים מהמאפייה
+bakery-orders | מה אופים
+bakery-orders | מועד אחרון להזמנה
+bakery-orders | שליחת הזמנה
+bakery-orders | הזמנה מהמאפייה
+bakery-orders | כתבו בתשובה מה וכמה, ומתי תבואו לאסוף.
+new-dish | subject: מנה חדשה יצאה מהמטבח
+new-dish | preheader: הסיפור שמאחורי המנה
+new-dish | חדש אצלנו בתפריט
+new-dish | מגישים
+new-dish | מחיר
+new-dish | לשמירת שולחן
+office-lunch | subject: צהריים למשרד: התפריט לשבוע
+office-lunch | preheader: התפריט לכל יום
+office-lunch | צהריים למשרד
+office-lunch | שלום {שם|לכם},
+office-lunch | זה התפריט לשבוע הקרוב. ….
+office-lunch | התפריט
+office-lunch | ראשון
+office-lunch | שני
+office-lunch | שלישי
+office-lunch | רביעי
+office-lunch | חמישי
+office-lunch | לארוחה
+office-lunch | ארוחות לפחות למשלוח
+office-lunch | להזמנה לשבוע
+office-lunch | ארוחות צהריים למשרד
+book-release | subject: ספר חדש יצא לאור
+book-release | preheader: כמה מילים על הספר
+book-release | על הספר
+book-release | מתוך הספר
+book-release | עמודים
+book-release | כריכה
+book-release | מחיר
+book-release | להזמנת הספר
+book-release | הזמנת ספר
+bookshelf | subject: מה חדש על המדף
+bookshelf | preheader: הספרים שהגיעו החודש
+bookshelf | חדש על המדף
+bookshelf | הספרים שהגיעו אלינו החודש
+bookshelf | הגיעו גם
+bookshelf | מחפשים ספר שלא מצאתם? כתבו לנו את שמו.
+bookshelf | חפשו לי ספר
+bookshelf | חיפוש ספר
+excerpt | subject: כמה עמודים לקריאה
+excerpt | preheader: פתיחת הספר, אצלכם במייל
+excerpt | רוצים להמשיך לקרוא?
+excerpt | שמרו לי עותק
+excerpt | שמירת עותק
+book-fair | subject: שבוע הספר אצלנו
+book-fair | preheader: מתי, איפה ומה מחכה לכם
+book-fair | אתם מוזמנים
+book-fair | שבוע הספר
+book-fair | לקטנים
+book-fair | לנוער
+book-fair | למבוגרים
+book-fair | מתי ואיפה
+book-fair | תאריכים
+book-fair | שעות
+book-fair | מקום
+show | subject: הזמנה לערב מיוחד
+show | preheader: כל הפרטים בפנים
+show | אתם מוזמנים
+show | שלום {שם|לכם},
+show | אנחנו שמחים להזמין אתכם. הנה כל מה שצריך לדעת:
+show | מתי ואיפה
+show | מה מחכה לכם
+show | להזמנת מקומות
+show | הזמנת מקומות לערב
+save-date | subject: שמרו את התאריך
+save-date | preheader: הזמנה מפורטת תגיע בהמשך
+save-date | שמרו את התאריך
+save-date | הזמנה עם כל הפרטים תגיע בהמשך.
+save-date | בינתיים, רשמו ביומן.
+conference | subject: הזמנה לכנס: התוכנית וההרשמה
+conference | preheader: לוח היום, הדוברים וההרשמה
+conference | הזמנה לכנס
+conference | מתי ואיפה
+conference | לוח היום
+conference | מי ידברו
+conference | הרשמה לכנס
+workshop | subject: סדנה: לומדים בידיים
+workshop | preheader: מה עושים, מתי ובכמה
+workshop | סדנה מעשית
+workshop | מה עושים
+workshop | פרטים
+workshop | מחיר
+workshop | משתתף אחד
+workshop | שני משתתפים יחד
+workshop | שמרו לי מקום
+workshop | הרשמה לסדנה
+fair | subject: אתם מוזמנים ליריד
+fair | preheader: מה תמצאו ביריד
+fair | יום היריד
+fair | דוכנים
+fair | שעות
+fair | דמי הכניסה
+fair | אוכל
+fair | לבית
+fair | לילדים
+fair | בואו
+fair | אני רוצה דוכן
+fair | דוכן ביריד
+event-reminder | subject: תזכורת: נפגשים בקרוב
+event-reminder | preheader: מתי, איפה ומה להביא
+event-reminder | נפגשים בקרוב
+event-reminder | {שם|שלום לכם}, זו תזכורת קצרה ….
+event-reminder | כל הפרטים
+event-reminder | לא מסתדר לכם? כתבו לנו, כדי שנוכל לתת את המקום למישהו אחר.
+event-change | subject: שינוי במועד האירוע
+event-change | preheader: המועד החדש בפנים
+event-change | שינוי במועד
+event-change | היה אמור להיות
+event-change | המועד החדש
+event-change | מה לעשות עכשיו
+event-change | …. אם המועד החדש לא מתאים, כתבו לנו.
+event-change | אנחנו מתנצלים על אי הנוחות ומודים לכם על ההבנה.
+guided-tour | subject: יוצאים לסיור, מצטרפים?
+guided-tour | preheader: המסלול, המועד וההרשמה
+guided-tour | סיור מודרך
+guided-tour | מה רואים
+guided-tour | המסלול
+guided-tour | כדאי לדעת
+guided-tour | אורך ההליכה
+guided-tour | למי מתאים
+guided-tour | עלות
+guided-tour | הרשמה לסיור
+family-joy | subject: הזמנה לשמחת המשפחה
+family-joy | preheader: נשמח לראותכם
+family-joy | בשבח והודיה
+family-joy | מתכבדים להזמינכם
+family-joy | ביום
+family-joy | בשעה
+family-joy | במקום
+family-joy | נשמח לראותכם בשמחתנו
+holiday-greeting | subject: ברכה חמה מכולנו
+holiday-greeting | preheader: כמה מילים מהלב
+holiday-greeting | {שם|לקוחות יקרים},
+holiday-greeting | מכל הצוות
+holiday-orders | subject: נפתחו ההזמנות לקראת החג
+holiday-orders | preheader: המועדים החשובים בפנים
+holiday-orders | מתחילים להזמין
+holiday-orders | המועדים החשובים, והמארזים שהכנו
+holiday-orders | המועדים
+holiday-orders | ההזמנות נפתחות
+holiday-orders | המועד האחרון להזמנה
+holiday-orders | המארזים
+holiday-orders | כתבו בתשובה איזה מארז, כמה, ומתי נוח לאסוף.
+holiday-orders | להזמנת מארז
+holiday-orders | הזמנת מארז לחג
+holiday-closed | subject: יוצאים לחופשה, ומיד אחריה חוזרים
+holiday-closed | preheader: מתי נחזור ולמי פונים בינתיים
+holiday-closed | יוצאים לחופשה
+holiday-closed | שלום {שם|לכם},
+holiday-closed | נהיה סגורים בימים הקרובים. על הודעות שיגיעו בינתיים נענה כשנחזור.
+holiday-closed | סגורים
+holiday-closed | חוזרים
+holiday-closed | בדבר דחוף
+holiday-closed | לפני שיוצאים
+holiday-closed | נתראה בקרוב.
+new-season | subject: עונה חדשה מתחילה
+new-season | preheader: מה חדש העונה
+new-season | העונה מתחילה
+new-season | מה הכנו לכם
+new-season | ספרו לי עוד
+new-season | העונה החדשה
+back-to-routine | subject: חוזרים לשגרה, ומתחילים טוב
+back-to-routine | preheader: מה כדאי להספיק השבוע
+back-to-routine | חוזרים לשגרה
+back-to-routine | שלושה דברים שכדאי לסדר השבוע
+back-to-routine | אשמח לעזרה
+announcement | subject: הודעה חשובה
+announcement | preheader: 
+announcement | הודעה חשובה
+announcement | שלום {שם|לכולם},
+announcement | מה משתנה
+announcement | לשאלות
+announcement | שאלה על ההודעה
+letter-formal | subject: מכתב מההנהלה
+letter-formal | preheader: הודעה מההנהלה
+letter-formal | לכבוד {שם|ציבור הלקוחות}
+letter-formal | לכל שאלה אנחנו עומדים לרשותכם.
+letter-formal | בכבוד רב,
+short-note | subject: רק רצינו שתדעו
+short-note | preheader: שתי שורות וזהו
+short-note | זהו. תודה שקראתם.
+column | subject: הטור האישי
+column | preheader: מחשבה אחת, בכמה פסקאות
+column | תגובה לטור
+digest | subject: חמש ידיעות בדקה אחת
+digest | preheader: לקרוא על כוס קפה
+digest | חמש ידיעות, דקה אחת
+digest | יש לכם ידיעה? כתבו לנו.
+month-summary | subject: החודש שלנו במספרים
+month-summary | preheader: מה עשינו ומה בהמשך
+month-summary | החודש שהיה
+month-summary | מה עשינו
+month-summary | מה בחודש הבא
+questions | subject: שאלתם, ענינו
+questions | preheader: כמה שאלות, ותשובות קצרות
+questions | שאלתם, ענינו
+questions | יש לכם שאלה אחרת? כתבו לנו.
+questions | לשאול שאלה
+questions | שאלה
+press-release | subject: הודעה לעיתונות
+press-release | preheader: 
+press-release | הודעה לעיתונות
+press-release | לפרטים נוספים
+press-release | איש קשר
+press-release | טלפון
+community | subject: עדכון לקהילה
+community | preheader: מה קורה אצלנו
+community | עדכון לקהילה
+community | שלום {שם|לכולם},
+community | אלו הדברים שעל הפרק:
+community | …. אפשר להשיב להודעה הזו.
+story | subject: סיפור קטן מאצלנו
+story | preheader: איך זה התחיל, ומה קורה היום
+story | סיפור קטן מאצלנו
+story | איך זה התחיל
+story | מה קורה היום
+story | כתבו לנו
+story | הסיפור שלכם
+volunteers | subject: רוצים לעזור? מחפשים מתנדבים
+volunteers | preheader: כך אפשר לעזור
+volunteers | מחפשים מתנדבים
+volunteers | מה עושים
+volunteers | מתי
+volunteers | איפה
+volunteers | אני רוצה לעזור
+volunteers | התנדבות
+volunteers | כתבו לנו איזה יום נוח לכם.
+weekly-board | subject: הלוח השבועי
+weekly-board | preheader: כל הזמנים במקום אחד
+weekly-board | הלוח השבועי
+weekly-board | ימי חול
+weekly-board | השבוע במיוחד
+residents | subject: הודעה לכל הדיירים
+residents | preheader: מה קורה, מתי ומה צריך לעשות
+residents | מה צריך לעשות
+residents | למי פונים
+residents | ועד הבית
+residents | בעל המקצוע
+residents | תודה על הסבלנות,
+lost-found | subject: נמצאה אבדה
+lost-found | preheader: אולי היא שלכם
+lost-found | השבת אבדה
+lost-found | נמצא משהו. אולי שלכם?
+lost-found | מה נמצא
+lost-found | איפה
+lost-found | מתי
+lost-found | זה שלכם? כתבו לנו סימן שרק הבעלים מכיר.
+lost-found | זה שלי
+lost-found | אבדה שנמצאה
+year-report | subject: שנה של עשייה
+year-report | preheader: מה עשינו יחד השנה
+year-report | דוח הפעילות
+year-report | שנה של עשייה
+year-report | מה הספקנו, בזכותכם
+year-report | שלושה רגעים מהשנה
+year-report | לשמוע עוד
+vote | subject: נשמח לדעתכם: מה עדיף?
+vote | preheader: משיבים במספר אחד
+vote | מה עדיף לכם?
+vote | עונים במספר אחד, וזהו
+vote | איך מצביעים
+vote | משיבים למייל הזה וכותבים רק את המספר. ההצבעה פתוחה ….
+vote | להצביע במייל
+vote | ההצבעה שלי
+thanks | subject: תודה לכם
+thanks | preheader: 
+thanks | תודה
+thanks | שלום {שם|לכם},
+thanks | רצינו לעצור לרגע ולומר תודה. בלעדיכם זה לא היה קורה.
+thanks | בהערכה רבה
+last-days | subject: נשארו ימים אחרונים
+last-days | preheader: תודה לכל מי שכבר תרם
+last-days | ימים לסיום
+last-days | חסרים ליעד
+last-days | {שם|חברים יקרים}, תודה לכל מי שכבר תרם. מי שתכנן ועוד לא הספיק, זה הזמן.
+last-days | להשלים את היעד
+last-days | תרומה לפני הסיום
+donor-thanks | subject: לאן הגיעה התרומה שלכם
+donor-thanks | preheader: רצינו להראות לכם מה קרה איתה
+donor-thanks | לתורמים ולשותפים
+donor-thanks | תודה מכל הלב
+donor-thanks | זה מה שקרה בזכותכם
+donor-thanks | בתודה ובהערכה,
+receipt | subject: לתורמים שלנו: תודה, ומידע על הקבלות
+receipt | preheader: איך מקבלים קבלה, ולמי פונים
+receipt | תודה לתורמים שלנו
+receipt | {שם|תורמים יקרים}, תודה על התמיכה.
+receipt | ריכזנו כאן מה שצריך לדעת על הקבלות. ….
+receipt | פרטים
+receipt | עבור תרומות בתאריכים
+receipt | שם הארגון
+receipt | לשאלות על הקבלה
+receipt | תרמתם, והקבלה לא הגיעה? כתבו לנו.
+sponsor | subject: להיות שותפים
+sponsor | preheader: איך מצטרפים, ולמי פונים
+sponsor | חסות והקדשה
+sponsor | להיות שותפים
+sponsor | לתיאום
+sponsor | טלפון
+sponsor | אשמח לשמוע פרטים
+sponsor | שותפות וחסות
+shiur | subject: השיעור השבועי
+shiur | preheader: 
+shiur | השיעור השבועי
+shiur | …. נשמח לראותכם.
+shiur | אישור הגעה
+shiur | הגעה לשיעור
+lesson-series | subject: סדרה חדשה מתחילה
+lesson-series | preheader: הנושאים והמועדים
+lesson-series | סדרה חדשה
+lesson-series | המפגשים
+lesson-series | שעה
+lesson-series | מקום
+lesson-series | עלות
+school-letter | subject: עדכון להורים
+school-letter | preheader: מה קורה בשבועות הקרובים
+school-letter | עדכון להורים
+school-letter | הורים יקרים,
+school-letter | מה למדנו
+school-letter | תאריכים ליומן
+school-letter | תודה על שיתוף הפעולה,
+parents-evening | subject: הזמנה לאסיפת הורים
+parents-evening | preheader: המועד וסדר הערב
+parents-evening | אסיפת הורים
+parents-evening | נפגשים
+parents-evening | סדר הערב
+parents-evening | דברי פתיחה
+parents-evening | שיחות אישיות
+parents-evening | לא יכולים להגיע?
+parents-evening | אישור הגעה
+class-trip | subject: יוצאים יחד: צריך אישור
+class-trip | preheader: מה להביא, ואישור הורים
+class-trip | מתי
+class-trip | יוצאים
+class-trip | חוזרים
+class-trip | עלות
+class-trip | מה להביא
+class-trip | מה לא להביא
+class-trip | צריך אישור הורים
+class-trip | השיבו למייל הזה עם שם הילד או הילדה והמילה "מאשרים", ….
+class-trip | שליחת אישור
+class-trip | אישור יציאה
+exam-dates | subject: לוח המבחנים
+exam-dates | preheader: כל המועדים לתקופה הקרובה
+exam-dates | לוח המבחנים
+exam-dates | המועדים
+exam-dates | בהצלחה לכולם!
+hours | subject: שעות הפתיחה החדשות
+hours | preheader: שימו לב לשעות החדשות
+hours | שעות הפתיחה מתעדכנות
+hours | שלום {שם|לכם},
+hours | אלה השעות החדשות. כדאי לשמור את ההודעה.
+hours | ימי חול
+hours | יום שישי וערבי חג
+hours | למה השינוי
+feedback | subject: נשמח לשמוע מכם
+feedback | preheader: שאלה אחת, תשובה קצרה
+feedback | איך היה?
+feedback | שאלה אחת, תשובה קצרה
+feedback | שלום {שם|לכם},
+feedback | נשמח לשמוע מכם, גם בשורה אחת.
+feedback | מה היה טוב
+feedback | מה כדאי להשאיר כמו שהוא.
+feedback | מה כדאי לשפר
+feedback | מה הייתם עושים אחרת.
+feedback | כתבו לנו
+feedback | חוות דעת
+clinic-hours | subject: מתי אפשר להגיע אלינו
+clinic-hours | preheader: שעות, קביעת תור ודרכי פנייה
+clinic-hours | שעות קבלת הקהל
+clinic-hours | שעות
+clinic-hours | ראשון ושלישי
+clinic-hours | שני ורביעי
+clinic-hours | חמישי
+clinic-hours | איך קובעים
+clinic-hours | בטלפון
+clinic-hours | במייל
+clinic-hours | משיבים להודעה הזו
+clinic-hours | לפני שבאים
+survey | subject: שלוש שאלות, דקה אחת
+survey | preheader: עונים בתשובה למייל
+survey | שלוש שאלות, דקה אחת
+survey | משיבים למייל הזה וכותבים את התשובות לפי המספרים
+survey | לדוגמה: 1. כן, 2. בוקר, 3. יותר מקומות חניה
+survey | לענות עכשיו
+survey | התשובות שלי לסקר
+order-ready | subject: ההזמנות מוכנות לאיסוף
+order-ready | preheader: מתי ואיפה אוספים
+order-ready | מוכן לאיסוף
+order-ready | {שם|שלום לכם}, ההזמנה מחכה.
+order-ready | איפה
+order-ready | מתי
+order-ready | עד מתי נשמור
+order-ready | באים לבד?
+order-ready | שולחים מישהו?
+maintenance | subject: הפסקה מתוכננת בשירות
+maintenance | preheader: מתי ולכמה זמן
+maintenance | הפסקה מתוכננת בשירות
+maintenance | מתחיל
+maintenance | מסתיים
+maintenance | מה לא יעבוד בזמן הזה
+how-it-works | subject: כך זה עובד אצלנו
+how-it-works | preheader: השלבים, הזמן והמחיר
+how-it-works | כך זה עובד אצלנו
+how-it-works | כמה זמן זה לוקח
+how-it-works | כמה זה עולה
+how-it-works | בואו נתחיל
+how-it-works | מתחילים
+contact-card | subject: כך משיגים אותנו
+contact-card | preheader: כדאי לשמור
+contact-card | כדאי לשמור
+contact-card | טלפון
+contact-card | כתובת
+contact-card | שעות
+contact-card | מייל
+contact-card | משיבים להודעה הזו
+contact-card | הזמנות
+contact-card | שירות
+contact-card | חשבונות
+contact-card | לשלוח לנו הודעה
+contact-card | פנייה
+policy-change | subject: שינוי בתנאי השירות
+policy-change | preheader: מה היה, מה יהיה וממתי
+policy-change | שינוי בתנאי השירות
+policy-change | עד היום
+policy-change | מעכשיו
+policy-change | למה שינינו
+policy-change | יש לכם שאלה? השיבו להודעה הזו.
+welcome-story | subject: נעים להכיר
+welcome-story | preheader: הסיפור שלנו בקצרה
+welcome-story | נעים להכיר
+welcome-story | הסיפור שלנו, בקצרה
+welcome-story | איך התחלנו
+welcome-story | שנים
+welcome-story | מה חשוב לנו
+welcome-tips | subject: כמה עצות להתחלה טובה
+welcome-tips | preheader: כדאי לקרוא לפני שמתחילים
+welcome-tips | איך מתחילים נכון
+welcome-tips | טעות שכדאי לחסוך
+welcome-tips | יש לי שאלה
+welcome-tips | שאלה להתחלה
+welcome-offer | subject: מתנה קטנה להתחלה
+welcome-offer | preheader: הטבה לקנייה הראשונה
+welcome-offer | למצטרפים חדשים
+welcome-offer | מתנה קטנה להתחלה
+welcome-offer | כמה הצעות להתחלה
+welcome-offer | להזמנה הראשונה
+welcome-offer | הזמנה ראשונה
+win-back | subject: מזמן לא התראינו
+win-back | preheader: מה חדש אצלנו
+win-back | מזמן לא התראינו
+win-back | נשמח לראות אתכם שוב
+win-back | שלום {שם|לכם},
+win-back | עבר זמן מאז הפעם האחרונה. הנה מה שחדש אצלנו:
+win-back | חדש
+win-back-ask | subject: אפשר לשאול משהו?
+win-back-ask | preheader: שאלה אחת, בכנות
+win-back-ask | שלום {שם|לכם},
+win-back-ask | שמנו לב שמזמן לא שמענו מכם, ורצינו לשאול בכנות: מה קרה?
+win-back-ask | הכול בסדר, פשוט לא היה צורך
+win-back-ask | מצאתי משהו שמתאים לי יותר
+win-back-ask | משהו לא היה טוב, ואשמח לספר
+win-back-ask | אפשר להשיב במספר אחד. נשמח אם תספרו עוד.
+win-back-ask | להשיב
+win-back-ask | תשובה לשאלה
+win-back-ask | תודה,
+job-post | subject: מחפשים אתכם לצוות
+job-post | preheader: פרטי המשרה ואיך מגישים
+job-post | מצטרפים לצוות
+job-post | המשרה בקצרה
+job-post | היקף
+job-post | מקום
+job-post | התחלה
+job-post | שכר
+job-post | מה עושים
+job-post | את מי מחפשים
+job-post | איך מגישים
+job-post | משיבים למייל הזה, מצרפים קורות חיים וכותבים שתי שורות על עצמכם.
+job-post | להגשת מועמדות
+job-post | מועמדות למשרה
+job-post | מכירים מישהו או מישהי שמתאימים? העבירו להם את ההודעה.
+job-list | subject: המשרות הפתוחות השבוע
+job-list | preheader: רשימת המשרות לשבוע הזה
+job-list | השבוע
+job-list | משרות פתוחות
+job-list | כתבו לנו את שם התפקיד שמעניין אתכם.
+job-list | אשמח לפרטים על משרה
+job-list | התעניינות במשרה
+job-list | יש לכם משרה לפרסם? כתבו לנו.
+apartment | subject: דירה חדשה ברשימה
+apartment | preheader: הפרטים, המחיר ותיאום ביקור
+apartment | חדש ברשימה
+apartment | חדרים
+apartment | מ״ר
+apartment | קומה
+apartment | חניות
+apartment | מחיר
+apartment | פינוי
+apartment | אצל
+apartment | לתיאום ביקור
+apartment | ביקור בדירה
+apartment-list | subject: הדירות שנכנסו השבוע
+apartment-list | preheader: הדירות והמחירים
+apartment-list | דירות
+apartment-list | נכנסו השבוע
+apartment-list | ספרו לנו מה אתם מחפשים: אזור, מספר חדרים ותקציב.
+apartment-list | ספרו לי על דירות מתאימות
+apartment-list | מחפשים דירה
+project-launch | subject: פרויקט חדש יוצא לדרך
+project-launch | preheader: הפרטים, ופגישת היכרות
+project-launch | יוצאים לדרך
+project-launch | דירות
+project-launch | חדרים
+project-launch | שנת אכלוס צפויה
+project-launch | הסביבה
+project-launch | פגישת היכרות
+project-launch | שמרו לי פגישה
+project-launch | פגישת היכרות בפרויקט
+tradesman | subject: צריכים תיקון בבית?
+tradesman | preheader: עבודות, מחירים וטלפון
+tradesman | עבודות נפוצות
+tradesman | ביקור והצעת מחיר
+tradesman | טלפון
+tradesman | אזור
+business-offer | subject: הצעה לשיתוף פעולה
+business-offer | preheader: רעיון אחד, חמש שורות
+business-offer | הצעה לשיתוף פעולה
+business-offer | שלום {שם|לכם},
+business-offer | מה אתם מקבלים
+business-offer | מה אנחנו עושים
+business-offer | תנאים
+business-offer | כמות מינימום
+business-offer | זמן אספקה
+business-offer | תשלום
+business-offer | נדבר?
+business-offer | שיתוף פעולה

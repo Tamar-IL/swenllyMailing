@@ -315,3 +315,6 @@ findings from Discovery so the build never re-learns them the hard way.
 | 2026-12-25 | Browser QA | After removal from a team, every screen said "could not load" | Nobody listened for an ended session | One listener at the root of the app, never one per screen |
 | 2026-12-25 | Browser QA | A button seemed dead | The error was outside the visible part of the dialog | An error after a press is brought into view and takes the focus, once, in the shared dialog |
 | 2026-12-25 | Browser QA | An editor was linked to owner-only screens; "1 warnings" | Links and counts were written by hand on each screen | One table of who opens what, walked for every role; every counted sentence carries its singular and a test renders it with 1 |
+| 2026-12-25 | Review (automations) | "Nothing is sent" had four causes and one sentence, "quota used up" | The screen guessed the reason | The reason comes from the same function that decides |
+| 2026-12-25 | Review (automations) | The trial run showed one thing and the sweep did another | Two implementations of one flow | Compare them on generated cases |
+| 2026-12-25 | Orchestrator | A rule against double mails would have skipped every 30-day and 365-day renewal | A limit was decided for corrections and not tried on dates that come round | Try a time rule on a week, a month and a year before accepting it |

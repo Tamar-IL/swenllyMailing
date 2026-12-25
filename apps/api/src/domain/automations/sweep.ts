@@ -93,8 +93,9 @@ const CAME_BACK = `EXISTS (SELECT 1 FROM subscriber_moves m WHERE m.tenant_id = 
 /** This automation already went to its end for them since `then`: coming back to the list does not make the same event a new one.
  *  A value and not an EXISTS: as a join, one person's runs were compared with everybody's (24 s for 50,000). */
 const HAD_IT = (who: string, then: string): string => `coalesce((SELECT max(q.started_at) FROM automation_runs q WHERE q.automation_id = $5 AND q.subscriber_id = ${who} AND q.status = 'finished') >= ${then}, false)`;
-/** A correction of a date is not another event: this close to a day they already got something for, nothing starts again. */
-const SAME_DAY_NEARLY = 7;
+/** A correction of a date is not another event: closer than this to a day they already got something for, nothing starts again.
+ *  It is N days, but at least a week and at most three: a date that comes round every week or month, or once a year, is a new one. */
+const SAME_DAY_NEARLY = 7, SAME_DAY_AT_MOST = 21;
 
 /** When each person's clock started. `$1` tenant, `$3` the trigger's group, file, date, field or form, `$4` nobody before this, `$2` now, `$5` the automation. */
 const EVENTS: Record<TriggerKind, () => string> = {
@@ -142,7 +143,7 @@ const EVENTS: Record<TriggerKind, () => string> = {
        AND 0 = (SELECT count(*) FROM automation_runs q JOIN automation_steps x ON x.automation_id = q.automation_id AND x.kind = 'message'
                          JOIN broadcast_recipients br ON br.broadcast_id = x.id AND br.subscriber_id = q.subscriber_id AND br.occurrence = q.occurrence AND br.status NOT IN ('failed', 'skipped')
                         WHERE q.automation_id = $5 AND q.subscriber_id = v.subscriber_id AND q.occurrence <> v.value_date - ${DAY_ZERO}
-                          AND abs(q.occurrence - (v.value_date - ${DAY_ZERO})) <= greatest(abs(a.trigger_days), ${SAME_DAY_NEARLY}))`,
+                          AND abs(q.occurrence - (v.value_date - ${DAY_ZERO})) < least(greatest(abs(a.trigger_days), ${SAME_DAY_NEARLY}), ${SAME_DAY_AT_MOST}))`,
   // Whoever became quiet since it was switched on, by the same signs as "no sign of life" in a smart group: their last one is in the days that count, `$13` to `$14`.
   quiet: () => `SELECT s.id AS subscriber_id, q.at, 0 AS occurrence FROM automations a
      JOIN subscribers s ON s.tenant_id = a.tenant_id AND s.status = 'ACTIVE' LEFT JOIN ${lastSignsSql('$13::timestamptz')} w ON w.who = s.email

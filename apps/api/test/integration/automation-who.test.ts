@@ -126,7 +126,7 @@ describe('off the list and back', () => {
 });
 
 describe('a date that was corrected', () => {
-  it('by a few days brings nothing again; farther than the longer of a week and N days it is another event', async () => {
+  it('by a few days brings nothing again; from N days on, a week at least, it is another event', async () => {
     await inWorld('whodate', async (w) => {
       const f = await newField(w, 'אירוע', 'date'); const dana = await person(w, 'dana'), avi = await person(w, 'avi');
       const a = await make(w, { kind: 'date_offset', fieldId: f, days: -10 }); await add(w, a, message('שבוע', 0)); await start(w, a.id);
@@ -134,10 +134,22 @@ describe('a date that was corrected', () => {
       assert.deepEqual(got(w, 'dana'), ['שבוע']);
       // Avi has had nothing yet, so his correction is simply his date.
       await setField(w, f, 'date', dana, '2026-11-23'); await setField(w, f, 'date', avi, '2026-12-22'); await until(w, '2026-11-13T12:00:00.000Z'); await tick(w); assert.deepEqual(got(w, 'dana'), ['שבוע']);
-      await setField(w, f, 'date', dana, '2026-12-02'); await until(w, '2026-11-22T12:00:00.000Z'); await tick(w); assert.deepEqual(got(w, 'dana'), ['שבוע'], 'ten days on: still within N');
-      await setField(w, f, 'date', dana, '2026-12-03'); await until(w, '2026-11-23T12:00:00.000Z'); await tick(w); assert.deepEqual(got(w, 'dana'), ['שבוע', 'שבוע']);
+      await setField(w, f, 'date', dana, '2026-12-01'); await until(w, '2026-11-21T12:00:00.000Z'); await tick(w); assert.deepEqual(got(w, 'dana'), ['שבוע'], 'nine days on: fewer than N');
+      await setField(w, f, 'date', dana, '2026-12-02'); await until(w, '2026-11-22T12:00:00.000Z'); await tick(w); assert.deepEqual(got(w, 'dana'), ['שבוע', 'שבוע']);
       await until(w, '2026-12-13T12:00:00.000Z'); await tick(w); assert.deepEqual(got(w, 'avi'), ['שבוע']);
     });
+  });
+  it('a date that comes round is not a correction: every week, every month with N = 30, every year with N = 365', async () => {
+    for (const [i, [days, first, next, at]] of ([[-1, '2026-11-20', '2026-11-27', '2026-11-26'], [-30, '2026-12-20', '2027-01-19', '2026-12-20'], [-365, '2027-11-25', '2028-11-24', '2027-11-25']] as const).entries()) {
+      await inWorld(`whoround${i}`, async (w) => {
+        const f = await newField(w, 'חידוש', 'date'), rina = await person(w, 'rina');
+        const a = await make(w, { kind: 'date_offset', fieldId: f, days }); await add(w, a, message('חידוש', 0)); await start(w, a.id);
+        const day = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00.000Z`) + n * 86_400_000).toISOString();
+        await setField(w, f, 'date', rina, first); await until(w, day(first, days)); await tick(w); assert.deepEqual(got(w, 'rina'), ['חידוש'], `${days}: the first`);
+        await setField(w, f, 'date', rina, next); assert.equal(day(next, days).slice(0, 10), at); await until(w, day(next, days)); await tick(w);
+        assert.deepEqual(got(w, 'rina'), ['חידוש', 'חידוש'], `${days}: the next round`);
+      });
+    }
   });
 });
 

@@ -53,7 +53,7 @@ export const trigger = {
   fieldWho: 'It doesn’t matter how the detail changed: a form, an import, by hand or a step of another automation. Saving the same value again doesn’t count.',
   formOwner: 'Only an owner can choose which form.',
   formWho: 'Also people who were already on the list and confirmed again through this form.',
-  offsetWho: 'Also people on the list today, if their day hasn’t passed yet. It starts at 9:00 in the morning, once for each date. If a person’s date changes, we count from the new one. But once an email has gone to them, moving the date by up to a week (or by the number of days you set, if that is more) starts nothing again.',
+  offsetWho: 'Also people on the list today, if their day hasn’t passed yet. It starts at 9:00 in the morning, once for each date. If a person’s date changes, we count from the new one. But once an email has gone to them, moving the date by less than a week (or less than the number of days you set, if that is more, and three weeks at most) starts nothing again.',
   offsetRest: 'Sending waits on Shabbat and holidays, so an email set for a day before the date can also go out after it. Leave a few days to spare.',
   quietWho: 'A sign of life is a file request, joining, or an email to your system address. An automatic reply doesn’t count. Replies people write to your own mailbox aren’t seen here, and we don’t track who opens emails.',
   quietNew: 'Only people who reach this number of days after you turn it on. Anyone already quiet for longer today gets nothing.',

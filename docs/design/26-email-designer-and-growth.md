@@ -168,7 +168,7 @@ in the same sweep, except while a waiting or paused mailing uses the group. The 
 | `left_group` | a row of `group_departures`, written by a trigger on `group_members` whoever took them out | they are back in the group (`came_back`) |
 | `field_set` | the field got another value (`updated_at` moves only with the value), any or a given one | a given value is no longer there (`field_changed`) |
 | `form_confirmed` | a confirmed request of that form, a test excluded; people already on the list too | never |
-| `date_offset` | the day N days before or after a date field, at 9:00. `occurrence` is the date itself, so a date that moves is a new event, unless something already went out and it moved by no more than max(N, 7) days | the date is another (`date_changed`) |
+| `date_offset` | the day N days before or after a date field, at 9:00. `occurrence` is the date itself, so a date that moves is a new event, unless something already went out and it moved by fewer than N days (at least 7, at most 21, so weekly, monthly and yearly dates are new ones) | the date is another (`date_changed`) |
 | `quiet` | N days (7 to 730) since the last sign: joining, a file request, or a verified mail to the system address that no machine wrote. The same meaning, from the same query, as "no sign of life" in a smart group | a new sign (`active_again`) |
 
 A change the flow itself makes never ends it. Only events after the first activation count. `date_offset` also reaches people already on the

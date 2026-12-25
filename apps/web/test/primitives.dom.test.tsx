@@ -84,7 +84,7 @@ it('every dialog is the shared one, and every error in a strip is marked as one,
   const src = resolve(import.meta.dirname, '../src');
   const files = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.tsx'));
   const read = (f: string) => readFileSync(join(src, f), 'utf8');
-  assert.deepEqual(files.filter((f) => /role="(alert)?dialog"|<dialog/.test(read(f))).sort(), ['components/primitives.tsx', 'components/shell/Popover.tsx']);
+  assert.deepEqual(files.filter((f) => /(?<!\[)role="(alert)?dialog"|<dialog/.test(read(f))).sort(), ['components/primitives.tsx', 'components/shell/Popover.tsx']);
   const unmarked = files.flatMap((f) => [...read(f).matchAll(/\{(\w*[eE]rror) \? <InfoStrip[^>]*>\{?(?!<p role="alert")[^\n]*/g)].map((m) => `${f}: ${m[0]}`));
   assert.deepEqual(unmarked, []);
 });

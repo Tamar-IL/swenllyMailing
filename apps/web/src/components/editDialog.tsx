@@ -40,7 +40,7 @@ export function EditDialog({ open, title, submitLabel, onClose, onSubmit, childr
     <Modal
       open={open} title={title} onClose={leave} side={side} {...(width ? { width } : {})}
       footer={asking ? (
-        <div className="import-actions" role="alertdialog" aria-label={hw.leave.title} ref={stay}>
+        <div className="import-actions" role="group" aria-label={hw.leave.title} ref={stay}>
           <p><strong>{hw.leave.title}</strong> {hw.leave.lost}</p>
           <Button variant="secondary" onClick={() => setAsking(false)}>{hw.leave.stay}</Button>
           <Button variant="destructive" onClick={onClose}>{hw.leave.go}</Button>

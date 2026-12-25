@@ -387,7 +387,7 @@ describe('typed words are not lost', () => {
     const ui = mount(); await ui.findByText('פתיחה');
     fireEvent.click(ui.getByRole('button', { name: `${hf.step.edit}: ${hf.step.notify}` }));
     const note = () => within(ui.getByRole('dialog')).getByLabelText(hf.step.noteLabel) as HTMLInputElement;
-    return { ui, note, dialog: () => ui.queryByRole('dialog'), ask: () => ui.queryByRole('alertdialog', { name: hw.leave.title }) };
+    return { ui, note, dialog: () => ui.queryByRole('dialog'), ask: () => ui.queryByRole('group', { name: hw.leave.title }) };
   };
   const escape = () => fireEvent.keyDown(document, { key: 'Escape' });
   it('nothing typed: Escape closes at once', async () => {
@@ -414,7 +414,7 @@ describe('typed words are not lost', () => {
     window.localStorage.setItem('swenlly.flow.view', 'map'); installFetch(base(flow())); const ui = mount(); await ui.findByRole('region', { name: hf.map.label });
     fireEvent.click(ui.getByRole('button', { name: hf.step.notify })); const d = within(ui.getByRole('dialog'));
     fireEvent.change(d.getByLabelText(hf.step.noteLabel), { target: { value: 'מילים' } }); fireEvent.click(d.getByRole('button', { name: hf.map.move }));
-    ui.getByRole('alertdialog', { name: hw.leave.title }); assert.equal((d.getByLabelText(hf.step.noteLabel) as HTMLInputElement).value, 'מילים');
+    ui.getByRole('group', { name: hw.leave.title }); assert.equal((d.getByLabelText(hf.step.noteLabel) as HTMLInputElement).value, 'מילים');
   });
 });
 
